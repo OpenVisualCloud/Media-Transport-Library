@@ -832,3 +832,12 @@ unsigned int ut_txa_pipe_mempool_n(ut_txa_ctx* ctx, int leg) {
   return tx_ancillary_session_mempool_n(&ctx->impl, s,
                                         mt_port_logic2phy(s->port_maps, leg));
 }
+
+void ut_txa_set_frame_source(ut_txa_ctx* ctx, const struct st40_tx_ops* src,
+                             struct st40_frame* frame) {
+  ctx->session.ops.get_next_frame = src->get_next_frame;
+  ctx->session.ops.notify_frame_done = src->notify_frame_done;
+  ctx->session.ops.notify_frame_late = src->notify_frame_late;
+  ctx->session.ops.priv = src->priv;
+  ctx->frame.addr = frame;
+}

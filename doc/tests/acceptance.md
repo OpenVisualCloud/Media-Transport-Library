@@ -6,7 +6,7 @@ The acceptance tests are the pytest suite in `tests/acceptance/`. They run the M
 
 ### What the suite tests
 
-- ST 2110-20 (the `st20p` pipeline API and the RTP-level `st20` API), ST 2110-22 (`st22p`), ST 2110-30 (`st30p`) and ST 2110-40 (`st40p`). The RxTxApp adapter can also send ST 2110-41 fast metadata (`fast_metadata`), but no test uses it yet.
+- ST 2110-20 (the `st20p` pipeline API and the RTP-level `st20` API), ST 2110-22 (`st22p`), ST 2110-30 (`st30p`) and ST 2110-40 (`st40p`). The `st40p` suite also sends and receives ST 2110-41 fast metadata (`fast_metadata`).
 - ST 2022-7 redundancy.
 - The FFmpeg and GStreamer plugins of MTL.
 - The DMA, kernel-socket, native AF_XDP and virtio-user backends.
@@ -86,7 +86,7 @@ Each directory of `tests/single/` tests one protocol or one backend. One source 
 | `st20p/` | ST 2110-20 pipeline: formats, format conversion, input formats, frame rates, resolutions, interlace, pacing, pacing way, packing, ST 2022-7 redundancy, multicast, many sessions, RSS, RGB24, integrity, drop when late, mono pool, transport format |
 | `st22p/` | ST 2110-22 compressed video: codec, format, frame rate, interlace, quality, ST 2022-7 redundancy, unicast |
 | `st30p/` | ST 2110-30 audio: integrity, channels, formats, packet time, sampling, multicast |
-| `st40p/` | ST 2110-40 ancillary data: unicast, multicast with compliance, RTCP |
+| `st40p/` | ST 2110-40 ancillary data: unicast, multicast with compliance, RTCP. ST 2110-41 fast metadata: DIT, K-bit, frame rate, payload type, byte-exact data items, multicast, ST 2022-7 redundancy, and the refusal of reserved DITs and static payload types |
 | `virtio_user/` | No test file. The virtio-user cases are in `backends/` |
 | `xdp/` | Native AF_XDP with mixed media (st20p, st30p and ancillary) |
 
