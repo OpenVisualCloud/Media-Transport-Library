@@ -833,6 +833,12 @@ unsigned int ut_txa_pipe_mempool_n(ut_txa_ctx* ctx, int leg) {
                                         mt_port_logic2phy(s->port_maps, leg));
 }
 
+void ut_txa_set_app_timestamp(ut_txa_ctx* ctx, enum st10_timestamp_fmt tfmt,
+                              uint64_t timestamp) {
+  ctx->app_tfmt = tfmt;
+  ctx->app_timestamp = timestamp;
+}
+
 void ut_txa_set_frame_source(ut_txa_ctx* ctx, const struct st40_tx_ops* src,
                              struct st40_frame* frame) {
   ctx->session.ops.get_next_frame = src->get_next_frame;

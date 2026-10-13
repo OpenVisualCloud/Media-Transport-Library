@@ -116,10 +116,23 @@ static void tx_ancillary_session_abort_frame(struct mtl_main_impl* impl,
   s->st40_frame_stat = ST40_TX_STAT_WAIT_FRAME;
   s->st40_pkt_idx = 0;
   s->st40_anc_idx = 0;
-  s->calculate_time_cursor = false;
+  /* as at the end of a sent frame: the next frame syncs its own pacing */
+  s->calculate_time_cursor = true;
   TX_ANC_TEST_RESET_STATE(s);
   s->check_frame_done_time = false;
   s->pacing.tsc_time_cursor = 0;
+}
+
+/* ST 2110-40:2023 §5.5: a failed ANC frame ends with ANC_Count 0 + marker, on its seq */
+static void tx_ancillary_session_plan_empty_end(struct st_tx_ancillary_session_impl* s,
+                                                uint16_t seq_id, uint16_t ext_seq_id) {
+  struct st40_frame* src = s->st40_frames[s->st40_frame_idx].addr;
+
+  s->st40_seq_id = seq_id;
+  s->st40_ext_seq_id = ext_seq_id;
+  s->st40_anc_idx = (int)src->meta_num;
+  s->st40_total_pkts = s->st40_pkt_idx + 1;
+  TX_ANC_TEST_RESET_STATE(s); /* no test hook changes the empty packet */
 }
 
 static int tx_ancillary_session_free_frames(struct st_tx_ancillary_session_impl* s) {
@@ -1132,7 +1145,14 @@ static int tx_ancillary_session_tasklet_frame(struct mtl_main_impl* impl,
       s->stat_build_ret_code = -STI_FRAME_PKT_ALLOC_FAIL;
       return MTL_TASKLET_ALL_DONE;
     }
+    uint16_t seq_id = s->st40_seq_id;
+    uint16_t ext_seq_id = s->st40_ext_seq_id;
     int next_anc_idx = tx_ancillary_session_build_rtp_packet(s, pkt_rtp, s->st40_anc_idx);
+    if (next_anc_idx < 0 && !tx_ancillary_session_is_fmd(s)) {
+      if (!s->stat_build_ret_code) s->stat_build_ret_code = next_anc_idx;
+      tx_ancillary_session_plan_empty_end(s, seq_id, ext_seq_id);
+      next_anc_idx = tx_ancillary_session_build_rtp_packet(s, pkt_rtp, s->st40_anc_idx);
+    }
     if (next_anc_idx < 0) {
       rte_pktmbuf_free(pkt);
       rte_pktmbuf_free(pkt_rtp);
@@ -1155,7 +1175,14 @@ static int tx_ancillary_session_tasklet_frame(struct mtl_main_impl* impl,
     }
     s->st40_anc_idx = next_anc_idx;
   } else {
+    uint16_t seq_id = s->st40_seq_id;
+    uint16_t ext_seq_id = s->st40_ext_seq_id;
     int next_anc_idx = tx_ancillary_session_build_packet(s, pkt);
+    if (next_anc_idx < 0 && !tx_ancillary_session_is_fmd(s)) {
+      if (!s->stat_build_ret_code) s->stat_build_ret_code = next_anc_idx;
+      tx_ancillary_session_plan_empty_end(s, seq_id, ext_seq_id);
+      next_anc_idx = tx_ancillary_session_build_packet(s, pkt);
+    }
     if (next_anc_idx < 0) {
       rte_pktmbuf_free(pkt);
       if (!s->stat_build_ret_code) s->stat_build_ret_code = next_anc_idx;
