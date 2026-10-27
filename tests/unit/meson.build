@@ -312,6 +312,16 @@ unit_sources = [
   'main.cpp',
 ]
 
+if get_option('enable_ipmx')
+  unit_sources += [
+    'ipmx/ipmx_stub_harness.c',
+    'ipmx/ipmx_disabled_test.cpp',
+    'ipmx/ipmx_tx_validate_test.cpp',
+    'ipmx/ipmx_rx_validate_test.cpp',
+    'ipmx/ipmx_pipeline_test.cpp',
+  ]
+endif
+
 # One copy per distinct plugin a test needs, as a test may leave its copy loaded. They
 # resolve the st22_encoder_* they call against the copies in UnitTest.
 ut_plugin_so_args = []

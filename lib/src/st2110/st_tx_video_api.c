@@ -397,6 +397,8 @@ static int tv_ops_check(struct st20_tx_ops* ops) {
     return -EINVAL;
   }
 
+  if (ops->flags & ST20_TX_FLAG_IPMX) return ipmx_tx_ops_check(ops);
+
   return 0;
 }
 

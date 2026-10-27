@@ -1516,6 +1516,11 @@ int rv_update_src(struct st_rx_video_sessions_mgr* mgr,
   struct st20_rx_ops* ops = &s->ops;
   struct mtl_main_impl* impl = mgr->parent;
 
+  if (ops->flags & ST20_RX_FLAG_IPMX) {
+    ret = ipmx_udp_ports_check(s->ops_name, src->udp_port, num_port);
+    if (ret < 0) return ret;
+  }
+
   rv_uinit_rtcp(s);
   rv_uinit_mcast(impl, s);
   rv_uinit_hw(s);

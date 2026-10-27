@@ -9,6 +9,7 @@
 
 #include "../datapath/mt_queue.h"
 #include "../dev/mt_dev.h"
+#include "../ipmx/ipmx.h"
 #include "../mt_handle_guard.h"
 #include "../mt_log.h"
 #include "../mt_rtcp.h"

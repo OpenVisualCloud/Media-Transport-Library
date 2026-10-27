@@ -376,6 +376,8 @@ static int rv_ops_check(struct st20_rx_ops* ops) {
     return -EINVAL;
   }
 
+  if (ops->flags & ST20_RX_FLAG_IPMX) return ipmx_rx_ops_check(ops);
+
   return 0;
 }
 
