@@ -55,6 +55,8 @@ struct St20pDigestScenario {
   uint32_t convert_block_lines = 0;
   bool disable_nt_convert = false;
   bool ipmx = false;
+  /* called on each RX session after mtl_stop(), before st20p_rx_free() */
+  void (*rx_check)(st20p_rx_handle handle) = nullptr;
 };
 
 void st20p_rx_digest_test(const St20pDigestScenario& sc);

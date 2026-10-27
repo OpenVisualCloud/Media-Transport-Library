@@ -1063,6 +1063,7 @@ void st20p_rx_digest_test(const St20pDigestScenario& sc) {
     struct st20_rx_user_stats rx_stats = {};
     const int stats_ret = st20p_rx_get_session_stats(rx_handles[i].get(), &rx_stats);
     EXPECT_GE(stats_ret, 0);
+    if (sc.rx_check) sc.rx_check(rx_handles[i].get());
     rx_handles[i].reset();
     const int rec = mtl_test::rx_frames(raw_rx_ctxs[i]);
     info("%s, session %zu fb_rec %d framerate %f:%f\n", __func__, i, rec, win.rx_fps[i],

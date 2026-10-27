@@ -28,3 +28,6 @@ noctx_sources = files(
     'testcases/init_modes_tests.cpp',
     'testcases/st20p_vrx_margin_tests.cpp',
 )
+
+subdir('testcases/ipmx')
+noctx_sources += noctx_ipmx_sources
