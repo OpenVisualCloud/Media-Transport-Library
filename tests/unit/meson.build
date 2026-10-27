@@ -287,6 +287,7 @@ unit_sources = [
 ]
 
 if get_option('enable_ipmx')
+  unit_cpp_args += ['-DMTL_HAS_IPMX']
   unit_sources += [
     'ipmx/ipmx_stub_harness.c',
     'ipmx/ipmx_disabled_test.cpp',
@@ -294,6 +295,8 @@ if get_option('enable_ipmx')
     'ipmx/ipmx_rx_validate_test.cpp',
     'ipmx/ipmx_pipeline_test.cpp',
     'ipmx/ipmx_tx_dscp_test.cpp',
+    'ipmx/ipmx_vrx_test.cpp',
+    'ipmx/ipmx_rx_tp_test.cpp',
   ]
 endif
 
