@@ -2,6 +2,8 @@
  * Copyright(c) 2025 Intel Corporation
  */
 
+#include "st20p_test.h"
+
 #include <set>
 #include <thread>
 
@@ -734,40 +736,7 @@ static int test_st20p_rx_query_ext_frame(void* priv, st_ext_frame* ext_frame,
   return 0;
 }
 
-struct st20p_rx_digest_test_para {
-  enum st_plugin_device device;
-  int sessions;
-  int fail_interval;
-  int timeout_interval;
-  int timeout_ms;
-  bool tx_ext;
-  bool rx_ext;
-  bool rx_dedicated_ext;
-  bool check_fps;
-  enum st_test_level level;
-  int fb_cnt;
-  bool user_timestamp;
-  bool vsync;
-  bool pkt_convert;
-  size_t line_padding_size;
-  bool send_done_check;
-  bool interlace;
-  bool user_meta;
-  bool rtcp;
-  enum st20_packing packing;
-  enum st21_pacing pacing;
-  uint32_t ssrc;
-  bool block_get;
-  bool rx_timing_parser;
-  bool rx_auto_detect;
-  bool zero_payload_type;
-  /* tx builds each frame from yuv422p10le blocks of this many lines through
-   * st20p_tx_convert_block(), tx_fmt must be the transport format, rx_fmt yuv422p10le */
-  uint32_t convert_block_lines;
-  bool disable_nt_convert;
-};
-
-static void test_st20p_init_rx_digest_para(struct st20p_rx_digest_test_para* para) {
+void test_st20p_init_rx_digest_para(struct st20p_rx_digest_test_para* para) {
   memset(para, 0, sizeof(*para));
 
   para->device = ST_PLUGIN_DEVICE_TEST;
@@ -798,10 +767,10 @@ static void test_st20p_init_rx_digest_para(struct st20p_rx_digest_test_para* par
   para->disable_nt_convert = false;
 }
 
-static void st20p_rx_digest_test(enum st_fps fps[], int width[], int height[],
-                                 enum st_frame_fmt tx_fmt[], enum st20_fmt t_fmt[],
-                                 enum st_frame_fmt rx_fmt[],
-                                 struct st20p_rx_digest_test_para* para) {
+void st20p_rx_digest_test(enum st_fps fps[], int width[], int height[],
+                          enum st_frame_fmt tx_fmt[], enum st20_fmt t_fmt[],
+                          enum st_frame_fmt rx_fmt[],
+                          struct st20p_rx_digest_test_para* para) {
   auto ctx = (struct st_tests_context*)st_test_ctx();
   auto st = ctx->handle;
   int ret;
@@ -960,6 +929,7 @@ static void st20p_rx_digest_test(enum st_fps fps[], int width[], int height[],
     if (para->disable_nt_convert) ops_tx.flags |= ST20P_TX_FLAG_DISABLE_NT_CONVERT;
     if (para->user_timestamp) ops_tx.flags |= ST20P_TX_FLAG_USER_TIMESTAMP;
     if (para->vsync) ops_tx.flags |= ST20P_TX_FLAG_ENABLE_VSYNC;
+    if (para->ipmx) ops_tx.flags |= ST20P_TX_FLAG_IPMX;
 
     if (para->rtcp) {
       ops_tx.flags |= ST20P_TX_FLAG_ENABLE_RTCP;
@@ -1208,6 +1178,7 @@ static void st20p_rx_digest_test(enum st_fps fps[], int width[], int height[],
       }
     }
     if (para->vsync) ops_rx.flags |= ST20P_RX_FLAG_ENABLE_VSYNC;
+    if (para->ipmx) ops_rx.flags |= ST20P_RX_FLAG_IPMX;
     if (para->pkt_convert) ops_rx.flags |= ST20P_RX_FLAG_PKT_CONVERT;
     if (para->rx_auto_detect) ops_rx.flags |= ST20P_RX_FLAG_AUTO_DETECT;
 
