@@ -196,6 +196,16 @@ void ut20p_set_transport(ut20p_ctx* ctx, st20_rx_handle transport);
 /** The result of the stubbed st20_rx_get/reset_session_stats(), 0 by default. */
 void ut20p_set_transport_stats_ret(int ret);
 
+/** The pipeline ops create_transport reads. */
+struct st20p_rx_ops* ut20p_ops(ut20p_ctx* ctx);
+
+/**
+ * Run create_transport against a stub transport create and copy out the
+ * st20_rx_ops it passed down. Returns create_transport's return, which is
+ * -EIO since the stub creates no session.
+ */
+int ut20p_capture_transport_ops(ut20p_ctx* ctx, struct st20_rx_ops* ops);
+
 #ifdef __cplusplus
 }
 #endif

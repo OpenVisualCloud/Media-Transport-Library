@@ -538,6 +538,8 @@ enum st20p_tx_flag {
   /** Enable the st20p_tx_get_frame block behavior to wait until a frame becomes
      available or (default: 1s, use st20p_tx_set_block_timeout to customize) */
   ST20P_TX_FLAG_BLOCK_GET = (MTL_BIT32(15)),
+  /** Enable IPMX (VSF TR-10) mode on the transport session, see ST20_TX_FLAG_IPMX */
+  ST20P_TX_FLAG_IPMX = (MTL_BIT32(16)),
 };
 
 /** Bit define for flags of struct st22p_rx_ops. */
@@ -685,6 +687,8 @@ enum st20p_rx_flag {
    * of being streamed to it.
    */
   ST20P_RX_FLAG_DISABLE_NT_CONVERT = (MTL_BIT32(25)),
+  /** Enable IPMX (VSF TR-10) mode on the transport session, see ST20_RX_FLAG_IPMX */
+  ST20P_RX_FLAG_IPMX = (MTL_BIT32(26)),
 };
 
 /** Bit define for flag_resp of struct st22_decoder_create_req. */

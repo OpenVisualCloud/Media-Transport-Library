@@ -2807,7 +2807,8 @@ int ut_txv_update_dst(ut_txv_ctx* ctx, uint16_t udp_src_port, uint16_t created_s
   s->ops.flags |= ST20_TX_FLAG_USER_P_MAC;
   s->ops.udp_src_port[MTL_SESSION_PORT_P] = udp_src_port;
   s->st20_src_port[MTL_SESSION_PORT_P] = created_src_port;
-  if (tv_update_dst(&ctx->impl, s, &dst) < 0) return -1;
+  int ret = tv_update_dst(&ctx->impl, s, &dst);
+  if (ret < 0) return ret;
   *hdr_src_port = ntohs(s->s_hdr[MTL_SESSION_PORT_P].udp.src_port);
   *hdr_dst_port = ntohs(s->s_hdr[MTL_SESSION_PORT_P].udp.dst_port);
   return 0;
@@ -5522,4 +5523,16 @@ void ut_txv_check_cached_pacing(long double trs, uint32_t warm_pkts, uint64_t* o
   *out_warm = st_tx_video_pacing_warmup_ns(&p);
   *out_near = st_tx_video_pacing_near_lead_ns(&p);
   for (uint16_t tx = 0; tx <= 4; tx++) out_tx[tx] = st_tx_video_pacing_tx_trs(&p, tx);
+}
+
+int ut_txv_ops_check(struct st20_tx_ops* ops) {
+  return tv_ops_check(ops);
+}
+
+void ut_txv_add_flags(ut_txv_ctx* ctx, uint32_t flags) {
+  ctx->session.ops.flags |= flags;
+}
+
+uint16_t ut_txv_hdr_dst_port(const ut_txv_ctx* ctx, enum mtl_session_port port) {
+  return ntohs(ctx->session.s_hdr[port].udp.dst_port);
 }
