@@ -486,6 +486,21 @@ void ut20_ctx_set_not_dpdk_pmd(ut20_test_ctx* ctx, enum mtl_port port);
 int ut20_ctx_attach_st20(ut20_test_ctx* ctx, bool auto_detect, uint32_t width,
                          uint32_t height, enum st_fps fps);
 
+/* rv_ops_check(): the st20_rx_create() ops validation, 0 or negative errno */
+int ut20_rx_ops_check(struct st20_rx_ops* ops);
+
+/* OR flags into the session's ops.flags */
+void ut20_ctx_add_flags(ut20_test_ctx* ctx, uint32_t flags);
+
+/* rv_update_src() with udp_port on every session port. Only for updates the
+ * session rejects up front: an accepted one re-inits the HW this harness lacks.
+ * Plants sentinels in the rxq / rtcp_rx slots the teardown clears; *flow_kept
+ * says whether they survived. A teardown run on them dereferences the sentinel. */
+int ut20_update_src_rejected(ut20_test_ctx* ctx, uint16_t udp_port, bool* flow_kept);
+
+/* the session's UDP destination port, the one its flow listens on */
+uint16_t ut20_dst_port(const ut20_test_ctx* ctx, enum mtl_session_port port);
+
 #ifdef __cplusplus
 }
 #endif
