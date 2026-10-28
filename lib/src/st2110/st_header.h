@@ -497,6 +497,9 @@ struct st_tx_video_session_impl {
 
   struct mt_rtcp_tx* rtcp_tx[MTL_SESSION_PORT_MAX];
   struct mt_rxq_entry* rtcp_q[MTL_SESSION_PORT_MAX];
+#ifdef MTL_HAS_IPMX
+  struct ipmx_sr_tx* ipmx_sr; /* NULL without ST20_TX_FLAG_IPMX */
+#endif
 
   /* API counters, loaded lock-free by stats get, a formal C11 race that aligned 64-bit
    * counters on 64-bit targets survive: after tv_attach() only ++ / += by the session's
