@@ -787,7 +787,7 @@ void st20p_rx_digest_test(const St20pDigestScenario& sc) {
   auto ctx = st_test_ctx();
   auto st = ctx->handle;
 
-  MTL_TEST_REQUIRE_PORTS(ctx, 2);
+  MTL_TEST_REQUIRE_PORTS(ctx, sc.redundant ? 4 : 2);
   if (sc.tx_ext || sc.rx_ext) MTL_TEST_REQUIRE_IOVA_VA(ctx);
   if (sc.pkt_convert) MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_R);
   uint64_t tx_bps = 0;
@@ -840,7 +840,7 @@ void st20p_rx_digest_test(const St20pDigestScenario& sc) {
     st20p_tx_ops_init(raw_tx, &ops_tx);
     mtl_test::fill_tx_port(ops_tx.port, ctx,
                            ST20P_TEST_UDP_PORT + static_cast<uint16_t>(i * 2), pt,
-                           sc.ssrc);
+                           sc.ssrc, sc.redundant);
     ops_tx.width = spec.width;
     ops_tx.height = spec.height;
     ops_tx.fps = spec.fps;
@@ -937,7 +937,7 @@ void st20p_rx_digest_test(const St20pDigestScenario& sc) {
 
     mtl_test::fill_rx_port(ops_rx.port, ctx,
                            ST20P_TEST_UDP_PORT + static_cast<uint16_t>(i * 2), pt,
-                           sc.ssrc);
+                           sc.ssrc, sc.redundant);
     ops_rx.width = spec.width;
     ops_rx.height = spec.height;
     ops_rx.fps = spec.fps;
@@ -1027,6 +1027,19 @@ void st20p_rx_digest_test(const St20pDigestScenario& sc) {
       /*min_window_ms=*/2000, /*warmup_timeout_ms=*/8000, /*window_timeout_ms=*/10000);
   EXPECT_TRUE(win.warmed_up);
   EXPECT_TRUE(win.complete);
+
+  if (sc.mid_stream) {
+    std::vector<st20p_tx_handle> tx_raw(sessions);
+    std::vector<st20p_rx_handle> rx_raw(sessions);
+    for (size_t i = 0; i < sessions; i++) {
+      tx_raw[i] = tx_handles[i].get();
+      rx_raw[i] = rx_handles[i].get();
+    }
+    sc.mid_stream(tx_raw.data(), rx_raw.data(), static_cast<int>(sessions));
+  }
+  int duration_s = sc.duration_s;
+  if (!duration_s && sc.mid_stream) duration_s = 5;
+  if (duration_s) std::this_thread::sleep_for(std::chrono::seconds(duration_s));
 
   for (size_t i = 0; i < sessions; i++) tx_workers[i].stop();
   for (size_t i = 0; i < sessions; i++) rx_workers[i].stop();

@@ -55,6 +55,12 @@ struct St20pDigestScenario {
   uint32_t convert_block_lines = 0;
   bool disable_nt_convert = false;
   bool ipmx = false;
+  /* TX on ports P and R, RX on ports 2 and 3, all multicast; needs 4 ports */
+  bool redundant = false;
+  /* streaming time after the rate window, 0 for none, or 5 s with mid_stream */
+  int duration_s = 0;
+  /* called after the rate window with every TX and RX session */
+  void (*mid_stream)(st20p_tx_handle* tx, st20p_rx_handle* rx, int sessions) = nullptr;
   /* called on each RX session after mtl_stop(), before st20p_rx_free() */
   void (*rx_check)(st20p_rx_handle handle) = nullptr;
 };
