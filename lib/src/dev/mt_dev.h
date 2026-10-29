@@ -10,6 +10,10 @@
 /* default desc nb for tx and rx */
 #define MT_DEV_RX_DESC (4096 / 2)
 #define MT_DEV_TX_DESC (4096 / 8)
+/* shallowest ice/iavf RX ring the L3 fit gives */
+#define MT_DEV_RX_DESC_MIN (4096 / 4)
+/* share of a socket's L3 that its ice/iavf RX rings' mbufs may take */
+#define MT_DEV_RX_L3_PERCENT (75)
 /* tx of a shaped port that frees sent mbufs each burst: 1024 chained video pkts, ~3.8 ms
  * at 1080p59.94, ride out a lost scheduler slice */
 #define MT_DEV_TX_DESC_DEEP (4096 / 2)
