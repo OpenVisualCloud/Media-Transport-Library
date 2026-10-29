@@ -1062,6 +1062,7 @@ void st20p_rx_digest_test(const St20pDigestScenario& sc) {
   }
 
   for (size_t i = 0; i < sessions; i++) {
+    if (sc.tx_check) sc.tx_check(tx_handles[i].get());
     tx_handles[i].reset();
     const int sent = mtl_test::tx_frames(raw_tx_ctxs[i]);
     info("%s, session %zu fb_send %d framerate %f:%f\n", __func__, i, sent, win.tx_fps[i],

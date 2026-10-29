@@ -63,6 +63,8 @@ struct St20pDigestScenario {
   void (*tx_created)(st20p_tx_handle handle) = nullptr;
   /* called after the rate window with every TX and RX session */
   void (*mid_stream)(st20p_tx_handle* tx, st20p_rx_handle* rx, int sessions) = nullptr;
+  /* called on each TX session after mtl_stop(), before st20p_tx_free() */
+  void (*tx_check)(st20p_tx_handle handle) = nullptr;
   /* called on each RX session after mtl_stop(), before st20p_rx_free() */
   void (*rx_check)(st20p_rx_handle handle) = nullptr;
 };
