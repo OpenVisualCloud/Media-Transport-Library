@@ -892,6 +892,7 @@ void st20p_rx_digest_test(const St20pDigestScenario& sc) {
       info("%s, session %zu ext_fb %p\n", __func__, i, raw_tx->ext_frames.data());
     }
 
+    if (sc.tx_created) sc.tx_created(tx_handles[i].get());
     populate_tx_frames(raw_tx, tx_handles[i].get(), spec, sc);
     if (::testing::Test::HasFatalFailure()) return;
 

@@ -59,6 +59,8 @@ struct St20pDigestScenario {
   bool redundant = false;
   /* streaming time after the rate window, 0 for none, or 5 s with mid_stream */
   int duration_s = 0;
+  /* called on each TX session after st20p_tx_create(), before its first frame */
+  void (*tx_created)(st20p_tx_handle handle) = nullptr;
   /* called after the rate window with every TX and RX session */
   void (*mid_stream)(st20p_tx_handle* tx, st20p_rx_handle* rx, int sessions) = nullptr;
   /* called on each RX session after mtl_stop(), before st20p_rx_free() */
