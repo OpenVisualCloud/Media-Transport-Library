@@ -38,6 +38,8 @@ struct st20p_rx_digest_test_para {
   uint32_t convert_block_lines;
   bool disable_nt_convert;
   bool ipmx;
+  /* the IPMX flag on RX only: a plain ST 2110 sender into an IPMX receiver */
+  bool ipmx_rx_only;
   /* TX on ports P and R, RX on ports 2 and 3, all multicast; needs 4 ports */
   bool redundant;
   /* streaming time, 0 for 10 s */
