@@ -55,6 +55,8 @@ struct St20pDigestScenario {
   uint32_t convert_block_lines = 0;
   bool disable_nt_convert = false;
   bool ipmx = false;
+  /* the IPMX flag on RX only: a plain ST 2110 sender into an IPMX receiver */
+  bool ipmx_rx_only = false;
   /* TX on ports P and R, RX on ports 2 and 3, all multicast; needs 4 ports */
   bool redundant = false;
   /* streaming time after the rate window, 0 for none, or 5 s with mid_stream */

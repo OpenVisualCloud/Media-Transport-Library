@@ -55,7 +55,7 @@ Keep `fuzz-corpus/` from one run to the next. Each run starts from it and adds e
 
 - `fuzz.sh run` writes the output of each target to `fuzz-report/<target>.log`, and each input that caused a fault to `fuzz-report/<target>/`.
 - An RX target writes the MTL and DPDK logs at the level `DEBUG` to `stderr`. They show the `MTL:` lines for the payload type and SSRC mismatches, the redundant packets and the enqueue failures.
-- `mt_rtcp_tx_parse_fuzz` sets the MTL log level to `CRIT`. `st40_ancillary_helpers_fuzz` writes no log.
+- `mt_rtcp_tx_parse_fuzz` and `ipmx_sr_parse_fuzz` set the MTL log level to `CRIT`. `st40_ancillary_helpers_fuzz` writes no log.
 
 ## Pytest
 

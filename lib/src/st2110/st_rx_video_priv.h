@@ -7,6 +7,9 @@
 
 #include "../datapath/mt_queue.h"
 #include "../ipmx/ipmx.h"
+#ifdef MTL_HAS_IPMX
+#include "../ipmx/ipmx_sr_rx.h"
+#endif
 #include "../mt_log.h"
 #include "st_rx_video_session.h"
 

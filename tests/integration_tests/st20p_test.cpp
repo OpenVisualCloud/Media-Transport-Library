@@ -966,7 +966,7 @@ void st20p_rx_digest_test(const St20pDigestScenario& sc) {
       }
     }
     if (sc.vsync) ops_rx.flags |= ST20P_RX_FLAG_ENABLE_VSYNC;
-    if (sc.ipmx) ops_rx.flags |= ST20P_RX_FLAG_IPMX;
+    if (sc.ipmx || sc.ipmx_rx_only) ops_rx.flags |= ST20P_RX_FLAG_IPMX;
     if (sc.pkt_convert) ops_rx.flags |= ST20P_RX_FLAG_PKT_CONVERT;
     if (sc.rx_auto_detect) {
       ops_rx.flags |= ST20P_RX_FLAG_AUTO_DETECT;

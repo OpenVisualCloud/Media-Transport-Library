@@ -2489,6 +2489,18 @@ static __rte_always_inline void rv_visit_features(struct mtl_main_impl* impl,
   if (s->ops.flags & ST20_RX_FLAG_ENABLE_RTCP) rv_send_nack(s);
 }
 
+#ifdef MTL_HAS_IPMX
+/* reads the SRs of each port, after the media bursts that gave their SSRC; true when
+ * one came */
+static bool rv_ipmx_sr_poll(struct st_rx_video_session_impl* s) {
+  bool got = false;
+
+  for (int s_port = 0; s_port < s->ops.num_port; s_port++)
+    if (ipmx_sr_rx_poll(s, s_port)) got = true;
+  return got;
+}
+#endif
+
 static int rv_session_visit(struct mtl_main_impl* impl,
                             struct st_rx_video_session_impl* s) {
   struct rte_mbuf* mbuf[s->rx_burst_size];
@@ -2507,9 +2519,15 @@ static int rv_session_visit(struct mtl_main_impl* impl,
     if (check_err_status < 0) {
       dbg("%s(%d,%d), burst fail %d\n", __func__, s->idx, s_port, check_err_status);
     }
+#ifdef MTL_HAS_IPMX
+    if (s->ipmx_sr) ipmx_sr_rx_media(s->ipmx_sr, s_port, mbuf[rv - 1]);
+#endif
     rte_pktmbuf_free_bulk(&mbuf[0], rv);
     done = false;
   }
+#ifdef MTL_HAS_IPMX
+  if (s->ipmx_sr && rv_ipmx_sr_poll(s)) done = false;
+#endif
 
   rv_dma_submit(s);
   rv_visit_features(impl, s);
