@@ -86,6 +86,7 @@ unit_sources = [
   'fmt/cvt_test.cpp',
   'fmt/st_fmt_api_test.cpp',
   'fmt/st_fmt_test.cpp',
+  'fmt/st_gbrp8_test.cpp',
   'session/st40_harness.c',
   'session/st40_tx_test_harness.c',
   'session/st40/redundancy_test.cpp',
