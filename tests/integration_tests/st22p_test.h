@@ -1,0 +1,44 @@
+/* SPDX-License-Identifier: BSD-3-Clause
+ * Copyright(c) 2026 Intel Corporation
+ */
+
+/* The st22p TX to RX SHA digest test, shared with the IPMX st22p cases in ipmx/. */
+
+#pragma once
+
+#include <vector>
+
+#include "tests.hpp"
+
+struct St22pStreamSpec {
+  enum st_fps fps = ST_FPS_P59_94;
+  int width = 1920;
+  int height = 1080;
+  enum st_frame_fmt fmt = ST_FRAME_FMT_YUV422PLANAR10LE;
+  enum st22_codec codec = ST22_CODEC_JPEGXS;
+  int compress_ratio = 10;
+};
+
+struct St22pDigestScenario {
+  std::vector<St22pStreamSpec> streams;
+  int fail_interval = 0;
+  int timeout_interval = 0;
+  int timeout_ms = 0;
+  int rand_ratio = 0;
+  bool check_fps = true;
+  bool user_timestamp = false;
+  bool vsync = true;
+  bool rtcp = false;
+  float rtcp_loss = 0.002f; /* simulated RX loss rate of a burst */
+  uint16_t rtcp_burst = 1;  /* most packets in one burst */
+  bool tx_ext = false;
+  bool rx_ext = false;
+  bool interlace = false;
+  uint32_t ssrc = 0;
+  bool block_get = false;
+  bool codec_block_get = false;
+  bool derive = false;
+  bool ipmx = false;
+};
+
+void st22p_rx_digest_test(const St22pDigestScenario& sc);

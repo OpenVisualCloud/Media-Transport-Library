@@ -2,6 +2,8 @@
  * Copyright(c) 2022 Intel Corporation
  */
 
+#include "st22p_test.h"
+
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -125,36 +127,6 @@ std::vector<tests_context*> collect_ctxs(const SessionVec& sessions) {
   for (const auto& s : sessions) ptrs.push_back(s.ctx.get());
   return ptrs;
 }
-
-struct St22pStreamSpec {
-  enum st_fps fps = ST_FPS_P59_94;
-  int width = 1920;
-  int height = 1080;
-  enum st_frame_fmt fmt = ST_FRAME_FMT_YUV422PLANAR10LE;
-  enum st22_codec codec = ST22_CODEC_JPEGXS;
-  int compress_ratio = 10;
-};
-
-struct St22pDigestScenario {
-  std::vector<St22pStreamSpec> streams;
-  int fail_interval = 0;
-  int timeout_interval = 0;
-  int timeout_ms = 0;
-  int rand_ratio = 0;
-  bool check_fps = true;
-  bool user_timestamp = false;
-  bool vsync = true;
-  bool rtcp = false;
-  float rtcp_loss = 0.002f; /* simulated RX loss rate of a burst */
-  uint16_t rtcp_burst = 1;  /* most packets in one burst */
-  bool tx_ext = false;
-  bool rx_ext = false;
-  bool interlace = false;
-  uint32_t ssrc = 0;
-  bool block_get = false;
-  bool codec_block_get = false;
-  bool derive = false;
-};
 
 constexpr uint32_t kSt22SizeTagMagic = 0x53543232U;
 
@@ -950,7 +922,7 @@ static void test_st22p_rx_frame_thread(St22pContext* s) {
   dbg("%s(%d), stop\n", __func__, s->idx);
 }
 
-static void st22p_rx_digest_test(const St22pDigestScenario& sc) {
+void st22p_rx_digest_test(const St22pDigestScenario& sc) {
   auto ctx = st_test_ctx();
   auto st = ctx->handle;
 
@@ -1014,6 +986,7 @@ static void st22p_rx_digest_test(const St22pDigestScenario& sc) {
     }
     if (sc.user_timestamp) ops_tx.flags |= ST22P_TX_FLAG_USER_TIMESTAMP;
     if (sc.vsync) ops_tx.flags |= ST22P_TX_FLAG_ENABLE_VSYNC;
+    if (sc.ipmx) ops_tx.flags |= ST22P_TX_FLAG_IPMX;
     if (sc.tx_ext) ops_tx.flags |= ST22P_TX_FLAG_EXT_FRAME;
     if (sc.rtcp) {
       ops_tx.flags |= ST22P_TX_FLAG_ENABLE_RTCP;
@@ -1097,6 +1070,7 @@ static void st22p_rx_digest_test(const St22pDigestScenario& sc) {
       ops_rx.flags |= ST22P_RX_FLAG_BLOCK_GET;
     }
     if (sc.vsync) ops_rx.flags |= ST22P_RX_FLAG_ENABLE_VSYNC;
+    if (sc.ipmx) ops_rx.flags |= ST22P_RX_FLAG_IPMX;
     if (sc.rx_ext) {
       ops_rx.flags |= ST22P_RX_FLAG_EXT_FRAME;
       ops_rx.query_ext_frame = test_st22p_rx_query_ext_frame;

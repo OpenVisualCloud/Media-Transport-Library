@@ -509,6 +509,8 @@ static int tv_st22_ops_check(struct st22_tx_ops* ops) {
     return -EINVAL;
   }
 
+  if (ops->flags & ST22_TX_FLAG_IPMX) return ipmx_st22_tx_ops_check(ops);
+
   return 0;
 }
 
@@ -1131,6 +1133,7 @@ static void tv_st22_to_st20_ops(struct st22_tx_ops* ops, struct st20_tx_ops* st2
   }
   if (ops->flags & ST22_TX_FLAG_DISABLE_BULK)
     st20_ops->flags |= ST20_TX_FLAG_DISABLE_BULK;
+  if (ops->flags & ST22_TX_FLAG_IPMX) st20_ops->flags |= ST20_TX_FLAG_IPMX;
   st20_ops->pacing = ops->pacing;
   if (ST22_TYPE_RTP_LEVEL == ops->type)
     st20_ops->type = ST20_TYPE_RTP_LEVEL;
