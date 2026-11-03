@@ -14,6 +14,11 @@
  *   tx_rx_1080p         the test codec, which writes a synthetic header
  *                       (ipmx_jxs_test_header.cpp) with the SHA after it; RX checks
  *                       every SHA
+ *   tx_rx_1080p_redundant  the same over ST 2022-7, TX on ports P and R, RX on ports
+ *                       2 and 3: with IPMX SRs on both legs, both legs still deliver
+ *                       every frame with its SHA; skipped with fewer than 4 ports. No
+ *                       st22 SR receive yet, the SR content is pinned by the unit
+ *                       cases tests/unit/ipmx/ipmx_st22_sr_test.cpp
  *   tx_rx_svt_1080p_*   the real SVT-JPEG-XS plugin at 3 and 4 bpp; lossy, no SHA.
  *                       Skipped unless the plugin is loaded (KAHAWAI_CFG_PATH) and
  *                       SVT_JXS_MTL_PLUGIN_CONFIG names an IPMX config whose
@@ -31,6 +36,7 @@
 
 #include "log.h"
 #include "st22p_test.h"
+#include "test_harness.hpp"
 
 #define IPMX_ST22P_UDP_PORT (16000)
 #define IPMX_ST22P_PAYLOAD_TYPE (114)
@@ -112,6 +118,21 @@ TEST(Ipmx_st22p, create_reject_rx_disable_boxes) {
 TEST(Ipmx_st22p, tx_rx_1080p) {
   St22pDigestScenario para;
   para.ipmx = true;
+
+  para.streams = {
+      {ST_FPS_P59_94, 1920, 1080, ST_FRAME_FMT_GBRPLANAR8, ST22_CODEC_JPEGXS, 10}};
+  st22p_rx_digest_test(para);
+}
+
+/* tx_rx_1080p over ST 2022-7: with IPMX SRs on both legs, both legs still deliver every
+ * frame, RX merges them and checks every SHA; the SR content is in the unit cases */
+MTL_NEEDS(Ipmx_st22p, tx_rx_1080p_redundant, "cross_pf_quad");
+TEST(Ipmx_st22p, tx_rx_1080p_redundant) {
+  MTL_TEST_REQUIRE_PORTS(st_test_ctx(), 4);
+
+  St22pDigestScenario para;
+  para.ipmx = true;
+  para.redundant = true;
 
   para.streams = {
       {ST_FPS_P59_94, 1920, 1080, ST_FRAME_FMT_GBRPLANAR8, ST22_CODEC_JPEGXS, 10}};

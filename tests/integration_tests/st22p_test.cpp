@@ -951,7 +951,7 @@ void st22p_rx_digest_test(const St22pDigestScenario& sc) {
   auto st = ctx->handle;
 
   /* All GTEST_SKIP() precondition checks MUST precede plugin state mutation. */
-  MTL_TEST_REQUIRE_PORTS(ctx, 2);
+  MTL_TEST_REQUIRE_PORTS(ctx, sc.redundant ? 4 : 2);
   if (sc.tx_ext || sc.rx_ext) MTL_TEST_REQUIRE_IOVA_VA(ctx);
   uint64_t tx_bps = 0;
   for (const auto& s : sc.streams) {
@@ -996,7 +996,8 @@ void st22p_rx_digest_test(const St22pDigestScenario& sc) {
 
     struct st22p_tx_ops ops_tx;
     st22p_tx_ops_init(s.ctx.get(), &ops_tx);
-    mtl_test::fill_tx_port(ops_tx.port, ctx, udp_port, ST22P_TEST_PAYLOAD_TYPE, sc.ssrc);
+    mtl_test::fill_tx_port(ops_tx.port, ctx, udp_port, ST22P_TEST_PAYLOAD_TYPE, sc.ssrc,
+                           sc.redundant);
     ops_tx.width = stream.width;
     ops_tx.height = stream.height;
     ops_tx.fps = stream.fps;
@@ -1084,7 +1085,8 @@ void st22p_rx_digest_test(const St22pDigestScenario& sc) {
 
     struct st22p_rx_ops ops_rx;
     st22p_rx_ops_init(s.ctx.get(), &ops_rx);
-    mtl_test::fill_rx_port(ops_rx.port, ctx, udp_port, ST22P_TEST_PAYLOAD_TYPE, sc.ssrc);
+    mtl_test::fill_rx_port(ops_rx.port, ctx, udp_port, ST22P_TEST_PAYLOAD_TYPE, sc.ssrc,
+                           sc.redundant);
     ops_rx.width = stream.width;
     ops_rx.height = stream.height;
     ops_rx.fps = stream.fps;
@@ -1138,7 +1140,7 @@ void st22p_rx_digest_test(const St22pDigestScenario& sc) {
 
     struct st_queue_meta meta = {};
     EXPECT_GE(st22p_rx_get_queue_meta(s.handle.get(), &meta), 0);
-    EXPECT_EQ(meta.num_port, 1);
+    EXPECT_EQ(meta.num_port, ops_rx.port.num_port);
   }
 
   EXPECT_GE(mtl_guard.start(), 0);

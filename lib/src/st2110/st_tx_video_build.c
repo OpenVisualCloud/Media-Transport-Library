@@ -1976,6 +1976,12 @@ static __rte_always_inline void tv_st22_build_pkts(struct st_tx_video_session_im
   bool send_r = b->send_r;
   unsigned int bulk = b->n;
 
+#ifdef MTL_HAS_IPMX
+  if (s->ipmx_sr && !s->st20_pkt_idx) {
+    ipmx_sr_tx_set_frame_size(pkts[0], st22_info->cur_frame_size);
+    if (send_r) ipmx_sr_tx_set_frame_size(pkts_r[0], st22_info->cur_frame_size);
+  }
+#endif
   for (unsigned int i = 0; i < bulk; i++) {
     if (s->st20_pkt_idx >= st22_info->st22_total_pkts) {
       dbg("%s(%d), pad on pkt %d\n", __func__, s->idx, s->st20_pkt_idx);
