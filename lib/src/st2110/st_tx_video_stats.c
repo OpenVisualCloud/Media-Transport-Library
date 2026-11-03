@@ -32,6 +32,7 @@ struct tv_stat_dump {
   uint32_t max_next_frame_us;
   uint32_t max_notify_frame_us;
 #ifdef MTL_HAS_IPMX
+  uint32_t ipmx_pih_fail;
   bool ipmx_sr_on;
   struct ipmx_sr_stats ipmx_sr;
 #endif
@@ -98,6 +99,8 @@ static void tv_stat_collect(struct st_tx_video_sessions_mgr* mgr,
   s->stat_max_next_frame_us = 0;
   s->stat_max_notify_frame_us = 0;
 #ifdef MTL_HAS_IPMX
+  d->ipmx_pih_fail = s->stat_ipmx_pih_fail;
+  s->stat_ipmx_pih_fail = 0;
   d->ipmx_sr_on = s->ipmx_sr != NULL;
   if (s->ipmx_sr) ipmx_sr_stat_take(s->ipmx_sr, &d->ipmx_sr);
 #endif
@@ -301,6 +304,10 @@ static void tv_stat_log(const struct tv_stat_dump* dump) {
   tv_stat_log_frames(dump);
   tv_stat_log_time(dump);
 #ifdef MTL_HAS_IPMX
+  if (dump->ipmx_pih_fail) {
+    notice("TX_VIDEO_SESSION(%d,%d): ipmx jpeg xs header check dropped frames %u\n",
+           dump->m_idx, dump->idx, dump->ipmx_pih_fail);
+  }
   if (dump->ipmx_sr_on) ipmx_sr_stat_log(&dump->ipmx_sr, dump->m_idx, dump->idx);
 #endif
 }

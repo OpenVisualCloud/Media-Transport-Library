@@ -39,6 +39,8 @@ struct St22pDigestScenario {
   bool codec_block_get = false;
   bool derive = false;
   bool ipmx = false;
+  enum st_plugin_device device = ST_PLUGIN_DEVICE_TEST;
+  bool no_digest = false; /* a real, lossy codec: RX checks no SHA */
 };
 
 void st22p_rx_digest_test(const St22pDigestScenario& sc);
