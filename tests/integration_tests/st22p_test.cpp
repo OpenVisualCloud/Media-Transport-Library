@@ -1099,7 +1099,7 @@ void st22p_rx_digest_test(const St22pDigestScenario& sc) {
       ops_rx.flags |= ST22P_RX_FLAG_BLOCK_GET;
     }
     if (sc.vsync) ops_rx.flags |= ST22P_RX_FLAG_ENABLE_VSYNC;
-    if (sc.ipmx) ops_rx.flags |= ST22P_RX_FLAG_IPMX;
+    if (sc.ipmx || sc.ipmx_rx_only) ops_rx.flags |= ST22P_RX_FLAG_IPMX;
     if (sc.rx_ext) {
       ops_rx.flags |= ST22P_RX_FLAG_EXT_FRAME;
       ops_rx.query_ext_frame = test_st22p_rx_query_ext_frame;
@@ -1156,6 +1156,11 @@ void st22p_rx_digest_test(const St22pDigestScenario& sc) {
 
   for (auto& w : workers) w.stop();
   EXPECT_GE(mtl_guard.stop(), 0);
+
+  if (sc.tx_check)
+    for (auto& s : tx) sc.tx_check(s.handle.get());
+  if (sc.rx_check)
+    for (auto& s : rx) sc.rx_check(s.handle.get());
 
   for (size_t i = 0; i < sessions; i++) {
     const double nominal_fps = st_frame_rate(sc.streams[i].fps);

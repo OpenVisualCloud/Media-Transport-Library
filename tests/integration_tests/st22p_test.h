@@ -39,9 +39,15 @@ struct St22pDigestScenario {
   bool codec_block_get = false;
   bool derive = false;
   bool ipmx = false;
+  /* the IPMX flag on RX only: a plain ST 2110 sender into an IPMX receiver */
+  bool ipmx_rx_only = false;
   bool redundant = false; /* ST 2022-7: TX on ports P and R, RX on ports 2 and 3 */
   enum st_plugin_device device = ST_PLUGIN_DEVICE_TEST;
   bool no_digest = false; /* a real, lossy codec: RX checks no SHA */
+  /* called on each TX session after mtl_stop(), before st22p_tx_free() */
+  void (*tx_check)(st22p_tx_handle handle) = nullptr;
+  /* called on each RX session after mtl_stop(), before st22p_rx_free() */
+  void (*rx_check)(st22p_rx_handle handle) = nullptr;
 };
 
 void st22p_rx_digest_test(const St22pDigestScenario& sc);
