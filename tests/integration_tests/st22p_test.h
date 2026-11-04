@@ -44,6 +44,8 @@ struct St22pDigestScenario {
   bool redundant = false; /* ST 2022-7: TX on ports P and R, RX on ports 2 and 3 */
   enum st_plugin_device device = ST_PLUGIN_DEVICE_TEST;
   bool no_digest = false; /* a real, lossy codec: RX checks no SHA */
+  /* called after the rate window with every TX and RX session, then 5 s more */
+  void (*mid_stream)(st22p_tx_handle* tx, st22p_rx_handle* rx, int sessions) = nullptr;
   /* called on each TX session after mtl_stop(), before st22p_tx_free() */
   void (*tx_check)(st22p_tx_handle handle) = nullptr;
   /* called on each RX session after mtl_stop(), before st22p_rx_free() */

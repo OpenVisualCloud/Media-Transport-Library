@@ -1065,6 +1065,10 @@ void st22p_rx_digest_test(const St22pDigestScenario& sc) {
     rx.emplace_back();
     auto& s = rx.back();
     s.ctx = make_st22p_context(ctx, static_cast<int>(i), ST22_TEST_SHA_HIST_NUM);
+    /* an ST 2022-7 RX keeps 2 frames open (ST_RX_VIDEO_REDUNDANT_SLOT_NUM) out of the
+     * same framebuffers: one more, so a slow decode does not empty the pool and skip a
+     * frame under the IPMX frame count check */
+    if (sc.ipmx && sc.redundant) s.ctx->fb_cnt++;
     s.ctx->no_digest = sc.no_digest;
     s.ctx->width = stream.width;
     s.ctx->height = stream.height;
@@ -1154,6 +1158,17 @@ void st22p_rx_digest_test(const St22pDigestScenario& sc) {
   EXPECT_TRUE(win.warmed_up);
   EXPECT_TRUE(win.complete);
 
+  if (sc.mid_stream) {
+    std::vector<st22p_tx_handle> tx_raw(sessions);
+    std::vector<st22p_rx_handle> rx_raw(sessions);
+    for (size_t i = 0; i < sessions; i++) {
+      tx_raw[i] = tx[i].handle.get();
+      rx_raw[i] = rx[i].handle.get();
+    }
+    sc.mid_stream(tx_raw.data(), rx_raw.data(), static_cast<int>(sessions));
+    std::this_thread::sleep_for(std::chrono::seconds(5));
+  }
+
   for (auto& w : workers) w.stop();
   EXPECT_GE(mtl_guard.stop(), 0);
 
@@ -1187,10 +1202,14 @@ void st22p_rx_digest_test(const St22pDigestScenario& sc) {
     EXPECT_EQ(mtl_test::relaxed_load(&rx[i].ctx->sha_fail_cnt), 0);
     /* IPMX TX drops a frame that fails its header check. At stop, frames the app put
      * may still sit in the TX pipeline (encode, send: up to its framebuffers) and
-     * frames already decoded in the RX pipeline (up to its framebuffers), plus the one
-     * on the wire */
+     * frames already decoded in the RX pipeline (up to its framebuffers, the extra
+     * ST 2022-7 one above included), plus the one on the wire. With ST 2022-7 the RX
+     * also keeps a second frame open (ST_RX_VIDEO_REDUNDANT_SLOT_NUM), and the first
+     * frame, joined mid-frame, is lost too: a single-leg run has margin for it, an
+     * ST 2022-7 one does not */
     if (sc.ipmx) {
-      EXPECT_NEAR(rx_fb_rec, tx_fb_send, tx[i].ctx->fb_cnt + rx[i].ctx->fb_cnt + 1);
+      EXPECT_NEAR(rx_fb_rec, tx_fb_send,
+                  tx[i].ctx->fb_cnt + rx[i].ctx->fb_cnt + 1 + (sc.redundant ? 2 : 0));
     }
     if (sc.interlace) {
       EXPECT_EQ(rx[i].ctx->interlace_meta_fail_cnt.load(std::memory_order_relaxed), 0);
