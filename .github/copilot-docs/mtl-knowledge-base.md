@@ -262,10 +262,14 @@ On that RX frame write path a session with a pkt lcore keeps `mt_memcpy()` for t
   v210 widths that are no multiple of 3 (1280, 2048, 4096) have no whole-byte lines at all: `st_frame_least_linesize()` is 0.
 - It falls back to one plain `convert_func()` call for another width, a zero least linesize, padded destination lines, a destination plane or block start off a cache line (the Cr plane of a contiguous 720x486 yuv422p10le frame), or a scratch short of one block.
   A sub-cache-line block tail goes through `mt_memcpy()`, a short last block covers heights such as 540 and 486, and padded source lines are fine.
-- The scratch is a per-session `struct st_frame_nt_scratch` (`nt_scratch` in `st20p_tx_ctx` / `st20p_rx_ctx`): `st_frame_nt_scratch_init()` takes it from `mt_rte_zmalloc_socket()` on the session socket at create, 8 output lines (`st_frame_nt_scratch_size()`, 38,400 B for 1080p 422be10), 16-byte aligned for `_mm_load_si128`; `st_frame_nt_scratch_uinit()` frees it.
+- The scratch is a per-session `struct st_frame_nt_scratch` (`nt_scratch` in `st20p_tx_ctx` / `st20p_rx_ctx`): `st_frame_nt_scratch_init()` takes it from `mt_rte_zmalloc_socket()` on the session socket, 8 output lines (`st_frame_nt_scratch_size()`, 38,400 B for 1080p 422be10), 16-byte aligned for `_mm_load_si128`; `st_frame_nt_scratch_uinit()` frees it.
   Its `busy` word guards it with one CAS per `st_frame_convert_nt()`: a second app thread that breaks the one-thread-per-session model converts with ordinary stores instead of corrupting it.
-  None is allocated without the Sapphire Rapids tuning, with `ST20P_TX_FLAG_DISABLE_NT_CONVERT` / `ST20P_RX_FLAG_DISABLE_NT_CONVERT`, for a session with no internal converter or an unsupported width, or for RX `AUTO_DETECT`, whose width is unknown at create, so it always converts with ordinary stores.
-- Output is byte-identical to the stock converters, and the converter call count shows which path ran (`*St20p*NtConvert*`, `*St20p*NtScratch*` in `tests/unit/pipeline/st20p_nt_convert_test.cpp`).
+  A session gets one at create for its internal converter.
+  A TX derive session with a 422be10 frame gets one only from its first `st20p_tx_convert_block()` with the tuning on and no `ST20P_TX_FLAG_DISABLE_NT_CONVERT`, allocated by `tx_st20p_block_scratch()` under the `busy` claim, so a session that never calls it takes no hugepage memory.
+  That call converts the app's own yuv422p10le or v210 lines block by block straight into the wire-format frame from `st20p_tx_get_frame()` (app thread, field lines on an interlaced session, error codes in `include/st_pipeline_api.h`).
+  None is allocated without the Sapphire Rapids tuning, with `ST20P_TX_FLAG_DISABLE_NT_CONVERT` / `ST20P_RX_FLAG_DISABLE_NT_CONVERT`, for any other session or an unsupported width, or for RX `AUTO_DETECT`, whose width is unknown at create; such a session converts with ordinary stores.
+  A failed allocation at create fails create; a failed one in `st20p_tx_convert_block()` warns once and is not retried, and the blocks convert with ordinary stores.
+- Output is byte-identical to the stock converters, and the converter call count shows which path ran (`*St20p*NtConvert*`, `*St20pTxConvertBlock*`, `*St20p*NtScratch*` in `tests/unit/pipeline/st20p_nt_convert_test.cpp`).
 
 ### NUMA Matters
 All DPDK allocations take `socket_id` from `mt_socket_id(impl, port)`. Socket mismatch → 2× DMA latency. Fallback: if preferred socket has no hugepages, allocate from any socket (logs warning).

@@ -11,6 +11,7 @@
 #include <string.h>
 
 #define st20_tx_create ut20p_tx_capture_create
+#define st_frame_nt_scratch_init ut20p_tx_nt_scratch_init
 #undef MTL_HAS_USDT
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-variable"
@@ -18,6 +19,7 @@
 #include "st2110/pipeline/st20_pipeline_tx.c"
 #pragma GCC diagnostic pop
 #undef st20_tx_create
+#undef st_frame_nt_scratch_init
 
 #include "common/ut_common.h"
 
@@ -29,9 +31,33 @@ struct ut20p_tx_ctx {
   bool blocking;
   uint8_t* frames_mem;
   struct st_frame_converter converter;
+  struct st_tx_video_session_handle_impl transport;
+  struct st_tx_video_session_impl* transport_session;
+  struct st_frame_trans* transport_frames;
 };
 
 #include "pipeline/st20p_tx_harness.h"
+
+/* the real one: st_convert.h declared it under the redirected name */
+int st_frame_nt_scratch_init(struct st_frame_nt_scratch* s,
+                             const struct st_frame_converter* converter,
+                             enum st_frame_fmt dst_fmt, uint32_t width, int socket_id);
+
+static bool ut20p_tx_nt_scratch_fail;
+
+int ut20p_tx_nt_scratch_init(struct st_frame_nt_scratch* s,
+                             const struct st_frame_converter* converter,
+                             enum st_frame_fmt dst_fmt, uint32_t width, int socket_id) {
+  if (!ut20p_tx_nt_scratch_fail)
+    return st_frame_nt_scratch_init(s, converter, dst_fmt, width, socket_id);
+  ut20p_tx_nt_scratch_fail = false;
+  memset(s, 0, sizeof(*s));
+  return -ENOMEM;
+}
+
+void ut20p_tx_fail_next_nt_scratch(void) {
+  ut20p_tx_nt_scratch_fail = true;
+}
 
 int ut20p_tx_init(void) {
   return ut_eal_init();
@@ -84,11 +110,14 @@ ut20p_tx_ctx* ut20p_tx_ctx_create(int framebuff_cnt) {
 
 void ut20p_tx_ctx_destroy(ut20p_tx_ctx* ctx) {
   if (!ctx) return;
+  ut20p_tx_nt_scratch_fail = false;
   if (ctx->blocking) {
     mt_pthread_mutex_destroy(&ctx->pipeline.block_wake_mutex);
     mt_pthread_cond_destroy(&ctx->pipeline.block_wake_cond);
   }
   st_frame_nt_scratch_uinit(&ctx->pipeline.nt_scratch);
+  free(ctx->transport_frames);
+  free(ctx->transport_session);
   free(ctx->frames_mem);
   free(ctx->framebuffs);
   free(ctx);
@@ -265,15 +294,28 @@ int ut20p_tx_transport_report_late(ut20p_tx_ctx* ctx, uint64_t epoch_skipped) {
 int ut20p_tx_ctx_set_wire_frames(ut20p_tx_ctx* ctx, const struct st20p_tx_ops* ops) {
   struct st20p_tx_ctx* p = &ctx->pipeline;
   const enum st_frame_fmt fmt = st_frame_fmt_from_transport(ops->transport_fmt);
+  const size_t linesize = RTE_MAX((size_t)ops->transport_linesize,
+                                  st_frame_least_linesize(fmt, ops->width, 0));
+  const uint32_t lines = ops->interlaced ? ops->height / 2 : ops->height;
   size_t size =
-      RTE_ALIGN_CEIL(st_frame_size(fmt, ops->width, ops->height, ops->interlaced), 64);
+      RTE_ALIGN_CEIL(RTE_MAX(st_frame_size(fmt, ops->width, ops->height, ops->interlaced),
+                             linesize * lines),
+                     64);
   size_t src_size = 0;
+
+  free(ctx->transport_frames);
+  free(ctx->transport_session);
+  free(ctx->frames_mem);
+  ctx->transport_frames = NULL;
+  ctx->transport_session = NULL;
+  ctx->frames_mem = NULL;
 
   p->ops.input_fmt = ops->input_fmt;
   p->ops.transport_fmt = ops->transport_fmt;
   p->ops.width = ops->width;
   p->ops.height = ops->height;
   p->ops.interlaced = ops->interlaced;
+  p->ops.transport_linesize = ops->transport_linesize;
   p->ops.flags = ops->flags;
   p->derive = st_frame_fmt_equal_transport(ops->input_fmt, ops->transport_fmt);
   if (!p->derive && !st_frame_get_converter(ops->input_fmt, fmt, &ctx->converter)) {
@@ -293,7 +335,7 @@ int ut20p_tx_ctx_set_wire_frames(ut20p_tx_ctx* ctx, const struct st20p_tx_ops* o
     dst->height = ops->height;
     dst->interlaced = ops->interlaced;
     dst->addr[0] = mem;
-    dst->linesize[0] = st_frame_least_linesize(fmt, ops->width, 0);
+    dst->linesize[0] = linesize;
     dst->buffer_size = dst->data_size =
         st_frame_size(fmt, ops->width, ops->height, ops->interlaced);
     if (!src_size) continue;
@@ -304,6 +346,17 @@ int ut20p_tx_ctx_set_wire_frames(ut20p_tx_ctx* ctx, const struct st20p_tx_ops* o
     fb->src.interlaced = ops->interlaced;
     st_frame_init_plane_single_src(&fb->src, mem + size, 0);
   }
+  /* what st20_tx_get_framebuffer() reads: the transport owns the wire frames */
+  ctx->transport_session = calloc(1, sizeof(*ctx->transport_session));
+  ctx->transport_frames = calloc(ctx->framebuff_cnt, sizeof(*ctx->transport_frames));
+  if (!ctx->transport_session || !ctx->transport_frames) return -ENOMEM;
+  for (int i = 0; i < ctx->framebuff_cnt; i++)
+    ctx->transport_frames[i].addr = ctx->framebuffs[i].dst.addr[0];
+  ctx->transport_session->st20_frames = ctx->transport_frames;
+  ctx->transport_session->st20_frames_cnt = ctx->framebuff_cnt;
+  ctx->transport.type = MT_HANDLE_TX_VIDEO;
+  ctx->transport.impl = ctx->transport_session;
+  p->transport = &ctx->transport;
   return tx_st20p_init_nt_scratch(p, &p->ops);
 }
 
@@ -317,6 +370,15 @@ size_t ut20p_tx_nt_scratch_size(const ut20p_tx_ctx* ctx) {
 
 void* ut20p_tx_nt_scratch(ut20p_tx_ctx* ctx) {
   return ctx->pipeline.nt_scratch.buf;
+}
+
+void ut20p_tx_hold_nt_scratch(ut20p_tx_ctx* ctx, bool hold) {
+  atomic_store_explicit(&ctx->pipeline.nt_scratch.busy, hold ? 1 : 0,
+                        memory_order_relaxed);
+}
+
+bool ut20p_tx_nt_scratch_held(const ut20p_tx_ctx* ctx) {
+  return atomic_load_explicit(&ctx->pipeline.nt_scratch.busy, memory_order_relaxed);
 }
 
 struct st_frame* ut20p_tx_wire_frame(ut20p_tx_ctx* ctx, int idx) {

@@ -396,6 +396,8 @@ Sample application code can be find in [tx_st20_pipeline_sample.c](../app/sample
 By default on Sapphire, Emerald and Granite Rapids Xeons and on Intel CPUs of family 19 and later (see `MTL_FLAG_SPR_TUNING_ON` and `MTL_FLAG_SPR_TUNING_OFF`), for `yuv422p10le`, and `v210` at a width that is a multiple of 48,
 to or from the 4:2:2 10-bit transport, the internal converter converts 8 lines at a time into a per-session scratch and streams each block to the frame with non-temporal stores, so the frame neither is read for ownership nor fills the cache.
 An RX frame converted this way comes back cold in cache: an application that reads it right after `st20p_rx_get_frame` reads it from DRAM. `ST20P_TX_FLAG_DISABLE_NT_CONVERT` and `ST20P_RX_FLAG_DISABLE_NT_CONVERT` switch a session back to ordinary stores.
+For a whole `yuv422p10le` or `v210` frame already in application memory, such as a stored or decoded picture, create a converting session with `ST20P_TX_FLAG_EXT_FRAME` and pass the frame to `st20p_tx_put_ext_frame`: the internal converter reads it in one pass with no copy, the frame needs no IOVA, and `notify_frame_done` is called before the function returns.
+An application that produces the lines a few at a time into a small buffer, for example a decoder or renderer writing into a cache-resident buffer, or that holds blocks in separate buffers, so that a whole source frame never exists, can instead create the session with the transport format as its input format and call `st20p_tx_convert_block` to convert each block straight into the frame from `st20p_tx_get_frame`.
 
 By default, the `st20p_tx_get_frame` and `st20p_rx_get_frame` functions operate in non-blocking mode, which means the function call will immediately return `NULL` if no frame is available.
 To switch to blocking mode, where the call will wait until a frame is ready for application use or one second timeout occurs, you must enable the `ST20P_TX_FLAG_BLOCK_GET` or `ST20P_RX_FLAG_BLOCK_GET` flag respectively during the session creation stage, and application can use `st20p_tx_wake_block`/`st20p_rx_wake_block` to wake up the waiting directly.
@@ -412,6 +414,8 @@ Each pipeline framebuffer carries a single `_Atomic` status field, and every sta
   (`framebuff_producer_idx`/`framebuff_consumer_idx`) and the get→process→put handoff assume this single-threaded,
   sequential usage. The st20p conversion scratch is guarded only so that an application that breaks this rule cannot
   corrupt it: a conversion that finds the scratch in use converts with ordinary stores.
+  For `st20p_tx_convert_block` the same holds: call it from the app thread that gets and puts the session's frames, one
+  call at a time.
 - **Synchronous lower-layer callbacks.** The transport-layer callbacks driven from the data-plane tasklet — for example
   `frame_ready`, `packet_convert`, `frame_done`, and `query_ext_frame` — are assumed to run synchronously and to
   completion within their single owning tasklet thread. Under this assumption each pipeline stage has exactly one
