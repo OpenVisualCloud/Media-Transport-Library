@@ -990,8 +990,8 @@ int st_frame_nt_scratch_init(struct st_frame_nt_scratch* s,
   if (!size) return 0;
   s->buf = mt_rte_zmalloc_socket(size, socket_id);
   if (!s->buf) {
-    err("%s, %" PRIu64 " bytes for %s malloc fail\n", __func__, size,
-        st_frame_fmt_name(dst_fmt));
+    warn("%s, %" PRIu64 " bytes for %s malloc fail\n", __func__, size,
+         st_frame_fmt_name(dst_fmt));
     return -ENOMEM;
   }
   s->size = size;
