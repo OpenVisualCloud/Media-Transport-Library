@@ -44,7 +44,15 @@ struct St22pDigestScenario {
   bool redundant = false; /* ST 2022-7: TX on ports P and R, RX on ports 2 and 3 */
   enum st_plugin_device device = ST_PLUGIN_DEVICE_TEST;
   bool no_digest = false; /* a real, lossy codec: RX checks no SHA */
-  /* called after the rate window with every TX and RX session, then 5 s more */
+  /* streaming time after the rate window, 0 for none, or 5 s with mid_stream */
+  int duration_s = 0;
+  /* RX framebuffers, 0 is ST22_TEST_SHA_HIST_NUM; each widens the IPMX frame budget */
+  int rx_fb_cnt = 0;
+  /* fills each TX framebuffer instead of random data and its SHA; needs no_digest */
+  void (*tx_fill)(uint8_t* fb, uint32_t width, uint32_t height) = nullptr;
+  /* called on each RX frame before st22p_rx_put_frame() */
+  void (*rx_frame)(struct st_frame* frame) = nullptr;
+  /* called after the rate window with every TX and RX session */
   void (*mid_stream)(st22p_tx_handle* tx, st22p_rx_handle* rx, int sessions) = nullptr;
   /* called on each TX session after mtl_stop(), before st22p_tx_free() */
   void (*tx_check)(st22p_tx_handle handle) = nullptr;

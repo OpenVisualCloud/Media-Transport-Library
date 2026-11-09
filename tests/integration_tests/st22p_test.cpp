@@ -58,6 +58,7 @@ struct St22pContext : public tests_context {
   std::atomic<int> second_field_cnt{0};
   std::atomic<int> interlace_meta_fail_cnt{0};
   bool no_digest = false;
+  void (*rx_frame)(struct st_frame* frame) = nullptr;
 };
 
 struct St22pContextDeleter {
@@ -807,13 +808,18 @@ static struct st_frame* st22p_get_frame_or_wait(St22pContext* s, GetFn&& get_fn)
   return frame;
 }
 
-static void populate_st22p_tx_sha(St22pContext* ctx, st22p_tx_handle handle,
-                                  bool tx_ext) {
+static void populate_st22p_tx_sha(St22pContext* ctx, st22p_tx_handle handle, bool tx_ext,
+                                  void (*tx_fill)(uint8_t* fb, uint32_t width,
+                                                  uint32_t height) = nullptr) {
   const size_t frame_size = ctx->frame_size;
   for (int frame = 0; frame < ST22_TEST_SHA_HIST_NUM; frame++) {
     uint8_t* fb = tx_ext ? (ctx->ext_frames.data() + frame * frame_size)
                          : (uint8_t*)st22p_tx_get_fb_addr(handle, frame);
     ASSERT_NE(fb, nullptr);
+    if (tx_fill) {
+      tx_fill(fb, ctx->width, ctx->height);
+      continue;
+    }
     st_test_rand_data(fb, frame_size,
                       static_cast<uint8_t>(ctx->idx * ST22_TEST_SHA_HIST_NUM + frame));
     SHA256((unsigned char*)fb, frame_size, ctx->shas[frame]);
@@ -937,6 +943,7 @@ static void test_st22p_rx_frame_thread(St22pContext* s) {
       test_sha_dump("st22p_rx_error_sha", sha);
       atomic_inc(s->sha_fail_cnt);
     }
+    if (s->rx_frame) s->rx_frame(frame);
     st22p_rx_put_frame(handle, frame);
     if (in_use && !in_use->exchange(false, std::memory_order_acq_rel)) {
       atomic_inc(s->incomplete_frame_cnt);
@@ -1041,7 +1048,7 @@ void st22p_rx_digest_test(const St22pDigestScenario& sc) {
       info("%s, session %zu tx ext_frames %p\n", __func__, i, s.ctx->ext_frames.data());
     }
 
-    populate_st22p_tx_sha(s.ctx.get(), s.handle.get(), sc.tx_ext);
+    populate_st22p_tx_sha(s.ctx.get(), s.handle.get(), sc.tx_ext, sc.tx_fill);
     if (::testing::Test::HasFatalFailure()) return;
 
     set_handle(s.ctx.get(), s.handle.get());
@@ -1064,12 +1071,14 @@ void st22p_rx_digest_test(const St22pDigestScenario& sc) {
 
     rx.emplace_back();
     auto& s = rx.back();
-    s.ctx = make_st22p_context(ctx, static_cast<int>(i), ST22_TEST_SHA_HIST_NUM);
+    s.ctx = make_st22p_context(ctx, static_cast<int>(i),
+                               sc.rx_fb_cnt ? sc.rx_fb_cnt : ST22_TEST_SHA_HIST_NUM);
     /* an ST 2022-7 RX keeps 2 frames open (ST_RX_VIDEO_REDUNDANT_SLOT_NUM) out of the
      * same framebuffers: one more, so a slow decode does not empty the pool and skip a
      * frame under the IPMX frame count check */
     if (sc.ipmx && sc.redundant) s.ctx->fb_cnt++;
     s.ctx->no_digest = sc.no_digest;
+    s.ctx->rx_frame = sc.rx_frame;
     s.ctx->width = stream.width;
     s.ctx->height = stream.height;
     s.ctx->fmt = stream.fmt;
@@ -1166,8 +1175,10 @@ void st22p_rx_digest_test(const St22pDigestScenario& sc) {
       rx_raw[i] = rx[i].handle.get();
     }
     sc.mid_stream(tx_raw.data(), rx_raw.data(), static_cast<int>(sessions));
-    std::this_thread::sleep_for(std::chrono::seconds(5));
   }
+  int duration_s = sc.duration_s;
+  if (!duration_s && sc.mid_stream) duration_s = 5;
+  if (duration_s) std::this_thread::sleep_for(std::chrono::seconds(duration_s));
 
   for (auto& w : workers) w.stop();
   EXPECT_GE(mtl_guard.stop(), 0);
