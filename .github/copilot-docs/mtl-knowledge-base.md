@@ -239,15 +239,18 @@ If `rte_eth_tx_burst()` returns fewer than requested:
 ### Copy Primitive
 Every copy in `lib/` goes through `mt_memcpy()` (`mt_util.h`, `static inline`), never `rte_memcpy` and never a bare `memcpy` in new code. Its one line selects the backend for the whole library, so a change of copy primitive is a one-line change with no call-site churn.
 Today that backend is libc `memcpy`: glibc reads the CPU at load time and picks an AVX-512, AVX2 or ERMS path, `rte_memcpy` is fixed to the path DPDK was built for, and `rte_memcpy` measured slower on the RX frame write path. `mtl_memcpy()` is the public API over the same call.
-Two paths stream whole cache lines with non-temporal stores instead: the st20p conversion (next section) and the RX frame write path, `rv_frame_memcpy()` (`st_rx_video_session.c`), which copies the misaligned head, the sub-line tail and short payloads through `mt_memcpy()`.
-On that RX frame write path a session with a pkt lcore keeps `mt_memcpy()` for the whole copy: two threads write its frame and either may hand it over, and a fence orders only the stores of its own core. A session that migrates mid-frame needs none: the x86 unlock of its session spinlock, released after every tasklet poll, is a locked `xchg` and drains the old core's streaming stores.
+Three paths stream whole cache lines with non-temporal stores instead: the st20p conversion (next section), the RX frame write path, `rv_frame_memcpy()` (`st_rx_video_session.c`), which copies the misaligned head, the sub-line tail and short payloads through `mt_memcpy()`, and the per-packet st20p RX conversion.
+In `rv_frame_memcpy()` a session with a pkt lcore keeps `mt_memcpy()` for the whole copy: two threads write its frame and either may hand it over, and a fence orders only the stores of its own core. A session that migrates mid-frame needs none: the x86 unlock of its session spinlock, released after every tasklet poll, is a locked `xchg` and drains the old core's streaming stores.
+The per-packet st20p RX conversion, `rx_st20p_pkt_stream()` (`st20_pipeline_rx.c`), converts each packet into a 4 KiB stage first and then streams it the same way.
 
 ### Sapphire Rapids Tuning
 - One switch for the st20p NT conversions: `impl->spr_tuning` (`mt_spr_tuning()`), set once at the end of `mtl_init()` by `mt_spr_tuning_init()`, which logs it at INFO with the reason.
 - On for GenuineIntel display family 6 models 0x8F (Sapphire Rapids), 0xCF (Emerald Rapids), 0xAD / 0xAE (Granite Rapids-X / -D), and family 19 (Diamond Rapids) and above (`mt_cpu_spr_or_newer()`, raw cpuid in `mt_cpu_signature()`, leaf 1 decoded by `mt_cpu_family_model()`; DPDK has no model API).
   Off for everything else: Ice Lake 0x6A / 0x6C, Skylake / Cascade Lake 0x55, the E-core Xeons Sierra Forest 0xAF and Clearwater Forest 0xDD (not measured yet), client parts, families 15 and 18, AMD, non-x86.
 - `MTL_FLAG_SPR_TUNING_ON` / `MTL_FLAG_SPR_TUNING_OFF` force it on any CPU; both set fails `mt_user_params_check()`. KahawaiTest `--spr_tuning auto|on|off`.
-- It gates the st20p NT scratch (`tx_st20p_init_nt_scratch()` / `rx_st20p_init_nt_scratch()` take none, so `st_frame_convert_nt()` converts plain). The per-session `*_DISABLE_NT_CONVERT` flags still turn NT off with it on. The RX frame copy, `rv_frame_memcpy()`, streams and quota 11 (§2) packs on every CPU.
+- It gates the st20p NT scratch (`tx_st20p_init_nt_scratch()` / `rx_st20p_init_nt_scratch()` take none, so `st_frame_convert_nt()` converts plain) and the per-packet st20p RX stage (`ctx->pkt_stage`, so it stores straight).
+  The per-session `*_DISABLE_NT_CONVERT` flags, and for the stage `enable_rx_video_nt_store`, still turn NT off with it on.
+  The RX frame copy, `rv_frame_memcpy()`, streams and quota 11 (§2) packs on every CPU.
 - Why: NT stores cut LLC misses and DRAM traffic on SPR and GNR (EMR, the same core generation as SPR, is on without a figure of its own), but lost to ordinary stores on a Xeon Gold 6348 (Ice Lake-SP): an st20p per-packet RX stream cost 442 cycles a packet against 55, fill-buffer-full stalls 8 → 76 a packet.
   The NT RX frame copy did not lose on Ice Lake: one Xeon Platinum 8360Y core held 18 derive RX sessions with it, 15 to 18 without.
 - Unit: `*MtSprTuning*`, `MtlInitParams.*SprTuning*`, `*WithoutSprTuning*` (`*St20p*NtScratch*`); the harnesses default it on.
@@ -1141,6 +1144,11 @@ incomplete still reaches frame_ready. In every mode where incomplete frames reac
 does not deliver it puts back itself with `st20_rx_put_framebuff()`; before ready `ctx->transport` may
 still be unset, so such a frame is parked (a slot per transport frame) and put back by create once
 ready, or by the next frame_ready if it missed that.
+With a stage, `rx_st20p_packet_convert_staged()` converts each packet into `ctx->pkt_stage`; its whole lines then stream into the framebuff, and the partial ones at its ends, which the packets next to it share, go through `mt_memcpy()`.
+Stored straight, every line cost a read-for-ownership: 106k LLC misses a 1080p frame on Xeon 6, against 4.4k streamed (measured with RxTxApp --rx_pkt_convert).
+Without the stage (no Sapphire Rapids tuning, `ST20P_RX_FLAG_DISABLE_NT_CONVERT`, allocation failed, warned, or no SSE2 / `enable_rx_video_nt_store`) `rx_st20p_packet_convert()` stores straight with its per-format code;
+`St20pRxPktConvertRowTest` pins the unaligned packet splits, `St20pRxPktConvertStageTest` the stage, its short copies and the straight store of a packet larger than it, `St20pRxPktConvertStageFlagTest` its absence without the tuning, with the converted bytes, or under that flag.
+`rx_st20p_frame_ready()` fences before it marks the frame CONVERTED, and `st20p_rx_free()` frees the stage only after `rv_st20_free()` detaches the session, whose tasklet converts into it until then.
 Create refuses PKT_CONVERT with `ST20P_RX_FLAG_EXT_FRAME` (a queried ext frame would arrive only at frame_ready)
 and wherever the session could add a pkt lcore (`ST20P_RX_FLAG_USE_MULTI_THREADS`,
 `ST20P_RX_FLAG_AUTO_DETECT`, or above `ST_RX_VIDEO_PKT_LCORE_MBPS`): the uframe callback is not safe on
