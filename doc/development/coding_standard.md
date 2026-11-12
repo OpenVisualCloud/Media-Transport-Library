@@ -190,7 +190,7 @@ of their readability.
 
 Rules the language tools cannot express -- the two-world rule, prefixes, lock
 order, error-return conventions -- are in
-[`.github/instructions/mtl-c-coding.instructions.md`](../.github/instructions/mtl-c-coding.instructions.md)
+[`.github/instructions/mtl-c-coding.instructions.md`](../../.github/instructions/mtl-c-coding.instructions.md)
 and enforced by review, not by a linter.
 
 ### 3.1. Deliberate omissions
@@ -397,11 +397,11 @@ The commit-lint gate enforces:
   commit author email. Body-line wrapping stays off because trailers and tables
   legitimately exceed 72 characters.
 
-Everything the [mtl-commit skill](../.github/skills/mtl-commit/SKILL.md) asks
+Everything the [mtl-commit skill](../../.github/skills/mtl-commit/SKILL.md) asks
 for that automated checks cannot judge -- "explain why, not how", no
 chat-or-process leakage, body wrapping -- stays a reviewer's call, in the same
 bucket as the two-world rule and the prefixes in
-[`.github/instructions/mtl-c-coding.instructions.md`](../.github/instructions/mtl-c-coding.instructions.md).
+[`.github/instructions/mtl-c-coding.instructions.md`](../../.github/instructions/mtl-c-coding.instructions.md).
 
 ## 8. Diagram colors
 
