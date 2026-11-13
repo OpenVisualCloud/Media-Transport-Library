@@ -464,7 +464,9 @@ struct st_tx_video_session_impl {
   struct mt_rtcp_tx* rtcp_tx[MTL_SESSION_PORT_MAX];
   struct mt_rxq_entry* rtcp_q[MTL_SESSION_PORT_MAX];
 
-  /* stat – port_user_stats is the single source for API-visible counters (monotonic) */
+  /* API counters, loaded lock-free by stats get, a formal C11 race that aligned 64-bit
+   * counters on 64-bit targets survive: after tv_attach() only ++ / += by the session's
+   * scheduler thread, no memset, struct assign or constant stores */
   struct st20_tx_user_stats port_user_stats;
   struct st20_tx_user_stats stat_snapshot; /* for delta computation in stat dump */
   struct st_tx_video_rl_stat stat_rl;      /* since the last stats dump */
@@ -483,6 +485,13 @@ struct st_tx_video_session_impl {
   /* how far the next pkt to build is ahead of the wire at a builder visit: the shortest
    * since the stats took it, INT64_MAX for none */
   int64_t lead_min_ns;
+  /* Stats API state: only st20_tx_get_session_stats() and st20_tx_reset_session_stats()
+   * use it, the tasklets never do. A reset copies port_user_stats into stat_api_base
+   * under stat_reset_lock; a get takes no lock and returns port_user_stats minus
+   * stat_api_base. The lock only keeps two resets apart, on whichever thread calls
+   * reset: an app thread, or a session callback on the scheduler's thread. */
+  rte_spinlock_t stat_reset_lock;
+  struct st20_tx_user_stats stat_api_base;
 
   /* cold, read once a frame, so it sits last, off the hot cache lines */
   struct st_tx_video_rl_plan rl_plan[MTL_SESSION_PORT_MAX];
