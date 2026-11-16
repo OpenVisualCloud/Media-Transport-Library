@@ -174,14 +174,17 @@ def frame_packets(width: int, height: int) -> int:
 
 def list_verdicts(report: dict, link: str = "") -> dict[str, dict]:
     """Each video stream of an EBU LIST *report* by its address:port: LIST's ST 2110-21
-    class, the checks it failed, its largest Cinst, its VRX range, and its page in
-    LIST's UI under *link*, the page of its capture."""
+    class, the checks it failed, its largest Cinst, its VRX and TRO (us) ranges, and its
+    page in LIST's UI under *link*, the page of its capture."""
     verdicts = {}
     for s in report.get("streams") or []:
         if not isinstance(s, dict) or s.get("media_type") != "video":
             continue
         net = s.get("network_information") or {}
         timing = s.get("global_video_analysis") or {}
+        # ST 2110-22 has no TRO, whose fields LIST leaves 0 for it
+        jxsv = s.get("full_media_type") == "video/jxsv"
+        media = {} if jxsv else s.get("media_specific") or {}
         cinst = [b for b, _ in (timing.get("cinst") or {}).get("histogram") or []]
         vrx = [b for b, _ in (timing.get("vrx") or {}).get("histogram") or []]
         stream = f"{net.get('destination_address')}:{net.get('destination_port')}"
@@ -194,6 +197,10 @@ def list_verdicts(report: dict, link: str = "") -> dict[str, dict]:
             ),
             "cinst": max(cinst, default=None),
             "vrx": [min(vrx, default=None), max(vrx, default=None)],
+            "tro_us": [
+                round(media[k] / 1e3, 1) if media.get(k) is not None else None
+                for k in ("min_tro_ns", "max_tro_ns")
+            ],
             "link": f"{link}{s['id']}" if link and s.get("id") else link,
         }
     return verdicts
@@ -219,10 +226,12 @@ def captured(cap: dict, streams: list[str]) -> str:
 
 
 def list_report(
-    host, mtl_path: str, ebu: EbuServer, pcap: str
+    host, mtl_path: str, ebu: EbuServer, pcap: str, sdp: str | None = None
 ) -> tuple[dict | None, str, str]:
     """Upload *pcap* of *host* to EBU LIST *ebu*.  Returns LIST's report of it, or
-    None and why, and the capture's id on LIST, or "".
+    None and why, and the capture's id on LIST, or "".  With *sdp*, LIST analyses it
+    again with the media types that the SDP names: it detects no ST 2110-22 stream by
+    itself.
 
     The capture stays on LIST, so that the report can link to it, as the captures of
     pcap_compliance.py do.  LIST's own cleanup deletes it after a few days.  The
@@ -255,6 +264,8 @@ def list_report(
         if not report or report.get("streams"):
             break
         report = client.reanalyze(report)
+    if sdp and report:
+        report = client.reanalyze_with_sdp(sdp)
     if not report:
         return None, "LIST did not analyse it in time", uuid[1]
     return report, "", uuid[1]
@@ -280,6 +291,7 @@ class WireCapture:
         self.host, self.pf, self.run_dir, self.label = host, pf, run_dir, label
         self.pin = f"taskset -c {cpus} " if cpus else ""
         self.pcaps: dict[str, tuple[list[str], str]] = {}  # group → (streams, why)
+        self.sdps: dict[str, str] = {}  # group → the SDP that LIST analyses it with
         self.links: dict[str, str] = {}  # group → its capture's page in LIST's UI
         self.saved: dict[str, str] = {}  # group → its LIST report saved, if it failed
         self.problems: list[str] = []
@@ -366,11 +378,15 @@ class WireCapture:
         """Leave group *address*'s *streams* not captured, for *why*."""
         self.pcaps[address] = (streams, why)
 
-    def capture(self, address: str, streams: list[str], pps: float, fps: float) -> None:
+    def capture(
+        self, address: str, streams: list[str], pps: float, fps: float, sdp: str = ""
+    ) -> None:
         """Capture group *address* for CAPTURE_S, *pps* packets a second a stream at
-        *fps* frames a second.  A capture takes 4 frames more, which cover the frames
-        that the trim to whole frames drops."""
+        *fps* frames a second, which LIST judges with *sdp*, if given.  A capture takes
+        4 frames more, which cover the frames that the trim to whole frames drops."""
         pcap = self._pcap(address)
+        if sdp:
+            self.sdps[address] = sdp
         count = math.ceil(len(streams) * pps * (CAPTURE_S + 4 / fps))
         before = len(self._samples())
         try:
@@ -454,7 +470,7 @@ class WireCapture:
                     try:
                         pcap = self._pcap(address)
                         report, why, pcap_id = list_report(
-                            self.host, mtl_path, ebu, pcap
+                            self.host, mtl_path, ebu, pcap, self.sdps.get(address)
                         )
                         if why.startswith(("the upload failed", "the login to LIST")):
                             down = why
