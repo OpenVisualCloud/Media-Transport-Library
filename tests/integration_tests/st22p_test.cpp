@@ -59,6 +59,9 @@ struct St22pContext : public tests_context {
   std::atomic<int> interlace_meta_fail_cnt{0};
   bool no_digest = false;
   void (*rx_frame)(struct st_frame* frame) = nullptr;
+  /* RX: its TX, and the TX frames put at the first RX frame, for the IPMX count */
+  tests_context* tx_peer = nullptr;
+  int tx_fb_send_at_first_rec = 0;
 };
 
 struct St22pContextDeleter {
@@ -893,6 +896,8 @@ static void test_st22p_rx_frame_thread(St22pContext* s) {
     if (!frame) continue;
 
     auto* in_use = static_cast<std::atomic<bool>*>(frame->opaque);
+    if (!mtl_test::rx_frames(s) && s->tx_peer)
+      s->tx_fb_send_at_first_rec = mtl_test::tx_frames(s->tx_peer);
 
     if (frame->data_size != s->frame_size || frame->buffer_size < s->frame_size ||
         frame->width != s->width || frame->height != s->height || frame->fmt != s->fmt ||
@@ -1079,6 +1084,7 @@ void st22p_rx_digest_test(const St22pDigestScenario& sc) {
     if (sc.ipmx && sc.redundant) s.ctx->fb_cnt++;
     s.ctx->no_digest = sc.no_digest;
     s.ctx->rx_frame = sc.rx_frame;
+    if (sc.ipmx) s.ctx->tx_peer = tx[i].ctx.get();
     s.ctx->width = stream.width;
     s.ctx->height = stream.height;
     s.ctx->fmt = stream.fmt;
@@ -1211,16 +1217,17 @@ void st22p_rx_digest_test(const St22pDigestScenario& sc) {
     EXPECT_GT(rx_fb_rec, 0);
     EXPECT_EQ(mtl_test::relaxed_load(&rx[i].ctx->incomplete_frame_cnt), 0);
     EXPECT_EQ(mtl_test::relaxed_load(&rx[i].ctx->sha_fail_cnt), 0);
-    /* IPMX TX drops a frame that fails its header check. At stop, frames the app put
-     * may still sit in the TX pipeline (encode, send: up to its framebuffers) and
-     * frames already decoded in the RX pipeline (up to its framebuffers, the extra
-     * ST 2022-7 one above included), plus the one on the wire. With ST 2022-7 the RX
-     * also keeps a second frame open (ST_RX_VIDEO_REDUNDANT_SLOT_NUM), and the first
-     * frame, joined mid-frame, is lost too: a single-leg run has margin for it, an
-     * ST 2022-7 one does not */
+    /* IPMX TX drops a frame that fails its header check, so the RX gets every frame
+     * the app put from the RX's first frame on. Frames put before the RX's first frame
+     * (start-up, the one joined mid-frame) are not counted, so start-up drops are not
+     * checked; the TX count read at the RX's first frame includes that frame, hence
+     * the + 1. The tolerance is the frames in flight at either end: in the TX pipeline
+     * (encode, send: up to its framebuffers), in the RX pipeline (up to its framebuffers,
+     * the extra ST 2022-7 one above included), plus the one on the wire, and with ST
+     * 2022-7 the second frame the RX keeps open (ST_RX_VIDEO_REDUNDANT_SLOT_NUM) */
     if (sc.ipmx) {
-      EXPECT_NEAR(rx_fb_rec, tx_fb_send,
-                  tx[i].ctx->fb_cnt + rx[i].ctx->fb_cnt + 1 + (sc.redundant ? 2 : 0));
+      EXPECT_NEAR(rx_fb_rec, tx_fb_send - rx[i].ctx->tx_fb_send_at_first_rec + 1,
+                  tx[i].ctx->fb_cnt + rx[i].ctx->fb_cnt + 1 + (sc.redundant ? 1 : 0));
     }
     if (sc.interlace) {
       EXPECT_EQ(rx[i].ctx->interlace_meta_fail_cnt.load(std::memory_order_relaxed), 0);
