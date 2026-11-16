@@ -27,6 +27,7 @@ test.
 | **Reporting**    | `mtl_engine/csv_report.py`, `stash.py`, `common/collect_platform_info.py`, `common/generate_report.py` | CSV rows, per-test issue/result stash, platform snapshot, performance reports                               |
 | **Tests**        | `tests/single/`, `tests/dual/`                                                                         | Scenario intent only ([§3](#3-what-a-test-case-owns))                                                       |
 | **Legacy**       | `mtl_engine/RxTxApp.py`, `ffmpeg_app.py`, `GstreamerApp.py`                                            | Pre-adapter procedural modules ([§2.3](#23-legacy-modules))                                                 |
+| **perf-compare** | `mtl_engine/perf_compare/`                                                                             | Two builds side by side: slots, instances and their collectors, rounds, scoring, report ([§2.4](#24-perf-compare-runs-its-own-instances)) |
 
 ## 2. Application adapters
 
@@ -96,6 +97,19 @@ subclass). Migration is **unfinished**, so they are far from dead:
 
 Do not extend these, and do not add a 29th `RxTxApp.py` importer. New work
 goes through `Application`.
+
+### 2.4 perf-compare runs its own instances
+
+`mtl_engine/perf_compare/` is the one engine that starts its processes itself. A
+perf-compare round runs two builds at once, each a TX and an RX instance, on two
+hosts. Each instance needs what `execute_test()` does not give: a systemd unit with
+the cpuset and memory nodes of its slot, L3 ways of its own when both builds share a
+socket (CAT), and bpftrace collectors attached to it for each measurement window.
+So it takes from the adapters only `RxTxApp`'s command and config, and reads
+libmtl's stat dumps window by window in `records.py`, where the base class reads a
+whole run's output. Its test still takes the steps of
+[§3](#3-what-a-test-case-owns), on a `perf_compare` fixture.
+[perf_compare.md](perf_compare.md) describes the design.
 
 ## 3. What a test case owns
 
