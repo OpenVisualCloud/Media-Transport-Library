@@ -33,6 +33,7 @@ from mtl_engine.integrity import calculate_yuv_frame_size
 from mtl_engine.media_files import pformat_to_exact_fps, yuv_files_422rfc10
 from mtl_engine.performance_monitoring import (
     FPS_MIN_STEADY_SAMPLES,
+    HUGEPAGE_FALLBACK_MARKER,
     companion_window,
     data_cores,
     display_session_results,
@@ -167,10 +168,6 @@ MAX_SESSIONS = {
 # rate rises above 100 Gbps, 25 fps stops being the cheapest case, or hugepages
 # shrink.
 PERF_SOURCE_FRAMES = 24
-
-# What RxTxApp prints, once, when a session's source no longer fits in
-# hugepages and it reads through mmap() instead (tx_st20p_app.c).
-HUGEPAGE_FALLBACK_MARKER = "source malloc on hugepage fail"
 
 CRASH_RECOVERY_WAIT = 30  # Seconds to wait after VF reset for link recovery
 
