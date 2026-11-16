@@ -24,7 +24,7 @@ The [Design Guide](design.md) tells how the library works inside.
 | [performance/](performance/) | [CPU isolation](performance/isolation.md), [lcore guide without the Manager](performance/shm_lcore.md), [ST 2110 compliance result](performance/compliance.md), [benchmark](performance/performance.md) |
 | [debugging/](debugging/) | [Session statistics](debugging/stats_guide.md), [USDT probes](debugging/usdt.md), [AddressSanitizer](debugging/asan.md) |
 | [experimental/](experimental/) | Other network backends and features: [kernel socket](experimental/kernel_socket.md), [native AF_XDP](experimental/xdp.md), [DPDK AF_XDP PMD](experimental/af_xdp.md), [DPDK AF_PACKET PMD](experimental/af_packet.md), [header split](experimental/header_split.md), [kernel network tuning](experimental/performance_optimizations.md) |
-| [development/](development/) | For contributors: [coding standard](development/coding_standard.md), [acceptance tests: setup and run](development/acceptance_quickstart.md), [acceptance tests: design](development/acceptance-design.md), [CI runner setup](development/ci_runner_setup.md), [CI/CD proposal](development/cicd_setup_proposition.md), [Doxygen API documentation](development/doxygen.md) |
+| [development/](development/) | For contributors: [coding standard](development/coding_standard.md), [acceptance tests: setup and run](development/acceptance_quickstart.md), [acceptance tests: design](development/acceptance-design.md), [CI runner setup](development/ci_runner_setup.md), [comparison of two builds in CI](development/perf_compare.md) and [its metrics](development/perf_compare_metrics.md), [CI/CD proposal](development/cicd_setup_proposition.md), [Doxygen API documentation](development/doxygen.md) |
 
 ## Other Folders
 

@@ -142,6 +142,8 @@ Development and Testing
    doc/development/acceptance_quickstart.md
    doc/development/acceptance-design.md
    doc/development/ci_runner_setup.md
+   doc/development/perf_compare.md
+   doc/development/perf_compare_metrics.md
    doc/development/cicd_setup_proposition.md
 
 Doxygen
