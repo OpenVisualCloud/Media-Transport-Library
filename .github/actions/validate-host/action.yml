@@ -128,6 +128,15 @@ runs:
         SHADOW_HOST_FILE: ${{ inputs.shadow_host }}
       run: task ci:configure-host -- shadow-credentials
 
+    # task cleanup above swept this host only.
+    - name: Sweep what a killed perf-compare left on the shadow host
+      if: steps.shadow-creds.outputs.ip != ''
+      shell: bash
+      env:
+        SHADOW_HOST_IP: ${{ steps.shadow-creds.outputs.ip }}
+        SHADOW_HOST_USER: ${{ steps.shadow-creds.outputs.user }}
+      run: task ci:perf-compare -- sweep-companion
+
     - name: Sync caches to shadow host
       if: steps.shadow-creds.outputs.ip != ''
       shell: bash
