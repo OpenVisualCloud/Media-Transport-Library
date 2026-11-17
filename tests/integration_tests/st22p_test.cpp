@@ -218,8 +218,10 @@ struct St22EncoderTraits {
 
     auto* sha_dst = static_cast<uint8_t*>(f->dst->addr[0]);
 #ifdef MTL_HAS_IPMX
-    /* a GBRPLANAR8 codestream gets a High444.12 header, which IPMX TX checks per frame */
-    if (req.input_fmt == ST_FRAME_FMT_GBRPLANAR8)
+    /* a GBRPLANAR8 or GBRPLANAR10LE codestream gets a High444.12 header, which IPMX TX
+     * checks per frame */
+    if (req.input_fmt == ST_FRAME_FMT_GBRPLANAR8 ||
+        req.input_fmt == ST_FRAME_FMT_GBRPLANAR10LE)
       sha_dst += ipmx_test_jxs_header(sha_dst, f->dst->buffer_size, &req);
 #endif
     /* copy src sha to the start of encode frame */
@@ -297,7 +299,9 @@ struct St22DecoderTraits {
 
     const auto* sha_src = static_cast<const uint8_t*>(f->src->addr[0]);
 #ifdef MTL_HAS_IPMX
-    if (req.output_fmt == ST_FRAME_FMT_GBRPLANAR8) sha_src += IPMX_TEST_JXS_HDR_LEN;
+    if (req.output_fmt == ST_FRAME_FMT_GBRPLANAR8 ||
+        req.output_fmt == ST_FRAME_FMT_GBRPLANAR10LE)
+      sha_src += IPMX_TEST_JXS_HDR_LEN;
 #endif
     if (rand_ratio > 0) {
       constexpr size_t kShaLen = static_cast<size_t>(SHA256_DIGEST_LENGTH);
@@ -359,7 +363,8 @@ int st_test_st22_plugin_register(struct st_tests_context* ctx) {
   d_dev.input_fmt_caps = ST_FMT_CAP_JPEGXS_CODESTREAM | ST_FMT_CAP_H264_CBR_CODESTREAM;
   d_dev.output_fmt_caps = ST_FMT_CAP_YUV422PLANAR10LE | ST_FMT_CAP_YUV422PLANAR8;
 #ifdef MTL_HAS_IPMX
-  d_dev.output_fmt_caps |= MTL_BIT64(ST_FRAME_FMT_GBRPLANAR8);
+  d_dev.output_fmt_caps |=
+      MTL_BIT64(ST_FRAME_FMT_GBRPLANAR8) | MTL_BIT64(ST_FRAME_FMT_GBRPLANAR10LE);
 #endif
   d_dev.create_session = St22MockDecoder::create_session;
   d_dev.free_session = St22MockDecoder::free_session;
@@ -376,7 +381,8 @@ int st_test_st22_plugin_register(struct st_tests_context* ctx) {
   e_dev.target_device = ST_PLUGIN_DEVICE_TEST;
   e_dev.input_fmt_caps = ST_FMT_CAP_YUV422PLANAR10LE | ST_FMT_CAP_YUV422PLANAR8;
 #ifdef MTL_HAS_IPMX
-  e_dev.input_fmt_caps |= MTL_BIT64(ST_FRAME_FMT_GBRPLANAR8);
+  e_dev.input_fmt_caps |=
+      MTL_BIT64(ST_FRAME_FMT_GBRPLANAR8) | MTL_BIT64(ST_FRAME_FMT_GBRPLANAR10LE);
 #endif
   e_dev.output_fmt_caps = ST_FMT_CAP_JPEGXS_CODESTREAM | ST_FMT_CAP_H264_CBR_CODESTREAM;
   e_dev.create_session = St22MockEncoder::create_session;
