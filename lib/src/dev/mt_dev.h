@@ -90,7 +90,8 @@ static inline uint16_t mt_dev_tx_queue_id(struct mt_tx_queue* queue) {
   return queue->queue_id;
 }
 int mt_dev_tx_queue_fatal_error(struct mtl_main_impl* impl, struct mt_tx_queue* queue);
-/* reads the link of each DPDK user PMD port into its link_down flag; control path only */
+/* reads the link of each DPDK user PMD port except a MAC loopback one, whose flag stays
+ * 0, into its link_down flag; control path only */
 void mt_dev_link_poll(struct mtl_main_impl* impl);
 /* the flag of the last mt_dev_link_poll(): no link call, so a tasklet may read it */
 static inline bool mt_dev_link_down(struct mtl_main_impl* impl, enum mtl_port port) {
