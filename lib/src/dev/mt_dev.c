@@ -4,6 +4,8 @@
 
 #include "mt_dev.h"
 
+#include <rte_hypervisor.h>
+
 #include "../mt_flow.h"
 #include "../mt_log.h"
 #include "../mt_sch.h"
@@ -1089,14 +1091,29 @@ static uint16_t dev_rx_desc_by_l3(uint64_t l3_size, uint32_t nb_rx_q,
   return fit >= MT_DEV_RX_DESC ? MT_DEV_RX_DESC : MT_DEV_RX_DESC_MIN;
 }
 
-static uint16_t dev_rx_desc_default(struct mt_interface* inf) {
+/* ice/iavf with dedicated rx queues and cpus and an L3 of the node's */
+static bool dev_rx_l3_fit(struct mt_interface* inf) {
   struct mtl_main_impl* impl = inf->parent;
   enum mt_driver_type drv = inf->drv_info.drv_type;
 
-  /* the L3 fit is for ice/iavf with dedicated rx queues and cpus */
-  if ((drv != MT_DRV_ICE && drv != MT_DRV_IAVF) || mt_user_tasklet_thread(impl) ||
-      mt_user_shared_rxq(impl, inf->port) || mt_has_srss(impl, inf->port))
-    return MT_DEV_RX_DESC;
+  return (drv == MT_DRV_ICE || drv == MT_DRV_IAVF) && !mt_user_tasklet_thread(impl) &&
+         !mt_user_shared_rxq(impl, inf->port) && !mt_has_srss(impl, inf->port) &&
+         rte_hypervisor_get() == RTE_HYPERVISOR_NONE && mt_l3_size(inf->socket_id);
+}
+
+/* the ring depth at which the rx mbufs of every rx queue of the socket fill its L3 */
+static uint32_t dev_rx_l3_desc(struct mt_interface* inf) {
+  struct mtl_main_impl* impl = inf->parent;
+  uint64_t bytes_per_desc =
+      (uint64_t)dev_socket_rx_queues(impl, inf->socket_id) * dev_rx_elem_size(impl, inf);
+
+  return bytes_per_desc ? mt_l3_size(inf->socket_id) / bytes_per_desc : 0;
+}
+
+static uint16_t dev_rx_desc_default(struct mt_interface* inf) {
+  struct mtl_main_impl* impl = inf->parent;
+
+  if (!inf->rx_l3_fit) return MT_DEV_RX_DESC;
   uint32_t elem_size = dev_rx_elem_size(impl, inf);
   uint32_t nb_rx_q = dev_socket_rx_queues(impl, inf->socket_id);
   uint64_t l3_size = mt_l3_size(inf->socket_id);
@@ -1113,6 +1130,8 @@ static int dev_config_port(struct mt_interface* inf) {
   uint16_t port_id = inf->port_id;
   enum mtl_port port = inf->port;
   inf->tx_deep = dev_tx_deep(inf);
+  inf->rx_l3_fit = dev_rx_l3_fit(inf);
+  inf->rx_l3_desc = inf->rx_l3_fit ? dev_rx_l3_desc(inf) : 0;
   uint16_t nb_rx_desc = MT_DEV_RX_DESC;
   uint16_t nb_tx_desc = inf->tx_deep ? MT_DEV_TX_DESC_DEEP : MT_DEV_TX_DESC;
   int ret;

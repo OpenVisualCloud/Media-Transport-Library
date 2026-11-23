@@ -5,6 +5,7 @@
 #define _GNU_SOURCE /* as mt_main.h, before any system header */
 #include <dlfcn.h>
 #include <pthread.h>
+#include <rte_hypervisor.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -70,6 +71,7 @@ struct ut_dev_ctx {
   int l3_socket;
   uint64_t l3_size;
   unsigned int lcore_count;
+  enum rte_hypervisor hypervisor;
 };
 
 static struct ut_dev_ctx* ut_active_ctx;
@@ -119,6 +121,7 @@ static int ut_rte_tm_hierarchy_commit(uint16_t port_id, int clear_on_fail,
 static void ut_rte_spinlock_unlock(rte_spinlock_t* sl);
 static uint64_t ut_mt_l3_size(int socket);
 static unsigned int ut_rte_lcore_count(void);
+static enum rte_hypervisor ut_rte_hypervisor_get(void);
 
 static int ut_dladdr(const void* addr, Dl_info* info);
 /* unused with a DPDK before 25.11: dev_eal_init() calls sysconf() only from 25.11 */
@@ -155,10 +158,12 @@ static const char ut_dev_real_pmd_dir[] = RTE_EAL_PMD_PATH;
 #define mt_get_tsc ut_dev_tsc
 #define mt_l3_size ut_mt_l3_size
 #define rte_lcore_count ut_rte_lcore_count
+#define rte_hypervisor_get ut_rte_hypervisor_get
 #define MT_DEV_TX_CLEANUP_FREES (ut_dev_tx_cleanup_frees)
 /* The pacing tests cover the iavf queue rate clear, which needs DPDK 26.07.91_mtl_. */
 #define MT_DEV_HAS_IAVF_TM_QOS_CHECK
 #include "dev/mt_dev.c"
+#undef rte_hypervisor_get
 #undef rte_lcore_count
 #undef mt_l3_size
 #undef mt_get_tsc
@@ -452,6 +457,16 @@ void ut_dev_set_lcore_count(ut_dev_ctx* ctx, unsigned int lcore_count) {
   ctx->lcore_count = lcore_count;
 }
 
+/* the host is no guest unless a test says so, whatever it runs on */
+static enum rte_hypervisor ut_rte_hypervisor_get(void) {
+  ut_dev_ctx* ctx = ut_active_ctx;
+  return ctx ? ctx->hypervisor : RTE_HYPERVISOR_NONE;
+}
+
+void ut_dev_set_hypervisor(ut_dev_ctx* ctx, enum rte_hypervisor hypervisor) {
+  ctx->hypervisor = hypervisor;
+}
+
 ut_dev_ctx* ut_dev_create_ctx(void) {
   ut_dev_ctx* ctx = calloc(1, sizeof(*ctx));
   if (!ctx) return NULL;
@@ -674,6 +689,27 @@ int ut_dev_config_port_driver_nb_rx_desc(ut_dev_ctx* ctx, const char* driver_nam
 
 void ut_dev_force_shared_rxq(ut_dev_ctx* ctx) {
   dev_force_shared_rxq(&ctx->impl);
+}
+
+int ut_dev_config_port_rx_l3_fit(ut_dev_ctx* ctx, const char* driver_name,
+                                 uint16_t nb_rx_desc) {
+  struct mt_interface* inf = &ctx->impl.inf[MTL_PORT_P];
+  int ret;
+
+  parse_driver_info(driver_name, &inf->drv_info);
+  inf->dev_info.rx_desc_lim.nb_max = 4096;
+  ctx->impl.user_para.nb_rx_desc = nb_rx_desc;
+  ut_active_ctx = ctx;
+  ret = dev_config_port(inf);
+  return ret < 0 ? ret : inf->rx_l3_fit;
+}
+
+uint32_t ut_dev_rx_l3_desc(const ut_dev_ctx* ctx) {
+  return ctx->impl.inf[MTL_PORT_P].rx_l3_desc;
+}
+
+uint16_t ut_dev_nb_rx_desc(const ut_dev_ctx* ctx) {
+  return ctx->impl.inf[MTL_PORT_P].nb_rx_desc;
 }
 
 void ut_dev_set_tasklet_thread(ut_dev_ctx* ctx) {

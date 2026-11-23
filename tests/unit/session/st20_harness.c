@@ -1614,3 +1614,80 @@ int ut20_cb_call_during_poll(ut20_cb_ctx* ctx, enum ut20_cb_api call,
   ut20_cb_hook_reset(ctx);
   return ret;
 }
+
+int ut20_rx_quota_mbs_wo_dma(enum st20_type type, const struct ut20_rx_port* p,
+                             const struct ut20_rx_port* r, int quota_mbs) {
+  const struct ut20_rx_port* ports[MTL_SESSION_PORT_MAX] = {p, r};
+  struct mtl_main_impl* impl = calloc(1, sizeof(*impl));
+  if (!impl) return -ENOMEM;
+
+  struct st20_rx_ops ops;
+  memset(&ops, 0, sizeof(ops));
+  ops.type = type;
+  ops.num_port = r ? 2 : 1;
+  impl->user_para.num_ports = ops.num_port;
+  for (int i = 0; i < ops.num_port; i++) {
+    snprintf(impl->user_para.port[i], MTL_PORT_MAX_LEN, "ut20_%d", i);
+    snprintf(ops.port[i], MTL_PORT_MAX_LEN, "ut20_%d", i);
+    impl->inf[i].nb_rx_desc = ports[i]->nb_rx_desc;
+    impl->inf[i].rx_l3_fit = ports[i]->l3_fit;
+    impl->inf[i].rx_l3_desc = ports[i]->l3_desc;
+  }
+  int quota = rv_quota_mbs_wo_dma(impl, &ops, quota_mbs);
+  free(impl);
+  return quota;
+}
+
+int ut20_quota_tx1080p_per_sch(void) {
+  return ST_QUOTA_TX1080P_PER_SCH;
+}
+
+void ut20_ctx_set_nb_rx_desc(ut20_test_ctx* ctx, enum mtl_port port,
+                             uint16_t nb_rx_desc) {
+  ctx->impl.inf[port].nb_rx_desc = nb_rx_desc;
+}
+
+void ut20_ctx_set_not_dpdk_pmd(ut20_test_ctx* ctx, enum mtl_port port) {
+  ctx->impl.inf[port].drv_info.flags |= MT_DRV_F_NOT_DPDK_PMD;
+}
+
+int ut20_ctx_attach_st20(ut20_test_ctx* ctx, bool auto_detect, uint32_t width,
+                         uint32_t height, enum st_fps fps) {
+  struct st_rx_video_session_impl* s = &ctx->session;
+  struct st20_rx_ops ops;
+
+  memset(&ops, 0, sizeof(ops));
+  ops.name = "ut20_st20";
+  ops.priv = ctx;
+  ops.num_port = s->ops.num_port;
+  ctx->impl.user_para.num_ports = ops.num_port;
+  for (int i = 0; i < ops.num_port; i++) {
+    snprintf(ctx->impl.user_para.port[i], MTL_PORT_MAX_LEN, "ut20_port%d", i);
+    snprintf(ops.port[i], MTL_PORT_MAX_LEN, "ut20_port%d", i);
+  }
+  if (auto_detect) {
+    ops.type = ST20_TYPE_FRAME_LEVEL;
+    ops.flags = ST20_RX_FLAG_AUTO_DETECT;
+    ops.framebuff_cnt = UT20_FRAME_COUNT;
+    ops.notify_frame_ready = ut20_notify_frame_ready;
+  } else {
+    ops.type = ST20_TYPE_RTP_LEVEL;
+    ops.rtp_ring_size = UT_RING_SIZE;
+    ops.notify_rtp_ready = ut20_notify_rtp_ready;
+  }
+  ops.width = width;
+  ops.height = height;
+  ops.fps = fps;
+  ops.fmt = ST20_FMT_YUV_422_10BIT;
+
+  /* rv_attach()'s failure paths rte-free these, so none may be harness storage */
+  s->st20_frames = NULL;
+  for (int i = 0; i < ST_VIDEO_RX_REC_NUM_OFO; i++) {
+    s->slots[i].frame_bitmap = NULL;
+    s->slots[i].slice_info = NULL;
+  }
+
+  int ret = rv_attach(&ctx->impl, &ctx->mgr, s, &ops, NULL);
+  if (ret == 0) ctx->rv_attached = true;
+  return ret;
+}

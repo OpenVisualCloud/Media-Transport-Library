@@ -154,6 +154,18 @@ Sessions assigned to schedulers by weight in "1080p-equivalents":
 2. If none found, allocate new scheduler (up to `MT_MAX_SCH_NUM`)
 3. As sessions freed, quota returned
 
+Without a user `data_quota_mbs_per_sch`, a scheduler holds `ST_QUOTA_TX1080P_PER_SCH` (12) 1080p59 TX sessions' bandwidth (`dev_sch_init()`), and ST20 RX is scaled by `ST_QUOTA_TX1080P_PER_SCH` / its own constant (`st_header.h`):
+a scheduler packs 12 RX with DMA or RTP and 8 RX without DMA, but 11 frame-level RX without DMA when every port of the session (`rv_ops_rx_ring_dense()`) fits its RX ring to the L3 (`mt_if_rx_l3_fit()`, set in `dev_config_port()`: ice/iavf with dedicated RX queues and cpus, on a known L3 that is the NUMA node's, not in a VM),
+the RX mbufs of a 1024 ring on every RX queue of its socket fit that whole L3 (`mt_if_rx_l3_desc()`, counted whether or not the user sets `nb_rx_desc`, at least `ST_QUOTA_RX1080P_NO_DMA_FRAME_DESC_MAX`: a fit of 768 at the 75 % budget below),
+and its ring (`mt_if_nb_rx_desc()`) has `ST_QUOTA_RX1080P_NO_DMA_FRAME_DESC_MIN` (512) to `ST_QUOTA_RX1080P_NO_DMA_FRAME_DESC_MAX` (1024) descriptors (`St20RxQuotaTest`, `St20RxQuotaHostTest`, `MtDevRxDescDefaultL3Test`).
+That is where 11 a core was measured, at a fit of 812 (the 6767P below, 164 queues) and 1067 (one 8480+ port, 39 queues).
+A smaller L3 or more queues keep 8 (a Xeon 8358 node of 48 MiB at 36 queues, 528; an 8480+ at 82, 507), as do a ring under 512 (256 lost 13,952 pkts in 1 of 2 runs), a deeper ring, the 1056 of the iavf HW timestamp workaround, other drivers, `MTL_FLAG_TASKLET_THREAD`, a shared RX queue (an AF_PACKET port included) or RSS, an unknown L3 and a VM.
+KahawaiTest `St20_rx.no_dma_*_sessions_per_sch` checks the packing on NICs; its frame case runs only with `--nb_rx_desc`, which CI does not pass, so by hand.
+Measured on a Xeon 6 6767P (336 MiB L3) with 4 × 100G E830 VFs, 144 × 1080p59.94 at 375 Gb/s on 14 RX cores, 11 a core (RX Video Frame Copy Is Cache-Bound): 512 is clean with stock, NT and per-packet conversion; 1024 is clean with stock (`yuv422p10le` and `v210`) and per-packet, and marginal with NT (2,406 pkts lost in 1 of 3 runs).
+11 a core at 375 Gb/s is measured on that host only. At one port it was also clean on a Xeon 8480+ (33 × 1080p59.94 to `yuv422p10le`, 1024 ring).
+2048 collapses at 11 a core on 14 cores (20–33 fps), so deeper rings keep 8. On 512, 12 cores were also clean at 12 a core with stock and at 13 with NT, while per-packet at 13 a core lost 36,322 / 281 pkts.
+With a user `data_quota_mbs_per_sch` an ST20 RX session charges its bandwidth times its ports, with or without DMA.
+
 TX video sessions are placed by quota alone; the round is judged at runtime (`doc/rl_pacing.md`, "Check 2"):
 - `lead_min_ns` (`tv_lead_visit()`) is plain `int64_t`, every access under the session lock; the stats dump takes and resets it.
 - The stats dump `err()`s `frames fall behind` once a period per scheduler iff a lead went below 0 or the round averaged past the tightest budget (`St20TxRoundLoads.ALoadErrsIffItFallsBehind`, `St20TxRoundBudget`). A sleeping scheduler's round is not judged, its leads are.
@@ -899,6 +911,9 @@ measured for dense 1080p below, sets `nb_rx_desc`.
 Every other port keeps `MT_DEV_RX_DESC` 2048 (`MtDevRxDescDefaultL3Test`):
 - Other drivers, none of them measured: igc, igb, ixgbe, i40e, mlx5, ena, DPDK AF_XDP and
   AF_PACKET, kernel socket and native AF_XDP.
+- A VM (`rte_hypervisor_get()` is not `RTE_HYPERVISOR_NONE`): the L3 a hypervisor reports is
+  made up unless it passes the host's cache topology through, which MTL cannot tell. DPDK
+  reports `RTE_HYPERVISOR_UNKNOWN` on every CPU but x86, so a host of another arch keeps 2048 too.
 - `MTL_FLAG_TASKLET_THREAD`: a scheduler on a shared cpu can stall longer than the ~4 ms a
   1024 ring holds at 235 kpps.
 - `MTL_FLAG_SHARED_RX_QUEUE` or a shared RSS mode: one queue carries many sessions, at a
@@ -963,6 +978,14 @@ Not measured on a smaller L3, where 2160p gets 1024 sooner: every port gets it o
 counts over 65 queues on 336 MiB, but over 20 on 105 MiB. E.g. a dual-port 2022-7 2160p
 receiver, 2 × 14 queues on a 105 MiB L3 (1486, so 1024), or a 2022-7 receiver of 4 × 2160p59.94
 with 7 audio sessions each, 34 queues a port (612 on 105 MiB, so 1024).
+
+`rv_attach()` warns once a DPDK port when the port's ring holds less than
+`ST_RX_VIDEO_RING_MIN_NS` (0.75 ms) of the session's packets
+(`st20_frame_size / ST_VIDEO_BPM_SIZE` a frame), and names `nb_rx_desc`; not for ST22,
+`ST20_RX_FLAG_AUTO_DETECT`, or a kernel socket or native AF_XDP port, whose ring a user
+`nb_rx_desc` does not set (`St20RxRingTimeTest`). 0.75 ms sits between the 512 that lost
+packets at 2160p59.94 (about 0.5 ms) and the 1024 that was clean (about 1 ms): at 1024,
+2160p119.88 (0.52 ms) and 4320p59.94 (0.26 ms) warn, 2160p59.94 and 1080p59.94 (4.2 ms) do not.
 
 ### Performance Debugging Mental Model
 
