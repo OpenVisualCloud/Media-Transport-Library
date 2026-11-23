@@ -2,6 +2,7 @@
  * Copyright(c) 2025 Intel Corporation
  */
 
+#include <memory>
 #include <set>
 #include <thread>
 
@@ -317,6 +318,36 @@ static void st20p_rx_ops_init(tests_context* st20, struct st20p_rx_ops* ops_rx) 
   ops_rx->notify_event = test_ctx_notify_event;
   st20->frame_size = st_frame_size(ops_rx->output_fmt, ops_rx->width, ops_rx->height,
                                    ops_rx->interlaced);
+}
+
+/* A session on a plugin's converter keeps the plugin registered until it is freed */
+TEST(St20p, plugin_unregister_busy) {
+  auto ctx = (struct st_tests_context*)st_test_ctx();
+  auto st = ctx->handle;
+  const char* so_name = "libst_plugin_convert_sample.so";
+
+  /* sessions take the first capable device, so only this plugin may be loaded */
+  std::vector<std::string> preloaded = st_test_plugins_unload(st);
+  EXPECT_EQ(st_plugin_register(st, so_name), 0);
+  int plugins_nb = st_get_plugins_nb(st);
+
+  auto st20 = std::make_unique<tests_context>();
+  st20->ctx = ctx;
+  st20->fb_cnt = 3;
+  struct st20p_tx_ops ops_tx;
+  st20p_tx_ops_init(st20.get(), &ops_tx);
+  ops_tx.device = ST_PLUGIN_DEVICE_CPU;
+  st20p_tx_handle handle = st20p_tx_create(st, &ops_tx);
+  EXPECT_NE(handle, nullptr);
+
+  if (handle) {
+    EXPECT_EQ(st_plugin_unregister(st, so_name), -EBUSY);
+    EXPECT_EQ(st_get_plugins_nb(st), plugins_nb);
+    EXPECT_EQ(st20p_tx_free(handle), 0);
+  }
+  EXPECT_EQ(st_plugin_unregister(st, so_name), 0);
+  EXPECT_EQ(st_get_plugins_nb(st), plugins_nb - 1);
+  st_test_plugins_reload(st, preloaded);
 }
 
 static void st20p_tx_assert_cnt(int expect_st20_tx_cnt) {

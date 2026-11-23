@@ -14,6 +14,7 @@
 #include <mtl/st_pipeline_api.h>
 
 #include <atomic>
+#include <string>
 #include <vector>
 
 #include "test_util.h"
@@ -166,6 +167,12 @@ int st_test_st22_plugin_unregister(struct st_tests_context* ctx);
 int st_test_convert_plugin_register(struct st_tests_context* ctx);
 
 int st_test_convert_plugin_unregister(struct st_tests_context* ctx);
+
+/* Unregisters the plugins mtl_init loaded from KAHAWAI_CFG_PATH or ./kahawai.json; their
+ * paths, for st_test_plugins_reload() */
+std::vector<std::string> st_test_plugins_unload(mtl_handle st);
+
+void st_test_plugins_reload(mtl_handle st, const std::vector<std::string>& paths);
 
 void sha_frame_check(void* args);
 

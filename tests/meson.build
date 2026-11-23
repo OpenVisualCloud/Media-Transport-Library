@@ -35,6 +35,7 @@ else
   libnuma=[]
 endif
 libopenssl = dependency('openssl', required : true)
+jsonc_dep = dependency('json-c', required : true)
 
 # add source file
 subdir('integration_tests')
@@ -87,7 +88,8 @@ executable('KahawaiTest', sources,
   link_args: test_ld_args,
   include_directories: [test_inc],
   # asan should be always the first dep
-  dependencies: [asan_dep, mtl, gtest, libnuma, libopenssl, libpthread, ws2_32_dep],
+  dependencies: [asan_dep, mtl, gtest, libnuma, libopenssl, libpthread, ws2_32_dep,
+                jsonc_dep],
   install: true,
 )
 endif
