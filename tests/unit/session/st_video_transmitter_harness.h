@@ -198,6 +198,8 @@ int ut_trs_call_rl_tasklet(ut_trs_ctx* ctx);
 /* one visit of the launch time (TSN) tasklet, and of the PTP one */
 int ut_trs_call_launch_time_tasklet(ut_trs_ctx* ctx);
 int ut_trs_call_ptp_tasklet(ut_trs_ctx* ctx);
+/* the next ut_trs_call_rl_tasklet() visits the port lag_ns after its call began */
+void ut_trs_set_visit_lag_ns(ut_trs_ctx* ctx, uint64_t lag_ns);
 /* a call carrying pads then pkts takes n of them, 0 all */
 void ut_trs_set_mixed_accept(ut_trs_ctx* ctx, uint16_t n);
 /* such a call stalls ns before its doorbell */
