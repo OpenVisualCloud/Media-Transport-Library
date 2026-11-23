@@ -30,5 +30,5 @@ Note: Currently, the VF (Virtual Function) does not support the hardware timesyn
 
 Note: For Intel® E810 and E830 Series Ethernet Adapters, the built-in PTP relies on the hardware timesync feature of the primary port (port 0) of the NIC. If the primary port is not opened/used by MTL (for example, only a secondary port is passed to `mtl_init`), `--ptp` will not work on the secondary port.
 
-Note: For Intel® E610 (ixgbe PMD), use the PF and DPDK 26.07.95_mtl_ or later from `script/build_dpdk.sh`.
+Note: For Intel® E610 (ixgbe PMD), use the PF and DPDK 26.07.95_mtl_ or later from `script/mtl_build_dpdk.sh`.
 Its patch `0016-net-ixgbe-set-IEEE1588-Tx-timestamp-bit-at-runtime` makes the ixgbe PMD latch the TX timestamp of a PTP packet with no `RTE_LIBRTE_IEEE1588` build option. Do not build DPDK with that option: it also turns off the vector RX path of ixgbe and i40e.
