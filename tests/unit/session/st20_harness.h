@@ -458,6 +458,34 @@ int ut20_cb_call_in_poll(ut20_cb_ctx* ctx, enum ut20_cb_api call, int idx);
 int ut20_cb_call_during_poll(ut20_cb_ctx* ctx, enum ut20_cb_api call,
                              bool* returned_during_poll);
 
+/* A port as the no-DMA packing reads it: mt_if_nb_rx_desc(), mt_if_rx_l3_fit() and
+ * mt_if_rx_l3_desc(). */
+struct ut20_rx_port {
+  uint16_t nb_rx_desc;
+  bool l3_fit;
+  uint32_t l3_desc;
+};
+
+/* The quota (Mb/s) a frame or slice session of type and bandwidth quota_mbs takes
+ * without a DMA dev under the default scheduler quota, on port p and, if r is not NULL,
+ * on port r too. */
+int ut20_rx_quota_mbs_wo_dma(enum st20_type type, const struct ut20_rx_port* p,
+                             const struct ut20_rx_port* r, int quota_mbs);
+/* ST_QUOTA_TX1080P_PER_SCH: the 1080p59 bandwidths of the default scheduler quota. */
+int ut20_quota_tx1080p_per_sch(void);
+
+/* The RX ring of port, as dev_config_port() sets it; 0 until set. */
+void ut20_ctx_set_nb_rx_desc(ut20_test_ctx* ctx, enum mtl_port port, uint16_t nb_rx_desc);
+/* Port as one without a DPDK PMD (kernel socket, native AF_XDP). */
+void ut20_ctx_set_not_dpdk_pmd(ut20_test_ctx* ctx, enum mtl_port port);
+
+/* Run the production rv_attach() of an ST20 session of width x height at fps, as
+ * st20_rx_create() would, over fake rx queues, on the ports ut20_ctx_create() gave the
+ * ctx: an RTP-level one, or with auto_detect a frame-level ST20_RX_FLAG_AUTO_DETECT one,
+ * whose frames wait for the detector. */
+int ut20_ctx_attach_st20(ut20_test_ctx* ctx, bool auto_detect, uint32_t width,
+                         uint32_t height, enum st_fps fps);
+
 #ifdef __cplusplus
 }
 #endif

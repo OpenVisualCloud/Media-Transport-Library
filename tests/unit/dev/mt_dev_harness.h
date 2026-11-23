@@ -5,6 +5,7 @@
 #ifndef TESTS_UNIT_DEV_MT_DEV_HARNESS_H
 #define TESTS_UNIT_DEV_MT_DEV_HARNESS_H
 
+#include <rte_hypervisor.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -113,8 +114,17 @@ uint32_t ut_dev_socket_rx_queues(ut_dev_ctx* ctx, int socket);
  * user nb_rx_desc and rx_desc_lim.nb_max 4096: the RX ring size chosen, or its error. */
 int ut_dev_config_port_driver_nb_rx_desc(ut_dev_ctx* ctx, const char* driver_name);
 void ut_dev_set_tasklet_thread(ut_dev_ctx* ctx);
+/** What rte_hypervisor_get() reports; RTE_HYPERVISOR_NONE until set. */
+void ut_dev_set_hypervisor(ut_dev_ctx* ctx, enum rte_hypervisor hypervisor);
 /** dev_force_shared_rxq(), which mt_dev_if_init() runs before it configures any port. */
 void ut_dev_force_shared_rxq(ut_dev_ctx* ctx);
+/** dev_config_port() of port P with the drv info of this ethdev driver and a user
+ * nb_rx_desc: 1 if it marks the port rx_l3_fit, 0 if not, or its error. */
+int ut_dev_config_port_rx_l3_fit(ut_dev_ctx* ctx, const char* driver_name,
+                                 uint16_t nb_rx_desc);
+/** Port P's rx_l3_desc and RX ring after dev_config_port(). */
+uint32_t ut_dev_rx_l3_desc(const ut_dev_ctx* ctx);
+uint16_t ut_dev_nb_rx_desc(const ut_dev_ctx* ctx);
 void ut_dev_set_shared_rx_queue(ut_dev_ctx* ctx);
 /** Port P in shared RSS mode, on a dev_info that offers its hash. */
 void ut_dev_set_shared_rss(ut_dev_ctx* ctx);

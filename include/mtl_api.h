@@ -667,8 +667,19 @@ struct mtl_init_params {
    * which the RX mbufs of this process's RX queues on the port's NUMA socket fit in 3/4
    * of its L3, and 1024 when less fits. It is 2048 on other drivers, with
    * MTL_FLAG_TASKLET_THREAD, with MTL_FLAG_SHARED_RX_QUEUE or a shared RSS mode, or when
-   * the L3 size is unknown or the L3 is not shared by exactly the node's CPUs. Audio and
-   * ancillary sessions count as RX queues.
+   * the L3 size is unknown or the L3 is not shared by exactly the node's CPUs. In a VM,
+   * and on CPUs other than x86 where DPDK cannot tell a VM, the L3 size counts as
+   * unknown, as a hypervisor may make it up. Audio and ancillary sessions count as RX
+   * queues. The ring also sets how frame-level ST20 RX sessions without a DMA dev pack:
+   * 11 per scheduler when, on every port of the session, the rule above applies, the RX
+   * mbufs of a 1024 ring on the socket's RX queues fit the whole L3, and the ring, the
+   * default or this one, has 512 to 1024 descriptors; else 8. A 1024 ring holds about
+   * 4 ms of a 1080p59.94 session's packets but about 1 ms of a 2160p59.94 one, and less
+   * at higher frame rates; an ST20 RX session warns at create for each DPDK port whose
+   * ring holds less than 0.75 ms of its packets, unless it auto-detects the format. Where
+   * UHD or high frame rate sessions run on cores that are not isolated, setting 2048
+   * gives them more margin against a scheduler stall, at the cost of more L3 misses on a
+   * socket with many RX queues and of packing 8 per scheduler.
    */
   uint16_t nb_rx_desc;
 
