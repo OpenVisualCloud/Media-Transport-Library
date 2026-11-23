@@ -5,6 +5,7 @@
 #include "tests.hpp"
 
 #include <getopt.h>
+#include <json-c/json.h>
 #ifndef WINDOWSENV
 #include <numa.h>
 #endif
@@ -867,6 +868,35 @@ static int run_all_test(int /*argc*/, char** /*argv*/, struct st_tests_context* 
   test_ctx_uinit(ctx);
 
   return ret;
+}
+
+std::vector<std::string> st_test_plugins_unload(mtl_handle st) {
+  const char* cfg_path = getenv("KAHAWAI_CFG_PATH");
+  json_object* root = json_object_from_file(cfg_path ? cfg_path : "kahawai.json");
+  json_object* plugins = nullptr;
+  std::vector<std::string> paths;
+
+  if (!root) return paths;
+  if (json_object_object_get_ex(root, "plugins", &plugins) &&
+      json_object_get_type(plugins) == json_type_array) {
+    for (size_t i = 0; i < json_object_array_length(plugins); i++) {
+      json_object* enabled = nullptr;
+      json_object* path = nullptr;
+      json_object* plugin = json_object_array_get_idx(plugins, i);
+      if (json_object_object_get_ex(plugin, "enabled", &enabled) &&
+          !json_object_get_boolean(enabled))
+        continue;
+      if (!json_object_object_get_ex(plugin, "path", &path)) continue;
+      if (!st_plugin_unregister(st, json_object_get_string(path)))
+        paths.push_back(json_object_get_string(path));
+    }
+  }
+  json_object_put(root);
+  return paths;
+}
+
+void st_test_plugins_reload(mtl_handle st, const std::vector<std::string>& paths) {
+  for (const auto& path : paths) EXPECT_EQ(st_plugin_register(st, path.c_str()), 0);
 }
 
 bool filter_includes_no_ctx_tests(const std::string& filter) {

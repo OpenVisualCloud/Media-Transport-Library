@@ -17,8 +17,6 @@
 
 #define ST_MAX_NAME_LEN (32)
 
-#define ST_PLUGIN_MAX_PATH_LEN (128)
-
 /* max 12 1080p tx session per sch lcore */
 #define ST_QUOTA_TX1080P_PER_SCH (12)
 /* max 8 1080p rtp tx session per sch lcore */
@@ -1528,6 +1526,7 @@ struct st22_encode_dev_impl {
   char name[ST_MAX_NAME_LEN];
   struct st22_encoder_dev dev;
   rte_atomic32_t ref_cnt;
+  struct st_dl_plugin_impl* owner; /* NULL if the app registered it */
   struct st22_encode_session_impl sessions[ST_MAX_SESSIONS_PER_ENCODER];
 };
 
@@ -1547,6 +1546,7 @@ struct st22_decode_dev_impl {
   char name[ST_MAX_NAME_LEN];
   struct st22_decoder_dev dev;
   rte_atomic32_t ref_cnt;
+  struct st_dl_plugin_impl* owner; /* NULL if the app registered it */
   struct st22_decode_session_impl sessions[ST_MAX_SESSIONS_PER_DECODER];
 };
 
@@ -1566,17 +1566,20 @@ struct st20_convert_dev_impl {
   char name[ST_MAX_NAME_LEN];
   struct st20_converter_dev dev;
   rte_atomic32_t ref_cnt;
+  struct st_dl_plugin_impl* owner; /* NULL if the app registered it */
   struct st20_convert_session_impl sessions[ST_MAX_SESSIONS_PER_CONVERTER];
 };
 
 struct st_dl_plugin_impl {
   int idx;
-  char path[ST_PLUGIN_MAX_PATH_LEN];
+  char path[PATH_MAX];
   void* dl_handle;
   st_plugin_create_fn create;
   st_plugin_priv handle;
   st_plugin_free_fn free;
   struct st_plugin_meta meta;
+  bool closing; /* its devs grant no new sessions */
+  bool loading; /* create_fn not returned yet, guarded by the mgr plugins_lock */
 };
 
 struct st_plugin_mgr {

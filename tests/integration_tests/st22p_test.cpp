@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <memory>
 #include <thread>
 
 #include "log.h"
@@ -573,6 +574,58 @@ static void st22p_rx_ops_init(tests_context* st22, struct st22p_rx_ops* ops_rx) 
   st22->frame_size =
       st_frame_size(ops_rx->output_fmt, ops_rx->width, ops_rx->height, false);
   ops_rx->notify_event = test_ctx_notify_event;
+}
+
+/* A session on a plugin's device keeps the plugin registered until it is freed */
+static void plugin_unregister_busy_test(bool tx) {
+  auto ctx = (struct st_tests_context*)st_test_ctx();
+  auto st = ctx->handle;
+  const char* so_name = "libst_plugin_st22_sample.so";
+  st22p_tx_handle tx_handle = nullptr;
+  st22p_rx_handle rx_handle = nullptr;
+
+  if (!tx && ctx->para.num_ports < 2) {
+    info("%s, dual port should be enabled\n", __func__);
+    return;
+  }
+
+  /* sessions take the first capable device, so only this plugin may be loaded */
+  std::vector<std::string> preloaded = st_test_plugins_unload(st);
+  EXPECT_EQ(st_plugin_register(st, so_name), 0);
+  int plugins_nb = st_get_plugins_nb(st);
+
+  auto st22 = std::make_unique<tests_context>();
+  st22->ctx = ctx;
+  st22->fb_cnt = 3;
+  if (tx) {
+    struct st22p_tx_ops ops_tx;
+    st22p_tx_ops_init(st22.get(), &ops_tx);
+    ops_tx.device = ST_PLUGIN_DEVICE_CPU;
+    tx_handle = st22p_tx_create(st, &ops_tx);
+    EXPECT_NE(tx_handle, nullptr);
+  } else {
+    struct st22p_rx_ops ops_rx;
+    st22p_rx_ops_init(st22.get(), &ops_rx);
+    ops_rx.device = ST_PLUGIN_DEVICE_CPU;
+    rx_handle = st22p_rx_create(st, &ops_rx);
+    EXPECT_NE(rx_handle, nullptr);
+  }
+
+  if (tx_handle || rx_handle) {
+    EXPECT_EQ(st_plugin_unregister(st, so_name), -EBUSY);
+    EXPECT_EQ(st_get_plugins_nb(st), plugins_nb);
+    EXPECT_EQ(tx ? st22p_tx_free(tx_handle) : st22p_rx_free(rx_handle), 0);
+  }
+  EXPECT_EQ(st_plugin_unregister(st, so_name), 0);
+  EXPECT_EQ(st_get_plugins_nb(st), plugins_nb - 1);
+  st_test_plugins_reload(st, preloaded);
+}
+
+TEST(St22p, plugin_unregister_busy_tx) {
+  plugin_unregister_busy_test(true);
+}
+TEST(St22p, plugin_unregister_busy_rx) {
+  plugin_unregister_busy_test(false);
 }
 
 static void st22p_tx_assert_cnt(int expect_s22_tx_cnt) {

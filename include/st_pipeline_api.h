@@ -85,11 +85,11 @@ struct st_plugin_meta {
 typedef int (*st_plugin_get_meta_fn)(struct st_plugin_meta* meta);
 /** Get meta function name of plugin */
 #define ST_PLUGIN_GET_META_API "st_plugin_get_meta"
-/** Create function prototype of plugin */
+/** Create function prototype of plugin, may call st_plugin_register for another one */
 typedef st_plugin_priv (*st_plugin_create_fn)(mtl_handle mt);
 /** Create function name of plugin */
 #define ST_PLUGIN_CREATE_API "st_plugin_create"
-/** Free function prototype of plugin */
+/** Free function prototype of plugin, it must not call st_plugin_(un)register */
 typedef int (*st_plugin_free_fn)(st_plugin_priv handle);
 /** Free function name of plugin */
 #define ST_PLUGIN_FREE_API "st_plugin_free"
@@ -1502,6 +1502,10 @@ int st_plugin_register(mtl_handle mt, const char* path);
  *   Ex: /usr/local/lib/x86_64-linux-gnu/libst_plugin_sample.so
  * @return
  *   - 0: Success.
+ *   - -EBUSY: The plugin is still in its create, or a session still uses a device of
+ *     the plugin, which stays registered.
+ *   - -EIO: Not registered, or unregistered but the .so stays loaded as the plugin
+ *     left devices registered.
  *   - <0: Error code.
  */
 int st_plugin_unregister(mtl_handle mt, const char* path);
