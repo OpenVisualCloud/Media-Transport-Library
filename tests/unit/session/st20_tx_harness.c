@@ -3109,6 +3109,10 @@ uint32_t ut_txv_normal_pkts(const ut_txv_ctx* ctx) {
   return ctx->session.st20_pkt_info[ST20_PKT_TYPE_NORMAL].number;
 }
 
+uint16_t ut_txv_normal_size(const ut_txv_ctx* ctx) {
+  return ctx->session.st20_pkt_info[ST20_PKT_TYPE_NORMAL].size;
+}
+
 float ut_txv_pad_interval(const ut_txv_ctx* ctx) {
   return ctx->session.pacing.pad_interval;
 }
@@ -3196,7 +3200,7 @@ void ut_txv_set_no_trim_pads(ut_txv_ctx* ctx) {
 }
 
 int ut_txv_init_trim_pads(ut_txv_ctx* ctx, enum st21_tx_pacing_way way,
-                          uint32_t normal_size, uint32_t lens[2]) {
+                          uint32_t normal_size, uint32_t lens[3]) {
   struct st_tx_video_session_impl* s = &ctx->session;
   int ret;
 
@@ -3204,13 +3208,16 @@ int ut_txv_init_trim_pads(ut_txv_ctx* ctx, enum st21_tx_pacing_way way,
   ctx->impl.inf[MTL_PORT_P].drv_info.flags |= MT_DRV_F_NOT_DPDK_PMD;
   s->pacing_way[MTL_SESSION_PORT_P] = way;
   s->st20_pkt_info[ST20_PKT_TYPE_NORMAL].size = normal_size;
+  s->ops.num_port = 1;
   ret = tv_init_trim_pads(&ctx->impl, s, MTL_SESSION_PORT_P, MTL_PORT_P, ut_pool());
   for (int j = 0; j < ST_TX_VIDEO_RL_TRIM_PAD_MAX; j++) {
     struct rte_mbuf* pad = s->trim_pad[MTL_SESSION_PORT_P][j];
     lens[j] = pad ? pad->pkt_len : 0;
-    rte_pktmbuf_free(pad);
-    s->trim_pad[MTL_SESSION_PORT_P][j] = NULL;
   }
+  lens[2] = s->pre_arm_pad[MTL_SESSION_PORT_P]
+                ? s->pre_arm_pad[MTL_SESSION_PORT_P]->pkt_len
+                : 0;
+  tv_uinit_hw(s);
   return ret;
 }
 
