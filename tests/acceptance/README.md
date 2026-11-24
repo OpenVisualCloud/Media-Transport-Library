@@ -59,9 +59,9 @@ and `pytest.ini` for the authoritative list.
 The two performance markers select no `tests/single/` test. Select the
 `tests/single/performance/` modules by path.
 
-## rx_timing and CPU isolation
+## CPU isolation
 
-The `tests/single/rx_timing/` tests run RxTxApp in an exclusive CPU partition
+Tests that are sensitive to CPU stalls run RxTxApp in an exclusive CPU partition
 (`cpu_isolation="require"`) and fail when the host cannot provide one. Besides
 the wrapper's requirements in
 [tests/tools/isolate/README.md](../tools/isolate/README.md), with the first
