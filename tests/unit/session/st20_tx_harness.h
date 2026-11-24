@@ -538,6 +538,8 @@ long double ut_txv_rl_refill(const ut_txv_ctx* ctx, int port);
 void ut_txv_set_redundant_budget(ut_txv_ctx* ctx, int64_t vrx_budget_ns);
 /* the pacing way of every port of the next ut_txv_init_rl_pacing(), RL unless set */
 void ut_txv_set_init_pacing_way(ut_txv_ctx* ctx, enum ut_txv_pacing_way way);
+/* Toggle ST20_TX_FLAG_DISABLE_BULK: the next ut_txv_init_rl_pacing() uses bulk 1. */
+void ut_txv_set_disable_bulk(ut_txv_ctx* ctx, bool enable);
 /* s->trs_wire_tsc[port], the wire end only an RL port keeps */
 uint64_t ut_txv_trs_wire_tsc(const ut_txv_ctx* ctx, int port);
 uint64_t ut_txv_rl_vrx_frames(const ut_txv_ctx* ctx);
@@ -551,8 +553,8 @@ uint32_t ut_txv_pacing_vrx(const ut_txv_ctx* ctx);
 bool ut_txv_rl_armed(const ut_txv_ctx* ctx, int port);
 uint16_t ut_txv_rl_pad_size(const ut_txv_ctx* ctx, int port);
 int64_t ut_txv_rl_trim_pads(const ut_txv_ctx* ctx, int port);
-/* Drives st_tai_round_to_media_clk_ns() -- the same media-clock snap
- * tv_sync_pacing() applies to the scheduled instant, so tests can express an
+/* Drives st_tai_round_to_media_clk_ns() -- the snap tv_sync_pacing() applies to the
+ * scheduled instant unless a non-RL pre-fill spans a tick, so tests can express an
  * expectation as the raw ST 2110-21 sum instead of a pre-rounded constant. */
 uint64_t ut_txv_round_to_media_clk(uint64_t tai_ns, uint32_t sampling_rate);
 

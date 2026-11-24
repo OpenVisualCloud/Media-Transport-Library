@@ -614,6 +614,21 @@ pacing->vrx -= (s->bulk - 1); /* compensate for bulk */
 
 **TSC Narrow mode**: Forces `s->bulk = 1` for maximum accuracy.
 
+**Start snap**: outside RL the default `vrx` is VRX_full − (bulk − 1), and that − (bulk − 1)
+covers the bursts TSC and PTP send back to back at each bulk's first target only when the start
+is not early. So a start before its edge, epoch + `tr_offset` − `vrx`·`trs`, overflows VRX at
+zero TX latency at bulk 1 (TSC_NARROW, `ST20_TX_FLAG_DISABLE_BULK`), on TSC and PTP at bulk 4,
+and with a `start_vrx` near VRX_full. `tv_snap_start()` snaps a non-RL start up to the next
+90 kHz tick, not the nearest, when the pre-fill spans at least a tick (`vrx`·`trs` ≥ 1/90 kHz),
+and the EXACT-frame guard in `calc_frame_count_since_epoch()` uses the same snap. A user
+`start_vrx` is not cut by bulk − 1, so one near VRX_full still overflows on TSC and PTP at bulk 4.
+A shorter
+pre-fill (a small `start_vrx`, ST22's 0) cannot overflow and keeps the nearest, as snapped up its
+packet 0 could pass `tr_offset`; RL keeps it too, as its `snap_loss_ns` budget assumes. Snapped
+up, a start is up to one tick (11.1 µs) after its edge, not half a tick either side, so the bound
+on the headroom before a stall underflows VRX falls by half a tick: 29.5 → 23.9 µs for a `vrx` of
+VRX_full at 1080p59.94 and 2160p59.94.
+
 | Constraint | Impact |
 |-----------|--------|
 | `ST_SESSION_MAX_BULK = 4` | Array sizing, compile-time |
