@@ -1,5 +1,6 @@
 # Changelog
 
+* dev: on an SNC host, where the L3 spans more CPUs than the NUMA node, the node counts its CPUs' share of that L3 for the RX ring default and the 11-a-scheduler RX packing, half on SNC2; an L3 that holds only part of the node's CPUs, as an AMD CCD's, still counts as unknown
 * st20 RX: a frame-level session without a DMA dev packs 11 per scheduler instead of 8 when each of its ports is an ice/iavf port with dedicated RX queues and cpus (no `MTL_FLAG_SHARED_RX_QUEUE`, shared RSS or `MTL_FLAG_TASKLET_THREAD`) on a known L3 that holds a 1024 ring's RX mbufs on every RX queue of its NUMA socket, and has an RX ring, default or user, of 512 to 1024; other sessions keep 8
 * dev: in a VM (`rte_hypervisor_get()`), and on CPUs other than x86 where DPDK cannot tell, the L3 counts as unknown, so an ice/iavf port there keeps the 2048 RX ring default and no-DMA ST20 RX frame sessions keep 8 per scheduler
 * st20 RX: a session that does not auto-detect its format warns at create for each DPDK port whose RX ring holds less than 0.75 ms of its packets, e.g. 2160p119.88 on a ring of 1024, and names `nb_rx_desc`
