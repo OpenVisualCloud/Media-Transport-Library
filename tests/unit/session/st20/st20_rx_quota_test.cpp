@@ -127,11 +127,13 @@ TEST_P(St20RxQuotaHostTest, FrameSessionsPack11WhereA1024RingFitsTheWholeL3) {
   EXPECT_EQ(PerSch(ST20_TYPE_FRAME_LEVEL, p), c.per_sch);
 }
 
-/* a 6767P with 4 ports, one 8480+ port, and hosts whose L3 a 1024 ring overfills */
+/* a 6767P with 4 ports, an SNC2 node of it, one 8480+ port, and hosts whose L3 a
+ * 1024 ring overfills */
 INSTANTIATE_TEST_SUITE_P(
     Hosts, St20RxQuotaHostTest,
     testing::Values(
         HostCase{"Xeon6767POn164Queues", 336ull << 20, 164, 0, false, 11},
+        HostCase{"Xeon6767PSnc2NodeOn65Queues", 168ull << 20, 65, 0, false, 11},
         HostCase{"Xeon8480PlusOn39Queues", 105ull << 20, 39, 0, false, 11},
         HostCase{"Xeon8480PlusOn39QueuesUser512", 105ull << 20, 39, 512, false, 11},
         HostCase{"Xeon8358On36Queues", 48ull << 20, 36, 0, false, 8},
