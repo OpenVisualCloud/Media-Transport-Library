@@ -279,6 +279,8 @@ unit_sources = [
   'dma/mt_map_test.cpp',
   'dma/mt_dma_auto_harness.c',
   'dma/mt_dma_auto_test.cpp',
+  'dma/st_cvt_dma_harness.c',
+  'dma/st_cvt_dma_test.cpp',
   'main.cpp',
 ]
 
@@ -289,5 +291,5 @@ executable('UnitTest', unit_sources,
   build_rpath : unit_build_rpath,
   include_directories : unit_include_dirs,
   dependencies : [mtl_internal_dep, dpdk_dep, libm_dep, libnuma_dep, gtest_dep, gmock_dep,
-                  libpthread_dep, usdt_provider_header_dep] + unit_extra_deps,
+                  libpthread_dep, libdl_dep, usdt_provider_header_dep] + unit_extra_deps,
   install : false)
