@@ -33,6 +33,20 @@ tree, as your own user, after MTL is installed:
 ./script/mtl_build_gstreamer_plugin.sh -h        # all options
 ```
 
+The plugins go into `/usr/local/lib/x86_64-linux-gnu/gstreamer-1.0`
+(`/usr/local/lib64/gstreamer-1.0` on RHEL and Rocky Linux). The GStreamer of the
+distribution does not search that directory, so `gst-inspect-1.0 mtl_st20p_rx`
+gives `No such element or plugin` until you set `GST_PLUGIN_PATH`. Set it in
+each shell, or add the line to `~/.profile`:
+
+```bash
+export GST_PLUGIN_PATH=/usr/local/lib/x86_64-linux-gnu/gstreamer-1.0
+gst-inspect-1.0 mtl_st20p_rx                     # shows the element
+```
+
+The script prints this line at the end. The examples below also give the
+directory with `--gst-plugin-path $GSTREAMER_PLUGINS_PATH`, see section 2.1.
+
 With `MTL_INSTALL_PREFIX` set, as `build.sh` and `mtl_build_dpdk.sh` take it, the
 plugins go into `<prefix parent>/gstreamer/gstreamer-1.0`
 (`.local_install/gstreamer/gstreamer-1.0` beside `.local_install/mtl`); point
@@ -44,33 +58,15 @@ the MTL and DPDK libraries it was built against, so it loads without
 
 ### 1.3. Manual Build Instructions
 
-If you prefer to build the GStreamer plugins manually, follow these steps:
+To build the plugins without the script, from the top of the source tree:
 
-1. Navigate to the GStreamer plugin directory:
+```bash
+meson setup build/gstreamer_plugin ecosystem/gstreamer_plugin --buildtype=release   # or debug
+meson compile -C build/gstreamer_plugin
+sudo meson install -C build/gstreamer_plugin
+```
 
-    ```bash
-    cd Media-Transport-Library/ecosystem/gstreamer_plugin
-    ```
-
-2. Set up the build directory with debug build type:
-
-    ```bash
-    meson setup --buildtype=debug "$BUILD_DIR"
-    ```
-
-3. Set up the build directory (if not already done):
-
-    ```bash
-    meson setup "$BUILD_DIR"
-    ```
-
-4. Compile the project:
-
-    ```bash
-    meson compile -C "$BUILD_DIR"
-    ```
-
-By following these steps, you can manually build the GStreamer plugins.
+The plugins go into the same directory as with the script. Set `GST_PLUGIN_PATH` as section 1.2 tells.
 
 ## 2. Running the pipeline
 
@@ -92,12 +88,11 @@ These packages include:
 - **gstreamer1.0-plugins-good**: Includes a set of well-supported plugins that are generally considered to be of good quality.
 By installing these packages, you will have all the necessary tools and plugins to run GStreamer applications and use the `gst-launch-1.0` tool with our plugins.
 
-To run plugins, you need to pass the path to the plugins to your GStreamer application or load them directly.
-In the case of `gst-launch-1.0`, the argument for this is `--gst-plugin-path`.
-You can also move the plugins to the default plugin directory `$GSTREAMER_PLUGINS_PATH` instead (see [gstreamer-launch documentation](https://gstreamer.freedesktop.org/documentation/tools/gst-launch.html)).
+GStreamer must find the plugins: set `GST_PLUGIN_PATH` as section 1.2 tells, or give the directory to `gst-launch-1.0` with `--gst-plugin-path` (see the [gst-launch documentation](https://gstreamer.freedesktop.org/documentation/tools/gst-launch.html)).
+The examples of this page use `$GSTREAMER_PLUGINS_PATH` for the directory:
 
 ```bash
-export GSTREAMER_PLUGINS_PATH=/path/to/your/compiled/plugins
+export GSTREAMER_PLUGINS_PATH=/usr/local/lib/x86_64-linux-gnu/gstreamer-1.0   # the directory of section 1.2
 gst-inspect-1.0 --gst-plugin-path $GSTREAMER_PLUGINS_PATH mtl_st20p_rx
 ```
 
