@@ -197,3 +197,21 @@ TEST(DpdkIavfPatch, CloseWaitsForInFlightInterruptCallback) {
       << iavf << " still unregisters an interrupt callback without waiting for it"
       << rebuild;
 }
+
+/* Without patch 0017, an event of a closed port crashes dpdk-iavf-event at
+ * dev->data->dev_private. The close waits unless it runs on that thread. */
+TEST(DpdkIavfPatch, CloseFlushesEventsOfThePort) {
+  if (RTE_VERSION < RTE_VERSION_NUM(26, 7, 0, 0) || !strstr(rte_version(), "_mtl_"))
+    GTEST_SKIP() << rte_version() << " is not an MTL-patched DPDK 26.07 or later";
+  ASSERT_EQ(ut_eal_init(), 0);
+
+  std::string iavf;
+  dl_iterate_phdr(find_iavf, &iavf);
+  if (iavf.empty()) GTEST_SKIP() << "no iavf PMD plugin loaded by rte_eal_init()";
+
+  std::set<std::string> imports = undefined_dynamic_symbols(iavf);
+  ASSERT_FALSE(imports.empty()) << "cannot read the dynamic symbols of " << iavf;
+  EXPECT_TRUE(imports.count("rte_thread_equal"))
+      << iavf << " lacks patch 0017; rebuild DPDK with patches/dpdk/26.07 "
+      << "(script/build_dpdk.sh)";
+}
