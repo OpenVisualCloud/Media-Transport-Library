@@ -2423,18 +2423,14 @@ int st20_rx_timing_parser_critical(st20_rx_handle handle, struct st20_rx_tp_pass
 /**
  * Retrieve the general statistics(I/O) for one rx st2110-20(video) session.
  *
- * @note Thread-safe. Briefly acquires the per-session spinlock; on the session's
- * scheduler thread it only tries it, so it returns -EBUSY in this session's callbacks
- * there, and may return a transient -EBUSY in other callbacks or tasklets on that
- * thread, which should retry.
+ * @note Thread-safe. Briefly acquires the per-session spinlock, except in this
+ * session's own callbacks on its scheduler thread, which already hold it.
  * @param handle
  *   The handle to the rx st2110-20(video) session.
  * @param stats
  *   A pointer to stats structure.
  * @return
  *   - >=0 succ.
- *   - -EBUSY: Called on the session's scheduler thread while the per-session spinlock
- *     is held.
  *   - <0: Error code.
  */
 int st20_rx_get_session_stats(st20_rx_handle handle, struct st20_rx_user_stats* stats);
@@ -2442,16 +2438,12 @@ int st20_rx_get_session_stats(st20_rx_handle handle, struct st20_rx_user_stats* 
 /**
  * Reset the general statistics(I/O) for one rx st2110-20(video) session.
  *
- * @note Thread-safe. Briefly acquires the per-session spinlock; on the session's
- * scheduler thread it only tries it, so it returns -EBUSY in this session's callbacks
- * there, and may return a transient -EBUSY in other callbacks or tasklets on that
- * thread, which should retry.
+ * @note Thread-safe. Briefly acquires the per-session spinlock, except in this
+ * session's own callbacks on its scheduler thread, which already hold it.
  * @param handle
  *   The handle to the rx st2110-20(video) session.
  * @return
  *   - >=0 succ.
- *   - -EBUSY: Called on the session's scheduler thread while the per-session spinlock
- *     is held; nothing is reset.
  *   - <0: Error code.
  */
 int st20_rx_reset_session_stats(st20_rx_handle handle);

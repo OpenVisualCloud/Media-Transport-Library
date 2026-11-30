@@ -212,12 +212,21 @@ void ut22p_force_destroying(ut22p_ctx* ctx) {
   atomic_store_explicit(&ctx->pipeline.lc_destroying, 1, memory_order_release);
 }
 
-bool ut22p_destroying(const ut22p_ctx* ctx) {
-  return atomic_load(&ctx->pipeline.lc_destroying);
-}
+int ut22p_free_in_callback(ut22p_ctx* ctx, bool* destroying) {
+  struct st22p_rx_ctx* p = &ctx->pipeline;
+  struct st22_rx_video_session_handle_impl transport = {
+      .type = MT_ST22_HANDLE_RX_VIDEO,
+      .sch = mt_sch_instance(&ctx->impl, 0),
+  };
+  st22_rx_handle stub = p->transport;
 
-void ut22p_set_transport(ut22p_ctx* ctx, st22_rx_handle transport) {
-  ctx->pipeline.transport = transport;
+  transport.sch->t_pid = rte_gettid(); /* the caller plays the transport's scheduler */
+  p->transport = &transport;
+  int ret = st22p_rx_free(p);
+  *destroying = atomic_load(&p->lc_destroying);
+  p->transport = stub;
+  transport.sch->t_pid = 0;
+  return ret;
 }
 
 static struct mtl_main_impl ut22p_rx_create_impl;

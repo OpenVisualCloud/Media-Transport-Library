@@ -1291,15 +1291,13 @@ struct ut20_cb_queue {
 };
 
 struct ut20_cb_ctx {
-  struct mtl_main_impl impl; /* first: ut20_rxq_get() gets &impl */
+  struct mtl_main_impl impl; /* ut20_rxq_get() tells its sessions by &impl */
   struct ut20_cb_queue queues[UT20_CB_SESSIONS];
   /* NULL once freed */
   struct st_rx_video_session_impl* sessions[UT20_CB_SESSIONS];
   struct st_rx_video_session_handle_impl* handle;
   struct st22_rx_video_session_handle_impl* handle22;
   struct st20_rx_user_stats stats; /* the last copy st20_rx_get_session_stats() made */
-  struct st20rc_rx_ctx rc;         /* its primary transport is handle */
-  struct st20rc_rx_transport rc_transport;
 
   /* run in the poll of session hook_idx, on the scheduler thread */
   int hook_idx;
@@ -1309,6 +1307,7 @@ struct ut20_cb_ctx {
   bool hook_blocks; /* until release */
   enum ut20_cb_api hook_call;
   int caller_ret;
+  bool hook_kept_lock; /* the poll's lock still held after hook_fn */
   atomic_bool entered;
   atomic_bool release;
   atomic_bool sch_done;
@@ -1325,7 +1324,11 @@ static uint16_t ut20_rxq_burst(struct mt_rxq_entry* entry, struct rte_mbuf** rx_
   (void)nb_pkts;
   q->polls++;
   if (q->idx != ctx->hook_idx) return 0;
-  if (ctx->hook_fn) ctx->hook_ret = ctx->hook_fn(ctx->hook_arg);
+  if (ctx->hook_fn) {
+    ctx->hook_ret = ctx->hook_fn(ctx->hook_arg);
+    ctx->hook_kept_lock = rte_spinlock_is_locked(
+        &mt_sch_instance(&ctx->impl, 0)->rx_video_mgr.mutex[q->idx]);
+  }
   if (ctx->hook_blocks) {
     atomic_store(&ctx->entered, true);
     while (!atomic_load(&ctx->release)) usleep(100);
@@ -1416,12 +1419,6 @@ ut20_cb_ctx* ut20_cb_create(void) {
   ctx->handle22->type = MT_ST22_HANDLE_RX_VIDEO;
   ctx->handle22->sch = sch;
   ctx->handle22->impl = ctx->sessions[0];
-  ctx->rc.impl = &ctx->impl;
-  ctx->rc.type = MT_HANDLE_RX_VIDEO_R;
-  ctx->rc.ready = true;
-  ctx->rc.transport[MTL_SESSION_PORT_P] = &ctx->rc_transport;
-  ctx->rc_transport.handle = ctx->handle;
-  ctx->rc_transport.parent = &ctx->rc;
   return ctx;
 }
 
@@ -1432,26 +1429,6 @@ void ut20_cb_destroy(ut20_cb_ctx* ctx) {
   mt_rte_free(ctx->handle);
   mt_rte_free(ctx->handle22);
   free(ctx);
-}
-
-bool ut20_cb_wedged(const ut20_cb_ctx* ctx) {
-  return ctx->wedged;
-}
-
-st20_rx_handle ut20_cb_handle(ut20_cb_ctx* ctx) {
-  return ctx->handle;
-}
-
-st22_rx_handle ut20_cb_handle22(ut20_cb_ctx* ctx) {
-  return ctx->handle22;
-}
-
-struct st20rc_rx_ctx* ut20_cb_st20rc_handle(ut20_cb_ctx* ctx) {
-  return &ctx->rc;
-}
-
-bool ut20_cb_st20rc_kept(const ut20_cb_ctx* ctx) {
-  return ctx->rc.ready && ctx->rc.transport[MTL_SESSION_PORT_P] == &ctx->rc_transport;
 }
 
 int ut20_cb_call(ut20_cb_ctx* ctx, enum ut20_cb_api call) {
@@ -1514,6 +1491,14 @@ int ut20_cb_polls(const ut20_cb_ctx* ctx, int idx) {
   return ctx->queues[idx].polls;
 }
 
+bool ut20_cb_poll_kept_lock(const ut20_cb_ctx* ctx) {
+  return ctx->hook_kept_lock;
+}
+
+bool ut20_cb_polling(ut20_cb_ctx* ctx) {
+  return ut20_cb_mgr(ctx)->polled != NULL;
+}
+
 static bool ut20_cb_wait(atomic_bool* flag) {
   uint64_t end = rte_get_tsc_cycles() + rte_get_tsc_hz() * UT20_CB_TIMEOUT_MS / 1000;
 
@@ -1557,7 +1542,10 @@ static void ut20_cb_hook_reset(struct ut20_cb_ctx* ctx) {
   atomic_store(&ctx->caller_done, false);
 }
 
-int ut20_cb_run_in_poll(ut20_cb_ctx* ctx, int idx, int (*fn)(void* arg), void* arg) {
+/* fn(arg) in the poll of session idx on scheduler 0's own thread, where the session's
+ * callbacks run: its result, or -ETIMEDOUT if the pass did not end within 1 s. */
+static int ut20_cb_run_in_poll(ut20_cb_ctx* ctx, int idx, int (*fn)(void* arg),
+                               void* arg) {
   pthread_t sch_thread;
 
   ut20_cb_hook_reset(ctx);
@@ -1565,6 +1553,7 @@ int ut20_cb_run_in_poll(ut20_cb_ctx* ctx, int idx, int (*fn)(void* arg), void* a
   ctx->hook_fn = fn;
   ctx->hook_arg = arg;
   ctx->hook_ret = -ECANCELED;
+  ctx->hook_kept_lock = false;
   if (pthread_create(&sch_thread, NULL, ut20_cb_sch_main, ctx)) return -EIO;
   if (!ut20_cb_join(ctx, sch_thread, &ctx->sch_done)) return -ETIMEDOUT;
   ut20_cb_hook_reset(ctx);
@@ -1689,5 +1678,59 @@ int ut20_ctx_attach_st20(ut20_test_ctx* ctx, bool auto_detect, uint32_t width,
 
   int ret = rv_attach(&ctx->impl, &ctx->mgr, s, &ops, NULL);
   if (ret == 0) ctx->rv_attached = true;
+  return ret;
+}
+
+int ut20_cb_call_in_poll_while_held(ut20_cb_ctx* ctx, enum ut20_cb_api call, int idx,
+                                    bool* returned_while_held) {
+  rte_spinlock_t* lock = &ut20_cb_mgr(ctx)->mutex[0];
+  pthread_t sch_thread;
+
+  ut20_cb_hook_reset(ctx);
+  ctx->hook_idx = idx;
+  ctx->hook_fn = ut20_cb_call_hook;
+  ctx->hook_arg = ctx;
+  ctx->hook_call = call;
+  ctx->hook_ret = -ECANCELED;
+  rte_spinlock_lock(lock);
+  if (pthread_create(&sch_thread, NULL, ut20_cb_sch_main, ctx)) {
+    rte_spinlock_unlock(lock);
+    return -EIO;
+  }
+  usleep(20 * 1000); /* a call that does not wait for the lock returns well within */
+  *returned_while_held = atomic_load(&ctx->sch_done);
+  rte_spinlock_unlock(lock);
+  if (!ut20_cb_join(ctx, sch_thread, &ctx->sch_done)) return -ETIMEDOUT;
+  ut20_cb_hook_reset(ctx);
+  return ctx->hook_ret;
+}
+
+int ut20_st20rc_free_in_callback(enum mtl_session_port port, bool* kept) {
+  struct mtl_main_impl* impl = calloc(1, sizeof(*impl));
+  struct st_rx_video_session_handle_impl handles[MTL_SESSION_PORT_MAX];
+  struct st20rc_rx_transport transports[MTL_SESSION_PORT_MAX];
+  struct st20rc_rx_ctx rc;
+
+  if (!impl) return -ENOMEM;
+  memset(handles, 0, sizeof(handles));
+  memset(transports, 0, sizeof(transports));
+  memset(&rc, 0, sizeof(rc));
+  rc.impl = impl;
+  rc.type = MT_HANDLE_RX_VIDEO_R;
+  rc.ready = true;
+  for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) {
+    handles[i].type = MT_HANDLE_RX_VIDEO;
+    handles[i].sch = mt_sch_instance(impl, i); /* one scheduler per transport */
+    transports[i].handle = &handles[i];
+    transports[i].parent = &rc;
+    rc.transport[i] = &transports[i];
+  }
+  /* the caller plays the scheduler of that transport */
+  mt_sch_instance(impl, port)->t_pid = rte_gettid();
+  int ret = st20rc_rx_free(&rc);
+  *kept = rc.ready;
+  for (int i = 0; i < MTL_SESSION_PORT_MAX; i++)
+    if (rc.transport[i] != &transports[i]) *kept = false;
+  free(impl);
   return ret;
 }

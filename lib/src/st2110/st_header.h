@@ -825,6 +825,9 @@ struct st_rx_video_sessions_mgr {
   struct st_rx_video_session_impl* sessions[ST_SCH_MAX_RX_VIDEO_SESSIONS];
   /* protect session, spin(fast) lock as it call from tasklet aslo */
   rte_spinlock_t mutex[ST_SCH_MAX_RX_VIDEO_SESSIONS];
+  /* the session whose lock the tasklet holds and whose callbacks it runs; scheduler
+   * thread only */
+  struct st_rx_video_session_impl* polled;
 };
 
 struct st_tx_audio_session_pacing {
