@@ -37,9 +37,20 @@ pytestmark = pytest.mark.verified
         yuv_files_422rfc10["Penguin_1080p"],
         yuv_files_422rfc10["Penguin_4K"],
         yuv_files_422rfc10["Penguin_8K"],
+        yuv_files_422rfc10["Pedestrian_1080p"],
+        yuv_files_422rfc10["ParkJoy_1080p"],
+        yuv_files_422rfc10["Crosswalk_1080p"],
     ],
     indirect=["media_file"],
-    ids=["Penguin_720p", "Penguin_1080p", "Penguin_4K", "Penguin_8K"],
+    ids=[
+        "Penguin_720p",
+        "Penguin_1080p",
+        "Penguin_4K",
+        "Penguin_8K",
+        "Pedestrian_1080p",
+        "ParkJoy_1080p",
+        "Crosswalk_1080p",
+    ],
 )
 def test_st20p_packing(
     application,
