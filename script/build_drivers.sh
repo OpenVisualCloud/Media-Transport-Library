@@ -146,6 +146,7 @@ build_ice() {
 			fi
 		done
 		as_root modprobe ice
+		restore_netplan_if_present
 	fi
 	popd >/dev/null
 	# A prefix takes the module, so the tree has done its job. Plain --build-only

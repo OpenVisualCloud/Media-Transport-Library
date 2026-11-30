@@ -82,6 +82,7 @@ bind_kernel() {
 	kernel_drv=$({ dpdk-devbind.py -s | grep "$bdf" | sed -e s/.*unused=//g | awk '{print $1;}'; } || true)
 	if [ -n "$kernel_drv" ]; then
 		dpdk-devbind.py -b "$kernel_drv" "$bdf"
+		restore_netplan_if_present
 	else
 		log_warning "No kernel drv found for $bdf"
 	fi
