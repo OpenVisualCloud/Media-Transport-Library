@@ -165,11 +165,12 @@ regression from a test change. Left empty, nothing is overlaid.
 
 - `branch` takes a branch, a tag or a **full 40-character commit SHA**. A
   shorter SHA is read as a branch or tag name and fails the `build` job.
-- The ref must contain the script rework (#1836) up to `MTL_FLAG_DMA_AUTO`.
-  The current CI and tests call its interfaces: `mtl_hash_sources.sh` sources the
-  new `mtl_common.sh`, the setup calls the new build scripts, and the tests pass
-  `--dma_auto` to RxTxApp and the plugins. `overlay-tests` refuses an older ref
-  in the `build` job, before any hardware runner is taken.
+- The ref must contain the `mtl_` script names (#1939) and `MTL_FLAG_DMA_AUTO`.
+  The current CI and tests call their interfaces: `mtl_hash_sources.sh` sources
+  `mtl_common.sh`, the setup calls `script/mtl_install.sh`, the tests call
+  `script/mtl_nicctl.sh`, and they pass `--dma_auto` to RxTxApp and the plugins.
+  `overlay-tests` refuses an older ref in the `build` job, before any hardware
+  runner is taken: rebase such a branch on `main`.
 - The overlay adds and replaces files but deletes none: a file removed under
   the overlaid paths after the `branch` commit is still there.
 

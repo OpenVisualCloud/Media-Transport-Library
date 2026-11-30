@@ -14,6 +14,12 @@ overlay-tests)
 		echo "::error::${MTL_SOURCE} is too old for the overlay: it has no MTL_FLAG_DMA_AUTO" >&2
 		exit 1
 	}
+	# The overlaid CI calls the mtl_ script names. The old names of the ref
+	# are stubs at the workflow commit, so the checkout below would replace them.
+	[ -f script/mtl_common.sh ] || {
+		echo "::error::${MTL_SOURCE} is older than the mtl_ script names (PR #1939): rebase it on main" >&2
+		exit 1
+	}
 	git checkout "$TEST_SHA" -- tests/acceptance/ .github/ Taskfile.yml script/mtl_hash_sources.sh 'script/hash_sources_*.env'
 	;;
 check-built-sources)

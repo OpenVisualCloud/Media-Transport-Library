@@ -78,7 +78,7 @@ while read -r file; do
 	echo "--- ${file}"
 	check_static "$file"
 done < <(
-	find script -maxdepth 1 -type f -name '*.sh' ! -name mtl_common.sh | sort
+	find script -maxdepth 1 -type f -name '*.sh' ! -name mtl_common.sh | sort | xargs grep -L '^# MTL deprecated name:'
 )
 
 out=$(mktemp -d)
