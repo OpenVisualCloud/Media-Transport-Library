@@ -415,9 +415,8 @@ int ut20_st22_ops_check_source(const struct st_rx_source_info* src);
 /* ── own-callback rules ───────────────────────────────────────────────── */
 
 /* Sessions 0 and 1 of scheduler 0, each on a fake RX queue that
- * rvs_pkt_rx_tasklet_handler() polls. Handles of session 0: ut20_cb_handle() and,
- * on the same session, ut20_cb_handle22(); ut20_cb_st20rc_handle() is a combined
- * session with ut20_cb_handle() as its primary transport. */
+ * rvs_pkt_rx_tasklet_handler() polls; the calls below act on session 0, through its
+ * st20 handle or, for the st22 calls, an st22 handle of the same session. */
 typedef struct ut20_cb_ctx ut20_cb_ctx;
 
 enum ut20_cb_api {
@@ -430,14 +429,8 @@ enum ut20_cb_api {
 };
 
 ut20_cb_ctx* ut20_cb_create(void);
-/* Leaks the ctx if ut20_cb_wedged(): a thread stuck in a call still uses it. */
+/* Leaks the ctx if a thread stuck in a call still uses it. */
 void ut20_cb_destroy(ut20_cb_ctx* ctx);
-bool ut20_cb_wedged(const ut20_cb_ctx* ctx);
-st20_rx_handle ut20_cb_handle(ut20_cb_ctx* ctx);
-st22_rx_handle ut20_cb_handle22(ut20_cb_ctx* ctx);
-struct st20rc_rx_ctx* ut20_cb_st20rc_handle(ut20_cb_ctx* ctx);
-/* Whether the combined session is still ready and holds its transport. */
-bool ut20_cb_st20rc_kept(const ut20_cb_ctx* ctx);
 
 /* The call on session 0 from this thread. */
 int ut20_cb_call(ut20_cb_ctx* ctx, enum ut20_cb_api call);
@@ -448,15 +441,27 @@ bool ut20_cb_took_effect(ut20_cb_ctx* ctx, enum ut20_cb_api call);
 int ut20_cb_run_pass(ut20_cb_ctx* ctx);
 int ut20_cb_polls(const ut20_cb_ctx* ctx, int idx);
 
-/* fn(arg) in the poll of session idx on scheduler 0's own thread, where the session's
+/* The call in the poll of session idx on scheduler 0's own thread, where the session's
  * callbacks run: its result, or -ETIMEDOUT if the pass did not end within 1 s. */
-int ut20_cb_run_in_poll(ut20_cb_ctx* ctx, int idx, int (*fn)(void* arg), void* arg);
-/* The call on session 0 that way. */
 int ut20_cb_call_in_poll(ut20_cb_ctx* ctx, enum ut20_cb_api call, int idx);
+/* Whether the lock of the session polled still was held once that call returned. */
+bool ut20_cb_poll_kept_lock(const ut20_cb_ctx* ctx);
+/* Whether the manager still publishes a polled session. */
+bool ut20_cb_polling(ut20_cb_ctx* ctx);
 /* The call on session 0 from another thread while session 0's poll runs:
  * *returned_during_poll whether it returned before that poll did. */
 int ut20_cb_call_during_poll(ut20_cb_ctx* ctx, enum ut20_cb_api call,
                              bool* returned_during_poll);
+/* The call on session 0 in the poll of session idx while this thread holds the lock of
+ * session 0: *returned_while_held whether that pass ended before the lock was released.
+ */
+int ut20_cb_call_in_poll_while_held(ut20_cb_ctx* ctx, enum ut20_cb_api call, int idx,
+                                    bool* returned_while_held);
+
+/* st20rc_rx_free() on the scheduler thread of its transport on port, as from that
+ * transport's callbacks: *kept whether the session is still ready with both transports.
+ */
+int ut20_st20rc_free_in_callback(enum mtl_session_port port, bool* kept);
 
 /* A port as the no-DMA packing reads it: mt_if_nb_rx_desc(), mt_if_rx_l3_fit() and
  * mt_if_rx_l3_desc(). */

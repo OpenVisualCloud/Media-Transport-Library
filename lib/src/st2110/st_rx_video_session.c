@@ -3685,6 +3685,7 @@ static int rvs_pkt_rx_tasklet_handler(void* priv) {
   for (sidx = 0; sidx < mgr->max_idx; sidx++) {
     s = rx_video_session_try_get(mgr, sidx);
     if (!s) continue;
+    mgr->polled = s;
     if (time_measure) tsc_s = mt_get_tsc(impl);
 
     pending += rv_pkt_rx_tasklet(s);
@@ -3698,6 +3699,7 @@ static int rvs_pkt_rx_tasklet_handler(void* priv) {
       mt_stat_u64_update(&s->stat_time, delta_ns);
     }
 
+    mgr->polled = NULL;
     rx_video_session_put(mgr, sidx);
   }
 
@@ -4155,7 +4157,7 @@ static int rv_mgr_update_src(struct st_rx_video_sessions_mgr* mgr,
   int ret = -EIO, midx = mgr->idx, idx = s->idx;
 
   /* in a callback the scheduler may hold the lock, and the flow setup would stall it */
-  if (mt_sch_on_own_thread(mt_sch_instance(mgr->parent, mgr->idx))) return -EBUSY;
+  if (mt_sch_on_own_thread(mt_sch_instance(mgr->parent, midx))) return -EBUSY;
   s = rx_video_session_get(mgr, idx); /* get the lock */
   if (!s) {
     err("%s(%d,%d), get session fail\n", __func__, midx, idx);
@@ -4811,13 +4813,11 @@ int st20_rx_pcapng_dump(st20_rx_handle handle, uint32_t max_dump_packets, bool s
   return ret;
 }
 
-/* its scheduler thread holds the lock in the session's callbacks: try it only there */
-static int rv_stats_lock(struct st_rx_video_sessions_mgr* mgr, int idx) {
-  if (!mt_sch_on_own_thread(mt_sch_instance(mgr->parent, mgr->idx))) {
-    rte_spinlock_lock(&mgr->mutex[idx]);
-    return 0;
-  }
-  return rte_spinlock_trylock(&mgr->mutex[idx]) ? 0 : -EBUSY;
+/* Whether the caller is a callback of s, on the scheduler thread that holds its lock. */
+static bool rv_in_own_callback(struct st_rx_video_session_impl* s) {
+  struct st_rx_video_sessions_mgr* mgr = s->parent;
+
+  return mt_sch_on_own_thread(mt_sch_instance(mgr->parent, mgr->idx)) && mgr->polled == s;
 }
 
 int st20_rx_get_session_stats(st20_rx_handle handle, struct st20_rx_user_stats* stats) {
@@ -4830,16 +4830,13 @@ int st20_rx_get_session_stats(st20_rx_handle handle, struct st20_rx_user_stats* 
 
   MT_HANDLE_GUARD(s_impl, MT_HANDLE_RX_VIDEO, -EINVAL);
   struct st_rx_video_session_impl* s = s_impl->impl;
-  struct st_rx_video_sessions_mgr* mgr = s->parent;
-  int idx = s->idx;
-  int ret = rv_stats_lock(mgr, idx);
+  bool held = rv_in_own_callback(s);
 
-  if (!ret) {
-    memcpy(stats, &s->port_user_stats, sizeof(*stats));
-    rx_video_session_put(mgr, idx);
-  }
+  if (!held) rte_spinlock_lock(&s->parent->mutex[s->idx]);
+  memcpy(stats, &s->port_user_stats, sizeof(*stats));
+  if (!held) rte_spinlock_unlock(&s->parent->mutex[s->idx]);
   MT_HANDLE_RELEASE(s_impl);
-  return ret;
+  return 0;
 }
 
 int st20_rx_reset_session_stats(st20_rx_handle handle) {
@@ -4852,26 +4849,29 @@ int st20_rx_reset_session_stats(st20_rx_handle handle) {
 
   MT_HANDLE_GUARD(s_impl, MT_HANDLE_RX_VIDEO, -EINVAL);
   struct st_rx_video_session_impl* s = s_impl->impl;
-  struct st_rx_video_sessions_mgr* mgr = s->parent;
-  int idx = s->idx;
-  int ret = rv_stats_lock(mgr, idx);
+  bool held = rv_in_own_callback(s);
 
-  if (!ret) {
-    memset(&s->port_user_stats, 0, sizeof(s->port_user_stats));
-    memset(&s->stat_snapshot, 0, sizeof(s->stat_snapshot));
-    rte_atomic32_set(&s->stat_frames_received, 0);
-    rx_video_session_put(mgr, idx);
-  }
+  if (!held) rte_spinlock_lock(&s->parent->mutex[s->idx]);
+  memset(&s->port_user_stats, 0, sizeof(s->port_user_stats));
+  memset(&s->stat_snapshot, 0, sizeof(s->stat_snapshot));
+  rte_atomic32_set(&s->stat_frames_received, 0);
+  if (!held) rte_spinlock_unlock(&s->parent->mutex[s->idx]);
   MT_HANDLE_RELEASE(s_impl);
-  return ret;
+  return 0;
 }
 
-int rv_st20_free(st20_rx_handle handle) {
+int st20_rx_free(st20_rx_handle handle) {
   struct st_rx_video_session_handle_impl* s_impl = handle;
   struct mtl_sch_impl* sch;
   struct st_rx_video_session_impl* s;
   struct mtl_main_impl* impl;
   int ret, sch_idx, idx;
+
+  /* in a callback on its scheduler the calling tasklet may still use the session */
+  if (s_impl->type == MT_HANDLE_RX_VIDEO && mt_sch_on_own_thread(s_impl->sch)) {
+    warn("%s, not from a callback of its scheduler\n", __func__);
+    return -EBUSY;
+  }
 
   int _gd =
       mt_handle_begin_destroy(&s_impl->lc_destroying, &s_impl->type, MT_HANDLE_RX_VIDEO);
@@ -4907,17 +4907,6 @@ int rv_st20_free(st20_rx_handle handle) {
   rte_atomic32_dec(&impl->st20_rx_sessions_cnt);
   notice("%s, succ on sch %d session %d\n", __func__, sch_idx, idx);
   return 0;
-}
-
-int st20_rx_free(st20_rx_handle handle) {
-  struct st_rx_video_session_handle_impl* s_impl = handle;
-
-  /* its scheduler thread may be in a callback of this session, under its lock */
-  if (s_impl->type == MT_HANDLE_RX_VIDEO && mt_sch_on_own_thread(s_impl->sch)) {
-    warn("%s, not from a callback of its scheduler\n", __func__);
-    return -EBUSY;
-  }
-  return rv_st20_free(handle);
 }
 
 int st20_rx_put_framebuff(st20_rx_handle handle, void* framebuff) {
@@ -5267,12 +5256,18 @@ int st22_rx_pcapng_dump(st22_rx_handle handle, uint32_t max_dump_packets, bool s
   return ret;
 }
 
-int rv_st22_free(st22_rx_handle handle) {
+int st22_rx_free(st22_rx_handle handle) {
   struct st22_rx_video_session_handle_impl* s_impl = handle;
   struct mtl_sch_impl* sch;
   struct st_rx_video_session_impl* s;
   struct mtl_main_impl* impl;
   int ret, sch_idx, idx;
+
+  /* in a callback on its scheduler the calling tasklet may still use the session */
+  if (s_impl->type == MT_ST22_HANDLE_RX_VIDEO && mt_sch_on_own_thread(s_impl->sch)) {
+    warn("%s, not from a callback of its scheduler\n", __func__);
+    return -EBUSY;
+  }
 
   int _gd = mt_handle_begin_destroy(&s_impl->lc_destroying, &s_impl->type,
                                     MT_ST22_HANDLE_RX_VIDEO);
@@ -5307,17 +5302,6 @@ int rv_st22_free(st22_rx_handle handle) {
   rte_atomic32_dec(&impl->st22_rx_sessions_cnt);
   info("%s, succ on sch %d session %d\n", __func__, sch_idx, idx);
   return 0;
-}
-
-int st22_rx_free(st22_rx_handle handle) {
-  struct st22_rx_video_session_handle_impl* s_impl = handle;
-
-  /* its scheduler thread may be in a callback of this session, under its lock */
-  if (s_impl->type == MT_ST22_HANDLE_RX_VIDEO && mt_sch_on_own_thread(s_impl->sch)) {
-    warn("%s, not from a callback of its scheduler\n", __func__);
-    return -EBUSY;
-  }
-  return rv_st22_free(handle);
 }
 
 void* st22_rx_get_mbuf(st22_rx_handle handle, void** usrptr, uint16_t* len) {

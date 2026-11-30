@@ -18,7 +18,9 @@ updating them. Exceptions: the frame counters a pipeline overlays (`stat_frames_
 dedicated packet lcore updates its counters without the lock, so such a snapshot is not
 guaranteed to be consistent.
 Session callbacks may run with that spinlock held, so do not call `get_session_stats`
-or `reset_session_stats` from a callback of the same session: it deadlocks.
+or `reset_session_stats` from a callback of the same session: it deadlocks. Video is the
+exception: RX video (`st20_rx`, `st20p_rx`) works from its own callbacks, which on the
+scheduler thread already hold the lock, and TX video may return -EBUSY there.
 
 ## RX packet processing pipeline
 

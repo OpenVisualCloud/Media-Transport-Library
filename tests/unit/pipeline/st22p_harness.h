@@ -108,10 +108,9 @@ st22p_rx_handle ut22p_handle(ut22p_ctx* ctx);
 
 /** Force ctx->lc_destroying, as a *_free() in progress sets it. */
 void ut22p_force_destroying(ut22p_ctx* ctx);
-/** Whether a *_free() began to destroy ctx. */
-bool ut22p_destroying(const ut22p_ctx* ctx);
-/** Point the pipeline at transport instead of its stub. */
-void ut22p_set_transport(ut22p_ctx* ctx, st22_rx_handle transport);
+/** st22p_rx_free() on the transport's scheduler thread, as from its callbacks:
+ *  *destroying whether it left ctx marked as being destroyed. */
+int ut22p_free_in_callback(ut22p_ctx* ctx, bool* destroying);
 
 /**
  * Call st22p_rx_create() on a bare instance with one port, named in
