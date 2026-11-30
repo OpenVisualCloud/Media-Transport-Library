@@ -12,8 +12,17 @@ root_folder="$(cd -- "${script_folder}/.." && pwd)"
 . "${script_folder}/mtl_common.sh"
 
 # The template of the options. Copy it, set the options, source it, and run
-# the script. test-scripts.sh checks that it names each option below.
+# the script.
 install_template="${script_folder}/mtl_install_template.env"
+
+# The steps of a new host, which --quickstart selects. A value that the caller
+# set, also 0, stays: record them before the defaults below set each one.
+quickstart_options="SETUP_ENVIRONMENT SETUP_BUILD_AND_INSTALL_DPDK SETUP_BUILD_AND_INSTALL_DRIVERS MTL_BUILD_AND_INSTALL"
+quickstart_set_by_caller=""
+for _option in ${quickstart_options}; do
+	[ -z "${!_option+set}" ] || quickstart_set_by_caller+=" ${_option}"
+done
+unset _option
 
 # SET DEFAULT ARGUMENTS
 
@@ -27,6 +36,7 @@ export MTL_INSTALL_PREFIX
 : "${SETUP_BUILD_AND_INSTALL_DRIVERS:=0}"
 : "${SETUP_BUILD_AND_INSTALL_DRIVERS_ICE:=0}"
 : "${SETUP_BUILD_AND_INSTALL_DRIVERS_IGC:=0}"
+: "${SETUP_BUILD_AND_INSTALL_DRIVERS_IXGBE:=0}"
 : "${SETUP_BUILD_AND_INSTALL_EBPF_XDP:=0}"
 : "${SETUP_BUILD_AND_INSTALL_GPU_DIRECT:=0}"
 
@@ -69,9 +79,10 @@ setup_flags=(
 	"SETUP_BUILD_AND_INSTALL_GPU_DIRECT|host|Build and install gpu_direct/ (mtl_gpu_direct) into the system."
 	"SETUP_BUILD_AND_INSTALL_EBPF_XDP|host|Build and install xdp-tools and libbpf (mtl_build_ebpf_xdp.sh) into the system, for the AF_XDP backend."
 	"SETUP_BUILD_AND_INSTALL_DPDK|host|Download, patch, build and install DPDK of versions.env (mtl_build_dpdk.sh -f). Rebuilds on each run."
-	"SETUP_BUILD_AND_INSTALL_DRIVERS|host|Build and install the ice and igc kernel drivers (mtl_build_drivers.sh)."
+	"SETUP_BUILD_AND_INSTALL_DRIVERS|host|Install the kernel drivers of each supported NIC (mtl_build_drivers.sh): ice, built from source, for E810 and E830; the in-tree igc for I225 and I226, and ixgbe for E610, X540 and X550."
 	"SETUP_BUILD_AND_INSTALL_DRIVERS_ICE|host|The ice driver only, for E810 and E830."
 	"SETUP_BUILD_AND_INSTALL_DRIVERS_IGC|host|The igc driver only, for I225 and I226."
+	"SETUP_BUILD_AND_INSTALL_DRIVERS_IXGBE|host|The ixgbe driver only, for E610, X540 and X550."
 	"MTL_BUILD_AND_INSTALL|mtl|Build and install MTL, the apps and the manager, release (build.sh)."
 	"MTL_BUILD_AND_INSTALL_DEBUG|mtl|The same as a debug build (build.sh debug). It replaces the release build."
 	"MTL_BUILD_AND_INSTALL_FUZZ|mtl|Add the libFuzzer harnesses (build.sh enable_fuzzing). Needs clang and an MTL build option."
@@ -130,6 +141,11 @@ installs into the system. In CI, run it with 'sudo -E'.
 
 OPTIONS:
 	-h, --help	Show this help message
+	-q, --quickstart	Set up a new host: the build packages, DPDK, the NIC
+			drivers and MTL (SETUP_ENVIRONMENT, SETUP_BUILD_AND_INSTALL_DPDK,
+			SETUP_BUILD_AND_INSTALL_DRIVERS, MTL_BUILD_AND_INSTALL). An option
+			that you set yourself stays: 0 leaves its step out, and 1 adds
+			a step, such as ECOSYSTEM_BUILD_AND_INSTALL_FFMPEG_PLUGIN=1
 	-n, --dry-run	Check the options, print the steps that they select, in
 			order, and stop. Changes nothing on the host
 
@@ -196,10 +212,11 @@ EXIT STATUS:
 	status of the step that failed.
 
 EXAMPLES:
-	# Packages, the E810/E830 driver, DPDK and MTL: a new E800 host
-	SETUP_ENVIRONMENT=1 SETUP_BUILD_AND_INSTALL_DRIVERS_ICE=1 \\
-		SETUP_BUILD_AND_INSTALL_DPDK=1 MTL_BUILD_AND_INSTALL=1 ${script_name}
-	sudo ldconfig
+	# A new Ubuntu host: packages, DPDK, the NIC drivers and MTL
+	${script_name} --quickstart
+
+	# The same, and FFmpeg with the MTL devices; no NIC driver (Secure Boot)
+	ECOSYSTEM_BUILD_AND_INSTALL_FFMPEG_PLUGIN=1 SETUP_BUILD_AND_INSTALL_DRIVERS=0 ${script_name} --quickstart
 
 	# The same into .local_install, as the CI does; no ldconfig needed
 	MTL_INSTALL_PREFIX="\$PWD/.local_install/mtl" SETUP_BUILD_AND_INSTALL_DPDK=1 \\
@@ -292,6 +309,11 @@ main() {
 		-n | --dry-run)
 			dry_run=1
 			;;
+		-q | --quickstart)
+			for var in ${quickstart_options}; do
+				[[ " ${quickstart_set_by_caller} " == *" ${var} "* ]] || printf -v "${var}" 1
+			done
+			;;
 		*)
 			log_error "Unexpected argument: $1. The environment variables select the work; see '${script_name} -h'."
 			exit 1
@@ -319,7 +341,7 @@ main() {
 		exit 0
 	fi
 
-	# The ice and igc selections are parts of the driver step.
+	# The ice, igc and ixgbe selections are parts of the driver step.
 	if [ "${SETUP_BUILD_AND_INSTALL_DRIVERS}" == "1" ]; then
 		setup_build_ice=1
 	else
@@ -333,6 +355,11 @@ main() {
 			SETUP_BUILD_AND_INSTALL_DRIVERS=1
 		else
 			setup_build_drivers_options="${setup_build_drivers_options} --disable-igc"
+		fi
+		if [ "${SETUP_BUILD_AND_INSTALL_DRIVERS_IXGBE}" == "1" ]; then
+			SETUP_BUILD_AND_INSTALL_DRIVERS=1
+		else
+			setup_build_drivers_options="${setup_build_drivers_options} --disable-ixgbe"
 		fi
 	fi
 

@@ -1,6 +1,52 @@
 # Build Guide
 
-This guide builds and installs the Media Transport Library (MTL) on Linux. Do the steps in this order:
+This guide builds and installs the Media Transport Library (MTL) on Linux. On Ubuntu, one command does it: see the [Quick Start](#quick-start-one-command). On another distribution, or to do each step yourself, see [Step by Step](#step-by-step). For Windows, see the [Windows Build Guide](../platforms/build_WIN.md).
+
+## Quick Start: One Command
+
+On Ubuntu 22.04, 24.04 or 26.04:
+
+```bash
+sudo apt-get install -y git
+git clone https://github.com/OpenVisualCloud/Media-Transport-Library.git
+cd Media-Transport-Library
+./script/mtl_install.sh --quickstart
+```
+
+The script asks for your `sudo` password, and then:
+
+1. installs the build packages;
+2. builds DPDK with the MTL patches, and installs it into `/usr/local`;
+3. installs the kernel driver of each supported NIC: `ice` 2.7.6 for the Intel® E810 and E830, built from source and loaded, and the drivers of the kernel for the others: `igc` for the I225 and I226, and `ixgbe` for the E610, X540 and X550;
+4. builds MTL, the sample applications, RxTxApp and the MtlManager, and installs them into `/usr/local`.
+
+Then set up the NIC ports and run a sample: see the [Run Guide](run.md).
+
+### Common Options
+
+Put an option before the command. Each one is `0` (off) or `1` (on):
+
+```bash
+ECOSYSTEM_BUILD_AND_INSTALL_FFMPEG_PLUGIN=1 ./script/mtl_install.sh --quickstart
+```
+
+| Option | What it does |
+| --- | --- |
+| `ECOSYSTEM_BUILD_AND_INSTALL_FFMPEG_PLUGIN=1` | Also builds FFmpeg with the MTL input and output devices |
+| `ECOSYSTEM_BUILD_AND_INSTALL_GSTREAMER_PLUGIN=1` | Also builds the MTL GStreamer plugins |
+| `PLUGIN_BUILD_AND_INSTALL_JPEGXS=1` | Also builds SVT JPEG XS and its ST 2110-22 plugin |
+| `SETUP_BUILD_AND_INSTALL_EBPF_XDP=1` | Also builds the AF_XDP backend (experimental) |
+| `SETUP_BUILD_AND_INSTALL_DRIVERS=0` | Installs no NIC driver. Use it on a host with Secure Boot, where the kernel refuses the `ice` module that the script builds, and in a container |
+| `MTL_INSTALL_PREFIX=$PWD/.local_install/mtl` | Installs into `.local_install` instead of `/usr/local`, with no `sudo`, see [Install into a Predefined Directory](build_advanced.md#1-install-into-a-predefined-directory) |
+
+`./script/mtl_install.sh --quickstart --dry-run` shows the steps and changes nothing.
+`./script/mtl_install.sh -h` gives all the options. The [one-command install guide](../../script/README.md#set-up-a-host-with-one-command-mtl_installsh) tells how to keep your options in a file for the next host.
+
+If a step fails, the script stops, and the steps before it stay installed. Fix the cause, then run the same command again. See [Build Problems](troubleshooting.md#1-build-problems).
+
+## Step by Step
+
+Do the steps in this order:
 
 1. [Get the source code](#1-get-the-source-code).
 2. [Install the build packages](#2-install-the-build-packages).
@@ -10,9 +56,7 @@ This guide builds and installs the Media Transport Library (MTL) on Linux. Do th
 
 Then set up the NIC driver and run a sample: see [Next Steps](#next-steps).
 
-Step 2 is different for each distribution: the script of step 2 runs on Ubuntu only. Steps 3 to 5 are the same on Ubuntu, Debian, CentOS Stream, RHEL 9, Rocky Linux and Arch Linux. For Windows, see the [Windows Build Guide](../platforms/build_WIN.md).
-
-> **One command for steps 2 to 4.** On Ubuntu, `script/mtl_install.sh` can do steps 2, 3 and 4, and also install the NIC driver. It is an alternative to the steps, not an extra step. See [Steps 2 to 4 in One Command](#steps-2-to-4-in-one-command).
+Step 2 is different for each distribution: the script of step 2 runs on Ubuntu only. Steps 3 to 5 are the same on Ubuntu, Debian, CentOS Stream, RHEL 9, Rocky Linux and Arch Linux.
 
 ## 1. Get the Source Code
 
@@ -83,31 +127,6 @@ ls ./tests/tools/RxTxApp/build/RxTxApp ./build/app/
 
 If `pkg-config` does not find `mtl` or `libdpdk`, or a step fails, see [Build Problems](troubleshooting.md#1-build-problems).
 
-## Steps 2 to 4 in One Command
-
-`script/mtl_install.sh` runs the scripts of steps 2, 3 and 4 in the correct order. Environment variables select what it does: each one is `0` (off, the default) or `1` (on). This command does steps 2 to 4, and also installs the E810/E830 driver:
-
-```bash
-SETUP_ENVIRONMENT=1 \
-  SETUP_BUILD_AND_INSTALL_DRIVERS_ICE=1 \
-  SETUP_BUILD_AND_INSTALL_DPDK=1 \
-  MTL_BUILD_AND_INSTALL=1 \
-  ./script/mtl_install.sh
-sudo ldconfig
-```
-
-Leave out `SETUP_BUILD_AND_INSTALL_DRIVERS_ICE=1` if your host has no E810 or E830 NIC.
-For a setup that you do again, copy the template of the options, set them, and source it:
-
-```bash
-cp script/mtl_install_template.env my_setup.env
-$EDITOR my_setup.env
-source my_setup.env && ./script/mtl_install.sh --dry-run   # show the steps, change nothing
-./script/mtl_install.sh
-```
-
-`./script/mtl_install.sh -h` tells each option. The [scripts README](../../script/README.md) tells what each script does.
-
 ## More Build Options
 
 The [Advanced Build Guide](build_advanced.md) holds the options that the steps above do not need:
@@ -120,5 +139,5 @@ The [Advanced Build Guide](build_advanced.md) holds the options that the steps a
 
 ## Next Steps
 
-1. For an Intel E810 or E830 NIC, check and install its driver: [E800 Series Driver Guide](e800_series_drivers.md). For an Intel I226-V, see the [I226-V Guide](i226.md).
-2. Set up the host and run a sample application: [Run Guide](run.md).
+1. Set up the host and run a sample application: [Run Guide](run.md). Its section 2 tells which driver each NIC needs; the Quick Start installed them.
+2. For an Intel E810 or E830 NIC, check the DDP package and the firmware: [E800 Series Driver Guide](e800_series_drivers.md). For an Intel I226-V, see the [I226-V Guide](i226.md).

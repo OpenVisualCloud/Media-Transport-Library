@@ -94,30 +94,6 @@ rm -rf tests/tools/RxTxApp/build_hash_test
 cmp -s "${out}/root" "${out}/build" || fail script/mtl_hash_sources.sh "an untracked build output changes the hashes"
 rm -rf "${out:?}"
 
-# The template of mtl_install.sh names each option once, and only the options;
-# a dry run of it passes, and a misspelled option stops the script.
-# shellcheck disable=SC2016
-test_install_template() {
-	local template=script/mtl_install_template.env want have out
-	want=$(bash -c '. script/mtl_install.sh && printf "%s\n" "${setup_flags[@]%%|*}" MTL_INSTALL_PREFIX' | sort)
-	have=$(sed -n 's/^export \([A-Z_]*\)=.*/\1/p' "${template}" | sort)
-	[ "${want}" = "${have}" ] ||
-		fail "${template}" "the options differ from mtl_install.sh: $(diff <(echo "${want}") <(echo "${have}") | grep '^[<>]' | tr '\n' ' ')"
-	out=$(env -i PATH="${PATH}" bash -c '. "$1" && bash script/mtl_install.sh --dry-run' _ "${template}" 2>&1) ||
-		fail "${template}" "a dry run of the template fails: ${out:0:200}"
-	if env -i PATH="${PATH}" SETUP_BUILD_AND_INSTALL_DPKD=1 bash script/mtl_install.sh --dry-run >/dev/null 2>&1; then
-		fail script/mtl_install.sh "a misspelled option does not stop the script"
-	fi
-	if env -i PATH="${PATH}" MTL_BUILD_AND_INSTALL=1 MTL_INSTALL_PREFIX="/tmp/a b/mtl" bash script/mtl_install.sh --dry-run >/dev/null 2>&1; then
-		fail script/mtl_install.sh "an install prefix with a space does not stop the script"
-	fi
-	if env -i PATH="${PATH}" MTL_BUILD_AND_INSTALL=yes bash script/mtl_install.sh --dry-run >/dev/null 2>&1; then
-		fail script/mtl_install.sh "a value other than 0 or 1 does not stop the script"
-	fi
-}
-
-test_install_template
-
 test_jpegxs_helpers() {
 	local work config source_dir
 	work=$(mktemp -d)

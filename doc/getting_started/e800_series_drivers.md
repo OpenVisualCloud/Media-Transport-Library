@@ -14,6 +14,8 @@ The `ice` module that comes with the Linux kernel (the in-tree driver) is not su
 It gives a VF no rate limiter. The rate-limit pacing of the library then stops the application with a segmentation fault in `iavf_tm_node_add`.
 Intel releases the driver as source code only, so you build it for your kernel.
 
+`./script/mtl_install.sh --quickstart` of the [Build Guide](build.md#quick-start-one-command) already builds, installs and loads this driver: then check it with section 1, and the DDP package and the firmware with sections 3 and 4.
+
 This guide installs only the verified version. For a driver before 2.7.6, or a DDP package before 1.3.35.0, see [Earlier E800 Drivers and DDP Packages](e800_legacy.md).
 
 ## Before You Start

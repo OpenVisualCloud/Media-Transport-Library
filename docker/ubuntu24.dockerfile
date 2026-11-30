@@ -8,7 +8,6 @@ FROM ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce
 
 LABEL maintainer="andrzej.wilczynski@intel.com,dawid.wesierski@intel.com,marek.kasiewicz@intel.com"
 
-ARG NPROC=20
 ARG PREFIX_PATH=/opt/intel
 ARG MTL_REPO=${PREFIX_PATH}/mtl
 ENV DEBIAN_FRONTEND="noninteractive"
@@ -16,39 +15,22 @@ ENV TZ="Europe/Warsaw"
 
 SHELL ["/bin/bash", "-ex", "-o", "pipefail", "-c"]
 
-# Install build dependencies (including eBPF/XDP deps)
-WORKDIR "${MTL_REPO}"
+# mtl_install.sh sets up the image as it sets up a host (doc/getting_started/build.md):
+# the build packages, eBPF/XDP, DPDK and MTL. --quickstart also selects the NIC
+# drivers, which a container cannot load, so SETUP_BUILD_AND_INSTALL_DRIVERS=0.
+# git gives the commit to the build, and setcap below needs libcap2-bin.
 RUN apt-get update -y && \
-    apt-get upgrade -y && \
-    apt-get install -y --no-install-recommends \
-        ca-certificates sudo curl unzip wget \
-        python3-dev python3-pip python3-pyelftools \
-        git build-essential pkg-config \
-        libnuma-dev libjson-c-dev libpcap-dev libgtest-dev \
-        libsdl2-dev libsdl2-ttf-dev libssl-dev systemtap-sdt-dev \
-        m4 clang llvm zlib1g-dev libelf-dev libcap-ng-dev libcap2-bin gcc-multilib && \
-    apt-get autoremove -y && \
-    apt-get clean && \
-    rm -rf /var/lib/apt/lists/* && \
-    python3 -m pip --no-cache-dir install --break-system-packages setuptools meson ninja
+    apt-get install -y --no-install-recommends ca-certificates git libcap2-bin
 
 COPY . "${MTL_REPO}"
 
-# Build eBPF/XDP using the project build script
-WORKDIR "${MTL_REPO}/script"
-RUN ./mtl_build_ebpf_xdp.sh
-
-# Build DPDK using the project build script
-WORKDIR "${MTL_REPO}/script"
-RUN ./mtl_build_dpdk.sh -f
-
-# Run the unit suite, then build MTL
 WORKDIR "${MTL_REPO}"
-RUN ./build.sh unit && \
-    ./build.sh && \
-    ninja -C build install && \
+RUN CICD_BUILD=1 SETUP_BUILD_AND_INSTALL_DRIVERS=0 SETUP_BUILD_AND_INSTALL_EBPF_XDP=1 ./script/mtl_install.sh --quickstart && \
+    MTL_BUILD_AND_INSTALL=1 MTL_BUILD_AND_INSTALL_UNIT_TESTS=1 ./script/mtl_install.sh && \
     DESTDIR=/install ninja -C build install && \
-    setcap 'cap_net_raw+ep' tests/tools/RxTxApp/build/RxTxApp
+    setcap 'cap_net_raw+ep' tests/tools/RxTxApp/build/RxTxApp && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/*
 
 # Ubuntu 24.04, runtime/final stage
 FROM ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852 AS final

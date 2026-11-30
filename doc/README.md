@@ -6,9 +6,9 @@ Start here. Each folder holds the documents of one topic.
 
 To run your first ST 2110 stream on Linux, read these documents in this order:
 
-1. [Build Guide](getting_started/build.md): install the build packages, then build DPDK, the Media Transport Library and the sample applications.
-2. [E800 Series Driver Guide](getting_started/e800_series_drivers.md): check and install the driver of an Intel® E810 or E830 adapter. For an Intel® I226-V, read the [I226-V Guide](getting_started/i226.md).
-3. [Run Guide](getting_started/run.md): set up the IOMMU, VFs and hugepages, then run the sample application.
+1. [Build Guide](getting_started/build.md): on Ubuntu, `./script/mtl_install.sh --quickstart` installs the build packages, DPDK, the NIC drivers, the Media Transport Library and the sample applications in one command.
+2. [Run Guide](getting_started/run.md): set up the IOMMU, the NIC ports and hugepages, then run the sample application.
+3. For an Intel® E810 or E830 adapter, the [E800 Series Driver Guide](getting_started/e800_series_drivers.md) checks the driver, the DDP package and the firmware. For an Intel® I226-V, read the [I226-V Guide](getting_started/i226.md).
 
 If a step fails, see [Troubleshooting and FAQ](getting_started/troubleshooting.md). The [scripts README](../script/README.md) tells what each script of `script/` does.
 

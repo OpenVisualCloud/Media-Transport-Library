@@ -1,6 +1,7 @@
 # Changelog
 
-* script: deprecated: each old script name (`nicctl.sh`, `build_dpdk.sh`, `common.sh`, `.github/scripts/setup_environment.sh`, ...) stays for two releases as a stub that warns on stderr and runs the `mtl_` script with the same arguments and exit code. `script/README.md` "Old names" lists each pair
+* script: `mtl_install.sh --quickstart` sets up a new Ubuntu host in one command: packages, DPDK, the NIC drivers and MTL. `mtl_build_drivers.sh` also installs the in-tree `ixgbe` (E610, X540, X550). The Docker images build with `mtl_install.sh`
+* script: deprecated: each old script name of `script/` (`nicctl.sh`, `build_dpdk.sh`, `common.sh`, ...) stays for two releases as a stub that warns on stderr and runs the `mtl_` script with the same arguments and exit code. `script/README.md` "Old names" lists each pair
 * script: `mtl_build_ffmpeg_plugin.sh` stops before the install when the prefix holds the libraries of another FFmpeg release with the same major versions, such as an FFmpeg 7.1 of the user in `/usr/local`: `ldconfig` selected those, and the installed FFmpeg 7.0 had no MTL device. Use `-p` for another directory
 * build.sh: when `pkg-config` gives a DPDK other than the DPDK of `versions.env` (a `PKG_CONFIG_PATH` that names another DPDK, or the DPDK package of the distribution), a warning before the build and again at the end names that DPDK, its `libdpdk.pc` directory and the fix
 * dev: on an SNC host, where the L3 spans more CPUs than the NUMA node, the node counts its CPUs' share of that L3 for the RX ring default and the 11-a-scheduler RX packing, half on SNC2; an L3 that holds only part of the node's CPUs, as an AMD CCD's, still counts as unknown

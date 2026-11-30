@@ -22,9 +22,10 @@ REQUIRED PACKAGES (Debian/Ubuntu):
 	patch, for an ICE version with a folder in patches/ice_drv/
 
 OPTIONS:
-	--driver <ice|igc>		Build only the selected driver flow
-	--disable-ice			Do not build the ICE driver flow
-	--disable-igc			Do not build the IGC driver flow
+	--driver <ice|igc|ixgbe>	Build only the selected driver flow
+	--disable-ice			Do not build the ICE driver flow (E810, E830)
+	--disable-igc			Do not install the IGC driver (I225, I226)
+	--disable-ixgbe			Do not install the IXGBE driver (E610, X540, X550)
 	--build-only			Compile ICE and leave the built .ko in place,
 					without installing or loading it
 	--ice-version <version>		ICE version (default: ${ICE_VER})
@@ -45,6 +46,7 @@ ENVIRONMENT:
 EXAMPLES:
 	${script_name}				# Build and install all drivers
 	${script_name} --driver igc		# Install the in-tree IGC driver only
+	${script_name} --driver ixgbe		# Install the in-tree IXGBE driver only
 	${script_name} --driver ice --force	# Rebuild and reload ICE
 EOF
 }
@@ -175,26 +177,31 @@ build_ice() {
 	fi
 }
 
-build_igc() {
-	if modinfo igc >/dev/null 2>&1; then
-		log_success "In-tree IGC driver is already installed at $(modinfo -n igc)."
+# build_intree <module> <NICs>: install the kernel package that holds the in-tree
+# driver <module>, when the kernel has no such module. igc (I225, I226) and
+# ixgbe (E610, X540, X550) need no out-of-tree build: DPDK binds the port to
+# vfio-pci, and the kernel driver only shows the port and its link before that.
+build_intree() {
+	local module=$1 nics=$2
+	if modinfo "${module}" >/dev/null 2>&1; then
+		log_success "In-tree ${module} driver (${nics}) is already installed at $(modinfo -n "${module}")."
 		return
 	fi
 
 	if [[ "${BUILD_ONLY}" == "true" ]]; then
-		log_warning "BUILD_ONLY is true. Skipping IGC driver installation."
+		log_warning "BUILD_ONLY is true. Skipping the ${module} driver installation."
 		return
 	fi
 
 	if [[ -z "${DRIVER_PACKAGE}" ]]; then
-		log_error "No IGC driver package configured for ${ID}."
+		log_error "No ${module} driver package configured for ${ID}."
 		exit 1
 	fi
 
-	log_info "Installing in-tree IGC driver package ${DRIVER_PACKAGE} from the ${ID} repository."
+	log_info "Installing the in-tree ${module} driver package ${DRIVER_PACKAGE} from the ${ID} repository."
 	install_packages "${DRIVER_PACKAGE}"
-	if ! modinfo igc >/dev/null 2>&1; then
-		log_error "IGC driver is unavailable after installing ${DRIVER_PACKAGE}."
+	if ! modinfo "${module}" >/dev/null 2>&1; then
+		log_error "The ${module} driver is unavailable after installing ${DRIVER_PACKAGE}."
 		exit 1
 	fi
 }
@@ -210,6 +217,7 @@ need_value() {
 main() {
 	BUILD_ICE=true
 	BUILD_IGC=true
+	BUILD_IXGBE=true
 	BUILD_ONLY=false
 	FORCE=false
 	if [[ "${FORCE_ICE_REBUILD:-0}" == "1" ]]; then
@@ -221,16 +229,18 @@ main() {
 		--driver)
 			need_value "$1" "$#"
 			case "$2" in
-			ice)
-				BUILD_ICE=true
-				BUILD_IGC=false
-				;;
-			igc)
+			ice | igc | ixgbe)
 				BUILD_ICE=false
-				BUILD_IGC=true
+				BUILD_IGC=false
+				BUILD_IXGBE=false
+				case "$2" in
+				ice) BUILD_ICE=true ;;
+				igc) BUILD_IGC=true ;;
+				ixgbe) BUILD_IXGBE=true ;;
+				esac
 				;;
 			*)
-				log_error "Unsupported driver '$2'. Use ice or igc."
+				log_error "Unsupported driver '$2'. Use ice, igc or ixgbe."
 				show_help
 				exit 1
 				;;
@@ -243,6 +253,10 @@ main() {
 			;;
 		--disable-igc)
 			BUILD_IGC=false
+			shift
+			;;
+		--disable-ixgbe)
+			BUILD_IXGBE=false
 			shift
 			;;
 		--build-only)
@@ -284,7 +298,7 @@ main() {
 		BUILD_ONLY=true
 	fi
 
-	if [[ "${BUILD_ICE}" == "false" && "${BUILD_IGC}" == "false" ]]; then
+	if [[ "${BUILD_ICE}" == "false" && "${BUILD_IGC}" == "false" && "${BUILD_IXGBE}" == "false" ]]; then
 		log_error "All driver flows are disabled."
 		exit 1
 	fi
@@ -300,7 +314,10 @@ main() {
 		build_ice
 	fi
 	if [[ "${BUILD_IGC}" == "true" ]]; then
-		build_igc
+		build_intree igc "I225, I226"
+	fi
+	if [[ "${BUILD_IXGBE}" == "true" ]]; then
+		build_intree ixgbe "E610, X540, X550"
 	fi
 }
 
