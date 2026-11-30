@@ -33,9 +33,23 @@ overview. The help of the script is the reference.
 
 ## Set up a host with one command: `mtl_install.sh`
 
-`mtl_install.sh` runs the other scripts in the correct order. Environment
-variables select the steps: each variable is `0` (off, the default) or `1`
-(on). The easy way is the template:
+`mtl_install.sh` runs the other scripts in the correct order. On a new
+Ubuntu host, one option selects the usual steps: the build packages, DPDK, the
+NIC drivers (`ice`, `igc`, `ixgbe`) and MTL:
+
+```bash
+./script/mtl_install.sh --quickstart
+```
+
+Environment variables select the steps: each variable is `0` (off, the default)
+or `1` (on). With `--quickstart`, a variable that you set stays: `1` adds a
+step, and `0` leaves a step out:
+
+```bash
+ECOSYSTEM_BUILD_AND_INSTALL_FFMPEG_PLUGIN=1 SETUP_BUILD_AND_INSTALL_DRIVERS=0 ./script/mtl_install.sh --quickstart
+```
+
+To keep your options for the next host, use the template:
 
 ```bash
 cp script/mtl_install_template.env my_setup.env
@@ -47,7 +61,7 @@ sudo ldconfig                          # only for an install into the system
 ```
 
 As it comes, the template installs the build packages, DPDK and MTL. Set
-`SETUP_BUILD_AND_INSTALL_DRIVERS_ICE=1` for an E810 or E830 NIC.
+`SETUP_BUILD_AND_INSTALL_DRIVERS=1` for the NIC drivers.
 
 You can also give the options on the command line:
 
@@ -113,10 +127,11 @@ So you can run them on a host that has MTL but not its source tree.
 
 ## Old names
 
-Each script had a name with no `mtl_` before this release: `nicctl.sh`, `build_dpdk.sh`,
-`common.sh`, and `.github/scripts/setup_environment.sh` for `mtl_install.sh`. The old names stay
-for two releases. Each one is a small script that prints a warning and runs the new script with
-the same arguments and exit code (`common.sh` sources `mtl_common.sh`). Change your scripts to the new names.
+Each script of `script/` had a name with no `mtl_` before this release, such as
+`nicctl.sh`, `build_dpdk.sh` and `common.sh`. The old names stay for two releases.
+Each one is a small script that prints a warning and runs the new script with the
+same arguments and exit code (`common.sh` sources `mtl_common.sh`). Change your
+scripts to the new names.
 
 | Old name | New name |
 | --- | --- |
@@ -142,7 +157,6 @@ the same arguments and exit code (`common.sh` sources `mtl_common.sh`). Change y
 | `script/lcore_stat_dump.sh` | `script/mtl_lcore_stat_dump.sh` |
 | `script/nicctl.sh` | `script/mtl_nicctl.sh` |
 | `script/status_report.sh` | `script/mtl_status_report.sh` |
-| `.github/scripts/setup_environment.sh` | `script/mtl_install.sh` |
 
 A stub runs the new script beside it. A copy of one file, for example a download of
 `script/nicctl.sh` by URL, stops with an error: copy all of `script/`, or use the host tools of

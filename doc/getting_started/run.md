@@ -1,6 +1,6 @@
 # Run Guide
 
-This guide sets up the host and runs a sample application. Do the [Build Guide](build.md) first, and for an Intel E810 or E830 NIC also the [E800 Series Driver Guide](e800_series_drivers.md).
+This guide sets up the host and runs a sample application. Do the [Build Guide](build.md) first. Its `./script/mtl_install.sh --quickstart` also installs the NIC drivers.
 
 Do the sections in order:
 
@@ -95,11 +95,17 @@ On a host where you cannot turn on the IOMMU, see [Can VFIO Run Without an IOMMU
 
 ## 2. Install the NIC Driver
 
-| NIC | Guide |
-| --- | --- |
-| Intel® E810, E830 | [E800 Series Driver Guide](e800_series_drivers.md) |
-| Intel® I226-V | [I226-V Guide](i226.md) |
-| Other | The guide of the NIC on the [DPDK site](http://doc.dpdk.org/guides/nics/overview.html) |
+`./script/mtl_install.sh --quickstart` of the [Build Guide](build.md#quick-start-one-command) installs the driver of each NIC below. Without it, `./script/mtl_build_drivers.sh` does the same, and `--driver ice`, `--driver igc` or `--driver ixgbe` selects one driver.
+
+| NIC | Kernel driver | How MTL uses the port | Section 4 |
+| --- | --- | --- | --- |
+| Intel® E810, E830 | `ice` 2.7.6, built from source. To check the DDP package and the NVM, see the [E800 Series Driver Guide](e800_series_drivers.md) | VFs on the DPDK PMD | [4.1](#41-intel-e800-series-make-vfs) |
+| Intel® E610 | `ixgbe` of the kernel | The PF on the DPDK PMD | [4.2](#42-other-nics-bind-the-pf) |
+| Intel® X540, X550 | `ixgbe` of the kernel | The PF on the DPDK PMD | [4.2](#42-other-nics-bind-the-pf) |
+| Intel® I225, I226 | `igc` of the kernel. See also the [I226-V Guide](i226.md) | The PF on the DPDK PMD | [4.2](#42-other-nics-bind-the-pf) |
+| Other | See the guide of the NIC on the [DPDK site](http://doc.dpdk.org/guides/nics/overview.html) | | |
+
+The kernel driver shows the port and its link before DPDK takes it. After a kernel update, run `./script/mtl_build_drivers.sh --driver ice` again: the `ice` of the old kernel does not load.
 
 ## 3. Give Your User Access to VFIO
 
@@ -145,15 +151,24 @@ sudo udevadm trigger
 
 ## 4. Bind the NIC Ports to DPDK
 
-Note: The VFs do not stay after a reboot. Do this section again after each reboot, see [After a Reboot](#9-after-a-reboot).
+Note: The VFs and the bindings do not stay after a reboot. Do this section again after each boot, see [After a Reboot](#9-after-a-reboot).
 
-For the Intel® E800 Series Ethernet Adapters (E810 or E830), which supports Virtual Functions (VFs) based on Single Root I/O Virtualization (SR-IOV), please refer to [Create Intel® E800 Series VFs](#41-create-intel-e800-series-vfs-and-bind-them-to-the-dpdk-pmd) to learn how to create VFs and bind them to the DPDK Poll Mode Driver (PMD).
+Find the PCI address (BDF) of the port, then give the command of your NIC:
 
-For other Network Interface Cards (NICs), please verify if your NIC is supported by DPDK by referring to the following link: <https://doc.dpdk.org/guides/nics/>. If it is, follow the guide provided there for further instructions.
+```bash
+mtl_nicctl list all
+```
+
+| NIC | Command | The port for the application |
+| --- | --- | --- |
+| Intel® E810, E830 | `sudo mtl_nicctl create_vf 0000:af:00.0` | Each VF that the command prints, see [4.1](#41-intel-e800-series-make-vfs) |
+| Intel® E610, X540, X550, I225, I226 | `sudo mtl_nicctl bind_pmd 0000:32:00.0` | The PF, see [4.2](#42-other-nics-bind-the-pf) |
+
+`mtl_nicctl` is in `/usr/local/bin` after the [Build Guide](build.md). In the source tree, it is `./script/mtl_nicctl.sh`.
 
 If DPDK has no PMD for your NIC, MTL can send and receive through the kernel instead. This backend is experimental, and its pacing is less accurate. See the [Kernel Socket Guide](../experimental/kernel_socket.md).
 
-### 4.1. Create Intel® E800 Series VFs and Bind Them to the DPDK PMD
+### 4.1. Intel® E800 Series: Make VFs
 
 Get Device to Bus info mapping:
 
@@ -171,8 +186,7 @@ pci@0000:af:00.1  ens801f1     network        Ethernet Controller E810-C for QSF
 Below is the command to create VF for BDF `0000:af:00.0`  (shown above in example), and bind the VFs to DPDK PMD.
 
 ```bash
-cd $mtl_source_code
-sudo -E ./script/mtl_nicctl.sh create_vf 0000:af:00.0
+sudo mtl_nicctl create_vf 0000:af:00.0
 ```
 
 To find the VF BDF (Bus Device Function) information, please check the output below. In this example, the VF BDFs range from 0000:af:01.0 to 0000:af:01.5. Remember these VF BDFs as you will need them when running the sample application.
@@ -191,7 +205,7 @@ Create VFs on PF bdf: 0000:af:00.0 enp175s0f0 succ
 `create_vf` makes 6 VFs. To make a different number, give the count as a last argument.
 The `create_vf`, `create_tvf` and `create_kvf` commands also give each VF a 512-entry RSS LUT.
 A VF with the default 64-entry LUT gets at most 16 queue pairs, so a port has no TX queue for its 16th video session and the session fails with `fail to find free tx queue`.
-For VFs made another way, for example with `sriov_numvfs`, run `sudo ./script/mtl_nicctl.sh vf_rss_lut <PF BDF>`, or write the size before the application starts:
+For VFs made another way, for example with `sriov_numvfs`, run `sudo mtl_nicctl vf_rss_lut <PF BDF>`, or write the size before the application starts:
 
 ```bash
 echo 512 | sudo tee /sys/bus/pci/devices/<VF BDF>/rss_lut_vf_attr
@@ -217,14 +231,15 @@ If the creation of VF BDFs fails, you can check the kernel dmesg log to find pos
 sudo dmesg
 ```
 
-### 4.2. Bind a PF to the DPDK PMD
+### 4.2. Other NICs: Bind the PF
 
-If your Network Interface Card (NIC) is not from the Intel® E800 Series, but is supported by DPDK, you have the option to directly bind the Physical Function (PF) to the DPDK Poll Mode Driver (PMD) for Bus Device Function (BDF) 0000:32:00.0 using the command provided below.
+The Intel® E610, X540, X550, I225 and I226, and the other NICs that DPDK supports, give MTL the PF. Bind it to the DPDK PMD, for BDF `0000:32:00.0`:
 
 ```bash
-cd $mtl_source_code
-sudo ./script/mtl_nicctl.sh bind_pmd 0000:32:00.0
+sudo mtl_nicctl bind_pmd 0000:32:00.0
 ```
+
+The port then goes out of the kernel: its interface goes away until `sudo mtl_nicctl bind_kernel 0000:32:00.0`. For the E610, use the DPDK of the [Build Guide](build.md): its patches make the PHY and the PTP of the E610 work, see the [PTP Guide](../features/ptp.md).
 
 ## 5. Set Up Hugepages
 
@@ -482,13 +497,13 @@ The VFs, the hugepages and the MtlManager do not stay after a reboot. Do section
 
 ```bash
 # replace "0000:a1:00.0" with the port on your setup
-sudo ./script/mtl_nicctl.sh create_vf 0000:a1:00.0
+sudo mtl_nicctl create_vf 0000:a1:00.0     # E810, E830; for another NIC: sudo mtl_nicctl bind_pmd 0000:a1:00.0
 # the number of hugepages (2048) depends on the workloads that you run
 sudo sysctl -w vm.nr_hugepages=2048
 sudo MtlManager        # in a second terminal: it runs until you stop it
 ```
 
-If the host booted a new kernel, install the NIC driver again before these steps, as section 2 of the [E800 Series Driver Guide](e800_series_drivers.md#2-install-the-driver) shows.
+If the host booted a new kernel, install the `ice` driver again before these steps: `./script/mtl_build_drivers.sh --driver ice`.
 
 ## 10. Optional Setup
 

@@ -347,6 +347,8 @@ docker_build:
   - 'docker/*.dockerfile'
   - .dockerignore
   - .github/scripts/ci/scan/check-hardening.sh
+  - script/mtl_install.sh
+  - script/mtl_install_dependencies.sh
   - script/mtl_common.sh
   - script/mtl_build_dpdk.sh
   - script/mtl_build_ebpf_xdp.sh
@@ -422,7 +424,6 @@ scripts:
   - script/lcore_stat_dump.sh
   - script/nicctl.sh
   - script/status_report.sh
-  - .github/scripts/setup_environment.sh
 
 # github_pages_update.yml, buildDocumentation. Sphinx renders doc/ and the
 # Markdown and reStructuredText files that index.rst pulls in from the whole

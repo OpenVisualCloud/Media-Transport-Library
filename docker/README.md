@@ -17,7 +17,7 @@ The default variant is `ubuntu22`.
 
 Each Dockerfile has two stages:
 
-- The `builder` stage installs build tools, builds dependencies, and runs unit tests.
+- The `builder` stage runs `script/mtl_install.sh`, as the [Build Guide](../doc/getting_started/build.md#quick-start-one-command) does on a host: the build packages, DPDK, AF_XDP where the table says so, MTL, and the unit tests. On Rocky Linux, `dnf` installs the packages.
 - The `final` stage contains the runtime packages, MTL files, and test tools.
 
 ## Prepare the Host

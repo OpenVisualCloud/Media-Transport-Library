@@ -165,7 +165,7 @@ regression from a test change. Left empty, nothing is overlaid.
 
 - `branch` takes a branch, a tag or a **full 40-character commit SHA**. A
   shorter SHA is read as a branch or tag name and fails the `build` job.
-- The ref must contain the `mtl_` script names (#1939) and `MTL_FLAG_DMA_AUTO`.
+- The ref must contain the `mtl_` script names (#1939).
   The current CI and tests call their interfaces: `mtl_hash_sources.sh` sources
   `mtl_common.sh`, the setup calls `script/mtl_install.sh`, the tests call
   `script/mtl_nicctl.sh`, and they pass `--dma_auto` to RxTxApp and the plugins.
