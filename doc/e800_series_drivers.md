@@ -210,7 +210,8 @@ echo 512 | sudo tee /sys/bus/pci/devices/<VF BDF>/rss_lut_vf_attr
 
 > **Note:** A VF takes the new LUT at its next reset. DPDK resets the VF when it starts, but a kernel driver does so only at its probe.
 The Media Transport Library does not use `irdma`, so leave it unloaded.
-If something else on this host needs RDMA, run `sudo modprobe irdma`.
+When no out-of-tree `irdma` module is present, `./script/build_drivers.sh` writes `blacklist irdma` to `/etc/modprobe.d/mtl-blacklist-irdma.conf` so `udev` does not try to load the incompatible in-tree `irdma` module on each PF probe.
+If something else on this host needs RDMA, install a matching out-of-tree `irdma` driver, remove `/etc/modprobe.d/mtl-blacklist-irdma.conf`, and run `sudo modprobe irdma`.
 
 ## 2. Update Firmware Version to Latest
 
