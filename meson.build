@@ -87,8 +87,9 @@ pkg.generate(
 
 # The host tools of script/: the scripts that need no source tree. Each goes
 # into share/mtl/script with the mtl_common.sh and versions.env that it
-# sources, laid out as in the repository, and gets a link of the same name in
-# bin. mtl_nicctl.sh finds its prefix by the share/mtl it sits in. The build
+# sources, laid out as in the repository, and gets a link in bin with no .sh
+# (bin/mtl_nicctl): Debian Policy 10.4 gives no extension to a script in PATH.
+# mtl_nicctl.sh finds its prefix by the share/mtl it sits in. The build
 # scripts of script/ need the source tree, so they are not installed.
 if not is_windows
   mtl_script_dir = get_option('datadir') / 'mtl'
@@ -104,7 +105,7 @@ if not is_windows
   foreach tool : mtl_host_tools
     install_data('script' / tool, install_dir: mtl_script_dir / 'script',
       install_mode: 'rwxr-xr-x')
-    install_symlink(tool, pointing_to: '..' / mtl_script_dir / 'script' / tool,
+    install_symlink(tool.replace('.sh', ''), pointing_to: '..' / mtl_script_dir / 'script' / tool,
       install_dir: get_option('bindir'))
   endforeach
   install_data('script/mtl_common.sh', 'script/isolation_expected.env',

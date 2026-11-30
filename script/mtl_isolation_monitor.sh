@@ -12,7 +12,7 @@
 set -euo pipefail
 
 script_name="$(basename "${BASH_SOURCE[0]}")"
-# The installed bin/mtl_isolation_monitor.sh is a link to share/mtl/script/mtl_isolation_monitor.sh.
+# The installed bin/mtl_isolation_monitor is a link to share/mtl/script/mtl_isolation_monitor.sh.
 script_folder="$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")"
 # shellcheck disable=SC1091
 . "${script_folder}/mtl_common.sh"

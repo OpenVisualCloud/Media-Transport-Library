@@ -52,7 +52,7 @@ each `.pc` file points at its own location. So you can move the whole directory,
 and it still runs. Do not move it below a directory that all users can write,
 such as `/tmp`: DPDK then refuses to load its drivers, with
 `EAL: Error, directory path /tmp is world-writable and insecure`.
-`.local_install/mtl/bin/mtl_nicctl.sh` is part of it and uses the `dpdk-devbind.py`
+`.local_install/mtl/bin/mtl_nicctl` is part of it and uses the `dpdk-devbind.py`
 of `.local_install/dpdk`. The plugin registry is `.local_install/conf/kahawai.json`.
 Set `KAHAWAI_CFG_PATH` to it, see [plugin.md](../features/plugin.md). The registry holds absolute
 paths, so it is the one part of the directory that does not move with it.
