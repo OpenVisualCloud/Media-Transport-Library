@@ -88,7 +88,8 @@ Build a plugin or a binding after MTL.
 ### Host tools
 
 `meson install` of MTL also installs these scripts: into
-`<prefix>/share/mtl/script`, with a link of the same name in `<prefix>/bin`.
+`<prefix>/share/mtl/script`, with a link in `<prefix>/bin` that has no `.sh`: `bin/mtl_nicctl` runs
+`share/mtl/script/mtl_nicctl.sh`.
 So you can run them on a host that has MTL but not its source tree.
 
 | Script | What it does | Root |
@@ -170,14 +171,14 @@ sudo ldconfig
 Prepare a NIC port for MTL, after each boot (see the [Run Guide](../doc/getting_started/run.md)):
 
 ```bash
-mtl_nicctl.sh list all                  # find the PCI address of the port
-sudo mtl_nicctl.sh create_vf 0000:af:00.0   # make the VFs and bind them to vfio-pci
+mtl_nicctl list all                     # find the PCI address of the port
+sudo mtl_nicctl create_vf 0000:af:00.0  # make the VFs and bind them to vfio-pci
 ```
 
 Collect the facts of the host for an issue report:
 
 ```bash
-mtl_status_report.sh
+mtl_status_report
 ```
 
 ## Add a script
