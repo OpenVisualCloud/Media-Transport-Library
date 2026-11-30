@@ -110,6 +110,43 @@ So you can run them on a host that has MTL but not its source tree.
 | `mtl_dos2unix.sh` | Converts the line endings of the text files that git tracks from CRLF to LF. |
 | `mtl_common.sh` | The shared functions (logs, `as_root`, checks of commands and packages). Each script sources it; do not run it. |
 
+## Old names
+
+Each script had a name with no `mtl_` before this release: `nicctl.sh`, `build_dpdk.sh`,
+`common.sh`, and `.github/scripts/setup_environment.sh` for `mtl_install.sh`. The old names stay
+for two releases. Each one is a small script that prints a warning and runs the new script with
+the same arguments and exit code (`common.sh` sources `mtl_common.sh`). Change your scripts to the new names.
+
+| Old name | New name |
+| --- | --- |
+| `script/build_app.sh` | `script/mtl_build_app.sh` |
+| `script/build_dpdk.sh` | `script/mtl_build_dpdk.sh` |
+| `script/build_drivers.sh` | `script/mtl_build_drivers.sh` |
+| `script/build_ebpf_xdp.sh` | `script/mtl_build_ebpf_xdp.sh` |
+| `script/build_ffmpeg_plugin.sh` | `script/mtl_build_ffmpeg_plugin.sh` |
+| `script/build_gstreamer_plugin.sh` | `script/mtl_build_gstreamer_plugin.sh` |
+| `script/build_jpegxs.sh` | `script/mtl_build_jpegxs.sh` |
+| `script/build_obs_plugin.sh` | `script/mtl_build_obs_plugin.sh` |
+| `script/build_python.sh` | `script/mtl_build_python.sh` |
+| `script/build_st22_avcodec_plugin.sh` | `script/mtl_build_st22_avcodec_plugin.sh` |
+| `script/check_dpdk_patches.sh` | `script/mtl_check_dpdk_patches.sh` |
+| `script/common.sh` | `script/mtl_common.sh` |
+| `script/dma_setup.sh` | `script/mtl_dma_setup.sh` |
+| `script/dos2unix.sh` | `script/mtl_dos2unix.sh` |
+| `script/hash_sources.sh` | `script/mtl_hash_sources.sh` |
+| `script/if_filter_delete.sh` | `script/mtl_if_filter_delete.sh` |
+| `script/install_dependencies.sh` | `script/mtl_install_dependencies.sh` |
+| `script/isolation_monitor.sh` | `script/mtl_isolation_monitor.sh` |
+| `script/isolation_report.sh` | `script/mtl_isolation_report.sh` |
+| `script/lcore_stat_dump.sh` | `script/mtl_lcore_stat_dump.sh` |
+| `script/nicctl.sh` | `script/mtl_nicctl.sh` |
+| `script/status_report.sh` | `script/mtl_status_report.sh` |
+| `.github/scripts/setup_environment.sh` | `script/mtl_install.sh` |
+
+A stub runs the new script beside it. A copy of one file, for example a download of
+`script/nicctl.sh` by URL, stops with an error: copy all of `script/`, or use the host tools of
+`meson install`.
+
 ## Typical flows
 
 A new host with an E810 or E830 NIC, everything into the system:
