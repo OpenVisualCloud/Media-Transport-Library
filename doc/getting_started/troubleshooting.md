@@ -138,6 +138,28 @@ ERROR: DPDK cannot install into a path with a space: /home/user/my src/.local_in
 
 Set `MTL_INSTALL_PREFIX` to a path with no space. The source tree can have a space in its path.
 
+### 1.9. MTL Builds Against Another DPDK
+
+If `./build.sh` shows this warning, before the build and again at the end, `pkg-config` gives a DPDK that is not the DPDK of `versions.env`:
+
+```text
+WARNING: MTL builds against DPDK 26.11.0 of /opt/dpdk-26.11/lib/x86_64-linux-gnu/pkgconfig, not against the DPDK 26.07.95_mtl_ of versions.env.
+```
+
+MTL needs the DPDK that `./script/mtl_build_dpdk.sh` builds, with the patches of `patches/dpdk/`. With another DPDK, the build can stop with an error in the MTL code, such as `unknown type name 'rte_atomic32_t'`, or MTL builds and runs without the patches. Find the cause:
+
+```bash
+pkg-config --modversion libdpdk          # the DPDK that the build takes
+pkg-config --variable=pcfiledir libdpdk  # where its libdpdk.pc is
+echo "$PKG_CONFIG_PATH"                  # a directory here comes first
+```
+
+* The `libdpdk.pc` is in a directory of `PKG_CONFIG_PATH`, for example a DPDK that you built into `/opt`: remove that directory from `PKG_CONFIG_PATH`, also in `~/.profile` or `~/.bashrc`, and open a new shell. Remove that DPDK from `LD_LIBRARY_PATH` too. Your other DPDK stays where it is.
+* The `libdpdk.pc` is in `/usr/lib/x86_64-linux-gnu/pkgconfig` or `/usr/lib64/pkgconfig`: this is the DPDK package of the distribution. Do step 3 of the [Build Guide](build.md#3-build-and-install-dpdk): the DPDK of `/usr/local` comes before it.
+* The version ends in `_mtl_` but is older: an earlier MTL built it. Do step 3 again.
+
+Then build again with `./build.sh`. The warning must not show.
+
 ## 2. Driver Problems
 
 ### 2.1. modprobe ice Shows "Unknown symbol"

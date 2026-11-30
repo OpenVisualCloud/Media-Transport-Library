@@ -120,6 +120,22 @@ if [ -n "${MTL_INSTALL_PREFIX:-}" ]; then
 	fi
 fi
 
+# MTL builds against the DPDK that pkg-config gives. When that is not the DPDK
+# of versions.env (a PKG_CONFIG_PATH that names another DPDK, a DPDK of the
+# distribution, or no mtl_build_dpdk.sh), the build fails later, far from the
+# cause, or builds without the MTL patches. Say so before the build and at the end.
+if [ "${OS:-}" != "Windows_NT" ] && dpdk_found=$(pkg-config --modversion libdpdk 2>/dev/null); then
+	# shellcheck disable=SC1091
+	dpdk_wanted=$(. ./versions.env && echo "${DPDK_VER}.${DPDK_MTL_MINOR_VER}_mtl_")
+	if [[ ${dpdk_found} != "${dpdk_wanted}"* ]]; then
+		dpdk_warning="WARNING: MTL builds against DPDK ${dpdk_found} of $(pkg-config --variable=pcfiledir libdpdk), not against the DPDK ${dpdk_wanted} of versions.env."
+		dpdk_warning+=" Run ./script/mtl_build_dpdk.sh, and remove another DPDK from PKG_CONFIG_PATH (now '${PKG_CONFIG_PATH:-}')."
+		dpdk_warning+=" See doc/getting_started/troubleshooting.md section 1.9."
+		echo "${dpdk_warning}" >&2
+		trap 'echo "${dpdk_warning}" >&2' EXIT
+	fi
+fi
+
 # build and run the unit gtest suite (tests/unit), then exit
 if [ "$build_unit" == "true" ]; then
 	meson_setup "${UNIT_BUILD_DIR}" -Dbuildtype="$buildtype" -Denable_asan="$enable_asan" -Denable_unit_tests=true
