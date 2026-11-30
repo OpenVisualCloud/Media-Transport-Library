@@ -22,8 +22,11 @@ MTL, DPDK and SVT-JPEG-XS from the install it was built against, by path, and
 the script checks that before it finishes.
 
 The install replaces an FFmpeg that is already in the prefix, with no question.
-To keep the FFmpeg of the system or of the user, install into another
-directory with -p, for example -p /opt/mtl-ffmpeg.
+It stops before the install when the prefix holds the libraries of another
+FFmpeg release with the same major versions (for example an FFmpeg 7.1 that you
+built into /usr/local), because the programs would load those. To keep the
+FFmpeg of the system or of the user, install into another directory with -p,
+for example -p /opt/mtl-ffmpeg.
 
 With unit, the script only builds and runs the unit tests of
 ecosystem/ffmpeg_plugin/tests, which need neither MTL nor FFmpeg installed.
@@ -114,11 +117,29 @@ add_svt_jpeg_xs() {
 	done
 }
 
+# ffmpeg_prefix_conflicts <FFmpeg build tree> <library directory>: print each
+# library of the directory that has the soname of a library of the build, but
+# another version, as FFmpeg 7.1 has beside 7.0 (libavcodec.so.61). ldconfig
+# points the soname at the highest version, so the programs of this build
+# would load the libraries of the other FFmpeg.
+ffmpeg_prefix_conflicts() {
+	local build_dir=$1 lib_dir=$2 version_file name version file
+	for version_file in "${build_dir}"/lib*/lib*.version; do
+		[ -f "${version_file}" ] || continue
+		name=$(basename "${version_file}" .version)
+		version=$(sed -n "s/^${name}_VERSION=//p" "${version_file}")
+		for file in "${lib_dir}/${name}.so.${version%%.*}".*; do
+			[[ -f "${file}" && ! -L "${file}" && "${file##*/}" != "${name}.so.${version}" ]] || continue
+			echo "${file}"
+		done
+	done
+}
+
 main() {
 	local prefix="" jobs="${NPROC}" force=0 gpu_direct=0 jpegxs=0 unit=0 option
 	local unit_dir="${script_folder}/build/ffmpeg_plugin_unit"
 	local local_base="" ffmpeg_dir archive patch_file plugin_dir="${REPO_DIR}/ecosystem/ffmpeg_plugin"
-	local mtl_pc dpdk_pc jpeg_pc pc_dirs=() libdirs=() file
+	local mtl_pc dpdk_pc jpeg_pc pc_dirs=() libdirs=() file conflicts
 	# The libraries FFmpeg installs, without the lib prefix.
 	local ffmpeg_libs=(avcodec avdevice avfilter avformat avutil postproc swresample swscale)
 	local -a ffmpeg_files
@@ -276,6 +297,14 @@ main() {
 	log_info "Build FFmpeg ${FFMPEG_VERSION} into ${prefix}"
 	(cd "${ffmpeg_dir}" && ./configure "${configure_flags[@]}")
 	make -C "${ffmpeg_dir}" -j "${jobs}"
+	conflicts=$(ffmpeg_prefix_conflicts "${ffmpeg_dir}" "${prefix}/lib")
+	if [ -n "${conflicts}" ]; then
+		log_error "${prefix}/lib holds the libraries of another FFmpeg release, with the same major versions:"
+		log_error "${conflicts//$'\n'/ }"
+		log_error "The runtime linker selects the highest version, so this FFmpeg ${FFMPEG_VERSION} would load them and have no MTL device."
+		log_error "Install into another directory, for example: ${script_name} -p /opt/mtl-ffmpeg"
+		exit 1
+	fi
 	if prefix_writable "${prefix}"; then
 		install_cmd=()
 	else

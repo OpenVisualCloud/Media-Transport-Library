@@ -25,6 +25,20 @@ DPDK and SVT-JPEG-XS libraries it was built against, so it runs without
 `LD_LIBRARY_PATH` and cannot pick up another copy; the script checks that with
 `ldd` before it finishes. The paths are relative, so the tree can be moved.
 
+The install replaces the `ffmpeg`, `ffprobe` and the FFmpeg libraries of the
+prefix. The FFmpeg of the distribution, in `/usr/bin`, stays. If you built your
+own FFmpeg into `/usr/local`, install the MTL FFmpeg into another directory, and
+run it from there:
+
+```bash
+./script/mtl_build_ffmpeg_plugin.sh -p /opt/mtl-ffmpeg
+/opt/mtl-ffmpeg/bin/ffmpeg -hide_banner -devices | grep mtl
+```
+
+Without `-p`, the script stops before the install when `/usr/local/lib` holds
+the libraries of another FFmpeg release with the same major versions (FFmpeg
+7.1 beside 7.0), because the new `ffmpeg` would load them.
+
 The manual way of building is described below
 
 ### 1.1. Build openh264
