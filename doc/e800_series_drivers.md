@@ -4,7 +4,7 @@ NIC setup steps for Intel® E810 and E830 Series Ethernet Adapters
 
 ## 1. Update Driver Version
 
-From driver version 2.7.6 on, the Media Transport Library runs on the E810/E830 driver as Intel releases it. An earlier version needs the rate limit patches of the Media Transport Library: apply them to the driver, then rebuild it.
+From driver version 2.7.6 on, the Media Transport Library no longer needs the rate limit patches. When `patches/ice_drv/<ICE_VER>/` exists (for example, bugfix patches for 2.7.6 or rate limit patches for earlier versions), apply those patches to the driver, then rebuild it.
 
 > **Note:** After a reboot, Ubuntu can upgrade to a new kernel version. If the kernel changes, rebuild the driver for the new kernel.
 
@@ -44,10 +44,9 @@ tar xvzf ice-${ICE_VER}.tar.gz
 cd ice-${ICE_VER}
 ```
 
-### 1.3. Patch the Driver with Rate Limit Patches
+### 1.3. Patch the Driver
 
-Driver version 2.7.6 and later need no patches, so skip this section for them.
-The [ice_drv patch folder](../patches/ice_drv/) holds one folder per earlier driver version. `ICE_VER` selects the correct one.
+The [ice_drv patch folder](../patches/ice_drv/) holds one folder per patched driver version. `ICE_VER` selects the correct one. Skip this section if `patches/ice_drv/${ICE_VER}` does not exist.
 
 ```bash
 git init
@@ -104,7 +103,7 @@ sudo dmesg | grep "Intel(R) Ethernet Connection E800 Series Linux Driver" | tail
 ice: Intel(R) Ethernet Connection E800 Series Linux Driver - version <ICE_VER>
 ```
 
-A patched driver version before 2.7.6 shows `Kahawai_<ICE_VER>` as its version.
+A patched driver version shows `Kahawai_<ICE_VER>` as its version.
 
 Use similar steps to verify the DDP version.
 

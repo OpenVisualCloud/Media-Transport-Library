@@ -1,0 +1,83 @@
+From fe859d2ccc4b4697ba4a10077c23b7398ecdb319 Mon Sep 17 00:00:00 2001
+From: Dawid Wesierski <dawid.wesierski@intel.com>
+Date: Mon, 30 Nov 2026 13:35:13 -0500
+Subject: [PATCH 2/5] ice: avoid WARN_ON on late FDIR completion after timeout
+
+Fix the timer-vs-IRQ races and short rounded timeout in VF FDIR filter programming:
+
+1. In ice_vc_fdir_irq_handler() and ice_vf_fdir_timer(), replace WARN_ON_ONCE(1) when ICE_VF_FDIR_CTX_VALID is already cleared with dev_dbg(). A late hardware completion arriving after ice_vf_fdir_timer() timed out, or a timer firing just before timer_delete(), is an expected race and must not dump a kernel WARNING stack trace or set TAINT_WARN.
+2. In ice_vc_fdir_irq_handler(), downgrade the timer_delete() == 0 message from dev_err() to dev_dbg() because timer_delete() runs outside ctx_lock.
+3. Move timer_setup() to ice_vf_fdir_init() so rx_tmr is initialized once per VF lifecycle rather than re-initialized on every FDIR request.
+4. In ice_vc_fdir_set_irq_ctx(), populate ctx fields and arm rx_tmr under ctx_lock, and replace round_jiffies(msecs_to_jiffies(10) + jiffies) with a deterministic 500 ms timeout (jiffies + msecs_to_jiffies(500)).
+
+Signed-off-by: Dawid Wesierski <dawid.wesierski@intel.com>
+---
+ src/ice_virtchnl_fdir.c | 21 +++++++++++----------
+ 1 file changed, 11 insertions(+), 10 deletions(-)
+
+diff --git a/src/ice_virtchnl_fdir.c b/src/ice_virtchnl_fdir.c
+index 1f41638..fa202ea 100644
+--- a/src/ice_virtchnl_fdir.c
++++ b/src/ice_virtchnl_fdir.c
+@@ -3431,7 +3431,9 @@ static void ice_vf_fdir_timer(struct timer_list *t)
+ 	spin_lock_irqsave(&fdir->ctx_lock, flags);
+ 	if (!(ctx_irq->flags & ICE_VF_FDIR_CTX_VALID)) {
+ 		spin_unlock_irqrestore(&fdir->ctx_lock, flags);
+-		WARN_ON_ONCE(1);
++		dev_dbg(ice_pf_to_dev(pf),
++			"VF %d: FDIR timer fired after context cleared\n",
++			vf->vf_id);
+ 		return;
+ 	}
+ 
+@@ -3475,7 +3477,8 @@ ice_vc_fdir_irq_handler(struct ice_vsi *ctrl_vsi,
+ 	spin_lock_irqsave(&fdir->ctx_lock, flags);
+ 	if (!(ctx_irq->flags & ICE_VF_FDIR_CTX_VALID)) {
+ 		spin_unlock_irqrestore(&fdir->ctx_lock, flags);
+-		WARN_ON_ONCE(1);
++		dev_dbg(dev, "VF %d: ignoring late FDIR completion after timeout\n",
++			vf->vf_id);
+ 		return;
+ 	}
+ 
+@@ -3490,7 +3493,8 @@ ice_vc_fdir_irq_handler(struct ice_vsi *ctrl_vsi,
+ 
+ 	ret = timer_delete(&ctx_irq->rx_tmr);
+ 	if (!ret)
+-		dev_err(dev, "VF %d: Unexpected inactive timer!\n", vf->vf_id);
++		dev_dbg(dev, "VF %d: FDIR timer already inactive\n",
++			vf->vf_id);
+ 
+ 	set_bit(ICE_FD_VF_FLUSH_CTX, pf->state);
+ 	ice_service_task_schedule(pf);
+@@ -3852,16 +3856,12 @@ ice_vc_fdir_set_irq_ctx(struct ice_vf *vf,
+ 			vf->vf_id);
+ 		return -EBUSY;
+ 	}
+-	ctx->flags |= ICE_VF_FDIR_CTX_VALID;
+-	spin_unlock_irqrestore(&vf->fdir.ctx_lock, flags);
+-
+ 	ctx->conf = conf;
+ 	ctx->v_opcode = v_opcode;
+ 	ctx->stat = ICE_FDIR_CTX_READY;
+-	timer_setup(&ctx->rx_tmr, ice_vf_fdir_timer, 0);
+-
+-	mod_timer(&ctx->rx_tmr,
+-		  round_jiffies(msecs_to_jiffies(10) + jiffies));
++	ctx->flags |= ICE_VF_FDIR_CTX_VALID;
++	mod_timer(&ctx->rx_tmr, jiffies + msecs_to_jiffies(500));
++	spin_unlock_irqrestore(&vf->fdir.ctx_lock, flags);
+ 
+ 	return 0;
+ }
+@@ -4730,6 +4730,7 @@ void ice_vf_fdir_init(struct ice_vf *vf)
+ 	INIT_LIST_HEAD(&fdir->fdir_rule_list);
+ 
+ 	spin_lock_init(&fdir->ctx_lock);
++	timer_setup(&fdir->ctx_irq.rx_tmr, ice_vf_fdir_timer, 0);
+ 	fdir->ctx_irq.flags = 0;
+ 	fdir->ctx_done.flags = 0;
+ 	ice_vc_fdir_reset_cnt_all(fdir);
+-- 
+2.47.3
+

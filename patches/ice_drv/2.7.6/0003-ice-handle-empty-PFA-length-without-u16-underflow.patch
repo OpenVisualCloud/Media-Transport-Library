@@ -1,0 +1,32 @@
+From 0e1795f20594e7f20f87d3183691cbd4c9c0b9fc Mon Sep 17 00:00:00 2001
+From: Dawid Wesierski <dawid.wesierski@intel.com>
+Date: Mon, 30 Nov 2026 13:35:35 -0500
+Subject: [PATCH 3/5] ice: handle empty PFA length without u16 underflow
+
+In ice_get_pfa_module_tlv(), return -ENOENT when pfa_len <= 1 before computing (u16)(pfa_len - 1).
+
+On adapters whose NVM Preserved Fields Area (PFA) has length 0, casting (u16)(0 - 1) produces 65535 and makes check_add_overflow() fail on every probe with a false 16-bit arithmetic overflow warning. A PFA length of 0 or 1 holds no TLV entries, so returning -ENOENT matches all callers.
+
+Signed-off-by: Dawid Wesierski <dawid.wesierski@intel.com>
+---
+ src/ice_nvm.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/src/ice_nvm.c b/src/ice_nvm.c
+index ce07ca6..a384c24 100644
+--- a/src/ice_nvm.c
++++ b/src/ice_nvm.c
+@@ -557,6 +557,10 @@ ice_get_pfa_module_tlv(struct ice_hw *hw, u16 *module_tlv, u16 *module_tlv_len,
+ 		ice_debug(hw, ICE_DBG_INIT, "Failed to read PFA length.\n");
+ 		return status;
+ 	}
++	if (pfa_len <= 1) {
++		ice_debug(hw, ICE_DBG_INIT, "Empty PFA length %u.\n", pfa_len);
++		return -ENOENT;
++	}
+ 
+ 	/* The Preserved Fields Area contains a sequence of Type-Length-Value
+ 	 * structures which define its contents. The PFA length includes all
+-- 
+2.47.3
+
