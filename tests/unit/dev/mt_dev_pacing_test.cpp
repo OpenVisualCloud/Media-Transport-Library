@@ -125,3 +125,26 @@ TEST_F(MtDevPacingTest, IavfTmCapabilityErrorStillClears) {
   ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
   ExpectQueuesClearedOnce();
 }
+
+TEST_F(MtDevPacingTest, TsnRxOnlyPortBesideTxPortPacesWithTsc) {
+  ut_dev_set_tx_queues_cnt(ctx_, MTL_PORT_P, 1);
+  EXPECT_EQ(ut_dev_if_pacing_way(ctx_, MTL_PORT_R, ST21_TX_PACING_WAY_TSN),
+            ST21_TX_PACING_WAY_TSC);
+}
+
+TEST_F(MtDevPacingTest, TsnTxPortKeepsTsn) {
+  ut_dev_set_tx_queues_cnt(ctx_, MTL_PORT_P, 1);
+  EXPECT_EQ(ut_dev_if_pacing_way(ctx_, MTL_PORT_P, ST21_TX_PACING_WAY_TSN),
+            ST21_TX_PACING_WAY_TSN);
+}
+
+TEST_F(MtDevPacingTest, TsnDeprecatedTxSessionsMaxKeepsTsn) {
+  ut_dev_set_tx_sessions_cnt_max(ctx_, 1);
+  EXPECT_EQ(ut_dev_if_pacing_way(ctx_, MTL_PORT_P, ST21_TX_PACING_WAY_TSN),
+            ST21_TX_PACING_WAY_TSN);
+}
+
+TEST_F(MtDevPacingTest, RlRxOnlyPortKeepsRl) {
+  EXPECT_EQ(ut_dev_if_pacing_way(ctx_, MTL_PORT_P, ST21_TX_PACING_WAY_RL),
+            ST21_TX_PACING_WAY_RL);
+}
