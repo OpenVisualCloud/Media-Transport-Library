@@ -99,11 +99,13 @@ meson_setup() {
 	if [ -f "${dir}/meson-private/coredata.dat" ]; then
 		# A build directory of an older MTL does not know a newer option, and
 		# one of another meson version refuses to configure. Each run gives all
-		# its options, so make such a directory again from them.
+		# its options, so make such a directory again from nothing: --wipe keeps
+		# the saved pkg_config_path and the options of the old run.
 		meson configure "${dir}" -Dpkg_config_path="${PKG_CONFIG_PATH:-[]}" "$@" ||
 			{
-				echo "meson configure of ${dir} failed, so make it again with meson setup --wipe."
-				meson setup --wipe "${dir}" "$@"
+				echo "meson configure of ${dir} failed, so remove it and make it again with meson setup."
+				rm -rf "${dir:?}"
+				meson setup "${dir}" "$@"
 			}
 	else
 		meson setup "${dir}" "$@"

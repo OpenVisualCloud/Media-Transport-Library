@@ -22,7 +22,7 @@ MTL, DPDK and SVT-JPEG-XS from the install it was built against, by path, and
 the script checks that before it finishes.
 
 The install replaces an FFmpeg that is already in the prefix, with no question.
-It stops before the install when the prefix holds the libraries of another
+It stops before the build when the prefix holds the libraries of a later
 FFmpeg release with the same major versions (for example an FFmpeg 7.1 that you
 built into /usr/local), because the programs would load those. To keep the
 FFmpeg of the system or of the user, install into another directory with -p,
@@ -117,19 +117,42 @@ add_svt_jpeg_xs() {
 	done
 }
 
-# ffmpeg_prefix_conflicts <FFmpeg build tree> <library directory>: print each
-# library of the directory that has the soname of a library of the build, but
-# another version, as FFmpeg 7.1 has beside 7.0 (libavcodec.so.61). ldconfig
-# points the soname at the highest version, so the programs of this build
-# would load the libraries of the other FFmpeg.
+# The libraries FFmpeg installs, without the lib prefix.
+FFMPEG_LIBS=(avcodec avdevice avfilter avformat avutil postproc swresample swscale)
+
+# ffmpeg_source_version <FFmpeg tree> <name>: print the version of lib<name>,
+# from lib<name>.version of the build, or from the source headers before make.
+ffmpeg_source_version() {
+	local dir=$1/lib$2 macro part value version=""
+	if [ -f "${dir}/lib$2.version" ]; then
+		sed -n "s/^lib$2_VERSION=//p" "${dir}/lib$2.version"
+		return
+	fi
+	macro=LIB${2^^}_VERSION
+	for part in MAJOR MINOR MICRO; do
+		value=$(cat "${dir}"/version_major.h "${dir}"/version.h 2>/dev/null |
+			sed -n "s/^#define ${macro}_${part}  *\([0-9][0-9]*\).*/\1/p" | head -n 1)
+		[ -n "${value}" ] || return 0
+		version+=${version:+.}${value}
+	done
+	echo "${version}"
+}
+
+# ffmpeg_prefix_conflicts <FFmpeg tree> <library directory>: print each library
+# of the directory that has the soname of a library of the tree, but a higher
+# version, as FFmpeg 7.1 has beside 7.0 (libavcodec.so.61). ldconfig points the
+# soname at the highest version, so the programs of this build would load the
+# libraries of the other FFmpeg.
 ffmpeg_prefix_conflicts() {
-	local build_dir=$1 lib_dir=$2 version_file name version file
-	for version_file in "${build_dir}"/lib*/lib*.version; do
-		[ -f "${version_file}" ] || continue
-		name=$(basename "${version_file}" .version)
-		version=$(sed -n "s/^${name}_VERSION=//p" "${version_file}")
-		for file in "${lib_dir}/${name}.so.${version%%.*}".*; do
-			[[ -f "${file}" && ! -L "${file}" && "${file##*/}" != "${name}.so.${version}" ]] || continue
+	local tree=$1 lib_dir=$2 name version file other
+	for name in "${FFMPEG_LIBS[@]}"; do
+		version=$(ffmpeg_source_version "${tree}" "${name}")
+		[ -n "${version}" ] || continue
+		for file in "${lib_dir}/lib${name}.so.${version%%.*}".*; do
+			[[ -f "${file}" && ! -L "${file}" ]] || continue
+			other=${file##*.so.}
+			[ "${other}" != "${version}" ] || continue
+			[ "$(printf '%s\n' "${version}" "${other}" | sort -V | tail -n 1)" = "${other}" ] || continue
 			echo "${file}"
 		done
 	done
@@ -140,8 +163,6 @@ main() {
 	local unit_dir="${script_folder}/build/ffmpeg_plugin_unit"
 	local local_base="" ffmpeg_dir archive patch_file plugin_dir="${REPO_DIR}/ecosystem/ffmpeg_plugin"
 	local mtl_pc dpdk_pc jpeg_pc pc_dirs=() libdirs=() file conflicts
-	# The libraries FFmpeg installs, without the lib prefix.
-	local ffmpeg_libs=(avcodec avdevice avfilter avformat avutil postproc swresample swscale)
 	local -a ffmpeg_files
 	local -a install_cmd
 	local -a configure_flags
@@ -294,17 +315,18 @@ main() {
 	configure_flags+=("--extra-cflags=${HARDENING_CFLAGS}" "--extra-ldflags=${HARDENING_LDFLAGS}")
 	[ -z "${HARDENING_CFLAGS}" ] || configure_flags+=(--extra-ldexeflags=-pie)
 
-	log_info "Build FFmpeg ${FFMPEG_VERSION} into ${prefix}"
-	(cd "${ffmpeg_dir}" && ./configure "${configure_flags[@]}")
-	make -C "${ffmpeg_dir}" -j "${jobs}"
 	conflicts=$(ffmpeg_prefix_conflicts "${ffmpeg_dir}" "${prefix}/lib")
 	if [ -n "${conflicts}" ]; then
-		log_error "${prefix}/lib holds the libraries of another FFmpeg release, with the same major versions:"
+		log_error "${prefix}/lib holds the libraries of a later FFmpeg release, with the same major versions:"
 		log_error "${conflicts//$'\n'/ }"
 		log_error "The runtime linker selects the highest version, so this FFmpeg ${FFMPEG_VERSION} would load them and have no MTL device."
 		log_error "Install into another directory, for example: ${script_name} -p /opt/mtl-ffmpeg"
 		exit 1
 	fi
+
+	log_info "Build FFmpeg ${FFMPEG_VERSION} into ${prefix}"
+	(cd "${ffmpeg_dir}" && ./configure "${configure_flags[@]}")
+	make -C "${ffmpeg_dir}" -j "${jobs}"
 	if prefix_writable "${prefix}"; then
 		install_cmd=()
 	else
@@ -326,7 +348,7 @@ main() {
 		"${install_cmd[@]}" patchelf --force-rpath --set-rpath "$(origin_rpath "${file%/*}" "${libdirs[@]}")" "${file}"
 	done
 	if [ "${#install_cmd[@]}" -eq 0 ]; then
-		relocate_pkgconfig "${prefix}" "${ffmpeg_libs[@]/#/lib}"
+		relocate_pkgconfig "${prefix}" "${FFMPEG_LIBS[@]/#/lib}"
 	else
 		case "${prefix}" in
 		/usr | /usr/*) command_exists ldconfig && as_root ldconfig ;;

@@ -45,7 +45,8 @@ Commands:
 ENVIRONMENT:
 	DMA_CHANNELS		DMA devices to bind on one NUMA node (default: 2)
 	MTL_INSTALL_PREFIX	The MTL prefix: find dpdk-devbind.py in its dpdk
-				sibling first (default: <repo>/.local_install/mtl)
+				sibling first (default: <repo>/.local_install/mtl,
+				or the prefix of an installed mtl_dma_setup.sh)
 
 EXAMPLES:
 	sudo ${script_name} bind 0000:af:00.0
@@ -199,7 +200,7 @@ get_devices() {
 }
 
 main() {
-	local cmd="${1:-}" nodes=() numa out local_dpdk_bin
+	local cmd="${1:-}" nodes=() numa out
 
 	case "${cmd}" in
 	-h | --help)
@@ -227,10 +228,7 @@ main() {
 	fi
 
 	require_root "${script_name} ${cmd}" || return 1
-	local_dpdk_bin="$(dirname -- "${MTL_INSTALL_PREFIX:-${REPO_DIR}/.local_install/mtl}")/dpdk/bin"
-	if [ -d "${local_dpdk_bin}" ]; then
-		PATH="${local_dpdk_bin}:${PATH}"
-	fi
+	mtl_dpdk_tools_path
 	require_commands dpdk-devbind.py:dpdk modprobe:kmod || return 1
 	: "${DMA_CHANNELS:=2}"
 

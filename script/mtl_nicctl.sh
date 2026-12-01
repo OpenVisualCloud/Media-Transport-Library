@@ -271,17 +271,9 @@ vf_count() {
 }
 
 main() {
-	local cmd="${1:-}" numvfs mtl_prefix local_dpdk_bin
+	local cmd="${1:-}" numvfs
 
-	# The DPDK of mtl_build_dpdk.sh sits beside the MTL prefix: use it if it is there.
-	case "$REPO_DIR" in
-	*/share/mtl) mtl_prefix="${REPO_DIR%/share/mtl}" ;;
-	*) mtl_prefix="${REPO_DIR}/.local_install/mtl" ;;
-	esac
-	local_dpdk_bin="$(dirname -- "${MTL_INSTALL_PREFIX:-${mtl_prefix}}")/dpdk/bin"
-	if [ -d "$local_dpdk_bin" ]; then
-		PATH="${local_dpdk_bin}:${PATH}"
-	fi
+	mtl_dpdk_tools_path
 
 	case "$cmd" in
 	-h | --help)
