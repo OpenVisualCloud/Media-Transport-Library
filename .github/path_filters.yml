@@ -401,6 +401,7 @@ scripts:
   - script/mtl_lcore_stat_dump.sh
   - script/mtl_nicctl.sh
   - script/mtl_status_report.sh
+  - script/mtl_host_setup.sh
   # The stubs of the old names, which test-scripts.sh runs.
   - script/build_app.sh
   - script/build_dpdk.sh

@@ -170,7 +170,7 @@ The **lead** is how long before its target a packet was built, and it is negativ
 | `port P no rl plan, holds packet 0, VRX at risk if late` | warn, at session create | The CPU sends every packet 0 of this port. | see chapter 8 |
 | `port P vrx V leaves no VRX budget, VRX not judged` | warn, at session create | The send-ahead of V packet times, a user `start_vrx`, leaves no VRX budget, so check 1 does not watch this port. | use a larger `start_vrx`, or none |
 | `port P vrx V leaves no stall limit, frames may be flagged` | warn, at session create | The VRX budget is so small that no stall is kept, and check 1 can report frames that are on time. | use a larger `start_vrx`, or none |
-| `port P rl training fail …, fallback to tsc pacing` | err, at session create | The session paces by TSC for its whole life. | check the ice driver ([E800 Series Driver Guide](../getting_started/e800_series_drivers.md)), then create the session again |
+| `port P rl training fail …, fallback to tsc pacing` | err, at session create | The session paces by TSC for its whole life. | check the ice driver ([NIC Driver Guide](../getting_started/nic_drivers.md#21-check-the-e810-and-e830-driver)), then create the session again |
 | `N frames may break VRX >= 0, a pkt up to Xus past its target over the Yus budget: packet 0 A mid-frame B; K frames started up to Zus late` | err, per period | Check 1 reported N frames: A at packet 0, B mid-frame, the worst X late; Y is the VRX budget. K more came late from the application. | capture and verify; look for a busy core (A), a scheduler away too long (B), the application (K) |
 | `round Xus past the Yus budget, lead -Zus, frames fall behind: move sessions off this scheduler` | err, per period | Check 2: the round X is over the round budget Y, or a packet was built Z after its target, as told by a clock up to a builder call old. Either part can be missing. | put fewer sessions on that scheduler (chapter 10) |
 | `transmitter recalculate warmup N` | notice, per period | N stalls, whatever their outcome, and a few rarer events of the pre-arm. | a few per period are normal; many point to interrupts or ticks on the core (chapter 10) |
@@ -184,7 +184,7 @@ It fires for every frame in N (cause 0, `a0` ns past the target, `a1` the packet
 RL pacing works with the defaults of MTL. Three things are always required.
 
 - **The DPDK that MTL builds.** `./script/mtl_build_dpdk.sh` builds and installs the DPDK version of `versions.env`, 26.07, with the patches of MTL ([Build Guide](../getting_started/build.md#3-build-and-install-dpdk)). With an older DPDK an RL port gets a TX queue of 512 descriptors, not 2048, and MTL does not free sent packets between frames, so more pad bursts are stalls.
-- **The ice driver with rate-limiter support.** That is version 2.7.6 or later, or an earlier one with the rate-limit patches of MTL ([E800 Series Driver Guide](../getting_started/e800_series_drivers.md)).
+- **The ice driver with rate-limiter support.** That is version 2.7.6 or later, or an earlier one with the rate-limit patches of MTL ([NIC Driver Guide](../getting_started/nic_drivers.md)).
 - **Isolated scheduler cores with the timer tick stopped** ([CPU Isolation Guide](isolation.md)). A tick or a preemption inside a pad burst is the usual cause of a stall.
 
 Nothing else needs to be set. The settings below take margin away, and each shows in the log.

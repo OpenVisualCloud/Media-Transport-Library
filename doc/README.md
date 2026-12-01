@@ -8,7 +8,7 @@ To run your first ST 2110 stream on Linux, read these documents in this order:
 
 1. [Build Guide](getting_started/build.md): on Ubuntu, `./script/mtl_install.sh --quickstart` installs the build packages, DPDK, the NIC drivers, the Media Transport Library and the sample applications in one command.
 2. [Run Guide](getting_started/run.md): set up the IOMMU, the NIC ports and hugepages, then run the sample application.
-3. For an Intel® E810 or E830 adapter, the [E800 Series Driver Guide](getting_started/e800_series_drivers.md) checks the driver, the DDP package and the firmware. For an Intel® I226-V, read the [I226-V Guide](getting_started/i226.md).
+3. The [NIC Driver Guide](getting_started/nic_drivers.md) tells which driver each NIC uses, and the few cases where you must act. For an Intel® I226-V, read the [I226-V Guide](getting_started/i226.md).
 
 If a step fails, see [Troubleshooting and FAQ](getting_started/troubleshooting.md). The [scripts README](../script/README.md) tells what each script of `script/` does.
 
@@ -18,7 +18,7 @@ The [Design Guide](design.md) tells how the library works inside.
 
 | Folder | Documents |
 | --- | --- |
-| [getting_started/](getting_started/) | [Build Guide](getting_started/build.md), [E800 Series Driver Guide](getting_started/e800_series_drivers.md), [Run Guide](getting_started/run.md), [Troubleshooting and FAQ](getting_started/troubleshooting.md), [Advanced Build Guide](getting_started/build_advanced.md), [Earlier E800 drivers and DDP packages](getting_started/e800_legacy.md), [I226-V Guide](getting_started/i226.md), [JSON Configuration Guide](getting_started/configuration_guide.md) of the sample application |
+| [getting_started/](getting_started/) | [Build Guide](getting_started/build.md), [NIC Driver Guide](getting_started/nic_drivers.md), [Run Guide](getting_started/run.md), [Troubleshooting and FAQ](getting_started/troubleshooting.md), [Advanced Build Guide](getting_started/build_advanced.md), [I226-V Guide](getting_started/i226.md), [JSON Configuration Guide](getting_started/configuration_guide.md) of the sample application |
 | [platforms/](platforms/) | Other places to run the library: [Windows build](platforms/build_WIN.md) and [Windows run](platforms/run_WIN.md), [Linux VM](platforms/vm.md), [Windows VM](platforms/vm_WIN.md), [AWS](platforms/aws.md), [Intel® SDM appliance](platforms/sdm_appliance.md) |
 | [features/](features/) | Optional functions of the library: [color format convert](features/convert.md), [DMA for video RX](features/dma.md), [external frame API](features/external_frame.md), [GPU frame buffers](features/gpu.md), [PTP time](features/ptp.md), [plugins](features/plugin.md), [RTCP retransmission](features/rtcp.md) |
 | [performance/](performance/) | [CPU isolation](performance/isolation.md), [lcore guide without the Manager](performance/shm_lcore.md), [ST 2110 compliance result](performance/compliance.md), [benchmark](performance/performance.md) |

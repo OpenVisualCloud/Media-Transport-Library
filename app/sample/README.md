@@ -4,6 +4,8 @@
 
 The dir include the simple sample code for how to develop application quickly based on Media Transport Library.
 
+Set up the host before you run a sample: see the [Quick Start](../../doc/getting_started/build.md#quick-start-one-command). Give `--p_port` a port that `mtl_host_setup --check` shows, for example a VF of an E810.
+
 ## 2. Pipeline samples which based on get/put APIs
 
 [tx_st20_pipeline_sample.c](tx_st20_pipeline_sample.c): A tx video(st2110-20) application based on pipeline interface, library will call the color format conversion in case the input format is not the one defined in RFC4175. Application can focus on the frame buffer producer.

@@ -112,13 +112,13 @@ Kernel updates can change this value without changing the supported operating sy
 
 The [Documentation Map](doc/README.md) lists every guide by topic.
 
-Please refer to [Build Guide](doc/getting_started/build.md) for instructions on how to build DPDK, the library, and the sample application. Guidance for the fuzz targets lives in [tests/doc/fuzz/index.rst](tests/doc/fuzz/index.rst).
+Please refer to [Build Guide](doc/getting_started/build.md) for instructions on how to build DPDK, the library, and the sample application. On Ubuntu, `MTL_PORTS=auto ./script/mtl_install.sh --quickstart` builds and installs them, and sets up the host: see the [Quick Start](doc/getting_started/build.md#quick-start-one-command). Guidance for the fuzz targets lives in [tests/doc/fuzz/index.rst](tests/doc/fuzz/index.rst).
 
 For Windows, please refer to the [Windows Build Guide](doc/platforms/build_WIN.md) for instructions on how to build.
 
 ## 3. Run ST2110
 
-For an Intel® E810 or E830 adapter, check and install the driver first, as the [E800 Series Driver Guide](doc/getting_started/e800_series_drivers.md) shows.
+The [NIC Driver Guide](doc/getting_started/nic_drivers.md) tells which driver each NIC uses; the Quick Start of the Build Guide installs them.
 
 Please refer to [Run Guide](doc/getting_started/run.md) for instructions on how to set up and run the demo pipeline application based on DPDK PMD backend.
 

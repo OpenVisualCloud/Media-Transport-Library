@@ -101,6 +101,7 @@ if not is_windows
     'mtl_isolation_monitor.sh',
     'mtl_lcore_stat_dump.sh',
     'mtl_if_filter_delete.sh',
+    'mtl_host_setup.sh',
   ]
   foreach tool : mtl_host_tools
     install_data('script' / tool, install_dir: mtl_script_dir / 'script',

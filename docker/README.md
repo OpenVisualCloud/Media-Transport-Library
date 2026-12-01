@@ -22,7 +22,7 @@ Each Dockerfile has two stages:
 
 ## Prepare the Host
 
-Follow the [run guide](../doc/getting_started/run.md) before you start a container.
+Set up the host before you start a container: `mtl_host_setup` does it, as [The Host Setup](../doc/getting_started/run.md#1-the-host-setup) of the run guide tells. `mtl_host_setup --check` shows the state.
 
 The host must provide these resources:
 
@@ -31,7 +31,7 @@ The host must provide these resources:
 - VFIO access for DPDK
 - The MTL Manager socket, when you use MTL Manager
 
-Start MTL Manager as described in the [MTL Manager guide](../manager/README.md).
+`mtl_host_setup` runs MTL Manager as the service `mtl-manager.service`. Without the service, start MTL Manager as described in the [MTL Manager guide](../manager/README.md).
 
 ## Build an Image
 

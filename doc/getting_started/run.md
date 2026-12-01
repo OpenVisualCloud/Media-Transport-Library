@@ -1,19 +1,7 @@
 # Run Guide
 
-This guide sets up the host and runs a sample application. Do the [Build Guide](build.md) first. Its `./script/mtl_install.sh --quickstart` also installs the NIC drivers.
+The [Quick Start](build.md#quick-start-one-command) of the Build Guide sets up the host in the same command: with `MTL_PORTS`, it gives MTL the NIC ports and the setup below, and each boot does it again. This guide tells what that setup is, how to check and change it, how to do it by hand, and how to run the sample applications.
 
-Do the sections in order:
-
-1. [Enable the IOMMU](#1-enable-the-iommu), one time.
-2. [Install the NIC driver](#2-install-the-nic-driver), one time.
-3. [Give your user access to VFIO](#3-give-your-user-access-to-vfio), one time.
-4. [Bind the NIC ports to DPDK](#4-bind-the-nic-ports-to-dpdk), after each boot.
-5. [Set up hugepages](#5-set-up-hugepages), after each boot.
-6. [Start the MtlManager](#6-start-the-mtlmanager), after each boot.
-7. [Run the sample application](#7-run-the-sample-application).
-8. [Check the setup with the tests](#8-check-the-setup-with-the-tests).
-
-The DPDK PMD needs VFIO (IOMMU) and hugepages. It can run as a user that is not root, so it also runs in Docker and Kubernetes.
 For an error message, see [Troubleshooting and FAQ](troubleshooting.md#3-run-problems).
 
 ## Network Security
@@ -25,135 +13,71 @@ security controls externally and restrict network access using appropriate
 infrastructure, such as trusted media networks, VLANs, firewalls, and
 access-control policies.
 
-## 1. Enable the IOMMU
+## 1. The Host Setup
 
-If the IOMMU is already on, go to section 2. To check if IOMMU is enabled, please verify if there are any IOMMU groups listed under the `/sys/kernel/iommu_groups/` directory. If no groups are found, it indicates that IOMMU is not enabled.
+The DPDK PMD of MTL needs the IOMMU, access to the VFIO devices, hugepages and the NIC ports on `vfio-pci`. More than one MTL process on a host also needs the MtlManager. `mtl_host_setup` does each part one time, and makes it come back after each boot:
 
-```bash
-ls -l /sys/kernel/iommu_groups/
-```
+| Part | What `mtl_host_setup` does | By hand |
+| --- | --- | --- |
+| IOMMU | Checks that the BIOS gives it (the ACPI DMAR or IVRS table), and adds `intel_iommu=on iommu=pt` to the kernel command-line (`/etc/default/grub.d/99-mtl-iommu.cfg`, or `grubby` on RHEL). Then it tells you to reboot | [1.2](#12-the-iommu-by-hand) |
+| VFIO access | Adds your user to the group `vfio` (GID 2110 when it is free), and gives the group the VFIO devices (`/etc/udev/rules.d/10-mtl-vfio.rules`) and locked memory (`/etc/security/limits.d/90-mtl-memlock.conf`) | [3](#3-give-your-user-access-to-vfio) |
+| NIC ports | Keeps the ports in `/etc/mtl/host.conf`, one line for each: `BDF[:N] <vendor>:<device>`, for example `0000:af:00.0:6 8086:1592`. `mtl-ports.service` binds them at each boot: `BDF:N` gets N VFs (the script writes `:6` for an E810 or E830 PF), `BDF` puts the port itself on `vfio-pci`. At boot it refuses a line whose PCI device changed (a card that moved): give that port again with `--port`. `journalctl -b -u mtl-ports.service` tells what it did | [4](#4-bind-the-nic-ports-to-dpdk) |
+| Hugepages | 2 MiB pages: the count that it kept before, else the count now, at least 2048, and at most a quarter of the memory. A run never lowers it (`/etc/tmpfiles.d/90-mtl-hugepages.conf`) | [5](#5-set-up-hugepages) |
+| MtlManager | `mtl-manager.service` | [6](#6-start-the-mtlmanager) |
 
-### 1.1. Enable the IOMMU (VT-d and VT-x) in the BIOS
+With no port and no IOMMU (a VM with no virtual IOMMU), the script gives a warning, does the other parts, and MTL can use only its kernel socket and AF_XDP backends. With a port and no IOMMU, it stops before any change.
 
-The steps to enable IOMMU in your BIOS/UEFI may vary depending on the manufacturer and model of your motherboard. Here are general steps that should guide you:
+The BIOS setting is the one part that no script can do: turn on VT-d (Intel) or AMD-Vi (AMD), and SR-IOV for the VFs of an E810 or E830. In a VM, the hypervisor must give a virtual IOMMU (on Proxmox, `machine: q35,viommu=intel`) and pass the NIC or the VF through.
 
-1. Restart your computer. During the boot process, you'll need to press a specific key to enter the BIOS/UEFI setup. This key varies depending on your system's manufacturer. It's often one of the function keys (like F2, F10, F12), the ESC key, or the DEL key.
-
-2. Navigate to the advanced settings. Once you're in the BIOS/UEFI setup menu, look for a section with a name like "Advanced", "Advanced Options", or "Advanced Settings".
-
-3. Look for IOMMU setting. Within the advanced settings, look for an option related to IOMMU. It might be listed under CPU Configuration or Chipset Configuration, depending on your system. For Intel systems, it's typically labeled as "VT-d" (Virtualization Technology for Directed I/O). Once you've located the appropriate option, change the setting to "Enabled".
-
-4. Save your changes and exit. There will typically be an option to "Save & Exit" or "Save Changes and Reset". Select this to save your changes and restart the computer.
-
-### 1.2. Enable the IOMMU in the Kernel
-
-After enabling IOMMU in the BIOS, you need to enable it in your operating system as well.
-
-#### Ubuntu and Debian
-
-Edit `GRUB_CMDLINE_LINUX_DEFAULT` item in `/etc/default/grub` file, append below parameters into `GRUB_CMDLINE_LINUX_DEFAULT` item if it's not there.
+### 1.1. Check and Change the Setup
 
 ```bash
-sudo vim /etc/default/grub
+mtl_host_setup --check                        # each part, and the ports that MTL uses
+mtl_host_setup --port 0000:af:00.0            # add a port; a second run changes only what is missing
+mtl_host_setup --port 0000:af:00.0:4          # an E810 or E830 PF with 4 VFs, not 6
+MTL_HUGEPAGES=4096 mtl_host_setup             # more hugepages
 ```
+
+`--check` shows, for example:
+
 ```text
-intel_iommu=on iommu=pt
+SUCCESS: BIOS: the IOMMU is on
+SUCCESS: Kernel: the IOMMU is active
+SUCCESS: VFIO: user is in the group vfio
+SUCCESS: Hugepages: 2048, kept after a reboot
+SUCCESS: Port 0000:af:00.0: MTL uses 0000:af:01.0 0000:af:01.1 0000:af:01.2 0000:af:01.3 0000:af:01.4 0000:af:01.5
+SUCCESS: MtlManager: the service runs
 ```
 
-then:
+The script refuses a port that the host uses, as the port of your SSH connection: an IPv4 or IPv6 address, the default route, a bridge or a bond, a VLAN or macvlan on top, or a VFIO device that a process holds open, also through one of its VFs.
+`auto` also skips an interface that is up with no address (for example one that `ptp4l` uses). An E810 or E830 PF with an address is accepted: it keeps its kernel network, and only its VFs go to DPDK. To remove a port, delete its line from `/etc/mtl/host.conf`, and give it back to the kernel with `sudo mtl_nicctl bind_kernel <BDF>` (or `disable_vf <BDF>` for an E810 or E830).
+To undo the whole setup, disable the two services (`sudo systemctl disable --now mtl-ports.service mtl-manager.service`) and delete the files of the table above.
 
-```bash
-sudo update-grub
-sudo reboot
-```
+### 1.2. The IOMMU by Hand
 
-#### CentOS Stream and RHEL 9
+On a host without GRUB or systemd, add `intel_iommu=on iommu=pt` (Intel) or `iommu=pt` (AMD) to the kernel command-line of your boot loader, and reboot. `ls /sys/kernel/iommu_groups/` then lists the groups. If it lists none, check `cat /proc/cmdline` and the BIOS setting. On a host where you cannot turn on the IOMMU, see [Can VFIO Run Without an IOMMU?](troubleshooting.md#45-can-vfio-run-without-an-iommu)
 
-```bash
-sudo grubby --update-kernel=ALL --args="intel_iommu=on iommu=pt"
-sudo reboot
-```
+## 2. The NIC Drivers
 
-For non-Intel devices, contact the vendor for how to enable IOMMU.
-
-### 1.3. Check the IOMMU Groups After the Reboot
-
-```bash
-ls -l /sys/kernel/iommu_groups/
-```
-
-If no IOMMU groups are found under the `/sys/kernel/iommu_groups/` directory, it is likely that the previous two steps were not completed as expected. You can use the following two commands to identify which part was missed:
-
-```bash
-# Check if "intel_iommu=on iommu=pt" is included
-cat /proc/cmdline
-# Check if CPU flags have vmx feature
-lscpu | grep vmx
-```
-
-On a host where you cannot turn on the IOMMU, see [Can VFIO Run Without an IOMMU?](troubleshooting.md#45-can-vfio-run-without-an-iommu)
-
-## 2. Install the NIC Driver
-
-`./script/mtl_install.sh --quickstart` of the [Build Guide](build.md#quick-start-one-command) installs the driver of each NIC below. Without it, `./script/mtl_build_drivers.sh` does the same, and `--driver ice`, `--driver igc` or `--driver ixgbe` selects one driver.
-
-| NIC | Kernel driver | How MTL uses the port | Section 4 |
-| --- | --- | --- | --- |
-| Intel® E810, E830 | `ice` 2.7.6, built from source. To check the DDP package and the NVM, see the [E800 Series Driver Guide](e800_series_drivers.md) | VFs on the DPDK PMD | [4.1](#41-intel-e800-series-make-vfs) |
-| Intel® E610 | `ixgbe` of the kernel | The PF on the DPDK PMD | [4.2](#42-other-nics-bind-the-pf) |
-| Intel® X540, X550 | `ixgbe` of the kernel | The PF on the DPDK PMD | [4.2](#42-other-nics-bind-the-pf) |
-| Intel® I225, I226 | `igc` of the kernel. See also the [I226-V Guide](i226.md) | The PF on the DPDK PMD | [4.2](#42-other-nics-bind-the-pf) |
-| Other | See the guide of the NIC on the [DPDK site](http://doc.dpdk.org/guides/nics/overview.html) | | |
-
-The kernel driver shows the port and its link before DPDK takes it. After a kernel update, run `./script/mtl_build_drivers.sh --driver ice` again: the `ice` of the old kernel does not load.
+The Quick Start installs them. The [NIC Driver Guide](nic_drivers.md) tells which driver each NIC uses, and the few cases where you must act.
 
 ## 3. Give Your User Access to VFIO
 
-DPDK utilizes the Linux kernel's VFIO module to enable direct NIC hardware access from user space with the assistance of an IOMMU (Input/Output Memory Management Unit).
-To use DPDK's Poll Mode Drivers (PMDs), NICs must be bound to the `vfio-pci` driver. Before manipulating VFIO devices, it's necessary to configure user permissions and system rules to allow the current user to access VFIO devices.
-
-This section guides you through creating a dedicated group, granting the appropriate permissions, and setting up udev rules to maintain these settings across system reboots and devices re-creations.
-
-Add a new group named `vfio` with GID `2110` to control the VFIO devices, and add your current user to that group. If GID `2110` is in use, consider using a different one.
+`mtl_host_setup` does this. By hand:
 
 ```bash
-getent group 2110 || sudo groupadd -g 2110 vfio
-sudo usermod -aG vfio $USER
+getent group vfio || sudo groupadd -g 2110 vfio     # with no -g when GID 2110 is taken
+sudo usermod -aG vfio "$USER"
+echo 'SUBSYSTEM=="vfio", GROUP="vfio", MODE="0660"' | sudo tee /etc/udev/rules.d/10-mtl-vfio.rules
+printf '@vfio soft memlock unlimited\n@vfio hard memlock unlimited\n' | sudo tee /etc/security/limits.d/90-mtl-memlock.conf
+sudo udevadm control --reload-rules && sudo udevadm trigger
 ```
 
-Re-login and check the group `vfio` successfully added using the `groups` command:
-```bash
-groups
-```
-should result with:
-```text
-(...) sudo docker libvirt vfio
-```
-
-Create or edit a udev rules file, for example, `/etc/udev/rules.d/10-vfio.rules`, with your preferred text editor. For instance, using `vim`:
-
-```bash
-sudo vim /etc/udev/rules.d/10-vfio.rules
-```
-
-Add the following line to set the group ownership to vfio and enable read/write access for the group to any VFIO devices that appear:
-
-```text
-SUBSYSTEM=="vfio", GROUP="vfio", MODE="0660"
-```
-
-Then reload the udev rules with:
-
-```bash
-sudo udevadm control --reload-rules
-sudo udevadm trigger
-```
+Log in again, so that `groups` shows `vfio`.
 
 ## 4. Bind the NIC Ports to DPDK
 
-Note: The VFs and the bindings do not stay after a reboot. Do this section again after each boot, see [After a Reboot](#9-after-a-reboot).
-
-Find the PCI address (BDF) of the port, then give the command of your NIC:
+`mtl_host_setup --port` does this at each boot. By hand, after each boot, find the PCI address (BDF) of the port, then give the command of your NIC:
 
 ```bash
 mtl_nicctl list all
@@ -161,101 +85,30 @@ mtl_nicctl list all
 
 | NIC | Command | The port for the application |
 | --- | --- | --- |
-| Intel® E810, E830 | `sudo mtl_nicctl create_vf 0000:af:00.0` | Each VF that the command prints, see [4.1](#41-intel-e800-series-make-vfs) |
-| Intel® E610, X540, X550, I225, I226 | `sudo mtl_nicctl bind_pmd 0000:32:00.0` | The PF, see [4.2](#42-other-nics-bind-the-pf) |
+| Intel® E810, E830 | `sudo mtl_nicctl create_vf 0000:af:00.0` | Each VF that the command prints |
+| Intel® E610, X540, X550, I225, I226, and the other NICs of DPDK | `sudo mtl_nicctl bind_pmd 0000:32:00.0` | The PF |
 
 `mtl_nicctl` is in `/usr/local/bin` after the [Build Guide](build.md). In the source tree, it is `./script/mtl_nicctl.sh`.
 
+`create_vf` makes 6 VFs; give a count as a last argument for another number. It gives each VF a 512-entry RSS LUT: with the default 64-entry LUT, a VF gets at most 16 queue pairs, and its 16th video session fails with `fail to find free tx queue`. For VFs made another way, run `sudo mtl_nicctl vf_rss_lut <PF BDF>`.
+
+For the E610, use the DPDK of the [Build Guide](build.md): its patches make the PHY and the PTP of the E610 work, see the [PTP Guide](../features/ptp.md).
 If DPDK has no PMD for your NIC, MTL can send and receive through the kernel instead. This backend is experimental, and its pacing is less accurate. See the [Kernel Socket Guide](../experimental/kernel_socket.md).
-
-### 4.1. Intel® E800 Series: Make VFs
-
-Get Device to Bus info mapping:
-
-```bash
-lshw -c network -businfo
-```
-
-```text
-Bus info          Device       Class          Description
-=========================================================
-pci@0000:af:00.0  ens801f0     network        Ethernet Controller E810-C for QSFP
-pci@0000:af:00.1  ens801f1     network        Ethernet Controller E810-C for QSFP
-```
-
-Below is the command to create VF for BDF `0000:af:00.0`  (shown above in example), and bind the VFs to DPDK PMD.
-
-```bash
-sudo mtl_nicctl create_vf 0000:af:00.0
-```
-
-To find the VF BDF (Bus Device Function) information, please check the output below. In this example, the VF BDFs range from 0000:af:01.0 to 0000:af:01.5. Remember these VF BDFs as you will need them when running the sample application.
-
-```text
-0000:af:00.0 'Ethernet Controller E810-C for QSFP 1592' if=enp175s0f0 drv=ice unused=vfio-pci *Active*
-Bind 0000:af:01.0(enp175s0f0v0) to vfio-pci success
-Bind 0000:af:01.1(enp175s0f0v1) to vfio-pci success
-Bind 0000:af:01.2(enp175s0f0v2) to vfio-pci success
-Bind 0000:af:01.3(enp175s0f0v3) to vfio-pci success
-Bind 0000:af:01.4(enp175s0f0v4) to vfio-pci success
-Bind 0000:af:01.5(enp175s0f0v5) to vfio-pci success
-Create VFs on PF bdf: 0000:af:00.0 enp175s0f0 succ
-```
-
-`create_vf` makes 6 VFs. To make a different number, give the count as a last argument.
-The `create_vf`, `create_tvf` and `create_kvf` commands also give each VF a 512-entry RSS LUT.
-A VF with the default 64-entry LUT gets at most 16 queue pairs, so a port has no TX queue for its 16th video session and the session fails with `fail to find free tx queue`.
-For VFs made another way, for example with `sriov_numvfs`, run `sudo mtl_nicctl vf_rss_lut <PF BDF>`, or write the size before the application starts:
-
-```bash
-echo 512 | sudo tee /sys/bus/pci/devices/<VF BDF>/rss_lut_vf_attr
-```
-
-> **Note:** A VF takes the new LUT at its next reset. DPDK resets the VF when it starts, but a kernel driver does so only at its probe.
-
-And please verify that the newly created VFIO device is correctly assigned to the vfio group as specified by your udev rules from [section 3](#3-give-your-user-access-to-vfio). Use the command:
-```bash
-ls -lg /dev/vfio/*
-```
-and below is sample output:
-```text
-crw-rw---- 1 vfio  235,   0 Dec 12 09:34 /dev/vfio/162
-crw-rw---- 1 vfio  235,   2 Dec 12 09:34 /dev/vfio/163
-crw-rw---- 1 vfio  235,   3 Dec 12 09:34 /dev/vfio/164
-crw-rw---- 1 vfio  235,   4 Dec 12 09:34 /dev/vfio/165
-```
-
-If the creation of VF BDFs fails, you can check the kernel dmesg log to find possible reasons for the failure. The dmesg log contains valuable information that can help identify any issues or errors related to the VF creation process. Please review the dmesg log for any relevant messages or error codes that can provide insights into why the creation of VF BDFs was unsuccessful.
-
-```bash
-sudo dmesg
-```
-
-### 4.2. Other NICs: Bind the PF
-
-The Intel® E610, X540, X550, I225 and I226, and the other NICs that DPDK supports, give MTL the PF. Bind it to the DPDK PMD, for BDF `0000:32:00.0`:
-
-```bash
-sudo mtl_nicctl bind_pmd 0000:32:00.0
-```
-
-The port then goes out of the kernel: its interface goes away until `sudo mtl_nicctl bind_kernel 0000:32:00.0`. For the E610, use the DPDK of the [Build Guide](build.md): its patches make the PHY and the PTP of the E610 work, see the [PTP Guide](../features/ptp.md).
+If `create_vf` fails, `sudo dmesg` tells why.
 
 ## 5. Set Up Hugepages
 
-Note: After rebooting the system, it is essential to configure hugepages again, as the configuration will be lost.
-
-For example, if you want to enable 2048 2M huge pages, which would total to 4GB of memory, you can follow the step below:
+`mtl_host_setup` keeps them after each boot. By hand, for the running boot:
 
 ```bash
-sudo sysctl -w vm.nr_hugepages=2048
+echo 2048 | sudo tee /sys/kernel/mm/hugepages/hugepages-2048kB/nr_hugepages
 ```
 
-The number is dependent on the workloads you wish to execute. Consider increasing the value if memory allocation failures occur during runtime.
+2048 pages of 2 MiB are 4 GiB. Give more if a memory allocation fails at runtime.
 
 ## 6. Start the MtlManager
 
-Start the MtlManager service before you run more than one MTL process on a host. Start it in a second terminal: it runs until you stop it with Ctrl+C.
+`mtl_host_setup` runs it as the service `mtl-manager.service`. By hand, start it in a second terminal; it runs until you stop it with Ctrl+C:
 
 ```bash
 sudo MtlManager
@@ -265,6 +118,20 @@ Without it, all MTL processes take the same CPU cores. This gives a large perfor
 For the details, see the [MtlManager guide](../../manager/README.md).
 
 ## 7. Run the Sample Application
+
+### 7.0. A First Stream
+
+The pipeline samples need no input file: with none, they send empty frames. With two MTL ports, for example two VFs that `mtl_host_setup --check` shows, receive on one and send on the other:
+
+```bash
+./build/app/RxSt20PipelineSample --p_port 0000:af:01.1 --p_sip 192.168.85.80 --p_rx_ip 239.168.85.20 &
+./build/app/TxSt20PipelineSample --p_port 0000:af:01.0 --p_sip 192.168.85.60 --p_tx_ip 239.168.85.20
+```
+
+Each one prints a status line every 10 seconds: the TX side about 59.94 fps. Stop both with Ctrl+C (`fg`, then Ctrl+C, for the receiver); the receiver then prints `received frames <N>`. The two ports must be on the same network, as two VFs of one PF. The [sample README](../../app/sample/README.md) gives the other samples.
+
+To send a file, prepare it as below.
+
 
 ### 7.1. Prepare Source Files
 
@@ -488,31 +355,17 @@ This project includes many automated test cases based on gtest. Below there is a
 In case the test requires large huge page settings, please expand it to 8GB.
 
 ```bash
-sudo sysctl -w vm.nr_hugepages=4096
+echo 4096 | sudo tee /sys/kernel/mm/hugepages/hugepages-2048kB/nr_hugepages
 ```
 
-## 9. After a Reboot
-
-The VFs, the hugepages and the MtlManager do not stay after a reboot. Do sections 4, 5 and 6 again:
-
-```bash
-# replace "0000:a1:00.0" with the port on your setup
-sudo mtl_nicctl create_vf 0000:a1:00.0     # E810, E830; for another NIC: sudo mtl_nicctl bind_pmd 0000:a1:00.0
-# the number of hugepages (2048) depends on the workloads that you run
-sudo sysctl -w vm.nr_hugepages=2048
-sudo MtlManager        # in a second terminal: it runs until you stop it
-```
-
-If the host booted a new kernel, install the `ice` driver again before these steps: `./script/mtl_build_drivers.sh --driver ice`.
-
-## 10. Optional Setup
+## 9. Optional Setup
 
 You can skip this section if you do not need it.
 
 - **PTP time.** To synchronize the time with a PTP grandmaster, see the [PTP Guide](../features/ptp.md).
 - **Automatic NUMA balancing.** See below.
 
-### 10.1. Disable Automatic NUMA Balancing
+### 9.1. Disable Automatic NUMA Balancing
 
 On timing-critical hosts, disable automatic NUMA balancing. Its periodic scans run on the busy MTL scheduler threads and can stall them for up to a few hundred microseconds:
 
