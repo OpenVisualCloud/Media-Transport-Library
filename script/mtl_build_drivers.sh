@@ -184,19 +184,14 @@ build_ice() {
 # /etc/kernel/postinst.d for the kernel, and /etc/kernel/header_postinst.d when
 # its headers come later. A failed build never stops the kernel install.
 ICE_SRC_ARCHIVE=/var/lib/mtl/ice-src.tar.gz
-install_ice_kernel_hook() {
-	local tree=$1 dir
-	[[ -d /etc/kernel/postinst.d ]] || return 0
-	make -C "${tree}/src" clean >/dev/null
-	as_root mkdir -p "${ICE_SRC_ARCHIVE%/*}"
-	tar -czf - "${tree}" | as_root tee "${ICE_SRC_ARCHIVE}" >/dev/null
-	for dir in /etc/kernel/postinst.d /etc/kernel/header_postinst.d; do
-		as_root mkdir -p "${dir}"
-		as_root tee "${dir}/zz-mtl-ice" >/dev/null <<EOF
+
+# ice_hook_script <archive>: print the kernel hook that builds ice from <archive>.
+ice_hook_script() {
+	cat <<EOF
 #!/bin/sh
 # MTL (${script_name}): build the out-of-tree ice driver for a new kernel.
 ver="\$1"
-src=${ICE_SRC_ARCHIVE}
+src="$1"
 [ -n "\$ver" ] && [ -f "\$src" ] || exit 0
 # Without the headers, the hook of the headers package runs this again.
 [ -d "/lib/modules/\$ver/build" ] || exit 0
@@ -211,6 +206,17 @@ fi
 rm -rf "\$tmp"
 exit 0
 EOF
+}
+
+install_ice_kernel_hook() {
+	local tree=$1 dir
+	[[ -d /etc/kernel/postinst.d ]] || return 0
+	make -C "${tree}/src" clean >/dev/null
+	as_root mkdir -p "${ICE_SRC_ARCHIVE%/*}"
+	tar -czf - "${tree}" | as_root tee "${ICE_SRC_ARCHIVE}" >/dev/null
+	for dir in /etc/kernel/postinst.d /etc/kernel/header_postinst.d; do
+		as_root mkdir -p "${dir}"
+		ice_hook_script "${ICE_SRC_ARCHIVE}" | as_root tee "${dir}/zz-mtl-ice" >/dev/null
 		as_root chmod 0755 "${dir}/zz-mtl-ice"
 	done
 	log_info "Installed the kernel hook zz-mtl-ice: each new kernel gets ice ${ICE_VER}"

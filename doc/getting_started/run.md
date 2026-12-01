@@ -89,6 +89,7 @@ mtl_nicctl list all
 | Intel® E610, X540, X550, I225, I226, and the other NICs of DPDK | `sudo mtl_nicctl bind_pmd 0000:32:00.0` | The PF |
 
 `mtl_nicctl` is in `/usr/local/bin` after the [Build Guide](build.md). In the source tree, it is `./script/mtl_nicctl.sh`.
+On RHEL, Rocky Linux and CentOS Stream, `sudo` does not search `/usr/local/bin` (its `secure_path`): give the full path, `sudo /usr/local/bin/mtl_nicctl`, or add `/usr/local/bin` to `secure_path` as [Advanced Build Guide 3.6](build_advanced.md#36-secure_path-for-the-root-user) shows.
 
 `create_vf` makes 6 VFs; give a count as a last argument for another number. It gives each VF a 512-entry RSS LUT: with the default 64-entry LUT, a VF gets at most 16 queue pairs, and its 16th video session fails with `fail to find free tx queue`. For VFs made another way, run `sudo mtl_nicctl vf_rss_lut <PF BDF>`.
 

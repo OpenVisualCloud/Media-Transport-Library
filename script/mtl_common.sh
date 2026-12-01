@@ -191,6 +191,22 @@ function require_commands() {
 	return 1
 }
 
+# Puts the DPDK tools of the MTL prefix first in PATH: the dpdk sibling of the
+# prefix (MTL_INSTALL_PREFIX, <repo>/.local_install/mtl, or the prefix of an
+# installed tool), then <prefix>/bin of an installed tool, which the PATH of
+# sudo can miss (secure_path on RHEL has no /usr/local/bin).
+function mtl_dpdk_tools_path() {
+	local installed="" prefix dir
+
+	case "${REPO_DIR}" in
+	*/share/mtl) installed=${REPO_DIR%/share/mtl} ;;
+	esac
+	prefix=${MTL_INSTALL_PREFIX:-${installed:-${REPO_DIR}/.local_install/mtl}}
+	for dir in ${installed:+"${installed}/bin"} "$(dirname -- "${prefix}")/dpdk/bin"; do
+		[ ! -d "${dir}" ] || PATH="${dir}:${PATH}"
+	done
+}
+
 # Usage: require_pkg_config <module>[:<package>]...
 # Logs the package of each pkg-config module that is not installed, and
 # returns 1 if one is missing.

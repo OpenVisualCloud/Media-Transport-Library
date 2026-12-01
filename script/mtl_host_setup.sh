@@ -13,7 +13,6 @@ script_folder="$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")"
 
 HOST_CONF=/etc/mtl/host.conf
 HUGEPAGES_CONF=/etc/tmpfiles.d/90-mtl-hugepages.conf
-OLD_HUGEPAGES_CONF=/etc/sysctl.d/90-mtl-hugepages.conf
 HUGEPAGES_NR=kernel/mm/hugepages/hugepages-2048kB/nr_hugepages
 MEMLOCK_CONF=/etc/security/limits.d/90-mtl-memlock.conf
 VFIO_RULES=/etc/udev/rules.d/10-mtl-vfio.rules
@@ -43,14 +42,15 @@ OPTIONS:
 				kernel network and gets VFs on the DPDK PMD (6, or
 				BDF:N for N); another port, also a VF, goes to the
 				DPDK PMD itself. The ports are kept in ${HOST_CONF},
-				each with its PCI ID: the boot binds no port whose
-				device changed. The script refuses a port that the
-				host uses, also through a VF: an IP address, the
-				default route, a bridge, a bond, a VLAN, or a VFIO
-				device that a process holds open
-	    --hugepages N	The 2 MiB hugepages to keep (default: the count of a
-				former run, else the current count, at least 2048; at
-				most a quarter of the memory)
+				each with its PCI ID and the MAC address of a plain
+				port: the boot binds no port whose device changed.
+				The script refuses a port that the host uses, also
+				through a VF: an IP address, the default route, a
+				bridge, a bond, a VLAN, a VF in another network
+				namespace, or a VFIO device that a process holds open
+	    --hugepages N	The 2 MiB hugepages to keep, at most a quarter of the
+				memory (default: the count of a former run, else the
+				current count, at least 2048; never fewer than now)
 	    --check		Print the state of each part and change nothing.
 				Exit 0 when the host is ready
 	    --apply		Bind the ports of ${HOST_CONF}: the boot service
@@ -182,17 +182,18 @@ hugepages_count() {
 	fi
 }
 
+# set_hugepages <count> <explicit 0|1>: at most a quarter of the memory, but
+# with no count given, never fewer than the kernel has now.
 set_hugepages() {
-	local count=$1 max got
+	local count=$1 max now got
 	max=$(awk '/MemTotal/ {print int($2 / 4 / 2048)}' /proc/meminfo)
+	now=$(cat "$(hugepages_sys)" 2>/dev/null || echo 0)
+	[ "$2" = 1 ] || [ "${now}" -le "${max}" ] || max=${now}
 	if [ "${count}" -gt "${max}" ]; then
 		log_warning "${count} hugepages are more than a quarter of the memory: the script keeps ${max}."
 		count=${max}
 	fi
 	hugepages_conf "${count}" | as_root tee "${HUGEPAGES_CONF}" >/dev/null
-	if [ -f "${OLD_HUGEPAGES_CONF}" ] && grep -q '^# MTL (' "${OLD_HUGEPAGES_CONF}"; then
-		as_root rm -f "${OLD_HUGEPAGES_CONF}"
-	fi
 	echo "${count}" | as_root tee "$(hugepages_sys)" >/dev/null
 	got=$(cat "$(hugepages_sys)")
 	[ "${got}" -ge "${count}" ] ||
@@ -284,22 +285,38 @@ vfio_held() {
 # port_in_use <BDF[:N]> [<netdev test>]: the host uses the port or one of its VFs, and on
 # DPDK it loses that network (an SSH session). A PF that gets VFs (BDF:N) keeps its own network.
 port_in_use() {
-	local bdf netdev virtfn busy=${2:-netdev_in_use}
+	local bdf netdev netdevs virtfn busy=${2:-netdev_in_use}
 	bdf=$(port_bdf "$1")
 	for virtfn in "${SYS_ROOT:-/sys}/bus/pci/devices/${bdf}"/virtfn*; do
 		[ -e "${virtfn}" ] || continue
 		! port_in_use "$(basename "$(readlink -f "${virtfn}")")" "${busy}" || return 0
 	done
 	[ -z "$(port_vfs "$1")" ] || return 1
-	for netdev in $(port_netdevs "${bdf}"); do
+	netdevs=$(port_netdevs "${bdf}")
+	for netdev in ${netdevs}; do
 		! "${busy}" "${netdev}" || return 0
 	done
-	[ "$(pci_driver "${bdf}")" = vfio-pci ] && vfio_held "${bdf}"
+	case "$(pci_driver "${bdf}")" in
+	vfio-pci) vfio_held "${bdf}" ;;
+	none) return 1 ;;
+	# A VF on a kernel driver with no interface here has it in another network namespace.
+	*) [ -z "${netdevs}" ] && [ -e "${SYS_ROOT:-/sys}/bus/pci/devices/${bdf}/physfn" ] ;;
+	esac
 }
 
-# port_entry <BDF[:N]>: the ${HOST_CONF} line "BDF[:N] ID" of a new port; an E800 PF gets :N (default 6).
+# port_mac <BDF>: the MAC address of the kernel interface of a port; empty for
+# none, and for a VF, whose address its PF can change.
+port_mac() {
+	local netdev
+	case "$(pci_driver "$1")" in iavf | ixgbevf) return 0 ;; esac
+	netdev=$(port_netdevs "$1" | head -n 1)
+	[ -z "${netdev}" ] || cat "${SYS_ROOT:-/sys}/class/net/${netdev}/address" 2>/dev/null || true
+}
+
+# port_entry <BDF[:N]>: the ${HOST_CONF} line "BDF[:N] ID [mac=MAC]" of a new
+# port; an E800 PF gets :N (default 6), a plain port the MAC of its interface.
 port_entry() {
-	local bdf vfs id
+	local bdf vfs id mac=""
 	port_format_ok "$1" || {
 		log_error "$1: give the PCI address as 0000:af:00.0, or 0000:af:00.0:4 for an E810 or E830 PF with 4 VFs."
 		return 1
@@ -324,10 +341,11 @@ port_entry() {
 	# A kept port can be in use by MTL itself.
 	if ! awk -v port="$1" -v id="${id}" '$1 == port && (NF < 2 || $2 == id) {found = 1} END {exit !found}' "${HOST_CONF}" 2>/dev/null &&
 		port_in_use "$1"; then
-		log_error "${bdf} is in use by the host, also through a VF: an IP address, the default route, a bridge, a bond, a VLAN, or a VFIO device that a process holds open. Give MTL another port."
+		log_error "${bdf} is in use by the host, also through a VF: an IP address, the default route, a bridge, a bond, a VLAN, a VF in another network namespace, or a VFIO device that a process holds open. Give MTL another port."
 		return 1
 	fi
-	echo "$1${id:+ ${id}}"
+	[ -n "$(port_vfs "$1")" ] || mac=$(port_mac "${bdf}")
+	echo "$1${id:+ ${id}}${mac:+ mac=${mac}}"
 }
 
 # port_bdfs <BDF[:N]>: "<BDF> <driver>" of each device that MTL uses on the
@@ -354,7 +372,7 @@ merged_ports() {
 		[ ! -f "${HOST_CONF}" ] || grep -v -e '^#' -e '^$' "${HOST_CONF}"
 		[ -z "$1" ] || echo "$1"
 	} | awk 'NF {split($1, f, ":"); bdf = f[1] ":" f[2] ":" f[3]; if (!(bdf in seen)) order[++n] = bdf
-		seen[bdf] = NF > 1 ? $1 " " $2 : $1}
+		$1 = $1; seen[bdf] = $0}
 		END {for (i = 1; i <= n; i++) print seen[order[i]]}' | sort
 }
 
@@ -416,17 +434,20 @@ apply_port() {
 }
 
 # --apply, from the boot service: wait for the drivers, then bind each port.
-# The boot has no address or route yet, so the PCI ID is the one check that a
-# card change did not move another NIC (the SSH NIC) to the BDF.
+# The boot has no address or route yet, so the PCI ID and the MAC address of a
+# plain port are the checks that a card change did not move another NIC (the
+# SSH NIC) to the BDF.
 apply_ports() {
-	local port id now bdf dev bdfs fault=0 deadline=$((SECONDS + 60)) netdev_wait
+	local port id mac now bdf dev bdfs fault=0 deadline=$((SECONDS + 60)) netdev_wait
 	[ -f "${HOST_CONF}" ] || return 0
-	while read -r port id _ <&3 || [ -n "${port}" ]; do
+	while read -r port id mac _ <&3 || [ -n "${port}" ]; do
 		[[ -z "${port}" || "${port}" == "#"* ]] && continue
 		bdf=$(port_bdf "${port}")
 		now=$(port_id "${bdf}")
 		if [ -z "${id}" ]; then
-			log_warning "Port ${port}: ${HOST_CONF} gives no PCI ID, so a changed card is not found. To add it: ${script_name} --port ${port}"
+			log_error "Port ${port}: ${HOST_CONF} gives no PCI ID, so MTL does not bind it: a card change can move the bus numbers. Give the port again with --port."
+			fault=1
+			continue
 		elif [ "${id}" != "${now}" ]; then
 			log_error "Port ${port}: the PCI device is ${now:-missing}, not ${id}: a card change can move the bus numbers. MTL does not bind it; give the port again with --port."
 			fault=1
@@ -447,6 +468,12 @@ apply_ports() {
 			done
 			;;
 		esac
+		now=$(port_mac "${bdf}")
+		if [[ "${mac}" == mac=* && -n "${now}" && "${now}" != "${mac#mac=}" ]]; then
+			log_error "Port ${port}: its interface has the MAC address ${now}, not ${mac#mac=}: another card of the same model can be at the BDF. MTL does not bind it; give the port again with --port."
+			fault=1
+			continue
+		fi
 		if bdfs=$(apply_port "${port}"); then
 			log_info "Port ${port}: MTL uses $(xargs <<<"${bdfs}")"
 		else
@@ -463,12 +490,33 @@ unit_path() {
 	echo "${path//\$/\$\$}"
 }
 
+# trusted_file <path>: root owns the file and each directory above it, and no
+# group or other user can write them: a root unit can run it.
+trusted_file() {
+	local path info
+	path=$(readlink -f -- "$1") || return 1
+	while :; do
+		info=$(stat -c '%u %a' -- "${path}" 2>/dev/null) || return 1
+		[ "${info%% *}" = 0 ] && (((8#${info#* } & 8#022) == 0)) || return 1
+		[ "${path}" != / ] || return 0
+		path=$(dirname -- "${path}")
+	done
+}
+
+# untrusted <path>: log that a root unit does not run <path>.
+untrusted() {
+	log_error "$1 must be owned by root and writable by root only, also each directory above it, because a root service runs it. The script makes no service for it. Install MTL in the system with build.sh."
+}
+
 install_units() {
-	local self manager fault=0
+	local self manager fault=0 manager_ok=0
 	PORTS_UNIT_OK=0
 	self=$(command -v mtl_host_setup || true)
 	if [ -n "${PORTS}" ] && [ -z "${self}" ]; then
 		log_error "No installed mtl_host_setup in PATH, so the boot does not bind the ports. Install MTL in the system with build.sh, then run mtl_host_setup again. For this boot only: sudo $(readlink -f "${BASH_SOURCE[0]}") --apply"
+		fault=1
+	elif [ -n "${PORTS}" ] && ! trusted_file "${self}"; then
+		untrusted "${self}"
 		fault=1
 	elif [ -n "${PORTS}" ]; then
 		cat <<EOF | as_root tee "${PORTS_UNIT}" >/dev/null
@@ -494,7 +542,10 @@ EOF
 		PORTS_UNIT_OK=1
 	fi
 	manager=$(command -v MtlManager || true)
-	if [ -n "${manager}" ]; then
+	if [ -n "${manager}" ] && ! trusted_file "${manager}"; then
+		untrusted "${manager}"
+		fault=1
+	elif [ -n "${manager}" ]; then
 		cat <<EOF | as_root tee "${MANAGER_UNIT}" >/dev/null
 [Unit]
 Description=MTL Manager: shares the CPU cores between the MTL processes
@@ -507,6 +558,7 @@ Restart=on-failure
 [Install]
 WantedBy=multi-user.target
 EOF
+		manager_ok=1
 	else
 		log_warning "No MtlManager in PATH: build MTL first (build.sh). The script makes no MtlManager service."
 	fi
@@ -515,7 +567,7 @@ EOF
 		log_error "systemctl enable mtl-ports.service failed."
 		fault=1
 	fi
-	if [ -n "${manager}" ] && ! as_root systemctl enable -q --now mtl-manager.service; then
+	if [ "${manager_ok}" = 1 ] && ! as_root systemctl enable -q --now mtl-manager.service; then
 		log_error "systemctl enable --now mtl-manager.service failed."
 		fault=1
 	fi
@@ -549,7 +601,10 @@ check() {
 		while read -r port id _ || [ -n "${port}" ]; do
 			[[ -z "${port}" || "${port}" == "#"* ]] && continue
 			now=$(port_id "$(port_bdf "${port}")")
-			if [ -n "${id}" ] && [ "${id}" != "${now}" ]; then
+			if [ -z "${id}" ]; then
+				report "Port ${port}: no PCI ID, so the boot does not bind it: give the port again with --port" no
+				continue
+			elif [ "${id}" != "${now}" ]; then
 				report "Port ${port}: the PCI device is ${now:-missing}, not ${id}: give the port again with --port" no
 				continue
 			fi
@@ -573,7 +628,7 @@ check() {
 }
 
 main() {
-	local option hugepages=${MTL_HUGEPAGES:-} user args port ports="" bdfs="" reboot=0 fault=0
+	local option hugepages=${MTL_HUGEPAGES:-} explicit=0 user args port ports="" bdfs="" reboot=0 fault=0
 	PORTS=$(tr ',' ' ' <<<"${MTL_PORTS:-}")
 	NEED_RELOGIN=0
 	while [ "$#" -gt 0 ]; do
@@ -631,6 +686,10 @@ main() {
 		ports+="${port}"$'\n'
 	done
 	PORTS=$(merged_ports "${ports%$'\n'}")
+	if [ -n "${PORTS}" ] && ! (mtl_dpdk_tools_path && command_exists dpdk-devbind.py); then
+		log_error "No dpdk-devbind.py of DPDK, which binds the ports. Build DPDK with mtl_build_dpdk.sh, or set MTL_INSTALL_PREFIX."
+		exit 1
+	fi
 
 	if firmware_iommu; then
 		args=$(missing_iommu_args)
@@ -651,9 +710,10 @@ main() {
 
 	log_info "VFIO access for ${user}"
 	set_vfio_access "${user}"
+	[ -z "${hugepages}" ] || explicit=1
 	hugepages=$(hugepages_count "${hugepages}")
 	log_info "Hugepages: ${hugepages} of 2 MiB"
-	set_hugepages "${hugepages}"
+	set_hugepages "${hugepages}" "${explicit}"
 
 	if [ -n "${PORTS}" ]; then
 		as_root mkdir -p "${HOST_CONF%/*}"
