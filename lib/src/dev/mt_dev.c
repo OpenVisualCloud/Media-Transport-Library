@@ -1704,6 +1704,13 @@ static int dev_if_init_tx_queues(struct mt_interface* inf) {
   return 0;
 }
 
+static enum st21_tx_pacing_way dev_if_pacing_way(struct mtl_main_impl* impl,
+                                                 enum mtl_port port) {
+  if (!mt_user_tsn_no_txq(impl, port)) return mt_get_user_params(impl)->pacing;
+  info("%s(%d), use tsc as no tx queue requested\n", __func__, port);
+  return ST21_TX_PACING_WAY_TSC;
+}
+
 /* detect pacing */
 static int dev_if_select_pacing(struct mt_interface* inf) {
   enum mtl_port port = inf->port;
@@ -2749,7 +2756,8 @@ int mt_dev_if_init(struct mtl_main_impl* impl) {
     inf = mt_if(impl, i);
     dev_info = &inf->dev_info;
 
-    inf->tx_pacing_way = p->pacing;
+    /* set before launch time is armed and dev_tx_deep() reads it */
+    inf->tx_pacing_way = dev_if_pacing_way(impl, i);
 
     if (mt_user_ptp_tsc_source(impl)) {
       info("%s(%d), use tsc ptp source\n", __func__, i);

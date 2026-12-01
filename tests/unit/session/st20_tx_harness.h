@@ -1042,6 +1042,12 @@ struct ut_txv_attach_out {
  * queue request the harness refuses. Returns < 0 on setup failure. */
 int ut_txv_attach_select(ut_txv_ctx* ctx, enum ut_txv_attach_kind kind,
                          struct ut_txv_attach_out* out);
+/* For ut_txv_attach_select(): the user's pacing, port P's tx_queues_cnt and the
+ * deprecated tx_sessions_cnt_max, as mtl_init() takes them, and the pacing
+ * mt_dev_if_init() gave P. */
+void ut_txv_set_attach_pacing(ut_txv_ctx* ctx, enum ut_txv_pacing_way user,
+                              uint16_t tx_queues_cnt, uint16_t tx_sessions_cnt_max,
+                              enum ut_txv_pacing_way port);
 struct ut_txv_fault_case {
   enum ut_txv_attach_kind kind; /* ST20_FRAME, ST20_RTP or ST22_FRAME */
   int num_port;

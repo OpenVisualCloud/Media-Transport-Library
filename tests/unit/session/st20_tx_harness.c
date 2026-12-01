@@ -5291,6 +5291,15 @@ int ut_txv_attach_direct_chain(ut_txv_ctx* ctx, bool mono_pool, bool* direct) {
   return ret;
 }
 
+void ut_txv_set_attach_pacing(ut_txv_ctx* ctx, enum ut_txv_pacing_way user,
+                              uint16_t tx_queues_cnt, uint16_t tx_sessions_cnt_max,
+                              enum ut_txv_pacing_way port) {
+  ctx->impl.user_para.pacing = (enum st21_tx_pacing_way)user;
+  ctx->impl.user_para.tx_queues_cnt[MTL_PORT_P] = tx_queues_cnt;
+  ctx->impl.user_para.tx_sessions_cnt_max = tx_sessions_cnt_max;
+  ctx->impl.inf[MTL_PORT_P].tx_pacing_way = (enum st21_tx_pacing_way)port;
+}
+
 int ut_txv_attach_select(ut_txv_ctx* ctx, enum ut_txv_attach_kind kind,
                          struct ut_txv_attach_out* out) {
   struct st_tx_video_session_impl* s = &ctx->session;
