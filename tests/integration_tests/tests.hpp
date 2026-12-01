@@ -14,6 +14,7 @@
 #include <mtl/st_pipeline_api.h>
 
 #include <atomic>
+#include <vector>
 
 #include "test_util.h"
 
@@ -263,6 +264,9 @@ class tests_context {
   bool user_meta = false;
   bool block_get = false;
   bool rx_timing_parser = false;
+  /* st20p tx: lines per st20p_tx_convert_block() call, 0 puts the frame as it is */
+  uint32_t convert_block_lines = 0;
+  std::vector<uint8_t> convert_block_src; /* source frames, st20p input of the blocks */
   bool st40_empty_frame = false;
   bool st40_fmd = false;
   /* ST 2110-41 Annex A plan, owned by the test */
