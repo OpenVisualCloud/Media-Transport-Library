@@ -559,8 +559,8 @@ class ComplianceSession:
                         fail_on_error,
                     )
             result, report = uploader.check_compliance(report)
+            logger.info(f"Compliance report: {report}")
             if not result:
-                logger.info(f"Compliance report: {report}")
                 self._fail(
                     no_verdict_reason(report)
                     or "EBU LIST analyzed the PCAP and reported non-compliance",

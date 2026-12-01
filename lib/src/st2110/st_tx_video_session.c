@@ -527,6 +527,24 @@ static long double tv_rl_sawtooth_ns(struct st_tx_video_session_impl* s,
          pad;
 }
 
+/* EXPERIMENT, not for merge: "pad=<bytes>" in /tmp/mtl_exp_prearm.cfg forces the
+ * uncut pre-arm pad of every RL port with trim pads */
+static uint16_t tv_exp_pad_size(uint32_t normal) {
+  static int pad = -1;
+  if (pad < 0) {
+    FILE* f = fopen("/tmp/mtl_exp_prearm.cfg", "r");
+    char line[128];
+    pad = 0;
+    if (f) {
+      while (fgets(line, sizeof(line), f))
+        if (sscanf(line, "pad=%d", &pad) == 1) break;
+      fclose(f);
+    }
+    info("%s, exp pad %d\n", __func__, pad);
+  }
+  return pad > 0 ? (uint16_t)pad : st_tx_video_rl_pad_size(normal);
+}
+
 /* Plans the RL pre-arm of each port from the pad_ns training measured and the rate on its
  * queue. Runs after tv_init_hw() built the trim pads, once warm_pkts and the pacing ways
  * are final. A port without a plan holds packet 0 until its target. */
@@ -534,7 +552,7 @@ static void tv_rl_plan_init(struct mtl_main_impl* impl,
                             struct st_tx_video_session_impl* s) {
   struct st_tx_video_pacing* pacing = &s->pacing;
   uint32_t normal = s->st20_pkt_info[ST20_PKT_TYPE_NORMAL].size;
-  uint16_t pad_size = st_tx_video_rl_pad_size(normal);
+  uint16_t pad_size = tv_exp_pad_size(normal);
   int idx = s->idx;
   long double snap_loss = tv_snap_loss_ns(s);
   /* Packet j must reach the receiver by its drain slot, vrx trs after its place on the
@@ -3709,7 +3727,7 @@ static int tv_init_trim_pads(struct mtl_main_impl* impl,
   const uint16_t trims[ST_TX_VIDEO_RL_TRIM_PAD_MAX] = {ST_TX_VIDEO_RL_TRIM_COARSE,
                                                        ST_TX_VIDEO_RL_TRIM_FINE};
   uint32_t normal = s->st20_pkt_info[ST20_PKT_TYPE_NORMAL].size;
-  uint16_t size = st_tx_video_rl_pad_size(normal);
+  uint16_t size = tv_exp_pad_size(normal);
 
   if (s->pacing_way[i] != ST21_TX_PACING_WAY_RL ||
       normal < ST_TX_VIDEO_RL_TRIM_COARSE + RTE_ETHER_MIN_LEN)

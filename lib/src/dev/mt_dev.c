@@ -317,6 +317,18 @@ static void dev_build_pci_devarg(const struct mtl_init_params* p, enum mtl_port 
     snprintf(out, len, "%s,rl_burst_size=%u", p->port[port], rl_burst_size);
   else
     snprintf(out, len, "%s", p->port[port]);
+  /* EXPERIMENT, not for merge: "devargs=<k=v,...>" in /tmp/mtl_exp_prearm.cfg */
+  FILE* f = fopen("/tmp/mtl_exp_prearm.cfg", "r");
+  char line[128];
+  if (!f) return;
+  while (fgets(line, sizeof(line), f)) {
+    if (strncmp(line, "devargs=", 8)) continue;
+    line[strcspn(line, "\r\n")] = 0;
+    size_t used = strlen(out);
+    if (line[8]) snprintf(out + used, len - used, ",%s", line + 8);
+    info("%s, exp devargs %s\n", __func__, out);
+  }
+  fclose(f);
 }
 
 #ifndef WINDOWSENV
