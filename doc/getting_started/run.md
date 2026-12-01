@@ -329,6 +329,7 @@ packet egresses from the sender.
 --rxtx_simd_512                      : debug option, enable dpdk simd 512 path for rx/tx burst function, see --force-max-simd-bitwidth=512 in dpdk for detail.
 --rss_mode <mode>                    : debug option, available modes: "l3_l4", "l3", "none".
 --tx_no_chain                        : debug option, use memcopy rather than mbuf chain for tx payload.
+--tx_st20p_fused                     : debug option, build each st20p TX frame from 8-line blocks of the file frame with `st20p_tx_convert_block`, ignoring `--tx_copy_once`. Applies to every st20p TX session, one with an unsupported format or width aborts init. File format `yuv422p10le`, or `v210` at a width that is a multiple of 48, 4:2:2 10-bit transport; per session `"fused": true` in JSON.
 --multi_src_port                     : debug option, use multiple src port for st20 tx stream.
 --audio_fifo_size <count>            : debug option, the audio fifo size between packet builder and pacing.
 --dhcp                               : debug option, enable DHCP for all ports.

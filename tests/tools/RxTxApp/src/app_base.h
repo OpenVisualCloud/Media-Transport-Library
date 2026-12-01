@@ -552,6 +552,14 @@ struct st_app_tx_st20p_session {
   int st20p_source_fd;
   bool st20p_frames_copied;
 
+  /* fused: the file frame is converted block by block into the wire frame */
+  bool fused;
+  struct st_frame st20p_src_block; /* fmt, width and linesize[] of a block */
+  size_t st20p_src_plane_offset[ST_MAX_PLANES];
+  size_t st20p_block_plane_offset[ST_MAX_PLANES];
+  uint8_t* st20p_block_buf;
+  uint64_t st20p_convert_fail_cnt; /* frames dropped by a failed block convert */
+
   struct st_display* display;
   double expect_fps;
 
@@ -680,6 +688,7 @@ struct st_app_context {
   bool runtime_session;
   bool enable_hdr_split;
   bool tx_copy_once;
+  bool tx_st20p_fused;
   bool app_bind_lcore;
   bool enable_timing_parser;
   bool enable_timing_parser_meta;
