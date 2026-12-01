@@ -24,16 +24,15 @@
  * the shaper drains a pad that short by its bytes */
 #define ST_TX_VIDEO_RL_TRIM_COARSE (64)
 #define ST_TX_VIDEO_RL_TRIM_FINE (8)
-/* bytes, an uncut pre-arm pad idle E830/E835 shapers started on the plan in every run;
- * behind some of 1214 to 1274 B packet 0 left early, no edge is established */
+/* bytes, the shortest pad an idle shaper starts on: E830/E835 ones started pads of 1280
+ * to 1322 B on the plan, and the 1132 to 1277 B ones measured early */
 #define ST_TX_VIDEO_RL_PAD_MIN (1292)
-/* bytes, the shortest NORMAL pad lengthened to PAD_MIN: E830 shapers drained pads by
- * their bytes from there to 1382 B, far shorter ones not */
-#define ST_TX_VIDEO_RL_PAD_LIFT_MIN (1214)
 
-/* the bytes of the uncut pre-arm pad of a port whose NORMAL pkt is normal bytes */
+/* The bytes of the uncut pre-arm pad of a port whose NORMAL pkt is normal bytes, 0 for
+ * none. The plan scales the pkt's trained time to the pad by bytes, as measured from
+ * 1132 B, but pads half a stream's pkt or shorter were off by 0.2 to 0.7 us each. */
 static inline uint16_t st_tx_video_rl_pad_size(uint32_t normal) {
-  if (normal < ST_TX_VIDEO_RL_PAD_LIFT_MIN) return (uint16_t)normal;
+  if (normal * 2 <= ST_TX_VIDEO_RL_PAD_MIN) return 0;
   return (uint16_t)RTE_MAX(normal, (uint32_t)ST_TX_VIDEO_RL_PAD_MIN);
 }
 
@@ -43,6 +42,10 @@ static inline long double st_tx_video_rl_pad_ns(long double ns, uint32_t from,
                                                 uint32_t to) {
   return ns * ((long double)(to + RTE_ETHER_CRC_LEN) / (from + RTE_ETHER_CRC_LEN));
 }
+
+/* EXPERIMENT, not for merge: set from /tmp/mtl_exp_prearm.cfg at plan init */
+extern int st_tx_video_exp_cuts_first;
+extern int st_tx_video_exp_late_pads;
 
 /* the trim_pad[] of a port: the uncut pre-arm pad less TRIM_COARSE or TRIM_FINE bytes */
 enum st_tx_video_rl_trim {
@@ -115,8 +118,8 @@ struct st_tx_video_rl_plan {
   int64_t vrx_budget_ns;
 };
 
-/* a pre-arm burst of n uncut pads, the first coarse of them TRIM_COARSE bytes short and
- * the next fine ones TRIM_FINE bytes short */
+/* a pre-arm burst of n uncut pads, the last fine of them TRIM_FINE bytes short and the
+ * coarse ones before them TRIM_COARSE bytes short */
 struct st_tx_video_rl_burst {
   unsigned int n;
   unsigned int coarse;
@@ -137,7 +140,8 @@ static inline int64_t st_tx_video_rl_trim_pads(uint16_t pad_size) {
  * packet 0 should start and drained when the shaper finishes what is queued, all in ns.
  * While more than trim_pads pads are needed, the burst is up to
  * ST_TX_VIDEO_RL_MAX_PADS_PER_BURST of them, keeping trim_pads for the last one, which
- * rounds up to whole pads and cuts the overshoot in whole fine trims. */
+ * rounds up to whole pads and cuts the overshoot in whole fine trims, from all its pads
+ * but the first, as a burst may start an idle shaper. */
 static inline struct st_tx_video_rl_burst st_tx_video_rl_next_burst(long double drain,
                                                                     uint16_t pad_size,
                                                                     int64_t trim_pads,
@@ -153,10 +157,10 @@ static inline struct st_tx_video_rl_burst st_tx_video_rl_next_burst(long double 
   if (b.last) {
     uint32_t cut = (uint32_t)((n * drain - (launch - drained)) * pad_size / drain);
 
-    b.coarse = RTE_MIN(cut / ST_TX_VIDEO_RL_TRIM_COARSE, n);
+    b.coarse = RTE_MIN(cut / ST_TX_VIDEO_RL_TRIM_COARSE, n - 1);
     b.fine =
         RTE_MIN((cut - b.coarse * ST_TX_VIDEO_RL_TRIM_COARSE) / ST_TX_VIDEO_RL_TRIM_FINE,
-                n - b.coarse);
+                n - 1 - b.coarse);
   }
   return b;
 }

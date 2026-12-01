@@ -529,6 +529,9 @@ static long double tv_rl_sawtooth_ns(struct st_tx_video_session_impl* s,
 
 /* EXPERIMENT, not for merge: "pad=<bytes>" in /tmp/mtl_exp_prearm.cfg forces the
  * uncut pre-arm pad of every RL port with trim pads */
+int st_tx_video_exp_cuts_first;
+int st_tx_video_exp_late_pads;
+
 static uint16_t tv_exp_pad_size(uint32_t normal) {
   static int pad = -1;
   if (pad < 0) {
@@ -536,11 +539,15 @@ static uint16_t tv_exp_pad_size(uint32_t normal) {
     char line[128];
     pad = 0;
     if (f) {
-      while (fgets(line, sizeof(line), f))
-        if (sscanf(line, "pad=%d", &pad) == 1) break;
+      while (fgets(line, sizeof(line), f)) {
+        sscanf(line, "pad=%d", &pad);
+        sscanf(line, "cuts_first=%d", &st_tx_video_exp_cuts_first);
+        sscanf(line, "late_pads=%d", &st_tx_video_exp_late_pads);
+      }
       fclose(f);
     }
-    info("%s, exp pad %d\n", __func__, pad);
+    info("%s, exp pad %d cuts_first %d late_pads %d\n", __func__, pad,
+         st_tx_video_exp_cuts_first, st_tx_video_exp_late_pads);
   }
   return pad > 0 ? (uint16_t)pad : st_tx_video_rl_pad_size(normal);
 }
@@ -3738,7 +3745,7 @@ static int tv_uinit_hw(struct st_tx_video_session_impl* s) {
 
 /* the pre-arm's pads: an uncut one where it is longer than the NORMAL pad, and the cut
  * ones, ST_TX_VIDEO_RL_TRIM_COARSE and _FINE bytes shorter; only on an RL port whose
- * NORMAL pkt is still a frame 64 bytes short */
+ * NORMAL pkt has a pre-arm pad */
 static int tv_init_trim_pads(struct mtl_main_impl* impl,
                              struct st_tx_video_session_impl* s, int i,
                              enum mtl_port port, struct rte_mempool* pool) {
@@ -3747,9 +3754,7 @@ static int tv_init_trim_pads(struct mtl_main_impl* impl,
   uint32_t normal = s->st20_pkt_info[ST20_PKT_TYPE_NORMAL].size;
   uint16_t size = tv_exp_pad_size(normal);
 
-  if (s->pacing_way[i] != ST21_TX_PACING_WAY_RL ||
-      normal < ST_TX_VIDEO_RL_TRIM_COARSE + RTE_ETHER_MIN_LEN)
-    return 0;
+  if (s->pacing_way[i] != ST21_TX_PACING_WAY_RL || !size) return 0;
   if (size != normal) {
     s->pre_arm_pad[i] = mt_build_pad(impl, pool, port, tv_exp_pad_ethertype(), size);
     if (!s->pre_arm_pad[i]) return -ENOMEM;

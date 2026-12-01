@@ -413,14 +413,22 @@ static void video_trs_rl_warm_up(struct mtl_main_impl* impl,
   }
 }
 
-/* the burst's first coarse pads become the coarse trim pad, the next fine ones the fine
- */
+/* the burst's last fine pads become the fine trim pad, the coarse ones before them the
+ * coarse one, so a burst starts on an uncut pad */
 static void video_trs_rl_trim(struct st_tx_video_session_impl* s,
                               enum mtl_session_port s_port, struct rte_mbuf** pads,
                               const struct st_tx_video_rl_burst* b) {
-  for (unsigned int i = 0; i < b->coarse + b->fine; i++)
-    pads[i] = s->trim_pad[s_port][i < b->coarse ? ST_TX_VIDEO_RL_TRIM_PAD_COARSE
-                                                : ST_TX_VIDEO_RL_TRIM_PAD_FINE];
+  unsigned int fine = b->n - b->fine;
+
+  if (st_tx_video_exp_cuts_first) {
+    for (unsigned int i = 0; i < b->coarse + b->fine; i++)
+      pads[i] = s->trim_pad[s_port][i < b->coarse ? ST_TX_VIDEO_RL_TRIM_PAD_COARSE
+                                                  : ST_TX_VIDEO_RL_TRIM_PAD_FINE];
+    return;
+  }
+  for (unsigned int i = fine - b->coarse; i < b->n; i++)
+    pads[i] = s->trim_pad[s_port][i < fine ? ST_TX_VIDEO_RL_TRIM_PAD_COARSE
+                                           : ST_TX_VIDEO_RL_TRIM_PAD_FINE];
 }
 
 /* the uncut pad a planned port pre-arms with, never shorter than a pad it cuts */
@@ -614,10 +622,16 @@ static bool video_trs_rl_pre_arm(struct mtl_main_impl* impl,
     video_trs_rl_pads_ref(s, s_port, (int16_t)b.coarse, (int16_t)b.fine,
                           (int16_t)(b.n - b.coarse - b.fine));
     tx = video_trs_burst_pad(impl, s, s_port, pads, b.n);
-    /* a refused trim pad is retried as an uncut one: later, never early */
-    if (tx < b.coarse + b.fine) {
+    /* the NIC refuses the last pads, the cut ones first: each is retried as an uncut
+     * one, later, never early */
+    if (st_tx_video_exp_cuts_first && tx < b.coarse + b.fine) {
       int16_t coarse = (int16_t)(b.coarse - RTE_MIN(b.coarse, tx));
       int16_t fine = (int16_t)(b.coarse + b.fine - RTE_MAX(b.coarse, tx));
+      video_trs_rl_pads_ref(s, s_port, (int16_t)-coarse, (int16_t)-fine,
+                            (int16_t)(coarse + fine));
+    } else if (!st_tx_video_exp_cuts_first && tx < b.n) {
+      int16_t fine = (int16_t)RTE_MIN(b.fine, b.n - tx);
+      int16_t coarse = (int16_t)RTE_MIN(b.coarse, b.n - tx - fine);
       video_trs_rl_pads_ref(s, s_port, (int16_t)-coarse, (int16_t)-fine,
                             (int16_t)(coarse + fine));
     }
@@ -693,9 +707,14 @@ static uint16_t video_trs_rl_tail_burst(struct mtl_main_impl* impl,
   uint16_t tx = video_trs_rl_txq_burst(impl, s, s_port, tx_pkts, b.n + nb_pkts);
   *pads_tx = RTE_MIN(tx, b.n);
   uint16_t pkts_tx = tx - *pads_tx;
-  if (*pads_tx < b.coarse + b.fine) {
+  if (st_tx_video_exp_cuts_first && *pads_tx < b.coarse + b.fine) {
     int16_t coarse = (int16_t)(b.coarse - RTE_MIN(b.coarse, *pads_tx));
     int16_t fine = (int16_t)(b.coarse + b.fine - RTE_MAX(b.coarse, *pads_tx));
+    video_trs_rl_pads_ref(s, s_port, (int16_t)-coarse, (int16_t)-fine,
+                          (int16_t)(coarse + fine));
+  } else if (!st_tx_video_exp_cuts_first && *pads_tx < b.n) {
+    int16_t fine = (int16_t)RTE_MIN(b.fine, b.n - *pads_tx);
+    int16_t coarse = (int16_t)RTE_MIN(b.coarse, b.n - *pads_tx - fine);
     video_trs_rl_pads_ref(s, s_port, (int16_t)-coarse, (int16_t)-fine,
                           (int16_t)(coarse + fine));
   }
@@ -847,6 +866,8 @@ static int _video_trs_rl_tasklet(struct mtl_main_impl* impl,
   uint64_t target_tsc = s->trs_target_tsc[s_port];
   if (s->rl_state[s_port] == ST_TX_VIDEO_RL_STATE_WAIT_WARMUP) {
     uint64_t warmup_ns = s->pacing.warm_pkts * s->pacing.trs;
+    if (st_tx_video_exp_late_pads && s->rl_plan[s_port].armed)
+      warmup_ns = (uint64_t)(st_tx_video_exp_late_pads * s->rl_plan[s_port].pad_ns);
     uint64_t warmup_tsc = target_tsc > warmup_ns ? target_tsc - warmup_ns : 0;
     int tasklet_ret;
     uint64_t now = mt_get_tsc(impl);

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright(c) 2026 Intel Corporation
-"""TEMPORARY experiment for PR 1971, not a test: which pre-arm pad sizes make RL
-packet 0 leave before its RTP timestamp on E830/E835, and whether the pad content does.
+"""TEMPORARY experiment for PR 1971, not a test: does the order of the cut pads matter
+when a pre-arm's first burst is its last, and do short pkts scale to 1292 B pads.
 
 Every row runs one GPM_SL st20p RxTxApp session with the EBU LIST capture
 and asserts nothing. The row writes /tmp/mtl_exp_prearm.cfg, which the experiment
@@ -32,16 +32,23 @@ P720_50 = yuv_files["i720p50"]  # GPM_SL NORMAL 1132 B, line tail 1122 B
 P1080_59 = yuv_files["i1080p59"]  # 1262 B at 59.94 fps
 P1080_29 = yuv_files["i1080p29"]  # 1262 B at 29.97 fps
 
-ROWS = [
-    (f"pad{p}-s1262", P10, f"pad={p}\n")
-    for p in (1240, 1262, 1274, 1277, 1280, 1282, 1284, 1288, 1292, 1322)
-]
-ROWS += [(f"pad{p}-s1214", P12, f"pad={p}\n") for p in (1214, 1292)]
-ROWS += [(f"pad{p}-s1187", P10_1800, f"pad={p}\n") for p in (1187, 1292)]
-ROWS += [(f"pad{p}-s1132-720p50", P720_50, f"pad={p}\n") for p in (1132, 1292)]
-ROWS += [(f"pad{p}-s1262-1080p59", P1080_59, f"pad={p}\n") for p in (1262, 1292)]
-ROWS += [(f"pad{p}-s1262-1080p29", P1080_29, f"pad={p}\n") for p in (1262, 1292)]
-ROWS += [("ethertype88b5-pad1262-s1262", P10, "pad=1262\nethertype=88b5\n")]
+P10_1152 = dict(P10, width=1152)  # GPM_SL NORMAL 1022 B
+P10_1230 = dict(P10, width=1230)  # GPM_SL NORMAL 1087 B
+BPM = "BPM"
+SL = "GPM_SL"
+
+# (id, media, packing, cfg); cut order and forced late entry on the lifted 1262 B stream
+# and the unlifted BPM 1322 B one, then short pkts on their own and on 1292 B pads
+ROWS = []
+for name, media, packing in (("s1262", P10, SL), ("bpm1322", P10, BPM)):
+    for late in (0, 24, 12):
+        for first in (1, 0):
+            cfg = f"cuts_first={first}\nlate_pads={late}\n"
+            row = f"{name}-late{late}-cuts{'first' if first else 'last'}"
+            ROWS.append((row, media, packing, cfg))
+for name, media in (("s1022", P10_1152), ("s1087", P10_1230)):
+    for pad in (int(name[1:]), 1292):
+        ROWS.append((f"{name}-pad{pad}", media, SL, f"pad={pad}\n"))
 
 
 @pytest.fixture(autouse=True)
@@ -61,13 +68,14 @@ def exp_cfg(request):
 
 
 @pytest.mark.parametrize(
-    "row_id, media_file, exp_cfg",
+    "row_id, media_file, packing, exp_cfg",
     ROWS,
     indirect=["media_file", "exp_cfg"],
     ids=[row[0] for row in ROWS],
 )
 def test_exp_prearm(
     row_id,
+    packing,
     exp_cfg,
     app_factory,
     hosts,
@@ -95,7 +103,7 @@ def test_exp_prearm(
             test_config.get("interface_type", "VF")
         ),
         test_mode="multicast",
-        packing="GPM_SL",
+        packing=packing,
         pacing="narrow",
         width=media_info["width"],
         height=media_info["height"],
