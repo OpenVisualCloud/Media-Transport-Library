@@ -545,6 +545,24 @@ static uint16_t tv_exp_pad_size(uint32_t normal) {
   return pad > 0 ? (uint16_t)pad : st_tx_video_rl_pad_size(normal);
 }
 
+/* EXPERIMENT, not for merge: "ethertype=<hex>" in /tmp/mtl_exp_prearm.cfg sets the
+ * ethertype of every pad, else IPv4 */
+static uint16_t tv_exp_pad_ethertype(void) {
+  static int type = -1;
+  if (type < 0) {
+    FILE* f = fopen("/tmp/mtl_exp_prearm.cfg", "r");
+    char line[128];
+    type = RTE_ETHER_TYPE_IPV4;
+    if (f) {
+      while (fgets(line, sizeof(line), f))
+        if (sscanf(line, "ethertype=%x", &type) == 1) break;
+      fclose(f);
+    }
+    info("%s, exp ethertype 0x%04x\n", __func__, type);
+  }
+  return (uint16_t)type;
+}
+
 /* Plans the RL pre-arm of each port from the pad_ns training measured and the rate on its
  * queue. Runs after tv_init_hw() built the trim pads, once warm_pkts and the pacing ways
  * are final. A port without a plan holds packet 0 until its target. */
@@ -3733,12 +3751,12 @@ static int tv_init_trim_pads(struct mtl_main_impl* impl,
       normal < ST_TX_VIDEO_RL_TRIM_COARSE + RTE_ETHER_MIN_LEN)
     return 0;
   if (size != normal) {
-    s->pre_arm_pad[i] = mt_build_pad(impl, pool, port, RTE_ETHER_TYPE_IPV4, size);
+    s->pre_arm_pad[i] = mt_build_pad(impl, pool, port, tv_exp_pad_ethertype(), size);
     if (!s->pre_arm_pad[i]) return -ENOMEM;
   }
   for (int j = 0; j < ST_TX_VIDEO_RL_TRIM_PAD_MAX; j++) {
-    s->trim_pad[i][j] =
-        mt_build_pad(impl, pool, port, RTE_ETHER_TYPE_IPV4, (uint16_t)(size - trims[j]));
+    s->trim_pad[i][j] = mt_build_pad(impl, pool, port, tv_exp_pad_ethertype(),
+                                     (uint16_t)(size - trims[j]));
     if (!s->trim_pad[i][j]) return -ENOMEM;
   }
   return 0;
@@ -3813,7 +3831,7 @@ static int tv_init_hw(struct mtl_main_impl* impl, struct st_tx_video_sessions_mg
       if (!s->st20_pkt_info[j].number) continue;
       info("%s(%d), type %d number %u size %u\n", __func__, idx, j,
            s->st20_pkt_info[j].number, s->st20_pkt_info[j].size);
-      pad = mt_build_pad(impl, pad_mempool, port, RTE_ETHER_TYPE_IPV4,
+      pad = mt_build_pad(impl, pad_mempool, port, tv_exp_pad_ethertype(),
                          s->st20_pkt_info[j].size);
       if (!pad) {
         tv_uinit_hw(s);

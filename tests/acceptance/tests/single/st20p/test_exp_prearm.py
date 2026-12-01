@@ -1,13 +1,12 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright(c) 2026 Intel Corporation
-"""TEMPORARY experiment for PR 1971, not a test: which pre-arm pad sizes and VF
-quanta make RL packet 0 leave before its RTP timestamp on E830/E835.
+"""TEMPORARY experiment for PR 1971, not a test: which pre-arm pad sizes make RL
+packet 0 leave before its RTP timestamp on E830/E835, and whether the pad content does.
 
 Every row runs one GPM_SL st20p RxTxApp session with the EBU LIST capture
 and asserts nothing. The row writes /tmp/mtl_exp_prearm.cfg, which the experiment
-lib reads: "pad=" forces the uncut pre-arm pad, "devargs=" is appended to the VF's
-devargs. The numbers are read afterwards from the logged LIST report (packet_ts_vs_rtp_ts)
-and the MTL log (rl plan ... pad_size, exp pad, exp devargs).
+lib reads: "pad=" forces the uncut pre-arm pad, "ethertype=" sets every pad's ethertype. The numbers are read afterwards from the logged LIST report (packet_ts_vs_rtp_ts)
+and the MTL log (rl plan ... pad_size, exp pad, exp ethertype).
 """
 
 import logging
@@ -42,10 +41,7 @@ ROWS += [(f"pad{p}-s1187", P10_1800, f"pad={p}\n") for p in (1187, 1292)]
 ROWS += [(f"pad{p}-s1132-720p50", P720_50, f"pad={p}\n") for p in (1132, 1292)]
 ROWS += [(f"pad{p}-s1262-1080p59", P1080_59, f"pad={p}\n") for p in (1262, 1292)]
 ROWS += [(f"pad{p}-s1262-1080p29", P1080_29, f"pad={p}\n") for p in (1262, 1292)]
-ROWS += [
-    (f"quanta{q}-pad1262-s1262", P10, f"pad=1262\ndevargs=quanta_size={q}\n")
-    for q in (256, 1024, 4096)
-]
+ROWS += [("ethertype88b5-pad1262-s1262", P10, "pad=1262\nethertype=88b5\n")]
 
 
 @pytest.fixture(autouse=True)
