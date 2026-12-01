@@ -1,8 +1,6 @@
-# AMWA DMF Kubernetes Reference Recipe
+# JT-DMF Kubernetes Reference Recipe
 
-A step-by-step guide for deploying and validating AMWA DMF (Alliance for Media
-Workflow Association — Distributed Media Foundation) workloads on Kubernetes,
-using CBC FFmpeg-MXL as the reference media container.
+A practical, step-by-step guide to profiling, deploying, and monitoring JT-DMF MediaFunctions as containerised workloads on Kubernetes, using CBC FFmpeg-MXL as the reference implementation.
 
 This guide shows:
 - how to build a Kubernetes cluster from bare Ubuntu with the
