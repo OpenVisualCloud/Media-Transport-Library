@@ -474,9 +474,13 @@ install_units() {
 		cat <<EOF | as_root tee "${PORTS_UNIT}" >/dev/null
 [Unit]
 Description=MTL: bind the NIC ports of ${HOST_CONF} to the DPDK PMD
-After=systemd-modules-load.service
+# Early in the boot, before the network: no default dependencies, or the
+# implicit After=sysinit.target makes an ordering cycle with cloud-init.
+DefaultDependencies=no
+After=local-fs.target systemd-udev-trigger.service systemd-modules-load.service
 Wants=network-pre.target
-Before=network-pre.target
+Before=network-pre.target shutdown.target
+Conflicts=shutdown.target
 
 [Service]
 Type=oneshot
