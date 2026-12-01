@@ -1,5 +1,6 @@
 # Changelog
 
+* dev: with TSN pacing, a port with no `tx_queues_cnt`, in an instance without the deprecated `tx_sessions_cnt_max`, paces with tsc from the start, so it arms no launch time, needs no PTP and gets a tsc port's TX ring; an RX-only VF, which failed `mtl_init` with -EINVAL, can sit beside a TSN TX PF; a video TX session on such a port, as on a padded iavf queue, fails to create instead of pacing tsc
 * script: `mtl_host_setup` sets up the runtime one time and for each boot: the IOMMU on the kernel command-line, VFIO access, 2 MiB hugepages, the NIC ports (`mtl-ports.service`) and `mtl-manager.service`; `mtl_install.sh --quickstart` runs it with `MTL_PORTS`
 * script: `mtl_build_drivers.sh` adds a kernel hook that builds `ice` for each new kernel; `doc/getting_started/nic_drivers.md` replaces the two E800 driver pages
 * script: `mtl_install.sh --quickstart` sets up a new Ubuntu host in one command: packages, DPDK, the NIC drivers and MTL. `mtl_build_drivers.sh` also installs the in-tree `ixgbe` (E610, X540, X550). The Docker images build with `mtl_install.sh`

@@ -2,9 +2,9 @@
  * Copyright(c) 2026 Intel Corporation
  *
  * Pins what attach and a session visit of the TX video builder do around the bursts: the
- * burst variant attach selects for each format and level, the stamping rule pacing init
- * leaves after an RL training failure, and the RTCP visit step that answers receivers
- * before the burst.
+ * burst variant attach selects for each format and level, the TSN port attach refuses,
+ * the stamping rule pacing init leaves after an RL training failure, and the RTCP visit
+ * step that answers receivers before the burst.
  *
  * Run: ./build_unit/tests/unit/UnitTest --gtest_filter='*St20TxSessionVisit*'
  */
@@ -61,6 +61,30 @@ INSTANTIATE_TEST_SUITE_P(
     [](const ::testing::TestParamInfo<AttachCase>& info) {
       return std::string(info.param.name);
     });
+
+/* with TSN pacing, a port that requested no TX queue paces TSC, so a session there fails
+ * attach before it asks for a queue, rather than pace TSC */
+TEST_F(St20TxSessionVisitTest, TsnPortWithNoTxQueueRequestedFailsAttach) {
+  ut_txv_attach_out out;
+  ut_txv_set_attach_pacing(ctx_, UT_TXV_PACING_TSN, 0, 0, UT_TXV_PACING_TSC);
+  ASSERT_EQ(0, ut_txv_attach_select(ctx_, UT_TXV_ATTACH_ST20_FRAME, &out));
+  EXPECT_EQ(-EINVAL, out.ret);
+  EXPECT_FALSE(out.txq_requested);
+}
+
+TEST_F(St20TxSessionVisitTest, TsnPortWithTxQueueRequestedAsksForItsQueue) {
+  ut_txv_attach_out out;
+  ut_txv_set_attach_pacing(ctx_, UT_TXV_PACING_TSN, 1, 0, UT_TXV_PACING_TSN);
+  ASSERT_EQ(0, ut_txv_attach_select(ctx_, UT_TXV_ATTACH_ST20_FRAME, &out));
+  EXPECT_TRUE(out.txq_requested);
+}
+
+TEST_F(St20TxSessionVisitTest, TsnPortWithDeprecatedTxSessionsMaxAsksForItsQueue) {
+  ut_txv_attach_out out;
+  ut_txv_set_attach_pacing(ctx_, UT_TXV_PACING_TSN, 0, 1, UT_TXV_PACING_TSN);
+  ASSERT_EQ(0, ut_txv_attach_select(ctx_, UT_TXV_ATTACH_ST20_FRAME, &out));
+  EXPECT_TRUE(out.txq_requested);
+}
 
 /* a leg whose RL training fails falls back to TSC, and then both legs do: their
  * transmitters read every pkt's stamps, so the builder must stamp mid-frame pkts too */

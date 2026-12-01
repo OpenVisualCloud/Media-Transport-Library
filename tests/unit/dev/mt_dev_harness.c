@@ -971,6 +971,20 @@ void ut_dev_set_shared_txq(ut_dev_ctx* ctx) {
   ctx->impl.user_para.flags |= MTL_FLAG_SHARED_TX_QUEUE;
 }
 
+void ut_dev_set_tx_queues_cnt(ut_dev_ctx* ctx, enum mtl_port port, uint16_t cnt) {
+  ctx->impl.user_para.tx_queues_cnt[port] = cnt;
+}
+
+void ut_dev_set_tx_sessions_cnt_max(ut_dev_ctx* ctx, uint16_t cnt) {
+  ctx->impl.user_para.tx_sessions_cnt_max = cnt;
+}
+
+enum st21_tx_pacing_way ut_dev_if_pacing_way(ut_dev_ctx* ctx, enum mtl_port port,
+                                             enum st21_tx_pacing_way pacing) {
+  ctx->impl.user_para.pacing = pacing;
+  return dev_if_pacing_way(&ctx->impl, port);
+}
+
 void ut_dev_fail_tm_capabilities(ut_dev_ctx* ctx, int error) {
   ctx->fail_tm_capabilities_error = error;
 }

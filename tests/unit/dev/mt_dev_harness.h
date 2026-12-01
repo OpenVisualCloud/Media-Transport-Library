@@ -172,6 +172,11 @@ void ut_dev_enable_rxtx_simd_512(ut_dev_ctx* ctx);
 
 void ut_dev_set_pacing_port(ut_dev_ctx* ctx, bool iavf, enum st21_tx_pacing_way pacing);
 void ut_dev_set_shared_txq(ut_dev_ctx* ctx);
+void ut_dev_set_tx_queues_cnt(ut_dev_ctx* ctx, enum mtl_port port, uint16_t cnt);
+void ut_dev_set_tx_sessions_cnt_max(ut_dev_ctx* ctx, uint16_t cnt);
+/** The pacing mt_dev_if_init() gives port when the user asks for pacing. */
+enum st21_tx_pacing_way ut_dev_if_pacing_way(ut_dev_ctx* ctx, enum mtl_port port,
+                                             enum st21_tx_pacing_way pacing);
 /** Injects the rte_tm_capabilities_get() return; 0 keeps the port TM capable. */
 void ut_dev_fail_tm_capabilities(ut_dev_ctx* ctx, int error);
 /** Injects the rte_tm_node_add() return; 0 keeps the fake checking parent and id. */

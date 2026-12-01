@@ -1466,15 +1466,22 @@ static void tv_init_chain(struct mtl_main_impl* impl, struct st_tx_video_session
   }
 }
 
-/* each port's pacing way, as the system sets it; TSC for st22, whose pkts vary a frame */
-static void tv_init_pacing_ways(struct mtl_main_impl* impl,
-                                struct st_tx_video_session_impl* s, bool st22_frame) {
+/* each port's pacing way, as the system sets it; TSC for st22, whose pkts vary a frame.
+ * -EINVAL on a tsn port that requested no tx queue, which paces tsc */
+static int tv_init_pacing_ways(struct mtl_main_impl* impl,
+                               struct st_tx_video_session_impl* s, bool st22_frame) {
   for (int i = 0; i < s->ops.num_port; i++) {
     enum mtl_port port = mt_port_logic2phy(s->port_maps, i);
+    if (mt_user_tsn_no_txq(impl, port)) {
+      err("%s(%d), no tsn pacing on port %d, which requested no tx queue\n", __func__,
+          s->idx, port);
+      return -EINVAL;
+    }
     s->pacing_way[i] = st_tx_pacing_way(impl, port);
     if (st22_frame && s->pacing_way[i] == ST21_TX_PACING_WAY_RL)
       s->pacing_way[i] = ST21_TX_PACING_WAY_TSC;
   }
+  return 0;
 }
 
 /* the vsync, the sleep the scheduler may take between visits, and the start of each
@@ -1535,7 +1542,8 @@ int tv_attach(struct mtl_main_impl* impl, struct st_tx_video_sessions_mgr* mgr,
   ret = tv_init_ports(impl, s);
   if (ret < 0) return ret;
   tv_init_chain(impl, s, st22_frame);
-  tv_init_pacing_ways(impl, s, st22_frame);
+  ret = tv_init_pacing_ways(impl, s, st22_frame);
+  if (ret < 0) return ret;
 
   ret = tv_init_sw(impl, mgr, s, st22_frame_ops);
   if (ret < 0) {
