@@ -155,10 +155,34 @@ def test_st20p_pacing_way_auto(
     app.assert_pacing_way("rl")
 
 
+def _skip_unless_function_pair(host) -> None:
+    """Skip unless interfaces 0 and 1 are two functions of one PCI device, 0 the lower.
+
+    TX then runs on 1, never the device's first function, which owns the PHC on
+    CI's E810, E830 and E835, so the owner stays on ice.
+    """
+    nics = host.network_interfaces
+    if len(nics) < 2:
+        return  # get_mixed_interfaces_list_single skips
+    low, high = nics[0].pci_address, nics[1].pci_address
+    if (low.domain, low.bus, low.slot) != (high.domain, high.bus, high.slot) or (
+        low.func >= high.func
+    ):
+        pytest.skip(
+            f"interfaces 0 and 1 ({low.lspci}, {high.lspci}) are not two "
+            "functions of one PCI device, 0 the lower"
+        )
+
+
 # PTP and TSN pacing require the hardware PHC exposed by a PF. The ptp mark puts
 # the capture on the same timescale as the RTP timestamps; without it every
 # packet_ts_vs_rtp_ts measure is off by the PTP-to-realtime offset.
+#
+# TX PF on the second function; RX VF and capture on the first, the PHC owner.
+# Binding the owner to DPDK freezes the out-of-tree ice driver's cached PHC time
+# on the other function, which then stamps the capture a multiple of 2^32 ns off.
 @pytest.mark.ptp
+@pytest.mark.sniff_interface_index(0)
 @pytest.mark.parametrize("application", ["rxtxapp"])
 @pytest.mark.parametrize(
     "pacing_way",
@@ -185,10 +209,11 @@ def test_st20p_pacing_way_phc(
     """PHC-paced ways, which require a PF."""
     media_info, media_path = media_file
     host = list(hosts.values())[0]
+    _skip_unless_function_pair(host)
     config_params = dict(
         session_type="st20p",
         nic_port_list=setup_interfaces.get_mixed_interfaces_list_single(
-            tx_interface_type="PF", rx_interface_type="VF"
+            tx_interface_type="PF", rx_interface_type="VF", tx_index=1, rx_index=0
         ),
         source_ip=ip_pools.tx[0],
         destination_ip=ip_pools.rx[0],
