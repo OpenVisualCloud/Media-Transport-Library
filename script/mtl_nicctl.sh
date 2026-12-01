@@ -63,9 +63,10 @@ devbind_status() {
 }
 
 # Prints the value of field $2 (for example "if" or "drv") of the
-# dpdk-devbind.py status line that matches $1. Prints nothing if no line has it.
+# dpdk-devbind.py status line of BDF $1 (0000:af:00.0 or af:00.0). Prints nothing
+# if no line has it, or if the value is empty, as "if=" of a port with no network interface yet.
 devbind_field() {
-	{ dpdk-devbind.py -s | grep "$1.*$2" | sed -e "s/.*$2=//g" | awk '{print $1;}'; } || true
+	{ dpdk-devbind.py -s | grep -E "^(0000:)?$1 " | sed -n -e "s/.* $2=\([^ ]*\).*/\1/p" | head -n 1; } || true
 }
 
 iommu_check() {

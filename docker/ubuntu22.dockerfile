@@ -17,7 +17,8 @@ SHELL ["/bin/bash", "-ex", "-o", "pipefail", "-c"]
 
 # mtl_install.sh sets up the image as it sets up a host (doc/getting_started/build.md):
 # the build packages, DPDK and MTL. --quickstart also selects the NIC
-# drivers, which a container cannot load, so SETUP_BUILD_AND_INSTALL_DRIVERS=0.
+# drivers and the host runtime, which a container cannot set: so
+# SETUP_BUILD_AND_INSTALL_DRIVERS=0 and SETUP_HOST=0.
 # git gives the commit to the build, and setcap below needs libcap2-bin.
 RUN apt-get update -y && \
     apt-get install -y --no-install-recommends ca-certificates git libcap2-bin
@@ -25,7 +26,7 @@ RUN apt-get update -y && \
 COPY . "${MTL_REPO}"
 
 WORKDIR "${MTL_REPO}"
-RUN CICD_BUILD=1 SETUP_BUILD_AND_INSTALL_DRIVERS=0 ./script/mtl_install.sh --quickstart && \
+RUN CICD_BUILD=1 SETUP_BUILD_AND_INSTALL_DRIVERS=0 SETUP_HOST=0 ./script/mtl_install.sh --quickstart && \
     MTL_BUILD_AND_INSTALL=1 MTL_BUILD_AND_INSTALL_UNIT_TESTS=1 ./script/mtl_install.sh && \
     DESTDIR=/install ninja -C build install && \
     setcap 'cap_net_raw+ep' tests/tools/RxTxApp/build/RxTxApp && \

@@ -32,6 +32,11 @@ gtest runs fine.
   need it. There is no unprivileged mode.
 - An Intel E810/E830/E835 NIC. VFs are created automatically; do not create
   them by hand.
+- On a host that the [Quick Start](../getting_started/build.md#quick-start-one-command)
+  or `mtl_host_setup` set up, the framework stops `mtl-manager.service` for the
+  run and starts it again at the end: it runs its own MtlManager from
+  `.local_install`, and two MtlManager processes cannot share the socket
+  `/var/run/imtl/mtl_manager.sock`.
 - Test media, on NFS or generated locally (see below).
 - FFmpeg/GStreamer only if you run the integration suites — they are built
   into `.local_install`, not taken from the system packages.

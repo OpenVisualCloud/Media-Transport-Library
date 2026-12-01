@@ -32,7 +32,14 @@ Besides MTL Manager, it will also install a built-in XDP program for udp port fi
 
 ## Run
 
-To run the MTL Manager, execute:
+The host setup of the [Quick Start](../doc/getting_started/build.md#quick-start-one-command) (`mtl_host_setup`) runs the MTL Manager as the service `mtl-manager.service`, at each boot:
+
+```bash
+systemctl status mtl-manager.service
+sudo systemctl restart mtl-manager.service    # for example, after a new build
+```
+
+Without the service, run the MTL Manager in a second terminal:
 
 ```bash
 sudo MtlManager

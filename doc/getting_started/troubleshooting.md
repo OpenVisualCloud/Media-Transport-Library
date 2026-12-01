@@ -1,6 +1,6 @@
 # Troubleshooting and FAQ
 
-This page holds the known problems of the [Build Guide](build.md), the [E800 Series Driver Guide](e800_series_drivers.md) and the [Run Guide](run.md), and the answers to frequent questions.
+This page holds the known problems of the [Build Guide](build.md), the [NIC Driver Guide](nic_drivers.md) and the [Run Guide](run.md), and the answers to frequent questions.
 Find the error message that you see, then do the steps of its section.
 
 If a problem stays, collect the status of the host and attach the `.tar` file to your issue report:
@@ -194,18 +194,20 @@ See [section 1.4](#14-the-kernel-header-files-are-missing).
 
 ### 2.4. The DDP Package Is Older Than 1.3.35.0
 
-See [Earlier E800 Drivers and DDP Packages](e800_legacy.md#2-a-ddp-package-older-than-13350).
+See [The DDP Package](nic_drivers.md#22-the-ddp-package).
 
 ## 3. Run Problems
 
 ### 3.1. The Port Is Not Bound to the DPDK PMD
 
-The following error indicates that the port driver is not configured to DPDK PMD mode. Please run mtl_nicctl.sh to configure it:
+The following error indicates that the port driver is not configured to DPDK PMD mode:
 
 ```text
 ST: st_dev_get_socket, failed to locate 0000:86:20.0
 ST: st_dev_get_socket, please make sure the driver of 0000:86:20.0 is configured to DPDK PMD
 ```
+
+Run `mtl_host_setup --check` to see the ports that MTL uses. Give the port to `mtl_host_setup --port <BDF>`, or bind it by hand, as [Bind the NIC Ports to DPDK](run.md#4-bind-the-nic-ports-to-dpdk) tells. For an E810 or E830, give the application a VF, not the PF.
 
 ### 3.2. No Hugepages
 
@@ -216,7 +218,7 @@ EAL: FATAL: Cannot get hugepage information.
 EAL: Cannot get hugepage information.
 ```
 
-This error message usually indicates that the mbuf pool creation has failed due to insufficient huge pages. Please try to allocate more huge pages.
+This error message usually indicates that the mbuf pool creation has failed due to insufficient huge pages. Please try to allocate more huge pages, for example with `MTL_HUGEPAGES=4096 mtl_host_setup`. `mtl_host_setup` keeps them after a reboot, see [Set Up Hugepages](run.md#5-set-up-hugepages).
 
 ```text
 ST: st_init, mbuf_pool create fail
@@ -224,7 +226,7 @@ ST: st_init, mbuf_pool create fail
 
 ### 3.3. No Access to the VFIO Device
 
-If you encounter the following error message, do section 3 of the [Run Guide](run.md#3-give-your-user-access-to-vfio): create the group `vfio` and add your user to it:
+If you encounter the following error message, run `mtl_host_setup`, or do section 3 of the [Run Guide](run.md#3-give-your-user-access-to-vfio) by hand: create the group `vfio` and add your user to it. Then log in again:
 
 ```text
 EAL: Cannot open /dev/vfio/147: Permission denied
@@ -251,7 +253,9 @@ EAL: 0000:af:01.0 DMA remapping failed, error 12 (Cannot allocate memory)
 EAL: Requested device 0000:af:01.0 cannot be used
 ```
 
-Please increase the value of RLIMIT_MEMLOCK. Below is an example to enable unlimited RLIMIT_MEMLOCK.
+`mtl_host_setup` gives the group `vfio` unlimited locked memory (`/etc/security/limits.d/90-mtl-memlock.conf`). Log in again after it adds your user to the group.
+
+Without `mtl_host_setup`, increase the value of RLIMIT_MEMLOCK. Below is an example to enable unlimited RLIMIT_MEMLOCK.
 
 Edit `/etc/security/limits.conf` file, append below two lines at the end of the file, change <USER> to the username currently logged in:
 ```text
@@ -314,6 +318,8 @@ sudo ipcrm -m <shmid>
 
 ### 4.1. How Do I Find the BDF of a Port That MTL Can Use?
 
+`mtl_host_setup --check` shows the ports that the host setup gives MTL. To see all the ports:
+
 ```bash
 dpdk-devbind.py -s
 ```
@@ -334,21 +340,26 @@ Network devices using DPDK-compatible driver
 ### 4.2. How Do I Bind a Port Back to the Kernel Driver?
 
 ```bash
-sudo ./script/mtl_nicctl.sh bind_kernel 0000:af:00.0
+sudo mtl_nicctl bind_kernel 0000:af:00.0
 ```
+
+For an E810 or E830 PF with VFs, use `disable_vf` instead of `bind_kernel`. If the port is in `/etc/mtl/host.conf`, also delete its line: else `mtl-ports.service` binds it to DPDK again at the next boot.
+`mtl_nicctl` is in `/usr/local/bin` after the build. In the source tree, it is `./script/mtl_nicctl.sh`.
 
 ### 4.3. How Do I Bind a PF to the DPDK PMD?
 
 ```bash
-sudo ./script/mtl_nicctl.sh bind_pmd 0000:af:00.0
+sudo mtl_nicctl bind_pmd 0000:af:00.0
 ```
+
+The port goes back to the kernel driver at the next boot. To bind it at each boot, use `mtl_host_setup --port 0000:af:00.0` (for an E810 or E830 PF, this makes VFs).
 
 ### 4.4. How Do I Create Trusted VFs?
 
 To allow privileged usage in use cases that require Trusted Virtual Functions (VFs), you can utilize the following command:
 
 ```bash
-sudo ./script/mtl_nicctl.sh create_tvf 0000:af:00.0
+sudo mtl_nicctl create_tvf 0000:af:00.0
 ```
 
 If you need to control the Trusted setting on a per-VF basis, you can use the following example command:

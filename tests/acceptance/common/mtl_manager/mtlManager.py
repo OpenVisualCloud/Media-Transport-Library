@@ -29,6 +29,28 @@ class MtlManager:
             exe = MTL_MANAGER_EXE
         self.cmd = f"sudo {exe}"
         self.mtl_manager_process = None
+        # A host set up by mtl_host_setup runs MtlManager as mtl-manager.service.
+        # The suite runs the MtlManager of the build under test instead: it stops
+        # the service while it runs, and starts it again in stop().
+        self.service_was_active = False
+
+    def _stop_service(self):
+        connection = self.host.connection
+        result = connection.execute_command(
+            "systemctl is-active -q mtl-manager.service", expected_return_codes=None
+        )
+        if result.return_code == 0:
+            logger.info("Stopping mtl-manager.service for the run of the suite")
+            connection.execute_command("sudo systemctl stop mtl-manager.service")
+            self.service_was_active = True
+
+    def _restart_service(self):
+        if self.service_was_active:
+            logger.info("Starting mtl-manager.service again")
+            self.host.connection.execute_command(
+                "sudo systemctl start mtl-manager.service", expected_return_codes=None
+            )
+            self.service_was_active = False
 
     def start(self):
         """
@@ -38,6 +60,7 @@ class MtlManager:
         if not self.mtl_manager_process or not self.mtl_manager_process.running:
             connection = self.host.connection
             try:
+                self._stop_service()
                 logger.info(f"Running command on host {self.host.name}: {self.cmd}")
                 self.mtl_manager_process = connection.start_process(
                     self.cmd, stderr_to_stdout=True
@@ -46,6 +69,7 @@ class MtlManager:
                 if not self.mtl_manager_process.running:
                     err = self.mtl_manager_process.stderr_text
                     logger.error(f"MtlManager failed to start. Error output:\n{err}")
+                    self._restart_service()
                     return False
                 logger.info(
                     f"MtlManager started with PID {self.mtl_manager_process.pid}."
@@ -53,6 +77,7 @@ class MtlManager:
                 return True
             except ConnectionCalledProcessError as e:
                 logger.error(f"Failed to start MtlManager: {e}")
+                self._restart_service()
                 return False
         else:
             logger.info("MtlManager is already running.")
@@ -74,6 +99,7 @@ class MtlManager:
                 logger.info("Stopping MtlManager via direct kill (fast path)...")
                 self.mtl_manager_process.kill(wait=2)
                 logger.info("MtlManager stopped successfully.")
+                self._restart_service()
                 return
             except Exception as e:
                 logger.warning(
@@ -88,3 +114,4 @@ class MtlManager:
             logger.info("MtlManager stopped (via pkill).")
         except ConnectionCalledProcessError as e:
             logger.error(f"Failed to stop MtlManager via pkill: {e}")
+        self._restart_service()

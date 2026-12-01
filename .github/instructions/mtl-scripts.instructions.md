@@ -89,7 +89,7 @@ another layer.
 
 | Layer | When | Who does it |
 | --- | --- | --- |
-| **Host** | Once, and again after each boot | Not CI. On the fleet: the runner watchdog. By hand: `script/mtl_install.sh`, `.github/scripts/acceptance_setup.sh`, the `mtl-system-setup` MCP server. |
+| **Host** | Once, and again after each boot | Not CI. On the fleet: the runner watchdog. By hand: `script/mtl_install.sh`, `script/mtl_host_setup.sh` (it keeps its parts for each boot), `.github/scripts/acceptance_setup.sh`, the `mtl-system-setup` MCP server. |
 | **Test cycle** | At the start of each CI job, before the first test | CI: the `validate-host` action, and the `ci:` tasks that each test job runs before its tests. |
 | **Test** | Before one test or suite, undone after it | The test harness: `.github/scripts/gtest.sh`, the pytest fixtures, `tests/integration_tests/noctx/run.sh`. |
 
@@ -97,12 +97,13 @@ another layer.
 | --- | --- | --- |
 | Packages, build tools, `python3-venv` | Host | watchdog, `mtl_install.sh`, `script/mtl_install_dependencies.sh` |
 | Kernel release and headers | Host | watchdog |
-| Kernel command line: `intel_iommu=on iommu=pt`, hugepage size | Host | watchdog, GRUB |
+| Kernel command line: `intel_iommu=on iommu=pt`, hugepage size | Host | watchdog, GRUB, `mtl_host_setup.sh` (IOMMU only) |
 | CPU isolation on the command-line (`isolcpus`, `nohz_full`, `rcu_nocbs`), when a host needs it | Host | GRUB |
-| Hugepage reservation per NUMA node, the `/dev/hugepages` mount | Host | watchdog, `acceptance_setup.sh`, `hugepages_set` MCP tool |
+| Hugepage reservation per NUMA node, the `/dev/hugepages` mount | Host | watchdog, `acceptance_setup.sh`, `hugepages_set` MCP tool, `mtl_host_setup.sh` (2 MiB pages, kept for each boot) |
 | CPU governor `performance` | Host | watchdog, `acceptance_setup.sh` |
 | Turbo | Host | BIOS; the performance fixture warns when it is off |
-| `vfio` and `vfio-pci` loaded at boot, `/dev/vfio` udev rule, memlock limit | Host | watchdog |
+| `vfio` and `vfio-pci` loaded at boot, `/dev/vfio` udev rule, memlock limit | Host | watchdog, `mtl_host_setup.sh` |
+| NIC ports of a user host on `vfio-pci` at each boot, `mtl-manager.service` | Host | `mtl_host_setup.sh` (`mtl-ports.service`). Not on the fleet: there the Test layer binds the ports |
 | `net.core.rmem_max` for the kernel socket datapath | Host | watchdog, `acceptance_setup.sh` |
 | NFS media at `/mnt/media` | Host | watchdog, `acceptance_setup.sh` |
 | SSH key and the login of the suite to the host itself | Host | watchdog, `acceptance_setup.sh` |
@@ -121,7 +122,7 @@ another layer.
 | Owner of the `/dev/vfio` nodes for the test account | Test | `Nicctl.grant_vfio_access` |
 | C-state limit (`/dev/cpu_dma_latency`), for a test that needs it | Test | the fixture of that test (no test needs it yet) |
 | CPU isolation for NoCtx | Test | `tests/tools/isolate/isolate.sh` |
-| MtlManager, `ptp4l`/`phc2sys`, interface addresses, packet capture | Test | pytest fixtures |
+| MtlManager, `ptp4l`/`phc2sys`, interface addresses, packet capture | Test | pytest fixtures. When `mtl-manager.service` runs, the MtlManager fixture stops it for the run and starts it again at the end |
 
 Rules that follow from the table:
 

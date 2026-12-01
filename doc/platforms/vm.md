@@ -10,6 +10,8 @@ We use kvm as hypervisor, as the newer qemu-kvm and kernel support ptp_kvm featu
 
 ### 1.2. Enable IOMMU
 
+`mtl_host_setup` does this step, see [The Host Setup](../getting_started/run.md#1-the-host-setup). By hand:
+
 ```bash
 sudo grubby --update-kernel=ALL --args="intel_iommu=on iommu=pt"
 sudo reboot
@@ -24,7 +26,7 @@ sudo yum install virt-manager
 
 ### 1.4. Install the ICE driver
 
-Please refer to the driver update section in [Intel® E800 Series Ethernet Adapters driver guide](../getting_started/e800_series_drivers.md).
+See the [NIC Driver Guide](../getting_started/nic_drivers.md).
 
 ### 1.5. Create VFs
 
@@ -38,6 +40,8 @@ for vf in /sys/class/net/<interface>/device/virtfn*; do echo 512 > "$vf/rss_lut_
 ```
 
 Set the RSS LUT before the VM starts: the driver in the VM takes it when it resets the VF at start. A VF created again starts with the 64-entry LUT and at most 16 queue pairs.
+
+These VFs do not stay after a reboot. `mtl_host_setup --port <PF BDF>` makes them at each boot, with the 512-entry RSS LUT, and binds them to `vfio-pci`.
 
 ### 1.6. Create a VM
 
@@ -137,6 +141,8 @@ edit vm0
 (Ubuntu 20.04 )
 
 ### 2.1. Setup build env, refer to build.md
+
+In a VM with Ubuntu 22.04 or later, the [Quick Start](../getting_started/build.md#quick-start-one-command) also sets up the VFs that the VM gets: `MTL_PORTS=auto` takes each iavf VF with no IP address. The VM needs the virtual IOMMU of section 1.8.
 
 ### 2.2. PTP setup for VM
 

@@ -18,7 +18,7 @@ Instance example:
 
 ### 2.1. Build and install DPDK & Media Transport Library
 
-Refer to CentOS part of [build.md](../getting_started/build.md).
+Do the [Step by Step](../getting_started/build.md#step-by-step) build of the Build Guide, with the packages of [CentOS Stream, RHEL, Rocky Linux and Arch Linux](../getting_started/build.md#centos-stream-rhel-rocky-linux-and-arch-linux). The Quick Start runs on Ubuntu only.
 
 ### 2.2. Apply vfio-pci patches
 
@@ -32,7 +32,7 @@ sudo get-vfio-with-wc.sh
 
 ## 3. IOMMU Setting
 
-If you use bare metal, you can turn on IOMMU refer to [run.md](../getting_started/run.md).
+If you use bare metal, `mtl_host_setup` turns on the IOMMU, see [The Host Setup](../getting_started/run.md#1-the-host-setup).
 
 If you use VM, set NO-IOMMU mode for vfio after each boot.
 
@@ -72,7 +72,7 @@ dpdk-devbind.py -s
 
 > If no IOMMU support(.nxlarge instance), you have to run it under root user.
 
-Refer to [run.md](../getting_started/run.md) after section 3.2.
+Set up the [hugepages](../getting_started/run.md#5-set-up-hugepages) and the [MtlManager](../getting_started/run.md#6-start-the-mtlmanager), then see [Run the Sample Application](../getting_started/run.md#7-run-the-sample-application) of the Run Guide.
 
 For single video stream whose bandwidth is grater than 5 Gbps (4k 30fps), arg `--multi_src_port` is needed in Tx app, see 7.3.
 

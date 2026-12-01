@@ -259,7 +259,7 @@ Some setups need more components. Add each component to `mtl_install_dependencie
 
 | Component | Packages | Build and install |
 | --- | --- | --- |
-| Intel E810/E830 out-of-tree driver | `./script/mtl_install_dependencies.sh ice` | `./script/mtl_build_drivers.sh --driver ice`, see the [E800 Series Driver Guide](e800_series_drivers.md) |
+| Intel E810/E830 out-of-tree driver | `./script/mtl_install_dependencies.sh ice` | `./script/mtl_build_drivers.sh --driver ice`, see the [NIC Driver Guide](nic_drivers.md) |
 | AF_XDP data path (xdp-tools and libbpf), experimental | `./script/mtl_install_dependencies.sh ebpf_xdp` | `./script/mtl_build_ebpf_xdp.sh`, see the [XDP guide](../experimental/xdp.md) |
 | SVT JPEG XS ST 2110-22 plugin | `./script/mtl_install_dependencies.sh jpegxs` | `./script/mtl_build_jpegxs.sh`, see the [Plugin Guide](../features/plugin.md) |
 | ST 2110-22 avcodec plugin | `./script/mtl_install_dependencies.sh avcodec` | `./script/mtl_build_st22_avcodec_plugin.sh`, see the [avcodec plugin guide](../../plugins/st22_avcodec/README.md) |

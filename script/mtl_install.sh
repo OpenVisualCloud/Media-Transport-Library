@@ -17,7 +17,7 @@ install_template="${script_folder}/mtl_install_template.env"
 
 # The steps of a new host, which --quickstart selects. A value that the caller
 # set, also 0, stays: record them before the defaults below set each one.
-quickstart_options="SETUP_ENVIRONMENT SETUP_BUILD_AND_INSTALL_DPDK SETUP_BUILD_AND_INSTALL_DRIVERS MTL_BUILD_AND_INSTALL"
+quickstart_options="SETUP_ENVIRONMENT SETUP_BUILD_AND_INSTALL_DPDK SETUP_BUILD_AND_INSTALL_DRIVERS MTL_BUILD_AND_INSTALL SETUP_HOST"
 quickstart_set_by_caller=""
 for _option in ${quickstart_options}; do
 	[ -z "${!_option+set}" ] || quickstart_set_by_caller+=" ${_option}"
@@ -47,6 +47,12 @@ export MTL_INSTALL_PREFIX
 : "${MTL_BUILD_AND_INSTALL_UNIT_TESTS:=0}"
 : "${MTL_BUILD_AND_INSTALL_DOCKER:=0}"
 : "${MTL_BUILD_AND_INSTALL_DOCKER_MANAGER:=0}"
+
+# After MTL: the runtime of the host (mtl_host_setup.sh), with the NIC ports
+# of MTL_PORTS.
+: "${SETUP_HOST:=0}"
+: "${MTL_PORTS:=}"
+export MTL_PORTS
 
 # After MTL build
 : "${ECOSYSTEM_BUILD_AND_INSTALL_FFMPEG_PLUGIN:=0}"
@@ -103,12 +109,13 @@ setup_flags=(
 	"TOOLS_BUILD_AND_INSTALL_MTL_CPU_EMULATOR|tool|Build the SMI emulator of the scheduler (tools/sch_smi_emulate)."
 	"TOOLS_BUILD_AND_INSTALL_SET_TAI_OFFSET|tool|Build set_tai_offset (tools/set_tai_offset)."
 	"TOOLS_RUN_SET_TAI_OFFSET|tool|Run set_tai_offset as root: set the TAI offset of the kernel to 37 s. Builds it first if needed."
+	"SETUP_HOST|runtime|Set up the runtime (mtl_host_setup.sh): the IOMMU, VFIO access, hugepages, the ports of MTL_PORTS and the MtlManager service. Each part stays after a reboot."
 	"CICD_BUILD|ci|Non-interactive mode for CI and containers: stop at the first failed package install."
 )
 
 # The prefixes of the option names. An exported variable with one of them that
 # is not an option is a typing error: the script stops instead of ignoring it.
-option_prefixes="SETUP_ENVIRONMENT SETUP_BUILD_AND_INSTALL_ MTL_BUILD_AND_INSTALL ECOSYSTEM_BUILD_ PLUGIN_BUILD_AND_INSTALL_ HOOK_ TOOLS_BUILD_AND_INSTALL_ TOOLS_RUN_ CICD_BUILD"
+option_prefixes="SETUP_ENVIRONMENT SETUP_HOST SETUP_BUILD_AND_INSTALL_ MTL_BUILD_AND_INSTALL ECOSYSTEM_BUILD_ PLUGIN_BUILD_AND_INSTALL_ HOOK_ TOOLS_BUILD_AND_INSTALL_ TOOLS_RUN_ CICD_BUILD"
 
 print_group() {
 	local group="$1" entry var rest
@@ -142,8 +149,10 @@ installs into the system. In CI, run it with 'sudo -E'.
 OPTIONS:
 	-h, --help	Show this help message
 	-q, --quickstart	Set up a new host: the build packages, DPDK, the NIC
-			drivers and MTL (SETUP_ENVIRONMENT, SETUP_BUILD_AND_INSTALL_DPDK,
-			SETUP_BUILD_AND_INSTALL_DRIVERS, MTL_BUILD_AND_INSTALL). An option
+			drivers, MTL and the runtime (SETUP_ENVIRONMENT,
+			SETUP_BUILD_AND_INSTALL_DPDK, SETUP_BUILD_AND_INSTALL_DRIVERS,
+			MTL_BUILD_AND_INSTALL, SETUP_HOST). Give the NIC ports in
+			MTL_PORTS. An option
 			that you set yourself stays: 0 leaves its step out, and 1 adds
 			a step, such as ECOSYSTEM_BUILD_AND_INSTALL_FFMPEG_PLUGIN=1
 	-n, --dry-run	Check the options, print the steps that they select, in
@@ -183,10 +192,17 @@ $(print_group binding)
 TOOL OPTIONS:
 $(print_group tool)
 
+RUNTIME OPTIONS (last):
+$(print_group runtime)
+
 CI OPTIONS:
 $(print_group ci)
 
 ENVIRONMENT:
+	MTL_PORTS
+		The NIC ports of SETUP_HOST, separated by spaces or commas: an
+		E810 or E830 PF gets 6 VFs, BDF:N gives N; another port goes to
+		the DPDK PMD itself. See mtl_host_setup.sh -h.
 	MTL_INSTALL_PREFIX
 		Install MTL into this directory, and each other component into a
 		directory beside it, instead of /usr/local. The path must have no
@@ -212,8 +228,8 @@ EXIT STATUS:
 	status of the step that failed.
 
 EXAMPLES:
-	# A new Ubuntu host: packages, DPDK, the NIC drivers and MTL
-	${script_name} --quickstart
+	# A new Ubuntu host, with an E810 port for MTL: then reboot if it says so
+	MTL_PORTS=0000:af:00.0 ${script_name} --quickstart
 
 	# The same, and FFmpeg with the MTL devices; no NIC driver (Secure Boot)
 	ECOSYSTEM_BUILD_AND_INSTALL_FFMPEG_PLUGIN=1 SETUP_BUILD_AND_INSTALL_DRIVERS=0 ${script_name} --quickstart
@@ -313,6 +329,11 @@ main() {
 			for var in ${quickstart_options}; do
 				[[ " ${quickstart_set_by_caller} " == *" ${var} "* ]] || printf -v "${var}" 1
 			done
+			# An install into a prefix keeps out of the system: no host setup,
+			# whose boot service needs the tools in the system (build.sh).
+			if [ -n "${MTL_INSTALL_PREFIX}" ] && [[ " ${quickstart_set_by_caller} " != *" SETUP_HOST "* ]]; then
+				SETUP_HOST=0
+			fi
 			;;
 		*)
 			log_error "Unexpected argument: $1. The environment variables select the work; see '${script_name} -h'."
@@ -646,6 +667,15 @@ main() {
 	fi
 
 	{ set +x; } 2>/dev/null
+	if [ "${SETUP_HOST}" == "1" ]; then
+		log_info "$STEP Host setup: IOMMU, VFIO access, hugepages, ports ${MTL_PORTS:-(none)}, MtlManager service"
+		bash "${root_folder}/script/mtl_host_setup.sh" || {
+			log_error "MTL is installed, but the host setup stopped (see above). Fix the cause and run 'mtl_host_setup', or leave it out with SETUP_HOST=0."
+			exit 1
+		}
+		STEP=$((STEP + 1))
+	fi
+
 	log_info "Enabled setup options:"
 	print_selected
 

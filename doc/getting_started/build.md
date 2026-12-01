@@ -1,42 +1,70 @@
 # Build Guide
 
-This guide builds and installs the Media Transport Library (MTL) on Linux. On Ubuntu, one command does it: see the [Quick Start](#quick-start-one-command). On another distribution, or to do each step yourself, see [Step by Step](#step-by-step). For Windows, see the [Windows Build Guide](../platforms/build_WIN.md).
+This guide builds and installs the Media Transport Library (MTL) on Linux, and sets up the host to run it. On Ubuntu, one command does it: see the [Quick Start](#quick-start-one-command). On another distribution, or to do each step yourself, see [Step by Step](#step-by-step). For Windows, see the [Windows Build Guide](../platforms/build_WIN.md).
 
 ## Quick Start: One Command
 
-On Ubuntu 22.04, 24.04 or 26.04:
+### Before You Start
+
+1. In the BIOS, turn on VT-d (Intel) or AMD-Vi (AMD), and SR-IOV for an E810 or E830. In a VM, the hypervisor must give a virtual IOMMU and pass the NIC or its VF through. This is the one step that no script can do.
+2. Use Ubuntu 22.04, 24.04 or 26.04. For another distribution, see [Step by Step](#step-by-step).
+3. Know which NIC ports MTL gets. `MTL_PORTS=auto` takes each Intel port that the host does not use (no IP address, no default route, not in a bridge or a bond). To give the ports yourself, find their PCI addresses with `lspci -D | grep -i ethernet`, and never give the port of your SSH connection.
+
+### Install and Set Up the Host
 
 ```bash
 sudo apt-get install -y git
 git clone https://github.com/OpenVisualCloud/Media-Transport-Library.git
 cd Media-Transport-Library
-./script/mtl_install.sh --quickstart
+MTL_PORTS=auto ./script/mtl_install.sh --quickstart     # or MTL_PORTS=0000:af:00.0,0000:af:00.1
+sudo reboot                                             # only when the script tells you to
 ```
 
 The script asks for your `sudo` password, and then:
 
 1. installs the build packages;
 2. builds DPDK with the MTL patches, and installs it into `/usr/local`;
-3. installs the kernel driver of each supported NIC: `ice` 2.7.6 for the Intel® E810 and E830, built from source and loaded, and the drivers of the kernel for the others: `igc` for the I225 and I226, and `ixgbe` for the E610, X540 and X550;
-4. builds MTL, the sample applications, RxTxApp and the MtlManager, and installs them into `/usr/local`.
+3. installs the kernel driver of each supported NIC: `ice` 2.7.6 for the Intel® E810 and E830, built from source and loaded, and the drivers of the kernel for the others: `igc` for the I225 and I226, and `ixgbe` for the E610, X540 and X550. A kernel update builds `ice` again by itself;
+4. builds MTL, the sample applications, RxTxApp and the MtlManager, and installs them into `/usr/local`;
+5. sets up the host (`mtl_host_setup`): the IOMMU on the kernel command-line, VFIO access for your user, hugepages, the NIC ports on the DPDK PMD (an E810 or E830 port gets 6 VFs) and the MtlManager service. Each boot does it again.
 
-Then set up the NIC ports and run a sample: see the [Run Guide](run.md).
+It tells you to reboot when it changed the kernel command-line. After the reboot, the host is ready. Check it:
+
+```bash
+mtl_host_setup --check
+```
+
+The [Run Guide](run.md#1-the-host-setup) tells what the setup did, and how to add a port later.
+
+### Send a First Stream
+
+The samples need no input file. With two of the ports that `mtl_host_setup --check` shows, for example two VFs:
+
+```bash
+./build/app/RxSt20PipelineSample --p_port 0000:af:01.1 --p_sip 192.168.85.80 --p_rx_ip 239.168.85.20 &
+./build/app/TxSt20PipelineSample --p_port 0000:af:01.0 --p_sip 192.168.85.60 --p_tx_ip 239.168.85.20
+```
+
+Stop them with Ctrl+C. The receiver prints `received frames <N>`. Then see [Run the Sample Application](run.md#7-run-the-sample-application).
 
 ### Common Options
 
-Put an option before the command. Each one is `0` (off) or `1` (on):
+Put an option before the command:
 
 ```bash
-ECOSYSTEM_BUILD_AND_INSTALL_FFMPEG_PLUGIN=1 ./script/mtl_install.sh --quickstart
+ECOSYSTEM_BUILD_AND_INSTALL_FFMPEG_PLUGIN=1 MTL_PORTS=auto ./script/mtl_install.sh --quickstart
 ```
 
 | Option | What it does |
 | --- | --- |
+| `MTL_PORTS=0000:af:00.0,0000:af:00.1` | The NIC ports for MTL, or `auto`. `0000:af:00.0:4` gives an E810 or E830 PF 4 VFs, not 6. Without it, the setup gives MTL no port; add one later with `mtl_host_setup --port` |
 | `ECOSYSTEM_BUILD_AND_INSTALL_FFMPEG_PLUGIN=1` | Also builds FFmpeg with the MTL input and output devices |
 | `ECOSYSTEM_BUILD_AND_INSTALL_GSTREAMER_PLUGIN=1` | Also builds the MTL GStreamer plugins |
 | `PLUGIN_BUILD_AND_INSTALL_JPEGXS=1` | Also builds SVT JPEG XS and its ST 2110-22 plugin |
 | `SETUP_BUILD_AND_INSTALL_EBPF_XDP=1` | Also builds the AF_XDP backend (experimental) |
+| `MTL_HUGEPAGES=4096` | More hugepages of 2 MiB than the 2048 of the setup |
 | `SETUP_BUILD_AND_INSTALL_DRIVERS=0` | Installs no NIC driver. Use it on a host with Secure Boot, where the kernel refuses the `ice` module that the script builds, and in a container |
+| `SETUP_HOST=0` | Builds only, and changes no host setting. Use it in a container, or to set up the host later with `mtl_host_setup` |
 | `MTL_INSTALL_PREFIX=$PWD/.local_install/mtl` | Installs into `.local_install` instead of `/usr/local`, with no `sudo`, see [Install into a Predefined Directory](build_advanced.md#1-install-into-a-predefined-directory) |
 
 `./script/mtl_install.sh --quickstart --dry-run` shows the steps and changes nothing.
@@ -139,5 +167,5 @@ The [Advanced Build Guide](build_advanced.md) holds the options that the steps a
 
 ## Next Steps
 
-1. Set up the host and run a sample application: [Run Guide](run.md). Its section 2 tells which driver each NIC needs; the Quick Start installed them.
-2. For an Intel E810 or E830 NIC, check the DDP package and the firmware: [E800 Series Driver Guide](e800_series_drivers.md). For an Intel I226-V, see the [I226-V Guide](i226.md).
+1. Set up the host and run a sample application: [Run Guide](run.md). The Quick Start did the host setup already.
+2. The [NIC Driver Guide](nic_drivers.md) tells which driver each NIC uses, and the few cases where you must act. For an Intel I226-V, see the [I226-V Guide](i226.md).

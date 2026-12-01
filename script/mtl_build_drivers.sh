@@ -172,9 +172,48 @@ build_ice() {
 	elif [[ "${BUILD_ONLY}" == "true" ]]; then
 		log_success "Built ${script_folder}/ice-${ICE_VER}/src/ice.ko"
 	else
+		install_ice_kernel_hook "ice-${ICE_VER}"
 		rm -rf "ice-${ICE_VER}"
 		log_success "ICE driver ${ICE_VER} installed and loaded"
 	fi
+}
+
+# A new kernel needs its own build of the out-of-tree ice, and Intel gives no
+# DKMS package. Keep the patched source tree and a kernel hook that builds it
+# for each kernel that the package manager installs: Debian and Ubuntu run
+# /etc/kernel/postinst.d for the kernel, and /etc/kernel/header_postinst.d when
+# its headers come later. A failed build never stops the kernel install.
+ICE_SRC_ARCHIVE=/var/lib/mtl/ice-src.tar.gz
+install_ice_kernel_hook() {
+	local tree=$1 dir
+	[[ -d /etc/kernel/postinst.d ]] || return 0
+	make -C "${tree}/src" clean >/dev/null
+	as_root mkdir -p "${ICE_SRC_ARCHIVE%/*}"
+	tar -czf - "${tree}" | as_root tee "${ICE_SRC_ARCHIVE}" >/dev/null
+	for dir in /etc/kernel/postinst.d /etc/kernel/header_postinst.d; do
+		as_root mkdir -p "${dir}"
+		as_root tee "${dir}/zz-mtl-ice" >/dev/null <<EOF
+#!/bin/sh
+# MTL (${script_name}): build the out-of-tree ice driver for a new kernel.
+ver="\$1"
+src=${ICE_SRC_ARCHIVE}
+[ -n "\$ver" ] && [ -f "\$src" ] || exit 0
+# Without the headers, the hook of the headers package runs this again.
+[ -d "/lib/modules/\$ver/build" ] || exit 0
+ls /lib/modules/"\$ver"/updates/drivers/net/ethernet/intel/ice/ice.ko* >/dev/null 2>&1 && exit 0
+log="/var/log/mtl-ice-\$ver.log"
+tmp=\$(mktemp -d)
+if tar -xzf "\$src" -C "\$tmp" && make -C "\$tmp"/ice-*/src BUILD_KERNEL="\$ver" install >"\$log" 2>&1; then
+	echo "MTL: built the ice driver for \$ver"
+else
+	echo "MTL: the ice build for \$ver failed, see \$log" >&2
+fi
+rm -rf "\$tmp"
+exit 0
+EOF
+		as_root chmod 0755 "${dir}/zz-mtl-ice"
+	done
+	log_info "Installed the kernel hook zz-mtl-ice: each new kernel gets ice ${ICE_VER}"
 }
 
 # build_intree <module> <NICs>: install the kernel package that holds the in-tree

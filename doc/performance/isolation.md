@@ -237,11 +237,13 @@ These are useful on shared or busy systems where dedicating isolated cores is no
 
 ### 3.2. Multi-Process Deployment
 
-When running multiple MTL instances, use the **MTL Manager** service to prevent lcore conflicts:
+When running multiple MTL instances, use the **MTL Manager** service to prevent lcore conflicts. `mtl_host_setup` runs it as `mtl-manager.service`. Check that it runs:
 
 ```bash
-sudo MtlManager
+systemctl is-active mtl-manager.service
 ```
+
+Without the service, run `sudo MtlManager` in a second terminal.
 
 Each MTL instance requests a free core from the Manager. See the [Manager Guide](../../manager/README.md) and [Run Guide, section 6](../getting_started/run.md#6-start-the-mtlmanager) for details.
 

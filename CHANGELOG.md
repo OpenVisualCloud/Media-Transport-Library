@@ -1,5 +1,7 @@
 # Changelog
 
+* script: `mtl_host_setup` sets up the runtime one time and for each boot: the IOMMU on the kernel command-line, VFIO access, 2 MiB hugepages, the NIC ports (`mtl-ports.service`) and `mtl-manager.service`; `mtl_install.sh --quickstart` runs it with `MTL_PORTS`
+* script: `mtl_build_drivers.sh` adds a kernel hook that builds `ice` for each new kernel; `doc/getting_started/nic_drivers.md` replaces the two E800 driver pages
 * script: `mtl_install.sh --quickstart` sets up a new Ubuntu host in one command: packages, DPDK, the NIC drivers and MTL. `mtl_build_drivers.sh` also installs the in-tree `ixgbe` (E610, X540, X550). The Docker images build with `mtl_install.sh`
 * script: deprecated: each old script name of `script/` (`nicctl.sh`, `build_dpdk.sh`, `common.sh`, ...) stays for two releases as a stub that warns on stderr and runs the `mtl_` script with the same arguments and exit code. `script/README.md` "Old names" lists each pair
 * script: `mtl_build_ffmpeg_plugin.sh` stops before the install when the prefix holds the libraries of another FFmpeg release with the same major versions, such as an FFmpeg 7.1 of the user in `/usr/local`: `ldconfig` selected those, and the installed FFmpeg 7.0 had no MTL device. Use `-p` for another directory
