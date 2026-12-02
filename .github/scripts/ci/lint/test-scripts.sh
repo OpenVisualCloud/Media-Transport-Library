@@ -169,6 +169,35 @@ CASES
 
 test_ice_version_rule
 
+# A fake /sys: the Secure Boot EFI variable (4 bytes of attributes, then the
+# state) and two ice interfaces, one of them in a bond (a master).
+test_ice_install_guards() {
+	local sys out var=firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c
+	local check='. script/mtl_build_drivers.sh && if secure_boot_on; then echo on; else echo off; fi'
+	sys=$(mktemp -d)
+	out=$(SYS_ROOT=${sys} bash -c "${check}" 2>&1) || true
+	[ "${out}" = off ] || fail script/mtl_build_drivers.sh "secure_boot_on with no EFI variable: ${out}"
+	mkdir -p "${sys}/${var%/*}"
+	printf '\x06\x00\x00\x00\x01' >"${sys}/${var}"
+	out=$(SYS_ROOT=${sys} bash -c "${check}" 2>&1) || true
+	[ "${out}" = on ] || fail script/mtl_build_drivers.sh "secure_boot_on with Secure Boot on: ${out}"
+	printf '\x06\x00\x00\x00\x00' >"${sys}/${var}"
+	out=$(SYS_ROOT=${sys} bash -c "${check}" 2>&1) || true
+	[ "${out}" = off ] || fail script/mtl_build_drivers.sh "secure_boot_on with Secure Boot off: ${out}"
+
+	mkdir -p "${sys}/bus/pci/drivers/ice" "${sys}/class/net/bond0" "${sys}/devices/a" "${sys}/devices/b" "${sys}/class/net/mtlfake0" "${sys}/class/net/mtlfake1"
+	ln -s "${sys}/bus/pci/drivers/ice" "${sys}/devices/a/driver"
+	ln -s "${sys}/bus/pci/drivers/ice" "${sys}/devices/b/driver"
+	ln -s "${sys}/devices/a" "${sys}/class/net/mtlfake0/device"
+	ln -s "${sys}/devices/b" "${sys}/class/net/mtlfake1/device"
+	ln -s "${sys}/class/net/bond0" "${sys}/class/net/mtlfake1/master"
+	out=$(SYS_ROOT=${sys} bash -c '. script/mtl_build_drivers.sh && ice_netdevs_in_use' 2>&1) || true
+	[ "${out}" = mtlfake1 ] || fail script/mtl_build_drivers.sh "ice_netdevs_in_use gives '${out}', not mtlfake1"
+	rm -rf "${sys}"
+}
+
+test_ice_install_guards
+
 # Prints the flags that hardening_flags of mtl_common.sh sets for CC $1, CFLAGS $2,
 # CPPFLAGS $3 and MTL_HARDENING $4 (default: 1, whatever the caller exports).
 dependency_flags() {

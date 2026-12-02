@@ -62,12 +62,37 @@ check_ice_version() {
 	fi
 }
 
+# secure_boot_on: the firmware enforces Secure Boot, so the kernel refuses an
+# unsigned module ("Key was rejected by service"). The EFI variable needs no
+# root and no package: 4 bytes of attributes, then the state.
+secure_boot_on() {
+	local var=${SYS_ROOT:-/sys}/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c
+	[ -r "${var}" ] && [ "$(od -An -t u1 -j 4 -N 1 "${var}" | tr -d ' ')" = 1 ]
+}
+
+# ice_netdevs_in_use: print each ice interface that the host uses (netdev_in_use).
+# A reload of ice takes the network of such an interface away, and a static
+# netplan address does not come back after it.
+ice_netdevs_in_use() {
+	local net driver
+	for net in "${SYS_ROOT:-/sys}"/class/net/*; do
+		driver=$(readlink -f "${net}/device/driver" 2>/dev/null) || continue
+		[ "${driver##*/}" = ice ] || continue
+		if netdev_in_use "${net##*/}"; then
+			echo "${net##*/}"
+		fi
+	done
+	return 0
+}
+
 # Load the installed ice module. On an Ubuntu kernel without its extra modules,
 # ice misses the symbols of gnss, and modprobe gives "Unknown symbol".
 load_ice() {
 	as_root modprobe ice && return 0
 	if as_root dmesg 2>/dev/null | tail -20 | grep -q 'ice: Unknown symbol gnss'; then
 		log_error "ice needs the gnss module of linux-modules-extra-$(uname -r). Run ./script/mtl_install_dependencies.sh ice, then this script again."
+	elif secure_boot_on; then
+		log_error "modprobe ice failed: Secure Boot is on, and the kernel refuses an unsigned ice module. Sign it with your MOK key."
 	else
 		log_error "modprobe ice failed. Read 'sudo dmesg | tail' for the cause."
 	fi
@@ -77,7 +102,7 @@ build_ice() {
 	local archive_name="ice-${ICE_VER}.tar.gz"
 	local patch_dir="${REPO_DIR}/patches/ice_drv/${ICE_VER}"
 	local github_archive=0
-	local patch_file module installed
+	local patch_file module installed busy=""
 	local tools=(make:make "${CC:-cc}:gcc" tar:tar gzip:gzip)
 
 	if [[ -d "${patch_dir}" ]]; then
@@ -91,6 +116,14 @@ build_ice() {
 		log_success "ICE driver version ${installed} is already installed. Skipping rebuild."
 		grep -q "^ice " /proc/modules || load_ice
 		return
+	fi
+
+	# Before the download: depmod takes the module of updates/ before the in-tree
+	# one, so an unsigned module that the kernel refuses leaves the E810 and E830
+	# ports with no driver, also after a reboot.
+	if [[ "${BUILD_ONLY}" == "false" ]] && secure_boot_on; then
+		log_error "Secure Boot is on: the kernel refuses the ice module that this script builds, and the E810 and E830 ports would have no driver. Sign the module with your MOK key, or leave ice out (SETUP_BUILD_AND_INSTALL_DRIVERS=0 of mtl_install.sh, or --driver igc or ixgbe)."
+		exit 1
 	fi
 
 	cd "${script_folder}"
@@ -153,13 +186,18 @@ build_ice() {
 	make -C src -j"${NPROC}" CC="${CC:-cc}"
 	if [[ "${BUILD_ONLY}" == "false" ]]; then
 		as_root make -C src install
-		# A host without an E800 NIC, such as a VM, has no ice to unload.
-		for module in irdma ice; do
-			if grep -q "^${module} " /proc/modules; then
-				as_root rmmod "${module}"
-			fi
-		done
-		load_ice
+		busy=$(ice_netdevs_in_use | paste -sd ' ')
+		if [[ -n "${busy}" ]]; then
+			log_warning "The host network uses ${busy}, so ice is not reloaded: ice ${ICE_VER} loads at the next boot."
+		else
+			# A host without an E800 NIC, such as a VM, has no ice to unload.
+			for module in irdma ice; do
+				if grep -q "^${module} " /proc/modules; then
+					as_root rmmod "${module}"
+				fi
+			done
+			load_ice
+		fi
 	fi
 	popd >/dev/null
 	# A prefix takes the module, so the tree has done its job. Plain --build-only
@@ -174,7 +212,11 @@ build_ice() {
 	else
 		install_ice_kernel_hook "ice-${ICE_VER}"
 		rm -rf "ice-${ICE_VER}"
-		log_success "ICE driver ${ICE_VER} installed and loaded"
+		if [[ -n "${busy}" ]]; then
+			log_success "ICE driver ${ICE_VER} installed; it loads at the next boot"
+		else
+			log_success "ICE driver ${ICE_VER} installed and loaded"
+		fi
 	fi
 }
 
