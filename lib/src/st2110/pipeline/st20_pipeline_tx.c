@@ -659,7 +659,8 @@ static int tx_st20p_get_converter(struct mtl_main_impl* impl, struct st20p_tx_ct
 }
 
 static int tx_st20p_init_nt_scratch(struct st20p_tx_ctx* ctx, struct st20p_tx_ops* ops) {
-  if (ops->flags & ST20P_TX_FLAG_DISABLE_NT_CONVERT) return 0;
+  if (!mt_spr_tuning(ctx->impl) || ops->flags & ST20P_TX_FLAG_DISABLE_NT_CONVERT)
+    return 0;
   return st_frame_nt_scratch_init(&ctx->nt_scratch, ctx->internal_converter,
                                   st_frame_fmt_from_transport(ops->transport_fmt),
                                   ops->width, ctx->socket_id);

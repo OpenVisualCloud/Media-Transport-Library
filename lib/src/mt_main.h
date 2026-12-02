@@ -1282,6 +1282,7 @@ struct mtl_main_impl {
 
   int arp_timeout_ms;
   bool privileged; /* if app running with root privilege */
+  bool spr_tuning; /* see MTL_FLAG_SPR_TUNING_ON */
 
   /* connect to mtl manager */
   int instance_fd;
@@ -1427,6 +1428,10 @@ static inline int mt_num_ports(struct mtl_main_impl* impl) {
 }
 
 bool mt_is_valid_socket(struct mtl_main_impl* impl, int soc_id);
+
+static inline bool mt_spr_tuning(struct mtl_main_impl* impl) {
+  return impl->spr_tuning;
+}
 
 /* if user enable the phc2sys service */
 static inline bool mt_user_phc2sys_service(struct mtl_main_impl* impl) {

@@ -7,7 +7,8 @@
  * cannot block: an unaligned destination, a short or missing scratch, or a v210 width
  * the kernels cannot take a line at a time. st_frame_nt_scratch_init() only allocates a
  * scratch where it can be used, and a conversion that finds it held converts without it;
- * each session picks the flags that turn it off and the format that sizes it.
+ * a session takes one only with the Sapphire Rapids tuning, and picks the flags that
+ * turn it off and the format that sizes it.
  *
  * Run:   ./build_unit/tests/unit/UnitTest
  *          --gtest_filter='*St20p*NtConvert*:*St20p*NtScratch*'
@@ -500,11 +501,12 @@ struct st20p_tx_ops SessionOps(enum st_frame_fmt input_fmt, uint32_t flags) {
 /* one block of 8 output lines of 1920 wide 422be10: 8 * 4800 bytes */
 constexpr size_t kBe10BlockSize = 38400;
 
-size_t TxScratchSize(const struct st20p_tx_ops& ops) {
+size_t TxScratchSize(const struct st20p_tx_ops& ops, bool spr_tuning = true) {
   EXPECT_EQ(ut20p_tx_init(), 0);
   ut20p_tx_ctx* ctx = ut20p_tx_ctx_create(2);
   EXPECT_NE(ctx, nullptr);
   if (!ctx) return SIZE_MAX;
+  ut20p_tx_ctx_set_spr_tuning(ctx, spr_tuning);
   EXPECT_EQ(ut20p_tx_ctx_set_wire_frames(ctx, &ops), 0);
   size_t size = ut20p_tx_nt_scratch_size(ctx);
   ut20p_tx_ctx_destroy(ctx);
@@ -522,6 +524,11 @@ TEST(St20pTxNtScratchTest, DisableFlagGetsNone) {
 TEST(St20pTxNtScratchTest, ConvertingSessionGetsTheOutputBlockOnly) {
   EXPECT_EQ(TxScratchSize(SessionOps(kYuv, 0)), kBe10BlockSize);
   EXPECT_EQ(TxScratchSize(SessionOps(kV210, 0)), kBe10BlockSize);
+}
+
+TEST(St20pTxNtScratchTest, ConvertingSessionWithoutSprTuningGetsNone) {
+  EXPECT_EQ(TxScratchSize(SessionOps(kYuv, 0), false), 0u);
+  EXPECT_EQ(TxScratchSize(SessionOps(kV210, 0), false), 0u);
 }
 
 /* A two-framebuffer st20p TX session converting input_fmt, holding one got frame. */
@@ -584,10 +591,11 @@ class RxSession {
   ~RxSession() {
     if (ctx_) ut20p_ctx_destroy(ctx_);
   }
-  void Open(enum st_frame_fmt output_fmt, uint32_t flags) {
+  void Open(enum st_frame_fmt output_fmt, uint32_t flags, bool spr_tuning = true) {
     ASSERT_EQ(ut20p_init(), 0);
     ctx_ = ut20p_ctx_create(2);
     ASSERT_NE(ctx_, nullptr);
+    ut20p_ctx_set_spr_tuning(ctx_, spr_tuning);
     ASSERT_EQ(ut20p_ctx_set_converting_frames(ctx_, output_fmt, kWidth, kHeight, flags),
               0);
   }
@@ -599,9 +607,10 @@ class RxSession {
   ut20p_ctx* ctx_ = nullptr;
 };
 
-int RxScratch(enum st_frame_fmt output_fmt, uint32_t flags, size_t* size) {
+int RxScratch(enum st_frame_fmt output_fmt, uint32_t flags, size_t* size,
+              bool spr_tuning = true) {
   RxSession s;
-  s.Open(output_fmt, flags);
+  s.Open(output_fmt, flags, spr_tuning);
   if (::testing::Test::HasFatalFailure()) return -EIO;
   *size = ut20p_nt_scratch_size(s.ctx());
   return 0;
@@ -616,6 +625,12 @@ TEST(St20pRxNtScratchTest, NtConverterGetsAnOutputBlock) {
 TEST(St20pRxNtScratchTest, DisableFlagGetsNone) {
   size_t size = SIZE_MAX;
   ASSERT_EQ(RxScratch(kYuv, ST20P_RX_FLAG_DISABLE_NT_CONVERT, &size), 0);
+  EXPECT_EQ(size, 0u);
+}
+
+TEST(St20pRxNtScratchTest, NtConverterWithoutSprTuningGetsNone) {
+  size_t size = SIZE_MAX;
+  ASSERT_EQ(RxScratch(kYuv, 0, &size, false), 0);
   EXPECT_EQ(size, 0u);
 }
 

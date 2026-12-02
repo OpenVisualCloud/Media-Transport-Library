@@ -68,6 +68,10 @@ void ut20p_ctx_set_internal_converter(ut20p_ctx* ctx);
 int ut20p_ctx_set_converting_frames(ut20p_ctx* ctx, enum st_frame_fmt output_fmt,
                                     uint32_t width, uint32_t height, uint32_t flags);
 
+/** The instance's Sapphire Rapids tuning, on in a new ctx. Call before
+ * ut20p_ctx_set_converting_frames(). */
+void ut20p_ctx_set_spr_tuning(ut20p_ctx* ctx, bool spr_tuning);
+
 /** Bytes of the session's NT scratch, 0 when it has none. */
 size_t ut20p_nt_scratch_size(const ut20p_ctx* ctx);
 

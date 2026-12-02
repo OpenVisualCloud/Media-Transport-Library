@@ -154,6 +154,10 @@ int ut20p_tx_transport_report_late(ut20p_tx_ctx* ctx, uint64_t epoch_skipped);
  */
 int ut20p_tx_ctx_set_wire_frames(ut20p_tx_ctx* ctx, const struct st20p_tx_ops* ops);
 
+/** The instance's Sapphire Rapids tuning, on in a new ctx. Call before
+ * ut20p_tx_ctx_set_wire_frames(). */
+void ut20p_tx_ctx_set_spr_tuning(ut20p_tx_ctx* ctx, bool spr_tuning);
+
 /** Bytes of the session's NT scratch, 0 when it has none. */
 size_t ut20p_tx_nt_scratch_size(const ut20p_tx_ctx* ctx);
 

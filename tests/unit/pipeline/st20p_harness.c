@@ -119,6 +119,7 @@ ut20p_ctx* ut20p_ctx_create(int framebuff_cnt) {
 
   ctx->framebuff_cnt = framebuff_cnt;
   ctx->impl.type = MT_HANDLE_MAIN;
+  ctx->impl.spr_tuning = true;
 
   ctx->framebuffs = calloc(framebuff_cnt, sizeof(struct st20p_rx_frame));
   if (!ctx->framebuffs) {
@@ -320,6 +321,10 @@ int ut20p_ctx_set_converting_frames(ut20p_ctx* ctx, enum st_frame_fmt output_fmt
     st_frame_init_plane_single_src(&fb->dst, mem + src_size, 0);
   }
   return rx_st20p_init_nt_scratch(p, &p->ops);
+}
+
+void ut20p_ctx_set_spr_tuning(ut20p_ctx* ctx, bool spr_tuning) {
+  ctx->impl.spr_tuning = spr_tuning;
 }
 
 size_t ut20p_nt_scratch_size(const ut20p_ctx* ctx) {

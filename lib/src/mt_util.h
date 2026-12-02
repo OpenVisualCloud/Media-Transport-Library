@@ -347,6 +347,14 @@ uint64_t mt_l3_node_share(uint64_t l3_bytes, const char* node_cpus, const char* 
 /* bytes of the unified L3 that holds NUMA socket's cpus, its share on SNC, else 0 */
 uint64_t mt_l3_size(int socket);
 
+/* Sapphire, Emerald or Granite Rapids, or Intel family 19 and later, by cpuid display
+ * family and model */
+bool mt_cpu_spr_or_newer(bool intel, uint32_t family, uint32_t model);
+/* the display family and model of the cpuid leaf 1 eax */
+void mt_cpu_family_model(uint32_t eax, uint32_t* family, uint32_t* model);
+/* GenuineIntel and the cpuid display family and model, false and 0 without cpuid */
+void mt_cpu_signature(bool* intel, uint32_t* family, uint32_t* model);
+
 uint32_t mt_softrss(uint32_t* input_tuple, uint32_t input_len);
 
 static inline void mt_stat_u64_init(struct mt_stat_u64* stat) {

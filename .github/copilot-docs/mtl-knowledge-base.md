@@ -242,6 +242,16 @@ Today that backend is libc `memcpy`: glibc reads the CPU at load time and picks 
 Two paths stream whole cache lines with non-temporal stores instead: the st20p conversion (next section) and the RX frame write path, `rv_frame_memcpy()` (`st_rx_video_session.c`), which copies the misaligned head, the sub-line tail and short payloads through `mt_memcpy()`.
 On that RX frame write path a session with a pkt lcore keeps `mt_memcpy()` for the whole copy: two threads write its frame and either may hand it over, and a fence orders only the stores of its own core. A session that migrates mid-frame needs none: the x86 unlock of its session spinlock, released after every tasklet poll, is a locked `xchg` and drains the old core's streaming stores.
 
+### Sapphire Rapids Tuning
+- One switch for the st20p NT conversions: `impl->spr_tuning` (`mt_spr_tuning()`), set once at the end of `mtl_init()` by `mt_spr_tuning_init()`, which logs it at INFO with the reason.
+- On for GenuineIntel display family 6 models 0x8F (Sapphire Rapids), 0xCF (Emerald Rapids), 0xAD / 0xAE (Granite Rapids-X / -D), and family 19 (Diamond Rapids) and above (`mt_cpu_spr_or_newer()`, raw cpuid in `mt_cpu_signature()`, leaf 1 decoded by `mt_cpu_family_model()`; DPDK has no model API).
+  Off for everything else: Ice Lake 0x6A / 0x6C, Skylake / Cascade Lake 0x55, the E-core Xeons Sierra Forest 0xAF and Clearwater Forest 0xDD (not measured yet), client parts, families 15 and 18, AMD, non-x86.
+- `MTL_FLAG_SPR_TUNING_ON` / `MTL_FLAG_SPR_TUNING_OFF` force it on any CPU; both set fails `mt_user_params_check()`. KahawaiTest `--spr_tuning auto|on|off`.
+- It gates the st20p NT scratch (`tx_st20p_init_nt_scratch()` / `rx_st20p_init_nt_scratch()` take none, so `st_frame_convert_nt()` converts plain). The per-session `*_DISABLE_NT_CONVERT` flags still turn NT off with it on. The RX frame copy, `rv_frame_memcpy()`, streams and quota 11 (§2) packs on every CPU.
+- Why: NT stores cut LLC misses and DRAM traffic on SPR and GNR (EMR, the same core generation as SPR, is on without a figure of its own), but lost to ordinary stores on a Xeon Gold 6348 (Ice Lake-SP): an st20p per-packet RX stream cost 442 cycles a packet against 55, fill-buffer-full stalls 8 → 76 a packet.
+  The NT RX frame copy did not lose on Ice Lake: one Xeon Platinum 8360Y core held 18 derive RX sessions with it, 15 to 18 without.
+- Unit: `*MtSprTuning*`, `MtlInitParams.*SprTuning*`, `*WithoutSprTuning*` (`*St20p*NtScratch*`); the harnesses default it on.
+
 ### st20p Conversion With Non-Temporal Stores
 - `st_frame_convert_nt()` (`st_convert.c`) runs a converter whose table entry sets `nt_width_align` (rfc4175 422be10 to and from yuv422p10le and v210) 8 lines at a time into a scratch that stays in L2.
   It streams each block to the frame with SSE2 `_mm_stream_si128` and fences once before returning, so the frame is never read for ownership and never fills L3.
@@ -254,7 +264,7 @@ On that RX frame write path a session with a pkt lcore keeps `mt_memcpy()` for t
   A sub-cache-line block tail goes through `mt_memcpy()`, a short last block covers heights such as 540 and 486, and padded source lines are fine.
 - The scratch is a per-session `struct st_frame_nt_scratch` (`nt_scratch` in `st20p_tx_ctx` / `st20p_rx_ctx`): `st_frame_nt_scratch_init()` takes it from `mt_rte_zmalloc_socket()` on the session socket at create, 8 output lines (`st_frame_nt_scratch_size()`, 38,400 B for 1080p 422be10), 16-byte aligned for `_mm_load_si128`; `st_frame_nt_scratch_uinit()` frees it.
   Its `busy` word guards it with one CAS per `st_frame_convert_nt()`: a second app thread that breaks the one-thread-per-session model converts with ordinary stores instead of corrupting it.
-  None is allocated with `ST20P_TX_FLAG_DISABLE_NT_CONVERT` / `ST20P_RX_FLAG_DISABLE_NT_CONVERT`, for a session with no internal converter or an unsupported width, or for RX `AUTO_DETECT`, whose width is unknown at create, so it always converts with ordinary stores.
+  None is allocated without the Sapphire Rapids tuning, with `ST20P_TX_FLAG_DISABLE_NT_CONVERT` / `ST20P_RX_FLAG_DISABLE_NT_CONVERT`, for a session with no internal converter or an unsupported width, or for RX `AUTO_DETECT`, whose width is unknown at create, so it always converts with ordinary stores.
 - Output is byte-identical to the stock converters, and the converter call count shows which path ran (`*St20p*NtConvert*`, `*St20p*NtScratch*` in `tests/unit/pipeline/st20p_nt_convert_test.cpp`).
 
 ### NUMA Matters

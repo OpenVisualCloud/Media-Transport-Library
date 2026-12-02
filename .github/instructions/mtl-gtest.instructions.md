@@ -20,6 +20,7 @@ applyTo: "tests/integration_tests/**,.github/scripts/gtest.sh"
 --pacing_way <mode>     auto (default, uses RL) | tsc (software fallback)
 --dma_dev <p>,<r>       DMA devices for DMA-accelerated tests
 --rss_mode <mode>       l3_l4 for RSS tests
+--spr_tuning <mode>     auto (default: on for Sapphire/Emerald/Granite Rapids, Intel family 19+) | on | off
 --p_sip <IP>            Primary station IP (auto-generated if omitted)
 --gtest_filter=<pat>    Filter tests (supports wildcards)
 --gtest_list_tests      List tests without running

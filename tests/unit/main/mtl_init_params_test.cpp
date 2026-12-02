@@ -16,3 +16,14 @@ TEST(MtlInitParams, NoPortIsRejected) {
 TEST(MtlInitParams, MorePortsThanMtlPortMaxAreRejected) {
   EXPECT_TRUE(ut_mtl_init_fails_with_num_ports(MTL_PORT_MAX + 1));
 }
+
+TEST(MtlInitParams, BothSprTuningFlagsAreRejected) {
+  EXPECT_LT(ut_mtl_params_check_flags(MTL_FLAG_SPR_TUNING_ON | MTL_FLAG_SPR_TUNING_OFF),
+            0);
+}
+
+TEST(MtlInitParams, EitherSprTuningFlagAloneIsAccepted) {
+  EXPECT_EQ(ut_mtl_params_check_flags(0), 0);
+  EXPECT_EQ(ut_mtl_params_check_flags(MTL_FLAG_SPR_TUNING_ON), 0);
+  EXPECT_EQ(ut_mtl_params_check_flags(MTL_FLAG_SPR_TUNING_OFF), 0);
+}
