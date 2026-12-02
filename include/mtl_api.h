@@ -427,7 +427,8 @@ enum mtl_init_flag {
    * Use the Sapphire Rapids tuning on any CPU: non-temporal stores in the st20p
    * conversions. By default MTL uses it only on Sapphire, Emerald and Granite Rapids
    * Xeons and on Intel CPUs of family 19 and later; all other CPUs, the E-core Xeons
-   * Sierra Forest and Clearwater Forest included, go without.
+   * Sierra Forest and Clearwater Forest included, go without; section 6 of
+   * doc/performance/performance.md lists the CPU families it is intended for.
    * ST20P_TX_FLAG_DISABLE_NT_CONVERT and ST20P_RX_FLAG_DISABLE_NT_CONVERT still turn the
    * conversion stores off per session. mtl_init fails if MTL_FLAG_SPR_TUNING_OFF is set
    * too.
