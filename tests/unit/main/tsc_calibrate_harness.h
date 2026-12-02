@@ -25,6 +25,13 @@ uint64_t ut_tsc_calibrate(uint64_t tsc_hz, uint64_t read_ns, uint64_t cold_read_
  * it fails. */
 bool ut_mtl_init_fails_with_num_ports(int num_ports);
 
+/* Check the parameters of one valid DPDK port with flags, as mtl_init() does before it
+ * inits the device. Returns 0 or the error. */
+int ut_mtl_params_check_flags(uint64_t flags);
+
+/* Whether mtl_init() turns the Sapphire Rapids tuning on for flags on this host. */
+bool ut_mtl_spr_tuning(uint64_t flags);
+
 #ifdef __cplusplus
 }
 #endif

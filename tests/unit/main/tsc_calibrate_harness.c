@@ -104,3 +104,27 @@ bool ut_mtl_init_fails_with_num_ports(int num_ports) {
   p.num_ports = num_ports;
   return ut_tsc_calibrate_mtl_init(&p) == NULL;
 }
+
+int ut_mtl_params_check_flags(uint64_t flags) {
+  struct mtl_init_params p;
+
+  memset(&p, 0, sizeof(p));
+  p.num_ports = 1;
+  snprintf(p.port[MTL_PORT_P], MTL_PORT_MAX_LEN, "0000:af:01.0");
+  p.sip_addr[MTL_PORT_P][0] = 192;
+  p.sip_addr[MTL_PORT_P][3] = 1;
+  p.flags = flags;
+  return mt_user_params_check(&p);
+}
+
+bool ut_mtl_spr_tuning(uint64_t flags) {
+  struct mtl_main_impl* impl = calloc(1, sizeof(*impl));
+  bool spr_tuning;
+
+  if (!impl) return false;
+  impl->user_para.flags = flags;
+  mt_spr_tuning_init(impl);
+  spr_tuning = impl->spr_tuning;
+  free(impl);
+  return spr_tuning;
+}

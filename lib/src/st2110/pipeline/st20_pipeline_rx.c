@@ -866,7 +866,8 @@ static int rx_st20p_get_converter(struct mtl_main_impl* impl, struct st20p_rx_ct
 
 static int rx_st20p_init_nt_scratch(struct st20p_rx_ctx* ctx, struct st20p_rx_ops* ops) {
   /* the width that sizes the scratch is not known before detection */
-  if (ops->flags & (ST20P_RX_FLAG_DISABLE_NT_CONVERT | ST20P_RX_FLAG_AUTO_DETECT))
+  if (!mt_spr_tuning(ctx->impl) ||
+      ops->flags & (ST20P_RX_FLAG_DISABLE_NT_CONVERT | ST20P_RX_FLAG_AUTO_DETECT))
     return 0;
   return st_frame_nt_scratch_init(&ctx->nt_scratch, ctx->internal_converter,
                                   ops->output_fmt, ops->width, ctx->socket_id);

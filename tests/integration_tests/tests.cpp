@@ -53,6 +53,7 @@ enum test_args_cmd {
   TEST_ARG_MCAST_ONLY,
   TEST_ARG_ALLOW_ACROSS_NUMA_CORE,
   TEST_ARG_AUDIO_TX_PACING,
+  TEST_ARG_SPR_TUNING,
   TEST_ARG_NOCTX_TESTS
 };
 
@@ -94,6 +95,7 @@ static struct option test_args_options[] = {
     {"mcast_only", no_argument, 0, TEST_ARG_MCAST_ONLY},
     {"allow_across_numa_core", no_argument, 0, TEST_ARG_ALLOW_ACROSS_NUMA_CORE},
     {"audio_tx_pacing", required_argument, 0, TEST_ARG_AUDIO_TX_PACING},
+    {"spr_tuning", required_argument, nullptr, TEST_ARG_SPR_TUNING},
     {"no_ctx_tests", no_argument, 0, TEST_ARG_NOCTX_TESTS},
 
     {0, 0, 0, 0}};
@@ -318,6 +320,17 @@ static int test_parse_args(struct st_tests_context* ctx, struct mtl_init_params*
           ctx->tx_audio_pacing_way = ST30_TX_PACING_WAY_TSC;
         else
           err("%s, unknow audio tx pacing %s\n", __func__, optarg);
+        break;
+      case TEST_ARG_SPR_TUNING:
+        p->flags &= ~(MTL_FLAG_SPR_TUNING_ON | MTL_FLAG_SPR_TUNING_OFF);
+        if (!strcmp(optarg, "on"))
+          p->flags |= MTL_FLAG_SPR_TUNING_ON;
+        else if (!strcmp(optarg, "off"))
+          p->flags |= MTL_FLAG_SPR_TUNING_OFF;
+        else if (strcmp(optarg, "auto")) {
+          err("%s, unknown spr tuning %s, use auto, on or off\n", __func__, optarg);
+          return -EINVAL;
+        }
         break;
       case TEST_ARG_NOCTX_TESTS:
         ctx->noctx_tests = true;
@@ -874,7 +887,10 @@ GTEST_API_ int main(int argc, char** argv) {
 
   testing::InitGoogleTest(&argc, argv);
   test_ctx_init(ctx);
-  test_parse_args(ctx, &ctx->para, argc, argv);
+  if (test_parse_args(ctx, &ctx->para, argc, argv) < 0) {
+    st_test_free(ctx);
+    return 1;
+  }
   test_random_ip(ctx);
   g_test_ctx = ctx;
   ret = run_all_test(argc, argv, ctx);

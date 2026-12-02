@@ -5,6 +5,9 @@
 #include "mt_util.h"
 
 #include <rte_mbuf_pool_ops.h>
+#ifdef RTE_ARCH_X86
+#include <cpuid.h>
+#endif
 
 #ifndef WINDOWSENV
 #include <pwd.h>
@@ -1296,6 +1299,44 @@ uint64_t mt_l3_size(int socket) {
       return 0;
     return mt_l3_node_share(size << 10, node_cpus, l3_cpus);
   }
+#endif
+}
+
+bool mt_cpu_spr_or_newer(bool intel, uint32_t family, uint32_t model) {
+  if (!intel) return false;
+  if (family >= 19) return true; /* Diamond Rapids and newer */
+  if (family != 6) return false;
+  switch (model) {
+    case 0x8f: /* Sapphire Rapids */
+    case 0xcf: /* Emerald Rapids */
+    case 0xad: /* Granite Rapids-X */
+    case 0xae: /* Granite Rapids-D */
+      return true;
+    default:
+      return false;
+  }
+}
+
+void mt_cpu_family_model(uint32_t eax, uint32_t* family, uint32_t* model) {
+  uint32_t base = (eax >> 8) & 0xf;
+
+  *family = base == 0xf ? base + ((eax >> 20) & 0xff) : base;
+  *model = (eax >> 4) & 0xf;
+  if (base == 0x6 || base == 0xf) *model |= ((eax >> 16) & 0xf) << 4;
+}
+
+void mt_cpu_signature(bool* intel, uint32_t* family, uint32_t* model) {
+  *intel = false;
+  *family = 0;
+  *model = 0;
+#ifdef RTE_ARCH_X86
+  unsigned int eax, ebx, ecx, edx;
+
+  if (!__get_cpuid(0, &eax, &ebx, &ecx, &edx)) return;
+  *intel = ebx == signature_INTEL_ebx && edx == signature_INTEL_edx &&
+           ecx == signature_INTEL_ecx;
+  if (!__get_cpuid(1, &eax, &ebx, &ecx, &edx)) return;
+  mt_cpu_family_model(eax, family, model);
 #endif
 }
 
