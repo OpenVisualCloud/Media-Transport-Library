@@ -140,6 +140,7 @@ jobs:
         run: task ci:workflow -- overlay-tests && task ci:workflow -- overlay-tests
       - name: 'preparation: Validate host and download artifacts'
         id: validate
+        timeout-minutes: 10
         uses: ./.github/actions/validate-host
         with:
           shadow_host: '/etc/mtl-ci/runner.env'

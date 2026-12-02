@@ -10,8 +10,15 @@
 # built.
 set -euo pipefail
 
-# The components add the GStreamer and OBS headers the meson setups below need.
-bash script/install_dependencies.sh gstreamer obs
+# Install only the build tools and -dev headers meson setup and dtrace need.
+# Avoids runtime GStreamer/FFmpeg/codec packages (~145 MB) that slow mirrors stall on.
+apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30)
+sudo env DEBIAN_FRONTEND=noninteractive apt-get "${apt_opts[@]}" update -q
+sudo env DEBIAN_FRONTEND=noninteractive apt-get "${apt_opts[@]}" install -y --no-install-recommends \
+	meson ninja-build pkg-config clang \
+	libnuma-dev libjson-c-dev libpcap-dev libgtest-dev libgmock-dev \
+	libssl-dev systemtap-sdt-dev libsdl2-dev libsdl2-ttf-dev \
+	libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libobs-dev
 
 # The .pc files name static libraries that this host does not have.
 dpdk=$PWD/.local_install/dpdk/lib/x86_64-linux-gnu/pkgconfig

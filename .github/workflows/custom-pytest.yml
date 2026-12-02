@@ -122,6 +122,7 @@ jobs:
           TEST_REF: ${{ github.ref_name }}
         run: task ci:workflow -- overlay-tests && task ci:workflow -- overlay-tests
       - name: Validate host and download stashes
+        timeout-minutes: 10
         uses: ./.github/actions/validate-host
         with:
           shadow_host: ${{ inputs.enable_shadow_host && (inputs.shadow_host || '/etc/mtl-ci/shadow-host') || '' }}

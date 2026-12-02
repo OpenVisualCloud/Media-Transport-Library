@@ -385,6 +385,7 @@ jobs:
           ref: ${{ needs.build.outputs.mtl_commit }}
 
       - name: Validate host and download artifacts
+        timeout-minutes: 10
         uses: ./.github/actions/validate-host
         with:
           nic: ${{ matrix.nic }}
@@ -402,9 +403,6 @@ jobs:
     # Gate the job, not its steps: a leg with nothing to test must not take a
     # fleet NIC host. !cancelled(), as for run-gtest-tests.
     if: ${{ !cancelled() && needs.changes.outputs.smoke_tests == 'true' && needs.build.result == 'success' }}
-    concurrency:
-      group: smoke-${{ github.workflow }}-${{ github.ref }}-${{ matrix.nic }}
-      cancel-in-progress: true
     strategy:
       fail-fast: false
       # One leg per NIC label the fleet advertises, all running side by side.
@@ -461,6 +459,7 @@ jobs:
           ref: ${{ needs.build.outputs.mtl_commit }}
 
       - name: 'preparation: Validate host and download artifacts'
+        timeout-minutes: 10
         uses: ./.github/actions/validate-host
         with:
           nic: ${{ matrix.nic }}
@@ -499,7 +498,7 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.clang_tidy == 'true' && needs.changes.outputs.dpdk_cached == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     permissions:
       contents: read
       pull-requests: read
@@ -523,7 +522,7 @@ jobs:
     # !cancelled(), as for run-gtest-tests.
     if: ${{ !cancelled() && needs.changes.outputs.clang_tidy == 'true' && needs.changes.outputs.dpdk_cached != 'true' && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     permissions:
       contents: read
       pull-requests: read

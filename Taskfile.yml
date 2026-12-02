@@ -178,8 +178,8 @@ tasks:
   ci:codechecker-install:
     desc: Install clang-tools-18 and the pinned CodeChecker for ci:clang-analyzer
     cmds:
-      - sudo apt-get update -q
-      - sudo apt-get install -y --no-install-recommends clang-tools-18
+      - sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update -q
+      - sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends clang-tools-18
       - python -m pip install -r .github/code-scan/codechecker-requirements.txt
 
   ci:clang-analyzer:
