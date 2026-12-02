@@ -126,7 +126,7 @@ ERROR: libxdp and libbpf are installed, so the manager builds its XDP program, w
 With libxdp and libbpf, the MtlManager builds its XDP program, and `clang -target bpf` needs these headers. A distribution DPDK package (`dpdk-dev`) also installs libxdp. Install the headers, then build again:
 
 ```bash
-sudo apt-get install gcc-multilib     # Ubuntu, Debian
+sudo apt-get install --no-install-recommends libc6-dev-i386   # Ubuntu, Debian
 sudo dnf install glibc-devel.i686     # RHEL, Rocky Linux
 ```
 
