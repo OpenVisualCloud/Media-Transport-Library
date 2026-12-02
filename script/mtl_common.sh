@@ -191,6 +191,16 @@ function require_commands() {
 	return 1
 }
 
+# netdev_in_use <interface>: the host uses it: a bridge or a bond (a master), a
+# VLAN or a macvlan on it (an upper), a global address, or the default route.
+netdev_in_use() {
+	local net=${SYS_ROOT:-/sys}/class/net/$1 routes
+	[ -e "${net}/master" ] || compgen -G "${net}/upper_*" >/dev/null && return 0
+	[ -z "$(ip -o addr show dev "$1" scope global 2>/dev/null)" ] || return 0
+	routes=$({ ip route show default && ip -6 route show default; } 2>/dev/null || true)
+	awk -v dev="$1" '{for (i = 1; i < NF; i++) if ($i == "dev" && $(i + 1) == dev) found = 1} END {exit !found}' <<<"${routes}"
+}
+
 # Puts the DPDK tools of the MTL prefix first in PATH: the dpdk sibling of the
 # prefix (MTL_INSTALL_PREFIX, <repo>/.local_install/mtl, or the prefix of an
 # installed tool), then <prefix>/bin of an installed tool, which the PATH of

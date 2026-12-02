@@ -250,16 +250,6 @@ port_netdevs() {
 	return 0
 }
 
-# netdev_in_use <interface>: the host uses it: a bridge or a bond (a master), a
-# VLAN or a macvlan on it (an upper), a global address, or the default route.
-netdev_in_use() {
-	local net=${SYS_ROOT:-/sys}/class/net/$1 routes
-	[ -e "${net}/master" ] || compgen -G "${net}/upper_*" >/dev/null && return 0
-	[ -z "$(ip -o addr show dev "$1" scope global 2>/dev/null)" ] || return 0
-	routes=$({ ip route show default && ip -6 route show default; } 2>/dev/null || true)
-	awk -v dev="$1" '{for (i = 1; i < NF; i++) if ($i == "dev" && $(i + 1) == dev) found = 1} END {exit !found}' <<<"${routes}"
-}
-
 # netdev_up <interface>: in use, or UP with no address: ptp4l or AF_XDP can use it.
 netdev_up() {
 	netdev_in_use "$1" || [ -n "$(ip -o link show dev "$1" up 2>/dev/null)" ]
