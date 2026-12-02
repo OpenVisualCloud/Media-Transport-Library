@@ -1,0 +1,91 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Andrzej Wilczynski <andrzej.wilczynski@intel.com>
+Date: Tue, 24 Nov 2026 14:27:32 +0000
+Subject: [PATCH] net/ice: fix shared PHC timer stop from non-owner port
+
+All ports of a device share one PHC source timer, and only the PCI
+function with func_caps.ts_func_info.src_tmr_owned initializes it:
+ice_timesync_enable() runs ice_ptp_init_phc() and the INCVAL write only
+on the owner. ice_timesync_disable() has no such check. On any port it
+clears GLTSYN_ENA.TSYN_ENA and zeroes GLTSYN_INCVAL, and ice_dev_stop()
+calls it for every port with RTE_ETH_TX_OFFLOAD_SEND_ON_TIMESTAMP.
+Stopping a TxPP port on a PF that does not own the timer therefore stops
+the PHC of every function of the device, the clock under the kernel's
+ptp4l included when the owner stays on the kernel ice driver. Only the
+owner's PHC init starts the timer again, so it stays stopped for every
+later process on the device until the owner is initialized again.
+
+Stop the timer in ice_timesync_disable() only on the owner. A
+non-owner's stop then leaves GLTSYN_INCVAL as it is, so a frequency
+that port set with rte_eth_timesync_adjust_freq() stays in effect, as
+it does after the stop of a port without TxPP. A non-owner's
+ice_timesync_enable() still sets the timer to CLOCK_REALTIME through
+ice_ptp_write_init(); this patch does not change that.
+
+MTL's patch 0007 warns at each timesync enable of a non-owner whose
+owner port is not probed in this process that PHC reads on the port
+will return 0. That holds only while the timer is stopped. When the
+owner stays on the kernel ice driver, the kernel runs the timer and the
+reads work. Warn only when GLTSYN_ENA.TSYN_ENA is clear, and say that
+the timer is stopped. The return value is unchanged.
+
+The warning only exists in patch 0007; the owner check in
+ice_timesync_disable() is the part for upstream DPDK.
+
+Fixes: 646dcbe6c701 ("net/ice: support IEEE 1588 PTP")
+Fixes: 8d1dae92e9ca ("net/ice: fix PTP clock corruption with Tx packet pacing")
+
+Signed-off-by: Andrzej Wilczynski <andrzej.wilczynski@intel.com>
+---
+ drivers/net/intel/ice/ice_ethdev.c | 27 +++++++++++++++++----------
+ 1 file changed, 17 insertions(+), 10 deletions(-)
+
+diff --git a/drivers/net/intel/ice/ice_ethdev.c b/drivers/net/intel/ice/ice_ethdev.c
+index 95bfc9b504..45b1de6769 100644
+--- a/drivers/net/intel/ice/ice_ethdev.c
++++ b/drivers/net/intel/ice/ice_ethdev.c
+@@ -7248,11 +7248,15 @@ ice_timesync_enable(struct rte_eth_dev *dev)
+ 			ice_timesync_find_src_tmr_owner(dev);
+ 
+ 		if (!owner_dev) {
+-			PMD_DRV_LOG(WARNING,
+-				"PHC source timer owner port for %s is not probed in this process; "
+-				"PHC reads on this port will return 0 unless the owner port is "
+-				"also opened and timesync-enabled",
+-				dev->data->name);
++			uint8_t tmr_idx = hw->func_caps.ts_func_info.tmr_index_assoc;
++
++			if (!(ICE_READ_REG(hw, GLTSYN_ENA(tmr_idx)) & GLTSYN_ENA_TSYN_ENA_M))
++				PMD_DRV_LOG(WARNING,
++					"PHC source timer of %s is stopped and its owner port is "
++					"not probed in this process; PHC reads on this port will "
++					"return 0 unless the owner port is also opened and "
++					"timesync-enabled",
++					dev->data->name);
+ 		} else {
+ 			struct ice_hw *owner_hw =
+ 				ICE_DEV_PRIVATE_TO_HW(owner_dev->data->dev_private);
+@@ -7504,12 +7508,15 @@ ice_timesync_disable(struct rte_eth_dev *dev)
+ 
+ 	ice_clear_phy_tstamp(hw, lport, 0);
+ 
+-	val = ICE_READ_REG(hw, GLTSYN_ENA(tmr_idx));
+-	val &= ~GLTSYN_ENA_TSYN_ENA_M;
+-	ICE_WRITE_REG(hw, GLTSYN_ENA(tmr_idx), val);
++	/* The source timer is shared by all ports; only its owner may stop it */
++	if (hw->func_caps.ts_func_info.src_tmr_owned) {
++		val = ICE_READ_REG(hw, GLTSYN_ENA(tmr_idx));
++		val &= ~GLTSYN_ENA_TSYN_ENA_M;
++		ICE_WRITE_REG(hw, GLTSYN_ENA(tmr_idx), val);
+ 
+-	ICE_WRITE_REG(hw, GLTSYN_INCVAL_L(tmr_idx), 0);
+-	ICE_WRITE_REG(hw, GLTSYN_INCVAL_H(tmr_idx), 0);
++		ICE_WRITE_REG(hw, GLTSYN_INCVAL_L(tmr_idx), 0);
++		ICE_WRITE_REG(hw, GLTSYN_INCVAL_H(tmr_idx), 0);
++	}
+ 
+ 	ad->ptp_ena = 0;
+ 
+-- 
+2.34.1
+
