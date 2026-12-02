@@ -20,6 +20,10 @@ hash ethtool
 install -D -m 0644 "$ko" "/lib/modules/${kernel_release}/updates/drivers/net/ethernet/intel/ice/ice.ko"
 depmod -a "$kernel_release"
 
+restore_netplan() {
+	bash -c '. "$1/script/common.sh" && restore_netplan_if_present' _ "$root_dir"
+}
+
 # Always reload: a matching srcversion does not clear VFs, irdma or state left by an earlier job.
 for numvfs in "$pfs"/0000:*/sriov_numvfs; do
 	[ ! -e "$numvfs" ] || echo 0 >"$numvfs"
@@ -27,6 +31,7 @@ done
 modprobe -r irdma || true
 [ ! -d /sys/module/ice ] || modprobe -r ice
 modprobe ice
+restore_netplan
 
 [ "$(cat /sys/module/ice/srcversion)" = "$(modinfo -F srcversion "$ko")" ] || {
 	echo "ICE did not come back up as the cached module" >&2
@@ -68,6 +73,7 @@ for pf in "$pfs"/0000:*; do
 			exit 1
 		}
 	done
+	restore_netplan
 	has_hw_timestamp "$pf" ||
 		echo "ICE ${bdf}: still no hardware RX timestamps or PHC after rebind" >&2
 done

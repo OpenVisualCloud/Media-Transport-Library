@@ -227,6 +227,126 @@ test_dependency_hardening_flags() {
 
 test_dependency_hardening_flags
 
+test_restore_netplan_if_present() {
+	local work minbin mocks fullbin nonetplan noudev log out cmd target
+	work=$(mktemp -d)
+	minbin="${work}/minbin"
+	mocks="${work}/mocks"
+	fullbin="${work}/fullbin"
+	nonetplan="${work}/nonetplan"
+	noudev="${work}/noudev"
+	log="${work}/calls.log"
+	mkdir -p "${minbin}" "${mocks}" "${fullbin}" "${nonetplan}" "${noudev}" \
+		"${work}/etc_yaml" "${work}/etc_yml" "${work}/etc_empty"
+
+	for cmd in bash dirname grep id nproc readlink uname; do
+		target=$(command -v "${cmd}")
+		ln -s "${target}" "${minbin}/${cmd}"
+	done
+
+	cat >"${mocks}/sudo" <<'EOF'
+#!/bin/sh
+[ "${1:-}" = "-E" ] && shift
+exec "$@"
+EOF
+	cat >"${mocks}/udevadm" <<EOF
+#!/bin/sh
+echo "udevadm \$*" >>"${log}"
+exit "\${MOCK_UDEVADM_RC:-0}"
+EOF
+	cat >"${mocks}/netplan" <<EOF
+#!/bin/sh
+echo "netplan \$*" >>"${log}"
+exit "\${MOCK_NETPLAN_RC:-0}"
+EOF
+	chmod +x "${mocks}/sudo" "${mocks}/udevadm" "${mocks}/netplan"
+
+	ln -s "${mocks}/sudo" "${fullbin}/sudo"
+	ln -s "${mocks}/udevadm" "${fullbin}/udevadm"
+	ln -s "${mocks}/netplan" "${fullbin}/netplan"
+
+	ln -s "${mocks}/sudo" "${nonetplan}/sudo"
+	ln -s "${mocks}/udevadm" "${nonetplan}/udevadm"
+
+	ln -s "${mocks}/sudo" "${noudev}/sudo"
+	ln -s "${mocks}/netplan" "${noudev}/netplan"
+
+	: >"${work}/etc_yaml/01-netcfg.yaml"
+	: >"${work}/etc_yml/01-netcfg.yml"
+	: >"${work}/etc_empty/README.txt"
+
+	# Netplan and .yaml config present: runs udevadm settle then netplan apply.
+	: >"${log}"
+	PATH="${fullbin}:${minbin}" bash -c 'set -euo pipefail; . script/common.sh; restore_netplan_if_present "$1"' _ "${work}/etc_yaml" ||
+		fail script/common.sh "restore_netplan_if_present failed with .yaml config"
+	[ "$(cat "${log}")" = $'udevadm settle --timeout=15\nnetplan apply' ] ||
+		fail script/common.sh "restore_netplan_if_present calls with .yaml: $(tr '\n' '|' <"${log}")"
+
+	# .yml config is also recognized.
+	: >"${log}"
+	PATH="${fullbin}:${minbin}" bash -c 'set -euo pipefail; . script/common.sh; restore_netplan_if_present "$1"' _ "${work}/etc_yml" ||
+		fail script/common.sh "restore_netplan_if_present failed with .yml config"
+	[ "$(cat "${log}")" = $'udevadm settle --timeout=15\nnetplan apply' ] ||
+		fail script/common.sh "restore_netplan_if_present calls with .yml: $(tr '\n' '|' <"${log}")"
+
+	# Clean no-op when netplan is absent.
+	: >"${log}"
+	PATH="${nonetplan}:${minbin}" bash -c 'set -euo pipefail; . script/common.sh; restore_netplan_if_present "$1"' _ "${work}/etc_yaml" ||
+		fail script/common.sh "restore_netplan_if_present failed without netplan"
+	[ ! -s "${log}" ] ||
+		fail script/common.sh "restore_netplan_if_present ran commands without netplan: $(cat "${log}")"
+
+	# Clean no-op when netplan dir has no yaml files or does not exist.
+	: >"${log}"
+	PATH="${fullbin}:${minbin}" bash -c 'set -euo pipefail; . script/common.sh; restore_netplan_if_present "$1"; restore_netplan_if_present "$2"' \
+		_ "${work}/etc_empty" "${work}/etc_missing" ||
+		fail script/common.sh "restore_netplan_if_present failed without yaml configs"
+	[ ! -s "${log}" ] ||
+		fail script/common.sh "restore_netplan_if_present ran commands without yaml configs: $(cat "${log}")"
+
+	# Does not abort when udevadm is absent and still runs netplan apply.
+	: >"${log}"
+	PATH="${noudev}:${minbin}" bash -c 'set -euo pipefail; . script/common.sh; restore_netplan_if_present "$1"' _ "${work}/etc_yaml" ||
+		fail script/common.sh "restore_netplan_if_present aborted without udevadm"
+	[ "$(cat "${log}")" = "netplan apply" ] ||
+		fail script/common.sh "restore_netplan_if_present calls without udevadm: $(cat "${log}")"
+
+	# Non-fatal warning when udevadm settle or netplan apply fails.
+	: >"${log}"
+	out=$(PATH="${fullbin}:${minbin}" MOCK_UDEVADM_RC=1 MOCK_NETPLAN_RC=1 \
+		bash -c 'set -euo pipefail; . script/common.sh; restore_netplan_if_present "$1"' _ "${work}/etc_yaml" 2>&1) ||
+		fail script/common.sh "restore_netplan_if_present aborted when udevadm or netplan failed"
+	[ "$(cat "${log}")" = $'udevadm settle --timeout=15\nnetplan apply' ] ||
+		fail script/common.sh "restore_netplan_if_present skipped netplan after udevadm failure: $(tr '\n' '|' <"${log}")"
+	[[ "${out}" == *"netplan apply failed"* ]] ||
+		fail script/common.sh "restore_netplan_if_present did not warn when netplan apply failed: ${out}"
+
+	# nicctl.sh bind_kernel calls restore_netplan_if_present after dpdk-devbind.py -b.
+	: >"${log}"
+	TEST_LOG="${log}" bash -c '
+		set -euo pipefail
+		. script/nicctl.sh
+		dpdk-devbind.py() {
+			if [ "${1:-}" = "-s" ]; then
+				echo "0000:af:00.0 '\''E810'\'' drv=vfio-pci unused=ice"
+			else
+				echo "devbind $*" >>"${TEST_LOG}"
+			fi
+		}
+		restore_netplan_if_present() {
+			echo "restore_netplan_if_present" >>"${TEST_LOG}"
+		}
+		bdf=0000:af:00.0
+		bind_kernel
+	' || fail script/nicctl.sh "bind_kernel failed under mock dpdk-devbind.py"
+	[ "$(cat "${log}")" = $'devbind -b ice 0000:af:00.0\nrestore_netplan_if_present' ] ||
+		fail script/nicctl.sh "bind_kernel call sequence: $(tr '\n' '|' <"${log}")"
+
+	rm -rf "${work:?}"
+}
+
+test_restore_netplan_if_present
+
 bash script/check_dpdk_patches.sh || fail script/check_dpdk_patches.sh "the DPDK patches do not apply clean"
 bash script/build_ebpf_xdp.sh --check build || echo "build_ebpf_xdp.sh --check build: the host does not have each package"
 

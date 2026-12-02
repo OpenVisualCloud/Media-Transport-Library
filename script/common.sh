@@ -469,6 +469,30 @@ function ice_driver_version_ok() {
 	fi
 }
 
+# Usage: restore_netplan_if_present [<netplan_dir>]
+# Wait for udev and apply Netplan when Netplan and YAML files exist.
+# Return 0 when Netplan is absent, has no YAML files, or fails to apply.
+function restore_netplan_if_present() {
+	local netplan_dir="${1:-/etc/netplan}" cfg has_cfg=0
+
+	command_exists netplan || return 0
+	for cfg in "${netplan_dir}"/*.yaml "${netplan_dir}"/*.yml; do
+		if [ -f "${cfg}" ]; then
+			has_cfg=1
+			break
+		fi
+	done
+	[ "${has_cfg}" -eq 1 ] || return 0
+
+	if command_exists udevadm; then
+		udevadm settle --timeout=15 || log_warning "udevadm settle did not complete. Continuing with netplan apply."
+	fi
+	if ! as_root netplan apply; then
+		log_warning "netplan apply failed. Check kernel interface names and IP addresses."
+	fi
+	return 0
+}
+
 function github_api_call() {
 	url=$1
 	shift

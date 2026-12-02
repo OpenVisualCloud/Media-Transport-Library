@@ -136,6 +136,7 @@ mh_ice_driver_rebuild() {
 	sudo rmmod irdma 2>/dev/null
 	sudo rmmod ice 2>/dev/null
 	sudo modprobe ice
+	bash -c '. "$1/script/common.sh" && restore_netplan_if_present' _ "$MH_REPO_ROOT"
 	modinfo ice | head -5
 }
 
