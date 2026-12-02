@@ -74,8 +74,12 @@ when a variable looks like an option but is not one, for example
 `SETUP_BUILD_AND_INSTALL_DPKD=1`. `./script/mtl_install.sh -h` gives each
 option and what it does.
 
-`mtl_install.sh` does not set up the runtime: hugepages, VFs and the
-MtlManager service. For them, see the [Run Guide](../doc/getting_started/run.md).
+With `SETUP_HOST=1`, which `--quickstart` sets, `mtl_install.sh` also sets up
+the runtime with `mtl_host_setup`, as its last step: it adds the IOMMU to the
+kernel command-line (`update-grub` or `grubby`), gives the `vfio` group access
+(a udev rule and a memlock limit), keeps 2048 hugepages at each boot, and
+enables `mtl-ports.service` and `mtl-manager.service`. Without it, see the
+[Run Guide](../doc/getting_started/run.md).
 
 ## The scripts
 

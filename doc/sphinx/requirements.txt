@@ -6,4 +6,5 @@ myst-parser==5.1.0
 pydata-sphinx-theme==0.20.0
 sphinx-book-theme==1.4.0
 sphinx-copybutton==0.5.2
+sphinx-reredirects==1.1.0
 sphinxcontrib-mermaid==2.1.1

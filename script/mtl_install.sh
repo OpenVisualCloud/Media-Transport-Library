@@ -140,8 +140,11 @@ or 1 (on). With no option on, the script does nothing.
 
 The script runs the other scripts of script/. You can run each of them
 yourself instead, step by step; doc/getting_started/build.md tells how.
-The script does not set up the runtime (hugepages, VFs, the MtlManager
-service): see doc/getting_started/run.md and mtl_nicctl.sh.
+With SETUP_HOST=1, which --quickstart sets, the last step sets up the
+runtime (mtl_host_setup.sh): it changes the kernel command line (IOMMU),
+gives the vfio group access, keeps hugepages at each boot, and enables
+mtl-ports.service and mtl-manager.service. Without it, see
+doc/getting_started/run.md.
 
 Run it as your own user, from any directory. It uses sudo for each step that
 installs into the system. In CI, run it with 'sudo -E'.
@@ -219,9 +222,9 @@ ENVIRONMENT:
 ORDER OF THE STEPS:
 	packages -> GPU Direct -> eBPF/XDP -> DPDK -> drivers -> MTL -> Docker
 	images -> JPEG XS -> FFmpeg -> GStreamer -> OBS -> sample plugins ->
-	avcodec plugin -> Python -> Rust -> tools. A step that fails stops the
-	script; the steps before it stay installed. Run the script again with
-	the same options when the cause is fixed.
+	avcodec plugin -> Python -> Rust -> tools -> host setup. A step that
+	fails stops the script; the steps before it stay installed. Run the
+	script again with the same options when the cause is fixed.
 
 EXIT STATUS:
 	0 when each selected step passes, 1 for a wrong option, else the

@@ -13,7 +13,11 @@
 
 `./script/mtl_build_drivers.sh` with no option installs all three. It does nothing for a driver that is already installed; `--force` builds `ice` again.
 
-The `ice` of the kernel (the in-tree driver) is not sufficient for MTL: it gives a VF no rate limiter, and the rate-limit pacing stops the application with a segmentation fault in `iavf_tm_node_add`. The other two NICs use the PF with the DPDK PMD, so the driver of the kernel only shows the port and its link before DPDK takes it.
+The `ice` of the kernel (the in-tree driver) is not sufficient for MTL.
+Before Linux 6.13 it gives a VF no rate limiter.
+From 6.13 it has VF queue rate limits, but it has no handler for `VIRTCHNL_OP_CONFIG_QUEUE_TC_MAP`, which the iavf PMD sends to apply them, it keeps the 15 KB default burst size, and it has no `rss_lut_vf_attr`, so a VF gets at most 16 queue pairs.
+MTL then uses TSC pacing, not rate-limit pacing, and logs `fallback to tsc as rl init fail`.
+The other two NICs use the PF with the DPDK PMD, so the driver of the kernel only shows the port and its link before DPDK takes it.
 
 ## 2. When You Must Act
 

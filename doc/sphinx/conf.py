@@ -29,7 +29,46 @@ extensions = [
     "sphinxcontrib.mermaid",
     "sphinx_copybutton",
     "repo_links",
+    "sphinx_reredirects",
 ]
+
+# The pages that moved into the topic folders: each old URL of the site gets a
+# page that sends the reader on, also with its #anchor. A target is relative
+# to the folder of the old page.
+redirects = {
+    "doc/acceptance-design": "development/acceptance-design.html",
+    "doc/acceptance_quickstart": "development/acceptance_quickstart.html",
+    "doc/asan": "debugging/asan.html",
+    "doc/aws": "platforms/aws.html",
+    "doc/build": "getting_started/build.html",
+    "doc/build_WIN": "platforms/build_WIN.html",
+    "doc/ci_runner_setup": "development/ci_runner_setup.html",
+    "doc/cicd_setup_proposition": "development/cicd_setup_proposition.html",
+    "doc/coding_standard": "development/coding_standard.html",
+    "doc/compliance": "performance/compliance.html",
+    "doc/configuration_guide": "getting_started/configuration_guide.html",
+    "doc/convert": "features/convert.html",
+    "doc/dma": "features/dma.html",
+    "doc/doxygen": "development/doxygen.html",
+    "doc/e800_series_drivers": "getting_started/nic_drivers.html",
+    "doc/external_frame": "features/external_frame.html",
+    "doc/gpu": "features/gpu.html",
+    "doc/isolation": "performance/isolation.html",
+    "doc/kernel_socket": "experimental/kernel_socket.html",
+    "doc/performance": "performance/performance.html",
+    "doc/plugin": "features/plugin.html",
+    "doc/rl_pacing": "performance/rl_pacing.html",
+    "doc/rtcp": "features/rtcp.html",
+    "doc/run": "getting_started/run.html",
+    "doc/run_WIN": "platforms/run_WIN.html",
+    "doc/sdm_appliance": "platforms/sdm_appliance.html",
+    "doc/shm_lcore": "performance/shm_lcore.html",
+    "doc/stats_guide": "debugging/stats_guide.html",
+    "doc/usdt": "debugging/usdt.html",
+    "doc/vm": "platforms/vm.html",
+    "doc/vm_WIN": "platforms/vm_WIN.html",
+    "doc/xdp": "experimental/xdp.html",
+}
 
 coverage_statistics_to_report = coverage_statistics_to_stdout = True
 
