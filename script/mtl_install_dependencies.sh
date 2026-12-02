@@ -80,7 +80,7 @@ install_gpu_direct() {
 }
 
 main() {
-	local component
+	local component meta extra
 
 	for component in "$@"; do
 		case "${component}" in
@@ -104,7 +104,10 @@ main() {
 	as_root apt-get update
 	install_packages git gcc meson ninja-build python3 python3-pip python3-pyelftools python3-venv pkg-config \
 		libnuma-dev libjson-c-dev libpcap-dev libgtest-dev libgmock-dev libssl-dev systemtap-sdt-dev \
-		llvm clang gcc-multilib libsdl2-dev libsdl2-ttf-dev cmake linuxptp ethtool make patch unzip wget
+		llvm clang libsdl2-dev libsdl2-ttf-dev cmake linuxptp ethtool make patch unzip wget
+	# clang -target bpf of the manager reads gnu/stubs-32.h. The Recommends of
+	# libc6-dev-i386 bring gcc-multilib, which removes an installed cross compiler.
+	install_packages --no-install-recommends libc6-dev-i386
 	# netsniff-ng recommends ntpsec, and apt then removes systemd-timesyncd.
 	install_packages --no-install-recommends netsniff-ng
 
@@ -118,6 +121,13 @@ main() {
 			if apt-cache show "linux-modules-extra-$(uname -r)" >/dev/null 2>&1; then
 				install_packages "linux-modules-extra-$(uname -r)"
 			fi
+			# linux-image-virtual brings each new kernel with no linux-modules-extra,
+			# so the ice of the kernel hook cannot load there. linux-image-extra-virtual
+			# brings it with each kernel.
+			for meta in $(dpkg-query -W -f '${db:Status-Abbrev} ${Package}\n' 'linux-image-virtual*' 2>/dev/null | awk '$1 == "ii" {print $2}'); do
+				extra=${meta/linux-image-virtual/linux-image-extra-virtual}
+				! apt-cache show "${extra}" >/dev/null 2>&1 || install_packages "${extra}"
+			done
 			;;
 		ebpf_xdp) install_packages make m4 zlib1g-dev libelf-dev libcap-ng-dev libcap2-bin gcc-multilib ;;
 		gpu_direct) install_gpu_direct ;;

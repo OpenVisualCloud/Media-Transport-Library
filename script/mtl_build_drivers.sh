@@ -241,7 +241,12 @@ ls /lib/modules/"\$ver"/updates/drivers/net/ethernet/intel/ice/ice.ko* >/dev/nul
 log="/var/log/mtl-ice-\$ver.log"
 tmp=\$(mktemp -d)
 if tar -xzf "\$src" -C "\$tmp" && make -C "\$tmp"/ice-*/src BUILD_KERNEL="\$ver" install >"\$log" 2>&1; then
-	echo "MTL: built the ice driver for \$ver"
+	# A kernel with CONFIG_GNSS=m links ice to its gnss.ko, of linux-modules-extra.
+	if grep -q '^CONFIG_GNSS=m' "/boot/config-\$ver" 2>/dev/null && ! modinfo -k "\$ver" gnss >/dev/null 2>&1; then
+		echo "MTL: ice for \$ver does not load without gnss: install linux-modules-extra-\$ver" >&2
+	else
+		echo "MTL: built the ice driver for \$ver"
+	fi
 else
 	echo "MTL: the ice build for \$ver failed, see \$log" >&2
 fi

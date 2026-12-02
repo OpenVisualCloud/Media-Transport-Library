@@ -113,7 +113,8 @@ The script of the Ubuntu section stops on Debian. Install the packages yourself:
 
 ```bash
 sudo apt-get update
-sudo apt-get install git gcc make meson ninja-build python3 python3-pyelftools pkg-config libnuma-dev libjson-c-dev libpcap-dev libgtest-dev libgmock-dev libssl-dev systemtap-sdt-dev llvm clang gcc-multilib libsdl2-dev libsdl2-ttf-dev patch unzip wget
+sudo apt-get install git gcc make meson ninja-build python3 python3-pyelftools pkg-config libnuma-dev libjson-c-dev libpcap-dev libgtest-dev libgmock-dev libssl-dev systemtap-sdt-dev llvm clang libsdl2-dev libsdl2-ttf-dev patch unzip wget
+sudo apt-get install --no-install-recommends libc6-dev-i386
 ```
 
 Use the distribution packages of `meson`, `ninja` and `pyelftools`, not `pip`: newer releases block `pip` installs into the system Python (PEP 668), and a `pip install --user meson` breaks `sudo ninja install` (see [Troubleshooting 1.6](troubleshooting.md#16-meson-refuses-the-build-directory)).
