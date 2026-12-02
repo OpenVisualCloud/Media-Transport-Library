@@ -306,7 +306,7 @@ port_mac() {
 # port_entry <BDF[:N]>: the ${HOST_CONF} line "BDF[:N] ID [mac=MAC]" of a new
 # port; an E800 PF gets :N (default 6), a plain port the MAC of its interface.
 port_entry() {
-	local bdf vfs id mac=""
+	local bdf vfs id mac="" kept
 	port_format_ok "$1" || {
 		log_error "$1: give the PCI address as 0000:af:00.0, or 0000:af:00.0:4 for an E810 or E830 PF with 4 VFs."
 		return 1
@@ -317,7 +317,11 @@ port_entry() {
 		log_error "${bdf} is not a PCI device. 'mtl_nicctl list all' lists the NIC ports."
 		return 1
 	}
+	id=$(port_id "${bdf}")
+	# The line of a kept port of this device: a run with no :N or no MAC keeps them.
+	kept=$(awk -v bdf="${bdf}" -v id="${id}" '{split($1, f, ":")} f[1] ":" f[2] ":" f[3] == bdf && $2 == id {print; exit}' "${HOST_CONF}" 2>/dev/null || true)
 	if [ "$(port_kind "${bdf}")" = e800 ]; then
+		vfs=${vfs:-$(port_vfs "${kept}")}
 		set -- "${bdf}:${vfs:-6}"
 		if [ "${vfs:-6}" -gt "$(total_vfs "${bdf}")" ]; then
 			log_error "$1: ${bdf} can make at most $(total_vfs "${bdf}") VFs."
@@ -327,14 +331,15 @@ port_entry() {
 		log_error "$1: only an E810 or E830 PF on ice gets VFs."
 		return 1
 	fi
-	id=$(port_id "${bdf}")
-	# A kept port can be in use by MTL itself.
-	if ! awk -v port="$1" -v id="${id}" '$1 == port && (NF < 2 || $2 == id) {found = 1} END {exit !found}' "${HOST_CONF}" 2>/dev/null &&
-		port_in_use "$1"; then
+	# MTL uses a kept port through vfio-pci; on a kernel driver, the host can use it.
+	if ! { [ -n "${kept}" ] && ! port_bdfs "$1" | grep -qv ' vfio-pci$'; } && port_in_use "$1"; then
 		log_error "${bdf} is in use by the host, also through a VF: an IP address, the default route, a bridge, a bond, a VLAN, a VF in another network namespace, or a VFIO device that a process holds open. Give MTL another port."
 		return 1
 	fi
-	[ -n "$(port_vfs "$1")" ] || mac=$(port_mac "${bdf}")
+	if [ -z "$(port_vfs "$1")" ]; then
+		mac=$(port_mac "${bdf}")
+		[ -n "${mac}" ] || mac=$(sed -n 's/.* mac=\([^ ]*\).*/\1/p' <<<"${kept}")
+	fi
 	echo "$1${id:+ ${id}}${mac:+ mac=${mac}}"
 }
 
@@ -464,6 +469,12 @@ apply_ports() {
 			fault=1
 			continue
 		fi
+		# With no interface, the MAC check cannot run: only a port that MTL already has is safe.
+		if [[ "${mac}" == mac=* && -z "${now}" && "$(pci_driver "${bdf}")" != vfio-pci ]]; then
+			log_error "Port ${port}: it has no interface, so MTL cannot check its MAC address ${mac#mac=}. MTL does not bind it; read 'mtl_nicctl list all', then give the port again with --port."
+			fault=1
+			continue
+		fi
 		if bdfs=$(apply_port "${port}"); then
 			log_info "Port ${port}: MTL uses $(xargs <<<"${bdfs}")"
 		else
@@ -502,6 +513,8 @@ install_units() {
 	local self manager fault=0 manager_ok=0
 	PORTS_UNIT_OK=0
 	self=$(command -v mtl_host_setup || true)
+	# The unit runs the file that trusted_file checks, not a link to it.
+	[ -z "${self}" ] || self=$(readlink -f -- "${self}")
 	if [ -n "${PORTS}" ] && [ -z "${self}" ]; then
 		log_error "No installed mtl_host_setup in PATH, so the boot does not bind the ports. Install MTL in the system with build.sh, then run mtl_host_setup again. For this boot only: sudo $(readlink -f "${BASH_SOURCE[0]}") --apply"
 		fault=1
@@ -532,6 +545,7 @@ EOF
 		PORTS_UNIT_OK=1
 	fi
 	manager=$(command -v MtlManager || true)
+	[ -z "${manager}" ] || manager=$(readlink -f -- "${manager}")
 	if [ -n "${manager}" ] && ! trusted_file "${manager}"; then
 		untrusted "${manager}"
 		fault=1
