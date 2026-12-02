@@ -116,6 +116,24 @@ def entry_sessions(entry: dict) -> list:
     return entry.get("st22p") or entry["st20p"]
 
 
+def add_port(
+    config: dict, role: str, vf: str, tx_ip: str, rx_ip: str, sessions: int
+) -> None:
+    """Add *vf* to the RxTxApp configuration of one port, with *sessions* of the
+    first port's sessions."""
+    iface = {
+        **config["interfaces"][0],
+        "name": vf,
+        "ip": tx_ip if role == "tx" else rx_ip,
+    }
+    config["interfaces"].append(iface)
+    group = copy.deepcopy(config[f"{role}_sessions"][0])
+    group["dip" if role == "tx" else "ip"] = [rx_ip if role == "tx" else tx_ip]
+    group["interface"] = [len(config["interfaces"]) - 1]
+    entry_sessions(group)[0]["replicas"] = sessions
+    config[f"{role}_sessions"].append(group)
+
+
 def multicast_groups(config: dict, role: str, per_group: int) -> None:
     """Send or receive the sessions of *config* as multicast, *per_group* to a
     group of their own, so that a capture can take a group at a time: each leg of each
