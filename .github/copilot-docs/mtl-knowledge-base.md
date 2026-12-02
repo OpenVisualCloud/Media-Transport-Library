@@ -248,6 +248,7 @@ The per-packet st20p RX conversion, `rx_st20p_pkt_stream()` (`st20_pipeline_rx.c
 - On for GenuineIntel display family 6 models 0x8F (Sapphire Rapids), 0xCF (Emerald Rapids), 0xAD / 0xAE (Granite Rapids-X / -D), and family 19 (Diamond Rapids) and above (`mt_cpu_spr_or_newer()`, raw cpuid in `mt_cpu_signature()`, leaf 1 decoded by `mt_cpu_family_model()`; DPDK has no model API).
   Off for everything else: Ice Lake 0x6A / 0x6C, Skylake / Cascade Lake 0x55, the E-core Xeons Sierra Forest 0xAF and Clearwater Forest 0xDD (not measured yet), client parts, families 15 and 18, AMD, non-x86.
 - `MTL_FLAG_SPR_TUNING_ON` / `MTL_FLAG_SPR_TUNING_OFF` force it on any CPU; both set fails `mt_user_params_check()`. KahawaiTest `--spr_tuning auto|on|off`.
+- The user-facing list of the CPU families it is intended for, with their family / model numbers, is `doc/performance/performance.md` §6; keep it in step with `mt_cpu_spr_or_newer()`.
 - It gates the st20p NT scratch (`tx_st20p_init_nt_scratch()` / `rx_st20p_init_nt_scratch()` take none, so `st_frame_convert_nt()` converts plain) and the per-packet st20p RX stage (`ctx->pkt_stage`, so it stores straight).
   The per-session `*_DISABLE_NT_CONVERT` flags, and for the stage `enable_rx_video_nt_store`, still turn NT off with it on.
   The RX frame copy, `rv_frame_memcpy()`, streams and quota 11 (§2) packs on every CPU.

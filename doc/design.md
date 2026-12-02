@@ -393,8 +393,8 @@ The Get/Put API is straightforward to use; consider the following example:
 
 Sample application code can be find in [tx_st20_pipeline_sample.c](../app/sample/tx_st20_pipeline_sample.c) and [rx_st20_pipeline_sample.c](../app/sample/rx_st20_pipeline_sample.c)
 
-By default on Sapphire, Emerald and Granite Rapids Xeons and on Intel CPUs of family 19 and later (see `MTL_FLAG_SPR_TUNING_ON` and `MTL_FLAG_SPR_TUNING_OFF`), for `yuv422p10le`, and `v210` at a width that is a multiple of 48,
-to or from the 4:2:2 10-bit transport, the internal converter converts 8 lines at a time into a per-session scratch and streams each block to the frame with non-temporal stores, so the frame neither is read for ownership nor fills the cache.
+By default on Sapphire, Emerald and Granite Rapids Xeons and on Intel CPUs of family 19 and later, the CPUs the Sapphire Rapids tuning is intended for (see [performance.md section 6](performance/performance.md#6-sapphire-rapids-tuning), `MTL_FLAG_SPR_TUNING_ON` and `MTL_FLAG_SPR_TUNING_OFF`),
+for `yuv422p10le`, and `v210` at a width that is a multiple of 48, to or from the 4:2:2 10-bit transport, the internal converter converts 8 lines at a time into a per-session scratch and streams each block to the frame with non-temporal stores, so the frame neither is read for ownership nor fills the cache.
 An RX frame converted this way comes back cold in cache: an application that reads it right after `st20p_rx_get_frame` reads it from DRAM.
 `ST20P_TX_FLAG_DISABLE_NT_CONVERT` and `ST20P_RX_FLAG_DISABLE_NT_CONVERT` switch a session back to ordinary stores, the RX one also for the per-packet conversion of `ST20P_RX_FLAG_PKT_CONVERT`, which by default on those CPUs streams the whole cache lines of each packet to the frame.
 For a whole `yuv422p10le` or `v210` frame already in application memory, such as a stored or decoded picture, create a converting session with `ST20P_TX_FLAG_EXT_FRAME` and pass the frame to `st20p_tx_put_ext_frame`: the internal converter reads it in one pass with no copy, the frame needs no IOVA, and `notify_frame_done` is called before the function returns.

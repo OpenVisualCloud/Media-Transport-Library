@@ -98,7 +98,7 @@ Two cases never reach the streaming path, so the option does not move them. A se
 
 What keeps the copy relevant under DSA is `mt_dma_full()` backpressure, line-crossing packets, and st22, which has no DMA branch at all.
 
-With the Sapphire Rapids tuning (`MTL_FLAG_SPR_TUNING_ON`), the st20p per-packet conversion (`ST20P_RX_FLAG_PKT_CONVERT`) writes its frame the same way: `rx_st20p_packet_convert_staged()` converts each packet into a 4 KiB per-session stage, and `rx_st20p_pkt_stream()` streams the stage's whole cache lines into the frame with the same head, tail and short-copy rule.
+With the Sapphire Rapids tuning (section 6), the st20p per-packet conversion (`ST20P_RX_FLAG_PKT_CONVERT`) writes its frame the same way: `rx_st20p_packet_convert_staged()` converts each packet into a 4 KiB per-session stage, and `rx_st20p_pkt_stream()` streams the stage's whole cache lines into the frame with the same head, tail and short-copy rule.
 
 ### 5.1. Build option
 
@@ -116,3 +116,24 @@ ninja -C build_no_nt
 
 With the option off every RX video frame copy goes through `mt_memcpy()`, the st20p per-packet conversion stores straight into the frame with no stage, and the four store fences that publish a frame to the application are compiled out with them.
 Build both ways and compare `incomplete frames` at a fixed session count to tell a copy-bound RX regression apart from a pacing or scheduling one.
+
+## 6. Sapphire Rapids tuning
+
+The tuning covers the non-temporal stores of the st20p conversions only: `st20p_tx_put_frame()` and `st20p_tx_put_ext_frame()` on a converting session, `st20p_tx_convert_block()`, the RX frame conversion and `ST20P_RX_FLAG_PKT_CONVERT`.
+They are tuned for the cache and memory system of recent Intel Xeon CPUs; on older CPUs they can cost more CPU time than they save, so the tuning is intended only for the CPU families below.
+The RX video frame copy of section 5 streams on every CPU, and the packing of frame-level ST20 RX sessions without DMA does not depend on the tuning.
+`mtl_init()` reads the CPU vendor, family and model with `cpuid` once, and logs the result at INFO level, e.g. `mt_spr_tuning_init, spr tuning on, intel cpu family 6 model 0x8f`.
+
+CPU | Intel family / model | Tuning by default
+--- | --- | ---
+4th Gen Xeon Scalable (Sapphire Rapids) | 6 / 0x8F | on
+5th Gen Xeon Scalable (Emerald Rapids) | 6 / 0xCF | on
+Xeon 6 with P-cores (Granite Rapids) and Xeon 6 SoC (Granite Rapids-D) | 6 / 0xAD, 0xAE | on
+Intel CPUs of family 19 and later (Diamond Rapids and newer) | 19 and above | on
+3rd Gen Xeon Scalable and Xeon D (Ice Lake-SP, Ice Lake-D) and older Xeons | 6 / 0x6A, 0x6C, 0x55 and older | off
+Xeon 6 with E-cores (Sierra Forest) and Clearwater Forest | 6 / 0xAF, 0xDD | off, until measured
+Other Intel CPUs below family 19, client parts included; other vendors; non-x86 | any | off
+
+`MTL_FLAG_SPR_TUNING_ON` and `MTL_FLAG_SPR_TUNING_OFF` in `mtl_init_params.flags` force the tuning on or off on any CPU, and `mtl_init()` fails when both are set.
+With the tuning on, `ST20P_TX_FLAG_DISABLE_NT_CONVERT` and `ST20P_RX_FLAG_DISABLE_NT_CONVERT` still turn the non-temporal stores off, and the `enable_rx_video_nt_store` build option (section 5.1) those of `ST20P_RX_FLAG_PKT_CONVERT`.
+KahawaiTest takes `--spr_tuning auto|on|off`.
