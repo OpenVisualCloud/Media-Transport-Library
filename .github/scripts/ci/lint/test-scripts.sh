@@ -198,6 +198,57 @@ test_ice_install_guards() {
 
 test_ice_install_guards
 
+# A fake /sys and host.conf: a kept plain port on vfio-pci, a kept E810 PF with
+# 4 VFs, and a kept igc port that the host now uses in a bond.
+test_host_setup_kept_ports() {
+	local sys dev out
+	sys=$(mktemp -d)
+	mkdir -p "${sys}/bus/pci/drivers/vfio-pci" "${sys}/bus/pci/drivers/ice" "${sys}/bus/pci/drivers/igc" "${sys}/class/net/bond0"
+	for dev in 0000:32:00.0:125c:vfio-pci 0000:af:00.0:1592:ice 0000:33:00.0:125c:igc; do
+		IFS=: read -r a b c id drv <<<"${dev}"
+		mkdir -p "${sys}/bus/pci/devices/${a}:${b}:${c}"
+		echo 0x8086 >"${sys}/bus/pci/devices/${a}:${b}:${c}/vendor"
+		echo "0x${id}" >"${sys}/bus/pci/devices/${a}:${b}:${c}/device"
+		ln -s "${sys}/bus/pci/drivers/${drv}" "${sys}/bus/pci/devices/${a}:${b}:${c}/driver"
+	done
+	echo 8 >"${sys}/bus/pci/devices/0000:af:00.0/sriov_totalvfs"
+	mkdir -p "${sys}/class/net/mtlfake2"
+	ln -s "${sys}/bus/pci/devices/0000:33:00.0" "${sys}/class/net/mtlfake2/device"
+	ln -s "${sys}/class/net/bond0" "${sys}/class/net/mtlfake2/master"
+	echo aa:bb:cc:dd:ee:02 >"${sys}/class/net/mtlfake2/address"
+	printf '%s\n' "0000:32:00.0 8086:125c mac=aa:bb:cc:dd:ee:01" "0000:af:00.0:4 8086:1592" \
+		"0000:33:00.0 8086:125c mac=aa:bb:cc:dd:ee:01" >"${sys}/host.conf"
+	entry() { SYS_ROOT=${sys} bash -c ". script/mtl_host_setup.sh && HOST_CONF=${sys}/host.conf && port_entry $1" 2>&1 || true; }
+	out=$(entry 0000:32:00.0)
+	[ "${out}" = "0000:32:00.0 8086:125c mac=aa:bb:cc:dd:ee:01" ] ||
+		fail script/mtl_host_setup.sh "port_entry of a kept port on vfio-pci loses its MAC: ${out}"
+	out=$(entry 0000:af:00.0)
+	[ "${out}" = "0000:af:00.0:4 8086:1592" ] || fail script/mtl_host_setup.sh "port_entry of a kept PF with 4 VFs: ${out}"
+	out=$(entry 0000:33:00.0)
+	grep -q 'is in use by the host' <<<"${out}" ||
+		fail script/mtl_host_setup.sh "port_entry takes a kept port that the host uses: ${out}"
+	rm -rf "${sys}"
+}
+
+test_host_setup_kept_ports
+
+# mtl_nicctl moves a port to the kernel only from a DPDK driver: an ice PF with
+# no interface here (another network namespace) stays on ice.
+test_nicctl_dpdk_driver() {
+	local work out
+	work=$(mktemp -d)
+	# shellcheck disable=SC2016 # $DRV expands in the stand-in, not here.
+	printf '#!/bin/sh\necho "0000:af:00.0 E810 if= drv=$DRV unused=vfio-pci"\n' >"${work}/dpdk-devbind.py"
+	chmod +x "${work}/dpdk-devbind.py"
+	for case in ice:no vfio-pci:yes; do
+		out=$(DRV=${case%:*} PATH="${work}:${PATH}" bash -c '. script/mtl_nicctl.sh && bdf=0000:af:00.0 && if on_dpdk_driver; then echo yes; else echo no; fi' 2>&1) || true
+		[ "${out}" = "${case#*:}" ] || fail script/mtl_nicctl.sh "on_dpdk_driver for drv=${case%:*}: ${out}"
+	done
+	rm -rf "${work}"
+}
+
+test_nicctl_dpdk_driver
+
 # Prints the flags that hardening_flags of mtl_common.sh sets for CC $1, CFLAGS $2,
 # CPPFLAGS $3 and MTL_HARDENING $4 (default: 1, whatever the caller exports).
 dependency_flags() {

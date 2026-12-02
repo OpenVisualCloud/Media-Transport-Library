@@ -78,6 +78,16 @@ iommu_check() {
 	fi
 }
 
+# on_dpdk_driver: the port is on a DPDK driver. A port on its kernel driver can
+# show no interface (another network namespace, or ice not ready at boot), and
+# bind_kernel would move it to its first unused= driver: vfio-pci.
+on_dpdk_driver() {
+	case "$(devbind_field "$bdf" drv)" in
+	vfio-pci | igb_uio | uio_pci_generic) return 0 ;;
+	esac
+	return 1
+}
+
 bind_kernel() {
 	local kernel_drv
 	kernel_drv=$({ dpdk-devbind.py -s | grep "$bdf" | sed -e s/.*unused=//g | awk '{print $1;}'; } || true)
@@ -341,7 +351,7 @@ main() {
 
 	inf=$(devbind_field "$bdf" if)
 	if [ "$cmd" == "bind_kernel" ]; then
-		if [ -z "$inf" ]; then
+		if on_dpdk_driver; then
 			bind_kernel
 			inf=$(devbind_field "$bdf" if)
 			log_success "Bind bdf: $bdf to kernel $inf succ"
@@ -364,7 +374,7 @@ main() {
 	fi
 
 	# suppose bind kernel should be called for following commands
-	if [ -z "$inf" ]; then
+	if on_dpdk_driver; then
 		bind_kernel
 		inf=$(devbind_field "$bdf" if)
 		log_success "Bind bdf: $bdf to kernel $inf succ"
