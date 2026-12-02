@@ -53,7 +53,8 @@ def socket_exists(dut):
 def dut(hosts, mtl_manager):
     """The DUT, with the session MtlManager stopped until the module ends."""
     host = list(hosts.values())[0]
-    mtl_manager[host.name].stop()
+    # The service starts again at the session end, not while this module runs.
+    mtl_manager[host.name].stop(restore_service=False)
     try:
         # stop() may only signal it, and it unlinks the socket as it exits.
         waited = host.connection.execute_command(

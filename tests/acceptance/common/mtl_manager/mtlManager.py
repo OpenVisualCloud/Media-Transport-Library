@@ -83,11 +83,13 @@ class MtlManager:
             logger.info("MtlManager is already running.")
             return True
 
-    def stop(self):
+    def stop(self, restore_service=True):
         """
         Stops the MtlManager process on the remote host.
         First attempts to gracefully stop the process if it's tracked,
         then falls back to pkill if needed.
+        With restore_service=False, mtl-manager.service stays stopped until a
+        later stop() of the session end: a test that needs no MtlManager.
         """
         # Skip the slow ``process.stop()`` graceful path entirely. It calls
         # the underlying mfd_connect process .wait() which can block on the
@@ -99,7 +101,8 @@ class MtlManager:
                 logger.info("Stopping MtlManager via direct kill (fast path)...")
                 self.mtl_manager_process.kill(wait=2)
                 logger.info("MtlManager stopped successfully.")
-                self._restart_service()
+                if restore_service:
+                    self._restart_service()
                 return
             except Exception as e:
                 logger.warning(
@@ -114,4 +117,5 @@ class MtlManager:
             logger.info("MtlManager stopped (via pkill).")
         except ConnectionCalledProcessError as e:
             logger.error(f"Failed to stop MtlManager via pkill: {e}")
-        self._restart_service()
+        if restore_service:
+            self._restart_service()
