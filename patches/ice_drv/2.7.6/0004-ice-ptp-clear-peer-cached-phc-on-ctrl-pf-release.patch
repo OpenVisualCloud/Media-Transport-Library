@@ -1,0 +1,123 @@
+From f0fe9d64b17acf48837fa2a03a4f8401f8d21089 Mon Sep 17 00:00:00 2001
+From: Dawid Wesierski <dawid.wesierski@intel.com>
+Date: Mon, 30 Nov 2026 13:36:15 -0500
+Subject: [PATCH 4/5] ice: ptp: clear peer cached phc on ctrl pf release
+
+Avoid spurious PTP warnings and errors when the controlling PF is unbound or reset:
+
+1. Add ice_ptp_clear_cached_phctime_all() and call it from ice_ptp_release() and ice_ptp_prepare_for_reset() after stopping the PTP worker on the source-timer owner PF. This prevents peer PFs from reporting stale cached PHC update warnings when the controlling PF returns from vfio-pci.
+2. In ice_ptp_update_cached_phctime_all(), continue updating remaining ports when one port returns -EAGAIN instead of breaking out of the loop, while still returning -EAGAIN to reschedule the busy port.
+3. In ice_ptp_init(), skip the dev_err("PTP failed -95") message when err == -EOPNOTSUPP because ice_ptp_setup_pf() already logged "PTP unavailable: no controlling PF".
+
+Signed-off-by: Dawid Wesierski <dawid.wesierski@intel.com>
+---
+ src/ice_ptp.c | 48 ++++++++++++++++++++++++++++++++++++++++++------
+ 1 file changed, 42 insertions(+), 6 deletions(-)
+
+diff --git a/src/ice_ptp.c b/src/ice_ptp.c
+index d1a7715..85d8b39 100644
+--- a/src/ice_ptp.c
++++ b/src/ice_ptp.c
+@@ -3053,16 +3053,44 @@ static int ice_ptp_update_cached_phctime_all(struct ice_pf *pf)
+ 	systime = ice_ptp_read_src_clk_reg(pf, NULL);
+ 	xa_for_each(&pf->adapter->ptp_ports, port_num, port) {
+ 		struct ice_pf *peer_pf = ptp_port_to_pf(port);
++		int ret;
+ 
+-		err = ice_ptp_update_cached_phctime(peer_pf, systime);
+-		if (err)
+-			break;
++		ret = ice_ptp_update_cached_phctime(peer_pf, systime);
++		if (ret) {
++			err = ret;
++			continue;
++		}
+ 	}
+ 	rcu_read_unlock();
+ 
+ 	return err;
+ }
+ 
++/**
++ * ice_ptp_clear_cached_phctime_all - Clear cached PHC time for all ports
++ * @pf: Board specific private structure
++ *
++ * Clear the cached PHC time on every port of the adapter when the clock owner
++ * stops updating it, so peer PFs do not emit a stale-update warning when
++ * updates resume.
++ */
++static void ice_ptp_clear_cached_phctime_all(struct ice_pf *pf)
++{
++	struct ice_ptp_port *port;
++	unsigned long port_num;
++
++	if (!pf->adapter)
++		return;
++
++	rcu_read_lock();
++	xa_for_each(&pf->adapter->ptp_ports, port_num, port) {
++		struct ice_pf *peer_pf = ptp_port_to_pf(port);
++
++		WRITE_ONCE(peer_pf->ptp.cached_phc_time, 0);
++	}
++	rcu_read_unlock();
++}
++
+ #ifndef HAVE_PTP_CANCEL_WORKER_SYNC
+ static int ice_ptp_schedule_worker(struct ice_ptp *ptp, unsigned long delay);
+ 
+@@ -5921,12 +5949,14 @@ void ice_ptp_prepare_for_reset(struct ice_pf *pf, enum ice_reset_req reset_type)
+ 	/* Disable timestamping for both Tx and Rx */
+ 	ice_ptp_disable_timestamp_mode(pf);
+ 
+-	if (ice_pf_src_tmr_owned(pf))
++	if (ice_pf_src_tmr_owned(pf)) {
+ #ifdef HAVE_PTP_CANCEL_WORKER_SYNC
+ 		ptp_cancel_worker_sync(ptp->clock);
+ #else /* !HAVE_PTP_CANCEL_WORKER_SYNC */
+ 		kthread_cancel_delayed_work_sync(&ptp->aux_work);
+ #endif /* HAVE_PTP_CANCEL_WORKER_SYNC */
++		ice_ptp_clear_cached_phctime_all(pf);
++	}
+ 
+ 	if (reset_type == ICE_RESET_PFR)
+ 		return;
+@@ -6510,7 +6540,8 @@ err_exit:
+ 		pf->ptp.clock = NULL;
+ 	}
+ 	ptp->state = ICE_PTP_UNINIT;
+-	dev_err(ice_pf_to_dev(pf), "PTP failed %d\n", err);
++	if (err != -EOPNOTSUPP)
++		dev_err(ice_pf_to_dev(pf), "PTP failed %d\n", err);
+ }
+ 
+ /**
+@@ -6536,6 +6567,8 @@ void ice_ptp_release(struct ice_pf *pf)
+ 		mutex_destroy(&pf->hw.ptp.tx_tstamp_lock);
+ 		if (ptp->clock)
+ 			ptp_clock_unregister(ptp->clock);
++		if (ice_pf_src_tmr_owned(pf))
++			ice_ptp_clear_cached_phctime_all(pf);
+ 		return;
+ 	}
+ 
+@@ -6573,12 +6606,15 @@ void ice_ptp_release(struct ice_pf *pf)
+ 	/* Disable periodic outputs */
+ 	ice_ptp_disable_all_perout(pf);
+ #ifdef HAVE_PTP_CANCEL_WORKER_SYNC
+-	if (ice_pf_src_tmr_owned(pf))
++	if (ice_pf_src_tmr_owned(pf)) {
+ 		ptp_cancel_worker_sync(ptp->clock);
++		ice_ptp_clear_cached_phctime_all(pf);
++	}
+ #else /* !HAVE_PTP_CANCEL_WORKER_SYNC */
+ 	if (ice_pf_src_tmr_owned(pf)) {
+ 		kthread_cancel_delayed_work_sync(&ptp->aux_work);
+ 		kthread_destroy_worker(ptp->kworker);
++		ice_ptp_clear_cached_phctime_all(pf);
+ 	}
+ #endif /* HAVE_PTP_CANCEL_WORKER_SYNC */
+ 
+-- 
+2.47.3
+

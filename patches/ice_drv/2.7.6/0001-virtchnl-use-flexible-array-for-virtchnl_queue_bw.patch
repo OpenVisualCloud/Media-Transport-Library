@@ -1,0 +1,70 @@
+From 4a89080565c2edb60164568aa7360ee26bac5594 Mon Sep 17 00:00:00 2001
+From: Dawid Wesierski <dawid.wesierski@intel.com>
+Date: Mon, 30 Nov 2026 13:33:49 -0500
+Subject: [PATCH 1/5] virtchnl: use flexible array for virtchnl_queue_bw
+
+Replace the one-element trailing array cfg[1] in struct virtchnl_queues_bw_cfg with a flexible array member cfg[].
+
+Under CONFIG_UBSAN_BOUNDS_STRICT, indexing qbw->cfg[i] for i >= 1 in ice_vc_cfg_q_bw() triggers UBSAN array-index-out-of-bounds warnings whenever a VF configures bandwidth for two or more queues.
+
+Update VIRTCHNL_CHECK_STRUCT_LEN to 4 bytes, add virtchnl_queues_bw_cfg_LEGACY_SIZEOF as 16 bytes, compute valid_len with struct_size() in virtchnl_vc_validate_vf_msg(), and drop the - 1 adjustment from struct_size() in ice_vc_cfg_q_bw(). The wire layout and accepted message lengths stay identical: 4 + 12 * num_queues bytes.
+
+Signed-off-by: Dawid Wesierski <dawid.wesierski@intel.com>
+---
+ src/ice_virtchnl.c |  2 +-
+ src/virtchnl.h     | 10 +++++-----
+ 2 files changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/src/ice_virtchnl.c b/src/ice_virtchnl.c
+index dca763c..c3796c9 100644
+--- a/src/ice_virtchnl.c
++++ b/src/ice_virtchnl.c
+@@ -3632,7 +3632,7 @@ static int ice_vc_cfg_q_bw(struct ice_vf *vf, u8 *msg, u16 msglen)
+ 		goto err;
+ 	}
+ 
+-	if (msglen < struct_size(qbw, cfg, qbw->num_queues - 1)) {
++	if (msglen < struct_size(qbw, cfg, qbw->num_queues)) {
+ 		v_ret = VIRTCHNL_STATUS_ERR_PARAM;
+ 		goto err;
+ 	}
+diff --git a/src/virtchnl.h b/src/virtchnl.h
+index 96484a8..1eac44f 100644
+--- a/src/virtchnl.h
++++ b/src/virtchnl.h
+@@ -2292,10 +2292,11 @@ VIRTCHNL_CHECK_STRUCT_LEN(12, virtchnl_queue_bw);
+ struct virtchnl_queues_bw_cfg {
+ 	u16 vsi_id;
+ 	u16 num_queues;
+-	struct virtchnl_queue_bw cfg[1];
++	struct virtchnl_queue_bw cfg[];
+ };
+ 
+-VIRTCHNL_CHECK_STRUCT_LEN(16, virtchnl_queues_bw_cfg);
++VIRTCHNL_CHECK_STRUCT_LEN(4, virtchnl_queues_bw_cfg);
++#define virtchnl_queues_bw_cfg_LEGACY_SIZEOF	16
+ 
+ /* queue types */
+ enum virtchnl_queue_type {
+@@ -3978,7 +3979,7 @@ virtchnl_vc_validate_vf_msg(struct virtchnl_version_info *ver, u32 v_opcode,
+ 		}
+ 		break;
+ 	case VIRTCHNL_OP_CONFIG_QUEUE_BW:
+-		valid_len = sizeof(struct virtchnl_queues_bw_cfg);
++		valid_len = virtchnl_queues_bw_cfg_LEGACY_SIZEOF;
+ 		if (msglen >= valid_len) {
+ 			struct virtchnl_queues_bw_cfg *q_bw =
+ 				(struct virtchnl_queues_bw_cfg *)msg;
+@@ -3986,8 +3987,7 @@ virtchnl_vc_validate_vf_msg(struct virtchnl_version_info *ver, u32 v_opcode,
+ 				err_msg_format = true;
+ 				break;
+ 			}
+-			valid_len += (q_bw->num_queues - 1) *
+-					 sizeof(q_bw->cfg[0]);
++			valid_len = struct_size(q_bw, cfg, q_bw->num_queues);
+ 		}
+ 		break;
+ 	case VIRTCHNL_OP_CONFIG_QUANTA:
+-- 
+2.47.3
+

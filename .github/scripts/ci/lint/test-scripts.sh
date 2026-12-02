@@ -150,9 +150,10 @@ test_ice_version_rule() {
 		[ "${got}" = "${want}" ] ||
 			fail script/common.sh "ice_driver_version_ok '${driver}' '${ver}' is ${got}, not ${want}"
 	done <<'CASES'
-2.7.6 2.7.6 yes
-Kahawai_2.7.6 2.7.6 no
+2.7.6 2.7.6 no
+Kahawai_2.7.6 2.7.6 yes
 2.10.1 2.10.1 yes
+Kahawai_2.10.1 2.10.1 no
 Kahawai_2.6.7 2.6.7 yes
 Kahawai_1.13.7_20240220 1.13.7 yes
 2.6.7 2.6.7 no

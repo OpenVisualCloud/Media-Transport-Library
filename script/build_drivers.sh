@@ -60,6 +60,27 @@ check_ice_version() {
 	fi
 }
 
+# Block udev from auto-loading an in-tree irdma module against out-of-tree ice:
+# their IIDC symbols do not match and every PF probe logs unknown-symbol errors.
+blacklist_intree_irdma() {
+	local irdma_path conf="/etc/modprobe.d/mtl-blacklist-irdma.conf"
+	irdma_path=$(modinfo -n irdma 2>/dev/null || true)
+	if [[ "${irdma_path}" == *"/updates/"* || "${irdma_path}" == *"/extra/"* ]]; then
+		return
+	fi
+	if [[ ! -d /etc/modprobe.d ]]; then
+		return
+	fi
+	log_info "Blacklisting in-tree irdma in ${conf} (ABI mismatch with out-of-tree ice)."
+	cat <<'EOF' | as_root tee "${conf}" >/dev/null
+# Managed by Media Transport Library script/build_drivers.sh.
+# The in-tree irdma module fails with unknown ice_* symbols against the
+# out-of-tree ice driver. Remove this file after installing a matching
+# out-of-tree irdma driver.
+blacklist irdma
+EOF
+}
+
 build_ice() {
 	local archive_name="ice-${ICE_VER}.tar.gz"
 	local patch_dir="${REPO_DIR}/patches/ice_drv/${ICE_VER}"
@@ -139,6 +160,7 @@ build_ice() {
 	make -C src -j"${NPROC}" CC="${CC:-cc}"
 	if [[ "${BUILD_ONLY}" == "false" ]]; then
 		as_root make -C src install
+		blacklist_intree_irdma
 		# A host without an E800 NIC, such as a VM, has no ice to unload.
 		for module in irdma ice; do
 			if grep -q "^${module} " /proc/modules; then
