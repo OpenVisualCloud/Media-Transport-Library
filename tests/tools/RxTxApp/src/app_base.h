@@ -550,6 +550,7 @@ struct st_app_tx_st20p_session {
   uint8_t* st20p_source_end;
   uint8_t* st20p_frame_cursor;
   int st20p_source_fd;
+  int st20p_source_node; /* >= 0: the source in anonymous memory preferring this node */
   bool st20p_frames_copied;
 
   /* fused: the file frame is converted block by block into the wire frame */
@@ -689,6 +690,8 @@ struct st_app_context {
   bool enable_hdr_split;
   bool tx_copy_once;
   bool tx_st20p_fused;
+  /* the st20p TX sources on the nearest other online node to its port P's node */
+  bool tx_st20p_source_sibling_node;
   bool app_bind_lcore;
   bool enable_timing_parser;
   bool enable_timing_parser_meta;
