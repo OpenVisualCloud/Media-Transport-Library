@@ -403,6 +403,10 @@ struct RlRun {
   std::vector<uint64_t> lost_pkts, user_busy;
   /* Per rx: its session's i, the RlLogTap name rl_tx_<i>. */
   std::vector<int> rx_session;
+  /* Set by expectRlWire() on a loud mix that created every session and whose window shows
+   * no overload: every received frame, none negative, none with packet 0 late or on
+   * another epoch, and no "frames fall behind" line of the loaded scheduler. */
+  bool no_overload = false;
 };
 
 /* The dump period runRlMix() sets, which the RL lines are counted in. */
@@ -611,9 +615,10 @@ size_t expectLoud(const RlRun& run, const RlLogTap& tap, int legs, uint64_t from
         << "break VRX\" line and the scheduler's \"frames fall behind\" line with a lead "
         << "in their stats period";
   }
-  expectRlValid(worse_periods > 0,
-                "no library-worse period: the load is too light to show that an "
-                "overloaded scheduler is loud");
+  if (!run.no_overload)
+    expectRlValid(worse_periods > 0,
+                  "no library-worse period: the load is too light to show that an "
+                  "overloaded scheduler is loud");
   /* The wire shows session i's frames of period d were fine: none with d or packet 0's
    * margin more than a Trs below the control's lowest of the period, none with
    * vrx_min < 0. */
@@ -629,9 +634,9 @@ size_t expectLoud(const RlRun& run, const RlLogTap& tap, int legs, uint64_t from
     }
     return true;
   };
-  if (worse_periods) {
+  if (worse_periods || run.no_overload) {
     size_t quiet = 0, early = 0;
-    for (size_t d = 1; d < first; d++) {
+    for (size_t d = 1; d < std::min(first, dumps.size()); d++) {
       if (!judged(d)) continue;
       const bool round = behind(run.loaded_sch, d);
       bool detector = false;
@@ -750,6 +755,7 @@ void expectRlWire(const RlMix& mix, RlRun& run, RlLogTap& tap, PhcFollowingClock
   const int64_t u = (int64_t)ptp.maxLagNs();
   int32_t worst_vrx = INT32_MAX;
   uint64_t from = UINT64_MAX, to = 0;
+  bool frames_fine = true;
   for (size_t i = 0; i < run.rx.size(); i++) {
     RlWireCheck* r = run.rx[i];
     auto* handler = static_cast<St20pHandler*>(r->parent);
@@ -818,6 +824,9 @@ void expectRlWire(const RlMix& mix, RlRun& run, RlLogTap& tap, PhcFollowingClock
         EXPECT_EQ(r->epoch_off_frames[port], 0u)
             << leg << ": " << r->epoch_off_frames[port] << " frames on another epoch";
       }
+      frames_fine = frames_fine &&
+                    vrx.size() + r->off_band_frames[port] >= window_frames && vmin >= 0 &&
+                    !r->pkt0_late_frames[port] && !r->epoch_off_frames[port];
       worst_vrx = std::min(worst_vrx, vmin);
     }
   }
@@ -955,12 +964,12 @@ void expectRlWire(const RlMix& mix, RlRun& run, RlLogTap& tap, PhcFollowingClock
       << dumps << " stats dumps parsed in a " << window_s << " s window: the RL lines "
       << "cannot be counted";
   size_t worse_periods = 0;
+  /* A line printed in the dump that ends a period that began in the window. */
+  const auto in_window = [&](const RlLogTap::Line& l) {
+    const size_t d = dumpOf(tap.dumps, l.ptp_ns);
+    return d >= 2 && tap.dumps[d - 2] >= from && tap.dumps[d - 2] <= to;
+  };
   if (!mix.loud) {
-    /* A line printed in the dump that ends a period that began in the window. */
-    const auto in_window = [&](const RlLogTap::Line& l) {
-      const size_t d = dumpOf(tap.dumps, l.ptp_ns);
-      return d >= 2 && tap.dumps[d - 2] >= from && tap.dumps[d - 2] <= to;
-    };
     const size_t detector =
         std::count_if(tap.detector.begin(), tap.detector.end(), in_window);
     const size_t round = std::count_if(tap.round.begin(), tap.round.end(), in_window);
@@ -969,6 +978,11 @@ void expectRlWire(const RlMix& mix, RlRun& run, RlLogTap& tap, PhcFollowingClock
         << " \"frames fall behind\" lines in the window, on a load every received frame "
            "met";
   } else {
+    run.no_overload =
+        (int)run.tx.size() == mix.sessions + mix.control && frames_fine &&
+        std::none_of(tap.round.begin(), tap.round.end(), [&](const RlLogTap::Line& l) {
+          return l.sch == run.loaded_sch && in_window(l);
+        });
     worse_periods = expectLoud(run, tap, legs, from, to, expectRlValid);
   }
 
@@ -1151,7 +1165,12 @@ RlRun runRlMix(
        i++) {
     const auto at = std::chrono::steady_clock::now();
     St20pHandler* h = createRlVideo(test, mix, i, false);
-    if (!h->sessionsHandleTx) break;
+    if (!h->sessionsHandleTx) {
+      ADD_FAILURE() << (mix.tag_invalid ? "RL_INVALID: " : "invalid window: ")
+                    << "the ramp ended at " << i << " of " << mix.sessions
+                    << " sessions, as a TX session create failed";
+      break;
+    }
     h->startSessionTx();
     run.tx.push_back({h, st20p_tx_get_sch_idx(h->sessionsHandleTx)});
     EXPECT_EQ(run.tx.back().sch, run.loaded_sch)
@@ -1227,15 +1246,18 @@ TEST_F(NoCtxTest, st20p_redundant_1080p59_s8_equal_vrx_margin) {
   expectEqualVrxMargin({run.rx.begin(), run.rx.end()}, run.rx_sch);
 }
 
-/* The 1080p59.94 sessions the TX link carries, capped at the TX video sessions one MTL
+/* The 1080p59.94 sessions in 90 % of the TX link, capped at the TX video sessions one MTL
  * scheduler holds (ST_SCH_MAX_TX_VIDEO_SESSIONS); RL_INVALID on a link speed it cannot
- * read or none. */
+ * read or none. sessionBps() counts no headers, Ethernet framing or RL pads, which the
+ * rest of the link leaves room for. */
 static int linkSessions1080p(st_tests_context* ctx) {
   constexpr uint64_t kMaxTxVideoPerSch = 60;
+  constexpr uint64_t kLinkFillPct = 90;
   const uint64_t link = linkBps(ctx->para.port[kTxPortP]);
   EXPECT_GT(link, 0u) << "RL_INVALID: no link speed for " << ctx->para.port[kTxPortP];
-  return (int)std::min<uint64_t>(kMaxTxVideoPerSch,
-                                 link / sessionBps(1920, 1080, ST_FPS_P59_94));
+  return (int)std::min<uint64_t>(
+      kMaxTxVideoPerSch,
+      link * kLinkFillPct / 100 / sessionBps(1920, 1080, ST_FPS_P59_94));
 }
 
 /* st20p_rl_staged_overload_is_loud
@@ -1244,7 +1266,8 @@ static int linkSessions1080p(st_tests_context* ctx) {
  *            there while 2 control sessions, received, are created on another one,
  *            which stays light. Then sessions 2 on, one a second, into the loaded
  *            scheduler until it prints "frames fall behind", at most n in all, as many
- *            as the TX link carries (linkSessions1080p()); then kSt20pVrxWindowS more.
+ *            as 90 % of the TX link carries (linkSessions1080p()); then kSt20pVrxWindowS
+ *            more.
  *            MTL_FLAG_TX_NO_CHAIN: the builder copies every payload, so the core
  *            overloads near half the link. Chained, one core carries the whole link,
  *            and there RX loses packets before a received frame is negative.
@@ -1266,6 +1289,9 @@ static int linkSessions1080p(st_tests_context* ctx) {
  *            5. no line of the control sessions or their scheduler in the window, and
  *               every frame of the window of the control legs
  *            6. <= 10 % of the received sessions' periods without control frames
+ * Skip:      a ramp that created every session with no sign of overload in the window
+ *            (RlRun::no_overload) judges no 1, and 3 over the whole window; then SKIP. A
+ *            scheduler that keeps up with the whole ramp leaves the loud half unjudged.
  */
 TEST_F(NoCtxTest, st20p_rl_staged_overload_is_loud) {
   constexpr int kControl = 2;
@@ -1287,7 +1313,7 @@ TEST_F(NoCtxTest, st20p_rl_staged_overload_is_loud) {
   /* Each create commits the VF's RL hierarchy, which can release packet 0 of the queues
    * already streaming up to ~0.7 us early: a VF effect, not judged here. */
   mix.pkt0_never_early = false;
-  runRlMix(this, ctx, mix, [&mix](const std::vector<RlCreated>& tx) {
+  const RlRun run = runRlMix(this, ctx, mix, [&mix](const std::vector<RlCreated>& tx) {
     std::set<int> loaded, control;
     std::string packing;
     for (size_t k = 0; k < tx.size(); k++) {
@@ -1301,4 +1327,7 @@ TEST_F(NoCtxTest, st20p_rl_staged_overload_is_loud) {
         << "TX scheduler of the up-front and control sessions:" << packing
         << "; the check needs the control on its own scheduler";
   });
+  if (run.no_overload)
+    GTEST_SKIP() << "one scheduler kept up with all " << n
+                 << " sessions of the ramp: no overload to judge";
 }
