@@ -119,7 +119,8 @@ Build both ways and compare `incomplete frames` at a fixed session count to tell
 
 ## 6. Sapphire Rapids tuning
 
-The tuning covers the non-temporal stores of the st20p conversions only: `st20p_tx_put_frame()` and `st20p_tx_put_ext_frame()` on a converting session, `st20p_tx_convert_block()`, the RX frame conversion and `ST20P_RX_FLAG_PKT_CONVERT`.
+The tuning covers the non-temporal stores of the st20p conversions, `st20p_tx_put_frame()` and `st20p_tx_put_ext_frame()` on a converting session, `st20p_tx_convert_block()`, the RX frame conversion and `ST20P_RX_FLAG_PKT_CONVERT`.
+It also gives an ST 2110-20 frame-level TX session whose every port paces by RL bulks of 16 packets instead of 4 ([RL pacing](rl_pacing.md#19-reclaim-and-catch-up)).
 They are tuned for the cache and memory system of recent Intel Xeon CPUs; on older CPUs they can cost more CPU time than they save, so the tuning is intended only for the CPU families below.
 The RX video frame copy of section 5 streams on every CPU, and the packing of frame-level ST20 RX sessions without DMA does not depend on the tuning.
 `mtl_init()` reads the CPU vendor, family and model with `cpuid` once, and logs the result at INFO level, e.g. `mt_spr_tuning_init, spr tuning on, intel cpu family 6 model 0x8f`.

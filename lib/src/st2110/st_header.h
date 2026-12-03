@@ -38,6 +38,10 @@
 #define ST_SCH_MAX_TX_VIDEO_SESSIONS (60) /* max video tx sessions per sch lcore */
 #define ST_SCH_MAX_RX_VIDEO_SESSIONS (60) /* max video rx sessions per sch lcore */
 #define ST_SESSION_MAX_BULK (4)
+/* the bulk of an all-RL ST20 frame-level TX session with the Sapphire Rapids tuning */
+#define ST_TX_VIDEO_RL_BULK (16)
+/* the largest bulk, a multiple of ST_SESSION_MAX_BULK (tv_bulk() checks both) */
+#define ST_TX_VIDEO_MAX_BULK (16)
 #define ST_TX_VIDEO_SESSIONS_RING_SIZE (512)
 /* old pools a TX recovery could not free yet: 4 recoveries of a redundant session */
 #define ST_TX_VIDEO_PARKED_MEMPOOLS (16)
@@ -235,10 +239,11 @@ static inline uint64_t st_tx_video_pacing_near_lead_ns(
   return (uint64_t)(2 * p->warm_pkts * p->trs);
 }
 
+/* tx * trs; whole bulk-4 slices add their cached trs, as that many bulk-4 bursts do */
 static inline uint64_t st_tx_video_pacing_tx_trs(const struct st_tx_video_pacing* p,
                                                  uint16_t tx) {
-  if (likely(tx == ST_SESSION_MAX_BULK && p->bulk4_trs_u32 != UINT32_MAX))
-    return p->bulk4_trs_u32;
+  if (likely(!(tx % ST_SESSION_MAX_BULK) && p->bulk4_trs_u32 != UINT32_MAX))
+    return (uint64_t)(tx / ST_SESSION_MAX_BULK) * p->bulk4_trs_u32;
   return (uint64_t)(tx * p->trs);
 }
 
@@ -421,14 +426,15 @@ struct st_tx_video_session_impl {
   char ops_name[ST_MAX_NAME_LEN];
   enum mt_handle_type s_type; /* st22 or st20 */
 
-  unsigned int bulk; /* Enqueue bulk objects on the ring */
-  struct rte_mbuf* inflight[MTL_SESSION_PORT_MAX][ST_SESSION_MAX_BULK];
+  unsigned int bulk;                      /* Enqueue bulk objects on the ring */
   int inflight_cnt[MTL_SESSION_PORT_MAX]; /* for stats */
 
   /* info for transmitter */
   uint64_t trs_target_tsc[MTL_SESSION_PORT_MAX];
   /* the pre-arm kept its last burst back, to send it with packet 0 */
   bool trs_rl_tail[MTL_SESSION_PORT_MAX];
+  /* an RL bulk of 16: trs_inflight starts at a slice whose pad is not decided yet */
+  bool trs_inflight_new_slice[MTL_SESSION_PORT_MAX];
   /* when the shaper (RL) or launch time (TSN) finishes the pkts sent so far */
   uint64_t trs_wire_tsc[MTL_SESSION_PORT_MAX];
   /* the frame of the last packet 0 the NIC took */
@@ -437,12 +443,10 @@ struct st_tx_video_session_impl {
   uint32_t trs_link_fence[MTL_SESSION_PORT_MAX];
   uint64_t trs_link_resume_tsc[MTL_SESSION_PORT_MAX]; /* see video_trs_link_down() */
   uint64_t trs_released[MTL_SESSION_PORT_MAX];        /* trs->visit of its last release */
-  struct rte_mbuf* trs_inflight[MTL_SESSION_PORT_MAX][ST_SESSION_MAX_BULK];
   unsigned int trs_inflight_num[MTL_SESSION_PORT_MAX];
   unsigned int trs_inflight_idx[MTL_SESSION_PORT_MAX];
   unsigned int trs_pad_inflight_num[MTL_SESSION_PORT_MAX]; /* inflight padding */
   int trs_inflight_cnt[MTL_SESSION_PORT_MAX];              /* for stats */
-  struct rte_mbuf* trs_inflight2[MTL_SESSION_PORT_MAX][ST_SESSION_MAX_BULK];
   unsigned int trs_inflight_num2[MTL_SESSION_PORT_MAX];
   unsigned int trs_inflight_idx2[MTL_SESSION_PORT_MAX];
   int trs_inflight_cnt2[MTL_SESSION_PORT_MAX]; /* for stats */
@@ -463,6 +467,10 @@ struct st_tx_video_session_impl {
   uint64_t tx_link_release_tsc;
   struct rte_mempool* tx_link_stale_pool[MTL_SESSION_PORT_MAX];
   uint64_t tx_hang_detect_time_thresh;
+  /* the pkts the builder and the transmitter hold, behind the scalars of their visits */
+  struct rte_mbuf* inflight[MTL_SESSION_PORT_MAX][ST_TX_VIDEO_MAX_BULK];
+  struct rte_mbuf* trs_inflight[MTL_SESSION_PORT_MAX][ST_TX_VIDEO_MAX_BULK];
+  struct rte_mbuf* trs_inflight2[MTL_SESSION_PORT_MAX][ST_TX_VIDEO_MAX_BULK];
 
   /* frame info */
   size_t st20_frame_size;   /* size per frame */

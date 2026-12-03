@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <vector>
 
 #include "mtl_sch_api.h"
 #include "session/st20_tx_harness.h"
@@ -64,7 +65,13 @@ class St20TxRlTail : public ::testing::Test {
     ut_trs_set_mixed_stall(ctx_, tail_stall_ns);
     ut_trs_set_rtcp(ctx_, rtcp);
     ut_trs_set_first_pkt_frame(ctx_, &frame_, kPktLen);
-    ut_trs_enqueue_first_pkt(ctx_, kTargetTsc);
+    if (bulk_) {
+      ut_trs_set_pad_interval(ctx_, pad_interval_);
+      ASSERT_EQ(0, ut_trs_log_wire(ctx_));
+      ASSERT_EQ(0, ut_trs_enqueue_first_bulk(ctx_, bulk_, kTargetTsc));
+    } else {
+      ut_trs_enqueue_first_pkt(ctx_, kTargetTsc);
+    }
     for (int round = 0; round < kRoundCap && !ut_trs_real_send_count(ctx_); round++) {
       const uint32_t mixed = ut_trs_mixed_calls(ctx_);
       const int ret = ut_trs_call_rl_tasklet(ctx_);
@@ -92,6 +99,8 @@ class St20TxRlTail : public ::testing::Test {
   }
 
   ut_trs_ctx* ctx_ = nullptr;
+  uint16_t bulk_ = 0; /* packet 0 heads an RL bulk of this many pkts */
+  float pad_interval_ = 0;
   int mixed_ret_ = -1, mixed_status_ = 0; /* the visit of the call with pads and pkts */
   int frame_ = 0;                         /* stands in for packet 0's st_frame_trans */
   uint64_t bps_ = 0;
@@ -133,6 +142,52 @@ TEST_F(St20TxRlTail, TailCallStallIsCounted) {
   ASSERT_NO_FATAL_FAILURE(Frame(0, false, 2 * ut_trs_rl_stall_ns()));
   EXPECT_EQ(1u, ut_trs_stat_recalculate_warmup(ctx_));
   ExpectPacket0Once();
+}
+
+/* An RL bulk of 16 with no due slice goes with the tail pads in one call. */
+TEST_F(St20TxRlTail, Bulk16TailCarriesTheWholeBulk) {
+  bulk_ = 16;
+  pad_interval_ = 164;
+  ASSERT_NO_FATAL_FAILURE(Frame(0, false));
+  EXPECT_EQ(16u, ut_trs_real_send_count(ctx_));
+  EXPECT_EQ(0u, ut_trs_pad_inflight_num(ctx_));
+}
+
+/* At pad interval 11 bulk 4 pads after pkts 8 to 11 only: the tail stops before them,
+ * and the visit's next call sends them, their pad and pkts 12 to 15. */
+TEST_F(St20TxRlTail, Bulk16TailStopsBeforeItsFirstDueSlice) {
+  bulk_ = 16;
+  pad_interval_ = 11;
+  ASSERT_NO_FATAL_FAILURE(Frame(0, false));
+  std::vector<uint32_t> wire;
+  for (uint32_t i = 0; i < ut_trs_wire_count(ctx_); i++) {
+    if (ut_trs_wire(ctx_, i) != UT_TRS_WIRE_PAD || !wire.empty())
+      wire.push_back(ut_trs_wire(ctx_, i));
+  }
+  const std::vector<uint32_t> expect = {
+      0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, UT_TRS_WIRE_PAD, 12, 13, 14, 15};
+  EXPECT_EQ(expect, wire);
+}
+
+/* The tail call takes its pads and only k pkts of the 8 before the due slice: the rest
+ * still leaves in the same visit, the pad behind pkts 8 to 11 where bulk 4 puts it. */
+TEST_F(St20TxRlTail, Bulk16TailTakenInPartKeepsTheBulk4Pads) {
+  bulk_ = 16;
+  pad_interval_ = 11;
+  ASSERT_NO_FATAL_FAILURE(Frame(0, false));
+  uint32_t pads = 0;
+  while (pads < ut_trs_wire_count(ctx_) && ut_trs_wire(ctx_, pads) == UT_TRS_WIRE_PAD)
+    pads++;
+  ASSERT_GT(pads, 0u);
+  const std::vector<uint32_t> expect = {
+      0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, UT_TRS_WIRE_PAD, 12, 13, 14, 15};
+  for (uint16_t k : {1, 3, 4, 6}) {
+    ASSERT_NO_FATAL_FAILURE(Frame((uint16_t)(pads + k), false));
+    std::vector<uint32_t> wire;
+    for (uint32_t i = pads; i < ut_trs_wire_count(ctx_); i++)
+      wire.push_back(ut_trs_wire(ctx_, i));
+    EXPECT_EQ(expect, wire) << "tail takes " << k << " pkts";
+  }
 }
 
 /* the NIC takes pads only of packet 0's call: the visit had work, and packet 0 retries */
