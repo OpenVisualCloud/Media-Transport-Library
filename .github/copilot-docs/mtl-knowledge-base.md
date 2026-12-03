@@ -606,7 +606,7 @@ pacing->vrx -= (s->bulk - 1); /* compensate for bulk */
 
 ### Warm-Up Padding
 At target − `warm_pkts`·`trs` the RL transmitter warms the NIC shaper with pads (`mt_build_pad()`, no RTP header). What follows depends on whether `tv_rl_plan_init()` planned the port: `s->rl_plan[port].armed` (`struct st_tx_video_rl_plan`, which also keeps `pad_size`, S below, the uncut pre-arm pad's bytes, and `trim_pads`; `pad_ns` and `bucket_ns` are 0 without a plan).
-- A plan needs the inputs below, and the trim pads `tv_init_trim_pads()` builds only on an RL port whose NORMAL pkt is at least 128 B, so a 64 B cut leaves a frame:
+- A plan needs the inputs below, and the trim pads `tv_init_trim_pads()` builds on every RL port:
   - `pad_ns` = `trs`·pi/(pi+1), the shaper time of the mean training pad at that port's own
     measured `pad_interval` pi (trained or pre-trained, `tv_set_measured_pad_interval()`), scaled
     to a NORMAL pad by bytes: training sends a frame's pkts as pads, as `tv_build_st20()`

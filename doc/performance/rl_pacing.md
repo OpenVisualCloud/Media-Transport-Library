@@ -229,6 +229,7 @@ Never early holds only as far as this model does. One exception is known: when a
 
 The pre-arm also keeps its pads long. An E830 or E835 from NVM 2.x sends packets shorter than about 1280 bytes in back-to-back pairs, up to two packets ahead of the model, so packet 0 behind such pads left up to 10 µs early (1214 to 1274 bytes paired, none of six sizes from 1292 to 1400 bytes did; NVM 1.20 and E810 do not pair).
 So no pad of a pre-arm or a tail is shorter than 1292 bytes (`ST_TX_VIDEO_RL_PAD_MIN`): the uncut pad is 1356 bytes (`ST_TX_VIDEO_RL_PRE_ARM_PAD`), or the video packet if that is longer, and a cut takes at most 64 bytes of it. The pads inside the frame stay as long as a video packet.
+With video packets under about 280 bytes, the warm-up window does not hold the trim pads of so long a pad, so the port has no plan and packet 0 is held until its target (chapter 13).
 `pad_ns` is scaled to that pad by frame bytes, (P + 24) / (S + 24) for a pad of P and a video packet of S bytes (`st_tx_video_rl_pad_ns()`). 24 bytes, the FCS, preamble and inter-frame gap, are the most a shaper charges a frame; the trained rates fit about 4, so the pre-arm ends 0.04 % (1322 bytes) to 0.3 % (1132 bytes) late, never early.
 On an E830 with NVM 2.20, EBU LIST then put packet 0 of every stream tested 3.1 to 11.0 µs after its RTP timestamp, where 1132 to 1262 byte streams had been up to 7.6 µs before it.
 
@@ -250,7 +251,7 @@ The warm-up window is 80 % of the time from the frame's start to the virtual rec
 | `vrx_budget_ns` | check 1's budget, chapter 20 | 4.1 µs |
 
 A port gets a plan only if all of the following holds. It has a warm-up window, a trained `pad_ns` and a known bucket. The aim and T together are at most the launch share. Chapter 8 lists the ports that fail one of these.
-Three more conditions hold for the usual formats: packets of at least 128 bytes, so that a pad cut by 64 bytes is still a legal frame; a window whose pads fit half the TX ring and include the trim pads; and a bucket that refills in the pause between frames.
+Two more conditions hold for the usual formats: a window whose pads fit half the TX ring and include the trim pads, which video packets under about 280 bytes miss; and a bucket that refills in the pause between frames.
 
 ### 14. The pre-arm visit and the stall test
 
