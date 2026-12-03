@@ -357,7 +357,7 @@ payload_size >= 1024 (ST_RX_VIDEO_DMA_MIN_SIZE)?
 - Frame completion waits for `dma_nb == 0`
 
 ### mbuf Private Data (`mt_muf_priv_data`)
-**Union** (32 bytes) of TX and RX variants:
+**Union** (40 bytes, the TX variant) of TX and RX variants:
 
 | TX fields (`st_tx_muf_priv_data`) | RX fields (`st_rx_muf_priv_data`) |
 |---|---|
@@ -365,6 +365,8 @@ payload_size >= 1024 (ST_RX_VIDEO_DMA_MIN_SIZE)?
 | `ptp_time_stamp` (8B) — PTP / launch-time target; all-RL ST20 frames: pkt 0 only | `len` — payload length |
 | `priv` (8B) — pointer to owning session/frame | `lender` — borrowed mbuf pointer (DMA) |
 | `idx` (4B) — packet index within frame | `padding` |
+| `vrx_room_ns` (4B) — ST20: `pacing.vrx_room_ns` of its frame | |
+| `ipmx_frame_size` (4B) — ST22 pkt 0 only, for the IPMX SR counts | |
 
 Chain mbufs have `priv_size = 0` — metadata in header mbuf only.
 
@@ -1547,7 +1549,7 @@ between processes, `run_pf.sh` and the MCP tools 10 s. What each case proves:
 | ST2110-40 ancillary RX | `st40/st40_rx_rtp_fuzz.c` | Ancillary parsing |
 | ST40 helpers | `st40/st40_ancillary_helpers_fuzz.c` | UDW, checksum, parity |
 | RTCP TX | `rtcp/mt_rtcp_tx_parse_fuzz.c` | RTCP NACK parsing |
-| IPMX SR RX | `ipmx/ipmx_sr_parse_fuzz.c` | IPMX Sender Report compound parsing, st20 or st22 by the first input byte; only with `-Denable_ipmx=true`, which `fuzz.sh` (CI) does not set |
+| IPMX SR RX | `ipmx/ipmx_sr_parse_fuzz.c` | IPMX Sender Report compound parsing, st20 or st22 by the first input byte |
 
 Architecture: minimal DPDK EAL (no hugepages, no PCI) → full session context reset per input → call internal handler.
 
