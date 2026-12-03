@@ -200,6 +200,56 @@ gtest: &gtest
   - '.github/actions/run-gtest/**'
   - .github/scripts/gtest.sh
 
+# cicd-pr-check.yml, run-noctx-rl: the RL pacing paths, the DPDK and ice driver they run
+# on, the NoCtx RL wire cells (gtest.sh case noctx_rl) with what they include, and the
+# run-gtest action that runs them.
+rl_pacing: &rl_pacing
+  - *hash_dpdk
+  - versions.env
+  - *hash_ice
+  - include/mtl_api.h
+  - include/st20_api.h
+  - include/st_pipeline_api.h
+  - lib/src/datapath/mt_queue.c
+  - lib/src/datapath/mt_queue.h
+  - lib/src/dev/mt_dev.c
+  - lib/src/dev/mt_dev.h
+  - lib/src/mt_main.h
+  - lib/src/mt_sch.c
+  - lib/src/mt_sch.h
+  - lib/src/mt_util.c
+  - lib/src/mt_util.h
+  - lib/src/st2110/pipeline/st20_pipeline_tx.c
+  - lib/src/st2110/pipeline/st20_pipeline_tx.h
+  - lib/src/st2110/st_header.h
+  - lib/src/st2110/st_tx_link.h
+  - lib/src/st2110/st_tx_video_rl.h
+  - lib/src/st2110/st_tx_video_session.c
+  - lib/src/st2110/st_tx_video_session.h
+  - lib/src/st2110/st_video_transmitter.c
+  - lib/src/st2110/st_video_transmitter.h
+  - tests/integration_tests/meson.build
+  - tests/integration_tests/test_util.cpp
+  - tests/integration_tests/test_util.h
+  - tests/integration_tests/tests.cpp
+  - tests/integration_tests/tests.hpp
+  - tests/integration_tests/noctx/meson.build
+  - 'tests/integration_tests/noctx/core/**'
+  - tests/integration_tests/noctx/handlers/pipeline_handler_base.hpp
+  - tests/integration_tests/noctx/handlers/st20p_handler.cpp
+  - tests/integration_tests/noctx/handlers/st20p_handler.hpp
+  - tests/integration_tests/noctx/handlers/st30p_handler.hpp
+  - tests/integration_tests/noctx/handlers/st40p_handler.hpp
+  - tests/integration_tests/noctx/run.sh
+  - tests/integration_tests/noctx/strategies/st20p_strategies.cpp
+  - tests/integration_tests/noctx/strategies/st20p_strategies.hpp
+  - tests/integration_tests/noctx/testcases/st20p_vrx_margin_tests.cpp
+  - tests/tools/isolate/isolate.sh
+  - .github/workflows/cicd-pr-check.yml
+  - '.github/actions/run-gtest/**'
+  - Taskfile.yml
+  - .github/scripts/gtest.sh
+
 # cicd-pr-check.yml, run-smoke-tests. The job restores all artifacts and fails
 # if one is missing. pytest collects all of tests/acceptance, and the markers
 # are in the test files, so the whole tree applies.
@@ -271,6 +321,7 @@ hardening: &hardening
 build_workflow:
   - *hash_sources
   - *gtest
+  - *rl_pacing
   - *smoke_tests
   - *clang_tidy
   - *hardening

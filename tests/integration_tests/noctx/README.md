@@ -20,7 +20,7 @@ enforce this.
 
 | Runner | Selects | Ports | Pause |
 |---|---|---|---|
-| `run.sh` | `NoCtxTest.${NOCTX_FILTER}*`, excluding `*_pf_*` | `TEST_PORT_1..4`, all required | 20 s |
+| `run.sh` | `NoCtxTest.<prefix>*` for each colon-separated prefix of `NOCTX_FILTER` (all if empty), excluding `*_pf_*` and the prefixes of `NOCTX_EXCLUDE` | `TEST_PORT_1..4`, all required | 20 s |
 | `run_pf.sh` | `NoCtxTest.${NOCTX_FILTER}*_pf_*` | `TEST_PF_PORT_1..2`, PFs bound to `vfio-pci` | 10 s |
 | MCP `run_noctx_tests` / `run_noctx_pf_tests` (`mtl-system-setup`) | `gtest_filter` / the `_pf_` cases; no `isolate.sh`, so `st30p_user_pacing`, `st20p_rl_*` and the VRX margin case FAIL | 4 ports / 2 PFs, auto-discovered if not given | `cooldown_seconds`, default 10 s |
 
@@ -84,7 +84,10 @@ with link up and two on its sibling port, and removes them at exit. For the NoCt
 Without VFs on the other port it passes the four VFs of one PF that the other
 suites use. It sets `NOCTX_REQUIRE_STRICT=1`, so there the strict tests fail
 instead of skipping, and `MTL_ISOLATE=require`, so the cases `run.sh` wraps
-(`NOCTX_ISOLATE_CASES`) also fail without an exclusive CPU partition.
+(`NOCTX_ISOLATE_CASES`) also fail without an exclusive CPU partition. Its `noctx_rl`
+case runs the `st20p_rl_*` cells and the VRX margin case, which `noctx` leaves out, and
+retries them only after an attempt whose every failure is `RL_INVALID`; a pull request
+that touches the RL pacing paths runs it on an E810 runner.
 
 **Policy.** A SKIP means the host cannot measure wire timing, never that pacing
 passed; the message gives the reason. Another SKIP is the staged RL cell's, when its
