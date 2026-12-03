@@ -86,17 +86,17 @@ reformat waiting to happen.
 | Python | isort 9.0.2 (`--profile black`) | yes | -- |
 | Python | black 26.10.1 (`--line-length 88`) | yes | -- |
 | Python | flake8 7.4.1 | no | `.github/linters/.flake8` |
-| Python | ruff 0.17.1 | partly | `.github/linters/.ruff.toml` |
+| Python | ruff 0.17.6 | partly | `.github/linters/.ruff.toml` |
 | Shell | shfmt 3.14.1 | yes | `.editorconfig` (`[*.sh]`) |
 | Shell | shellcheck 0.11.0 | no | -- |
-| Markdown | markdownlint-cli 0.49.1 | yes | `.github/linters/.markdown-lint.yml` |
-| Markdown prose | textlint 15.8.0 + terminology 4.0.1 | yes | `.github/linters/.textlintrc` |
+| Markdown | markdownlint-cli 0.50.1 | yes | `.github/linters/.markdown-lint.yml` |
+| Markdown prose | textlint 16.1.4 + terminology 4.0.1 | yes | `.github/linters/.textlintrc` |
 | YAML | yamllint 1.38.0 | no | `.github/linters/.yaml-lint.yml` |
 | GitHub Actions | actionlint 1.7.12 | no | `.github/linters/actionlint.yaml` |
 | HTML | htmlhint 1.9.2 | no | `.github/linters/.htmlhintrc` |
 | staged diff | gitleaks 8.30.1 | no | -- |
 | CI path filters | `.github/scripts/ci/lint/check-path-filters.py` | no | `.github/path_filters.yml` |
-| commit message | commit-check 2.24.2 | no | `.github/cchk.toml` |
+| commit message | commit-check 2.25.0 | no | `.github/cchk.toml` |
 
 The `commit-check` row is the one hook that does not run over files. It runs at
 the `commit-msg` stage against the message being written, so `./checkpatch.sh`
@@ -150,7 +150,7 @@ this set tried to:
 * `textlint-rule-terminology` 5.x rewrote prose in 15 files, including 18 lines of
   published `CHANGELOG.md` history, and replaced "blank line" with "empty line" --
   in a document describing git commit format, where "blank line" is git's own
-  wording. The *engine* is bumped to textlint 15.8.0; the *word list* stays at
+  wording. The *engine* is bumped to textlint 16.1.4; the *word list* stays at
   terminology 4.0.1, because the word list is rule content, not a tool version.
   It lives at a pinned version for the same reason `.github/linters/` exists.
 * clang-format 18 and up reformat hand-laid-out data. See below.
