@@ -116,6 +116,7 @@ enum st_args_cmd {
   ST_ARG_NO_SYSTEM_RX_QUEUES,
   ST_ARG_TX_COPY_ONCE,
   ST_ARG_TX_ST20P_FUSED,
+  ST_ARG_TX_ST20P_SOURCE_SIBLING_NODE,
   ST_ARG_TASKLET_THREAD,
   ST_ARG_TASKLET_SLEEP,
   ST_ARG_TASKLET_SLEEP_US,
@@ -267,6 +268,7 @@ static struct option st_app_args_options[] = {
     {"no_srq", no_argument, 0, ST_ARG_NO_SYSTEM_RX_QUEUES},
     {"tx_copy_once", no_argument, 0, ST_ARG_TX_COPY_ONCE},
     {"tx_st20p_fused", no_argument, 0, ST_ARG_TX_ST20P_FUSED},
+    {"tx_st20p_source_sibling_node", no_argument, 0, ST_ARG_TX_ST20P_SOURCE_SIBLING_NODE},
     {"tasklet_thread", no_argument, 0, ST_ARG_TASKLET_THREAD},
     {"tasklet_sleep", no_argument, 0, ST_ARG_TASKLET_SLEEP},
     {"tasklet_sleep_us", required_argument, 0, ST_ARG_TASKLET_SLEEP_US},
@@ -808,6 +810,9 @@ int st_app_parse_args(struct st_app_context* ctx, struct mtl_init_params* p, int
         break;
       case ST_ARG_TX_ST20P_FUSED:
         ctx->tx_st20p_fused = true;
+        break;
+      case ST_ARG_TX_ST20P_SOURCE_SIBLING_NODE:
+        ctx->tx_st20p_source_sibling_node = true;
         break;
       case ST_ARG_TASKLET_SLEEP:
         p->flags |= MTL_FLAG_TASKLET_SLEEP;
