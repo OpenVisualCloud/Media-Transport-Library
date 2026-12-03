@@ -68,7 +68,7 @@ tested. 2160p needs a 25 GbE or faster port.
 | NIC | Port | TX pacing |
 | --- | --- | --- |
 | Intel E810, E830, E835 | VF (`iavf`), the validated setup (section 7) | NIC rate limit, which `ST21_TX_PACING_WAY_AUTO` selects |
-| Intel I226-LM, I226-IT (DPDK `net_igc`), 2.5 GbE | PF only | TSC, or TSN launch time (`ST21_TX_PACING_WAY_TSN`), see [design.md](design.md) section 4.3.3 |
+| Intel I226-LM, I226-IT (DPDK `net_igc`), 2.5 GbE | PF only | TSC, or TSN launch time (`ST21_TX_PACING_WAY_TSN`), see [design.md](../design.md) section 4.3.3 |
 
 IPMX on the I226 is not validated yet. What applies to it:
 
@@ -143,7 +143,7 @@ git clone https://github.com/OpenVisualCloud/SVT-JPEG-XS.git
 
 ### 3.2 MTL
 
-Prepare the host and build DPDK as [build.md](build.md) describes (DPDK and ICE driver
+Prepare the host and build DPDK as [build.md](../getting_started/build.md) describes (DPDK and ICE driver
 versions in `versions.env`). Then build MTL:
 
 ```bash
@@ -217,20 +217,20 @@ export SVT_JXS_MTL_PLUGIN_CONFIG=/path/to/SVT-JPEG-XS/mtl-plugin/ipmx_1080p.json
 
 `./script/build_python.sh` builds `pymtl` and the `pyipmx` module of `python/swig/ipmx`.
 Rust: `imtl-sys` as a path dependency. See
-[python/README.md](../python/README.md) section 4 and [rust/README.md](../rust/README.md).
+[python/README.md](../../python/README.md) section 4 and [rust/README.md](../../rust/README.md).
 
 ## 4. Run the samples with RxTxApp
 
-Set up the host as for any MTL application ([run.md](run.md)): hugepages, VFs bound to
+Set up the host as for any MTL application ([run.md](../getting_started/run.md)): hugepages, VFs bound to
 `vfio-pci`, MtlManager. An I226 has no VFs: bind the PF itself to `vfio-pci`, as the I226
-runtime flow in [run.md](run.md) section 9 describes. For JPEG XS also isolate the MTL lcores
+runtime flow in [i226.md](../getting_started/i226.md) section 3 describes. For JPEG XS also isolate the MTL lcores
 (section 5).
 
 `tests/tools/RxTxApp/script/ipmx_json/` has two configs that send one stream to a receiver in
 the same process: `st20p_rgb8_1080p59.json` and `st22p_rgb8_1080p59.json`. Edit the interface
 names and addresses, and give an input file of raw frames in the `input_format` of the config.
 The IPMX keys are `"ipmx": true` on a TX or RX `st20p` / `st22p` session and, on TX,
-`"ipmx_block_version"` (0 to 255); see [configuration_guide.md](configuration_guide.md).
+`"ipmx_block_version"` (0 to 255); see [configuration_guide.md](../getting_started/configuration_guide.md).
 
 ```bash
 # ST 2110-20, RGB 8-bit 1080p59.94
@@ -281,7 +281,7 @@ of an MTL scheduler (`mtl_sch_*`), that scheduler stops for up to milliseconds:
   RGB 8/10-bit, 3 and 4 bpp.
 
 A plain `taskset` does not help: `mtl_init()` binds the process to the CPUs of its NUMA node,
-which undoes it. The kernel-level isolation of [isolation.md](isolation.md) (`isolcpus`, or one
+which undoes it. The kernel-level isolation of [isolation.md](../performance/isolation.md) (`isolcpus`, or one
 cpuset for the whole process) does not help either: the SVT threads then share the isolated
 CPUs with MTL. What is needed is a split inside the process: the MTL polling threads on their
 own CPUs, every other thread on the other CPUs. With cgroup v2 this takes two nested cgroups
@@ -427,9 +427,9 @@ free SMT siblings close to 0 %.
 
 * Kernel interrupts and the timer tick can still run on the MTL CPUs. In the tests above they
   caused no loss; for more margin add `nohz_full` and IRQ affinity as in
-  [isolation.md](isolation.md) section 1.
+  [isolation.md](../performance/isolation.md) section 1.
 * Other processes can still run on the MTL CPUs. On a busy host, also confine them, see
-  [isolation.md](isolation.md) section 2.3.
+  [isolation.md](../performance/isolation.md) section 2.3.
 * The cgroups and the launcher are not part of MTL.
 
 ## 6. Writing an IPMX application
@@ -652,7 +652,7 @@ SDP (13.2, 13.6.2); `ipmx_raw_validate_pcap.py` or `ipmx_jxsv_validate_pcap.py` 
 `--cmax --cfg --sdp` checks 2 seconds of the stream (13.1, 13.3, 13.6.1, 19.3, and the CMAX and
 TR-10-9 section 11.2 parts of 13.5). Every SHALL and SHOULD must pass. Further cases cover a
 block version change, ST 2022-7 and PTP. Their setup is in
-[tests/acceptance/README.md](../tests/acceptance/README.md), section "IPMX".
+[tests/acceptance/README.md](../../tests/acceptance/README.md), section "IPMX".
 
 ### 7.2 Results
 
@@ -716,7 +716,7 @@ rerun on 2026-11-16 and the JPEG XS RGB 10-bit points added on 2026-11-17:
   (synchronization), TR-10-11 (constant bit rate compressed video), TR-10-15 Part 1 (JPEG XS),
   TR-08 (JPEG XS in ST 2110-22), TR-10 TP-1 (test plan).
 * SMPTE ST 2110-10, -20, -21, -22; ST 2022-7; RFC 3550; RFC 9134; ISO/IEC 21122-2.
-* [build.md](build.md), [run.md](run.md), [configuration_guide.md](configuration_guide.md),
-  [isolation.md](isolation.md), [plugin.md](plugin.md), `include/ipmx/ipmx_api.h`.
-* I226: [run.md](run.md) section 9 (runtime flow), [design.md](design.md) section 4.3.3 (TSN
+* [build.md](../getting_started/build.md), [run.md](../getting_started/run.md), [configuration_guide.md](../getting_started/configuration_guide.md),
+  [isolation.md](../performance/isolation.md), [plugin.md](../features/plugin.md), `include/ipmx/ipmx_api.h`.
+* I226: [i226.md](../getting_started/i226.md) section 3 (runtime flow), [design.md](../design.md) section 4.3.3 (TSN
   launch-time pacing).
