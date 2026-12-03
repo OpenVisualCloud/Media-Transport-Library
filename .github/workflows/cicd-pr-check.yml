@@ -48,6 +48,8 @@ jobs:
     outputs:
       build: ${{ github.repository == 'OpenVisualCloud/Media-Transport-Library' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.build_workflow == 'true') }}
       gtest: ${{ github.repository == 'OpenVisualCloud/Media-Transport-Library' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.gtest == 'true') }}
+      # The NoCtx RL wire cells, on a pull request that touches the RL pacing paths.
+      rl_pacing: ${{ github.repository == 'OpenVisualCloud/Media-Transport-Library' && github.event_name == 'pull_request' && steps.filter.outputs.rl_pacing == 'true' }}
       smoke_tests: ${{ github.repository == 'OpenVisualCloud/Media-Transport-Library' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.smoke_tests == 'true') }}
       hardening: ${{ github.repository == 'OpenVisualCloud/Media-Transport-Library' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.hardening == 'true') }}
       unit_tests: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.unit_tests == 'true' }}
@@ -396,6 +398,43 @@ jobs:
         with:
           nic: ${{ matrix.nic }}
 
+  # The NoCtx RL wire cells on an E810 pair (gtest.sh case noctx_rl, a
+  # nightly case), only for a change to the RL pacing paths.
+  run-noctx-rl:
+    needs: [changes, build]
+    # !cancelled(), as for run-gtest-tests.
+    if: ${{ !cancelled() && needs.changes.outputs.rl_pacing == 'true' && needs.build.result == 'success' }}
+    runs-on: e810
+    timeout-minutes: 45
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout MTL
+        uses: OpenVisualCloud/Media-Transport-Library/.github/actions/checkout-clean@afc7aa1d43a5cecd26c382685ef89814147c3ef3
+        with:
+          ref: ${{ needs.build.outputs.mtl_commit }}
+
+      - name: Validate host and download artifacts
+        timeout-minutes: 10
+        uses: ./.github/actions/validate-host
+        with:
+          nic: e810
+          build_outputs: ${{ toJSON(needs.build.outputs) }}
+
+      # The nightly mode runs the one case, then uploads its log and the system
+      # status. noctx_case_timeout: the case and its retry within the job's 45
+      # minutes.
+      - name: Run the NoCtx RL wire cells
+        uses: ./.github/actions/run-gtest
+        with:
+          nic: e810
+          nightly: 'true'
+          gtest_cases: '^noctx_rl$'
+          noctx_case_timeout: '900'
+
   # ── Smoke pytest on each NIC of the fleet, on the artifacts of the build job ──
   run-smoke-tests:
     name: run-smoke-tests (${{ matrix.nic }})
@@ -727,6 +766,7 @@ jobs:
       - script-tests
       - fuzz-tests
       - run-gtest-tests
+      - run-noctx-rl
       - run-smoke-tests
       - clang-tidy
       - clang-tidy-after-build
@@ -751,6 +791,7 @@ jobs:
             (needs.changes.outputs.scripts != 'true' || needs.script-tests.result == 'success') &&
             (needs.changes.outputs.fuzz_tests != 'true' || needs.fuzz-tests.result == 'success') &&
             (needs.changes.outputs.gtest != 'true' || needs.run-gtest-tests.result == 'success') &&
+            (needs.changes.outputs.rl_pacing != 'true' || needs.run-noctx-rl.result == 'success') &&
             (needs.changes.outputs.smoke_tests != 'true' || needs.run-smoke-tests.result == 'success') &&
             (needs.changes.outputs.hardening != 'true' || needs.hardening-scan.result == 'success') &&
             (needs.changes.outputs.cargo_audit != 'true' || needs.cargo-audit.result == 'success') &&
@@ -774,6 +815,7 @@ jobs:
             (needs.changes.outputs.scripts == 'true' && needs.script-tests.result != 'success') ||
             (needs.changes.outputs.fuzz_tests == 'true' && needs.fuzz-tests.result != 'success') ||
             (needs.changes.outputs.gtest == 'true' && needs.run-gtest-tests.result != 'success') ||
+            (needs.changes.outputs.rl_pacing == 'true' && needs.run-noctx-rl.result != 'success') ||
             (needs.changes.outputs.smoke_tests == 'true' && needs.run-smoke-tests.result != 'success') ||
             (needs.changes.outputs.hardening == 'true' && needs.hardening-scan.result != 'success') ||
             (needs.changes.outputs.cargo_audit == 'true' && needs.cargo-audit.result != 'success') ||
