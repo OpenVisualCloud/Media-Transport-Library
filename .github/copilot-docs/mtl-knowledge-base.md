@@ -154,7 +154,15 @@ Sessions assigned to schedulers by weight in "1080p-equivalents":
 2. If none found, allocate new scheduler (up to `MT_MAX_SCH_NUM`)
 3. As sessions freed, quota returned
 
-Without a user `data_quota_mbs_per_sch`, a scheduler holds `ST_QUOTA_TX1080P_PER_SCH` (12) 1080p59 TX sessions' bandwidth (`dev_sch_init()`), and ST20 RX is scaled by `ST_QUOTA_TX1080P_PER_SCH` / its own constant (`st_header.h`):
+Without a user `data_quota_mbs_per_sch`, a scheduler holds `ST_QUOTA_TX1080P_PER_SCH` (12) 1080p59 TX sessions' bandwidth (`dev_sch_init()`).
+`tv_quota_mbs()` scales ST20 TX by `ST_QUOTA_TX1080P_PER_SCH` / its own constant: 8 RTP level, and 24 (`ST_QUOTA_TX1080P_SPR_PER_SCH`) a frame-level session that gets the RL bulk of 16 (§5 Bulk Size), 12 any other (`St20TxSchQuotaTest`).
+`tv_create_rl_bulk()` decides it at create with `tv_rl_bulk_way()`, the predicate `tv_bulk()` shares, on its ports' pacing way then, and with the ring `tv_attach()` will size: it splits the frame as `tv_init_pkt()` does and needs `tv_ring_count()` above 16, the same test as `tv_bulk()` (`TheQuotaHalvesWhereTheAttachGivesTheRlBulk`).
+A session whose RL training falls back to TSC during create, in `tv_attach()`, tops its charge up to the full quota once attached (`tv_quota_attached()`, `St20TxSchRlFallbackTest`), so the sessions after it pack as with bulk 4.
+One that is its scheduler's only non-zero charge (zero-quota users do not count) tops up past the limit, as a first request does (`mt_sch_top_up_quota()`); one whose scheduler has less than the rest left keeps the half, which its free refunds, and warns that its scheduler may fall behind (`St20TxSchRlFallbackShortTest`). Either way `st20_tx_create()` warns once.
+ST22 TX charges its codestream rate, RTP-level ST22 that rate scaled to 8, as before. Audio, sized from the scheduler's limit, does not change.
+`tv_sch_get()`, which `st20_tx_create()` and `st22_tx_create()` use, also needs a free TX video slot (`ST_SCH_MAX_TX_VIDEO_SESSIONS`): a scheduler whose slots are taken gives the quota back and the next is tried, so small formats spill instead of failing their create (`St20TxSchSlotTest`, `St22TxSchSlotTest`).
+An admin migration whose target has no free slot refunds that target and tries the next; when none is left the session keeps its scheduler and quota (`St20TxAdminMigrateTest`).
+ST20 RX is scaled by `ST_QUOTA_TX1080P_PER_SCH` / its own constant (`st_header.h`):
 a scheduler packs 12 RX with DMA or RTP and 8 RX without DMA, but 11 frame-level RX without DMA when every port of the session (`rv_ops_rx_ring_dense()`) fits its RX ring to the L3 (`mt_if_rx_l3_fit()`, set in `dev_config_port()`: ice/iavf with dedicated RX queues and cpus, on a known L3 that holds the NUMA node's cpus (an SNC node counts its share), not in a VM),
 the RX mbufs of a 1024 ring on every RX queue of its socket fit that whole L3 (`mt_if_rx_l3_desc()`, counted whether or not the user sets `nb_rx_desc`, at least `ST_QUOTA_RX1080P_NO_DMA_FRAME_DESC_MAX`: a fit of 768 at the 75 % budget below),
 and its ring (`mt_if_nb_rx_desc()`) has `ST_QUOTA_RX1080P_NO_DMA_FRAME_DESC_MIN` (512) to `ST_QUOTA_RX1080P_NO_DMA_FRAME_DESC_MAX` (1024) descriptors (`St20RxQuotaTest`, `St20RxQuotaHostTest`, `MtDevRxDescDefaultL3Test`).
@@ -249,7 +257,9 @@ The per-packet st20p RX conversion, `rx_st20p_pkt_stream()` (`st20_pipeline_rx.c
   Off for everything else: Ice Lake 0x6A / 0x6C, Skylake / Cascade Lake 0x55, the E-core Xeons Sierra Forest 0xAF and Clearwater Forest 0xDD (not measured yet), client parts, families 15 and 18, AMD, non-x86.
 - `MTL_FLAG_SPR_TUNING_ON` / `MTL_FLAG_SPR_TUNING_OFF` force it on any CPU; both set fails `mt_user_params_check()`. KahawaiTest `--spr_tuning auto|on|off`.
 - The user-facing list of the CPU families it is intended for, with their family / model numbers, is `doc/performance/performance.md` §6; keep it in step with `mt_cpu_spr_or_newer()`.
-- It gates the st20p NT scratch (`tx_st20p_init_nt_scratch()` / `rx_st20p_init_nt_scratch()` take none, so `st_frame_convert_nt()` converts plain), the per-packet st20p RX stage (`ctx->pkt_stage`, so it stores straight) and the RL bulk of 16 (§5 Bulk Size, `tv_bulk()`).
+- It gates the st20p NT scratch (`tx_st20p_init_nt_scratch()` / `rx_st20p_init_nt_scratch()` take none, so `st_frame_convert_nt()` converts plain), the per-packet st20p RX stage (`ctx->pkt_stage`, so it stores straight), the RL bulk of 16 (§5 Bulk Size, `tv_bulk()`) and, with it, the TX quota of 24 (§2 Quota System, `tv_quota_mbs()`).
+  Bulk 16 is under the gate as its gain was measured on SPR-class CPUs only (an Ice Lake A/B is pending); the quota of 24 follows bulk 16, so a session without it packs as before.
+  Opt-outs: `MTL_FLAG_SPR_TUNING_OFF` turns all of it off; a user `data_quota_mbs_per_sch` keeps bulk 16 but packs every session by its plain bandwidth, RTP-level ones too.
   The per-session `*_DISABLE_NT_CONVERT` flags, and for the stage `enable_rx_video_nt_store`, still turn NT off with it on.
   The RX frame copy, `rv_frame_memcpy()`, streams and quota 11 (§2) packs on every CPU.
 - Why: NT stores cut LLC misses and DRAM traffic on SPR and GNR (EMR, the same core generation as SPR, is on without a figure of its own), but lost to ordinary stores on a Xeon Gold 6348 (Ice Lake-SP): an st20p per-packet RX stream cost 442 cycles a packet against 55, fill-buffer-full stalls 8 → 76 a packet.

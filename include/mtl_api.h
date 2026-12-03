@@ -425,11 +425,12 @@ enum mtl_init_flag {
   MTL_FLAG_NOT_BIND_NUMA = (MTL_BIT64(21)),
   /**
    * Use the Sapphire Rapids tuning on any CPU: non-temporal stores in the st20p
-   * conversions, and bulks of 16 packets for ST20 frame-level TX sessions whose every
-   * port paces by RL. By default MTL uses it only on Sapphire, Emerald and Granite Rapids
-   * Xeons and on Intel CPUs of family 19 and later; all other CPUs, the E-core Xeons
-   * Sierra Forest and Clearwater Forest included, go without; section 6 of
-   * doc/performance/performance.md lists the CPU families it is intended for.
+   * conversions, bulks of 16 packets for ST20 frame-level TX sessions whose every port
+   * paces by RL, and under the default data_quota_mbs_per_sch 24 instead of 12 of those
+   * sessions of 1080p59 per scheduler. By default MTL uses it only on Sapphire, Emerald
+   * and Granite Rapids Xeons and on Intel CPUs of family 19 and later; all other CPUs,
+   * the E-core Xeons Sierra Forest and Clearwater Forest included, go without; section 6
+   * of doc/performance/performance.md lists the CPU families it is intended for.
    * ST20P_TX_FLAG_DISABLE_NT_CONVERT and ST20P_RX_FLAG_DISABLE_NT_CONVERT still turn the
    * conversion stores off per session. mtl_init fails if MTL_FLAG_SPR_TUNING_OFF is set
    * too.
@@ -720,8 +721,12 @@ struct mtl_init_params {
   enum st21_tx_pacing_way pacing;
   /**
    * Optional for MTL_TRANSPORT_ST2110. The max data quota for the sessions of each lcore
-   * can handled, 0 means determined by lib. If exceed this limit, the new created
-   * sessions will be scheduled to a new lcore.
+   * can handled, 0 means determined by lib: 12 1080p59 TX sessions, and 24 ST20
+   * frame-level ones whose every port paces by RL where the Sapphire Rapids tuning is on,
+   * which it is by default on the CPUs MTL_FLAG_SPR_TUNING_ON lists. A quota set here
+   * charges each session its bandwidth, RTP-level ones too, and keeps the tuning's bulks
+   * of 16; MTL_FLAG_SPR_TUNING_OFF turns the tuning off instead. If exceed this limit,
+   * the new created sessions will be scheduled to a new lcore.
    */
   uint32_t data_quota_mbs_per_sch;
   /**

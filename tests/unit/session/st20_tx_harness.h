@@ -977,6 +977,66 @@ unsigned int ut_txv_first_pool_n(const ut_txv_ctx* ctx);
  * with its training failing when train_fails */
 int ut_txv_init_rl_pacing_bulk(ut_txv_ctx* ctx, bool spr_tuning, bool train_fails);
 enum ut_txv_pacing_way ut_txv_pacing_way(const ut_txv_ctx* ctx, int port);
+/* a session st20_tx_create() charges a scheduler for: 1920x1080 YUV 4:2:2 10-bit unless
+ * width is set, on ports paced way (RL by default) */
+struct ut_txv_quota_case {
+  bool spr_tuning;
+  enum st20_type type;
+  int num_port; /* 1 when 0 */
+  enum ut_txv_pacing_way way[2];
+  bool disable_bulk;
+  bool user_quota;
+  uint32_t width, height;
+};
+/* the quota (Mb/s) it charges for quota_mbs a port */
+int ut_txv_quota_mbs(const struct ut_txv_quota_case* c, int quota_mbs);
+/* the TX video slots taken, quota (Mb/s) and refs of a scheduler */
+struct ut_txv_sch_load {
+  int sessions;
+  int quota_mbs;
+  int refs;
+};
+/* the load of schedulers 0..3 after the creates and after the puts */
+struct ut_txv_sch_pack {
+  int session_quota_mbs;
+  struct ut_txv_sch_load created[4];
+  struct ut_txv_sch_load put[4];
+};
+/* sessions creates of 720p50 frame sessions on one socket, with the tuning or not, each
+ * on the scheduler tv_sch_get() picks and a TX video slot of it, then all put back;
+ * returns the creates that found none, < 0 on an error */
+int ut_txv_sch_pack_720p50(bool spr_tuning, int sessions, struct ut_txv_sch_pack* r);
+#define UT_TXV_RL_FALLBACK_MAX (16)
+/* sessions frame-level sessions on num_port RL ports with the tuning on: the first of
+ * width x height (1920x1080 when 0), the others 1080p59, all 59.94 */
+struct ut_txv_rl_fallback_case {
+  int num_port;
+  int sessions;
+  uint32_t width, height;
+  /* scheduler 0 holds a charge first that leaves the first session its half, not more */
+  bool short_of_full;
+  int limit_mbs; /* of each scheduler, the default quota when 0 */
+};
+struct ut_txv_rl_fallback {
+  int limit_mbs; /* of a scheduler */
+  /* a session's quota with the RL bulk and without: [0] the first, [1] the others */
+  int half_quota_mbs[2], full_quota_mbs[2];
+  int quota_mbs[UT_TXV_RL_FALLBACK_MAX]; /* each session's charge after its create */
+  int sch[UT_TXV_RL_FALLBACK_MAX];       /* and its scheduler */
+  struct ut_txv_sch_load created[4];
+  struct ut_txv_sch_load freed[4];
+};
+/* The creates of the case, each packed as one of the RL bulk and then left without it,
+ * as its RL training falls back; then all freed. Returns the creates that found no
+ * scheduler, < 0 on an error */
+int ut_txv_sch_pack_rl_fallback(const struct ut_txv_rl_fallback_case* c,
+                                struct ut_txv_rl_fallback* r);
+/* st22_tx_create() of a frame-level session once ST20 sessions hold every TX video slot
+ * of scheduler 0, its attach failing at the TX queue request: the scheduler the attach
+ * ran on, -1 for none; fills load[0..nb) after it */
+int ut_txv_st22_create_sch(struct ut_txv_sch_load* load, int nb);
+/* ST_QUOTA_TX1080P_PER_SCH: the 1080p59 bandwidths of the default scheduler quota */
+int ut_txv_quota_tx1080p_per_sch(void);
 /* the payload segment of a pkt the pipe session built, against frame 0 */
 struct ut_txv_payload {
   bool extbuf; /* attached to the frame's sh_cur */
@@ -1019,6 +1079,17 @@ int ut_admin_polls_after_early_wake(int timeout_ms);
 /* Calls mt_admin_uinit() while rte_eal_alarm_cancel() returns -EINPROGRESS for the first
  * einprogress_count calls; returns the total cancel calls made. */
 int ut_admin_uinit_alarm_cancel_calls(int einprogress_count);
+/* admin_tx_video_migrate() of a busy 1080p59 session off scheduler 0, which holds the
+ * quota of one more; scheduler 1 has the quota but no free TX video slot, the others are
+ * free unless no_free_sch */
+struct ut_admin_migrate {
+  int ret;
+  bool migrated;
+  int sch; /* the session's after */
+  int session_quota_mbs;
+  struct ut_txv_sch_load load[3]; /* of schedulers 0..2 after */
+};
+int ut_admin_tx_video_migrate(bool no_free_sch, struct ut_admin_migrate* r);
 
 #ifdef __cplusplus
 }

@@ -348,7 +348,9 @@ whole window, and skips.
 
 `st20p_redundant_1080p59_s8_equal_vrx_margin` runs 8 ST 2022-7 1080p59.94
 sessions, all TX created first, so one TX scheduler holds ≥ 3 sessions and
-≥ 2 schedulers are in use (else FAIL), and the others hold the ≥ 2 control sessions. It skips the start-up underflows of the
+≥ 2 schedulers are in use (else FAIL), and the others hold the ≥ 2 control sessions.
+It turns the Sapphire Rapids tuning off (`MTL_FLAG_SPR_TUNING_OFF`), whose denser TX quota would put all 8 on one scheduler:
+the default quota then packs TX 6 + 2 and RX as before on every CPU. It skips the start-up underflows of the
 first 20 s after each session's first frame, measures for 30 s, NIC timed (see
 [Timing model](#timing-model)), and checks:
 
@@ -368,6 +370,17 @@ port was 0.15–0.26 packets over 3 runs (E830 VF TX/RX, and E810 RX); without
 them it was 1.14–1.29 packets, the sessions on the busy TX scheduler failing
 the margin check. Without them leg R also finished more than 4 packets behind
 on 1799/1799 frames, as the redundant leg looked up the wrong trained rate.
+
+`st20p_redundant_1080p59_s12_one_sch_spr` forces the Sapphire Rapids tuning on
+(`MTL_FLAG_SPR_TUNING_ON`): at the default quota 12 ST 2022-7 1080p59.94 sessions
+fill one TX scheduler, in RL bulks of 16, and 2 control sessions created last go to
+another. It checks the RL wire of every leg as the cases above do, then the equal
+VRX margin, and fails RL_INVALID when MTL logs a session left without the RL bulk
+or an RL training that failed. It runs only with `--level all`, which `run.sh`
+does not pass, and neither `run.sh` nor `gtest.sh` lists it: run
+KahawaiTest with `--no_ctx_tests --level all
+--gtest_filter=NoCtxTest.st20p_redundant_1080p59_s12_one_sch_spr` under
+`tests/tools/isolate/isolate.sh`.
 
 On shared CPUs (E830 VF TX/RX) the margin check passed 18 of 18 runs, spread
 0.17–0.40 packets, but a shared CPU can underflow every session of one TX scheduler

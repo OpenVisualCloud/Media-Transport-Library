@@ -52,7 +52,7 @@ struct Fmt {
   const char* name;
   uint32_t width, height;
   enum st_fps fps = ST_FPS_P59_94;
-  int sessions = 8; /* as many as fit one scheduler, 12 1080p59 */
+  int sessions = 8; /* of a cell, all on one scheduler */
   enum st20_fmt fmt = ST20_FMT_YUV_422_10BIT;
   bool interlaced = false;
 };
