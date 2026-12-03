@@ -11,11 +11,13 @@
 
 #include "session/st20_tx_harness.h"
 #include "session/st_video_transmitter_harness.h"
+#include "st2110/st_tx_video_rl.h"
 
 /* The early start measured on E830/E835 as a model: an idle shaper sends two pads more
  * at once than its 2 KB bucket on pads of up to 1274 B, as behind some of 1214 to
  * 1274 B, and starts pads of 1292 B or more on the plan; an E810 one is on the plan at
- * every size. 1080p25 at the rates and pad intervals E830 trained. */
+ * every size. Every pre-arm pad, cut or not, is PAD_MIN or more, so none starts early.
+ * 1080p25 at the rates and pad intervals E830 trained. */
 namespace {
 
 constexpr int kPortP = 0;
@@ -24,8 +26,10 @@ constexpr long double kBurstBytes = 2048;
 constexpr uint16_t kE830EarlyPad = 1274;
 constexpr long double kE830EarlyPads = 2;
 constexpr long double kRoundingNs = 1e-3L;
-/* RTE_ETHER_CRC_LEN: a shaper charges each frame its pkt and FCS bytes */
-constexpr long double kFcs = 4;
+/* bytes a frame, the most a shaper charges: FCS 4, preamble 8, inter-frame gap 12 */
+constexpr uint16_t kWireCharge = 24;
+/* bytes a frame, what the trained E810/E830/E835 rates fit */
+constexpr uint16_t kFitCharge = 4;
 
 struct Fmt {
   const char* name;
@@ -45,7 +49,8 @@ const Fmt kShort[] = {
      true},
     {"rgb-10", ST20_FMT_RGB_10BIT, 1920, ST20_PACKING_GPM_SL, 192090059, 177.4f, true},
 };
-/* 1292 and 1322 B, and BPM's 1322 B with EXTRA pkts: on the plan there */
+/* 1292 and 1322 B, and BPM's 1322 B with EXTRA pkts: on the plan there with NORMAL
+ * pads, which a cut by TRIM_COARSE makes ones that start early */
 const Fmt kLong[] = {
     {"422-10 1968", ST20_FMT_YUV_422_10BIT, 1968, ST20_PACKING_GPM_SL, 130856571, 213.7f,
      true},
@@ -97,11 +102,18 @@ class St20TxRlPadSizeTest : public ::testing::Test {
   /* Pre-arms from every window entry whose first burst is an anchor of uncut pads, on a
    * fluid shaper whose bucket is B/bps, an aim less than the plan's, and whose idle start
    * on a pad of at most early_len bytes sends early_pads more. Packet 0 must launch an
-   * aim past its target, within a fine trim. */
+   * aim past its target, within a fine trim. With late, from every entry after those:
+   * packet 0 may be held or later, never early, and some launch on a first burst that
+   * is also the last, so it starts the shaper on cut pads. With charge, the shaper
+   * drains a frame by its bytes and that charge from normal_ns, the NORMAL pkt's drain:
+   * packet 0 is later by what a plan charging kWireCharge leaves out, never earlier. */
   static void ExpectOnPlan(const Fmt& f, const Plan& p, uint16_t early_len,
-                           long double early_pads) {
+                           long double early_pads, bool late = false, uint16_t charge = 0,
+                           long double normal_ns = 0) {
     const long double aim = p.credit - p.refill;
     const uint64_t edge = (uint64_t)(p.trim_pads * p.drain - p.credit);
+    const uint64_t first = late ? 1 : edge + 1;
+    const uint64_t last = late ? edge : (uint64_t)(p.warm_pkts * p.trs);
     ut_trs_ctx* ctx = ut_trs_create();
     ASSERT_NE(nullptr, ctx);
     ut_trs_set_trs(ctx, p.trs);
@@ -111,11 +123,21 @@ class St20TxRlPadSizeTest : public ::testing::Test {
     ASSERT_EQ(0, ut_trs_set_pad_sizes(ctx, p.normal, p.pad_size));
     ut_trs_set_shaper_bucket(ctx, kPortP, p.refill);
     ut_trs_set_shaper_small_pads(ctx, kPortP, early_len, early_pads);
+    if (charge) ut_trs_set_shaper_charge(ctx, kPortP, normal_ns, charge);
+    /* How much longer a pre-arm pad drains than a plan of kWireCharge counts. The cuts,
+     * counted by bytes alone, save less on a charging shaper: the charge's drain for
+     * each pad's worth they cut, which is at most one. */
+    const long double excess = charge ? (long double)(p.pad_size + charge) /
+                                                (p.normal + charge) /
+                                                ((long double)(p.pad_size + kWireCharge) /
+                                                 (p.normal + kWireCharge)) -
+                                            1
+                                      : 0;
     const long double fine = ut_trs_fine_trim_ns(ctx, kPortP);
     long double earliest = HUGE_VALL, latest = -HUGE_VALL;
     uint32_t held = 0;
 
-    for (uint64_t gap = edge + 1; gap <= p.warm_pkts * p.trs; gap += 997) {
+    for (uint64_t gap = first; gap <= last; gap += late ? 97 : 997) {
       const uint64_t now[] = {kTargetTsc - gap};
       ut_trs_clear_train(ctx);
       ut_trs_set_target_tsc(ctx, kTargetTsc);
@@ -124,13 +146,16 @@ class St20TxRlPadSizeTest : public ::testing::Test {
         held++;
         continue;
       }
-      const long double late = ut_trs_modeled_launch_tsc(ctx, kPortP) - kTargetTsc;
-      earliest = std::min(earliest, late);
-      latest = std::max(latest, late);
+      const long double launch = ut_trs_modeled_launch_tsc(ctx, kPortP) - kTargetTsc;
+      earliest = std::min(earliest, launch);
+      latest = std::max(latest, launch - (gap + p.credit) * excess -
+                                    normal_ns * charge / (p.normal + charge));
     }
     ut_trs_destroy(ctx);
-    EXPECT_EQ(0u, held) << f.name;
+    ASSERT_NE(HUGE_VALL, earliest) << f.name << ": no entry launched";
     EXPECT_GE(earliest, 0) << f.name << ": packet 0 early";
+    if (late) return;
+    EXPECT_EQ(0u, held) << f.name;
     EXPECT_GE(earliest - aim, -kRoundingNs) << f.name;
     EXPECT_LT(latest - aim, fine) << f.name;
   }
@@ -138,17 +163,23 @@ class St20TxRlPadSizeTest : public ::testing::Test {
 
 }  // namespace
 
-/* a stream of 1292 B pkts or more keeps its NORMAL pad and its plan */
-TEST_F(St20TxRlPadSizeTest, PadsOf1292BytesOrMoreKeepTheirPlan) {
-  for (const Fmt& f : kLong) {
+/* every stream pre-arms with pads of PRE_ARM_PAD bytes or its NORMAL pkt's if longer,
+ * drained by their bytes, so a pad cut by TRIM_COARSE is still PAD_MIN */
+TEST_F(St20TxRlPadSizeTest, PreArmPadsAreNeverCutBelowPadMin) {
+  for (const Fmt& f : AllFormats()) {
     SCOPED_TRACE(f.name);
     Plan p;
     ASSERT_NO_FATAL_FAILURE(MakePlan(f, &p));
-    EXPECT_EQ(p.normal, p.pad_size);
-    EXPECT_EQ(std::min<int64_t>(p.normal / 64 + 64 / 8, 32), p.trim_pads);
+    EXPECT_EQ(std::max<uint32_t>(p.normal, ST_TX_VIDEO_RL_PRE_ARM_PAD), p.pad_size);
+    EXPECT_GE(p.pad_size - ST_TX_VIDEO_RL_TRIM_COARSE, ST_TX_VIDEO_RL_PAD_MIN);
+    EXPECT_EQ(std::min<int64_t>(p.pad_size / ST_TX_VIDEO_RL_TRIM_COARSE +
+                                    ST_TX_VIDEO_RL_TRIM_COARSE / ST_TX_VIDEO_RL_TRIM_FINE,
+                                ST_TX_VIDEO_RL_MAX_PADS_PER_BURST),
+              p.trim_pads);
     if (f.one_size) {
+      const long double normal_ns = p.trs * f.pad_interval / (f.pad_interval + 1);
       EXPECT_NEAR((double)p.drain,
-                  (double)(p.trs * f.pad_interval / (f.pad_interval + 1)),
+                  (double)st_tx_video_rl_pad_ns(normal_ns, p.normal, p.pad_size),
                   1e-9 * (double)p.drain);
     }
   }
@@ -167,16 +198,42 @@ TEST_F(St20TxRlPadSizeTest, Packet0LaunchesOnThePlan) {
   }
 }
 
+/* a pre-arm whose only burst is cut starts the shaper on cut pads, and an E830 one
+ * sends those of up to 1274 B early: packet 0 is held or later, never early. The tail,
+ * the other start on cut pads, is St20TxRlTail.TailOnCutPadsOfAnE830IsNeverEarly. */
+TEST_F(St20TxRlPadSizeTest, OnlyBurstOnCutPadsIsNeverEarly) {
+  for (const Fmt& f : AllFormats()) {
+    Plan p;
+    ASSERT_NO_FATAL_FAILURE(MakePlan(f, &p));
+    ASSERT_NO_FATAL_FAILURE(ExpectOnPlan(f, p, kE830EarlyPad, kE830EarlyPads, true));
+  }
+}
+
+/* on a shaper charging the most per frame, packet 0 is on the plan; on one charging
+ * what the trained rates fit, it is later by the difference, never earlier */
+TEST_F(St20TxRlPadSizeTest, Packet0IsNeverEarlyForAnyChargeUpToTheWire) {
+  for (uint16_t charge : {kWireCharge, kFitCharge}) {
+    SCOPED_TRACE(charge);
+    for (const Fmt& f : AllFormats()) {
+      if (!f.one_size) continue; /* the NORMAL pkt's drain is the trained one */
+      Plan p;
+      ASSERT_NO_FATAL_FAILURE(MakePlan(f, &p));
+      const long double normal_ns = p.trs * f.pad_interval / (f.pad_interval + 1);
+      ASSERT_NO_FATAL_FAILURE(ExpectOnPlan(f, p, 0, 0, false, charge, normal_ns));
+    }
+  }
+}
+
 namespace {
 
-/* an armed port whose 1262 B NORMAL pkts pre-arm with 1292 B pads of 1 us */
+/* an armed port whose 1262 B NORMAL pkts pre-arm with PRE_ARM_PAD pads of 1 us */
 ut_trs_ctx* LiftedPort() {
   ut_trs_ctx* ctx = ut_trs_create();
   if (!ctx) return nullptr;
   ut_trs_set_trs(ctx, 1000);
   ut_trs_set_drain(ctx, kPortP, 1000);
   ut_trs_set_hang_detect_thresh_ns(ctx, UINT64_MAX);
-  if (ut_trs_set_pad_sizes(ctx, 1262, 1292) < 0) {
+  if (ut_trs_set_pad_sizes(ctx, 1262, ST_TX_VIDEO_RL_PRE_ARM_PAD) < 0) {
     ut_trs_destroy(ctx);
     return nullptr;
   }
@@ -323,7 +380,7 @@ TEST_F(St20TxRlPadSizeTest, UnplannedPortRetriesRefusedPadsAsNormalOnes) {
   ut_trs_set_trs(ctx, 1000);
   ut_trs_set_warm_pkts_cap(ctx, 2);
   ut_trs_set_hang_detect_thresh_ns(ctx, UINT64_MAX);
-  ASSERT_EQ(0, ut_trs_set_pad_sizes(ctx, 1262, 1292));
+  ASSERT_EQ(0, ut_trs_set_pad_sizes(ctx, 1262, ST_TX_VIDEO_RL_PRE_ARM_PAD));
   ut_trs_set_target_tsc(ctx, 10000);
   ut_trs_set_mock_tsc_script(ctx, warm_up, 1);
   ut_trs_set_burst_force_fail(ctx, true);
@@ -358,7 +415,8 @@ TEST_F(St20TxRlPadSizeTest, ReclaimBatchesAreNormalPkts) {
   ASSERT_EQ(1u, ut_trs_call_burst_pad(ctx));
 
   const uint64_t batch =
-      (uint64_t)(kRsThresh / 2 * (1000.0L * (1262 + kFcs) / (1292 + kFcs)));
+      (uint64_t)(kRsThresh / 2 *
+                 st_tx_video_rl_pad_ns(1000, ST_TX_VIDEO_RL_PRE_ARM_PAD, 1262));
   const uint64_t behind = ut_trs_deep_nb_tx_desc() / kRsThresh * batch;
   EXPECT_EQ(ut_trs_get_last_burst_succ_tsc(ctx) - behind + batch,
             ut_trs_reclaim_tsc(ctx));

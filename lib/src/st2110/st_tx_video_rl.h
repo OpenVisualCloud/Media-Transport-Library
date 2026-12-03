@@ -24,24 +24,31 @@
  * the shaper drains a pad that short by its bytes */
 #define ST_TX_VIDEO_RL_TRIM_COARSE (64)
 #define ST_TX_VIDEO_RL_TRIM_FINE (8)
-/* bytes, an uncut pre-arm pad idle E830/E835 shapers started on the plan in every run;
- * behind some of 1214 to 1274 B packet 0 left early, no edge is established */
+/* bytes, the shortest pkt measured that an E830 from NVM 2.x never sent in pairs: it
+ * paired 1214-1274 B ones, which run ahead of the byte model; 1275-1291 B unmeasured */
 #define ST_TX_VIDEO_RL_PAD_MIN (1292)
-/* bytes, the shortest NORMAL pad lengthened to PAD_MIN: E830 shapers drained pads by
- * their bytes from there to 1382 B, far shorter ones not */
-#define ST_TX_VIDEO_RL_PAD_LIFT_MIN (1214)
+/* bytes, the shortest uncut pre-arm pad: cut by TRIM_COARSE it is still PAD_MIN, so no
+ * pad of a pre-arm pairs */
+#define ST_TX_VIDEO_RL_PRE_ARM_PAD (ST_TX_VIDEO_RL_PAD_MIN + ST_TX_VIDEO_RL_TRIM_COARSE)
+/* bytes of the wire around a frame: preamble with SFD, and inter-frame gap */
+#define ST_TX_VIDEO_RL_PREAMBLE (8)
+#define ST_TX_VIDEO_RL_IFG (12)
+/* bytes, the most a shaper charges per frame on top of its pkt: its FCS and wire */
+#define ST_TX_VIDEO_RL_FRAME_CHARGE \
+  (RTE_ETHER_CRC_LEN + ST_TX_VIDEO_RL_PREAMBLE + ST_TX_VIDEO_RL_IFG)
 
 /* the bytes of the uncut pre-arm pad of a port whose NORMAL pkt is normal bytes */
 static inline uint16_t st_tx_video_rl_pad_size(uint32_t normal) {
-  if (normal < ST_TX_VIDEO_RL_PAD_LIFT_MIN) return (uint16_t)normal;
-  return (uint16_t)RTE_MAX(normal, (uint32_t)ST_TX_VIDEO_RL_PAD_MIN);
+  return (uint16_t)RTE_MAX(normal, (uint32_t)ST_TX_VIDEO_RL_PRE_ARM_PAD);
 }
 
-/* scales ns, the shaper time of a pad of from bytes, to one of to bytes: the trained
- * rates of E810, E830 and E835 fit a charge of each frame's bytes and its FCS */
+/* scales ns, the shaper time of a pad of from bytes, to one of to bytes. It charges each
+ * frame the most, FRAME_CHARGE: for a longer pad that is the shortest time, so a plan of
+ * longer pads can only end later than the shaper, never earlier. */
 static inline long double st_tx_video_rl_pad_ns(long double ns, uint32_t from,
                                                 uint32_t to) {
-  return ns * ((long double)(to + RTE_ETHER_CRC_LEN) / (from + RTE_ETHER_CRC_LEN));
+  return ns * ((long double)(to + ST_TX_VIDEO_RL_FRAME_CHARGE) /
+               (from + ST_TX_VIDEO_RL_FRAME_CHARGE));
 }
 
 /* the trim_pad[] of a port: the uncut pre-arm pad less TRIM_COARSE or TRIM_FINE bytes */

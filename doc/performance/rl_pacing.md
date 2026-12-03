@@ -60,7 +60,7 @@ A visit hands the NIC several packets at once. The shaper then sends them one pe
 MTL solves this by making sure the queue is not empty when packet 0's target comes. Shortly before the target it queues **pads**. A pad is a padding packet: an Ethernet frame of zeros, as long as a video packet, sent to a reserved link-local address (01:80:C2:00:00:01) that switches do not forward. The shaper spends time on a pad as it does on a video packet.
 MTL then queues packet 0 behind the pads. The shaper sends the pads one after another and reaches packet 0 by itself. The CPU is no longer needed at the target.
 
-The pads are queued during the **warm-up window**, here the last 0.50 ms before packet 0's target. MTL calls the pads of one frame start the **pre-arm**. Here the pre-arm is 131 pads. Where the video packets are 1214 to 1291 bytes long, a pre-arm pad is 1292 bytes before the shortening below (chapter 12).
+The pads are queued during the **warm-up window**, here the last 0.50 ms before packet 0's target. MTL calls the pads of one frame start the **pre-arm**. Here the pre-arm is 131 pads. A pre-arm pad is at least 1356 bytes, so that the shortening below leaves it 1292 bytes or more (chapter 12).
 Inside the frame MTL adds one more pad after about every 245 video packets, because the shaper is programmed slightly faster than the stream. All pads together cost about 3.6 % of the stream's rate, on the link to the first switch only.
 
 MTL chooses the number and the size of the pads so that the shaper finishes them just after the target. It shortens the last pads slightly to hit that time. It aims 0.75 µs after the target, not at it. This distance is the **aim**.
@@ -226,29 +226,11 @@ drain end = max(drain end, t_read − bucket_ns) + n × pad_ns
 
 The model leaves out everything that only delays a packet: the NIC's fetch of the descriptors, arbitration between queues, the wire. It assumes that the bucket is not larger than stated and that the shaper is not faster than trained. Either would make packet 0 early.
 Never early holds only as far as this model does. One exception is known: when a new session's rate is programmed on a VF, the sessions already streaming there can send their next packet 0 up to 1 µs early (measured).
-Two more are possible on an E830 or E835, not measured, as cases of the early start below: a pre-armed stream of video packets under 1214 bytes, and a pre-arm whose first burst is also its last, which starts an idle shaper on a cut pad.
 
-The pre-arm avoids one more early start. On an E830 or E835, packet 0 of a pre-armed 1080p25 `ST20_PACKING_GPM_SL` stream of 1214 or 1262 byte packets left up to 10 µs before its target.
-Behind pads of those sizes, and of some others up to 1274 bytes, the idle shaper reached packet 0 between 0.8 and 2.1 pads before the model, as if it had sent that many pads more at once than its bucket. Which pad sizes do that is not established: an earlier E830 run that forced the pre-arm pad size found 1214, 1262 and 1270 bytes early, and 1240 and 1280 to 1322 bytes on time.
-On pads of 1292 bytes or more the shaper was on the model in every run, within 0.16 pad, also on the 1352 byte pads of a stream with 1292 byte line tails. An E810 was on the model at every size. All these runs were 1080p25; at 1080p50, a stream of 1262 byte packets passed EBU LIST on an E830 and an E835 with either pad.
-So an uncut pre-arm pad is at least 1292 bytes (`ST_TX_VIDEO_RL_PAD_MIN`) where the video packet is 1214 bytes or more (`ST_TX_VIDEO_RL_PAD_LIFT_MIN`).
-The E830 shaper was measured to drain pads by their bytes from 1214 to 1382 bytes, so `pad_ns` is scaled to the longer pad, and packet 0 keeps its target. Only the uncut pre-arm pads are 1292 bytes; the pads inside the frame stay as long as a video packet.
-A VF cannot tell an E810 from an E830, so such streams get the longer pads on an E810 too.
-The scaling counts frame bytes, the packet and its 4-byte FCS (`st_tx_video_rl_pad_ns()`): (1292 + 4) / (S + 4), S the video packet.
-The trained rates of E810, E830 and E835 fit a charge of 4 bytes per frame on top of the packet. Counted by packet bytes alone, the longer pad would drain faster than the plan counts, and end the pre-arm early by 4 × (1292 − S) / (1292 × (S + 4)) of it.
-That is 40 to 183 ns at 1080p25 `ST20_PACKING_GPM_SL`, while what covers it, the aim less one timeslot, is only 23 ns for RGB 10-bit at 192 MB/s on a 390 MHz NIC clock (173 ns on the 446 MHz one of the runs below).
-
-The fit takes the 16 armed rows of a run, 1080p25 one-size and mixed `ST20_PACKING_GPM_SL`, BPM and GPM streams of 1214 to 1382 bytes, and divides each training's mean pad bytes per trained pad time by the rate ice programs: the rate truncated to kbps, rounded to whole tokens per timeslot of the 446 MHz psm_clk.
-A charge of o bytes per frame makes that ratio vary as M / (M + o) with the mean pad M, so o is the value that makes it the same on every row; the spread is its relative standard deviation over the 16 rows.
-
-| NIC | o, bytes | o where the spread is within twice its minimum | spread at o = 0 / 4 / 24 bytes |
-|---|---|---|---|
-| E810 | 3.98 | 3.55 to 4.41 | 1.12e-4 / 0.07e-4 / 5.50e-4 |
-| E830 | 4.05 | 3.72 to 4.38 | 1.13e-4 / 0.06e-4 / 5.48e-4 |
-| E835 | 4.06 | 3.70 to 4.42 | 1.14e-4 / 0.06e-4 / 5.48e-4 |
-
-The other psm_clks ice can read leave a spread of 18e-4 to 24e-4 at every o, so 446 MHz is the clock all three ran.
-Only this scaling and the reclaim batch that undoes it count the FCS. The other byte ratios of the model, the cuts, the drain end and the aim and timeslot over `pad_ns`, err late by at most 4 / (S + 4) of what they scale, 0.33 % from 1214 bytes; scaling the training's mean pad to the video packet errs at most 24 ns either way over a pre-arm for the 4:2:2 and RGB formats from 720p to 2160p.
+The pre-arm also keeps its pads long. An E830 or E835 from NVM 2.x sends packets shorter than about 1280 bytes in back-to-back pairs, up to two packets ahead of the model, so packet 0 behind such pads left up to 10 µs early (1214 to 1274 bytes paired, none of six sizes from 1292 to 1400 bytes did; NVM 1.20 and E810 do not pair).
+So no pad of a pre-arm or a tail is shorter than 1292 bytes (`ST_TX_VIDEO_RL_PAD_MIN`): the uncut pad is 1356 bytes (`ST_TX_VIDEO_RL_PRE_ARM_PAD`), or the video packet if that is longer, and a cut takes at most 64 bytes of it. The pads inside the frame stay as long as a video packet.
+`pad_ns` is scaled to that pad by frame bytes, (P + 24) / (S + 24) for a pad of P and a video packet of S bytes (`st_tx_video_rl_pad_ns()`). 24 bytes, the FCS, preamble and inter-frame gap, are the most a shaper charges a frame; the trained rates fit about 4, so the pre-arm ends 0.04 % (1322 bytes) to 0.3 % (1132 bytes) late, never early.
+On an E830 with NVM 2.20, EBU LIST then put packet 0 of every stream tested 3.1 to 11.0 µs after its RTP timestamp, where 1132 to 1262 byte streams had been up to 7.6 µs before it.
 
 ### 13. Training and the plan
 
@@ -422,8 +404,8 @@ Either finding prints the `frames fall behind` line. Both checks report overload
 | Pacing way selection | `dev_if_select_pacing()` in `lib/src/dev/mt_dev.c` |
 | Training, pad interval | `tv_train_pacing()`, `tv_set_measured_pad_interval()` in `lib/src/st2110/st_tx_video_session.c` |
 | Plan, limit, anchor size, budget | `tv_rl_plan_init()`, `tv_rl_sawtooth_ns()`, `tv_snap_loss_ns()` in `st_tx_video_session.c` |
-| Burst sizing, cuts, constants | `st_tx_video_rl_next_burst()`, `st_tx_video_rl_trim_pads()`, `st_tx_video_rl_pad_size()`, `st_tx_video_rl_pad_ns()`, `ST_TX_VIDEO_RL_PAD_MIN`, `ST_TX_VIDEO_RL_PAD_LIFT_MIN`, `ST_TX_VIDEO_RL_STALL_NS`, `ST_TX_VIDEO_RL_TICK_NS`, `ST_TX_VIDEO_RL_GRID_LATE_MAX_NS`, `ST_TX_VIDEO_RL_WIRE_NS` in `lib/src/st2110/st_tx_video_rl.h` |
-| Pre-arm, stall test, start over, tail, hold | `video_trs_rl_pad()`, `video_trs_rl_pre_arm()`, `video_trs_pads_end()`, `video_trs_rl_fits()`, `video_trs_rl_pads_drop()`, `video_trs_rl_frame_start()`, `video_trs_rl_tail_burst()`, `_video_trs_rl_tasklet()` in `lib/src/st2110/st_video_transmitter.c` |
+| Burst sizing, cuts, constants | `st_tx_video_rl_next_burst()`, `st_tx_video_rl_trim_pads()`, `st_tx_video_rl_pad_size()`, `st_tx_video_rl_pad_ns()`, `ST_TX_VIDEO_RL_PAD_MIN`, `ST_TX_VIDEO_RL_PRE_ARM_PAD`, `ST_TX_VIDEO_RL_FRAME_CHARGE`, `ST_TX_VIDEO_RL_STALL_NS`, `ST_TX_VIDEO_RL_TICK_NS`, `ST_TX_VIDEO_RL_GRID_LATE_MAX_NS`, `ST_TX_VIDEO_RL_WIRE_NS` in `lib/src/st2110/st_tx_video_rl.h` |
+| Pre-arm, stall test, start over, tail, hold | `video_trs_rl_pre_arm()`, `video_trs_pads_end()`, `video_trs_rl_fits()`, `video_trs_rl_pads_drop()`, `video_trs_rl_frame_start()`, `video_trs_rl_tail_burst()`, `_video_trs_rl_tasklet()` in `lib/src/st2110/st_video_transmitter.c` |
 | Release scans, catch-up, reclaim | `video_trs_rl_release()`, `video_trs_rl_pkt0_tsc()`, `video_trs_rl_catch_up()`, `video_trs_rl_reclaim()` in `st_video_transmitter.c` |
 | Check 1, check 2 | `video_trs_vrx_check()`, `tv_stat_log()`; `tv_lead_visit()`, `tv_behind_err()` |
 | Unit tests | `tests/unit/session/st20_tx/`: `rl_anchor_test.cpp`, `rl_stall_contract_test.cpp`, `rl_vrx_faults_test.cpp`, `rl_vrx_detect_test.cpp`, `rl_release_test.cpp`, `rl_idle_cost_test.cpp`, `rl_model_test.cpp`, `rl_pad_size_test.cpp`, `pacing_test.cpp` |

@@ -427,9 +427,9 @@ class St20TxRlVrxFaults : public ::testing::TestWithParam<Fmt> {
   };
   /* The cases with cells below the hold, and how many: the pre-arm that started over or
    * kept its plan makes pad calls where the hold has none, and a thread stall of F3c or
-   * F4, or a slow burst of F5, lands in one. More cells, or another case, fail. 2160p59's
-   * 1262 B pkts pre-arm with 1292 B pads and 28 trim pads, a late-entry zone of
-   * trim_pads - 1 pads, 25.5 us, that holds two F3c x8 cells. */
+   * F4, or a slow burst of F5, lands in one. More cells, or another case, fail. Every
+   * pre-arm pad is 1356 B or more, so 1080p59's and 2160p59's 1262 B pkts pre-arm with
+   * 1356 B pads and 29 trim pads, a late-entry zone of trim_pads - 1 pads. */
   struct Below {
     const char* name;
     int cells;
@@ -437,11 +437,9 @@ class St20TxRlVrxFaults : public ::testing::TestWithParam<Fmt> {
   static constexpr Below kBelow[] = {
       {"1080p59 F3c 1000.000000 x1", 1}, {"1080p59 F3c 1000.000000 x8", 7},
       {"1080p59 F3c 500.000000 x1", 1},  {"1080p59 F3c 500.000000 x8", 7},
-      {"1080p59 F4 20.000000 x1", 1},    {"1080p59 F4 20.000000 x8", 2},
-      {"2160p59 F3c 100.000000 x8", 2},  {"2160p59 F3c 500.000000 x8", 2},
-      {"2160p59 F3c 50.000000 x8", 2},   {"720p50 F5 8.000000 x8", 3},
-      {"720p59 F5 4.000000 x8", 1},      {"720p59 F5 8.000000 x1", 1},
-      {"720p59 F5 8.000000 x8", 1},
+      {"1080p59 F4 20.000000 x1", 1},    {"1080p59 F4 50.000000 x8", 1},
+      {"1080p59 F5 8.000000 x8", 3},     {"2160p59 F3c 100.000000 x8", 1},
+      {"2160p59 F3c 500.000000 x8", 1},  {"2160p59 F3c 50.000000 x8", 2},
   };
   std::map<std::string, Worst> cases_;
   static constexpr int kSlots = 512; /* the drain slots judged, from packet 0 */

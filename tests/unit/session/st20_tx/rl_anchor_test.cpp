@@ -492,7 +492,7 @@ TEST_F(St20TxRlAnchor, PadsRefusedBehindADrainedAnchorStartOver) {
 
 /* A refusal of 3 us with the next visit 2 us later, the anchor still draining: the
  * refused pads retry behind it as the plan counted them, and nothing starts over. The
- * cut pads among them retry as NORMAL ones, so packet 0 is up to a pad later. */
+ * cut pads among them retry as uncut ones, so packet 0 is up to a pad later. */
 TEST_F(St20TxRlAnchor, PadsRefusedBehindAnAnchorStillDrainingRetry) {
   for (const Fmt& f : kFormats) {
     ASSERT_NO_FATAL_FAILURE(Plan(f));

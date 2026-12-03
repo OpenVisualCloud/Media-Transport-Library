@@ -429,13 +429,6 @@ static void video_trs_rl_trim(struct st_tx_video_session_impl* s,
                                                 : ST_TX_VIDEO_RL_TRIM_PAD_FINE];
 }
 
-/* the uncut pad a planned port pre-arms with, never shorter than a pad it cuts */
-static inline struct rte_mbuf* video_trs_rl_pad(struct st_tx_video_session_impl* s,
-                                                enum mtl_session_port s_port) {
-  struct rte_mbuf* pad = s->pre_arm_pad[s_port];
-  return pad ? pad : s->pad[s_port][ST20_PKT_TYPE_NORMAL];
-}
-
 /* one update per mbuf, as each same-mbuf atomic ahead of the doorbell delays packet 0 */
 static inline void video_trs_rl_pads_ref(struct st_tx_video_session_impl* s,
                                          enum mtl_session_port s_port, int16_t coarse,
@@ -444,7 +437,7 @@ static inline void video_trs_rl_pads_ref(struct st_tx_video_session_impl* s,
 
   if (coarse) rte_mbuf_refcnt_update(trim_pad[ST_TX_VIDEO_RL_TRIM_PAD_COARSE], coarse);
   if (fine) rte_mbuf_refcnt_update(trim_pad[ST_TX_VIDEO_RL_TRIM_PAD_FINE], fine);
-  if (uncut) rte_mbuf_refcnt_update(video_trs_rl_pad(s, s_port), uncut);
+  if (uncut) rte_mbuf_refcnt_update(s->pre_arm_pad[s_port], uncut);
 }
 
 /* drops the pads the NIC refused, which wait to retry ahead of packet 0 */
@@ -523,7 +516,7 @@ static __attribute__((noinline)) bool video_trs_rl_pre_arm(
   long double credit = plan->bucket_ns;
   uint16_t pad_size = plan->pad_size;
   int64_t trim_pads = plan->trim_pads;
-  struct rte_mbuf* pad = video_trs_rl_pad(s, s_port);
+  struct rte_mbuf* pad = s->pre_arm_pad[s_port];
   struct rte_mbuf* pads[ST_TX_VIDEO_RL_MAX_PADS_PER_BURST];
   struct st_tx_video_rl_burst b;
   int64_t gap;
@@ -687,7 +680,7 @@ static __attribute__((noinline)) uint16_t video_trs_rl_tail_burst(
       b = (struct st_tx_video_rl_burst){0};
     }
   }
-  struct rte_mbuf* pad = video_trs_rl_pad(s, s_port);
+  struct rte_mbuf* pad = s->pre_arm_pad[s_port];
   for (unsigned int i = 0; i < b.n; i++) tx_pkts[i] = pad;
   video_trs_rl_trim(s, s_port, tx_pkts, &b);
   video_trs_rl_pads_ref(s, s_port, (int16_t)b.coarse, (int16_t)b.fine,

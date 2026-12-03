@@ -47,6 +47,11 @@ void ut_trs_set_shaper_bucket(ut_trs_ctx* ctx, int port, long double bucket_ns);
  * 1274 B. */
 void ut_trs_set_shaper_small_pads(ut_trs_ctx* ctx, int port, uint16_t len,
                                   long double pads);
+/* A modeled shaper that drains a frame of L bytes in normal_ns * (L + charge) /
+ * (N + charge), N the NORMAL pkt and normal_ns its drain, instead of by the plan's
+ * pad_ns: a shaper whose charge the plan may count wrong. */
+void ut_trs_set_shaper_charge(ut_trs_ctx* ctx, int port, long double normal_ns,
+                              uint16_t charge);
 /* Port P's NORMAL pkt and pad of normal bytes, and the plan's pre-arm pad of pre_arm
  * bytes with the trim pads cut from it, as tv_init_hw() builds them; after
  * ut_trs_set_drain(), whose drain is then that pre-arm pad's. */

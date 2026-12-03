@@ -1054,10 +1054,14 @@ class St20TxRlPlanTest : public ::testing::Test {
   static constexpr int kPortP = 0;
   static constexpr int kPortR = 1;
   static constexpr long double kNormalPadSize = 1262;
-  /* the pre-arm's pad, the NORMAL one lengthened to ST_TX_VIDEO_RL_PAD_MIN */
-  static constexpr long double kPadSize = 1292;
-  /* RTE_ETHER_CRC_LEN: a shaper charges each frame its pkt and FCS bytes */
-  static constexpr long double kFcs = 4;
+  /* the pre-arm's pad, the NORMAL one lengthened so a cut one is still PAD_MIN */
+  static constexpr long double kPadSize = ST_TX_VIDEO_RL_PRE_ARM_PAD;
+  /* the pads its last burst keeps for the cut: a coarse one per TRIM_COARSE of the pad,
+   * and the fine ones of a TRIM_COARSE */
+  static constexpr int64_t kTrimPads =
+      ST_TX_VIDEO_RL_PRE_ARM_PAD / ST_TX_VIDEO_RL_TRIM_COARSE +
+      ST_TX_VIDEO_RL_TRIM_COARSE / ST_TX_VIDEO_RL_TRIM_FINE;
+  static constexpr long double kCharge = ST_TX_VIDEO_RL_FRAME_CHARGE;
   static constexpr long double kVfBurstSize = 2048;
   /* tv_rl_bps() of 1080p59.94, 4320 pkts of 1262 B a frame */
   static constexpr uint64_t kRlBps = 326783616;
@@ -1086,7 +1090,7 @@ class St20TxRlPlanTest : public ::testing::Test {
     EXPECT_EQ(ut_txv_normal_pkts(ctx_), (uint32_t)ut_txv_pipe_total_pkts(ctx_))
         << "this raster trains on pads other than NORMAL";
     return ut_txv_pacing_trs(ctx_) * pad_interval / (pad_interval + 1) *
-           (kPadSize + kFcs) / (kNormalPadSize + kFcs);
+           (kPadSize + kCharge) / (kNormalPadSize + kCharge);
   }
   /* the shaper time of one token timeslot at most, the plan's aim past the target */
   static long double Aim(long double drain) {
@@ -1112,7 +1116,7 @@ TEST_F(St20TxRlPlanTest, DrainFollowsEachPortsTrainedPadInterval) {
 }
 
 /* what the pre-arm reads besides the drain: its pad and the pads its last burst keeps
- * for the cut, 1292 / 64 coarse + 64 / 8 fine ones */
+ * for the cut */
 TEST_F(St20TxRlPlanTest, PlannedPortIsArmedWithItsPreArmPad) {
   ASSERT_EQ(ut_txv_init_rl_pacing(ctx_, 2, 0, false, kTrained, false), 0);
 
@@ -1120,7 +1124,7 @@ TEST_F(St20TxRlPlanTest, PlannedPortIsArmedWithItsPreArmPad) {
     SCOPED_TRACE(port);
     EXPECT_TRUE(ut_txv_rl_armed(ctx_, port));
     EXPECT_EQ(ut_txv_rl_pad_size(ctx_, port), (uint16_t)kPadSize);
-    EXPECT_EQ(ut_txv_rl_trim_pads(ctx_, port), 1292 / 64 + 64 / 8);
+    EXPECT_EQ(ut_txv_rl_trim_pads(ctx_, port), kTrimPads);
   }
 }
 
@@ -1262,24 +1266,22 @@ TEST_F(St20TxRlPlanTest, PortWithoutTrimPadsHolds) {
   ExpectHold(kPortP);
 }
 
-/* only an RL port uses them, and only where the NORMAL pkt less a 64-byte cut is still
- * a frame of 64 bytes: an RTP-level session may set an rtp_pkt_size of 1. A NORMAL pkt
- * of 1214 to 1291 B pre-arms with a 1292 B pad, which they are cut from. tv_uinit_hw()
- * frees them all. */
-TEST_F(St20TxRlPlanTest, TrimPadsOnlyForRlPortsWithAFrameAfterTheCut) {
+/* only an RL port uses them: a pad of its NORMAL pkt's bytes, or of 1356 B where that is
+ * shorter, even for an RTP-level session's rtp_pkt_size of 1, and the ones cut from it.
+ * tv_uinit_hw() frees them all. */
+TEST_F(St20TxRlPlanTest, TrimPadsOnlyForRlPorts) {
   const struct {
     enum st21_tx_pacing_way way;
     uint32_t normal, coarse, fine, uncut;
   } cases[] = {
-      {ST21_TX_PACING_WAY_RL, 1322, 1258, 1314, 0},
-      {ST21_TX_PACING_WAY_RL, 1292, 1228, 1284, 0},
-      {ST21_TX_PACING_WAY_RL, 1291, 1228, 1284, 1292},
-      {ST21_TX_PACING_WAY_RL, 1262, 1228, 1284, 1292},
-      {ST21_TX_PACING_WAY_RL, 1214, 1228, 1284, 1292},
-      {ST21_TX_PACING_WAY_RL, 1213, 1149, 1205, 0},
-      {ST21_TX_PACING_WAY_RL, 128, 64, 120, 0},
-      {ST21_TX_PACING_WAY_RL, 127, 0, 0, 0},
-      {ST21_TX_PACING_WAY_RL, 1 + 42, 0, 0, 0},
+      {ST21_TX_PACING_WAY_RL, 1437, 1373, 1429, 1437},
+      {ST21_TX_PACING_WAY_RL, 1357, 1293, 1349, 1357},
+      {ST21_TX_PACING_WAY_RL, 1356, 1292, 1348, 1356},
+      {ST21_TX_PACING_WAY_RL, 1355, 1292, 1348, 1356},
+      {ST21_TX_PACING_WAY_RL, 1322, 1292, 1348, 1356},
+      {ST21_TX_PACING_WAY_RL, 1262, 1292, 1348, 1356},
+      {ST21_TX_PACING_WAY_RL, 1132, 1292, 1348, 1356},
+      {ST21_TX_PACING_WAY_RL, 1 + 42, 1292, 1348, 1356},
       {ST21_TX_PACING_WAY_TSC, 1262, 0, 0, 0},
   };
 
@@ -1316,7 +1318,6 @@ TEST_F(St20TxRlPlanTest, WindowShortOfTheTrimPadsHolds) {
  * takes trim_pads of them. A queue rate a tenth of the trained one, far from any NIC, is
  * only a knob that moves the credit across that edge. */
 TEST_F(St20TxRlPlanTest, PlanNeedsTheTrimPadsInItsWindow) {
-  constexpr int64_t kTrimPads = 1292 / 64 + 64 / 8;
   ut_txv_set_rl_format(ctx_, 1920, 576, false, ST_FPS_P119_88);
   ASSERT_EQ(ut_txv_init_rl_pacing(ctx_, 1, 0, false, kTrained, false), 0);
   const long double drain = Drain(164);
