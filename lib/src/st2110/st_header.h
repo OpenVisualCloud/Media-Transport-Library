@@ -347,6 +347,19 @@ struct st_tx_video_rl_stat {
   uint64_t vrx_late_max_ns; /* such a pkt, the latest past its own target */
   uint64_t start_late;      /* frames started past their target by over the budget */
   uint64_t start_late_max_ns;
+  /* frames whose pre-arm found the frame before still queued, counted per leg as
+   * vrx_frames is: a 2022-7 frame behind on both legs counts twice */
+  uint64_t pre_arm_behind;
+  uint64_t pads_left_out; /* in-frame pads left out behind a held queue end */
+};
+
+/* The RL queue end of a port: a lower bound of when the NIC ends what is queued, held
+ * from a refused burst of video pkts until the shaper may have run dry, 0 while none is
+ * held; see video_trs_rl_queue_full(). */
+struct st_tx_video_rl_queue {
+  uint64_t end_tsc;
+  uint32_t ring_ns; /* a full ring's shaper time, at least; 0: the port never holds one */
+  uint32_t byte_q16; /* a byte's shaper time in ns << 16, rounded down */
 };
 
 /* the TX view of a port link flag; tsc: the time of the last change */
@@ -539,6 +552,14 @@ struct st_tx_video_session_impl {
   /* packet 0's target and VRX room: an all-RL builder stamps no other pkt */
   uint64_t trs_pkt0_tsc[MTL_SESSION_PORT_MAX];
   int32_t trs_vrx_room_ns[MTL_SESSION_PORT_MAX];
+  /* on the cache line of trs_pkt0_tsc, which video_trs_rl_behind() reads with it */
+  struct st_tx_video_rl_queue trs_rl_queue[MTL_SESSION_PORT_MAX];
+  /* on the next line, read only on a refused burst and on a due pad behind a held end:
+   * the stall a refused call may take, and trs in ns << 16, rounded up */
+  uint32_t trs_rl_stall_ns[MTL_SESSION_PORT_MAX];
+  uint64_t trs_rl_trs_q16;
+  /* packet 0's target of the last frame counted in pre_arm_behind */
+  uint64_t trs_rl_behind_tsc[MTL_SESSION_PORT_MAX];
 };
 
 struct st_tx_video_sessions_mgr {

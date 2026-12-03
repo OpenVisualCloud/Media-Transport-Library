@@ -52,4 +52,16 @@ TEST_F(St20TxStatDumpTest, ReportsTheLinkDownDropsOnce) {
   EXPECT_EQ(0, ut_txv_stat_lines_with(ctx_, "pkts link down drop"));
 }
 
+/* a notice, not the err line the NoCtx log tap counts as the VRX detector's */
+TEST_F(St20TxStatDumpTest, ReportsAQueueBehindItsTargetsOnce) {
+  ut_txv_set_rl_queue_behind(ctx_, 2, 3);
+
+  EXPECT_EQ(
+      1,
+      ut_txv_stat_lines_with(
+          ctx_, "queue behind its targets: 2 frame starts found it still sending, 3 "));
+  EXPECT_EQ(0, ut_txv_stat_err_lines());
+  EXPECT_EQ(0, ut_txv_stat_lines_with(ctx_, "queue behind its targets"));
+}
+
 }  // namespace
