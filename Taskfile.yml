@@ -192,6 +192,8 @@ tasks:
       other projects would join the CTU pre-analysis, and their duplicate
       definitions drop mtl_init() and others from the CTU map. -march=native
       becomes -march=x86-64-v4, so the result does not depend on the runner CPU.
+      -include rte_config.h gets the full path of the DPDK header: since 6.29.2,
+      CodeChecker resolves a relative -include in the build directory only.
       ctu-phase1-inlining=all: since clang 16 the first pass inlines only small
       functions of other files, and then misses the NULL flow of 8afeaa6fc.
       deadcode.DeadStores is off: dbg() compiles to nothing, so a value read
