@@ -72,7 +72,7 @@ runs:
     - name: clang-tidy
       id: lint
       if: inputs.changed_lines == 'true'
-      uses: cpp-linter/cpp-linter-action@774040af57f011a5fc47911f08ff0c3059d1835a # v2.24.0
+      uses: cpp-linter/cpp-linter-action@f00129419240baeb5d34e89d087f5f013514b309 # v2.24.2
       env:
         GITHUB_TOKEN: ${{ github.token }}
       with:
@@ -127,7 +127,7 @@ runs:
     # must not decide the check.
     - name: Upload the Clang Static Analyzer results to code scanning
       if: ${{ !cancelled() }}
-      uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+      uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
       continue-on-error: true
       with:
         sarif_file: csa.sarif
