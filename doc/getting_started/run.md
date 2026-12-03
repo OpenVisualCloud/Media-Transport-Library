@@ -304,6 +304,8 @@ If the sample does not run, see [Run Problems](troubleshooting.md#3-run-problems
 --pcapng_dump <n>                    : debug option, dump n packets from rx video streams to pcapng files, with NIC RX timestamps (MTL_FLAG_ENABLE_HW_TIMESTAMP).
 --rx_video_file_frames <n>           : debug option, dump the received video frames to a yuv file, n is dump file size in frame unit.
 --rx_video_fb_cnt<n>                 : debug option, the frame buffer count.
+--tx_video_fb_cnt <n>                : debug option, the frame buffer count of st20p TX sessions only, 2 to 8, default 2.
+--rx_pkt_convert                     : debug option, every st20p RX session converts each packet to its output format instead of each frame (`ST20P_RX_FLAG_PKT_CONVERT`). It needs the YUV_422_10bit transport and a YUV422PLANAR10LE, Y210, UYVY or YUV422PLANAR16LE output, no `--rx_video_multi_thread` and at most 40 Gb/s a session; any other session fails to create.
 --promiscuous                        : debug option, enable RX promiscuous( receive all data passing through it regardless of whether the destination address of the data) mode for NIC.
 --cni_thread                         : debug option, use a dedicated thread for cni messages instead of tasklet.
 --sch_session_quota <count>          : debug option, max sessions count for one lcore, unit: 1080P 60FPS TX.
