@@ -314,32 +314,27 @@ unit_sources = [
   'main.cpp',
 ]
 
-if get_option('enable_ipmx')
-  unit_cpp_args += ['-DMTL_HAS_IPMX']
-  unit_sources += [
-    'ipmx/ipmx_stub_harness.c',
-    'ipmx/ipmx_disabled_test.cpp',
-    'ipmx/ipmx_tx_validate_test.cpp',
-    'ipmx/ipmx_rx_validate_test.cpp',
-    'ipmx/ipmx_st22_validate_test.cpp',
-    'ipmx/ipmx_st22_jxs_test.cpp',
-    'ipmx/ipmx_pipeline_test.cpp',
-    'ipmx/ipmx_tx_dscp_test.cpp',
-    'ipmx/ipmx_vrx_test.cpp',
-    'ipmx/ipmx_rx_tp_test.cpp',
-    'ipmx/ipmx_sr_harness.c',
-    'ipmx/ipmx_sr_test.cpp',
-    'ipmx/ipmx_sr_trs_test.cpp',
-    'ipmx/ipmx_st22_sr_test.cpp',
-    'ipmx/ipmx_info_test.cpp',
-    'ipmx/ipmx_block_version_test.cpp',
-    'ipmx/ipmx_refclk_test.cpp',
-    'ipmx/ipmx_sr_rx_harness.c',
-    'ipmx/ipmx_sr_rx_test.cpp',
-    'ipmx/ipmx_sdp_test.cpp',
-    'ipmx/ipmx_sdp_jxsv_test.cpp',
-  ]
-endif
+unit_sources += [
+  'ipmx/ipmx_tx_validate_test.cpp',
+  'ipmx/ipmx_rx_validate_test.cpp',
+  'ipmx/ipmx_st22_validate_test.cpp',
+  'ipmx/ipmx_st22_jxs_test.cpp',
+  'ipmx/ipmx_pipeline_test.cpp',
+  'ipmx/ipmx_tx_dscp_test.cpp',
+  'ipmx/ipmx_vrx_test.cpp',
+  'ipmx/ipmx_rx_tp_test.cpp',
+  'ipmx/ipmx_sr_harness.c',
+  'ipmx/ipmx_sr_test.cpp',
+  'ipmx/ipmx_sr_trs_test.cpp',
+  'ipmx/ipmx_st22_sr_test.cpp',
+  'ipmx/ipmx_info_test.cpp',
+  'ipmx/ipmx_block_version_test.cpp',
+  'ipmx/ipmx_refclk_test.cpp',
+  'ipmx/ipmx_sr_rx_harness.c',
+  'ipmx/ipmx_sr_rx_test.cpp',
+  'ipmx/ipmx_sdp_test.cpp',
+  'ipmx/ipmx_sdp_jxsv_test.cpp',
+]
 
 # One copy per distinct plugin a test needs, as a test may leave its copy loaded. They
 # resolve the st22_encoder_* they call against the copies in UnitTest.

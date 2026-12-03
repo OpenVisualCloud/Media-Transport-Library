@@ -1,7 +1,6 @@
 # NoCtx IPMX cases
 
-Built only when the installed MTL has IPMX (`mtl.pc` variable `ipmx=true`, from
-`-Denable_ipmx=true`). Requirements, SKIP/FAIL policy and running are as for the strict cases in
+Requirements, SKIP/FAIL policy and running are as for the strict cases in
 [Requirements and SKIP/FAIL policy](../../../../../doc/tests/integration.md#requirements-and-skipfail-policy).
 The `st20p_ipmx_tp_*` cases declare `MTL_NEEDS(..., "isolated_cpus")`, so KahawaiTest
 runs each in an exclusive CPU partition.

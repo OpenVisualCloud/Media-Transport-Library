@@ -2452,7 +2452,6 @@ uint16_t ut20_dst_port(const ut20_test_ctx* ctx, enum mtl_session_port port) {
   return ctx->session.st20_dst_port[port];
 }
 
-#ifdef MTL_HAS_IPMX
 int ut20_ipmx_tp_stat(ut20_test_ctx* ctx, enum mtl_session_port port,
                       struct ipmx_rx_tp_stat* stat) {
   return ipmx_vrx_stat_get(&ctx->session, port, stat);
@@ -2476,4 +2475,3 @@ int ut20_ipmx_tp_limit(ut20_test_ctx* ctx, int pkt_per_frame, enum st_fps fps,
   *limit = s->tp->ipmx.limit;
   return 0;
 }
-#endif

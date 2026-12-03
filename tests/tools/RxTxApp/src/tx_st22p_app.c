@@ -4,7 +4,7 @@
 
 #include "tx_st22p_app.h"
 
-#include "app_ipmx_hook.h"
+#include "ipmx/app_ipmx.h"
 
 static void app_tx_st22p_display_frame(struct st_app_tx_st22p_session* s,
                                        struct st_frame* frame) {

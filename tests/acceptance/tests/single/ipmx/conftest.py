@@ -3,7 +3,7 @@
 """Fixtures of the IPMX acceptance cases (VSF TR-10, TP-1 section 13).
 
 * ``ipmx_tools``: the external VSF script clone (``test_config.ipmx``); the
-  cases skip when it is not configured or the RxTxApp is built without IPMX.
+  cases skip when it is not configured.
 * ``ipmx_capture``: a wire capture started before RxTxApp, so the pcap holds
   the first RTCP Sender Report (TP-1 13.1). The root ``pcap_capture`` fixture
   is not used: it needs an EBU LIST server and arms after the stream started.
@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 
 @pytest.fixture(scope="session")
-def ipmx_tools(test_config, mtl_path, hosts):
+def ipmx_tools(test_config, hosts):
     """VSF clone, its interpreter, the validator CPUs and the JPEG XS settings."""
     cfg = test_config.get("ipmx") or {}
     vsf_path = cfg.get("vsf_path")
@@ -29,13 +29,6 @@ def ipmx_tools(test_config, mtl_path, hosts):
         pytest.skip("test_config.ipmx.vsf_path not set (VSF IPMX test scripts clone)")
     host = list(hosts.values())[0]
     python = cfg.get("vsf_python", "python3")
-    pc = host.connection.execute_command(
-        f"grep -rh '^ipmx=' {mtl_path}/.local_install/mtl/lib*/ --include=mtl.pc",
-        shell=True,
-        expected_return_codes=None,
-    ).stdout
-    if "ipmx=true" not in (pc or ""):
-        pytest.skip(f"{mtl_path}/.local_install/mtl is built without IPMX (mtl.pc)")
     for tool in (python, "tcpdump", "reordercap", "editcap", "tshark"):
         if host.connection.execute_command(
             f"command -v {tool}", shell=True, expected_return_codes=None

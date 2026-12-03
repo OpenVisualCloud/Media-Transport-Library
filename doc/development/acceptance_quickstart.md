@@ -307,8 +307,6 @@ To run the assertion tests of the handler, go to the Engine folder of the test f
 The `tests/single/ipmx/` cases check IPMX senders with the VSF TR-10 TP-1
 section 13 scripts. They skip unless all of these are in place:
 
-- MTL in `.local_install` built with `-Denable_ipmx=true` (`ipmx=true` in
-  its `mtl.pc`).
 - A clone of the VSF IPMX test scripts (`nmos-testing-ipmx`), named by
   `ipmx.vsf_path` in `test_config.yaml` (see
   [configs/examples/test_config.yaml](../../tests/acceptance/configs/examples/test_config.yaml), or

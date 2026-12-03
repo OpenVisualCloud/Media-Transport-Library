@@ -1338,9 +1338,7 @@ static int tv_uinit(struct st_tx_video_session_impl* s) {
   tv_frames_hold(s);
   st_tx_video_transmitter_state_cleanup(s);
   tv_uinit_hw(s);
-#ifdef MTL_HAS_IPMX
   ipmx_sr_tx_uinit(s); /* after the queue flush returned its mbufs */
-#endif
   tv_frames_release(s);
   tv_uinit_sw(s);
   return 0;
@@ -1589,7 +1587,6 @@ int tv_attach(struct mtl_main_impl* impl, struct st_tx_video_sessions_mgr* mgr,
     }
   }
 
-#ifdef MTL_HAS_IPMX
   if (ops->flags & ST20_TX_FLAG_IPMX) {
     ret = ipmx_sr_tx_init(impl, s);
     if (ret < 0) {
@@ -1597,7 +1594,6 @@ int tv_attach(struct mtl_main_impl* impl, struct st_tx_video_sessions_mgr* mgr,
       goto fail;
     }
   }
-#endif
 
   ret = tv_init_pacing(impl, s);
   if (ret < 0) {

@@ -185,9 +185,9 @@ python3 python/example/st20p_tx.py --p_port 0000:af:00.0 --ptp --width 3840 --he
 
 ## 4. IPMX
 
-`pymtl` exports the IPMX session flags of the C headers: `ST20_TX_FLAG_IPMX`, `ST20_RX_FLAG_IPMX`, `ST22_TX_FLAG_IPMX`, `ST22_RX_FLAG_IPMX` and the pipeline flags `ST20P_TX_FLAG_IPMX`, `ST20P_RX_FLAG_IPMX`, `ST22P_TX_FLAG_IPMX`, `ST22P_RX_FLAG_IPMX`. They are there with any MTL; with an MTL built without `enable_ipmx` a create with one of them fails, as in C.
+`pymtl` exports the IPMX session flags of the C headers: `ST20_TX_FLAG_IPMX`, `ST20_RX_FLAG_IPMX`, `ST22_TX_FLAG_IPMX`, `ST22_RX_FLAG_IPMX` and the pipeline flags `ST20P_TX_FLAG_IPMX`, `ST20P_RX_FLAG_IPMX`, `ST22P_TX_FLAG_IPMX`, `ST22P_RX_FLAG_IPMX`. MTL always builds IPMX; a session uses it only when it sets one of these flags.
 
-The functions and structs of `ipmx_api.h` are in a separate module, `pyipmx` (`python/swig/ipmx`). `./script/build_python.sh` builds and installs it when `pkg-config --variable=ipmx mtl` is `true`, that is MTL built with `enable_ipmx`; otherwise it logs that it skips it. By hand:
+The functions and structs of `ipmx_api.h` are in a separate module, `pyipmx` (`python/swig/ipmx`). `./script/build_python.sh` builds and installs it too. By hand:
 
 ```bash
 cd $mtl_source_code/python/swig/ipmx/

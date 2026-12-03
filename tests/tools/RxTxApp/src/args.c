@@ -8,9 +8,8 @@
 
 #include "app_base.h"
 #define DEBUG
+#include "ipmx/app_ipmx.h"
 #include "log.h"
-/* after log.h: the IPMX-off stubs include it too */
-#include "app_ipmx_hook.h"
 
 enum st_args_cmd {
   ST_ARG_UNKNOWN = 0,

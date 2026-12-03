@@ -4,7 +4,7 @@
 
 #include "tx_st20p_app.h"
 
-#include "app_ipmx_hook.h"
+#include "ipmx/app_ipmx.h"
 
 #ifndef WINDOWSENV
 #include <linux/mempolicy.h>

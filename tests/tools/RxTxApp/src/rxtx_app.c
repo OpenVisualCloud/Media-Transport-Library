@@ -8,9 +8,9 @@
 #include <sys/types.h>
 
 #include "app_base.h"
-#include "app_ipmx_hook.h"
 #include "args.h"
 #include "experimental/rx_st20r_app.h"
+#include "ipmx/app_ipmx.h"
 #include "legacy/rx_audio_app.h"
 #include "legacy/rx_st22_app.h"
 #include "legacy/rx_video_app.h"
