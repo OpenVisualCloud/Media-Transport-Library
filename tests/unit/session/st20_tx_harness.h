@@ -666,6 +666,9 @@ const char* ut_txv_stat_error_log_line(void);
 /* stat_rl as the tasklet leaves it after frames flagged, pkt0 of them at packet 0, the
  * latest late_ns past its target */
 void ut_txv_set_rl_vrx(ut_txv_ctx* ctx, uint64_t frames, uint64_t pkt0, uint64_t late_ns);
+/* adds frames whose pre-arm found the frame before still queued and in-frame pads left
+ * out behind a held RL queue end */
+void ut_txv_set_rl_queue_behind(ut_txv_ctx* ctx, uint64_t frames, uint64_t pads);
 /* one stats dump: the log lines that hold needle */
 int ut_txv_stat_lines_with(ut_txv_ctx* ctx, const char* needle);
 void ut_txv_set_stat_link_down_drops(ut_txv_ctx* ctx, int pkts);

@@ -3712,6 +3712,11 @@ void ut_txv_set_rl_vrx(ut_txv_ctx* ctx, uint64_t frames, uint64_t pkt0,
   rl->vrx_late_max_ns = RTE_MAX(rl->vrx_late_max_ns, late_ns);
 }
 
+void ut_txv_set_rl_queue_behind(ut_txv_ctx* ctx, uint64_t frames, uint64_t pads) {
+  ctx->session.stat_rl.pre_arm_behind += frames;
+  ctx->session.stat_rl.pads_left_out += pads;
+}
+
 int ut_txv_stat_err_lines(void) {
   return ut_txv_stat_errs;
 }

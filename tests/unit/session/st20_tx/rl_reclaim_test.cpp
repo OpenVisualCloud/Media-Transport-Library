@@ -422,8 +422,9 @@ TEST_F(St20TxRlReclaim, EveryRlBurstKindCounts) {
       case 0:
         ut_trs_set_pad_inflight_num(ctx, 1);
         break;
-      case 1: /* the pkt refused, its pad goes */
+      case 1: /* the pkt refused a ring ahead of its target, its pad goes */
         ut_trs_set_pad_interval(ctx, 4);
+        ut_trs_set_pkt0_tsc(ctx, due + (uint64_t)(ut_trs_deep_nb_tx_desc() * trs_));
         ut_trs_enqueue_mid_pkt(ctx);
         ut_trs_set_burst_refuse(ctx, bursts + 1, 1);
         break;

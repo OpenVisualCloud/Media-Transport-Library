@@ -2,6 +2,7 @@
  * Copyright(c) 2026 Intel Corporation
  */
 
+#include <float.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,6 +16,7 @@
 
 #define UT_TRS_MAX_TSC_SCRIPT 64
 #define UT_TRS_NIC_FIFO 8192
+#define UT_TRS_RL_MAX_PKTS 32 /* the most pkts of one ut_trs_rl_burst() */
 #define UT_TRS_MAX_SEND_HISTORY 8
 #define UT_TRS_MAX_BURST_COST 64
 #define UT_TRS_MAX_CPU_STALLS 256
@@ -128,7 +130,11 @@ struct ut_trs_ctx {
   long double cinst_drain_ns;
   uint64_t cinst_drains;
   uint32_t cinst, cinst_max;
-  uint64_t stream_pkts_left; /* stream pkts the shaper started */
+  uint64_t stream_pkts_left;       /* stream pkts the shaper started */
+  long double stream_pkt0_late_ns; /* see ut_trs_stream_pkt0_late_ns() */
+  long double stream_min_late_ns;  /* see ut_trs_stream_min_late_ns() */
+  long double nic_pkt_ns;          /* ut_trs_set_stream_nic_pkt_ns(), 0: trs */
+  uint64_t stream_pkt0_stall_ns;   /* ut_trs_set_stream_pkt0_stall() */
   /* ut_trs_stream_frames(): frame_pkts pkts a frame, packet 0 of frame k due at
    * stream_first_tsc + k frame_ns */
   uint32_t stream_frame_pkts;
@@ -266,6 +272,8 @@ static uint16_t ut_trs_nic_burst(struct ut_trs_ctx* ctx, struct rte_mbuf** tx_pk
   ctx->last_tsc += ctx->nic_burst_ns;
   long double now = ctx->last_tsc;
   long double trs = ctx->session.pacing.trs;
+  long double pkt = ctx->nic_pkt_ns ? ctx->nic_pkt_ns : trs;
+  bool pkt0 = false;
   uint16_t tx;
 
   while (ctx->nic_head != ctx->nic_tail &&
@@ -278,16 +286,24 @@ static uint16_t ut_trs_nic_burst(struct ut_trs_ctx* ctx, struct rte_mbuf** tx_pk
     /* stream pkts are single mbufs standing for chained ones */
     uint16_t segs = m->pool == ctx->stream_pool ? ctx->stream_segs : m->nb_segs;
     if (ctx->nic_used + segs > ctx->nic_desc) break;
-    long double done = RTE_MAX(ctx->nic_last_done, now) + trs;
+    long double done = RTE_MAX(ctx->nic_last_done, now) + pkt;
     if (ctx->nic_bucket_ns) {
       /* it starts once the bucket holds a pkt: an idle shaper sends the bucket at once */
-      long double start = RTE_MAX(now, ctx->nic_full_tsc - ctx->nic_bucket_ns + trs);
-      start = RTE_MAX(start, ctx->nic_last_done - trs);
-      ctx->nic_full_tsc = RTE_MAX(ctx->nic_full_tsc, start) + trs;
-      done = start + trs;
+      long double start = RTE_MAX(now, ctx->nic_full_tsc - ctx->nic_bucket_ns + pkt);
+      start = RTE_MAX(start, ctx->nic_last_done - pkt);
+      ctx->nic_full_tsc = RTE_MAX(ctx->nic_full_tsc, start) + pkt;
+      done = start + pkt;
       if (m->pool == ctx->stream_pool) {
         ctx->stream_pkts_left++;
         if (ctx->cinst_drain_ns) ut_trs_cinst_add(ctx, start);
+      }
+    }
+    if (m->pool == ctx->stream_pool && ctx->stream_frame_pkts) {
+      long double late = done - pkt - st_tx_mbuf_get_tsc(m);
+      ctx->stream_min_late_ns = RTE_MIN(ctx->stream_min_late_ns, late);
+      if (!st_tx_mbuf_get_idx(m)) {
+        ctx->stream_pkt0_late_ns = late;
+        pkt0 = true;
       }
     }
     if (!ctx->nic_pkts) ctx->nic_first_done = done;
@@ -296,7 +312,7 @@ static uint16_t ut_trs_nic_burst(struct ut_trs_ctx* ctx, struct rte_mbuf** tx_pk
     ctx->nic_max_late = RTE_MAX(ctx->nic_max_late, late);
     if (ctx->stream_target_tsc)
       ctx->nic_max_late_vs_target =
-          RTE_MAX(ctx->nic_max_late_vs_target, done - trs - st_tx_mbuf_get_tsc(m));
+          RTE_MAX(ctx->nic_max_late_vs_target, done - pkt - st_tx_mbuf_get_tsc(m));
     ctx->nic_last_done = done;
     ctx->nic_pkts++;
     ctx->nic_done[ctx->nic_tail % UT_TRS_NIC_FIFO] = done;
@@ -304,6 +320,11 @@ static uint16_t ut_trs_nic_burst(struct ut_trs_ctx* ctx, struct rte_mbuf** tx_pk
     ctx->nic_tail++;
     ctx->nic_used += segs;
     rte_pktmbuf_free(m);
+  }
+  /* the call's CPU stalls after its doorbell: only its return is late */
+  if (pkt0 && ctx->stream_pkt0_stall_ns) {
+    ctx->last_tsc += ctx->stream_pkt0_stall_ns;
+    ctx->stream_pkt0_stall_ns = 0;
   }
   return tx;
 }
@@ -889,6 +910,8 @@ struct ut_trs_rl_stat ut_trs_get_rl_stat(const ut_trs_ctx* ctx) {
       .vrx_frames = rl->vrx_frames,
       .vrx_pkt0 = rl->vrx_pkt0,
       .vrx_late_max_ns = rl->vrx_late_max_ns,
+      .pre_arm_behind = rl->pre_arm_behind,
+      .pads_left_out = rl->pads_left_out,
   };
   return st;
 }
@@ -1247,6 +1270,88 @@ uint16_t ut_trs_call_burst_pkt0(ut_trs_ctx* ctx, uint64_t tsc) {
   return tx;
 }
 
+/* the burst helpers' pkts: the mock NIC keeps none, and a link-down drop frees them */
+static int ut_trs_rl_pkts_alloc(struct rte_mbuf** pkts, uint32_t pkt_idx, uint16_t n,
+                                uint16_t len, uint64_t pkt0_tsc) {
+  if (!n || n > UT_TRS_RL_MAX_PKTS ||
+      rte_pktmbuf_alloc_bulk(ut_trs_priv_pool(), pkts, n) < 0)
+    return -ENOMEM;
+  for (uint16_t i = 0; i < n; i++) {
+    st_tx_mbuf_set_idx(pkts[i], pkt_idx + i);
+    st_tx_mbuf_set_priv(pkts[i], NULL);
+    st_tx_mbuf_set_tsc(pkts[i], pkt_idx + i ? 0 : pkt0_tsc);
+    /* the mock NIC reads no payload */
+    pkts[i]->data_len = len;
+    pkts[i]->pkt_len = len;
+    rte_mbuf_refcnt_update(pkts[i], 1);
+  }
+  return 0;
+}
+
+/* a transmitter call of its own, which reads its visit time first */
+static void ut_trs_rl_call_start(struct ut_trs_ctx* ctx) {
+  ut_trs_visit_alone(ctx);
+  (void)ut_trs_tsc_time_fn(&ctx->impl);
+}
+
+static void ut_trs_rl_pkts_free(struct rte_mbuf** pkts, uint16_t n) {
+  for (uint16_t i = 0; i < n; i++) {
+    if (rte_mbuf_refcnt_read(pkts[i]) > 1) rte_pktmbuf_free(pkts[i]);
+    rte_pktmbuf_free(pkts[i]);
+  }
+}
+
+void ut_trs_start_call(ut_trs_ctx* ctx) {
+  ut_trs_rl_call_start(ctx);
+}
+
+uint16_t ut_trs_rl_burst(ut_trs_ctx* ctx, int port, uint32_t pkt_idx, uint16_t n,
+                         uint16_t len, uint64_t pkt0_tsc) {
+  ut_trs_rl_call_start(ctx);
+  return ut_trs_rl_burst_in_call(ctx, port, pkt_idx, n, len, pkt0_tsc);
+}
+
+uint16_t ut_trs_rl_burst_in_call(ut_trs_ctx* ctx, int port, uint32_t pkt_idx, uint16_t n,
+                                 uint16_t len, uint64_t pkt0_tsc) {
+  struct rte_mbuf* pkts[UT_TRS_RL_MAX_PKTS];
+
+  if (ut_trs_rl_pkts_alloc(pkts, pkt_idx, n, len, pkt0_tsc) < 0) return 0;
+  ut_trs_active_ctx = ctx;
+  uint16_t tx = video_trs_rl_burst(&ctx->impl, &ctx->session, port, pkts, n);
+  ut_trs_active_ctx = NULL;
+  ut_trs_rl_pkts_free(pkts, n);
+  return tx;
+}
+
+uint32_t ut_trs_rl_bulk(ut_trs_ctx* ctx, uint32_t pkt_idx, uint16_t n) {
+  struct st_tx_video_session_impl* s = &ctx->session;
+  struct rte_mbuf* pkts[UT_TRS_RL_MAX_PKTS];
+  uint32_t pads = ctx->pad_send_count;
+
+  if (ut_trs_rl_pkts_alloc(pkts, pkt_idx, n, UT_TRS_PAD_SIZE, 0) < 0) return UINT32_MAX;
+  ut_trs_rl_call_start(ctx);
+  ut_trs_active_ctx = ctx;
+  video_burst_packet(&ctx->impl, s, MTL_SESSION_PORT_P, pkts, n, false);
+  ut_trs_active_ctx = NULL;
+  bool refused = s->trs_inflight_num[MTL_SESSION_PORT_P] > 0;
+  s->trs_inflight_num[MTL_SESSION_PORT_P] = 0;
+  ut_trs_rl_pkts_free(pkts, n);
+  return refused ? UINT32_MAX : ctx->pad_send_count - pads;
+}
+
+void ut_trs_set_line_tails(ut_trs_ctx* ctx, uint32_t normal, uint32_t tails,
+                           uint16_t tail_size) {
+  struct st20_packet_group_info* info = ctx->session.st20_pkt_info;
+
+  info[ST20_PKT_TYPE_NORMAL].number = normal;
+  info[ST20_PKT_TYPE_LINE_TAIL].number = tails;
+  info[ST20_PKT_TYPE_LINE_TAIL].size = tail_size;
+}
+
+uint16_t ut_trs_pad_size(void) {
+  return UT_TRS_PAD_SIZE;
+}
+
 int ut_trs_call_rl_tasklet(ut_trs_ctx* ctx) {
   ut_trs_active_ctx = ctx;
   ut_trs_visit_alone(ctx);
@@ -1305,12 +1410,20 @@ void ut_trs_enqueue_mid_pkt(ut_trs_ctx* ctx) {
   ut_trs_enqueue_ring_pkt(ctx);
 }
 
+void ut_trs_set_pkt0_tsc(ut_trs_ctx* ctx, uint64_t tsc) {
+  ctx->session.trs_pkt0_tsc[MTL_SESSION_PORT_P] = tsc;
+}
+
 void ut_trs_set_rl_port(ut_trs_ctx* ctx, int port) {
   ctx->session.pacing_way[port] = ST21_TX_PACING_WAY_RL;
 }
 
 void ut_trs_set_num_port(ut_trs_ctx* ctx, int num_port) {
   ctx->session.ops.num_port = num_port;
+}
+
+void ut_trs_set_rtp_level(ut_trs_ctx* ctx) {
+  ctx->session.ops.type = ST20_TYPE_RTP_LEVEL;
 }
 
 void ut_trs_set_st22(ut_trs_ctx* ctx) {
@@ -1364,6 +1477,7 @@ int ut_trs_setup_stream(ut_trs_ctx* ctx, long double trs_ns, uint16_t nic_desc,
   ctx->nic_desc = nic_desc;
   ctx->stream_segs = segs_per_pkt;
   ctx->stream_idx = 1;
+  ctx->stream_min_late_ns = LDBL_MAX;
   ctx->tsc_script_len = 0;
   return 0;
 }
@@ -1414,6 +1528,22 @@ uint32_t ut_trs_stream_cinst_max(const ut_trs_ctx* ctx) {
 
 uint64_t ut_trs_stream_pkts_left(const ut_trs_ctx* ctx) {
   return ctx->stream_pkts_left;
+}
+
+long double ut_trs_stream_pkt0_late_ns(const ut_trs_ctx* ctx) {
+  return ctx->stream_pkt0_late_ns;
+}
+
+long double ut_trs_stream_min_late_ns(const ut_trs_ctx* ctx) {
+  return ctx->stream_min_late_ns;
+}
+
+void ut_trs_set_stream_nic_pkt_ns(ut_trs_ctx* ctx, long double ns) {
+  ctx->nic_pkt_ns = ns;
+}
+
+void ut_trs_set_stream_pkt0_stall(ut_trs_ctx* ctx, uint64_t ns) {
+  ctx->stream_pkt0_stall_ns = ns;
 }
 
 void ut_trs_stream_link(ut_trs_ctx* ctx, bool up) {
@@ -1556,6 +1686,20 @@ void ut_trs_stall_stream_wire(ut_trs_ctx* ctx, uint64_t stall_ns) {
     if (ctx->nic_done[i % UT_TRS_NIC_FIFO] > ctx->last_tsc)
       ctx->nic_done[i % UT_TRS_NIC_FIFO] += stall_ns;
   if (ctx->nic_last_done > ctx->last_tsc) ctx->nic_last_done += stall_ns;
+}
+
+void ut_trs_pause_stream_wire(ut_trs_ctx* ctx, uint64_t pause_ns) {
+  long double tokens = RTE_MIN(ctx->nic_bucket_ns, (long double)pause_ns);
+  long double t0 = ctx->last_tsc;
+
+  /* the shaper spends the tokens of the pause on the queued pkts at once */
+  for (uint32_t i = ctx->nic_head; i != ctx->nic_tail; i++) {
+    long double* done = &ctx->nic_done[i % UT_TRS_NIC_FIFO];
+    if (*done > t0) *done = t0 + pause_ns + RTE_MAX(0.0L, *done - t0 - tokens);
+  }
+  if (ctx->nic_last_done > t0)
+    ctx->nic_last_done = t0 + pause_ns + RTE_MAX(0.0L, ctx->nic_last_done - t0 - tokens);
+  ctx->nic_full_tsc += pause_ns - tokens;
 }
 
 void ut_trs_set_stream_build(ut_trs_ctx* ctx, uint32_t pkts) {

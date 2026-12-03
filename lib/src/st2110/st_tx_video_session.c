@@ -4254,6 +4254,7 @@ static void tv_transmitter_port_state_init(struct st_tx_video_session_impl* s, i
   s->trs_rl_drained[i] = 0;
   s->trs_wire_tsc[i] = 0;
   s->trs_reclaim_batch_ns[i] = 0;
+  memset(&s->trs_rl_queue[i], 0, sizeof(s->trs_rl_queue[i]));
 }
 
 static void tv_transmitter_state_init(struct st_tx_video_session_impl* s) {
@@ -4951,6 +4952,11 @@ static void tv_stat_log(const struct tv_stat_dump* dump) {
         (double)dump->vrx_budget_ns / NS_PER_US, rl->vrx_pkt0,
         rl->vrx_frames - rl->vrx_pkt0, rl->start_late,
         (double)rl->start_late_max_ns / NS_PER_US);
+  }
+  if (rl->pre_arm_behind || rl->pads_left_out) {
+    notice("TX_VIDEO_SESSION(%d,%d): queue behind its targets: %" PRIu64
+           " frame starts found it still sending, %" PRIu64 " in-frame pads left out\n",
+           m_idx, idx, rl->pre_arm_behind, rl->pads_left_out);
   }
   d = us->common.stat_epoch_drop - snap->common.stat_epoch_drop;
   if (d) {
