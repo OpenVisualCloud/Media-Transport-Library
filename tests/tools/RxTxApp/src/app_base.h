@@ -762,6 +762,8 @@ struct st_app_context {
   int rx_video_session_cnt;
   int rx_video_file_frames; /* the frames received saved to file */
   int rx_video_fb_cnt;
+  int tx_video_fb_cnt;        /* st20p TX, 0: the default */
+  bool rx_pkt_convert;        /* st20p RX: ST20P_RX_FLAG_PKT_CONVERT */
   int rx_video_rtp_ring_size; /* the ring size for rx video rtp type */
   bool has_sdl;               /* has SDL device or not*/
   bool rx_video_multi_thread;
