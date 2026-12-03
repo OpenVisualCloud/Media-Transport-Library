@@ -11,6 +11,7 @@ mtl_folder=$(realpath "${script_folder}/../..")
 noctx_folder="${mtl_folder}/tests/integration_tests/noctx"
 isolate_sh="${mtl_folder}/tests/tools/isolate/isolate.sh"
 declare -A test_cases
+declare -A case_attempts # the attempts of each case that failed
 
 # Detect whether to use .local_install (CI) or local build/system paths
 if [ -d "${mtl_folder}/.local_install" ]; then
@@ -34,7 +35,7 @@ SUDO_PREFIX="sudo -E env PATH=${PATH}"
 : "${EXIT_ON_FAILURE:=1}"
 : "${NIGHTLY:=1}"                                       # Set to 1 to run full test suite, 0 for quick tests
 : "${TEST_CASE_TIMEOUT:=1800}"                          # 30 minutes per test case
-: "${NOCTX_CASE_TIMEOUT:=4200}"                         # The noctx case: every NoCtx test, st20p_tx_multithread_stability alone 30 min
+: "${NOCTX_CASE_TIMEOUT:=4200}"                         # A noctx* case: the noctx one runs every NoCtx test but the RL cells, st20p_tx_multithread_stability alone 30 min
 : "${HOST_OP_TIMEOUT:=180}"                             # Hard bound for one nicctl listing
 : "${TEST_KILL_GRACE:=30}"                              # SIGKILL delay after SIGTERM for a test case
 : "${MIN_VFIO_PORTS:=4}"                                # Ports of one PF the suite needs on vfio-pci
@@ -379,7 +380,12 @@ generate_test_cases() {
 	test_cases[st20p_kernel_loopback]="\"${KAHAWAI_TEST_BINARY}\" --p_sip=\"${TEST_P_SIP}\" --auto_start_stop --p_port kernel:lo --r_port kernel:lo ${FAIL_FAST} --gtest_output=xml:${TMP_FOLDER}/gtest_st20p_kernel_loopback.xml --gtest_filter=St20p*"
 	# NOCTX_REQUIRE_STRICT=1: a strict pacing case fails, not skips, on a topology without NIC RX timestamps.
 	# MTL_ISOLATE=require: a NOCTX_ISOLATE_CASES case fails, not runs unconfined, without an exclusive CPU partition.
-	test_cases[noctx]="TEST_PORT_1=${noctx_port[0]} TEST_PORT_2=${noctx_port[1]} TEST_PORT_3=${noctx_port[2]} TEST_PORT_4=${noctx_port[3]} NOCTX_REQUIRE_STRICT=1 MTL_ISOLATE=require \"${noctx_folder}/run.sh\""
+	local noctx_env="TEST_PORT_1=${noctx_port[0]} TEST_PORT_2=${noctx_port[1]} TEST_PORT_3=${noctx_port[2]} TEST_PORT_4=${noctx_port[3]} NOCTX_REQUIRE_STRICT=1 MTL_ISOLATE=require"
+	# The RL wire cells, also the rl_pacing PR gate.
+	local rl_cases="st20p_rl_:st20p_redundant_1080p59_s8_equal_vrx_margin"
+	test_cases[noctx]="${noctx_env} NOCTX_EXCLUDE='${rl_cases}' \"${noctx_folder}/run.sh\""
+	# run_test_with_retry retries these only after an attempt whose every failure is RL_INVALID.
+	test_cases[noctx_rl]="${noctx_env} NOCTX_FILTER='${rl_cases}' \"${noctx_folder}/run.sh\""
 }
 
 # ── running them ────────────────────────────────────────────────────────────
@@ -439,7 +445,7 @@ exec timeout --signal=SIGTERM --kill-after="$2" "$3" bash -c "$4"
 PROGRAM
 )
 
-# Runs one test case bounded by TEST_CASE_TIMEOUT (NOCTX_CASE_TIMEOUT for noctx).
+# Runs one test case bounded by TEST_CASE_TIMEOUT (NOCTX_CASE_TIMEOUT for noctx*).
 #
 # The payload is not piped into `tee`: KahawaiTest runs as root under sudo, so
 # an orphan that outlives `timeout` keeps the pipe open and stalls the whole
@@ -452,11 +458,11 @@ run_case_bounded() {
 	local sid_file="${TMP_FOLDER}/${test_name}.sid"
 	local retval=0 limit="${TEST_CASE_TIMEOUT}"
 
-	[ "${test_name}" != noctx ] || limit="${NOCTX_CASE_TIMEOUT}"
+	[[ ${test_name} != noctx* ]] || limit="${NOCTX_CASE_TIMEOUT}"
 	sudo rm -f "${case_log}" "${sid_file}"
 	sudo install -m 0600 -o "$(id -u)" /dev/null "${case_log}"
 
-	[ "${test_name}" != noctx ] || noctx_sweep || return 1
+	[[ ${test_name} != noctx* ]] || noctx_sweep || return 1
 
 	tail -n 0 -F "${case_log}" &
 	local tail_pid=$!
@@ -477,7 +483,7 @@ run_case_bounded() {
 			sudo pkill -SIGKILL -s "${sid}" 2>/dev/null || true
 		fi
 	fi
-	if [ "${test_name}" = noctx ] && ! noctx_sweep && [ "${retval}" -eq 0 ]; then
+	if [[ ${test_name} == noctx* ]] && ! noctx_sweep && [ "${retval}" -eq 0 ]; then
 		retval=1
 	fi
 
@@ -513,6 +519,16 @@ run_test_with_retry() {
 
 			kill_test_processes
 
+			# A VRX failure is a result, not a flake: only an attempt that failed on RL_INVALID
+			# windows alone gets one retry.
+			if [ "${test_name}" = noctx_rl ]; then
+				local out="${TMP_FOLDER}/${test_name}.out" failures invalid
+				failures=$(grep -c ': Failure$' "${out}" || true)
+				invalid=$(grep -c '^RL_INVALID: ' "${out}" || true)
+				if [ "$attempt" -ne 1 ] || [ "${failures}" -eq 0 ] || [ "${failures}" -ne "${invalid}" ]; then
+					break
+				fi
+			fi
 			if [ $attempt -lt "$MAX_RETRIES" ]; then
 				echo "Waiting $RETRY_DELAY seconds before retry..."
 				sleep "$RETRY_DELAY"
@@ -523,7 +539,8 @@ run_test_with_retry() {
 		fi
 	done
 
-	echo "✗ Test failed after $MAX_RETRIES attempts: $test_name" | sudo tee -a "$LOG_FILE"
+	echo "✗ Test failed after $attempt attempts: $test_name" | sudo tee -a "$LOG_FILE"
+	case_attempts[$test_name]=$attempt
 
 	if [ "$EXIT_ON_FAILURE" -eq 1 ]; then
 		echo "Exiting due to test failure."
@@ -666,8 +683,10 @@ fi
 
 if [ "${#failed_cases[@]}" -gt 0 ]; then
 	echo ""
-	echo "✗ Cases that failed after $MAX_RETRIES attempts:"
-	printf '  - %s\n' "${failed_cases[@]}"
+	echo "✗ Cases that failed:"
+	for test_name in "${failed_cases[@]}"; do
+		echo "  - ${test_name}, after ${case_attempts[$test_name]:-?} attempts"
+	done
 fi
 [ -z "$config_error" ] || echo "✗ Run stopped by configuration errors in: $config_error"
 

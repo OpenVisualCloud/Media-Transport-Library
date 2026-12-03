@@ -69,7 +69,7 @@ sudo ./build/tests/KahawaiTest \
 - Shards `St20_rx*` and `St20_tx*` into 2 parts for parallelism
 - Randomizes station IPs
 - Retries failed tests (MAX_RETRIES=2, RETRY_DELAY=20s)
-- TEST_CASE_TIMEOUT=1800s per test case; NOCTX_CASE_TIMEOUT=4200s for the noctx case (all NoCtx tests in one run)
+- TEST_CASE_TIMEOUT=1800s per test case; NOCTX_CASE_TIMEOUT=4200s for the noctx case (every NoCtx test but the RL cells, in one run) and for noctx_rl (the `st20p_rl_*` cells and the VRX margin case, retried only after an attempt whose every failure is `RL_INVALID`), which the rl_pacing PR job runs with 900s
 
 Key env vars: `TEST_PORT_1..4`, `NIGHTLY=1`
 

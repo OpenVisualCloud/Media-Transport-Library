@@ -16,6 +16,10 @@ inputs:
     description: Regex of the gtest.sh case names to run (empty = all). Nightly only.
     required: false
     default: ''
+  noctx_case_timeout:
+    description: Seconds a noctx* case may run (empty = gtest.sh's). Nightly only.
+    required: false
+    default: ''
 
 runs:
   using: composite
@@ -36,6 +40,7 @@ runs:
       env:
         NIGHTLY: 1
         GTEST_CASES: ${{ inputs.gtest_cases }}
+        NOCTX_CASE_TIMEOUT: ${{ inputs.noctx_case_timeout }}
         EXIT_ON_FAILURE: 0
         LOG_FILE: ${{ github.workspace }}/gtest.log
         TEST_CASE_TIMEOUT: 1800

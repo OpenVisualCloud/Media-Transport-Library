@@ -813,7 +813,10 @@ void expectRlWire(const RlMix& mix, RlRun& run, RlLogTap& tap, PhcFollowingClock
             << " ns before its launch target, more than the PTP follower's " << u
             << " ns";
       }
-      if (!mix.loud || run.rx_sch[i] != run.loaded_sch) {
+      /* a leg that lost packets is RL_INVALID above, so its missing frames are not
+       * counted again untagged: noctx_rl retries only an attempt that failed on
+       * RL_INVALID alone */
+      if ((!mix.loud || run.rx_sch[i] != run.loaded_sch) && run.lost_pkts[i] == 0) {
         EXPECT_GE(vrx.size() + r->off_band_frames[port], window_frames)
             << leg << ": " << vrx.size() << " NIC-timed frames of " << window_frames;
       }
