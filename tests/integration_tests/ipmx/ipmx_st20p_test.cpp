@@ -13,8 +13,6 @@
  * Create/free cycles are NoCtxTest.st20p_*ipmx_create_free_cycles, which need an
  * instance without MTL_FLAG_RANDOM_SRC_PORT. */
 
-#ifdef MTL_HAS_IPMX
-
 #include <chrono>
 #include <cstdio>
 #include <map>
@@ -750,5 +748,3 @@ TEST(Ipmx_st20p, rgb10_soak_2160p60) {
   ipmx_st20p_soak(ST_FRAME_FMT_RGBRFC4175PG4BE10, ST20_FMT_RGB_10BIT, ST_FPS_P60, 3840,
                   2160);
 }
-
-#endif

@@ -59,8 +59,6 @@
  * Run: KahawaiTest ... --gtest_filter='Ipmx_st22p.*'
  */
 
-#ifdef MTL_HAS_IPMX
-
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -1004,5 +1002,3 @@ TEST(Ipmx_st22p, tx_rx_svt_rgb10_1080p59_94_3bpp_redundant) {
 
   ipmx_st22p_svt(ST_FPS_P59_94, 1920, 1080, 3, 0x1004, 2, ST_FRAME_FMT_GBRPLANAR10LE);
 }
-
-#endif

@@ -5,7 +5,8 @@
 /**
  * @file ipmx_api.h
  *
- * Interfaces for IPMX (VSF TR-10), only present in a library built with enable_ipmx.
+ * Interfaces for IPMX (VSF TR-10). MTL always builds them; a session uses IPMX only
+ * when it sets its IPMX flag.
  *
  */
 

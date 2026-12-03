@@ -115,7 +115,7 @@ extern "C" {
 /**
  * Flag bit in flags of struct st20_tx_ops.
  * Enable IPMX (VSF TR-10) mode. st20_tx_create() fails (returns NULL) and logs the
- * reason if the library is built without enable_ipmx, or if the ops break an IPMX rule:
+ * reason if the ops break an IPMX rule:
  * odd or <= 1024 udp_port, ST21_PACING_LINEAR, ST20_TYPE_RTP_LEVEL, interlaced,
  * ST20_TX_FLAG_ENABLE_RTCP, ST20_FMT_V210 or ST20_FMT_YUV_422_PLANAR10LE.
  * st20_tx_update_destination() rejects a udp_port that breaks the same port rule.
@@ -187,7 +187,7 @@ extern "C" {
 /**
  * Flag bit in flags of struct st22_tx_ops.
  * Enable IPMX (VSF TR-10-11) mode. st22_tx_create() fails (returns NULL) and logs the
- * reason if the library is built without enable_ipmx, or if the ops break an IPMX rule:
+ * reason if the ops break an IPMX rule:
  * odd or <= 1024 udp_port, ST21_PACING_LINEAR, ST22_TYPE_RTP_LEVEL, interlaced,
  * ST22_TX_FLAG_ENABLE_RTCP, ST22_TX_FLAG_DISABLE_BOXES, or fmt other than
  * ST20_FMT_RGB_8BIT or ST20_FMT_RGB_10BIT. fmt is the RGB 4:4:4 bit depth of the
@@ -281,7 +281,7 @@ extern "C" {
 /**
  * Flag bit in flags of struct st20_rx_ops.
  * Enable IPMX (VSF TR-10) mode. st20_rx_create() fails (returns NULL) and logs the
- * reason if the library is built without enable_ipmx, or if the ops break an IPMX rule:
+ * reason if the ops break an IPMX rule:
  * odd or <= 1024 udp_port, ST20_TYPE_RTP_LEVEL, interlaced, ST20_RX_FLAG_ENABLE_RTCP,
  * ST20_FMT_V210 or ST20_FMT_YUV_422_PLANAR10LE.
  * st20_rx_update_source() rejects a udp_port that breaks the same port rule.
@@ -324,7 +324,7 @@ extern "C" {
 /**
  * Flag bit in flags of struct st22_rx_ops.
  * Enable IPMX (VSF TR-10-11) mode. st22_rx_create() fails (returns NULL) and logs the
- * reason if the library is built without enable_ipmx, or if the ops break an IPMX rule:
+ * reason if the ops break an IPMX rule:
  * odd or <= 1024 udp_port, ST22_TYPE_RTP_LEVEL, interlaced, ST22_RX_FLAG_ENABLE_RTCP or
  * ST22_RX_FLAG_DISABLE_BOXES.
  * st22_rx_update_source() rejects a udp_port that breaks the same port rule.

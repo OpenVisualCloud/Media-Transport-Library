@@ -16,7 +16,6 @@
 
 struct st22_boxes;
 
-#ifdef MTL_HAS_IPMX
 /** Validate st20 TX ops against the IPMX rules, 0 if compliant else negative errno. */
 int ipmx_tx_ops_check(const struct st20_tx_ops* ops);
 /** Validate st20 RX ops against the IPMX rules, 0 if compliant else negative errno. */
@@ -52,79 +51,5 @@ int ipmx_jxs_frame_check(const char* name, int idx, const struct st22_boxes* box
  * at create because its link is down is never checked, nor ever used.
  */
 int ipmx_udp_ports_check(const char* name, const uint16_t* udp_port, int num_port);
-#else
-static inline int ipmx_tx_ops_check(const struct st20_tx_ops* ops) {
-  MTL_MAY_UNUSED(ops);
-  err("%s, no IPMX support in this build, rebuild with -Denable_ipmx=true\n", __func__);
-  return -ENOTSUP;
-}
-
-static inline int ipmx_rx_ops_check(const struct st20_rx_ops* ops) {
-  MTL_MAY_UNUSED(ops);
-  err("%s, no IPMX support in this build, rebuild with -Denable_ipmx=true\n", __func__);
-  return -ENOTSUP;
-}
-
-static inline int ipmx_st22_tx_ops_check(const struct st22_tx_ops* ops) {
-  MTL_MAY_UNUSED(ops);
-  err("%s, no IPMX support in this build, rebuild with -Denable_ipmx=true\n", __func__);
-  return -ENOTSUP;
-}
-
-static inline int ipmx_st22_rx_ops_check(const struct st22_rx_ops* ops) {
-  MTL_MAY_UNUSED(ops);
-  err("%s, no IPMX support in this build, rebuild with -Denable_ipmx=true\n", __func__);
-  return -ENOTSUP;
-}
-
-static inline int ipmx_st22p_codec_check(const char* name, enum st22_codec codec) {
-  MTL_MAY_UNUSED(name);
-  MTL_MAY_UNUSED(codec);
-  err("%s, no IPMX support in this build, rebuild with -Denable_ipmx=true\n", __func__);
-  return -ENOTSUP;
-}
-
-static inline int ipmx_st22p_tx_ops_check(const struct st22p_tx_ops* ops) {
-  MTL_MAY_UNUSED(ops);
-  err("%s, no IPMX support in this build, rebuild with -Denable_ipmx=true\n", __func__);
-  return -ENOTSUP;
-}
-
-static inline int ipmx_jxs_boxes_fill(struct st22_boxes* boxes, enum st20_fmt fmt,
-                                      uint32_t width, uint32_t height, enum st_fps fps,
-                                      size_t codestream_max) {
-  MTL_MAY_UNUSED(boxes);
-  MTL_MAY_UNUSED(fmt);
-  MTL_MAY_UNUSED(width);
-  MTL_MAY_UNUSED(height);
-  MTL_MAY_UNUSED(fps);
-  MTL_MAY_UNUSED(codestream_max);
-  return -ENOTSUP;
-}
-
-static inline int ipmx_jxs_frame_check(const char* name, int idx,
-                                       const struct st22_boxes* boxes,
-                                       const void* codestream, size_t size,
-                                       uint32_t width, uint32_t height,
-                                       uint32_t* fail_cnt) {
-  MTL_MAY_UNUSED(name);
-  MTL_MAY_UNUSED(idx);
-  MTL_MAY_UNUSED(boxes);
-  MTL_MAY_UNUSED(codestream);
-  MTL_MAY_UNUSED(size);
-  MTL_MAY_UNUSED(width);
-  MTL_MAY_UNUSED(height);
-  MTL_MAY_UNUSED(fail_cnt);
-  return -ENOTSUP;
-}
-
-static inline int ipmx_udp_ports_check(const char* name, const uint16_t* udp_port,
-                                       int num_port) {
-  MTL_MAY_UNUSED(name);
-  MTL_MAY_UNUSED(udp_port);
-  MTL_MAY_UNUSED(num_port);
-  return -ENOTSUP;
-}
-#endif
 
 #endif

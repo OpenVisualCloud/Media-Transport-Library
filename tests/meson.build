@@ -56,13 +56,9 @@ if get_option('buildtype') != 'debug'
   test_cpp_args += ['-Werror']
 endif
 
-ipmx_deps = []
-if mtl.get_variable(pkgconfig : 'ipmx', default_value : 'false') == 'true'
-  test_cpp_args += ['-DMTL_HAS_IPMX']
-  # st20p_ipmx_cycles_tests.cpp includes <rte_malloc.h> and finds its symbols with dlsym()
-  ipmx_deps += dependency('libdpdk', required : true).partial_dependency(
-    compile_args : true, includes : true)
-endif
+# st20p_ipmx_cycles_tests.cpp includes <rte_malloc.h> and finds its symbols with dlsym()
+ipmx_deps = dependency('libdpdk', required : true).partial_dependency(
+  compile_args : true, includes : true)
 
 test_c_args += ['-Wall']
 test_cpp_args += ['-Wall']
