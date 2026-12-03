@@ -24,8 +24,6 @@
  *            last cycle, to diff.
  */
 
-#ifdef MTL_HAS_IPMX
-
 #include <dlfcn.h>
 #include <rte_malloc.h>
 
@@ -178,5 +176,3 @@ TEST_F(NoCtxTest, st20p_noipmx_create_free_cycles) {
   if (HasFatalFailure()) return;
   runCreateFreeCycles(this, ctx, false);
 }
-
-#endif

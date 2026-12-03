@@ -1,7 +1,6 @@
 # NoCtx IPMX cases
 
-Built only when the installed MTL has IPMX (`mtl.pc` variable `ipmx=true`, from
-`-Denable_ipmx=true`). Requirements, SKIP/FAIL policy and running are as for the
+Requirements, SKIP/FAIL policy and running are as for the
 strict cases in [../../README.md](../../README.md). `run.sh` runs these cases under
 `isolate.sh` (`NOCTX_ISOLATE_CASES`).
 

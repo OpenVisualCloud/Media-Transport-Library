@@ -5,6 +5,7 @@
 #ifndef _MT_LIB_ST_HEAD_H_
 #define _MT_LIB_ST_HEAD_H_
 
+#include "../ipmx/ipmx_vrx.h"
 #include "../mt_header.h"
 #include "st20_api.h"
 #include "st30_api.h"
@@ -14,10 +15,6 @@
 #include "st_pipeline_api.h"
 #include "st_pkt.h"
 #include "st_tx_video_rl.h"
-
-#ifdef MTL_HAS_IPMX
-#include "../ipmx/ipmx_vrx.h"
-#endif
 
 #define ST_MAX_NAME_LEN (32)
 
@@ -108,14 +105,12 @@ enum st40_tx_frame_status {
 };
 
 struct st_tx_muf_priv_data {
-  uint64_t tsc_time_stamp; /* tsc pacing target; all-RL st20 frames: pkt 0 only */
-  uint64_t ptp_time_stamp; /* ptp pacing target; all-RL st20 frames: pkt 0 only */
-  void* priv;              /* private data to current frame */
-  uint32_t idx;            /* index of packet in current frame */
-  int32_t vrx_room_ns;     /* st20: pacing.vrx_room_ns of its frame */
-#ifdef MTL_HAS_IPMX
+  uint64_t tsc_time_stamp;  /* tsc pacing target; all-RL st20 frames: pkt 0 only */
+  uint64_t ptp_time_stamp;  /* ptp pacing target; all-RL st20 frames: pkt 0 only */
+  void* priv;               /* private data to current frame */
+  uint32_t idx;             /* index of packet in current frame */
+  int32_t vrx_room_ns;      /* st20: pacing.vrx_room_ns of its frame */
   uint32_t ipmx_frame_size; /* st22 packet 0 only, for the IPMX SR counts */
-#endif
 };
 
 struct st_rx_muf_priv_data {
@@ -505,9 +500,7 @@ struct st_tx_video_session_impl {
 
   struct mt_rtcp_tx* rtcp_tx[MTL_SESSION_PORT_MAX];
   struct mt_rxq_entry* rtcp_q[MTL_SESSION_PORT_MAX];
-#ifdef MTL_HAS_IPMX
   struct ipmx_sr_tx* ipmx_sr; /* NULL without ST20_TX_FLAG_IPMX */
-#endif
 
   /* API counters, loaded lock-free by stats get, a formal C11 race that aligned 64-bit
    * counters on 64-bit targets survive: after tv_attach() only ++ / += by the session's
@@ -699,9 +692,7 @@ struct st_rv_tp_slot {
   int64_t vrx_sum;
   /* Inter-packet time(ns), packet level check */
   int64_t ipt_sum;
-#ifdef MTL_HAS_IPMX
   struct ipmx_vrx_frame ipmx;
-#endif
 };
 
 struct st_rv_tp_stat {
@@ -737,9 +728,7 @@ struct st_rx_video_tp {
   /* for the status */
   struct st_rv_tp_stat stat[MTL_SESSION_PORT_MAX];
   uint32_t stat_untrusted_pkts;
-#ifdef MTL_HAS_IPMX
   struct ipmx_vrx ipmx;
-#endif
 };
 
 struct st_rx_video_session_impl {
@@ -847,9 +836,7 @@ struct st_rx_video_session_impl {
   rte_atomic32_t cbs_incomplete_frame_cnt;
 
   struct mt_rtcp_rx* rtcp_rx[MTL_SESSION_PORT_MAX];
-#ifdef MTL_HAS_IPMX
   struct ipmx_sr_rx* ipmx_sr; /* NULL without ST20_RX_FLAG_IPMX or with DATA_PATH_ONLY */
-#endif
   uint16_t burst_loss_max;
   float sim_loss_rate;
   uint16_t burst_loss_cnt;

@@ -7,9 +7,7 @@
 #include <math.h>
 
 #include "../datapath/mt_queue.h"
-#ifdef MTL_HAS_IPMX
 #include "../ipmx/ipmx_sr.h"
-#endif
 #include "../mt_log.h"
 #include "../mt_ptp.h"
 #include "../mt_rtcp.h"
@@ -218,7 +216,6 @@ static uint16_t video_trs_burst_pad(struct mtl_main_impl* impl,
   return tx;
 }
 
-#ifdef MTL_HAS_IPMX
 /* The SR of packet 0's frame ahead of it on an RL port, timed as a pad. False when the
  * NIC refused it: packet 0 waits, the SR retries ahead of it. */
 static bool video_trs_rl_sr_burst(struct mtl_main_impl* impl,
@@ -231,7 +228,6 @@ static bool video_trs_rl_sr_burst(struct mtl_main_impl* impl,
   ipmx_sr_tx_pending_done(s->ipmx_sr, s_port, tx);
   return tx;
 }
-#endif
 static inline uint64_t video_trs_pkts_bytes(struct rte_mbuf* const* pkts,
                                             uint16_t nb_pkts) {
   uint64_t bytes = 0;
@@ -334,11 +330,9 @@ static uint16_t video_trs_burst(struct mtl_main_impl* impl,
   if (!nb_pkts) return 0;
   if (unlikely(video_trs_link_down(impl, s, s_port, tx_pkts[0])))
     return video_trs_link_down_drop(s, tx_pkts, nb_pkts);
-#ifdef MTL_HAS_IPMX
   if (s->ipmx_sr &&
       !ipmx_sr_tx_before_burst(s->ipmx_sr, s_port, s->queue[s_port], tx_pkts[0]))
     return video_trs_burst_fail(s, s_port, mt_get_tsc(impl));
-#endif
   uint32_t pkt_idx = st_tx_mbuf_get_idx(tx_pkts[0]);
   struct st_frame_trans* frame = (0 == pkt_idx) ? st_tx_mbuf_get_priv(tx_pkts[0]) : NULL;
   uint64_t queued_bytes = video_trs_pkts_bytes(tx_pkts, nb_pkts);
@@ -377,10 +371,8 @@ static uint16_t video_trs_rl_burst(struct mtl_main_impl* impl,
 
   if (unlikely(video_trs_link_down(impl, s, s_port, NULL)))
     return video_trs_link_down_drop(s, tx_pkts, nb_pkts);
-#ifdef MTL_HAS_IPMX
   if (s->ipmx_sr && nb_pkts && !video_trs_rl_sr_burst(impl, s, s_port, tx_pkts[0]))
     return 0;
-#endif
   video_trs_pkts_prepare(s, s_port, tx_pkts, nb_pkts, &p);
   uint16_t tx = video_trs_rl_txq_burst(impl, s, s_port, tx_pkts, nb_pkts);
   if (!tx) {
@@ -559,10 +551,8 @@ static __attribute__((noinline)) bool video_trs_rl_pre_arm(
     err("%s(%d), target_tsc is zero\n", __func__, s->idx);
     return false;
   }
-#ifdef MTL_HAS_IPMX
   /* an armed plan ends the pads the SR's shaper time early, packet 0 keeps its launch */
   if (s->ipmx_sr) target_tsc -= ipmx_sr_tx_rl_lead_ns(s->ipmx_sr, s_port, plan);
-#endif
 
   gap = (int64_t)(target_tsc - mt_get_tsc(impl));
   /* the lower bound is video_trs_rl_warm_up()'s pkts_needed < 0 */
@@ -688,12 +678,8 @@ static __attribute__((noinline)) uint16_t video_trs_rl_tail_burst(
     struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
     enum mtl_session_port s_port, uint64_t target_tsc, uint16_t* pads_tx) {
   const struct st_tx_video_rl_plan* plan = &s->rl_plan[s_port];
-#ifdef MTL_HAS_IPMX
   struct rte_mbuf* tx_pkts[ST_TX_VIDEO_RL_MAX_PADS_PER_BURST + 1 + ST_SESSION_MAX_BULK];
   struct rte_mbuf* sr = NULL;
-#else
-  struct rte_mbuf* tx_pkts[ST_TX_VIDEO_RL_MAX_PADS_PER_BURST + ST_SESSION_MAX_BULK];
-#endif
   struct rte_mbuf** pkts = &s->trs_inflight[s_port][s->trs_inflight_idx[s_port]];
   uint16_t nb_pkts = s->trs_inflight_num[s_port];
   struct st_tx_video_rl_burst b = {0};
@@ -703,10 +689,8 @@ static __attribute__((noinline)) uint16_t video_trs_rl_tail_burst(
   /* no pads: packet 0 and the pkts behind it go as the NIC took them */
   if (unlikely(video_trs_link_down(impl, s, s_port, NULL)))
     return video_trs_link_down_drop(s, pkts, nb_pkts);
-#ifdef MTL_HAS_IPMX
   /* the pads end the SR's shaper time early, as video_trs_rl_pre_arm() planned them */
   if (s->ipmx_sr) target_tsc -= ipmx_sr_tx_rl_lead_ns(s->ipmx_sr, s_port, plan);
-#endif
   uint64_t now = mt_get_tsc(impl);
   long double drained = RTE_MAX(s->trs_rl_drained[s_port], now - plan->bucket_ns);
 
@@ -727,17 +711,13 @@ static __attribute__((noinline)) uint16_t video_trs_rl_tail_burst(
   video_trs_rl_pads_ref(s, s_port, (int16_t)b.coarse, (int16_t)b.fine,
                         (int16_t)(b.n - b.coarse - b.fine));
   uint16_t head = b.n;
-#ifdef MTL_HAS_IPMX
   if (s->ipmx_sr) sr = ipmx_sr_tx_pending_get(s->ipmx_sr, s_port, pkts[0]);
   if (sr) tx_pkts[head++] = sr;
-#endif
   for (uint16_t i = 0; i < nb_pkts; i++) tx_pkts[head + i] = pkts[i];
   video_trs_pkts_prepare(s, s_port, pkts, nb_pkts, &p);
 
   uint16_t tx = video_trs_rl_txq_burst(impl, s, s_port, tx_pkts, head + nb_pkts);
-#ifdef MTL_HAS_IPMX
   if (sr) ipmx_sr_tx_pending_done(s->ipmx_sr, s_port, tx > b.n);
-#endif
   *pads_tx = RTE_MIN(tx, b.n);
   uint16_t pkts_tx = tx > head ? tx - head : 0;
   if (*pads_tx < b.coarse + b.fine) {
@@ -1032,10 +1012,8 @@ static int _video_trs_rl_tasklet(struct mtl_main_impl* impl,
       video_burst_packet(impl, s, s_port, pkts, valid_bulk, true);
     }
     uint64_t target_tsc = st_tx_mbuf_get_tsc(pkts[valid_bulk]);
-#ifdef MTL_HAS_IPMX
     if (s->ipmx_sr)
       ipmx_sr_tx_frame_start(s->ipmx_sr, s_port, pkts[valid_bulk], cur_tsc >= target_tsc);
-#endif
     dbg("%s(%d), first pkt, ts cur %" PRIu64 " target %" PRIu64 "\n", __func__, idx,
         cur_tsc, target_tsc);
     /* before its pads: this frame start may end the drop after a link up */
@@ -1166,11 +1144,9 @@ static int video_trs_tsc_tasklet(struct mtl_main_impl* impl,
     s->stat_trs_ret_code[s_port] = -STI_TSCTRS_BURST_HAS_DUMMY;
   }
 
-#ifdef MTL_HAS_IPMX
   if (s->ipmx_sr && valid_bulk && !st_tx_mbuf_get_idx(pkts[0]))
     ipmx_sr_tx_frame_start(s->ipmx_sr, s_port, pkts[0],
                            mt_get_tsc(impl) >= st_tx_mbuf_get_tsc(pkts[0]));
-#endif
   if (s->pacing_way[s_port] != ST21_TX_PACING_WAY_BE || pkt_idx == 0) {
     cur_tsc = mt_get_tsc(impl);
     target_tsc = st_tx_mbuf_get_tsc(pkts[0]);
@@ -1278,12 +1254,10 @@ static int video_trs_launch_time_tasklet(struct mtl_main_impl* impl,
   }
 
   if (valid_bulk > 0) {
-#ifdef MTL_HAS_IPMX
     if (s->ipmx_sr && !st_tx_mbuf_get_idx(pkts[0]))
       ipmx_sr_tx_frame_start(
           s->ipmx_sr, s_port, pkts[0],
           mt_get_ptp_time(impl, MTL_PORT_P) >= st_tx_mbuf_get_ptp(pkts[0]));
-#endif
     for (i = 0; i < (uint64_t)valid_bulk; i++) {
       target_ptp = st_tx_mbuf_get_ptp(pkts[i]);
       /* Put tx timestamp into transmit descriptor */
@@ -1381,10 +1355,8 @@ static int video_trs_ptp_tasklet(struct mtl_main_impl* impl,
 
   cur_ptp = mt_get_ptp_time(impl, MTL_PORT_P);
   target_ptp = st_tx_mbuf_get_ptp(pkts[0]);
-#ifdef MTL_HAS_IPMX
   if (s->ipmx_sr && valid_bulk && !st_tx_mbuf_get_idx(pkts[0]))
     ipmx_sr_tx_frame_start(s->ipmx_sr, s_port, pkts[0], cur_ptp >= target_ptp);
-#endif
   if (cur_ptp < target_ptp) {
     unsigned int i;
     uint64_t delta = target_ptp - cur_ptp;

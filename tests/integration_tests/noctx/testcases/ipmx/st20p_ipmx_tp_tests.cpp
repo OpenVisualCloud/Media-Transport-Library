@@ -25,8 +25,6 @@
  *            after frame 0: FAIL (RxPhcClock).
  */
 
-#ifdef MTL_HAS_IPMX
-
 #include <cstdio>
 
 #include "core/constants.hpp"
@@ -132,5 +130,3 @@ TEST_F(NoCtxTest, st20p_ipmx_tp_rgb10_2160p60) {
   runIpmxTp(this, ctx, ST_FRAME_FMT_RGBRFC4175PG4BE10, ST20_FMT_RGB_10BIT, 3840, 2160,
             68);
 }
-
-#endif

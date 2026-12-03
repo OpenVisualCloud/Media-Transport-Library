@@ -5627,7 +5627,6 @@ out:
   return ret;
 }
 
-#ifdef MTL_HAS_IPMX
 int ut_txv_frame_total_pkts(ut_txv_ctx* ctx, uint32_t width, uint32_t height,
                             enum st20_fmt fmt) {
   struct st_tx_video_session_impl* s = &ctx->session;
@@ -5787,4 +5786,3 @@ out:
   free(fb);
   return ret;
 }
-#endif

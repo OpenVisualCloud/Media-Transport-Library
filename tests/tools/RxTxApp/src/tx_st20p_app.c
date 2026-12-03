@@ -4,7 +4,7 @@
 
 #include "tx_st20p_app.h"
 
-#include "app_ipmx_hook.h"
+#include "ipmx/app_ipmx.h"
 
 /* source lines per st20p_tx_convert_block(), so a block stays in L2 */
 #define ST_APP_ST20P_BLOCK_LINES (8)

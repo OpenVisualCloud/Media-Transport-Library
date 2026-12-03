@@ -2,7 +2,7 @@
 // Copyright 2026 Intel Corporation
 
 //! IPMX (VSF TR-10) session flags; the `ipmx_api.h` functions and structs come with the
-//! generated bindings. Needs an MTL built with enable_ipmx.
+//! generated bindings.
 
 use crate::*;
 
@@ -15,7 +15,7 @@ pub const ST22_TX_FLAG_IPMX: u32 = ipmx_sys_flag_IPMX_SYS_ST22_TX_FLAG;
 /// Enable IPMX on an st22 RX session.
 pub const ST22_RX_FLAG_IPMX: u32 = ipmx_sys_flag_IPMX_SYS_ST22_RX_FLAG;
 
-// These tests need no NIC: they pin what the `ipmx` feature binds, not the library behavior.
+// These tests need no NIC: they pin what the IPMX bindings bind, not the library behavior.
 #[cfg(test)]
 mod tests {
     use crate::*;

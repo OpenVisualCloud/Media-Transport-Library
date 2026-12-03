@@ -2,8 +2,6 @@
  * Copyright(c) 2026 Intel Corporation
  */
 
-#ifdef MTL_HAS_IPMX
-
 #include "ipmx_jxs_test_header.h"
 
 #include <cstring>
@@ -75,5 +73,3 @@ size_t ipmx_test_jxs_header(uint8_t* dst, size_t dst_size,
   }
   return p - dst;
 }
-
-#endif

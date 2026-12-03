@@ -6,8 +6,8 @@ that sends or receives IPMX streams with the MTL API.
 
 IPMX support is an MVP. It covers IPMX senders and receivers of uncompressed video
 (ST 2110-20) and of JPEG XS compressed video (ST 2110-22). It lives on the `ipmx-mvp`
-branch and is built only when MTL is configured with `-Denable_ipmx=true`. A library
-built without the option behaves exactly as upstream MTL.
+branch. MTL always builds it; a session uses IPMX only when it sets an IPMX session flag
+(section 5.1), and a session without one behaves exactly as upstream MTL.
 
 MTL is a software component. It cannot itself be "IPMX Certified": a product built on MTL is
 what gets certified. With the restrictions in this guide, the streams MTL sends conform to
@@ -61,7 +61,7 @@ tested. 2160p needs a 25 GbE or faster port.
   grandmaster on the network is ignored unless PTP is enabled. An MTL receiver takes streams
   from senders with or without PTP; it reads their Sender Reports but does no timing recovery
   from them (TR-10-9 section 11.1), which is left to the application.
-* **Bindings.** Python (`pyipmx`) and Rust (`imtl-sys` feature `ipmx`), see section 5.9.
+* **Bindings.** Python (`pyipmx`) and Rust (`imtl-sys`), see section 5.9.
 
 ### 1.4 NICs
 
@@ -143,28 +143,15 @@ git -C SVT-JPEG-XS checkout 2dc3564845f7d4377dc550b9b9bba199960d8683
 ### 3.2 MTL
 
 Prepare the host and build DPDK as [build.md](build.md) describes (DPDK and ICE driver
-versions in `versions.env`). Then configure the library build directory with IPMX before the
-first `./build.sh`:
+versions in `versions.env`). Then build MTL:
 
 ```bash
 cd Media-Transport-Library
-meson setup build -Denable_ipmx=true
-./build.sh
-pkg-config --variable=ipmx mtl    # prints "true"
-```
-
-`./build.sh` keeps the option of an existing `build/`. It installs `libmtl` with
-`include/mtl/ipmx/ipmx_api.h` and the pkg-config variable `ipmx=true`, then builds RxTxApp,
-which turns its IPMX support on when it finds that variable.
-
-On a tree already built without IPMX, the other build directories keep the pkg-config result
-they read before. Reconfigure the library and remove them:
-
-```bash
-meson configure build -Denable_ipmx=true
-rm -rf tests/tools/RxTxApp/build build/tests
 ./build.sh
 ```
+
+`./build.sh` installs `libmtl` with `include/mtl/ipmx/ipmx_api.h`, then builds RxTxApp with
+its IPMX support.
 
 ### 3.3 SVT-JPEG-XS and the MTL plugin (JPEG XS only)
 
@@ -184,11 +171,11 @@ The plugin build finds MTL (26.09 or newer) and SVT-JPEG-XS (0.10 or newer) thro
 pkg-config, not through a source directory. Both install to `/usr/local` by default, which
 pkg-config searches. If either is installed to another prefix (`MTL_INSTALL_PREFIX`, or
 `./build.sh --prefix` of SVT-JPEG-XS), add its pkg-config directory first, and check that the
-build sees the IPMX MTL:
+build sees that MTL:
 
 ```bash
 export PKG_CONFIG_PATH=<mtl prefix>/lib/x86_64-linux-gnu/pkgconfig:<svt prefix>/lib/pkgconfig:$PKG_CONFIG_PATH
-pkg-config --variable=ipmx mtl    # "true"
+pkg-config --modversion mtl
 ```
 
 Enable the plugin in the MTL plugin registry (`kahawai.json`) and point MTL at it with
@@ -227,9 +214,8 @@ export SVT_JXS_MTL_PLUGIN_CONFIG=/path/to/SVT-JPEG-XS/mtl-plugin/ipmx_1080p.json
 
 ### 3.4 Python and Rust bindings
 
-`./script/build_python.sh` builds `pymtl` and, when `pkg-config --variable=ipmx mtl` is `true`,
-the `pyipmx` module of `python/swig/ipmx`. Rust: `imtl-sys` with the `ipmx` feature, as a path
-dependency; it fails to build against an MTL without IPMX. See
+`./script/build_python.sh` builds `pymtl` and the `pyipmx` module of `python/swig/ipmx`.
+Rust: `imtl-sys` as a path dependency. See
 [python/README.md](../python/README.md) section 4 and [rust/README.md](../rust/README.md).
 
 ## 4. Run the samples with RxTxApp
@@ -286,11 +272,6 @@ Include the IPMX header next to the MTL headers and link `libmtl` as usual:
 #include <mtl/st_pipeline_api.h>
 #include <mtl/ipmx/ipmx_api.h>
 ```
-
-Guard IPMX code with the pkg-config variable when the application must also build against an
-MTL without IPMX: RxTxApp defines `APP_HAS_IPMX` when `pkg-config --variable=ipmx mtl` is
-`true`. In an MTL without IPMX the flags exist, but a create with one of them fails, and the
-`ipmx_*` functions are not in the library.
 
 ### 5.1 Session flags
 
@@ -482,7 +463,7 @@ st20p_tx = mtl.st20p_tx_create(mtl_handle, tx_para)
 ret, sdp = pyipmx.ipmx_st20p_tx_get_sdp(st20p_tx)  # poll it, republish when it changes
 ```
 
-In Rust the IPMX calls are in the unsafe `imtl-sys` crate with the `ipmx` feature; the safe
+In Rust the IPMX calls are in the unsafe `imtl-sys` crate; the safe
 `imtl` crate has no IPMX support. In both languages a NULL (`None`) handle crashes the process
 as in C: check what a create returns.
 
@@ -550,8 +531,6 @@ rerun on 2026-11-16 and the JPEG XS RGB 10-bit points added on 2026-11-17:
 | Symptom | Cause and fix |
 | --- | --- |
 | `*_tx_create()` / `*_rx_create()` returns NULL | The log names the IPMX rule (section 5.1): usually an odd UDP port, linear pacing or a format IPMX does not take. |
-| `pkg-config --variable=ipmx mtl` is empty | MTL was built without `-Denable_ipmx=true` (section 3.2). |
-| RxTxApp: `--ipmx_sdp_dir needs RxTxApp built against an IPMX enabled MTL`, or an `"ipmx": true` session fails | RxTxApp was configured before the IPMX library was installed: remove `tests/tools/RxTxApp/build` and run `./build.sh` again. |
 | `st22p_tx_create()` fails with IPMX | The input is not `GBRPLANAR8` or `GBRPLANAR10LE`, the codec is not JPEG XS, or the plugin was built against an MTL without `GBRPLANAR8` (section 3.3). |
 | `st22_tx_create()` fails with IPMX, `fmt ... not allowed` | `ops.fmt` is not `ST20_FMT_RGB_8BIT` or `ST20_FMT_RGB_10BIT`: set the bit depth of the codestreams the application sends. |
 | IPMX JPEG XS TX: `frame dropped, JPEG XS header check fail: component B` | The codestream bit depth is not the session's: a 10-bit encode into an 8-bit session or the reverse. |
