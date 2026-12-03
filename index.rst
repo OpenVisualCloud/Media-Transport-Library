@@ -81,7 +81,7 @@ Features
    gpu_direct/README.md
    doc/features/plugin.md
    doc/features/rtcp.md
-   IPMX Support <doc/IPMX.md>
+   IPMX Support <doc/IPMX/IPMX.md>
 
 Performance
 ------------
