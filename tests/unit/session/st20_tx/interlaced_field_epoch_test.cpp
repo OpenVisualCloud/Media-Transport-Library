@@ -272,7 +272,7 @@ TEST_F(St20TxInterlacedFieldEpochTest, UserPacedFieldIsAlignedToFrameGrid) {
   ExpectNoResyncStats();
 }
 
-/* EXACT_USER_PACING bypasses transmission_start_time() and transmits at the
+/* EXACT_USER_PACING bypasses tv_transmission_start_time() and transmits at the
  * supplied instant, so it must bypass the parity correction too. */
 TEST_F(St20TxInterlacedFieldEpochTest, ExactUserPacedFieldIsNotRealigned) {
   ut_txv_set_user_pacing(ctx_, true);

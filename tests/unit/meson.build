@@ -160,6 +160,7 @@ unit_sources = [
   'session/st20_tx/interlaced_field_epoch_test.cpp',
   'session/st20_tx/pacing_test.cpp',
   'session/st20_tx/frame_stamp_test.cpp',
+  'session/st20_tx/frame_begin_test.cpp',
   'session/st20_tx/frame_iova_test.cpp',
   'session/st20_tx/zero_copy_test.cpp',
   'session/st20_tx/zero_copy_lazy_test.cpp',

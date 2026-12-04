@@ -16,6 +16,7 @@
 #include "st_err.h"
 #include "st_fmt.h"
 #include "st_tx_link.h"
+#include "st_tx_pkt.h"
 #include "st_video_transmitter.h"
 
 #define TV_RTP_PKT_MAX_SIZE (ST_PKT_MAX_ETHER_BYTES - sizeof(struct mt_udp_hdr))
@@ -52,31 +53,35 @@ static inline void tv_simulate_packet_loss(struct st_tx_video_session_impl* s,
 }
 #endif /* MTL_SIMULATE_PACKET_DROPS */
 
-static inline uint64_t tai_from_frame_count(struct st_tx_video_session_impl* s,
-                                            uint64_t frame_count) {
+static inline uint64_t tv_tai_from_frame_count(struct st_tx_video_session_impl* s,
+                                               uint64_t frame_count) {
   return st_epoch_to_tai(frame_count, s->fps_tm.mul, s->fps_tm.den);
 }
 
-/* transmission start time of the frame */
-static inline uint64_t transmission_start_time(struct st_tx_video_session_impl* s,
-                                               uint64_t frame_count) {
+static inline uint64_t tv_transmission_start_time(struct st_tx_video_session_impl* s,
+                                                  uint64_t frame_count) {
   struct st_tx_video_pacing* pacing = &s->pacing;
-  long double start_time = (long double)tai_from_frame_count(s, frame_count) +
+  long double start_time = (long double)tv_tai_from_frame_count(s, frame_count) +
                            pacing->tr_offset - (pacing->vrx * pacing->trs);
   if (start_time <= 0) return 0;
   if (start_time >= UINT64_MAX) return UINT64_MAX;
   return start_time;
 }
 
-static inline void pacing_set_mbuf_time_stamp(struct rte_mbuf* mbuf,
-                                              struct st_tx_video_pacing* pacing) {
-  st_tx_mbuf_set_tsc(mbuf, pacing->tsc_time_cursor);
-  st_tx_mbuf_set_ptp(mbuf, pacing->ptp_time_cursor);
-  st_tx_mbuf_set_vrx_room(mbuf, pacing->vrx_room_ns);
+static inline void tv_pkt_stamp_at(struct rte_mbuf* mbuf, uint64_t tsc, uint64_t ptp,
+                                   int32_t vrx_room_ns) {
+  st_tx_mbuf_set_tsc(mbuf, tsc);
+  st_tx_mbuf_set_ptp(mbuf, ptp);
+  st_tx_mbuf_set_vrx_room(mbuf, vrx_room_ns);
 }
 
-static inline void pacing_forward_cursor(struct st_tx_video_pacing* pacing) {
-  /* pkt forward */
+static inline void tv_pkt_stamp(struct rte_mbuf* mbuf,
+                                struct st_tx_video_pacing* pacing) {
+  tv_pkt_stamp_at(mbuf, pacing->tsc_time_cursor, pacing->ptp_time_cursor,
+                  pacing->vrx_room_ns);
+}
+
+static inline void tv_pacing_forward(struct st_tx_video_pacing* pacing) {
   pacing->tsc_time_cursor += pacing->trs;
   pacing->ptp_time_cursor += pacing->trs;
 }
@@ -180,6 +185,7 @@ static void tv_frame_build_hold(struct st_tx_video_session_impl* s,
   if (!s->tx_no_chain) rte_mbuf_ext_refcnt_update(frame->sh_cur, 1);
 }
 
+/* drops the builder's count on the frame; the last count puts it (calls the app) */
 static void tv_frame_build_put(struct st_tx_video_session_impl* s,
                                struct st_frame_trans* frame) {
   if (s->tx_no_chain || !rte_mbuf_ext_refcnt_update(frame->sh_cur, -1))
@@ -509,7 +515,7 @@ static long double tv_snap_loss_ns(struct st_tx_video_session_impl* s) {
   uint64_t phases = s->fps_tm.mul / b;
   if (phases > 64) return (long double)NS_PER_S / rate / 2;
   for (uint64_t k = phases; k < 2 * phases; k++) {
-    uint64_t start = transmission_start_time(s, k);
+    uint64_t start = tv_transmission_start_time(s, k);
     loss = RTE_MAX(loss, (long double)st_tai_round_to_media_clk_ns(start, rate) - start);
   }
   return loss;
@@ -774,6 +780,13 @@ static int tv_train_pacing(struct mtl_main_impl* impl, struct st_tx_video_sessio
   return ret;
 }
 
+/* sets whether the builder stamps every pkt: RL transmitters read only a frame's first */
+static void tv_init_stamp_all(struct st_tx_video_session_impl* s) {
+  s->stamp_all =
+      s->pacing_way[MTL_SESSION_PORT_P] != ST21_TX_PACING_WAY_RL ||
+      (s->ops.num_port > 1 && s->pacing_way[MTL_SESSION_PORT_R] != ST21_TX_PACING_WAY_RL);
+}
+
 static int tv_init_pacing(struct mtl_main_impl* impl,
                           struct st_tx_video_session_impl* s) {
   int idx = s->idx;
@@ -834,6 +847,7 @@ static int tv_init_pacing(struct mtl_main_impl* impl,
       s->pacing_way[MTL_SESSION_PORT_R] = ST21_TX_PACING_WAY_TSC;
     }
   }
+  tv_init_stamp_all(s);
 
   uint32_t pkts_in_tr_offset = pacing->tr_offset / pacing->trs;
   /* calculate warmup pkts for rl */
@@ -990,7 +1004,7 @@ static inline uint64_t calc_frame_count_since_epoch(struct st_tx_video_session_i
        * close, move it one epoch later; one epoch is enough, as an epoch is one frame
        * time (one field when interlaced). */
       if (s->pacing.exact_start_tai) {
-        uint64_t start = transmission_start_time(s, frame_count);
+        uint64_t start = tv_transmission_start_time(s, frame_count);
         if (tv_start_snaps(s))
           start = st_tai_round_to_media_clk_ns(start, s->fps_tm.sampling_clock_rate);
         if (start < s->pacing.exact_start_tai + s->pacing.frame_time) frame_count++;
@@ -1055,7 +1069,7 @@ static int tv_sync_pacing(struct mtl_main_impl* impl, struct st_tx_video_session
   if (exact_user_pacing) {
     start_time_tai = required_tai;
   } else {
-    start_time_tai = transmission_start_time(s, pacing->cur_epochs);
+    start_time_tai = tv_transmission_start_time(s, pacing->cur_epochs);
   }
   /* an exact user start is not snapped: its drain slot keeps the snap loss */
   pacing->vrx_room_ns = exact_user_pacing ? pacing->snap_loss_ns : 0;
@@ -1158,7 +1172,7 @@ static uint64_t tv_update_rtp_time_stamp(struct st_tx_video_session_impl* s,
      * scheduled TX cursor. rtp_timestamp_delta_us shifts only this value,
      * never the real TX schedule. */
     if (s->ops.flags & ST20_TX_FLAG_RTP_TIMESTAMP_EPOCH) {
-      tai_for_rtp_ts = tai_from_frame_count(s, pacing->cur_epochs);
+      tai_for_rtp_ts = tv_tai_from_frame_count(s, pacing->cur_epochs);
     } else {
       tai_for_rtp_ts = pacing->ptp_time_cursor;
     }
@@ -1185,7 +1199,7 @@ static int tv_init_next_meta(struct st_tx_video_session_impl* s,
   /* point to next epoch */
   meta->epoch = tv_prev_epoch(s) + 1;
   meta->tfmt = ST10_TIMESTAMP_FMT_TAI;
-  meta->timestamp = tai_from_frame_count(s, meta->epoch);
+  meta->timestamp = tv_tai_from_frame_count(s, meta->epoch);
   return 0;
 }
 
@@ -1204,7 +1218,7 @@ static int tv_init_st22_next_meta(struct st_tx_video_session_impl* s,
   /* point to next epoch */
   meta->epoch = tv_prev_epoch(s) + 1;
   meta->tfmt = ST10_TIMESTAMP_FMT_TAI;
-  meta->timestamp = tai_from_frame_count(s, meta->epoch);
+  meta->timestamp = tv_tai_from_frame_count(s, meta->epoch);
   return 0;
 }
 
@@ -1430,30 +1444,39 @@ static int tv_init_rtcp(struct mtl_main_impl* impl, struct st_tx_video_sessions_
   return 0;
 }
 
+/* copies the port's eth/ip/udp headers into the pkt (simulated loss in test builds) */
+static __rte_always_inline void tv_copy_udp_hdr(struct st_tx_video_session_impl* s,
+                                                struct mt_udp_hdr* hdr,
+                                                enum mtl_session_port port) {
+  st_tx_copy_udp_hdr(hdr, (const struct mt_udp_hdr*)&s->s_hdr[port]);
+#ifdef MTL_SIMULATE_PACKET_DROPS
+  tv_simulate_packet_loss(s, &hdr->ipv4, port);
+#endif
+}
+
+/* copies the first size bytes of the port's header template, from eth on, into the pkt
+ * (simulated loss in test builds) */
+static __rte_always_inline void tv_copy_video_hdr(struct st_tx_video_session_impl* s,
+                                                  void* hdr, enum mtl_session_port port,
+                                                  size_t size) {
+  mt_memcpy(hdr, &s->s_hdr[port], size);
+#ifdef MTL_SIMULATE_PACKET_DROPS
+  tv_simulate_packet_loss(s, &((struct mt_udp_hdr*)hdr)->ipv4, port);
+#endif
+}
+
 static int tv_build_st20_redundant(struct st_tx_video_session_impl* s,
                                    struct rte_mbuf* pkt_r,
                                    const struct rte_mbuf* pkt_base) {
   struct mt_udp_hdr* hdr = rte_pktmbuf_mtod(pkt_r, struct mt_udp_hdr*);
   struct mt_udp_hdr* hdr_base = rte_pktmbuf_mtod(pkt_base, struct mt_udp_hdr*);
-  struct rte_ipv4_hdr* ipv4 = &hdr->ipv4;
-  struct rte_udp_hdr* udp = &hdr->udp;
 
-  /* update the hdr: eth, ip, udp */
-  mt_memcpy(hdr, &s->s_hdr[MTL_SESSION_PORT_R], sizeof(*hdr));
+  tv_copy_video_hdr(s, hdr, MTL_SESSION_PORT_R, sizeof(*hdr));
   mt_mbuf_init_ipv4(pkt_r);
-
-#ifdef MTL_SIMULATE_PACKET_DROPS
-  tv_simulate_packet_loss(s, ipv4, MTL_SESSION_PORT_R);
-#endif
-
   pkt_r->data_len = pkt_base->data_len;
   pkt_r->pkt_len = pkt_r->data_len;
-  ipv4->total_length = htons(pkt_r->pkt_len - pkt_r->l2_len);
-  udp->dgram_len = htons(pkt_r->pkt_len - pkt_r->l2_len - pkt_r->l3_len);
-  if (!s->eth_ipv4_cksum_offload[MTL_SESSION_PORT_R]) {
-    /* generate cksum if no offload */
-    ipv4->hdr_checksum = rte_ipv4_cksum(ipv4);
-  }
+  st_tx_finish_udp_hdr(pkt_r, &hdr->ipv4, &hdr->udp,
+                       s->eth_ipv4_cksum_offload[MTL_SESSION_PORT_R]);
 
   /* copy rtp and payload, assume it's only one segment  */
   size_t hdr_sz = sizeof(*hdr_base);
@@ -1465,11 +1488,22 @@ static int tv_build_st20_redundant(struct st_tx_video_session_impl* s,
   return 0;
 }
 
-static int tv_build_st20(struct st_tx_video_session_impl* s, struct rte_mbuf* pkt) {
-  struct st_rfc4175_video_hdr* hdr;
-  struct rte_ipv4_hdr* ipv4;
-  struct rte_udp_hdr* udp;
-  struct st20_rfc4175_rtp_hdr* rtp;
+struct tv_st20_pkt {
+  struct st_frame_trans* frame_info;
+  struct st20_rfc4175_extra_rtp_hdr* e_rtp; /* NULL unless it crosses a line */
+  uint32_t offset; /* in the frame; tv_st20_add_line_padding() adds the line padding */
+  uint16_t line1_number;
+  uint16_t line1_length;
+  uint16_t line2_length;
+  uint16_t left_len;
+  bool single_line;
+};
+
+static __rte_always_inline void tv_build_st20_hdr(struct st_tx_video_session_impl* s,
+                                                  struct rte_mbuf* pkt,
+                                                  struct tv_st20_pkt* p) {
+  struct st_rfc4175_video_hdr* hdr = rte_pktmbuf_mtod(pkt, struct st_rfc4175_video_hdr*);
+  struct st20_rfc4175_rtp_hdr* rtp = &hdr->rtp;
   struct st20_rfc4175_extra_rtp_hdr* e_rtp = NULL;
   struct st20_tx_ops* ops = &s->ops;
   uint32_t offset;
@@ -1478,19 +1512,14 @@ static int tv_build_st20(struct st_tx_video_session_impl* s, struct rte_mbuf* pk
   bool single_line = (ops->packing == ST20_PACKING_GPM_SL);
   struct st_frame_trans* frame_info = &s->st20_frames[s->st20_frame_idx];
 
-  hdr = rte_pktmbuf_mtod(pkt, struct st_rfc4175_video_hdr*);
-  ipv4 = &hdr->ipv4;
-  rtp = &hdr->rtp;
-  udp = &hdr->udp;
-
   /* copy the basic hdrs: eth, ip, udp, rtp */
   mt_memcpy(hdr, &s->s_hdr[MTL_SESSION_PORT_P], sizeof(*hdr));
 
 #ifdef MTL_SIMULATE_PACKET_DROPS
-  tv_simulate_packet_loss(s, ipv4, MTL_SESSION_PORT_P);
+  tv_simulate_packet_loss(s, &hdr->ipv4, MTL_SESSION_PORT_P);
 #endif
 
-  if (s->multi_src_port) udp->src_port += (s->st20_pkt_idx / 128) % 8;
+  if (s->multi_src_port) hdr->udp.src_port += (s->st20_pkt_idx / 128) % 8;
 
   /* calculate payload header */
   if (single_line) {
@@ -1538,118 +1567,74 @@ static int tv_build_st20(struct st_tx_video_session_impl* s, struct rte_mbuf* pk
   /* update mbuf */
   mt_mbuf_init_ipv4(pkt);
 
-  if (!single_line && s->st20_linesize > (size_t)s->st20_bytes_in_line)
+  p->frame_info = frame_info;
+  p->e_rtp = e_rtp;
+  p->offset = offset;
+  p->line1_number = line1_number;
+  p->line1_length = line1_length;
+  p->line2_length = line2_length;
+  p->left_len = left_len;
+  p->single_line = single_line;
+}
+
+static __rte_always_inline void tv_st20_add_line_padding(
+    struct st_tx_video_session_impl* s, struct tv_st20_pkt* p) {
+  if (!p->single_line && s->st20_linesize > (size_t)s->st20_bytes_in_line) {
     /* update offset with line padding for copying */
-    offset = offset % s->st20_bytes_in_line + line1_number * s->st20_linesize;
-  /* copy payload */
-  void* payload = NULL;
-  if (e_rtp)
-    payload = &e_rtp[1];
-  else
-    payload = (void*)((uint8_t*)rtp + sizeof(*rtp));
-  if (e_rtp && s->st20_linesize > (size_t)s->st20_bytes_in_line) {
-    /* cross lines with padding case */
-    mt_memcpy(payload, frame_info->addr + offset, line1_length);
-    mt_memcpy(payload + line1_length,
-              frame_info->addr + s->st20_linesize * (line1_number + 1), line2_length);
-  } else {
-    mt_memcpy(payload, frame_info->addr + offset, left_len);
+    p->offset = p->offset % s->st20_bytes_in_line + p->line1_number * s->st20_linesize;
   }
-  pkt->data_len = sizeof(struct st_rfc4175_video_hdr) + left_len;
-  if (e_rtp) pkt->data_len += sizeof(*e_rtp);
+}
+
+static __rte_always_inline void tv_st20_copy_cross_line(
+    struct st_tx_video_session_impl* s, const struct tv_st20_pkt* p, void* payload) {
+  mt_memcpy(payload, p->frame_info->addr + p->offset, p->line1_length);
+  mt_memcpy(payload + p->line1_length,
+            p->frame_info->addr + s->st20_linesize * (p->line1_number + 1),
+            p->line2_length);
+}
+
+static int tv_build_st20(struct st_tx_video_session_impl* s, struct rte_mbuf* pkt) {
+  struct st_rfc4175_video_hdr* hdr = rte_pktmbuf_mtod(pkt, struct st_rfc4175_video_hdr*);
+  struct tv_st20_pkt p;
+
+  tv_build_st20_hdr(s, pkt, &p);
+  tv_st20_add_line_padding(s, &p);
+
+  /* copy payload */
+  void* payload = p.e_rtp ? (void*)&p.e_rtp[1] : (void*)&hdr[1];
+  if (p.e_rtp && s->st20_linesize > (size_t)s->st20_bytes_in_line) {
+    /* cross lines with padding case */
+    tv_st20_copy_cross_line(s, &p, payload);
+  } else {
+    mt_memcpy(payload, p.frame_info->addr + p.offset, p.left_len);
+  }
+  pkt->data_len = sizeof(*hdr) + p.left_len;
+  if (p.e_rtp) pkt->data_len += sizeof(*p.e_rtp);
   pkt->pkt_len = pkt->data_len;
 
-  udp->dgram_len = htons(pkt->pkt_len - pkt->l2_len - pkt->l3_len);
-  ipv4->total_length = htons(pkt->pkt_len - pkt->l2_len);
-  if (!s->eth_ipv4_cksum_offload[MTL_SESSION_PORT_P]) {
-    /* generate cksum if no offload */
-    ipv4->hdr_checksum = rte_ipv4_cksum(ipv4);
-  }
-
+  st_tx_finish_udp_hdr(pkt, &hdr->ipv4, &hdr->udp,
+                       s->eth_ipv4_cksum_offload[MTL_SESSION_PORT_P]);
   return 0;
 }
 
+/* builds the next st20 P pkt, its payload attached or copied to a chained mbuf;
+ * -ENOMEM and a stat when no copy mbuf is left for a pkt across padded lines */
 static int tv_build_st20_chain(struct st_tx_video_session_impl* s, struct rte_mbuf* pkt,
                                struct rte_mbuf* pkt_chain) {
-  struct st_rfc4175_video_hdr* hdr;
-  struct rte_ipv4_hdr* ipv4;
-  struct rte_udp_hdr* udp;
-  struct st20_rfc4175_rtp_hdr* rtp;
-  struct st20_rfc4175_extra_rtp_hdr* e_rtp = NULL;
-  struct st20_tx_ops* ops = &s->ops;
-  uint32_t offset;
-  uint16_t line1_number, line1_offset;
-  uint16_t line1_length = 0, line2_length = 0;
-  bool single_line = (ops->packing == ST20_PACKING_GPM_SL);
-  struct st_frame_trans* frame_info = &s->st20_frames[s->st20_frame_idx];
+  struct st_rfc4175_video_hdr* hdr = rte_pktmbuf_mtod(pkt, struct st_rfc4175_video_hdr*);
+  struct tv_st20_pkt p;
 
-  hdr = rte_pktmbuf_mtod(pkt, struct st_rfc4175_video_hdr*);
-  ipv4 = &hdr->ipv4;
-  rtp = &hdr->rtp;
-  udp = &hdr->udp;
-
-  /* copy the hdr: eth, ip, udp, rtp */
-  mt_memcpy(hdr, &s->s_hdr[MTL_SESSION_PORT_P], sizeof(*hdr));
-
-#ifdef MTL_SIMULATE_PACKET_DROPS
-  tv_simulate_packet_loss(s, ipv4, MTL_SESSION_PORT_P);
-#endif
-
-  if (s->multi_src_port) udp->src_port += (s->st20_pkt_idx / 128) % 8;
-
-  if (single_line) {
-    line1_number = s->st20_pkt_idx / s->st20_pkts_in_line;
-    int pixel_in_pkt = s->st20_pkt_len / s->st20_pg.size * s->st20_pg.coverage;
-    line1_offset = pixel_in_pkt * (s->st20_pkt_idx % s->st20_pkts_in_line);
-    offset = line1_number * (uint32_t)s->st20_linesize +
-             line1_offset / s->st20_pg.coverage * s->st20_pg.size;
-  } else {
-    offset = s->st20_pkt_len * s->st20_pkt_idx;
-    line1_number = offset / s->st20_bytes_in_line;
-    line1_offset =
-        (offset % s->st20_bytes_in_line) * s->st20_pg.coverage / s->st20_pg.size;
-    if (tv_pkt_has_extra_hdr(s, offset))
-      e_rtp =
-          rte_pktmbuf_mtod_offset(pkt, struct st20_rfc4175_extra_rtp_hdr*, sizeof(*hdr));
-  }
-
-  /* update rtp */
-  if (s->st20_pkt_idx >= (s->st20_total_pkts - 1)) rtp->base.marker = 1;
-  rtp->base.seq_number = htons((uint16_t)s->st20_seq_id);
-  rtp->seq_number_ext = htons((uint16_t)(s->st20_seq_id >> 16));
-  s->st20_seq_id++;
-  uint16_t field = frame_info->tv_meta.second_field ? ST20_SECOND_FIELD : 0x0000;
-  rtp->row_number = htons(line1_number | field);
-  rtp->row_offset = htons(line1_offset);
-  rtp->base.tmstamp = htonl(s->pacing.rtp_time_stamp);
-
-  uint32_t temp =
-      single_line ? ((ops->width - line1_offset) / s->st20_pg.coverage * s->st20_pg.size)
-                  : (s->st20_frame_size - offset);
-  uint16_t left_len = RTE_MIN(s->st20_pkt_len, temp);
-  rtp->row_length = htons(left_len);
-
-  if (e_rtp) {
-    line1_length = (line1_number + 1) * s->st20_bytes_in_line - offset;
-    line2_length = s->st20_pkt_len - line1_length;
-    rtp->row_length = htons(line1_length);
-    e_rtp->row_length = htons(line2_length);
-    e_rtp->row_offset = htons(0);
-    e_rtp->row_number = htons((line1_number + 1) | field);
-    rtp->row_offset = htons(line1_offset | ST20_SRD_OFFSET_CONTINUATION);
-  }
-
+  tv_build_st20_hdr(s, pkt, &p);
   /* update mbuf */
-  mt_mbuf_init_ipv4(pkt);
-  pkt->data_len = sizeof(struct st_rfc4175_video_hdr);
-  if (e_rtp) pkt->data_len += sizeof(*e_rtp);
+  pkt->data_len = sizeof(*hdr);
+  if (p.e_rtp) pkt->data_len += sizeof(*p.e_rtp);
   pkt->pkt_len = pkt->data_len;
+  tv_st20_add_line_padding(s, &p);
 
-  if (!single_line && s->st20_linesize > (size_t)s->st20_bytes_in_line)
-    /* update offset with line padding for copying */
-    offset = offset % s->st20_bytes_in_line + line1_number * s->st20_linesize;
-
-  if (e_rtp && s->st20_linesize > (size_t)s->st20_bytes_in_line) {
+  struct st_frame_trans* frame_info = p.frame_info;
+  uint32_t offset = p.offset;
+  uint16_t left_len = p.left_len;
+  if (p.e_rtp && s->st20_linesize > (size_t)s->st20_bytes_in_line) {
     /* cross lines with padding case */
     /* re-allocate from copy chain mempool */
     rte_pktmbuf_free(pkt_chain);
@@ -1660,10 +1645,7 @@ static int tv_build_st20_chain(struct st_tx_video_session_impl* s, struct rte_mb
       return -ENOMEM;
     }
     /* do not attach extbuf, copy to data room */
-    void* payload = rte_pktmbuf_mtod(pkt_chain, void*);
-    mt_memcpy(payload, frame_info->addr + offset, line1_length);
-    mt_memcpy(payload + line1_length,
-              frame_info->addr + s->st20_linesize * (line1_number + 1), line2_length);
+    tv_st20_copy_cross_line(s, &p, rte_pktmbuf_mtod(pkt_chain, void*));
   } else if (tv_frame_payload_cross_page(s, frame_info, offset, left_len)) {
     /* do not attach extbuf, copy to data room */
     void* payload = rte_pktmbuf_mtod(pkt_chain, void*);
@@ -1676,76 +1658,38 @@ static int tv_build_st20_chain(struct st_tx_video_session_impl* s, struct rte_mb
     pkt_chain->data_off = 0;
   } else {
     /* attach payload to chainbuf */
-    rte_pktmbuf_attach_extbuf(pkt_chain, frame_info->addr + offset,
-                              tv_frame_get_offset_iova(s, frame_info, offset), left_len,
-                              frame_info->sh_cur);
-    rte_mbuf_ext_refcnt_update(frame_info->sh_cur, 1);
+    st_tx_attach_frame(pkt_chain, frame_info, offset,
+                       tv_frame_get_offset_iova(s, frame_info, offset), left_len);
   }
   pkt_chain->data_len = pkt_chain->pkt_len = left_len;
 
   /* chain the pkt */
   rte_pktmbuf_chain(pkt, pkt_chain);
-
-  udp->dgram_len = htons(pkt->pkt_len - pkt->l2_len - pkt->l3_len);
-  ipv4->total_length = htons(pkt->pkt_len - pkt->l2_len);
-  if (!s->eth_ipv4_cksum_offload[MTL_SESSION_PORT_P]) {
-    /* generate cksum if no offload */
-    ipv4->hdr_checksum = rte_ipv4_cksum(ipv4);
-  }
-
+  st_tx_finish_udp_hdr(pkt, &hdr->ipv4, &hdr->udp,
+                       s->eth_ipv4_cksum_offload[MTL_SESSION_PORT_P]);
   return 0;
 }
 
 static int tv_build_st20_redundant_chain(struct st_tx_video_session_impl* s,
                                          struct rte_mbuf* pkt_r,
                                          const struct rte_mbuf* pkt_base) {
-  struct st_rfc4175_video_hdr* hdr;
-  struct st_rfc4175_video_hdr* hdr_base;
-  struct rte_ipv4_hdr* ipv4;
-  struct st20_rfc4175_rtp_hdr* rtp;
-  struct st20_rfc4175_rtp_hdr* rtp_base;
+  struct st_rfc4175_video_hdr* hdr =
+      rte_pktmbuf_mtod(pkt_r, struct st_rfc4175_video_hdr*);
+  struct st_rfc4175_video_hdr* hdr_base =
+      rte_pktmbuf_mtod(pkt_base, struct st_rfc4175_video_hdr*);
+  struct st20_rfc4175_rtp_hdr* rtp = &hdr->rtp;
+  struct st20_rfc4175_rtp_hdr* rtp_base = &hdr_base->rtp;
 
-  hdr = rte_pktmbuf_mtod(pkt_r, struct st_rfc4175_video_hdr*);
-  ipv4 = &hdr->ipv4;
-  rtp = &hdr->rtp;
-
-  /* copy the hdr: eth, ip, udp, rtp */
-  mt_memcpy(hdr, &s->s_hdr[MTL_SESSION_PORT_R], sizeof(*hdr));
-
-#ifdef MTL_SIMULATE_PACKET_DROPS
-  tv_simulate_packet_loss(s, ipv4, MTL_SESSION_PORT_R);
-#endif
-
+  tv_copy_video_hdr(s, hdr, MTL_SESSION_PORT_R, sizeof(*hdr));
   /* update rtp */
-  hdr_base = rte_pktmbuf_mtod(pkt_base, struct st_rfc4175_video_hdr*);
-  rtp_base = &hdr_base->rtp;
   mt_memcpy(rtp, rtp_base, sizeof(*rtp));
 
   /* copy extra if Continuation */
-  uint16_t line1_offset = ntohs(rtp->row_offset);
-  if (line1_offset & ST20_SRD_OFFSET_CONTINUATION) {
+  if (ntohs(rtp->row_offset) & ST20_SRD_OFFSET_CONTINUATION)
     mt_memcpy(&rtp[1], &rtp_base[1], sizeof(struct st20_rfc4175_extra_rtp_hdr));
-  }
 
-  /* update mbuf */
-  pkt_r->data_len = pkt_base->data_len;
-  pkt_r->pkt_len = pkt_base->pkt_len;
-  pkt_r->l2_len = pkt_base->l2_len;
-  pkt_r->l3_len = pkt_base->l3_len;
-  pkt_r->ol_flags = pkt_base->ol_flags;
-  pkt_r->nb_segs = 2;
-  /* chain mbuf */
-  struct rte_mbuf* pkt_chain = pkt_base->next;
-  pkt_r->next = pkt_chain;
-
-  rte_mbuf_refcnt_update(pkt_chain, 1);
-  hdr->udp.dgram_len = htons(pkt_r->pkt_len - pkt_r->l2_len - pkt_r->l3_len);
-  ipv4->total_length = htons(pkt_r->pkt_len - pkt_r->l2_len);
-  if (!s->eth_ipv4_cksum_offload[MTL_SESSION_PORT_R]) {
-    /* generate cksum if no offload */
-    ipv4->hdr_checksum = rte_ipv4_cksum(ipv4);
-  }
-
+  st_tx_share_chain(pkt_r, pkt_base, &hdr->ipv4, &hdr->udp,
+                    s->eth_ipv4_cksum_offload[MTL_SESSION_PORT_R]);
   return 0;
 }
 
@@ -1777,30 +1721,11 @@ static uint64_t tv_rtp_required_tai(struct st_tx_video_session_impl* s,
   return tv_pacing_required_tai(s, ST10_TIMESTAMP_FMT_TAI, tai);
 }
 
-static int tv_build_rtp(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
-                        struct rte_mbuf* pkt) {
-  struct mt_udp_hdr* hdr;
-  struct rte_ipv4_hdr* ipv4;
-  struct st_rfc3550_rtp_hdr* rtp;
-  struct rte_udp_hdr* udp;
-
-  hdr = rte_pktmbuf_mtod(pkt, struct mt_udp_hdr*);
-  ipv4 = &hdr->ipv4;
-  udp = &hdr->udp;
-  rtp =
-      rte_pktmbuf_mtod_offset(pkt, struct st_rfc3550_rtp_hdr*, sizeof(struct mt_udp_hdr));
-
-  /* copy the hdr: eth, ip, udp */
-  mt_memcpy(&hdr->eth, &s->s_hdr[MTL_SESSION_PORT_P].eth, sizeof(hdr->eth));
-  mt_memcpy(ipv4, &s->s_hdr[MTL_SESSION_PORT_P].ipv4, sizeof(hdr->ipv4));
-  mt_memcpy(udp, &s->s_hdr[MTL_SESSION_PORT_P].udp, sizeof(hdr->udp));
-
-#ifdef MTL_SIMULATE_PACKET_DROPS
-  tv_simulate_packet_loss(s, ipv4, MTL_SESSION_PORT_P);
-#endif
-
-  if (s->multi_src_port) udp->src_port += (s->st20_pkt_idx / 128) % 8;
-
+/* a new app rtp timestamp starts a frame; restamps the pkt on the session's clock */
+static __rte_always_inline void tv_rtp_set_tmstamp(struct mtl_main_impl* impl,
+                                                   struct st_tx_video_session_impl* s,
+                                                   struct rte_mbuf* app_pkt,
+                                                   struct st_rfc3550_rtp_hdr* rtp) {
   if (rtp->tmstamp != s->st20_rtp_time) {
     /* start of a new frame */
     s->st20_pkt_idx = 0;
@@ -1809,8 +1734,7 @@ static int tv_build_rtp(struct mtl_main_impl* impl, struct st_tx_video_session_i
     s->st20_rtp_time = rtp->tmstamp;
     bool second_field = false;
     if (s->ops.interlaced) {
-      struct st20_rfc4175_rtp_hdr* rfc4175 = rte_pktmbuf_mtod_offset(
-          pkt, struct st20_rfc4175_rtp_hdr*, sizeof(struct mt_udp_hdr));
+      struct st20_rfc4175_rtp_hdr* rfc4175 = (struct st20_rfc4175_rtp_hdr*)rtp;
       uint16_t line1_number = ntohs(rfc4175->row_number);
       second_field = !!(line1_number & ST20_SECOND_FIELD);
       if (second_field) {
@@ -1819,13 +1743,13 @@ static int tv_build_rtp(struct mtl_main_impl* impl, struct st_tx_video_session_i
         s->port_user_stats.stat_interlace_first_field++;
       }
     }
-    tv_sync_pacing(impl, s, tv_rtp_required_tai(s, pkt), second_field);
+    tv_sync_pacing(impl, s, tv_rtp_required_tai(s, app_pkt), second_field);
     if (s->ops.flags & ST20_TX_FLAG_USER_TIMESTAMP) {
       s->pacing.rtp_time_stamp = ntohl(rtp->tmstamp);
     } else {
       uint64_t tai_for_rtp_ts;
       if (s->ops.flags & ST20_TX_FLAG_RTP_TIMESTAMP_EPOCH) {
-        tai_for_rtp_ts = tai_from_frame_count(s, s->pacing.cur_epochs);
+        tai_for_rtp_ts = tv_tai_from_frame_count(s, s->pacing.cur_epochs);
       } else {
         tai_for_rtp_ts = s->pacing.ptp_time_cursor;
       }
@@ -1837,160 +1761,69 @@ static int tv_build_rtp(struct mtl_main_impl* impl, struct st_tx_video_session_i
   }
   /* update rtp time*/
   rtp->tmstamp = htonl(s->pacing.rtp_time_stamp);
+}
+
+static int tv_build_rtp(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
+                        struct rte_mbuf* pkt) {
+  struct mt_udp_hdr* hdr = rte_pktmbuf_mtod(pkt, struct mt_udp_hdr*);
+  struct st_rfc3550_rtp_hdr* rtp =
+      rte_pktmbuf_mtod_offset(pkt, struct st_rfc3550_rtp_hdr*, sizeof(*hdr));
+
+  tv_copy_udp_hdr(s, hdr, MTL_SESSION_PORT_P);
+  if (s->multi_src_port) hdr->udp.src_port += (s->st20_pkt_idx / 128) % 8;
+  tv_rtp_set_tmstamp(impl, s, pkt, rtp);
 
   /* update mbuf */
   mt_mbuf_init_ipv4(pkt);
 
   /* update udp header */
-  udp->dgram_len = htons(pkt->pkt_len - pkt->l2_len - pkt->l3_len);
-  ipv4->total_length = htons(pkt->pkt_len - pkt->l2_len);
-  if (!s->eth_ipv4_cksum_offload[MTL_SESSION_PORT_P]) {
-    /* generate cksum if no offload */
-    ipv4->hdr_checksum = rte_ipv4_cksum(ipv4);
-  }
+  st_tx_finish_udp_hdr(pkt, &hdr->ipv4, &hdr->udp,
+                       s->eth_ipv4_cksum_offload[MTL_SESSION_PORT_P]);
   return 0;
 }
 
 static int tv_build_rtp_chain(struct mtl_main_impl* impl,
                               struct st_tx_video_session_impl* s, struct rte_mbuf* pkt,
                               struct rte_mbuf* pkt_chain) {
-  struct mt_udp_hdr* hdr;
-  struct rte_ipv4_hdr* ipv4;
-  struct st_rfc3550_rtp_hdr* rtp;
-  struct rte_udp_hdr* udp;
+  struct mt_udp_hdr* hdr = rte_pktmbuf_mtod(pkt, struct mt_udp_hdr*);
+  struct st_rfc3550_rtp_hdr* rtp =
+      rte_pktmbuf_mtod(pkt_chain, struct st_rfc3550_rtp_hdr*);
 
-  hdr = rte_pktmbuf_mtod(pkt, struct mt_udp_hdr*);
-  ipv4 = &hdr->ipv4;
-  udp = &hdr->udp;
-  rtp = rte_pktmbuf_mtod(pkt_chain, struct st_rfc3550_rtp_hdr*);
-
-  /* copy the hdr: eth, ip, udp */
-  mt_memcpy(&hdr->eth, &s->s_hdr[MTL_SESSION_PORT_P].eth, sizeof(hdr->eth));
-  mt_memcpy(ipv4, &s->s_hdr[MTL_SESSION_PORT_P].ipv4, sizeof(hdr->ipv4));
-  mt_memcpy(udp, &s->s_hdr[MTL_SESSION_PORT_P].udp, sizeof(hdr->udp));
-
-#ifdef MTL_SIMULATE_PACKET_DROPS
-  tv_simulate_packet_loss(s, ipv4, MTL_SESSION_PORT_P);
-#endif
-
-  if (s->multi_src_port) udp->src_port += (s->st20_pkt_idx / 128) % 8;
-
-  if (rtp->tmstamp != s->st20_rtp_time) {
-    /* start of a new frame */
-    s->st20_pkt_idx = 0;
-    s->port_user_stats.common.port[MTL_SESSION_PORT_P].frames++;
-    if (s->ops.num_port > 1) s->port_user_stats.common.port[MTL_SESSION_PORT_R].frames++;
-    s->st20_rtp_time = rtp->tmstamp;
-    bool second_field = false;
-    if (s->ops.interlaced) {
-      struct st20_rfc4175_rtp_hdr* rfc4175 =
-          rte_pktmbuf_mtod(pkt_chain, struct st20_rfc4175_rtp_hdr*);
-      uint16_t line1_number = ntohs(rfc4175->row_number);
-      second_field = !!(line1_number & ST20_SECOND_FIELD);
-      if (second_field) {
-        s->port_user_stats.stat_interlace_second_field++;
-      } else {
-        s->port_user_stats.stat_interlace_first_field++;
-      }
-    }
-    tv_sync_pacing(impl, s, tv_rtp_required_tai(s, pkt_chain), second_field);
-    if (s->ops.flags & ST20_TX_FLAG_USER_TIMESTAMP) {
-      s->pacing.rtp_time_stamp = ntohl(rtp->tmstamp);
-    } else {
-      uint64_t tai_for_rtp_ts;
-      if (s->ops.flags & ST20_TX_FLAG_RTP_TIMESTAMP_EPOCH) {
-        tai_for_rtp_ts = tai_from_frame_count(s, s->pacing.cur_epochs);
-      } else {
-        tai_for_rtp_ts = s->pacing.ptp_time_cursor;
-      }
-      tai_for_rtp_ts += (uint64_t)s->ops.rtp_timestamp_delta_us * NS_PER_US;
-      s->pacing.rtp_time_stamp =
-          st10_tai_to_media_clk(tai_for_rtp_ts, s->fps_tm.sampling_clock_rate);
-    }
-    dbg("%s(%d), rtp time stamp %u\n", __func__, s->idx, s->pacing.rtp_time_stamp);
-  }
-  /* update rtp time*/
-  rtp->tmstamp = htonl(s->pacing.rtp_time_stamp);
+  tv_copy_udp_hdr(s, hdr, MTL_SESSION_PORT_P);
+  if (s->multi_src_port) hdr->udp.src_port += (s->st20_pkt_idx / 128) % 8;
+  tv_rtp_set_tmstamp(impl, s, pkt_chain, rtp);
 
   /* update mbuf */
   mt_mbuf_init_ipv4(pkt);
-  pkt->data_len = sizeof(struct mt_udp_hdr);
+  pkt->data_len = sizeof(*hdr);
   pkt->pkt_len = pkt->data_len;
 
   /* chain the pkt */
   rte_pktmbuf_chain(pkt, pkt_chain);
-
-  udp->dgram_len = htons(pkt->pkt_len - pkt->l2_len - pkt->l3_len);
-  ipv4->total_length = htons(pkt->pkt_len - pkt->l2_len);
-  if (!s->eth_ipv4_cksum_offload[MTL_SESSION_PORT_P]) {
-    /* generate cksum if no offload */
-    ipv4->hdr_checksum = rte_ipv4_cksum(ipv4);
-  }
+  st_tx_finish_udp_hdr(pkt, &hdr->ipv4, &hdr->udp,
+                       s->eth_ipv4_cksum_offload[MTL_SESSION_PORT_P]);
   return 0;
 }
 
 static int tv_build_rtp_redundant_chain(struct st_tx_video_session_impl* s,
                                         struct rte_mbuf* pkt_r,
                                         struct rte_mbuf* pkt_base) {
-  struct rte_ipv4_hdr* ipv4;
-  struct mt_udp_hdr* hdr;
+  struct mt_udp_hdr* hdr = rte_pktmbuf_mtod(pkt_r, struct mt_udp_hdr*);
 
-  hdr = rte_pktmbuf_mtod(pkt_r, struct mt_udp_hdr*);
-  ipv4 = &hdr->ipv4;
-
-  /* copy the hdr: eth, ip, udp */
-  mt_memcpy(&hdr->eth, &s->s_hdr[MTL_SESSION_PORT_R].eth, sizeof(hdr->eth));
-  mt_memcpy(ipv4, &s->s_hdr[MTL_SESSION_PORT_R].ipv4, sizeof(hdr->ipv4));
-  mt_memcpy(&hdr->udp, &s->s_hdr[MTL_SESSION_PORT_R].udp, sizeof(hdr->udp));
-
-#ifdef MTL_SIMULATE_PACKET_DROPS
-  tv_simulate_packet_loss(s, ipv4, MTL_SESSION_PORT_R);
-#endif
-
-  /* update mbuf */
-  pkt_r->data_len = pkt_base->data_len;
-  pkt_r->pkt_len = pkt_base->pkt_len;
-  pkt_r->l2_len = pkt_base->l2_len;
-  pkt_r->l3_len = pkt_base->l3_len;
-  pkt_r->ol_flags = pkt_base->ol_flags;
-  pkt_r->nb_segs = 2;
-  /* chain mbuf */
-  struct rte_mbuf* pkt_chain = pkt_base->next;
-  pkt_r->next = pkt_chain;
-
-  rte_mbuf_refcnt_update(pkt_chain, 1);
-  hdr->udp.dgram_len = htons(pkt_r->pkt_len - pkt_r->l2_len - pkt_r->l3_len);
-  ipv4->total_length = htons(pkt_r->pkt_len - pkt_r->l2_len);
-  if (!s->eth_ipv4_cksum_offload[MTL_SESSION_PORT_R]) {
-    /* generate cksum if no offload */
-    ipv4->hdr_checksum = rte_ipv4_cksum(ipv4);
-  }
-
+  tv_copy_udp_hdr(s, hdr, MTL_SESSION_PORT_R);
+  st_tx_share_chain(pkt_r, pkt_base, &hdr->ipv4, &hdr->udp,
+                    s->eth_ipv4_cksum_offload[MTL_SESSION_PORT_R]);
   return 0;
 }
 
-static int tv_build_st22(struct st_tx_video_session_impl* s, struct rte_mbuf* pkt) {
-  struct st22_rfc9134_video_hdr* hdr;
-  struct rte_ipv4_hdr* ipv4;
-  struct rte_udp_hdr* udp;
-  struct st22_rfc9134_rtp_hdr* rtp;
+static __rte_always_inline void tv_build_st22_hdr(struct st_tx_video_session_impl* s,
+                                                  struct st22_rfc9134_video_hdr* hdr) {
+  struct st22_rfc9134_rtp_hdr* rtp = &hdr->rtp;
   struct st22_tx_video_info* st22_info = s->st22_info;
 
-  hdr = rte_pktmbuf_mtod(pkt, struct st22_rfc9134_video_hdr*);
-  ipv4 = &hdr->ipv4;
-  rtp = &hdr->rtp;
-  udp = &hdr->udp;
-
-  /* copy the hdr: eth, ip, udp */
-  mt_memcpy(&hdr->eth, &s->s_hdr[MTL_SESSION_PORT_P].eth, sizeof(hdr->eth));
-  mt_memcpy(ipv4, &s->s_hdr[MTL_SESSION_PORT_P].ipv4, sizeof(*ipv4));
-  mt_memcpy(udp, &s->s_hdr[MTL_SESSION_PORT_P].udp, sizeof(*udp));
+  tv_copy_udp_hdr(s, (struct mt_udp_hdr*)hdr, MTL_SESSION_PORT_P);
   /* copy rtp */
   mt_memcpy(rtp, &st22_info->rtp_hdr[MTL_SESSION_PORT_P], sizeof(*rtp));
-
-#ifdef MTL_SIMULATE_PACKET_DROPS
-  tv_simulate_packet_loss(s, ipv4, MTL_SESSION_PORT_P);
-#endif
 
   /* update rtp */
   if (s->st20_pkt_idx >= (st22_info->st22_total_pkts - 1)) {
@@ -2019,6 +1852,14 @@ static int tv_build_st22(struct st_tx_video_session_impl* s, struct rte_mbuf* pk
     else
       rtp->interlaced = 0x2;
   }
+}
+
+static int tv_build_st22(struct st_tx_video_session_impl* s, struct rte_mbuf* pkt) {
+  struct st22_rfc9134_video_hdr* hdr =
+      rte_pktmbuf_mtod(pkt, struct st22_rfc9134_video_hdr*);
+  struct st22_tx_video_info* st22_info = s->st22_info;
+
+  tv_build_st22_hdr(s, hdr);
 
   /* update mbuf */
   mt_mbuf_init_ipv4(pkt);
@@ -2030,73 +1871,22 @@ static int tv_build_st22(struct st_tx_video_session_impl* s, struct rte_mbuf* pk
 
   /* copy payload */
   struct st_frame_trans* frame_info = &s->st20_frames[s->st20_frame_idx];
-  void* payload = &rtp[1];
-  mt_memcpy(payload, frame_info->addr + offset, left_len);
-
+  mt_memcpy(&hdr[1], frame_info->addr + offset, left_len);
   pkt->data_len = sizeof(*hdr) + left_len;
   pkt->pkt_len = pkt->data_len;
 
-  udp->dgram_len = htons(pkt->pkt_len - pkt->l2_len - pkt->l3_len);
-  ipv4->total_length = htons(pkt->pkt_len - pkt->l2_len);
-  if (!s->eth_ipv4_cksum_offload[MTL_SESSION_PORT_P]) {
-    /* generate cksum if no offload */
-    ipv4->hdr_checksum = rte_ipv4_cksum(ipv4);
-  }
-
+  st_tx_finish_udp_hdr(pkt, &hdr->ipv4, &hdr->udp,
+                       s->eth_ipv4_cksum_offload[MTL_SESSION_PORT_P]);
   return 0;
 }
 
 static int tv_build_st22_chain(struct st_tx_video_session_impl* s, struct rte_mbuf* pkt,
                                struct rte_mbuf* pkt_chain) {
-  struct st22_rfc9134_video_hdr* hdr;
-  struct rte_ipv4_hdr* ipv4;
-  struct rte_udp_hdr* udp;
-  struct st22_rfc9134_rtp_hdr* rtp;
+  struct st22_rfc9134_video_hdr* hdr =
+      rte_pktmbuf_mtod(pkt, struct st22_rfc9134_video_hdr*);
   struct st22_tx_video_info* st22_info = s->st22_info;
 
-  hdr = rte_pktmbuf_mtod(pkt, struct st22_rfc9134_video_hdr*);
-  ipv4 = &hdr->ipv4;
-  rtp = &hdr->rtp;
-  udp = &hdr->udp;
-
-  /* copy the hdr: eth, ip, udp */
-  mt_memcpy(&hdr->eth, &s->s_hdr[MTL_SESSION_PORT_P].eth, sizeof(hdr->eth));
-  mt_memcpy(ipv4, &s->s_hdr[MTL_SESSION_PORT_P].ipv4, sizeof(*ipv4));
-  mt_memcpy(udp, &s->s_hdr[MTL_SESSION_PORT_P].udp, sizeof(*udp));
-  /* copy rtp */
-  mt_memcpy(rtp, &st22_info->rtp_hdr[MTL_SESSION_PORT_P], sizeof(*rtp));
-
-#ifdef MTL_SIMULATE_PACKET_DROPS
-  tv_simulate_packet_loss(s, ipv4, MTL_SESSION_PORT_P);
-#endif
-
-  /* update rtp */
-  if (s->st20_pkt_idx >= (st22_info->st22_total_pkts - 1)) {
-    rtp->base.marker = 1;
-    rtp->last_packet = 1;
-    dbg("%s(%d), maker on pkt %d(total %d)\n", __func__, s->idx, s->st20_pkt_idx,
-        s->st20_total_pkts);
-  }
-  rtp->base.seq_number = htons((uint16_t)s->st20_seq_id);
-  s->st20_seq_id++;
-  rtp->base.tmstamp = htonl(s->pacing.rtp_time_stamp);
-  uint16_t f_counter = st22_info->frame_idx % 32;
-  uint16_t sep_counter = s->st20_pkt_idx / 2048;
-  uint16_t p_counter = s->st20_pkt_idx % 2048;
-  rtp->p_counter_lo = p_counter;
-  rtp->p_counter_hi = p_counter >> 8;
-  rtp->sep_counter_lo = sep_counter;
-  rtp->sep_counter_hi = sep_counter >> 5;
-  rtp->f_counter_lo = f_counter;
-  rtp->f_counter_hi = f_counter >> 2;
-
-  if (s->ops.interlaced) {
-    struct st_frame_trans* frame_info = &s->st20_frames[s->st20_frame_idx];
-    if (frame_info->tx_st22_meta.second_field)
-      rtp->interlaced = 0x3;
-    else
-      rtp->interlaced = 0x2;
-  }
+  tv_build_st22_hdr(s, hdr);
 
   /* update mbuf */
   mt_mbuf_init_ipv4(pkt);
@@ -2115,71 +1905,32 @@ static int tv_build_st22_chain(struct st_tx_video_session_impl* s, struct rte_mb
     void* payload = rte_pktmbuf_mtod(pkt_chain, void*);
     mt_memcpy(payload, frame_info->addr + offset, left_len);
   } else { /* attach payload */
-    rte_pktmbuf_attach_extbuf(pkt_chain, frame_info->addr + offset,
-                              tv_frame_get_offset_iova(s, frame_info, offset), left_len,
-                              frame_info->sh_cur);
-    rte_mbuf_ext_refcnt_update(frame_info->sh_cur, 1);
+    st_tx_attach_frame(pkt_chain, frame_info, offset,
+                       tv_frame_get_offset_iova(s, frame_info, offset), left_len);
   }
 
   pkt_chain->data_len = pkt_chain->pkt_len = left_len;
 
   /* chain the pkt */
   rte_pktmbuf_chain(pkt, pkt_chain);
-
-  udp->dgram_len = htons(pkt->pkt_len - pkt->l2_len - pkt->l3_len);
-  ipv4->total_length = htons(pkt->pkt_len - pkt->l2_len);
-  if (!s->eth_ipv4_cksum_offload[MTL_SESSION_PORT_P]) {
-    /* generate cksum if no offload */
-    ipv4->hdr_checksum = rte_ipv4_cksum(ipv4);
-  }
-
+  st_tx_finish_udp_hdr(pkt, &hdr->ipv4, &hdr->udp,
+                       s->eth_ipv4_cksum_offload[MTL_SESSION_PORT_P]);
   return 0;
 }
 
 static int tv_build_st22_redundant_chain(struct st_tx_video_session_impl* s,
                                          struct rte_mbuf* pkt_r,
                                          struct rte_mbuf* pkt_base) {
-  struct st22_rfc9134_video_hdr* hdr;
-  struct st22_rfc9134_video_hdr* hdr_base;
-  struct rte_ipv4_hdr* ipv4;
-  struct st22_rfc9134_rtp_hdr* rtp;
-  struct st22_rfc9134_rtp_hdr* rtp_base;
+  struct st22_rfc9134_video_hdr* hdr =
+      rte_pktmbuf_mtod(pkt_r, struct st22_rfc9134_video_hdr*);
+  struct st22_rfc9134_video_hdr* hdr_base =
+      rte_pktmbuf_mtod(pkt_base, struct st22_rfc9134_video_hdr*);
 
-  hdr = rte_pktmbuf_mtod(pkt_r, struct st22_rfc9134_video_hdr*);
-  ipv4 = &hdr->ipv4;
-  rtp = &hdr->rtp;
-
-  /* copy the hdr: eth, ip, udp, rtp */
-  mt_memcpy(hdr, &s->s_hdr[MTL_SESSION_PORT_R], sizeof(*hdr));
-
-#ifdef MTL_SIMULATE_PACKET_DROPS
-  tv_simulate_packet_loss(s, ipv4, MTL_SESSION_PORT_R);
-#endif
-
+  tv_copy_video_hdr(s, hdr, MTL_SESSION_PORT_R, sizeof(*hdr));
   /* update rtp */
-  hdr_base = rte_pktmbuf_mtod(pkt_base, struct st22_rfc9134_video_hdr*);
-  rtp_base = &hdr_base->rtp;
-  mt_memcpy(rtp, rtp_base, sizeof(*rtp));
-
-  /* update mbuf */
-  pkt_r->data_len = pkt_base->data_len;
-  pkt_r->pkt_len = pkt_base->pkt_len;
-  pkt_r->l2_len = pkt_base->l2_len;
-  pkt_r->l3_len = pkt_base->l3_len;
-  pkt_r->ol_flags = pkt_base->ol_flags;
-  pkt_r->nb_segs = 2;
-  /* chain mbuf */
-  struct rte_mbuf* pkt_chain = pkt_base->next;
-  pkt_r->next = pkt_chain;
-
-  rte_mbuf_refcnt_update(pkt_chain, 1);
-  hdr->udp.dgram_len = htons(pkt_r->pkt_len - pkt_r->l2_len - pkt_r->l3_len);
-  ipv4->total_length = htons(pkt_r->pkt_len - pkt_r->l2_len);
-  if (!s->eth_ipv4_cksum_offload[MTL_SESSION_PORT_R]) {
-    /* generate cksum if no offload */
-    ipv4->hdr_checksum = rte_ipv4_cksum(ipv4);
-  }
-
+  mt_memcpy(&hdr->rtp, &hdr_base->rtp, sizeof(hdr->rtp));
+  st_tx_share_chain(pkt_r, pkt_base, &hdr->ipv4, &hdr->udp,
+                    s->eth_ipv4_cksum_offload[MTL_SESSION_PORT_R]);
   return 0;
 }
 
@@ -2554,222 +2305,311 @@ static bool tv_frames_out(struct mtl_main_impl* impl,
   return false;
 }
 
-static int tv_tasklet_frame(struct mtl_main_impl* impl,
-                            struct st_tx_video_session_impl* s) {
-  unsigned int bulk = s->bulk;
-  unsigned int n;
-  int idx = s->idx;
-  struct st20_tx_ops* ops = &s->ops;
-  struct st_tx_video_pacing* pacing = &s->pacing;
-  int ret;
-  bool send_r = false;
-  struct rte_mempool* hdr_pool_p = s->mbuf_mempool_hdr[MTL_SESSION_PORT_P];
-  struct rte_mempool* hdr_pool_r = NULL;
-  struct rte_mempool* chain_pool = s->mbuf_mempool_chain;
-  struct rte_ring* ring_p = s->ring[MTL_SESSION_PORT_P];
-  struct rte_ring* ring_r = NULL;
-  int num_port = ops->num_port;
+static __rte_always_inline int tv_flush_inflight(struct st_tx_video_session_impl* s,
+                                                 enum mtl_session_port port,
+                                                 struct rte_ring* ring,
+                                                 unsigned int bulk) {
+  if (!s->inflight[port][0]) return 0;
+  if (!rte_ring_sp_enqueue_bulk(ring, (void**)&s->inflight[port][0], bulk, NULL))
+    return -EBUSY;
+  s->inflight[port][0] = NULL;
+  return 0;
+}
 
-  if (rte_ring_full(ring_p)) {
-    s->stat_build_ret_code = -STI_FRAME_RING_FULL;
-    return MTL_TASKLET_ALL_DONE;
-  }
+/* a full ring keeps the bulk in inflight[] for the next visit */
+static __rte_always_inline int tv_enqueue_bulk(struct st_tx_video_session_impl* s,
+                                               enum mtl_session_port port,
+                                               struct rte_ring* ring,
+                                               struct rte_mbuf** pkts,
+                                               unsigned int bulk) {
+  if (rte_ring_sp_enqueue_bulk(ring, (void**)pkts, bulk, NULL)) return 0;
+  for (unsigned int i = 0; i < bulk; i++) s->inflight[port][i] = pkts[i];
+  s->inflight_cnt[port]++;
+  return -EBUSY;
+}
 
-  if (num_port > 1) {
-    send_r = true;
-    hdr_pool_r = s->mbuf_mempool_hdr[MTL_SESSION_PORT_R];
-    ring_r = s->ring[MTL_SESSION_PORT_R];
-  }
-
-  /* check if any inflight pkts */
-  if (s->inflight[MTL_SESSION_PORT_P][0]) {
-    n = rte_ring_sp_enqueue_bulk(ring_p, (void**)&s->inflight[MTL_SESSION_PORT_P][0],
-                                 bulk, NULL);
-    if (n > 0) {
-      s->inflight[MTL_SESSION_PORT_P][0] = NULL;
-    } else {
-      s->stat_build_ret_code = -STI_FRAME_INFLIGHT_ENQUEUE_FAIL;
-      return MTL_TASKLET_ALL_DONE;
-    }
-  }
-  if (send_r && s->inflight[MTL_SESSION_PORT_R][0]) {
-    n = rte_ring_sp_enqueue_bulk(ring_r, (void**)&s->inflight[MTL_SESSION_PORT_R][0],
-                                 bulk, NULL);
-    if (n > 0) {
-      s->inflight[MTL_SESSION_PORT_R][0] = NULL;
-    } else {
-      s->stat_build_ret_code = -STI_FRAME_INFLIGHT_R_ENQUEUE_FAIL;
-      return MTL_TASKLET_ALL_DONE;
-    }
-  }
-
-  if (0 == s->st20_pkt_idx) {
-    if (ST21_TX_STAT_WAIT_FRAME == s->st20_frame_stat) {
-      uint16_t next_frame_idx = 0;
-      struct st20_tx_frame_meta meta;
-      uint64_t tsc_start = 0;
-
-      if (tv_frames_out(impl, s)) {
-        s->stat_build_ret_code = -STI_FRAME_RECLAIM_WAIT;
-        return MTL_TASKLET_ALL_DONE;
-      }
-      tv_init_next_meta(s, &meta);
-      /* Query next frame buffer idx */
-      bool time_measure = mt_sessions_time_measure(impl);
-      if (time_measure) tsc_start = mt_get_tsc(impl);
-      ret = ops->get_next_frame(ops->priv, &next_frame_idx, &meta);
-      if (time_measure) {
-        uint32_t delta_us = (mt_get_tsc(impl) - tsc_start) / NS_PER_US;
-        s->stat_max_next_frame_us = RTE_MAX(s->stat_max_next_frame_us, delta_us);
-      }
-      if (ret < 0) { /* no frame ready from app */
-        if (s->stat_user_busy_first) {
-          s->port_user_stats.stat_user_busy++;
-          s->stat_user_busy_first = false;
-          dbg("%s(%d), get_next_frame fail %d\n", __func__, idx, ret);
-        }
-        s->stat_build_ret_code = -STI_FRAME_APP_GET_FRAME_BUSY;
-        return MTL_TASKLET_ALL_DONE;
-      }
-      /* check frame refcnt */
-      struct st_frame_trans* frame = &s->st20_frames[next_frame_idx];
-      int refcnt = rte_atomic32_read(&frame->refcnt);
-      if (refcnt) {
-        err("%s(%d), frame %u refcnt not zero %d\n", __func__, idx, next_frame_idx,
-            refcnt);
-        s->stat_build_ret_code = -STI_FRAME_APP_ERR_TX_FRAME;
-        return MTL_TASKLET_ALL_DONE;
-      }
-      frame->tv_meta = meta;
-
-      frame->user_meta_data_size = 0;
-      if (meta.user_meta) {
-        if (meta.user_meta_size > frame->user_meta_buffer_size) {
-          err("%s(%d), frame %u user meta size %" PRId64 " too large\n", __func__, idx,
-              next_frame_idx, meta.user_meta_size);
-          s->stat_build_ret_code = -STI_FRAME_APP_ERR_USER_META;
-          return MTL_TASKLET_ALL_DONE;
-        }
-        s->port_user_stats.stat_user_meta_cnt++;
-        /* copy user meta to frame meta */
-        mt_memcpy(frame->user_meta, meta.user_meta, meta.user_meta_size);
-        frame->user_meta_data_size = meta.user_meta_size;
-      }
-
-      s->stat_user_busy_first = true;
-      /* all check fine */
-      rte_atomic32_inc(&frame->refcnt);
-      frame->link_held = false;
-      tv_frame_build_hold(s, frame);
-      s->st20_frame_idx = next_frame_idx;
-      s->st20_frame_lines_ready = 0;
-      dbg("%s(%d), next_frame_idx %d start\n", __func__, idx, next_frame_idx);
-      s->st20_frame_stat = ST21_TX_STAT_SENDING_PKTS;
-
-      /* user timestamp control if any */
-      uint64_t required_tai = tv_pacing_required_tai(s, meta.tfmt, meta.timestamp);
-      if (s->ops.interlaced) {
-        if (frame->tv_meta.second_field) {
-          s->port_user_stats.stat_interlace_second_field++;
-        } else {
-          s->port_user_stats.stat_interlace_first_field++;
-        }
-        /* s->second_field is used to init the next frame */
-        s->second_field = !frame->tv_meta.second_field;
-      }
-      tv_sync_pacing(impl, s, required_tai, frame->tv_meta.second_field);
-      frame->tv_meta.tfmt = ST10_TIMESTAMP_FMT_TAI;
-      /* Report the same TAI instant frame->rtp_timestamp (set next) was
-       * derived from, not tv_sync_pacing()'s scheduled ptp_time_cursor --
-       * they can legitimately differ (USER_TIMESTAMP, RTP_TIMESTAMP_EPOCH,
-       * rtp_timestamp_delta_us). See tv_update_rtp_time_stamp() above. */
-      frame->tv_meta.timestamp = tv_update_rtp_time_stamp(s, meta.tfmt, meta.timestamp);
-      frame->tv_meta.rtp_timestamp = pacing->rtp_time_stamp;
-      frame->tv_meta.epoch = pacing->cur_epochs;
-      /* init to next field */
-      MT_USDT_ST20_TX_FRAME_NEXT(s->mgr->idx, s->idx, next_frame_idx, frame->addr,
-                                 pacing->rtp_time_stamp);
-      /* check if dump USDT enabled */
-      if (MT_USDT_ST20_TX_FRAME_DUMP_ENABLED()) {
-        int period = st_frame_rate(ops->fps) * 5; /* dump every 5s now */
-        if ((s->usdt_frame_cnt % period) == (period / 2)) {
-          tv_usdt_dump_frame(impl, s, frame);
-        }
-        s->usdt_frame_cnt++;
-      } else {
-        s->usdt_frame_cnt = 0;
-      }
-    }
-  }
-
-  if (ops->type == ST20_TYPE_SLICE_LEVEL) {
-    uint16_t line_number = 0;
-    if (ops->packing == ST20_PACKING_GPM_SL) {
-      line_number = (s->st20_pkt_idx + bulk) / s->st20_pkts_in_line;
-    } else {
-      uint32_t offset = s->st20_pkt_len * (s->st20_pkt_idx + bulk);
-      line_number = offset / s->st20_bytes_in_line + 1;
-    }
-
-    uint32_t height = ops->interlaced ? (ops->height >> 1) : ops->height;
-    if (line_number >= height) {
-      line_number = height - 1;
-    }
-    if (line_number >= s->st20_frame_lines_ready) {
-      struct st20_tx_slice_meta slice_meta;
-      memset(&slice_meta, 0, sizeof(slice_meta));
-      ret = ops->query_frame_lines_ready(ops->priv, s->st20_frame_idx, &slice_meta);
-      if (ret >= 0) s->st20_frame_lines_ready = slice_meta.lines_ready;
-      dbg("%s(%d), need line %u, ready lines %u\n", __func__, s->idx, ops->height,
-          s->st20_frame_lines_ready);
-      if ((ret < 0) || (line_number >= s->st20_frame_lines_ready)) {
-        dbg("%s(%d), line %u not ready, ready lines %u\n", __func__, s->idx, line_number,
-            s->st20_frame_lines_ready);
-        s->port_user_stats.stat_lines_not_ready++;
-        s->st20_frame_lines_waited = true;
-        s->stat_build_ret_code = -STI_FRAME_APP_SLICE_NOT_READY;
-        return MTL_TASKLET_ALL_DONE;
-      }
-    }
-  }
-
-  /* pkts of a frame that waited for its lines are due before they are built */
-  if (s->st20_pkt_idx && !s->st20_frame_lines_waited) tv_lead_visit(s);
-  struct rte_mbuf* pkts[bulk];
-  struct rte_mbuf* pkts_r[bulk];
-  struct rte_mbuf* pkts_chain[bulk];
-
-  ret = rte_pktmbuf_alloc_bulk(hdr_pool_p, pkts, bulk);
+static __rte_always_inline int tv_alloc_bulk(struct st_tx_video_session_impl* s,
+                                             struct rte_mbuf** pkts,
+                                             struct rte_mbuf** pkts_chain,
+                                             struct rte_mbuf** pkts_r, bool send_r,
+                                             unsigned int bulk) {
+  int ret = rte_pktmbuf_alloc_bulk(s->mbuf_mempool_hdr[MTL_SESSION_PORT_P], pkts, bulk);
   if (ret < 0) {
-    dbg("%s(%d), pkts alloc fail %d\n", __func__, idx, ret);
-    s->stat_build_ret_code = -STI_FRAME_PKT_ALLOC_FAIL;
-    return MTL_TASKLET_ALL_DONE;
+    dbg("%s(%d), pkts alloc fail %d\n", __func__, s->idx, ret);
+    return -STI_FRAME_PKT_ALLOC_FAIL;
   }
 
   if (!s->tx_no_chain) {
-    ret = rte_pktmbuf_alloc_bulk(chain_pool, pkts_chain, bulk);
+    ret = rte_pktmbuf_alloc_bulk(s->mbuf_mempool_chain, pkts_chain, bulk);
     if (ret < 0) {
-      dbg("%s(%d), pkts chain alloc fail %d\n", __func__, idx, ret);
+      dbg("%s(%d), pkts chain alloc fail %d\n", __func__, s->idx, ret);
       rte_pktmbuf_free_bulk(pkts, bulk);
-      s->stat_build_ret_code = -STI_FRAME_PKT_ALLOC_CHAIN_FAIL;
-      return MTL_TASKLET_ALL_DONE;
+      return -STI_FRAME_PKT_ALLOC_CHAIN_FAIL;
     }
   }
 
   if (send_r) {
-    ret = rte_pktmbuf_alloc_bulk(hdr_pool_r, pkts_r, bulk);
+    ret = rte_pktmbuf_alloc_bulk(s->mbuf_mempool_hdr[MTL_SESSION_PORT_R], pkts_r, bulk);
     if (ret < 0) {
-      dbg("%s(%d), pkts_r alloc fail %d\n", __func__, idx, ret);
+      dbg("%s(%d), pkts_r alloc fail %d\n", __func__, s->idx, ret);
       rte_pktmbuf_free_bulk(pkts, bulk);
       if (!s->tx_no_chain) rte_pktmbuf_free_bulk(pkts_chain, bulk);
-      s->stat_build_ret_code = -STI_FRAME_PKT_ALLOC_R_FAIL;
-      return MTL_TASKLET_ALL_DONE;
+      return -STI_FRAME_PKT_ALLOC_R_FAIL;
     }
   }
 
-  /* RL transmitters read only the stamps of a frame's first pkt */
-  bool stamp_all = s->pacing_way[MTL_SESSION_PORT_P] != ST21_TX_PACING_WAY_RL ||
-                   (send_r && s->pacing_way[MTL_SESSION_PORT_R] != ST21_TX_PACING_WAY_RL);
+  return 0;
+}
+
+/* ends the frame: waits for the next, counts it and a late build (stats), hands it back
+ * to the app once nothing counts on it (notify_frame_done) */
+static void tv_frame_end(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
+                         bool send_r) {
+  struct st_tx_video_pacing* pacing = &s->pacing;
+
+  dbg("%s(%d), frame %d done with %d pkts\n", __func__, s->idx, s->st20_frame_idx,
+      s->st20_pkt_idx);
+  /* end of current frame */
+  s->st20_frame_stat = ST21_TX_STAT_WAIT_FRAME;
+  s->st20_pkt_idx = 0;
+  s->port_user_stats.common.port[MTL_SESSION_PORT_P].frames++;
+  if (send_r) s->port_user_stats.common.port[MTL_SESSION_PORT_R].frames++;
+  tv_frame_build_put(s, &s->st20_frames[s->st20_frame_idx]);
+
+  uint64_t frame_end_time = mt_get_tsc(impl);
+  if (frame_end_time > pacing->tsc_time_cursor) {
+    s->port_user_stats.common.stat_exceed_frame_time++;
+    rte_atomic32_inc(&s->cbs_build_timeout);
+    dbg("%s(%d), frame %d build time out %Lfus\n", __func__, s->idx, s->st20_frame_idx,
+        (frame_end_time - pacing->tsc_time_cursor) / NS_PER_US);
+  }
+}
+
+/* the stat_build_ret_code values of one burst kind, STI_* */
+struct tv_burst_codes {
+  int ring_full;
+  int inflight;
+  int inflight_r;
+  int enqueue;
+  int enqueue_r;
+};
+
+/* checks the P ring has room, retries the legs' inflight bulks; 0 or a negated STI_* */
+static __rte_always_inline int tv_burst_begin(struct st_tx_video_session_impl* s,
+                                              bool send_r, unsigned int bulk,
+                                              const struct tv_burst_codes* codes) {
+  if (rte_ring_full(s->ring[MTL_SESSION_PORT_P])) return -codes->ring_full;
+  if (tv_flush_inflight(s, MTL_SESSION_PORT_P, s->ring[MTL_SESSION_PORT_P], bulk) < 0)
+    return -codes->inflight;
+  if (send_r &&
+      tv_flush_inflight(s, MTL_SESSION_PORT_R, s->ring[MTL_SESSION_PORT_R], bulk) < 0)
+    return -codes->inflight_r;
+  return 0;
+}
+
+/* records why the burst ends in stat_build_ret_code; all done */
+static __rte_always_inline int tv_burst_ret(struct st_tx_video_session_impl* s,
+                                            int code) {
+  s->stat_build_ret_code = code;
+  return MTL_TASKLET_ALL_DONE;
+}
+
+/* enqueues the bulk on each leg; a full ring keeps it in inflight[] and records its code,
+ * the other leg still tried. Pending, or all done */
+static __rte_always_inline int tv_burst_enqueue(struct st_tx_video_session_impl* s,
+                                                struct rte_mbuf** pkts,
+                                                struct rte_mbuf** pkts_r, bool send_r,
+                                                unsigned int bulk,
+                                                const struct tv_burst_codes* codes) {
+  int ret = MTL_TASKLET_HAS_PENDING;
+
+  if (tv_enqueue_bulk(s, MTL_SESSION_PORT_P, s->ring[MTL_SESSION_PORT_P], pkts, bulk) < 0)
+    ret = tv_burst_ret(s, -codes->enqueue);
+  if (send_r && tv_enqueue_bulk(s, MTL_SESSION_PORT_R, s->ring[MTL_SESSION_PORT_R],
+                                pkts_r, bulk) < 0)
+    ret = tv_burst_ret(s, -codes->enqueue_r);
+  return ret;
+}
+
+static __rte_always_inline bool tv_frame_needed(
+    const struct st_tx_video_session_impl* s) {
+  return 0 == s->st20_pkt_idx && ST21_TX_STAT_WAIT_FRAME == s->st20_frame_stat;
+}
+
+static inline bool tv_user_busy(struct st_tx_video_session_impl* s) {
+  if (!s->stat_user_busy_first) return false;
+  s->port_user_stats.stat_user_busy++;
+  s->stat_user_busy_first = false;
+  return true;
+}
+
+static void tv_frame_take(struct st_tx_video_session_impl* s,
+                          struct st_frame_trans* frame, uint16_t frame_idx) {
+  s->stat_user_busy_first = true;
+  rte_atomic32_inc(&frame->refcnt);
+  frame->link_held = false;
+  tv_frame_build_hold(s, frame);
+  s->st20_frame_idx = frame_idx;
+  s->st20_frame_stat = ST21_TX_STAT_SENDING_PKTS;
+}
+
+static void tv_frame_count_field(struct st_tx_video_session_impl* s, bool second_field) {
+  if (!s->ops.interlaced) return;
+  if (second_field)
+    s->port_user_stats.stat_interlace_second_field++;
+  else
+    s->port_user_stats.stat_interlace_first_field++;
+  /* s->second_field is used to init the next frame */
+  s->second_field = !second_field;
+}
+
+/* out of line to keep its locals off the burst's stack */
+static __rte_noinline int tv_st20_frame_begin(struct mtl_main_impl* impl,
+                                              struct st_tx_video_session_impl* s) {
+  int idx = s->idx;
+  struct st20_tx_ops* ops = &s->ops;
+  struct st_tx_video_pacing* pacing = &s->pacing;
+  uint16_t next_frame_idx = 0;
+  struct st20_tx_frame_meta meta;
+  uint64_t tsc_start = 0;
+  int ret;
+
+  if (tv_frames_out(impl, s)) return -STI_FRAME_RECLAIM_WAIT;
+  tv_init_next_meta(s, &meta);
+  /* Query next frame buffer idx */
+  bool time_measure = mt_sessions_time_measure(impl);
+  if (time_measure) tsc_start = mt_get_tsc(impl);
+  ret = ops->get_next_frame(ops->priv, &next_frame_idx, &meta);
+  if (time_measure) {
+    uint32_t delta_us = (mt_get_tsc(impl) - tsc_start) / NS_PER_US;
+    s->stat_max_next_frame_us = RTE_MAX(s->stat_max_next_frame_us, delta_us);
+  }
+  if (ret < 0) { /* no frame ready from app */
+    if (tv_user_busy(s)) dbg("%s(%d), get_next_frame fail %d\n", __func__, idx, ret);
+    return -STI_FRAME_APP_GET_FRAME_BUSY;
+  }
+  /* check frame refcnt */
+  struct st_frame_trans* frame = &s->st20_frames[next_frame_idx];
+  int refcnt = rte_atomic32_read(&frame->refcnt);
+  if (refcnt) {
+    err("%s(%d), frame %u refcnt not zero %d\n", __func__, idx, next_frame_idx, refcnt);
+    return -STI_FRAME_APP_ERR_TX_FRAME;
+  }
+  frame->tv_meta = meta;
+
+  frame->user_meta_data_size = 0;
+  if (meta.user_meta) {
+    if (meta.user_meta_size > frame->user_meta_buffer_size) {
+      err("%s(%d), frame %u user meta size %" PRId64 " too large\n", __func__, idx,
+          next_frame_idx, meta.user_meta_size);
+      return -STI_FRAME_APP_ERR_USER_META;
+    }
+    s->port_user_stats.stat_user_meta_cnt++;
+    /* copy user meta to frame meta */
+    mt_memcpy(frame->user_meta, meta.user_meta, meta.user_meta_size);
+    frame->user_meta_data_size = meta.user_meta_size;
+  }
+
+  tv_frame_take(s, frame, next_frame_idx);
+  s->st20_frame_lines_ready = 0;
+  dbg("%s(%d), next_frame_idx %d start\n", __func__, idx, next_frame_idx);
+
+  /* user timestamp control if any */
+  uint64_t required_tai = tv_pacing_required_tai(s, meta.tfmt, meta.timestamp);
+  tv_frame_count_field(s, frame->tv_meta.second_field);
+  tv_sync_pacing(impl, s, required_tai, frame->tv_meta.second_field);
+  frame->tv_meta.tfmt = ST10_TIMESTAMP_FMT_TAI;
+  /* Report the same TAI instant frame->rtp_timestamp (set next) was
+   * derived from, not tv_sync_pacing()'s scheduled ptp_time_cursor --
+   * they can legitimately differ (USER_TIMESTAMP, RTP_TIMESTAMP_EPOCH,
+   * rtp_timestamp_delta_us). See tv_update_rtp_time_stamp() above. */
+  frame->tv_meta.timestamp = tv_update_rtp_time_stamp(s, meta.tfmt, meta.timestamp);
+  frame->tv_meta.rtp_timestamp = pacing->rtp_time_stamp;
+  frame->tv_meta.epoch = pacing->cur_epochs;
+  /* init to next field */
+  MT_USDT_ST20_TX_FRAME_NEXT(s->mgr->idx, s->idx, next_frame_idx, frame->addr,
+                             pacing->rtp_time_stamp);
+  /* check if dump USDT enabled */
+  if (MT_USDT_ST20_TX_FRAME_DUMP_ENABLED()) {
+    int period = st_frame_rate(ops->fps) * 5; /* dump every 5s now */
+    if ((s->usdt_frame_cnt % period) == (period / 2)) {
+      tv_usdt_dump_frame(impl, s, frame);
+    }
+    s->usdt_frame_cnt++;
+  } else {
+    s->usdt_frame_cnt = 0;
+  }
+  return 0;
+}
+
+/* asks the app for its ready lines until the bulk's are (query_frame_lines_ready, stat);
+ * 0 or -STI_FRAME_APP_SLICE_NOT_READY */
+static __rte_always_inline int tv_st20_slice_wait(struct st_tx_video_session_impl* s,
+                                                  unsigned int bulk) {
+  struct st20_tx_ops* ops = &s->ops;
+  uint16_t line_number = 0;
+  int ret;
+
+  if (ops->packing == ST20_PACKING_GPM_SL) {
+    line_number = (s->st20_pkt_idx + bulk) / s->st20_pkts_in_line;
+  } else {
+    uint32_t offset = s->st20_pkt_len * (s->st20_pkt_idx + bulk);
+    line_number = offset / s->st20_bytes_in_line + 1;
+  }
+
+  uint32_t height = ops->interlaced ? (ops->height >> 1) : ops->height;
+  if (line_number >= height) {
+    line_number = height - 1;
+  }
+  if (line_number >= s->st20_frame_lines_ready) {
+    struct st20_tx_slice_meta slice_meta;
+    memset(&slice_meta, 0, sizeof(slice_meta));
+    ret = ops->query_frame_lines_ready(ops->priv, s->st20_frame_idx, &slice_meta);
+    if (ret >= 0) s->st20_frame_lines_ready = slice_meta.lines_ready;
+    dbg("%s(%d), need line %u, ready lines %u\n", __func__, s->idx, ops->height,
+        s->st20_frame_lines_ready);
+    if ((ret < 0) || (line_number >= s->st20_frame_lines_ready)) {
+      dbg("%s(%d), line %u not ready, ready lines %u\n", __func__, s->idx, line_number,
+          s->st20_frame_lines_ready);
+      s->port_user_stats.stat_lines_not_ready++;
+      s->st20_frame_lines_waited = true;
+      return -STI_FRAME_APP_SLICE_NOT_READY;
+    }
+  }
+  return 0;
+}
+
+/* waits for a slice bulk's lines and measures the lead of a bulk inside a frame; 0 or
+ * -STI_FRAME_APP_SLICE_NOT_READY */
+static __rte_always_inline int tv_st20_bulk_wait(struct st_tx_video_session_impl* s,
+                                                 unsigned int bulk) {
+  if (s->ops.type == ST20_TYPE_SLICE_LEVEL) {
+    int ret = tv_st20_slice_wait(s, bulk);
+    if (ret < 0) return ret;
+  }
+  /* pkts of a frame that waited for its lines are due before they are built */
+  if (s->st20_pkt_idx && !s->st20_frame_lines_waited) tv_lead_visit(s);
+  return 0;
+}
+
+/* ends an st20 frame, its slice wait reset */
+static __rte_always_inline void tv_st20_frame_end(struct mtl_main_impl* impl,
+                                                  struct st_tx_video_session_impl* s,
+                                                  bool send_r) {
+  s->st20_frame_lines_waited = false;
+  tv_frame_end(impl, s, send_r);
+}
+
+/* builds, stamps and counts the bulk's st20 pkts on each leg (stats); past the frame,
+ * dummies */
+static __rte_always_inline void tv_st20_build_pkts(struct st_tx_video_session_impl* s,
+                                                   struct rte_mbuf** pkts,
+                                                   struct rte_mbuf** pkts_chain,
+                                                   struct rte_mbuf** pkts_r, bool send_r,
+                                                   unsigned int bulk) {
+  struct st_tx_video_pacing* pacing = &s->pacing;
+
+  bool stamp_all = s->stamp_all;
   long double tsc_cursor = pacing->tsc_time_cursor;
   long double ptp_cursor = pacing->ptp_time_cursor;
 
@@ -2789,11 +2629,9 @@ static int tv_tasklet_frame(struct mtl_main_impl* impl,
       st_tx_mbuf_set_idx(pkts[i], s->st20_pkt_idx);
       s->port_user_stats.common.port[MTL_SESSION_PORT_P].build++;
     }
-    if (stamp) {
-      st_tx_mbuf_set_tsc(pkts[i], (uint64_t)tsc_cursor);
-      st_tx_mbuf_set_ptp(pkts[i], (uint64_t)ptp_cursor);
-      st_tx_mbuf_set_vrx_room(pkts[i], pacing->vrx_room_ns);
-    }
+    if (stamp)
+      tv_pkt_stamp_at(pkts[i], (uint64_t)tsc_cursor, (uint64_t)ptp_cursor,
+                      pacing->vrx_room_ns);
 
     if (send_r) {
       st_tx_mbuf_set_priv(pkts_r[i], &s->st20_frames[s->st20_frame_idx]);
@@ -2807,11 +2645,9 @@ static int tv_tasklet_frame(struct mtl_main_impl* impl,
         st_tx_mbuf_set_idx(pkts_r[i], s->st20_pkt_idx);
         s->port_user_stats.common.port[MTL_SESSION_PORT_R].build++;
       }
-      if (stamp) {
-        st_tx_mbuf_set_tsc(pkts_r[i], (uint64_t)tsc_cursor);
-        st_tx_mbuf_set_ptp(pkts_r[i], (uint64_t)ptp_cursor);
-        st_tx_mbuf_set_vrx_room(pkts_r[i], pacing->vrx_room_ns);
-      }
+      if (stamp)
+        tv_pkt_stamp_at(pkts_r[i], (uint64_t)tsc_cursor, (uint64_t)ptp_cursor,
+                        pacing->vrx_room_ns);
     }
 
     tsc_cursor += pacing->trs;
@@ -2820,51 +2656,45 @@ static int tv_tasklet_frame(struct mtl_main_impl* impl,
   }
   pacing->tsc_time_cursor = tsc_cursor;
   pacing->ptp_time_cursor = ptp_cursor;
-
-  bool done = false;
-
-  n = rte_ring_sp_enqueue_bulk(ring_p, (void**)&pkts[0], bulk, NULL);
-  if (n == 0) {
-    for (unsigned int i = 0; i < bulk; i++) s->inflight[MTL_SESSION_PORT_P][i] = pkts[i];
-    s->inflight_cnt[MTL_SESSION_PORT_P]++;
-    s->stat_build_ret_code = -STI_FRAME_PKT_ENQUEUE_FAIL;
-    done = true;
-  }
-  if (send_r) {
-    n = rte_ring_sp_enqueue_bulk(ring_r, (void**)&pkts_r[0], bulk, NULL);
-    if (n == 0) {
-      for (unsigned int i = 0; i < bulk; i++)
-        s->inflight[MTL_SESSION_PORT_R][i] = pkts_r[i];
-      s->inflight_cnt[MTL_SESSION_PORT_R]++;
-      s->stat_build_ret_code = -STI_FRAME_PKT_R_ENQUEUE_FAIL;
-      done = true;
-    }
-  }
-
-  if (s->st20_pkt_idx >= s->st20_total_pkts) {
-    dbg("%s(%d), frame %d done with %d pkts\n", __func__, idx, s->st20_frame_idx,
-        s->st20_pkt_idx);
-    /* end of current frame */
-    s->st20_frame_stat = ST21_TX_STAT_WAIT_FRAME;
-    s->st20_pkt_idx = 0;
-    s->st20_frame_lines_waited = false;
-    s->port_user_stats.common.port[MTL_SESSION_PORT_P].frames++;
-    if (send_r) s->port_user_stats.common.port[MTL_SESSION_PORT_R].frames++;
-    tv_frame_build_put(s, &s->st20_frames[s->st20_frame_idx]);
-
-    uint64_t frame_end_time = mt_get_tsc(impl);
-    if (frame_end_time > pacing->tsc_time_cursor) {
-      s->port_user_stats.common.stat_exceed_frame_time++;
-      rte_atomic32_inc(&s->cbs_build_timeout);
-      dbg("%s(%d), frame %d build time out %Lfus\n", __func__, idx, s->st20_frame_idx,
-          (frame_end_time - pacing->tsc_time_cursor) / NS_PER_US);
-    }
-  }
-
-  return done ? MTL_TASKLET_ALL_DONE : MTL_TASKLET_HAS_PENDING;
 }
 
-static int tv_tasklet_rtcp(struct st_tx_video_session_impl* s) {
+static int tv_build_st20_burst(struct mtl_main_impl* impl,
+                               struct st_tx_video_session_impl* s) {
+  static const struct tv_burst_codes codes = {
+      .ring_full = STI_FRAME_RING_FULL,
+      .inflight = STI_FRAME_INFLIGHT_ENQUEUE_FAIL,
+      .inflight_r = STI_FRAME_INFLIGHT_R_ENQUEUE_FAIL,
+      .enqueue = STI_FRAME_PKT_ENQUEUE_FAIL,
+      .enqueue_r = STI_FRAME_PKT_R_ENQUEUE_FAIL,
+  };
+  unsigned int bulk = s->bulk;
+  bool send_r = s->ops.num_port > 1;
+  int ret;
+
+  ret = tv_burst_begin(s, send_r, bulk, &codes);
+  if (ret < 0) return tv_burst_ret(s, ret);
+  if (tv_frame_needed(s)) {
+    ret = tv_st20_frame_begin(impl, s);
+    if (ret < 0) return tv_burst_ret(s, ret);
+  }
+  ret = tv_st20_bulk_wait(s, bulk);
+  if (ret < 0) return tv_burst_ret(s, ret);
+
+  struct rte_mbuf* pkts[bulk];
+  struct rte_mbuf* pkts_r[bulk];
+  struct rte_mbuf* pkts_chain[bulk];
+
+  ret = tv_alloc_bulk(s, pkts, pkts_chain, pkts_r, send_r, bulk);
+  if (ret < 0) return tv_burst_ret(s, ret);
+  tv_st20_build_pkts(s, pkts, pkts_chain, pkts_r, send_r, bulk);
+  ret = tv_burst_enqueue(s, pkts, pkts_r, send_r, bulk, &codes);
+
+  if (s->st20_pkt_idx >= s->st20_total_pkts) tv_st20_frame_end(impl, s, send_r);
+  return ret;
+}
+
+/* receives each leg's rtcp pkts; the rtcp tx resends the pkts their nacks ask for */
+static int tv_visit_rtcp(struct st_tx_video_session_impl* s) {
   struct rte_mbuf* mbuf[ST_TX_VIDEO_RTCP_BURST_SIZE];
   uint16_t rv;
   int num_port = s->ops.num_port;
@@ -2911,6 +2741,8 @@ static inline uint32_t tv_rtp_pkt_tmstamp(const struct st_tx_video_session_impl*
   return rte_pktmbuf_mtod_offset(pkt, const struct st_rfc3550_rtp_hdr*, off)->tmstamp;
 }
 
+/* dequeues the burst's app pkts, first dropping the cut frame after a resync (app told
+ * per pkt); 0 when the app has not enough */
 static unsigned int tv_rtp_dequeue(struct st_tx_video_session_impl* s,
                                    struct rte_mbuf** pkts_rtp, unsigned int pkts_bulk) {
   if (unlikely(s->rtp_drop_frame)) {
@@ -2936,100 +2768,66 @@ static unsigned int tv_rtp_dequeue(struct st_tx_video_session_impl* s,
   return pkts_bulk;
 }
 
-static int tv_tasklet_rtp(struct mtl_main_impl* impl,
-                          struct st_tx_video_session_impl* s) {
-  unsigned int bulk = s->bulk;
-  unsigned int n;
-#ifdef DEBUG
-  int idx = s->idx;
-#endif
-  struct st_tx_video_pacing* pacing = &s->pacing;
-  int ret;
-  bool send_r = false;
-  struct rte_mempool* hdr_pool_p = s->mbuf_mempool_hdr[MTL_SESSION_PORT_P];
-  struct rte_mempool* hdr_pool_r = NULL;
-  struct rte_ring* ring_p = s->ring[MTL_SESSION_PORT_P];
-  struct rte_ring* ring_r = NULL;
-
-  ret = -1;
-
-  if (rte_ring_full(ring_p)) {
-    s->stat_build_ret_code = -STI_RTP_RING_FULL;
-    return MTL_TASKLET_ALL_DONE;
-  }
-
-  if (s->ops.num_port > 1) {
-    send_r = true;
-    hdr_pool_r = s->mbuf_mempool_hdr[MTL_SESSION_PORT_R];
-    ring_r = s->ring[MTL_SESSION_PORT_R];
-  }
-
-  /* check if any inflight pkts */
-  if (s->inflight[MTL_SESSION_PORT_P][0]) {
-    n = rte_ring_sp_enqueue_bulk(ring_p, (void**)&s->inflight[MTL_SESSION_PORT_P][0],
-                                 bulk, NULL);
-    if (n > 0) {
-      s->inflight[MTL_SESSION_PORT_P][0] = NULL;
-    } else {
-      s->stat_build_ret_code = -STI_RTP_INFLIGHT_ENQUEUE_FAIL;
-      return MTL_TASKLET_ALL_DONE;
-    }
-  }
-  if (send_r && s->inflight[MTL_SESSION_PORT_R][0]) {
-    n = rte_ring_sp_enqueue_bulk(ring_r, (void**)&s->inflight[MTL_SESSION_PORT_R][0],
-                                 bulk, NULL);
-    if (n > 0) {
-      s->inflight[MTL_SESSION_PORT_R][0] = NULL;
-    } else {
-      s->stat_build_ret_code = -STI_RTP_INFLIGHT_R_ENQUEUE_FAIL;
-      return MTL_TASKLET_ALL_DONE;
-    }
-  }
-
-  struct rte_mbuf* pkts[bulk];
-  struct rte_mbuf* pkts_r[bulk];
-  struct rte_mbuf* pkts_rtp[bulk];
+static __rte_always_inline unsigned int tv_rtp_pkts_bulk(
+    const struct st_tx_video_session_impl* s, unsigned int bulk) {
   int pkts_remaining = s->st20_total_pkts - s->st20_pkt_idx;
   bool eof = (pkts_remaining > 0) && ((unsigned int)pkts_remaining < bulk) ? true : false;
-  unsigned int pkts_bulk = eof ? 1 : bulk; /* bulk one only at end of frame */
 
-  if (eof)
-    dbg("%s(%d), pkts_bulk %d pkt idx %d\n", __func__, idx, pkts_bulk, s->st20_pkt_idx);
+  if (eof) dbg("%s(%d), pkts_bulk 1 pkt idx %d\n", __func__, s->idx, s->st20_pkt_idx);
+  return eof ? 1 : bulk;
+}
 
-  n = tv_rtp_dequeue(s, pkts_rtp, pkts_bulk);
-  if (n == 0) {
-    if (s->stat_user_busy_first) {
-      s->port_user_stats.stat_user_busy++;
-      s->stat_user_busy_first = false;
-      dbg("%s(%d), rtp pkts not ready %d, ring cnt %d\n", __func__, idx, ret,
+/* dequeues the burst's app pkts and tells the app (notify_rtp_done), or counts it busy;
+ * 0 or -STI_RTP_APP_DEQUEUE_FAIL */
+static __rte_always_inline int tv_rtp_take(struct st_tx_video_session_impl* s,
+                                           struct rte_mbuf** pkts_rtp,
+                                           unsigned int pkts_bulk) {
+  if (!tv_rtp_dequeue(s, pkts_rtp, pkts_bulk)) {
+    if (tv_user_busy(s))
+      dbg("%s(%d), rtp pkts not ready, ring cnt %d\n", __func__, s->idx,
           rte_ring_count(s->packet_ring));
-    }
-    s->stat_build_ret_code = -STI_RTP_APP_DEQUEUE_FAIL;
-    return MTL_TASKLET_ALL_DONE;
+    return -STI_RTP_APP_DEQUEUE_FAIL;
   }
   s->stat_user_busy_first = true;
   s->ops.notify_rtp_done(s->ops.priv);
+  return 0;
+}
 
+/* copy mode (tx_no_chain) allocates headers for the dummies only; frees the app pkts on
+ * failure */
+static __rte_always_inline int tv_rtp_alloc_bulk(
+    struct st_tx_video_session_impl* s, struct rte_mbuf** pkts, struct rte_mbuf** pkts_r,
+    struct rte_mbuf** pkts_rtp, unsigned int pkts_bulk, bool send_r, unsigned int bulk) {
   uint16_t alloc_begin = s->tx_no_chain ? pkts_bulk : 0;
   uint16_t alloc_bulk = s->tx_no_chain ? bulk - pkts_bulk : bulk;
-  ret =
-      alloc_bulk ? rte_pktmbuf_alloc_bulk(hdr_pool_p, &pkts[alloc_begin], alloc_bulk) : 0;
+  int ret = alloc_bulk ? rte_pktmbuf_alloc_bulk(s->mbuf_mempool_hdr[MTL_SESSION_PORT_P],
+                                                &pkts[alloc_begin], alloc_bulk)
+                       : 0;
   if (ret < 0) {
-    dbg("%s(%d), pkts alloc fail %d\n", __func__, idx, ret);
+    dbg("%s(%d), pkts alloc fail %d\n", __func__, s->idx, ret);
     rte_pktmbuf_free_bulk(pkts_rtp, pkts_bulk);
-    s->stat_build_ret_code = -STI_RTP_PKT_ALLOC_FAIL;
-    return MTL_TASKLET_ALL_DONE;
+    return -STI_RTP_PKT_ALLOC_FAIL;
   }
   if (send_r && alloc_bulk) {
-    ret = rte_pktmbuf_alloc_bulk(hdr_pool_r, &pkts_r[alloc_begin], alloc_bulk);
+    ret = rte_pktmbuf_alloc_bulk(s->mbuf_mempool_hdr[MTL_SESSION_PORT_R],
+                                 &pkts_r[alloc_begin], alloc_bulk);
     if (ret < 0) {
-      dbg("%s(%d), pkts_r alloc fail %d\n", __func__, idx, ret);
+      dbg("%s(%d), pkts_r alloc fail %d\n", __func__, s->idx, ret);
       rte_pktmbuf_free_bulk(&pkts[alloc_begin], alloc_bulk);
       rte_pktmbuf_free_bulk(pkts_rtp, pkts_bulk);
-      s->stat_build_ret_code = -STI_RTP_PKT_ALLOC_FAIL;
-      return MTL_TASKLET_ALL_DONE;
+      return -STI_RTP_PKT_ALLOC_FAIL;
     }
   }
+  return 0;
+}
+
+/* builds, stamps and counts a pkt on each leg from each app pkt (stats), then fills the
+ * bulk with dummies; 0 or -STI_RTP_PKT_ALLOC_FAIL */
+static __rte_always_inline int tv_rtp_build_pkts(
+    struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
+    struct rte_mbuf** pkts, struct rte_mbuf** pkts_r, struct rte_mbuf** pkts_rtp,
+    unsigned int pkts_bulk, bool send_r, unsigned int bulk) {
+  struct st_tx_video_pacing* pacing = &s->pacing;
 
   for (unsigned int i = 0; i < pkts_bulk; i++) {
     if (s->tx_no_chain) {
@@ -3039,65 +2837,72 @@ static int tv_tasklet_rtp(struct mtl_main_impl* impl,
       tv_build_rtp_chain(impl, s, pkts[i], pkts_rtp[i]);
     }
     st_tx_mbuf_set_idx(pkts[i], s->st20_pkt_idx);
-    pacing_set_mbuf_time_stamp(pkts[i], pacing);
+    tv_pkt_stamp(pkts[i], pacing);
     s->port_user_stats.common.port[MTL_SESSION_PORT_P].build++;
 
     if (send_r) {
       if (s->tx_no_chain) {
-        pkts_r[i] = rte_pktmbuf_alloc(hdr_pool_r);
+        pkts_r[i] = rte_pktmbuf_alloc(s->mbuf_mempool_hdr[MTL_SESSION_PORT_R]);
         if (pkts_r[i] == NULL) {
-          dbg("%s(%d), pkts_r alloc fail %d\n", __func__, idx, ret);
+          dbg("%s(%d), pkts_r alloc fail\n", __func__, s->idx);
           rte_pktmbuf_free_bulk(pkts, bulk);
           rte_pktmbuf_free_bulk(pkts_r, bulk);
-          s->stat_build_ret_code = -STI_RTP_PKT_ALLOC_FAIL;
           s->st20_pkt_idx -= i; /* todo: revert all status */
-          return MTL_TASKLET_ALL_DONE;
+          return -STI_RTP_PKT_ALLOC_FAIL;
         }
         tv_build_st20_redundant(s, pkts_r[i], pkts[i]);
       } else
         tv_build_rtp_redundant_chain(s, pkts_r[i], pkts[i]);
       st_tx_mbuf_set_idx(pkts_r[i], s->st20_pkt_idx);
-      pacing_set_mbuf_time_stamp(pkts_r[i], pacing);
+      tv_pkt_stamp(pkts_r[i], pacing);
       s->port_user_stats.common.port[MTL_SESSION_PORT_R].build++;
     }
 
-    pacing_forward_cursor(pacing); /* pkt forward */
+    tv_pacing_forward(pacing);
     s->st20_pkt_idx++;
   }
 
   /* build dummy bulk pkts to satisfy video transmitter which is bulk based */
-  if (eof) {
-    for (unsigned int i = pkts_bulk; i < bulk; i++) {
-      st_tx_mbuf_set_idx(pkts[i], ST_TX_DUMMY_PKT_IDX);
-      pacing_set_mbuf_time_stamp(pkts[i], pacing);
-      if (send_r) {
-        st_tx_mbuf_set_idx(pkts_r[i], ST_TX_DUMMY_PKT_IDX);
-        pacing_set_mbuf_time_stamp(pkts_r[i], pacing);
-      }
-      s->port_user_stats.stat_pkts_dummy++;
+  for (unsigned int i = pkts_bulk; i < bulk; i++) {
+    st_tx_mbuf_set_idx(pkts[i], ST_TX_DUMMY_PKT_IDX);
+    tv_pkt_stamp(pkts[i], pacing);
+    if (send_r) {
+      st_tx_mbuf_set_idx(pkts_r[i], ST_TX_DUMMY_PKT_IDX);
+      tv_pkt_stamp(pkts_r[i], pacing);
     }
+    s->port_user_stats.stat_pkts_dummy++;
   }
+  return 0;
+}
 
-  bool done = false;
-  n = rte_ring_sp_enqueue_bulk(ring_p, (void**)&pkts[0], bulk, NULL);
-  if (n == 0) {
-    for (unsigned int i = 0; i < bulk; i++) s->inflight[MTL_SESSION_PORT_P][i] = pkts[i];
-    s->inflight_cnt[MTL_SESSION_PORT_P]++;
-    s->stat_build_ret_code = -STI_RTP_PKT_ENQUEUE_FAIL;
-    done = true;
-  }
-  if (send_r) {
-    n = rte_ring_sp_enqueue_bulk(ring_r, (void**)&pkts_r[0], bulk, NULL);
-    if (n == 0) {
-      for (unsigned int i = 0; i < bulk; i++)
-        s->inflight[MTL_SESSION_PORT_R][i] = pkts_r[i];
-      s->inflight_cnt[MTL_SESSION_PORT_R]++;
-      s->stat_build_ret_code = -STI_RTP_PKT_R_ENQUEUE_FAIL;
-      done = true;
-    }
-  }
+static int tv_build_rtp_burst(struct mtl_main_impl* impl,
+                              struct st_tx_video_session_impl* s) {
+  static const struct tv_burst_codes codes = {
+      .ring_full = STI_RTP_RING_FULL,
+      .inflight = STI_RTP_INFLIGHT_ENQUEUE_FAIL,
+      .inflight_r = STI_RTP_INFLIGHT_R_ENQUEUE_FAIL,
+      .enqueue = STI_RTP_PKT_ENQUEUE_FAIL,
+      .enqueue_r = STI_RTP_PKT_R_ENQUEUE_FAIL,
+  };
+  unsigned int bulk = s->bulk;
+  bool send_r = s->ops.num_port > 1;
+  int ret;
 
-  return done ? MTL_TASKLET_ALL_DONE : MTL_TASKLET_HAS_PENDING;
+  ret = tv_burst_begin(s, send_r, bulk, &codes);
+  if (ret < 0) return tv_burst_ret(s, ret);
+
+  struct rte_mbuf* pkts[bulk];
+  struct rte_mbuf* pkts_r[bulk];
+  struct rte_mbuf* pkts_rtp[bulk];
+  unsigned int pkts_bulk = tv_rtp_pkts_bulk(s, bulk);
+
+  ret = tv_rtp_take(s, pkts_rtp, pkts_bulk);
+  if (ret < 0) return tv_burst_ret(s, ret);
+  ret = tv_rtp_alloc_bulk(s, pkts, pkts_r, pkts_rtp, pkts_bulk, send_r, bulk);
+  if (ret < 0) return tv_burst_ret(s, ret);
+  ret = tv_rtp_build_pkts(impl, s, pkts, pkts_r, pkts_rtp, pkts_bulk, send_r, bulk);
+  if (ret < 0) return tv_burst_ret(s, ret);
+  return tv_burst_enqueue(s, pkts, pkts_r, send_r, bulk, &codes);
 }
 
 static int tv_st22_usdt_dump_codestream(struct mtl_main_impl* impl,
@@ -3133,290 +2938,224 @@ static int tv_st22_usdt_dump_codestream(struct mtl_main_impl* impl,
   return 0;
 }
 
-static int tv_tasklet_st22(struct mtl_main_impl* impl,
-                           struct st_tx_video_session_impl* s) {
-  unsigned int bulk = s->bulk;
-  unsigned int n;
+/* out of line to keep its locals off the burst's stack; a refused size calls
+ * notify_frame_done */
+static __rte_noinline int tv_st22_frame_begin(struct mtl_main_impl* impl,
+                                              struct st_tx_video_session_impl* s) {
   int idx = s->idx;
   struct st20_tx_ops* ops = &s->ops;
   struct st22_tx_video_info* st22_info = s->st22_info;
   struct st_tx_video_pacing* pacing = &s->pacing;
+  uint16_t next_frame_idx;
+  struct st22_tx_frame_meta meta;
+  uint64_t tsc_start = 0;
   int ret;
-  bool send_r = false;
-  struct rte_mempool* hdr_pool_p = s->mbuf_mempool_hdr[MTL_SESSION_PORT_P];
-  struct rte_mempool* hdr_pool_r = NULL;
-  struct rte_mempool* chain_pool = s->mbuf_mempool_chain;
-  struct rte_ring* ring_p = s->ring[MTL_SESSION_PORT_P];
-  struct rte_ring* ring_r = NULL;
 
-  if (rte_ring_full(ring_p)) {
-    s->stat_build_ret_code = -STI_ST22_RING_FULL;
-    return MTL_TASKLET_ALL_DONE;
+  tv_init_st22_next_meta(s, &meta);
+  /* Query next frame buffer idx */
+  bool time_measure = mt_sessions_time_measure(impl);
+  if (time_measure) tsc_start = mt_get_tsc(impl);
+  ret = st22_info->get_next_frame(ops->priv, &next_frame_idx, &meta);
+  if (time_measure) {
+    uint32_t delta_us = (mt_get_tsc(impl) - tsc_start) / NS_PER_US;
+    s->stat_max_next_frame_us = RTE_MAX(s->stat_max_next_frame_us, delta_us);
+  }
+  if (ret < 0) { /* no frame ready from app */
+    if (tv_user_busy(s)) dbg("%s(%d), get_next_frame fail %d\n", __func__, idx, ret);
+    return -STI_ST22_APP_GET_FRAME_BUSY;
+  }
+  /* check frame refcnt */
+  struct st_frame_trans* frame = &s->st20_frames[next_frame_idx];
+  int refcnt = rte_atomic32_read(&frame->refcnt);
+  if (refcnt) {
+    err("%s(%d), frame %u refcnt not zero %d\n", __func__, idx, next_frame_idx, refcnt);
+    return -STI_ST22_APP_ERR_TX_FRAME;
+  }
+  /* check code stream size */
+  size_t codestream_size = meta.codestream_size;
+  if ((codestream_size > s->st22_codestream_size) || !codestream_size) {
+    err("%s(%d), invalid codestream size %" PRIu64 ", allowed %" PRIu64 "\n", __func__,
+        idx, codestream_size, s->st22_codestream_size);
+    tv_notify_frame_done(s, next_frame_idx);
+    return -STI_ST22_APP_GET_FRAME_ERR_SIZE;
   }
 
-  if (s->ops.num_port > 1) {
-    send_r = true;
-    hdr_pool_r = s->mbuf_mempool_hdr[MTL_SESSION_PORT_R];
-    ring_r = s->ring[MTL_SESSION_PORT_R];
-  }
+  frame->tx_st22_meta = meta;
+  tv_frame_take(s, frame, next_frame_idx);
+  size_t frame_size = codestream_size + s->st22_box_hdr_length;
+  st22_info->st22_total_pkts = frame_size / s->st20_pkt_len;
+  if (frame_size % s->st20_pkt_len) st22_info->st22_total_pkts++;
+  s->st20_total_pkts = st22_info->st22_total_pkts;
+  st22_info->cur_frame_size = frame_size;
 
-  /* check if any inflight pkts */
-  if (s->inflight[MTL_SESSION_PORT_P][0]) {
-    n = rte_ring_sp_enqueue_bulk(ring_p, (void**)&s->inflight[MTL_SESSION_PORT_P][0],
-                                 bulk, NULL);
-    if (n > 0) {
-      s->inflight[MTL_SESSION_PORT_P][0] = NULL;
-    } else {
-      s->stat_build_ret_code = -STI_ST22_INFLIGHT_ENQUEUE_FAIL;
-      return MTL_TASKLET_ALL_DONE;
+  /* user timestamp control if any */
+  uint64_t required_tai = tv_pacing_required_tai(s, meta.tfmt, meta.timestamp);
+  tv_frame_count_field(s, frame->tx_st22_meta.second_field);
+  tv_sync_pacing_st22(impl, s, required_tai, st22_info->st22_total_pkts,
+                      frame->tx_st22_meta.second_field);
+  frame->tx_st22_meta.tfmt = ST10_TIMESTAMP_FMT_TAI;
+  /* Same reasoning as tv_st20_frame_begin()'s frame->tv_meta.timestamp:
+   * report the instant frame->rtp_timestamp actually came from. */
+  frame->tx_st22_meta.timestamp = tv_update_rtp_time_stamp(s, meta.tfmt, meta.timestamp);
+  frame->tx_st22_meta.epoch = pacing->cur_epochs;
+  frame->tx_st22_meta.rtp_timestamp = pacing->rtp_time_stamp;
+  MT_USDT_ST22_TX_FRAME_NEXT(s->mgr->idx, s->idx, next_frame_idx, frame->addr,
+                             pacing->rtp_time_stamp, codestream_size);
+  /* check if dump USDT enabled */
+  if (MT_USDT_ST22_TX_FRAME_DUMP_ENABLED()) {
+    int period = st_frame_rate(ops->fps) * 5; /* dump every 5s now */
+    if ((s->usdt_frame_cnt % period) == (period / 2)) {
+      tv_st22_usdt_dump_codestream(impl, s, frame, frame_size);
     }
+    s->usdt_frame_cnt++;
+  } else {
+    s->usdt_frame_cnt = 0;
   }
-  if (send_r && s->inflight[MTL_SESSION_PORT_R][0]) {
-    n = rte_ring_sp_enqueue_bulk(ring_r, (void**)&s->inflight[MTL_SESSION_PORT_R][0],
-                                 bulk, NULL);
-    if (n > 0) {
-      s->inflight[MTL_SESSION_PORT_R][0] = NULL;
-    } else {
-      s->stat_build_ret_code = -STI_ST22_INFLIGHT_R_ENQUEUE_FAIL;
-      return MTL_TASKLET_ALL_DONE;
+  dbg("%s(%d), next_frame_idx %d(%d pkts) start\n", __func__, idx, next_frame_idx,
+      s->st20_total_pkts);
+  dbg("%s(%d), codestream_size %" PRId64 "(%d st22 pkts) time_stamp %u\n", __func__, idx,
+      codestream_size, st22_info->st22_total_pkts, pacing->rtp_time_stamp);
+  return 0;
+}
+
+static __rte_always_inline bool tv_st22_frame_wait(struct mtl_main_impl* impl,
+                                                   struct st_tx_video_session_impl* s) {
+  if (s->st20_pkt_idx || ST21_TX_STAT_SENDING_PKTS != s->st20_frame_stat) return false;
+  uint64_t tsc_time_frame_start = s->pacing.tsc_time_frame_start;
+  if (!tsc_time_frame_start) return false;
+  if (mt_get_tsc(impl) < tsc_time_frame_start) return true;
+  s->pacing.tsc_time_frame_start = 0; /* time reach, clear now */
+  return false;
+}
+
+/* fills the bulk with references to each leg's pad, past the codestream (dummy stat) */
+static __rte_always_inline void tv_st22_pad_pkts(struct st_tx_video_session_impl* s,
+                                                 struct rte_mbuf** pkts,
+                                                 struct rte_mbuf** pkts_r, bool send_r,
+                                                 unsigned int bulk) {
+  struct st_tx_video_pacing* pacing = &s->pacing;
+  struct rte_mbuf* pad = s->pad[MTL_SESSION_PORT_P][ST20_PKT_TYPE_NORMAL];
+  struct rte_mbuf* pad_r = s->pad[MTL_SESSION_PORT_R][ST20_PKT_TYPE_NORMAL];
+
+  for (unsigned int i = 0; i < bulk; i++) {
+    dbg("%s(%d), pad on pkt %d\n", __func__, s->idx, s->st20_pkt_idx);
+    pkts[i] = pad;
+    rte_mbuf_refcnt_update(pad, 1);
+    st_tx_mbuf_set_idx(pkts[i], s->st20_pkt_idx);
+    tv_pkt_stamp(pkts[i], pacing);
+
+    if (send_r) {
+      pkts_r[i] = pad_r;
+      rte_mbuf_refcnt_update(pad_r, 1);
+      st_tx_mbuf_set_idx(pkts_r[i], s->st20_pkt_idx);
     }
+
+    tv_pacing_forward(pacing);
+    s->st20_pkt_idx++;
+    s->port_user_stats.stat_pkts_dummy++;
   }
+}
 
-  if (0 == s->st20_pkt_idx) {
-    if (ST21_TX_STAT_WAIT_FRAME == s->st20_frame_stat) {
-      uint16_t next_frame_idx;
-      struct st22_tx_frame_meta meta;
-      uint64_t tsc_start = 0;
+/* builds, stamps and counts the bulk's st22 pkts on each leg (stats); past the
+ * codestream, dummies */
+static __rte_always_inline void tv_st22_build_pkts(struct st_tx_video_session_impl* s,
+                                                   struct rte_mbuf** pkts,
+                                                   struct rte_mbuf** pkts_chain,
+                                                   struct rte_mbuf** pkts_r, bool send_r,
+                                                   unsigned int bulk) {
+  struct st22_tx_video_info* st22_info = s->st22_info;
+  struct st_tx_video_pacing* pacing = &s->pacing;
 
-      tv_init_st22_next_meta(s, &meta);
-      /* Query next frame buffer idx */
-      bool time_measure = mt_sessions_time_measure(impl);
-      if (time_measure) tsc_start = mt_get_tsc(impl);
-      ret = st22_info->get_next_frame(ops->priv, &next_frame_idx, &meta);
-      if (time_measure) {
-        uint32_t delta_us = (mt_get_tsc(impl) - tsc_start) / NS_PER_US;
-        s->stat_max_next_frame_us = RTE_MAX(s->stat_max_next_frame_us, delta_us);
-      }
-      if (ret < 0) { /* no frame ready from app */
-        if (s->stat_user_busy_first) {
-          s->port_user_stats.stat_user_busy++;
-          s->stat_user_busy_first = false;
-          dbg("%s(%d), get_next_frame fail %d\n", __func__, idx, ret);
-        }
-        s->stat_build_ret_code = -STI_ST22_APP_GET_FRAME_BUSY;
-        return MTL_TASKLET_ALL_DONE;
-      }
-      /* check frame refcnt */
-      struct st_frame_trans* frame = &s->st20_frames[next_frame_idx];
-      int refcnt = rte_atomic32_read(&frame->refcnt);
-      if (refcnt) {
-        err("%s(%d), frame %u refcnt not zero %d\n", __func__, idx, next_frame_idx,
-            refcnt);
-        s->stat_build_ret_code = -STI_ST22_APP_ERR_TX_FRAME;
-        return MTL_TASKLET_ALL_DONE;
-      }
-      /* check code stream size */
-      size_t codestream_size = meta.codestream_size;
-      if ((codestream_size > s->st22_codestream_size) || !codestream_size) {
-        err("%s(%d), invalid codestream size %" PRIu64 ", allowed %" PRIu64 "\n",
-            __func__, idx, codestream_size, s->st22_codestream_size);
-        tv_notify_frame_done(s, next_frame_idx);
-        s->stat_build_ret_code = -STI_ST22_APP_GET_FRAME_ERR_SIZE;
-        return MTL_TASKLET_ALL_DONE;
-      }
+  for (unsigned int i = 0; i < bulk; i++) {
+    if (s->st20_pkt_idx >= st22_info->st22_total_pkts) {
+      dbg("%s(%d), pad on pkt %d\n", __func__, s->idx, s->st20_pkt_idx);
+      s->port_user_stats.stat_pkts_dummy++;
+      if (!s->tx_no_chain) rte_pktmbuf_free(pkts_chain[i]);
+      st_tx_mbuf_set_idx(pkts[i], ST_TX_DUMMY_PKT_IDX);
+    } else {
+      if (s->tx_no_chain)
+        tv_build_st22(s, pkts[i]);
+      else
+        tv_build_st22_chain(s, pkts[i], pkts_chain[i]);
+      st_tx_mbuf_set_idx(pkts[i], s->st20_pkt_idx);
+      s->port_user_stats.common.port[MTL_SESSION_PORT_P].build++;
+    }
+    tv_pkt_stamp(pkts[i], pacing);
 
-      s->stat_user_busy_first = true;
-      /* all check fine */
-      frame->tx_st22_meta = meta;
-      rte_atomic32_inc(&frame->refcnt);
-      frame->link_held = false;
-      tv_frame_build_hold(s, frame);
-      size_t frame_size = codestream_size + s->st22_box_hdr_length;
-      st22_info->st22_total_pkts = frame_size / s->st20_pkt_len;
-      if (frame_size % s->st20_pkt_len) st22_info->st22_total_pkts++;
-      s->st20_total_pkts = st22_info->st22_total_pkts;
-      st22_info->cur_frame_size = frame_size;
-      s->st20_frame_idx = next_frame_idx;
-      s->st20_frame_stat = ST21_TX_STAT_SENDING_PKTS;
-
-      /* user timestamp control if any */
-      uint64_t required_tai = tv_pacing_required_tai(s, meta.tfmt, meta.timestamp);
-      if (s->ops.interlaced) {
-        if (frame->tx_st22_meta.second_field) {
-          s->port_user_stats.stat_interlace_second_field++;
-        } else {
-          s->port_user_stats.stat_interlace_first_field++;
-        }
-        /* s->second_field is used to init the next frame */
-        s->second_field = !frame->tx_st22_meta.second_field;
-      }
-      tv_sync_pacing_st22(impl, s, required_tai, st22_info->st22_total_pkts,
-                          frame->tx_st22_meta.second_field);
-      frame->tx_st22_meta.tfmt = ST10_TIMESTAMP_FMT_TAI;
-      /* Same reasoning as tv_tasklet_frame()'s frame->tv_meta.timestamp above:
-       * report the instant frame->rtp_timestamp actually came from. */
-      frame->tx_st22_meta.timestamp =
-          tv_update_rtp_time_stamp(s, meta.tfmt, meta.timestamp);
-      frame->tx_st22_meta.epoch = pacing->cur_epochs;
-      frame->tx_st22_meta.rtp_timestamp = pacing->rtp_time_stamp;
-      MT_USDT_ST22_TX_FRAME_NEXT(s->mgr->idx, s->idx, next_frame_idx, frame->addr,
-                                 pacing->rtp_time_stamp, codestream_size);
-      /* check if dump USDT enabled */
-      if (MT_USDT_ST22_TX_FRAME_DUMP_ENABLED()) {
-        int period = st_frame_rate(ops->fps) * 5; /* dump every 5s now */
-        if ((s->usdt_frame_cnt % period) == (period / 2)) {
-          tv_st22_usdt_dump_codestream(impl, s, frame, frame_size);
-        }
-        s->usdt_frame_cnt++;
+    if (send_r) {
+      if (s->st20_pkt_idx >= st22_info->st22_total_pkts) {
+        st_tx_mbuf_set_idx(pkts_r[i], ST_TX_DUMMY_PKT_IDX);
       } else {
-        s->usdt_frame_cnt = 0;
+        if (s->tx_no_chain)
+          tv_build_st20_redundant(s, pkts_r[i], pkts[i]);
+        else
+          tv_build_st22_redundant_chain(s, pkts_r[i], pkts[i]);
+        st_tx_mbuf_set_idx(pkts_r[i], s->st20_pkt_idx);
+        s->port_user_stats.common.port[MTL_SESSION_PORT_R].build++;
       }
-      dbg("%s(%d), next_frame_idx %d(%d pkts) start\n", __func__, idx, next_frame_idx,
-          s->st20_total_pkts);
-      dbg("%s(%d), codestream_size %" PRId64 "(%d st22 pkts) time_stamp %u\n", __func__,
-          idx, codestream_size, st22_info->st22_total_pkts, pacing->rtp_time_stamp);
-      return MTL_TASKLET_HAS_PENDING;
-    } else if (ST21_TX_STAT_SENDING_PKTS == s->st20_frame_stat) {
-      uint64_t tsc_time_frame_start = s->pacing.tsc_time_frame_start;
-      if (tsc_time_frame_start) {
-        if (mt_get_tsc(impl) < tsc_time_frame_start) {
-          return MTL_TASKLET_ALL_DONE;
-        }
-        s->pacing.tsc_time_frame_start = 0; /* time reach, clear now */
-      }
+      tv_pkt_stamp(pkts_r[i], pacing);
     }
+
+    tv_pacing_forward(pacing);
+    s->st20_pkt_idx++;
   }
+}
+
+/* ends an st22 frame, the next codestream counted */
+static __rte_always_inline void tv_st22_frame_end(struct mtl_main_impl* impl,
+                                                  struct st_tx_video_session_impl* s,
+                                                  bool send_r) {
+  s->st22_info->frame_idx++;
+  tv_frame_end(impl, s, send_r);
+}
+
+static int tv_build_st22_burst(struct mtl_main_impl* impl,
+                               struct st_tx_video_session_impl* s) {
+  static const struct tv_burst_codes codes = {
+      .ring_full = STI_ST22_RING_FULL,
+      .inflight = STI_ST22_INFLIGHT_ENQUEUE_FAIL,
+      .inflight_r = STI_ST22_INFLIGHT_R_ENQUEUE_FAIL,
+      .enqueue = STI_ST22_PKT_ENQUEUE_FAIL,
+      .enqueue_r = STI_ST22_PKT_R_ENQUEUE_FAIL,
+  };
+  unsigned int bulk = s->bulk;
+  bool send_r = s->ops.num_port > 1;
+  int ret;
+
+  ret = tv_burst_begin(s, send_r, bulk, &codes);
+  if (ret < 0) return tv_burst_ret(s, ret);
+  if (tv_frame_needed(s)) {
+    /* the codestream's pkts follow from the next visit */
+    ret = tv_st22_frame_begin(impl, s);
+    return ret < 0 ? tv_burst_ret(s, ret) : MTL_TASKLET_HAS_PENDING;
+  }
+  if (tv_st22_frame_wait(impl, s)) return MTL_TASKLET_ALL_DONE;
 
   struct rte_mbuf* pkts[bulk];
   struct rte_mbuf* pkts_r[bulk];
 
-  if (s->st20_pkt_idx >= st22_info->st22_total_pkts) { /* build pad */
-    struct rte_mbuf* pad = s->pad[MTL_SESSION_PORT_P][ST20_PKT_TYPE_NORMAL];
-    struct rte_mbuf* pad_r = s->pad[MTL_SESSION_PORT_R][ST20_PKT_TYPE_NORMAL];
-
-    for (unsigned int i = 0; i < bulk; i++) {
-      dbg("%s(%d), pad on pkt %d\n", __func__, s->idx, s->st20_pkt_idx);
-      pkts[i] = pad;
-      rte_mbuf_refcnt_update(pad, 1);
-      st_tx_mbuf_set_idx(pkts[i], s->st20_pkt_idx);
-      pacing_set_mbuf_time_stamp(pkts[i], pacing);
-
-      if (send_r) {
-        pkts_r[i] = pad_r;
-        rte_mbuf_refcnt_update(pad_r, 1);
-        st_tx_mbuf_set_idx(pkts_r[i], s->st20_pkt_idx);
-      }
-
-      pacing_forward_cursor(pacing); /* pkt forward */
-      s->st20_pkt_idx++;
-      s->port_user_stats.stat_pkts_dummy++;
-    }
+  if (s->st20_pkt_idx >= s->st22_info->st22_total_pkts) {
+    tv_st22_pad_pkts(s, pkts, pkts_r, send_r, bulk);
   } else {
     struct rte_mbuf* pkts_chain[bulk];
 
-    ret = rte_pktmbuf_alloc_bulk(hdr_pool_p, pkts, bulk);
-    if (ret < 0) {
-      dbg("%s(%d), pkts alloc fail %d\n", __func__, idx, ret);
-      s->stat_build_ret_code = -STI_FRAME_PKT_ALLOC_FAIL;
-      return MTL_TASKLET_ALL_DONE;
-    }
-
-    if (!s->tx_no_chain) {
-      ret = rte_pktmbuf_alloc_bulk(chain_pool, pkts_chain, bulk);
-      if (ret < 0) {
-        dbg("%s(%d), pkts chain alloc fail %d\n", __func__, idx, ret);
-        rte_pktmbuf_free_bulk(pkts, bulk);
-        s->stat_build_ret_code = -STI_FRAME_PKT_ALLOC_CHAIN_FAIL;
-        return MTL_TASKLET_ALL_DONE;
-      }
-    }
-
-    if (send_r) {
-      ret = rte_pktmbuf_alloc_bulk(hdr_pool_r, pkts_r, bulk);
-      if (ret < 0) {
-        dbg("%s(%d), pkts_r alloc fail %d\n", __func__, idx, ret);
-        rte_pktmbuf_free_bulk(pkts, bulk);
-        if (!s->tx_no_chain) rte_pktmbuf_free_bulk(pkts_chain, bulk);
-        s->stat_build_ret_code = -STI_FRAME_PKT_ALLOC_R_FAIL;
-        return MTL_TASKLET_ALL_DONE;
-      }
-    }
-
-    for (unsigned int i = 0; i < bulk; i++) {
-      if (s->st20_pkt_idx >= st22_info->st22_total_pkts) {
-        dbg("%s(%d), pad on pkt %d\n", __func__, s->idx, s->st20_pkt_idx);
-        s->port_user_stats.stat_pkts_dummy++;
-        if (!s->tx_no_chain) rte_pktmbuf_free(pkts_chain[i]);
-        st_tx_mbuf_set_idx(pkts[i], ST_TX_DUMMY_PKT_IDX);
-      } else {
-        if (s->tx_no_chain)
-          tv_build_st22(s, pkts[i]);
-        else
-          tv_build_st22_chain(s, pkts[i], pkts_chain[i]);
-        st_tx_mbuf_set_idx(pkts[i], s->st20_pkt_idx);
-        s->port_user_stats.common.port[MTL_SESSION_PORT_P].build++;
-      }
-      pacing_set_mbuf_time_stamp(pkts[i], pacing);
-
-      if (send_r) {
-        if (s->st20_pkt_idx >= st22_info->st22_total_pkts) {
-          st_tx_mbuf_set_idx(pkts_r[i], ST_TX_DUMMY_PKT_IDX);
-        } else {
-          if (s->tx_no_chain)
-            tv_build_st20_redundant(s, pkts_r[i], pkts[i]);
-          else
-            tv_build_st22_redundant_chain(s, pkts_r[i], pkts[i]);
-          st_tx_mbuf_set_idx(pkts_r[i], s->st20_pkt_idx);
-          s->port_user_stats.common.port[MTL_SESSION_PORT_R].build++;
-        }
-        pacing_set_mbuf_time_stamp(pkts_r[i], pacing);
-      }
-
-      pacing_forward_cursor(pacing); /* pkt forward */
-      s->st20_pkt_idx++;
-    }
+    ret = tv_alloc_bulk(s, pkts, pkts_chain, pkts_r, send_r, bulk);
+    if (ret < 0) return tv_burst_ret(s, ret);
+    tv_st22_build_pkts(s, pkts, pkts_chain, pkts_r, send_r, bulk);
   }
+  ret = tv_burst_enqueue(s, pkts, pkts_r, send_r, bulk, &codes);
 
-  bool done = false;
-  n = rte_ring_sp_enqueue_bulk(ring_p, (void**)&pkts[0], bulk, NULL);
-  if (n == 0) {
-    for (unsigned int i = 0; i < bulk; i++) s->inflight[MTL_SESSION_PORT_P][i] = pkts[i];
-    s->inflight_cnt[MTL_SESSION_PORT_P]++;
-    s->stat_build_ret_code = -STI_ST22_PKT_ENQUEUE_FAIL;
-    done = true;
-  }
-  if (send_r) {
-    n = rte_ring_sp_enqueue_bulk(ring_r, (void**)&pkts_r[0], bulk, NULL);
-    if (n == 0) {
-      for (unsigned int i = 0; i < bulk; i++)
-        s->inflight[MTL_SESSION_PORT_R][i] = pkts_r[i];
-      s->inflight_cnt[MTL_SESSION_PORT_R]++;
-      s->stat_build_ret_code = -STI_ST22_PKT_R_ENQUEUE_FAIL;
-      done = true;
-    }
-  }
+  if (s->st20_pkt_idx >= s->st20_total_pkts) tv_st22_frame_end(impl, s, send_r);
+  return ret;
+}
 
-  if (s->st20_pkt_idx >= s->st20_total_pkts) {
-    dbg("%s(%d), frame %d done with %d pkts\n", __func__, idx, s->st20_frame_idx,
-        s->st20_pkt_idx);
-    /* end of current frame */
-    s->st20_frame_stat = ST21_TX_STAT_WAIT_FRAME;
-    s->st20_pkt_idx = 0;
-    s->port_user_stats.common.port[MTL_SESSION_PORT_P].frames++;
-    if (send_r) s->port_user_stats.common.port[MTL_SESSION_PORT_R].frames++;
-    st22_info->frame_idx++;
-    tv_frame_build_put(s, &s->st20_frames[s->st20_frame_idx]);
-
-    uint64_t frame_end_time = mt_get_tsc(impl);
-    if (frame_end_time > pacing->tsc_time_cursor) {
-      s->port_user_stats.common.stat_exceed_frame_time++;
-      rte_atomic32_inc(&s->cbs_build_timeout);
-      dbg("%s(%d), frame %d build time out %Lfus\n", __func__, idx, s->st20_frame_idx,
-          (frame_end_time - pacing->tsc_time_cursor) / NS_PER_US);
-    }
-  }
-
-  return done ? MTL_TASKLET_ALL_DONE : MTL_TASKLET_HAS_PENDING;
+static void tv_select_build_burst(struct st_tx_video_session_impl* s) {
+  if (s->st22_info)
+    s->build_burst = tv_build_st22_burst;
+  else if (st20_is_frame_type(s->ops.type))
+    s->build_burst = tv_build_st20_burst;
+  else
+    s->build_burst = tv_build_rtp_burst;
 }
 
 /* Frees the pkts the session holds in software. The next frame takes a new epoch, after
@@ -3596,39 +3335,49 @@ static void tv_link_resync(struct mtl_main_impl* impl,
   notice("%s(%d), the next frame starts on a new epoch\n", __func__, s->idx);
 }
 
+/* resyncs or drains the session's legs after a link change */
+static __rte_always_inline void tv_visit_link(struct mtl_main_impl* impl,
+                                              struct st_tx_video_session_impl* s) {
+  if (unlikely(s->tx_link_resync)) tv_link_resync(impl, s);
+  if (unlikely(s->tx_link_drain)) tv_link_drain(impl, s);
+}
+
+static inline void tv_visit_features(struct mtl_main_impl* impl,
+                                     struct st_tx_video_session_impl* s) {
+  if (s->ops.flags & ST20_TX_FLAG_ENABLE_RTCP) tv_visit_rtcp(s);
+  if (s->ops.flags & ST20_TX_FLAG_ENABLE_VSYNC) tv_poll_vsync(impl, s);
+}
+
+static __rte_always_inline int tv_session_visit(struct mtl_main_impl* impl,
+                                                struct st_tx_video_session_impl* s,
+                                                bool time_measure) {
+  uint64_t tsc_s = 0;
+  int ret;
+
+  tv_visit_link(impl, s);
+  if (time_measure) tsc_s = mt_get_tsc(impl);
+  tv_visit_features(impl, s);
+  s->stat_build_ret_code = 0;
+  ret = s->build_burst(impl, s);
+  if (time_measure) {
+    uint64_t delta_ns = mt_get_tsc(impl) - tsc_s;
+    mt_stat_u64_update(&s->stat_time, delta_ns);
+  }
+  return ret;
+}
+
 static int tvs_tasklet_handler(void* priv) {
   struct st_tx_video_sessions_mgr* mgr = priv;
   struct mtl_main_impl* impl = mgr->parent;
   struct st_tx_video_session_impl* s;
   int pending = MTL_TASKLET_ALL_DONE;
-  uint64_t tsc_s = 0;
   bool time_measure = mt_sessions_time_measure(impl);
 
   mgr->build_tsc = mt_get_tsc(impl);
   for (int sidx = 0; sidx < mgr->max_idx; sidx++) {
     s = tx_video_session_dp_get(mgr, sidx);
     if (!s || !s->active) continue;
-    if (unlikely(s->tx_link_resync)) tv_link_resync(impl, s);
-    if (unlikely(s->tx_link_drain)) tv_link_drain(impl, s);
-
-    if (time_measure) tsc_s = mt_get_tsc(impl);
-
-    if (s->ops.flags & ST20_TX_FLAG_ENABLE_RTCP) tv_tasklet_rtcp(s);
-    /* check vsync if it has vsync enabled */
-    if (s->ops.flags & ST20_TX_FLAG_ENABLE_VSYNC) tv_poll_vsync(impl, s);
-
-    s->stat_build_ret_code = 0;
-    if (s->st22_info)
-      pending += tv_tasklet_st22(impl, s);
-    else if (st20_is_frame_type(s->ops.type))
-      pending += tv_tasklet_frame(impl, s);
-    else
-      pending += tv_tasklet_rtp(impl, s);
-
-    if (time_measure) {
-      uint64_t delta_ns = mt_get_tsc(impl) - tsc_s;
-      mt_stat_u64_update(&s->stat_time, delta_ns);
-    }
+    pending += tv_session_visit(impl, s, time_measure);
   }
   tx_video_session_dp_done(mgr);
 
@@ -4684,6 +4433,7 @@ static int tv_attach(struct mtl_main_impl* impl, struct st_tx_video_sessions_mgr
     tv_uinit(s);
     return ret;
   }
+  tv_select_build_burst(s);
 
   ret = tv_init_hw(impl, mgr, s);
   if (ret < 0) {
@@ -5200,6 +4950,11 @@ static int tv_mgr_init(struct mtl_main_impl* impl, struct mtl_sch_impl* sch,
   int i;
 
   RTE_BUILD_BUG_ON(sizeof(struct st_rfc4175_video_hdr) != 62);
+  /* tv_copy_udp_hdr() copies s_hdr as a mt_udp_hdr */
+  RTE_BUILD_BUG_ON(offsetof(struct st_rfc4175_video_hdr, ipv4) !=
+                   offsetof(struct mt_udp_hdr, ipv4));
+  RTE_BUILD_BUG_ON(offsetof(struct st_rfc4175_video_hdr, udp) !=
+                   offsetof(struct mt_udp_hdr, udp));
   RTE_BUILD_BUG_ON(sizeof(struct st_rfc3550_hdr) != 54);
   RTE_BUILD_BUG_ON(sizeof(struct st22_rfc9134_video_hdr) != 58);
   RTE_BUILD_BUG_ON(sizeof(struct st22_boxes) != 60);

@@ -10,7 +10,7 @@
  *     always reconstructs frame->rtp_timestamp via st10_tai_to_media_clk(),
  *     across USER_TIMESTAMP, RTP_TIMESTAMP_EPOCH, rtp_timestamp_delta_us, and
  *     the ST10_TIMESTAMP_FMT_MEDIA_CLK input format -- both at the shared
- *     tv_tasklet_frame() call site and the tv_tasklet_st22() one. The returned
+ *     tv_st20_frame_begin() call site and the tv_st22_frame_begin() one. The returned
  *     instant must track whichever basis actually produced
  *     frame->rtp_timestamp, not unconditionally `pacing->ptp_time_cursor`, or
  *     the two fields would silently disagree.
@@ -456,9 +456,9 @@ TEST_F(St20TxSyncPacingTest, UpdateRtpTimeStampMediaClkZeroSamplingRateDoesNotCr
   EXPECT_EQ(ut_txv_rtp_time_stamp(ctx_), 0u);
 }
 
-// tv_tasklet_st22() (compressed video) has its own, separate call site that
+// tv_st22_frame_begin() (compressed video) has its own, separate call site that
 // assigns frame->tx_st22_meta.timestamp from tv_update_rtp_time_stamp()'s
-// return value -- same shared function as tv_tasklet_frame(), but a distinct
+// return value -- same shared function as tv_st20_frame_begin(), but a distinct
 // line of production code. This repeats the USER_TIMESTAMP + mid-frame TAI
 // scenario from the first test above through that call site, so a regression
 // that only touches one of the two assignments is still caught.
