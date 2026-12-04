@@ -164,6 +164,7 @@ KahawaiTest `St20_rx.no_dma_*_sessions_per_sch` checks the packing on NICs; its 
 Measured on a Xeon 6 6767P (336 MiB L3) with 4 × 100G E830 VFs, 144 × 1080p59.94 at 375 Gb/s on 14 RX cores, 11 a core (RX Video Frame Copy Is Cache-Bound): 512 is clean with stock, NT and per-packet conversion; 1024 is clean with stock (`yuv422p10le` and `v210`) and per-packet, and marginal with NT (2,406 pkts lost in 1 of 3 runs).
 11 a core at 375 Gb/s is measured on that host only. At one port it was also clean on a Xeon 8480+ (33 × 1080p59.94 to `yuv422p10le`, 1024 ring) and on an SNC2 node of a Xeon 6 6767P (36 sessions).
 2048 collapses at 11 a core on 14 cores (20–33 fps), so deeper rings keep 8. On 512, 12 cores were also clean at 12 a core with stock and at 13 with NT, while per-packet at 13 a core lost 36,322 / 281 pkts.
+A frame or slice RX session takes its scheduler at the with-DMA charge and, when the attach gives it no DMA dev, tops up to the no-DMA one with `mt_sch_top_up_quota()`: past the limit when its own charge is the scheduler's only one, as a first request is, so a format whose no-DMA charge passes the limit keeps its scheduler to itself (`St20RxQuotaTopUpTest`).
 With a user `data_quota_mbs_per_sch` an ST20 RX session charges its bandwidth times its ports, with or without DMA.
 
 TX video sessions are placed by quota alone; the round is judged at runtime (`doc/performance/rl_pacing.md`, "Check 2"):

@@ -142,4 +142,34 @@ INSTANTIATE_TEST_SUITE_P(
         HostCase{"GuestOn39QueuesOf105MiB", 105ull << 20, 39, 0, true, 8}),
     [](const testing::TestParamInfo<HostCase>& info) { return info.param.name; });
 
+/* A session that gets no DMA dev tops its charge up to its no-DMA quota, past the limit
+ * when that charge is its scheduler's only one, as a first request is, so the next
+ * session goes to another scheduler. Its with-DMA charge is not its top-up. */
+class St20RxQuotaTopUpTest : public testing::Test {
+ protected:
+  void SetUp() override {
+    ASSERT_EQ(ut20_init(), 0);
+    ASSERT_EQ(0, ut20_rx_create_pair(&r_));
+    ASSERT_GT(r_.wo_dma_quota_mbs[0], r_.limit_mbs);
+    ASSERT_NE(r_.dma_quota_mbs[0], r_.wo_dma_quota_mbs[0] - r_.dma_quota_mbs[0]);
+  }
+  void TearDown() override {
+    for (int i = 0; i < 2; i++) {
+      EXPECT_EQ(0, r_.freed_quota_mbs[i]) << "scheduler " << i;
+      EXPECT_EQ(0, r_.freed_refs[i]) << "scheduler " << i;
+    }
+  }
+  ut20_rx_pair r_ = {};
+};
+
+TEST_F(St20RxQuotaTopUpTest, ASessionAloneTopsUpPastTheLimit) {
+  EXPECT_EQ(0, r_.sch[0]);
+  EXPECT_EQ(r_.wo_dma_quota_mbs[0], r_.quota_mbs[0]);
+}
+
+TEST_F(St20RxQuotaTopUpTest, TheNextSessionGoesToAnotherScheduler) {
+  EXPECT_NE(r_.sch[0], r_.sch[1]);
+  EXPECT_EQ(r_.wo_dma_quota_mbs[1], r_.quota_mbs[1]);
+}
+
 }  // namespace

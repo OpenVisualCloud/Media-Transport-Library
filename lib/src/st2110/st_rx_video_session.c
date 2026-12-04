@@ -4732,7 +4732,7 @@ st20_rx_handle st20_rx_create_with_mask(struct mtl_main_impl* impl,
 
   if (!mt_user_quota_active(impl) && st20_is_frame_type(ops->type) && !s->dma_dev) {
     int extra_quota_mbs = quota_mbs_wo_dma - quota_mbs;
-    ret = mt_sch_add_quota(sch, extra_quota_mbs);
+    ret = mt_sch_top_up_quota(sch, quota_mbs, extra_quota_mbs);
     if (ret >= 0) quota_mbs += extra_quota_mbs;
   }
 

@@ -474,6 +474,20 @@ int ut20_rx_quota_mbs_wo_dma(enum st20_type type, const struct ut20_rx_port* p,
 /* ST_QUOTA_TX1080P_PER_SCH: the 1080p59 bandwidths of the default scheduler quota. */
 int ut20_quota_tx1080p_per_sch(void);
 
+/* Two frame-level ST20 RX sessions st20_rx_create() gives no DMA dev, a 720p59.94 one and
+ * then a 480p25 one, on schedulers whose limit is the sum of their with-DMA charges; then
+ * both freed. */
+struct ut20_rx_pair {
+  int limit_mbs;
+  int dma_quota_mbs[2];    /* the charge each would make with a DMA dev */
+  int wo_dma_quota_mbs[2]; /* and without one */
+  int sch[2];              /* the scheduler each got */
+  int quota_mbs[2];        /* the charge each made */
+  int freed_quota_mbs[2];  /* schedulers 0 and 1 after the frees */
+  int freed_refs[2];
+};
+int ut20_rx_create_pair(struct ut20_rx_pair* r);
+
 /* The RX ring of port, as dev_config_port() sets it; 0 until set. */
 void ut20_ctx_set_nb_rx_desc(ut20_test_ctx* ctx, enum mtl_port port, uint16_t nb_rx_desc);
 /* Port as one without a DPDK PMD (kernel socket, native AF_XDP). */
