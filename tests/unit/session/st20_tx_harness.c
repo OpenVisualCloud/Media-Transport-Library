@@ -716,8 +716,46 @@ static int ut_admin_alarm_cancel(rte_eal_alarm_callback cb_fn, void* cb_arg) {
   }
   return rte_eal_alarm_cancel(cb_fn, cb_arg);
 }
+/* ut_admin_video_migrate_replaced(): the scheduler pick between the admin's scan and its
+ * move, where a free and a create replace the session it picked in its slot */
+static struct mtl_sch_impl* ut_admin_to_sch;
+static enum ut_admin_replace ut_admin_replace_how;
+static struct st_tx_video_session_impl* ut_admin_tx_swap;
+static struct st_rx_video_session_impl* ut_admin_rx_swap;
+static struct mtl_sch_impl* ut_admin_sch_get_by_socket(struct mtl_main_impl* impl,
+                                                       int quota_mbs,
+                                                       enum mt_sch_type type,
+                                                       mt_sch_mask_t mask, int socket) {
+  struct mtl_sch_impl* from = mt_sch_instance(impl, 0);
+  struct st_tx_video_session_impl* tx_s = from->tx_video_mgr.sessions[0];
+  struct st_rx_video_session_impl* rx_s = from->rx_video_mgr.sessions[0];
+
+  if (!ut_admin_to_sch) return mt_sch_get_by_socket(impl, quota_mbs, type, mask, socket);
+  switch (ut_admin_replace_how) {
+    case UT_ADMIN_REPLACE_OTHER:
+      if (ut_admin_tx_swap) from->tx_video_mgr.sessions[0] = ut_admin_tx_swap;
+      if (ut_admin_rx_swap) from->rx_video_mgr.sessions[0] = ut_admin_rx_swap;
+      break;
+    case UT_ADMIN_REPLACE_NO_HANDLE:
+      if (tx_s) tx_s->st20_handle = NULL;
+      if (rx_s) rx_s->st20_handle = NULL;
+      break;
+    case UT_ADMIN_REPLACE_OTHER_QUOTA:
+      if (tx_s) tx_s->st20_handle->quota_mbs++;
+      if (rx_s) rx_s->st20_handle->quota_mbs++;
+      break;
+    case UT_ADMIN_REPLACE_NO_MIGRATE:
+      if (rx_s) rx_s->ops.flags |= ST20_RX_FLAG_DISABLE_MIGRATE;
+      break;
+  }
+  ut_admin_to_sch->data_quota_mbs_total += quota_mbs;
+  rte_atomic32_inc(&ut_admin_to_sch->ref_cnt);
+  return ut_admin_to_sch;
+}
 #define rte_eal_alarm_cancel ut_admin_alarm_cancel
+#define mt_sch_get_by_socket ut_admin_sch_get_by_socket
 #include "mt_admin.c"
+#undef mt_sch_get_by_socket
 #undef rte_eal_alarm_cancel
 
 static void ut_txv_tx_path_uinit(struct ut_txv_ctx* ctx);
@@ -2485,7 +2523,9 @@ static int ut_txv_migration_attempt(ut_txv_ctx* ctx, int timeout_ms) {
   if (!atomic_load(&d.callback_entered)) ret = ETIMEDOUT;
   if (!ret) ret = pthread_create(&watchdog_thread, NULL, ut_txv_migration_watchdog, &d);
   watchdog_started = !ret;
-  if (!ret) ret = tx_video_migrate_to(&ctx->session, source_sch, destination_sch);
+  if (!ret)
+    ret = tx_video_migrate_to(&ctx->session, 0, ctx->handle.quota_mbs, source_sch,
+                              destination_sch);
   atomic_store(&d.migration_done, true);
   atomic_store(&d.abort, true);
 
@@ -5224,6 +5264,82 @@ int ut_admin_video_migrate_busy(bool rx, enum ut_admin_handle handle, bool* pick
   free(rs);
   ut_txv_destroy(ctx);
   return ret;
+}
+
+int ut_admin_video_migrate_replaced(bool rx, enum ut_admin_replace how,
+                                    struct ut_admin_replaced* r) {
+  ut_txv_ctx* ctx = ut_txv_create();
+  struct st_rx_video_session_impl* rs = calloc(2, sizeof(*rs));
+  struct st_tx_video_session_impl* other = calloc(1, sizeof(*other));
+  struct st_rx_video_session_handle_impl rh = {.quota_mbs = 1};
+
+  if (!ctx || !rs || !other) {
+    free(other);
+    free(rs);
+    ut_txv_destroy(ctx);
+    return -ENOMEM;
+  }
+  struct mtl_main_impl* impl = &ctx->impl;
+  struct mtl_sch_impl* from = mt_sch_instance(impl, 0);
+  struct mtl_sch_impl* to = mt_sch_instance(impl, 1);
+  struct st_tx_video_session_impl* s = &ctx->session;
+  /* the session's quota of 1 and one more's on scheduler 0, held by the harness too */
+  ctx->handle.quota_mbs = 1;
+  ctx->handle.sch = from;
+  rh.sch = from;
+  from->data_quota_mbs_total = 2;
+  rte_atomic32_set(&from->active, 1);
+  rte_atomic32_set(&from->ref_cnt, 3);
+  rte_atomic32_set(&from->started, 1);
+  from->tx_video_mgr.parent = impl;
+  to->idx = 1;
+  to->parent = impl;
+  to->qs_seen = UINT64_MAX;
+  rte_atomic32_set(&to->active, 1);
+  rte_atomic32_set(&to->ref_cnt, 1);
+  to->tx_video_init = true;
+  to->rx_video_init = true;
+  to->tx_video_mgr.parent = impl;
+  to->tx_video_mgr.idx = 1;
+  to->rx_video_mgr.parent = impl;
+  to->rx_video_mgr.idx = 1;
+  ut_admin_to_sch = to;
+  ut_admin_replace_how = how;
+  r->migrated = false;
+  if (rx) {
+    rs[0].cpu_busy_score = 100.0;
+    rs[0].st20_handle = &rh;
+    rs[0].parent = &from->rx_video_mgr;
+    from->rx_video_mgr.sessions[0] = &rs[0];
+    from->rx_video_mgr.max_idx = 1;
+    ut_admin_rx_swap = &rs[1];
+    r->ret = admin_rx_video_migrate(impl, &r->migrated);
+    r->slot_kept = from->rx_video_mgr.sessions[0] ==
+                   (how == UT_ADMIN_REPLACE_OTHER ? &rs[1] : &rs[0]);
+    r->moved = to->rx_video_mgr.sessions[0] != NULL;
+  } else {
+    s->cpu_busy_score = 100.0;
+    s->st20_handle = &ctx->handle;
+    s->mgr = &from->tx_video_mgr;
+    from->tx_video_mgr.sessions[0] = s;
+    from->tx_video_mgr.max_idx = 1;
+    ut_admin_tx_swap = other;
+    r->ret = admin_tx_video_migrate(impl, &r->migrated);
+    r->slot_kept =
+        from->tx_video_mgr.sessions[0] == (how == UT_ADMIN_REPLACE_OTHER ? other : s);
+    r->moved = to->tx_video_mgr.sessions[0] != NULL;
+    s->st20_handle = NULL;
+    s->mgr = &ctx->mgr;
+    s->idx = 0;
+  }
+  r->to_quota_mbs = to->data_quota_mbs_total;
+  ut_admin_rx_swap = NULL;
+  ut_admin_tx_swap = NULL;
+  ut_admin_to_sch = NULL;
+  free(other);
+  free(rs);
+  ut_txv_destroy(ctx);
+  return 0;
 }
 
 void ut_txv_control_stats(const ut_txv_ctx* ctx, struct st20_tx_user_stats* stats) {

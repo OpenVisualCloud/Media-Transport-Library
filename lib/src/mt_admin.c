@@ -99,23 +99,27 @@ static inline void tx_video_set_sch(struct st_tx_video_session_impl* s,
     s->st20_handle->sch = sch;
 }
 
-static int tx_video_migrate_to(struct st_tx_video_session_impl* s,
-                               struct mtl_sch_impl* from_sch,
+static int tx_video_migrate_to(struct st_tx_video_session_impl* s, int from_idx,
+                               int quota_mbs, struct mtl_sch_impl* from_sch,
                                struct mtl_sch_impl* to_sch) {
   struct st_tx_video_sessions_mgr* to_tx_mgr = &to_sch->tx_video_mgr;
   int to_midx = to_tx_mgr->idx;
   struct st_tx_video_sessions_mgr* from_tx_mgr = &from_sch->tx_video_mgr;
   int from_midx = from_tx_mgr->idx;
-  int from_idx = s->idx;
 
   mt_pthread_mutex_lock(&to_sch->tx_video_mgr_mutex);
   mt_pthread_mutex_lock(&from_sch->tx_video_mgr_mutex);
-  if (!tx_video_session_get(from_tx_mgr, from_idx)) {
-    err("%s, get session(%d,%d) fail\n", __func__, from_midx, from_idx);
+  struct st_tx_video_session_impl* got = tx_video_session_get(from_tx_mgr, from_idx);
+  /* a free and a create since the scan may have put another session in the slot */
+  if (!got || got != s || (!s->st20_handle && !s->st22_handle) ||
+      tx_video_quota_mbs(s) != quota_mbs) {
+    if (got) tx_video_session_put(from_tx_mgr, from_idx);
+    err("%s, session(%d,%d) gone\n", __func__, from_midx, from_idx);
     mt_pthread_mutex_unlock(&from_sch->tx_video_mgr_mutex);
     mt_pthread_mutex_unlock(&to_sch->tx_video_mgr_mutex);
     return -EIO;
   }
+  float busy = tx_video_session_get_cpu_busy(s);
   int i;
   /* find one empty slot in the new sch */
   for (i = 0; i < ST_SCH_MAX_TX_VIDEO_SESSIONS; i++) {
@@ -135,8 +139,8 @@ static int tx_video_migrate_to(struct st_tx_video_session_impl* s,
   mt_pthread_mutex_unlock(&from_sch->tx_video_mgr_mutex);
   mt_pthread_mutex_unlock(&to_sch->tx_video_mgr_mutex);
 
-  info("%s, session(%d,%d,%f) move to (%d,%d)\n", __func__, from_midx, from_idx,
-       tx_video_session_get_cpu_busy(s), to_midx, i);
+  info("%s, session(%d,%d,%f) move to (%d,%d)\n", __func__, from_midx, from_idx, busy,
+       to_midx, i);
 
   return 0;
 }
@@ -144,6 +148,7 @@ static int tx_video_migrate_to(struct st_tx_video_session_impl* s,
 static int admin_tx_video_migrate(struct mtl_main_impl* impl, bool* migrated) {
   struct st_tx_video_session_impl* busy_s = NULL;
   struct mtl_sch_impl* from_sch = NULL;
+  int busy_idx = 0, quota_mbs = 0;
   int ret;
 
   for (int sch_idx = 0; sch_idx < MT_MAX_SCH_NUM; sch_idx++) {
@@ -161,6 +166,9 @@ static int admin_tx_video_migrate(struct mtl_main_impl* impl, bool* migrated) {
       if ((tx_s->st20_handle || tx_s->st22_handle) &&
           tx_video_session_is_cpu_busy(tx_s)) {
         busy_s_in_sch = tx_s; /* last one as the busy one */
+        busy_idx = j;
+        /* a free may follow the put */
+        quota_mbs = tx_video_quota_mbs(tx_s);
       }
       tx_video_session_put(tx_mgr, j);
     }
@@ -174,16 +182,15 @@ static int admin_tx_video_migrate(struct mtl_main_impl* impl, bool* migrated) {
 
   if (!busy_s) return 0; /* no busy session */
 
-  int quota_mbs = tx_video_quota_mbs(busy_s);
   if (quota_mbs >= from_sch->data_quota_mbs_total) {
     return 0; /* only one video session in this sch */
   }
 
-  dbg("%s, find one busy session(%d,%d)\n", __func__, from_sch->idx, busy_s->idx);
+  dbg("%s, find one busy session(%d,%d)\n", __func__, from_sch->idx, busy_idx);
   struct mtl_sch_impl* to_sch = mt_sch_get_by_socket(
       impl, quota_mbs, from_sch->type, MT_SCH_MASK_ALL, mt_sch_socket_id(from_sch));
   if (!to_sch) {
-    err("%s, no idle sch for session(%d,%d)\n", __func__, from_sch->idx, busy_s->idx);
+    err("%s, no idle sch for session(%d,%d)\n", __func__, from_sch->idx, busy_idx);
     return -EIO;
   }
 
@@ -191,9 +198,9 @@ static int admin_tx_video_migrate(struct mtl_main_impl* impl, bool* migrated) {
   st_tx_video_sessions_sch_init(impl, to_sch); /* ensure video sch context */
   mt_pthread_mutex_unlock(&to_sch->tx_video_mgr_mutex);
 
-  ret = tx_video_migrate_to(busy_s, from_sch, to_sch);
+  ret = tx_video_migrate_to(busy_s, busy_idx, quota_mbs, from_sch, to_sch);
   if (ret < 0) {
-    err("%s, session(%d,%d) migrate to fail\n", __func__, from_sch->idx, busy_s->idx);
+    err("%s, session(%d,%d) migrate to fail\n", __func__, from_sch->idx, busy_idx);
     mt_sch_put(to_sch, quota_mbs); /* put back new sch */
     return ret;
   }
@@ -218,23 +225,27 @@ static inline void rx_video_set_sch(struct st_rx_video_session_impl* s,
 }
 
 static int rx_video_migrate_to(struct mtl_main_impl* impl,
-                               struct st_rx_video_session_impl* s,
-                               struct mtl_sch_impl* from_sch,
+                               struct st_rx_video_session_impl* s, int from_idx,
+                               int quota_mbs, struct mtl_sch_impl* from_sch,
                                struct mtl_sch_impl* to_sch) {
   struct st_rx_video_sessions_mgr* to_rx_mgr = &to_sch->rx_video_mgr;
   int to_midx = to_rx_mgr->idx;
   struct st_rx_video_sessions_mgr* from_rx_mgr = &from_sch->rx_video_mgr;
   int from_midx = from_rx_mgr->idx;
-  int from_idx = s->idx;
 
   mt_pthread_mutex_lock(&to_sch->rx_video_mgr_mutex);
   mt_pthread_mutex_lock(&from_sch->rx_video_mgr_mutex);
-  if (!rx_video_session_get(from_rx_mgr, from_idx)) {
-    err("%s, get session(%d,%d) fail\n", __func__, from_midx, from_idx);
+  struct st_rx_video_session_impl* got = rx_video_session_get(from_rx_mgr, from_idx);
+  /* a free and a create since the scan may have put another session in the slot */
+  if (!got || got != s || (!s->st20_handle && !s->st22_handle) ||
+      rx_video_quota_mbs(s) != quota_mbs || !rx_video_session_can_migrate(s)) {
+    if (got) rx_video_session_put(from_rx_mgr, from_idx);
+    err("%s, session(%d,%d) gone\n", __func__, from_midx, from_idx);
     mt_pthread_mutex_unlock(&from_sch->rx_video_mgr_mutex);
     mt_pthread_mutex_unlock(&to_sch->rx_video_mgr_mutex);
     return -EIO;
   }
+  float busy = rx_video_session_get_cpu_busy(s);
   int i;
   /* find one empty slot in the new sch */
   for (i = 0; i < ST_SCH_MAX_RX_VIDEO_SESSIONS; i++) {
@@ -254,8 +265,8 @@ static int rx_video_migrate_to(struct mtl_main_impl* impl,
   mt_pthread_mutex_unlock(&from_sch->rx_video_mgr_mutex);
   mt_pthread_mutex_unlock(&to_sch->rx_video_mgr_mutex);
 
-  info("%s, session(%d,%d,%f) move to (%d,%d)\n", __func__, from_midx, from_idx,
-       rx_video_session_get_cpu_busy(s), to_midx, i);
+  info("%s, session(%d,%d,%f) move to (%d,%d)\n", __func__, from_midx, from_idx, busy,
+       to_midx, i);
 
   return 0;
 }
@@ -263,6 +274,7 @@ static int rx_video_migrate_to(struct mtl_main_impl* impl,
 static int admin_rx_video_migrate(struct mtl_main_impl* impl, bool* migrated) {
   struct st_rx_video_session_impl* busy_s = NULL;
   struct mtl_sch_impl* from_sch = NULL;
+  int busy_idx = 0, quota_mbs = 0;
   int ret;
 
   for (int sch_idx = 0; sch_idx < MT_MAX_SCH_NUM; sch_idx++) {
@@ -280,6 +292,9 @@ static int admin_rx_video_migrate(struct mtl_main_impl* impl, bool* migrated) {
       if ((rx_s->st20_handle || rx_s->st22_handle) &&
           rx_video_session_can_migrate(rx_s) && rx_video_session_is_cpu_busy(rx_s)) {
         busy_s_in_sch = rx_s; /* last one as the busy one */
+        busy_idx = j;
+        /* a free may follow the put */
+        quota_mbs = rx_video_quota_mbs(rx_s);
       }
       rx_video_session_put(rx_mgr, j);
     }
@@ -293,16 +308,15 @@ static int admin_rx_video_migrate(struct mtl_main_impl* impl, bool* migrated) {
 
   if (!busy_s) return 0; /* no busy session */
 
-  int quota_mbs = rx_video_quota_mbs(busy_s);
   if (quota_mbs >= from_sch->data_quota_mbs_total) {
     return 0; /* only one video session in this sch */
   }
 
-  dbg("%s, find one busy session(%d,%d)\n", __func__, from_sch->idx, busy_s->idx);
+  dbg("%s, find one busy session(%d,%d)\n", __func__, from_sch->idx, busy_idx);
   struct mtl_sch_impl* to_sch = mt_sch_get_by_socket(
       impl, quota_mbs, from_sch->type, MT_SCH_MASK_ALL, mt_sch_socket_id(from_sch));
   if (!to_sch) {
-    err("%s, no idle sch for session(%d,%d)\n", __func__, from_sch->idx, busy_s->idx);
+    err("%s, no idle sch for session(%d,%d)\n", __func__, from_sch->idx, busy_idx);
     return -EIO;
   }
 
@@ -310,9 +324,9 @@ static int admin_rx_video_migrate(struct mtl_main_impl* impl, bool* migrated) {
   st_rx_video_sessions_sch_init(impl, to_sch); /* ensure video sch context */
   mt_pthread_mutex_unlock(&to_sch->rx_video_mgr_mutex);
 
-  ret = rx_video_migrate_to(impl, busy_s, from_sch, to_sch);
+  ret = rx_video_migrate_to(impl, busy_s, busy_idx, quota_mbs, from_sch, to_sch);
   if (ret < 0) {
-    err("%s, session(%d,%d) migrate fail\n", __func__, from_sch->idx, busy_s->idx);
+    err("%s, session(%d,%d) migrate fail\n", __func__, from_sch->idx, busy_idx);
     mt_sch_put(to_sch, quota_mbs); /* put back new sch */
     return ret;
   }
