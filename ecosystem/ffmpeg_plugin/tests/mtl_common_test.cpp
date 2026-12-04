@@ -180,6 +180,7 @@ TEST_F(FfmpegMtlCommonTest, SessionSecondPortOverridesCompactedDevicePort) {
   dev_args.port[MTL_PORT_7] = const_cast<char*>("0000:07:00.0");
   StTxSessionPortArgs args = {};
   args.port[MTL_SESSION_PORT_R] = const_cast<char*>("0000:07:00.0");
+  args.dip[MTL_SESSION_PORT_R] = const_cast<char*>("239.1.1.2");
   st_tx_port port = {};
 
   ASSERT_EQ(port.num_port, 0);
@@ -1053,6 +1054,39 @@ TEST_F(FfmpegMtlCommonTest, TxSessionRejectsSelectedPrimaryWithImplicitRedundant
 
   EXPECT_EQ(ut_ffmpeg_parse_tx_port(&output.devArgs, &output.portArgs, &port),
             AVERROR(EINVAL));
+}
+
+TEST_F(FfmpegMtlCommonTest, TxSessionRejectsRedundantPortWithoutRedundantIp) {
+  FfmpegOptionContext output = ThreeLoadedPortsOutput();
+  ASSERT_TRUE(SetTxOption(&output, "r_tx_port", "0000:02:00.0"));
+  st_tx_port port = {};
+
+  EXPECT_EQ(ut_ffmpeg_parse_tx_port(&output.devArgs, &output.portArgs, &port),
+            AVERROR(EINVAL));
+}
+
+TEST_F(FfmpegMtlCommonTest, TxSessionRejectsSamePortForPrimaryAndRedundant) {
+  {
+    SCOPED_TRACE("p_tx_port == r_tx_port");
+    FfmpegOptionContext output = ThreeLoadedPortsOutput();
+    output.portArgs.dip[MTL_SESSION_PORT_R] = const_cast<char*>("239.1.1.2");
+    ASSERT_TRUE(SetTxOption(&output, "p_tx_port", "0000:02:00.0"));
+    ASSERT_TRUE(SetTxOption(&output, "r_tx_port", "0000:02:00.0"));
+    st_tx_port port = {};
+
+    EXPECT_EQ(ut_ffmpeg_parse_tx_port(&output.devArgs, &output.portArgs, &port),
+              AVERROR(EINVAL));
+  }
+  {
+    SCOPED_TRACE("r_tx_port is the default primary port");
+    FfmpegOptionContext output = ThreeLoadedPortsOutput();
+    output.portArgs.dip[MTL_SESSION_PORT_R] = const_cast<char*>("239.1.1.2");
+    ASSERT_TRUE(SetTxOption(&output, "r_tx_port", "0000:01:00.0"));
+    st_tx_port port = {};
+
+    EXPECT_EQ(ut_ffmpeg_parse_tx_port(&output.devArgs, &output.portArgs, &port),
+              AVERROR(EINVAL));
+  }
 }
 
 TEST_F(FfmpegMtlCommonTest, TxSessionSendsOnBothSelectedPorts) {
