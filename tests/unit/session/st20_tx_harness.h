@@ -997,6 +997,48 @@ int ut_admin_polls_after_early_wake(int timeout_ms);
  * einprogress_count calls; returns the total cancel calls made. */
 int ut_admin_uinit_alarm_cancel_calls(int einprogress_count);
 
+/* ── build oracle ──────────────────────────────────────────────────────── */
+/* Runs one frame of the production builder tasklet, tvs_tasklet_handler(), with the
+ * pkts it builds collected from the leg rings instead of sent. */
+enum ut_txv_oracle_kind {
+  UT_TXV_ORACLE_FRAME, /* tv_tasklet_frame(): st20 frame level */
+  UT_TXV_ORACLE_RTP,   /* tv_tasklet_rtp(): app pkts of an RTP-level frame */
+  UT_TXV_ORACLE_ST22,  /* tv_tasklet_st22(): a codestream of st22 frame level */
+};
+
+struct ut_txv_oracle_cfg {
+  enum ut_txv_oracle_kind kind;
+  enum st20_packing packing; /* frame */
+  enum st20_fmt fmt;         /* frame */
+  uint32_t width, height;    /* frame */
+  uint32_t line_pad;         /* frame: st20_linesize - st20_bytes_in_line */
+  uint32_t rtp_pkts;         /* rtp: app pkts of the frame */
+  uint32_t codestream;       /* st22: bytes */
+  int num_port;
+  bool no_chain, direct_chain, interlaced, second_field, multi_src_port, sw_cksum,
+      page_table;
+};
+
+#define UT_TXV_ORACLE_PKT_MAX (1600)
+#define UT_TXV_ORACLE_HDR_LEN (42) /* eth + ipv4 + udp */
+
+struct ut_txv_oracle_pkt {
+  uint16_t len;  /* all segments linearised */
+  uint64_t meta; /* FNV-1a of the mbuf fields the transmitter reads */
+  uint8_t data[UT_TXV_ORACLE_PKT_MAX];
+};
+
+struct ut_txv_oracle_out {
+  uint32_t n[2];
+  struct ut_txv_oracle_pkt* pkt[2];
+  uint8_t hdr[2][UT_TXV_ORACLE_HDR_LEN]; /* s_hdr of the legs */
+  uint64_t state; /* FNV-1a of the builder stats, next seq and pkt idx, frame refcounts */
+};
+
+int ut_txv_oracle_run(ut_txv_ctx* ctx, const struct ut_txv_oracle_cfg* cfg,
+                      struct ut_txv_oracle_out* out);
+void ut_txv_oracle_release(struct ut_txv_oracle_out* out);
+
 #ifdef __cplusplus
 }
 #endif
