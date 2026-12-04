@@ -397,8 +397,6 @@ TEST_F(St20TxQueueRecoveryTest, LinkReleaseHeldKeepsPinsWhenEveryShInfoIsBusy) {
   EXPECT_EQ(ut_txv_recovery_sh_cur_count(ctx_), 2u);
 }
 
-/* once port 0 recovery fails fatally, the transmitter skips port 1 recovery and later
- * pacing calls on the dead session */
 /* the transmitter recovers the leg in its visit and paces it from the next one; the
  * other leg paces in both */
 TEST_F(St20TxQueueRecoveryTest, TransmitterPacesTheOtherLegWhileOneRecovers) {
@@ -409,6 +407,8 @@ TEST_F(St20TxQueueRecoveryTest, TransmitterPacesTheOtherLegWhileOneRecovers) {
   EXPECT_EQ(pacing_calls, 3);
 }
 
+/* once port 0 recovery fails fatally, the transmitter skips port 1 recovery and later
+ * pacing calls on the dead session */
 TEST_F(St20TxQueueRecoveryTest,
        TransmitterStopsAfterFatalRecoveryWithoutRunningOtherLeg) {
   ut_txv_recovery_set_sh_info(ctx_, 1, ut_txv_frame_sh_info_max() - 1);
