@@ -154,34 +154,42 @@ def verify_dma_device(host, pci_address: str) -> Optional[DMADevice]:
         return None
 
 
+def _log_idxd_unbind_refused(host, pci_address: str) -> None:
+    """Log an actionable error when a DMA device is still bound to idxd."""
+    logger.error(
+        f"Refuse to unbind DMA {pci_address} from idxd on {host.name}. "
+        f"Runtime idxd unbind can trigger a kernel Oops "
+        f"(idxd_device_evl_free, CVE-2026-31440). "
+        f"Blacklist idxd, idxd_bus, and iaa_crypto in "
+        f"/etc/modprobe.d/blacklist-idxd.conf and reboot {host.name}."
+    )
+
+
 def _prepare_idxd_for_unbind(host) -> bool:
-    """Prepare Intel DSA/IAA subsystem for safe device unbinding.
+    """Prepare the host for safe Intel DSA binding to vfio-pci.
 
-    The idxd kernel driver on certain kernels (e.g. 6.8.0-100-generic) has a
-    use-after-free bug in idxd_remove → idxd_conf_device_release → __slab_free
-    that causes a segfault when any DSA device is unbound from idxd.
+    Runtime unbind or removal of the idxd kernel driver can trigger a kernel
+    NULL pointer dereference Oops in idxd_device_evl_free (CVE-2026-31440) or
+    a use-after-free in idxd_remove, which taints the kernel with TAINT_DIE.
+    Do not unbind devices from idxd or remove idxd modules at runtime.
 
-    Additionally, vfio-pci has a built-in denylist that includes Intel DSA
-    (8086:0b25), requiring disable_denylist=1 to allow binding.
+    Also, vfio-pci has a built-in denylist that includes Intel DSA
+    (8086:0b25), so vfio-pci needs disable_denylist=1.
 
-    Strategy:
-    1. Blacklist idxd modules (persistent across reboots)
-    2. Disable all DSA/IAA workqueues via sysfs bus unbind
-    3. Disable all DSA/IAA devices via sysfs bus unbind
-    4. Remove idxd module chain (avoids per-device unbind segfault)
-    5. Configure vfio-pci denylist
+    Steps:
+    1. Blacklist idxd modules in /etc/modprobe.d/blacklist-idxd.conf.
+    2. Check whether idxd is loaded and warn if a reboot is required.
+    3. Configure vfio-pci with disable_denylist=1.
 
-    Returns True if idxd modules were successfully removed (all DSA devices
-    will have driver=none and can be bound to vfio-pci safely).
+    Returns True if idxd is not loaded and DSA devices can bind safely.
     """
-    # Blacklist idxd modules so they don't reload after reboot
+    # Blacklist idxd modules so they do not reload after reboot.
     host.connection.execute_command(
         'echo -e "blacklist iaa_crypto\\nblacklist idxd\\nblacklist idxd_bus" '
         "| sudo tee /etc/modprobe.d/blacklist-idxd.conf >/dev/null 2>&1 || true",
         shell=True,
     )
 
-    # Check if idxd is loaded — if not, skip the disable/rmmod dance
     result = host.connection.execute_command(
         "lsmod | grep -q '^idxd ' && echo loaded || echo not_loaded",
         shell=True,
@@ -190,64 +198,17 @@ def _prepare_idxd_for_unbind(host) -> bool:
         result.stdout.strip() if result and result.stdout else ""
     ) == "loaded"
 
-    modules_removed = False
     if idxd_loaded:
-        # Disable all DSA/IAA workqueues (unbind from bus driver)
-        # This releases refcounts so modules can be removed cleanly
-        host.connection.execute_command(
-            "for wq in $(ls /sys/bus/dsa/drivers/dsa/ 2>/dev/null | grep '^wq'); do "
-            "  echo $wq | sudo tee /sys/bus/dsa/drivers/dsa/unbind 2>/dev/null; "
-            "done; "
-            "for wq in $(ls /sys/bus/dsa/drivers/crypto/ 2>/dev/null | grep '^wq'); do "
-            "  echo $wq | sudo tee /sys/bus/dsa/drivers/crypto/unbind 2>/dev/null; "
-            "done; "
-            "for wq in $(ls /sys/bus/dsa/drivers/user/ 2>/dev/null | grep '^wq'); do "
-            "  echo $wq | sudo tee /sys/bus/dsa/drivers/user/unbind 2>/dev/null; "
-            "done",
-            shell=True,
-            timeout=30,
-            expected_return_codes=None,
+        logger.warning(
+            f"Kernel driver idxd is loaded on {host.name}. "
+            f"Skip runtime unbind and module removal to avoid a kernel Oops "
+            f"(idxd_device_evl_free, CVE-2026-31440). "
+            f"Wrote /etc/modprobe.d/blacklist-idxd.conf. "
+            f"Reboot {host.name} to release DSA devices."
         )
 
-        # Disable all DSA and IAA devices (unbind from idxd bus driver)
-        host.connection.execute_command(
-            "for dev in $(ls /sys/bus/dsa/drivers/idxd/ 2>/dev/null "
-            "  | grep -E '^(dsa|iax)'); do "
-            "  echo $dev | sudo tee /sys/bus/dsa/drivers/idxd/unbind 2>/dev/null; "
-            "done",
-            shell=True,
-            timeout=30,
-            expected_return_codes=None,
-        )
-
-        # Remove idxd module chain (cleanly unbinds all PCI devices from idxd)
-        # This avoids the per-device unbind segfault in idxd_remove
-        result = host.connection.execute_command(
-            "sudo modprobe -r iaa_crypto 2>&1; "
-            "sudo modprobe -r idxd 2>&1; "
-            "sudo modprobe -r idxd_bus 2>&1; "
-            "lsmod | grep -q '^idxd ' && echo still_loaded || echo removed",
-            shell=True,
-            timeout=30,
-            expected_return_codes=None,
-        )
-        status = (
-            result.stdout.strip().split("\n")[-1] if result and result.stdout else ""
-        )
-        modules_removed = status == "removed"
-
-        if modules_removed:
-            logger.info(
-                f"idxd modules removed on {host.name} — " "DSA devices now unbound"
-            )
-        else:
-            logger.warning(
-                f"Could not remove idxd modules on {host.name} (modules in use). "
-                f"Per-device unbind may segfault on buggy kernels."
-            )
-
-    # Reload vfio-pci with denylist disabled (DSA 8086:0b25 is on the denylist)
-    # Only reload if denylist is currently enabled to avoid disrupting VFs
+    # Reload vfio-pci with denylist disabled (DSA 8086:0b25 is on the denylist).
+    # Reload only when the denylist is enabled so active VFs are not disrupted.
     result = host.connection.execute_command(
         "cat /sys/module/vfio_pci/parameters/disable_denylist 2>/dev/null || echo N",
         shell=True,
@@ -263,14 +224,14 @@ def _prepare_idxd_for_unbind(host) -> bool:
             shell=True,
         )
 
-    # Make disable_denylist persistent across reboots
+    # Make disable_denylist persistent across reboots.
     host.connection.execute_command(
         'echo "options vfio-pci disable_denylist=1" '
         "| sudo tee /etc/modprobe.d/vfio-pci-denylist.conf >/dev/null 2>&1 || true",
         shell=True,
     )
 
-    return modules_removed
+    return not idxd_loaded
 
 
 def _current_driver(host, pci_address: str) -> str:
@@ -302,7 +263,11 @@ def _sysfs_bind_vfio(host, pci_address: str) -> bool:
     if current_drv == "vfio-pci":
         return True
 
-    # Set driver_override so the device will only match vfio-pci
+    if current_drv == "idxd":
+        _log_idxd_unbind_refused(host, pci_address)
+        return False
+
+    # Set driver_override so the device matches only vfio-pci.
     result = host.connection.execute_command(
         f'echo "vfio-pci" | sudo tee /sys/bus/pci/devices/{pci_address}/driver_override '
         f">/dev/null 2>&1; echo $?",
@@ -314,10 +279,8 @@ def _sysfs_bind_vfio(host, pci_address: str) -> bool:
         logger.debug(f"Could not set driver_override for {pci_address}: rc={rc}")
         return False
 
-    # Unbind from current driver only if one is bound
-    # Skip for driver=none — unbinding a device whose driver was force-removed
-    # can trigger kernel segfaults (e.g. idxd use-after-free)
-    if current_drv not in ("none", "vfio-pci"):
+    # Unbind from the current non-idxd kernel driver before binding vfio-pci.
+    if current_drv != "none":
         result = host.connection.execute_command(
             f"echo {pci_address} | sudo tee "
             f"/sys/bus/pci/devices/{pci_address}/driver/unbind >/dev/null 2>&1; echo $?",
@@ -325,7 +288,13 @@ def _sysfs_bind_vfio(host, pci_address: str) -> bool:
             timeout=15,
             expected_return_codes=None,
         )
-        # Segfault/timeout in tee is tolerable; device may end up unbound anyway
+        unbind_rc = result.stdout.strip() if result and result.stdout else "1"
+        if unbind_rc != "0":
+            logger.error(
+                f"Failed to unbind DMA {pci_address} from {current_drv} "
+                f"on {host.name}: rc={unbind_rc}"
+            )
+            return False
 
     # Bind directly to vfio-pci driver (avoids drivers_probe which can hang)
     host.connection.execute_command(
@@ -355,19 +324,24 @@ def bind_dma_to_vfio(host, pci_address: str) -> bool:
     try:
         host.connection.execute_command("sudo modprobe vfio-pci", shell=True)
 
-        # Check if already bound to vfio-pci
-        if _current_driver(host, pci_address) != "vfio-pci":
+        # Check if already bound to vfio-pci.
+        current_drv = _current_driver(host, pci_address)
+        if current_drv != "vfio-pci":
             logger.info(f"Binding DMA {pci_address} to vfio-pci on {host.name}")
 
-            # Prepare idxd subsystem once per host: disable workqueues, rmmod,
-            # configure vfio-pci denylist.  Cached to avoid redundant work
-            # when binding multiple DMA devices in a loop.
+            # Write idxd blacklist and configure vfio-pci denylist once per host.
             if not getattr(host, "_idxd_prepared", False):
                 _prepare_idxd_for_unbind(host)
                 host._idxd_prepared = True
 
-            # Try manual sysfs bind first (avoids dpdk-devbind.py kernel crashes)
+            if current_drv == "idxd":
+                _log_idxd_unbind_refused(host, pci_address)
+                return False
+
+            # Try manual sysfs bind first before falling back to dpdk-devbind.py.
             if not _sysfs_bind_vfio(host, pci_address):
+                if _current_driver(host, pci_address) == "idxd":
+                    return False
                 logger.debug(
                     f"sysfs bind failed for {pci_address}, " "trying dpdk-devbind.py"
                 )
