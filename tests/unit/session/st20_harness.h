@@ -58,7 +58,7 @@ void ut20_ctx_destroy(ut20_test_ctx* ctx);
  * handler. `seq` is the RTP sequence number, `ts` the RTP timestamp,
  * `line_num/line_offset/line_length` describe the row covered.
  * Returns the production handler's return code (0 = accepted, < 0 = error
- * reason; see `rv_handle_frame_pkt`). */
+ * reason; see `rv_handle_st20_pkt`). */
 int ut20_feed_pkt(ut20_test_ctx* ctx, uint32_t seq, uint32_t ts, uint16_t line_num,
                   uint16_t line_offset, uint16_t line_length, enum mtl_session_port port);
 
@@ -268,8 +268,8 @@ void ut20_invoke_rv_stat(ut20_test_ctx* ctx);
 void ut20_ctx_enable_dma(ut20_test_ctx* ctx);
 void ut20_dma_set_stalled(ut20_test_ctx* ctx, bool stalled);
 /* End the current burst as the RX tasklet does (submit queued copies), then run one
- * rv_pkt_rx_tasklet() pass, which reaps completions with no packets to receive. */
-void ut20_rx_tasklet_pass(ut20_test_ctx* ctx);
+ * rv_session_visit() pass, which reaps completions with no packets to receive. */
+void ut20_session_visit(ut20_test_ctx* ctx);
 /* copies the session handed to the DMA engine */
 uint64_t ut20_dma_copies(const ut20_test_ctx* ctx);
 /* completion polls the session made on the DMA engine */
@@ -489,7 +489,7 @@ int ut20_ctx_attach_st20(ut20_test_ctx* ctx, bool auto_detect, uint32_t width,
 int ut20_ctx_attach_st20_frame(ut20_test_ctx* ctx, uint32_t flags, uint32_t width,
                                uint32_t height, enum st_fps fps);
 
-/* ── whole-stream feeding through rv_handle_mbuf() ────────────────────── */
+/* ── whole-stream feeding through rv_burst() ──────────────────────────── */
 
 #define UT20_MAX_BURST 128
 #define UT20_MAX_DELIVERIES 32
@@ -517,7 +517,7 @@ struct ut20_pkt {
   uint8_t marker;
 };
 
-/* Feed the packets in order through rv_handle_mbuf(), in bursts of at most `burst`
+/* Feed the packets in order through rv_burst(), in bursts of at most `burst`
  * (<= UT20_MAX_BURST) consecutive packets of one port. Returns the sum of the burst
  * return values, or -errno when an mbuf cannot be built. */
 int ut20_feed_burst(ut20_test_ctx* ctx, const struct ut20_pkt* pkts, int n, int burst);
@@ -525,7 +525,7 @@ int ut20_feed_burst(ut20_test_ctx* ctx, const struct ut20_pkt* pkts, int n, int 
 /* ST 2110-22: nb_frames frames of pkts_per_frame packets of payload_len bytes (<= 1024),
  * packet idx carrying (uint8_t)(idx + j), the marker on the last of each frame, rtp
  * timestamps ts + 3003 * frame and sequence numbers from first_seq, fed through
- * rv_handle_mbuf() in bursts. Needs ut20_ctx_attach_st22(). */
+ * rv_burst() in bursts. Needs ut20_ctx_attach_st22(). */
 int ut20_feed_st22_burst(ut20_test_ctx* ctx, uint32_t first_seq, uint32_t ts,
                          int nb_frames, int pkts_per_frame, uint16_t payload_len,
                          int burst);
@@ -583,6 +583,23 @@ const struct ut20_slice_event* ut20_slice_event_get(const ut20_test_ctx* ctx, in
 /* the session's whole port_user_stats */
 void ut20_user_stats(const ut20_test_ctx* ctx, struct st20_rx_user_stats* out);
 uint32_t ut20_redundant_error_cnt(const ut20_test_ctx* ctx, enum mtl_session_port port);
+/* the burst function rv_burst() calls: "plain_st20", "st20", "st22", "rtp",
+ * "hdr_split", "detect", "detect_err", or NULL if none is set */
+const char* ut20_handle_burst(const ut20_test_ctx* ctx);
+/* mark the session header split, as a NIC that splits would, select its burst function
+ * again with rv_select_handle_burst() and return it as ut20_handle_burst() does */
+const char* ut20_reselect_hdr_split(ut20_test_ctx* ctx);
+/* Header split on port P, as rv_init_hdr_split() sets it up: frames of pkts_per_frame
+ * packets of ST_VIDEO_BPM_SIZE bytes whose payloads the nic writes in place into a
+ * harness buffer; pool_ready false is a session whose header split pool is not ready. */
+int ut20_ctx_enable_hdr_split(ut20_test_ctx* ctx, int pkts_per_frame, bool pool_ready);
+/* Feed one header split packet through rv_burst(): its header in the first
+ * segment, its payload (data_len or row_length bytes of fill + j) in a second one at
+ * payload place `place` of the buffer. Returns rv_burst()'s result. */
+int ut20_feed_hdr_split_pkt(ut20_test_ctx* ctx, const struct ut20_pkt* p, int place);
+/* The payload at place `place` of the header split buffer, where a frame that starts at
+ * place 0 holds its packet `place`. */
+const uint8_t* ut20_hdr_split_payload(const ut20_test_ctx* ctx, int place);
 
 /* ── optional features ────────────────────────────────────────────────── */
 

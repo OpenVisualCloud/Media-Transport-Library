@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: BSD-3-Clause
  * Copyright(c) 2026 Intel Corporation
  *
- * First-pkt index derivation in rv_handle_frame_pkt (ST 2110-20 frame path), the
+ * First-pkt index derivation in rv_handle_st20_pkt (ST 2110-20 frame path), the
  * ST20 twin of the ST22 pkt_counter hole in st22_pkt_counter_test.cpp. The
  * seq_id branch bounds its bitmap index; the first-pkt branch of the same
  * function derives one from `offset / payload_length` -- both wire-controlled --

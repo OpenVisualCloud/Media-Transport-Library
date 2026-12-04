@@ -3,7 +3,7 @@
 /**
  * @file st20_rx_frame_fuzz.c
  *
- * Sends each input as one packet to rv_handle_frame_pkt(), the RX path of an
+ * Sends each input as one packet to rv_handle_st20_pkt(), the RX path of an
  * ST 2110-20 session of the type ST20_TYPE_FRAME_LEVEL (640x480, YUV 4:2:2 8-bit,
  * BPM).
  *
@@ -239,7 +239,7 @@ int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
   mbuf->data_len = pkt_size;
   mbuf->pkt_len = pkt_size;
 
-  rv_handle_frame_pkt(&g_session, mbuf, MTL_SESSION_PORT_P, true);
+  rv_handle_st20_pkt(&g_session, mbuf, MTL_SESSION_PORT_P, true);
   rte_pktmbuf_free(mbuf);
   return 0;
 }
