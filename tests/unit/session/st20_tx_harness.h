@@ -1007,6 +1007,17 @@ void ut_txv_check_cached_pacing(long double trs, uint32_t warm_pkts, uint64_t* o
                                 uint64_t* out_near, uint64_t out_tx[5]);
 
 /* ── admin thread ─────────────────────────────────────────────────────── */
+/* the handle a video session's create stores, last */
+enum ut_admin_handle {
+  UT_ADMIN_NO_HANDLE,
+  UT_ADMIN_ST20_HANDLE,
+  UT_ADMIN_ST22_HANDLE,
+};
+/* admin_tx_video_migrate(), or admin_rx_video_migrate() when rx, over a started
+ * scheduler 0 holding one CPU-busy video session with that handle. Sets *picked to
+ * whether it took the session as the one to move; returns its result, -EEXIST if it
+ * moved it. */
+int ut_admin_video_migrate_busy(bool rx, enum ut_admin_handle handle, bool* picked);
 /* The admin thread of a new instance, started after its wake signal came: the link polls
  * it ran by timeout_ms. */
 int ut_admin_polls_after_early_wake(int timeout_ms);

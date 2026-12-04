@@ -157,7 +157,9 @@ static int admin_tx_video_migrate(struct mtl_main_impl* impl, bool* migrated) {
     for (int j = 0; j < tx_mgr->max_idx; j++) {
       struct st_tx_video_session_impl* tx_s = tx_video_session_get(tx_mgr, j);
       if (!tx_s) continue;
-      if (tx_video_session_is_cpu_busy(tx_s)) {
+      /* a create publishes the session, then stores its handle under this lock */
+      if ((tx_s->st20_handle || tx_s->st22_handle) &&
+          tx_video_session_is_cpu_busy(tx_s)) {
         busy_s_in_sch = tx_s; /* last one as the busy one */
       }
       tx_video_session_put(tx_mgr, j);
@@ -274,7 +276,9 @@ static int admin_rx_video_migrate(struct mtl_main_impl* impl, bool* migrated) {
     for (int j = 0; j < rx_mgr->max_idx; j++) {
       struct st_rx_video_session_impl* rx_s = rx_video_session_get(rx_mgr, j);
       if (!rx_s) continue;
-      if (rx_video_session_can_migrate(rx_s) && rx_video_session_is_cpu_busy(rx_s)) {
+      /* a create publishes the session, then stores its handle under this lock */
+      if ((rx_s->st20_handle || rx_s->st22_handle) &&
+          rx_video_session_can_migrate(rx_s) && rx_video_session_is_cpu_busy(rx_s)) {
         busy_s_in_sch = rx_s; /* last one as the busy one */
       }
       rx_video_session_put(rx_mgr, j);

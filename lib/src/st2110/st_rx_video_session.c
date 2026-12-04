@@ -4746,7 +4746,10 @@ st20_rx_handle st20_rx_create_with_mask(struct mtl_main_impl* impl,
   s_impl->sch = sch;
   s_impl->impl = s;
   s_impl->quota_mbs = quota_mbs;
+  /* the admin takes a session by its handle, under this lock */
+  rte_spinlock_lock(&sch->rx_video_mgr.mutex[s->idx]);
   s->st20_handle = s_impl;
+  rte_spinlock_unlock(&sch->rx_video_mgr.mutex[s->idx]);
 
   rte_atomic32_inc(&impl->st20_rx_sessions_cnt);
   info("%s, succ on sch %d session %d\n", __func__, sch->idx, s->idx);
@@ -5206,7 +5209,10 @@ st22_rx_handle st22_rx_create(mtl_handle mt, struct st22_rx_ops* ops) {
   s_impl->sch = sch;
   s_impl->impl = s;
   s_impl->quota_mbs = quota_mbs;
+  /* the admin takes a session by its handle, under this lock */
+  rte_spinlock_lock(&sch->rx_video_mgr.mutex[s->idx]);
   s->st22_handle = s_impl;
+  rte_spinlock_unlock(&sch->rx_video_mgr.mutex[s->idx]);
 
   rte_atomic32_inc(&impl->st22_rx_sessions_cnt);
   info("%s, succ on sch %d session %d\n", __func__, sch->idx, s->idx);

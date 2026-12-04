@@ -5181,6 +5181,51 @@ int ut_admin_uinit_alarm_cancel_calls(int einprogress_count) {
   return calls;
 }
 
+int ut_admin_video_migrate_busy(bool rx, enum ut_admin_handle handle, bool* picked) {
+  ut_txv_ctx* ctx = ut_txv_create();
+  struct st_rx_video_session_impl* rs = calloc(1, sizeof(*rs));
+  struct st22_tx_video_session_handle_impl th22 = {.quota_mbs = 1};
+  struct st_rx_video_session_handle_impl rh = {.quota_mbs = 1};
+  struct st22_rx_video_session_handle_impl rh22 = {.quota_mbs = 1};
+  bool migrated = false;
+  int ret;
+
+  if (!ctx || !rs) {
+    free(rs);
+    ut_txv_destroy(ctx);
+    return -ENOMEM;
+  }
+  struct mtl_main_impl* impl = &ctx->impl;
+  struct mtl_sch_impl* sch = mt_sch_instance(impl, 0);
+  struct st_tx_video_session_impl* s = &ctx->session;
+  /* quota 1 of a scheduler total of 0: the admin keeps a session it picked in place */
+  ctx->handle.quota_mbs = 1;
+  rte_atomic32_set(&sch->started, 1);
+  if (rx) {
+    rs->cpu_busy_score = 100.0;
+    if (handle == UT_ADMIN_ST20_HANDLE) rs->st20_handle = &rh;
+    if (handle == UT_ADMIN_ST22_HANDLE) rs->st22_handle = &rh22;
+    sch->rx_video_mgr.sessions[0] = rs;
+    sch->rx_video_mgr.max_idx = 1;
+    ret = admin_rx_video_migrate(impl, &migrated);
+  } else {
+    s->cpu_busy_score = 100.0;
+    if (handle == UT_ADMIN_ST20_HANDLE) s->st20_handle = &ctx->handle;
+    if (handle == UT_ADMIN_ST22_HANDLE) s->st22_handle = &th22;
+    sch->tx_video_mgr.parent = impl;
+    sch->tx_video_mgr.sessions[0] = s;
+    sch->tx_video_mgr.max_idx = 1;
+    ret = admin_tx_video_migrate(impl, &migrated);
+    s->st20_handle = NULL;
+    s->st22_handle = NULL;
+  }
+  *picked = sch->cpu_busy;
+  if (migrated) ret = -EEXIST;
+  free(rs);
+  ut_txv_destroy(ctx);
+  return ret;
+}
+
 void ut_txv_control_stats(const ut_txv_ctx* ctx, struct st20_tx_user_stats* stats) {
   *stats = ctx->control_stats;
 }

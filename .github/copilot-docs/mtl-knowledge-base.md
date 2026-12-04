@@ -574,6 +574,7 @@ counters under the lock, `put`, then log the copy (TX video: `tv_stat_collect()`
 
 ### Common Race Conditions
 - Create vs destroy: manager mutex prevents
+- Create vs admin migrate: a video create publishes the session in `sessions[]` before it stores its `st20_handle`/`st22_handle`, which holds the quota a move needs. The create stores it under the session spinlock, and the admin scan, under the same lock, skips a session without one (`MtAdminMigrateTest`)
 - Port reset during active sessions: drain queues first
 - Stats read during session teardown: get/put pattern protects
 
