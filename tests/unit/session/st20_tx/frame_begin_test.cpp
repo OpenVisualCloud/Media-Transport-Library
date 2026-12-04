@@ -112,6 +112,17 @@ TEST_P(St20TxFrameBeginTest, UnmeasuredAppCallIsNotTimed) {
   EXPECT_EQ(0u, run(UT_TXV_BEGIN_OK, 1).max_next_frame_us);
 }
 
+/* An app frame index past the session's frames must be refused like a frame in use.
+ * DISABLED, pre-existing bug (main too): tv_st20_frame_begin() and tv_st22_frame_begin()
+ * index s->st20_frames[] with the app's next_frame_idx unchecked and read its refcnt,
+ * then take it; ASan: stack-buffer-overflow in rte_atomic32_read(). */
+TEST_P(St20TxFrameBeginTest, DISABLED_FrameIndexOutOfRangeIsRefused) {
+  ut_txv_begin_out out = run(UT_TXV_BEGIN_BAD_IDX, 1);
+  EXPECT_EQ(MTL_TASKLET_ALL_DONE, out.visit_ret);
+  EXPECT_FALSE(out.sending);
+  EXPECT_EQ(0, out.done_calls);
+}
+
 INSTANTIATE_TEST_SUITE_P(Formats, St20TxFrameBeginTest, ::testing::ValuesIn(kFormats),
                          [](const ::testing::TestParamInfo<BeginFormat>& info) {
                            return std::string(info.param.name);

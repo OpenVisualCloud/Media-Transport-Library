@@ -282,6 +282,11 @@ uint64_t ut_trs_stat_pkts_burst_dummy(const ut_trs_ctx* ctx);
 void ut_trs_set_bulk(ut_trs_ctx* ctx, unsigned int bulk);
 int ut_trs_fuzz(ut_trs_ctx* ctx, int way, uint64_t seed, uint32_t steps,
                 uint32_t frame_pkts, const char** what);
+/* from now, a stream mbuf the transmitter or the NIC frees reads index idx and stamps
+ * tsc (TSC and PTP), so a read after the free changes what the transmitter does */
+void ut_trs_set_poison(ut_trs_ctx* ctx, bool on, uint32_t idx, uint64_t tsc);
+/* the pads the stream NIC took */
+uint32_t ut_trs_nic_pads(const ut_trs_ctx* ctx);
 /* the mt_get_tsc() and mt_get_ptp_time() calls of the transmitter since the process
  * start */
 void ut_trs_clock_reads(uint32_t* tsc, uint32_t* ptp);
