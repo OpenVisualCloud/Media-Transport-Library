@@ -118,7 +118,8 @@ struct ut_txv_stamps {
 };
 /* Drives tv_build_st20_burst() over one copy-mode frame of total_pkts pkts, bulk pkts a
  * build, on num_port session ports. ways[] holds the pacing way of all
- * MTL_SESSION_PORT_MAX ports, used or not. The cursors start where tv_sync_pacing()
+ * MTL_SESSION_PORT_MAX ports, used or not; NULL keeps the ways and stamping rule the
+ * session has. The cursors start where tv_sync_pacing()
  * puts them for the mocked clocks; the mock TSC then advances build_ns after each
  * build. Returns the pkts each port got, dummies included, < 0 on failure. */
 int ut_txv_run_frame_stamps(ut_txv_ctx* ctx, const enum st21_tx_pacing_way* ways,
@@ -229,12 +230,39 @@ struct ut_txv_begin_out {
   uint64_t user_meta_cnt;
   uint64_t first_field;
   uint64_t second_field;
+  uint32_t max_next_frame_us; /* stat_max_next_frame_us */
 };
 /* visits builder visits of an interlaced one-port st20 (copy mode, one pkt a frame) or
  * st22 frame-level session that waits for its first frame. Returns < 0 on setup failure.
  */
 int ut_txv_run_frame_begin(ut_txv_ctx* ctx, bool st22, enum ut_txv_begin_app app,
                            int visits, struct ut_txv_begin_out* out);
+/* MTL_FLAG_TASKLET_TIME_MEASURE on or off, and the mock clock time each get_next_frame()
+ * call of the app takes */
+void ut_txv_set_time_measure(ut_txv_ctx* ctx, bool enable, uint64_t next_frame_ns);
+/* What the rtcp queue of a session holds at a visit. */
+enum ut_txv_rtcp_pkt {
+  UT_TXV_RTCP_NONE,       /* nothing */
+  UT_TXV_RTCP_NACK,       /* a NACK of pkt 0 */
+  UT_TXV_RTCP_RUNT,       /* a pkt shorter than its eth/ipv4/udp headers */
+  UT_TXV_RTCP_IP_OPTIONS, /* a NACK behind an ipv4 header with options */
+};
+struct ut_txv_rtcp_visit_out {
+  int polls;              /* mt_rxq_burst() calls on the rtcp queue */
+  int next_calls_at_poll; /* get_next_frame() calls before the poll */
+  int next_calls;         /* get_next_frame() calls of the visit */
+  uint32_t nack_received; /* the rtcp tx's stats */
+  uint32_t retransmit_fail;
+  uint32_t drop_invalid;
+  bool rx_pkts_freed; /* the visit gave the rtcp pkts back */
+};
+/* One visit of a one-pkt copy-mode st20 frame session whose rtcp queue holds kind and
+ * whose rtcp tx has sent nothing yet, with ST20_TX_FLAG_ENABLE_RTCP or without.
+ * Returns < 0 on setup failure. */
+int ut_txv_run_rtcp_visit(ut_txv_ctx* ctx, enum ut_txv_rtcp_pkt kind, bool rtcp,
+                          struct ut_txv_rtcp_visit_out* out);
+/* s->stamp_all: the builder stamps every pkt, not only a frame's first */
+bool ut_txv_stamp_all(const ut_txv_ctx* ctx);
 /* What the harness session has to do in ut_txv_run_tasklet_slots(). */
 enum ut_txv_work {
   UT_TXV_WORK_NONE,  /* frame level, get_next_frame busy */
@@ -531,7 +559,8 @@ int ut_txv_init_trim_pads(ut_txv_ctx* ctx, enum st21_tx_pacing_way way,
  * num_port ports, each with its RL queue (port i on physical port i, an iavf VF unless
  * ut_txv_set_ice_pf() made it an ice PF). tv_train_pacing() resolves pad_interval without
  * the NIC: from user_pad_interval when non-zero, else the static table when static_pad,
- * else the pre-train result trained_pad_interval[port]. */
+ * else the pre-train result trained_pad_interval[port]; a port without one (0) trains,
+ * which ut_txv_set_ptp_wait_ret() can make fail. */
 int ut_txv_init_rl_pacing(ut_txv_ctx* ctx, int num_port, uint16_t user_pad_interval,
                           bool static_pad, const float* trained_pad_interval, bool wide);
 /* The YUV 4:2:2 10-bit GPM format of the next ut_txv_init_rl_pacing(), 1080p59.94 unless
@@ -988,6 +1017,31 @@ bool ut_txv_tx_direct_chain(ut_txv_ctx* ctx, const struct ut_txv_direct_chain_ca
 /* tv_attach() of a 1080p BPM frame session on an iavf VF, with MTL_FLAG_TX_MONO_POOL or
  * not, up to its TX queue request, which fails. Outputs the s->tx_direct_chain it set */
 int ut_txv_attach_direct_chain(ut_txv_ctx* ctx, bool mono_pool, bool* direct);
+/* The sessions st20_tx_create() and st22_tx_create() attach, by format and level. */
+enum ut_txv_attach_kind {
+  UT_TXV_ATTACH_ST20_FRAME,
+  UT_TXV_ATTACH_ST20_SLICE,
+  UT_TXV_ATTACH_ST20_RTP,
+  UT_TXV_ATTACH_ST22_FRAME,
+  UT_TXV_ATTACH_ST22_RTP,
+};
+/* The burst variant a session runs, s->build_burst. */
+enum ut_txv_burst_kind {
+  UT_TXV_BURST_NONE,
+  UT_TXV_BURST_ST20,
+  UT_TXV_BURST_ST22,
+  UT_TXV_BURST_RTP,
+  UT_TXV_BURST_OTHER,
+};
+struct ut_txv_attach_out {
+  int ret;                      /* tv_attach()'s */
+  bool txq_requested;           /* it got as far as its TX queue request */
+  enum ut_txv_burst_kind burst; /* the variant it selected */
+};
+/* tv_attach() of a one-port 1080p session of kind on an iavf port, which stops at the TX
+ * queue request the harness refuses. Returns < 0 on setup failure. */
+int ut_txv_attach_select(ut_txv_ctx* ctx, enum ut_txv_attach_kind kind,
+                         struct ut_txv_attach_out* out);
 /* the payload segment of a pkt the pipe session built, against frame 0 */
 struct ut_txv_payload {
   bool extbuf; /* attached to the frame's sh_cur */
@@ -1069,6 +1123,24 @@ struct ut_txv_oracle_out {
   uint64_t state; /* FNV-1a of the builder stats, next seq and pkt idx, frame refcounts */
 };
 
+enum { UT_TXV_REFUSE_PKTS_MAX = 64 };
+/* What both legs of ut_txv_run_enqueue_refusals() carried. */
+struct ut_txv_refuse_out {
+  int pkts[2];      /* the frame's pkts each leg's ring got, dummies not counted */
+  bool in_order[2]; /* each in pkt order, once */
+  int done_calls;   /* notify_frame_done() calls */
+  int frame_refcnt; /* of the frame after the run */
+  int held[2];      /* bulks each leg kept in inflight[], s->inflight_cnt */
+  int visits;
+  bool pools_full; /* every header mbuf back in its pool */
+};
+/* A copy-mode st20 frame of total_pkts pkts on two legs, bulk pkts a visit. Before visit
+ * v < nb_refuse the legs set in refuse[v] (bit 0 P, bit 1 R) have no room for a bulk; the
+ * rings are drained after each visit, until the frame ended and no bulk is held. Returns
+ * < 0 on setup failure. */
+int ut_txv_run_enqueue_refusals(ut_txv_ctx* ctx, int total_pkts, unsigned int bulk,
+                                const uint8_t* refuse, int nb_refuse,
+                                struct ut_txv_refuse_out* out);
 int ut_txv_oracle_run(ut_txv_ctx* ctx, const struct ut_txv_oracle_cfg* cfg,
                       struct ut_txv_oracle_out* out);
 void ut_txv_oracle_release(struct ut_txv_oracle_out* out);

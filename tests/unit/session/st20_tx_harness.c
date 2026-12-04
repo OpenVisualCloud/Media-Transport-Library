@@ -63,7 +63,13 @@ struct ut_txv_ctx {
   uint16_t app_frame_idx;     /* the frame ut_txv_get_next_frame() hands over */
   size_t app_user_meta_size;  /* > 0: the user meta ut_txv_get_next_frame() hands over */
   size_t app_codestream_size; /* > 0: the size ut_txv_st22_get_next_frame() reports */
+  uint64_t app_next_frame_ns; /* the mock clock time a get_next_frame() call takes */
   uint32_t nic_sent_frames;   /* zero copy: frames mt_txq_reclaim() frees */
+  /* the rtcp queue of ut_txv_run_rtcp_visit(): its pkts, and when it was polled */
+  struct rte_mbuf* rtcp_rx_pkts[4];
+  uint16_t rtcp_rx_cnt;
+  int rtcp_polls;
+  int rtcp_next_calls_at_poll;
   int reclaim_calls;
   struct mt_txq_entry zc_queues[MTL_SESSION_PORT_MAX];
   int leg_reclaims[MTL_SESSION_PORT_MAX];
@@ -236,6 +242,7 @@ static int ut_txv_get_next_frame(void* priv, uint16_t* next_frame_idx,
                                  struct st20_tx_frame_meta* meta) {
   struct ut_txv_ctx* ctx = priv;
   ctx->get_next_frame_calls++;
+  ctx->mock_tsc_ns += ctx->app_next_frame_ns;
   if (ctx->app_busy) return -EBUSY;
   if (ctx->pipe_on) {
     uint16_t cnt = ctx->session.st20_frames_cnt;
@@ -343,6 +350,7 @@ static int ut_txv_st22_get_next_frame(void* priv, uint16_t* next_frame_idx,
                                       struct st22_tx_frame_meta* meta) {
   struct ut_txv_ctx* ctx = priv;
   ctx->get_next_frame_calls++;
+  ctx->mock_tsc_ns += ctx->app_next_frame_ns;
   if (ctx->app_busy) return -EBUSY;
   *next_frame_idx = 0;
   meta->tfmt = ctx->app_tfmt;
@@ -574,6 +582,21 @@ static int ut_txv_rxq_put(struct mt_rxq_entry* entry) {
   return 0;
 }
 
+/* the session of ut_txv_run_rtcp_visit(), whose rtcp queue mt_rxq_burst() reads */
+static struct ut_txv_ctx* ut_txv_rtcp_visit_ctx;
+static uint16_t ut_txv_rxq_burst(struct mt_rxq_entry* entry, struct rte_mbuf** rx_pkts,
+                                 const uint16_t nb_pkts) {
+  struct ut_txv_ctx* ctx = ut_txv_rtcp_visit_ctx;
+  (void)entry;
+  if (!ctx) return 0;
+  ctx->rtcp_polls++;
+  ctx->rtcp_next_calls_at_poll = ctx->get_next_frame_calls;
+  uint16_t n = RTE_MIN(nb_pkts, ctx->rtcp_rx_cnt);
+  for (uint16_t i = 0; i < n; i++) rx_pkts[i] = ctx->rtcp_rx_pkts[i];
+  ctx->rtcp_rx_cnt = 0;
+  return n;
+}
+
 /* a recovery creates its pools while the app may still take mbufs of the old ones */
 static struct rte_mempool* ut_txv_mempool_create_by_socket(
     struct mtl_main_impl* impl, const char* name, unsigned int n, unsigned int cache_size,
@@ -623,6 +646,7 @@ static int ut_txv_pool_free(struct rte_mempool* mp) {
 #define mt_rtcp_tx_buffer_reset ut_txv_rtcp_tx_buffer_reset
 #define mt_rxq_get ut_txv_rxq_get
 #define mt_rxq_put ut_txv_rxq_put
+#define mt_rxq_burst ut_txv_rxq_burst
 #define mt_get_tsc ut_txv_tsc_time_fn
 #define mt_txq_get ut_txv_txq_get
 #define mt_txq_burst_busy ut_txv_txq_burst_busy
@@ -650,6 +674,7 @@ static int ut_txv_pool_free(struct rte_mempool* mp) {
 #undef mt_txq_burst_busy
 #undef mt_txq_reclaim
 #undef mt_txq_get
+#undef mt_rxq_burst
 #undef mt_rxq_put
 #undef mt_rxq_get
 #undef mt_rtcp_tx_buffer_reset
@@ -733,15 +758,19 @@ static int ut_admin_alarm_cancel(rte_eal_alarm_callback cb_fn, void* cb_arg) {
 
 static void ut_txv_tx_path_uinit(struct ut_txv_ctx* ctx);
 
-/* tvs_tasklet_handler() with each session's build_burst and stamp_all set, as tv_attach()
- * and tv_init_pacing() do, from the format and pacing fields the harness set */
+/* tvs_tasklet_handler() with each build_burst resolved, as tv_attach() does, from the
+ * format fields the harness set */
 static int ut_txv_tasklet_handler(struct st_tx_video_sessions_mgr* mgr) {
-  for (int i = 0; i < mgr->max_idx; i++) {
-    if (!mgr->sessions[i]) continue;
-    tv_select_build_burst(mgr->sessions[i]);
-    tv_init_stamp_all(mgr->sessions[i]);
-  }
+  for (int i = 0; i < mgr->max_idx; i++)
+    if (mgr->sessions[i]) tv_select_build_burst(mgr->sessions[i]);
   return tvs_tasklet_handler(mgr);
+}
+
+/* sets a port's pacing way as tv_init_pacing() leaves it, its stamping rule with it */
+static void ut_txv_set_way(struct st_tx_video_session_impl* s, int port,
+                           enum st21_tx_pacing_way way) {
+  s->pacing_way[port] = way;
+  tv_init_stamp_all(s);
 }
 
 /* ── init (delegates to common) ───────────────────────────────────────── */
@@ -775,6 +804,7 @@ ut_txv_ctx* ut_txv_create(void) {
   s->impl = &ctx->impl;
   s->mgr = &ctx->mgr;
   tv_init(s, 0);
+  tv_init_stamp_all(s); /* the pacing ways of a new session, none RL */
   s->active = true;
   ut_txv_set_frame_time(ctx, NS_PER_MS); /* round number for simple math */
   s->pacing.max_onward_epochs = 3;
@@ -1028,6 +1058,89 @@ out:
   return ret;
 }
 
+/* an rtcp pkt as a receiver sends it: eth/ipv4/udp and a NACK of pkt 0 */
+static struct rte_mbuf* ut_txv_rtcp_pkt(enum ut_txv_rtcp_pkt kind) {
+  struct rte_mbuf* m = rte_pktmbuf_alloc(ut_pool());
+  size_t rtcp_len = sizeof(struct mt_rtcp_hdr) + sizeof(struct mt_rtcp_fci);
+  size_t len = kind == UT_TXV_RTCP_RUNT ? sizeof(struct mt_udp_hdr) - 1
+                                        : sizeof(struct mt_udp_hdr) + rtcp_len;
+  uint8_t* data = m ? (uint8_t*)rte_pktmbuf_append(m, len) : NULL;
+
+  if (!data) {
+    rte_pktmbuf_free(m);
+    return NULL;
+  }
+  memset(data, 0, len);
+  if (kind == UT_TXV_RTCP_RUNT) return m;
+  struct mt_udp_hdr* hdr = (struct mt_udp_hdr*)data;
+  hdr->ipv4.version_ihl = RTE_IPV4_VHL_DEF + (kind == UT_TXV_RTCP_IP_OPTIONS ? 1 : 0);
+  hdr->udp.dgram_len = htons(sizeof(struct rte_udp_hdr) + rtcp_len);
+  struct mt_rtcp_hdr* rtcp = (struct mt_rtcp_hdr*)&hdr[1];
+  rtcp->flags = 0x80;
+  rtcp->ptype = MT_RTCP_PTYPE_NACK;
+  rtcp->len = htons(rtcp_len / 4 - 1);
+  memcpy(rtcp->name, "IMTL", 4);
+  rtcp->fci[0].start = htons(0);
+  rtcp->fci[0].follow = htons(0);
+  return m;
+}
+
+int ut_txv_run_rtcp_visit(ut_txv_ctx* ctx, enum ut_txv_rtcp_pkt kind, bool rtcp,
+                          struct ut_txv_rtcp_visit_out* out) {
+  struct st_tx_video_session_impl* s = &ctx->session;
+  struct st_frame_trans frame = {0};
+  uint8_t frame_data[UT_TXV_FRAME_SIZE] = {0};
+  struct mt_rtcp_tx rtcp_tx;
+  struct rte_mempool* pool = ut_pool();
+  int ret = -1;
+
+  memset(out, 0, sizeof(*out));
+  memset(&rtcp_tx, 0, sizeof(rtcp_tx));
+  rtcp_tx.active = true;
+  (void)snprintf(rtcp_tx.name, sizeof(rtcp_tx.name), "ut_txv_rtcp");
+  /* nothing sent yet: every nack asks for more than the ring holds */
+  rtcp_tx.mbuf_ring = mt_u64_fifo_init(16, SOCKET_ID_ANY);
+  if (!rtcp_tx.mbuf_ring || ut_txv_tx_path_init(ctx) < 0) goto out;
+  ut_txv_frame_setup(ctx, &frame, frame_data, 1);
+  if (rtcp) s->ops.flags |= ST20_TX_FLAG_ENABLE_RTCP;
+  s->rtcp_q[MTL_SESSION_PORT_P] = (struct mt_rxq_entry*)&ctx->rtcp_rx_cnt;
+  s->rtcp_tx[MTL_SESSION_PORT_P] = &rtcp_tx;
+  unsigned int avail = rte_mempool_avail_count(pool);
+  ctx->rtcp_rx_cnt = 0;
+  if (kind != UT_TXV_RTCP_NONE) {
+    ctx->rtcp_rx_pkts[0] = ut_txv_rtcp_pkt(kind);
+    if (!ctx->rtcp_rx_pkts[0]) goto out;
+    ctx->rtcp_rx_cnt = 1;
+  }
+  ctx->rtcp_polls = 0;
+  ctx->get_next_frame_calls = 0;
+  ut_txv_rtcp_visit_ctx = ctx;
+  ut_txv_tasklet_handler(&ctx->mgr);
+  ut_txv_rtcp_visit_ctx = NULL;
+  out->polls = ctx->rtcp_polls;
+  out->next_calls_at_poll = ctx->rtcp_next_calls_at_poll;
+  out->next_calls = ctx->get_next_frame_calls;
+  out->nack_received = rtcp_tx.stat_nack_received;
+  out->retransmit_fail = rtcp_tx.stat_rtp_retransmit_fail;
+  out->drop_invalid = rtcp_tx.stat_nack_drop_invalid;
+  /* the pkts a visit did not read are still the queue's */
+  out->rx_pkts_freed = rte_mempool_avail_count(pool) + ctx->rtcp_rx_cnt == avail;
+  ret = 0;
+
+out:
+  ut_txv_rtcp_visit_ctx = NULL;
+  if (ctx->rtcp_rx_cnt) rte_pktmbuf_free_bulk(ctx->rtcp_rx_pkts, ctx->rtcp_rx_cnt);
+  ctx->rtcp_rx_cnt = 0;
+  s->ops.flags &= ~ST20_TX_FLAG_ENABLE_RTCP;
+  s->rtcp_q[MTL_SESSION_PORT_P] = NULL;
+  s->rtcp_tx[MTL_SESSION_PORT_P] = NULL;
+  ut_ring_drain(s->ring[MTL_SESSION_PORT_P]);
+  ut_txv_tx_path_uinit(ctx);
+  s->st20_frames = NULL;
+  if (rtcp_tx.mbuf_ring) mt_u64_fifo_uinit(rtcp_tx.mbuf_ring);
+  return ret;
+}
+
 static int ut_txv_mark_stamps(struct rte_mempool* pool, uint64_t stamp) {
   struct rte_mbuf* mbufs[pool->size];
 
@@ -1051,8 +1164,6 @@ int ut_txv_run_frame_stamps(ut_txv_ctx* ctx, const enum st21_tx_pacing_way* ways
   int ret = -1;
 
   if (pkts > UT_TXV_STAMP_PKTS) return -EINVAL;
-  for (int port = 0; port < MTL_SESSION_PORT_MAX; port++)
-    s->pacing_way[port] = ways[port];
   for (int port = 0; port < num_port; port++) {
     if (ut_txv_tx_leg_init(ctx, port, 0) < 0) goto out;
     if (ut_txv_mark_stamps(s->mbuf_mempool_hdr[port], UT_TXV_NO_STAMP) < 0) goto out;
@@ -1062,6 +1173,8 @@ int ut_txv_run_frame_stamps(ut_txv_ctx* ctx, const enum st21_tx_pacing_way* ways
   s->st20_fb_size = s->st20_frame_size;
   s->ops.height = total_pkts;
   s->ops.num_port = num_port;
+  for (int port = 0; ways && port < MTL_SESSION_PORT_MAX; port++)
+    ut_txv_set_way(s, port, ways[port]);
   s->bulk = bulk;
   ctx->app_tfmt = ST10_TIMESTAMP_FMT_TAI;
   ctx->app_timestamp = 0;
@@ -1135,7 +1248,7 @@ int64_t ut_txv_run_frame_visit_cursor(ut_txv_ctx* ctx, int pkt_idx,
                                       long double cursor_ns) {
   struct st_tx_video_session_impl* s = &ctx->session;
   struct st_frame_trans frame = {0};
-  uint8_t frame_data[UT_TXV_FRAME_SIZE] = {0};
+  uint8_t frame_data[2 * UT_TXV_FRAME_SIZE] = {0};
 
   if (ut_txv_tx_path_init(ctx) < 0) return 0;
   ut_txv_frame_setup(ctx, &frame, frame_data, 2);
@@ -1590,6 +1703,7 @@ int ut_txv_run_frame_begin(ut_txv_ctx* ctx, bool st22, enum ut_txv_begin_app app
   out->user_meta_cnt = s->port_user_stats.stat_user_meta_cnt;
   out->first_field = s->port_user_stats.stat_interlace_first_field;
   out->second_field = s->port_user_stats.stat_interlace_second_field;
+  out->max_next_frame_us = s->stat_max_next_frame_us;
   ret = 0;
 
 out:
@@ -1635,6 +1749,7 @@ static struct st_tx_video_session_impl* ut_txv_peer_create(struct ut_txv_ctx* ct
   peer->st20_frame_stat = ST21_TX_STAT_WAIT_FRAME;
   peer->ops.type = ST20_TYPE_FRAME_LEVEL;
   peer->ops.num_port = 1;
+  tv_init_stamp_all(peer);
   peer->ops.get_next_frame = ut_txv_peer_get_next_frame;
   peer->ops.priv = ctx;
   peer->fps_tm = ctx->session.fps_tm;
@@ -2626,7 +2741,7 @@ int ut_txv_run_transmitter_boundary(ut_txv_ctx* ctx, enum ut_txv_pacing_way way,
   s->bulk = 1;
   s->ops.num_port = 1;
   s->queue[MTL_SESSION_PORT_P] = (struct mt_txq_entry*)ctx;
-  s->pacing_way[MTL_SESSION_PORT_P] = (enum st21_tx_pacing_way)way;
+  ut_txv_set_way(s, MTL_SESSION_PORT_P, (enum st21_tx_pacing_way)way);
   s->pacing.warm_pkts = 0;
   s->pacing.trs = NS_PER_US;
   st_tx_video_pacing_sync(&s->pacing);
@@ -2685,7 +2800,7 @@ int ut_txv_run_frame_rl_late_ports(ut_txv_ctx* ctx, uint32_t late_pkt,
   ut_txv_frame_setup(ctx, &frame, frame_data, (int)late_pkt + 1);
   s->ops.num_port = num_port;
   if (ctx->r_budget) {
-    s->pacing_way[MTL_SESSION_PORT_R] = ST21_TX_PACING_WAY_RL;
+    ut_txv_set_way(s, MTL_SESSION_PORT_R, ST21_TX_PACING_WAY_RL);
     s->rl_plan[MTL_SESSION_PORT_R].vrx_budget_ns = ctx->r_budget;
   }
   ctx->app_tfmt = ST10_TIMESTAMP_FMT_TAI;
@@ -2762,7 +2877,7 @@ int ut_txv_run_be_dummy(ut_txv_ctx* ctx, uint32_t* freed_reads) {
 
   s->ops.num_port = 1;
   s->queue[MTL_SESSION_PORT_P] = (struct mt_txq_entry*)ctx;
-  s->pacing_way[MTL_SESSION_PORT_P] = ST21_TX_PACING_WAY_BE;
+  ut_txv_set_way(s, MTL_SESSION_PORT_P, ST21_TX_PACING_WAY_BE);
   s->tx_hang_detect_time_thresh = UINT64_MAX;
   ut_txv_active_burst_ctx = ctx;
   ut_txv_freed_n = 0;
@@ -2820,7 +2935,7 @@ int ut_txv_run_launch_time(ut_txv_ctx* ctx, uint64_t target_ptp, uint64_t* launc
   s->bulk = 1;
   s->ops.num_port = 1;
   s->queue[MTL_SESSION_PORT_P] = (struct mt_txq_entry*)ctx;
-  s->pacing_way[MTL_SESSION_PORT_P] = ST21_TX_PACING_WAY_TSN;
+  ut_txv_set_way(s, MTL_SESSION_PORT_P, ST21_TX_PACING_WAY_TSN);
   s->tx_hang_detect_time_thresh = UINT64_MAX;
   ctx->burst_calls = 0;
   ctx->burst_packets_count = 0;
@@ -2915,7 +3030,7 @@ int ut_txv_init_pacing(ut_txv_ctx* ctx, uint32_t height, bool interlaced,
   s->ops.num_port = 1;
   /* TSC pacing skips tv_train_pacing(), so no NIC queue is needed, and
    * st_video_trs_select_pacing_burst() is then only a function-pointer switch */
-  s->pacing_way[MTL_SESSION_PORT_P] = ST21_TX_PACING_WAY_TSC;
+  ut_txv_set_way(s, MTL_SESSION_PORT_P, ST21_TX_PACING_WAY_TSC);
   /* only used as a divisor for pacing->trs / pad_interval */
   s->st20_total_pkts = 1;
   return tv_init_pacing(&ctx->impl, s);
@@ -3004,10 +3119,11 @@ laid_out:
     if (inf->drv_info.drv_type != MT_DRV_ICE) inf->drv_info.drv_type = MT_DRV_IAVF;
     inf->nb_tx_desc = ctx->rl_nb_tx_desc ? ctx->rl_nb_tx_desc : 512;
     s->port_maps[i] = (enum mtl_port)i;
-    s->pacing_way[i] =
-        ctx->init_way ? (enum st21_tx_pacing_way)ctx->init_way : ST21_TX_PACING_WAY_RL;
-    /* a pre-train result keeps tv_train_pacing() off the NIC */
-    if (trained_pad_interval) {
+    ut_txv_set_way(
+        s, i,
+        ctx->init_way ? (enum st21_tx_pacing_way)ctx->init_way : ST21_TX_PACING_WAY_RL);
+    /* a pre-train result keeps tv_train_pacing() off the NIC; a port with 0 trains */
+    if (trained_pad_interval && trained_pad_interval[i] > 0) {
       struct mt_pacing_pad_mix mix;
       tv_train_mix(s, &mix);
       mt_pacing_train_pad_result_add(&ctx->impl, (enum mtl_port)i, tv_rl_bps(s),
@@ -3039,7 +3155,7 @@ static int ut_txv_train_rl(ut_txv_ctx* ctx, uint16_t nb_tx_desc, long double pad
   inf->drv_info.drv_type = MT_DRV_IAVF;
   inf->nb_tx_desc = nb_tx_desc;
   s->port_maps[MTL_SESSION_PORT_P] = MTL_PORT_P;
-  s->pacing_way[MTL_SESSION_PORT_P] = ST21_TX_PACING_WAY_RL;
+  ut_txv_set_way(s, MTL_SESSION_PORT_P, ST21_TX_PACING_WAY_RL);
   ctx->rl_txq[MTL_SESSION_PORT_P].bps = ut_txv_init_hw_bps(ctx, MTL_PORT_P);
   ctx->rl_queue[MTL_SESSION_PORT_P].txq = &ctx->rl_txq[MTL_SESSION_PORT_P];
   s->queue[MTL_SESSION_PORT_P] = &ctx->rl_queue[MTL_SESSION_PORT_P];
@@ -3294,7 +3410,7 @@ int ut_txv_init_trim_pads(ut_txv_ctx* ctx, enum st21_tx_pacing_way way,
 
   /* mt_build_pad() takes the kernel mac of a non-DPDK port, no ethdev needed */
   ctx->impl.inf[MTL_PORT_P].drv_info.flags |= MT_DRV_F_NOT_DPDK_PMD;
-  s->pacing_way[MTL_SESSION_PORT_P] = way;
+  ut_txv_set_way(s, MTL_SESSION_PORT_P, way);
   s->st20_pkt_info[ST20_PKT_TYPE_NORMAL].size = normal_size;
   s->ops.num_port = 1;
   ret = tv_init_trim_pads(&ctx->impl, s, MTL_SESSION_PORT_P, MTL_PORT_P, ut_pool());
@@ -3380,7 +3496,7 @@ void ut_txv_set_port_pacing(ut_txv_ctx* ctx, enum ut_txv_pacing_way way,
   struct st_tx_video_session_impl* s = &ctx->session;
 
   s->ops.num_port = 1;
-  s->pacing_way[MTL_SESSION_PORT_P] = (enum st21_tx_pacing_way)way;
+  ut_txv_set_way(s, MTL_SESSION_PORT_P, (enum st21_tx_pacing_way)way);
   s->rl_plan[MTL_SESSION_PORT_P].vrx_budget_ns = vrx_budget_ns;
 }
 
@@ -4174,7 +4290,7 @@ int ut_txv_recovery_run_transmitter(ut_txv_ctx* ctx, bool pending_p, bool pendin
   s->tx_queue_recovery_pending[MTL_SESSION_PORT_P] = pending_p;
   s->tx_queue_recovery_pending[MTL_SESSION_PORT_R] = pending_r;
   for (int p = 0; p < s->ops.num_port; p++) {
-    s->pacing_way[p] = ST21_TX_PACING_WAY_TSC;
+    ut_txv_set_way(s, p, ST21_TX_PACING_WAY_TSC);
     s->pacing_burst[p] = ut_txv_recovery_count_pacing;
   }
   ut_txv_recovery_ctx = ctx;
@@ -4312,10 +4428,10 @@ int ut_txv_pipe_setup(ut_txv_ctx* ctx, const struct ut_txv_pipe_case* c) {
     inf->ptp_get_time_fn = ut_txv_ptp_time_fn;
     s->port_maps[i] = (enum mtl_port)i;
     if (c->tsn) {
-      s->pacing_way[i] = ST21_TX_PACING_WAY_TSN;
+      ut_txv_set_way(s, i, ST21_TX_PACING_WAY_TSN);
       inf->tx_dynfield_offset = offsetof(struct rte_mbuf, dynfield1);
     } else {
-      s->pacing_way[i] = c->ptp ? ST21_TX_PACING_WAY_PTP : ST21_TX_PACING_WAY_TSC;
+      ut_txv_set_way(s, i, c->ptp ? ST21_TX_PACING_WAY_PTP : ST21_TX_PACING_WAY_TSC);
     }
     ctx->pipe_ring[i] = ut_txr_create((enum ut_txr_mode)c->ring_mode, c->nb_tx_desc[i],
                                       UT_TXV_PIPE_RS_THRESH, c->free_thresh,
@@ -4691,9 +4807,9 @@ unsigned int ut_txv_pipe_rl_mempool_n(ut_txv_ctx* ctx, int leg) {
   struct st_tx_video_session_impl* s = &ctx->session;
   enum st21_tx_pacing_way way = s->pacing_way[leg];
 
-  s->pacing_way[leg] = ST21_TX_PACING_WAY_RL;
+  ut_txv_set_way(s, leg, ST21_TX_PACING_WAY_RL);
   unsigned int n = tv_mempool_n(&ctx->impl, s, leg);
-  s->pacing_way[leg] = way;
+  ut_txv_set_way(s, leg, way);
   return n;
 }
 
@@ -5054,34 +5170,86 @@ bool ut_txv_tx_direct_chain(ut_txv_ctx* ctx, const struct ut_txv_direct_chain_ca
   return tv_tx_direct_chain(&ctx->impl, s);
 }
 
-int ut_txv_attach_direct_chain(ut_txv_ctx* ctx, bool mono_pool, bool* direct) {
-  struct st_tx_video_session_impl* s = &ctx->session;
+/* ops of a 1080p BPM frame session on one iavf port, as mtl_init() and st20_tx_create()
+ * leave them for tv_attach(), which the harness stops at its TX queue request */
+static void ut_txv_attach_ops(struct ut_txv_ctx* ctx, struct st20_tx_ops* ops) {
   struct mtl_init_params* p = &ctx->impl.user_para;
-  struct st20_tx_ops ops;
+  struct mt_interface* inf = &ctx->impl.inf[MTL_PORT_P];
 
-  memset(&ops, 0, sizeof(ops));
+  memset(ops, 0, sizeof(*ops));
   p->num_ports = 1;
   (void)snprintf(p->port[MTL_PORT_P], MTL_PORT_MAX_LEN, "ut_txv_port0");
-  (void)snprintf(ops.port[MTL_SESSION_PORT_P], MTL_PORT_MAX_LEN, "ut_txv_port0");
-  if (mono_pool) p->flags |= MTL_FLAG_TX_MONO_POOL;
-  struct mt_interface* inf = &ctx->impl.inf[MTL_PORT_P];
+  (void)snprintf(ops->port[MTL_SESSION_PORT_P], MTL_PORT_MAX_LEN, "ut_txv_port0");
+  ctx->impl.pkt_udp_suggest_max_size = MTL_PKT_MAX_RTP_BYTES;
   inf->drv_info.drv_type = MT_DRV_IAVF;
   inf->feature |= MT_IF_FEATURE_TX_MULTI_SEGS;
   inf->nb_tx_desc = MT_DEV_TX_DESC;
-  ops.num_port = 1;
-  ops.type = ST20_TYPE_FRAME_LEVEL;
-  ops.fmt = ST20_FMT_YUV_422_10BIT;
-  ops.packing = ST20_PACKING_BPM;
-  ops.width = 1920;
-  ops.height = 1080;
-  ops.fps = ST_FPS_P59_94;
-  ops.framebuff_cnt = 3;
-  ops.get_next_frame = ut_txv_get_next_frame;
-  ops.notify_frame_done = ut_txv_notify_frame_done;
-  ops.priv = ctx;
+  ops->num_port = 1;
+  ops->type = ST20_TYPE_FRAME_LEVEL;
+  ops->fmt = ST20_FMT_YUV_422_10BIT;
+  ops->packing = ST20_PACKING_BPM;
+  ops->width = 1920;
+  ops->height = 1080;
+  ops->fps = ST_FPS_P59_94;
+  ops->framebuff_cnt = 3;
+  ops->get_next_frame = ut_txv_get_next_frame;
+  ops->notify_frame_done = ut_txv_notify_frame_done;
+  ops->query_frame_lines_ready = ut_txv_visit_lines_ready;
+  ops->notify_rtp_done = ut_txv_notify_rtp_done;
+  ops->rtp_ring_size = 1024;
+  ops->rtp_frame_total_pkts = 4320;
+  ops->rtp_pkt_size = 1260;
+  ops->priv = ctx;
+}
+
+int ut_txv_attach_direct_chain(ut_txv_ctx* ctx, bool mono_pool, bool* direct) {
+  struct st_tx_video_session_impl* s = &ctx->session;
+  struct st20_tx_ops ops;
+
+  ut_txv_attach_ops(ctx, &ops);
+  if (mono_pool) ctx->impl.user_para.flags |= MTL_FLAG_TX_MONO_POOL;
   int ret = tv_attach(&ctx->impl, &ctx->mgr, s, &ops, MT_HANDLE_TX_VIDEO, NULL);
   *direct = s->tx_direct_chain;
   return ret;
+}
+
+int ut_txv_attach_select(ut_txv_ctx* ctx, enum ut_txv_attach_kind kind,
+                         struct ut_txv_attach_out* out) {
+  struct st_tx_video_session_impl* s = &ctx->session;
+  struct st20_tx_ops ops;
+  struct st22_tx_ops st22_ops;
+  struct st22_tx_ops* st22_frame_ops = NULL;
+  enum mt_handle_type s_type = MT_HANDLE_TX_VIDEO;
+
+  ut_txv_attach_ops(ctx, &ops);
+  memset(&st22_ops, 0, sizeof(st22_ops));
+  if (kind == UT_TXV_ATTACH_ST20_SLICE) ops.type = ST20_TYPE_SLICE_LEVEL;
+  if (kind == UT_TXV_ATTACH_ST20_RTP || kind == UT_TXV_ATTACH_ST22_RTP)
+    ops.type = ST20_TYPE_RTP_LEVEL;
+  if (kind == UT_TXV_ATTACH_ST22_FRAME || kind == UT_TXV_ATTACH_ST22_RTP)
+    s_type = MT_ST22_HANDLE_TX_VIDEO;
+  if (kind == UT_TXV_ATTACH_ST22_FRAME) {
+    st22_ops.framebuff_cnt = ops.framebuff_cnt;
+    st22_ops.framebuff_max_size = 100000;
+    st22_ops.get_next_frame = ut_txv_st22_get_next_frame;
+    st22_ops.notify_frame_done = ut_txv_st22_notify_frame_done;
+    st22_frame_ops = &st22_ops;
+  }
+  ctx->txq_get_calls = 0;
+  s->build_burst = NULL;
+  out->ret = tv_attach(&ctx->impl, &ctx->mgr, s, &ops, s_type, st22_frame_ops);
+  out->txq_requested = ctx->txq_get_calls > 0;
+  if (!s->build_burst)
+    out->burst = UT_TXV_BURST_NONE;
+  else if (s->build_burst == tv_build_st20_burst)
+    out->burst = UT_TXV_BURST_ST20;
+  else if (s->build_burst == tv_build_st22_burst)
+    out->burst = UT_TXV_BURST_ST22;
+  else if (s->build_burst == tv_build_rtp_burst)
+    out->burst = UT_TXV_BURST_RTP;
+  else
+    out->burst = UT_TXV_BURST_OTHER;
+  return 0;
 }
 
 int ut_txv_pipe_build(ut_txv_ctx* ctx, int pkts) {
@@ -5982,4 +6150,96 @@ void ut_txv_oracle_release(struct ut_txv_oracle_out* out) {
   free(out->pkt[0]);
   free(out->pkt[1]);
   memset(out, 0, sizeof(*out));
+}
+
+void ut_txv_set_time_measure(ut_txv_ctx* ctx, bool enable, uint64_t next_frame_ns) {
+  if (enable)
+    ctx->impl.user_para.flags |= MTL_FLAG_TASKLET_TIME_MEASURE;
+  else
+    ctx->impl.user_para.flags &= ~MTL_FLAG_TASKLET_TIME_MEASURE;
+  ctx->app_next_frame_ns = next_frame_ns;
+}
+
+bool ut_txv_stamp_all(const ut_txv_ctx* ctx) {
+  return ctx->session.stamp_all;
+}
+
+/* fills ring up to one pkt short of a bulk with mbufs of the filler pool */
+static int ut_txv_refuse_bulk(struct rte_ring* ring, struct rte_mempool* filler,
+                              unsigned int bulk) {
+  while (rte_ring_free_count(ring) >= bulk) {
+    struct rte_mbuf* m = rte_pktmbuf_alloc(filler);
+    if (!m) return -ENOMEM;
+    if (rte_ring_sp_enqueue(ring, m) < 0) {
+      rte_pktmbuf_free(m);
+      return -ENOSPC;
+    }
+  }
+  return 0;
+}
+
+int ut_txv_run_enqueue_refusals(ut_txv_ctx* ctx, int total_pkts, unsigned int bulk,
+                                const uint8_t* refuse, int nb_refuse,
+                                struct ut_txv_refuse_out* out) {
+  struct st_tx_video_session_impl* s = &ctx->session;
+  struct st_frame_trans frame = {0};
+  uint8_t frame_data[UT_TXV_REFUSE_PKTS_MAX * UT_TXV_FRAME_SIZE] = {0};
+  struct rte_mempool* filler = ut_pool();
+  int ret = -1;
+
+  memset(out, 0, sizeof(*out));
+  if (total_pkts > UT_TXV_REFUSE_PKTS_MAX) return -EINVAL;
+  for (int port = 0; port < 2; port++)
+    if (ut_txv_tx_leg_init(ctx, port, 0) < 0) goto out;
+  ut_txv_frame_setup(ctx, &frame, frame_data, total_pkts);
+  s->st20_frame_size = (size_t)total_pkts * UT_TXV_FRAME_SIZE;
+  s->st20_fb_size = s->st20_frame_size;
+  s->ops.height = total_pkts;
+  s->ops.num_port = 2;
+  s->bulk = bulk;
+  for (int port = 0; port < 2; port++) {
+    out->in_order[port] = true;
+    s->port_maps[port] = (enum mtl_port)port;
+  }
+  ctx->notify_frame_done_calls = 0;
+  for (int v = 0; v < 64; v++) {
+    for (int port = 0; v < nb_refuse && port < 2; port++)
+      if ((refuse[v] & (1 << port)) &&
+          ut_txv_refuse_bulk(s->ring[port], filler, bulk) < 0)
+        goto out;
+    ut_txv_tasklet_handler(&ctx->mgr);
+    ctx->app_busy = true; /* one frame */
+    out->visits++;
+    for (int port = 0; port < 2; port++) {
+      struct rte_mbuf* m;
+      while (rte_ring_sc_dequeue(s->ring[port], (void**)&m) == 0) {
+        if (m->pool != filler) {
+          uint32_t idx = st_tx_mbuf_get_idx(m);
+          if (idx != ST_TX_DUMMY_PKT_IDX) {
+            if (idx != (uint32_t)out->pkts[port]) out->in_order[port] = false;
+            out->pkts[port]++;
+          }
+        }
+        rte_pktmbuf_free(m);
+      }
+    }
+    if (v >= nb_refuse && s->st20_frame_stat == ST21_TX_STAT_WAIT_FRAME &&
+        !s->inflight[MTL_SESSION_PORT_P][0] && !s->inflight[MTL_SESSION_PORT_R][0])
+      break;
+  }
+  out->done_calls = ctx->notify_frame_done_calls;
+  out->frame_refcnt = rte_atomic32_read(&frame.refcnt);
+  for (int port = 0; port < 2; port++) out->held[port] = s->inflight_cnt[port];
+  out->pools_full = true;
+  for (int port = 0; port < 2; port++) {
+    struct rte_mempool* pool = s->mbuf_mempool_hdr[port];
+    if (rte_mempool_avail_count(pool) != pool->size) out->pools_full = false;
+  }
+  ret = 0;
+
+out:
+  ctx->app_busy = false;
+  for (int port = 0; port < 2; port++) ut_txv_tx_leg_uinit(ctx, port);
+  s->st20_frames = NULL;
+  return ret;
 }

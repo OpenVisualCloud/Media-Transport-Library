@@ -100,6 +100,18 @@ TEST_P(St20TxFrameBeginTest, GoodFrameIsTakenAndCounted) {
   }
 }
 
+/* with tasklet time measure, the longest get_next_frame() call of the app is kept for the
+ * stats dump; without it the app is not timed */
+TEST_P(St20TxFrameBeginTest, MeasuredAppCallKeepsItsDuration) {
+  ut_txv_set_time_measure(ctx_, true, 7000);
+  EXPECT_EQ(7u, run(UT_TXV_BEGIN_OK, 1).max_next_frame_us);
+}
+
+TEST_P(St20TxFrameBeginTest, UnmeasuredAppCallIsNotTimed) {
+  ut_txv_set_time_measure(ctx_, false, 7000);
+  EXPECT_EQ(0u, run(UT_TXV_BEGIN_OK, 1).max_next_frame_us);
+}
+
 INSTANTIATE_TEST_SUITE_P(Formats, St20TxFrameBeginTest, ::testing::ValuesIn(kFormats),
                          [](const ::testing::TestParamInfo<BeginFormat>& info) {
                            return std::string(info.param.name);

@@ -1,0 +1,72 @@
+/* SPDX-License-Identifier: BSD-3-Clause
+ * Copyright(c) 2026 Intel Corporation
+ *
+ * Faults the TX video builder must survive without losing or corrupting an mbuf.
+ *
+ * Run: ./build_unit/tests/unit/UnitTest --gtest_filter='*St20TxBuilder*'
+ */
+
+#include <gtest/gtest.h>
+
+#include <string>
+#include <vector>
+
+#include "session/st20_tx_harness.h"
+
+namespace {
+
+class St20TxBuilderFaultsTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    ASSERT_EQ(ut_txv_init(), 0);
+    ctx_ = ut_txv_create();
+    ASSERT_NE(ctx_, nullptr);
+  }
+  void TearDown() override {
+    ut_txv_destroy(ctx_);
+  }
+  ut_txv_ctx* ctx_ = nullptr;
+};
+
+struct RefuseCase {
+  const char* name;
+  std::vector<uint8_t> refuse; /* per visit: bit 0 P ring full, bit 1 R ring full */
+};
+
+class St20TxBuilderRefuseTest : public St20TxBuilderFaultsTest,
+                                public ::testing::WithParamInterface<RefuseCase> {};
+
+/* a ring without room for a bulk keeps it in inflight[] for the next visit: every pkt of
+ * the frame still reaches each leg once and in order, the frame is handed back once, and
+ * every mbuf returns. 10 pkts, 4 a visit: the bulks of visits 0, 1 and 2 */
+TEST_P(St20TxBuilderRefuseTest, RefusedBulksReachEachLegOnceInOrder) {
+  ut_txv_refuse_out out;
+  const std::vector<uint8_t>& r = GetParam().refuse;
+  ASSERT_EQ(0, ut_txv_run_enqueue_refusals(ctx_, 10, 4, r.data(), (int)r.size(), &out));
+  for (int port = 0; port < 2; port++) {
+    bool refused = false; /* a leg refused at one of the frame's bulks holds it */
+    for (size_t v = 0; v < r.size() && v < 3; v++) refused |= r[v] & (1 << port);
+    EXPECT_EQ(refused, out.held[port] > 0) << "port " << port;
+    EXPECT_EQ(10, out.pkts[port]) << "port " << port;
+    EXPECT_TRUE(out.in_order[port]) << "port " << port;
+  }
+  EXPECT_EQ(1, out.done_calls);
+  EXPECT_EQ(0, out.frame_refcnt);
+  EXPECT_TRUE(out.pools_full);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Rings, St20TxBuilderRefuseTest,
+    ::testing::Values(RefuseCase{"None", {}}, RefuseCase{"PFirstBulk", {1}},
+                      RefuseCase{"RFirstBulk", {2}}, RefuseCase{"BothFirstBulk", {3}},
+                      RefuseCase{"PLastBulk", {0, 0, 1}},
+                      RefuseCase{"RLastBulk", {0, 0, 2}},
+                      RefuseCase{"BothLastBulk", {0, 0, 3}},
+                      RefuseCase{"PTwiceAtTheLast", {0, 0, 1, 1}},
+                      RefuseCase{"RThenP", {0, 2, 1, 2, 1}},
+                      RefuseCase{"PLastThenRAtTheRetry", {0, 0, 1, 2}}),
+    [](const ::testing::TestParamInfo<RefuseCase>& info) {
+      return std::string(info.param.name);
+    });
+
+}  // namespace
