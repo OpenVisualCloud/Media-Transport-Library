@@ -116,7 +116,7 @@ struct ut_txv_stamps {
   uint64_t tsc[MTL_SESSION_PORT_MAX][UT_TXV_STAMP_PKTS];
   uint64_t ptp[MTL_SESSION_PORT_MAX][UT_TXV_STAMP_PKTS];
 };
-/* Drives tv_tasklet_frame() over one copy-mode frame of total_pkts pkts, bulk pkts a
+/* Drives tv_build_st20_burst() over one copy-mode frame of total_pkts pkts, bulk pkts a
  * build, on num_port session ports. ways[] holds the pacing way of all
  * MTL_SESSION_PORT_MAX ports, used or not. The cursors start where tv_sync_pacing()
  * puts them for the mocked clocks; the mock TSC then advances build_ns after each
@@ -130,7 +130,7 @@ enum { UT_TXV_IOVA_PAGES_MAX = 2, UT_TXV_IOVA_PAGE_LEN = 64 };
 mtl_iova_t ut_txv_frame_offset_iova(ut_txv_ctx* ctx, mtl_iova_t iova,
                                     const mtl_iova_t* page_iova, uint16_t pages,
                                     size_t offset);
-/* Drives tv_tasklet_frame() one visit at pkt_idx of a 2-pkt frame, its next pkt due
+/* Drives tv_build_st20_burst() one visit at pkt_idx of a 2-pkt frame, its next pkt due
  * ahead_ns past the tsc. Returns the shortest lead the builder measured. */
 int64_t ut_txv_run_frame_visit(ut_txv_ctx* ctx, int pkt_idx, int64_t ahead_ns);
 /* the same, its next pkt due at tsc cursor_ns */
@@ -143,7 +143,7 @@ void ut_txv_set_visit_slice_lines(ut_txv_ctx* ctx, int lines);
 void ut_txv_set_visit_lag_ns(ut_txv_ctx* ctx, uint64_t lag_ns);
 /* a slice-level frame visit's lines-ready callback takes lines_ns */
 void ut_txv_set_visit_lines_ns(ut_txv_ctx* ctx, uint64_t lines_ns);
-/* Drives tv_tasklet_rtp() with one app packet whose st20_rfc4175_rtp_hdr row
+/* Drives tv_build_rtp_burst() with one app packet whose st20_rfc4175_rtp_hdr row
  * number carries the given field parity, so the production builders' F-bit
  * extraction is what tv_sync_pacing() is told. tx_no_chain selects tv_build_rtp()
  * over tv_build_rtp_chain(). Sets ops.type to ST20_TYPE_RTP_LEVEL; combine with
@@ -167,7 +167,7 @@ struct ut_txv_rtp_sent {
 /* Gets and puts all nb_pkts app packets through the public RTP-level API before the
  * tasklet runs -- st20_tx_put_mbuf_tai(), or st22_tx_put_mbuf_tai() with
  * ut_txv_set_st22_rtp_level(), and the plain put_mbuf for a tai of 0 -- then has
- * tv_tasklet_rtp() build them one a call. tx_no_chain selects tv_build_rtp() over
+ * tv_build_rtp_burst() build them one a call. tx_no_chain selects tv_build_rtp() over
  * tv_build_rtp_chain(), whose app mbufs come from a pool with no private area, as in
  * production. A non-NULL sent_r makes the session redundant and takes what the R leg
  * built. Returns the packets built into sent[], < 0 on setup failure or if the legs
@@ -198,10 +198,10 @@ int ut_txv_rtp_resync_mid_frame(ut_txv_ctx* ctx, bool tx_no_chain,
 /* Triggers link resync with queued packets in packet_ring; returns notify_rtp_done calls
  * emitted during the resync so blocked RTP apps wake up. */
 int ut_txv_rtp_resync_notifies_app(ut_txv_ctx* ctx);
-/* Drives tv_tasklet_st22()'s frame->tx_st22_meta assignment -- the compressed-
- * video (ST22) mirror of tv_tasklet_frame()'s frame->tv_meta assignment above,
+/* Drives tv_st22_frame_begin()'s frame->tx_st22_meta assignment -- the compressed-
+ * video (ST22) mirror of tv_st20_frame_begin()'s frame->tv_meta assignment above,
  * so both production call sites are held to the same timestamp/rtp_timestamp
- * contract, not just the uncompressed-video one. tv_tasklet_st22() returns
+ * contract, not just the uncompressed-video one. tv_build_st22_burst() returns
  * before building any packet, so this needs only a ring (for its
  * rte_ring_full() guard), no mempool or packet payload setup. Outputs the
  * frame's timestamp/rtp_timestamp directly rather than routing through a
@@ -210,6 +210,31 @@ int ut_txv_rtp_resync_notifies_app(ut_txv_ctx* ctx);
 int ut_txv_run_st22_next_frame_step(ut_txv_ctx* ctx, enum st10_timestamp_fmt tfmt,
                                     uint64_t timestamp, uint64_t* frame_timestamp,
                                     uint32_t* frame_rtp_timestamp);
+/* What the app hands over at the first frame begin of ut_txv_run_frame_begin(). */
+enum ut_txv_begin_app {
+  UT_TXV_BEGIN_OK,       /* frame 0, free, with 4 bytes of st20 user meta */
+  UT_TXV_BEGIN_BUSY,     /* get_next_frame() fails */
+  UT_TXV_BEGIN_IN_USE,   /* frame 0 is still referenced */
+  UT_TXV_BEGIN_BAD_META, /* st20 user meta or st22 codestream larger than allowed */
+};
+struct ut_txv_begin_out {
+  int visit_ret; /* the builder tasklet's return at the last visit */
+  int ret_code;  /* stat_build_ret_code */
+  bool sending;  /* the session builds the frame */
+  int refcnt;    /* of frame 0 */
+  int next_calls;
+  int done_calls;
+  uint16_t done_idx;
+  uint64_t user_busy;
+  uint64_t user_meta_cnt;
+  uint64_t first_field;
+  uint64_t second_field;
+};
+/* visits builder visits of an interlaced one-port st20 (copy mode, one pkt a frame) or
+ * st22 frame-level session that waits for its first frame. Returns < 0 on setup failure.
+ */
+int ut_txv_run_frame_begin(ut_txv_ctx* ctx, bool st22, enum ut_txv_begin_app app,
+                           int visits, struct ut_txv_begin_out* out);
 /* What the harness session has to do in ut_txv_run_tasklet_slots(). */
 enum ut_txv_work {
   UT_TXV_WORK_NONE,  /* frame level, get_next_frame busy */
@@ -1010,9 +1035,9 @@ int ut_admin_uinit_alarm_cancel_calls(int einprogress_count);
 /* Runs one frame of the production builder tasklet, tvs_tasklet_handler(), with the
  * pkts it builds collected from the leg rings instead of sent. */
 enum ut_txv_oracle_kind {
-  UT_TXV_ORACLE_FRAME, /* tv_tasklet_frame(): st20 frame level */
-  UT_TXV_ORACLE_RTP,   /* tv_tasklet_rtp(): app pkts of an RTP-level frame */
-  UT_TXV_ORACLE_ST22,  /* tv_tasklet_st22(): a codestream of st22 frame level */
+  UT_TXV_ORACLE_FRAME, /* tv_build_st20_burst(): st20 frame level */
+  UT_TXV_ORACLE_RTP,   /* tv_build_rtp_burst(): app pkts of an RTP-level frame */
+  UT_TXV_ORACLE_ST22,  /* tv_build_st22_burst(): a codestream of st22 frame level */
 };
 
 struct ut_txv_oracle_cfg {

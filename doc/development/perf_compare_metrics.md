@@ -56,7 +56,7 @@ How MTL counts them:
 - `incomplete frames` were handed on with fewer bytes than a frame
   (`rv_frame_notify()`). `hw dropped pkts` is the NIC's `imissed`: packets dropped for
   want of a free RX descriptor, when the host polled too late.
-- `build timeout frames` were built after their planned time (`tv_tasklet_frame()`).
+- `build timeout frames` were built after their planned time (`tv_frame_end()`).
   `epoch drop` counts frame periods that the builder found past and skipped.
   `transmitter mismatch troffset` counts frames whose first packet reached the rate
   limiter too late or too early to warm up for. MTL prints each only when it moved.

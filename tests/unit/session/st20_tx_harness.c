@@ -60,8 +60,10 @@ struct ut_txv_ctx {
   bool lock_probe_locked;
   int lock_probe_slot;
   int notify_frame_done_calls;
-  uint16_t app_frame_idx;   /* the frame ut_txv_get_next_frame() hands over */
-  uint32_t nic_sent_frames; /* zero copy: frames mt_txq_reclaim() frees */
+  uint16_t app_frame_idx;     /* the frame ut_txv_get_next_frame() hands over */
+  size_t app_user_meta_size;  /* > 0: the user meta ut_txv_get_next_frame() hands over */
+  size_t app_codestream_size; /* > 0: the size ut_txv_st22_get_next_frame() reports */
+  uint32_t nic_sent_frames;   /* zero copy: frames mt_txq_reclaim() frees */
   int reclaim_calls;
   struct mt_txq_entry zc_queues[MTL_SESSION_PORT_MAX];
   int leg_reclaims[MTL_SESSION_PORT_MAX];
@@ -265,6 +267,11 @@ static int ut_txv_get_next_frame(void* priv, uint16_t* next_frame_idx,
   }
   meta->tfmt = ctx->app_tfmt;
   meta->timestamp = ctx->app_timestamp;
+  if (ctx->app_user_meta_size) {
+    static uint8_t user_meta[64];
+    meta->user_meta = user_meta;
+    meta->user_meta_size = ctx->app_user_meta_size;
+  }
   return 0;
 }
 
@@ -323,7 +330,7 @@ static int ut_txv_notify_event(void* priv, enum st_event event, void* args) {
   return 0;
 }
 
-/* tv_tasklet_rtp() calls this unconditionally once it has an app packet. */
+/* tv_build_rtp_burst() calls this unconditionally once it has an app packet. */
 static int ut_txv_notify_rtp_done(void* priv) {
   if (priv) ((struct ut_txv_ctx*)priv)->notify_rtp_done_calls++;
   return 0;
@@ -331,13 +338,25 @@ static int ut_txv_notify_rtp_done(void* priv) {
 
 /* ST22 (compressed video) counterpart of ut_txv_get_next_frame() above: same
  * app-supplied tfmt/timestamp, but through st22_tx_video_info's own callback
- * signature so ut_txv_run_st22_next_frame_step() can drive tv_tasklet_st22(). */
+ * signature so ut_txv_run_st22_next_frame_step() can drive tv_build_st22_burst(). */
 static int ut_txv_st22_get_next_frame(void* priv, uint16_t* next_frame_idx,
                                       struct st22_tx_frame_meta* meta) {
   struct ut_txv_ctx* ctx = priv;
+  ctx->get_next_frame_calls++;
+  if (ctx->app_busy) return -EBUSY;
   *next_frame_idx = 0;
   meta->tfmt = ctx->app_tfmt;
   meta->timestamp = ctx->app_timestamp;
+  if (ctx->app_codestream_size) meta->codestream_size = ctx->app_codestream_size;
+  return 0;
+}
+
+static int ut_txv_st22_notify_frame_done(void* priv, uint16_t frame_idx,
+                                         struct st22_tx_frame_meta* meta) {
+  struct ut_txv_ctx* ctx = priv;
+  MTL_MAY_UNUSED(meta);
+  ctx->notify_frame_done_calls++;
+  ctx->notify_frame_done_idx = frame_idx;
   return 0;
 }
 
@@ -714,6 +733,17 @@ static int ut_admin_alarm_cancel(rte_eal_alarm_callback cb_fn, void* cb_arg) {
 
 static void ut_txv_tx_path_uinit(struct ut_txv_ctx* ctx);
 
+/* tvs_tasklet_handler() with each session's build_burst and stamp_all set, as tv_attach()
+ * and tv_init_pacing() do, from the format and pacing fields the harness set */
+static int ut_txv_tasklet_handler(struct st_tx_video_sessions_mgr* mgr) {
+  for (int i = 0; i < mgr->max_idx; i++) {
+    if (!mgr->sessions[i]) continue;
+    tv_select_build_burst(mgr->sessions[i]);
+    tv_init_stamp_all(mgr->sessions[i]);
+  }
+  return tvs_tasklet_handler(mgr);
+}
+
 /* ── init (delegates to common) ───────────────────────────────────────── */
 
 int ut_txv_init(void) {
@@ -983,7 +1013,7 @@ int ut_txv_run_frame_tasklet(ut_txv_ctx* ctx, enum st10_timestamp_fmt tfmt,
   ctx->get_next_frame_calls = 0;
   ctx->notify_frame_done_calls = 0;
 
-  tvs_tasklet_handler(&ctx->mgr);
+  ut_txv_tasklet_handler(&ctx->mgr);
   ctx->frame_status = s->st20_frame_stat;
   ctx->frame_refcnt = rte_atomic32_read(&frame.refcnt);
   if (rte_ring_sc_dequeue(s->ring[MTL_SESSION_PORT_P], (void**)&packet) < 0) goto out;
@@ -1037,7 +1067,7 @@ int ut_txv_run_frame_stamps(ut_txv_ctx* ctx, const enum st21_tx_pacing_way* ways
   ctx->app_timestamp = 0;
 
   for (int b = 0; b < builds; b++) {
-    tvs_tasklet_handler(&ctx->mgr);
+    ut_txv_tasklet_handler(&ctx->mgr);
     ctx->mock_tsc_ns += build_ns;
   }
   if (s->st20_frame_stat != ST21_TX_STAT_WAIT_FRAME) goto out;
@@ -1119,13 +1149,13 @@ int64_t ut_txv_run_frame_visit_cursor(ut_txv_ctx* ctx, int pkt_idx,
   s->st20_pkt_idx = pkt_idx;
   s->pacing.tsc_time_cursor = cursor_ns;
   ctx->mgr.visit_tsc = ctx->mock_tsc_ns - ctx->visit_lag_ns; /* the transmitter call's */
-  tvs_tasklet_handler(&ctx->mgr);
+  ut_txv_tasklet_handler(&ctx->mgr);
   ut_txv_tx_path_uinit(ctx);
   s->st20_frames = NULL;
   return s->lead_min_ns;
 }
 
-/* Queues one app packet for tv_tasklet_rtp() on a one-packet RTP-level frame. */
+/* Queues one app packet for tv_build_rtp_burst() on a one-packet RTP-level frame. */
 static int ut_txv_rtp_setup(struct ut_txv_ctx* ctx, bool second_field, bool tx_no_chain) {
   static unsigned int test_idx;
   struct st_tx_video_session_impl* s = &ctx->session;
@@ -1162,7 +1192,7 @@ static int ut_txv_rtp_setup(struct ut_txv_ctx* ctx, bool second_field, bool tx_n
   s->ops.num_port = 1;
   s->ops.type = ST20_TYPE_RTP_LEVEL;
   s->ops.notify_rtp_done = ut_txv_notify_rtp_done;
-  /* a one-packet frame, so tv_tasklet_rtp() consumes the single app packet queued
+  /* a one-packet frame, so tv_build_rtp_burst() consumes the single app packet queued
    * above and pads the rest of the burst with dummies */
   s->st20_total_pkts = 1;
   s->st20_pkt_idx = 0;
@@ -1185,9 +1215,9 @@ bool ut_txv_rtp_link_drain(ut_txv_ctx* ctx, bool down) {
   if (ut_txv_tx_path_init(ctx) < 0 || ut_txv_rtp_setup(ctx, false, true) < 0) goto out;
   ut_txv_set_link_down(ctx, MTL_PORT_P, down);
   s->tx_link_resync = 1 << MTL_SESSION_PORT_P;
-  tvs_tasklet_handler(&ctx->mgr);
+  ut_txv_tasklet_handler(&ctx->mgr);
   ut_txv_advance(ctx, ST_TX_VIDEO_RECLAIM_NS);
-  tvs_tasklet_handler(&ctx->mgr);
+  ut_txv_tasklet_handler(&ctx->mgr);
   drain = s->tx_link_drain;
 out:
   ut_txv_rtp_teardown(ctx);
@@ -1203,12 +1233,12 @@ bool ut_txv_rtp_link_flap(ut_txv_ctx* ctx, uint16_t framebuff_cnt) {
   s->st20_frames_cnt = framebuff_cnt;
   ut_txv_set_link_down(ctx, MTL_PORT_P, true);
   s->tx_link_resync = 1 << MTL_SESSION_PORT_P;
-  tvs_tasklet_handler(&ctx->mgr);
+  ut_txv_tasklet_handler(&ctx->mgr);
   ut_txv_advance(ctx, ST_TX_VIDEO_RECLAIM_NS);
-  tvs_tasklet_handler(&ctx->mgr);
+  ut_txv_tasklet_handler(&ctx->mgr);
   ut_txv_set_link_down(ctx, MTL_PORT_P, false);
   ut_txv_advance(ctx, ST_TX_VIDEO_RECLAIM_NS);
-  tvs_tasklet_handler(&ctx->mgr);
+  ut_txv_tasklet_handler(&ctx->mgr);
   drain = s->tx_link_drain;
 out:
   s->st20_frames_cnt = 0;
@@ -1268,14 +1298,14 @@ int ut_txv_rtp_resync_mid_frame(ut_txv_ctx* ctx, bool tx_no_chain,
   ut_txv_set_mock_ptp_time(ctx, 1000000000ULL);
   ut_txv_set_mock_tsc_time(ctx, 1000000000ULL);
   if (ut_txv_rtp_enqueue(s, old_ts, 4) < 0) goto out;
-  tvs_tasklet_handler(&ctx->mgr);
+  ut_txv_tasklet_handler(&ctx->mgr);
   ut_ring_drain(s->ring[MTL_SESSION_PORT_P]);
 
   /* Link down 300 ms later, mid-frame */
   ut_txv_advance(ctx, 300000000ULL);
   out->resync_tsc = ctx->mock_tsc_ns;
   s->tx_link_resync = 1 << MTL_SESSION_PORT_P;
-  tvs_tasklet_handler(&ctx->mgr);
+  ut_txv_tasklet_handler(&ctx->mgr);
 
   /* App pushes tail of frame 1 (old_ts) followed by start of frame 2 (new_ts) */
   if (ut_txv_rtp_enqueue(s, old_ts, 4) < 0) goto out;
@@ -1283,7 +1313,7 @@ int ut_txv_rtp_resync_mid_frame(ut_txv_ctx* ctx, bool tx_no_chain,
 
   bool saw_first = false;
   for (int step = 0; step < 16; step++) {
-    tvs_tasklet_handler(&ctx->mgr);
+    ut_txv_tasklet_handler(&ctx->mgr);
     struct rte_mbuf* pkt;
     while (rte_ring_sc_dequeue(s->ring[MTL_SESSION_PORT_P], (void**)&pkt) == 0) {
       uint32_t idx = st_tx_mbuf_get_idx(pkt);
@@ -1322,7 +1352,7 @@ int ut_txv_rtp_resync_notifies_app(ut_txv_ctx* ctx) {
   if (ut_txv_tx_path_init(ctx) < 0 || ut_txv_rtp_setup(ctx, false, true) < 0) goto out;
   ctx->notify_rtp_done_calls = 0;
   s->tx_link_resync = 1 << MTL_SESSION_PORT_P;
-  tvs_tasklet_handler(&ctx->mgr);
+  ut_txv_tasklet_handler(&ctx->mgr);
   calls = ctx->notify_rtp_done_calls;
 out:
   ut_txv_rtp_teardown(ctx);
@@ -1343,7 +1373,7 @@ int ut_txv_run_rtp_tasklet(ut_txv_ctx* ctx, bool second_field, bool tx_no_chain,
   if (ut_txv_tx_path_init(ctx) < 0) goto out;
   if (ut_txv_rtp_setup(ctx, second_field, tx_no_chain) < 0) goto out;
 
-  tvs_tasklet_handler(&ctx->mgr);
+  ut_txv_tasklet_handler(&ctx->mgr);
   /* a built packet on the TX ring is the proof the builder actually ran */
   if (rte_ring_sc_dequeue(s->ring[MTL_SESSION_PORT_P], (void**)&built_pkt) < 0) goto out;
   *epoch = s->pacing.cur_epochs;
@@ -1411,7 +1441,7 @@ int ut_txv_run_rtp_pkts(ut_txv_ctx* ctx, bool tx_no_chain,
   int ret = -1;
 
   if (nb_pkts > UT_TXV_RTP_PKTS_MAX) return -EINVAL;
-  /* cached like production's, as a bulk of 1 has tv_tasklet_rtp() allocate 0 mbufs,
+  /* cached like production's, as a bulk of 1 has tv_build_rtp_burst() allocate 0 mbufs,
    * which an uncached pool fails */
   for (int port = 0; port < num_port; port++)
     if (ut_txv_tx_leg_init(ctx, port, 8) < 0) goto out;
@@ -1439,7 +1469,7 @@ int ut_txv_run_rtp_pkts(ut_txv_ctx* ctx, bool tx_no_chain,
   for (int i = 0; i < nb_pkts; i++)
     if (ut_txv_rtp_put(ctx, &pkts[i]) < 0) goto out;
   for (int i = 0; i < nb_pkts; i++) {
-    tvs_tasklet_handler(&ctx->mgr);
+    ut_txv_tasklet_handler(&ctx->mgr);
     if (rte_ring_count(s->ring[MTL_SESSION_PORT_P]) != (unsigned int)i + 1) break;
     sent[i].epoch = s->pacing.cur_epochs;
     if (sent_r) sent_r[i].epoch = s->pacing.cur_epochs;
@@ -1470,11 +1500,11 @@ static int ut_txv_st22_frame_setup(struct ut_txv_ctx* ctx, struct st_frame_trans
   frame->sh_cur = &frame->sh_info[0];
   s->st20_frames = frame;
   s->st20_frames_cnt = 1;
-  /* codestream_size == pkt_len makes tv_tasklet_st22() compute exactly one
+  /* codestream_size == pkt_len makes tv_build_st22_burst() compute exactly one
    * total packet; its "not > allowed" / "not zero" size checks both pass. */
   s->st20_pkt_len = 4;
   s->st22_codestream_size = 4;
-  /* Required for tv_tasklet_st22() to enter its "start a new frame" branch at
+  /* Required for tv_build_st22_burst() to enter its "start a new frame" branch at
    * all -- ut_txv_ctx is calloc'd, and ST21_TX_STAT_WAIT_FRAME is not the
    * zero value of enum st21_tx_frame_status (ST21_TX_STAT_UNKNOWN is). */
   s->st20_frame_stat = ST21_TX_STAT_WAIT_FRAME;
@@ -1497,9 +1527,9 @@ static void ut_txv_st22_frame_teardown(struct ut_txv_ctx* ctx) {
   s->st20_frames = NULL;
 }
 
-/* Drives exactly as much of tv_tasklet_st22() as the frame->tx_st22_meta.timestamp
- * / .rtp_timestamp assignment needs: tvs_tasklet_handler() dispatches to
- * tv_tasklet_st22() purely because s->st22_info is non-NULL (no ops.type check),
+/* Drives exactly as much of tv_build_st22_burst() as the frame->tx_st22_meta.timestamp
+ * / .rtp_timestamp assignment needs: tv_select_build_burst() picks
+ * tv_build_st22_burst() purely because s->st22_info is non-NULL (no ops.type check),
  * and that function returns MTL_TASKLET_HAS_PENDING right after the metadata
  * assignment, before touching any mempool or building a packet -- so the only
  * prerequisite here is a non-full ring for its rte_ring_full() guard. */
@@ -1511,13 +1541,68 @@ int ut_txv_run_st22_next_frame_step(ut_txv_ctx* ctx, enum st10_timestamp_fmt tfm
 
   if (ut_txv_st22_frame_setup(ctx, &frame, tfmt, timestamp) < 0) goto out;
 
-  tvs_tasklet_handler(&ctx->mgr);
+  ut_txv_tasklet_handler(&ctx->mgr);
   *frame_timestamp = frame.tx_st22_meta.timestamp;
   *frame_rtp_timestamp = frame.tx_st22_meta.rtp_timestamp;
   ret = 0;
 
 out:
   ut_txv_st22_frame_teardown(ctx);
+  return ret;
+}
+
+int ut_txv_run_frame_begin(ut_txv_ctx* ctx, bool st22, enum ut_txv_begin_app app,
+                           int visits, struct ut_txv_begin_out* out) {
+  struct st_tx_video_session_impl* s = &ctx->session;
+  struct st_frame_trans frame = {0};
+  uint8_t frame_data[UT_TXV_FRAME_SIZE] = {0};
+  uint8_t user_meta[8];
+  int ret = -1;
+
+  memset(out, 0, sizeof(*out));
+  if (st22) {
+    if (ut_txv_st22_frame_setup(ctx, &frame, ST10_TIMESTAMP_FMT_TAI, 0) < 0) goto out;
+    ctx->st22_info.notify_frame_done = ut_txv_st22_notify_frame_done;
+    if (app == UT_TXV_BEGIN_BAD_META)
+      ctx->app_codestream_size = s->st22_codestream_size + 1;
+  } else {
+    if (ut_txv_tx_path_init(ctx) < 0) goto out;
+    ut_txv_frame_setup(ctx, &frame, frame_data, 1);
+    frame.user_meta = user_meta;
+    frame.user_meta_buffer_size = sizeof(user_meta);
+    ctx->app_user_meta_size = app == UT_TXV_BEGIN_BAD_META ? sizeof(user_meta) + 1 : 4;
+  }
+  s->ops.interlaced = true;
+  s->stat_user_busy_first = true; /* as tv_attach() sets it */
+  ctx->app_busy = app == UT_TXV_BEGIN_BUSY;
+  if (app == UT_TXV_BEGIN_IN_USE) rte_atomic32_set(&frame.refcnt, 1);
+  ctx->get_next_frame_calls = 0;
+  ctx->notify_frame_done_calls = 0;
+
+  for (int v = 0; v < visits; v++) out->visit_ret = ut_txv_tasklet_handler(&ctx->mgr);
+  out->ret_code = s->stat_build_ret_code;
+  out->sending = s->st20_frame_stat == ST21_TX_STAT_SENDING_PKTS;
+  out->refcnt = rte_atomic32_read(&frame.refcnt);
+  out->next_calls = ctx->get_next_frame_calls;
+  out->done_calls = ctx->notify_frame_done_calls;
+  out->done_idx = ctx->notify_frame_done_idx;
+  out->user_busy = s->port_user_stats.stat_user_busy;
+  out->user_meta_cnt = s->port_user_stats.stat_user_meta_cnt;
+  out->first_field = s->port_user_stats.stat_interlace_first_field;
+  out->second_field = s->port_user_stats.stat_interlace_second_field;
+  ret = 0;
+
+out:
+  ctx->app_busy = false;
+  ctx->app_user_meta_size = 0;
+  ctx->app_codestream_size = 0;
+  s->ops.interlaced = false;
+  if (st22) {
+    ut_txv_st22_frame_teardown(ctx);
+  } else {
+    ut_txv_tx_path_uinit(ctx);
+    s->st20_frames = NULL;
+  }
   return ret;
 }
 
@@ -1598,7 +1683,7 @@ int ut_txv_run_tasklet_slots(ut_txv_ctx* ctx, enum ut_txv_work work,
   }
   mgr->max_idx = nb_slots;
   ctx->peer_get_next_frame_calls = 0;
-  ret = tvs_tasklet_handler(mgr);
+  ret = ut_txv_tasklet_handler(mgr);
 
 out:
   for (int i = 0; i < nb_slots; i++) {
@@ -1680,7 +1765,7 @@ bool ut_txv_zc_frames_out(ut_txv_ctx* ctx) {
 
 void ut_txv_zc_run(ut_txv_ctx* ctx) {
   ut_txv_reclaim_ctx = ctx;
-  tvs_tasklet_handler(&ctx->mgr);
+  ut_txv_tasklet_handler(&ctx->mgr);
   ut_txv_reclaim_ctx = NULL;
 }
 
@@ -1781,7 +1866,7 @@ int ut_txv_run_tasklet_lock_probe(ut_txv_ctx* ctx, enum ut_txv_tasklet tasklet,
   if (hold_lock) rte_spinlock_lock(&mgr->mutex[0]);
 
   if (tasklet == UT_TXV_TASKLET_BUILDER)
-    tvs_tasklet_handler(mgr);
+    ut_txv_tasklet_handler(mgr);
   else
     video_trs_tasklet_handler(&trs);
 
@@ -2136,7 +2221,7 @@ static void* ut_txv_app_mutex_scheduler(void* arg) {
   struct ut_txv_app_mutex_deadlock* d = arg;
   struct mtl_sch_impl* sch = mt_sch_instance(&d->ctx->impl, 0);
 
-  tvs_tasklet_handler(&d->ctx->mgr);
+  ut_txv_tasklet_handler(&d->ctx->mgr);
   atomic_store(&sch->qs_seen, atomic_load(&sch->qs_token));
   return NULL;
 }
@@ -2259,7 +2344,7 @@ static void* ut_txv_cross_scheduler_thread(void* arg) {
   struct mtl_sch_impl* sch = mt_sch_instance(&d->ctx->impl, scheduler);
 
   sch->t_pid = rte_gettid();
-  tvs_tasklet_handler(d->mgr[scheduler]);
+  ut_txv_tasklet_handler(d->mgr[scheduler]);
   atomic_store(&sch->qs_seen, atomic_load(&sch->qs_token));
   atomic_store(&d->scheduler_done[scheduler], true);
   return NULL;
@@ -2395,7 +2480,7 @@ static void* ut_txv_migration_destination_scheduler(void* arg) {
 
   ut_txv_migration_leave_cpu(d->main_cpu);
   sch->t_pid = rte_gettid();
-  tvs_tasklet_handler(&sch->tx_video_mgr);
+  ut_txv_tasklet_handler(&sch->tx_video_mgr);
   atomic_store(&sch->qs_seen, atomic_load(&sch->qs_token));
   return NULL;
 }
@@ -2614,7 +2699,7 @@ int ut_txv_run_frame_rl_late_ports(ut_txv_ctx* ctx, uint32_t late_pkt,
   }
   /* each pkt is built when it is due, the late one late: the NIC paces the rest */
   for (uint32_t i = 0; i <= late_pkt; i++) {
-    tvs_tasklet_handler(&ctx->mgr);
+    ut_txv_tasklet_handler(&ctx->mgr);
     for (int port = 0; port < num_port; port++) {
       if (rte_ring_count(s->ring[port]) != 1) goto out;
       ctx->mock_tsc_ns = (uint64_t)(s->pacing.tsc_time_frame_start + i * s->pacing.trs) +
@@ -3406,7 +3491,7 @@ static int ut_txv_ext_notify_frame_done(void* priv, uint16_t frame_idx,
   }
   if (ctx->build_on_done) {
     ctx->build_on_done = false;
-    tvs_tasklet_handler(&ctx->mgr);
+    ut_txv_tasklet_handler(&ctx->mgr);
     ctx->built_on_done = rte_ring_count(s->ring[MTL_SESSION_PORT_P]);
     const struct st20_tx_frame_meta* seen = &ctx->notify_frame_done_meta;
     ctx->done_meta_kept = meta->timestamp == seen->timestamp &&
@@ -4302,7 +4387,7 @@ void ut_txv_pipe_run(ut_txv_ctx* ctx, uint64_t duration_ns, uint64_t step_ns) {
                            ctx->pipe_flag_down[i]);
     }
     uint64_t asked = ctx->pipe_frames_asked;
-    tvs_tasklet_handler(&ctx->mgr);
+    ut_txv_tasklet_handler(&ctx->mgr);
     if (ctx->pipe_frames_asked != asked) ut_txv_pipe_frame_start(ctx);
     ut_txv_pipe_note(ctx);
     if (s->stat_build_ret_code == -STI_FRAME_APP_ERR_TX_FRAME) {
@@ -4674,7 +4759,7 @@ static void* ut_txv_own_query_scheduler0(void* arg) {
   struct ut_txv_own_query_deadlock* d = arg;
   struct mtl_sch_impl* sch = mt_sch_instance(&d->ctx->impl, 0);
   sch->t_pid = rte_gettid();
-  tvs_tasklet_handler(&d->ctx->mgr);
+  ut_txv_tasklet_handler(&d->ctx->mgr);
   atomic_store(&sch->qs_seen, atomic_load(&sch->qs_token));
   return NULL;
 }
@@ -4802,7 +4887,7 @@ static void* ut_txv_own_callback_scheduler(void* arg) {
   struct ut_txv_own_callback* o = arg;
   struct mtl_sch_impl* sch = mt_sch_instance(&o->ctx->impl, 0);
 
-  tvs_tasklet_handler(&o->ctx->mgr);
+  ut_txv_tasklet_handler(&o->ctx->mgr);
   atomic_store(&sch->qs_seen, atomic_load(&sch->qs_token));
   return NULL;
 }
@@ -5006,7 +5091,7 @@ int ut_txv_pipe_build(ut_txv_ctx* ctx, int pkts) {
 
   for (int step = 0; step < 1000 && ctx->pipe_built_cnt[MTL_SESSION_PORT_P] < target;
        step++) {
-    tvs_tasklet_handler(&ctx->mgr);
+    ut_txv_tasklet_handler(&ctx->mgr);
     for (int i = 0; i < s->ops.num_port; i++) {
       while (rte_ring_sc_dequeue(s->ring[i], (void**)&m) == 0) {
         if (st_tx_mbuf_get_idx(m) == ST_TX_DUMMY_PKT_IDX) {
@@ -5320,7 +5405,7 @@ static void* ut_txv_readers_scheduler(void* arg) {
     int runs = v->read_runs;
 
     if (v->load->tasklet == UT_TXV_TASKLET_BUILDER)
-      tvs_tasklet_handler(mgr);
+      ut_txv_tasklet_handler(mgr);
     else
       video_trs_tasklet_handler(&trs);
     ut_txv_sch_pass_end(sch);
@@ -5837,7 +5922,7 @@ int ut_txv_oracle_run(ut_txv_ctx* ctx, const struct ut_txv_oracle_cfg* c,
 
   ret = 0;
   for (int it = 0; it < 1000 && !ret; it++) {
-    tvs_tasklet_handler(&ctx->mgr);
+    ut_txv_tasklet_handler(&ctx->mgr);
     for (int p = 0; p < c->num_port && !ret; p++)
       ret = ut_txv_oracle_collect(out, p, s->ring[p], held, &held_cnt, &frame, fb_size);
     if (rtp ? s->st20_pkt_idx >= s->st20_total_pkts
