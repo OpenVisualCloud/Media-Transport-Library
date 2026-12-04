@@ -340,6 +340,18 @@ int mt_pacing_train_bps_result_search(struct mtl_main_impl* impl, enum mtl_port 
   return -EINVAL;
 }
 
+void mt_pacing_train_bps_result_del(struct mtl_main_impl* impl, enum mtl_port port,
+                                    uint64_t input_bps, uint64_t profiled_bps) {
+  struct mt_pacing_train_result* ptr = &mt_if(impl, port)->pt_results[0];
+
+  for (int i = 0; i < MT_MAX_RL_ITEMS; i++) {
+    if (input_bps == ptr[i].input_bps && profiled_bps == ptr[i].profiled_bps) {
+      memset(&ptr[i], 0, sizeof(ptr[i]));
+      return;
+    }
+  }
+}
+
 void st_video_rtp_dump(enum mtl_port port, int idx, char* tag,
                        struct st20_rfc4175_rtp_hdr* rtp) {
   uint16_t line1_number = ntohs(rtp->row_number);
