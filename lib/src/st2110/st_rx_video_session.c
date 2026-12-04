@@ -3448,6 +3448,30 @@ static void rv_session_reset(struct st_rx_video_session_impl* s,
   }
 }
 
+/* the time of a session's pkts below which rv_attach() warns about a port's rx ring */
+#define ST_RX_VIDEO_RING_MIN_NS (750 * 1000)
+
+static void rv_warn_rx_ring_time(struct mtl_main_impl* impl,
+                                 struct st_rx_video_session_impl* s, int pkts_per_frame) {
+  double pkts_per_ns = pkts_per_frame / s->frame_time;
+
+  for (int i = 0; i < s->ops.num_port; i++) {
+    enum mtl_port port = s->port_maps[i];
+    /* a non-DPDK port keeps MT_DEV_RX_DESC whatever nb_rx_desc says */
+    if (!mt_drv_dpdk_based(impl, port)) continue;
+    uint16_t nb_rx_desc = mt_if_nb_rx_desc(impl, port);
+    double ring_ns = nb_rx_desc / pkts_per_ns;
+
+    if (ring_ns >= ST_RX_VIDEO_RING_MIN_NS) continue;
+    warn(
+        "%s(%d,%d), rx ring of %u desc holds %.2f ms of this session's pkts, a longer "
+        "scheduler stall drops pkts; nb_rx_desc %u or more holds %.2f ms\n",
+        __func__, s->idx, i, nb_rx_desc, ring_ns / NS_PER_MS,
+        (unsigned int)(ST_RX_VIDEO_RING_MIN_NS * pkts_per_ns) + 1,
+        (double)ST_RX_VIDEO_RING_MIN_NS / NS_PER_MS);
+  }
+}
+
 static int rv_attach(struct mtl_main_impl* impl, struct st_rx_video_sessions_mgr* mgr,
                      struct st_rx_video_session_impl* s, struct st20_rx_ops* ops,
                      struct st22_rx_ops* st22_ops) {
@@ -3617,6 +3641,8 @@ static int rv_attach(struct mtl_main_impl* impl, struct st_rx_video_sessions_mgr
        __func__, idx, ops->width, ops->height, st20_fmt_name(ops->fmt), ops->packing,
        ops->payload_type, ops->flags, s->frame_time / NS_PER_MS,
        st_frame_rate(s->ops.fps));
+  if (!st22_ops && !(ops->flags & ST20_RX_FLAG_AUTO_DETECT))
+    rv_warn_rx_ring_time(impl, s, estimated_total_pkts);
   return 0;
 }
 
@@ -4128,6 +4154,8 @@ static int rv_mgr_update_src(struct st_rx_video_sessions_mgr* mgr,
                              struct st_rx_source_info* src) {
   int ret = -EIO, midx = mgr->idx, idx = s->idx;
 
+  /* in a callback the scheduler may hold the lock, and the flow setup would stall it */
+  if (mt_sch_on_own_thread(mt_sch_instance(mgr->parent, mgr->idx))) return -EBUSY;
   s = rx_video_session_get(mgr, idx); /* get the lock */
   if (!s) {
     err("%s(%d,%d), get session fail\n", __func__, midx, idx);
@@ -4587,6 +4615,30 @@ static int rv_st22_ops_check(struct st22_rx_ops* ops) {
   return 0;
 }
 
+/* every port has a ring of 512 to 1024 and an L3 that holds a 1024 one */
+static bool rv_ops_rx_ring_dense(struct mtl_main_impl* impl, struct st20_rx_ops* ops) {
+  for (int i = 0; i < ops->num_port; i++) {
+    enum mtl_port port = mt_port_by_name(impl, ops->port[i]);
+    if (port >= MTL_PORT_MAX) return false;
+    uint16_t nb_rx_desc = mt_if_nb_rx_desc(impl, port);
+    if (!mt_if_rx_l3_fit(impl, port) ||
+        mt_if_rx_l3_desc(impl, port) < ST_QUOTA_RX1080P_NO_DMA_FRAME_DESC_MAX ||
+        nb_rx_desc < ST_QUOTA_RX1080P_NO_DMA_FRAME_DESC_MIN ||
+        nb_rx_desc > ST_QUOTA_RX1080P_NO_DMA_FRAME_DESC_MAX)
+      return false;
+  }
+  return true;
+}
+
+static int rv_quota_mbs_wo_dma(struct mtl_main_impl* impl, struct st20_rx_ops* ops,
+                               int quota_mbs) {
+  int per_sch = ST_QUOTA_RX1080P_NO_DMA_PER_SCH;
+
+  if (ST20_TYPE_FRAME_LEVEL == ops->type && rv_ops_rx_ring_dense(impl, ops))
+    per_sch = ST_QUOTA_RX1080P_NO_DMA_FRAME_PER_SCH;
+  return quota_mbs * ST_QUOTA_TX1080P_PER_SCH / per_sch;
+}
+
 st20_rx_handle st20_rx_create_with_mask(struct mtl_main_impl* impl,
                                         struct st20_rx_ops* ops, mt_sch_mask_t sch_mask) {
   struct mtl_sch_impl* sch;
@@ -4629,8 +4681,7 @@ st20_rx_handle st20_rx_create_with_mask(struct mtl_main_impl* impl,
     if (ST20_TYPE_RTP_LEVEL == ops->type) {
       quota_mbs = quota_mbs * ST_QUOTA_TX1080P_PER_SCH / ST_QUOTA_RX1080P_RTP_PER_SCH;
     } else {
-      quota_mbs_wo_dma =
-          quota_mbs * ST_QUOTA_TX1080P_PER_SCH / ST_QUOTA_RX1080P_NO_DMA_PER_SCH;
+      quota_mbs_wo_dma = rv_quota_mbs_wo_dma(impl, ops, quota_mbs);
       quota_mbs = quota_mbs * ST_QUOTA_TX1080P_PER_SCH / ST_QUOTA_RX1080P_PER_SCH;
     }
   }
@@ -4720,6 +4771,10 @@ int st20_rx_update_source(st20_rx_handle handle, struct st_rx_source_info* src) 
   if (ret < 0) goto out;
 
   ret = rv_mgr_update_src(&s_impl->sch->rx_video_mgr, s, src);
+  if (ret == -EBUSY) {
+    warn("%s(%d), not from a callback of its scheduler\n", __func__, idx);
+    goto out;
+  }
   if (ret < 0) {
     err("%s(%d), online update fail %d\n", __func__, idx, ret);
     goto out;
@@ -4756,6 +4811,15 @@ int st20_rx_pcapng_dump(st20_rx_handle handle, uint32_t max_dump_packets, bool s
   return ret;
 }
 
+/* its scheduler thread holds the lock in the session's callbacks: try it only there */
+static int rv_stats_lock(struct st_rx_video_sessions_mgr* mgr, int idx) {
+  if (!mt_sch_on_own_thread(mt_sch_instance(mgr->parent, mgr->idx))) {
+    rte_spinlock_lock(&mgr->mutex[idx]);
+    return 0;
+  }
+  return rte_spinlock_trylock(&mgr->mutex[idx]) ? 0 : -EBUSY;
+}
+
 int st20_rx_get_session_stats(st20_rx_handle handle, struct st20_rx_user_stats* stats) {
   struct st_rx_video_session_handle_impl* s_impl = handle;
 
@@ -4766,12 +4830,16 @@ int st20_rx_get_session_stats(st20_rx_handle handle, struct st20_rx_user_stats* 
 
   MT_HANDLE_GUARD(s_impl, MT_HANDLE_RX_VIDEO, -EINVAL);
   struct st_rx_video_session_impl* s = s_impl->impl;
+  struct st_rx_video_sessions_mgr* mgr = s->parent;
+  int idx = s->idx;
+  int ret = rv_stats_lock(mgr, idx);
 
-  rte_spinlock_lock(&s->parent->mutex[s->idx]);
-  memcpy(stats, &s->port_user_stats, sizeof(*stats));
-  rte_spinlock_unlock(&s->parent->mutex[s->idx]);
+  if (!ret) {
+    memcpy(stats, &s->port_user_stats, sizeof(*stats));
+    rx_video_session_put(mgr, idx);
+  }
   MT_HANDLE_RELEASE(s_impl);
-  return 0;
+  return ret;
 }
 
 int st20_rx_reset_session_stats(st20_rx_handle handle) {
@@ -4784,17 +4852,21 @@ int st20_rx_reset_session_stats(st20_rx_handle handle) {
 
   MT_HANDLE_GUARD(s_impl, MT_HANDLE_RX_VIDEO, -EINVAL);
   struct st_rx_video_session_impl* s = s_impl->impl;
+  struct st_rx_video_sessions_mgr* mgr = s->parent;
+  int idx = s->idx;
+  int ret = rv_stats_lock(mgr, idx);
 
-  rte_spinlock_lock(&s->parent->mutex[s->idx]);
-  memset(&s->port_user_stats, 0, sizeof(s->port_user_stats));
-  memset(&s->stat_snapshot, 0, sizeof(s->stat_snapshot));
-  rte_atomic32_set(&s->stat_frames_received, 0);
-  rte_spinlock_unlock(&s->parent->mutex[s->idx]);
+  if (!ret) {
+    memset(&s->port_user_stats, 0, sizeof(s->port_user_stats));
+    memset(&s->stat_snapshot, 0, sizeof(s->stat_snapshot));
+    rte_atomic32_set(&s->stat_frames_received, 0);
+    rx_video_session_put(mgr, idx);
+  }
   MT_HANDLE_RELEASE(s_impl);
-  return 0;
+  return ret;
 }
 
-int st20_rx_free(st20_rx_handle handle) {
+int rv_st20_free(st20_rx_handle handle) {
   struct st_rx_video_session_handle_impl* s_impl = handle;
   struct mtl_sch_impl* sch;
   struct st_rx_video_session_impl* s;
@@ -4835,6 +4907,17 @@ int st20_rx_free(st20_rx_handle handle) {
   rte_atomic32_dec(&impl->st20_rx_sessions_cnt);
   notice("%s, succ on sch %d session %d\n", __func__, sch_idx, idx);
   return 0;
+}
+
+int st20_rx_free(st20_rx_handle handle) {
+  struct st_rx_video_session_handle_impl* s_impl = handle;
+
+  /* its scheduler thread may be in a callback of this session, under its lock */
+  if (s_impl->type == MT_HANDLE_RX_VIDEO && mt_sch_on_own_thread(s_impl->sch)) {
+    warn("%s, not from a callback of its scheduler\n", __func__);
+    return -EBUSY;
+  }
+  return rv_st20_free(handle);
 }
 
 int st20_rx_put_framebuff(st20_rx_handle handle, void* framebuff) {
@@ -5144,6 +5227,10 @@ int st22_rx_update_source(st22_rx_handle handle, struct st_rx_source_info* src) 
   if (ret < 0) goto out;
 
   ret = rv_mgr_update_src(&s_impl->sch->rx_video_mgr, s, src);
+  if (ret == -EBUSY) {
+    warn("%s(%d), not from a callback of its scheduler\n", __func__, idx);
+    goto out;
+  }
   if (ret < 0) {
     err("%s(%d), online update fail %d\n", __func__, idx, ret);
     goto out;
@@ -5180,7 +5267,7 @@ int st22_rx_pcapng_dump(st22_rx_handle handle, uint32_t max_dump_packets, bool s
   return ret;
 }
 
-int st22_rx_free(st22_rx_handle handle) {
+int rv_st22_free(st22_rx_handle handle) {
   struct st22_rx_video_session_handle_impl* s_impl = handle;
   struct mtl_sch_impl* sch;
   struct st_rx_video_session_impl* s;
@@ -5220,6 +5307,17 @@ int st22_rx_free(st22_rx_handle handle) {
   rte_atomic32_dec(&impl->st22_rx_sessions_cnt);
   info("%s, succ on sch %d session %d\n", __func__, sch_idx, idx);
   return 0;
+}
+
+int st22_rx_free(st22_rx_handle handle) {
+  struct st22_rx_video_session_handle_impl* s_impl = handle;
+
+  /* its scheduler thread may be in a callback of this session, under its lock */
+  if (s_impl->type == MT_ST22_HANDLE_RX_VIDEO && mt_sch_on_own_thread(s_impl->sch)) {
+    warn("%s, not from a callback of its scheduler\n", __func__);
+    return -EBUSY;
+  }
+  return rv_st22_free(handle);
 }
 
 void* st22_rx_get_mbuf(st22_rx_handle handle, void** usrptr, uint16_t* len) {

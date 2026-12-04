@@ -1737,6 +1737,7 @@ struct st22_rx_ops {
 
 /**
  * A structure used to retrieve general statistics(I/O) for a st20 tx session.
+ * Every field, common included, is a uint64_t count that only grows between resets.
  */
 struct st20_tx_user_stats {
   struct st_tx_user_stats common;
@@ -2031,12 +2032,13 @@ int st20_tx_get_pacing_params(st20_tx_handle handle, double* tr_offset_ns, doubl
                               uint32_t* vrx_pkts);
 
 /**
- * Retrieve the general statistics(I/O) for one tx st2110-20(video) session.
+ * Retrieve the general statistics(I/O) for one tx st2110-20(video) session: the counts
+ * since the last st20_tx_reset_session_stats(), or since create.
  *
- * @note Thread-safe. Takes the per-session spinlock, then waits until the session's
- * tasklets are done with it, at most for its scheduler's pass in flight; the session
- * skips up to two passes, so do not call it in a tight loop. In this session's own
- * callbacks it may return -EBUSY.
+ * @note Thread-safe, lock-free and callable from any callback, this session's own
+ * included: it never waits, so the session never skips a pass for it. The counters are
+ * read one by one while the tasklets run, so the fields are not one instant, and a get
+ * racing st20_tx_reset_session_stats() may mix fields counted from before and after it.
  * @param handle
  *   The handle to the tx st2110-20(video) session.
  * @param stats
@@ -2050,10 +2052,10 @@ int st20_tx_get_session_stats(st20_tx_handle handle, struct st20_tx_user_stats* 
 /**
  * Reset the general statistics(I/O) for one tx st2110-20(video) session.
  *
- * @note Thread-safe. Takes the per-session spinlock, then waits until the session's
- * tasklets are done with it, at most for its scheduler's pass in flight; the session
- * skips up to two passes, so do not call it in a tight loop. In this session's own
- * callbacks it may return -EBUSY.
+ * @note Thread-safe and callable from any callback; it does not wait for the tasklets,
+ * only, briefly, for a concurrent reset of the session. It does not clear the counters
+ * the tasklets update; it records their current values as the baseline
+ * st20_tx_get_session_stats() counts from.
  * @param handle
  *   The handle to the tx st2110-20(video) session.
  * @return
@@ -2259,12 +2261,16 @@ st20_rx_handle st20_rx_create(mtl_handle mt, struct st20_rx_ops* ops);
 /**
  * Online update the source info for the rx st2110-20(video) session.
  *
+ * @note Do not call it from any callback. It takes the per-session spinlock and sets up
+ * new RX queues and flows.
  * @param handle
  *   The handle to the rx st2110-20(video) session.
  * @param src
  *   The pointer to the rx st2110-20(video) source info.
  * @return
  *   - 0: Success, rx st2110-20(video) session source update succ.
+ *   - -EBUSY: Called on the session's scheduler thread (in a callback); the source is
+ *     not updated.
  *   - <0: Error code of the rx st2110-20(video) session source update.
  */
 int st20_rx_update_source(st20_rx_handle handle, struct st_rx_source_info* src);
@@ -2305,10 +2311,13 @@ int st20_rx_pcapng_dump(st20_rx_handle handle, uint32_t max_dump_packets, bool s
 /**
  * Free the rx st2110-20(video) session.
  *
+ * @note Do not call it from any callback.
  * @param handle
  *   The handle to the rx st2110-20(video) session.
  * @return
  *   - 0: Success, rx st2110-20(video) session freed.
+ *   - -EBUSY: Called on the session's scheduler thread (in a callback), or another
+ *     free of this handle is in progress; the session is not freed.
  *   - <0: Error code of the rx st2110-20(video) session free.
  */
 int st20_rx_free(st20_rx_handle handle);
@@ -2416,14 +2425,18 @@ int st20_rx_timing_parser_critical(st20_rx_handle handle, struct st20_rx_tp_pass
 /**
  * Retrieve the general statistics(I/O) for one rx st2110-20(video) session.
  *
- * @note Thread-safe. Briefly acquires the per-session spinlock. Do not call it from
- * this session's callbacks: they may run with that spinlock held, so it deadlocks.
+ * @note Thread-safe. Briefly acquires the per-session spinlock; on the session's
+ * scheduler thread it only tries it, so it returns -EBUSY in this session's callbacks
+ * there, and may return a transient -EBUSY in other callbacks or tasklets on that
+ * thread, which should retry.
  * @param handle
  *   The handle to the rx st2110-20(video) session.
  * @param stats
  *   A pointer to stats structure.
  * @return
  *   - >=0 succ.
+ *   - -EBUSY: Called on the session's scheduler thread while the per-session spinlock
+ *     is held.
  *   - <0: Error code.
  */
 int st20_rx_get_session_stats(st20_rx_handle handle, struct st20_rx_user_stats* stats);
@@ -2431,12 +2444,16 @@ int st20_rx_get_session_stats(st20_rx_handle handle, struct st20_rx_user_stats* 
 /**
  * Reset the general statistics(I/O) for one rx st2110-20(video) session.
  *
- * @note Thread-safe. Briefly acquires the per-session spinlock. Do not call it from
- * this session's callbacks: they may run with that spinlock held, so it deadlocks.
+ * @note Thread-safe. Briefly acquires the per-session spinlock; on the session's
+ * scheduler thread it only tries it, so it returns -EBUSY in this session's callbacks
+ * there, and may return a transient -EBUSY in other callbacks or tasklets on that
+ * thread, which should retry.
  * @param handle
  *   The handle to the rx st2110-20(video) session.
  * @return
  *   - >=0 succ.
+ *   - -EBUSY: Called on the session's scheduler thread while the per-session spinlock
+ *     is held; nothing is reset.
  *   - <0: Error code.
  */
 int st20_rx_reset_session_stats(st20_rx_handle handle);
@@ -2458,12 +2475,16 @@ st22_rx_handle st22_rx_create(mtl_handle mt, struct st22_rx_ops* ops);
 /**
  * Online update the source info for the rx st2110-22(compressed video) session.
  *
+ * @note Do not call it from any callback. It takes the per-session spinlock and sets up
+ * new RX queues and flows.
  * @param handle
  *   The handle to the rx st2110-22(compressed video) session.
  * @param src
  *   The pointer to the rx st2110-22(compressed video) source info.
  * @return
  *   - 0: Success, rx st2110-22(video) session source update succ.
+ *   - -EBUSY: Called on the session's scheduler thread (in a callback); the source is
+ *     not updated.
  *   - <0: Error code of the rx st2110-22(compressed video) session source update.
  */
 int st22_rx_update_source(st22_rx_handle handle, struct st_rx_source_info* src);
@@ -2504,10 +2525,13 @@ int st22_rx_pcapng_dump(st22_rx_handle handle, uint32_t max_dump_packets, bool s
 /**
  * Free the rx st2110-22(compressed video) session.
  *
+ * @note Do not call it from any callback.
  * @param handle
  *   The handle to the rx st2110-22(compressed video) session.
  * @return
  *   - 0: Success, rx st2110-22(compressed video) session freed.
+ *   - -EBUSY: Called on the session's scheduler thread (in a callback), or another
+ *     free of this handle is in progress; the session is not freed.
  *   - <0: Error code of the rx st2110-22(compressed video) session free.
  */
 int st22_rx_free(st22_rx_handle handle);

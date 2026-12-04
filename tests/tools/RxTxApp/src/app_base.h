@@ -49,7 +49,7 @@
 /* ST 2110-41: a sender sends a packet at least every 500 ms */
 #define ST_APP_FMD_MAX_GAP_NS (500 * (uint64_t)NS_PER_MS)
 
-#define ST_APP_MAX_LCORES (32)
+#define ST_APP_MAX_LCORES (48) /* follows MT_MAX_SCH_NUM, indexed by sch idx */
 
 #define ST_APP_DEFAULT_FB_CNT (3)
 
@@ -552,6 +552,14 @@ struct st_app_tx_st20p_session {
   int st20p_source_fd;
   bool st20p_frames_copied;
 
+  /* fused: the file frame is converted block by block into the wire frame */
+  bool fused;
+  struct st_frame st20p_src_block; /* fmt, width and linesize[] of a block */
+  size_t st20p_src_plane_offset[ST_MAX_PLANES];
+  size_t st20p_block_plane_offset[ST_MAX_PLANES];
+  uint8_t* st20p_block_buf;
+  uint64_t st20p_convert_fail_cnt; /* frames dropped by a failed block convert */
+
   struct st_display* display;
   double expect_fps;
 
@@ -680,6 +688,7 @@ struct st_app_context {
   bool runtime_session;
   bool enable_hdr_split;
   bool tx_copy_once;
+  bool tx_st20p_fused;
   bool app_bind_lcore;
   bool enable_timing_parser;
   bool enable_timing_parser_meta;

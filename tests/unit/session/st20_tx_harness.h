@@ -50,6 +50,7 @@ void ut_txv_destroy(ut_txv_ctx* ctx);
 void ut_txv_set_frame_time(ut_txv_ctx* ctx, uint32_t frame_time_ns);
 void ut_txv_set_max_onward_epochs(ut_txv_ctx* ctx, uint32_t max_onward_epochs);
 void ut_txv_set_cur_epochs(ut_txv_ctx* ctx, uint64_t cur_epochs);
+void ut_txv_set_epoch_resync(ut_txv_ctx* ctx, bool resync);
 void ut_txv_set_tr_offset(ut_txv_ctx* ctx, long double tr_offset_ns);
 void ut_txv_set_vrx(ut_txv_ctx* ctx, uint32_t vrx);
 /* ops.start_vrx, the user's vrx tv_init_pacing() takes */
@@ -138,6 +139,10 @@ int64_t ut_txv_run_frame_visit_cursor(ut_txv_ctx* ctx, int pkt_idx,
 /* The next ut_txv_run_frame_visit() is slice level, the app reporting lines ready; -1,
  * the default, keeps it frame level. */
 void ut_txv_set_visit_slice_lines(ut_txv_ctx* ctx, int lines);
+/* a frame visit's transmitter call read the clock lag_ns before it */
+void ut_txv_set_visit_lag_ns(ut_txv_ctx* ctx, uint64_t lag_ns);
+/* a slice-level frame visit's lines-ready callback takes lines_ns */
+void ut_txv_set_visit_lines_ns(ut_txv_ctx* ctx, uint64_t lines_ns);
 /* Drives tv_tasklet_rtp() with one app packet whose st20_rfc4175_rtp_hdr row
  * number carries the given field parity, so the production builders' F-bit
  * extraction is what tv_sync_pacing() is told. tx_no_chain selects tv_build_rtp()
@@ -170,6 +175,29 @@ struct ut_txv_rtp_sent {
 int ut_txv_run_rtp_pkts(ut_txv_ctx* ctx, bool tx_no_chain,
                         const struct ut_txv_rtp_pkt* pkts, int nb_pkts,
                         struct ut_txv_rtp_sent* sent, struct ut_txv_rtp_sent* sent_r);
+/* An RTP-level session after a link resync and a reclaim period, the link flag of P down
+ * or up: true while its frames still follow the epoch rule of a link drain. */
+bool ut_txv_rtp_link_drain(ut_txv_ctx* ctx, bool down);
+/* An RTP-level session with framebuff_cnt set, as an app sets it, and no frames, through
+ * a link down and up: true while the drain goes on after the up. */
+bool ut_txv_rtp_link_flap(ut_txv_ctx* ctx, uint16_t framebuff_cnt);
+/* An RTP-level session that takes a link resync mid-frame, then receives the rest of
+ * that frame and the start of the next frame. Reports built packets of each frame,
+ * the pkt_idx and TSC stamp of the first built packet after the resync, and whether
+ * every mbuf returned to the pool. */
+struct ut_txv_rtp_resync_result {
+  unsigned int old_frame_pkts;
+  unsigned int new_frame_pkts;
+  uint32_t first_pkt_idx;
+  uint64_t first_pkt_tsc;
+  uint64_t resync_tsc;
+  bool pool_clean;
+};
+int ut_txv_rtp_resync_mid_frame(ut_txv_ctx* ctx, bool tx_no_chain,
+                                struct ut_txv_rtp_resync_result* out);
+/* Triggers link resync with queued packets in packet_ring; returns notify_rtp_done calls
+ * emitted during the resync so blocked RTP apps wake up. */
+int ut_txv_rtp_resync_notifies_app(ut_txv_ctx* ctx);
 /* Drives tv_tasklet_st22()'s frame->tx_st22_meta assignment -- the compressed-
  * video (ST22) mirror of tv_tasklet_frame()'s frame->tv_meta assignment above,
  * so both production call sites are held to the same timestamp/rtp_timestamp
@@ -240,28 +268,26 @@ int ut_txv_run_control_racing_migration(ut_txv_ctx* ctx, enum ut_txv_control cal
  * blocks on it and finds it empty once locked. Returns the call's result. */
 int ut_txv_run_control_blocked_by_migration(ut_txv_ctx* ctx, enum ut_txv_control call);
 /* The call from the scheduler's own thread, as from a callback, while (held) a writer
- * holds the session lock and waits for the pass in flight. Returns the call's result. */
+ * holds the session lock and waits for the pass in flight. Returns the call's result, or
+ * -ETIMEDOUT if the call hung until a watchdog ended that pass after 1 s. */
 int ut_txv_run_control_in_callback(ut_txv_ctx* ctx, enum ut_txv_control call, bool held);
-/* The same, held, from the callback of another session of that scheduler. */
-int ut_txv_run_control_in_peer_callback(ut_txv_ctx* ctx, enum ut_txv_control call);
 /* tx_video_session_get_timeout() while the scheduler is in a pass that never ends.
  * Returns whether it got the session; *locked_after whether the lock stayed held. */
 bool ut_txv_get_timeout_on_endless_pass(ut_txv_ctx* ctx, int timeout_us,
                                         bool* locked_after);
-/* Runs stats on session A while holding an app mutex needed by session B's callback. */
-bool ut_txv_stats_with_peer_callback_completes(ut_txv_ctx* ctx, int timeout_ms);
-/* The same cycle with the control call as the caller's: stats get or reset, update
- * destination or free, while a peer's callback in the scheduler's pass needs the
- * caller's mutex. */
+/* The control call (update destination, or a get of a slot) while a peer's callback in
+ * the scheduler's pass needs the caller's mutex. */
 bool ut_txv_control_with_peer_callback_completes(ut_txv_ctx* ctx,
                                                  enum ut_txv_control call,
                                                  int timeout_ms);
 /* Scenario 4: S's frame-done callback, run on scheduler 1's thread under a lock that
- * scheduler 0's pass needs, queries S. */
+ * scheduler 0's pass needs, takes S with tx_video_session_get(). */
 bool ut_txv_own_query_from_other_scheduler_completes(ut_txv_ctx* ctx, int timeout_ms);
-/* Runs two scheduler callbacks that query separate target sessions on each other. */
-bool ut_txv_cross_scheduler_stats_complete(ut_txv_ctx* ctx, int timeout_ms);
-/* Migrates the source while a destination callback queries that source session. */
+/* Runs two scheduler callbacks that each take a session of the other scheduler, not the
+ * one it runs, with tx_video_session_get(). */
+bool ut_txv_cross_scheduler_gets_complete(ut_txv_ctx* ctx, int timeout_ms);
+/* Migrates the source while a destination callback takes its old slot with
+ * tx_video_session_get(). */
 bool ut_txv_migration_with_destination_callback_completes(ut_txv_ctx* ctx,
                                                           int timeout_ms);
 /* The tasklets fence each slot store, as without membarrier(2), or rely on it. */
@@ -271,6 +297,55 @@ void ut_txv_set_dp_fence(ut_txv_ctx* ctx, bool fence);
  * call's result. */
 int ut_txv_control_during_own_callback(ut_txv_ctx* ctx, enum ut_txv_control call,
                                        bool* done_in_callback);
+/* What the last UT_TXV_STATS_GET control call read. */
+void ut_txv_control_stats(const ut_txv_ctx* ctx, struct st20_tx_user_stats* stats);
+
+/* Adds add to the session's counters field by field, as its tasklets count. */
+void ut_txv_add_user_stats(ut_txv_ctx* ctx, const struct st20_tx_user_stats* add);
+/* st20_tx_get_session_stats() / st20_tx_reset_session_stats() of the session */
+int ut_txv_get_stats(ut_txv_ctx* ctx, struct st20_tx_user_stats* stats);
+int ut_txv_reset_stats(ut_txv_ctx* ctx);
+/* The get while another thread is in a reset of the session, for up to 1 s. Returns the
+ * get's result; *reset_at_return whether that reset was still in flight then. */
+int ut_txv_get_stats_during_reset(ut_txv_ctx* ctx, struct st20_tx_user_stats* stats,
+                                  bool* reset_at_return);
+
+/* The CPUs the process may run on but the one the EAL pinned the caller to, for the
+ * threads of ut_txv_run_readers(): its scheduler and each reader need one. */
+int ut_txv_spare_cpus(void);
+/* Passes of a tasklet over two slots, a peer that works 5 us a pass in slot 0 and the
+ * read session in slot 1, on a thread acting as their scheduler. Each run of the read
+ * session adds one to each of its counters. Meanwhile `getters` threads call the stats
+ * get on it in a loop and `resetters` threads call the reset, pausing get_pause_us and
+ * reset_pause_us after each call. */
+struct ut_txv_reader_load {
+  enum ut_txv_tasklet tasklet;
+  int passes;
+  int getters;
+  int resetters;
+  int get_pause_us;
+  int reset_pause_us;
+};
+struct ut_txv_reader_result {
+  int ran;          /* passes that ran the read session */
+  int longest_skip; /* consecutive passes that skipped it */
+  uint64_t longest_skip_ns;
+  uint64_t passes_ns;
+  uint64_t gets;
+  uint64_t resets;
+  int call_err; /* the first failed call's result, else 0 */
+  /* gets with a field above 2^63, i.e. below the reset it is counted from */
+  uint64_t wrapped;
+  /* gets compared to their thread's last one, with no reset since, and those of them
+   * with a field below it */
+  uint64_t compared;
+  uint64_t backwards;
+  bool hung; /* a get or reset had not returned 5 s after the passes */
+};
+/* Returns 0, -ENOSPC if a thread has no spare CPU, or < 0 if the threads or sessions
+ * could not be set up. */
+int ut_txv_run_readers(ut_txv_ctx* ctx, const struct ut_txv_reader_load* load,
+                       struct ut_txv_reader_result* out);
 
 /* A frame-level session of UT_TXV_ZC_FRAMES one-pkt frames, run by tvs_tasklet_handler()
  * against an app that hands over a chosen frame, or is busy, with reclaim.enabled or not.
@@ -280,6 +355,8 @@ int ut_txv_control_during_own_callback(ut_txv_ctx* ctx, enum ut_txv_control call
 int ut_txv_zc_setup(ut_txv_ctx* ctx, bool tx_reclaim, int num_port);
 void ut_txv_zc_teardown(ut_txv_ctx* ctx);
 void ut_txv_zc_set_nic_refs(ut_txv_ctx* ctx, int frame, int refs);
+/* the frame is held over a link resync: it waits for the NIC ring, not for a reclaim */
+void ut_txv_zc_set_link_held(ut_txv_ctx* ctx, int frame);
 void ut_txv_zc_nic_sent(ut_txv_ctx* ctx, int frame);
 void ut_txv_zc_set_app(ut_txv_ctx* ctx, int frame, bool busy);
 /* the frame the session built last, whose pkts are still on their way */
@@ -293,6 +370,13 @@ int ut_txv_zc_leg_reclaims(const ut_txv_ctx* ctx, int leg);
 void ut_txv_zc_set_hang_ns(ut_txv_ctx* ctx, uint64_t hang_ns);
 /* the transmitter of leg sent a burst at the mock time */
 void ut_txv_zc_leg_burst_now(ut_txv_ctx* ctx, int leg);
+/* the link flag of port, as mt_dev_link_poll() sets it */
+void ut_txv_set_link_down(ut_txv_ctx* ctx, int port, bool down);
+/* each leg gets an rtcp_tx whose mt_rtcp_tx_buffer_reset() calls are counted */
+void ut_txv_set_rtcp_legs(ut_txv_ctx* ctx);
+int ut_txv_rtcp_resets(const ut_txv_ctx* ctx, int leg);
+/* tv_link_resync(), the start over of the builder after a port lost its link */
+void ut_txv_link_resync(ut_txv_ctx* ctx);
 /* recovery of leg pending, cleared as the transmitter would on handling it */
 bool ut_txv_zc_take_recovery(ut_txv_ctx* ctx, int leg);
 /* packet 0 target of the frame built last, pacing.tsc_time_frame_start */
@@ -490,7 +574,7 @@ bool ut_txv_hdr_mempool_installed(const ut_txv_ctx* ctx);
 /* Whether the pool itself still exists, independent of the session's pointer. */
 bool ut_txv_hdr_mempool_alive(const ut_txv_ctx* ctx);
 
-/* ── ext-frame completion (tv_frame_free_cb) ──────────────────────────── */
+/* ── ext-frame completion (tx_video_frame_release_callback) ───────────── */
 enum { UT_TXV_FRAME_SIZE = 4 };
 /* the frames of the ut_txv_zc_*() zero-copy session */
 enum { UT_TXV_ZC_FRAMES = 2 };
@@ -499,7 +583,8 @@ enum { UT_TXV_ZC_FRAMES = 2 };
 int ut_txv_ext_frame_setup(ut_txv_ctx* ctx, void* buf);
 /* st20_tx_set_ext_frame() on the session's public handle. */
 int ut_txv_set_ext_frame(ut_txv_ctx* ctx, uint16_t idx, void* buf);
-/* Releases the ext buffer the way the last mbuf free does (tv_frame_free_cb). */
+/* Releases the ext buffer the way the last mbuf free does
+ * (tx_video_frame_release_callback). */
 void ut_txv_ext_frame_complete(ut_txv_ctx* ctx);
 /* notify_frame_done re-arms the completed frame with buf, as st20p_tx_put_ext_frame()
  * does. */
@@ -553,6 +638,8 @@ uint32_t ut_txv_rtp_time_stamp(const ut_txv_ctx* ctx);
  * printer. Returns the number of log lines emitted; *locked_lines receives how
  * many of them were emitted while the session spinlock was held. */
 int ut_txv_run_sessions_stat(ut_txv_ctx* ctx, int* locked_lines);
+/* the pool frees of the last ut_txv_run_sessions_stat() under the session lock */
+int ut_txv_stat_locked_pool_frees(void);
 /* tv_detach() of the session, as st20_tx_free() does; its ERR lines */
 int ut_txv_run_detach(ut_txv_ctx* ctx);
 /* s->trs_released[port], the transmitter call that last released the port */
@@ -573,6 +660,9 @@ const char* ut_txv_stat_error_log_line(void);
 /* stat_rl as the tasklet leaves it after frames flagged, pkt0 of them at packet 0, the
  * latest late_ns past its target */
 void ut_txv_set_rl_vrx(ut_txv_ctx* ctx, uint64_t frames, uint64_t pkt0, uint64_t late_ns);
+/* one stats dump: the log lines that hold needle */
+int ut_txv_stat_lines_with(ut_txv_ctx* ctx, const char* needle);
+void ut_txv_set_stat_link_down_drops(ut_txv_ctx* ctx, int pkts);
 void ut_txv_set_stat_port_frames(ut_txv_ctx* ctx, uint64_t frames);
 /* sch->allow_sleep of the session's mgr's scheduler */
 void ut_txv_set_sch_allow_sleep(ut_txv_ctx* ctx, bool allow_sleep);
@@ -585,6 +675,8 @@ int ut_txv_stat_err_lines(void);
 void ut_txv_set_sch_avg_loop_ns(ut_txv_ctx* ctx, uint64_t ns);
 /* the shortest lead the session's builder measured since the stats took it */
 void ut_txv_set_lead_ns(ut_txv_ctx* ctx, int64_t lead_ns);
+/* epochs the session dropped as its app gave a frame late */
+void ut_txv_add_epoch_drop(ut_txv_ctx* ctx, uint64_t epochs);
 int64_t ut_txv_lead_ns(ut_txv_ctx* ctx);
 long double ut_txv_pacing_frame_time(const ut_txv_ctx* ctx);
 int ut_txv_total_pkts(const ut_txv_ctx* ctx);
@@ -638,17 +730,64 @@ int ut_txv_recovery_flushes(const ut_txv_ctx* ctx, int leg);
 /* mt_txq_flush() calls on the leg, which may fall back to the per-pad loop */
 int ut_txv_recovery_fallback_flushes(const ut_txv_ctx* ctx, int leg);
 int ut_txv_recovery_done_cleanups(const ut_txv_ctx* ctx, int leg);
+/* After ut_txv_recovery_setup(): the session owns its header pools, as tv_mempool_init()
+ * makes them on ports of 256 TX descriptors, and the recovery has to replace them. */
+int ut_txv_recovery_own_pools(ut_txv_ctx* ctx);
+/* one mbuf of each header pool the session has now, as the dead queue keeps it */
+int ut_txv_recovery_hold_mbufs(ut_txv_ctx* ctx);
+void ut_txv_recovery_release_mbufs(ut_txv_ctx* ctx);
+/* the header pool of leg P that ut_txv_recovery_own_pools() made still exists */
+bool ut_txv_recovery_first_pool_alive(const ut_txv_ctx* ctx);
+/* the session has a header pool on leg P, and it is not the first one */
+bool ut_txv_recovery_pool_replaced(const ut_txv_ctx* ctx);
+/* each leg has a header pool */
+bool ut_txv_recovery_pools_set(const ut_txv_ctx* ctx);
+/* the header pools a pool create of the recoveries saw NULL, as the app thread can */
+int ut_txv_recovery_null_pools(const ut_txv_ctx* ctx);
+/* pools freed while still published in the session's live mempool pointers */
+int ut_txv_recovery_live_pool_frees(const ut_txv_ctx* ctx);
+/* the chain mbufs of dead queues that sh_cur of the frame counts, and the other sh_info
+ * the dead queues of earlier recoveries hold, with chain mbufs */
+void ut_txv_recovery_set_sh_info(ut_txv_ctx* ctx, uint16_t cur, int others);
+/* only the last pkt of the frame counts on it (tv_tx_direct_chain()) */
+void ut_txv_recovery_set_direct_chain(ut_txv_ctx* ctx);
+/* the count of sh_cur of the frame */
+uint16_t ut_txv_recovery_sh_cur_count(const ut_txv_ctx* ctx);
+/* the frame counts its chain mbufs on another sh_info now */
+bool ut_txv_recovery_frame_retired(const ut_txv_ctx* ctx);
+/* the sh_info of a frame */
+int ut_txv_frame_sh_info_max(void);
+/* mt_txq_get() calls of the session */
+int ut_txv_recovery_txq_gets(const ut_txv_ctx* ctx);
+/* the nth pool create from now fails */
+void ut_txv_recovery_fail_create(ut_txv_ctx* ctx, int nth);
+/* marks the recovery frame ST_FT_FLAG_EXT and link_held; notify_frame_done records its
+ * refcnt, addr, done_addr, link_held and re-arms it via st20_tx_set_ext_frame() */
+void ut_txv_recovery_set_ext_frame(ut_txv_ctx* ctx, void* buf, void* rearm_buf);
+void ut_txv_recovery_set_link_held(ut_txv_ctx* ctx, uint8_t link_pins);
+void ut_txv_link_release_held(ut_txv_ctx* ctx);
+uint8_t ut_txv_recovery_link_pins(const ut_txv_ctx* ctx);
+bool ut_txv_recovery_link_held(const ut_txv_ctx* ctx);
+int ut_txv_recovery_done_refcnt(const ut_txv_ctx* ctx);
+void* ut_txv_recovery_done_addr(const ut_txv_ctx* ctx);
+void* ut_txv_recovery_done_saved_addr(const ut_txv_ctx* ctx);
+bool ut_txv_recovery_done_link_held(const ut_txv_ctx* ctx);
+/* runs video_trs_tasklet_handler() twice on the recovery session with the given pending
+ * flags and a counting pacing callback; returns pacing callback calls */
+int ut_txv_recovery_run_transmitter(ut_txv_ctx* ctx, bool pending_p, bool pending_r);
 
 /* ── builder and transmitter over modeled NIC rings ───────────────────── */
 enum {
   UT_TXV_PIPE_HOLD_MAX = 1024,
   UT_TXV_PIPE_CHAIN = MTL_SESSION_PORT_MAX,
   UT_TXV_PIPE_COPY, /* the chain copies of the line-crossing pkts of a padded frame */
+  UT_TXV_PIPE_RS_THRESH = 32,
 };
 /* A frame-level BPM 4:2:2 10-bit 59.94p session on num_port legs, leg i on port i whose
- * TX queue is a common/ut_tx_ring.h ring of nb_tx_desc[i] (rs 32, the PMD's free_thresh),
- * hung or draining a descriptor a ns. The production builder (tvs_tasklet_handler()) and
- * TSC transmitter run on the mock clock; the app hands the frames over in turn. */
+ * TX queue is a common/ut_tx_ring.h ring of nb_tx_desc[i] (UT_TXV_PIPE_RS_THRESH, the
+ * PMD's free_thresh), hung or draining a descriptor each wire_ns. The production builder
+ * (tvs_tasklet_handler()) and TSC or PTP transmitter run on the mock clock; the app hands
+ * the frames over in turn. */
 struct ut_txv_pipe_case {
   uint32_t width;
   uint32_t height;
@@ -671,14 +810,94 @@ struct ut_txv_pipe_case {
   /* the app set nb_tx_desc: no port is deep; else MT_DEV_TX_DESC_DEEP is */
   bool user_nb_tx_desc;
   bool iavf; /* the ports are iavf VFs, else of the default driver */
+  bool igc;  /* the ports are igc (direct chain, non-unsafe cleanup) */
+  bool ext;  /* ST20_TX_FLAG_EXT_FRAME: the app gives a buffer of its own a frame */
+  /* the time a ring takes for a descriptor, 1 ns when 0 */
+  uint64_t wire_ns;
+  /* the app fills its frames in turn and waits for the next one, as RxTxApp; else it
+   * takes any free frame */
+  bool in_order;
+  bool reclaim; /* the session reclaims its zero-copy frames (tv_frames_out()) */
+  /* the done cleanup of each ring returns -ENOTSUP, as a vector TX path */
+  bool cleanup_enotsup;
+  bool ptp;            /* the PTP transmitter, else the TSC one */
+  bool tsn;            /* the TSN launch-time transmitter */
+  bool shared_txq;     /* MTL_FLAG_SHARED_TX_QUEUE enabled on the instance */
+  bool zero_rs_thresh; /* dev_info.default_txconf.tx_rs_thresh left at 0 */
 };
 int ut_txv_pipe_setup(ut_txv_ctx* ctx, const struct ut_txv_pipe_case* c);
 /* the leg's ring completes no descriptor posted from now on */
 void ut_txv_pipe_hang(ut_txv_ctx* ctx, int leg);
-/* stops at the first frame still referenced, failed pkt alloc or refused burst */
+/* Stops at the first frame still referenced, failed pkt alloc or refused burst. The
+ * transmitter runs each pending TX queue recovery: the leg gets a new ring, and the old
+ * one keeps what it holds. */
 void ut_txv_pipe_run(ut_txv_ctx* ctx, uint64_t duration_ns, uint64_t step_ns);
 /* -EBUSY if a pool still had mbufs out once the rings and inflights were freed */
 int ut_txv_pipe_teardown(ut_txv_ctx* ctx);
+/* The link of leg goes down: its ring completes nothing posted from now on, and the run
+ * goes on past refused bursts. Up: the ring sends what it holds from the mock time at
+ * the wire rate. The link flag follows ut_txv_pipe_set_flag_delay() later. */
+void ut_txv_pipe_set_link(ut_txv_ctx* ctx, int leg, bool up);
+/* the link of leg is up, but its ring never completes a descriptor again, as an E610
+ * ring that held pkts when it lost the link */
+void ut_txv_pipe_set_link_up_dead(ut_txv_ctx* ctx, int leg);
+/* from the link change to the flag; 0, the default, for MT_ADMIN_LINK_POLL_US */
+void ut_txv_pipe_set_flag_delay(ut_txv_ctx* ctx, uint64_t ns);
+/* what each leg's ring took from now: the pkts, and the most a pkt left the wire after
+ * its place on the frame grid, its ptp stamp; a pkt of a hung ring is not judged */
+void ut_txv_pipe_mark(ut_txv_ctx* ctx);
+uint64_t ut_txv_pipe_accepted(const ut_txv_ctx* ctx, int leg);
+int64_t ut_txv_pipe_max_late_ns(const ut_txv_ctx* ctx, int leg);
+/* tv_free_frames(), as a session free does with its rings still there: true when it
+ * freed the frames array */
+bool ut_txv_pipe_free_frames(ut_txv_ctx* ctx);
+/* the frame and hw steps of tv_uinit() on a ring that fails flush with -EBUSY: returns
+ * the live ring slots pointing into frame buffers that were freed; *kept: st20_frames
+ * array stayed; *fatal_marked: mt_txq_fatal_error() was called on leg */
+int ut_txv_pipe_uinit_ring_holds_freed(ut_txv_ctx* ctx, int leg, bool* kept,
+                                       bool* fatal_marked);
+/* the TX queue recoveries the transmitter ran, and the ST_EVENT_FATAL_ERROR events */
+int ut_txv_pipe_recoveries(const ut_txv_ctx* ctx);
+int ut_txv_pipe_fatal_events(const ut_txv_ctx* ctx);
+/* mt_txq_done_cleanup() calls on leg during the pipe run */
+int ut_txv_pipe_done_cleanups(const ut_txv_ctx* ctx, int leg);
+/* tx_link_release_tsc and mock time of the pipe session */
+uint64_t ut_txv_pipe_link_release_tsc(const ut_txv_ctx* ctx);
+uint64_t ut_txv_pipe_now_ns(const ut_txv_ctx* ctx);
+/* only the last pkt of a frame holds it (tv_tx_direct_chain()) */
+bool ut_txv_pipe_direct_chain(const ut_txv_ctx* ctx);
+/* the frame dones while a ring still held a pkt whose data is in that frame */
+int ut_txv_pipe_done_while_held(const ut_txv_ctx* ctx);
+/* the ones of them while that pkt was still to leave the wire */
+int ut_txv_pipe_done_while_unsent(const ut_txv_ctx* ctx);
+/* the ones of them on a leg whose link is up */
+int ut_txv_pipe_done_while_up_unsent(const ut_txv_ctx* ctx);
+/* the dones of the frame the builder still builds, and of a frame the app had back */
+int ut_txv_pipe_done_while_built(const ut_txv_ctx* ctx);
+int ut_txv_pipe_done_twice(const ut_txv_ctx* ctx);
+/* frame starts on an epoch not after the one of the frame before, and frame starts whose
+ * packet 0 time was past */
+int ut_txv_pipe_epoch_repeats(const ut_txv_ctx* ctx);
+int ut_txv_pipe_late_starts(const ut_txv_ctx* ctx);
+/* pkts 0 the leg's ring took whose RTP timestamp is not after the one before */
+int ut_txv_pipe_rtp_repeats(const ut_txv_ctx* ctx, int leg);
+/* the app has no frame to give */
+void ut_txv_pipe_set_app_busy(ut_txv_ctx* ctx, bool busy);
+/* ST20_TX_FLAG_USER_PACING: each next frame starts ago_ns before the app gives it; 0 for
+ * no user pacing */
+void ut_txv_pipe_set_app_start_ago(ut_txv_ctx* ctx, uint64_t ago_ns);
+/* the ring of leg frees each pkt it holds, as an E610 ring a while after the link loss;
+ * the link flag stays */
+void ut_txv_pipe_free_ring(ut_txv_ctx* ctx, int leg);
+/* dead queues of earlier recoveries hold each sh_info of each frame but sh_cur, until
+ * the teardown */
+void ut_txv_pipe_hold_sh_info(ut_txv_ctx* ctx);
+/* runs the pipe step by step until the builder takes its next frame: the mock time
+ * then, and pacing.tsc_time_frame_start, its packet 0 target */
+uint64_t ut_txv_pipe_run_to_next_frame(ut_txv_ctx* ctx, uint64_t step_ns,
+                                       uint64_t* pkt0_tsc);
+/* the descriptors the leg's ring still held when its link came up */
+uint16_t ut_txv_pipe_stale_at_up(const ut_txv_ctx* ctx, int leg);
 /* the run step the app handed over a frame still referenced, a pkt alloc first failed,
  * and a NIC ring first refused a pkt; 0 for none */
 uint64_t ut_txv_pipe_first_frame_busy(const ut_txv_ctx* ctx);
@@ -737,7 +956,7 @@ bool ut_txv_tx_direct_chain(ut_txv_ctx* ctx, const struct ut_txv_direct_chain_ca
 int ut_txv_attach_direct_chain(ut_txv_ctx* ctx, bool mono_pool, bool* direct);
 /* the payload segment of a pkt the pipe session built, against frame 0 */
 struct ut_txv_payload {
-  bool extbuf; /* attached to the frame's sh_info */
+  bool extbuf; /* attached to the frame's sh_cur */
   bool copy;   /* from the copy pool of a padded frame */
   uint64_t addr_off;
   uint64_t iova_off;
@@ -765,6 +984,18 @@ int ut_txv_recovery_set_last_pkt_unsent(ut_txv_ctx* ctx);
 /* notify_frame_done calls when the leg's first mt_txq_flush() or mt_txq_recovery_flush()
  * started, -1 for none */
 int ut_txv_done_at_flush(const ut_txv_ctx* ctx, int leg);
+/* st_tx_video_pacing_sync() on trs and warm_pkts: the cached warm-up, near-lead and
+ * tx * trs (tx 0..ST_SESSION_MAX_BULK) ns */
+void ut_txv_check_cached_pacing(long double trs, uint32_t warm_pkts, uint64_t* out_warm,
+                                uint64_t* out_near, uint64_t out_tx[5]);
+
+/* ── admin thread ─────────────────────────────────────────────────────── */
+/* The admin thread of a new instance, started after its wake signal came: the link polls
+ * it ran by timeout_ms. */
+int ut_admin_polls_after_early_wake(int timeout_ms);
+/* Calls mt_admin_uinit() while rte_eal_alarm_cancel() returns -EINPROGRESS for the first
+ * einprogress_count calls; returns the total cancel calls made. */
+int ut_admin_uinit_alarm_cancel_calls(int einprogress_count);
 
 #ifdef __cplusplus
 }

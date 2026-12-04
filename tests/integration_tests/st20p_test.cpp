@@ -384,11 +384,46 @@ TEST(St20p, rx_create_expect_fail_fb_cnt) {
   pipeline_expect_fail_test_fb_cnt(st20p_rx, fbcnt);
 }
 
+/* Fills the wire frame from a planar yuv422p10le source, a few lines at a time through a
+ * small block buffer, as an app that produces the lines would. */
+static int test_st20p_tx_convert_blocks(tests_context* s, struct st_frame* frame,
+                                        std::vector<uint8_t>& block_buf) {
+  const uint32_t w = s->width;
+  const uint32_t h = s->height;
+  const uint32_t n = s->convert_block_lines;
+  const size_t y_line = (size_t)w * 2;
+  const size_t c_line = (size_t)w;
+  const size_t src_size = y_line * h + c_line * h * 2;
+  const uint8_t* src =
+      s->convert_block_src.data() + (s->fb_send % TEST_SHA_HIST_NUM) * src_size;
+  struct st_frame block;
+
+  memset(&block, 0, sizeof(block));
+  block.fmt = ST_FRAME_FMT_YUV422PLANAR10LE;
+  block.width = w;
+  block.height = n;
+  block.addr[0] = block_buf.data();
+  block.addr[1] = block_buf.data() + y_line * n;
+  block.addr[2] = block_buf.data() + y_line * n + c_line * n;
+  block.linesize[0] = y_line;
+  block.linesize[1] = block.linesize[2] = c_line;
+  for (uint32_t line = 0; line < h; line += n) {
+    const uint32_t nb = std::min(n, h - line);
+    memcpy(block.addr[0], src + y_line * line, y_line * nb);
+    memcpy(block.addr[1], src + y_line * h + c_line * line, c_line * nb);
+    memcpy(block.addr[2], src + y_line * h + c_line * h + c_line * line, c_line * nb);
+    int ret = st20p_tx_convert_block((st20p_tx_handle)s->handle, frame, &block, line, nb);
+    if (ret < 0) return ret;
+  }
+  return 0;
+}
+
 static void test_st20p_tx_frame_thread(void* args) {
   tests_context* s = (tests_context*)args;
   auto handle = s->handle;
   struct st_frame* frame;
   struct test_user_meta meta;
+  std::vector<uint8_t> block_buf((size_t)s->width * 4 * s->convert_block_lines);
   std::unique_lock<std::mutex> lck(s->mtx, std::defer_lock);
 
   dbg("%s(%d), start\n", __func__, s->idx);
@@ -418,6 +453,15 @@ static void test_st20p_tx_frame_thread(void* args) {
       meta.frame_idx = s->fb_send;
       frame->user_meta = &meta;
       frame->user_meta_size = sizeof(meta);
+    }
+    if (s->convert_block_lines) {
+      int ret = test_st20p_tx_convert_blocks(s, frame, block_buf);
+      if (ret < 0) {
+        err("%s(%d), convert block fail %d\n", __func__, s->idx, ret);
+        s->incomplete_frame_cnt++;
+        st20p_tx_put_frame_abort((st20p_tx_handle)handle, frame);
+        continue;
+      }
     }
     if (s->p_ext_frames) {
       int ret = st20p_tx_put_ext_frame((st20p_tx_handle)handle, frame,
@@ -717,6 +761,10 @@ struct st20p_rx_digest_test_para {
   bool rx_timing_parser;
   bool rx_auto_detect;
   bool zero_payload_type;
+  /* tx builds each frame from yuv422p10le blocks of this many lines through
+   * st20p_tx_convert_block(), tx_fmt must be the transport format, rx_fmt yuv422p10le */
+  uint32_t convert_block_lines;
+  bool disable_nt_convert;
 };
 
 static void test_st20p_init_rx_digest_para(struct st20p_rx_digest_test_para* para) {
@@ -746,6 +794,8 @@ static void test_st20p_init_rx_digest_para(struct st20p_rx_digest_test_para* par
   para->block_get = false;
   para->rx_auto_detect = false;
   para->zero_payload_type = false;
+  para->convert_block_lines = 0;
+  para->disable_nt_convert = false;
 }
 
 static void st20p_rx_digest_test(enum st_fps fps[], int width[], int height[],
@@ -869,6 +919,7 @@ static void st20p_rx_digest_test(enum st_fps fps[], int width[], int height[],
     test_ctx_tx[i]->user_timestamp = para->user_timestamp;
     test_ctx_tx[i]->user_meta = para->user_meta;
     test_ctx_tx[i]->block_get = para->block_get;
+    test_ctx_tx[i]->convert_block_lines = para->convert_block_lines;
 
     memset(&ops_tx, 0, sizeof(ops_tx));
     ops_tx.name = "st20p_test";
@@ -906,6 +957,7 @@ static void st20p_rx_digest_test(enum st_fps fps[], int width[], int height[],
       ops_tx.flags |= ST20P_TX_FLAG_EXT_FRAME;
       ops_tx.flags |= ST20P_TX_FLAG_EXT_FRAME_MANUAL_RELEASE;
     }
+    if (para->disable_nt_convert) ops_tx.flags |= ST20P_TX_FLAG_DISABLE_NT_CONVERT;
     if (para->user_timestamp) ops_tx.flags |= ST20P_TX_FLAG_USER_TIMESTAMP;
     if (para->vsync) ops_tx.flags |= ST20P_TX_FLAG_ENABLE_VSYNC;
 
@@ -978,8 +1030,18 @@ static void st20p_rx_digest_test(enum st_fps fps[], int width[], int height[],
       }
     }
 
+    /* with convert blocks the digests are of the yuv422p10le source, kept by the test */
+    enum st_frame_fmt gen_fmt = tx_fmt[i];
+    if (para->convert_block_lines) {
+      gen_fmt = rx_fmt[i];
+      frame_size = st_frame_size(gen_fmt, width[i], height[i], false);
+      test_ctx_tx[i]->convert_block_src.resize(frame_size * TEST_SHA_HIST_NUM);
+    }
+
     for (int frame = 0; frame < TEST_SHA_HIST_NUM; frame++) {
-      if (para->tx_ext)
+      if (para->convert_block_lines)
+        fb = test_ctx_tx[i]->convert_block_src.data() + frame * frame_size;
+      else if (para->tx_ext)
         fb = (uint8_t*)test_ctx_tx[i]->ext_fb + frame * frame_size;
       else
         fb = (uint8_t*)st20p_tx_get_fb_addr(tx_handle[i], frame);
@@ -997,19 +1059,19 @@ static void st20p_rx_digest_test(enum st_fps fps[], int width[], int height[],
           }
         }
       }
-      if (tx_fmt[i] == ST_FRAME_FMT_YUV422PLANAR10LE) {
+      if (gen_fmt == ST_FRAME_FMT_YUV422PLANAR10LE) {
         /* only LSB 10 valid */
         uint16_t* p10_u16 = (uint16_t*)fb;
         for (size_t j = 0; j < (frame_size / 2); j++) {
           p10_u16[j] &= 0x3ff; /* only 10 bit */
         }
-      } else if (tx_fmt[i] == ST_FRAME_FMT_Y210) {
+      } else if (gen_fmt == ST_FRAME_FMT_Y210) {
         /* only MSB 10 valid */
         uint16_t* y210_u16 = (uint16_t*)fb;
         for (size_t j = 0; j < (frame_size / 2); j++) {
           y210_u16[j] &= 0xffc0; /* only 10 bit */
         }
-      } else if (tx_fmt[i] == ST_FRAME_FMT_V210) {
+      } else if (gen_fmt == ST_FRAME_FMT_V210) {
         uint32_t* v210_word = (uint32_t*)fb;
         for (size_t j = 0; j < (frame_size / 4); j++) {
           v210_word[j] &= 0x3fffffff; /* only 30 bit */
@@ -1249,6 +1311,9 @@ static void st20p_rx_digest_test(enum st_fps fps[], int width[], int height[],
     info("%s, session %d fb_send %d framerate %f:%f\n", __func__, i,
          test_ctx_tx[i]->fb_send, framerate_tx[i], expect_framerate_tx[i]);
     EXPECT_GT(test_ctx_tx[i]->fb_send, 0);
+    if (para->convert_block_lines) {
+      EXPECT_EQ(test_ctx_tx[i]->incomplete_frame_cnt, 0);
+    }
     if (para->tx_ext) {
       mtl_dma_unmap(st, test_ctx_tx[i]->ext_fb, test_ctx_tx[i]->ext_fb_iova,
                     test_ctx_tx[i]->ext_fb_iova_map_sz);
@@ -1458,6 +1523,33 @@ TEST(St20p, digest_1080p_packet_convert_s2) {
   para.send_done_check = false;
 
   st20p_rx_digest_test(fps, width, height, tx_fmt, t_fmt, rx_fmt, &para);
+}
+
+static void st20p_convert_block_digest_test(bool disable_nt, enum st_test_level level) {
+  enum st_fps fps[1] = {ST_FPS_P59_94};
+  int width[1] = {1920};
+  int height[1] = {1080};
+  enum st_frame_fmt tx_fmt[1] = {ST_FRAME_FMT_YUV422RFC4175PG2BE10};
+  enum st20_fmt t_fmt[1] = {ST20_FMT_YUV_422_10BIT};
+  enum st_frame_fmt rx_fmt[1] = {ST_FRAME_FMT_YUV422PLANAR10LE};
+
+  struct st20p_rx_digest_test_para para;
+  test_st20p_init_rx_digest_para(&para);
+  para.device = ST_PLUGIN_DEVICE_TEST_INTERNAL;
+  para.level = level;
+  para.check_fps = false;
+  para.convert_block_lines = 8;
+  para.disable_nt_convert = disable_nt;
+
+  st20p_rx_digest_test(fps, width, height, tx_fmt, t_fmt, rx_fmt, &para);
+}
+
+TEST(St20p, digest_1080p_convert_block_s1) {
+  st20p_convert_block_digest_test(false, ST_TEST_LEVEL_MANDATORY);
+}
+
+TEST(St20p, digest_1080p_convert_block_no_nt_s1) {
+  st20p_convert_block_digest_test(true, ST_TEST_LEVEL_ALL);
 }
 
 TEST(St20p, tx_ext_digest_1080p_no_convert_s2) {

@@ -9,12 +9,14 @@ case "${1:-}" in
 overlay-tests)
 	echo "MTL source: ${MTL_SOURCE}"
 	echo "Test framework: ${TEST_SHA} (${TEST_REF})"
-	# The overlaid CI and tests call script/ and plugin interfaces that older refs lack.
-	grep -q MTL_FLAG_DMA_AUTO include/mtl_api.h || {
-		echo "::error::${MTL_SOURCE} is too old for the overlay: it has no MTL_FLAG_DMA_AUTO" >&2
+	# The overlaid CI calls script/mtl_*.sh, and the tests call interfaces of the
+	# same time, such as MTL_FLAG_DMA_AUTO. A ref from before the rename has only
+	# the old names: stop here, not later on a hardware runner.
+	[ -f script/mtl_common.sh ] || {
+		echo "::error::${MTL_SOURCE} is older than the mtl_ script names (PR #1939): rebase it on main" >&2
 		exit 1
 	}
-	git checkout "$TEST_SHA" -- tests/acceptance/ .github/ Taskfile.yml script/hash_sources.sh 'script/hash_sources_*.env'
+	git checkout "$TEST_SHA" -- tests/acceptance/ .github/ Taskfile.yml script/mtl_hash_sources.sh 'script/hash_sources_*.env'
 	;;
 check-built-sources)
 	field() {
@@ -56,7 +58,7 @@ coverity-dependencies)
 	sudo rm -rf /var/lib/apt/lists/*
 	;;
 coverity-dpdk)
-	cd script && ./build_dpdk.sh
+	cd script && ./mtl_build_dpdk.sh
 	;;
 *)
 	echo "Usage: $0 {overlay-tests|check-built-sources|commit|docs-dependencies|coverity-dependencies|coverity-dpdk}" >&2

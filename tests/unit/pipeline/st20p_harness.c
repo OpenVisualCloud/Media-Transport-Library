@@ -74,18 +74,20 @@ st20_rx_handle ut20p_stub_rx_create(mtl_handle mt, struct st20_rx_ops* ops) {
   return (st20_rx_handle)(uintptr_t)0x1;
 }
 
+static int ut20p_stats_ret;
+
 int ut20p_stub_get_session_stats(st20_rx_handle handle,
                                  struct st20_rx_user_stats* stats) {
   (void)handle;
   /* Return zeroed transport stats; the pipeline overlays its own
    * frame-level counters on top, which is exactly what we want to test. */
   if (stats) memset(stats, 0, sizeof(*stats));
-  return 0;
+  return ut20p_stats_ret;
 }
 
 int ut20p_stub_reset_session_stats(st20_rx_handle handle) {
   (void)handle;
-  return 0;
+  return ut20p_stats_ret;
 }
 
 /* ── opaque context ───────────────────────────────────────────────────── */
@@ -117,6 +119,7 @@ ut20p_ctx* ut20p_ctx_create(int framebuff_cnt) {
 
   ctx->framebuff_cnt = framebuff_cnt;
   ctx->impl.type = MT_HANDLE_MAIN;
+  ctx->impl.spr_tuning = true;
 
   ctx->framebuffs = calloc(framebuff_cnt, sizeof(struct st20p_rx_frame));
   if (!ctx->framebuffs) {
@@ -168,6 +171,7 @@ void ut20p_ctx_destroy(ut20p_ctx* ctx) {
     mt_pthread_cond_destroy(&ctx->pipeline.block_wake_cond);
   }
   st_frame_nt_scratch_uinit(&ctx->pipeline.nt_scratch);
+  if (ctx->pipeline.pkt_stage) mt_rte_free(ctx->pipeline.pkt_stage);
   ut20p_set_put_framebuff(NULL, NULL);
   free(ctx->pipeline.parked_frames);
   free(ctx->frames_mem);
@@ -208,6 +212,36 @@ int ut20p_ctx_enable_pkt_convert(ut20p_ctx* ctx, enum st_frame_fmt output_fmt,
     st_frame_init_plane_single_src(dst, ctx->dst_storage + dst_size * i, 0);
   }
   return 0;
+}
+
+int ut20p_pkt_convert(ut20p_ctx* ctx, void* payload, uint16_t row, uint16_t offset,
+                      uint16_t pg_cnt, uint32_t timestamp) {
+  struct st20_rx_uframe_pg_meta meta = {0};
+
+  meta.payload = payload;
+  meta.row_number = row;
+  meta.row_offset = offset;
+  meta.row_length = pg_cnt * sizeof(struct st20_rfc4175_422_10_pg2_be);
+  meta.pg_cnt = pg_cnt;
+  meta.timestamp = timestamp;
+  return rx_st20p_packet_convert(&ctx->pipeline, NULL, &meta);
+}
+
+struct st_frame* ut20p_pkt_convert_dst(ut20p_ctx* ctx, uint32_t timestamp) {
+  struct st20p_rx_frame* f = rx_st20p_converting_framebuff(&ctx->pipeline, timestamp);
+  return f ? &f->dst : NULL;
+}
+
+void* ut20p_pkt_stage(ut20p_ctx* ctx) {
+  return ctx->pipeline.pkt_stage;
+}
+
+bool ut20p_pkt_stage_built(void) {
+#ifdef ST20P_RX_PKT_NT_STORE
+  return true;
+#else
+  return false;
+#endif
 }
 
 void ut20p_set_put_framebuff(int (*put)(void* arg, void* frame), void* arg) {
@@ -318,6 +352,10 @@ int ut20p_ctx_set_converting_frames(ut20p_ctx* ctx, enum st_frame_fmt output_fmt
     st_frame_init_plane_single_src(&fb->dst, mem + src_size, 0);
   }
   return rx_st20p_init_nt_scratch(p, &p->ops);
+}
+
+void ut20p_ctx_set_spr_tuning(ut20p_ctx* ctx, bool spr_tuning) {
+  ctx->impl.spr_tuning = spr_tuning;
 }
 
 size_t ut20p_nt_scratch_size(const ut20p_ctx* ctx) {
@@ -434,4 +472,16 @@ st20p_rx_handle ut20p_handle(ut20p_ctx* ctx) {
 
 void ut20p_force_destroying(ut20p_ctx* ctx) {
   atomic_store_explicit(&ctx->pipeline.lc_destroying, 1, memory_order_release);
+}
+
+bool ut20p_destroying(const ut20p_ctx* ctx) {
+  return atomic_load(&ctx->pipeline.lc_destroying);
+}
+
+void ut20p_set_transport(ut20p_ctx* ctx, st20_rx_handle transport) {
+  ctx->pipeline.transport = transport;
+}
+
+void ut20p_set_transport_stats_ret(int ret) {
+  ut20p_stats_ret = ret;
 }

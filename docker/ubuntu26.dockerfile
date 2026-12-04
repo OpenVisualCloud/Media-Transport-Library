@@ -4,56 +4,37 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 # Ubuntu 26.04 with eBPF/XDP support
-FROM ubuntu:26.04@sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c AS builder
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS builder
 
 LABEL maintainer="andrzej.wilczynski@intel.com,dawid.wesierski@intel.com,marek.kasiewicz@intel.com"
 
-ARG NPROC=20
 ARG PREFIX_PATH=/opt/intel
 ARG MTL_REPO=${PREFIX_PATH}/mtl
 ENV DEBIAN_FRONTEND="noninteractive"
 ENV TZ="Europe/Warsaw"
-ENV CC="gcc-14"
-ENV CXX="g++-14"
 
 SHELL ["/bin/bash", "-ex", "-o", "pipefail", "-c"]
 
-# Install build dependencies (including eBPF/XDP deps)
-WORKDIR "${MTL_REPO}"
+# mtl_install.sh sets up the image as it sets up a host (doc/getting_started/build.md):
+# the build packages, eBPF/XDP, DPDK and MTL. --quickstart also selects the NIC
+# drivers and the host runtime, which a container cannot set: so
+# SETUP_BUILD_AND_INSTALL_DRIVERS=0 and SETUP_HOST=0.
+# git gives the commit to the build, and setcap below needs libcap2-bin.
 RUN apt-get update -y && \
-    apt-get upgrade -y && \
-    apt-get install -y --no-install-recommends \
-        ca-certificates sudo curl unzip wget \
-        python3-dev python3-pip python3-pyelftools \
-        git build-essential gcc-14 g++-14 pkg-config \
-        libnuma-dev libjson-c-dev libpcap-dev libgtest-dev \
-        libsdl2-dev libsdl2-ttf-dev libssl-dev systemtap-sdt-dev \
-        m4 clang llvm zlib1g-dev libelf-dev libcap-ng-dev libcap2-bin gcc-multilib && \
-    apt-get autoremove -y && \
-    apt-get clean && \
-    rm -rf /var/lib/apt/lists/* && \
-    python3 -m pip --no-cache-dir install --break-system-packages setuptools meson ninja
+    apt-get install -y --no-install-recommends ca-certificates git libcap2-bin
 
 COPY . "${MTL_REPO}"
 
-# Build eBPF/XDP using the project build script
-WORKDIR "${MTL_REPO}/script"
-RUN CFLAGS="-std=gnu17" ./build_ebpf_xdp.sh
-
-# Build DPDK using the project build script
-WORKDIR "${MTL_REPO}/script"
-RUN ./build_dpdk.sh -f
-
-# Run the unit suite, then build MTL
 WORKDIR "${MTL_REPO}"
-RUN ./build.sh unit && \
-    ./build.sh && \
-    ninja -C build install && \
+RUN CICD_BUILD=1 SETUP_BUILD_AND_INSTALL_DRIVERS=0 SETUP_HOST=0 SETUP_BUILD_AND_INSTALL_EBPF_XDP=1 ./script/mtl_install.sh --quickstart && \
+    MTL_BUILD_AND_INSTALL=1 MTL_BUILD_AND_INSTALL_UNIT_TESTS=1 ./script/mtl_install.sh && \
     DESTDIR=/install ninja -C build install && \
-    setcap 'cap_net_raw+ep' tests/tools/RxTxApp/build/RxTxApp
+    setcap 'cap_net_raw+ep' tests/tools/RxTxApp/build/RxTxApp && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/*
 
 # Ubuntu 26.04, runtime/final stage
-FROM ubuntu:26.04@sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c AS final
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS final
 
 LABEL org.opencontainers.image.authors="andrzej.wilczynski@intel.com,dawid.wesierski@intel.com,marek.kasiewicz@intel.com"
 LABEL org.opencontainers.image.url="https://github.com/OpenVisualCloud/Media-Transport-Library"

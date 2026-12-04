@@ -4,11 +4,10 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 # Rocky Linux 9 with eBPF/XDP support
-FROM rockylinux/rockylinux:9@sha256:8101994123cf3d0a8fee517bee7f39e555c7d92bd2d9eb3303cc988a0eeed00f AS builder
+FROM rockylinux/rockylinux:9@sha256:bb5755f96bec05ff26165e779ec843d7167544be9e50770508f307019a6d05c4 AS builder
 
 LABEL maintainer="andrzej.wilczynski@intel.com,dawid.wesierski@intel.com,marek.kasiewicz@intel.com"
 
-ARG NPROC=20
 ARG PREFIX_PATH=/opt/intel
 ARG MTL_REPO=${PREFIX_PATH}/mtl
 ENV TZ="Europe/Warsaw"
@@ -40,26 +39,20 @@ RUN dnf install -y epel-release && \
 
 COPY . "${MTL_REPO}"
 
-# Build eBPF/XDP using the project build script
-WORKDIR "${MTL_REPO}/script"
-RUN ./build_ebpf_xdp.sh
-
-# Build DPDK using the project build script
-WORKDIR "${MTL_REPO}/script"
-RUN ./build_dpdk.sh -f
-
-# Run the unit suite, then build MTL. The gcc of Rocky Linux enables no
-# compiler hardening by default, so check what MTL builds, see doc/build.md.
+# mtl_install.sh builds eBPF/XDP, DPDK and MTL as on a host. Its package step
+# (SETUP_ENVIRONMENT) is for Ubuntu only, so the packages come from dnf above.
+# The gcc of Rocky Linux enables no compiler hardening by default, so check what
+# MTL builds, see doc/getting_started/build_advanced.md.
 WORKDIR "${MTL_REPO}"
-RUN ./build.sh unit && \
-    ./build.sh && \
-    ninja -C build install && \
+RUN CICD_BUILD=1 SETUP_BUILD_AND_INSTALL_EBPF_XDP=1 SETUP_BUILD_AND_INSTALL_DPDK=1 \
+        MTL_BUILD_AND_INSTALL=1 ./script/mtl_install.sh && \
+    MTL_BUILD_AND_INSTALL=1 MTL_BUILD_AND_INSTALL_UNIT_TESTS=1 ./script/mtl_install.sh && \
     DESTDIR=/install ninja -C build install && \
     setcap 'cap_net_raw+ep' tests/tools/RxTxApp/build/RxTxApp && \
     .github/scripts/ci/scan/check-hardening.sh build build_unit tests/tools/RxTxApp/build /install
 
 # Rocky Linux 9, runtime/final stage
-FROM rockylinux/rockylinux:9@sha256:8101994123cf3d0a8fee517bee7f39e555c7d92bd2d9eb3303cc988a0eeed00f AS final
+FROM rockylinux/rockylinux:9@sha256:bb5755f96bec05ff26165e779ec843d7167544be9e50770508f307019a6d05c4 AS final
 
 LABEL org.opencontainers.image.authors="andrzej.wilczynski@intel.com,dawid.wesierski@intel.com,marek.kasiewicz@intel.com"
 LABEL org.opencontainers.image.url="https://github.com/OpenVisualCloud/Media-Transport-Library"

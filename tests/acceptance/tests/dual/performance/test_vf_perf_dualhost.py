@@ -7,28 +7,37 @@ from __future__ import annotations
 
 import json
 import logging
+import math
+import os
 import re
+import shlex
+import signal
 import time
 import traceback
 from fractions import Fraction
 
 import pytest
-from common.host_setup import optimize_cpu_cores_for_turbo, restore_cpu_cores
 from common.nicctl import ensure_vfio_bound, reset_vfio_bindings
 from conftest import get_host_mtl_path, is_host_sut
 from mfd_common_libs.log_levels import TEST_PASS
 from mtl_engine import ip_pools
-from mtl_engine.const import RXTXAPP_PATH
+from mtl_engine.const import PERF_LOG_FOLDER, RXTXAPP_PATH
 from mtl_engine.dma import setup_host_dma_all
-from mtl_engine.execute import kill_stale_processes, read_remote_log, run
+from mtl_engine.execute import (
+    MTL_APP_NAMES,
+    kill_stale_processes,
+    read_remote_log,
+    run,
+)
 from mtl_engine.integrity import calculate_yuv_frame_size
 from mtl_engine.media_files import pformat_to_exact_fps, yuv_files_422rfc10
 from mtl_engine.performance_monitoring import (
-    CpuCoreMonitor,
+    FPS_MIN_STEADY_SAMPLES,
     companion_window,
+    data_cores,
     display_session_results,
     format_cpus,
-    log_cpu_core_results,
+    log_data_cores,
     monitor_dev_rate,
     monitor_rx_fps,
     monitor_rx_frames_simple,
@@ -40,15 +49,32 @@ from mtl_engine.performance_monitoring import (
     sent_at_rate,
     tx_vrx,
 )
-from mtl_engine.rxtxapp import RxTxApp
+from mtl_engine.rxtxapp import RxTxApp, config_file, multicast_groups, stream_groups
+from mtl_engine.wire_compliance import (
+    CAPTURE_PPS,
+    CAPTURE_WALL_S,
+    PHC_WAIT_S,
+    EbuServer,
+    WireCapture,
+    compliant,
+    frame_packets,
+    sh,
+    summary,
+)
 
 logger = logging.getLogger(__name__)
 
+# RxTxApp's process names, before and after DPDK renames its main thread.
+RXTXAPP_COMMS = "|".join(n for n in MTL_APP_NAMES if n.startswith("RxTxApp"))
+
 MAX_DROP_PCT = 0.10  # Trimmed mean: drop worst 10% of FPS samples per session
+
+# MTL's stat dump period (MT_STAT_INTERVAL_S_DEFAULT).
+STAT_DUMP_S = 10
 
 # An RX failure the network explains alone (see _run_iteration) says nothing
 # about the SUT: on a shared switch, other runners' traffic fills the SUT's port
-# (doc/ci_runner_setup.md).  It is re-run, and a case whose every attempt the
+# (doc/development/ci_runner_setup.md).  It is re-run, and a case whose every attempt the
 # network decided fails as such instead of reporting a count.
 NETWORK_LOSS_ATTEMPTS = 3
 NETWORK_LOSS_WAIT = 60  # Seconds between attempts
@@ -82,16 +108,22 @@ CRASH_EXIT_CODES = (134, 137, 139, 244, 251)  # SIGABRT, SIGKILL, SIGSEGV, DPDK,
 # redundant sweep split in two above 30 sessions; 99 covers 49 of them, and
 # _single_core_violation() fails the iteration if a split happens anyway.
 SCH_SESSION_QUOTA_SINGLE_CORE = 99
+# The highest quota RxTxApp takes (args.c).
+SCH_SESSION_QUOTA_MAX = 99
+# Above this, an RX session without DMA polls a packet lcore besides its scheduler
+# (ST_RX_VIDEO_PKT_LCORE_MBPS, lib/src/st2110/st_header.h).
+RX_PKT_LCORE_MBS = 40_000
 
 # Phase 1 binary search (multi-core) must find the session ceiling of the *NIC*,
 # so it packs thinly enough that no core is the limit -- 12 units, the library's
 # own ST_QUOTA_TX1080P_PER_SCH.  Leaving this to the per-mode quota below let
 # packing density cap the sweep: at quota 18 the +DMA sweep put 36 sessions on
 # 2 schedulers, failed, and settled at 33, while no-DMA spread the same 36 over
-# 3 schedulers at quota 16 and passed.  Phase 2 then re-packs for fewer cores.
-# CLI --sch_quota overrides both phases.
+# 3 schedulers at quota 16 and passed.  Phase 2 then searches the fewest cores
+# that still carry that count.  CLI --sch_quota overrides both phases.
 SCH_SESSION_QUOTA_PHASE1_MC = 12
 
+# A multi-core fixed run (--num_sessions) packs at these per-mode quotas.
 # Multi-core no-DMA: RX ~21/core max, TX ~28/core max (TX has no memcpy).
 SCH_SESSION_QUOTA_MULTI_CORE = 16  # RX no-DMA (~76% of SC max)
 SCH_SESSION_QUOTA_MULTI_CORE_TX = 24  # TX no-DMA
@@ -275,14 +307,17 @@ def _apply_side_kwargs(
         kwargs["nic_port"] = vf
 
 
-def _get_isolcpus(host, port: str) -> str | None:
-    """Return the isolated CPUs of *port*'s NUMA node on *host*, one per core.
+def _cpu_layout(host, port: str) -> tuple[str | None, str | None, str]:
+    """Return the CPUs of *port*'s NUMA node on *host* for (schedulers, application),
+    and why the application's threads cannot be pinned, or "".
 
-    E.g. "4-20" of isolated "4-20,68-84,132-148,196-212" for a port on node 0, or
-    None if that node has none. Only the first hardware thread of each core is
-    kept, so no two schedulers share a core; the CPUs of other nodes would only
-    add idle EAL threads there, and keep their cores online in
-    optimize_cpu_cores_for_turbo().
+    The schedulers get the node's isolated CPUs, one per core, e.g. "4-20" of
+    isolated "4-20,68-84" for a port on node 0, so that no two share a core.  The
+    application's own threads, RxTxApp's frame threads and MTL's helper threads,
+    get the node's other CPUs except the second threads of the scheduler cores:
+    left to every CPU, the kernel also ran them on those, and on other nodes.
+    They are not isolated, so the kernel balances the threads over them.  Either
+    is None if there is none.  A host without isolated CPUs needs no pinning.
     """
     try:
         result = host.connection.execute_command(
@@ -292,15 +327,137 @@ def _get_isolcpus(host, port: str) -> str | None:
             shell=True,
         )
         isolated, node, *siblings = (result.stdout or "").split("\n")
-        cores = {min(parse_cpus(line)) for line in siblings if line.strip()}
-        value = format_cpus(set(parse_cpus(isolated)) & set(parse_cpus(node)) & cores)
+        cores = [parse_cpus(line) for line in siblings if line.strip()]
+        isolated, node = set(parse_cpus(isolated)), set(parse_cpus(node))
+        schedulers = isolated & node & {min(core) for core in cores}
+        shared = {cpu for core in cores if min(core) in schedulers for cpu in core}
+        lcores = format_cpus(schedulers)
+        # Without isolated schedulers EAL takes its lcores from the same mask.
+        app_cpus = format_cpus(node - isolated - shared) if schedulers else ""
+        why = ""
+        if schedulers and not app_cpus:
+            why = f"no CPU of {port}'s node is left for the application's threads"
+            logger.warning(f"Host {host.name}: {why}, so they are not pinned")
         logger.info(
-            f"Host {host.name}: isolated CPUs of {port}'s node: {value or None}"
+            f"Host {host.name}: CPUs of {port}'s node: schedulers {lcores or None}, "
+            f"application {app_cpus or None}"
         )
-        return value or None
+        return lcores or None, app_cpus or None, why
     except Exception as e:
-        logger.warning(f"Host {host.name}: could not read isolcpus: {e}")
-    return None
+        logger.warning(f"Host {host.name}: could not read the CPU layout: {e}")
+        return None, None, f"the CPU layout could not be read: {e}"
+
+
+# Moves each thread of the app $2 of config file $1 that may run on more than one
+# CPU onto CPUs $3, every 2 s, until the app exits or $4 s pass.  A taskset in front
+# of the command would not hold: mtl_init() binds the main thread to its NUMA node
+# (numa_bind()), and the threads it starts after inherit that.  EAL's threads, each
+# on one CPU, stay.  It prints each thread it moves.  After each look it prints how
+# many threads were on $3, how many on one CPU each and how many it could not move,
+# then the busy and the total time of CPUs $3 so far (/proc/stat), which counts
+# every program and interrupt on them.
+PIN_SCRIPT = r"""
+cfg=$1 exe=$2 cpus=$3 end=$((SECONDS + $4)) start=$((SECONDS + 60)) p='' want=' '
+IFS=, read -ra ranges <<<"$cpus"
+for r in "${ranges[@]}"; do
+  for ((c = ${r%-*}; c <= ${r#*-}; c++)); do want+="$c "; done
+done
+while [ -z "$p" ] && ((SECONDS < start)); do
+  for p in $(pgrep -f -- "$exe") ""; do
+    [[ $p && $(readlink "/proc/$p/exe") == */"$exe" ]] &&
+      grep -qzFx -- "$cfg" "/proc/$p/cmdline" 2>/dev/null && break
+  done
+  [ -n "$p" ] || sleep 0.2
+done
+while [ -n "$p" ] && kill -0 "$p" 2>/dev/null && ((SECONDS < end)); do
+  on=0 one=0 off=0
+  for t in /proc/"$p"/task/*; do
+    m=
+    while read -r k v; do [ "$k" != Cpus_allowed_list: ] || m=$v; done 2>/dev/null <"$t/status"
+    case $m in
+    "") ;;
+    "$cpus") on=$((on + 1)) ;;
+    *[,-]*)
+      if taskset -pc "$cpus" "${t##*/}" >/dev/null 2>&1; then
+        name='?' && read -r name 2>/dev/null <"$t/comm"
+        echo "moved ${t##*/} $name from $m"
+        on=$((on + 1))
+      else
+        off=$((off + 1))
+      fi ;;
+    *) one=$((one + 1)) ;;
+    esac
+  done
+  busy=0 total=0
+  while read -r name u n s i w q sq st _; do
+    [[ $name == cpu[0-9]* && $want == *" ${name#cpu} "* ]] || continue
+    busy=$((busy + u + n + s + q + sq + st)) total=$((total + u + n + s + i + w + q + sq + st))
+  done </proc/stat
+  echo "threads $on $one $off $busy $total"
+  sleep 2
+done
+"""
+# A share of the app CPUs past which they may hold the app back.
+APP_CPU_BUSY = 0.8
+
+
+def _pin_app_threads(host, app, cpus: str | None, seconds: int, role: str) -> str:
+    """Keep the threads of RxTxApp *app* on *cpus*, for at most *seconds*, with
+    PIN_SCRIPT, which runs on *cpus* too; return the log it writes, or ""."""
+    if not cpus:
+        return ""
+    log = f"/tmp/mtl_perf_pin_{role}.log"
+    args = (config_file(app.command), app.get_executable_name(), cpus, str(seconds))
+    script = (
+        f"rm -f {log}; taskset -c {cpus} bash -c {shlex.quote(PIN_SCRIPT)} pin "
+        f"{' '.join(map(shlex.quote, args))} > {log} 2>&1 &"
+    )
+    host.connection.execute_command(
+        f"sudo -n bash -c {shlex.quote(script)}", shell=True, expected_return_codes=None
+    )
+    return log
+
+
+def _app_threads(host, log: str, cpus: str) -> tuple[bool, float]:
+    """Log what the PIN_SCRIPT of *log* did on *host*.
+
+    Returns whether it moved every thread that it had to, and the largest share of
+    *cpus* that was busy between two looks.  A log it cannot read counts as not
+    pinned.
+    """
+    try:
+        out = host.connection.execute_command(
+            f"sudo -n cat {log}", shell=True, expected_return_codes=None
+        ).stdout
+    except Exception as e:
+        logger.warning(f"[APP_CPUS] {host.name}: could not read {log}: {e}")
+        return False, 0.0
+    lines = (out or "").splitlines()
+    looks = [
+        tuple(map(int, f[1:]))
+        for f in map(str.split, lines)
+        if f[:1] == ["threads"] and len(f) == 6 and all(v.isdigit() for v in f[1:])
+    ]
+    if not looks:
+        logger.warning(f"[APP_CPUS] {host.name}: RxTxApp's threads not pinned: {out!r}")
+        return False, 0.0
+    on, one, _, _, _ = max(looks, key=lambda look: sum(look[:3]))
+    off = max(look[2] for look in looks)  # a move that failed in any look
+    moved = len({x.split()[1] for x in lines if x.startswith("moved ")})
+    busy = max(
+        (
+            (b[3] - a[3]) / (b[4] - a[4])
+            for a, b in zip(looks, looks[1:])
+            if b[4] > a[4] and b[3] >= a[3]
+        ),
+        default=0.0,
+    )
+    logger.info(
+        f"[APP_CPUS] {host.name}: {moved} threads of RxTxApp moved to CPUs {cpus}; "
+        f"at the look with the most threads, {on} on those, {one} on one CPU each; "
+        f"up to {off} not moved; those CPUs were up to {busy:.0%} busy"
+    )
+    return on > 0 and not off, busy
 
 
 def _select_mc_quota(
@@ -308,12 +465,7 @@ def _select_mc_quota(
     use_dma: bool,
     redundant: bool,
 ) -> int:
-    """Return the multi-core scheduler quota for the given mode.
-
-    Centralises the per-mode quota selection used both in ``_run_iteration``
-    (for the SUT scheduler) and in the verification phase of
-    ``_run_session_sweep``.
-    """
+    """Return the multi-core scheduler quota of a fixed run in the given mode."""
     if use_dma and redundant:
         return SCH_SESSION_QUOTA_DMA_RX_REDUNDANT
     if use_dma:
@@ -325,6 +477,23 @@ def _select_mc_quota(
     if is_tx:
         return SCH_SESSION_QUOTA_MULTI_CORE_TX
     return SCH_SESSION_QUOTA_MULTI_CORE
+
+
+def _quota_mbs(width: int, height: int, fps: int, ports: int = 1) -> int:
+    """What one 4:2:2 10-bit session charges a scheduler, in Mb/s, as MTL works it
+    out: st20_get_bandwidth_bps() in whole Mb/s, times its ports.  Integer
+    division where MTL's is, so that a quota of _quota_for_sessions() admits what
+    MTL admits: 1080p59 charges 2589, a quota unit, and 2160p59 10357, not 4 units.
+    """
+    rate = Fraction(pformat_to_exact_fps(fps))
+    traffic = width * height * 8 * 5 // 2 * rate.numerator // rate.denominator
+    return int(traffic / (1080 / 1125)) // 10**6 * ports
+
+
+def _quota_for_sessions(per_sch: int, media_config: dict, fps: int, ports: int) -> int:
+    """The scheduler quota that admits *per_sch* sessions of *media_config* each."""
+    charge = _quota_mbs(media_config["width"], media_config["height"], fps, ports)
+    return -(-per_sch * charge // _quota_mbs(1920, 1080, 59))
 
 
 def _is_crash_code(return_code: int) -> bool:
@@ -364,9 +533,9 @@ def _fewest_cores_result(
 ) -> dict | None:
     """Return the passing iteration at *num_sessions* that used the fewest cores.
 
-    Multi-core sweeps run the winning session count twice -- thinly packed in
-    phase 1, then densely in phase 2 -- so report the cheapest placement that
-    actually passed, not the last one attempted.  None if none did.
+    Multi-core sweeps run the winning session count more than once -- thinly
+    packed in phase 1, then denser in phase 2 -- so report the cheapest placement
+    that actually passed, not the last one attempted.  None if none did.
     """
     candidates = [
         it
@@ -427,7 +596,9 @@ def _run_iteration(
     test_time: int,
     sch_session_quota: int | None = None,
     sut_app_args: str | None = None,
-) -> tuple[bool, int, str, dict | None, int]:
+    multicast: int = 0,
+    runner=run,
+) -> tuple[bool, int, str, dict | None, dict]:
     """Run one iteration: start companion, run measured app, validate FPS.
 
     Args:
@@ -435,9 +606,13 @@ def _run_iteration(
             session quota for this iteration (used by core-minimization
             phase to test different quotas).
         sut_app_args: Extra RxTxApp arguments for the measured app.
+        multicast: If set, both apps send or receive multicast, this many
+            sessions to a group (rxtxapp.multicast_groups()).
+        runner: Runs the measured app as execute.run() does, by default with it.
 
     Returns:
-        (passed, successful_count, detail_string, config_dict, cores_used).
+        (passed, successful_count, detail_string, config_dict, cores), *cores*
+        being data_cores() of the run, or {} if it did not run.
     """
     is_tx = direction == "tx"
     measured_host = tx_host if is_tx else rx_host
@@ -489,9 +664,9 @@ def _run_iteration(
             )
 
     # Pin DPDK lcores to isolated CPUs (shields from OS timer ticks/RCU).
-    isolcpus = _get_isolcpus(measured_host, tx_vf if is_tx else rx_vf)
-    if isolcpus:
-        sut_extra_kwargs["lcores"] = isolcpus
+    lcores, app_cpus, unpinned = _cpu_layout(measured_host, tx_vf if is_tx else rx_vf)
+    if lcores:
+        sut_extra_kwargs["lcores"] = lcores
 
     # ── Companion scheduler settings ──
     # The companion just needs to keep up — it is not the measured side.
@@ -504,9 +679,11 @@ def _run_iteration(
     # every iteration of the sweep.
     companion_extra_kwargs["disable_migrate"] = True
 
-    companion_isolcpus = _get_isolcpus(companion_host, rx_vf if is_tx else tx_vf)
-    if companion_isolcpus:
-        companion_extra_kwargs["lcores"] = companion_isolcpus
+    companion_lcores, companion_app_cpus, _ = _cpu_layout(
+        companion_host, rx_vf if is_tx else tx_vf
+    )
+    if companion_lcores:
+        companion_extra_kwargs["lcores"] = companion_lcores
 
     redundant_kwargs = {}
     if redundant:
@@ -561,6 +738,8 @@ def _run_iteration(
         )
 
     companion_app.create_command(**companion_kwargs)
+    if multicast:
+        multicast_groups(companion_app.config, companion_dir, multicast)
     companion_app.prepare_execution(build=build_companion, host=companion_host)
 
     # For RX tests, set companion TX's destination MAC to the RX VF's MAC
@@ -593,6 +772,13 @@ def _run_iteration(
     rx_vfs = [rx_vf] + ([rx_vf_r] if redundant else [])
     balance = None if is_tx else _wire_balance(tx_host, tx_vfs, rx_host, rx_vfs)
 
+    companion_pin = _pin_app_threads(
+        companion_host,
+        companion_app,
+        companion_app_cpus,
+        companion_kwargs["test_time"] + 60,
+        companion_dir,
+    )
     companion_process = companion_host.connection.start_process(
         f"mkdir -p $(dirname {companion_log}) && "
         f"{companion_app.command} > {companion_log} 2>&1",
@@ -626,7 +812,7 @@ def _run_iteration(
         log_snippet = read_remote_log(companion_host, companion_log)
         tail = "\n".join(log_snippet[-20:]) if log_snippet else "(empty)"
         companion_app.stop_process()
-        return False, 0, f"companion {companion_dir} exited early:\n{tail}", None, 0
+        return False, 0, f"companion {companion_dir} exited early:\n{tail}", None, {}
 
     try:
         # ── Build measured app ──
@@ -668,16 +854,22 @@ def _run_iteration(
             measured_kwargs["dma_dev"] = dma_device
 
         measured_app.create_command(**measured_kwargs)
+        if multicast:
+            multicast_groups(measured_app.config, direction, multicast)
         measured_app.prepare_execution(build=build_measured, host=measured_host)
         if sut_app_args:
             measured_app.command += f" {sut_app_args}"
 
-        # ── Run measured app with CPU monitoring ──
-        cpu_monitor = CpuCoreMonitor(measured_host, interval=2)
-        cpu_monitor.start(duration=test_time + rl_overhead)
-
+        # ── Run measured app ──
+        measured_pin = _pin_app_threads(
+            measured_host,
+            measured_app,
+            app_cpus,
+            test_time + 60 + rl_overhead,
+            direction,
+        )
         try:
-            result = run(
+            result = runner(
                 measured_app.command,
                 cwd=build_measured,
                 timeout=test_time + 60 + rl_overhead,
@@ -687,10 +879,13 @@ def _run_iteration(
         except Exception as e:
             logger.error(f"Measured process failed: {e}")
             kill_stale_processes(tx_host, rx_host)
-            cpu_monitor.stop()
-            return False, 0, f"process timeout: {e}", None, 0
-
-        cores_info = cpu_monitor.stop()
+            return False, 0, f"process timeout: {e}", None, {}
+        # Not pinned when the pinner had no CPUs to pin to, or failed.
+        pinned, app_load = not unpinned, 0.0
+        if measured_pin:
+            pinned, app_load = _app_threads(measured_host, measured_pin, app_cpus)
+        if companion_pin:
+            _app_threads(companion_host, companion_pin, companion_app_cpus)
 
         # ── Log the measured app's output ──
         # Unfiltered on purpose: the port drop counters, DEV rate lines and
@@ -775,7 +970,12 @@ def _run_iteration(
                 logger.info(cfg_line)
             logger.info("=" * 70)
         logger.info("=" * 70)
-        log_cpu_core_results(cores_info)
+        cores = data_cores(
+            stdout_lines, fps_details["window"], None if single_core else 0
+        )
+        log_data_cores(cores, fps_details["window"])
+        if success and not cores:
+            logger.warning("No scheduler line in the dumps judged: cores not counted")
 
         display_session_results(
             direction.upper(),
@@ -792,6 +992,10 @@ def _run_iteration(
         )
 
         detail = f"{count}/{num_sessions} sessions at {paced_fps:.2f} fps"
+        if not pinned:
+            detail += ", app threads not pinned"
+        elif app_load > APP_CPU_BUSY:
+            detail += f", app CPUs {app_load:.0%} busy"
         if fps_details["sender_ramp_sessions"]:
             detail += (
                 f", {len(fps_details['sender_ramp_sessions'])} kept up with a "
@@ -848,11 +1052,163 @@ def _run_iteration(
         ):
             detail += f", {sum(losses)} pkts {NETWORK_LOSS_MARKER}"
         app_config = measured_app.config if hasattr(measured_app, "config") else None
-        cores_used = cores_info.get("cores_used", 0) if cores_info else 0
-        return success, count, detail, app_config, cores_used
+        return success, count, detail, app_config, cores
 
     finally:
         companion_app.stop_process()
+
+
+def _spare_cpus(host, port: str) -> str | None:
+    """The CPUs of *host* that are neither isolated nor on *port*'s NUMA node."""
+    try:
+        out = host.connection.execute_command(
+            f"n=$(cat /sys/bus/pci/devices/{port}/numa_node); [ $n -ge 0 ] || n=0; "
+            "cat /sys/devices/system/cpu/online /sys/devices/system/cpu/isolated "
+            "/sys/devices/system/node/node$n/cpulist",
+            shell=True,
+        ).stdout
+        online, isolated, node = (out or "").split("\n")[:3]
+        spare = set(parse_cpus(online)) - set(parse_cpus(isolated))
+        return format_cpus(spare - set(parse_cpus(node))) or None
+    except Exception as e:
+        logger.warning(f"Host {host.name}: could not read its CPUs: {e}")
+    return None
+
+
+def _compliance_pass(
+    iter_kwargs: dict, sessions: int, quota: int | None, ebu: EbuServer
+) -> str:
+    """EBU LIST's ST 2110-21 verdict on each stream that the TX sends at *sessions*, as
+    one line.
+
+    In a TX sweep that TX is the measured app.  In an RX sweep it is the companion
+    that feeds the measured RX, so the verdict is on the streams that the RX got.
+    The pass is a run of its own, after the sweep's result, so that it cannot change
+    one.  The streams go multicast, as many to a group as a capture takes.  The PF
+    of the TX host's port 1, which sends nothing in a non-redundant run, captures a
+    group at a time while the sessions are steady.  *quota* is that of the result's
+    run.
+    """
+    is_tx = iter_kwargs["direction"] == "tx"
+    tx_host, rx_host = iter_kwargs["tx_host"], iter_kwargs["rx_host"]
+    peer = (rx_host, "RX") if is_tx else (tx_host, "TX")  # the companion app
+    media = iter_kwargs["media_config"]
+    if not getattr(tx_host, "vfs_r", None):
+        return "not judged: the TX host has no port 1 to capture on"
+    fps = float(Fraction(pformat_to_exact_fps(iter_kwargs["fps"])))
+    pps = frame_packets(media["width"], media["height"]) * fps
+    per_group = int(CAPTURE_PPS // pps)
+    if not per_group:
+        return f"not judged: a stream sends {pps:.0f} packets/s, a capture takes {CAPTURE_PPS}"
+    groups = math.ceil(sessions / per_group)
+    pf = sh(tx_host, f"ls /sys/bus/pci/devices/{tx_host.vfs_r[0]}/physfn/net").strip()
+    mode = "sc" if iter_kwargs["single_core"] else "mc"
+    dma = "_dma" if iter_kwargs["use_dma"] else ""
+    capture = WireCapture(
+        tx_host,
+        pf,
+        "/tmp/mtl_perf_compliance",
+        _spare_cpus(tx_host, iter_kwargs["tx_vf"]),
+        f"perf_{iter_kwargs['direction']}_{mode}{dma}_{media['height']}p"
+        f"{iter_kwargs['fps']}_{sessions}s",
+    )
+    # The TX starts its sessions over rl_overhead, 3 s each, and then settles.  The
+    # run then needs FPS_MIN_STEADY_SAMPLES stat dumps of steady traffic for its FPS
+    # check, besides the first and the last, which it drops (_steady_window()).  Its
+    # test_time is long enough for those and for all the captures, however fast it
+    # starts.  It is stopped once both are done.
+    settle = sessions * 3 + 30
+    steady = (FPS_MIN_STEADY_SAMPLES + 3) * STAT_DUMP_S
+    test_time = PHC_WAIT_S + settle + max(groups * CAPTURE_WALL_S, steady) + 30
+
+    def runner(command, cwd, timeout, testcmd, host):
+        config = json.loads(
+            host.connection.execute_command(
+                f"cat {config_file(command)}", shell=True
+            ).stdout
+        )
+        if not is_tx:  # the RX joined the groups and ports that its sender sends
+            config = {
+                "tx_sessions": [{**e, "dip": e["ip"]} for e in config["rx_sessions"]]
+            }
+        process = run(command, cwd=cwd, testcmd=testcmd, host=host, background=True)
+        try:
+            why = capture.start(timeout)  # phc2sys locks while the TX starts
+            if not why:
+                time.sleep(settle)
+                why = capture.flooding()
+                capture.begin()
+            held_until = time.monotonic() + steady
+            for address, streams in stream_groups(config):
+                if not why and not getattr(process, "running", True):
+                    why = f"the {'TX' if is_tx else 'RX'} exited before the capture"
+                # The companion must run too.  Without the RX, no port has joined the
+                # other groups, and the switch may flood them to every port.  Without
+                # the TX, there is nothing to capture.
+                if not why and not sh(
+                    peer[0], f"pgrep -x '{RXTXAPP_COMMS}'", check=False
+                ):
+                    why = f"the companion {peer[1]} exited before the capture"
+                if why:
+                    capture.note(address, streams, why)
+                else:
+                    capture.capture(address, streams, pps, fps)
+            if not why:  # the FPS check of the run has its steady dumps then
+                time.sleep(max(0.0, held_until - time.monotonic()))
+        finally:
+            try:
+                capture.stop()
+            finally:  # the TX stops even if phc2sys could not be stopped
+                try:
+                    process.kill(wait=None, with_signal=signal.SIGINT)
+                except Exception as e:  # mfd raises while the TX exits, or once it did
+                    logger.debug(f"SIGINT to the TX: {e}")
+                process.wait(timeout=timeout)
+        return process
+
+    logger.info(f"\n  ── Compliance: {sessions} sessions in {groups} groups ──")
+    passed, detail = False, "it did not start"
+    try:
+        passed, _, detail, _, _ = _run_iteration(
+            **{**iter_kwargs, "test_time": test_time},
+            num_sessions=sessions,
+            sch_session_quota=quota,
+            multicast=per_group,
+            runner=runner,
+        )
+    finally:
+        try:
+            # The LIST reports of failing groups go to the artifacts with the logs.
+            keep = os.path.join(
+                os.environ.get("MTL_LOG_FOLDER", PERF_LOG_FOLDER),
+                "latest",
+                "compliance",
+            )
+            verdicts = capture.judge(iter_kwargs["build_tx"], ebu, keep)
+        finally:
+            kill_stale_processes(tx_host, rx_host)
+    for stream, verdict in sorted(verdicts.items()):
+        logger.info(f"    {stream}: {verdict}")
+    # The captures and the streams that are not narrow, with their pages in LIST's
+    # UI, for the report (generate_report.py).
+    for address, link in capture.links.items():
+        streams = [s for s in capture.pcaps[address][0] if "why" not in verdicts[s]]
+        narrow = sum(compliant(verdicts[s]) for s in streams)
+        logger.info(f"LIST capture {address}: {narrow}/{len(streams)} narrow {link}")
+        if capture.saved.get(address):
+            logger.info(f"LIST report {address}: saved as {capture.saved[address]}")
+        for s in streams:
+            if not compliant(verdicts[s]) and verdicts[s]["link"]:
+                failed = ", ".join(verdicts[s]["failed"]) or "none"
+                logger.info(
+                    f"LIST stream {s}: {verdicts[s]['class']}, failed {failed} "
+                    f"{verdicts[s]['link']}"
+                )
+    detail = (detail.splitlines() or [""])[0]  # a companion's exit carries its log
+    if not verdicts:
+        return f"not judged: no capture ran, the TX run: {detail}"
+    line = summary(verdicts, capture.problems)
+    return line if passed else f"{line}; the run failed: {detail}"
 
 
 def _run_session_sweep(
@@ -869,6 +1225,7 @@ def _run_session_sweep(
     num_sessions: int | None = None,
     sch_quota: int | None = None,
     sut_app_args: str | None = None,
+    compliance: EbuServer | None = None,
 ) -> None:
     """Auto-sweep session count using binary search to find max passing.
 
@@ -881,6 +1238,10 @@ def _run_session_sweep(
     fewer cores (sessions packed into fewer schedulers).  Single-core runs
     ignore it: they always use SCH_SESSION_QUOTA_SINGLE_CORE, which has to
     stay high enough that the run cannot spill onto a second scheduler.
+
+    With *compliance*, test_config's ebu_server, a non-redundant sweep also has EBU
+    LIST judge each stream that its TX sends at the maximum, after its result
+    (_compliance_pass).  In an RX sweep that TX is the companion.
     """
     media_config, media_file_path = media_file
     resolution = f"{media_config['height']}p"
@@ -901,6 +1262,17 @@ def _run_session_sweep(
     # DMA only offloads RX memcpy; TX+DMA is identical to TX no-DMA.
     if use_dma and is_tx:
         pytest.skip("DMA only benefits RX; TX+DMA is identical to TX no-DMA")
+    if (
+        single_core
+        and not is_tx
+        and not use_dma
+        and _quota_mbs(media_config["width"], media_config["height"], fps)
+        > RX_PKT_LCORE_MBS
+    ):
+        pytest.skip(
+            "An RX session over 40 Gb/s without DMA polls a second lcore, or MTL "
+            "refuses it when redundant, so there is no single-core result"
+        )
 
     tx_vf, rx_vf = tx_host.vfs[0], rx_host.vfs[0]
     tx_vf_r = tx_host.vfs_r[0] if redundant else None
@@ -989,16 +1361,6 @@ def _run_session_sweep(
     reset_vfio_bindings(rx_host, rx_host.name, presweep_rx_vfs)
     time.sleep(5)
 
-    # ── Turbo boost optimization for TX single-core tests ──
-    # On high-core-count servers, offline unused cores on the SUT so the
-    # active cores reach higher turbo bins (e.g. 3800 MHz vs 3600 MHz).
-    # Only safe for TX (no DPDK flow/queue issues from offlining).
-    original_online_cpus: str | None = None
-    measured_host = tx_host if is_tx else rx_host
-    if is_tx and single_core:
-        isolcpus = _get_isolcpus(measured_host, tx_vf)
-        original_online_cpus = optimize_cpu_cores_for_turbo(measured_host, isolcpus)
-
     def _is_infra_failure(detail: str) -> bool:
         """Return True if the failure is infrastructure-related (not capacity).
 
@@ -1007,6 +1369,61 @@ def _run_session_sweep(
         """
         infra_markers = ("open fail", "process timeout")
         return any(m in detail for m in infra_markers)
+
+    def _measured_nothing(detail: str) -> bool:
+        """Return True if a run says nothing about the cores it had.
+
+        That is a run that never ran (infrastructure, an exception), one that died,
+        one whose source fell back to mmap(), and an RX run whose sender broke VRX.
+        """
+        return (
+            _is_infra_failure(detail)
+            or detail.startswith("exception:")
+            or _is_crash(detail)
+            or "hugepage source fallback" in detail
+            or "sender VRX may break" in detail
+        )
+
+    def _recover(prev: dict) -> None:
+        """Clean up after the run *prev*, so that the next run starts clean."""
+        # Always kill leftover processes first
+        kill_stale_processes(tx_host, rx_host)
+        time.sleep(2)
+
+        # Build VF lists (shared by both paths)
+        tx_vfs = [tx_vf] + ([tx_vf_r] if tx_vf_r else [])
+        rx_vfs = [rx_vf] + ([rx_vf_r] if rx_vf_r else [])
+        if dma_device:
+            # DMA only on RX SUT (TX+DMA tests are skipped)
+            rx_vfs.extend(dma_device.split(","))
+
+        if _is_crash(prev["detail"]):
+            # Full unbind/FLR/rebind after a DPDK crash + hugepage cleanup
+            logger.info("  VFIO cleanup (previous iteration crashed)…")
+            reset_vfio_bindings(tx_host, tx_host.name, tx_vfs)
+            reset_vfio_bindings(rx_host, rx_host.name, rx_vfs)
+            logger.info(f"  Waiting {CRASH_RECOVERY_WAIT}s for NIC link recovery…")
+            time.sleep(CRASH_RECOVERY_WAIT)
+        else:
+            # Light check: companion SIGKILL may leave VFs unbound
+            rebound = ensure_vfio_bound(
+                tx_host,
+                tx_host.name,
+                tx_vfs,
+            )
+            rebound |= ensure_vfio_bound(
+                rx_host,
+                rx_host.name,
+                rx_vfs,
+            )
+            if rebound:
+                logger.info(
+                    "  VFs rebound after previous run, "
+                    "waiting 10s for link recovery…"
+                )
+                time.sleep(10)
+            else:
+                time.sleep(3)
 
     def _run_one(
         n: int,
@@ -1024,55 +1441,17 @@ def _run_session_sweep(
         logger.info(f"{'━' * 70}")
 
         # ── Inter-iteration cleanup ──
-        prev = iteration_results[-1] if iteration_results else None
-        if prev is not None:
-            # Always kill leftover processes first
-            kill_stale_processes(tx_host, rx_host)
-            time.sleep(2)
-
-            # Build VF lists (shared by both paths)
-            tx_vfs = [tx_vf] + ([tx_vf_r] if tx_vf_r else [])
-            rx_vfs = [rx_vf] + ([rx_vf_r] if rx_vf_r else [])
-            if dma_device:
-                # DMA only on RX SUT (TX+DMA tests are skipped)
-                rx_vfs.extend(dma_device.split(","))
-
-            if _is_crash(prev["detail"]):
-                # Full unbind/FLR/rebind after a DPDK crash + hugepage cleanup
-                logger.info("  VFIO cleanup (previous iteration crashed)…")
-                reset_vfio_bindings(tx_host, tx_host.name, tx_vfs)
-                reset_vfio_bindings(rx_host, rx_host.name, rx_vfs)
-                logger.info(f"  Waiting {CRASH_RECOVERY_WAIT}s for NIC link recovery…")
-                time.sleep(CRASH_RECOVERY_WAIT)
-            else:
-                # Light check: companion SIGKILL may leave VFs unbound
-                rebound = ensure_vfio_bound(
-                    tx_host,
-                    tx_host.name,
-                    tx_vfs,
-                )
-                rebound |= ensure_vfio_bound(
-                    rx_host,
-                    rx_host.name,
-                    rx_vfs,
-                )
-                if rebound:
-                    logger.info(
-                        "  VFs rebound after previous run, "
-                        "waiting 10s for link recovery…"
-                    )
-                    time.sleep(10)
-                else:
-                    time.sleep(3)
+        if iteration_results:
+            _recover(iteration_results[-1])
         else:
             # First iteration — small grace period
             time.sleep(2)
 
         # ── Execute ──
         passed, count, detail = False, 0, "unknown error"
-        iter_config, cores_used = None, 0
+        iter_config, cores = None, {}
         try:
-            passed, count, detail, iter_config, cores_used = _run_iteration(
+            passed, count, detail, iter_config, cores = _run_iteration(
                 num_sessions=n,
                 sch_session_quota=quota_override,
                 **iter_kwargs,
@@ -1089,6 +1468,10 @@ def _run_session_sweep(
             nonlocal last_config
             last_config = iter_config
 
+        # The lcores the run used, and of those its schedulers: phase 2 sets how
+        # many schedulers a run gets, and packet lcores come on top.
+        cores_used = len(cores)
+        schedulers = sum(isinstance(sch, int) for sch in cores)
         violation = _single_core_violation(single_core, cores_used)
         if passed and violation:
             passed = False
@@ -1101,6 +1484,7 @@ def _run_session_sweep(
                 "successful_count": count,
                 "detail": detail,
                 "cores_used": cores_used,
+                "schedulers": schedulers,
                 "quota": quota_override,
             }
         )
@@ -1165,8 +1549,6 @@ def _run_session_sweep(
         logger.info(f"{'═' * 70}\n")
 
         if not passed:
-            if original_online_cpus:
-                restore_cpu_cores(measured_host, original_online_cpus)
             pytest.fail(
                 f"Fixed run FAILED: {num_sessions} sessions for "
                 f"{mode_tag}{direction.upper()} "
@@ -1174,9 +1556,6 @@ def _run_session_sweep(
                 f"@ {fps}fps / {resolution}"
                 + (f": {network_failure}" if passed is None else "")
             )
-
-        if original_online_cpus:
-            restore_cpu_cores(measured_host, original_online_cpus)
 
         logger.log(
             TEST_PASS,
@@ -1193,6 +1572,7 @@ def _run_session_sweep(
             phase1_quota = SCH_SESSION_QUOTA_PHASE1_MC
 
         undecided = None  # The count whose every attempt the network decided
+        infra = False
         lo, hi = 1, max_sess
         while lo <= hi:
             mid = (lo + hi) // 2
@@ -1208,37 +1588,61 @@ def _run_session_sweep(
             else:
                 if _is_infra_failure(_last_detail()):
                     logger.error("  ⚠ Infrastructure failure detected — aborting sweep")
+                    infra = True
                     break
                 hi = mid - 1
 
-        # ── Phase 2 (MC only): verification re-run at default quota ──
-        phase2_cores: int | None = None
-        default_quota: int | None = None
-        if max_passing > 0 and not single_core and undecided is None:
-            default_quota = _select_mc_quota(is_tx, use_dma, redundant)
-            logger.info(
-                f"\n  ── Phase 2: re-verify {max_passing} sessions "
-                f"at quota={default_quota} ──"
-            )
-            verified = _run_with_network_retry(
-                max_passing, phase="VERIFY", quota_override=default_quota
-            )
-            if verified:
-                verify_it = iteration_results[-1]
-                phase2_cores = verify_it.get("cores_used", 0)
+        # ── Phase 2 (MC only): the fewest cores that carry max_passing ──
+        # Phase 1 spread the sessions so that no core was the limit; pack the same
+        # sessions onto fewer schedulers, and keep the fewest that still pass.
+        if (
+            max_passing > 0
+            and not single_core
+            and undecided is None
+            and not infra
+            and sch_quota is None
+        ):
+            spread = _fewest_cores_result(iteration_results, max_passing)
+            lo, hi = 1, (spread["schedulers"] if spread else 1) - 1
+            while lo <= hi:
+                cores = (lo + hi) // 2
+                quota = _quota_for_sessions(
+                    math.ceil(max_passing / cores),
+                    media_config,
+                    fps,
+                    2 if redundant else 1,
+                )
+                if quota > SCH_SESSION_QUOTA_MAX:
+                    lo = cores + 1
+                    continue
                 logger.info(
-                    f"  ✓ Verification passed at quota={default_quota} "
-                    f"({phase2_cores} cores)"
+                    f"\n  ── Phase 2: {max_passing} sessions on at most {cores} "
+                    f"scheduler{'s' if cores > 1 else ''} (quota={quota}) ──"
                 )
-            elif verified is None:
-                logger.warning(
-                    f"  ⚠ Verification at quota={default_quota}: {network_failure}"
+                passed = _run_with_network_retry(
+                    max_passing, phase="CORES", quota_override=quota
                 )
-            else:
-                logger.info(
-                    f"  ✗ Verification FAILED at quota={default_quota} — "
-                    f"{max_passing} sessions not stable"
-                )
+                if passed is False and _measured_nothing(_last_detail()):
+                    logger.warning(
+                        f"  ⚠ {max_passing} sessions at quota {quota} not measured "
+                        "— once more"
+                    )
+                    passed = _run_with_network_retry(
+                        max_passing, phase="CORES", quota_override=quota
+                    )
+                if passed is None or (
+                    passed is False and _measured_nothing(_last_detail())
+                ):
+                    why = (_last_detail().splitlines() or [""])[0]
+                    logger.warning(
+                        f"  ⚠ {max_passing} sessions at quota {quota} not measured "
+                        f"({why}) — the cores are those of the runs that passed"
+                    )
+                    break
+                if passed:
+                    hi = min(cores, iteration_results[-1]["schedulers"] or cores) - 1
+                else:
+                    lo = cores + 1
 
         # ── Compute best (minimum) cores from sweep ──
         best_cores = 0
@@ -1251,12 +1655,7 @@ def _run_session_sweep(
         # ── Summary ──
         cores_line = ""
         if best_cores:
-            cores_line = f"  CORES: {best_cores} (quota={best_quota_val})"
-            if phase2_cores is not None and phase2_cores != best_cores:
-                cores_line += (
-                    f"  |  default quota={default_quota}: " f"{phase2_cores} cores"
-                )
-            cores_line += "\n"
+            cores_line = f"  CORES: {best_cores} (quota={best_quota_val})\n"
 
         logger.info(
             f"\n{'═' * 70}\n"
@@ -1271,8 +1670,6 @@ def _run_session_sweep(
         logger.info(f"{'═' * 70}\n")
 
         if undecided is not None:
-            if original_online_cpus:
-                restore_cpu_cores(measured_host, original_online_cpus)
             pytest.fail(
                 f"Sweep FAILED at {undecided} sessions for "
                 f"{mode_tag}{direction.upper()} "
@@ -1281,17 +1678,12 @@ def _run_session_sweep(
             )
 
         if max_passing == 0:
-            if original_online_cpus:
-                restore_cpu_cores(measured_host, original_online_cpus)
             pytest.fail(
                 f"Sweep FAILED: no sessions passed for "
                 f"{mode_tag}{direction.upper()} "
                 f"{'SC' if single_core else 'MC'}{dma_label} "
                 f"@ {fps}fps / {resolution}"
             )
-
-        if original_online_cpus:
-            restore_cpu_cores(measured_host, original_online_cpus)
 
         logger.log(
             TEST_PASS,
@@ -1301,6 +1693,25 @@ def _run_session_sweep(
             f"{'SC' if single_core else 'MC'}{dma_label} "
             f"@ {fps}fps / {resolution}",
         )
+
+        # Logged after the result line, so that a pass that fails or is cancelled
+        # cannot lose the result.
+        if compliance is not None and not redundant:
+            verdict = "not judged: test_config has no ebu_server"
+            if compliance:
+                try:
+                    _recover(iteration_results[-1])
+                    verdict = _compliance_pass(
+                        iter_kwargs, max_passing, best_quota_val, compliance
+                    )
+                except Exception as e:
+                    verdict = f"not judged: {type(e).__name__}: {e}"
+            # Clean: every stream judged and narrow, and no problem after a ";".
+            clean = re.fullmatch(r"(\d+)/\1 streams narrow[^;]*", verdict)
+            logger.log(
+                logging.INFO if clean else logging.WARNING,
+                f"Compliance (EBU LIST, ST 2110-21) of {max_passing} sessions: {verdict}",
+            )
 
 
 # ── Common parametrize decorators (shared across all 4 test functions) ──
@@ -1353,6 +1764,7 @@ def test_tx(
     num_sessions,
     sch_quota,
     sut_app_args,
+    perf_compliance,
 ) -> None:
     """TX performance: auto-sweep sessions from start upward until failure."""
     _run_session_sweep(
@@ -1369,6 +1781,9 @@ def test_tx(
         num_sessions=num_sessions,
         sch_quota=sch_quota,
         sut_app_args=sut_app_args,
+        compliance=(
+            EbuServer.of(test_config.get("ebu_server")) if perf_compliance else None
+        ),
     )
 
 
@@ -1387,6 +1802,7 @@ def test_rx(
     num_sessions,
     sch_quota,
     sut_app_args,
+    perf_compliance,
 ) -> None:
     """RX performance: auto-sweep sessions from start upward until failure."""
     _run_session_sweep(
@@ -1403,6 +1819,9 @@ def test_rx(
         num_sessions=num_sessions,
         sch_quota=sch_quota,
         sut_app_args=sut_app_args,
+        compliance=(
+            EbuServer.of(test_config.get("ebu_server")) if perf_compliance else None
+        ),
     )
 
 

@@ -47,7 +47,7 @@
 #define MT_MBUF_DEFAULT_DATA_SIZE (RTE_MBUF_DEFAULT_DATAROOM) /* 2048 */
 #define MT_MEMPOOL_COLORS (64) /* cache lines of a 4 KB page: every L1D set */
 
-#define MT_MAX_SCH_NUM (18) /* max 18 scheduler lcore */
+#define MT_MAX_SCH_NUM (48) /* at most 64, the bits of mt_sch_mask_t */
 
 /* max RL items */
 #define MT_MAX_RL_ITEMS (128)
@@ -238,6 +238,9 @@ struct mt_ptp_impl {
   bool t3_pending;
   uint16_t t3_pending_seq;
   uint64_t t3_deadline_ns;
+  /* delay_req with no tx timestamp since the last valid t3 */
+  uint32_t t3_timeout_in_a_row;
+  bool t3_no_tx_ts_reported;
   /* single-owner claim so t3 and t4 completing on two threads apply the
    * cycle's result exactly once; reset per cycle in ptp_parse_sync */
   rte_atomic32_t result_claimed;
@@ -636,6 +639,11 @@ struct mt_rx_flow_rsp {
   struct rte_flow* flow;
   uint16_t queue_id;
   uint16_t dst_port;
+  /* rte_flow based: on the port's list, with the request to create it again after an
+   * iavf VF reset, which frees every rte_flow of the port */
+  bool listed;
+  struct mt_rxq_flow req;
+  MT_TAILQ_ENTRY(mt_rx_flow_rsp) next;
 };
 
 struct mt_rx_queue {
@@ -710,6 +718,8 @@ struct mt_interface {
   uint32_t status;                        /* MT_IF_STAT_* */
   /* The port is temporarily off, e.g. during rte_tm_hierarchy_commit */
   rte_atomic32_t resetting;
+  /* 1 while the link reads down, set by mt_dev_link_poll() of the admin thread */
+  rte_atomic32_t link_down;
 
   /* default tx mbuf_pool */
   struct rte_mempool* tx_mbuf_pool;
@@ -719,6 +729,10 @@ struct mt_interface {
   uint16_t nb_rx_desc;
   /* MT_DEV_TX_DESC_DEEP, reclaim and the bounded flush (dev_config_port()) */
   bool tx_deep;
+  /* ice/iavf, dedicated rx queues and cpus, a known L3: the rx ring default fits it */
+  bool rx_l3_fit;
+  /* rx ring depth at which the socket's rx queues fill its L3, 0 if not rx_l3_fit */
+  uint32_t rx_l3_desc;
   /* the rs batch a burst frees once 2 are in use, 0 if none (dev_start_port()) */
   uint16_t tx_reclaim_rs_thresh;
 
@@ -857,9 +871,11 @@ struct mtl_dma_mem {
 
 struct mt_admin {
   uint64_t period_us;
+  uint32_t link_polls; /* since the last period_us work */
   pthread_t admin_tid;
   pthread_cond_t admin_wake_cond;
   pthread_mutex_t admin_wake_mutex;
+  bool admin_wake; /* a signal the thread has not taken, under admin_wake_mutex */
   rte_atomic32_t admin_stop;
 };
 
@@ -1162,7 +1178,13 @@ struct mt_rx_xdp_entry {
 };
 
 struct mt_flow_impl {
-  pthread_mutex_t mutex; /* protect mt_rx_flow_create */
+  /* protects mt_rx_flow_create/free, rte_flows and is held during an iavf VF reset */
+  pthread_mutex_t mutex;
+  struct mtl_main_impl* parent;
+  enum mtl_port port;
+  MT_TAILQ_HEAD(mt_rx_flow_list, mt_rx_flow_rsp) rte_flows; /* listed mt_rx_flow_rsp */
+  bool reset_cb; /* iavf VF reset callbacks registered */
+  bool in_reset; /* the pre reset callback holds mutex */
 };
 
 struct mt_dp_impl {
@@ -1260,6 +1282,7 @@ struct mtl_main_impl {
 
   int arp_timeout_ms;
   bool privileged; /* if app running with root privilege */
+  bool spr_tuning; /* see MTL_FLAG_SPR_TUNING_ON */
 
   /* connect to mtl manager */
   int instance_fd;
@@ -1405,6 +1428,10 @@ static inline int mt_num_ports(struct mtl_main_impl* impl) {
 }
 
 bool mt_is_valid_socket(struct mtl_main_impl* impl, int soc_id);
+
+static inline bool mt_spr_tuning(struct mtl_main_impl* impl) {
+  return impl->spr_tuning;
+}
 
 /* if user enable the phc2sys service */
 static inline bool mt_user_phc2sys_service(struct mtl_main_impl* impl) {
@@ -1723,6 +1750,14 @@ static inline uint16_t mt_if_nb_tx_desc(struct mtl_main_impl* impl, enum mtl_por
 
 static inline bool mt_if_tx_deep(struct mtl_main_impl* impl, enum mtl_port port) {
   return mt_if(impl, port)->tx_deep;
+}
+
+static inline bool mt_if_rx_l3_fit(struct mtl_main_impl* impl, enum mtl_port port) {
+  return mt_if(impl, port)->rx_l3_fit;
+}
+
+static inline uint32_t mt_if_rx_l3_desc(struct mtl_main_impl* impl, enum mtl_port port) {
+  return mt_if(impl, port)->rx_l3_desc;
 }
 
 /* mbufs another lcore's pool cache keeps: DPDK flushes a cache past 1.5x its size */

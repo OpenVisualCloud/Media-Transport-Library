@@ -134,7 +134,7 @@ NIC receives multicast packet (flow rule steers to session's RX queue)
 | **Lcore** (default) | DPDK lcores, CPU-pinned via `rte_eal_remote_launch()` | Deterministic latency |
 | **Pthread** (`MTL_FLAG_TASKLET_THREAD`) | Regular pthreads, not pinned | Containers, non-dedicated cores |
 
-Max schedulers: `MT_MAX_SCH_NUM = 18` (in `mt_main.h`)
+Max schedulers: `MT_MAX_SCH_NUM = 48` (in `mt_main.h`); at most 64, one bit each in `mt_sch_mask_t` (`RTE_BUILD_BUG_ON` in `mtl_init()`)
 
 Both modes enter `sch_tasklet_func()`, which switches a thread still on `MPOL_DEFAULT` to `MPOL_LOCAL` until the scheduler stops; any other policy is kept:
 - Under `kernel.numa_balancing=1` the `task_numa_work` scan runs as task work on busy threads; without `MPOL_F_MOF` it rewrites no PTEs there and nothing migrates on fault, but the VMA walk still runs
@@ -151,10 +151,22 @@ Both modes enter `sch_tasklet_func()`, which switches a thread still on `MPOL_DE
 ### Quota System
 Sessions assigned to schedulers by weight in "1080p-equivalents":
 1. Search existing schedulers for capacity on right NUMA node
-2. If none found, allocate new scheduler (up to 18)
+2. If none found, allocate new scheduler (up to `MT_MAX_SCH_NUM`)
 3. As sessions freed, quota returned
 
-TX video sessions are placed by quota alone; the round is judged at runtime (`doc/rl_pacing.md`, "Check 2"):
+Without a user `data_quota_mbs_per_sch`, a scheduler holds `ST_QUOTA_TX1080P_PER_SCH` (12) 1080p59 TX sessions' bandwidth (`dev_sch_init()`), and ST20 RX is scaled by `ST_QUOTA_TX1080P_PER_SCH` / its own constant (`st_header.h`):
+a scheduler packs 12 RX with DMA or RTP and 8 RX without DMA, but 11 frame-level RX without DMA when every port of the session (`rv_ops_rx_ring_dense()`) fits its RX ring to the L3 (`mt_if_rx_l3_fit()`, set in `dev_config_port()`: ice/iavf with dedicated RX queues and cpus, on a known L3 that holds the NUMA node's cpus (an SNC node counts its share), not in a VM),
+the RX mbufs of a 1024 ring on every RX queue of its socket fit that whole L3 (`mt_if_rx_l3_desc()`, counted whether or not the user sets `nb_rx_desc`, at least `ST_QUOTA_RX1080P_NO_DMA_FRAME_DESC_MAX`: a fit of 768 at the 75 % budget below),
+and its ring (`mt_if_nb_rx_desc()`) has `ST_QUOTA_RX1080P_NO_DMA_FRAME_DESC_MIN` (512) to `ST_QUOTA_RX1080P_NO_DMA_FRAME_DESC_MAX` (1024) descriptors (`St20RxQuotaTest`, `St20RxQuotaHostTest`, `MtDevRxDescDefaultL3Test`).
+That is where 11 a core was measured, at a fit of 812 (the 6767P below, 164 queues), 1024 (an SNC2 node of it, 65 queues) and 1067 (one 8480+ port, 39 queues).
+A smaller L3 or more queues keep 8 (a Xeon 8358 node of 48 MiB at 36 queues, 528; an 8480+ at 82, 507), as do a ring under 512 (256 lost 13,952 pkts in 1 of 2 runs), a deeper ring, the 1056 of the iavf HW timestamp workaround, other drivers, `MTL_FLAG_TASKLET_THREAD`, a shared RX queue (an AF_PACKET port included) or RSS, an unknown L3 and a VM.
+KahawaiTest `St20_rx.no_dma_*_sessions_per_sch` checks the packing on NICs; its frame case runs only with `--nb_rx_desc`, which CI does not pass, so by hand.
+Measured on a Xeon 6 6767P (336 MiB L3) with 4 × 100G E830 VFs, 144 × 1080p59.94 at 375 Gb/s on 14 RX cores, 11 a core (RX Video Frame Copy Is Cache-Bound): 512 is clean with stock, NT and per-packet conversion; 1024 is clean with stock (`yuv422p10le` and `v210`) and per-packet, and marginal with NT (2,406 pkts lost in 1 of 3 runs).
+11 a core at 375 Gb/s is measured on that host only. At one port it was also clean on a Xeon 8480+ (33 × 1080p59.94 to `yuv422p10le`, 1024 ring) and on an SNC2 node of a Xeon 6 6767P (36 sessions).
+2048 collapses at 11 a core on 14 cores (20–33 fps), so deeper rings keep 8. On 512, 12 cores were also clean at 12 a core with stock and at 13 with NT, while per-packet at 13 a core lost 36,322 / 281 pkts.
+With a user `data_quota_mbs_per_sch` an ST20 RX session charges its bandwidth times its ports, with or without DMA.
+
+TX video sessions are placed by quota alone; the round is judged at runtime (`doc/performance/rl_pacing.md`, "Check 2"):
 - `lead_min_ns` (`tv_lead_visit()`) is plain `int64_t`, every access under the session lock; the stats dump takes and resets it.
 - The stats dump `err()`s `frames fall behind` once a period per scheduler iff a lead went below 0 or the round averaged past the tightest budget (`St20TxRoundLoads.ALoadErrsIffItFallsBehind`, `St20TxRoundBudget`). A sleeping scheduler's round is not judged, its leads are.
 
@@ -208,7 +220,7 @@ If `rte_eth_tx_burst()` returns fewer than requested:
 
 | Thread | Purpose | Detail |
 |--------|---------|--------|
-| Scheduler (×18 max) | Tasklet polling | Lcore-pinned or pthread |
+| Scheduler (×48 max) | Tasklet polling | Lcore-pinned or pthread |
 | TSC Calibration (×1) | Measures TSC frequency | Joins before sessions start transmitting (called lazily by `_mt_start()` and pacing init) |
 | Admin (×1) | Watchdog, migration | Periodic alarm-based |
 | Statistics (×1) | Stat dump | Configurable `dump_period_us` |
@@ -227,8 +239,22 @@ If `rte_eth_tx_burst()` returns fewer than requested:
 ### Copy Primitive
 Every copy in `lib/` goes through `mt_memcpy()` (`mt_util.h`, `static inline`), never `rte_memcpy` and never a bare `memcpy` in new code. Its one line selects the backend for the whole library, so a change of copy primitive is a one-line change with no call-site churn.
 Today that backend is libc `memcpy`: glibc reads the CPU at load time and picks an AVX-512, AVX2 or ERMS path, `rte_memcpy` is fixed to the path DPDK was built for, and `rte_memcpy` measured slower on the RX frame write path. `mtl_memcpy()` is the public API over the same call.
-Two paths stream whole cache lines with non-temporal stores instead: the st20p conversion (next section) and the RX frame write path, `rv_frame_memcpy()` (`st_rx_video_session.c`), which copies the misaligned head, the sub-line tail and short payloads through `mt_memcpy()`.
-On that RX frame write path a session with a pkt lcore keeps `mt_memcpy()` for the whole copy: two threads write its frame and either may hand it over, and a fence orders only the stores of its own core. A session that migrates mid-frame needs none: the x86 unlock of its session spinlock, released after every tasklet poll, is a locked `xchg` and drains the old core's streaming stores.
+Three paths stream whole cache lines with non-temporal stores instead: the st20p conversion (next section), the RX frame write path, `rv_frame_memcpy()` (`st_rx_video_session.c`), which copies the misaligned head, the sub-line tail and short payloads through `mt_memcpy()`, and the per-packet st20p RX conversion.
+In `rv_frame_memcpy()` a session with a pkt lcore keeps `mt_memcpy()` for the whole copy: two threads write its frame and either may hand it over, and a fence orders only the stores of its own core. A session that migrates mid-frame needs none: the x86 unlock of its session spinlock, released after every tasklet poll, is a locked `xchg` and drains the old core's streaming stores.
+The per-packet st20p RX conversion, `rx_st20p_pkt_stream()` (`st20_pipeline_rx.c`), converts each packet into a 4 KiB stage first and then streams it the same way.
+
+### Sapphire Rapids Tuning
+- One switch for the st20p NT conversions: `impl->spr_tuning` (`mt_spr_tuning()`), set once at the end of `mtl_init()` by `mt_spr_tuning_init()`, which logs it at INFO with the reason.
+- On for GenuineIntel display family 6 models 0x8F (Sapphire Rapids), 0xCF (Emerald Rapids), 0xAD / 0xAE (Granite Rapids-X / -D), and family 19 (Diamond Rapids) and above (`mt_cpu_spr_or_newer()`, raw cpuid in `mt_cpu_signature()`, leaf 1 decoded by `mt_cpu_family_model()`; DPDK has no model API).
+  Off for everything else: Ice Lake 0x6A / 0x6C, Skylake / Cascade Lake 0x55, the E-core Xeons Sierra Forest 0xAF and Clearwater Forest 0xDD (not measured yet), client parts, families 15 and 18, AMD, non-x86.
+- `MTL_FLAG_SPR_TUNING_ON` / `MTL_FLAG_SPR_TUNING_OFF` force it on any CPU; both set fails `mt_user_params_check()`. KahawaiTest `--spr_tuning auto|on|off`.
+- The user-facing list of the CPU families it is intended for, with their family / model numbers, is `doc/performance/performance.md` §6; keep it in step with `mt_cpu_spr_or_newer()`.
+- It gates the st20p NT scratch (`tx_st20p_init_nt_scratch()` / `rx_st20p_init_nt_scratch()` take none, so `st_frame_convert_nt()` converts plain) and the per-packet st20p RX stage (`ctx->pkt_stage`, so it stores straight).
+  The per-session `*_DISABLE_NT_CONVERT` flags, and for the stage `enable_rx_video_nt_store`, still turn NT off with it on.
+  The RX frame copy, `rv_frame_memcpy()`, streams and quota 11 (§2) packs on every CPU.
+- Why: NT stores cut LLC misses and DRAM traffic on SPR and GNR (EMR, the same core generation as SPR, is on without a figure of its own), but lost to ordinary stores on a Xeon Gold 6348 (Ice Lake-SP): an st20p per-packet RX stream cost 442 cycles a packet against 55, fill-buffer-full stalls 8 → 76 a packet.
+  The NT RX frame copy did not lose on Ice Lake: one Xeon Platinum 8360Y core held 18 derive RX sessions with it, 15 to 18 without.
+- Unit: `*MtSprTuning*`, `MtlInitParams.*SprTuning*`, `*WithoutSprTuning*` (`*St20p*NtScratch*`); the harnesses default it on.
 
 ### st20p Conversion With Non-Temporal Stores
 - `st_frame_convert_nt()` (`st_convert.c`) runs a converter whose table entry sets `nt_width_align` (rfc4175 422be10 to and from yuv422p10le and v210) 8 lines at a time into a scratch that stays in L2.
@@ -240,10 +266,14 @@ On that RX frame write path a session with a pkt lcore keeps `mt_memcpy()` for t
   v210 widths that are no multiple of 3 (1280, 2048, 4096) have no whole-byte lines at all: `st_frame_least_linesize()` is 0.
 - It falls back to one plain `convert_func()` call for another width, a zero least linesize, padded destination lines, a destination plane or block start off a cache line (the Cr plane of a contiguous 720x486 yuv422p10le frame), or a scratch short of one block.
   A sub-cache-line block tail goes through `mt_memcpy()`, a short last block covers heights such as 540 and 486, and padded source lines are fine.
-- The scratch is a per-session `struct st_frame_nt_scratch` (`nt_scratch` in `st20p_tx_ctx` / `st20p_rx_ctx`): `st_frame_nt_scratch_init()` takes it from `mt_rte_zmalloc_socket()` on the session socket at create, 8 output lines (`st_frame_nt_scratch_size()`, 38,400 B for 1080p 422be10), 16-byte aligned for `_mm_load_si128`; `st_frame_nt_scratch_uinit()` frees it.
+- The scratch is a per-session `struct st_frame_nt_scratch` (`nt_scratch` in `st20p_tx_ctx` / `st20p_rx_ctx`): `st_frame_nt_scratch_init()` takes it from `mt_rte_zmalloc_socket()` on the session socket, 8 output lines (`st_frame_nt_scratch_size()`, 38,400 B for 1080p 422be10), 16-byte aligned for `_mm_load_si128`; `st_frame_nt_scratch_uinit()` frees it.
   Its `busy` word guards it with one CAS per `st_frame_convert_nt()`: a second app thread that breaks the one-thread-per-session model converts with ordinary stores instead of corrupting it.
-  None is allocated with `ST20P_TX_FLAG_DISABLE_NT_CONVERT` / `ST20P_RX_FLAG_DISABLE_NT_CONVERT`, for a session with no internal converter or an unsupported width, or for RX `AUTO_DETECT`, whose width is unknown at create, so it always converts with ordinary stores.
-- Output is byte-identical to the stock converters, and the converter call count shows which path ran (`*St20p*NtConvert*`, `*St20p*NtScratch*` in `tests/unit/pipeline/st20p_nt_convert_test.cpp`).
+  A session gets one at create for its internal converter.
+  A TX derive session with a 422be10 frame gets one only from its first `st20p_tx_convert_block()` with the tuning on and no `ST20P_TX_FLAG_DISABLE_NT_CONVERT`, allocated by `tx_st20p_block_scratch()` under the `busy` claim, so a session that never calls it takes no hugepage memory.
+  That call converts the app's own yuv422p10le or v210 lines block by block straight into the wire-format frame from `st20p_tx_get_frame()` (app thread, field lines on an interlaced session, error codes in `include/st_pipeline_api.h`).
+  None is allocated without the Sapphire Rapids tuning, with `ST20P_TX_FLAG_DISABLE_NT_CONVERT` / `ST20P_RX_FLAG_DISABLE_NT_CONVERT`, for any other session or an unsupported width, or for RX `AUTO_DETECT`, whose width is unknown at create; such a session converts with ordinary stores.
+  A failed allocation at create fails create; a failed one in `st20p_tx_convert_block()` warns once and is not retried, and the blocks convert with ordinary stores.
+- Output is byte-identical to the stock converters, and the converter call count shows which path ran (`*St20p*NtConvert*`, `*St20pTxConvertBlock*`, `*St20p*NtScratch*` in `tests/unit/pipeline/st20p_nt_convert_test.cpp`).
 
 ### NUMA Matters
 All DPDK allocations take `socket_id` from `mt_socket_id(impl, port)`. Socket mismatch → 2× DMA latency. Fallback: if preferred socket has no hugepages, allocate from any socket (logs warning).
@@ -357,7 +387,7 @@ The pipeline layer (`st20p_rx_frame_status`) adds richer states on top of this.
   - `--match-allocations`: Forces 1:1 allocation→hugepage mapping. Without it, DPDK may merge adjacent allocations and freeing one pool won't reclaim hugepages because they're merged with a live allocation
   - `--in-memory`: Disables shared memory files in `/var/run/dpdk/`. Avoids filesystem ops, permission issues, stale lockfiles after crash
 - x86 cache line: 64 bytes (`RTE_CACHE_LINE_SIZE`)
-- Default descriptors (`mt_dev.h`): RX `MT_DEV_RX_DESC` 2048; TX per port: `MT_DEV_TX_DESC_DEEP` 2048 on a deep port, else `MT_DEV_TX_DESC` 512 (`MtDevTxDescTest`). An AUTO port that falls back to TSC keeps 2048, safe as it reclaims.
+- Default descriptors (`mt_dev.h`): RX on ice/iavf ports fit to the L3, 1024 to 2048 (RX Video Frame Copy Is Cache-Bound), else `MT_DEV_RX_DESC` 2048 (`MtDevRxDescDriverTest`); TX per port: `MT_DEV_TX_DESC_DEEP` 2048 on a deep port, else `MT_DEV_TX_DESC` 512 (`MtDevTxDescTest`). An AUTO port that falls back to TSC keeps 2048, safe as it reclaims.
   - Deep (`inf->tx_deep`, `dev_tx_deep()` in `dev_config_port()`): an RL, TSN or AUTO-with-TM iavf/ice port whose cleanup frees (`MT_DEV_TX_CLEANUP_FREES`), without a shared TX queue or a user `nb_tx_desc`.
     Only a deep port reclaims, flushes bounded, skips the done cleanup, gives the port pad a ref of its own and sizes its pools from what its queue keeps; every other port keeps main's behaviour there.
   - A zero-copy (chained) video pkt takes 2 TX descriptors, so the deep TX queue holds 1024 pkts, ~3.8 ms at 1080p59.94: one lost scheduler slice (EEVDF ~3 ms). 512 holds 0.95 ms, which a shared CPU overran (`St20TxQueueStallTest`); a port that frees lazily keeps 512, as a deeper ring keeps more sent mbufs.
@@ -365,10 +395,15 @@ The pipeline layer (`st20p_rx_frame_status`) adds richer states on top of this.
     - Pools: every TX session pool (video, audio, anc, fmd: its ring share, see Mempool Architecture), the per-port sys
       TX pool (`nb_tx_desc` + 1024), the shared-queue pool, and
       with `MTL_FLAG_TX_MONO_POOL` main's `nb_tx_q` × 2 × `nb_tx_desc` more mbufs per port,
-      and on a deep port a cache slack for each of `MT_MAX_SCH_NUM` schedulers, as its queues
-      free into the bursting scheduler's cache (`dev_tx_sys_pool_elements()`: 131071 at 17
-      queues of 2048; 32767 at 512); RTCP rings, RTP rings, audio and anc sessions on top of
-      that are not counted, as on main.
+      and on a deep port a mempool cache slack (`MT_MBUF_CACHE_SLACK`, 192) for each EAL lcore
+      (`rte_lcore_count()`, every CPU unless `lcores` is set), at most `MT_MAX_SCH_NUM`, as its
+      queues free into the cache of the scheduler that bursts them (`dev_tx_sys_pool_elements()`,
+      `MtDevTxPoolTest`): 131071 at 17 queues of 2048, 32767 at 512; at 6 queues of 2048 32767 up
+      to 26 lcores and 65535 from 27, where main's 18 slacks give 32767. RTCP rings, RTP rings,
+      audio and anc sessions on top of that are not counted, as on main.
+      - The port's TX queue count is no bound: a scheduler's cache keeps the pool's mbufs after
+        its sessions migrate or end, and a session create on the `mtl_init()` thread, the EAL main
+        lcore, builds its pads from the pool.
     - RTCP: on a deep port the retransmit ring is at least `nb_tx_desc` (`tv_rtcp_buffer_size()`), and the TX video pools count it.
       Its copy pool (`rtcp_tx_pool_n()`) holds what its queue keeps, a descriptor a copy, the 32 copies a retransmit loop makes before it bursts them, and the cache slack: 4095 at 2048, as many retransmits from a whole-ring NACK as a pool a ring larger (`RtcpCopyPoolParityTest`).
       - A PMD that frees an rs batch of 32 before the loop copies its next bulk leaves that bulk spare: one copy under `nb_tx_desc` + the slack runs dry. Off deep ports the pool is main's retransmit ring + `nb_tx_desc`.
@@ -400,11 +435,13 @@ The pipeline layer (`st20p_rx_frame_status`) adds richer states on top of this.
         nothing. The frame before leaves the ring full of done batches.
         A warm-up pad burst frees one before its doorbell, ~1.4 µs at 720p59.94, which takes
         the first burst past `ST_TX_VIDEO_RL_STALL_NS` (`St20TxRlReclaim`).
-        An idle visit reads the TSC once: the visit that waits for its window times the
-        reclaim by the read that tested the window, and a port that does not reclaim
-        (rs_thresh 0, ST22) reads none for it. The second call of a visit
-        (`video_trs_rl_tasklet()`), behind the first call's burst, reads none for the reclaim
-        unless a batch is due within `ST_TX_VIDEO_RL_TICK_NS` of that burst (`St20TxRlIdleCost`).
+        The visit that waits for its window, the one that opens it too, times the reclaim by
+        the read that tests the window, so a due batch goes ahead of the pre-arm's pads. A
+        visit that finds the builder ring empty reads the TSC for the reclaim only for a
+        batch due when the transmitter call began (`mgr->visit_tsc`), and a port that does
+        not reclaim (rs_thresh 0, ST22) reads none (`St20TxRlIdleCost`); a batch due since
+        goes in the port's next NIC call, a late packet 0's burst included
+        (`St20TxRlReclaim.ABatchDueSinceTheCallStartGoesInTheNextNicCall`).
       - Hang: a hung queue holds the frames too, and with nothing to send the transmitter sees no
         burst fail. A wait past `tx_hang_detect_time_thresh` (at least 2 frame times) flags the
         recovery of every leg idle as long (`tv_frames_out_hang()`); a reclaim gap past half of
@@ -449,7 +486,7 @@ The pipeline layer (`st20p_rx_frame_status`) adds richer states on top of this.
     - Time: the RL training pad trains fill the ring, and the training waits for it to drain (video ~7.5 ms at 1080p59.94, audio ~170 ms at 0.33 ms ptime), and the stop-time flush waits for each queue to drain (TX Pad Flush; on a lazy port 2 × `nb_tx_desc` pads at the queue's rate, ~0.2 s per audio RL queue at 0.33 ms ptime).
     - Recovery: `st20_tx_queue_fatal_error()` flushes the other redundant leg inside the tasklet, its ring's drain if it is healthy (~4 ms at 1080p59.94, ~8 ms with 2048 descriptors queued), so the scheduler's other sessions miss that much once, after a TX hang that is already fatal (a hung one: see Zero copy, Hang).
       - On a deep port, without a sys TX mbuf for the mark it skips that flush (`mt_txq_recovery_flush()`, -ENOMEM) rather than run the lazy loop, and the session ends unrecoverable (see Zero copy, Hang).
-- RX mempool element count: `nb_rx_desc + 1024` (headroom), rounded to `2^q - 1 = 4095`
+- RX mempool element count: `nb_rx_desc + 1024` (headroom), rounded to `2^q - 1`: 4095 at 1024 or 2048 descriptors, 2047 at 512
 - Mempool element size cache-aligned: e.g., 1494 → 1536 (rounded to `MT_MBUF_CACHE_SIZE = 128`)
 
 ---
@@ -473,14 +510,14 @@ is on in `mgr->dp_slot` (a plain store), checks `rte_spinlock_is_locked()` (an a
 and skips the session while it is held; there is no put, and `tx_video_session_dp_done()`
 publishes -1 at the end of the loop. Every control-plane
 access (`tx_video_session_get()`, `_get_timeout()`, `_get_empty()`, and
-`tv_api_lock()` for stats get/reset and `update_destination`) locks, then calls
+`tv_api_lock()` for `update_destination`) locks, then calls
 `mt_sch_quiescent_wait()` on the manager's scheduler (`mt_sch_instance(mgr->parent, mgr->idx)`).
 `st_tx_video_session_migrate()` re-points `s->mgr` / `s->idx` before the old slot is released,
 so `tv_api_lock()` that finds the old slot no longer holding `s` retries once at the new one;
 -EIO only if neither try found `s` where it read it (migrations racing both, e.g. across a
 stall of one admin period):
 - Writer: `t = fetch_add(qs_token) + 1`, a seq_cst fence, then poll until `qs_seen >= t`: `MT_SPIN_POLLS_BEFORE_SLEEP` (1000) `rte_pause()` polls, then 1 µs sleeps, since an unpinned `MTL_FLAG_TASKLET_THREAD` scheduler may need the writer's CPU; `mt_spinlock_lock_timeout()` backs off the same way. Returns at once on the scheduler's own thread
-- A pass still running after those polls may be blocked on the writer (a callback on an app mutex it holds, a callback querying a session it holds, `tx_mutex` of a shared queue).
+- A pass still running after those polls may be blocked on the writer (a callback on an app mutex it holds, an internal `tx_video_session_get()` from a callback path on a session it holds, `tx_mutex` of a shared queue).
   The writer then issues one `membarrier(MEMBARRIER_CMD_PRIVATE_EXPEDITED)` and also returns once `dp_slot.idx` is not its slot: so it waits only while the tasklets are in that session, as it did for the per-session lock they used to hold
 - Why it is sound: the IPI makes the tasklet's earlier slot stores visible to the writer and the writer's lock visible to the tasklet's later lock loads (the asymmetric fence of liburcu's urcu-memb and folly; the light side is `atomic_signal_fence()`). If the writer saw the slot change after it was its own, a second membarrier drains the tasklet's WC doorbell stores, as a pass end does
 - `mt_sch_dp_slot_init()` registers the process once. Without membarrier(2) (kernel < 4.14, a seccomp filter) `dp_slot.fence` makes each slot store a full fence instead; Windows uses `FlushProcessWriteBuffers()`
@@ -491,13 +528,27 @@ stall of one admin period):
   On runtime registration (`mtl_sch_register_tasklet()` on a started scheduler) it runs on the registering thread with the scheduler online, but the manager has no sessions yet (`max_idx == 0`), so it takes no lock and does not wait
 - Loading the writer's token, not counting passes, is what makes it sound: the next pass's loads cannot pass that acquire load. Against going online it is the store-buffering pattern: writer stores the lock, fence, loads `qs_seen`; scheduler stores `qs_seen`, fence, loads the lock
 - A get holds the lock until no pass that could have missed it runs, so the tasklets can skip that session for up to about two passes: the rest of the pass in flight, the next one, until the put. Admin CPU-busy does this to every TX video session every 6 s, the stats dump every 10 s
+- Stats get/reset take no session lock and do not wait for the tasklets. `st20_tx_get_session_stats()` is lock-free: per field it loads `stat_api_base` acquire, then the `port_user_stats` counter relaxed, and returns the difference.
+  The base is a value the counter had, so the counter it then reads is no smaller (read-read coherence) and the difference never underflows; a get racing a reset may mix fields counted from before and after it.
+  A reset release-stores the current values into the base instead of zeroing, so the counters stay monotonic and the stats dump's `stat_snapshot` deltas run across a reset. `stat_reset_lock` only serializes resets, so the base never goes back: the tasklets' own code never takes it, a callback calling reset may. `s` does not move on migration, so neither call needs the slot.
+  A formal C11 data race (plain `++` / `+=` against atomic loads), relied on for aligned 64-bit counters on 64-bit targets (`RTE_BUILD_BUG_ON`s at the walk). Writer rule: after `tv_attach()` only `++` / `+=`, by the session's scheduler thread; no memset, struct assign or constant stores.
+  Why: a stats reader in a loop re-locked before each pass reached its session and kept it off every pass (`St20TxSessionLockStarvation*`)
 - Callbacks run on a scheduler thread, mid-pass, and a writer may hold a session lock while it waits for the tasklets to leave that session.
-  Stats get/reset work from any callback: on the session's own scheduler thread `tv_api_lock()` skips the wait, and only trylocks (-EBUSY) when the tasklets are on that very slot, i.e. from the session's own callback, where a holder waits for that callback to return
+  Stats get/reset work from any callback, the session's own included, as they take no session lock
 - Everything else is not for callbacks: `*_tx_free()` and `st20p/st22p_tx_free()` return -EBUSY on the session's own scheduler thread (the calling tasklet may still use the session, and the pipeline would free a ctx the transport still calls back into); `update_destination` too, as `tv_init_hdr()` may wait for ARP (`arp_timeout_ms`, 60 s by default) and stall the scheduler;
   `*_tx_create()` takes `tx_video_mgr_mutex`, which attach/detach hold across an untimed wait
-- The untimed wait lasts as long as the tasklets are in that one session, as the old lock did: two callbacks on different schedulers that each query the session of the other callback deadlock, as they did under the lock
+- The untimed wait lasts as long as the tasklets are in that one session, as the old lock did: two callback paths on different schedulers that each take the other's session with an internal `tx_video_session_get()` deadlock, as they did under the lock
 - Why: the per-session `trylock`/`unlock` is a locked `xchg` each, and the unlock after `rte_eth_tx_burst()` waits for the descriptor stores and the doorbell; it was ~19% of a saturated scheduler core. An unprotected prototype that dropped both locks went from 6.98 to 7.89 Mpps (+13%); this protocol, 28 1080p59.94 sessions at full clock:
   5.60 to 6.45 Mpps (+15%, the aliasing still present; Xeon 8480+, E810 VF, RL pacing)
+
+RX video (ST20/ST22) tasklets keep the lock: `rvs_pkt_rx_tasklet_handler()` trylocks each
+session and runs its callbacks under it, so a blocking get from such a callback spins forever.
+On the session's scheduler thread (`mt_sch_on_own_thread()` of the handle's `sch`):
+- `*_rx_free()`, `*_rx_update_source()` (st20, st22, st20p, st22p) and `st20rc_rx_free()` return -EBUSY in any callback there, as on TX: whether the lock is held depends on other threads (admin, stat dump), and an update would run the queue, flow and mcast setup on the scheduler
+- The pipelines and `st20rc_rx_free()` check once, before they release anything, then free their transports with `rv_st20_free()` / `rv_st22_free()`, so no later check can refuse mid-teardown; `st20rc_rx_create()` cleans up a partial create with the unchecked `rx_st20rc_free()`
+- Stats get/reset (`rv_stats_lock()`) only trylock there: -EBUSY in the session's own callbacks, a transient -EBUSY in other callbacks or tasklets while another thread holds the lock; `st20p_rx_reset_session_stats()` then keeps the pipeline counters. Other threads block on the lock as before
+- Not covered: the pkt lcore thread (`rv_pkt_lcore_func()`) completes frames without the lock and is not the scheduler thread; a free from its callbacks waits for that very thread to stop.
+  Nor are two callbacks on different schedulers that each query the stats of the other callback's session: the blocking branch of `rv_stats_lock()` spins on the lock that callback holds, so they deadlock, as on TX
 
 Never log under a session spinlock: tasklets skip the session while it is held. Copy the
 counters under the lock, `put`, then log the copy (TX video: `tv_stat_collect()` /
@@ -506,6 +557,8 @@ counters under the lock, `put`, then log the copy (TX video: `tv_stat_collect()`
 ### Lock Ordering
 - Manager mutex → session spinlock (never reverse)
 - Migration: target manager mutex → source manager mutex
+- RX flows: `rx_queues_mutex` → flow `mutex` (`impl->flow[port]`) → `vf_cmd_mutex` (leaf). An iavf VF reset holds the flow mutex from the pre to the post reset callback, on the `dpdk-iavf-event` thread, so `mt_rx_flow_create/free()` wait out a reset
+  - `rv_mgr_update_src()` and `st_rvs_mgr_detach()` reach the flow mutex under a session slot spinlock (`rv_uinit_hw()` → `mt_rxq_put()`), so other lockers of that slot (e.g. `admin_cal_cpu_busy()`) spin until a reset ends; no cycle
 - `lcore_mutex` serialises lcore get/put per instance and is a leaf, taken under `mgr_mutex`, a scheduler's `mutex` and the RX video slot spinlocks; only the lcore flock and the manager round trip run inside it. Other `instance_fd` messages (flow, UDP filter, queue, xsk map) are not serialised with it. RX auto-detect takes it on a tasklet to add a pkt lcore, where flock / IPC already blocked
 
 ### Atomics Usage
@@ -675,7 +728,7 @@ At target − `warm_pkts`·`trs` the RL transmitter warms the NIC shaper with pa
     - A port waiting to start over keeps its target in the release scans (`video_trs_rl_pkt0_tsc()`), so past its target it leaves as a held one, and as one it counts no `stat_trans_troffset_mismatch` on top of its stall (`St20TxRlAnchor.StartingOverPastTheTargetLeavesInTheReleaseScan`).
     - Its waiting visits call `video_trs_rl_reclaim()` as the visits before the window do, so the anchor of the pre-arm that starts over carries no batch free ahead of its doorbell (`WaitingToStartOverFreesTheDueBatch`).
     - A queue recovery drops a late entry's pending tail (`trs_rl_tail`, `tv_transmitter_port_state_init()`).
-  - VRX detector (no silent non-compliance, `doc/rl_pacing.md`, "Check 1"): `plan->vrx_budget_ns` is how far past its own target a pkt may leave and still reach the receiver by its drain slot; 0 judges nothing. At create a port warns once if its vrx leaves no budget, or, armed, no stall limit (`St20TxRlVrxDetectBudgetBelowZero`).
+  - VRX detector (no silent non-compliance, `doc/performance/rl_pacing.md`, "Check 1"): `plan->vrx_budget_ns` is how far past its own target a pkt may leave and still reach the receiver by its drain slot; 0 judges nothing. At create a port warns once if its vrx leaves no budget, or, armed, no stall limit (`St20TxRlVrxDetectBudgetBelowZero`).
     - The drain slot is `vrx` trs after the target (ST 2110-21 6.6.2); EBU LIST reads VRX 0 for one trs more.
     - The budget is that slot less the worst 90 kHz snap, the sawtooth and `ST_TX_VIDEO_RL_WIRE_NS`, the 5.5 µs the NIC and the wire add past the shaper (E810 TX to E830 RX).
     - `absorb_ns` is the smaller of the 4 µs share less aim, T and a fine trim, and this budget less two aims and a fine trim: check 1 takes packet 0 that late behind a kept stall, so one at the limit is not flagged (`St20TxRlAnchor.AStallAtTheLimitIsKeptUnflaggedAndPastItIsNotKept`).
@@ -705,11 +758,11 @@ At target − `warm_pkts`·`trs` the RL transmitter warms the NIC shaper with pa
   A burst stalled past `absorb_ns` drops its refused rest at once (`StalledAnchorPartlyRefusedDropsItsRest`).
   A pre-arm whose every pad was refused has `trs_rl_pads_end` 0, so past its target by two `trs` it counts a `stat_trans_troffset_mismatch`, which one that queued pads does not.
 - Without a plan, `video_trs_rl_warm_up()` queues `ceil((target − now) / trs)` single-pad bursts and `ST_TX_VIDEO_RL_STATE_WAIT_TARGET` holds packet 0 until the TSC reaches target, so a late tasklet launches it late. A planned port whose target is more than `warm_pkts`·`trs` away holds too, without pads. Target already past: no pads, packet 0 goes at once.
-- `video_trs_tasklet_handler()` runs the release scan before each session's visit and after the last (`video_trs_rl_release()`, `doc/rl_pacing.md`, "The release scans"): a held packet 0 leaves at the first scan past its target, not a round later (`St20TxRlRelease`), and a port at most once a handler call (`trs_released`).
+- `video_trs_tasklet_handler()` runs the release scan before each session's visit and after the last (`video_trs_rl_release()`, `doc/performance/rl_pacing.md`, "The release scans"): a held packet 0 leaves at the first scan past its target, not a round later (`St20TxRlRelease`), and a port at most once a handler call (`trs_released`).
   The scan reads the clock again after each release, so a target its own sends pass leaves in it if its port comes after the releaser in scan order (`St20TxRlReleaseScan`).
   Behind a port whose pads the ring refused (`video_trs_rl_refused()`), the scans and the catch-up serve no later port, so a release can wait up to a round, bounded by hang detection (`tx_hang_detect_ms`, 1 s by default) (`F7RefusedRingWindow`).
   A late entry found at the window entry holds while its other port or another session waits on refused pads (`St20TxRlRelease.LateEntryHoldsBehindARefusalOfTheCallBefore`, `LateEntryHoldsBehindItsOtherPortsRefusal`); one the sizing read finds is not checked. A tail call the ring refuses whole drops its pads and holds packet 0 to its target.
-- The mid-frame catch-up (`video_trs_rl_catch_up()`, `doc/rl_pacing.md`, "Catch-up") is skipped while a visited RL packet 0 is due within 2 of its warm-up windows (`St20TxRlQueueAhead`).
+- The mid-frame catch-up (`video_trs_rl_catch_up()`, `doc/performance/rl_pacing.md`, "Catch-up") is skipped while a visited RL packet 0 is due within 2 of its warm-up windows (`St20TxRlQueueAhead`).
 - `tv_init_pacing()` sets `warm_pkts` to 80% of `pkts_in_tr_offset`, capped at 128, or 8 at height ≤ 576; 0 without RL, for wide pacing and for ST22.
 - `stat_trans_troffset_mismatch`: target about two `trs` or more past, or more than `warm_pkts` pads (`warm_pkts`·`trs` with a plan) needed; no pads are sent.
 
@@ -761,7 +814,7 @@ Progressive, height ≥ 1080; T = frame time. Interlaced, 720p and SD use their 
 
   All runs were compliant narrow, with 0 VRX failures. A 4× longer train moved packet 0 by less than one pad, so shaper drift over the train is not what limits `warm_pkts`.
 - **Concurrent sessions.** Each planned session's packet 0 is set by its own queue's shaper, as long as the scheduler loop reaches its pre-arm inside the window. Every other tasklet on that scheduler adds its pass time. A pre-arm pass costs the anchor and ⌈(n − anchor)/32⌉ more `tx_burst` calls: one more than ⌈n/32⌉ where the plan had no short burst (720p: 3 calls for 2).
-- **Non-isolated cores.** The tolerances above are the whole margin. A preemption, softirq or SMT sibling on a shared core can exceed them, so this is best effort (`doc/isolation.md`, `tests/tools/isolate/isolate.sh`). A larger `nb_tx_desc` raises only the frame-body row, unless the cap is ring-derived.
+- **Non-isolated cores.** The tolerances above are the whole margin. A preemption, softirq or SMT sibling on a shared core can exceed them, so this is best effort (`doc/performance/isolation.md`, `tests/tools/isolate/isolate.sh`). A larger `nb_tx_desc` raises only the frame-body row, unless the cap is ring-derived.
 - **No plan, so the #1622 behavior.** `tv_rl_plan_init()` warns once a port at session create. This happens with:
   - a user `ops.pad_interval` or the static pad table;
   - a DPDK ice PF without the `rl_burst_size` devarg, or with one that cannot refill in the idle gap before the window;
@@ -871,6 +924,95 @@ same reason, deliberately deferring polls to amortize per-pass overhead backfire
 deeper per-session backlog is a colder backlog. Benchmark on a quiet host — co-tenant
 memory traffic moves this ceiling by a whole session, so compare variants interleaved
 back-to-back, never across time.
+
+So an ice/iavf port without a user `nb_rx_desc` sizes its RX ring to the L3
+(`dev_rx_desc_default()` in `dev_config_port()`, logged at info with its inputs):
+`nb_rx_desc = clamp(pow2_floor(L3 × 3/4 / (RX queues × mbuf)), 1024, 2048)`
+(`dev_rx_desc_by_l3()`, `MtDevRxDescL3Test`), so 1024 too when even less than 1024 fits. The
+floor is `MT_DEV_RX_DESC_MIN` (1024): 36 × 2160p59.94 lost packets on 512 (below), and the
+rule counts provisioned queues, not active ones. An app that wants 512, the best ring
+measured for dense 1080p below, sets `nb_rx_desc`.
+
+Every other port keeps `MT_DEV_RX_DESC` 2048 (`MtDevRxDescDefaultL3Test`):
+- Other drivers, none of them measured: igc, igb, ixgbe, i40e, mlx5, ena, DPDK AF_XDP and
+  AF_PACKET, kernel socket and native AF_XDP.
+- A VM (`rte_hypervisor_get()` is not `RTE_HYPERVISOR_NONE`): the L3 a hypervisor reports is
+  made up unless it passes the host's cache topology through, which MTL cannot tell. DPDK
+  reports `RTE_HYPERVISOR_UNKNOWN` on every CPU but x86, so a host of another arch keeps 2048 too.
+- `MTL_FLAG_TASKLET_THREAD`: a scheduler on a shared cpu can stall longer than the ~4 ms a
+  1024 ring holds at 235 kpps.
+- `MTL_FLAG_SHARED_RX_QUEUE` or a shared RSS mode: one queue carries many sessions, at a
+  packet rate the measurements below do not cover. A DPDK AF_PACKET port sets the flag for
+  every port before any is configured (`dev_force_shared_rxq()`).
+- An unknown L3: `mt_l3_size()` reads the unified level-3 `cache/indexK` in sysfs of the
+  first cpu of the port's NUMA node. It returns 0 on Windows, without sysfs, or when that L3's
+  `shared_cpu_list` does not hold all of the node's `cpulist`: an AMD CCD's L3 covers part of a
+  node. An Intel SNC node's L3 spans the whole socket, so the node counts its cpus' share of it
+  (`mt_l3_node_share()`): 168 MiB of a Xeon 6 6767P's 336 MiB on SNC2. SNC3 and SNC4 shares are
+  not measured.
+
+The inputs:
+- Budget: `MT_DEV_RX_L3_PERCENT` (75) of the L3, a margin: the measured cases below only bound
+  it from below, as 36 × 2160p needs 65 % to keep 2048, and they get the same ring at 100 %.
+- RX queues: `dev_socket_rx_queues()`, those of every port on that socket, the rings that
+  share its L3, as `mt_dev_if_init()` will set them: `rx_queues_cnt[]`, or
+  `rx_sessions_cnt_max`, plus on an `MTL_PMD_DPDK_USER` port the CNI, PTP and TAP queues
+  (`dev_sys_rx_queues()`), capped at each port's `max_rx_queues`; 1 on an AF_PACKET port.
+  `mt_dev_if_init()` reads every port's `dev_info` (`dev_probe_port_info()`) before it
+  configures any, so each port counts the others capped. Only this process's ports:
+  separate MTL instances do not see each other.
+  Each audio or ancillary RX session counts as a queue (`st_rx_sessions_queue_cnt()`, as
+  `mtl_api.h` recommends for `rx_queues_cnt` and RxTxApp uses).
+  With mixed PMDs on one socket the count is approximate: an AF_XDP port counts its
+  `rx_queues_cnt[]`, not the `max(tx, rx)` of `mt_dev_if_init()`, and a kernel socket port
+  counts its queues though it has no DPDK ring.
+  `nb_rx_q` is no option, as `mt_dev_if_init()` sets it port by port; the iavf queue pairs
+  it adds stay idle.
+- mbuf: what a session RX pool object takes (`MtDevRxElemSizeTest`):
+  `rte_mempool_calc_obj_size()` of `rte_mbuf` + priv + headroom + data room
+  (`ST_PKT_MAX_ETHER_BYTES` aligned to 1536, 2048 with a mono pool, or `rx_pool_data_size`),
+  so with the object header and stride padding: 1984 bytes. The `mt_mempool_create_by_ops()`
+  log size counts data room and priv only (1696).
+- Spare mbufs: a queue pool holds `nb_rx_desc + 1024` rounded to `2^q - 1`, so at 1024 a queue
+  keeps 3071 mbufs beyond its ring, against 2047 at 2048 and 1535 at a user 512.
+- The iavf HW timestamp ±32 workaround still applies after it (§7).
+
+At 375 Gb/s RX on a Xeon 6 6767P (336 MiB L3), 4 × 100G VFs, with the best ring of each and
+the rule at 1984 bytes. NT converters are pixel-format converters that write their output
+with non-temporal stores.
+- 144 × 1080p59.94, 41 queues a port (164): 2048 collapses on 14 MTL RX cores (quota 11: NT
+  converters 30–33 fps, stock 20 fps, per-packet 30 fps). With NT, MTL's RX L3 miss ratio is
+  35% (57% at 4096, 8% at 1024, 1% at 512); with per-packet it stays at 42–59 %. 512 is clean
+  with stock and NT converters on 12–14 cores and with per-packet conversion on 14 (on 12,
+  quota 13, it lost 36,322 / 281 pkts). 1024 on 14 is clean with stock (`yuv422p10le` and
+  `v210`) and per-packet, and marginal with NT: 2,406 pkts lost in 1 of 3 runs. 256 lost
+  13,952 in 1 of 2. A buffer posted to a 2048 ring is filled ~8.7 ms later at 235 kpps a
+  queue, after its mbuf header has left the cache. Rule: 1024, the floor (fit 812).
+- 36 × 2160p59.94, 9 a port, 14 queues a port (56), ~940 kpps a queue: 512 lost 17,997 / 0
+  (NT) and 4,401 / 1,671 (wire format) pkts, as 512 descriptors last only 0.54 ms there;
+  1024 (NT, 2 runs) and 2048 are clean. Few queues leave each ring a large L3 share.
+  Rule: 2048.
+
+On a Xeon 8480+ (105 MiB L3), 72 × 1080p59.94 on 2 ports, 9 a core on 8 MTL RX cores, NT
+converters, 41 queues a port (82): RX received every packet at every depth, but the generator
+in the same process fell short as the RX buffers filled the L3. At 2048 51.9 fps (162 Gb/s,
+generator L3 miss 68 %), at 1024 54.7–54.9 fps (171 Gb/s, 66–67 %), at 512 58.8–59.2 fps
+(182 Gb/s, 43–44 %). Rule: 1024, the floor (fit 507).
+
+1024 at 2160p rates, measured on the 336 MiB host only: 36 × 2160p59.94 (NT) lost nothing in
+2 runs, and 9 × 2160p59.94 ST 2022-7 on 2 ports of 14 queues nothing in 1 run, as at 2048.
+Not measured on a smaller L3, where 2160p gets 1024 sooner: every port gets it once its socket
+counts over 65 queues on 336 MiB, but over 20 on 105 MiB. E.g. a dual-port 2022-7 2160p
+receiver, 2 × 14 queues on a 105 MiB L3 (1486, so 1024), or a 2022-7 receiver of 4 × 2160p59.94
+with 7 audio sessions each, 34 queues a port (612 on 105 MiB, so 1024).
+
+`rv_attach()` warns once a DPDK port when the port's ring holds less than
+`ST_RX_VIDEO_RING_MIN_NS` (0.75 ms) of the session's packets
+(`st20_frame_size / ST_VIDEO_BPM_SIZE` a frame), and names `nb_rx_desc`; not for ST22,
+`ST20_RX_FLAG_AUTO_DETECT`, or a kernel socket or native AF_XDP port, whose ring a user
+`nb_rx_desc` does not set (`St20RxRingTimeTest`). 0.75 ms sits between the 512 that lost
+packets at 2160p59.94 (about 0.5 ms) and the 1024 that was clean (about 1 ms): at 1024,
+2160p119.88 (0.52 ms) and 4320p59.94 (0.26 ms) warn, 2160p59.94 and 1080p59.94 (4.2 ms) do not.
 
 ### Performance Debugging Mental Model
 
@@ -1003,6 +1145,11 @@ incomplete still reaches frame_ready. In every mode where incomplete frames reac
 does not deliver it puts back itself with `st20_rx_put_framebuff()`; before ready `ctx->transport` may
 still be unset, so such a frame is parked (a slot per transport frame) and put back by create once
 ready, or by the next frame_ready if it missed that.
+With a stage, `rx_st20p_packet_convert_staged()` converts each packet into `ctx->pkt_stage`; its whole lines then stream into the framebuff, and the partial ones at its ends, which the packets next to it share, go through `mt_memcpy()`.
+Stored straight, every line cost a read-for-ownership: 106k LLC misses a 1080p frame on Xeon 6, against 4.4k streamed (measured with RxTxApp --rx_pkt_convert).
+Without the stage (no Sapphire Rapids tuning, `ST20P_RX_FLAG_DISABLE_NT_CONVERT`, allocation failed, warned, or no SSE2 / `enable_rx_video_nt_store`) `rx_st20p_packet_convert()` stores straight with its per-format code;
+`St20pRxPktConvertRowTest` pins the unaligned packet splits, `St20pRxPktConvertStageTest` the stage, its short copies and the straight store of a packet larger than it, `St20pRxPktConvertStageFlagTest` its absence without the tuning, with the converted bytes, or under that flag.
+`rx_st20p_frame_ready()` fences before it marks the frame CONVERTED, and `st20p_rx_free()` frees the stage only after `rv_st20_free()` detaches the session, whose tasklet converts into it until then.
 Create refuses PKT_CONVERT with `ST20P_RX_FLAG_EXT_FRAME` (a queried ext frame would arrive only at frame_ready)
 and wherever the session could add a pkt lcore (`ST20P_RX_FLAG_USE_MULTI_THREADS`,
 `ST20P_RX_FLAG_AUTO_DETECT`, or above `ST_RX_VIDEO_PKT_LCORE_MBPS`): the uframe callback is not safe on
@@ -1267,6 +1414,20 @@ Only with `MTL_FLAG_ENABLE_HW_TIMESTAMP` on iavf VFs.
 - **Fix**: `patches/dpdk/26.07/0009-net-iavf-fix-interrupt-callback-race-on-close.patch`; root cause, evidence, reproducers and upstream status in the [.md next to it](../../patches/dpdk/26.07/0009-net-iavf-fix-interrupt-callback-race-on-close.md).
 - **Verify**: `UnitTest --gtest_filter='EalIntrCallback.*:DpdkIavfPatch.*'`; `DpdkIavfPatch.*` fails when the loaded iavf PMD lacks the patch.
 
+### iavf VF Reset Frees the RX Flows
+- **Defect (DPDK 26.07 iavf, `auto_reset` on by default, and upstream main)**: on a VF reset by the PF (`VIRTCHNL_EVENT_RESET_IMPENDING`, e.g. a PF reset, an MDD auto reset, or a LAN overflow event when PFC or link flow control is on at the PF; or a VFLR seen by the iavf watchdog) iavf recovers the port on its `dpdk-iavf-event` thread, and `iavf_flow_uninit()` frees every `rte_flow` of the port.
+- **Symptoms**: every session of the port stops receiving (0 fps, traffic on queue 0), and `mtl_uninit()` crashes in `iavf_flow_destroy()` from `mt_rx_flow_free()` on a freed handle. The kernel logs only "VF n granted request of m queues" a second time; the LAN overflow reset shows with `dyndbg 'func ice_vf_lan_overflow_event +p'`.
+- **Fix**: `mt_flow.c` keeps every `rte_flow` based `mt_rx_flow_rsp` with its request on the port's list.
+  With DPDK 26.03+ it registers iavf's reset callbacks (`rte_pmd_iavf_register_post/pre_reset_cb()`, looked up in the loaded PMD plugin) in `mt_dev_create()`: post first, since post alone holds no lock past a reset and pre alone would keep the flow mutex; unregistration in `mt_dev_free()` clears pre first.
+  iavf returns -EBUSY while a reset is in progress, which within iavf's own bounds can last minutes (two 40 s reset done waits, a 10 s close, a second `iavf_dev_reset()` with more than 16 queue pairs, then post itself).
+  Registration retries for 60 s, best effort: a failure only logs. Unregistration retries until iavf accepts, since the reset ends with post, and a callback left set would run on the state `mt_flow_uinit()` frees. Both callbacks ignore a NULL arg, since iavf sets a callback and its arg without a lock.
+  Pre takes the flow mutex, post creates each flow again into the same response and releases it, so the queues' responses stay valid and an `mt_rx_flow_free()` waits out a reset.
+  Post also tries when iavf reports a failed reset, since it does so for a failed settings restore (`iavf_post_reset_reconfig()`) on a running port; it stops at the first flow that fails. It has no WA sleep: on E810-C, 500 flows are created again in ~2 s, against ~4.5 s with `rx_flow_create()`'s 5 ms sleep, and the `dpdk-iavf-event` thread serves every iavf port.
+  - Relies on the no `RUNTIME_RX_QUEUE_SETUP` patch (26.07: 0001, 26.03: 0005): with deferred RX queue start, `iavf_start_queues()` would leave MTL's queues stopped after the reset.
+  - On 26.03, iavf has `auto_reset` off unless a devarg sets it, and MTL sets none: the callbacks only fire with `auto_reset=1`. By default the fix takes effect from 26.07.
+  - Not restored either: iavf's TX rate limit (TM) tree. `iavf_dev_close()` calls `iavf_tm_conf_uninit()` and `iavf_init_vf()` makes an empty one; whether the PF then replays the old queue rates (see below) is not checked.
+- **Verify**: `UnitTest --gtest_filter='MtFlowIavfResetTest.*'`; on hardware a VF reset logs `flow_iavf_post_reset(...), VF reset done, N RX flows created again`. `ip link set <pf> vf <n> trust on` (then `off`) makes the PF reset the VF.
+
 ### iavf Per-Queue Rate Limits Outlive the Process
 - **Defect (ice PF)**: RL pacing puts every iavf TX queue on a shaper (`ST_DEFAULT_RL_BPS`, then each session's rate). The PF saves each queue's rate and replays it whenever a later process enables the queue, until the VF is destroyed.
 - **Symptom**: a later TSC run on the same VFs is capped, e.g. 1080p59.94 at ~27 fps.
@@ -1289,8 +1450,8 @@ Not supported: `dev_eal_init()` always passes `--in-memory`, so no DPDK runtime 
 Independent MTL processes (one EAL each, e.g. on separate VFs) coordinate lcore use through MtlManager instead, or without it through the SysV shm table in `mt_sch.c`.
 Both key an lcore by its ID, and the ID is the CPU ID.
 `dev_eal_init()` passes `--remap-lcore-ids` only when the host has more CPUs (`_SC_NPROCESSORS_CONF`) than `RTE_MAX_LCORE`, and warns: with it every process numbers its CPUs 0, 1, 2, ... and claims the same IDs.
-`script/build_dpdk.sh` sets `max_lcores` to the build host's CPU count, at least 128, or `DPDK_MAX_LCORES`, so `RTE_MAX_LCORE` covers every CPU of the build host.
-The shm table has `RTE_MAX_LCORE` entries, so its size follows the DPDK build: `shmget()` fails with `EINVAL` in a process whose table is larger than the segment that exists (`doc/run.md` §8.15).
+`script/mtl_build_dpdk.sh` sets `max_lcores` to the build host's CPU count, at least 128, or `DPDK_MAX_LCORES`, so `RTE_MAX_LCORE` covers every CPU of the build host.
+The shm table has `RTE_MAX_LCORE` entries, so its size follows the DPDK build: `shmget()` fails with `EINVAL` in a process whose table is larger than the segment that exists (`doc/getting_started/troubleshooting.md` §3.7).
 `mtl_init()` then removes the segment if no process is attached, as after a SIGKILL, and creates its own: `sch_init_lcores()` holds the lockfile for it, and `IPC_RMID` needs root or the owner.
 An attached segment fails the init; LcoreMgr (`mtl_lcore_shm_print()`/`mtl_lcore_shm_clean()`, no lock) never removes one.
 MTL 26.01-26.09 keep remapped IDs in a 128-entry table: a newer process with a larger table fails to start while one runs, but an older process started later attaches to the larger one without noticing, so the versions must not run together (also not with an older MtlManager, which refuses IDs >= 128).

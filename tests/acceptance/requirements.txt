@@ -11,15 +11,15 @@
 
 # --- pytest core + plugins directly used by test code ---
 pytest==9.2.0
-pytest-check==3.0.3              # `from pytest_check import check`
+pytest-check==3.2.0              # `from pytest_check import check`
 pytest-mfd-config==3.27.0        # TopologyModel + auto-loaded plugin
 pytest-mfd-logging==1.26.0       # AmberLogFormatter + auto-loaded plugin
 
 # --- mfd-* libraries directly imported by tests ---
-mfd-connect==7.23.0              # SSHConnection, ConnectionCalledProcessError
+mfd-connect==7.23.1              # SSHConnection, ConnectionCalledProcessError
 mfd-common-libs==1.12.0          # custom_logger, log_levels
-mfd-network-adapter==14.6.0      # NetworkInterface (common/nicctl.py)
+mfd-network-adapter==14.8.0      # NetworkInterface (common/nicctl.py)
 
 # --- third-party libs directly imported ---
 requests==2.34.2                 # compliance/compliance_client.py
-PyYAML==6.0.3                    # configs/gen_config.py
+PyYAML==6.0.4                    # configs/gen_config.py

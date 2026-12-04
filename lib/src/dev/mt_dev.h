@@ -10,6 +10,10 @@
 /* default desc nb for tx and rx */
 #define MT_DEV_RX_DESC (4096 / 2)
 #define MT_DEV_TX_DESC (4096 / 8)
+/* shallowest ice/iavf RX ring the L3 fit gives */
+#define MT_DEV_RX_DESC_MIN (4096 / 4)
+/* share of a socket's L3 that its ice/iavf RX rings' mbufs may take */
+#define MT_DEV_RX_L3_PERCENT (75)
 /* tx of a shaped port that frees sent mbufs each burst: 1024 chained video pkts, ~3.8 ms
  * at 1080p59.94, ride out a lost scheduler slice */
 #define MT_DEV_TX_DESC_DEEP (4096 / 2)
@@ -86,8 +90,26 @@ static inline uint16_t mt_dev_tx_queue_id(struct mt_tx_queue* queue) {
   return queue->queue_id;
 }
 int mt_dev_tx_queue_fatal_error(struct mtl_main_impl* impl, struct mt_tx_queue* queue);
+/* reads the link of each DPDK user PMD port into its link_down flag; control path only */
+void mt_dev_link_poll(struct mtl_main_impl* impl);
+/* the flag of the last mt_dev_link_poll(): no link call, so a tasklet may read it */
+static inline bool mt_dev_link_down(struct mtl_main_impl* impl, enum mtl_port port) {
+  return rte_atomic32_read(&mt_if(impl, port)->link_down) != 0;
+}
 int mt_dev_set_tx_bps(struct mtl_main_impl* impl, struct mt_tx_queue* queue,
                       uint64_t bytes_per_sec);
+/* consecutive stall limit for per-pad lazy TX queue flushes (past a 32 ms audio batch) */
+#define MT_DEV_TX_FLUSH_LAZY_STALL_NS (64 * (uint64_t)NS_PER_MS)
+
+/* returns true once refused lazy-flush pads stall past MT_DEV_TX_FLUSH_LAZY_STALL_NS */
+static inline bool mt_dev_tx_flush_stalled(uint64_t now, uint64_t* stall_start) {
+  if (!*stall_start) {
+    *stall_start = now;
+    return false;
+  }
+  return now > *stall_start && now - *stall_start > MT_DEV_TX_FLUSH_LAZY_STALL_NS;
+}
+
 /* frees what the queue holds; on a reclaim port bounded, -EBUSY if it did not drain in
  * time, and with no mbuf for its mark the per-pad loop if lazy_fallback, else -ENOMEM */
 int mt_dpdk_flush_tx_queue(struct mtl_main_impl* impl, struct mt_tx_queue* queue,

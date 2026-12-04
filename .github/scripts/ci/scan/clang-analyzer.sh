@@ -10,8 +10,10 @@ export PATH=/usr/lib/llvm-18/bin:$PATH
 
 case "${1:-}" in
 analyze)
-	jq '[.[] | select(.output | startswith("lib/libmtl.so.p/"))
-		| .command |= gsub("-march=native"; "-march=x86-64-v4")]' \
+	jq --arg rte_config "$PWD/.local_install/dpdk/include/rte_config.h" \
+		'[.[] | select(.output | startswith("lib/libmtl.so.p/"))
+		| .command |= (gsub("-march=native"; "-march=x86-64-v4")
+			| gsub("-include rte_config\\.h"; "-include " + $rte_config))]' \
 		compile_commands.json >csa_compile_commands.json
 	CodeChecker analyze csa_compile_commands.json --analyzers clangsa --ctu \
 		--analyzer-config clangsa:ctu-phase1-inlining=all --disable deadcode.DeadStores \

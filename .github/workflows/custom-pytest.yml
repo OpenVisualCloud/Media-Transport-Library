@@ -56,14 +56,14 @@ jobs:
       plugins_hash: ${{ steps.build.outputs.plugins_hash }}
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
       # The branch is resolved to a commit here, once. The test job checks out
       # that commit, never the branch again.
       - name: Checkout MTL
-        uses: OpenVisualCloud/Media-Transport-Library/.github/actions/checkout-clean@497c4107ae027a4f9d6da088d027639df40064e3
+        uses: OpenVisualCloud/Media-Transport-Library/.github/actions/checkout-clean@afc7aa1d43a5cecd26c382685ef89814147c3ef3
         with:
           ref: ${{ inputs.branch }}
           fetch-depth: ${{ inputs.branch && '0' || '1' }}
@@ -96,13 +96,13 @@ jobs:
     timeout-minutes: 720
     steps:
       - name: Harden-Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
       - name: Set current date
         run: echo "CURRENT_DATE=$(date '+%y%m%d-%H%M%S')" >> "$GITHUB_ENV"
       - name: Checkout MTL
-        uses: OpenVisualCloud/Media-Transport-Library/.github/actions/checkout-clean@497c4107ae027a4f9d6da088d027639df40064e3
+        uses: OpenVisualCloud/Media-Transport-Library/.github/actions/checkout-clean@afc7aa1d43a5cecd26c382685ef89814147c3ef3
         with:
           ref: "${{ needs.build.outputs.mtl_commit }}"
           fetch-depth: ${{ inputs.branch && '0' || '1' }}
@@ -122,6 +122,7 @@ jobs:
           TEST_REF: ${{ github.ref_name }}
         run: task ci:workflow -- overlay-tests && task ci:workflow -- overlay-tests
       - name: Validate host and download stashes
+        timeout-minutes: 10
         uses: ./.github/actions/validate-host
         with:
           shadow_host: ${{ inputs.enable_shadow_host && (inputs.shadow_host || '/etc/mtl-ci/shadow-host') || '' }}

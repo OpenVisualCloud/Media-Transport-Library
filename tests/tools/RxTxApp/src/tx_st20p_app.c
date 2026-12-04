@@ -4,6 +4,9 @@
 
 #include "tx_st20p_app.h"
 
+/* source lines per st20p_tx_convert_block(), so a block stays in L2 */
+#define ST_APP_ST20P_BLOCK_LINES (8)
+
 static void app_tx_st20p_display_frame(struct st_app_tx_st20p_session* s,
                                        struct st_frame* frame) {
   struct st_display* d = s->display;
@@ -41,11 +44,42 @@ static int app_tx_st20p_notify_event(void* priv, enum st_event event, void* args
   return 0;
 }
 
-static void app_tx_st20p_build_frame(struct st_app_tx_st20p_session* s,
-                                     struct st_frame* frame, size_t frame_size) {
-  uint8_t* src = s->st20p_frame_cursor;
+/* stands in for a decoder: each block is copied from the file frame into a small buffer
+ * and converted from there straight into the wire frame */
+static int app_tx_st20p_fused_frame(struct st_app_tx_st20p_session* s,
+                                    struct st_frame* frame, const uint8_t* src) {
+  struct st_frame block = s->st20p_src_block;
+  uint8_t planes = st_frame_fmt_planes(block.fmt);
+  uint32_t height = s->height;
+  int ret;
 
-  if (!s->ctx->tx_copy_once || !s->st20p_frames_copied) {
+  for (uint32_t line = 0; line < height; line += ST_APP_ST20P_BLOCK_LINES) {
+    block.height = ST_MIN(height - line, ST_APP_ST20P_BLOCK_LINES);
+    for (uint8_t plane = 0; plane < planes; plane++) {
+      block.addr[plane] = s->st20p_block_buf + s->st20p_block_plane_offset[plane];
+      mtl_memcpy(block.addr[plane],
+                 src + s->st20p_src_plane_offset[plane] + block.linesize[plane] * line,
+                 block.linesize[plane] * block.height);
+    }
+    ret = st20p_tx_convert_block(s->handle, frame, &block, line, block.height);
+    if (ret < 0) {
+      if (!s->st20p_convert_fail_cnt)
+        err("%s(%d), convert block at line %u fail %d\n", __func__, s->idx, line, ret);
+      s->st20p_convert_fail_cnt++;
+      return ret;
+    }
+  }
+  return 0;
+}
+
+static int app_tx_st20p_build_frame(struct st_app_tx_st20p_session* s,
+                                    struct st_frame* frame, size_t frame_size) {
+  uint8_t* src = s->st20p_frame_cursor;
+  int ret = 0;
+
+  if (s->fused) {
+    ret = app_tx_st20p_fused_frame(s, frame, src);
+  } else if (!s->ctx->tx_copy_once || !s->st20p_frames_copied) {
     mtl_memcpy(frame->addr[0], src, frame_size);
   }
   /* point to next frame */
@@ -60,7 +94,8 @@ static void app_tx_st20p_build_frame(struct st_app_tx_st20p_session* s,
     }
   }
 
-  app_tx_st20p_display_frame(s, frame);
+  if (!ret) app_tx_st20p_display_frame(s, frame);
+  return ret;
 }
 
 static void* app_tx_st20p_frame_thread(void* arg) {
@@ -86,7 +121,10 @@ static void* app_tx_st20p_frame_thread(void* arg) {
       warn("%s(%d), get frame time out\n", __func__, s->idx);
       continue;
     }
-    app_tx_st20p_build_frame(s, frame, s->st20p_frame_size);
+    if (app_tx_st20p_build_frame(s, frame, s->st20p_frame_size) < 0) {
+      st20p_tx_put_frame_abort(handle, frame);
+      continue;
+    }
     if (s->sha_check) {
       st_sha256((unsigned char*)frame->addr[0], st_frame_plane_size(frame, 0), shas);
       frame->user_meta = shas;
@@ -184,6 +222,10 @@ static void app_tx_st20p_stop_source(struct st_app_tx_st20p_session* s) {
 }
 
 static int app_tx_st20p_close_source(struct st_app_tx_st20p_session* s) {
+  if (s->st20p_block_buf) {
+    st_app_free(s->st20p_block_buf);
+    s->st20p_block_buf = NULL;
+  }
   if (s->st20p_source_fd < 0 && s->st20p_source_begin) {
     mtl_hp_free(s->st, s->st20p_source_begin);
     s->st20p_source_begin = NULL;
@@ -241,9 +283,46 @@ static int app_tx_st20p_io_stat(struct st_app_tx_st20p_session* s) {
 
     info("%s(%d,%u), tx %f Mb/s fps %f\n", __func__, idx, port, tx_rate_m, fps);
   }
+  if (s->st20p_convert_fail_cnt)
+    err("%s(%d), convert block fail frames %" PRIu64 "\n", __func__, idx,
+        s->st20p_convert_fail_cnt);
   st20p_tx_reset_session_stats(s->handle);
 
   s->last_stat_time_ns = cur_time;
+  return 0;
+}
+
+/* the file frame is yuv422p10le, or v210 at a width st20p_tx_convert_block() takes */
+static int app_tx_st20p_init_fused(struct st_app_tx_st20p_session* s,
+                                   struct st20p_tx_ops* ops) {
+  struct st_frame* block = &s->st20p_src_block;
+  enum st_frame_fmt fmt = ops->input_fmt;
+  uint32_t width_align = fmt == ST_FRAME_FMT_V210 ? 48 : 2;
+  size_t src_offset = 0, block_offset = 0;
+
+  if (ops->transport_fmt != ST20_FMT_YUV_422_10BIT) {
+    err("%s(%d), fused needs the YUV_422_10bit transport format\n", __func__, s->idx);
+    return -EINVAL;
+  }
+  if ((fmt != ST_FRAME_FMT_YUV422PLANAR10LE && fmt != ST_FRAME_FMT_V210) ||
+      ops->width % width_align) {
+    err("%s(%d), no fused file format %s at width %u\n", __func__, s->idx,
+        st_frame_fmt_name(fmt), ops->width);
+    return -EINVAL;
+  }
+
+  memset(block, 0, sizeof(*block));
+  block->fmt = fmt;
+  block->width = ops->width;
+  for (uint8_t plane = 0; plane < st_frame_fmt_planes(fmt); plane++) {
+    block->linesize[plane] = st_frame_least_linesize(fmt, ops->width, plane);
+    s->st20p_src_plane_offset[plane] = src_offset;
+    s->st20p_block_plane_offset[plane] = block_offset;
+    src_offset += block->linesize[plane] * s->height;
+    block_offset += block->linesize[plane] * ST_APP_ST20P_BLOCK_LINES;
+  }
+  s->st20p_block_buf = st_app_zmalloc(block_offset);
+  if (!s->st20p_block_buf) return -ENOMEM;
   return 0;
 }
 
@@ -355,6 +434,16 @@ static int app_tx_st20p_init(struct st_app_context* ctx, st_json_st20p_session_t
   s->framebuff_cnt = ops.framebuff_cnt;
   s->st20p_source_fd = -1;
 
+  s->fused = ctx->tx_st20p_fused || (st20p && st20p->fused);
+  if (s->fused) {
+    ret = app_tx_st20p_init_fused(s, &ops);
+    if (ret < 0) {
+      app_tx_st20p_uinit(s);
+      return ret;
+    }
+    ops.input_fmt = ST_FRAME_FMT_YUV422RFC4175PG2BE10; /* MTL converts nothing */
+  }
+
   handle = st20p_tx_create(ctx->st, &ops);
   if (!handle) {
     err("%s(%d), st20p_tx_create fail\n", __func__, idx);
@@ -362,7 +451,11 @@ static int app_tx_st20p_init(struct st_app_context* ctx, st_json_st20p_session_t
     return -EIO;
   }
   s->handle = handle;
-  s->st20p_frame_size = st20p_tx_frame_size(handle);
+  if (s->fused)
+    s->st20p_frame_size =
+        (int)st_frame_size(s->st20p_src_block.fmt, ops.width, ops.height, ops.interlaced);
+  else
+    s->st20p_frame_size = (int)st20p_tx_frame_size(handle);
 
   ret = app_tx_st20p_open_source(s);
   if (ret < 0) {

@@ -4,6 +4,8 @@
 
 #include "mt_dev.h"
 
+#include <rte_hypervisor.h>
+
 #include "../mt_flow.h"
 #include "../mt_log.h"
 #include "../mt_sch.h"
@@ -507,7 +509,7 @@ static int dev_eal_init(struct mtl_init_params* p, struct mt_kport_info* kport_i
   if (cpus > RTE_MAX_LCORE) {
     warn("%s, %ld CPUs > RTE_MAX_LCORE %d, remap lcore ids: processes can share lcores\n",
          __func__, cpus, RTE_MAX_LCORE);
-    warn("%s, rebuild DPDK with DPDK_MAX_LCORES=%ld ./script/build_dpdk.sh -f\n",
+    warn("%s, rebuild DPDK with DPDK_MAX_LCORES=%ld ./script/mtl_build_dpdk.sh -f\n",
          __func__, cpus);
     argv[argc] = "--remap-lcore-ids";
     argc++;
@@ -1030,11 +1032,106 @@ static bool dev_tx_deep(struct mt_interface* inf) {
          !mt_get_user_params(inf->parent)->nb_tx_desc;
 }
 
+static uint16_t dev_rx_data_room(struct mtl_main_impl* impl, struct mt_interface* inf) {
+  if (impl->rx_pool_data_size) return impl->rx_pool_data_size; /* user suggested */
+  /* to avoid igc/ixgbe nic split mbuf */
+  if (inf->drv_info.drv_type == MT_DRV_IGC || inf->drv_info.drv_type == MT_DRV_IXGBE)
+    return MT_MBUF_DEFAULT_DATA_SIZE;
+  return ST_PKT_MAX_ETHER_BYTES;
+}
+
+static uint16_t dev_sys_rx_queues(struct mtl_main_impl* impl) {
+  if (mt_user_no_system_rxq(impl)) return 0;
+  uint16_t queues = 1; /* cni rx */
+  if (mt_user_ptp_service(impl)) queues++;
+#ifdef MTL_HAS_TAP
+  queues++;
+#endif
+  return queues;
+}
+
+/* bytes a mbuf takes in an ice/iavf session queue's pool: its own or the mono one */
+static uint32_t dev_rx_elem_size(struct mtl_main_impl* impl, struct mt_interface* inf) {
+  uint32_t data_room = mt_user_rx_mono_pool(impl) ? MT_MBUF_DEFAULT_DATA_SIZE
+                                                  : dev_rx_data_room(impl, inf);
+
+  data_room = RTE_ALIGN_CEIL(data_room, MT_MBUF_CACHE_SIZE) + MT_MBUF_HEADROOM_SIZE;
+  return rte_mempool_calc_obj_size(
+      sizeof(struct rte_mbuf) + sizeof(struct mt_muf_priv_data) + data_room, 0, NULL);
+}
+
+/* rx queues mt_dev_if_init() gives port; dev_probe_port_info() fills max_rx_queues */
+static uint32_t dev_port_rx_queues(struct mtl_main_impl* impl, enum mtl_port port) {
+  struct mtl_init_params* p = mt_get_user_params(impl);
+  uint16_t max_rx_queues = mt_if(impl, port)->dev_info.max_rx_queues;
+  uint32_t nb_rx_q = p->rx_queues_cnt[port];
+
+  if (mt_pmd_is_dpdk_af_packet(impl, port)) return 1;
+  if (mt_pmd_is_dpdk_user(impl, port)) {
+    if (p->rx_sessions_cnt_max) nb_rx_q = p->rx_sessions_cnt_max;
+    nb_rx_q += dev_sys_rx_queues(impl);
+  }
+  if (max_rx_queues) nb_rx_q = RTE_MIN(nb_rx_q, max_rx_queues);
+  return nb_rx_q;
+}
+
+static uint32_t dev_socket_rx_queues(struct mtl_main_impl* impl, int socket) {
+  uint32_t nb_rx_q = 0;
+
+  for (int i = 0; i < mt_num_ports(impl); i++)
+    if (mt_socket_id(impl, i) == socket) nb_rx_q += dev_port_rx_queues(impl, i);
+  return nb_rx_q;
+}
+
+/* 2048 when the mbufs of nb_rx_q rings of 2048 fit the L3 share, else 1024 */
+static uint16_t dev_rx_desc_by_l3(uint64_t l3_size, uint32_t nb_rx_q,
+                                  uint32_t elem_size) {
+  if (!l3_size || !nb_rx_q) return MT_DEV_RX_DESC;
+  uint64_t fit = l3_size * MT_DEV_RX_L3_PERCENT / 100 / ((uint64_t)nb_rx_q * elem_size);
+  return fit >= MT_DEV_RX_DESC ? MT_DEV_RX_DESC : MT_DEV_RX_DESC_MIN;
+}
+
+/* ice/iavf, dedicated rx queues and cpus, and a known node L3 share */
+static bool dev_rx_l3_fit(struct mt_interface* inf) {
+  struct mtl_main_impl* impl = inf->parent;
+  enum mt_driver_type drv = inf->drv_info.drv_type;
+
+  return (drv == MT_DRV_ICE || drv == MT_DRV_IAVF) && !mt_user_tasklet_thread(impl) &&
+         !mt_user_shared_rxq(impl, inf->port) && !mt_has_srss(impl, inf->port) &&
+         rte_hypervisor_get() == RTE_HYPERVISOR_NONE && mt_l3_size(inf->socket_id);
+}
+
+/* the ring depth at which the rx mbufs of every rx queue of the socket fill its L3 */
+static uint32_t dev_rx_l3_desc(struct mt_interface* inf) {
+  struct mtl_main_impl* impl = inf->parent;
+  uint64_t bytes_per_desc =
+      (uint64_t)dev_socket_rx_queues(impl, inf->socket_id) * dev_rx_elem_size(impl, inf);
+
+  return bytes_per_desc ? mt_l3_size(inf->socket_id) / bytes_per_desc : 0;
+}
+
+static uint16_t dev_rx_desc_default(struct mt_interface* inf) {
+  struct mtl_main_impl* impl = inf->parent;
+
+  if (!inf->rx_l3_fit) return MT_DEV_RX_DESC;
+  uint32_t elem_size = dev_rx_elem_size(impl, inf);
+  uint32_t nb_rx_q = dev_socket_rx_queues(impl, inf->socket_id);
+  uint64_t l3_size = mt_l3_size(inf->socket_id);
+  uint16_t nb_rx_desc = dev_rx_desc_by_l3(l3_size, nb_rx_q, elem_size);
+
+  info("%s(%d), nb_rx_desc %u for l3 %" PRIu64
+       " over %u rx queues of socket %d, mbuf %u, a user nb_rx_desc overrides it\n",
+       __func__, inf->port, nb_rx_desc, l3_size, nb_rx_q, inf->socket_id, elem_size);
+  return nb_rx_desc;
+}
+
 static int dev_config_port(struct mt_interface* inf) {
   struct mtl_main_impl* impl = inf->parent;
   uint16_t port_id = inf->port_id;
   enum mtl_port port = inf->port;
   inf->tx_deep = dev_tx_deep(inf);
+  inf->rx_l3_fit = dev_rx_l3_fit(inf);
+  inf->rx_l3_desc = inf->rx_l3_fit ? dev_rx_l3_desc(inf) : 0;
   uint16_t nb_rx_desc = MT_DEV_RX_DESC;
   uint16_t nb_tx_desc = inf->tx_deep ? MT_DEV_TX_DESC_DEEP : MT_DEV_TX_DESC;
   int ret;
@@ -1120,7 +1217,7 @@ static int dev_config_port(struct mt_interface* inf) {
 
   /* apply if user has rx_tx_desc config */
   if (p->nb_tx_desc) nb_tx_desc = p->nb_tx_desc;
-  if (p->nb_rx_desc) nb_rx_desc = p->nb_rx_desc;
+  nb_rx_desc = p->nb_rx_desc ? p->nb_rx_desc : dev_rx_desc_default(inf);
 
   ret = rte_eth_dev_adjust_nb_rx_tx_desc(port_id, &nb_rx_desc, &nb_tx_desc);
   if (ret < 0) {
@@ -1229,6 +1326,29 @@ static bool dev_igc_timesync_required(const struct mt_interface* inf) {
 
   return (inf->drv_info.drv_type == MT_DRV_IGC) &&
          (mt_user_ptp_service(impl) || mt_user_hw_timestamp(impl));
+}
+
+/* the PF timesync of mt_dev_create(); IGC has its own path in dev_start_eth_port() */
+static bool dev_timesync_wanted(const struct mt_interface* inf) {
+  struct mtl_main_impl* impl = inf->parent;
+
+  return (mt_user_ptp_service(impl) || mt_user_hw_timestamp(impl)) &&
+         inf->drv_info.port_type == MT_PORT_PF && !dev_igc_timesync_required(inf);
+}
+
+/*
+ * ice: enable timesync before rte_eth_dev_start(). ice_timesync_enable()
+ * rejects a post-start call unless RTE_ETH_RX_OFFLOAD_TIMESTAMP is configured,
+ * and ice_dev_start() checks ad->ptp_ena to enable RX descriptor timestamps
+ * and select the scalar RX path. Other PFs enable after start, as DPDK
+ * ptpclient does (ixgbe and igb reset the MAC on start, clearing timesync).
+ */
+static bool dev_timesync_before_start(const struct mt_interface* inf) {
+  return inf->drv_info.drv_type == MT_DRV_ICE;
+}
+
+static void dev_enable_timesync(struct mt_interface* inf) {
+  if (dev_start_timesync(inf) >= 0) inf->feature |= MT_IF_FEATURE_TIMESYNC;
 }
 
 static int dev_start_eth_port(struct mt_interface* inf) {
@@ -1461,8 +1581,10 @@ static unsigned int dev_tx_sys_pool_elements(struct mtl_main_impl* impl,
   if (mt_user_tx_mono_pool(impl)) {
     /* append as tx queues, double as tx ring */
     elements += inf->nb_tx_q * inf->nb_tx_desc * 2;
-    /* a deep port's queues free their mbufs into the cache of each scheduler */
-    if (inf->tx_deep) elements += MT_MAX_SCH_NUM * MT_MBUF_CACHE_SLACK;
+    /* a deep port's queues free into the cache of each scheduler on an EAL lcore */
+    if (inf->tx_deep)
+      elements +=
+          RTE_MIN((unsigned int)MT_MAX_SCH_NUM, rte_lcore_count()) * MT_MBUF_CACHE_SLACK;
   }
   return elements;
 }
@@ -1501,16 +1623,9 @@ static int dev_if_init_rx_queues(struct mtl_main_impl* impl, struct mt_interface
         if (q < inf->system_rx_queues_end)
           mbuf_pool = mt_mempool_create_common(impl, inf->port, pool_name, mbuf_elements);
         else {
-          uint16_t data_room_sz = ST_PKT_MAX_ETHER_BYTES;
-          /* to avoid igc/igxbe nic split mbuf */
-          if (inf->drv_info.drv_type == MT_DRV_IGC ||
-              inf->drv_info.drv_type == MT_DRV_IXGBE)
-            data_room_sz = MT_MBUF_DEFAULT_DATA_SIZE;
-          if (impl->rx_pool_data_size) /* user suggested data room size */
-            data_room_sz = impl->rx_pool_data_size;
-          mbuf_pool = mt_mempool_create(impl, inf->port, pool_name, mbuf_elements,
-                                        MT_MBUF_CACHE_SIZE,
-                                        sizeof(struct mt_muf_priv_data), data_room_sz);
+          mbuf_pool = mt_mempool_create(
+              impl, inf->port, pool_name, mbuf_elements, MT_MBUF_CACHE_SIZE,
+              sizeof(struct mt_muf_priv_data), dev_rx_data_room(impl, inf));
         }
       }
       if (!mbuf_pool) {
@@ -1852,6 +1967,10 @@ struct mt_tx_queue* mt_dev_get_tx_queue(struct mtl_main_impl* impl, enum mtl_por
         err("%s(%d), fallback to tsc as rl fail\n", __func__, port);
         inf->tx_pacing_way = ST21_TX_PACING_WAY_TSC;
       }
+    } else if (inf->tx_pacing_way == ST21_TX_PACING_WAY_TSN) {
+      /* Record stream bps so dev_flush_tx_eager() scales its drain deadline
+       * to future launch times instead of line rate. */
+      tx_queue->bps = bytes_per_sec;
     }
     tx_queue->active = true;
     mt_pthread_mutex_unlock(&inf->tx_queues_mutex);
@@ -2012,8 +2131,9 @@ static int dev_flush_tx_eager(struct mtl_main_impl* impl, struct mt_tx_queue* qu
   uint16_t pads_left = 2 * rs;
   struct rte_mbuf* pads[32];
   uint64_t bps = queue->bps;
+  uint64_t start = mt_get_tsc(impl);
   uint64_t stall_ns = MT_DEV_TX_FLUSH_STALL_NS;
-  uint64_t deadline = mt_get_tsc(impl) + MT_DEV_TX_FLUSH_STALL_NS;
+  uint64_t deadline = start + MT_DEV_TX_FLUSH_STALL_NS;
   uint64_t last_poll = 0;
 
   if (!bps) bps = (uint64_t)inf->link_speed * 1000 * 1000 / 8;
@@ -2054,9 +2174,13 @@ static int dev_flush_tx_eager(struct mtl_main_impl* impl, struct mt_tx_queue* qu
     last_poll = now;
     mt_dpdk_tx_burst(queue, NULL, 0);
   }
-  int ret = rte_mbuf_refcnt_read(mark) > 1 ? -EBUSY : 0;
+  uint16_t mark_ref = rte_mbuf_refcnt_read(mark);
+  int ret = mark_ref > 1 ? -EBUSY : 0;
   rte_pktmbuf_free(mark);
-  if (ret < 0) warn("%s(%d), the queue did not drain in time\n", __func__, port);
+  if (ret < 0)
+    warn("%s(%d), q %u did not drain in time (bps %" PRIu64 ", deadline %" PRIu64
+         " us, mark refcnt %u)\n",
+         __func__, port, queue->queue_id, bps, (deadline - start) / NS_PER_US, mark_ref);
   return ret;
 }
 
@@ -2064,6 +2188,11 @@ int mt_dpdk_flush_tx_queue(struct mtl_main_impl* impl, struct mt_tx_queue* queue
                            struct rte_mbuf* pad, bool lazy_fallback) {
   enum mtl_port port = queue->port;
   uint16_t queue_id = queue->queue_id;
+
+  if (mt_dev_link_down(impl, port)) {
+    warn("%s(%d), queue %u link down, skip flush\n", __func__, port, queue_id);
+    return -EBUSY;
+  }
 
   if (mt_if_tx_reclaim_rs_thresh(impl, port)) {
     int ret = dev_flush_tx_eager(impl, queue, pad);
@@ -2074,14 +2203,24 @@ int mt_dpdk_flush_tx_queue(struct mtl_main_impl* impl, struct mt_tx_queue* queue
   int burst_pkts = mt_if_nb_tx_burst(impl, port) * 2;
   struct rte_mbuf* pads[1];
   pads[0] = pad;
+  int sent_total = 0;
+  uint64_t stall_start = 0;
 
   info("%s(%d), queue %u burst_pkts %d\n", __func__, port, queue_id, burst_pkts);
   for (int i = 0; i < burst_pkts; i++) {
     rte_mbuf_refcnt_update(pad, 1);
-    mt_dpdk_tx_burst_busy(impl, queue, &pads[0], 1, 1);
+    if (mt_dpdk_tx_burst_busy(impl, queue, &pads[0], 1, 1)) {
+      sent_total++;
+      stall_start = 0;
+      continue;
+    }
+    rte_mbuf_refcnt_update(pad, -1);
+    if (mt_dev_link_down(impl, port) ||
+        mt_dev_tx_flush_stalled(mt_get_tsc(impl), &stall_start))
+      return -EBUSY;
   }
   dbg("%s, end\n", __func__);
-  return 0;
+  return sent_total < burst_pkts / 2 ? -EBUSY : 0;
 }
 
 int mt_dev_tx_done_cleanup(struct mtl_main_impl* impl, struct mt_tx_queue* queue) {
@@ -2155,6 +2294,26 @@ int mt_dev_tx_queue_fatal_error(struct mtl_main_impl* impl, struct mt_tx_queue* 
 
   err("%s(%d), q %d masked as fatal error\n", __func__, port, queue_id);
   return 0;
+}
+
+void mt_dev_link_poll(struct mtl_main_impl* impl) {
+  struct rte_eth_link link;
+
+  for (int i = 0; i < mt_num_ports(impl); i++) {
+    enum mtl_port port = i;
+    struct mt_interface* inf = mt_if(impl, port);
+
+    if (!mt_pmd_is_dpdk_user(impl, port)) continue;
+    memset(&link, 0, sizeof(link));
+    if (rte_eth_link_get_nowait(inf->port_id, &link) < 0) continue;
+    int down = link.link_status == RTE_ETH_LINK_DOWN;
+    if (down == rte_atomic32_read(&inf->link_down)) continue;
+    rte_atomic32_set(&inf->link_down, down);
+    if (down)
+      warn("%s(%d), link down\n", __func__, port);
+    else
+      notice("%s(%d), link up\n", __func__, port);
+  }
 }
 
 int mt_dev_set_tx_bps(struct mtl_main_impl* impl, struct mt_tx_queue* queue,
@@ -2267,29 +2426,31 @@ int mt_dev_create(struct mtl_main_impl* impl) {
   int num_ports = mt_num_ports(impl);
   int ret;
   struct mt_interface* inf;
-  enum mt_port_type port_type;
   bool allow_port_down;
 
   for (int i = 0; i < num_ports; i++) {
     inf = mt_if(impl, i);
-    port_type = inf->drv_info.port_type;
     allow_port_down = mt_if_allow_port_down(impl, i);
 
-#if RTE_VERSION >= RTE_VERSION_NUM(21, 11, 0, 0)
-    /* DPDK 21.11 supports timesync before rte_eth_dev_start. */
-    /* IGC timesync is deferred until RX queues are configured. */
-    if ((mt_user_ptp_service(impl) || mt_user_hw_timestamp(impl)) &&
-        (port_type == MT_PORT_PF) && !dev_igc_timesync_required(inf)) {
-      ret = dev_start_timesync(inf);
-      if (ret >= 0) inf->feature |= MT_IF_FEATURE_TIMESYNC;
-    }
-#endif
+    if (dev_timesync_wanted(inf) && dev_timesync_before_start(inf))
+      dev_enable_timesync(inf);
 
     ret = dev_start_port(inf);
     if (ret < 0) {
       err("%s(%d), dev_start_port fail %d\n", __func__, i, ret);
       goto err_exit;
     }
+    if (inf->drv_info.drv_type == MT_DRV_IAVF) mt_flow_reset_cb_register(impl, i);
+
+    /*
+     * Post-start timesync enable for PFs that do not enable before start (and
+     * fallback if a pre-start enable failed). It must stay before the link
+     * check: a port that may stay down and has no link skips every step after
+     * that check, so it would never get timesync. On ixgbe the enable waits up
+     * to 9 s for the link (ixgbe_start_timecounters()).
+     */
+    if (dev_timesync_wanted(inf) && !(inf->feature & MT_IF_FEATURE_TIMESYNC))
+      dev_enable_timesync(inf);
 
     for (int j = 0; j < MT_DEV_LINK_RETRY_COUNT; j++) {
       ret = dev_detect_link(
@@ -2309,14 +2470,6 @@ int mt_dev_create(struct mtl_main_impl* impl) {
       /* register the stats anyway */
       mt_stat_register(impl, dev_inf_stat, inf, "dev_inf");
       continue;
-    }
-
-    /* try to start time sync after rte_eth_dev_start */
-    if ((mt_user_ptp_service(impl) || mt_user_hw_timestamp(impl)) &&
-        (port_type == MT_PORT_PF) && !dev_igc_timesync_required(inf) &&
-        !(inf->feature & MT_IF_FEATURE_TIMESYNC)) {
-      ret = dev_start_timesync(inf);
-      if (ret >= 0) inf->feature |= MT_IF_FEATURE_TIMESYNC;
     }
 
     ret = dev_if_init_pacing(inf);
@@ -2390,6 +2543,7 @@ int mt_dev_free(struct mtl_main_impl* impl) {
       mt_rte_free(inf->dev_stats_sw);
       inf->dev_stats_sw = NULL;
     }
+    mt_flow_reset_cb_unregister(impl, i);
     dev_stop_port(inf);
   }
 
@@ -2520,63 +2674,82 @@ int mt_dev_if_uinit(struct mtl_main_impl* impl) {
   return 0;
 }
 
+/* the kernel dispatches af_packet RX, so an af_packet port shares the rx queues of all */
+static void dev_force_shared_rxq(struct mtl_main_impl* impl) {
+  for (int i = 0; i < mt_num_ports(impl); i++)
+    if (mt_pmd_is_dpdk_af_packet(impl, i))
+      mt_get_user_params(impl)->flags |= MTL_FLAG_SHARED_RX_QUEUE;
+}
+
+static int dev_probe_port_info(struct mtl_main_impl* impl, enum mtl_port i) {
+  struct mtl_init_params* p = mt_get_user_params(impl);
+  struct mt_interface* inf = mt_if(impl, i);
+  struct rte_eth_dev_info* dev_info = &inf->dev_info;
+  uint16_t port_id;
+  char* port;
+  int ret;
+
+  inf->port = i;
+  if (mt_pmd_is_kernel_socket(impl, i) || mt_pmd_is_native_af_xdp(impl, i)) {
+    port = impl->kport_info.kernel_if[i];
+    port_id = i;
+  } else {
+    port = mt_pmd_is_kernel_based(impl, i) ? impl->kport_info.dpdk_port[i] : p->port[i];
+    ret = rte_eth_dev_get_port_by_name(port, &port_id);
+    if (ret < 0) {
+      err("%s, failed to get port for %s\n", __func__, port);
+      return ret;
+    }
+    ret = rte_eth_dev_info_get(port_id, dev_info);
+    if (ret < 0) {
+      err("%s, failed to get dev info for %s\n", __func__, port);
+      return ret;
+    }
+    dbg("%s(%d), reta_size %u\n", __func__, i, dev_info->reta_size);
+  }
+  inf->port_id = port_id;
+
+  if (mt_pmd_is_kernel_socket(impl, i))
+    ret = parse_driver_info("kernel_socket", &inf->drv_info);
+  else if (mt_pmd_is_native_af_xdp(impl, i))
+    ret = parse_driver_info("native_af_xdp", &inf->drv_info);
+  else
+    ret = parse_driver_info(dev_info->driver_name, &inf->drv_info);
+  if (ret < 0) {
+    err("%s, parse drv_info fail(%d) for %s\n", __func__, ret, port);
+    return ret;
+  }
+  return 0;
+}
+
 int mt_dev_if_init(struct mtl_main_impl* impl) {
   int num_ports = mt_num_ports(impl);
   struct mtl_init_params* p = mt_get_user_params(impl);
-  uint16_t port_id;
-  char* port;
   struct rte_eth_dev_info* dev_info;
   struct mt_interface* inf;
   int ret;
 
+  dev_force_shared_rxq(impl); /* before any port's dev_config_port() reads it */
   for (int i = 0; i < num_ports; i++) {
     inf = mt_if(impl, i);
-    dev_info = &inf->dev_info;
-    inf->port = i;
-
-    /* parse port id */
-    if (mt_pmd_is_kernel_socket(impl, i) || mt_pmd_is_native_af_xdp(impl, i)) {
-      port = impl->kport_info.kernel_if[i];
-      port_id = i;
-    } else {
-      if (mt_pmd_is_kernel_based(impl, i))
-        port = impl->kport_info.dpdk_port[i];
-      else
-        port = p->port[i];
-      ret = rte_eth_dev_get_port_by_name(port, &port_id);
-      if (ret < 0) {
-        err("%s, failed to get port for %s\n", __func__, port);
-        mt_dev_if_uinit(impl);
-        return ret;
-      }
-      ret = rte_eth_dev_info_get(port_id, dev_info);
-      if (ret < 0) {
-        err("%s, failed to get dev info for %s\n", __func__, port);
-        mt_dev_if_uinit(impl);
-        return ret;
-      }
-      dbg("%s(%d), reta_size %u\n", __func__, i, dev_info->reta_size);
-    }
-    inf->port_id = port_id;
-
-    /* parse drv info */
-    if (mt_pmd_is_kernel_socket(impl, i))
-      ret = parse_driver_info("kernel_socket", &inf->drv_info);
-    else if (mt_pmd_is_native_af_xdp(impl, i))
-      ret = parse_driver_info("native_af_xdp", &inf->drv_info);
-    else
-      ret = parse_driver_info(dev_info->driver_name, &inf->drv_info);
-    if (ret < 0) {
-      err("%s, parse drv_info fail(%d) for %s\n", __func__, ret, port);
-      mt_dev_if_uinit(impl);
-      return ret;
-    }
-
-    inf->tx_pacing_way = p->pacing;
     mt_pthread_mutex_init(&inf->tx_queues_mutex, NULL);
     mt_pthread_mutex_init(&inf->rx_queues_mutex, NULL);
     mt_pthread_mutex_init(&inf->vf_cmd_mutex, NULL);
     rte_spinlock_init(&inf->stats_lock);
+  }
+  /* read every port's dev_info before any port's dev_config_port() sums socket queues */
+  for (int i = 0; i < num_ports; i++) {
+    ret = dev_probe_port_info(impl, i);
+    if (ret < 0) {
+      mt_dev_if_uinit(impl);
+      return ret;
+    }
+  }
+  for (int i = 0; i < num_ports; i++) {
+    inf = mt_if(impl, i);
+    dev_info = &inf->dev_info;
+
+    inf->tx_pacing_way = p->pacing;
 
     if (mt_user_ptp_tsc_source(impl)) {
       info("%s(%d), use tsc ptp source\n", __func__, i);
@@ -2611,7 +2784,6 @@ int mt_dev_if_init(struct mtl_main_impl* impl) {
       inf->nb_tx_q++; /* arp, mcast, ptp use shared sys queue */
       /* force to shared since the packet is dispatched by kernel */
       inf->nb_rx_q = 1;
-      p->flags |= MTL_FLAG_SHARED_RX_QUEUE;
       inf->system_rx_queues_end = 0;
     } else if (mt_pmd_is_dpdk_af_xdp(impl, i)) {
       /* no system queues as no cni */
@@ -2638,18 +2810,8 @@ int mt_dev_if_init(struct mtl_main_impl* impl) {
 
       inf->nb_rx_q =
           p->rx_sessions_cnt_max ? p->rx_sessions_cnt_max : p->rx_queues_cnt[i];
-      if (!mt_user_no_system_rxq(impl)) {
-        inf->nb_rx_q++;
-        inf->system_rx_queues_end = 1; /* cni rx */
-        if (mt_user_ptp_service(impl)) {
-          inf->nb_rx_q++;
-          inf->system_rx_queues_end++;
-        }
-#ifdef MTL_HAS_TAP
-        inf->nb_rx_q++;
-        inf->system_rx_queues_end++;
-#endif
-      }
+      inf->system_rx_queues_end = dev_sys_rx_queues(impl);
+      inf->nb_rx_q += inf->system_rx_queues_end;
       inf->hdr_split_rx_queues_end =
           inf->system_rx_queues_end + p->nb_rx_hdr_split_queues;
     }
@@ -2833,7 +2995,7 @@ int mt_dev_if_init(struct mtl_main_impl* impl) {
       }
     }
 
-    info("%s(%d), port_id %d port_type %d drv_type %d\n", __func__, i, port_id,
+    info("%s(%d), port_id %d port_type %d drv_type %d\n", __func__, i, inf->port_id,
          inf->drv_info.port_type, inf->drv_info.drv_type);
     info("%s(%d), dev_capa 0x%" PRIx64 ", offload 0x%" PRIx64 ":0x%" PRIx64
          " queue offload 0x%" PRIx64 ":0x%" PRIx64 ", rss : 0x%" PRIx64 "\n",

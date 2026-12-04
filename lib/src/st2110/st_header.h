@@ -29,11 +29,18 @@
 #define ST_QUOTA_RX1080P_RTP_PER_SCH (12)
 /* max 8 1080p rx(without DMA) session per sch lcore */
 #define ST_QUOTA_RX1080P_NO_DMA_PER_SCH (8)
+/* max 11 1080p rx(without DMA) frame session per sch lcore on a dense rx ring */
+#define ST_QUOTA_RX1080P_NO_DMA_FRAME_PER_SCH (11)
+/* the rx ring depths of the 11 a sch packing */
+#define ST_QUOTA_RX1080P_NO_DMA_FRAME_DESC_MIN (512)
+#define ST_QUOTA_RX1080P_NO_DMA_FRAME_DESC_MAX (1024)
 
 #define ST_SCH_MAX_TX_VIDEO_SESSIONS (60) /* max video tx sessions per sch lcore */
 #define ST_SCH_MAX_RX_VIDEO_SESSIONS (60) /* max video rx sessions per sch lcore */
 #define ST_SESSION_MAX_BULK (4)
 #define ST_TX_VIDEO_SESSIONS_RING_SIZE (512)
+/* old pools a TX recovery could not free yet: 4 recoveries of a redundant session */
+#define ST_TX_VIDEO_PARKED_MEMPOOLS (16)
 
 /* number of tmstamp it will tracked for out of order pkts */
 #define ST_VIDEO_RX_REC_NUM_OFO (2)
@@ -125,6 +132,9 @@ struct st_page_info {
   size_t len;      /* page length */
 };
 
+/* sh_info of a frame: the session survives ST_FT_SH_INFO_MAX - 1 dead TX queues */
+#define ST_FT_SH_INFO_MAX (4)
+
 /* describe the frame used in transport(both tx and rx) */
 struct st_frame_trans {
   int idx;
@@ -135,9 +145,17 @@ struct st_frame_trans {
   rte_atomic32_t refcnt;           /* 0 means it's free */
   void* priv;                      /* private data for lib */
 
-  uint32_t flags;                          /* ST_FT_FLAG_* */
-  struct rte_mbuf_ext_shared_info sh_info; /* for st20 tx ext shared */
-  void* done_addr; /* st20 tx ext: the cleared addr, during notify_frame_done */
+  uint32_t flags; /* ST_FT_FLAG_* */
+  /* st20 tx zero copy: the chain mbufs of the frame count on sh_cur, one of sh_info; the
+   * others count those of dead TX queues, which keep them until the port stops */
+  struct rte_mbuf_ext_shared_info sh_info[ST_FT_SH_INFO_MAX];
+  struct rte_mbuf_ext_shared_info* sh_cur;
+  /* direct chain, per sh_info slot, a bit per session port: a count while a NIC ring
+   * that lost its link may hold pkts of the frame that hold no count */
+  uint8_t sh_pins[ST_FT_SH_INFO_MAX];
+  uint8_t link_stale_sh; /* sh_info bits retired for a redundant link down */
+  bool link_held;        /* held at a link resync, see tv_link_drain() */
+  void* done_addr;       /* st20 tx ext: the cleared addr, during notify_frame_done */
 
   void* user_meta; /* the meta data from user */
   size_t user_meta_buffer_size;
@@ -164,6 +182,8 @@ struct st_tx_video_pacing {
   long double tr_offset;  /* in ns, tr offset time of each frame */
   uint32_t vrx;           /* packets unit, VRX start value of each frame */
   uint32_t warm_pkts;     /* packets unit, pkts for RL pacing warm boot */
+  uint32_t warmup_u32;    /* warm_pkts * trs in ns, UINT32_MAX: recompute */
+  uint32_t near_lead_u32; /* 2 * warm_pkts * trs in ns, UINT32_MAX: recompute */
   long double frame_time; /* time of the frame in nanoseconds */
   long double frame_time_sampling; /* time of the frame in sampling(90k) */
   /* in ns, idle time at the end of frame, frame_time - tr_offset - (trs * pkts) */
@@ -174,8 +194,10 @@ struct st_tx_video_pacing {
   int32_t snap_loss_ns;
   /* in ns, how much less than snap_loss_ns the current frame's snap took */
   int32_t vrx_room_ns;
+  uint32_t bulk4_trs_u32; /* ST_SESSION_MAX_BULK * trs in ns, UINT32_MAX: recompute */
 
   uint64_t cur_epochs; /* epoch of current frame */
+  bool epoch_resync;   /* cur_epochs is stale, see tv_prev_epoch() */
   /* timestamp for rtp header */
   uint32_t rtp_time_stamp;
   long double tsc_time_cursor; /* in ns, tsc time cursor for packet pacing */
@@ -192,6 +214,33 @@ struct st_tx_video_pacing {
    * sends them after it anyway */
   uint64_t user_start_tai;
 };
+
+static inline void st_tx_video_pacing_sync(struct st_tx_video_pacing* p) {
+  uint64_t warm_ns = (uint64_t)(p->warm_pkts * p->trs);
+  uint64_t near_ns = (uint64_t)(2 * p->warm_pkts * p->trs);
+  uint64_t bulk4_ns = (uint64_t)(ST_SESSION_MAX_BULK * p->trs);
+  p->warmup_u32 = warm_ns < UINT32_MAX ? (uint32_t)warm_ns : UINT32_MAX;
+  p->near_lead_u32 = near_ns < UINT32_MAX ? (uint32_t)near_ns : UINT32_MAX;
+  p->bulk4_trs_u32 = bulk4_ns < UINT32_MAX ? (uint32_t)bulk4_ns : UINT32_MAX;
+}
+
+static inline uint64_t st_tx_video_pacing_warmup_ns(const struct st_tx_video_pacing* p) {
+  if (likely(p->warmup_u32 != UINT32_MAX)) return p->warmup_u32;
+  return (uint64_t)(p->warm_pkts * p->trs);
+}
+
+static inline uint64_t st_tx_video_pacing_near_lead_ns(
+    const struct st_tx_video_pacing* p) {
+  if (likely(p->near_lead_u32 != UINT32_MAX)) return p->near_lead_u32;
+  return (uint64_t)(2 * p->warm_pkts * p->trs);
+}
+
+static inline uint64_t st_tx_video_pacing_tx_trs(const struct st_tx_video_pacing* p,
+                                                 uint16_t tx) {
+  if (likely(tx == ST_SESSION_MAX_BULK && p->bulk4_trs_u32 != UINT32_MAX))
+    return p->bulk4_trs_u32;
+  return (uint64_t)(tx * p->trs);
+}
 
 enum st_tx_video_rl_state {
   ST_TX_VIDEO_RL_STATE_IDLE = 0,
@@ -300,6 +349,12 @@ struct st_tx_video_rl_stat {
   uint64_t start_late_max_ns;
 };
 
+/* the TX view of a port link flag; tsc: the time of the last change */
+struct st_tx_link {
+  bool down;
+  uint64_t tsc;
+};
+
 struct st_tx_video_session_impl {
   struct mtl_main_impl* impl;
   struct st_tx_video_sessions_mgr* mgr;
@@ -310,6 +365,8 @@ struct st_tx_video_session_impl {
   bool mbuf_mempool_reuse_rx[MTL_SESSION_PORT_MAX]; /* af_xdp zero copy */
   struct rte_mempool* mbuf_mempool_chain;
   struct rte_mempool* mbuf_mempool_copy_chain;
+  struct rte_mempool* mbuf_mempool_parked[ST_TX_VIDEO_PARKED_MEMPOOLS];
+  uint64_t mbuf_mempool_parked_tsc[ST_TX_VIDEO_PARKED_MEMPOOLS];
   bool tx_mono_pool;   /* if reuse tx mono pool */
   bool tx_no_chain;    /* if tx not use chain mbuf */
   bool multi_src_port; /* if tx use multiple src port */
@@ -321,8 +378,10 @@ struct st_tx_video_session_impl {
   bool eth_ipv4_cksum_offload[MTL_SESSION_PORT_MAX];
   unsigned int ring_count;
   struct rte_ring* ring[MTL_SESSION_PORT_MAX];
-  struct rte_ring* packet_ring; /* rtp ring */
-  int user_tai_offset;          /* dynfield of st20_/st22_tx_put_mbuf_tai() tai */
+  struct rte_ring* packet_ring;     /* rtp ring */
+  struct rte_mbuf* rtp_pending_pkt; /* first pkt of the next RTP frame after resync */
+  bool rtp_drop_frame;              /* drop tail pkts of the cut RTP frame after resync */
+  int user_tai_offset;              /* dynfield of st20_/st22_tx_put_mbuf_tai() tai */
   struct mt_txq_entry* queue[MTL_SESSION_PORT_MAX];
   int idx; /* index for current tx_session */
   uint64_t advice_sleep_us;
@@ -357,9 +416,14 @@ struct st_tx_video_session_impl {
   uint64_t trs_target_tsc[MTL_SESSION_PORT_MAX];
   /* the pre-arm kept its last burst back, to send it with packet 0 */
   bool trs_rl_tail[MTL_SESSION_PORT_MAX];
-  /* when the shaper finishes the pkts sent so far, one trs each from packet 0's target */
+  /* when the shaper (RL) or launch time (TSN) finishes the pkts sent so far */
   uint64_t trs_wire_tsc[MTL_SESSION_PORT_MAX];
-  uint64_t trs_released[MTL_SESSION_PORT_MAX]; /* trs->visit of its last release */
+  /* the frame of the last packet 0 the NIC took */
+  struct st_frame_trans* trs_frame_started[MTL_SESSION_PORT_MAX];
+  /* pkts the NIC takes after the link up before it freed all it held at the down */
+  uint32_t trs_link_fence[MTL_SESSION_PORT_MAX];
+  uint64_t trs_link_resume_tsc[MTL_SESSION_PORT_MAX]; /* see video_trs_link_down() */
+  uint64_t trs_released[MTL_SESSION_PORT_MAX];        /* trs->visit of its last release */
   struct rte_mbuf* trs_inflight[MTL_SESSION_PORT_MAX][ST_SESSION_MAX_BULK];
   unsigned int trs_inflight_num[MTL_SESSION_PORT_MAX];
   unsigned int trs_inflight_idx[MTL_SESSION_PORT_MAX];
@@ -374,6 +438,17 @@ struct st_tx_video_session_impl {
   /* the last burst succ time(tsc) */
   uint64_t last_burst_succ_time_tsc[MTL_SESSION_PORT_MAX];
   bool tx_queue_recovery_pending[MTL_SESSION_PORT_MAX];
+  struct st_tx_link tx_link[MTL_SESSION_PORT_MAX];
+  uint8_t tx_link_resync; /* a bit per leg that found its link down */
+  bool tx_link_drain;     /* frames held over a link resync, see tv_link_drain() */
+  uint64_t tx_link_drain_tsc;
+  uint64_t tx_link_up_tsc; /* the last tv_link_drain() with a leg down */
+  uint8_t tx_link_stale;   /* a bit per leg that lost its link at the resync */
+  uint8_t tx_link_live;    /* a bit per leg whose NIC freed pkts since the resync */
+  uint8_t tx_link_short;   /* a bit per stale leg short of an rs batch at the resync */
+  /* when up legs drained pre-resync rings, 0: none */
+  uint64_t tx_link_release_tsc;
+  struct rte_mempool* tx_link_stale_pool[MTL_SESSION_PORT_MAX];
   uint64_t tx_hang_detect_time_thresh;
 
   /* frame info */
@@ -419,13 +494,16 @@ struct st_tx_video_session_impl {
   struct mt_rtcp_tx* rtcp_tx[MTL_SESSION_PORT_MAX];
   struct mt_rxq_entry* rtcp_q[MTL_SESSION_PORT_MAX];
 
-  /* stat – port_user_stats is the single source for API-visible counters (monotonic) */
+  /* API counters, loaded lock-free by stats get, a formal C11 race that aligned 64-bit
+   * counters on 64-bit targets survive: after tv_attach() only ++ / += by the session's
+   * scheduler thread, no memset, struct assign or constant stores */
   struct st20_tx_user_stats port_user_stats;
   struct st20_tx_user_stats stat_snapshot; /* for delta computation in stat dump */
   struct st_tx_video_rl_stat stat_rl;      /* since the last stats dump */
   /* internal-only stats (not in public API, reset per period) */
   int stat_pkts_burst;
   int stat_pkts_burst_dummy;
+  int stat_pkts_link_down_drop;
   int stat_trs_ret_code[MTL_SESSION_PORT_MAX];
   int stat_build_ret_code;
   uint64_t stat_last_time;
@@ -437,6 +515,13 @@ struct st_tx_video_session_impl {
   /* how far the next pkt to build is ahead of the wire at a builder visit: the shortest
    * since the stats took it, INT64_MAX for none */
   int64_t lead_min_ns;
+  /* Stats API state: only st20_tx_get_session_stats() and st20_tx_reset_session_stats()
+   * use it, the tasklets never do. A reset copies port_user_stats into stat_api_base
+   * under stat_reset_lock; a get takes no lock and returns port_user_stats minus
+   * stat_api_base. The lock only keeps two resets apart, on whichever thread calls
+   * reset: an app thread, or a session callback on the scheduler's thread. */
+  rte_spinlock_t stat_reset_lock;
+  struct st20_tx_user_stats stat_api_base;
 
   /* cold, read once a frame, so it sits last, off the hot cache lines */
   struct st_tx_video_rl_plan rl_plan[MTL_SESSION_PORT_MAX];
@@ -444,6 +529,9 @@ struct st_tx_video_session_impl {
   /* when the oldest TX batch no tx_burst has gone for is done; every RL burst reads it,
    * a refused or short one raises it */
   uint64_t trs_reclaim_tsc[MTL_SESSION_PORT_MAX];
+  /* its batch time and ring span, set at the first due batch after a port reset */
+  uint64_t trs_reclaim_batch_ns[MTL_SESSION_PORT_MAX];
+  uint64_t trs_reclaim_ring_ns[MTL_SESSION_PORT_MAX];
   long double trs_rl_drained[MTL_SESSION_PORT_MAX];
   /* the latest the shaper finishes the pads queued since packet 0 was dequeued */
   long double trs_rl_pads_end[MTL_SESSION_PORT_MAX];
@@ -467,6 +555,9 @@ struct st_tx_video_sessions_mgr {
   /* control plane only, the tasklets skip a session while it is held */
   rte_spinlock_t mutex[ST_SCH_MAX_TX_VIDEO_SESSIONS];
   struct mt_sch_dp_slot dp_slot; /* the session the tasklets are on */
+  /* the tsc at the start of the current builder call; kept last: ahead of sessions[],
+   * mutex[] or dp_slot it shifts them, which slows the TX loop */
+  uint64_t build_tsc;
 };
 
 struct st_video_transmitter_impl {
@@ -927,6 +1018,7 @@ struct st_tx_audio_sessions_mgr {
   struct mt_txq_entry* queue[MTL_PORT_MAX];
   /* the last burst succ time(tsc) */
   uint64_t last_burst_succ_time_tsc[MTL_PORT_MAX];
+  struct st_tx_link tx_link[MTL_PORT_MAX];
   uint64_t tx_hang_detect_time_thresh;
 
   struct st_tx_audio_session_impl* sessions[ST_SCH_MAX_TX_AUDIO_SESSIONS];
@@ -938,6 +1030,7 @@ struct st_tx_audio_sessions_mgr {
 
   /* status */
   int stat_pkts_burst;
+  int stat_pkts_link_down_drop;
   int stat_trs_ret_code[MTL_PORT_MAX];
   uint32_t stat_unrecoverable_error;
   uint32_t stat_recoverable_error;

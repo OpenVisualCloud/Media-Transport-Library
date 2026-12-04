@@ -11,6 +11,7 @@
 #include "../mt_ptp.h"
 #include "../mt_rtcp.h"
 #include "st_err.h"
+#include "st_tx_link.h"
 #include "st_tx_video_session.h"
 
 static int video_trs_tasklet_start(void* priv) {
@@ -27,6 +28,75 @@ static int video_trs_tasklet_stop(void* priv) {
 
   info("%s(%d), succ\n", __func__, idx);
   return 0;
+}
+
+/* the ring took nb_tx_desc pkts since the link up: it freed each pkt of the down */
+static void video_trs_link_unpin(struct st_tx_video_session_impl* s,
+                                 enum mtl_session_port s_port, uint16_t tx) {
+  uint8_t pin = 1 << s_port;
+
+  s->trs_link_fence[s_port] -= RTE_MIN(s->trs_link_fence[s_port], tx);
+  if (s->trs_link_fence[s_port]) return;
+  for (uint16_t i = 0; i < s->st20_frames_cnt; i++) {
+    struct st_frame_trans* frame = &s->st20_frames[i];
+    for (int j = 0; j < ST_FT_SH_INFO_MAX; j++) {
+      if (!(frame->sh_pins[j] & pin)) continue;
+      frame->sh_pins[j] &= ~pin;
+      struct rte_mbuf_ext_shared_info* sh = &frame->sh_info[j];
+      if (!rte_mbuf_ext_refcnt_update(sh, -1)) sh->free_cb(frame->addr, sh->fcb_opaque);
+    }
+  }
+}
+
+/* True to drop the burst: while the link flag of the port says down, and after the up
+ * until a packet 0 first of a burst, at least the drain of a full NIC ring later. So the
+ * stale pkts leave first, and the leg starts again at a frame start, with its warm-up or
+ * pre-arm. A change restarts the hang time; to down, the builder starts over. */
+static inline bool video_trs_link_down(struct mtl_main_impl* impl,
+                                       struct st_tx_video_session_impl* s,
+                                       enum mtl_session_port s_port,
+                                       struct rte_mbuf* first) {
+  struct st_tx_link* link = &s->tx_link[s_port];
+  enum mtl_port port = mt_port_logic2phy(s->port_maps, s_port);
+
+  if (unlikely(st_tx_link_changed(impl, port, link, __func__, s->idx, s_port))) {
+    uint16_t nb_tx_desc = mt_if_nb_tx_desc(impl, port);
+
+    s->last_burst_succ_time_tsc[s_port] = link->tsc;
+    s->trs_link_fence[s_port] = 0;
+    s->trs_link_resume_tsc[s_port] = 0;
+    if (link->down) {
+      /* before the drop below: it may free the last pkt of the frame the ring holds */
+      if (s->tx_direct_chain) {
+        st_tx_video_frame_link_pin(s->trs_frame_started[s_port], s_port);
+        s->trs_frame_started[s_port] = NULL;
+      }
+      s->tx_link_resync |= 1 << s_port;
+    } else {
+      /* a descriptor of the ring leaves within a trs, a pkt or a pad at its rate;
+       * on RL, warm-up pads enter warm_pkts * trs before packet 0 and an armed plan
+       * needs refill_ns after the drain to refill its shaper bucket */
+      uint64_t warm_ns = s->pacing_way[s_port] == ST21_TX_PACING_WAY_RL
+                             ? (uint64_t)(s->pacing.warm_pkts * s->pacing.trs +
+                                          s->rl_plan[s_port].refill_ns)
+                             : 0;
+      s->trs_link_resume_tsc[s_port] =
+          link->tsc + (uint64_t)(nb_tx_desc * s->pacing.trs) + warm_ns;
+      if (s->tx_direct_chain) s->trs_link_fence[s_port] = nb_tx_desc;
+    }
+  }
+  if (unlikely(s->trs_link_resume_tsc[s_port]) && first && !st_tx_mbuf_get_idx(first) &&
+      st_tx_mbuf_get_tsc(first) >= s->trs_link_resume_tsc[s_port])
+    s->trs_link_resume_tsc[s_port] = 0;
+  return link->down || s->trs_link_resume_tsc[s_port];
+}
+
+/* frees the pkts as if the NIC took them, so each later pkt still leaves at its time */
+static uint16_t video_trs_link_down_drop(struct st_tx_video_session_impl* s,
+                                         struct rte_mbuf** tx_pkts, uint16_t nb_pkts) {
+  rte_pktmbuf_free_bulk(tx_pkts, nb_pkts);
+  s->stat_pkts_link_down_drop += nb_pkts;
+  return nb_pkts;
 }
 
 static uint16_t video_trs_burst_fail(struct st_tx_video_session_impl* s,
@@ -46,6 +116,7 @@ static uint16_t video_trs_burst_fail(struct st_tx_video_session_impl* s,
 static inline void video_trs_burst_succ(struct mtl_main_impl* impl,
                                         struct st_tx_video_session_impl* s,
                                         enum mtl_session_port s_port, uint16_t tx) {
+  if (unlikely(s->trs_link_fence[s_port])) video_trs_link_unpin(s, s_port, tx);
   s->stat_pkts_burst += tx;
   s->last_burst_succ_time_tsc[s_port] = mt_get_tsc(impl);
 }
@@ -66,9 +137,15 @@ static inline void video_trs_rl_reclaim(struct mtl_main_impl* impl,
   uint16_t rs = mt_if_tx_reclaim_rs_thresh(impl, port);
   if (!rs || s->s_type == MT_ST22_HANDLE_TX_VIDEO) return;
   if (idle_tsc) mt_txq_reclaim(s->queue[s_port]);
-  const struct st_tx_video_rl_plan* plan = &s->rl_plan[s_port];
-  uint64_t batch_ns = (uint64_t)(rs / 2 * (plan->armed ? plan->pad_ns : s->pacing.trs));
-  uint64_t behind = (uint64_t)mt_if_nb_tx_desc(impl, port) / rs * batch_ns;
+  uint64_t batch_ns = s->trs_reclaim_batch_ns[s_port];
+  if (!batch_ns) {
+    const struct st_tx_video_rl_plan* plan = &s->rl_plan[s_port];
+    batch_ns = (uint64_t)(rs / 2 * (plan->armed ? plan->pad_ns : s->pacing.trs));
+    s->trs_reclaim_batch_ns[s_port] = batch_ns;
+    s->trs_reclaim_ring_ns[s_port] =
+        (uint64_t)mt_if_nb_tx_desc(impl, port) / rs * batch_ns;
+  }
+  uint64_t behind = s->trs_reclaim_ring_ns[s_port];
   s->trs_reclaim_tsc[s_port] = RTE_MAX(next, now > behind ? now - behind : 0) + batch_ns;
 }
 
@@ -125,9 +202,28 @@ static uint16_t video_trs_burst_pad(struct mtl_main_impl* impl,
                                     struct st_tx_video_session_impl* s,
                                     enum mtl_session_port s_port,
                                     struct rte_mbuf** tx_pkts, uint16_t nb_pkts) {
+  if (unlikely(video_trs_link_down(impl, s, s_port, NULL)))
+    return video_trs_link_down_drop(s, tx_pkts, nb_pkts);
   uint16_t tx = video_trs_rl_txq_burst(impl, s, s_port, tx_pkts, nb_pkts);
   if (tx) video_trs_pads_end(s, s_port, tx_pkts, tx);
   return tx;
+}
+
+static inline uint64_t video_trs_pkts_bytes(struct rte_mbuf* const* pkts,
+                                            uint16_t nb_pkts) {
+  uint64_t bytes = 0;
+  for (uint16_t i = 0; i < nb_pkts; i++) bytes += pkts[i]->pkt_len;
+  return bytes;
+}
+
+/* Sent bytes from a burst whose queued_bytes were summed before tx_burst.
+ * Accepted mbufs belong to the PMD and may already be freed; only the unsent
+ * tail remains caller-owned, so subtract its length. */
+static inline uint64_t video_trs_sent_bytes(uint64_t queued_bytes,
+                                            struct rte_mbuf* const* unsent,
+                                            uint16_t nb_unsent) {
+  if (likely(!nb_unsent)) return queued_bytes;
+  return queued_bytes - video_trs_pkts_bytes(unsent, nb_unsent);
 }
 
 /* What a burst needs of its pkts, read before the NIC owns them: the first pkt's index,
@@ -135,7 +231,7 @@ static uint16_t video_trs_burst_pad(struct mtl_main_impl* impl,
 struct video_trs_pkts {
   uint32_t idx;
   struct st_frame_trans* frame;
-  uint64_t bytes;
+  uint64_t queued_bytes;
 };
 
 /* Reads the pkts of a burst (at most ST_SESSION_MAX_BULK) before the NIC owns them, and
@@ -152,8 +248,7 @@ static inline void video_trs_pkts_prepare(struct st_tx_video_session_impl* s,
     s->trs_vrx_room_ns[s_port] = st_tx_mbuf_get_vrx_room(pkts[0]);
     s->trs_vrx_late[s_port] = false;
   }
-  p->bytes = 0;
-  for (uint16_t i = 0; i < nb_pkts; i++) p->bytes += pkts[i]->pkt_len;
+  p->queued_bytes = video_trs_pkts_bytes(pkts, nb_pkts);
   if (s->rtcp_tx[s_port]) mt_mbuf_refcnt_inc_bulk(pkts, nb_pkts);
 }
 
@@ -199,11 +294,12 @@ static inline void video_trs_pkts_sent(struct mtl_main_impl* impl,
     rte_pktmbuf_free_bulk(pkts, nb_pkts);
   }
   if (!tx) return;
-  if (p->frame) st20_frame_tx_start(impl, s, s_port, p->frame);
-  /* the pkts not sent are still the caller's: their bytes come off */
-  uint64_t bytes = p->bytes;
-  for (uint16_t i = tx; i < nb_pkts; i++) bytes -= pkts[i]->pkt_len;
-  s->port_user_stats.common.port[s_port].bytes += bytes;
+  if (p->frame) {
+    s->trs_frame_started[s_port] = p->frame;
+    st20_frame_tx_start(impl, s, s_port, p->frame);
+  }
+  s->port_user_stats.common.port[s_port].bytes +=
+      video_trs_sent_bytes(p->queued_bytes, &pkts[tx], (uint16_t)(nb_pkts - tx));
   s->port_user_stats.common.port[s_port].packets += tx;
 }
 
@@ -212,6 +308,12 @@ static uint16_t video_trs_burst(struct mtl_main_impl* impl,
                                 struct st_tx_video_session_impl* s,
                                 enum mtl_session_port s_port, struct rte_mbuf** tx_pkts,
                                 uint16_t nb_pkts) {
+  if (!nb_pkts) return 0;
+  if (unlikely(video_trs_link_down(impl, s, s_port, tx_pkts[0])))
+    return video_trs_link_down_drop(s, tx_pkts, nb_pkts);
+  uint32_t pkt_idx = st_tx_mbuf_get_idx(tx_pkts[0]);
+  struct st_frame_trans* frame = (0 == pkt_idx) ? st_tx_mbuf_get_priv(tx_pkts[0]) : NULL;
+  uint64_t queued_bytes = video_trs_pkts_bytes(tx_pkts, nb_pkts);
   if (s->rtcp_tx[s_port]) mt_mbuf_refcnt_inc_bulk(tx_pkts, nb_pkts);
   uint16_t tx = mt_txq_burst(s->queue[s_port], tx_pkts, nb_pkts);
   if (!tx) {
@@ -225,16 +327,14 @@ static uint16_t video_trs_burst(struct mtl_main_impl* impl,
     rte_pktmbuf_free_bulk(tx_pkts, nb_pkts);
   }
 
-  int pkt_idx = st_tx_mbuf_get_idx(tx_pkts[0]);
   if (0 == pkt_idx) {
-    struct st_frame_trans* frame = st_tx_mbuf_get_priv(tx_pkts[0]);
+    s->trs_frame_started[s_port] = frame;
     if (frame) st20_frame_tx_start(impl, s, s_port, frame);
   }
 
-  for (uint16_t i = 0; i < tx; i++) {
-    s->port_user_stats.common.port[s_port].bytes += tx_pkts[i]->pkt_len;
-    s->port_user_stats.common.port[s_port].packets++;
-  }
+  s->port_user_stats.common.port[s_port].bytes +=
+      video_trs_sent_bytes(queued_bytes, &tx_pkts[tx], (uint16_t)(nb_pkts - tx));
+  s->port_user_stats.common.port[s_port].packets += tx;
 
   return tx;
 }
@@ -247,6 +347,8 @@ static uint16_t video_trs_rl_burst(struct mtl_main_impl* impl,
                                    struct rte_mbuf** tx_pkts, uint16_t nb_pkts) {
   struct video_trs_pkts p;
 
+  if (unlikely(video_trs_link_down(impl, s, s_port, NULL)))
+    return video_trs_link_down_drop(s, tx_pkts, nb_pkts);
   video_trs_pkts_prepare(s, s_port, tx_pkts, nb_pkts, &p);
   uint16_t tx = video_trs_rl_txq_burst(impl, s, s_port, tx_pkts, nb_pkts);
   if (!tx) {
@@ -255,7 +357,7 @@ static uint16_t video_trs_rl_burst(struct mtl_main_impl* impl,
   }
   s->trs_wire_tsc[s_port] =
       RTE_MAX(s->trs_wire_tsc[s_port], s->last_burst_succ_time_tsc[s_port]) +
-      (uint64_t)(tx * s->pacing.trs);
+      st_tx_video_pacing_tx_trs(&s->pacing, tx);
   video_trs_pkts_sent(impl, s, s_port, tx_pkts, nb_pkts, tx, &p);
   return tx;
 }
@@ -269,9 +371,9 @@ static inline int64_t video_trs_rl_pkts_needed(struct mtl_main_impl* impl,
 }
 
 /* warm start for the first packet */
-static void video_trs_rl_warm_up(struct mtl_main_impl* impl,
-                                 struct st_tx_video_session_impl* s,
-                                 enum mtl_session_port s_port) {
+static __attribute__((noinline)) void video_trs_rl_warm_up(
+    struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
+    enum mtl_session_port s_port) {
   struct st_tx_video_pacing* pacing = &s->pacing;
   uint64_t target_tsc = s->trs_target_tsc[s_port];
   struct rte_mbuf* pad = s->pad[s_port][ST20_PKT_TYPE_NORMAL];
@@ -331,8 +433,8 @@ static inline void video_trs_rl_pads_ref(struct st_tx_video_session_impl* s,
 }
 
 /* drops the pads the NIC refused, which wait to retry ahead of packet 0 */
-static inline void video_trs_rl_pads_drop(struct st_tx_video_session_impl* s,
-                                          enum mtl_session_port s_port) {
+static __attribute__((noinline)) void video_trs_rl_pads_drop(
+    struct st_tx_video_session_impl* s, enum mtl_session_port s_port) {
   video_trs_rl_pads_ref(s, s_port, 0, 0, (int16_t)-s->trs_pad_inflight_num[s_port]);
   s->trs_pad_inflight_num[s_port] = 0;
 }
@@ -394,9 +496,9 @@ static inline bool video_trs_rl_fits(const struct st_tx_video_session_impl* s,
  * until its target, or with *again to start over at a later visit, once the pads of a
  * burst stalled past absorb_ns have drained. trs_rl_tail: packet 0 goes with the last
  * burst, sized from trs_rl_drained. */
-static bool video_trs_rl_pre_arm(struct mtl_main_impl* impl,
-                                 struct st_tx_video_session_impl* s,
-                                 enum mtl_session_port s_port, bool* again) {
+static __attribute__((noinline)) bool video_trs_rl_pre_arm(
+    struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
+    enum mtl_session_port s_port, bool* again) {
   struct st_tx_video_pacing* pacing = &s->pacing;
   const struct st_tx_video_rl_plan* plan = &s->rl_plan[s_port];
   uint64_t target_tsc = s->trs_target_tsc[s_port];
@@ -539,10 +641,9 @@ static bool video_trs_rl_pre_arm(struct mtl_main_impl* impl,
  * absorb_ns are not sent: before its target it returns 0 at IDLE, for the caller to hold
  * it, and after it packet 0 goes alone. Returns the pkts sent and sets *pads_tx; refused
  * pads retry ahead of the pkts. */
-static uint16_t video_trs_rl_tail_burst(struct mtl_main_impl* impl,
-                                        struct st_tx_video_session_impl* s,
-                                        enum mtl_session_port s_port, uint64_t target_tsc,
-                                        uint16_t* pads_tx) {
+static __attribute__((noinline)) uint16_t video_trs_rl_tail_burst(
+    struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
+    enum mtl_session_port s_port, uint64_t target_tsc, uint16_t* pads_tx) {
   const struct st_tx_video_rl_plan* plan = &s->rl_plan[s_port];
   struct rte_mbuf* tx_pkts[ST_TX_VIDEO_RL_MAX_PADS_PER_BURST + ST_SESSION_MAX_BULK];
   struct rte_mbuf** pkts = &s->trs_inflight[s_port][s->trs_inflight_idx[s_port]];
@@ -551,6 +652,9 @@ static uint16_t video_trs_rl_tail_burst(struct mtl_main_impl* impl,
   struct video_trs_pkts p;
 
   s->trs_rl_tail[s_port] = false;
+  /* no pads: packet 0 and the pkts behind it go as the NIC took them */
+  if (unlikely(video_trs_link_down(impl, s, s_port, NULL)))
+    return video_trs_link_down_drop(s, pkts, nb_pkts);
   uint64_t now = mt_get_tsc(impl);
   long double drained = RTE_MAX(s->trs_rl_drained[s_port], now - plan->bucket_ns);
 
@@ -600,6 +704,16 @@ static uint16_t video_trs_rl_tail_burst(struct mtl_main_impl* impl,
   return pkts_tx;
 }
 
+/* fmodf(pkt_idx + 1 + pad_interval / 2, pad_interval) < bulk: below 2^28 the double
+ * quotient of two floats truncates to the exact integer part */
+static inline bool video_trs_rl_pad_due(int pkt_idx, float pad_interval, int bulk) {
+  double y = (double)pad_interval;
+  double x = (double)((float)(pkt_idx + 1) + pad_interval * 0.5f);
+  if (unlikely(y <= 0.0 || x / y >= 268435456.0))
+    return fmodf((float)x, pad_interval) < (float)bulk;
+  return (float)(x - __builtin_trunc(x / y) * y) < (float)bulk;
+}
+
 static int video_burst_packet(struct mtl_main_impl* impl,
                               struct st_tx_video_session_impl* s,
                               enum mtl_session_port s_port, struct rte_mbuf** pkts,
@@ -626,7 +740,7 @@ static int video_burst_packet(struct mtl_main_impl* impl,
   }
 
   /* check if it need insert padding packet */
-  if (fmodf(pkt_idx + 1 + pacing->pad_interval / 2, pacing->pad_interval) < bulk) {
+  if (video_trs_rl_pad_due(pkt_idx, pacing->pad_interval, bulk)) {
     rte_mbuf_refcnt_update(s->pad[s_port][ST20_PKT_TYPE_NORMAL], 1);
     tx = video_trs_burst_pad(impl, s, s_port, &s->pad[s_port][ST20_PKT_TYPE_NORMAL], 1);
     if (tx < 1) s->trs_pad_inflight_num[s_port]++;
@@ -664,7 +778,7 @@ static inline void video_trs_rl_set_idle(struct st_tx_video_session_impl* s,
 /* The state a port goes to once the warm-up window of packet 0 opens. Without a plan it
  * sends the warm-up pads and waits for the target. With one it pre-arms the shaper,
  * which then releases packet 0, unless the pre-arm starts over, or fails and it waits. */
-static enum st_tx_video_rl_state video_trs_rl_frame_start(
+static __attribute__((noinline)) enum st_tx_video_rl_state video_trs_rl_frame_start(
     struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
     enum mtl_session_port s_port, bool* again) {
   *again = false;
@@ -679,10 +793,30 @@ static enum st_tx_video_rl_state video_trs_rl_frame_start(
   return ST_TX_VIDEO_RL_STATE_IDLE;
 }
 
+static __attribute__((noinline)) int video_trs_rl_retry_pads(
+    struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
+    enum mtl_session_port s_port, int* ret_status) {
+  struct rte_mbuf* pads[ST_TX_VIDEO_RL_MAX_PADS_PER_BURST];
+  unsigned int n = s->rl_plan[s_port].armed
+                       ? RTE_MIN(s->trs_pad_inflight_num[s_port],
+                                 (unsigned int)ST_TX_VIDEO_RL_MAX_PADS_PER_BURST)
+                       : 1;
+  dbg("%s(%d), inflight padding pkts %d\n", __func__, s->idx,
+      s->trs_pad_inflight_num[s_port]);
+  for (unsigned int i = 0; i < n; i++) pads[i] = s->pad[s_port][ST20_PKT_TYPE_NORMAL];
+  unsigned int tx = video_trs_burst_pad(impl, s, s_port, pads, n);
+  s->trs_pad_inflight_num[s_port] -= tx;
+  if (tx > 0) {
+    *ret_status = 1;
+    return MTL_TASKLET_HAS_PENDING;
+  }
+  *ret_status = -STI_RLTRS_BURST_PAD_INFLIGHT_FAIL;
+  return MTL_TASKLET_ALL_DONE;
+}
+
 static int _video_trs_rl_tasklet(struct mtl_main_impl* impl,
                                  struct st_tx_video_session_impl* s,
-                                 enum mtl_session_port s_port, bool second,
-                                 int* ret_status) {
+                                 enum mtl_session_port s_port, int* ret_status) {
   unsigned int bulk = s->bulk;
   struct rte_ring* ring = s->ring[s_port];
   int idx = s->idx;
@@ -723,15 +857,14 @@ static int _video_trs_rl_tasklet(struct mtl_main_impl* impl,
 
   uint64_t target_tsc = s->trs_target_tsc[s_port];
   if (s->rl_state[s_port] == ST_TX_VIDEO_RL_STATE_WAIT_WARMUP) {
-    uint64_t warmup_ns = s->pacing.warm_pkts * s->pacing.trs;
+    uint64_t warmup_ns = st_tx_video_pacing_warmup_ns(&s->pacing);
     uint64_t warmup_tsc = target_tsc > warmup_ns ? target_tsc - warmup_ns : 0;
     int tasklet_ret;
     uint64_t now = mt_get_tsc(impl);
-    if (!video_trs_rl_target_reached(impl, s, now, warmup_tsc, ret_status,
-                                     &tasklet_ret)) {
-      video_trs_rl_reclaim(impl, s, s_port, now);
+    /* also as the window opens: a due batch goes ahead of the pre-arm's pads */
+    video_trs_rl_reclaim(impl, s, s_port, now);
+    if (!video_trs_rl_target_reached(impl, s, now, warmup_tsc, ret_status, &tasklet_ret))
       return tasklet_ret;
-    }
     bool again;
     s->rl_state[s_port] = video_trs_rl_frame_start(impl, s, s_port, &again);
     if (again) {
@@ -741,25 +874,8 @@ static int _video_trs_rl_tasklet(struct mtl_main_impl* impl,
   }
 
   /* check if any padding inflight pkts in transmitter */
-  if (s->trs_pad_inflight_num[s_port] > 0) {
-    struct rte_mbuf* pads[ST_TX_VIDEO_RL_MAX_PADS_PER_BURST];
-    n = s->rl_plan[s_port].armed
-            ? RTE_MIN(s->trs_pad_inflight_num[s_port],
-                      (unsigned int)ST_TX_VIDEO_RL_MAX_PADS_PER_BURST)
-            : 1;
-    dbg("%s(%d), inflight padding pkts %d\n", __func__, idx,
-        s->trs_pad_inflight_num[s_port]);
-    for (unsigned int i = 0; i < n; i++) pads[i] = s->pad[s_port][ST20_PKT_TYPE_NORMAL];
-    tx = video_trs_burst_pad(impl, s, s_port, pads, n);
-    s->trs_pad_inflight_num[s_port] -= tx;
-    if (tx > 0) {
-      *ret_status = 1;
-      return MTL_TASKLET_HAS_PENDING;
-    } else {
-      *ret_status = -STI_RLTRS_BURST_PAD_INFLIGHT_FAIL;
-      return MTL_TASKLET_ALL_DONE;
-    }
-  }
+  if (unlikely(s->trs_pad_inflight_num[s_port] > 0))
+    return video_trs_rl_retry_pads(impl, s, s_port, ret_status);
 
   if (s->rl_state[s_port] == ST_TX_VIDEO_RL_STATE_WAIT_TARGET) {
     int tasklet_ret;
@@ -797,7 +913,7 @@ static int _video_trs_rl_tasklet(struct mtl_main_impl* impl,
       s->trs_target_tsc[s_port] = 0;
       s->trs_wire_tsc[s_port] =
           RTE_MAX(s->trs_wire_tsc[s_port],
-                  RTE_MAX(target_tsc, back) + (uint64_t)(tx * s->pacing.trs));
+                  RTE_MAX(target_tsc, back) + st_tx_video_pacing_tx_trs(&s->pacing, tx));
     }
     s->trs_inflight_num[s_port] -= tx;
     s->trs_inflight_idx[s_port] += tx;
@@ -815,9 +931,9 @@ static int _video_trs_rl_tasklet(struct mtl_main_impl* impl,
   struct rte_mbuf* pkts[ST_SESSION_MAX_BULK] = {NULL};
   n = mt_rte_ring_sc_dequeue_bulk(ring, (void**)&pkts[0], bulk, NULL);
   if (n == 0) {
-    /* behind the first call's burst, reclaim only for a batch due within a tick of it */
-    if (!second || s->trs_reclaim_tsc[s_port] <=
-                       s->last_burst_succ_time_tsc[s_port] + ST_TX_VIDEO_RL_TICK_NS)
+    /* reclaim only for a batch due when the transmitter call began; the port's next NIC
+     * call takes one due since */
+    if (s->trs_reclaim_tsc[s_port] <= s->mgr->visit_tsc)
       video_trs_rl_reclaim_idle(impl, s, s_port);
     *ret_status = -STI_RLTRS_DEQUEUE_FAIL;
     return MTL_TASKLET_ALL_DONE;
@@ -851,6 +967,8 @@ static int _video_trs_rl_tasklet(struct mtl_main_impl* impl,
     uint64_t target_tsc = st_tx_mbuf_get_tsc(pkts[valid_bulk]);
     dbg("%s(%d), first pkt, ts cur %" PRIu64 " target %" PRIu64 "\n", __func__, idx,
         cur_tsc, target_tsc);
+    /* before its pads: this frame start may end the drop after a link up */
+    video_trs_link_down(impl, s, s_port, pkts[valid_bulk]);
     s->trs_rl_pads_end[s_port] = 0;
     if (likely(cur_tsc < target_tsc || s->trs_inflight_num2[s_port])) {
       unsigned int i;
@@ -896,14 +1014,14 @@ static int video_trs_rl_tasklet(struct mtl_main_impl* impl,
   int pending = MTL_TASKLET_ALL_DONE;
   int ret_status = 0;
 
-  pending += _video_trs_rl_tasklet(impl, s, s_port, false, &ret_status);
+  pending += _video_trs_rl_tasklet(impl, s, s_port, &ret_status);
   /*
    * Try to burst pkts again for the performance, in this way nic tx get double
    * bulk since tx pkt is in critical path
    */
   if (ret_status > 0) {
     ret_status = 0;
-    pending += _video_trs_rl_tasklet(impl, s, s_port, true, &ret_status);
+    pending += _video_trs_rl_tasklet(impl, s, s_port, &ret_status);
   }
   s->stat_trs_ret_code[s_port] = ret_status;
   return pending;
@@ -1017,6 +1135,20 @@ static int video_trs_tsc_tasklet(struct mtl_main_impl* impl,
   return MTL_TASKLET_HAS_PENDING;
 }
 
+/* TSN launch-time burst: record the last queued packet's launch TSC before the NIC owns
+ * the mbuf so tv_link_up_drain_tsc() waits past its hardware launch time. */
+static inline uint16_t video_trs_tsn_burst(struct mtl_main_impl* impl,
+                                           struct st_tx_video_session_impl* s,
+                                           enum mtl_session_port s_port,
+                                           struct rte_mbuf** tx_pkts, uint16_t nb_pkts) {
+  uint64_t last_tsc = st_tx_mbuf_get_tsc(tx_pkts[nb_pkts - 1]);
+  uint16_t tx = video_trs_burst(impl, s, s_port, tx_pkts, nb_pkts);
+  if (tx && likely(!s->tx_link[s_port].down && !s->trs_link_resume_tsc[s_port]) &&
+      last_tsc > s->trs_wire_tsc[s_port])
+    s->trs_wire_tsc[s_port] = last_tsc;
+  return tx;
+}
+
 static int video_trs_launch_time_tasklet(struct mtl_main_impl* impl,
                                          struct st_tx_video_session_impl* s,
                                          enum mtl_session_port s_port) {
@@ -1031,9 +1163,9 @@ static int video_trs_launch_time_tasklet(struct mtl_main_impl* impl,
 
   /* check if any inflight pkts in transmitter */
   if (s->trs_inflight_num[s_port] > 0) {
-    tx = video_trs_burst(impl, s, s_port,
-                         &s->trs_inflight[s_port][s->trs_inflight_idx[s_port]],
-                         s->trs_inflight_num[s_port]);
+    tx = video_trs_tsn_burst(impl, s, s_port,
+                             &s->trs_inflight[s_port][s->trs_inflight_idx[s_port]],
+                             s->trs_inflight_num[s_port]);
 
     s->trs_inflight_num[s_port] -= tx;
     s->trs_inflight_idx[s_port] += tx;
@@ -1077,7 +1209,7 @@ static int video_trs_launch_time_tasklet(struct mtl_main_impl* impl,
       *RTE_MBUF_DYNFIELD(pkts[i], inf->tx_dynfield_offset, uint64_t*) = target_ptp;
     }
 
-    tx = video_trs_burst(impl, s, s_port, &pkts[0], valid_bulk);
+    tx = video_trs_tsn_burst(impl, s, s_port, &pkts[0], valid_bulk);
 
     if (tx < valid_bulk) {
       unsigned int remaining = valid_bulk - tx;
@@ -1247,6 +1379,7 @@ static int video_trs_rl_release(struct mtl_main_impl* impl,
             trs->locked_tsc, video_trs_rl_pkt0_first(trs->pkt0_tsc, trs->blocked_tsc));
       continue;
     }
+    if (!s->active) continue;
     for (int s_port = 0; s_port < s->ops.num_port; s_port++) {
       uint64_t target = video_trs_rl_pkt0_tsc(s, s_port);
       /* Nothing of the ports after a refused one goes ahead of its retry, in its
@@ -1275,14 +1408,19 @@ static int video_trs_rl_release(struct mtl_main_impl* impl,
   return pending;
 }
 
-/* An RL port mid-frame whose last call sent pkts and whose NIC TX queue holds less than
- * the scheduler may be away, mt_sch_schedule_ns(). */
+/* An RL port mid-frame whose last call sent pkts, with pkts or pads left to send (a
+ * catch-up cannot top up one with none), and whose NIC TX queue holds less than the
+ * scheduler may be away, mt_sch_schedule_ns(). */
 static bool video_trs_rl_short(struct mtl_main_impl* impl,
                                struct st_tx_video_session_impl* s, int s_port) {
+  if (s->tx_link[s_port].down || s->trs_link_resume_tsc[s_port]) return false;
   if (s->pacing_way[s_port] != ST21_TX_PACING_WAY_RL || s->stat_trs_ret_code[s_port] <= 0)
     return false;
   if (s->s_type == MT_ST22_HANDLE_TX_VIDEO ||
       s->rl_state[s_port] != ST_TX_VIDEO_RL_STATE_IDLE || s->trs_target_tsc[s_port])
+    return false;
+  if (!s->trs_inflight_num[s_port] && !s->trs_inflight_num2[s_port] &&
+      !s->trs_pad_inflight_num[s_port] && rte_ring_empty(s->ring[s_port]))
     return false;
   return s->trs_wire_tsc[s_port] <
          s->last_burst_succ_time_tsc[s_port] + mt_sch_schedule_ns(impl);
@@ -1293,7 +1431,7 @@ static bool video_trs_rl_short(struct mtl_main_impl* impl,
 static inline uint64_t video_trs_rl_near_tsc(const struct st_tx_video_session_impl* s,
                                              int s_port) {
   uint64_t target = s->trs_target_tsc[s_port];
-  uint64_t window = (uint64_t)(2 * s->pacing.warm_pkts * s->pacing.trs);
+  uint64_t window = st_tx_video_pacing_near_lead_ns(&s->pacing);
   return target > window ? target - window : 0;
 }
 
@@ -1311,13 +1449,13 @@ static int video_trs_rl_catch_up(struct mtl_main_impl* impl,
     more = false;
     for (int sidx = 0; sidx < mgr->max_idx; sidx++) {
       struct st_tx_video_session_impl* s = tx_video_session_dp_get(mgr, sidx);
-      if (!s) continue;
+      if (!s || !s->active) continue;
       for (int s_port = 0; s_port < s->ops.num_port; s_port++) {
         /* as in the release scans, skip the ports after a refused one */
         if (!blocked && s->queue[s_port] && !s->tx_queue_recovery_pending[s_port] &&
             video_trs_rl_short(impl, s, s_port)) {
           int ret_status = 0;
-          pending += _video_trs_rl_tasklet(impl, s, s_port, false, &ret_status);
+          pending += _video_trs_rl_tasklet(impl, s, s_port, &ret_status);
           s->stat_trs_ret_code[s_port] = ret_status;
           if (ret_status > 0) more = true;
           if (s->trs_target_tsc[s_port])
@@ -1348,15 +1486,18 @@ static int video_trs_tasklet_handler(void* priv) {
   trs->pkt0_tsc = video_trs_rl_pkt0_first(trs->pkt0_tsc, trs->locked_tsc);
   trs->locked_tsc = 0;
   for (sidx = 0; sidx < mgr->max_idx; sidx++) {
-    pending += video_trs_rl_release(impl, trs, sidx);
+    /* a scan with no target held or blocked returns at once: skip the call */
+    if (trs->pkt0_tsc || trs->blocked_tsc)
+      pending += video_trs_rl_release(impl, trs, sidx);
     s = tx_video_session_dp_get(mgr, sidx);
-    if (!s) continue;
+    if (!s || !s->active) continue;
 
     for (s_port = 0; s_port < s->ops.num_port; s_port++) {
       if (!s->queue[s_port]) continue;
       if (s->tx_queue_recovery_pending[s_port]) {
         s->tx_queue_recovery_pending[s_port] = false;
         st20_tx_queue_fatal_error(impl, s, s_port);
+        if (!s->active) break;
         continue;
       }
       pending += s->pacing_tasklet_func[s_port](impl, s, s_port);
@@ -1374,7 +1515,8 @@ static int video_trs_tasklet_handler(void* priv) {
     }
     video_trs_rl_note_refused(mgr, sidx, s);
   }
-  pending += video_trs_rl_release(impl, trs, mgr->max_idx);
+  if (trs->pkt0_tsc || trs->blocked_tsc)
+    pending += video_trs_rl_release(impl, trs, mgr->max_idx);
   if (catch_up) pending += video_trs_rl_catch_up(impl, mgr, near_tsc);
   /* the scans publish the slot of each session they reach, as the visits do */
   tx_video_session_dp_done(mgr);

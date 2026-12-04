@@ -418,6 +418,13 @@ static int tx_st20p_convert_dump(void* priv) {
   return 0;
 }
 
+/* rfc4175 uses packed format */
+static size_t tx_st20p_wire_linesize(const struct st20p_tx_ops* ops,
+                                     enum st_frame_fmt fmt) {
+  return RTE_MAX((size_t)ops->transport_linesize,
+                 st_frame_least_linesize(fmt, ops->width, 0));
+}
+
 static int tx_st20p_create_transport(struct mtl_main_impl* impl, struct st20p_tx_ctx* ctx,
                                      struct st20p_tx_ops* ops) {
   int idx = ctx->idx;
@@ -508,9 +515,7 @@ static int tx_st20p_create_transport(struct mtl_main_impl* impl, struct st20p_tx
     frames[i].dst.data_size = frames[i].dst.buffer_size;
     frames[i].dst.width = ops->width;
     frames[i].dst.height = ops->height;
-    frames[i].dst.linesize[0] = /* rfc4175 uses packed format */
-        RTE_MAX(ops->transport_linesize,
-                st_frame_least_linesize(frames[i].dst.fmt, frames[i].dst.width, 0));
+    frames[i].dst.linesize[0] = tx_st20p_wire_linesize(ops, frames[i].dst.fmt);
     frames[i].dst.priv = &frames[i];
 
     frames[i].convert_frame.src = &frames[i].src;
@@ -659,10 +664,36 @@ static int tx_st20p_get_converter(struct mtl_main_impl* impl, struct st20p_tx_ct
 }
 
 static int tx_st20p_init_nt_scratch(struct st20p_tx_ctx* ctx, struct st20p_tx_ops* ops) {
-  if (ops->flags & ST20P_TX_FLAG_DISABLE_NT_CONVERT) return 0;
+  if (!mt_spr_tuning(ctx->impl) || ops->flags & ST20P_TX_FLAG_DISABLE_NT_CONVERT)
+    return 0;
   return st_frame_nt_scratch_init(&ctx->nt_scratch, ctx->internal_converter,
                                   st_frame_fmt_from_transport(ops->transport_fmt),
                                   ops->width, ctx->socket_id);
+}
+
+/* allocated once, by the first st20p_tx_convert_block() that holds the scratch claim */
+static void tx_st20p_block_scratch(struct st20p_tx_ctx* ctx,
+                                   const struct st_frame_converter* converter,
+                                   enum st_frame_fmt wire_fmt) {
+  struct st_frame_nt_scratch* s = &ctx->nt_scratch;
+  struct st_frame_nt_scratch block;
+  uint32_t idle = 0;
+
+  if (!atomic_compare_exchange_strong_explicit(&s->busy, &idle, 1, memory_order_acquire,
+                                               memory_order_relaxed))
+    return;
+  if (!s->buf && !ctx->block_scratch_failed) {
+    if (st_frame_nt_scratch_init(&block, converter, wire_fmt, ctx->ops.width,
+                                 ctx->socket_id) < 0) {
+      ctx->block_scratch_failed = true;
+      warn("%s(%d), no NT scratch, st20p_tx_convert_block() uses ordinary stores\n",
+           __func__, ctx->idx);
+    } else {
+      s->buf = block.buf;
+      s->size = block.size;
+    }
+  }
+  atomic_store_explicit(&s->busy, 0, memory_order_release);
 }
 
 static int tx_st20p_stat(void* priv) {
@@ -1040,6 +1071,95 @@ int st20p_tx_put_ext_frame(st20p_tx_handle handle, struct st_frame* frame,
 
   dbg("%s(%d), frame %u succ\n", __func__, idx, producer_idx);
   ret = 0;
+out:
+  MT_HANDLE_RELEASE(ctx);
+  return ret;
+}
+
+int st20p_tx_convert_block(st20p_tx_handle handle, struct st_frame* frame,
+                           const struct st_frame* src_block, uint32_t dst_line,
+                           uint32_t nb_lines) {
+  struct st20p_tx_ctx* ctx = handle;
+  int idx = ctx->idx;
+  struct st20p_tx_frame* framebuff;
+  struct st_frame_converter converter;
+  struct st_frame src, dst;
+  int ret;
+
+  MT_HANDLE_GUARD(ctx, MT_ST20_HANDLE_PIPELINE_TX, -EIO);
+
+  if (!ctx->derive || ctx->ops.flags & ST20P_TX_FLAG_EXT_FRAME) {
+    err("%s(%d), only for a session that converts nothing, without ext frame\n", __func__,
+        idx);
+    ret = -EIO;
+    goto out;
+  }
+  /* priv is app-visible: it must be one of the session's own frames before any use */
+  framebuff = frame ? frame->priv : NULL;
+  uintptr_t off = (uintptr_t)framebuff - (uintptr_t)ctx->framebuffs;
+  if (!framebuff || (uintptr_t)framebuff < (uintptr_t)ctx->framebuffs ||
+      off >= sizeof(*framebuff) * ctx->framebuff_cnt || off % sizeof(*framebuff) ||
+      framebuff != &ctx->framebuffs[framebuff->idx]) {
+    err("%s(%d), not a frame of this session\n", __func__, idx);
+    ret = -EINVAL;
+    goto out;
+  }
+  /* the frame struct is the app's to edit: take the geometry from the session */
+  const uint32_t width = ctx->ops.width;
+  const uint32_t data_height =
+      ctx->ops.interlaced ? ctx->ops.height / 2 : ctx->ops.height;
+  const enum st_frame_fmt wire_fmt = st_frame_fmt_from_transport(ctx->ops.transport_fmt);
+  if (!src_block || src_block->width != width || !nb_lines || dst_line >= data_height ||
+      nb_lines > data_height - dst_line) {
+    err("%s(%d), invalid block or lines %u+%u\n", __func__, idx, dst_line, nb_lines);
+    ret = -EINVAL;
+    goto out;
+  }
+  if (ST20P_TX_FRAME_IN_USER !=
+      atomic_load_explicit(&framebuff->stat, memory_order_acquire)) {
+    err("%s(%d), frame %u not in user\n", __func__, idx, framebuff->idx);
+    ret = -EIO;
+    goto out;
+  }
+  if (st_frame_get_converter(src_block->fmt, wire_fmt, &converter) < 0) {
+    ret = -ENOTSUP; /* st_frame_get_converter() logged it */
+    goto out;
+  }
+  if (!st_frame_nt_supported(&converter, width)) {
+    err("%s(%d), source fmt %s at width %u not supported\n", __func__, idx,
+        st_frame_fmt_name(src_block->fmt), width);
+    ret = -ENOTSUP;
+    goto out;
+  }
+  for (uint8_t plane = 0; plane < st_frame_fmt_planes(src_block->fmt); plane++) {
+    if (!src_block->addr[plane] ||
+        src_block->linesize[plane] <
+            st_frame_least_linesize(src_block->fmt, width, plane)) {
+      err("%s(%d), invalid plane %u of the block\n", __func__, idx, plane);
+      ret = -EINVAL;
+      goto out;
+    }
+  }
+  uint8_t* wire_addr = st20_tx_get_framebuffer(ctx->transport, framebuff->idx);
+  if (!wire_addr) {
+    err("%s(%d), no transport frame %u\n", __func__, idx, framebuff->idx);
+    ret = -EIO;
+    goto out;
+  }
+  const size_t wire_linesize = tx_st20p_wire_linesize(&ctx->ops, wire_fmt);
+
+  src = *src_block;
+  dst = framebuff->dst;
+  src.interlaced = dst.interlaced = false;
+  src.height = dst.height = nb_lines;
+  dst.fmt = wire_fmt;
+  dst.width = width;
+  dst.linesize[0] = wire_linesize;
+  dst.addr[0] = wire_addr + wire_linesize * dst_line;
+  if (!ctx->nt_scratch.buf && !ctx->block_scratch_failed && mt_spr_tuning(ctx->impl) &&
+      !(ctx->ops.flags & ST20P_TX_FLAG_DISABLE_NT_CONVERT))
+    tx_st20p_block_scratch(ctx, &converter, wire_fmt);
+  ret = st_frame_convert_nt(&converter, &ctx->nt_scratch, &src, &dst);
 out:
   MT_HANDLE_RELEASE(ctx);
   return ret;

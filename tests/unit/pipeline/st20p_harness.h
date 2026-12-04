@@ -68,6 +68,10 @@ void ut20p_ctx_set_internal_converter(ut20p_ctx* ctx);
 int ut20p_ctx_set_converting_frames(ut20p_ctx* ctx, enum st_frame_fmt output_fmt,
                                     uint32_t width, uint32_t height, uint32_t flags);
 
+/** The instance's Sapphire Rapids tuning, on in a new ctx. Call before
+ * ut20p_ctx_set_converting_frames() or ut20p_ctx_enable_pkt_convert(). */
+void ut20p_ctx_set_spr_tuning(ut20p_ctx* ctx, bool spr_tuning);
+
 /** Bytes of the session's NT scratch, 0 when it has none. */
 size_t ut20p_nt_scratch_size(const ut20p_ctx* ctx);
 
@@ -106,6 +110,18 @@ int ut20p_ctx_enable_pkt_convert(ut20p_ctx* ctx, enum st_frame_fmt output_fmt,
 
 /** Route st20_rx_put_framebuff() to put(arg, frame); NULL makes it a no-op again. */
 void ut20p_set_put_framebuff(int (*put)(void* arg, void* frame), void* arg);
+
+/** pg_cnt pgroups of payload through the per-packet converter, at row and pixel offset
+ * of the frame at timestamp: 0 or its error. */
+int ut20p_pkt_convert(ut20p_ctx* ctx, void* payload, uint16_t row, uint16_t offset,
+                      uint16_t pg_cnt, uint32_t timestamp);
+/** The frame converting the frame at timestamp, NULL if none. */
+struct st_frame* ut20p_pkt_convert_dst(ut20p_ctx* ctx, uint32_t timestamp);
+/** The per-packet convert stage, NULL if per-packet convert stores straight. */
+void* ut20p_pkt_stage(ut20p_ctx* ctx);
+/** Whether the build gives per-packet convert a stage: SSE2 and enable_rx_video_nt_store.
+ */
+bool ut20p_pkt_stage_built(void);
 
 /** Clear ctx->ready, or set it as st20p_rx_create() does once the transport exists. */
 void ut20p_set_ready(ut20p_ctx* ctx, bool ready);
@@ -172,6 +188,13 @@ st20p_rx_handle ut20p_handle(ut20p_ctx* ctx);
 
 /** Force ctx->lc_destroying, as a *_free() in progress sets it. */
 void ut20p_force_destroying(ut20p_ctx* ctx);
+/** Whether a *_free() began to destroy ctx. */
+bool ut20p_destroying(const ut20p_ctx* ctx);
+
+/** Point the pipeline at transport instead of its stub. */
+void ut20p_set_transport(ut20p_ctx* ctx, st20_rx_handle transport);
+/** The result of the stubbed st20_rx_get/reset_session_stats(), 0 by default. */
+void ut20p_set_transport_stats_ret(int ret);
 
 #ifdef __cplusplus
 }

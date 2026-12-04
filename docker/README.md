@@ -17,12 +17,12 @@ The default variant is `ubuntu22`.
 
 Each Dockerfile has two stages:
 
-- The `builder` stage installs build tools, builds dependencies, and runs unit tests.
+- The `builder` stage runs `script/mtl_install.sh`, as the [Build Guide](../doc/getting_started/build.md#quick-start-one-command) does on a host: the build packages, DPDK, AF_XDP where the table says so, MTL, and the unit tests. On Rocky Linux, `dnf` installs the packages.
 - The `final` stage contains the runtime packages, MTL files, and test tools.
 
 ## Prepare the Host
 
-Follow the [run guide](../doc/run.md) before you start a container.
+Set up the host before you start a container: `mtl_host_setup` does it, as [The Host Setup](../doc/getting_started/run.md#1-the-host-setup) of the run guide tells. `mtl_host_setup --check` shows the state.
 
 The host must provide these resources:
 
@@ -31,7 +31,7 @@ The host must provide these resources:
 - VFIO access for DPDK
 - The MTL Manager socket, when you use MTL Manager
 
-Start MTL Manager as described in the [MTL Manager guide](../manager/README.md).
+`mtl_host_setup` runs MTL Manager as the service `mtl-manager.service`. Without the service, start MTL Manager as described in the [MTL Manager guide](../manager/README.md).
 
 ## Build an Image
 

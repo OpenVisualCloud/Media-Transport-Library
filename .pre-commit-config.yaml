@@ -10,7 +10,7 @@
 #   .github/workflows/cicd-pr-check.yml  CI, orchestration only
 #
 # This file decides *which tool, which version, which arguments, which files*.
-# Rule *content* lives in .github/linters/. See doc/coding_standard.md for the
+# Rule *content* lives in .github/linters/. See doc/development/coding_standard.md for the
 # parity table recording what each check replaced and what is still enforced by
 # the residual super-linter job.
 #
@@ -28,7 +28,7 @@ default_stages: [pre-commit, pre-merge-commit]
 # which is not a pin at all: markdownlint-cli 0.49 needs Node 20 or newer just to
 # parse its own source, so a host on 18 got a crash where CI got a clean run.
 default_language_version:
-  node: "22.23.4"
+  node: "22.23.5"
 minimum_pre_commit_version: "3.5.0"
 
 # patches/ is a vendored third-party patch series: not ours to format, and
@@ -62,7 +62,7 @@ repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
     hooks:
-      # doc/coding_standard.md §2.1 and §6.2 hinge on .clang-format being a real
+      # doc/development/coding_standard.md §2.1 and §6.2 hinge on .clang-format being a real
       # file: a Windows checkout without symlink support materializes a symlink
       # as a text file, clang-format then finds no configuration and falls back
       # to plain LLVM style -- a whole-tree reformat waiting to happen. This is
@@ -73,7 +73,7 @@ repos:
       # Not hypothetical. `patches/dpdk/26.03/0012-net-ice-e830:-use-direct-\
       # MMIO-for-PHC-update.patch` carried a colon, which is illegal on Windows,
       # so `git checkout` there died with "error: invalid path" and exit 128 --
-      # the whole repository was uncheckoutable on a platform doc/coding_standard.md
+      # the whole repository was uncheckoutable on a platform doc/development/coding_standard.md
       # §6 claims to support, and the Windows CI job could never have gone green.
       # The file is renamed in this commit. This hook is what keeps it renamed.
       - id: check-illegal-windows-names
@@ -149,7 +149,7 @@ repos:
         args: [--config, .github/linters/.flake8]
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.1
+    rev: v0.17.6
     hooks:
       # ruff-check, not the legacy `ruff` alias, which still exists but is
       # documented as deprecated.
@@ -186,7 +186,7 @@ repos:
 
   # ----------------------------------------------------------------- Markdown
   - repo: https://github.com/igorshubovych/markdownlint-cli
-    rev: v0.49.1
+    rev: v0.50.1
     hooks:
       - id: markdownlint-fix
         args: [--config, .github/linters/.markdown-lint.yml]
@@ -221,7 +221,7 @@ repos:
       # staged diff and ignores the file list entirely. That is the right check
       # for a commit hook and a no-op for --all-files, where nothing is staged.
       # Whole-tree and pull-request secret scanning therefore stays in CI --
-      # VALIDATE_GITLEAKS in the residual job. See doc/coding_standard.md §4.
+      # VALIDATE_GITLEAKS in the residual job. See doc/development/coding_standard.md §4.
       #
       # This is also the one language: golang hook we accept, and only because
       # pre-commit downloads the Go toolchain itself; contrast actionlint above.
@@ -238,7 +238,7 @@ repos:
       - id: check-path-filters
         name: check-path-filters (CI path filters)
         language: python
-        additional_dependencies: [pyyaml==6.0.3]
+        additional_dependencies: [pyyaml==6.0.4]
         entry: python .github/scripts/ci/lint/check-path-filters.py
         always_run: true
         pass_filenames: false
@@ -262,7 +262,7 @@ repos:
         types: [markdown]
         entry: textlint --config .github/linters/.textlintrc --fix
         additional_dependencies:
-          - textlint@15.8.0
+          - textlint@16.1.4
           - textlint-rule-terminology@4.0.1
           - textlint-filter-rule-comments@1.3.0
 
@@ -280,10 +280,10 @@ repos:
       # git commit-msg hook (installed via default_install_hook_types above)
       # fires it locally on every `git commit`; cicd-pr-check.yml runs
       # commit-check/commit-check-action with the same .github/cchk.toml rules
-      # over each commit a pull request adds. See doc/coding_standard.md §7.
+      # over each commit a pull request adds. See doc/development/coding_standard.md §7.
       - id: commit-check
         name: commit-check (commit message style)
         language: python
-        additional_dependencies: [commit-check==2.24.2]
+        additional_dependencies: [commit-check==2.25.0]
         entry: commit-check -c .github/cchk.toml --message
         stages: [commit-msg]

@@ -423,6 +423,19 @@ enum mtl_init_flag {
   MTL_FLAG_DEDICATED_SYS_LCORE = (MTL_BIT64(20)),
   /** not bind all MTL threads to NIC numa socket */
   MTL_FLAG_NOT_BIND_NUMA = (MTL_BIT64(21)),
+  /**
+   * Use the Sapphire Rapids tuning on any CPU: non-temporal stores in the st20p
+   * conversions. By default MTL uses it only on Sapphire, Emerald and Granite Rapids
+   * Xeons and on Intel CPUs of family 19 and later; all other CPUs, the E-core Xeons
+   * Sierra Forest and Clearwater Forest included, go without; section 6 of
+   * doc/performance/performance.md lists the CPU families it is intended for.
+   * ST20P_TX_FLAG_DISABLE_NT_CONVERT and ST20P_RX_FLAG_DISABLE_NT_CONVERT still turn the
+   * conversion stores off per session. mtl_init fails if MTL_FLAG_SPR_TUNING_OFF is set
+   * too.
+   */
+  MTL_FLAG_SPR_TUNING_ON = (MTL_BIT64(22)),
+  /** Never use the Sapphire Rapids tuning of MTL_FLAG_SPR_TUNING_ON, on any CPU. */
+  MTL_FLAG_SPR_TUNING_OFF = (MTL_BIT64(23)),
 
   /**
    * use thread for cni message handling
@@ -663,6 +676,24 @@ struct mtl_init_params {
   /**
    * Optional. Number of receive descriptors for each NIC RX queue, 0 means determined by
    * lib. It will affect the memory usage and the performance.
+   * The lib default on ice/iavf ports is the largest power of 2 from 1024 to 2048 at
+   * which the RX mbufs of this process's RX queues on the port's NUMA socket fit in 3/4
+   * of its L3, and 1024 when less fits. It is 2048 on other drivers, with
+   * MTL_FLAG_TASKLET_THREAD, with MTL_FLAG_SHARED_RX_QUEUE or a shared RSS mode, or when
+   * the L3 size is unknown or the L3 covers only part of the node's CPUs. On SNC, where
+   * the L3 spans more CPUs than the node, the node counts its CPUs' share of it. In a VM,
+   * and on CPUs other than x86 where DPDK cannot tell a VM, the L3 size counts as
+   * unknown, as a hypervisor may make it up. Audio and ancillary sessions count as RX
+   * queues. The ring also sets how frame-level ST20 RX sessions without a DMA dev pack:
+   * 11 per scheduler when, on every port of the session, the rule above applies, the RX
+   * mbufs of a 1024 ring on the socket's RX queues fit the whole L3, and the ring, the
+   * default or this one, has 512 to 1024 descriptors; else 8. A 1024 ring holds about
+   * 4 ms of a 1080p59.94 session's packets but about 1 ms of a 2160p59.94 one, and less
+   * at higher frame rates; an ST20 RX session warns at create for each DPDK port whose
+   * ring holds less than 0.75 ms of its packets, unless it auto-detects the format. Where
+   * UHD or high frame rate sessions run on cores that are not isolated, setting 2048
+   * gives them more margin against a scheduler stall, at the cost of more L3 misses on a
+   * socket with many RX queues and of packing 8 per scheduler.
    */
   uint16_t nb_rx_desc;
 

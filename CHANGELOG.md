@@ -1,11 +1,34 @@
 # Changelog
 
+* script: `mtl_host_setup` sets up the runtime one time and for each boot: the IOMMU on the kernel command-line, VFIO access, 2 MiB hugepages, the NIC ports (`mtl-ports.service`) and `mtl-manager.service`; `mtl_install.sh --quickstart` runs it with `MTL_PORTS`
+* script: `mtl_build_drivers.sh` adds a kernel hook that builds `ice` for each new kernel; `doc/getting_started/nic_drivers.md` replaces the two E800 driver pages
+* script: `mtl_install.sh --quickstart` sets up a new Ubuntu host in one command: packages, DPDK, the NIC drivers and MTL. `mtl_build_drivers.sh` also installs the in-tree `ixgbe` (E610, X540, X550). The Docker images build with `mtl_install.sh`
+* script: deprecated: each old script name of `script/` (`nicctl.sh`, `build_dpdk.sh`, `common.sh`, ...) stays for two releases as a stub that warns on stderr and runs the `mtl_` script with the same arguments and exit code. `script/README.md` "Old names" lists each pair
+* script: `mtl_build_ffmpeg_plugin.sh` stops before the install when the prefix holds the libraries of another FFmpeg release with the same major versions, such as an FFmpeg 7.1 of the user in `/usr/local`: `ldconfig` selected those, and the installed FFmpeg 7.0 had no MTL device. Use `-p` for another directory
+* build.sh: when `pkg-config` gives a DPDK other than the DPDK of `versions.env` (a `PKG_CONFIG_PATH` that names another DPDK, or the DPDK package of the distribution), a warning before the build and again at the end names that DPDK, its `libdpdk.pc` directory and the fix
+* dev: on an SNC host, where the L3 spans more CPUs than the NUMA node, the node counts its CPUs' share of that L3 for the RX ring default and the 11-a-scheduler RX packing, half on SNC2; an L3 that holds only part of the node's CPUs, as an AMD CCD's, still counts as unknown
+* st20 RX: a frame-level session without a DMA dev packs 11 per scheduler instead of 8 when each of its ports is an ice/iavf port with dedicated RX queues and cpus (no `MTL_FLAG_SHARED_RX_QUEUE`, shared RSS or `MTL_FLAG_TASKLET_THREAD`) on a known L3 that holds a 1024 ring's RX mbufs on every RX queue of its NUMA socket, and has an RX ring, default or user, of 512 to 1024; other sessions keep 8
+* dev: in a VM (`rte_hypervisor_get()`), and on CPUs other than x86 where DPDK cannot tell, the L3 counts as unknown, so an ice/iavf port there keeps the 2048 RX ring default and no-DMA ST20 RX frame sessions keep 8 per scheduler
+* st20 RX: a session that does not auto-detect its format warns at create for each DPDK port whose RX ring holds less than 0.75 ms of its packets, e.g. 2160p119.88 on a ring of 1024, and names `nb_rx_desc`
+* sch: one MTL instance runs up to 48 schedulers (`MT_MAX_SCH_NUM`), up from 18, and RxTxApp up to 48 video lcores; with `MTL_FLAG_TX_MONO_POOL` a deep TX port's sys pool counts a cache slack per EAL lcore up to 48 instead of 18, so 6 TX queues of 2048 take 65535 mbufs instead of 32767 on 27 or more lcores
+* dev: an ice/iavf port without a user `nb_rx_desc` sizes its RX ring to the L3: the largest power of 2 from 1024 to 2048 at which the RX mbufs of its NUMA socket's RX queues fit in 3/4 of the L3, or 1024 when less fits, instead of 2048; other drivers, `MTL_FLAG_TASKLET_THREAD`, `MTL_FLAG_SHARED_RX_QUEUE`, a shared RSS mode and an unknown L3 keep 2048
+* st20/st22 RX: on a session's own scheduler, `*_rx_free()` and `*_rx_update_source()` (st20, st22, st20p, st22p) and `st20rc_rx_free()` return `-EBUSY` instead of deadlocking, as do the stats APIs from the session's own callbacks (and transiently from other callbacks or tasklets on that scheduler); `st20p_rx_reset_session_stats()` keeps the pipeline counters when the transport reset fails
+* iavf: after a VF reset by the PF, which the iavf PMD of DPDK 26.07 recovers by itself, MTL creates its RX flows again, instead of every session of the port no longer receiving and the exit crashing in `iavf_flow_destroy()`
 * dev: with `MTL_FLAG_RX_MONO_POOL` (RxTxApp `--mono_pool` or `--rx_mono_pool`) each RX queue polls its own queue; since 22.12 every queue polled queue 0 of DPDK port 0, so the sessions' own queues overflowed and sessions on several schedulers shared one queue
 * pcapng dumps: a dump on a port without NIC RX timestamps warns that its packets carry their RX burst time, no basis for ST 2110-21 timing; RxTxApp `--pcapng_dump` now sets `MTL_FLAG_ENABLE_HW_TIMESTAMP`, as `--rx_timing_parser` does
+* ixgbe (E610): the built-in PTP syncs: MTL enables timesync after the port start, and DPDK 26.07.95_mtl_ sets the IEEE1588 TX timestamp bit with no `RTE_LIBRTE_IEEE1588` build option, so vector RX stays on
+* ixgbe (E610): a DPDK port stop keeps the copper PHY powered, so the next start does not restart the autoneg, whose false link up and 4.7 s link down hung the first TX; rebuild DPDK (26.07.94_mtl_)
+* st20/st22 TX: a TX queue that sends nothing after the link is up, as an E610 one that held packets at the link loss, is recovered a hang threshold after the up, so the session sends again; a session survives 3 such dead queues, and its free keeps the frame counts the dead queues still use
+* st20/st22/st30 TX: a port with no link no longer gets its TX queue marked fatal: the hang detectors wait while the link is down, the transmitter drops the packets at their time (stat dump `pkts link down drop`), a video session starts its next frame on a new epoch, and after the link up a video leg starts again at a frame start, once the NIC ring had the time to send what it held
+* script: each script name starts with `mtl_` (`mtl_build_dpdk.sh`, `mtl_nicctl.sh`, `mtl_common.sh`). `.github/scripts/setup_environment.sh` is now `script/mtl_install.sh`, with `--dry-run`, an option check and `script/mtl_install_template.env`. `meson install` adds the host tools to `share/mtl/script`, with a link in `bin` that has no `.sh` (`bin/mtl_nicctl`). See `script/README.md`
+* script: `.github/scripts/setup_environment.sh` has no stub at its old path: a caller changes to `script/mtl_install.sh`, whose options have the same names
 * DPDK: two 26.07 TX hot path patches: 0013 builds the TX offload word in one store, 0014 passes iavf's IPsec TX callbacks only with `RTE_ETH_TX_OFFLOAD_SECURITY`; rebuild DPDK (26.07.93_mtl_)
 * st20 RX timing parser: at a frame rate with a fractional number of 90 kHz ticks per frame (59.94, 23.98, 119.88 fps), every other frame's latency no longer reads half a tick (5.6 µs at 59.94) low, which failed frames whose first packet arrives less than that after their RTP time
 * pcapng dumps (st20/st22/st30 RX, CNI): the filename no longer carries the packet count, which at 100,000 packets or more overflowed `MTL_PCAP_FILE_MAX_LEN` (32) and failed the dump; the count stays in the log
-* st20/st22 TX: the video tasklets no longer take the session spinlock; on a session's own scheduler, `*_tx_free()` and `*_tx_update_destination()` (st20, st22, st20p, st22p) return `-EBUSY` instead of deadlocking, as do the stats APIs from the session's own callbacks
+* st20/st22 TX: the video tasklets no longer take the session spinlock; on a session's own scheduler, `*_tx_free()` and `*_tx_update_destination()` (st20, st22, st20p, st22p) return `-EBUSY` instead of deadlocking
+* st20/st20p TX: the stats get and reset take no session lock and do not wait for the tasklets, so a thread calling them in a loop no longer stops the session sending, and they work from any callback; a reset records a baseline instead of zeroing the counters, which the periodic stats dump keeps counting across
+* Documentation: sort `doc/` into topic folders (`getting_started`, `platforms`, `features`, `performance`, `debugging`, `experimental`, `development`); `doc/README.md` is the start page. A link to an old `doc/<name>.md` path must change to the new folder.
+* Documentation: sort `doc/` into topic folders; `doc/README.md` is the start page, and a link to an old `doc/<name>.md` path must change. The Build, E800 driver and Run guides give only the steps of a new install; the other parts go to `build_advanced.md`, `e800_legacy.md`, `troubleshooting.md`, `i226.md` and `features/ptp.md`
 * ice: default to driver version 2.7.6, built as released with no MTL patches; versions before 2.7.6 keep their `patches/ice_drv` series
 * nicctl.sh: give each VF of an ice PF a 512-entry RSS LUT, so that it can have more than 16 queue pairs; `vf_rss_lut` does so for existing VFs
 * dev: warn when a port gets fewer queues than it asks for
@@ -91,14 +114,14 @@
 * rx/timing_parser: add support to export the timing_parser to app, see `app/sample/rx_st20p_timing_parser_sample.c` for usage.
 * st40: add interlaced support.
 * cvt: add st20_rfc4175_422be10_to_yuv422p8 with avx512
-* backend: add XDP based backend, see doc/xdp.md.
+* backend: add XDP based backend, see doc/experimental/xdp.md.
 * manager: add a daemon server for privileged control management, see manager/README.md.
 * backend/xdp: add UDP port filter XDP program for splitting data path traffic.
 * ice: update driver to 1.13.7
 * rx/timing_parser: add timing_parser for audio, see `ST30_RX_FLAG_TIMING_PARSER_STAT` and `ST30_RX_FLAG_TIMING_PARSER_META`
 * tools/ebpf: add lcore_monitor to monitor the lcore status for debug usage
 * tools/ebpf: add udp_monitor to sniff all UDP streaming on the network
-* usdt: add eBPF based User Statically-Defined Tracing (USDT) probes support, see `doc/usdt.md`
+* usdt: add eBPF based User Statically-Defined Tracing (USDT) probes support, see `doc/debugging/usdt.md`
 * multicast: add MTL_FLAG_NO_MULTICAST option
 * st30p: add get/put support for audio, detail see `include/st30_pipeline_api.h`
 * ffmpeg: add audio plugin support
@@ -109,7 +132,7 @@
 * DPDK: upgrade DPDK version to 23.07.
 * virtio_user: add virtio_user support for exception path, deprecate kni.
 * st22p/tx: add external frame support, see ST22P_TX_FLAG_EXT_FRAME.
-* backend: add kernel socket based backend, see doc/kernel_socket.md.
+* backend: add kernel socket based backend, see doc/experimental/kernel_socket.md.
 * DPDK pmd: add AF_PACKET PMD support, see doc/experimental/af_packet.md.
 * st22p/rx: add external frame support, see ST22P_RX_FLAG_EXT_FRAME.
 * ptp: add user callback for ptp sync message. See ptp_sync_notify in struct mtl_init_params.
@@ -194,7 +217,7 @@
 * build: add AddressSanitizer(aka ASan) support, see asan.md
 * fps: add full fps support, see README.md.
 * plugin: implement OBS Studio source plugin, support UYVY/NV12/I420 formats.
-* ext frame: add external frame support, see doc/external_frame.md.
+* ext frame: add external frame support, see doc/features/external_frame.md.
 * build: rename package name to mtl, also API naming prefix to mtl_xxx.
 * st20p: add YUV_422_12bit YUV_444_10bit YUV_444_12bit RGB_10bit RGB_12bit support.
 * plugin: add ffmpeg support with MTL package, see plugins/ffmpeg_plugin/.

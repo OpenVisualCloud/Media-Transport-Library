@@ -250,6 +250,10 @@ static int mt_user_params_check(struct mtl_init_params* p) {
     err("%s, invalid num_ports %d\n", __func__, num_ports);
     return -EINVAL;
   }
+  if ((p->flags & MTL_FLAG_SPR_TUNING_ON) && (p->flags & MTL_FLAG_SPR_TUNING_OFF)) {
+    err("%s, MTL_FLAG_SPR_TUNING_ON and MTL_FLAG_SPR_TUNING_OFF both set\n", __func__);
+    return -EINVAL;
+  }
   /* info check for each port */
   for (int i = 0; i < num_ports; i++) {
     enum mtl_pmd_type pmd = p->pmd[i];
@@ -339,6 +343,23 @@ static int mt_user_params_check(struct mtl_init_params* p) {
   return 0;
 }
 
+static void mt_spr_tuning_init(struct mtl_main_impl* impl) {
+  uint64_t flags = mt_get_user_params(impl)->flags;
+  bool intel;
+  uint32_t family, model;
+
+  if (flags & (MTL_FLAG_SPR_TUNING_ON | MTL_FLAG_SPR_TUNING_OFF)) {
+    impl->spr_tuning = (flags & MTL_FLAG_SPR_TUNING_ON) != 0;
+    info("%s, spr tuning %s, forced by MTL_FLAG_SPR_TUNING_%s\n", __func__,
+         impl->spr_tuning ? "on" : "off", impl->spr_tuning ? "ON" : "OFF");
+    return;
+  }
+  mt_cpu_signature(&intel, &family, &model);
+  impl->spr_tuning = mt_cpu_spr_or_newer(intel, family, model);
+  info("%s, spr tuning %s, %s cpu family %u model 0x%x\n", __func__,
+       impl->spr_tuning ? "on" : "off", intel ? "intel" : "non-intel", family, model);
+}
+
 static int _mt_start(struct mtl_main_impl* impl) {
   int ret;
 
@@ -384,6 +405,7 @@ mtl_handle mtl_init(struct mtl_init_params* p) {
 
   RTE_BUILD_BUG_ON(MTL_SESSION_PORT_MAX > (int)MTL_PORT_MAX);
   RTE_BUILD_BUG_ON(sizeof(struct mt_udp_hdr) != 42);
+  RTE_BUILD_BUG_ON(MT_MAX_SCH_NUM > (int)(sizeof(mt_sch_mask_t) * 8));
 
   /* place holder to let bpf trace can attach to runtime point */
   MT_SYS_TASKLET_TIME_MEASURE();
@@ -614,6 +636,7 @@ mtl_handle mtl_init(struct mtl_init_params* p) {
   info("%s, succ, tsc_hz %" PRIu64 "\n", __func__, impl->tsc_hz);
   info("%s, simd level %s, flags 0x%" PRIx64 "\n", __func__,
        mtl_get_simd_level_name(mtl_get_simd_level()), p->flags);
+  mt_spr_tuning_init(impl);
   return impl;
 
 err_exit:

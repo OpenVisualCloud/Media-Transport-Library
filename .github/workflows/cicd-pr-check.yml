@@ -65,7 +65,7 @@ jobs:
       dpdk_cached: ${{ steps.dpdk.outputs.cache-hit == 'true' }}
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -107,7 +107,7 @@ jobs:
   # .pre-commit-config.yaml, and this job runs it through the same entry point
   # developers and the git hooks use. This workflow must stay orchestration-only:
   # if you find yourself adding a rule or a config path here, it belongs in
-  # .pre-commit-config.yaml instead. See doc/coding_standard.md.
+  # .pre-commit-config.yaml instead. See doc/development/coding_standard.md.
   checkpatch:
     name: checkpatch (${{ matrix.os }})
     if: ${{ github.event_name == 'pull_request' }}
@@ -125,7 +125,7 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -152,7 +152,7 @@ jobs:
 
   # Checks that checkpatch does not reproduce yet, kept as an explicitly named
   # job rather than dropped quietly. Each one has a recorded reason and a
-  # migration path in the parity table in doc/coding_standard.md.
+  # migration path in the parity table in doc/development/coding_standard.md.
   #
   # This is an allow-list: super-linter runs *only* the validators set true here,
   # and it refuses to start if true and false values are mixed, so no
@@ -172,7 +172,7 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -233,7 +233,7 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -261,7 +261,7 @@ jobs:
           python-version: '3.12'
 
       - name: Check pull-request commits
-        uses: commit-check/commit-check-action@b42dca628bf1212c292cfb18a13dcf9bef2ce6e2 # v2.25.0
+        uses: commit-check/commit-check-action@f3e6e36243a52a4aff049d37212705bcde938cf4 # v2.26.0
         with:
           message: true
           branch: false
@@ -286,12 +286,12 @@ jobs:
       plugins_hash: ${{ steps.build.outputs.plugins_hash }}
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
       - name: Checkout MTL
-        uses: OpenVisualCloud/Media-Transport-Library/.github/actions/checkout-clean@497c4107ae027a4f9d6da088d027639df40064e3
+        uses: OpenVisualCloud/Media-Transport-Library/.github/actions/checkout-clean@afc7aa1d43a5cecd26c382685ef89814147c3ef3
 
       - name: Build the artifacts
         id: build
@@ -305,7 +305,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -315,7 +315,7 @@ jobs:
       - name: Build and run the unit suite
         uses: ./.github/actions/unit-tests
 
-  # The scripts of script/ and setup_environment.sh share one structure.
+  # The scripts of script/ share one structure.
   # test-scripts.sh checks it, and runs the scripts that need no NIC and no root.
   script-tests:
     needs: changes
@@ -324,7 +324,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -342,7 +342,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -375,16 +375,17 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
       - name: Checkout MTL
-        uses: OpenVisualCloud/Media-Transport-Library/.github/actions/checkout-clean@497c4107ae027a4f9d6da088d027639df40064e3
+        uses: OpenVisualCloud/Media-Transport-Library/.github/actions/checkout-clean@afc7aa1d43a5cecd26c382685ef89814147c3ef3
         with:
           ref: ${{ needs.build.outputs.mtl_commit }}
 
       - name: Validate host and download artifacts
+        timeout-minutes: 10
         uses: ./.github/actions/validate-host
         with:
           nic: ${{ matrix.nic }}
@@ -402,9 +403,6 @@ jobs:
     # Gate the job, not its steps: a leg with nothing to test must not take a
     # fleet NIC host. !cancelled(), as for run-gtest-tests.
     if: ${{ !cancelled() && needs.changes.outputs.smoke_tests == 'true' && needs.build.result == 'success' }}
-    concurrency:
-      group: smoke-${{ github.workflow }}-${{ github.ref }}-${{ matrix.nic }}
-      cancel-in-progress: true
     strategy:
       fail-fast: false
       # One leg per NIC label the fleet advertises, all running side by side.
@@ -451,16 +449,17 @@ jobs:
     continue-on-error: ${{ matrix.optional }}
     steps:
       - name: 'preparation: Harden Runner'
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
       - name: 'preparation: Checkout MTL'
-        uses: OpenVisualCloud/Media-Transport-Library/.github/actions/checkout-clean@497c4107ae027a4f9d6da088d027639df40064e3
+        uses: OpenVisualCloud/Media-Transport-Library/.github/actions/checkout-clean@afc7aa1d43a5cecd26c382685ef89814147c3ef3
         with:
           ref: ${{ needs.build.outputs.mtl_commit }}
 
       - name: 'preparation: Validate host and download artifacts'
+        timeout-minutes: 10
         uses: ./.github/actions/validate-host
         with:
           nic: ${{ matrix.nic }}
@@ -499,14 +498,14 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.clang_tidy == 'true' && needs.changes.outputs.dpdk_cached == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     permissions:
       contents: read
       pull-requests: read
       security-events: write # for github/codeql-action/upload-sarif
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -523,14 +522,14 @@ jobs:
     # !cancelled(), as for run-gtest-tests.
     if: ${{ !cancelled() && needs.changes.outputs.clang_tidy == 'true' && needs.changes.outputs.dpdk_cached != 'true' && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     permissions:
       contents: read
       pull-requests: read
       security-events: write # for github/codeql-action/upload-sarif
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -557,7 +556,7 @@ jobs:
     timeout-minutes: 7
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -616,7 +615,7 @@ jobs:
     timeout-minutes: 8
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -629,9 +628,9 @@ jobs:
           repo-token: ${{ github.token }}
 
       - name: Install cargo-audit
-        uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2.89.0
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
-          tool: cargo-audit@0.22.2
+          tool: cargo-audit@0.23.0
 
       - name: cargo-audit
         run: task ci:cargo-audit
@@ -656,7 +655,7 @@ jobs:
       security-events: write # for github/codeql-action/upload-sarif
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -702,7 +701,7 @@ jobs:
         if: >-
           github.event_name != 'pull_request' ||
           github.event.pull_request.head.repo.full_name == github.repository
-        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         continue-on-error: true
         with:
           sarif_file: bandit.sarif

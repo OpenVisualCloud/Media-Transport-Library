@@ -527,11 +527,12 @@ enum st20p_tx_flag {
    */
   ST20P_TX_FLAG_EXT_FRAME_MANUAL_RELEASE = (MTL_BIT32(13)),
   /**
-   * Convert with ordinary stores. By default the internal converter, for
-   * ST_FRAME_FMT_YUV422PLANAR10LE input or ST_FRAME_FMT_V210 input at a width that is a
-   * multiple of 48, converts a few lines at a time into a per-session scratch and streams
-   * them to the frame with non-temporal stores, so the frame neither is read for
-   * ownership nor fills the cache.
+   * Convert with ordinary stores. By default, on Sapphire, Emerald and Granite Rapids
+   * Xeons and Intel CPUs of family 19 and later (see MTL_FLAG_SPR_TUNING_ON), the
+   * internal converter, for ST_FRAME_FMT_YUV422PLANAR10LE input or ST_FRAME_FMT_V210
+   * input at a width that is a multiple of 48, and st20p_tx_convert_block convert a few
+   * lines at a time into a per-session scratch and stream them to the frame with
+   * non-temporal stores, so the frame neither is read for ownership nor fills the cache.
    */
   ST20P_TX_FLAG_DISABLE_NT_CONVERT = (MTL_BIT32(14)),
   /** Enable the st20p_tx_get_frame block behavior to wait until a frame becomes
@@ -603,7 +604,10 @@ enum st20p_rx_flag {
    * Only used for internal convert mode and limited formats:
    * ST_FRAME_FMT_YUV422PLANAR10LE, ST_FRAME_FMT_Y210, ST_FRAME_FMT_UYVY,
    * ST_FRAME_FMT_YUV422PLANAR16LE
-   * Perform the color format conversion on each packet.
+   * Perform the color format conversion on each packet, and, on Sapphire, Emerald and
+   * Granite Rapids Xeons and Intel CPUs of family 19 and later (see
+   * MTL_FLAG_SPR_TUNING_ON), stream its whole cache lines to the frame with non-temporal
+   * stores unless ST20P_RX_FLAG_DISABLE_NT_CONVERT is set.
    * Not supported with ST20P_RX_FLAG_EXT_FRAME, ST20P_RX_FLAG_USE_MULTI_THREADS or
    * ST20P_RX_FLAG_AUTO_DETECT, nor above 40 Gb/s per session, where the transport
    * would add a packet lcore.
@@ -670,12 +674,15 @@ enum st20p_rx_flag {
    */
   ST20P_RX_FLAG_USE_GPU_DIRECT_FRAMEBUFFERS = (MTL_BIT32(24)),
   /**
-   * Convert with ordinary stores. By default the internal converter, for
-   * ST_FRAME_FMT_YUV422PLANAR10LE output or ST_FRAME_FMT_V210 output at a width that is a
-   * multiple of 48, converts a few lines at a time into a per-session scratch and streams
-   * them to the frame with non-temporal stores, so the frame neither is read for
-   * ownership nor fills the cache, and comes back cold in cache. A session with
-   * ST20P_RX_FLAG_AUTO_DETECT always converts with ordinary stores.
+   * Convert with ordinary stores. By default, on Sapphire, Emerald and Granite Rapids
+   * Xeons and Intel CPUs of family 19 and later (see MTL_FLAG_SPR_TUNING_ON), the
+   * internal converter, for ST_FRAME_FMT_YUV422PLANAR10LE output or ST_FRAME_FMT_V210
+   * output at a width that is a multiple of 48, converts a few lines at a time into a
+   * per-session scratch and streams them to the frame with non-temporal stores, so the
+   * frame neither is read for ownership nor fills the cache, and comes back cold in
+   * cache. A session with ST20P_RX_FLAG_AUTO_DETECT always converts with ordinary stores.
+   * With ST20P_RX_FLAG_PKT_CONVERT, each packet is stored straight into the frame instead
+   * of being streamed to it.
    */
   ST20P_RX_FLAG_DISABLE_NT_CONVERT = (MTL_BIT32(25)),
 };
@@ -1659,10 +1666,13 @@ st22p_rx_handle st22p_rx_create(mtl_handle mt, struct st22p_rx_ops* ops);
 /**
  * Free the rx st2110-22 pipeline session.
  *
+ * @note Do not call it from any callback.
  * @param handle
  *   The handle to the rx st2110-22 pipeline session.
  * @return
  *   - 0: Success, rx st2110-22 pipeline session freed.
+ *   - -EBUSY: Called on the session's scheduler thread (in a callback), or another
+ *     free of this handle is in progress; the session is not freed.
  *   - <0: Error code of the rx st2110-22 pipeline session free.
  */
 int st22p_rx_free(st22p_rx_handle handle);
@@ -1768,12 +1778,16 @@ int st22p_rx_get_queue_meta(st22p_rx_handle handle, struct st_queue_meta* meta);
 /**
  * Online update the source info for the rx st2110-22(pipeline) session.
  *
+ * @note Do not call it from any callback. It takes the per-session spinlock and sets up
+ * new RX queues and flows.
  * @param handle
  *   The handle to the rx st2110-22(pipeline) session.
  * @param src
  *   The pointer to the rx st2110-22(pipeline) source info.
  * @return
  *   - 0: Success.
+ *   - -EBUSY: Called on the session's scheduler thread (in a callback); the source is
+ *     not updated.
  *   - <0: Error code.
  */
 int st22p_rx_update_source(st22p_rx_handle handle, struct st_rx_source_info* src);
@@ -1889,6 +1903,60 @@ int st20p_tx_put_ext_frame(st20p_tx_handle handle, struct st_frame* frame,
                            struct st_ext_frame* ext_frame);
 
 /**
+ * Convert source lines into lines of a frame got by st20p_tx_get_frame, for an app that
+ * produces the lines a few at a time into a small buffer, e.g. a decoder or renderer
+ * writing into a cache-resident buffer, or blocks held in separate buffers, so that a
+ * whole source frame never exists. For a whole frame already in app memory, use a
+ * converting session with ST20P_TX_FLAG_EXT_FRAME and st20p_tx_put_ext_frame() instead:
+ * it converts in one pass with no copy, needs no IOVA, and calls notify_frame_done
+ * before it returns.
+ * Only for a session whose input_fmt is the transport format, so MTL converts nothing,
+ * and without ST20P_TX_FLAG_EXT_FRAME. On Sapphire, Emerald and Granite Rapids Xeons
+ * and Intel CPUs of family 19 and later (see MTL_FLAG_SPR_TUNING_ON) the lines go
+ * through the session's scratch and reach the frame with non-temporal stores, fenced
+ * before return. The first call allocates that scratch, so a session that never calls
+ * it takes no hugepage memory for it. The lines take ordinary stores instead on other
+ * CPUs or with MTL_FLAG_SPR_TUNING_OFF, with ST20P_TX_FLAG_DISABLE_NT_CONVERT, on a
+ * build without SSE2, when the scratch failed to allocate (not retried), for padded
+ * frame lines (transport_linesize above st_frame_least_linesize, even by whole cache
+ * lines), for a block whose first line is off a cache line (dst_line * linesize not a
+ * multiple of 64, as at widths 720 or 1440 unless dst_line is a multiple of 8 or 4), at
+ * a width that is not a multiple of 16, or while a second thread that breaks the rule
+ * below converts on the session.
+ * The frame is ready for st20p_tx_put_frame once all its lines are converted. On an
+ * interlaced session dst_line and nb_lines count lines of the field.
+ * Call it from the app thread that gets and puts the session's frames, one call at a
+ * time.
+ *
+ * @param handle
+ *   The handle to the tx st2110-20 pipeline session.
+ * @param frame
+ *   The frame pointer by st20p_tx_get_frame of this session.
+ * @param src_block
+ *   The source lines: fmt ST_FRAME_FMT_YUV422PLANAR10LE, or ST_FRAME_FMT_V210 at a width
+ *   that is a multiple of 48; width that of the frame; addr[] and linesize[] of each
+ *   plane at the first line, linesize[] no less than st_frame_least_linesize. Each plane
+ *   must hold nb_lines * linesize[plane] readable bytes from addr[plane], the library
+ *   trusts the pointers. The height and interlaced of src_block are ignored, nb_lines
+ *   governs.
+ * @param dst_line
+ *   The first frame line to write.
+ * @param nb_lines
+ *   The number of lines to convert, written to frame lines
+ *   [dst_line, dst_line + nb_lines).
+ * @return
+ *   - 0 if successful.
+ *   - -EINVAL: Bad argument, or a frame of another session.
+ *   - -EIO: A session that converts or uses ST20P_TX_FLAG_EXT_FRAME, a frame not got or
+ *     already put, or a session being freed.
+ *   - -ENOTSUP: Source format or width not supported, or a transport format other than
+ *     ST20_FMT_YUV_422_10BIT.
+ */
+int st20p_tx_convert_block(st20p_tx_handle handle, struct st_frame* frame,
+                           const struct st_frame* src_block, uint32_t dst_line,
+                           uint32_t nb_lines);
+
+/**
  * Notify the tx st2110-20 pipeline session that the application has finished
  * processing an external frame previously signalled via notify_frame_done.
  *
@@ -1963,12 +2031,11 @@ int st20p_tx_get_pacing_params(st20p_tx_handle handle, double* tr_offset_ns,
                                double* trs_ns, uint32_t* vrx_pkts);
 
 /**
- * Retrieve the general statistics(I/O) for one tx st2110-20(pipeline) session.
+ * Retrieve the general statistics(I/O) for one tx st2110-20(pipeline) session: the
+ * counts since the last st20p_tx_reset_session_stats(), or since create.
  *
- * @note Thread-safe. Takes the per-session spinlock, then waits until the session's
- * tasklets are done with it, at most for its scheduler's pass in flight; the session
- * skips up to two passes, so do not call it in a tight loop. In this session's own
- * callbacks it may return -EBUSY.
+ * @note Thread-safe, lock-free and callable from any callback, as
+ * st20_tx_get_session_stats(): it never waits, and the fields are not one instant.
  * @param handle
  *   The handle to the tx st2110-20(pipeline) session.
  * @param stats
@@ -1982,10 +2049,9 @@ int st20p_tx_get_session_stats(st20p_tx_handle handle, struct st20_tx_user_stats
 /**
  * Reset the general statistics(I/O) for one tx st2110-20(pipeline) session.
  *
- * @note Thread-safe. Takes the per-session spinlock, then waits until the session's
- * tasklets are done with it, at most for its scheduler's pass in flight; the session
- * skips up to two passes, so do not call it in a tight loop. In this session's own
- * callbacks it may return -EBUSY.
+ * @note Thread-safe and callable from any callback, as st20_tx_reset_session_stats(),
+ * which may briefly wait for a concurrent reset: the transport counters get a new
+ * baseline, the pipeline frame counters are zeroed.
  * @param handle
  *   The handle to the tx st2110-20(pipeline) session.
  * @return
@@ -2051,10 +2117,13 @@ st20p_rx_handle st20p_rx_create(mtl_handle mt, struct st20p_rx_ops* ops);
 /**
  * Free the rx st2110-20 pipeline session.
  *
+ * @note Do not call it from any callback.
  * @param handle
  *   The handle to the rx st2110-20 pipeline session.
  * @return
  *   - 0: Success, rx st2110-20 pipeline session freed.
+ *   - -EBUSY: Called on the session's scheduler thread (in a callback), or another
+ *     free of this handle is in progress; the session is not freed.
  *   - <0: Error code of the rx st2110-20 pipeline session free.
  */
 int st20p_rx_free(st20p_rx_handle handle);
@@ -2171,14 +2240,18 @@ int st20p_rx_get_sch_idx(st20p_rx_handle handle);
 /**
  * Retrieve the general statistics(I/O) for one rx st2110-20(pipeline) session.
  *
- * @note Thread-safe. Briefly acquires the per-session spinlock. Do not call it from
- * this session's callbacks: they may run with that spinlock held, so it deadlocks.
+ * @note Thread-safe. Briefly acquires the per-session spinlock; on the session's
+ * scheduler thread it only tries it, so it returns -EBUSY in this session's callbacks
+ * there, and may return a transient -EBUSY in other callbacks or tasklets on that
+ * thread, which should retry.
  * @param handle
  *   The handle to the rx st2110-20(pipeline) session.
  * @param stats
  *   A pointer to stats structure.
  * @return
  *   - >=0 succ.
+ *   - -EBUSY: Called on the session's scheduler thread while the per-session spinlock
+ *     is held.
  *   - <0: Error code.
  */
 int st20p_rx_get_session_stats(st20p_rx_handle handle, struct st20_rx_user_stats* stats);
@@ -2186,12 +2259,16 @@ int st20p_rx_get_session_stats(st20p_rx_handle handle, struct st20_rx_user_stats
 /**
  * Reset the general statistics(I/O) for one rx st2110-20(pipeline) session.
  *
- * @note Thread-safe. Briefly acquires the per-session spinlock. Do not call it from
- * this session's callbacks: they may run with that spinlock held, so it deadlocks.
+ * @note Thread-safe. Briefly acquires the per-session spinlock; on the session's
+ * scheduler thread it only tries it, so it returns -EBUSY in this session's callbacks
+ * there, and may return a transient -EBUSY in other callbacks or tasklets on that
+ * thread, which should retry.
  * @param handle
  *   The handle to the rx st2110-20(pipeline) session.
  * @return
  *   - >=0 succ.
+ *   - -EBUSY: Called on the session's scheduler thread while the per-session spinlock
+ *     is held; nothing is reset.
  *   - <0: Error code.
  */
 int st20p_rx_reset_session_stats(st20p_rx_handle handle);
@@ -2199,12 +2276,16 @@ int st20p_rx_reset_session_stats(st20p_rx_handle handle);
 /**
  * Online update the source info for the rx st2110-20(pipeline) session.
  *
+ * @note Do not call it from any callback. It takes the per-session spinlock and sets up
+ * new RX queues and flows.
  * @param handle
  *   The handle to the rx st2110-20(pipeline) session.
  * @param src
  *   The pointer to the rx st2110-20(pipeline) source info.
  * @return
  *   - 0: Success.
+ *   - -EBUSY: Called on the session's scheduler thread (in a callback); the source is
+ *     not updated.
  *   - <0: Error code.
  */
 int st20p_rx_update_source(st20p_rx_handle handle, struct st_rx_source_info* src);

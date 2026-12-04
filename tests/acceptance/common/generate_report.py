@@ -5,7 +5,10 @@
 
 Usage:
     python generate_report.py <log_root> [-o report.html] [--branch B]
-        [--run-id ID [--run-url URL]]
+        [--run-id ID [--run-url URL]] [--commit SHA] [--settings S]
+        [--history-main H.json] [--history-main-out H.json]
+        [--history-branch H.json] [--history-branch-out H.json]
+        [--history-unavailable main|branch]
 
 Scans timestamped subdirectories under <log_root> for pytest.log and per-test
 .log files, extracts sweep results, platform config, throughput and CPU cores,
@@ -64,12 +67,24 @@ class SweepTest:
     command: str = ""
     cores_used: int = 0
     core_ids: str = ""
+    compliance: str = ""  # EBU LIST's verdict on the streams at the maximum, if run
+    # Its captures in LIST's UI: [(group, narrow, streams, url)], and the streams that
+    # are not narrow: [(stream, what LIST found, url)]
+    compliance_links: list = field(default_factory=list)
+    compliance_failed: list = field(default_factory=list)
+    # LIST's reports of the groups that failed, saved with the logs: [(group, path)]
+    compliance_saved: list = field(default_factory=list)
     measured_dev_tx: float = 0.0
     measured_dev_rx: float = 0.0
     companion_dev_tx: float = 0.0
     companion_dev_rx: float = 0.0
     steps: list = field(default_factory=list)  # [(sessions, passed, detail)]
     rxtxapp_config: dict = field(default_factory=dict)
+    fixed: bool = False  # a fixed session count, not a sweep's maximum
+    # This case in the histories, {"last": entry, "best": entry}: main's, and the
+    # branch's when the branch under test is not main (None: no such history).
+    main_hist: dict | None = None
+    branch_hist: dict | None = None
 
 
 # ── Regex patterns ────────────────────────────────────────────────────
@@ -95,9 +110,15 @@ RE_FIXED_RESULT = re.compile(
     r" @ (\d+)fps / (\d+p)"
 )
 RE_STEP = re.compile(r"(\d+) sessions\s+(✓|✗)\s+(.+)")
+RE_COMPLIANCE = re.compile(r"Compliance \(EBU LIST, ST 2110-21\) of \d+ sessions: (.+)")
+RE_LIST_CAPTURE = re.compile(r"LIST capture (\S+): (\d+)/(\d+) narrow (https?://\S+)")
+RE_LIST_STREAM = re.compile(r"LIST stream (\S+): (.+) (https?://\S+)\s*$")
+RE_LIST_SAVED = re.compile(r"LIST report (\S+): saved as (\S+)")
+# _run_one()'s line after each run that passed, below that run's own blocks
+RE_PASSED_RUN = re.compile(r"✓ (\d+) sessions PASSED(?:\s+cores=(\d+))?")
 RE_CPU_CORES = re.compile(
     r"\[CPU_CORES\] cores_used=(\d+)\s+max_simultaneous=\d+\s+"
-    r"samples=\d+\s+core_ids=([\d,]+)"
+    r"samples=\d+\s+core_ids=([\d,]*)"
 )
 RE_TEST_CMD = re.compile(r"(?:Test command|COMMAND):\s+(.+)")
 RE_MEASURED_HDR = re.compile(r"---\s+Measured\s+\(")
@@ -163,6 +184,7 @@ def _parse_log_file(log_path: str, dir_name: str = ""):
     tests: list[SweepTest] = []
     host_assign = cmd = cores = core_ids = ""
     m_tx = m_rx = c_tx = c_rx = 0.0
+    passed_runs: dict[tuple[int, int], tuple] = {}  # (sessions, cores) → its values
     in_m = in_c = collecting_sweep = in_config = False
     steps: list[tuple[int, bool, str]] = []
     config_lines: list[str] = []
@@ -231,6 +253,7 @@ def _parse_log_file(log_path: str, dir_name: str = ""):
                 host_assign = RE_LOG_PREFIX.sub("", line).strip()
                 cmd = cores = core_ids = ""
                 m_tx = m_rx = c_tx = c_rx = 0.0
+                passed_runs = {}
                 in_m = in_c = collecting_sweep = in_config = False
                 steps, config_lines, rxtxapp_config = [], [], {}
                 continue
@@ -292,6 +315,42 @@ def _parse_log_file(log_path: str, dir_name: str = ""):
                         c_rx = v
                     in_m = in_c = False
 
+            # The compliance pass runs after the result line of its test.
+            mcl = RE_COMPLIANCE.search(line)
+            if mcl:
+                if tests:
+                    tests[-1].compliance = mcl.group(1).strip()
+                continue
+            mcl = RE_LIST_CAPTURE.search(line)
+            if mcl:
+                if tests:
+                    g, k, n, url = mcl.groups()
+                    tests[-1].compliance_links.append((g, int(k), int(n), url))
+                continue
+            mcl = RE_LIST_STREAM.search(line)
+            if mcl:
+                if tests:
+                    tests[-1].compliance_failed.append(mcl.groups())
+                continue
+            mcl = RE_LIST_SAVED.search(line)
+            if mcl:
+                if tests:
+                    tests[-1].compliance_saved.append(mcl.groups())
+                continue
+
+            mp = RE_PASSED_RUN.search(line)
+            if mp:
+                passed_runs[(int(mp.group(1)), int(mp.group(2) or 0))] = (
+                    cmd,
+                    cores,
+                    core_ids,
+                    m_tx,
+                    m_rx,
+                    c_tx,
+                    c_rx,
+                )
+                continue
+
             # ── Sweep summary block ──
             if "SWEEP SUMMARY:" in line:
                 collecting_sweep = True
@@ -344,6 +403,18 @@ def _parse_log_file(log_path: str, dir_name: str = ""):
                     mode = mf.group(4)
                     fps_val = int(mf.group(5))
                     res_val = mf.group(6)
+                # The values of the run the result names, not of the last run: a
+                # sweep ends on the count above the result, which failed.
+                run = passed_runs.get((n_sessions, int(sweep_cores or 0))) or next(
+                    (
+                        v
+                        for (n, _), v in reversed(passed_runs.items())
+                        if n == n_sessions
+                    ),
+                    None,
+                )
+                if run:
+                    cmd, cores, core_ids, m_tx, m_rx, c_tx, c_rx = run
                 st = SweepTest(
                     max_sessions=n_sessions,
                     tested_side=side,
@@ -364,6 +435,7 @@ def _parse_log_file(log_path: str, dir_name: str = ""):
                     companion_dev_rx=c_rx,
                     steps=list(steps),
                     rxtxapp_config=dict(rxtxapp_config),
+                    fixed=bool(mf),
                 )
                 rd = "REDUNDANT " if st.redundant else ""
                 ds = " +DMA" if st.dma else ""
@@ -658,10 +730,148 @@ def _esc(s: str) -> str:
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+def _attr(s: str) -> str:
+    """*s* escaped for an HTML attribute in double quotes."""
+    return _esc(s).replace('"', "&quot;")
+
+
+def _anchor(t) -> str:
+    """The id of sweep test *t*'s card in Sweep Details."""
+    return "sweep-" + re.sub(r"[^a-z0-9]+", "-", t.key.lower()).strip("-")
+
+
+# The head of a compliance line of wire_compliance.summary(): narrow streams / all.
+RE_NARROW = re.compile(r"(\d+)/(\d+) streams narrow")
+
+
+def _compliance_cell(compliance: str, anchor: str = "") -> str:
+    """The summary table's cell for an EBU LIST line: the streams LIST judged narrow
+    out of all, with the whole line as a tooltip.  It links to *anchor*, the test's
+    card, which links to the captures in LIST."""
+    if not compliance:
+        return (
+            '<td class="n" title="EBU LIST judges the non-redundant sweeps '
+            'only">\u2014</td>'
+        )
+    tip = _attr(compliance)
+    m = RE_NARROW.match(compliance)
+    if not m:  # "not judged: ..."
+        return f'<td class="n" title="{tip}">not judged</td>'
+    all_narrow = m[1] == m[2] and "not judged" not in compliance
+    color = "#1a7f37" if all_narrow else "#cf222e"
+    mark = "" if all_narrow and ";" not in compliance else " \u26a0"
+    text = f"{m[1]}/{m[2]}{mark}"
+    if anchor:
+        text = f'<a href="#{anchor}" style="color:inherit">{text}</a>'
+    return (
+        f'<td class="n" title="{tip}" style="color:{color};font-weight:600">'
+        f"{text}</td>"
+    )
+
+
 def _tput(mbps: float) -> str:
     if mbps <= 0:
         return "—"
     return f"{mbps / 1000:.2f} Gb/s" if mbps >= 1000 else f"{mbps:.1f} Mb/s"
+
+
+# The version of the sweep's pass rule that a history's counts come from. Bump it when
+# the rule changes: a history of another version is not compared, and the next run
+# that records starts it over.
+HISTORY_METHOD = 1
+
+
+def _is_link(s: str) -> bool:
+    return s == "" or s.startswith("https://")
+
+
+def _valid_entry(entry) -> bool:
+    return (
+        isinstance(entry, dict)
+        and type(entry.get("sessions")) is int
+        and all(
+            isinstance(entry.get(k), str) for k in ("date", "url", "commit", "settings")
+        )
+        and _is_link(entry["url"])
+    )
+
+
+def load_history(path: str):
+    """A history file → (history, problem); history is None, and *problem* says why,
+    if the file is not a history this code can compare with.
+    """
+    try:
+        with open(path) as f:
+            history = json.load(f)
+    except (OSError, ValueError, RecursionError) as e:
+        return None, str(e)
+    if not isinstance(history, dict) or history.get("method") != HISTORY_METHOD:
+        return None, f"not a method {HISTORY_METHOD} history"
+    cases = history.get("cases")
+    if not isinstance(cases, dict) or not all(
+        isinstance(case, dict)
+        and set(case) == {"last", "best"}
+        and all(map(_valid_entry, case.values()))
+        for case in cases.values()
+    ):
+        return None, "malformed cases"
+    if not all(isinstance(history.get(k), str) for k in ("run_id", "run_url")):
+        return None, "no run named"
+    if not _is_link(history["run_url"]):
+        return None, "a run URL that is not https"
+    return history, ""
+
+
+def update_history(prev: dict, tests, run: dict) -> dict:
+    """Each case's history with this run in it → {key: {"last": entry, "best": entry}}.
+
+    The best changes only for a higher count; a case not swept, or run with a fixed
+    session count, keeps its history.
+    """
+    cases = dict(prev)
+    for t in tests:
+        if t.fixed:
+            continue
+        entry = {"sessions": t.max_sessions, "date": t.timestamp, **run}
+        best = prev.get(t.key, {}).get("best")
+        if not best or t.max_sessions > best["sessions"]:
+            best = entry
+        cases[t.key] = {"last": entry, "best": best}
+    return cases
+
+
+def _history_cell(entry) -> str:
+    """A session count of a history, linked to its run, with its date, commit and
+    settings on hover."""
+    if not entry:
+        return '<td class="n">\u2014</td>'
+    n = entry["sessions"]
+    if entry["url"]:
+        n = f'<a href="{_attr(entry["url"])}">{n}</a>'
+    about = " ".join(
+        s for s in (entry["date"], entry["commit"][:9], entry["settings"]) if s
+    )
+    return f'<td class="n" title="{_attr(about)}">{n}</td>'
+
+
+def _history_cells(case) -> str:
+    case = case or {}
+    return _history_cell(case.get("last")) + _history_cell(case.get("best"))
+
+
+def _history_note(show_branch: bool) -> str:
+    branch = (
+        "<b>Branch Last</b> and <b>Branch Best</b> = the same for the branch under "
+        "test, with any settings. "
+        if show_branch
+        else ""
+    )
+    return (
+        "<br><b>Main Last</b> = the sessions of the latest run of main on this host, "
+        "with the nightly's settings, that swept the case. <b>Main Best</b> = the most "
+        f"sessions such a run reached; a red row has fewer. {branch}Hover a count for "
+        "its run's date, commit and settings."
+    )
 
 
 def _kv_table(title: str, rows: list[tuple[str, str]]) -> str:
@@ -880,6 +1090,11 @@ def _generate_html(tests, per_host, hosts, run_rows=()) -> str:
     p.append("</div>")
 
     # ── Summary tables ──
+    show_branch = any(t.branch_hist is not None for t in tests)
+    hist_th = "<th>Main Last</th><th>Main Best</th>"
+    if show_branch:
+        hist_th += "<th>Branch Last</th><th>Branch Best</th>"
+    history_note = _history_note(show_branch)
     _SECTIONS = [
         ("Single Core (SC)", "SC", False),
         ("Single Core (SC) — Redundant (ST2022-7)", "SC", True),
@@ -905,7 +1120,12 @@ def _generate_html(tests, per_host, hosts, run_rows=()) -> str:
                 "over both primary and redundant NIC ports).<br>"
                 "<b>Throughput (per port)</b> = average rate on a single NIC interface. "
                 "<b>NIC Total</b> = aggregate throughput across both ports "
-                "(2\u00d7 per-port, since each port carries all sessions).</p>"
+                "(2\u00d7 per-port, since each port carries all sessions).<br>"
+                "<b>ST 2110-21</b> = the streams that EBU LIST judged narrow, out of the "
+                "streams it captured at the maximum, 1 s each; for RX, the streams "
+                "its sender sent (non-redundant cases only; \u26a0 = a problem, shown "
+                "on hover)."
+                f"{history_note}</p>"
             )
         else:
             p.append(
@@ -914,7 +1134,12 @@ def _generate_html(tests, per_host, hosts, run_rows=()) -> str:
                 "\u2139\ufe0f <b>Network Streams</b> = UDP streams on the wire "
                 "(1\u00d7 per session for non-redundant mode).<br>"
                 "<b>Throughput (per port)</b> = measured rate on the single NIC port used. "
-                "<b>NIC Total</b> = same value (only 1 port active in non-redundant mode).</p>"
+                "<b>NIC Total</b> = same value (only 1 port active in non-redundant mode).<br>"
+                "<b>ST 2110-21</b> = the streams that EBU LIST judged narrow, out of the "
+                "streams it captured at the maximum, 1 s each; for RX, the streams "
+                "its sender sent (non-redundant cases only; \u26a0 = a problem, shown "
+                "on hover)."
+                f"{history_note}</p>"
             )
         for fps in sorted({t.fps for t in group}):
             fps_group = [t for t in group if t.fps == fps]
@@ -923,20 +1148,30 @@ def _generate_html(tests, per_host, hosts, run_rows=()) -> str:
                 p.append(
                     '<table class="mx"><thead><tr>'
                     "<th>Tested Side</th><th>Resolution</th>"
-                    "<th>Sessions</th><th>Network Streams</th><th>Cores</th>"
-                    "<th>Throughput (per port)</th><th>NIC Total</th><th>Run</th>"
+                    f"<th>Sessions</th>{hist_th}"
+                    "<th>Network Streams</th><th>Cores</th>"
+                    "<th>Throughput (per port)</th><th>NIC Total</th>"
+                    "<th>ST 2110-21</th><th>Run</th>"
                     "</tr></thead><tbody>"
                 )
             else:
                 p.append(
                     '<table class="mx"><thead><tr>'
                     "<th>Tested Side</th><th>Resolution</th>"
-                    "<th>Max Sessions</th><th>Network Streams</th><th>Cores</th>"
-                    "<th>Throughput (per port)</th><th>NIC Total</th><th>Run</th>"
+                    f"<th>Max Sessions</th>{hist_th}"
+                    "<th>Network Streams</th><th>Cores</th>"
+                    "<th>Throughput (per port)</th><th>NIC Total</th>"
+                    "<th>ST 2110-21</th><th>Run</th>"
                     "</tr></thead><tbody>"
                 )
             for t in fps_group:
                 cl = "p" if t.max_sessions > 0 else "f"
+                best = (t.main_hist or {}).get("best")
+                if best and t.max_sessions < best["sessions"]:
+                    cl += " regr"
+                hist = _history_cells(t.main_hist)
+                if show_branch:
+                    hist += _history_cells(t.branch_hist)
                 meas = t.measured_dev_rx if t.tested_side == "RX" else t.measured_dev_tx
                 side = f"{t.tested_side} +DMA" if t.dma else t.tested_side
                 if redundant:
@@ -945,20 +1180,24 @@ def _generate_html(tests, per_host, hosts, run_rows=()) -> str:
                     p.append(
                         f'<tr class="{cl}"><td>{side}</td><td>{t.resolution}</td>'
                         f'<td class="ms">{t.max_sessions}</td>'
+                        f"{hist}"
                         f'<td class="n">{nflows}</td>'
                         f'<td class="n">{t.cores_used}</td>'
                         f"<td>{_tput(meas)}</td>"
                         f"<td><b>{_tput(nic_total)}</b></td>"
+                        f"{_compliance_cell(t.compliance, _anchor(t))}"
                         f"<td>{t.log_dir}</td></tr>"
                     )
                 else:
                     p.append(
                         f'<tr class="{cl}"><td>{side}</td><td>{t.resolution}</td>'
                         f'<td class="ms">{t.max_sessions}</td>'
+                        f"{hist}"
                         f'<td class="n">{t.max_sessions}</td>'
                         f'<td class="n">{t.cores_used}</td>'
                         f"<td>{_tput(meas)}</td>"
                         f"<td><b>{_tput(meas)}</b></td>"
+                        f"{_compliance_cell(t.compliance, _anchor(t))}"
                         f"<td>{t.log_dir}</td></tr>"
                     )
             p.append("</tbody></table>")
@@ -977,21 +1216,48 @@ def _generate_html(tests, per_host, hosts, run_rows=()) -> str:
         if t.redundant:
             nflows = t.max_sessions * 2
             p.append(
-                f"<details><summary>{_esc(t.key)} — "
+                f'<details id="{_anchor(t)}"><summary>{_esc(t.key)} — '
                 f"<b>{t.max_sessions} sessions ({nflows} network streams)"
                 f"</b></summary>" + '<div class="db">'
             )
         else:
             p.append(
-                f"<details><summary>{_esc(t.key)} — "
+                f'<details id="{_anchor(t)}"><summary>{_esc(t.key)} — '
                 f"<b>{t.max_sessions} sessions ({t.max_sessions} network streams)"
                 f'</b></summary><div class="db">'
             )
         p.append('<div class="ig">')
         p.append(f"<div><b>Host Assignment</b><br>{_esc(t.host_assignment)}</div>")
         p.append(
-            f"<div><b>Cores Used</b><br>{t.cores_used} (ids: {_esc(t.core_ids)})</div>"
+            f"<div><b>Cores Used</b><br>{t.cores_used} (ids: {_esc(t.core_ids)})"
+            # MC runs MTL's own tasklets on an lcore of their own (dedicated_sys_lcore).
+            f"{'<br>and the system lcore' if t.mode == 'MC' else ''}</div>"
         )
+        if t.compliance:
+            links = "".join(
+                f'<br><a href="{_attr(url)}" target="_blank">{_esc(g)}</a>: '
+                f"{k}/{n} narrow"
+                for g, k, n, url in t.compliance_links
+            )
+            links += "".join(
+                f'<br>Not narrow: <a href="{_attr(url)}" target="_blank">'
+                f"{_esc(stream)}</a> ({_esc(what)})"
+                for stream, what, url in t.compliance_failed
+            )
+            if links:
+                links = "<br><i>In EBU LIST, for a few days:</i>" + links
+            if t.compliance_saved:
+                links += (
+                    "<br><i>LIST's reports of the failing groups, in perf-logs.tar.gz:"
+                    "</i>"
+                    + "".join(
+                        f"<br><code>compliance/{_esc(os.path.basename(path))}</code>"
+                        for _, path in t.compliance_saved
+                    )
+                )
+            p.append(
+                f"<div><b>ST 2110-21 (EBU LIST)</b><br>{_esc(t.compliance)}{links}</div>"
+            )
         if t.redundant:
             nflows = t.max_sessions * 2
             p.append(
@@ -1145,6 +1411,8 @@ td.n{text-align:center;font-variant-numeric:tabular-nums}
 td.ms{text-align:center;font-variant-numeric:tabular-nums;
   font-weight:700;font-size:1em;color:var(--green)}
 tr.f td.ms{color:var(--red)}
+tr.regr td{background:#fdecea}
+tr.regr td.ms{color:var(--red)}
 
 /* ── Detail cards ── */
 details{background:var(--card);border-radius:var(--radius);margin:8px 0;
@@ -1199,6 +1467,23 @@ def main():
     ap.add_argument("--branch", help="MTL branch the tests ran on")
     ap.add_argument("--run-id", help="CI run ID")
     ap.add_argument("--run-url", help="CI run URL, links the run ID")
+    ap.add_argument("--commit", default="", help="MTL commit the tests ran on")
+    ap.add_argument(
+        "--settings", default="", help="The run's settings, for its history"
+    )
+    for kind in ("main", "branch"):
+        ap.add_argument(f"--history-{kind}", help=f"The {kind} history before this run")
+        ap.add_argument(
+            f"--history-{kind}-out",
+            help=f"Where to write the {kind} history with this run",
+        )
+    ap.add_argument(
+        "--history-unavailable",
+        action="append",
+        default=[],
+        choices=("main", "branch"),
+        help="A history that could not be fetched: not compared, and not written",
+    )
     args = ap.parse_args()
 
     if not os.path.isdir(args.log_root):
@@ -1220,9 +1505,60 @@ def main():
             run_id = f'<a href="{href}">{run_id}</a>'
         run_rows.append(("CI Run ID", run_id))
 
+    # Main's history, and the branch's when the branch under test is not main.
+    kinds = ["main"]
+    if args.branch and args.branch != "main":
+        kinds.append("branch")
+    run = {"url": args.run_url or "", "commit": args.commit, "settings": args.settings}
+    # A fixed session count is neither compared with a sweep's nor recorded.
+    fixed = all(t.fixed for t in tests)
+    written = {}
+    for kind in kinds:
+        path = getattr(args, f"history_{kind}")
+        out = None if fixed else getattr(args, f"history_{kind}_out")
+        prev, source, problem = {}, "none yet", ""
+        if kind in args.history_unavailable:
+            # Not an empty history: recording now would drop every count before it.
+            problem, out = "its lookup or download failed", None
+        elif path:
+            loaded, problem = load_history(path)
+            if loaded:
+                prev = loaded["cases"]
+                href = _attr(loaded["run_url"])
+                source = f'run <a href="{href}">{_esc(loaded["run_id"])}</a>'
+        if problem:
+            print(f"Warning: no {kind} history, as {problem}", file=sys.stderr)
+            source = f"none, as {_esc(problem)}"
+        cases = update_history(prev, tests, run) if out else prev
+        for t in tests:
+            last = prev.get(t.key, {}).get("last")
+            best = cases.get(t.key, {}).get("best")
+            setattr(t, f"{kind}_hist", {} if t.fixed else {"last": last, "best": best})
+        if out:
+            written[out] = cases
+        recorded = "this run is recorded in it" if out else "this run is not recorded"
+        if fixed:
+            recorded = "a fixed session count is not compared"
+        run_rows.append((f"{kind.title()} History", f"{source}; {recorded}"))
+
     html = _generate_html(tests, per_host, hosts, run_rows)
     with open(args.output, "w") as f:
         f.write(html)
+    for out, cases in written.items():
+        # Whole or not at all: a torn file would start the history over next time.
+        with open(f"{out}.tmp", "w") as f:
+            json.dump(
+                {
+                    "method": HISTORY_METHOD,
+                    "run_id": args.run_id or "",
+                    "run_url": args.run_url or "",
+                    "cases": cases,
+                },
+                f,
+                indent=1,
+                sort_keys=True,
+            )
+        os.replace(f"{out}.tmp", out)
 
     sc = sum(1 for t in tests if t.mode == "SC")
     mc = sum(1 for t in tests if t.mode == "MC")

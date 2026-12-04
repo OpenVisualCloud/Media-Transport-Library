@@ -7,6 +7,7 @@
 #include <math.h>
 
 #include "../datapath/mt_queue.h"
+#include "../dev/mt_dev.h"
 #include "../mt_handle_guard.h"
 #include "../mt_log.h"
 #include "../mt_rtcp.h"
@@ -14,6 +15,7 @@
 #include "../mt_util.h"
 #include "st_err.h"
 #include "st_fmt.h"
+#include "st_tx_link.h"
 #include "st_video_transmitter.h"
 
 #define TV_RTP_PKT_MAX_SIZE (ST_PKT_MAX_ETHER_BYTES - sizeof(struct mt_udp_hdr))
@@ -116,21 +118,22 @@ static void tv_notify_frame_done(struct st_tx_video_session_impl* s, uint16_t fr
   tv_notify_meta_done(s, frame_idx, &frame->tv_meta, &frame->tx_st22_meta);
 }
 
-static void tv_frame_free_cb(void* addr, void* opaque) {
-  struct st_frame_trans* frame_info = opaque;
+/* This empty callback replaces the release callback on retired shared buffer
+ * slots. It ignores late mbuf releases from dead or draining transmit queues. */
+static void tx_video_frame_retired_release_callback(void* addr, void* opaque) {
+  MTL_MAY_UNUSED(addr);
+  MTL_MAY_UNUSED(opaque);
+}
+
+/* hands the frame back to the app once no pkt and no builder counts on it */
+static void tv_frame_put(struct st_frame_trans* frame_info, const char* caller) {
   struct st_tx_video_session_impl* s = frame_info->priv;
   int s_idx = s->idx, frame_idx = frame_info->idx;
 
-  if ((addr < frame_info->addr) || (addr >= (frame_info->addr + s->st20_fb_size))) {
-    err("%s(%d), addr %p does not belong to frame %d\n", __func__, s_idx, addr,
-        frame_idx);
-    return;
-  }
-
   int refcnt = rte_atomic32_read(&frame_info->refcnt);
   if (refcnt != 1) {
-    warn("%s(%d), frame %d err refcnt %d addr %p\n", __func__, s_idx, frame_idx, refcnt,
-         addr);
+    warn("%s(%d), frame %d err refcnt %d sh_cur %u, from %s\n", __func__, s_idx,
+         frame_idx, refcnt, rte_mbuf_ext_refcnt_read(frame_info->sh_cur), caller);
     return;
   }
 
@@ -155,6 +158,40 @@ static void tv_frame_free_cb(void* addr, void* opaque) {
   if (frame_info->flags & ST_FT_FLAG_EXT) frame_info->done_addr = NULL;
 
   dbg("%s(%d), succ frame_idx %d\n", __func__, s_idx, frame_idx);
+}
+
+/* DPDK calls this callback when the last chain mbuf drops a shared external
+ * buffer reference count to zero. The callback releases the frame for reuse. */
+static void tx_video_frame_release_callback(void* addr, void* opaque) {
+  struct st_frame_trans* frame_info = opaque;
+  struct st_tx_video_session_impl* s = frame_info->priv;
+
+  if ((addr < frame_info->addr) || (addr >= (frame_info->addr + s->st20_fb_size))) {
+    err("%s(%d), addr %p does not belong to frame %d\n", __func__, s->idx, addr,
+        frame_info->idx);
+    return;
+  }
+  tv_frame_put(frame_info, "the free of its last mbuf");
+}
+
+/* the builder counts on the frame it builds: the TX can drop each pkt at once */
+static void tv_frame_build_hold(struct st_tx_video_session_impl* s,
+                                struct st_frame_trans* frame) {
+  if (!s->tx_no_chain) rte_mbuf_ext_refcnt_update(frame->sh_cur, 1);
+}
+
+static void tv_frame_build_put(struct st_tx_video_session_impl* s,
+                               struct st_frame_trans* frame) {
+  if (s->tx_no_chain || !rte_mbuf_ext_refcnt_update(frame->sh_cur, -1))
+    tv_frame_put(frame, __func__);
+}
+
+/* a frame the builder stops: no callback, the caller hands it back */
+static void tv_frame_build_drop(struct st_tx_video_session_impl* s) {
+  if (s->st20_frame_stat != ST21_TX_STAT_SENDING_PKTS || s->tx_no_chain ||
+      !s->st20_frames)
+    return;
+  rte_mbuf_ext_refcnt_update(s->st20_frames[s->st20_frame_idx].sh_cur, -1);
 }
 
 static rte_iova_t tv_frame_get_page_iova(struct st_tx_video_session_impl* s,
@@ -253,9 +290,12 @@ static int tv_alloc_frames(struct mtl_main_impl* impl,
   for (int i = 0; i < s->st20_frames_cnt; i++) {
     frame_info = &s->st20_frames[i];
 
-    frame_info->sh_info.free_cb = tv_frame_free_cb;
-    frame_info->sh_info.fcb_opaque = frame_info;
-    rte_mbuf_ext_refcnt_set(&frame_info->sh_info, 0);
+    for (int j = 0; j < (int)RTE_DIM(frame_info->sh_info); j++) {
+      frame_info->sh_info[j].free_cb = tx_video_frame_release_callback;
+      frame_info->sh_info[j].fcb_opaque = frame_info;
+      rte_mbuf_ext_refcnt_set(&frame_info->sh_info[j], 0);
+    }
+    frame_info->sh_cur = &frame_info->sh_info[0];
 
     if (s->ops.flags & ST20_TX_FLAG_EXT_FRAME) {
       frame_info->iova = 0;
@@ -307,12 +347,23 @@ static int tv_alloc_frames(struct mtl_main_impl* impl,
 static int tv_free_frames(struct st_tx_video_session_impl* s) {
   if (s->st20_frames) {
     struct st_frame_trans* frame;
+    bool held = false;
     for (int i = 0; i < s->st20_frames_cnt; i++) {
       frame = &s->st20_frames[i];
+      for (int j = 0; j < ST_FT_SH_INFO_MAX; j++) {
+        if (!rte_mbuf_ext_refcnt_read(&frame->sh_info[j])) continue;
+        frame->sh_info[j].free_cb = tx_video_frame_retired_release_callback;
+        held = true;
+      }
       st_frame_trans_uinit(frame, NULL);
     }
 
-    mt_rte_free(s->st20_frames);
+    /* a dead TX queue frees its mbufs at the port stop: their sh_info must stay */
+    if (held)
+      warn("%s(%d), TX queues hold mbufs of the frames, the sh_info stay\n", __func__,
+           s->idx);
+    else
+      mt_rte_free(s->st20_frames);
     s->st20_frames = NULL;
     s->st20_frames_cnt = 0; /* mark frames unavailable after free */
   }
@@ -831,6 +882,7 @@ static int tv_init_pacing(struct mtl_main_impl* impl,
     pacing->warm_pkts = 0; /* no need warmup for wide */
     info("%s[%02d], wide pacing\n", __func__, idx);
   }
+  st_tx_video_pacing_sync(pacing);
   tv_rl_plan_init(impl, s);
   info("%s[%02d], trs %Lf trOffset %Lf vrx %u warm_pkts %u frame time %Lfms fps %f\n",
        __func__, idx, pacing->trs, pacing->tr_offset, pacing->vrx, pacing->warm_pkts,
@@ -852,6 +904,16 @@ static int tv_reset_pacing_epoch(struct mtl_main_impl* impl,
   pacing->exact_start_tai = 0;
   pacing->user_start_tai = 0;
   return 0;
+}
+
+/* The epoch the next frame follows. After tv_drop_sw_pkts() and over a link drain, at
+ * least the one of the time now: no frame takes an epoch again or starts late. */
+static uint64_t tv_prev_epoch(struct st_tx_video_session_impl* s) {
+  uint64_t cur = s->pacing.cur_epochs;
+
+  if (likely(!s->pacing.epoch_resync && !s->tx_link_drain)) return cur;
+  return RTE_MAX(cur, st_tai_to_epoch(mt_get_ptp_time(s->impl, MTL_PORT_P), s->fps_tm.mul,
+                                      s->fps_tm.den));
 }
 
 static void validate_user_timestamp(struct st_tx_video_session_impl* s,
@@ -969,9 +1031,12 @@ static int tv_sync_pacing(struct mtl_main_impl* impl, struct st_tx_video_session
   uint64_t cur_tai = mt_get_ptp_time(impl, MTL_PORT_P);
   uint64_t cur_tsc = mt_get_tsc(impl);
   uint64_t prev_epochs = pacing->cur_epochs;
+  bool prev_epoch_resync = pacing->epoch_resync;
   uint64_t start_time_tai;
   uint64_t time_to_tx_ns;
 
+  pacing->cur_epochs = tv_prev_epoch(s);
+  pacing->epoch_resync = false;
   pacing->cur_epochs = calc_frame_count_since_epoch(s, cur_tai, required_tai);
 
   /* the app asked for an exact start time and actually supplied one */
@@ -1013,6 +1078,7 @@ static int tv_sync_pacing(struct mtl_main_impl* impl, struct st_tx_video_session
         start_time_tai, cur_tai);
     s->port_user_stats.common.stat_error_user_timestamp++;
     pacing->cur_epochs = prev_epochs;
+    pacing->epoch_resync = prev_epoch_resync;
     return tv_sync_pacing(impl, s, 0, second_field);
   }
   /* see calc_frame_count_since_epoch(): exact_start_tai guards the next frame only,
@@ -1056,6 +1122,7 @@ static int tv_sync_pacing_st22(struct mtl_main_impl* impl,
   struct st_tx_video_pacing* pacing = &s->pacing;
   /* reset trs */
   pacing->trs = pacing->frame_time * pacing->reactive / pkts_in_frame;
+  st_tx_video_pacing_sync(pacing);
   dbg("%s(%d), trs %Lf\n", __func__, s->idx, pacing->trs);
   return tv_sync_pacing(impl, s, required_tai, second_field);
 }
@@ -1105,7 +1172,6 @@ static uint64_t tv_update_rtp_time_stamp(struct st_tx_video_session_impl* s,
 
 static int tv_init_next_meta(struct st_tx_video_session_impl* s,
                              struct st20_tx_frame_meta* meta) {
-  struct st_tx_video_pacing* pacing = &s->pacing;
   struct st20_tx_ops* ops = &s->ops;
 
   memset(meta, 0, sizeof(*meta));
@@ -1117,7 +1183,7 @@ static int tv_init_next_meta(struct st_tx_video_session_impl* s,
     meta->second_field = s->second_field;
   }
   /* point to next epoch */
-  meta->epoch = pacing->cur_epochs + 1;
+  meta->epoch = tv_prev_epoch(s) + 1;
   meta->tfmt = ST10_TIMESTAMP_FMT_TAI;
   meta->timestamp = tai_from_frame_count(s, meta->epoch);
   return 0;
@@ -1125,7 +1191,6 @@ static int tv_init_next_meta(struct st_tx_video_session_impl* s,
 
 static int tv_init_st22_next_meta(struct st_tx_video_session_impl* s,
                                   struct st22_tx_frame_meta* meta) {
-  struct st_tx_video_pacing* pacing = &s->pacing;
   struct st20_tx_ops* ops = &s->ops;
 
   memset(meta, 0, sizeof(*meta));
@@ -1137,7 +1202,7 @@ static int tv_init_st22_next_meta(struct st_tx_video_session_impl* s,
     meta->second_field = s->second_field;
   }
   /* point to next epoch */
-  meta->epoch = pacing->cur_epochs + 1;
+  meta->epoch = tv_prev_epoch(s) + 1;
   meta->tfmt = ST10_TIMESTAMP_FMT_TAI;
   meta->timestamp = tai_from_frame_count(s, meta->epoch);
   return 0;
@@ -1613,8 +1678,8 @@ static int tv_build_st20_chain(struct st_tx_video_session_impl* s, struct rte_mb
     /* attach payload to chainbuf */
     rte_pktmbuf_attach_extbuf(pkt_chain, frame_info->addr + offset,
                               tv_frame_get_offset_iova(s, frame_info, offset), left_len,
-                              &frame_info->sh_info);
-    rte_mbuf_ext_refcnt_update(&frame_info->sh_info, 1);
+                              frame_info->sh_cur);
+    rte_mbuf_ext_refcnt_update(frame_info->sh_cur, 1);
   }
   pkt_chain->data_len = pkt_chain->pkt_len = left_len;
 
@@ -1684,11 +1749,10 @@ static int tv_build_st20_redundant_chain(struct st_tx_video_session_impl* s,
   return 0;
 }
 
-/* at a builder visit inside a frame, the lead of the next pkt it builds; compared as a
- * long double, as a cursor saturated to UINT64_MAX overflows int64_t */
-static inline void tv_lead_visit(struct mtl_main_impl* impl,
-                                 struct st_tx_video_session_impl* s) {
-  uint64_t cursor = (uint64_t)s->pacing.tsc_time_cursor, now = mt_get_tsc(impl);
+/* at a builder visit inside a frame, the lead of the next pkt it builds against the start
+ * of the builder call, at most that call old */
+static inline void tv_lead_visit(struct st_tx_video_session_impl* s) {
+  uint64_t cursor = (uint64_t)s->pacing.tsc_time_cursor, now = s->mgr->build_tsc;
   /* a saturated cursor, UINT64_MAX, is no lead below 0 */
   int64_t lead_ns = cursor > now ? (int64_t)RTE_MIN(cursor - now, (uint64_t)INT64_MAX)
                                  : -(int64_t)(now - cursor);
@@ -2053,8 +2117,8 @@ static int tv_build_st22_chain(struct st_tx_video_session_impl* s, struct rte_mb
   } else { /* attach payload */
     rte_pktmbuf_attach_extbuf(pkt_chain, frame_info->addr + offset,
                               tv_frame_get_offset_iova(s, frame_info, offset), left_len,
-                              &frame_info->sh_info);
-    rte_mbuf_ext_refcnt_update(&frame_info->sh_info, 1);
+                              frame_info->sh_cur);
+    rte_mbuf_ext_refcnt_update(frame_info->sh_cur, 1);
   }
 
   pkt_chain->data_len = pkt_chain->pkt_len = left_len;
@@ -2230,7 +2294,7 @@ static bool tv_reclaim_poll(struct st_tx_video_session_impl* s, uint64_t now) {
  * transmitters send a target past 1 s at once. */
 static uint64_t tv_next_frame_open_tsc(struct st_tx_video_session_impl* s, uint64_t now) {
   uint64_t target = s->pacing.tsc_time_frame_start;
-  uint64_t warm_ns = (uint64_t)(s->pacing.warm_pkts * s->pacing.trs);
+  uint64_t warm_ns = st_tx_video_pacing_warmup_ns(&s->pacing);
 
   if (now < target && target - now > NS_PER_S) return 0;
   return target > warm_ns ? target - warm_ns : 0;
@@ -2242,14 +2306,232 @@ static void tv_frames_out_hang(struct st_tx_video_session_impl* s, uint64_t now)
   uint64_t start = RTE_MAX(s->reclaim.wait_tsc, tv_next_frame_open_tsc(s, now));
 
   if (now < start || now - start <= hang) return;
+  /* the builder may write these transmitter fields: both run on one scheduler thread */
+  for (int p = 0; p < s->ops.num_port; p++) {
+    if (!s->tx_link_drain &&
+        !mt_dev_link_down(s->impl, mt_port_logic2phy(s->port_maps, p)))
+      continue;
+    /* A recovery of any leg flushes the ring of a link down leg, which fails. The frames
+     * held over a link resync wait for the bound of tv_link_drain(). */
+    for (int i = 0; i < s->ops.num_port; i++) s->last_burst_succ_time_tsc[i] = now;
+    return;
+  }
   for (int p = 0; p < s->ops.num_port; p++) {
     if (now - s->last_burst_succ_time_tsc[p] <= hang) continue;
     err("%s(%d,%d), frames out for %" PRIu64 " ms\n", __func__, s->idx, p,
         (now - start) / (uint64_t)NS_PER_MS);
-    /* the builder may write these transmitter fields: both run on one scheduler thread */
     s->tx_queue_recovery_pending[p] = true;
     s->last_burst_succ_time_tsc[p] = now;
   }
+}
+
+static bool tv_link_held(struct st_tx_video_session_impl* s, bool stale) {
+  /* Sweep all stale pools before returning so every drained leg marks tx_link_live. */
+  bool held = false;
+  for (int p = 0; stale && p < s->ops.num_port; p++) {
+    if (!(s->tx_link_stale & (1 << p)) || !s->tx_link_stale_pool[p]) continue;
+    if (rte_mempool_in_use_count(s->tx_link_stale_pool[p])) {
+      held = true;
+    } else {
+      s->tx_link_stale_pool[p] = NULL;
+      s->tx_link_live |= 1 << p;
+    }
+  }
+  if (held) return true;
+  for (uint16_t i = 0; s->st20_frames && i < s->st20_frames_cnt; i++) {
+    struct st_frame_trans* frame = &s->st20_frames[i];
+    if (frame->link_held && rte_atomic32_read(&frame->refcnt)) return true;
+    for (int j = 0; stale && s->tx_link_stale && j < ST_FT_SH_INFO_MAX; j++) {
+      if (!(frame->link_stale_sh & (1u << j))) continue;
+      if (rte_mbuf_ext_refcnt_read(&frame->sh_info[j])) return true;
+      frame->link_stale_sh &= ~(1u << j);
+    }
+  }
+  return false;
+}
+
+/* Finds a sh_info slot of frame that no mbuf counts on, other than sh_cur; NULL if none.
+ */
+static struct rte_mbuf_ext_shared_info* tv_frame_find_free_sh_info(
+    struct st_frame_trans* frame) {
+  for (int i = 0; i < ST_FT_SH_INFO_MAX; i++) {
+    struct rte_mbuf_ext_shared_info* sh = &frame->sh_info[i];
+    if (sh != frame->sh_cur && !rte_mbuf_ext_refcnt_read(sh)) return sh;
+  }
+  return NULL;
+}
+
+/* chain mbufs that a ring keeps count on the retired sh_cur: their late free does not
+ * count on the next use of the frame */
+static void tv_frame_sh_retire(struct st_frame_trans* frame,
+                               struct rte_mbuf_ext_shared_info* next) {
+  frame->sh_cur->free_cb = tx_video_frame_retired_release_callback;
+  next->free_cb = tx_video_frame_release_callback;
+  frame->link_stale_sh &= ~(1u << (next - frame->sh_info));
+  frame->sh_cur = next;
+}
+
+/* a held frame that a ring counts on, with no sh_info to retire to: no release */
+static bool tv_link_held_no_sh_info(struct st_tx_video_session_impl* s) {
+  for (uint16_t i = 0; !s->tx_no_chain && i < s->st20_frames_cnt; i++) {
+    struct st_frame_trans* frame = &s->st20_frames[i];
+    if (!frame->sh_cur) continue;
+    int cur = (int)(frame->sh_cur - frame->sh_info);
+
+    if (frame->link_held && rte_atomic32_read(&frame->refcnt) &&
+        rte_mbuf_ext_refcnt_read(frame->sh_cur) >
+            __builtin_popcount(frame->sh_pins[cur]) &&
+        !tv_frame_find_free_sh_info(frame))
+      return true;
+  }
+  return false;
+}
+
+/* drops the link pins of mask on sh_info slot, with no free callback */
+static void tv_frame_drop_slot_pins(struct st_frame_trans* frame, int slot,
+                                    uint8_t mask) {
+  uint8_t drop = frame->sh_pins[slot] & mask;
+  if (!drop) return;
+  frame->sh_pins[slot] &= ~drop;
+  rte_mbuf_ext_refcnt_update(&frame->sh_info[slot], (int16_t)(-__builtin_popcount(drop)));
+}
+
+static void tv_link_reset_stale(struct st_tx_video_session_impl* s, uint8_t drop_pins) {
+  for (uint16_t i = 0; s->st20_frames && i < s->st20_frames_cnt; i++) {
+    struct st_frame_trans* frame = &s->st20_frames[i];
+    frame->link_stale_sh = 0;
+    for (int j = 0; s->tx_direct_chain && drop_pins && j < ST_FT_SH_INFO_MAX; j++)
+      if (&frame->sh_info[j] != frame->sh_cur)
+        tv_frame_drop_slot_pins(frame, j, drop_pins);
+  }
+  memset(s->tx_link_stale_pool, 0, sizeof(s->tx_link_stale_pool));
+  s->tx_link_stale = 0;
+  s->tx_link_live = 0;
+  s->tx_link_short = 0;
+  s->tx_link_release_tsc = 0;
+}
+
+/* keep_pins != 0: release library frames while down/stale legs keep their pins on a
+ * retired sh_info; keep_pins == 0: release all held frames after all links drain. */
+static void tv_link_release_held_frames(struct st_tx_video_session_impl* s,
+                                        uint8_t keep_pins) {
+  for (uint16_t i = 0; s->st20_frames && i < s->st20_frames_cnt; i++) {
+    struct st_frame_trans* frame = &s->st20_frames[i];
+    struct rte_mbuf_ext_shared_info* next = NULL;
+
+    if (!frame->link_held || !rte_atomic32_read(&frame->refcnt)) continue;
+    if (keep_pins && !(frame->flags & ST_FT_FLAG_RTE_MALLOC)) continue;
+    int cur = frame->sh_cur ? (int)(frame->sh_cur - frame->sh_info) : 0;
+    uint8_t drop = frame->sh_pins[cur] & ~keep_pins;
+    if (!s->tx_no_chain &&
+        rte_mbuf_ext_refcnt_read(frame->sh_cur) > __builtin_popcount(drop)) {
+      next = tv_frame_find_free_sh_info(frame);
+      if (!next) continue; /* each sh_info in use: the frame waits for its ring */
+    }
+    tv_frame_drop_slot_pins(frame, cur, drop);
+    if (next) {
+      if (keep_pins) frame->link_stale_sh |= 1u << cur;
+      tv_frame_sh_retire(frame, next);
+    }
+    frame->link_held = false;
+    tv_frame_put(frame, __func__);
+  }
+}
+
+static void tv_link_release_held(struct st_tx_video_session_impl* s) {
+  tv_link_release_held_frames(s, 0);
+}
+
+/* DPDK 26.07 ci_tx_done_cleanup() double-frees mbufs already freed by
+ * ci_tx_xmit_cleanup() on iavf, ice and i40e: never call it in the link drain. */
+static bool tv_link_done_cleanup_unsafe(struct mtl_main_impl* impl, enum mtl_port port) {
+#if RTE_VERSION >= RTE_VERSION_NUM(26, 7, 0, 0)
+  enum mt_driver_type drv = mt_if(impl, port)->drv_info.drv_type;
+  return drv == MT_DRV_IAVF || drv == MT_DRV_ICE || drv == MT_DRV_I40E;
+#else
+  MTL_MAY_UNUSED(impl);
+  MTL_MAY_UNUSED(port);
+  return false;
+#endif
+}
+
+/* the pkts the NIC of leg p freed; a deep port and a path with no count tell 1 */
+static int tv_link_free_done(struct mtl_main_impl* impl,
+                             struct st_tx_video_session_impl* s, int p) {
+  enum mtl_port port = mt_port_logic2phy(s->port_maps, p);
+
+  if (!mt_if_tx_deep(impl, port) && !tv_link_done_cleanup_unsafe(impl, port)) {
+    int freed = mt_txq_done_cleanup(s->queue[p]);
+    if (freed >= 0) return freed;
+  }
+  mt_txq_reclaim(s->queue[p]);
+  return 1;
+}
+
+/* no done comes under rs descriptors, two a chain pkt; a shared mono pool is not short */
+static bool tv_link_ring_short(struct mtl_main_impl* impl,
+                               struct st_tx_video_session_impl* s, int p) {
+  enum mtl_port port = mt_port_logic2phy(s->port_maps, p);
+  uint16_t rs = mt_if(impl, port)->dev_info.default_txconf.tx_rs_thresh;
+  unsigned int segs = s->tx_no_chain ? 1 : 2;
+
+  if (!rs) rs = 32; /* fallback when the PMD leaves default_txconf.tx_rs_thresh unset */
+  return s->mbuf_mempool_hdr[p] &&
+         rte_mempool_in_use_count(s->mbuf_mempool_hdr[p]) * segs < rs;
+}
+
+/* Frees the done pkts of each leg while frames are held over a link resync: no later
+ * burst may free them. The drain ends with no frame held and each link up. A leg that
+ * lost its link with an rs batch in its ring and freed nothing since is dead, as an E610
+ * ring: recover it a hang threshold after the up. Else hand back the frames. */
+static void tv_link_drain(struct mtl_main_impl* impl,
+                          struct st_tx_video_session_impl* s) {
+  uint64_t now = mt_get_tsc(impl);
+  bool held;
+  uint8_t down_mask = 0, up_mask = 0, dead, short_legs;
+
+  if (now < s->tx_link_drain_tsc || now - s->tx_link_drain_tsc < ST_TX_VIDEO_RECLAIM_NS)
+    return;
+  s->tx_link_drain_tsc = now;
+  for (int p = 0; p < s->ops.num_port; p++) {
+    if (mt_dev_link_down(impl, mt_port_logic2phy(s->port_maps, p)))
+      down_mask |= 1 << p;
+    else
+      up_mask |= 1 << p;
+  }
+  if (down_mask && up_mask && s->tx_link_release_tsc && now >= s->tx_link_release_tsc) {
+    s->tx_link_release_tsc = 0;
+    tv_link_release_held_frames(s, down_mask | s->tx_link_stale);
+  }
+  held = tv_link_held(s, !down_mask);
+  for (int p = 0; held && p < s->ops.num_port; p++) {
+    if ((up_mask & (1 << p)) && s->queue[p] && tv_link_free_done(impl, s, p) > 0)
+      s->tx_link_live |= 1 << p;
+  }
+  if (down_mask) {
+    s->tx_link_up_tsc = now;
+    return;
+  }
+  if (held) held = tv_link_held(s, true);
+  if (!held) {
+    tv_link_reset_stale(s, s->tx_link_stale);
+    s->tx_link_drain = false;
+    s->pacing.epoch_resync = true;
+    return;
+  }
+  if (now < s->tx_link_up_tsc || now - s->tx_link_up_tsc <= tv_reclaim_hang_ns(s)) return;
+
+  short_legs = tv_link_held_no_sh_info(s) ? 0 : s->tx_link_short;
+  dead = s->tx_link_stale & ~s->tx_link_live & ~short_legs;
+  for (int p = 0; p < s->ops.num_port; p++) {
+    if (!(dead & (1 << p))) continue;
+    err("%s(%d,%d), the NIC freed nothing since the link loss, dead queue\n", __func__,
+        s->idx, p);
+    s->tx_queue_recovery_pending[p] = true;
+  }
+  tv_link_reset_stale(s, s->tx_link_stale & ~dead);
+  if (!dead) tv_link_release_held(s);
+  s->tx_link_up_tsc = now;
 }
 
 /* true while a frame but the last one built is referenced: the app gets free ones only */
@@ -2257,11 +2539,14 @@ static bool tv_frames_out(struct mtl_main_impl* impl,
                           struct st_tx_video_session_impl* s) {
   if (!s->reclaim.enabled) return false;
   for (uint16_t i = 0; i < s->st20_frames_cnt; i++) {
-    if (i == s->st20_frame_idx || !rte_atomic32_read(&s->st20_frames[i].refcnt)) continue;
+    struct st_frame_trans* frame = &s->st20_frames[i];
+    /* a frame held over a link resync waits for the NIC ring, not for a reclaim */
+    if (i == s->st20_frame_idx || !rte_atomic32_read(&frame->refcnt) || frame->link_held)
+      continue;
     uint64_t now = mt_get_tsc(impl);
     if (!s->reclaim.wait_tsc) s->reclaim.wait_tsc = now;
     if (!tv_reclaim_poll(s, now)) return true;
-    if (!rte_atomic32_read(&s->st20_frames[i].refcnt)) continue;
+    if (!rte_atomic32_read(&frame->refcnt)) continue;
     tv_frames_out_hang(s, now);
     return true;
   }
@@ -2374,6 +2659,8 @@ static int tv_tasklet_frame(struct mtl_main_impl* impl,
       s->stat_user_busy_first = true;
       /* all check fine */
       rte_atomic32_inc(&frame->refcnt);
+      frame->link_held = false;
+      tv_frame_build_hold(s, frame);
       s->st20_frame_idx = next_frame_idx;
       s->st20_frame_lines_ready = 0;
       dbg("%s(%d), next_frame_idx %d start\n", __func__, idx, next_frame_idx);
@@ -2447,7 +2734,7 @@ static int tv_tasklet_frame(struct mtl_main_impl* impl,
   }
 
   /* pkts of a frame that waited for its lines are due before they are built */
-  if (s->st20_pkt_idx && !s->st20_frame_lines_waited) tv_lead_visit(impl, s);
+  if (s->st20_pkt_idx && !s->st20_frame_lines_waited) tv_lead_visit(s);
   struct rte_mbuf* pkts[bulk];
   struct rte_mbuf* pkts_r[bulk];
   struct rte_mbuf* pkts_chain[bulk];
@@ -2563,11 +2850,7 @@ static int tv_tasklet_frame(struct mtl_main_impl* impl,
     s->st20_frame_lines_waited = false;
     s->port_user_stats.common.port[MTL_SESSION_PORT_P].frames++;
     if (send_r) s->port_user_stats.common.port[MTL_SESSION_PORT_R].frames++;
-    if (s->tx_no_chain) {
-      /* trigger extbuf free cb since mbuf attach not used */
-      struct st_frame_trans* frame_info = &s->st20_frames[s->st20_frame_idx];
-      tv_frame_free_cb(frame_info->addr, frame_info);
-    }
+    tv_frame_build_put(s, &s->st20_frames[s->st20_frame_idx]);
 
     uint64_t frame_end_time = mt_get_tsc(impl);
     if (frame_end_time > pacing->tsc_time_cursor) {
@@ -2620,6 +2903,37 @@ static int tv_tasklet_rtcp(struct st_tx_video_session_impl* s) {
   }
 
   return 0;
+}
+
+static inline uint32_t tv_rtp_pkt_tmstamp(const struct st_tx_video_session_impl* s,
+                                          const struct rte_mbuf* pkt) {
+  size_t off = s->tx_no_chain ? sizeof(struct mt_udp_hdr) : 0;
+  return rte_pktmbuf_mtod_offset(pkt, const struct st_rfc3550_rtp_hdr*, off)->tmstamp;
+}
+
+static unsigned int tv_rtp_dequeue(struct st_tx_video_session_impl* s,
+                                   struct rte_mbuf** pkts_rtp, unsigned int pkts_bulk) {
+  if (unlikely(s->rtp_drop_frame)) {
+    struct rte_mbuf* pkt;
+    while (rte_ring_sc_dequeue(s->packet_ring, (void**)&pkt) == 0) {
+      s->ops.notify_rtp_done(s->ops.priv);
+      if (tv_rtp_pkt_tmstamp(s, pkt) != s->st20_rtp_time) {
+        s->rtp_drop_frame = false;
+        s->rtp_pending_pkt = pkt;
+        break;
+      }
+      rte_pktmbuf_free(pkt);
+    }
+    if (s->rtp_drop_frame) return 0;
+  }
+  unsigned int have = s->rtp_pending_pkt ? 1 : 0;
+  if (have) pkts_rtp[0] = s->rtp_pending_pkt;
+  if (pkts_bulk > have &&
+      !mt_rte_ring_sc_dequeue_bulk(s->packet_ring, (void**)&pkts_rtp[have],
+                                   pkts_bulk - have, NULL))
+    return 0;
+  s->rtp_pending_pkt = NULL;
+  return pkts_bulk;
 }
 
 static int tv_tasklet_rtp(struct mtl_main_impl* impl,
@@ -2682,7 +2996,7 @@ static int tv_tasklet_rtp(struct mtl_main_impl* impl,
   if (eof)
     dbg("%s(%d), pkts_bulk %d pkt idx %d\n", __func__, idx, pkts_bulk, s->st20_pkt_idx);
 
-  n = mt_rte_ring_sc_dequeue_bulk(s->packet_ring, (void**)&pkts_rtp, pkts_bulk, NULL);
+  n = tv_rtp_dequeue(s, pkts_rtp, pkts_bulk);
   if (n == 0) {
     if (s->stat_user_busy_first) {
       s->port_user_stats.stat_user_busy++;
@@ -2698,14 +3012,15 @@ static int tv_tasklet_rtp(struct mtl_main_impl* impl,
 
   uint16_t alloc_begin = s->tx_no_chain ? pkts_bulk : 0;
   uint16_t alloc_bulk = s->tx_no_chain ? bulk - pkts_bulk : bulk;
-  ret = rte_pktmbuf_alloc_bulk(hdr_pool_p, &pkts[alloc_begin], alloc_bulk);
+  ret =
+      alloc_bulk ? rte_pktmbuf_alloc_bulk(hdr_pool_p, &pkts[alloc_begin], alloc_bulk) : 0;
   if (ret < 0) {
     dbg("%s(%d), pkts alloc fail %d\n", __func__, idx, ret);
     rte_pktmbuf_free_bulk(pkts_rtp, pkts_bulk);
     s->stat_build_ret_code = -STI_RTP_PKT_ALLOC_FAIL;
     return MTL_TASKLET_ALL_DONE;
   }
-  if (send_r) {
+  if (send_r && alloc_bulk) {
     ret = rte_pktmbuf_alloc_bulk(hdr_pool_r, &pkts_r[alloc_begin], alloc_bulk);
     if (ret < 0) {
       dbg("%s(%d), pkts_r alloc fail %d\n", __func__, idx, ret);
@@ -2914,6 +3229,8 @@ static int tv_tasklet_st22(struct mtl_main_impl* impl,
       /* all check fine */
       frame->tx_st22_meta = meta;
       rte_atomic32_inc(&frame->refcnt);
+      frame->link_held = false;
+      tv_frame_build_hold(s, frame);
       size_t frame_size = codestream_size + s->st22_box_hdr_length;
       st22_info->st22_total_pkts = frame_size / s->st20_pkt_len;
       if (frame_size % s->st20_pkt_len) st22_info->st22_total_pkts++;
@@ -3088,11 +3405,7 @@ static int tv_tasklet_st22(struct mtl_main_impl* impl,
     s->port_user_stats.common.port[MTL_SESSION_PORT_P].frames++;
     if (send_r) s->port_user_stats.common.port[MTL_SESSION_PORT_R].frames++;
     st22_info->frame_idx++;
-    if (s->tx_no_chain) {
-      /* trigger extbuf free cb since mbuf attach not used */
-      struct st_frame_trans* frame_info = &s->st20_frames[s->st20_frame_idx];
-      tv_frame_free_cb(frame_info->addr, frame_info);
-    }
+    tv_frame_build_put(s, &s->st20_frames[s->st20_frame_idx]);
 
     uint64_t frame_end_time = mt_get_tsc(impl);
     if (frame_end_time > pacing->tsc_time_cursor) {
@@ -3106,6 +3419,183 @@ static int tv_tasklet_st22(struct mtl_main_impl* impl,
   return done ? MTL_TASKLET_ALL_DONE : MTL_TASKLET_HAS_PENDING;
 }
 
+/* Frees the pkts the session holds in software. The next frame takes a new epoch, after
+ * the time it is built: see tv_prev_epoch(). */
+static void tv_drop_sw_pkts(struct mtl_main_impl* impl,
+                            struct st_tx_video_session_impl* s) {
+  tv_frame_build_drop(s);
+  if (s->rtp_pending_pkt) {
+    s->st20_rtp_time = tv_rtp_pkt_tmstamp(s, s->rtp_pending_pkt);
+    rte_pktmbuf_free(s->rtp_pending_pkt);
+    s->rtp_pending_pkt = NULL;
+  }
+  if (s->packet_ring) {
+    struct rte_mbuf* pkt;
+    bool drained = false;
+    while (rte_ring_sc_dequeue(s->packet_ring, (void**)&pkt) == 0) {
+      s->st20_rtp_time = tv_rtp_pkt_tmstamp(s, pkt);
+      rte_pktmbuf_free(pkt);
+      drained = true;
+    }
+    if (drained && s->ops.notify_rtp_done) s->ops.notify_rtp_done(s->ops.priv);
+  }
+  for (uint8_t i = 0; i < s->ops.num_port; i++) {
+    if (s->ring[i]) mt_ring_dequeue_clean(s->ring[i]);
+  }
+  /* payload pools are shared by redundant ports: every port gives its mbufs back */
+  st_tx_video_transmitter_state_cleanup(s);
+  /* the freed pkts had seqs: a ring with a seq gap refuses each later pkt */
+  for (uint8_t i = 0; i < s->ops.num_port; i++) {
+    if (s->rtcp_tx[i]) mt_rtcp_tx_buffer_reset(s->rtcp_tx[i]);
+  }
+  uint64_t now = mt_get_tsc(impl);
+  for (uint8_t i = 0; i < s->ops.num_port; i++) {
+    s->last_burst_succ_time_tsc[i] = now;
+    s->trs_frame_started[i] = NULL;
+  }
+  s->st20_pkt_idx = 0;
+  s->st20_frame_stat = ST21_TX_STAT_WAIT_FRAME;
+  if (!st20_is_frame_type(s->ops.type) && !s->st22_info && s->st20_rtp_time != UINT32_MAX)
+    s->rtp_drop_frame = true;
+  s->pacing.epoch_resync = true;
+}
+
+/* true for a frame that the dead queue holds on sh_cur and earlier dead queues on each
+ * other sh_info: the recovery has no free sh_info to retire sh_cur to */
+static bool tv_frames_no_sh_info(struct st_tx_video_session_impl* s, uint8_t down_mask,
+                                 uint8_t keep_pins, bool keep_all) {
+  for (uint16_t i = 0; !s->tx_no_chain && s->st20_frames && i < s->st20_frames_cnt; i++) {
+    struct st_frame_trans* frame = &s->st20_frames[i];
+    if (!frame->sh_cur || !rte_atomic32_read(&frame->refcnt) ||
+        tv_frame_find_free_sh_info(frame))
+      continue;
+    if (down_mask && !(frame->flags & ST_FT_FLAG_RTE_MALLOC) &&
+        (keep_all || frame->link_held))
+      continue;
+    int cur = (int)(frame->sh_cur - frame->sh_info);
+    uint16_t holds =
+        s->tx_direct_chain + __builtin_popcount(frame->sh_pins[cur] & ~keep_pins);
+    if (rte_mbuf_ext_refcnt_read(frame->sh_cur) > holds) return true;
+  }
+  return false;
+}
+
+/* Hands back each frame still held on a TX queue recovery, with the count of
+ * tv_frames_hold(). Chain mbufs that the dead queue keeps count on the retired sh_info,
+ * which tv_frames_no_sh_info() found. EXT frames held by a down sibling stay held. */
+static void tv_recovery_release_frames(struct st_tx_video_session_impl* s,
+                                       enum mtl_session_port s_port, uint8_t down_mask,
+                                       uint8_t keep_pins, bool keep_all) {
+  for (int i = 0; i < MTL_SESSION_PORT_MAX; i++)
+    if (!(down_mask & (1 << i))) s->trs_link_fence[i] = 0;
+  for (uint16_t i = 0; s->st20_frames && i < s->st20_frames_cnt; i++) {
+    struct st_frame_trans* frame = &s->st20_frames[i];
+
+    for (int j = 0; j < ST_FT_SH_INFO_MAX; j++) {
+      frame->sh_pins[j] &= ~(1u << s_port);
+      tv_frame_drop_slot_pins(frame, j, ~keep_pins);
+    }
+    if (!rte_atomic32_read(&frame->refcnt)) continue;
+    if (s->tx_direct_chain) rte_mbuf_ext_refcnt_update(frame->sh_cur, -1);
+    if (!s->tx_no_chain && rte_mbuf_ext_refcnt_read(frame->sh_cur)) {
+      if (down_mask && !(frame->flags & ST_FT_FLAG_RTE_MALLOC) &&
+          (keep_all || frame->link_held)) {
+        frame->link_held = true;
+        continue;
+      }
+      tv_frame_sh_retire(frame, tv_frame_find_free_sh_info(frame));
+    }
+    frame->link_held = false;
+    tv_frame_put(frame, __func__);
+  }
+}
+
+/* Hands back each frame no ring holds. A NIC or RTCP ring that still holds chain mbufs
+ * of a frame counts on its sh_cur, and their free hands the frame back. */
+static void tv_link_release_frames(struct st_tx_video_session_impl* s) {
+  for (uint16_t i = 0; s->st20_frames && i < s->st20_frames_cnt; i++) {
+    struct st_frame_trans* frame = &s->st20_frames[i];
+
+    if (!rte_atomic32_read(&frame->refcnt)) continue;
+    if (!s->tx_no_chain && rte_mbuf_ext_refcnt_read(frame->sh_cur)) continue;
+    tv_frame_put(frame, __func__);
+  }
+}
+
+/* Direct chain: a frame the NIC of a leg started holds no count for its pkts before the
+ * last one, so that ring may hold pkts of it after the frame is done. A leg with its link
+ * up drops the pin once its ring took nb_tx_desc pkts more, a leg with no link once it
+ * did after the up. */
+static void tv_link_pin_frames(struct mtl_main_impl* impl,
+                               struct st_tx_video_session_impl* s) {
+  for (int p = 0; p < s->ops.num_port; p++) {
+    if (!s->tx_link[p].down)
+      s->trs_link_fence[p] = mt_if_nb_tx_desc(impl, mt_port_logic2phy(s->port_maps, p));
+    st_tx_video_frame_link_pin(s->trs_frame_started[p], p);
+    s->trs_frame_started[p] = NULL;
+  }
+}
+
+static uint64_t tv_link_up_drain_tsc(struct mtl_main_impl* impl,
+                                     struct st_tx_video_session_impl* s, uint64_t now,
+                                     uint8_t skip_mask) {
+  uint64_t release_tsc = 0;
+
+  for (int p = 0; p < s->ops.num_port; p++) {
+    enum mtl_port port = mt_port_logic2phy(s->port_maps, p);
+    if ((skip_mask & (1u << p)) || s->tx_link[p].down || mt_dev_link_down(impl, port))
+      continue;
+    uint64_t end = now + (uint64_t)(mt_if_nb_tx_desc(impl, port) * s->pacing.trs);
+    if (s->pacing_way[p] == ST21_TX_PACING_WAY_RL)
+      end += (uint64_t)s->rl_plan[p].refill_ns;
+    else if (s->pacing_way[p] == ST21_TX_PACING_WAY_TSN && s->trs_wire_tsc[p])
+      end = RTE_MAX(end, s->trs_wire_tsc[p] + (uint64_t)s->pacing.trs);
+    if (end > release_tsc) release_tsc = end;
+  }
+  return release_tsc;
+}
+
+static void tv_link_start_drain(struct mtl_main_impl* impl,
+                                struct st_tx_video_session_impl* s, uint64_t now,
+                                uint8_t stale_mask, uint64_t release_tsc) {
+  if (!s->tx_link_drain) tv_link_reset_stale(s, 0);
+  for (int p = 0; p < s->ops.num_port; p++) {
+    if (!(stale_mask & (1 << p))) continue;
+    s->tx_link_stale |= 1 << p;
+    s->tx_link_live &= ~(1 << p);
+    s->tx_link_short &= ~(1 << p);
+    /* what the NIC did before the loss tells nothing after it */
+    if (s->queue[p]) tv_link_free_done(impl, s, p);
+    if (tv_link_ring_short(impl, s, p)) s->tx_link_short |= 1 << p;
+  }
+  s->tx_link_up_tsc = now;
+  s->tx_link_release_tsc = release_tsc;
+  s->tx_link_drain = true;
+}
+
+/* a port lost its link: no leg sends the pkts of the stall after their time */
+static void tv_link_resync(struct mtl_main_impl* impl,
+                           struct st_tx_video_session_impl* s) {
+  uint8_t mask = s->tx_link_resync;
+  s->tx_link_resync = 0;
+  if (!mask) {
+    for (int p = 0; p < s->ops.num_port; p++)
+      if (s->tx_link[p].down) mask |= 1 << p;
+  }
+  uint64_t now = mt_get_tsc(impl);
+  uint64_t release_tsc = tv_link_up_drain_tsc(impl, s, now, mask);
+  /* before the drop: the last pkt of a frame the drop frees ends its count */
+  if (s->tx_direct_chain) tv_link_pin_frames(impl, s);
+  tv_drop_sw_pkts(impl, s);
+  tv_link_release_frames(s);
+  for (uint16_t i = 0; s->st20_frames && i < s->st20_frames_cnt; i++) {
+    struct st_frame_trans* frame = &s->st20_frames[i];
+    if (rte_atomic32_read(&frame->refcnt)) frame->link_held = true;
+  }
+  tv_link_start_drain(impl, s, now, mask, release_tsc);
+  notice("%s(%d), the next frame starts on a new epoch\n", __func__, s->idx);
+}
+
 static int tvs_tasklet_handler(void* priv) {
   struct st_tx_video_sessions_mgr* mgr = priv;
   struct mtl_main_impl* impl = mgr->parent;
@@ -3114,9 +3604,12 @@ static int tvs_tasklet_handler(void* priv) {
   uint64_t tsc_s = 0;
   bool time_measure = mt_sessions_time_measure(impl);
 
+  mgr->build_tsc = mt_get_tsc(impl);
   for (int sidx = 0; sidx < mgr->max_idx; sidx++) {
     s = tx_video_session_dp_get(mgr, sidx);
     if (!s || !s->active) continue;
+    if (unlikely(s->tx_link_resync)) tv_link_resync(impl, s);
+    if (unlikely(s->tx_link_drain)) tv_link_drain(impl, s);
 
     if (time_measure) tsc_s = mt_get_tsc(impl);
 
@@ -3142,6 +3635,28 @@ static int tvs_tasklet_handler(void* priv) {
   return pending;
 }
 
+/* Retiring an unflushed TX queue protects against wedged dedicated rings, but
+ * must not poison a shared TX queue, permanently burn IGC's sole LaunchTime TSN
+ * queue 0, or retire a queue whose private header pools are empty while the link
+ * is down. */
+static bool tv_uinit_should_mark_fatal(struct st_tx_video_session_impl* s, int i) {
+  struct mtl_main_impl* impl = s->impl;
+  bool link_down = true;
+  if (impl) {
+    enum mtl_port port = mt_port_logic2phy(s->port_maps, i);
+    if (mt_user_shared_txq(impl, port)) return false;
+    if (s->pacing_way[i] == ST21_TX_PACING_WAY_TSN &&
+        mt_if(impl, port)->drv_info.drv_type == MT_DRV_IGC)
+      return false;
+    link_down = mt_dev_link_down(impl, port);
+  }
+  if (link_down && !s->tx_mono_pool && !s->mbuf_mempool_reuse_rx[i] &&
+      s->mbuf_mempool_hdr[i] && !rte_mempool_in_use_count(s->mbuf_mempool_hdr[i]) &&
+      !(s->tx_link_stale_pool[i] && rte_mempool_in_use_count(s->tx_link_stale_pool[i])))
+    return false;
+  return true;
+}
+
 static int tv_uinit_hw(struct st_tx_video_session_impl* s) {
   int num_port = s->ops.num_port;
 
@@ -3154,8 +3669,9 @@ static int tv_uinit_hw(struct st_tx_video_session_impl* s) {
 
     if (s->queue[i]) {
       struct rte_mbuf* pad = s->pad[i][ST20_PKT_TYPE_NORMAL];
-      /* flush all the pkts in the tx ring desc */
-      if (pad) mt_txq_flush(s->queue[i], pad);
+      /* flush all the pkts in the tx ring desc; mask a ring that did not drain */
+      if (pad && mt_txq_flush(s->queue[i], pad) < 0 && tv_uinit_should_mark_fatal(s, i))
+        mt_txq_fatal_error(s->queue[i]);
       mt_txq_put(s->queue[i]);
       s->queue[i] = NULL;
     }
@@ -3295,8 +3811,47 @@ static int tv_mempool_free_owned(struct rte_mempool** pool) {
   return 0;
 }
 
+/* takes out into idle the parked pools whose mbufs are all back, parked min_ns ago or
+ * more: an app call that read one is done. Returns how many. */
+static int tv_mempool_unpark(struct st_tx_video_session_impl* s, uint64_t min_ns,
+                             struct rte_mempool** idle) {
+  uint64_t now = mt_get_tsc(s->impl);
+  int n = 0;
+
+  for (int i = 0; i < ST_TX_VIDEO_PARKED_MEMPOOLS; i++) {
+    struct rte_mempool* pool = s->mbuf_mempool_parked[i];
+    if (!pool || now < s->mbuf_mempool_parked_tsc[i] ||
+        now - s->mbuf_mempool_parked_tsc[i] < min_ns || rte_mempool_in_use_count(pool))
+      continue;
+    idle[n++] = pool;
+    s->mbuf_mempool_parked[i] = NULL;
+    for (int p = 0; p < MTL_SESSION_PORT_MAX; p++) {
+      if (s->tx_link_stale_pool[p] != pool) continue;
+      s->tx_link_stale_pool[p] = NULL;
+      if (s->tx_link_stale & (1 << p)) s->tx_link_live |= 1 << p;
+    }
+  }
+  return n;
+}
+
+/* frees the pools tv_mempool_unpark() takes out; -EBUSY while one stays parked */
+static int tv_mempool_reap(struct st_tx_video_session_impl* s, uint64_t min_ns) {
+  struct rte_mempool* idle[ST_TX_VIDEO_PARKED_MEMPOOLS];
+  int n = tv_mempool_unpark(s, min_ns, idle);
+
+  for (int i = 0; i < n; i++) mt_mempool_free(idle[i]);
+  for (int i = 0; i < ST_TX_VIDEO_PARKED_MEMPOOLS; i++)
+    if (s->mbuf_mempool_parked[i]) return -EBUSY;
+  return 0;
+}
+
 static int tv_mempool_free(struct st_tx_video_session_impl* s) {
   int ret = 0;
+
+  if (tv_mempool_reap(s, 0) < 0) {
+    warn("%s(%d), a parked mempool still in use\n", __func__, s->idx);
+    ret = -EBUSY;
+  }
 
   if (s->mbuf_mempool_chain && !s->tx_mono_pool) {
     if (tv_mempool_free_owned(&s->mbuf_mempool_chain) < 0) ret = -EBUSY;
@@ -3452,15 +4007,23 @@ static unsigned int tv_copy_mempool_n(struct st_tx_video_session_impl* s,
          MT_MBUF_CACHE_SLACK;
 }
 
+struct tv_mempools {
+  struct rte_mempool* hdr[MTL_SESSION_PORT_MAX];
+  struct rte_mempool* chain;
+  struct rte_mempool* copy_chain;
+};
+
+/* renew: new pools in place of the ones the session owns, which stay on a failure */
 static int tv_mempool_init(struct mtl_main_impl* impl,
                            struct st_tx_video_sessions_mgr* mgr,
-                           struct st_tx_video_session_impl* s) {
+                           struct st_tx_video_session_impl* s, bool renew) {
   struct st20_tx_ops* ops = &s->ops;
   int num_port = ops->num_port, idx = s->idx;
   enum mtl_port port;
   unsigned int n;
   uint16_t hdr_room_size = 0;
   uint16_t chain_room_size = 0;
+  struct tv_mempools p = {0};
 
   if (s->tx_no_chain) {
     /* do not use mbuf chain, use same mbuf for hdr+payload */
@@ -3486,27 +4049,24 @@ static int tv_mempool_init(struct mtl_main_impl* impl,
     port = mt_port_logic2phy(s->port_maps, i);
     /* allocate header mbuf pool */
     if (s->mbuf_mempool_reuse_rx[i]) {
-      s->mbuf_mempool_hdr[i] = NULL; /* reuse rx mempool for zero copy */
+      p.hdr[i] = NULL; /* reuse rx mempool for zero copy */
     } else if (s->tx_mono_pool) {
-      s->mbuf_mempool_hdr[i] = mt_sys_tx_mempool(impl, port);
-      info("%s(%d), use tx mono hdr mempool(%p) for port %d\n", __func__, idx,
-           s->mbuf_mempool_hdr[i], i);
+      p.hdr[i] = mt_sys_tx_mempool(impl, port);
+      info("%s(%d), use tx mono hdr mempool(%p) for port %d\n", __func__, idx, p.hdr[i],
+           i);
     } else {
       n = tv_mempool_n(impl, s, i);
-      if (s->mbuf_mempool_hdr[i]) {
+      if (s->mbuf_mempool_hdr[i] && !renew) {
         warn("%s(%d), use previous hdr mempool for port %d\n", __func__, idx, i);
+        p.hdr[i] = s->mbuf_mempool_hdr[i];
       } else {
         char pool_name[32];
         snprintf(pool_name, 32, "%sM%dS%dP%d_HDR_%d", ST_TX_VIDEO_PREFIX, mgr->idx, idx,
                  i, s->recovery_idx);
-        struct rte_mempool* mbuf_pool = mt_mempool_create_by_socket(
-            impl, pool_name, n, MT_MBUF_CACHE_SIZE, sizeof(struct mt_muf_priv_data),
-            hdr_room_size, s->socket_id);
-        if (!mbuf_pool) {
-          tv_mempool_free(s);
-          return -ENOMEM;
-        }
-        s->mbuf_mempool_hdr[i] = mbuf_pool;
+        p.hdr[i] = mt_mempool_create_by_socket(impl, pool_name, n, MT_MBUF_CACHE_SIZE,
+                                               sizeof(struct mt_muf_priv_data),
+                                               hdr_room_size, s->socket_id);
+        if (!p.hdr[i]) goto err;
       }
     }
   }
@@ -3520,20 +4080,15 @@ static int tv_mempool_init(struct mtl_main_impl* impl,
     for (int i = 1; deep && i < num_port; i++) n = RTE_MAX(n, tv_mempool_n(impl, s, i));
 
     if (s->tx_mono_pool) {
-      s->mbuf_mempool_chain = mt_sys_tx_mempool(impl, port);
-      info("%s(%d), use tx mono chain mempool(%p)\n", __func__, idx,
-           s->mbuf_mempool_chain);
+      p.chain = mt_sys_tx_mempool(impl, port);
+      info("%s(%d), use tx mono chain mempool(%p)\n", __func__, idx, p.chain);
     } else {
       char pool_name[32];
       snprintf(pool_name, 32, "%sM%dS%d_CHAIN_%d", ST_TX_VIDEO_PREFIX, mgr->idx, idx,
                s->recovery_idx);
-      struct rte_mempool* mbuf_pool = mt_mempool_create_by_socket(
-          impl, pool_name, n, MT_MBUF_CACHE_SIZE, 0, chain_room_size, s->socket_id);
-      if (!mbuf_pool) {
-        tv_mempool_free(s);
-        return -ENOMEM;
-      }
-      s->mbuf_mempool_chain = mbuf_pool;
+      p.chain = mt_mempool_create_by_socket(impl, pool_name, n, MT_MBUF_CACHE_SIZE, 0,
+                                            chain_room_size, s->socket_id);
+      if (!p.chain) goto err;
 
       /* has copy (not attach extbuf) and chain mbuf, create a special mempool */
       if (s->st20_linesize > (size_t)s->st20_bytes_in_line &&
@@ -3546,17 +4101,83 @@ static int tv_mempool_init(struct mtl_main_impl* impl,
         char pool_name[32];
         snprintf(pool_name, 32, "%sM%dS%d_COPY_%d", ST_TX_VIDEO_PREFIX, mgr->idx, idx,
                  s->recovery_idx);
-        struct rte_mempool* mbuf_pool = mt_mempool_create_by_socket(
-            impl, pool_name, n, MT_MBUF_CACHE_SIZE, 0, chain_room_size, s->socket_id);
-        if (!mbuf_pool) {
-          tv_mempool_free(s);
-          return -ENOMEM;
-        }
-        s->mbuf_mempool_copy_chain = mbuf_pool;
+        p.copy_chain = mt_mempool_create_by_socket(impl, pool_name, n, MT_MBUF_CACHE_SIZE,
+                                                   0, chain_room_size, s->socket_id);
+        if (!p.copy_chain) goto err;
       }
     }
   }
 
+  for (int i = 0; i < num_port; i++)
+    __atomic_store_n(&s->mbuf_mempool_hdr[i], p.hdr[i], __ATOMIC_RELEASE);
+  if (!s->tx_no_chain) {
+    __atomic_store_n(&s->mbuf_mempool_chain, p.chain, __ATOMIC_RELEASE);
+    if (p.copy_chain)
+      __atomic_store_n(&s->mbuf_mempool_copy_chain, p.copy_chain, __ATOMIC_RELEASE);
+  }
+  return 0;
+
+err:
+  if (!s->tx_mono_pool) {
+    for (int i = 0; i < num_port; i++)
+      if (p.hdr[i] && p.hdr[i] != s->mbuf_mempool_hdr[i]) mt_mempool_free(p.hdr[i]);
+    if (p.chain) mt_mempool_free(p.chain);
+    if (p.copy_chain) mt_mempool_free(p.copy_chain);
+  }
+  return -ENOMEM;
+}
+
+/* the pools the session owns, NULL for one it only uses */
+static int tv_mempools_owned(struct st_tx_video_session_impl* s, struct tv_mempools* p) {
+  int n = 0;
+
+  memset(p, 0, sizeof(*p));
+  if (s->tx_mono_pool) return 0;
+  p->chain = s->mbuf_mempool_chain;
+  p->copy_chain = s->mbuf_mempool_copy_chain;
+  for (int i = 0; i < MTL_SESSION_PORT_MAX; i++)
+    if (!s->mbuf_mempool_reuse_rx[i]) p->hdr[i] = s->mbuf_mempool_hdr[i];
+  n += !!p->chain + !!p->copy_chain;
+  for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) n += !!p->hdr[i];
+  return n;
+}
+
+static void tv_mempool_park(struct st_tx_video_session_impl* s,
+                            struct rte_mempool* pool) {
+  for (int i = 0; pool && i < ST_TX_VIDEO_PARKED_MEMPOOLS; i++) {
+    if (s->mbuf_mempool_parked[i]) continue;
+    s->mbuf_mempool_parked[i] = pool;
+    s->mbuf_mempool_parked_tsc[i] = mt_get_tsc(s->impl);
+    return;
+  }
+}
+
+/* New pools for a TX queue recovery, allocated before publishing so st20_tx_get_mbuf()
+ * of the app thread never reads a NULL or freed pool. Each old pool parks: the dead
+ * queue or the app thread may still hold it. With no room to park them all, the old
+ * pools stay. */
+static int tv_mempool_renew(struct mtl_main_impl* impl,
+                            struct st_tx_video_session_impl* s) {
+  struct tv_mempools old;
+  int n = tv_mempools_owned(s, &old), room = 0;
+
+  tv_mempool_reap(s, ST_TX_VIDEO_PARK_NS);
+  for (int i = 0; i < ST_TX_VIDEO_PARKED_MEMPOOLS; i++)
+    room += !s->mbuf_mempool_parked[i];
+  if (n > room) return -ENOSPC;
+
+  s->recovery_idx++;
+  int ret = tv_mempool_init(impl, s->mgr, s, true);
+  if (ret < 0) return ret;
+  /* Shared mono-pool and rx-reuse legs have old.hdr[i] == NULL and rely on burst-fail
+   * detection if the sibling stays dead after recovery. */
+  for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) {
+    tv_mempool_park(s, old.hdr[i]);
+    if ((s->tx_link_stale & (1 << i)) && !s->tx_link_stale_pool[i])
+      s->tx_link_stale_pool[i] = old.hdr[i];
+  }
+  tv_mempool_park(s, old.chain);
+  tv_mempool_park(s, old.copy_chain);
   return 0;
 }
 
@@ -3613,6 +4234,7 @@ static void tv_transmitter_port_state_init(struct st_tx_video_session_impl* s, i
   s->trs_rl_tail[i] = false;
   s->trs_rl_drained[i] = 0;
   s->trs_wire_tsc[i] = 0;
+  s->trs_reclaim_batch_ns[i] = 0;
 }
 
 static void tv_transmitter_state_init(struct st_tx_video_session_impl* s) {
@@ -3627,7 +4249,16 @@ static void tv_frames_hold(struct st_tx_video_session_impl* s) {
   if (!s->tx_direct_chain || !s->st20_frames) return;
   for (uint16_t i = 0; i < s->st20_frames_cnt; i++) {
     struct st_frame_trans* frame = &s->st20_frames[i];
-    if (rte_atomic32_read(&frame->refcnt)) rte_mbuf_ext_refcnt_update(&frame->sh_info, 1);
+    if (rte_atomic32_read(&frame->refcnt)) rte_mbuf_ext_refcnt_update(frame->sh_cur, 1);
+  }
+}
+
+/* the counts of tv_frames_hold(), with no callback: the frames stay with the session */
+static void tv_frames_unhold(struct st_tx_video_session_impl* s) {
+  if (!s->tx_direct_chain || !s->st20_frames) return;
+  for (uint16_t i = 0; i < s->st20_frames_cnt; i++) {
+    struct st_frame_trans* frame = &s->st20_frames[i];
+    if (rte_atomic32_read(&frame->refcnt)) rte_mbuf_ext_refcnt_update(frame->sh_cur, -1);
   }
 }
 
@@ -3635,11 +4266,17 @@ static void tv_frames_hold(struct st_tx_video_session_impl* s) {
 static void tv_frames_release(struct st_tx_video_session_impl* s) {
   if (!s->tx_direct_chain || !s->st20_frames) return;
   if (s->mbuf_mempool_chain && rte_mempool_in_use_count(s->mbuf_mempool_chain)) return;
+  uint8_t busy_legs = 0;
+  for (int p = 0; p < s->ops.num_port; p++) {
+    if (s->tx_link_stale_pool[p] && rte_mempool_in_use_count(s->tx_link_stale_pool[p]))
+      busy_legs |= 1u << p;
+  }
   for (uint16_t i = 0; i < s->st20_frames_cnt; i++) {
     struct st_frame_trans* frame = &s->st20_frames[i];
-    if (rte_atomic32_read(&frame->refcnt) &&
-        !rte_mbuf_ext_refcnt_update(&frame->sh_info, -1))
-      tv_frame_free_cb(frame->addr, frame);
+    for (int j = 0; j < ST_FT_SH_INFO_MAX; j++)
+      tv_frame_drop_slot_pins(frame, j, (uint8_t)~busy_legs);
+    if (!rte_atomic32_read(&frame->refcnt)) continue;
+    if (!rte_mbuf_ext_refcnt_update(frame->sh_cur, -1)) tv_frame_put(frame, __func__);
   }
 }
 
@@ -3648,9 +4285,9 @@ static void tv_frames_release(struct st_tx_video_session_impl* s) {
  * failed bursts can only be given back while that pointer is still live.
  *
  * A chain mbuf may carry an extbuf reference to the frame, so freeing it may run
- * tv_frame_free_cb() while the NIC still owns earlier pkts of the frame: a direct
- * chain's only reference is its last pkt, so tv_frames_hold() must run first.
- * tv_uinit_hw() still has to precede tv_free_frames(). */
+ * tx_video_frame_release_callback() while the NIC still owns earlier pkts of the
+ * frame: a direct chain's only reference is its last pkt, so tv_frames_hold() must run
+ * first. tv_uinit_hw() still has to precede tv_free_frames(). */
 static void tv_transmitter_port_state_cleanup(struct st_tx_video_session_impl* s, int i) {
   struct rte_mbuf* pad = s->pad[i][ST20_PKT_TYPE_NORMAL];
 
@@ -3673,6 +4310,10 @@ void st_tx_video_transmitter_state_cleanup(struct st_tx_video_session_impl* s) {
 }
 
 static int tv_uinit_sw(struct st_tx_video_session_impl* s) {
+  if (s->rtp_pending_pkt) {
+    rte_pktmbuf_free(s->rtp_pending_pkt);
+    s->rtp_pending_pkt = NULL;
+  }
   if (s->packet_ring) {
     mt_ring_dequeue_clean(s->packet_ring);
     rte_ring_free(s->packet_ring);
@@ -3727,7 +4368,7 @@ static int tv_init_sw(struct mtl_main_impl* impl, struct st_tx_video_sessions_mg
   /* free the pool if any in previous session */
   ret = tv_mempool_free(s);
   if (ret < 0) return ret;
-  ret = tv_mempool_init(impl, mgr, s);
+  ret = tv_mempool_init(impl, mgr, s, false);
   if (ret < 0) {
     err("%s(%d), fail %d\n", __func__, idx, ret);
     tv_uinit_sw(s);
@@ -3888,6 +4529,7 @@ static int tv_uinit(struct st_tx_video_session_impl* s) {
   tv_uinit_rtcp(s);
   /* software mbufs, then hw, then pools and frames -- ordering rationale is on
    * tv_transmitter_port_state_cleanup() */
+  tv_frame_build_drop(s);
   tv_frames_hold(s);
   st_tx_video_transmitter_state_cleanup(s);
   tv_uinit_hw(s);
@@ -4088,6 +4730,8 @@ static int tv_attach(struct mtl_main_impl* impl, struct st_tx_video_sessions_mgr
 
   memset(&s->port_user_stats, 0, sizeof(s->port_user_stats));
   memset(&s->stat_snapshot, 0, sizeof(s->stat_snapshot));
+  memset(&s->stat_api_base, 0, sizeof(s->stat_api_base));
+  rte_spinlock_init(&s->stat_reset_lock);
   s->stat_user_busy_first = true;
   s->stat_last_time = mt_get_monotonic_time();
   mt_stat_u64_init(&s->stat_time);
@@ -4148,6 +4792,7 @@ struct tv_stat_dump {
   double cpu_busy_score;
   int pkts_burst;
   int pkts_burst_dummy;
+  int pkts_link_down_drop;
   int build_ret_code;
   int trs_ret_code[MTL_SESSION_PORT_MAX];
   bool interlaced;
@@ -4194,6 +4839,8 @@ static void tv_stat_collect(struct st_tx_video_sessions_mgr* mgr,
   d->cpu_busy_score = s->stat_cpu_busy_score;
   d->pkts_burst = s->stat_pkts_burst;
   s->stat_pkts_burst = 0;
+  d->pkts_link_down_drop = s->stat_pkts_link_down_drop;
+  s->stat_pkts_link_down_drop = 0;
   d->pkts_burst_dummy = s->stat_pkts_burst_dummy;
   if (d->us.stat_pkts_dummy != d->snap.stat_pkts_dummy) s->stat_pkts_burst_dummy = 0;
   d->build_ret_code = s->stat_build_ret_code;
@@ -4248,6 +4895,10 @@ static void tv_stat_log(const struct tv_stat_dump* dump) {
          (double)bytes_r * 8 / time_sec / MTL_STAT_M_UNIT, dump->cpu_busy_score);
   if (dump->pkts_burst > 0) {
     notice("TX_VIDEO_SESSION(%d,%d): pkts burst %d\n", m_idx, idx, dump->pkts_burst);
+  }
+  if (dump->pkts_link_down_drop > 0) {
+    notice("TX_VIDEO_SESSION(%d,%d): pkts link down drop %d\n", m_idx, idx,
+           dump->pkts_link_down_drop);
   }
 
   d = us->stat_pkts_dummy - snap->stat_pkts_dummy;
@@ -4366,9 +5017,10 @@ static void tv_stat_log(const struct tv_stat_dump* dump) {
 }
 
 /* Frames fall behind once the round averages past the tightest budget or a pkt met the
- * wire unbuilt (lead_ns < 0); round_ns 0 judges the lead only. */
+ * wire unbuilt (lead_ns < 0); round_ns 0 judges the lead only. With epochs dropped and
+ * the round in budget, a frame the app gave late started late. */
 static void tv_behind_err(int m_idx, uint64_t round_ns, long double round_ns_max,
-                          int64_t lead_ns) {
+                          int64_t lead_ns, uint64_t epoch_drop) {
   char round[64] = "", lead[32] = "";
 
   if (round_ns > round_ns_max)
@@ -4376,10 +5028,18 @@ static void tv_behind_err(int m_idx, uint64_t round_ns, long double round_ns_max
                    (double)round_ns / NS_PER_US, round_ns_max / NS_PER_US);
   if (lead_ns < 0)
     (void)snprintf(lead, sizeof(lead), " lead %.1fus,", (double)lead_ns / NS_PER_US);
-  if (round[0] || lead[0])
+  if (!round[0] && lead[0] && epoch_drop)
+    err("TX_VIDEO_SESSION(%d):%s frames fall behind: the app gave a frame late, epoch "
+        "drop %" PRIu64 "\n",
+        m_idx, lead, epoch_drop);
+  else if (round[0] || lead[0])
     err("TX_VIDEO_SESSION(%d):%s%s frames fall behind: move sessions off this "
         "scheduler\n",
         m_idx, round, lead);
+}
+
+static uint64_t tv_stat_epoch_drop(const struct tv_stat_dump* dump) {
+  return dump->us.common.stat_epoch_drop - dump->snap.common.stat_epoch_drop;
 }
 
 static int tv_detach(struct st_tx_video_sessions_mgr* mgr,
@@ -4388,7 +5048,7 @@ static int tv_detach(struct st_tx_video_sessions_mgr* mgr,
 
   tv_stat_collect(mgr, s, &dump);
   tv_stat_log(&dump);
-  tv_behind_err(mgr->idx, 0, INFINITY, dump.lead_ns);
+  tv_behind_err(mgr->idx, 0, INFINITY, dump.lead_ns, tv_stat_epoch_drop(&dump));
   atomic_store_explicit(&mgr->trs_refused[s->idx], 0, memory_order_relaxed);
   tv_uinit(s);
   return 0;
@@ -4493,9 +5153,8 @@ static int tv_update_dst(struct mtl_main_impl* impl, struct st_tx_video_session_
   return 0;
 }
 
-/* For the public APIs on s: 0 with its lock held and its slot in *mgr / *idx; -EIO if
- * neither try found s in the slot it read, i.e. migrations raced both. In a callback, on
- * the scheduler's own thread, -EBUSY rather than spin on the lock. */
+/* 0 with the lock of s held and its slot in *mgr / *idx; -EIO if neither try found s in
+ * the slot it read, i.e. migrations raced both. */
 static int tv_api_lock(struct st_tx_video_session_impl* s,
                        struct st_tx_video_sessions_mgr** mgr, int* idx) {
   /* a migration moves s before it releases the old slot, so one retry finds it */
@@ -4503,13 +5162,7 @@ static int tv_api_lock(struct st_tx_video_session_impl* s,
     struct st_tx_video_sessions_mgr* m = s->mgr;
     int i = s->idx;
 
-    /* in the session's own callback a holder waits for that callback, so no spinning */
-    if (mt_sch_on_own_thread(mt_sch_instance(m->parent, m->idx)) &&
-        atomic_load_explicit(&m->dp_slot.idx, memory_order_relaxed) == i) {
-      if (!rte_spinlock_trylock(&m->mutex[i])) return -EBUSY;
-    } else if (!tx_video_session_get(m, i)) {
-      continue;
-    }
+    if (!tx_video_session_get(m, i)) continue;
     if (m->sessions[i] == s) {
       *mgr = m;
       *idx = i;
@@ -4621,22 +5274,35 @@ static int tv_sessions_stat(void* priv) {
   struct mtl_sch_impl* sch = mt_sch_instance(mgr->parent, mgr->idx);
   struct st_tx_video_session_impl* s;
   struct tv_stat_dump dump;
+  struct rte_mempool* idle[ST_TX_VIDEO_PARKED_MEMPOOLS];
   long double round_ns_max = INFINITY;
   int64_t lead_ns = INT64_MAX;
+  uint64_t epoch_drop = 0;
+  bool lead_without_drop = false;
 
   for (int j = 0; j < mgr->max_idx; j++) {
     s = tx_video_session_get_timeout(mgr, j, ST_TX_VIDEO_STAT_TIMEOUT_US);
     if (!s) continue;
     tv_stat_collect(mgr, s, &dump);
+    /* the lock keeps a recovery from parking meanwhile */
+    int n = tv_mempool_unpark(s, ST_TX_VIDEO_PARK_NS, idle);
     tx_video_session_put(mgr, j);
+    for (int i = 0; i < n; i++) mt_mempool_free(idle[i]);
     tv_stat_log(&dump);
     round_ns_max = RTE_MIN(round_ns_max, dump.round_ns_max);
     lead_ns = RTE_MIN(lead_ns, dump.lead_ns);
+    uint64_t s_drop = tv_stat_epoch_drop(&dump);
+    if (dump.lead_ns < 0) {
+      if (s_drop)
+        epoch_drop += s_drop;
+      else
+        lead_without_drop = true;
+    }
   }
 
   /* a sleeping scheduler's loop avg holds its sleeps */
   tv_behind_err(mgr->idx, sch->allow_sleep ? 0 : mt_sch_avg_ns_loop(sch), round_ns_max,
-                lead_ns);
+                lead_ns, lead_without_drop ? 0 : epoch_drop);
 
   return 0;
 }
@@ -4682,7 +5348,7 @@ int st_tx_video_sessions_sch_uinit(struct mtl_main_impl* impl, struct mtl_sch_im
 int st_tx_video_session_migrate(struct st_tx_video_sessions_mgr* mgr,
                                 struct st_tx_video_session_impl* s, int idx) {
   /* the lead it measured on the scheduler it leaves */
-  tv_behind_err(s->mgr->idx, 0, INFINITY, s->lead_min_ns);
+  tv_behind_err(s->mgr->idx, 0, INFINITY, s->lead_min_ns, 0);
   /* under both slots' locks: the new scheduler's late entries wait for its retry too */
   uint8_t refused =
       atomic_exchange_explicit(&s->mgr->trs_refused[s->idx], 0, memory_order_relaxed);
@@ -4925,6 +5591,15 @@ static int tv_st22_ops_check(struct st22_tx_ops* ops) {
   return 0;
 }
 
+/* a recovery that cannot go on ends the session; held: tv_frames_hold() ran */
+static int tv_recovery_fail(struct st_tx_video_session_impl* s, bool held, int ret) {
+  if (held) tv_frames_unhold(s);
+  s->port_user_stats.common.stat_unrecoverable_error++;
+  s->active = false;
+  if (s->ops.notify_event) s->ops.notify_event(s->ops.priv, ST_EVENT_FATAL_ERROR, NULL);
+  return ret;
+}
+
 int st20_tx_queue_fatal_error(struct mtl_main_impl* impl,
                               struct st_tx_video_session_impl* s,
                               enum mtl_session_port s_port) {
@@ -4943,20 +5618,44 @@ int st20_tx_queue_fatal_error(struct mtl_main_impl* impl,
     return -EIO;
   }
 
-  tv_frames_hold(s); /* the frame manager cleanup below drops the holds */
-  /* clear all tx ring buffer */
-  if (s->packet_ring) mt_ring_dequeue_clean(s->packet_ring);
+  uint8_t down_mask = 0, down_unresynced = 0, keep_pins = 1u << s_port;
   for (uint8_t i = 0; i < s->ops.num_port; i++) {
-    if (s->ring[i]) mt_ring_dequeue_clean(s->ring[i]);
+    if (s->tx_queue_recovery_pending[i]) keep_pins |= 1u << i;
+    if (i == s_port || !s->queue[i] || s->tx_queue_recovery_pending[i]) continue;
+    if (!s->tx_link[i].down &&
+        !mt_dev_link_down(impl, mt_port_logic2phy(s->port_maps, i)))
+      continue;
+    down_mask |= 1 << i;
+    if (!s->tx_link[i].down || (s->tx_link_resync & (1 << i))) {
+      down_unresynced |= 1 << i;
+      if (s->tx_direct_chain) st_tx_video_frame_link_pin(s->trs_frame_started[i], i);
+    }
   }
-  /* Payload pools are shared by redundant ports, so release all software-held
-   * mbufs before replacing them. */
-  st_tx_video_transmitter_state_cleanup(s);
-  uint64_t recovery_tsc = mt_get_tsc(impl);
-  for (uint8_t i = 0; i < s->ops.num_port; i++)
-    s->last_burst_succ_time_tsc[i] = recovery_tsc;
+  keep_pins |= down_mask;
+
+  tv_frames_hold(s); /* tv_recovery_release_frames() drops the holds */
+  tv_drop_sw_pkts(impl, s);
   /* clean the queue done mbuf */
   mt_txq_done_cleanup(s->queue[s_port]);
+
+  for (uint8_t i = 0; i < s->ops.num_port; i++) {
+    /* a leg whose recovery is pending or whose link is down cannot flush its ring */
+    if (!s->queue[i] || (keep_pins & (1u << i))) continue;
+    struct rte_mbuf* pad = s->pad[i][ST20_PKT_TYPE_NORMAL];
+    ret = pad ? mt_txq_recovery_flush(s->queue[i], pad) : 0;
+    if (ret < 0) {
+      /* its queue may still hold the frames and the pool mbufs: hand none back */
+      err("%s(%d,%d), flush port %u fail %d\n", __func__, s_port, idx, i, ret);
+      return tv_recovery_fail(s, true, ret);
+    }
+  }
+
+  if (st20_is_frame_type(s->ops.type) &&
+      tv_frames_no_sh_info(s, down_mask, keep_pins, down_unresynced != 0)) {
+    err("%s(%d,%d), dead queues hold a frame on each of its %d sh_info\n", __func__,
+        s_port, idx, ST_FT_SH_INFO_MAX);
+    return tv_recovery_fail(s, true, -EBUSY);
+  }
 
   /* the rate pad_interval and the RL plan were trained on, which a later retrain of
    * tv_rl_bps() for another session must not change */
@@ -4975,66 +5674,37 @@ int st20_tx_queue_fatal_error(struct mtl_main_impl* impl,
   s->queue[s_port] = mt_txq_get(impl, port, &flow);
   if (!s->queue[s_port]) {
     err("%s(%d,%d), get new txq fail\n", __func__, s_port, idx);
-    s->port_user_stats.common.stat_unrecoverable_error++;
-    s->active = false; /* mark current session to dead */
-    if (s->ops.notify_event) s->ops.notify_event(s->ops.priv, ST_EVENT_FATAL_ERROR, NULL);
-    return -EIO;
+    return tv_recovery_fail(s, true, -EIO);
   }
   uint16_t queue_id = mt_txq_queue_id(s->queue[s_port]);
   info("%s(%d,%d), new queue_id %u\n", __func__, s_port, idx, queue_id);
 
-  for (uint8_t i = 0; i < s->ops.num_port; i++) {
-    if (i == s_port || !s->queue[i]) continue;
-    struct rte_mbuf* pad = s->pad[i][ST20_PKT_TYPE_NORMAL];
-    ret = pad ? mt_txq_recovery_flush(s->queue[i], pad) : 0;
-    if (ret < 0) {
-      /* its queue may still hold the frames and the pool mbufs: hand none back */
-      err("%s(%d,%d), flush port %u fail %d\n", __func__, s_port, idx, i, ret);
-      s->port_user_stats.common.stat_unrecoverable_error++;
-      s->active = false; /* mark current session to dead */
-      if (s->ops.notify_event)
-        s->ops.notify_event(s->ops.priv, ST_EVENT_FATAL_ERROR, NULL);
-      return ret;
+  uint8_t port_bit = 1u << s_port;
+  s->tx_link_stale &= ~port_bit;
+  s->tx_link_live &= ~port_bit;
+  s->tx_link_short &= ~port_bit;
+  s->tx_link_stale_pool[s_port] = NULL;
+
+  if (st20_is_frame_type(s->ops.type))
+    tv_recovery_release_frames(s, s_port, down_mask, keep_pins, down_unresynced != 0);
+  if (down_mask) {
+    uint64_t now = mt_get_tsc(impl);
+    for (int i = 0; i < s->ops.num_port; i++) {
+      if (!(down_unresynced & (1 << i))) continue;
+      s->tx_link[i].down = true;
+      s->tx_link[i].tsc = now;
+      s->tx_link_resync &= ~(1 << i);
     }
+    tv_link_start_drain(impl, s, now, down_unresynced,
+                        tv_link_up_drain_tsc(impl, s, now, keep_pins));
   }
 
-  /* cleanup frame manager (only valid for frame-type sessions) */
-  if (st20_is_frame_type(s->ops.type)) {
-    struct st_frame_trans* frame;
-    for (uint16_t i = 0; i < s->st20_frames_cnt; i++) {
-      frame = &s->st20_frames[i];
-      int refcnt = rte_atomic32_read(&frame->refcnt);
-      if (refcnt) {
-        info("%s(%d,%d), stop frame %u\n", __func__, s_port, idx, i);
-        tv_notify_frame_done(s, i);
-        rte_atomic32_dec(&frame->refcnt);
-        rte_mbuf_ext_refcnt_set(&frame->sh_info, 0);
-      }
-    }
-  }
-
-  /* reset mempool */
-  ret = tv_mempool_free(s);
+  ret = tv_mempool_renew(impl, s);
   if (ret < 0) {
-    err("%s(%d,%d), old mempool still in use\n", __func__, s_port, idx);
-    s->port_user_stats.common.stat_unrecoverable_error++;
-    s->active = false;
-    if (s->ops.notify_event) s->ops.notify_event(s->ops.priv, ST_EVENT_FATAL_ERROR, NULL);
-    return ret;
-  }
-  s->recovery_idx++;
-  ret = tv_mempool_init(impl, s->mgr, s);
-  if (ret < 0) {
-    err("%s(%d,%d), reset mempool fail\n", __func__, s_port, idx);
-    s->port_user_stats.common.stat_unrecoverable_error++;
-    s->active = false; /* mark current session to dead */
-    if (s->ops.notify_event) s->ops.notify_event(s->ops.priv, ST_EVENT_FATAL_ERROR, NULL);
-    return ret;
+    err("%s(%d,%d), new mempool fail %d\n", __func__, s_port, idx, ret);
+    return tv_recovery_fail(s, false, ret);
   }
 
-  /* point to next frame */
-  s->st20_pkt_idx = 0;
-  s->st20_frame_stat = ST21_TX_STAT_WAIT_FRAME;
   s->port_user_stats.common.stat_recoverable_error++;
   if (s->ops.notify_event)
     s->ops.notify_event(s->ops.priv, ST_EVENT_RECOVERY_ERROR, NULL);
@@ -5362,7 +6032,9 @@ void* st20_tx_get_mbuf(st20_tx_handle handle, void** usrptr) {
   }
 
   struct rte_mempool* mp =
-      s->tx_no_chain ? s->mbuf_mempool_hdr[MTL_SESSION_PORT_P] : s->mbuf_mempool_chain;
+      s->tx_no_chain
+          ? __atomic_load_n(&s->mbuf_mempool_hdr[MTL_SESSION_PORT_P], __ATOMIC_ACQUIRE)
+          : __atomic_load_n(&s->mbuf_mempool_chain, __ATOMIC_ACQUIRE);
   pkt = rte_pktmbuf_alloc(mp);
   if (!pkt) {
     dbg("%s(%d), pkt alloc fail\n", __func__, idx);
@@ -5465,6 +6137,8 @@ int st20_tx_get_pacing_params(st20_tx_handle handle, double* tr_offset_ns, doubl
   return 0;
 }
 
+#define TV_USER_STATS_CNT (29) /* the uint64_t fields of struct st20_tx_user_stats */
+
 int st20_tx_get_session_stats(st20_tx_handle handle, struct st20_tx_user_stats* stats) {
   struct st_tx_video_session_handle_impl* s_impl = handle;
 
@@ -5475,16 +6149,19 @@ int st20_tx_get_session_stats(st20_tx_handle handle, struct st20_tx_user_stats* 
 
   MT_HANDLE_GUARD(s_impl, MT_HANDLE_TX_VIDEO, -EINVAL);
   struct st_tx_video_session_impl* s = s_impl->impl;
-  struct st_tx_video_sessions_mgr* mgr;
-  int idx;
+  const uint64_t* cur = (const uint64_t*)&s->port_user_stats;
+  const uint64_t* base = (const uint64_t*)&s->stat_api_base;
+  uint64_t* out = (uint64_t*)stats;
 
-  int ret = tv_api_lock(s, &mgr, &idx);
-  if (!ret) {
-    memcpy(stats, &s->port_user_stats, sizeof(*stats));
-    tx_video_session_put(mgr, idx);
+  RTE_BUILD_BUG_ON(sizeof(*stats) != TV_USER_STATS_CNT * sizeof(uint64_t));
+  RTE_BUILD_BUG_ON(sizeof(void*) != 8);
+  /* base[i] is a value cur[i] had, so cur[i] loaded after its acquire is no smaller */
+  for (size_t i = 0; i < TV_USER_STATS_CNT; i++) {
+    uint64_t b = __atomic_load_n(&base[i], __ATOMIC_ACQUIRE);
+    out[i] = __atomic_load_n(&cur[i], __ATOMIC_RELAXED) - b;
   }
   MT_HANDLE_RELEASE(s_impl);
-  return ret;
+  return 0;
 }
 
 int st20_tx_reset_session_stats(st20_tx_handle handle) {
@@ -5497,17 +6174,16 @@ int st20_tx_reset_session_stats(st20_tx_handle handle) {
 
   MT_HANDLE_GUARD(s_impl, MT_HANDLE_TX_VIDEO, -EINVAL);
   struct st_tx_video_session_impl* s = s_impl->impl;
-  struct st_tx_video_sessions_mgr* mgr;
-  int idx;
+  const uint64_t* cur = (const uint64_t*)&s->port_user_stats;
+  uint64_t* base = (uint64_t*)&s->stat_api_base;
 
-  int ret = tv_api_lock(s, &mgr, &idx);
-  if (!ret) {
-    memset(&s->port_user_stats, 0, sizeof(s->port_user_stats));
-    memset(&s->stat_snapshot, 0, sizeof(s->stat_snapshot));
-    tx_video_session_put(mgr, idx);
-  }
+  rte_spinlock_lock(&s->stat_reset_lock);
+  for (size_t i = 0; i < TV_USER_STATS_CNT; i++)
+    __atomic_store_n(&base[i], __atomic_load_n(&cur[i], __ATOMIC_RELAXED),
+                     __ATOMIC_RELEASE);
+  rte_spinlock_unlock(&s->stat_reset_lock);
   MT_HANDLE_RELEASE(s_impl);
-  return ret;
+  return 0;
 }
 
 int st20_tx_free(st20_tx_handle handle) {
@@ -5850,7 +6526,9 @@ void* st22_tx_get_mbuf(st22_tx_handle handle, void** usrptr) {
   }
 
   struct rte_mempool* mp =
-      s->tx_no_chain ? s->mbuf_mempool_hdr[MTL_SESSION_PORT_P] : s->mbuf_mempool_chain;
+      s->tx_no_chain
+          ? __atomic_load_n(&s->mbuf_mempool_hdr[MTL_SESSION_PORT_P], __ATOMIC_ACQUIRE)
+          : __atomic_load_n(&s->mbuf_mempool_chain, __ATOMIC_ACQUIRE);
   pkt = rte_pktmbuf_alloc(mp);
   if (!pkt) {
     dbg("%s(%d), pkt alloc fail\n", __func__, idx);

@@ -5,6 +5,7 @@
 #ifndef TESTS_UNIT_DEV_MT_DEV_HARNESS_H
 #define TESTS_UNIT_DEV_MT_DEV_HARNESS_H
 
+#include <rte_hypervisor.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -54,6 +55,14 @@ void ut_dev_set_user_nb_tx_desc(ut_dev_ctx* ctx, uint16_t nb_tx_desc);
 /** Takes the drv info a real port with this ethdev driver name gets. */
 void ut_dev_set_driver(ut_dev_ctx* ctx, const char* driver_name);
 void ut_dev_use_non_igc_driver(ut_dev_ctx* ctx);
+/** rte_eth_link_get_nowait() of the port reads up or down and returns get_error. */
+void ut_dev_set_link(ut_dev_ctx* ctx, bool up, int get_error);
+int ut_dev_link_reads(const ut_dev_ctx* ctx);
+void ut_dev_set_pmd(ut_dev_ctx* ctx, enum mtl_pmd_type pmd);
+/** One mt_dev_link_poll(), the control path read of each port link. */
+void ut_dev_link_poll(ut_dev_ctx* ctx);
+/** mt_dev_link_down() of port P: the flag the poll set. */
+bool ut_dev_link_down(ut_dev_ctx* ctx);
 void ut_dev_set_ptp_enabled(ut_dev_ctx* ctx, bool enabled);
 void ut_dev_set_port(ut_dev_ctx* ctx, enum mtl_port port, const char* bdf,
                      uint32_t rl_burst_size);
@@ -80,6 +89,52 @@ int ut_dev_config_port_nb_rx_desc(ut_dev_ctx* ctx, bool iavf, bool hw_timestamp,
 int ut_dev_init_mono_rx_queues(ut_dev_ctx* ctx, uint16_t nb_rx_q, uint16_t port_id,
                                uint16_t* queue_ids, uint16_t* port_ids,
                                enum mtl_port* ports);
+/** dev_rx_desc_by_l3(): the default RX ring size of nb_rx_q queues of elem_size mbufs
+ * sharing l3_size bytes of L3, 0 for unknown. */
+uint16_t ut_dev_rx_desc_by_l3(uint64_t l3_size, uint32_t nb_rx_q, uint32_t elem_size);
+/** The L3 size mt_l3_size() reports for socket; every other socket reports 0. */
+void ut_dev_set_l3_size(ut_dev_ctx* ctx, int socket, uint64_t l3_size);
+/** The real mt_l3_size() of this host, and its cpulist scaling helper. */
+uint64_t ut_dev_host_l3_size(int socket);
+uint64_t ut_dev_l3_node_share(uint64_t l3_bytes, const char* node_cpus,
+                              const char* l3_cpus);
+/** Puts port on socket with mtl_init_params.rx_queues_cnt[port] queues. */
+void ut_dev_set_rx_port(ut_dev_ctx* ctx, enum mtl_port port, int socket,
+                        uint16_t rx_queues_cnt);
+void ut_dev_set_port_pmd(ut_dev_ctx* ctx, enum mtl_port port, enum mtl_pmd_type pmd);
+/** dev_info.max_rx_queues of port, as mt_dev_if_init() reads it; 0 before. */
+void ut_dev_set_max_rx_queues(ut_dev_ctx* ctx, enum mtl_port port,
+                              uint16_t max_rx_queues);
+/** The deprecated mtl_init_params.rx_sessions_cnt_max. */
+void ut_dev_set_rx_sessions_cnt_max(ut_dev_ctx* ctx, uint16_t cnt);
+void ut_dev_set_rx_mono_pool(ut_dev_ctx* ctx);
+/** rx_pool_data_size as mtl_init() accepts it from mtl_init_params. */
+void ut_dev_set_rx_pool_data_size(ut_dev_ctx* ctx, uint16_t size);
+/** dev_socket_rx_queues(): the RX queues the rings of socket's ports will have. */
+uint32_t ut_dev_socket_rx_queues(ut_dev_ctx* ctx, int socket);
+/** dev_config_port() of port P with the drv info a port of this ethdev driver gets, no
+ * user nb_rx_desc and rx_desc_lim.nb_max 4096: the RX ring size chosen, or its error. */
+int ut_dev_config_port_driver_nb_rx_desc(ut_dev_ctx* ctx, const char* driver_name);
+void ut_dev_set_tasklet_thread(ut_dev_ctx* ctx);
+/** What rte_hypervisor_get() reports; RTE_HYPERVISOR_NONE until set. */
+void ut_dev_set_hypervisor(ut_dev_ctx* ctx, enum rte_hypervisor hypervisor);
+/** dev_force_shared_rxq(), which mt_dev_if_init() runs before it configures any port. */
+void ut_dev_force_shared_rxq(ut_dev_ctx* ctx);
+/** dev_config_port() of port P with the drv info of this ethdev driver and a user
+ * nb_rx_desc: 1 if it marks the port rx_l3_fit, 0 if not, or its error. */
+int ut_dev_config_port_rx_l3_fit(ut_dev_ctx* ctx, const char* driver_name,
+                                 uint16_t nb_rx_desc);
+/** Port P's rx_l3_desc and RX ring after dev_config_port(). */
+uint32_t ut_dev_rx_l3_desc(const ut_dev_ctx* ctx);
+uint16_t ut_dev_nb_rx_desc(const ut_dev_ctx* ctx);
+void ut_dev_set_shared_rx_queue(ut_dev_ctx* ctx);
+/** Port P in shared RSS mode, on a dev_info that offers its hash. */
+void ut_dev_set_shared_rss(ut_dev_ctx* ctx);
+/** Bytes a mbuf of port P's session RX pool takes, as dev_config_port() derives them. */
+uint32_t ut_dev_rx_elem_size(ut_dev_ctx* ctx);
+/** Creates port P's session RX pool as mt_dev_if_init() does, the mono pool with
+ * MTL_FLAG_RX_MONO_POOL: its object size, 0 on failure. */
+uint32_t ut_dev_rx_pool_obj_size(ut_dev_ctx* ctx);
 
 /* EAL argv builder. rte_eal_init() is stubbed out and fails, which keeps dev_eal_init()'s
  * one-shot guard unlatched, so these may be called repeatedly in one process. */
@@ -177,9 +232,12 @@ uint16_t ut_dev_tx_pkt_check(ut_dev_ctx* ctx, struct rte_mbuf** pkts, uint16_t n
 struct rte_mempool* ut_dev_tx_sys_pool(ut_dev_ctx* ctx);
 unsigned int ut_dev_sys_tx_pool_in_use(const ut_dev_ctx* ctx);
 void ut_dev_set_tx_queue_bps(ut_dev_ctx* ctx, uint16_t queue, uint64_t bps);
+/** Allocates a TX queue via mt_dev_get_tx_queue(); returns queue_id or -1. */
+int ut_dev_get_tx_queue(ut_dev_ctx* ctx, uint64_t bytes_per_sec, bool launch_time);
 /** mt_dev_set_tx_bps() of that queue of port P; returns its result. */
 int ut_dev_set_tx_bps(ut_dev_ctx* ctx, uint16_t queue, uint64_t bytes_per_sec);
 void ut_dev_set_link_speed(ut_dev_ctx* ctx, uint32_t mbps);
+void ut_dev_set_link_down(ut_dev_ctx* ctx, bool down);
 /** mt_dpdk_flush_tx_queue() of that queue with the port's pad. */
 int ut_dev_flush_tx_queue(ut_dev_ctx* ctx, uint16_t queue);
 /** The same flush for a TX recovery, which does without the per-pad loop. */
@@ -193,6 +251,8 @@ unsigned int ut_dev_tx_sys_pool_elements(ut_dev_ctx* ctx, uint16_t nb_tx_q,
 /** The mbufs mt_mempool_create_by_ops() gives a pool asked for elements, of no data
  * room. */
 unsigned int ut_dev_mempool_size(ut_dev_ctx* ctx, unsigned int elements);
+/** The rte_lcore_count() mt_dev.c sees, the unit EAL's 1 for 0. */
+void ut_dev_set_lcore_count(ut_dev_ctx* ctx, unsigned int lcore_count);
 
 #ifdef __cplusplus
 }
