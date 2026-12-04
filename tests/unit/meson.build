@@ -191,6 +191,7 @@ unit_sources = [
   'session/st20_tx/rl_pad_size_test.cpp',
   'session/st20_tx/tx_queue_stall_test.cpp',
   'session/st20_tx/tx_link_down_test.cpp',
+  'session/st20_tx/trs_pacing_ways_test.cpp',
   'session/st20_tx/link_down_pipe_test.cpp',
   'session/st20_tx/rl_queue_ahead_test.cpp',
   'session/st20_tx/transmitter_bugs_test.cpp',

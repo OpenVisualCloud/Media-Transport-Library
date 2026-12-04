@@ -533,7 +533,7 @@ class St20TxRlVrxDetectPkt0 : public ::testing::Test {
     const uint64_t now = kTarget + late;
     ut_trs_set_mock_tsc_script(ctx_, &now, 1);
     ut_trs_enqueue_first_pkt(ctx_, kTarget);
-    ut_trs_call_rl_tasklet(ctx_);
+    ut_trs_call_rl_burst(ctx_);
     EXPECT_EQ(1u, ut_trs_real_send_count(ctx_));
     return ut_trs_get_rl_stat(ctx_);
   }
@@ -558,19 +558,19 @@ TEST_F(St20TxRlVrxDetectPkt0, ALateRetriedTailOfTheFrameBeforeHidesNoFlag) {
   uint64_t now = kPrev;
   ut_trs_set_mock_tsc_script(ctx_, &now, 1);
   ut_trs_enqueue_first_pkt(ctx_, kPrev);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
   ASSERT_EQ(1u, ut_trs_real_send_count(ctx_));
   now = kTarget - 1000;
   ut_trs_set_mock_tsc_script(ctx_, &now, 1);
   ut_trs_enqueue_frame_boundary(ctx_, kTarget);
   ut_trs_set_burst_force_fail(ctx_, true);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
   ASSERT_EQ(1u, ut_trs_inflight_num2(ctx_));
   ut_trs_set_burst_force_fail(ctx_, false);
   now = kTarget + 3 * kBudgetNs;
   ut_trs_set_mock_tsc_script(ctx_, &now, 1);
   for (int call = 0; call < 4 && ut_trs_real_send_count(ctx_) < 3; call++)
-    ut_trs_call_rl_tasklet(ctx_);
+    ut_trs_call_rl_burst(ctx_);
   ASSERT_EQ(3u, ut_trs_real_send_count(ctx_));
   const ut_trs_rl_stat st = ut_trs_get_rl_stat(ctx_);
   EXPECT_EQ(2u, st.vrx_frames);
@@ -589,11 +589,11 @@ TEST_F(St20TxRlVrxDetectPkt0, WindowEnteredPastTheBudgetIsALateEntry) {
   ut_trs_set_credit(ctx_, kPortP, 2 * kTrs);
   ut_trs_set_mock_tsc_script(ctx_, &now, 1);
   ut_trs_enqueue_first_pkt(ctx_, kTarget);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
   ASSERT_EQ(0u, ut_trs_real_send_count(ctx_));
 
   ut_trs_advance_mock_tsc(ctx_, kTarget + kBudgetNs + 1000 - ut_trs_last_tsc(ctx_));
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
   ASSERT_EQ(1u, ut_trs_real_send_count(ctx_));
   const ut_trs_rl_stat st = ut_trs_get_rl_stat(ctx_);
   EXPECT_EQ(1u, st.vrx_frames);

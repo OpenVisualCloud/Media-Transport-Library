@@ -1608,7 +1608,7 @@ TEST(St20TxRlCachedPacingTest, CachedFieldsAndPadDueMatchExactFloatingPoint) {
     }
     for (int c = 0; c < 300; c++) {
       ut_trs_advance_mock_tsc(ctx, 30000);
-      ut_trs_call_rl_tasklet(ctx);
+      ut_trs_call_rl_burst(ctx);
     }
     ASSERT_EQ(ut_trs_port_packets(ctx), 255u * bulk);
     uint32_t actual_pads =

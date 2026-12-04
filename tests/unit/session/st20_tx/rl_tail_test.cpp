@@ -71,7 +71,7 @@ class St20TxRlTail : public ::testing::Test {
     ut_trs_enqueue_first_pkt(ctx_, kTargetTsc);
     for (int round = 0; round < kRoundCap && !ut_trs_real_send_count(ctx_); round++) {
       const uint32_t mixed = ut_trs_mixed_calls(ctx_);
-      const int ret = ut_trs_call_rl_tasklet(ctx_);
+      const int ret = ut_trs_call_rl_burst(ctx_);
       if (ut_trs_mixed_calls(ctx_) > mixed) {
         mixed_ret_ = ret;
         mixed_status_ = ut_trs_get_stat_trs_ret_code(ctx_);
