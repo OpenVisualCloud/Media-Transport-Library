@@ -755,7 +755,6 @@ struct st_rx_video_session_impl {
   int socket_id;
   bool attached;
   struct st_rx_video_sessions_mgr* parent;
-  struct st_rx_session_priv priv[MTL_SESSION_PORT_MAX];
   uint16_t rx_burst_size;
   uint16_t cur_succ_burst_cnt;
   bool in_continuous_burst[MTL_SESSION_PORT_MAX];
@@ -858,8 +857,9 @@ struct st_rx_video_session_impl {
   float sim_loss_rate;
   uint16_t burst_loss_cnt;
 
-  int (*pkt_handler)(struct st_rx_video_session_impl* s, struct rte_mbuf* mbuf,
-                     enum mtl_session_port s_port, bool ctrl_thread);
+  /* set by rv_select_handle_burst() at attach and on every detect status change */
+  int (*handle_burst)(struct st_rx_video_session_impl* s, struct rte_mbuf** mbuf,
+                      uint16_t nb, enum mtl_session_port s_port, bool slot_owner);
 
   /* if enable the parser for the st2110-21 timing */
   bool enable_timing_parser;

@@ -3,7 +3,7 @@
  *
  * Behaviour oracle of the ST 2110-20/-22 RX packet path.
  *
- * Whole streams go through rv_handle_mbuf(), the burst entry the RX tasklet calls, in
+ * Whole streams go through rv_burst(), the burst entry the RX tasklet calls, in
  * bursts of 1, 7, 32 and 128 packets, and every burst size must give the same result:
  * the frame bytes and the frames delivered with their meta, the callbacks, and the
  * session's whole port_user_stats. A restructuring of the per packet path, or of its
