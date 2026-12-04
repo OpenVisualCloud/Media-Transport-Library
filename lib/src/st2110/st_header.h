@@ -478,6 +478,7 @@ struct st_tx_video_session_impl {
   struct st_tx_video_reclaim reclaim;
   uint16_t st20_frame_lines_ready;
   bool st20_frame_lines_waited; /* this frame waited for the app's lines */
+  bool stamp_all; /* the builder stamps every pkt, set by tv_init_stamp_all() */
 
   struct st20_pgroup st20_pg;
   struct st_fps_timing fps_tm;
@@ -540,6 +541,8 @@ struct st_tx_video_session_impl {
    * reset: an app thread, or a session callback on the scheduler's thread. */
   rte_spinlock_t stat_reset_lock;
   struct st20_tx_user_stats stat_api_base;
+  /* the burst a session visit runs, set at attach by tv_select_build_burst() */
+  int (*build_burst)(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s);
 
   /* cold, read once a frame, so it sits last, off the hot cache lines */
   struct st_tx_video_rl_plan rl_plan[MTL_SESSION_PORT_MAX];
