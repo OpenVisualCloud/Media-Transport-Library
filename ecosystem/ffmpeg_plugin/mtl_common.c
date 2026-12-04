@@ -287,7 +287,10 @@ int mtl_parse_rx_port(AVFormatContext* ctx, const struct StDevArgs* devArgs,
     const char* port_name = args->port[i] ? args->port[i] : dev_port;
     if (!port_name) break;
     /* Extra loaded devices are not a redundant path unless one was requested. */
-    if ((i == MTL_SESSION_PORT_R) && !args->port[i] && !args->sip[i]) break;
+    if ((i == MTL_SESSION_PORT_R) && !args->port[i] && !args->sip[i]) {
+      info(ctx, "%s, %s not used as r port, no r_rx_ip\n", __func__, port_name);
+      break;
+    }
     dbg(ctx, "%s, port on %d\n", __func__, i);
     snprintf(port->port[i], sizeof(port->port[i]), "%s", port_name);
     if (args->sip[i]) {
@@ -338,13 +341,20 @@ int mtl_parse_tx_port(AVFormatContext* ctx, const struct StDevArgs* devArgs,
     err(ctx, "%s, p_tx_port with r_tx_ip needs r_tx_port\n", __func__);
     return AVERROR(EINVAL);
   }
+  if (args->port[MTL_SESSION_PORT_R] && !args->dip[MTL_SESSION_PORT_R]) {
+    err(ctx, "%s, r_tx_port needs r_tx_ip\n", __func__);
+    return AVERROR(EINVAL);
+  }
 
   for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) {
     const char* dev_port = mtl_next_dev_port(devArgs, &dev_port_idx);
     const char* port_name = args->port[i] ? args->port[i] : dev_port;
     if (!port_name) break;
     /* Extra loaded devices are not a redundant path unless one was requested. */
-    if ((i == MTL_SESSION_PORT_R) && !args->port[i] && !args->dip[i]) break;
+    if ((i == MTL_SESSION_PORT_R) && !args->port[i] && !args->dip[i]) {
+      info(ctx, "%s, %s not used as r port, no r_tx_ip\n", __func__, port_name);
+      break;
+    }
     dbg(ctx, "%s, port on %d\n", __func__, i);
     snprintf(port->port[i], sizeof(port->port[i]), "%s", port_name);
     if (args->dip[i]) {
@@ -365,6 +375,12 @@ int mtl_parse_tx_port(AVFormatContext* ctx, const struct StDevArgs* devArgs,
     port->udp_port[i] = args->udp_port;
     port->payload_type = args->payload_type;
     port->num_port++;
+  }
+  if ((port->num_port > 1) &&
+      !strcmp(port->port[MTL_SESSION_PORT_P], port->port[MTL_SESSION_PORT_R])) {
+    err(ctx, "%s, p and r session port are both %s\n", __func__,
+        port->port[MTL_SESSION_PORT_P]);
+    return AVERROR(EINVAL);
   }
 
   return 0;
