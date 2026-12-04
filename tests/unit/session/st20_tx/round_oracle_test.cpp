@@ -20,9 +20,12 @@
 namespace {
 
 constexpr unsigned int kRingCount = 512;
-constexpr int kMaxSessions = 60;           /* ST_SCH_MAX_TX_VIDEO_SESSIONS */
-constexpr int kFrames = 3;                 /* the first one warms up */
-constexpr uint64_t kWindowNs = 2000000000; /* the span of the scheduler's loop avg */
+constexpr int kMaxSessions = 60; /* ST_SCH_MAX_TX_VIDEO_SESSIONS */
+constexpr int kFrames = 3;       /* the first one warms up */
+/* the scheduler's loop avg spans 2 s, but the err rule only gets the avg: 0.5 s holds 5
+ * beats of the 59.94/50 frame gaps and none of 59.94/60 at 8 s, and both window loads
+ * reach the same limit as over 2 s */
+constexpr uint64_t kWindowNs = 500000000; /* the span of the loop avg */
 
 struct Cost {
   long double visit_ns, pkt_ns;
@@ -334,7 +337,7 @@ INSTANTIATE_TEST_SUITE_P(
         Mix{"1080p_beside_rx_every_loop", {}, {k1080}, {0, 0, 0, 0.2L}},
         Mix{"720p_beside_rx_every_loop", {}, {k720}, {0, 0, 0, 0.4L}},
         Mix{"1080p_ring_4096", {}, {k1080}, {}, false, 4096},
-        /* whole 2 s windows of frame rates whose gaps meet, and never meet */
+        /* loop avg windows of frame rates whose gaps meet, and never meet */
         Window("window_1080p59_1080p50", {k1080, k1080p50}),
         Window("window_720p59_1080p60_at_8s", {k720, k1080p60}, 8.3e9L),
         /* user-paced, session k's frames k * 8 ms late */

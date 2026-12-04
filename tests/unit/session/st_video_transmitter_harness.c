@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 
 #undef MTL_HAS_USDT
 #include "common/ut_common.h"
@@ -642,8 +643,11 @@ static void ut_trs_free_trim_pads(struct st_tx_video_session_impl* s) {
 
 ut_trs_ctx* ut_trs_create(void) {
   struct rte_mempool* priv_pool;
-  ut_trs_ctx* ctx = calloc(1, sizeof(*ctx));
-  if (!ctx) return NULL;
+  /* 1.5 MB, mostly the mtl_main_impl, of which a test touches a few pages: fresh zero
+   * pages from mmap() cost those pages, a calloc() from the heap clears all of it */
+  ut_trs_ctx* ctx = mmap(NULL, sizeof(*ctx), PROT_READ | PROT_WRITE,
+                         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (ctx == MAP_FAILED) return NULL;
 
   ctx->impl.type = MT_HANDLE_MAIN;
   ctx->fuzz_accept = INT32_MIN; /* off */
@@ -710,7 +714,7 @@ fail:
   if (s->pad[MTL_SESSION_PORT_R][ST20_PKT_TYPE_NORMAL])
     rte_pktmbuf_free(s->pad[MTL_SESSION_PORT_R][ST20_PKT_TYPE_NORMAL]);
   if (ctx->pad_mbuf) rte_pktmbuf_free(ctx->pad_mbuf);
-  free(ctx);
+  munmap(ctx, sizeof(*ctx));
   return NULL;
 }
 
@@ -738,7 +742,7 @@ void ut_trs_destroy(ut_trs_ctx* ctx) {
     rte_ring_free(ctx->session.ring[MTL_SESSION_PORT_P]);
   }
   if (ctx->stream_pool) rte_mempool_free(ctx->stream_pool);
-  free(ctx);
+  munmap(ctx, sizeof(*ctx));
 }
 
 /* the inputs of the reclaim batch time changed: recompute it at the next due batch */
