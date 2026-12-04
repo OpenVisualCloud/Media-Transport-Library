@@ -901,9 +901,9 @@ static int tv_init_pacing(struct mtl_main_impl* impl,
   info("%s[%02d], trs %Lf trOffset %Lf vrx %u warm_pkts %u frame time %Lfms fps %f\n",
        __func__, idx, pacing->trs, pacing->tr_offset, pacing->vrx, pacing->warm_pkts,
        pacing->frame_time / NS_PER_MS, st_frame_rate(s->ops.fps));
-  /* resolve pacing tasklet */
+  /* select each port's pacing burst */
   for (int i = 0; i < num_port; i++) {
-    ret = st_video_resolve_pacing_tasklet(s, i);
+    ret = st_video_trs_select_pacing_burst(s, i);
     if (ret < 0) return ret;
   }
 

@@ -172,7 +172,7 @@ TEST_P(St20TxRlReleaseScan, TargetPassedInTheReleaseLeavesInIt) {
     const uint64_t d[1] = {2000}, g[1] = {250};
     ut_trs_set_burst_cost(c, d, g, 1);
     ut_trs_enqueue_first_pkt(c, target);
-    ut_trs_call_rl_tasklet(c);
+    ut_trs_call_rl_burst(c);
     ASSERT_EQ(1u, ut_trs_inflight_num(c));
     ut_trs_set_rl_state_port(c, kPortP, kWaitTarget);
     ctx.push_back(c);
@@ -212,7 +212,7 @@ TEST(St20TxRlReleaseLocked, HeldPacket0LeavesBeforeTheNextCallsFirstVisit) {
     ut_trs_set_trs(c, 1000);
     ut_trs_set_mock_tsc_script(c, &now, 1);
     ut_trs_enqueue_first_pkt(c, target);
-    ut_trs_call_rl_tasklet(c);
+    ut_trs_call_rl_burst(c);
     ASSERT_EQ(1u, ut_trs_inflight_num(c));
     ut_trs_set_rl_state_port(c, kPortP, kWaitTarget);
     ctx.push_back(c);
@@ -270,7 +270,7 @@ TEST(St20TxRlReleaseLocked, ALockedSessionCostsOneScanACall) {
     ut_trs_set_trs(c, 1000);
     ut_trs_set_mock_tsc_script(c, &now, 1);
     ut_trs_enqueue_first_pkt(c, i == kB ? kTargetTsc : kTargetTsc + 900000);
-    ut_trs_call_rl_tasklet(c);
+    ut_trs_call_rl_burst(c);
     ut_trs_set_rl_state_port(c, kPortP, kWaitTarget);
     ctx.push_back(c);
   }
@@ -316,7 +316,7 @@ TEST(St20TxRlReleaseLocked, AnEmptySlotKeepsNoTarget) {
     ut_trs_set_trs(c, 1000);
     ut_trs_set_mock_tsc_script(c, &now, 1);
     ut_trs_enqueue_first_pkt(c, target);
-    ut_trs_call_rl_tasklet(c);
+    ut_trs_call_rl_burst(c);
     ut_trs_set_rl_state_port(c, kPortP, kWaitTarget);
     ctx.push_back(c);
   }
@@ -352,7 +352,7 @@ TEST(St20TxRlReleaseSt22, HeldPacket0LeavesAtItsOwnVisit) {
     ut_trs_set_trs(c, 1000);
     ut_trs_set_mock_tsc_script(c, &now, 1);
     ut_trs_enqueue_first_pkt(c, target);
-    ut_trs_call_rl_tasklet(c);
+    ut_trs_call_rl_burst(c);
     ASSERT_EQ(1u, ut_trs_inflight_num(c));
     ut_trs_set_rl_state_port(c, kPortP, kWaitTarget);
     ctx.push_back(c);
@@ -473,12 +473,12 @@ TEST_F(St20TxRlReleaseRefused, APortBlockedBehindARefusedOneIsRescannedAfterItsR
   }
   ut_trs_set_burst_force_fail(ctx[0], true);
   ut_trs_enqueue_first_pkt(ctx[0], now);
-  ut_trs_call_rl_tasklet(ctx[0]);
+  ut_trs_call_rl_burst(ctx[0]);
   ASSERT_EQ(1u, ut_trs_inflight_num(ctx[0]));
   ASSERT_EQ(-STI_RLTRS_BURST_INFLIGHT_FAIL, ut_trs_get_stat_trs_ret_code(ctx[0]));
   ut_trs_ctx* b = ctx[kSessions - 1];
   ut_trs_enqueue_first_pkt(b, kTargetTsc);
-  ut_trs_call_rl_tasklet(b);
+  ut_trs_call_rl_burst(b);
   ut_trs_set_rl_state_port(b, kPortP, kWaitTarget);
   ut_trs_sch* sch = ut_trs_sch_create(ctx.data(), kSessions, &now);
   ASSERT_NE(nullptr, sch);
@@ -511,11 +511,11 @@ TEST_F(St20TxRlReleaseRefused, ARefusedSt22PortBlocksNoSt20Port) {
   ut_trs_set_st22(ctx[0]);
   ut_trs_set_burst_force_fail(ctx[0], true);
   ut_trs_enqueue_first_pkt(ctx[0], now);
-  ut_trs_call_rl_tasklet(ctx[0]);
+  ut_trs_call_rl_burst(ctx[0]);
   ASSERT_EQ(-STI_RLTRS_BURST_INFLIGHT_FAIL, ut_trs_get_stat_trs_ret_code(ctx[0]));
   ut_trs_ctx* b = ctx[2];
   ut_trs_enqueue_first_pkt(b, kTargetTsc);
-  ut_trs_call_rl_tasklet(b);
+  ut_trs_call_rl_burst(b);
   ut_trs_set_rl_state_port(b, kPortP, kWaitTarget);
   ut_trs_sch* sch = ut_trs_sch_create(ctx.data(), (int)ctx.size(), &now);
   ASSERT_NE(nullptr, sch);
@@ -563,7 +563,7 @@ class St20TxRlReleaseSlot : public ::testing::Test {
       ut_trs_set_trs(c, 1000);
       ut_trs_set_mock_tsc_script(c, &now_, 1);
       ut_trs_enqueue_first_pkt(c, i ? kTargetTsc + 900000 : kTargetTsc);
-      ut_trs_call_rl_tasklet(c);
+      ut_trs_call_rl_burst(c);
       ut_trs_set_rl_state_port(c, kPortP, kWaitTarget);
       ctx_.push_back(c);
     }

@@ -144,7 +144,7 @@ class St20TxRlAnchor : public ::testing::Test {
     if (stall_ns) ut_trs_set_frame_burst_stall(ctx, nth, stall_ns, after_doorbell);
     for (int round = 0; round < kRoundCap && !ut_trs_real_send_count(ctx); round++) {
       if (nic) nic(ctx, round);
-      ut_trs_call_rl_tasklet(ctx);
+      ut_trs_call_rl_burst(ctx);
       ut_trs_advance_mock_tsc(ctx, others_ns);
     }
     const Pkt0 r = Result(ctx);

@@ -12,8 +12,8 @@ int st_video_transmitter_init(struct mtl_main_impl* impl, struct mtl_sch_impl* s
                               struct st_video_transmitter_impl* trs);
 int st_video_transmitter_uinit(struct st_video_transmitter_impl* trs);
 
-int st_video_resolve_pacing_tasklet(struct st_tx_video_session_impl* s,
-                                    enum mtl_session_port port);
+int st_video_trs_select_pacing_burst(struct st_tx_video_session_impl* s,
+                                     enum mtl_session_port port);
 
 int st20_frame_tx_start(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
                         enum mtl_session_port s_port, struct st_frame_trans* frame);

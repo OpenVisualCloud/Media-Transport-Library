@@ -27,7 +27,7 @@ TEST_F(St20TxTransmitterBugsTest, PadInflightRetrySuccessTriggersSecondBurstAtte
   ut_trs_set_pad_inflight_num(ctx_, 1);
   ut_trs_enqueue_ring_pkt(ctx_);
 
-  int pending = ut_trs_call_rl_tasklet(ctx_);
+  int pending = ut_trs_call_rl_burst(ctx_);
 
   EXPECT_EQ(2u, ut_trs_burst_call_count(ctx_));
   EXPECT_EQ(1, ut_trs_get_stat_trs_ret_code(ctx_));
@@ -38,7 +38,7 @@ TEST_F(St20TxTransmitterBugsTest, InflightRetrySuccessTriggersSecondBurstAttempt
   ut_trs_set_inflight_num(ctx_, 1);
   ut_trs_enqueue_ring_pkt(ctx_);
 
-  int pending = ut_trs_call_rl_tasklet(ctx_);
+  int pending = ut_trs_call_rl_burst(ctx_);
 
   EXPECT_EQ(2u, ut_trs_burst_call_count(ctx_));
   EXPECT_EQ(1, ut_trs_get_stat_trs_ret_code(ctx_));
@@ -49,7 +49,7 @@ TEST_F(St20TxTransmitterBugsTest, Inflight2RetrySuccessTriggersSecondBurstAttemp
   ut_trs_set_inflight_num2(ctx_, 1);
   ut_trs_enqueue_ring_pkt(ctx_);
 
-  int pending = ut_trs_call_rl_tasklet(ctx_);
+  int pending = ut_trs_call_rl_burst(ctx_);
 
   EXPECT_EQ(2u, ut_trs_burst_call_count(ctx_));
   EXPECT_EQ(1, ut_trs_get_stat_trs_ret_code(ctx_));
@@ -57,9 +57,9 @@ TEST_F(St20TxTransmitterBugsTest, Inflight2RetrySuccessTriggersSecondBurstAttemp
 }
 
 TEST_F(St20TxTransmitterBugsTest, PadBurstSuccessRefreshesLastSuccessTimestamp) {
-  ASSERT_EQ(1u, ut_trs_call_burst_pad(ctx_));
-  ASSERT_EQ(1u, ut_trs_call_burst_pad(ctx_));
-  ASSERT_EQ(1u, ut_trs_call_burst_pad(ctx_));
+  ASSERT_EQ(1u, ut_trs_call_xmit_pads(ctx_));
+  ASSERT_EQ(1u, ut_trs_call_xmit_pads(ctx_));
+  ASSERT_EQ(1u, ut_trs_call_xmit_pads(ctx_));
 
   EXPECT_GT(ut_trs_get_last_burst_succ_tsc(ctx_), 0u);
   EXPECT_EQ(3, ut_trs_get_stat_pkts_burst(ctx_));
@@ -71,7 +71,7 @@ TEST_F(St20TxTransmitterBugsTest, HangTriggerRetainsFailedPadForRecovery) {
   ut_trs_set_mock_tsc_script(ctx_, script, 1);
 
   ut_trs_set_burst_force_fail(ctx_, true);
-  uint16_t tx = ut_trs_call_burst_pad(ctx_);
+  uint16_t tx = ut_trs_call_xmit_pads(ctx_);
 
   EXPECT_EQ(0u, tx);
   EXPECT_EQ(5000u, ut_trs_get_last_burst_succ_tsc(ctx_));
@@ -93,7 +93,7 @@ TEST_F(St20TxTransmitterBugsTest, HangTriggerOnTheTscPathBurst) {
 
   ut_trs_set_burst_force_fail(ctx_, true);
 
-  EXPECT_EQ(0u, ut_trs_call_burst(ctx_));
+  EXPECT_EQ(0u, ut_trs_call_xmit(ctx_));
   EXPECT_EQ(5000u, ut_trs_get_last_burst_succ_tsc(ctx_));
   EXPECT_TRUE(ut_trs_recovery_pending(ctx_));
 }
@@ -105,7 +105,7 @@ TEST_F(St20TxTransmitterBugsTest, FreshTimestampAvoidsPrematureHangTrigger) {
   ut_trs_set_mock_tsc_script(ctx_, script, 1);
 
   ut_trs_set_burst_force_fail(ctx_, true);
-  uint16_t tx = ut_trs_call_burst_pad(ctx_);
+  uint16_t tx = ut_trs_call_xmit_pads(ctx_);
 
   EXPECT_EQ(0u, tx);
   EXPECT_EQ(4950u, ut_trs_get_last_burst_succ_tsc(ctx_));
@@ -174,14 +174,14 @@ TEST_F(St20TxTransmitterBugsTest, PartialBurstBeforeBoundaryRetriesBeforeNewFram
   ut_trs_enqueue_frame_boundary(ctx_, kTargetTsc);
 
   ut_trs_set_burst_force_fail(ctx_, true);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
 
   ASSERT_EQ(1u, ut_trs_inflight_num2(ctx_));
   ASSERT_EQ(1u, ut_trs_inflight_num(ctx_));
   ASSERT_EQ(0u, ut_trs_real_send_count(ctx_));
 
   ut_trs_set_burst_force_fail(ctx_, false);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
 
   ASSERT_EQ(1u, ut_trs_real_send_count(ctx_));
   EXPECT_EQ(1u, ut_trs_sent_pkt_idx(ctx_, 0));
@@ -190,7 +190,7 @@ TEST_F(St20TxTransmitterBugsTest, PartialBurstBeforeBoundaryRetriesBeforeNewFram
 
   const uint64_t target_script[] = {kTargetTsc, kTargetTsc, kTargetTsc};
   ut_trs_set_mock_tsc_script(ctx_, target_script, 3);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
 
   ASSERT_EQ(2u, ut_trs_real_send_count(ctx_));
   EXPECT_EQ(0u, ut_trs_sent_pkt_idx(ctx_, 1));
@@ -205,13 +205,13 @@ TEST_F(St20TxTransmitterBugsTest, ShortBurstCountsOnlyTheSentPkts) {
   ut_trs_set_burst_accept_limit(ctx_, 3);
   ut_trs_set_burst_refuse(ctx_, 2, 1);
 
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
   ASSERT_EQ(2u, ut_trs_burst_call_count(ctx_));
   EXPECT_EQ(1u, ut_trs_inflight_num(ctx_));
   EXPECT_EQ(3u, ut_trs_port_packets(ctx_));
   EXPECT_EQ(3u * kLen, ut_trs_port_bytes(ctx_));
 
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
   EXPECT_EQ(0u, ut_trs_inflight_num(ctx_));
   EXPECT_EQ(4u, ut_trs_port_packets(ctx_));
   EXPECT_EQ(4u * kLen, ut_trs_port_bytes(ctx_));

@@ -79,7 +79,7 @@ class St20TxRlAbsorb : public ::testing::Test {
     ut_trs_set_burst_cost(ctx, d, g, 2);
     ut_trs_enqueue_first_pkt(ctx, kTargetTsc);
     for (int round = 0; round < kRoundCap && !ut_trs_real_send_count(ctx); round++) {
-      ut_trs_call_rl_tasklet(ctx);
+      ut_trs_call_rl_burst(ctx);
       ut_trs_advance_mock_tsc(ctx, others_ns);
     }
     const long double late = ut_trs_modeled_launch_tsc(ctx, kPortP) - kTargetTsc;

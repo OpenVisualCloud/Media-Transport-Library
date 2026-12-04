@@ -1857,7 +1857,7 @@ int ut_txv_run_tasklet_lock_probe(ut_txv_ctx* ctx, enum ut_txv_tasklet tasklet,
   if (!peer) return -ENOMEM;
   peer->ops.get_next_frame = ut_txv_lock_probe_get_next_frame;
   peer->queue[MTL_SESSION_PORT_P] = &ctx->zc_queues[MTL_SESSION_PORT_P];
-  peer->pacing_tasklet_func[MTL_SESSION_PORT_P] = ut_txv_lock_probe_pacing;
+  peer->pacing_burst[MTL_SESSION_PORT_P] = ut_txv_lock_probe_pacing;
   mgr->sessions[0] = peer;
   ctx->lock_probe_runs = 0;
   ctx->lock_probe_locked = false;
@@ -2636,13 +2636,13 @@ int ut_txv_run_transmitter_boundary(ut_txv_ctx* ctx, enum ut_txv_pacing_way way,
   ctx->burst_calls = 0;
   ctx->burst_packets_count = 0;
   ut_txv_active_burst_ctx = ctx;
-  st_video_resolve_pacing_tasklet(s, MTL_SESSION_PORT_P);
-  s->pacing_tasklet_func[MTL_SESSION_PORT_P](&ctx->impl, s, MTL_SESSION_PORT_P);
+  st_video_trs_select_pacing_burst(s, MTL_SESSION_PORT_P);
+  s->pacing_burst[MTL_SESSION_PORT_P](&ctx->impl, s, MTL_SESSION_PORT_P);
   *bursts_before_target = ctx->burst_calls;
 
   ctx->mock_tsc_ns = now + delta_ns;
   ctx->mock_ptp_ns = now + delta_ns;
-  s->pacing_tasklet_func[MTL_SESSION_PORT_P](&ctx->impl, s, MTL_SESSION_PORT_P);
+  s->pacing_burst[MTL_SESSION_PORT_P](&ctx->impl, s, MTL_SESSION_PORT_P);
   *bursts_at_target = ctx->burst_calls;
   ret = 0;
 
@@ -2694,7 +2694,7 @@ int ut_txv_run_frame_rl_late_ports(ut_txv_ctx* ctx, uint32_t late_pkt,
   for (int port = 0; port < num_port; port++) {
     s->rl_plan[port].armed = false;
     s->queue[port] = (struct mt_txq_entry*)ctx;
-    st_video_resolve_pacing_tasklet(s, port);
+    st_video_trs_select_pacing_burst(s, port);
   }
   /* each pkt is built when it is due, the late one late: the NIC paces the rest */
   for (uint32_t i = 0; i <= late_pkt; i++) {
@@ -2704,7 +2704,7 @@ int ut_txv_run_frame_rl_late_ports(ut_txv_ctx* ctx, uint32_t late_pkt,
       ctx->mock_tsc_ns = (uint64_t)(s->pacing.tsc_time_frame_start + i * s->pacing.trs) +
                          (i == late_pkt ? late_ns[port] : 0);
       ut_txv_active_burst_ctx = ctx;
-      s->pacing_tasklet_func[port](&ctx->impl, s, port);
+      s->pacing_burst[port](&ctx->impl, s, port);
       ut_txv_active_burst_ctx = NULL;
     }
   }
@@ -2766,8 +2766,8 @@ int ut_txv_run_be_dummy(ut_txv_ctx* ctx, uint32_t* freed_reads) {
   ut_txv_active_burst_ctx = ctx;
   ut_txv_freed_n = 0;
   ut_txv_freed_reads = 0;
-  st_video_resolve_pacing_tasklet(s, MTL_SESSION_PORT_P);
-  s->pacing_tasklet_func[MTL_SESSION_PORT_P](&ctx->impl, s, MTL_SESSION_PORT_P);
+  st_video_trs_select_pacing_burst(s, MTL_SESSION_PORT_P);
+  s->pacing_burst[MTL_SESSION_PORT_P](&ctx->impl, s, MTL_SESSION_PORT_P);
   *freed_reads = ut_txv_freed_reads;
   ret = ut_txv_freed_n ? 0 : -1;
 
@@ -2824,8 +2824,8 @@ int ut_txv_run_launch_time(ut_txv_ctx* ctx, uint64_t target_ptp, uint64_t* launc
   ctx->burst_calls = 0;
   ctx->burst_packets_count = 0;
   ut_txv_active_burst_ctx = ctx;
-  st_video_resolve_pacing_tasklet(s, MTL_SESSION_PORT_P);
-  s->pacing_tasklet_func[MTL_SESSION_PORT_P](&ctx->impl, s, MTL_SESSION_PORT_P);
+  st_video_trs_select_pacing_burst(s, MTL_SESSION_PORT_P);
+  s->pacing_burst[MTL_SESSION_PORT_P](&ctx->impl, s, MTL_SESSION_PORT_P);
   if (ctx->burst_packets_count != 1) goto out;
   *launch_time = *RTE_MBUF_DYNFIELD(ctx->burst_packets[0], offset, uint64_t*);
   *launch_flag = (ctx->burst_packets[0]->ol_flags & flag) != 0;
@@ -2913,7 +2913,7 @@ int ut_txv_init_pacing(ut_txv_ctx* ctx, uint32_t height, bool interlaced,
   s->ops.interlaced = interlaced;
   s->ops.num_port = 1;
   /* TSC pacing skips tv_train_pacing(), so no NIC queue is needed, and
-   * st_video_resolve_pacing_tasklet() is then only a function-pointer switch */
+   * st_video_trs_select_pacing_burst() is then only a function-pointer switch */
   s->pacing_way[MTL_SESSION_PORT_P] = ST21_TX_PACING_WAY_TSC;
   /* only used as a divisor for pacing->trs / pad_interval */
   s->st20_total_pkts = 1;
@@ -3182,7 +3182,7 @@ long double ut_txv_gpm_sl_frame_ns(const ut_txv_ctx* ctx) {
   uint32_t lines = s->st20_total_pkts / pkts_in_line;
   long double pads = (long double)s->st20_total_pkts / s->pacing.pad_interval;
 
-  /* the shaper drains a pkt by its bytes, video_burst_packet()'s pads are NORMAL */
+  /* the shaper drains a pkt by its bytes, video_trs_rl_send_bulk()'s pads are NORMAL */
   return ctx->train_pad_ns * ((long double)lines * line / ctx->train_normal_len + pads);
 }
 
@@ -4153,7 +4153,7 @@ int ut_txv_recovery_run_transmitter(ut_txv_ctx* ctx, bool pending_p, bool pendin
   s->tx_queue_recovery_pending[MTL_SESSION_PORT_R] = pending_r;
   for (int p = 0; p < s->ops.num_port; p++) {
     s->pacing_way[p] = ST21_TX_PACING_WAY_TSC;
-    s->pacing_tasklet_func[p] = ut_txv_recovery_count_pacing;
+    s->pacing_burst[p] = ut_txv_recovery_count_pacing;
   }
   ut_txv_recovery_ctx = ctx;
   video_trs_tasklet_handler(&trs);
@@ -4303,7 +4303,7 @@ int ut_txv_pipe_setup(ut_txv_ctx* ctx, const struct ut_txv_pipe_case* c) {
         rte_ring_create(name, s->ring_count, s->socket_id, RING_F_SP_ENQ | RING_F_SC_DEQ);
     if (!ctx->pipe_ring[i] || !s->ring[i]) return -ENOMEM;
     s->queue[i] = &ctx->pipe_queue[i];
-    st_video_resolve_pacing_tasklet(s, i);
+    st_video_trs_select_pacing_burst(s, i);
   }
   s->tx_direct_chain = tv_tx_direct_chain(&ctx->impl, s);
   s->reclaim.enabled = c->reclaim;
@@ -4379,7 +4379,7 @@ void ut_txv_pipe_run(ut_txv_ctx* ctx, uint64_t duration_ns, uint64_t step_ns) {
         st20_tx_queue_fatal_error(&ctx->impl, s, (enum mtl_session_port)i);
         continue;
       }
-      s->pacing_tasklet_func[i](&ctx->impl, s, (enum mtl_session_port)i);
+      s->pacing_burst[i](&ctx->impl, s, (enum mtl_session_port)i);
     }
     ut_txv_advance(ctx, step_ns);
   }
@@ -5536,7 +5536,7 @@ int ut_txv_run_readers(ut_txv_ctx* ctx, const struct ut_txv_reader_load* load,
         slots[i] == v->read_s ? ut_txv_readers_read_frame : ut_txv_readers_peer_frame;
     slots[i]->ops.priv = v;
     slots[i]->queue[MTL_SESSION_PORT_P] = &ctx->zc_queues[MTL_SESSION_PORT_P];
-    slots[i]->pacing_tasklet_func[MTL_SESSION_PORT_P] = ut_txv_readers_pacing;
+    slots[i]->pacing_burst[MTL_SESSION_PORT_P] = ut_txv_readers_pacing;
     rte_spinlock_init(&mgr->mutex[i]);
     mgr->sessions[i] = slots[i];
   }
