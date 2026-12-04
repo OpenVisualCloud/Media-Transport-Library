@@ -361,7 +361,7 @@ payload_size >= 1024 (ST_RX_VIDEO_DMA_MIN_SIZE)?
 - Frame completion waits for `dma_nb == 0`
 
 ### mbuf Private Data (`mt_muf_priv_data`)
-**Union** (40 bytes, the TX variant) of TX and RX variants:
+**Union** (32 bytes, the TX variant) of TX and RX variants:
 
 | TX fields (`st_tx_muf_priv_data`) | RX fields (`st_rx_muf_priv_data`) |
 |---|---|
@@ -370,7 +370,6 @@ payload_size >= 1024 (ST_RX_VIDEO_DMA_MIN_SIZE)?
 | `priv` (8B) — pointer to owning session/frame | `lender` — borrowed mbuf pointer (DMA) |
 | `idx` (4B) — packet index within frame | `padding` |
 | `vrx_room_ns` (4B) — ST20: `pacing.vrx_room_ns` of its frame | |
-| `ipmx_frame_size` (4B) — ST22 pkt 0 only, for the IPMX SR counts | |
 
 Chain mbufs have `priv_size = 0` — metadata in header mbuf only.
 
@@ -678,7 +677,8 @@ At target − `warm_pkts`·`trs` the RL transmitter warms the NIC shaper with pa
   `video_trs_rl_tail_burst()` puts the SR in its one burst after the pads, and `video_trs_rl_burst()` bursts it alone through `video_trs_burst_pad()` first (`video_trs_rl_sr_burst()`). Both count its bytes in `trs_rl_pads_end`, and a refused SR stays pending ahead of packet 0.
   Every drain end the pre-arm counts, its idle clamp included, is the shaper's less the aim (`St20TxRlFastClockTest.FluidShaperLaunchesOneAimPastTheTarget`).
 - IPMX Sender Report, its RX and the SDP (`lib/src/ipmx/`). The TX SR is 204 B of RTCP (SR 28 + IPMX Info Block 176, built at create by `lib/src/ipmx/ipmx_info.c`, ts-refclk and block version refreshed per frame, one block shared by both 2022-7 legs) plus the SDES CNAME, about 270 B on the wire.
-  An st22 (JPEG XS) SR has a 188 B Info Block (MIB 0x0003 then 0x0008) and counts each frame from the box + codestream size the st22 builder stamps in packet 0's mbuf priv (`ipmx_frame_size`); st22 uses TSC, never RL (`st_tx_video_session.c:3780`), so the SR is burst right before packet 0 once packet 0's target is reached;
+  Its packet and octet counts are the leg's `port_user_stats.common.port[]` `packets` and `bytes` less 54 B of Ethernet, IPv4, UDP and RTP header a packet, mod 2^32, written when the SR is handed to the queue (`ipmx_sr_tx_pending_get()`), so an RL tail retried after packet 0's dequeue is in them.
+  An st22 (JPEG XS) SR has a 188 B Info Block (MIB 0x0003 then 0x0008); st22 uses TSC, never RL (`tv_attach()` maps RL to TSC for st22), so the SR is burst right before packet 0 once packet 0's target is reached;
   the PTP path does the same and with TSN the SR takes packet 0's launch time. The st22 builder releases packet 0 only at its target, so the per-leg SR `late` stat counts every st22 frame (`late == sent`), by design.
   RX side (`lib/src/ipmx/ipmx_sr_rx.c`): with `ST20_RX_FLAG_IPMX` (st22 maps `ST22_RX_FLAG_IPMX` to it) each port has an rxq on the media flow with UDP port + 1, taken in `rv_init_hw()` and polled by the RX video tasklet; read with `ipmx_st20[p]_rx_get_sr_info()` / `ipmx_st22[p]_rx_get_sr_info()` (seqcount snapshot).
   The parser takes the session's video MIB type (`struct ipmx_sr_rx.video_mib`): st20 decodes 0x0001, st22 0x0003 plus the JPEG XS 0x0008 into `jxs`; the other types count in `unknown_mib`.

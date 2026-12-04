@@ -27,6 +27,8 @@ struct ipmx_video_info;
 #define UT_SR_PKT_MAX (320)
 #define UT_SR_PAD_SIZE (1262)  /* bytes of the NORMAL pad and of an armed plan pad */
 #define UT_SR_UDP_HDR_LEN (42) /* Ethernet, IPv4, UDP */
+/* the media packets the harness makes carry the st20 header template and no payload */
+#define UT_SR_MEDIA_PKT_LEN (62)
 
 enum ut_sr_wire_kind {
   UT_SR_WIRE_PAD,
@@ -71,9 +73,8 @@ int ut_sr_set_st22(ut_sr_ctx* ctx, enum st20_fmt fmt, size_t codestream_max,
 void ut_sr_set_st22_tk(ut_sr_ctx* ctx, bool t, bool k);
 /* the Plev of the session's jxpl box, host order */
 uint16_t ut_sr_st22_box_plev(const ut_sr_ctx* ctx);
-/* the box + codestream bytes the s_port packet 0s the harness makes carry, as the st22
- * builder stamps them */
-void ut_sr_set_frame_size(ut_sr_ctx* ctx, int s_port, uint32_t size);
+/* the s_port packets and bytes the transmitter has counted, the SR counts' source */
+void ut_sr_set_port_stats(ut_sr_ctx* ctx, int s_port, uint64_t packets, uint64_t bytes);
 /* the public ipmx_st22[p]_tx_*() of a handle of the right or a wrong type */
 int ut_sr_api_st22_set_block_version(ut_sr_ctx* ctx, bool pipeline, bool valid_handle,
                                      uint8_t version);
@@ -87,8 +88,6 @@ int ut_sr_api_st22_get_sdp(ut_sr_ctx* ctx, bool pipeline, bool valid_handle, cha
 void ut_sr_set_recovery_idx(ut_sr_ctx* ctx, int recovery_idx);
 /* takes the name the s_port SR pool would get, so its creation fails; before attach */
 int ut_sr_block_pool(ut_sr_ctx* ctx, int s_port);
-/* the session's st20_pkt_info[type], read by ipmx_sr_tx_init() */
-void ut_sr_set_pkt_info(ut_sr_ctx* ctx, int type, uint32_t size, uint32_t number);
 /* the session's st20_total_pkts, read by ipmx_sr_tx_init() */
 void ut_sr_set_frame_pkts(ut_sr_ctx* ctx, uint32_t total_pkts);
 /* the session's ops and fps_tm ipmx_sr_tx_init() describes, 1080p59.94 YUV 4:2:2 10-bit

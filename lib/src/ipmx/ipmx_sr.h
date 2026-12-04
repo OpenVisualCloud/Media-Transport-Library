@@ -42,8 +42,8 @@ struct ipmx_sr_leg {
   char cname[IPMX_SR_CNAME_MAX];
   uint8_t cname_len;
   uint32_t info_gen; /* the info_block generation this leg sent last */
-  uint32_t pkt_count;
-  uint32_t octet_count;
+  /* the session's port counters, the SR packet and octet counts at its send */
+  const struct st_tx_port_stats* stats;
   uint32_t last_rtp_ts; /* of the pending SR, matched against the burst's packet 0 */
   /* built when packet 0 is dequeued, sent on its queue right before it */
   struct rte_mbuf* pending;
@@ -74,10 +74,6 @@ struct ipmx_sr_tx {
   uint32_t info_rtp_ts;
   uint8_t info_block[IPMX_INFO_BLOCK_JXS_LEN];
   uint16_t info_block_len;
-  uint32_t frame_pkts;
-  uint32_t frame_octets; /* RTP payload octets, RFC 3550 section 6.4.1 */
-  /* st22: frame counts come from the packet 0 frame size, 0 for st20 */
-  uint32_t st22_pkt_len;
   /* st22: the Media Info Block 0x0008 and the SDP read these, fixed at create */
   struct ipmx_jxs_info jxs;
   uint32_t jxsv_kbps;
@@ -107,20 +103,15 @@ void ipmx_sr_tx_uinit(struct st_tx_video_session_impl* s);
  */
 void ipmx_sr_tx_frame_start(struct ipmx_sr_tx* sr, enum mtl_session_port s_port,
                             struct rte_mbuf* pkt0, bool late);
-/** The st22 builder stamps packet 0 with its frame's box + codestream bytes. */
-static inline void ipmx_sr_tx_set_frame_size(struct rte_mbuf* pkt0, uint32_t size) {
-  struct mt_muf_priv_data* priv = rte_mbuf_to_priv(pkt0);
-
-  priv->tx_priv.ipmx_frame_size = size;
-}
 /** Whether s_port holds an SR for its next packet 0. */
 static inline bool ipmx_sr_tx_has_pending(const struct ipmx_sr_tx* sr,
                                           enum mtl_session_port s_port) {
   return sr->leg[s_port].pending;
 }
 /**
- * The pending SR of pkt0's frame, with pkt0's launch time, for a caller that bursts it
- * right ahead of pkt0; NULL when pkt0 has none. It stays pending until
+ * The pending SR of pkt0's frame, with pkt0's launch time and the leg's packet and octet
+ * counts as of now, for a caller that bursts it right ahead of pkt0; NULL when pkt0 has
+ * none. It stays pending until
  * ipmx_sr_tx_pending_done() reports the queue took it.
  */
 struct rte_mbuf* ipmx_sr_tx_pending_get(struct ipmx_sr_tx* sr,
