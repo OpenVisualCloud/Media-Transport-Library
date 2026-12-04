@@ -643,9 +643,12 @@ At target − `warm_pkts`·`trs` the RL transmitter warms the NIC shaper with pa
     for another mix makes `tv_init_hw()` program the rate's later queues ≥ 0.5% faster, so a
     session of the first mix trains again there. The bps retrain result stays the rate's alone,
     as audio uses it, and a new mix measuring slow on a retrained rate falls back to TSC, with an `err()`.
+    A training whose own retrain then fails drops that result, and its TSC fallback takes the leg's queue off the shaper, see [iavf Per-Queue Rate Limits Outlive the Process](#iavf-per-queue-rate-limits-outlive-the-process).
+    The other leg of a 2022-7 session, set to TSC with it, keeps its trained shaper, which drains faster than TSC sends.
     A user `ops.pad_interval` or the static table gives none;
     `pacing->pad_interval` keeps only the last port's pi.
   - The rate programmed on the queue, bps = `s->queue[i]->txq->bps`: `tv_rl_bps()`, a bps retrain result, or the cached one `tv_init_hw()` looked up. A queue without its own `txq` (shared TX queue, AF_XDP, kernel socket) has none. `st20_tx_queue_fatal_error()` gets the new queue at the old one's rate, which `pad_interval` and the plan were trained on.
+    A queue an RL port left without a rate, as a training fallback does, is replaced by one asked for none, and the rate it carries is taken off: on iavf `ST_DEFAULT_RL_BPS` from `dev_init_ratelimit_all()` on a queue no session used yet, so nearly every time, else a last user's.
   - `bucket_ns` = B/bps + aim.
     - B/bps: the shaper fills the full burst bucket B at the programmed rate. On E830 its clock runs ~11.7% ahead of the 446.43 MHz psm_clk ice computes the profile with, so training measures a faster drain; the bucket measured 2048 B/bps (80.0 µs at 720x288p50), not `pad_ns`·B/S (71.6 µs), which launched packet 0 early. Where the clocks agree (E810) the two match within ~0.3%.
     - `tv_rl_burst_size()`: iavf VF 2048 (`ICE_SCHED_DFLT_BURST_SIZE` of the out-of-tree ice, already required for RL: 2 KB as released since 2.7.6, through `patches/ice_drv` before); DPDK ice PF only an explicit `rl_burst_size`, as `ice_cfg_rl_burst_size()` programs it (DPDK's own default is 15 KB); any other driver, native AF_XDP included, unknown.
@@ -1435,6 +1438,12 @@ Only with `MTL_FLAG_ENABLE_HW_TIMESTAMP` on iavf VFs.
   - Nothing resets the rates at uninit, so after an RL run a non-MTL user of the VF, or an MTL run built against DPDK older than 26.07.91, inherits the caps.
   - Needs DPDK 26.07.91 (`MT_DEV_HAS_IAVF_TM_QOS_CHECK`): patch 0010 sends each unshaped queue's own ID, and 0011 makes the TM ops return `-ENOTSUP` on a VF without PF-granted QoS, where `rte_tm_capabilities_get()` probes first.
 - **Verify**: `UnitTest --gtest_filter='MtDevPacingTest.*'`; on hardware `NoCtxTest.st20p_tsc_pacing_after_rl_process_full_fps` via `noctx/run.sh`.
+- **RL training fallback**: on an ICX E810-C host with ice 2.4.5 the PF applied a VF queue rate only at the next queue enable, so `tv_train_pacing()` measured the queue unshaped, retrained it ~30x slower and failed. The rate then reached the next process on the VF: training ~35 s a session, TSC capped at ~2 fps, runs alternating fast and slow.
+  - `tv_init_pacing()`'s TSC fallback takes the queue off its shaper (`mt_txq_set_tx_bps()` with 0: a node without a shaper, as above; on iavf only from DPDK 26.07.91), and a TX queue recovery of a queue without a rate gets one without either.
+    A TSC leg whose queue has a rate keeps it across a recovery: an ST22 frame leg, which `tv_init_hw()` programs at `tv_rl_bps()` untrained, or the 2022-7 partner of a fallback.
+    `tv_train_pacing()` drops a bps retrain result it added when the retrain fails, so later queues of the rate start at `tv_rl_bps()`; another session's retrain that trained stays.
+  - On that PF the unshape too lands at the next queue enable, so a cap an older build left on the VF lasts one more process.
+  - **Verify**: `UnitTest --gtest_filter='*MtDevSetTxBpsNoShaper*:St20TxRlTrainingFallbackTest.*:St20TxRlPreTrainTest.*:*St20TxQueueRecovery*'`.
 
 ### mbuf Lifecycle
 

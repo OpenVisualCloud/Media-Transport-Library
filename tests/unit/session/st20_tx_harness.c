@@ -101,6 +101,8 @@ struct ut_txv_ctx {
   long double train_pad_ns;
   uint16_t train_normal_len;
   long double train_burst_trs; /* the CPU time of one burst call, in trs */
+  bool train_rate_deferred;    /* ut_txv_set_train_rate_deferred() */
+  bool train_init_pacing;      /* ut_txv_set_train_init_pacing() */
   bool no_trim_pads;           /* ut_txv_init_rl_pacing() leaves s->trim_pad empty */
   uint32_t rl_width;           /* ut_txv_set_rl_format(), 0 for 1920x1080 */
   uint32_t rl_height;
@@ -128,6 +130,7 @@ struct ut_txv_ctx {
   /* st20_tx_queue_fatal_error(): each leg's queue [0] and its replacement [1] */
   struct mt_txq_entry recovery_queue[MTL_SESSION_PORT_MAX][2];
   struct mt_tx_queue recovery_txq[MTL_SESSION_PORT_MAX][2];
+  uint64_t recovery_left_bps[MTL_SESSION_PORT_MAX]; /* ut_txv_recovery_set_left_bps() */
   int recovery_flush_ret[MTL_SESSION_PORT_MAX];
   int recovery_flushes[MTL_SESSION_PORT_MAX];
   int recovery_fallback_flushes[MTL_SESSION_PORT_MAX];
@@ -356,7 +359,8 @@ static struct mt_txq_entry* ut_txv_txq_get(struct mtl_main_impl* impl, enum mtl_
   if (ctx != ut_txv_recovery_ctx) return NULL;
   /* the leg's other entry */
   int q = ctx->session.queue[port] == &ctx->recovery_queue[port][0] ? 1 : 0;
-  ctx->recovery_txq[port][q].bps = flow->bytes_per_sec;
+  ctx->recovery_txq[port][q].bps =
+      flow->bytes_per_sec ? flow->bytes_per_sec : ctx->recovery_left_bps[port];
   return &ctx->recovery_queue[port][q];
 }
 
@@ -490,11 +494,17 @@ static uint16_t ut_txv_txq_burst_busy(struct mt_txq_entry* entry,
   return nb_pkts;
 }
 
-/* reprograms the training queue: its shaper drains a pad that much faster */
+/* reprograms the training queue: a pad drains that much faster; 0 unshapes it */
 static int ut_txv_txq_set_tx_bps(struct mt_txq_entry* entry, uint64_t bytes_per_sec) {
   struct ut_txv_ctx* ctx = ut_txv_train_ctx;
-  if (!ctx || !entry->txq || !bytes_per_sec) return -ENOTSUP;
-  ctx->train_pad_ns = ctx->train_pad_ns * entry->txq->bps / bytes_per_sec;
+  if (!entry->txq) return -ENOTSUP;
+  if (!bytes_per_sec) {
+    entry->txq->bps = 0;
+    return 0;
+  }
+  if (!ctx) return -ENOTSUP;
+  if (!ctx->train_rate_deferred)
+    ctx->train_pad_ns = ctx->train_pad_ns * entry->txq->bps / bytes_per_sec;
   entry->txq->bps = bytes_per_sec;
   return 0;
 }
@@ -2966,7 +2976,10 @@ static int ut_txv_train_rl(ut_txv_ctx* ctx, uint16_t nb_tx_desc, long double pad
 
   if (!ret) {
     ut_txv_train_ctx = ctx;
-    ret = tv_train_pacing(&ctx->impl, s, MTL_SESSION_PORT_P);
+    if (ctx->train_init_pacing)
+      ret = tv_init_pacing(&ctx->impl, s);
+    else
+      ret = tv_train_pacing(&ctx->impl, s, MTL_SESSION_PORT_P);
     ut_txv_train_ctx = NULL;
   }
   for (int t = 0; t < ST20_PKT_TYPE_MAX; t++) {
@@ -3148,6 +3161,22 @@ uint64_t ut_txv_slept_ns(const ut_txv_ctx* ctx) {
 
 uint64_t ut_txv_rl_queue_bps(const ut_txv_ctx* ctx, int port) {
   return ctx->rl_txq[port].bps;
+}
+
+void ut_txv_set_train_rate_deferred(ut_txv_ctx* ctx, bool deferred) {
+  ctx->train_rate_deferred = deferred;
+}
+
+void ut_txv_set_train_init_pacing(ut_txv_ctx* ctx, bool init_pacing) {
+  ctx->train_init_pacing = init_pacing;
+}
+
+uint64_t ut_txv_queue_request_bps(ut_txv_ctx* ctx) {
+  return ut_txv_init_hw_bps(ctx, MTL_PORT_P);
+}
+
+uint64_t ut_txv_session_rl_bps(ut_txv_ctx* ctx) {
+  return tv_rl_bps(&ctx->session);
 }
 
 static void ut_txv_reclaim_session(ut_txv_ctx* ctx, const struct ut_txv_reclaim_case* c) {
@@ -3873,6 +3902,20 @@ int ut_txv_recovery_recovered_events(const ut_txv_ctx* ctx) {
 
 void ut_txv_recovery_set_queue_bps(ut_txv_ctx* ctx, int leg, uint64_t bps) {
   ctx->recovery_txq[leg][0].bps = bps;
+}
+
+void ut_txv_recovery_set_left_bps(ut_txv_ctx* ctx, int leg, uint64_t bps) {
+  ctx->recovery_left_bps[leg] = bps;
+}
+
+void ut_txv_recovery_set_tsc_on_rl_port(ut_txv_ctx* ctx, int leg) {
+  ctx->impl.inf[leg].tx_pacing_way = ST21_TX_PACING_WAY_RL;
+  ctx->session.pacing_way[leg] = ST21_TX_PACING_WAY_TSC;
+}
+
+uint64_t ut_txv_recovery_queue_bps(const ut_txv_ctx* ctx, int leg) {
+  const struct mt_txq_entry* queue = ctx->session.queue[leg];
+  return queue && queue->txq ? queue->txq->bps : 0;
 }
 
 uint64_t ut_txv_txq_get_bps(const ut_txv_ctx* ctx) {

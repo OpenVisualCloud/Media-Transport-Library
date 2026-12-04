@@ -61,6 +61,7 @@ struct ut_dev_ctx {
   bool tm_profiles[UT_DEV_TM_PROFILES_MAX];
   int tm_call_count;
   int tm_commit_count;
+  bool tm_commit_queues_locked; /* the last commit ran under the port's tx_queues_mutex */
   int fail_tm_capabilities_error;
   int fail_tm_node_add_error;
   int tm_queue_node_adds;
@@ -427,6 +428,9 @@ static int ut_rte_tm_hierarchy_commit(uint16_t port_id, int clear_on_fail,
   (void)error;
   ctx->tm_call_count++;
   ctx->tm_commit_count++;
+  pthread_mutex_t* queues = &ctx->impl.inf[MTL_PORT_P].tx_queues_mutex;
+  ctx->tm_commit_queues_locked = pthread_mutex_trylock(queues) == EBUSY;
+  if (!ctx->tm_commit_queues_locked) pthread_mutex_unlock(queues);
   ctx->fail_tm_commit_error = 0;
   /* as iavf: a failed commit with clear_on_fail drops every node and profile */
   if (ret && clear_on_fail) {
@@ -1007,6 +1011,10 @@ int ut_dev_tm_call_count(const ut_dev_ctx* ctx) {
 
 int ut_dev_tm_commit_count(const ut_dev_ctx* ctx) {
   return ctx->tm_commit_count;
+}
+
+bool ut_dev_tm_commit_queues_locked(const ut_dev_ctx* ctx) {
+  return ctx->tm_commit_queues_locked;
 }
 
 int ut_dev_tm_node_count(const ut_dev_ctx* ctx) {

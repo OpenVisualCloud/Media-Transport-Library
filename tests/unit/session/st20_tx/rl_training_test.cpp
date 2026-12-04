@@ -106,6 +106,32 @@ TEST_F(St20TxRlTrainingTest, FailedTrainingSaysTheSessionFallsBackToTsc) {
       << log;
 }
 
+/* A queue that does not follow the retrain within the process, as an E810 VF under ice
+ * 2.4.5: training measures it far past the rate, programs it 30 times slower, measures it
+ * unchanged and falls back to TSC. */
+class St20TxRlTrainingFallbackTest : public St20TxRlTrainingTest {
+ protected:
+  void FallBack() {
+    ut_txv_set_train_rate_deferred(ctx_, true);
+    ut_txv_set_train_init_pacing(ctx_, true);
+    ASSERT_EQ(0, ut_txv_train_rl_pacing(ctx_, 512, kPadNs / 30, false));
+    ASSERT_EQ(0u, ut_txv_pacing_warm_pkts(ctx_)); /* TSC */
+  }
+};
+
+/* the PF applies the retrain rate later, to the TSC session or the next process */
+TEST_F(St20TxRlTrainingFallbackTest, TscFallbackTakesTheQueueOffItsShaper) {
+  ASSERT_NO_FATAL_FAILURE(FallBack());
+
+  EXPECT_EQ(0u, ut_txv_rl_queue_bps(ctx_, 0));
+}
+
+TEST_F(St20TxRlTrainingFallbackTest, NextSessionOfTheRateAsksForItsOwnRate) {
+  ASSERT_NO_FATAL_FAILURE(FallBack());
+
+  EXPECT_EQ(ut_txv_session_rl_bps(ctx_), ut_txv_queue_request_bps(ctx_));
+}
+
 /* a pre-trained pad_interval is the mean of the training pads of one mix: a session of
  * another mix at the same rate trains its own */
 class St20TxRlPreTrainTest : public St20TxRlTrainingTest {
@@ -150,6 +176,22 @@ TEST_F(St20TxRlPreTrainTest, AnotherPadMixOnARetrainedRateGivesUpTheRl) {
 
   /* a queue slower than the rate */
   EXPECT_EQ(-EINVAL, ut_txv_train_rl_pacing(ctx_, 512, 3900, true));
+}
+
+/* the retrain another session made and trained on stays the rate's past that fallback */
+TEST_F(St20TxRlPreTrainTest, FallbackOnAnotherSessionsRetrainKeepsIt) {
+  ut_txv_set_rtp_level(ctx_, true);
+  /* a queue slower than the rate: retrained */
+  ASSERT_EQ(0, ut_txv_train_rl_pacing(ctx_, 512, 3900, true));
+  const uint64_t retrained_bps = ut_txv_rl_queue_bps(ctx_, 0);
+  ASSERT_GT(retrained_bps, ut_txv_session_rl_bps(ctx_));
+  ut_txv_set_rtp_level(ctx_, false);
+  ut_txv_set_train_init_pacing(ctx_, true);
+
+  ASSERT_EQ(0, ut_txv_train_rl_pacing(ctx_, 512, 3900, true));
+  ASSERT_EQ(0u, ut_txv_pacing_warm_pkts(ctx_)); /* TSC */
+
+  EXPECT_EQ(retrained_bps, ut_txv_queue_request_bps(ctx_));
 }
 
 /* A retrain of the rate for another mix programs later sessions of the first mix on

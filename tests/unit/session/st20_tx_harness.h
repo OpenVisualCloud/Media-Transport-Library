@@ -476,6 +476,15 @@ uint64_t ut_txv_train_queued_ns(const ut_txv_ctx* ctx);
 uint64_t ut_txv_slept_ns(const ut_txv_ctx* ctx);
 /* the bytes/s on the RL queue of session port port, as the last training left it */
 uint64_t ut_txv_rl_queue_bps(const ut_txv_ctx* ctx, int port);
+/* The training queue keeps its first drain when the training reprograms it, as a PF
+ * that applies a VF queue rate only at the next queue enable. */
+void ut_txv_set_train_rate_deferred(ut_txv_ctx* ctx, bool deferred);
+/* The next ut_txv_train_rl_pacing() runs through tv_init_pacing(), which falls back to
+ * TSC on a failed training. */
+void ut_txv_set_train_init_pacing(ut_txv_ctx* ctx, bool init_pacing);
+/* the bytes/s tv_init_hw() asks mt_txq_get() for on port P, and tv_rl_bps() */
+uint64_t ut_txv_queue_request_bps(ut_txv_ctx* ctx);
+uint64_t ut_txv_session_rl_bps(ut_txv_ctx* ctx);
 /* A session for tv_tx_reclaims() and tv_init_tx_chain(), on ports that reclaim or not,
  * on shared TX queues or dedicated ones */
 struct ut_txv_reclaim_case {
@@ -714,6 +723,14 @@ int ut_txv_recovery_fatal_events(const ut_txv_ctx* ctx);
 int ut_txv_recovery_recovered_events(const ut_txv_ctx* ctx);
 /* the bytes/s programmed on leg's first queue, 0 for none */
 void ut_txv_recovery_set_queue_bps(ut_txv_ctx* ctx, int leg, uint64_t bps);
+/* the bytes/s a previous user left on leg's other queue, which mt_txq_get() keeps when
+ * asked for none */
+void ut_txv_recovery_set_left_bps(ut_txv_ctx* ctx, int leg, uint64_t bps);
+/* leg runs TSC on an RL port: after a training fallback, an ST22 frame leg, or the 2022-7
+ * partner of either */
+void ut_txv_recovery_set_tsc_on_rl_port(ut_txv_ctx* ctx, int leg);
+/* the bytes/s on leg's queue now, 0 for none */
+uint64_t ut_txv_recovery_queue_bps(const ut_txv_ctx* ctx, int leg);
 /* the bytes/s of the last mt_txq_get() */
 uint64_t ut_txv_txq_get_bps(const ut_txv_ctx* ctx);
 /* what mt_txq_recovery_flush() of a queue of leg returns, 0 unless set */
