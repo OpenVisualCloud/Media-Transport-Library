@@ -2869,6 +2869,7 @@ int ut_txv_init_rl_pacing(ut_txv_ctx* ctx, int num_port, uint16_t user_pad_inter
   s->ops.pad_interval = user_pad_interval;
   if (static_pad) s->ops.flags |= ST20_TX_FLAG_ENABLE_STATIC_PAD_P;
   s->bulk = RTE_MIN(4, ST_SESSION_MAX_BULK); /* tv_attach()'s */
+  if (s->ops.flags & ST20_TX_FLAG_DISABLE_BULK) s->bulk = 1;
   s->ops.pacing = wide ? ST21_PACING_WIDE : ST21_PACING_NARROW;
   if (ctx->rl_layout) {
     if (st20_get_pgroup(s->ops.fmt, &s->st20_pg) < 0) return -EINVAL;
@@ -3294,6 +3295,13 @@ void ut_txv_set_redundant_budget(ut_txv_ctx* ctx, int64_t vrx_budget_ns) {
 
 void ut_txv_set_init_pacing_way(ut_txv_ctx* ctx, enum ut_txv_pacing_way way) {
   ctx->init_way = way;
+}
+
+void ut_txv_set_disable_bulk(ut_txv_ctx* ctx, bool enable) {
+  if (enable)
+    ctx->session.ops.flags |= ST20_TX_FLAG_DISABLE_BULK;
+  else
+    ctx->session.ops.flags &= ~ST20_TX_FLAG_DISABLE_BULK;
 }
 
 uint64_t ut_txv_trs_wire_tsc(const ut_txv_ctx* ctx, int port) {
