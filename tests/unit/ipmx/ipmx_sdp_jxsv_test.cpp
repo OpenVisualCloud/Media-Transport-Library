@@ -379,7 +379,6 @@ class IpmxSdpJxsvSessionTest : public ::testing::Test {
     return o[0].substr(a, o[0].find(' ', a) - a);
   }
   void Frame() {
-    ut_sr_set_frame_size(ctx_, kPortP, 60 + Bytes(1920, 1080, 3));
     ut_sr_frame(ctx_, kPortP, kTaiNs + frames_ * 16683333ull, 1000 + frames_ * 1501,
                 false);
     frames_++;
@@ -546,12 +545,11 @@ TEST_F(IpmxSdpJxsvSessionTest, TkFromTheRtpHeader) {
   EXPECT_EQ(fmtp["packetmode"], "1");
 }
 
-/* b=AS is fixed at create from framebuff_max_size: frames of other sizes leave it */
+/* b=AS is fixed at create from framebuff_max_size: a frame sent leaves it */
 TEST_F(IpmxSdpJxsvSessionTest, BitrateFixedAtCreate) {
   ASSERT_NO_FATAL_FAILURE(Create1080p3bpp());
   ASSERT_EQ(ut_sr_attach(ctx_), 0);
   const std::string first = Sdp();
-  ut_sr_set_frame_size(ctx_, kPortP, 1000);
   ut_sr_frame(ctx_, kPortP, kTaiNs, 1000, false);
   EXPECT_EQ(Sdp(), first);
   EXPECT_EQ(With(Lines(first), "b=AS:"), std::vector<std::string>{"386011"});

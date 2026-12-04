@@ -47,7 +47,6 @@ struct ut_sr_ctx {
   struct st22_tx_video_session_handle_impl st22_handle;
   struct st22p_tx_ctx st22p;
   struct st22_tx_video_info st22_info;
-  uint32_t frame_size[MTL_SESSION_PORT_MAX];
   int queue_tag[MTL_SESSION_PORT_MAX]; /* s->queue[] identity for the burst mock */
   struct rte_mempool* pkt_pool;
   uint64_t now;
@@ -339,8 +338,9 @@ uint16_t ut_sr_st22_box_plev(const ut_sr_ctx* ctx) {
   return ntohs(ctx->st22_info.st22_boxes.jpvs.jxpl.plev);
 }
 
-void ut_sr_set_frame_size(ut_sr_ctx* ctx, int s_port, uint32_t size) {
-  ctx->frame_size[s_port] = size;
+void ut_sr_set_port_stats(ut_sr_ctx* ctx, int s_port, uint64_t packets, uint64_t bytes) {
+  ctx->session.port_user_stats.common.port[s_port].packets = packets;
+  ctx->session.port_user_stats.common.port[s_port].bytes = bytes;
 }
 
 /* a wrong type on the handle the call takes, the pipeline or its transport */
@@ -416,11 +416,6 @@ int ut_sr_block_pool(ut_sr_ctx* ctx, int s_port) {
 
 void ut_sr_set_frame_pkts(ut_sr_ctx* ctx, uint32_t total_pkts) {
   ctx->session.st20_total_pkts = (int)total_pkts;
-}
-
-void ut_sr_set_pkt_info(ut_sr_ctx* ctx, int type, uint32_t size, uint32_t number) {
-  ctx->session.st20_pkt_info[type].size = size;
-  ctx->session.st20_pkt_info[type].number = number;
 }
 
 int ut_sr_set_video(ut_sr_ctx* ctx, enum st20_fmt fmt, uint32_t width, uint32_t height,
@@ -617,6 +612,7 @@ static struct rte_mbuf* ut_sr_pkt(ut_sr_ctx* ctx, int s_port, uint32_t pkt_idx,
   struct st_rfc4175_video_hdr* hdr;
 
   if (!m) return NULL;
+  RTE_BUILD_BUG_ON(sizeof(*hdr) != UT_SR_MEDIA_PKT_LEN);
   hdr = (struct st_rfc4175_video_hdr*)rte_pktmbuf_append(m, sizeof(*hdr));
   memcpy(hdr, &ctx->session.s_hdr[s_port], sizeof(*hdr));
   hdr->rtp.base.tmstamp = htonl(rtp_ts);
@@ -624,7 +620,6 @@ static struct rte_mbuf* ut_sr_pkt(ut_sr_ctx* ctx, int s_port, uint32_t pkt_idx,
   st_tx_mbuf_set_tsc(m, target);
   st_tx_mbuf_set_ptp(m, target);
   st_tx_mbuf_set_priv(m, NULL);
-  if (!pkt_idx) ipmx_sr_tx_set_frame_size(m, ctx->frame_size[s_port]);
   inf = mt_if(&ctx->impl, ctx->session.port_maps[s_port]);
   if (inf->tx_launch_time_flag) {
     m->ol_flags |= inf->tx_launch_time_flag;

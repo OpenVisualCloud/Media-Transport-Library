@@ -105,12 +105,11 @@ enum st40_tx_frame_status {
 };
 
 struct st_tx_muf_priv_data {
-  uint64_t tsc_time_stamp;  /* tsc pacing target; all-RL st20 frames: pkt 0 only */
-  uint64_t ptp_time_stamp;  /* ptp pacing target; all-RL st20 frames: pkt 0 only */
-  void* priv;               /* private data to current frame */
-  uint32_t idx;             /* index of packet in current frame */
-  int32_t vrx_room_ns;      /* st20: pacing.vrx_room_ns of its frame */
-  uint32_t ipmx_frame_size; /* st22 packet 0 only, for the IPMX SR counts */
+  uint64_t tsc_time_stamp; /* tsc pacing target; all-RL st20 frames: pkt 0 only */
+  uint64_t ptp_time_stamp; /* ptp pacing target; all-RL st20 frames: pkt 0 only */
+  void* priv;              /* private data to current frame */
+  uint32_t idx;            /* index of packet in current frame */
+  int32_t vrx_room_ns;     /* st20: pacing.vrx_room_ns of its frame */
 };
 
 struct st_rx_muf_priv_data {
