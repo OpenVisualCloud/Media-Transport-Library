@@ -13,5 +13,7 @@ if app_has_sdl2
   sources += files('player.c')
 endif
 
+subdir('ipmx')
+
 subdir('legacy')
 subdir('experimental')

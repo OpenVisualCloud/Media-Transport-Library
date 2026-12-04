@@ -67,10 +67,13 @@ int ut20p_stub_put_framebuff(st20_rx_handle handle, void* frame) {
 }
 
 static struct st20_rx_ops ut20p_created_rx_ops;
+/* set by ut20p_capture_transport_ops(): fail the create once the ops are captured */
+static bool ut20p_rx_create_fail;
 
 st20_rx_handle ut20p_stub_rx_create(mtl_handle mt, struct st20_rx_ops* ops) {
   (void)mt;
   ut20p_created_rx_ops = *ops;
+  if (ut20p_rx_create_fail) return NULL;
   return (st20_rx_handle)(uintptr_t)0x1;
 }
 
@@ -484,4 +487,17 @@ void ut20p_set_transport(ut20p_ctx* ctx, st20_rx_handle transport) {
 
 void ut20p_set_transport_stats_ret(int ret) {
   ut20p_stats_ret = ret;
+}
+
+struct st20p_rx_ops* ut20p_ops(ut20p_ctx* ctx) {
+  return &ctx->pipeline.ops;
+}
+
+int ut20p_capture_transport_ops(ut20p_ctx* ctx, struct st20_rx_ops* ops) {
+  memset(&ut20p_created_rx_ops, 0, sizeof(ut20p_created_rx_ops));
+  ut20p_rx_create_fail = true;
+  int ret = rx_st20p_create_transport(&ctx->impl, &ctx->pipeline, &ctx->pipeline.ops);
+  ut20p_rx_create_fail = false;
+  *ops = ut20p_created_rx_ops;
+  return ret;
 }

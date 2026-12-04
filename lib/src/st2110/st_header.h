@@ -5,6 +5,7 @@
 #ifndef _MT_LIB_ST_HEAD_H_
 #define _MT_LIB_ST_HEAD_H_
 
+#include "../ipmx/ipmx_vrx.h"
 #include "../mt_header.h"
 #include "st20_api.h"
 #include "st30_api.h"
@@ -493,6 +494,7 @@ struct st_tx_video_session_impl {
 
   struct mt_rtcp_tx* rtcp_tx[MTL_SESSION_PORT_MAX];
   struct mt_rxq_entry* rtcp_q[MTL_SESSION_PORT_MAX];
+  struct ipmx_sr_tx* ipmx_sr; /* NULL without ST20_TX_FLAG_IPMX */
 
   /* API counters, loaded lock-free by stats get, a formal C11 race that aligned 64-bit
    * counters on 64-bit targets survive: after tv_attach() only ++ / += by the session's
@@ -510,6 +512,7 @@ struct st_tx_video_session_impl {
   bool stat_user_busy_first;
   uint32_t stat_max_next_frame_us;
   uint32_t stat_max_notify_frame_us;
+  uint32_t stat_ipmx_pih_fail; /* st22 frames the IPMX PIH check dropped this period */
   double stat_cpu_busy_score;
   struct mt_stat_u64 stat_time;
   /* how far the next pkt to build is ahead of the wire at a builder visit: the shortest
@@ -683,6 +686,7 @@ struct st_rv_tp_slot {
   int64_t vrx_sum;
   /* Inter-packet time(ns), packet level check */
   int64_t ipt_sum;
+  struct ipmx_vrx_frame ipmx;
 };
 
 struct st_rv_tp_stat {
@@ -718,6 +722,7 @@ struct st_rx_video_tp {
   /* for the status */
   struct st_rv_tp_stat stat[MTL_SESSION_PORT_MAX];
   uint32_t stat_untrusted_pkts;
+  struct ipmx_vrx ipmx;
 };
 
 struct st_rx_video_session_impl {
@@ -825,6 +830,7 @@ struct st_rx_video_session_impl {
   rte_atomic32_t cbs_incomplete_frame_cnt;
 
   struct mt_rtcp_rx* rtcp_rx[MTL_SESSION_PORT_MAX];
+  struct ipmx_sr_rx* ipmx_sr; /* NULL without ST20_RX_FLAG_IPMX or with DATA_PATH_ONLY */
   uint16_t burst_loss_max;
   float sim_loss_rate;
   uint16_t burst_loss_cnt;
