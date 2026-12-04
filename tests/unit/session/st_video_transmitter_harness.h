@@ -274,6 +274,14 @@ int ut_trs_enqueue_stream_bulk(ut_trs_ctx* ctx, const uint32_t* idx, int n,
  * the st21_tx_pacing_way way */
 int ut_trs_call_way_burst(ut_trs_ctx* ctx, int way);
 uint64_t ut_trs_stat_pkts_burst_dummy(const ut_trs_ctx* ctx);
+/* Steps of a random stream through port P's pacing burst of way: the builder adds
+ * bulks of frames of frame_pkts, the clock steps back or jumps, frames come stamped
+ * far ahead or behind, the link flaps, the NIC takes all or a part of a call; then the
+ * NIC takes all until the transmitter holds nothing. Returns 0, or the step of the first
+ * broken invariant with *what naming it. Needs ut_trs_setup_stream(). */
+void ut_trs_set_bulk(ut_trs_ctx* ctx, unsigned int bulk);
+int ut_trs_fuzz(ut_trs_ctx* ctx, int way, uint64_t seed, uint32_t steps,
+                uint32_t frame_pkts, const char** what);
 /* the mt_get_tsc() and mt_get_ptp_time() calls of the transmitter since the process
  * start */
 void ut_trs_clock_reads(uint32_t* tsc, uint32_t* ptp);
