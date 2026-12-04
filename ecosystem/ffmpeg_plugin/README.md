@@ -167,7 +167,8 @@ sends on its `-p_port`.
 
 A second loaded port is the redundant port (ST 2022-7) only when an output
 sets `-r_tx_ip`, or an input sets `-r_rx_ip`. When an output sets `-p_tx_port`
-and `-r_tx_ip`, it must also set `-r_tx_port`.
+and `-r_tx_ip`, it must also set `-r_tx_port`. `-r_tx_port` needs `-r_tx_ip`,
+and it must be a different port than the primary port of the output.
 
 Example with two outputs, one on each NIC:
 
