@@ -53,7 +53,18 @@ PORT_LIST="${TEST_PORT_1},${TEST_PORT_2},${TEST_PORT_3},${TEST_PORT_4}"
 # PF-only tests (name contains "_pf_", e.g. TSN/launch-time-pacing) can
 # never pass against these VF ports; exclude them explicitly instead of
 # letting them fail for the wrong reason. Run them via run_pf.sh instead.
-GTEST_FILTER="NoCtxTest.${NOCTX_FILTER}*-NoCtxTest.*_pf_*"
+# NOCTX_FILTER and NOCTX_EXCLUDE: colon-separated prefixes of the case names to run (all
+# if empty) and to leave out.
+noctx_patterns() {
+	local prefix out=""
+	local -a prefixes
+	IFS=: read -ra prefixes <<<"$1"
+	for prefix in "${prefixes[@]}"; do out+="${out:+:}NoCtxTest.${prefix}*"; done
+	echo "${out}"
+}
+GTEST_FILTER="$(noctx_patterns "${NOCTX_FILTER:-}")"
+GTEST_FILTER="${GTEST_FILTER:-NoCtxTest.*}-NoCtxTest.*_pf_*"
+[ -z "${NOCTX_EXCLUDE:-}" ] || GTEST_FILTER+=":$(noctx_patterns "${NOCTX_EXCLUDE}")"
 
 # Not a pipeline: its status would be awk's, so a crashed enumerator would read as zero tests.
 raw_list=$("$BUILD_PATH" --gtest_list_tests --no_ctx --port_list="${PORT_LIST}" --gtest_filter="${GTEST_FILTER}" 2>/dev/null)

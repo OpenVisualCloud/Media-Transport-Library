@@ -159,7 +159,7 @@ The departures therefore fall slowly and jump at every pad, like the teeth of a 
 
 ![With the CPU on time each packet leaves 16 ns earlier relative to its target than the one before, and each pad moves the packets behind it one pad, 3.9 µs, later; the teeth repeat every pad interval](../png/rl_pacing/sawtooth.svg)
 
-Check 1 measures only the first packet of a burst. If that burst finds the shaper idle, a packet behind the next pad can leave up to one tooth, 3.9 µs, later relative to its target than the measured packet. The budget therefore sets 5.9 µs aside for the sawtooth; chapter 20 gives the formula.
+Check 1 measures only the first packet of a burst. If that burst finds the shaper idle, a packet behind the next pad can leave up to one tooth, 3.9 µs, later relative to its target than the measured packet. The budget therefore sets 5.9 µs aside for the sawtooth; chapter 21 gives the formula.
 
 **Check 2** runs per scheduler and reports a core that cannot keep up. It has two signs. The **round** is the average time of one loop of the scheduler, and the **round budget** is the longest round in which 4 packets per visit still keep up with the stream, 16.2 µs here.
 The **lead** is how long before its target a packet was built, and it is negative when the packet was built after it, as told by a clock up to a builder call old.
@@ -174,6 +174,7 @@ The **lead** is how long before its target a packet was built, and it is negativ
 | `N frames may break VRX >= 0, a pkt up to Xus past its target over the Yus budget: packet 0 A mid-frame B; K frames started up to Zus late` | err, per period | Check 1 reported N frames: A at packet 0, B mid-frame, the worst X late; Y is the VRX budget. K more came late from the application. | capture and verify; look for a busy core (A), a scheduler away too long (B), the application (K) |
 | `round Xus past the Yus budget, lead -Zus, frames fall behind: move sessions off this scheduler` | err, per period | Check 2: the round X is over the round budget Y, or a packet was built Z after its target, as told by a clock up to a builder call old. Either part can be missing. | put fewer sessions on that scheduler (chapter 10) |
 | `transmitter recalculate warmup N` | notice, per period | N stalls, whatever their outcome, and a few rarer events of the pre-arm. | a few per period are normal; many point to interrupts or ticks on the core (chapter 10) |
+| `queue behind its targets: N frame starts found it still sending, M in-frame pads left out` | notice, per period | The TX queue still sent the frame before at N warm-up windows, and M pads were left out to catch up (chapter 20). | a NIC slower than the stream: look for DRAM load on the NIC's NUMA node |
 | `transmitter mismatch troffset N` | notice, per period | N frame starts were first visited, or got packet 0 from the builder, 7.8 µs (two packet times) or more after packet 0's target. | the builder or the scheduler ran late; look at check 2 |
 
 The four periodic lines start with `TX_VIDEO_SESSION(m,s):`, or `TX_VIDEO_SESSION(m):` for check 2, where `m` is the scheduler and `s` the session. To see single events, a [USDT](../debugging/usdt.md) build offers the probe `st20:tx_rl_event(m_idx, s_idx, cause, a0, a1)`.
@@ -200,6 +201,7 @@ Nothing else needs to be set. The settings below take margin away, and each show
 ### 11. What to expect
 
 With the defaults, the three requirements of chapter 10 and none of the settings of its table, every stream that RL pacing pre-arms is compliant: no packet misses its drain slot, and no packet 0 leaves before its target (a port without a plan holds packet 0 and can be late: chapter 8). When MTL cannot keep a frame compliant, it says so: check 1 or check 2 prints its line (chapter 9).
+A NIC that drains the queue slower than the stream, as under heavy DRAM load on its NUMA node, delays the frame it falls behind in; MTL keeps that lateness from carrying over to the frames after (chapter 20).
 
 A stream that is not compliant therefore points to the configuration: scheduler cores that are not isolated, more sessions on a scheduler than its core can serve, another DPDK or driver than the required one, or a setting of chapter 10's table. The action column of chapter 9 says what to do for each line.
 
@@ -241,7 +243,7 @@ The warm-up window is 80 % of the time from the frame's start to the virtual rec
 | `trim_pads` | the number of pads in the last burst, the **trim pads**. MTL cuts 64 bytes from as many of them as takes out up to one pad, and 8 bytes from a few more. The drain end then lands on the target within one **fine trim**, the time of 8 bytes, and never before it. | 28 pads; fine trim 0.023 µs |
 | `anchor_pads` | the anchor, chapter 6: `min(ceil((bucket_ns + 10 µs + 2 µs) / pad_ns), 32)` | 5 |
 | `absorb_ns` | the limit, chapter 15 | 2.55 µs |
-| `vrx_budget_ns` | check 1's budget, chapter 20 | 4.1 µs |
+| `vrx_budget_ns` | check 1's budget, chapter 21 | 4.1 µs |
 
 A port gets a plan only if all of the following holds. It has a warm-up window, a trained `pad_ns` and a known bucket. The aim and T together are at most the launch share. Chapter 8 lists the ports that fail one of these.
 Three more conditions hold for the usual formats: packets of at least 128 bytes, so that a pad cut by 64 bytes is still a legal frame; a window whose pads fit half the TX ring and include the trim pads; and a bucket that refills in the pause between frames.
@@ -277,7 +279,7 @@ budget bound = VRX budget − 2 × aim − fine trim
 A kept burst is counted as if it had started on plan, so the drain end is not moved. The real shaper started it up to one gap later.
 
 - **The share bound keeps packet 0 inside the launch share.** Packet 0 leaves at most gap + aim + T + fine trim after its target, and with the gap within the share bound that is at most 4 µs (`ST_TX_VIDEO_RL_GRID_LATE_MAX_NS`).
-- **The budget bound keeps check 1 quiet.** Check 1 takes a kept packet 0 as late as its pads can end, which is the gap, two aims and a fine trim after its target (chapter 20). Within the budget bound that is at most the VRX budget, so a stall kept at the limit is never reported.
+- **The budget bound keeps check 1 quiet.** Check 1 takes a kept packet 0 as late as its pads can end, which is the gap, two aims and a fine trim after its target (chapter 21). Within the budget bound that is at most the VRX budget, so a stall kept at the limit is never reported.
 
 | µs | 720p59.94 | 1080p59.94 | 1080p60 | 2160p59.94 |
 |---|---|---|---|---|
@@ -359,7 +361,39 @@ At an empty ring the call goes only for a batch due when the transmitter call be
 **Catch-up.** After the last release scan, `video_trs_rl_catch_up()` tops up the mid-frame ports whose queue holds less than 200 µs of packets, the longest the scheduler may be away (`mt_sch_schedule_ns()`). It goes round those ports and gives each 4 packets per round.
 It starts no round later than two warm-up windows before the nearest target of a packet 0 that still waits, because that packet's window opens within one of them and its pre-arm must not wait for the catch-up.
 
-### 20. The two checks
+### 20. A queue behind its targets
+
+The pre-arm plans its pads as if the shaper had nothing else to send once the warm-up window opens. That holds while the NIC sends as fast as the shaper, so that the frame before ends in the pause between frames.
+With every frame ready, MTL keeps the TX queue a whole ring ahead of the wire. A NIC that drains it slower than the stream, as under DRAM load on its NUMA node, leaves the frame before still queued when the window opens: the pads go behind it, and packet 0 leaves late.
+The stream leaves no slack to make that up, so the lateness carries over from frame to frame, up to the ring: about 4 ms at 2048 descriptors.
+
+Each port with a plan and a deep queue, one whose driver frees in rs batches (chapter 19), therefore keeps the **queue end**, a lower bound of when the NIC ends what is queued (`trs_rl_queue`).
+A shallow queue's driver frees as it sends, which leaves the time of a full ring unknown. Only a full ring sets the queue end, and while one is held the bursts after it move it:
+
+- A burst of video packets that the NIC refused some of found the ring full. It has fewer descriptors than an rs batch, so the driver found its oldest batch not done and keeps less than a batch done: the NIC still has the ring to send, two descriptors a packet.
+  It frees a slot a packet time apart, also while it drains slower than the shaper, so the queue ends a full ring after the return of the call. A full ring counts `nb_tx_desc` less 3 rs batches; the 2 batches beyond the one the driver may keep are the margin for a stall inside the call.
+- A full ring holds packets of the frame, NORMAL ones but for at most as many of each smaller type, a line tail or the frame tail, as fall in that many consecutive packets, less a pad of pre-arm cuts. A packet takes the shaper time of its bytes at the trained rate.
+  The ring's time leaves out the shaper's bucket (`bucket_ns`): a queue that sends below its rate, behind a slow NIC or a PFC pause, lets the bucket refill, and the shaper then sends it at once. An ice PF takes the user's `rl_burst_size`, so that bucket can be larger than the margin.
+- The bursts the NIC took add the shaper time of their bytes to a held queue end, the pre-arm's pads too: they queue behind it.
+- A queue end not past the return of such a burst is dropped. The shaper may have run dry before that burst, whose start then only its return bounds, and a stall between its doorbell and its return would lift a bound counted from that return past the NIC's end.
+- Refused pads leave a held queue end alone: they retry, or start the pre-arm over, by their own ends (chapter 16).
+- An RTP-level session holds none: its packets may be smaller than the size it gives.
+- A queue recovery drops it on every leg: the recovered leg's queue is new, the flush empties the queue of another leg, and a leg kept with its link down or its own recovery pending only loses a bound. A change of the port's link flag drops it too: the packets of a ring the link took down leave at no known time, and after the up the transmitter drops until a full ring's drain has passed.
+
+A held queue end past where the pre-arm would start its pads, the clock read less the bucket, moves them behind it. Fewer pads then still end on the target. With too few to trim packet 0 it is a late entry (chapter 17).
+Behind a queue that ends past the target no pad is queued at all, and packet 0 is held to its target (chapter 18): it cannot leave before the queue's end anyway, and the hold keeps it from leaving early whatever the bound.
+Within a frame, a due pad is left out while a held queue end is more than a Trs past the target of the next packet: the NIC is behind its targets, and the pad's time goes to the packets. The Trs covers the aim by which packet 0 leaves after its target, so a frame on schedule keeps every pad. A wider margin measured worse.
+
+A full ring timed from the clock read before its call would give a stricter bound, but a call that finds the ring full first frees a done batch, which takes microseconds under DRAM load, so such a stamp leaves the queue end short by that, and it measured worse.
+Counted from the return, the margin takes a stall inside the refused call of up to 2 rs batches less a bulk of packets: 28 packets at the trained pad time, 108 µs at 1080p59.94 and 27 µs at 2160p59.94.
+A refused call that returns later than that after its floor counts its full ring from the floor instead: the later of the transmitter call's start and the port's last return, both read before the call's ring check.
+No other burst counts from its return, so a stall after its doorbell moves no queue end.
+
+The queue end does not make a NIC faster. One that cannot keep up within a frame still dips VRX there; the queue end only keeps the lateness from carrying over to the next frames.
+Check 1 (chapter 21) does not read the queue end: behind one past the target it sees only the hold's release lag, which grows with the session's place in the round, as sessions of one format share their targets. Its count there is a floor; the wire lateness is the queue end less the target.
+The stats dump notes `queue behind its targets: N frame starts found it still sending, M in-frame pads left out` for the periods where a warm-up window opened with the frame before still queued, or a pad was left out.
+
+### 21. The two checks
 
 **Check 1** (`video_trs_vrx_check()`) runs after every burst of video packets. Lateness is the burst's return time minus the first packet's target. For packet 0 it is the later of that and `trs_rl_pads_end` plus the aim minus the target, so a packet 0 behind pads that drained late is reported too. A frame is reported when the lateness exceeds its budget:
 
@@ -377,7 +411,7 @@ It also does not judge a port whose budget comes out at 0 or below, as with a sm
 **Check 2** (`tv_lead_visit()`, `tv_behind_err()`) runs per scheduler. At each builder visit inside a frame it takes the lead, the next packet's target minus the start of the builder call, and keeps the smallest. It also compares the round with the tightest round budget of the scheduler's sessions, 4 packets × frame time / packets: 4 × 16.68 ms / 4115 = 16.2 µs.
 Either finding prints the `frames fall behind` line. Both checks report overload and do not prevent it: whether a core keeps up depends on all that runs on it. The round is not the load of the core: a thread that may not sleep spins, and its rounds are short while most visits find nothing to send. A round at the budget means that every loop builds a bulk for every session, so no reserve is left.
 
-### 21. Rules a change must keep
+### 22. Rules a change must keep
 
 | Rule | Why | Guarded by |
 |---|---|---|
@@ -389,9 +423,10 @@ Either finding prints the `frames fall behind` line. Both checks report overload
 | **No call goes ahead of the retry of refused pads.** | Each such call makes the refused port's packet 0 later (chapter 17). | `LateEntryHoldsBehind…` and `APortBlockedBehindARefusedOne…` in `rl_release_test.cpp` |
 | **No visit blocks.** Waiting is done by returning and being visited again. | The scheduler calls the next tasklet only after this one returns (chapter 3). | review; the tasklet rules in the C coding instructions |
 | **Every frame that may be late is reported.** A new path that sends packet 0 must reach check 1. | The log is the operator's only signal. | `rl_vrx_detect_test.cpp`, `rl_vrx_faults_test.cpp` |
+| **The queue end is a lower bound.** Only a refused burst of video packets sets it; a burst the NIC took adds its bytes only to a held end past its return; a recovery or a link change drops it (chapter 20). | Above the real end, pads would end before the target, or a frame on schedule would lose its pads and run early. | `rl_drain_model_test.cpp` |
 | **A visit with nothing to send stays cheap.** A waiting port reads the clock once. A port with an empty builder ring reads it only for a batch due when the transmitter call began. It makes a NIC call only for a due batch (chapter 19) or to retry a refused burst. | Most visits find nothing to send, so their cost sets the time of a round (chapter 9). | `rl_idle_cost_test.cpp` |
 
-### 22. Code and test map
+### 23. Code and test map
 
 | Topic | Code |
 |---|---|
@@ -401,10 +436,11 @@ Either finding prints the `frames fall behind` line. Both checks report overload
 | Burst sizing, cuts, constants | `st_tx_video_rl_next_burst()`, `st_tx_video_rl_trim_pads()`, `ST_TX_VIDEO_RL_STALL_NS`, `ST_TX_VIDEO_RL_TICK_NS`, `ST_TX_VIDEO_RL_GRID_LATE_MAX_NS`, `ST_TX_VIDEO_RL_WIRE_NS` in `lib/src/st2110/st_tx_video_rl.h` |
 | Pre-arm, stall test, start over, tail, hold | `video_trs_rl_pre_arm()`, `video_trs_pads_end()`, `video_trs_rl_fits()`, `video_trs_rl_pads_drop()`, `video_trs_rl_frame_start()`, `video_trs_rl_tail_burst()`, `_video_trs_rl_tasklet()` in `lib/src/st2110/st_video_transmitter.c` |
 | Release scans, catch-up, reclaim | `video_trs_rl_release()`, `video_trs_rl_pkt0_tsc()`, `video_trs_rl_catch_up()`, `video_trs_rl_reclaim()` in `st_video_transmitter.c` |
+| Queue end, left-out in-frame pads | `video_trs_rl_queue_init()`, `video_trs_rl_queue_full()`, `video_trs_rl_queue_add()`, `video_trs_rl_behind()` in `st_video_transmitter.c` |
 | Check 1, check 2 | `video_trs_vrx_check()`, `tv_stat_log()`; `tv_lead_visit()`, `tv_behind_err()` |
-| Unit tests | `tests/unit/session/st20_tx/`: `rl_anchor_test.cpp`, `rl_stall_contract_test.cpp`, `rl_vrx_faults_test.cpp`, `rl_vrx_detect_test.cpp`, `rl_release_test.cpp`, `rl_idle_cost_test.cpp`, `rl_model_test.cpp`, `pacing_test.cpp` |
+| Unit tests | `tests/unit/session/st20_tx/`: `rl_anchor_test.cpp`, `rl_stall_contract_test.cpp`, `rl_vrx_faults_test.cpp`, `rl_vrx_detect_test.cpp`, `rl_release_test.cpp`, `rl_idle_cost_test.cpp`, `rl_model_test.cpp`, `rl_drain_model_test.cpp`, `pacing_test.cpp` |
 | Hardware tests | `tests/integration_tests/noctx/`: `kNoCtxPacingLateMaxNs` in `strategies/st20p_strategies.hpp`, `testcases/st20p_vrx_margin_tests.cpp` |
 
 Terms and the chapter that defines each: aim 4, anchor 6, batch 19, bucket 6 and 12, builder 3, catch-up 19, check 1 and check 2 9, delay 5, doorbell 5, drain end 12, drain slot 1, fine trim 13, gap 14, hold 7, kept 7, late entry 17, launch bound 15, launch share 7, lead 9, limit 7 and 15, packet 0 3,
-pad 4, pad burst 5, pad interval 9 and 13, pass 17, plan 8, pre-arm 4, reclaim 19, refill time 12, release scan 7 and 18, round and round budget 9, sawtooth 9, scheduler 3, send-ahead 1, shaper 2, shortfall 17, snap and snap loss 20, stall 5, start over 7 and 16,
+pad 4, pad burst 5, pad interval 9 and 13, pass 17, plan 8, pre-arm 4, queue end 20, reclaim 19, refill time 12, release scan 7 and 18, round and round budget 9, sawtooth 9, scheduler 3, send-ahead 1, shaper 2, shortfall 17, snap and snap loss 21, stall 5, start over 7 and 16,
 tail 17, target 1, tasklet 3, timeslot 12, transmitter 3, trim pads 13, Trs 1, visit 3, VRX 1, VRX budget 9, warm-up window 4, wire path 9.

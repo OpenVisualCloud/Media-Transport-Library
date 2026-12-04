@@ -78,6 +78,7 @@ uint64_t ut_trs_stat_recalculate_warmup(const ut_trs_ctx* ctx);
 
 struct ut_trs_rl_stat {
   uint64_t vrx_frames, vrx_pkt0, vrx_late_max_ns;
+  uint64_t pre_arm_behind, pads_left_out;
 };
 struct ut_trs_rl_stat ut_trs_get_rl_stat(const ut_trs_ctx* ctx);
 
@@ -184,6 +185,26 @@ uint16_t ut_trs_call_burst_pad(ut_trs_ctx* ctx);
 uint16_t ut_trs_call_burst(ut_trs_ctx* ctx);
 /* packet 0 of a frame, stamped tsc, through video_trs_burst() */
 uint16_t ut_trs_call_burst_pkt0(ut_trs_ctx* ctx, uint64_t tsc);
+/* n (<= 32) pkts of len bytes of port from pkt_idx, packet 0 stamped pkt0_tsc, through
+ * the RL burst of video pkts, as a transmitter call of its own; returns the pkts the NIC
+ * took */
+uint16_t ut_trs_rl_burst(ut_trs_ctx* ctx, int port, uint32_t pkt_idx, uint16_t n,
+                         uint16_t len, uint64_t pkt0_tsc);
+/* a transmitter call starts at the mock time, reading its visit time, and the burst of
+ * ut_trs_rl_burst() within the call started last */
+void ut_trs_start_call(ut_trs_ctx* ctx);
+uint16_t ut_trs_rl_burst_in_call(ut_trs_ctx* ctx, int port, uint32_t pkt_idx, uint16_t n,
+                                 uint16_t len, uint64_t pkt0_tsc);
+/* n mid-frame pkts of port P, NORMAL pad sized, from pkt_idx as one RL bulk, with its pad
+ * if due, as a transmitter call of its own; returns the pads sent, UINT32_MAX if the NIC
+ * refused a pkt */
+uint32_t ut_trs_rl_bulk(ut_trs_ctx* ctx, uint32_t pkt_idx, uint16_t n);
+/* a frame of normal NORMAL pkts, of the NORMAL pad's size, and tails line tails of
+ * tail_size bytes */
+void ut_trs_set_line_tails(ut_trs_ctx* ctx, uint32_t normal, uint32_t tails,
+                           uint16_t tail_size);
+/* the NORMAL pad's bytes */
+uint16_t ut_trs_pad_size(void);
 /* Burst call i takes d_ns[i % n] of mock time before its doorbell, and the tsc read
  * after its return stamp, or the tasklet's return, g_ns[i % n] more; n 0: none. */
 void ut_trs_set_burst_cost(ut_trs_ctx* ctx, const uint64_t* d_ns, const uint64_t* g_ns,
@@ -224,12 +245,17 @@ uint64_t ut_trs_port_packets(const ut_trs_ctx* ctx);
 void ut_trs_enqueue_ring_pkt(ut_trs_ctx* ctx);
 /* a pkt after packet 0 */
 void ut_trs_enqueue_mid_pkt(ut_trs_ctx* ctx);
+/* the target of the frame's packet 0 on port P, which its later pkts are a trs each after
+ */
+void ut_trs_set_pkt0_tsc(ut_trs_ctx* ctx, uint64_t tsc);
 /* the port paces by RL, as the transmitter tasklet sees it */
 void ut_trs_set_rl_port(ut_trs_ctx* ctx, int port);
 /* ops.num_port of the session */
 void ut_trs_set_num_port(ut_trs_ctx* ctx, int num_port);
 /* the session is an st22 one */
 void ut_trs_set_st22(ut_trs_ctx* ctx);
+/* the session sends RTP-level pkts, ST20_TYPE_RTP_LEVEL */
+void ut_trs_set_rtp_level(ut_trs_ctx* ctx);
 void ut_trs_enqueue_first_pkt(ut_trs_ctx* ctx, uint64_t target_tsc);
 void ut_trs_enqueue_frame_boundary(ut_trs_ctx* ctx, uint64_t target_tsc);
 
@@ -264,6 +290,14 @@ void ut_trs_set_stream_cinst(ut_trs_ctx* ctx, long double drain_ns);
 uint32_t ut_trs_stream_cinst_max(const ut_trs_ctx* ctx);
 /* the stream pkts the shaper started since ut_trs_set_stream_cinst() */
 uint64_t ut_trs_stream_pkts_left(const ut_trs_ctx* ctx);
+/* how far after its stamp the shaper started the last packet 0 of the stream frames, and
+ * the least any of their pkts started past its stamp; < 0: early */
+long double ut_trs_stream_pkt0_late_ns(const ut_trs_ctx* ctx);
+long double ut_trs_stream_min_late_ns(const ut_trs_ctx* ctx);
+/* the stream NIC queue sends a pkt or a pad each ns, 0: each trs */
+void ut_trs_set_stream_nic_pkt_ns(ut_trs_ctx* ctx, long double ns);
+/* the next call that queues a stream packet 0 stalls ns after its doorbell */
+void ut_trs_set_stream_pkt0_stall(ut_trs_ctx* ctx, uint64_t ns);
 /* the link flag, and the wire: down, what the NIC queue holds never leaves */
 void ut_trs_stream_link(ut_trs_ctx* ctx, bool up);
 /* mt_sch_schedule_ns(), 0 by default */
@@ -284,6 +318,11 @@ void ut_trs_stream_rounds(ut_trs_ctx* ctx, uint64_t duration_ns, uint64_t round_
 void ut_trs_stall_stream(ut_trs_ctx* ctx, uint64_t stall_ns);
 /* the wire stops stall_ns from now: the queued pkts leave that much later */
 void ut_trs_stall_stream_wire(ut_trs_ctx* ctx, uint64_t stall_ns);
+/* The wire pauses pause_ns from now, as for a PFC pause, while the shaper's bucket
+ * refills: the queued pkts leave that much later, less the bucket, which the shaper
+ * sends at once as the wire resumes. Pkts queued already keep the lateness noted when
+ * they were queued. */
+void ut_trs_pause_stream_wire(ut_trs_ctx* ctx, uint64_t pause_ns);
 /* how far the latest pkt left behind its slot in a stream that never pauses */
 long double ut_trs_stream_max_late_ns(const ut_trs_ctx* ctx);
 /* the wire time the NIC TX queue holds ahead of the tasklet's clock */
