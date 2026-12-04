@@ -50,4 +50,49 @@ INSTANTIATE_TEST_SUITE_P(Sessions, MtAdminMigrateTest,
                                                           UT_ADMIN_ST22_HANDLE)),
                          MigrateCaseName);
 
+/* the session the scan picked may be freed before the move, and a new one take its slot,
+ * at the same address too */
+using ReplacedCase = std::tuple<bool, enum ut_admin_replace>;
+
+class MtAdminMigrateReplacedTest : public testing::TestWithParam<ReplacedCase> {
+ protected:
+  void SetUp() override {
+    ASSERT_EQ(ut_txv_init(), 0);
+  }
+};
+
+TEST_P(MtAdminMigrateReplacedTest, ASessionReplacedInItsSlotStaysWhereItIs) {
+  ut_admin_replaced r = {};
+
+  ASSERT_EQ(0, ut_admin_video_migrate_replaced(std::get<0>(GetParam()),
+                                               std::get<1>(GetParam()), &r));
+
+  EXPECT_LT(r.ret, 0);
+  EXPECT_FALSE(r.migrated);
+  EXPECT_TRUE(r.slot_kept);
+  EXPECT_FALSE(r.moved);
+  EXPECT_EQ(0, r.to_quota_mbs);
+}
+
+std::string ReplacedCaseName(const testing::TestParamInfo<ReplacedCase>& info) {
+  const enum ut_admin_replace how = std::get<1>(info.param);
+  return std::string(std::get<0>(info.param) ? "Rx" : "Tx") +
+         (how == UT_ADMIN_REPLACE_OTHER         ? "OtherSession"
+          : how == UT_ADMIN_REPLACE_NO_HANDLE   ? "SameAddressNoHandle"
+          : how == UT_ADMIN_REPLACE_OTHER_QUOTA ? "SameAddressOtherQuota"
+                                                : "SameAddressNoMigrate");
+}
+
+INSTANTIATE_TEST_SUITE_P(Sessions, MtAdminMigrateReplacedTest,
+                         testing::Combine(testing::Bool(),
+                                          testing::Values(UT_ADMIN_REPLACE_OTHER,
+                                                          UT_ADMIN_REPLACE_NO_HANDLE,
+                                                          UT_ADMIN_REPLACE_OTHER_QUOTA)),
+                         ReplacedCaseName);
+
+/* ST20_RX_FLAG_DISABLE_MIGRATE is RX only */
+INSTANTIATE_TEST_SUITE_P(RxOptOut, MtAdminMigrateReplacedTest,
+                         testing::Values(ReplacedCase{true, UT_ADMIN_REPLACE_NO_MIGRATE}),
+                         ReplacedCaseName);
+
 }  // namespace
