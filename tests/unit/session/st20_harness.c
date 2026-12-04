@@ -83,6 +83,7 @@ static uint16_t ut20_rxq_burst(struct mt_rxq_entry* entry, struct rte_mbuf** rx_
 #define UT20_MAX_HEIGHT 32 /* max pkts/frame */
 #define UT20_MAX_FRAME_SIZE (UT20_LINESIZE * UT20_MAX_HEIGHT)
 #define UT20_MAX_BITMAP_SIZE ((UT20_MAX_HEIGHT + 7) / 8)
+#define UT20_HDR_SPLIT_PLACES 16 /* payload places of the header split buffer */
 
 /* Mbufs the fake DMA engine can hold borrowed at once. */
 #define UT20_DMA_MAX_BORROWED 64
@@ -145,6 +146,9 @@ struct ut20_test_ctx {
   uint64_t st22_frame_hash;
   struct st_rx_video_slot_slice_info slice_infos[ST_VIDEO_RX_REC_NUM_OFO];
   struct rte_ring* pkt_ring;
+  uint8_t* hdr_split_area; /* the payloads the nic splits off, after
+                              ut20_ctx_enable_hdr_split() */
+  struct rte_mbuf_ext_shared_info hdr_split_shinfo[UT20_HDR_SPLIT_PLACES];
 };
 
 #include "st2110/experimental/st20_redundant_combined_rx.h"
@@ -367,16 +371,9 @@ ut20_test_ctx* ut20_ctx_create_geom(int num_port, int pkts_per_frame) {
   s->dma_dev = NULL;
   s->enable_timing_parser = false;
   s->st22_info = NULL;
-  s->pkt_handler = rv_handle_frame_pkt;
 
   s->port_maps[MTL_SESSION_PORT_P] = MTL_PORT_P;
   s->port_maps[MTL_SESSION_PORT_R] = MTL_PORT_R;
-
-  for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) {
-    s->priv[i].session = s;
-    s->priv[i].impl = &ctx->impl;
-    s->priv[i].s_port = (enum mtl_session_port)i;
-  }
 
   rv_session_reset(s, true);
   return ctx;
@@ -409,6 +406,7 @@ void ut20_ctx_destroy(ut20_test_ctx* ctx) {
     ctx->session.pkt_lcore_ring = NULL;
     rte_ring_free(ctx->pkt_ring);
   }
+  rte_free(ctx->hdr_split_area);
   free(ctx);
 }
 
@@ -514,7 +512,7 @@ static int feed_pkt_fill(ut20_test_ctx* ctx, uint32_t seq, uint32_t ts, uint16_t
   if (!m) return -1;
   memset(rte_pktmbuf_mtod_offset(m, uint8_t*, sizeof(struct st_rfc4175_video_hdr)), fill,
          line_length);
-  int rc = rv_handle_frame_pkt(&ctx->session, m, port, true);
+  int rc = rv_handle_st20_pkt(&ctx->session, m, port, true);
   rte_pktmbuf_free(m);
   return rc;
 }
@@ -546,7 +544,7 @@ int ut20_feed_user_meta_pkt(ut20_test_ctx* ctx, uint32_t seq, uint32_t ts,
   rtp->row_length = htons(meta_len | ST20_LEN_USER_META);
   m->data_len = data_len;
   m->pkt_len = data_len;
-  int rc = rv_handle_frame_pkt(&ctx->session, m, port, true);
+  int rc = rv_handle_st20_pkt(&ctx->session, m, port, true);
   rte_pktmbuf_free(m);
   return rc;
 }
@@ -558,7 +556,7 @@ int ut20_feed_continuation_pkt(ut20_test_ctx* ctx, uint32_t seq, uint32_t ts,
   struct rte_mbuf* m = make_video_continuation_mbuf(seq, ts, line_num, line_offset,
                                                     line1_length, line2_length);
   if (!m) return -1;
-  int rc = rv_handle_frame_pkt(&ctx->session, m, port, true);
+  int rc = rv_handle_st20_pkt(&ctx->session, m, port, true);
   rte_pktmbuf_free(m);
   return rc;
 }
@@ -586,7 +584,7 @@ static int feed_frame_pkt_dynfield_ts(ut20_test_ctx* ctx, int pkt_idx, uint32_t 
   if (!m) return -1;
   ut_mbuf_set_hw_timestamp(m, ctx->impl.dynfield_offset, hw_raw_ns);
   if (!ts_valid) m->ol_flags &= ~ut_hw_rx_timestamp_flag();
-  int rc = rv_handle_frame_pkt(&ctx->session, m, port, true);
+  int rc = rv_handle_st20_pkt(&ctx->session, m, port, true);
   rte_pktmbuf_free(m);
   return rc;
 }
@@ -628,7 +626,6 @@ void ut20_ctx_enable_rtp(ut20_test_ctx* ctx) {
       rte_ring_create(ring_name, 128, s->socket_id, RING_F_SP_ENQ | RING_F_SC_DEQ);
   s->ops.type = ST20_TYPE_RTP_LEVEL;
   s->ops.notify_rtp_ready = ut20_notify_rtp_ready;
-  s->pkt_handler = rv_handle_rtp_pkt;
 }
 
 int ut20_feed_rtp_pkt(ut20_test_ctx* ctx, int pkt_idx, uint32_t seq, uint32_t ts,
@@ -783,7 +780,6 @@ void ut20_ctx_enable_st22(ut20_test_ctx* ctx) {
   s->st22_info = &ctx->st22_info;
   ctx->st22_info.notify_frame_ready = ut20_st22_notify_frame_ready;
   s->st22_ops_flags = 0;
-  s->pkt_handler = rv_handle_st22_pkt;
 }
 
 int ut20_ctx_attach_st22(ut20_test_ctx* ctx, bool interlaced, size_t framebuff_max_size) {
@@ -925,7 +921,7 @@ int ut20_feed_pkt_pt(ut20_test_ctx* ctx, uint32_t seq, uint32_t ts, uint16_t lin
   struct rte_mbuf* m =
       make_video_mbuf_full(seq, ts, line_num, line_offset, line_length, pt, 0);
   if (!m) return -1;
-  int rc = rv_handle_frame_pkt(&ctx->session, m, port, true);
+  int rc = rv_handle_st20_pkt(&ctx->session, m, port, true);
   rte_pktmbuf_free(m);
   return rc;
 }
@@ -936,17 +932,17 @@ int ut20_feed_pkt_ssrc(ut20_test_ctx* ctx, uint32_t seq, uint32_t ts, uint16_t l
   struct rte_mbuf* m =
       make_video_mbuf_full(seq, ts, line_num, line_offset, line_length, 0, ssrc);
   if (!m) return -1;
-  int rc = rv_handle_frame_pkt(&ctx->session, m, port, true);
+  int rc = rv_handle_st20_pkt(&ctx->session, m, port, true);
   rte_pktmbuf_free(m);
   return rc;
 }
 
-/* The ctx is set up field by field, not by rv_attach(), so select the handlers here
- * as attach does once the session is set up. */
-static int ut20_handle_mbuf(ut20_test_ctx* ctx, enum mtl_session_port port,
-                            struct rte_mbuf** mbufs, uint16_t nb) {
-  if (!ctx->rv_attached) rv_init_pkt_handler(&ctx->session);
-  return rv_handle_mbuf(&ctx->session.priv[port], mbufs, nb);
+/* The ctx is set up field by field, not by rv_attach(), so select the burst function
+ * here as attach does once the session is set up. */
+static int ut20_burst(ut20_test_ctx* ctx, enum mtl_session_port port,
+                      struct rte_mbuf** mbufs, uint16_t nb) {
+  if (!ctx->rv_attached) rv_select_handle_burst(&ctx->session);
+  return rv_burst(&ctx->session, port, mbufs, nb);
 }
 
 int ut20_feed_pkt_via_wrapper(ut20_test_ctx* ctx, uint32_t seq, uint32_t ts,
@@ -957,7 +953,7 @@ int ut20_feed_pkt_via_wrapper(ut20_test_ctx* ctx, uint32_t seq, uint32_t ts,
       make_video_mbuf_full(seq, ts, line_num, line_offset, line_length, pt, ssrc);
   if (!m) return -1;
   struct rte_mbuf* mbufs[1] = {m};
-  int rc = ut20_handle_mbuf(ctx, port, mbufs, 1);
+  int rc = ut20_burst(ctx, port, mbufs, 1);
   rte_pktmbuf_free(m);
   return rc;
 }
@@ -985,7 +981,7 @@ int ut20_feed_frame_burst_via_wrapper(ut20_test_ctx* ctx, const int* pkt_idx, in
     }
   }
 
-  int rc = ut20_handle_mbuf(ctx, port, mbufs, (uint16_t)nb);
+  int rc = ut20_burst(ctx, port, mbufs, (uint16_t)nb);
   for (int i = 0; i < nb; i++) rte_pktmbuf_free(mbufs[i]);
   free(mbufs);
   return rc;
@@ -1206,9 +1202,9 @@ void ut20_dma_set_stalled(ut20_test_ctx* ctx, bool stalled) {
   ctx->dma.stalled = stalled;
 }
 
-void ut20_rx_tasklet_pass(ut20_test_ctx* ctx) {
+void ut20_session_visit(ut20_test_ctx* ctx) {
   if (ctx->session.dma_copy) ut20_dma_submit(&ctx->dma.lender);
-  rv_pkt_rx_tasklet(&ctx->session);
+  rv_session_visit(&ctx->impl, &ctx->session);
 }
 
 uint64_t ut20_dma_copies(const ut20_test_ctx* ctx) {
@@ -1775,7 +1771,7 @@ int ut20_ctx_attach_st20_frame(ut20_test_ctx* ctx, uint32_t flags, uint32_t widt
   return ut20_attach_st20(ctx, ST20_TYPE_FRAME_LEVEL, flags, width, height, fps);
 }
 
-/* ── whole-stream feeding through rv_handle_mbuf() ────────────────────── */
+/* ── whole-stream feeding through rv_burst() ──────────────────────────── */
 
 _Static_assert(UT20_ROW_LEN_USER_META == ST20_LEN_USER_META, "wire flag");
 
@@ -1841,7 +1837,7 @@ int ut20_feed_burst(ut20_test_ctx* ctx, const struct ut20_pkt* pkts, int n, int 
       }
       nb++;
     }
-    ret += ut20_handle_mbuf(ctx, port, mbufs, (uint16_t)nb);
+    ret += ut20_burst(ctx, port, mbufs, (uint16_t)nb);
     for (int j = 0; j < nb; j++) rte_pktmbuf_free(mbufs[j]);
     i += nb;
   }
@@ -1870,7 +1866,7 @@ int ut20_feed_st22_burst(ut20_test_ctx* ctx, uint32_t first_seq, uint32_t ts,
       }
       nb++;
       if (nb == burst || (f == nb_frames - 1 && k == pkts_per_frame - 1)) {
-        ret += ut20_handle_mbuf(ctx, MTL_SESSION_PORT_P, mbufs, (uint16_t)nb);
+        ret += ut20_burst(ctx, MTL_SESSION_PORT_P, mbufs, (uint16_t)nb);
         for (int j = 0; j < nb; j++) rte_pktmbuf_free(mbufs[j]);
         nb = 0;
       }
@@ -1923,6 +1919,91 @@ const struct ut20_slice_event* ut20_slice_event_get(const ut20_test_ctx* ctx, in
 
 void ut20_user_stats(const ut20_test_ctx* ctx, struct st20_rx_user_stats* out) {
   *out = ctx->session.port_user_stats;
+}
+
+const char* ut20_handle_burst(const ut20_test_ctx* ctx) {
+  const struct st_rx_video_session_impl* s = &ctx->session;
+  if (s->handle_burst == rv_handle_plain_st20_burst) return "plain_st20";
+  if (s->handle_burst == rv_handle_st20_burst) return "st20";
+  if (s->handle_burst == rv_handle_st22_burst) return "st22";
+  if (s->handle_burst == rv_handle_rtp_burst) return "rtp";
+  if (s->handle_burst == rv_handle_hdr_split_burst) return "hdr_split";
+  if (s->handle_burst == rv_handle_detect_burst) return "detect";
+  if (s->handle_burst == rv_handle_detect_err_burst) return "detect_err";
+  return NULL;
+}
+
+const char* ut20_reselect_hdr_split(ut20_test_ctx* ctx) {
+  ctx->session.is_hdr_split = true;
+  rv_select_handle_burst(&ctx->session);
+  return ut20_handle_burst(ctx);
+}
+
+static void ut20_hdr_split_free_cb(void* addr, void* opaque) {
+  (void)addr;
+  (void)opaque;
+}
+
+int ut20_ctx_enable_hdr_split(ut20_test_ctx* ctx, int pkts_per_frame, bool pool_ready) {
+  struct st_rx_video_session_impl* s = &ctx->session;
+  struct st_rx_video_hdr_split_info* hdr_split = &s->hdr_split_info[MTL_SESSION_PORT_P];
+  size_t size = RTE_PKTMBUF_HEADROOM + UT20_HDR_SPLIT_PLACES * ST_VIDEO_BPM_SIZE;
+
+  if (pkts_per_frame < 1 || pkts_per_frame > UT20_HDR_SPLIT_PLACES) return -EINVAL;
+  ctx->hdr_split_area = rte_zmalloc("ut20_hdr_split", size, RTE_CACHE_LINE_SIZE);
+  if (!ctx->hdr_split_area) return -ENOMEM;
+
+  s->is_hdr_split = true;
+  s->st20_frame_size = (size_t)pkts_per_frame * ST_VIDEO_BPM_SIZE;
+  s->st20_fb_size = s->st20_frame_size;
+  s->st20_frame_bitmap_size = (pkts_per_frame + 7) / 8;
+  hdr_split->frames = ctx->hdr_split_area;
+  /* as rv_init_hdr_split_frame(); the area also holds the headroom before place 0 */
+  hdr_split->frames_size = UT20_HDR_SPLIT_PLACES * ST_VIDEO_BPM_SIZE;
+  hdr_split->mbufs_per_frame = pkts_per_frame;
+  hdr_split->mbufs_total = UT20_HDR_SPLIT_PLACES;
+  hdr_split->mbuf_pool_ready = pool_ready;
+  return 0;
+}
+
+int ut20_feed_hdr_split_pkt(ut20_test_ctx* ctx, const struct ut20_pkt* p, int place) {
+  if (place < 0 || place >= UT20_HDR_SPLIT_PLACES) return -EINVAL;
+  struct rte_mbuf* m = ut20_make_pkt(ut_pool(), p);
+  if (!m) return -ENOMEM;
+  struct rte_mbuf* seg = rte_pktmbuf_alloc(ut_pool());
+  if (!seg) {
+    rte_pktmbuf_free(m);
+    return -ENOMEM;
+  }
+
+  /* the header stays in the first segment, the payload goes to its place in the buffer */
+  uint16_t len = p->data_len ? p->data_len : p->row_length;
+  uint8_t* buf = ctx->hdr_split_area + (size_t)place * ST_VIDEO_BPM_SIZE;
+  struct rte_mbuf_ext_shared_info* shinfo = &ctx->hdr_split_shinfo[place];
+  shinfo->free_cb = ut20_hdr_split_free_cb;
+  shinfo->fcb_opaque = NULL;
+  rte_mbuf_ext_refcnt_set(shinfo, 1);
+  rte_iova_t iova =
+      rte_malloc_virt2iova(ctx->hdr_split_area) + (buf - ctx->hdr_split_area);
+  rte_pktmbuf_attach_extbuf(seg, buf, iova, RTE_PKTMBUF_HEADROOM + ST_VIDEO_BPM_SIZE,
+                            shinfo);
+  /* a nic writes the payload behind the headroom of its buffer */
+  seg->data_off = RTE_PKTMBUF_HEADROOM;
+  uint8_t* payload = rte_pktmbuf_mtod(seg, uint8_t*);
+  for (uint16_t j = 0; j < len; j++) payload[j] = (uint8_t)(p->fill + j);
+  seg->data_len = len;
+  m->data_len = sizeof(struct st_rfc4175_video_hdr);
+  m->pkt_len = m->data_len + len;
+  m->next = seg;
+  m->nb_segs = 2;
+
+  int rc = ut20_burst(ctx, MTL_SESSION_PORT_P, &m, 1);
+  rte_pktmbuf_free(m);
+  return rc;
+}
+
+const uint8_t* ut20_hdr_split_payload(const ut20_test_ctx* ctx, int place) {
+  return ctx->hdr_split_area + RTE_PKTMBUF_HEADROOM + (size_t)place * ST_VIDEO_BPM_SIZE;
 }
 
 uint32_t ut20_redundant_error_cnt(const ut20_test_ctx* ctx, enum mtl_session_port port) {

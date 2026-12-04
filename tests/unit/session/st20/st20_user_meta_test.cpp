@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: BSD-3-Clause
  * Copyright(c) 2026 Intel Corporation
  *
- * ST20_LEN_USER_META copy bounds in rv_handle_frame_pkt. The meta length comes
+ * ST20_LEN_USER_META copy bounds in rv_handle_st20_pkt. The meta length comes
  * from the wire row_length field and the copy that consumes it runs before any
  * pkt-length check, bounded only against the application's buffer, so a pkt may
  * declare up to user_meta_buffer_size bytes while carrying almost none;

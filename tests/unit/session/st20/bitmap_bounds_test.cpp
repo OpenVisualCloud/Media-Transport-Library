@@ -2,7 +2,7 @@
  * Copyright(c) 2026 Intel Corporation
  *
  * Out-of-frame packet indices in the ST 2110-20 / -22 RX path, for every
- * handler that writes the slot bitmap: rv_handle_frame_pkt, rv_handle_rtp_pkt
+ * handler that writes the slot bitmap: rv_handle_st20_pkt, rv_handle_rtp_pkt
  * and rv_handle_st22_pkt.
  *
  * Each handler derives the index from the RTP sequence number, so a jumped or
@@ -37,7 +37,7 @@ TEST_F(St20RxBitmapBoundsTest, FullFrameStaysInsideBitmap) {
   EXPECT_TRUE(guard_intact());
 }
 
-/* rv_handle_frame_pkt, seq far ahead of the base: the index leaves the frame. */
+/* rv_handle_st20_pkt, seq far ahead of the base: the index leaves the frame. */
 TEST_F(St20RxBitmapBoundsTest, FramePktIdxPastFrameRefused) {
   ut20_feed_frame_pkt(ctx_, 0, 1000, MTL_SESSION_PORT_P); /* base = 0 */
   ut20_feed_frame_pkt_seq(ctx_, 1, 5000, 1000, MTL_SESSION_PORT_P);
@@ -47,7 +47,7 @@ TEST_F(St20RxBitmapBoundsTest, FramePktIdxPastFrameRefused) {
   EXPECT_TRUE(guard_intact());
 }
 
-/* rv_handle_frame_pkt, 32-bit wrap of the sequence distance: seq below the base
+/* rv_handle_st20_pkt, 32-bit wrap of the sequence distance: seq below the base
  * resolves to a near-4G index. */
 TEST_F(St20RxBitmapBoundsTest, FramePktWrappedIdxPastFrameRefused) {
   ut20_feed_frame_pkt_seq(ctx_, 0, 1000000, 1000, MTL_SESSION_PORT_P);
@@ -58,7 +58,7 @@ TEST_F(St20RxBitmapBoundsTest, FramePktWrappedIdxPastFrameRefused) {
   EXPECT_TRUE(guard_intact());
 }
 
-/* rv_handle_frame_pkt, first packet of a frame: a line past the frame is caught
+/* rv_handle_st20_pkt, first packet of a frame: a line past the frame is caught
  * by the offset check before the index check, so it never seeds the bitmap. */
 TEST_F(St20RxBitmapBoundsTest, FramePktFirstPktLinePastFrameRefused) {
   const uint16_t line_past_frame = 4000;
@@ -69,7 +69,7 @@ TEST_F(St20RxBitmapBoundsTest, FramePktFirstPktLinePastFrameRefused) {
   EXPECT_TRUE(guard_intact());
 }
 
-/* rv_handle_frame_pkt, first packet of a frame, the shape of the reported
+/* rv_handle_st20_pkt, first packet of a frame, the shape of the reported
  * one-packet attack on v26.01: the offset stays inside the frame while
  * row_length shrinks to 1, so pkt_idx = offset / payload_length leaves the
  * bitmap. The reported packet gave index 6480 against an 810-byte bitmap. The
