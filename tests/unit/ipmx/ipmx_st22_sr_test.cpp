@@ -8,23 +8,21 @@
  * constant bit-rate compressed video Media Info Block 0x0003 (TR-10-11 section 12, the
  * TR-10-2 section 10 layout) and right after it the JPEG XS Media Info Block 0x0008
  * (TR-10-15 Part 1 section 9: T, P = K, Ppih, Plev). The SR packet and octet counts
- * (RFC 3550 section 6.4.1) follow each frame's own packet count, which depends on its
- * codestream size, so the st22 builder stamps packet 0 with the frame's box + codestream
- * bytes and the transmitter adds that frame from the stamp.
+ * (RFC 3550 section 6.4.1) are the leg's port counters, as for st20, so a frame counts
+ * the packets its codestream size took and the RFC 9134 payload header is payload.
  *
- * The SR cases drive lib/src/ipmx/ipmx_sr.c and the transmitter through
- * ipmx_sr_harness.c, the builder cases tv_tasklet_st22() through st20_tx_harness.c.
+ * The cases drive lib/src/ipmx/ipmx_sr.c and the transmitter through ipmx_sr_harness.c.
  * Golden bytes come from the VSF ipmx_sender_report.py builder (nmos-testing-ipmx).
  *
  * Groups:
  *   IpmxSt22SrTest         create, the 0x0003 + 0x0008 bytes, Plev, T/K, the 0x0003 info
  *   IpmxSt22SrRgb10Test    the 0x0003 depth and info of an RGB 10-bit session
  *   IpmxSt22SrPlevTest     SR Plev = jxpl box Plev, 1080p/2160p, 3/4 bpp
- *   IpmxSt22SrCountTest    counts per frame size, both ST 2022-7 legs, the SR pool
+ *   IpmxSt22SrCountTest    counts from the port counters, both ST 2022-7 legs, the SR
+ *                          pool
  *   IpmxSt22SrPacingTest   the SR before packet 0, pads neither sent nor counted, in the
  *                          TSC, PTP and TSN paths st22 uses
  *   IpmxSt22SrApiTest      the six public ipmx_st22[p]_tx_*() wrappers
- *   IpmxSt22SrBuilderTest  tv_tasklet_st22() stamps packet 0 on each leg
  *
  * Run: ./build_unit/tests/unit/UnitTest --gtest_filter='*IpmxSt22Sr*'
  */
@@ -39,7 +37,6 @@
 
 #include "ipmx/ipmx_info.h"
 #include "ipmx/ipmx_sr_harness.h"
-#include "session/st20_tx_harness.h"
 
 namespace {
 
@@ -54,9 +51,11 @@ constexpr int kPortP = 0;
 constexpr int kPortR = 1;
 /* pkt_len of a 1460 octet UDP payload, as tv_init_pkt() rounds it */
 constexpr uint32_t kPktLen = 1408;
-constexpr uint32_t kBoxes = 60;
 /* RFC 9134 payload header, part of the RTP payload octets */
 constexpr uint32_t kPayloadHdr = 4;
+/* Ethernet, IPv4, UDP and the 12 octet RTP fixed header, not RTP payload */
+constexpr uint32_t kRtpPayloadOverhead = 54;
+constexpr uint32_t kHarnessPktOctets = UT_SR_MEDIA_PKT_LEN - kRtpPayloadOverhead;
 constexpr uint32_t kInfoOffset = 28;
 constexpr uint32_t kJxsMibOffset = kInfoOffset + 176;
 constexpr uint32_t kSdesOffset = kInfoOffset + 188;
@@ -129,9 +128,8 @@ class IpmxSt22SrBase : public ::testing::Test {
     if (len <= UT_SR_UDP_HDR_LEN) return {};
     return std::vector<uint8_t>(pkt + UT_SR_UDP_HDR_LEN, pkt + len);
   }
-  /* one frame on s_port whose packet 0 carries frame_size box + codestream bytes */
-  std::vector<uint8_t> Frame(int s_port, uint32_t frame_size) {
-    ut_sr_set_frame_size(ctx_, s_port, frame_size);
+  /* one frame's SR and packet 0 on s_port */
+  std::vector<uint8_t> Frame(int s_port) {
     ut_sr_frame(ctx_, s_port, kTaiNs + frames_[s_port] * 16683333ull,
                 kRtpTs + frames_[s_port] * 1501, false);
     frames_[s_port]++;
@@ -312,22 +310,15 @@ INSTANTIATE_TEST_SUITE_P(Sizes, IpmxSt22SrPlevTest, ::testing::ValuesIn(kPlevCas
 
 class IpmxSt22SrCountTest : public IpmxSt22SrBase {};
 
-/* each SR counts the frames before its own, each frame by its stamped size: packets
- * ceil(size / pkt_len), the last one short, octets the size plus a 4 octet RFC 9134
- * payload header a packet (RFC 3550 section 6.4.1, the same rule as st20) */
-TEST_F(IpmxSt22SrCountTest, CountsFollowEachFrameSize) {
+/* a frame of 3000 box + codestream bytes in kPktLen packets is 3 packets, the last
+ * short; each carries the 4 octet RFC 9134 payload header the SR counts as payload */
+TEST_F(IpmxSt22SrCountTest, CountsAreThePortCountersLessHeaders) {
   ASSERT_NO_FATAL_FAILURE(Attach());
-  const uint32_t sizes[] = {3000, kPktLen, kPktLen + 1, 2 * kPktLen};
-  const uint32_t pkts[] = {3, 1, 2, 2};
-  uint32_t want_pkts = 0, want_octets = 0;
-  for (int i = 0; i < 4; i++) {
-    std::vector<uint8_t> rtcp = Frame(kPortP, sizes[i]);
-    ASSERT_GE(rtcp.size(), 28u);
-    EXPECT_EQ(Be32(&rtcp[20]), want_pkts) << "frame " << i;
-    EXPECT_EQ(Be32(&rtcp[24]), want_octets) << "frame " << i;
-    want_pkts += pkts[i];
-    want_octets += sizes[i] + pkts[i] * kPayloadHdr;
-  }
+  ut_sr_set_port_stats(ctx_, kPortP, 3, 3 * (kRtpPayloadOverhead + kPayloadHdr) + 3000);
+  std::vector<uint8_t> rtcp = Frame(kPortP);
+  ASSERT_GE(rtcp.size(), 28u);
+  EXPECT_EQ(Be32(&rtcp[20]), 3u);
+  EXPECT_EQ(Be32(&rtcp[24]), 3000u + 3 * kPayloadHdr);
 }
 
 struct PacingCase {
@@ -339,10 +330,10 @@ struct PacingCase {
 class IpmxSt22SrPacingTest : public IpmxSt22SrBase,
                              public ::testing::WithParamInterface<PacingCase> {};
 
-/* st22 uses TSC, never RL (st_tx_video_session.c:3780), so the SR is burst right before
- * packet 0 once packet 0's target is reached; with PTP the same, with TSN on packet 0's
- * launch time. Pads (ST_TX_DUMMY_PKT_IDX) are freed, never sent, and the next SR counts
- * the 3 RTP packets of the frame only */
+/* st22 uses TSC, never RL (tv_attach() maps RL to TSC for st22), so the SR is burst right
+ * before packet 0 once packet 0's target is reached; with PTP the same, with TSN on
+ * packet 0's launch time. Pads (ST_TX_DUMMY_PKT_IDX) are freed, never sent, and the next
+ * SR counts the 3 RTP packets of the frame only */
 TEST_P(IpmxSt22SrPacingTest, SrRightBeforePacket0AndPadsNotCounted) {
   const PacingCase& c = GetParam();
   constexpr uint64_t kTarget = 1000000;
@@ -353,10 +344,8 @@ TEST_P(IpmxSt22SrPacingTest, SrRightBeforePacket0AndPadsNotCounted) {
   if (!c.holds) {
     ASSERT_EQ(ut_sr_set_launch_time(ctx_, kPortP), 0);
   }
-  ut_sr_set_frame_size(ctx_, kPortP, 3000);
   for (uint32_t idx : {0u, 1u, 2u, kPad, kPad})
     ASSERT_EQ(ut_sr_trs_enqueue(ctx_, idx, kRtpTs, kTarget), 0);
-  ut_sr_set_frame_size(ctx_, kPortP, kPktLen);
   ASSERT_EQ(ut_sr_trs_enqueue(ctx_, 0, kRtpTs + 1501, kTarget2), 0);
 
   ut_sr_set_now(ctx_, kTarget - 1000);
@@ -386,7 +375,7 @@ TEST_P(IpmxSt22SrPacingTest, SrRightBeforePacket0AndPadsNotCounted) {
   std::vector<uint8_t> rtcp = LastRtcp();
   ASSERT_GE(rtcp.size(), 28u);
   EXPECT_EQ(Be32(&rtcp[20]), 3u);
-  EXPECT_EQ(Be32(&rtcp[24]), 3000u + 3 * kPayloadHdr);
+  EXPECT_EQ(Be32(&rtcp[24]), 3 * kHarnessPktOctets);
 }
 
 const PacingCase kPacingCases[] = {
@@ -400,27 +389,28 @@ INSTANTIATE_TEST_SUITE_P(Paths, IpmxSt22SrPacingTest, ::testing::ValuesIn(kPacin
                            return std::string(info.param.name);
                          });
 
-/* ST 2022-7: each leg counts from its own packet 0 stamp (task 10 leg model), and the
- * two legs' SRs differ only in the CNAME after the same SR + Info Block */
+/* ST 2022-7: each leg reads its own port counters, and the two legs' SRs differ only in
+ * the CNAME after the same SR + Info Block when those counters agree */
 TEST_F(IpmxSt22SrCountTest, EachLegCountsItsOwnPackets) {
   ut_sr_set_redundant(ctx_, kSipR, kDipR, kMediaPort);
   ASSERT_NO_FATAL_FAILURE(Attach());
-  Frame(kPortP, 3000);
-  Frame(kPortR, 3000);
-  std::vector<uint8_t> p = Frame(kPortP, kPktLen);
-  std::vector<uint8_t> r = Frame(kPortR, kPktLen);
+  const uint64_t bytes = 3 * (kRtpPayloadOverhead + kPayloadHdr) + 3000;
+  ut_sr_set_port_stats(ctx_, kPortP, 3, bytes);
+  ut_sr_set_port_stats(ctx_, kPortR, 3, bytes);
+  std::vector<uint8_t> p = Frame(kPortP);
+  std::vector<uint8_t> r = Frame(kPortR);
   ASSERT_GE(p.size(), kSdesOffset);
   ASSERT_EQ(p.size(), r.size());
   EXPECT_EQ(0, memcmp(p.data(), r.data(), kSdesOffset));
   EXPECT_EQ(Be32(&p[20]), 3u);
   EXPECT_EQ(Be32(&p[24]), 3012u);
 
-  Frame(kPortP, 2 * kPktLen);
-  p = Frame(kPortP, kPktLen);
-  r = Frame(kPortR, kPktLen);
-  EXPECT_EQ(Be32(&p[20]), 3u + 1 + 2);
+  Frame(kPortP);
+  p = Frame(kPortP);
+  r = Frame(kPortR);
+  EXPECT_EQ(Be32(&p[20]), 3u + 2);
   EXPECT_EQ(Be32(&r[20]), 3u + 1);
-  EXPECT_EQ(Be32(&r[24]), 3012u + kPktLen + kPayloadHdr);
+  EXPECT_EQ(Be32(&r[24]), 3012u + kHarnessPktOctets);
 }
 
 /* frames can be one packet when the codestream shrinks, so the TX ring can hold one SR
@@ -434,11 +424,11 @@ TEST_F(IpmxSt22SrCountTest, SrPoolCoversOnePacketFrames) {
 class IpmxSt22SrApiTest : public IpmxSt22SrBase {
  protected:
   uint8_t SrVersion() {
-    std::vector<uint8_t> rtcp = Frame(kPortP, kPktLen);
+    std::vector<uint8_t> rtcp = Frame(kPortP);
     return rtcp.size() > kInfoOffset + 4 ? rtcp[kInfoOffset + 4] : 0xff;
   }
   std::string SrRefclk() {
-    std::vector<uint8_t> rtcp = Frame(kPortP, kPktLen);
+    std::vector<uint8_t> rtcp = Frame(kPortP);
     if (rtcp.size() < kInfoOffset + 72) return "";
     return std::string(
         reinterpret_cast<const char*>(&rtcp[kInfoOffset + 8]),
@@ -505,48 +495,6 @@ TEST_F(IpmxSt22SrApiTest, EioWithoutIpmxOrOnAWrongHandle) {
     EXPECT_EQ(ut_sr_api_st22_set_ts_refclk(ctx_, pipeline, false, nullptr), -EIO);
     EXPECT_EQ(ut_sr_api_st22_get_info(ctx_, pipeline, false, &info), -EIO);
   }
-}
-
-/* ---- the st22 builder stamp ---- */
-
-class IpmxSt22SrBuilderTest : public ::testing::Test {
- protected:
-  void SetUp() override {
-    ASSERT_EQ(ut_txv_init(), 0);
-    ctx_ = ut_txv_create();
-    ASSERT_NE(ctx_, nullptr);
-  }
-  void TearDown() override {
-    ut_txv_destroy(ctx_);
-  }
-  ut_txv_ctx* ctx_ = nullptr;
-};
-
-/* packet 0 of each leg carries the frame's box + codestream bytes, so the transmitter
- * counts the frame although the builder runs a ring ahead of it; the size of each
- * frame, not the session maximum; with a bulk of 4 only packet 0 is stamped */
-TEST_F(IpmxSt22SrBuilderTest, StampsPacket0OfEachLegWithItsFrameSize) {
-  for (unsigned int bulk : {1u, 4u}) {
-    for (size_t codestream : {2440u, 9000u}) {
-      struct ut_txv_st22_pkt0 r;
-      ASSERT_EQ(ut_txv_run_st22_pkt0(ctx_, codestream, 1000, 2, bulk, true, &r), 0);
-      for (int i = 0; i < 2; i++) {
-        for (unsigned int j = 0; j < bulk; j++) {
-          uint32_t want = j ? 0 : codestream + kBoxes;
-          EXPECT_EQ(r.frame_size[i][j], want) << "leg " << i << " slot " << j;
-        }
-        EXPECT_EQ(r.pkt_idx[i][0], 0u) << "leg " << i;
-      }
-    }
-  }
-}
-
-/* a session without the SR state (IPMX flag off) gets no stamp */
-TEST_F(IpmxSt22SrBuilderTest, NoStampWithoutAnSr) {
-  struct ut_txv_st22_pkt0 r;
-  ASSERT_EQ(ut_txv_run_st22_pkt0(ctx_, 2440, 1000, 1, 1, false, &r), 0);
-  EXPECT_EQ(r.pkt_idx[0][0], 0u);
-  EXPECT_EQ(r.frame_size[0][0], 0u);
 }
 
 }  // namespace

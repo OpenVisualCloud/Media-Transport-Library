@@ -18,7 +18,6 @@
 #define IPMX_RTCP_SR_IPMX_MAX_LEN (IPMX_RTCP_SR_LEN + IPMX_INFO_BLOCK_JXS_LEN)
 #define IPMX_RTCP_SDES_MAX_LEN (8 + RTE_ALIGN_CEIL(2 + IPMX_SR_CNAME_MAX, 4))
 #define IPMX_RTP_HDR_LEN (12)
-#define IPMX_RFC9134_HDR_LEN (sizeof(struct st22_rfc9134_rtp_hdr) - IPMX_RTP_HDR_LEN)
 
 static inline void ipmx_put_be16(uint8_t* p, uint16_t v) {
   v = htons(v);
@@ -28,6 +27,16 @@ static inline void ipmx_put_be16(uint8_t* p, uint16_t v) {
 static inline void ipmx_put_be32(uint8_t* p, uint32_t v) {
   v = htonl(v);
   memcpy(p, &v, sizeof(v));
+}
+
+/* RFC 3550 section 6.4.1: RTP payload octets, both counts mod 2^32 */
+static void ipmx_sr_put_counts(const struct ipmx_sr_leg* leg, uint8_t* rtcp) {
+  uint64_t pkts = leg->stats->packets;
+
+  ipmx_put_be32(&rtcp[20], (uint32_t)pkts);
+  ipmx_put_be32(&rtcp[24],
+                (uint32_t)(leg->stats->bytes -
+                           pkts * (sizeof(struct mt_udp_hdr) + IPMX_RTP_HDR_LEN)));
 }
 
 /* SR with the IPMX Info Block, then SDES with the CNAME item null terminated to the word
@@ -48,8 +57,7 @@ static uint16_t ipmx_sr_tx_build(const struct ipmx_sr_tx* sr,
   ipmx_put_be32(&rtcp[8], (uint32_t)(tai_ns / NS_PER_S));
   ipmx_put_be32(&rtcp[12], (uint32_t)(tai_ns % NS_PER_S));
   ipmx_put_be32(&rtcp[16], rtp_ts);
-  ipmx_put_be32(&rtcp[20], leg->pkt_count);
-  ipmx_put_be32(&rtcp[24], leg->octet_count);
+  memset(&rtcp[20], 0, 8); /* the counts, written at the send */
   memcpy(&rtcp[IPMX_RTCP_SR_LEN], sr->info_block, sr->info_block_len);
 
   memset(sdes, 0, sdes_len);
@@ -173,10 +181,6 @@ static void ipmx_sr_refclk_update(struct ipmx_sr_tx* sr) {
   dbg("%s, ts-refclk %s\n", __func__, ts_refclk);
 }
 
-static inline uint32_t ipmx_sr_tx_frame_size(struct rte_mbuf* pkt0) {
-  return ((struct mt_muf_priv_data*)rte_mbuf_to_priv(pkt0))->tx_priv.ipmx_frame_size;
-}
-
 static inline uint32_t ipmx_sr_pkt_rtp_ts(struct rte_mbuf* pkt) {
   return ntohl(rte_pktmbuf_mtod(pkt, struct st_rfc4175_video_hdr*)->rtp.base.tmstamp);
 }
@@ -216,16 +220,6 @@ void ipmx_sr_tx_frame_start(struct ipmx_sr_tx* sr, enum mtl_session_port s_port,
     sr->sr_built = true;
   else
     leg->stat.alloc_fail++;
-  if (sr->st22_pkt_len) {
-    uint32_t size = ipmx_sr_tx_frame_size(pkt0);
-    uint32_t pkts = (size + sr->st22_pkt_len - 1) / sr->st22_pkt_len;
-
-    leg->pkt_count += pkts;
-    leg->octet_count += size + pkts * IPMX_RFC9134_HDR_LEN;
-  } else {
-    leg->pkt_count += sr->frame_pkts;
-    leg->octet_count += sr->frame_octets;
-  }
 }
 
 struct rte_mbuf* ipmx_sr_tx_pending_get(struct ipmx_sr_tx* sr,
@@ -238,6 +232,9 @@ struct rte_mbuf* ipmx_sr_tx_pending_get(struct ipmx_sr_tx* sr,
   if (!pkt || st_tx_mbuf_get_idx(pkt0)) return NULL;
   if (ipmx_sr_pkt_rtp_ts(pkt0) != leg->last_rtp_ts) return NULL;
 
+  /* counts as of the send: a previous-frame tail retried after the build is in them */
+  ipmx_sr_put_counts(leg,
+                     rte_pktmbuf_mtod_offset(pkt, uint8_t*, sizeof(struct mt_udp_hdr)));
   inf = mt_if(sr->impl, leg->port);
   if (pkt0->ol_flags & inf->tx_launch_time_flag) {
     pkt->ol_flags |= inf->tx_launch_time_flag;
@@ -314,6 +311,7 @@ static int ipmx_sr_leg_init(struct mtl_main_impl* impl,
                         IPMX_SR_POOL_DATA_SIZE);
   if (!leg->pool) return -ENOMEM;
   leg->media_hdr = &s->s_hdr[s_port];
+  leg->stats = &s->port_user_stats.common.port[s_port];
   leg->ipv4_cksum_offload = s->eth_ipv4_cksum_offload[s_port];
   /* TR-10-9 section 8 asks for a CNAME, RFC 3550 section 6.5.1 allows the numeric host */
   leg->cname_len = snprintf(leg->cname, sizeof(leg->cname), "%u.%u.%u.%u", sip[0], sip[1],
@@ -366,28 +364,15 @@ int ipmx_sr_tx_init(struct mtl_main_impl* impl, struct st_tx_video_session_impl*
     sr->jxs.ppih = ntohs(jxpl->ppih);
     sr->jxs.plev = ntohs(jxpl->plev);
     sr->info_block_len = ipmx_info_block_jxs_build(&sr->info, &sr->jxs, sr->info_block);
-    sr->st22_pkt_len = s->st20_pkt_len;
     sr->jxsv_kbps =
         ipmx_sdp_jxsv_kbps((uint64_t)s->st22_box_hdr_length + s->st22_codestream_size,
                            s->st20_pkt_len, sr->info.rate_num, sr->info.rate_den);
   } else {
     sr->info_block_len = ipmx_info_block_build(&sr->info, sr->info_block);
-    for (int i = 0; i < ST20_PKT_TYPE_MAX; i++) {
-      const struct st20_packet_group_info* info = &s->st20_pkt_info[i];
-
-      sr->frame_pkts += info->number;
-      sr->frame_octets +=
-          info->number * (info->size - sizeof(struct mt_udp_hdr) - IPMX_RTP_HDR_LEN);
-    }
   }
 
   s->ipmx_sr = sr;
-  if (sr->st22_pkt_len)
-    info("%s(%d), %s, st22 %u payload octets per packet\n", __func__, s->idx,
-         sr->info.ts_refclk, sr->st22_pkt_len);
-  else
-    info("%s(%d), %s, %u pkts %u octets per frame\n", __func__, s->idx,
-         sr->info.ts_refclk, sr->frame_pkts, sr->frame_octets);
+  info("%s(%d), %s\n", __func__, s->idx, sr->info.ts_refclk);
   return 0;
 }
 

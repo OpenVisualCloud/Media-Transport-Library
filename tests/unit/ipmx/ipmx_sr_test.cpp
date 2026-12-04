@@ -6,7 +6,8 @@
  * The IPMX video Sender Report (TR-10-1 sections 8.7, 8.8.2): an RTCP SR with the IPMX
  * Info Block followed by an SDES CNAME (TR-10-9 section 8), once per frame, to the media
  * port + 1 on the session's own queue right before packet 0. With ST 2022-7 each leg is
- * its own RTP stream to its own destination, so each leg sends its own SR.
+ * its own RTP stream to its own destination, so each leg sends its own SR. Its packet
+ * and octet counts (RFC 3550 section 6.4.1) are the leg's port counters as it is sent.
  *
  * Run: ./build_unit/tests/unit/UnitTest --gtest_filter='IpmxSr*'
  */
@@ -36,12 +37,10 @@ constexpr uint32_t kRtpTs = 0xa1b2c3d4;
 constexpr uint32_t k90k = 90000;
 constexpr int kPortP = 0;
 constexpr int kPortR = 1;
-constexpr int kPktTypeNormal = 0;
 /* SR 28, IPMX Info Block 176 */
 constexpr uint32_t kSdesOffset = 204;
 constexpr uint32_t kSrPktLen = UT_SR_UDP_HDR_LEN + kSdesOffset + 24; /* "192.168.1.10" */
-/* Ethernet, IPv4, UDP and the 12 octet RTP header of an st20 packet */
-constexpr uint32_t kSt20HdrLen = 62;
+/* Ethernet, IPv4, UDP and the 12 octet RTP fixed header, not RTP payload */
 constexpr uint32_t kRtpPayloadOverhead = 54;
 
 uint32_t Be32(const uint8_t* p) {
@@ -227,28 +226,38 @@ TEST_F(IpmxSrTest, NtpFloorsAndRoundsBackToRtpTimestampAtEveryPhase) {
   }
 }
 
-TEST_F(IpmxSrTest, CountsReportFramesBeforeThisOne) {
-  ut_sr_set_pkt_info(ctx_, kPktTypeNormal, kSt20HdrLen + 1200, 10);
+/* RFC 3550 section 6.4.1 counts what the sender transmitted: the SR reads the leg's
+ * port counters, octets less the Ethernet, IPv4, UDP and RTP headers of each packet */
+TEST_F(IpmxSrTest, CountsAreThePortCountersLessHeaders) {
   ASSERT_NO_FATAL_FAILURE(Attach());
-  for (uint32_t i = 0; i < 3; i++) ut_sr_frame(ctx_, kPortP, kTaiNs, kRtpTs + i, false);
+  ut_sr_set_port_stats(ctx_, kPortP, 10, 10ull * (kRtpPayloadOverhead + 1200));
+  ut_sr_frame(ctx_, kPortP, kTaiNs, kRtpTs, false);
   std::vector<uint8_t> rtcp = LastRtcp();
   ASSERT_GE(rtcp.size(), 28u);
-  EXPECT_EQ(Be32(&rtcp[20]), 2u * 10);
-  EXPECT_EQ(Be32(&rtcp[24]), 2u * 10 * (kSt20HdrLen + 1200 - kRtpPayloadOverhead));
+  EXPECT_EQ(Be32(&rtcp[20]), 10u);
+  EXPECT_EQ(Be32(&rtcp[24]), 10u * 1200);
 }
 
-TEST_F(IpmxSrTest, CountsWrapAt32Bits) {
-  ut_sr_set_pkt_info(ctx_, kPktTypeNormal, kRtpPayloadOverhead + 1, 0x80000000u);
+/* the packet 0 burst after an SR is counted in the next one, the SR itself never */
+TEST_F(IpmxSrTest, CountsAddThePacketsSentSinceTheLastSr) {
   ASSERT_NO_FATAL_FAILURE(Attach());
   for (uint32_t i = 0; i < 3; i++) ut_sr_frame(ctx_, kPortP, kTaiNs, kRtpTs + i, false);
   std::vector<uint8_t> rtcp = LastRtcp();
   ASSERT_GE(rtcp.size(), 28u);
-  EXPECT_EQ(Be32(&rtcp[20]), 0u);
-  EXPECT_EQ(Be32(&rtcp[24]), 0u);
-  ut_sr_frame(ctx_, kPortP, kTaiNs, kRtpTs + 3, false);
-  rtcp = LastRtcp();
-  EXPECT_EQ(Be32(&rtcp[20]), 0x80000000u);
-  EXPECT_EQ(Be32(&rtcp[24]), 0x80000000u);
+  EXPECT_EQ(Be32(&rtcp[20]), 2u);
+  EXPECT_EQ(Be32(&rtcp[24]), 2u * (UT_SR_MEDIA_PKT_LEN - kRtpPayloadOverhead));
+}
+
+/* the 64 bit port counters go on the wire mod 2^32, as RFC 3550 section 6.4.1 wraps */
+TEST_F(IpmxSrTest, CountsTruncateTo32Bits) {
+  constexpr uint64_t kPkts = 0x100000005ull;
+  ASSERT_NO_FATAL_FAILURE(Attach());
+  ut_sr_set_port_stats(ctx_, kPortP, kPkts, kPkts * kRtpPayloadOverhead + 0x300000007ull);
+  ut_sr_frame(ctx_, kPortP, kTaiNs, kRtpTs, false);
+  std::vector<uint8_t> rtcp = LastRtcp();
+  ASSERT_GE(rtcp.size(), 28u);
+  EXPECT_EQ(Be32(&rtcp[20]), 5u);
+  EXPECT_EQ(Be32(&rtcp[24]), 7u);
 }
 
 TEST_F(IpmxSrTest, OneSrPerFrameEvenWithARepeatedRtpTimestamp) {
@@ -529,7 +538,6 @@ TEST_F(IpmxSrRedundantTest, CnameOfEachLegIsItsSourceIp) {
 /* one stream on two legs: SSRC, NTP and RTP timestamps, packet and octet counts and the
  * whole Info Block are the same on both legs, frame after frame */
 TEST_F(IpmxSrRedundantTest, BothLegsShareSsrcTimestampsCountsAndInfoBlock) {
-  ut_sr_set_pkt_info(ctx_, kPktTypeNormal, kSt20HdrLen + 1200, 10);
   ASSERT_NO_FATAL_FAILURE(Attach());
   for (uint32_t i = 0; i < 3; i++) {
     ut_sr_frame(ctx_, kPortP, kTaiNs + i * 16683333ull, kRtpTs + i * 1501, false);
@@ -538,8 +546,26 @@ TEST_F(IpmxSrRedundantTest, BothLegsShareSsrcTimestampsCountsAndInfoBlock) {
     ASSERT_EQ(p.size(), kSdesOffset);
     EXPECT_EQ(p, SharedPart(kPortR)) << "frame " << i;
     EXPECT_EQ(Be32(&p[4]), kSsrc);
-    EXPECT_EQ(Be32(&p[20]), i * 10);
+    EXPECT_EQ(Be32(&p[20]), i);
   }
+}
+
+/* each leg is its own RTP stream (RFC 3550 section 6.4.1): its SR reads its own port's
+ * counters, not the other leg's */
+TEST_F(IpmxSrRedundantTest, EachLegCountsFromItsOwnPortCounters) {
+  ASSERT_NO_FATAL_FAILURE(Attach());
+  ut_sr_set_port_stats(ctx_, kPortP, 100, 100 * kRtpPayloadOverhead + 1000);
+  ut_sr_set_port_stats(ctx_, kPortR, 98, 98 * kRtpPayloadOverhead + 980);
+  ut_sr_frame(ctx_, kPortP, kTaiNs, kRtpTs, false);
+  ut_sr_frame(ctx_, kPortR, kTaiNs, kRtpTs, false);
+  std::vector<uint8_t> p = SharedPart(kPortP);
+  std::vector<uint8_t> r = SharedPart(kPortR);
+  ASSERT_EQ(p.size(), kSdesOffset);
+  ASSERT_EQ(r.size(), kSdesOffset);
+  EXPECT_EQ(Be32(&p[20]), 100u);
+  EXPECT_EQ(Be32(&p[24]), 1000u);
+  EXPECT_EQ(Be32(&r[20]), 98u);
+  EXPECT_EQ(Be32(&r[24]), 980u);
 }
 
 /*

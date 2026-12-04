@@ -8,7 +8,8 @@
  * section 8.8.2, VSF TP-10-1 13.3b). An armed RL pre-arm queues the SR's shaper time
  * fewer pads so packet 0 keeps its launch; the unarmed warm-up, a whole trs a pad,
  * is left as is and packet 0 goes the SR's shaper time later. A late entry's tail burst
- * carries the SR between its pads and packet 0.
+ * carries the SR between its pads and packet 0. Whatever the NIC takes of the previous
+ * frame before the SR, retries included, is in the SR's counts.
  *
  * Run: ./build_unit/tests/unit/UnitTest --gtest_filter='IpmxSrTrs*'
  */
@@ -32,6 +33,12 @@ constexpr uint64_t kTarget = 1050000;
 constexpr uint64_t kLate = 1060000;
 constexpr long double kTrs = 1000.0L;
 constexpr int kFineTrim = 8;
+/* Ethernet, IPv4, UDP and the 12 octet RTP fixed header, not RTP payload */
+constexpr uint32_t kRtpPayloadOverhead = 54;
+
+uint32_t Be32(const uint8_t* p) {
+  return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
 
 /* a wire entry as a short code: P<idx>, S for an SR, D for a pad */
 std::string Code(const struct ut_sr_wire& w) {
@@ -97,6 +104,33 @@ TEST_F(IpmxSrTrsTest, RlOverdueBoundaryBulkStillOrdersAndCountsLate) {
   ut_sr_call_rl(ctx_);
   EXPECT_EQ(Wire(), (Codes{"P8", "P9", "S", "P0", "P1"}));
   EXPECT_EQ(Late(), 1u);
+}
+
+/* The RL bulk that dequeues packet 0 behind the previous frame's tail: a NIC that
+ * refuses the tail leaves it in inflight2 after packet 0's SR is built. It goes out
+ * before the SR, so the SR counts it (RFC 3550 section 6.4.1, the packets sent). */
+TEST_F(IpmxSrTrsTest, RlTailRetriedAfterPacket0DequeueIsInTheSrCounts) {
+  ut_sr_trs_setup(ctx_, 4, kTrs, 0);
+  for (uint32_t idx : {8u, 9u})
+    ASSERT_EQ(ut_sr_trs_enqueue(ctx_, idx, kRtpTs - 1501, 0), 0);
+  for (uint32_t idx : {0u, 1u})
+    ASSERT_EQ(ut_sr_trs_enqueue(ctx_, idx, kRtpTs, kTarget), 0);
+  ut_sr_set_now(ctx_, kEarly);
+  ut_sr_set_refuse(ctx_, UT_SR_WIRE_PKT, true);
+  ut_sr_call_rl(ctx_);
+  EXPECT_EQ(Wire(), Codes{});
+  ut_sr_set_refuse(ctx_, UT_SR_WIRE_PKT, false);
+  ut_sr_call_rl(ctx_);
+  EXPECT_EQ(Wire(), (Codes{"P8", "P9"}));
+
+  ut_sr_set_now(ctx_, kTarget);
+  for (int i = 0; i < 4; i++) ut_sr_call_rl(ctx_);
+  EXPECT_EQ(Wire(), (Codes{"P8", "P9", "S", "P0", "P1"}));
+  uint8_t sr[UT_SR_PKT_MAX];
+  ASSERT_GE(ut_sr_last_sr(ctx_, sr), UT_SR_UDP_HDR_LEN + 28);
+  const uint8_t* rtcp = sr + UT_SR_UDP_HDR_LEN;
+  EXPECT_EQ(Be32(&rtcp[20]), 2u);
+  EXPECT_EQ(Be32(&rtcp[24]), 2u * (UT_SR_MEDIA_PKT_LEN - kRtpPayloadOverhead));
 }
 
 /* the pad bytes an armed RL pre-arm queues ahead of packet 0 */
