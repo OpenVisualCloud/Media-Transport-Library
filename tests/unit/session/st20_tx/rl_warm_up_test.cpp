@@ -70,11 +70,11 @@ class St20TxRlWarmUpTest : public ::testing::Test {
     ut_trs_enqueue_first_pkt(ctx_, kStallTargetTsc);
     ut_trs_set_burst_stall(ctx_, call, stall_ns, after_doorbell);
 
-    ut_trs_call_rl_tasklet(ctx_);
-    ut_trs_call_rl_tasklet(ctx_);
+    ut_trs_call_rl_burst(ctx_);
+    ut_trs_call_rl_burst(ctx_);
     queued_by_pre_arm_ = ut_trs_real_send_count(ctx_);
     ut_trs_set_mock_tsc_script(ctx_, at_target, 1);
-    ut_trs_call_rl_tasklet(ctx_);
+    ut_trs_call_rl_burst(ctx_);
   }
 
   /* packet 0 on the plan: at its target, or later by less than one fine trim */
@@ -158,8 +158,8 @@ TEST_F(St20TxRlWarmUpTest, NominalPlanDoesNotQueueRealPacketBeforeTarget) {
   ut_trs_set_mock_tsc_script(ctx_, warmup_script, 32);
   ut_trs_enqueue_first_pkt(ctx_, kTargetTsc);
 
-  ut_trs_call_rl_tasklet(ctx_);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
+  ut_trs_call_rl_burst(ctx_);
 
   EXPECT_EQ(kTargetTsc, ut_trs_target_tsc(ctx_));
   EXPECT_EQ(10u, ut_trs_burst_call_count(ctx_));
@@ -167,7 +167,7 @@ TEST_F(St20TxRlWarmUpTest, NominalPlanDoesNotQueueRealPacketBeforeTarget) {
 
   const uint64_t target_script[] = {kTargetTsc, kTargetTsc};
   ut_trs_set_mock_tsc_script(ctx_, target_script, 2);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
 
   EXPECT_EQ(11u, ut_trs_burst_call_count(ctx_));
   EXPECT_EQ(1u, ut_trs_real_send_count(ctx_));
@@ -185,7 +185,7 @@ TEST_F(St20TxRlWarmUpTest, AlreadyLateTargetQueuesRealPacketImmediately) {
   ut_trs_set_mock_tsc_script(ctx_, script, 4);
   ut_trs_enqueue_first_pkt(ctx_, kTargetTsc);
 
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
 
   EXPECT_EQ(0u, ut_trs_pad_send_count(ctx_));
   EXPECT_EQ(1u, ut_trs_burst_call_count(ctx_));
@@ -203,8 +203,8 @@ TEST_F(St20TxRlWarmUpTest, ZeroWarmPacketsWaitsDirectlyForTarget) {
   ut_trs_set_mock_tsc_script(ctx_, early_script, 4);
   ut_trs_enqueue_first_pkt(ctx_, kTargetTsc);
 
-  ut_trs_call_rl_tasklet(ctx_);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
+  ut_trs_call_rl_burst(ctx_);
 
   EXPECT_EQ(0u, ut_trs_pad_send_count(ctx_));
   EXPECT_EQ(0u, ut_trs_burst_call_count(ctx_));
@@ -212,7 +212,7 @@ TEST_F(St20TxRlWarmUpTest, ZeroWarmPacketsWaitsDirectlyForTarget) {
 
   const uint64_t target_script[] = {kTargetTsc, kTargetTsc, kTargetTsc};
   ut_trs_set_mock_tsc_script(ctx_, target_script, 3);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
 
   EXPECT_EQ(1u, ut_trs_burst_call_count(ctx_));
   EXPECT_EQ(1u, ut_trs_real_send_count(ctx_));
@@ -231,20 +231,20 @@ TEST_F(St20TxRlWarmUpTest, StateResetsForNextFrame) {
   std::fill(std::begin(warmup_script), std::end(warmup_script), kFirstWarmupTsc);
   ut_trs_set_mock_tsc_script(ctx_, warmup_script, 16);
   ut_trs_enqueue_first_pkt(ctx_, kFirstTargetTsc);
-  ut_trs_call_rl_tasklet(ctx_);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
+  ut_trs_call_rl_burst(ctx_);
   const uint64_t first_target_script[] = {kFirstTargetTsc, kFirstTargetTsc};
   ut_trs_set_mock_tsc_script(ctx_, first_target_script, 2);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
 
   std::fill(std::begin(warmup_script), std::end(warmup_script), kSecondWarmupTsc);
   ut_trs_set_mock_tsc_script(ctx_, warmup_script, 16);
   ut_trs_enqueue_first_pkt(ctx_, kSecondTargetTsc);
-  ut_trs_call_rl_tasklet(ctx_);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
+  ut_trs_call_rl_burst(ctx_);
   const uint64_t second_target_script[] = {kSecondTargetTsc, kSecondTargetTsc};
   ut_trs_set_mock_tsc_script(ctx_, second_target_script, 2);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
 
   EXPECT_EQ(2u, ut_trs_pad_send_count(ctx_));
   EXPECT_EQ(4u, ut_trs_burst_call_count(ctx_));
@@ -270,11 +270,11 @@ TEST_F(St20TxRlWarmUpTest, FailedPadsRetryBeforeTargetWhileRealPacketWaits) {
   ut_trs_set_hang_detect_thresh_ns(ctx_, UINT64_MAX);
   ut_trs_set_mock_tsc_script(ctx_, initial_script, 1);
   ut_trs_enqueue_first_pkt(ctx_, kTargetTsc);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
 
   ut_trs_set_burst_force_fail(ctx_, true);
   ut_trs_set_mock_tsc_script(ctx_, warmup_script, 8);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
 
   ASSERT_EQ(2u, ut_trs_pad_inflight_num(ctx_));
   ASSERT_EQ(3u, ut_trs_pad_refcnt(ctx_));
@@ -283,7 +283,7 @@ TEST_F(St20TxRlWarmUpTest, FailedPadsRetryBeforeTargetWhileRealPacketWaits) {
 
   ut_trs_set_burst_force_fail(ctx_, false);
   ut_trs_set_mock_tsc_script(ctx_, before_target_script, 4);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
 
   EXPECT_EQ(0u, ut_trs_pad_inflight_num(ctx_));
   EXPECT_EQ(1u, ut_trs_pad_refcnt(ctx_));
@@ -293,7 +293,7 @@ TEST_F(St20TxRlWarmUpTest, FailedPadsRetryBeforeTargetWhileRealPacketWaits) {
   EXPECT_EQ(0u, ut_trs_real_send_count(ctx_));
 
   ut_trs_set_mock_tsc_script(ctx_, target_script, 2);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
 
   EXPECT_EQ(1u, ut_trs_real_send_count(ctx_));
   EXPECT_EQ(kTargetTsc, ut_trs_last_real_send_tsc(ctx_));
@@ -308,7 +308,7 @@ TEST_F(St20TxRlWarmUpTest, EmptyClockScriptAdvancesMonotonically) {
 TEST_F(St20TxRlWarmUpTest, NoPlanPadRetryStaysOnePadPerBurst) {
   ut_trs_set_pad_inflight_num(ctx_, 3);
 
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
 
   EXPECT_EQ(2u, ut_trs_burst_call_count(ctx_));
   EXPECT_EQ(2u, ut_trs_pad_send_count(ctx_));
@@ -328,8 +328,8 @@ TEST_F(St20TxRlWarmUpTest, PreArmHandsRealPacketOverBehindThePads) {
   ut_trs_set_mock_tsc_script(ctx_, warmup_script, 32);
   ut_trs_enqueue_first_pkt(ctx_, kTargetTsc);
 
-  ut_trs_call_rl_tasklet(ctx_);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
+  ut_trs_call_rl_burst(ctx_);
 
   /* 30 us to the target: 30 whole pads */
   EXPECT_EQ(1u, ut_trs_real_send_count(ctx_));
@@ -475,10 +475,10 @@ class St20TxRlFastClockTest : public St20TxRlWarmUpTest {
     Apply();
     ut_trs_set_mock_tsc_script(ctx_, script, 7);
     ut_trs_enqueue_first_pkt(ctx_, kTargetTsc);
-    ut_trs_call_rl_tasklet(ctx_);
-    ut_trs_call_rl_tasklet(ctx_);
+    ut_trs_call_rl_burst(ctx_);
+    ut_trs_call_rl_burst(ctx_);
     ut_trs_set_mock_tsc_script(ctx_, at_target, 1);
-    ut_trs_call_rl_tasklet(ctx_);
+    ut_trs_call_rl_burst(ctx_);
     return ut_trs_modeled_launch_tsc(ctx_, kPortP) - kTargetTsc;
   }
 
@@ -535,10 +535,10 @@ TEST_F(St20TxRlFastClockTest, LateEntryShortOfTheTrimPadsHoldsPacket0ToItsTarget
     Apply();
     ut_trs_set_mock_tsc_script(ctx_, entry, 1);
     ut_trs_enqueue_first_pkt(ctx_, kTargetTsc);
-    ut_trs_call_rl_tasklet(ctx_);
-    ut_trs_call_rl_tasklet(ctx_);
+    ut_trs_call_rl_burst(ctx_);
+    ut_trs_call_rl_burst(ctx_);
     ut_trs_set_mock_tsc_script(ctx_, at_target, 1);
-    ut_trs_call_rl_tasklet(ctx_);
+    ut_trs_call_rl_burst(ctx_);
 
     long double late = ut_trs_modeled_launch_tsc(ctx_, kPortP) - kTargetTsc;
     EXPECT_EQ(0u, ut_trs_pad_send_count(ctx_)) << "gap " << gap << " late " << late;
@@ -574,9 +574,9 @@ TEST_F(St20TxRlFastClockTest, LateEntryTailCutsFromItsOwnReadElseHolds) {
       ut_trs_set_sch_schedule_ns(ctx_, kScheduleNs);
       ut_trs_set_mock_tsc_script(ctx_, entry, 1);
       ut_trs_enqueue_first_pkt(ctx_, kTargetTsc);
-      ut_trs_call_rl_tasklet(ctx_);
+      ut_trs_call_rl_burst(ctx_);
       ut_trs_set_cpu_stalls(ctx_, stall_at, stall_ns, 1);
-      const int pending = ut_trs_call_rl_tasklet(ctx_);
+      const int pending = ut_trs_call_rl_burst(ctx_);
       if (!ut_trs_real_send_count(ctx_) && ut_trs_last_tsc(ctx_) < kTargetTsc) {
         /* the scheduler stays for a target nearer than mt_sch_schedule_ns() */
         EXPECT_EQ(MTL_TASKLET_HAS_PENDING, pending) << what;
@@ -584,7 +584,7 @@ TEST_F(St20TxRlFastClockTest, LateEntryTailCutsFromItsOwnReadElseHolds) {
             << what;
       }
       ut_trs_set_mock_tsc_script(ctx_, at_target, 1);
-      ut_trs_call_rl_tasklet(ctx_);
+      ut_trs_call_rl_burst(ctx_);
 
       long double late = ut_trs_modeled_launch_tsc(ctx_, kPortP) - kTargetTsc;
       EXPECT_GE(late, 0) << what;
@@ -611,12 +611,12 @@ TEST_F(St20TxRlFastClockTest, TailHeldAsItsTargetPassesSendsPacket0Now) {
   ut_trs_set_absorb(ctx_, kPortP, absorb_);
   ut_trs_set_mock_tsc_script(ctx_, entry, 1);
   ut_trs_enqueue_first_pkt(ctx_, kTargetTsc);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
   ASSERT_EQ(1u, ut_trs_inflight_num(ctx_));
   ut_trs_set_rl_state_port(ctx_, kPortP, 0);
   ut_trs_set_rl_tail(ctx_, kTargetTsc - 1.5L * drain_);
   ut_trs_set_mock_tsc_script(ctx_, tail_read, 1);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
 
   EXPECT_EQ(0u, ut_trs_pad_send_count(ctx_));
   ASSERT_EQ(1u, ut_trs_real_send_count(ctx_))
@@ -635,13 +635,13 @@ TEST_F(St20TxRlFastClockTest, TailShortOfTheLastBurstHoldsPacket0) {
   ut_trs_set_absorb(ctx_, kPortP, absorb_);
   ut_trs_set_mock_tsc_script(ctx_, entry, 1);
   ut_trs_enqueue_first_pkt(ctx_, kTargetTsc);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
   ASSERT_EQ(1u, ut_trs_inflight_num(ctx_));
   ut_trs_set_rl_state_port(ctx_, kPortP, 0);
   ut_trs_set_rl_tail(ctx_, kTargetTsc - gap - credit_);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
   ut_trs_set_mock_tsc_script(ctx_, at_target, 1);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
 
   ASSERT_EQ(1u, ut_trs_real_send_count(ctx_));
   EXPECT_GE(ut_trs_modeled_launch_tsc(ctx_, kPortP), kTargetTsc);
@@ -664,10 +664,10 @@ TEST_F(St20TxRlFastClockTest, LateEntryShortOfTheTrimPadsLandsWithinAPad) {
     ut_trs_set_absorb(ctx_, kPortP, absorb_);
     ut_trs_set_mock_tsc_script(ctx_, entry, 1);
     ut_trs_enqueue_first_pkt(ctx_, kTargetTsc);
-    ut_trs_call_rl_tasklet(ctx_);
-    ut_trs_call_rl_tasklet(ctx_);
+    ut_trs_call_rl_burst(ctx_);
+    ut_trs_call_rl_burst(ctx_);
     ut_trs_set_mock_tsc_script(ctx_, round_late, 1);
-    ut_trs_call_rl_tasklet(ctx_);
+    ut_trs_call_rl_burst(ctx_);
 
     long double late = ut_trs_modeled_launch_tsc(ctx_, kPortP) - kTargetTsc;
     EXPECT_GE(late, 0) << "gap " << gap;
@@ -697,8 +697,8 @@ TEST_F(St20TxRlFastClockTest, LateEntryBehindTailPadsIsJudgedAsALateEntry) {
         ut_trs_set_burst_stall(ctx_, tail_call, gap + budget_ + (uint64_t)drain_, false);
       ut_trs_set_mock_tsc_script(ctx_, entry, 1);
       ut_trs_enqueue_first_pkt(ctx_, kTargetTsc);
-      ut_trs_call_rl_tasklet(ctx_);
-      ut_trs_call_rl_tasklet(ctx_);
+      ut_trs_call_rl_burst(ctx_);
+      ut_trs_call_rl_burst(ctx_);
       tail_call = ut_trs_burst_call_count(ctx_);
 
       const ut_trs_rl_stat st = ut_trs_get_rl_stat(ctx_);
@@ -740,13 +740,13 @@ TEST_F(St20TxRlFastClockTest, StalledTailCallWithinTheBudgetFlagsNoFrame) {
     if (stalled) ut_trs_set_burst_stall(ctx_, tail_call, kStallNs, false);
     ut_trs_set_mock_tsc_script(ctx_, entry, 1);
     ut_trs_enqueue_first_pkt(ctx_, kTargetTsc);
-    ut_trs_call_rl_tasklet(ctx_);
-    ut_trs_call_rl_tasklet(ctx_);
+    ut_trs_call_rl_burst(ctx_);
+    ut_trs_call_rl_burst(ctx_);
     tail_call = ut_trs_burst_call_count(ctx_);
     ASSERT_EQ(1u, ut_trs_real_send_count(ctx_));
     ASSERT_EQ(1u, ut_trs_mixed_calls(ctx_));
     ut_trs_enqueue_mid_pkt(ctx_);
-    ut_trs_call_rl_tasklet(ctx_);
+    ut_trs_call_rl_burst(ctx_);
     ASSERT_EQ(2u, ut_trs_real_send_count(ctx_));
 
     const ut_trs_rl_stat st = ut_trs_get_rl_stat(ctx_);
@@ -793,10 +793,10 @@ TEST_F(St20TxRlFastClockTest, LateEntryTheSizingReadFindsIsJudgedAsOne) {
       ut_trs_set_absorb(ctx_, kPortP, absorb_);
       ut_trs_set_mock_tsc_script(ctx_, script, 5);
       ut_trs_enqueue_first_pkt(ctx_, kTargetTsc);
-      ut_trs_call_rl_tasklet(ctx_);
-      ut_trs_call_rl_tasklet(ctx_);
+      ut_trs_call_rl_burst(ctx_);
+      ut_trs_call_rl_burst(ctx_);
       ut_trs_set_mock_tsc_script(ctx_, at_target, 1);
-      ut_trs_call_rl_tasklet(ctx_);
+      ut_trs_call_rl_burst(ctx_);
 
       const long double late = ut_trs_modeled_launch_tsc(ctx_, kPortP) - kTargetTsc;
       const std::string what = std::string(uhd ? "2160p" : "720p") + " gap " +
@@ -933,7 +933,7 @@ TEST_F(St20TxRlWarmUpTest, RefusedCutPadsRetryWithoutLeaking) {
   ASSERT_EQ(1u, ut_trs_trim_pad_refcnt(ctx_, 1));
 
   ut_trs_set_burst_force_fail(ctx_, false);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
 
   EXPECT_EQ(0u, ut_trs_pad_inflight_num(ctx_));
   EXPECT_EQ(1u, ut_trs_pad_refcnt(ctx_));
@@ -993,10 +993,10 @@ TEST_F(St20TxRlWarmUpTest, JitteredBatchesStillRecalculate) {
   ut_trs_set_mock_tsc_script(ctx_, script, 8);
   ut_trs_enqueue_first_pkt(ctx_, kTargetTsc);
 
-  ut_trs_call_rl_tasklet(ctx_);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
+  ut_trs_call_rl_burst(ctx_);
   ut_trs_set_mock_tsc_script(ctx_, at_target, 1);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
 
   EXPECT_GT(ut_trs_stat_recalculate_warmup(ctx_), 0u);
   EXPECT_EQ(3u, ut_trs_pad_send_count(ctx_));
@@ -1052,7 +1052,7 @@ TEST_F(St20TxRlWarmUpTest, PartiallyAcceptedBatchesRetryInBatches) {
   uint32_t bursts = ut_trs_burst_call_count(ctx_);
 
   ut_trs_set_burst_accept_limit(ctx_, 0);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
 
   EXPECT_EQ(bursts + 1, ut_trs_burst_call_count(ctx_));
   EXPECT_EQ(0u, ut_trs_pad_inflight_num(ctx_));
@@ -1132,17 +1132,17 @@ TEST_F(St20TxRlWarmUpTest, GapBeyondWindowFallsBackToHold) {
   ut_trs_set_warm_pkts_cap(ctx_, 10);
   ut_trs_set_mock_tsc_script(ctx_, initial_script, 1);
   ut_trs_enqueue_first_pkt(ctx_, kTargetTsc);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
 
   ut_trs_set_mock_tsc_script(ctx_, early_script, 4);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
 
   EXPECT_EQ(1u, ut_trs_stat_troffset_mismatch(ctx_));
   EXPECT_EQ(0u, ut_trs_pad_send_count(ctx_));
   EXPECT_EQ(0u, ut_trs_real_send_count(ctx_));
 
   ut_trs_set_mock_tsc_script(ctx_, target_script, 3);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
 
   EXPECT_EQ(1u, ut_trs_real_send_count(ctx_));
   EXPECT_EQ(kTargetTsc, ut_trs_last_real_send_tsc(ctx_));
@@ -1210,15 +1210,15 @@ TEST_F(St20TxRlWarmUpTest, PreArmStateResetsForNextFrame) {
   std::fill(std::begin(warmup_script), std::end(warmup_script), kFirstWarmupTsc);
   ut_trs_set_mock_tsc_script(ctx_, warmup_script, 16);
   ut_trs_enqueue_first_pkt(ctx_, kFirstTargetTsc);
-  ut_trs_call_rl_tasklet(ctx_);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
+  ut_trs_call_rl_burst(ctx_);
 
   ut_trs_clear_train(ctx_);
   std::fill(std::begin(warmup_script), std::end(warmup_script), kSecondWarmupTsc);
   ut_trs_set_mock_tsc_script(ctx_, warmup_script, 16);
   ut_trs_enqueue_first_pkt(ctx_, kSecondTargetTsc);
-  ut_trs_call_rl_tasklet(ctx_);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
+  ut_trs_call_rl_burst(ctx_);
 
   /* 27 us to each target: the 27 trim_pads, enough for any cut, one burst a frame */
   EXPECT_EQ(54u, ut_trs_pad_send_count(ctx_));
@@ -1249,11 +1249,11 @@ TEST_F(St20TxRlWarmUpTest, RefusedPadsOfAnIdleShaperAreDroppedNotRetried) {
   ut_trs_set_hang_detect_thresh_ns(ctx_, UINT64_MAX);
   ut_trs_set_mock_tsc_script(ctx_, initial_script, 1);
   ut_trs_enqueue_first_pkt(ctx_, kTargetTsc);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
 
   ut_trs_set_burst_force_fail(ctx_, true);
   ut_trs_set_mock_tsc_script(ctx_, warmup_script, 8);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
 
   /* 28 us to the target: 28 pads */
   ASSERT_EQ(28u, ut_trs_pad_inflight_num(ctx_));
@@ -1263,7 +1263,7 @@ TEST_F(St20TxRlWarmUpTest, RefusedPadsOfAnIdleShaperAreDroppedNotRetried) {
 
   ut_trs_set_burst_force_fail(ctx_, false);
   ut_trs_set_mock_tsc_script(ctx_, before_target_script, 4);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
 
   EXPECT_EQ(0u, ut_trs_pad_inflight_num(ctx_));
   EXPECT_EQ(1u, ut_trs_pad_refcnt(ctx_));
@@ -1271,7 +1271,7 @@ TEST_F(St20TxRlWarmUpTest, RefusedPadsOfAnIdleShaperAreDroppedNotRetried) {
   EXPECT_EQ(0u, ut_trs_real_send_count(ctx_));
 
   ut_trs_set_mock_tsc_script(ctx_, at_target, 1);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
   EXPECT_EQ(1u, ut_trs_real_send_count(ctx_));
   EXPECT_EQ(kTargetTsc, ut_trs_modeled_launch_tsc(ctx_, kPortP));
 }

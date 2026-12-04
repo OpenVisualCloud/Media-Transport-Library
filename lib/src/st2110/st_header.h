@@ -396,9 +396,10 @@ struct st_tx_video_session_impl {
 
   struct st_tx_video_pacing pacing;
   enum st21_tx_pacing_way pacing_way[MTL_SESSION_PORT_MAX];
-  int (*pacing_tasklet_func[MTL_SESSION_PORT_MAX])(struct mtl_main_impl* impl,
-                                                   struct st_tx_video_session_impl* s,
-                                                   enum mtl_session_port s_port);
+  /* the pacing a port's visit runs, set by st_video_trs_select_pacing_burst() */
+  int (*pacing_burst[MTL_SESSION_PORT_MAX])(struct mtl_main_impl* impl,
+                                            struct st_tx_video_session_impl* s,
+                                            enum mtl_session_port s_port);
 
   struct st_vsync_info vsync;
   bool second_field;
@@ -463,6 +464,7 @@ struct st_tx_video_session_impl {
   struct st_tx_video_reclaim reclaim;
   uint16_t st20_frame_lines_ready;
   bool st20_frame_lines_waited; /* this frame waited for the app's lines */
+  bool stamp_all; /* the builder stamps every pkt, set by tv_init_stamp_all() */
 
   struct st20_pgroup st20_pg;
   struct st_fps_timing fps_tm;
@@ -522,6 +524,8 @@ struct st_tx_video_session_impl {
    * reset: an app thread, or a session callback on the scheduler's thread. */
   rte_spinlock_t stat_reset_lock;
   struct st20_tx_user_stats stat_api_base;
+  /* the burst a session visit runs, set at attach by tv_select_build_burst() */
+  int (*build_burst)(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s);
 
   /* cold, read once a frame, so it sits last, off the hot cache lines */
   struct st_tx_video_rl_plan rl_plan[MTL_SESSION_PORT_MAX];
@@ -726,7 +730,6 @@ struct st_rx_video_session_impl {
   int socket_id;
   bool attached;
   struct st_rx_video_sessions_mgr* parent;
-  struct st_rx_session_priv priv[MTL_SESSION_PORT_MAX];
   uint16_t rx_burst_size;
   uint16_t cur_succ_burst_cnt;
   bool in_continuous_burst[MTL_SESSION_PORT_MAX];
@@ -829,8 +832,9 @@ struct st_rx_video_session_impl {
   float sim_loss_rate;
   uint16_t burst_loss_cnt;
 
-  int (*pkt_handler)(struct st_rx_video_session_impl* s, struct rte_mbuf* mbuf,
-                     enum mtl_session_port s_port, bool ctrl_thread);
+  /* set by rv_select_handle_burst() at attach and on every detect status change */
+  int (*handle_burst)(struct st_rx_video_session_impl* s, struct rte_mbuf** mbuf,
+                      uint16_t nb, enum mtl_session_port s_port, bool slot_owner);
 
   /* if enable the parser for the st2110-21 timing */
   bool enable_timing_parser;

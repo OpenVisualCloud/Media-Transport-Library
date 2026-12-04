@@ -97,11 +97,11 @@ TEST_F(St20RxDmaTest, TaskletDrainClearsTimedOutFlush) {
   ASSERT_EQ(ut20_dma_flush_timeouts(ctx_), 1u);
 
   ut20_dma_set_stalled(ctx_, false);
-  ut20_rx_tasklet_pass(ctx_);
+  ut20_session_visit(ctx_);
   ASSERT_EQ(frames_received(), 1);
 
   feed_full(t0 + quarter_wrap, MTL_SESSION_PORT_P);
-  ut20_rx_tasklet_pass(ctx_);
+  ut20_session_visit(ctx_);
   ASSERT_EQ(frames_received(), 2);
 
   const uint32_t straddled = t0 + 2 * quarter_wrap + 1000;

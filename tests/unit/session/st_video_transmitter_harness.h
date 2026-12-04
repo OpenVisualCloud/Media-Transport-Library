@@ -179,11 +179,11 @@ void ut_trs_set_stat_trs_ret_code(ut_trs_ctx* ctx, int ret);
 void ut_trs_set_queue_port(ut_trs_ctx* ctx, int port, bool present);
 int ut_trs_get_stat_pkts_burst(const ut_trs_ctx* ctx);
 
-uint16_t ut_trs_call_burst_pad(ut_trs_ctx* ctx);
-/* one pad through video_trs_burst(), the TSC, TSN and PTP pacing path */
-uint16_t ut_trs_call_burst(ut_trs_ctx* ctx);
-/* packet 0 of a frame, stamped tsc, through video_trs_burst() */
-uint16_t ut_trs_call_burst_pkt0(ut_trs_ctx* ctx, uint64_t tsc);
+uint16_t ut_trs_call_xmit_pads(ut_trs_ctx* ctx);
+/* one pad through video_trs_xmit(), the TSC, TSN and PTP pacing path */
+uint16_t ut_trs_call_xmit(ut_trs_ctx* ctx);
+/* packet 0 of a frame, stamped tsc, through video_trs_xmit() */
+uint16_t ut_trs_call_xmit_pkt0(ut_trs_ctx* ctx, uint64_t tsc);
 /* Burst call i takes d_ns[i % n] of mock time before its doorbell, and the tsc read
  * after its return stamp, or the tasklet's return, g_ns[i % n] more; n 0: none. */
 void ut_trs_set_burst_cost(ut_trs_ctx* ctx, const uint64_t* d_ns, const uint64_t* g_ns,
@@ -196,11 +196,11 @@ void ut_trs_advance_mock_tsc(ut_trs_ctx* ctx, uint64_t ns);
 void ut_trs_set_cpu_stalls(ut_trs_ctx* ctx, const uint64_t* at_tsc, const uint64_t* ns,
                            int n);
 /* one visit of the RL tasklet, a transmitter call of its own */
-int ut_trs_call_rl_tasklet(ut_trs_ctx* ctx);
+int ut_trs_call_rl_burst(ut_trs_ctx* ctx);
 /* one visit of the launch time (TSN) tasklet, and of the PTP one */
-int ut_trs_call_launch_time_tasklet(ut_trs_ctx* ctx);
-int ut_trs_call_ptp_tasklet(ut_trs_ctx* ctx);
-/* the next ut_trs_call_rl_tasklet() visits the port lag_ns after its call began */
+int ut_trs_call_tsn_burst(ut_trs_ctx* ctx);
+int ut_trs_call_ptp_burst(ut_trs_ctx* ctx);
+/* the next ut_trs_call_rl_burst() visits the port lag_ns after its call began */
 void ut_trs_set_visit_lag_ns(ut_trs_ctx* ctx, uint64_t lag_ns);
 /* a call carrying pads then pkts takes n of them, 0 all */
 void ut_trs_set_mixed_accept(ut_trs_ctx* ctx, uint16_t n);
@@ -266,6 +266,30 @@ uint32_t ut_trs_stream_cinst_max(const ut_trs_ctx* ctx);
 uint64_t ut_trs_stream_pkts_left(const ut_trs_ctx* ctx);
 /* the link flag, and the wire: down, what the NIC queue holds never leaves */
 void ut_trs_stream_link(ut_trs_ctx* ctx, bool up);
+/* a bulk of n stream pkts into the ring, pkt i of index idx[i], its TSC and PTP stamps
+ * both stamp */
+int ut_trs_enqueue_stream_bulk(ut_trs_ctx* ctx, const uint32_t* idx, int n,
+                               uint64_t stamp);
+/* one visit of port P's pacing burst, as st_video_trs_select_pacing_burst() picks it for
+ * the st21_tx_pacing_way way */
+int ut_trs_call_way_burst(ut_trs_ctx* ctx, int way);
+uint64_t ut_trs_stat_pkts_burst_dummy(const ut_trs_ctx* ctx);
+/* Steps of a random stream through port P's pacing burst of way: the builder adds
+ * bulks of frames of frame_pkts, the clock steps back or jumps, frames come stamped
+ * far ahead or behind, the link flaps, the NIC takes all or a part of a call; then the
+ * NIC takes all until the transmitter holds nothing. Returns 0, or the step of the first
+ * broken invariant with *what naming it. Needs ut_trs_setup_stream(). */
+void ut_trs_set_bulk(ut_trs_ctx* ctx, unsigned int bulk);
+int ut_trs_fuzz(ut_trs_ctx* ctx, int way, uint64_t seed, uint32_t steps,
+                uint32_t frame_pkts, const char** what);
+/* from now, a stream mbuf the transmitter or the NIC frees reads index idx and stamps
+ * tsc (TSC and PTP), so a read after the free changes what the transmitter does */
+void ut_trs_set_poison(ut_trs_ctx* ctx, bool on, uint32_t idx, uint64_t tsc);
+/* the pads the stream NIC took */
+uint32_t ut_trs_nic_pads(const ut_trs_ctx* ctx);
+/* the mt_get_tsc() and mt_get_ptp_time() calls of the transmitter since the process
+ * start */
+void ut_trs_clock_reads(uint32_t* tsc, uint32_t* ptp);
 /* mt_sch_schedule_ns(), 0 by default */
 /* each burst into the modelled NIC queue takes ns of the tasklet's clock */
 void ut_trs_set_nic_burst_ns(ut_trs_ctx* ctx, uint32_t ns);

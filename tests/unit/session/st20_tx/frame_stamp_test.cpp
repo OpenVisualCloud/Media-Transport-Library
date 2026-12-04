@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: BSD-3-Clause
  * Copyright(c) 2026 Intel Corporation
  *
- * Pins the TSC/PTP stamps tv_tasklet_frame() writes into its pkts and the pacing
+ * Pins the TSC/PTP stamps tv_build_st20_burst() writes into its pkts and the pacing
  * cursors it leaves behind. RL transmitters read the stamps of a frame's first pkt
  * only; TSC and PTP read the first pkt of each bulk, TSN every pkt.
  *

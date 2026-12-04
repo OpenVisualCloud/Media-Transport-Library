@@ -55,7 +55,7 @@ class St20TxLinkDownTest : public ::testing::Test {
     ut_trs_set_mock_tsc_script(ctx_, script.data(), (int)script.size());
     ut_trs_set_burst_force_fail(ctx_, fail);
     return ut_session::capture_stderr([&] {
-      for (size_t i = 0; i < script.size(); i++) ut_trs_call_burst_pad(ctx_);
+      for (size_t i = 0; i < script.size(); i++) ut_trs_call_xmit_pads(ctx_);
     });
   }
 
@@ -63,7 +63,7 @@ class St20TxLinkDownTest : public ::testing::Test {
   std::string Pkt0At(bool fail, uint64_t tsc) {
     ut_trs_set_mock_tsc_script(ctx_, &tsc, 1);
     ut_trs_set_burst_force_fail(ctx_, fail);
-    return ut_session::capture_stderr([&] { ut_trs_call_burst_pkt0(ctx_, tsc); });
+    return ut_session::capture_stderr([&] { ut_trs_call_xmit_pkt0(ctx_, tsc); });
   }
 
   /* the flag says down at kDownNs: the pad burst there drops */
@@ -129,7 +129,7 @@ TEST_F(St20TxLinkDownTest, BurstWhileTheLinkIsDownDropsThePkts) {
   ut_trs_set_burst_force_fail(ctx_, true);
   uint64_t tsc[] = {kDownNs + kThreshNs};
   ut_trs_set_mock_tsc_script(ctx_, tsc, 1);
-  EXPECT_EQ(1u, ut_trs_call_burst_pad(ctx_));
+  EXPECT_EQ(1u, ut_trs_call_xmit_pads(ctx_));
 
   EXPECT_EQ(bursts, ut_trs_burst_call_count(ctx_));
   EXPECT_EQ(refcnt, ut_trs_pad_refcnt(ctx_));
@@ -146,7 +146,7 @@ TEST_F(St20TxLinkDownTest, RlPktBurstWhileTheLinkIsDownDropsThePkts) {
   uint64_t tsc[] = {kDownNs + kThreshNs};
   ut_trs_set_mock_tsc_script(ctx_, tsc, 1);
 
-  ut_session::capture_stderr([&] { ut_trs_call_rl_tasklet(ctx_); });
+  ut_session::capture_stderr([&] { ut_trs_call_rl_burst(ctx_); });
 
   EXPECT_EQ(1, ut_trs_link_down_drops(ctx_));
   EXPECT_EQ(1u, ut_trs_pkt_refcnt(ctx_));
@@ -167,7 +167,7 @@ TEST_F(St20TxLinkDownTest, RlTailBurstWhileTheLinkIsDownDropsPacket0AndNoPad) {
   uint64_t entry[] = {kTargetTsc - 50000};
   ut_trs_set_mock_tsc_script(ctx_, entry, 1);
   ut_trs_enqueue_first_pkt(ctx_, kTargetTsc);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
   ASSERT_EQ(1u, ut_trs_inflight_num(ctx_));
   ut_trs_set_rl_state_port(ctx_, kP, 0);
   ut_trs_set_rl_tail(ctx_, kTargetTsc - 9950); /* 10 pads to the target */
@@ -177,7 +177,7 @@ TEST_F(St20TxLinkDownTest, RlTailBurstWhileTheLinkIsDownDropsPacket0AndNoPad) {
   uint64_t tail[] = {kTargetTsc - 20000};
   ut_trs_set_mock_tsc_script(ctx_, tail, 1);
 
-  ut_session::capture_stderr([&] { ut_trs_call_rl_tasklet(ctx_); });
+  ut_session::capture_stderr([&] { ut_trs_call_rl_burst(ctx_); });
 
   EXPECT_EQ(1, ut_trs_link_down_drops(ctx_));
   EXPECT_EQ(1u, ut_trs_pkt_refcnt(ctx_));
@@ -198,7 +198,7 @@ TEST_F(St20TxLinkDownTest, LaunchTimeBurstWhileTheLinkIsDownDropsThePkts) {
   ut_trs_enqueue_mid_pkt(ctx_);
   uint32_t bursts = ut_trs_burst_call_count(ctx_);
 
-  ut_session::capture_stderr([&] { ut_trs_call_launch_time_tasklet(ctx_); });
+  ut_session::capture_stderr([&] { ut_trs_call_tsn_burst(ctx_); });
 
   EXPECT_EQ(1, ut_trs_link_down_drops(ctx_));
   EXPECT_EQ(1u, ut_trs_pkt_refcnt(ctx_));
@@ -212,7 +212,7 @@ TEST_F(St20TxLinkDownTest, PtpBurstWhileTheLinkIsDownDropsThePkts) {
   ut_trs_enqueue_mid_pkt(ctx_);
   uint32_t bursts = ut_trs_burst_call_count(ctx_);
 
-  ut_session::capture_stderr([&] { ut_trs_call_ptp_tasklet(ctx_); });
+  ut_session::capture_stderr([&] { ut_trs_call_ptp_burst(ctx_); });
 
   EXPECT_EQ(1, ut_trs_link_down_drops(ctx_));
   EXPECT_EQ(1u, ut_trs_pkt_refcnt(ctx_));
@@ -282,7 +282,7 @@ TEST_F(St20TxLinkDownTest, RlLinkUpDropsAFrameWhoseWarmUpOverlapsTheRingDrain) {
   uint64_t tsc_early[] = {kUpNs + 1000, kUpNs + 2000, kUpNs + 3000};
   ut_trs_set_mock_tsc_script(ctx_, tsc_early, 3);
   ut_trs_enqueue_first_pkt(ctx_, early_target);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
   /* warm-up window overlaps ring drain: pad burst must still drop */
   uint32_t bursts = ut_trs_burst_call_count(ctx_);
   BurstPadsAt(false, {kUpNs + 4000});
@@ -295,7 +295,7 @@ TEST_F(St20TxLinkDownTest, RlLinkUpDropsAFrameWhoseWarmUpOverlapsTheRingDrain) {
   uint64_t tsc_safe[] = {kUpNs + 5000, kUpNs + 6000, kUpNs + 7000};
   ut_trs_set_mock_tsc_script(ctx_, tsc_safe, 3);
   ut_trs_enqueue_first_pkt(ctx_, safe_target);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
   bursts = ut_trs_burst_call_count(ctx_);
   BurstPadsAt(false, {kUpNs + 8000});
   EXPECT_EQ(bursts + 1, ut_trs_burst_call_count(ctx_));
@@ -325,7 +325,7 @@ TEST_F(St20TxLinkDownTest, RlLinkUpDropsAFrameWhoseRefillOverlapsTheRingDrain) {
   uint64_t tsc_early[] = {kUpNs + 1000, kUpNs + 2000, kUpNs + 3000};
   ut_trs_set_mock_tsc_script(ctx_, tsc_early, 3);
   ut_trs_enqueue_first_pkt(ctx_, early_target);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
   uint32_t bursts = ut_trs_burst_call_count(ctx_);
   BurstPadsAt(false, {kUpNs + 4000});
   EXPECT_EQ(bursts, ut_trs_burst_call_count(ctx_));
@@ -336,7 +336,7 @@ TEST_F(St20TxLinkDownTest, RlLinkUpDropsAFrameWhoseRefillOverlapsTheRingDrain) {
   uint64_t tsc_safe[] = {kUpNs + 5000, kUpNs + 6000, kUpNs + 7000};
   ut_trs_set_mock_tsc_script(ctx_, tsc_safe, 3);
   ut_trs_enqueue_first_pkt(ctx_, safe_target);
-  ut_trs_call_rl_tasklet(ctx_);
+  ut_trs_call_rl_burst(ctx_);
   bursts = ut_trs_burst_call_count(ctx_);
   BurstPadsAt(false, {kUpNs + 8000});
   EXPECT_EQ(bursts + 1, ut_trs_burst_call_count(ctx_));

@@ -10,12 +10,11 @@
  *
  * Two feeder families are exposed:
  *
- *   ut20_feed_*                — call the per-packet handler directly.
- *                                Use to assert on filter/state behaviour.
- *   ut20_feed_*_via_wrapper    — call the public `_handle_mbuf` wrapper
- *                                the production tasklet uses. Use whenever
- *                                the test asserts on per-port `err_packets`
- *                                or `packets` accounting.
+ *   ut20_feed_*   — call the per-packet handler directly.
+ *                   Use to assert on filter/state behaviour.
+ *   ut20_burst_*  — call rv_burst(), the burst entry of the session visit.
+ *                   Use whenever the test asserts on per-port `err_packets`
+ *                   or `packets` accounting.
  */
 
 #ifndef _ST20_SESSION_HARNESS_H_
@@ -58,7 +57,7 @@ void ut20_ctx_destroy(ut20_test_ctx* ctx);
  * handler. `seq` is the RTP sequence number, `ts` the RTP timestamp,
  * `line_num/line_offset/line_length` describe the row covered.
  * Returns the production handler's return code (0 = accepted, < 0 = error
- * reason; see `rv_handle_frame_pkt`). */
+ * reason; see `rv_handle_st20_pkt`). */
 int ut20_feed_pkt(ut20_test_ctx* ctx, uint32_t seq, uint32_t ts, uint16_t line_num,
                   uint16_t line_offset, uint16_t line_length, enum mtl_session_port port);
 
@@ -189,23 +188,21 @@ uint32_t ut20_last_tp_pkts_cnt(const ut20_test_ctx* ctx);
  * would: successive burst count on the session, continuous-burst state on port P. */
 void ut20_ctx_set_rx_burst(ut20_test_ctx* ctx, uint16_t succ_burst_cnt, bool continuous);
 
-/* Wrapper feeders — drive the production `_handle_mbuf` wrapper instead
- * of the per-packet handler. Use these (not the direct feeders above)
- * whenever the test asserts on per-port `err_packets` or per-port
- * `packets`, since those counters live in the wrapper and not the
- * per-packet handler.
+/* Burst feeders — drive rv_burst() instead of the per-packet handler. Use
+ * these (not the direct feeders above) whenever the test asserts on per-port
+ * `err_packets` or per-port `packets`, since those counters live in the burst
+ * and not the per-packet handler.
  * `pt`/`ssrc` are sent on the wire (use the session-configured values
  * to test the happy path; pass mismatched values to test error paths). */
-int ut20_feed_pkt_via_wrapper(ut20_test_ctx* ctx, uint32_t seq, uint32_t ts,
-                              uint16_t line_num, uint16_t line_offset,
-                              uint16_t line_length, enum mtl_session_port port,
-                              uint8_t pt, uint32_t ssrc);
-int ut20_feed_frame_pkt_via_wrapper(ut20_test_ctx* ctx, int pkt_idx, uint32_t ts,
-                                    enum mtl_session_port port);
+int ut20_burst_pkt(ut20_test_ctx* ctx, uint32_t seq, uint32_t ts, uint16_t line_num,
+                   uint16_t line_offset, uint16_t line_length, enum mtl_session_port port,
+                   uint8_t pt, uint32_t ssrc);
+int ut20_burst_frame_pkt(ut20_test_ctx* ctx, int pkt_idx, uint32_t ts,
+                         enum mtl_session_port port);
 /* Feed `nb` frame packets as one burst, so the wrapper's dispatch loop runs
  * with more than one packet in the array. The array is sized to exactly `nb`. */
-int ut20_feed_frame_burst_via_wrapper(ut20_test_ctx* ctx, const int* pkt_idx, int nb,
-                                      uint32_t ts, enum mtl_session_port port);
+int ut20_burst_frame_pkts(ut20_test_ctx* ctx, const int* pkt_idx, int nb, uint32_t ts,
+                          enum mtl_session_port port);
 /* rv_frame_memcpy() of the ctx session; `pkt_lcore` makes it a session whose
  * frames a pkt lcore and the tasklet both write. */
 void* ut20_frame_memcpy(ut20_test_ctx* ctx, bool pkt_lcore, void* dst, const void* src,
@@ -268,8 +265,10 @@ void ut20_invoke_rv_stat(ut20_test_ctx* ctx);
 void ut20_ctx_enable_dma(ut20_test_ctx* ctx);
 void ut20_dma_set_stalled(ut20_test_ctx* ctx, bool stalled);
 /* End the current burst as the RX tasklet does (submit queued copies), then run one
- * rv_pkt_rx_tasklet() pass, which reaps completions with no packets to receive. */
-void ut20_rx_tasklet_pass(ut20_test_ctx* ctx);
+ * rv_session_visit() pass: it reaps completions, and receives what ut20_rxq_push() left
+ * on the fake rx queues. Returns true when the visit had work (MTL_TASKLET_HAS_PENDING).
+ */
+bool ut20_session_visit(ut20_test_ctx* ctx);
 /* copies the session handed to the DMA engine */
 uint64_t ut20_dma_copies(const ut20_test_ctx* ctx);
 /* completion polls the session made on the DMA engine */
@@ -485,6 +484,171 @@ void ut20_ctx_set_not_dpdk_pmd(ut20_test_ctx* ctx, enum mtl_port port);
  * whose frames wait for the detector. */
 int ut20_ctx_attach_st20(ut20_test_ctx* ctx, bool auto_detect, uint32_t width,
                          uint32_t height, enum st_fps fps);
+/* The same for a frame-level session with the ST20_RX_FLAG_* of flags. */
+int ut20_ctx_attach_st20_frame(ut20_test_ctx* ctx, uint32_t flags, uint32_t width,
+                               uint32_t height, enum st_fps fps);
+
+/* ── whole-stream feeding through rv_burst() ──────────────────────────── */
+
+#define UT20_MAX_BURST 128
+#define UT20_MAX_DELIVERIES 32
+#define UT20_MAX_EVENTS 64
+#define UT20_DELIVERY_BYTES 1280
+/* the "user meta" flag of row_length, as on the wire */
+#define UT20_ROW_LEN_USER_META 0x8000
+
+/* One packet as it is on the wire: row_number may carry ST20_SECOND_FIELD, row_offset
+ * ST20_SRD_OFFSET_CONTINUATION, row_length ST20_RETRANSMIT or UT20_ROW_LEN_USER_META.
+ * With the continuation flag a second line of row2_length bytes follows the first.
+ * Payload byte j is (uint8_t)(fill + j); data_len 0 sends exactly the declared bytes. */
+struct ut20_pkt {
+  uint8_t port; /* enum mtl_session_port */
+  uint8_t pt;
+  uint32_t ssrc;
+  uint32_t seq;
+  uint32_t ts;
+  uint16_t row_number;
+  uint16_t row_offset;
+  uint16_t row_length;
+  uint16_t row2_length;
+  uint16_t data_len;
+  uint8_t fill;
+  uint8_t marker;
+};
+
+/* Feed the packets in order through rv_burst(), in bursts of at most `burst`
+ * (<= UT20_MAX_BURST) consecutive packets of one port. Returns the sum of the burst
+ * return values, or -errno when an mbuf cannot be built. */
+int ut20_feed_burst(ut20_test_ctx* ctx, const struct ut20_pkt* pkts, int n, int burst);
+
+/* ST 2110-22: nb_frames frames of pkts_per_frame packets of payload_len bytes (<= 1024),
+ * packet idx carrying (uint8_t)(idx + j), the marker on the last of each frame, rtp
+ * timestamps ts + 3003 * frame and sequence numbers from first_seq, fed through
+ * rv_burst() in bursts. Needs ut20_ctx_attach_st22(). */
+int ut20_feed_st22_burst(ut20_test_ctx* ctx, uint32_t first_seq, uint32_t ts,
+                         int nb_frames, int pkts_per_frame, uint16_t payload_len,
+                         int burst);
+uint64_t ut20_st22_last_frame_hash(const ut20_test_ctx* ctx);
+uint64_t ut20_fnv1a_hash(const void* data, size_t len);
+uint16_t ut20_video_hdr_len(void);
+
+/* ── observation ──────────────────────────────────────────────────────── */
+
+/* A frame as notify_frame_ready saw it. Once enabled, the frame buffer is zeroed after
+ * the notification, so every frame starts from zeros. */
+struct ut20_delivery {
+  enum st_frame_status status;
+  uint64_t timestamp;
+  uint32_t rtp_timestamp;
+  size_t frame_total_size;
+  size_t uframe_total_size;
+  size_t frame_recv_size;
+  bool second_field;
+  uint32_t pkts_total;
+  uint32_t pkts_recv[MTL_SESSION_PORT_MAX];
+  size_t user_meta_size;
+  uint8_t user_meta[64];
+  uint8_t bytes[UT20_DELIVERY_BYTES]; /* the first bytes of the frame buffer */
+};
+struct ut20_slice_event {
+  uint64_t timestamp;
+  size_t frame_recv_size;
+  uint32_t frame_recv_lines;
+  bool second_field;
+};
+struct ut20_uframe_event {
+  uint32_t row_number;
+  uint32_t row_offset;
+  uint32_t row_length;
+  uint32_t pg_cnt;
+  uint32_t timestamp;
+  uint8_t first_byte;
+};
+struct ut20_rtcp_rx_stats {
+  uint32_t ssrc;
+  uint16_t last_seq;
+  uint16_t last_cont;
+  uint32_t rtp_received;
+};
+
+void ut20_ctx_enable_delivery_log(ut20_test_ctx* ctx);
+int ut20_delivery_count(const ut20_test_ctx* ctx); /* at most UT20_MAX_DELIVERIES */
+const struct ut20_delivery* ut20_delivery_get(const ut20_test_ctx* ctx, int idx);
+/* every uframe_pg_callback call and every notify_slice_ready call, in order */
+int ut20_uframe_event_count(const ut20_test_ctx* ctx);
+const struct ut20_uframe_event* ut20_uframe_event_get(const ut20_test_ctx* ctx, int idx);
+int ut20_slice_event_count(const ut20_test_ctx* ctx);
+const struct ut20_slice_event* ut20_slice_event_get(const ut20_test_ctx* ctx, int idx);
+/* the session's whole port_user_stats */
+void ut20_user_stats(const ut20_test_ctx* ctx, struct st20_rx_user_stats* out);
+uint32_t ut20_redundant_error_cnt(const ut20_test_ctx* ctx, enum mtl_session_port port);
+/* the burst function rv_burst() calls: "plain_st20", "st20", "st22", "rtp",
+ * "hdr_split", "detect", "detect_err", or NULL if none is set */
+const char* ut20_handle_burst(const ut20_test_ctx* ctx);
+/* mark the session header split, as a NIC that splits would, select its burst function
+ * again with rv_select_handle_burst() and return it as ut20_handle_burst() does */
+const char* ut20_reselect_hdr_split(ut20_test_ctx* ctx);
+/* Header split on port P, as rv_init_hdr_split() sets it up: frames of pkts_per_frame
+ * packets of ST_VIDEO_BPM_SIZE bytes whose payloads the nic writes in place into a
+ * harness buffer; pool_ready false is a session whose header split pool is not ready. */
+int ut20_ctx_enable_hdr_split(ut20_test_ctx* ctx, int pkts_per_frame, bool pool_ready);
+/* Feed one header split packet through rv_burst(): its header in the first
+ * segment, its payload (data_len or row_length bytes of fill + j) in a second one at
+ * payload place `place` of the buffer. Returns rv_burst()'s result. */
+int ut20_feed_hdr_split_pkt(ut20_test_ctx* ctx, const struct ut20_pkt* p, int place);
+/* The payload at place `place` of the header split buffer, where a frame that starts at
+ * place 0 holds its packet `place`. */
+const uint8_t* ut20_hdr_split_payload(const ut20_test_ctx* ctx, int place);
+
+/* ── optional features ────────────────────────────────────────────────── */
+
+void ut20_ctx_set_interlaced(ut20_test_ctx* ctx, bool interlaced);
+/* ST20_TYPE_SLICE_LEVEL with slices of slice_lines lines */
+void ut20_ctx_enable_slice(ut20_test_ctx* ctx, uint32_t slice_lines);
+/* ST20_RX_FLAG_SIMULATE_PKT_LOSS: each packet starts a burst of 1..burst_loss_max drops
+ * with probability rate; the RNG is seeded here. */
+void ut20_ctx_enable_sim_loss(ut20_test_ctx* ctx, float rate, uint16_t burst_loss_max,
+                              uint64_t seed);
+/* an RTCP RX on the port and ST20_RX_FLAG_ENABLE_RTCP, as attach makes them */
+int ut20_ctx_enable_rtcp_rx(ut20_test_ctx* ctx, enum mtl_session_port port);
+void ut20_rtcp_rx_stats(const ut20_test_ctx* ctx, enum mtl_session_port port,
+                        struct ut20_rtcp_rx_stats* out);
+void ut20_ctx_disable_rtcp_rx(ut20_test_ctx* ctx, enum mtl_session_port port);
+/* a packet handling lcore ring of `count` slots; bursts are handed to it while it has
+ * room. The drain frees what it holds, and returns how many of those mbufs the ring held
+ * the only reference to, as the feeder had released its own. */
+int ut20_ctx_enable_pkt_ring(ut20_test_ctx* ctx, unsigned int count);
+int ut20_pkt_ring_count(const ut20_test_ctx* ctx);
+uint32_t ut20_pkt_ring_drain(ut20_test_ctx* ctx);
+
+/* ── session visit, detection and the pkt lcore ───────────────────────── */
+
+/* Give each port a fake rx queue the visit polls in bursts of rx_burst_size. */
+int ut20_ctx_enable_rxq(ut20_test_ctx* ctx, uint16_t rx_burst_size);
+/* Leave the packets on the rx queue of their port, for the next visit. */
+int ut20_rxq_push(ut20_test_ctx* ctx, const struct ut20_pkt* pkts, int n);
+/* free mbufs of the harness pool: a visit frees every mbuf it received */
+unsigned int ut20_pool_avail(void);
+/* ST20_RX_FLAG_ENABLE_VSYNC with an epoch that already passed, so the next visit
+ * signals ST_EVENT_VSYNC */
+void ut20_ctx_enable_vsync(ut20_test_ctx* ctx);
+/* the app callbacks in call order: 'F' notify_frame_ready, 'V' vsync */
+const char* ut20_event_order(const ut20_test_ctx* ctx);
+void ut20_ctx_set_attached(ut20_test_ctx* ctx, bool attached);
+/* notify_detected replies slice_lines and uframe_size, and returns ret */
+void ut20_ctx_set_notify_detected(ut20_test_ctx* ctx, int ret, uint32_t slice_lines,
+                                  size_t uframe_size);
+/* ops.linesize alone, as the app passed it, for the detector to check */
+void ut20_ctx_set_ops_linesize(ut20_test_ctx* ctx, uint32_t linesize);
+/* ext frames of buf_len bytes in ops, for the frame allocation after detection */
+void ut20_ctx_set_ext_frames(ut20_test_ctx* ctx, size_t buf_len);
+uint32_t ut20_slice_lines(const ut20_test_ctx* ctx);
+size_t ut20_uframe_size(const ut20_test_ctx* ctx);
+/* Run rv_pkt_lcore_func() on a thread until it has handled every packet the pkt ring
+ * holds, then stop it. Needs ut20_ctx_enable_pkt_ring(). */
+int ut20_pkt_lcore_run(ut20_test_ctx* ctx);
+/* the bytes of a slot's frame that the tasklet (or, pkt_lcore, the slot owner) added */
+uint64_t ut20_slot_recv_size(const ut20_test_ctx* ctx, int slot, bool pkt_lcore);
 
 #ifdef __cplusplus
 }

@@ -27,7 +27,7 @@
 #include <mtl_gpu_direct/gpu.h>
 #endif /* MTL_GPU_DIRECT_ENABLED */
 
-static int rv_init_pkt_handler(struct st_rx_video_session_impl* s);
+static void rv_select_handle_burst(struct st_rx_video_session_impl* s);
 static int rvs_mgr_update(struct st_rx_video_sessions_mgr* mgr);
 
 static inline struct mtl_main_impl* rv_get_impl(struct st_rx_video_session_impl* s) {
@@ -1250,7 +1250,7 @@ static struct st_rx_video_slot_impl* rv_slot_by_tmstamp(
   slot = &s->slots[slot_idx];
   // rv_slot_dump(s);
 
-  /* drop frame if any previous */
+  /* ends the frame still on the slot, an incomplete one */
   if (slot->frame) {
     if (s->st22_info)
       rv_st22_frame_notify(s, slot, ST_FRAME_STATUS_CORRUPTED);
@@ -1379,8 +1379,9 @@ static struct st_rx_video_slot_impl* rv_rtp_slot_by_tmstamp(
   return slot;
 }
 
-static void rv_slot_full_frame(struct st_rx_video_session_impl* s,
-                               struct st_rx_video_slot_impl* slot) {
+/* delivers the full frame to the app (notify) and takes it off the slot */
+static void rv_st20_frame_end(struct st_rx_video_session_impl* s,
+                              struct st_rx_video_slot_impl* slot) {
   /* end of frame; retain pkts_received/pkts_recv_per_port so deferred per-port
    * loss accounting at recycle sees late redundant twins */
   rv_frame_notify(s, slot);
@@ -1388,8 +1389,9 @@ static void rv_slot_full_frame(struct st_rx_video_session_impl* s,
   slot->frame = NULL; /* frame pass to app */
 }
 
-static void rv_st22_slot_full_frame(struct st_rx_video_session_impl* s,
-                                    struct st_rx_video_slot_impl* slot) {
+/* delivers the full st22 frame to the app (notify) and takes it off the slot */
+static void rv_st22_frame_end(struct st_rx_video_session_impl* s,
+                              struct st_rx_video_slot_impl* slot) {
   /* end of frame; retain counters for deferred per-port loss accounting */
   rv_st22_frame_notify(s, slot, ST_FRAME_STATUS_COMPLETE);
   rv_slot_init_frame_size(slot);
@@ -1552,6 +1554,7 @@ static int rv_dump_pcap(struct st_rx_video_session_impl* s, struct rte_mbuf** mb
   return 0;
 }
 
+/* reaps the dma copies done, and ends the frame that waited on them */
 static int rv_dma_dequeue(struct st_rx_video_session_impl* s) {
   struct mtl_dma_lender_dev* dma_dev = s->dma_dev;
 
@@ -1568,9 +1571,10 @@ static int rv_dma_dequeue(struct st_rx_video_session_impl* s) {
   if (mt_dma_empty(dma_dev) && dma_slot) {
     dbg("%s(%d), nb_dq %u\n", __func__, s->idx, nb_dq);
     int32_t frame_recv_size = rv_slot_get_frame_size(dma_slot);
+    /* ends the frame the handler left open for its last dma copies */
     if ((size_t)frame_recv_size >= s->st20_frame_size) {
       dbg("%s(%d): full frame\n", __func__, s->idx);
-      rv_slot_full_frame(s, dma_slot);
+      rv_st20_frame_end(s, dma_slot);
       s->dma_slot = NULL;
     }
   }
@@ -1578,9 +1582,8 @@ static int rv_dma_dequeue(struct st_rx_video_session_impl* s) {
   return 0;
 }
 
-/* Submit and reap the previous frame's copies so the new frame can take its slot, bounded
- * and tried once per newer frame. The tasklet owns the reaping when a pkt lcore exists.
- */
+/* submits and reaps the previous frame's copies so a newer frame can take its
+ * slot, bounded, once per newer frame; the tasklet reaps them with a pkt lcore */
 static bool rv_dma_flush(struct st_rx_video_session_impl* s, uint32_t tmstamp) {
   if (s->has_pkt_lcore) return false;
   if (s->dma_flush_failed && !mt_seq32_greater(tmstamp, s->dma_flush_fail_tmstamp))
@@ -1610,6 +1613,7 @@ static inline uint32_t rfc4175_rtp_seq_id(struct st20_rfc4175_rtp_hdr* rtp) {
   return seq_id;
 }
 
+/* writes the packet's arrival time to the timing parser, unless untrusted */
 static inline void rv_tp_pkt_handle(struct st_rx_video_session_impl* s,
                                     struct rte_mbuf* mbuf, enum mtl_session_port s_port,
                                     struct st_rx_video_slot_impl* slot, uint32_t tmstamp,
@@ -1681,38 +1685,15 @@ static inline void* rv_frame_memcpy(struct st_rx_video_session_impl* s, void* ds
   return mt_memcpy(dst, src, n);
 }
 
-static int rv_handle_frame_pkt(struct st_rx_video_session_impl* s, struct rte_mbuf* mbuf,
-                               enum mtl_session_port s_port, bool ctrl_thread) {
-  struct st20_rx_ops* ops = &s->ops;
-  // size_t hdr_offset = mbuf->l2_len + mbuf->l3_len + mbuf->l4_len;
-  size_t hdr_offset =
-      sizeof(struct st_rfc4175_video_hdr) - sizeof(struct st20_rfc4175_rtp_hdr);
-  struct st20_rfc4175_rtp_hdr* rtp =
-      rte_pktmbuf_mtod_offset(mbuf, struct st20_rfc4175_rtp_hdr*, hdr_offset);
-  void* payload = &rtp[1];
-  uint16_t line1_number = ntohs(rtp->row_number); /* 0 to 1079 for 1080p */
-  bool second_field = (line1_number & ST20_SECOND_FIELD) ? true : false;
-  if (second_field) line1_number &= ~ST20_SECOND_FIELD;
-  uint16_t line1_offset = ntohs(rtp->row_offset); /* [0, 480, 960, 1440] for 1080p */
-  struct st20_rfc4175_extra_rtp_hdr* extra_rtp = NULL;
-  if (line1_offset & ST20_SRD_OFFSET_CONTINUATION) {
-    line1_offset &= ~ST20_SRD_OFFSET_CONTINUATION;
-    extra_rtp = payload;
-    payload += sizeof(*extra_rtp);
-  }
-  uint16_t line1_length = ntohs(rtp->row_length); /* 1200 for 1080p */
-  if (line1_length & ST20_RETRANSMIT) {
-    line1_length &= ~ST20_RETRANSMIT;
-    s->port_user_stats.stat_pkts_retransmit++;
-  }
-  uint32_t tmstamp = ntohl(rtp->base.tmstamp);
-  uint32_t seq_id_u32 = rfc4175_rtp_seq_id(rtp);
-  uint8_t payload_type = rtp->base.payload_type;
-  int pkt_idx = -1, ret;
-  struct rte_mbuf* mbuf_next = mbuf->next;
+/* a packet step returns the packet's result (0, -errno) when it ends there, or this */
+#define RV_PKT_NEXT 1
 
-  dbg("%s(%d,%d): line info %u %u %u\n", __func__, s->idx, s_port, line1_number,
-      line1_offset, line1_length);
+static __rte_always_inline int rv_pkt_check_rtp(struct st_rx_video_session_impl* s,
+                                                enum mtl_session_port s_port,
+                                                uint8_t payload_type,
+                                                const struct st_rfc3550_rtp_hdr* rtp) {
+  struct st20_rx_ops* ops = &s->ops;
+  MTL_MAY_UNUSED(s_port);
 
   if (ops->payload_type && (payload_type != ops->payload_type)) {
     dbg("%s(%d,%d), get payload_type %u but expect %u\n", __func__, s->idx, s_port,
@@ -1721,14 +1702,24 @@ static int rv_handle_frame_pkt(struct st_rx_video_session_impl* s, struct rte_mb
     return -EINVAL;
   }
   if (ops->ssrc) {
-    uint32_t ssrc = ntohl(rtp->base.ssrc);
-    dbg("%s(%d,%d), get ssrc %u but expect %u\n", __func__, s->idx, s_port, ssrc,
-        ops->ssrc);
+    uint32_t ssrc = ntohl(rtp->ssrc);
     if (ssrc != ops->ssrc) {
+      dbg("%s(%d,%d), get ssrc %u but expect %u\n", __func__, s->idx, s_port, ssrc,
+          ops->ssrc);
       s->port_user_stats.common.stat_pkts_wrong_ssrc_dropped++;
       return -EINVAL;
     }
   }
+  return RV_PKT_NEXT;
+}
+
+static __rte_always_inline int rv_st20_pkt_check_hdr(struct st_rx_video_session_impl* s,
+                                                     enum mtl_session_port s_port,
+                                                     struct st20_rfc4175_rtp_hdr* rtp,
+                                                     uint8_t payload_type,
+                                                     bool second_field) {
+  int ret = rv_pkt_check_rtp(s, s_port, payload_type, &rtp->base);
+  if (ret <= 0) return ret;
   /* check interlace */
   if (!s->ops.interlaced) {
     if (second_field) {
@@ -1736,17 +1727,32 @@ static int rv_handle_frame_pkt(struct st_rx_video_session_impl* s, struct rte_mb
       return -EINVAL;
     }
   }
+  return RV_PKT_NEXT;
+}
+
+static __rte_always_inline int rv_st20_pkt_check_mbuf(struct st_rx_video_session_impl* s,
+                                                      struct rte_mbuf* mbuf) {
+  struct rte_mbuf* mbuf_next = mbuf->next;
+
   if (mbuf_next && mbuf_next->data_len) {
     /* for some reason mbuf splits into 2 segments (1024 bytes + left bytes) */
     /* todo: payload needs to be copied from 2 places */
     s->port_user_stats.stat_pkts_multi_segments_received++;
     return -EIO;
   }
+  return RV_PKT_NEXT;
+}
 
+/* finds or opens the frame's slot; opening one ends its old frame (calls the app) */
+static __rte_always_inline int rv_pkt_find_slot(struct st_rx_video_session_impl* s,
+                                                struct rte_mbuf* mbuf,
+                                                enum mtl_session_port s_port,
+                                                uint32_t tmstamp, void* payload,
+                                                struct st_rx_video_slot_impl** slot_out) {
   /* find the target slot by tmstamp */
   bool exist_ts = false;
   struct st_rx_video_slot_impl* slot =
-      rv_slot_by_tmstamp(s, mbuf, s_port, tmstamp, NULL, &exist_ts);
+      rv_slot_by_tmstamp(s, mbuf, s_port, tmstamp, payload, &exist_ts);
   /* Based on rv_slot_by_tmstamp - exist_ts is only true when slot is found */
   if (exist_ts && !slot->frame) {
     s->port_user_stats.common.stat_pkts_redundant++;
@@ -1760,41 +1766,45 @@ static int rv_handle_frame_pkt(struct st_rx_video_session_impl* s, struct rte_mb
     s->port_user_stats.stat_pkts_no_slot++;
     return -EIO;
   }
+  *slot_out = slot;
+  return RV_PKT_NEXT;
+}
 
-  /* special MTL extension to carry optional meta data between tx and rx, not standard of
-   * ST2110 */
-  if (line1_length & ST20_LEN_USER_META) {
-    line1_length &= ~ST20_LEN_USER_META;
-    dbg("%s(%d,%d): ST20_LEN_USER_META %u\n", __func__, s->idx, s_port, line1_length);
-    /* row_length is wire data, so the copy must also fit the bytes this pkt carries */
-    size_t pkt_hdr_len = (uint8_t*)payload - rte_pktmbuf_mtod(mbuf, uint8_t*);
-    if ((line1_length <= slot->frame->user_meta_buffer_size) &&
-        (pkt_hdr_len + line1_length <= mbuf->data_len)) {
-      mt_memcpy(slot->frame->user_meta, payload, line1_length);
-      slot->frame->user_meta_data_size = line1_length;
-    } else {
-      s->port_user_stats.stat_pkts_user_meta_err++;
-      return -EIO;
-    }
-    s->port_user_stats.stat_pkts_user_meta++;
-    return 0;
+/* copies the user meta, an mtl extension outside st2110, into the frame */
+static __rte_always_inline int rv_st20_pkt_place_user_meta(
+    struct st_rx_video_session_impl* s, struct rte_mbuf* mbuf,
+    enum mtl_session_port s_port, struct st_rx_video_slot_impl* slot, void* payload,
+    uint16_t line1_length) {
+  line1_length &= ~ST20_LEN_USER_META;
+  dbg("%s(%d,%d): ST20_LEN_USER_META %u\n", __func__, s->idx, s_port, line1_length);
+  MTL_MAY_UNUSED(s_port);
+  /* row_length is wire data, so the copy must also fit the bytes this pkt carries */
+  size_t pkt_hdr_len = (uint8_t*)payload - rte_pktmbuf_mtod(mbuf, uint8_t*);
+  if ((line1_length <= slot->frame->user_meta_buffer_size) &&
+      (pkt_hdr_len + line1_length <= mbuf->data_len)) {
+    mt_memcpy(slot->frame->user_meta, payload, line1_length);
+    slot->frame->user_meta_data_size = line1_length;
+  } else {
+    s->port_user_stats.stat_pkts_user_meta_err++;
+    return -EIO;
   }
+  s->port_user_stats.stat_pkts_user_meta++;
+  return RV_PKT_NEXT;
+}
 
-  uint8_t* bitmap = slot->frame_bitmap;
-  slot->second_field = second_field;
+static __rte_always_inline int rv_st20_pkt_check_payload(
+    struct st_rx_video_session_impl* s, struct rte_mbuf* mbuf,
+    enum mtl_session_port s_port, struct st20_rfc4175_extra_rtp_hdr* extra_rtp,
+    uint16_t line1_number, uint16_t line1_length, uint32_t offset,
+    size_t payload_length) {
+  struct st20_rx_ops* ops = &s->ops;
+  MTL_MAY_UNUSED(s_port);
 
-  /* calculate offset */
-  uint32_t offset;
-  offset = line1_number * (uint32_t)s->st20_linesize +
-           line1_offset / s->st20_pg.coverage * s->st20_pg.size;
-  size_t payload_length = line1_length;
-  if (extra_rtp) payload_length += ntohs(extra_rtp->row_length);
   if ((offset + payload_length) >
       s->st20_fb_size + s->st20_bytes_in_line - s->st20_linesize) {
     dbg("%s(%d,%d): invalid offset %u frame buffer size %" PRIu64 "\n", __func__, s->idx,
         s_port, offset, s->st20_fb_size);
-    dbg("%s, number %u offset %u len %u\n", __func__, line1_number, line1_offset,
-        line1_length);
+    dbg("%s, number %u len %u\n", __func__, line1_number, line1_length);
     s->port_user_stats.stat_pkts_offset_dropped++;
     return -EIO;
   }
@@ -1813,13 +1823,55 @@ static int rv_handle_frame_pkt(struct st_rx_video_session_impl* s, struct rte_mb
   if (extra_rtp) pkt_payload_len -= sizeof(*extra_rtp);
   /* a zero payload_length passes as 0 == 0 and is the divisor of the first pkt_idx */
   if (!payload_length || (pkt_payload_len != payload_length)) {
-    dbg("%s, invalid pkt_payload_len %" PRIu64 " payload_length %" PRIu64
-        " retransmit %d\n",
-        __func__, pkt_payload_len, payload_length,
-        (ntohs(rtp->row_length) & ST20_RETRANSMIT) ? 1 : 0);
+    dbg("%s, invalid pkt_payload_len %" PRIu64 " payload_length %" PRIu64 "\n", __func__,
+        pkt_payload_len, payload_length);
     s->port_user_stats.stat_pkts_wrong_len_dropped++;
     return -EIO;
   }
+  return RV_PKT_NEXT;
+}
+
+/* marks pkt_idx in the bitmap; drops it out of the bitmap, or redundant once timed */
+static __rte_always_inline int rv_pkt_mark_idx(struct st_rx_video_session_impl* s,
+                                               struct rte_mbuf* mbuf,
+                                               enum mtl_session_port s_port,
+                                               struct st_rx_video_slot_impl* slot,
+                                               int pkt_idx, uint32_t tmstamp,
+                                               bool timing_parser) {
+  if ((pkt_idx < 0) || ((size_t)pkt_idx >= (s->st20_frame_bitmap_size * 8))) {
+    dbg("%s(%d,%d), drop as invalid pkt_idx %d\n", __func__, s->idx, s_port, pkt_idx);
+    s->port_user_stats.stat_pkts_idx_oo_bitmap++;
+    return -EIO;
+  }
+
+  bool is_set =
+      mt_bitmap_test_and_set(slot->frame_bitmap, s->st20_frame_bitmap_size, pkt_idx);
+  if (is_set) {
+    dbg("%s(%d,%d), drop as pkt %d already received\n", __func__, s->idx, s_port,
+        pkt_idx);
+    s->port_user_stats.common.stat_pkts_redundant++;
+    slot->pkts_recv_per_port[s_port]++;
+    /* tp for the redundant packet */
+    if (timing_parser && s->enable_timing_parser)
+      rv_tp_pkt_handle(s, mbuf, s_port, slot, tmstamp, pkt_idx);
+    return 0;
+  }
+  if (pkt_idx < slot->last_pkt_idx[s_port]) {
+    /* intra-frame reorder on this port: a not-yet-seen pkt_idx arrived
+     * behind the highest accepted index for THIS port in the current frame */
+    s->port_user_stats.common.port[s_port].reordered_packets++;
+  }
+  return RV_PKT_NEXT;
+}
+
+static __rte_always_inline int rv_st20_pkt_find_idx(
+    struct st_rx_video_session_impl* s, struct rte_mbuf* mbuf,
+    enum mtl_session_port s_port, bool slot_owner, struct st_rx_video_slot_impl* slot,
+    uint32_t seq_id_u32, uint32_t tmstamp, uint16_t line1_number, uint16_t line1_offset,
+    uint32_t offset, size_t payload_length, int* pkt_idx_out) {
+  struct st20_rx_ops* ops = &s->ops;
+  uint8_t* bitmap = slot->frame_bitmap;
+  int pkt_idx = -1;
 
   /* check if the same pkt got already */
   if (slot->seq_id_got) {
@@ -1827,32 +1879,11 @@ static int rv_handle_frame_pkt(struct st_rx_video_session_impl* s, struct rte_mb
       pkt_idx = seq_id_u32 - slot->seq_id_base_u32;
     else
       pkt_idx = seq_id_u32 + (0xFFFFFFFF - slot->seq_id_base_u32) + 1;
-    if ((pkt_idx < 0) || ((size_t)pkt_idx >= (s->st20_frame_bitmap_size * 8))) {
-      dbg("%s(%d,%d), drop as invalid pkt_idx %d base %u\n", __func__, s->idx, s_port,
-          pkt_idx, slot->seq_id_base_u32);
-      s->port_user_stats.stat_pkts_idx_oo_bitmap++;
-      return -EIO;
-    }
-
-    bool is_set = mt_bitmap_test_and_set(bitmap, s->st20_frame_bitmap_size, pkt_idx);
-    if (is_set) {
-      dbg("%s(%d,%d), drop as pkt %d already received\n", __func__, s->idx, s_port,
-          pkt_idx);
-      s->port_user_stats.common.stat_pkts_redundant++;
-      slot->pkts_recv_per_port[s_port]++;
-      /* tp for the redundant packet */
-      if (s->enable_timing_parser)
-        rv_tp_pkt_handle(s, mbuf, s_port, slot, tmstamp, pkt_idx);
-      return 0;
-    }
-    if (pkt_idx < slot->last_pkt_idx[s_port]) {
-      /* intra-frame reorder on this port: a not-yet-seen pkt_idx arrived
-       * behind the highest accepted index for THIS port in the current frame */
-      s->port_user_stats.common.port[s_port].reordered_packets++;
-    }
+    int ret = rv_pkt_mark_idx(s, mbuf, s_port, slot, pkt_idx, tmstamp, true);
+    if (ret <= 0) return ret;
   } else {
-    /* the first pkt should always dispatch to control thread */
-    if (ctrl_thread) {
+    /* only the slot owner sets the seq base, from the frame's first packet */
+    if (slot_owner) {
       if (offset % payload_length) { /* GPM_SL packing */
         int bytes_in_pkt = ST_PKT_MAX_ETHER_BYTES - sizeof(struct st_rfc4175_video_hdr);
         int pkts_in_line = (s->st20_bytes_in_line / bytes_in_pkt) + 1;
@@ -1885,13 +1916,22 @@ static int rv_handle_frame_pkt(struct st_rx_video_session_impl* s, struct rte_mb
    * (a later pkt_idx below this mark is a backward arrival). Advance, never
    * regress, so a reorder does not lower the mark. */
   if (pkt_idx > slot->last_pkt_idx[s_port]) slot->last_pkt_idx[s_port] = pkt_idx;
+  *pkt_idx_out = pkt_idx;
+  return RV_PKT_NEXT;
+}
 
-  /* if enable_timing_parser */
-  if (s->enable_timing_parser) rv_tp_pkt_handle(s, mbuf, s_port, slot, tmstamp, pkt_idx);
-
+/* copies the payload, or calls the app's uframe callback; true when dma took the mbuf */
+static __rte_always_inline bool rv_st20_pkt_place_payload(
+    struct st_rx_video_session_impl* s, struct rte_mbuf* mbuf,
+    enum mtl_session_port s_port, struct st_rx_video_slot_impl* slot, void* payload,
+    struct st20_rfc4175_extra_rtp_hdr* extra_rtp, uint16_t line1_number,
+    uint16_t line1_offset, uint16_t line1_length, uint32_t tmstamp, uint32_t offset,
+    size_t payload_length) {
+  struct st20_rx_ops* ops = &s->ops;
   bool dma_copy = false;
   bool need_copy = true;
   struct mtl_dma_lender_dev* dma_dev = s->dma_dev;
+  int ret;
 
   if (s->st20_uframe_size) {
     /* user frame mode, pass to app to handle the payload */
@@ -1937,14 +1977,24 @@ static int rv_handle_frame_pkt(struct st_rx_video_session_impl* s, struct rte_mb
         if (ret)
           err("%s(%d,%d), mbuf copied but not enqueued \n", __func__, s->idx, s_port);
         dma_copy = true;
+        s->dma_copy = true;
         s->port_user_stats.stat_pkts_dma++;
       }
     } else {
       rv_frame_memcpy(s, slot->frame->addr + offset, payload, payload_length);
     }
   }
+  return dma_copy;
+}
 
-  if (ctrl_thread) {
+/* adds the packet to the frame size, stats and slice (calls the app); true when full */
+static __rte_always_inline bool rv_st20_pkt_account(
+    struct st_rx_video_session_impl* s, enum mtl_session_port s_port, bool slot_owner,
+    struct st_rx_video_slot_impl* slot, uint32_t offset, size_t payload_length,
+    bool dma_copy) {
+  struct mtl_dma_lender_dev* dma_dev = s->dma_dev;
+
+  if (slot_owner) {
     rv_slot_pkt_lcore_add_frame_size(slot, payload_length);
   } else {
     rv_slot_add_frame_size(slot, payload_length);
@@ -1971,52 +2021,104 @@ static int rv_handle_frame_pkt(struct st_rx_video_session_impl* s, struct rte_mb
         slot->frame->addr, frame_recv_size);
     dbg("%s(%d,%d): tmstamp %ld slot %d\n", __func__, s->idx, s_port, slot->tmstamp,
         slot->idx);
-    /* end of frame */
-    rv_slot_full_frame(s, slot);
   }
 
-  if (dma_copy) s->dma_copy = true;
+  return end_frame;
+}
 
+static int rv_handle_st20_pkt(struct st_rx_video_session_impl* s, struct rte_mbuf* mbuf,
+                              enum mtl_session_port s_port, bool slot_owner) {
+  // size_t hdr_offset = mbuf->l2_len + mbuf->l3_len + mbuf->l4_len;
+  size_t hdr_offset =
+      sizeof(struct st_rfc4175_video_hdr) - sizeof(struct st20_rfc4175_rtp_hdr);
+  struct st20_rfc4175_rtp_hdr* rtp =
+      rte_pktmbuf_mtod_offset(mbuf, struct st20_rfc4175_rtp_hdr*, hdr_offset);
+  void* payload = &rtp[1];
+  uint16_t line1_number = ntohs(rtp->row_number); /* 0 to 1079 for 1080p */
+  bool second_field = (line1_number & ST20_SECOND_FIELD) ? true : false;
+  if (second_field) line1_number &= ~ST20_SECOND_FIELD;
+  uint16_t line1_offset = ntohs(rtp->row_offset); /* [0, 480, 960, 1440] for 1080p */
+  struct st20_rfc4175_extra_rtp_hdr* extra_rtp = NULL;
+  if (line1_offset & ST20_SRD_OFFSET_CONTINUATION) {
+    line1_offset &= ~ST20_SRD_OFFSET_CONTINUATION;
+    extra_rtp = payload;
+    payload += sizeof(*extra_rtp);
+  }
+  uint16_t line1_length = ntohs(rtp->row_length); /* 1200 for 1080p */
+  if (line1_length & ST20_RETRANSMIT) {
+    line1_length &= ~ST20_RETRANSMIT;
+    s->port_user_stats.stat_pkts_retransmit++;
+  }
+  uint32_t tmstamp = ntohl(rtp->base.tmstamp);
+  uint32_t seq_id_u32 = rfc4175_rtp_seq_id(rtp);
+  uint8_t payload_type = rtp->base.payload_type;
+  struct st_rx_video_slot_impl* slot;
+  uint32_t offset;
+  size_t payload_length;
+  int pkt_idx, ret;
+
+  dbg("%s(%d,%d): line info %u %u %u\n", __func__, s->idx, s_port, line1_number,
+      line1_offset, line1_length);
+
+  ret = rv_st20_pkt_check_hdr(s, s_port, rtp, payload_type, second_field);
+  if (ret <= 0) return ret;
+  ret = rv_st20_pkt_check_mbuf(s, mbuf);
+  if (ret <= 0) return ret;
+  ret = rv_pkt_find_slot(s, mbuf, s_port, tmstamp, NULL, &slot);
+  if (ret <= 0) return ret;
+  if (line1_length & ST20_LEN_USER_META) {
+    ret = rv_st20_pkt_place_user_meta(s, mbuf, s_port, slot, payload, line1_length);
+    if (ret <= 0) return ret;
+    return 0; /* two returns, not one: gcc predicts the meta branch from them */
+  }
+
+  slot->second_field = second_field;
+
+  /* calculate offset */
+  offset = line1_number * (uint32_t)s->st20_linesize +
+           line1_offset / s->st20_pg.coverage * s->st20_pg.size;
+  payload_length = line1_length;
+  if (extra_rtp) payload_length += ntohs(extra_rtp->row_length);
+  ret = rv_st20_pkt_check_payload(s, mbuf, s_port, extra_rtp, line1_number, line1_length,
+                                  offset, payload_length);
+  if (ret <= 0) return ret;
+  ret =
+      rv_st20_pkt_find_idx(s, mbuf, s_port, slot_owner, slot, seq_id_u32, tmstamp,
+                           line1_number, line1_offset, offset, payload_length, &pkt_idx);
+  if (ret <= 0) return ret;
+
+  /* if enable_timing_parser */
+  if (s->enable_timing_parser) rv_tp_pkt_handle(s, mbuf, s_port, slot, tmstamp, pkt_idx);
+
+  bool dma_copy = rv_st20_pkt_place_payload(s, mbuf, s_port, slot, payload, extra_rtp,
+                                            line1_number, line1_offset, line1_length,
+                                            tmstamp, offset, payload_length);
+  if (rv_st20_pkt_account(s, s_port, slot_owner, slot, offset, payload_length, dma_copy))
+    rv_st20_frame_end(s, slot);
   return 0;
 }
 
-static int rv_handle_rtp_pkt(struct st_rx_video_session_impl* s, struct rte_mbuf* mbuf,
-                             enum mtl_session_port s_port, bool ctrl_thread) {
-  MTL_MAY_UNUSED(s_port);
-  MTL_MAY_UNUSED(ctrl_thread);
-  struct st20_rx_ops* ops = &s->ops;
-  size_t hdr_offset = sizeof(struct st_rfc3550_hdr) - sizeof(struct st_rfc3550_rtp_hdr);
-  struct st_rfc3550_rtp_hdr* rtp =
-      rte_pktmbuf_mtod_offset(mbuf, struct st_rfc3550_rtp_hdr*, hdr_offset);
-  uint32_t tmstamp = ntohl(rtp->tmstamp);
-  uint16_t seq_id = ntohs(rtp->seq_number);
-  uint32_t seq_id_u32 = rfc4175_rtp_seq_id((struct st20_rfc4175_rtp_hdr*)rtp);
-  uint8_t payload_type = rtp->payload_type;
-  int pkt_idx = -1;
-
-  if (ops->payload_type && (payload_type != ops->payload_type)) {
-    dbg("%s(%d,%d), get payload_type %u but expect %u\n", __func__, s->idx, s_port,
-        payload_type, ops->payload_type);
-    s->port_user_stats.common.stat_pkts_wrong_pt_dropped++;
-    return -EINVAL;
-  }
-  if (ops->ssrc) {
-    uint32_t ssrc = ntohl(rtp->ssrc);
-    if (ssrc != ops->ssrc) {
-      dbg("%s(%d,%d), get ssrc %u but expect %u\n", __func__, s->idx, s_port, ssrc,
-          ops->ssrc);
-      s->port_user_stats.common.stat_pkts_wrong_ssrc_dropped++;
-      return -EINVAL;
-    }
-  }
-
+static __rte_always_inline int rv_rtp_pkt_find_slot(
+    struct st_rx_video_session_impl* s, uint32_t tmstamp,
+    struct st_rx_video_slot_impl** slot_out) {
   /* find the target slot by tmstamp */
   struct st_rx_video_slot_impl* slot = rv_rtp_slot_by_tmstamp(s, tmstamp);
   if (!slot || !slot->frame_bitmap) {
     s->port_user_stats.stat_pkts_no_slot++;
     return -ENOMEM;
   }
+  *slot_out = slot;
+  return RV_PKT_NEXT;
+}
+
+static __rte_always_inline int rv_rtp_pkt_find_idx(struct st_rx_video_session_impl* s,
+                                                   enum mtl_session_port s_port,
+                                                   struct st_rx_video_slot_impl* slot,
+                                                   uint16_t seq_id, uint32_t seq_id_u32,
+                                                   uint32_t tmstamp) {
   uint8_t* bitmap = slot->frame_bitmap;
+  int pkt_idx = -1;
+  MTL_MAY_UNUSED(tmstamp);
 
   /* check if the same pks got already */
   if (slot->seq_id_got) {
@@ -2072,21 +2174,56 @@ static int rv_handle_rtp_pkt(struct st_rx_video_session_impl* s, struct rte_mbuf
       return -EIO;
     }
   }
-  /* only advance high-water mark; see rv_handle_frame_pkt */
+  /* only advance high-water mark; see rv_st20_pkt_find_idx */
   if (pkt_idx > slot->last_pkt_idx[s_port]) slot->last_pkt_idx[s_port] = pkt_idx;
+  return RV_PKT_NEXT;
+}
 
+/* hands the packet to the app on the rtp ring; the app puts it back when done */
+static __rte_always_inline int rv_rtp_pkt_place(struct st_rx_video_session_impl* s,
+                                                struct rte_mbuf* mbuf) {
   /* enqueue the packet ring to app */
   int ret = rte_ring_sp_enqueue(s->rtps_ring, (void*)mbuf);
   if (ret < 0) {
-    dbg("%s(%d,%d), drop as rtps ring full, pkt_idx %d base %u\n", __func__, s->idx,
-        s_port, pkt_idx, slot->seq_id_base);
+    dbg("%s(%d), drop as rtps ring full\n", __func__, s->idx);
     s->port_user_stats.stat_pkts_rtp_ring_full++;
     return -EIO;
   }
   rte_mbuf_refcnt_update(mbuf, 1); /* free when app put */
+  return RV_PKT_NEXT;
+}
+
+/* calls the app's notify_rtp_ready and counts the packet */
+static __rte_always_inline void rv_rtp_pkt_notify(struct st_rx_video_session_impl* s) {
+  struct st20_rx_ops* ops = &s->ops;
 
   ops->notify_rtp_ready(ops->priv);
   s->port_user_stats.common.stat_pkts_received++;
+}
+
+/* handles one rtp packet: checks, slot, index, ring, notify */
+static int rv_handle_rtp_pkt(struct st_rx_video_session_impl* s, struct rte_mbuf* mbuf,
+                             enum mtl_session_port s_port, bool slot_owner) {
+  MTL_MAY_UNUSED(slot_owner);
+  size_t hdr_offset = sizeof(struct st_rfc3550_hdr) - sizeof(struct st_rfc3550_rtp_hdr);
+  struct st_rfc3550_rtp_hdr* rtp =
+      rte_pktmbuf_mtod_offset(mbuf, struct st_rfc3550_rtp_hdr*, hdr_offset);
+  uint32_t tmstamp = ntohl(rtp->tmstamp);
+  uint16_t seq_id = ntohs(rtp->seq_number);
+  uint32_t seq_id_u32 = rfc4175_rtp_seq_id((struct st20_rfc4175_rtp_hdr*)rtp);
+  uint8_t payload_type = rtp->payload_type;
+  struct st_rx_video_slot_impl* slot;
+  int ret;
+
+  ret = rv_pkt_check_rtp(s, s_port, payload_type, rtp);
+  if (ret <= 0) return ret;
+  ret = rv_rtp_pkt_find_slot(s, tmstamp, &slot);
+  if (ret <= 0) return ret;
+  ret = rv_rtp_pkt_find_idx(s, s_port, slot, seq_id, seq_id_u32, tmstamp);
+  if (ret <= 0) return ret;
+  ret = rv_rtp_pkt_place(s, mbuf);
+  if (ret <= 0) return ret;
+  rv_rtp_pkt_notify(s);
 
   return 0;
 }
@@ -2155,49 +2292,21 @@ static int rv_parse_st22_boxes(struct st_rx_video_session_impl* s, void* boxes,
   return 0;
 }
 
-static int rv_handle_st22_pkt(struct st_rx_video_session_impl* s, struct rte_mbuf* mbuf,
-                              enum mtl_session_port s_port, bool ctrl_thread) {
-  MTL_MAY_UNUSED(s_port);
-  MTL_MAY_UNUSED(ctrl_thread);
-  /* a pkt shorter than the hdr would underflow payload_length below; the kernel
-   * socket path can deliver a datagram smaller than the rtp hdr */
+/* drops a packet shorter than the header, as the kernel socket path can deliver */
+static __rte_always_inline int rv_st22_pkt_check_len(struct st_rx_video_session_impl* s,
+                                                     struct rte_mbuf* mbuf) {
   if (mbuf->data_len < sizeof(struct st22_rfc9134_video_hdr)) {
     s->port_user_stats.stat_pkts_wrong_len_dropped++;
     return -EIO;
   }
-  struct st20_rx_ops* ops = &s->ops;
-  // size_t hdr_offset = mbuf->l2_len + mbuf->l3_len + mbuf->l4_len;
-  size_t hdr_offset =
-      sizeof(struct st22_rfc9134_video_hdr) - sizeof(struct st22_rfc9134_rtp_hdr);
-  struct st22_rfc9134_rtp_hdr* rtp =
-      rte_pktmbuf_mtod_offset(mbuf, struct st22_rfc9134_rtp_hdr*, hdr_offset);
-  void* payload = &rtp[1];
-  uint16_t payload_length = mbuf->data_len - sizeof(struct st22_rfc9134_video_hdr);
-  uint32_t tmstamp = ntohl(rtp->base.tmstamp);
-  uint16_t seq_id = ntohs(rtp->base.seq_number);
-  uint8_t payload_type = rtp->base.payload_type;
-  uint16_t p_counter = (uint16_t)rtp->p_counter_lo + ((uint16_t)rtp->p_counter_hi << 8);
-  uint16_t sep_counter =
-      (uint16_t)rtp->sep_counter_lo + ((uint16_t)rtp->sep_counter_hi << 5);
-  int pkt_counter = p_counter + sep_counter * 2048;
-  int pkt_idx = -1;
-  int ret;
+  return RV_PKT_NEXT;
+}
 
-  if (ops->payload_type && (payload_type != ops->payload_type)) {
-    dbg("%s(%d,%d), get payload_type %u but expect %u\n", __func__, s->idx, s_port,
-        payload_type, ops->payload_type);
-    s->port_user_stats.common.stat_pkts_wrong_pt_dropped++;
-    return -EINVAL;
-  }
-  if (ops->ssrc) {
-    uint32_t ssrc = ntohl(rtp->base.ssrc);
-    if (ssrc != ops->ssrc) {
-      dbg("%s(%d,%d), get ssrc %u but expect %u\n", __func__, s->idx, s_port, ssrc,
-          ops->ssrc);
-      s->port_user_stats.common.stat_pkts_wrong_ssrc_dropped++;
-      return -EINVAL;
-    }
-  }
+/* drops a packet of another kmode or interlace than the session's */
+static __rte_always_inline int rv_st22_pkt_check_hdr(struct st_rx_video_session_impl* s,
+                                                     enum mtl_session_port s_port,
+                                                     struct st22_rfc9134_rtp_hdr* rtp) {
+  MTL_MAY_UNUSED(s_port);
 
   if (rtp->kmode) { /* only pacKetization mode now */
     s->port_user_stats.stat_pkts_wrong_kmod_dropped++;
@@ -2218,35 +2327,19 @@ static int rv_handle_st22_pkt(struct st_rx_video_session_impl* s, struct rte_mbu
       return -EINVAL;
     }
   }
+  return RV_PKT_NEXT;
+}
 
-  /* find the target slot by tmstamp */
-  bool exist_ts = false;
-  struct st_rx_video_slot_impl* slot =
-      rv_slot_by_tmstamp(s, mbuf, s_port, tmstamp, NULL, &exist_ts);
-  /* Based on rv_slot_by_tmstamp - exist_ts is only true when slot is found */
-  if (exist_ts && !slot->frame) {
-    s->port_user_stats.common.stat_pkts_redundant++;
-    slot->pkts_recv_per_port[s_port]++;
-    s->redundant_error_cnt[s_port]++;
-    return 0;
-  }
-  s->redundant_error_cnt[s_port] = 0;
-
-  if ((!slot || !slot->frame) && !exist_ts) {
-    s->port_user_stats.stat_pkts_no_slot++;
-    return -EIO;
-  }
-  uint8_t* bitmap = slot->frame_bitmap;
-
-  slot->second_field = (rtp->interlaced == 0x3) ? true : false;
-
-  dbg("%s(%d,%d), seq_id %d kmode %u trans_order %u\n", __func__, s->idx, s_port, seq_id,
-      rtp->kmode, rtp->trans_order);
-  dbg("%s(%d,%d), seq_id %d p_counter %u sep_counter %u\n", __func__, s->idx, s_port,
-      seq_id, p_counter, sep_counter);
+static __rte_always_inline int rv_st22_pkt_find_idx(
+    struct st_rx_video_session_impl* s, struct rte_mbuf* mbuf,
+    enum mtl_session_port s_port, struct st_rx_video_slot_impl* slot, void* payload,
+    uint16_t payload_length, uint16_t seq_id, int pkt_counter, bool marker,
+    uint32_t tmstamp) {
+  int pkt_idx = -1;
+  int ret;
 
   if (slot->seq_id_got) {
-    if (!rtp->base.marker && (payload_length != slot->st22_payload_length)) {
+    if (!marker && (payload_length != slot->st22_payload_length)) {
       s->port_user_stats.stat_pkts_wrong_len_dropped++;
       return -EIO;
     }
@@ -2255,26 +2348,8 @@ static int rv_handle_st22_pkt(struct st_rx_video_session_impl* s, struct rte_mbu
       pkt_idx = seq_id - slot->seq_id_base;
     else
       pkt_idx = seq_id + (0xFFFF - slot->seq_id_base) + 1;
-    if ((pkt_idx < 0) || ((size_t)pkt_idx >= (s->st20_frame_bitmap_size * 8))) {
-      dbg("%s(%d,%d), drop as invalid pkt_idx %d base %u\n", __func__, s->idx, s_port,
-          pkt_idx, slot->seq_id_base);
-      s->port_user_stats.stat_pkts_idx_oo_bitmap++;
-      return -EIO;
-    }
-
-    bool is_set = mt_bitmap_test_and_set(bitmap, s->st20_frame_bitmap_size, pkt_idx);
-    if (is_set) {
-      dbg("%s(%d,%d), drop as pkt %d already received\n", __func__, s->idx, s_port,
-          pkt_idx);
-      s->port_user_stats.common.stat_pkts_redundant++;
-      slot->pkts_recv_per_port[s_port]++;
-      return 0;
-    }
-    if (pkt_idx < slot->last_pkt_idx[s_port]) {
-      /* intra-frame reorder on this port: a not-yet-seen pkt_idx arrived
-       * behind the highest accepted index for THIS port in the current frame */
-      s->port_user_stats.common.port[s_port].reordered_packets++;
-    }
+    ret = rv_pkt_mark_idx(s, mbuf, s_port, slot, pkt_idx, tmstamp, false);
+    if (ret <= 0) return ret;
   } else {
     /* first packet */
     if (!pkt_counter) { /* first packet */
@@ -2298,17 +2373,22 @@ static int rv_handle_st22_pkt(struct st_rx_video_session_impl* s, struct rte_mbu
     slot->seq_id_base = seq_id - pkt_idx;
     slot->st22_payload_length = payload_length;
     slot->seq_id_got = true;
-    mt_bitmap_test_and_set(bitmap, s->st20_frame_bitmap_size, pkt_idx);
-    dbg("%s(%d,%d), get seq_id %d tmstamp %u, p_counter %u sep_counter %u, "
-        "payload_length %u\n",
-        __func__, s->idx, s_port, seq_id, tmstamp, p_counter, sep_counter,
-        payload_length);
+    mt_bitmap_test_and_set(slot->frame_bitmap, s->st20_frame_bitmap_size, pkt_idx);
+    dbg("%s(%d,%d), get seq_id %d tmstamp %u, pkt_counter %d, payload_length %u\n",
+        __func__, s->idx, s_port, seq_id, tmstamp, pkt_counter, payload_length);
   }
-  /* only advance high-water mark; see rv_handle_frame_pkt */
+  /* only advance high-water mark; see rv_st20_pkt_find_idx */
   if (pkt_idx > slot->last_pkt_idx[s_port]) slot->last_pkt_idx[s_port] = pkt_idx;
+  return RV_PKT_NEXT;
+}
 
-  /* copy payload */
+static __rte_always_inline int rv_st22_pkt_place_payload(
+    struct st_rx_video_session_impl* s, enum mtl_session_port s_port,
+    struct st_rx_video_slot_impl* slot, void* payload, uint16_t payload_length,
+    int pkt_counter, uint64_t* offset_out, uint16_t* copy_len_out) {
   uint64_t offset;
+  MTL_MAY_UNUSED(s_port);
+
   if (!pkt_counter) { /* first pkt */
     /* box hdr length was measured against the pkt that declared it; a later
      * pkt with pkt_counter 0 may be shorter and underflow payload_length */
@@ -2336,13 +2416,27 @@ static int rv_handle_st22_pkt(struct st_rx_video_session_impl* s, struct rte_mbu
     return -EIO;
   }
   rv_frame_memcpy(s, slot->frame->addr + offset, payload, payload_length);
+  *offset_out = offset;
+  *copy_len_out = payload_length;
+  return RV_PKT_NEXT;
+}
+
+/* adds the packet to the frame size and stats; true when the marker's size arrived */
+static __rte_always_inline bool rv_st22_pkt_account(struct st_rx_video_session_impl* s,
+                                                    enum mtl_session_port s_port,
+                                                    struct st_rx_video_slot_impl* slot,
+                                                    bool marker, uint64_t offset,
+                                                    uint16_t payload_length,
+                                                    uint32_t tmstamp) {
+  MTL_MAY_UNUSED(tmstamp);
+
   rv_slot_add_frame_size(slot, payload_length);
   s->port_user_stats.common.stat_pkts_received++;
   slot->pkts_received++;
   slot->pkts_recv_per_port[s_port]++;
 
   /* update the expect frame size */
-  if (rtp->base.marker) {
+  if (marker) {
     s->st22_expect_frame_size = offset + payload_length;
     s->st22_expect_size_per_frame = s->st22_expect_frame_size;
   }
@@ -2353,89 +2447,73 @@ static int rv_handle_st22_pkt(struct st_rx_video_session_impl* s, struct rte_mbu
 
     dbg("%s(%d,%d): marker got, frame size %" PRIu64 " %" PRIu64 ", tmstamp %u\n",
         __func__, s->idx, s_port, rece_frame_size, s->st22_expect_frame_size, tmstamp);
-    if (s->st22_expect_frame_size == rece_frame_size) {
-      rv_st22_slot_full_frame(s, slot);
-    } else {
-      dbg("%s(%d,%d): still has %" PRIu64
-          " bytes unarrived pkt before marker, tmstamp %u\n",
-          __func__, s->idx, s_port, s->st22_expect_frame_size - rece_frame_size, tmstamp);
-    }
+    if (s->st22_expect_frame_size == rece_frame_size) return true;
+    dbg("%s(%d,%d): still has %" PRIu64
+        " bytes unarrived pkt before marker, tmstamp %u\n",
+        __func__, s->idx, s_port, s->st22_expect_frame_size - rece_frame_size, tmstamp);
   }
+  return false;
+}
 
+static int rv_handle_st22_pkt(struct st_rx_video_session_impl* s, struct rte_mbuf* mbuf,
+                              enum mtl_session_port s_port, bool slot_owner) {
+  MTL_MAY_UNUSED(slot_owner);
+  int ret = rv_st22_pkt_check_len(s, mbuf);
+  if (ret <= 0) return ret;
+
+  size_t hdr_offset =
+      sizeof(struct st22_rfc9134_video_hdr) - sizeof(struct st22_rfc9134_rtp_hdr);
+  struct st22_rfc9134_rtp_hdr* rtp =
+      rte_pktmbuf_mtod_offset(mbuf, struct st22_rfc9134_rtp_hdr*, hdr_offset);
+  void* payload = &rtp[1];
+  uint16_t payload_length = mbuf->data_len - sizeof(struct st22_rfc9134_video_hdr);
+  uint32_t tmstamp = ntohl(rtp->base.tmstamp);
+  uint16_t seq_id = ntohs(rtp->base.seq_number);
+  uint8_t payload_type = rtp->base.payload_type;
+  uint16_t p_counter = (uint16_t)rtp->p_counter_lo + ((uint16_t)rtp->p_counter_hi << 8);
+  uint16_t sep_counter =
+      (uint16_t)rtp->sep_counter_lo + ((uint16_t)rtp->sep_counter_hi << 5);
+  int pkt_counter = p_counter + sep_counter * 2048;
+  struct st_rx_video_slot_impl* slot;
+  uint64_t offset;
+  uint16_t copy_len;
+
+  ret = rv_pkt_check_rtp(s, s_port, payload_type, &rtp->base);
+  if (ret <= 0) return ret;
+  ret = rv_st22_pkt_check_hdr(s, s_port, rtp);
+  if (ret <= 0) return ret;
+  ret = rv_pkt_find_slot(s, mbuf, s_port, tmstamp, NULL, &slot);
+  if (ret <= 0) return ret;
+  slot->second_field = (rtp->interlaced == 0x3) ? true : false;
+  dbg("%s(%d,%d), seq_id %d kmode %u trans_order %u p_counter %u sep_counter %u\n",
+      __func__, s->idx, s_port, seq_id, rtp->kmode, rtp->trans_order, p_counter,
+      sep_counter);
+
+  ret = rv_st22_pkt_find_idx(s, mbuf, s_port, slot, payload, payload_length, seq_id,
+                             pkt_counter, rtp->base.marker, tmstamp);
+  if (ret <= 0) return ret;
+  ret = rv_st22_pkt_place_payload(s, s_port, slot, payload, payload_length, pkt_counter,
+                                  &offset, &copy_len);
+  if (ret <= 0) return ret;
+  if (rv_st22_pkt_account(s, s_port, slot, rtp->base.marker, offset, copy_len, tmstamp))
+    rv_st22_frame_end(s, slot);
   return 0;
 }
 
-static int rv_handle_hdr_split_pkt(struct st_rx_video_session_impl* s,
-                                   struct rte_mbuf* mbuf, enum mtl_session_port s_port,
-                                   bool ctrl_thread) {
-  MTL_MAY_UNUSED(ctrl_thread);
-  struct st20_rx_ops* ops = &s->ops;
-  // size_t hdr_offset = mbuf->l2_len + mbuf->l3_len + mbuf->l4_len;
-  size_t hdr_offset =
-      sizeof(struct st_rfc4175_video_hdr) - sizeof(struct st20_rfc4175_rtp_hdr);
-  struct st20_rfc4175_rtp_hdr* rtp =
-      rte_pktmbuf_mtod_offset(mbuf, struct st20_rfc4175_rtp_hdr*, hdr_offset);
-  void* payload = &rtp[1];
-  uint16_t line1_number = ntohs(rtp->row_number); /* 0 to 1079 for 1080p */
-  uint16_t line1_offset = ntohs(rtp->row_offset); /* [0, 480, 960, 1440] for 1080p */
-  struct st20_rfc4175_extra_rtp_hdr* extra_rtp = NULL;
-  if (line1_offset & ST20_SRD_OFFSET_CONTINUATION) {
-    line1_offset &= ~ST20_SRD_OFFSET_CONTINUATION;
-    extra_rtp = payload;
-    payload += sizeof(*extra_rtp);
-  }
-  uint16_t line1_length = ntohs(rtp->row_length); /* 1200 for 1080p */
-  uint32_t tmstamp = ntohl(rtp->base.tmstamp);
-  uint32_t seq_id_u32 = rfc4175_rtp_seq_id(rtp);
-  uint8_t payload_type = rtp->base.payload_type;
-  int pkt_idx = -1;
-  struct st_rx_video_hdr_split_info* hdr_split = &s->hdr_split_info[s_port];
-  struct rte_mbuf* mbuf_next = mbuf->next;
-
-  if (ops->payload_type && (payload_type != ops->payload_type)) {
-    dbg("%s(%d,%d), get payload_type %u but expect %u\n", __func__, s->idx, s_port,
-        payload_type, ops->payload_type);
-    s->port_user_stats.common.stat_pkts_wrong_pt_dropped++;
-    return -EINVAL;
-  }
-  if (ops->ssrc) {
-    uint32_t ssrc = ntohl(rtp->base.ssrc);
-    if (ssrc != ops->ssrc) {
-      dbg("%s(%d,%d), get ssrc %u but expect %u\n", __func__, s->idx, s_port, ssrc,
-          ops->ssrc);
-      s->port_user_stats.common.stat_pkts_wrong_ssrc_dropped++;
-      return -EINVAL;
-    }
-  }
+static __rte_always_inline int rv_hdr_split_pkt_check_pool(
+    struct st_rx_video_session_impl* s, struct st_rx_video_hdr_split_info* hdr_split) {
   if (!hdr_split->mbuf_pool_ready) {
     s->port_user_stats.stat_pkts_no_slot++;
     return -EINVAL;
   }
+  return RV_PKT_NEXT;
+}
 
-  if (mbuf_next && mbuf_next->data_len) {
-    payload = rte_pktmbuf_mtod(mbuf_next, void*);
-  }
-
-  /* find the target slot by tmstamp */
-  bool exist_ts = false;
-  struct st_rx_video_slot_impl* slot =
-      rv_slot_by_tmstamp(s, mbuf, s_port, tmstamp, payload, &exist_ts);
-  /* Based on rv_slot_by_tmstamp - exist_ts is only true when slot is found */
-  if (exist_ts && !slot->frame) {
-    s->port_user_stats.common.stat_pkts_redundant++;
-    s->redundant_error_cnt[s_port]++;
-    slot->pkts_recv_per_port[s_port]++;
-    return 0;
-  }
-  s->redundant_error_cnt[s_port] = 0;
-
-  if ((!slot || !slot->frame) && !exist_ts) {
-    s->port_user_stats.stat_pkts_no_slot++;
-    return -EIO;
-  }
-  uint8_t* bitmap = slot->frame_bitmap;
-  slot->second_field = (line1_number & ST20_SECOND_FIELD) ? true : false;
-  line1_number &= ~ST20_SECOND_FIELD;
+static __rte_always_inline int rv_hdr_split_pkt_find_idx(
+    struct st_rx_video_session_impl* s, struct rte_mbuf* mbuf,
+    enum mtl_session_port s_port, struct st_rx_video_slot_impl* slot, uint32_t seq_id_u32,
+    uint32_t tmstamp, uint16_t line1_number, uint16_t line1_offset, int* pkt_idx_out) {
+  int pkt_idx = -1;
 
   /* check if the same pkt got already */
   if (slot->seq_id_got) {
@@ -2443,30 +2521,13 @@ static int rv_handle_hdr_split_pkt(struct st_rx_video_session_impl* s,
       pkt_idx = seq_id_u32 - slot->seq_id_base_u32;
     else
       pkt_idx = seq_id_u32 + (0xFFFFFFFF - slot->seq_id_base_u32) + 1;
-    if ((pkt_idx < 0) || ((size_t)pkt_idx >= (s->st20_frame_bitmap_size * 8))) {
-      dbg("%s(%d,%d), drop as invalid pkt_idx %d base %u\n", __func__, s->idx, s_port,
-          pkt_idx, slot->seq_id_base_u32);
-      s->port_user_stats.stat_pkts_idx_oo_bitmap++;
-      return -EIO;
-    }
-    bool is_set = mt_bitmap_test_and_set(bitmap, s->st20_frame_bitmap_size, pkt_idx);
-    if (is_set) {
-      dbg("%s(%d,%d), drop as pkt %d already received\n", __func__, s->idx, s_port,
-          pkt_idx);
-      s->port_user_stats.common.stat_pkts_redundant++;
-      slot->pkts_recv_per_port[s_port]++;
-      return 0;
-    }
-    if (pkt_idx < slot->last_pkt_idx[s_port]) {
-      /* intra-frame reorder on this port: a not-yet-seen pkt_idx arrived
-       * behind the highest accepted index for THIS port in the current frame */
-      s->port_user_stats.common.port[s_port].reordered_packets++;
-    }
+    int ret = rv_pkt_mark_idx(s, mbuf, s_port, slot, pkt_idx, tmstamp, false);
+    if (ret <= 0) return ret;
   } else {
     if (!line1_number && !line1_offset) { /* first packet */
       slot->seq_id_base_u32 = seq_id_u32;
       slot->seq_id_got = true;
-      mt_bitmap_test_and_set(bitmap, s->st20_frame_bitmap_size, 0);
+      mt_bitmap_test_and_set(slot->frame_bitmap, s->st20_frame_bitmap_size, 0);
       pkt_idx = 0;
       dbg("%s(%d,%d), seq_id_base %d tmstamp %u\n", __func__, s->idx, s_port, seq_id_u32,
           tmstamp);
@@ -2477,30 +2538,46 @@ static int rv_handle_hdr_split_pkt(struct st_rx_video_session_impl* s,
       return -EIO;
     }
   }
-  /* only advance high-water mark; see rv_handle_frame_pkt */
+  /* only advance high-water mark; see rv_st20_pkt_find_idx */
   if (pkt_idx > slot->last_pkt_idx[s_port]) slot->last_pkt_idx[s_port] = pkt_idx;
+  *pkt_idx_out = pkt_idx;
+  return RV_PKT_NEXT;
+}
+
+static __rte_always_inline int rv_hdr_split_pkt_check_payload(
+    struct st_rx_video_session_impl* s, enum mtl_session_port s_port,
+    struct st20_rfc4175_extra_rtp_hdr* extra_rtp, uint16_t line1_number,
+    uint16_t line1_offset, uint16_t line1_length, bool marker, uint32_t* offset_out,
+    size_t* payload_length_out) {
+  MTL_MAY_UNUSED(s_port);
 
   /* calculate offset */
-  uint32_t offset =
-      (line1_number * ops->width + line1_offset) / s->st20_pg.coverage * s->st20_pg.size;
+  uint32_t offset = (line1_number * s->ops.width + line1_offset) / s->st20_pg.coverage *
+                    s->st20_pg.size;
   size_t payload_length = line1_length;
   if (extra_rtp) payload_length += ntohs(extra_rtp->row_length);
   if ((offset + payload_length) > s->st20_frame_size) {
     dbg("%s(%d,%d): invalid offset %u frame size %" PRIu64 "\n", __func__, s->idx, s_port,
         offset, s->st20_frame_size);
-    dbg("%s, number %u offset %u len %u\n", __func__, line1_number, line1_offset,
-        line1_length);
     s->port_user_stats.stat_pkts_offset_dropped++;
     return -EIO;
   }
-
-  uint8_t marker = rtp->base.marker;
   if ((payload_length != ST_VIDEO_BPM_SIZE) && !marker) {
     s->port_user_stats.stat_pkts_not_bpm++;
     return -EIO;
   }
+  *offset_out = offset;
+  *payload_length_out = payload_length;
+  return RV_PKT_NEXT;
+}
 
+/* checks where the nic put the payload; copies only a misplaced marker packet */
+static __rte_always_inline int rv_hdr_split_pkt_place_payload(
+    struct st_rx_video_session_impl* s, enum mtl_session_port s_port,
+    struct st_rx_video_hdr_split_info* hdr_split, struct st_rx_video_slot_impl* slot,
+    void* payload, int pkt_idx, bool marker, uint32_t offset, size_t payload_length) {
   bool need_copy = false;
+  MTL_MAY_UNUSED(s_port);
 
   if (!pkt_idx) {
     hdr_split->cur_frame_addr = payload;
@@ -2534,7 +2611,13 @@ static int rv_handle_hdr_split_pkt(struct st_rx_video_session_impl* s,
   if (need_copy) {
     rv_frame_memcpy(s, slot->frame->addr + offset, payload, payload_length);
   }
+  return RV_PKT_NEXT;
+}
 
+/* adds the packet to the frame size, stats and slice (calls the app); true when full */
+static __rte_always_inline bool rv_hdr_split_pkt_account(
+    struct st_rx_video_session_impl* s, enum mtl_session_port s_port,
+    struct st_rx_video_slot_impl* slot, uint32_t offset, size_t payload_length) {
   rv_slot_add_frame_size(slot, payload_length);
   s->port_user_stats.common.stat_pkts_received++;
   slot->pkts_received++;
@@ -2552,9 +2635,63 @@ static int rv_handle_hdr_split_pkt(struct st_rx_video_session_impl* s,
         frame_recv_size);
     dbg("%s(%d,%d): tmstamp %ld slot %d\n", __func__, s->idx, s_port, slot->tmstamp,
         slot->idx);
-    rv_slot_full_frame(s, slot);
+    return true;
   }
+  return false;
+}
 
+static int rv_handle_hdr_split_pkt(struct st_rx_video_session_impl* s,
+                                   struct rte_mbuf* mbuf, enum mtl_session_port s_port,
+                                   bool slot_owner) {
+  MTL_MAY_UNUSED(slot_owner);
+  size_t hdr_offset =
+      sizeof(struct st_rfc4175_video_hdr) - sizeof(struct st20_rfc4175_rtp_hdr);
+  struct st20_rfc4175_rtp_hdr* rtp =
+      rte_pktmbuf_mtod_offset(mbuf, struct st20_rfc4175_rtp_hdr*, hdr_offset);
+  void* payload = &rtp[1];
+  uint16_t line1_number = ntohs(rtp->row_number); /* 0 to 1079 for 1080p */
+  uint16_t line1_offset = ntohs(rtp->row_offset); /* [0, 480, 960, 1440] for 1080p */
+  struct st20_rfc4175_extra_rtp_hdr* extra_rtp = NULL;
+  if (line1_offset & ST20_SRD_OFFSET_CONTINUATION) {
+    line1_offset &= ~ST20_SRD_OFFSET_CONTINUATION;
+    extra_rtp = payload;
+    payload += sizeof(*extra_rtp);
+  }
+  uint16_t line1_length = ntohs(rtp->row_length); /* 1200 for 1080p */
+  uint32_t tmstamp = ntohl(rtp->base.tmstamp);
+  uint32_t seq_id_u32 = rfc4175_rtp_seq_id(rtp);
+  uint8_t payload_type = rtp->base.payload_type;
+  struct st_rx_video_hdr_split_info* hdr_split = &s->hdr_split_info[s_port];
+  struct rte_mbuf* mbuf_next = mbuf->next;
+  struct st_rx_video_slot_impl* slot;
+  uint32_t offset;
+  size_t payload_length;
+  int pkt_idx, ret;
+
+  ret = rv_pkt_check_rtp(s, s_port, payload_type, &rtp->base);
+  if (ret <= 0) return ret;
+  ret = rv_hdr_split_pkt_check_pool(s, hdr_split);
+  if (ret <= 0) return ret;
+  /* the payload lives in the second segment */
+  if (mbuf_next && mbuf_next->data_len) payload = rte_pktmbuf_mtod(mbuf_next, void*);
+  ret = rv_pkt_find_slot(s, mbuf, s_port, tmstamp, payload, &slot);
+  if (ret <= 0) return ret;
+  slot->second_field = (line1_number & ST20_SECOND_FIELD) ? true : false;
+  line1_number &= ~ST20_SECOND_FIELD;
+
+  ret = rv_hdr_split_pkt_find_idx(s, mbuf, s_port, slot, seq_id_u32, tmstamp,
+                                  line1_number, line1_offset, &pkt_idx);
+  if (ret <= 0) return ret;
+
+  bool marker = rtp->base.marker;
+  ret = rv_hdr_split_pkt_check_payload(s, s_port, extra_rtp, line1_number, line1_offset,
+                                       line1_length, marker, &offset, &payload_length);
+  if (ret <= 0) return ret;
+  ret = rv_hdr_split_pkt_place_payload(s, s_port, hdr_split, slot, payload, pkt_idx,
+                                       marker, offset, payload_length);
+  if (ret <= 0) return ret;
+  if (rv_hdr_split_pkt_account(s, s_port, slot, offset, payload_length))
+    rv_st20_frame_end(s, slot);
   return 0;
 }
 
@@ -2585,6 +2722,7 @@ static int rv_uinit_pkt_lcore(struct mtl_main_impl* impl,
   return 0;
 }
 
+/* handles the packets the tasklet passes on the pkt ring, as the slot owner */
 static int rv_pkt_lcore_func(void* args) {
   struct st_rx_video_session_impl* s = args;
   int idx = s->idx, ret;
@@ -2594,7 +2732,7 @@ static int rv_pkt_lcore_func(void* args) {
   while (rte_atomic32_read(&s->pkt_lcore_active)) {
     ret = rte_ring_sc_dequeue(s->pkt_lcore_ring, (void**)&pkt);
     if (ret >= 0) {
-      rv_handle_frame_pkt(s, pkt, MTL_SESSION_PORT_P, true);
+      rv_handle_st20_pkt(s, pkt, MTL_SESSION_PORT_P, true);
       rte_pktmbuf_free(pkt);
     }
   }
@@ -2826,30 +2964,133 @@ static int rv_init_sw(struct mtl_main_impl* impl, struct st_rx_video_sessions_mg
   return 0;
 }
 
+/* logs once that detection failed; the burst counts the packet per port only */
 static int rv_handle_detect_err(struct st_rx_video_session_impl* s, struct rte_mbuf* mbuf,
-                                enum mtl_session_port s_port, bool ctrl_thread) {
-  MTL_MAY_UNUSED(ctrl_thread);
+                                enum mtl_session_port s_port, bool slot_owner) {
+  MTL_MAY_UNUSED(slot_owner);
   MTL_MAY_UNUSED(mbuf);
   err_once("%s(%d,%d), detect fail, please choose the right format\n", __func__, s->idx,
            s_port);
   return 0;
 }
 
+/* sets the detect status and selects the burst variant for it */
 static int rv_detect_change_status(struct st_rx_video_session_impl* s,
                                    enum st20_detect_status new_status) {
   if (s->detector.status == new_status) return 0;
 
   s->detector.status = new_status;
-  rv_init_pkt_handler(s);
+  rv_select_handle_burst(s);
   return 0;
 }
 
-static int rv_handle_detect_pkt(struct st_rx_video_session_impl* s, struct rte_mbuf* mbuf,
-                                enum mtl_session_port s_port, bool ctrl_thread) {
-  int ret;
+/* makes the detected format the session's (calls the app) and gets its frames */
+static int rv_detect_pkt_apply(struct st_rx_video_session_impl* s,
+                               enum mtl_session_port s_port) {
   struct st20_rx_ops* ops = &s->ops;
   struct st_rx_video_detector* detector = &s->detector;
   struct st20_detect_meta* meta = &detector->meta;
+  int ret;
+
+  ops->width = meta->width;
+  ops->height = meta->height;
+  ops->fps = meta->fps;
+  ops->packing = meta->packing;
+  ops->interlaced = meta->interlaced;
+  if (ops->notify_detected && (ops->flags & ST20_RX_FLAG_AUTO_DETECT)) {
+    struct st20_detect_reply reply = {0};
+    ret = ops->notify_detected(ops->priv, meta, &reply);
+    if (ret < 0) {
+      err("%s(%d), notify_detected return fail %d\n", __func__, s->idx, ret);
+      rv_detect_change_status(s, ST20_DETECT_STAT_FAIL);
+      return ret;
+    }
+    s->slice_lines = reply.slice_lines;
+    s->st20_uframe_size = reply.uframe_size;
+    info("%s(%d), detected, slice_lines %u, uframe_size %" PRIu64 "\n", __func__, s->idx,
+         s->slice_lines, s->st20_uframe_size);
+  }
+  if (!s->slice_lines) s->slice_lines = ops->height / 32;
+  s->slice_size = ops->width * s->slice_lines * s->st20_pg.size / s->st20_pg.coverage;
+  s->st20_frames_cnt = ops->framebuff_cnt;
+  s->st20_frame_size = ops->width * ops->height * s->st20_pg.size / s->st20_pg.coverage;
+  if (ops->interlaced) s->st20_frame_size = s->st20_frame_size >> 1;
+  /* Calculate bytes per line, rounding up if there's a remainder */
+  size_t raw_bytes_size = (size_t)ops->width * s->st20_pg.size;
+  s->st20_bytes_in_line =
+      (raw_bytes_size + s->st20_pg.coverage - 1) / s->st20_pg.coverage;
+  s->st20_linesize = s->st20_bytes_in_line;
+  if (ops->linesize > s->st20_linesize)
+    s->st20_linesize = ops->linesize;
+  else if (ops->linesize) {
+    err("%s(%d), invalid linesize %u\n", __func__, s->idx, ops->linesize);
+    return -EINVAL;
+  }
+  s->st20_fb_size = s->st20_linesize * ops->height;
+  if (ops->interlaced) s->st20_fb_size = s->st20_fb_size >> 1;
+  /* at least 1000 byte for each packet */
+  s->st20_frame_bitmap_size = s->st20_frame_size / 1000 / 8;
+  /* one line at line 2 packets for all the format */
+  if (s->st20_frame_bitmap_size < ops->height * 2 / 8)
+    s->st20_frame_bitmap_size = ops->height * 2 / 8;
+  ret = rv_init_sw(rv_get_impl(s), s->parent, s, NULL);
+  if (ret < 0) {
+    err("%s(%d), rv_init_sw fail %d\n", __func__, s->idx, ret);
+    rv_detect_change_status(s, ST20_DETECT_STAT_FAIL);
+    return ret;
+  }
+  rvs_mgr_update(s->parent); /* update mgr since we has new advice sleep us */
+  rv_detect_change_status(s, ST20_DETECT_STAT_SUCCESS);
+  info("st20 detected(%d,%d): width: %d, height: %d, fps: %f\n", s->idx, s_port,
+       meta->width, meta->height, st_frame_rate(meta->fps));
+  info("st20 detected(%d,%d): packing: %d, field: %s, pkts per %s: %d\n", s->idx, s_port,
+       meta->packing, meta->interlaced ? "interlaced" : "progressive",
+       meta->interlaced ? "field" : "frame", detector->pkt_per_frame);
+  return RV_PKT_NEXT;
+}
+
+static __rte_always_inline void rv_detect_pkt_shape(struct st_rx_video_detector* detector,
+                                                    bool continuation,
+                                                    uint32_t payload_length) {
+  /* detect continuous bit */
+  if (continuation) detector->single_line = false;
+  /* detect bpm */
+  if (payload_length % 180 != 0) detector->bpm = false;
+}
+
+/* counts a frame or field marker, works the format out at the fourth; rare: noinline */
+static __rte_noinline int rv_detect_pkt_marker(struct st_rx_video_session_impl* s,
+                                               enum mtl_session_port s_port,
+                                               uint32_t tmstamp, uint16_t line1_number) {
+  struct st_rx_video_detector* detector = &s->detector;
+  struct st20_detect_meta* meta = &detector->meta;
+
+  if (detector->frame_num < 3) {
+    detector->rtp_tm[detector->frame_num] = tmstamp;
+    detector->pkt_num[detector->frame_num] = s->port_user_stats.common.stat_pkts_received;
+    detector->frame_num++;
+  } else {
+    rv_detector_calculate_dimension(s, detector, line1_number);
+    rv_detector_calculate_fps(s, detector);
+    rv_detector_calculate_n_packet(s, detector);
+    rv_detector_calculate_packing(detector);
+    detector->frame_num = 0;
+  }
+  if (meta->fps == ST_FPS_MAX || meta->packing == ST20_PACKING_MAX) return RV_PKT_NEXT;
+  if (!meta->height) {
+    rv_detect_change_status(s, ST20_DETECT_STAT_FAIL);
+    err("%s(%d,%d): st20 failed to detect dimension, max_line: %d\n", __func__, s->idx,
+        s_port, line1_number);
+    return RV_PKT_NEXT;
+  }
+  return rv_detect_pkt_apply(s, s_port);
+}
+
+/* handles one packet of the format detection, on the main port only */
+static int rv_handle_detect_pkt(struct st_rx_video_session_impl* s, struct rte_mbuf* mbuf,
+                                enum mtl_session_port s_port, bool slot_owner) {
+  int ret;
+  struct st20_detect_meta* meta = &s->detector.meta;
   size_t hdr_offset =
       sizeof(struct st_rfc4175_video_hdr) - sizeof(struct st20_rfc4175_rtp_hdr);
   struct st20_rfc4175_rtp_hdr* rtp =
@@ -2870,106 +3111,18 @@ static int rv_handle_detect_pkt(struct st_rx_video_session_impl* s, struct rte_m
   if (extra_rtp) payload_length += ntohs(extra_rtp->row_length);
   uint32_t tmstamp = ntohl(rtp->base.tmstamp);
   uint8_t payload_type = rtp->base.payload_type;
-  MTL_MAY_UNUSED(ctrl_thread);
+  MTL_MAY_UNUSED(slot_owner);
 
   /* only detect on the main port */
   if (MTL_SESSION_PORT_P != s_port) return 0;
 
-  if (ops->payload_type && (payload_type != ops->payload_type)) {
-    dbg("%s, payload_type mismatch %d %d\n", __func__, payload_type, ops->payload_type);
-    s->port_user_stats.common.stat_pkts_wrong_pt_dropped++;
-    return -EINVAL;
-  }
-  if (ops->ssrc) {
-    uint32_t ssrc = ntohl(rtp->base.ssrc);
-    if (ssrc != ops->ssrc) {
-      s->port_user_stats.common.stat_pkts_wrong_ssrc_dropped++;
-      return -EINVAL;
-    }
-  }
-
-  /* detect continuous bit */
-  if (extra_rtp) detector->single_line = false;
-  /* detect bpm */
-  if (payload_length % 180 != 0) detector->bpm = false;
+  ret = rv_pkt_check_rtp(s, s_port, payload_type, &rtp->base);
+  if (ret <= 0) return ret;
+  rv_detect_pkt_shape(&s->detector, extra_rtp != NULL, payload_length);
   /* on frame/field marker bit */
   if (rtp->base.marker) {
-    if (detector->frame_num < 3) {
-      detector->rtp_tm[detector->frame_num] = tmstamp;
-      detector->pkt_num[detector->frame_num] =
-          s->port_user_stats.common.stat_pkts_received;
-      detector->frame_num++;
-    } else {
-      rv_detector_calculate_dimension(s, detector, line1_number);
-      rv_detector_calculate_fps(s, detector);
-      rv_detector_calculate_n_packet(s, detector);
-      rv_detector_calculate_packing(detector);
-      detector->frame_num = 0;
-    }
-    if (meta->fps != ST_FPS_MAX && meta->packing != ST20_PACKING_MAX) {
-      if (!meta->height) {
-        rv_detect_change_status(s, ST20_DETECT_STAT_FAIL);
-        err("%s(%d,%d): st20 failed to detect dimension, max_line: %d\n", __func__,
-            s->idx, s_port, line1_number);
-      } else { /* detected */
-        ops->width = meta->width;
-        ops->height = meta->height;
-        ops->fps = meta->fps;
-        ops->packing = meta->packing;
-        ops->interlaced = meta->interlaced;
-        if (ops->notify_detected && (ops->flags & ST20_RX_FLAG_AUTO_DETECT)) {
-          struct st20_detect_reply reply = {0};
-          ret = ops->notify_detected(ops->priv, meta, &reply);
-          if (ret < 0) {
-            err("%s(%d), notify_detected return fail %d\n", __func__, s->idx, ret);
-            rv_detect_change_status(s, ST20_DETECT_STAT_FAIL);
-            return ret;
-          }
-          s->slice_lines = reply.slice_lines;
-          s->st20_uframe_size = reply.uframe_size;
-          info("%s(%d), detected, slice_lines %u, uframe_size %" PRIu64 "\n", __func__,
-               s->idx, s->slice_lines, s->st20_uframe_size);
-        }
-        if (!s->slice_lines) s->slice_lines = ops->height / 32;
-        s->slice_size =
-            ops->width * s->slice_lines * s->st20_pg.size / s->st20_pg.coverage;
-        s->st20_frames_cnt = ops->framebuff_cnt;
-        s->st20_frame_size =
-            ops->width * ops->height * s->st20_pg.size / s->st20_pg.coverage;
-        if (ops->interlaced) s->st20_frame_size = s->st20_frame_size >> 1;
-        /* Calculate bytes per line, rounding up if there's a remainder */
-        size_t raw_bytes_size = (size_t)ops->width * s->st20_pg.size;
-        s->st20_bytes_in_line =
-            (raw_bytes_size + s->st20_pg.coverage - 1) / s->st20_pg.coverage;
-        s->st20_linesize = s->st20_bytes_in_line;
-        if (ops->linesize > s->st20_linesize)
-          s->st20_linesize = ops->linesize;
-        else if (ops->linesize) {
-          err("%s(%d), invalid linesize %u\n", __func__, s->idx, ops->linesize);
-          return -EINVAL;
-        }
-        s->st20_fb_size = s->st20_linesize * ops->height;
-        if (ops->interlaced) s->st20_fb_size = s->st20_fb_size >> 1;
-        /* at least 1000 byte for each packet */
-        s->st20_frame_bitmap_size = s->st20_frame_size / 1000 / 8;
-        /* one line at line 2 packets for all the format */
-        if (s->st20_frame_bitmap_size < ops->height * 2 / 8)
-          s->st20_frame_bitmap_size = ops->height * 2 / 8;
-        ret = rv_init_sw(rv_get_impl(s), s->parent, s, NULL);
-        if (ret < 0) {
-          err("%s(%d), rv_init_sw fail %d\n", __func__, s->idx, ret);
-          rv_detect_change_status(s, ST20_DETECT_STAT_FAIL);
-          return ret;
-        }
-        rvs_mgr_update(s->parent); /* update mgr since we has new advice sleep us */
-        rv_detect_change_status(s, ST20_DETECT_STAT_SUCCESS);
-        info("st20 detected(%d,%d): width: %d, height: %d, fps: %f\n", s->idx, s_port,
-             meta->width, meta->height, st_frame_rate(meta->fps));
-        info("st20 detected(%d,%d): packing: %d, field: %s, pkts per %s: %d\n", s->idx,
-             s_port, meta->packing, meta->interlaced ? "interlaced" : "progressive",
-             meta->interlaced ? "field" : "frame", detector->pkt_per_frame);
-      }
-    }
+    ret = rv_detect_pkt_marker(s, s_port, tmstamp, line1_number);
+    if (ret <= 0) return ret;
   }
 
   s->port_user_stats.common.stat_pkts_received++;
@@ -2994,21 +3147,142 @@ static bool rv_simulate_pkt_loss(struct st_rx_video_session_impl* s) {
   return true;
 }
 
-static int rv_handle_mbuf(void* priv, struct rte_mbuf** mbuf, uint16_t nb) {
-  struct st_rx_session_priv* s_priv = priv;
-  struct st_rx_video_session_impl* s = s_priv->session;
-  enum mtl_session_port s_port = s_priv->s_port;
+enum rv_burst_opt {
+  RV_BURST_LOSS_RTCP = 1 << 0, /* test each packet for simulated loss and rtcp */
+  RV_BURST_DETECT = 1 << 1,    /* hand the rest of the burst on once detection ends */
+};
 
-  if (!s->attached) {
-    dbg("%s(%d,%d), session not ready\n", __func__, s->idx, s_port);
-    return -EIO;
+/* prefetches the next packet's header line, and with warm_payload its payload line */
+static __rte_always_inline void rv_burst_prefetch(struct rte_mbuf** mbuf, uint16_t i,
+                                                  uint16_t nb, bool warm_payload) {
+#ifdef MTL_HAS_RX_VIDEO_PKT_PREFETCH
+  /* likely: every packet of a burst but its last */
+  if (likely(i + 1 < nb)) {
+    const uint8_t* next_pkt = rte_pktmbuf_mtod(mbuf[i + 1], const uint8_t*);
+    rte_prefetch0(next_pkt);
+    /* likely: true for the frame and st22 bursts without dma; without the hint gcc
+     * moves this prefetch out of the loop's straight line */
+    if (likely(warm_payload)) rte_prefetch0(next_pkt + RTE_CACHE_LINE_SIZE);
+  }
+#else
+  MTL_MAY_UNUSED(mbuf);
+  MTL_MAY_UNUSED(i);
+  MTL_MAY_UNUSED(nb);
+  MTL_MAY_UNUSED(warm_payload);
+#endif
+}
+
+/* true when simulated loss drops the packet; else feeds its rtp header to rtcp */
+static __rte_always_inline bool rv_burst_loss_rtcp(struct st_rx_video_session_impl* s,
+                                                   enum mtl_session_port s_port,
+                                                   struct rte_mbuf** mbuf, uint16_t i) {
+  /* unlikely: simulated loss is a test feature */
+  if (unlikely(s->ops.flags & ST20_RX_FLAG_SIMULATE_PKT_LOSS) && rv_simulate_pkt_loss(s))
+    return true;
+  if (s->rtcp_rx[s_port]) {
+    struct st_rfc3550_rtp_hdr* rtp = rte_pktmbuf_mtod_offset(
+        mbuf[i], struct st_rfc3550_rtp_hdr*, sizeof(struct mt_udp_hdr));
+    mt_rtcp_rx_parse_rtp_packet(s->rtcp_rx[s_port], rtp);
+  }
+  return false;
+}
+
+static __rte_always_inline void rv_burst_account(struct st_rx_video_session_impl* s,
+                                                 enum mtl_session_port s_port,
+                                                 struct rte_mbuf** mbuf, uint16_t i,
+                                                 int handler_ret) {
+  if (handler_ret < 0) {
+    s->port_user_stats.common.port[s_port].err_packets++;
+  } else {
+    s->port_user_stats.stat_bytes_received += mbuf[i]->pkt_len;
+    s->port_user_stats.common.port[s_port].packets++;
+    s->port_user_stats.common.port[s_port].bytes += mbuf[i]->pkt_len;
+  }
+}
+
+/* warm_payload only helps a cpu copy out of this mbuf: header split copies from
+ * mbuf->next, and dma takes the large payloads */
+static __rte_always_inline int rv_handle_burst(
+    struct st_rx_video_session_impl* s, struct rte_mbuf** mbuf, uint16_t nb,
+    enum mtl_session_port s_port, bool slot_owner,
+    int (*handler)(struct st_rx_video_session_impl* s, struct rte_mbuf* mbuf,
+                   enum mtl_session_port s_port, bool slot_owner),
+    unsigned int opts, bool warm_payload) {
+  int ret = 0;
+  uint16_t i;
+
+  /* now dispatch the pkts to handler */
+  for (i = 0; i < nb; i++) {
+    rv_burst_prefetch(mbuf, i, nb, warm_payload);
+    if ((opts & RV_BURST_LOSS_RTCP) && rv_burst_loss_rtcp(s, s_port, mbuf, i)) continue;
+    int handler_ret = handler(s, mbuf[i], s_port, slot_owner);
+    rv_burst_account(s, s_port, mbuf, i, handler_ret);
+    ret += handler_ret;
+    if ((opts & RV_BURST_DETECT) && s->detector.status != ST20_DETECT_STAT_DETECTING)
+      break;
   }
 
-  struct rte_ring* pkt_ring = s->pkt_lcore_ring;
-  bool ctl_thread = pkt_ring ? false : true;
-  int ret = 0;
+  /* detection ended: the rest of the burst goes to the burst function it selected */
+  if ((opts & RV_BURST_DETECT) && i < nb)
+    ret += s->handle_burst(s, &mbuf[i + 1], nb - i - 1, s_port, slot_owner);
+  return ret;
+}
 
+static int rv_handle_plain_st20_burst(struct st_rx_video_session_impl* s,
+                                      struct rte_mbuf** mbuf, uint16_t nb,
+                                      enum mtl_session_port s_port, bool slot_owner) {
+  MTL_MAY_UNUSED(slot_owner);
+  return rv_handle_burst(s, mbuf, nb, s_port, true, rv_handle_st20_pkt, 0, true);
+}
+
+static int rv_handle_st20_burst(struct st_rx_video_session_impl* s,
+                                struct rte_mbuf** mbuf, uint16_t nb,
+                                enum mtl_session_port s_port, bool slot_owner) {
+  return rv_handle_burst(s, mbuf, nb, s_port, slot_owner, rv_handle_st20_pkt,
+                         RV_BURST_LOSS_RTCP, !s->dma_dev);
+}
+
+static int rv_handle_st22_burst(struct st_rx_video_session_impl* s,
+                                struct rte_mbuf** mbuf, uint16_t nb,
+                                enum mtl_session_port s_port, bool slot_owner) {
+  return rv_handle_burst(s, mbuf, nb, s_port, slot_owner, rv_handle_st22_pkt,
+                         RV_BURST_LOSS_RTCP, !s->dma_dev);
+}
+
+static int rv_handle_rtp_burst(struct st_rx_video_session_impl* s, struct rte_mbuf** mbuf,
+                               uint16_t nb, enum mtl_session_port s_port,
+                               bool slot_owner) {
+  return rv_handle_burst(s, mbuf, nb, s_port, slot_owner, rv_handle_rtp_pkt,
+                         RV_BURST_LOSS_RTCP, false);
+}
+
+static int rv_handle_hdr_split_burst(struct st_rx_video_session_impl* s,
+                                     struct rte_mbuf** mbuf, uint16_t nb,
+                                     enum mtl_session_port s_port, bool slot_owner) {
+  return rv_handle_burst(s, mbuf, nb, s_port, slot_owner, rv_handle_hdr_split_pkt,
+                         RV_BURST_LOSS_RTCP, false);
+}
+
+static int rv_handle_detect_burst(struct st_rx_video_session_impl* s,
+                                  struct rte_mbuf** mbuf, uint16_t nb,
+                                  enum mtl_session_port s_port, bool slot_owner) {
+  return rv_handle_burst(s, mbuf, nb, s_port, slot_owner, rv_handle_detect_pkt,
+                         RV_BURST_LOSS_RTCP | RV_BURST_DETECT, false);
+}
+
+static int rv_handle_detect_err_burst(struct st_rx_video_session_impl* s,
+                                      struct rte_mbuf** mbuf, uint16_t nb,
+                                      enum mtl_session_port s_port, bool slot_owner) {
+  return rv_handle_burst(s, mbuf, nb, s_port, slot_owner, rv_handle_detect_err,
+                         RV_BURST_LOSS_RTCP, false);
+}
+
+/* dumps the packets a pcap capture still needs, and stops it once it has them all */
+static __rte_always_inline void rv_pcap_burst(struct st_rx_video_session_impl* s,
+                                              enum mtl_session_port s_port,
+                                              struct rte_mbuf** mbuf, uint16_t nb) {
   struct mt_rx_pcap* pcap = &s->pcap[s_port];
+
   if (pcap->required_pkts) {
     if (pcap->dumped_pkts < pcap->required_pkts) {
       rv_dump_pcap(s, mbuf, RTE_MIN(nb, pcap->required_pkts - pcap->dumped_pkts), s_port);
@@ -3016,124 +3290,92 @@ static int rv_handle_mbuf(void* priv, struct rte_mbuf** mbuf, uint16_t nb) {
       rv_stop_pcap(s, s_port);
     }
   }
-
-  if (pkt_ring) {
-    /* first pass to the pkt ring if it has pkt handling lcore */
-    unsigned int n =
-        rte_ring_sp_enqueue_bulk(s->pkt_lcore_ring, (void**)&mbuf[0], nb, NULL);
-    for (uint16_t i = 0; i < (uint16_t)n; i++) rte_mbuf_refcnt_update(mbuf[i], 1);
-    nb -= n; /* n is zero or nb */
-    s->port_user_stats.stat_pkts_enqueue_fallback += nb;
-  }
-  if (!nb) return 0;
-
-#ifdef MTL_HAS_RX_VIDEO_PKT_PREFETCH
-  /* only a handler which copies the payload on the cpu out of this mbuf gains
-   * from warming up the line behind the header. a header split copies out of
-   * mbuf->next instead, and a dma session takes the payload on the device for
-   * every packet large enough to matter - it still copies the small, cross page
-   * and dma full ones on the cpu, but they are not worth a per packet test */
-  bool warm_payload = !s->dma_dev && ((s->pkt_handler == rv_handle_frame_pkt) ||
-                                      (s->pkt_handler == rv_handle_st22_pkt));
-#endif
-
-  /* now dispatch the pkts to handler */
-  for (uint16_t i = 0; i < nb; i++) {
-#ifdef MTL_HAS_RX_VIDEO_PKT_PREFETCH
-    if (i + 1 < nb) {
-      /* the handlers read the rtp header first, so warm up the line holding it,
-       * and the one behind it which holds the payload start on a 64 byte line */
-      const uint8_t* next_pkt = rte_pktmbuf_mtod(mbuf[i + 1], const uint8_t*);
-      rte_prefetch0(next_pkt);
-      if (warm_payload) rte_prefetch0(next_pkt + RTE_CACHE_LINE_SIZE);
-    }
-#endif
-    if ((s->ops.flags & ST20_RX_FLAG_SIMULATE_PKT_LOSS) && rv_simulate_pkt_loss(s))
-      continue;
-    if (s->rtcp_rx[s_port]) {
-      struct st_rfc3550_rtp_hdr* rtp = rte_pktmbuf_mtod_offset(
-          mbuf[i], struct st_rfc3550_rtp_hdr*, sizeof(struct mt_udp_hdr));
-      mt_rtcp_rx_parse_rtp_packet(s->rtcp_rx[s_port], rtp);
-    }
-    int handler_ret = s->pkt_handler(s, mbuf[i], s_port, ctl_thread);
-    if (handler_ret < 0) {
-      s->port_user_stats.common.port[s_port].err_packets++;
-    } else {
-      s->port_user_stats.stat_bytes_received += mbuf[i]->pkt_len;
-      s->port_user_stats.common.port[s_port].packets++;
-      s->port_user_stats.common.port[s_port].bytes += mbuf[i]->pkt_len;
-    }
-    ret += handler_ret;
-  }
-  return ret;
 }
 
-static int rv_pkt_rx_tasklet(struct st_rx_video_session_impl* s) {
-  struct rte_mbuf* mbuf[s->rx_burst_size];
-  uint16_t rv;
-  int num_port = s->ops.num_port;
+static __rte_always_inline uint16_t rv_pkt_ring_burst(struct st_rx_video_session_impl* s,
+                                                      struct rte_mbuf** mbuf,
+                                                      uint16_t nb) {
+  unsigned int n =
+      rte_ring_sp_enqueue_bulk(s->pkt_lcore_ring, (void**)&mbuf[0], nb, NULL);
+  for (uint16_t i = 0; i < (uint16_t)n; i++) rte_mbuf_refcnt_update(mbuf[i], 1);
+  nb -= n; /* n is zero or nb */
+  s->port_user_stats.stat_pkts_enqueue_fallback += nb;
+  return nb;
+}
 
-  int check_err_status;
+/* rx records no stop reason: each dropped packet bumps its stat_pkts_*; the summed
+ * handler return is only for a dbg */
+static int rv_burst(struct st_rx_video_session_impl* s, enum mtl_session_port s_port,
+                    struct rte_mbuf** mbuf, uint16_t nb) {
+  if (!s->attached) {
+    dbg("%s(%d,%d), session not ready\n", __func__, s->idx, s_port);
+    return -EIO;
+  }
 
-  bool done = true;
+  struct rte_ring* pkt_ring = s->pkt_lcore_ring;
+  bool slot_owner = pkt_ring ? false : true;
+
+  rv_pcap_burst(s, s_port, mbuf, nb);
+  if (pkt_ring) nb = rv_pkt_ring_burst(s, mbuf, nb);
+  if (!nb) return 0;
+
+  return s->handle_burst(s, mbuf, nb, s_port, slot_owner);
+}
+
+/* reaps the dma copies done (may end a frame), clears dma_copy; true when none is left */
+static __rte_always_inline bool rv_dma_poll(struct st_rx_video_session_impl* s) {
+  bool idle = true;
 
   if (s->dma_dev) {
     rv_dma_dequeue(s);
     /* check if has pending pkts in dma */
-    if (!mt_dma_empty(s->dma_dev)) done = false;
+    if (!mt_dma_empty(s->dma_dev)) idle = false;
   }
   s->dma_copy = false;
+  return idle;
+}
 
-  for (int s_port = 0; s_port < num_port; s_port++) {
-    if (!s->rxq[s_port]) continue;
+/* submits the dma copies the bursts of this visit queued */
+static __rte_always_inline void rv_dma_submit(struct st_rx_video_session_impl* s) {
+  if (s->dma_copy && s->dma_dev) mt_dma_submit(s->dma_dev);
+}
 
-    struct mt_rx_pcap* pcap = &s->pcap[s_port];
-    /* if any pcap progress */
-    if (MT_USDT_ST20_RX_PCAP_DUMP_ENABLED()) {
-      if (!pcap->usdt_dump) {
-        int estimated_total_pkts = s->st20_frame_size / ST_VIDEO_BPM_SIZE;
-        /* dump 5 frames */
-        rv_start_pcap(s, s_port, estimated_total_pkts * 5, false, NULL);
-        pcap->usdt_dump = true;
-      }
-    } else {
-      if (pcap->usdt_dump) {
-        rv_stop_pcap(s, s_port);
-        pcap->usdt_dump = false;
-      }
+/* starts or stops the pcap dump as the usdt probe gets attached or detached */
+static __rte_always_inline void rv_usdt_pcap(struct st_rx_video_session_impl* s,
+                                             int s_port) {
+  struct mt_rx_pcap* pcap = &s->pcap[s_port];
+
+  if (MT_USDT_ST20_RX_PCAP_DUMP_ENABLED()) {
+    if (!pcap->usdt_dump) {
+      int estimated_total_pkts = s->st20_frame_size / ST_VIDEO_BPM_SIZE;
+      /* dump 5 frames */
+      rv_start_pcap(s, s_port, estimated_total_pkts * 5, false, NULL);
+      pcap->usdt_dump = true;
     }
-
-    rv = mt_rxq_burst(s->rxq[s_port], &mbuf[0], s->rx_burst_size);
-    s->cur_succ_burst_cnt = rv;
-    if (rv) {
-      s->port_user_stats.stat_burst_succ_cnt++;
-      s->port_user_stats.stat_burst_pkts_sum += rv;
-      if ((uint64_t)rv > s->port_user_stats.stat_burst_pkts_max) {
-        s->port_user_stats.stat_burst_pkts_max = rv;
-      }
-      if (rv >= (s->rx_burst_size / 2)) {
-        s->in_continuous_burst[s_port] = true;
-      }
-
-      check_err_status = rv_handle_mbuf(&s->priv[s_port], &mbuf[0], rv);
-
-      if (check_err_status < 0) {
-        dbg("%s(%d,%d), handle mbuf fail %d\n", __func__, s->idx, s_port,
-            check_err_status);
-      }
-
-      rte_pktmbuf_free_bulk(&mbuf[0], rv);
-
-      done = false;
-    } else {
-      s->in_continuous_burst[s_port] = false;
+  } else {
+    if (pcap->usdt_dump) {
+      rv_stop_pcap(s, s_port);
+      pcap->usdt_dump = false;
     }
   }
+}
 
-  /* submit if any */
-  if (s->dma_copy && s->dma_dev) mt_dma_submit(s->dma_dev);
-
-  return done ? MTL_TASKLET_ALL_DONE : MTL_TASKLET_HAS_PENDING;
+/* counts the burst and writes the timing parser inputs (burst count, continuous burst) */
+static __rte_always_inline void rv_burst_stats(struct st_rx_video_session_impl* s,
+                                               int s_port, uint16_t rv) {
+  s->cur_succ_burst_cnt = rv;
+  if (!rv) {
+    s->in_continuous_burst[s_port] = false;
+    return;
+  }
+  s->port_user_stats.stat_burst_succ_cnt++;
+  s->port_user_stats.stat_burst_pkts_sum += rv;
+  if ((uint64_t)rv > s->port_user_stats.stat_burst_pkts_max) {
+    s->port_user_stats.stat_burst_pkts_max = rv;
+  }
+  if (rv >= (s->rx_burst_size / 2)) {
+    s->in_continuous_burst[s_port] = true;
+  }
 }
 
 static int rv_uinit_hw(struct st_rx_video_session_impl* s) {
@@ -3158,10 +3400,6 @@ static int rv_init_hw(struct mtl_main_impl* impl, struct st_rx_video_session_imp
 
   for (int i = 0; i < num_port; i++) {
     port = mt_port_logic2phy(s->port_maps, i);
-
-    s->priv[i].session = s;
-    s->priv[i].impl = impl;
-    s->priv[i].s_port = i;
 
     memset(&flow, 0, sizeof(flow));
     bps = 0;
@@ -3336,27 +3574,34 @@ static int rv_uinit_rtcp(struct st_rx_video_session_impl* s) {
   return 0;
 }
 
-static int rv_init_pkt_handler(struct st_rx_video_session_impl* s) {
+/* selects the session's burst variant, at attach and on every detect status change */
+static void rv_select_handle_burst(struct st_rx_video_session_impl* s) {
   if (st20_is_frame_type(s->ops.type)) {
     enum st20_detect_status detect_status = s->detector.status;
     if (detect_status == ST20_DETECT_STAT_DETECTING) {
-      s->pkt_handler = rv_handle_detect_pkt;
+      s->handle_burst = rv_handle_detect_burst;
     } else if ((detect_status != ST20_DETECT_STAT_SUCCESS) &&
                (detect_status != ST20_DETECT_STAT_DISABLED)) {
-      s->pkt_handler = rv_handle_detect_err;
+      s->handle_burst = rv_handle_detect_err_burst;
     } else {
       if (s->st22_info)
-        s->pkt_handler = rv_handle_st22_pkt;
+        s->handle_burst = rv_handle_st22_burst;
       else if (rv_is_hdr_split(s))
-        s->pkt_handler = rv_handle_hdr_split_pkt;
+        s->handle_burst = rv_handle_hdr_split_burst;
+      /* the plain burst hard-codes slot_owner true, wrong for a pkt lcore session's ring
+       * full fallback. A new per-packet feature adds a term here (kFeatures in
+       * rx_burst_select_test.cpp fails until it does) */
+      else if (!s->pkt_lcore_ring && !s->dma_dev &&
+               !(s->ops.flags & ST20_RX_FLAG_SIMULATE_PKT_LOSS) &&
+               !(s->ops.flags & ST20_RX_FLAG_ENABLE_RTCP) && !s->enable_timing_parser &&
+               !s->st20_uframe_size && (s->ops.type != ST20_TYPE_SLICE_LEVEL))
+        s->handle_burst = rv_handle_plain_st20_burst;
       else
-        s->pkt_handler = rv_handle_frame_pkt;
+        s->handle_burst = rv_handle_st20_burst;
     }
   } else {
-    s->pkt_handler = rv_handle_rtp_pkt;
+    s->handle_burst = rv_handle_rtp_burst;
   }
-
-  return 0;
 }
 
 static int rv_uinit(struct mtl_main_impl* impl, struct st_rx_video_session_impl* s) {
@@ -3626,13 +3871,7 @@ static int rv_attach(struct mtl_main_impl* impl, struct st_rx_video_sessions_mgr
     }
   }
 
-  ret = rv_init_pkt_handler(s);
-  if (ret < 0) {
-    err("%s(%d), init pkt handler fail %d\n", __func__, idx, ret);
-    rv_uinit(impl, s);
-    return -EIO;
-  }
-
+  rv_select_handle_burst(s);
   s->attached = true;
   info("%s(%d), %d frames with size %" PRIu64 "(%" PRIu64 ",%" PRIu64 "), type %d, %s\n",
        __func__, idx, s->st20_frames_cnt, s->st20_frame_size, s->st20_frame_bitmap_size,
@@ -3646,6 +3885,7 @@ static int rv_attach(struct mtl_main_impl* impl, struct st_rx_video_sessions_mgr
   return 0;
 }
 
+/* calls the app's vsync event once its epoch passed */
 static int rv_poll_vsync(struct mtl_main_impl* impl, struct st_rx_video_session_impl* s) {
   struct st_vsync_info* vsync = &s->vsync;
   uint64_t cur_tsc = mt_get_tsc(impl);
@@ -3666,11 +3906,47 @@ static int rv_poll_vsync(struct mtl_main_impl* impl, struct st_rx_video_session_
   return 0;
 }
 
+/* sends the rtcp nack packets of each port */
 static int rv_send_nack(struct st_rx_video_session_impl* s) {
   for (int i = 0; i < s->ops.num_port; i++) {
     if (s->rtcp_rx[i]) mt_rtcp_rx_send_nack_packet(s->rtcp_rx[i]);
   }
   return 0;
+}
+
+/* runs the optional features once a visit: vsync (calls the app), rtcp nack (sends) */
+static __rte_always_inline void rv_visit_features(struct mtl_main_impl* impl,
+                                                  struct st_rx_video_session_impl* s) {
+  /* check vsync if it has vsync flag enabled */
+  if (s->ops.flags & ST20_RX_FLAG_ENABLE_VSYNC) rv_poll_vsync(impl, s);
+  if (s->ops.flags & ST20_RX_FLAG_ENABLE_RTCP) rv_send_nack(s);
+}
+
+static int rv_session_visit(struct mtl_main_impl* impl,
+                            struct st_rx_video_session_impl* s) {
+  struct rte_mbuf* mbuf[s->rx_burst_size];
+  int num_port = s->ops.num_port;
+  bool done = rv_dma_poll(s);
+
+  for (int s_port = 0; s_port < num_port; s_port++) {
+    if (!s->rxq[s_port]) continue;
+
+    rv_usdt_pcap(s, s_port);
+    uint16_t rv = mt_rxq_burst(s->rxq[s_port], &mbuf[0], s->rx_burst_size);
+    rv_burst_stats(s, s_port, rv);
+    if (!rv) continue;
+
+    int check_err_status = rv_burst(s, s_port, &mbuf[0], rv);
+    if (check_err_status < 0) {
+      dbg("%s(%d,%d), burst fail %d\n", __func__, s->idx, s_port, check_err_status);
+    }
+    rte_pktmbuf_free_bulk(&mbuf[0], rv);
+    done = false;
+  }
+
+  rv_dma_submit(s);
+  rv_visit_features(impl, s);
+  return done ? MTL_TASKLET_ALL_DONE : MTL_TASKLET_HAS_PENDING;
 }
 
 static int rvs_pkt_rx_tasklet_handler(void* priv) {
@@ -3687,11 +3963,7 @@ static int rvs_pkt_rx_tasklet_handler(void* priv) {
     if (!s) continue;
     if (time_measure) tsc_s = mt_get_tsc(impl);
 
-    pending += rv_pkt_rx_tasklet(s);
-
-    /* check vsync if it has vsync flag enabled */
-    if (s->ops.flags & ST20_RX_FLAG_ENABLE_VSYNC) rv_poll_vsync(impl, s);
-    if (s->ops.flags & ST20_RX_FLAG_ENABLE_RTCP) rv_send_nack(s);
+    pending += rv_session_visit(impl, s);
 
     if (time_measure) {
       uint64_t delta_ns = mt_get_tsc(impl) - tsc_s;
