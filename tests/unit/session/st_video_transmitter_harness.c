@@ -146,6 +146,15 @@ struct ut_trs_ctx {
   struct rte_mempool* stream_pool;
 
   const uint64_t* clock; /* a scheduler's lcore clock: mt_get_tsc() reads only it */
+
+  /* ut_trs_fuzz(): the NIC takes at most fuzz_accept pkts a call (-1: no limit), and
+   * checks the stream pkts it takes: in sequence (m->hash.usr), never a dummy */
+  int fuzz_accept;
+  uint32_t fuzz_last_seq;
+  uint64_t fuzz_clock_max; /* the latest the clock read in a visit */
+  char fuzz_detail[160];   /* the pkt that broke a NIC check */
+  char fuzz_msg[256];
+  const char* fuzz_violation;
 };
 
 #include "session/st_video_transmitter_harness.h"
@@ -270,6 +279,23 @@ static void ut_trs_cinst_add(struct ut_trs_ctx* ctx, long double t) {
   ctx->cinst_max = RTE_MAX(ctx->cinst_max, ctx->cinst);
 }
 
+/* A TSC or PTP port sends no pkt before its stamp, a BE one no packet 0, but where the
+ * stamp is over a second ahead of the clock that judged it, which may have stepped back
+ * by up to UT_TRS_FUZZ_BACK_NS since. */
+#define UT_TRS_FUZZ_BACK_NS (100000)
+static bool ut_trs_fuzz_early(const struct ut_trs_ctx* ctx, struct rte_mbuf* m) {
+  enum st21_tx_pacing_way way = ctx->session.pacing_way[MTL_SESSION_PORT_P];
+  uint64_t stamp =
+      way == ST21_TX_PACING_WAY_PTP ? st_tx_mbuf_get_ptp(m) : st_tx_mbuf_get_tsc(m);
+  uint64_t now = ctx->fuzz_clock_max;
+
+  if (way == ST21_TX_PACING_WAY_RL || way == ST21_TX_PACING_WAY_TSN) return false;
+  if (way == ST21_TX_PACING_WAY_BE && st_tx_mbuf_get_idx(m)) return false;
+  /* the port judges a bulk by its first pkt, so the rest may leave up to a bulk early */
+  uint64_t bulk_ns = (uint64_t)((ctx->session.bulk - 1) * ctx->session.pacing.trs) + 1;
+  return stamp > now + bulk_ns && stamp - now + UT_TRS_FUZZ_BACK_NS <= NS_PER_S;
+}
+
 static uint16_t ut_trs_nic_burst(struct ut_trs_ctx* ctx, struct rte_mbuf** tx_pkts,
                                  uint16_t nb_pkts) {
   ctx->last_tsc += ctx->nic_burst_ns;
@@ -289,6 +315,23 @@ static uint16_t ut_trs_nic_burst(struct ut_trs_ctx* ctx, struct rte_mbuf** tx_pk
     /* stream pkts are single mbufs standing for chained ones */
     uint16_t segs = m->pool == ctx->stream_pool ? ctx->stream_segs : m->nb_segs;
     if (ctx->nic_used + segs > ctx->nic_desc) break;
+    if (ctx->fuzz_accept >= 0 && tx >= ctx->fuzz_accept) break;
+    if (m->pool == ctx->stream_pool && ctx->fuzz_accept != INT32_MIN) {
+      ctx->fuzz_clock_max = RTE_MAX(ctx->fuzz_clock_max, ctx->last_tsc);
+      if (st_tx_mbuf_get_idx(m) == ST_TX_DUMMY_PKT_IDX)
+        ctx->fuzz_violation = "the NIC got a dummy";
+      else if (m->hash.usr <= ctx->fuzz_last_seq)
+        ctx->fuzz_violation = "the NIC got a pkt again or out of order";
+      else if (ut_trs_fuzz_early(ctx, m))
+        ctx->fuzz_violation = "the NIC got a pkt before its time";
+      if (ctx->fuzz_violation && !ctx->fuzz_detail[0])
+        snprintf(ctx->fuzz_detail, sizeof(ctx->fuzz_detail),
+                 "idx %u stamp %" PRIu64 " clock %" PRIu64 " last %" PRIu64
+                 " call %u of %u",
+                 st_tx_mbuf_get_idx(m), st_tx_mbuf_get_tsc(m), ctx->fuzz_clock_max,
+                 ctx->last_tsc, tx, nb_pkts);
+      ctx->fuzz_last_seq = m->hash.usr;
+    }
     long double done = RTE_MAX(ctx->nic_last_done, now) + pkt;
     if (ctx->nic_bucket_ns) {
       /* it starts once the bucket holds a pkt: an idle shaper sends the bucket at once */
@@ -603,6 +646,7 @@ ut_trs_ctx* ut_trs_create(void) {
   if (!ctx) return NULL;
 
   ctx->impl.type = MT_HANDLE_MAIN;
+  ctx->fuzz_accept = INT32_MIN; /* off */
   /* the launch time goes to a dynfield of the mbuf, as the PMD registers one */
   ctx->impl.inf[MTL_PORT_P].tx_dynfield_offset = offsetof(struct rte_mbuf, dynfield1);
 
@@ -1610,18 +1654,21 @@ int ut_trs_call_ptp_burst(ut_trs_ctx* ctx) {
   return ret;
 }
 
+/* a stream pkt of index idx, its TSC and PTP stamps both stamp, of no frame */
+static void ut_trs_stream_stamp(struct rte_mbuf* m, uint32_t idx, uint64_t stamp) {
+  st_tx_mbuf_set_idx(m, idx);
+  st_tx_mbuf_set_tsc(m, stamp);
+  st_tx_mbuf_set_ptp(m, stamp);
+  st_tx_mbuf_set_priv(m, NULL);
+}
+
 int ut_trs_enqueue_stream_bulk(ut_trs_ctx* ctx, const uint32_t* idx, int n,
                                uint64_t stamp) {
   struct rte_mbuf* pkts[ST_SESSION_MAX_BULK];
 
   if (n > ST_SESSION_MAX_BULK || rte_pktmbuf_alloc_bulk(ctx->stream_pool, pkts, n) < 0)
     return -ENOMEM;
-  for (int i = 0; i < n; i++) {
-    st_tx_mbuf_set_idx(pkts[i], idx[i]);
-    st_tx_mbuf_set_tsc(pkts[i], stamp);
-    st_tx_mbuf_set_ptp(pkts[i], stamp);
-    st_tx_mbuf_set_priv(pkts[i], NULL);
-  }
+  for (int i = 0; i < n; i++) ut_trs_stream_stamp(pkts[i], idx[i], stamp);
   if (!rte_ring_sp_enqueue_bulk(ctx->session.ring[MTL_SESSION_PORT_P], (void**)pkts, n,
                                 NULL)) {
     rte_pktmbuf_free_bulk(pkts, n);
@@ -1638,6 +1685,154 @@ int ut_trs_call_way_burst(ut_trs_ctx* ctx, int way) {
   ut_trs_active_ctx = ctx;
   int ret = s->pacing_burst[MTL_SESSION_PORT_P](&ctx->impl, s, MTL_SESSION_PORT_P);
   ut_trs_active_ctx = NULL;
+  return ret;
+}
+
+static uint32_t ut_trs_fuzz_rand(uint64_t* state) {
+  *state = *state * 6364136223846793005ULL + 1442695040888963407ULL;
+  return (uint32_t)(*state >> 33);
+}
+
+/* the builder's next bulk of the fuzz stream: pkts of frames of frame_pkts, the frame's
+ * last bulk filled up with dummies, each stamped from its frame's packet 0 */
+static int ut_trs_fuzz_build(struct ut_trs_ctx* ctx, uint32_t frame_pkts, uint64_t* seq,
+                             uint64_t* frame_tsc, uint64_t frame_ns) {
+  struct st_tx_video_session_impl* s = &ctx->session;
+  struct rte_mbuf* pkts[ST_SESSION_MAX_BULK];
+  unsigned int bulk = s->bulk;
+
+  if (rte_ring_free_count(s->ring[MTL_SESSION_PORT_P]) < bulk) return 0;
+  if (rte_pktmbuf_alloc_bulk(ctx->stream_pool, pkts, bulk) < 0) return 0;
+  for (unsigned int i = 0; i < bulk; i++) {
+    bool dummy = ctx->stream_idx >= frame_pkts;
+    uint64_t stamp = *frame_tsc + (uint64_t)(ctx->stream_idx * s->pacing.trs);
+    ut_trs_stream_stamp(pkts[i], dummy ? ST_TX_DUMMY_PKT_IDX : ctx->stream_idx, stamp);
+    pkts[i]->hash.usr = (uint32_t)(++(*seq));
+    ctx->stream_idx++;
+  }
+  if (ctx->stream_idx >= frame_pkts) {
+    ctx->stream_idx = 0;
+    /* a late builder resyncs its next frame to now, as the epoch pacing does */
+    *frame_tsc = RTE_MAX(*frame_tsc + frame_ns, ctx->last_tsc + frame_ns / 2);
+  }
+  rte_ring_sp_enqueue_bulk(s->ring[MTL_SESSION_PORT_P], (void**)pkts, bulk, NULL);
+  return 1;
+}
+
+/* what the transmitter holds must add up: each stream mbuf is in the pool, the ring or
+ * inflight, and each pad reference is the pad's own or one a refused pad keeps */
+static const char* ut_trs_fuzz_check(struct ut_trs_ctx* ctx) {
+  struct st_tx_video_session_impl* s = &ctx->session;
+  const int p = MTL_SESSION_PORT_P;
+  unsigned int held = rte_mempool_avail_count(ctx->stream_pool) +
+                      rte_ring_count(s->ring[p]) + s->trs_inflight_num[p] +
+                      s->trs_inflight_num2[p];
+
+  if (ctx->fuzz_violation) {
+    snprintf(ctx->fuzz_msg, sizeof(ctx->fuzz_msg), "%s: %s", ctx->fuzz_violation,
+             ctx->fuzz_detail);
+    return ctx->fuzz_msg;
+  }
+  if (held < ctx->stream_pool->size) return "a stream mbuf leaked";
+  if (held > ctx->stream_pool->size)
+    return "a stream mbuf was freed twice or is held twice";
+  struct rte_mbuf* pads[] = {s->pad[p][ST20_PKT_TYPE_NORMAL], s->pre_arm_pad[p]};
+  if (s->trs_pad_inflight_num[p] && s->trs_pad_inflight[p] != pads[0] &&
+      s->trs_pad_inflight[p] != pads[1])
+    return "the refused pads retry as no pad of the port";
+  for (size_t k = 0; k < RTE_DIM(pads); k++) {
+    unsigned int refused =
+        pads[k] == s->trs_pad_inflight[p] ? s->trs_pad_inflight_num[p] : 0;
+    if (pads[k] && rte_mbuf_refcnt_read(pads[k]) != 1 + refused)
+      return "the pad references do not match the refused pads";
+  }
+  for (int j = 0; j < ST_TX_VIDEO_RL_TRIM_PAD_MAX; j++)
+    if (rte_mbuf_refcnt_read(s->trim_pad[p][j]) != 1)
+      return "a trim pad reference leaked";
+  return NULL;
+}
+
+void ut_trs_set_bulk(ut_trs_ctx* ctx, unsigned int bulk) {
+  ctx->session.bulk = bulk;
+}
+
+int ut_trs_fuzz(ut_trs_ctx* ctx, int way, uint64_t seed, uint32_t steps,
+                uint32_t frame_pkts, const char** what) {
+  struct st_tx_video_session_impl* s = &ctx->session;
+  const int p = MTL_SESSION_PORT_P;
+  const long double trs = s->pacing.trs;
+  const uint64_t frame_ns = (uint64_t)(frame_pkts * trs * 1.2);
+  uint64_t rnd = seed * 2654435761ULL + 1, seq = 0;
+  uint64_t frame_tsc = ctx->last_tsc + frame_ns;
+  uint32_t down_steps = 0;
+  int ret = 0;
+
+  *what = NULL;
+  s->pacing_way[p] = (enum st21_tx_pacing_way)way;
+  if (ut_trs_select_pacing_burst(s, p) < 0) return -EIO;
+  ctx->stream_idx = 0;
+  ctx->fuzz_accept = -1;
+  ctx->fuzz_last_seq = 0;
+  ctx->fuzz_clock_max = 0;
+  ctx->fuzz_violation = NULL;
+  ctx->fuzz_detail[0] = 0;
+  for (uint32_t step = 1; step <= steps + 4000 && !ret; step++) {
+    bool drain = step > steps;
+    uint32_t r = ut_trs_fuzz_rand(&rnd);
+
+    if (!drain) {
+      for (uint32_t b = r % 4; b; b--)
+        ut_trs_fuzz_build(ctx, frame_pkts, &seq, &frame_tsc, frame_ns);
+      r = ut_trs_fuzz_rand(&rnd);
+      switch (r % 64) {
+        case 0: /* the clock steps back */
+          ctx->last_tsc -= RTE_MIN(ctx->last_tsc, (uint64_t)(r % 100000));
+          break;
+        case 1: /* it jumps on, past any target */
+          ctx->last_tsc += (uint64_t)NS_PER_S + r % 1000;
+          break;
+        case 2: /* a frame stamped over a second ahead, or one far behind */
+          frame_tsc = r & 1 ? ctx->last_tsc + 2 * (uint64_t)NS_PER_S : ctx->last_tsc / 2;
+          break;
+        case 3: /* the link goes down for a few visits */
+          if (!down_steps) {
+            down_steps = 1 + r % 8;
+            ut_trs_set_link_down(ctx, true);
+          }
+          break;
+        default:
+          break;
+      }
+      if (down_steps && !--down_steps) ut_trs_set_link_down(ctx, false);
+      r = ut_trs_fuzz_rand(&rnd);
+      /* the NIC takes all, or 0 to bulk + pads - 1 of a call */
+      ctx->fuzz_accept = r % 4 ? -1 : (int)(r / 4 % (ST_SESSION_MAX_BULK + 3));
+      ctx->last_tsc += r % (uint64_t)(3 * s->bulk * trs + 1);
+    } else {
+      if (down_steps) ut_trs_set_link_down(ctx, (down_steps = 0));
+      ctx->fuzz_accept = -1;
+      ctx->last_tsc += (uint64_t)(s->bulk * trs) + 1;
+      if (step == steps + 1) frame_tsc = ctx->last_tsc; /* the rest is due */
+    }
+    s->tx_queue_recovery_pending[p] = false; /* the session's job, not under test */
+    ut_trs_visit_alone(ctx);
+    ut_trs_active_ctx = ctx;
+    s->pacing_burst[p](&ctx->impl, s, p);
+    ut_trs_active_ctx = NULL;
+    /* a pkt the port released stays due when the clock steps back after */
+    ctx->fuzz_clock_max = RTE_MAX(ctx->fuzz_clock_max, ctx->last_tsc);
+    *what = ut_trs_fuzz_check(ctx);
+    if (*what) ret = (int)step;
+    if (drain && !rte_ring_count(s->ring[p]) && !s->trs_inflight_num[p] &&
+        !s->trs_inflight_num2[p] && !s->trs_pad_inflight_num[p])
+      break;
+  }
+  if (!ret && (rte_ring_count(s->ring[p]) || s->trs_inflight_num[p] ||
+               s->trs_inflight_num2[p] || s->trs_pad_inflight_num[p])) {
+    *what = "the transmitter never sent what it held, once the NIC took all";
+    ret = (int)(steps + 4000);
+  }
+  ctx->fuzz_accept = INT32_MIN;
   return ret;
 }
 
