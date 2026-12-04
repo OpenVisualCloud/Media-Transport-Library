@@ -623,13 +623,13 @@ pacing->vrx -= (s->bulk - 1); /* compensate for bulk */
 | `ST20_TX_FLAG_DISABLE_BULK` | App can override to bulk=1 |
 
 ### Warm-Up Padding
-At target − `warm_pkts`·`trs` the RL transmitter warms the NIC shaper with pads (`mt_build_pad()`, no RTP header). What follows depends on whether `tv_rl_plan_init()` planned the port: `s->rl_plan[port].armed` (`struct st_tx_video_rl_plan`, which also keeps `pad_size` and `trim_pads`; `pad_ns` and `bucket_ns` are 0 without a plan).
-- A plan needs the inputs below, and the trim pads `tv_init_trim_pads()` builds only on an RL port whose NORMAL pkt is at least 128 B, so a 64 B cut leaves a frame:
+At target − `warm_pkts`·`trs` the RL transmitter warms the NIC shaper with pads (`mt_build_pad()`, no RTP header). What follows depends on whether `tv_rl_plan_init()` planned the port: `s->rl_plan[port].armed` (`struct st_tx_video_rl_plan`, which also keeps `pad_size`, S below, the uncut pre-arm pad's bytes, and `trim_pads`; `pad_ns` and `bucket_ns` are 0 without a plan).
+- A plan needs the inputs below, and the trim pads `tv_init_trim_pads()` builds on every RL port:
   - `pad_ns` = `trs`·pi/(pi+1), the shaper time of the mean training pad at that port's own
     measured `pad_interval` pi (trained or pre-trained, `tv_set_measured_pad_interval()`), scaled
     to a NORMAL pad by bytes: training sends a frame's pkts as pads, as `tv_build_st20()`
     builds them (`tv_train_pad_type()`: EXTRA 6 bytes longer, FRAME_TAIL the frame's rest;
-    GPM_SL its NORMAL and LINE_TAIL ones), the pre-arm NORMAL ones. Unscaled, 1080p25 BPM
+    GPM_SL its NORMAL and LINE_TAIL ones), the pre-arm its own, to which `tv_rl_plan_init()` rescales `pad_ns` (pre-arm pad size, below). Unscaled, 1080p25 BPM
     (share 0.99881 before this fix, 0.99904 now) launched packet 0 13 ns a pad
     early on E830, 1.7 µs over a 130-pad warm-up. `tv_train_pacing()`
     keeps the whole ring full of pads for 71 frames, 32 a burst call (one a call measured an E810
@@ -654,7 +654,7 @@ At target − `warm_pkts`·`trs` the RL transmitter warms the NIC shaper with pa
       A timeslot passes those tokens at the true rate, which drains at least S per `pad_ns`, so this holds whatever the NIC clock (`St20TxRlModelTest.TokensCoverEveryIceTimeslot` checks it against a copy of ice's encode on all four psm_clks).
 - With a plan, `video_trs_rl_pre_arm()` queues pads that a shaper with a `bucket_ns` bucket would finish at the target; the real one, an aim smaller, finishes them at target + aim. Packet 0 follows them to the NIC in the same pass, so the shaper, not the tasklet, sets its launch.
   Every drain end the pre-arm counts, its idle clamp included, is the shaper's less the aim (`St20TxRlFastClockTest.FluidShaperLaunchesOneAimPastTheTarget`).
-- The pads cover `(target − now) + bucket_ns`: `ceil()` NORMAL
+- The pads cover `(target − now) + bucket_ns`: `ceil()` pre-arm
   pads, the last burst holding the ≤ S/64 + 8 pads that take the surplus as cuts of 64 or 8 bytes
   (cut rounded down). `st_tx_video_rl_next_burst()` in `st_tx_video_rl.h` plans each burst, pure
   code that `St20TxRlModelTest` pins, and `video_trs_rl_trim()` points its cut pads at the two
@@ -664,7 +664,8 @@ At target − `warm_pkts`·`trs` the RL transmitter warms the NIC shaper with pa
 - The model puts the launch at target + aim, or within one 8 B cut after it (~56 ns at 1080p25);
   never before it. It counts pkt bytes only: a shaper that charges a per-frame overhead o (FCS,
   preamble, gap: up to 24 B) makes the cuts and the NORMAL share save less, so the launch lands
-  later by up to ~o/S of the cut (~0.18 µs at 1080p25), never earlier.
+  later by up to ~o/S of the cut (~0.18 µs at 1080p25). The lengthened pre-arm pad (below) would
+  err the other way, so its `pad_ns` counts the largest o, 24 B (pre-arm pad size, below).
 - **Token timeslots.** The shaper adds its tokens a timeslot apart, so it releases packet 0 at a
   tick, up to one timeslot before or after the drain end; the target's phase in the grid, random
   per run and beating with the frame period, picks the group (hardware: 2 or 3 groups a timeslot
@@ -708,13 +709,26 @@ At target − `warm_pkts`·`trs` the RL transmitter warms the NIC shaper with pa
   | 1080p59.94 ×8, VRX margin | 0.75 µs | — | pass | armed |
 
   The bucket alone without the aim (720p25: +1.9..+6.0 µs over 4 runs) leaves the early group a timeslot before the plan, which the model says can go early.
+- Pre-arm pad size. The table is BPM, 1322 B pkts. An E830/E835 from NVM 2.x sends pkts shorter than ~1280 B in back-to-back pairs, up to 2 pkts ahead of the byte model, and two of ≥ 1292 B bring it back
+  (1214–1274 B paired; 1292, 1304, 1314, 1322, 1342, 1400 B never; any burst size; NVM 1.20 and E810 do not pair). Pre-armed on such pads, packet 0 was early by up to 10 µs in EBU LIST: 1080p25 GPM_SL 1214/1262 B, 720p50 GPM_SL 1132 B, and tails on cut pads.
+  - Rule: `st_tx_video_rl_pad_size()` = max(N, `ST_TX_VIDEO_RL_PRE_ARM_PAD`), 1356 B = `ST_TX_VIDEO_RL_PAD_MIN` (1292) + `TRIM_COARSE`, so every pre-arm and tail pad, cut ones too, is ≥ 1292 B. `tv_init_trim_pads()` builds `s->pre_arm_pad[]` and both trim pads on every RL port.
+    In-frame and warm-up pads stay NORMAL. No NIC gate: a VF cannot tell E810 from E830.
+  - Charge: `st_tx_video_rl_pad_ns()` scales by (S + 24)/(N + 24), `ST_TX_VIDEO_RL_FRAME_CHARGE` = FCS + preamble + IFG, the most a shaper charges. The trained E810/E830/E835 rates fit ~4 B (3.98–4.06 over 16 rows at the 446 MHz psm_clk), so packet 0 is late by 20(S − N)/((S + 24)(N + 4)) of the pre-arm: 0.04 % at 1322 B, 0.11 % at 1262 B, 0.29 % at 1132 B.
+    A charge under the real one would make it early.
+    The other byte ratios (cuts, drain end, aim, timeslot) count pkt bytes: late for N > (20S − 96)/24 = 1126 B, early below it but outweighed by the scaling; packet 0 ends 1.8 % of the pre-arm late at N = 600 B, 5 % at 300 B, which `vrx_budget_ns` and `absorb_ns` do not count. `video_trs_rl_reclaim()`'s batch scales back to NORMAL with the same charge.
+  - Refused pads: `s->trs_pad_inflight[port]` is the mbuf all `trs_pad_inflight_num` refused copies hold references on and retry as. A refused pre-arm or tail pad, cut or not, retries as the uncut pad (later, never early); a refused in-frame or warm-up pad stays NORMAL.
+    One pointer is enough because a port's refused pads are of one kind: in-frame pads and the tail go only past the retry block, which returns while any wait, and NORMAL pads refused in the call dequeuing packet 0 are dropped before any pre-arm (`trs_rl_pads_end` is 0 from that dequeue).
+  - Costs: fewer, longer pads; the trim-pad gate needs a longer window and the late-entry zone, (trim_pads − 1) `pad_ns`, grows. Pkts under ~290 B (estimated) no longer fit `trim_pads` pads and are held. BPM pre-arms on 1356 B, not its 1322 B NORMAL pad.
+  - Tests: `St20TxRlPadSizeTest.OnlyBurstOnCutPadsIsNeverEarly` and `St20TxRlTail.TailOnCutPadsOfAnE830IsNeverEarly` start a shaper that sends pads ≤ 1274 B early on cut pads, and fail with 1228 B cuts; `Packet0IsNeverEarlyForAnyChargeUpToTheWire` drains by a real 24 B and 4 B charge and fails with a `FRAME_CHARGE` of 4 or 0.
+  - Measured (E830 NVM 2.20, EBU LIST): 1080p25 GPM_SL 1214/1262 B, RGB-10, 720p50 GPM_SL, 1080p25 and 2160p25 BPM, 2160p25 GPM_SL, forced tails and forced refusals compliant, packet 0 +3.1 to +11.0 µs (main: −7.6 to +1.2 µs for 1132–1262 B).
+    Open: other rates (at 1080p30/60 4:2:2-10 GPM_SL RL training fails on E830/E835, on main too, and falls back to TSC), and 720p25 GPM_SL (1132 B), which had no plan before.
 - Target is MTL's PTP time turned into TSC once per frame in `tv_sync_pacing()`, so on the wire the launch also carries that clock's error. It is independent of how many sessions share the scheduler only while every warm-up starts before its target and has a plan.
 - The user-meta packet (`st20_frame_tx_start()`, sys queue) leaves when packet 0 is queued, up to `warm_pkts`·`trs` ahead of it, but after the previous frame's last packet; RX matches it by RTP timestamp and the timing parser skips it.
 - The first burst into an idle shaper is the anchor: `plan->anchor_pads` = `ceil((bucket_ns + ST_TX_VIDEO_RL_TICK_NS + ST_TX_VIDEO_RL_STALL_NS) / pad_ns)` pads, at most 32 (4-6 at 720p and 1080p, 15 at 2160p59.94, 32 at 4320p59.94).
   Its return bounds when the shaper started.
   After its doorbell the shaper drains for those pads less the bucket it sent at once: where the 32-pad cap does not bind, for the aim, a 10 µs tick and the 2 µs a healthy next burst takes to its own doorbell.
-  At 4320p59.94 the cap binds: 32 pads are 7.4 µs in all, so a 10 µs tick in the second burst is a counted stall there, and a 5 µs one is covered (`St20TxRlAnchor`).
-- NORMAL pads follow in bursts of up to `ST_TX_VIDEO_RL_MAX_PADS_PER_BURST` (32) copies of one mbuf (lib sets no `MBUF_FAST_FREE`, which would forbid the shared refcount). Each burst is sized from a fresh TSC and the drain end of a token bucket `bucket_ns` deep over what is queued.
+  At 4320p59.94 the cap binds: in `St20TxRlAnchor`'s fixture (1262 B pkts, lifted; real 4320p59.94 pkts, 1322 B or more, are not) 32 pads are 7.5 µs in all, so a 10 µs tick in the second burst is a counted stall there, and a 5 µs one is covered.
+- Pre-arm pads follow in bursts of up to `ST_TX_VIDEO_RL_MAX_PADS_PER_BURST` (32) copies of one mbuf (lib sets no `MBUF_FAST_FREE`, which would forbid the shared refcount). Each burst is sized from a fresh TSC and the drain end of a token bucket `bucket_ns` deep over what is queued.
 - Three events count `stat_trans_recalculate_warmup`, each once: a stall between bursts, a stall inside a burst, kept or not (so a pre-arm that starts over after one stalled burst counts 1, and 2 only if a burst of the second pre-arm stalls too), and a pre-arm restarted because its refused pads went stale (below). A tail call that stalls counts as a burst.
   - Between bursts: every queued pad reached the NIC before it. If the queue drained and the bucket refilled (the drain end fell behind TSC − `bucket_ns`), the drain end resets to TSC − `bucket_ns` and the rest shrinks. While `trim_pads` still fit it, the cuts land packet 0 on the plan;
     with fewer the pre-arm stops and WAIT_TARGET holds packet 0 behind the pads already queued, which drain before the target (`St20TxRlFastClockTest.PreemptedBetweenBurstsShortOfTheTrimPadsHolds`, `IdleShaperKeepsThePlanWhileTheTrimPadsFit`).
@@ -739,19 +753,19 @@ At target − `warm_pkts`·`trs` the RL transmitter warms the NIC shaper with pa
     - Every session below VRX 0 is flagged, with and without absorb (`St20TxRlVrxFaults`, `St20TxRlVrxDetect*`).
     - `St20TxRlVrxFaults` runs each fault twice: on the transmitter tasklet, and with a hold, where the test puts a session a counted stall left waiting to start over to WAIT_TARGET (a pre-arm restarted for stale refused pads re-plans inside the call, so in F6 and F7 the second run starts over too).
       The two make their pad calls at different times, so a fault at a fixed time lands in the calls of one only.
-      A cell below the hold is therefore judged by its case, the fault at all its instants: with its own limit it is no deeper than the hold's worst, and `kBelow` pins which cases have such cells and how many (28 in 13 cases).
+      A cell below the hold is therefore judged by its case, the fault at all its instants: with its own limit it is no deeper than the hold's worst, and `kBelow` pins which cases have such cells and how many (31 in 13 cases).
       That no longer catches a fault that costs the library's run at one instant and the hold as much at another, within those counts; one cell more, or a new case, fails.
     - Not judged: TSC/PTP pacing, a shaper drifting slower than `pad_ns`, the frame before's tail ahead of packet 0.
   - The 2 µs is absolute because a burst's CPU cost does not scale with the format, while a pad does (~0.97 µs at 2160p59.94, ~8.7 µs at 720p60).
   - It is above a healthy burst (a 24-32 pad one returns 0.5-1.0 µs after its sizing read on an E810 VF) and at or below most timer ticks (2–10 µs). A shorter stall before the doorbell is not detected and delays packet 0 by up to its length.
-  - The anchor and the bucket cover `bucket_ns` + 12 µs from the anchor's doorbell (7.4 µs at 4320p59.94, where the anchor is capped), and the bursts after it longer: a later burst's stall leaves the shaper no gap unless it outlasts them.
+  - The anchor and the bucket cover `bucket_ns` + 12 µs from the anchor's doorbell (7.5 µs in `St20TxRlAnchor`'s 4320p59.94 fixture, where the anchor is capped), and the bursts after it longer: a later burst's stall leaves the shaper no gap unless it outlasts them.
   - Tests: `St20TxRlWarmUpTest.Packet0LeavesOnTargetAfterAStallInAPadBurst` and `St20TxRlAnchor.ATickInTheBurstBehindTheAnchorChangesNothing`; `ut_trs_set_burst_stall()` stalls a burst before or after its doorbell.
   - Hardware, before the hold: E830 VF, 2× 720p60 st20p, wire timestamps from an E810 capture port whose PHC follows `CLOCK_REALTIME`, bpftrace for context switches and ≥ 1 µs interrupts on the scheduler CPU.
     - The 1 ms tick inside the pre-arm call moved packet 0 by 7.4 µs median (2.0 → 9.4 µs, max 4.0 → 15.4 µs).
     - 720p60's grid repeats in 3 frames (50 ticks): on that boot one phase met the tick in 1687 of 2395 calls, the others never. 1080p59.94 drifts (1–2 of 7177).
     - Not isolated, `kworker` preemptions gave 33 single-leg shifts of 52–272 µs in 240 s, and once the next frame's pre-arm took the still-busy shaper as idle (104 µs late, no stall of its own).
     - One 139 µs stall had no context switch, traced interrupt or SMI: unexplained.
-- Refused pads count as queued and retry, batched the same way, via `trs_pad_inflight_num` ahead of packet 0, which can only delay it. They retry as NORMAL pads: a refused cut pad hands its reference to the NORMAL one, so packet 0 is later, never early. Ports without a plan keep one pad per burst and per retry.
+- Refused pads count as queued and retry, batched the same way, via `trs_pad_inflight_num` ahead of packet 0, which can only delay it. They retry as uncut pre-arm pads: a refused cut pad hands its reference to the uncut one, so packet 0 is later, never early. Ports without a plan keep one pad per burst and per retry.
   On a plan, that holds only while the pads the NIC took still drain.
   Once they have drained and the bucket refilled (TSC − `bucket_ns` ≥ `trs_rl_pads_end`, the test the pre-arm's entry makes), a retry would launch packet 0 late by the wait, so the tasklet (`_video_trs_rl_tasklet()`) drops the pads waiting ahead of an unsent packet 0,
   with their references, and a pre-arm they ended starts over (`St20TxRlAnchor.PadsRefusedBehindADrainedAnchorStartOver`, `St20TxRlWarmUpTest.RefusedPadsOfAnIdleShaperAreDroppedNotRetried`).
@@ -775,7 +789,7 @@ Progressive, height ≥ 1080; T = frame time. Interlaced, 720p and SD use their 
   - The bucket refills at the programmed rate in that idle gap, `frame_time`·(1 − `reactive`) − `warm_pkts`·`trs` (192.8 µs at 1080p59.94), so `tv_rl_plan_init()` holds a port whose B/bps is longer: only a DPDK ice PF `rl_burst_size` gets there (~63 KB at 1080p59.94); a larger one would have packet 0 land up to the shortfall late.
   - Pads queued behind an unfinished frame would make packet 0 late, so the window cannot grow past that idle gap. The 80% is margin, not a tuning knob.
 - **Ring bound on a plan.** `tv_rl_plan_init()` keeps a plan only if (`warm_pkts`·`trs` + `bucket_ns`)/`pad_ns` + 1 ≤ `nb_tx_desc`/2, the aim inside `bucket_ns`. With the deep `MT_DEV_TX_DESC_DEEP` 2048, that must fit in 1023 pad drains (1024 less the `ceil()` pad), so the `warm_pkts` cap of 128 binds first; an RL port that frees lazily keeps 512, 255 drains, which the cap still fits.
-- **Trim pads in the window.** The last burst keeps `trim_pads` pads, enough to cut up to a pad (a cut under 1262 B takes at most 24 of its 27: 19 coarse, 5 fine; the slack absorbs the one-pad drop to a fresh TSC). With fewer, packet 0 would launch late by what they cannot cut (seen +14..+24 µs at SD). `tv_rl_plan_init()` holds a port whose full window has at most `trim_pads` − 1 pads:
+- **Trim pads in the window.** The last burst keeps `trim_pads` pads, enough to cut up to a pad (S/64 + 8, 29 for the 1356 B pre-arm pad; a cut takes fewer, and the slack absorbs the one-pad drop to a fresh TSC). With fewer, packet 0 would launch late by what they cannot cut (seen +14..+24 µs at SD). `tv_rl_plan_init()` holds a port whose full window has at most `trim_pads` − 1 pads:
   `warm_pkts` 8 at height ≤ 576 gives ~10. Each frame, `video_trs_rl_pre_arm()` checks the pads left the same way, at its entry before any burst and after an idle shaper between bursts. After an idle shaper with too few left, it holds packet 0: WAIT_TARGET sends it at the target.
   At the entry, a plan whose `absorb_ns` takes a pad sends the pads that fit with packet 0 in one tail call, as a held release would go, so packet 0 lands under a pad late whenever the tasklet next runs (`St20TxRlFastClockTest.LateEntryShortOfTheTrimPadsLandsWithinAPad`).
   Without that, it holds (`LateEntryShortOfTheTrimPadsHoldsPacket0ToItsTarget`).

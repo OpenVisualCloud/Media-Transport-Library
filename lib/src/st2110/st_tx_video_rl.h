@@ -7,6 +7,7 @@
 
 #include <math.h>
 #include <rte_common.h>
+#include <rte_ether.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -23,8 +24,34 @@
  * the shaper drains a pad that short by its bytes */
 #define ST_TX_VIDEO_RL_TRIM_COARSE (64)
 #define ST_TX_VIDEO_RL_TRIM_FINE (8)
+/* bytes, the shortest pkt measured that an E830 from NVM 2.x never sent in pairs: it
+ * paired 1214-1274 B ones, which run ahead of the byte model; 1275-1291 B unmeasured */
+#define ST_TX_VIDEO_RL_PAD_MIN (1292)
+/* bytes, the shortest uncut pre-arm pad: cut by TRIM_COARSE it is still PAD_MIN, so no
+ * pad of a pre-arm pairs */
+#define ST_TX_VIDEO_RL_PRE_ARM_PAD (ST_TX_VIDEO_RL_PAD_MIN + ST_TX_VIDEO_RL_TRIM_COARSE)
+/* bytes of the wire around a frame: preamble with SFD, and inter-frame gap */
+#define ST_TX_VIDEO_RL_PREAMBLE (8)
+#define ST_TX_VIDEO_RL_IFG (12)
+/* bytes, the most a shaper charges per frame on top of its pkt: its FCS and wire */
+#define ST_TX_VIDEO_RL_FRAME_CHARGE \
+  (RTE_ETHER_CRC_LEN + ST_TX_VIDEO_RL_PREAMBLE + ST_TX_VIDEO_RL_IFG)
 
-/* the trim_pad[] of a port: the NORMAL pad less TRIM_COARSE or TRIM_FINE bytes */
+/* the bytes of the uncut pre-arm pad of a port whose NORMAL pkt is normal bytes */
+static inline uint16_t st_tx_video_rl_pad_size(uint32_t normal) {
+  return (uint16_t)RTE_MAX(normal, (uint32_t)ST_TX_VIDEO_RL_PRE_ARM_PAD);
+}
+
+/* scales ns, the shaper time of a pad of from bytes, to one of to bytes. It charges each
+ * frame the most, FRAME_CHARGE: for a longer pad that is the shortest time, so a plan of
+ * longer pads can only end later than the shaper, never earlier. */
+static inline long double st_tx_video_rl_pad_ns(long double ns, uint32_t from,
+                                                uint32_t to) {
+  return ns * ((long double)(to + ST_TX_VIDEO_RL_FRAME_CHARGE) /
+               (from + ST_TX_VIDEO_RL_FRAME_CHARGE));
+}
+
+/* the trim_pad[] of a port: the uncut pre-arm pad less TRIM_COARSE or TRIM_FINE bytes */
 enum st_tx_video_rl_trim {
   ST_TX_VIDEO_RL_TRIM_PAD_COARSE = 0,
   ST_TX_VIDEO_RL_TRIM_PAD_FINE,
@@ -82,11 +109,11 @@ static inline uint64_t st_tx_video_rl_timeslot_tokens(uint64_t bps) {
 
 /* the RL pre-arm plan of a port, set by tv_rl_plan_init() */
 struct st_tx_video_rl_plan {
-  long double pad_ns;    /* shaper time of one NORMAL pad, 0 without a plan */
+  long double pad_ns;    /* shaper time of one uncut pre-arm pad, 0 without a plan */
   long double bucket_ns; /* shaper time of a full bucket plus the timeslot aim */
   long double absorb_ns; /* the longest stall or tail shortfall kept, <= 0 for none */
   int64_t trim_pads;     /* st_tx_video_rl_trim_pads() of pad_size */
-  uint16_t pad_size;     /* bytes of the NORMAL pad */
+  uint16_t pad_size;     /* bytes of the uncut pre-arm pad */
   uint16_t anchor_pads;  /* pads of the first burst into an idle shaper */
   bool armed;            /* false: packet 0 is held until its target */
   /* the shaper time of the NIC's full bucket */
@@ -95,7 +122,7 @@ struct st_tx_video_rl_plan {
   int64_t vrx_budget_ns;
 };
 
-/* a pre-arm burst of n NORMAL pads, the first coarse of them TRIM_COARSE bytes short and
+/* a pre-arm burst of n uncut pads, the first coarse of them TRIM_COARSE bytes short and
  * the next fine ones TRIM_FINE bytes short */
 struct st_tx_video_rl_burst {
   unsigned int n;
@@ -113,7 +140,7 @@ static inline int64_t st_tx_video_rl_trim_pads(uint16_t pad_size) {
                  ST_TX_VIDEO_RL_MAX_PADS_PER_BURST);
 }
 
-/* Plans the next pre-arm burst. drain is the shaper time of one NORMAL pad, launch when
+/* Plans the next pre-arm burst. drain is the shaper time of one uncut pad, launch when
  * packet 0 should start and drained when the shaper finishes what is queued, all in ns.
  * While more than trim_pads pads are needed, the burst is up to
  * ST_TX_VIDEO_RL_MAX_PADS_PER_BURST of them, keeping trim_pads for the last one, which

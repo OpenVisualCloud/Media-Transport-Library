@@ -60,7 +60,7 @@ A visit hands the NIC several packets at once. The shaper then sends them one pe
 MTL solves this by making sure the queue is not empty when packet 0's target comes. Shortly before the target it queues **pads**. A pad is a padding packet: an Ethernet frame of zeros, as long as a video packet, sent to a reserved link-local address (01:80:C2:00:00:01) that switches do not forward. The shaper spends time on a pad as it does on a video packet.
 MTL then queues packet 0 behind the pads. The shaper sends the pads one after another and reaches packet 0 by itself. The CPU is no longer needed at the target.
 
-The pads are queued during the **warm-up window**, here the last 0.50 ms before packet 0's target. MTL calls the pads of one frame start the **pre-arm**. Here the pre-arm is 131 pads.
+The pads are queued during the **warm-up window**, here the last 0.50 ms before packet 0's target. MTL calls the pads of one frame start the **pre-arm**. Here the pre-arm is 131 pads. A pre-arm pad is at least 1356 bytes, so that the shortening below leaves it 1292 bytes or more (chapter 12).
 Inside the frame MTL adds one more pad after about every 245 video packets, because the shaper is programmed slightly faster than the stream. All pads together cost about 3.6 % of the stream's rate, on the link to the first switch only.
 
 MTL chooses the number and the size of the pads so that the shaper finishes them just after the target. It shortens the last pads slightly to hit that time. It aims 0.75 µs after the target, not at it. This distance is the **aim**.
@@ -166,7 +166,7 @@ The **lead** is how long before its target a packet was built, and it is negativ
 
 | Line | Level and time | Meaning | What to do |
 |---|---|---|---|
-| `port P rl plan, pad_ns … bucket_ns … burst size … bps …` | info, at session create | The port has a plan. The line shows its trained numbers. | nothing |
+| `port P rl plan, pad_ns … bucket_ns … burst size … bps … pad_size …` | info, at session create | The port has a plan. The line shows its numbers: `pad_ns` is the shaper time of its pre-arm pad of `pad_size` bytes, trained on the video packets and scaled by frame bytes. | nothing |
 | `port P no rl plan, holds packet 0, VRX at risk if late` | warn, at session create | The CPU sends every packet 0 of this port. | see chapter 8 |
 | `port P vrx V leaves no VRX budget, VRX not judged` | warn, at session create | The send-ahead of V packet times, a user `start_vrx`, leaves no VRX budget, so check 1 does not watch this port. | use a larger `start_vrx`, or none |
 | `port P vrx V leaves no stall limit, frames may be flagged` | warn, at session create | The VRX budget is so small that no stall is kept, and check 1 can report frames that are on time. | use a larger `start_vrx`, or none |
@@ -199,7 +199,8 @@ Nothing else needs to be set. The settings below take margin away, and each show
 
 ### 11. What to expect
 
-With the defaults, the three requirements of chapter 10 and none of the settings of its table, every stream that RL pacing pre-arms is compliant: no packet misses its drain slot, and no packet 0 leaves before its target (a port without a plan holds packet 0 and can be late: chapter 8). When MTL cannot keep a frame compliant, it says so: check 1 or check 2 prints its line (chapter 9).
+With the defaults, the three requirements of chapter 10 and none of the settings of its table, every stream that RL pacing pre-arms is compliant: no packet misses its drain slot, and no packet 0 leaves before its target, apart from the exceptions of chapter 12 (a port without a plan holds packet 0 and can be late: chapter 8).
+When MTL cannot keep a frame compliant, it says so: check 1 or check 2 prints its line (chapter 9).
 
 A stream that is not compliant therefore points to the configuration: scheduler cores that are not isolated, more sessions on a scheduler than its core can serve, another DPDK or driver than the required one, or a setting of chapter 10's table. The action column of chapter 9 says what to do for each line.
 
@@ -226,6 +227,12 @@ drain end = max(drain end, t_read − bucket_ns) + n × pad_ns
 The model leaves out everything that only delays a packet: the NIC's fetch of the descriptors, arbitration between queues, the wire. It assumes that the bucket is not larger than stated and that the shaper is not faster than trained. Either would make packet 0 early.
 Never early holds only as far as this model does. One exception is known: when a new session's rate is programmed on a VF, the sessions already streaming there can send their next packet 0 up to 1 µs early (measured).
 
+The pre-arm also keeps its pads long. An E830 or E835 from NVM 2.x sends packets shorter than about 1280 bytes in back-to-back pairs, up to two packets ahead of the model, so packet 0 behind such pads left up to 10 µs early (1214 to 1274 bytes paired, none of six sizes from 1292 to 1400 bytes did; NVM 1.20 and E810 do not pair).
+So no pad of a pre-arm or a tail is shorter than 1292 bytes (`ST_TX_VIDEO_RL_PAD_MIN`): the uncut pad is 1356 bytes (`ST_TX_VIDEO_RL_PRE_ARM_PAD`), or the video packet if that is longer, and a cut takes at most 64 bytes of it. The pads inside the frame stay as long as a video packet.
+With video packets under about 280 bytes, the warm-up window does not hold the trim pads of so long a pad, so the port has no plan and packet 0 is held until its target (chapter 13).
+`pad_ns` is scaled to that pad by frame bytes, (P + 24) / (S + 24) for a pad of P and a video packet of S bytes (`st_tx_video_rl_pad_ns()`). 24 bytes, the FCS, preamble and inter-frame gap, are the most a shaper charges a frame; the trained rates fit about 4, so the pre-arm ends 0.04 % (1322 bytes) to 0.3 % (1132 bytes) late, never early.
+On an E830 with NVM 2.20, EBU LIST then put packet 0 of every stream tested 3.1 to 11.0 µs after its RTP timestamp, where 1132 to 1262 byte streams had been up to 7.6 µs before it.
+
 ### 13. Training and the plan
 
 At session create MTL measures ("trains") the rate of the session's queue. It programs the queue, fills it with pads, times 71 frames' worth of them at 32 per call, and averages the middle 60 frame times. If the rate is too slow for the stream, it re-programs by the measured ratio once.
@@ -244,7 +251,7 @@ The warm-up window is 80 % of the time from the frame's start to the virtual rec
 | `vrx_budget_ns` | check 1's budget, chapter 20 | 4.1 µs |
 
 A port gets a plan only if all of the following holds. It has a warm-up window, a trained `pad_ns` and a known bucket. The aim and T together are at most the launch share. Chapter 8 lists the ports that fail one of these.
-Three more conditions hold for the usual formats: packets of at least 128 bytes, so that a pad cut by 64 bytes is still a legal frame; a window whose pads fit half the TX ring and include the trim pads; and a bucket that refills in the pause between frames.
+Two more conditions hold for the usual formats: a window whose pads fit half the TX ring and include the trim pads, which video packets under about 280 bytes miss; and a bucket that refills in the pause between frames.
 
 ### 14. The pre-arm visit and the stall test
 
@@ -316,7 +323,7 @@ A start-over cannot make packet 0 early. If the pads left sooner than `trs_rl_pa
 
 At the stall and at each waiting visit, `video_trs_rl_fits()` tests whether `ceil((target − trs_rl_pads_end) / pad_ns)` is at least `trim_pads`. If not, no cut burst can fit after the wait, and the port holds at once. A visit that waits also frees sent descriptors (chapter 19) and returns "pending", so the scheduler does not sleep.
 
-Pads that a full NIC ring refused are a second way into a start-over. Normally a later visit retries them ahead of packet 0, and they still end on time, because the pads before them are still queued.
+Pads that a full NIC ring refused are a second way into a start-over. Normally a later visit retries them ahead of packet 0, and they still end on time, because the pads before them are still queued. A refused pre-arm pad, cut or not, is retried as an uncut one, which is no shorter than the pad it replaces, so a retry can only delay; a refused pad inside the frame is retried as itself.
 If the idle test above passes before the retry succeeds, the shaper has run idle, and the retried pads would end late by that idle time. MTL then drops them and starts the pre-arm over, even when all other pads and packet 0 were already handed over. The pads that the ring refused of a stalled burst are dropped with the stall, for the same reason.
 
 ### 17. Late entry and the tail
@@ -398,11 +405,11 @@ Either finding prints the `frames fall behind` line. Both checks report overload
 | Pacing way selection | `dev_if_select_pacing()` in `lib/src/dev/mt_dev.c` |
 | Training, pad interval | `tv_train_pacing()`, `tv_set_measured_pad_interval()` in `lib/src/st2110/st_tx_video_session.c` |
 | Plan, limit, anchor size, budget | `tv_rl_plan_init()`, `tv_rl_sawtooth_ns()`, `tv_snap_loss_ns()` in `st_tx_video_session.c` |
-| Burst sizing, cuts, constants | `st_tx_video_rl_next_burst()`, `st_tx_video_rl_trim_pads()`, `ST_TX_VIDEO_RL_STALL_NS`, `ST_TX_VIDEO_RL_TICK_NS`, `ST_TX_VIDEO_RL_GRID_LATE_MAX_NS`, `ST_TX_VIDEO_RL_WIRE_NS` in `lib/src/st2110/st_tx_video_rl.h` |
+| Burst sizing, cuts, constants | `st_tx_video_rl_next_burst()`, `st_tx_video_rl_trim_pads()`, `st_tx_video_rl_pad_size()`, `st_tx_video_rl_pad_ns()`, `ST_TX_VIDEO_RL_PAD_MIN`, `ST_TX_VIDEO_RL_PRE_ARM_PAD`, `ST_TX_VIDEO_RL_FRAME_CHARGE`, `ST_TX_VIDEO_RL_STALL_NS`, `ST_TX_VIDEO_RL_TICK_NS`, `ST_TX_VIDEO_RL_GRID_LATE_MAX_NS`, `ST_TX_VIDEO_RL_WIRE_NS` in `lib/src/st2110/st_tx_video_rl.h` |
 | Pre-arm, stall test, start over, tail, hold | `video_trs_rl_pre_arm()`, `video_trs_pads_end()`, `video_trs_rl_fits()`, `video_trs_rl_pads_drop()`, `video_trs_rl_frame_start()`, `video_trs_rl_tail_burst()`, `_video_trs_rl_tasklet()` in `lib/src/st2110/st_video_transmitter.c` |
 | Release scans, catch-up, reclaim | `video_trs_rl_release()`, `video_trs_rl_pkt0_tsc()`, `video_trs_rl_catch_up()`, `video_trs_rl_reclaim()` in `st_video_transmitter.c` |
 | Check 1, check 2 | `video_trs_vrx_check()`, `tv_stat_log()`; `tv_lead_visit()`, `tv_behind_err()` |
-| Unit tests | `tests/unit/session/st20_tx/`: `rl_anchor_test.cpp`, `rl_stall_contract_test.cpp`, `rl_vrx_faults_test.cpp`, `rl_vrx_detect_test.cpp`, `rl_release_test.cpp`, `rl_idle_cost_test.cpp`, `rl_model_test.cpp`, `pacing_test.cpp` |
+| Unit tests | `tests/unit/session/st20_tx/`: `rl_anchor_test.cpp`, `rl_stall_contract_test.cpp`, `rl_vrx_faults_test.cpp`, `rl_vrx_detect_test.cpp`, `rl_release_test.cpp`, `rl_idle_cost_test.cpp`, `rl_model_test.cpp`, `rl_pad_size_test.cpp`, `pacing_test.cpp` |
 | Hardware tests | `tests/integration_tests/noctx/`: `kNoCtxPacingLateMaxNs` in `strategies/st20p_strategies.hpp`, `testcases/st20p_vrx_margin_tests.cpp` |
 
 Terms and the chapter that defines each: aim 4, anchor 6, batch 19, bucket 6 and 12, builder 3, catch-up 19, check 1 and check 2 9, delay 5, doorbell 5, drain end 12, drain slot 1, fine trim 13, gap 14, hold 7, kept 7, late entry 17, launch bound 15, launch share 7, lead 9, limit 7 and 15, packet 0 3,
