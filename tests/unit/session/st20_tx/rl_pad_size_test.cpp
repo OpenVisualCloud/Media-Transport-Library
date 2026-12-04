@@ -323,7 +323,7 @@ TEST_F(St20TxRlPadSizeTest, RefusedPadsRetryAsThePreArmPad) {
       ut_trs_cleanup_state(ctx);
     } else {
       ut_trs_set_burst_force_fail(ctx, false);
-      ut_trs_call_rl_tasklet(ctx);
+      ut_trs_call_rl_burst(ctx);
       EXPECT_EQ(30u, ut_trs_train_pads(ctx, kPortP));
       EXPECT_NEAR(30 * 1000.0,
                   (double)(ut_trs_modeled_launch_tsc(ctx, kPortP) -
@@ -353,7 +353,7 @@ TEST_F(St20TxRlPadSizeTest, RefusedInFramePadRetriesAsNormal) {
     /* the pkt goes, its pad and the visit's retry of it are refused */
     ut_trs_set_burst_refuse(ctx, 2, 2);
 
-    ut_trs_call_rl_tasklet(ctx);
+    ut_trs_call_rl_burst(ctx);
 
     EXPECT_EQ(1u, ut_trs_real_send_count(ctx));
     EXPECT_EQ(1u, ut_trs_pad_inflight_num(ctx));
@@ -363,7 +363,7 @@ TEST_F(St20TxRlPadSizeTest, RefusedInFramePadRetriesAsNormal) {
     if (cleanup) {
       ut_trs_cleanup_state(ctx);
     } else {
-      ut_trs_call_rl_tasklet(ctx);
+      ut_trs_call_rl_burst(ctx);
       EXPECT_EQ(1u, ut_trs_pad_send_count(ctx));
       EXPECT_EQ(1262u, ut_trs_last_pad_len(ctx));
     }
@@ -389,13 +389,13 @@ TEST_F(St20TxRlPadSizeTest, InFramePadRefusedAheadOfPacket0IsDroppedAsNormal) {
   /* the last pkt goes, its pad and the pre-arm's are refused */
   ut_trs_set_burst_refuse(ctx, 2, 1000);
 
-  ut_trs_call_rl_tasklet(ctx);
+  ut_trs_call_rl_burst(ctx);
 
   ASSERT_EQ(1u, ut_trs_pad_inflight_num(ctx));
   EXPECT_EQ(2u, ut_trs_pad_refcnt(ctx));
   EXPECT_EQ(1u, ut_trs_pre_arm_pad_refcnt(ctx));
 
-  ut_trs_call_rl_tasklet(ctx);
+  ut_trs_call_rl_burst(ctx);
 
   EXPECT_EQ(30u, ut_trs_pad_inflight_num(ctx));
   EXPECT_EQ(0u, ut_trs_pad_send_count(ctx));
@@ -403,7 +403,7 @@ TEST_F(St20TxRlPadSizeTest, InFramePadRefusedAheadOfPacket0IsDroppedAsNormal) {
   EXPECT_EQ(31u, ut_trs_pre_arm_pad_refcnt(ctx));
 
   ut_trs_set_burst_refuse(ctx, 0, 0);
-  ut_trs_call_rl_tasklet(ctx);
+  ut_trs_call_rl_burst(ctx);
 
   EXPECT_EQ(2u, ut_trs_real_send_count(ctx));
   EXPECT_EQ(1u, ut_trs_pre_arm_pad_refcnt(ctx));
@@ -417,7 +417,7 @@ TEST_F(St20TxRlPadSizeTest, InFramePadIsNormal) {
   ut_trs_set_pad_interval(ctx, 4);
   ut_trs_enqueue_mid_pkt(ctx);
 
-  ut_trs_call_rl_tasklet(ctx);
+  ut_trs_call_rl_burst(ctx);
 
   EXPECT_EQ(1u, ut_trs_real_send_count(ctx));
   EXPECT_EQ(1u, ut_trs_pad_send_count(ctx));
@@ -446,8 +446,8 @@ TEST_F(St20TxRlPadSizeTest, UnplannedPortRetriesRefusedPadsAsNormalOnes) {
   EXPECT_EQ(1u, ut_trs_pre_arm_pad_refcnt(ctx));
 
   ut_trs_set_burst_force_fail(ctx, false);
-  ut_trs_call_rl_tasklet(ctx);
-  ut_trs_call_rl_tasklet(ctx);
+  ut_trs_call_rl_burst(ctx);
+  ut_trs_call_rl_burst(ctx);
 
   EXPECT_EQ(0u, ut_trs_pad_inflight_num(ctx));
   EXPECT_EQ(2u, ut_trs_pad_send_count(ctx));
@@ -466,7 +466,7 @@ TEST_F(St20TxRlPadSizeTest, ReclaimBatchesAreNormalPkts) {
   ut_trs_set_pmd_done_batches(ctx, kRsThresh, 0, 0);
   ut_trs_set_mock_tsc_script(ctx, now, 1);
 
-  ASSERT_EQ(1u, ut_trs_call_burst_pad(ctx));
+  ASSERT_EQ(1u, ut_trs_call_xmit_pads(ctx));
 
   const uint64_t batch =
       (uint64_t)(kRsThresh / 2 *

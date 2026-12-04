@@ -80,7 +80,7 @@ class St20TxRlReclaim : public ::testing::Test {
         queued = true;
       }
       ut_trs_advance_mock_tsc(ctx, now - at);
-      ut_trs_call_rl_tasklet(ctx);
+      ut_trs_call_rl_burst(ctx);
       at = std::max(now, ut_trs_last_tsc(ctx));
       now = at + kOthersNs;
     }
@@ -135,7 +135,7 @@ class St20TxRlReclaim : public ::testing::Test {
 
   void Visit(ut_trs_ctx* ctx) {
     ut_trs_advance_mock_tsc(ctx, kCallNs);
-    ut_trs_call_rl_tasklet(ctx);
+    ut_trs_call_rl_burst(ctx);
   }
 
   uint64_t bps_ = 0;
@@ -188,7 +188,7 @@ TEST_F(St20TxRlReclaim, TheVisitThatOpensTheWindowFreesADueBatch) {
   ut_trs_set_pmd_done_batches(ctx, kRsThresh, ut_trs_rl_kept_batches() + 1, kBatchFreeNs);
   const uint32_t calls = ut_trs_reclaim_calls(ctx);
   ut_trs_advance_mock_tsc(ctx, due - ut_trs_last_tsc(ctx));
-  ut_trs_call_rl_tasklet(ctx);
+  ut_trs_call_rl_burst(ctx);
   EXPECT_EQ(calls + 1, ut_trs_reclaim_calls(ctx));
   EXPECT_LE(ut_trs_pmd_pad_burst_frees(ctx), ut_trs_rl_kept_batches());
   EXPECT_EQ(0u, ut_trs_stat_recalculate_warmup(ctx));
@@ -208,7 +208,7 @@ TEST_F(St20TxRlReclaim, ABatchDueSinceTheCallStartGoesInTheNextNicCall) {
   /* the call began before the batch came due, its visit of the port at it */
   ut_trs_advance_mock_tsc(ctx, due - ut_trs_last_tsc(ctx));
   ut_trs_set_visit_lag_ns(ctx, kCallNs);
-  ut_trs_call_rl_tasklet(ctx);
+  ut_trs_call_rl_burst(ctx);
   EXPECT_EQ(calls, ut_trs_reclaim_calls(ctx));
   EXPECT_EQ(frees, ut_trs_pmd_frees(ctx));
   /* the builder adds packet 0 past its target: it goes at once */
@@ -247,7 +247,7 @@ TEST_F(St20TxRlReclaim, IdleSessionReclaimsOnceABatchTime) {
   ut_trs_set_mock_tsc_script(ctx, &now, 1);
   ut_trs_set_pmd_done_batches(ctx, kRsThresh, 0, kBatchFreeNs);
   while (ut_trs_last_tsc(ctx) < now + span) {
-    ut_trs_call_rl_tasklet(ctx);
+    ut_trs_call_rl_burst(ctx);
     ut_trs_advance_mock_tsc(ctx, kOthersNs);
   }
   const long double batch_ns = kRsThresh / 2 * pkt_;
@@ -267,7 +267,7 @@ TEST_F(St20TxRlReclaim, IdleSt22SessionReclaimsNothing) {
   ut_trs_set_mock_tsc_script(ctx, &now, 1);
   ut_trs_set_pmd_done_batches(ctx, kRsThresh, 0, kBatchFreeNs);
   for (int call = 0; call < 1000; call++) {
-    ut_trs_call_rl_tasklet(ctx);
+    ut_trs_call_rl_burst(ctx);
     ut_trs_advance_mock_tsc(ctx, kOthersNs);
   }
   EXPECT_EQ(0u, ut_trs_reclaim_calls(ctx));
@@ -378,7 +378,7 @@ TEST_F(St20TxRlReclaim, ThreadStallInsideABatchFreeDelaysTheBurst) {
   const uint64_t start = ut_trs_get_mock_tsc(ctx);
   const uint64_t at = start + kBatchFreeNs / 2, ns = 50000;
   ut_trs_set_cpu_stalls(ctx, &at, &ns, 1);
-  ASSERT_EQ(1u, ut_trs_call_burst_pad(ctx));
+  ASSERT_EQ(1u, ut_trs_call_xmit_pads(ctx));
   ASSERT_EQ(1u, ut_trs_pmd_frees(ctx));
   EXPECT_GE(ut_trs_get_last_burst_succ_tsc(ctx), start + kBatchFreeNs + ns);
   ut_trs_destroy(ctx);
@@ -440,7 +440,7 @@ TEST_F(St20TxRlReclaim, EveryRlBurstKindCounts) {
         ASSERT_TRUE(ut_trs_pre_arm(ctx));
         break;
     }
-    ut_trs_call_rl_tasklet(ctx);
+    ut_trs_call_rl_burst(ctx);
     ASSERT_GT(ut_trs_burst_call_count(ctx), bursts) << kinds[kind];
     if (kind != 2 && kind != 3) {
       ASSERT_GT(ut_trs_pad_send_count(ctx), pads) << kinds[kind];

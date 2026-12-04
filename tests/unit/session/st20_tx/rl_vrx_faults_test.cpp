@@ -233,7 +233,7 @@ class St20TxRlVrxFaults : public ::testing::TestWithParam<Fmt> {
         for (int i = 0; i < c.sessions; i++) {
           if (!before(i)) continue;
           if (now > last[i]) ut_trs_advance_mock_tsc(ctx[i], now - last[i]);
-          ut_trs_call_rl_tasklet(ctx[i]);
+          ut_trs_call_rl_burst(ctx[i]);
           /* a counted stall left it waiting to start over: the hold gives up there */
           if (ut_trs_rl_state(ctx[i]) == kWaitWarmup &&
               ut_trs_stat_recalculate_warmup(ctx[i]))

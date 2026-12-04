@@ -61,14 +61,14 @@ void At(ut_trs_ctx* ctx, uint64_t tsc) {
 void Queue(ut_trs_ctx* ctx, uint16_t n, uint64_t tsc = kNow, uint16_t len = kPad,
            int port = kPortP) {
   At(ctx, tsc);
-  ASSERT_EQ(n, ut_trs_rl_burst(ctx, port, 1, n, len, 0));
+  ASSERT_EQ(n, ut_trs_rl_xmit(ctx, port, 1, n, len, 0));
 }
 
 /* a burst of 2 video pkts at tsc whose second the full ring refuses */
 void Refuse(ut_trs_ctx* ctx, uint64_t tsc = kNow, int port = kPortP) {
   At(ctx, tsc);
   ut_trs_set_burst_accept_limit(ctx, 1);
-  ASSERT_EQ(1u, ut_trs_rl_burst(ctx, port, 1, 2, kPad, 0));
+  ASSERT_EQ(1u, ut_trs_rl_xmit(ctx, port, 1, 2, kPad, 0));
   ut_trs_set_burst_accept_limit(ctx, 0);
 }
 
@@ -189,11 +189,11 @@ TEST_F(St20TxRlDrainModel, ARefusalInADenseCallCountsFromThePortsLastReturn) {
     ut_trs_start_call(ctx);
   }
   At(served, kRefusal - kPad);
-  ASSERT_EQ(4u, ut_trs_rl_burst_in_call(served, kPortP, 1, 4, kPad, 0));
+  ASSERT_EQ(4u, ut_trs_rl_xmit_in_call(served, kPortP, 1, 4, kPad, 0));
   for (ut_trs_ctx* ctx : {served, first}) {
     At(ctx, kRefusal);
     ut_trs_set_burst_accept_limit(ctx, 1);
-    ASSERT_EQ(1u, ut_trs_rl_burst_in_call(ctx, kPortP, 5, 2, kPad, 0));
+    ASSERT_EQ(1u, ut_trs_rl_xmit_in_call(ctx, kPortP, 5, 2, kPad, 0));
     ut_trs_set_burst_accept_limit(ctx, 0);
   }
   EXPECT_EQ(36u, PreArmPads(served, nullptr, kRefusal));
@@ -292,7 +292,7 @@ TEST_F(St20TxRlDrainModel, RefusedPadsLeaveTheQueueEnd) {
   Queue(pads, 1);
   At(pads, kNow);
   ut_trs_set_burst_refuse(pads, ut_trs_burst_call_count(pads) + 1, 1);
-  ASSERT_EQ(0u, ut_trs_call_burst_pad(pads));
+  ASSERT_EQ(0u, ut_trs_call_xmit_pads(pads));
   ut_trs_set_pad_inflight_num(pads, 0);
   EXPECT_EQ(36u, PreArmPads(video));
   EXPECT_EQ(kIdlePads, PreArmPads(pads));
@@ -332,7 +332,7 @@ TEST_F(St20TxRlDrainModel, InFramePadIsLeftOutOnlyPastATrsOfSlack) {
     ut_trs_set_pad_interval(ctx, 4.0f);
     At(ctx, kReturn);
     ut_trs_set_burst_accept_limit(ctx, 1);
-    ASSERT_EQ(1u, ut_trs_rl_burst(ctx, kPortP, 0, 2, kPad, kReturn - kPad - late));
+    ASSERT_EQ(1u, ut_trs_rl_xmit(ctx, kPortP, 0, 2, kPad, kReturn - kPad - late));
     ut_trs_set_burst_accept_limit(ctx, 0);
     EXPECT_EQ(late ? 0u : 1u, ut_trs_rl_bulk(ctx, 4, 4))
         << "packet 0 " << late << " ns earlier";
@@ -362,10 +362,10 @@ TEST_F(St20TxRlDrainModel, ALinkChangeDropsTheQueueEnd) {
   Refuse(relinked);
   ut_session::capture_stderr([&] {
     ut_trs_set_link_down(relinked, true);
-    ut_trs_call_burst_pad(relinked);
+    ut_trs_call_xmit_pads(relinked);
     ut_trs_set_link_down(relinked, false);
     /* a packet 0 past the drain of a full ring after the up resumes the port */
-    ut_trs_call_burst_pkt0(relinked, kNow + uint64_t{100} * 1000 * 1000);
+    ut_trs_call_xmit_pkt0(relinked, kNow + uint64_t{100} * 1000 * 1000);
   });
   ASSERT_EQ(1, ut_trs_link_down_drops(relinked));
   EXPECT_EQ(36u, PreArmPads(kept));

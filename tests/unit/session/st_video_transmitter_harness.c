@@ -16,7 +16,7 @@
 
 #define UT_TRS_MAX_TSC_SCRIPT 64
 #define UT_TRS_NIC_FIFO 8192
-#define UT_TRS_RL_MAX_PKTS 32 /* the most pkts of one ut_trs_rl_burst() */
+#define UT_TRS_RL_MAX_PKTS 32 /* the most pkts of one ut_trs_rl_xmit() */
 #define UT_TRS_MAX_SEND_HISTORY 8
 #define UT_TRS_MAX_BURST_COST 64
 #define UT_TRS_MAX_CPU_STALLS 256
@@ -198,9 +198,12 @@ static void ut_trs_visit_alone(struct ut_trs_ctx* ctx) {
   }
 }
 
+static uint32_t ut_trs_ptp_reads;
+
 static uint64_t ut_trs_ptp_time_fn(struct mtl_main_impl* impl, enum mtl_port port) {
   struct ut_trs_ctx* ctx = (struct ut_trs_ctx*)impl;
   MTL_MAY_UNUSED(port);
+  ut_trs_ptp_reads++;
   return ctx->last_tsc;
 }
 
@@ -535,7 +538,7 @@ int ut_trs_link_get_nowait(uint16_t port_id, struct rte_eth_link* link) {
   return 0;
 }
 #define rte_eth_link_get_nowait ut_trs_link_get_nowait
-#define st_video_resolve_pacing_tasklet ut_trs_resolve_pacing_tasklet
+#define st_video_trs_select_pacing_burst ut_trs_select_pacing_burst
 #define st_video_transmitter_init ut_trs_transmitter_init
 #define st_video_transmitter_uinit ut_trs_transmitter_uinit
 #define mt_get_tsc ut_trs_tsc_time_fn
@@ -556,7 +559,7 @@ int ut_trs_link_get_nowait(uint16_t port_id, struct rte_eth_link* link) {
 #undef mt_txq_burst
 #undef tx_video_session_dp_get
 #undef rte_spinlock_trylock
-#undef st_video_resolve_pacing_tasklet
+#undef st_video_trs_select_pacing_burst
 #undef st_video_transmitter_init
 #undef st_video_transmitter_uinit
 
@@ -600,6 +603,8 @@ ut_trs_ctx* ut_trs_create(void) {
   if (!ctx) return NULL;
 
   ctx->impl.type = MT_HANDLE_MAIN;
+  /* the launch time goes to a dynfield of the mbuf, as the PMD registers one */
+  ctx->impl.inf[MTL_PORT_P].tx_dynfield_offset = offsetof(struct rte_mbuf, dynfield1);
 
   struct st_tx_video_session_impl* s = &ctx->session;
   s->impl = &ctx->impl;
@@ -1226,12 +1231,12 @@ int ut_trs_get_stat_pkts_burst(const ut_trs_ctx* ctx) {
   return ctx->session.stat_pkts_burst;
 }
 
-uint16_t ut_trs_call_burst_pad(ut_trs_ctx* ctx) {
+uint16_t ut_trs_call_xmit_pads(ut_trs_ctx* ctx) {
   struct st_tx_video_session_impl* s = &ctx->session;
 
   ut_trs_active_ctx = ctx;
   rte_mbuf_refcnt_update(s->pad[MTL_SESSION_PORT_P][ST20_PKT_TYPE_NORMAL], 1);
-  uint16_t tx = video_trs_burst_pad(&ctx->impl, s, MTL_SESSION_PORT_P,
+  uint16_t tx = video_trs_xmit_pads(&ctx->impl, s, MTL_SESSION_PORT_P,
                                     &s->pad[MTL_SESSION_PORT_P][ST20_PKT_TYPE_NORMAL], 1);
   if (tx < 1) {
     s->trs_pad_inflight_num[MTL_SESSION_PORT_P]++;
@@ -1241,19 +1246,19 @@ uint16_t ut_trs_call_burst_pad(ut_trs_ctx* ctx) {
   return tx;
 }
 
-uint16_t ut_trs_call_burst(ut_trs_ctx* ctx) {
+uint16_t ut_trs_call_xmit(ut_trs_ctx* ctx) {
   struct st_tx_video_session_impl* s = &ctx->session;
   struct rte_mbuf** pad = &s->pad[MTL_SESSION_PORT_P][ST20_PKT_TYPE_NORMAL];
 
   ut_trs_active_ctx = ctx;
   rte_mbuf_refcnt_update(*pad, 1);
-  uint16_t tx = video_trs_burst(&ctx->impl, s, MTL_SESSION_PORT_P, pad, 1);
+  uint16_t tx = video_trs_xmit(&ctx->impl, s, MTL_SESSION_PORT_P, pad, 1);
   if (!tx) rte_mbuf_refcnt_update(*pad, -1);
   ut_trs_active_ctx = NULL;
   return tx;
 }
 
-uint16_t ut_trs_call_burst_pkt0(ut_trs_ctx* ctx, uint64_t tsc) {
+uint16_t ut_trs_call_xmit_pkt0(ut_trs_ctx* ctx, uint64_t tsc) {
   struct st_tx_video_session_impl* s = &ctx->session;
   struct rte_mbuf* m = rte_pktmbuf_alloc(ut_trs_priv_pool());
   if (!m) return 0;
@@ -1263,14 +1268,14 @@ uint16_t ut_trs_call_burst_pkt0(ut_trs_ctx* ctx, uint64_t tsc) {
   rte_mbuf_refcnt_update(m, 1); /* the transmitter may free it, the mock NIC keeps none */
 
   ut_trs_active_ctx = ctx;
-  uint16_t tx = video_trs_burst(&ctx->impl, s, MTL_SESSION_PORT_P, &m, 1);
+  uint16_t tx = video_trs_xmit(&ctx->impl, s, MTL_SESSION_PORT_P, &m, 1);
   ut_trs_active_ctx = NULL;
   if (rte_mbuf_refcnt_read(m) > 1) rte_pktmbuf_free(m);
   rte_pktmbuf_free(m);
   return tx;
 }
 
-/* the burst helpers' pkts: the mock NIC keeps none, and a link-down drop frees them */
+/* the xmit helpers' pkts: the mock NIC keeps none, and a link-down drop frees them */
 static int ut_trs_rl_pkts_alloc(struct rte_mbuf** pkts, uint32_t pkt_idx, uint16_t n,
                                 uint16_t len, uint64_t pkt0_tsc) {
   if (!n || n > UT_TRS_RL_MAX_PKTS ||
@@ -1305,19 +1310,19 @@ void ut_trs_start_call(ut_trs_ctx* ctx) {
   ut_trs_rl_call_start(ctx);
 }
 
-uint16_t ut_trs_rl_burst(ut_trs_ctx* ctx, int port, uint32_t pkt_idx, uint16_t n,
-                         uint16_t len, uint64_t pkt0_tsc) {
+uint16_t ut_trs_rl_xmit(ut_trs_ctx* ctx, int port, uint32_t pkt_idx, uint16_t n,
+                        uint16_t len, uint64_t pkt0_tsc) {
   ut_trs_rl_call_start(ctx);
-  return ut_trs_rl_burst_in_call(ctx, port, pkt_idx, n, len, pkt0_tsc);
+  return ut_trs_rl_xmit_in_call(ctx, port, pkt_idx, n, len, pkt0_tsc);
 }
 
-uint16_t ut_trs_rl_burst_in_call(ut_trs_ctx* ctx, int port, uint32_t pkt_idx, uint16_t n,
-                                 uint16_t len, uint64_t pkt0_tsc) {
+uint16_t ut_trs_rl_xmit_in_call(ut_trs_ctx* ctx, int port, uint32_t pkt_idx, uint16_t n,
+                                uint16_t len, uint64_t pkt0_tsc) {
   struct rte_mbuf* pkts[UT_TRS_RL_MAX_PKTS];
 
   if (ut_trs_rl_pkts_alloc(pkts, pkt_idx, n, len, pkt0_tsc) < 0) return 0;
   ut_trs_active_ctx = ctx;
-  uint16_t tx = video_trs_rl_burst(&ctx->impl, &ctx->session, port, pkts, n);
+  uint16_t tx = video_trs_rl_xmit(&ctx->impl, &ctx->session, port, pkts, n);
   ut_trs_active_ctx = NULL;
   ut_trs_rl_pkts_free(pkts, n);
   return tx;
@@ -1331,7 +1336,7 @@ uint32_t ut_trs_rl_bulk(ut_trs_ctx* ctx, uint32_t pkt_idx, uint16_t n) {
   if (ut_trs_rl_pkts_alloc(pkts, pkt_idx, n, UT_TRS_PAD_SIZE, 0) < 0) return UINT32_MAX;
   ut_trs_rl_call_start(ctx);
   ut_trs_active_ctx = ctx;
-  video_burst_packet(&ctx->impl, s, MTL_SESSION_PORT_P, pkts, n, false);
+  video_trs_rl_send_bulk(&ctx->impl, s, MTL_SESSION_PORT_P, pkts, n, false);
   ut_trs_active_ctx = NULL;
   bool refused = s->trs_inflight_num[MTL_SESSION_PORT_P] > 0;
   s->trs_inflight_num[MTL_SESSION_PORT_P] = 0;
@@ -1352,10 +1357,10 @@ uint16_t ut_trs_pad_size(void) {
   return UT_TRS_PAD_SIZE;
 }
 
-int ut_trs_call_rl_tasklet(ut_trs_ctx* ctx) {
+int ut_trs_call_rl_burst(ut_trs_ctx* ctx) {
   ut_trs_active_ctx = ctx;
   ut_trs_visit_alone(ctx);
-  int ret = video_trs_rl_tasklet(&ctx->impl, &ctx->session, MTL_SESSION_PORT_P);
+  int ret = video_trs_rl_burst(&ctx->impl, &ctx->session, MTL_SESSION_PORT_P);
   ut_trs_active_ctx = NULL;
   /* the return to the scheduler takes the g of the last burst */
   const uint64_t from = ctx->last_tsc;
@@ -1505,7 +1510,7 @@ void ut_trs_stream(ut_trs_ctx* ctx, uint64_t duration_ns, uint64_t call_ns) {
     }
     ctx->last_tsc += call_ns;
     ut_trs_visit_alone(ctx);
-    video_trs_rl_tasklet(&ctx->impl, &ctx->session, MTL_SESSION_PORT_P);
+    video_trs_rl_burst(&ctx->impl, &ctx->session, MTL_SESSION_PORT_P);
   }
   ut_trs_active_ctx = NULL;
 }
@@ -1586,27 +1591,63 @@ void ut_trs_stream_frames(ut_trs_ctx* ctx, uint64_t duration_ns, uint64_t call_n
     }
     ctx->last_tsc += call_ns;
     ut_trs_visit_alone(ctx);
-    video_trs_rl_tasklet(&ctx->impl, &ctx->session, MTL_SESSION_PORT_P);
+    video_trs_rl_burst(&ctx->impl, &ctx->session, MTL_SESSION_PORT_P);
   }
   ut_trs_active_ctx = NULL;
 }
 
-int ut_trs_call_launch_time_tasklet(ut_trs_ctx* ctx) {
-  struct mt_interface* inf = &ctx->impl.inf[MTL_PORT_P];
-
-  /* the launch time goes to a dynfield of the mbuf, as the PMD registers one */
-  inf->tx_dynfield_offset = offsetof(struct rte_mbuf, dynfield1);
+int ut_trs_call_tsn_burst(ut_trs_ctx* ctx) {
   ut_trs_active_ctx = ctx;
-  int ret = video_trs_launch_time_tasklet(&ctx->impl, &ctx->session, MTL_SESSION_PORT_P);
+  int ret = video_trs_tsn_burst(&ctx->impl, &ctx->session, MTL_SESSION_PORT_P);
   ut_trs_active_ctx = NULL;
   return ret;
 }
 
-int ut_trs_call_ptp_tasklet(ut_trs_ctx* ctx) {
+int ut_trs_call_ptp_burst(ut_trs_ctx* ctx) {
   ut_trs_active_ctx = ctx;
-  int ret = video_trs_ptp_tasklet(&ctx->impl, &ctx->session, MTL_SESSION_PORT_P);
+  int ret = video_trs_ptp_burst(&ctx->impl, &ctx->session, MTL_SESSION_PORT_P);
   ut_trs_active_ctx = NULL;
   return ret;
+}
+
+int ut_trs_enqueue_stream_bulk(ut_trs_ctx* ctx, const uint32_t* idx, int n,
+                               uint64_t stamp) {
+  struct rte_mbuf* pkts[ST_SESSION_MAX_BULK];
+
+  if (n > ST_SESSION_MAX_BULK || rte_pktmbuf_alloc_bulk(ctx->stream_pool, pkts, n) < 0)
+    return -ENOMEM;
+  for (int i = 0; i < n; i++) {
+    st_tx_mbuf_set_idx(pkts[i], idx[i]);
+    st_tx_mbuf_set_tsc(pkts[i], stamp);
+    st_tx_mbuf_set_ptp(pkts[i], stamp);
+    st_tx_mbuf_set_priv(pkts[i], NULL);
+  }
+  if (!rte_ring_sp_enqueue_bulk(ctx->session.ring[MTL_SESSION_PORT_P], (void**)pkts, n,
+                                NULL)) {
+    rte_pktmbuf_free_bulk(pkts, n);
+    return -ENOSPC;
+  }
+  return 0;
+}
+
+int ut_trs_call_way_burst(ut_trs_ctx* ctx, int way) {
+  struct st_tx_video_session_impl* s = &ctx->session;
+
+  s->pacing_way[MTL_SESSION_PORT_P] = (enum st21_tx_pacing_way)way;
+  if (ut_trs_select_pacing_burst(s, MTL_SESSION_PORT_P) < 0) return -EIO;
+  ut_trs_active_ctx = ctx;
+  int ret = s->pacing_burst[MTL_SESSION_PORT_P](&ctx->impl, s, MTL_SESSION_PORT_P);
+  ut_trs_active_ctx = NULL;
+  return ret;
+}
+
+void ut_trs_clock_reads(uint32_t* tsc, uint32_t* ptp) {
+  *tsc = ut_trs_tsc_reads;
+  *ptp = ut_trs_ptp_reads;
+}
+
+uint64_t ut_trs_stat_pkts_burst_dummy(const ut_trs_ctx* ctx) {
+  return ctx->session.stat_pkts_burst_dummy;
 }
 
 void ut_trs_set_nic_burst_ns(ut_trs_ctx* ctx, uint32_t ns) {
@@ -1620,7 +1661,7 @@ void ut_trs_set_sch_schedule_ns(ut_trs_ctx* ctx, uint32_t ns) {
 static void ut_trs_transmitter_session(struct st_tx_video_session_impl* s) {
   s->ops.num_port = 1;
   s->pacing_way[MTL_SESSION_PORT_P] = ST21_TX_PACING_WAY_RL;
-  s->pacing_tasklet_func[MTL_SESSION_PORT_P] = video_trs_rl_tasklet;
+  s->pacing_burst[MTL_SESSION_PORT_P] = video_trs_rl_burst;
 }
 
 int ut_trs_call_transmitter(ut_trs_ctx** ctx, int n) {
@@ -1855,7 +1896,7 @@ static int ut_trs_sch_visit(struct mtl_main_impl* impl,
   if (sch->before && !sch->before(s->idx, sch->arg)) return MTL_TASKLET_ALL_DONE;
   if (*sch->now > sch->last[s->idx])
     ut_trs_advance_mock_tsc(ctx, *sch->now - sch->last[s->idx]);
-  int ret = ut_trs_call_rl_tasklet(ctx);
+  int ret = ut_trs_call_rl_burst(ctx);
   ut_trs_sch_access(s->idx, false);
   sch->last[s->idx] = ctx->last_tsc;
   if (ctx->last_tsc > *sch->now) *sch->now = ctx->last_tsc;
@@ -1886,7 +1927,7 @@ ut_trs_sch* ut_trs_sch_create(ut_trs_ctx** ctxs, int n, uint64_t* now) {
     s->idx = i;
     s->ops.num_port = 1;
     s->pacing_way[MTL_SESSION_PORT_P] = ST21_TX_PACING_WAY_RL;
-    s->pacing_tasklet_func[MTL_SESSION_PORT_P] = ut_trs_sch_visit;
+    s->pacing_burst[MTL_SESSION_PORT_P] = ut_trs_sch_visit;
   }
   return sch;
 }
