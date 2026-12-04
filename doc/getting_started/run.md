@@ -304,6 +304,8 @@ If the sample does not run, see [Run Problems](troubleshooting.md#3-run-problems
 --pcapng_dump <n>                    : debug option, dump n packets from rx video streams to pcapng files, with NIC RX timestamps (MTL_FLAG_ENABLE_HW_TIMESTAMP).
 --rx_video_file_frames <n>           : debug option, dump the received video frames to a yuv file, n is dump file size in frame unit.
 --rx_video_fb_cnt<n>                 : debug option, the frame buffer count.
+--tx_video_fb_cnt <n>                : debug option, the frame buffer count of st20p TX sessions only, 2 to 8, default 2.
+--rx_pkt_convert                     : debug option, every st20p RX session converts each packet to its output format instead of each frame (`ST20P_RX_FLAG_PKT_CONVERT`). It needs the YUV_422_10bit transport and a YUV422PLANAR10LE, Y210, UYVY or YUV422PLANAR16LE output, no `--rx_video_multi_thread` and at most 40 Gb/s a session; any other session fails to create.
 --promiscuous                        : debug option, enable RX promiscuous( receive all data passing through it regardless of whether the destination address of the data) mode for NIC.
 --cni_thread                         : debug option, use a dedicated thread for cni messages instead of tasklet.
 --sch_session_quota <count>          : debug option, max sessions count for one lcore, unit: 1080P 60FPS TX.
@@ -330,6 +332,8 @@ packet egresses from the sender.
 --rss_mode <mode>                    : debug option, available modes: "l3_l4", "l3", "none".
 --tx_no_chain                        : debug option, use memcopy rather than mbuf chain for tx payload.
 --tx_st20p_fused                     : debug option, build each st20p TX frame from 8-line blocks of the file frame with `st20p_tx_convert_block`, ignoring `--tx_copy_once`. Applies to every st20p TX session, one with an unsupported format or width aborts init. File format `yuv422p10le`, or `v210` at a width that is a multiple of 48, 4:2:2 10-bit transport; per session `"fused": true` in JSON.
+--tx_st20p_source_sibling_node       : debug option, keep each st20p TX session's source file, which the default copy and `--tx_st20p_fused` read every frame from, in memory that prefers the nearest other NUMA node to the session's primary port's by the kernel's node distances,
+                                     : not in hugepages on the node of the first port, so that reading it does not load the memory the NIC fetches frames from. With SNC2 that is the paired node, without SNC usually the other socket's. Falls back to hugepages, with a warning, if no other node is online and allowed to the process.
 --multi_src_port                     : debug option, use multiple src port for st20 tx stream.
 --audio_fifo_size <count>            : debug option, the audio fifo size between packet builder and pacing.
 --dhcp                               : debug option, enable DHCP for all ports.

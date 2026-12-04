@@ -134,6 +134,12 @@ static int tx_video_migrate_to(struct st_tx_video_session_impl* s,
   tx_video_session_put(from_tx_mgr, from_idx);
   mt_pthread_mutex_unlock(&from_sch->tx_video_mgr_mutex);
   mt_pthread_mutex_unlock(&to_sch->tx_video_mgr_mutex);
+  /* the session stays where it is */
+  if (i == ST_SCH_MAX_TX_VIDEO_SESSIONS) {
+    info("%s, no free slot on (%d) for session(%d,%d)\n", __func__, to_midx, from_midx,
+         from_idx);
+    return -ENOSPC;
+  }
 
   info("%s, session(%d,%d,%f) move to (%d,%d)\n", __func__, from_midx, from_idx,
        tx_video_session_get_cpu_busy(s), to_midx, i);
@@ -178,21 +184,25 @@ static int admin_tx_video_migrate(struct mtl_main_impl* impl, bool* migrated) {
   }
 
   dbg("%s, find one busy session(%d,%d)\n", __func__, from_sch->idx, busy_s->idx);
-  struct mtl_sch_impl* to_sch = mt_sch_get_by_socket(
-      impl, quota_mbs, from_sch->type, MT_SCH_MASK_ALL, mt_sch_socket_id(from_sch));
-  if (!to_sch) {
-    err("%s, no idle sch for session(%d,%d)\n", __func__, from_sch->idx, busy_s->idx);
-    return -EIO;
-  }
+  mt_sch_mask_t mask = MT_SCH_MASK_ALL;
+  do {
+    struct mtl_sch_impl* to_sch = mt_sch_get_by_socket(impl, quota_mbs, from_sch->type,
+                                                       mask, mt_sch_socket_id(from_sch));
+    if (!to_sch) {
+      err("%s, no idle sch for session(%d,%d)\n", __func__, from_sch->idx, busy_s->idx);
+      return -EIO;
+    }
 
-  mt_pthread_mutex_lock(&to_sch->tx_video_mgr_mutex);
-  st_tx_video_sessions_sch_init(impl, to_sch); /* ensure video sch context */
-  mt_pthread_mutex_unlock(&to_sch->tx_video_mgr_mutex);
+    mt_pthread_mutex_lock(&to_sch->tx_video_mgr_mutex);
+    st_tx_video_sessions_sch_init(impl, to_sch); /* ensure video sch context */
+    mt_pthread_mutex_unlock(&to_sch->tx_video_mgr_mutex);
 
-  ret = tx_video_migrate_to(busy_s, from_sch, to_sch);
+    ret = tx_video_migrate_to(busy_s, from_sch, to_sch);
+    if (ret < 0) mt_sch_put(to_sch, quota_mbs); /* put back new sch */
+    mask &= ~MTL_BIT64(to_sch->idx);
+  } while (ret == -ENOSPC);
   if (ret < 0) {
     err("%s, session(%d,%d) migrate to fail\n", __func__, from_sch->idx, busy_s->idx);
-    mt_sch_put(to_sch, quota_mbs); /* put back new sch */
     return ret;
   }
   mt_sch_put(from_sch, quota_mbs); /* put back old sch */

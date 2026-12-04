@@ -516,13 +516,14 @@ static long double tv_snap_loss_ns(struct st_tx_video_session_impl* s) {
 }
 
 /* how late of the target grid a pkt behind packet 0 leaves at most: the pad sawtooth,
- * (pad_interval / 2 + bulk) / (pad_interval + 1) trs, and one pad more where a frame's
- * whole pads round up */
+ * (pad_interval / 2 + slice) / (pad_interval + 1) trs, the pads of a bulk following its
+ * slices of up to 4 pkts, and one pad more where a frame's whole pads round up */
 static long double tv_rl_sawtooth_ns(struct st_tx_video_session_impl* s,
                                      long double pad) {
   struct st_tx_video_pacing* pacing = &s->pacing;
+  unsigned int slice = RTE_MIN(s->bulk, (unsigned int)ST_SESSION_MAX_BULK);
 
-  return (pacing->pad_interval / 2 + (float)s->bulk) / (pacing->pad_interval + 1) *
+  return (pacing->pad_interval / 2 + (float)slice) / (pacing->pad_interval + 1) *
              pacing->trs +
          pad;
 }
@@ -774,6 +775,32 @@ static int tv_train_pacing(struct mtl_main_impl* impl, struct st_tx_video_sessio
   return ret;
 }
 
+/* Whether a session whose ports pace by way gets the RL bulk, the ring aside: with the
+ * Sapphire Rapids tuning only, an ST20 frame-level one with every port RL, as TSC spends
+ * bulk - 1 of the vrx and a slice-level bulk waits for its lines. */
+static bool tv_rl_bulk_way(struct mtl_main_impl* impl, enum mt_handle_type s_type,
+                           const struct st20_tx_ops* ops,
+                           const enum st21_tx_pacing_way* way) {
+  if (!mt_spr_tuning(impl) || ops->flags & ST20_TX_FLAG_DISABLE_BULK ||
+      s_type != MT_HANDLE_TX_VIDEO || ops->type != ST20_TYPE_FRAME_LEVEL)
+    return false;
+  for (int i = 0; i < ops->num_port; i++)
+    if (way[i] != ST21_TX_PACING_WAY_RL) return false;
+  return true;
+}
+
+/* the RL bulk where the ring (ring_count - 1 deep) takes it, else 4 */
+static unsigned int tv_bulk(struct mtl_main_impl* impl,
+                            struct st_tx_video_session_impl* s) {
+  RTE_BUILD_BUG_ON(ST_TX_VIDEO_MAX_BULK % ST_SESSION_MAX_BULK);
+  RTE_BUILD_BUG_ON(ST_TX_VIDEO_RL_BULK > ST_TX_VIDEO_MAX_BULK);
+  if (s->ops.flags & ST20_TX_FLAG_DISABLE_BULK) return 1;
+  if (!tv_rl_bulk_way(impl, s->s_type, &s->ops, s->pacing_way) ||
+      s->ring_count <= ST_TX_VIDEO_RL_BULK)
+    return ST_SESSION_MAX_BULK;
+  return ST_TX_VIDEO_RL_BULK;
+}
+
 static int tv_init_pacing(struct mtl_main_impl* impl,
                           struct st_tx_video_session_impl* s) {
   int idx = s->idx;
@@ -834,6 +861,8 @@ static int tv_init_pacing(struct mtl_main_impl* impl,
       s->pacing_way[MTL_SESSION_PORT_R] = ST21_TX_PACING_WAY_TSC;
     }
   }
+  /* a fallback from RL shrinks the bulk the pools were sized for */
+  s->bulk = RTE_MIN(s->bulk, tv_bulk(impl, s));
 
   uint32_t pkts_in_tr_offset = pacing->tr_offset / pacing->trs;
   /* calculate warmup pkts for rl */
@@ -4223,6 +4252,7 @@ static void tv_transmitter_port_state_init(struct st_tx_video_session_impl* s, i
   s->trs_target_tsc[i] = 0;
   s->trs_inflight_num[i] = 0;
   s->trs_inflight_idx[i] = 0;
+  s->trs_inflight_new_slice[i] = false;
   s->trs_pad_inflight_num[i] = 0;
   s->trs_inflight_cnt[i] = 0;
   s->trs_inflight_num2[i] = 0;
@@ -4539,6 +4569,19 @@ static int tv_uinit(struct st_tx_video_session_impl* s) {
   return 0;
 }
 
+static size_t tv_st20_frame_size(const struct st20_tx_ops* ops,
+                                 const struct st20_pgroup* pg) {
+  uint32_t height = ops->interlaced ? (ops->height >> 1) : ops->height;
+  return ops->width * height * pg->size / pg->coverage;
+}
+
+/* the ring of a session: ST_TX_VIDEO_SESSIONS_RING_SIZE halved to its pkts of a frame */
+static unsigned int tv_ring_count(int total_pkts) {
+  unsigned int ring_count = ST_TX_VIDEO_SESSIONS_RING_SIZE;
+  while (ring_count > (unsigned int)total_pkts) ring_count /= 2;
+  return ring_count;
+}
+
 static int tv_attach(struct mtl_main_impl* impl, struct st_tx_video_sessions_mgr* mgr,
                      struct st_tx_video_session_impl* s, struct st20_tx_ops* ops,
                      enum mt_handle_type s_type, struct st22_tx_ops* st22_frame_ops) {
@@ -4593,7 +4636,7 @@ static int tv_attach(struct mtl_main_impl* impl, struct st_tx_video_sessions_mgr
     info("%s(%d), st22 max codestream size %" PRId64 ", box len %u\n", __func__, idx,
          s->st22_codestream_size, s->st22_box_hdr_length);
   } else {
-    s->st20_frame_size = ops->width * height * s->st20_pg.size / s->st20_pg.coverage;
+    s->st20_frame_size = tv_st20_frame_size(ops, &s->st20_pg);
     s->st20_fb_size = s->st20_linesize * height;
   }
   s->st20_frames_cnt = ops->framebuff_cnt;
@@ -4615,12 +4658,8 @@ static int tv_attach(struct mtl_main_impl* impl, struct st_tx_video_sessions_mgr
   s->st20_seq_id = 0;
   s->st20_rtp_time = UINT32_MAX;
   s->st20_frame_stat = ST21_TX_STAT_WAIT_FRAME;
-  if (ops->flags & ST20_TX_FLAG_DISABLE_BULK) {
-    s->bulk = 1;
+  if (ops->flags & ST20_TX_FLAG_DISABLE_BULK)
     info("%s(%d), bulk is disabled\n", __func__, idx);
-  } else {
-    s->bulk = RTE_MIN(4, ST_SESSION_MAX_BULK);
-  }
 
   if (ops->name) {
     snprintf(s->ops_name, sizeof(s->ops_name), "%s", ops->name);
@@ -4648,11 +4687,7 @@ static int tv_attach(struct mtl_main_impl* impl, struct st_tx_video_sessions_mgr
   }
   s->tx_mono_pool = mt_user_tx_mono_pool(impl);
   s->multi_src_port = mt_user_multi_src_port(impl);
-  s->ring_count = ST_TX_VIDEO_SESSIONS_RING_SIZE;
-  /* make sure the ring is smaller than total pkts */
-  while (s->ring_count > (unsigned int)s->st20_total_pkts) {
-    s->ring_count /= 2;
-  }
+  s->ring_count = tv_ring_count(s->st20_total_pkts);
 
   if (st22_frame_ops) {
     /* no chain support for st22 since the pkts for each frame may be very small */
@@ -4678,6 +4713,8 @@ static int tv_attach(struct mtl_main_impl* impl, struct st_tx_video_sessions_mgr
       s->pacing_way[i] = ST21_TX_PACING_WAY_TSC;
     }
   }
+  /* the pools and tv_init_pacing() need it */
+  s->bulk = tv_bulk(impl, s);
 
   ret = tv_init_sw(impl, mgr, s, st22_frame_ops);
   if (ret < 0) {
@@ -4747,9 +4784,10 @@ static int tv_attach(struct mtl_main_impl* impl, struct st_tx_video_sessions_mgr
   info("%s(%d), len %d(%d) total %d each line %d type %d flags 0x%x, %s\n", __func__, idx,
        s->st20_pkt_len, s->st20_pkt_size, s->st20_total_pkts, s->st20_pkts_in_line,
        ops->type, ops->flags, ops->interlaced ? "interlace" : "progressive");
-  info("%s(%d), w %u h %u fmt %s packing %d pt %d, pacing way: %s\n", __func__, idx,
-       ops->width, ops->height, st20_fmt_name(ops->fmt), ops->packing, ops->payload_type,
-       st_tx_pacing_way_name(s->pacing_way[MTL_SESSION_PORT_P]));
+  info("%s(%d), w %u h %u fmt %s packing %d pt %d, pacing way: %s, bulk %u\n", __func__,
+       idx, ops->width, ops->height, st20_fmt_name(ops->fmt), ops->packing,
+       ops->payload_type, st_tx_pacing_way_name(s->pacing_way[MTL_SESSION_PORT_P]),
+       s->bulk);
   return 0;
 }
 
@@ -5785,6 +5823,87 @@ int st20_frame_tx_start(struct mtl_main_impl* impl, struct st_tx_video_session_i
   return 0;
 }
 
+/* Whether a new session gets the RL bulk, by the pacing way its ports have at create and
+ * the pkts tv_attach() will split its frame in. An RL training that falls back later
+ * leaves the session without it. */
+static bool tv_create_rl_bulk(struct mtl_main_impl* impl, struct st20_tx_ops* ops) {
+  enum st21_tx_pacing_way way[MTL_SESSION_PORT_MAX];
+  struct st_tx_video_session_impl pkt_layout;
+
+  for (int i = 0; i < ops->num_port; i++) {
+    enum mtl_port port = mt_port_by_name(impl, ops->port[i]);
+    if (port >= MTL_PORT_MAX) return false;
+    way[i] = st_tx_pacing_way(impl, port);
+  }
+  if (!tv_rl_bulk_way(impl, MT_HANDLE_TX_VIDEO, ops, way)) return false;
+  memset(&pkt_layout, 0, sizeof(pkt_layout));
+  if (st20_get_pgroup(ops->fmt, &pkt_layout.st20_pg) < 0) return false;
+  pkt_layout.st20_frame_size = tv_st20_frame_size(ops, &pkt_layout.st20_pg);
+  if (tv_init_pkt(impl, &pkt_layout, ops, NULL) < 0) return false;
+  return tv_ring_count(pkt_layout.st20_total_pkts) > ST_TX_VIDEO_RL_BULK;
+}
+
+/* the quota a session of quota_mbs on all its ports charges a scheduler; one with the RL
+ * bulk packs ST_QUOTA_TX1080P_SPR_PER_SCH */
+static int tv_quota_mbs(struct mtl_main_impl* impl, const struct st20_tx_ops* ops,
+                        int quota_mbs, bool rl_bulk) {
+  if (mt_user_quota_active(impl)) return quota_mbs;
+  if (ST20_TYPE_RTP_LEVEL == ops->type)
+    return quota_mbs * ST_QUOTA_TX1080P_PER_SCH / ST_QUOTA_TX1080P_RTP_PER_SCH;
+  if (rl_bulk) return quota_mbs * ST_QUOTA_TX1080P_PER_SCH / ST_QUOTA_TX1080P_SPR_PER_SCH;
+  return quota_mbs;
+}
+
+/* The quota a session attached on sch charges: one packed for the RL bulk it has not, as
+ * after an RL training that fell back, tops up to its full quota where sch has room or
+ * no other non-zero charge; one whose quota the RL bulk does not halve keeps it. */
+static int tv_quota_attached(struct mtl_sch_impl* sch, struct st_tx_video_session_impl* s,
+                             bool rl_bulk, int quota_mbs, int full_quota_mbs) {
+  if (!rl_bulk || s->bulk == ST_TX_VIDEO_RL_BULK) return quota_mbs;
+  if (full_quota_mbs == quota_mbs) {
+    warn("%s(%d,%d), left without the RL bulk, which its quota does not depend on\n",
+         __func__, sch->idx, s->idx);
+    return quota_mbs;
+  }
+  if (mt_sch_top_up_quota(sch, quota_mbs, full_quota_mbs - quota_mbs) < 0) {
+    warn(
+        "%s(%d,%d), left without the RL bulk, keeps the half quota it was packed for: "
+        "its sch may fall behind\n",
+        __func__, sch->idx, s->idx);
+    return quota_mbs;
+  }
+  warn("%s(%d,%d), left without the RL bulk, charges its full quota %d\n", __func__,
+       sch->idx, s->idx, full_quota_mbs);
+  return full_quota_mbs;
+}
+
+static bool tv_mgr_full(const struct st_tx_video_sessions_mgr* mgr) {
+  for (int i = 0; i < ST_SCH_MAX_TX_VIDEO_SESSIONS; i++)
+    if (!mgr->sessions[i]) return false;
+  return true;
+}
+
+/* A scheduler with quota_mbs and a free TX video slot, returned with its
+ * tx_video_mgr_mutex held: one whose slots are all taken gives the quota back, and the
+ * next is tried. */
+static struct mtl_sch_impl* tv_sch_get(struct mtl_main_impl* impl, int quota_mbs,
+                                       int socket) {
+  mt_sch_mask_t mask = MT_SCH_MASK_ALL;
+
+  while (mask) {
+    struct mtl_sch_impl* sch =
+        mt_sch_get_by_socket(impl, quota_mbs, MT_SCH_TYPE_DEFAULT, mask, socket);
+    if (!sch) return NULL;
+    mt_pthread_mutex_lock(&sch->tx_video_mgr_mutex);
+    if (!tv_mgr_full(&sch->tx_video_mgr)) return sch;
+    mt_pthread_mutex_unlock(&sch->tx_video_mgr_mutex);
+    info("%s(%d), no free tx video session slot, try another sch\n", __func__, sch->idx);
+    mt_sch_put(sch, quota_mbs);
+    mask &= ~MTL_BIT64(sch->idx);
+  }
+  return NULL;
+}
+
 st20_tx_handle st20_tx_create(mtl_handle mt, struct st20_tx_ops* ops) {
   struct mtl_main_impl* impl = mt;
   struct mtl_sch_impl* sch;
@@ -5818,12 +5937,9 @@ st20_tx_handle st20_tx_create(mtl_handle mt, struct st20_tx_ops* ops) {
     return NULL;
   }
   quota_mbs = bps / (1000 * 1000);
-  quota_mbs *= ops->num_port;
-  if (!mt_user_quota_active(impl)) {
-    if (ST20_TYPE_RTP_LEVEL == ops->type) {
-      quota_mbs = quota_mbs * ST_QUOTA_TX1080P_PER_SCH / ST_QUOTA_TX1080P_RTP_PER_SCH;
-    }
-  }
+  bool rl_bulk = tv_create_rl_bulk(impl, ops);
+  int full_quota_mbs = tv_quota_mbs(impl, ops, quota_mbs * ops->num_port, false);
+  quota_mbs = tv_quota_mbs(impl, ops, quota_mbs * ops->num_port, rl_bulk);
 
   enum mtl_port port = mt_port_by_name(impl, ops->port[MTL_SESSION_PORT_P]);
   if (port >= MTL_PORT_MAX) return NULL;
@@ -5840,28 +5956,25 @@ st20_tx_handle st20_tx_create(mtl_handle mt, struct st20_tx_ops* ops) {
     return NULL;
   }
 
-  sch =
-      mt_sch_get_by_socket(impl, quota_mbs, MT_SCH_TYPE_DEFAULT, MT_SCH_MASK_ALL, socket);
+  sch = tv_sch_get(impl, quota_mbs, socket);
   if (!sch) {
     mt_rte_free(s_impl);
     err("%s, get sch fail\n", __func__);
     return NULL;
   }
 
-  mt_pthread_mutex_lock(&sch->tx_video_mgr_mutex);
   ret = st_tx_video_sessions_sch_init(impl, sch);
-  mt_pthread_mutex_unlock(&sch->tx_video_mgr_mutex);
   if (ret < 0) {
+    mt_pthread_mutex_unlock(&sch->tx_video_mgr_mutex);
     err("%s, tx video sch init fail %d\n", __func__, ret);
     mt_sch_put(sch, quota_mbs);
     mt_rte_free(s_impl);
     return NULL;
   }
 
-  mt_pthread_mutex_lock(&sch->tx_video_mgr_mutex);
   s = tv_mgr_attach(sch, ops, MT_HANDLE_TX_VIDEO, NULL);
-  mt_pthread_mutex_unlock(&sch->tx_video_mgr_mutex);
   if (!s) {
+    mt_pthread_mutex_unlock(&sch->tx_video_mgr_mutex);
     err("%s(%d), st_tx_sessions_mgr_attach fail\n", __func__, sch->idx);
     mt_sch_put(sch, quota_mbs);
     mt_rte_free(s_impl);
@@ -5869,9 +5982,9 @@ st20_tx_handle st20_tx_create(mtl_handle mt, struct st20_tx_ops* ops) {
   }
 
   /* update mgr status */
-  mt_pthread_mutex_lock(&sch->tx_video_mgr_mutex);
   tv_mgr_update(&sch->tx_video_mgr);
   mt_pthread_mutex_unlock(&sch->tx_video_mgr_mutex);
+  quota_mbs = tv_quota_attached(sch, s, rl_bulk, quota_mbs, full_quota_mbs);
 
   s_impl->parent = impl;
   s_impl->type = MT_HANDLE_TX_VIDEO;
@@ -6335,18 +6448,16 @@ st22_tx_handle st22_tx_create(mtl_handle mt, struct st22_tx_ops* ops) {
     return NULL;
   }
 
-  sch =
-      mt_sch_get_by_socket(impl, quota_mbs, MT_SCH_TYPE_DEFAULT, MT_SCH_MASK_ALL, socket);
+  sch = tv_sch_get(impl, quota_mbs, socket);
   if (!sch) {
     mt_rte_free(s_impl);
     err("%s, get sch fail\n", __func__);
     return NULL;
   }
 
-  mt_pthread_mutex_lock(&sch->tx_video_mgr_mutex);
   ret = st_tx_video_sessions_sch_init(impl, sch);
-  mt_pthread_mutex_unlock(&sch->tx_video_mgr_mutex);
   if (ret < 0) {
+    mt_pthread_mutex_unlock(&sch->tx_video_mgr_mutex);
     err("%s, tx video sch init fail fail %d\n", __func__, ret);
     mt_sch_put(sch, quota_mbs);
     mt_rte_free(s_impl);
@@ -6404,7 +6515,6 @@ st22_tx_handle st22_tx_create(mtl_handle mt, struct st22_tx_ops* ops) {
   st20_ops.notify_rtp_done = ops->notify_rtp_done;
   st20_ops.notify_event = ops->notify_event;
   st20_ops.notify_frame_late = ops->notify_frame_late;
-  mt_pthread_mutex_lock(&sch->tx_video_mgr_mutex);
   if (ST22_TYPE_RTP_LEVEL == ops->type) {
     s = tv_mgr_attach(sch, &st20_ops, MT_ST22_HANDLE_TX_VIDEO, NULL);
   } else {

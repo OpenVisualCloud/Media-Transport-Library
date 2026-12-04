@@ -86,8 +86,9 @@ void expectEqualVrxMargin(const std::vector<St20pVrxRecorder*>& rx,
     return;
   }
 
-  LegVrx legs[MTL_SESSION_PORT_MAX][kSessions];
+  std::vector<LegVrx> legs[MTL_SESSION_PORT_MAX];
   for (int port = 0; port < MTL_SESSION_PORT_MAX; port++) {
+    legs[port].resize(rx.size());
     for (size_t i = 0; i < rx.size(); i++) {
       const LegVrx& leg = legs[port][i] = summarize(rx[i]->vrx_min[port]);
       (void)fprintf(
@@ -143,6 +144,9 @@ class RlLogTap {
   std::vector<Line> detector, round;
   /* runRlMix() session i ("rl_tx_<i>") -> its scheduler and index there. */
   std::map<int, std::pair<int, int>> session_of;
+  /* Lines of a session left without the RL bulk of the tuning, and the first. */
+  int no_rl_bulk = 0;
+  std::string no_rl_bulk_line;
 
  private:
   static RlLogTap* tap;
@@ -175,6 +179,9 @@ class RlLogTap {
     if (p && strstr(p, "frames fall behind") &&
         sscanf(p, "TX_VIDEO_SESSION(%d)", &sch) == 1)
       round.push_back({now, sch, -1, strstr(p, " lead -") != nullptr});
+    if (strstr(line, "left without the RL bulk") || strstr(line, "rl training fail")) {
+      if (!no_rl_bulk++) no_rl_bulk_line = line;
+    }
   }
 };
 RlLogTap* RlLogTap::tap = nullptr;
@@ -384,6 +391,8 @@ struct RlMix {
   bool pkt0_never_early = true;
   /* An unjudgeable window fails tagged RL_INVALID, unlike a pacing failure. */
   bool tag_invalid = true;
+  /* Every session has the RL bulk of the tuning, RL_INVALID if MTL logs one without. */
+  bool rl_bulk = false;
 };
 
 struct RlCreated {
@@ -725,6 +734,16 @@ size_t expectLoud(const RlRun& run, const RlLogTap& tap, int legs, uint64_t from
   return worse_periods;
 }
 
+/* RL_INVALID even untagged: a session without the RL bulk is a config the case cannot
+ * judge, not a wire failure. Under tap.mutex; false on that failure. */
+bool expectRlBulk(const RlMix& mix, const RlLogTap& tap) {
+  if (!mix.rl_bulk || !tap.no_rl_bulk) return true;
+  ADD_FAILURE() << "RL_INVALID: " << tap.no_rl_bulk
+                << " lines of a session without the RL bulk, the first: "
+                << tap.no_rl_bulk_line;
+  return false;
+}
+
 /* The verdict on every received leg, after logging it, and one RL_TREND line. */
 void expectRlWire(const RlMix& mix, RlRun& run, RlLogTap& tap, PhcFollowingClock& ptp,
                   st_tests_context* ctx) {
@@ -738,6 +757,7 @@ void expectRlWire(const RlMix& mix, RlRun& run, RlLogTap& tap, PhcFollowingClock
                     ", needs an exclusive partition (tests/tools/isolate/isolate.sh)");
   const std::string follower = ptp.healthError();
   expectRlValid(follower.empty(), follower);
+  expectRlBulk(mix, tap);
   /* The TX ports' links carry every streaming session, both legs on a shared PF. */
   uint64_t tx_bps = 0;
   for (const RlCreated& c : run.tx) {
@@ -1105,6 +1125,11 @@ RlRun runRlMix(
       per_sch[run.tx.back().sch]++;
     }
   }
+  {
+    /* before placed(), which a session without the RL bulk can fail */
+    std::lock_guard<std::mutex> lock(tap.mutex);
+    if (!expectRlBulk(mix, tap)) return run;
+  }
   if (placed) placed(run.tx);
   if (::testing::Test::HasFatalFailure()) return run;
   run.loaded_sch =
@@ -1194,7 +1219,9 @@ RlRun runRlMix(
  * Config:    runRlMix(): 4 ports, 8 sessions 1080p59.94 YUV 4:2:2 10-bit BPM, RFC 4175
  *            frames (no conversion), 3 buffers, UDP kUdpPortBase + 2i; TX kTxPortP +
  *            kTxPortR -> RX kRxPortP + kRxPortR (ST 2022-7); default RL pacing and
- *            scheduler quota; every TX session created before any RX one.
+ *            scheduler quota, the Sapphire Rapids tuning off, under which TX packs
+ *            6 + 2: with it all 8 fit one TX scheduler; every TX session created
+ *            before any RX one.
  * Plan:      default pacing, kSt20pVrxWarmupS + kSt20pVrxWindowS = 50 s.
  * Expect:    after TX creation:
  *            1. one TX scheduler holds >= 3 sessions, >= 2 are in use, and each other
@@ -1227,6 +1254,10 @@ TEST_F(NoCtxTest, st20p_redundant_1080p59_s8_equal_vrx_margin) {
             ST_FPS_P59_94};
   mix.redundant = true;
   mix.tag_invalid = false;
+  /* With the tuning the default quota packs all 8 on one TX scheduler, and a user quota
+   * that packs TX 6 + 2 also charges RX its bare bandwidth: 12 streams on one RX core. */
+  ctx->para.flags &= ~MTL_FLAG_SPR_TUNING_ON;
+  ctx->para.flags |= MTL_FLAG_SPR_TUNING_OFF;
   RlRun run = runRlMix(this, ctx, mix, [](const std::vector<RlCreated>& tx) {
     std::map<int, int> sessions_per_sch;
     for (const RlCreated& c : tx) sessions_per_sch[c.sch]++;
@@ -1243,6 +1274,51 @@ TEST_F(NoCtxTest, st20p_redundant_1080p59_s8_equal_vrx_margin) {
            "each other one with at most half as many";
   });
   if (IsSkipped() || HasFatalFailure() || run.rx.size() != kSessions) return;
+  expectEqualVrxMargin({run.rx.begin(), run.rx.end()}, run.rx_sch);
+}
+
+/* st20p_redundant_1080p59_s12_one_sch_spr
+ * Config:    runRlMix(): 4 ports, 12 + 2 control sessions 1080p59.94 YUV 4:2:2 10-bit
+ *            BPM, RFC 4175 frames, 3 buffers; TX kTxPortP + kTxPortR -> RX kRxPortP +
+ *            kRxPortR (ST 2022-7); default RL pacing and scheduler quota with the
+ *            Sapphire Rapids tuning forced on (MTL_FLAG_SPR_TUNING_ON): RL bulks of
+ *            16, and 12 redundant sessions fill one TX scheduler, so the 2 control
+ *            ones, created last, go to another.
+ * Plan:      default pacing, kSt20pVrxWarmupS + kSt20pVrxWindowS = 50 s.
+ * Expect:    after TX creation the 12 on one TX scheduler and the control on another;
+ *            after stop, expectRlWire() on both legs of every session, as the VRX margin
+ *            case (packet 0 never early, never past TR_offset nor on another epoch, no
+ *            "frames may break VRX" or "frames fall behind" line, B1 and C1), then
+ *            expectEqualVrxMargin().
+ * Skip/Fail: --level all only. Strict topology and shared RX PHC as the VRX margin case;
+ *            RL_INVALID when MTL logs a session without the RL bulk or an RL training
+ *            that failed.
+ */
+TEST_F(NoCtxTest, st20p_redundant_1080p59_s12_one_sch_spr) {
+  constexpr int kOneSch = 12;
+  if (st_test_ctx()->level != ST_TEST_LEVEL_ALL) GTEST_SKIP() << "runs with --level all";
+  RlMix mix{"st20p_redundant_1080p59_s12_one_sch_spr", kOneSch, 1920, 1080,
+            ST_FPS_P59_94};
+  mix.redundant = true;
+  mix.tag_invalid = false;
+  mix.rl_bulk = true;
+  mix.control = 2;
+  ctx->para.flags &= ~MTL_FLAG_SPR_TUNING_OFF;
+  ctx->para.flags |= MTL_FLAG_SPR_TUNING_ON;
+  RlRun run = runRlMix(this, ctx, mix, [](const std::vector<RlCreated>& tx) {
+    std::set<int> loaded, control;
+    std::string packing;
+    for (size_t k = 0; k < tx.size(); k++) {
+      (k < (size_t)kOneSch ? loaded : control).insert(tx[k].sch);
+      packing += ' ';
+      packing += std::to_string(tx[k].sch);
+    }
+    ASSERT_TRUE(loaded.size() == 1 && control.size() == 1 &&
+                *loaded.begin() != *control.begin())
+        << "TX scheduler of each session:" << packing
+        << "; the check needs the 12 on one and the control on another";
+  });
+  if (IsSkipped() || HasFatalFailure() || run.rx.size() != kOneSch + 2) return;
   expectEqualVrxMargin({run.rx.begin(), run.rx.end()}, run.rx_sch);
 }
 

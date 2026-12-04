@@ -27,7 +27,9 @@
  * measured release delay. Packet 0 never leaves early and every session below VRX 0 is
  * flagged. A stall the plan's absorb_ns covers in S1-S3 is kept: VRX >= 0. Past it each
  * packet 0 is kept with VRX >= 0 or held, queued by the first release scan. With
- * MTL_UT_RL_CONTRACT_CSV set, each cell appends one row to that file. */
+ * MTL_UT_RL_CONTRACT_CSV set, each cell appends one row to that file.
+ * St20TxRlStallContractSpr holds the same contract for packet 0 at the head of the RL
+ * bulk of 16 the Sapphire Rapids tuning gives, its rows in MTL_UT_RL_CONTRACT_SPR_CSV. */
 namespace {
 
 constexpr int kPortP = 0;
@@ -50,7 +52,7 @@ struct Fmt {
   const char* name;
   uint32_t width, height;
   enum st_fps fps = ST_FPS_P59_94;
-  int sessions = 8; /* as many as fit one scheduler, 12 1080p59 */
+  int sessions = 8; /* of a cell, all on one scheduler */
   enum st20_fmt fmt = ST20_FMT_YUV_422_10BIT;
   bool interlaced = false;
 };
@@ -178,7 +180,10 @@ class St20TxRlStallContract : public ::testing::TestWithParam<Fmt> {
       ut_trs_set_burst_cost(ctx[i], dn.data(), gn.data(), (int)dn.size());
       ut_trs_set_pmd_done_batches(ctx[i], kUtRlRsThresh, ut_trs_rl_kept_batches(),
                                   kUtRlColdBatchFreeNs);
-      ut_trs_enqueue_first_pkt(ctx[i], kTargetTsc);
+      if (bulk_)
+        EXPECT_EQ(0, ut_trs_enqueue_first_bulk(ctx[i], bulk_, kTargetTsc));
+      else
+        ut_trs_enqueue_first_pkt(ctx[i], kTargetTsc);
     }
     if (sc.stall) ut_trs_set_frame_burst_stall(ctx[0], sc.pad_call, g, sc.after_doorbell);
     /* the visit after the pre-arm finds done the batches of its pads the shaper drained
@@ -236,8 +241,12 @@ class St20TxRlStallContract : public ::testing::TestWithParam<Fmt> {
     for (int i = 0; i < n; i++) {
       Pkt0 q;
       EXPECT_TRUE(ut_trs_real_send_count(ctx[i])) << "session " << i << " never sent";
+      /* a bulk with no pad due goes in packet 0's call */
+      if (bulk_) {
+        EXPECT_EQ(bulk_, ut_trs_real_send_count(ctx[i])) << "session " << i;
+      }
       const long double launch = ut_trs_modeled_launch_tsc(ctx[i], kPortP);
-      const long double queued = ut_trs_last_real_send_tsc(ctx[i]);
+      const long double queued = ut_trs_pkt0_queued_tsc(ctx[i]);
       q.late = launch - kTargetTsc;
       q.queued = queued - kTargetTsc;
       q.vrx =
@@ -307,7 +316,7 @@ class St20TxRlStallContract : public ::testing::TestWithParam<Fmt> {
   }
 
   void Contract() {
-    const char* path = getenv("MTL_UT_RL_CONTRACT_CSV");
+    const char* path = getenv(csv_env_);
     FILE* csv = path ? fopen(path, "a") : nullptr;
     if (csv && !ftell(csv))
       (void)fprintf(
@@ -332,9 +341,26 @@ class St20TxRlStallContract : public ::testing::TestWithParam<Fmt> {
   }
 
   Plan plan_;
+  uint16_t bulk_ = 0; /* 0: packet 0 alone in the ring */
+  const char* csv_env_ = "MTL_UT_RL_CONTRACT_CSV";
+};
+
+/* Its rows match St20TxRlStallContract's: what it adds is that packet 0's call carries
+ * its whole bulk (real_send_count == 16, asserted in Run()). */
+class St20TxRlStallContractSpr : public St20TxRlStallContract {
+ protected:
+  void SetUp() override {
+    St20TxRlStallContract::SetUp();
+    bulk_ = 16;
+    csv_env_ = "MTL_UT_RL_CONTRACT_SPR_CSV";
+  }
 };
 
 TEST_P(St20TxRlStallContract, Holds) {
+  Contract();
+}
+
+TEST_P(St20TxRlStallContractSpr, Holds) {
   Contract();
 }
 
@@ -342,17 +368,19 @@ std::string FmtName(const ::testing::TestParamInfo<Fmt>& info) {
   return info.param.name;
 }
 
-INSTANTIATE_TEST_SUITE_P(Formats, St20TxRlStallContract,
-                         ::testing::Values(Fmt{"720p50", 1280, 720, ST_FPS_P50},
-                                           Fmt{"720p59", 1280, 720},
-                                           Fmt{"1080p29", 1920, 1080, ST_FPS_P29_97},
-                                           Fmt{"1080i59", 1920, 1080, ST_FPS_P59_94, 8,
-                                               ST20_FMT_YUV_422_10BIT, true},
-                                           Fmt{"1080p59", 1920, 1080},
-                                           Fmt{"2160p59", 3840, 2160, ST_FPS_P59_94, 3},
-                                           Fmt{"2160p59_444_12bit", 3840, 2160,
-                                               ST_FPS_P59_94, 1, ST20_FMT_YUV_444_12BIT},
-                                           Fmt{"4320p59", 7680, 4320, ST_FPS_P59_94, 1}),
+const Fmt kFormats[] = {
+    Fmt{"720p50", 1280, 720, ST_FPS_P50},
+    Fmt{"720p59", 1280, 720},
+    Fmt{"1080p29", 1920, 1080, ST_FPS_P29_97},
+    Fmt{"1080i59", 1920, 1080, ST_FPS_P59_94, 8, ST20_FMT_YUV_422_10BIT, true},
+    Fmt{"1080p59", 1920, 1080},
+    Fmt{"2160p59", 3840, 2160, ST_FPS_P59_94, 3},
+    Fmt{"2160p59_444_12bit", 3840, 2160, ST_FPS_P59_94, 1, ST20_FMT_YUV_444_12BIT},
+    Fmt{"4320p59", 7680, 4320, ST_FPS_P59_94, 1}};
+
+INSTANTIATE_TEST_SUITE_P(Formats, St20TxRlStallContract, ::testing::ValuesIn(kFormats),
+                         FmtName);
+INSTANTIATE_TEST_SUITE_P(Formats, St20TxRlStallContractSpr, ::testing::ValuesIn(kFormats),
                          FmtName);
 
 }  // namespace
