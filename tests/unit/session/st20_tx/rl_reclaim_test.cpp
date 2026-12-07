@@ -219,7 +219,7 @@ TEST_F(St20TxRlReclaim, ABatchDueSinceTheCallStartGoesInTheNextNicCall) {
   EXPECT_EQ(bursts + 1, ut_trs_burst_call_count(ctx)) << "packet 0's burst only";
   EXPECT_EQ(calls, ut_trs_reclaim_calls(ctx)) << "no empty burst ahead of it";
   EXPECT_EQ(frees + 1, ut_trs_pmd_frees(ctx)) << "one batch, in packet 0's burst";
-  EXPECT_EQ(due + (uint64_t)(kRsThresh / 2 * p_), ut_trs_reclaim_tsc(ctx))
+  EXPECT_EQ(due + (uint64_t)(kRsThresh / 2 * pkt_), ut_trs_reclaim_tsc(ctx))
       << "it counts for that batch, none due behind it";
   ut_trs_destroy(ctx);
 }

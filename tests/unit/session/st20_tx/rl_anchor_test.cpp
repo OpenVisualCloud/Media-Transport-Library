@@ -190,7 +190,7 @@ TEST_F(St20TxRlAnchor, FirstBurstIsThePadsOfTheBucketAndATick) {
 /* A tick in the burst behind the anchor, before or after its doorbell, finds the shaper
  * still draining the anchor: no stall is counted and packet 0 leaves as on a frame with
  * none, within the fine trim its later sizing read moves the cut. At 4320p the anchor is
- * a full burst, 7.5 us of a 30 us window: a 10 us tick behind it is a counted stall whose
+ * a full burst, 7.9 us of a 30 us window: a 10 us tick behind it is a counted stall whose
  * gap is 0.10 to 0.13 us inside absorb_ns, 3.8 us, so it is kept and packet 0 lands
  * within that past target + aim. */
 TEST_F(St20TxRlAnchor, ATickInTheBurstBehindTheAnchorChangesNothing) {
@@ -468,7 +468,7 @@ TEST_F(St20TxRlAnchor, StalledAnchorWithNoRoomLeftHoldsPacket0) {
  * later, when the anchor has drained and the bucket refilled. The refused pads, counted
  * as queued, would then launch packet 0 late by that wait: they are dropped and the
  * pre-arm starts over, so packet 0 leaves on its plan. At 4320p, a 30 us window whose
- * full-burst anchor drains in 7.4 us, the refusal is 10 us and the visit 12 us later. */
+ * full-burst anchor drains in 7.9 us, the refusal is 10 us and the visit 12 us later. */
 TEST_F(St20TxRlAnchor, PadsRefusedBehindADrainedAnchorStartOver) {
   for (const Fmt& f : kFormats) {
     ASSERT_NO_FATAL_FAILURE(Plan(f));
@@ -492,7 +492,7 @@ TEST_F(St20TxRlAnchor, PadsRefusedBehindADrainedAnchorStartOver) {
 
 /* A refusal of 3 us with the next visit 2 us later, the anchor still draining: the
  * refused pads retry behind it as the plan counted them, and nothing starts over. The
- * cut pads among them retry as NORMAL ones, so packet 0 is up to a pad later. */
+ * cut pads among them retry as uncut ones, so packet 0 is up to a pad later. */
 TEST_F(St20TxRlAnchor, PadsRefusedBehindAnAnchorStillDrainingRetry) {
   for (const Fmt& f : kFormats) {
     ASSERT_NO_FATAL_FAILURE(Plan(f));

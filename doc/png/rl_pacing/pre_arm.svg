@@ -16,7 +16,7 @@
 <line x1="542.0" y1="151.0" x2="550.0" y2="133.0" stroke="#1f1f1f" stroke-width="1.4"/>
 <line x1="550.0" y1="151.0" x2="558.0" y2="133.0" stroke="#1f1f1f" stroke-width="1.4"/>
 <rect x="238.0" y="220.0" width="282.0" height="24.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.5"/>
-<text x="379.0" y="237.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">≈131 pads, sent one after another</text>
+<text x="379.0" y="237.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">≈128 pads, sent one after another</text>
 <rect x="580.0" y="220.0" width="45.0" height="24.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.5"/>
 <text x="603.0" y="212.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="end">last pads</text>
 <line x1="542.0" y1="241.0" x2="550.0" y2="223.0" stroke="#1f1f1f" stroke-width="1.4"/>

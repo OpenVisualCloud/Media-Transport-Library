@@ -919,7 +919,7 @@ TEST_F(St20TxRlWarmUpTest, FractionOfAPadIsCutFromTheLastPads) {
   EXPECT_EQ(1u, ut_trs_trim_pad_refcnt(ctx_, 1));
 }
 
-/* refused pads retry as NORMAL ones, cut or not, later and never early */
+/* refused pads retry as the uncut pre-arm pad, cut or not, later and never early */
 TEST_F(St20TxRlWarmUpTest, RefusedCutPadsRetryWithoutLeaking) {
   constexpr uint64_t kTargetTsc = 40000;
   const uint64_t now[] = {kTargetTsc - 29625};
@@ -934,7 +934,7 @@ TEST_F(St20TxRlWarmUpTest, RefusedCutPadsRetryWithoutLeaking) {
   ut_trs_pre_arm(ctx_);
 
   ASSERT_EQ(30u, ut_trs_pad_inflight_num(ctx_));
-  ASSERT_EQ(31u, ut_trs_pad_refcnt(ctx_));
+  ASSERT_EQ(31u, ut_trs_pre_arm_pad_refcnt(ctx_));
   ASSERT_EQ(1u, ut_trs_trim_pad_refcnt(ctx_, 0));
   ASSERT_EQ(1u, ut_trs_trim_pad_refcnt(ctx_, 1));
 
@@ -942,7 +942,7 @@ TEST_F(St20TxRlWarmUpTest, RefusedCutPadsRetryWithoutLeaking) {
   ut_trs_call_rl_tasklet(ctx_);
 
   EXPECT_EQ(0u, ut_trs_pad_inflight_num(ctx_));
-  EXPECT_EQ(1u, ut_trs_pad_refcnt(ctx_));
+  EXPECT_EQ(1u, ut_trs_pre_arm_pad_refcnt(ctx_));
   EXPECT_EQ(30u, ut_trs_pad_send_count(ctx_));
 }
 
@@ -1054,7 +1054,7 @@ TEST_F(St20TxRlWarmUpTest, PartiallyAcceptedBatchesRetryInBatches) {
 
   /* 0 + 12 + 9 + 7 of the 12 + 32 + 29 + 27 pads refused, the cut ones first */
   ASSERT_EQ(28u, ut_trs_pad_inflight_num(ctx_));
-  ASSERT_EQ(29u, ut_trs_pad_refcnt(ctx_));
+  ASSERT_EQ(29u, ut_trs_pre_arm_pad_refcnt(ctx_));
   uint32_t bursts = ut_trs_burst_call_count(ctx_);
 
   ut_trs_set_burst_accept_limit(ctx_, 0);
@@ -1062,12 +1062,12 @@ TEST_F(St20TxRlWarmUpTest, PartiallyAcceptedBatchesRetryInBatches) {
 
   EXPECT_EQ(bursts + 1, ut_trs_burst_call_count(ctx_));
   EXPECT_EQ(0u, ut_trs_pad_inflight_num(ctx_));
-  EXPECT_EQ(1u, ut_trs_pad_refcnt(ctx_));
+  EXPECT_EQ(1u, ut_trs_pre_arm_pad_refcnt(ctx_));
   EXPECT_EQ(100u, ut_trs_pad_send_count(ctx_));
 }
 
-/* 99.625 pads in bursts of 12 + 32 + 29 + 27, the last 7 coarse, 3 fine and 17 NORMAL */
-TEST_F(St20TxRlWarmUpTest, PartlyRefusedCutPadsMoveTheirRefsToTheNormalPad) {
+/* 99.625 pads in bursts of 12 + 32 + 29 + 27, the last 7 coarse, 3 fine and 17 uncut */
+TEST_F(St20TxRlWarmUpTest, PartlyRefusedCutPadsMoveTheirRefsToTheUncutPad) {
   constexpr uint64_t kTargetTsc = 200000;
   const uint64_t now[] = {kTargetTsc - 99625};
   const unsigned int bursts[] = {12, 32, 29, 27};
@@ -1089,7 +1089,7 @@ TEST_F(St20TxRlWarmUpTest, PartlyRefusedCutPadsMoveTheirRefsToTheNormalPad) {
 
     ASSERT_EQ(4u, ut_trs_burst_call_count(ctx_)) << "limit " << limit;
     EXPECT_EQ(refused, ut_trs_pad_inflight_num(ctx_)) << "limit " << limit;
-    EXPECT_EQ(1u + refused, ut_trs_pad_refcnt(ctx_)) << "limit " << limit;
+    EXPECT_EQ(1u + refused, ut_trs_pre_arm_pad_refcnt(ctx_)) << "limit " << limit;
     EXPECT_EQ(1u, ut_trs_trim_pad_refcnt(ctx_, 0)) << "limit " << limit;
     EXPECT_EQ(1u, ut_trs_trim_pad_refcnt(ctx_, 1)) << "limit " << limit;
     if (HasFailure()) return;
@@ -1263,7 +1263,7 @@ TEST_F(St20TxRlWarmUpTest, RefusedPadsOfAnIdleShaperAreDroppedNotRetried) {
 
   /* 28 us to the target: 28 pads */
   ASSERT_EQ(28u, ut_trs_pad_inflight_num(ctx_));
-  ASSERT_EQ(29u, ut_trs_pad_refcnt(ctx_));
+  ASSERT_EQ(29u, ut_trs_pre_arm_pad_refcnt(ctx_));
   ASSERT_EQ(1u, ut_trs_inflight_num(ctx_));
   ASSERT_EQ(0u, ut_trs_real_send_count(ctx_));
 
@@ -1272,7 +1272,7 @@ TEST_F(St20TxRlWarmUpTest, RefusedPadsOfAnIdleShaperAreDroppedNotRetried) {
   ut_trs_call_rl_tasklet(ctx_);
 
   EXPECT_EQ(0u, ut_trs_pad_inflight_num(ctx_));
-  EXPECT_EQ(1u, ut_trs_pad_refcnt(ctx_));
+  EXPECT_EQ(1u, ut_trs_pre_arm_pad_refcnt(ctx_));
   EXPECT_EQ(0u, ut_trs_pad_send_count(ctx_));
   EXPECT_EQ(0u, ut_trs_real_send_count(ctx_));
 

@@ -60,6 +60,7 @@ class St20TxRlTail : public ::testing::Test {
     ASSERT_EQ(0, ut_trs_set_pad_sizes(ctx_, kPktLen, pad_size_));
     ut_trs_set_absorb(ctx_, kPortP, absorb_);
     ut_trs_set_shaper_bucket(ctx_, kPortP, kBurstBytes * 1e9L / bps_);
+    ut_trs_set_shaper_small_pads(ctx_, kPortP, early_len_, early_len_ ? 2 : 0);
     ut_trs_set_mock_tsc_script(ctx_, &now, 1);
     const uint64_t d[2] = {750, 200}, g[2] = {300, 250};
     ut_trs_set_burst_cost(ctx_, d, g, 2);
@@ -98,12 +99,23 @@ class St20TxRlTail : public ::testing::Test {
   ut_trs_ctx* ctx_ = nullptr;
   int mixed_ret_ = -1, mixed_status_ = 0; /* the visit of the call with pads and pkts */
   int frame_ = 0;                         /* stands in for packet 0's st_frame_trans */
+  /* an idle shaper sends 2 pads early on pads of up to this many bytes, 0 for none */
+  uint16_t early_len_ = 0;
   uint64_t bps_ = 0;
   long double p_ = 0, credit_ = 0, absorb_ = 0, trs_ = 0;
   uint32_t warm_pkts_ = 0;
   uint16_t pad_size_ = 0;
   int64_t trim_pads_ = 0;
 };
+
+/* A tail starts an idle shaper on cut pads, and an E830/E835 from NVM 2.x sends pads of
+ * up to 1274 B two pads early: no pad of a tail is that short, so packet 0 is not early
+ */
+TEST_F(St20TxRlTail, TailOnCutPadsOfAnE830IsNeverEarly) {
+  early_len_ = 1274;
+  ASSERT_NO_FATAL_FAILURE(Frame(0, false));
+  ExpectPacket0Once();
+}
 
 /* the frame starts once, for packet 0's frame, though a pad heads the call */
 TEST_F(St20TxRlTail, Packet0BehindTailPadsStartsItsFrameOnce) {
