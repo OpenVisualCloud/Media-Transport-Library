@@ -381,7 +381,7 @@ def monitor_dev_rate(log_lines, window):
 # ── VRX ─────────────────────────────────────────────────────────────────
 
 
-# The VRX line of tv_stat_log() (lib/src/st2110/st_tx_video_session.c).
+# The VRX line of tv_stat_log() (lib/src/st2110/st_tx_video_stats.c).
 _VRX_RE = (
     r"TX_VIDEO_SESSION\((\d+),(\d+)\): (\d+) frames may break VRX >= 0, a pkt up to "
     r"([\d.]+)us past its target.*?; (\d+) frames started up to [\d.]+us late"

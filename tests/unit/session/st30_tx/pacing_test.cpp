@@ -7,7 +7,7 @@
  * via st10_tai_to_media_clk(), across ST30_TX_FLAG_USER_TIMESTAMP,
  * ST30_TX_FLAG_USER_PACING, rtp_timestamp_delta_us, and the
  * ST10_TIMESTAMP_FMT_MEDIA_CLK input format -- mirroring the st20 (video) fix
- * in tv_pacing_rtp_stamp() / st_tx_video_session.c.
+ * in tv_pacing_rtp_stamp() / st_tx_video_build.c.
  *
  * All PTP anchors below use a large, real-epoch-scale TAI value (~2025), not a
  * small round number near zero: a bug that only shows up far from the 32-bit

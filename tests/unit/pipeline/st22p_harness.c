@@ -13,7 +13,7 @@
 #include <string.h>
 
 /* The pipeline calls transport-layer st22_rx_* entry points that st20_harness.c
- * also pulls in for real via st_rx_video_session.c. Redirect st22_rx_put_framebuff to a
+ * also pulls in for real via st_rx_video_api.c. Redirect st22_rx_put_framebuff to a
  * distinctly named local stub at compile time so the two objects cannot both define it
  * as a global symbol. */
 #define st22_rx_put_framebuff ut22p_stub_put_framebuff

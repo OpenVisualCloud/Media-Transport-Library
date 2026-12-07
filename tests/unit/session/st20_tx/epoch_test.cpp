@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: BSD-3-Clause
  * Copyright(c) 2026 Intel Corporation
  *
- * Pins the epoch math of st_tx_video_session.c: the exact epoch TAI of x/1.001
+ * Pins the epoch math of st_tx_video_build.c: the exact epoch TAI of x/1.001
  * rates at today's TAI, and in `tv_frame_count_since_epoch()` steady-state
  * advance, the max_onward_epochs boundary, the PTP-step resync fix, the
  * late-frame drop path, and required_tai validation.

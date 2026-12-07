@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 460" width="960" height="460">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f1f1f"/></marker><marker id="arrred" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b5122b"/></marker><marker id="arrgreen" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3a9a2e"/></marker><marker id="arrteal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0e8a8a"/></marker><marker id="arrblue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4f7fb5"/></marker><marker id="arrgray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8a8a8a"/></marker><pattern id="gr" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)"><rect width="7" height="7" fill="#f2f2f2"/><line x1="0" y1="0" x2="0" y2="7" stroke="#aaaaaa" stroke-width="3"/></pattern><pattern id="or" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="7" height="7" fill="#fff1d6"/><line x1="0" y1="0" x2="0" y2="7" stroke="#f5c26b" stroke-width="4"/></pattern><pattern id="hatch" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(45)"><rect width="7" height="7" fill="#f6d3d8"/><line x1="0" y1="0" x2="0" y2="7" stroke="#b5122b" stroke-width="2"/></pattern></defs>
+<rect width="960" height="460" fill="#ffffff"/>
+<text x="20.0" y="28.0" font-size="20" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">A scheduler is one core that calls its tasklets in a loop</text>
+<text x="20.0" y="49.0" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">One loop of one scheduler core. Each tasklet visits its sessions in turn and returns; none of them waits.</text>
+<rect x="40.0" y="92.0" width="230.0" height="104.0" rx="0" fill="#ffffff" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="50.0" y="112.0" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">TX video manager</text>
+<text x="50.0" y="129.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">tvs_tasklet_handler()</text>
+<rect x="50.0" y="142.0" width="66.0" height="40.0" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.2"/>
+<text x="83.0" y="165.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">visit s0</text>
+<rect x="122.0" y="142.0" width="66.0" height="40.0" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.2"/>
+<text x="155.0" y="165.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">visit s1</text>
+<rect x="194.0" y="142.0" width="66.0" height="40.0" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.2"/>
+<text x="227.0" y="165.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">visit s2</text>
+<rect x="280.0" y="92.0" width="230.0" height="104.0" rx="0" fill="#ffffff" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="290.0" y="112.0" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">video transmitter</text>
+<text x="290.0" y="129.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">video_trs_tasklet_handler()</text>
+<rect x="290.0" y="142.0" width="66.0" height="40.0" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.2"/>
+<text x="323.0" y="165.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">visit s0</text>
+<rect x="362.0" y="142.0" width="66.0" height="40.0" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.2"/>
+<text x="395.0" y="165.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">visit s1</text>
+<rect x="434.0" y="142.0" width="66.0" height="40.0" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.2"/>
+<text x="467.0" y="165.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">visit s2</text>
+<rect x="520.0" y="92.0" width="230.0" height="104.0" rx="0" fill="#ffffff" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="530.0" y="112.0" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">RX video manager</text>
+<text x="530.0" y="129.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">rvs_tasklet_handler()</text>
+<rect x="530.0" y="142.0" width="66.0" height="40.0" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.2"/>
+<text x="563.0" y="165.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">visit s0</text>
+<rect x="602.0" y="142.0" width="66.0" height="40.0" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.2"/>
+<text x="635.0" y="165.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">visit s1</text>
+<rect x="674.0" y="142.0" width="66.0" height="40.0" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.2"/>
+<text x="707.0" y="165.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">visit s2</text>
+<rect x="760.0" y="92.0" width="160.0" height="104.0" rx="0" fill="#e8e8e8" stroke="#8a8a8a" stroke-width="1.2"/>
+<text x="770.0" y="112.0" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">other tasklets</text>
+<text x="770.0" y="129.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">audio, ancillary,</text>
+<text x="770.0" y="145.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">control packets, ...</text>
+<line x1="270.0" y1="144.0" x2="280.0" y2="144.0" stroke="#1f1f1f" stroke-width="1.2"/>
+<line x1="510.0" y1="144.0" x2="520.0" y2="144.0" stroke="#1f1f1f" stroke-width="1.2"/>
+<line x1="750.0" y1="144.0" x2="760.0" y2="144.0" stroke="#1f1f1f" stroke-width="1.2"/>
+<path d="M920,144.0 L940,144.0 L940,228 L20,228 L20,144.0 L38,144.0" fill="none" stroke="#1f1f1f" stroke-width="1.4" marker-end="url(#arr)"/>
+<text x="480.0" y="220.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">the next loop</text>
+<text x="480.0" y="250.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">Each tasklet returns 1 (MTL_TASKLET_HAS_PENDING) when it has more to do soon, else 0 (MTL_TASKLET_ALL_DONE).</text>
+<text x="480.0" y="268.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">When all of a loop's tasklets return 0, the core may sleep a little before the next loop.</text>
+<text x="20.0" y="308.0" font-size="15" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">Two worlds</text>
+<rect x="40.0" y="320.0" width="880.0" height="50.0" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.2"/>
+<text x="56.0" y="341.0" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">Data path: the scheduler cores</text>
+<text x="56.0" y="359.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">visits, packets and frames. Never blocks: no malloc(), no mutex, no sleep, no info log.</text>
+<rect x="40.0" y="400.0" width="880.0" height="50.0" rx="0" fill="#e8e8e8" stroke="#8a8a8a" stroke-width="1.2"/>
+<text x="56.0" y="421.0" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">Control plane: the application's threads</text>
+<text x="56.0" y="439.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">st20_tx_create(), st20_tx_free(), updates, statistics. May allocate, lock and wait.</text>
+<line x1="600.0" y1="398.0" x2="600.0" y2="372.0" stroke="#1f1f1f" stroke-width="1.4" marker-end="url(#arr)"/>
+<text x="608.0" y="390.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">a session made here is visited there</text>
+</svg>

@@ -3,7 +3,7 @@
  *
  * C harness for the ST 2110-20 (video) TX session unit tests.
  *
- * Includes the production st_tx_video_session.c and st_video_transmitter.c
+ * Includes the production st_tx_video_*.c files and st_video_transmitter.c
  * directly so their file-local static functions become visible in this
  * translation unit. Non-static symbols duplicate those in libmtl; this
  * object's definition preempts the shared library's. USDT is disabled to avoid
@@ -478,7 +478,7 @@ static struct ut_txv_ctx* ut_txv_train_ctx;
 
 /* frees the pkts of the frames marked sent, the last of each through its free callback */
 static struct ut_txv_ctx* ut_txv_reclaim_ctx;
-static void tv_frame_free_cb(void* addr, void* opaque);
+void tv_frame_free_cb(void* addr, void* opaque);
 static int ut_txv_txq_reclaim(struct mt_txq_entry* entry) {
   int pipe_leg = ut_txv_pipe_leg(entry);
   if (pipe_leg >= 0) {
@@ -704,7 +704,7 @@ static int ut_txv_pool_free(struct rte_mempool* mp) {
   return mt_mempool_free(mp);
 }
 
-/* Seams: these calls in st_tx_video_session.c hit the mocks. */
+/* Seams: these calls in the st_tx_video_*.c files hit the mocks. */
 #define mt_mempool_free ut_txv_pool_free
 #define mt_rtcp_tx_create ut_txv_rtcp_tx_create
 #define mt_rte_free ut_txv_rte_free
@@ -727,7 +727,11 @@ static int ut_txv_pool_free(struct rte_mempool* mp) {
 #define mt_txq_fatal_error ut_txv_txq_fatal_error
 #define mt_txq_put ut_txv_txq_put
 #define mt_txq_set_tx_bps ut_txv_txq_set_tx_bps
+#include "st2110/st_tx_video_api.c"
+#include "st2110/st_tx_video_build.c"
+#include "st2110/st_tx_video_pacing.c"
 #include "st2110/st_tx_video_session.c"
+#include "st2110/st_tx_video_stats.c"
 #undef mt_txq_set_tx_bps
 #undef mt_mempool_free
 #undef mt_txq_put

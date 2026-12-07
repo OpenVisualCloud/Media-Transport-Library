@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: BSD-3-Clause
  * Copyright(c) 2026 Intel Corporation
  *
- * Pins three things in st_tx_video_session.c:
+ * Pins three things in st_tx_video_build.c:
  *  1. The cursor-derivation math in `tv_pacing_sync()`: normal tsc/ptp cursor
  *     derivation, the ST20_TX_FLAG_EXACT_USER_PACING bypass, and the negative
  *     time_to_tx_ns clamp.

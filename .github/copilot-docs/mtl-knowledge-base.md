@@ -39,8 +39,11 @@ Pipeline wraps session: `st20p_tx_create()` calls `st20_tx_create()` internally.
 | `mt_` | Core library (non-media) |
 | `st_` / `st20_` / `st22_` / `st30_` / `st40_` | Media session APIs |
 | `st20p_` / `st22p_` / `st30p_` / `st40p_` | Pipeline APIs |
-| `tv_` | TX video session internals |
-| `rv_` | RX video session internals |
+| `tv_` | TX video session internals (the builder): `st_tx_video_{build,session,pacing,stats,api}.c`, shared through `st_tx_video_priv.h` (Session Hot Path Shape, Files) |
+| `tvs_` / `rvs_` | the TX / RX video manager level, all sessions of a scheduler: `tvs_tasklet_handler`, `rvs_tasklet_handler`, `rvs_tasklet_start` (RX manager functions are `rv_mgr_*`, TX manager functions are `tv_mgr_*`) |
+| `rv_` | RX video session internals: `st_rx_video_{handle,session,stats,api}.c`, shared through `st_rx_video_priv.h` |
+| `video_trs_` | video transmitter internals, `st_video_transmitter.c`; `st_video_trs_` / `st_video_transmitter_` for the ones it exports |
+| `st_tx_` | TX helpers shared across files: the format-independent packet steps of `lib/src/st2110/st_tx_pkt.h` (`st_tx_copy_udp_hdr`, `st_tx_finish_udp_hdr`, `st_tx_attach_frame`, `st_tx_share_chain`), the `st_tx_mbuf_*` mbuf private field accessors in `lib/src/mt_main.h`, `st_tx_video_rl_*` (`st_tx_video_rl.h`), `st_tx_video_pacing_*` (`st_header.h`) |
 | `tx_audio_session_` | TX audio internals |
 | `rx_audio_session_` | RX audio internals |
 | `tx_ancillary_session_` | TX ancillary internals |
@@ -75,7 +78,7 @@ App fills frame buffer (hugepage)
 NIC receives multicast packet (flow rule steers to session's RX queue)
 → rte_eth_rx_burst() returns mbufs
 → RX tasklet: parse RTP header → extract tmstamp, seq_id, SRD fields
-→ Find/create slot by tmstamp (rv_slot_by_tmstamp)
+→ Find the slot by tmstamp (rv_slots_find, inline); open one once a frame (rv_slots_open)
 → Calculate frame offset from SRD row/offset
 → Bitmap test-and-set (mt_bitmap_test_and_set) → skip if duplicate
 → memcpy (or DMA) payload into pre-allocated frame buffer
@@ -171,7 +174,7 @@ Measured on a Xeon 6 6767P (336 MiB L3) with 4 × 100G E830 VFs, 144 × 1080p59.
 With a user `data_quota_mbs_per_sch` an ST20 RX session charges its bandwidth times its ports, with or without DMA.
 
 TX video sessions are placed by quota alone; the round is judged at runtime (`doc/performance/rl_pacing.md`, "Check 2"):
-- `lead_min_ns` (`tv_lead_visit()`) is plain `int64_t`, every access under the session lock; the stats dump takes and resets it.
+- `lead_min_ns` (`tv_pacing_lead_visit()`) is plain `int64_t`, every access under the session lock; the stats dump takes and resets it.
 - The stats dump `err()`s `frames fall behind` once a period per scheduler iff a lead went below 0 or the round averaged past the tightest budget (`St20TxRoundLoads.ALoadErrsIffItFallsBehind`, `St20TxRoundBudget`). A sleeping scheduler's round is not judged, its leads are.
 
 **If adding a new session type**: define its quota correctly or schedulers get overloaded.
@@ -199,9 +202,9 @@ TX video sessions are placed by quota alone; the round is judged at runtime (`do
 Cost: 100% CPU per scheduler core. Acceptable because media machines dedicate cores.
 
 ### Builder vs Transmitter Split (TX Video Only)
-Two tasklets per video session connected by `rte_ring` (`packet_ring`):
+Two manager tasklets serve a scheduler's video sessions, connected per session and leg by an `rte_ring` (`s->ring[port]`; `packet_ring` is the RTP app's ring):
 - **Builder** (`tvs_tasklet_handler`): reads frames, constructs RTP packets, enqueues to ring
-- **Transmitter** (`video_trs_tasklet_handler`): dequeues, applies pacing, bursts to NIC
+- **Transmitter** (`video_trs_tasklet_handler`): dequeues, applies pacing, xmits to the NIC
 
 Ring = shock absorber. Builder can be slow; transmitter still has queued packets.
 
@@ -243,7 +246,7 @@ If `rte_eth_tx_burst()` returns fewer than requested:
 ### Copy Primitive
 Every copy in `lib/` goes through `mt_memcpy()` (`mt_util.h`, `static inline`), never `rte_memcpy` and never a bare `memcpy` in new code. Its one line selects the backend for the whole library, so a change of copy primitive is a one-line change with no call-site churn.
 Today that backend is libc `memcpy`: glibc reads the CPU at load time and picks an AVX-512, AVX2 or ERMS path, `rte_memcpy` is fixed to the path DPDK was built for, and `rte_memcpy` measured slower on the RX frame write path. `mtl_memcpy()` is the public API over the same call.
-Three paths stream whole cache lines with non-temporal stores instead: the st20p conversion (next section), the RX frame write path, `rv_frame_memcpy()` (`st_rx_video_session.c`), which copies the misaligned head, the sub-line tail and short payloads through `mt_memcpy()`, and the per-packet st20p RX conversion.
+Three paths stream whole cache lines with non-temporal stores instead: the st20p conversion (next section), the RX frame write path, `rv_frame_memcpy()` (`st_rx_video_handle.c`), which copies the misaligned head, the sub-line tail and short payloads through `mt_memcpy()`, and the per-packet st20p RX conversion.
 In `rv_frame_memcpy()` a session with a pkt lcore keeps `mt_memcpy()` for the whole copy: two threads write its frame and either may hand it over, and a fence orders only the stores of its own core. A session that migrates mid-frame needs none: the x86 unlock of its session spinlock, released after every tasklet poll, is a locked `xchg` and drains the old core's streaming stores.
 The per-packet st20p RX conversion, `rx_st20p_pkt_stream()` (`st20_pipeline_rx.c`), converts each packet into a 4 KiB stage first and then streams it the same way.
 
@@ -339,7 +342,7 @@ Pool header coloring (`mt_mempool_create_by_ops()`, `MtMempoolTest`):
   - Teardown frees software-held pkts before the queues flush (TX Destroy Order): `tv_frames_hold()` refs every frame in flight first.
     - Stop drops it once the chain pool has no mbuf out (`tv_frames_release()`), so a queue that did not drain keeps its frames. It then also hands back a frame the builder took but built no pkt of, which a ref-a-pkt session never does.
     - Recovery's frame cleanup resets it; a failed recovery keeps it (hand none back).
-- `rte_mbuf_ext_shared_info` callback (`tv_frame_free_cb`) copies the frame's meta for the callback, clears an ext frame's addr/iova (`st20_tx_get_framebuffer()` still returns the buffer during the callback), decrements frame refcnt, then calls `notify_frame_done` — so the app (or st20p) may re-arm and re-queue the frame from inside the callback
+- `rte_mbuf_ext_shared_info` callback (`tv_frame_free_cb`, through `tv_frames_put()`) copies the frame's meta for the callback, clears an ext frame's addr/iova (`st20_tx_get_framebuffer()` still returns the buffer during the callback), decrements frame refcnt, then calls `notify_frame_done` — so the app (or st20p) may re-arm and re-queue the frame from inside the callback
 - **Cost without zero-copy**: memcpy at 312 MB/s per 1080p60 stream, 1.2 GB/s at 4K60. A 16-stream appliance would need ~19 GB/s just for copying — most of a NUMA node's memory bandwidth
 - NIC scatter-gather DMA: segment 1 = header mbuf (~62B), segment 2 = chain extbuf (~1260B). Requires `RTE_ETH_TX_OFFLOAD_MULTI_SEGS`
 
@@ -377,9 +380,9 @@ Frame buffers are large (5.2 MB), few (3 per session), long-lived (entire sessio
 
 ### RX Session-Level Frame State (Separate from Pipeline States)
 Simple refcount-based lifecycle at the session layer:
-- `refcnt = 0` → FREE (available for `rv_get_frame()` — linear scan for refcnt==0, atomic increment)
+- `refcnt = 0` → FREE (available for `rv_frames_get()` — linear scan for refcnt==0, atomic increment)
 - `refcnt = 1` → IN USE (being filled by RX assembly, or held by app)
-- `rte_atomic32_dec` → FREE (returned by app via `rv_put_frame()`)
+- `rte_atomic32_dec` → FREE (returned by app via `rv_frames_put()`)
 
 The pipeline layer (`st20p_rx_frame_status`) adds richer states on top of this.
 
@@ -425,12 +428,12 @@ The pipeline layer (`st20p_rx_frame_status`) adds richer states on top of this.
         port (2 × rs − 1 descriptors after a frame's last pkt free its batch, 2 a pkt),
         dedicated queues, no RTCP. `tv_frames_out()` asks the app for a frame only once every
         frame but the last one built is back, reclaiming every `ST_TX_VIDEO_RECLAIM_NS` while
-        it waits (`tv_reclaim_poll()`, `STI_FRAME_RECLAIM_WAIT`): any 2 buffers keep zero copy. Before 26.07 it could wait for good.
+        it waits (`tv_frames_reclaim_poll()`, `STI_FRAME_RECLAIM_WAIT`): any 2 buffers keep zero copy. Before 26.07 it could wait for good.
       - RL transmitter: a visit that waits for the warm-up window or finds the builder ring
         empty bursts none (`video_trs_rl_reclaim()`) only for a batch no call went for. The
         PMD frees the oldest done batch in a tx_burst while more than 2 batches are in use; a
         burst short of room may free more. Every RL transmitter burst goes through
-        `video_trs_rl_txq_burst()`, which counts it as a call for the oldest batch done, one
+        `video_trs_rl_txq_xmit()`, which counts it as a call for the oldest batch done, one
         a batch time (rs_thresh / 2 NORMAL pkts of shaper time, `trs_reclaim_tsc`), at most
         the ring's batches back; a burst refused or cut short owes none before its return.
         So it makes none while bursts flow or the wire is stuck,
@@ -466,7 +469,7 @@ The pipeline layer (`st20p_rx_frame_status`) adds richer states on top of this.
       `ci_tx_xmit_cleanup()` freed and left in the sw_ring: up to the free part of the ring, ~1984
       at `tx_free_thresh` = 2048 − 64. On a deep port `mt_dev_tx_done_cleanup()` never calls it.
       It runs only on TX hang recovery (`mt_txq_done_cleanup()`): video
-      `st20_tx_queue_fatal_error()`, audio `st_audio_queue_fatal_error()`. There a deep port
+      `tv_queue_fatal_error()`, audio `st_audio_queue_fatal_error()`. There a deep port
       flushes the failed queue instead with the bounded flush alone (TX Pad Flush), so its done
       mbufs are back before the session pools go; without a sys TX mbuf for its mark it returns
       -ENOMEM rather than run the lazy loop, 2 × `nb_tx_desc` timeouts of 1-2 ms each in the
@@ -480,7 +483,7 @@ The pipeline layer (`st20p_rx_frame_status`) adds richer states on top of this.
       `st20_total_pkts` × (frames − 1) ≥ `nb_tx_desc` / 2 (the queue at 2 descriptors a pkt), or
       the larger RTCP retransmit ring (≥ `nb_tx_desc` pkts, it holds queued pkts too, and only
       newer pkts release it), plus the 512 of the builder ring; short of it
-      `tv_tasklet_frame()` refuses a frame still referenced ("refcnt not zero"). At 2048 with
+      `tv_st20_frame_begin()` refuses a frame still referenced ("refcnt not zero"). At 2048 with
       RTCP and 2 buffers 720p and 1080i copy: a user decision, the workaround is `nb_tx_desc` 512
       or 3 buffers. Every other port keeps main's bound (`nb_tx_desc` pkts, no builder ring),
       which zero-copies 480p BPM (686 pkts) on 2 buffers at 512 and meets its frames still
@@ -488,7 +491,7 @@ The pipeline layer (`st20p_rx_frame_status`) adds richer states on top of this.
       (`St20TxZeroCopyLazyTest` P480Fb2Desc512, `NotDeepRtcpRingSpanningEverySpareBufferCopies`,
       skipped).
     - Time: the RL training pad trains fill the ring, and the training waits for it to drain (video ~7.5 ms at 1080p59.94, audio ~170 ms at 0.33 ms ptime), and the stop-time flush waits for each queue to drain (TX Pad Flush; on a lazy port 2 × `nb_tx_desc` pads at the queue's rate, ~0.2 s per audio RL queue at 0.33 ms ptime).
-    - Recovery: `st20_tx_queue_fatal_error()` flushes the other redundant leg inside the tasklet, its ring's drain if it is healthy (~4 ms at 1080p59.94, ~8 ms with 2048 descriptors queued), so the scheduler's other sessions miss that much once, after a TX hang that is already fatal (a hung one: see Zero copy, Hang).
+    - Recovery: `tv_queue_fatal_error()` flushes the other redundant leg inside the tasklet, its ring's drain if it is healthy (~4 ms at 1080p59.94, ~8 ms with 2048 descriptors queued), so the scheduler's other sessions miss that much once, after a TX hang that is already fatal (a hung one: see Zero copy, Hang).
       - On a deep port, without a sys TX mbuf for the mark it skips that flush (`mt_txq_recovery_flush()`, -ENOMEM) rather than run the lazy loop, and the session ends unrecoverable (see Zero copy, Hang).
 - RX mempool element count: `nb_rx_desc + 1024` (headroom), rounded to `2^q - 1`: 4095 at 1024 or 2048 descriptors, 2047 at 512
 - Mempool element size cache-aligned: e.g., 1494 → 1536 (rounded to `MT_MBUF_CACHE_SIZE = 128`)
@@ -528,7 +531,7 @@ stall of one admin period):
 - `_get_timeout()` bounds the lock and the wait each, unlocks and returns NULL on timeout; the stats dump passes `ST_TX_VIDEO_STAT_TIMEOUT_US` (1 ms), as a busy pass takes tens of µs
 - Scheduler (`sch_tasklet_func()`): a pass ends by publishing `qs_seen = qs_token` when the token changed; asleep or stopped, `qs_seen = UINT64_MAX` (offline), so it never blocks a writer. Going online stores the token then a full fence, else the pass's first loads could pass that store
 - Publishing and going offline issue `rte_wmb()` first: the old per-session unlock `xchg` drained the WC / MOVDIRI doorbell stores, and a migrated session keeps its TX queue on the new core
-- `ops->start` runs offline on the scheduler thread at loop entry, so its wait returns at once; it still takes the blocking get, as `tv_tasklet_start()` does, to exclude other writers.
+- `ops->start` runs offline on the scheduler thread at loop entry, so its wait returns at once; it still takes the blocking get, as `tvs_tasklet_start()` does, to exclude other writers.
   On runtime registration (`mtl_sch_register_tasklet()` on a started scheduler) it runs on the registering thread with the scheduler online, but the manager has no sessions yet (`max_idx == 0`), so it takes no lock and does not wait
 - Loading the writer's token, not counting passes, is what makes it sound: the next pass's loads cannot pass that acquire load. Against going online it is the store-buffering pattern: writer stores the lock, fence, loads `qs_seen`; scheduler stores `qs_seen`, fence, loads the lock
 - A get holds the lock until no pass that could have missed it runs, so the tasklets can skip that session for up to about two passes: the rest of the pass in flight, the next one, until the put. Admin CPU-busy does this to every TX video session every 6 s, the stats dump every 10 s
@@ -545,7 +548,7 @@ stall of one admin period):
 - Why: the per-session `trylock`/`unlock` is a locked `xchg` each, and the unlock after `rte_eth_tx_burst()` waits for the descriptor stores and the doorbell; it was ~19% of a saturated scheduler core. An unprotected prototype that dropped both locks went from 6.98 to 7.89 Mpps (+13%); this protocol, 28 1080p59.94 sessions at full clock:
   5.60 to 6.45 Mpps (+15%, the aliasing still present; Xeon 8480+, E810 VF, RL pacing)
 
-RX video (ST20/ST22) tasklets keep the lock: `rvs_pkt_rx_tasklet_handler()` trylocks each
+RX video (ST20/ST22) tasklets keep the lock: `rvs_tasklet_handler()` trylocks each
 session and runs its callbacks under it, so a blocking get from such a callback spins forever.
 On the session's scheduler thread (`mt_sch_on_own_thread()` of the handle's `sch`):
 - `*_rx_free()`, `*_rx_update_source()` (st20, st22, st20p, st22p) and `st20rc_rx_free()` return -EBUSY in any callback there, as on TX: whether the lock is held depends on other threads (admin, stat dump), and an update would run the queue, flow and mcast setup on the scheduler
@@ -562,7 +565,7 @@ counters under the lock, `put`, then log the copy (TX video: `tv_stat_collect()`
 - Manager mutex → session spinlock (never reverse)
 - Migration: target manager mutex → source manager mutex
 - RX flows: `rx_queues_mutex` → flow `mutex` (`impl->flow[port]`) → `vf_cmd_mutex` (leaf). An iavf VF reset holds the flow mutex from the pre to the post reset callback, on the `dpdk-iavf-event` thread, so `mt_rx_flow_create/free()` wait out a reset
-  - `rv_mgr_update_src()` and `st_rvs_mgr_detach()` reach the flow mutex under a session slot spinlock (`rv_uinit_hw()` → `mt_rxq_put()`), so other lockers of that slot (e.g. `admin_cal_cpu_busy()`) spin until a reset ends; no cycle
+  - `rv_mgr_update_src()` and `rv_mgr_detach()` reach the flow mutex under a session slot spinlock (`rv_uinit_hw()` → `mt_rxq_put()`), so other lockers of that slot (e.g. `admin_cal_cpu_busy()`) spin until a reset ends; no cycle
 - `lcore_mutex` serialises lcore get/put per instance and is a leaf, taken under `mgr_mutex`, a scheduler's `mutex` and the RX video slot spinlocks; only the lcore flock and the manager round trip run inside it. Other `instance_fd` messages (flow, UDP filter, queue, xsk map) are not serialised with it. RX auto-detect takes it on a tasklet to add a pkt lcore, where flock / IPC already blocked
 
 ### Atomics Usage
@@ -624,7 +627,7 @@ is not early. So a start before its edge, epoch + `tr_offset` − `vrx`·`trs`, 
 zero TX latency at bulk 1 (TSC_NARROW, `ST20_TX_FLAG_DISABLE_BULK`), on TSC and PTP at bulk 4,
 and with a `start_vrx` near VRX_full. `tv_snap_start()` snaps a non-RL start up to the next
 90 kHz tick, not the nearest, when the pre-fill spans at least a tick (`vrx`·`trs` ≥ 1/90 kHz),
-and the EXACT-frame guard in `calc_frame_count_since_epoch()` uses the same snap. A user
+and the EXACT-frame guard in `tv_frame_count_since_epoch()` uses the same snap. A user
 `start_vrx` is not cut by bulk − 1, so one near VRX_full still overflows on TSC and PTP at bulk 4.
 A shorter
 pre-fill (a small `start_vrx`, ST22's 0) cannot overflow and keeps the nearest, as snapped up its
@@ -647,15 +650,15 @@ At target − `warm_pkts`·`trs` the RL transmitter warms the NIC shaper with pa
   - `pad_ns` = `trs`·pi/(pi+1), the shaper time of the mean training pad at that port's own
     measured `pad_interval` pi (trained or pre-trained, `tv_set_measured_pad_interval()`), scaled
     to a NORMAL pad by bytes: training sends a frame's pkts as pads, as `tv_build_st20()`
-    builds them (`tv_train_pad_type()`: EXTRA 6 bytes longer, FRAME_TAIL the frame's rest;
+    builds them (`tv_pacing_train_pad_type()`: EXTRA 6 bytes longer, FRAME_TAIL the frame's rest;
     GPM_SL its NORMAL and LINE_TAIL ones), the pre-arm its own, to which `tv_rl_plan_init()` rescales `pad_ns` (pre-arm pad size, below). Unscaled, 1080p25 BPM
     (share 0.99881 before this fix, 0.99904 now) launched packet 0 13 ns a pad
-    early on E830, 1.7 µs over a 130-pad warm-up. `tv_train_pacing()`
+    early on E830, 1.7 µs over a 130-pad warm-up. `tv_pacing_train()`
     keeps the whole ring full of pads for 71 frames, 32 a burst call (one a call measured an E810
     VF at 38.1 Gb/s, short of 4320p59.94's 41.7), then sleeps until it drains (`nb_tx_desc` pads,
     ~7.5 ms at 2048 and 1080p59.94): the pre-arm and the WAIT_TARGET hold both assume an idle queue.
     Untrained rates only. A pre-train result is keyed by the rate and the training's pad mix
-    (`struct mt_pacing_pad_mix`, `tv_train_mix()`: bytes, NORMAL size, pads with the remain), so a
+    (`struct mt_pacing_pad_mix`, `tv_pacing_train_mix()`: bytes, NORMAL size, pads with the remain), so a
     session of another mix at that rate trains its own; reused, its `pad_ns` came out 0.119% too
     long (that BPM mix, before this fix) and packet 0 early. It is keyed by the
     queue's programmed rate too (`txq->bps`): a retrain
@@ -664,7 +667,7 @@ At target − `warm_pkts`·`trs` the RL transmitter warms the NIC shaper with pa
     as audio uses it, and a new mix measuring slow on a retrained rate falls back to TSC, with an `err()`.
     A user `ops.pad_interval` or the static table gives none;
     `pacing->pad_interval` keeps only the last port's pi.
-  - The rate programmed on the queue, bps = `s->queue[i]->txq->bps`: `tv_rl_bps()`, a bps retrain result, or the cached one `tv_init_hw()` looked up. A queue without its own `txq` (shared TX queue, AF_XDP, kernel socket) has none. `st20_tx_queue_fatal_error()` gets the new queue at the old one's rate, which `pad_interval` and the plan were trained on.
+  - The rate programmed on the queue, bps = `s->queue[i]->txq->bps`: `tv_rl_bps()`, a bps retrain result, or the cached one `tv_init_hw()` looked up. A queue without its own `txq` (shared TX queue, AF_XDP, kernel socket) has none. `tv_queue_fatal_error()` gets the new queue at the old one's rate, which `pad_interval` and the plan were trained on.
   - `bucket_ns` = B/bps + aim.
     - B/bps: the shaper fills the full burst bucket B at the programmed rate. On E830 its clock runs ~11.7% ahead of the 446.43 MHz psm_clk ice computes the profile with, so training measures a faster drain; the bucket measured 2048 B/bps (80.0 µs at 720x288p50), not `pad_ns`·B/S (71.6 µs), which launched packet 0 early. Where the clocks agree (E810) the two match within ~0.3%.
     - `tv_rl_burst_size()`: iavf VF 2048 (`ICE_SCHED_DFLT_BURST_SIZE` of the out-of-tree ice, already required for RL: 2 KB as released since 2.7.6, through `patches/ice_drv` before); DPDK ice PF only an explicit `rl_burst_size`, as `ice_cfg_rl_burst_size()` programs it (DPDK's own default is 15 KB); any other driver, native AF_XDP included, unknown.
@@ -709,7 +712,7 @@ At target − `warm_pkts`·`trs` the RL transmitter warms the NIC shaper with pa
     ~8.2 µs timeslot; forced leads, credit sweeps), the launch minus the plan stayed within
     ±0.6 µs, and with the bucket at B/bps the main group sits at the hold latency. The armed
     formats measured never earlier than the hold path's minimum, +3.6 µs.
-- The target is the 90 kHz tick the frame's RTP timestamp names (`tv_sync_pacing()` snaps
+- The target is the 90 kHz tick the frame's RTP timestamp names (`tv_pacing_sync()` snaps
   epoch + `tr_offset` − `vrx`·`trs` to it), so the target sits −5.56..+5.56 µs off the unsnapped
   epoch time, by format: −2.67 µs at 1080p25, −1.34 µs at 1080p50, +4.63 µs at 1080p60, frame by
   frame at 59.94.
@@ -744,8 +747,8 @@ At target − `warm_pkts`·`trs` the RL transmitter warms the NIC shaper with pa
   - Measured (EBU LIST, E830 NVM 2.20 and E810): every stream tested compliant, 1022 B 4:2:0 8-bit, 1214/1262 B GPM_SL, RGB-10, 4:4:4-10, 720p50/59.94 GPM_SL, 1080p25 and 2160p25 BPM, 2160p25 GPM_SL, forced tails and refusals: packet 0 +3.1 to +9.5 µs at 25/50 fps, +2.4 to +13.6 µs at 59.94 fps, whose spread main shows too.
     Main fails `packet_ts_vs_rtp_ts` at 1022 B on both NICs (−3.8 to +4.3 µs) and at 1262 B on E830 (−10.0 to +1.0 µs). MTL's check 1 flags packet 0 at 1022 B on about half the frames, on main as often: `tv_rl_plan_init()` warns that its vrx 4 leaves no stall limit.
     Open: other rates (at 1080p30/60 4:2:2-10 GPM_SL RL training fails on E830/E835, on main too, and falls back to TSC), and 720p25 GPM_SL (1132 B), which had no plan before.
-- Target is MTL's PTP time turned into TSC once per frame in `tv_sync_pacing()`, so on the wire the launch also carries that clock's error. It is independent of how many sessions share the scheduler only while every warm-up starts before its target and has a plan.
-- The user-meta packet (`st20_frame_tx_start()`, sys queue) leaves when packet 0 is queued, up to `warm_pkts`·`trs` ahead of it, but after the previous frame's last packet; RX matches it by RTP timestamp and the timing parser skips it.
+- Target is MTL's PTP time turned into TSC once per frame in `tv_pacing_sync()`, so on the wire the launch also carries that clock's error. It is independent of how many sessions share the scheduler only while every warm-up starts before its target and has a plan.
+- The user-meta packet (`tv_frame_tx_start()`, sys queue) leaves when packet 0 is queued, up to `warm_pkts`·`trs` ahead of it, but after the previous frame's last packet; RX matches it by RTP timestamp and the timing parser skips it.
 - The first burst into an idle shaper is the anchor: `plan->anchor_pads` = `ceil((bucket_ns + ST_TX_VIDEO_RL_TICK_NS + ST_TX_VIDEO_RL_STALL_NS) / pad_ns)` pads, at most 32 (4-6 at 720p and 1080p, 14 at 2160p59.94, 32 at 4320p59.94).
   Its return bounds when the shaper started.
   After its doorbell the shaper drains for those pads less the bucket it sent at once: where the 32-pad cap does not bind, for the aim, a 10 µs tick and the 2 µs a healthy next burst takes to its own doorbell.
@@ -754,7 +757,7 @@ At target − `warm_pkts`·`trs` the RL transmitter warms the NIC shaper with pa
 - Three events count `stat_trans_recalculate_warmup`, each once: a stall between bursts, a stall inside a burst, kept or not (so a pre-arm that starts over after one stalled burst counts 1, and 2 only if a burst of the second pre-arm stalls too), and a pre-arm restarted because its refused pads went stale (below). A tail call that stalls counts as a burst.
   - Between bursts: every queued pad reached the NIC before it. If the queue drained and the bucket refilled (the drain end fell behind TSC − `bucket_ns`), the drain end resets to TSC − `bucket_ns` and the rest shrinks. While `trim_pads` still fit it, the cuts land packet 0 on the plan;
     with fewer the pre-arm stops and WAIT_TARGET holds packet 0 behind the pads already queued, which drain before the target (`St20TxRlFastClockTest.PreemptedBetweenBurstsShortOfTheTrimPadsHolds`, `IdleShaperKeepsThePlanWhileTheTrimPadsFit`).
-  - Inside a burst: its doorbell rang at some time up to the return, `last_burst_succ_time_tsc` (read by `video_trs_burst_succ()`, no extra TSC read).
+  - Inside a burst: its doorbell rang at some time up to the return, `last_burst_succ_time_tsc` (read by `video_trs_xmit_succ()`, no extra TSC read).
   - If the return is more than `ST_TX_VIDEO_RL_STALL_NS` (2 µs) past the burst's planned drain start, the doorbell may have found the shaper idle; the stall is counted.
     Where the shaper is, is then unknown by the gap: pads planned on end late by up to it, never early. Within the plan's `absorb_ns` they go on, and packet 0 follows them in that visit (`St20TxRlAnchor.StallWithinAbsorbKeepsThePlanInThatVisit`).
     Past `absorb_ns` none follow, as re-planned from the return they could end early, and the port stays in WAIT_WARMUP.
@@ -789,7 +792,7 @@ At target − `warm_pkts`·`trs` the RL transmitter warms the NIC shaper with pa
     - One 139 µs stall had no context switch, traced interrupt or SMI: unexplained.
 - Refused pads count as queued and retry, batched the same way, via `trs_pad_inflight_num` ahead of packet 0, which can only delay it. They retry as uncut pre-arm pads: a refused cut pad hands its reference to the uncut one, so packet 0 is later, never early. Ports without a plan keep one pad per burst and per retry.
   On a plan, that holds only while the pads the NIC took still drain.
-  Once they have drained and the bucket refilled (TSC − `bucket_ns` ≥ `trs_rl_pads_end`, the test the pre-arm's entry makes), a retry would launch packet 0 late by the wait, so the tasklet (`_video_trs_rl_tasklet()`) drops the pads waiting ahead of an unsent packet 0,
+  Once they have drained and the bucket refilled (TSC − `bucket_ns` ≥ `trs_rl_pads_end`, the test the pre-arm's entry makes), a retry would launch packet 0 late by the wait, so each RL pass (`video_trs_rl_drop_late_pads()` in `video_trs_rl_pace()`) drops the pads waiting ahead of an unsent packet 0,
   with their references, and a pre-arm they ended starts over (`St20TxRlAnchor.PadsRefusedBehindADrainedAnchorStartOver`, `St20TxRlWarmUpTest.RefusedPadsOfAnIdleShaperAreDroppedNotRetried`).
   A burst stalled past `absorb_ns` drops its refused rest at once (`StalledAnchorPartlyRefusedDropsItsRest`).
   A pre-arm whose every pad was refused has `trs_rl_pads_end` 0, so past its target by two `trs` it counts a `stat_trans_troffset_mismatch`, which one that queued pads does not.
@@ -799,7 +802,7 @@ At target − `warm_pkts`·`trs` the RL transmitter warms the NIC shaper with pa
   or after its floor, the later of `mgr->visit_tsc` and the port's last return, when the call returned past the margin of 2 batches less a bulk since; RTP-level sessions hold none;
   a burst the NIC took adds its bytes' shaper time to a held end past its return and drops one that is not, so no stall after a doorbell can lift it; refused pads leave it; a link change drops it, as `video_trs_link_down()` waits out the stale ring itself.
   The pre-arm starts its pads at a held end past its own start, and holds packet 0 to its target behind one past the target;
-  `video_burst_packet()` leaves a due pad out while a held end is more than one trs past the next pkt's target (`video_trs_rl_behind()`, integer math, on the cache line of `trs_pkt0_tsc`). A full ring counts from the call's return and the dead band is one trs: a pre-call stamp and a wider band measured worse (`St20TxRlDrainModel`, `St20TxRlDrainStream`).
+  `video_trs_rl_send_bulk()` leaves a due pad out while a held end is more than one trs past the next pkt's target (`video_trs_rl_behind()`, integer math, on the cache line of `trs_pkt0_tsc`). A full ring counts from the call's return and the dead band is one trs: a pre-call stamp and a wider band measured worse (`St20TxRlDrainModel`, `St20TxRlDrainStream`).
 - Without a plan, `video_trs_rl_warm_up()` queues `ceil((target − now) / trs)` single-pad bursts and `ST_TX_VIDEO_RL_STATE_WAIT_TARGET` holds packet 0 until the TSC reaches target, so a late tasklet launches it late. A planned port whose target is more than `warm_pkts`·`trs` away holds too, without pads. Target already past: no pads, packet 0 goes at once.
 - `video_trs_tasklet_handler()` runs the release scan before each session's visit and after the last (`video_trs_rl_release()`, `doc/performance/rl_pacing.md`, "The release scans"): a held packet 0 leaves at the first scan past its target, not a round later (`St20TxRlRelease`), and a port at most once a handler call (`trs_released`).
   The scan reads the clock again after each release, so a target its own sends pass leaves in it if its port comes after the releaser in scan order (`St20TxRlReleaseScan`).
@@ -890,17 +893,17 @@ Frame transmission aligned to PTP epoch boundaries. For 59.94fps: frame period �
     −105 ns, and its TAI read back as the packet before it.
   - `pacing->frame_time` stays for the floating uses (`trs`, `tr_offset`, windows); vsync
     (`st_vsync_calculate()`) still divides by it.
-- Late frame (next free epoch already past) → snap to the current epoch, `stat_epoch_drop` += skipped epochs, `notify_frame_late` fires (`calc_frame_count_since_epoch()`)
+- Late frame (next free epoch already past) → snap to the current epoch, `stat_epoch_drop` += skipped epochs, `notify_frame_late` fires (`tv_frame_count_since_epoch()`)
 - Fix is in the application, not MTL
 - Interlaced TX: `frame_time` is one FIELD period, so the ST 2110-21 frame grid is every
-  SECOND epoch slot (even = first field). Corrected at the `tv_sync_pacing()` call site;
-  `calc_frame_count_since_epoch()` stays parity-blind. Exclusions: EXACT_USER_PACING with a
-  usable timestamp, and ST22 at RTP level (`s_type == MT_ST22_HANDLE_TX_VIDEO &&
-  !s->st22_info`). Do **not** add 6.3.3's `T_LINE/2` — it reaches the RTP timestamp and
+  SECOND epoch slot (even = first field). Corrected at the `tv_pacing_sync()` call site;
+  `tv_frame_count_since_epoch()` stays parity-blind. Exclusions: EXACT_USER_PACING with a
+  usable timestamp, and ST22 at RTP level (`tv_is_st22(s) &&
+  !tv_is_st22_frame(s)`). Do **not** add 6.3.3's `T_LINE/2` — it reaches the RTP timestamp and
   breaks ST 2110-10 7.6.1.
-- USER_PACING range: `tv_sync_pacing()` refuses a non-EXACT start more than 1 s ahead (after
+- USER_PACING range: `tv_pacing_sync()` refuses a non-EXACT start more than 1 s ahead (after
   parity bump and snap, the only place the real start is known), as the transmitters do not
-  wait over 1 s; `calc_frame_count_since_epoch()` judges only a past epoch without EXACT.
+  wait over 1 s; `tv_frame_count_since_epoch()` judges only a past epoch without EXACT.
   After an EXACT frame, `pacing->exact_start_tai` steps the next default-paced epoch so it
   starts at least one frame time later. `pacing->user_start_tai`, the start of the last
   user-paced frame, blocks the out-of-onward-range resync while it is ahead by at most 1 s:
@@ -953,7 +956,7 @@ RX diagnostic stats:
 
 At high session density the RX video scheduler core still has idle cycles while the
 NIC starts dropping — what runs out first is cache residency of the freshly DMA'd
-mbufs, not CPU time. Hence `rv_handle_mbuf()` software-prefetches the next packet's
+mbufs, not CPU time. Hence `rv_handle_burst()` software-prefetches the next packet's
 header line (and, only for the handlers that CPU-copy out of the same mbuf, the line
 behind it). The hardware L2 streamer cannot do this job: each packet sits in an
 independently recycled mbuf element, so successive packet-data addresses within one
@@ -1096,26 +1099,364 @@ Several probes are **attach-to-enable**: zero cost until tracing tool attaches.
 7. Register tasklets (builder + transmitter)
 
 Cheap checks first, then scarce resources (scheduler, queue), then expensive (memory).
+The attach itself is `tv_attach()` (`st_tx_video_session.c`),
+a list of named steps: `tv_init_format()`, `tv_transmitter_state_init()`, `tv_init_pkt()`, `tv_init_vrx()`, `tv_init_builder()`, `tv_init_ports()`, `tv_init_chain()`, `tv_init_pacing_ways()`, `tv_init_sw()`, `tv_select_build_burst()`, `tv_init_hw()`, `tv_init_hdr()`, `tv_init_rtcp()`, `tv_init_pacing()`, `tv_select_pacing_bursts()`, `tv_init_visit()`, `tv_init_stats()`, `tv_reset_pacing_epoch()`.
+A step never cleans up after itself: on a failure `tv_attach()` jumps to its one `fail:`, which calls `tv_uinit()`; `rv_attach()` does the same with `rv_uinit()`.
 
 ### Session Creation Order (RX Video)
 Actual sequence in `rv_attach()`:
 1. `rv_init_hw()` — acquire RX queue + install flow rule + drain queue
-2. `rv_init_sw()` — internally calls `rv_alloc_frames()` then `rv_init_slot()`, allocates bitmap, creates rings
+2. `rv_init_sw()` — internally calls `rv_init_frames()` (`rv_frames_alloc()`, then `rv_slots_init()`), allocates bitmap, creates rings
 3. `rv_init_mcast()` — register multicast MAC + IGMP join (2 duplicate reports)
 4. `rv_init_rtcp()` — conditional, if RTCP enabled
-5. `rv_init_pkt_handler()` — select packet handler based on flags/features
+5. `rv_select_handle_burst()` — select the burst variant from type, detect status and features
 
 Tasklet is per-manager (not per-session), registered in `st_rx_video_sessions_sch_init`.
 
 Alternative path: `rv_detector_init()` instead of `rv_init_sw()` when auto-detect mode enabled.
 
-### RX Packet Handlers (set by `rv_init_pkt_handler`)
-- `rv_handle_frame_pkt` — frame/slice mode (the default for `st20_is_frame_type`)
-- `rv_handle_rtp_pkt` — RTP passthrough (`ST20_TYPE_RTP_LEVEL`), enqueues to `rtps_ring`
-- `rv_handle_hdr_split_pkt` — header-split mode, payload lives in `mbuf->next`
-- `rv_handle_st22_pkt` — compressed video
-- `rv_handle_detect_pkt` — auto-detection mode
-- `rv_handle_detect_err` — detection error handler
+### Session Hot Path Shape
+The TX builder (`st_tx_video_build.c`), RX (`st_rx_video_handle.c`) and the video
+transmitter (`st_video_transmitter.c`) have one shape: a manager tasklet visits each session,
+the visit calls the session's burst variant through a pointer chosen at attach, and the
+variant is a one-line level over one run function that reads as the whole
+flow. The jobs that differ by format or way sit in a const ops table the level passes in, so
+every job call is direct after compilation. Read the vocabulary and the level table once; the
+rest of this section is detail. Audio and ancillary do not have this shape yet
+(last subsection).
+
+#### Files
+
+The TX and RX code is split by how often it runs. The data-path file holds the run function, its tables, the jobs, the frame begin and end, so every job inlines.
+
+| File | Holds | Runs |
+|---|---|---|
+| `st_tx_video_build.c` | tasklet, visit, run function, ops tables, jobs, frame begin and end, packet builders, the `tv_frames_*` / `tv_pacing_*` / `tv_bulk_*` steps the jobs use | every visit, frame and packet |
+| `st_tx_video_session.c` | attach and detach steps, frames and mempools, queues, headers, rtcp, link and queue recovery (`tv_queue_fatal_error()`) | at create and destroy, on a link or queue event |
+| `st_tx_video_pacing.c` | pacing init, training, RL plan, trim pads, way selection (`tv_select_pacing_bursts()`) | at create, on recovery |
+| `st_tx_video_stats.c` | stat collect, log and the stat dump | every stat period |
+| `st_tx_video_api.c` | managers (`tv_mgr_*`), ops checks, shared `tv_api_*` bodies, the public `st20_tx_*` / `st22_tx_*` | on an API call |
+| `st_tx_video_priv.h` | what crosses these files: inline helpers and the declarations | build time |
+| `st_rx_video_handle.c` | tasklet, visit, burst, run function, ops tables, jobs, slots on the data path (`rv_slots_*`, `rv_slot_*`), frame pool get, frame deliver, DMA, pkt lcore | every visit, burst and packet |
+| `st_rx_video_session.c` | attach, init and uinit steps (also `rv_slots_init()`, `rv_slots_uinit()`, `rv_slot_clear()`), detection, pcap, source update, frame pool alloc and free (`rv_frames_*`) | at create and destroy, on an update |
+| `st_rx_video_stats.c` | stat log and the stat dump | every stat period |
+| `st_rx_video_api.c` | managers (`rv_mgr_*`), ops checks, the public `st20_rx_*` / `st22_rx_*` | on an API call |
+| `st_rx_video_priv.h` | what crosses these files | build time |
+| `st_video_transmitter.c` | the whole transmitter in one file, bottom-up: the hot path, then the pacing burst selector and the setup | every visit and bulk; setup at create |
+
+Every file is ordered bottom-up: callees above, entry points last. A function is `static`
+unless another file of its object calls it; then it is declared `MT_PRIVATE` (hidden, not
+exported from `libmtl.so`, so its calls stay direct) in the object's `*_priv.h`.
+
+#### Vocabulary
+
+| Word | Means | Not |
+|---|---|---|
+| manager tasklet | the one tasklet of a sessions manager, looping over the video sessions of its scheduler | a session's function |
+| session visit | one session's turn in that loop (`tv_session_visit()`, `rv_session_visit()`, `video_trs_session_visit()`) | |
+| burst | one call of the session's variant: a bulk (TX builder), one `mt_rxq_burst()` result (RX), one port's pacing (transmitter) | a NIC call |
+| variant | the burst function chosen at attach, kept in a pointer, called once a burst; it calls a level | a per-packet pointer |
+| xmit | a NIC TX call (`mt_txq_burst()` underneath): `video_trs_xmit()`, `video_trs_rl_xmit()`, `video_trs_tsn_xmit()`, `video_trs_xmit_pads()`, `video_trs_rl_xmit_tail()`, the inflight xmits | a burst |
+| frame begin / end | the once-a-frame steps outside the packet loop | |
+| packet unit | the per-packet work: the TX `packetize` job, an RX handler (`rv_handle_pkt()` or a detect handler); the transmitter works per bulk | |
+| run function | the one function per hot-path object that reads as its whole flow: `tv_session_run()`, `rv_handle_pkt()`, `video_trs_pace()` (`__rte_always_inline`), `video_trs_rl_pace()` (`static`) | a variant |
+| ops table | a const struct of the jobs that differ by format or way: `struct tv_format_ops`, `struct rv_kind_ops`, `struct video_trs_way_ops`; a NULL member is a job the kind does not have | a per-packet pointer |
+| level | the one-line `__rte_always_inline` function that passes a table to its run function: `tv_st20_run()`, `rv_st20_pkt()`, `video_trs_tsc_pace()` | a Levels table row |
+| job | a one-purpose function a run function calls through the table, or a helper it calls directly; mostly `__rte_always_inline` (Conventions) | |
+| hook point | a named place where an optional feature acts (Hook points below) | |
+| `st20`, `st22`, `rtp` | the format | "frame", which is only the level |
+
+`video_trs_xmit_fail()` / `_succ()` are the xmits' bookkeeping. Older stats and codes keep the
+word burst for an xmit: `last_burst_succ_time_tsc`, `stat_pkts_burst`, `stat_pkts_burst_dummy`,
+the `STI_*TRS_BURST_*` codes.
+
+Verbs: the TX builder builds (`tv_build_*`), RX handles (`rv_handle_*`), the transmitter
+paces (`pacing_burst`) and xmits (`video_trs_*xmit*`). "Lead" is the builder's measured lead
+over its packets (`tv_pacing_lead_visit()`); packets sent ahead of packet 0 are not called lead.
+
+#### Levels
+
+| Level | TX builder | RX | Transmitter |
+|---|---|---|---|
+| Manager tasklet | `tvs_tasklet_handler()` | `rvs_tasklet_handler()`, which times each visit | `video_trs_tasklet_handler()`: a release scan before each visit and after the last (`video_trs_rl_release_due()`), then the catch-up |
+| Session visit | `tv_session_visit()`: `tv_visit_link()`, `tv_visit_features()`, the code reset, `s->build_burst()` | `rv_session_visit()`: `rv_dma_poll()`; per port `mt_rxq_burst()`, `rv_burst_stats()`, `rv_burst()`; `rv_dma_submit()`, `rv_visit_features()` | `video_trs_session_visit()`: per port a pending recovery or `s->pacing_burst[port]()`; `video_trs_rl_visited()` |
+| Variant pointer | `build_burst` | `handle_burst` | `pacing_burst[port]` |
+| Selector, re-chosen when | `tv_select_build_burst()` from `tv_is_st22_frame()` and `ops.type`; at attach only | `rv_select_handle_burst()` from type, detect status and features; at attach and in `rv_detect_change_status()` | `st_video_trs_select_pacing_burst()` from `pacing_way[port]`, called per port by `tv_select_pacing_bursts()` after `tv_init_pacing()` at attach; `-EIO` for an unknown way |
+| Variants | `tv_build_st20_burst`, `tv_build_st22_burst`, `tv_build_rtp_burst`: each calls its level | the seven `rv_handle_*_burst` instances of `rv_handle_burst()` (RX table below) | `video_trs_rl_burst`, `video_trs_tsc_burst` (TSC, TSC_NARROW), `video_trs_be_burst`, `video_trs_ptp_burst`, `video_trs_tsn_burst`: each calls its level |
+| Run function | `tv_session_run(impl, s, fmt)` | `rv_handle_pkt(s, mbuf, s_port, slot_owner, kind)` | `video_trs_pace(impl, s, s_port, way)`; RL: `video_trs_rl_pace()` |
+| Ops table | `struct tv_format_ops`: `tv_st20_ops`, `tv_st22_ops`, `tv_rtp_ops` | `struct rv_kind_ops`: `rv_st20_ops`, `rv_st22_ops`, `rv_rtp_ops`, `rv_hdr_split_ops` | `struct video_trs_way_ops`: `video_trs_{tsc,be,ptp,tsn}_ops`; RL has none |
+| Inline level (passes the table) | `tv_st20_run()`, `tv_st22_run()`, `tv_rtp_run()` | `rv_st20_pkt()`, `rv_st22_pkt()`, `rv_rtp_pkt()`, `rv_hdr_split_pkt()` | `video_trs_{tsc,be,ptp,tsn}_pace()` |
+| Burst entry | `tv_burst_begin()`: P ring room, each leg's inflight retried | `rv_burst(s, s_port, mbuf, nb)`: attached, `rv_pcap_burst()`, `rv_pkt_ring_burst()` for a pkt lcore session, `s->handle_burst()` | the variant's first steps: the inflight retries and target waits |
+| Frame begin | `tv_frame_needed()`, then the `frame_begin` job `tv_st20_frame_begin()` / `tv_st22_frame_begin()`, which takes the frame (`tv_frames_take()`) | the `find_slot` job `rv_pkt_find_slot()`: `rv_slots_find()` per packet, `rv_slots_open()` once a frame | none; BE holds only a bulk that `video_trs_starts_frame()`, RL packet 0 in `video_trs_rl_pkt0_wait()` |
+| Frame end | after the last packet, the `frame_end` job: `tv_st20_frame_end()` / `tv_st22_frame_end()` around `tv_frame_end()` | in `rv_handle_pkt()`, when the `account` job returns true: the `frame_end` job `rv_st20_frame_end()` / `rv_st22_frame_end()` | none; `tv_frame_tx_start()` runs in the xmit that sends packet 0 |
+| Packet unit | the `packetize` job: `tv_st20_build_pkts()`, `tv_st22_packetize()`, `tv_rtp_build_pkts()`; the builders `tv_build_{st20,st22,rtp}` | `rv_handle_pkt()`; `rv_handle_{st20,st22,rtp,hdr_split}_pkt` wrap the levels; `rv_handle_detect_pkt` and `_err` are their own | per bulk: `video_trs_ring_empty()`, `_valid_bulk()`, `_hold()`, `_send()`; RL: `video_trs_rl_pace()` |
+| Packet jobs | shared `st_tx_*` (`lib/src/st2110/st_tx_pkt.h`), local `tv_copy_*_hdr`, `tv_build_*_hdr` | shared `rv_pkt_*`; local `rv_<kind>_pkt_<job>`, `rv_detect_pkt_*` | the xmits: `video_trs_xmit`, `video_trs_tsn_xmit`, `video_trs_rl_xmit`, `video_trs_xmit_pads`, `video_trs_rl_xmit_tail` |
+
+#### Conventions
+
+| | TX builder | RX | Transmitter |
+|---|---|---|---|
+| Job return | 0 or a negated `STI_*` code (`tv_st20_build_pkts()` always 0); `frame_begin` > 0: the packets follow next visit | `RV_PKT_NEXT` (> 0) goes on, else 0 / -errno ends the packet; `rv_handle_pkt()` has one exit | the tasklet return; an xmit returns the packets the NIC took, or the dropped count while the link is down (`video_trs_link_down_drop()`) |
+| bool job | true when the burst stops there: the `wait` jobs `tv_st20_bulk_wait()`, `tv_st22_frame_wait()`; question: `tv_frame_needed()` | true when the packet stops there: `rv_burst_loss_rtcp()`; result: the `account` jobs (frame full) | true when the burst stops there, the return in `*tasklet_ret`: the `*_wait()` steps, `video_trs_hold()`; question: `video_trs_starts_frame()` |
+| Why a burst stopped | `tv_burst_ret(s, code)` writes `stat_build_ret_code`; `tv_burst_enqueue()` writes a refused leg's code and goes on | not recorded: each drop bumps its `stat_pkts_*`, a failed handler `port[].err_packets` | `video_trs_ret(s, s_port, code, tasklet_ret)` writes `stat_trs_ret_code[port]`; RL writes 1 when it sent and reads it back |
+| Reset | 0 each visit, in `tv_session_visit()` before the burst; a burst that stops with no code (the st22 start-time wait) leaves 0 | - | RL: 0 before each pass, in `video_trs_rl_burst()` and `video_trs_rl_catch_up()`. TSC, PTP, TSN: only in `tv_transmitter_port_state_init()` (port init and `tv_transmitter_port_state_cleanup()`), so the last code stays until another is written |
+| Inline | variants static; run function, level, jobs `__rte_always_inline`; frame begins noinline | variants, handlers static; `rv_handle_burst()`, `rv_handle_pkt()`, levels, jobs inline; `rv_slots_open()`, `rv_detect_frame()` noinline | variants, RL xmits, `video_trs_rl_pace()` static; `video_trs_pace()`, levels, jobs, `video_trs_xmit()` inline; `video_trs_xmit_up()`, rare RL paths noinline |
+| Visit features | before the burst | after the bursts | none |
+
+Notes to the table:
+
+- `tv_session_visit()` times the visit itself; RX's manager tasklet times `rv_session_visit()`,
+  which also runs `rv_usdt_pcap()` per port and frees each burst.
+- RL reads `stat_trs_ret_code` back for control: the second pass, `video_trs_rl_refused()`,
+  `video_trs_rl_short()` and the catch-up treat > 0 as sent. The summed RX handler return is
+  read only by a dbg.
+- Inline exceptions, kept where the compiled code was better: plain `static inline`
+  `tv_user_busy()`, `tv_pacing_lead_visit()` and the stamp helpers; plain `static` `tv_frames_take()`,
+  `tv_frame_end()`, the RX frame ends, `video_trs_rl_send_bulk()` and
+  `video_trs_rl_target_wait()`. The `__rte_noinline` RL paths are `video_trs_rl_warm_up`,
+  `_pre_arm`, `_window_open`, `_retry_pads`, `_pads_drop` and `video_trs_rl_xmit_tail`; their
+  locals stay off the pass's stack, as the frame begins' stay off the TX burst's. The body of
+  `video_trs_xmit()` is the one noinline copy `video_trs_xmit_up()`.
+
+Names say what a variant or job does. A comment says only why, a non-obvious side effect (calls the
+app, writes a stat, hands an mbuf to DMA, sends packets) or an invariant.
+
+The visit-feature order is the code's order from before the renames, kept so behaviour is
+identical. TX runs `tv_visit_features()` first: the retransmits the received NACKs ask for go
+out (`tv_visit_rtcp()`) and the app gets its vsync event before the burst builds new packets
+and asks for the next frame. RX runs `rv_visit_features()` last: the NACKs it sends cover the
+losses the bursts just fed to `rtcp_rx[]`, and the vsync poll follows the frames they
+delivered.
+
+#### Hook points
+
+| Hook point | Where | Runs | How "on" is tested today |
+|---|---|---|---|
+| TX visit features | `tv_visit_features()`, in `tv_session_visit()` before the burst | once a visit | `ops.flags`: `ST20_TX_FLAG_ENABLE_RTCP` (`tv_visit_rtcp()`), `ST20_TX_FLAG_ENABLE_VSYNC` (`tv_poll_vsync()`) |
+| RX visit features | `rv_visit_features()`, last in `rv_session_visit()` | once a visit | `ops.flags`: `ST20_RX_FLAG_ENABLE_VSYNC` (`rv_poll_vsync()`), `ST20_RX_FLAG_ENABLE_RTCP` (`rv_send_nack()`) |
+| TX frame begin | the checks in `tv_st20_frame_begin()` / `tv_st22_frame_begin()`, each returning its negated `STI_*` code | once a frame | any test: `meta.user_meta`, `ops->interlaced`, `MT_USDT_*_DUMP_ENABLED()` |
+
+The rule by frequency: once a visit or a frame any test is fine; once a burst or a packet only
+a pointer set at attach (NULL when off: RX `rtcp_rx[]`, `dma_dev`, transmitter `rtcp_tx[]`),
+the variant, a constant option of the variant (`enum rv_burst_opt`, `warm_payload`), or a NULL member of an ops table.
+Older tests that break it: `ops.flags & ST20_RX_FLAG_SIMULATE_PKT_LOSS` per packet in
+`rv_burst_loss_rtcp()`, `enable_timing_parser` per packet in `rv_st20_pkt_time()`, `ops.type`
+per burst in `tv_st20_bulk_wait()`.
+
+Packets that must go ahead of packet 0 (guidance; no such code exists): on RL inside the tail's
+one xmit, between the pads and the packets (`video_trs_rl_xmit_tail()` fills `tx_pkts` with the
+pads, then the inflight packets), so the shaper times them as it times the pads; on TSC, PTP
+and TSN before the `video_trs_xmit()` / `video_trs_tsn_xmit()` that carries packet 0, a refusal
+counting as an xmit fail (`video_trs_xmit_fail()`) with packet 0 kept back. For an RL packet 0
+that goes without a tail no place is chosen yet.
+
+Planned, not in the code: per hook point an array of the enabled features' functions, built at
+attach from each feature's ops struct, so a hook with no feature costs one count test.
+
+#### How to add something
+
+- **A format or way.** A new const table plus a one-line level that passes it to the run
+  function, a variant that calls the level, and a case in the selector (`tv_select_build_burst()`,
+  `rv_select_handle_burst()`, `st_video_trs_select_pacing_burst()`). An input of the choice
+  written after attach calls the selector again (`rv_detect_change_status()` does), or may only
+  switch a feature off (DMA migrate can only drop DMA; `rv_update_src` changes none of them); no
+  TX or transmitter input changes after attach today. An RX variant is an instance of
+  `rv_handle_burst()` with its handler and options as constants; a new handler kind gets a
+  variant, never a per-packet pointer.
+- **An optional job.** A NULL-able member of the table, tested in the run function
+  (`if (fmt->wait && ...)`); where the table is constant the test folds away. Only a job that
+  every kind needs is called without the test. A job that differs by format is a new member,
+  not a branch on `ops.type` in the run function.
+- **A per-frame check.** TX: a step in `tv_st20_frame_begin()` / `tv_st22_frame_begin()` (the
+  shared steps are in TX builder detail) that returns its negated `STI_*` code. Transmitter: at packet 0, in `video_trs_pace()` (`video_trs_starts_frame()`) and `video_trs_rl_pkt0_wait()`. RX: where a
+  slot opens (`rv_slots_open()`, which tests `dma_dev` there) or in the frame end.
+- **A per-packet job.** TX: an `st_tx_*` step when it does not depend on the format (it takes
+  a header template that starts with `mt_udp_hdr`, a checksum offload flag or an iova, not a
+  session), else a local one called by a `packetize` job. RX: a member of `struct rv_kind_ops`
+  that returns `RV_PKT_NEXT` or 0 / -errno and keeps what it finds in `struct rv_pkt`; a shared
+  `rv_pkt_*` one when more than one kind needs it. A test in the RX loop (as RTCP) is an
+  `rv_burst_opt` option set in every instance but the plain st20 one, and a term in the plain
+  predicate of `rv_select_handle_burst()`; the `kFeatures` list of
+  `tests/unit/session/st20/rx_burst_select_test.cpp` fails until the term is there. A test
+  inside a job needs no term unless its sessions should keep `rv_handle_st20_burst`.
+  Transmitter: a job around the xmit of a bulk; it has no per-packet loop.
+- **A visit feature.** A call in `tv_visit_features()` or `rv_visit_features()`.
+- **Which file.** By how often it runs (Files). What the run function, a job, a frame begin or end or a packet builder calls goes in the data-path file (`st_tx_video_build.c`, `st_rx_video_handle.c`), above its caller, so it inlines.
+  Attach, detach, recovery and update steps go in the session file; TX pacing init and training in `st_tx_video_pacing.c`; a stat in the stats file; an API body or ops check in the API file. Make it `static`; declare it `MT_PRIVATE` in the object's `*_priv.h` only when another file of the object calls it.
+  A new attach step is a named `tv_init_*` / `rv_init_*` function called from `tv_attach()` / `rv_attach()`.
+
+Whatever the level, a feature that acts in the data path keeps its state behind a pointer set
+at attach (NULL when off) and the data path tests that pointer where the feature acts.
+
+#### GCC rules for the ops tables
+
+- Each table reaches its run function through the one-line `__rte_always_inline` level. Without
+  it GCC folds the table after its early inlining of small functions, so the jobs inline late
+  and the run function keeps calls and weaker branch prediction. Never call a run function
+  with a table from a variant directly.
+- RX jobs byte-swap with `__builtin_bswap16()` / `__builtin_bswap32()`, never `ntohs()` /
+  `ntohl()`: the latter is still a call when GCC predicts the branches of an inlined job (see
+  the comment on `struct rv_kind_ops`).
+- Where an inlined early `return` loses GCC's early-return prediction, the run function exits
+  through one `out:` label instead (`rv_handle_pkt()`); TX and the transmitter compile neutral
+  with plain returns.
+
+#### TX builder detail
+
+`tv_session_run(impl, s, fmt)`, in order (each step may end the visit):
+
+1. `tv_burst_begin()`: P ring room, each leg's inflight retried.
+2. If `tv_frame_needed()` and the table has `frame_begin`: the job; it returns a negated `STI_*`
+   code, or > 0 when the frame's packets follow from the next visit.
+3. `wait`, if any: true ends the visit with the code the job recorded.
+4. `alloc`, then `packetize`, each returning a negated `STI_*` code.
+5. `tv_burst_enqueue()`; then, past the last packet, `frame_end`, if any.
+
+| Table | `frame_begin` | `wait` | `alloc` | `packetize` | `frame_end` |
+|---|---|---|---|---|---|
+| `tv_st20_ops` | `tv_st20_frame_begin()` | `tv_st20_bulk_wait()`: slice lines through `tv_st20_slice_wait()`, the lead of a bulk inside a frame through `tv_pacing_lead_visit()` | `tv_bulk_alloc()` | `tv_st20_build_pkts()` | `tv_st20_frame_end()` |
+| `tv_st22_ops` | `tv_st22_frame_begin()` | `tv_st22_frame_wait()`: start time, ends the visit with code 0 | `tv_st22_alloc_bulk()`: none past the codestream | `tv_st22_packetize()`: `tv_st22_pad_pkts()` past the codestream, else `tv_st22_build_pkts()` | `tv_st22_frame_end()` |
+| `tv_rtp_ops` | none | none | `tv_rtp_alloc_bulk()`: `tv_rtp_pkts_bulk()`, `tv_rtp_take()` (the app's packets, `notify_rtp_done`) | `tv_rtp_build_pkts()` | none |
+
+`struct tv_burst_codes` (the table's `codes`) holds the codes that differ per format. `struct tv_bulk`
+is the bulk of one visit (both legs' mbufs, `n`, `send_r`); a job takes it and never reads `s->bulk`. A
+frame begin gets the app's frame, checks it, takes it, syncs pacing and stamps the frame meta.
+The st20 and st22 frame begins share one step list, each step a `tv_st20_*` or `tv_st22_*`
+function where the format differs: `tv_frames_out()` (a reclaim wait), `tv_st20_frame_next()` /
+`tv_st22_frame_next()`, `tv_frames_check_free()`, the st20 meta (`tv_st20_frame_set_meta()`) or the
+st22 size check (`tv_st22_frame_check_size()`), `tv_frames_take()`, `tv_st20_frame_sync()` /
+`tv_st22_frame_sync()` (which call `tv_pacing_sync()`; st22 first `tv_pacing_set_trs()`),
+`tv_st20_frame_stamp()` / `tv_st22_frame_stamp()`, and the USDT dump (`tv_frame_dump_due()`). The packet loops (`tv_st20_build_pkts()`,
+`tv_st22_build_pkts()`, `tv_st22_pad_pkts()`, `tv_rtp_build_pkts()`) build, stamp and count
+each leg's packets, and dummies past the frame; `tv_st20_build_pkts()` stamps every packet
+when `s->stamp_all` (`tv_init_stamp_all()`: some leg not RL), else packet 0 only. The st22 pad
+path builds nothing: it takes references on the pad mbuf and leaves the R leg's pads
+unstamped. `tv_burst_enqueue()` records a refused leg's code but the burst goes on: the R leg
+is still tried and the frame still ends.
+
+Build order of one packet: copy the header template (st22 and rtp: the eth/ip/udp headers with
+`st_tx_copy_udp_hdr()` through `tv_copy_udp_hdr()`; the st20 P leg: the whole template inside
+`tv_build_st20_hdr()`; every R leg: `tv_copy_video_hdr()`), fill the media header
+(`tv_build_st20_hdr`, `tv_build_st22_hdr`), place the
+payload (copy, or `st_tx_attach_frame` onto a chain mbuf), finish the ip/udp lengths and
+checksum (`st_tx_finish_udp_hdr`). In chain mode the R leg gets its own headers and shares the
+payload (`st_tx_share_chain`); in copy mode `tv_build_st20_redundant` copies the whole packet,
+for st22 and rtp too. The mbuf private fields the transmitter reads (`st_tx_mbuf_set_idx`,
+`_priv`, `_tsc`, `_ptp`, `_vrx_room` and their getters) are in `lib/src/mt_main.h`. The bulk
+steps `tv_bulk_flush_inflight`, `tv_bulk_enqueue`, `tv_bulk_alloc` stay video's: they hold a bulk of
+mbufs per leg for the leg's `rte_ring`.
+
+#### RX detail
+
+`rv_handle_burst()` is the loop of every variant: `rv_burst_prefetch()` (with `warm_payload`
+the payload line too), with `RV_BURST_LOSS_RTCP` `rv_burst_loss_rtcp()`, the handler,
+`rv_burst_account()`; with `RV_BURST_DETECT` the loop stops once detection ends and hands the
+rest of the burst to the variant just selected. `slot_owner` is true when the calling thread
+owns the slots: no pkt lcore, or `rv_pkt_lcore_func`, which calls `rv_handle_st20_pkt`
+directly; a pkt lcore session's tasklet handles what the ring refused with it false.
+
+| Variant | Handler | Options, `warm_payload` | Selected for |
+|---|---|---|---|
+| `rv_handle_plain_st20_burst` | `rv_handle_st20_pkt` | none, true; `slot_owner` always true | an st20 frame session with none of: pkt lcore, DMA, simulated loss, RTCP, timing parser, user frame, slice |
+| `rv_handle_st20_burst` | `rv_handle_st20_pkt` | `RV_BURST_LOSS_RTCP`, `!s->dma_dev` | st20 frame or slice with any of them |
+| `rv_handle_st22_burst` | `rv_handle_st22_pkt` | `RV_BURST_LOSS_RTCP`, `!s->dma_dev` | st22 |
+| `rv_handle_hdr_split_burst` | `rv_handle_hdr_split_pkt` | `RV_BURST_LOSS_RTCP`, false | header split; the payload is in `mbuf->next` |
+| `rv_handle_rtp_burst` | `rv_handle_rtp_pkt` | `RV_BURST_LOSS_RTCP`, false | `ST20_TYPE_RTP_LEVEL`; packets go to the app on `rtps_ring` |
+| `rv_handle_detect_burst` | `rv_handle_detect_pkt` | `RV_BURST_LOSS_RTCP`, `RV_BURST_DETECT`, false | while detecting |
+| `rv_handle_detect_err_burst` | `rv_handle_detect_err` | `RV_BURST_LOSS_RTCP`, false | after detection failed |
+
+`rv_handle_pkt()` is the handler of the st20, st22, rtp and hdr_split kinds. It keeps what each
+job finds in a `struct rv_pkt` and runs the jobs of the kind's `struct rv_kind_ops` in this
+order, ending the packet when a job returns <= 0 (a NULL job is skipped):
+
+`parse`, `check_hdr`, `check_mbuf`, `find_slot`, `place_user_meta` (a meta packet ends there),
+`check_payload`, `find_idx`, `time`, `place`, `account`; when `account` returns true,
+`frame_end`.
+
+| Table | Jobs it has (beyond `parse`, `check_hdr`, `find_slot`, `find_idx`, `place`, `account`) |
+|---|---|
+| `rv_st20_ops` | `check_mbuf`, `place_user_meta`, `check_payload`, `time` (`rv_tp_pkt_handle()` with the timing parser), `frame_end` = `rv_st20_frame_end()` |
+| `rv_st22_ops` | `frame_end` = `rv_st22_frame_end()`; `parse` drops a packet shorter than the header; `find_idx` boxes on the first packet |
+| `rv_hdr_split_ops` | `check_hdr` also checks the mbuf pool is ready; `frame_end` = `rv_st20_frame_end()`; the payload is in `mbuf->next` |
+| `rv_rtp_ops` | none; `find_slot` is `rv_rtp_pkt_find_slot`, `find_idx` counts the loss, `place` fills the rtp ring, `account` = `rv_rtp_pkt_notify` (calls the app) |
+
+`rv_handle_detect_pkt` is not a table kind: main port only, `rv_pkt_check_rtp`,
+`rv_detect_pkt_shape`, on a marker the noinline `rv_detect_frame`, which applies a detected
+format (`rv_detect_apply`). `rv_handle_detect_err` is the handler after detection failed.
+The `find_idx` jobs of st20, st22 and hdr_split mark the packet through `rv_pkt_mark_idx`.
+
+Slots and frames: `rv_slot_*` is one slot (`rv_slot_close()`, `_reset()`, `_take_frame()`,
+`_begin_frame()`, `_add_slice()`, `_charge_loss()`); `rv_slots_*` is the set (`rv_slots_find()` inline per
+packet, `rv_slots_open()` noinline once a frame, `rv_slots_init()`, `_uinit()`); `rv_frames_*`
+is the frame pool (`rv_frames_get()` in the handle file, the inline `rv_frames_put()` in the priv header,
+`rv_frames_alloc()` and `rv_frames_free()` in `st_rx_video_session.c`). `rv_st20_frame_end()` / `rv_st22_frame_end()` and
+`rv_slot_close()` both end in `rv_st20_frame_deliver()` / `rv_st22_frame_deliver()`, built from the same
+shared steps; `rv_st20_notify_frame_ready()` / `rv_st22_notify_frame_ready()` call the app.
+
+#### Transmitter detail
+
+`st_video_transmitter.c` is one file, ordered bottom-up: the xmits, then the RL steps, the run functions, the variants, the manager tasklet, `st_video_trs_select_pacing_burst()`, and the setup last.
+
+`video_trs_rl_burst()` resets the code and runs `video_trs_rl_pace()`, and a second pass
+when the first wrote a code > 0 (it sent), so the NIC gets two bulks on the critical path.
+`video_trs_rl_pace()` is the RL run function: one pass, in order (each step may end it):
+
+1. `video_trs_rl_inflight2_xmit()` while the frame before's packets wait in inflight2, ahead of
+   packet 0.
+2. `video_trs_rl_drop_late_pads()`: refused pads that would now launch packet 0 late.
+3. At WAIT_WARMUP, `video_trs_rl_warm_up_wait()`: a reclaim, `video_trs_rl_target_wait()` to
+   the window, then `video_trs_rl_window_open()` (warm-up pads without a plan,
+   `video_trs_rl_pre_arm()` with one).
+4. `video_trs_rl_retry_pads()` for pads the NIC refused.
+5. At WAIT_TARGET, `video_trs_rl_target_wait()`, then IDLE (`video_trs_rl_set_idle()`).
+6. `video_trs_rl_inflight_xmit()`: packet 0 with the tail (`video_trs_rl_xmit_tail()`), or the
+   inflight packets alone (`video_trs_rl_xmit()`).
+7. The bulk from the ring: `video_trs_rl_ring_idle()` when empty; `video_trs_rl_last_bulk()`
+   when it holds dummies (the packets ahead go, the dummies are freed by
+   `video_trs_drop_dummy()`); packet 0 goes to `video_trs_rl_pkt0_wait()` (a hold to its
+   window, or past its target a warm-up and send); else
+   `video_trs_rl_send_bulk()`, with an in-frame pad when `video_trs_rl_pad_due()`.
+
+The pre-arm, tail, hold, release scans and catch-up are in §5 "Warm-Up Padding" and
+`doc/performance/rl_pacing.md`.
+
+`video_trs_pace(impl, s, s_port, way)` is the run function of TSC, BE, PTP and TSN, in order
+(each step may end the visit):
+
+1. With a clock: `video_trs_target_wait()` for a held bulk.
+2. `video_trs_inflight_xmit()` while packets wait in inflight.
+3. `video_trs_ring_empty()`, then `video_trs_valid_bulk()` (dequeue, free the dummies).
+4. With a clock: `video_trs_hold()`, for packet 0 only on BE; then `video_trs_send()`. Without
+   one (TSN): `video_trs_launch()`, which stamps (`video_trs_tsn_stamp()`) and sends, and a
+   short bulk ends the visit.
+
+| Table | `clock` | `target_of` | `xmit` | `pkt0_only` |
+|---|---|---|---|---|
+| `video_trs_tsc_ops` (TSC, TSC_NARROW) | `video_trs_tsc_now` | `st_tx_mbuf_get_tsc` | `video_trs_xmit` | false |
+| `video_trs_be_ops` | `video_trs_tsc_now` | `st_tx_mbuf_get_tsc` | `video_trs_xmit` | true: bulk of one |
+| `video_trs_ptp_ops` | `video_trs_ptp_now` | `st_tx_mbuf_get_ptp` | `video_trs_xmit` | false |
+| `video_trs_tsn_ops` | NULL | `st_tx_mbuf_get_ptp` | `video_trs_tsn_xmit` | false |
+
+`video_trs_xmit()` is an inline link check (a down link drops through
+`video_trs_link_down_drop()`) before the noinline body `video_trs_xmit_up()`.
+
+#### Audio and ancillary today
+
+The model does not apply to them yet:
+- No variant pointer: `tx_audio_sessions_tasklet()` tests `ops.type` each visit for the build
+  function and `tx_pacing_way` per port each visit for the transmit one; RX audio
+  (`rx_audio_session_handle_mbuf()`, still a `void* priv` callback) tests `ops.type` each burst.
+- Burst, frame and packet are one function each (`tx_audio_session_tasklet_frame()` and the
+  like, 150-250 lines), not named steps.
+- `stat_build_ret_code` is written inline at each stop; the transmitters keep one stop code
+  per port in the manager (`mgr->stat_trs_ret_code[]`, `st_audio_transmitter.c`,
+  `st_ancillary_transmitter.c`).
+- Their builders do not use `st_tx_pkt.h`.
+
+To give another media type this shape: choose its burst variant once at attach (a member as
+`build_burst` / `handle_burst`) instead of per visit or per burst, write each loop once with
+its per-packet tests as constant options, name its frame begin and end, and build its packets
+from the `st_tx_*` copy and finish steps; keep its own per-packet stats.
 
 ### TX Destroy Order (Load-Bearing)
 Dependency chain: `NIC TX descriptors → hold mbufs → hold extbuf refs → point to frame buffers`
@@ -1129,7 +1470,7 @@ Actual sequence in `tv_uinit()`:
    release queue (`mt_txq_put()`), then free the pad mbufs
    - direct chain only: `tv_frames_release()` drops those refs if the chain pool has no mbuf out
 3. `tv_uinit_sw()` — free packet ring, chain + header pools (`tv_mempool_free()`),
-   then frame buffers (`tv_free_frames()` → `rte_free(frame->addr)`)
+   then frame buffers (`tv_frames_free()` → `rte_free(frame->addr)`)
 
 **Why software mbufs first (step 1 before 2)**: `tv_uinit_hw()` frees and NULLs `s->pad[i][j]`.
 The pad references retained by failed bursts are counted in `trs_pad_inflight_num` and can only
@@ -1142,13 +1483,13 @@ run `tv_frame_free_cb()`. With a ref a pkt, `sh_info` counts every live chain mb
 included, so the callback cannot fire while a packet of that frame is still in a TX descriptor.
 A direct chain (§3) holds the frame by its last pkt alone, which step 1 or the ring drain may free
 first, so `tv_uinit()` refs every frame in flight before step 1 and drops it after step 2 once no
-payload is out; `st20_tx_queue_fatal_error()` holds them the same way.
+payload is out; `tv_queue_fatal_error()` holds them the same way.
 
 **Why HW before the pools and frames (step 2 before 3)**: after the flush the NIC holds no
 references, so the frame buffers the extbufs pointed into can finally be freed. This is the
 constraint the old *"must uinit hw firstly as frame use shared external buffer"* comment named.
 
-`st20_tx_queue_fatal_error()` reuses step 1 for a different reason — the payload pools *are*
+`tv_queue_fatal_error()` reuses step 1 for a different reason — the payload pools *are*
 session-owned and shared across redundant ports, so every port must give its mbufs back before
 the pools are replaced.
 There `tv_mempool_free()`'s return value is load-bearing: `mt_mempool_free()` returns 0 even
@@ -1158,9 +1499,9 @@ than dropping the session's only handle to a pool that was never freed.
 ### RX Destroy Order
 Actual sequence in `rv_uinit()`:
 1. `rv_stop_pcap_dump()`
-2. `rv_uinit_mcast()` — remove multicast MAC + IGMP leave
-3. `rv_uinit_rtcp()`
-4. `rv_uinit_sw()` — internally calls `rv_free_frames()`, frees bitmap, destroys rings
+2. `rv_uinit_rtcp()`
+3. `rv_uinit_mcast()` — remove multicast MAC + IGMP leave
+4. `rv_uinit_sw()` — internally calls `rv_frames_free()`, frees bitmap, destroys rings
 5. `rv_uinit_hw()` — destroy flow rule + release RX queue
 
 **Key asymmetry with TX**: NO queue drain/flush on RX destroy. RX mbufs hold copies (memcpy'd) — not references to frame buffers via extbuf.
@@ -1213,19 +1554,19 @@ Note: `ST21_TX_STAT_WAIT_PKTS` exists in enum but is dead code (never assigned/c
 - `slot_max = 1` for single-port
 - `slot_max = 2` for redundant (ST2110-7) or RTCP-enabled sessions
 
-### Slot Assignment (`rv_slot_by_tmstamp`)
+### Slot Assignment (`rv_slots_find`, `rv_slots_open`)
 ```text
-1. SCAN: Check active slots — if tmstamp matches, return it
-2. STALE: If T < active slot's tmstamp → drop packet (old frame)
-3. DMA GUARD: If the session has copies pending (!mt_dma_empty(), lender nb_borrowed > 0)
+1. SCAN (`rv_slots_find()`, inline, per packet): check active slots — if tmstamp matches, return it. A miss calls `rv_slots_open()`, noinline, once a frame:
+2. STALE (`rv_slots_in_past()`): If T < active slot's tmstamp → drop packet (old frame)
+3. DMA GUARD (`rv_slots_dma_wait()`): If the session has copies pending (!mt_dma_empty(), lender nb_borrowed > 0)
    → rv_dma_flush(): copies go to the engine once per tasklet pass, so a burst holding
    frame N's tail and N+1's head gets here with N's copies unsubmitted. Submit them and
    poll completions for up to ST_RX_VIDEO_DMA_FLUSH_TIMEOUT_NS, which completes N if N is
    full. Still pending (tried once per newer frame; never with a pkt lcore) → drop the
    packet (dma_previous_busy_cnt). Worst case per engine: each of up to
    MT_DMA_MAX_SESSIONS sessions sharing it spends one bounded flush per new frame
-4. EVICT (round-robin): Pick next free/oldest slot. If occupied → notify partial frame (CORRUPTED status)
-5. CLAIM: Acquire frame buffer, set tmstamp, clear bitmap, reset recv_size
+4. EVICT (round-robin): Pick next free/oldest slot. If occupied → deliver the partial frame (`rv_slot_close()`, CORRUPTED status)
+5. CLAIM: `rv_slot_reset()` sets tmstamp and recv_size, `rv_slot_take_frame()` acquires the frame buffer, `rv_slot_begin_frame()` clears the bitmap
 6. RETURN: Caller writes payload into slot's frame
 ```
 
@@ -1245,8 +1586,8 @@ Example (1080p YCbCr-422 10-bit): `bytes_per_line = 1920/2 × 5 = 4800`
 
 ### Bitmap Duplicate Detection
 ```text
-bitmap_size = frame_size / 800 / 8    (normal path: st_rx_video_session.c:3243)
-           = frame_size / 1000 / 8   (detect path: st_rx_video_session.c:2697)
+bitmap_size = frame_size / 800 / 8    (normal path: `rv_init_format()`)
+           = frame_size / 1000 / 8   (detect path: `rv_detect_apply()`)
 Floor: max(bitmap_size, height * 2 / 8)
 → 1080p: 5,184,000 / 800 / 8 = 810 bytes
 
@@ -1260,11 +1601,11 @@ mt_bitmap_test_and_set(bitmap, pkt_idx) → atomic, skip if already set
 2. `dma_nb == 0` (all DMA copies finished)
 3. No pending mbuf borrows
 
-Complete → `rv_slot_full_frame()` → `ST_FRAME_STATUS_COMPLETE`. Incomplete/evicted → `ST_FRAME_STATUS_CORRUPTED`, recycled rather than delivered unless the app set `ST20_RX_FLAG_RECEIVE_INCOMPLETE_FRAME` (`rv_frame_notify()`).
+Complete → `rv_st20_frame_end()` → `ST_FRAME_STATUS_COMPLETE`. Incomplete/evicted → `ST_FRAME_STATUS_CORRUPTED`, recycled rather than delivered unless the app set `ST20_RX_FLAG_RECEIVE_INCOMPLETE_FRAME` (`rv_st20_frame_deliver()`).
 Frame ownership at `notify_frame_ready`: a complete frame it refuses (< 0) the session puts back itself,
 but an incomplete one belongs to the receiver whatever it returns; in-tree receivers put it back and
 return -1. The `uframe_pg_callback` return is ignored, so a refused payload still counts toward `recv_size`.
-Known follow-up: `rv_st22_frame_notify()` hands incomplete frames over the same way, and
+Known follow-up: `rv_st22_frame_deliver()` hands incomplete frames over the same way, and
 `rx_st22p_frame_ready()` does not put back one it refuses (not ready, no framebuff), which leaks a
 transport frame per refusal with `ST22P_RX_FLAG_RECEIVE_INCOMPLETE_FRAME`.
 
@@ -1274,7 +1615,7 @@ transport frame per refusal with `ST22P_RX_FLAG_RECEIVE_INCOMPLETE_FRAME`.
 - Never discard (data loss + refcount leak), never block (starves other sessions)
 
 ### Recovery via `recovery_idx`
-When TX queue hangs (`st20_tx_queue_fatal_error`):
+When TX queue hangs (`tv_queue_fatal_error`):
 1. Drain rings → release old queue → `recovery_idx++`
 2. Acquire new queue → `tv_mempool_free()` → `tv_mempool_init()` with new name suffix
 3. Reset state → notify app (`ST_EVENT_RECOVERY_ERROR`)
@@ -1426,7 +1767,7 @@ Well-known group `224.0.0.1` always joined for IGMP query reception (unless kern
   mark is back: 65 descriptors, not 4096. A full ring takes the mark and pads as its batches
   drain; a send gives up once nothing went in for 2 ms + rs × 1538 B at the queue's rate (line
   rate without one), the mark's refs freed if it never went in. The whole flush gives up
-  (-EBUSY) at 2 ms + `nb_tx_desc` × 1538 B at that rate; without a copy it runs the lazy loop, which teardown needs to free the pools. `mt_txq_recovery_flush()`, the other-leg flush of `st20_tx_queue_fatal_error()` in the tasklet, returns -ENOMEM instead (`MtDevTxFlushTest`).
+  (-EBUSY) at 2 ms + `nb_tx_desc` × 1538 B at that rate; without a copy it runs the lazy loop, which teardown needs to free the pools. `mt_txq_recovery_flush()`, the other-leg flush of `tv_queue_fatal_error()` in the tasklet, returns -ENOMEM instead (`MtDevTxFlushTest`).
 - `tx_audio_session_sq_flush_port()` and its ancillary twin push pads through the transmitter ring instead, unchanged.
 
 Pad destination MAC: `01:80:C2:00:00:01` (IEEE slow-protocol, switches won't forward).

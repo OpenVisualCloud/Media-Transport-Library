@@ -174,7 +174,7 @@ TEST_F(St20RxRedundancyTest, LateRDuplicateOfCompletedFrameIsRedundant) {
  * Per-port frame accounting (frame-mode ST20).
  *
  * Contract for every completed frame in a redundant (num_port == 2) session
- * — see `rv_st20_frame_deliver` in `lib/src/st2110/st_rx_video_session.c`:
+ * — see `rv_st20_frame_deliver` in `lib/src/st2110/st_rx_video_handle.c`:
  *
  *   stat_frames_received      : always +1
  *   port[i].frames             : +1 IFF this port delivered every pkt of the

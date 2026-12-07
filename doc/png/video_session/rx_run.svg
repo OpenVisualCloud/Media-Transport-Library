@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 650" width="960" height="650">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f1f1f"/></marker><marker id="arrred" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b5122b"/></marker><marker id="arrgreen" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3a9a2e"/></marker><marker id="arrteal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0e8a8a"/></marker><marker id="arrblue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4f7fb5"/></marker><marker id="arrgray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8a8a8a"/></marker><pattern id="gr" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)"><rect width="7" height="7" fill="#f2f2f2"/><line x1="0" y1="0" x2="0" y2="7" stroke="#aaaaaa" stroke-width="3"/></pattern><pattern id="or" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="7" height="7" fill="#fff1d6"/><line x1="0" y1="0" x2="0" y2="7" stroke="#f5c26b" stroke-width="4"/></pattern><pattern id="hatch" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(45)"><rect width="7" height="7" fill="#f6d3d8"/><line x1="0" y1="0" x2="0" y2="7" stroke="#b5122b" stroke-width="2"/></pattern></defs>
+<rect width="960" height="650" fill="#ffffff"/>
+<text x="20.0" y="28.0" font-size="20" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">One RX packet: rv_handle_pkt() with the st20 table</text>
+<text x="20.0" y="49.0" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">Blue: once a visit or a burst. Green: once a packet. Orange: once a frame. A job that returns 0 or less ends the packet.</text>
+<rect x="40.0" y="80.0" width="185.0" height="46.0" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.2"/>
+<text x="132.5" y="97.5" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">rv_session_visit()</text>
+<text x="132.5" y="114.5" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">per port of the session</text>
+<line x1="225.0" y1="103.0" x2="243.0" y2="103.0" stroke="#1f1f1f" stroke-width="1.2" marker-end="url(#arr)"/>
+<rect x="251.0" y="80.0" width="185.0" height="46.0" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.2"/>
+<text x="343.5" y="97.5" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">mt_rxq_burst()</text>
+<text x="343.5" y="114.5" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">up to 128 packets: a burst</text>
+<line x1="436.0" y1="103.0" x2="454.0" y2="103.0" stroke="#1f1f1f" stroke-width="1.2" marker-end="url(#arr)"/>
+<rect x="462.0" y="80.0" width="185.0" height="46.0" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.2"/>
+<text x="554.5" y="97.5" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">rv_burst()</text>
+<text x="554.5" y="114.5" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">calls s-&gt;handle_burst</text>
+<line x1="647.0" y1="103.0" x2="665.0" y2="103.0" stroke="#1f1f1f" stroke-width="1.2" marker-end="url(#arr)"/>
+<rect x="673.0" y="80.0" width="185.0" height="46.0" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.2"/>
+<text x="765.5" y="97.5" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">rv_handle_burst()</text>
+<text x="765.5" y="114.5" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">the loop: each packet</text>
+<text x="40.0" y="154.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">For each packet: rv_handle_st20_pkt() runs rv_handle_pkt() with rv_st20_ops</text>
+<rect x="40.0" y="166.0" width="560.0" height="36.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
+<text x="50.0" y="181.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">parse</text>
+<text x="184.0" y="181.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">rv_st20_pkt_parse()</text>
+<text x="184.0" y="196.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">finds the headers; reads timestamp, sequence number, rows</text>
+<circle cx="680.0" cy="184.0" r="6" fill="#3a9a2e" stroke="none" stroke-width="1"/>
+<circle cx="756.0" cy="184.0" r="6" fill="#3a9a2e" stroke="none" stroke-width="1"/>
+<circle cx="832.0" cy="184.0" r="6" fill="#3a9a2e" stroke="none" stroke-width="1"/>
+<circle cx="908.0" cy="184.0" r="6" fill="#3a9a2e" stroke="none" stroke-width="1"/>
+<rect x="40.0" y="207.0" width="560.0" height="36.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
+<text x="50.0" y="222.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">check_hdr</text>
+<text x="184.0" y="222.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">rv_st20_pkt_check_hdr()</text>
+<text x="184.0" y="237.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">payload type, SSRC and field, as the ops say</text>
+<circle cx="680.0" cy="225.0" r="6" fill="#3a9a2e" stroke="none" stroke-width="1"/>
+<circle cx="756.0" cy="225.0" r="6" fill="#3a9a2e" stroke="none" stroke-width="1"/>
+<circle cx="832.0" cy="225.0" r="6" fill="#3a9a2e" stroke="none" stroke-width="1"/>
+<circle cx="908.0" cy="225.0" r="6" fill="#3a9a2e" stroke="none" stroke-width="1"/>
+<rect x="40.0" y="248.0" width="560.0" height="36.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
+<text x="50.0" y="263.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">check_mbuf</text>
+<text x="184.0" y="263.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">rv_st20_pkt_check_mbuf()</text>
+<text x="184.0" y="278.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">drops a packet split over two mbufs</text>
+<circle cx="680.0" cy="266.0" r="6" fill="#3a9a2e" stroke="none" stroke-width="1"/>
+<text x="756.0" y="270.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#9a9a9a" text-anchor="middle">none</text>
+<text x="832.0" y="270.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#9a9a9a" text-anchor="middle">none</text>
+<text x="908.0" y="270.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#9a9a9a" text-anchor="middle">none</text>
+<rect x="40.0" y="289.0" width="560.0" height="36.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
+<text x="50.0" y="304.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">find_slot</text>
+<text x="184.0" y="304.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">rv_st20_pkt_find_slot()</text>
+<text x="184.0" y="319.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">the slot of its timestamp; a frame's first packet opens one</text>
+<circle cx="680.0" cy="307.0" r="6" fill="#3a9a2e" stroke="none" stroke-width="1"/>
+<circle cx="756.0" cy="307.0" r="6" fill="#3a9a2e" stroke="none" stroke-width="1"/>
+<circle cx="832.0" cy="307.0" r="6" fill="#3a9a2e" stroke="none" stroke-width="1"/>
+<circle cx="908.0" cy="307.0" r="6" fill="#3a9a2e" stroke="none" stroke-width="1"/>
+<rect x="40.0" y="330.0" width="560.0" height="36.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
+<text x="50.0" y="345.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">place_user_meta</text>
+<text x="184.0" y="345.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">rv_st20_pkt_place_user_meta()</text>
+<text x="184.0" y="360.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">a user meta packet: copies it, and ends</text>
+<circle cx="680.0" cy="348.0" r="6" fill="#3a9a2e" stroke="none" stroke-width="1"/>
+<text x="756.0" y="352.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#9a9a9a" text-anchor="middle">none</text>
+<text x="832.0" y="352.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#9a9a9a" text-anchor="middle">none</text>
+<text x="908.0" y="352.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#9a9a9a" text-anchor="middle">none</text>
+<rect x="40.0" y="371.0" width="560.0" height="36.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
+<text x="50.0" y="386.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">check_payload</text>
+<text x="184.0" y="386.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">rv_st20_pkt_check_payload()</text>
+<text x="184.0" y="401.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">where the payload goes; drops it if outside</text>
+<circle cx="680.0" cy="389.0" r="6" fill="#3a9a2e" stroke="none" stroke-width="1"/>
+<text x="756.0" y="393.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#9a9a9a" text-anchor="middle">none</text>
+<text x="832.0" y="393.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#9a9a9a" text-anchor="middle">none</text>
+<text x="908.0" y="393.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#9a9a9a" text-anchor="middle">none</text>
+<rect x="40.0" y="412.0" width="560.0" height="36.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
+<text x="50.0" y="427.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">find_idx</text>
+<text x="184.0" y="427.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">rv_st20_pkt_find_idx()</text>
+<text x="184.0" y="442.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">the packet index; marks it, drops a duplicate</text>
+<circle cx="680.0" cy="430.0" r="6" fill="#3a9a2e" stroke="none" stroke-width="1"/>
+<circle cx="756.0" cy="430.0" r="6" fill="#3a9a2e" stroke="none" stroke-width="1"/>
+<circle cx="832.0" cy="430.0" r="6" fill="#3a9a2e" stroke="none" stroke-width="1"/>
+<circle cx="908.0" cy="430.0" r="6" fill="#3a9a2e" stroke="none" stroke-width="1"/>
+<rect x="40.0" y="453.0" width="560.0" height="36.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
+<text x="50.0" y="468.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">time</text>
+<text x="184.0" y="468.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">rv_st20_pkt_time()</text>
+<text x="184.0" y="483.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">feeds the timing parser, if it is on</text>
+<circle cx="680.0" cy="471.0" r="6" fill="#3a9a2e" stroke="none" stroke-width="1"/>
+<text x="756.0" y="475.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#9a9a9a" text-anchor="middle">none</text>
+<text x="832.0" y="475.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#9a9a9a" text-anchor="middle">none</text>
+<text x="908.0" y="475.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#9a9a9a" text-anchor="middle">none</text>
+<rect x="40.0" y="494.0" width="560.0" height="36.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
+<text x="50.0" y="509.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">place</text>
+<text x="184.0" y="509.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">rv_st20_pkt_place()</text>
+<text x="184.0" y="524.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">copies the payload into the frame</text>
+<circle cx="680.0" cy="512.0" r="6" fill="#3a9a2e" stroke="none" stroke-width="1"/>
+<circle cx="756.0" cy="512.0" r="6" fill="#3a9a2e" stroke="none" stroke-width="1"/>
+<circle cx="832.0" cy="512.0" r="6" fill="#3a9a2e" stroke="none" stroke-width="1"/>
+<circle cx="908.0" cy="512.0" r="6" fill="#3a9a2e" stroke="none" stroke-width="1"/>
+<rect x="40.0" y="535.0" width="560.0" height="36.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
+<text x="50.0" y="550.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">account</text>
+<text x="184.0" y="550.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">rv_st20_pkt_account()</text>
+<text x="184.0" y="565.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">adds its bytes: is the frame full?</text>
+<circle cx="680.0" cy="553.0" r="6" fill="#3a9a2e" stroke="none" stroke-width="1"/>
+<circle cx="756.0" cy="553.0" r="6" fill="#3a9a2e" stroke="none" stroke-width="1"/>
+<circle cx="832.0" cy="553.0" r="6" fill="#3a9a2e" stroke="none" stroke-width="1"/>
+<circle cx="908.0" cy="553.0" r="6" fill="#3a9a2e" stroke="none" stroke-width="1"/>
+<rect x="40.0" y="576.0" width="560.0" height="36.0" rx="0" fill="#fff1d6" stroke="#d99a2b" stroke-width="1.2"/>
+<text x="50.0" y="591.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">frame_end</text>
+<text x="184.0" y="591.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">rv_st20_frame_end()</text>
+<text x="184.0" y="606.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">full: delivers the frame to the app</text>
+<circle cx="680.0" cy="594.0" r="6" fill="#d99a2b" stroke="none" stroke-width="1"/>
+<circle cx="756.0" cy="594.0" r="6" fill="#d99a2b" stroke="none" stroke-width="1"/>
+<circle cx="832.0" cy="594.0" r="6" fill="#d99a2b" stroke="none" stroke-width="1"/>
+<text x="908.0" y="598.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#9a9a9a" text-anchor="middle">none</text>
+<text x="680.0" y="154.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">st20</text>
+<text x="756.0" y="154.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">st22</text>
+<text x="832.0" y="154.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">hdr split</text>
+<text x="908.0" y="154.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">rtp</text>
+<text x="640.0" y="631.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">A dot: the kind's table has the job.</text>
+<text x="640.0" y="647.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">rtp has jobs of its own from find_slot on.</text>
+</svg>

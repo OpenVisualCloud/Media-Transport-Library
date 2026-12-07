@@ -270,9 +270,9 @@ def test_st20p_pacing_way_tsn_rejected_without_txpp(
 
 @pytest.mark.parametrize("application", ["rxtxapp"])
 # The vrx adjustment is computed per way -- -4 for RL, bulk=1 for tsc_narrow,
-# -(bulk-1) otherwise (st_tx_video_session.c:579-596) -- and the shaping
-# profile sets the budget that adjustment is spent against, so the two are
-# genuinely coupled rather than independently sweepable.
+# -(bulk-1) otherwise (tv_init_pacing_pkts() in st_tx_video_pacing.c) -- and
+# the shaping profile sets the budget that adjustment is spent against, so the
+# two are genuinely coupled rather than independently sweepable.
 @pytest.mark.parametrize(
     "pacing",
     [

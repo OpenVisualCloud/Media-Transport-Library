@@ -100,7 +100,7 @@ CRASH_EXIT_CODES = (134, 137, 139, 244, 251)  # SIGABRT, SIGKILL, SIGSEGV, DPDK,
 # Controls how many sessions the library places on each scheduler (lcore).
 # Higher quota = fewer cores (denser packing), but risks overloading a core.
 # The unit is one 1080p59 stream's bandwidth (args.c ST_ARG_SCH_SESSION_QUOTA),
-# and a *redundant* session charges one unit per port -- st_rx_video_session.c
+# and a *redundant* session charges one unit per port -- st_rx_video_api.c
 # does `quota_mbs *= ops->num_port` outside the user-quota guard -- so a
 # redundant session costs 2.  The library silently ignores a quota >= 100.
 #

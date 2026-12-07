@@ -61,6 +61,13 @@ typedef unsigned long int nfds_t;
 #define MT_ENABLE_P_SHARED /* default enable PTHREAD_PROCESS_SHARED */
 #endif
 
+/* not exported from libmtl.so, so calls to it inside the library stay direct */
+#ifdef WINDOWSENV
+#define MT_PRIVATE
+#else
+#define MT_PRIVATE __attribute__((visibility("hidden")))
+#endif
+
 static inline int mt_pthread_mutex_init(pthread_mutex_t* mutex,
                                         pthread_mutexattr_t* p_attr) {
 #ifdef MT_ENABLE_P_SHARED

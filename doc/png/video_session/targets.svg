@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 410" width="960" height="410">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f1f1f"/></marker><marker id="arrred" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b5122b"/></marker><marker id="arrgreen" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3a9a2e"/></marker><marker id="arrteal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0e8a8a"/></marker><marker id="arrblue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4f7fb5"/></marker><marker id="arrgray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8a8a8a"/></marker><pattern id="gr" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)"><rect width="7" height="7" fill="#f2f2f2"/><line x1="0" y1="0" x2="0" y2="7" stroke="#aaaaaa" stroke-width="3"/></pattern><pattern id="or" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="7" height="7" fill="#fff1d6"/><line x1="0" y1="0" x2="0" y2="7" stroke="#f5c26b" stroke-width="4"/></pattern><pattern id="hatch" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(45)"><rect width="7" height="7" fill="#f6d3d8"/><line x1="0" y1="0" x2="0" y2="7" stroke="#b5122b" stroke-width="2"/></pattern></defs>
+<rect width="960" height="410" fill="#ffffff"/>
+<text x="20.0" y="28.0" font-size="20" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">Every packet has a target: the time it should leave</text>
+<text x="20.0" y="49.0" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">1080p59.94 on the PTP clock. The packets of a frame are spread over its active time, one per Trs; between frames the stream pauses.</text>
+<line x1="64.7" y1="92.0" x2="64.7" y2="186.0" stroke="#1f1f1f" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="70.7" y="100.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">frame N starts</text>
+<text x="70.7" y="115.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">at N × 16.683 ms</text>
+<line x1="880.3" y1="92.0" x2="880.3" y2="186.0" stroke="#1f1f1f" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="874.3" y="100.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="end" font-weight="bold">frame N+1</text>
+<text x="874.3" y="115.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="end">starts</text>
+<path d="M95.84184362139918,140 L95.84184362139918,134 L878.8462880658435,134 L878.8462880658435,140" fill="none" stroke="#1f1f1f" stroke-width="1"/>
+<text x="487.3" y="128.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">active time: 1080/1125 of the frame time, 16.02 ms</text>
+<rect x="95.8" y="146.0" width="783.0" height="26.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
+<text x="487.3" y="164.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">frame N: 4115 packets, one every Trs = 3.892 µs</text>
+<rect x="911.5" y="146.0" width="18.5" height="26.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
+<line x1="50.0" y1="186.0" x2="930.0" y2="186.0" stroke="#1f1f1f" stroke-width="1.2"/>
+<line x1="64.7" y1="186.0" x2="64.7" y2="191.0" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="64.7" y="204.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">0 ms</text>
+<line x1="260.2" y1="186.0" x2="260.2" y2="191.0" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="260.2" y="204.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">4 ms</text>
+<line x1="455.8" y1="186.0" x2="455.8" y2="191.0" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="455.8" y="204.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">8 ms</text>
+<line x1="651.3" y1="186.0" x2="651.3" y2="191.0" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="651.3" y="204.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">12 ms</text>
+<line x1="846.9" y1="186.0" x2="846.9" y2="191.0" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="846.9" y="204.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">16 ms</text>
+<path d="M64.66666666666667,212 L64.66666666666667,218 L95.84184362139918,218 L95.84184362139918,212" fill="none" stroke="#8a5a00" stroke-width="1.4"/>
+<text x="101.8" y="226.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#8a5a00" text-anchor="start" font-weight="bold">TRoffset: 43/1125 of the frame time, 0.638 ms</text>
+<path d="M878.8462880658435,212 L878.8462880658435,218 L911.4714732510288,218 L911.4714732510288,212" fill="none" stroke="#8a5a00" stroke-width="1.4"/>
+<text x="872.8" y="226.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#8a5a00" text-anchor="end" font-weight="bold">pause between frames: 0.67 ms</text>
+<rect x="110.0" y="262.0" width="740.0" height="136.0" rx="0" fill="#fafafa" stroke="#8a8a8a" stroke-width="1" stroke-dasharray="5 3"/>
+<text x="122.0" y="280.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start" font-weight="bold">Zoom: the first packets of frame N</text>
+<line x1="180.0" y1="352.0" x2="830.0" y2="352.0" stroke="#1f1f1f" stroke-width="1"/>
+<line x1="200.0" y1="300.0" x2="200.0" y2="356.0" stroke="#b5122b" stroke-width="1.6"/>
+<rect x="200.0" y="330.0" width="16.0" height="20.0" rx="0" fill="#b5122b" stroke="none" stroke-width="0"/>
+<text x="208.0" y="372.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">0</text>
+<line x1="282.0" y1="328.0" x2="282.0" y2="356.0" stroke="#1f1f1f" stroke-width="1" stroke-dasharray="3 3"/>
+<rect x="282.0" y="330.0" width="16.0" height="20.0" rx="0" fill="#3a9a2e" stroke="none" stroke-width="0"/>
+<text x="290.0" y="372.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">1</text>
+<line x1="364.0" y1="328.0" x2="364.0" y2="356.0" stroke="#1f1f1f" stroke-width="1" stroke-dasharray="3 3"/>
+<rect x="364.0" y="330.0" width="16.0" height="20.0" rx="0" fill="#3a9a2e" stroke="none" stroke-width="0"/>
+<text x="372.0" y="372.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">2</text>
+<line x1="446.0" y1="328.0" x2="446.0" y2="356.0" stroke="#1f1f1f" stroke-width="1" stroke-dasharray="3 3"/>
+<rect x="446.0" y="330.0" width="16.0" height="20.0" rx="0" fill="#3a9a2e" stroke="none" stroke-width="0"/>
+<text x="454.0" y="372.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">3</text>
+<line x1="528.0" y1="328.0" x2="528.0" y2="356.0" stroke="#1f1f1f" stroke-width="1" stroke-dasharray="3 3"/>
+<rect x="528.0" y="330.0" width="16.0" height="20.0" rx="0" fill="#3a9a2e" stroke="none" stroke-width="0"/>
+<text x="536.0" y="372.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">4</text>
+<line x1="610.0" y1="328.0" x2="610.0" y2="356.0" stroke="#1f1f1f" stroke-width="1" stroke-dasharray="3 3"/>
+<rect x="610.0" y="330.0" width="16.0" height="20.0" rx="0" fill="#3a9a2e" stroke="none" stroke-width="0"/>
+<text x="618.0" y="372.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">5</text>
+<line x1="692.0" y1="328.0" x2="692.0" y2="356.0" stroke="#1f1f1f" stroke-width="1" stroke-dasharray="3 3"/>
+<rect x="692.0" y="330.0" width="16.0" height="20.0" rx="0" fill="#3a9a2e" stroke="none" stroke-width="0"/>
+<text x="700.0" y="372.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">6</text>
+<line x1="774.0" y1="328.0" x2="774.0" y2="356.0" stroke="#1f1f1f" stroke-width="1" stroke-dasharray="3 3"/>
+<rect x="774.0" y="330.0" width="16.0" height="20.0" rx="0" fill="#3a9a2e" stroke="none" stroke-width="0"/>
+<text x="782.0" y="372.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">7</text>
+<text x="176.0" y="372.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="end">packet</text>
+<path d="M200,324 L200,318 L282,318 L282,324" fill="none" stroke="#1f1f1f" stroke-width="1"/>
+<text x="241.0" y="312.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">Trs</text>
+<text x="374.0" y="300.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">packet j's target = packet 0's target + j × Trs</text>
+<text x="374.0" y="318.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#b5122b" text-anchor="start">packet 0's target: the frame start + TRoffset, minus a few Trs sent ahead</text>
+<text x="374.0" y="390.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">the frame's RTP timestamp: packet 0's target on the 90 kHz clock</text>
+</svg>

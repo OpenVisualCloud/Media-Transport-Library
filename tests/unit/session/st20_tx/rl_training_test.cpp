@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: BSD-3-Clause
  * Copyright(c) 2026 Intel Corporation
  *
- * Pins tv_pacing_train() in st_tx_video_session.c: the RL training at session create
+ * Pins tv_pacing_train() in st_tx_video_pacing.c: the RL training at session create
  * fills the queue with a whole ring of pads and keeps it full, and the session then
  * paces packet 0 of the first frames as if that queue were idle. Training traffic still
  * queued at return makes them leave late, behind it.

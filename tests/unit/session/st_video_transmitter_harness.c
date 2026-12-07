@@ -14,6 +14,7 @@
 #include "dev/mt_dev.h"
 #include "mt_main.h"
 #include "st2110/st_tx_video_session.h"
+#include "st2110/st_video_transmitter.h"
 
 #define UT_TRS_MAX_TSC_SCRIPT 64
 #define UT_TRS_NIC_FIFO 8192

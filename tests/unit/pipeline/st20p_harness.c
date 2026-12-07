@@ -22,7 +22,7 @@
  * struct.  Disable USDT to avoid linker references to probe semaphores.
  *
  * The pipeline calls transport-layer st20_rx_* entry points that are
- * also defined for real by st_rx_video_session.c (pulled into this same
+ * also defined for real by st_rx_video_api.c (pulled into this same
  * binary via session/st20_harness.c). Redirect them to distinctly named
  * local stubs at compile time so the two definitions can never collide
  * as global symbols — relying on the linker's multiple-definition

@@ -214,6 +214,7 @@ If the requested number of queues exceeds the maximum allowed by the hardware re
 ### 4.3. ST2110 TX
 
 After receiving a frame from an application, MTL constructs a network packet from the frame in accordance with RFC 4175 <https://datatracker.ietf.org/doc/rfc4175/> and ST2110-21 timing requirement.
+The lesson [How a Video Session Works](development/video_session.md) follows one video frame through the TX and RX session code.
 
 #### 4.3.1. Zero Copy Packet Build
 
@@ -740,7 +741,7 @@ This is fixed in kernel 6.19 by the following patch: [sched/fair: Fix imbalance 
 
 ### 8.2. RTP timestamps of paced video
 
-By default the RTP timestamp of a video frame is the scheduled transmission time of its first packet, `epoch + TR_OFFSET - VRX × TRS` (`transmission_start_time()` in `st_tx_video_session.c`), rounded to the media clock.
+By default the RTP timestamp of a video frame is the scheduled transmission time of its first packet, `epoch + TR_OFFSET - VRX × TRS` (`tv_transmission_start_time()` in `st_tx_video_priv.h`), rounded to the media clock.
 It is the scheduled time, not a measured wire time; no separate latency compensation is applied to the RTP timestamp.
 With the rate limiter, if the library knows the port's shaper, it has the NIC start the first packet at that time: shortly before it, the library queues padding the NIC shaper finishes draining at the scheduled time, then queues the first packet behind it.
 It knows the shaper when it measured (trained) the port's pad interval and knows its burst bucket: 2 KB for a VF on the out-of-tree ice driver MTL requires for rate limiting, or the `rl_burst_size` set for a DPDK-driven ice PF.

@@ -334,7 +334,7 @@ If the idle test above passes before the retry succeeds, the shaper has run idle
 A **late entry** is a pre-arm visit, first or started over, that finds fewer than `trim_pads` pad times left before the target. MTL always rounds the number of pads up, because one pad too few would make packet 0 early.
 With so few pads the cuts cannot take out the whole excess, so the pads end after the target by the **shortfall**, up to one pad, and packet 0 behind them is late by that much.
 
-MTL can still send those pads and packet 0 in one call, a **tail** (`video_trs_rl_tail_burst()`), or it can hold packet 0. The first rule that applies decides:
+MTL can still send those pads and packet 0 in one call, a **tail** (`video_trs_rl_xmit_tail()`), or it can hold packet 0. The first rule that applies decides:
 
 | Rule | Then | Why |
 |---|---|---|
@@ -439,13 +439,13 @@ Either finding prints the `frames fall behind` line. Both checks report overload
 | Topic | Code |
 |---|---|
 | Pacing way selection | `dev_if_select_pacing()` in `lib/src/dev/mt_dev.c` |
-| Training, pad interval | `tv_pacing_train()`, `tv_set_measured_pad_interval()` in `lib/src/st2110/st_tx_video_session.c` |
-| Plan, limit, anchor size, budget | `tv_rl_plan_init()`, `tv_rl_sawtooth_ns()`, `tv_snap_loss_ns()` in `st_tx_video_session.c` |
+| Training, pad interval | `tv_pacing_train()`, `tv_set_measured_pad_interval()` in `lib/src/st2110/st_tx_video_pacing.c` |
+| Plan, limit, anchor size, budget | `tv_rl_plan_init()`, `tv_rl_sawtooth_ns()`, `tv_snap_loss_ns()` in `st_tx_video_pacing.c` |
 | Burst sizing, cuts, constants | `st_tx_video_rl_next_burst()`, `st_tx_video_rl_trim_pads()`, `st_tx_video_rl_pad_size()`, `st_tx_video_rl_pad_ns()`, `ST_TX_VIDEO_RL_PAD_MIN`, `ST_TX_VIDEO_RL_PRE_ARM_PAD`, `ST_TX_VIDEO_RL_FRAME_CHARGE`, `ST_TX_VIDEO_RL_STALL_NS`, `ST_TX_VIDEO_RL_TICK_NS`, `ST_TX_VIDEO_RL_GRID_LATE_MAX_NS`, `ST_TX_VIDEO_RL_WIRE_NS` in `lib/src/st2110/st_tx_video_rl.h` |
-| Pre-arm, stall test, start over, tail, hold | `video_trs_rl_pre_arm()`, `video_trs_pads_end()`, `video_trs_rl_fits()`, `video_trs_rl_pads_drop()`, `video_trs_rl_frame_start()`, `video_trs_rl_tail_burst()`, `_video_trs_rl_tasklet()` in `lib/src/st2110/st_video_transmitter.c` |
+| Pre-arm, stall test, start over, tail, hold | `video_trs_rl_pre_arm()`, `video_trs_pads_end()`, `video_trs_rl_fits()`, `video_trs_rl_pads_drop()`, `video_trs_rl_window_open()`, `video_trs_rl_xmit_tail()`, `video_trs_rl_pace()` in `lib/src/st2110/st_video_transmitter.c` |
 | Release scans, catch-up, reclaim | `video_trs_rl_release()`, `video_trs_rl_pkt0_tsc()`, `video_trs_rl_catch_up()`, `video_trs_rl_reclaim()` in `st_video_transmitter.c` |
 | Queue end, left-out in-frame pads | `video_trs_rl_queue_init()`, `video_trs_rl_queue_full()`, `video_trs_rl_queue_add()`, `video_trs_rl_behind()` in `st_video_transmitter.c` |
-| Check 1, check 2 | `video_trs_vrx_check()`, `tv_stat_log()`; `tv_pacing_lead_visit()`, `tv_behind_err()` |
+| Check 1, check 2 | `video_trs_vrx_check()` in `st_video_transmitter.c`, `tv_stat_log()` in `st_tx_video_stats.c`; `tv_pacing_lead_visit()` in `st_tx_video_build.c`, `tv_behind_err()` in `st_tx_video_stats.c` |
 | Unit tests | `tests/unit/session/st20_tx/`: `rl_anchor_test.cpp`, `rl_stall_contract_test.cpp`, `rl_vrx_faults_test.cpp`, `rl_vrx_detect_test.cpp`, `rl_release_test.cpp`, `rl_idle_cost_test.cpp`, `rl_model_test.cpp`, `rl_pad_size_test.cpp`, `rl_drain_model_test.cpp`, `pacing_test.cpp` |
 | Hardware tests | `tests/integration_tests/noctx/`: `kNoCtxPacingLateMaxNs` in `strategies/st20p_strategies.hpp`, `testcases/st20p_vrx_margin_tests.cpp` |
 

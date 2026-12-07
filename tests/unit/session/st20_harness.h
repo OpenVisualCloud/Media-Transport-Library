@@ -222,7 +222,7 @@ uint64_t ut20_stat_port_lost(const ut20_test_ctx* ctx, enum mtl_session_port por
  *                           cross-port reconstruction NEITHER port is
  *                           credited; the session-wide `stat_frames_received`
  *                           still bumps. See `rv_st20_frame_deliver` in
- *                           `lib/src/st2110/st_rx_video_session.c`.
+ *                           `lib/src/st2110/st_rx_video_handle.c`.
  *   frames_partial[i]     — incremented per-port iff the completed frame
  *                           needed packets from the OTHER port to fill in.
  *                           Together with `port[i].frames` it sums to
