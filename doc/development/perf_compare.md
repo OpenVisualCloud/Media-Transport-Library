@@ -34,6 +34,8 @@ Run the `perf-compare` workflow from the Actions tab, or:
 gh workflow run perf-compare.yml -f ref_a=main -f ref_b=my-branch
 ```
 
+Every input takes the value that the form shows, such as `-f nics=split -f codec=jpegxs`.
+
 By default each build runs 36 sessions of 1080p59 for 4 rounds. A round takes about 7
 to 10 minutes at the default `test_time` of 120 s, plus the builds; the compare job
 stops after 180 minutes. The job summary shows the verdict, and the artifact
@@ -69,8 +71,8 @@ round's logs in `perf_compare/round<N>/`.
 - On the node of each NIC in use, 3 cores for each slot after the first two (§3.1).
 - `bpftrace` on both hosts; optionally a `perf` that counts every event (§4.2) and
   resctrl with L3 allocation (§3.3).
-- Hugepages on the companion, and the perf media (`MEDIA_ASSET_SET=perf`), with
-  `jpegxs` also the planar 1080p clip.
+- Hugepages on the companion, and the perf clip of the video on both hosts, with
+  `jpegxs` the planar 1080p clip; a missing clip fails the case.
 - With `dma`, a DSA on each node in use (§3.5). With `compliance`, `ebu_server` in
   `test_config.yaml`, and `phc2sys` and `tcpdump` on the companion (§4.6).
 
@@ -540,8 +542,7 @@ CNI thread, make the Codec row of CPU by stage. The timed window adds the
    Then:
    1. `task ci:perf-compare -- build` builds A and B (§5.2), and `-- sync` copies them
       to the companion and exports `PERF_COMPARE_SLOTS`;
-   2. `task ci:pytest-setup` prepares the virtualenv and configuration, and
-      `task ci:media-assets -- verify` checks the media;
+   2. `task ci:pytest-setup` prepares the virtualenv and configuration;
    3. `task ci:pytest-run -- perf-compare` runs the case;
    4. always, and first, as a cancelled job leaves these steps 5 minutes,
       `task ci:perf-compare -- clean` removes the units, RDT groups and slot trees on
@@ -562,7 +563,10 @@ and `conf/kahawai.json`. Meanwhile the workflow commit's DPDK and MTL, and with
 watchdog deletes `/usr/local/bin/ffmpeg` when it does not lead into the workspace's
 `.local_install`, during a job too.
 The ICE driver is the workflow commit's, because a kernel module cannot differ by
-process.
+process. RxTxApp comes from the ref's build tree, as older releases have no install
+rule for it, so it keeps the directories meson baked in. It is linked with RUNPATH,
+which the instance's `LD_LIBRARY_PATH` precedes, so a DPDK in such a directory, as
+`/usr/local/lib64`, never replaces the slot's own.
 
 The workflow ref ("Use workflow from") gives the tests and CI scripts, so it must have
 this workflow. `ref_a` and `ref_b` can be any ref with `tests/tools/RxTxApp`, a
