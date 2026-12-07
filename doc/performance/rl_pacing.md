@@ -416,7 +416,7 @@ The return stands in for the doorbell, which rang earlier, so a preemption betwe
 Check 1 does not judge ports without RL, ST 2110-22, or a frame the builder started later than its budget; the last is counted as K.
 It also does not judge a port whose budget comes out at 0 or below, as with a small user `start_vrx`. Such a port logs `leaves no VRX budget, VRX not judged` at session create. A port with a budget above 0 but no room for the budget bound of chapter 15 logs `leaves no stall limit, frames may be flagged`.
 
-**Check 2** (`tv_lead_visit()`, `tv_behind_err()`) runs per scheduler. At each builder visit inside a frame it takes the lead, the next packet's target minus the start of the builder call, and keeps the smallest. It also compares the round with the tightest round budget of the scheduler's sessions, 4 packets × frame time / packets: 4 × 16.68 ms / 4115 = 16.2 µs.
+**Check 2** (`tv_pacing_lead_visit()`, `tv_behind_err()`) runs per scheduler. At each builder visit inside a frame it takes the lead, the next packet's target minus the start of the builder call, and keeps the smallest. It also compares the round with the tightest round budget of the scheduler's sessions, 4 packets × frame time / packets: 4 × 16.68 ms / 4115 = 16.2 µs.
 Either finding prints the `frames fall behind` line. Both checks report overload and do not prevent it: whether a core keeps up depends on all that runs on it. The round is not the load of the core: a thread that may not sleep spins, and its rounds are short while most visits find nothing to send. A round at the budget means that every loop builds a bulk for every session, so no reserve is left.
 
 ### 22. Rules a change must keep
@@ -439,13 +439,13 @@ Either finding prints the `frames fall behind` line. Both checks report overload
 | Topic | Code |
 |---|---|
 | Pacing way selection | `dev_if_select_pacing()` in `lib/src/dev/mt_dev.c` |
-| Training, pad interval | `tv_train_pacing()`, `tv_set_measured_pad_interval()` in `lib/src/st2110/st_tx_video_session.c` |
+| Training, pad interval | `tv_pacing_train()`, `tv_set_measured_pad_interval()` in `lib/src/st2110/st_tx_video_session.c` |
 | Plan, limit, anchor size, budget | `tv_rl_plan_init()`, `tv_rl_sawtooth_ns()`, `tv_snap_loss_ns()` in `st_tx_video_session.c` |
 | Burst sizing, cuts, constants | `st_tx_video_rl_next_burst()`, `st_tx_video_rl_trim_pads()`, `st_tx_video_rl_pad_size()`, `st_tx_video_rl_pad_ns()`, `ST_TX_VIDEO_RL_PAD_MIN`, `ST_TX_VIDEO_RL_PRE_ARM_PAD`, `ST_TX_VIDEO_RL_FRAME_CHARGE`, `ST_TX_VIDEO_RL_STALL_NS`, `ST_TX_VIDEO_RL_TICK_NS`, `ST_TX_VIDEO_RL_GRID_LATE_MAX_NS`, `ST_TX_VIDEO_RL_WIRE_NS` in `lib/src/st2110/st_tx_video_rl.h` |
 | Pre-arm, stall test, start over, tail, hold | `video_trs_rl_pre_arm()`, `video_trs_pads_end()`, `video_trs_rl_fits()`, `video_trs_rl_pads_drop()`, `video_trs_rl_frame_start()`, `video_trs_rl_tail_burst()`, `_video_trs_rl_tasklet()` in `lib/src/st2110/st_video_transmitter.c` |
 | Release scans, catch-up, reclaim | `video_trs_rl_release()`, `video_trs_rl_pkt0_tsc()`, `video_trs_rl_catch_up()`, `video_trs_rl_reclaim()` in `st_video_transmitter.c` |
 | Queue end, left-out in-frame pads | `video_trs_rl_queue_init()`, `video_trs_rl_queue_full()`, `video_trs_rl_queue_add()`, `video_trs_rl_behind()` in `st_video_transmitter.c` |
-| Check 1, check 2 | `video_trs_vrx_check()`, `tv_stat_log()`; `tv_lead_visit()`, `tv_behind_err()` |
+| Check 1, check 2 | `video_trs_vrx_check()`, `tv_stat_log()`; `tv_pacing_lead_visit()`, `tv_behind_err()` |
 | Unit tests | `tests/unit/session/st20_tx/`: `rl_anchor_test.cpp`, `rl_stall_contract_test.cpp`, `rl_vrx_faults_test.cpp`, `rl_vrx_detect_test.cpp`, `rl_release_test.cpp`, `rl_idle_cost_test.cpp`, `rl_model_test.cpp`, `rl_pad_size_test.cpp`, `rl_drain_model_test.cpp`, `pacing_test.cpp` |
 | Hardware tests | `tests/integration_tests/noctx/`: `kNoCtxPacingLateMaxNs` in `strategies/st20p_strategies.hpp`, `testcases/st20p_vrx_margin_tests.cpp` |
 

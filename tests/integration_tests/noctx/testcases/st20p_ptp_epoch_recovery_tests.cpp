@@ -38,7 +38,7 @@ uint64_t EpochRecoveryPtpClockNow(void* priv) {
   return (EpochRecoveryMonotonicNowNs() - start) + offset;
 }
 
-/* Shared repro body: calc_frame_count_since_epoch() (the epoch/onward-gap
+/* Shared repro body: tv_frame_count_since_epoch() (the epoch/onward-gap
  * math under test) runs identically for every st21_tx_pacing_way -- the
  * pacing way only changes how packets are scheduled onto the wire, not how
  * the epoch catch-up gap is computed. Parametrizing over pacing_way confirms

@@ -49,6 +49,7 @@ endif
 
 unit_sources = [
   'common/ut_common.c',
+  'common/ut_fault.c',
   'common/ut_tx_ring.c',
   'common/ut_tx_ring_test.cpp',
   'common/mt_bitmap_harness.c',
@@ -159,7 +160,9 @@ unit_sources = [
   'session/st20/rx_hdr_split_test.cpp',
   'session/st20/rx_rtp_check_test.cpp',
   'session/st20/rx_edge_test.cpp',
+  'session/st20/rx_attach_fault_test.cpp',
   'session/st20_tx_harness.c',
+  'session/st20_tx/attach_fault_test.cpp',
   'session/st20_tx/epoch_test.cpp',
   'session/st20_tx/interlaced_field_epoch_test.cpp',
   'session/st20_tx/pacing_test.cpp',

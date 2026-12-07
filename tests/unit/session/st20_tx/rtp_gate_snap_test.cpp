@@ -153,7 +153,7 @@ TEST_F(St20TxRtpGateSnapTest, ExactUserPacingRejectsOneNanosecondShortLeadTime) 
 
 TEST_F(St20TxRtpGateSnapTest, EpochDerivedStartTimeSnapsEvenWithExactUserPacingEnabled) {
   /* EXACT_USER_PACING is enabled but the app supplied no timestamp, so
-   * tv_sync_pacing() falls back to the epoch-derived start time -- the same
+   * tv_pacing_sync() falls back to the epoch-derived start time -- the same
    * source as the no-flag path, and equally in need of the media-clock snap.
    * Gating the snap on the flag alone instead of "flag AND a timestamp was
    * actually supplied" would skip it here and leave up to half a tick between

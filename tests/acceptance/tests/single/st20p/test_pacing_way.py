@@ -14,7 +14,7 @@ from mtl_engine.media_files import parse_fps_to_pformat, yuv_files
 pytestmark = [pytest.mark.verified, pytest.mark.nightly, pytest.mark.tx_side]
 
 # LS is excluded from the load sweep: both SD assets are interlaced, so it
-# would confound field handling with load, and tv_train_pacing() rejects SD for
+# would confound field handling with load, and tv_pacing_train() rejects SD for
 # RL regardless. test_st20p_pacing_way_sd_downgrade covers it directly.
 LOAD_KEYS = ("i720p59", "i1080p59", "i2160p59", "i2160p119", "i4320p29")
 CORE_KEYS = ("i1080p59", "i2160p59", "i2160p119")

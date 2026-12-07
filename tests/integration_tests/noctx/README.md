@@ -134,7 +134,7 @@ values with `st20p_tx_get_pacing_params()` rather than hardcoding them. At
   library computes it (`st20pEpochTaiNs()`).
 - **Launch target.** ST20 packet 0 of epoch `k` is aimed at
   `k·T + TR_offset − VRX·trs` snapped to the nearest 90 kHz tick
-  (`st20pRoundedLaunchNs()`, as `tv_sync_pacing()` does), later packets
+  (`st20pRoundedLaunchNs()`, as `tv_pacing_sync()` does), later packets
   `+i·trs`. The snap moves the launch by a format-dependent −5.56..+5.56 µs:
   −2.67 µs at 1080p25, −1.34 µs at 1080p50, +4.63 µs at 1080p60, and frame by
   frame at 59.94. The RTP timestamp is that tick, so packet 0 is aimed at the

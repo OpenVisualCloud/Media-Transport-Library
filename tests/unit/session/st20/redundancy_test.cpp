@@ -157,7 +157,7 @@ TEST_F(St20RxRedundancyTest, MismatchedTimestampsNoMerge) {
 }
 
 /* Late R duplicate of a completed frame: must hit the
- * `exist_ts && !slot->frame` fast-path and count as redundant, not as
+ * `slot && !slot->frame` fast-path and count as redundant, not as
  * no_slot or as bitmap dups against an unrelated slot. */
 TEST_F(St20RxRedundancyTest, LateRDuplicateOfCompletedFrameIsRedundant) {
   feed_full(1000, MTL_SESSION_PORT_P);
@@ -174,7 +174,7 @@ TEST_F(St20RxRedundancyTest, LateRDuplicateOfCompletedFrameIsRedundant) {
  * Per-port frame accounting (frame-mode ST20).
  *
  * Contract for every completed frame in a redundant (num_port == 2) session
- * — see `rv_frame_notify` in `lib/src/st2110/st_rx_video_session.c`:
+ * — see `rv_st20_frame_deliver` in `lib/src/st2110/st_rx_video_session.c`:
  *
  *   stat_frames_received      : always +1
  *   port[i].frames             : +1 IFF this port delivered every pkt of the

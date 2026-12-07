@@ -248,6 +248,10 @@ int st_tx_dest_info_check(struct st_tx_dest_info* src, int num_ports);
 
 int st_rx_source_info_check(struct st_rx_source_info* src, int num_ports);
 
+/* the IOVA of each hugepage of the frame's size bytes, for a DMA in IOVA PA mode */
+int st_frame_trans_init_page_table(struct st_frame_trans* frame, size_t size,
+                                   int socket_id, int s_idx);
+
 int st_frame_trans_uinit(struct st_frame_trans* frame, void* device);
 
 int st_vsync_calculate(struct mtl_main_impl* impl, struct st_vsync_info* vsync);

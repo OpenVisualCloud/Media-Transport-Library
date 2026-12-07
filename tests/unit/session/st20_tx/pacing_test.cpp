@@ -2,10 +2,10 @@
  * Copyright(c) 2026 Intel Corporation
  *
  * Pins three things in st_tx_video_session.c:
- *  1. The cursor-derivation math in `tv_sync_pacing()`: normal tsc/ptp cursor
+ *  1. The cursor-derivation math in `tv_pacing_sync()`: normal tsc/ptp cursor
  *     derivation, the ST20_TX_FLAG_EXACT_USER_PACING bypass, and the negative
  *     time_to_tx_ns clamp.
- *  2. `tv_update_rtp_time_stamp()`'s contract that the TAI instant it returns
+ *  2. `tv_pacing_rtp_stamp()`'s contract that the TAI instant it returns
  *     (reported to the app as frame->timestamp / frame->tx_st22_meta.timestamp)
  *     always reconstructs frame->rtp_timestamp via st10_tai_to_media_clk(),
  *     across USER_TIMESTAMP, RTP_TIMESTAMP_EPOCH, rtp_timestamp_delta_us, and
@@ -14,9 +14,9 @@
  *     instant must track whichever basis actually produced
  *     frame->rtp_timestamp, not unconditionally `pacing->ptp_time_cursor`, or
  *     the two fields would silently disagree.
- *  3. User pacing range rules: `tv_sync_pacing()` refuses a non-EXACT start more
+ *  3. User pacing range rules: `tv_pacing_sync()` refuses a non-EXACT start more
  *     than 1 s ahead (counted in stat_error_user_timestamp, default pacing used),
- *     and `calc_frame_count_since_epoch()` skips the onward-range resync while a
+ *     and `tv_frame_count_since_epoch()` skips the onward-range resync while a
  *     user start up to 1 s ahead is held, but not after a PTP step back.
  *
  * Build: meson setup build_unit -Denable_unit_tests=true && ninja -C build_unit
@@ -89,7 +89,7 @@ TEST_F(St20TxSyncPacingTest, NormalCursorDerivation) {
 
   EXPECT_EQ(ut_txv_cur_epochs(ctx_), kCurrentEpoch);
   /* tr_offset - vrx * trs (800ns) is less than half a 90kHz tick (~5555ns),
-   * so tv_sync_pacing()'s media-clock snap rounds it back down to kCurrentTai. */
+   * so tv_pacing_sync()'s media-clock snap rounds it back down to kCurrentTai. */
   EXPECT_EQ(ut_txv_ptp_time_cursor(ctx_), kCurrentTai);
   EXPECT_EQ(ut_txv_tsc_time_cursor(ctx_), kCurrentTsc);
   EXPECT_EQ(ut_txv_tsc_time_frame_start(ctx_), kCurrentTsc);
@@ -180,9 +180,9 @@ TEST_F(St20TxSyncPacingTest, FrameTaskletUserPacingAlignsFirstPacketTarget) {
 }
 
 // USER_PACING + USER_TIMESTAMP with a TAI timestamp that does not land on an
-// epoch boundary. kTargetTai (mid-frame) makes tv_sync_pacing() align the
+// epoch boundary. kTargetTai (mid-frame) makes tv_pacing_sync() align the
 // actual TX instant (packet_ptp) to the next epoch, kAlignedTargetTai -- but
-// tv_update_rtp_time_stamp()'s USER_TIMESTAMP branch must still derive
+// tv_pacing_rtp_stamp()'s USER_TIMESTAMP branch must still derive
 // frame->rtp_timestamp from the raw, unaligned kTargetTai the app supplied
 // (that IS the documented USER_TIMESTAMP contract: "assign the rtp timestamp
 // to the value of timestamp"). If frame->timestamp were instead hardcoded to
@@ -207,7 +207,7 @@ TEST_F(St20TxSyncPacingTest, FrameTaskletUserTimestampReportsRtpConsistentTai) {
   // changes what gets reported, never the actual pacing decision.
   EXPECT_EQ(packet_ptp, kAlignedTargetTai);
   // Reported frame->timestamp is the same raw instant the RTP timestamp came
-  // from, not the aligned instant tv_sync_pacing() actually scheduled.
+  // from, not the aligned instant tv_pacing_sync() actually scheduled.
   EXPECT_EQ(ut_txv_notify_frame_done_timestamp(ctx_), kTargetTai);
   EXPECT_EQ(ut_txv_notify_frame_done_rtp_timestamp(ctx_),
             st10_tai_to_media_clk(kTargetTai, ST10_VIDEO_SAMPLING_RATE_90K));
@@ -220,7 +220,7 @@ TEST_F(St20TxSyncPacingTest, FrameTaskletUserTimestampReportsRtpConsistentTai) {
          "TAI instant reported in frame->timestamp";
 }
 
-// The non-USER_TIMESTAMP branch of tv_update_rtp_time_stamp() computes
+// The non-USER_TIMESTAMP branch of tv_pacing_rtp_stamp() computes
 // tai_for_rtp_ts (epoch or ptp_time_cursor, per RTP_TIMESTAMP_EPOCH) and feeds
 // it into st10_tai_to_media_clk() to get frame->rtp_timestamp, so that same
 // tai_for_rtp_ts -- not pacing->ptp_time_cursor -- must be what gets reported
@@ -292,7 +292,7 @@ TEST_F(St20TxSyncPacingTest, FrameTaskletRtpTimestampDeltaReportsRtpConsistentTa
 // In the USER_TIMESTAMP branch, when the app's timestamp arrives as
 // ST10_TIMESTAMP_FMT_MEDIA_CLK (a documented valid input, see
 // include/st20_api.h), the raw 32-bit tick count is unwrapped against
-// pacing->ptp_time_cursor (the anchor tv_sync_pacing() just computed) rather
+// pacing->ptp_time_cursor (the anchor tv_pacing_sync() just computed) rather
 // than expanded from zero, so the reported TAI instant lands near the
 // session's real clock instead of near the MEDIA_CLK epoch.
 // kMediaClockTimestamp=990 ticks is exactly 11ms -- deliberately the *next*
@@ -458,7 +458,7 @@ TEST_F(St20TxSyncPacingTest, UpdateRtpTimeStampMediaClkZeroSamplingRateDoesNotCr
 }
 
 // tv_st22_frame_begin() (compressed video) has its own, separate call site that
-// assigns frame->tx_st22_meta.timestamp from tv_update_rtp_time_stamp()'s
+// assigns frame->tx_st22_meta.timestamp from tv_pacing_rtp_stamp()'s
 // return value -- same shared function as tv_st20_frame_begin(), but a distinct
 // line of production code. This repeats the USER_TIMESTAMP + mid-frame TAI
 // scenario from the first test above through that call site, so a regression
@@ -904,7 +904,7 @@ TEST_F(St20TxSyncPacingTest, RtpLevelExactUserPacingWithZeroRequiredTaiNeverFlag
   ASSERT_EQ(ut_txv_sync_pacing(ctx_, /*required_tai=*/0), 0);
 
   EXPECT_EQ(ut_txv_stat_error_user_timestamp(ctx_), 0u)
-      << "tv_sync_pacing() alone (the RTP-level call path) must never flag "
+      << "tv_pacing_sync() alone (the RTP-level call path) must never flag "
          "stat_error_user_timestamp regardless of EXACT_USER_PACING";
   EXPECT_EQ(ut_txv_stat_epoch_onward(ctx_), 0u);
   EXPECT_EQ(ut_txv_stat_epoch_drop(ctx_), 0u);
@@ -1702,7 +1702,7 @@ class St20TxPreFillSnap : public ::testing::Test {
     return (long double)EpochTai(epoch) + ut_txv_pacing_tr_offset(ctx_) -
            ut_txv_pacing_vrx(ctx_) * ut_txv_pacing_trs(ctx_);
   }
-  /* packet 0's target of the frame tv_sync_pacing() schedules for epoch, -1 on error */
+  /* packet 0's target of the frame tv_pacing_sync() schedules for epoch, -1 on error */
   long double FirstTarget(uint64_t epoch) {
     ut_txv_set_cur_epochs(ctx_, epoch - 1);
     ut_txv_set_mock_ptp_time(ctx_, EpochTai(epoch - 1));

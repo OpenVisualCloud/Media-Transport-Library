@@ -548,7 +548,7 @@ TEST_F(St20RxStatsWideTest, FinalSlotDeficitChargedAtDetach) {
 
 /* Known, tolerated limitation: a same-wire duplicate/retransmit of an
  * already-received packet inflates pkts_recv_per_port, so the expected <= recv
- * guard in rv_slot_account_per_port_loss zeroes the genuine per-port deficit.
+ * guard in rv_slot_charge_loss zeroes the genuine per-port deficit.
  * This is accepted to keep the redundant common-path twin credit correct
  * (unconditional ++ on the bitmap-set branch) and the per-packet handler cheap;
  * the precise fix would need per-port per-index delivery tracking. This test

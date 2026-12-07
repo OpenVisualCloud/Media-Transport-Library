@@ -111,7 +111,7 @@ class St20RxBaseTest : public ::testing::Test {
   }
 
   /* Finalise the frame(s) under test by rotating the slot window through the
-   * real rv_slot_by_tmstamp recycle path: with redundancy slot_max==2, two
+   * real rv_slots_open recycle path: with redundancy slot_max==2, two
    * fresh fully-redundant (zero-deficit) frames evict the slots under test and
    * charge any deferred per-port loss. Read per-port loss AFTER calling this. */
   void flush() {

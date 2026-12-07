@@ -292,7 +292,7 @@ TEST(St20TxLead, ALeadBelowZeroWithoutDropsStillNamesTheSchedulerBesideADropping
   ut_txv_destroy(starved);
 }
 
-/* a frame tv_sync_pacing() timed past the TSC range has its cursor saturated to
+/* a frame tv_pacing_sync() timed past the TSC range has its cursor saturated to
  * UINT64_MAX: its next pkt is not due, so no lead below 0 */
 TEST(St20TxLead, ASaturatedCursorMeasuresNoLeadBelowZero) {
   ASSERT_EQ(0, ut_txv_init());

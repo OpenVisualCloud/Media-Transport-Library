@@ -371,7 +371,7 @@ static int tx_audio_session_sync_pacing(struct mtl_main_impl* impl,
 
 /* Returns the TAI instant frame->rtp_timestamp was derived from, for the
  * caller to report as frame->ta_meta.timestamp -- mirrors
- * tv_update_rtp_time_stamp() in st_tx_video_session.c. required_tai is the
+ * tv_pacing_rtp_stamp() in st_tx_video_session.c. required_tai is the
  * value tx_audio_session_sync_pacing() was just called with: when nonzero,
  * that call advanced pacing->ptp_time_cursor to required_tai + trs to seed
  * the next packet, so required_tai (not the now-advanced cursor) is the

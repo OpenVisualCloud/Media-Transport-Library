@@ -2,7 +2,7 @@
  * Copyright(c) 2026 Intel Corporation
  *
  * Pins the interlaced field/frame-grid schedule of an ST 2110-20 TX session
- * (`tv_sync_pacing()` in st_tx_video_session.c): pacing->frame_time is one FIELD
+ * (`tv_pacing_sync()` in st_tx_video_session.c): pacing->frame_time is one FIELD
  * period, so the ST 2110-21:2022 6.2 frame grid is every second epoch slot -- an
  * even slot carries a first field, an odd one a second. Also pins that MTL adds
  * no further T_LINE/2 term to second fields. Reasoning in doc/design.md 6.6.
@@ -191,7 +191,7 @@ TEST_F(St20TxInterlacedFieldEpochTest, ResyncToRealTimeRestoresFieldParity) {
 /* An ST20 RTP-level session carries its F bit where struct st20_rfc4175_rtp_hdr
  * reads it and MTL still owns the pacing, so it gets the same alignment as frame
  * level. Driven through the real builders, for both parities, so the F-bit
- * extraction feeding tv_sync_pacing() is itself covered. */
+ * extraction feeding tv_pacing_sync() is itself covered. */
 TEST_F(St20TxInterlacedFieldEpochTest, St20RtpLevelSessionIsAlignedFromTheFBit) {
   for (bool tx_no_chain : {true, false}) {
     for (bool second_field : {false, true}) {

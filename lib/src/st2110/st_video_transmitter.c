@@ -167,7 +167,7 @@ static __rte_always_inline void video_trs_drop_dummy(struct st_tx_video_session_
                                                      struct rte_mbuf** pkts,
                                                      unsigned int n) {
   rte_pktmbuf_free_bulk(pkts, n);
-  s->stat_pkts_burst_dummy += n;
+  s->stat_pkts_burst_dummy = (int)(s->stat_pkts_burst_dummy + n);
 }
 
 static __rte_always_inline bool video_trs_ring_empty(struct rte_ring* ring,
@@ -257,6 +257,12 @@ static inline void video_trs_rl_queue_add(struct st_tx_video_session_impl* s,
     q->end_tsc += bytes * q->byte_q16 >> 16;
 }
 
+/* st22 has no VRX to keep: no reclaim, refusal, catch-up or packet 0 scans on its RL */
+static __rte_always_inline bool video_trs_rl_plain(
+    const struct st_tx_video_session_impl* s) {
+  return s->s_type == MT_ST22_HANDLE_TX_VIDEO;
+}
+
 /* Counts the tx_bursts of an RL port against the rs batches the wire makes done: the PMD
  * frees the oldest done batch in a tx_burst, an empty one too, while more than 2 batches
  * are in use. A batch holds at least rs_thresh / 2 pkts, so one is done at most each
@@ -271,7 +277,7 @@ static inline void video_trs_rl_reclaim(struct mtl_main_impl* impl,
   if (now < next) return;
   enum mtl_port port = mt_port_logic2phy(s->port_maps, s_port);
   uint16_t rs = mt_if_tx_reclaim_rs_thresh(impl, port);
-  if (!rs || s->s_type == MT_ST22_HANDLE_TX_VIDEO) return;
+  if (!rs || video_trs_rl_plain(s)) return;
   if (idle_tsc) mt_txq_reclaim(s->queue[s_port]);
   uint64_t batch_ns = s->trs_reclaim_batch_ns[s_port];
   if (!batch_ns) {
@@ -295,7 +301,7 @@ static inline void video_trs_rl_reclaim_idle(struct mtl_main_impl* impl,
                                              struct st_tx_video_session_impl* s,
                                              enum mtl_session_port s_port) {
   enum mtl_port port = mt_port_logic2phy(s->port_maps, s_port);
-  if (mt_if_tx_reclaim_rs_thresh(impl, port) && s->s_type != MT_ST22_HANDLE_TX_VIDEO)
+  if (mt_if_tx_reclaim_rs_thresh(impl, port) && !video_trs_rl_plain(s))
     video_trs_rl_reclaim(impl, s, s_port, mt_get_tsc(impl));
 }
 
@@ -456,7 +462,7 @@ static inline void video_trs_pkts_sent(struct mtl_main_impl* impl,
   if (!tx) return;
   if (p->frame) {
     s->trs_frame_started[s_port] = p->frame;
-    st20_frame_tx_start(impl, s, s_port, p->frame);
+    tv_frame_tx_start(impl, s, s_port, p->frame);
   }
   video_trs_sent_stats(s, s_port, p->queued_bytes, pkts, nb_pkts, tx);
 }
@@ -486,7 +492,7 @@ static __rte_noinline uint16_t video_trs_xmit_up(struct mtl_main_impl* impl,
 
   if (0 == pkt_idx) {
     s->trs_frame_started[s_port] = frame;
-    if (frame) st20_frame_tx_start(impl, s, s_port, frame);
+    if (frame) tv_frame_tx_start(impl, s, s_port, frame);
   }
 
   video_trs_sent_stats(s, s_port, queued_bytes, tx_pkts, nb_pkts, tx);
@@ -494,7 +500,7 @@ static __rte_noinline uint16_t video_trs_xmit_up(struct mtl_main_impl* impl,
 }
 
 /* sends pkts of a TSC, PTP or TSN port, or drops them while the link is down; packet 0
- * starts its frame (st20_frame_tx_start()), RTCP buffers them, the port counts them */
+ * starts its frame (tv_frame_tx_start()), RTCP buffers them, the port counts them */
 static __rte_always_inline uint16_t video_trs_xmit(struct mtl_main_impl* impl,
                                                    struct st_tx_video_session_impl* s,
                                                    enum mtl_session_port s_port,
@@ -624,8 +630,7 @@ static inline bool video_trs_rl_refused(const struct st_tx_video_session_impl* s
   int ret = s->stat_trs_ret_code[s_port];
   if (ret != -STI_RLTRS_BURST_INFLIGHT_FAIL && ret != -STI_RLTRS_BURST_PAD_INFLIGHT_FAIL)
     return false;
-  if (s->pacing_way[s_port] != ST21_TX_PACING_WAY_RL ||
-      s->s_type == MT_ST22_HANDLE_TX_VIDEO ||
+  if (s->pacing_way[s_port] != ST21_TX_PACING_WAY_RL || video_trs_rl_plain(s) ||
       s->rl_state[s_port] != ST_TX_VIDEO_RL_STATE_IDLE || s->trs_target_tsc[s_port] ||
       !s->trs_inflight_num[s_port])
     return false;
@@ -1251,7 +1256,7 @@ static int video_trs_rl_pace(struct mtl_main_impl* impl,
     return tasklet_ret;
   /* past the pkts ahead of packet 0, which video_trs_rl_pkt0_wait() sent */
   int pos = ((unsigned int)n == bulk) ? 0 : n;
-  video_trs_rl_send_bulk(impl, s, s_port, &pkts[pos], bulk - pos, false);
+  video_trs_rl_send_bulk(impl, s, s_port, &pkts[pos], (int)(bulk - pos), false);
   return video_trs_ret(s, s_port, 1, MTL_TASKLET_HAS_PENDING);
 }
 
@@ -1443,7 +1448,7 @@ static __rte_always_inline int video_trs_pace(struct mtl_main_impl* impl,
   struct rte_mbuf* pkts[ST_SESSION_MAX_BULK] = {NULL};
   if (video_trs_ring_empty(s->ring[s_port], pkts, bulk))
     return video_trs_ret(s, s_port, -STI_TSCTRS_DEQUEUE_FAIL, MTL_TASKLET_ALL_DONE);
-  int n = video_trs_valid_bulk(s, s_port, &pkts, bulk);
+  int n = (int)video_trs_valid_bulk(s, s_port, &pkts, bulk);
   bool begins = video_trs_starts_frame(pkts, n);
   bool paced = way->clock && (!way->pkt0_only || begins);
   uint64_t now = paced ? way->clock(impl) : 0;
@@ -1532,13 +1537,10 @@ static int video_trs_tsn_burst(struct mtl_main_impl* impl,
 }
 
 /* The target of the packet 0 an RL port holds, or keeps while its pre-arm waits to start
- * over, 0 if none. st22 keeps main's RL path: its hold, which only its own visit
- * releases, no catch-up, no reclaim, and no refusal that blocks other ports. */
+ * over; 0 if none, or for st22, whose hold only its own visit releases. */
 static inline uint64_t video_trs_rl_pkt0_tsc(const struct st_tx_video_session_impl* s,
                                              int s_port) {
-  if (s->pacing_way[s_port] != ST21_TX_PACING_WAY_RL ||
-      s->s_type == MT_ST22_HANDLE_TX_VIDEO)
-    return 0;
+  if (s->pacing_way[s_port] != ST21_TX_PACING_WAY_RL || video_trs_rl_plain(s)) return 0;
   /* trs_rl_pads_end is 0 from the dequeue of packet 0 to its first pad */
   if (s->rl_state[s_port] == ST_TX_VIDEO_RL_STATE_WAIT_WARMUP &&
       !s->trs_rl_pads_end[s_port])
@@ -1613,8 +1615,8 @@ static bool video_trs_rl_short(struct mtl_main_impl* impl,
   if (s->tx_link[s_port].down || s->trs_link_resume_tsc[s_port]) return false;
   if (s->pacing_way[s_port] != ST21_TX_PACING_WAY_RL || s->stat_trs_ret_code[s_port] <= 0)
     return false;
-  if (s->s_type == MT_ST22_HANDLE_TX_VIDEO ||
-      s->rl_state[s_port] != ST_TX_VIDEO_RL_STATE_IDLE || s->trs_target_tsc[s_port])
+  if (video_trs_rl_plain(s) || s->rl_state[s_port] != ST_TX_VIDEO_RL_STATE_IDLE ||
+      s->trs_target_tsc[s_port])
     return false;
   if (!s->trs_inflight_num[s_port] && !s->trs_inflight_num2[s_port] &&
       !s->trs_pad_inflight_num[s_port] && rte_ring_empty(s->ring[s_port]))
@@ -1678,10 +1680,7 @@ static __rte_always_inline int video_trs_rl_release_due(
 static __rte_always_inline void video_trs_rl_visited(
     struct mtl_main_impl* impl, struct st_video_transmitter_impl* trs,
     struct st_tx_video_session_impl* s, int s_port, bool* catch_up, uint64_t* near_tsc) {
-  /* st22 keeps main's RL path: no catch-up, near_tsc or scan target */
-  if (s->pacing_way[s_port] != ST21_TX_PACING_WAY_RL ||
-      s->s_type == MT_ST22_HANDLE_TX_VIDEO)
-    return;
+  if (s->pacing_way[s_port] != ST21_TX_PACING_WAY_RL || video_trs_rl_plain(s)) return;
   *catch_up |= video_trs_rl_short(impl, s, s_port);
   uint64_t target = s->trs_target_tsc[s_port];
   if (!target) return;
@@ -1702,7 +1701,7 @@ static __rte_always_inline int video_trs_session_visit(
     if (!s->queue[s_port]) continue;
     if (s->tx_queue_recovery_pending[s_port]) {
       s->tx_queue_recovery_pending[s_port] = false;
-      st20_tx_queue_fatal_error(impl, s, s_port);
+      tv_queue_fatal_error(impl, s, s_port);
       if (!s->active) break;
       continue;
     }

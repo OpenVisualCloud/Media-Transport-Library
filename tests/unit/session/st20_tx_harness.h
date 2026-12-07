@@ -4,7 +4,7 @@
  * C harness API for the ST 2110-20 (video) TX epoch/pacing math unit tests.
  *
  * Wraps a single `st_tx_video_session_impl` and exposes thin wrappers over
- * the file-local `calc_frame_count_since_epoch()` and `tv_sync_pacing()`.
+ * the file-local `tv_frame_count_since_epoch()` and `tv_pacing_sync()`.
  * Both mocked time sources (PTP and TSC) are fully controllable so tests can
  * hit exact boundary values deterministically. All MTL internal types are
  * kept opaque so the C++ test layer never includes libmtl headers.
@@ -63,7 +63,7 @@ void ut_txv_set_interlaced(ut_txv_ctx* ctx, bool enable);
  * st22_info stays NULL, which is what distinguishes it from ST22 frame level and
  * makes its field parity unreadable. */
 void ut_txv_set_st22_rtp_level(ut_txv_ctx* ctx, bool enable);
-/* s->second_field -- the parity tv_init_next_meta() hands the NEXT frame. The
+/* s->second_field -- the parity tv_st20_frame_init_meta() hands the NEXT frame. The
  * tasklet paths read it from there, and production flips it after each frame. */
 void ut_txv_set_second_field(ut_txv_ctx* ctx, bool second_field);
 /* Toggle ST20_TX_FLAG_EXACT_USER_PACING on the session's ops.flags. */
@@ -72,7 +72,7 @@ void ut_txv_set_exact_user_pacing(ut_txv_ctx* ctx, bool enable);
 void ut_txv_set_user_pacing(ut_txv_ctx* ctx, bool enable);
 /* Toggle ST20_TX_FLAG_USER_TIMESTAMP on the session's ops.flags: the RTP
  * timestamp is taken verbatim from the app-supplied timestamp instead of the
- * pacing-scheduled instant. Selects the branch of tv_update_rtp_time_stamp()
+ * pacing-scheduled instant. Selects the branch of tv_pacing_rtp_stamp()
  * whose returned "reporting" TAI instant must match the RTP timestamp it
  * derived. */
 void ut_txv_set_user_timestamp(ut_txv_ctx* ctx, bool enable);
@@ -89,10 +89,10 @@ void ut_txv_set_rtp_timestamp_delta_us(ut_txv_ctx* ctx, int32_t delta_us);
 /* Media (RTP) sampling clock rate, e.g. 90000 for video. */
 void ut_txv_set_sampling_clock_rate(ut_txv_ctx* ctx, uint32_t sampling_rate);
 /* Real TAI wall-clock cursor used as the source time for the non-user-
- * timestamp RTP derivation path in tv_update_rtp_time_stamp(). */
+ * timestamp RTP derivation path in tv_pacing_rtp_stamp(). */
 void ut_txv_set_ptp_time_cursor(ut_txv_ctx* ctx, uint64_t tai_ns);
 
-/* Mocked time sources consumed by tv_sync_pacing() via mt_get_ptp_time()/
+/* Mocked time sources consumed by tv_pacing_sync() via mt_get_ptp_time()/
  * mt_get_tsc(). Take effect immediately; no auto-advance between calls. */
 void ut_txv_set_mock_ptp_time(ut_txv_ctx* ctx, uint64_t ptp_ns);
 void ut_txv_set_mock_tsc_time(ut_txv_ctx* ctx, uint64_t tsc_ns);
@@ -119,7 +119,7 @@ struct ut_txv_stamps {
 /* Drives tv_build_st20_burst() over one copy-mode frame of total_pkts pkts, bulk pkts a
  * build, on num_port session ports. ways[] holds the pacing way of all
  * MTL_SESSION_PORT_MAX ports, used or not; NULL keeps the ways and stamping rule the
- * session has. The cursors start where tv_sync_pacing()
+ * session has. The cursors start where tv_pacing_sync()
  * puts them for the mocked clocks; the mock TSC then advances build_ns after each
  * build. Returns the pkts each port got, dummies included, < 0 on failure. */
 int ut_txv_run_frame_stamps(ut_txv_ctx* ctx, const enum st21_tx_pacing_way* ways,
@@ -146,7 +146,7 @@ void ut_txv_set_visit_lag_ns(ut_txv_ctx* ctx, uint64_t lag_ns);
 void ut_txv_set_visit_lines_ns(ut_txv_ctx* ctx, uint64_t lines_ns);
 /* Drives tv_build_rtp_burst() with one app packet whose st20_rfc4175_rtp_hdr row
  * number carries the given field parity, so the production builders' F-bit
- * extraction is what tv_sync_pacing() is told. tx_no_chain selects tv_build_rtp()
+ * extraction is what tv_pacing_sync() is told. tx_no_chain selects tv_build_rtp()
  * over tv_build_rtp_chain(). Sets ops.type to ST20_TYPE_RTP_LEVEL; combine with
  * ut_txv_set_st22_rtp_level() for the ST22 shape. Outputs pacing->cur_epochs, and
  * fails if no packet reached the TX ring. Returns 0 on success. */
@@ -478,7 +478,7 @@ void ut_txv_set_random_src_port(ut_txv_ctx* ctx, bool enable);
 int ut_txv_update_dst(ut_txv_ctx* ctx, uint16_t udp_src_port, uint16_t created_src_port,
                       uint16_t new_udp_port, uint16_t* hdr_src_port,
                       uint16_t* hdr_dst_port);
-/* Drives tv_update_rtp_time_stamp() directly with the pacing state set up
+/* Drives tv_pacing_rtp_stamp() directly with the pacing state set up
  * above (ptp_time_cursor, sampling_clock_rate). Returns the TAI the RTP timestamp
  * was derived from. */
 uint64_t ut_txv_update_rtp_time_stamp(ut_txv_ctx* ctx, enum st10_timestamp_fmt tfmt,
@@ -489,7 +489,7 @@ uint64_t ut_txv_update_rtp_time_stamp(ut_txv_ctx* ctx, enum st10_timestamp_fmt t
  * ut_txv_pacing_tr_offset() below. */
 int ut_txv_init_pacing(ut_txv_ctx* ctx, uint32_t height, bool interlaced,
                        enum st_fps fps);
-/* tv_train_pacing() of a one-port 1080p59.94 RL session without a pre-train result,
+/* tv_pacing_train() of a one-port 1080p59.94 RL session without a pre-train result,
  * GPM_SL or BPM, against an RL queue of nb_tx_desc descriptors draining a NORMAL pad in
  * pad_ns and any other by its bytes. */
 int ut_txv_train_rl_pacing(ut_txv_ctx* ctx, uint16_t nb_tx_desc, long double pad_ns,
@@ -501,7 +501,7 @@ int ut_txv_init_frame(ut_txv_ctx* ctx, enum st20_packing packing, enum st20_fmt 
 /* Pkts of that session's frame, as tv_build_st20() builds them, whose training pad
  * differs from them in bytes. */
 int ut_txv_mis_sized_pads(ut_txv_ctx* ctx);
-/* tv_train_pacing() of the ut_txv_init_frame() GPM_SL session of fmt at fps, against the
+/* tv_pacing_train() of the ut_txv_init_frame() GPM_SL session of fmt at fps, against the
  * same RL queue mock as ut_txv_train_rl_pacing(): a NORMAL pad drains in pad_trs of a
  * trs, any other pad by its bytes. */
 int ut_txv_train_rl_gpm_sl(ut_txv_ctx* ctx, enum st20_fmt fmt, uint32_t width,
@@ -557,7 +557,7 @@ int ut_txv_init_trim_pads(ut_txv_ctx* ctx, enum st21_tx_pacing_way way,
                           uint32_t normal_size, uint32_t lens[3]);
 /* Drives the real tv_init_pacing() for a GPM RL session of ut_txv_set_rl_format() on
  * num_port ports, each with its RL queue (port i on physical port i, an iavf VF unless
- * ut_txv_set_ice_pf() made it an ice PF). tv_train_pacing() resolves pad_interval without
+ * ut_txv_set_ice_pf() made it an ice PF). tv_pacing_train() resolves pad_interval without
  * the NIC: from user_pad_interval when non-zero, else the static table when static_pad,
  * else the pre-train result trained_pad_interval[port]; a port without one (0) trains,
  * which ut_txv_set_ptp_wait_ret() can make fail. */
@@ -576,7 +576,7 @@ void ut_txv_set_rl_layout(ut_txv_ctx* ctx, enum st20_packing packing, enum st20_
 void ut_txv_set_rl_queue_bps(ut_txv_ctx* ctx, int port, uint64_t bps);
 /* Each burst call of the next RL training costs the CPU that many trs, 0 unset */
 void ut_txv_set_train_burst_trs(ut_txv_ctx* ctx, long double trs);
-/* mt_ptp_wait_stable()'s return to tv_train_pacing(), 0 again at ut_txv_create() */
+/* mt_ptp_wait_stable()'s return to tv_pacing_train(), 0 again at ut_txv_create() */
 void ut_txv_set_ptp_wait_ret(int ret);
 /* Physical port is a DPDK-driven ice PF with this mtl_port_init_params.rl_burst_size
  * (0 = the PMD default). Call before ut_txv_init_rl_pacing(). */
@@ -604,14 +604,14 @@ uint64_t ut_txv_rl_vrx_frames(const ut_txv_ctx* ctx);
 /* one port paced way, its RL plan's vrx_budget_ns (0: judges no pkt) */
 void ut_txv_set_port_pacing(ut_txv_ctx* ctx, enum ut_txv_pacing_way way,
                             int64_t vrx_budget_ns);
-/* stat_rl.start_late, the frames tv_sync_pacing() started past their target */
+/* stat_rl.start_late, the frames tv_pacing_sync() started past their target */
 uint64_t ut_txv_rl_start_late(const ut_txv_ctx* ctx);
 uint32_t ut_txv_pacing_vrx(const ut_txv_ctx* ctx);
 /* the rest of the rl_plan[] the transmitter's pre-arm reads */
 bool ut_txv_rl_armed(const ut_txv_ctx* ctx, int port);
 uint16_t ut_txv_rl_pad_size(const ut_txv_ctx* ctx, int port);
 int64_t ut_txv_rl_trim_pads(const ut_txv_ctx* ctx, int port);
-/* Drives st_tai_round_to_media_clk_ns() -- the snap tv_sync_pacing() applies to the
+/* Drives st_tai_round_to_media_clk_ns() -- the snap tv_pacing_sync() applies to the
  * scheduled instant unless a non-RL pre-fill spans a tick, so tests can express an
  * expectation as the raw ST 2110-21 sum instead of a pre-rounded constant. */
 uint64_t ut_txv_round_to_media_clk(uint64_t tai_ns, uint32_t sampling_rate);
@@ -634,7 +634,7 @@ bool ut_txv_hdr_mempool_installed(const ut_txv_ctx* ctx);
 /* Whether the pool itself still exists, independent of the session's pointer. */
 bool ut_txv_hdr_mempool_alive(const ut_txv_ctx* ctx);
 
-/* ── ext-frame completion (tx_video_frame_release_callback) ───────────── */
+/* ── ext-frame completion (tv_frame_free_cb) ───────────── */
 enum { UT_TXV_FRAME_SIZE = 4 };
 /* the frames of the ut_txv_zc_*() zero-copy session */
 enum { UT_TXV_ZC_FRAMES = 2 };
@@ -644,7 +644,7 @@ int ut_txv_ext_frame_setup(ut_txv_ctx* ctx, void* buf);
 /* st20_tx_set_ext_frame() on the session's public handle. */
 int ut_txv_set_ext_frame(ut_txv_ctx* ctx, uint16_t idx, void* buf);
 /* Releases the ext buffer the way the last mbuf free does
- * (tx_video_frame_release_callback). */
+ * (tv_frame_free_cb). */
 void ut_txv_ext_frame_complete(ut_txv_ctx* ctx);
 /* notify_frame_done re-arms the completed frame with buf, as st20p_tx_put_ext_frame()
  * does. */
@@ -764,7 +764,7 @@ int ut_txv_rtcp_recovery_mempool_sizes(ut_txv_ctx* ctx, uint16_t nb_tx_desc,
                                        uint16_t* rtcp_ring,
                                        unsigned int* recovery_hdr_size);
 
-/* st20_tx_queue_fatal_error() of a session on num_port legs, leg i on physical port i,
+/* tv_queue_fatal_error() of a session on num_port legs, leg i on physical port i,
  * each on a queue entry of its own; mt_txq_get() swaps it for the leg's other one. The
  * session pools are the port's tx mono pool, so recovery replaces them without DPDK. Its
  * one frame is still referenced by pkts on their way. */
@@ -781,7 +781,7 @@ void ut_txv_recovery_set_queue_bps(ut_txv_ctx* ctx, int leg, uint64_t bps);
 uint64_t ut_txv_txq_get_bps(const ut_txv_ctx* ctx);
 /* what mt_txq_recovery_flush() of a queue of leg returns, 0 unless set */
 void ut_txv_recovery_set_flush_ret(ut_txv_ctx* ctx, int leg, int ret);
-/* st20_tx_queue_fatal_error() of leg */
+/* tv_queue_fatal_error() of leg */
 int ut_txv_recover(ut_txv_ctx* ctx, int leg);
 /* the pre-arm's kept-back last burst of leg, and the drain end of its pads */
 void ut_txv_set_rl_tail(ut_txv_ctx* ctx, int leg, bool tail, long double drained);
@@ -911,7 +911,7 @@ void ut_txv_pipe_set_flag_delay(ut_txv_ctx* ctx, uint64_t ns);
 void ut_txv_pipe_mark(ut_txv_ctx* ctx);
 uint64_t ut_txv_pipe_accepted(const ut_txv_ctx* ctx, int leg);
 int64_t ut_txv_pipe_max_late_ns(const ut_txv_ctx* ctx, int leg);
-/* tv_free_frames(), as a session free does with its rings still there: true when it
+/* tv_frames_free(), as a session free does with its rings still there: true when it
  * freed the frames array */
 bool ut_txv_pipe_free_frames(ut_txv_ctx* ctx);
 /* the frame and hw steps of tv_uinit() on a ring that fails flush with -EBUSY: returns
@@ -1042,6 +1042,19 @@ struct ut_txv_attach_out {
  * queue request the harness refuses. Returns < 0 on setup failure. */
 int ut_txv_attach_select(ut_txv_ctx* ctx, enum ut_txv_attach_kind kind,
                          struct ut_txv_attach_out* out);
+struct ut_txv_fault_case {
+  enum ut_txv_attach_kind kind; /* ST20_FRAME, ST20_RTP or ST22_FRAME */
+  int num_port;
+  bool rtcp;
+  bool rl;       /* RL pacing, which takes the trim pads */
+  bool line_pad; /* a padded line, which takes the copy pool */
+};
+struct ut_res_count;
+/* tv_attach() of a new 1080p session of c on iavf ports, with its fail_at-th fallible
+ * call failing (0: none), then tv_detach() if it attached. Returns tv_attach()'s; count
+ * has what the seams saw */
+int ut_txv_attach_fault(ut_txv_ctx* ctx, const struct ut_txv_fault_case* c, int fail_at,
+                        struct ut_res_count* count);
 /* the payload segment of a pkt the pipe session built, against frame 0 */
 struct ut_txv_payload {
   bool extbuf; /* attached to the frame's sh_cur */

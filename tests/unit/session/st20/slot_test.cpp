@@ -57,8 +57,8 @@ TEST_F(St20RxSlotTest, OldTimestampAfterSlotReuse) {
 }
 
 /* Redundancy error threshold bypass for video. ST20 has two threshold paths:
- *  (a) rv_slot_by_tmstamp: old ts rejected when all slots are newer
- *  (b) frame-gone: exist_ts && !slot->frame → redundant_error_cnt++
+ *  (a) rv_slots_in_past: old ts rejected when all slots are newer
+ *  (b) frame-gone: slot && !slot->frame → redundant_error_cnt++
  * Path (b) increments the counter. After both ports exceed threshold=20,
  * path (a) lets the old-timestamp packet allocate a new slot. */
 TEST_F(St20RxSlotTest, ThresholdBypassVideo) {
@@ -70,14 +70,14 @@ TEST_F(St20RxSlotTest, ThresholdBypassVideo) {
   uint64_t recv_before = received();
 
   /* Send 21 old-timestamp packets for completed-frame timestamps.
-   * These hit path (b): exist_ts && !slot->frame, incrementing
+   * These hit path (b): slot && !slot->frame, incrementing
    * redundant_error_cnt on each port. */
   for (int i = 0; i < 21; i++) {
     feed_seq(0, 50000 + i, 5000, MTL_SESSION_PORT_P);
     feed_seq(0, 60000 + i, 5000, MTL_SESSION_PORT_R);
   }
 
-  /* Now send a truly old timestamp that hits path (a) in rv_slot_by_tmstamp.
+  /* Now send a truly old timestamp that hits path (a) in rv_slots_in_past.
    * With threshold exceeded, it should be accepted (new slot allocated). */
   feed_seq(0, 90000, 1000, MTL_SESSION_PORT_P);
 
@@ -86,7 +86,7 @@ TEST_F(St20RxSlotTest, ThresholdBypassVideo) {
 }
 
 /* Frame-gone path: complete a frame, then send same-ts packets.
- * The slot exists (exist_ts=true) but frame is NULL → counted as redundant. */
+ * The slot exists but its frame is NULL → counted as redundant. */
 TEST_F(St20RxSlotTest, FrameGoneRedundant) {
   feed_full(1000, MTL_SESSION_PORT_P);
   EXPECT_EQ(frames_received(), 1);

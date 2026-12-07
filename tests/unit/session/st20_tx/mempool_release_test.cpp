@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: BSD-3-Clause
  * Copyright(c) 2026 Intel Corporation
  *
- * Pins tv_mempool_free()'s ownership contract. st20_tx_queue_fatal_error()
+ * Pins tv_mempool_free()'s ownership contract. tv_queue_fatal_error()
  * relies on it to decide whether a recovery cycle may replace the session's
  * pools: mt_mempool_free() reports success even when it declines to free an
  * in-use pool, so tv_mempool_free() has to detect that itself and keep the

@@ -7,7 +7,7 @@
  * via st10_tai_to_media_clk(), across ST30_TX_FLAG_USER_TIMESTAMP,
  * ST30_TX_FLAG_USER_PACING, rtp_timestamp_delta_us, and the
  * ST10_TIMESTAMP_FMT_MEDIA_CLK input format -- mirroring the st20 (video) fix
- * in tv_update_rtp_time_stamp() / st_tx_video_session.c.
+ * in tv_pacing_rtp_stamp() / st_tx_video_session.c.
  *
  * All PTP anchors below use a large, real-epoch-scale TAI value (~2025), not a
  * small round number near zero: a bug that only shows up far from the 32-bit
@@ -167,7 +167,7 @@ TEST_F(St30TxPacingTest, FrameTaskletTaiUserPacingChainsConsecutivePacketsWithou
 
 /* USER_TIMESTAMP with TAI format must honor the app's raw value for RTP
  * reporting purposes even when USER_PACING is not set -- mirroring st20's
- * tv_update_rtp_time_stamp(), whose USER_TIMESTAMP branch never depended on
+ * tv_pacing_rtp_stamp(), whose USER_TIMESTAMP branch never depended on
  * pacing having followed it (see st20_tx/pacing_test.cpp,
  * FrameTaskletUserTimestampMediaClkReportsRtpConsistentTai). The actual send
  * time still follows default (natural-cadence) pacing -- USER_PACING, not

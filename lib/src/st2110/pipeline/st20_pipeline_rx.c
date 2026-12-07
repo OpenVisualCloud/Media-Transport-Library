@@ -409,7 +409,7 @@ static int rx_st20p_frame_ready(void* priv, void* frame,
     if (ctx->derive) framebuff->dst = framebuff->src;
 #ifdef ST20P_RX_PKT_NT_STORE
     /* order the streaming stores of rx_st20p_pkt_stream() before the app reads them;
-     * rv_frame_notify() also fences before notify_frame_ready */
+     * rv_st20_frame_deliver() also fences before notify_frame_ready */
     if (ctx->pkt_stage) _mm_sfence();
 #endif
     atomic_store_explicit(&framebuff->stat, ST20P_RX_FRAME_CONVERTED,

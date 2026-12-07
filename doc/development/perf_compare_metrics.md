@@ -54,7 +54,7 @@ How MTL counts them:
 - A port rate is the port's bytes since the last dump × 8 over the dump period of 10 s
   (`dev_inf_stat()`): video, pads, ARP and PTP alike.
 - `incomplete frames` were handed on with fewer bytes than a frame
-  (`rv_frame_notify()`). `hw dropped pkts` is the NIC's `imissed`: packets dropped for
+  (`rv_frame_incomplete()`). `hw dropped pkts` is the NIC's `imissed`: packets dropped for
   want of a free RX descriptor, when the host polled too late.
 - `build timeout frames` were built after their planned time (`tv_frame_end()`).
   `epoch drop` counts frame periods that the builder found past and skipped.
@@ -221,7 +221,7 @@ several schedulers would count several times.
 
 The rows `sch_N RX|TX video session avg | min | max, session timed (us)` come from
 `RX/TX_VIDEO_SESSION(m,s): tasklet time avg Xus max Yus min Zus`. MTL times the part of
-a tasklet call that serves one session: for RX, in `rvs_pkt_rx_tasklet_handler()`, the
+a tasklet call that serves one session: for RX, in `rvs_tasklet_handler()`, the
 RX burst on each port, the packet handling and copy, and the DMA submit; for TX, in
 `tvs_tasklet_handler()`, the builder of its packets. The transmitter has no session
 time. For each scheduler, over the sessions of the manager with its index and over the

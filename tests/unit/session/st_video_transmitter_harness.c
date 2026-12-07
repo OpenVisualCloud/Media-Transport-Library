@@ -589,14 +589,14 @@ int ut_trs_link_get_nowait(uint16_t port_id, struct rte_eth_link* link) {
 #define mt_get_ptp_time ut_trs_ptp_time_fn
 #define mt_txq_burst ut_trs_txq_burst_mock
 #define mt_txq_reclaim ut_trs_txq_reclaim_mock
-#define st20_frame_tx_start ut_trs_frame_tx_start_mock
+#define tv_frame_tx_start ut_trs_frame_tx_start_mock
 #define mt_rtcp_tx_buffer_rtp_packets ut_trs_rtcp_buffer_mock
 #define rte_mbuf_refcnt_update ut_trs_refcnt_update_mock
 #include "st2110/st_video_transmitter.c"
 #undef rte_mbuf_refcnt_update
 #undef rte_eth_link_get_nowait
 #undef mt_txq_reclaim
-#undef st20_frame_tx_start
+#undef tv_frame_tx_start
 #undef mt_rtcp_tx_buffer_rtp_packets
 #undef mt_get_tsc
 #undef mt_get_ptp_time
