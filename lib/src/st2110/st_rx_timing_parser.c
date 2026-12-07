@@ -32,7 +32,7 @@ void rv_tp_on_packet(struct st_rx_video_session_impl* s, enum mtl_session_port s
     double epoch_ticks = (double)epochs * s->frame_time_sampling;
     uint64_t tmstamp64 = (uint64_t)epoch_ticks;
     uint32_t tmstamp32 = tmstamp64;
-    double diff_rtp_ts = (double)rtp_tmstamp - tmstamp32;
+    double diff_rtp_ts = (int32_t)(rtp_tmstamp - tmstamp32);
     double diff_rtp_ts_ns = (diff_rtp_ts - (epoch_ticks - (double)tmstamp64)) *
                             s->frame_time / s->frame_time_sampling;
     slot->meta.latency = slot->meta.fpt - diff_rtp_ts_ns;
@@ -462,7 +462,7 @@ void ra_tp_on_packet(struct st_rx_audio_session_impl* s, enum mtl_session_port s
   double fpt_delta = (double)pkt_time - epoch_ns;
   uint64_t epoch_ts64 = epoch * tp->pkt_time_sampling;
   uint32_t epoch_ts = epoch_ts64;
-  double diff_rtp_ts = (double)rtp_tmstamp - epoch_ts;
+  double diff_rtp_ts = (int32_t)(rtp_tmstamp - epoch_ts);
   double diff_rtp_ts_ns = diff_rtp_ts * tp->pkt_time / tp->pkt_time_sampling;
   double latency = fpt_delta - diff_rtp_ts_ns;
   double dpvr = latency / NS_PER_US;
