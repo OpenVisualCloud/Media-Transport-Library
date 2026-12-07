@@ -783,6 +783,8 @@ static int tv_train_pacing(struct mtl_main_impl* impl, struct st_tx_video_sessio
   mt_pacing_train_bps_result_add(impl, port, rl_bps, bps_to_set);
   mt_txq_set_tx_bps(queue, bps_to_set);
   ret = tv_train_pacing(impl, s, s_port);
+  /* a retrain that failed must not program later queues of the rate */
+  if (ret < 0) mt_pacing_train_bps_result_del(impl, port, rl_bps, bps_to_set);
   return ret;
 }
 
@@ -834,6 +836,11 @@ static int tv_init_pacing(struct mtl_main_impl* impl,
         err("%s(%d), port %d rl training fail %d, fallback to tsc pacing\n", __func__,
             idx, i, ret);
         s->pacing_way[i] = ST21_TX_PACING_WAY_TSC;
+        /* TSC runs unshaped */
+        ret = mt_txq_set_tx_bps(s->queue[i], 0);
+        if (ret < 0)
+          warn("%s(%d), port %d queue keeps its rl rate %d, tsc may be capped\n",
+               __func__, idx, i, ret);
       }
     }
   }
@@ -5670,6 +5677,9 @@ int st20_tx_queue_fatal_error(struct mtl_main_impl* impl,
   /* the rate pad_interval and the RL plan were trained on, which a later retrain of
    * tv_rl_bps() for another session must not change */
   uint64_t trained_bps = tv_queue_bps(s->queue[s_port]);
+  /* a queue an RL port left without a rate, as a training fallback does, stays so */
+  bool unshaped =
+      !trained_bps && mt_if(impl, port)->tx_pacing_way == ST21_TX_PACING_WAY_RL;
   mt_txq_fatal_error(s->queue[s_port]);
   mt_txq_put(s->queue[s_port]);
   s->queue[s_port] = NULL;
@@ -5679,12 +5689,20 @@ int st20_tx_queue_fatal_error(struct mtl_main_impl* impl,
   flow.bytes_per_sec = tv_rl_bps(s);
   mt_pacing_train_bps_result_search(impl, port, flow.bytes_per_sec, &flow.bytes_per_sec);
   if (trained_bps) flow.bytes_per_sec = trained_bps;
+  if (unshaped) flow.bytes_per_sec = 0;
   mt_memcpy(&flow.dip_addr, &s->ops.dip_addr[s_port], MTL_IP_ADDR_LEN);
   flow.dst_port = s->ops.udp_port[s_port];
   s->queue[s_port] = mt_txq_get(impl, port, &flow);
   if (!s->queue[s_port]) {
     err("%s(%d,%d), get new txq fail\n", __func__, s_port, idx);
     return tv_recovery_fail(s, true, -EIO);
+  }
+  /* for 0 mt_txq_get() leaves the queue's rate: iavf's default or a last user's */
+  if (unshaped) {
+    ret = mt_txq_set_tx_bps(s->queue[s_port], 0);
+    if (ret < 0)
+      warn("%s(%d,%d), new queue keeps its rl rate %d, tsc may be capped\n", __func__,
+           s_port, idx, ret);
   }
   uint16_t queue_id = mt_txq_queue_id(s->queue[s_port]);
   info("%s(%d,%d), new queue_id %u\n", __func__, s_port, idx, queue_id);
@@ -5883,7 +5901,10 @@ st20_tx_handle st20_tx_create(mtl_handle mt, struct st20_tx_ops* ops) {
   s_impl->impl = s;
   s_impl->quota_mbs = quota_mbs;
 
+  /* the admin takes a session by its handle, under this lock */
+  rte_spinlock_lock(&sch->tx_video_mgr.mutex[s->idx]);
   s->st20_handle = s_impl;
+  rte_spinlock_unlock(&sch->tx_video_mgr.mutex[s->idx]);
 
   rte_atomic32_inc(&impl->st20_tx_sessions_cnt);
   notice("%s(%d,%d), succ on %p\n", __func__, sch->idx, s->idx, s);
@@ -6427,7 +6448,10 @@ st22_tx_handle st22_tx_create(mtl_handle mt, struct st22_tx_ops* ops) {
   s_impl->sch = sch;
   s_impl->impl = s;
   s_impl->quota_mbs = quota_mbs;
+  /* the admin takes a session by its handle, under this lock */
+  rte_spinlock_lock(&sch->tx_video_mgr.mutex[s->idx]);
   s->st22_handle = s_impl;
+  rte_spinlock_unlock(&sch->tx_video_mgr.mutex[s->idx]);
 
   rte_atomic32_inc(&impl->st22_tx_sessions_cnt);
   notice("%s(%d,%d), succ on %p\n", __func__, sch->idx, s->idx, s);

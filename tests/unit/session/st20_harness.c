@@ -1642,6 +1642,82 @@ int ut20_quota_tx1080p_per_sch(void) {
   return ST_QUOTA_TX1080P_PER_SCH;
 }
 
+int ut20_rx_create_pair(struct ut20_rx_pair* r) {
+  static const uint32_t raster[2][2] = {{1280, 720}, {640, 480}};
+  static const enum st_fps fps[2] = {ST_FPS_P59_94, ST_FPS_P25};
+  ut20_test_ctx* ctx = ut20_ctx_create(1);
+  st20_rx_handle h[2] = {NULL, NULL};
+  struct st20_rx_ops ops[2];
+  int ret = 0;
+
+  if (!ctx) return -ENOMEM;
+  struct mtl_main_impl* impl = &ctx->impl;
+  impl->user_para.num_ports = 1;
+  snprintf(impl->user_para.port[MTL_PORT_P], MTL_PORT_MAX_LEN, "ut20_port0");
+  impl->tasklets_nb_per_sch = 16;
+  impl->pkt_udp_suggest_max_size = MTL_PKT_MAX_RTP_BYTES;
+  r->limit_mbs = 0;
+  for (int k = 0; k < 2; k++) {
+    struct st20_rx_ops* o = &ops[k];
+    uint64_t bps;
+
+    memset(o, 0, sizeof(*o));
+    o->name = "ut20_pair";
+    o->priv = ctx;
+    o->num_port = 1;
+    snprintf(o->port[MTL_SESSION_PORT_P], MTL_PORT_MAX_LEN, "ut20_port0");
+    o->ip_addr[MTL_SESSION_PORT_P][0] = 192;
+    o->ip_addr[MTL_SESSION_PORT_P][1] = 168;
+    o->ip_addr[MTL_SESSION_PORT_P][3] = 1 + k;
+    o->udp_port[MTL_SESSION_PORT_P] = 20000 + 2 * k;
+    o->type = ST20_TYPE_FRAME_LEVEL;
+    o->width = raster[k][0];
+    o->height = raster[k][1];
+    o->fps = fps[k];
+    o->fmt = ST20_FMT_YUV_422_10BIT;
+    o->framebuff_cnt = 2;
+    o->notify_frame_ready = ut20_notify_frame_ready;
+    /* the charges st20_rx_create_with_mask() makes of it */
+    if (st20_get_bandwidth_bps((int)o->width, (int)o->height, o->fmt, o->fps, false,
+                               &bps) < 0) {
+      ut20_ctx_destroy(ctx);
+      return -EINVAL;
+    }
+    int quota_mbs = (int)(bps / 1000000);
+    r->dma_quota_mbs[k] = quota_mbs * ST_QUOTA_TX1080P_PER_SCH / ST_QUOTA_RX1080P_PER_SCH;
+    r->wo_dma_quota_mbs[k] = rv_quota_mbs_wo_dma(impl, o, quota_mbs);
+    r->limit_mbs += r->dma_quota_mbs[k];
+  }
+  for (int i = 0; i < MT_MAX_SCH_NUM; i++) {
+    struct mtl_sch_impl* sch = mt_sch_instance(impl, i);
+    sch->idx = i;
+    sch->parent = impl;
+    sch->data_quota_mbs_limit = r->limit_mbs;
+    /* rvs_mgr_init() without its tasklet and stat */
+    sch->rx_video_init = true;
+    sch->rx_video_mgr.parent = impl;
+    sch->rx_video_mgr.idx = i;
+  }
+  for (int k = 0; k < 2; k++) {
+    h[k] = st20_rx_create_with_mask(impl, &ops[k], MT_SCH_MASK_ALL);
+    if (!h[k]) {
+      ret = -EIO;
+      break;
+    }
+    r->sch[k] = h[k]->sch->idx;
+    r->quota_mbs[k] = h[k]->quota_mbs;
+  }
+  for (int k = 1; k >= 0; k--)
+    if (h[k] && st20_rx_free(h[k]) < 0) ret = -EIO;
+  for (int i = 0; i < 2; i++) {
+    struct mtl_sch_impl* sch = mt_sch_instance(impl, i);
+    r->freed_quota_mbs[i] = sch->data_quota_mbs_total;
+    r->freed_refs[i] = rte_atomic32_read(&sch->ref_cnt);
+  }
+  ut20_ctx_destroy(ctx);
+  return ret;
+}
+
 void ut20_ctx_set_nb_rx_desc(ut20_test_ctx* ctx, enum mtl_port port,
                              uint16_t nb_rx_desc) {
   ctx->impl.inf[port].nb_rx_desc = nb_rx_desc;

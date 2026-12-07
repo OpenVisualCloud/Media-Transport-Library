@@ -186,6 +186,8 @@ int ut_dev_nb_tx_queues(void);
 /** Every rte_tm_* call, of any kind. */
 int ut_dev_tm_call_count(const ut_dev_ctx* ctx);
 int ut_dev_tm_commit_count(const ut_dev_ctx* ctx);
+/** Whether port P's tx_queues_mutex was held at the last rte_tm_hierarchy_commit(). */
+bool ut_dev_tm_commit_queues_locked(const ut_dev_ctx* ctx);
 int ut_dev_tm_node_count(const ut_dev_ctx* ctx);
 struct ut_dev_tm_node ut_dev_tm_node_at(const ut_dev_ctx* ctx, int index);
 /** RTE_TM_SHAPER_PROFILE_ID_NONE, so the tests need no DPDK header. */

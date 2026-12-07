@@ -101,6 +101,8 @@ struct ut_txv_ctx {
   long double train_pad_ns;
   uint16_t train_normal_len;
   long double train_burst_trs; /* the CPU time of one burst call, in trs */
+  bool train_rate_deferred;    /* ut_txv_set_train_rate_deferred() */
+  bool train_init_pacing;      /* ut_txv_set_train_init_pacing() */
   bool no_trim_pads;           /* ut_txv_init_rl_pacing() leaves s->trim_pad empty */
   uint32_t rl_width;           /* ut_txv_set_rl_format(), 0 for 1920x1080 */
   uint32_t rl_height;
@@ -128,6 +130,7 @@ struct ut_txv_ctx {
   /* st20_tx_queue_fatal_error(): each leg's queue [0] and its replacement [1] */
   struct mt_txq_entry recovery_queue[MTL_SESSION_PORT_MAX][2];
   struct mt_tx_queue recovery_txq[MTL_SESSION_PORT_MAX][2];
+  uint64_t recovery_left_bps[MTL_SESSION_PORT_MAX]; /* ut_txv_recovery_set_left_bps() */
   int recovery_flush_ret[MTL_SESSION_PORT_MAX];
   int recovery_flushes[MTL_SESSION_PORT_MAX];
   int recovery_fallback_flushes[MTL_SESSION_PORT_MAX];
@@ -356,7 +359,8 @@ static struct mt_txq_entry* ut_txv_txq_get(struct mtl_main_impl* impl, enum mtl_
   if (ctx != ut_txv_recovery_ctx) return NULL;
   /* the leg's other entry */
   int q = ctx->session.queue[port] == &ctx->recovery_queue[port][0] ? 1 : 0;
-  ctx->recovery_txq[port][q].bps = flow->bytes_per_sec;
+  ctx->recovery_txq[port][q].bps =
+      flow->bytes_per_sec ? flow->bytes_per_sec : ctx->recovery_left_bps[port];
   return &ctx->recovery_queue[port][q];
 }
 
@@ -490,11 +494,17 @@ static uint16_t ut_txv_txq_burst_busy(struct mt_txq_entry* entry,
   return nb_pkts;
 }
 
-/* reprograms the training queue: its shaper drains a pad that much faster */
+/* reprograms the training queue: a pad drains that much faster; 0 unshapes it */
 static int ut_txv_txq_set_tx_bps(struct mt_txq_entry* entry, uint64_t bytes_per_sec) {
   struct ut_txv_ctx* ctx = ut_txv_train_ctx;
-  if (!ctx || !entry->txq || !bytes_per_sec) return -ENOTSUP;
-  ctx->train_pad_ns = ctx->train_pad_ns * entry->txq->bps / bytes_per_sec;
+  if (!entry->txq) return -ENOTSUP;
+  if (!bytes_per_sec) {
+    entry->txq->bps = 0;
+    return 0;
+  }
+  if (!ctx) return -ENOTSUP;
+  if (!ctx->train_rate_deferred)
+    ctx->train_pad_ns = ctx->train_pad_ns * entry->txq->bps / bytes_per_sec;
   entry->txq->bps = bytes_per_sec;
   return 0;
 }
@@ -706,8 +716,46 @@ static int ut_admin_alarm_cancel(rte_eal_alarm_callback cb_fn, void* cb_arg) {
   }
   return rte_eal_alarm_cancel(cb_fn, cb_arg);
 }
+/* ut_admin_video_migrate_replaced(): the scheduler pick between the admin's scan and its
+ * move, where a free and a create replace the session it picked in its slot */
+static struct mtl_sch_impl* ut_admin_to_sch;
+static enum ut_admin_replace ut_admin_replace_how;
+static struct st_tx_video_session_impl* ut_admin_tx_swap;
+static struct st_rx_video_session_impl* ut_admin_rx_swap;
+static struct mtl_sch_impl* ut_admin_sch_get_by_socket(struct mtl_main_impl* impl,
+                                                       int quota_mbs,
+                                                       enum mt_sch_type type,
+                                                       mt_sch_mask_t mask, int socket) {
+  struct mtl_sch_impl* from = mt_sch_instance(impl, 0);
+  struct st_tx_video_session_impl* tx_s = from->tx_video_mgr.sessions[0];
+  struct st_rx_video_session_impl* rx_s = from->rx_video_mgr.sessions[0];
+
+  if (!ut_admin_to_sch) return mt_sch_get_by_socket(impl, quota_mbs, type, mask, socket);
+  switch (ut_admin_replace_how) {
+    case UT_ADMIN_REPLACE_OTHER:
+      if (ut_admin_tx_swap) from->tx_video_mgr.sessions[0] = ut_admin_tx_swap;
+      if (ut_admin_rx_swap) from->rx_video_mgr.sessions[0] = ut_admin_rx_swap;
+      break;
+    case UT_ADMIN_REPLACE_NO_HANDLE:
+      if (tx_s) tx_s->st20_handle = NULL;
+      if (rx_s) rx_s->st20_handle = NULL;
+      break;
+    case UT_ADMIN_REPLACE_OTHER_QUOTA:
+      if (tx_s) tx_s->st20_handle->quota_mbs++;
+      if (rx_s) rx_s->st20_handle->quota_mbs++;
+      break;
+    case UT_ADMIN_REPLACE_NO_MIGRATE:
+      if (rx_s) rx_s->ops.flags |= ST20_RX_FLAG_DISABLE_MIGRATE;
+      break;
+  }
+  ut_admin_to_sch->data_quota_mbs_total += quota_mbs;
+  rte_atomic32_inc(&ut_admin_to_sch->ref_cnt);
+  return ut_admin_to_sch;
+}
 #define rte_eal_alarm_cancel ut_admin_alarm_cancel
+#define mt_sch_get_by_socket ut_admin_sch_get_by_socket
 #include "mt_admin.c"
+#undef mt_sch_get_by_socket
 #undef rte_eal_alarm_cancel
 
 static void ut_txv_tx_path_uinit(struct ut_txv_ctx* ctx);
@@ -2475,7 +2523,9 @@ static int ut_txv_migration_attempt(ut_txv_ctx* ctx, int timeout_ms) {
   if (!atomic_load(&d.callback_entered)) ret = ETIMEDOUT;
   if (!ret) ret = pthread_create(&watchdog_thread, NULL, ut_txv_migration_watchdog, &d);
   watchdog_started = !ret;
-  if (!ret) ret = tx_video_migrate_to(&ctx->session, source_sch, destination_sch);
+  if (!ret)
+    ret = tx_video_migrate_to(&ctx->session, 0, ctx->handle.quota_mbs, source_sch,
+                              destination_sch);
   atomic_store(&d.migration_done, true);
   atomic_store(&d.abort, true);
 
@@ -2967,7 +3017,10 @@ static int ut_txv_train_rl(ut_txv_ctx* ctx, uint16_t nb_tx_desc, long double pad
 
   if (!ret) {
     ut_txv_train_ctx = ctx;
-    ret = tv_train_pacing(&ctx->impl, s, MTL_SESSION_PORT_P);
+    if (ctx->train_init_pacing)
+      ret = tv_init_pacing(&ctx->impl, s);
+    else
+      ret = tv_train_pacing(&ctx->impl, s, MTL_SESSION_PORT_P);
     ut_txv_train_ctx = NULL;
   }
   for (int t = 0; t < ST20_PKT_TYPE_MAX; t++) {
@@ -3149,6 +3202,22 @@ uint64_t ut_txv_slept_ns(const ut_txv_ctx* ctx) {
 
 uint64_t ut_txv_rl_queue_bps(const ut_txv_ctx* ctx, int port) {
   return ctx->rl_txq[port].bps;
+}
+
+void ut_txv_set_train_rate_deferred(ut_txv_ctx* ctx, bool deferred) {
+  ctx->train_rate_deferred = deferred;
+}
+
+void ut_txv_set_train_init_pacing(ut_txv_ctx* ctx, bool init_pacing) {
+  ctx->train_init_pacing = init_pacing;
+}
+
+uint64_t ut_txv_queue_request_bps(ut_txv_ctx* ctx) {
+  return ut_txv_init_hw_bps(ctx, MTL_PORT_P);
+}
+
+uint64_t ut_txv_session_rl_bps(ut_txv_ctx* ctx) {
+  return tv_rl_bps(&ctx->session);
 }
 
 static void ut_txv_reclaim_session(ut_txv_ctx* ctx, const struct ut_txv_reclaim_case* c) {
@@ -3881,6 +3950,20 @@ int ut_txv_recovery_recovered_events(const ut_txv_ctx* ctx) {
 
 void ut_txv_recovery_set_queue_bps(ut_txv_ctx* ctx, int leg, uint64_t bps) {
   ctx->recovery_txq[leg][0].bps = bps;
+}
+
+void ut_txv_recovery_set_left_bps(ut_txv_ctx* ctx, int leg, uint64_t bps) {
+  ctx->recovery_left_bps[leg] = bps;
+}
+
+void ut_txv_recovery_set_tsc_on_rl_port(ut_txv_ctx* ctx, int leg) {
+  ctx->impl.inf[leg].tx_pacing_way = ST21_TX_PACING_WAY_RL;
+  ctx->session.pacing_way[leg] = ST21_TX_PACING_WAY_TSC;
+}
+
+uint64_t ut_txv_recovery_queue_bps(const ut_txv_ctx* ctx, int leg) {
+  const struct mt_txq_entry* queue = ctx->session.queue[leg];
+  return queue && queue->txq ? queue->txq->bps : 0;
 }
 
 uint64_t ut_txv_txq_get_bps(const ut_txv_ctx* ctx) {
@@ -5144,6 +5227,127 @@ int ut_admin_uinit_alarm_cancel_calls(int einprogress_count) {
   ut_admin_cancel_einprogress = 0;
   ut_txv_destroy(ctx);
   return calls;
+}
+
+int ut_admin_video_migrate_busy(bool rx, enum ut_admin_handle handle, bool* picked) {
+  ut_txv_ctx* ctx = ut_txv_create();
+  struct st_rx_video_session_impl* rs = calloc(1, sizeof(*rs));
+  struct st22_tx_video_session_handle_impl th22 = {.quota_mbs = 1};
+  struct st_rx_video_session_handle_impl rh = {.quota_mbs = 1};
+  struct st22_rx_video_session_handle_impl rh22 = {.quota_mbs = 1};
+  bool migrated = false;
+  int ret;
+
+  if (!ctx || !rs) {
+    free(rs);
+    ut_txv_destroy(ctx);
+    return -ENOMEM;
+  }
+  struct mtl_main_impl* impl = &ctx->impl;
+  struct mtl_sch_impl* sch = mt_sch_instance(impl, 0);
+  struct st_tx_video_session_impl* s = &ctx->session;
+  /* quota 1 of a scheduler total of 0: the admin keeps a session it picked in place */
+  ctx->handle.quota_mbs = 1;
+  rte_atomic32_set(&sch->started, 1);
+  if (rx) {
+    rs->cpu_busy_score = 100.0;
+    if (handle == UT_ADMIN_ST20_HANDLE) rs->st20_handle = &rh;
+    if (handle == UT_ADMIN_ST22_HANDLE) rs->st22_handle = &rh22;
+    sch->rx_video_mgr.sessions[0] = rs;
+    sch->rx_video_mgr.max_idx = 1;
+    ret = admin_rx_video_migrate(impl, &migrated);
+  } else {
+    s->cpu_busy_score = 100.0;
+    if (handle == UT_ADMIN_ST20_HANDLE) s->st20_handle = &ctx->handle;
+    if (handle == UT_ADMIN_ST22_HANDLE) s->st22_handle = &th22;
+    sch->tx_video_mgr.parent = impl;
+    sch->tx_video_mgr.sessions[0] = s;
+    sch->tx_video_mgr.max_idx = 1;
+    ret = admin_tx_video_migrate(impl, &migrated);
+    s->st20_handle = NULL;
+    s->st22_handle = NULL;
+  }
+  *picked = sch->cpu_busy;
+  if (migrated) ret = -EEXIST;
+  free(rs);
+  ut_txv_destroy(ctx);
+  return ret;
+}
+
+int ut_admin_video_migrate_replaced(bool rx, enum ut_admin_replace how,
+                                    struct ut_admin_replaced* r) {
+  ut_txv_ctx* ctx = ut_txv_create();
+  struct st_rx_video_session_impl* rs = calloc(2, sizeof(*rs));
+  struct st_tx_video_session_impl* other = calloc(1, sizeof(*other));
+  struct st_rx_video_session_handle_impl rh = {.quota_mbs = 1};
+
+  if (!ctx || !rs || !other) {
+    free(other);
+    free(rs);
+    ut_txv_destroy(ctx);
+    return -ENOMEM;
+  }
+  struct mtl_main_impl* impl = &ctx->impl;
+  struct mtl_sch_impl* from = mt_sch_instance(impl, 0);
+  struct mtl_sch_impl* to = mt_sch_instance(impl, 1);
+  struct st_tx_video_session_impl* s = &ctx->session;
+  /* the session's quota of 1 and one more's on scheduler 0, held by the harness too */
+  ctx->handle.quota_mbs = 1;
+  ctx->handle.sch = from;
+  rh.sch = from;
+  from->data_quota_mbs_total = 2;
+  rte_atomic32_set(&from->active, 1);
+  rte_atomic32_set(&from->ref_cnt, 3);
+  rte_atomic32_set(&from->started, 1);
+  from->tx_video_mgr.parent = impl;
+  to->idx = 1;
+  to->parent = impl;
+  to->qs_seen = UINT64_MAX;
+  rte_atomic32_set(&to->active, 1);
+  rte_atomic32_set(&to->ref_cnt, 1);
+  to->tx_video_init = true;
+  to->rx_video_init = true;
+  to->tx_video_mgr.parent = impl;
+  to->tx_video_mgr.idx = 1;
+  to->rx_video_mgr.parent = impl;
+  to->rx_video_mgr.idx = 1;
+  ut_admin_to_sch = to;
+  ut_admin_replace_how = how;
+  r->migrated = false;
+  if (rx) {
+    rs[0].cpu_busy_score = 100.0;
+    rs[0].st20_handle = &rh;
+    rs[0].parent = &from->rx_video_mgr;
+    from->rx_video_mgr.sessions[0] = &rs[0];
+    from->rx_video_mgr.max_idx = 1;
+    ut_admin_rx_swap = &rs[1];
+    r->ret = admin_rx_video_migrate(impl, &r->migrated);
+    r->slot_kept = from->rx_video_mgr.sessions[0] ==
+                   (how == UT_ADMIN_REPLACE_OTHER ? &rs[1] : &rs[0]);
+    r->moved = to->rx_video_mgr.sessions[0] != NULL;
+  } else {
+    s->cpu_busy_score = 100.0;
+    s->st20_handle = &ctx->handle;
+    s->mgr = &from->tx_video_mgr;
+    from->tx_video_mgr.sessions[0] = s;
+    from->tx_video_mgr.max_idx = 1;
+    ut_admin_tx_swap = other;
+    r->ret = admin_tx_video_migrate(impl, &r->migrated);
+    r->slot_kept =
+        from->tx_video_mgr.sessions[0] == (how == UT_ADMIN_REPLACE_OTHER ? other : s);
+    r->moved = to->tx_video_mgr.sessions[0] != NULL;
+    s->st20_handle = NULL;
+    s->mgr = &ctx->mgr;
+    s->idx = 0;
+  }
+  r->to_quota_mbs = to->data_quota_mbs_total;
+  ut_admin_rx_swap = NULL;
+  ut_admin_tx_swap = NULL;
+  ut_admin_to_sch = NULL;
+  free(other);
+  free(rs);
+  ut_txv_destroy(ctx);
+  return 0;
 }
 
 void ut_txv_control_stats(const ut_txv_ctx* ctx, struct st20_tx_user_stats* stats) {
