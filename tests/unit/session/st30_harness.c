@@ -42,6 +42,8 @@ struct ut30_test_ctx {
   size_t bitmap_alloc_bytes; /* declared size plus UT30_BITMAP_GUARD */
 
   bool hold_frames;
+  struct mt_ptp_impl ptp_storage;
+  struct st30_rx_tp_meta last_tp;
 
   uint64_t frames_complete;
   uint64_t frames_corrupted;
@@ -95,6 +97,13 @@ static int ut30_notify_frame_ready(void* priv, void* frame,
       break;
     }
   }
+  return 0;
+}
+
+static int ut30_notify_tp_result(void* priv, enum mtl_session_port port,
+                                 struct st30_rx_tp_meta* tp) {
+  ut30_test_ctx* ctx = priv;
+  if (port == MTL_SESSION_PORT_P) ctx->last_tp = *tp;
   return 0;
 }
 
@@ -188,6 +197,7 @@ ut30_test_ctx* ut30_ctx_create(int num_port) {
 
 void ut30_ctx_destroy(ut30_test_ctx* ctx) {
   if (!ctx) return;
+  ra_tp_uinit(&ctx->session);
   free(ctx->bitmap_storage);
   free(ctx);
 }
@@ -254,6 +264,16 @@ int ut30_feed_pkt_fill(ut30_test_ctx* ctx, uint16_t seq, uint32_t ts,
   return rc;
 }
 
+int ut30_feed_pkt_hw_ts(ut30_test_ctx* ctx, uint16_t seq, uint32_t ts,
+                        enum mtl_session_port port, uint64_t hw_raw_ns) {
+  struct rte_mbuf* m = make_audio_mbuf(seq, ts);
+  if (!m) return -1;
+  ut_mbuf_set_hw_timestamp(m, ctx->impl.dynfield_offset, hw_raw_ns);
+  int rc = rx_audio_session_handle_frame_pkt(&ctx->impl, &ctx->session, m, port);
+  rte_pktmbuf_free(m);
+  return rc;
+}
+
 int ut30_feed_pkt_pt(ut30_test_ctx* ctx, uint16_t seq, uint32_t ts,
                      enum mtl_session_port port, uint8_t payload_type) {
   struct rte_mbuf* m = make_audio_mbuf_full(seq, ts, payload_type, 0, UT30_PKT_PAYLOAD);
@@ -304,6 +324,32 @@ void ut30_ctx_set_ssrc(ut30_test_ctx* ctx, uint32_t ssrc) {
 
 void ut30_ctx_set_flags(ut30_test_ctx* ctx, uint32_t flags) {
   ctx->session.ops.flags = flags;
+}
+
+void ut30_ctx_enable_hw_timestamp(ut30_test_ctx* ctx, enum mtl_session_port port) {
+  enum mtl_port phy = mt_port_logic2phy(ctx->session.port_maps, port);
+  ctx->impl.dynfield_offset = ut_register_hw_rx_timestamp();
+  ctx->impl.dyn_rx_timestamp_flag = ut_hw_rx_timestamp_flag();
+  ctx->ptp_storage.coefficient = 1.0;
+  ctx->impl.ptp[phy] = &ctx->ptp_storage;
+  ctx->impl.inf[phy].feature |= MT_IF_FEATURE_RX_OFFLOAD_TIMESTAMP;
+}
+
+int ut30_ctx_enable_timing_parser(ut30_test_ctx* ctx) {
+  struct st_rx_audio_session_impl* s = &ctx->session;
+
+  s->ops.notify_timing_parser_result = ut30_notify_tp_result;
+  s->enable_timing_parser = true;
+  s->enable_timing_parser_meta = true;
+  /* st20_harness.c compiles ra_tp_init()/ra_tp_uinit() in: a plain alloc/free pair */
+  int ret = ra_tp_init(&ctx->impl, s);
+  if (ret < 0) return ret;
+  s->tp->last_parse_time = 0;
+  return 0;
+}
+
+const struct st30_rx_tp_meta* ut30_last_tp(const ut30_test_ctx* ctx) {
+  return &ctx->last_tp;
 }
 
 /* ── stat accessors ───────────────────────────────────────────────────── */
