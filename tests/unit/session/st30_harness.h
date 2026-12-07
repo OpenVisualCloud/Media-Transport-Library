@@ -71,6 +71,18 @@ void ut30_ctx_set_ssrc(ut30_test_ctx* ctx, uint32_t ssrc);
 /* Replace st30_rx_ops::flags; call before feeding any packet. */
 void ut30_ctx_set_flags(ut30_test_ctx* ctx, uint32_t flags);
 
+/* Read HW RX timestamps on `port`, so ut30_feed_pkt_hw_ts() sets a packet's arrival. */
+void ut30_ctx_enable_hw_timestamp(ut30_test_ctx* ctx, enum mtl_session_port port);
+int ut30_feed_pkt_hw_ts(ut30_test_ctx* ctx, uint16_t seq, uint32_t ts,
+                        enum mtl_session_port port, uint64_t hw_raw_ns);
+
+/* Enable the timing parser as ST30_RX_FLAG_TIMING_PARSER_META would, except that its
+ * first report closes with the first frame instead of 200 ms after init. Returns
+ * ra_tp_init()'s status. */
+int ut30_ctx_enable_timing_parser(ut30_test_ctx* ctx);
+/* Port P's last timing-parser report; all zero until one closes. */
+const struct st30_rx_tp_meta* ut30_last_tp(const ut30_test_ctx* ctx);
+
 /* Wrapper feeder — drives the production `_handle_mbuf` wrapper instead of
  * the per-packet handler. Use this whenever the test asserts on per-port
  * `err_packets` or per-port `packets`. All RTP fields are explicit so a

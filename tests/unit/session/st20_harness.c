@@ -120,6 +120,7 @@ struct ut20_test_ctx {
   uint64_t last_timestamp_first_pkt;
   enum st_rx_tp_compliant last_tp_compliant;
   uint32_t last_tp_pkts_cnt;
+  int32_t last_tp_rtp_offset;
   char last_tp_failed_cause[64];
   struct ut20_fake_dma dma;            /* only used after ut20_ctx_enable_dma() */
   struct st22_rx_video_info st22_info; /* only used after ut20_ctx_enable_st22() */
@@ -233,6 +234,7 @@ static int ut20_notify_frame_ready(void* priv, void* frame,
   if (meta->tp[MTL_SESSION_PORT_P]) {
     ctx->last_tp_compliant = meta->tp[MTL_SESSION_PORT_P]->compliant;
     ctx->last_tp_pkts_cnt = meta->tp[MTL_SESSION_PORT_P]->pkts_cnt;
+    ctx->last_tp_rtp_offset = meta->tp[MTL_SESSION_PORT_P]->rtp_offset;
     snprintf(ctx->last_tp_failed_cause, sizeof(ctx->last_tp_failed_cause), "%s",
              meta->tp[MTL_SESSION_PORT_P]->failed_cause);
   }
@@ -1056,6 +1058,10 @@ const char* ut20_last_tp_failed_cause(const ut20_test_ctx* ctx) {
 
 uint32_t ut20_last_tp_pkts_cnt(const ut20_test_ctx* ctx) {
   return ctx->last_tp_pkts_cnt;
+}
+
+int32_t ut20_last_tp_rtp_offset(const ut20_test_ctx* ctx) {
+  return ctx->last_tp_rtp_offset;
 }
 
 void ut20_ctx_set_rx_burst(ut20_test_ctx* ctx, uint16_t succ_burst_cnt, bool continuous) {
