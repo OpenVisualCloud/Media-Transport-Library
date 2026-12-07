@@ -67,6 +67,9 @@ struct ut_trs_ctx {
   /* ut_trs_set_shaper_small_pads() */
   uint16_t small_pad_len[MTL_SESSION_PORT_MAX];
   long double small_pad_pads[MTL_SESSION_PORT_MAX];
+  /* ut_trs_set_shaper_charge() */
+  long double charge_normal_ns[MTL_SESSION_PORT_MAX];
+  uint16_t charge_bytes[MTL_SESSION_PORT_MAX];
   bool burst_force_fail;
   uint16_t burst_accept_limit;
   uint32_t refuse_call, refuse_calls; /* ut_trs_set_burst_refuse() */
@@ -401,11 +404,13 @@ static uint16_t ut_trs_txq_burst(struct ut_trs_ctx* ctx, struct mt_txq_entry* en
       ctx->last_pad_len = m->pkt_len;
       if (!train->closed) {
         const struct st_tx_video_rl_plan* plan = &ctx->session.rl_plan[port];
-        /* a pad drains by its bytes */
+        /* a pad drains by its bytes, and by a charge per frame where one is set */
+        uint32_t normal = ctx->session.st20_pkt_info[ST20_PKT_TYPE_NORMAL].size;
         long double pad_ns =
-            plan->pad_ns * m->pkt_len /
-            (plan->pad_size ? plan->pad_size
-                            : ctx->session.st20_pkt_info[ST20_PKT_TYPE_NORMAL].size);
+            plan->pad_ns * m->pkt_len / (plan->pad_size ? plan->pad_size : normal);
+        if (ctx->charge_normal_ns[port])
+          pad_ns = ctx->charge_normal_ns[port] * (m->pkt_len + ctx->charge_bytes[port]) /
+                   (normal + ctx->charge_bytes[port]);
         /* an idle shaper refills its bucket: at most bucket_ns ahead of arrival */
         long double bucket =
             ctx->shaper_bucket_ns[port] ? ctx->shaper_bucket_ns[port] : plan->bucket_ns;
@@ -599,8 +604,9 @@ ut_trs_ctx* ut_trs_create(void) {
         ut_trs_pad(UT_TRS_PAD_SIZE - ST_TX_VIDEO_RL_TRIM_COARSE);
     trim_pad[ST_TX_VIDEO_RL_TRIM_PAD_FINE] =
         ut_trs_pad(UT_TRS_PAD_SIZE - ST_TX_VIDEO_RL_TRIM_FINE);
+    s->pre_arm_pad[i] = ut_trs_pad(UT_TRS_PAD_SIZE);
     if (!trim_pad[ST_TX_VIDEO_RL_TRIM_PAD_COARSE] ||
-        !trim_pad[ST_TX_VIDEO_RL_TRIM_PAD_FINE])
+        !trim_pad[ST_TX_VIDEO_RL_TRIM_PAD_FINE] || !s->pre_arm_pad[i])
       goto fail;
   }
 
@@ -750,6 +756,12 @@ void ut_trs_set_shaper_small_pads(ut_trs_ctx* ctx, int port, uint16_t len,
   ctx->small_pad_pads[port] = pads;
 }
 
+void ut_trs_set_shaper_charge(ut_trs_ctx* ctx, int port, long double normal_ns,
+                              uint16_t charge) {
+  ctx->charge_normal_ns[port] = normal_ns;
+  ctx->charge_bytes[port] = charge;
+}
+
 int ut_trs_set_pad_sizes(ut_trs_ctx* ctx, uint16_t normal, uint16_t pre_arm) {
   struct st_tx_video_session_impl* s = &ctx->session;
   struct st_tx_video_rl_plan* plan = &s->rl_plan[MTL_SESSION_PORT_P];
@@ -765,10 +777,9 @@ int ut_trs_set_pad_sizes(ut_trs_ctx* ctx, uint16_t normal, uint16_t pre_arm) {
   trim_pad[ST_TX_VIDEO_RL_TRIM_PAD_COARSE] =
       ut_trs_pad(pre_arm - ST_TX_VIDEO_RL_TRIM_COARSE);
   trim_pad[ST_TX_VIDEO_RL_TRIM_PAD_FINE] = ut_trs_pad(pre_arm - ST_TX_VIDEO_RL_TRIM_FINE);
-  s->pre_arm_pad[MTL_SESSION_PORT_P] = pre_arm == normal ? NULL : ut_trs_pad(pre_arm);
+  s->pre_arm_pad[MTL_SESSION_PORT_P] = ut_trs_pad(pre_arm);
   if (!ctx->pad_mbuf || !trim_pad[ST_TX_VIDEO_RL_TRIM_PAD_COARSE] ||
-      !trim_pad[ST_TX_VIDEO_RL_TRIM_PAD_FINE] ||
-      (pre_arm != normal && !s->pre_arm_pad[MTL_SESSION_PORT_P]))
+      !trim_pad[ST_TX_VIDEO_RL_TRIM_PAD_FINE] || !s->pre_arm_pad[MTL_SESSION_PORT_P])
     return -ENOMEM;
   plan->pad_size = pre_arm;
   plan->trim_pads = st_tx_video_rl_trim_pads(pre_arm);
@@ -835,8 +846,7 @@ uint16_t ut_trs_trim_pad_refcnt(const ut_trs_ctx* ctx, int j) {
 }
 
 uint16_t ut_trs_pre_arm_pad_refcnt(const ut_trs_ctx* ctx) {
-  const struct rte_mbuf* pad = ctx->session.pre_arm_pad[MTL_SESSION_PORT_P];
-  return rte_mbuf_refcnt_read(pad ? pad : ctx->pad_mbuf);
+  return rte_mbuf_refcnt_read(ctx->session.pre_arm_pad[MTL_SESSION_PORT_P]);
 }
 
 uint32_t ut_trs_train_pads(const ut_trs_ctx* ctx, int port) {

@@ -483,7 +483,8 @@ struct st_tx_video_session_impl {
   struct st20_packet_group_info st20_pkt_info[ST20_PKT_TYPE_MAX];
   struct rte_mbuf* pad[MTL_SESSION_PORT_MAX][ST20_PKT_TYPE_MAX];
   struct rte_mbuf* trim_pad[MTL_SESSION_PORT_MAX][ST_TX_VIDEO_RL_TRIM_PAD_MAX];
-  /* the uncut pre-arm pad when longer than the NORMAL pad, else NULL */
+  /* the uncut pre-arm pad, max(NORMAL, ST_TX_VIDEO_RL_PRE_ARM_PAD) bytes, built on every
+   * RL port */
   struct rte_mbuf* pre_arm_pad[MTL_SESSION_PORT_MAX];
 
   /* the cpu resource to handle tx, 0: full, 100: cpu is very busy */

@@ -494,7 +494,8 @@ bool ut_txv_tx_reclaims(ut_txv_ctx* ctx, const struct ut_txv_reclaim_case* c);
 /* tv_init_tx_chain() of that session at nb_tx_desc: zero copy, and reclaimed or not */
 void ut_txv_init_tx_chain(ut_txv_ctx* ctx, const struct ut_txv_reclaim_case* c,
                           uint16_t nb_tx_desc, bool* zero_copy, bool* tx_reclaim);
-/* ut_txv_init_rl_pacing() without the trim pads tv_init_hw() builds for RL ports */
+/* ut_txv_init_rl_pacing() without the pre-arm and trim pads tv_init_hw() builds for RL
+ * ports */
 void ut_txv_set_no_trim_pads(ut_txv_ctx* ctx);
 /* tv_init_trim_pads() of port P with that pacing way and NORMAL pkt size, then
  * tv_uinit_hw(): the lengths of the coarse and fine trim pads and of the uncut pre-arm

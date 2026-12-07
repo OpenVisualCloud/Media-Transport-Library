@@ -112,6 +112,6 @@
 <line x1="917" y1="312" x2="917" y2="338" stroke="#3a9a2e" stroke-width="1"/>
 <line x1="926" y1="312" x2="926" y2="338" stroke="#3a9a2e" stroke-width="1"/>
 <line x1="935" y1="312" x2="935" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<text x="575" y="379" font-size="15" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#3a9a2e" text-anchor="start" font-weight="bold">gap −12 µs: no stall</text>
+<text x="575" y="379" font-size="15" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#3a9a2e" text-anchor="start" font-weight="bold">gap −12.5 µs: no stall</text>
 <text x="575" y="402" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">Whenever the doorbell rang, the wire never paused.</text>
 </svg>

@@ -24,24 +24,27 @@
  * the shaper drains a pad that short by its bytes */
 #define ST_TX_VIDEO_RL_TRIM_COARSE (64)
 #define ST_TX_VIDEO_RL_TRIM_FINE (8)
-/* bytes, an uncut pre-arm pad idle E830/E835 shapers started on the plan in every run;
- * behind some of 1214 to 1274 B packet 0 left early, no edge is established */
+/* bytes, the shortest pre-arm pad: an E830/E835 from NVM 2.x sent pkts of 1214-1274 B in
+ * pairs, ahead of the byte model */
 #define ST_TX_VIDEO_RL_PAD_MIN (1292)
-/* bytes, the shortest NORMAL pad lengthened to PAD_MIN: E830 shapers drained pads by
- * their bytes from there to 1382 B, far shorter ones not */
-#define ST_TX_VIDEO_RL_PAD_LIFT_MIN (1214)
+/* bytes, the shortest uncut pre-arm pad: cut by TRIM_COARSE it is still PAD_MIN, so no
+ * pad of a pre-arm pairs */
+#define ST_TX_VIDEO_RL_PRE_ARM_PAD (ST_TX_VIDEO_RL_PAD_MIN + ST_TX_VIDEO_RL_TRIM_COARSE)
+/* bytes the plan charges a frame on top of its pkt: twice the FCS the rates fit */
+#define ST_TX_VIDEO_RL_FRAME_CHARGE (2 * RTE_ETHER_CRC_LEN)
 
 /* the bytes of the uncut pre-arm pad of a port whose NORMAL pkt is normal bytes */
 static inline uint16_t st_tx_video_rl_pad_size(uint32_t normal) {
-  if (normal < ST_TX_VIDEO_RL_PAD_LIFT_MIN) return (uint16_t)normal;
-  return (uint16_t)RTE_MAX(normal, (uint32_t)ST_TX_VIDEO_RL_PAD_MIN);
+  return (uint16_t)RTE_MAX(normal, (uint32_t)ST_TX_VIDEO_RL_PRE_ARM_PAD);
 }
 
-/* scales ns, the shaper time of a pad of from bytes, to one of to bytes: the trained
- * rates of E810, E830 and E835 fit a charge of each frame's bytes and its FCS */
+/* scales ns, the shaper time of a pad of from bytes, to one of to bytes. Charging each
+ * frame more than the shaper makes a longer pad shorter in the plan than on the wire, so
+ * packet 0 is later than planned, never earlier. */
 static inline long double st_tx_video_rl_pad_ns(long double ns, uint32_t from,
                                                 uint32_t to) {
-  return ns * ((long double)(to + RTE_ETHER_CRC_LEN) / (from + RTE_ETHER_CRC_LEN));
+  return ns * ((long double)(to + ST_TX_VIDEO_RL_FRAME_CHARGE) /
+               (from + ST_TX_VIDEO_RL_FRAME_CHARGE));
 }
 
 /* the trim_pad[] of a port: the uncut pre-arm pad less TRIM_COARSE or TRIM_FINE bytes */

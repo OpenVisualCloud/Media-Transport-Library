@@ -101,8 +101,9 @@ struct ut_txv_ctx {
   long double train_pad_ns;
   uint16_t train_normal_len;
   long double train_burst_trs; /* the CPU time of one burst call, in trs */
-  bool no_trim_pads;           /* ut_txv_init_rl_pacing() leaves s->trim_pad empty */
-  uint32_t rl_width;           /* ut_txv_set_rl_format(), 0 for 1920x1080 */
+  bool
+      no_trim_pads; /* ut_txv_init_rl_pacing() leaves s->trim_pad and pre_arm_pad empty */
+  uint32_t rl_width; /* ut_txv_set_rl_format(), 0 for 1920x1080 */
   uint32_t rl_height;
   bool rl_interlaced;
   enum st_fps rl_fps;
@@ -2913,6 +2914,7 @@ laid_out:
     /* tags tv_init_pacing() only checks are there, as tv_init_hw() builds them */
     for (int j = 0; j < ST_TX_VIDEO_RL_TRIM_PAD_MAX && !ctx->no_trim_pads; j++)
       s->trim_pad[i][j] = (struct rte_mbuf*)&ctx->trim_pad_tag;
+    if (!ctx->no_trim_pads) s->pre_arm_pad[i] = (struct rte_mbuf*)&ctx->trim_pad_tag;
     if (inf->drv_info.drv_type != MT_DRV_ICE) inf->drv_info.drv_type = MT_DRV_IAVF;
     inf->nb_tx_desc = ctx->rl_nb_tx_desc ? ctx->rl_nb_tx_desc : 512;
     s->port_maps[i] = (enum mtl_port)i;

@@ -561,8 +561,7 @@ static void tv_rl_plan_init(struct mtl_main_impl* impl,
     uint32_t burst_size = tv_rl_burst_size(impl, port);
     uint64_t bps = tv_queue_bps(s->queue[i]);
     bool armed = pacing->warm_pkts && s->pacing_way[i] == ST21_TX_PACING_WAY_RL &&
-                 plan->pad_ns && burst_size && bps &&
-                 s->trim_pad[i][ST_TX_VIDEO_RL_TRIM_PAD_COARSE];
+                 plan->pad_ns && burst_size && bps && s->pre_arm_pad[i];
     /* the in-frame pad is NORMAL, the pre-arm's drains by its own bytes */
     long double normal_ns = plan->pad_ns;
 
@@ -3712,9 +3711,8 @@ static int tv_uinit_hw(struct st_tx_video_session_impl* s) {
   return 0;
 }
 
-/* the pre-arm's pads: an uncut one where it is longer than the NORMAL pad, and the cut
- * ones, ST_TX_VIDEO_RL_TRIM_COARSE and _FINE bytes shorter; only on an RL port whose
- * NORMAL pkt is still a frame 64 bytes short */
+/* the pre-arm's pads of an RL port: the uncut one, and the cut ones,
+ * ST_TX_VIDEO_RL_TRIM_COARSE and _FINE bytes shorter */
 static int tv_init_trim_pads(struct mtl_main_impl* impl,
                              struct st_tx_video_session_impl* s, int i,
                              enum mtl_port port, struct rte_mempool* pool) {
@@ -3723,13 +3721,9 @@ static int tv_init_trim_pads(struct mtl_main_impl* impl,
   uint32_t normal = s->st20_pkt_info[ST20_PKT_TYPE_NORMAL].size;
   uint16_t size = st_tx_video_rl_pad_size(normal);
 
-  if (s->pacing_way[i] != ST21_TX_PACING_WAY_RL ||
-      normal < ST_TX_VIDEO_RL_TRIM_COARSE + RTE_ETHER_MIN_LEN)
-    return 0;
-  if (size != normal) {
-    s->pre_arm_pad[i] = mt_build_pad(impl, pool, port, RTE_ETHER_TYPE_IPV4, size);
-    if (!s->pre_arm_pad[i]) return -ENOMEM;
-  }
+  if (s->pacing_way[i] != ST21_TX_PACING_WAY_RL) return 0;
+  s->pre_arm_pad[i] = mt_build_pad(impl, pool, port, RTE_ETHER_TYPE_IPV4, size);
+  if (!s->pre_arm_pad[i]) return -ENOMEM;
   for (int j = 0; j < ST_TX_VIDEO_RL_TRIM_PAD_MAX; j++) {
     s->trim_pad[i][j] =
         mt_build_pad(impl, pool, port, RTE_ETHER_TYPE_IPV4, (uint16_t)(size - trims[j]));
