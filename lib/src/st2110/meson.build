@@ -2,9 +2,16 @@
 # Copyright 2022 Intel Corporation
 
 sources += files(
+  'st_tx_video_api.c',
+  'st_tx_video_build.c',
+  'st_tx_video_pacing.c',
   'st_tx_video_session.c',
+  'st_tx_video_stats.c',
   'st_video_transmitter.c',
+  'st_rx_video_handle.c',
   'st_rx_video_session.c',
+  'st_rx_video_stats.c',
+  'st_rx_video_api.c',
   'st_tx_audio_session.c',
   'st_audio_transmitter.c',
   'st_rx_audio_session.c',

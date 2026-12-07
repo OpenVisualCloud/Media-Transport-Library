@@ -139,6 +139,7 @@ Development and Testing
    :caption: Development and Testing:
 
    doc/development/coding_standard.md
+   doc/development/video_session.md
    doc/development/acceptance_quickstart.md
    doc/development/acceptance-design.md
    doc/development/ci_runner_setup.md

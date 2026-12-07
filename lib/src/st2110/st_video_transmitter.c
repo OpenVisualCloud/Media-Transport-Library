@@ -14,22 +14,6 @@
 #include "st_tx_link.h"
 #include "st_tx_video_session.h"
 
-static int video_trs_tasklet_start(void* priv) {
-  struct st_video_transmitter_impl* trs = priv;
-  int idx = trs->idx;
-
-  info("%s(%d), succ\n", __func__, idx);
-  return 0;
-}
-
-static int video_trs_tasklet_stop(void* priv) {
-  struct st_video_transmitter_impl* trs = priv;
-  int idx = trs->idx;
-
-  info("%s(%d), succ\n", __func__, idx);
-  return 0;
-}
-
 /* the ring took nb_tx_desc pkts since the link up: it freed each pkt of the down */
 static void video_trs_link_unpin(struct st_tx_video_session_impl* s,
                                  enum mtl_session_port s_port, uint16_t tx) {
@@ -174,6 +158,154 @@ static __rte_always_inline bool video_trs_ring_empty(struct rte_ring* ring,
                                                      struct rte_mbuf** pkts,
                                                      unsigned int bulk) {
   return !mt_rte_ring_sc_dequeue_bulk(ring, (void**)pkts, bulk, NULL);
+}
+
+static inline uint64_t video_trs_pkts_bytes(struct rte_mbuf* const* pkts,
+                                            uint16_t nb_pkts) {
+  uint64_t bytes = 0;
+  for (uint16_t i = 0; i < nb_pkts; i++) bytes += pkts[i]->pkt_len;
+  return bytes;
+}
+
+/* Sent bytes from a burst whose queued_bytes were summed before tx_burst.
+ * Accepted mbufs belong to the PMD and may already be freed; only the unsent
+ * tail remains caller-owned, so subtract its length. */
+static inline uint64_t video_trs_sent_bytes(uint64_t queued_bytes,
+                                            struct rte_mbuf* const* unsent,
+                                            uint16_t nb_unsent) {
+  if (likely(!nb_unsent)) return queued_bytes;
+  return queued_bytes - video_trs_pkts_bytes(unsent, nb_unsent);
+}
+
+/* writes the port's bytes and pkts stats of the tx pkts the NIC took */
+static __rte_always_inline void video_trs_sent_stats(struct st_tx_video_session_impl* s,
+                                                     enum mtl_session_port s_port,
+                                                     uint64_t queued_bytes,
+                                                     struct rte_mbuf** pkts,
+                                                     uint16_t nb_pkts, uint16_t tx) {
+  s->port_user_stats.common.port[s_port].bytes +=
+      video_trs_sent_bytes(queued_bytes, &pkts[tx], (uint16_t)(nb_pkts - tx));
+  s->port_user_stats.common.port[s_port].packets += tx;
+}
+
+/* What a burst needs of its pkts, read before the NIC owns them: the first pkt's index,
+ * packet 0's frame, and the bytes of all of them */
+struct video_trs_pkts {
+  uint32_t idx;
+  struct st_frame_trans* frame;
+  uint64_t queued_bytes;
+};
+
+/* Reads the pkts of a burst (at most ST_SESSION_MAX_BULK) before the NIC owns them, and
+ * takes an RTCP reference on them. */
+static inline void video_trs_pkts_prepare(struct st_tx_video_session_impl* s,
+                                          enum mtl_session_port s_port,
+                                          struct rte_mbuf** pkts, uint16_t nb_pkts,
+                                          struct video_trs_pkts* p) {
+  p->idx = st_tx_mbuf_get_idx(pkts[0]);
+  p->frame = p->idx ? NULL : st_tx_mbuf_get_priv(pkts[0]);
+  if (!p->idx) {
+    /* the frame before's pkts retried from inflight2 went first, judged as its own */
+    s->trs_pkt0_tsc[s_port] = st_tx_mbuf_get_tsc(pkts[0]);
+    s->trs_vrx_room_ns[s_port] = st_tx_mbuf_get_vrx_room(pkts[0]);
+    s->trs_vrx_late[s_port] = false;
+  }
+  p->queued_bytes = video_trs_pkts_bytes(pkts, nb_pkts);
+  if (s->rtcp_tx[s_port]) mt_mbuf_refcnt_inc_bulk(pkts, nb_pkts);
+}
+
+/* Flags the frame when the first pkt of a burst may reach the receiver past its drain
+ * slot. It left by the burst's return, unless behind pkts on time; packet 0 also by the
+ * end of the pads ahead of it, a timeslot late. */
+static inline void video_trs_vrx_check(struct st_tx_video_session_impl* s,
+                                       enum mtl_session_port s_port,
+                                       const struct video_trs_pkts* p) {
+  const struct st_tx_video_rl_plan* plan = &s->rl_plan[s_port];
+  if (!plan->vrx_budget_ns) return;
+
+  /* an all-RL builder stamps packet 0 only; its cursor moves a trs a pkt */
+  uint64_t target_tsc = s->trs_pkt0_tsc[s_port] + (uint64_t)(p->idx * s->pacing.trs);
+  int64_t late = (int64_t)(s->last_burst_succ_time_tsc[s_port] - target_tsc);
+  if (!p->idx)
+    late = RTE_MAX(late, (int64_t)(s->trs_rl_pads_end[s_port] + plan->bucket_ns -
+                                   plan->refill_ns - target_tsc));
+  int32_t room = s->trs_vrx_room_ns[s_port];
+  if (room == ST_TX_VIDEO_RL_ROOM_START_LATE) return;
+  /* past the frame's own target and its room, as start_late is past its target */
+  int64_t over = late - room;
+  if (over <= plan->vrx_budget_ns) return;
+  if ((uint64_t)over > s->stat_rl.vrx_late_max_ns) s->stat_rl.vrx_late_max_ns = over;
+  if (s->trs_vrx_late[s_port]) return;
+
+  s->trs_vrx_late[s_port] = true;
+  s->stat_rl.vrx_frames++;
+  if (!p->idx) s->stat_rl.vrx_pkt0++;
+  MT_USDT_ST20_TX_RL_EVENT(s->mgr->idx, s->idx, ST_TX_VIDEO_RL_CAUSE_VRX, over, p->idx);
+}
+
+/* After the NIC took the first tx pkts: RTCP buffers them, packet 0 starts its frame and
+ * the port counts them. */
+static inline void video_trs_pkts_sent(struct mtl_main_impl* impl,
+                                       struct st_tx_video_session_impl* s,
+                                       enum mtl_session_port s_port,
+                                       struct rte_mbuf** pkts, uint16_t nb_pkts,
+                                       uint16_t tx, const struct video_trs_pkts* p) {
+  if (tx) video_trs_vrx_check(s, s_port, p);
+  if (s->rtcp_tx[s_port]) {
+    if (tx) mt_rtcp_tx_buffer_rtp_packets(s->rtcp_tx[s_port], pkts, tx);
+    rte_pktmbuf_free_bulk(pkts, nb_pkts);
+  }
+  if (!tx) return;
+  if (p->frame) {
+    s->trs_frame_started[s_port] = p->frame;
+    tv_frame_tx_start(impl, s, s_port, p->frame);
+  }
+  video_trs_sent_stats(s, s_port, p->queued_bytes, pkts, nb_pkts, tx);
+}
+
+/* video_trs_xmit() of a port whose link is up: one copy, which each caller calls after
+ * its inline link check */
+static __rte_noinline uint16_t video_trs_xmit_up(struct mtl_main_impl* impl,
+                                                 struct st_tx_video_session_impl* s,
+                                                 enum mtl_session_port s_port,
+                                                 struct rte_mbuf** tx_pkts,
+                                                 uint16_t nb_pkts) {
+  uint32_t pkt_idx = st_tx_mbuf_get_idx(tx_pkts[0]);
+  struct st_frame_trans* frame = (0 == pkt_idx) ? st_tx_mbuf_get_priv(tx_pkts[0]) : NULL;
+  uint64_t queued_bytes = video_trs_pkts_bytes(tx_pkts, nb_pkts);
+  if (s->rtcp_tx[s_port]) mt_mbuf_refcnt_inc_bulk(tx_pkts, nb_pkts);
+  uint16_t tx = mt_txq_burst(s->queue[s_port], tx_pkts, nb_pkts);
+  if (!tx) {
+    if (s->rtcp_tx[s_port]) rte_pktmbuf_free_bulk(tx_pkts, nb_pkts);
+    return video_trs_xmit_fail(s, s_port, mt_get_tsc(impl));
+  }
+  video_trs_xmit_succ(impl, s, s_port, tx);
+
+  if (s->rtcp_tx[s_port]) {
+    mt_rtcp_tx_buffer_rtp_packets(s->rtcp_tx[s_port], tx_pkts, tx);
+    rte_pktmbuf_free_bulk(tx_pkts, nb_pkts);
+  }
+
+  if (0 == pkt_idx) {
+    s->trs_frame_started[s_port] = frame;
+    if (frame) tv_frame_tx_start(impl, s, s_port, frame);
+  }
+
+  video_trs_sent_stats(s, s_port, queued_bytes, tx_pkts, nb_pkts, tx);
+  return tx;
+}
+
+/* sends pkts of a TSC, PTP or TSN port, or drops them while the link is down; packet 0
+ * starts its frame (tv_frame_tx_start()), RTCP buffers them, the port counts them */
+static __rte_always_inline uint16_t video_trs_xmit(struct mtl_main_impl* impl,
+                                                   struct st_tx_video_session_impl* s,
+                                                   enum mtl_session_port s_port,
+                                                   struct rte_mbuf** tx_pkts,
+                                                   uint16_t nb_pkts) {
+  if (!nb_pkts) return 0;
+  if (unlikely(video_trs_link_down(impl, s, s_port, tx_pkts[0])))
+    return video_trs_link_down_drop(s, tx_pkts, nb_pkts);
+  return video_trs_xmit_up(impl, s, s_port, tx_pkts, nb_pkts);
 }
 
 /* the fewest bytes of n consecutive pkts of a frame: NORMAL ones, pad_size bytes, but for
@@ -362,154 +494,6 @@ static uint16_t video_trs_xmit_pads(struct mtl_main_impl* impl,
     video_trs_rl_queue_add(s, s_port, video_trs_pads_end(s, s_port, tx_pkts, tx),
                            s->last_burst_succ_time_tsc[s_port]);
   return tx;
-}
-
-static inline uint64_t video_trs_pkts_bytes(struct rte_mbuf* const* pkts,
-                                            uint16_t nb_pkts) {
-  uint64_t bytes = 0;
-  for (uint16_t i = 0; i < nb_pkts; i++) bytes += pkts[i]->pkt_len;
-  return bytes;
-}
-
-/* Sent bytes from a burst whose queued_bytes were summed before tx_burst.
- * Accepted mbufs belong to the PMD and may already be freed; only the unsent
- * tail remains caller-owned, so subtract its length. */
-static inline uint64_t video_trs_sent_bytes(uint64_t queued_bytes,
-                                            struct rte_mbuf* const* unsent,
-                                            uint16_t nb_unsent) {
-  if (likely(!nb_unsent)) return queued_bytes;
-  return queued_bytes - video_trs_pkts_bytes(unsent, nb_unsent);
-}
-
-/* writes the port's bytes and pkts stats of the tx pkts the NIC took */
-static __rte_always_inline void video_trs_sent_stats(struct st_tx_video_session_impl* s,
-                                                     enum mtl_session_port s_port,
-                                                     uint64_t queued_bytes,
-                                                     struct rte_mbuf** pkts,
-                                                     uint16_t nb_pkts, uint16_t tx) {
-  s->port_user_stats.common.port[s_port].bytes +=
-      video_trs_sent_bytes(queued_bytes, &pkts[tx], (uint16_t)(nb_pkts - tx));
-  s->port_user_stats.common.port[s_port].packets += tx;
-}
-
-/* What a burst needs of its pkts, read before the NIC owns them: the first pkt's index,
- * packet 0's frame, and the bytes of all of them */
-struct video_trs_pkts {
-  uint32_t idx;
-  struct st_frame_trans* frame;
-  uint64_t queued_bytes;
-};
-
-/* Reads the pkts of a burst (at most ST_SESSION_MAX_BULK) before the NIC owns them, and
- * takes an RTCP reference on them. */
-static inline void video_trs_pkts_prepare(struct st_tx_video_session_impl* s,
-                                          enum mtl_session_port s_port,
-                                          struct rte_mbuf** pkts, uint16_t nb_pkts,
-                                          struct video_trs_pkts* p) {
-  p->idx = st_tx_mbuf_get_idx(pkts[0]);
-  p->frame = p->idx ? NULL : st_tx_mbuf_get_priv(pkts[0]);
-  if (!p->idx) {
-    /* the frame before's pkts retried from inflight2 went first, judged as its own */
-    s->trs_pkt0_tsc[s_port] = st_tx_mbuf_get_tsc(pkts[0]);
-    s->trs_vrx_room_ns[s_port] = st_tx_mbuf_get_vrx_room(pkts[0]);
-    s->trs_vrx_late[s_port] = false;
-  }
-  p->queued_bytes = video_trs_pkts_bytes(pkts, nb_pkts);
-  if (s->rtcp_tx[s_port]) mt_mbuf_refcnt_inc_bulk(pkts, nb_pkts);
-}
-
-/* Flags the frame when the first pkt of a burst may reach the receiver past its drain
- * slot. It left by the burst's return, unless behind pkts on time; packet 0 also by the
- * end of the pads ahead of it, a timeslot late. */
-static inline void video_trs_vrx_check(struct st_tx_video_session_impl* s,
-                                       enum mtl_session_port s_port,
-                                       const struct video_trs_pkts* p) {
-  const struct st_tx_video_rl_plan* plan = &s->rl_plan[s_port];
-  if (!plan->vrx_budget_ns) return;
-
-  /* an all-RL builder stamps packet 0 only; its cursor moves a trs a pkt */
-  uint64_t target_tsc = s->trs_pkt0_tsc[s_port] + (uint64_t)(p->idx * s->pacing.trs);
-  int64_t late = (int64_t)(s->last_burst_succ_time_tsc[s_port] - target_tsc);
-  if (!p->idx)
-    late = RTE_MAX(late, (int64_t)(s->trs_rl_pads_end[s_port] + plan->bucket_ns -
-                                   plan->refill_ns - target_tsc));
-  int32_t room = s->trs_vrx_room_ns[s_port];
-  if (room == ST_TX_VIDEO_RL_ROOM_START_LATE) return;
-  /* past the frame's own target and its room, as start_late is past its target */
-  int64_t over = late - room;
-  if (over <= plan->vrx_budget_ns) return;
-  if ((uint64_t)over > s->stat_rl.vrx_late_max_ns) s->stat_rl.vrx_late_max_ns = over;
-  if (s->trs_vrx_late[s_port]) return;
-
-  s->trs_vrx_late[s_port] = true;
-  s->stat_rl.vrx_frames++;
-  if (!p->idx) s->stat_rl.vrx_pkt0++;
-  MT_USDT_ST20_TX_RL_EVENT(s->mgr->idx, s->idx, ST_TX_VIDEO_RL_CAUSE_VRX, over, p->idx);
-}
-
-/* After the NIC took the first tx pkts: RTCP buffers them, packet 0 starts its frame and
- * the port counts them. */
-static inline void video_trs_pkts_sent(struct mtl_main_impl* impl,
-                                       struct st_tx_video_session_impl* s,
-                                       enum mtl_session_port s_port,
-                                       struct rte_mbuf** pkts, uint16_t nb_pkts,
-                                       uint16_t tx, const struct video_trs_pkts* p) {
-  if (tx) video_trs_vrx_check(s, s_port, p);
-  if (s->rtcp_tx[s_port]) {
-    if (tx) mt_rtcp_tx_buffer_rtp_packets(s->rtcp_tx[s_port], pkts, tx);
-    rte_pktmbuf_free_bulk(pkts, nb_pkts);
-  }
-  if (!tx) return;
-  if (p->frame) {
-    s->trs_frame_started[s_port] = p->frame;
-    tv_frame_tx_start(impl, s, s_port, p->frame);
-  }
-  video_trs_sent_stats(s, s_port, p->queued_bytes, pkts, nb_pkts, tx);
-}
-
-/* video_trs_xmit() of a port whose link is up: one copy, which each caller calls after
- * its inline link check */
-static __rte_noinline uint16_t video_trs_xmit_up(struct mtl_main_impl* impl,
-                                                 struct st_tx_video_session_impl* s,
-                                                 enum mtl_session_port s_port,
-                                                 struct rte_mbuf** tx_pkts,
-                                                 uint16_t nb_pkts) {
-  uint32_t pkt_idx = st_tx_mbuf_get_idx(tx_pkts[0]);
-  struct st_frame_trans* frame = (0 == pkt_idx) ? st_tx_mbuf_get_priv(tx_pkts[0]) : NULL;
-  uint64_t queued_bytes = video_trs_pkts_bytes(tx_pkts, nb_pkts);
-  if (s->rtcp_tx[s_port]) mt_mbuf_refcnt_inc_bulk(tx_pkts, nb_pkts);
-  uint16_t tx = mt_txq_burst(s->queue[s_port], tx_pkts, nb_pkts);
-  if (!tx) {
-    if (s->rtcp_tx[s_port]) rte_pktmbuf_free_bulk(tx_pkts, nb_pkts);
-    return video_trs_xmit_fail(s, s_port, mt_get_tsc(impl));
-  }
-  video_trs_xmit_succ(impl, s, s_port, tx);
-
-  if (s->rtcp_tx[s_port]) {
-    mt_rtcp_tx_buffer_rtp_packets(s->rtcp_tx[s_port], tx_pkts, tx);
-    rte_pktmbuf_free_bulk(tx_pkts, nb_pkts);
-  }
-
-  if (0 == pkt_idx) {
-    s->trs_frame_started[s_port] = frame;
-    if (frame) tv_frame_tx_start(impl, s, s_port, frame);
-  }
-
-  video_trs_sent_stats(s, s_port, queued_bytes, tx_pkts, nb_pkts, tx);
-  return tx;
-}
-
-/* sends pkts of a TSC, PTP or TSN port, or drops them while the link is down; packet 0
- * starts its frame (tv_frame_tx_start()), RTCP buffers them, the port counts them */
-static __rte_always_inline uint16_t video_trs_xmit(struct mtl_main_impl* impl,
-                                                   struct st_tx_video_session_impl* s,
-                                                   enum mtl_session_port s_port,
-                                                   struct rte_mbuf** tx_pkts,
-                                                   uint16_t nb_pkts) {
-  if (!nb_pkts) return 0;
-  if (unlikely(video_trs_link_down(impl, s, s_port, tx_pkts[0])))
-    return video_trs_link_down_drop(s, tx_pkts, nb_pkts);
-  return video_trs_xmit_up(impl, s, s_port, tx_pkts, nb_pkts);
 }
 
 /* video_trs_xmit() of an RL port, which reads the pkts before the NIC owns them and
@@ -1297,6 +1281,7 @@ typedef uint16_t (*video_trs_xmit_fn)(struct mtl_main_impl* impl,
                                       struct rte_mbuf** tx_pkts, uint16_t nb_pkts);
 
 typedef uint64_t (*video_trs_clock_fn)(struct mtl_main_impl* impl);
+
 typedef uint64_t (*video_trs_target_fn)(struct rte_mbuf* pkt);
 
 static __rte_always_inline uint64_t video_trs_tsc_now(struct mtl_main_impl* impl) {
@@ -1709,6 +1694,22 @@ static __rte_always_inline int video_trs_session_visit(
     video_trs_rl_visited(impl, trs, s, s_port, catch_up, near_tsc);
   }
   return pending;
+}
+
+static int video_trs_tasklet_start(void* priv) {
+  struct st_video_transmitter_impl* trs = priv;
+  int idx = trs->idx;
+
+  info("%s(%d), succ\n", __func__, idx);
+  return 0;
+}
+
+static int video_trs_tasklet_stop(void* priv) {
+  struct st_video_transmitter_impl* trs = priv;
+  int idx = trs->idx;
+
+  info("%s(%d), succ\n", __func__, idx);
+  return 0;
 }
 
 /* the transmitter tasklet: the release scans, each session's visit, the catch-up */

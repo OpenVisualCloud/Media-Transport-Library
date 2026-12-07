@@ -2,7 +2,7 @@
  * Copyright(c) 2026 Intel Corporation
  *
  * Pins the interlaced field/frame-grid schedule of an ST 2110-20 TX session
- * (`tv_pacing_sync()` in st_tx_video_session.c): pacing->frame_time is one FIELD
+ * (`tv_pacing_sync()` in st_tx_video_build.c): pacing->frame_time is one FIELD
  * period, so the ST 2110-21:2022 6.2 frame grid is every second epoch slot -- an
  * even slot carries a first field, an odd one a second. Also pins that MTL adds
  * no further T_LINE/2 term to second fields. Reasoning in doc/design.md 6.6.

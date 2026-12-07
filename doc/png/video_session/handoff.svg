@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 450" width="960" height="450">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f1f1f"/></marker><marker id="arrred" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b5122b"/></marker><marker id="arrgreen" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3a9a2e"/></marker><marker id="arrteal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0e8a8a"/></marker><marker id="arrblue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4f7fb5"/></marker><marker id="arrgray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8a8a8a"/></marker><pattern id="gr" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)"><rect width="7" height="7" fill="#f2f2f2"/><line x1="0" y1="0" x2="0" y2="7" stroke="#aaaaaa" stroke-width="3"/></pattern><pattern id="or" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="7" height="7" fill="#fff1d6"/><line x1="0" y1="0" x2="0" y2="7" stroke="#f5c26b" stroke-width="4"/></pattern><pattern id="hatch" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(45)"><rect width="7" height="7" fill="#f6d3d8"/><line x1="0" y1="0" x2="0" y2="7" stroke="#b5122b" stroke-width="2"/></pattern></defs>
+<rect width="960" height="450" fill="#ffffff"/>
+<text x="20.0" y="28.0" font-size="20" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">The builder fills a ring; the transmitter empties it on time</text>
+<text x="20.0" y="49.0" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">One session port. Builder and transmitter are tasklets of the same scheduler, and the ring is all they share.</text>
+<rect x="20.0" y="106.0" width="84.0" height="70.0" rx="0" fill="#ffffff" stroke="#1f1f1f" stroke-width="1.2"/>
+<line x1="28.0" y1="118.0" x2="96.0" y2="118.0" stroke="#3a9a2e" stroke-width="2"/>
+<line x1="28.0" y1="128.0" x2="96.0" y2="128.0" stroke="#3a9a2e" stroke-width="2"/>
+<line x1="28.0" y1="138.0" x2="96.0" y2="138.0" stroke="#3a9a2e" stroke-width="2"/>
+<line x1="28.0" y1="148.0" x2="96.0" y2="148.0" stroke="#3a9a2e" stroke-width="2"/>
+<line x1="28.0" y1="158.0" x2="96.0" y2="158.0" stroke="#3a9a2e" stroke-width="2"/>
+<line x1="28.0" y1="168.0" x2="96.0" y2="168.0" stroke="#3a9a2e" stroke-width="2"/>
+<text x="62.0" y="194.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">the app's frame</text>
+<line x1="104.0" y1="141.0" x2="126.0" y2="141.0" stroke="#1f1f1f" stroke-width="1.2" marker-end="url(#arr)"/>
+<rect x="128.0" y="96.0" width="170.0" height="90.0" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.2"/>
+<text x="213.0" y="119.5" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">builder visit</text>
+<text x="213.0" y="136.5" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">builds a bulk of 4 packets</text>
+<text x="213.0" y="152.5" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">and writes each packet's</text>
+<text x="213.0" y="168.5" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">target into its mbuf</text>
+<line x1="298.0" y1="141.0" x2="318.0" y2="141.0" stroke="#1f1f1f" stroke-width="1.2" marker-end="url(#arr)"/>
+<text x="480.0" y="108.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">ring: 512 packets, about 2 ms of the stream</text>
+<rect x="320.0" y="122.0" width="16.0" height="38.0" rx="0" fill="#ffffff" stroke="#8a8a8a" stroke-width="1"/>
+<rect x="336.0" y="122.0" width="16.0" height="38.0" rx="0" fill="#ffffff" stroke="#8a8a8a" stroke-width="1"/>
+<rect x="352.0" y="122.0" width="16.0" height="38.0" rx="0" fill="#ffffff" stroke="#8a8a8a" stroke-width="1"/>
+<rect x="368.0" y="122.0" width="16.0" height="38.0" rx="0" fill="#ffffff" stroke="#8a8a8a" stroke-width="1"/>
+<rect x="384.0" y="122.0" width="16.0" height="38.0" rx="0" fill="#ffffff" stroke="#8a8a8a" stroke-width="1"/>
+<rect x="400.0" y="122.0" width="16.0" height="38.0" rx="0" fill="#ffffff" stroke="#8a8a8a" stroke-width="1"/>
+<rect x="416.0" y="122.0" width="16.0" height="38.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1"/>
+<line x1="420.0" y1="126.0" x2="420.0" y2="132.0" stroke="#b5122b" stroke-width="1.5"/>
+<rect x="432.0" y="122.0" width="16.0" height="38.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1"/>
+<line x1="436.0" y1="126.0" x2="436.0" y2="132.0" stroke="#b5122b" stroke-width="1.5"/>
+<rect x="448.0" y="122.0" width="16.0" height="38.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1"/>
+<line x1="452.0" y1="126.0" x2="452.0" y2="132.0" stroke="#b5122b" stroke-width="1.5"/>
+<rect x="464.0" y="122.0" width="16.0" height="38.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1"/>
+<line x1="468.0" y1="126.0" x2="468.0" y2="132.0" stroke="#b5122b" stroke-width="1.5"/>
+<rect x="480.0" y="122.0" width="16.0" height="38.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1"/>
+<line x1="484.0" y1="126.0" x2="484.0" y2="132.0" stroke="#b5122b" stroke-width="1.5"/>
+<rect x="496.0" y="122.0" width="16.0" height="38.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1"/>
+<line x1="500.0" y1="126.0" x2="500.0" y2="132.0" stroke="#b5122b" stroke-width="1.5"/>
+<rect x="512.0" y="122.0" width="16.0" height="38.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1"/>
+<line x1="516.0" y1="126.0" x2="516.0" y2="132.0" stroke="#b5122b" stroke-width="1.5"/>
+<rect x="528.0" y="122.0" width="16.0" height="38.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1"/>
+<line x1="532.0" y1="126.0" x2="532.0" y2="132.0" stroke="#b5122b" stroke-width="1.5"/>
+<rect x="544.0" y="122.0" width="16.0" height="38.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1"/>
+<line x1="548.0" y1="126.0" x2="548.0" y2="132.0" stroke="#b5122b" stroke-width="1.5"/>
+<rect x="560.0" y="122.0" width="16.0" height="38.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1"/>
+<line x1="564.0" y1="126.0" x2="564.0" y2="132.0" stroke="#b5122b" stroke-width="1.5"/>
+<rect x="576.0" y="122.0" width="16.0" height="38.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1"/>
+<line x1="580.0" y1="126.0" x2="580.0" y2="132.0" stroke="#b5122b" stroke-width="1.5"/>
+<rect x="592.0" y="122.0" width="16.0" height="38.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1"/>
+<line x1="596.0" y1="126.0" x2="596.0" y2="132.0" stroke="#b5122b" stroke-width="1.5"/>
+<rect x="608.0" y="122.0" width="16.0" height="38.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1"/>
+<line x1="612.0" y1="126.0" x2="612.0" y2="132.0" stroke="#b5122b" stroke-width="1.5"/>
+<rect x="624.0" y="122.0" width="16.0" height="38.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1"/>
+<line x1="628.0" y1="126.0" x2="628.0" y2="132.0" stroke="#b5122b" stroke-width="1.5"/>
+<text x="480.0" y="178.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">one producer, one consumer: no lock</text>
+<text x="322.0" y="194.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">in</text>
+<text x="638.0" y="194.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="end">out</text>
+<line x1="640.0" y1="141.0" x2="656.0" y2="141.0" stroke="#1f1f1f" stroke-width="1.2" marker-end="url(#arr)"/>
+<rect x="658.0" y="96.0" width="170.0" height="90.0" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.2"/>
+<text x="743.0" y="119.5" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">transmitter visit</text>
+<text x="743.0" y="136.5" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">takes a bulk out, holds it</text>
+<text x="743.0" y="152.5" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">to the target, and hands</text>
+<text x="743.0" y="168.5" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">it to the NIC</text>
+<line x1="828.0" y1="141.0" x2="846.0" y2="141.0" stroke="#1f1f1f" stroke-width="1.2" marker-end="url(#arr)"/>
+<rect x="848.0" y="116.0" width="92.0" height="50.0" rx="0" fill="#e8e8e8" stroke="#8a8a8a" stroke-width="1.2"/>
+<text x="894.0" y="136.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">NIC</text>
+<text x="894.0" y="152.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">TX queue</text>
+<text x="128.0" y="216.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#b5122b" text-anchor="start" font-weight="bold">Ring full: the visit ends.</text>
+<text x="128.0" y="232.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#b5122b" text-anchor="start">The builder is far enough ahead.</text>
+<text x="658.0" y="216.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#b5122b" text-anchor="start" font-weight="bold">Ring empty, or target not reached:</text>
+<text x="658.0" y="232.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#b5122b" text-anchor="start">the visit ends. Nothing is due yet.</text>
+<text x="500.0" y="216.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">red tick: the target, written by the builder</text>
+<text x="20.0" y="290.0" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">The end of a frame: 4115 packets are 1028 bulks of 4 and one of 3</text>
+<rect x="40.0" y="306.0" width="56.0" height="34.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
+<text x="68.0" y="328.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">4108</text>
+<rect x="96.0" y="306.0" width="56.0" height="34.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
+<text x="124.0" y="328.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">4109</text>
+<rect x="152.0" y="306.0" width="56.0" height="34.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
+<text x="180.0" y="328.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">4110</text>
+<rect x="208.0" y="306.0" width="56.0" height="34.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
+<text x="236.0" y="328.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">4111</text>
+<path d="M42,348 L42,354 L262,354 L262,348" fill="none" stroke="#1f1f1f" stroke-width="1"/>
+<text x="152.0" y="370.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">frame N</text>
+<rect x="290.0" y="306.0" width="56.0" height="34.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
+<text x="318.0" y="328.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">4112</text>
+<rect x="346.0" y="306.0" width="56.0" height="34.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
+<text x="374.0" y="328.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">4113</text>
+<rect x="402.0" y="306.0" width="56.0" height="34.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
+<text x="430.0" y="328.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">4114</text>
+<rect x="458.0" y="306.0" width="56.0" height="34.0" rx="0" fill="url(#gr)" stroke="#8a8a8a" stroke-width="1.2"/>
+<text x="486.0" y="328.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">dummy</text>
+<path d="M292,348 L292,354 L512,354 L512,348" fill="none" stroke="#1f1f1f" stroke-width="1"/>
+<text x="402.0" y="370.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">frame N, last bulk</text>
+<rect x="540.0" y="306.0" width="56.0" height="34.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
+<text x="568.0" y="328.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">0</text>
+<rect x="596.0" y="306.0" width="56.0" height="34.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
+<text x="624.0" y="328.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">1</text>
+<rect x="652.0" y="306.0" width="56.0" height="34.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
+<text x="680.0" y="328.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">2</text>
+<rect x="708.0" y="306.0" width="56.0" height="34.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
+<text x="736.0" y="328.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">3</text>
+<path d="M542,348 L542,354 L762,354 L762,348" fill="none" stroke="#1f1f1f" stroke-width="1"/>
+<text x="652.0" y="370.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">frame N+1, first bulk</text>
+<text x="40.0" y="398.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">The builder fills the last bulk with a dummy, which the transmitter frees without sending. So every bulk has 4 entries,</text>
+<text x="40.0" y="414.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">and packet 0 of the next frame always starts a new bulk.</text>
+<text x="40.0" y="438.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">A bulk that does not fit into the ring, or that the NIC takes only in part, waits in inflight and goes first at the next visit.</text>
+</svg>

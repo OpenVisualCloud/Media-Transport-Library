@@ -5,7 +5,7 @@
  * MTL treats each field of an interlaced session as an individual frame (see
  * doc/design.md section 6.6): height stays the full frame height, fps is the
  * FIELD rate, and one st20p_tx_get_frame()/st20p_rx_get_frame() call carries
- * one field. pacing->frame_time (st_tx_video_session.c/st_rx_video_session.c)
+ * one field. pacing->frame_time (st_tx_video_pacing.c/st_rx_video_session.c)
  * is derived purely from ops.fps with no interlaced-specific halving, so with
  * fps set to the field rate it already represents one field period.
  *

@@ -99,7 +99,10 @@ static int ut20_dma_free_dev(struct mtl_main_impl* impl, struct mtl_dma_lender_d
 static uint16_t ut20_rxq_burst(struct mt_rxq_entry* entry, struct rte_mbuf** rx_pkts,
                                const uint16_t nb_pkts);
 #define mt_rxq_burst ut20_rxq_burst
+#include "st2110/st_rx_video_api.c"
+#include "st2110/st_rx_video_handle.c"
 #include "st2110/st_rx_video_session.c"
+#include "st2110/st_rx_video_stats.c"
 #undef mt_rxq_burst
 #undef mt_dma_copy
 #undef mt_dma_submit

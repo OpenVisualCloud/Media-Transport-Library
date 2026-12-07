@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 516" width="960" height="516">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f1f1f"/></marker><marker id="arrred" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b5122b"/></marker><marker id="arrgreen" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3a9a2e"/></marker><marker id="arrteal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0e8a8a"/></marker><marker id="arrblue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4f7fb5"/></marker><marker id="arrgray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8a8a8a"/></marker><pattern id="gr" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)"><rect width="7" height="7" fill="#f2f2f2"/><line x1="0" y1="0" x2="0" y2="7" stroke="#aaaaaa" stroke-width="3"/></pattern><pattern id="or" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="7" height="7" fill="#fff1d6"/><line x1="0" y1="0" x2="0" y2="7" stroke="#f5c26b" stroke-width="4"/></pattern><pattern id="hatch" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(45)"><rect width="7" height="7" fill="#f6d3d8"/><line x1="0" y1="0" x2="0" y2="7" stroke="#b5122b" stroke-width="2"/></pattern></defs>
+<rect width="960" height="516" fill="#ffffff"/>
+<text x="20.0" y="28.0" font-size="20" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">A session's life, from create to free</text>
+<text x="20.0" y="49.0" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">TX names; RX has the same steps with rv_. Gray: the application's thread. Blue: the scheduler core. Orange: rare events.</text>
+<rect x="20.0" y="80.0" width="300.0" height="340.0" rx="0" fill="#e8e8e8" stroke="#8a8a8a" stroke-width="1.2"/>
+<text x="32.0" y="101.0" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">st20_tx_create()</text>
+<circle cx="42.0" cy="128.0" r="10" fill="#8a8a8a" stroke="none" stroke-width="1"/>
+<text x="42.0" y="132.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#ffffff" text-anchor="middle" font-weight="bold">1</text>
+<text x="60.0" y="126.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">check the ops</text>
+<text x="60.0" y="141.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">tv_ops_check()</text>
+<circle cx="42.0" cy="168.0" r="10" fill="#8a8a8a" stroke="none" stroke-width="1"/>
+<text x="42.0" y="172.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#ffffff" text-anchor="middle" font-weight="bold">2</text>
+<text x="60.0" y="166.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">pick a scheduler with room</text>
+<text x="60.0" y="181.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">quota in Mb/s</text>
+<circle cx="42.0" cy="208.0" r="10" fill="#8a8a8a" stroke="none" stroke-width="1"/>
+<text x="42.0" y="212.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#ffffff" text-anchor="middle" font-weight="bold">3</text>
+<text x="60.0" y="206.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">start its video tasklets</text>
+<text x="60.0" y="221.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">first session there only</text>
+<circle cx="42.0" cy="248.0" r="10" fill="#8a8a8a" stroke="none" stroke-width="1"/>
+<text x="42.0" y="252.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#ffffff" text-anchor="middle" font-weight="bold">4</text>
+<text x="60.0" y="246.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">attach: tv_attach()</text>
+<text x="60.0" y="261.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">all the data path will need</text>
+<rect x="54.0" y="272.0" width="256.0" height="108.0" rx="0" fill="#ffffff" stroke="#8a8a8a" stroke-width="1"/>
+<text x="64.0" y="290.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">format: packet sizes and counts</text>
+<text x="64.0" y="310.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">per port: TX queue, ring, header template</text>
+<text x="64.0" y="330.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">frame buffers and mempools</text>
+<text x="64.0" y="350.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">pacing: Trs, TRoffset; RL: train the rate</text>
+<text x="64.0" y="370.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">select the variants</text>
+<circle cx="42.0" cy="400.0" r="10" fill="#8a8a8a" stroke="none" stroke-width="1"/>
+<text x="42.0" y="404.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#ffffff" text-anchor="middle" font-weight="bold">5</text>
+<text x="60.0" y="404.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">active: the next loop visits it</text>
+<line x1="320.0" y1="230.0" x2="346.0" y2="230.0" stroke="#1f1f1f" stroke-width="1.2" marker-end="url(#arr)"/>
+<rect x="348.0" y="80.0" width="400.0" height="170.0" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.2"/>
+<text x="360.0" y="101.0" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">Running: the data path</text>
+<text x="360.0" y="124.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">the builder's and the transmitter's visits,</text>
+<text x="360.0" y="140.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">every loop of the scheduler (chapters 7 and 8)</text>
+<rect x="366.0" y="156.0" width="12.0" height="20.0" rx="0" fill="#ffffff" stroke="#4f7fb5" stroke-width="1"/>
+<rect x="386.0" y="156.0" width="12.0" height="20.0" rx="0" fill="#ffffff" stroke="#4f7fb5" stroke-width="1"/>
+<rect x="406.0" y="156.0" width="12.0" height="20.0" rx="0" fill="#ffffff" stroke="#4f7fb5" stroke-width="1"/>
+<rect x="426.0" y="156.0" width="12.0" height="20.0" rx="0" fill="#ffffff" stroke="#4f7fb5" stroke-width="1"/>
+<rect x="446.0" y="156.0" width="12.0" height="20.0" rx="0" fill="#ffffff" stroke="#4f7fb5" stroke-width="1"/>
+<rect x="466.0" y="156.0" width="12.0" height="20.0" rx="0" fill="#ffffff" stroke="#4f7fb5" stroke-width="1"/>
+<rect x="486.0" y="156.0" width="12.0" height="20.0" rx="0" fill="#ffffff" stroke="#4f7fb5" stroke-width="1"/>
+<rect x="506.0" y="156.0" width="12.0" height="20.0" rx="0" fill="#ffffff" stroke="#4f7fb5" stroke-width="1"/>
+<rect x="526.0" y="156.0" width="12.0" height="20.0" rx="0" fill="#ffffff" stroke="#4f7fb5" stroke-width="1"/>
+<rect x="546.0" y="156.0" width="12.0" height="20.0" rx="0" fill="#ffffff" stroke="#4f7fb5" stroke-width="1"/>
+<rect x="566.0" y="156.0" width="12.0" height="20.0" rx="0" fill="#ffffff" stroke="#4f7fb5" stroke-width="1"/>
+<rect x="586.0" y="156.0" width="12.0" height="20.0" rx="0" fill="#ffffff" stroke="#4f7fb5" stroke-width="1"/>
+<rect x="606.0" y="156.0" width="12.0" height="20.0" rx="0" fill="#ffffff" stroke="#4f7fb5" stroke-width="1"/>
+<rect x="626.0" y="156.0" width="12.0" height="20.0" rx="0" fill="#ffffff" stroke="#4f7fb5" stroke-width="1"/>
+<rect x="646.0" y="156.0" width="12.0" height="20.0" rx="0" fill="#ffffff" stroke="#4f7fb5" stroke-width="1"/>
+<rect x="666.0" y="156.0" width="12.0" height="20.0" rx="0" fill="#ffffff" stroke="#4f7fb5" stroke-width="1"/>
+<rect x="686.0" y="156.0" width="12.0" height="20.0" rx="0" fill="#ffffff" stroke="#4f7fb5" stroke-width="1"/>
+<rect x="706.0" y="156.0" width="12.0" height="20.0" rx="0" fill="#ffffff" stroke="#4f7fb5" stroke-width="1"/>
+<text x="360.0" y="200.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">every dump_period_s, 10 s by default:</text>
+<text x="360.0" y="216.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">tv_sessions_stat() logs what changed</text>
+<text x="360.0" y="232.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">(on the statistics thread: control plane)</text>
+<rect x="348.0" y="270.0" width="400.0" height="150.0" rx="0" fill="#fff1d6" stroke="#d99a2b" stroke-width="1.2"/>
+<text x="360.0" y="291.0" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">Events, rare</text>
+<text x="360.0" y="312.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">link down and up</text>
+<text x="518.0" y="312.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">tv_link_resync(): a new epoch</text>
+<text x="360.0" y="334.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">TX queue error</text>
+<text x="518.0" y="334.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">tv_queue_fatal_error(): a new queue</text>
+<text x="360.0" y="356.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">new destination</text>
+<text x="518.0" y="356.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">st20_tx_update_destination()</text>
+<text x="360.0" y="378.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">RX: new source</text>
+<text x="518.0" y="378.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">st20_rx_update_source()</text>
+<text x="360.0" y="400.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">RX: format detected</text>
+<text x="518.0" y="400.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">rv_detect_apply(): select again</text>
+<line x1="748.0" y1="230.0" x2="774.0" y2="230.0" stroke="#1f1f1f" stroke-width="1.2" marker-end="url(#arr)"/>
+<rect x="776.0" y="80.0" width="164.0" height="340.0" rx="0" fill="#e8e8e8" stroke="#8a8a8a" stroke-width="1.2"/>
+<text x="788.0" y="101.0" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">st20_tx_free()</text>
+<text x="788.0" y="128.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">detach</text>
+<text x="788.0" y="144.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">under the lock: no visit</text>
+<text x="788.0" y="166.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">runs during it</text>
+<text x="788.0" y="188.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">final stats</text>
+<text x="788.0" y="204.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">tv_stat_final()</text>
+<text x="788.0" y="226.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">uinit</text>
+<text x="788.0" y="242.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">frees in the reverse</text>
+<text x="788.0" y="264.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">order of create</text>
+<text x="788.0" y="286.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">quota</text>
+<text x="788.0" y="302.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">back to the scheduler</text>
+<text x="20.0" y="452.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">Everything the data path uses is made at attach, so a visit never allocates. An event is handled where it is safe: a link change</text>
+<text x="20.0" y="470.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">by the builder's own visit, a queue error by the transmitter's, an update by the application's thread under the session's lock.</text>
+<text x="20.0" y="496.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">st20_rx_create() follows the same order: rv_attach() gets the RX queues and flow rules, the frames and slots, and joins the multicast group.</text>
+</svg>

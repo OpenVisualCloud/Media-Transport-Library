@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 610" width="960" height="610">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f1f1f"/></marker><marker id="arrred" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b5122b"/></marker><marker id="arrgreen" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3a9a2e"/></marker><marker id="arrteal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0e8a8a"/></marker><marker id="arrblue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4f7fb5"/></marker><marker id="arrgray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8a8a8a"/></marker><pattern id="gr" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)"><rect width="7" height="7" fill="#f2f2f2"/><line x1="0" y1="0" x2="0" y2="7" stroke="#aaaaaa" stroke-width="3"/></pattern><pattern id="or" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="7" height="7" fill="#fff1d6"/><line x1="0" y1="0" x2="0" y2="7" stroke="#f5c26b" stroke-width="4"/></pattern><pattern id="hatch" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(45)"><rect width="7" height="7" fill="#f6d3d8"/><line x1="0" y1="0" x2="0" y2="7" stroke="#b5122b" stroke-width="2"/></pattern></defs>
+<rect width="960" height="610" fill="#ffffff"/>
+<text x="20.0" y="28.0" font-size="20" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">Every hot-path object has the same shape</text>
+<text x="20.0" y="49.0" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">An st20 builder, an st20 RX session, a TSC transmitter. Blue: chosen once, at attach. Orange: the jobs that differ, in a const table.</text>
+<text x="335.0" y="92.0" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">TX builder</text>
+<text x="575.0" y="92.0" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">RX</text>
+<text x="815.0" y="92.0" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">transmitter</text>
+<text x="20.0" y="124.0" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">manager tasklet</text>
+<text x="20.0" y="141.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">loops over the sessions</text>
+<rect x="230.0" y="104.0" width="210.0" height="46.0" rx="0" fill="#ffffff" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="335.0" y="132.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">tvs_tasklet_handler()</text>
+<line x1="335.0" y1="150.0" x2="335.0" y2="165.0" stroke="#1f1f1f" stroke-width="1.2" marker-end="url(#arr)"/>
+<rect x="470.0" y="104.0" width="210.0" height="46.0" rx="0" fill="#ffffff" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="575.0" y="132.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">rvs_tasklet_handler()</text>
+<line x1="575.0" y1="150.0" x2="575.0" y2="165.0" stroke="#1f1f1f" stroke-width="1.2" marker-end="url(#arr)"/>
+<rect x="710.0" y="104.0" width="210.0" height="46.0" rx="0" fill="#ffffff" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="815.0" y="132.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">video_trs_tasklet_handler()</text>
+<line x1="815.0" y1="150.0" x2="815.0" y2="165.0" stroke="#1f1f1f" stroke-width="1.2" marker-end="url(#arr)"/>
+<text x="20.0" y="186.0" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">session visit</text>
+<text x="20.0" y="203.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">one session's turn</text>
+<rect x="230.0" y="166.0" width="210.0" height="46.0" rx="0" fill="#ffffff" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="335.0" y="194.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">tv_session_visit()</text>
+<line x1="335.0" y1="212.0" x2="335.0" y2="227.0" stroke="#1f1f1f" stroke-width="1.2" marker-end="url(#arr)"/>
+<rect x="470.0" y="166.0" width="210.0" height="46.0" rx="0" fill="#ffffff" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="575.0" y="194.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">rv_session_visit()</text>
+<line x1="575.0" y1="212.0" x2="575.0" y2="227.0" stroke="#1f1f1f" stroke-width="1.2" marker-end="url(#arr)"/>
+<rect x="710.0" y="166.0" width="210.0" height="46.0" rx="0" fill="#ffffff" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="815.0" y="185.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">video_trs_session_visit()</text>
+<text x="815.0" y="202.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">per port</text>
+<line x1="815.0" y1="212.0" x2="815.0" y2="227.0" stroke="#1f1f1f" stroke-width="1.2" marker-end="url(#arr)"/>
+<text x="20.0" y="248.0" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">variant pointer</text>
+<text x="20.0" y="265.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">set by the selector</text>
+<rect x="230.0" y="228.0" width="210.0" height="46.0" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.2"/>
+<text x="335.0" y="247.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">s-&gt;build_burst</text>
+<text x="335.0" y="264.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">tv_select_build_burst()</text>
+<line x1="335.0" y1="274.0" x2="335.0" y2="289.0" stroke="#1f1f1f" stroke-width="1.2" marker-end="url(#arr)"/>
+<rect x="470.0" y="228.0" width="210.0" height="46.0" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.2"/>
+<text x="575.0" y="247.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">s-&gt;handle_burst</text>
+<text x="575.0" y="264.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">rv_select_handle_burst()</text>
+<line x1="575.0" y1="274.0" x2="575.0" y2="289.0" stroke="#1f1f1f" stroke-width="1.2" marker-end="url(#arr)"/>
+<rect x="710.0" y="228.0" width="210.0" height="46.0" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.2"/>
+<text x="815.0" y="247.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">s-&gt;pacing_burst[port]</text>
+<text x="815.0" y="264.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">st_video_trs_select_pacing_burst()</text>
+<line x1="815.0" y1="274.0" x2="815.0" y2="289.0" stroke="#1f1f1f" stroke-width="1.2" marker-end="url(#arr)"/>
+<text x="20.0" y="310.0" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">variant</text>
+<text x="20.0" y="327.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">one per format or way</text>
+<rect x="230.0" y="290.0" width="210.0" height="46.0" rx="0" fill="#ffffff" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="335.0" y="318.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">tv_build_st20_burst()</text>
+<line x1="335.0" y1="336.0" x2="335.0" y2="351.0" stroke="#1f1f1f" stroke-width="1.2" marker-end="url(#arr)"/>
+<rect x="470.0" y="290.0" width="210.0" height="46.0" rx="0" fill="#ffffff" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="575.0" y="309.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">rv_handle_st20_burst()</text>
+<text x="575.0" y="326.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">packet loop: rv_handle_burst()</text>
+<line x1="575.0" y1="336.0" x2="575.0" y2="351.0" stroke="#1f1f1f" stroke-width="1.2" marker-end="url(#arr)"/>
+<rect x="710.0" y="290.0" width="210.0" height="46.0" rx="0" fill="#ffffff" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="815.0" y="318.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">video_trs_tsc_burst()</text>
+<line x1="815.0" y1="336.0" x2="815.0" y2="351.0" stroke="#1f1f1f" stroke-width="1.2" marker-end="url(#arr)"/>
+<text x="20.0" y="372.0" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">level</text>
+<text x="20.0" y="389.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">passes the table</text>
+<rect x="230.0" y="352.0" width="210.0" height="46.0" rx="0" fill="#ffffff" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="335.0" y="380.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">tv_st20_run()</text>
+<line x1="335.0" y1="398.0" x2="335.0" y2="413.0" stroke="#1f1f1f" stroke-width="1.2" marker-end="url(#arr)"/>
+<rect x="470.0" y="352.0" width="210.0" height="46.0" rx="0" fill="#ffffff" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="575.0" y="371.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">rv_st20_pkt()</text>
+<text x="575.0" y="388.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">in the handler rv_handle_st20_pkt()</text>
+<line x1="575.0" y1="398.0" x2="575.0" y2="413.0" stroke="#1f1f1f" stroke-width="1.2" marker-end="url(#arr)"/>
+<rect x="710.0" y="352.0" width="210.0" height="46.0" rx="0" fill="#ffffff" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="815.0" y="380.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">video_trs_tsc_pace()</text>
+<line x1="815.0" y1="398.0" x2="815.0" y2="413.0" stroke="#1f1f1f" stroke-width="1.2" marker-end="url(#arr)"/>
+<text x="20.0" y="434.0" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">run function</text>
+<text x="20.0" y="451.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">the whole flow, in order</text>
+<rect x="230.0" y="414.0" width="210.0" height="46.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
+<text x="335.0" y="442.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">tv_session_run()</text>
+<line x1="335.0" y1="460.0" x2="335.0" y2="475.0" stroke="#1f1f1f" stroke-width="1.2" marker-end="url(#arr)"/>
+<rect x="470.0" y="414.0" width="210.0" height="46.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
+<text x="575.0" y="442.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">rv_handle_pkt()</text>
+<line x1="575.0" y1="460.0" x2="575.0" y2="475.0" stroke="#1f1f1f" stroke-width="1.2" marker-end="url(#arr)"/>
+<rect x="710.0" y="414.0" width="210.0" height="46.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
+<text x="815.0" y="442.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">video_trs_pace()</text>
+<line x1="815.0" y1="460.0" x2="815.0" y2="475.0" stroke="#1f1f1f" stroke-width="1.2" marker-end="url(#arr)"/>
+<text x="20.0" y="496.0" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">ops table</text>
+<text x="20.0" y="513.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">jobs; NULL: has none</text>
+<rect x="230.0" y="476.0" width="210.0" height="46.0" rx="0" fill="#fff1d6" stroke="#d99a2b" stroke-width="1.2"/>
+<text x="335.0" y="504.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">tv_st20_ops</text>
+<rect x="470.0" y="476.0" width="210.0" height="46.0" rx="0" fill="#fff1d6" stroke="#d99a2b" stroke-width="1.2"/>
+<text x="575.0" y="504.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">rv_st20_ops</text>
+<rect x="710.0" y="476.0" width="210.0" height="46.0" rx="0" fill="#fff1d6" stroke="#d99a2b" stroke-width="1.2"/>
+<text x="815.0" y="504.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">video_trs_tsc_ops</text>
+<text x="20.0" y="546.0" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">Runs once per</text>
+<text x="335.0" y="546.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">visit: one bulk</text>
+<text x="575.0" y="546.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">packet</text>
+<text x="815.0" y="546.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">visit and port: one bulk</text>
+<text x="20.0" y="576.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">The table is a constant and the run function is inlined into each variant, so the compiler calls every job directly.</text>
+<text x="20.0" y="593.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">A variant is straight code for its format: no test of the format and no function pointer per packet.</text>
+</svg>

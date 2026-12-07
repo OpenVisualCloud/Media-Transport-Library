@@ -147,7 +147,7 @@ def test_rejected_needs_both_a_failed_run_and_the_mtl_error():
 
 
 def _per_port_arrivals(*intervals) -> str:
-    # The line libmtl prints each stat interval (st_rx_video_session.c), one per
+    # The line libmtl prints each stat interval (st_rx_video_stats.c), one per
     # (P, R) pair; assert_redundant_paths() reads only the two pkt counts.
     return "\n".join(
         f"RX_VIDEO_SESSION(0,0): per-port arrivals P={p} pkts (0 frames complete, "
