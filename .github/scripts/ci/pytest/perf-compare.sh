@@ -30,10 +30,8 @@ sweep() {
 	fi
 }
 
-# A codec choice reads "<word>: what it does". A jpegxs build also holds the plugin
-# and its registry.
+# A jpegxs build also holds the plugin and its registry.
 codec=${CODEC:-none}
-codec=${codec%%:*}
 parts=(dpdk mtl)
 [[ $codec != jpegxs ]] || parts+=(jpegxs conf)
 
@@ -57,12 +55,8 @@ restore_platform() {
 # Commit $1 at $prefix, the path DPDK bakes in and each instance's slot is bound
 # over. The build scripts are the workflow commit's, so old releases build alike.
 build_slot() {
-	local src="${slots}/src" pc libs part plugin i
-	rm -rf "$src"
-	for part in "${parts[@]}"; do
-		rm -rf "${prefix:?}/${part}"
-	done
-	mkdir -p "$src"
+	local src="${slots}/src" pc libs plugin i
+	rm -rf "$src" && mkdir -p "$src"
 	git -C "$root_dir" archive "$1" | tar -x -C "$src"
 	# The scripts themselves: build_dpdk.sh and build_jpegxs.sh are stubs that run the
 	# mtl_* script beside them, which an older ref lacks.
@@ -75,8 +69,12 @@ build_slot() {
 	pc="${prefix}/mtl/lib/x86_64-linux-gnu/pkgconfig:${pc}"
 	# Ahead of the linker cache, which names the .local_install the framework last ran.
 	libs="${prefix}/mtl/lib/x86_64-linux-gnu:${prefix}/dpdk/lib/x86_64-linux-gnu"
-	LD_LIBRARY_PATH="$libs" PKG_CONFIG_PATH="$pc" meson setup "${src}/rxtx" \
-		"${src}/tests/tools/RxTxApp" -Dbuildtype=release
+	# RUNPATH, whatever the toolchain's default: as RPATH, the directories meson bakes
+	# into the build tree's RxTxApp, such as a dependency's /usr/local/lib64, would come
+	# before an instance's LD_LIBRARY_PATH.
+	LDFLAGS="${LDFLAGS:+${LDFLAGS} }-Wl,--enable-new-dtags" LD_LIBRARY_PATH="$libs" \
+		PKG_CONFIG_PATH="$pc" meson setup "${src}/rxtx" "${src}/tests/tools/RxTxApp" \
+		-Dbuildtype=release
 	LD_LIBRARY_PATH="$libs" ninja -C "${src}/rxtx"
 	# Older releases have no install rule for RxTxApp.
 	install -D -m 755 "${src}/rxtx/RxTxApp" "${prefix}/mtl/bin/RxTxApp"
@@ -143,9 +141,9 @@ refs)
 		((sessions <= 60)) || refuse "codec jpegxs takes up to 60 sessions, as MTL puts a TX instance's st22 sessions on one scheduler, which takes 60: ${sessions}"
 		[[ ${video%p*} == 1080 ]] || refuse "codec jpegxs takes 1080p: no other resolution has a planar clip short enough for each TX session's hugepages"
 		[[ ${DMA:-none} == none ]] || refuse "codec jpegxs takes no dma: MTL's st22 RX copies with none"
-		[[ ${PIXEL_FORMAT:-none} == none* || ${PIXEL_FORMAT} == yuv422p10le* ]] ||
+		[[ ${PIXEL_FORMAT:-none} == none || ${PIXEL_FORMAT} == yuv422p10le ]] ||
 			refuse "codec jpegxs takes pixel_format none or yuv422p10le: its encoder takes the planar clip as it is, and st22p converts nothing"
-	elif [[ ${nics%%:*} == whole ]]; then
+	elif [[ $nics == whole ]]; then
 		((sessions <= 2 * most)) || refuse "${sessions} x ${video} take more than two 100G ports carry, $((2 * most))"
 	elif ((sessions > most)); then
 		refuse "${sessions} x ${video} take more than a 100G port carries, ${most}; nics whole puts a build on two, up to $((2 * most))"
@@ -194,10 +192,8 @@ sync)
 		exit 1
 	}
 	companion "sudo rm -rf '${slots}' && mkdir -p '${slots}'"
-	for slot in a b; do
-		rsync -az --delete -e "ssh ${ssh_options[*]}" "${slots}/${slot}/" \
-			"${SHADOW_HOST_USER}@${SHADOW_HOST_IP}:${slots}/${slot}/"
-	done
+	rsync -az -e "ssh ${ssh_options[*]}" "${slots}/a" "${slots}/b" \
+		"${SHADOW_HOST_USER}@${SHADOW_HOST_IP}:${slots}/"
 	echo "PERF_COMPARE_SLOTS=${slots}/a,${slots}/b" >>"${GITHUB_ENV:?GITHUB_ENV is required}"
 	;;
 sweep) sweep ;;
