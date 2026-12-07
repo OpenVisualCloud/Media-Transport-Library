@@ -119,7 +119,7 @@ class St20TxRlVrxDetectSnap : public ::testing::Test {
     return ut_rl_vrx(late_ns, vrx_ * trs_ - Snap(epoch), trs_, pkt_ns,
                      ut_txv_pad_interval(ctx_), kSlots, extra_pads);
   }
-  /* tv_sync_pacing() starts the frame of epoch late_ns past its target */
+  /* tv_pacing_sync() starts the frame of epoch late_ns past its target */
   uint64_t StartLate(uint64_t epoch, int64_t late_ns) {
     ut_txv_set_cur_epochs(ctx_, epoch - 1);
     ut_txv_set_mock_ptp_time(ctx_, Target(epoch) + late_ns);
@@ -133,7 +133,7 @@ class St20TxRlVrxDetectSnap : public ::testing::Test {
     ut_txv_set_mock_ptp_time(ctx_, Target(epoch) - 100000);
     return ut_txv_run_frame_rl_late(ctx_, late_pkt, late_ns);
   }
-  /* the frame of epoch starts start_late_ns past its target, so tv_sync_pacing() re-times
+  /* the frame of epoch starts start_late_ns past its target, so tv_pacing_sync() re-times
    * it from now, and its pkt late_pkt leaves late_ns past the re-timed target */
   int SentLateAfterALateStart(uint64_t epoch, int64_t start_late_ns, uint32_t late_pkt,
                               int64_t late_ns) {

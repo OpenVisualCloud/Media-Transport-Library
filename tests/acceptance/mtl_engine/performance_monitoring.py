@@ -520,7 +520,7 @@ def data_cores(log_lines, window, system_sch=None):
     *window*.  Scheduler *system_sch* does not count: with dedicated_sys_lcore,
     scheduler 0 runs only MTL's own tasklets, such as CNI's and PTP's.  An RX session
     over 40 Gb/s without DMA also polls a packet lcore of its own
-    (rv_init_pkt_lcore()), and those count too.
+    (rv_init_pkt_lcore_if_needed()), and those count too.
     """
     cores = {}
     for m in _collect_in_window(

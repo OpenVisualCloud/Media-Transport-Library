@@ -115,4 +115,11 @@ void st_frame_init_plane_single_src(struct st_frame* frame, void* addr, mtl_iova
 
 enum st_frame_fmt st_codec_codestream_fmt(enum st22_codec codec);
 
+struct mtl_main_impl;
+struct st_tx_video_session_impl;
+/* the pad interval of the measured table entry for the session's format, 0 if none */
+uint16_t st20_pacing_static_profiling(struct mtl_main_impl* impl,
+                                      struct st_tx_video_session_impl* s,
+                                      enum mtl_session_port s_port);
+
 #endif

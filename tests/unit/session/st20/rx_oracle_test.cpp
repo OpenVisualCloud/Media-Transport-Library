@@ -363,7 +363,8 @@ TEST_P(St20RxOracleTest, RetransmitBit) {
 
   std::vector<ut20_pkt> v = Frames(0, 4);
   for (uint32_t f = 0; f < 4; f++) v[f * kH + 2 + f].row_length |= ST20_RETRANSMIT;
-  v.insert(v.begin() + 3 * kH + 8, v[3 * kH + 5]); /* a retransmit of a packet got */
+  v.insert(v.begin() + (ptrdiff_t)(3 * kH) + 8,
+           v[3 * kH + 5]); /* a retransmit of a packet got */
   Feed(v);
 
   EXPECT_EQ(DeliveriesOf(ctx_), Whole(0) + Whole(1) + Whole(2) + Whole(3));
@@ -551,7 +552,8 @@ TEST_P(St20RxOracleTest, UserFrameCallback) {
         << e->row_length << " pg" << e->pg_cnt << " b" << (int)e->first_byte << "]";
   }
   EXPECT_EQ(got.str(), want.str());
-  ExpectImage(0, std::vector<uint8_t>(12 * kLine, 0)); /* the app took the payloads */
+  ExpectImage(
+      0, std::vector<uint8_t>((size_t)(12 * kLine), 0)); /* the app took the payloads */
 }
 
 TEST_P(St20RxOracleTest, SimulatedLossAll) {
@@ -599,8 +601,8 @@ TEST_P(St20RxOracleTest, RtcpRxSeesEveryPacketBeforeTheHandler) {
 
   std::vector<ut20_pkt> v = Frames(0, 3);
   for (auto& p : v) p.pt = 96, p.ssrc = 0x1234;
-  v[kH + 5].pt = 97;               /* the handler drops it, the RTCP RX counts it */
-  v.erase(v.begin() + 2 * kH + 3); /* never on the wire */
+  v[kH + 5].pt = 97; /* the handler drops it, the RTCP RX counts it */
+  v.erase(v.begin() + (ptrdiff_t)(2 * kH) + 3); /* never on the wire */
   Feed(v);
 
   struct ut20_rtcp_rx_stats rtcp;

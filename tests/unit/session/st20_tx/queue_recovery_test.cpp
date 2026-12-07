@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: BSD-3-Clause
  * Copyright(c) 2026 Intel Corporation
  *
- * Pins st20_tx_queue_fatal_error() of a redundant session. Nothing tells a hung R leg
+ * Pins tv_queue_fatal_error() of a redundant session. Nothing tells a hung R leg
  * from a healthy P, so both recover, and P's recovery flushes R first, inside the
  * tasklet. On a deep port that flush is bounded: where R did not drain in time, or there
  * was no mbuf for the flush's mark, R's queue may still reference the frames and pool
@@ -348,7 +348,7 @@ TEST_F(St20TxQueueRecoveryOwnedPoolTest, FailedPoolCreateEndsTheSessionWithItsPo
   EXPECT_TRUE(ut_txv_recovery_first_pool_alive(ctx_));
 }
 
-/* recovery hands an EXT frame back through tv_frame_put(): addr and refcnt are cleared
+/* recovery hands an EXT frame back through tv_frames_put(): addr and refcnt are cleared
  * before notify_frame_done(), so the callback can re-arm the frame right away */
 TEST_F(St20TxQueueRecoveryTest, ExtFrameRecoveredCanBeRearmedInDoneCallback) {
   uint8_t buf_a[UT_TXV_FRAME_SIZE] = {};
@@ -365,7 +365,7 @@ TEST_F(St20TxQueueRecoveryTest, ExtFrameRecoveredCanBeRearmedInDoneCallback) {
   EXPECT_EQ(ut_txv_rearm_ret(ctx_), 0);
 }
 
-/* tv_link_release_held() hands an EXT frame back through tv_frame_put() too */
+/* tv_link_release_held() hands an EXT frame back through tv_frames_put() too */
 TEST_F(St20TxQueueRecoveryTest,
        ExtFrameReleasedAfterLinkDrainCanBeRearmedInDoneCallback) {
   uint8_t buf_a[UT_TXV_FRAME_SIZE] = {};

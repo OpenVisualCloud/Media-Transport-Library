@@ -23,6 +23,7 @@
 
 #undef MTL_HAS_USDT
 #include "common/ut_common.h"
+#include "common/ut_fault.h"
 /* Fake DMA engine: the dmadev-backed mt_dma_* are shadowed so the RX DMA path runs
  * without a device, and the harness' 40-byte payloads are DMA-sized. */
 #define mt_dma_copy ut20_dma_copy
@@ -43,7 +44,56 @@ static struct mtl_dma_lender_dev* ut20_dma_request_dev(struct mtl_main_impl* imp
 #include "st2110/st_rx_video_session.h"
 #undef ST_RX_VIDEO_DMA_MIN_SIZE
 #define ST_RX_VIDEO_DMA_MIN_SIZE 0
-/* Fake RX queues, so the own-callback tests run rvs_pkt_rx_tasklet_handler() and
+/* ut20_attach_fault(): each fallible call of rv_attach() may fail and each resource it
+ * takes and gives back is counted; they pass through while not armed */
+static struct mt_dma_dev ut20_fault_dma_dev;
+static struct mtl_dma_lender_dev ut20_fault_dma = {.parent = &ut20_fault_dma_dev};
+static bool ut20_fault_dma_grant; /* mt_dma_request_dev() hands out ut20_fault_dma */
+
+static void* ut20_zmalloc(size_t sz, int socket) {
+  if (ut_fault_hit()) return NULL;
+  void* p = mt_rte_zmalloc_socket(sz, socket);
+  ut_res_take(UT_RES_MEM, p);
+  return p;
+}
+
+static void ut20_rte_free(void* p) {
+  ut_res_give(UT_RES_MEM, p);
+  mt_rte_free(p);
+}
+
+static int ut20_frame_uinit(struct st_frame_trans* frame, void* device) {
+  if (frame->flags & ST_FT_FLAG_RTE_MALLOC) ut_res_give(UT_RES_MEM, frame->addr);
+  ut_res_give(UT_RES_MEM, frame->user_meta);
+  return st_frame_trans_uinit(frame, device);
+}
+
+static struct rte_ring* ut20_ring_create(const char* name, unsigned int count,
+                                         int socket_id, unsigned int flags) {
+  if (ut_fault_hit()) return NULL;
+  struct rte_ring* r = rte_ring_create(name, count, socket_id, flags);
+  ut_res_take(UT_RES_RING, r);
+  return r;
+}
+
+static void ut20_ring_free(struct rte_ring* r) {
+  ut_res_give(UT_RES_RING, r);
+  rte_ring_free(r);
+}
+
+static int ut20_dma_free_dev(struct mtl_main_impl* impl, struct mtl_dma_lender_dev* dev) {
+  if (dev != &ut20_fault_dma) return mt_dma_free_dev(impl, dev);
+  ut_res_give(UT_RES_DMA, dev);
+  return 0;
+}
+
+#define mt_rte_zmalloc_socket ut20_zmalloc
+#define mt_rte_free ut20_rte_free
+#define st_frame_trans_uinit ut20_frame_uinit
+#define rte_ring_create ut20_ring_create
+#define rte_ring_free ut20_ring_free
+#define mt_dma_free_dev ut20_dma_free_dev
+/* Fake RX queues, so the own-callback tests run rvs_tasklet_handler() and
  * st20/st22_rx_update_source() without a device. */
 #include "datapath/mt_queue.h"
 static uint16_t ut20_rxq_burst(struct mt_rxq_entry* entry, struct rte_mbuf** rx_pkts,
@@ -66,6 +116,12 @@ static uint16_t ut20_rxq_burst(struct mt_rxq_entry* entry, struct rte_mbuf** rx_
  * takes the plain rte_zmalloc_socket() path instead, and keeps its alloc paired
  * with rv_tp_uinit()'s free. */
 #include "st2110/st_rx_timing_parser.c"
+#undef mt_dma_free_dev
+#undef rte_ring_free
+#undef rte_ring_create
+#undef st_frame_trans_uinit
+#undef mt_rte_free
+#undef mt_rte_zmalloc_socket
 
 /* ── geometry constants ───────────────────────────────────────────────── */
 
@@ -225,7 +281,9 @@ static struct mtl_dma_lender_dev* ut20_dma_request_dev(struct mtl_main_impl* imp
   (void)impl;
   (void)req;
   ut20_dma_requests++;
-  return NULL;
+  if (!ut20_fault_dma_grant) return NULL;
+  ut_res_take(UT_RES_DMA, &ut20_fault_dma);
+  return &ut20_fault_dma;
 }
 
 /* ── PTP time stub ────────────────────────────────────────────────────── */
@@ -711,8 +769,8 @@ int ut20_alloc_ext_frames(ut20_test_ctx* ctx, size_t buf_len) {
   }
   s->ops.ext_frames = ctx->ext_frames;
   ctx->impl.pkt_udp_suggest_max_size = MTL_PKT_MAX_RTP_BYTES;
-  int ret = rv_alloc_frames(&ctx->impl, s);
-  if (ret == 0) rv_free_frames(s);
+  int ret = rv_frames_alloc(&ctx->impl, s);
+  if (ret == 0) rv_frames_free(s);
   s->ops.ext_frames = NULL;
   s->st20_frames = ctx->frames;
   return ret;
@@ -732,7 +790,7 @@ int ut20_init_sw_dma_requests(ut20_test_ctx* ctx, bool gpu_frames) {
 
   ut20_dma_requests = 0;
   int ret = rv_init_sw(&ctx->impl, &ctx->mgr, s, NULL);
-  if (ret == 0) rv_uinit_sw(&ctx->impl, s);
+  rv_uinit_sw(&ctx->impl, s);
 
   s->ops.ext_frames = NULL;
   s->st20_frames = ctx->frames;
@@ -805,6 +863,51 @@ int ut20_ctx_attach_st22(ut20_test_ctx* ctx, bool interlaced, size_t framebuff_m
 
   int ret = rv_attach(&ctx->impl, &ctx->mgr, s, &ops, &st22_ops);
   if (ret == 0) ctx->rv_attached = true;
+  return ret;
+}
+
+int ut20_attach_fault(ut20_test_ctx* ctx, const struct ut20_fault_case* c, int fail_at,
+                      struct ut_res_count* count) {
+  struct st_rx_video_session_impl* s = &ctx->session;
+  struct st20_rx_ops ops;
+  struct st22_rx_ops st22_ops;
+
+  memset(&ops, 0, sizeof(ops));
+  ops.name = "ut20_fault";
+  ops.priv = ctx;
+  ops.num_port = c->num_port;
+  ctx->impl.user_para.num_ports = c->num_port;
+  ctx->impl.pkt_udp_suggest_max_size = MTL_PKT_MAX_RTP_BYTES;
+  for (int i = 0; i < c->num_port; i++) {
+    snprintf(ctx->impl.user_para.port[i], MTL_PORT_MAX_LEN, "ut20_port%d", i);
+    snprintf(ops.port[i], MTL_PORT_MAX_LEN, "ut20_port%d", i);
+  }
+  ops.type = c->type;
+  if (c->dma) ops.flags |= ST20_RX_FLAG_DMA_OFFLOAD;
+  ops.rtp_ring_size = UT_RING_SIZE;
+  ops.notify_rtp_ready = ut20_notify_rtp_ready;
+  ops.framebuff_cnt = UT20_FRAME_COUNT;
+  ops.notify_frame_ready = ut20_notify_frame_ready;
+  ops.width = 1920;
+  ops.height = 1080;
+  ops.fps = ST_FPS_P59_94;
+  ops.fmt = ST20_FMT_YUV_422_10BIT;
+  memset(&st22_ops, 0, sizeof(st22_ops));
+  st22_ops.flags = ST22_RX_FLAG_DISABLE_BOXES;
+  st22_ops.framebuff_max_size = 100000;
+  st22_ops.notify_frame_ready = ut20_st22_notify_frame_ready;
+
+  /* a new session in slot 0, as st20_rx_create() makes one */
+  memset(s, 0, sizeof(*s));
+  s->socket_id = (int)rte_socket_id();
+  s->parent = &ctx->mgr;
+  ctx->rv_attached = false;
+  ut20_fault_dma_grant = c->dma;
+  ut_fault_arm(fail_at);
+  int ret = rv_attach(&ctx->impl, &ctx->mgr, s, &ops, c->st22 ? &st22_ops : NULL);
+  if (ret == 0) rv_detach(&ctx->impl, &ctx->mgr, s);
+  ut_fault_disarm(count);
+  ut20_fault_dma_grant = false;
   return ret;
 }
 
@@ -1044,7 +1147,7 @@ int ut20_ctx_enable_timing_parser(ut20_test_ctx* ctx, bool interlaced) {
   s->ops.interlaced = interlaced;
   /* rv_tp_init() derives trs and every pass threshold from this; production fills
    * it from the packet detector, which the direct-feed harness never runs. */
-  if (!s->detector.pkt_per_frame) s->detector.pkt_per_frame = s->ops.height;
+  if (!s->detector.pkt_per_frame) s->detector.pkt_per_frame = (int)s->ops.height;
   s->enable_timing_parser = true;
   s->enable_timing_parser_meta = true;
   ctx->last_tp_compliant = ST_RX_TP_COMPLIANT_MAX;
@@ -1234,7 +1337,7 @@ bool ut20_bitmap_guard_intact(const ut20_test_ctx* ctx) {
 }
 
 void ut20_session_detach(ut20_test_ctx* ctx) {
-  rv_flush_pending_loss(&ctx->session);
+  rv_slots_charge_pending(&ctx->session);
 }
 
 uint64_t ut20_stat_wrong_pt(const ut20_test_ctx* ctx) {
@@ -1399,13 +1502,15 @@ struct mt_rxq_entry* ut20_rxq_get(struct mtl_main_impl* impl, enum mtl_port port
   static struct ut20_rxq empty;
   (void)port;
   (void)flow;
+  if (ut_fault_hit()) return NULL;
   /* only session 0 updates its source */
   if (ut20_cb_live && impl == &ut20_cb_live->impl) return &ut20_cb_live->queues[0].entry;
+  ut_res_take(UT_RES_RXQ, &empty.entry);
   return &empty.entry;
 }
 
 int ut20_rxq_put(struct mt_rxq_entry* entry) {
-  (void)entry;
+  ut_res_give(UT_RES_RXQ, entry);
   return 0;
 }
 
@@ -1564,7 +1669,7 @@ bool ut20_cb_took_effect(ut20_cb_ctx* ctx, enum ut20_cb_api call) {
 }
 
 int ut20_cb_run_pass(ut20_cb_ctx* ctx) {
-  return rvs_pkt_rx_tasklet_handler(ut20_cb_mgr(ctx));
+  return rvs_tasklet_handler(ut20_cb_mgr(ctx));
 }
 
 int ut20_cb_polls(const ut20_cb_ctx* ctx, int idx) {
@@ -1598,7 +1703,7 @@ static void* ut20_cb_sch_main(void* arg) {
   struct mtl_sch_impl* sch = mt_sch_instance(&ctx->impl, 0);
 
   sch->t_pid = rte_gettid();
-  rvs_pkt_rx_tasklet_handler(&sch->rx_video_mgr);
+  rvs_tasklet_handler(&sch->rx_video_mgr);
   sch->t_pid = 0;
   atomic_store(&ctx->sch_done, true);
   return NULL;
@@ -1950,7 +2055,7 @@ int ut20_ctx_enable_hdr_split(ut20_test_ctx* ctx, int pkts_per_frame, bool pool_
   s->st20_frame_bitmap_size = (pkts_per_frame + 7) / 8;
   hdr_split->frames = ctx->hdr_split_area;
   /* as rv_init_hdr_split_frame(); the area also holds the headroom before place 0 */
-  hdr_split->frames_size = UT20_HDR_SPLIT_PLACES * ST_VIDEO_BPM_SIZE;
+  hdr_split->frames_size = (size_t)(UT20_HDR_SPLIT_PLACES * ST_VIDEO_BPM_SIZE);
   hdr_split->mbufs_per_frame = pkts_per_frame;
   hdr_split->mbufs_total = UT20_HDR_SPLIT_PLACES;
   hdr_split->mbuf_pool_ready = pool_ready;
@@ -2053,7 +2158,7 @@ int ut20_ctx_enable_rtcp_rx(ut20_test_ctx* ctx, enum mtl_session_port port) {
   ops.port = mt_port_logic2phy(s->port_maps, port);
   ops.name = "ut20_rtcp";
   ops.udp_hdr = &uhdr;
-  ops.nacks_send_interval = 250 * NS_PER_US;
+  ops.nacks_send_interval = (uint64_t)(250 * NS_PER_US);
   ops.seq_bitmap_size = 64;
   MT_TAILQ_INIT(&ctx->impl.stat_mgr.head);
   s->rtcp_rx[port] = mt_rtcp_rx_create(&ctx->impl, &ops);

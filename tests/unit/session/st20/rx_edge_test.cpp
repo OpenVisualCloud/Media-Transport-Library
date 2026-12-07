@@ -307,7 +307,7 @@ TEST(St20RxPktLcoreTest, LcoreOwnsTheSlotAndTheRingFullFallbackAddsToItsFrame) {
   EXPECT_EQ(d->status, ST_FRAME_STATUS_COMPLETE);
   EXPECT_EQ(d->frame_recv_size, 8u * kLine);
   for (int i = 0; i < 8; i++)
-    EXPECT_EQ(d->bytes[i * kLine], (uint8_t)(i * 16)) << "line " << i;
+    EXPECT_EQ(d->bytes[(ptrdiff_t)(i * kLine)], (uint8_t)(i * 16)) << "line " << i;
   ut20_ctx_destroy(ctx);
 }
 

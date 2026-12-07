@@ -252,7 +252,7 @@ void ut_trs_set_mixed_stall(ut_trs_ctx* ctx, uint64_t ns);
 void ut_trs_set_rtcp(ut_trs_ctx* ctx, bool on);
 /* packet 0's frame (st_tx_mbuf_set_priv()) and bytes */
 void ut_trs_set_first_pkt_frame(ut_trs_ctx* ctx, void* frame, uint16_t len);
-/* st20_frame_tx_start() calls, and the frame of the last */
+/* tv_frame_tx_start() calls, and the frame of the last */
 uint32_t ut_trs_frame_starts(const ut_trs_ctx* ctx, void** frame);
 /* the mbufs buffered for RTCP, and the pads among them */
 uint32_t ut_trs_rtcp_buffered(const ut_trs_ctx* ctx, uint32_t* pads);

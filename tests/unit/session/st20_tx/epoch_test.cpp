@@ -2,7 +2,7 @@
  * Copyright(c) 2026 Intel Corporation
  *
  * Pins the epoch math of st_tx_video_session.c: the exact epoch TAI of x/1.001
- * rates at today's TAI, and in `calc_frame_count_since_epoch()` steady-state
+ * rates at today's TAI, and in `tv_frame_count_since_epoch()` steady-state
  * advance, the max_onward_epochs boundary, the PTP-step resync fix, the
  * late-frame drop path, and required_tai validation.
  *
@@ -31,7 +31,7 @@ constexpr uint64_t kOnwardRecoveryTai = 6 * kFramePeriodNs;
 constexpr uint64_t kSecondOnwardRecoveryTai = 8 * kFramePeriodNs;
 constexpr uint64_t kLateTai = 13 * kFramePeriodNs;
 constexpr uint64_t kHalfFrameTargetTai = kCurrentTai + kFramePeriodNs / 2;
-/* 1 s ahead, the far-start limit tv_sync_pacing() applies */
+/* 1 s ahead, the far-start limit tv_pacing_sync() applies */
 constexpr uint64_t kFutureBoundaryTai = kCurrentTai + kNanosecondsPerSecond;
 constexpr uint64_t kBeyondFutureBoundaryTai = kFutureBoundaryTai + kFramePeriodNs;
 constexpr uint64_t kLateTargetTai = 100 * kFramePeriodNs;
@@ -117,7 +117,7 @@ TEST_F(St20TxEpochTest, LargePtpStepResyncsInOneCall) {
   EXPECT_EQ(frame_count, kPastTai / kFramePeriodNs);
   EXPECT_EQ(ut_txv_stat_epoch_onward(ctx_), onward_gap);
 
-  /* caller commits the resync (as tv_sync_pacing does) and time advances by
+  /* caller commits the resync (as tv_pacing_sync does) and time advances by
    * one frame -- confirm the gap stays closed, no further resync needed */
   ut_txv_set_cur_epochs(ctx_, frame_count);
   uint64_t frame_count2 =
@@ -172,9 +172,9 @@ TEST_F(St20TxEpochTest, RequiredTaiInThePastFlagsStat) {
   EXPECT_EQ(ut_txv_notify_late_calls(ctx_), 0);
 }
 
-/* Without EXACT, calc_frame_count_since_epoch() counts only a past TAI. Whether a far
- * one is too far depends on the start tv_sync_pacing() derives from the epoch, so
- * tv_sync_pacing() checks it (see pacing_test.cpp). */
+/* Without EXACT, tv_frame_count_since_epoch() counts only a past TAI. Whether a far
+ * one is too far depends on the start tv_pacing_sync() derives from the epoch, so
+ * tv_pacing_sync() checks it (see pacing_test.cpp). */
 TEST_F(St20TxEpochTest, RequiredTaiTooFarFutureKeepsItsNearestEpoch) {
   ut_txv_set_cur_epochs(ctx_, kInitialEpoch);
   uint64_t required_tai = kBeyondFutureBoundaryTai;
@@ -200,8 +200,8 @@ TEST_F(St20TxEpochTest, RequiredTaiExactlyAtInThePastBoundaryDoesNotFlag) {
   EXPECT_EQ(ut_txv_stat_error_user_timestamp(ctx_), 0u);
 }
 
-/* calc_frame_count_since_epoch() counts the past TAI; the far one is left to
- * tv_sync_pacing() (see pacing_test.cpp) */
+/* tv_frame_count_since_epoch() counts the past TAI; the far one is left to
+ * tv_pacing_sync() (see pacing_test.cpp) */
 TEST_F(St20TxEpochTest, RepeatedInvalidTimestampsAccumulateWithoutEpochRecovery) {
   ut_txv_set_cur_epochs(ctx_, kInitialEpoch);
   EXPECT_EQ(ut_txv_calc_frame_count_since_epoch(ctx_, kCurrentTai, kPastTai),

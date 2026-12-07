@@ -302,7 +302,7 @@ class FFmpeg(Application):
         # ffmpeg CLI binds it to the next output (e.g. rawvideo muxer), which
         # does not recognise it, libavutil silently drops it, and the demuxer
         # falls back to its default value of 5. With only 5 non-blocking
-        # retries the RX tears down before TX finishes tv_train_pacing (~8s)
+        # retries the RX tears down before TX finishes tv_pacing_train (~8s)
         # and the test fails with EIO + 0-byte output for every pix_fmt.
         cap = self.rx_recording_cap()
         fs_flag = f"-fs {cap} " if cap else ""

@@ -300,7 +300,7 @@ static void rx_audio_session_zero_frame_gaps(struct st_rx_audio_session_impl* s,
 }
 
 /* Close the open frame: COMPLETE when every slot was filled, else CORRUPTED and
- * discarded unless the app opted in -- the discard policy of st20 rv_frame_notify.
+ * discarded unless the app opted in -- the discard policy of st20 rv_st20_frame_deliver.
  * The floor advances a frame, so a late packet for it is dropped as redundant. */
 static void rx_audio_session_frame_notify(struct mtl_main_impl* impl,
                                           struct st_rx_audio_session_impl* s) {

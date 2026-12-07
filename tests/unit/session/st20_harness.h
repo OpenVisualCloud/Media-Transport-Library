@@ -138,7 +138,7 @@ void ut20_ctx_set_linesize(ut20_test_ctx* ctx, uint32_t linesize);
 
 /* Force a session port's physical link up/down. A link-down port is a dead
  * wire: it never receives data and is not charged per-port loss at frame
- * finalisation (see rv_slot_account_per_port_loss). */
+ * finalisation (see rv_slot_charge_loss). */
 void ut20_set_port_down(ut20_test_ctx* ctx, enum mtl_session_port port, bool down);
 
 /* Enable the HW RX-timestamp offload path on `port`: registers the DPDK
@@ -221,7 +221,7 @@ uint64_t ut20_stat_port_lost(const ut20_test_ctx* ctx, enum mtl_session_port por
  *                           `pkts_recv_per_port[i] >= pkts_received`). With
  *                           cross-port reconstruction NEITHER port is
  *                           credited; the session-wide `stat_frames_received`
- *                           still bumps. See `rv_frame_notify` in
+ *                           still bumps. See `rv_st20_frame_deliver` in
  *                           `lib/src/st2110/st_rx_video_session.c`.
  *   frames_partial[i]     — incremented per-port iff the completed frame
  *                           needed packets from the OTHER port to fill in.
@@ -327,7 +327,7 @@ void ut20_ctx_enable_query_ext_frame(ut20_test_ctx* ctx, bool has_addr, uint64_t
 void ut20_ctx_attach_idle_dma(ut20_test_ctx* ctx);
 
 /* Run the production frame allocation over dedicated ext frames of `buf_len`
- * bytes each, release them again, and return rv_alloc_frames()'s status. */
+ * bytes each, release them again, and return rv_frames_alloc()'s status. */
 int ut20_alloc_ext_frames(ut20_test_ctx* ctx, size_t buf_len);
 
 uint64_t ut20_stat_slot_query_ext_fail(const ut20_test_ctx* ctx);
@@ -354,6 +354,19 @@ void ut20_ctx_enable_st22(ut20_test_ctx* ctx);
  * which logs a spurious "already freed" for each, as they were not allocated
  * through it. */
 int ut20_ctx_attach_st22(ut20_test_ctx* ctx, bool interlaced, size_t framebuff_max_size);
+
+struct ut20_fault_case {
+  enum st20_type type;
+  bool st22;
+  int num_port;
+  bool dma; /* ST20_RX_FLAG_DMA_OFFLOAD, granted a fake DMA device */
+};
+struct ut_res_count;
+/* rv_attach() of a new 1080p session of c, with its fail_at-th fallible call failing (0:
+ * none), then rv_detach() if it attached. Returns rv_attach()'s; count has what the
+ * seams saw */
+int ut20_attach_fault(ut20_test_ctx* ctx, const struct ut20_fault_case* c, int fail_at,
+                      struct ut_res_count* count);
 
 /* Frames handed to the st22 notify_frame_ready callback. */
 uint64_t ut20_st22_frames_ready(const ut20_test_ctx* ctx);
@@ -402,7 +415,7 @@ size_t ut20_frame_size(const ut20_test_ctx* ctx);
 bool ut20_bitmap_guard_intact(const ut20_test_ctx* ctx);
 
 /* Drive the production detach-time flush of any slot still holding a deferred
- * per-port deficit (test-only). Exercises `rv_flush_pending_loss`, the path the
+ * per-port deficit (test-only). Exercises `rv_slots_charge_pending`, the path the
  * production `rv_detach` runs before its final stat dump. */
 void ut20_session_detach(ut20_test_ctx* ctx);
 
@@ -414,7 +427,7 @@ int ut20_st22_ops_check_source(const struct st_rx_source_info* src);
 /* ── own-callback rules ───────────────────────────────────────────────── */
 
 /* Sessions 0 and 1 of scheduler 0, each on a fake RX queue that
- * rvs_pkt_rx_tasklet_handler() polls. Handles of session 0: ut20_cb_handle() and,
+ * rvs_tasklet_handler() polls. Handles of session 0: ut20_cb_handle() and,
  * on the same session, ut20_cb_handle22(); ut20_cb_st20rc_handle() is a combined
  * session with ut20_cb_handle() as its primary transport. */
 typedef struct ut20_cb_ctx ut20_cb_ctx;
