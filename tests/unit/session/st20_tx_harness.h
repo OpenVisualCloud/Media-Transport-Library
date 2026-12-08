@@ -983,6 +983,28 @@ unsigned int ut_txv_first_pool_n(const ut_txv_ctx* ctx);
  * with its training failing when train_fails */
 int ut_txv_init_rl_pacing_bulk(ut_txv_ctx* ctx, bool spr_tuning, bool train_fails);
 enum ut_txv_pacing_way ut_txv_pacing_way(const ut_txv_ctx* ctx, int port);
+/* the TX video slots taken, quota (Mb/s) and refs of a scheduler */
+struct ut_txv_sch_load {
+  int sessions;
+  int quota_mbs;
+  int refs;
+};
+/* the load of schedulers 0..3 after the creates and after the puts */
+struct ut_txv_sch_pack {
+  int limit_mbs; /* of a scheduler */
+  int session_quota_mbs;
+  struct ut_txv_sch_load created[4];
+  struct ut_txv_sch_load put[4];
+};
+/* sessions creates of 640x480p59.94 frame sessions on one socket at the default quota,
+ * each on the scheduler tv_sch_get() picks and a TX video slot of it, then all put back;
+ * returns the creates that found none, < 0 on an error */
+int ut_txv_sch_pack_480p59(int sessions, struct ut_txv_sch_pack* r);
+/* st20_tx_create() / st22_tx_create() of a 1080p59.94 frame-level session once ST20
+ * sessions hold every TX video slot of scheduler 0, its attach failing at the TX queue
+ * request: the scheduler the attach ran on, -1 for none; fills load[0..nb) after it */
+int ut_txv_st20_create_sch(struct ut_txv_sch_load* load, int nb);
+int ut_txv_st22_create_sch(struct ut_txv_sch_load* load, int nb);
 /* the payload segment of a pkt the pipe session built, against frame 0 */
 struct ut_txv_payload {
   bool extbuf; /* attached to the frame's sh_cur */
@@ -1025,6 +1047,17 @@ int ut_admin_polls_after_early_wake(int timeout_ms);
 /* Calls mt_admin_uinit() while rte_eal_alarm_cancel() returns -EINPROGRESS for the first
  * einprogress_count calls; returns the total cancel calls made. */
 int ut_admin_uinit_alarm_cancel_calls(int einprogress_count);
+/* admin_tx_video_migrate() of a busy 1080p59 session off scheduler 0, which holds the
+ * quota of one more; scheduler 1 has the quota but no free TX video slot, the others are
+ * free unless no_free_sch */
+struct ut_admin_migrate {
+  int ret;
+  bool migrated;
+  int sch; /* the session's after */
+  int session_quota_mbs;
+  struct ut_txv_sch_load load[3]; /* of schedulers 0..2 after */
+};
+int ut_admin_tx_video_migrate(bool no_free_sch, struct ut_admin_migrate* r);
 
 #ifdef __cplusplus
 }

@@ -5824,6 +5824,33 @@ int st20_frame_tx_start(struct mtl_main_impl* impl, struct st_tx_video_session_i
   return 0;
 }
 
+static bool tv_mgr_full(const struct st_tx_video_sessions_mgr* mgr) {
+  for (int i = 0; i < ST_SCH_MAX_TX_VIDEO_SESSIONS; i++)
+    if (!mgr->sessions[i]) return false;
+  return true;
+}
+
+/* A scheduler with quota_mbs and a free TX video slot, returned with its
+ * tx_video_mgr_mutex held: one whose slots are all taken gives the quota back, and the
+ * next is tried. */
+static struct mtl_sch_impl* tv_sch_get(struct mtl_main_impl* impl, int quota_mbs,
+                                       int socket) {
+  mt_sch_mask_t mask = MT_SCH_MASK_ALL;
+
+  while (mask) {
+    struct mtl_sch_impl* sch =
+        mt_sch_get_by_socket(impl, quota_mbs, MT_SCH_TYPE_DEFAULT, mask, socket);
+    if (!sch) return NULL;
+    mt_pthread_mutex_lock(&sch->tx_video_mgr_mutex);
+    if (!tv_mgr_full(&sch->tx_video_mgr)) return sch;
+    mt_pthread_mutex_unlock(&sch->tx_video_mgr_mutex);
+    info("%s(%d), no free tx video session slot, try another sch\n", __func__, sch->idx);
+    mt_sch_put(sch, quota_mbs);
+    mask &= ~MTL_BIT64(sch->idx);
+  }
+  return NULL;
+}
+
 st20_tx_handle st20_tx_create(mtl_handle mt, struct st20_tx_ops* ops) {
   struct mtl_main_impl* impl = mt;
   struct mtl_sch_impl* sch;
@@ -5879,28 +5906,25 @@ st20_tx_handle st20_tx_create(mtl_handle mt, struct st20_tx_ops* ops) {
     return NULL;
   }
 
-  sch =
-      mt_sch_get_by_socket(impl, quota_mbs, MT_SCH_TYPE_DEFAULT, MT_SCH_MASK_ALL, socket);
+  sch = tv_sch_get(impl, quota_mbs, socket);
   if (!sch) {
     mt_rte_free(s_impl);
     err("%s, get sch fail\n", __func__);
     return NULL;
   }
 
-  mt_pthread_mutex_lock(&sch->tx_video_mgr_mutex);
   ret = st_tx_video_sessions_sch_init(impl, sch);
-  mt_pthread_mutex_unlock(&sch->tx_video_mgr_mutex);
   if (ret < 0) {
+    mt_pthread_mutex_unlock(&sch->tx_video_mgr_mutex);
     err("%s, tx video sch init fail %d\n", __func__, ret);
     mt_sch_put(sch, quota_mbs);
     mt_rte_free(s_impl);
     return NULL;
   }
 
-  mt_pthread_mutex_lock(&sch->tx_video_mgr_mutex);
   s = tv_mgr_attach(sch, ops, MT_HANDLE_TX_VIDEO, NULL);
-  mt_pthread_mutex_unlock(&sch->tx_video_mgr_mutex);
   if (!s) {
+    mt_pthread_mutex_unlock(&sch->tx_video_mgr_mutex);
     err("%s(%d), st_tx_sessions_mgr_attach fail\n", __func__, sch->idx);
     mt_sch_put(sch, quota_mbs);
     mt_rte_free(s_impl);
@@ -5908,7 +5932,6 @@ st20_tx_handle st20_tx_create(mtl_handle mt, struct st20_tx_ops* ops) {
   }
 
   /* update mgr status */
-  mt_pthread_mutex_lock(&sch->tx_video_mgr_mutex);
   tv_mgr_update(&sch->tx_video_mgr);
   mt_pthread_mutex_unlock(&sch->tx_video_mgr_mutex);
 
@@ -6374,18 +6397,16 @@ st22_tx_handle st22_tx_create(mtl_handle mt, struct st22_tx_ops* ops) {
     return NULL;
   }
 
-  sch =
-      mt_sch_get_by_socket(impl, quota_mbs, MT_SCH_TYPE_DEFAULT, MT_SCH_MASK_ALL, socket);
+  sch = tv_sch_get(impl, quota_mbs, socket);
   if (!sch) {
     mt_rte_free(s_impl);
     err("%s, get sch fail\n", __func__);
     return NULL;
   }
 
-  mt_pthread_mutex_lock(&sch->tx_video_mgr_mutex);
   ret = st_tx_video_sessions_sch_init(impl, sch);
-  mt_pthread_mutex_unlock(&sch->tx_video_mgr_mutex);
   if (ret < 0) {
+    mt_pthread_mutex_unlock(&sch->tx_video_mgr_mutex);
     err("%s, tx video sch init fail fail %d\n", __func__, ret);
     mt_sch_put(sch, quota_mbs);
     mt_rte_free(s_impl);
@@ -6443,7 +6464,6 @@ st22_tx_handle st22_tx_create(mtl_handle mt, struct st22_tx_ops* ops) {
   st20_ops.notify_rtp_done = ops->notify_rtp_done;
   st20_ops.notify_event = ops->notify_event;
   st20_ops.notify_frame_late = ops->notify_frame_late;
-  mt_pthread_mutex_lock(&sch->tx_video_mgr_mutex);
   if (ST22_TYPE_RTP_LEVEL == ops->type) {
     s = tv_mgr_attach(sch, &st20_ops, MT_ST22_HANDLE_TX_VIDEO, NULL);
   } else {
