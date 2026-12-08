@@ -1,0 +1,128 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Grzegorz Rys <grzegorz.rys@intel.com>
+Date: Tue, 1 Dec 2026 09:39:22 +0100
+Subject: [PATCH] net/igc: fill the Rx timestamp mbuf field
+
+igc advertises RTE_ETH_RX_OFFLOAD_TIMESTAMP. With timesync enabled, its
+Rx paths read the timestamp the NIC writes ahead of each packet, but
+keep it only in rxq->rx_timestamp, where
+rte_eth_timesync_read_rx_timestamp() returns the one of the last packet
+of the queue. The mbuf does not get it, so an application that reads
+the Rx timestamp dynamic field, as with other PMDs that advertise the
+offload, reads no per-packet time.
+
+Register the Rx timestamp dynamic field and flag when timesync is
+enabled, and in the single and the scattered Rx path write the
+timestamp to the field of the packet's first mbuf and set the flag.
+The field holds the NIC time as read, without the PHY latency
+adjustment rte_eth_timesync_read_rx_timestamp() applies.
+
+The Rx paths strip the header whenever the queue has the offload, but
+the NIC does not write it after timesync_disable() or after a port
+start, as igc_rx_init() clears SRRCTL.TIMESTAMP. Set the flag only when
+the descriptor reports TSIP, as Linux igc does; in the scattered path,
+the TSIP of the first descriptor, the only buffer with the header.
+
+Signed-off-by: Grzegorz Rys <grzegorz.rys@intel.com>
+---
+ drivers/net/intel/e1000/igc_ethdev.c | 10 ++++++++++
+ drivers/net/intel/e1000/igc_txrx.c   | 19 +++++++++++++++++++
+ drivers/net/intel/e1000/igc_txrx.h   |  3 +++
+ 3 files changed, 32 insertions(+)
+
+diff --git a/drivers/net/intel/e1000/igc_ethdev.c b/drivers/net/intel/e1000/igc_ethdev.c
+index ef56199..7e40cf7 100644
+--- a/drivers/net/intel/e1000/igc_ethdev.c
++++ b/drivers/net/intel/e1000/igc_ethdev.c
+@@ -91,6 +91,8 @@
+ 
+ uint64_t igc_tx_timestamp_dynflag;
+ int igc_tx_timestamp_dynfield_offset = -1;
++uint64_t igc_rx_timestamp_dynflag;
++int igc_rx_timestamp_dynfield_offset = -1;
+ 
+ static const struct rte_eth_desc_lim rx_desc_lim = {
+ 	.nb_max = IGC_MAX_RXD,
+@@ -2826,6 +2828,14 @@ eth_igc_timesync_enable(struct rte_eth_dev *dev)
+ 	E1000_READ_REG(hw, E1000_TXSTMPL);
+ 	E1000_READ_REG(hw, E1000_TXSTMPH);
+ 
++	/* Hand the per-packet Rx timestamp to the application in the mbuf. */
++	if (igc_rx_timestamp_dynfield_offset < 0 &&
++	    rte_mbuf_dyn_rx_timestamp_register(&igc_rx_timestamp_dynfield_offset,
++					       &igc_rx_timestamp_dynflag) != 0) {
++		PMD_DRV_LOG(ERR, "Cannot register the Rx timestamp mbuf field");
++		igc_rx_timestamp_dynfield_offset = -1;
++	}
++
+ 	for (i = 0; i < dev->data->nb_rx_queues; i++) {
+ 		rxq = dev->data->rx_queues[i];
+ 		rxq->offloads |= RTE_ETH_RX_OFFLOAD_TIMESTAMP;
+diff --git a/drivers/net/intel/e1000/igc_txrx.c b/drivers/net/intel/e1000/igc_txrx.c
+index d61fdb3..5a910f1 100644
+--- a/drivers/net/intel/e1000/igc_txrx.c
++++ b/drivers/net/intel/e1000/igc_txrx.c
+@@ -370,6 +370,14 @@ igc_recv_pkts(void *rx_queue, struct rte_mbuf **rx_pkts, uint16_t nb_pkts)
+ 			rxq->rx_timestamp = (uint64_t)ts[3] * NSEC_PER_SEC +
+ 					ts[2];
+ 			rxm->timesync = rxq->queue_id;
++			if (igc_rx_timestamp_dynfield_offset >= 0 &&
++			    (staterr & E1000_RXDADV_STAT_TSIP)) {
++				*RTE_MBUF_DYNFIELD(rxm,
++					igc_rx_timestamp_dynfield_offset,
++					rte_mbuf_timestamp_t *) =
++					rxq->rx_timestamp;
++				rxm->ol_flags |= igc_rx_timestamp_dynflag;
++			}
+ 		}
+ 
+ 		/*
+@@ -552,6 +560,9 @@ igc_recv_scattered_pkts(void *rx_queue, struct rte_mbuf **rx_pkts,
+ 			first_seg = rxm;
+ 			first_seg->pkt_len = data_len;
+ 			first_seg->nb_segs = 1;
++			/* Only the first buffer holds the timestamp header. */
++			rxq->pkt_first_seg_tsip =
++				!!(staterr & E1000_RXDADV_STAT_TSIP);
+ 		} else {
+ 			first_seg->pkt_len += data_len;
+ 			first_seg->nb_segs++;
+@@ -601,6 +612,14 @@ igc_recv_scattered_pkts(void *rx_queue, struct rte_mbuf **rx_pkts,
+ 			rxq->rx_timestamp = (uint64_t)ts[3] * NSEC_PER_SEC +
+ 					ts[2];
+ 			rxm->timesync = rxq->queue_id;
++			if (igc_rx_timestamp_dynfield_offset >= 0 &&
++			    rxq->pkt_first_seg_tsip) {
++				*RTE_MBUF_DYNFIELD(first_seg,
++					igc_rx_timestamp_dynfield_offset,
++					rte_mbuf_timestamp_t *) =
++					rxq->rx_timestamp;
++				first_seg->ol_flags |= igc_rx_timestamp_dynflag;
++			}
+ 		}
+ 
+ 		/*
+diff --git a/drivers/net/intel/e1000/igc_txrx.h b/drivers/net/intel/e1000/igc_txrx.h
+index 29cb138..6a456b7 100644
+--- a/drivers/net/intel/e1000/igc_txrx.h
++++ b/drivers/net/intel/e1000/igc_txrx.h
+@@ -13,6 +13,8 @@ extern "C" {
+ 
+ extern uint64_t igc_tx_timestamp_dynflag;
+ extern int igc_tx_timestamp_dynfield_offset;
++extern uint64_t igc_rx_timestamp_dynflag;
++extern int igc_rx_timestamp_dynfield_offset;
+ 
+ struct igc_rx_entry {
+ 	struct rte_mbuf *mbuf; /**< mbuf associated with RX descriptor. */
+@@ -43,6 +45,7 @@ struct igc_rx_queue {
+ 	uint8_t             wthresh;    /**< Write-back threshold register. */
+ 	uint8_t             crc_len;    /**< 0 if CRC stripped, 4 otherwise. */
+ 	uint8_t             drop_en;    /**< If not 0, set SRRCTL.Drop_En. */
++	uint8_t             pkt_first_seg_tsip; /**< TSIP of first segment. */
+ 	uint32_t            flags;      /**< RX flags. */
+ 	uint64_t            offloads;   /**< offloads of RTE_ETH_RX_OFFLOAD_* */
+ 	uint64_t            rx_timestamp;
+-- 
+2.34.1
+
