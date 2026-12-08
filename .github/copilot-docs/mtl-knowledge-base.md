@@ -207,7 +207,7 @@ Ring = shock absorber. Builder can be slow; transmitter still has queued packets
 
 **Ring sizing**: Default 512 entries (`ST_TX_VIDEO_SESSIONS_RING_SIZE`, ≈ 1/9 of a 1080p frame's ~4500 packets). Halved if exceeds `st20_total_pkts`. Uses SP/SC (single-producer/single-consumer) mode — both tasklets run on the same lcore, so no atomics needed (~2-3ns vs ~20+ns for multi-producer).
 
-**Bulk enqueue semantics**: `rte_ring_sp_enqueue_bulk` (all-or-nothing) not `_burst` (best-effort). The 4 packets have sequential RTP sequence numbers and pacing timestamps (on an all-RL session only a frame's pkt 0 is stamped, the only stamp RL reads) — they must be sent as a unit. Partial enqueue would break batch integrity.
+**Bulk enqueue semantics**: `rte_ring_sp_enqueue_bulk` (all-or-nothing) not `_burst` (best-effort). A bulk's packets (4, 16 on an all-RL ST20 frame-level session with the Sapphire Rapids tuning) have sequential RTP sequence numbers and pacing timestamps (on an all-RL session only a frame's pkt 0 is stamped, the only stamp RL reads) — they must be sent as a unit. Partial enqueue would break batch integrity.
 
 ### Cooperative tx_burst: No Retry Loop
 If `rte_eth_tx_burst()` returns fewer than requested:
@@ -253,7 +253,7 @@ The per-packet st20p RX conversion, `rx_st20p_pkt_stream()` (`st20_pipeline_rx.c
   Off for everything else: Ice Lake 0x6A / 0x6C, Skylake / Cascade Lake 0x55, the E-core Xeons Sierra Forest 0xAF and Clearwater Forest 0xDD (not measured yet), client parts, families 15 and 18, AMD, non-x86.
 - `MTL_FLAG_SPR_TUNING_ON` / `MTL_FLAG_SPR_TUNING_OFF` force it on any CPU; both set fails `mt_user_params_check()`. KahawaiTest `--spr_tuning auto|on|off`.
 - The user-facing list of the CPU families it is intended for, with their family / model numbers, is `doc/performance/performance.md` §6; keep it in step with `mt_cpu_spr_or_newer()`.
-- It gates the st20p NT scratch (`tx_st20p_init_nt_scratch()` / `rx_st20p_init_nt_scratch()` take none, so `st_frame_convert_nt()` converts plain) and the per-packet st20p RX stage (`ctx->pkt_stage`, so it stores straight).
+- It gates the st20p NT scratch (`tx_st20p_init_nt_scratch()` / `rx_st20p_init_nt_scratch()` take none, so `st_frame_convert_nt()` converts plain), the per-packet st20p RX stage (`ctx->pkt_stage`, so it stores straight) and the RL bulk of 16 (§5 Bulk Size, `tv_bulk()`).
   The per-session `*_DISABLE_NT_CONVERT` flags, and for the stage `enable_rx_video_nt_store`, still turn NT off with it on.
   The RX frame copy, `rv_frame_memcpy()`, streams and quota 11 (§2) packs on every CPU.
 - Why: NT stores cut LLC misses and DRAM traffic on SPR and GNR (EMR, the same core generation as SPR, is on without a figure of its own), but lost to ordinary stores on a Xeon Gold 6348 (Ice Lake-SP): an st20p per-packet RX stream cost 442 cycles a packet against 55, fill-buffer-full stalls 8 → 76 a packet.
@@ -602,10 +602,30 @@ When no hardware RL available:
 - Too early → return, let scheduler poll again
 - On time → transmit
 
-### Bulk Size: Why 4
-`ST_SESSION_MAX_BULK = 4` (compile-time constant in `st_header.h`). Sizes `trs_inflight[port][4]` arrays.
+### Bulk Size: 4, or 16 on RL
+`s->bulk` is the pkts a builder visit builds and enqueues and an RL/TSC transmitter dequeues and bursts. `tv_bulk()` sets it in `tv_attach()` once every port's pacing way is known and before `tv_init_sw()`, as `tv_mempool_n()` (two transmitter bulks on RL) needs it (`St20TxBulkAttachTest`, `St20TxBulkTest`):
+- `ST_TX_VIDEO_RL_BULK` 16 only with the Sapphire Rapids tuning (`mt_spr_tuning()`, by default on SPR and later): an ST20 frame-level session (`MT_HANDLE_TX_VIDEO`, `ST20_TYPE_FRAME_LEVEL`) whose every port is RL and whose builder ring takes a bulk (`ring_count` > 16, so frames of ≥ 32 pkts).
+  The per-visit cost (tasklet dispatch, ring ops, the `mt_txq_burst()` layers, the PMD prologue, the doorbell) then covers 16 pkts.
+- `ST_SESSION_MAX_BULK` 4 (which `ST22_ENCODE_MIN_FRAME_SZ` also uses) otherwise, and always with the tuning off: slice level (a bulk waits for the lines of all its pkts), RTP level, ST22, any TSC/PTP/TSN port.
+- 1 with `ST20_TX_FLAG_DISABLE_BULK`, and `tv_init_pacing()` forces 1 on TSC Narrow.
+- `tv_init_pacing()` re-runs `tv_bulk()` after an RL training fails to TSC and keeps the smaller: TSC needs 4, and the pools stay sized for 16.
+- `ST_TX_VIDEO_MAX_BULK` sizes `inflight`, `trs_inflight`, `trs_inflight2` and the RL transmitter's local `pkts[]`; the TSC, TSN and PTP transmitters never see 16 and keep 4.
 
-**RL mode**: NIC paces regardless of CPU burst size. RL transmitter sends up to 8 packets per iteration (double-call). VRX compensation is for NIC burst behavior (`max_burst_size=2048`):
+**RL pads stay where bulk-4 bursts put them.** A pad follows a bulk-4 run (a dequeue's pkts up to a frame's start or end) at frame index q of k pkts when `video_trs_rl_pad_due(q, pi, k)` (the double form of `fmodf(q + 1 + pi / 2, pi) < k`) and the queue is not behind (§5 Warm-Up Padding, queue end).
+- `video_trs_rl_slices()` walks a bulk of 16 in 4-pkt slices, bursting up to each due slice's end, then its pad; with none due the bulk is one burst. `video_trs_rl_due_slices()` gives the due slices with one double division a bulk (the later slices lie 4 apart in the remainder; only a bulk near a wrap tests each), bit-exact against `video_trs_rl_pad_due()` (`St20TxRlBulkDueSlicesTest`).
+- `video_trs_rl_behind()` runs once per due slice, after the burst that ends it, with the next pkt's index, as bulk 4 runs it per due run, and counts `pads_left_out` alike (`St20TxRlDrainModel.ABulkOf16LeavesOutThePadsBulk4LeavesOut`).
+  Every NIC call still goes through `video_trs_rl_txq_burst()` and `video_trs_rl_burst()`, so a refused bulk holds the queue end (`video_trs_rl_queue_full()`) and an accepted one adds its bytes (`video_trs_rl_queue_add()`) per call, unchanged.
+  The full-ring premise is per pkt: the PMD (`ci_xmit_pkts()`) frees a batch for each pkt that does not fit, so a refused 16-pkt bulk of 32 descriptors still found the oldest batch not done (`St20TxRlDrainModel.ARefusedBulkOf16HoldsTheQueueEnd`); `St20TxRlDrainStream` runs at bulk 4 and 16.
+- A short burst stashes the rest in `trs_inflight` and pads the slice it stopped in at once, as that slice's bulk-4 burst would; the retry walks the next slices. A refused pad stops the bulk too, so no pkt passes it: the rest starts at an untried slice (`trs_inflight_new_slice`), whose pad the retry checks.
+- A held frame's first bulk sends no pad after its first slice, as bulk 4 never did. The tail (`video_trs_rl_tail_burst()`) carries the held bulk up to its first due slice after that one, all 16 when none is due, and `video_trs_rl_slices()` sends the rest in the same visit (`St20TxRlTail.Bulk16Tail*`).
+- With no burst short the pkt and pad order is bulk 4's, also at small user `pad_interval`s that put several pads in one bulk (`St20TxRlBulkWireTest` against a run model of bulk 4); under backpressure each pad leaves after 0..k pkts of its slice, as at bulk 4 (`St20TxRlBulkShortBurstTest`).
+- A link down drops the same pkts and pads per NIC call as bulk 4, with a link check per burst instead of per 4 pkts (`St20TxRlBulkTest.LinkDownDropsWhatBulk4Drops`); the resume test still runs on packet 0, which heads its bulk.
+- `st_tx_video_pacing_tx_trs()` adds a cached `bulk4_trs_u32` per whole slice of a burst, as that many bulk-4 bursts add, so the wire end needs no long double for 8, 12 or 16 pkts.
+- `tv_rl_sawtooth_ns()` takes the slice, min(bulk, 4), so the RL plan (absorb, VRX budget) does not depend on the tuning (`TheRlBulkKeepsTheRlPlanOfBulk4`); `St20TxRlStallContractSpr` holds the stall contract with packet 0 heading a bulk of 16 (rows in `MTL_UT_RL_CONTRACT_SPR_CSV`).
+- Bulks of 4 or less keep the plain `trs_inflight` retry: RTP-level bulks need not be 4-aligned, as `st20_pkt_idx` restarts at an RTP timestamp change mid-bulk (`St20TxRlBulkOffsetTest`).
+- Check 1 judges the first pkt of each burst, so a bulk of 16 is judged per burst, and check 2's round budget is a bulk per visit (`d->round_ns_max`).
+
+**RL mode**: NIC paces regardless of CPU burst size. RL transmitter sends up to 2 bulks per iteration (double-call). VRX compensation is for NIC burst behavior (`max_burst_size=2048`):
 ```c
 pacing->vrx -= 2; /* VRX compensate to rl burst */
 pacing->vrx -= 2; /* leave VRX space for deviation */
@@ -635,8 +655,8 @@ VRX_full at 1080p59.94 and 2160p59.94.
 
 | Constraint | Impact |
 |-----------|--------|
-| `ST_SESSION_MAX_BULK = 4` | Array sizing, compile-time |
-| Ring efficiency | Amortizes ring atomics over 4 entries |
+| `ST_TX_VIDEO_MAX_BULK = 16` | Array sizing, compile-time |
+| Ring efficiency | Amortizes ring atomics over a bulk |
 | PCIe doorbell | ~200-500ns per `tx_burst` MMIO. Bulk=4 → ~65K doorbells/sec vs 260K at bulk=1 |
 | TSC VRX headroom | 3 of ~8 packets Narrow budget consumed |
 | `ST20_TX_FLAG_DISABLE_BULK` | App can override to bulk=1 |
@@ -796,7 +816,7 @@ At target − `warm_pkts`·`trs` the RL transmitter warms the NIC shaper with pa
 - Queue end (`doc/performance/rl_pacing.md`, "A queue behind its targets"): with every frame ready the queue is a ring ahead of the wire, so a NIC slower than the stream (DRAM load on its node) leaves the frame before queued at the next window, and pads planned from TSC would carry the lateness over, up to the ring.
   `trs_rl_queue[]` holds a lower bound of when the NIC ends what is queued, on a port with a plan and a deep queue; `video_trs_rl_queue_init()` sets it up with the reclaim batch, and `tv_transmitter_port_state_init()` drops it on every leg at a recovery.
   Only a refused burst of video pkts sets it, a full ring (`nb_tx_desc` less 3 rs batches, 2 descriptors a pkt, its small pkts counted at most, less the bucket `bucket_ns`, which a queue sending below rate refills) after the call's return,
-  or after its floor, the later of `mgr->visit_tsc` and the port's last return, when the call returned past the margin of 2 batches less a bulk since; RTP-level sessions hold none;
+  or after its floor, the later of `mgr->visit_tsc` and the port's last return, when the call returned past the margin of 2 batches less 4 pkts since (also at bulk 16); RTP-level sessions hold none;
   a burst the NIC took adds its bytes' shaper time to a held end past its return and drops one that is not, so no stall after a doorbell can lift it; refused pads leave it; a link change drops it, as `video_trs_link_down()` waits out the stale ring itself.
   The pre-arm starts its pads at a held end past its own start, and holds packet 0 to its target behind one past the target;
   `video_burst_packet()` leaves a due pad out while a held end is more than one trs past the next pkt's target (`video_trs_rl_behind()`, integer math, on the cache line of `trs_pkt0_tsc`). A full ring counts from the call's return and the dead band is one trs: a pre-call stamp and a wider band measured worse (`St20TxRlDrainModel`, `St20TxRlDrainStream`).

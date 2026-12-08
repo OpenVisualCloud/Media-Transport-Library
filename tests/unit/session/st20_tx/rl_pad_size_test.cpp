@@ -375,6 +375,29 @@ TEST_F(St20TxRlPadSizeTest, RefusedInFramePadRetriesAsNormal) {
   }
 }
 
+/* A bulk of 16 bursts its due pads between its slices (video_trs_rl_slices()): a refused
+ * one keeps its reference and retries as the NORMAL pad too; a cleanup gives it back */
+TEST_F(St20TxRlPadSizeTest, RefusedInFramePadOfABulkOf16RetriesAsNormal) {
+  ut_trs_ctx* ctx = LiftedPort();
+  ASSERT_NE(nullptr, ctx);
+  ut_trs_set_bulk(ctx, 16);
+  ut_trs_set_pad_interval(ctx, 4);
+  /* pkts 4 to 19, a pad due after each slice: the first slice goes, its pad is refused */
+  ut_trs_set_burst_refuse(ctx, ut_trs_burst_call_count(ctx) + 2, 1);
+
+  EXPECT_EQ(UINT32_MAX, ut_trs_rl_bulk(ctx, 4, 16));
+
+  ASSERT_EQ(1u, ut_trs_pad_inflight_num(ctx));
+  ASSERT_EQ(1262u, ut_trs_pad_inflight_len(ctx));
+  EXPECT_EQ(2u, ut_trs_pad_refcnt(ctx));
+  EXPECT_EQ(1u, ut_trs_pre_arm_pad_refcnt(ctx));
+  ut_trs_cleanup_state(ctx);
+  EXPECT_EQ(0u, ut_trs_pad_inflight_num(ctx));
+  EXPECT_EQ(1u, ut_trs_pad_refcnt(ctx));
+  EXPECT_EQ(1u, ut_trs_pre_arm_pad_refcnt(ctx));
+  ut_trs_destroy(ctx);
+}
+
 /* the pad of a frame's last pkt, refused in the call that dequeues the next packet 0, is
  * dropped ahead of its pre-arm from the NORMAL pad it holds, so the pre-arm's refused
  * pads hold only the pre-arm pad; the retry and packet 0 go */

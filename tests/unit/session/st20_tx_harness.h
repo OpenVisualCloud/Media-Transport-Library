@@ -963,6 +963,26 @@ bool ut_txv_tx_direct_chain(ut_txv_ctx* ctx, const struct ut_txv_direct_chain_ca
 /* tv_attach() of a 1080p BPM frame session on an iavf VF, with MTL_FLAG_TX_MONO_POOL or
  * not, up to its TX queue request, which fails. Outputs the s->tx_direct_chain it set */
 int ut_txv_attach_direct_chain(ut_txv_ctx* ctx, bool mono_pool, bool* direct);
+/* tv_attach() of a 1920-wide 59.94 BPM session on iavf ports, its pacing way the port's,
+ * up to its TX queue request, which fails. Returns the bulk it chose */
+struct ut_txv_bulk_case {
+  bool spr_tuning; /* impl->spr_tuning */
+  bool slice_level;
+  bool rtp_level;
+  bool st22;
+  int num_port;
+  enum ut_txv_pacing_way way[2]; /* of port P and R */
+  bool disable_bulk;
+  bool deep;       /* MT_DEV_TX_DESC_DEEP ports */
+  uint32_t height; /* 1080 when 0 */
+};
+unsigned int ut_txv_attach_bulk(ut_txv_ctx* ctx, const struct ut_txv_bulk_case* c);
+/* the n of the first pool tv_mempool_init() asked for: port P's header pool */
+unsigned int ut_txv_first_pool_n(const ut_txv_ctx* ctx);
+/* ut_txv_init_rl_pacing() of a one-port 1080p59.94 frame-level session, pre-trained, or
+ * with its training failing when train_fails */
+int ut_txv_init_rl_pacing_bulk(ut_txv_ctx* ctx, bool spr_tuning, bool train_fails);
+enum ut_txv_pacing_way ut_txv_pacing_way(const ut_txv_ctx* ctx, int port);
 /* the payload segment of a pkt the pipe session built, against frame 0 */
 struct ut_txv_payload {
   bool extbuf; /* attached to the frame's sh_cur */
@@ -994,9 +1014,9 @@ int ut_txv_recovery_set_last_pkt_unsent(ut_txv_ctx* ctx);
  * started, -1 for none */
 int ut_txv_done_at_flush(const ut_txv_ctx* ctx, int leg);
 /* st_tx_video_pacing_sync() on trs and warm_pkts: the cached warm-up, near-lead and
- * tx * trs (tx 0..ST_SESSION_MAX_BULK) ns */
+ * tx * trs (tx 0..ST_TX_VIDEO_MAX_BULK) ns */
 void ut_txv_check_cached_pacing(long double trs, uint32_t warm_pkts, uint64_t* out_warm,
-                                uint64_t* out_near, uint64_t out_tx[5]);
+                                uint64_t* out_near, uint64_t out_tx[17]);
 
 /* ── admin thread ─────────────────────────────────────────────────────── */
 /* The admin thread of a new instance, started after its wake signal came: the link polls
