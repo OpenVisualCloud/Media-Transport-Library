@@ -99,28 +99,51 @@ static struct st20p_tx_frame* tx_st20p_claim_available(
   return NULL;
 }
 
+/* Before the slot is published or its early notify_frame_done fires. */
+static void tx_st20p_hold(struct st20p_tx_ctx* ctx, struct st20p_tx_frame* framebuff) {
+  if (ctx->ops.flags & ST20P_TX_FLAG_EXT_FRAME_MANUAL_RELEASE)
+    atomic_store_explicit(&framebuff->hold, ST20P_TX_HOLD_USER | ST20P_TX_HOLD_TRANSPORT,
+                          memory_order_relaxed);
+}
+
+/* The transport is done with the slot; true if it went FREE. IN_USER is stored before
+ * the hold drops, so it cannot overwrite the FREE of a concurrent app release. */
+static bool tx_st20p_transport_release(struct st20p_tx_ctx* ctx,
+                                       struct st20p_tx_frame* framebuff) {
+  if (!(ctx->ops.flags & ST20P_TX_FLAG_EXT_FRAME_MANUAL_RELEASE)) {
+    atomic_store_explicit(&framebuff->stat, ST20P_TX_FRAME_FREE, memory_order_release);
+    return true;
+  }
+  atomic_store_explicit(&framebuff->stat, ST20P_TX_FRAME_IN_USER, memory_order_release);
+  if (ctx->derive) return false;
+  if (atomic_fetch_and_explicit(&framebuff->hold, ~(uint32_t)ST20P_TX_HOLD_TRANSPORT,
+                                memory_order_acq_rel) != ST20P_TX_HOLD_TRANSPORT)
+    return false;
+  atomic_store_explicit(&framebuff->stat, ST20P_TX_FRAME_FREE, memory_order_release);
+  return true;
+}
+
 /* Check if a CONVERTED frame is late.
  *
  * If late, the sequence is:
  *   1. Park as DROPPED — invisible to both next_frame (CONVERTED) and
  *      get_frame (FREE), so no other thread can grab the slot while we clean up.
- *   2. Fire notify_frame_done — app sees the frame and can safely release any
+ *   2. Without a converter and with EXT_FRAME_MANUAL_RELEASE, release the slot as
+ *      a transmitted one: IN_USER until the app's st20p_tx_notify_ext_frame_free,
+ *      which may come from inside the callback below.
+ *   3. Fire notify_frame_done — app sees the frame and can safely release any
  *      external buffer it owns (EXT_FRAME mode).
- *   3. Fire notify_frame_late + USDT probe.
- *   4. Clear ext-buffer pointers on the framebuff so the next get_frame call
- *      receives a clean slot with no stale external pointers.
- *   5. If EXT_FRAME_USER_DONE: advance to IN_USER — app must call
- *      st20p_tx_notify_ext_frame_free to release the slot to FREE.
- *      Otherwise: advance to FREE, then notify_frame_available —
- *      the slot is immediately visible to get_frame callers.
+ *   4. Fire notify_frame_late + USDT probe.
+ *   5. Otherwise release the slot now: FREE, or with a converter IN_USER until the
+ *      app's release if it has not come yet.
  *   6. Return true so the caller's do-while loop retries. */
 static bool tx_st20p_if_frame_late(struct st20p_tx_ctx* ctx,
                                    struct st20p_tx_frame* framebuff) {
   struct st_frame* frame = tx_st20p_user_frame(ctx, framebuff);
   uint32_t rtp_ts; /* captured for use in USDT after state transition */
-  bool user_done = ctx->ops.flags & ST20P_TX_FLAG_EXT_FRAME_MANUAL_RELEASE;
-  /* Park in IN_USER only when user_done flag is set and derive path */
-  bool need_in_user = user_done && !framebuff->frame_done_cb_called;
+  /* without a converter the callback is still due and the app can only release in or
+   * after it, so IN_USER first cannot go FREE under the callback check below */
+  bool early = ctx->derive && (ctx->ops.flags & ST20P_TX_FLAG_EXT_FRAME_MANUAL_RELEASE);
 
   /* prerequisite: both flags must be set */
   if (!(ctx->ops.flags & ST20P_TX_FLAG_DROP_WHEN_LATE) ||
@@ -150,6 +173,8 @@ static bool tx_st20p_if_frame_late(struct st20p_tx_ctx* ctx,
   atomic_fetch_add_explicit(&ctx->stat_frames_dropped, 1, memory_order_relaxed);
   rtp_ts = frame->rtp_timestamp;
   atomic_store_explicit(&framebuff->stat, ST20P_TX_FRAME_DROPPED, memory_order_release);
+  /* IN_USER before the callback, so a release inside it works */
+  bool freed = early && tx_st20p_transport_release(ctx, framebuff);
 
   dbg("%s(%d), frame %u drop late by %" PRIu64 "ns (> period %" PRIu64 "ns), cur %" PRIu64
       " frame %" PRIu64 "\n",
@@ -167,15 +192,8 @@ static bool tx_st20p_if_frame_late(struct st20p_tx_ctx* ctx,
   if (ctx->ops.notify_frame_late) ctx->ops.notify_frame_late(ctx->ops.priv, 0);
   MT_USDT_ST20P_TX_FRAME_DROP(ctx->idx, framebuff->idx, rtp_ts);
 
-  /* ext_frame derive: park in IN_USER until app calls
-   * st20p_tx_notify_ext_frame_free */
-  atomic_store_explicit(&framebuff->stat,
-                        need_in_user ? ST20P_TX_FRAME_IN_USER : ST20P_TX_FRAME_FREE,
-                        memory_order_release);
-
-  if (!need_in_user) {
-    tx_st20p_notify_frame_available(ctx);
-  }
+  if (!early) freed = tx_st20p_transport_release(ctx, framebuff);
+  if (freed) tx_st20p_notify_frame_available(ctx);
 
   return true; /* frame was dropped, caller should retry */
 }
@@ -251,27 +269,26 @@ static int tx_st20p_frame_done(void* priv, uint16_t frame_idx,
   struct st20p_tx_ctx* ctx = priv;
   int ret;
   struct st20p_tx_frame* framebuff = &ctx->framebuffs[frame_idx];
-  bool user_done = ctx->ops.flags & ST20P_TX_FLAG_EXT_FRAME_MANUAL_RELEASE;
-  /* Park in IN_USER only when user_done flag is set and the app has not yet
-   * been notified (derive path).  When an internal converter is used,
-   * notify_frame_done fires early during put_ext_frame so the app already
-   * released the ext buffer — go to FREE. */
-  bool need_in_user = user_done && !framebuff->frame_done_cb_called;
+  bool notify = ctx->ops.notify_frame_done && !framebuff->frame_done_cb_called;
+  bool freed = false;
 
   struct st_frame* frame = tx_st20p_user_frame(ctx, framebuff);
   frame->tfmt = meta->tfmt;
   frame->timestamp = meta->timestamp;
   frame->epoch = meta->epoch;
   frame->rtp_timestamp = meta->rtp_timestamp;
+  if (notify) {
+    /* Before FREE: a get_frame() of the freed slot resets it for the next frame. */
+    framebuff->frame_done_cb_called = true;
+    frame->status = ST_FRAME_STATUS_COMPLETE;
+  }
 
   /* Transition state BEFORE the callback so the app can call
    * st20p_tx_notify_ext_frame_free from within notify_frame_done. */
   if (ST20P_TX_FRAME_IN_TRANSMITTING ==
       atomic_load_explicit(&framebuff->stat, memory_order_acquire)) {
     ret = 0;
-    atomic_store_explicit(&framebuff->stat,
-                          need_in_user ? ST20P_TX_FRAME_IN_USER : ST20P_TX_FRAME_FREE,
-                          memory_order_release);
+    freed = tx_st20p_transport_release(ctx, framebuff);
     dbg("%s(%d), frame_idx: %u\n", __func__, ctx->idx, frame_idx);
   } else {
     ret = -EIO;
@@ -279,21 +296,11 @@ static int tx_st20p_frame_done(void* priv, uint16_t frame_idx,
         (int)atomic_load_explicit(&framebuff->stat, memory_order_relaxed), frame_idx);
   }
 
-  if (ctx->ops.notify_frame_done &&
-      !framebuff->frame_done_cb_called) { /* notify app which frame done */
-    /* Set before the callback: see the matching comment in
-     * tx_st20p_if_frame_late(). */
-    framebuff->frame_done_cb_called = true;
-    frame->status = ST_FRAME_STATUS_COMPLETE;
-    ctx->ops.notify_frame_done(ctx->ops.priv, frame);
-  }
+  if (notify) ctx->ops.notify_frame_done(ctx->ops.priv, frame);
   if (ret == 0)
     atomic_fetch_add_explicit(&ctx->stat_frames_sent, 1, memory_order_relaxed);
 
-  if (!need_in_user) {
-    /* notify app can get frame */
-    tx_st20p_notify_frame_available(ctx);
-  }
+  if (freed) tx_st20p_notify_frame_available(ctx);
 
   MT_USDT_ST20P_TX_FRAME_DONE(ctx->idx, frame_idx, frame->rtp_timestamp);
 
@@ -371,25 +378,22 @@ static int tx_st20p_convert_put_frame(void* priv, struct st20_convert_frame_meta
     goto out;
   }
 
+  tx_st20p_hold(ctx, framebuff);
+  if (ctx->ops.notify_frame_done && !framebuff->frame_done_cb_called) {
+    /* Before the store below hands the slot to the tasklet or a get_frame(). */
+    framebuff->frame_done_cb_called = true;
+    ctx->ops.notify_frame_done(ctx->ops.priv, &framebuff->src);
+  }
+
   if ((result < 0) || (data_size <= 0)) {
     dbg("%s(%d), frame %u result %d data_size %" PRIu64 ", frame_idx: %u\n", __func__,
         idx, convert_idx, result, data_size, convert_idx);
 
-    atomic_store_explicit(&framebuff->stat, ST20P_TX_FRAME_FREE, memory_order_release);
-
-    /* notify app can get frame */
-    tx_st20p_notify_frame_available(ctx);
+    if (tx_st20p_transport_release(ctx, framebuff)) tx_st20p_notify_frame_available(ctx);
     rte_atomic32_inc(&ctx->stat_convert_fail);
   } else {
     atomic_store_explicit(&framebuff->stat, ST20P_TX_FRAME_CONVERTED,
                           memory_order_release);
-  }
-
-  if (ctx->ops.notify_frame_done && !framebuff->frame_done_cb_called) {
-    /* Set before the callback: see the matching comment in
-     * tx_st20p_if_frame_late(). */
-    framebuff->frame_done_cb_called = true;
-    ctx->ops.notify_frame_done(ctx->ops.priv, &framebuff->src);
   }
 
   ret = 0;
@@ -700,6 +704,7 @@ static int tx_st20p_stat(void* priv) {
   struct st20p_tx_ctx* ctx = priv;
   struct st20p_tx_frame* framebuff = ctx->framebuffs;
   uint16_t status_counts[ST20P_TX_FRAME_STATUS_MAX] = {0};
+  uint16_t wait_release = 0; /* only the app's notify_ext_frame_free is missing */
 
   if (!ctx->ready) return -EBUSY; /* not ready */
 
@@ -711,6 +716,9 @@ static int tx_st20p_stat(void* priv) {
     if (stat < ST20P_TX_FRAME_STATUS_MAX) {
       status_counts[stat]++;
     }
+    if (atomic_load_explicit(&framebuff[j].hold, memory_order_relaxed) ==
+        ST20P_TX_HOLD_USER)
+      wait_release++;
   }
 
   char status_str[256];
@@ -722,6 +730,10 @@ static int tx_st20p_stat(void* priv) {
     }
   }
   dbg("TX_st20p(%d,%s), framebuffer queue: %s\n", ctx->idx, ctx->ops_name, status_str);
+  /* all slots: a stall, not an app that releases a bit later */
+  if (wait_release == ctx->framebuff_cnt)
+    warn("TX_st20p(%d), all %u frames wait for st20p_tx_notify_ext_frame_free\n",
+         ctx->idx, wait_release);
 
   notice("TX_st20p(%d), frame get try %d succ %d, put %d, drop %d\n", ctx->idx,
          ctx->stat_get_frame_try, ctx->stat_get_frame_succ, ctx->stat_put_frame,
@@ -915,6 +927,7 @@ int st20p_tx_put_frame(st20p_tx_handle handle, struct st_frame* frame) {
   if (ctx->internal_converter) { /* convert internal */
     st_frame_convert_nt(ctx->internal_converter, &ctx->nt_scratch, &framebuff->src,
                         &framebuff->dst);
+    tx_st20p_hold(ctx, framebuff);
     atomic_store_explicit(&framebuff->stat, ST20P_TX_FRAME_CONVERTED,
                           memory_order_release);
   } else if (ctx->derive) {
@@ -1039,14 +1052,14 @@ int st20p_tx_put_ext_frame(st20p_tx_handle handle, struct st_frame* frame,
     if (ctx->internal_converter) { /* convert internal */
       st_frame_convert_nt(ctx->internal_converter, &ctx->nt_scratch, &framebuff->src,
                           &framebuff->dst);
-      atomic_store_explicit(&framebuff->stat, ST20P_TX_FRAME_CONVERTED,
-                            memory_order_release);
+      tx_st20p_hold(ctx, framebuff);
       if (ctx->ops.notify_frame_done && !framebuff->frame_done_cb_called) {
-        /* Set before the callback: see the matching comment in
-         * tx_st20p_if_frame_late(). */
+        /* Before CONVERTED: the tasklet's frame_done() must see it set. */
         framebuff->frame_done_cb_called = true;
         ctx->ops.notify_frame_done(ctx->ops.priv, &framebuff->src);
       }
+      atomic_store_explicit(&framebuff->stat, ST20P_TX_FRAME_CONVERTED,
+                            memory_order_release);
     } else {
       atomic_store_explicit(&framebuff->stat, ST20P_TX_FRAME_READY, memory_order_release);
       st20_convert_notify_frame_ready(ctx->convert_impl);
@@ -1180,20 +1193,27 @@ int st20p_tx_notify_ext_frame_free(st20p_tx_handle handle, struct st_frame* fram
     goto out;
   }
 
-  if (ctx->internal_converter) {
-    /* Internal converter releases the ext buffer synchronously in
-     * put_ext_frame; the frame never parks in IN_USER. Always a no-op. */
-    dbg("%s(%d), frame %u internal converter no-op\n", __func__, idx, framebuff->idx);
-    ret = 0;
-    goto out;
-  }
-
-  if (ST20P_TX_FRAME_IN_USER !=
-      atomic_load_explicit(&framebuff->stat, memory_order_acquire)) {
-    err("%s(%d), frame %u not in_user (stat %d)\n", __func__, idx, framebuff->idx,
-        (int)atomic_load_explicit(&framebuff->stat, memory_order_relaxed));
-    ret = -EIO;
-    goto out;
+  if (ctx->derive) {
+    if (ST20P_TX_FRAME_IN_USER !=
+        atomic_load_explicit(&framebuff->stat, memory_order_acquire)) {
+      err("%s(%d), frame %u not in_user (stat %d)\n", __func__, idx, framebuff->idx,
+          (int)atomic_load_explicit(&framebuff->stat, memory_order_relaxed));
+      ret = -EIO;
+      goto out;
+    }
+  } else {
+    uint32_t hold = atomic_fetch_and_explicit(
+        &framebuff->hold, ~(uint32_t)ST20P_TX_HOLD_USER, memory_order_acq_rel);
+    if (!(hold & ST20P_TX_HOLD_USER)) {
+      err("%s(%d), frame %u not held, released twice?\n", __func__, idx, framebuff->idx);
+      ret = -EIO;
+      goto out;
+    }
+    if (hold & ST20P_TX_HOLD_TRANSPORT) {
+      dbg("%s(%d), frame %u free after transmit\n", __func__, idx, framebuff->idx);
+      ret = 0;
+      goto out;
+    }
   }
   atomic_store_explicit(&framebuff->stat, ST20P_TX_FRAME_FREE, memory_order_release);
 
@@ -1290,6 +1310,11 @@ st20p_tx_handle st20p_tx_create(mtl_handle mt, struct st20p_tx_ops* ops) {
       st20p_tx_free(ctx);
       return NULL;
     }
+    if (ops->flags & ST20P_TX_FLAG_EXT_FRAME_MANUAL_RELEASE)
+      info(
+          "%s(%d), manual release with a converter, each frame needs "
+          "st20p_tx_notify_ext_frame_free\n",
+          __func__, idx);
   }
 
   ret = tx_st20p_init_nt_scratch(ctx, ops);

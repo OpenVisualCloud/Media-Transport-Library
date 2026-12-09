@@ -366,15 +366,18 @@ struct st_tx_user_stats {
   /**
    * Total frames whose final packet was committed to the wire, equivalent
    * to the count of notify_frame_done(status=ST_FRAME_STATUS_COMPLETE)
-   * callbacks. Populated by pipeline TX session types
-   * (ST20p / ST22p / ST30p / ST40p); 0 for transport-only TX where the
-   * caller drives packet emission directly.
+   * callbacks, except for ST20p frames whose notify_frame_done fired early,
+   * at conversion (see st20p_tx_ops.notify_frame_done). Populated by pipeline
+   * TX session types (ST20p / ST22p / ST30p / ST40p); 0 for transport-only TX
+   * where the caller drives packet emission directly.
    */
   uint64_t stat_frames_sent;
   /**
    * Total frames the TX pipeline dropped because the application handed
    * them over too late for their target wire time. Equivalent to the count
-   * of notify_frame_done(status=ST_FRAME_STATUS_DROPPED) callbacks.
+   * of notify_frame_done(status=ST_FRAME_STATUS_DROPPED) callbacks, except
+   * for ST20p frames whose notify_frame_done fired early, at conversion (see
+   * st20p_tx_ops.notify_frame_done).
    * Distinct from stat_error_user_timestamp, which counts user RTP
    * timestamp validation failures during pacing setup. Populated by
    * pipeline TX session types only.

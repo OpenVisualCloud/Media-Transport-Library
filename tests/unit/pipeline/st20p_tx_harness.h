@@ -88,18 +88,31 @@ int ut20p_tx_frame_done(ut20p_tx_ctx* ctx, uint16_t idx);
 void ut20p_tx_ctx_set_manual_release(ut20p_tx_ctx* ctx);
 
 /**
+ * Turn on ST20P_TX_FLAG_DROP_WHEN_LATE with ST20P_TX_FLAG_USER_PACING: next_frame
+ * drops a CONVERTED frame whose TAI timestamp is a frame_period_ns or more before
+ * ptp_ns, the PTP time the session reads.
+ */
+void ut20p_tx_ctx_set_drop_when_late(ut20p_tx_ctx* ctx, uint64_t frame_period_ns,
+                                     uint64_t ptp_ns);
+
+/**
  * Switch the ctx to the internal-converter path (ctx->derive = false, a stub
  * converter installed): put_ext_frame then converts synchronously and fires
- * notify_frame_done early with the frame left CONVERTED, never IN_USER. Also
- * sets ST20P_TX_FLAG_EXT_FRAME. Call before ut20p_tx_get_frame().
+ * notify_frame_done early. Also sets ST20P_TX_FLAG_EXT_FRAME. Call before
+ * ut20p_tx_get_frame().
  */
 void ut20p_tx_ctx_set_internal_converter(ut20p_tx_ctx* ctx);
+
+/* As ut20p_tx_ctx_set_internal_converter(), but with no internal converter, as
+ * when a converter plugin is loaded: frames go through convert_get_frame and
+ * convert_put_frame. */
+void ut20p_tx_ctx_set_plugin_converter(ut20p_tx_ctx* ctx);
 
 /** Wraps st20p_tx_put_ext_frame(). */
 int ut20p_tx_put_ext_frame(ut20p_tx_ctx* ctx, struct st_frame* frame,
                            struct st_ext_frame* ext_frame);
 
-/** Wraps st20p_tx_notify_ext_frame_free(): IN_USER -> FREE. */
+/** Wraps st20p_tx_notify_ext_frame_free(). */
 int ut20p_tx_notify_ext_frame_free(ut20p_tx_ctx* ctx, uint16_t idx);
 
 /** Register ops.notify_frame_done, so frame_done()/if_frame_late() invoke it. */

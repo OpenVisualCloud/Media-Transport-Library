@@ -19,6 +19,12 @@ enum st20p_tx_frame_status {
   ST20P_TX_FRAME_STATUS_MAX,
 };
 
+/* Release references of a converted frame with MANUAL_RELEASE: FREE once both clear */
+enum st20p_tx_frame_hold {
+  ST20P_TX_HOLD_USER = MTL_BIT32(0),      /* until st20p_tx_notify_ext_frame_free() */
+  ST20P_TX_HOLD_TRANSPORT = MTL_BIT32(1), /* until transmitted, dropped or failed */
+};
+
 struct st20p_tx_frame {
   _Atomic uint32_t stat;
   struct st_frame src; /* before converting */
@@ -30,6 +36,7 @@ struct st20p_tx_frame {
   size_t user_meta_buffer_size;
   size_t user_meta_data_size;
   bool frame_done_cb_called; /* frame done callback called */
+  _Atomic uint32_t hold;     /* enum st20p_tx_frame_hold bits, converter only */
 };
 
 /* See st20p_rx_ctx note re: ->transport lifetime; access via MT_HANDLE_GUARD. */
