@@ -21,6 +21,11 @@
 #define UT_TRS_MAX_BURST_COST 64
 #define UT_TRS_MAX_CPU_STALLS 256
 #define UT_TRS_PAD_SIZE 1262 /* the NORMAL pad of 1080p59 GPM */
+#define UT_TRS_MAX_FRAMES 4
+#define UT_TRS_WIRE_MAX 16384
+#define UT_TRS_SENT_MAX 128
+#define UT_TRS_FRAME_TRS 1000 /* ns */
+#define UT_TRS_FRAME_STEPS 1000000
 
 /* pads accepted on a port ahead of its first real packet */
 struct ut_trs_train {
@@ -146,6 +151,23 @@ struct ut_trs_ctx {
   struct rte_mempool* stream_pool;
 
   const uint64_t* clock; /* a scheduler's lcore clock: mt_get_tsc() reads only it */
+
+  /* ut_trs_enqueue_first_bulk(): its pkts, with a reference of the harness each */
+  struct rte_mbuf* bulk_pkts[ST_TX_VIDEO_MAX_BULK];
+  uint16_t bulk_pkts_n;
+
+  /* frames mode: the pkts of ut_trs_run_frames(), freed once a burst returned, and what
+   * every burst took, in order */
+  struct rte_mempool* frame_pool;
+  struct rte_mbuf* sent[UT_TRS_SENT_MAX];
+  uint32_t sent_count;
+  uint64_t frame_target[UT_TRS_MAX_FRAMES];
+  int feed_frame;
+  int feed_next; /* < 0: the lead pkts before frame 0 */
+  uint32_t burst_fail_every;
+  uint32_t* wire; /* UT_TRS_WIRE_MAX entries a port */
+  uint64_t* wire_tsc;
+  uint32_t wire_count[MTL_SESSION_PORT_MAX];
 };
 
 #include "session/st_video_transmitter_harness.h"
@@ -208,6 +230,7 @@ static uint64_t ut_trs_ptp_time_fn(struct mtl_main_impl* impl, enum mtl_port por
 static struct ut_trs_ctx* ut_trs_active_ctx;
 
 static struct rte_mempool* ut_trs_priv_pool(void);
+static void ut_trs_rl_pkts_free(struct rte_mbuf** pkts, uint16_t n);
 
 static void ut_trs_advance(struct ut_trs_ctx* ctx, uint64_t ns) {
   ctx->tsc_skew += ns;
@@ -389,6 +412,11 @@ static struct ut_trs_ctx* ut_trs_sch_burst_ctx(struct mt_txq_entry* entry);
 static void ut_trs_sch_burst_done(struct ut_trs_ctx* ctx);
 static void ut_trs_sch_access(int idx, bool burst);
 
+/* pads come from ut_pool(), pkts from the priv pool or the frames pool */
+static bool ut_trs_is_pad(const struct ut_trs_ctx* ctx, const struct rte_mbuf* m) {
+  return m->pool != ut_trs_priv_pool() && m->pool != ctx->frame_pool;
+}
+
 static uint16_t ut_trs_txq_burst(struct ut_trs_ctx* ctx, struct mt_txq_entry* entry,
                                  struct rte_mbuf** tx_pkts, uint16_t nb_pkts) {
   ctx->burst_call_count++;
@@ -397,13 +425,13 @@ static uint16_t ut_trs_txq_burst(struct ut_trs_ctx* ctx, struct mt_txq_entry* en
       RTE_MAX(ctx->max_refcnt_before_burst, ctx->refcnt_since_tsc);
   bool freed = ut_trs_pmd_free(ctx);
   if (ctx->nic_desc) return ut_trs_nic_burst(ctx, tx_pkts, nb_pkts);
-  if (freed && nb_pkts && tx_pkts[0]->pool != ut_trs_priv_pool())
-    ctx->pmd_pad_burst_frees++;
+  if (freed && nb_pkts && ut_trs_is_pad(ctx, tx_pkts[0])) ctx->pmd_pad_burst_frees++;
   if (ctx->cost_n) ut_trs_burst_cost(ctx);
   ut_trs_burst_stall(ctx, false);
   if (ctx->burst_force_fail) return 0;
   if (ctx->burst_call_count - ctx->refuse_call < ctx->refuse_calls) return 0;
   if (ctx->last_tsc >= ctx->refuse_from && ctx->last_tsc < ctx->refuse_to) return 0;
+  if (ctx->burst_fail_every && !(ctx->burst_call_count % ctx->burst_fail_every)) return 0;
 
   int port = (entry == (struct mt_txq_entry*)&ctx->queue_tag[MTL_SESSION_PORT_R])
                  ? MTL_SESSION_PORT_R
@@ -411,15 +439,23 @@ static uint16_t ut_trs_txq_burst(struct ut_trs_ctx* ctx, struct mt_txq_entry* en
   struct ut_trs_train* train = &ctx->train[port];
   if (ctx->burst_accept_limit && nb_pkts > ctx->burst_accept_limit)
     nb_pkts = ctx->burst_accept_limit;
-  if (nb_pkts > 1 && tx_pkts[0]->pool != ut_trs_priv_pool() &&
-      tx_pkts[nb_pkts - 1]->pool == ut_trs_priv_pool()) {
+  if (nb_pkts > 1 && ut_trs_is_pad(ctx, tx_pkts[0]) &&
+      !ut_trs_is_pad(ctx, tx_pkts[nb_pkts - 1])) {
     ctx->mixed_calls++;
     if (ctx->mixed_accept && nb_pkts > ctx->mixed_accept) nb_pkts = ctx->mixed_accept;
     ut_trs_advance(ctx, ctx->mixed_stall_ns);
   }
   for (uint16_t i = 0; i < nb_pkts; i++) {
     struct rte_mbuf* m = tx_pkts[i];
-    if (m->pool != ut_trs_priv_pool()) { /* pads come from ut_pool() */
+    bool pad = ut_trs_is_pad(ctx, m);
+    if (ctx->wire && ctx->wire_count[port] < UT_TRS_WIRE_MAX) {
+      uint32_t pos = port * UT_TRS_WIRE_MAX + ctx->wire_count[port]++;
+      ctx->wire[pos] = pad ? UT_TRS_WIRE_PAD : st_tx_mbuf_get_idx(m);
+      ctx->wire_tsc[pos] = ctx->last_tsc;
+    }
+    if (!pad && ctx->frame_pool && ctx->sent_count < UT_TRS_SENT_MAX)
+      ctx->sent[ctx->sent_count++] = m;
+    if (pad) {
       ctx->pad_send_count++;
       ctx->last_pad_send_tsc = ctx->last_tsc;
       ctx->last_pad_len = m->pkt_len;
@@ -668,8 +704,8 @@ fail:
 void ut_trs_destroy(ut_trs_ctx* ctx) {
   if (!ctx) return;
   if (ut_trs_active_ctx == ctx) ut_trs_active_ctx = NULL;
-  /* stream mode leaves its own pkts in inflight, never the ctx mbufs */
-  bool stream = ctx->stream_pool;
+  /* stream, bulk and frames modes leave pkts of their own in inflight */
+  bool stream = ctx->stream_pool || ctx->bulk_pkts_n || ctx->frame_pool;
   bool owns_inflight = !stream && ctx->session.trs_inflight_num[MTL_SESSION_PORT_P] > 0;
   bool owns_inflight2 = !stream && ctx->session.trs_inflight_num2[MTL_SESSION_PORT_P] > 0;
   bool owns_redundant = !stream && ctx->session.trs_inflight_num[MTL_SESSION_PORT_R] > 0;
@@ -684,11 +720,23 @@ void ut_trs_destroy(ut_trs_ctx* ctx) {
   if (ctx->inflight2_mbuf) rte_pktmbuf_free(ctx->inflight2_mbuf);
   if (ctx->redundant_inflight_mbuf) rte_pktmbuf_free(ctx->redundant_inflight_mbuf);
   if (ctx->session.ring[MTL_SESSION_PORT_P]) {
-    /* only stream mode leaves pkts of its own in the ring */
-    if (ctx->stream_pool) mt_ring_dequeue_clean(ctx->session.ring[MTL_SESSION_PORT_P]);
+    /* only stream, bulk and frames modes leave pkts of their own in the ring */
+    if (stream) mt_ring_dequeue_clean(ctx->session.ring[MTL_SESSION_PORT_P]);
     rte_ring_free(ctx->session.ring[MTL_SESSION_PORT_P]);
   }
+  /* only frames mode gives port R a ring */
+  if (ctx->session.ring[MTL_SESSION_PORT_R]) {
+    mt_ring_dequeue_clean(ctx->session.ring[MTL_SESSION_PORT_R]);
+    rte_ring_free(ctx->session.ring[MTL_SESSION_PORT_R]);
+  }
   if (ctx->stream_pool) rte_mempool_free(ctx->stream_pool);
+  ut_trs_rl_pkts_free(ctx->bulk_pkts, ctx->bulk_pkts_n);
+  if (ctx->frame_pool) {
+    rte_pktmbuf_free_bulk(ctx->sent, ctx->sent_count);
+    rte_mempool_free(ctx->frame_pool);
+  }
+  free(ctx->wire);
+  free(ctx->wire_tsc);
   free(ctx);
 }
 
@@ -713,6 +761,14 @@ void ut_trs_set_pad_interval(ut_trs_ctx* ctx, float pad_interval) {
 
 bool ut_trs_pad_due(int pkt_idx, float pad_interval, int bulk) {
   return video_trs_rl_pad_due(pkt_idx, pad_interval, bulk);
+}
+
+unsigned int ut_trs_due_slices(int pkt_idx, float pad_interval, unsigned int n) {
+  return video_trs_rl_due_slices(pkt_idx, pad_interval, n);
+}
+
+void ut_trs_set_bulk(ut_trs_ctx* ctx, unsigned int bulk) {
+  ctx->session.bulk = bulk;
 }
 
 void ut_trs_set_warm_pkts_cap(ut_trs_ctx* ctx, uint32_t warm_pkts_cap) {
@@ -1025,6 +1081,11 @@ uint64_t ut_trs_last_pad_send_tsc(const ut_trs_ctx* ctx) {
 
 uint32_t ut_trs_last_pad_len(const ut_trs_ctx* ctx) {
   return ctx->last_pad_len;
+}
+
+uint32_t ut_trs_pad_inflight_len(const ut_trs_ctx* ctx) {
+  const struct rte_mbuf* pad = ctx->session.trs_pad_inflight[MTL_SESSION_PORT_P];
+  return pad ? pad->pkt_len : 0;
 }
 
 uint64_t ut_trs_last_real_send_tsc(const ut_trs_ctx* ctx) {
@@ -1434,6 +1495,31 @@ void ut_trs_enqueue_first_pkt(ut_trs_ctx* ctx, uint64_t target_tsc) {
   st_tx_mbuf_set_idx(ctx->inflight_mbuf, 0);
   st_tx_mbuf_set_tsc(ctx->inflight_mbuf, target_tsc);
   ut_trs_enqueue_ring_pkt(ctx);
+}
+
+int ut_trs_enqueue_first_bulk(ut_trs_ctx* ctx, uint16_t bulk, uint64_t target_tsc) {
+  struct st_tx_video_session_impl* s = &ctx->session;
+  static unsigned int ring_seq;
+  char name[32];
+
+  if (bulk > RTE_DIM(ctx->bulk_pkts) || ctx->bulk_pkts_n) return -EINVAL;
+  (void)snprintf(name, sizeof(name), "ut_trs_bulk_ring_%u", ring_seq++);
+  struct rte_ring* ring = ut_ring_create(name, 2 * ST_TX_VIDEO_MAX_BULK);
+  if (!ring) return -ENOMEM;
+  if (ut_trs_rl_pkts_alloc(ctx->bulk_pkts, 0, bulk, 0, target_tsc) < 0) {
+    rte_ring_free(ring);
+    return -ENOMEM;
+  }
+  ctx->bulk_pkts_n = bulk;
+  rte_ring_free(s->ring[MTL_SESSION_PORT_P]);
+  s->ring[MTL_SESSION_PORT_P] = ring;
+  s->bulk = bulk;
+  rte_ring_sp_enqueue_bulk(ring, (void**)ctx->bulk_pkts, bulk, NULL);
+  return 0;
+}
+
+uint64_t ut_trs_pkt0_queued_tsc(const ut_trs_ctx* ctx) {
+  return ctx->train[MTL_SESSION_PORT_P].real_tsc;
 }
 
 void ut_trs_enqueue_frame_boundary(ut_trs_ctx* ctx, uint64_t target_tsc) {
@@ -2004,4 +2090,154 @@ void ut_trs_sch_lock(ut_trs_sch* sch, int i, bool lock) {
     rte_spinlock_lock(&sch->mgr.mutex[i]);
   else
     rte_spinlock_unlock(&sch->mgr.mutex[i]);
+}
+
+/* the next bulk, as tv_tasklet_frame() builds it: dummies past a frame's end, a target
+ * on pkt 0 only, and the same pkts for each leg */
+static int ut_trs_feed_bulk(ut_trs_ctx* ctx, const struct ut_trs_frames_case* c,
+                            int num_port) {
+  struct rte_mbuf* pkts[MTL_SESSION_PORT_MAX][ST_TX_VIDEO_MAX_BULK];
+
+  for (int p = 0; p < num_port; p++) {
+    if (rte_pktmbuf_alloc_bulk(ctx->frame_pool, pkts[p], c->bulk) < 0) {
+      if (p) rte_pktmbuf_free_bulk(pkts[0], c->bulk);
+      return -ENOMEM;
+    }
+  }
+  for (unsigned int i = 0; i < c->bulk; i++) {
+    int idx = ctx->feed_next < 0 ? ctx->feed_next + c->total_pkts : ctx->feed_next;
+    if (!ctx->feed_next) {
+      int f = ctx->feed_frame;
+      ctx->frame_target[f] = c->hold_ns ? ctx->last_tsc + c->hold_ns : 1;
+    }
+    for (int p = 0; p < num_port; p++) {
+      st_tx_mbuf_set_priv(pkts[p][i], NULL);
+      st_tx_mbuf_set_idx(pkts[p][i],
+                         idx < c->total_pkts ? (uint32_t)idx : ST_TX_DUMMY_PKT_IDX);
+      if (!ctx->feed_next)
+        st_tx_mbuf_set_tsc(pkts[p][i], ctx->frame_target[ctx->feed_frame]);
+    }
+    if (ctx->feed_next < c->total_pkts) ctx->feed_next++;
+  }
+  if (ctx->feed_next >= c->total_pkts) {
+    ctx->feed_frame++;
+    ctx->feed_next = 0;
+  }
+  for (int p = 0; p < num_port; p++) {
+    if (!rte_ring_sp_enqueue_bulk(ctx->session.ring[p], (void**)pkts[p], c->bulk, NULL)) {
+      for (int q = p; q < num_port; q++) rte_pktmbuf_free_bulk(pkts[q], c->bulk);
+      return -ENOSPC;
+    }
+  }
+  return 0;
+}
+
+static bool ut_trs_frames_idle(const struct st_tx_video_session_impl* s, int num_port) {
+  for (int p = 0; p < num_port; p++) {
+    if (!rte_ring_empty(s->ring[p]) || s->trs_inflight_num[p] ||
+        s->trs_inflight_num2[p] || s->trs_pad_inflight_num[p])
+      return false;
+  }
+  return true;
+}
+
+int ut_trs_log_wire(ut_trs_ctx* ctx) {
+  const size_t n = (size_t)UT_TRS_WIRE_MAX * MTL_SESSION_PORT_MAX;
+
+  if (!ctx->wire) ctx->wire = calloc(n, sizeof(*ctx->wire));
+  if (!ctx->wire_tsc) ctx->wire_tsc = calloc(n, sizeof(*ctx->wire_tsc));
+  return ctx->wire && ctx->wire_tsc ? 0 : -ENOMEM;
+}
+
+int ut_trs_run_frames(ut_trs_ctx* ctx, const struct ut_trs_frames_case* c) {
+  static unsigned int frames_idx;
+  struct st_tx_video_session_impl* s = &ctx->session;
+  char name[RTE_MEMPOOL_NAMESIZE];
+  int ret = -ETIMEDOUT;
+  int num_port = c->redundant ? 2 : 1;
+
+  if (!c->bulk || c->bulk > ST_TX_VIDEO_MAX_BULK || c->lead >= c->bulk ||
+      c->frames > UT_TRS_MAX_FRAMES || ctx->frame_pool || ctx->stream_pool)
+    return -EINVAL;
+  if (ut_trs_log_wire(ctx) < 0) return -ENOMEM;
+  (void)snprintf(name, sizeof(name), "ut_trs_frames_%u", frames_idx);
+  ctx->frame_pool =
+      rte_pktmbuf_pool_create(name, 512, 0, sizeof(struct mt_muf_priv_data),
+                              RTE_MBUF_DEFAULT_BUF_SIZE, (int)rte_socket_id());
+  if (!ctx->frame_pool) return -ENOMEM;
+  for (int p = 0; p < num_port; p++) {
+    (void)snprintf(name, sizeof(name), "ut_trs_frames_ring_%u_%d", frames_idx, p);
+    struct rte_ring* ring = ut_ring_create(name, 64);
+    if (!ring) return -ENOMEM;
+    if (s->ring[p]) rte_ring_free(s->ring[p]);
+    s->ring[p] = ring;
+  }
+  frames_idx++;
+  s->ops.num_port = num_port;
+
+  s->bulk = c->bulk;
+  s->pacing.pad_interval = c->pad_interval;
+  s->pacing.trs = UT_TRS_FRAME_TRS;
+  /* no warm-up pads: packet 0 waits for its target in WAIT_WARMUP */
+  s->pacing.warm_pkts = 0;
+  st_tx_video_pacing_sync(&s->pacing);
+  ctx->burst_accept_limit = c->accept_limit;
+  ctx->burst_fail_every = c->fail_every;
+  ctx->tsc_script_len = 0;
+  ctx->feed_frame = 0;
+  ctx->feed_next = -(int)c->lead;
+
+  ut_trs_active_ctx = ctx;
+  for (uint32_t step = 0; step < UT_TRS_FRAME_STEPS; step++) {
+    while (ctx->feed_frame < c->frames &&
+           rte_ring_free_count(s->ring[num_port - 1]) >= c->bulk &&
+           rte_ring_free_count(s->ring[MTL_SESSION_PORT_P]) >= c->bulk) {
+      ret = ut_trs_feed_bulk(ctx, c, num_port);
+      if (ret < 0) goto out;
+    }
+    if (ctx->feed_frame == c->frames && ut_trs_frames_idle(s, num_port)) {
+      ret = 0;
+      break;
+    }
+    ret = -ETIMEDOUT;
+    for (int p = 0; p < num_port; p++) video_trs_rl_tasklet(&ctx->impl, s, p);
+    rte_pktmbuf_free_bulk(ctx->sent, ctx->sent_count);
+    ctx->sent_count = 0;
+  }
+out:
+  ut_trs_active_ctx = NULL;
+  return ret;
+}
+
+uint32_t ut_trs_wire_count(const ut_trs_ctx* ctx) {
+  return ut_trs_wire_count_port(ctx, MTL_SESSION_PORT_P);
+}
+
+uint32_t ut_trs_wire(const ut_trs_ctx* ctx, uint32_t pos) {
+  return ut_trs_wire_port(ctx, MTL_SESSION_PORT_P, pos);
+}
+
+uint32_t ut_trs_wire_count_port(const ut_trs_ctx* ctx, int port) {
+  return ctx->wire_count[port];
+}
+
+uint32_t ut_trs_wire_port(const ut_trs_ctx* ctx, int port, uint32_t pos) {
+  return pos < ctx->wire_count[port] ? ctx->wire[port * UT_TRS_WIRE_MAX + pos]
+                                     : UINT32_MAX;
+}
+
+uint64_t ut_trs_wire_tsc(const ut_trs_ctx* ctx, uint32_t pos) {
+  return pos < ctx->wire_count[MTL_SESSION_PORT_P] ? ctx->wire_tsc[pos] : 0;
+}
+
+uint64_t ut_trs_frame_target(const ut_trs_ctx* ctx, int frame) {
+  return frame < UT_TRS_MAX_FRAMES ? ctx->frame_target[frame] : 0;
+}
+
+int ut_trs_stat_pkts_burst_dummy(const ut_trs_ctx* ctx) {
+  return ctx->session.stat_pkts_burst_dummy;
+}
+
+unsigned int ut_trs_frame_pkts_in_use(const ut_trs_ctx* ctx) {
+  return ctx->frame_pool ? rte_mempool_in_use_count(ctx->frame_pool) : 0;
 }

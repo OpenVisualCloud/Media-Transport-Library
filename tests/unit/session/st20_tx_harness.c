@@ -192,6 +192,8 @@ struct ut_txv_ctx {
   uint64_t pipe_last_epoch;
   int pipe_epoch_repeats;
   int pipe_late_starts;
+  unsigned int first_pool_n; /* of the first pool tv_mempool_init() made */
+  char first_pool_name[RTE_MEMPOOL_NAMESIZE];
   bool pipe_rtp_seen[MTL_SESSION_PORT_MAX];
   uint32_t pipe_last_rtp[MTL_SESSION_PORT_MAX];
   int pipe_rtp_repeats[MTL_SESSION_PORT_MAX];
@@ -559,6 +561,11 @@ static struct rte_mempool* ut_txv_mempool_create_by_socket(
     struct mtl_main_impl* impl, const char* name, unsigned int n, unsigned int cache_size,
     uint16_t priv_size, uint16_t element_size, int socket_id) {
   struct ut_txv_ctx* ctx = ut_txv_recovery_ctx;
+  struct ut_txv_ctx* self = (struct ut_txv_ctx*)impl;
+  if (!self->first_pool_n) {
+    self->first_pool_n = n;
+    (void)snprintf(self->first_pool_name, sizeof(self->first_pool_name), "%s", name);
+  }
   if (ctx && ctx->recovery_owned_pools) {
     const struct st_tx_video_session_impl* s = &ctx->session;
     for (int i = 0; i < s->ops.num_port; i++)
@@ -2869,8 +2876,6 @@ int ut_txv_init_rl_pacing(ut_txv_ctx* ctx, int num_port, uint16_t user_pad_inter
   s->ops.num_port = num_port;
   s->ops.pad_interval = user_pad_interval;
   if (static_pad) s->ops.flags |= ST20_TX_FLAG_ENABLE_STATIC_PAD_P;
-  s->bulk = RTE_MIN(4, ST_SESSION_MAX_BULK); /* tv_attach()'s */
-  if (s->ops.flags & ST20_TX_FLAG_DISABLE_BULK) s->bulk = 1;
   s->ops.pacing = wide ? ST21_PACING_WIDE : ST21_PACING_NARROW;
   if (ctx->rl_layout) {
     if (st20_get_pgroup(s->ops.fmt, &s->st20_pg) < 0) return -EINVAL;
@@ -2930,7 +2935,24 @@ laid_out:
     ctx->rl_queue[i].txq = &ctx->rl_txq[i];
     s->queue[i] = &ctx->rl_queue[i];
   }
+  s->bulk = tv_bulk(&ctx->impl, s); /* tv_attach()'s */
   return tv_init_pacing(&ctx->impl, s);
+}
+
+int ut_txv_init_rl_pacing_bulk(ut_txv_ctx* ctx, bool spr_tuning, bool train_fails) {
+  static const float trained[MTL_SESSION_PORT_MAX] = {164, 164};
+  struct st_tx_video_session_impl* s = &ctx->session;
+
+  ctx->impl.spr_tuning = spr_tuning;
+  s->s_type = MT_HANDLE_TX_VIDEO;
+  s->ops.type = ST20_TYPE_FRAME_LEVEL;
+  s->ring_count = ST_TX_VIDEO_SESSIONS_RING_SIZE;
+  if (train_fails) ut_txv_set_ptp_wait_ret(-ETIMEDOUT);
+  return ut_txv_init_rl_pacing(ctx, 1, 0, false, train_fails ? NULL : trained, false);
+}
+
+enum ut_txv_pacing_way ut_txv_pacing_way(const ut_txv_ctx* ctx, int port) {
+  return (enum ut_txv_pacing_way)ctx->session.pacing_way[port];
 }
 
 static struct rte_mbuf* ut_txv_train_pad(uint16_t len) {
@@ -4998,6 +5020,289 @@ int ut_txv_attach_direct_chain(ut_txv_ctx* ctx, bool mono_pool, bool* direct) {
   return ret;
 }
 
+unsigned int ut_txv_attach_bulk(ut_txv_ctx* ctx, const struct ut_txv_bulk_case* c) {
+  struct st_tx_video_session_impl* s = &ctx->session;
+  struct mtl_init_params* p = &ctx->impl.user_para;
+  struct st20_tx_ops ops;
+  struct st22_tx_ops st22_ops;
+
+  memset(&ops, 0, sizeof(ops));
+  memset(&st22_ops, 0, sizeof(st22_ops));
+  ctx->impl.spr_tuning = c->spr_tuning;
+  ctx->impl.pkt_udp_suggest_max_size = MTL_UDP_MAX_BYTES;
+  p->num_ports = c->num_port;
+  for (int i = 0; i < c->num_port; i++) {
+    struct mt_interface* inf = &ctx->impl.inf[i];
+    (void)snprintf(p->port[i], MTL_PORT_MAX_LEN, "ut_txv_port%d", i);
+    (void)snprintf(ops.port[i], MTL_PORT_MAX_LEN, "ut_txv_port%d", i);
+    inf->drv_info.drv_type = MT_DRV_IAVF;
+    inf->feature |= MT_IF_FEATURE_TX_MULTI_SEGS;
+    inf->tx_deep = c->deep;
+    inf->nb_tx_desc = c->deep ? MT_DEV_TX_DESC_DEEP : MT_DEV_TX_DESC;
+    inf->tx_pacing_way = (enum st21_tx_pacing_way)c->way[i];
+  }
+  ops.num_port = c->num_port;
+  ops.type = c->rtp_level     ? ST20_TYPE_RTP_LEVEL
+             : c->slice_level ? ST20_TYPE_SLICE_LEVEL
+                              : ST20_TYPE_FRAME_LEVEL;
+  ops.fmt = ST20_FMT_YUV_422_10BIT;
+  ops.packing = ST20_PACKING_BPM;
+  ops.width = 1920;
+  ops.height = c->height ? c->height : 1080;
+  ops.fps = ST_FPS_P59_94;
+  ops.framebuff_cnt = 3;
+  if (c->disable_bulk) ops.flags |= ST20_TX_FLAG_DISABLE_BULK;
+  ops.get_next_frame = ut_txv_get_next_frame;
+  ops.notify_frame_done = ut_txv_notify_frame_done;
+  ops.rtp_frame_total_pkts = 4320;
+  ops.rtp_pkt_size = 1200 + sizeof(struct st_rfc4175_video_hdr);
+  ops.rtp_ring_size = 1024;
+  ops.notify_rtp_done = ut_txv_notify_rtp_done;
+  ops.priv = ctx;
+  st22_ops.framebuff_max_size = (size_t)64 * 1024;
+  (void)tv_attach(&ctx->impl, &ctx->mgr, s, &ops,
+                  c->st22 ? MT_ST22_HANDLE_TX_VIDEO : MT_HANDLE_TX_VIDEO,
+                  c->st22 ? &st22_ops : NULL);
+  return s->bulk;
+}
+
+unsigned int ut_txv_first_pool_n(const ut_txv_ctx* ctx) {
+  return ctx->first_pool_n;
+}
+
+/* the schedulers of the default quota on socket 0; tx_video_init stands in for a
+ * st_tx_video_sessions_sch_init() the harness does not run */
+static void ut_txv_schs_init(struct mtl_main_impl* impl, bool tx_video_init) {
+  impl->tasklets_nb_per_sch = 16;
+  for (int i = 0; i < MT_MAX_SCH_NUM; i++) {
+    struct mtl_sch_impl* sch = mt_sch_instance(impl, i);
+    sch->idx = i;
+    sch->parent = impl;
+    sch->qs_seen = UINT64_MAX;
+    sch->data_quota_mbs_limit =
+        ST_QUOTA_TX1080P_PER_SCH * (int)st20_1080p59_yuv422_10bit_bandwidth_mps();
+    sch->tx_video_mgr.parent = impl;
+    sch->tx_video_mgr.idx = i;
+    sch->tx_video_init = tx_video_init;
+  }
+}
+
+static void ut_txv_sch_load_get(struct mtl_main_impl* impl, struct ut_txv_sch_load* load,
+                                int nb) {
+  for (int i = 0; i < nb; i++) {
+    struct mtl_sch_impl* sch = mt_sch_instance(impl, i);
+    load[i].sessions = 0;
+    for (int j = 0; j < ST_SCH_MAX_TX_VIDEO_SESSIONS; j++)
+      if (sch->tx_video_mgr.sessions[j]) load[i].sessions++;
+    load[i].quota_mbs = sch->data_quota_mbs_total;
+    load[i].refs = rte_atomic32_read(&sch->ref_cnt);
+  }
+}
+
+static void ut_txv_sch_slots_fill(struct mtl_sch_impl* sch, void* session) {
+  for (int i = 0; i < ST_SCH_MAX_TX_VIDEO_SESSIONS; i++)
+    sch->tx_video_mgr.sessions[i] = session;
+}
+
+int ut_txv_sch_pack_480p59(int sessions, struct ut_txv_sch_pack* r) {
+  ut_txv_ctx* ctx = ut_txv_create();
+  struct st20_tx_ops ops;
+  struct mtl_sch_impl* got[ST_SCH_MAX_TX_VIDEO_SESSIONS * 4];
+  int failed = 0, n = 0;
+  uint64_t bps;
+
+  if (!ctx || sessions > (int)RTE_DIM(got)) {
+    ut_txv_destroy(ctx);
+    return -EINVAL;
+  }
+  struct mtl_main_impl* impl = &ctx->impl;
+  ut_txv_schs_init(impl, false);
+  memset(&ops, 0, sizeof(ops));
+  ops.type = ST20_TYPE_FRAME_LEVEL;
+  ops.num_port = 1;
+  ops.fmt = ST20_FMT_YUV_422_10BIT;
+  ops.width = 640;
+  ops.height = 480;
+  ops.fps = ST_FPS_P59_94;
+  if (st20_get_bandwidth_bps(640, 480, ops.fmt, ops.fps, false, &bps) < 0) {
+    ut_txv_destroy(ctx);
+    return -EINVAL;
+  }
+  int q = (int)(bps / 1000000); /* st20_tx_create()'s for one port, frame level */
+  r->limit_mbs = mt_sch_instance(impl, 0)->data_quota_mbs_limit;
+  r->session_quota_mbs = q;
+  for (int k = 0; k < sessions; k++) {
+    struct mtl_sch_impl* sch = tv_sch_get(impl, q, 0);
+    if (!sch) {
+      failed++;
+      continue;
+    }
+    /* stands in for tv_mgr_attach() */
+    for (int i = 0; i < ST_SCH_MAX_TX_VIDEO_SESSIONS; i++) {
+      if (sch->tx_video_mgr.sessions[i]) continue;
+      sch->tx_video_mgr.sessions[i] = &ctx->session;
+      break;
+    }
+    mt_pthread_mutex_unlock(&sch->tx_video_mgr_mutex);
+    got[n++] = sch;
+  }
+  ut_txv_sch_load_get(impl, r->created, RTE_DIM(r->created));
+  for (int k = n - 1; k >= 0; k--) {
+    memset(got[k]->tx_video_mgr.sessions, 0, sizeof(got[k]->tx_video_mgr.sessions));
+    mt_sch_put(got[k], q);
+  }
+  ut_txv_sch_load_get(impl, r->put, RTE_DIM(r->put));
+  ut_txv_destroy(ctx);
+  return failed;
+}
+
+/* the create of a 1080p59.94 frame-level session, ST22 or ST20, once ST20 sessions hold
+ * every TX video slot of scheduler 0 */
+static int ut_txv_create_sch(bool st22, struct ut_txv_sch_load* load, int nb) {
+  ut_txv_ctx* ctx = ut_txv_create();
+  int m = -1;
+
+  if (!ctx) return -ENOMEM;
+  struct mtl_main_impl* impl = &ctx->impl;
+  struct mtl_init_params* p = &impl->user_para;
+  ut_txv_schs_init(impl, true);
+  impl->pkt_udp_suggest_max_size = MTL_UDP_MAX_BYTES;
+  p->num_ports = 1;
+  (void)snprintf(p->port[MTL_PORT_P], MTL_PORT_MAX_LEN, "ut_txv_port0");
+  impl->inf[MTL_PORT_P].drv_info.drv_type = MT_DRV_IAVF;
+  impl->inf[MTL_PORT_P].nb_tx_desc = MT_DEV_TX_DESC;
+  impl->inf[MTL_PORT_P].tx_pacing_way = ST21_TX_PACING_WAY_RL;
+
+  int q = (int)st20_1080p59_yuv422_10bit_bandwidth_mps();
+  struct mtl_sch_impl* st20_sch =
+      mt_sch_get_by_socket(impl, q, MT_SCH_TYPE_DEFAULT, MT_SCH_MASK_ALL, 0);
+  if (!st20_sch) {
+    ut_txv_destroy(ctx);
+    return -EIO;
+  }
+  ut_txv_sch_slots_fill(st20_sch, &ctx->session);
+
+  /* its attach fails at the TX queue request, after the pools named by scheduler */
+  if (st22) {
+    struct st22_tx_ops ops;
+    memset(&ops, 0, sizeof(ops));
+    (void)snprintf(ops.port[MTL_SESSION_PORT_P], MTL_PORT_MAX_LEN, "ut_txv_port0");
+    ops.num_port = 1;
+    ops.dip_addr[MTL_SESSION_PORT_P][0] = 239;
+    ops.dip_addr[MTL_SESSION_PORT_P][3] = 1;
+    ops.udp_port[MTL_SESSION_PORT_P] = 20000;
+    ops.payload_type = 112;
+    ops.type = ST22_TYPE_FRAME_LEVEL;
+    ops.pack_type = ST22_PACK_CODESTREAM;
+    ops.width = 1920;
+    ops.height = 1080;
+    ops.fps = ST_FPS_P59_94;
+    ops.framebuff_cnt = 3;
+    ops.framebuff_max_size = (size_t)64 * 1024;
+    ops.get_next_frame = ut_txv_st22_get_next_frame;
+    ops.priv = ctx;
+    st22_tx_handle h = st22_tx_create(impl, &ops);
+    if (h) st22_tx_free(h);
+  } else {
+    struct st20_tx_ops ops;
+    memset(&ops, 0, sizeof(ops));
+    (void)snprintf(ops.port[MTL_SESSION_PORT_P], MTL_PORT_MAX_LEN, "ut_txv_port0");
+    ops.num_port = 1;
+    ops.dip_addr[MTL_SESSION_PORT_P][0] = 239;
+    ops.dip_addr[MTL_SESSION_PORT_P][3] = 1;
+    ops.udp_port[MTL_SESSION_PORT_P] = 20000;
+    ops.payload_type = 112;
+    ops.type = ST20_TYPE_FRAME_LEVEL;
+    ops.fmt = ST20_FMT_YUV_422_10BIT;
+    ops.width = 1920;
+    ops.height = 1080;
+    ops.fps = ST_FPS_P59_94;
+    ops.framebuff_cnt = 3;
+    ops.get_next_frame = ut_txv_get_next_frame;
+    ops.priv = ctx;
+    st20_tx_handle h = st20_tx_create(impl, &ops);
+    if (h) st20_tx_free(h);
+  }
+  if (ctx->first_pool_name[0] &&
+      sscanf(ctx->first_pool_name, ST_TX_VIDEO_PREFIX "M%d", &m) != 1)
+    m = -1;
+  ut_txv_sch_load_get(impl, load, nb);
+
+  memset(st20_sch->tx_video_mgr.sessions, 0, sizeof(st20_sch->tx_video_mgr.sessions));
+  for (int i = 0; i < MT_MAX_SCH_NUM; i++)
+    mt_sch_instance(impl, i)->tx_video_init = false;
+  mt_sch_put(st20_sch, q);
+  ut_txv_destroy(ctx);
+  return m;
+}
+
+int ut_txv_st20_create_sch(struct ut_txv_sch_load* load, int nb) {
+  return ut_txv_create_sch(false, load, nb);
+}
+
+int ut_txv_st22_create_sch(struct ut_txv_sch_load* load, int nb) {
+  return ut_txv_create_sch(true, load, nb);
+}
+
+int ut_admin_tx_video_migrate(bool no_free_sch, struct ut_admin_migrate* r) {
+  ut_txv_ctx* ctx = ut_txv_create();
+  if (!ctx) return -ENOMEM;
+  struct mtl_main_impl* impl = &ctx->impl;
+  struct st_tx_video_session_impl* s = &ctx->session;
+  int q = (int)st20_1080p59_yuv422_10bit_bandwidth_mps();
+  struct mtl_sch_impl* sch[2];
+
+  ut_txv_schs_init(impl, true);
+  for (int i = 0; i < 2; i++) {
+    sch[i] = mt_sch_get_by_socket(impl, q, MT_SCH_TYPE_DEFAULT, MTL_BIT64(i), 0);
+    if (!sch[i]) {
+      if (i) mt_sch_put(sch[0], q);
+      ut_txv_destroy(ctx);
+      return -EIO;
+    }
+  }
+  /* the second session of scheduler 0 holds no slot, only its quota */
+  if (mt_sch_get_by_socket(impl, q, MT_SCH_TYPE_DEFAULT, MTL_BIT64(0), 0) != sch[0]) {
+    mt_sch_put(sch[1], q);
+    mt_sch_put(sch[0], q);
+    ut_txv_destroy(ctx);
+    return -EIO;
+  }
+  ut_txv_sch_slots_fill(sch[1], s);
+  for (int i = 2; no_free_sch && i < MT_MAX_SCH_NUM; i++) {
+    mt_sch_instance(impl, i)->type = MT_SCH_TYPE_APP;
+    rte_atomic32_set(&mt_sch_instance(impl, i)->active, 1);
+  }
+  rte_atomic32_set(&sch[0]->started, 1);
+  s->mgr = &sch[0]->tx_video_mgr;
+  s->cpu_busy_score = 100.0;
+  s->st20_handle = &ctx->handle;
+  ctx->handle.sch = sch[0];
+  ctx->handle.quota_mbs = q;
+  sch[0]->tx_video_mgr.sessions[0] = s;
+  sch[0]->tx_video_mgr.max_idx = 1;
+
+  r->migrated = false;
+  r->ret = admin_tx_video_migrate(impl, &r->migrated);
+  r->sch = ctx->handle.sch->idx;
+  r->session_quota_mbs = q;
+  ut_txv_sch_load_get(impl, r->load, RTE_DIM(r->load));
+
+  rte_atomic32_set(&sch[0]->started, 0);
+  for (int i = 0; i < MT_MAX_SCH_NUM; i++) {
+    struct mtl_sch_impl* each = mt_sch_instance(impl, i);
+    memset(each->tx_video_mgr.sessions, 0, sizeof(each->tx_video_mgr.sessions));
+    each->tx_video_init = false;
+    if (no_free_sch && i >= 2) rte_atomic32_set(&each->active, 0);
+    while (rte_atomic32_read(&each->ref_cnt) > 0) mt_sch_put(each, q);
+  }
+  s->mgr = &ctx->mgr;
+  s->idx = 0;
+  s->st20_handle = NULL;
+  ut_txv_destroy(ctx);
+  return 0;
+}
+
 int ut_txv_pipe_build(ut_txv_ctx* ctx, int pkts) {
   struct st_tx_video_session_impl* s = &ctx->session;
   int target = RTE_MIN(pkts, (int)s->st20_total_pkts);
@@ -5518,7 +5823,7 @@ out:
 }
 
 void ut_txv_check_cached_pacing(long double trs, uint32_t warm_pkts, uint64_t* out_warm,
-                                uint64_t* out_near, uint64_t out_tx[5]) {
+                                uint64_t* out_near, uint64_t out_tx[17]) {
   struct st_tx_video_pacing p;
   memset(&p, 0, sizeof(p));
   p.trs = trs;
@@ -5526,5 +5831,6 @@ void ut_txv_check_cached_pacing(long double trs, uint32_t warm_pkts, uint64_t* o
   st_tx_video_pacing_sync(&p);
   *out_warm = st_tx_video_pacing_warmup_ns(&p);
   *out_near = st_tx_video_pacing_near_lead_ns(&p);
-  for (uint16_t tx = 0; tx <= 4; tx++) out_tx[tx] = st_tx_video_pacing_tx_trs(&p, tx);
+  for (uint16_t tx = 0; tx <= ST_TX_VIDEO_MAX_BULK; tx++)
+    out_tx[tx] = st_tx_video_pacing_tx_trs(&p, tx);
 }

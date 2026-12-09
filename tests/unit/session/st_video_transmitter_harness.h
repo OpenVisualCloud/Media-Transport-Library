@@ -26,6 +26,10 @@ void ut_trs_set_nb_tx_desc(ut_trs_ctx* ctx, uint16_t nb_tx_desc);
 void ut_trs_set_pad_interval(ut_trs_ctx* ctx, float pad_interval);
 /* video_trs_rl_pad_due(): whether the pkt at pkt_idx of a bulk of bulk takes a pad */
 bool ut_trs_pad_due(int pkt_idx, float pad_interval, int bulk);
+/* video_trs_rl_due_slices(): bit j, slice j of the n pkts from pkt_idx takes a pad */
+unsigned int ut_trs_due_slices(int pkt_idx, float pad_interval, unsigned int n);
+/* s->bulk, as tv_attach() picks it */
+void ut_trs_set_bulk(ut_trs_ctx* ctx, unsigned int bulk);
 void ut_trs_set_warm_pkts_cap(ut_trs_ctx* ctx, uint32_t warm_pkts_cap);
 void ut_trs_set_target_tsc(ut_trs_ctx* ctx, uint64_t target_tsc);
 void ut_trs_set_target_tsc_port(ut_trs_ctx* ctx, int port, uint64_t target_tsc);
@@ -148,6 +152,8 @@ uint32_t ut_trs_sent_pkt_idx(const ut_trs_ctx* ctx, uint32_t pos);
 uint64_t ut_trs_last_pad_send_tsc(const ut_trs_ctx* ctx);
 /* bytes of the last pad the NIC took */
 uint32_t ut_trs_last_pad_len(const ut_trs_ctx* ctx);
+/* bytes of the pad port P's refused pads retry as (trs_pad_inflight), 0 for none */
+uint32_t ut_trs_pad_inflight_len(const ut_trs_ctx* ctx);
 uint64_t ut_trs_last_real_send_tsc(const ut_trs_ctx* ctx);
 uint16_t ut_trs_pad_refcnt(const ut_trs_ctx* ctx);
 unsigned int ut_trs_pad_inflight_num(const ut_trs_ctx* ctx);
@@ -278,6 +284,11 @@ void ut_trs_set_st22(ut_trs_ctx* ctx);
 void ut_trs_set_rtp_level(ut_trs_ctx* ctx);
 void ut_trs_enqueue_first_pkt(ut_trs_ctx* ctx, uint64_t target_tsc);
 void ut_trs_enqueue_frame_boundary(ut_trs_ctx* ctx, uint64_t target_tsc);
+/* s->bulk bulk, and a frame's first bulk of that many pkts in the ring, packet 0 due at
+ * target_tsc */
+int ut_trs_enqueue_first_bulk(ut_trs_ctx* ctx, uint16_t bulk, uint64_t target_tsc);
+/* when the NIC took port P's packet 0, the first real pkt */
+uint64_t ut_trs_pkt0_queued_tsc(const ut_trs_ctx* ctx);
 
 /* MT_DEV_TX_DESC_DEEP, the TX ring of a deep port */
 uint16_t ut_trs_deep_nb_tx_desc(void);
@@ -391,6 +402,40 @@ int ut_trs_sch_get_stats(ut_trs_sch* sch, int i);
 void ut_trs_sch_empty_slot(ut_trs_sch* sch, int i);
 /* locks session i's slot, as the stats thread does, or unlocks it */
 void ut_trs_sch_lock(ut_trs_sch* sch, int i, bool lock);
+
+/* ut_trs_wire() of a pad */
+#define UT_TRS_WIRE_PAD (UINT32_MAX - 1)
+
+/* Frames mode: frames of total_pkts pkts reach the ring as tv_tasklet_frame() builds
+ * them, bulk pkts at a time, dummies past a frame's end. Pkt 0 is due hold_ns after its
+ * bulk is queued, or long past when hold_ns is 0. */
+struct ut_trs_frames_case {
+  unsigned int bulk;
+  int total_pkts;
+  int frames;
+  float pad_interval;
+  uint64_t hold_ns;
+  uint16_t accept_limit; /* most pkts a burst takes, 0 = all */
+  uint32_t fail_every;   /* every fail_every-th burst call takes none, 0 = never */
+  /* the last lead pkts of an earlier frame precede frame 0 in its first bulk, as an RTP
+   * level timestamp change mid-bulk leaves them, so frame 0's bulks are not 4-aligned */
+  unsigned int lead;
+  bool redundant; /* 2022-7: both legs get the frames, each its own ring and wire */
+};
+/* runs the RL tasklet until every frame is out; < 0 if it stops short */
+int ut_trs_run_frames(ut_trs_ctx* ctx, const struct ut_trs_frames_case* c);
+/* logs the wire, as frames mode does */
+int ut_trs_log_wire(ut_trs_ctx* ctx);
+/* what the bursts took, in order: a pkt's index in its frame, or UT_TRS_WIRE_PAD */
+uint32_t ut_trs_wire_count(const ut_trs_ctx* ctx);
+uint32_t ut_trs_wire(const ut_trs_ctx* ctx, uint32_t pos);
+/* the wire of a leg */
+uint32_t ut_trs_wire_count_port(const ut_trs_ctx* ctx, int port);
+uint32_t ut_trs_wire_port(const ut_trs_ctx* ctx, int port, uint32_t pos);
+uint64_t ut_trs_wire_tsc(const ut_trs_ctx* ctx, uint32_t pos);
+uint64_t ut_trs_frame_target(const ut_trs_ctx* ctx, int frame);
+int ut_trs_stat_pkts_burst_dummy(const ut_trs_ctx* ctx);
+unsigned int ut_trs_frame_pkts_in_use(const ut_trs_ctx* ctx);
 
 #ifdef __cplusplus
 }

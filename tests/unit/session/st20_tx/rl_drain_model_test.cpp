@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <string>
 #include <vector>
 
 #include "session/st_video_transmitter_harness.h"
@@ -158,7 +159,7 @@ TEST_F(St20TxRlDrainModel, AFullRingEndsAFullRingAfterTheCallReturns) {
   EXPECT_EQ(36u, PreArmPads(ctx));
 }
 
-/* The call stalls after its ring check, past the margin of 2 rs batches less a bulk: the
+/* The call stalls after its ring check, past the margin of 2 rs batches less 4 pkts: the
  * ring ends from the transmitter call's start, not from the return. Within the margin
  * it ends from the return. */
 TEST_F(St20TxRlDrainModel, AStallPastTheMarginInARefusedCallCountsFromTheVisit) {
@@ -340,6 +341,90 @@ TEST_F(St20TxRlDrainModel, InFramePadIsLeftOutOnlyPastATrsOfSlack) {
   }
 }
 
+/* The RL bulk of 16 of the Sapphire Rapids tuning: a bulk the full ring refuses after
+ * any of its pkts holds the end a refused burst of 2 does. Each pkt has fewer descriptors
+ * than an rs batch, and the PMD frees a batch for each pkt that does not fit, so it found
+ * the oldest batch not done whatever the burst's own descriptors. */
+TEST_F(St20TxRlDrainModel, ARefusedBulkOf16HoldsTheQueueEnd) {
+  for (uint16_t accept : {0, 1, 8, 15}) {
+    ut_trs_ctx* ctx = Port();
+    ASSERT_NE(nullptr, ctx);
+    ut_trs_set_bulk(ctx, 16);
+    /* the port's first NIC call sets its ring up */
+    Queue(ctx, 1);
+    At(ctx, kNow);
+    if (accept)
+      ut_trs_set_burst_accept_limit(ctx, accept);
+    else
+      ut_trs_set_burst_refuse(ctx, ut_trs_burst_call_count(ctx) + 1, 1);
+    ASSERT_EQ(UINT32_MAX, ut_trs_rl_bulk(ctx, 16, 16)) << "accept " << accept;
+    ut_trs_set_burst_accept_limit(ctx, 0);
+    EXPECT_EQ(36u, PreArmPads(ctx)) << "accept " << accept;
+  }
+}
+
+/* Behind a held end from a refusal at kReturn, a bulk of 16 from pkt 16 sends and leaves
+ * out the pads its 4 bulk-4 slices do, wherever packet 0's target puts the edge. Each NIC
+ * call takes call_ns: an end the clock passes is dropped mid-bulk, as at bulk 4. */
+struct LeftOut {
+  uint64_t left_out = 0, kept = 0,
+           both = 0; /* both: a bulk with pads kept and left out */
+};
+
+LeftOut ExpectBulk16LeavesOutAsBulk4(float pad_interval, uint16_t ring_pads,
+                                     uint64_t call_ns) {
+  constexpr uint64_t kReturn = 100000;
+  const uint64_t cost_d[1] = {call_ns}, cost_g[1] = {0};
+  LeftOut r;
+  for (uint64_t pkt0 = kReturn - 40 * kPad; pkt0 <= kReturn; pkt0 += kPad / 4) {
+    uint32_t pads[2] = {0, 0};
+    uint64_t out[2] = {0, 0};
+    for (int i = 0; i < 2; i++) {
+      ut_trs_ctx* ctx = DeepPort();
+      EXPECT_NE(nullptr, ctx);
+      if (!ctx) return r;
+      SetRing(ctx, ring_pads);
+      ut_trs_set_pad_interval(ctx, pad_interval);
+      if (i) ut_trs_set_bulk(ctx, 16);
+      At(ctx, kReturn);
+      ut_trs_set_burst_accept_limit(ctx, 1);
+      EXPECT_EQ(1u, ut_trs_rl_burst(ctx, kPortP, 0, 2, kPad, pkt0));
+      ut_trs_set_burst_accept_limit(ctx, 0);
+      if (call_ns) ut_trs_set_burst_cost(ctx, cost_d, cost_g, 1);
+      if (i) {
+        pads[i] = ut_trs_rl_bulk(ctx, 16, 16);
+      } else {
+        for (uint32_t q = 16; q < 32; q += 4) pads[i] += ut_trs_rl_bulk(ctx, q, 4);
+      }
+      out[i] = ut_trs_get_rl_stat(ctx).pads_left_out;
+      ut_trs_destroy(ctx);
+    }
+    EXPECT_EQ(pads[0], pads[1]) << "pi " << pad_interval << " packet 0 at " << pkt0;
+    EXPECT_EQ(out[0], out[1]) << "pi " << pad_interval << " packet 0 at " << pkt0;
+    r.left_out += out[0];
+    r.kept += pads[0];
+    r.both += out[0] && pads[0];
+  }
+  return r;
+}
+
+TEST_F(St20TxRlDrainModel, ABulkOf16LeavesOutThePadsBulk4LeavesOut) {
+  for (float pad_interval : {4.0f, 8.0f}) {
+    const LeftOut r = ExpectBulk16LeavesOutAsBulk4(pad_interval, 4, 0);
+    /* the sweep crosses the edge: some pads go, some are left out */
+    EXPECT_GT(r.left_out, 0u) << "pi " << pad_interval;
+    EXPECT_GT(r.kept, 0u) << "pi " << pad_interval;
+  }
+}
+
+/* A pad behind every slice, so both bulks make the same NIC calls, each 6 pads long, on
+ * a ring 12 pads long: the clock passes the held end at the second burst, which drops
+ * it, and the pads after go. */
+TEST_F(St20TxRlDrainModel, ABulkOf16DropsAPassedEndWhereBulk4Does) {
+  const LeftOut r = ExpectBulk16LeavesOutAsBulk4(4.0f, 12, 6 * kPad);
+  EXPECT_GT(r.both, 0u);
+}
+
 /* the queue a recovery replaces held the pkts: the new one is empty */
 TEST_F(St20TxRlDrainModel, AQueueRecoveryDropsTheQueueEnd) {
   ut_trs_ctx* kept = Port();
@@ -373,8 +458,8 @@ TEST_F(St20TxRlDrainModel, ALinkChangeDropsTheQueueEnd) {
 }
 
 /* Stream mode, 1080p59.94 on a deep ring of 2048 descriptors, 2 a pkt, and a shaper with
- * a bucket of 8 pkts. */
-class St20TxRlDrainStream : public ::testing::Test {
+ * a bucket of 8 pkts, in bulks of 4, or of 16 as with the Sapphire Rapids tuning. */
+class St20TxRlDrainStream : public ::testing::TestWithParam<unsigned int> {
  protected:
   static constexpr long double kTrsNs = 16683333.0L * 1080 / 1125 / 4320;
   static constexpr uint32_t kFramePkts = 4320;
@@ -390,6 +475,7 @@ class St20TxRlDrainStream : public ::testing::Test {
     ctx_ = ut_trs_create();
     ASSERT_NE(nullptr, ctx_);
     ASSERT_EQ(0, ut_trs_setup_stream(ctx_, kTrsNs, 2048, 2));
+    ut_trs_set_bulk(ctx_, GetParam());
     ut_trs_set_pmd_done_batches(ctx_, kRsThresh, 0, 0);
     ut_trs_set_warm_pkts_cap(ctx_, kWarmPkts);
     ut_trs_set_drain(ctx_, kPortP, kTrsNs);
@@ -416,11 +502,11 @@ class St20TxRlDrainStream : public ::testing::Test {
 
 /* The wire stops 600 us mid-frame 1, so frame 2's warm-up window opens with frame 1
  * still queued. Frame 2 starts behind the queue's end, short of it by at most a full
- * ring's shortfall: the 3 rs batches, a bulk, a pad of pre-arm cuts and the bucket. Its
+ * ring's shortfall: the 3 rs batches, 4 pkts, a pad of pre-arm cuts and the bucket. Its
  * pkts end as late, so frame 3 starts at most that less the pause from its last pkt to
  * frame 3's window late, plus the bucket that pause may not refill. Frame 4 is on
  * schedule again, and no pkt is early. */
-TEST_F(St20TxRlDrainStream, AWireStallDoesNotCarryOverToTheFramesAfter) {
+TEST_P(St20TxRlDrainStream, AWireStallDoesNotCarryOverToTheFramesAfter) {
   ASSERT_LE(Pkt0LateNs(0), kOnTimeNs);
   RunTo(kFrameNs + kFrameNs / 2);
   ut_trs_stall_stream_wire(ctx_, 600000);
@@ -442,7 +528,7 @@ TEST_F(St20TxRlDrainStream, AWireStallDoesNotCarryOverToTheFramesAfter) {
  * the pause: the bucket the shaper refills meanwhile goes at once as the wire resumes,
  * and the queue ends that much earlier. No pkt may then be early, packet 0 of frame 2
  * behind the queue neither. */
-TEST_F(St20TxRlDrainStream, AWirePauseBehindABigBucketLeavesNoPktEarly) {
+TEST_P(St20TxRlDrainStream, AWirePauseBehindABigBucketLeavesNoPktEarly) {
   constexpr long double kBigBucketNs = 40 * kTrsNs;
   constexpr uint32_t kRingPkts = 1024; /* 2048 descriptors, 2 a pkt */
   ut_trs_set_pmd_done_batches(ctx_, 16, 0, 0);
@@ -459,7 +545,7 @@ TEST_F(St20TxRlDrainStream, AWirePauseBehindABigBucketLeavesNoPktEarly) {
  * a pkt. The CPU is away across frame 1's warm-up window and target, so its packet 0 is
  * held and sent from an idle queue, by a call that stalls 10 us after its doorbell: no
  * pkt is early, nor packet 0 of the next frame. */
-TEST_F(St20TxRlDrainStream, AStallAfterAHeldPacket0DoorbellLeavesNoPktEarly) {
+TEST_P(St20TxRlDrainStream, AStallAfterAHeldPacket0DoorbellLeavesNoPktEarly) {
   constexpr float kPadInterval = 64;
   constexpr long double kPktNs = kTrsNs * kPadInterval / (kPadInterval + 1);
   constexpr uint64_t kWindowNs = (uint64_t)(kWarmPkts * kTrsNs);
@@ -484,7 +570,7 @@ TEST_F(St20TxRlDrainStream, AStallAfterAHeldPacket0DoorbellLeavesNoPktEarly) {
  * with every pad kept it takes a frame more at least. No pkt is early, and the ST 2110-21
  * bucket peaks at the shaper's bucket, which the wire sends at once as it resumes, pads
  * left out or not. */
-TEST_F(St20TxRlDrainStream, AWireStallLeavesInFramePadsOutUntilOnSchedule) {
+TEST_P(St20TxRlDrainStream, AWireStallLeavesInFramePadsOutUntilOnSchedule) {
   constexpr float kPadInterval = 64;
   constexpr long double kPktNs = kTrsNs * kPadInterval / (kPadInterval + 1);
   constexpr uint32_t kBucketPkts = 8;
@@ -508,5 +594,10 @@ TEST_F(St20TxRlDrainStream, AWireStallLeavesInFramePadsOutUntilOnSchedule) {
   EXPECT_GE(ut_trs_stream_min_late_ns(ctx_), 0);
   EXPECT_LE(ut_trs_stream_cinst_max(ctx_), kBucketPkts);
 }
+
+INSTANTIATE_TEST_SUITE_P(Bulks, St20TxRlDrainStream, ::testing::Values(4u, 16u),
+                         [](const ::testing::TestParamInfo<unsigned int>& info) {
+                           return "Bulk" + std::to_string(info.param);
+                         });
 
 }  // namespace

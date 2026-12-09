@@ -4,6 +4,11 @@
 
 #include "tx_st20p_app.h"
 
+#ifndef WINDOWSENV
+#include <linux/mempolicy.h>
+#include <sys/syscall.h>
+#endif
+
 /* source lines per st20p_tx_convert_block(), so a block stays in L2 */
 #define ST_APP_ST20P_BLOCK_LINES (8)
 
@@ -147,6 +152,114 @@ static void* app_tx_st20p_frame_thread(void* arg) {
   return NULL;
 }
 
+/* size bytes of anonymous memory that prefers NUMA node node, so that a short node falls
+ * back to the others; NULL if the process may not use the node */
+static uint8_t* app_tx_st20p_node_malloc(size_t size, int node) {
+#ifdef WINDOWSENV
+  MTL_MAY_UNUSED(size);
+  MTL_MAY_UNUSED(node);
+  return NULL;
+#else
+  const int long_bits = (int)(sizeof(unsigned long) * 8);
+  unsigned long mask[256 / (sizeof(unsigned long) * 8)] = {0}; /* nodes 0 to 255 */
+  if (node < 0 || node >= (int)(sizeof(mask) * 8)) return NULL;
+  void* p = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (MAP_FAILED == p) return NULL;
+  mask[node / long_bits] = 1UL << (node % long_bits);
+  (void)madvise(p, size, MADV_HUGEPAGE);
+  /* the kernel reads maxnode - 1 bits */
+  if (syscall(SYS_mbind, p, size, MPOL_PREFERRED, mask, sizeof(mask) * 8 + 1, 0)) {
+    munmap(p, size);
+    return NULL;
+  }
+  return p;
+#endif
+}
+
+#define ST_APP_MAX_NODES (256)
+
+#ifndef WINDOWSENV
+/* marks the nodes of a sysfs node list such as "0-3,5" */
+static void app_tx_st20p_node_list(const char* list, bool* nodes) {
+  while (*list && *list != '\n') {
+    char* end;
+    long from = strtol(list, &end, 10), to = from;
+    if (end == list) return;
+    if (*end == '-') to = strtol(end + 1, &end, 10);
+    for (long n = from; n <= to && n >= 0 && n < ST_APP_MAX_NODES; n++) nodes[n] = true;
+    list = *end == ',' ? end + 1 : end;
+  }
+}
+
+static bool app_tx_st20p_read_line(const char* path, const char* key, char* buf,
+                                   size_t size) {
+  FILE* f = fopen(path, "r");
+  bool found = false;
+  if (!f) return false;
+  while (!found && fgets(buf, (int)size, f))
+    found = !key || !strncmp(buf, key, strlen(key));
+  (void)fclose(f);
+  return found;
+}
+#endif
+
+/* The online node nearest to node by the kernel's distances, other than node and in the
+ * process's mems; of equals the lowest. With SNC2 that is the node paired with node's,
+ * without SNC usually the other socket's. -1 for none. */
+static int app_tx_st20p_nearest_node(int node) {
+#ifdef WINDOWSENV
+  MTL_MAY_UNUSED(node);
+  return -1;
+#else
+  bool online[ST_APP_MAX_NODES] = {false}, allowed[ST_APP_MAX_NODES] = {false};
+  char buf[1024], path[64];
+  int best = -1, best_dist = 0;
+
+  if (!app_tx_st20p_read_line("/sys/devices/system/node/online", NULL, buf, sizeof(buf)))
+    return -1;
+  app_tx_st20p_node_list(buf, online);
+  if (!app_tx_st20p_read_line("/proc/self/status", "Mems_allowed_list:", buf,
+                              sizeof(buf)))
+    return -1;
+  app_tx_st20p_node_list(buf + strlen("Mems_allowed_list:") +
+                             strspn(buf + strlen("Mems_allowed_list:"), " \t"),
+                         allowed);
+  (void)snprintf(path, sizeof(path), "/sys/devices/system/node/node%d/distance", node);
+  if (!app_tx_st20p_read_line(path, NULL, buf, sizeof(buf))) return -1;
+  /* the distances to the online nodes, in node order */
+  char* cur = buf;
+  for (int n = 0; n < ST_APP_MAX_NODES; n++) {
+    if (!online[n]) continue;
+    char* end;
+    long dist = strtol(cur, &end, 10);
+    if (end == cur) break;
+    cur = end;
+    if (n == node || !allowed[n]) continue;
+    if (best < 0 || dist < best_dist) {
+      best = n;
+      best_dist = (int)dist;
+    }
+  }
+  return best;
+#endif
+}
+
+/* the nearest other node to the node of port, -1 with a warning if none */
+static int app_tx_st20p_sibling_node(struct st_app_context* ctx, int idx,
+                                     const char* port) {
+  int node = -1, sibling = -1;
+  for (int i = 0; i < ctx->para.num_ports; i++) {
+    if (strncmp(ctx->para.port[i], port, MTL_PORT_MAX_LEN)) continue;
+    node = mtl_get_numa_id(ctx->st, (enum mtl_port)i);
+    break;
+  }
+  if (node >= 0) sibling = app_tx_st20p_nearest_node(node);
+  if (sibling < 0)
+    warn("%s(%d), no other node near port %s's node %d, the source stays on hugepages\n",
+         __func__, idx, port, node);
+  return sibling;
+}
+
 static int app_tx_st20p_open_source(struct st_app_tx_st20p_session* s) {
   int fd;
   struct stat i;
@@ -176,7 +289,19 @@ static int app_tx_st20p_open_source(struct st_app_tx_st20p_session* s) {
     return -EIO;
   }
 
-  s->st20p_source_begin = mtl_hp_malloc(s->st, i.st_size, MTL_PORT_P);
+  s->st20p_source_begin = NULL;
+  if (s->st20p_source_node >= 0) {
+    s->st20p_source_begin = app_tx_st20p_node_malloc(i.st_size, s->st20p_source_node);
+    if (s->st20p_source_begin) {
+      info("%s(%d), source prefers node %d\n", __func__, s->idx, s->st20p_source_node);
+    } else {
+      warn("%s(%d), source on node %d fail, on hugepages\n", __func__, s->idx,
+           s->st20p_source_node);
+      s->st20p_source_node = -1;
+    }
+  }
+  if (!s->st20p_source_begin)
+    s->st20p_source_begin = mtl_hp_malloc(s->st, i.st_size, MTL_PORT_P);
   if (!s->st20p_source_begin) {
     warn("%s, source malloc on hugepage fail\n", __func__);
     s->st20p_source_begin = m;
@@ -227,7 +352,10 @@ static int app_tx_st20p_close_source(struct st_app_tx_st20p_session* s) {
     s->st20p_block_buf = NULL;
   }
   if (s->st20p_source_fd < 0 && s->st20p_source_begin) {
-    mtl_hp_free(s->st, s->st20p_source_begin);
+    if (s->st20p_source_node >= 0)
+      munmap(s->st20p_source_begin, s->st20p_source_end - s->st20p_source_begin);
+    else
+      mtl_hp_free(s->st, s->st20p_source_begin);
     s->st20p_source_begin = NULL;
   }
   if (s->st20p_source_fd >= 0) {
@@ -383,7 +511,7 @@ static int app_tx_st20p_init(struct st_app_context* ctx, st_json_st20p_session_t
   ops.transport_packing = st20p ? st20p->info.transport_packing : ST20_PACKING_BPM;
   ops.transport_fmt = st20p ? st20p->info.transport_format : ST20_FMT_YUV_422_10BIT;
   ops.device = st20p ? st20p->info.device : ST_PLUGIN_DEVICE_AUTO;
-  ops.framebuff_cnt = 2;
+  ops.framebuff_cnt = ctx->tx_video_fb_cnt ? ctx->tx_video_fb_cnt : 2;
   ops.flags |= ST20P_TX_FLAG_BLOCK_GET;
   ops.start_vrx = ctx->tx_start_vrx;
   ops.pad_interval = ctx->tx_pad_interval;
@@ -433,6 +561,10 @@ static int app_tx_st20p_init(struct st_app_context* ctx, st_json_st20p_session_t
 
   s->framebuff_cnt = ops.framebuff_cnt;
   s->st20p_source_fd = -1;
+  s->st20p_source_node =
+      ctx->tx_st20p_source_sibling_node
+          ? app_tx_st20p_sibling_node(ctx, idx, ops.port.port[MTL_SESSION_PORT_P])
+          : -1;
 
   s->fused = ctx->tx_st20p_fused || (st20p && st20p->fused);
   if (s->fused) {
