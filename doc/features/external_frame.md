@@ -110,7 +110,9 @@ static int tx_st20p_frame_done(void* priv, struct st_frame* frame) {
 }
 ```
 
-Note: `st20p_tx_notify_ext_frame_free` is safe to call unconditionally — when the library uses an internal converter (input format differs from transport format), the frame buffer is already released before the callback, and the call is a silent no-op.
+Note: with `ST20P_TX_FLAG_EXT_FRAME_MANUAL_RELEASE`, call `st20p_tx_notify_ext_frame_free` exactly once for every frame; a second call returns `-EIO` until the slot is reused.
+When the library converts the frame (input format differs from transport format), with its internal converter or a converter plugin, `notify_frame_done` fires once the frame is converted, before it is transmitted.
+The call may then come from the callback or later, before or after the transmit, and the slot returns to the library when both are done. Without the flag the call is a silent no-op.
 
 Others follow the general API flow.
 

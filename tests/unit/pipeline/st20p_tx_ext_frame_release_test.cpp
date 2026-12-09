@@ -1,26 +1,13 @@
 /* SPDX-License-Identifier: BSD-3-Clause
  * Copyright(c) 2026 Intel Corporation
  *
- * ST20p (video) TX EXT_FRAME_MANUAL_RELEASE notify_frame_done regression test.
- *
- * tx_st20p_frame_done() transitions a completed frame IN_TRANSMITTING->IN_USER
- * *before* invoking ctx->ops.notify_frame_done(), specifically so the app can
- * call st20p_tx_notify_ext_frame_free() (IN_USER->FREE) from inside that
- * callback. Only after the callback returns does it write
- * framebuff->frame_done_cb_called = true -- a plain, non-atomic bool, unlike
- * every other cross-thread-shared field on the framebuff, which uses C11
- * atomics.
- *
- * A natural producer immediately pulls the next frame once its slot is freed
- * (e.g. woken by the release, or -- as here -- from directly inside the same
- * notify_frame_done call). get_frame() claims the just-freed slot and resets
- * frame_done_cb_called to false for the new cycle. That reset lands *before*
- * the still-executing outer frame_done() writes frame_done_cb_called = true
- * for the *previous* cycle, clobbering the new cycle's flag back to true.
- * When the new cycle's own frame_done() runs later, its guard
- * (!frame_done_cb_called) is now false, so notify_frame_done is silently
- * skipped for a frame that genuinely completed transmission -- the app is
- * never told to release its external buffer.
+ * ST20p (video) TX ST20P_TX_FLAG_EXT_FRAME_MANUAL_RELEASE: a slot goes back to
+ * FREE only once the transport is done with it and the app has called
+ * st20p_tx_notify_ext_frame_free() for it, once, from notify_frame_done or later.
+ * Without a converter notify_frame_done fires after transmit; with one, internal
+ * or plugin, at conversion, before transmit. A release from inside the callback
+ * that lets the producer get the same slot again must not cost the next frame
+ * its notify_frame_done.
  */
 
 #include <gtest/gtest.h>
@@ -62,6 +49,20 @@ int OnFrameDoneCountOnly(void* priv, struct st_frame* frame) {
   (void)frame;
   auto* cb = static_cast<CallbackCtx*>(priv);
   cb->call_count++;
+  return 0;
+}
+
+/* Releases the slot from inside the callback, as the GStreamer sink does. */
+struct FreeInCallbackCtx {
+  ut20p_tx_ctx* tx_ctx;
+  int call_count = 0;
+  int free_ret = 0;
+};
+
+int OnFrameDoneFree(void* priv, struct st_frame* frame) {
+  auto* cb = static_cast<FreeInCallbackCtx*>(priv);
+  cb->call_count++;
+  cb->free_ret = ut20p_tx_notify_ext_frame_free(cb->tx_ctx, ut20p_tx_frame_idx(frame));
   return 0;
 }
 
@@ -155,38 +156,248 @@ TEST(St20PipelineTxExtFrameRelease, NCycleReuseNoDrift) {
   ut20p_tx_ctx_destroy(ctx);
 }
 
-TEST(St20PipelineTxExtFrameRelease, InternalConverterNotifyFreeIsNoOp) {
-  ASSERT_EQ(ut20p_tx_init(), 0) << "EAL init failed";
+namespace {
 
+constexpr int kFree = 0;
+constexpr int kConverted = 3;
+constexpr int kInUser = 5;
+
+enum class Converter { kInternal, kPlugin };
+
+/* A one-framebuffer converting session, internal converter or converter plugin. */
+class St20PipelineTxConverterRelease : public ::testing::TestWithParam<Converter> {
+ protected:
+  void SetUp() override {
+    ASSERT_EQ(ut20p_tx_init(), 0) << "EAL init failed";
+    ctx_ = ut20p_tx_ctx_create(1);
+    ASSERT_NE(ctx_, nullptr);
+    if (GetParam() == Converter::kInternal)
+      ut20p_tx_ctx_set_internal_converter(ctx_);
+    else
+      ut20p_tx_ctx_set_plugin_converter(ctx_);
+    ut20p_tx_wire_frame(ctx_, 0)->data_size = 256;
+    count_.tx_ctx = ctx_;
+    free_.tx_ctx = ctx_;
+  }
+
+  void TearDown() override {
+    if (!ctx_) return;
+    ut20p_tx_set_notify_frame_done(ctx_, nullptr, nullptr);
+    ut20p_tx_ctx_destroy(ctx_);
+  }
+
+  void CountDone() {
+    ut20p_tx_set_notify_frame_done(ctx_, OnFrameDoneCountOnly, &count_);
+  }
+
+  void FreeInDone() {
+    ut20p_tx_set_notify_frame_done(ctx_, OnFrameDoneFree, &free_);
+  }
+
+  /* get_frame, then put and convert it as the session's converter does */
+  void Put(int result = 0) {
+    struct st_frame* frame = ut20p_tx_get_frame(ctx_);
+    ASSERT_NE(frame, nullptr);
+    frame->tfmt = ST10_TIMESTAMP_FMT_TAI;
+    frame->timestamp = 0;
+    if (GetParam() == Converter::kInternal) {
+      struct st_ext_frame ext_frame = {};
+      ext_frame.addr[0] = buf_;
+      ext_frame.linesize[0] = 128; /* UYVY, 64px * 2 bytes/px */
+      ext_frame.size = sizeof(buf_);
+      ASSERT_EQ(ut20p_tx_put_ext_frame(ctx_, frame, &ext_frame), 0);
+    } else {
+      ut20p_tx_set_frame_ready(ctx_, ut20p_tx_frame_idx(frame));
+      struct st20_convert_frame_meta* meta = ut20p_tx_convert_get_frame(ctx_);
+      ASSERT_NE(meta, nullptr);
+      ASSERT_EQ(ut20p_tx_convert_put_frame(ctx_, meta, result), 0);
+    }
+  }
+
+  void Transmit() {
+    uint16_t idx = 1;
+    ASSERT_EQ(ut20p_tx_next_frame(ctx_, &idx), 0);
+    ASSERT_EQ(idx, 0);
+    ASSERT_EQ(ut20p_tx_frame_done(ctx_, idx), 0);
+  }
+
+  ut20p_tx_ctx* ctx_ = nullptr;
+  CallbackCtx count_;
+  FreeInCallbackCtx free_;
+  uint8_t buf_[256] = {};
+};
+
+}  // namespace
+
+TEST_P(St20PipelineTxConverterRelease, TransmittedFrameWaitsForRelease) {
+  ut20p_tx_ctx_set_manual_release(ctx_);
+  CountDone();
+  Put();
+  ASSERT_EQ(count_.call_count, 1);
+  Transmit();
+
+  EXPECT_EQ(ut20p_tx_frame_stat(ctx_, 0), kInUser);
+  EXPECT_EQ(ut20p_tx_get_frame(ctx_), nullptr) << "slot handed out before its release";
+  EXPECT_EQ(ut20p_tx_notify_ext_frame_free(ctx_, 0), 0);
+  EXPECT_EQ(ut20p_tx_frame_stat(ctx_, 0), kFree);
+  EXPECT_EQ(count_.call_count, 1);
+}
+
+TEST_P(St20PipelineTxConverterRelease, ReleaseInCallbackFreesSlotAtTransmit) {
+  ut20p_tx_ctx_set_manual_release(ctx_);
+  FreeInDone();
+  Put();
+  ASSERT_EQ(free_.call_count, 1);
+  EXPECT_EQ(free_.free_ret, 0);
+  EXPECT_EQ(ut20p_tx_frame_stat(ctx_, 0), kConverted);
+
+  Transmit();
+  EXPECT_EQ(ut20p_tx_frame_stat(ctx_, 0), kFree);
+  EXPECT_EQ(free_.call_count, 1) << "frame_done must not notify again";
+}
+
+TEST_P(St20PipelineTxConverterRelease, SecondReleaseAfterTransmitFails) {
+  ut20p_tx_ctx_set_manual_release(ctx_);
+  CountDone();
+  Put();
+  Transmit();
+  ASSERT_EQ(ut20p_tx_notify_ext_frame_free(ctx_, 0), 0);
+
+  EXPECT_EQ(ut20p_tx_notify_ext_frame_free(ctx_, 0), -EIO);
+  EXPECT_EQ(ut20p_tx_frame_stat(ctx_, 0), kFree);
+}
+
+TEST_P(St20PipelineTxConverterRelease, SecondReleaseBeforeTransmitFails) {
+  ut20p_tx_ctx_set_manual_release(ctx_);
+  FreeInDone();
+  Put();
+  ASSERT_EQ(free_.free_ret, 0);
+
+  EXPECT_EQ(ut20p_tx_notify_ext_frame_free(ctx_, 0), -EIO);
+  EXPECT_EQ(ut20p_tx_frame_stat(ctx_, 0), kConverted) << "freed before transmit";
+  Transmit();
+  EXPECT_EQ(ut20p_tx_frame_stat(ctx_, 0), kFree);
+}
+
+TEST_P(St20PipelineTxConverterRelease, LateDroppedFrameWaitsForRelease) {
+  ut20p_tx_ctx_set_manual_release(ctx_);
+  ut20p_tx_ctx_set_drop_when_late(ctx_, 1000, 1000);
+  CountDone();
+  Put();
+  uint16_t idx;
+  ASSERT_EQ(ut20p_tx_next_frame(ctx_, &idx), -EBUSY) << "late frame not dropped";
+
+  EXPECT_EQ(ut20p_tx_frame_stat(ctx_, 0), kInUser);
+  EXPECT_EQ(ut20p_tx_notify_ext_frame_free(ctx_, 0), 0);
+  EXPECT_EQ(ut20p_tx_frame_stat(ctx_, 0), kFree);
+  EXPECT_EQ(count_.call_count, 1);
+}
+
+TEST_P(St20PipelineTxConverterRelease, ReleaseInCallbackFreesLateDroppedSlot) {
+  ut20p_tx_ctx_set_manual_release(ctx_);
+  ut20p_tx_ctx_set_drop_when_late(ctx_, 1000, 1000);
+  FreeInDone();
+  Put();
+  ASSERT_EQ(free_.free_ret, 0);
+  uint16_t idx;
+  ASSERT_EQ(ut20p_tx_next_frame(ctx_, &idx), -EBUSY) << "late frame not dropped";
+
+  EXPECT_EQ(ut20p_tx_frame_stat(ctx_, 0), kFree);
+  EXPECT_EQ(free_.call_count, 1);
+}
+
+TEST_P(St20PipelineTxConverterRelease, WithoutManualReleaseSlotFreesAtTransmit) {
+  CountDone();
+  Put();
+  Transmit();
+
+  EXPECT_EQ(ut20p_tx_frame_stat(ctx_, 0), kFree);
+  EXPECT_EQ(ut20p_tx_notify_ext_frame_free(ctx_, 0), 0);
+  EXPECT_EQ(count_.call_count, 1);
+}
+
+INSTANTIATE_TEST_SUITE_P(Converters, St20PipelineTxConverterRelease,
+                         ::testing::Values(Converter::kInternal, Converter::kPlugin),
+                         [](const ::testing::TestParamInfo<Converter>& info) {
+                           return info.param == Converter::kInternal ? "Internal"
+                                                                     : "Plugin";
+                         });
+
+TEST(St20PipelineTxExtFrameRelease, PluginConvertFailureWaitsForRelease) {
+  ASSERT_EQ(ut20p_tx_init(), 0) << "EAL init failed";
   ut20p_tx_ctx* ctx = ut20p_tx_ctx_create(1);
   ASSERT_NE(ctx, nullptr);
-  ut20p_tx_ctx_set_internal_converter(ctx);
+  ut20p_tx_ctx_set_plugin_converter(ctx);
   ut20p_tx_ctx_set_manual_release(ctx);
 
+  struct st_frame* frame = ut20p_tx_get_frame(ctx);
+  ASSERT_NE(frame, nullptr);
+  ut20p_tx_set_frame_ready(ctx, 0);
+  struct st20_convert_frame_meta* meta = ut20p_tx_convert_get_frame(ctx);
+  ASSERT_NE(meta, nullptr);
+  ASSERT_EQ(ut20p_tx_convert_put_frame(ctx, meta, -EIO), 0);
+
+  EXPECT_EQ(ut20p_tx_frame_stat(ctx, 0), kInUser);
+  EXPECT_EQ(ut20p_tx_notify_ext_frame_free(ctx, 0), 0);
+  EXPECT_EQ(ut20p_tx_frame_stat(ctx, 0), kFree);
+
+  ut20p_tx_ctx_destroy(ctx);
+}
+
+TEST(St20PipelineTxExtFrameRelease, InternalConverterPutFrameWaitsForRelease) {
+  ASSERT_EQ(ut20p_tx_init(), 0) << "EAL init failed";
+  ut20p_tx_ctx* ctx = ut20p_tx_ctx_create(1);
+  ASSERT_NE(ctx, nullptr);
+  struct st20p_tx_ops ops = {};
+  ops.input_fmt = ST_FRAME_FMT_YUV422PLANAR10LE;
+  ops.transport_fmt = ST20_FMT_YUV_422_10BIT;
+  ops.width = 64;
+  ops.height = 2;
+  ops.flags = ST20P_TX_FLAG_EXT_FRAME_MANUAL_RELEASE;
+  ut20p_tx_ctx_set_spr_tuning(ctx, false);
+  ASSERT_EQ(ut20p_tx_ctx_set_wire_frames(ctx, &ops), 0);
   CallbackCtx cb_ctx;
   cb_ctx.tx_ctx = ctx;
   ut20p_tx_set_notify_frame_done(ctx, OnFrameDoneCountOnly, &cb_ctx);
 
   struct st_frame* frame = ut20p_tx_get_frame(ctx);
   ASSERT_NE(frame, nullptr);
-  int idx0 = ut20p_tx_frame_idx(frame);
+  ASSERT_EQ(ut20p_tx_put_frame(ctx, frame), 0);
+  uint16_t idx;
+  ASSERT_EQ(ut20p_tx_next_frame(ctx, &idx), 0);
+  ASSERT_EQ(ut20p_tx_frame_done(ctx, idx), 0);
+  ASSERT_EQ(cb_ctx.call_count, 1);
 
-  uint8_t buf[256];
-  struct st_ext_frame ext_frame = {};
-  ext_frame.addr[0] = buf;
-  ext_frame.linesize[0] = 128; /* UYVY, 64px * 2 bytes/px */
-  ext_frame.size = sizeof(buf);
+  EXPECT_EQ(ut20p_tx_frame_stat(ctx, 0), kInUser);
+  EXPECT_EQ(ut20p_tx_notify_ext_frame_free(ctx, 0), 0);
+  EXPECT_EQ(ut20p_tx_frame_stat(ctx, 0), kFree);
 
-  ASSERT_EQ(ut20p_tx_put_ext_frame(ctx, frame, &ext_frame), 0);
+  ut20p_tx_set_notify_frame_done(ctx, nullptr, nullptr);
+  ut20p_tx_ctx_destroy(ctx);
+}
 
-  ASSERT_EQ(cb_ctx.call_count, 1)
-      << "internal converter must fire notify_frame_done synchronously inside "
-         "put_ext_frame";
-  ASSERT_EQ(ut20p_tx_frame_stat(ctx, idx0), 3 /* CONVERTED, never parked IN_USER */);
+TEST(St20PipelineTxExtFrameRelease, DeriveReleaseInCallbackFreesLateDroppedSlot) {
+  ASSERT_EQ(ut20p_tx_init(), 0) << "EAL init failed";
+  ut20p_tx_ctx* ctx = ut20p_tx_ctx_create(1);
+  ASSERT_NE(ctx, nullptr);
+  ut20p_tx_ctx_set_manual_release(ctx);
+  ut20p_tx_ctx_set_drop_when_late(ctx, 1000, 1000);
+  FreeInCallbackCtx free_ctx;
+  free_ctx.tx_ctx = ctx;
+  ut20p_tx_set_notify_frame_done(ctx, OnFrameDoneFree, &free_ctx);
 
-  EXPECT_EQ(ut20p_tx_notify_ext_frame_free(ctx, idx0), 0)
-      << "internal-converter path must be a silent no-op regardless of frame state, "
-         "not -EIO for not being IN_USER";
+  struct st_frame* frame = ut20p_tx_get_frame(ctx);
+  ASSERT_NE(frame, nullptr);
+  frame->tfmt = ST10_TIMESTAMP_FMT_TAI;
+  frame->timestamp = 0;
+  ASSERT_EQ(ut20p_tx_put_frame(ctx, frame), 0);
+  uint16_t idx;
+  ASSERT_EQ(ut20p_tx_next_frame(ctx, &idx), -EBUSY) << "late frame not dropped";
 
+  EXPECT_EQ(free_ctx.call_count, 1);
+  EXPECT_EQ(free_ctx.free_ret, 0) << "release inside the DROPPED callback failed";
+  EXPECT_EQ(ut20p_tx_frame_stat(ctx, 0), kFree) << "late-dropped slot lost";
+
+  ut20p_tx_set_notify_frame_done(ctx, nullptr, nullptr);
   ut20p_tx_ctx_destroy(ctx);
 }
