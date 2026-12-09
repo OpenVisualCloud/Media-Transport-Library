@@ -1,4 +1,4 @@
-# JT-DMF Kubernetes Reference Recipe
+# JT-DMF CRM Kubernetes Example Recipe
 
 A practical, step-by-step guide to profiling, deploying, and monitoring JT-DMF MediaFunctions as containerised workloads on Kubernetes, using CBC FFmpeg-MXL as the reference implementation.
 
