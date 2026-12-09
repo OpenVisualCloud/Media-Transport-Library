@@ -768,6 +768,7 @@ struct mt_interface {
   /* tx rl info */
   struct mt_rl_shaper tx_rl_shapers[MT_MAX_RL_ITEMS];
   bool tx_rl_root_active;
+  uint32_t tx_rl_queues_per_group; /* PF: the queues of each parent node */
   /* video rl pacing train result */
   struct mt_pacing_train_result pt_results[MT_MAX_RL_ITEMS];
 

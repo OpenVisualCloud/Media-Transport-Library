@@ -645,8 +645,34 @@ static int dev_flush_rx_queue(struct mt_interface* inf, struct mt_rx_queue* queu
 #define ST_TM_NONLEAF_NODES_NUM_PF 7
 #define ST_TM_NONLEAF_NODES_NUM_VF 2
 #define ST_TM_LAST_NONLEAF_NODE_ID_VF (ST_ROOT_NODE_ID + ST_TM_NONLEAF_NODES_NUM_VF - 1)
-#define ST_TM_LAST_NONLEAF_NODE_ID_PF (ST_ROOT_NODE_ID + ST_TM_NONLEAF_NODES_NUM_PF - 1)
+/* the first PF queue group, a node of the level above the queues */
+#define ST_TM_PF_GROUP_NODE_ID (ST_ROOT_NODE_ID + ST_TM_NONLEAF_NODES_NUM_PF - 1)
+/* the children of a node of ice levels 5 and 6, which the PMD does not report */
+#define ST_TM_PF_CHILDREN_DEFAULT 8
 #define ST_DEFAULT_RL_BPS (1024 * 1024 * 1024 / 8) /* 1g bit per second */
+
+static uint32_t dev_rl_level_children(struct mt_interface* inf, uint32_t level) {
+  struct rte_tm_level_capabilities cap;
+  struct rte_tm_error error;
+
+  memset(&cap, 0, sizeof(cap));
+  memset(&error, 0, sizeof(error));
+  if (rte_tm_level_capabilities_get(inf->port_id, level, &cap, &error) < 0 ||
+      !cap.nonleaf.sched_n_children_max)
+    return ST_TM_PF_CHILDREN_DEFAULT;
+  return cap.nonleaf.sched_n_children_max;
+}
+
+/* a queue past the last group gets a parent that is not in the tree, so its add fails */
+static uint32_t dev_rl_queue_parent(struct mt_interface* inf, uint16_t queue) {
+  if (inf->drv_info.drv_type == MT_DRV_IAVF) return ST_TM_LAST_NONLEAF_NODE_ID_VF;
+  return ST_TM_PF_GROUP_NODE_ID + queue / inf->tx_rl_queues_per_group;
+}
+
+static uint32_t dev_rl_queue_level(struct mt_interface* inf) {
+  return inf->drv_info.drv_type == MT_DRV_IAVF ? ST_TM_NONLEAF_NODES_NUM_VF
+                                               : ST_TM_NONLEAF_NODES_NUM_PF;
+}
 
 static int dev_rl_init_nonleaf_nodes(struct mt_interface* inf) {
   uint16_t port_id = inf->port_id;
@@ -655,8 +681,9 @@ static int dev_rl_init_nonleaf_nodes(struct mt_interface* inf) {
   struct rte_tm_error error;
   struct rte_tm_node_params np;
   uint32_t parent_id = RTE_TM_NODE_ID_NULL;
-  uint32_t node_id = ST_ROOT_NODE_ID;
   uint32_t nonleaf_nodes_num;
+  uint32_t groups = 1;
+  uint32_t added = 0;
 
   if (inf->tx_rl_root_active) return 0;
 
@@ -665,20 +692,30 @@ static int dev_rl_init_nonleaf_nodes(struct mt_interface* inf) {
 
   np.shaper_profile_id = RTE_TM_SHAPER_PROFILE_ID_NONE;
   np.nonleaf.n_sp_priorities = 1;
-  if (inf->drv_info.drv_type == MT_DRV_IAVF)
+  if (inf->drv_info.drv_type == MT_DRV_IAVF) {
     nonleaf_nodes_num = ST_TM_NONLEAF_NODES_NUM_VF;
-  else
+  } else {
     nonleaf_nodes_num = ST_TM_NONLEAF_NODES_NUM_PF;
+    uint32_t per_group = dev_rl_level_children(inf, nonleaf_nodes_num - 1);
+    uint32_t max_groups = dev_rl_level_children(inf, nonleaf_nodes_num - 2);
+    groups = RTE_MAX(RTE_MIN((inf->nb_tx_q + per_group - 1) / per_group, max_groups), 1u);
+    inf->tx_rl_queues_per_group = per_group;
+    info("%s(%d), %u queue groups of %u queues\n", __func__, port, groups, per_group);
+  }
 
-  for (uint32_t i = 0; i < nonleaf_nodes_num; i++) {
-    node_id = ST_ROOT_NODE_ID + i;
-    ret = rte_tm_node_add(port_id, node_id, parent_id, 0, 1, i, &np, &error);
+  /* a chain of one node on each level, then the groups on the last nonleaf level */
+  for (uint32_t i = 0; i < nonleaf_nodes_num - 1 + groups; i++) {
+    uint32_t level = RTE_MIN(i, nonleaf_nodes_num - 1);
+    uint32_t node_id = ST_ROOT_NODE_ID + i;
+    ret = rte_tm_node_add(port_id, node_id, parent_id, 0, 1, level, &np, &error);
     if (ret < 0) {
-      err("%s(%d), node add error: (%d)%s\n", __func__, port, ret,
+      err("%s(%d), node %u add error: (%d)%s\n", __func__, port, node_id, ret,
           mt_string_safe(error.message));
+      while (added) rte_tm_node_delete(port_id, ST_ROOT_NODE_ID + --added, &error);
       return ret;
     }
-    parent_id = node_id;
+    added++;
+    if (level < nonleaf_nodes_num - 1) parent_id = node_id;
   }
 
   inf->tx_rl_root_active = true;
@@ -760,13 +797,8 @@ static int dev_init_ratelimit_all(struct mt_interface* inf, uint64_t bps) {
     }
     qp.leaf.cman = RTE_TM_CMAN_TAIL_DROP;
     qp.leaf.wred.wred_profile_id = RTE_TM_WRED_PROFILE_ID_NONE;
-    if (inf->drv_info.drv_type == MT_DRV_IAVF) {
-      ret = rte_tm_node_add(port_id, q, ST_TM_LAST_NONLEAF_NODE_ID_VF, 0, 1,
-                            ST_TM_NONLEAF_NODES_NUM_VF, &qp, &error);
-    } else {
-      ret = rte_tm_node_add(port_id, q, ST_TM_LAST_NONLEAF_NODE_ID_PF, 0, 1,
-                            ST_TM_NONLEAF_NODES_NUM_PF, &qp, &error);
-    }
+    ret = rte_tm_node_add(port_id, q, dev_rl_queue_parent(inf, q), 0, 1,
+                          dev_rl_queue_level(inf), &qp, &error);
     if (ret < 0) {
       err("%s(%d), q %d add fail %d(%s)\n", __func__, port, q, ret,
           mt_string_safe(error.message));
@@ -833,13 +865,8 @@ static int dev_tx_queue_set_rl_rate(struct mt_interface* inf, uint16_t queue,
     qp.shaper_profile_id = shaper->shaper_profile_id;
     qp.leaf.cman = RTE_TM_CMAN_TAIL_DROP;
     qp.leaf.wred.wred_profile_id = RTE_TM_WRED_PROFILE_ID_NONE;
-    if (inf->drv_info.drv_type == MT_DRV_IAVF) {
-      ret = rte_tm_node_add(port_id, queue, ST_TM_LAST_NONLEAF_NODE_ID_VF, 0, 1,
-                            ST_TM_NONLEAF_NODES_NUM_VF, &qp, &error);
-    } else {
-      ret = rte_tm_node_add(port_id, queue, ST_TM_LAST_NONLEAF_NODE_ID_PF, 0, 1,
-                            ST_TM_NONLEAF_NODES_NUM_PF, &qp, &error);
-    }
+    ret = rte_tm_node_add(port_id, queue, dev_rl_queue_parent(inf, queue), 0, 1,
+                          dev_rl_queue_level(inf), &qp, &error);
     if (ret < 0) {
       err("%s(%d), q %d add fail %d(%s)\n", __func__, port, queue, ret,
           mt_string_safe(error.message));
