@@ -8,10 +8,11 @@
 
 #include <gtest/gtest.h>
 
+#include <cerrno>
+#include <cstring>
 #include <string>
 #include <vector>
 
-#include "common/ut_known_bug.h"
 #include "session/st20_tx_harness.h"
 #include "st2110/st_err.h"
 
@@ -48,27 +49,31 @@ TEST_F(St20TxBuilderFaultsTest, RtpCopyRedundantAllocFailureGivesEveryMbufBack) 
 class St20TxBuilderCopyChainTest : public St20TxBuilderFaultsTest,
                                    public ::testing::WithParamInterface<int> {};
 
-/* a chained st20 pkt that crosses a padded line copies its payload into a copy chain
- * mbuf; once that pool is empty, the pkt must not go out with its headers only, and its
- * R leg must not share a payload segment it does not have.
- * Bug: tv_build_st20_chain() returns -ENOMEM with the pkt unchained and its ip/udp
- * lengths unset, tv_st20_build_pkts() ignores it and enqueues the pkt: one port sends a
- * 68-byte pkt with ip total_length 0; with two ports st_tx_share_chain() takes a ref on
- * the NULL payload segment, which the harness skips instead of crashing. */
-TEST_P(St20TxBuilderCopyChainTest, CopyChainExhaustionSendsNoTruncatedPkt) {
-  UT_KNOWN_BUG("an empty copy chain pool sends an st20 pkt without payload or lengths");
+/* a frame of chained st20 pkts, some across a padded line */
+ut_txv_oracle_cfg CopyChainFrame() {
   ut_txv_oracle_cfg c = {};
-  ut_txv_oracle_out out = {};
   c.kind = UT_TXV_ORACLE_FRAME;
   c.packing = ST20_PACKING_BPM;
   c.fmt = ST20_FMT_YUV_422_10BIT;
   c.width = 1920;
   c.height = 8;
   c.line_pad = 64;
+  return c;
+}
+
+/* a chained st20 pkt that crosses a padded line copies its payload into a copy chain
+ * mbuf; once that pool is empty, no pkt goes out with its headers only, and no R pkt
+ * shares a payload segment its P pkt does not have */
+TEST_P(St20TxBuilderCopyChainTest, CopyChainExhaustionSendsNoTruncatedPkt) {
+  ut_txv_oracle_cfg c = CopyChainFrame();
+  ut_txv_oracle_out out = {};
   c.num_port = GetParam();
   ut_txv_set_oracle_copy_mbufs(ctx_, 1);
-  ut_txv_oracle_run(ctx_, &c, &out);
+  /* the pool never refills: the frame waits at the bulk that found it empty */
+  EXPECT_EQ(-ETIMEDOUT, ut_txv_oracle_run(ctx_, &c, &out));
+  EXPECT_EQ(-STI_FRAME_PKT_ALLOC_COPY_FAIL, ut_txv_build_ret_code(ctx_));
   for (int port = 0; port < c.num_port; port++) {
+    EXPECT_LT(0u, out.n[port]) << "port " << port;
     for (uint32_t i = 0; i < out.n[port]; i++) {
       const ut_txv_oracle_pkt& p = out.pkt[port][i];
       /* ipv4 total_length, big endian, after the 14-byte eth hdr */
@@ -76,6 +81,43 @@ TEST_P(St20TxBuilderCopyChainTest, CopyChainExhaustionSendsNoTruncatedPkt) {
       EXPECT_EQ(p.len - 14, ip_len) << "port " << port << " pkt " << i;
     }
   }
+  ut_txv_oracle_release(&out);
+}
+
+/* a bulk that found the copy chain pool empty is built again from its first pkt once the
+ * pool has room: the frame goes out as with a pool that never runs out, the same pkts
+ * with the same seq numbers and stamps, each counted built once */
+TEST_P(St20TxBuilderCopyChainTest, CopyChainExhaustionBuildsTheBulkAgain) {
+  ut_txv_oracle_cfg c = CopyChainFrame();
+  ut_txv_oracle_out ref = {};
+  ut_txv_oracle_out out = {};
+  c.num_port = GetParam();
+  ut_txv_ctx* ref_ctx = ut_txv_create();
+  ASSERT_NE(nullptr, ref_ctx);
+  int ref_ret = ut_txv_oracle_run(ref_ctx, &c, &ref);
+  uint64_t ref_build = ut_txv_stat_port_build(ref_ctx);
+  uint64_t ref_build_r = ut_txv_stat_port_r_build(ref_ctx);
+  ut_txv_destroy(ref_ctx);
+  ASSERT_EQ(0, ref_ret);
+  ut_txv_set_oracle_copy_mbufs(ctx_, 2);
+  ut_txv_set_oracle_copy_refill(ctx_, true);
+  ASSERT_EQ(0, ut_txv_oracle_run(ctx_, &c, &out));
+  EXPECT_LT(0, ut_txv_oracle_copy_refills(ctx_));
+  EXPECT_EQ(ref_build, ut_txv_stat_port_build(ctx_));
+  EXPECT_EQ(ref_build_r, ut_txv_stat_port_r_build(ctx_));
+  EXPECT_EQ(1, ut_txv_notify_frame_done_calls(ctx_));
+  EXPECT_EQ(0u, out.mbufs_out);
+  for (int port = 0; port < c.num_port; port++) {
+    ASSERT_EQ(ref.n[port], out.n[port]) << "port " << port;
+    for (uint32_t i = 0; i < out.n[port]; i++) {
+      const ut_txv_oracle_pkt& r = ref.pkt[port][i];
+      const ut_txv_oracle_pkt& p = out.pkt[port][i];
+      ASSERT_EQ(r.len, p.len) << "port " << port << " pkt " << i;
+      EXPECT_EQ(0, memcmp(r.data, p.data, p.len)) << "port " << port << " pkt " << i;
+      EXPECT_EQ(r.meta, p.meta) << "port " << port << " pkt " << i;
+    }
+  }
+  ut_txv_oracle_release(&ref);
   ut_txv_oracle_release(&out);
 }
 

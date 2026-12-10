@@ -1137,6 +1137,7 @@ struct ut_txv_oracle_out {
   struct ut_txv_oracle_pkt* pkt[2];
   uint8_t hdr[2][UT_TXV_ORACLE_HDR_LEN]; /* s_hdr of the legs */
   uint64_t state; /* FNV-1a of the builder stats, next seq and pkt idx, frame refcounts */
+  unsigned int mbufs_out; /* of the run's pools, not back after it */
 };
 
 enum { UT_TXV_REFUSE_PKTS_MAX = 64 };
@@ -1176,6 +1177,13 @@ void ut_txv_oracle_release(struct ut_txv_oracle_out* out);
 /* The copy chain pool of the next ut_txv_oracle_run() holds n mbufs (0: as many as the
  * others). The run holds every pkt it collects, so a small pool runs out. */
 void ut_txv_set_oracle_copy_mbufs(ut_txv_ctx* ctx, unsigned int n);
+/* The next ut_txv_oracle_run() gives back the pkts it holds after each visit that ended
+ * with STI_FRAME_PKT_ALLOC_COPY_FAIL, so the copy chain pool has room again at the next;
+ * ut_txv_oracle_copy_refills() counts those visits. */
+void ut_txv_set_oracle_copy_refill(ut_txv_ctx* ctx, bool refill);
+int ut_txv_oracle_copy_refills(const ut_txv_ctx* ctx);
+/* stat_build_ret_code, the negated STI_* code the last visit ended with, 0 if none */
+int ut_txv_build_ret_code(const ut_txv_ctx* ctx);
 
 #ifdef __cplusplus
 }

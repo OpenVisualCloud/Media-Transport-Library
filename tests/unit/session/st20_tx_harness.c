@@ -219,6 +219,8 @@ struct ut_txv_ctx {
   uint32_t orc_rtp_pkts;
   unsigned int
       orc_copy_mbufs; /* the copy chain pool of ut_txv_oracle_run(), 0: default */
+  bool orc_copy_refill;
+  int orc_copy_refills;
 };
 
 /* ── mocked time sources ──────────────────────────────────────────────── */
@@ -708,17 +710,9 @@ static void ut_txv_build_free_bulk(struct rte_mbuf** mbufs, unsigned int count) 
   }
 }
 
-/* oracle visits with a small copy chain pool skip a ref on NULL instead of crashing */
-static bool ut_txv_skip_null_ref;
-static uint16_t ut_txv_refcnt_update(struct rte_mbuf* m, int16_t value) {
-  if (ut_txv_skip_null_ref) return m ? rte_mbuf_refcnt_update(m, value) : 0;
-  return rte_mbuf_refcnt_update(m, value);
-}
-
 #define mt_rte_zmalloc_socket ut_txv_zmalloc
 #define st_frame_trans_uinit ut_txv_frame_uinit
 #define rte_pktmbuf_free_bulk ut_txv_build_free_bulk
-#define rte_mbuf_refcnt_update ut_txv_refcnt_update
 #define rte_ring_create ut_txv_ring_create
 #define rte_ring_free ut_txv_ring_free
 #define mt_build_pad ut_txv_build_pad
@@ -776,7 +770,6 @@ static int ut_txv_pool_free(struct rte_mempool* mp) {
 #define mt_txq_set_tx_bps ut_txv_txq_set_tx_bps
 #include "st2110/st_tx_video_api.c"
 #include "st2110/st_tx_video_build.c"
-#undef rte_mbuf_refcnt_update
 #include "st2110/st_tx_video_pacing.c"
 #include "st2110/st_tx_video_session.c"
 #include "st2110/st_tx_video_stats.c"
@@ -6116,6 +6109,22 @@ void ut_txv_set_oracle_copy_mbufs(ut_txv_ctx* ctx, unsigned int n) {
   ctx->orc_copy_mbufs = n;
 }
 
+static unsigned int ut_txv_pool_in_use(struct rte_mempool* mp) {
+  return mp ? mp->size - rte_mempool_avail_count(mp) : 0;
+}
+
+void ut_txv_set_oracle_copy_refill(ut_txv_ctx* ctx, bool refill) {
+  ctx->orc_copy_refill = refill;
+}
+
+int ut_txv_oracle_copy_refills(const ut_txv_ctx* ctx) {
+  return ctx->orc_copy_refills;
+}
+
+int ut_txv_build_ret_code(const ut_txv_ctx* ctx) {
+  return ctx->session.stat_build_ret_code;
+}
+
 /* an app pkt of an RTP-level frame, its rtp hdr at rtp_off */
 static struct rte_mbuf* ut_txv_oracle_rtp_pkt(struct ut_txv_ctx* ctx, uint32_t i,
                                               size_t rtp_off) {
@@ -6289,11 +6298,15 @@ int ut_txv_oracle_run(ut_txv_ctx* ctx, const struct ut_txv_oracle_cfg* c,
 
   ret = 0;
   for (int it = 0; it < 1000 && !ret; it++) {
-    ut_txv_skip_null_ref = ctx->orc_copy_mbufs != 0;
     ut_txv_tasklet_handler(&ctx->mgr);
-    ut_txv_skip_null_ref = false;
     for (int p = 0; p < c->num_port && !ret; p++)
       ret = ut_txv_oracle_collect(out, p, s->ring[p], held, &held_cnt, &frame, fb_size);
+    if (ctx->orc_copy_refill &&
+        s->stat_build_ret_code == -STI_FRAME_PKT_ALLOC_COPY_FAIL) {
+      ctx->orc_copy_refills++;
+      for (unsigned int i = 0; i < held_cnt; i++) rte_pktmbuf_free(held[i]);
+      held_cnt = 0;
+    }
     if (rtp ? s->st20_pkt_idx >= s->st20_total_pkts
             : s->port_user_stats.common.port[MTL_SESSION_PORT_P].frames >= 1)
       break;
@@ -6329,6 +6342,7 @@ out:
       rte_ring_free(s->ring[p]);
       s->ring[p] = NULL;
     }
+    out->mbufs_out += ut_txv_pool_in_use(s->mbuf_mempool_hdr[p]);
     rte_mempool_free(s->mbuf_mempool_hdr[p]);
     s->mbuf_mempool_hdr[p] = NULL;
   }
@@ -6337,6 +6351,7 @@ out:
     rte_ring_free(s->packet_ring);
     s->packet_ring = NULL;
   }
+  out->mbufs_out += ut_txv_pool_in_use(chain_pool) + ut_txv_pool_in_use(copy_pool);
   rte_mempool_free(chain_pool);
   rte_mempool_free(copy_pool);
   s->mbuf_mempool_chain = NULL;
