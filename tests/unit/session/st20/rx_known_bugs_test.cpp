@@ -1,14 +1,13 @@
 /* SPDX-License-Identifier: BSD-3-Clause
  * Copyright(c) 2026 Intel Corporation
  *
- * Bugs of the ST 2110-20 RX session that main has too. Each test states the right
- * behaviour and is a known bug until it is fixed; run them with
+ * Bugs of the ST 2110-20 RX session that main has too, pinned by their fixes. The
+ * timestamp step back is a known bug until it is fixed; run it with
  * UT_RUN_KNOWN_BUGS=1 ./build_unit/tests/unit/UnitTest --gtest_filter='St20RxKnownBug*'
  */
 
 #include <gtest/gtest.h>
 
-#include <string>
 #include <vector>
 
 #include "common/ut_known_bug.h"
@@ -117,12 +116,9 @@ TEST_F(St20RxKnownBugTest, HeaderSplitPayloadShorterThanDeclaredIsDropped) {
   EXPECT_EQ(ut20_frames_received(ctx_), 0);
 }
 
-/* Bug: rv_detect_apply() takes the uframe_size of the app's detect reply without
- * the uframe_pg_callback that rv_ops_check() requires with one at create, and every
- * packet after detection then calls through the NULL callback. The test stops at
- * detection, as the next packet would crash. */
+/* A detect reply with a uframe_size but no uframe_pg_callback fails detection, as
+ * create refuses the same ops, so the packets after it reach no NULL callback. */
 TEST_F(St20RxKnownBugTest, DetectReplyUframeSizeNeedsAUframeCallback) {
-  UT_KNOWN_BUG("a detect reply's uframe_size is taken without a uframe_pg_callback");
   Create(1, 2);
   ASSERT_EQ(ut20_ctx_attach_st20(ctx_, true, 1920, 1080, ST_FPS_P59_94), 0);
   ut20_ctx_set_notify_detected(ctx_, 0, 0, 4096);
@@ -139,9 +135,18 @@ TEST_F(St20RxKnownBugTest, DetectReplyUframeSizeNeedsAUframeCallback) {
     }
   }
   ut20_feed_burst(ctx_, pkts.data(), (int)pkts.size(), 128);
-  const std::string burst = ut20_handle_burst(ctx_);
-  ASSERT_NE(burst, "detect");
-  EXPECT_TRUE(ut20_uframe_size(ctx_) == 0 || burst == "detect_err") << burst;
+  EXPECT_STREQ(ut20_handle_burst(ctx_), "detect_err");
+  EXPECT_EQ(ut20_uframe_size(ctx_), 0u);
+
+  ut20_pkt next = {};
+  next.seq = (uint32_t)pkts.size();
+  next.ts = 1000 + 4 * 1501;
+  next.row_length = 1260;
+  ut20_feed_burst(ctx_, &next, 1, 1);
+  struct st20_rx_user_stats us;
+  ut20_user_stats(ctx_, &us);
+  EXPECT_EQ(us.common.stat_pkts_received, 7u)
+      << "neither the fourth marker nor the next pkt counts";
 }
 
 } /* namespace */
