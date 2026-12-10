@@ -5300,6 +5300,42 @@ void ut_txv_set_attach_pacing(ut_txv_ctx* ctx, enum ut_txv_pacing_way user,
   ctx->impl.inf[MTL_PORT_P].tx_pacing_way = (enum st21_tx_pacing_way)port;
 }
 
+void ut_txv_set_user_pacing_way(ut_txv_ctx* ctx, enum ut_txv_pacing_way user) {
+  ctx->impl.user_para.pacing = (enum st21_tx_pacing_way)user;
+}
+
+enum ut_txv_pacing_way ut_txv_session_pacing_way(const ut_txv_ctx* ctx, int leg) {
+  return (enum ut_txv_pacing_way)ctx->session.pacing_way[leg];
+}
+
+int ut_txv_attach_select_redundant(ut_txv_ctx* ctx, enum ut_txv_pacing_way port_p,
+                                   enum ut_txv_pacing_way port_r,
+                                   struct ut_txv_attach_out* out) {
+  struct st_tx_video_session_impl* s = &ctx->session;
+  struct mtl_init_params* p = &ctx->impl.user_para;
+  struct st20_tx_ops ops;
+
+  ut_txv_attach_ops(ctx, &ops);
+  p->num_ports = 2;
+  ops.num_port = 2;
+  for (int i = 0; i < 2; i++) {
+    (void)snprintf(p->port[i], MTL_PORT_MAX_LEN, "ut_txv_port%d", i);
+    (void)snprintf(ops.port[i], MTL_PORT_MAX_LEN, "ut_txv_port%d", i);
+    p->tx_queues_cnt[i] = 1;
+    ctx->impl.inf[i].drv_info.drv_type = MT_DRV_IAVF;
+    ctx->impl.inf[i].feature |= MT_IF_FEATURE_TX_MULTI_SEGS;
+    ctx->impl.inf[i].nb_tx_desc = MT_DEV_TX_DESC;
+  }
+  ctx->impl.inf[MTL_PORT_P].tx_pacing_way = (enum st21_tx_pacing_way)port_p;
+  ctx->impl.inf[MTL_PORT_R].tx_pacing_way = (enum st21_tx_pacing_way)port_r;
+  ctx->txq_get_calls = 0;
+  s->build_burst = NULL;
+  out->ret = tv_attach(&ctx->impl, &ctx->mgr, s, &ops, MT_HANDLE_TX_VIDEO, NULL);
+  out->txq_requested = ctx->txq_get_calls > 0;
+  out->burst = UT_TXV_BURST_NONE;
+  return 0;
+}
+
 int ut_txv_attach_select(ut_txv_ctx* ctx, enum ut_txv_attach_kind kind,
                          struct ut_txv_attach_out* out) {
   struct st_tx_video_session_impl* s = &ctx->session;

@@ -1048,6 +1048,15 @@ int ut_txv_attach_select(ut_txv_ctx* ctx, enum ut_txv_attach_kind kind,
 void ut_txv_set_attach_pacing(ut_txv_ctx* ctx, enum ut_txv_pacing_way user,
                               uint16_t tx_queues_cnt, uint16_t tx_sessions_cnt_max,
                               enum ut_txv_pacing_way port);
+/* Sets user_para.pacing for ut_txv_init_rl_pacing() (AUTO by default). */
+void ut_txv_set_user_pacing_way(ut_txv_ctx* ctx, enum ut_txv_pacing_way user);
+/* Returns s->pacing_way[leg] after pacing init. */
+enum ut_txv_pacing_way ut_txv_session_pacing_way(const ut_txv_ctx* ctx, int leg);
+/* Runs tv_attach() for a 2-port (2022-7) ST20 frame session with port_p and port_r
+ * pacing ways and 1 TX queue requested on each port. */
+int ut_txv_attach_select_redundant(ut_txv_ctx* ctx, enum ut_txv_pacing_way port_p,
+                                   enum ut_txv_pacing_way port_r,
+                                   struct ut_txv_attach_out* out);
 struct ut_txv_fault_case {
   enum ut_txv_attach_kind kind; /* ST20_FRAME, ST20_RTP or ST22_FRAME */
   int num_port;

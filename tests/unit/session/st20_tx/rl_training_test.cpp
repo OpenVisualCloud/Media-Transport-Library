@@ -106,6 +106,17 @@ TEST_F(St20TxRlTrainingTest, FailedTrainingSaysTheSessionFallsBackToTsc) {
       << log;
 }
 
+/* Explicit RL (not AUTO) must not silently fall back to TSC when RL training fails. */
+TEST_F(St20TxRlTrainingTest, ExplicitRlFailedTrainingDoesNotFallbackToTsc) {
+  ut_txv_set_user_pacing_way(ctx_, UT_TXV_PACING_RL);
+  ut_txv_set_ptp_wait_ret(-ETIMEDOUT);
+
+  int ret = ut_txv_init_rl_pacing(ctx_, 1, 0, false, nullptr, false);
+  ut_txv_set_ptp_wait_ret(0);
+
+  EXPECT_TRUE(ret < 0 || ut_txv_session_pacing_way(ctx_, 0) != UT_TXV_PACING_TSC);
+}
+
 /* a pre-trained pad_interval is the mean of the training pads of one mix: a session of
  * another mix at the same rate trains its own */
 class St20TxRlPreTrainTest : public St20TxRlTrainingTest {

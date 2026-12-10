@@ -324,3 +324,18 @@ INSTANTIATE_TEST_SUITE_P(
     [](const ::testing::TestParamInfo<AudioRate>& info) {
       return std::to_string(info.param.samples) + "At" + std::to_string(info.param.rate);
     });
+
+/* Explicit ST30_TX_PACING_WAY_RL with a 4 ms packet time (>= 2 ms RL cap) must fail
+ * attach before requesting a queue, instead of silently running ST30_TX_PACING_WAY_TSC.
+ */
+TEST_F(St30TxPacingTest, ExplicitRlWithFourMsPtimeFailsAttach) {
+  bool txq_requested = false;
+  enum st30_tx_pacing_way chosen = ST30_TX_PACING_WAY_AUTO;
+
+  int ret = ut_txa30_attach_pacing(ctx_, ST30_TX_PACING_WAY_RL, ST30_PTIME_4MS, true,
+                                   &txq_requested, &chosen);
+
+  EXPECT_EQ(-ENOTSUP, ret);
+  EXPECT_FALSE(txq_requested);
+  EXPECT_NE(ST30_TX_PACING_WAY_TSC, chosen);
+}
