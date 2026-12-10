@@ -290,7 +290,7 @@ struct st_frame {
   uint64_t timestamp;
   /** epoch info for the done frame */
   uint64_t epoch;
-  /** Timestamp value in the rtp header */
+  /** Timestamp value in the rtp header, can go back when the sender starts again */
   uint32_t rtp_timestamp;
   /** flags, value in ST_FRAME_FLAG_* */
   uint32_t flags;
