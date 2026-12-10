@@ -87,10 +87,8 @@ TEST_F(St20RxKnownBugTest, RtpGapOnAReusedSlotCountsAsLost) {
   EXPECT_EQ(ut20_stat_port_lost(ctx_, MTL_SESSION_PORT_P), 1u);
 }
 
-/* Bug: rv_st20_frame_deliver() credits port R of every frame whatever num_port is, so a
- * single port session reports each frame as partial on the R port it does not have. */
+/* A single port session counts no frame on the R port it does not have. */
 TEST_F(St20RxKnownBugTest, SinglePortSessionHasNoPartialFramesOnR) {
-  UT_KNOWN_BUG("a one-port session counts every frame partial on R");
   Create(1, 2);
   FeedFrame(1000, 0, 2);
   ASSERT_EQ(ut20_frames_received(ctx_), 1);

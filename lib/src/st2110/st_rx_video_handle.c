@@ -434,8 +434,7 @@ static void rv_st20_frame_deliver(struct st_rx_video_session_impl* s,
   if (meta->frame_recv_size >= s->st20_frame_size) {
     meta->status = rv_st20_frame_status(s, slot);
     rte_atomic32_inc(&s->stat_frames_received);
-    /* both ports whatever num_port is, so a one-port session counts R partial */
-    rv_frame_ready(s, slot, MTL_SESSION_PORT_MAX);
+    rv_frame_ready(s, slot, s->ops.num_port);
     int ret = rv_st20_notify_frame_ready(s, frame->addr, meta);
     if (ret < 0) {
       err("%s(%d), notify_frame_ready fail %d\n", __func__, s->idx, ret);
