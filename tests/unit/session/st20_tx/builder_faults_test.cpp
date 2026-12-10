@@ -30,15 +30,14 @@ class St20TxBuilderFaultsTest : public ::testing::Test {
   ut_txv_ctx* ctx_ = nullptr;
 };
 
-/* the R pkt of the third app pkt of a bulk fails to allocate: the burst ends, counts no
- * pkt built and gives every mbuf back, the bulk's app pkts and the R pkts built so far.
- * Bug: tv_rtp_build_pkts() counts the pkts built before i, frees all of pkts[] and
- * pkts_r[] up to bulk, entries past i unset, and leaks the app pkts past i. */
+/* the R pool has no room for a bulk of copy-mode app pkts: the burst ends, builds no pkt
+ * and gives every mbuf back, the bulk's app pkts and its R pkts. The harness counts a
+ * free of an entry no run pool owns instead of crashing on it. */
 TEST_F(St20TxBuilderFaultsTest, RtpCopyRedundantAllocFailureGivesEveryMbufBack) {
-  UT_KNOWN_BUG("a failed R alloc in copy-mode rtp frees unset entries, leaks app pkts");
   ut_txv_pool_out out;
   ASSERT_EQ(0, ut_txv_run_rtp_r_alloc_fail(ctx_, 2, &out));
   EXPECT_EQ(-STI_RTP_PKT_ALLOC_FAIL, out.ret_code);
+  EXPECT_EQ(0, out.pkt_idx);
   EXPECT_EQ(0u, ut_txv_stat_port_build(ctx_));
   EXPECT_EQ(0u, ut_txv_stat_port_r_build(ctx_));
   EXPECT_EQ(0u, out.unset_frees);
