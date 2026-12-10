@@ -694,14 +694,40 @@ static __rte_always_inline struct st_rx_video_slot_impl* rv_slots_find(
   return NULL;
 }
 
-/* true when tmstamp is behind every slot, unless each port hit the redundant error
- * threshold, which says the stream restarted */
+/* a far pkt: a restart once its stream is 1.5 frames past the kept far pkt and the slots
+ * took no pkt since; a live stream sends one each frame time */
+static bool rv_slots_restart(struct st_rx_video_session_impl* s, uint32_t tmstamp) {
+  uint64_t slot_pkts = s->port_user_stats.common.stat_pkts_received +
+                       s->port_user_stats.common.stat_pkts_redundant;
+  uint32_t ahead = (uint32_t)(tmstamp - s->restart_tmstamp);
+
+  if (s->restart_tmstamp == -1 || ahead > s->restart_gap ||
+      slot_pkts != s->restart_slot_pkts) {
+    s->restart_tmstamp = tmstamp;
+    s->restart_slot_pkts = slot_pkts;
+    return false;
+  }
+  if (ahead <= s->restart_gap / 2) return false;
+  dbg("%s(%d), tmstamp %u is far behind every slot, the sender restarted\n", __func__,
+      s->idx, tmstamp);
+  return true;
+}
+
+/* true for a pkt behind every slot, within restart_gap unless each port hit the redundant
+ * error threshold, else until a restart; a newer pkt drops the kept far pkt */
 static bool rv_slots_in_past(struct st_rx_video_session_impl* s, uint32_t tmstamp) {
+  bool late = false;
+
   for (int i = 0; i < s->slot_max; i++) {
     struct st_rx_video_slot_impl* slot = &s->slots[i];
 
-    if (slot->tmstamp == -1 || mt_seq32_greater(tmstamp, slot->tmstamp)) return false;
+    if (slot->tmstamp == -1 || mt_seq32_greater(tmstamp, slot->tmstamp)) {
+      s->restart_tmstamp = -1;
+      return false;
+    }
+    if ((uint32_t)(slot->tmstamp - tmstamp) <= s->restart_gap) late = true;
   }
+  if (!late) return !rv_slots_restart(s, tmstamp);
 
   for (int i = 0; i < s->ops.num_port; i++) {
     if (s->redundant_error_cnt[i] < ST_SESSION_REDUNDANT_ERROR_THRESHOLD) {

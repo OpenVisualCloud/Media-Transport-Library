@@ -208,6 +208,9 @@ static void st20_fuzz_reset_context(void) {
   if (fps <= 0.0) fps = 60.0;
   g_session.frame_time = (double)NS_PER_S / fps;
   g_session.frame_time_sampling = g_session.frame_time;
+  struct st_fps_timing fps_tm;
+  if (st_get_fps_timing(g_session.ops.fps, &fps_tm) == 0)
+    rv_init_restart_gap(&g_session, &fps_tm);
   int estimated_pkts = g_session.st20_frame_size / ST_VIDEO_BPM_SIZE;
   if (estimated_pkts <= 0) estimated_pkts = 1;
   g_session.trs = g_session.frame_time / estimated_pkts;

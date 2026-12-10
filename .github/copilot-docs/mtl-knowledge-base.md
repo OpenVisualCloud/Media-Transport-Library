@@ -1557,7 +1557,7 @@ Note: `ST21_TX_STAT_WAIT_PKTS` exists in enum but is dead code (never assigned/c
 ### Slot Assignment (`rv_slots_find`, `rv_slots_open`)
 ```text
 1. SCAN (`rv_slots_find()`, inline, per packet): check active slots — if tmstamp matches, return it. A miss calls `rv_slots_open()`, noinline, once a frame:
-2. STALE (`rv_slots_in_past()`): If T < active slot's tmstamp → drop packet (old frame)
+2. STALE (`rv_slots_in_past()`): If T < every slot's tmstamp → drop packet (old frame); more than `restart_gap` (3 frames) behind, it is a sender restart once its stream is 1.5 frames past a kept far pkt with no pkt for the slots since (a live stream sends one within a frame time), and opens the slot
 3. DMA GUARD (`rv_slots_dma_wait()`): If the session has copies pending (!mt_dma_empty(), lender nb_borrowed > 0)
    → rv_dma_flush(): copies go to the engine once per tasklet pass, so a burst holding
    frame N's tail and N+1's head gets here with N's copies unsubmitted. Submit them and
