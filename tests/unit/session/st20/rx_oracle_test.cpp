@@ -91,9 +91,8 @@ const char* const kStatNames[] = {
 };
 static_assert(sizeof(kStatNames) / sizeof(kStatNames[0]) == 58, "one name per field");
 
-/* the non zero counters, in field order: "name=value name=value". reordered_packets
- * counts against the high water mark a recycled slot keeps from its last frame, and
- * frames_partial of the R port counts in a one port session; both are pinned as they are.
+/* the non zero counters, in field order: "name=value name=value". frames_partial of the
+ * R port counts in a one port session; it is pinned as it is.
  */
 std::string StatsOf(const ut20_test_ctx* ctx) {
   struct st20_rx_user_stats st;
@@ -252,7 +251,7 @@ TEST_P(St20RxOracleTest, ProgressiveInOrder) {
   for (uint32_t f = 0; f < 20; f++) want += Whole(f);
   EXPECT_EQ(DeliveriesOf(ctx_), want);
   EXPECT_EQ(StatsOf(ctx_), "p.packets=160 p.bytes=" + Bytes(160) +
-                               " p.frames=20 p.reordered_packets=114 pkts_received=160"
+                               " p.frames=20 pkts_received=160"
                                " bytes_received=" +
                                Bytes(160) + " partial_r=20");
   for (int f = 0; f < 20; f++) ExpectImage(f, Image(f, All()));
@@ -281,7 +280,7 @@ TEST_P(St20RxOracleTest, PayloadTypeAndSsrcMismatchDropped) {
   ExpectImage(1, Image(5, All()));
   EXPECT_EQ(StatsOf(ctx_),
             "p.packets=44 p.bytes=" + Bytes(44) +
-                " p.frames=2 p.err_packets=4 p.lost_packets=4 p.reordered_packets=27"
+                " p.frames=2 p.err_packets=4 p.lost_packets=4"
                 " pkts_received=44 lost_packets=4 pkts_unrecovered=4 wrong_ssrc=1"
                 " wrong_pt=3 bytes_received=" +
                 Bytes(44) + " frames_incomplete=4 partial_r=2");
@@ -299,7 +298,7 @@ TEST_P(St20RxOracleTest, InterlacedFields) {
   EXPECT_EQ(DeliveriesOf(ctx_), Whole(0) + Whole(1, "pkts=8/8/0 meta=0", 1) + Whole(2) +
                                     Whole(3, "pkts=8/8/0 meta=0", 1));
   EXPECT_EQ(StatsOf(ctx_), "p.packets=32 p.bytes=" + Bytes(32) +
-                               " p.frames=4 p.reordered_packets=18 pkts_received=32"
+                               " p.frames=4 pkts_received=32"
                                " bytes_received=" +
                                Bytes(32) + " first_field=2 second_field=2 partial_r=4");
   for (int f = 0; f < 4; f++) ExpectImage(f, Image(f, All()));
@@ -314,7 +313,7 @@ TEST_P(St20RxOracleTest, SecondFieldOfProgressiveDropped) {
 
   EXPECT_EQ(DeliveriesOf(ctx_), Whole(0) + Whole(2));
   EXPECT_EQ(StatsOf(ctx_), "p.packets=16 p.bytes=" + Bytes(16) +
-                               " p.frames=2 p.err_packets=8 p.reordered_packets=6"
+                               " p.frames=2 p.err_packets=8"
                                " pkts_received=16 bytes_received=" +
                                Bytes(16) + " wrong_interlace=8 partial_r=2");
 }
@@ -332,7 +331,7 @@ TEST_P(St20RxOracleTest, LineCrossingPacketsContiguousLines) {
   for (int f = 0; f < 6; f++) ExpectImage(f, CrossingImage(f, kLine));
   EXPECT_EQ(StatsOf(ctx_), "p.packets=78 p.bytes=" +
                                std::to_string(78 * ut20_video_hdr_len() + 2880 + 60 * 6) +
-                               " p.frames=6 p.reordered_packets=55 pkts_received=78"
+                               " p.frames=6 pkts_received=78"
                                " bytes_received=" +
                                std::to_string(78 * ut20_video_hdr_len() + 2880 + 60 * 6) +
                                " partial_r=6");
@@ -352,7 +351,7 @@ TEST_P(St20RxOracleTest, LineCrossingPacketsPaddedLines) {
   for (int f = 0; f < 6; f++) ExpectImage(f, CrossingImage(f, 48));
   EXPECT_EQ(StatsOf(ctx_), "p.packets=78 p.bytes=" +
                                std::to_string(78 * ut20_video_hdr_len() + 2880 + 60 * 6) +
-                               " p.frames=6 p.reordered_packets=55 pkts_received=78"
+                               " p.frames=6 pkts_received=78"
                                " bytes_received=" +
                                std::to_string(78 * ut20_video_hdr_len() + 2880 + 60 * 6) +
                                " partial_r=6");
@@ -369,7 +368,7 @@ TEST_P(St20RxOracleTest, RetransmitBit) {
 
   EXPECT_EQ(DeliveriesOf(ctx_), Whole(0) + Whole(1) + Whole(2) + Whole(3));
   EXPECT_EQ(StatsOf(ctx_), "p.packets=33 p.bytes=" + Bytes(33) +
-                               " p.frames=4 p.reordered_packets=18 pkts_received=32"
+                               " p.frames=4 pkts_received=32"
                                " redundant=1 bytes_received=" +
                                Bytes(33) + " retransmit=5 partial_r=4");
   for (int f = 0; f < 4; f++) ExpectImage(f, Image(f, All()));
@@ -406,7 +405,7 @@ TEST_P(St20RxOracleTest, UserMetaPackets) {
                                     Whole(1, "pkts=8/8/0 meta=9") + Whole(2) +
                                     Whole(3, "pkts=8/8/0 meta=5"));
   EXPECT_EQ(StatsOf(ctx_),
-            "p.packets=36 p.bytes=3538 p.frames=4 p.err_packets=2 p.reordered_packets=18"
+            "p.packets=36 p.bytes=3538 p.frames=4 p.err_packets=2"
             " pkts_received=32 redundant=1 bytes_received=3538 user_meta=3"
             " user_meta_err=2 partial_r=4");
   ASSERT_EQ(ut20_delivery_count(ctx_), 4);
@@ -438,7 +437,7 @@ TEST_P(St20RxOracleTest, OutOfOrderAndDuplicatePackets) {
   EXPECT_EQ(DeliveriesOf(ctx_),
             Whole(0) + Whole(1, "pkts=8/11/0 meta=0") + Whole(2) + Whole(4) + Whole(5));
   EXPECT_EQ(StatsOf(ctx_), "p.packets=52 p.bytes=" + Bytes(52) +
-                               " p.frames=5 p.lost_packets=1 p.reordered_packets=33"
+                               " p.frames=5 p.lost_packets=1 p.reordered_packets=11"
                                " pkts_received=47 lost_packets=1 pkts_unrecovered=1"
                                " redundant=5 bytes_received=" +
                                Bytes(52) + " frames_incomplete=1 partial_r=5");
@@ -476,10 +475,10 @@ TEST_P(St20RxOracleTest, RedundantPorts) {
                 Whole(4, "pkts=8/4/4 meta=0")
                     .replace(Whole(4).find("status=0"), 8, "status=1"));
   EXPECT_EQ(StatsOf(ctx_), "p.packets=28 p.bytes=" + Bytes(28) +
-                               " p.frames=1 p.lost_packets=4 p.reordered_packets=5"
+                               " p.frames=1 p.lost_packets=4"
                                " r.packets=28 r.bytes=" +
                                Bytes(28) +
-                               " r.frames=2 r.lost_packets=12 r.reordered=9"
+                               " r.frames=2 r.lost_packets=12"
                                " pkts_received=40 lost_packets=16 redundant=16"
                                " bytes_received=" +
                                Bytes(56) + " partial_p=4 partial_r=3");
@@ -499,7 +498,7 @@ TEST_P(St20RxOracleTest, SliceMode) {
 
   EXPECT_EQ(DeliveriesOf(ctx_), Whole(0) + Whole(1) + Whole(2));
   EXPECT_EQ(StatsOf(ctx_), "p.packets=24 p.bytes=" + Bytes(24) +
-                               " p.frames=3 p.reordered_packets=12 pkts_received=24"
+                               " p.frames=3 p.reordered_packets=2 pkts_received=24"
                                " bytes_received=" +
                                Bytes(24) +
                                " slices_received=11 slice_merged=1 partial_r=3");
@@ -530,7 +529,7 @@ TEST_P(St20RxOracleTest, UserFrameCallback) {
             "[rtp=1000 status=0 " + frame_tail + "[rtp=4003 status=0 " + frame_tail);
   const std::string total = std::to_string(26 * ut20_video_hdr_len() + 960 + 20 * 6);
   EXPECT_EQ(StatsOf(ctx_), "p.packets=26 p.bytes=" + total +
-                               " p.frames=2 p.reordered_packets=11 pkts_received=26"
+                               " p.frames=2 pkts_received=26"
                                " bytes_received=" +
                                total + " partial_r=2");
   /* one call per line a packet carries, the payload of the line in it */
@@ -614,7 +613,7 @@ TEST_P(St20RxOracleTest, RtcpRxSeesEveryPacketBeforeTheHandler) {
   EXPECT_EQ(DeliveriesOf(ctx_), Whole(0));
   EXPECT_EQ(StatsOf(ctx_), "p.packets=22 p.bytes=" + Bytes(22) +
                                " p.frames=1 p.err_packets=1 p.lost_packets=1"
-                               " p.reordered_packets=10 pkts_received=22 lost_packets=1"
+                               " pkts_received=22 lost_packets=1"
                                " pkts_unrecovered=1 wrong_pt=1 bytes_received=" +
                                Bytes(22) + " frames_incomplete=1 partial_r=1");
   ut20_ctx_disable_rtcp_rx(ctx_, MTL_SESSION_PORT_P);
@@ -677,7 +676,7 @@ TEST_P(St20RxOracleTest, RtpLevelSession) {
 
   EXPECT_EQ(StatsOf(ctx_), "p.packets=23 p.bytes=" + Bytes(23) +
                                " p.frames=3 p.err_packets=1 p.lost_packets=1"
-                               " p.reordered_packets=6 pkts_received=23 lost_packets=1"
+                               " pkts_received=23 lost_packets=1"
                                " wrong_pt=1 bytes_received=" +
                                Bytes(23));
 }
@@ -695,6 +694,6 @@ TEST_P(St20RxOracleTest, St22Frames) {
   EXPECT_EQ(ut20_st22_last_frame_size(ctx_), 3000u);
   EXPECT_EQ(ut20_st22_last_frame_hash(ctx_), ut20_fnv1a_hash(last.data(), last.size()));
   EXPECT_EQ(StatsOf(ctx_),
-            "p.packets=36 p.bytes=38088 p.frames=12 p.reordered_packets=11"
+            "p.packets=36 p.bytes=38088 p.frames=12"
             " pkts_received=36 bytes_received=38088");
 }
