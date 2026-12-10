@@ -12,7 +12,6 @@
 
 #include <string>
 
-#include "common/ut_known_bug.h"
 #include "mtl_sch_api.h"
 #include "session/st20_tx_harness.h"
 #include "st2110/st_err.h"
@@ -113,12 +112,9 @@ TEST_P(St20TxFrameBeginTest, UnmeasuredAppCallIsNotTimed) {
   EXPECT_EQ(0u, run(UT_TXV_BEGIN_OK, 1).max_next_frame_us);
 }
 
-/* An app frame index past the session's frames must be refused like a frame in use.
- * Bug: tv_st20_frame_begin() and tv_st22_frame_begin() index s->st20_frames[] with the
- * app's next_frame_idx unchecked, so they take the free frame the harness puts past the
- * session's one. ASan sees nothing: the read stays inside the harness's frames. */
+/* An app frame index past the session's frames is refused like a frame in use, and the
+ * free frame the harness puts past them is not taken: ASan cannot see that read. */
 TEST_P(St20TxFrameBeginTest, FrameIndexOutOfRangeIsRefused) {
-  UT_KNOWN_BUG("the frame begin takes the app's frame index unchecked");
   ut_txv_begin_out out = run(UT_TXV_BEGIN_BAD_IDX, 1);
   EXPECT_EQ(MTL_TASKLET_ALL_DONE, out.visit_ret);
   EXPECT_EQ(-GetParam().in_use, out.ret_code);
