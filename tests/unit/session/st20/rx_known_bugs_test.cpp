@@ -95,11 +95,9 @@ TEST_F(St20RxKnownBugTest, SinglePortSessionHasNoPartialFramesOnR) {
   EXPECT_EQ(ut20_stat_frames_partial(ctx_, MTL_SESSION_PORT_R), 0u);
 }
 
-/* Bug: the header split handler counts the row_length the header declares, not what
- * the nic split off, so a short packet completes the frame with the stale bytes of
- * the frame before it. The st20 handler drops such a packet as wrong_len. */
+/* A header split packet shorter than its header declares would complete the frame with
+ * the stale bytes of the frame before it; it drops as wrong_len, as in st20. */
 TEST_F(St20RxKnownBugTest, HeaderSplitPayloadShorterThanDeclaredIsDropped) {
-  UT_KNOWN_BUG("header split counts the declared row length, not the split payload");
   Create(1, 2);
   ASSERT_EQ(ut20_ctx_enable_hdr_split(ctx_, 2, true), 0);
   ut20_pkt p = {};

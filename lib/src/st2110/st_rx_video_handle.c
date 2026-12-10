@@ -1751,6 +1751,23 @@ static __rte_always_inline int rv_hdr_split_pkt_find_slot(
   return RV_PKT_NEXT;
 }
 
+/* drops a pkt whose payload is not the length its header declares, as st20 does */
+static __rte_always_inline int rv_hdr_split_pkt_check_payload(
+    struct st_rx_video_session_impl* s, struct rv_pkt* pkt) {
+  size_t payload_length = pkt->line1_length;
+  size_t pkt_payload_len = pkt->mbuf->pkt_len - sizeof(struct st_rfc4175_video_hdr);
+  if (pkt->extra_rtp) {
+    payload_length += __builtin_bswap16(pkt->extra_rtp->row_length);
+    pkt_payload_len -= sizeof(*pkt->extra_rtp);
+  }
+  if (pkt_payload_len != payload_length) {
+    s->port_user_stats.stat_pkts_wrong_len_dropped++;
+    return -EIO;
+  }
+  pkt->payload_length = payload_length;
+  return RV_PKT_NEXT;
+}
+
 static __rte_always_inline int rv_hdr_split_pkt_find_idx(
     struct st_rx_video_session_impl* s, struct rv_pkt* pkt) {
   enum mtl_session_port s_port = pkt->s_port;
@@ -1795,8 +1812,7 @@ static __rte_always_inline int rv_hdr_split_pkt_check_offset(
   /* calculate offset */
   uint32_t offset = (pkt->line1_number * s->ops.width + pkt->line1_offset) /
                     s->st20_pg.coverage * s->st20_pg.size;
-  size_t payload_length = pkt->line1_length;
-  if (pkt->extra_rtp) payload_length += __builtin_bswap16(pkt->extra_rtp->row_length);
+  size_t payload_length = pkt->payload_length;
   if ((offset + payload_length) > s->st20_frame_size) {
     dbg("%s(%d,%d): invalid offset %u frame size %" PRIu64 "\n", __func__, s->idx,
         pkt->s_port, offset, s->st20_frame_size);
@@ -1808,7 +1824,6 @@ static __rte_always_inline int rv_hdr_split_pkt_check_offset(
     return -EIO;
   }
   pkt->offset = offset;
-  pkt->payload_length = payload_length;
   return RV_PKT_NEXT;
 }
 
@@ -1968,6 +1983,7 @@ static const struct rv_kind_ops rv_hdr_split_ops = {
     .parse = rv_hdr_split_pkt_parse,
     .check_hdr = rv_hdr_split_pkt_check_hdr,
     .find_slot = rv_hdr_split_pkt_find_slot,
+    .check_payload = rv_hdr_split_pkt_check_payload,
     .find_idx = rv_hdr_split_pkt_find_idx,
     .place = rv_hdr_split_pkt_place,
     .account = rv_hdr_split_pkt_account,
