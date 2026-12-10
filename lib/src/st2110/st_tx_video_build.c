@@ -1490,8 +1490,27 @@ static __rte_always_inline void tv_st20_frame_end(struct mtl_main_impl* impl,
   tv_frame_end(impl, s, send_r);
 }
 
+/* gives back the bulk whose pkt at failed found no copy chain mbuf, and steps the session
+ * back to the bulk's first pkt, which the next visit builds again */
+static __rte_noinline int tv_st20_bulk_drop(struct st_tx_video_session_impl* s,
+                                            struct tv_bulk* b, struct rte_mbuf** failed) {
+  unsigned int bulk = b->n;
+  unsigned int i = (unsigned int)(failed - b->pkts);
+
+  rte_pktmbuf_free_bulk(b->pkts, bulk);
+  rte_pktmbuf_free_bulk(&b->pkts_chain[i + 1], bulk - i - 1);
+  if (b->send_r) {
+    rte_pktmbuf_free_bulk(b->pkts_r, bulk);
+    s->port_user_stats.common.port[MTL_SESSION_PORT_R].build -= i;
+  }
+  s->port_user_stats.common.port[MTL_SESSION_PORT_P].build -= i;
+  s->st20_pkt_idx -= (int)i;
+  s->st20_seq_id -= i + 1;
+  return -STI_FRAME_PKT_ALLOC_COPY_FAIL;
+}
+
 /* builds, stamps and counts the bulk's st20 pkts on each leg (stats); past the frame,
- * dummies */
+ * dummies. 0, or -STI_FRAME_PKT_ALLOC_COPY_FAIL with the bulk given back */
 static __rte_always_inline int tv_st20_build_pkts(struct mtl_main_impl* impl,
                                                   struct st_tx_video_session_impl* s,
                                                   struct tv_bulk* b) {
@@ -1518,8 +1537,8 @@ static __rte_always_inline int tv_st20_build_pkts(struct mtl_main_impl* impl,
     } else {
       if (s->tx_no_chain)
         tv_build_st20(s, pkts[i]);
-      else
-        tv_build_st20_chain(s, pkts[i], pkts_chain[i]);
+      else if (unlikely(tv_build_st20_chain(s, pkts[i], pkts_chain[i]) < 0))
+        return tv_st20_bulk_drop(s, b, &pkts[i]);
       st_tx_mbuf_set_idx(pkts[i], s->st20_pkt_idx);
       s->port_user_stats.common.port[MTL_SESSION_PORT_P].build++;
     }
