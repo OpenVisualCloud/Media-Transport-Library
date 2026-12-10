@@ -86,6 +86,27 @@ TEST_F(St20TxSessionVisitTest, TsnPortWithDeprecatedTxSessionsMaxAsksForItsQueue
   EXPECT_TRUE(out.txq_requested);
 }
 
+/* Explicit RL cannot pace variable-size ST22 frames: attach must fail with -EINVAL
+ * before taking a queue instead of silently switching the session to TSC. */
+TEST_F(St20TxSessionVisitTest, ExplicitRlSt22FrameFailsAttachInsteadOfSilentTsc) {
+  ut_txv_attach_out out;
+  ut_txv_set_attach_pacing(ctx_, UT_TXV_PACING_RL, 1, 0, UT_TXV_PACING_RL);
+  ASSERT_EQ(0, ut_txv_attach_select(ctx_, UT_TXV_ATTACH_ST22_FRAME, &out));
+  EXPECT_EQ(-EINVAL, out.ret);
+  EXPECT_FALSE(out.txq_requested);
+}
+
+/* A 2022-7 session whose P and R ports have mismatched pacing ways must fail attach
+ * instead of silently dropping both legs to TSC. */
+TEST_F(St20TxSessionVisitTest, RedundantMismatchedPacingFailsAttach) {
+  ut_txv_attach_out out;
+  ut_txv_set_user_pacing_way(ctx_, UT_TXV_PACING_TSN);
+  ASSERT_EQ(0, ut_txv_attach_select_redundant(ctx_, UT_TXV_PACING_TSN, UT_TXV_PACING_TSC,
+                                              &out));
+  EXPECT_EQ(-EINVAL, out.ret);
+  EXPECT_FALSE(out.txq_requested);
+}
+
 /* a leg whose RL training fails falls back to TSC, and then both legs do: their
  * transmitters read every pkt's stamps, so the builder must stamp mid-frame pkts too */
 TEST_F(St20TxSessionVisitTest, RlTrainingFailureOnOneLegStampsEveryPkt) {

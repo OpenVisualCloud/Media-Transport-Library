@@ -117,6 +117,21 @@ int ut_mtl_params_check_flags(uint64_t flags) {
   return mt_user_params_check(&p);
 }
 
+int ut_mtl_params_check_pacing(int num_ports, int pacing, const uint16_t* tx_queues_cnt) {
+  struct mtl_init_params p;
+
+  memset(&p, 0, sizeof(p));
+  p.num_ports = num_ports;
+  p.pacing = (enum st21_tx_pacing_way)pacing;
+  for (int i = 0; i < num_ports && i < MTL_PORT_MAX; i++) {
+    snprintf(p.port[i], MTL_PORT_MAX_LEN, "0000:af:01.%d", i);
+    p.sip_addr[i][0] = 192;
+    p.sip_addr[i][3] = (uint8_t)(i + 1);
+    if (tx_queues_cnt) p.tx_queues_cnt[i] = tx_queues_cnt[i];
+  }
+  return mt_user_params_check(&p);
+}
+
 bool ut_mtl_spr_tuning(uint64_t flags) {
   struct mtl_main_impl* impl = calloc(1, sizeof(*impl));
   bool spr_tuning;

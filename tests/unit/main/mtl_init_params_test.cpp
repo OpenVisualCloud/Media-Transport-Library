@@ -27,3 +27,10 @@ TEST(MtlInitParams, EitherSprTuningFlagAloneIsAccepted) {
   EXPECT_EQ(ut_mtl_params_check_flags(MTL_FLAG_SPR_TUNING_ON), 0);
   EXPECT_EQ(ut_mtl_params_check_flags(MTL_FLAG_SPR_TUNING_OFF), 0);
 }
+
+/* Requesting TSN pacing when no port requests any TX queue must fail parameter check,
+ * instead of silently turning every port into TSC. */
+TEST(MtlInitParams, TsnWithNoTxQueuesOnAnyPortIsRejected) {
+  const uint16_t no_txq[2] = {0, 0};
+  EXPECT_LT(ut_mtl_params_check_pacing(2, ST21_TX_PACING_WAY_TSN, no_txq), 0);
+}

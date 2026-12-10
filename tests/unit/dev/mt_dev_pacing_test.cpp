@@ -148,3 +148,57 @@ TEST_F(MtDevPacingTest, RlRxOnlyPortKeepsRl) {
   EXPECT_EQ(ut_dev_if_pacing_way(ctx_, MTL_PORT_P, ST21_TX_PACING_WAY_RL),
             ST21_TX_PACING_WAY_RL);
 }
+
+/* Explicit TSN or RL with MTL_FLAG_SHARED_TX_QUEUE must fail init, not switch to TSC. */
+TEST_F(MtDevPacingTest, SharedTxqWithExplicitTsnReturnsError) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_TSN);
+  ut_dev_set_tsn_features(ctx_, true, true);
+  ut_dev_set_user_flags(ctx_, MTL_FLAG_PTP_ENABLE | MTL_FLAG_SHARED_TX_QUEUE);
+
+  EXPECT_LT(ut_dev_init_pacing(ctx_), 0);
+}
+
+TEST_F(MtDevPacingTest, SharedTxqWithExplicitRlReturnsError) {
+  ut_dev_set_pacing_port(ctx_, true, ST21_TX_PACING_WAY_RL);
+  ut_dev_set_shared_txq(ctx_);
+
+  EXPECT_LT(ut_dev_init_pacing(ctx_), 0);
+}
+
+/* Explicit RL whose queue rate-limit fails in mt_dev_get_tx_queue() must fail queue
+ * allocation and keep RL instead of silently switching the port to TSC. */
+TEST_F(MtDevPacingTest, ExplicitRlQueueRateLimitFailureReturnsNullAndKeepsRl) {
+  ut_dev_set_pacing_port(ctx_, true, ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  ut_dev_fail_tm_commit(ctx_, -EIO);
+
+  EXPECT_FALSE(ut_dev_get_tx_queue_bps(ctx_, 100000000u));
+  EXPECT_EQ(ut_dev_pacing_way(ctx_), ST21_TX_PACING_WAY_RL);
+}
+
+/* Explicit PTP pacing requires PHC-synced built-in PTP, not software or TSC time. */
+TEST_F(MtDevPacingTest, ExplicitPtpWithoutPtpServiceReturnsError) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_PTP);
+  ut_dev_set_tsn_features(ctx_, false, false);
+  ut_dev_set_user_flags(ctx_, 0);
+
+  EXPECT_LT(ut_dev_init_pacing(ctx_), 0);
+}
+
+TEST_F(MtDevPacingTest, ExplicitPtpWithTscPtpSourceReturnsError) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_PTP);
+  ut_dev_set_tsn_features(ctx_, false, true);
+  ut_dev_set_user_flags(ctx_, MTL_FLAG_PTP_ENABLE | MTL_FLAG_PTP_SOURCE_TSC);
+
+  EXPECT_LT(ut_dev_init_pacing(ctx_), 0);
+}
+
+/* Explicit TSN must fail init when hardware timesync did not come up (PHC read failed),
+ * instead of letting PTP fall back to software time against a hardware PHC. */
+TEST_F(MtDevPacingTest, ExplicitTsnWithoutTimesyncReturnsError) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_TSN);
+  ut_dev_set_tsn_features(ctx_, true, false);
+  ut_dev_set_user_flags(ctx_, MTL_FLAG_PTP_ENABLE);
+
+  EXPECT_LT(ut_dev_init_pacing(ctx_), 0);
+}

@@ -76,6 +76,9 @@ struct ut_txa30_ctx {
   uint16_t pipe_stale_at_up[MTL_SESSION_PORT_MAX];
   uint64_t pipe_last_accept_ns[MTL_SESSION_PORT_MAX];
   uint64_t pipe_min_gap_ns[MTL_SESSION_PORT_MAX];
+
+  bool attach_probe;
+  int attach_txq_calls;
 };
 
 /* ── mocked time sources ──────────────────────────────────────────────── */
@@ -150,8 +153,12 @@ static void ut_txa30_sleep_us(unsigned int us) {
  * a second time in the same UnitTest binary. */
 static uint16_t ut_txa30_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf** tx_pkts,
                                    uint16_t nb_pkts);
+static struct mt_txq_entry* ut_txa30_txq_get(struct mtl_main_impl* impl,
+                                             enum mtl_port port,
+                                             struct mt_txq_flow* flow);
 
 #define mt_get_tsc ut_txa30_tsc_time_fn
+#define mt_txq_get ut_txa30_txq_get
 #define mt_txq_burst ut_txa30_txq_burst
 #define mt_txq_burst_busy ut_txa30_txq_burst_busy
 #define mt_sleep_us ut_txa30_sleep_us
@@ -166,7 +173,20 @@ static uint16_t ut_txa30_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf**
 #undef st_audio_transmitter_uinit
 #undef st_audio_transmitter_init
 #undef mt_txq_burst
+#undef mt_txq_get
 #undef mt_get_tsc
+
+static struct mt_txq_entry* ut_txa30_txq_get(struct mtl_main_impl* impl,
+                                             enum mtl_port port,
+                                             struct mt_txq_flow* flow) {
+  struct ut_txa30_ctx* ctx = ut_txa30_active_ctx;
+
+  if (ctx && ctx->attach_probe) {
+    ctx->attach_txq_calls++;
+    return NULL;
+  }
+  return mt_txq_get(impl, port, flow);
+}
 
 static uint16_t ut_txa30_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf** tx_pkts,
                                    uint16_t nb_pkts) {
@@ -887,5 +907,41 @@ out:
   rte_pktmbuf_free(rl_port->pad);
   rl_port->pad = NULL;
   rte_mempool_free(pool);
+  return ret;
+}
+
+int ut_txa30_attach_pacing(ut_txa30_ctx* ctx, enum st30_tx_pacing_way ops_pacing,
+                           enum st30_ptime ptime, bool port_rl, bool* txq_requested,
+                           enum st30_tx_pacing_way* chosen) {
+  struct st30_tx_ops ops;
+  struct st_tx_audio_session_impl* s = &ctx->session;
+
+  memset(&ops, 0, sizeof(ops));
+  ctx->impl.user_para.num_ports = 1;
+  (void)snprintf(ctx->impl.user_para.port[MTL_PORT_P], MTL_PORT_MAX_LEN, "ut_txa30_p0");
+  ctx->impl.inf[MTL_PORT_P].tx_pacing_way =
+      port_rl ? ST21_TX_PACING_WAY_RL : ST21_TX_PACING_WAY_TSC;
+
+  ops.num_port = 1;
+  (void)snprintf(ops.port[MTL_SESSION_PORT_P], MTL_PORT_MAX_LEN, "ut_txa30_p0");
+  ops.type = ST30_TYPE_FRAME_LEVEL;
+  ops.fmt = ST30_FMT_PCM24;
+  ops.channel = 2;
+  ops.sampling = ST30_SAMPLING_48K;
+  ops.ptime = ptime;
+  ops.pacing_way = ops_pacing;
+  ops.framebuff_cnt = 2;
+  ops.framebuff_size = 1280;
+  ops.get_next_frame = ut_txa30_get_next_frame;
+  ops.notify_frame_done = ut_txa30_notify_frame_done;
+  ops.priv = ctx;
+
+  ctx->attach_probe = true;
+  ctx->attach_txq_calls = 0;
+  ut_txa30_active_ctx = ctx;
+  int ret = tx_audio_session_attach(&ctx->impl, &ctx->mgr, s, &ops);
+  ctx->attach_probe = false;
+  if (txq_requested) *txq_requested = ctx->attach_txq_calls > 0;
+  if (chosen) *chosen = s->tx_pacing_way;
   return ret;
 }

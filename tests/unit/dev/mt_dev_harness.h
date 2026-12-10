@@ -172,6 +172,11 @@ void ut_dev_enable_rxtx_simd_512(ut_dev_ctx* ctx);
 
 void ut_dev_set_pacing_port(ut_dev_ctx* ctx, bool iavf, enum st21_tx_pacing_way pacing);
 void ut_dev_set_shared_txq(ut_dev_ctx* ctx);
+void ut_dev_set_user_flags(ut_dev_ctx* ctx, uint64_t flags);
+void ut_dev_set_tsn_features(ut_dev_ctx* ctx, bool launch_time, bool timesync);
+/** Calls mt_dev_get_tx_queue() on port P with bytes_per_sec; returns true if allocated.
+ */
+bool ut_dev_get_tx_queue_bps(ut_dev_ctx* ctx, uint64_t bytes_per_sec);
 void ut_dev_set_tx_queues_cnt(ut_dev_ctx* ctx, enum mtl_port port, uint16_t cnt);
 void ut_dev_set_tx_sessions_cnt_max(ut_dev_ctx* ctx, uint16_t cnt);
 /** The pacing mt_dev_if_init() gives port when the user asks for pacing. */

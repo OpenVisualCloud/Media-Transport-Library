@@ -971,6 +971,39 @@ void ut_dev_set_shared_txq(ut_dev_ctx* ctx) {
   ctx->impl.user_para.flags |= MTL_FLAG_SHARED_TX_QUEUE;
 }
 
+void ut_dev_set_user_flags(ut_dev_ctx* ctx, uint64_t flags) {
+  ctx->impl.user_para.flags = flags;
+}
+
+void ut_dev_set_tsn_features(ut_dev_ctx* ctx, bool launch_time, bool timesync) {
+  struct mt_interface* inf = &ctx->impl.inf[MTL_PORT_P];
+
+  if (launch_time)
+    inf->feature |= MT_IF_FEATURE_TX_OFFLOAD_SEND_ON_TIMESTAMP;
+  else
+    inf->feature &= ~MT_IF_FEATURE_TX_OFFLOAD_SEND_ON_TIMESTAMP;
+
+  if (timesync)
+    inf->feature |= MT_IF_FEATURE_TIMESYNC;
+  else
+    inf->feature &= ~MT_IF_FEATURE_TIMESYNC;
+}
+
+bool ut_dev_get_tx_queue_bps(ut_dev_ctx* ctx, uint64_t bytes_per_sec) {
+  struct mt_interface* inf = &ctx->impl.inf[MTL_PORT_P];
+  struct mt_txq_flow flow;
+  struct mt_tx_queue* txq;
+
+  mt_pthread_mutex_init(&inf->tx_queues_mutex, NULL);
+  memset(&flow, 0, sizeof(flow));
+  flow.bytes_per_sec = bytes_per_sec;
+  ut_active_ctx = ctx;
+  txq = mt_dev_get_tx_queue(&ctx->impl, MTL_PORT_P, &flow);
+  if (txq) txq->active = false;
+  mt_pthread_mutex_destroy(&inf->tx_queues_mutex);
+  return txq != NULL;
+}
+
 void ut_dev_set_tx_queues_cnt(ut_dev_ctx* ctx, enum mtl_port port, uint16_t cnt) {
   ctx->impl.user_para.tx_queues_cnt[port] = cnt;
 }

@@ -29,6 +29,10 @@ bool ut_mtl_init_fails_with_num_ports(int num_ports);
  * inits the device. Returns 0 or the error. */
 int ut_mtl_params_check_flags(uint64_t flags);
 
+/* Check the parameters of num_ports valid DPDK ports with pacing and per-port TX queue
+ * counts (0 for every port when tx_queues_cnt is NULL). Returns 0 or the error. */
+int ut_mtl_params_check_pacing(int num_ports, int pacing, const uint16_t* tx_queues_cnt);
+
 /* Whether mtl_init() turns the Sapphire Rapids tuning on for flags on this host. */
 bool ut_mtl_spr_tuning(uint64_t flags);
 
