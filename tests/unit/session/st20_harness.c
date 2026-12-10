@@ -440,6 +440,7 @@ ut20_test_ctx* ut20_ctx_create_geom(int num_port, int pkts_per_frame) {
 
   s->frame_time = 33333333.0;
   s->frame_time_sampling = 3003.0;
+  s->restart_gap = (uint32_t)(ST_RX_VIDEO_RESTART_FRAMES * s->frame_time_sampling);
 
   s->slot_max = (num_port > 1) ? 2 : 1;
   for (int i = 0; i < ST_VIDEO_RX_REC_NUM_OFO; i++) {
@@ -1141,6 +1142,7 @@ int ut20_ctx_set_fps(ut20_test_ctx* ctx, enum st_fps fps) {
   s->ops.fps = fps;
   s->frame_time = (double)NS_PER_S * fps_tm.den / fps_tm.mul;
   s->frame_time_sampling = (double)fps_tm.sampling_clock_rate * fps_tm.den / fps_tm.mul;
+  rv_init_restart_gap(s, &fps_tm);
   return 0;
 }
 

@@ -17,6 +17,10 @@
 /* Number of slots for redundant support */
 #define ST_RX_VIDEO_REDUNDANT_SLOT_NUM 2
 
+/* frames behind every slot past which a pkt is far, a restart candidate, not a late one:
+ * a step back within it heals in that time as the stream passes its old frames */
+#define ST_RX_VIDEO_RESTART_FRAMES 3
+
 #define ST_RV_TP_TSC_SYNC_MS (100) /* sync tsc with ptp period(ms) */
 #define ST_RV_TP_TSC_SYNC_NS (ST_RV_TP_TSC_SYNC_MS * 1000 * 1000)
 

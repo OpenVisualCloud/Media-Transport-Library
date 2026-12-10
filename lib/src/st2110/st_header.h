@@ -811,9 +811,7 @@ struct st_rx_video_session_impl {
   /* rtp info */
   struct rte_ring* rtps_ring;
 
-  /* Redundant packet threshold guard: Accept packets after error threshold
-   * to prevent deadlock when streams reset or have large timestamp jumps.
-   * Handles edge case of 2^31 timestamp wraparound (highly unlikely). */
+  /* delivered frames' pkts in a row per port; at the threshold a late pkt is taken */
   int redundant_error_cnt[MTL_SESSION_PORT_MAX];
 
   /* record two frames in case pkts out of order within marker */
@@ -888,6 +886,11 @@ struct st_rx_video_session_impl {
    * "(sustained Nx)" suffix. Reset on any clean interval. */
   uint32_t stat_consecutive_busy_intervals;
   struct mt_stat_u64 stat_time;
+
+  /* last, to keep the layout of the fields the pkts use */
+  int64_t restart_tmstamp;    /* the kept far pkt's, -1 for none */
+  uint64_t restart_slot_pkts; /* pkts received or redundant when it was kept */
+  uint32_t restart_gap;       /* rtp ticks behind every slot past which a pkt is far */
 };
 
 struct st_rx_video_sessions_mgr {

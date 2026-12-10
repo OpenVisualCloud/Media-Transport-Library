@@ -1166,6 +1166,7 @@ static void rv_session_reset(struct st_rx_video_session_impl* s,
     s->redundant_error_cnt[i] = 0;
     s->in_continuous_burst[i] = false;
   }
+  s->restart_tmstamp = -1;
 
   rte_atomic32_set(&s->stat_frames_received, 0);
   rte_atomic32_set(&s->cbs_incomplete_frame_cnt, 0);
@@ -1239,6 +1240,12 @@ static int rv_init_fb_layout(struct st_rx_video_session_impl* s,
   return 0;
 }
 
+static void rv_init_restart_gap(struct st_rx_video_session_impl* s,
+                                const struct st_fps_timing* fps_tm) {
+  s->restart_gap = (uint32_t)((uint64_t)ST_RX_VIDEO_RESTART_FRAMES *
+                              fps_tm->sampling_clock_rate * fps_tm->den / fps_tm->mul);
+}
+
 /* the pgroup, the frame time, the sizes of line, slice and frame, and an estimated trs */
 static int rv_init_format(struct st_rx_video_session_impl* s, struct st20_rx_ops* ops,
                           struct st22_rx_ops* st22_ops) {
@@ -1259,6 +1266,7 @@ static int rv_init_format(struct st_rx_video_session_impl* s, struct st20_rx_ops
 
   s->frame_time = (double)1000000000.0 * fps_tm.den / fps_tm.mul;
   s->frame_time_sampling = (double)(fps_tm.sampling_clock_rate) * fps_tm.den / fps_tm.mul;
+  rv_init_restart_gap(s, &fps_tm);
   ret = rv_init_fb_layout(s, ops);
   if (ret < 0) return ret;
   s->slice_lines = ops->slice_lines;
@@ -1431,6 +1439,7 @@ static int rv_detect_apply(struct st_rx_video_session_impl* s,
   struct st20_rx_ops* ops = &s->ops;
   struct st_rx_video_detector* detector = &s->detector;
   struct st20_detect_meta* meta = &detector->meta;
+  struct st_fps_timing fps_tm;
   int ret;
 
   ops->width = meta->width;
@@ -1438,6 +1447,7 @@ static int rv_detect_apply(struct st_rx_video_session_impl* s,
   ops->fps = meta->fps;
   ops->packing = meta->packing;
   ops->interlaced = meta->interlaced;
+  if (st_get_fps_timing(ops->fps, &fps_tm) == 0) rv_init_restart_gap(s, &fps_tm);
   if (ops->notify_detected && (ops->flags & ST20_RX_FLAG_AUTO_DETECT)) {
     struct st20_detect_reply reply = {0};
     ret = ops->notify_detected(ops->priv, meta, &reply);
