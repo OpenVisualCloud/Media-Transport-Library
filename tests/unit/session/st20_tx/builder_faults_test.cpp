@@ -11,7 +11,9 @@
 #include <string>
 #include <vector>
 
+#include "common/ut_known_bug.h"
 #include "session/st20_tx_harness.h"
+#include "st2110/st_err.h"
 
 namespace {
 
@@ -27,6 +29,58 @@ class St20TxBuilderFaultsTest : public ::testing::Test {
   }
   ut_txv_ctx* ctx_ = nullptr;
 };
+
+/* the R pkt of the third app pkt of a bulk fails to allocate: the burst ends, counts no
+ * pkt built and gives every mbuf back, the bulk's app pkts and the R pkts built so far.
+ * Bug: tv_rtp_build_pkts() counts the pkts built before i, frees all of pkts[] and
+ * pkts_r[] up to bulk, entries past i unset, and leaks the app pkts past i. */
+TEST_F(St20TxBuilderFaultsTest, RtpCopyRedundantAllocFailureGivesEveryMbufBack) {
+  UT_KNOWN_BUG("a failed R alloc in copy-mode rtp frees unset entries, leaks app pkts");
+  ut_txv_pool_out out;
+  ASSERT_EQ(0, ut_txv_run_rtp_r_alloc_fail(ctx_, 2, &out));
+  EXPECT_EQ(-STI_RTP_PKT_ALLOC_FAIL, out.ret_code);
+  EXPECT_EQ(0u, ut_txv_stat_port_build(ctx_));
+  EXPECT_EQ(0u, ut_txv_stat_port_r_build(ctx_));
+  EXPECT_EQ(0u, out.unset_frees);
+  EXPECT_EQ(out.app_total, out.app_free_after);
+  EXPECT_EQ(out.r_total, out.r_free_after);
+}
+
+class St20TxBuilderCopyChainTest : public St20TxBuilderFaultsTest,
+                                   public ::testing::WithParamInterface<int> {};
+
+/* a chained st20 pkt that crosses a padded line copies its payload into a copy chain
+ * mbuf; once that pool is empty, the pkt must not go out with its headers only, and its
+ * R leg must not share a payload segment it does not have.
+ * Bug: tv_build_st20_chain() returns -ENOMEM with the pkt unchained and its ip/udp
+ * lengths unset, tv_st20_build_pkts() ignores it and enqueues the pkt: one port sends a
+ * 68-byte pkt with ip total_length 0; with two ports st_tx_share_chain() takes a ref on
+ * the NULL payload segment, which the harness skips instead of crashing. */
+TEST_P(St20TxBuilderCopyChainTest, CopyChainExhaustionSendsNoTruncatedPkt) {
+  UT_KNOWN_BUG("an empty copy chain pool sends an st20 pkt without payload or lengths");
+  ut_txv_oracle_cfg c = {};
+  ut_txv_oracle_out out = {};
+  c.kind = UT_TXV_ORACLE_FRAME;
+  c.packing = ST20_PACKING_BPM;
+  c.fmt = ST20_FMT_YUV_422_10BIT;
+  c.width = 1920;
+  c.height = 8;
+  c.line_pad = 64;
+  c.num_port = GetParam();
+  ut_txv_set_oracle_copy_mbufs(ctx_, 1);
+  ut_txv_oracle_run(ctx_, &c, &out);
+  for (int port = 0; port < c.num_port; port++) {
+    for (uint32_t i = 0; i < out.n[port]; i++) {
+      const ut_txv_oracle_pkt& p = out.pkt[port][i];
+      /* ipv4 total_length, big endian, after the 14-byte eth hdr */
+      uint16_t ip_len = (uint16_t)(p.data[16] << 8 | p.data[17]);
+      EXPECT_EQ(p.len - 14, ip_len) << "port " << port << " pkt " << i;
+    }
+  }
+  ut_txv_oracle_release(&out);
+}
+
+INSTANTIATE_TEST_SUITE_P(Ports, St20TxBuilderCopyChainTest, ::testing::Values(1, 2));
 
 struct RefuseCase {
   const char* name;

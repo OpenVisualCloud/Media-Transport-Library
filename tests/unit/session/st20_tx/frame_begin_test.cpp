@@ -2,8 +2,8 @@
  * Copyright(c) 2026 Intel Corporation
  *
  * Pins the frame begin of the st20 and st22 frame-level builders: what a builder visit
- * reports and counts when the app has no frame, hands over one still in use or one whose
- * meta is too large, and when it hands over a good one.
+ * reports and counts when the app has no frame, hands over one still in use, one past
+ * the session's frames or one whose meta is too large, and when it hands over a good one.
  *
  * Run: ./build_unit/tests/unit/UnitTest --gtest_filter='*St20TxFrameBegin*'
  */
@@ -12,6 +12,7 @@
 
 #include <string>
 
+#include "common/ut_known_bug.h"
 #include "mtl_sch_api.h"
 #include "session/st20_tx_harness.h"
 #include "st2110/st_err.h"
@@ -110,6 +111,20 @@ TEST_P(St20TxFrameBeginTest, MeasuredAppCallKeepsItsDuration) {
 TEST_P(St20TxFrameBeginTest, UnmeasuredAppCallIsNotTimed) {
   ut_txv_set_time_measure(ctx_, false, 7000);
   EXPECT_EQ(0u, run(UT_TXV_BEGIN_OK, 1).max_next_frame_us);
+}
+
+/* An app frame index past the session's frames must be refused like a frame in use.
+ * Bug: tv_st20_frame_begin() and tv_st22_frame_begin() index s->st20_frames[] with the
+ * app's next_frame_idx unchecked, so they take the free frame the harness puts past the
+ * session's one. ASan sees nothing: the read stays inside the harness's frames. */
+TEST_P(St20TxFrameBeginTest, FrameIndexOutOfRangeIsRefused) {
+  UT_KNOWN_BUG("the frame begin takes the app's frame index unchecked");
+  ut_txv_begin_out out = run(UT_TXV_BEGIN_BAD_IDX, 1);
+  EXPECT_EQ(MTL_TASKLET_ALL_DONE, out.visit_ret);
+  EXPECT_EQ(-GetParam().in_use, out.ret_code);
+  EXPECT_EQ(0, out.past_refcnt);
+  EXPECT_FALSE(out.sending);
+  EXPECT_EQ(0, out.done_calls);
 }
 
 INSTANTIATE_TEST_SUITE_P(Formats, St20TxFrameBeginTest, ::testing::ValuesIn(kFormats),

@@ -217,12 +217,14 @@ enum ut_txv_begin_app {
   UT_TXV_BEGIN_BUSY,     /* get_next_frame() fails */
   UT_TXV_BEGIN_IN_USE,   /* frame 0 is still referenced */
   UT_TXV_BEGIN_BAD_META, /* st20 user meta or st22 codestream larger than allowed */
+  UT_TXV_BEGIN_BAD_IDX,  /* a frame index the session does not have */
 };
 struct ut_txv_begin_out {
-  int visit_ret; /* the builder tasklet's return at the last visit */
-  int ret_code;  /* stat_build_ret_code */
-  bool sending;  /* the session builds the frame */
-  int refcnt;    /* of frame 0 */
+  int visit_ret;   /* the builder tasklet's return at the last visit */
+  int ret_code;    /* stat_build_ret_code */
+  bool sending;    /* the session builds the frame */
+  int refcnt;      /* of frame 0 */
+  int past_refcnt; /* of the free frame past the session's frames */
   int next_calls;
   int done_calls;
   uint16_t done_idx;
@@ -689,6 +691,7 @@ uint32_t ut_txv_notify_frame_done_rtp_timestamp(const ut_txv_ctx* ctx);
 bool ut_txv_frame_is_waiting(const ut_txv_ctx* ctx);
 int ut_txv_frame_refcnt(const ut_txv_ctx* ctx);
 uint64_t ut_txv_stat_port_build(const ut_txv_ctx* ctx);
+uint64_t ut_txv_stat_port_r_build(const ut_txv_ctx* ctx);
 uint64_t ut_txv_stat_port_frames(const ut_txv_ctx* ctx);
 uint64_t ut_txv_stat_exceed_frame_time(const ut_txv_ctx* ctx);
 /* Result of the last ut_txv_update_rtp_time_stamp() call. */
@@ -1154,9 +1157,25 @@ struct ut_txv_refuse_out {
 int ut_txv_run_enqueue_refusals(ut_txv_ctx* ctx, int total_pkts, unsigned int bulk,
                                 const uint8_t* refuse, int nb_refuse,
                                 struct ut_txv_refuse_out* out);
+/* Where the mbufs of a run went. */
+struct ut_txv_pool_out {
+  int ret_code; /* stat_build_ret_code */
+  int pkt_idx;  /* s->st20_pkt_idx after the run */
+  unsigned int app_total, app_free_before, app_free_after;
+  unsigned int r_total, r_free_after;
+  unsigned int unset_frees; /* bulk free entries neither NULL nor of a run pool */
+};
+/* One visit of a copy-mode redundant RTP session with a bulk of app pkts queued, its R
+ * header pool r_mbufs big, so the R pkt of app pkt r_mbufs fails to allocate. Every leg's
+ * ring is drained after. Returns < 0 on setup failure. */
+int ut_txv_run_rtp_r_alloc_fail(ut_txv_ctx* ctx, unsigned int r_mbufs,
+                                struct ut_txv_pool_out* out);
 int ut_txv_oracle_run(ut_txv_ctx* ctx, const struct ut_txv_oracle_cfg* cfg,
                       struct ut_txv_oracle_out* out);
 void ut_txv_oracle_release(struct ut_txv_oracle_out* out);
+/* The copy chain pool of the next ut_txv_oracle_run() holds n mbufs (0: as many as the
+ * others). The run holds every pkt it collects, so a small pool runs out. */
+void ut_txv_set_oracle_copy_mbufs(ut_txv_ctx* ctx, unsigned int n);
 
 #ifdef __cplusplus
 }
