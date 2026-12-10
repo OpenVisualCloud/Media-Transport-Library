@@ -64,11 +64,9 @@ TEST_F(St20RxKnownBugTest, StreamWhoseTimestampsStepBackIsTakenBack) {
   EXPECT_GT(ut20_frames_received(ctx_), 3) << "no_slot=" << ut20_stat_no_slot(ctx_);
 }
 
-/* Bug: a slot keeps last_pkt_idx[] from the frame it held before (rv_slot_reset()
- * does not clear it), so on a reused slot each packet below the old frame's last index
- * counts as reordered although the stream is in order. */
+/* a reused slot starts last_pkt_idx[] afresh: the in-order packets of its new frame
+ * are not reordered against the old frame's last index */
 TEST_F(St20RxKnownBugTest, InOrderFramesOnAReusedSlotAreNotReordered) {
-  UT_KNOWN_BUG("a reused slot keeps last_pkt_idx[]: in-order pkts count as reordered");
   Create(1, 4);
   FeedFrame(1000, 0, 4);
   FeedFrame(4003, 4, 4); /* the one slot of a single port session again */
@@ -76,10 +74,8 @@ TEST_F(St20RxKnownBugTest, InOrderFramesOnAReusedSlotAreNotReordered) {
   EXPECT_EQ(ut20_stat_port_reordered(ctx_, MTL_SESSION_PORT_P), 0u);
 }
 
-/* Bug: the same stale last_pkt_idx[] hides the losses of an rtp level session: a gap
- * counts as lost only above the old frame's last index. */
+/* nor does the old frame's last index hide a gap of an rtp level session */
 TEST_F(St20RxKnownBugTest, RtpGapOnAReusedSlotCountsAsLost) {
-  UT_KNOWN_BUG("a reused rtp slot keeps last_pkt_idx[]: a gap below it is not lost");
   Create(1, 4);
   ut20_ctx_enable_rtp(ctx_);
   uint32_t seq = 0;
