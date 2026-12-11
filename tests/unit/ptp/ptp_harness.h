@@ -63,6 +63,13 @@ void ut_ptp_set_read_tx_ns(uint64_t ns);
  * `rte_eth_timesync_*`; only the tx-timestamp read resolves to a harness stub. */
 void ut_ptp_set_no_timesync(ut_ptp_ctx* ctx, bool no_timesync);
 void ut_ptp_set_coefficient(ut_ptp_ctx* ctx, double coefficient);
+void ut_ptp_set_calibrate_t2_t3(ut_ptp_ctx* ctx, bool calibrate);
+void ut_ptp_set_expect_t2_t1_delta_avg(ut_ptp_ctx* ctx, int32_t avg);
+void ut_ptp_set_expect_t4_t3_delta_avg(ut_ptp_ctx* ctx, int32_t avg);
+/* Return values of the mocked rte_eth_timesync_read_time and _adjust_time (default 0). */
+void ut_ptp_set_read_time_ret(int ret);
+void ut_ptp_set_adjust_time_ret(int ret);
+void ut_ptp_set_delta_result_cnt(ut_ptp_ctx* ctx, uint64_t cnt);
 void ut_ptp_set_last_sync_ts(ut_ptp_ctx* ctx, uint64_t last_sync_ts);
 void ut_ptp_set_raw_time(uint64_t raw_ns);
 /* The mocked NIC PHC, moved only by rte_eth_timesync_adjust_time(). Lets a test
@@ -80,8 +87,22 @@ void ut_ptp_sync_from_user_no_timesync(ut_ptp_ctx* ctx);
 uint64_t ut_ptp_mbuf_time_stamp(ut_ptp_ctx* ctx, uint64_t raw_ns);
 /* Run the static delay_req tx-timestamp (t3) alarm handler. */
 void ut_ptp_run_t3_handler(ut_ptp_ctx* ctx);
+/* The mbuf pool of the delay_req; the stub sys queue sends each burst and counts it. */
+void ut_ptp_set_tx_pool(ut_ptp_ctx* ctx);
+int ut_ptp_tx_bursts(void);
+void ut_ptp_run_delay_req_task(ut_ptp_ctx* ctx);
+void ut_ptp_result_reset(ut_ptp_ctx* ctx);
 /* Run the static single-owner completion attempt for the current cycle. */
 void ut_ptp_try_complete_result(ut_ptp_ctx* ctx);
+/* Run the static ptp_parse_result() on the current t1..t4; its return value. */
+int ut_ptp_parse_result(ut_ptp_ctx* ctx);
+uint64_t ut_ptp_read_time(ut_ptp_ctx* ctx);
+void ut_ptp_stat_dump(ut_ptp_ctx* ctx);
+/* Capture each MTL log line from start to stop; the text and the ERR-level line count. */
+void ut_ptp_log_start(void);
+void ut_ptp_log_stop(void);
+const char* ut_ptp_log_text(void);
+int ut_ptp_log_errs(void);
 
 /* Parse len bytes of an L2 PTP message whose last byte is the last before a PROT_NONE
  * page; mt_ptp_parse()'s return value. */
@@ -124,7 +145,14 @@ int32_t ut_ptp_stat_t3_timeout(const ut_ptp_ctx* ctx);
 uint32_t ut_ptp_t3_timeout_in_a_row(const ut_ptp_ctx* ctx);
 bool ut_ptp_t3_no_tx_ts_reported(const ut_ptp_ctx* ctx);
 uint32_t ut_ptp_t3_no_tx_ts_limit(void);
+bool ut_ptp_no_timesync(const ut_ptp_ctx* ctx);
+bool ut_ptp_calibrate_t2_t3(const ut_ptp_ctx* ctx);
+/* the time of the port now: the PHC, or the TSC plus no_timesync_delta */
+uint64_t ut_ptp_now(ut_ptp_ctx* ctx);
 int32_t ut_ptp_result_claimed(const ut_ptp_ctx* ctx);
+int32_t ut_ptp_expect_result_avg(const ut_ptp_ctx* ctx);
+int32_t ut_ptp_expect_t2_t1_delta_avg(const ut_ptp_ctx* ctx);
+int32_t ut_ptp_expect_t4_t3_delta_avg(const ut_ptp_ctx* ctx);
 
 #ifdef __cplusplus
 }

@@ -39,6 +39,12 @@ int ut_dma_auto_nb_probes(ut_dma_auto_ctx* ctx);
 /* The device of probe call number call. */
 const char* ut_dma_auto_probe_bdf(ut_dma_auto_ctx* ctx, int call);
 
+/* A DMA device that mt_dma_init() finds; numa_node -1 is SOCKET_ID_ANY. */
+int ut_dma_auto_add_dmadev(ut_dma_auto_ctx* ctx, const char* name, int numa_node);
+/* The DMA devices that mt_dma_init() kept, and the socket of each. */
+int ut_dma_auto_nb_dma_dev(ut_dma_auto_ctx* ctx);
+int ut_dma_auto_dma_dev_socket(ut_dma_auto_ctx* ctx, int idx);
+
 #ifdef __cplusplus
 }
 #endif
