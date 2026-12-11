@@ -91,7 +91,7 @@ another layer.
 | --- | --- | --- |
 | **Host** | Once, and again after each boot | Not CI. On the fleet: the runner watchdog. By hand: `script/mtl_install.sh`, `script/mtl_host_setup.sh` (it keeps its parts for each boot), `.github/scripts/acceptance_setup.sh`, the `mtl-system-setup` MCP server. |
 | **Test cycle** | At the start of each CI job, before the first test | CI: the `validate-host` action, and the `ci:` tasks that each test job runs before its tests. |
-| **Test** | Before one test or suite, undone after it | The test harness: `.github/scripts/gtest.sh`, the pytest fixtures, `tests/integration_tests/noctx/run.sh`. |
+| **Test** | Before one test or suite, undone after it | The test harness: `tests/integration_tests/runner/gtest_runner.py` (invoked by `.github/scripts/gtest.sh`), the pytest fixtures. |
 
 | Setting | Layer | Where |
 | --- | --- | --- |

@@ -1137,10 +1137,8 @@ def run_gtest(
         gtest_filter: Gtest filter pattern (e.g. 'St20p*', 'St30*', 'Misc*'). All if empty.
         dma_dev: Comma-separated DMA devices for DMA tests (e.g. '0000:00:01.0,0000:00:01.1').
         timeout_seconds: Max seconds for test run (default 600).
-        auto_start_stop: Pass --auto_start_stop flag (default True).
-        level: Test level, 'all' or 'mandatory'. Binary default (mandatory-only) if empty.
-            Non-mandatory cases (gated ST_TEST_LEVEL_ALL) silently no-op unless 'all' is
-            passed here -- they still report PASS at 0ms, so a real run must set this.
+        auto_start_stop: Kept for backward compatibility; KahawaiTest always enables auto_start_stop.
+        level: Kept for backward compatibility; all compiled cases run by default.
     """
     binary = REPO_ROOT / "build/tests/KahawaiTest"
     if not binary.is_file():
@@ -1193,12 +1191,8 @@ def run_gtest(
 
     # Build command as list for safe execution
     cmd_parts: list[str] = [str(binary), "--p_port", p_port, "--r_port", r_port]
-    if auto_start_stop:
-        cmd_parts.append("--auto_start_stop")
     if dma_dev:
         cmd_parts.extend(["--dma_dev", dma_dev])
-    if level:
-        cmd_parts.extend(["--level", level])
     cmd_parts.append(f"--gtest_filter={_exclude_noctx_tests(gtest_filter)}")
 
     out = _run_output(cmd_parts, timeout=timeout_seconds, env=_test_runtime_env())
@@ -1256,7 +1250,7 @@ def run_noctx_tests(
     cannot be re-initialised within a single process. The tool enumerates the
     test names that match `gtest_filter` via `--gtest_list_tests` and then
     invokes one process per test, sleeping `cooldown_seconds` between them
-    (mirrors tests/integration_tests/noctx/run.sh).
+    (mirrors tests/integration_tests/runner/gtest_runner.py --profile '^noctx$').
 
     All 4 ports are required — this is the full-suite run and a handful of
     tests exercise redundant (4-port) sessions; requiring fewer here would let
@@ -1332,7 +1326,6 @@ def run_noctx_tests(
         [
             str(binary),
             "--gtest_list_tests",
-            "--no_ctx",
             f"--port_list={port_list}",
             f"--gtest_filter={list_filter}",
         ],
@@ -1366,10 +1359,8 @@ def run_noctx_tests(
         out = _run_output(
             [
                 str(binary),
-                "--auto_start_stop",
                 f"--port_list={port_list}",
                 f"--gtest_filter={full}",
-                "--no_ctx_tests",
             ],
             timeout=timeout_seconds,
             env=_test_runtime_env(),
@@ -1427,7 +1418,7 @@ def run_noctx_pf_tests(
 ) -> str:
     """
     Run the NoCtxTest cases that require PF ports (mirrors
-    tests/integration_tests/noctx/run_pf.sh).
+    tests/integration_tests/runner/gtest_runner.py --profile '^noctx_pf$').
 
     Tests named with a `_pf_` infix (e.g. TSN/launch-time-pacing) require a PF
     port — that offload is not advertised by VF drivers — so `run_noctx_tests`
@@ -1500,7 +1491,6 @@ def run_noctx_pf_tests(
         [
             str(binary),
             "--gtest_list_tests",
-            "--no_ctx",
             f"--port_list={port_list}",
             f"--gtest_filter={list_filter}",
         ],
@@ -1532,10 +1522,8 @@ def run_noctx_pf_tests(
         out = _run_output(
             [
                 str(binary),
-                "--auto_start_stop",
                 f"--port_list={port_list}",
                 f"--gtest_filter={full}",
-                "--no_ctx_tests",
             ],
             timeout=timeout_seconds,
             env=_test_runtime_env(),

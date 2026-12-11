@@ -14,17 +14,41 @@ applyTo: "tests/integration_tests/**,.github/scripts/gtest.sh"
 ## CLI Flags
 
 ```text
---p_port <BDF>          Primary (producer) port
---r_port <BDF>          Receiver port
---auto_start_stop       Auto start/stop sessions (always use)
---pacing_way <mode>     auto (default, uses RL) | tsc (software fallback)
---dma_dev <p>,<r>       DMA devices for DMA-accelerated tests
---rss_mode <mode>       l3_l4 for RSS tests
---spr_tuning <mode>     auto (default: on for Sapphire/Emerald/Granite Rapids, Intel family 19+) | on | off
+--p_port <BDF>          Primary (producer) port (or kernel:lo)
+--r_port <BDF>          Receiver port (or kernel:lo)
+--port_list <B1,...>    Comma-separated list of up to 4 ports
 --p_sip <IP>            Primary station IP (auto-generated if omitted)
+--lcores <list>         DPDK lcore list
+--dma_dev <p>,<r>       DMA devices (auto-probed when omitted)
+--log_level <lvl>       debug | info | notice | warning | error
+--afxdp_zc_disable      Disable AF_XDP zero-copy
+--dhcp                  Enable DHCP on ports
+--spr_tuning <mode>     auto (default: on for Sapphire/Emerald/Granite Rapids, Intel family 19+) | on | off
+--single_process        Disable automatic child-process dispatch for NoCtxTest
+--list_marks            Print every test case with its api/feature/checks/summary markings
 --gtest_filter=<pat>    Filter tests (supports wildcards)
 --gtest_list_tests      List tests without running
 ```
+
+### Removed Legacy CLI Flags (Flag-to-Profile Mapping)
+
+Legacy mode flags are rejected with an error instead of being silently ignored:
+
+| Removed Flag(s) | Replacement |
+|-----------------|-------------|
+| `--pacing_way`, `--tsc`, `--iova_mode`, `--rss_mode`, `--multi_src_port` | `NoCtxTest.init_mode_pacing_*` and `NoCtxTest.init_mode_iova_pa_*` (`gtest_runner.py --group init_modes`) |
+| `--hdr_split` | `NoCtxTest.init_mode_st20_rx_hdr_split` |
+| `--ptp` | `NoCtxTest.init_mode_hw_ptp_clock` |
+| `--queue_cnt` | `NoCtxTest.tx_queue_cnt_24` and `NoCtxTest.init_*_queues` |
+| `--nb_tx_desc`, `--nb_rx_desc`, `--sch_session_quota` | `NoCtxTest.init_mode_rxtx_desc_and_quota` |
+| `--mono_pool`, `--tx_mono_pool`, `--rx_mono_pool`, `--tx_no_chain` | `NoCtxTest.init_mode_mono_pool_and_no_chain`, `NoCtxTest.st20p_*mono_pool*` |
+| `--rx_separate_lcore`, `--cni_thread`, `--tasklet_thread`, `--allow_across_numa_core` | `NoCtxTest.init_mode_tasklet_cni_and_separate_lcore` |
+| `--migrate_enable`, `--migrate_disable` | `NoCtxTest.init_mode_video_migrate_enable_disable` |
+| `--rxtx_simd_512` | `NoCtxTest.init_mode_rxtx_simd_512` |
+| `--audio_tx_pacing` | `St30_tx.audio_pacing_ways` |
+| `--dma_auto` | DMA devices are probed automatically |
+| `--level` | All compiled cases run by default; select via `--gtest_filter` or `gtest_runner.py --group` |
+| `--auto_start_stop`, `--no_ctx_tests` | Always enabled by default (kept as deprecated aliases) |
 
 ## Test Suite Map
 
@@ -56,50 +80,49 @@ applyTo: "tests/integration_tests/**,.github/scripts/gtest.sh"
 run_gtest(gtest_filter="St20p*")
 run_gtest(gtest_filter="St30*")
 
-# Via terminal (supports extra flags like --pacing_way tsc):
+# Via terminal:
 sudo ./build/tests/KahawaiTest \
   --p_port 0000:c9:01.0 --r_port 0000:c9:01.1 \
-  --auto_start_stop --gtest_filter="St20p*"
+  --gtest_filter="St20p*"
 ```
 
-## CI Script
+## CI Runner
 
-`.github/scripts/gtest.sh` provides full CI orchestration:
-- Auto-discovers VF ports and DMA devices
-- Shards `St20_rx*` and `St20_tx*` into 2 parts for parallelism
-- Randomizes station IPs
-- Retries failed tests (MAX_RETRIES=2, RETRY_DELAY=20s)
-- TEST_CASE_TIMEOUT=1800s per test case; NOCTX_CASE_TIMEOUT=4200s for the noctx case (every NoCtx test but the RL cells, in one run) and for noctx_rl (the `st20p_rl_*` cells and the VRX margin case, retried only after an attempt whose every failure is `RL_INVALID`), which the rl_pacing PR job runs with 900s
+`.github/scripts/gtest.sh` is a thin wrapper around `tests/integration_tests/runner/gtest_runner.py`:
+- Auto-discovers VF/PF ports and ensures sibling PFs for NoCtx cross-PF tests
+- Runs serially by default (`--jobs 1`; opt-in parallel `--jobs 2..3`)
+- Randomizes station IPs and logs the replayable `MTL_TEST_SEED`
+- Retries failed individual cases (`--retries 2`, `RETRY_DELAY=5s`), reporting pass-after-retry as `flaky` with the first-attempt failure preserved
+- Writes JUnit XML and structured `results.jsonl` under `gtest-results/`
+- `TEST_CASE_TIMEOUT=1800s`, `NOCTX_CASE_TIMEOUT=2100s` (`900s` in the `rl_pacing` PR job), `GTEST_JOB_TIMEOUT=9900s` (165 min)
+- Profile groups: `pr_core`, `core_misc`, `init_modes`, `noctx` (`noctx`, `noctx_rl`, `noctx_pf`)
 
-Key env vars: `TEST_PORT_1..4`, `NIGHTLY=1`
+Key env vars: `TEST_PORTS`, `NIGHTLY=1`, `GTEST_GROUP`, `GTEST_CASES`, `GTEST_JOBS`
 
 ## Noctx Tests
 
-Separate `NoCtxTest.*` suite that needs isolated `mtl_init`/`mtl_uninit`. DPDK
-EAL cannot be re-initialised inside a single process, so **each test case must
-run in its own KahawaiTest process**. Never pass a filter that matches multiple
-NoCtxTest cases to a single `KahawaiTest` invocation — the second case will
-fail with `dev_eal_init, eal not support re-init`.
+`NoCtxTest.*` cases own their own `mtl_init`/`mtl_uninit`. `KahawaiTest` detects
+`NoCtxTest.*` from `--gtest_filter` automatically and spawns one clean child
+process per case when multiple cases are selected.
 
-`run.sh` requires 4 ports (PFs or VFs bound to vfio-pci) and runs the cases
-serially, 20 s apart (10 s for `run_pf.sh` and the MCP tools):
+Run all NoCtx cases through `gtest_runner.py`:
 
 ```bash
-TEST_PORT_1=... TEST_PORT_2=... TEST_PORT_3=... TEST_PORT_4=... \
-  bash tests/integration_tests/noctx/run.sh
+python3 tests/integration_tests/runner/gtest_runner.py --profile '^noctx$'
+python3 tests/integration_tests/runner/gtest_runner.py --profile '^noctx_rl$'
+BIND_PVFS=0000:31:00.0,0000:31:00.1 python3 tests/integration_tests/runner/gtest_runner.py --profile '^noctx_pf$'
 ```
 
-`run.sh` enumerates `NoCtxTest.*` via `--gtest_list_tests` and spawns one
-process per test. The MCP tool `run_noctx_tests(gtest_filter=...)` does the
-same enumeration + one-process-per-test loop; it accepts filters that resolve
-to many cases (e.g. `*nonsplit*`, `NoCtxTest.st40i_*`) and reports per-test
-pass/fail.
+`gtest_runner.py` enumerates `NoCtxTest.*` via `--gtest_list_tests`, wraps strict
+timing cases in `tests/tools/isolate/isolate.sh`, and writes JUnit XML plus
+`results.jsonl`. The MCP tool `run_noctx_tests(gtest_filter=...)` also runs
+matching cases one process per test.
 
 Strict pacing cases SKIP unless TX and RX are on different physical ports with a
 reachable PHC and NIC RX timestamps (FAIL with `NOCTX_REQUIRE_STRICT=1`, as in
 CI); `st20p_redundant_1080p59_s8_equal_vrx_margin` needs 4 ports, TX on one PF and RX
 on the other on both legs (fewer than 4 ports: FAIL); `st30p_user_pacing` FAILs outside an isolated
-cpuset partition (`run.sh` creates one via `tests/tools/isolate/isolate.sh`). Per-case oracles and
+cpuset partition (`gtest_runner.py` creates one via `tests/tools/isolate/isolate.sh`). Per-case oracles and
 tolerances: [tests/integration_tests/noctx/README.md](../../tests/integration_tests/noctx/README.md).
 
 ## Interpreting Results
@@ -129,7 +152,7 @@ TestBody, need 4 ports for redundant test, skipping
 ## Retry Strategy
 
 - Some tests are flaky under ASAN builds — retry once before reporting failure.
-- CI uses MAX_RETRIES=2 with RETRY_DELAY=20s.
+- CI uses `MAX_RETRIES=2` with `RETRY_DELAY=5s` per failed case (and `RL_INVALID`-only retry on `noctx_rl`).
 - If a test fails consistently across retries, it's a real issue.
 
 ## Acceptance Tests (pytest)
