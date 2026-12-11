@@ -1,6 +1,6 @@
 # Build Guide
 
-This guide builds and installs the Media Transport Library (MTL) on Linux, and sets up the host to run it. On Ubuntu, one command does it: see the [Quick Start](#quick-start-one-command). On another distribution, or to do each step yourself, see [Step by Step](#step-by-step). For Windows, see the [Windows Build Guide](../platforms/build_WIN.md).
+This guide builds and installs the Media Transport Library (MTL) on Linux, and sets up the host to run it. On Ubuntu, one command does it: see the [Quick Start](#quick-start-one-command). On another distribution, or to do each step yourself, see [Step by Step](#step-by-step). For Windows, see the [Windows Build Guide](../platforms/windows_build.md).
 
 ## Quick Start: One Command
 
