@@ -201,9 +201,8 @@ TEST_F(St20RxRedundancyTest, LateRDuplicateOfCompletedFrameIsRedundant) {
 
 /* Single-port traffic into a redundant session. P delivers a full frame, R
  * sends nothing. Pins the somewhat surprising semantic that an idle R port
- * still bumps `frames_partial[R]` for every frame: completion logic is
- * unconditional on num_port. Also pins that an idle wire produces no
- * cross-port duplicates and no post-redundancy loss. */
+ * still bumps `frames_partial[R]` for every frame. Also pins that an idle wire produces
+ * no cross-port duplicates and no post-redundancy loss. */
 TEST_F(St20RxRedundancyTest, PerPortFramesPrimaryOnly) {
   feed_full(1000, MTL_SESSION_PORT_P);
 

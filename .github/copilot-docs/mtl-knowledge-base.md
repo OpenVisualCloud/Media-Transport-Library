@@ -1385,7 +1385,7 @@ order, ending the packet when a job returns <= 0 (a NULL job is skipped):
 |---|---|
 | `rv_st20_ops` | `check_mbuf`, `place_user_meta`, `check_payload`, `time` (`rv_tp_pkt_handle()` with the timing parser), `frame_end` = `rv_st20_frame_end()` |
 | `rv_st22_ops` | `frame_end` = `rv_st22_frame_end()`; `parse` drops a packet shorter than the header; `find_idx` boxes on the first packet |
-| `rv_hdr_split_ops` | `check_hdr` also checks the mbuf pool is ready; `frame_end` = `rv_st20_frame_end()`; the payload is in `mbuf->next` |
+| `rv_hdr_split_ops` | `check_payload` drops a packet whose length is not the declared one (wrong_len); `check_hdr` also checks the mbuf pool is ready; `frame_end` = `rv_st20_frame_end()`; the payload is in `mbuf->next` |
 | `rv_rtp_ops` | none; `find_slot` is `rv_rtp_pkt_find_slot`, `find_idx` counts the loss, `place` fills the rtp ring, `account` = `rv_rtp_pkt_notify` (calls the app) |
 
 `rv_handle_detect_pkt` is not a table kind: main port only, `rv_pkt_check_rtp`,

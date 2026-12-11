@@ -1446,6 +1446,12 @@ static int rv_detect_apply(struct st_rx_video_session_impl* s,
       rv_detect_change_status(s, ST20_DETECT_STAT_FAIL);
       return ret;
     }
+    if (reply.uframe_size && !ops->uframe_pg_callback) {
+      err("%s(%d), uframe_size %" PRIu64 " replied, pls set uframe_pg_callback\n",
+          __func__, s->idx, (uint64_t)reply.uframe_size);
+      rv_detect_change_status(s, ST20_DETECT_STAT_FAIL);
+      return -EINVAL;
+    }
     s->slice_lines = reply.slice_lines;
     s->st20_uframe_size = reply.uframe_size;
     info("%s(%d), detected, slice_lines %u, uframe_size %" PRIu64 "\n", __func__, s->idx,

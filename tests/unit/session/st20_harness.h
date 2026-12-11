@@ -607,7 +607,7 @@ const char* ut20_reselect_hdr_split(ut20_test_ctx* ctx);
  * not ready. */
 int ut20_ctx_enable_hdr_split(ut20_test_ctx* ctx, int pkts_per_frame, bool pool_ready);
 /* Feed one header split packet through rv_burst(): its header in the first
- * segment, its payload (data_len or row_length bytes of fill + j) in a second one at
+ * segment, its payload (data_len or the declared bytes of fill + j) in a second one at
  * payload place `place` of the buffer. Returns rv_burst()'s result. */
 int ut20_feed_hdr_split_pkt(ut20_test_ctx* ctx, const struct ut20_pkt* p, int place);
 /* The payload at place `place` of the header split buffer, where a frame that starts at

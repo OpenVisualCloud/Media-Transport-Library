@@ -2076,7 +2076,8 @@ int ut20_feed_hdr_split_pkt(ut20_test_ctx* ctx, const struct ut20_pkt* p, int pl
   }
 
   /* the header stays in the first segment, the payload goes to its place in the buffer */
-  uint16_t len = p->data_len ? p->data_len : p->row_length;
+  uint16_t len =
+      p->data_len ? p->data_len : (uint16_t)((p->row_length & 0x3fff) + p->row2_length);
   uint8_t* buf = ctx->hdr_split_area + (size_t)place * ST_VIDEO_BPM_SIZE;
   struct rte_mbuf_ext_shared_info* shinfo = &ctx->hdr_split_shinfo[place];
   shinfo->free_cb = ut20_hdr_split_free_cb;
@@ -2092,6 +2093,8 @@ int ut20_feed_hdr_split_pkt(ut20_test_ctx* ctx, const struct ut20_pkt* p, int pl
   for (uint16_t j = 0; j < len; j++) payload[j] = (uint8_t)(p->fill + j);
   seg->data_len = len;
   m->data_len = sizeof(struct st_rfc4175_video_hdr);
+  if (p->row_offset & ST20_SRD_OFFSET_CONTINUATION)
+    m->data_len += sizeof(struct st20_rfc4175_extra_rtp_hdr);
   m->pkt_len = m->data_len + len;
   m->next = seg;
   m->nb_segs = 2;

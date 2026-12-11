@@ -434,8 +434,7 @@ static void rv_st20_frame_deliver(struct st_rx_video_session_impl* s,
   if (meta->frame_recv_size >= s->st20_frame_size) {
     meta->status = rv_st20_frame_status(s, slot);
     rte_atomic32_inc(&s->stat_frames_received);
-    /* both ports whatever num_port is, so a one-port session counts R partial */
-    rv_frame_ready(s, slot, MTL_SESSION_PORT_MAX);
+    rv_frame_ready(s, slot, s->ops.num_port);
     int ret = rv_st20_notify_frame_ready(s, frame->addr, meta);
     if (ret < 0) {
       err("%s(%d), notify_frame_ready fail %d\n", __func__, s->idx, ret);
@@ -747,6 +746,8 @@ static void rv_slot_reset(struct st_rx_video_session_impl* s,
   slot->pkts_received = 0;
   slot->pkts_recv_per_port[MTL_SESSION_PORT_P] = 0;
   slot->pkts_recv_per_port[MTL_SESSION_PORT_R] = 0;
+  slot->last_pkt_idx[MTL_SESSION_PORT_P] = -1;
+  slot->last_pkt_idx[MTL_SESSION_PORT_R] = -1;
 
   if (s->enable_timing_parser) {
     for (int s_port = 0; s_port < s->ops.num_port; s_port++) {
@@ -876,6 +877,8 @@ static struct st_rx_video_slot_impl* rv_rtp_slots_open(struct st_rx_video_sessio
 
   slot->tmstamp = tmstamp;
   slot->seq_id_got = false;
+  slot->last_pkt_idx[MTL_SESSION_PORT_P] = -1;
+  slot->last_pkt_idx[MTL_SESSION_PORT_R] = -1;
   s->slot_idx = slot_idx;
   memset(slot->frame_bitmap, 0x0, s->st20_frame_bitmap_size);
   dbg("%s: assign slot %d for tmstamp %u\n", __func__, slot_idx, tmstamp);
@@ -1748,6 +1751,23 @@ static __rte_always_inline int rv_hdr_split_pkt_find_slot(
   return RV_PKT_NEXT;
 }
 
+/* drops a pkt whose payload is not the length its header declares, as st20 does */
+static __rte_always_inline int rv_hdr_split_pkt_check_payload(
+    struct st_rx_video_session_impl* s, struct rv_pkt* pkt) {
+  size_t payload_length = pkt->line1_length;
+  size_t pkt_payload_len = pkt->mbuf->pkt_len - sizeof(struct st_rfc4175_video_hdr);
+  if (pkt->extra_rtp) {
+    payload_length += __builtin_bswap16(pkt->extra_rtp->row_length);
+    pkt_payload_len -= sizeof(*pkt->extra_rtp);
+  }
+  if (pkt_payload_len != payload_length) {
+    s->port_user_stats.stat_pkts_wrong_len_dropped++;
+    return -EIO;
+  }
+  pkt->payload_length = payload_length;
+  return RV_PKT_NEXT;
+}
+
 static __rte_always_inline int rv_hdr_split_pkt_find_idx(
     struct st_rx_video_session_impl* s, struct rv_pkt* pkt) {
   enum mtl_session_port s_port = pkt->s_port;
@@ -1792,8 +1812,7 @@ static __rte_always_inline int rv_hdr_split_pkt_check_offset(
   /* calculate offset */
   uint32_t offset = (pkt->line1_number * s->ops.width + pkt->line1_offset) /
                     s->st20_pg.coverage * s->st20_pg.size;
-  size_t payload_length = pkt->line1_length;
-  if (pkt->extra_rtp) payload_length += __builtin_bswap16(pkt->extra_rtp->row_length);
+  size_t payload_length = pkt->payload_length;
   if ((offset + payload_length) > s->st20_frame_size) {
     dbg("%s(%d,%d): invalid offset %u frame size %" PRIu64 "\n", __func__, s->idx,
         pkt->s_port, offset, s->st20_frame_size);
@@ -1805,7 +1824,6 @@ static __rte_always_inline int rv_hdr_split_pkt_check_offset(
     return -EIO;
   }
   pkt->offset = offset;
-  pkt->payload_length = payload_length;
   return RV_PKT_NEXT;
 }
 
@@ -1965,6 +1983,7 @@ static const struct rv_kind_ops rv_hdr_split_ops = {
     .parse = rv_hdr_split_pkt_parse,
     .check_hdr = rv_hdr_split_pkt_check_hdr,
     .find_slot = rv_hdr_split_pkt_find_slot,
+    .check_payload = rv_hdr_split_pkt_check_payload,
     .find_idx = rv_hdr_split_pkt_find_idx,
     .place = rv_hdr_split_pkt_place,
     .account = rv_hdr_split_pkt_account,

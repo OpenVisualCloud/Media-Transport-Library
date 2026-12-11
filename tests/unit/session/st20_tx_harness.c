@@ -61,7 +61,7 @@ struct ut_txv_ctx {
   bool lock_probe_locked;
   int lock_probe_slot;
   int notify_frame_done_calls;
-  uint16_t app_frame_idx;     /* the frame ut_txv_get_next_frame() hands over */
+  uint16_t app_frame_idx;     /* the frame both get_next_frame() mocks hand over */
   size_t app_user_meta_size;  /* > 0: the user meta ut_txv_get_next_frame() hands over */
   size_t app_codestream_size; /* > 0: the size ut_txv_st22_get_next_frame() reports */
   uint64_t app_next_frame_ns; /* the mock clock time a get_next_frame() call takes */
@@ -218,6 +218,10 @@ struct ut_txv_ctx {
   int notify_rtp_done_calls;
   int pipe_queue_fatal[MTL_SESSION_PORT_MAX];
   uint32_t orc_rtp_pkts;
+  unsigned int
+      orc_copy_mbufs; /* the copy chain pool of ut_txv_oracle_run(), 0: default */
+  bool orc_copy_refill;
+  int orc_copy_refills;
 };
 
 /* ── mocked time sources ──────────────────────────────────────────────── */
@@ -354,7 +358,7 @@ static int ut_txv_st22_get_next_frame(void* priv, uint16_t* next_frame_idx,
   ctx->get_next_frame_calls++;
   ctx->mock_tsc_ns += ctx->app_next_frame_ns;
   if (ctx->app_busy) return -EBUSY;
-  *next_frame_idx = 0;
+  *next_frame_idx = ctx->app_frame_idx;
   meta->tfmt = ctx->app_tfmt;
   meta->timestamp = ctx->app_timestamp;
   if (ctx->app_codestream_size) meta->codestream_size = ctx->app_codestream_size;
@@ -671,8 +675,45 @@ static void ut_txv_mbuf_free(struct rte_mbuf* m) {
   rte_pktmbuf_free(m);
 }
 
+/* ut_txv_run_rtp_r_alloc_fail(): a bulk free of an entry no pool of the run owns is
+ * counted and skipped, not a crash */
+static struct rte_mempool* ut_txv_run_pools[3];
+static unsigned int ut_txv_unset_frees;
+struct ut_txv_obj_find {
+  const void* obj;
+  bool found;
+};
+static void ut_txv_obj_match(struct rte_mempool* mp, void* arg, void* obj,
+                             unsigned int i) {
+  struct ut_txv_obj_find* f = arg;
+  (void)mp;
+  (void)i;
+  if (obj == f->obj) f->found = true;
+}
+static bool ut_txv_run_pools_own(const struct rte_mbuf* m) {
+  struct ut_txv_obj_find f = {m, false};
+  for (size_t p = 0; p < RTE_DIM(ut_txv_run_pools) && !f.found; p++)
+    if (ut_txv_run_pools[p])
+      rte_mempool_obj_iter(ut_txv_run_pools[p], ut_txv_obj_match, &f);
+  return f.found;
+}
+static void ut_txv_build_free_bulk(struct rte_mbuf** mbufs, unsigned int count) {
+  if (!ut_txv_run_pools[0]) {
+    rte_pktmbuf_free_bulk(mbufs, count);
+    return;
+  }
+  for (unsigned int i = 0; i < count; i++) {
+    if (!mbufs[i]) continue;
+    if (ut_txv_run_pools_own(mbufs[i]))
+      rte_pktmbuf_free(mbufs[i]);
+    else
+      ut_txv_unset_frees++;
+  }
+}
+
 #define mt_rte_zmalloc_socket ut_txv_zmalloc
 #define st_frame_trans_uinit ut_txv_frame_uinit
+#define rte_pktmbuf_free_bulk ut_txv_build_free_bulk
 #define rte_ring_create ut_txv_ring_create
 #define rte_ring_free ut_txv_ring_free
 #define mt_build_pad ut_txv_build_pad
@@ -733,6 +774,7 @@ static int ut_txv_pool_free(struct rte_mempool* mp) {
 #include "st2110/st_tx_video_pacing.c"
 #include "st2110/st_tx_video_session.c"
 #include "st2110/st_tx_video_stats.c"
+#undef rte_pktmbuf_free_bulk
 #undef mt_txq_set_tx_bps
 #undef mt_mempool_free
 #undef mt_txq_put
@@ -1745,35 +1787,41 @@ out:
 int ut_txv_run_frame_begin(ut_txv_ctx* ctx, bool st22, enum ut_txv_begin_app app,
                            int visits, struct ut_txv_begin_out* out) {
   struct st_tx_video_session_impl* s = &ctx->session;
-  struct st_frame_trans frame = {0};
+  struct st_frame_trans frames[2] = {0};
+  struct st_frame_trans* frame = &frames[0];
   uint8_t frame_data[UT_TXV_FRAME_SIZE] = {0};
   uint8_t user_meta[8];
   int ret = -1;
 
   memset(out, 0, sizeof(*out));
   if (st22) {
-    if (ut_txv_st22_frame_setup(ctx, &frame, ST10_TIMESTAMP_FMT_TAI, 0) < 0) goto out;
+    if (ut_txv_st22_frame_setup(ctx, frame, ST10_TIMESTAMP_FMT_TAI, 0) < 0) goto out;
     ctx->st22_info.notify_frame_done = ut_txv_st22_notify_frame_done;
     if (app == UT_TXV_BEGIN_BAD_META)
       ctx->app_codestream_size = s->st22_codestream_size + 1;
   } else {
     if (ut_txv_tx_path_init(ctx) < 0) goto out;
-    ut_txv_frame_setup(ctx, &frame, frame_data, 1);
-    frame.user_meta = user_meta;
-    frame.user_meta_buffer_size = sizeof(user_meta);
+    ut_txv_frame_setup(ctx, frame, frame_data, 1);
+    frame->user_meta = user_meta;
+    frame->user_meta_buffer_size = sizeof(user_meta);
     ctx->app_user_meta_size = app == UT_TXV_BEGIN_BAD_META ? sizeof(user_meta) + 1 : 4;
   }
+  /* a free frame past the session's frames, which a missing bound check would take */
+  frames[1] = frames[0];
+  frames[1].idx = 1;
   s->ops.interlaced = true;
   s->stat_user_busy_first = true; /* as tv_attach() sets it */
   ctx->app_busy = app == UT_TXV_BEGIN_BUSY;
-  if (app == UT_TXV_BEGIN_IN_USE) rte_atomic32_set(&frame.refcnt, 1);
+  if (app == UT_TXV_BEGIN_IN_USE) rte_atomic32_set(&frame->refcnt, 1);
+  if (app == UT_TXV_BEGIN_BAD_IDX) ctx->app_frame_idx = s->st20_frames_cnt;
   ctx->get_next_frame_calls = 0;
   ctx->notify_frame_done_calls = 0;
 
   for (int v = 0; v < visits; v++) out->visit_ret = ut_txv_tasklet_handler(&ctx->mgr);
   out->ret_code = s->stat_build_ret_code;
   out->sending = s->st20_frame_stat == ST21_TX_STAT_SENDING_PKTS;
-  out->refcnt = rte_atomic32_read(&frame.refcnt);
+  out->refcnt = rte_atomic32_read(&frame->refcnt);
+  out->past_refcnt = rte_atomic32_read(&frames[1].refcnt);
   out->next_calls = ctx->get_next_frame_calls;
   out->done_calls = ctx->notify_frame_done_calls;
   out->done_idx = ctx->notify_frame_done_idx;
@@ -1786,6 +1834,7 @@ int ut_txv_run_frame_begin(ut_txv_ctx* ctx, bool st22, enum ut_txv_begin_app app
 
 out:
   ctx->app_busy = false;
+  ctx->app_frame_idx = 0;
   ctx->app_user_meta_size = 0;
   ctx->app_codestream_size = 0;
   s->ops.interlaced = false;
@@ -3872,6 +3921,10 @@ int ut_txv_frame_refcnt(const ut_txv_ctx* ctx) {
 
 uint64_t ut_txv_stat_port_build(const ut_txv_ctx* ctx) {
   return ctx->session.port_user_stats.common.port[MTL_SESSION_PORT_P].build;
+}
+
+uint64_t ut_txv_stat_port_r_build(const ut_txv_ctx* ctx) {
+  return ctx->session.port_user_stats.common.port[MTL_SESSION_PORT_R].build;
 }
 
 uint64_t ut_txv_stat_port_frames(const ut_txv_ctx* ctx) {
@@ -6097,12 +6150,32 @@ static void ut_txv_oracle_frame_init(struct st_frame_trans* frame,
 }
 
 static struct rte_mempool* ut_txv_oracle_pool(const char* tag, unsigned int idx,
-                                              uint16_t priv_size) {
+                                              uint16_t priv_size, unsigned int n) {
   char name[RTE_MEMPOOL_NAMESIZE];
 
   snprintf(name, sizeof(name), "ut_txv_orc_%s_%u", tag, idx);
-  return rte_pktmbuf_pool_create(name, UT_TXV_ORACLE_POOL, 0, priv_size,
+  return rte_pktmbuf_pool_create(name, n ? n : UT_TXV_ORACLE_POOL, 0, priv_size,
                                  RTE_MBUF_DEFAULT_BUF_SIZE, (int)rte_socket_id());
+}
+
+void ut_txv_set_oracle_copy_mbufs(ut_txv_ctx* ctx, unsigned int n) {
+  ctx->orc_copy_mbufs = n;
+}
+
+static unsigned int ut_txv_pool_in_use(struct rte_mempool* mp) {
+  return mp ? mp->size - rte_mempool_avail_count(mp) : 0;
+}
+
+void ut_txv_set_oracle_copy_refill(ut_txv_ctx* ctx, bool refill) {
+  ctx->orc_copy_refill = refill;
+}
+
+int ut_txv_oracle_copy_refills(const ut_txv_ctx* ctx) {
+  return ctx->orc_copy_refills;
+}
+
+int ut_txv_build_ret_code(const ut_txv_ctx* ctx) {
+  return ctx->session.stat_build_ret_code;
 }
 
 /* an app pkt of an RTP-level frame, its rtp hdr at rtp_off */
@@ -6222,7 +6295,7 @@ int ut_txv_oracle_run(ut_txv_ctx* ctx, const struct ut_txv_oracle_cfg* c,
     s->eth_ipv4_cksum_offload[p] = !c->sw_cksum;
     ut_txv_oracle_hdr(ctx, p);
     s->mbuf_mempool_hdr[p] =
-        ut_txv_oracle_pool("hdr", idx * 2 + p, sizeof(struct mt_muf_priv_data));
+        ut_txv_oracle_pool("hdr", idx * 2 + p, sizeof(struct mt_muf_priv_data), 0);
     char ring_name[RTE_RING_NAMESIZE];
     snprintf(ring_name, sizeof(ring_name), "ut_txv_orc_ring_%u", idx * 2 + p);
     s->ring[p] = ut_ring_create(ring_name, 64);
@@ -6230,8 +6303,8 @@ int ut_txv_oracle_run(ut_txv_ctx* ctx, const struct ut_txv_oracle_cfg* c,
     memcpy(out->hdr[p], &s->s_hdr[p], UT_TXV_ORACLE_HDR_LEN);
   }
   if (!c->no_chain) {
-    chain_pool = ut_txv_oracle_pool("chain", idx, 0);
-    copy_pool = ut_txv_oracle_pool("copy", idx, 0);
+    chain_pool = ut_txv_oracle_pool("chain", idx, 0, 0);
+    copy_pool = ut_txv_oracle_pool("copy", idx, 0, ctx->orc_copy_mbufs);
     s->mbuf_mempool_chain = chain_pool;
     s->mbuf_mempool_copy_chain = copy_pool;
     if (!chain_pool || !copy_pool) goto out;
@@ -6281,6 +6354,12 @@ int ut_txv_oracle_run(ut_txv_ctx* ctx, const struct ut_txv_oracle_cfg* c,
     ut_txv_tasklet_handler(&ctx->mgr);
     for (int p = 0; p < c->num_port && !ret; p++)
       ret = ut_txv_oracle_collect(out, p, s->ring[p], held, &held_cnt, &frame, fb_size);
+    if (ctx->orc_copy_refill &&
+        s->stat_build_ret_code == -STI_FRAME_PKT_ALLOC_COPY_FAIL) {
+      ctx->orc_copy_refills++;
+      for (unsigned int i = 0; i < held_cnt; i++) rte_pktmbuf_free(held[i]);
+      held_cnt = 0;
+    }
     if (rtp ? s->st20_pkt_idx >= s->st20_total_pkts
             : s->port_user_stats.common.port[MTL_SESSION_PORT_P].frames >= 1)
       break;
@@ -6316,6 +6395,7 @@ out:
       rte_ring_free(s->ring[p]);
       s->ring[p] = NULL;
     }
+    out->mbufs_out += ut_txv_pool_in_use(s->mbuf_mempool_hdr[p]);
     rte_mempool_free(s->mbuf_mempool_hdr[p]);
     s->mbuf_mempool_hdr[p] = NULL;
   }
@@ -6324,6 +6404,7 @@ out:
     rte_ring_free(s->packet_ring);
     s->packet_ring = NULL;
   }
+  out->mbufs_out += ut_txv_pool_in_use(chain_pool) + ut_txv_pool_in_use(copy_pool);
   rte_mempool_free(chain_pool);
   rte_mempool_free(copy_pool);
   s->mbuf_mempool_chain = NULL;
@@ -6350,6 +6431,78 @@ void ut_txv_set_time_measure(ut_txv_ctx* ctx, bool enable, uint64_t next_frame_n
 
 bool ut_txv_stamp_all(const ut_txv_ctx* ctx) {
   return ctx->session.stamp_all;
+}
+
+int ut_txv_run_rtp_r_alloc_fail(ut_txv_ctx* ctx, unsigned int r_mbufs,
+                                struct ut_txv_pool_out* out) {
+  static unsigned int run_idx;
+  struct st_tx_video_session_impl* s = &ctx->session;
+  struct rte_mempool* app_pool = NULL;
+  struct rte_mempool* r_pool = NULL;
+  struct rte_mempool* hdr_p = NULL;
+  char name[RTE_MEMPOOL_NAMESIZE];
+  unsigned int idx = run_idx++;
+  int ret = -1;
+
+  memset(out, 0, sizeof(*out));
+  snprintf(name, sizeof(name), "ut_txv_rfail_app_%u", idx);
+  app_pool = rte_pktmbuf_pool_create(name, 16, 0, sizeof(struct mt_muf_priv_data),
+                                     RTE_MBUF_DEFAULT_BUF_SIZE, (int)rte_socket_id());
+  snprintf(name, sizeof(name), "ut_txv_rfail_r_%u", idx);
+  r_pool = rte_pktmbuf_pool_create(name, r_mbufs, 0, sizeof(struct mt_muf_priv_data),
+                                   RTE_MBUF_DEFAULT_BUF_SIZE, (int)rte_socket_id());
+  if (!app_pool || !r_pool) goto out;
+  for (int port = 0; port < 2; port++)
+    if (ut_txv_tx_leg_init(ctx, port, 0) < 0) goto out;
+  rte_mempool_free(s->mbuf_mempool_hdr[MTL_SESSION_PORT_R]);
+  s->mbuf_mempool_hdr[MTL_SESSION_PORT_R] = r_pool;
+  s->socket_id = (int)rte_socket_id();
+  s->tx_no_chain = true;
+  s->bulk = ST_SESSION_MAX_BULK;
+  s->ops.num_port = 2;
+  s->ops.type = ST20_TYPE_RTP_LEVEL;
+  s->ops.notify_rtp_done = ut_txv_notify_rtp_done;
+  s->ops.rtp_ring_size = 64;
+  s->st20_total_pkts = 64;
+  s->st20_pkt_idx = 0;
+  if (tv_init_packet_ring(&ctx->mgr, s) < 0) goto out;
+  /* a bulk of app pkts, each with room for the udp headers it is built in */
+  hdr_p = s->mbuf_mempool_hdr[MTL_SESSION_PORT_P];
+  s->mbuf_mempool_hdr[MTL_SESSION_PORT_P] = app_pool;
+  ctx->orc_rtp_pkts = s->bulk;
+  for (unsigned int i = 0; i < s->bulk; i++) {
+    struct rte_mbuf* m = ut_txv_oracle_rtp_pkt(ctx, i, sizeof(struct mt_udp_hdr));
+    if (!m || rte_ring_sp_enqueue(s->packet_ring, m) < 0) goto out;
+  }
+  s->mbuf_mempool_hdr[MTL_SESSION_PORT_P] = hdr_p;
+  out->app_free_before = rte_mempool_avail_count(app_pool);
+  ut_txv_run_pools[0] = app_pool;
+  ut_txv_run_pools[1] = r_pool;
+  ut_txv_run_pools[2] = hdr_p;
+  ut_txv_unset_frees = 0;
+  ut_txv_tasklet_handler(&ctx->mgr);
+  memset(ut_txv_run_pools, 0, sizeof(ut_txv_run_pools));
+  out->unset_frees = ut_txv_unset_frees;
+  out->ret_code = s->stat_build_ret_code;
+  out->pkt_idx = s->st20_pkt_idx;
+  for (int port = 0; port < 2; port++) ut_ring_drain(s->ring[port]);
+  ut_txv_rtp_teardown(ctx);
+  out->app_free_after = rte_mempool_avail_count(app_pool);
+  out->r_free_after = rte_mempool_avail_count(r_pool);
+  out->app_total = app_pool->size;
+  out->r_total = r_pool->size;
+  ret = 0;
+
+out:
+  ut_txv_rtp_teardown(ctx);
+  if (s->mbuf_mempool_hdr[MTL_SESSION_PORT_P] == app_pool)
+    s->mbuf_mempool_hdr[MTL_SESSION_PORT_P] = hdr_p;
+  if (s->mbuf_mempool_hdr[MTL_SESSION_PORT_R] == r_pool)
+    s->mbuf_mempool_hdr[MTL_SESSION_PORT_R] = NULL;
+  for (int port = 0; port < 2; port++) ut_txv_tx_leg_uinit(ctx, port);
+  rte_mempool_free(r_pool);
+  rte_mempool_free(app_pool);
+  return ret;
 }
 
 /* fills ring up to one pkt short of a bulk with mbufs of the filler pool */
