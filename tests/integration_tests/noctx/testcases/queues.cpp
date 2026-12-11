@@ -5,6 +5,7 @@
 #include <chrono>
 
 #include "core/test_fixture.hpp"
+#include "test_harness.hpp"
 
 /* Common to every test here:
  * Config:    mtl_init() with the SetUp() params (DEV_AUTO_START_STOP as on the command
@@ -128,7 +129,7 @@ TEST_F(NoCtxTest, uninit_rx_only_64_queues_is_fast) {
   /* about 0.5 s on E810/E830 VFs; a TM commit per TX queue takes it past 2 s */
   constexpr int64_t kUninitBudgetMs = 1500;
 
-  if (ctx->para.num_ports < 2) GTEST_SKIP() << "needs 2 ports, P and R";
+  MTL_TEST_REQUIRE_PORTS(ctx, 2);
   ctx->para.num_ports = 2; /* P and R only, so other ports of --port_list add no time */
   ctx->para.pacing = ST21_TX_PACING_WAY_AUTO;
 

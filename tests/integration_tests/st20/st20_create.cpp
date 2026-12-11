@@ -467,7 +467,8 @@ TEST(St20_rx, no_dma_frame_sessions_per_sch) {
   struct mtl_init_params* p = &ctx->para;
   if (!p->nb_rx_desc) GTEST_SKIP() << "the lib sizes the RX ring, pass --nb_rx_desc";
   for (int i = 0; i < p->num_ports; i++)
-    if (p->pmd[i] != MTL_PMD_DPDK_USER) GTEST_SKIP() << "port " << i << " is no DPDK PMD";
+    if (p->pmd[i] != MTL_PMD_DPDK_USER)
+      MTL_TEST_NA("dpdk_pmd", "port " + std::to_string(i) + " is no DPDK PMD");
   bool l3_fit = !(p->flags & (MTL_FLAG_TASKLET_THREAD | MTL_FLAG_SHARED_RX_QUEUE)) &&
                 ctx->rss_mode == MTL_RSS_MODE_NONE;
   bool dense = l3_fit && p->nb_rx_desc >= 512 && p->nb_rx_desc <= 1024;

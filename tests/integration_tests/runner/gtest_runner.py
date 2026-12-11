@@ -7,9 +7,12 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import fnmatch
+import itertools
 import json
 import os
 import queue
+import random
 import re
 import secrets
 import signal
@@ -23,7 +26,10 @@ import xml.etree.ElementTree as ET  # nosec B405 # parses local JUnit XML
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
+import caps
+
 REPO = Path(__file__).resolve().parents[3]
+SYSFS = Path("/sys")
 _MTL_NICCTL = REPO / "script/mtl_nicctl.sh"
 NICCTL = _MTL_NICCTL if _MTL_NICCTL.is_file() else (REPO / "script/nicctl.sh")
 ISOLATE = REPO / "tests/tools/isolate/isolate.sh"
@@ -33,8 +39,6 @@ CFG_ERR = re.compile(
     r"|EAL: Cannot set up DMA remapping, error 12|Cannot bind to driver vfio-pci"
     r"|mt_user_params_check\(\d+\), invalid ip"
 )
-NIC_IDS = {"0x1592": "E810", "0x1593": "E810", "0x12d1": "E830", "0x12d2": "E830"}
-NIC_IDS |= {"0x1248": "E835", "0x1249": "E835"}
 NOCTX_ISO = (
     "st20p_default_timestamps st20p_user_pacing st20p_exact_user_pacing "
     "st30p_user_pacing vrx_margin rl_staged_overload"
@@ -65,11 +69,11 @@ GROUPS = {
 # Execution modes (IOVA, pacing, RSS, queues, PTP, hdr_split, init flags) live
 # inside self-contained NoCtxTest cases rather than CLI flag-wrapper profiles.
 RUNS = (
-    ("st2110_20", "St20_rx*:St20_tx*", "vf_pair", "pr,dma,par,bw"),
-    ("st2110_20p", "St20p*-St20p.redundant*", "vf_pair", "pr,par,bw"),
-    ("st2110_22", "St22*", "vf_pair", "pr,par,bw"),
-    ("st2110_3x_4x", _F34, "vf_pair", "pr,par,bw"),
-    ("tx_queue_cnt", "NoCtxTest.tx_queue_cnt_24", "vf_pair", "pr,noctx"),
+    ("st2110_20", "St20_rx*:St20_tx*", "vf_pair", "smoke,dma,par,bw"),
+    ("st2110_20p", "St20p*-St20p.redundant*", "vf_pair", "smoke,par,bw"),
+    ("st2110_22", "St22*", "vf_pair", "smoke,par,bw"),
+    ("st2110_3x_4x", _F34, "vf_pair", "smoke,par,bw"),
+    ("tx_queue_cnt", "NoCtxTest.tx_queue_cnt_24", "vf_pair", "smoke,noctx"),
     ("core_misc", "Main*:Misc*:Sch*:TxUserTimestampSync*", "vf_pair", "par"),
     ("dma_cvt", "Dma*:Cvt*", "vf_pair", "dma,par"),
     ("st20p_kernel_loopback", _KL, "kernel_lo", "noroot,par"),
@@ -78,6 +82,16 @@ RUNS = (
     ("noctx", _F_NOCTX, "cross_pf_quad", "noctx,env"),
     ("noctx_rl", _F_NOCTX_RL, "cross_pf_quad", "noctx,env,rl_only_retry"),
     ("noctx_pf", "NoCtxTest.*_pf_*", "pf_pair", "noctx"),
+)
+# A case with one of these MTL_MARK checks runs alone; the others may run in parallel.
+TIME_CHECKS = frozenset(("fps", "timing", "pacing"))
+PHASED_TOPOS = ("vf_pair", "kernel_lo")
+EXTRA_BATCH = 8
+MARK_KEYS = ("mtl_api", "mtl_feature", "mtl_checks", "mtl_summary", "mtl_needs")
+# They would run on PFs that the RL cases before them in the budget left shaped.
+NON_RL_INIT_MODES = (
+    "NoCtxTest.init_mode_pacing_tsc*",
+    "NoCtxTest.init_mode_pacing_be*",
 )
 
 
@@ -177,8 +191,36 @@ def _partition_lcores(bdf: str, want_slots: int, min_per_slot: int = 6) -> list[
     ]
 
 
+def _pci_state(bdf: str) -> tuple[str, str]:
+    dev = SYSFS / "bus/pci/devices" / bdf
+    drv = (dev / "driver").resolve().name if (dev / "driver").exists() else ""
+    ovr_p = dev / "driver_override"
+    ovr = ovr_p.read_text().strip() if ovr_p.is_file() else ""
+    return drv, "" if ovr == "(null)" else ovr
+
+
+def _sysfs_write(path: Path, value: str) -> None:
+    if os.geteuid() == 0:
+        path.write_text(value, encoding="utf-8")
+        return
+    cmd = ["sudo", "-n", "tee", str(path)]
+    subprocess.run(
+        cmd, input=value, text=True, capture_output=True, check=True, timeout=30
+    )
+
+
+def _restore_pci(bdf: str, drv: str, override: str) -> None:
+    """Give a BIND_PVFS device back the driver and driver_override it had."""
+    dev = SYSFS / "bus/pci/devices" / bdf
+    _sysfs_write(dev / "driver_override", override + "\n")
+    if (dev / "driver").exists():
+        _sysfs_write(dev / "driver/unbind", bdf)
+    if drv:
+        _sysfs_write(SYSFS / "bus/pci/drivers" / drv / "bind", bdf)
+
+
 def _setup_ports(
-    ports_arg: str | None, selected: list, created: list[str], bound: list[str]
+    ports_arg: str | None, selected: list, created: list[str], bound: list[tuple]
 ) -> tuple[list[str], list[str], list[str], str]:
     def scan():
         by, pf_vfs, up_ice = {}, {}, []
@@ -203,7 +245,7 @@ def _setup_ports(
 
     pvf = _bdfs(os.environ.get("BIND_PVFS"))
     for bdf in pvf:
-        bound.append(bdf)
+        bound.append((bdf, *_pci_state(bdf)))
         _nicctl("bind_pmd", bdf)
     by, pf_vfs, up_ice = scan()
     topos = {r[2] for r in selected}
@@ -297,7 +339,9 @@ def _setup_ports(
     nic = os.environ.get("MTL_NIC_LABEL", "")
     for p in [] if nic else (vf_p or noctx_p or pvf):
         pf_id = by.get(by.get(p, ("", "", ""))[1], ("", "", ""))[2]
-        nic = NIC_IDS.get(pf_id) or NIC_IDS.get(by.get(p, ("", "", ""))[2], "")
+        nic = caps.NIC_IDS.get(pf_id) or caps.NIC_IDS.get(
+            by.get(p, ("", "", ""))[2], ""
+        )
         if nic:
             break
     return vf_p, noctx_p, pvf, nic or "unknown"
@@ -485,8 +529,8 @@ def _parse_xml(
             xml_msg = (fail.attrib.get("message") or fail.text or "").strip()
             msg = (case_logs or {}).get(case) or xml_msg
         elif skip is not None or result_attr == "skipped":
-            res = "skipped"
             msg = (skip.attrib.get("message") if skip is not None else "") or ""
+            res = "n/a" if caps.parse_na(msg) else "skipped"
         elif status == "notrun" or result_attr == "suppressed":
             is_dis = (
                 cls.startswith("DISABLED_")
@@ -499,14 +543,14 @@ def _parse_xml(
             res, msg = "passed", ""
         ms = round(float(tc.attrib.get("time", "0") or 0) * 1000, 1)
         props: dict[str, str] = {}
-        for key in ("mtl_api", "mtl_feature", "mtl_checks", "mtl_summary"):
+        for key in MARK_KEYS:
             if key in tc.attrib:
                 props[key] = tc.attrib[key]
         props_el = tc.find("properties")
         if props_el is not None:
             for prop in props_el.findall("property"):
                 pname = prop.attrib.get("name", "")
-                if pname in ("mtl_api", "mtl_feature", "mtl_checks", "mtl_summary"):
+                if pname in MARK_KEYS:
                     props[pname] = prop.attrib.get("value", "")
         rec = {"case": case, **ctx, "result": res, "duration_ms": ms, "message": msg}
         if props:
@@ -537,17 +581,97 @@ def _list_cases(binary: Path, flt: str) -> list[str]:
     return cases
 
 
+def _marks(binary: Path) -> dict[str, dict] | None:
+    """The --list_marks marks by case, or None when the binary gives none."""
+    try:
+        r = subprocess.run(
+            [str(binary), "--list_marks"], capture_output=True, text=True, timeout=30
+        )
+        lines = r.stdout.splitlines() if r.returncode == 0 else None
+        marks = [caps.parse_mark_line(ln) for ln in lines or () if ln.strip()]
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+    return None if lines is None else {m["case"]: m for m in marks}
+
+
+def _mark_props(mark: dict) -> dict[str, str]:
+    keys = ("api", "feature", "checks", "summary")
+    return {f"mtl_{k}": mark[k] for k in keys} | {"mtl_needs": ",".join(mark["needs"])}
+
+
+def _feature_match(mark: dict | None, patterns: list[str]) -> bool:
+    tags = mark["feature"].split(",") if mark else []
+    return any(
+        fnmatch.fnmatchcase(t.upper(), p.upper()) for t in tags for p in patterns
+    )
+
+
+def _narrow(binary: Path, runs: list, keep, keep_empty: bool) -> tuple[list, dict]:
+    """Keep the cases of each run for which keep(case) is true; return the dropped ones."""
+    out, dropped = [], {}
+    for name, flt, topo, flags in runs:
+        try:
+            cases = _list_cases(binary, flt)
+        except RuntimeError:
+            cases = []
+        kept = [c for c in cases if keep(c)]
+        if kept == cases and (cases or keep_empty):
+            out.append((name, flt, topo, flags))
+            continue
+        dropped[name] = [c for c in cases if c not in kept]
+        if kept:
+            out.append((name, ":".join(kept), topo, flags))
+    return out, dropped
+
+
+def _link_mbps(ports: list[str], nics: list[dict]) -> int | None:
+    """The lowest link speed of the PFs of the ports, None if one is unknown."""
+    by = {n["bdf"]: n for n in nics}
+    speeds = []
+    for port in ports:
+        n = by.get(port)
+        pf = by.get(n["pf"]) if n and n.get("pf") else n
+        if not pf or not pf.get("speed_mbps"):
+            return None
+        speeds.append(pf["speed_mbps"])
+    return min(speeds) if speeds else None
+
+
+def _has_dma() -> bool:
+    sysfs = Path("/sys/bus/pci/devices")
+    for d in sorted(sysfs.iterdir()) if sysfs.is_dir() else ():
+        cls, drv = d / "class", d / "driver"
+        if cls.is_file() and cls.read_text().startswith("0x0880") and drv.exists():
+            if drv.resolve().name == "vfio-pci":
+                return True
+    return False
+
+
+def _commit_sha() -> str:
+    if sha := os.environ.get("GITHUB_SHA"):
+        return sha
+    cmd = ["git", "-C", str(REPO), "rev-parse", "HEAD"]
+    return subprocess.run(cmd, capture_output=True, text=True).stdout.strip() or "0"
+
+
 def main(argv: list[str] | None = None) -> int:
     e = os.environ
     ap = argparse.ArgumentParser(description="MTL KahawaiTest integration runner.")
     add = ap.add_argument
     add("--ports", default=e.get("TEST_PORTS"))
     add("--group", choices=tuple(GROUPS), default=e.get("GTEST_GROUP") or None)
-    add("--profile", default=e.get("GTEST_CASES") or None)
+    add("--profile", default=None)
+    add(
+        "--feature",
+        default=e.get("GTEST_FEATURE") or None,
+        help="Comma list of fnmatch patterns; run only the cases with a matching "
+        "MTL_MARK feature tag.",
+    )
     add(
         "--tier",
-        choices=("pr", "nightly"),
-        default="pr" if e.get("NIGHTLY") == "0" else "nightly",
+        choices=("smoke", "nightly", "pr"),
+        default="smoke" if e.get("NIGHTLY") == "0" else "nightly",
+        help="smoke: the profiles of a pull request (pr is the old name); nightly: all.",
     )
     tmp = str(Path(tempfile.gettempdir()) / f"mtl_gtest_{os.getpid()}")
     add("--out-dir", default=e.get("GTEST_OUT_DIR") or e.get("TMP_FOLDER") or tmp)
@@ -562,8 +686,9 @@ def main(argv: list[str] | None = None) -> int:
     add(
         "--jobs",
         type=int,
-        default=int(e.get("GTEST_JOBS", "1")),
-        help="Concurrent DPDK VF-pair workers (1=sequential default; 2..3=opt-in parallel).",
+        default=int(e["GTEST_JOBS"]) if e.get("GTEST_JOBS") else None,
+        help="Cap of the concurrent VF-pair workers (default: each free VF pair for "
+        "the cases without a time check, 1 for the noctx profiles).",
     )
     add(
         "--max-skip-pct",
@@ -580,7 +705,8 @@ def main(argv: list[str] | None = None) -> int:
     add("--p-sip", default=e.get("TEST_P_SIP") or f"192.168.{secrets.randbelow(200)}.1")
     add("--log-file", default=e.get("LOG_FILE") or None)
     a = ap.parse_args(argv)
-    if a.jobs < 0:
+    a.tier = "smoke" if a.tier == "pr" else a.tier
+    if a.jobs is not None and a.jobs < 0:
         return print(f"Error: --jobs must be >= 0, got {a.jobs}", file=sys.stderr) or 2
 
     loc = REPO / ".local_install/mtl/bin/KahawaiTest"
@@ -597,14 +723,37 @@ def main(argv: list[str] | None = None) -> int:
     selected = [
         r
         for r in RUNS
-        if (a.tier == "nightly" or "pr" in r[3].split(","))
+        if (a.tier == "nightly" or "smoke" in r[3].split(","))
         and (allowed is None or r[0] in allowed)
         and (not a.profile or re.search(a.profile, r[0]))
     ]
     if not selected:
         return print("Error: no profiles selected", file=sys.stderr) or 2
+    budget_pool = [
+        r
+        for r in RUNS
+        if a.tier == "smoke"
+        and not (a.group or a.profile or a.feature)
+        and "smoke" not in r[3].split(",")
+        and r[2] in PHASED_TOPOS
+        and ("dma" not in r[3].split(",") or _has_dma())
+    ]
+    budget_s = float(e.get("GTEST_TIME_BUDGET_S", "900"))
+    setup_budget_s = float(e.get("GTEST_SETUP_BUDGET_S", "300"))
     if not binary.is_file():
         return print(f"Error: KahawaiTest not found at {binary}", file=sys.stderr) or 1
+    marks = _marks(binary)
+    patterns = [p.strip() for p in (a.feature or "").split(",") if p.strip()]
+    if patterns:
+        if marks is None:
+            return print("Error: --feature needs --list_marks", file=sys.stderr) or 2
+        wanted = {c for c, m in marks.items() if _feature_match(m, patterns)}
+        selected = _narrow(binary, selected, wanted.__contains__, keep_empty=False)[0]
+        if not selected:
+            return (
+                print(f"Error: no case has a feature {a.feature}", file=sys.stderr) or 2
+            )
+    needs = {c: m["needs"] for c, m in (marks or {}).items() if m["needs"]}
 
     out = Path(a.out_dir).resolve()
     (out / "junit").mkdir(parents=True, exist_ok=True)
@@ -617,6 +766,7 @@ def main(argv: list[str] | None = None) -> int:
     state_lock = threading.Lock()
     dma_lock = threading.Lock()
     bw_lock = threading.Lock()
+    klo_lock = threading.Lock()
     stop_ev = threading.Event()
     active_procs: set[subprocess.Popen] = set()
     sig_rc = [0]
@@ -652,13 +802,18 @@ def main(argv: list[str] | None = None) -> int:
                     pass
 
     def cleanup() -> None:
-        for sub, items in (("bind_kernel", bound), ("disable_vf", created)):
-            batch, items[:] = list(items), []
-            for bdf in batch:
-                try:
-                    _nicctl(sub, bdf)
-                except HostFault as exc:
-                    print(f"Warning: {exc}", file=sys.stderr)
+        saved, bound[:] = list(bound), []
+        for dev in saved:
+            try:
+                _restore_pci(*dev)
+            except (OSError, subprocess.SubprocessError) as exc:
+                print(f"Warning: restore of {dev[0]} failed: {exc}", file=sys.stderr)
+        batch, created[:] = list(created), []
+        for bdf in batch:
+            try:
+                _nicctl("disable_vf", bdf)
+            except HostFault as exc:
+                print(f"Warning: {exc}", file=sys.stderr)
 
     def _sig(signum: int, _f) -> None:
         sig_rc[0] = 128 + signum
@@ -669,8 +824,24 @@ def main(argv: list[str] | None = None) -> int:
     pi, pt = signal.signal(signal.SIGINT, _sig), signal.signal(signal.SIGTERM, _sig)
     host, t0, fault, failed = socket.gethostname(), time.monotonic(), "", False
     timed_out = [False]
+    first_t: list[float] = []
+
+    def mark_first_case() -> None:
+        with state_lock:
+            if not first_t:
+                first_t.append(time.monotonic())
+
+    def over_budget() -> bool:
+        return bool(first_t) and time.monotonic() - first_t[0] >= budget_s
+
     deadline = t0 + max(1, a.job_timeout)
-    nic = e.get("MTL_NIC_LABEL") or "unknown"
+    label = e.get("MTL_NIC_LABEL", "")
+    nic = label or "unknown"
+    host_nics: list[dict] = []
+
+    def link_env(ports) -> dict[str, str]:
+        mbps = _link_mbps(list(ports), host_nics)
+        return {"MTL_TEST_LINK_MBPS": str(mbps)} if mbps else {}
 
     def rem_timeout(want_s: int) -> int:
         rem = int(deadline - time.monotonic())
@@ -699,6 +870,17 @@ def main(argv: list[str] | None = None) -> int:
             records.append(rec)
             with jsonl.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(rec) + "\n")
+
+    def emit_cases(ctx: dict[str, str], flt: str, res: str, msg: str) -> None:
+        """One record per case of the filter, with its marks, so the gates see each."""
+        try:
+            cases = _list_cases(binary, flt)
+        except RuntimeError:
+            cases = []
+        for c in cases or [f"{ctx['profile']}.*"]:
+            mark = (marks or {}).get(c)
+            extra = {"marks": _mark_props(mark)} if mark else None
+            emit(ctx, c, res, msg=msg, extra_fields=extra)
 
     with log_p.open("w", encoding="utf-8", errors="replace") as log_fh:
 
@@ -749,6 +931,7 @@ def main(argv: list[str] | None = None) -> int:
                 sweep_rc = 0
                 if iso:
                     sweep_rc = subprocess.run(sweep, capture_output=True).returncode
+                mark_first_case()
                 rc, txt = _run_cmd(
                     cmd,
                     env,
@@ -782,19 +965,19 @@ def main(argv: list[str] | None = None) -> int:
                     }
                 )
                 cur["attempts"] = att
-                if rc != 0 and cur["result"] in ("passed", "skipped"):
+                if rc != 0 and cur["result"] in ("passed", "skipped", "n/a"):
                     cur = {
                         **cur,
                         "result": "failed",
                         "message": case_logs.get(case) or f"rc={rc}",
                     }
-                if sweep_rc != 0 and cur["result"] in ("passed", "skipped"):
+                if sweep_rc != 0 and cur["result"] in ("passed", "skipped", "n/a"):
                     cur = {
                         **cur,
                         "result": "failed",
                         "message": f"isolate.sh --sweep failed (rc={sweep_rc})",
                     }
-                if cur["result"] in ("passed", "skipped"):
+                if cur["result"] in ("passed", "skipped", "n/a"):
                     if att > 1 and cur["result"] == "passed":
                         ms = f"Passed on retry {att}" + (
                             f"; first failure: {first_failure}" if first_failure else ""
@@ -824,7 +1007,15 @@ def main(argv: list[str] | None = None) -> int:
             return ex or None
 
         def run_shared(
-            name, flt, topo, flags, pair_ports, sip, lcores="", exec_mode="serial"
+            name,
+            flt,
+            topo,
+            flags,
+            pair_ports,
+            sip,
+            lcores="",
+            exec_mode="serial",
+            part="",
         ):
             penv = dict(NOCTX_ENV) if "env" in flags else {}
             root = "noroot" not in flags
@@ -834,14 +1025,18 @@ def main(argv: list[str] | None = None) -> int:
                 "host": host,
                 "execution_mode": exec_mode,
             }
-            xml = out / "junit" / f"gtest_{name}.xml"
+            if "extra" in flags:
+                ctx["budget_extra"] = True
+            xml = out / "junit" / f"gtest_{name}{part}.xml"
             xml.unlink(missing_ok=True)
             if topo == "kernel_lo":
                 pargs = ["--p_port", "kernel:lo", "--r_port", "kernel:lo"]
             elif topo == "vf_quad":
                 pargs = ["--port_list", ",".join(pair_ports[:4])]
+                penv |= link_env(pair_ports[:4])
             else:
                 pargs = ["--p_port", pair_ports[0], "--r_port", pair_ports[1]]
+                penv |= link_env(pair_ports[:2])
             base = [str(binary), f"--p_sip={sip}", *pargs]
             if lcores:
                 base.append(f"--lcores={lcores}")
@@ -851,11 +1046,12 @@ def main(argv: list[str] | None = None) -> int:
             tee(
                 f"\n==> [{name}] topology={topo} ports={pair_ports}{lc_msg} filter={flt}\n"
             )
+            mark_first_case()
             rc, txt = _run_cmd(
                 cmd,
                 {**e, **penv},
                 rem_timeout(a.timeout),
-                last_log_path(name),
+                last_log_path(name + part),
                 log_fh,
                 io_lock,
                 active_procs,
@@ -916,7 +1112,15 @@ def main(argv: list[str] | None = None) -> int:
                 if remaining and not stop_ev.is_set():
                     rem_flt = ":".join(remaining)
                     if run_shared(
-                        name, rem_flt, topo, flags, pair_ports, sip, lcores, exec_mode
+                        name,
+                        rem_flt,
+                        topo,
+                        flags,
+                        pair_ports,
+                        sip,
+                        lcores,
+                        exec_mode,
+                        part,
                     ):
                         prof_failed = True
                 return prof_failed
@@ -947,200 +1151,260 @@ def main(argv: list[str] | None = None) -> int:
 
         try:
             vf_p, noctx_p, pf_p, nic = _setup_ports(a.ports, selected, created, bound)
+            detected = caps.detect()
+            host_nics.extend(detected["nics"])
+            if label and (lacks := caps.setup_gate(label, detected)):
+                raise HostFault(f"the {label} host lacks {', '.join(lacks)}")
+            lacks_of = {c: caps.missing(n, detected["caps"]) for c, n in needs.items()}
+            lacks_of = {c: m for c, m in lacks_of.items() if m}
+            if lacks_of:
+
+                def keep(case: str) -> bool:
+                    return case not in lacks_of
+
+                selected, na_cases = _narrow(binary, selected, keep, keep_empty=True)
+                budget_pool = _narrow(binary, budget_pool, keep, keep_empty=True)[0]
+                for name, cases in na_cases.items():
+                    ctx = {"profile": name, "nic": nic, "host": host}
+                    for c in cases:
+                        msg = f"n/a: needs {lacks_of[c][0]}: MTL_NEEDS {','.join(needs[c])}"
+                        emit(
+                            ctx,
+                            c,
+                            "n/a",
+                            msg=msg,
+                            extra_fields={"marks": _mark_props(marks[c])},
+                        )
             vf_pairs = [(vf_p[i], vf_p[i + 1]) for i in range(0, len(vf_p) - 1, 2)]
+            jobs = 1 if a.jobs is None else a.jobs
             want_dpdk = (
-                max(1, min(a.jobs, len(vf_pairs)))
-                if a.jobs > 0
+                max(1, min(jobs, len(vf_pairs)))
+                if jobs > 0
                 else max(1, min(3, len(vf_pairs)))
             )
-            lcore_slices = (
-                _partition_lcores(vf_pairs[0][0], want_dpdk) if vf_pairs else [""]
-            )
-            max_dpdk = max(1, min(want_dpdk, len(lcore_slices)))
-            vf_pairs = vf_pairs[:max_dpdk]
-            exec_mode = "parallel" if max_dpdk > 1 else "serial"
+            want_free = max(1, min(a.jobs or len(vf_pairs), len(vf_pairs)))
+            pair_pool: queue.Queue[tuple[int, tuple[str, str], str]] = queue.Queue()
+            klo_lcores, exec_mode = "", "serial"
 
+            def fill_pool(n: int, klo: bool) -> int:
+                nonlocal pair_pool, klo_lcores
+                lcs = (
+                    _partition_lcores(vf_pairs[0][0], n + 1) if klo and vf_pairs else []
+                )
+                klo_lcores = lcs[n] if len(lcs) > n else ""
+                if not klo_lcores:
+                    lcs = _partition_lcores(vf_pairs[0][0], n) if vf_pairs else [""]
+                n = max(1, min(n, len(lcs)))
+                pair_pool = queue.Queue()
+                for idx, pair in enumerate(vf_pairs[:n]):
+                    pair_pool.put((idx, pair, lcs[idx] if idx < len(lcs) else ""))
+                return n + (1 if klo_lcores else 0)
+
+            n_free = fill_pool(want_free, False)
+
+            def flag_set(flag_s: str) -> set[str]:
+                return set(flag_s.split(",")) if flag_s else set()
+
+            phased = [
+                r
+                for r in selected
+                if r[2] in PHASED_TOPOS and "noctx" not in flag_set(r[3])
+            ]
             par_runs = [r for r in selected if "par" in r[3].split(",")]
             ser_runs = [r for r in selected if "par" not in r[3].split(",")]
+            par_runs = [r for r in par_runs if r not in phased]
+            ser_runs = [r for r in ser_runs if r not in phased]
+            timed = (
+                None
+                if marks is None
+                else {
+                    c
+                    for c, m in marks.items()
+                    if TIME_CHECKS & set(m["checks"].split(","))
+                }
+            )
 
-            if par_runs:
-                # Populate disjoint VF pair pool (disjoint --p_sip and --lcores per slot).
-                pair_pool: queue.Queue[tuple[int, tuple[str, str], str]] = queue.Queue()
-                for idx, pair in enumerate(vf_pairs):
-                    lc = lcore_slices[idx] if idx < len(lcore_slices) else ""
-                    pair_pool.put((idx, pair, lc))
+            def split_cases(flt: str) -> tuple[list[str], list[str]] | None:
+                try:
+                    cases = _list_cases(binary, flt)
+                except RuntimeError:
+                    return None
+                slow = [c for c in cases if timed is None or c in timed]
+                return ([c for c in cases if c not in slow], slow) if cases else None
 
-                # Build parallel task list: TSC init_mode cases first (before any RL).
-                tasks: list[tuple] = []
-                noctx_par_names: set[str] = set()
-                for name, flt, topo, flag_s in par_runs:
-                    flags = set(flag_s.split(",")) if flag_s else set()
-                    if "noctx" in flags:
-                        cases = _list_cases(binary, flt)
-                        if not cases:
-                            ctx = {"profile": name, "nic": nic, "host": host}
-                            emit(
-                                ctx,
-                                f"{name}.__empty__",
-                                "failed",
-                                msg=f"filter '{flt}' matched 0 cases",
-                            )
-                            failed = True
-                            continue
-                        # Run TSC pacing before RL on any VF pair (DPDK < 26.07.91).
-                        cases.sort(key=lambda c: (0 if "tsc" in c else 1, c))
-                        tee(
-                            f"\n==> [{name}] queuing {len(cases)} per-process cases "
-                            f"(jobs={max_dpdk})\n"
+            # Cases with no time check run in parallel chunks; timed ones run alone.
+            phase_a: list[tuple] = []
+            phase_b: list[tuple] = []
+            for name, flt, topo, flag_s in phased:
+                flags, cases = flag_set(flag_s), split_cases(flt)
+                if cases is None:
+                    phase_b.append(("shared", name, flt, topo, flags, ""))
+                    continue
+                fast, slow = cases
+                k = min(len(fast), n_free if topo == "vf_pair" else 1)
+                for i in range(k):
+                    arg = ":".join(fast[i::k])
+                    phase_a.append(
+                        ("shared", name, arg, topo, flags - {"bw"}, f"_p{i}")
+                    )
+                if slow:
+                    phase_b.append(("shared", name, ":".join(slow), topo, flags, ""))
+
+            tasks: list[tuple] = []
+            noctx_par_names: set[str] = set()
+            for name, flt, topo, flag_s in par_runs:
+                flags = flag_set(flag_s)
+                if "noctx" in flags:
+                    cases = _list_cases(binary, flt)
+                    if not cases:
+                        ctx = {"profile": name, "nic": nic, "host": host}
+                        emit(
+                            ctx,
+                            f"{name}.__empty__",
+                            "failed",
+                            msg=f"filter '{flt}' matched 0 cases",
                         )
-                        noctx_par_names.add(name)
-                        for c in cases:
-                            c_flags = flags | ({"dma"} if "dma" in c else set())
-                            tasks.append(("noctx_case", name, c, topo, c_flags))
+                        failed = True
+                        continue
+                    # Run TSC pacing before RL on any VF pair (DPDK < 26.07.91).
+                    cases.sort(key=lambda c: (0 if "tsc" in c else 1, c))
+                    tee(f"\n==> [{name}] queuing {len(cases)} per-process cases\n")
+                    noctx_par_names.add(name)
+                    for c in cases:
+                        c_flags = flags | ({"dma"} if "dma" in c else set())
+                        tasks.append(("noctx_case", name, c, topo, c_flags, ""))
+                else:
+                    tasks.append(("shared", name, flt, topo, flags, ""))
+            tasks.sort(
+                key=lambda t: 0 if (t[0] == "noctx_case" and "tsc" in t[2]) else 1
+            )
+            emitted_noctx_cases: set[tuple[str, str]] = set()
+
+            def _exec_task(task: tuple) -> tuple[str, bool]:
+                kind, name, arg, topo, flags, part = task
+                if stop_ev.is_set() or ("extra" in flags and over_budget()):
+                    return name, False
+                need_pair = topo == "vf_pair"
+                need_dma = "dma" in flags
+                need_bw = "bw" in flags
+                slot_item = None
+                try:
+                    if need_pair:
+                        slot_item = pair_pool.get()
+                        slot_id, pair, lc = slot_item
+                        sip = _slot_sip(a.p_sip, slot_id)
                     else:
-                        tasks.append(("shared", name, flt, topo, flags))
-
-                # Place TSC noctx_case tasks before RL/AUTO tasks so VF pairs stay clean.
-                tasks.sort(
-                    key=lambda t: (
-                        0
-                        if (t[0] == "noctx_case" and "tsc" in t[2])
-                        else (1 if t[3] == "kernel_lo" else 2)
-                    )
-                )
-
-                has_klo = any(t[3] == "kernel_lo" for t in tasks)
-                klo_lcores = ""
-                if has_klo and vf_pairs and len(tasks) > 1:
-                    klo_slices = _partition_lcores(vf_pairs[0][0], max_dpdk + 1)
-                    if len(klo_slices) >= max_dpdk + 1:
-                        lcore_slices = klo_slices[:max_dpdk]
-                        klo_lcores = klo_slices[max_dpdk]
-                        pair_pool = queue.Queue()
-                        for idx, pair in enumerate(vf_pairs):
-                            pair_pool.put((idx, pair, lcore_slices[idx]))
-                    else:
-                        has_klo = False
-                pool_workers = max_dpdk + (1 if has_klo else 0)
-                if len(tasks) > 1 and pool_workers > 1:
-                    tee(
-                        f"\n==> Parallel dispatch: {len(tasks)} tasks across "
-                        f"{max_dpdk} VF pair(s)"
-                        f"{' + kernel:lo' if has_klo else ''}\n"
-                    )
-
-                emitted_noctx_cases: set[tuple[str, str]] = set()
-
-                def _exec_task(task: tuple) -> tuple[str, bool]:
-                    kind, name, arg, topo, flags = task
+                        pair, lc = ("kernel:lo", "kernel:lo"), klo_lcores
+                        sip = _slot_sip(a.p_sip, 100)
                     if stop_ev.is_set():
                         return name, False
-                    need_pair = topo == "vf_pair"
-                    need_dma = "dma" in flags
-                    need_bw = "bw" in flags
-                    slot_item = None
-                    try:
-                        if need_pair:
-                            slot_item = pair_pool.get()
-                            slot_id, pair, lc = slot_item
-                            sip = _slot_sip(a.p_sip, slot_id)
-                        else:
-                            pair, lc = ("kernel:lo", "kernel:lo"), klo_lcores
-                            sip = _slot_sip(a.p_sip, 100)
+                    with contextlib.ExitStack() as stack:
+                        if not need_pair:
+                            stack.enter_context(klo_lock)
+                        if need_bw:
+                            stack.enter_context(bw_lock)
+                        if need_dma:
+                            stack.enter_context(dma_lock)
                         if stop_ev.is_set():
                             return name, False
-                        with contextlib.ExitStack() as stack:
-                            if need_bw:
-                                stack.enter_context(bw_lock)
-                            if need_dma:
-                                stack.enter_context(dma_lock)
-                            if stop_ev.is_set():
-                                return name, False
-                            if kind == "shared":
-                                pf = run_shared(
-                                    name, arg, topo, flags, pair, sip, lc, exec_mode
-                                )
-                                with state_lock:
-                                    done.add(name)
-                                return name, pf
-                            ctx = {
-                                "profile": name,
-                                "nic": nic,
-                                "host": host,
-                                "execution_mode": exec_mode,
-                            }
-                            base = [
-                                str(binary),
-                                f"--p_sip={sip}",
-                                f"--p_port={pair[0]}",
-                                f"--r_port={pair[1]}",
-                            ]
-                            if lc:
-                                base.append(f"--lcores={lc}")
-                            r = run_case(
-                                ctx, base, arg, True, {}, noctx_to, 1, iso=False
-                            )
-                            emit(
-                                ctx,
-                                r["case"],
-                                r["result"],
-                                r["duration_ms"],
-                                r["message"],
-                                _rec_extras(r),
+                        if kind == "shared":
+                            pf = run_shared(
+                                name, arg, topo, flags, pair, sip, lc, exec_mode, part
                             )
                             with state_lock:
-                                emitted_noctx_cases.add((name, arg))
-                            return name, r["result"] in ("failed", "not_run")
-                    finally:
-                        if slot_item is not None:
-                            pair_pool.put(slot_item)
+                                done.add(name)
+                            return name, pf
+                        ctx = {
+                            "profile": name,
+                            "nic": nic,
+                            "host": host,
+                            "execution_mode": exec_mode,
+                        }
+                        if "extra" in flags:
+                            ctx["budget_extra"] = True
+                        base = [
+                            str(binary),
+                            f"--p_sip={sip}",
+                            f"--p_port={pair[0]}",
+                            f"--r_port={pair[1]}",
+                        ]
+                        if lc:
+                            base.append(f"--lcores={lc}")
+                        r = run_case(
+                            ctx, base, arg, True, link_env(pair), noctx_to, 1, iso=False
+                        )
+                        emit(
+                            ctx,
+                            r["case"],
+                            r["result"],
+                            r["duration_ms"],
+                            r["message"],
+                            _rec_extras(r),
+                        )
+                        with state_lock:
+                            emitted_noctx_cases.add((name, arg))
+                        return name, r["result"] in ("failed", "not_run")
+                finally:
+                    if slot_item is not None:
+                        pair_pool.put(slot_item)
 
-                # Run non-RL pacing (TSC and BE) noctx_case tasks in a barrier wave before
-                # RL/AUTO tasks so PF RL shapers never throttle non-RL queues on sibling VFs.
-                def _is_non_rl_pacing(t: tuple) -> bool:
-                    return t[0] == "noctx_case" and (
-                        "tsc" in t[2] or "pacing_be" in t[2]
+            def _run_task(task: tuple) -> None:
+                nonlocal failed
+                if _exec_task(task)[1]:
+                    failed = True
+                    if a.exit_on_failure:
+                        stop_ev.set()
+
+            def run_wave(wave: list[tuple], workers: int) -> None:
+                nonlocal exec_mode
+                if not wave or stop_ev.is_set():
+                    return
+                exec_mode = "parallel" if workers > 1 and len(wave) > 1 else "serial"
+                if exec_mode == "parallel":
+                    tee(
+                        f"\n==> Parallel dispatch: {len(wave)} tasks, {workers} workers\n"
                     )
+                with ThreadPoolExecutor(max_workers=workers) as ex:
+                    futs = [ex.submit(_run_task, t) for t in wave]
+                    try:
+                        for fut in as_completed(futs):
+                            fut.result()
+                    except BaseException:
+                        stop_ev.set()
+                        kill_active(signal.SIGTERM)
+                        for fut in futs:
+                            fut.cancel()
+                        # Record unstarted parallel noctx cases as not_run.
+                        for k, nm, arg, *_ in tasks:
+                            if (
+                                k == "noctx_case"
+                                and (nm, arg) not in emitted_noctx_cases
+                            ):
+                                emit(
+                                    {"profile": nm, "nic": nic, "host": host},
+                                    arg,
+                                    "not_run",
+                                    msg="aborted",
+                                )
+                                emitted_noctx_cases.add((nm, arg))
+                        raise
 
-                tsc_wave = [t for t in tasks if _is_non_rl_pacing(t)]
-                main_wave = [t for t in tasks if not _is_non_rl_pacing(t)]
-                main_wave.sort(key=lambda t: (0 if t[3] == "kernel_lo" else 1))
-                waves = [w for w in (tsc_wave, main_wave) if w]
+            def has_klo(wave: list[tuple]) -> bool:
+                return any(t[3] == "kernel_lo" for t in wave)
 
-                with ThreadPoolExecutor(max_workers=pool_workers) as ex:
-                    for wave in waves:
-                        if stop_ev.is_set():
-                            break
-                        futs = [ex.submit(_exec_task, t) for t in wave]
-                        try:
-                            for fut in as_completed(futs):
-                                _, task_failed = fut.result()
-                                if task_failed:
-                                    failed = True
-                                    if a.exit_on_failure:
-                                        stop_ev.set()
-                        except BaseException:
-                            stop_ev.set()
-                            kill_active(signal.SIGTERM)
-                            for fut in futs:
-                                fut.cancel()
-                            # Record unstarted parallel noctx cases as not_run.
-                            for k, nm, arg, *_ in tasks:
-                                if (
-                                    k == "noctx_case"
-                                    and (nm, arg) not in emitted_noctx_cases
-                                ):
-                                    emit(
-                                        {"profile": nm, "nic": nic, "host": host},
-                                        arg,
-                                        "not_run",
-                                        msg="aborted",
-                                    )
-                                    emitted_noctx_cases.add((nm, arg))
-                            raise
-                for n in noctx_par_names:
-                    done.add(n)
-
+            # Non-RL pacing (TSC and BE) noctx cases first, so PF RL shapers never
+            # throttle non-RL queues on sibling VFs.
+            non_rl = [
+                t
+                for t in tasks
+                if t[0] == "noctx_case" and ("tsc" in t[2] or "pacing_be" in t[2])
+            ]
+            run_wave(non_rl, fill_pool(want_dpdk, False))
+            run_wave(phase_a, fill_pool(want_free, has_klo(phase_a)))
+            rest = [t for t in tasks if t not in non_rl]
+            run_wave(rest, fill_pool(want_dpdk, has_klo(rest)))
+            done.update(noctx_par_names)
+            run_wave(phase_b, fill_pool(1, False))
             for name, flt, topo, flag_s in ser_runs:
                 if failed and a.exit_on_failure:
                     break
@@ -1165,8 +1429,9 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     if len(ports) < need:
                         if topo == "pf_pair":
-                            tee(f"\n==> [{name}] skipped (no PF ports)\n")
-                            emit(ctx, f"{name}.*", "skipped", msg="no PF ports")
+                            tee(f"\n==> [{name}] not run (no PF ports)\n")
+                            msg = "not run: no PF ports (set BIND_PVFS)"
+                            emit_cases(ctx, flt, "not_run", msg)
                             done.add(name)
                             continue
                         raise HostFault(f"{name} needs {need} ports, got {len(ports)}")
@@ -1213,7 +1478,7 @@ def main(argv: list[str] | None = None) -> int:
                             base,
                             c,
                             root,
-                            {**penv, **ie},
+                            {**penv, **ie, **link_env(ports)},
                             noctx_to,
                             1,
                             iso=iso,
@@ -1232,6 +1497,74 @@ def main(argv: list[str] | None = None) -> int:
                             if a.exit_on_failure:
                                 break
                 done.add(name)
+
+            # PR tier: seeded extra batches until the test time reaches the budget.
+            if (
+                budget_pool
+                and not (failed and a.exit_on_failure)
+                and not stop_ev.is_set()
+            ):
+                seed = _commit_sha()
+                rng = random.Random(seed)
+                batches: list[tuple[bool, tuple]] = []
+                for name, flt, topo, flag_s in budget_pool:
+                    flags = flag_set(flag_s) | {"extra"}
+                    cases = split_cases(flt)
+                    for slow, sel in zip((False, True), cases or ()):
+                        sel = [
+                            c
+                            for c in sel
+                            if not any(
+                                fnmatch.fnmatchcase(c, p) for p in NON_RL_INIT_MODES
+                            )
+                        ]
+                        rng.shuffle(sel)
+                        if "noctx" in flags:
+                            for c in sel:
+                                cf = flags | ({"dma"} if "dma" in c else set())
+                                batches.append(
+                                    (slow, ("noctx_case", name, c, topo, cf, ""))
+                                )
+                            continue
+                        f = flags if slow else flags - {"bw"}
+                        for i in range(0, len(sel), EXTRA_BATCH):
+                            arg = ":".join(sel[i : i + EXTRA_BATCH])
+                            batches.append(
+                                (
+                                    slow,
+                                    ("shared", name, arg, topo, f, f"_x{len(batches)}"),
+                                )
+                            )
+                rng.shuffle(batches)
+                tee(
+                    f"\n==> Time budget {budget_s:.0f}s, seed {seed}: "
+                    f"{len(batches)} extra batches\n"
+                )
+                for slow, grp in itertools.groupby(batches, key=lambda b: b[0]):
+                    if over_budget():
+                        break
+                    wave = [t for _, t in grp]
+                    if slow:
+                        for t in wave:
+                            run_wave([t], fill_pool(1, False))
+                    else:
+                        run_wave(wave, fill_pool(want_free, has_klo(wave)))
+
+            if failed and a.exit_on_failure:
+                seen = {(r["profile"], r["case"]) for r in records}
+                for name, flt, *_ in selected:
+                    if (name, f"{name}.*") in seen:
+                        continue
+                    try:
+                        cases = _list_cases(binary, flt)
+                    except RuntimeError:
+                        cases = []
+                    ctx = {"profile": name, "nic": nic, "host": host}
+                    for c in cases:
+                        if (name, c) not in seen:
+                            emit(
+                                ctx, c, "not_run", msg="not run: an earlier case failed"
+                            )
         except KeyboardInterrupt:
             stop_ev.set()
             kill_active(signal.SIGTERM)
@@ -1247,9 +1580,16 @@ def main(argv: list[str] | None = None) -> int:
             cleanup()
             signal.signal(signal.SIGINT, pi)
             signal.signal(signal.SIGTERM, pt)
-        keys = ("passed", "failed", "flaky", "skipped", "not_run")
+        if label and not fault:
+            gaps = caps.coverage_gate(
+                label, [{**r, "needs": needs.get(r["case"], [])} for r in records]
+            )
+            for gap in gaps:
+                tee(f"\nError: coverage gate: {gap}\n")
+            failed = failed or bool(gaps)
+        keys = ("passed", "failed", "flaky", "skipped", "not_run", "n/a")
         cnt = {k: sum(1 for r in records if r["result"] == k) for k in keys}
-        total = sum(cnt.values())
+        total = sum(cnt.values()) - cnt["n/a"]
         skip_pct = (100.0 * cnt["skipped"] / total) if total else 0.0
         el = round(time.monotonic() - t0, 1)
         if timed_out[0]:
@@ -1263,6 +1603,17 @@ def main(argv: list[str] | None = None) -> int:
                 f"\nError: skipped {cnt['skipped']}/{total} ({skip_pct:.1f}%) "
                 f"exceeds --max-skip-pct={a.max_skip_pct:.1f}%\n"
             )
+        setup_s = round((first_t[0] if first_t else time.monotonic()) - t0, 1)
+        if setup_s > setup_budget_s:
+            tee(
+                f"\nWarning: runner setup took {setup_s}s, over the setup budget "
+                f"GTEST_SETUP_BUDGET_S={setup_budget_s:.0f}s\n"
+            )
+        extra_cases = [r for r in records if r.get("budget_extra")]
+        if extra_cases:
+            tee(f"\nExtra cases of the time budget ({len(extra_cases)}):\n")
+            for xc in extra_cases:
+                tee(f"  - [{xc['profile']}] {xc['case']}: {xc['result']}\n")
         flaky_cases = [r for r in records if r["result"] == "flaky"]
         if flaky_cases:
             tee("\nFlaky cases (passed only on retry):\n")
@@ -1272,7 +1623,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
         tee(
             f"\n=== GTEST SUMMARY ({host}/{nic}): {cnt} skip_pct={skip_pct:.1f}% "
-            f"elapsed={el}s ===\n"
+            f"setup={setup_s}s elapsed={el}s ===\n"
         )
     if sig_rc[0]:
         return sig_rc[0]

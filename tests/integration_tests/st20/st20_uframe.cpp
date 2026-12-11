@@ -34,6 +34,7 @@ void st20_rx_uframe_test(const std::vector<St20StreamSpec>& streams, bool check_
   const int sessions = static_cast<int>(streams.size());
 
   MTL_TEST_REQUIRE_PORTS(ctx, 2);
+  MTL_TEST_REQUIRE_LINK_BPS(st20_streams_bps(streams));
 
   std::vector<tests_context*> test_ctx_tx(sessions);
   std::vector<tests_context*> test_ctx_rx(sessions);

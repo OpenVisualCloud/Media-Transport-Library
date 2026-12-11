@@ -343,6 +343,7 @@ def _init_suite_result(results, suite, nic):
             "passed": 0,
             "failed": 0,
             "skipped": 0,
+            "na": 0,
             "error": 0,
             "xpassed": 0,
             "xfailed": 0,
@@ -368,11 +369,10 @@ def _parse_gtest_jsonl(records, default_nic):
             "flaky": "PASSED",
             "failed": "FAILED",
             "skipped": "SKIPPED",
+            "n/a": "N/A",
         }.get(raw_res, "FAILED")
-        key = (
-            "passed"
-            if status == "PASSED"
-            else ("skipped" if status == "SKIPPED" else "failed")
+        key = {"PASSED": "passed", "SKIPPED": "skipped", "N/A": "na"}.get(
+            status, "failed"
         )
         suites[suite][key] += 1
         suites[suite]["total"] += 1
@@ -387,14 +387,52 @@ def _parse_gtest_jsonl(records, default_nic):
                 "platform": "gtest",
                 "unstable": raw_res == "flaky",
                 "marks": rec.get("marks", {}),
+                "needs": rec.get("marks", {}).get("mtl_needs", ""),
+                "gtest_result": raw_res,
                 "log": (
                     (rec.get("log") or rec.get("message", ""))
-                    if (status in ("FAILED", "SKIPPED") or raw_res == "flaky")
+                    if (status in ("FAILED", "SKIPPED", "N/A") or raw_res == "flaky")
                     else ""
                 ),
             }
         )
     return list(suites.values())
+
+
+# The cell of a gtest result in the support matrix, worst first.
+_MATRIX_CELLS = {
+    "failed": "FAIL",
+    "not_run": "NOT RUN",
+    "passed": "PASS",
+    "flaky": "PASS",
+    "skipped": "SKIP",
+    "n/a": "N/A",
+}
+_MATRIX_ORDER = ("FAIL", "NOT RUN", "PASS", "SKIP", "N/A")
+
+
+def gtest_support_matrix(gtest_data):
+    """Return (NIC labels, rows): one row per gtest case with its needs and a cell per NIC.
+
+    A case that ran in more than one profile on a NIC shows its worst result. The
+    profile and shard rows of the runner (``name.*``, ``.__process__``) are left out.
+    """
+    labels, rows = set(), {}
+    for suite in gtest_data:
+        for tc in suite.get("test_cases", []):
+            name = tc["test_name"]
+            if "*" in name or name.rsplit(".", 1)[-1].startswith("__"):
+                continue
+            raw = tc.get("gtest_result") or tc["result"].lower()
+            cell = _MATRIX_CELLS.get(raw, "FAIL")
+            row = rows.setdefault(name, {"case": name, "needs": "", "cells": {}})
+            row["needs"] = row["needs"] or tc.get("needs", "")
+            nic = tc["nic"]
+            labels.add(nic)
+            old = row["cells"].get(nic)
+            if old is None or _MATRIX_ORDER.index(cell) < _MATRIX_ORDER.index(old):
+                row["cells"][nic] = cell
+    return sorted(labels), [rows[k] for k in sorted(rows)]
 
 
 def _parse_gtest_legacy_text(content, nic):

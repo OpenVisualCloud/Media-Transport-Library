@@ -7,12 +7,14 @@ from datetime import datetime
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
+from report_generators.parsers import gtest_support_matrix
 
 # Color scheme constants
 COLOR_HEADER = "366092"
 COLOR_PASSED = "d4edda"
 COLOR_FAILED = "f8d7da"
 COLOR_SKIPPED = "fff3cd"
+COLOR_NA = "e2e3e5"
 COLOR_SEPARATOR = "e6f2ff"
 COLOR_WHITE = "FFFFFF"
 COLOR_REGRESSION = "e2b3b3"
@@ -37,6 +39,8 @@ def generate_excel_report(
         _create_pytest_sheet(wb, pytest_data)
     if gtest_data:
         _create_gtest_sheet(wb, gtest_data)
+    if gtest_data:
+        _create_support_matrix_sheet(wb, gtest_data)
     if regression_data:
         _create_regression_sheet(wb, regression_data)
     _create_summary_sheet(wb, pytest_data, gtest_data, system_info_list, test_metadata)
@@ -133,13 +137,21 @@ def _create_gtest_sheet(wb, gtest_data):
     ws = wb.create_sheet("GTest Results")
 
     # Section 1: Summary Table
-    _add_section_title(ws, "GTEST SUMMARY - BY CATEGORY", "A1:F1")
+    _add_section_title(ws, "GTEST SUMMARY - BY CATEGORY", "A1:G1")
     ws.append([])  # Blank row
 
     # Summary table
-    summary_headers = ["NIC", "Test Category", "Passed", "Failed", "Skipped", "Total"]
+    summary_headers = [
+        "NIC",
+        "Test Category",
+        "Passed",
+        "Failed",
+        "Skipped",
+        "N/A",
+        "Total",
+    ]
     ws.append(summary_headers)
-    _style_header_row(ws, ws.max_row, 6)
+    _style_header_row(ws, ws.max_row, 7)
 
     # Add summary data
     sorted_gtest = sorted(
@@ -153,6 +165,7 @@ def _create_gtest_sheet(wb, gtest_data):
                 data.get("passed", 0),
                 data.get("failed", 0),
                 data.get("skipped", 0),
+                data.get("na", 0),
                 data.get("total", 0),
             ]
         )
@@ -200,6 +213,21 @@ def _create_gtest_sheet(wb, gtest_data):
                 )
                 _color_code_result(ws, ws.max_row, 4, tc["result"])
 
+    _auto_adjust_columns(ws)
+
+
+def _create_support_matrix_sheet(wb, gtest_data):
+    """One row per gtest case with its MTL_NEEDS, one column per NIC label."""
+    ws = wb.create_sheet("Support Matrix")
+    labels, rows = gtest_support_matrix(gtest_data)
+    ws.append(["Case", "Needs", *labels])
+    _style_header_row(ws, 1, 2 + len(labels))
+    for row in rows:
+        ws.append(
+            [row["case"], row["needs"], *(row["cells"].get(n, "") for n in labels)]
+        )
+        for col, label in enumerate(labels, start=3):
+            _color_code_result(ws, ws.max_row, col, row["cells"].get(label, ""))
     _auto_adjust_columns(ws)
 
 
@@ -263,6 +291,7 @@ def _calculate_statistics(pytest_data, gtest_data):
                 "passed": 0,
                 "failed": 0,
                 "skipped": 0,
+                "na": 0,
                 "pass_rate": 0,
             }
         passed = sum(d.get("passed", 0) for d in data)
@@ -272,6 +301,7 @@ def _calculate_statistics(pytest_data, gtest_data):
             "passed": passed,
             "failed": failed,
             "skipped": sum(d.get("skipped", 0) for d in data),
+            "na": sum(d.get("na", 0) for d in data),
             "pass_rate": (
                 passed / (passed + failed) * 100 if (passed + failed) > 0 else 0
             ),
@@ -288,6 +318,7 @@ def _calculate_statistics(pytest_data, gtest_data):
             "passed": cp,
             "failed": cf,
             "skipped": p["skipped"] + g["skipped"],
+            "na": p["na"] + g["na"],
             "pass_rate": cp / (cp + cf) * 100 if (cp + cf) > 0 else 0,
         },
     }
@@ -324,6 +355,7 @@ def _build_test_summary(title, stats):
         ["Total Passed:", stats["passed"]],
         ["Total Failed:", stats["failed"]],
         ["Total Skipped:", stats["skipped"]],
+        ["Total N/A:", stats["na"]],
         ["Pass Rate:", f"{stats['pass_rate']:.2f}%"],
         [],
     ]
@@ -507,6 +539,10 @@ def _color_code_result(ws, row_num, col_num, result):
     elif "SKIP" in result_upper:
         cell.fill = PatternFill(
             start_color=COLOR_SKIPPED, end_color=COLOR_SKIPPED, fill_type="solid"
+        )
+    elif result_upper == "N/A":
+        cell.fill = PatternFill(
+            start_color=COLOR_NA, end_color=COLOR_NA, fill_type="solid"
         )
 
 

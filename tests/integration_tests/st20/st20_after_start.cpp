@@ -12,6 +12,7 @@ void st20_rx_after_start_test(const std::vector<St20StreamSpec>& streams, int re
   const int sessions = static_cast<int>(streams.size());
 
   MTL_TEST_REQUIRE_PORTS(ctx, 2);
+  MTL_TEST_REQUIRE_LINK_BPS(st20_streams_bps(streams));
 
   mtl_test::ScopedMtlStart mtl_guard(m_handle);
   EXPECT_GE(mtl_guard.start(), 0);

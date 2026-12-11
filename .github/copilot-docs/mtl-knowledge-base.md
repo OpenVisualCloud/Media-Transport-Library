@@ -1884,7 +1884,7 @@ One binary:
 
 Architecture: single global `mtl_init()` for entire run (`st_test_ctx()`). Sessions ephemeral per test.
 
-Key CLI flags: `--p_port`, `--r_port`, `--port_list`, `--p_sip`, `--lcores`, `--dma_dev`, `--log_level`, `--spr_tuning`, `--list_marks`. Execution modes (`pacing_way`, `iova_mode`, `rss_mode`, etc.) are tested via self-contained `NoCtxTest.init_mode_*` cases.
+Key CLI flags: `--p_port`, `--r_port`, `--port_list`, `--p_sip`, `--lcores`, `--dma_dev`, `--log_level`, `--spr_tuning`, `--nb_rx_desc`, `--list_marks`. Execution modes (`pacing_way`, `iova_mode`, `rss_mode`, etc.) are tested via self-contained `NoCtxTest.init_mode_*` cases.
 
 #### Test Suites
 

@@ -358,7 +358,7 @@ TEST(Dma, auto_each_port) {
     EXPECT_TRUE(dma) << "port " << i << " has no DMA device of NUMA " << numa;
   }
   if (checked_ports == 0) {
-    GTEST_SKIP() << "no port NUMA node has a vfio-pci Intel DMA device";
+    MTL_TEST_NA("dma", "no port NUMA node has a vfio-pci Intel DMA device");
   }
 }
 

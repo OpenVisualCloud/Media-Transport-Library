@@ -398,8 +398,8 @@ jobs:
         with:
           nic: ${{ matrix.nic }}
 
-  # The NoCtx RL wire cells on an E810 pair (gtest.sh case noctx_rl, a
-  # nightly case), only for a change to the RL pacing paths.
+  # The NoCtx RL wire cells (the MTL_MARK feature RL_WIRE, nightly cases) on an
+  # E810 pair, only for a change to the RL pacing paths.
   run-noctx-rl:
     needs: [changes, build]
     # !cancelled(), as for run-gtest-tests.
@@ -424,15 +424,15 @@ jobs:
           nic: e810
           build_outputs: ${{ toJSON(needs.build.outputs) }}
 
-      # The nightly mode runs the one case, then uploads its log and the system
-      # status. noctx_case_timeout: the case and its retry within the job's 45
-      # minutes.
+      # The nightly mode runs the RL_WIRE cases, then uploads their logs and the
+      # system status. noctx_case_timeout: a case and its retry within the job's
+      # 45 minutes.
       - name: Run the NoCtx RL wire cells
         uses: ./.github/actions/run-gtest
         with:
           nic: e810
           nightly: 'true'
-          gtest_cases: '^noctx_rl$'
+          gtest_feature: RL_WIRE
           noctx_case_timeout: '900'
 
   # ── Smoke pytest on each NIC of the fleet, on the artifacts of the build job ──

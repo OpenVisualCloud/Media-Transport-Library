@@ -767,6 +767,13 @@ void st20_publish_tx_sessions(const std::vector<tests_context*>& tx_ctx,
   }
 }
 
+uint64_t st20_streams_bps(const std::vector<St20StreamSpec>& streams) {
+  uint64_t bps = 0;
+  for (const auto& s : streams)
+    bps += mtl_test::st20_bps(s.width, s.height, s.fmt, s.fps, s.interlaced);
+  return bps;
+}
+
 void st20_stop_tx_ready(const std::vector<tests_context*>& tx_ctx) {
   for (auto* c : tx_ctx) {
     if (c) c->ready.store(false, std::memory_order_release);

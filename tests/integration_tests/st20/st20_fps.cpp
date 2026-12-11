@@ -12,6 +12,7 @@ void st20_rx_fps_test(const std::vector<St20StreamSpec>& streams) {
   const int sessions = static_cast<int>(streams.size());
 
   MTL_TEST_REQUIRE_PORTS(ctx, 2);
+  MTL_TEST_REQUIRE_LINK_BPS(st20_streams_bps(streams));
 
   std::vector<tests_context*> test_ctx_tx(sessions);
   std::vector<tests_context*> test_ctx_rx(sessions);
@@ -53,6 +54,7 @@ void st20_tx_fps_test(const std::vector<St20StreamSpec>& streams, bool ext_buf =
   const int sessions = static_cast<int>(streams.size());
 
   if (ext_buf) MTL_TEST_REQUIRE_IOVA_VA(ctx);
+  MTL_TEST_REQUIRE_LINK_BPS(st20_streams_bps(streams));
 
   std::vector<tests_context*> test_ctx(sessions);
   std::vector<tests_context*> test_ctx_rx;
@@ -133,20 +135,28 @@ void st20_tx_fps_test(const std::vector<St20StreamSpec>& streams, bool ext_buf =
 }  // namespace
 
 MTL_MARK(St20_tx, mix_s3, "st20_tx", "ST20_BASE,RTP_LEVEL", "fps,timing",
-         "Runs 5 BPM TX sessions (1 RTP 1080p50 and 4 frame 720p/1080p) and verifies TX "
-         "frame rates and RTP timestamp deltas.");
+         "Runs 3 BPM TX sessions (RTP 1080p50, frame 720p59.94 and 1080p29.97) and "
+         "verifies TX frame rates and RTP timestamp deltas.");
 TEST(St20_tx, mix_s3) {
   st20_tx_fps_test({
       {ST20_TYPE_RTP_LEVEL, ST20_TYPE_RTP_LEVEL, ST20_PACKING_BPM, ST_FPS_P50, 1920,
        1080},
-      {ST20_TYPE_FRAME_LEVEL, ST20_TYPE_FRAME_LEVEL, ST20_PACKING_BPM, ST_FPS_P60, 1280,
-       720},
-      {ST20_TYPE_FRAME_LEVEL, ST20_TYPE_FRAME_LEVEL, ST20_PACKING_BPM, ST_FPS_P30, 1280,
-       720},
       {ST20_TYPE_FRAME_LEVEL, ST20_TYPE_FRAME_LEVEL, ST20_PACKING_BPM, ST_FPS_P59_94,
        1280, 720},
       {ST20_TYPE_FRAME_LEVEL, ST20_TYPE_FRAME_LEVEL, ST20_PACKING_BPM, ST_FPS_P29_97,
        1920, 1080},
+  });
+}
+
+MTL_MARK(St20_tx, frame_720p_fps60_fps30_s2, "st20_tx", "ST20_BASE", "fps,timing",
+         "Runs 2 frame-level BPM TX sessions (720p60 and 720p30) and verifies TX frame "
+         "rates and RTP timestamp deltas.");
+TEST(St20_tx, frame_720p_fps60_fps30_s2) {
+  st20_tx_fps_test({
+      {ST20_TYPE_FRAME_LEVEL, ST20_TYPE_FRAME_LEVEL, ST20_PACKING_BPM, ST_FPS_P60, 1280,
+       720},
+      {ST20_TYPE_FRAME_LEVEL, ST20_TYPE_FRAME_LEVEL, ST20_PACKING_BPM, ST_FPS_P30, 1280,
+       720},
   });
 }
 

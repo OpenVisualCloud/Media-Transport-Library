@@ -41,6 +41,28 @@ sudo ./build/tests/KahawaiTest \
   --port_list=0000:xx:xx.x,0000:yy:yy.y --gtest_filter=NoCtxTest.st20p_user_pacing
 ```
 
+**Tiers.** `--tier smoke` (`pr` is the old name) runs only `tx_queue_cnt_24` of
+the NoCtx cases, then `init_mode_*` cases as extras of the `GTEST_TIME_BUDGET_S`
+time budget, but not `init_mode_pacing_tsc*` and `init_mode_pacing_be*`: an RL
+case before them can leave the PF shaped. `--tier nightly` runs each profile.
+
+**Needs and n/a.** `MTL_NEEDS()` gives the host capabilities of a case that the
+case cannot check itself: `pf_pair,launch_time` for the `*_pf_*` cases and
+`ports:4,bw_mbps:50000` for `st20p_redundant_1080p59_s8_equal_vrx_margin`.
+`gtest_runner.py` does not run a case on a host without them and records it as
+`n/a`. A case that skips with `MTL_TEST_NA()` (`n/a: needs <cap>: <detail>`) is
+also `n/a`, not skipped.
+
+**Label gates.** With `MTL_NIC_LABEL` (CI), the runner stops before the first
+case when the host does not have a capability of the label contract
+(`LABEL_CONTRACT` in `runner/caps.py`). After the run, it fails for a case whose
+needs are in the contract but that did not pass or fail, and for an `n/a` of a
+capability of the contract.
+
+**Features.** `--feature` (`GTEST_FEATURE`) runs only the cases with a matching
+`MTL_MARK` feature tag. The `rl_pacing` PR job runs the two `noctx_rl` cases with
+`--feature RL_WIRE`.
+
 Code layout: `core/` holds the `NoCtxTest` fixture, the fake PTP clock and the
 `FrameTestStrategy` base; `handlers/` creates the TX/RX pipeline sessions and
 runs the frame threads; `strategies/` holds the per-frame hooks
@@ -61,7 +83,7 @@ redundant tests map sessions to ports by index.
 | `st30p_user_pacing` | An exclusive CPU partition: its own cgroup's `cpuset.cpus.partition` reads `isolated`. Checked after the strict topology, which may SKIP or FAIL the case first | FAIL, never SKIP |
 | `st20p_redundant_latency_drops_even_odd`, `st30p_redundant_latency*` | 4 ports | SKIP, FAIL with `NOCTX_REQUIRE_STRICT=1` |
 | `st20p_redundant_latency_drops_even_odd` | `MTL_SIMULATE_PACKET_DROPS` build (`./build.sh debug` / `debugonly`) | SKIP |
-| `*_pf_*` (TSN launch-time pacing) | E830 PF ports (`gtest_runner.py --profile '^noctx_pf$'`); the device ID is not checked | Fails or hangs elsewhere |
+| `*_pf_*` (TSN launch-time pacing) | E830 PF ports (`gtest_runner.py --profile '^noctx_pf$'`); `MTL_NEEDS` `pf_pair,launch_time` | `n/a` from the runner. With no PF ports (no `BIND_PVFS`) each case is `not_run`, which fails the coverage gate of the e830 label. Run by hand elsewhere: fails or hangs |
 
 `strictPacingTopologyError()` resolves both BDFs to their PF through sysfs
 `physfn`. The RX PF must stay bound to its kernel driver so that

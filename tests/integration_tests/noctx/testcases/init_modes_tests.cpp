@@ -1101,7 +1101,7 @@ TEST_F(NoCtxTest, init_mode_st20_rx_hdr_split) {
   ctx->para.flags &= ~MTL_FLAG_DEV_AUTO_START_STOP;
   ctx->handle = mtl_init(&ctx->para);
   if (!ctx->handle) {
-    GTEST_SKIP() << "NIC/driver does not support nb_rx_hdr_split_queues=1";
+    MTL_TEST_NA("hdr_split", "mtl_init() fails with nb_rx_hdr_split_queues=1");
   }
 
   constexpr uint16_t kHdrSplitPort = 6970;
@@ -1237,7 +1237,7 @@ TEST_F(NoCtxTest, init_mode_mono_pool_no_chain_sep_lcore) {
       << "MTL_FLAG_RX_SEPARATE_VIDEO_LCORE must place RX and TX on distinct schedulers";
 }
 
-/* Replaces --cni_thread, --tasklet_thread, --nb_tx_desc, --nb_rx_desc. */
+/* Replaces --cni_thread, --tasklet_thread, --nb_tx_desc. */
 MTL_MARK(NoCtxTest, init_mode_cni_tasklet_thread_desc, "mtl_init,st20p_tx,st20p_rx",
          "INIT_MODE,CNI_THREAD,TASKLET_THREAD,DESC_COUNT",
          "api_contract,lifecycle,integrity,stats",
@@ -1330,10 +1330,10 @@ TEST_F(NoCtxTest, init_mode_rxtx_simd_512) {
   MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_P);
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
   if (!__builtin_cpu_supports("avx512f")) {
-    GTEST_SKIP() << "Host CPU does not support AVX-512";
+    MTL_TEST_NA("avx512", "the host CPU has no avx512f");
   }
 #else
-  GTEST_SKIP() << "AVX-512 check requires x86_64";
+  MTL_TEST_NA("avx512", "not an x86_64 build");
 #endif
 
   setCompactQueues(ctx);

@@ -31,10 +31,4 @@ echo "Test with st2110"
 echo "Test OK"
 echo ""
 
-echo "Test with st2110 RSS l4 udp"
-./build/tests/KahawaiTest --auto_start_stop --p_port "$P_PORT" --r_port "$R_PORT" --dma_dev "$DMA_PORT" --rss_mode l3_l4 --gtest_filter="Main.*:St20p.*"
-#./build/tests/KahawaiTest --auto_start_stop --p_port "$P_PORT" --r_port "$R_PORT" --dma_dev "$DMA_PORT" --rss_mode l3_l4
-echo "Test OK"
-echo ""
-
 echo "All done"

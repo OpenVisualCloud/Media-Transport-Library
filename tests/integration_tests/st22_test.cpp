@@ -907,7 +907,7 @@ TEST(St22_rx, pcap_dump) {
   auto ctx = st_test_ctx();
   MTL_TEST_REQUIRE_PORTS(ctx, 2);
   if (!mtl_pmd_is_dpdk_based(ctx->handle, MTL_PORT_R)) {
-    GTEST_SKIP() << "MTL_PORT_R is not a DPDK-based PMD";
+    MTL_TEST_NA("dpdk_pmd", "MTL_PORT_R is not a DPDK-based PMD");
   }
 
   const std::vector<St22SessionSpec> specs = {
@@ -1017,6 +1017,11 @@ static void st22_rx_digest_test(const std::vector<St22SessionSpec>& specs,
                                 bool enable_rtcp = false) {
   auto ctx = st_test_ctx();
   MTL_TEST_REQUIRE_PORTS(ctx, 2);
+  uint64_t tx_bps = 0;
+  for (const auto& s : specs)
+    tx_bps += mtl_test::codestream_bps(static_cast<size_t>(s.total_pkts) * s.pkt_data_len,
+                                       s.fps);
+  MTL_TEST_REQUIRE_LINK_BPS(tx_bps);
 
   std::vector<St22TxSession> tx;
   std::vector<St22RxSession> rx;

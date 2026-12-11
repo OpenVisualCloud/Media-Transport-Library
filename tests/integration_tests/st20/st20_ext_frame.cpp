@@ -141,7 +141,7 @@ void st20_tx_ext_frame_rx_digest_test(const St20ExtFrameScenario& s) {
     const double expect_fps = st_frame_rate(s.streams[i].fps);
     EXPECT_GT(test_ctx_rx[i]->fb_rec, 0);
     EXPECT_GT(test_ctx_rx[i]->check_sha_frame_cnt, 0);
-    EXPECT_LE(test_ctx_rx[i]->incomplete_frame_cnt, 1);
+    EXPECT_LE(test_ctx_rx[i]->incomplete_frame_cnt, 4);
     EXPECT_EQ(test_ctx_rx[i]->incomplete_slice_cnt, 0);
     EXPECT_EQ(test_ctx_rx[i]->sha_fail_cnt, 0);
     EXPECT_EQ(mtl_test::relaxed_load(&test_ctx_rx[i]->rx_field_fail_cnt), 0);

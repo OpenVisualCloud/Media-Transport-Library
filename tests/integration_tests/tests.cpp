@@ -27,6 +27,7 @@ enum test_args_cmd {
   TEST_ARG_DHCP,
   TEST_ARG_SPR_TUNING,
   TEST_ARG_SINGLE_PROCESS,
+  TEST_ARG_NB_RX_DESC,
   TEST_ARG_COMPAT_ALIAS_NOARG,
   TEST_ARG_REMOVED_NOARG,
   TEST_ARG_REMOVED_ARG,
@@ -47,23 +48,19 @@ static const char* removed_flag_replacement(const char* name) {
   if (!strcmp(name, "queue_cnt")) {
     return "run NoCtxTest.tx_queue_cnt_24 or NoCtxTest.init_*_queues";
   }
-  if (!strcmp(name, "nb_tx_desc") || !strcmp(name, "nb_rx_desc")) {
-    return "run NoCtxTest.init_mode_rxtx_desc_and_quota";
-  }
   if (!strcmp(name, "rx_mono_pool") || !strcmp(name, "tx_mono_pool") ||
-      !strcmp(name, "mono_pool") || !strcmp(name, "tx_no_chain")) {
-    return "run NoCtxTest.init_mode_mono_pool_and_no_chain or "
+      !strcmp(name, "mono_pool") || !strcmp(name, "tx_no_chain") ||
+      !strcmp(name, "rx_separate_lcore")) {
+    return "run NoCtxTest.init_mode_mono_pool_no_chain_sep_lcore or "
            "NoCtxTest.st20p_*mono_pool*";
   }
-  if (!strcmp(name, "rx_separate_lcore") || !strcmp(name, "cni_thread") ||
-      !strcmp(name, "tasklet_thread") || !strcmp(name, "allow_across_numa_core")) {
-    return "run NoCtxTest.init_mode_tasklet_cni_and_separate_lcore";
+  if (!strcmp(name, "cni_thread") || !strcmp(name, "tasklet_thread") ||
+      !strcmp(name, "nb_tx_desc")) {
+    return "run NoCtxTest.init_mode_cni_tasklet_thread_desc";
   }
-  if (!strcmp(name, "migrate_enable") || !strcmp(name, "migrate_disable")) {
-    return "run NoCtxTest.init_mode_video_migrate_enable_disable";
-  }
-  if (!strcmp(name, "sch_session_quota")) {
-    return "run NoCtxTest.init_mode_rxtx_desc_and_quota";
+  if (!strcmp(name, "migrate_enable") || !strcmp(name, "migrate_disable") ||
+      !strcmp(name, "sch_session_quota") || !strcmp(name, "allow_across_numa_core")) {
+    return "run NoCtxTest.init_mode_migrate_quota_across_numa";
   }
   if (!strcmp(name, "rxtx_simd_512")) {
     return "run NoCtxTest.init_mode_rxtx_simd_512";
@@ -93,6 +90,7 @@ static struct option test_args_options[] = {
     {"dhcp", no_argument, nullptr, TEST_ARG_DHCP},
     {"spr_tuning", required_argument, nullptr, TEST_ARG_SPR_TUNING},
     {"single_process", no_argument, nullptr, TEST_ARG_SINGLE_PROCESS},
+    {"nb_rx_desc", required_argument, nullptr, TEST_ARG_NB_RX_DESC},
     /* Compatibility aliases whose requested behavior is already always enabled. */
     {"auto_start_stop", no_argument, nullptr, TEST_ARG_COMPAT_ALIAS_NOARG},
     {"no_ctx_tests", no_argument, nullptr, TEST_ARG_COMPAT_ALIAS_NOARG},
@@ -120,7 +118,6 @@ static struct option test_args_options[] = {
     {"rss_mode", required_argument, nullptr, TEST_ARG_REMOVED_ARG},
     {"queue_cnt", required_argument, nullptr, TEST_ARG_REMOVED_ARG},
     {"nb_tx_desc", required_argument, nullptr, TEST_ARG_REMOVED_ARG},
-    {"nb_rx_desc", required_argument, nullptr, TEST_ARG_REMOVED_ARG},
     {"sch_session_quota", required_argument, nullptr, TEST_ARG_REMOVED_ARG},
     {"audio_tx_pacing", required_argument, nullptr, TEST_ARG_REMOVED_ARG},
     {nullptr, 0, nullptr, 0}};
@@ -241,6 +238,9 @@ static int test_parse_args(struct st_tests_context* ctx, struct mtl_init_params*
       case TEST_ARG_SINGLE_PROCESS:
         ctx->single_process = true;
         break;
+      case TEST_ARG_NB_RX_DESC:
+        p->nb_rx_desc = atoi(optarg);
+        break;
       case TEST_ARG_COMPAT_ALIAS_NOARG:
         warn("%s, option --%s is always enabled by default\n", __func__,
              test_args_options[opt_idx].name);
@@ -358,8 +358,9 @@ static void print_usage(const char* prog) {
       "  --dhcp                     Use DHCP for port IP addresses\n"
       "  --afxdp_zc_disable         Disable AF_XDP zero-copy mode\n"
       "  --spr_tuning <auto|on|off> Override Sapphire/Emerald/Granite Rapids tuning\n"
+      "  --nb_rx_desc <n>           RX descriptor ring size of each queue\n"
       "  --list_marks               Print test markings (case, api, feature, checks, "
-      "summary)\n"
+      "summary, needs)\n"
       "  --help                     Show GoogleTest and KahawaiTest options\n"
       "\nExecution modes (IOVA, pacing, RSS, queues, PTP, hdr_split, init flags) are\n"
       "tested directly by self-contained NoCtxTest cases. Mode selection is automatic:\n"
@@ -418,11 +419,6 @@ GTEST_API_ int main(int argc, char** argv) {
     mtl_test::dump_test_marks();
     return 0;
   }
-  if (testing::GTEST_FLAG(list_tests)) {
-    return RUN_ALL_TESTS();
-  }
-  testing::UnitTest::GetInstance()->listeners().Append(new mtl_test::TestMarkListener());
-
   auto* ctx = static_cast<struct st_tests_context*>(
       st_test_zmalloc(sizeof(struct st_tests_context)));
   if (!ctx) {
@@ -435,6 +431,11 @@ GTEST_API_ int main(int argc, char** argv) {
     test_ctx_uinit(ctx);
     return 2;
   }
+  if (testing::GTEST_FLAG(list_tests)) {
+    test_ctx_uinit(ctx);
+    return RUN_ALL_TESTS();
+  }
+  testing::UnitTest::GetInstance()->listeners().Append(new mtl_test::TestMarkListener());
   test_random_ip(ctx);
   g_test_ctx = ctx;
 

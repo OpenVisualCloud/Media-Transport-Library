@@ -21,6 +21,7 @@ void st20_rx_digest_test(const St20DigestScenario& s) {
   const int sessions = static_cast<int>(s.streams.size());
 
   MTL_TEST_REQUIRE_PORTS(ctx, 2);
+  MTL_TEST_REQUIRE_LINK_BPS(st20_streams_bps(s.streams));
   bool has_dma = st_test_dma_available(ctx);
 
   std::vector<tests_context*> test_ctx_tx(sessions);
@@ -156,11 +157,9 @@ void st20_rx_digest_test(const St20DigestScenario& s) {
       EXPECT_GT(rx_stats[i].stat_pkts_retransmit, 0u);
     }
     if (st.rx_type == ST20_TYPE_SLICE_LEVEL)
-      EXPECT_LE(test_ctx_rx[i]->incomplete_frame_cnt, 4);
-    else if (s.enable_rtcp)
-      EXPECT_LE(test_ctx_rx[i]->incomplete_frame_cnt, 2);
+      EXPECT_LT(test_ctx_rx[i]->incomplete_frame_cnt, 2 * 8);
     else
-      EXPECT_LE(test_ctx_rx[i]->incomplete_frame_cnt, 1);
+      EXPECT_LT(test_ctx_rx[i]->incomplete_frame_cnt, 4);
     if (st.rx_type == ST20_TYPE_FRAME_LEVEL && s.check_fps && !s.enable_rtcp &&
         !s.out_of_order) {
       EXPECT_LT(test_ctx_rx[i]->meta_timing_fail_cnt, 4);

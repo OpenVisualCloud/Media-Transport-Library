@@ -799,6 +799,10 @@ static void st20p_rx_digest_test(const St20pDigestScenario& sc) {
   MTL_TEST_REQUIRE_PORTS(ctx, 2);
   if (sc.tx_ext || sc.rx_ext) MTL_TEST_REQUIRE_IOVA_VA(ctx);
   if (sc.pkt_convert) MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_R);
+  uint64_t tx_bps = 0;
+  for (const auto& s : sc.streams)
+    tx_bps += mtl_test::st20_bps(s.width, s.height, s.t_fmt, s.fps, sc.interlace);
+  MTL_TEST_REQUIRE_LINK_BPS(tx_bps);
 
   /* Mutate plugin knobs only after all GTEST_SKIP preconditions pass. */
   mtl_test::ScopedPluginFaults plugin_guard(ctx, sc.fail_interval, sc.timeout_interval,
@@ -1006,7 +1010,10 @@ static void st20p_rx_digest_test(const St20pDigestScenario& sc) {
     memset(&meta, 0xff, sizeof(meta));
     EXPECT_EQ(st20p_rx_get_queue_meta(rx_handles[i].get(), &meta), 0);
     EXPECT_EQ(meta.num_port, ops_rx.port.num_port);
-    EXPECT_NE(meta.queue_id[MTL_SESSION_PORT_P], 0xffu);
+    /* a kernel socket port has no queue */
+    if (ctx->para.pmd[MTL_PORT_R] == MTL_PMD_DPDK_USER) {
+      EXPECT_NE(meta.queue_id[MTL_SESSION_PORT_P], 0xffu);
+    }
   }
 
   EXPECT_GE(mtl_run.start(), 0);
@@ -2289,7 +2296,7 @@ TEST(St20p, rx_pcapng_dump) {
   auto ctx = st_test_ctx();
   MTL_TEST_REQUIRE_PORTS(ctx, 2);
   if (!mtl_pmd_is_dpdk_based(ctx->handle, MTL_PORT_R)) {
-    GTEST_SKIP() << "MTL_PORT_R is not a DPDK-based PMD";
+    MTL_TEST_NA("dpdk_pmd", "MTL_PORT_R is not a DPDK-based PMD");
   }
 
   St20pLoopbackPair pair(ctx->handle);

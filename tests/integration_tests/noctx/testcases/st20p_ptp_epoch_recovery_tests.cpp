@@ -199,6 +199,8 @@ MTL_MARK(NoCtxTest, st20p_tx_epoch_onward_recovers_after_ptp_step_pf_tsn_pacing,
          "stats,timing,pacing",
          "Steps a +3 s PTP clock back to 0 under PF TSN pacing and verifies "
          "stat_epoch_onward recovers and ST20p TX/RX frames keep advancing.");
+MTL_NEEDS(NoCtxTest, st20p_tx_epoch_onward_recovers_after_ptp_step_pf_tsn_pacing,
+          "pf_pair,launch_time");
 TEST_F(NoCtxTest, st20p_tx_epoch_onward_recovers_after_ptp_step_pf_tsn_pacing) {
   RunEpochOnwardRecoveryCase(this, ctx, ST21_TX_PACING_WAY_TSN);
 }
@@ -238,6 +240,8 @@ MTL_MARK(NoCtxTest, st20p_tx_packets_are_spread_over_frame_pf_tsn_pacing,
          "api_contract,timing,pacing,compliance_oracle",
          "Measures PF TSN packet-train spread via HW RX timing parser and verifies >= "
          "80% span ratios in [0.5, 1.5] and median in [0.7, 1.3].");
+MTL_NEEDS(NoCtxTest, st20p_tx_packets_are_spread_over_frame_pf_tsn_pacing,
+          "pf_pair,launch_time");
 TEST_F(NoCtxTest, st20p_tx_packets_are_spread_over_frame_pf_tsn_pacing) {
   ctx->para.pacing = ST21_TX_PACING_WAY_TSN;
   ctx->para.flags |= MTL_FLAG_PTP_ENABLE | MTL_FLAG_ENABLE_HW_TIMESTAMP;
