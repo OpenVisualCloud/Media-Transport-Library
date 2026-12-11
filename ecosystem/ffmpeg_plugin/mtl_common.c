@@ -19,12 +19,17 @@
 
 #include "mtl_common.h"
 
+#include <ctype.h>
+#include <limits.h>
 #include <pthread.h>
+#include <stdatomic.h>
+#include <stdlib.h>
 #include <time.h>
 
 static mtl_handle g_mtl_shared_handle = NULL;
 static int g_mtl_ref_cnt;
 static struct mtl_init_params g_mtl_shared_params;
+static char g_mtl_shared_lcores[256];
 static pthread_mutex_t g_mtl_lifecycle_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 #define MTL_FFMPEG_PTP_FLAGS \
@@ -36,11 +41,146 @@ enum st_fps framerate_to_st_fps(AVRational framerate) {
   return st_frame_rate_to_st_fps(fps);
 }
 
+static bool mtl_rate_is_set(AVRational rate) {
+  return (rate.num > 0) && (rate.den > 0);
+}
+
+AVRational mtl_stream_framerate(AVRational avg, AVRational codec, AVRational real,
+                                AVRational time_base) {
+  AVRational frame = {time_base.den, time_base.num};
+
+  if (mtl_rate_is_set(avg)) return avg;
+  if (mtl_rate_is_set(codec)) return codec;
+  if (mtl_rate_is_set(real)) return real;
+  if (mtl_rate_is_set(frame) && (framerate_to_st_fps(frame) != ST_FPS_MAX)) return frame;
+  return (AVRational){0, 1};
+}
+
+struct MtlSt20pRxRef {
+  atomic_int refs;
+  mtl_handle dev;
+  st20p_rx_handle rx;
+};
+
+MtlSt20pRxRef* mtl_st20p_rx_ref_new(mtl_handle dev, st20p_rx_handle rx) {
+  MtlSt20pRxRef* ref = calloc(1, sizeof(*ref));
+
+  if (!ref) return NULL;
+  atomic_init(&ref->refs, 1);
+  ref->dev = dev;
+  ref->rx = rx;
+  return ref;
+}
+
+static void mtl_st20p_rx_ref_put(MtlSt20pRxRef* ref) {
+  if (atomic_fetch_sub_explicit(&ref->refs, 1, memory_order_acq_rel) != 1) return;
+  st20p_rx_free(ref->rx);
+  mtl_instance_put(NULL, ref->dev);
+  free(ref);
+}
+
+void mtl_st20p_rx_ref_hold(MtlSt20pRxRef* ref, struct st_frame* frame) {
+  atomic_fetch_add_explicit(&ref->refs, 1, memory_order_relaxed);
+  frame->opaque = ref;
+}
+
+/* NOLINTNEXTLINE(readability-non-const-parameter): av_buffer_create() type */
+void mtl_st20p_rx_frame_free(void* opaque, uint8_t* data) {
+  struct st_frame* frame = opaque;
+  MtlSt20pRxRef* ref = frame->opaque;
+
+  (void)data;
+  st20p_rx_put_frame(ref->rx, frame);
+  mtl_st20p_rx_ref_put(ref);
+}
+
+void mtl_st20p_rx_ref_close(MtlSt20pRxRef* ref) {
+  mtl_st20p_rx_ref_put(ref);
+}
+
+int mtl_st_frame_planes(const struct st_frame* frame, uint8_t* data[4], int linesize[4]) {
+  int planes = st_frame_fmt_planes(frame->fmt);
+
+  for (int i = 0; i < 4; i++) {
+    data[i] = NULL;
+    linesize[i] = 0;
+    if ((i >= planes) || (i >= ST_MAX_PLANES)) continue;
+    if (frame->linesize[i] > INT_MAX) return AVERROR(EINVAL);
+    data[i] = frame->addr[i];
+    linesize[i] = (int)frame->linesize[i];
+  }
+  return 0;
+}
+
+AVRational mtl_st_fps_rational(enum st_fps fps) {
+  switch (fps) {
+    case ST_FPS_P59_94:
+      return (AVRational){60000, 1001};
+    case ST_FPS_P50:
+      return (AVRational){50, 1};
+    case ST_FPS_P29_97:
+      return (AVRational){30000, 1001};
+    case ST_FPS_P25:
+      return (AVRational){25, 1};
+    case ST_FPS_P119_88:
+      return (AVRational){120000, 1001};
+    case ST_FPS_P120:
+      return (AVRational){120, 1};
+    case ST_FPS_P100:
+      return (AVRational){100, 1};
+    case ST_FPS_P60:
+      return (AVRational){60, 1};
+    case ST_FPS_P30:
+      return (AVRational){30, 1};
+    case ST_FPS_P24:
+      return (AVRational){24, 1};
+    case ST_FPS_P23_98:
+      return (AVRational){24000, 1001};
+    default:
+      return (AVRational){0, 1};
+  }
+}
+
+uint64_t mtl_frame_epoch_ns(const struct st_frame* frame, uint64_t now_ns) {
+  if (!frame->timestamp) return 0;
+  if (frame->tfmt == ST10_TIMESTAMP_FMT_TAI) return frame->timestamp;
+  return st10_media_clk_to_tai(now_ns, (uint32_t)frame->timestamp,
+                               ST10_VIDEO_SAMPLING_RATE_90K);
+}
+
+int mtl_rx_no_frame(const AVIOInterruptCB* interrupt) {
+  if (interrupt && interrupt->callback && interrupt->callback(interrupt->opaque))
+    return AVERROR_EXIT;
+  return AVERROR(EAGAIN);
+}
+
+int64_t mtl_rx_pts(int64_t* last_pts, uint64_t epoch_ns, AVRational fps) {
+  int64_t pts = *last_pts + 1;
+
+  if (epoch_ns && (fps.num > 0) && (fps.den > 0)) {
+    /* round(epoch_ns * num / (den * 1e9)), split at the second so it cannot overflow */
+    uint64_t sec_frames = epoch_ns / NS_PER_S * (uint64_t)fps.num;
+    uint64_t div = (uint64_t)fps.den * NS_PER_S;
+    uint64_t rest = sec_frames % fps.den * NS_PER_S + epoch_ns % NS_PER_S * fps.num;
+    int64_t epoch = (int64_t)(sec_frames / fps.den + (rest + div / 2) / div);
+    if (epoch > *last_pts) pts = epoch;
+  }
+  *last_pts = pts;
+  return pts;
+}
+
+#ifdef CLOCK_TAI
+#define MTL_FFMPEG_TAI_CLOCK CLOCK_TAI
+#else
+/* Windows has no TAI clock: take UTC */
+#define MTL_FFMPEG_TAI_CLOCK CLOCK_REALTIME
+#endif
+
 static uint64_t mtl_get_tai_time(void* priv) {
   struct timespec ts;
 
   (void)priv;
-  if (clock_gettime(CLOCK_TAI, &ts) < 0) return 0;
+  if (clock_gettime(MTL_FFMPEG_TAI_CLOCK, &ts) < 0) return 0;
   return (uint64_t)ts.tv_sec * NS_PER_S + ts.tv_nsec;
 }
 
@@ -72,9 +212,36 @@ static int mtl_parse_pacing_way(AVFormatContext* ctx, const char* value,
   return AVERROR(EINVAL);
 }
 
+static int mtl_hex_digit(char c) {
+  if (isdigit((unsigned char)c)) return c - '0';
+  if (isxdigit((unsigned char)c)) return tolower((unsigned char)c) - 'a' + 10;
+  return -1;
+}
+
+/* six octets of two hex digits, with a colon between each two */
+static int mtl_parse_mac(const char* text, uint8_t mac[MTL_MAC_ADDR_LEN]) {
+  if (strlen(text) != MTL_MAC_ADDR_LEN * 3 - 1) return AVERROR(EINVAL);
+  for (int i = 0; i < MTL_MAC_ADDR_LEN; i++) {
+    const char* octet = &text[(size_t)i * 3];
+    int hi = mtl_hex_digit(octet[0]);
+    int lo = mtl_hex_digit(octet[1]);
+    if ((hi < 0) || (lo < 0)) return AVERROR(EINVAL);
+    if ((i < MTL_MAC_ADDR_LEN - 1) && (octet[2] != ':')) return AVERROR(EINVAL);
+    mac[i] = (uint8_t)(hi << 4 | lo);
+  }
+  return 0;
+}
+
 static int mtl_dev_build_params(AVFormatContext* ctx, const struct StDevArgs* args,
                                 struct mtl_init_params* p) {
   memset(p, 0, sizeof(*p));
+
+  if (args->ptp_enable && args->ptp_shared_memory) {
+    err(ctx,
+        "%s, ptp_shared_memory takes the PTP time of the host, not with ptp_enable\n",
+        __func__);
+    return AVERROR(EINVAL);
+  }
 
   if (!args->ptp_enable && (args->ptp_pi || args->ptp_unicast)) {
     err(ctx, "%s, ptp_pi and ptp_unicast require ptp_enable\n", __func__);
@@ -104,13 +271,26 @@ static int mtl_dev_build_params(AVFormatContext* ctx, const struct StDevArgs* ar
         return AVERROR(EINVAL);
       }
     }
+    int burst = args->rl_burst_size[i];
+    if (burst &&
+        (burst < MTL_FFMPEG_RL_BURST_SIZE_MIN || burst > MTL_FFMPEG_RL_BURST_SIZE_MAX)) {
+      err(ctx, "%s, rl_burst_size %d on port %d is not 0 or %d to %d\n", __func__, burst,
+          i, MTL_FFMPEG_RL_BURST_SIZE_MIN, MTL_FFMPEG_RL_BURST_SIZE_MAX);
+      return AVERROR(EINVAL);
+    }
     p->tx_queues_cnt[port] = args->tx_queues_cnt[i];
     p->rx_queues_cnt[port] = args->rx_queues_cnt[i];
+    p->port_params[port].rl_burst_size = (uint32_t)burst;
+    if (args->mac[i] && mtl_parse_mac(args->mac[i], p->port_params[port].mac_addr) < 0) {
+      err(ctx, "%s, mac %s on port %d is not aa:bb:cc:dd:ee:ff\n", __func__, args->mac[i],
+          i);
+      return AVERROR(EINVAL);
+    }
     p->num_ports++;
   }
 
-  p->flags |= MTL_FLAG_TX_VIDEO_MIGRATE;
-  p->flags |= MTL_FLAG_RX_VIDEO_MIGRATE;
+  if (args->video_migrate)
+    p->flags |= MTL_FLAG_TX_VIDEO_MIGRATE | MTL_FLAG_RX_VIDEO_MIGRATE;
   p->flags |= MTL_FLAG_RX_SEPARATE_VIDEO_LCORE;
   p->flags |= MTL_FLAG_BIND_NUMA;
   p->log_level = MTL_LOG_LEVEL_INFO;
@@ -121,11 +301,28 @@ static int mtl_dev_build_params(AVFormatContext* ctx, const struct StDevArgs* ar
     if (args->ptp_unicast) p->flags |= MTL_FLAG_PTP_UNICAST_ADDR;
     info(ctx, "%s, PTP enabled (pi=%d unicast=%d)\n", __func__, args->ptp_pi,
          args->ptp_unicast);
+  } else if (args->ptp_shared_memory) {
+    p->flags |= MTL_FLAG_PTP_SHARED_MEMORY;
   } else {
     p->ptp_get_time_fn = mtl_get_tai_time;
   }
 
+  if (args->lcores) {
+    if (strlen(args->lcores) >= sizeof(g_mtl_shared_lcores)) {
+      err(ctx, "%s, lcores list is too long\n", __func__);
+      return AVERROR(EINVAL);
+    }
+    p->lcores = args->lcores;
+  }
   if (args->dma_auto) p->flags |= MTL_FLAG_DMA_AUTO;
+  if (args->dedicated_sys_lcore) p->flags |= MTL_FLAG_DEDICATED_SYS_LCORE;
+  if (args->rxtx_simd_512) p->flags |= MTL_FLAG_RXTX_SIMD_512;
+  if (args->sch_session_quota)
+    p->data_quota_mbs_per_sch =
+        args->sch_session_quota * st20_1080p59_yuv422_10bit_bandwidth_mps();
+  p->nb_tx_desc = args->nb_tx_desc;
+  p->nb_rx_desc = args->nb_rx_desc;
+  p->dump_period_s = args->stat_period;
 
   if (args->dma_dev) {
     char devs[128] = {0};
@@ -165,6 +362,56 @@ static int mtl_dev_build_params(AVFormatContext* ctx, const struct StDevArgs* ar
   return 0;
 }
 
+#define MTL_FFMPEG_STAT_PERIOD_S_DEFAULT (10)
+
+static void mtl_latency_sample(int64_t ns, uint64_t frames, int64_t* sum, int64_t* min,
+                               int64_t* max) {
+  *sum += ns;
+  if (!frames || ns < *min) *min = ns;
+  if (!frames || ns > *max) *max = ns;
+}
+
+void mtl_latency_stat_add(MtlLatencyStat* stat, const struct st_frame* frame,
+                          uint64_t now_ns) {
+  uint64_t epoch_ns;
+
+  if (!stat->period_start_ns) stat->period_start_ns = now_ns;
+  if (!frame->receive_timestamp) return;
+  epoch_ns = mtl_frame_epoch_ns(frame, now_ns);
+  if (!epoch_ns) return;
+
+  mtl_latency_sample((int64_t)(frame->receive_timestamp - epoch_ns), stat->frames,
+                     &stat->first_pkt_sum_ns, &stat->first_pkt_min_ns,
+                     &stat->first_pkt_max_ns);
+  mtl_latency_sample((int64_t)(now_ns - epoch_ns), stat->frames, &stat->app_sum_ns,
+                     &stat->app_min_ns, &stat->app_max_ns);
+  stat->frames++;
+}
+
+bool mtl_latency_stat_due(const MtlLatencyStat* stat, uint64_t now_ns, int period_s) {
+  uint64_t period_ns =
+      (uint64_t)(period_s ? period_s : MTL_FFMPEG_STAT_PERIOD_S_DEFAULT) * NS_PER_S;
+
+  return now_ns - stat->period_start_ns >= period_ns;
+}
+
+void mtl_latency_stat_reset(MtlLatencyStat* stat, uint64_t now_ns) {
+  memset(stat, 0, sizeof(*stat));
+  stat->period_start_ns = now_ns;
+}
+
+int mtl_latency_stat_format(const MtlLatencyStat* stat, char* buf, size_t size) {
+  int64_t frames = stat->frames ? (int64_t)stat->frames : 1;
+
+  return snprintf(
+      buf, size,
+      "latency frames %" PRIu64 " first_pkt avg %" PRId64 " min %" PRId64 " max %" PRId64
+      " us, app avg %" PRId64 " min %" PRId64 " max %" PRId64 " us",
+      stat->frames, stat->first_pkt_sum_ns / frames / 1000, stat->first_pkt_min_ns / 1000,
+      stat->first_pkt_max_ns / 1000, stat->app_sum_ns / frames / 1000,
+      stat->app_min_ns / 1000, stat->app_max_ns / 1000);
+}
+
 static bool mtl_dev_ports_loaded(const struct mtl_init_params* requested,
                                  const struct mtl_init_params* active) {
   for (int i = 0; i < requested->num_ports; i++) {
@@ -176,7 +423,11 @@ static bool mtl_dev_ports_loaded(const struct mtl_init_params* requested,
     if (memcmp(requested->sip_addr[i], active->sip_addr[j], MTL_IP_ADDR_LEN) ||
         (requested->pmd[i] != active->pmd[j]) ||
         (requested->tx_queues_cnt[i] != active->tx_queues_cnt[j]) ||
-        (requested->rx_queues_cnt[i] != active->rx_queues_cnt[j]))
+        (requested->rx_queues_cnt[i] != active->rx_queues_cnt[j]) ||
+        (requested->port_params[i].rl_burst_size !=
+         active->port_params[j].rl_burst_size) ||
+        memcmp(requested->port_params[i].mac_addr, active->port_params[j].mac_addr,
+               MTL_MAC_ADDR_LEN))
       return false;
   }
   return true;
@@ -192,6 +443,11 @@ static bool mtl_dev_params_compatible(const struct mtl_init_params* requested,
   if ((requested_ptp & MTL_FLAG_PTP_ENABLE) && (requested_ptp != active_ptp))
     return false;
 
+  if (!requested->lcores != !active->lcores) return false;
+  if (requested->lcores && strcmp(requested->lcores, active->lcores)) return false;
+  requested_resources.lcores = NULL;
+  active_resources.lcores = NULL;
+
   /* A later session may load only a subset of the active ports, e.g. its one NIC. */
   if (!mtl_dev_ports_loaded(requested, active)) return false;
   requested_resources.num_ports = active->num_ports;
@@ -202,6 +458,8 @@ static bool mtl_dev_params_compatible(const struct mtl_init_params* requested,
          sizeof(active->tx_queues_cnt));
   memcpy(requested_resources.rx_queues_cnt, active->rx_queues_cnt,
          sizeof(active->rx_queues_cnt));
+  memcpy(requested_resources.port_params, active->port_params,
+         sizeof(active->port_params));
 
   requested_resources.flags &= ~MTL_FFMPEG_PTP_FLAGS;
   active_resources.flags &= ~MTL_FFMPEG_PTP_FLAGS;
@@ -240,6 +498,10 @@ mtl_handle mtl_dev_get(AVFormatContext* ctx, const struct StDevArgs* args, int* 
 
   g_mtl_shared_handle = handle;
   g_mtl_shared_params = p;
+  if (p.lcores) {
+    snprintf(g_mtl_shared_lcores, sizeof(g_mtl_shared_lcores), "%s", p.lcores);
+    g_mtl_shared_params.lcores = g_mtl_shared_lcores;
+  }
   *idx = 0;
   g_mtl_ref_cnt = 1;
   info(ctx, "%s, handle %p ref cnt %d\n", __func__, handle, g_mtl_ref_cnt);
@@ -278,10 +540,44 @@ static const char* mtl_next_dev_port(const struct StDevArgs* devArgs, int* index
   return NULL;
 }
 
+static bool mtl_dev_args_have_port(const struct StDevArgs* devArgs, const char* port) {
+  for (int i = 0; i < MTL_PORT_MAX; i++) {
+    if (devArgs->port[i] && !strcmp(devArgs->port[i], port)) return true;
+  }
+  return false;
+}
+
+/* dir is "tx" or "rx", as in the option names p_tx_port and r_rx_ip */
+static int mtl_check_session_ports(AVFormatContext* ctx, const struct StDevArgs* devArgs,
+                                   char* const ports[MTL_SESSION_PORT_MAX],
+                                   const char* r_ip, const char* dir) {
+  static const char* const port_options[MTL_SESSION_PORT_MAX] = {"p", "r"};
+
+  for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) {
+    if (ports[i] && !mtl_dev_args_have_port(devArgs, ports[i])) {
+      err(ctx, "%s, %s_%s_port %s is not a loaded device port\n", __func__,
+          port_options[i], dir, ports[i]);
+      return AVERROR(EINVAL);
+    }
+  }
+  if (ports[MTL_SESSION_PORT_P] && r_ip && !ports[MTL_SESSION_PORT_R]) {
+    err(ctx, "%s, p_%s_port with r_%s_ip needs r_%s_port\n", __func__, dir, dir, dir);
+    return AVERROR(EINVAL);
+  }
+  if (ports[MTL_SESSION_PORT_R] && !r_ip) {
+    err(ctx, "%s, r_%s_port needs r_%s_ip\n", __func__, dir, dir);
+    return AVERROR(EINVAL);
+  }
+  return 0;
+}
+
 int mtl_parse_rx_port(AVFormatContext* ctx, const struct StDevArgs* devArgs,
                       const StRxSessionPortArgs* args, struct st_rx_port* port) {
   int dev_port_idx = 0;
+  int ret = mtl_check_session_ports(ctx, devArgs, args->port,
+                                    args->sip[MTL_SESSION_PORT_R], "rx");
 
+  if (ret < 0) return ret;
   for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) {
     const char* dev_port = mtl_next_dev_port(devArgs, &dev_port_idx);
     const char* port_name = args->port[i] ? args->port[i] : dev_port;
@@ -312,39 +608,23 @@ int mtl_parse_rx_port(AVFormatContext* ctx, const struct StDevArgs* devArgs,
     port->payload_type = args->payload_type;
     port->num_port++;
   }
+  if ((port->num_port > 1) &&
+      !strcmp(port->port[MTL_SESSION_PORT_P], port->port[MTL_SESSION_PORT_R])) {
+    err(ctx, "%s, p and r session port are both %s\n", __func__,
+        port->port[MTL_SESSION_PORT_P]);
+    return AVERROR(EINVAL);
+  }
 
   return 0;
 }
 
-static bool mtl_dev_args_have_port(const struct StDevArgs* devArgs, const char* port) {
-  for (int i = 0; i < MTL_PORT_MAX; i++) {
-    if (devArgs->port[i] && !strcmp(devArgs->port[i], port)) return true;
-  }
-  return false;
-}
-
 int mtl_parse_tx_port(AVFormatContext* ctx, const struct StDevArgs* devArgs,
                       const StTxSessionPortArgs* args, struct st_tx_port* port) {
-  static const char* const port_options[MTL_SESSION_PORT_MAX] = {"p_tx_port",
-                                                                 "r_tx_port"};
   int dev_port_idx = 0;
+  int ret = mtl_check_session_ports(ctx, devArgs, args->port,
+                                    args->dip[MTL_SESSION_PORT_R], "tx");
 
-  for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) {
-    if (args->port[i] && !mtl_dev_args_have_port(devArgs, args->port[i])) {
-      err(ctx, "%s, %s %s is not a p_port, r_port or p2_port..p7_port\n", __func__,
-          port_options[i], args->port[i]);
-      return AVERROR(EINVAL);
-    }
-  }
-  if (args->port[MTL_SESSION_PORT_P] && args->dip[MTL_SESSION_PORT_R] &&
-      !args->port[MTL_SESSION_PORT_R]) {
-    err(ctx, "%s, p_tx_port with r_tx_ip needs r_tx_port\n", __func__);
-    return AVERROR(EINVAL);
-  }
-  if (args->port[MTL_SESSION_PORT_R] && !args->dip[MTL_SESSION_PORT_R]) {
-    err(ctx, "%s, r_tx_port needs r_tx_ip\n", __func__);
-    return AVERROR(EINVAL);
-  }
+  if (ret < 0) return ret;
 
   for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) {
     const char* dev_port = mtl_next_dev_port(devArgs, &dev_port_idx);
