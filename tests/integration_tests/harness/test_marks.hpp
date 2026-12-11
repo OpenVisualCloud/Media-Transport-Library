@@ -48,6 +48,23 @@ struct TestMarkRegistrar {
   }
 };
 
+inline std::unordered_map<std::string, const char*>& test_needs_index() {
+  static std::unordered_map<std::string, const char*> idx;
+  return idx;
+}
+
+struct TestNeedsRegistrar {
+  TestNeedsRegistrar(const char* suite, const char* name, const char* needs) {
+    test_needs_index()[std::string(suite) + "." + name] = needs;
+  }
+};
+
+inline const char* find_test_needs(const char* suite, const char* name) {
+  auto& idx = test_needs_index();
+  auto it = idx.find(std::string(suite) + "." + name);
+  return (it != idx.end()) ? it->second : "";
+}
+
 inline const TestMark* find_test_mark(const char* suite, const char* name) {
   auto& idx = test_mark_index();
   if (idx.empty()) {
@@ -62,8 +79,8 @@ inline const TestMark* find_test_mark(const char* suite, const char* name) {
 
 inline void dump_test_marks() {
   for (const auto& m : test_mark_registry()) {
-    printf("%s.%s\t%s\t%s\t%s\t%s\n", m.suite, m.name, m.api, m.feature, m.checks,
-           m.summary);
+    printf("%s.%s\t%s\t%s\t%s\t%s\t%s\n", m.suite, m.name, m.api, m.feature, m.checks,
+           m.summary, find_test_needs(m.suite, m.name));
   }
 }
 
@@ -76,6 +93,8 @@ class TestMarkListener : public ::testing::EmptyTestEventListener {
     ::testing::Test::RecordProperty("mtl_feature", m->feature);
     ::testing::Test::RecordProperty("mtl_checks", m->checks);
     ::testing::Test::RecordProperty("mtl_summary", m->summary);
+    ::testing::Test::RecordProperty("mtl_needs",
+                                    find_test_needs(info.test_suite_name(), info.name()));
   }
 };
 
@@ -88,3 +107,10 @@ class TestMarkListener : public ::testing::EmptyTestEventListener {
   static const ::mtl_test::TestMarkRegistrar MTL_MARK_CONCAT(           \
       kMtlTestMark_, MTL_MARK_CONCAT(suite, MTL_MARK_CONCAT(_, name)))( \
       #suite, #name, (api), (feature), (checks), (summary))
+
+/* The host capabilities (runner/caps.py tokens, comma-separated) a case needs and
+ * cannot check at run time; the runner does not run the case on a host without them. */
+#define MTL_NEEDS(suite, name, needs)                                                  \
+  static const ::mtl_test::TestNeedsRegistrar MTL_MARK_CONCAT(                         \
+      kMtlTestNeeds_, MTL_MARK_CONCAT(suite, MTL_MARK_CONCAT(_, name)))(#suite, #name, \
+                                                                        (needs))

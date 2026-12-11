@@ -210,6 +210,21 @@ class AnalyzeRegressionsTest(unittest.TestCase):
         self.assertEqual(cov["only_in_current"], 0)
         self.assertEqual(cov["only_in_baseline"], 0)
 
+    def test_n_a_is_never_a_regression_or_lost_coverage(self):
+        current = _run(("t", "N/A", "n/a: needs dma: none"))
+        for base in ("PASSED", "FAILED", "SKIPPED"):
+            with self.subTest(base=base):
+                for key in _KEYS:
+                    self.assertEqual(_names(current, _run(("t", base, "")), key), [])
+
+    def test_a_vanished_n_a_test_is_no_lost_coverage(self):
+        rep = analyze_regressions([], [], _run(("t", "N/A", "")), [])
+        self.assertEqual(rep["lost_coverage"], [])
+
+    def test_an_n_a_test_that_starts_failing_is_reported(self):
+        current = _run(("t", "FAILED", "AssertionError: x"))
+        self.assertEqual(_names(current, _run(("t", "N/A", "")), "now_failing"), ["t"])
+
     def test_missing_baseline_test_fails_closed_as_lost_coverage(self):
         # Baseline PASSED against empty current run (e.g. crashed/missing shard)
         base = _run(("t_pass", "PASSED", ""), ("t_skip", "SKIPPED", ""))
@@ -264,6 +279,40 @@ class AnalyzeRegressionsTest(unittest.TestCase):
             shard_rows = [r for r in merged if r["category"] == "Shard"]
             self.assertEqual(len(shard_rows), 1)
             self.assertEqual(shard_rows[0]["failed"], 3)
+
+    def test_combine_all_uploads_the_reports_of_a_failed_combine(self):
+        import os
+        import shutil
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
+        script = Path(__file__).resolve().parents[1] / "ci" / "report" / "reports.sh"
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            copy = root / ".github" / "scripts" / "ci" / "report" / "reports.sh"
+            copy.parent.mkdir(parents=True)
+            shutil.copy(script, copy)
+            fake = root / "bin" / "python3"
+            fake.parent.mkdir()
+            fake.write_text(
+                "#!/bin/sh\ntouch combined_nightly_report.xlsx "
+                "combined_nightly_report.html\nexit 1\n",
+                encoding="utf-8",
+            )
+            fake.chmod(0o755)
+            out = root / "github_output"
+            out.write_text("", encoding="utf-8")
+            env = dict(os.environ, PATH=f"{fake.parent}:{os.environ['PATH']}")
+            env["GITHUB_OUTPUT"] = str(out)
+            for kind in ("PYTEST", "GTEST"):
+                for field in ("RUN_ID", "RUN_DATE", "RUN_NUMBER", "BRANCH", "RUN_URL"):
+                    env[f"{kind}_{field}"] = "1"
+            rc = subprocess.run(
+                ["bash", str(copy), "combine-all"], env=env, capture_output=True
+            ).returncode
+            self.assertEqual(rc, 1)
+            self.assertIn("reports_generated=true", out.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

@@ -82,7 +82,9 @@ def analyze_regressions(current_pytest, current_gtest, baseline_pytest, baseline
                         "log": _base_log,
                     }
                 )
-            elif _is_skip(base_result) and _is_fail(cur_result):
+            elif (_is_skip(base_result) or _is_na(base_result)) and _is_fail(
+                cur_result
+            ):
                 now_failing.append(
                     {
                         **entry,
@@ -153,7 +155,7 @@ def analyze_regressions(current_pytest, current_gtest, baseline_pytest, baseline
     # a baseline test that ran (not skipped) and vanished from current is lost coverage.
     for bk in sorted(baseline_keys - matched_baseline):
         base_result, _base_log = baseline[bk]
-        if _is_skip(base_result):
+        if _is_skip(base_result) or _is_na(base_result):
             continue
         platform, nic, category, profile, test_name = bk
         display_name = f"[{profile}] {test_name}" if profile else test_name
@@ -201,6 +203,11 @@ def _is_fail(result):
 def _is_skip(result):
     """Return True if the result represents a skipped test."""
     return result.upper() == "SKIPPED"
+
+
+def _is_na(result):
+    """Return True if the host could not run the test: never a regression."""
+    return result.upper() == "N/A"
 
 
 def _failure_reason(log):

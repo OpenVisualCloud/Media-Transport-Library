@@ -198,6 +198,7 @@ void st20_publish_tx_sessions(const std::vector<tests_context*>& tx_ctx,
                               const std::vector<St20StreamSpec>& streams,
                               std::vector<std::thread>* tx_threads = nullptr);
 void st20_stop_tx_ready(const std::vector<tests_context*>& tx_ctx);
+uint64_t st20_streams_bps(const std::vector<St20StreamSpec>& streams);
 
 void st20_rx_drain_bufq_put_framebuff(tests_context* ctx);
 void st20_rx_drain_bufq_free(tests_context* ctx);

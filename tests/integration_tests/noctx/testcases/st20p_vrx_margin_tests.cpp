@@ -1241,10 +1241,12 @@ RlRun runRlMix(
  */
 MTL_MARK(NoCtxTest, st20p_redundant_1080p59_s8_equal_vrx_margin,
          "mtl_init,st20p_tx,st20p_rx",
-         "RL_VRX_MARGIN,REDUNDANT_2022_7,STRICT_PACING,CPU_ISOLATION",
+         "RL_VRX_MARGIN,RL_WIRE,REDUNDANT_2022_7,STRICT_PACING,CPU_ISOLATION",
          "stats,timing,pacing,wire_counters,compliance_oracle",
          "Runs 8x 1080p59.94 ST20p 2022-7 RL sessions on PHC/isolated CPUs, verifying "
          "B1/C1 wire pacing and equal VRX margin within 1 packet.");
+MTL_NEEDS(NoCtxTest, st20p_redundant_1080p59_s8_equal_vrx_margin,
+          "ports:4,bw_mbps:50000");
 TEST_F(NoCtxTest, st20p_redundant_1080p59_s8_equal_vrx_margin) {
   RlMix mix{"st20p_redundant_1080p59_s8_equal_vrx_margin", kSessions, 1920, 1080,
             ST_FPS_P59_94};
@@ -1317,7 +1319,7 @@ static int linkSessions1080p(st_tests_context* ctx) {
  *            scheduler that keeps up with the whole ramp leaves the loud half unjudged.
  */
 MTL_MARK(NoCtxTest, st20p_rl_staged_overload_is_loud, "mtl_init,st20p_tx,st20p_rx",
-         "RL_OVERLOAD,TX_NO_CHAIN,STRICT_PACING,CPU_ISOLATION",
+         "RL_OVERLOAD,RL_WIRE,TX_NO_CHAIN,STRICT_PACING,CPU_ISOLATION",
          "stats,timing,pacing,wire_counters,compliance_oracle",
          "Staged-ramps 1080p59.94 RL TX_NO_CHAIN load on PHC/isolated CPUs, verifying "
          "overload periods log VRX/fall-behind warnings vs control.");

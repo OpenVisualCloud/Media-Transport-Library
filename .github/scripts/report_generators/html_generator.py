@@ -8,6 +8,8 @@ from datetime import datetime
 from itertools import groupby
 from math import pi
 
+from report_generators.parsers import gtest_support_matrix
+
 # Column definitions for test result tables: (header_label, data_key)
 _PYTEST_COLUMNS = [
     ("NIC", "nic"),
@@ -29,6 +31,7 @@ _GTEST_COLUMNS = [
     ("Passed", "passed"),
     ("Failed", "failed"),
     ("Skipped", "skipped"),
+    ("N/A", "na"),
     ("Total", "total"),
 ]
 
@@ -61,7 +64,17 @@ _CHART_COLORS = {
 _APP_ORDER = ["rxtxapp", "ffmpeg", "gstreamer"]
 
 # Statuses that carry displayable log output
-_LOG_STATUSES = ("FAILED", "ERROR", "SKIPPED")
+_LOG_STATUSES = ("FAILED", "ERROR", "SKIPPED", "N/A")
+_RESULT_CLASSES = {
+    "PASSED": "result-passed",
+    "PASS": "result-passed",
+    "FAILED": "result-failed",
+    "FAIL": "result-failed",
+    "SKIPPED": "result-skipped",
+    "SKIP": "result-skipped",
+    "N/A": "result-na",
+    "NOT RUN": "result-notrun",
+}
 
 _APPLICATION_RE = re.compile(r"\|application\s*=\s*(\w+)\|")
 
@@ -130,6 +143,7 @@ def _calculate_statistics(pytest_data, gtest_data):
                 "passed": 0,
                 "failed": 0,
                 "skipped": 0,
+                "na": 0,
                 "error": 0,
                 "xfailed": 0,
                 "pass_rate": 0,
@@ -144,6 +158,7 @@ def _calculate_statistics(pytest_data, gtest_data):
             "passed": passed,
             "failed": failed,
             "skipped": sum(d.get("skipped", 0) for d in data),
+            "na": sum(d.get("na", 0) for d in data),
             "error": error,
             "xfailed": xfailed,
             "pass_rate": (
@@ -166,6 +181,7 @@ def _calculate_statistics(pytest_data, gtest_data):
             "passed": cp,
             "failed": cf,
             "skipped": p["skipped"] + g["skipped"],
+            "na": p["na"] + g["na"],
             "error": ce,
             "xfailed": cxf,
             "pass_rate": (cp + cxf) / denominator * 100 if denominator > 0 else 0,
@@ -208,6 +224,7 @@ def _generate_summary_cards(title, stats, section_prefix=""):
         + _card("Failed", stats["failed"], "card-danger", "failed")
         + _card("Error", stats.get("error", 0), "card-danger", "error")
         + _card("Skipped", stats["skipped"], "card-warning", "skipped")
+        + _card("N/A", stats.get("na", 0), "")
         + f'<div class="card {rate_cls}"><div class="card-label">Pass Rate</div>'
         f'<div class="card-value">{rate:.1f}%</div></div>'
         "</div></div>"
@@ -804,7 +821,31 @@ def _generate_gtest_table(gtest_data):
         '<div class="section">'
         "<h2>GTest Results by NIC and Test Category</h2>"
         f"{charts}{status_details}{table}</div>"
+        f"{_generate_support_matrix(gtest_data)}"
     )
+
+
+def _generate_support_matrix(gtest_data):
+    """One row per gtest case with its MTL_NEEDS, one column per NIC label."""
+    labels, rows = gtest_support_matrix(gtest_data)
+    if not rows:
+        return ""
+    html = (
+        '<div class="section"><h2>GTest Support Matrix</h2>'
+        "<table><thead><tr><th>Case</th><th>Needs</th>"
+        + "".join(f"<th>{_escape_html(label)}</th>" for label in labels)
+        + "</tr></thead><tbody>"
+    )
+    for row in rows:
+        html += (
+            f"<tr><td>{_escape_html(row['case'])}</td>"
+            f"<td>{_escape_html(row['needs'])}</td>"
+        )
+        for label in labels:
+            cell = row["cells"].get(label, "")
+            html += f'<td class="{_result_class(cell)}">{cell}</td>'
+        html += "</tr>"
+    return html + "</tbody></table></div>"
 
 
 # ---------------------------------------------------------------------------
@@ -836,9 +877,7 @@ def _log_row(tc, log_id, colspan):
 
 def _result_class(result):
     """Return CSS class name for a test result string."""
-    if result and result.lower() in ("passed", "failed", "skipped"):
-        return f"result-{result.lower()}"
-    return ""
+    return _RESULT_CLASSES.get((result or "").upper(), "")
 
 
 def _escape_html(text):
@@ -923,6 +962,8 @@ def _get_html_template():
         .result-passed  {{ background: #e6f4ea; color: #137333; font-weight: 500; }}
         .result-failed  {{ background: #fce8e6; color: #a50e0e; font-weight: 500; }}
         .result-skipped {{ background: #fef7e0; color: #7c6900; }}
+        .result-na      {{ background: #eef1f4; color: #5f6368; }}
+        .result-notrun  {{ background: #fce8e6; color: #a50e0e; }}
         .category-pill {{
             display: inline-block; background: #e8f0fe; color: #1a73e8;
             padding: 3px 14px; border-radius: 14px; cursor: pointer;

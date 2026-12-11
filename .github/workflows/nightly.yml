@@ -11,7 +11,7 @@ name: nightly
 
 run-name: >-
   ${{ (inputs.branch == '' && inputs.gtest && inputs.pytest && inputs.fuzz &&
-  inputs.unit && inputs.code_scan && inputs.gtest_cases == '' &&
+  inputs.unit && inputs.code_scan &&
   inputs.pytest_dir == '' && inputs.pytest_filter == '') &&
   format('nightly {0}', github.ref_name) ||
   format('nightly {0} (custom inputs)', inputs.branch || github.ref_name) }}
@@ -27,10 +27,6 @@ on:
         description: 'Run gtest on each NIC'
         type: boolean
         default: true
-      gtest_cases:
-        description: 'Regex of gtest_runner.py run names to run, for example ^dma_cvt (empty = all)'
-        required: false
-        type: string
       pytest:
         description: 'Run pytest on each NIC'
         type: boolean
@@ -114,7 +110,7 @@ jobs:
     needs: build
     if: ${{ inputs.gtest }}
     concurrency:
-      group: gtest-${{ github.workflow }}-${{ github.ref }}-${{ matrix.nic }}-${{ matrix.group || 'custom' }}
+      group: gtest-${{ github.workflow }}-${{ github.ref }}-${{ matrix.nic }}-${{ matrix.group }}
       cancel-in-progress: true
     strategy:
       matrix:
@@ -122,8 +118,7 @@ jobs:
           - e810
           - e830
           - e835
-        group: >-
-          ${{ fromJSON(inputs.gtest_cases != '' && '[""]' || '["pr_core", "core_misc", "init_modes", "noctx"]') }}
+        group: [pr_core, core_misc, init_modes, noctx]
       fail-fast: false
     runs-on: ${{ matrix.nic }}
     timeout-minutes: 180
@@ -169,7 +164,6 @@ jobs:
           nic: ${{ matrix.nic }}
           nightly: 'true'
           gtest_group: ${{ matrix.group }}
-          gtest_cases: ${{ inputs.gtest_cases }}
 
   # ── pytest on each NIC and each directory of tests/single ──
   run-pytest:
@@ -456,18 +450,18 @@ jobs:
           BASELINE_GTEST_BRANCH: ${{ steps.baseline-gtest-metadata.outputs.branch }}
           BASELINE_GTEST_RUN_URL: ${{ steps.baseline-gtest-metadata.outputs.run_url }}
           EXPECTED_GTEST_SHARDS: >-
-            ${{ inputs.gtest_cases == '' && 'e810-pr_core,e810-core_misc,e810-init_modes,e810-noctx,e830-pr_core,e830-core_misc,e830-init_modes,e830-noctx,e835-pr_core,e835-core_misc,e835-init_modes,e835-noctx' || '' }}
+            e810-pr_core,e810-core_misc,e810-init_modes,e810-noctx,e830-pr_core,e830-core_misc,e830-init_modes,e830-noctx,e835-pr_core,e835-core_misc,e835-init_modes,e835-noctx
         run: task ci:report -- combine-all
 
       - name: Upload combined Excel report
-        if: steps.combine.outputs.reports_generated == 'true'
+        if: ${{ !cancelled() && steps.combine.outputs.reports_generated == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nightly-combined-report-excel
           path: combined_nightly_report.xlsx
 
       - name: Upload combined HTML report
-        if: steps.combine.outputs.reports_generated == 'true'
+        if: ${{ !cancelled() && steps.combine.outputs.reports_generated == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nightly-combined-report-html

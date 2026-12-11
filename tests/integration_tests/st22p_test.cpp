@@ -895,6 +895,12 @@ static void st22p_rx_digest_test(const St22pDigestScenario& sc) {
   /* All GTEST_SKIP() precondition checks MUST precede plugin state mutation. */
   MTL_TEST_REQUIRE_PORTS(ctx, 2);
   if (sc.tx_ext || sc.rx_ext) MTL_TEST_REQUIRE_IOVA_VA(ctx);
+  uint64_t tx_bps = 0;
+  for (const auto& s : sc.streams) {
+    const size_t frame = st_frame_size(s.fmt, s.width, s.height, sc.interlace);
+    tx_bps += mtl_test::codestream_bps(frame / s.compress_ratio, s.fps);
+  }
+  MTL_TEST_REQUIRE_LINK_BPS(tx_bps);
 
   mtl_test::ScopedPluginFaults plugin_cfg(ctx, sc.fail_interval, sc.timeout_interval,
                                           sc.timeout_ms, sc.rand_ratio,
@@ -1524,7 +1530,7 @@ TEST(St22p, rx_pcapng_dump) {
   auto ctx = st_test_ctx();
   MTL_TEST_REQUIRE_PORTS(ctx, 2);
   if (!mtl_pmd_is_dpdk_based(ctx->handle, MTL_PORT_R)) {
-    GTEST_SKIP() << "MTL_PORT_R is not a DPDK-based PMD";
+    MTL_TEST_NA("dpdk_pmd", "MTL_PORT_R is not a DPDK-based PMD");
   }
 
   St22pLoopback lb(ctx->handle);

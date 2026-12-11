@@ -122,9 +122,11 @@ combine-all)
 	if [[ -n ${EXPECTED_GTEST_SHARDS:-} ]]; then
 		args+=(--expected-gtest-shards "$EXPECTED_GTEST_SHARDS")
 	fi
-	python3 .github/scripts/combine_all_reports.py "${args[@]}"
+	rc=0
+	python3 .github/scripts/combine_all_reports.py "${args[@]}" || rc=$?
 	[[ -f combined_nightly_report.xlsx && -f combined_nightly_report.html ]]
 	echo 'reports_generated=true' >>"$GITHUB_OUTPUT"
+	exit "$rc"
 	;;
 smoke-summary)
 	{

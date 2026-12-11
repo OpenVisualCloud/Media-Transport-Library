@@ -5,6 +5,8 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdlib>
+#include <string>
 #include <vector>
 
 #include "harness/lifecycle.hpp"
@@ -22,27 +24,63 @@
  */
 namespace mtl_test {
 
+/* The GTEST_SKIP() text of a case this host cannot run; runner/caps.py parses it. */
+inline std::string na_reason(const std::string& cap, const std::string& detail) {
+  return "n/a: needs " + cap + ": " + detail;
+}
+
+#define MTL_TEST_NA(cap, detail) GTEST_SKIP() << ::mtl_test::na_reason((cap), (detail))
+
 /* Precondition guards: report honest GTEST_SKIP() instead of silent return. */
-#define MTL_TEST_REQUIRE_PORTS(ctx, n)                              \
-  do {                                                              \
-    if ((ctx)->para.num_ports < (n))                                \
-      GTEST_SKIP() << "Test requires at least " << (n) << " ports"; \
+#define MTL_TEST_REQUIRE_PORTS(ctx, n)                               \
+  do {                                                               \
+    if ((ctx)->para.num_ports < (n))                                 \
+      MTL_TEST_NA("ports:" + std::to_string(n),                      \
+                  std::to_string((ctx)->para.num_ports) + " given"); \
   } while (0)
 
-#define MTL_TEST_REQUIRE_DMA(ctx)                                                   \
-  do {                                                                              \
-    if (!st_test_dma_available(ctx)) GTEST_SKIP() << "DMA device is not available"; \
-  } while (0)
-
-#define MTL_TEST_REQUIRE_IOVA_VA(ctx)                                                  \
+#define MTL_TEST_REQUIRE_DMA(ctx)                                                      \
   do {                                                                                 \
-    if ((ctx)->iova == MTL_IOVA_MODE_PA) GTEST_SKIP() << "Test requires IOVA VA mode"; \
+    if (!st_test_dma_available(ctx)) MTL_TEST_NA("dma", "no DMA device is available"); \
   } while (0)
 
-#define MTL_TEST_REQUIRE_DPDK_PMD(ctx, port)          \
-  do {                                                \
-    if ((ctx)->para.pmd[(port)] != MTL_PMD_DPDK_USER) \
-      GTEST_SKIP() << "Test requires DPDK user PMD";  \
+#define MTL_TEST_REQUIRE_IOVA_VA(ctx)                                                \
+  do {                                                                               \
+    if ((ctx)->iova == MTL_IOVA_MODE_PA) MTL_TEST_NA("iova_va", "EAL uses IOVA PA"); \
+  } while (0)
+
+#define MTL_TEST_REQUIRE_DPDK_PMD(ctx, port)                                     \
+  do {                                                                           \
+    if ((ctx)->para.pmd[(port)] != MTL_PMD_DPDK_USER)                            \
+      MTL_TEST_NA("dpdk_pmd", "port " + std::to_string(static_cast<int>(port)) + \
+                                  " is no DPDK user PMD");                       \
+  } while (0)
+
+/* MTL_TEST_LINK_MBPS: the link speed of the test ports, from the runner; 0 if unset. */
+inline uint64_t test_link_mbps() {
+  const char* mbps = getenv("MTL_TEST_LINK_MBPS");
+  return mbps ? strtoull(mbps, nullptr, 10) : 0;
+}
+
+inline uint64_t st20_bps(int width, int height, enum st20_fmt fmt, enum st_fps fps,
+                         bool interlaced) {
+  uint64_t bps = 0;
+  return st20_get_bandwidth_bps(width, height, fmt, fps, interlaced, &bps) < 0 ? 0 : bps;
+}
+
+inline uint64_t codestream_bps(size_t bytes_per_frame, enum st_fps fps) {
+  return static_cast<uint64_t>(static_cast<double>(bytes_per_frame) * 8 *
+                               st_frame_rate(fps));
+}
+
+/* n/a when the TX sessions of tx_bps need more than the MTL_TEST_LINK_MBPS link. */
+#define MTL_TEST_REQUIRE_LINK_BPS(tx_bps)                                      \
+  do {                                                                         \
+    const uint64_t need_mbps_ = ((tx_bps) + 999999) / 1000000;                 \
+    const uint64_t link_mbps_ = ::mtl_test::test_link_mbps();                  \
+    if (link_mbps_ && need_mbps_ > link_mbps_)                                 \
+      MTL_TEST_NA("bw_mbps:" + std::to_string(need_mbps_),                     \
+                  "the link runs at " + std::to_string(link_mbps_) + " Mb/s"); \
   } while (0)
 
 template <typename T>

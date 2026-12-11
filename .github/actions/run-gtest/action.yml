@@ -1,9 +1,9 @@
 name: Run gtest
 description: >-
   Run the bare-metal gtest harness on a host that validate-host prepared, then
-  stop the test processes. The nightly mode runs a profile group (or regex
-  filter), keeps going after failures, and uploads structured results.jsonl,
-  gtest.log, and system status.
+  stop the test processes. The nightly mode runs a profile group (or the cases
+  of an MTL_MARK feature), keeps going after failures, and uploads structured
+  results.jsonl, gtest.log, and system status.
 
 inputs:
   nic:
@@ -17,8 +17,8 @@ inputs:
     description: Profile group name from gtest_runner.py. Nightly only.
     required: false
     default: ''
-  gtest_cases:
-    description: Regex of the profile names to run (empty = all in group). Nightly only.
+  gtest_feature:
+    description: Comma list of MTL_MARK feature patterns; run only those cases. Nightly only.
     required: false
     default: ''
   noctx_case_timeout:
@@ -48,7 +48,7 @@ runs:
         NIGHTLY: 1
         MTL_NIC_LABEL: ${{ inputs.nic }}
         GTEST_GROUP: ${{ inputs.gtest_group }}
-        GTEST_CASES: ${{ inputs.gtest_cases }}
+        GTEST_FEATURE: ${{ inputs.gtest_feature }}
         NOCTX_CASE_TIMEOUT: ${{ inputs.noctx_case_timeout }}
         EXIT_ON_FAILURE: 0
         GTEST_OUT_DIR: ${{ github.workspace }}/gtest-results

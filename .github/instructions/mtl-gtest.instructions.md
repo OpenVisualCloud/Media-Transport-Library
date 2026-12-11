@@ -25,7 +25,8 @@ applyTo: "tests/integration_tests/**,.github/scripts/gtest.sh"
 --dhcp                  Enable DHCP on ports
 --spr_tuning <mode>     auto (default: on for Sapphire/Emerald/Granite Rapids, Intel family 19+) | on | off
 --single_process        Disable automatic child-process dispatch for NoCtxTest
---list_marks            Print every test case with its api/feature/checks/summary markings
+--nb_rx_desc <n>        RX descriptor ring size of each queue (St20_rx.no_dma_frame_sessions_per_sch needs it)
+--list_marks            Print each case: api, feature, checks, summary and needs, tab-separated
 --gtest_filter=<pat>    Filter tests (supports wildcards)
 --gtest_list_tests      List tests without running
 ```
@@ -40,10 +41,9 @@ Legacy mode flags are rejected with an error instead of being silently ignored:
 | `--hdr_split` | `NoCtxTest.init_mode_st20_rx_hdr_split` |
 | `--ptp` | `NoCtxTest.init_mode_hw_ptp_clock` |
 | `--queue_cnt` | `NoCtxTest.tx_queue_cnt_24` and `NoCtxTest.init_*_queues` |
-| `--nb_tx_desc`, `--nb_rx_desc`, `--sch_session_quota` | `NoCtxTest.init_mode_rxtx_desc_and_quota` |
-| `--mono_pool`, `--tx_mono_pool`, `--rx_mono_pool`, `--tx_no_chain` | `NoCtxTest.init_mode_mono_pool_and_no_chain`, `NoCtxTest.st20p_*mono_pool*` |
-| `--rx_separate_lcore`, `--cni_thread`, `--tasklet_thread`, `--allow_across_numa_core` | `NoCtxTest.init_mode_tasklet_cni_and_separate_lcore` |
-| `--migrate_enable`, `--migrate_disable` | `NoCtxTest.init_mode_video_migrate_enable_disable` |
+| `--mono_pool`, `--tx_mono_pool`, `--rx_mono_pool`, `--tx_no_chain`, `--rx_separate_lcore` | `NoCtxTest.init_mode_mono_pool_no_chain_sep_lcore`, `NoCtxTest.st20p_*mono_pool*` |
+| `--cni_thread`, `--tasklet_thread`, `--nb_tx_desc` | `NoCtxTest.init_mode_cni_tasklet_thread_desc` |
+| `--migrate_enable`, `--migrate_disable`, `--sch_session_quota`, `--allow_across_numa_core` | `NoCtxTest.init_mode_migrate_quota_across_numa` |
 | `--rxtx_simd_512` | `NoCtxTest.init_mode_rxtx_simd_512` |
 | `--audio_tx_pacing` | `St30_tx.audio_pacing_ways` |
 | `--dma_auto` | DMA devices are probed automatically |
@@ -64,6 +64,18 @@ Legacy mode flags are rejected with an error instead of being silently ignored:
 | `Sch*` | Scheduler tests | ~1 min |
 | `Dma*` | DMA engine tests (need --dma_dev) | ~1 min |
 | `Cvt*` | Color conversion tests | ~30s |
+
+## Markings, Needs and N/A
+
+`MTL_MARK(Suite, Name, api, feature, checks, summary)` gives each case its
+markings. `MTL_NEEDS(Suite, Name, "cap,cap")` gives the host capabilities that a
+case needs and cannot check at runtime (for example `pf_pair,launch_time` for
+the `*_pf_*` TSN cases). Each run records `mtl_api`, `mtl_feature`,
+`mtl_checks`, `mtl_summary` and `mtl_needs` in the JUnit XML and in
+`results.jsonl`. A case that the host cannot run skips with
+`MTL_TEST_NA(cap, detail)`, which gives the text `n/a: needs <cap>: <detail>`,
+for example `n/a: needs ports:4: 2 given` or `n/a: needs dma: no DMA device is
+available`. The capability names are in `tests/integration_tests/runner/caps.py`.
 
 ## Pipeline TX Flag Semantics
 
@@ -90,14 +102,33 @@ sudo ./build/tests/KahawaiTest \
 
 `.github/scripts/gtest.sh` is a thin wrapper around `tests/integration_tests/runner/gtest_runner.py`:
 - Auto-discovers VF/PF ports and ensures sibling PFs for NoCtx cross-PF tests
-- Runs serially by default (`--jobs 1`; opt-in parallel `--jobs 2..3`)
+- Shared `vf_pair` and `kernel_lo` profiles: the cases with no `fps`, `timing` or `pacing` check (`--list_marks`) run first in parallel chunks, one process per free VF pair (`--jobs` caps it); then each profile's timed cases run in one process, with nothing else on the host. Other profiles keep `--jobs 1`
+- Tiers: `--tier smoke` (the profiles of a pull request; `pr` is the old name; the default when `NIGHTLY=0`) and `--tier nightly` (each profile)
+- Smoke tier (no `--profile`, `--group` or `--feature`): after the fixed set,
+  seeded batches of `core_misc`, `init_modes`, `st20p_kernel_loopback` and, with
+  a DMA device, `dma_cvt` run until the test time reaches `GTEST_TIME_BUDGET_S`
+  (900 s); the seed is `GITHUB_SHA` (else `git rev-parse HEAD`), and each extra
+  record has `"budget_extra": true`. The extras do not include
+  `init_mode_pacing_tsc*` and `init_mode_pacing_be*`: an RL case before them can
+  leave the PF shaped
+- `--feature` (`GTEST_FEATURE`): a comma list of fnmatch patterns; only the cases with a matching `MTL_MARK` feature tag run. The `rl_pacing` PR job uses `--feature RL_WIRE` (the two `noctx_rl` cases)
+- After the port setup, `caps.py` reads the host capabilities. A case whose
+  `MTL_NEEDS` the host does not have does not run; its record has the result
+  `n/a`. A skip with the text `n/a: needs` also has the result `n/a`. The
+  summary counts `n/a` apart, and `--max-skip-pct` does not count it. Each
+  process gets `MTL_TEST_LINK_MBPS`, the lowest link speed of the PFs of its
+  ports, so a case whose TX sessions need more is `n/a: needs bw_mbps:<N>`
+- With `MTL_NIC_LABEL` (CI), the label is a contract (`LABEL_CONTRACT` in `caps.py`). Before the first case, a capability of the contract that the host does not have is a host fault that names it. After the run, the coverage gate fails the run for each case whose needs are in the contract but that did not pass or fail, and for each `n/a` of a capability in the contract
+- At the end, each `BIND_PVFS` device gets back the driver and `driver_override` it had before the run
+- The summary shows `setup=`, the time to the first case, with a warning above `GTEST_SETUP_BUDGET_S` (300 s)
+- With `--exit-on-failure`, each case that the stop skips is a `not_run` record
 - Randomizes station IPs and logs the replayable `MTL_TEST_SEED`
 - Retries failed individual cases (`--retries 2`, `RETRY_DELAY=5s`), reporting pass-after-retry as `flaky` with the first-attempt failure preserved
 - Writes JUnit XML and structured `results.jsonl` under `gtest-results/`
 - `TEST_CASE_TIMEOUT=1800s`, `NOCTX_CASE_TIMEOUT=2100s` (`900s` in the `rl_pacing` PR job), `GTEST_JOB_TIMEOUT=9900s` (165 min)
 - Profile groups: `pr_core`, `core_misc`, `init_modes`, `noctx` (`noctx`, `noctx_rl`, `noctx_pf`)
 
-Key env vars: `TEST_PORTS`, `NIGHTLY=1`, `GTEST_GROUP`, `GTEST_CASES`, `GTEST_JOBS`
+Key env vars: `TEST_PORTS`, `NIGHTLY=1`, `GTEST_GROUP`, `GTEST_FEATURE`, `MTL_NIC_LABEL`, `GTEST_JOBS`, `GTEST_TIME_BUDGET_S`, `GTEST_SETUP_BUDGET_S`. `--profile <regex>` selects profiles by name, for a person; CI does not use it
 
 ## Noctx Tests
 
@@ -144,9 +175,9 @@ tolerances: [tests/integration_tests/noctx/README.md](../../tests/integration_te
 
 ## 4-Port / Redundancy Tests
 
-KahawaiTest cases named `*redundant*` need 4 ports and skip gracefully if only 2 ports are provided (NoCtx redundant cases FAIL instead):
+KahawaiTest cases named `*redundant*` need 4 ports. With 2 ports they skip as `n/a` (NoCtx redundant cases FAIL instead):
 ```text
-TestBody, need 4 ports for redundant test, skipping
+n/a: needs ports:4: 2 given
 ```
 
 ## Retry Strategy

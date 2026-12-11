@@ -310,9 +310,9 @@ void run_cvt_dma_tier(enum mtl_simd_level simd_level) {
   const enum mtl_simd_level req =
       (simd_level == MTL_SIMD_LEVEL_MAX) ? MTL_SIMD_LEVEL_AVX512 : simd_level;
   if (mtl_get_simd_level() < req) {
-    GTEST_SKIP() << "CPU SIMD level " << mtl_get_simd_level_name(mtl_get_simd_level())
-                 << " < required " << mtl_get_simd_level_name(req)
-                 << " for DMA color conversion";
+    MTL_TEST_NA(
+        req == MTL_SIMD_LEVEL_AVX512_VBMI2 ? "avx512_vbmi2" : "avx512",
+        std::string("CPU SIMD level ") + mtl_get_simd_level_name(mtl_get_simd_level()));
   }
 
   mtl_handle st = ctx->handle;

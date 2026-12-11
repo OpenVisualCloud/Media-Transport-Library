@@ -16,8 +16,9 @@ void st20_rx_dump_test(const std::vector<St20StreamSpec>& streams) {
 
   MTL_TEST_REQUIRE_PORTS(ctx, 2);
   if (!mtl_pmd_is_dpdk_based(m_handle, MTL_PORT_R)) {
-    GTEST_SKIP() << "MTL_PORT_R is not a DPDK-based PMD";
+    MTL_TEST_NA("dpdk_pmd", "MTL_PORT_R is not a DPDK-based PMD");
   }
+  MTL_TEST_REQUIRE_LINK_BPS(st20_streams_bps(streams));
 
   std::vector<tests_context*> test_ctx_tx(sessions);
   std::vector<tests_context*> test_ctx_rx(sessions);
