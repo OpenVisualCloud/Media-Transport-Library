@@ -1,0 +1,157 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="1010" viewBox="0 0 1400 1010" role="img" aria-labelledby="t d">
+<title id="t">PTP modes of MTL</title>
+<desc id="d">Four ways for MTL to get the PTP time: the built-in PTP with NIC timestamps on a PF, the built-in PTP with software timestamps on a VF, the time of the application through ptp_get_time_fn, and the PTP shared memory page that the host writes for a VM. Each way shows the TX pacing ways that it allows: TSN only with the built-in PTP on the NIC PHC, PTP pacing with the built-in PTP or ptp_get_time_fn, TSC and RL with each way.</desc>
+<g font-family="'Intel Clear', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+<rect width="1400" height="1010" fill="#ffffff"/>
+<text x="30.0" y="60.0" font-size="34" font-weight="700" fill="#1F271B" text-anchor="start">The PTP time of MTL, and the TX pacing it allows</text>
+<rect x="30" y="90" width="650" height="400" rx="8" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
+<path d="M30 140 V98 Q30 90 38 90 H672 Q680 90 680 98 V140 Z" fill="#0B4F6C" stroke="#1F271B" stroke-width="3"/>
+<text x="48.0" y="124.0" font-size="24" font-weight="700" fill="#ffffff" text-anchor="start">a. Built-in PTP, NIC timestamps</text>
+<rect x="50" y="168" width="183" height="110" rx="16" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
+<text x="141.5" y="218.0" font-size="18" font-weight="700" fill="#1F271B" text-anchor="middle">PTP grand-</text>
+<text x="141.5" y="240.0" font-size="18" font-weight="700" fill="#1F271B" text-anchor="middle">master</text>
+<rect x="263" y="168" width="183" height="110" rx="16" fill="#CBB9A8" stroke="#1F271B" stroke-width="3"/>
+<text x="354.5" y="207.0" font-size="18" font-weight="700" fill="#1F271B" text-anchor="middle">PF: PHC and</text>
+<text x="354.5" y="229.0" font-size="18" font-weight="700" fill="#1F271B" text-anchor="middle">HW timestamps</text>
+<text x="354.5" y="251.0" font-size="18" font-weight="700" fill="#1F271B" text-anchor="middle">E810, E830</text>
+<path d="M235.3 223.0 L247.3 223.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
+<path d="M261.3 223.0 L245.3 214.0 L245.3 232.0 Z" fill="#1F271B"/>
+<rect x="477" y="168" width="183" height="110" rx="16" fill="#1F271B" stroke="#1F271B" stroke-width="3"/>
+<text x="568.5" y="207.0" font-size="18" font-weight="700" fill="#ffffff" text-anchor="middle">MTL PTP client</text>
+<text x="568.5" y="229.0" font-size="18" font-weight="700" fill="#ffffff" text-anchor="middle">L2 or L4</text>
+<text x="568.5" y="251.0" font-size="18" font-weight="700" fill="#ffffff" text-anchor="middle">adjusts the PHC</text>
+<path d="M448.7 223.0 L460.7 223.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
+<path d="M474.7 223.0 L458.7 214.0 L458.7 232.0 Z" fill="#1F271B"/>
+<circle cx="60" cy="315.4" r="5" fill="#1F271B"/>
+<text x="76.0" y="322.0" font-size="20" fill="#1F271B" text-anchor="start">MTL_FLAG_PTP_ENABLE (--ptp); the PI servo with</text>
+<text x="76.0" y="352.0" font-size="20" fill="#1F271B" text-anchor="start">MTL_FLAG_PTP_PI. MTL reads the time from the PHC.</text>
+<circle cx="60" cy="375.4" r="5" fill="#1F271B"/>
+<text x="76.0" y="382.0" font-size="20" fill="#1F271B" text-anchor="start">TSN: the NIC compares the launch time with it.</text>
+<text x="50.0" y="452.0" font-size="20" font-weight="700" fill="#1F271B" text-anchor="start">TX pacing:</text>
+<rect x="180" y="422" width="110" height="44" rx="22" fill="#145C9E" stroke="#1F271B" stroke-width="3"/>
+<text x="235.0" y="452.0" font-size="20" font-weight="700" fill="#ffffff" text-anchor="middle">TSC</text>
+<rect x="302" y="422" width="110" height="44" rx="22" fill="#145C9E" stroke="#1F271B" stroke-width="3"/>
+<text x="357.0" y="452.0" font-size="20" font-weight="700" fill="#ffffff" text-anchor="middle">RL</text>
+<rect x="424" y="422" width="110" height="44" rx="22" fill="#145C9E" stroke="#1F271B" stroke-width="3"/>
+<text x="479.0" y="452.0" font-size="20" font-weight="700" fill="#ffffff" text-anchor="middle">PTP</text>
+<rect x="546" y="422" width="110" height="44" rx="22" fill="#145C9E" stroke="#1F271B" stroke-width="3"/>
+<text x="601.0" y="452.0" font-size="20" font-weight="700" fill="#ffffff" text-anchor="middle">TSN</text>
+<rect x="720" y="90" width="650" height="400" rx="8" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
+<path d="M720 140 V98 Q720 90 728 90 H1362 Q1370 90 1370 98 V140 Z" fill="#145C9E" stroke="#1F271B" stroke-width="3"/>
+<text x="738.0" y="124.0" font-size="24" font-weight="700" fill="#ffffff" text-anchor="start">b. Built-in PTP, software timestamps</text>
+<rect x="740" y="168" width="183" height="110" rx="16" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
+<text x="831.5" y="218.0" font-size="18" font-weight="700" fill="#1F271B" text-anchor="middle">PTP grand-</text>
+<text x="831.5" y="240.0" font-size="18" font-weight="700" fill="#1F271B" text-anchor="middle">master</text>
+<rect x="953" y="168" width="183" height="110" rx="16" fill="#CBB9A8" stroke="#1F271B" stroke-width="3"/>
+<text x="1044.5" y="207.0" font-size="18" font-weight="700" fill="#1F271B" text-anchor="middle">VF, or a NIC</text>
+<text x="1044.5" y="229.0" font-size="18" font-weight="700" fill="#1F271B" text-anchor="middle">with no</text>
+<text x="1044.5" y="251.0" font-size="18" font-weight="700" fill="#1F271B" text-anchor="middle">timesync</text>
+<path d="M925.3 223.0 L937.3 223.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
+<path d="M951.3 223.0 L935.3 214.0 L935.3 232.0 Z" fill="#1F271B"/>
+<rect x="1167" y="168" width="183" height="110" rx="16" fill="#1F271B" stroke="#1F271B" stroke-width="3"/>
+<text x="1258.5" y="207.0" font-size="18" font-weight="700" fill="#ffffff" text-anchor="middle">MTL PTP client</text>
+<text x="1258.5" y="229.0" font-size="18" font-weight="700" fill="#ffffff" text-anchor="middle">TSC timestamps</text>
+<text x="1258.5" y="251.0" font-size="18" font-weight="700" fill="#ffffff" text-anchor="middle">TSC + offset</text>
+<path d="M1138.7 223.0 L1150.7 223.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
+<path d="M1164.7 223.0 L1148.7 214.0 L1148.7 232.0 Z" fill="#1F271B"/>
+<circle cx="750" cy="315.4" r="5" fill="#1F271B"/>
+<text x="766.0" y="322.0" font-size="20" fill="#1F271B" text-anchor="start">MTL_FLAG_PTP_ENABLE (--ptp) on a port with no TX</text>
+<text x="766.0" y="352.0" font-size="20" fill="#1F271B" text-anchor="start">or RX timestamp: about 1 us.</text>
+<circle cx="750" cy="375.4" r="5" fill="#1F271B"/>
+<text x="766.0" y="382.0" font-size="20" fill="#1F271B" text-anchor="start">Nothing syncs the PHC, so TSN pacing fails.</text>
+<text x="740.0" y="452.0" font-size="20" font-weight="700" fill="#1F271B" text-anchor="start">TX pacing:</text>
+<rect x="870" y="422" width="110" height="44" rx="22" fill="#145C9E" stroke="#1F271B" stroke-width="3"/>
+<text x="925.0" y="452.0" font-size="20" font-weight="700" fill="#ffffff" text-anchor="middle">TSC</text>
+<rect x="992" y="422" width="110" height="44" rx="22" fill="#145C9E" stroke="#1F271B" stroke-width="3"/>
+<text x="1047.0" y="452.0" font-size="20" font-weight="700" fill="#ffffff" text-anchor="middle">RL</text>
+<rect x="1114" y="422" width="110" height="44" rx="22" fill="#145C9E" stroke="#1F271B" stroke-width="3"/>
+<text x="1169.0" y="452.0" font-size="20" font-weight="700" fill="#ffffff" text-anchor="middle">PTP</text>
+<rect x="1236" y="422" width="110" height="44" rx="22" fill="#ffffff" stroke="#1F271B" stroke-width="2" stroke-dasharray="6 5"/>
+<text x="1291.0" y="452.0" font-size="20" fill="#1F271B" text-anchor="middle">TSN</text>
+<line x1="1254" y1="456" x2="1328" y2="432" stroke="#1F271B" stroke-width="3" stroke-linecap="round"/>
+<rect x="30" y="520" width="650" height="400" rx="8" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
+<path d="M30 570 V528 Q30 520 38 520 H672 Q680 520 680 528 V570 Z" fill="#CBB9A8" stroke="#1F271B" stroke-width="3"/>
+<text x="48.0" y="554.0" font-size="24" font-weight="700" fill="#1F271B" text-anchor="start">c. Time of the application</text>
+<rect x="50" y="598" width="130" height="110" rx="16" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
+<text x="115.0" y="648.0" font-size="17" font-weight="700" fill="#1F271B" text-anchor="middle">PTP grand-</text>
+<text x="115.0" y="670.0" font-size="17" font-weight="700" fill="#1F271B" text-anchor="middle">master</text>
+<rect x="210" y="598" width="130" height="110" rx="16" fill="#CBB9A8" stroke="#1F271B" stroke-width="3"/>
+<text x="275.0" y="637.0" font-size="17" font-weight="700" fill="#1F271B" text-anchor="middle">ptp4l and</text>
+<text x="275.0" y="659.0" font-size="17" font-weight="700" fill="#1F271B" text-anchor="middle">phc2sys:</text>
+<text x="275.0" y="681.0" font-size="17" font-weight="700" fill="#1F271B" text-anchor="middle">system clock</text>
+<path d="M182.0 653.0 L194.0 653.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
+<path d="M208.0 653.0 L192.0 644.0 L192.0 662.0 Z" fill="#1F271B"/>
+<rect x="370" y="598" width="130" height="110" rx="16" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
+<text x="435.0" y="637.0" font-size="17" font-weight="700" fill="#1F271B" text-anchor="middle">App:</text>
+<text x="435.0" y="659.0" font-size="17" font-weight="700" fill="#1F271B" text-anchor="middle">ptp_get_</text>
+<text x="435.0" y="681.0" font-size="17" font-weight="700" fill="#1F271B" text-anchor="middle">time_fn</text>
+<path d="M342.0 653.0 L354.0 653.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
+<path d="M368.0 653.0 L352.0 644.0 L352.0 662.0 Z" fill="#1F271B"/>
+<rect x="530" y="598" width="130" height="110" rx="16" fill="#1F271B" stroke="#1F271B" stroke-width="3"/>
+<text x="595.0" y="659.0" font-size="17" font-weight="700" fill="#ffffff" text-anchor="middle">MTL</text>
+<path d="M502.0 653.0 L514.0 653.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
+<path d="M528.0 653.0 L512.0 644.0 L512.0 662.0 Z" fill="#1F271B"/>
+<circle cx="60" cy="745.4" r="5" fill="#1F271B"/>
+<text x="76.0" y="752.0" font-size="20" fill="#1F271B" text-anchor="start">ptp_get_time_fn of mtl_init_params.</text>
+<circle cx="60" cy="775.4" r="5" fill="#1F271B"/>
+<text x="76.0" y="782.0" font-size="20" fill="#1F271B" text-anchor="start">The FFmpeg devices read the system clock this</text>
+<text x="76.0" y="812.0" font-size="20" fill="#1F271B" text-anchor="start">way when no PTP option is given.</text>
+<text x="50.0" y="882.0" font-size="20" font-weight="700" fill="#1F271B" text-anchor="start">TX pacing:</text>
+<rect x="180" y="852" width="110" height="44" rx="22" fill="#145C9E" stroke="#1F271B" stroke-width="3"/>
+<text x="235.0" y="882.0" font-size="20" font-weight="700" fill="#ffffff" text-anchor="middle">TSC</text>
+<rect x="302" y="852" width="110" height="44" rx="22" fill="#145C9E" stroke="#1F271B" stroke-width="3"/>
+<text x="357.0" y="882.0" font-size="20" font-weight="700" fill="#ffffff" text-anchor="middle">RL</text>
+<rect x="424" y="852" width="110" height="44" rx="22" fill="#145C9E" stroke="#1F271B" stroke-width="3"/>
+<text x="479.0" y="882.0" font-size="20" font-weight="700" fill="#ffffff" text-anchor="middle">PTP</text>
+<rect x="546" y="852" width="110" height="44" rx="22" fill="#ffffff" stroke="#1F271B" stroke-width="2" stroke-dasharray="6 5"/>
+<text x="601.0" y="882.0" font-size="20" fill="#1F271B" text-anchor="middle">TSN</text>
+<line x1="564" y1="886" x2="638" y2="862" stroke="#1F271B" stroke-width="3" stroke-linecap="round"/>
+<rect x="720" y="520" width="650" height="400" rx="8" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
+<path d="M720 570 V528 Q720 520 728 520 H1362 Q1370 520 1370 528 V570 Z" fill="#1F271B" stroke="#1F271B" stroke-width="3"/>
+<text x="738.0" y="554.0" font-size="24" font-weight="700" fill="#ffffff" text-anchor="start">d. PTP shared memory in a VM</text>
+<rect x="740" y="598" width="130" height="110" rx="16" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
+<text x="805.0" y="637.0" font-size="17" font-weight="700" fill="#1F271B" text-anchor="middle">Host: ptp4l</text>
+<text x="805.0" y="659.0" font-size="17" font-weight="700" fill="#1F271B" text-anchor="middle">syncs the</text>
+<text x="805.0" y="681.0" font-size="17" font-weight="700" fill="#1F271B" text-anchor="middle">PF PHC</text>
+<rect x="900" y="598" width="130" height="110" rx="16" fill="#CBB9A8" stroke="#1F271B" stroke-width="3"/>
+<text x="965.0" y="637.0" font-size="17" font-weight="700" fill="#1F271B" text-anchor="middle">mtl-ptp-</text>
+<text x="965.0" y="659.0" font-size="17" font-weight="700" fill="#1F271B" text-anchor="middle">shared-</text>
+<text x="965.0" y="681.0" font-size="17" font-weight="700" fill="#1F271B" text-anchor="middle">memory-pub</text>
+<path d="M872.0 653.0 L884.0 653.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
+<path d="M898.0 653.0 L882.0 644.0 L882.0 662.0 Z" fill="#1F271B"/>
+<rect x="1060" y="598" width="130" height="110" rx="16" fill="#CBB9A8" stroke="#1F271B" stroke-width="3"/>
+<text x="1125.0" y="648.0" font-size="17" font-weight="700" fill="#1F271B" text-anchor="middle">ivshmem</text>
+<text x="1125.0" y="670.0" font-size="17" font-weight="700" fill="#1F271B" text-anchor="middle">page</text>
+<path d="M1032.0 653.0 L1044.0 653.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
+<path d="M1058.0 653.0 L1042.0 644.0 L1042.0 662.0 Z" fill="#1F271B"/>
+<rect x="1220" y="598" width="130" height="110" rx="16" fill="#1F271B" stroke="#1F271B" stroke-width="3"/>
+<text x="1285.0" y="648.0" font-size="17" font-weight="700" fill="#ffffff" text-anchor="middle">MTL in</text>
+<text x="1285.0" y="670.0" font-size="17" font-weight="700" fill="#ffffff" text-anchor="middle">the VM</text>
+<path d="M1192.0 653.0 L1204.0 653.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
+<path d="M1218.0 653.0 L1202.0 644.0 L1202.0 662.0 Z" fill="#1F271B"/>
+<circle cx="750" cy="745.4" r="5" fill="#1F271B"/>
+<text x="766.0" y="752.0" font-size="20" fill="#1F271B" text-anchor="start">MTL_FLAG_PTP_SHARED_MEMORY: MTL reads the</text>
+<text x="766.0" y="782.0" font-size="20" fill="#1F271B" text-anchor="start">page and sends no PTP message.</text>
+<circle cx="750" cy="805.4" r="5" fill="#1F271B"/>
+<text x="766.0" y="812.0" font-size="20" fill="#1F271B" text-anchor="start">TSN and PTP pacing fail with the flag.</text>
+<text x="740.0" y="882.0" font-size="20" font-weight="700" fill="#1F271B" text-anchor="start">TX pacing:</text>
+<rect x="870" y="852" width="110" height="44" rx="22" fill="#145C9E" stroke="#1F271B" stroke-width="3"/>
+<text x="925.0" y="882.0" font-size="20" font-weight="700" fill="#ffffff" text-anchor="middle">TSC</text>
+<rect x="992" y="852" width="110" height="44" rx="22" fill="#145C9E" stroke="#1F271B" stroke-width="3"/>
+<text x="1047.0" y="882.0" font-size="20" font-weight="700" fill="#ffffff" text-anchor="middle">RL</text>
+<rect x="1114" y="852" width="110" height="44" rx="22" fill="#ffffff" stroke="#1F271B" stroke-width="2" stroke-dasharray="6 5"/>
+<text x="1169.0" y="882.0" font-size="20" fill="#1F271B" text-anchor="middle">PTP</text>
+<line x1="1132" y1="886" x2="1206" y2="862" stroke="#1F271B" stroke-width="3" stroke-linecap="round"/>
+<rect x="1236" y="852" width="110" height="44" rx="22" fill="#ffffff" stroke="#1F271B" stroke-width="2" stroke-dasharray="6 5"/>
+<text x="1291.0" y="882.0" font-size="20" fill="#1F271B" text-anchor="middle">TSN</text>
+<line x1="1254" y1="886" x2="1328" y2="862" stroke="#1F271B" stroke-width="3" stroke-linecap="round"/>
+<rect x="30" y="944" width="110" height="44" rx="22" fill="#145C9E" stroke="#1F271B" stroke-width="3"/>
+<text x="85.0" y="974.0" font-size="20" font-weight="700" fill="#ffffff" text-anchor="middle">TSC</text>
+<text x="156.0" y="974.0" font-size="20" fill="#1F271B" text-anchor="start">mtl_init takes this pacing way</text>
+<rect x="520" y="944" width="110" height="44" rx="22" fill="#ffffff" stroke="#1F271B" stroke-width="2" stroke-dasharray="6 5"/>
+<text x="575.0" y="974.0" font-size="20" fill="#1F271B" text-anchor="middle">TSN</text>
+<line x1="538" y1="978" x2="612" y2="954" stroke="#1F271B" stroke-width="3" stroke-linecap="round"/>
+<text x="646.0" y="974.0" font-size="20" fill="#1F271B" text-anchor="start">mtl_init or the session create fails with it</text>
+</g>
+</svg>

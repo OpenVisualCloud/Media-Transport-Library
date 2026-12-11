@@ -174,7 +174,7 @@
 * tx/st2110: add epoch information in stxx_tx_frame_meta for get_next_frame callback.
 * DPDK: upgrade DPDK version to latest 23.03
 * Windows: add MSYS2 build guide and CI
-* vm: add Windows guest OS support, see vm_WIN.md.
+* vm: add Windows guest OS support, see doc/platforms/windows_vm.md.
 * rx/video: add fpt(first packet time to epoch) in struct st20_rx_frame_meta.
 * st20p: add interlace format support, refer to tests/script/loop_json/st20p_2v_1080i50.json
 * CI: add ossf scorecard support.

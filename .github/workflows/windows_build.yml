@@ -33,6 +33,7 @@ jobs:
     outputs:
       windows_build: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.windows_build == 'true' }}
       dpdk: ${{ steps.versions.outputs.dpdk }}
+      ffmpeg: ${{ steps.versions.outputs.ffmpeg }}
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43 # v2.22.3
@@ -46,7 +47,9 @@ jobs:
           filters: .github/path_filters.yml
       - name: Read the DPDK version
         id: versions
-        run: echo "dpdk=$(sed -n 's/^DPDK_VER=//p' versions.env)" >>"$GITHUB_OUTPUT"
+        run: |
+          echo "dpdk=$(sed -n 's/^DPDK_VER=//p' versions.env)" >>"$GITHUB_OUTPUT"
+          echo "ffmpeg=$(sed -n 's/^FFMPEG_VERSION=//p' versions.env)" >>"$GITHUB_OUTPUT"
 
   build:
     needs: changes
@@ -85,6 +88,7 @@ jobs:
             base-devel
             unzip
             wget
+            nasm
           pacboy: >-
             pkgconf:p
             openssl:p
@@ -95,6 +99,7 @@ jobs:
             gtest:p
             SDL2:p
             SDL2_ttf:p
+            openh264:p
             dlfcn:p
 
       - name: Checkout IMTL code
@@ -160,6 +165,53 @@ jobs:
 
       - name: Build
         run: ./build.sh
+
+      # Before the debug build, which installs over the release build.
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          $f = "$env:RUNNER_TEMP\innosetup-6.7.4.exe"
+          Invoke-WebRequest https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe -OutFile $f
+          if ((Get-FileHash $f -Algorithm SHA256).Hash -ne 'A549929319F9120716677C685535CA4671E4B937B5FDC87E2585F32D8EB30E8C') { throw "bad hash: $f" }
+          Start-Process $f -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-' -Wait
+
+      - name: Make the Windows installer
+        run: windows/scripts/package.sh
+
+      - name: Upload the Windows installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mtl-windows-installer
+          path: build_installer/*.exe
+          if-no-files-found: error
+
+      - name: Cache FFmpeg
+        id: cache-ffmpeg
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build_ffmpeg/install
+            build_ffmpeg/src/COPYING.LGPLv2.1
+            build_ffmpeg/src/LICENSE.md
+            build_ffmpeg/src/VERSION
+          key: ffmpeg-${{ needs.changes.outputs.ffmpeg }}-${{ matrix.sys }}-${{ hashFiles('ecosystem/ffmpeg_plugin/mtl_*', 'ecosystem/ffmpeg_plugin/*/*.patch', 'include/**', 'windows/scripts/build_ffmpeg.sh') }}
+
+      - name: Build FFmpeg with the MTL devices
+        if: ${{ steps.cache-ffmpeg.outputs.cache-hit != 'true' }}
+        run: windows/scripts/build_ffmpeg.sh
+
+      - name: Make the Windows installer with FFmpeg
+        run: |
+          . ./versions.env
+          windows/scripts/package.sh --out build_installer_ffmpeg --ffmpeg build_ffmpeg/install \
+            --kmods build_installer/dpdk-kmods --ice "build_installer/ice-${ICE_VER}.tar.gz"
+
+      - name: Upload the Windows installer with FFmpeg
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mtl-windows-installer-ffmpeg
+          path: build_installer_ffmpeg/*.exe
+          if-no-files-found: error
 
       - name: Build with debug
         run: |

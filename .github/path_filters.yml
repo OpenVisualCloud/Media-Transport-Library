@@ -388,6 +388,8 @@ windows_build:
   - .github/workflows/windows_build.yml
   - 'windows/scripts/**'
   - 'windows/installer/**'
+  - 'ecosystem/ffmpeg_plugin/mtl_*'
+  - 'ecosystem/ffmpeg_plugin/*/*.patch'
   - Taskfile.yml
   - versions.env
   - 'patches/dpdk/**'
@@ -474,6 +476,7 @@ scripts:
   - script/mtl_nicctl.sh
   - script/mtl_status_report.sh
   - script/mtl_host_setup.sh
+  - script/mtl_win_vm_host.sh
   # The stubs of the old names, which test-scripts.sh runs.
   - script/build_app.sh
   - script/build_dpdk.sh
