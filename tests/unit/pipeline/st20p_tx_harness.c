@@ -34,6 +34,7 @@ struct ut20p_tx_ctx {
   struct st_tx_video_session_handle_impl transport;
   struct st_tx_video_session_impl* transport_session;
   struct st_frame_trans* transport_frames;
+  uint64_t ptp_ns;
 };
 
 #include "pipeline/st20p_tx_harness.h"
@@ -53,6 +54,11 @@ int ut20p_tx_nt_scratch_init(struct st_frame_nt_scratch* s,
   ut20p_tx_nt_scratch_fail = false;
   memset(s, 0, sizeof(*s));
   return -ENOMEM;
+}
+
+static uint64_t ut20p_tx_ptp_time(struct mtl_main_impl* impl, enum mtl_port port) {
+  MTL_MAY_UNUSED(port);
+  return ((struct ut20p_tx_ctx*)impl)->ptp_ns; /* impl is the first member */
 }
 
 void ut20p_tx_fail_next_nt_scratch(void) {
@@ -183,6 +189,14 @@ void ut20p_tx_ctx_set_manual_release(ut20p_tx_ctx* ctx) {
   ctx->pipeline.ops.flags |= ST20P_TX_FLAG_EXT_FRAME_MANUAL_RELEASE;
 }
 
+void ut20p_tx_ctx_set_drop_when_late(ut20p_tx_ctx* ctx, uint64_t frame_period_ns,
+                                     uint64_t ptp_ns) {
+  ctx->pipeline.ops.flags |= ST20P_TX_FLAG_DROP_WHEN_LATE | ST20P_TX_FLAG_USER_PACING;
+  ctx->pipeline.frame_period_ns = frame_period_ns;
+  ctx->impl.inf[MTL_PORT_P].ptp_get_time_fn = ut20p_tx_ptp_time;
+  ctx->ptp_ns = ptp_ns;
+}
+
 static int ut20p_tx_stub_convert(struct st_frame* src, struct st_frame* dst) {
   MTL_MAY_UNUSED(src);
   MTL_MAY_UNUSED(dst);
@@ -210,6 +224,11 @@ void ut20p_tx_ctx_set_internal_converter(ut20p_tx_ctx* ctx) {
     fb->src.height = height;
     fb->src.interlaced = false;
   }
+}
+
+void ut20p_tx_ctx_set_plugin_converter(ut20p_tx_ctx* ctx) {
+  ut20p_tx_ctx_set_internal_converter(ctx);
+  ctx->pipeline.internal_converter = NULL;
 }
 
 int ut20p_tx_put_ext_frame(ut20p_tx_ctx* ctx, struct st_frame* frame,

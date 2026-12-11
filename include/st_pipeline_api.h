@@ -469,7 +469,8 @@ enum st20p_tx_flag {
    * ST10_TIMESTAMP_FMT_TAI, otherwise the flag is ignored. Checked when the transport
    * asks for its next frame: a frame counts as late once PTP time reaches its timestamp
    * plus one frame period. A dropped frame gets notify_frame_done with
-   * ST_FRAME_STATUS_DROPPED, then notify_frame_late with epoch_skipped 0.
+   * ST_FRAME_STATUS_DROPPED, unless its notify_frame_done already fired at conversion
+   * (see notify_frame_done), then notify_frame_late with epoch_skipped 0.
    */
   ST20P_TX_FLAG_DROP_WHEN_LATE = (MTL_BIT32(12)),
   /**
@@ -518,12 +519,12 @@ enum st20p_tx_flag {
   /** Force the numa of the created session, both CPU and memory */
   ST20P_TX_FLAG_FORCE_NUMA = (MTL_BIT32(11)),
   /**
-   * Enable two-phase external frame release for EXT_FRAME mode.
-   * When set together with ST20P_TX_FLAG_EXT_FRAME, the library parks the frame
-   * in an intermediate state after notify_frame_done; the application must call
-   * st20p_tx_notify_ext_frame_free() to release the slot back to the free pool.
-   * Without this flag the legacy behavior is preserved (frame goes to FREE
-   * immediately after notify_frame_done).
+   * Enable two-phase frame release, meant for ST20P_TX_FLAG_EXT_FRAME mode.
+   * A frame slot goes back to the free pool only once it is transmitted (or dropped)
+   * and the application has called st20p_tx_notify_ext_frame_free() for it, exactly
+   * once per frame, with or without a converter. Without this flag the legacy
+   * behavior is preserved: the slot goes back to the free pool once the frame is
+   * transmitted or dropped, whenever notify_frame_done fires.
    */
   ST20P_TX_FLAG_EXT_FRAME_MANUAL_RELEASE = (MTL_BIT32(13)),
   /**
@@ -958,14 +959,27 @@ struct st20p_tx_ops {
    */
   int (*notify_frame_available)(void* priv);
   /**
-   * Optional. Callback when frame done in the lib.
-   * And only non-block method can be used within this callback as it run from lcore
-   * tasklet routine.
+   * Optional. Callback when frame done in the lib, once per frame.
+   * And only non-block method can be used within this callback.
+   *
+   * When and where it runs depends on the mode:
+   * - Without a converter (input_fmt equals transport_fmt), and for
+   *   st20p_tx_put_frame() with the internal converter: after the frame is
+   *   transmitted, from the lcore tasklet routine. frame->status, timestamp,
+   *   epoch and rtp_timestamp are set.
+   * - st20p_tx_put_ext_frame() with the internal converter: once the frame is
+   *   converted, before it is transmitted, from the thread inside
+   *   st20p_tx_put_ext_frame().
+   * - A converter plugin: once the plugin has converted the frame, before it is
+   *   transmitted, from the plugin's thread inside st20_convert_put_frame(); also
+   *   when the conversion fails.
+   * After an early callback (the last two cases), frame->status, timestamp, epoch
+   * and rtp_timestamp are not set, and a late drop gives no second callback.
    *
    * Special case: if both ST20P_TX_FLAG_DROP_WHEN_LATE and ST20P_TX_FLAG_USER_PACING
-   * are enabled, it is also called for a frame dropped for being late, with
-   * frame->status set to ST_FRAME_STATUS_DROPPED. notify_frame_late fires for that
-   * same frame, the two callbacks are not mutually exclusive.
+   * are enabled, a frame dropped for being late that has not had its callback yet
+   * gets it with frame->status set to ST_FRAME_STATUS_DROPPED. notify_frame_late
+   * fires for that same frame, the two callbacks are not mutually exclusive.
    */
   int (*notify_frame_done)(void* priv, struct st_frame* frame);
 
@@ -1960,13 +1974,12 @@ int st20p_tx_convert_block(st20p_tx_handle handle, struct st_frame* frame,
  * Notify the tx st2110-20 pipeline session that the application has finished
  * processing an external frame previously signalled via notify_frame_done.
  *
- * Only effective when ST20P_TX_FLAG_EXT_FRAME_MANUAL_RELEASE is set.
- * In that mode, after notify_frame_done fires, the frame slot is held in
- * IN_USER state so the application can safely unmap / release external buffers.
- * Call this function once cleanup is complete to release the slot back to FREE.
+ * Only effective when ST20P_TX_FLAG_EXT_FRAME_MANUAL_RELEASE is set; then every
+ * frame needs exactly one call, from inside notify_frame_done or later from any
+ * thread, and its slot is not reused before it. The slot is freed by whichever of
+ * this call and the end of the transmit comes last; see notify_frame_done in
+ * struct st20p_tx_ops for when the callback fires in each mode.
  * When ST20P_TX_FLAG_EXT_FRAME_MANUAL_RELEASE is not set this is a silent no-op.
- * When an internal converter is used, notify_frame_done fires before the slot
- * is ever parked in IN_USER, so this is also always a silent no-op.
  *
  * @param handle
  *   The handle to the tx st2110-20 pipeline session.
@@ -1974,7 +1987,9 @@ int st20p_tx_convert_block(st20p_tx_handle handle, struct st_frame* frame,
  *   The frame pointer received in the notify_frame_done callback.
  * @return
  *   - 0 if successful.
- *   - <0: Error code if the frame is not in IN_USER state.
+ *   - -EIO: The frame is not waiting for a release. A second call for a frame is
+ *     not allowed: before its slot is reused it returns -EIO, after that it can
+ *     release the next frame of the slot.
  */
 int st20p_tx_notify_ext_frame_free(st20p_tx_handle handle, struct st_frame* frame);
 
