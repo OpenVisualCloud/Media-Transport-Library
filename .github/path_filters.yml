@@ -229,7 +229,8 @@ rl_pacing: &rl_pacing
   - lib/src/st2110/st_video_transmitter.c
   - lib/src/st2110/st_video_transmitter.h
   - tests/integration_tests/meson.build
-  - tests/integration_tests/test_util.cpp
+  - tests/integration_tests/test_runtime.cpp
+  - tests/integration_tests/test_runtime.hpp
   - tests/integration_tests/test_util.h
   - tests/integration_tests/tests.cpp
   - tests/integration_tests/tests.hpp
