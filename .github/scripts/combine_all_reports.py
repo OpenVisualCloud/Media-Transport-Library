@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright(c) 2026 Intel Corporation
-"""Combine pytest HTML reports and gtest logs into unified Excel and HTML reports."""
+"""Combine pytest reports and gtest logs into one HTML report."""
 
 import argparse
 import sys
 from pathlib import Path
 
-from report_generators.excel_generator import generate_excel_report
 from report_generators.html_generator import generate_html_report
 from report_generators.parsers import (
     parse_gtest_log,
@@ -207,7 +206,6 @@ def main():
     parser.add_argument(
         "--gtest-dir", required=True, help="Directory containing gtest log files"
     )
-    parser.add_argument("--output-excel", required=True, help="Output Excel file path")
     parser.add_argument("--output-html", required=True, help="Output HTML file path")
     parser.add_argument(
         "--system-info-dir", help="Directory containing system info files"
@@ -319,18 +317,7 @@ def main():
                     f"only_in_baseline={cov['only_in_baseline']}"
                 )
 
-    # Generate reports
-    print("\nGenerating Excel report...")
-    generate_excel_report(
-        pytest_data,
-        gtest_data,
-        args.output_excel,
-        system_info_list,
-        test_metadata,
-        regression_data,
-    )
-
-    print("Generating HTML report...")
+    print("\nGenerating HTML report...")
     generate_html_report(
         pytest_data,
         gtest_data,
@@ -345,7 +332,6 @@ def main():
     print(f"  Pytest reports processed: {len(pytest_data)}")
     print(f"  GTest categories processed: {len(gtest_data)}")
     print(f"  System info entries: {len(system_info_list)}")
-    print(f"  Excel report: {args.output_excel}")
     print(f"  HTML report: {args.output_html}")
     if shard_errors:
         print(f"Error: {len(shard_errors)} missing or empty gtest shard(s) detected")

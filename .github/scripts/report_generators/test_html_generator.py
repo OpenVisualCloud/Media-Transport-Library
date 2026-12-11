@@ -2,7 +2,6 @@
 # Copyright(c) 2026 Intel Corporation
 """Unit tests of the nightly report's HTML generator."""
 
-import importlib.util
 import json
 import re
 import tempfile
@@ -214,29 +213,6 @@ class SupportMatrixTest(unittest.TestCase):
         self.assertIn(
             '<td class="result-na">N/A</td><td class="result-passed">PASS</td>', html
         )
-
-
-@unittest.skipUnless(importlib.util.find_spec("openpyxl"), "openpyxl is not installed")
-class ExcelNotApplicableTest(unittest.TestCase):
-    def test_the_excel_report_counts_n_a_and_has_the_matrix(self):
-        from openpyxl import load_workbook
-        from report_generators.excel_generator import generate_excel_report
-
-        data = _gtest(
-            "E810", ("N.pf", "n/a", "pf_pair", "noctx_pf"), ("S.a", "passed", "", "p")
-        )
-        with tempfile.TemporaryDirectory() as td:
-            out = Path(td) / "r.xlsx"
-            generate_excel_report([], data, out)
-            wb = load_workbook(out)
-        rows = [[c.value for c in r] for r in wb["GTest Results"].iter_rows()]
-        head = next(r for r in rows if r[:2] == ["NIC", "Test Category"])
-        self.assertIn("N/A", head)
-        summary = [[c.value for c in r] for r in wb["Summary"].iter_rows()]
-        self.assertIn(["Total N/A:", 1], [r[:2] for r in summary])
-        matrix = [[c.value for c in r] for r in wb["Support Matrix"].iter_rows()]
-        self.assertEqual(matrix[0], ["Case", "Needs", "E810"])
-        self.assertIn(["N.pf", "pf_pair", "N/A"], matrix)
 
 
 if __name__ == "__main__":

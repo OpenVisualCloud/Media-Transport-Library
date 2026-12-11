@@ -102,13 +102,12 @@ combine-pytest)
 	temporary_dir=$(mktemp -d)
 	trap 'rm -rf "$temporary_dir"' EXIT
 	python3 .github/scripts/combine_all_reports.py --pytest-dir python-reports --gtest-dir "$temporary_dir" \
-		--output-excel "$temporary_dir/pytest-report.xlsx" --output-html "$output_path"
+		--output-html "$output_path"
 	[[ -f $output_path ]]
 	echo "report_path=$output_path" >>"$GITHUB_OUTPUT"
 	;;
 combine-all)
-	args=(--system-info-dir system-info-reports
-		--output-excel combined_nightly_report.xlsx --output-html combined_nightly_report.html)
+	args=(--system-info-dir system-info-reports --output-html combined_nightly_report.html)
 	for kind in pytest gtest baseline-pytest baseline-gtest; do
 		[[ $kind != baseline-* || -d $kind-reports ]] || continue
 		args+=("--$kind-dir" "$kind-reports")
@@ -124,7 +123,7 @@ combine-all)
 	fi
 	rc=0
 	python3 .github/scripts/combine_all_reports.py "${args[@]}" || rc=$?
-	[[ -f combined_nightly_report.xlsx && -f combined_nightly_report.html ]]
+	[[ -f combined_nightly_report.html ]]
 	echo 'reports_generated=true' >>"$GITHUB_OUTPUT"
 	exit "$rc"
 	;;
