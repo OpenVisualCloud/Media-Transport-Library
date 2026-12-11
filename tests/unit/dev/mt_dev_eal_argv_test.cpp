@@ -14,6 +14,17 @@
 
 #include "dev/mt_dev_harness.h"
 
+static void SetMtlLcores(const char* value) {
+#ifdef _WIN32
+  _putenv_s("MTL_LCORES", value ? value : "");
+#else
+  if (value)
+    setenv("MTL_LCORES", value, 1);
+  else
+    unsetenv("MTL_LCORES");
+#endif
+}
+
 /*
  * Pins dev_eal_init()'s argv assembly: the vector bound, and the "-l" corelist it
  * composes from main_lcore plus the user list. The harness stubs rte_eal_init() to fail,
@@ -30,6 +41,7 @@ class MtDevEalArgvTest : public testing::Test {
   }
 
   void TearDown() override {
+    SetMtlLcores(nullptr);
     ut_dev_destroy_ctx(ctx_);
     if (!tmp_.empty()) {
       std::string cmd = "rm -rf '" + tmp_ + "'";
@@ -197,6 +209,34 @@ TEST_F(MtDevEalArgvTest, MainLcoreIsPrependedToTheCorelist) {
 
   EXPECT_EQ(ut_dev_eal_init_calls(ctx_), 1);
   EXPECT_EQ(ValueAfter("-l"), "0,52,53,54,55");
+}
+
+TEST_F(MtDevEalArgvTest, MtlLcoresGivesTheCorelistWhenTheAppGivesNone) {
+  SetMtlLcores("9-12");
+
+  ut_dev_eal_init(ctx_);
+
+  EXPECT_EQ(ut_dev_eal_init_calls(ctx_), 1);
+  EXPECT_EQ(ValueAfter("-l"), "0,9-12");
+}
+
+TEST_F(MtDevEalArgvTest, TheLcoresOfTheAppWinOverMtlLcores) {
+  SetMtlLcores("9-12");
+  ut_dev_set_lcores(ctx_, 0, "52,53");
+
+  ut_dev_eal_init(ctx_);
+
+  EXPECT_EQ(ut_dev_eal_init_calls(ctx_), 1);
+  EXPECT_EQ(ValueAfter("-l"), "0,52,53");
+}
+
+TEST_F(MtDevEalArgvTest, AnEmptyMtlLcoresGivesNoCorelist) {
+  SetMtlLcores("");
+
+  ut_dev_eal_init(ctx_);
+
+  EXPECT_EQ(ut_dev_eal_init_calls(ctx_), 1);
+  EXPECT_FALSE(HasOption("-l"));
 }
 
 /* DPDK on Windows has no regcomp(), so only a <glob>:<level> sets a log type. */

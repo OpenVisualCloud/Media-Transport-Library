@@ -224,9 +224,11 @@ static inline int mt_pthread_cond_wait_init(pthread_cond_t* cond) {
 #endif
 }
 
+/* tv_nsec is a 32-bit long on Windows: add only the sub-second part to it */
 static inline void timespec_add_ns(struct timespec* time, uint64_t ns) {
-  time->tv_nsec += ns;
-  while (time->tv_nsec >= 1000000000L) {
+  time->tv_sec += ns / 1000000000UL;
+  time->tv_nsec += ns % 1000000000UL;
+  if (time->tv_nsec >= 1000000000L) {
     time->tv_nsec -= 1000000000L;
     time->tv_sec++;
   }

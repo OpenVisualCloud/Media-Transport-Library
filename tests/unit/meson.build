@@ -109,6 +109,8 @@ unit_sources = [
   'common/mt_bitmap_test.cpp',
   'common/mt_mempool_harness.c',
   'common/mt_mempool_test.cpp',
+  'common/mt_platform_harness.c',
+  'common/mt_platform_test.cpp',
   'dev/mt_dev_harness.c',
   'dev/mt_dev_igc_test.cpp',
   'dev/mt_dev_ixgbe_timesync_test.cpp',
@@ -409,7 +411,11 @@ if is_windows
       unit_windows_sources += src
     endif
   endforeach
-  unit_sources = unit_windows_sources
+  # With no MtlManager on Windows, processes share lcores through the shims of lib/windows.
+  unit_sources = unit_windows_sources + [
+    'sch/mt_sch_win_harness.c',
+    'sch/mt_sch_win_lcore_test.cpp',
+  ]
 endif
 
 executable('UnitTest', unit_sources,
