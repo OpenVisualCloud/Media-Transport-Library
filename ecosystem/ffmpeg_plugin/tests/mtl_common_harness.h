@@ -38,6 +38,13 @@ typedef struct AVOption {
 #define AV_LOG_WARNING 24
 #define AV_LOG_ERROR 16
 #define AVERROR(e) (-(e))
+#define AVERROR_EXIT (-0x54495845) /* FFERRTAG('E','X','I','T') */
+typedef struct AVIOInterruptCB {
+  int (*callback)(void*);
+  void* opaque;
+} AVIOInterruptCB;
+/* The bandwidth of a 1080p59.94 YUV 4:2:2 10-bit stream in the stub of MTL */
+#define UT_FFMPEG_1080P59_MBPS 2589
 #define AV_OPT_TYPE_STRING 5
 #define AV_OPT_TYPE_INT 1
 #define AV_OPT_TYPE_BOOL 18
@@ -72,6 +79,16 @@ void ut_ffmpeg_release_init(void);
 const struct mtl_init_params* ut_ffmpeg_last_init_params(void);
 int ut_ffmpeg_init_calls(void);
 int ut_ffmpeg_uninit_calls(void);
+void ut_ffmpeg_set_media_clk_tai(uint64_t tai_ns);
+int ut_ffmpeg_rx_put_frame_calls(void);
+int ut_ffmpeg_rx_free_calls(void);
+/* The put_frame calls before the first st20p_rx_free, -1 with no free */
+int ut_ffmpeg_rx_puts_before_free(void);
+st20p_rx_handle ut_ffmpeg_rx_freed_handle(void);
+int ut_ffmpeg_media_clk_to_tai_calls(void);
+uint64_t ut_ffmpeg_media_clk_anchor(void);
+uint32_t ut_ffmpeg_media_clk_ts(void);
+uint32_t ut_ffmpeg_media_clk_rate(void);
 
 /* The plugin's option tables, built in C as the plugin builds them: C++ does not allow
  * their mix of positional and designated initializers */

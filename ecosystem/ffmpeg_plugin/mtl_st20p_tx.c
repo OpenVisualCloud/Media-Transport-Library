@@ -17,6 +17,7 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
  */
 
+#include "libavutil/frame.h"
 #include "mtl_common.h"
 
 typedef struct mtlSt20pMuxerContext {
@@ -38,6 +39,10 @@ typedef struct mtlSt20pMuxerContext {
 
   int64_t frame_counter;
   int frame_size;
+  int wrapped_frame;
+  int tx_copy_once;
+  void* copied_frames[8];
+  int copied_frames_cnt;
 } mtlSt20pMuxerContext;
 
 static int mtl_st20p_write_close(AVFormatContext* ctx) {
@@ -61,6 +66,16 @@ static int mtl_st20p_write_close(AVFormatContext* ctx) {
   return 0;
 }
 
+static bool mtl_st20p_copy_needed(mtlSt20pMuxerContext* s, void* addr) {
+  if (!s->tx_copy_once) return true;
+  for (int i = 0; i < s->copied_frames_cnt; i++) {
+    if (s->copied_frames[i] == addr) return false;
+  }
+  if (s->copied_frames_cnt < (int)MTL_ARRAY_SIZE(s->copied_frames))
+    s->copied_frames[s->copied_frames_cnt++] = addr;
+  return true;
+}
+
 static int mtl_st20p_write_header(AVFormatContext* ctx) {
   mtlSt20pMuxerContext* s = ctx->priv_data;
   struct st20p_tx_ops ops_tx;
@@ -79,14 +94,16 @@ static int mtl_st20p_write_header(AVFormatContext* ctx) {
 
   ops_tx.width = s->width = ctx->streams[0]->codecpar->width;
   ops_tx.height = s->height = ctx->streams[0]->codecpar->height;
-  s->framerate = ctx->streams[0]->avg_frame_rate;
+  s->framerate = mtl_tx_stream_framerate(ctx->streams[0]);
   ops_tx.fps = framerate_to_st_fps(s->framerate);
   if (ops_tx.fps == ST_FPS_MAX) {
-    err(ctx, "%s, frame rate %0.2f is not supported\n", __func__, av_q2d(s->framerate));
+    err(ctx, "%s, frame rate %d/%d is not supported, give -r\n", __func__,
+        s->framerate.num, s->framerate.den);
     return AVERROR(EINVAL);
   }
 
   s->pixel_format = ctx->streams[0]->codecpar->format;
+  s->wrapped_frame = ctx->streams[0]->codecpar->codec_id == AV_CODEC_ID_WRAPPED_AVFRAME;
 
   /* transport_fmt is hardcode now */
   switch (s->pixel_format) {
@@ -174,13 +191,33 @@ static int mtl_st20p_write_header(AVFormatContext* ctx) {
   return 0;
 }
 
+static int mtl_st20p_copy_wrapped_frame(AVFormatContext* ctx, mtlSt20pMuxerContext* s,
+                                        const AVFrame* src, struct st_frame* frame) {
+  uint8_t* data[4];
+  int linesize[4];
+
+  if ((src->format != s->pixel_format) || (src->width != s->width) ||
+      (src->height != s->height)) {
+    err(ctx, "%s(%d), frame %dx%d format %d, the stream is %dx%d format %d\n", __func__,
+        s->idx, src->width, src->height, src->format, s->width, s->height,
+        s->pixel_format);
+    return AVERROR(EINVAL);
+  }
+  if (mtl_st_frame_planes(frame, data, linesize) < 0) return AVERROR(EINVAL);
+  av_image_copy(data, linesize, (const uint8_t**)src->data, src->linesize,
+                s->pixel_format, s->width, s->height);
+  return 0;
+}
+
 static int mtl_st20p_write_packet(AVFormatContext* ctx, AVPacket* pkt) {
   mtlSt20pMuxerContext* s = ctx->priv_data;
   struct st_frame* frame;
+  int ret = 0;
+  int expected_size = s->wrapped_frame ? (int)sizeof(AVFrame) : s->frame_size;
 
-  if (pkt->size != s->frame_size) {
+  if (pkt->size != expected_size) {
     err(ctx, "%s(%d), unexpected pkt size: %d (%d expected)\n", __func__, s->idx,
-        pkt->size, s->frame_size);
+        pkt->size, expected_size);
     return AVERROR(EIO);
   }
 
@@ -193,7 +230,16 @@ static int mtl_st20p_write_packet(AVFormatContext* ctx, AVPacket* pkt) {
   dbg(ctx, "%s(%d), st20p_tx_get_frame: %p\n", __func__, s->idx, frame);
 
   /* todo: zero copy with external frame mode */
-  mtl_memcpy(frame->addr[0], pkt->data, s->frame_size);
+  if (mtl_st20p_copy_needed(s, frame->addr[0])) {
+    if (s->wrapped_frame)
+      ret = mtl_st20p_copy_wrapped_frame(ctx, s, (const AVFrame*)pkt->data, frame);
+    else
+      mtl_memcpy(frame->addr[0], pkt->data, s->frame_size);
+    if (ret < 0) {
+      st20p_tx_put_frame_abort(s->tx_handle, frame);
+      return ret;
+    }
+  }
 
   st20p_tx_put_frame(s->tx_handle, frame);
   s->frame_counter++;
@@ -215,6 +261,14 @@ static const AVOption mtl_st20p_tx_options[] = {
      {.i64 = 3},
      3,
      8,
+     ENC},
+    {"tx_copy_once",
+     "copy a packet into each frame buffer once, then send the buffers again",
+     OFFSET(tx_copy_once),
+     AV_OPT_TYPE_BOOL,
+     {.i64 = 0},
+     0,
+     1,
      ENC},
     {NULL},
 };

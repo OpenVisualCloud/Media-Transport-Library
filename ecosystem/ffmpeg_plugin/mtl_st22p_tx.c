@@ -97,10 +97,11 @@ static int mtl_st22p_write_header(AVFormatContext* ctx) {
   /* bpp */
   info(ctx, "%s, bpp: %f\n", __func__, s->bpp);
   ops_tx.codestream_size = (float)ops_tx.width * ops_tx.height * s->bpp / 8;
-  s->framerate = ctx->streams[0]->avg_frame_rate;
+  s->framerate = mtl_tx_stream_framerate(ctx->streams[0]);
   ops_tx.fps = framerate_to_st_fps(s->framerate);
   if (ops_tx.fps == ST_FPS_MAX) {
-    err(ctx, "%s, frame rate %0.2f is not supported\n", __func__, av_q2d(s->framerate));
+    err(ctx, "%s, frame rate %d/%d is not supported, give -r\n", __func__,
+        s->framerate.num, s->framerate.den);
     return AVERROR(EINVAL);
   }
 
@@ -199,10 +200,11 @@ static int mtl_st22_write_header(AVFormatContext* ctx) {
 
   ops_tx.width = s->width = ctx->streams[0]->codecpar->width;
   ops_tx.height = s->height = ctx->streams[0]->codecpar->height;
-  s->framerate = ctx->streams[0]->avg_frame_rate;
+  s->framerate = mtl_tx_stream_framerate(ctx->streams[0]);
   ops_tx.fps = framerate_to_st_fps(s->framerate);
   if (ops_tx.fps == ST_FPS_MAX) {
-    err(ctx, "%s, frame rate %0.2f is not supported\n", __func__, av_q2d(s->framerate));
+    err(ctx, "%s, frame rate %d/%d is not supported, give -r\n", __func__,
+        s->framerate.num, s->framerate.den);
     return AVERROR(EINVAL);
   }
 

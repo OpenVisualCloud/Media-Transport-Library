@@ -333,7 +333,7 @@ static int mtl_st22p_read_packet(AVFormatContext* ctx, AVPacket* pkt) {
 
   if (!frame) {
     info(ctx, "%s(%d), st22p_rx_get_frame timeout\n", __func__, s->idx);
-    return AVERROR(EIO);
+    return mtl_rx_no_frame(&ctx->interrupt_callback);
   }
   dbg(ctx, "%s(%d), st22p_rx_get_frame: %p\n", __func__, s->idx, frame);
   if (frame->data_size != ctx->packet_size) {
@@ -367,7 +367,7 @@ static int mtl_st22_read_packet(AVFormatContext* ctx, AVPacket* pkt) {
   frame = st22p_rx_get_frame(s->rx_handle);
   if (!frame) {
     info(ctx, "%s(%d), st22p_rx_get_frame timeout\n", __func__, s->idx);
-    return AVERROR(EIO);
+    return mtl_rx_no_frame(&ctx->interrupt_callback);
   }
   dbg(ctx, "%s(%d), st22p_rx_get_frame: %p\n", __func__, s->idx, frame);
   if (frame->data_size > ctx->packet_size) {
