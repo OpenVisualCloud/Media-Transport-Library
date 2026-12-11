@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Wesierski, Dawid" <dawid.wesierski@intel.com>
+Date: Wed, 9 Dec 2026 20:52:28 +0000
+Subject: [PATCH] eal/windows: do not write past the CPU map on many CPUs
+
+eal_query_group_affinity() stores one GROUP_AFFINITY in cpu_map.cpus
+for each active CPU of each processor group, with no bound check. The
+array has CPU_SETSIZE entries, which is RTE_MAX_LCORE on Windows. On a
+host with more CPUs, for example 144 CPUs in three processor groups
+and the default max_lcores of 128, the loop wrote past the array into
+other static data: rte_eal_init() then called a corrupt pointer in
+eal_mem_reserve() and the process ended with an access violation.
+
+Stop at CPU_SETSIZE, use the first CPU_SETSIZE CPUs, and tell how many
+CPUs the build cannot use.
+
+Fixes: b70a9b788625 ("eal: get/set thread affinity per thread identifier")
+Cc: stable@dpdk.org
+
+Signed-off-by: Wesierski, Dawid <dawid.wesierski@intel.com>
+---
+ lib/eal/windows/eal_lcore.c | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/lib/eal/windows/eal_lcore.c b/lib/eal/windows/eal_lcore.c
+index d2a2c2d091..9730d61f82 100644
+--- a/lib/eal/windows/eal_lcore.c
++++ b/lib/eal/windows/eal_lcore.c
+@@ -73,6 +73,7 @@ eal_query_group_affinity(void)
+ 	USHORT group_count;
+ 	KAFFINITY affinity;
+ 	USHORT group_no;
++	unsigned int active;
+ 	unsigned int i;
+ 
+ 	if (!GetLogicalProcessorInformationEx(RelationGroup, NULL,
+@@ -105,17 +106,24 @@ eal_query_group_affinity(void)
+ 	}
+ 
+ 	*cpu_count = 0;
++	active = 0;
+ 	group_count = infos->Group.ActiveGroupCount;
+ 	for (group_no = 0; group_no < group_count; group_no++) {
+ 		affinity = infos->Group.GroupInfo[group_no].ActiveProcessorMask;
+ 		for (i = 0; i < EAL_PROCESSOR_GROUP_SIZE; i++) {
+ 			if ((affinity & ((KAFFINITY)1 << i)) == 0)
+ 				continue;
++			active++;
++			if (*cpu_count == RTE_DIM(cpu_map.cpus))
++				continue;
+ 			cpu_map.cpus[*cpu_count].Group = group_no;
+ 			cpu_map.cpus[*cpu_count].Mask = (KAFFINITY)1 << i;
+ 			(*cpu_count)++;
+ 		}
+ 	}
++	if (active > *cpu_count)
++		log_early("Using %u of %u CPUs, build with a larger max_lcores to use all\n",
++			*cpu_count, active);
+ 
+ cleanup:
+ 	free(infos);
+-- 
+2.43.0
+
