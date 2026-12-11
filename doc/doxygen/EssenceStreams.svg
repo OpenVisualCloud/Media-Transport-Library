@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1520" height="700" viewBox="0 0 1520 700" role="img" aria-labelledby="t d">
+<title id="t">Essence Streams</title>
+<desc id="d">On the left, data, audio and SDI video streams, grouped and described by an SDP file, go into Packetize. In the IP packet network they travel as separate packet streams: ST 2110-40 data (2 packets shown), ST 2110-30 audio (7 packets) and ST 2110-20 video (12 packets). De-packetize turns them back into data, audio and SDI video on the right.</desc>
+<defs>
+<linearGradient id="msBg" x1="0" y1="0" x2="1" y2="1">
+  <stop offset="0" stop-color="#030814"/><stop offset="1" stop-color="#03102C"/></linearGradient>
+<pattern id="msDots" width="22" height="22" patternUnits="userSpaceOnUse">
+  <circle cx="2" cy="2" r="1.1" fill="#FFFFFF" fill-opacity="0.055"/></pattern>
+<linearGradient id="msEdge" x1="0" y1="0" x2="1" y2="0">
+  <stop offset="0" stop-color="#22D3FF"/><stop offset="1" stop-color="#3F8CFF"/></linearGradient>
+<linearGradient id="msHero" x1="0" y1="0" x2="0" y2="1">
+  <stop offset="0" stop-color="#0B3A78"/><stop offset="1" stop-color="#082656"/></linearGradient>
+<linearGradient id="msWarm" x1="0" y1="0" x2="1" y2="0">
+  <stop offset="0" stop-color="#FF8A3D"/><stop offset="1" stop-color="#FFB070"/></linearGradient>
+<filter id="msShadow" x="-10%" y="-15%" width="120%" height="140%">
+  <feDropShadow dx="0" dy="5" stdDeviation="8" flood-color="#000000" flood-opacity="0.5"/></filter>
+<filter id="msGlow" x="-30%" y="-30%" width="160%" height="160%">
+  <feGaussianBlur stdDeviation="3.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<filter id="msSoft"><feGaussianBlur stdDeviation="6"/></filter>
+<marker id="msArrowWarm" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#FF8A3D"/></marker>
+<marker id="msArrowIce" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#9FD8FF"/></marker>
+<marker id="msArrowCyan" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#22D3FF"/></marker>
+<marker id="msArrowGood" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#34E39A"/></marker>
+<marker id="msArrowRed" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#FF5A5F"/></marker>
+</defs>
+<g font-family="'Intel Clear', 'Segoe UI', 'Helvetica Neue', Arial, 'Liberation Sans', sans-serif">
+<rect width="1520" height="700" rx="22" fill="url(#msBg)"/><rect width="1520" height="700" rx="22" fill="url(#msDots)"/><rect x="0.75" y="0.75" width="1518.5" height="698.5" rx="22" fill="none" stroke="#2E5297" stroke-opacity="0.55" stroke-width="1.5"/>
+<rect x="48" y="34" width="60" height="5" rx="2.5" fill="url(#msEdge)"/><text x="48.0" y="84.0" font-size="34" fill="#FFFFFF" text-anchor="start" font-weight="700" >Essence Streams</text><text x="48.0" y="120.0" font-size="24" fill="#8E9BC4" text-anchor="start" >Data, audio and SDI video are packetized into separate ST 2110 streams, then de-packetized</text>
+<rect x="380" y="196" width="760" height="464" rx="20" fill="url(#msHero)" fill-opacity="0.9" stroke="url(#msEdge)" stroke-opacity="0.95" stroke-width="2.5" filter="url(#msShadow)"/><rect x="380" y="196" width="760" height="464" rx="20" fill="none" stroke="#22D3FF" stroke-width="2" filter="url(#msGlow)" opacity="0.8"/>
+<text x="760.0" y="638.0" font-size="26" fill="#9FD8FF" text-anchor="middle" font-weight="700" >IP Packet Network</text>
+<rect x="572.9979716024341" y="268.0" width="48" height="40" rx="20.5" fill="#FF8A3D" fill-opacity="0.18" filter="url(#msSoft)"/><rect x="575.9979716024341" y="271.0" width="42" height="34" rx="16.153846153846153" fill="#0D2250" stroke="#FF8A3D" stroke-width="2.2"/><polyline points="584.0,288.0 610.0,288.0" fill="none" stroke="#A57BFF" stroke-opacity="1.0" stroke-width="6" stroke-linecap="butt" stroke-linejoin="round"/>
+<rect x="936.4868154158214" y="268.0" width="48" height="40" rx="20.5" fill="#FF8A3D" fill-opacity="0.18" filter="url(#msSoft)"/><rect x="939.4868154158214" y="271.0" width="42" height="34" rx="16.153846153846153" fill="#0D2250" stroke="#FF8A3D" stroke-width="2.2"/><polyline points="947.5,288.0 973.5,288.0" fill="none" stroke="#A57BFF" stroke-opacity="1.0" stroke-width="6" stroke-linecap="butt" stroke-linejoin="round"/>
+<rect x="496.7565922920893" y="370.0" width="46" height="56" rx="19.666666666666668" fill="#FF8A3D" fill-opacity="0.18" filter="url(#msSoft)"/><rect x="499.7565922920893" y="373.0" width="40" height="50" rx="15.384615384615383" fill="#0D2250" stroke="#FF8A3D" stroke-width="2.2"/><rect x="506.7565922920893" y="384.0" width="26" height="28" rx="4" fill="#34E39A" fill-opacity="0.9"/>
+<rect x="576.2697768762678" y="370.0" width="46" height="56" rx="19.666666666666668" fill="#FF8A3D" fill-opacity="0.18" filter="url(#msSoft)"/><rect x="579.2697768762678" y="373.0" width="40" height="50" rx="15.384615384615383" fill="#0D2250" stroke="#FF8A3D" stroke-width="2.2"/><rect x="586.2697768762678" y="384.0" width="26" height="28" rx="4" fill="#34E39A" fill-opacity="0.9"/>
+<rect x="659.1906693711967" y="370.0" width="46" height="56" rx="19.666666666666668" fill="#FF8A3D" fill-opacity="0.18" filter="url(#msSoft)"/><rect x="662.1906693711967" y="373.0" width="40" height="50" rx="15.384615384615383" fill="#0D2250" stroke="#FF8A3D" stroke-width="2.2"/><rect x="669.1906693711967" y="384.0" width="26" height="28" rx="4" fill="#34E39A" fill-opacity="0.9"/>
+<rect x="735.2961460446247" y="370.0" width="46" height="56" rx="19.666666666666668" fill="#FF8A3D" fill-opacity="0.18" filter="url(#msSoft)"/><rect x="738.2961460446247" y="373.0" width="40" height="50" rx="15.384615384615383" fill="#0D2250" stroke="#FF8A3D" stroke-width="2.2"/><rect x="745.2961460446247" y="384.0" width="26" height="28" rx="4" fill="#34E39A" fill-opacity="0.9"/>
+<rect x="814.8093306288033" y="370.0" width="46" height="56" rx="19.666666666666668" fill="#FF8A3D" fill-opacity="0.18" filter="url(#msSoft)"/><rect x="817.8093306288033" y="373.0" width="40" height="50" rx="15.384615384615383" fill="#0D2250" stroke="#FF8A3D" stroke-width="2.2"/><rect x="824.8093306288033" y="384.0" width="26" height="28" rx="4" fill="#34E39A" fill-opacity="0.9"/>
+<rect x="894.3225152129817" y="370.0" width="46" height="56" rx="19.666666666666668" fill="#FF8A3D" fill-opacity="0.18" filter="url(#msSoft)"/><rect x="897.3225152129817" y="373.0" width="40" height="50" rx="15.384615384615383" fill="#0D2250" stroke="#FF8A3D" stroke-width="2.2"/><rect x="904.3225152129817" y="384.0" width="26" height="28" rx="4" fill="#34E39A" fill-opacity="0.9"/>
+<rect x="973.8356997971603" y="370.0" width="46" height="56" rx="19.666666666666668" fill="#FF8A3D" fill-opacity="0.18" filter="url(#msSoft)"/><rect x="976.8356997971603" y="373.0" width="40" height="50" rx="15.384615384615383" fill="#0D2250" stroke="#FF8A3D" stroke-width="2.2"/><rect x="983.8356997971603" y="384.0" width="26" height="28" rx="4" fill="#34E39A" fill-opacity="0.9"/>
+<rect x="481.0" y="479.0" width="42" height="118" rx="18.0" fill="#FF8A3D" fill-opacity="0.18" filter="url(#msSoft)"/><rect x="484.0" y="482.0" width="36" height="112" rx="13.846153846153845" fill="#0D2250" stroke="#FF8A3D" stroke-width="2.2"/><rect x="491.0" y="493.0" width="22" height="90" rx="4" fill="#22D3FF" fill-opacity="0.9"/>
+<rect x="527.9090909090909" y="479.0" width="42" height="118" rx="18.0" fill="#FF8A3D" fill-opacity="0.18" filter="url(#msSoft)"/><rect x="530.9090909090909" y="482.0" width="36" height="112" rx="13.846153846153845" fill="#0D2250" stroke="#FF8A3D" stroke-width="2.2"/><rect x="537.9090909090909" y="493.0" width="22" height="90" rx="4" fill="#22D3FF" fill-opacity="0.9"/>
+<rect x="574.8181818181818" y="479.0" width="42" height="118" rx="18.0" fill="#FF8A3D" fill-opacity="0.18" filter="url(#msSoft)"/><rect x="577.8181818181818" y="482.0" width="36" height="112" rx="13.846153846153845" fill="#0D2250" stroke="#FF8A3D" stroke-width="2.2"/><rect x="584.8181818181818" y="493.0" width="22" height="90" rx="4" fill="#22D3FF" fill-opacity="0.9"/>
+<rect x="621.7272727272727" y="479.0" width="42" height="118" rx="18.0" fill="#FF8A3D" fill-opacity="0.18" filter="url(#msSoft)"/><rect x="624.7272727272727" y="482.0" width="36" height="112" rx="13.846153846153845" fill="#0D2250" stroke="#FF8A3D" stroke-width="2.2"/><rect x="631.7272727272727" y="493.0" width="22" height="90" rx="4" fill="#22D3FF" fill-opacity="0.9"/>
+<rect x="668.6363636363636" y="479.0" width="42" height="118" rx="18.0" fill="#FF8A3D" fill-opacity="0.18" filter="url(#msSoft)"/><rect x="671.6363636363636" y="482.0" width="36" height="112" rx="13.846153846153845" fill="#0D2250" stroke="#FF8A3D" stroke-width="2.2"/><rect x="678.6363636363636" y="493.0" width="22" height="90" rx="4" fill="#22D3FF" fill-opacity="0.9"/>
+<rect x="715.5454545454545" y="479.0" width="42" height="118" rx="18.0" fill="#FF8A3D" fill-opacity="0.18" filter="url(#msSoft)"/><rect x="718.5454545454545" y="482.0" width="36" height="112" rx="13.846153846153845" fill="#0D2250" stroke="#FF8A3D" stroke-width="2.2"/><rect x="725.5454545454545" y="493.0" width="22" height="90" rx="4" fill="#22D3FF" fill-opacity="0.9"/>
+<rect x="762.4545454545455" y="479.0" width="42" height="118" rx="18.0" fill="#FF8A3D" fill-opacity="0.18" filter="url(#msSoft)"/><rect x="765.4545454545455" y="482.0" width="36" height="112" rx="13.846153846153845" fill="#0D2250" stroke="#FF8A3D" stroke-width="2.2"/><rect x="772.4545454545455" y="493.0" width="22" height="90" rx="4" fill="#22D3FF" fill-opacity="0.9"/>
+<rect x="809.3636363636364" y="479.0" width="42" height="118" rx="18.0" fill="#FF8A3D" fill-opacity="0.18" filter="url(#msSoft)"/><rect x="812.3636363636364" y="482.0" width="36" height="112" rx="13.846153846153845" fill="#0D2250" stroke="#FF8A3D" stroke-width="2.2"/><rect x="819.3636363636364" y="493.0" width="22" height="90" rx="4" fill="#22D3FF" fill-opacity="0.9"/>
+<rect x="856.2727272727273" y="479.0" width="42" height="118" rx="18.0" fill="#FF8A3D" fill-opacity="0.18" filter="url(#msSoft)"/><rect x="859.2727272727273" y="482.0" width="36" height="112" rx="13.846153846153845" fill="#0D2250" stroke="#FF8A3D" stroke-width="2.2"/><rect x="866.2727272727273" y="493.0" width="22" height="90" rx="4" fill="#22D3FF" fill-opacity="0.9"/>
+<rect x="903.1818181818182" y="479.0" width="42" height="118" rx="18.0" fill="#FF8A3D" fill-opacity="0.18" filter="url(#msSoft)"/><rect x="906.1818181818182" y="482.0" width="36" height="112" rx="13.846153846153845" fill="#0D2250" stroke="#FF8A3D" stroke-width="2.2"/><rect x="913.1818181818182" y="493.0" width="22" height="90" rx="4" fill="#22D3FF" fill-opacity="0.9"/>
+<rect x="950.090909090909" y="479.0" width="42" height="118" rx="18.0" fill="#FF8A3D" fill-opacity="0.18" filter="url(#msSoft)"/><rect x="953.090909090909" y="482.0" width="36" height="112" rx="13.846153846153845" fill="#0D2250" stroke="#FF8A3D" stroke-width="2.2"/><rect x="960.090909090909" y="493.0" width="22" height="90" rx="4" fill="#22D3FF" fill-opacity="0.9"/>
+<rect x="997.0" y="479.0" width="42" height="118" rx="18.0" fill="#FF8A3D" fill-opacity="0.18" filter="url(#msSoft)"/><rect x="1000.0" y="482.0" width="36" height="112" rx="13.846153846153845" fill="#0D2250" stroke="#FF8A3D" stroke-width="2.2"/><rect x="1007.0" y="493.0" width="22" height="90" rx="4" fill="#22D3FF" fill-opacity="0.9"/>
+<rect x="474.0" y="219.0" width="237.8" height="50" rx="25.0" fill="#0A1A33" fill-opacity="0.9" stroke="#2E5297" stroke-width="1.5"/><circle cx="496.5" cy="244.0" r="4.8" fill="#A57BFF"/><text x="509.7" y="252.6" font-size="24" fill="#E4EEFF" text-anchor="start" font-weight="700" >ST 2110-40 Data</text>
+<rect x="474.0" y="321.0" width="252.8" height="50" rx="25.0" fill="#0A1A33" fill-opacity="0.9" stroke="#2E5297" stroke-width="1.5"/><circle cx="496.5" cy="346.0" r="4.8" fill="#34E39A"/><text x="509.7" y="354.6" font-size="24" fill="#E4EEFF" text-anchor="start" font-weight="700" >ST 2110-30 Audio</text>
+<rect x="474.0" y="430.0" width="250.7" height="50" rx="25.0" fill="#0A1A33" fill-opacity="0.9" stroke="#2E5297" stroke-width="1.5"/><circle cx="496.5" cy="455.0" r="4.8" fill="#22D3FF"/><text x="509.7" y="463.6" font-size="24" fill="#E4EEFF" text-anchor="start" font-weight="700" >ST 2110-20 Video</text>
+<polyline points="116.0,288.0 304.0,288.0" fill="none" stroke="#A57BFF" stroke-opacity="0.25" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/><polyline points="116.0,288.0 304.0,288.0" fill="none" stroke="#A57BFF" stroke-opacity="1.0" stroke-width="6" stroke-linecap="butt" stroke-linejoin="round"/>
+<polyline points="1236.0,288.0 1404.0,288.0" fill="none" stroke="#A57BFF" stroke-opacity="0.25" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/><polyline points="1236.0,288.0 1404.0,288.0" fill="none" stroke="#A57BFF" stroke-opacity="1.0" stroke-width="6" stroke-linecap="butt" stroke-linejoin="round"/>
+<rect x="116" y="385.0" width="188" height="26" rx="5" fill="#34E39A" fill-opacity="0.22" filter="url(#msSoft)"/><rect x="116" y="385.0" width="188" height="26" rx="5" fill="#34E39A" fill-opacity="0.7" stroke="#34E39A" stroke-width="1.5"/>
+<rect x="1236" y="385.0" width="168" height="26" rx="5" fill="#34E39A" fill-opacity="0.22" filter="url(#msSoft)"/><rect x="1236" y="385.0" width="168" height="26" rx="5" fill="#34E39A" fill-opacity="0.7" stroke="#34E39A" stroke-width="1.5"/>
+<rect x="116" y="490.0" width="188" height="96" rx="5" fill="#22D3FF" fill-opacity="0.22" filter="url(#msSoft)"/><rect x="116" y="490.0" width="188" height="96" rx="5" fill="#22D3FF" fill-opacity="0.7" stroke="#22D3FF" stroke-width="1.5"/>
+<rect x="1236" y="490.0" width="168" height="96" rx="5" fill="#22D3FF" fill-opacity="0.22" filter="url(#msSoft)"/><rect x="1236" y="490.0" width="168" height="96" rx="5" fill="#22D3FF" fill-opacity="0.7" stroke="#22D3FF" stroke-width="1.5"/>
+<text x="102.0" y="296.6" font-size="25" fill="#FFFFFF" text-anchor="end" font-weight="700" >Data</text>
+<text x="1418.0" y="296.6" font-size="25" fill="#FFFFFF" text-anchor="start" font-weight="700" >Data</text>
+<text x="102.0" y="406.6" font-size="25" fill="#FFFFFF" text-anchor="end" font-weight="700" >Audio</text>
+<text x="1418.0" y="406.6" font-size="25" fill="#FFFFFF" text-anchor="start" font-weight="700" >Audio</text>
+<text x="102.0" y="531.6" font-size="25" fill="#FFFFFF" text-anchor="end" font-weight="700" >SDI</text>
+<text x="1418.0" y="531.6" font-size="25" fill="#FFFFFF" text-anchor="start" font-weight="700" >SDI</text>
+<text x="102.0" y="561.6" font-size="25" fill="#FFFFFF" text-anchor="end" font-weight="700" >Video</text>
+<text x="1418.0" y="561.6" font-size="25" fill="#FFFFFF" text-anchor="start" font-weight="700" >Video</text>
+<rect x="300" y="236" width="150" height="364" rx="18" fill="#0A1A33" fill-opacity="0.9" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/>
+<rect x="360.0" y="252" width="30" height="4" rx="2" fill="url(#msEdge)"/>
+<text x="375.0" y="427.4" font-size="26" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Packetize</text>
+<rect x="1070" y="236" width="170" height="364" rx="18" fill="#0A1A33" fill-opacity="0.9" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/>
+<rect x="1140.0" y="252" width="30" height="4" rx="2" fill="url(#msEdge)"/>
+<text x="1155.0" y="427.4" font-size="26" fill="#FFFFFF" text-anchor="middle" font-weight="700" >De-packetize</text>
+<ellipse cx="212" cy="428.0" rx="46" ry="180.0" fill="none" stroke="#9FD8FF" stroke-width="2.4" stroke-dasharray="7 6"/>
+<g fill="none" stroke="#9FD8FF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M190 614 H220.8 L234 627.2 V670 H190 Z" fill="#0D2250" fill-opacity="0.9"/><path d="M220.8 614 V627.2 H234"/><path d="M198.8 637.5 H225.2" stroke-width="1.68"/><path d="M198.8 645.4 H217.3" stroke-width="1.68"/><path d="M198.8 653.2 H225.2" stroke-width="1.68"/><path d="M198.8 661.0 H217.3" stroke-width="1.68"/></g>
+<text x="176.0" y="650.6" font-size="24" fill="#C7D5F0" text-anchor="end" font-weight="700" >SDP File</text>
+</g>
+</svg>

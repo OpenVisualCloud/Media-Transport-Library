@@ -12,7 +12,7 @@ Media Transport Library
 ======================================================
 
 .. image:: doc/png/mtl-banner.svg
-   :alt: Media Transport Library: send and receive live video, audio and ancillary data over IP networks, in software, on standard Intel Xeon servers and Ethernet NICs
+   :alt: Media Transport Library: real-time ST 2110 video, audio and data over IP, in software on Intel Xeon servers and NICs
    :align: center
 
 The demo below shows SMPTE ST 2022-7 seamless redundancy with the

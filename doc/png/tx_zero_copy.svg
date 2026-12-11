@@ -1,51 +1,66 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="780" viewBox="0 0 1400 780" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="800" viewBox="0 0 1400 800" role="img" aria-labelledby="t d">
 <title id="t">Zero copy for RTP encapsulation</title>
 <desc id="d">Each packet is a header mbuf chained to one slice of the video frame. The slices stay in the external memory buffer of the frame, so MTL copies no video data.</desc>
-<g font-family="'Intel Clear', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
-<rect width="1400" height="780" fill="#ffffff"/>
-<text x="40.0" y="62.0" font-size="32" font-weight="700" fill="#1F271B" text-anchor="start">Zero copy for RTP encapsulation</text>
-<rect x="30" y="150" width="440" height="323" rx="8" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
-<path d="M30 200 V158 Q30 150 38 150 H462 Q470 150 470 158 V200 Z" fill="#0B4F6C" stroke="#1F271B" stroke-width="3"/>
-<text x="48.0" y="184.0" font-size="24" font-weight="700" fill="#ffffff" text-anchor="start">Key points</text>
-<circle cx="52" cy="228.7" r="5" fill="#1F271B"/>
-<text x="68.0" y="236.0" font-size="22" fill="#1F271B" text-anchor="start">Raw video frames are huge</text>
-<text x="68.0" y="264.6" font-size="22" fill="#1F271B" text-anchor="start">Example: 1080p60 4:2:2,</text>
-<text x="68.0" y="293.2" font-size="22" fill="#1F271B" text-anchor="start">about 5 MB per frame</text>
-<circle cx="52" cy="321.1" r="5" fill="#1F271B"/>
-<text x="68.0" y="328.4" font-size="22" fill="#1F271B" text-anchor="start">RFC 4175 encapsulation</text>
-<text x="68.0" y="357.0" font-size="22" fill="#1F271B" text-anchor="start">with no memory copy</text>
-<circle cx="52" cy="384.9" r="5" fill="#1F271B"/>
-<text x="68.0" y="392.2" font-size="22" fill="#1F271B" text-anchor="start">Uses the scatter-gather</text>
-<text x="68.0" y="420.8" font-size="22" fill="#1F271B" text-anchor="start">list (SGL) and chained</text>
-<text x="68.0" y="449.4" font-size="22" fill="#1F271B" text-anchor="start">mbufs of DPDK</text>
-<rect x="500" y="120" width="220" height="80" rx="8" fill="#1F271B" stroke="#1F271B" stroke-width="3"/>
-<text x="610.0" y="165.4" font-size="22" font-weight="700" fill="#ffffff" text-anchor="middle">Header mbuf</text>
-<rect x="500" y="226" width="220" height="80" rx="8" fill="#1F271B" stroke="#1F271B" stroke-width="3"/>
-<text x="610.0" y="271.4" font-size="22" font-weight="700" fill="#ffffff" text-anchor="middle">Header mbuf</text>
-<rect x="500" y="552" width="220" height="80" rx="8" fill="#1F271B" stroke="#1F271B" stroke-width="3"/>
-<text x="610.0" y="597.4" font-size="22" font-weight="700" fill="#ffffff" text-anchor="middle">Header mbuf</text>
-<rect x="500" y="658" width="220" height="80" rx="8" fill="#1F271B" stroke="#1F271B" stroke-width="3"/>
-<text x="610.0" y="703.4" font-size="22" font-weight="700" fill="#ffffff" text-anchor="middle">Header mbuf</text>
-<line x1="610.0" y1="346" x2="610.0" y2="512" stroke="#1F271B" stroke-width="5" stroke-dasharray="12 10"/>
-<rect x="860" y="360" width="74" height="140" rx="0" fill="#CBB9A8" stroke="#1F271B" stroke-width="3"/>
-<rect x="934" y="360" width="74" height="140" rx="0" fill="#DCC7BE" stroke="#1F271B" stroke-width="3"/>
-<rect x="1008" y="360" width="74" height="140" rx="0" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
-<rect x="1082" y="360" width="74" height="140" rx="0" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
-<rect x="1156" y="360" width="74" height="140" rx="0" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
-<rect x="1230" y="360" width="74" height="140" rx="0" fill="#145C9E" stroke="#1F271B" stroke-width="3"/>
-<rect x="1304" y="360" width="74" height="140" rx="0" fill="#0B4F6C" stroke="#1F271B" stroke-width="3"/>
-<line x1="1090.88" y1="430.0" x2="1147.12" y2="430.0" stroke="#1F271B" stroke-width="5" stroke-dasharray="12 10"/>
-<text x="1170.0" y="338.0" font-size="24" font-weight="700" fill="#1F271B" text-anchor="middle">External memory buffer</text>
-<text x="790.0" y="420.3" font-size="24" font-weight="700" fill="#1F271B" text-anchor="middle">Video</text>
-<text x="790.0" y="451.5" font-size="24" font-weight="700" fill="#1F271B" text-anchor="middle">frame</text>
-<path d="M720.0 160.0 L971.0 160.0 L971.0 340.0" fill="none" stroke="#1F271B" stroke-width="5" stroke-linejoin="round"/>
-<path d="M971.0 360.0 L958.9 338.0 L983.1 338.0 Z" fill="#1F271B"/>
-<path d="M720.0 266.0 L897.0 266.0 L897.0 340.0" fill="none" stroke="#1F271B" stroke-width="5" stroke-linejoin="round"/>
-<path d="M897.0 360.0 L884.9 338.0 L909.1 338.0 Z" fill="#1F271B"/>
-<path d="M720.0 592.0 L1267.0 592.0 L1267.0 520.0" fill="none" stroke="#1F271B" stroke-width="5" stroke-linejoin="round"/>
-<path d="M1267.0 500.0 L1279.1 522.0 L1254.9 522.0 Z" fill="#1F271B"/>
-<path d="M720.0 698.0 L1341.0 698.0 L1341.0 520.0" fill="none" stroke="#1F271B" stroke-width="5" stroke-linejoin="round"/>
-<path d="M1341.0 500.0 L1353.1 522.0 L1328.9 522.0 Z" fill="#1F271B"/>
+<defs>
+<linearGradient id="msBg" x1="0" y1="0" x2="1" y2="1">
+  <stop offset="0" stop-color="#030814"/><stop offset="1" stop-color="#03102C"/></linearGradient>
+<pattern id="msDots" width="22" height="22" patternUnits="userSpaceOnUse">
+  <circle cx="2" cy="2" r="1.1" fill="#FFFFFF" fill-opacity="0.055"/></pattern>
+<linearGradient id="msEdge" x1="0" y1="0" x2="1" y2="0">
+  <stop offset="0" stop-color="#22D3FF"/><stop offset="1" stop-color="#3F8CFF"/></linearGradient>
+<linearGradient id="msHero" x1="0" y1="0" x2="0" y2="1">
+  <stop offset="0" stop-color="#0B3A78"/><stop offset="1" stop-color="#082656"/></linearGradient>
+<linearGradient id="msWarm" x1="0" y1="0" x2="1" y2="0">
+  <stop offset="0" stop-color="#FF8A3D"/><stop offset="1" stop-color="#FFB070"/></linearGradient>
+<filter id="msShadow" x="-10%" y="-15%" width="120%" height="140%">
+  <feDropShadow dx="0" dy="5" stdDeviation="8" flood-color="#000000" flood-opacity="0.5"/></filter>
+<filter id="msGlow" x="-30%" y="-30%" width="160%" height="160%">
+  <feGaussianBlur stdDeviation="3.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<filter id="msSoft"><feGaussianBlur stdDeviation="6"/></filter>
+<marker id="msArrowWarm" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#FF8A3D"/></marker>
+<marker id="msArrowIce" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#9FD8FF"/></marker>
+<marker id="msArrowCyan" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#22D3FF"/></marker>
+<marker id="msArrowGood" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#34E39A"/></marker>
+<marker id="msArrowRed" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#FF5A5F"/></marker>
+</defs>
+<g font-family="'Intel Clear', 'Segoe UI', 'Helvetica Neue', Arial, 'Liberation Sans', sans-serif">
+<rect width="1400" height="800" rx="22" fill="url(#msBg)"/><rect width="1400" height="800" rx="22" fill="url(#msDots)"/><rect x="0.75" y="0.75" width="1398.5" height="798.5" rx="22" fill="none" stroke="#2E5297" stroke-opacity="0.55" stroke-width="1.5"/>
+<rect x="50" y="44" width="60" height="5" rx="2.5" fill="url(#msEdge)"/><text x="50.0" y="93.0" font-size="33" fill="#FFFFFF" text-anchor="start" font-weight="700" >Zero copy for RTP encapsulation</text><text x="50.0" y="128.0" font-size="23" fill="#8E9BC4" text-anchor="start" >Each packet is a header mbuf chained to one slice of the frame: no video data is copied</text>
+<rect x="50" y="190" width="470" height="290" rx="16" fill="#0A1A33" fill-opacity="0.9" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/><rect x="68" y="204" width="30" height="4" rx="2" fill="url(#msEdge)"/><text x="68.0" y="239.0" font-size="27" fill="#FFFFFF" text-anchor="start" font-weight="700" >Key points</text><text x="68.0" y="276.0" font-size="23" fill="#C7D5F0" text-anchor="start" >• Raw video frames are huge:</text><text x="102.5" y="305.0" font-size="23" fill="#C7D5F0" text-anchor="start" >1080p60 4:2:2 is about 5 MB</text><text x="68.0" y="334.0" font-size="23" fill="#C7D5F0" text-anchor="start" >• RFC 4175 encapsulation</text><text x="102.5" y="363.0" font-size="23" fill="#C7D5F0" text-anchor="start" >with no memory copy</text><text x="68.0" y="392.0" font-size="23" fill="#C7D5F0" text-anchor="start" >• DPDK scatter-gather lists</text><text x="102.5" y="421.0" font-size="23" fill="#C7D5F0" text-anchor="start" >(SGL) and chained mbufs</text>
+<rect x="600" y="190" width="250" height="72" rx="16" fill="#0A1A33" fill-opacity="0.9" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/><text x="725.0" y="232.0" font-size="24" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Header mbuf</text>
+<rect x="600" y="300" width="250" height="72" rx="16" fill="#0A1A33" fill-opacity="0.9" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/><text x="725.0" y="342.0" font-size="24" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Header mbuf</text>
+<rect x="600" y="560" width="250" height="72" rx="16" fill="#0A1A33" fill-opacity="0.9" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/><text x="725.0" y="602.0" font-size="24" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Header mbuf</text>
+<rect x="600" y="670" width="250" height="72" rx="16" fill="#0A1A33" fill-opacity="0.9" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/><text x="725.0" y="712.0" font-size="24" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Header mbuf</text>
+<circle cx="725.0" cy="410" r="5" fill="#9FD8FF" fill-opacity="0.8"/>
+<circle cx="725.0" cy="444" r="5" fill="#9FD8FF" fill-opacity="0.8"/>
+<circle cx="725.0" cy="478" r="5" fill="#9FD8FF" fill-opacity="0.8"/>
+<text x="1386.0" y="412.0" font-size="25" fill="#FFFFFF" text-anchor="end" font-weight="700" >External memory buffer</text>
+<text x="958.0" y="494.0" font-size="24" fill="#C7D5F0" text-anchor="end" font-weight="700" >Video</text>
+<text x="958.0" y="525.0" font-size="24" fill="#C7D5F0" text-anchor="end" font-weight="700" >frame</text>
+<rect x="980" y="430" width="58" height="140" fill="#22D3FF" fill-opacity="0.85" stroke="#030814" stroke-width="2"/>
+<rect x="980" y="430" width="58" height="140" fill="none" stroke="#22D3FF" stroke-width="2" filter="url(#msGlow)"/>
+<rect x="1038" y="430" width="58" height="140" fill="#22D3FF" fill-opacity="0.85" stroke="#030814" stroke-width="2"/>
+<rect x="1038" y="430" width="58" height="140" fill="none" stroke="#22D3FF" stroke-width="2" filter="url(#msGlow)"/>
+<rect x="1096" y="430" width="58" height="140" fill="#0A1A33" stroke="#2E5297" stroke-width="1.5"/>
+<rect x="1154" y="430" width="58" height="140" fill="#0A1A33" stroke="#2E5297" stroke-width="1.5"/>
+<circle cx="1169" cy="500.0" r="4" fill="#9FD8FF"/>
+<circle cx="1183" cy="500.0" r="4" fill="#9FD8FF"/>
+<circle cx="1197" cy="500.0" r="4" fill="#9FD8FF"/>
+<rect x="1212" y="430" width="58" height="140" fill="#0A1A33" stroke="#2E5297" stroke-width="1.5"/>
+<rect x="1270" y="430" width="58" height="140" fill="#3F8CFF" fill-opacity="0.85" stroke="#030814" stroke-width="2"/>
+<rect x="1270" y="430" width="58" height="140" fill="none" stroke="#3F8CFF" stroke-width="2" filter="url(#msGlow)"/>
+<rect x="1328" y="430" width="58" height="140" fill="#3F8CFF" fill-opacity="0.85" stroke="#030814" stroke-width="2"/>
+<rect x="1328" y="430" width="58" height="140" fill="none" stroke="#3F8CFF" stroke-width="2" filter="url(#msGlow)"/>
+<rect x="980" y="430" width="406" height="140" rx="4" fill="none" stroke="url(#msEdge)" stroke-width="2"/>
+<polyline points="850.0,226.0 1067.0,226.0 1067.0,426.0" fill="none" stroke="#22D3FF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowCyan)"/>
+<polyline points="850.0,336.0 1009.0,336.0 1009.0,426.0" fill="none" stroke="#22D3FF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowCyan)"/>
+<polyline points="850.0,596.0 1299.0,596.0 1299.0,576.0" fill="none" stroke="#22D3FF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowCyan)"/>
+<polyline points="850.0,706.0 1357.0,706.0 1357.0,576.0" fill="none" stroke="#22D3FF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowCyan)"/>
 </g>
 </svg>
