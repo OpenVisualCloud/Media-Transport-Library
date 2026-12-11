@@ -177,7 +177,9 @@ int ut_txa30_rl_pads_after_pkt(ut_txa30_ctx* ctx, int* budget_pads);
 
 /* Runs tx_audio_session_attach() with ops_pacing and ptime on one port (RL when port_rl
  * is true, TSC otherwise), intercepting mt_txq_get() so attach stops if pacing selection
- * passes. Reports whether a queue was requested and the chosen pacing way. */
+ * passes. Reports whether a queue was requested and the chosen pacing way. A TSC pick
+ * requests the shared queue; an RL pick fails first at the header's MAC read, as the
+ * harness has no ethdev port. */
 int ut_txa30_attach_pacing(ut_txa30_ctx* ctx, enum st30_tx_pacing_way ops_pacing,
                            enum st30_ptime ptime, bool port_rl, bool* txq_requested,
                            enum st30_tx_pacing_way* chosen);

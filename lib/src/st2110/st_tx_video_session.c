@@ -1466,20 +1466,25 @@ static void tv_init_chain(struct mtl_main_impl* impl, struct st_tx_video_session
   }
 }
 
-/* each port's pacing way, as the system sets it; TSC for st22, whose pkts vary a frame.
- * -EINVAL on a tsn port that requested no tx queue, which paces tsc */
+/* each port's pacing way, as the system sets it, but TSC for rl st22 frames, whose pkts
+ * vary a frame. -EINVAL where that is not the way the user asked for, as rl for st22
+ * frames or tsn on a port that requested no tx queue, which paces tsc */
 static int tv_init_pacing_ways(struct mtl_main_impl* impl,
                                struct st_tx_video_session_impl* s, bool st22_frame) {
+  enum st21_tx_pacing_way user = mt_get_user_params(impl)->pacing;
+
   for (int i = 0; i < s->ops.num_port; i++) {
     enum mtl_port port = mt_port_logic2phy(s->port_maps, i);
-    if (mt_user_tsn_no_txq(impl, port)) {
-      err("%s(%d), no tsn pacing on port %d, which requested no tx queue\n", __func__,
-          s->idx, port);
+    enum st21_tx_pacing_way way = st_tx_pacing_way(impl, port);
+
+    if (st22_frame && way == ST21_TX_PACING_WAY_RL) way = ST21_TX_PACING_WAY_TSC;
+    if (!mt_user_auto_pacing(impl) && way != user) {
+      err("%s(%d), %s pacing asked, but port %d paces this %s session %s\n", __func__,
+          s->idx, st_tx_pacing_way_name(user), port, st22_frame ? "st22 frame" : "video",
+          st_tx_pacing_way_name(way));
       return -EINVAL;
     }
-    s->pacing_way[i] = st_tx_pacing_way(impl, port);
-    if (st22_frame && s->pacing_way[i] == ST21_TX_PACING_WAY_RL)
-      s->pacing_way[i] = ST21_TX_PACING_WAY_TSC;
+    s->pacing_way[i] = way;
   }
   return 0;
 }
@@ -1574,7 +1579,11 @@ int tv_attach(struct mtl_main_impl* impl, struct st_tx_video_sessions_mgr* mgr,
     }
   }
 
-  tv_init_pacing(impl, s);
+  ret = tv_init_pacing(impl, s);
+  if (ret < 0) {
+    err("%s(%d), tv_init_pacing fail %d\n", __func__, idx, ret);
+    goto fail;
+  }
   ret = tv_select_pacing_bursts(s);
   if (ret < 0) {
     err("%s(%d), tv_select_pacing_bursts fail %d\n", __func__, idx, ret);

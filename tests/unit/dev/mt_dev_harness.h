@@ -170,13 +170,20 @@ void ut_dev_enable_rxtx_simd_512(ut_dev_ctx* ctx);
 
 /* Pacing init. The rte_tm_* calls of mt_dev.c go to fakes that record each node add. */
 
+/** An ice or iavf TM port P, and the user, asking for pacing. */
 void ut_dev_set_pacing_port(ut_dev_ctx* ctx, bool iavf, enum st21_tx_pacing_way pacing);
 void ut_dev_set_shared_txq(ut_dev_ctx* ctx);
 void ut_dev_set_user_flags(ut_dev_ctx* ctx, uint64_t flags);
+/** Gives the user params a ptp_get_time_fn, the user's PTP source. */
+void ut_dev_set_user_ptp_time_fn(ut_dev_ctx* ctx);
 void ut_dev_set_tsn_features(ut_dev_ctx* ctx, bool launch_time, bool timesync);
 /** Calls mt_dev_get_tx_queue() on port P with bytes_per_sec; returns true if allocated.
  */
 bool ut_dev_get_tx_queue_bps(ut_dev_ctx* ctx, uint64_t bytes_per_sec);
+/** Whether that call returned with the port's tx_queues_mutex still locked. */
+bool ut_dev_tx_queues_left_locked(const ut_dev_ctx* ctx);
+/** How many TX queues of port P are active. */
+int ut_dev_active_tx_queues(const ut_dev_ctx* ctx);
 void ut_dev_set_tx_queues_cnt(ut_dev_ctx* ctx, enum mtl_port port, uint16_t cnt);
 void ut_dev_set_tx_sessions_cnt_max(ut_dev_ctx* ctx, uint16_t cnt);
 /** The pacing mt_dev_if_init() gives port when the user asks for pacing. */

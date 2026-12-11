@@ -164,6 +164,18 @@ TEST_F(St20TxQueueRecoveryTest, FrameHeldByASecondDeadQueueIsRetiredToo) {
   EXPECT_EQ(ut_txv_recovery_fatal_events(ctx_), 0);
 }
 
+/* no new queue, as when the NIC refuses the rate of rl the user asked for: the session
+ * ends instead of sending on a leg without a queue */
+TEST_F(St20TxQueueRecoveryTest, NoNewQueueEndsTheSession) {
+  ut_txv_recovery_fail_txq_get(ctx_);
+
+  EXPECT_EQ(ut_txv_recover(ctx_, kP), -EIO);
+
+  EXPECT_TRUE(ut_txv_recovery_session_dead(ctx_));
+  EXPECT_EQ(ut_txv_recovery_fatal_events(ctx_), 1);
+  EXPECT_EQ(ut_txv_recovery_recovered_events(ctx_), 0);
+}
+
 /* dead queues of earlier recoveries hold every other sh_info: no queue can free one, so
  * another recovery would only take one more queue a hang period */
 TEST_F(St20TxQueueRecoveryTest, FrameHeldByDeadQueuesOnEverySh_infoEndsTheSession) {

@@ -34,3 +34,23 @@ TEST(MtlInitParams, TsnWithNoTxQueuesOnAnyPortIsRejected) {
   const uint16_t no_txq[2] = {0, 0};
   EXPECT_LT(ut_mtl_params_check_pacing(2, ST21_TX_PACING_WAY_TSN, no_txq), 0);
 }
+
+TEST(MtlInitParams, TsnWithATxQueueOnOnePortIsAccepted) {
+  const uint16_t one_txq[2] = {0, 1};
+  EXPECT_EQ(ut_mtl_params_check_pacing(2, ST21_TX_PACING_WAY_TSN, one_txq), 0);
+}
+
+TEST(MtlInitParams, TsnWithDeprecatedTxSessionsMaxIsAccepted) {
+  EXPECT_EQ(ut_mtl_params_check_tsn_sessions_max(1), 0);
+}
+
+/* mt_user_params_check() asks only tsn for a tx queue on some port */
+TEST(MtlInitParams, OnlyTsnNeedsATxQueue) {
+  const uint16_t no_txq[2] = {0, 0};
+
+  for (int w = ST21_TX_PACING_WAY_AUTO; w < ST21_TX_PACING_WAY_MAX; w++) {
+    if (w == ST21_TX_PACING_WAY_TSN) continue;
+    SCOPED_TRACE(w);
+    EXPECT_EQ(ut_mtl_params_check_pacing(2, w, no_txq), 0);
+  }
+}

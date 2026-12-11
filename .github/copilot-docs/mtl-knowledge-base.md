@@ -605,6 +605,14 @@ When no hardware RL available:
 - Too early → return, let scheduler poll again
 - On time → transmit
 
+Only AUTO falls back. An explicit `mtl_init_params.pacing` is never replaced by TSC; where it cannot be honoured, `mtl_init` or the session create fails. `mt_user_auto_pacing()` tells the two apart:
+- `mtl_init`: `MTL_FLAG_SHARED_TX_QUEUE` with any way but TSC; PTP on the system-time default (neither `MTL_FLAG_PTP_ENABLE` nor `ptp_get_time_fn`) or with `MTL_FLAG_PTP_SOURCE_TSC`; TSN without launch time, PTP or a started HW timesync, or with no TX queue on any port, so an RX-only instance asks AUTO.
+- Session create: `tv_init_pacing_ways()` refuses a leg whose port paces another way than asked, a TSN port with no TX queue or RL on ST22 frames. A failed pad training fails `tv_attach()`.
+- RL queue rate: `mt_dev_get_tx_queue()` gives no queue when an RL rate fails and the port stays RL, so a session create or a queue recovery there fails, the recovery with `ST_EVENT_FATAL_ERROR`. A failed commit may have cleared the driver's TM hierarchy, which nothing rebuilds, so later RL queues on the port may fail too.
+- Audio: `ST30_TX_PACING_WAY_RL` at a ptime of 2 ms or more fails with -ENOTSUP. An RL queue request of audio, also for ST30 AUTO, fails on an explicit RL port whose rate fails.
+- Audio on a port that chose RL for AUTO: the rate failure still turns the port to TSC and hands out the queue, and audio does not read the port's way again after `mt_txq_get()`: with a cached trained rate the ST30 RL session keeps RL on that unshaped queue, without one its profiling (ratio over 1.15) or `mt_txq_set_tx_bps()` (-ENOTSUP, no longer RL) fails it.
+- Pinned by `MtDevPacingTest.*`, `MtlInitParams.Tsn*`, `MtlInitParams.OnlyTsnNeedsATxQueue`, `St20TxSessionVisitTest.*`, `Ways/St20TxSessionVisitExplicitWayTest.*` (each explicit way on each session kind), `St20TxRlTrainingTest.*`, `St20TxAttachFails.ExplicitRl*`, `St20TxQueueRecoveryTest.NoNewQueueEndsTheSession`, `St30TxPacingTest.ExplicitRl*` and `St30TxPacingTest.AutoWithFourMsPtimePacesTsc`.
+
 ### Bulk Size: Why 4
 `ST_SESSION_MAX_BULK = 4` (compile-time constant in `st_header.h`). Sizes `trs_inflight[port][4]` arrays.
 
@@ -664,7 +672,7 @@ At target − `warm_pkts`·`trs` the RL transmitter warms the NIC shaper with pa
     queue's programmed rate too (`txq->bps`): a retrain
     for another mix makes `tv_init_hw()` program the rate's later queues ≥ 0.5% faster, so a
     session of the first mix trains again there. The bps retrain result stays the rate's alone,
-    as audio uses it, and a new mix measuring slow on a retrained rate falls back to TSC, with an `err()`.
+    as audio uses it, and a new mix measuring slow on a retrained rate falls back to TSC under AUTO, with an `err()`, and fails the session under explicit RL.
     A user `ops.pad_interval` or the static table gives none;
     `pacing->pad_interval` keeps only the last port's pi.
   - The rate programmed on the queue, bps = `s->queue[i]->txq->bps`: `tv_rl_bps()`, a bps retrain result, or the cached one `tv_init_hw()` looked up. A queue without its own `txq` (shared TX queue, AF_XDP, kernel socket) has none. `tv_queue_fatal_error()` gets the new queue at the old one's rate, which `pad_interval` and the plan were trained on.
@@ -746,7 +754,7 @@ At target − `warm_pkts`·`trs` the RL transmitter warms the NIC shaper with pa
     `Packet0IsNeverEarlyForAChargeUpToThePlans` drains by a real 8 B and 4 B charge and fails with a `FRAME_CHARGE` of 4 or 24; `ShortestArmedPktLandsWithinItsVrxBudget` (1022 B, 4 B shaper) fails at 24 B.
   - Measured (EBU LIST, E830 NVM 2.20 and E810): every stream tested compliant, 1022 B 4:2:0 8-bit, 1214/1262 B GPM_SL, RGB-10, 4:4:4-10, 720p50/59.94 GPM_SL, 1080p25 and 2160p25 BPM, 2160p25 GPM_SL, forced tails and refusals: packet 0 +3.1 to +9.5 µs at 25/50 fps, +2.4 to +13.6 µs at 59.94 fps, whose spread main shows too.
     Main fails `packet_ts_vs_rtp_ts` at 1022 B on both NICs (−3.8 to +4.3 µs) and at 1262 B on E830 (−10.0 to +1.0 µs). MTL's check 1 flags packet 0 at 1022 B on about half the frames, on main as often: `tv_rl_plan_init()` warns that its vrx 4 leaves no stall limit.
-    Open: other rates (at 1080p30/60 4:2:2-10 GPM_SL RL training fails on E830/E835, on main too, and falls back to TSC), and 720p25 GPM_SL (1132 B), which had no plan before.
+    Open: other rates (at 1080p30/60 4:2:2-10 GPM_SL RL training fails on E830/E835, on main too, and falls back to TSC under AUTO; explicit RL fails the session), and 720p25 GPM_SL (1132 B), which had no plan before.
 - Target is MTL's PTP time turned into TSC once per frame in `tv_pacing_sync()`, so on the wire the launch also carries that clock's error. It is independent of how many sessions share the scheduler only while every warm-up starts before its target and has a plan.
 - The user-meta packet (`tv_frame_tx_start()`, sys queue) leaves when packet 0 is queued, up to `warm_pkts`·`trs` ahead of it, but after the previous frame's last packet; RX matches it by RTP timestamp and the timing parser skips it.
 - The first burst into an idle shaper is the anchor: `plan->anchor_pads` = `ceil((bucket_ns + ST_TX_VIDEO_RL_TICK_NS + ST_TX_VIDEO_RL_STALL_NS) / pad_ns)` pads, at most 32 (4-6 at 720p and 1080p, 14 at 2160p59.94, 32 at 4320p59.94).

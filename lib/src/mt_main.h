@@ -1643,12 +1643,9 @@ static inline bool mt_user_multi_src_port(struct mtl_main_impl* impl) {
     return false;
 }
 
-/* tsn asked for, but no tx queue on this port: tsc pacing and no tx video session */
-static inline bool mt_user_tsn_no_txq(struct mtl_main_impl* impl, enum mtl_port port) {
-  struct mtl_init_params* p = mt_get_user_params(impl);
-
-  return p->pacing == ST21_TX_PACING_WAY_TSN && !p->tx_queues_cnt[port] &&
-         !p->tx_sessions_cnt_max;
+/* if user leaves the tx pacing way to MTL, which may fall back to tsc */
+static inline bool mt_user_auto_pacing(struct mtl_main_impl* impl) {
+  return mt_get_user_params(impl)->pacing == ST21_TX_PACING_WAY_AUTO;
 }
 
 /* if user enable shared tx queue */

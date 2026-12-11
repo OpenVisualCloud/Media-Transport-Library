@@ -322,9 +322,11 @@ enum st21_tx_pacing_way {
   ST21_TX_PACING_WAY_RL,
   /** tsc based pacing */
   ST21_TX_PACING_WAY_TSC,
-  /** tsn based pacing */
+  /** tsn based pacing, needs launch time, MTL_FLAG_PTP_ENABLE, a started hw timesync and
+   * a tx queue on some port */
   ST21_TX_PACING_WAY_TSN,
-  /** ptp based pacing */
+  /** ptp based pacing, needs MTL_FLAG_PTP_ENABLE or ptp_get_time_fn, and not
+   * MTL_FLAG_PTP_SOURCE_TSC */
   ST21_TX_PACING_WAY_PTP,
   /** best effort sending */
   ST21_TX_PACING_WAY_BE,
@@ -389,7 +391,7 @@ enum mtl_init_flag {
    */
   MTL_FLAG_MULTI_SRC_PORT = (MTL_BIT64(12)),
   /**
-   * Enable shared queue for tx.
+   * Enable shared queue for tx. It paces tsc: any other explicit pacing fails mtl_init.
    */
   MTL_FLAG_SHARED_TX_QUEUE = (MTL_BIT64(13)),
   /**
@@ -700,7 +702,8 @@ struct mtl_init_params {
   /**
    * Optional. Function to acquire current ptp time(in nanoseconds) from user.
    * If NULL, MTL will get from built-in ptp source(NIC) if built-in ptp4l is enabled or
-   * system time if built-in ptp4l is not enabled.
+   * system time if built-in ptp4l is not enabled. ST21_TX_PACING_WAY_PTP does not take
+   * that system time.
    */
   uint64_t (*ptp_get_time_fn)(void* priv);
   /** Optional for MTL_FLAG_PTP_ENABLE. The callback is notified every time the built-in
@@ -714,7 +717,8 @@ struct mtl_init_params {
 
   /**
    * Optional for MTL_TRANSPORT_ST2110. The st21 tx pacing way, leave to zero(auto) if you
-   * don't known the detail.
+   * don't known the detail. Only auto falls back to another way: mtl_init or the session
+   * create fails when MTL cannot pace the way asked for.
    */
   enum st21_tx_pacing_way pacing;
   /**

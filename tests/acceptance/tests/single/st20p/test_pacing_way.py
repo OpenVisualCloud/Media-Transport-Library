@@ -2,8 +2,8 @@
 # Copyright(c) 2026 Intel Corporation
 """ST20p pacing implementations across their load-dependent arithmetic.
 
-Every case asserts the resolved pacing way because MTL can fall back to TSC
-without failing the session. FFmpeg cannot select this parameter.
+Every case asserts the resolved pacing way because auto pacing can fall back
+to TSC without failing the session. FFmpeg cannot select this parameter.
 """
 
 import pytest
@@ -386,7 +386,11 @@ def test_st20p_pacing_way_sd_downgrade(
     media_integrity,
     media_file,
 ):
-    """SD must report its RL-to-TSC fallback and preserve content."""
+    """SD under auto must report its RL-to-TSC fallback and preserve content.
+
+    Auto picks RL on a VF and falls back as RL training rejects SD; an explicit
+    rl request fails to create the session instead.
+    """
     media_info, media_path = media_file
     host = list(hosts.values())[0]
     config_params = dict(
@@ -403,7 +407,7 @@ def test_st20p_pacing_way_sd_downgrade(
         framerate=parse_fps_to_pformat(media_info["fps"]),
         transport_format=media_info["format"],
         pixel_format=media_info["file_format"],
-        pacing_way="rl",
+        pacing_way="auto",
         interlaced=True,
         test_time=test_time,
     )

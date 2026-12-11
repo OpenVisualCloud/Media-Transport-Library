@@ -924,6 +924,7 @@ int ut_txa30_attach_pacing(ut_txa30_ctx* ctx, enum st30_tx_pacing_way ops_pacing
 
   ops.num_port = 1;
   (void)snprintf(ops.port[MTL_SESSION_PORT_P], MTL_PORT_MAX_LEN, "ut_txa30_p0");
+  ops.dip_addr[MTL_SESSION_PORT_P][0] = 239; /* multicast: a mac without arp */
   ops.type = ST30_TYPE_FRAME_LEVEL;
   ops.fmt = ST30_FMT_PCM24;
   ops.channel = 2;
@@ -931,7 +932,7 @@ int ut_txa30_attach_pacing(ut_txa30_ctx* ctx, enum st30_tx_pacing_way ops_pacing
   ops.ptime = ptime;
   ops.pacing_way = ops_pacing;
   ops.framebuff_cnt = 2;
-  ops.framebuff_size = 1280;
+  ops.framebuff_size = st30_get_packet_size(ops.fmt, ptime, ops.sampling, ops.channel);
   ops.get_next_frame = ut_txa30_get_next_frame;
   ops.notify_frame_done = ut_txa30_notify_frame_done;
   ops.priv = ctx;

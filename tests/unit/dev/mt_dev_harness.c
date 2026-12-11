@@ -67,6 +67,7 @@ struct ut_dev_ctx {
   int fail_tm_queue_node_add_call;
   int fail_tm_queue_node_add_error;
   int fail_tm_commit_error;
+  bool tx_queues_left_locked; /* by the last ut_dev_get_tx_queue_bps() */
   struct rte_mempool* sys_tx_pool;
   int l3_socket;
   uint64_t l3_size;
@@ -965,6 +966,7 @@ void ut_dev_set_pacing_port(ut_dev_ctx* ctx, bool iavf, enum st21_tx_pacing_way 
   inf->drv_info.rl_type = MT_RL_TYPE_TM;
   inf->nb_tx_q = UT_DEV_TX_QUEUES;
   inf->tx_pacing_way = pacing;
+  ctx->impl.user_para.pacing = pacing;
 }
 
 void ut_dev_set_shared_txq(ut_dev_ctx* ctx) {
@@ -973,6 +975,15 @@ void ut_dev_set_shared_txq(ut_dev_ctx* ctx) {
 
 void ut_dev_set_user_flags(ut_dev_ctx* ctx, uint64_t flags) {
   ctx->impl.user_para.flags = flags;
+}
+
+static uint64_t ut_dev_user_ptp_time(void* priv) {
+  (void)priv;
+  return 0;
+}
+
+void ut_dev_set_user_ptp_time_fn(ut_dev_ctx* ctx) {
+  ctx->impl.user_para.ptp_get_time_fn = ut_dev_user_ptp_time;
 }
 
 void ut_dev_set_tsn_features(ut_dev_ctx* ctx, bool launch_time, bool timesync) {
@@ -1000,8 +1011,22 @@ bool ut_dev_get_tx_queue_bps(ut_dev_ctx* ctx, uint64_t bytes_per_sec) {
   ut_active_ctx = ctx;
   txq = mt_dev_get_tx_queue(&ctx->impl, MTL_PORT_P, &flow);
   if (txq) txq->active = false;
+  ctx->tx_queues_left_locked = pthread_mutex_trylock(&inf->tx_queues_mutex) != 0;
+  mt_pthread_mutex_unlock(&inf->tx_queues_mutex);
   mt_pthread_mutex_destroy(&inf->tx_queues_mutex);
   return txq != NULL;
+}
+
+bool ut_dev_tx_queues_left_locked(const ut_dev_ctx* ctx) {
+  return ctx->tx_queues_left_locked;
+}
+
+int ut_dev_active_tx_queues(const ut_dev_ctx* ctx) {
+  int n = 0;
+
+  for (int q = 0; q < UT_DEV_TX_QUEUES; q++)
+    if (ctx->tx_queues[q].active) n++;
+  return n;
 }
 
 void ut_dev_set_tx_queues_cnt(ut_dev_ctx* ctx, enum mtl_port port, uint16_t cnt) {

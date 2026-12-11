@@ -132,6 +132,19 @@ int ut_mtl_params_check_pacing(int num_ports, int pacing, const uint16_t* tx_que
   return mt_user_params_check(&p);
 }
 
+int ut_mtl_params_check_tsn_sessions_max(uint16_t tx_sessions_cnt_max) {
+  struct mtl_init_params p;
+
+  memset(&p, 0, sizeof(p));
+  p.num_ports = 1;
+  p.pacing = ST21_TX_PACING_WAY_TSN;
+  p.tx_sessions_cnt_max = tx_sessions_cnt_max;
+  snprintf(p.port[0], MTL_PORT_MAX_LEN, "0000:af:01.0");
+  p.sip_addr[0][0] = 192;
+  p.sip_addr[0][3] = 1;
+  return mt_user_params_check(&p);
+}
+
 bool ut_mtl_spr_tuning(uint64_t flags) {
   struct mtl_main_impl* impl = calloc(1, sizeof(*impl));
   bool spr_tuning;

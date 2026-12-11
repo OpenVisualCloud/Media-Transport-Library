@@ -10,6 +10,8 @@
 
 #include <gtest/gtest.h>
 
+#include <cerrno>
+
 #include "common/ut_fault.h"
 #include "session/st20_tx_harness.h"
 
@@ -30,12 +32,13 @@ void ExpectBalanced(const ut_res_count& n) {
 
 TEST(St20TxAttachFails, EachStepFreesWhatItTook) {
   const Case cases[] = {
-      {"st20 frame", {UT_TXV_ATTACH_ST20_FRAME, 1, false, false, false}},
+      {"st20 frame", {UT_TXV_ATTACH_ST20_FRAME, 1, false, false, false, false}},
       {"st20 frame, 2 ports, rtcp, copy pool",
-       {UT_TXV_ATTACH_ST20_FRAME, 2, true, false, true}},
-      {"st20 frame, rl trim pads", {UT_TXV_ATTACH_ST20_FRAME, 1, false, true, false}},
-      {"st22 frame", {UT_TXV_ATTACH_ST22_FRAME, 1, false, false, false}},
-      {"rtp, 2 ports", {UT_TXV_ATTACH_ST20_RTP, 2, false, false, false}},
+       {UT_TXV_ATTACH_ST20_FRAME, 2, true, false, true, false}},
+      {"st20 frame, rl trim pads",
+       {UT_TXV_ATTACH_ST20_FRAME, 1, false, true, false, false}},
+      {"st22 frame", {UT_TXV_ATTACH_ST22_FRAME, 1, false, false, false, false}},
+      {"rtp, 2 ports", {UT_TXV_ATTACH_ST20_RTP, 2, false, false, false, false}},
   };
 
   ASSERT_EQ(ut_txv_init(), 0);
@@ -61,6 +64,23 @@ TEST(St20TxAttachFails, EachStepFreesWhatItTook) {
     }
     ut_txv_destroy(ctx);
   }
+}
+
+/* a failed rl training paces tsc under auto, and fails the attach of rl the user asked
+ * for, which gives back all it took */
+TEST(St20TxAttachFails, ExplicitRlFailedTrainingFailsTheAttach) {
+  const ut_txv_fault_case c = {UT_TXV_ATTACH_ST20_FRAME, 1, false, true, false, true};
+
+  ASSERT_EQ(ut_txv_init(), 0);
+  ut_txv_ctx* ctx = ut_txv_create();
+  ASSERT_NE(ctx, nullptr);
+  ut_res_count automatic = {}, asked = {};
+  EXPECT_EQ(ut_txv_attach_fault(ctx, &c, 0, &automatic), 0);
+  ExpectBalanced(automatic);
+  ut_txv_set_user_pacing_way(ctx, UT_TXV_PACING_RL);
+  EXPECT_EQ(ut_txv_attach_fault(ctx, &c, 0, &asked), -ETIMEDOUT);
+  ExpectBalanced(asked);
+  ut_txv_destroy(ctx);
 }
 
 }  // namespace

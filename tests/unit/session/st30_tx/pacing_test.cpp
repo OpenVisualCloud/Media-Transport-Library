@@ -339,3 +339,27 @@ TEST_F(St30TxPacingTest, ExplicitRlWithFourMsPtimeFailsAttach) {
   EXPECT_FALSE(txq_requested);
   EXPECT_NE(ST30_TX_PACING_WAY_TSC, chosen);
 }
+
+/* under 2 ms, explicit rl is chosen; attach then stops at the harness's missing port */
+TEST_F(St30TxPacingTest, ExplicitRlWithOneMsPtimeChoosesRl) {
+  enum st30_tx_pacing_way chosen = ST30_TX_PACING_WAY_AUTO;
+
+  int ret = ut_txa30_attach_pacing(ctx_, ST30_TX_PACING_WAY_RL, ST30_PTIME_1MS, true,
+                                   nullptr, &chosen);
+
+  EXPECT_NE(-ENOTSUP, ret);
+  EXPECT_EQ(ST30_TX_PACING_WAY_RL, chosen);
+}
+
+/* auto at 4 ms paces tsc on the shared queue, without the error of explicit rl */
+TEST_F(St30TxPacingTest, AutoWithFourMsPtimePacesTsc) {
+  bool txq_requested = false;
+  enum st30_tx_pacing_way chosen = ST30_TX_PACING_WAY_AUTO;
+
+  int ret = ut_txa30_attach_pacing(ctx_, ST30_TX_PACING_WAY_AUTO, ST30_PTIME_4MS, true,
+                                   &txq_requested, &chosen);
+
+  EXPECT_NE(-ENOTSUP, ret);
+  EXPECT_TRUE(txq_requested);
+  EXPECT_EQ(ST30_TX_PACING_WAY_TSC, chosen);
+}
