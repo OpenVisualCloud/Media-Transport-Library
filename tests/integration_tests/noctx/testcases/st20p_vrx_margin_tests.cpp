@@ -23,7 +23,6 @@
 #include <cstring>
 #include <deque>
 #include <functional>
-#include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
@@ -34,9 +33,7 @@
 #include <utility>
 #include <vector>
 
-#include "core/constants.hpp"
 #include "core/test_fixture.hpp"
-#include "handlers/st20p_handler.hpp"
 #include "strategies/st20p_strategies.hpp"
 
 namespace {
@@ -78,7 +75,7 @@ LegVrx summarize(std::vector<int32_t> vrx) {
 }
 
 /* The checks expectRlWire() does not make; every session and port is logged first. */
-void expectEqualVrxMargin(const std::vector<St20pVrxRecorder*>& rx,
+void expectEqualVrxMargin(const std::vector<RlWireCheck*>& rx,
                           const std::vector<int>& tx_sch) {
   if (std::all_of(rx.begin(), rx.end(),
                   [](const auto* r) { return r->delivery_ns.empty(); })) {
@@ -1063,6 +1060,17 @@ RlRun runRlMix(
   /* Following through mtl_init() keeps the first read's lag to 10 ms of drift. */
   ptp.follow();
   RlLogTap tap;
+  bool mtl_started = false;
+  struct StopMtlGuard {
+    st_tests_context* c;
+    bool& started;
+    ~StopMtlGuard() {
+      if (started && c && c->handle) {
+        mtl_stop(c->handle);
+        started = false;
+      }
+    }
+  } stop_mtl_guard{ctx, mtl_started};
 
   if (mix.one_quota)
     ctx->para.data_quota_mbs_per_sch =
@@ -1131,7 +1139,11 @@ RlRun runRlMix(
     return run;
   }
 
-  EXPECT_EQ(mtl_start(ctx->handle), 0);
+  if (mtl_start(ctx->handle) != 0) {
+    ADD_FAILURE() << "mtl_start failed";
+    return run;
+  }
+  mtl_started = true;
   for (const RlCreated& c : run.tx) {
     if (c.handler->sessionsHandleRx) c.handler->startSessionRx();
     c.handler->startSessionTx();
@@ -1187,6 +1199,8 @@ RlRun runRlMix(
   for (const RlCreated& c : run.tx)
     stops.emplace_back([h = c.handler] { h->stopSession(); });
   for (auto& t : stops) t.join();
+  mtl_stop(ctx->handle);
+  mtl_started = false;
   ptp.stop();
   expectRlWire(mix, run, tap, ptp, ctx);
   return run;
@@ -1225,6 +1239,14 @@ RlRun runRlMix(
  * Skip/Fail: strict topology of (kTxPortP, kRxPortP) and (kTxPortR, kRxPortR), or RX
  *            ports on different PHCs: SKIP, FAIL with NOCTX_REQUIRE_STRICT=1.
  */
+MTL_MARK(NoCtxTest, st20p_redundant_1080p59_s8_equal_vrx_margin,
+         "mtl_init,st20p_tx,st20p_rx",
+         "RL_VRX_MARGIN,RL_WIRE,REDUNDANT_2022_7,STRICT_PACING,CPU_ISOLATION",
+         "stats,timing,pacing,wire_counters,compliance_oracle",
+         "Runs 8x 1080p59.94 ST20p 2022-7 RL sessions on PHC/isolated CPUs, verifying "
+         "B1/C1 wire pacing and equal VRX margin within 1 packet.");
+MTL_NEEDS(NoCtxTest, st20p_redundant_1080p59_s8_equal_vrx_margin,
+          "ports:4,bw_mbps:50000");
 TEST_F(NoCtxTest, st20p_redundant_1080p59_s8_equal_vrx_margin) {
   RlMix mix{"st20p_redundant_1080p59_s8_equal_vrx_margin", kSessions, 1920, 1080,
             ST_FPS_P59_94};
@@ -1246,7 +1268,7 @@ TEST_F(NoCtxTest, st20p_redundant_1080p59_s8_equal_vrx_margin) {
            "each other one with at most half as many";
   });
   if (IsSkipped() || HasFatalFailure() || run.rx.size() != kSessions) return;
-  expectEqualVrxMargin({run.rx.begin(), run.rx.end()}, run.rx_sch);
+  expectEqualVrxMargin(run.rx, run.rx_sch);
 }
 
 /* The 1080p59.94 sessions in 90 % of the TX link, capped at the TX video sessions one MTL
@@ -1296,6 +1318,11 @@ static int linkSessions1080p(st_tests_context* ctx) {
  *            (RlRun::no_overload) judges no 1, and 3 over the whole window; then SKIP. A
  *            scheduler that keeps up with the whole ramp leaves the loud half unjudged.
  */
+MTL_MARK(NoCtxTest, st20p_rl_staged_overload_is_loud, "mtl_init,st20p_tx,st20p_rx",
+         "RL_OVERLOAD,RL_WIRE,TX_NO_CHAIN,STRICT_PACING,CPU_ISOLATION",
+         "stats,timing,pacing,wire_counters,compliance_oracle",
+         "Staged-ramps 1080p59.94 RL TX_NO_CHAIN load on PHC/isolated CPUs, verifying "
+         "overload periods log VRX/fall-behind warnings vs control.");
 TEST_F(NoCtxTest, st20p_rl_staged_overload_is_loud) {
   constexpr int kControl = 2;
   const int n = linkSessions1080p(ctx);

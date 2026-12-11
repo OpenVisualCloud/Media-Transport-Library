@@ -1828,7 +1828,7 @@ Only with `MTL_FLAG_ENABLE_HW_TIMESTAMP` on iavf VFs.
 - **Fix**: `dev_if_clear_iavf_queue_rate()` commits every TX queue without a shaper, which the PF applies as no limit, for every non-RL way, the shared TX queue included. After an AUTO RL init that failed past the TM root, `dev_rl_drop_hierarchy()` first deletes the nodes it left. Best effort: a failure only warns.
   - Nothing resets the rates at uninit, so after an RL run a non-MTL user of the VF, or an MTL run built against DPDK older than 26.07.91, inherits the caps.
   - Needs DPDK 26.07.91 (`MT_DEV_HAS_IAVF_TM_QOS_CHECK`): patch 0010 sends each unshaped queue's own ID, and 0011 makes the TM ops return `-ENOTSUP` on a VF without PF-granted QoS, where `rte_tm_capabilities_get()` probes first.
-- **Verify**: `UnitTest --gtest_filter='MtDevPacingTest.*'`; on hardware `NoCtxTest.st20p_tsc_pacing_after_rl_process_full_fps` via `noctx/run.sh`.
+- **Verify**: `UnitTest --gtest_filter='MtDevPacingTest.*'`; on hardware `NoCtxTest.st20p_tsc_pacing_after_rl_process_full_fps` via `tests/integration_tests/runner/gtest_runner.py --profile '^noctx$'`.
 
 ### mbuf Lifecycle
 
@@ -1884,7 +1884,7 @@ One binary:
 
 Architecture: single global `mtl_init()` for entire run (`st_test_ctx()`). Sessions ephemeral per test.
 
-Key CLI flags: `--p_port`, `--r_port`, `--log_level`, `--level` (all/mandatory), `--pacing_way`, `--rss_mode`, `--tsc`
+Key CLI flags: `--p_port`, `--r_port`, `--port_list`, `--p_sip`, `--lcores`, `--dma_dev`, `--log_level`, `--spr_tuning`, `--nb_rx_desc`, `--list_marks`. Execution modes (`pacing_way`, `iova_mode`, `rss_mode`, etc.) are tested via self-contained `NoCtxTest.init_mode_*` cases.
 
 #### Test Suites
 
@@ -1908,15 +1908,14 @@ Key CLI flags: `--p_port`, `--r_port`, `--log_level`, `--level` (all/mandatory),
 - **FPS accuracy**: Count frames over timed window
 - **Create/free stress**: `create_free_test(base, step, repeat)`
 - **Expected failure**: Invalid params → expect NULL
-- **Level filtering**: `MANDATORY` always runs; `ALL` needs `--level all`
+- **Test markings**: Each integration test declares `api`, `feature`, `checks`, and `summary` via GTest `RecordProperty` (`--list_marks` dumps the full catalog)
 
 #### Noctx Tests (`tests/integration_tests/noctx/`)
 Tests needing isolated `mtl_init`/`mtl_uninit` per test. DPDK EAL cannot
-re-init within one process, so each `NoCtxTest.*` case is run in its own
-`KahawaiTest` subprocess. `noctx/run.sh` enumerates cases via
-`--gtest_list_tests` and loops; the MCP `run_noctx_tests` tool does the same
-(accepts filters that match many cases). Requires 4 ports; `run.sh` waits 20 s
-between processes, `run_pf.sh` and the MCP tools 10 s. What each case proves:
+re-init within one process, so each `NoCtxTest.*` case runs in its own
+`KahawaiTest` subprocess (dispatched automatically by `KahawaiTest` or by
+`tests/integration_tests/runner/gtest_runner.py`). The MCP `run_noctx_tests`
+tool also runs matching cases one process per test. What each case proves:
 `tests/integration_tests/noctx/README.md`.
 
 ### Fuzz Tests (`tests/fuzz/`)

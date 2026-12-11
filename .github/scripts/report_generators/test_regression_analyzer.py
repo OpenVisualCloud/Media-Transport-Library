@@ -2,6 +2,7 @@
 # Copyright(c) 2026 Intel Corporation
 """Unit tests of the nightly report's regression analyzer."""
 
+import sys
 import unittest
 
 from report_generators.regression_analyzer import analyze_regressions
@@ -91,6 +92,218 @@ class AnalyzeRegressionsTest(unittest.TestCase):
         )
         for key in _KEYS:
             self.assertEqual(_names(_run(*cases), _run(*cases), key), [], key)
+
+    def test_gtest_regressions_are_scoped_by_profile(self):
+        def _gtest(cases):
+            return [
+                {
+                    "test_cases": [
+                        {
+                            "platform": "gtest",
+                            "nic": "E810",
+                            "category": "St20p",
+                            "profile": prof,
+                            "test_name": "St20p.digest_1080p_s1",
+                            "result": res,
+                            "log": log,
+                        }
+                        for prof, res, log in cases
+                    ]
+                }
+            ]
+
+        base = _gtest(
+            [("st20p_tsc_pacing", "PASSED", ""), ("st20p_auto_pacing_pa", "PASSED", "")]
+        )
+        cur = _gtest(
+            [
+                ("st20p_tsc_pacing", "PASSED", ""),
+                ("st20p_auto_pacing_pa", "FAILED", "timeout"),
+            ]
+        )
+        rep = analyze_regressions([], cur, [], base)
+        self.assertEqual(
+            [e["test_name"] for e in rep["regressions"]],
+            ["[st20p_auto_pacing_pa] St20p.digest_1080p_s1"],
+        )
+
+    def test_profiled_gtest_matches_legacy_unprofiled_baseline(self):
+        base = [
+            {
+                "test_cases": [
+                    {
+                        "platform": "gtest",
+                        "nic": "E810",
+                        "category": "St20p",
+                        "test_name": "St20p.digest_1080p_s1",
+                        "result": "PASSED",
+                        "log": "",
+                    }
+                ]
+            }
+        ]
+        cur = [
+            {
+                "test_cases": [
+                    {
+                        "platform": "gtest",
+                        "nic": "E810",
+                        "category": "St20p",
+                        "profile": "st2110_20p",
+                        "test_name": "St20p.digest_1080p_s1",
+                        "result": "FAILED",
+                        "log": "AssertionError: drop",
+                    }
+                ]
+            }
+        ]
+        rep = analyze_regressions([], cur, [], base)
+        self.assertEqual(
+            [e["test_name"] for e in rep["regressions"]],
+            ["[st2110_20p] St20p.digest_1080p_s1"],
+        )
+        self.assertEqual(rep["coverage"]["common"], 1)
+
+    def test_legacy_unprofiled_baseline_coverage_does_not_underflow(self):
+        base = [
+            {
+                "test_cases": [
+                    {
+                        "platform": "gtest",
+                        "nic": "E810",
+                        "category": "St20p",
+                        "test_name": "St20p.digest_1080p_s1",
+                        "result": "PASSED",
+                        "log": "",
+                    }
+                ]
+            }
+        ]
+        cur = [
+            {
+                "test_cases": [
+                    {
+                        "platform": "gtest",
+                        "nic": "E810",
+                        "category": "St20p",
+                        "profile": "st2110_20p",
+                        "test_name": "St20p.digest_1080p_s1",
+                        "result": "PASSED",
+                        "log": "",
+                    },
+                    {
+                        "platform": "gtest",
+                        "nic": "E810",
+                        "category": "St20p",
+                        "profile": "st20p_kernel_loopback",
+                        "test_name": "St20p.digest_1080p_s1",
+                        "result": "PASSED",
+                        "log": "",
+                    },
+                ]
+            }
+        ]
+        rep = analyze_regressions([], cur, [], base)
+        cov = rep["coverage"]
+        self.assertEqual(cov["baseline_total"], 1)
+        self.assertEqual(cov["current_total"], 2)
+        self.assertEqual(cov["common"], 2)
+        self.assertEqual(cov["only_in_current"], 0)
+        self.assertEqual(cov["only_in_baseline"], 0)
+
+    def test_n_a_is_never_a_regression_or_lost_coverage(self):
+        current = _run(("t", "N/A", "n/a: needs dma: none"))
+        for base in ("PASSED", "FAILED", "SKIPPED"):
+            with self.subTest(base=base):
+                for key in _KEYS:
+                    self.assertEqual(_names(current, _run(("t", base, "")), key), [])
+
+    def test_a_vanished_n_a_test_is_no_lost_coverage(self):
+        rep = analyze_regressions([], [], _run(("t", "N/A", "")), [])
+        self.assertEqual(rep["lost_coverage"], [])
+
+    def test_an_n_a_test_that_starts_failing_is_reported(self):
+        current = _run(("t", "FAILED", "AssertionError: x"))
+        self.assertEqual(_names(current, _run(("t", "N/A", "")), "now_failing"), ["t"])
+
+    def test_missing_baseline_test_fails_closed_as_lost_coverage(self):
+        # Baseline PASSED against empty current run (e.g. crashed/missing shard)
+        base = _run(("t_pass", "PASSED", ""), ("t_skip", "SKIPPED", ""))
+        rep = analyze_regressions([], [], base, [])
+        self.assertEqual(
+            [e["test_name"] for e in rep["lost_coverage"]],
+            ["t_pass"],
+        )
+        self.assertEqual(rep["lost_coverage"][0]["current_result"], "MISSING")
+        self.assertEqual(rep["coverage"]["only_in_baseline"], 2)
+
+    def test_combine_all_reports_fails_closed_on_missing_or_empty_shard(self):
+        import importlib.util
+        import tempfile
+        from pathlib import Path
+
+        mod_path = Path(__file__).resolve().parents[1] / "combine_all_reports.py"
+        spec = importlib.util.spec_from_file_location("combine_all_reports", mod_path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        with tempfile.TemporaryDirectory() as td:
+            gdir = Path(td)
+            # Shard 1 has valid records; shard 2 is empty; shard 3 is missing
+            row = (
+                '{"case":"St20p.a","profile":"st2110_20p","nic":"E810",'
+                '"host":"h","result":"passed","duration_ms":10,"message":""}\n'
+            )
+            (gdir / "nightly-gtest-report-e810-pr_core.jsonl").write_text(
+                row,
+                encoding="utf-8",
+            )
+            (gdir / "nightly-gtest-report-e810-core_misc.jsonl").write_text(
+                "", encoding="utf-8"
+            )
+            merged, errs = mod.collect_gtest_reports(
+                gdir, expected_shards=["e810-pr_core", "e810-core_misc", "e810-noctx"]
+            )
+            self.assertEqual(
+                len(errs), 3
+            )  # empty file + 2 expected shards without data
+            shard_rows = [r for r in merged if r["category"] == "Shard"]
+            self.assertEqual(len(shard_rows), 1)
+            self.assertEqual(shard_rows[0]["failed"], 3)
+
+    @unittest.skipIf(sys.platform == "win32", "The shell test uses a POSIX stub")
+    def test_combine_all_uploads_the_reports_of_a_failed_combine(self):
+        import os
+        import shutil
+        import subprocess  # nosec B404 # Fixed test command, no shell interpolation
+        import tempfile
+        from pathlib import Path
+
+        script = Path(__file__).resolve().parents[1] / "ci" / "report" / "reports.sh"
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            copy = root / ".github" / "scripts" / "ci" / "report" / "reports.sh"
+            copy.parent.mkdir(parents=True)
+            shutil.copy(script, copy)
+            fake = root / "bin" / "python3"
+            fake.parent.mkdir()
+            fake.write_text(
+                "#!/bin/sh\ntouch combined_nightly_report.html\nexit 1\n",
+                encoding="utf-8",
+            )
+            fake.chmod(0o755)
+            out = root / "github_output"
+            out.write_text("", encoding="utf-8")
+            env = dict(os.environ, PATH=f"{fake.parent}:{os.environ['PATH']}")
+            env["GITHUB_OUTPUT"] = str(out)
+            for kind in ("PYTEST", "GTEST"):
+                for field in ("RUN_ID", "RUN_DATE", "RUN_NUMBER", "BRANCH", "RUN_URL"):
+                    env[f"{kind}_{field}"] = "1"
+            rc = subprocess.run(
+                ["bash", str(copy), "combine-all"], env=env, capture_output=True
+            ).returncode
+            self.assertEqual(rc, 1)
+            self.assertIn("reports_generated=true", out.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
