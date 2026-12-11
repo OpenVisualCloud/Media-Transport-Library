@@ -297,16 +297,23 @@ struct mt_ptp_impl {
   int64_t stat_path_delay_max;
   int32_t stat_path_delay_cnt;
   int64_t stat_path_delay_sum;
-  int32_t stat_rx_sync_err;
-  int32_t stat_tx_sync_err;
   int32_t stat_result_err;
   int32_t stat_sync_timeout_err;
-  int32_t stat_t3_sequence_id_mismatch;
   int32_t stat_sync_cnt;
   int32_t stat_t2_t1_delta_calibrate;
   int32_t stat_t4_t3_delta_calibrate;
   int32_t stat_t3_timeout;
   uint16_t stat_sync_keep;
+  /* written on the data path, read and cleared by the stat thread */
+  _Atomic uint32_t stat_rx_sync_err;
+  _Atomic uint32_t stat_tx_sync_err;
+  _Atomic uint32_t stat_t3_sequence_id_mismatch;
+  _Atomic uint32_t stat_t2_t1_delta_reset;
+  _Atomic uint32_t stat_t4_t3_delta_reset;
+  _Atomic uint32_t stat_unknown_msg;
+  _Atomic uint32_t stat_phc_read_err;
+  _Atomic uint32_t stat_phc_adjust_err;
+  _Atomic uint32_t stat_phc2sys_err;
 };
 
 /* used for cni sys queue */

@@ -21,6 +21,7 @@
 
 #define UT_DMA_AUTO_PROBES_MAX (64)
 #define UT_DMA_AUTO_ROOT_MAX (64)
+#define UT_DMA_DEVS_MAX (16)
 
 struct ut_dma_auto_ctx {
   struct mtl_main_impl impl;
@@ -31,6 +32,9 @@ struct ut_dma_auto_ctx {
   int probe_ret[UT_DMA_AUTO_PROBES_MAX];
   int probe_dmadevs[UT_DMA_AUTO_PROBES_MAX];
   char probe_bdf[UT_DMA_AUTO_PROBES_MAX][NAME_MAX + 1];
+  int nb_fake_dmadev;
+  char fake_dmadev_name[UT_DMA_DEVS_MAX][NAME_MAX + 1];
+  int16_t fake_dmadev_numa[UT_DMA_DEVS_MAX];
 };
 
 static struct ut_dma_auto_ctx* ut_active_ctx;
@@ -39,12 +43,18 @@ static char ut_dma_pci_dir[UT_DMA_AUTO_ROOT_MAX] = "/sys/bus/pci/devices";
 
 static int ut_rte_dev_probe(const char* devargs);
 static uint16_t ut_rte_dma_count_avail(void);
+static int16_t ut_rte_dma_next_dev(int16_t start_dev_id);
+static int ut_rte_dma_info_get(int16_t dev_id, struct rte_dma_info* dev_info);
 
 #define MT_DMA_PCI_DEVICES_DIR ut_dma_pci_dir
 #define rte_dev_probe ut_rte_dev_probe
 #define rte_dma_count_avail ut_rte_dma_count_avail
+#define rte_dma_next_dev ut_rte_dma_next_dev
+#define rte_dma_info_get ut_rte_dma_info_get
 #include "mt_dma.c"
 #include "mt_dma_auto.c"
+#undef rte_dma_info_get
+#undef rte_dma_next_dev
 #undef rte_dma_count_avail
 #undef rte_dev_probe
 
@@ -62,6 +72,25 @@ static int ut_rte_dev_probe(const char* devargs) {
 static uint16_t ut_rte_dma_count_avail(void) {
   if (!ut_active_ctx) return rte_dma_count_avail();
   return ut_active_ctx->nb_dmadev;
+}
+
+/* The DMA devices of ut_dma_auto_add_dmadev(), else the real ones */
+static int16_t ut_rte_dma_next_dev(int16_t start_dev_id) {
+  struct ut_dma_auto_ctx* ctx = ut_active_ctx;
+
+  if (!ctx || !ctx->nb_fake_dmadev) return rte_dma_next_dev(start_dev_id);
+  if (start_dev_id >= ctx->nb_fake_dmadev) return -1;
+  return start_dev_id;
+}
+
+static int ut_rte_dma_info_get(int16_t dev_id, struct rte_dma_info* dev_info) {
+  struct ut_dma_auto_ctx* ctx = ut_active_ctx;
+
+  if (!ctx || !ctx->nb_fake_dmadev) return rte_dma_info_get(dev_id, dev_info);
+  memset(dev_info, 0, sizeof(*dev_info));
+  dev_info->dev_name = ctx->fake_dmadev_name[dev_id];
+  dev_info->numa_node = ctx->fake_dmadev_numa[dev_id];
+  return 0;
 }
 
 static int ut_write_val(const char* dir, const char* attr, const char* fmt, long val) {
@@ -167,4 +196,21 @@ int ut_dma_auto_nb_probes(ut_dma_auto_ctx* ctx) {
 
 const char* ut_dma_auto_probe_bdf(ut_dma_auto_ctx* ctx, int call) {
   return ctx->probe_bdf[call];
+}
+
+int ut_dma_auto_add_dmadev(ut_dma_auto_ctx* ctx, const char* name, int numa_node) {
+  if (ctx->nb_fake_dmadev >= UT_DMA_DEVS_MAX) return -ENOSPC;
+  int id = ctx->nb_fake_dmadev++;
+  (void)snprintf(ctx->fake_dmadev_name[id], sizeof(ctx->fake_dmadev_name[id]), "%s",
+                 name);
+  ctx->fake_dmadev_numa[id] = (int16_t)numa_node;
+  return 0;
+}
+
+int ut_dma_auto_nb_dma_dev(ut_dma_auto_ctx* ctx) {
+  return mt_get_dma_mgr(&ctx->impl)->num_dma_dev;
+}
+
+int ut_dma_auto_dma_dev_socket(ut_dma_auto_ctx* ctx, int idx) {
+  return mt_get_dma_mgr(&ctx->impl)->devs[idx].soc_id;
 }

@@ -215,8 +215,7 @@ static inline void rx_video_set_sch(struct st_rx_video_session_impl* s,
     s->st20_handle->sch = sch;
 }
 
-static int rx_video_migrate_to(struct mtl_main_impl* impl,
-                               struct st_rx_video_session_impl* s,
+static int rx_video_migrate_to(struct st_rx_video_session_impl* s,
                                struct mtl_sch_impl* from_sch,
                                struct mtl_sch_impl* to_sch) {
   struct st_rx_video_sessions_mgr* to_rx_mgr = &to_sch->rx_video_mgr;
@@ -233,6 +232,13 @@ static int rx_video_migrate_to(struct mtl_main_impl* impl,
     mt_pthread_mutex_unlock(&to_sch->rx_video_mgr_mutex);
     return -EIO;
   }
+  /* auto-detect can attach a DMA lender after the caller's check */
+  if (!rx_video_session_can_migrate(s)) {
+    rx_video_session_put(from_rx_mgr, from_idx);
+    mt_pthread_mutex_unlock(&from_sch->rx_video_mgr_mutex);
+    mt_pthread_mutex_unlock(&to_sch->rx_video_mgr_mutex);
+    return -EBUSY;
+  }
   int i;
   /* find one empty slot in the new sch */
   for (i = 0; i < ST_SCH_MAX_RX_VIDEO_SESSIONS; i++) {
@@ -240,7 +246,7 @@ static int rx_video_migrate_to(struct mtl_main_impl* impl,
     /* remove from old sch */
     from_rx_mgr->sessions[from_idx] = NULL;
     /* migrate resource */
-    st_rx_video_session_migrate(impl, to_rx_mgr, s, i);
+    st_rx_video_session_migrate(to_rx_mgr, s, i);
     /* link to new sch */
     to_rx_mgr->sessions[i] = s;
     to_rx_mgr->max_idx = RTE_MAX(to_rx_mgr->max_idx, i + 1);
@@ -306,7 +312,7 @@ static int admin_rx_video_migrate(struct mtl_main_impl* impl, bool* migrated) {
   st_rx_video_sessions_sch_init(impl, to_sch); /* ensure video sch context */
   mt_pthread_mutex_unlock(&to_sch->rx_video_mgr_mutex);
 
-  ret = rx_video_migrate_to(impl, busy_s, from_sch, to_sch);
+  ret = rx_video_migrate_to(busy_s, from_sch, to_sch);
   if (ret < 0) {
     err("%s, session(%d,%d) migrate fail\n", __func__, from_sch->idx, busy_s->idx);
     mt_sch_put(to_sch, quota_mbs); /* put back new sch */

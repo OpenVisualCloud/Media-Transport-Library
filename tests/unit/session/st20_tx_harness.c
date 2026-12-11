@@ -6431,3 +6431,35 @@ out:
   s->st20_frames = NULL;
   return ret;
 }
+
+int ut_admin_rx_migrate_dma_lender(bool* stayed) {
+  struct mtl_sch_impl* sch = calloc(2, sizeof(*sch));
+  struct st_rx_video_session_impl* s = calloc(1, sizeof(*s));
+  struct st_rx_video_session_handle_impl* handle = calloc(1, sizeof(*handle));
+  int lender;
+
+  if (!sch || !s || !handle) {
+    free(sch);
+    free(s);
+    free(handle);
+    return -ENOMEM;
+  }
+  for (int i = 0; i < 2; i++) {
+    sch[i].idx = i;
+    sch[i].rx_video_mgr.idx = i;
+    mt_pthread_mutex_init(&sch[i].rx_video_mgr_mutex, NULL);
+  }
+  s->st20_handle = handle;
+  s->dma_dev = (struct mtl_dma_lender_dev*)&lender;
+  sch[0].rx_video_mgr.sessions[0] = s;
+  sch[0].rx_video_mgr.max_idx = 1;
+
+  int ret = rx_video_migrate_to(s, &sch[0], &sch[1]);
+  *stayed = sch[0].rx_video_mgr.sessions[0] == s && !sch[1].rx_video_mgr.sessions[0];
+
+  for (int i = 0; i < 2; i++) mt_pthread_mutex_destroy(&sch[i].rx_video_mgr_mutex);
+  free(handle);
+  free(s);
+  free(sch);
+  return ret;
+}

@@ -61,12 +61,39 @@ void rx_video_session_cal_cpu_busy(struct mtl_sch_impl* sch,
   }
 }
 
+struct rv_stat_dump {
+  int m_idx;
+  int idx;
+  char ops_name[ST_MAX_NAME_LEN];
+  double time_sec;
+  int frames_received;
+  struct st20_rx_user_stats us;
+  struct st20_rx_user_stats snap;
+  double cpu_busy_score;
+  int num_port;
+  bool interlaced;
+  uint64_t pkts_pool_empty;
+  uint32_t framebuff_used;
+  uint32_t framebuff_cnt;
+  char sustained[32];
+  bool dma;
+  double dma_busy_score;
+  uint64_t dma_flush_timeouts;
+  uint32_t tp_untrusted_pkts;
+  bool tp_stat;
+  struct st_rv_tp_stat tp_stats[MTL_SESSION_PORT_MAX];
+  struct mt_stat_u64 stat_time;
+  uint32_t max_notify_frame_us;
+};
+
 /* fps, packets and throughput over time_sec */
-static void rv_stat_log_rate(struct st_rx_video_session_impl* s, int m_idx,
-                             double time_sec, int frames_received) {
-  int idx = s->idx;
-  struct st20_rx_user_stats* us = &s->port_user_stats;
-  struct st20_rx_user_stats* snap = &s->stat_snapshot;
+static void rv_stat_log_rate(const struct rv_stat_dump* dump) {
+  int m_idx = dump->m_idx;
+  int idx = dump->idx;
+  double time_sec = dump->time_sec;
+  int frames_received = dump->frames_received;
+  const struct st20_rx_user_stats* us = &dump->us;
+  const struct st20_rx_user_stats* snap = &dump->snap;
   double framerate = frames_received / time_sec;
   uint64_t pkts_received =
       us->common.stat_pkts_received - snap->common.stat_pkts_received;
@@ -89,18 +116,18 @@ static void rv_stat_log_rate(struct st_rx_video_session_impl* s, int m_idx,
     }
   }
   notice("RX_VIDEO_SESSION(%d,%d:%s): fps %f frames %d pkts %" PRIu64 "%s\n", m_idx, idx,
-         s->ops_name, framerate, frames_received, pkts_received, extra_info);
+         dump->ops_name, framerate, frames_received, pkts_received, extra_info);
 
   notice("RX_VIDEO_SESSION(%d,%d): throughput %f Mb/s, cpu busy %f\n", m_idx, idx,
-         (double)bytes_received * 8 / time_sec / MTL_STAT_M_UNIT, s->stat_cpu_busy_score);
+         (double)bytes_received * 8 / time_sec / MTL_STAT_M_UNIT, dump->cpu_busy_score);
 }
 
 /* incomplete frames and the packets dropped for their index, offset or slot */
-static void rv_stat_log_drops(struct st_rx_video_session_impl* s, int m_idx,
-                              bool backpressure) {
-  int idx = s->idx;
-  struct st20_rx_user_stats* us = &s->port_user_stats;
-  struct st20_rx_user_stats* snap = &s->stat_snapshot;
+static void rv_stat_log_drops(const struct rv_stat_dump* dump, bool backpressure) {
+  int m_idx = dump->m_idx;
+  int idx = dump->idx;
+  const struct st20_rx_user_stats* us = &dump->us;
+  const struct st20_rx_user_stats* snap = &dump->snap;
   uint64_t d;
 
   d = us->stat_frames_incomplete - snap->stat_frames_incomplete;
@@ -140,10 +167,11 @@ static void rv_stat_log_drops(struct st_rx_video_session_impl* s, int m_idx,
 }
 
 /* per port arrivals and loss, and what redundancy saved */
-static void rv_stat_log_ports(struct st_rx_video_session_impl* s, int m_idx) {
-  int idx = s->idx;
-  struct st20_rx_user_stats* us = &s->port_user_stats;
-  struct st20_rx_user_stats* snap = &s->stat_snapshot;
+static void rv_stat_log_ports(const struct rv_stat_dump* dump) {
+  int m_idx = dump->m_idx;
+  int idx = dump->idx;
+  const struct st20_rx_user_stats* us = &dump->us;
+  const struct st20_rx_user_stats* snap = &dump->snap;
   uint64_t d;
 
   /* Per-port arrival line: port-balance visible at a glance.
@@ -151,7 +179,7 @@ static void rv_stat_log_ports(struct st_rx_video_session_impl* s, int m_idx) {
    * pkts).  frames_partial[] counts frames that needed the other port
    * to fill the gap.  Both incremented per side regardless of the other.
    */
-  if (s->ops.num_port > 1) {
+  if (dump->num_port > 1) {
     uint64_t port_pkts_p = us->common.port[MTL_SESSION_PORT_P].packets -
                            snap->common.port[MTL_SESSION_PORT_P].packets;
     uint64_t port_pkts_r = us->common.port[MTL_SESSION_PORT_R].packets -
@@ -182,7 +210,7 @@ static void rv_stat_log_ports(struct st_rx_video_session_impl* s, int m_idx) {
                    snap->common.port[MTL_SESSION_PORT_P].lost_packets;
     uint64_t d_r = us->common.port[MTL_SESSION_PORT_R].lost_packets -
                    snap->common.port[MTL_SESSION_PORT_R].lost_packets;
-    if (s->ops.num_port > 1) {
+    if (dump->num_port > 1) {
       double pct_p =
           port_pkts_p ? 100.0 * (double)d_p / (double)(port_pkts_p + d_p) : 0.0;
       double pct_r =
@@ -206,10 +234,11 @@ static void rv_stat_log_ports(struct st_rx_video_session_impl* s, int m_idx) {
 }
 
 /* packets dropped for their header or length, and the pkt lcore ring fallback */
-static void rv_stat_log_hdr_drops(struct st_rx_video_session_impl* s, int m_idx) {
-  int idx = s->idx;
-  struct st20_rx_user_stats* us = &s->port_user_stats;
-  struct st20_rx_user_stats* snap = &s->stat_snapshot;
+static void rv_stat_log_hdr_drops(const struct rv_stat_dump* dump) {
+  int m_idx = dump->m_idx;
+  int idx = dump->idx;
+  const struct st20_rx_user_stats* us = &dump->us;
+  const struct st20_rx_user_stats* snap = &dump->snap;
   uint64_t d;
 
   d = us->common.stat_pkts_wrong_pt_dropped - snap->common.stat_pkts_wrong_pt_dropped;
@@ -239,27 +268,21 @@ static void rv_stat_log_hdr_drops(struct st_rx_video_session_impl* s, int m_idx)
   }
 }
 
-static void rv_stat_log_dma(struct st_rx_video_session_impl* s, int m_idx) {
-  int idx = s->idx;
-  struct st20_rx_user_stats* us = &s->port_user_stats;
-  struct st20_rx_user_stats* snap = &s->stat_snapshot;
+static void rv_stat_log_dma(const struct rv_stat_dump* dump) {
+  if (!dump->dma) return;
 
-  if (!s->dma_dev) return;
-
-  uint64_t d = us->stat_pkts_dma - snap->stat_pkts_dma;
-  uint64_t d_flush_timeouts =
-      s->stat_dma_flush_timeouts - s->stat_dma_flush_timeouts_snap;
+  uint64_t d = dump->us.stat_pkts_dma - dump->snap.stat_pkts_dma;
   notice("RX_VIDEO_SESSION(%d,%d): pkts %" PRIu64
          " by dma copy, dma busy %f, flush timeouts %" PRIu64 "\n",
-         m_idx, idx, d, s->dma_busy_score, d_flush_timeouts);
-  s->stat_dma_flush_timeouts_snap = s->stat_dma_flush_timeouts;
+         dump->m_idx, dump->idx, d, dump->dma_busy_score, dump->dma_flush_timeouts);
 }
 
 /* slices, segments, header split and vsync */
-static void rv_stat_log_paths(struct st_rx_video_session_impl* s, int m_idx) {
-  int idx = s->idx;
-  struct st20_rx_user_stats* us = &s->port_user_stats;
-  struct st20_rx_user_stats* snap = &s->stat_snapshot;
+static void rv_stat_log_paths(const struct rv_stat_dump* dump) {
+  int m_idx = dump->m_idx;
+  int idx = dump->idx;
+  const struct st20_rx_user_stats* us = &dump->us;
+  const struct st20_rx_user_stats* snap = &dump->snap;
   uint64_t d;
 
   d = us->stat_pkts_slice_fail - snap->stat_pkts_slice_fail;
@@ -301,12 +324,12 @@ static void rv_stat_log_paths(struct st_rx_video_session_impl* s, int m_idx) {
 }
 
 /* frames the pool or the app could not give, and the back-pressure behind them */
-static void rv_stat_log_frames(struct st_rx_video_session_impl* s, int m_idx,
-                               bool backpressure, uint64_t d_slot_get_frame_fail,
-                               uint64_t d_pool_empty) {
-  int idx = s->idx;
-  struct st20_rx_user_stats* us = &s->port_user_stats;
-  struct st20_rx_user_stats* snap = &s->stat_snapshot;
+static void rv_stat_log_frames(const struct rv_stat_dump* dump, bool backpressure,
+                               uint64_t d_slot_get_frame_fail) {
+  int m_idx = dump->m_idx;
+  int idx = dump->idx;
+  const struct st20_rx_user_stats* us = &dump->us;
+  const struct st20_rx_user_stats* snap = &dump->snap;
   uint64_t d;
 
   d = us->stat_slot_get_frame_fail - snap->stat_slot_get_frame_fail;
@@ -322,25 +345,17 @@ static void rv_stat_log_frames(struct st_rx_video_session_impl* s, int m_idx,
     }
   }
   if (backpressure) {
-    uint32_t framebuff_used = 0;
-    for (int i = 0; i < s->st20_frames_cnt; i++) {
-      if (rte_atomic32_read(&s->st20_frames[i].refcnt) > 0) framebuff_used++;
-    }
-    uint32_t total = (uint32_t)s->st20_frames_cnt;
-    uint32_t free_cnt = (total > framebuff_used) ? (total - framebuff_used) : 0;
-    char sustained[32];
-    st_rx_backpressure_arm(&s->stat_consecutive_busy_intervals, sustained,
-                           sizeof(sustained));
+    uint32_t total = dump->framebuff_cnt;
+    uint32_t free_cnt =
+        (total > dump->framebuff_used) ? (total - dump->framebuff_used) : 0;
     warn(
         "RX_VIDEO_SESSION(%d,%d): back-pressure: framebuff pool empty (%u/%u free), "
         "dropped %" PRIu64 " frames / %" PRIu64
         " pkts in interval; raise framebuff_cnt or drain via "
         "st20_rx_put_framebuff%s\n",
-        m_idx, idx, free_cnt, total, d_slot_get_frame_fail, d_pool_empty, sustained);
-  } else {
-    st_rx_backpressure_reset(&s->stat_consecutive_busy_intervals);
+        m_idx, idx, free_cnt, total, d_slot_get_frame_fail, dump->pkts_pool_empty,
+        dump->sustained);
   }
-  s->stat_pkts_pool_empty_snap = s->stat_pkts_pool_empty;
   d = us->stat_slot_query_ext_fail - snap->stat_slot_query_ext_fail;
   if (d) {
     notice("RX_VIDEO_SESSION(%d,%d): slot query ext fail %" PRIu64 "\n", m_idx, idx, d);
@@ -348,10 +363,11 @@ static void rv_stat_log_frames(struct st_rx_video_session_impl* s, int m_idx,
 }
 
 /* simulated loss, user meta, retransmits, fields, st22 boxes and bursts */
-static void rv_stat_log_features(struct st_rx_video_session_impl* s, int m_idx) {
-  int idx = s->idx;
-  struct st20_rx_user_stats* us = &s->port_user_stats;
-  struct st20_rx_user_stats* snap = &s->stat_snapshot;
+static void rv_stat_log_features(const struct rv_stat_dump* dump) {
+  int m_idx = dump->m_idx;
+  int idx = dump->idx;
+  const struct st20_rx_user_stats* us = &dump->us;
+  const struct st20_rx_user_stats* snap = &dump->snap;
   uint64_t d;
 
   d = us->stat_pkts_simulate_loss - snap->stat_pkts_simulate_loss;
@@ -368,7 +384,7 @@ static void rv_stat_log_features(struct st_rx_video_session_impl* s, int m_idx) 
   if (d) {
     notice("RX_VIDEO_SESSION(%d,%d): retransmit pkts %" PRIu64 "\n", m_idx, idx, d);
   }
-  if (s->ops.interlaced) {
+  if (dump->interlaced) {
     uint64_t d_first = us->stat_interlace_first_field - snap->stat_interlace_first_field;
     uint64_t d_second =
         us->stat_interlace_second_field - snap->stat_interlace_second_field;
@@ -391,82 +407,130 @@ static void rv_stat_log_features(struct st_rx_video_session_impl* s, int m_idx) 
 }
 
 /* the timing parser, the tasklet time and the app's frame callback time */
-static void rv_stat_log_time(struct st_rx_video_session_impl* s, int m_idx) {
-  int idx = s->idx;
-  struct st_rx_video_tp* tp = s->tp;
+static void rv_stat_log_time(const struct rv_stat_dump* dump) {
+  int m_idx = dump->m_idx;
+  int idx = dump->idx;
 
-  if (tp && tp->stat_untrusted_pkts) {
+  if (dump->tp_untrusted_pkts) {
     info("%s(%d), untrusted %u pkts time for timing parser\n", __func__, idx,
-         tp->stat_untrusted_pkts);
-    tp->stat_untrusted_pkts = 0;
+         dump->tp_untrusted_pkts);
   }
-  if (s->enable_timing_parser_stat) rv_tp_stat(s);
+  if (dump->tp_stat) rv_tp_stat(idx, dump->num_port, dump->tp_stats);
 
-  struct mt_stat_u64* stat_time = &s->stat_time;
+  const struct mt_stat_u64* stat_time = &dump->stat_time;
   if (stat_time->cnt) {
     uint64_t avg_ns = stat_time->sum / stat_time->cnt;
     notice("RX_VIDEO_SESSION(%d,%d): tasklet time avg %.2fus max %.2fus min %.2fus\n",
            m_idx, idx, (float)avg_ns / NS_PER_US, (float)stat_time->max / NS_PER_US,
            (float)stat_time->min / NS_PER_US);
-    mt_stat_u64_init(stat_time);
   }
-  if (s->stat_max_notify_frame_us > 8) {
+  if (dump->max_notify_frame_us > 8) {
     notice("RX_VIDEO_SESSION(%d,%d): notify frame max %uus\n", m_idx, idx,
-           s->stat_max_notify_frame_us);
+           dump->max_notify_frame_us);
   }
-  s->stat_max_notify_frame_us = 0;
 }
 
-/* logs the session's stats of the period since the last call, then snaps them */
-void rv_stat(struct st_rx_video_sessions_mgr* mgr, struct st_rx_video_session_impl* s) {
-  int m_idx = mgr->idx;
+/* runs under the session spinlock that the tasklets try_get: copy and reset, no log */
+static void rv_stat_collect(struct st_rx_video_sessions_mgr* mgr,
+                            struct st_rx_video_session_impl* s, struct rv_stat_dump* d) {
   uint64_t cur_time_ns = mt_get_monotonic_time();
-  double time_sec = (double)(cur_time_ns - s->stat_last_time) / NS_PER_S;
-  int frames_received = rte_atomic32_read(&s->stat_frames_received);
-  struct st20_rx_user_stats* us = &s->port_user_stats;
-  struct st20_rx_user_stats* snap = &s->stat_snapshot;
 
-  rte_atomic32_set(&s->stat_frames_received, 0);
-  rv_stat_log_rate(s, m_idx, time_sec, frames_received);
+  d->m_idx = mgr->idx;
+  d->idx = s->idx;
+  memcpy(d->ops_name, s->ops_name, sizeof(d->ops_name));
+  d->time_sec = (double)(cur_time_ns - s->stat_last_time) / NS_PER_S;
   s->stat_last_time = cur_time_ns;
+  d->frames_received = rte_atomic32_read(&s->stat_frames_received);
+  rte_atomic32_set(&s->stat_frames_received, 0);
 
-  /* Back-pressure detector: stat_pkts_pool_empty isolates the consumer
-   * back-pressure cause (rv_frames_get() pool exhaustion) from the wider
-   * stat_pkts_no_slot which also bumps on past-ts and DMA-busy paths. */
-  uint64_t d_slot_get_frame_fail =
-      us->stat_slot_get_frame_fail - snap->stat_slot_get_frame_fail;
-  uint64_t d_pool_empty = s->stat_pkts_pool_empty - s->stat_pkts_pool_empty_snap;
-  bool backpressure = (d_pool_empty > 0);
-  rv_stat_log_drops(s, m_idx, backpressure);
-  rv_stat_log_ports(s, m_idx);
-  rv_stat_log_hdr_drops(s, m_idx);
-  rv_stat_log_dma(s, m_idx);
-  rv_stat_log_paths(s, m_idx);
-  rv_stat_log_frames(s, m_idx, backpressure, d_slot_get_frame_fail, d_pool_empty);
-  rv_stat_log_features(s, m_idx);
-  memcpy(snap, us, sizeof(*snap));
-  rv_stat_log_time(s, m_idx);
+  d->us = s->port_user_stats;
+  d->snap = s->stat_snapshot;
+  s->stat_snapshot = s->port_user_stats;
+
+  d->cpu_busy_score = s->stat_cpu_busy_score;
+  d->num_port = s->ops.num_port;
+  d->interlaced = s->ops.interlaced;
+
+  /* pool_empty isolates the consumer back-pressure from the wider pkts_no_slot */
+  d->pkts_pool_empty = s->stat_pkts_pool_empty - s->stat_pkts_pool_empty_snap;
+  s->stat_pkts_pool_empty_snap = s->stat_pkts_pool_empty;
+  d->framebuff_used = 0;
+  d->framebuff_cnt = (uint32_t)s->st20_frames_cnt;
+  d->sustained[0] = '\0';
+  if (d->pkts_pool_empty) {
+    for (int i = 0; i < s->st20_frames_cnt; i++) {
+      if (rte_atomic32_read(&s->st20_frames[i].refcnt) > 0) d->framebuff_used++;
+    }
+    st_rx_backpressure_arm(&s->stat_consecutive_busy_intervals, d->sustained,
+                           sizeof(d->sustained));
+  } else {
+    st_rx_backpressure_reset(&s->stat_consecutive_busy_intervals);
+  }
+
+  d->dma = s->dma_dev != NULL;
+  d->dma_busy_score = s->dma_busy_score;
+  d->dma_flush_timeouts = s->stat_dma_flush_timeouts - s->stat_dma_flush_timeouts_snap;
+  s->stat_dma_flush_timeouts_snap = s->stat_dma_flush_timeouts;
+
+  d->tp_untrusted_pkts = 0;
+  if (s->tp) {
+    d->tp_untrusted_pkts = s->tp->stat_untrusted_pkts;
+    s->tp->stat_untrusted_pkts = 0;
+  }
+  d->tp_stat = s->enable_timing_parser_stat && s->tp;
+  if (d->tp_stat) rv_tp_stat_collect(s, d->tp_stats);
+
+  d->stat_time = s->stat_time;
+  mt_stat_u64_init(&s->stat_time);
+  d->max_notify_frame_us = s->stat_max_notify_frame_us;
+  s->stat_max_notify_frame_us = 0;
 
   for (int s_port = 0; s_port < s->ops.num_port; s_port++) {
     struct mt_rx_pcap* pcap = &s->pcap[s_port];
     if (pcap->pcap) {
-      MT_USDT_ST20_RX_PCAP_DUMP(m_idx, s->idx, s_port, pcap->file_name,
+      MT_USDT_ST20_RX_PCAP_DUMP(d->m_idx, d->idx, s_port, pcap->file_name,
                                 pcap->dumped_pkts);
     }
   }
 }
 
+static void rv_stat_log(const struct rv_stat_dump* dump) {
+  uint64_t d_slot_get_frame_fail =
+      dump->us.stat_slot_get_frame_fail - dump->snap.stat_slot_get_frame_fail;
+  bool backpressure = dump->pkts_pool_empty > 0;
+
+  rv_stat_log_rate(dump);
+  rv_stat_log_drops(dump, backpressure);
+  rv_stat_log_ports(dump);
+  rv_stat_log_hdr_drops(dump);
+  rv_stat_log_dma(dump);
+  rv_stat_log_paths(dump);
+  rv_stat_log_frames(dump, backpressure, d_slot_get_frame_fail);
+  rv_stat_log_features(dump);
+  rv_stat_log_time(dump);
+}
+
+/* logs the session's stats of the period since the last call, then snaps them */
+void rv_stat(struct st_rx_video_sessions_mgr* mgr, struct st_rx_video_session_impl* s) {
+  struct rv_stat_dump dump;
+
+  rv_stat_collect(mgr, s, &dump);
+  rv_stat_log(&dump);
+}
+
 int rv_sessions_stat(void* priv) {
   struct st_rx_video_sessions_mgr* mgr = priv;
   struct st_rx_video_session_impl* s;
+  struct rv_stat_dump dump;
 
   if (!mgr) return -EINVAL;
 
   for (int j = 0; j < mgr->max_idx; j++) {
     s = rx_video_session_get_timeout(mgr, j, ST_SESSION_STAT_TIMEOUT_US);
     if (!s) continue;
-    rv_stat(mgr, s);
+    rv_stat_collect(mgr, s, &dump);
     rx_video_session_put(mgr, j);
+    rv_stat_log(&dump);
   }
 
   return 0;

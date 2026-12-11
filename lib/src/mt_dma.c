@@ -539,14 +539,25 @@ int mt_dma_init(struct mtl_main_impl* impl) {
   idx = 0;
   RTE_DMA_FOREACH_DEV(dev_id) {
     rte_dma_info_get(dev_id, &dev_info);
-    if (!mt_is_valid_socket(impl, dev_info.numa_node)) continue;
+    int soc_id = dev_info.numa_node;
+    if (soc_id == SOCKET_ID_ANY) {
+      soc_id = mt_socket_id(impl, MTL_PORT_P);
+      info("%s, dma dev %s has no numa node, use socket %d of port 0\n", __func__,
+           dev_info.dev_name, soc_id);
+    }
+    if (!mt_is_valid_socket(impl, soc_id)) {
+      warn("%s, skip dma dev %s, no port on its numa %d\n", __func__, dev_info.dev_name,
+           soc_id);
+      continue;
+    }
     if (idx >= MTL_DMA_DEV_MAX) {
-      warn("%s, max DMA dev %d reached, skip remaining\n", __func__, MTL_DMA_DEV_MAX);
+      warn("%s, max DMA dev %d reached, skip %s and the remaining\n", __func__,
+           MTL_DMA_DEV_MAX, dev_info.dev_name);
       break;
     }
     dev = &mgr->devs[idx];
     dev->dev_id = dev_id;
-    dev->soc_id = dev_info.numa_node;
+    dev->soc_id = soc_id;
     dev->usable = true;
     dev->nb_session = 0;
     info("%s(%d), dma dev id %u name %s capa 0x%" PRIx64 " numa %d desc %u:%u\n",

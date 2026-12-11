@@ -354,6 +354,7 @@ enum mtl_init_flag {
    * Enable migrate mode for rx video session if current LCORE is too busy to handle the
    * rx video tasklet, the busy session may be migrated to a new LCORE.
    * If not enable, rx video will always use static mapping based on quota.
+   * A session with a DMA device stays on its LCORE.
    */
   MTL_FLAG_RX_VIDEO_MIGRATE = (MTL_BIT64(4)),
   /**
