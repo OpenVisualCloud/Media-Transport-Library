@@ -141,12 +141,75 @@ the DMA devices on `vfio-pci` on the NUMA node of the port (see
 [DMA setup](../../doc/features/dma.md)). Give the same DMA option to each input of one
 process.
 
+The st20p input copies each frame into a new packet (`-zero_copy 0`, the
+default). With `-zero_copy 1` it gives the MTL frame to FFmpeg with no copy,
+and the frame goes back to MTL when FFmpeg frees the packet. While FFmpeg
+holds a frame, MTL cannot receive into it. The decoder and each filter can
+hold frames: a filter that keeps N frames (`yadif`, `bwdif` and `tmix` keep
+3) needs `-fb_cnt` larger than N, else the input stops with a
+`get_frame timeout` line each second. When the stat dump shows
+`busy drop frame`, give more frames with `-fb_cnt` (3 to 8, default 3).
+
+The pts of an st20p input is the epoch index of the frame (`-ts_mode epoch`,
+the default): the RTP timestamp of the frame in the time base 1/fps. A lost
+frame is a gap in the pts, so the input does not fall behind the other inputs
+of the process. A frame with no timestamp, a repeated pts or a pts that steps
+back gets the last pts + 1. `-ts_mode counter` gives the frame count.
+
+Give `-latency_stat 1` to an st20p input to log its latency each stat period
+(`-stat_period`, 10 seconds by default), in one line for each input:
+
+```text
+mtl_st20p_rx(3), latency frames 300 first_pkt avg 712 min 650 max 980 us, app avg 34150 min 33800 max 36200 us
+```
+
+`first_pkt` is the time from the epoch of the frame (its RTP timestamp) to its
+first packet. `app` is the time from the epoch to the read of the frame in
+FFmpeg, on the PTP time of MTL. The RTP timestamp has steps of 11.1 us (90 kHz).
+
 ### 2.2. St20p output
 
 Reading from a yuv stream from a local file and sending a ST 2110-20 10-bit YUV422 stream on 239.168.85.20:20000 with payload_type 96:
 
 ```bash
 ffmpeg -stream_loop -1 -video_size 1920x1080 -f rawvideo -pix_fmt yuv422p10le -i yuv422p10le_1080p.yuv -filter:v fps=59.94 -p_port 0000:af:01.1 -p_sip 192.168.96.3 -p_tx_ip 239.168.85.20 -udp_port 20000 -payload_type 96 -f mtl_st20p -
+```
+
+Each input and output has the device options of RxTxApp with the same name.
+Give the same values to each input and output of one process:
+
+1. `-sch_session_quota N`: N 1080p59.94 streams for each scheduler CPU, for
+   example 60 for 15 2160p29.97 streams on one CPU. 0 uses the MTL default.
+1. `-dedicated_sys_lcore 1`: the MTL system tasks get a CPU of their own.
+1. `-rxtx_simd_512 1`: DPDK uses 512-bit SIMD for the NIC bursts.
+1. `-nb_tx_desc N`, `-nb_rx_desc N`: the descriptors of each NIC queue. 0 uses
+   the MTL default.
+1. `-stat_period N`: MTL writes its stat dump each N seconds. 0 uses the MTL
+   default, 10 seconds.
+1. `-video_migrate 0`: MTL keeps each video session on its first scheduler.
+   With 1, the default, MTL can move a session to another scheduler when its
+   scheduler is busy, for example in the first, slow pass of a `loop` filter.
+1. `-rl_burst_size N`, `-r_rl_burst_size N`: the burst size in bytes of the
+   rate limiter of the ice PF of `-p_port` or `-r_port`, 64 to 2096128. 0, the
+   default, keeps the NIC default. Give it only for an ice PF: the probe of a
+   VF fails with it.
+1. `-ptp_shared_memory 1`: MTL takes the PTP time of the host PF from the ivshmem page
+   of the VM (`MTL_FLAG_PTP_SHARED_MEMORY`, doc/design.md section 5.4.3). Not with
+   `-ptp_enable 1`.
+1. `-mac aa:bb:cc:dd:ee:ff`, `-r_mac aa:bb:cc:dd:ee:ff`: MTL gives `-p_port` or
+   `-r_port` this MAC address in place of the address of the NIC.
+
+The st20p output also has `-tx_copy_once 1`: it copies a frame into each frame
+buffer once, and after that it sends the same buffers again. Use it only for a
+test with a looped source.
+
+The st20p output also takes decoded frames with `-c:v wrapped_avframe`: it
+copies the planes of each frame into the MTL frame, with no packet of the full
+frame size. With the `loop` filter, FFmpeg keeps the frames of the file and
+reads the file only once:
+
+```bash
+ffmpeg -f rawvideo -pix_fmt yuv422p10le -video_size 3840x2160 -framerate 30000/1001 -i clip.yuv -vf loop=loop=-1:size=120:start=0 -c:v wrapped_avframe -p_port 0000:af:01.1 -p_sip 192.168.96.3 -p_tx_ip 239.168.85.20 -udp_port 20000 -payload_type 96 -f mtl_st20p -
 ```
 
 ### 2.2.1 Additional NIC port options (multi-BDF)
@@ -183,6 +246,16 @@ A second loaded port is the redundant port (ST 2022-7) only when an output
 sets `-r_tx_ip`, or an input sets `-r_rx_ip`. When an output sets `-p_tx_port`
 and `-r_tx_ip`, it must also set `-r_tx_port`. `-r_tx_port` needs `-r_tx_ip`,
 and it must be a different port than the primary port of the output.
+
+An input selects its NIC in the same way with `-p_rx_port` and `-r_rx_port`,
+with the same rules and `-r_rx_ip`. An input has no `-p2_port`: load the second
+NIC with `-r_port`. Without `-r_rx_ip`, it is not a redundant port.
+
+Example with two inputs, one on each NIC:
+
+```bash
+ffmpeg -p_port 0000:af:01.1 -p_sip 192.168.96.2 -r_port 0000:af:01.2 -r_sip 192.168.97.2 -p_rx_port 0000:af:01.1 -p_rx_ip 239.168.85.20 -udp_port 20000 -payload_type 96 -fps 59.94 -pix_fmt yuv422p10le -video_size 1920x1080 -f mtl_st20p -i "1" -p_port 0000:af:01.1 -p_sip 192.168.96.2 -r_port 0000:af:01.2 -r_sip 192.168.97.2 -p_rx_port 0000:af:01.2 -p_rx_ip 239.168.85.21 -udp_port 20000 -payload_type 96 -fps 59.94 -pix_fmt yuv422p10le -video_size 1920x1080 -f mtl_st20p -i "2" -map 0:0 -f rawvideo /dev/null -y -map 1:0 -f rawvideo /dev/null -y
+```
 
 Example with two outputs, one on each NIC:
 

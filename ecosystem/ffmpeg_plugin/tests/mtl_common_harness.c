@@ -18,10 +18,15 @@ static int ut_ffmpeg_lifecycle_mutex_lock(pthread_mutex_t* mutex);
 #undef clock_gettime
 #undef pthread_mutex_lock
 
-/* The layout of the test's FfmpegOptionContext */
+/* The layouts of the test's FfmpegOptionContext and FfmpegRxOptionContext */
 struct FfmpegOptionContext {
   StDevArgs devArgs;
   StTxSessionPortArgs portArgs;
+};
+
+struct FfmpegRxOptionContext {
+  StDevArgs devArgs;
+  StRxSessionPortArgs portArgs;
 };
 
 /* As in the plugin, each table sees only its own direction flag */
@@ -30,8 +35,10 @@ struct FfmpegOptionContext {
 const AVOption ut_ffmpeg_tx_options[] = {MTL_TX_DEV_ARGS, MTL_TX_PORT_ARGS};
 const size_t ut_ffmpeg_tx_options_cnt = MTL_ARRAY_SIZE(ut_ffmpeg_tx_options);
 #undef ENC
+#undef OFFSET
+#define OFFSET(field) offsetof(struct FfmpegRxOptionContext, field)
 #define DEC UT_FFMPEG_DEC_FLAG
-const AVOption ut_ffmpeg_rx_options[] = {MTL_RX_DEV_ARGS};
+const AVOption ut_ffmpeg_rx_options[] = {MTL_RX_DEV_ARGS, MTL_RX_PORT_ARGS};
 const size_t ut_ffmpeg_rx_options_cnt = MTL_ARRAY_SIZE(ut_ffmpeg_rx_options);
 #undef DEC
 #undef OFFSET
@@ -45,6 +52,16 @@ static pthread_mutex_t ut_init_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t ut_init_cond;
 static bool ut_block_init;
 static bool ut_release_init;
+static pthread_mutex_t ut_rx_mutex = PTHREAD_MUTEX_INITIALIZER;
+static int ut_rx_put_calls;
+static int ut_rx_free_calls;
+static int ut_rx_puts_before_free;
+static st20p_rx_handle ut_rx_freed;
+static uint64_t ut_media_clk_tai;
+static int ut_media_clk_calls;
+static uint64_t ut_media_clk_anchor;
+static uint32_t ut_media_clk_ts;
+static uint32_t ut_media_clk_rate;
 
 /* Once, before any harness thread: re-initializing a live condvar is undefined.
  * The timed waits below take their deadline from CLOCK_MONOTONIC. */
@@ -95,8 +112,49 @@ enum mtl_pmd_type mtl_pmd_by_port_name(const char* port) {
 }
 
 enum st_fps st_frame_rate_to_st_fps(double framerate) {
-  (void)framerate;
-  return ST_FPS_P59_94;
+  if ((framerate > 29.96) && (framerate < 29.98)) return ST_FPS_P29_97;
+  if ((framerate > 59.93) && (framerate < 59.95)) return ST_FPS_P59_94;
+  return ST_FPS_MAX;
+}
+
+uint64_t st10_media_clk_to_tai(uint64_t anchor_tai_ns, uint32_t media_ts,
+                               uint32_t sampling_rate) {
+  ut_media_clk_calls++;
+  ut_media_clk_anchor = anchor_tai_ns;
+  ut_media_clk_ts = media_ts;
+  ut_media_clk_rate = sampling_rate;
+  return ut_media_clk_tai;
+}
+
+int st20p_rx_put_frame(st20p_rx_handle handle, struct st_frame* frame) {
+  (void)handle;
+  (void)frame;
+  pthread_mutex_lock(&ut_rx_mutex);
+  ut_rx_put_calls++;
+  pthread_mutex_unlock(&ut_rx_mutex);
+  return 0;
+}
+
+int st20p_rx_free(st20p_rx_handle handle) {
+  pthread_mutex_lock(&ut_rx_mutex);
+  if (!ut_rx_free_calls) ut_rx_puts_before_free = ut_rx_put_calls;
+  ut_rx_free_calls++;
+  ut_rx_freed = handle;
+  pthread_mutex_unlock(&ut_rx_mutex);
+  return 0;
+}
+
+uint8_t st_frame_fmt_planes(enum st_frame_fmt fmt) {
+  return (fmt == ST_FRAME_FMT_YUV422PLANAR10LE) ? 3 : 1;
+}
+
+int st20_get_bandwidth_bps(int width, int height, enum st20_fmt fmt, enum st_fps fps,
+                           bool interlaced, uint64_t* bps) {
+  if ((width != 1920) || (height != 1080) || (fmt != ST20_FMT_YUV_422_10BIT) ||
+      (fps != ST_FPS_P59_94) || interlaced)
+    return -EINVAL;
+  *bps = (uint64_t)UT_FFMPEG_1080P59_MBPS * 1000 * 1000;
+  return 0;
 }
 
 void ut_ffmpeg_reset(void) {
@@ -107,6 +165,15 @@ void ut_ffmpeg_reset(void) {
   memset(&ut_init_params, 0, sizeof(ut_init_params));
   ut_init_calls = 0;
   ut_uninit_calls = 0;
+  ut_rx_put_calls = 0;
+  ut_rx_free_calls = 0;
+  ut_rx_puts_before_free = -1;
+  ut_rx_freed = NULL;
+  ut_media_clk_tai = 0;
+  ut_media_clk_calls = 0;
+  ut_media_clk_anchor = 0;
+  ut_media_clk_ts = 0;
+  ut_media_clk_rate = 0;
   ut_lifecycle_lock_calls = 0;
   ut_block_init = false;
   ut_release_init = false;
@@ -202,4 +269,49 @@ int ut_ffmpeg_uninit_calls(void) {
   calls = ut_uninit_calls;
   pthread_mutex_unlock(&ut_init_mutex);
   return calls;
+}
+void ut_ffmpeg_set_media_clk_tai(uint64_t tai_ns) {
+  ut_media_clk_tai = tai_ns;
+}
+
+int ut_ffmpeg_media_clk_to_tai_calls(void) {
+  return ut_media_clk_calls;
+}
+
+uint64_t ut_ffmpeg_media_clk_anchor(void) {
+  return ut_media_clk_anchor;
+}
+
+uint32_t ut_ffmpeg_media_clk_ts(void) {
+  return ut_media_clk_ts;
+}
+
+uint32_t ut_ffmpeg_media_clk_rate(void) {
+  return ut_media_clk_rate;
+}
+
+int ut_ffmpeg_rx_put_frame_calls(void) {
+  int calls;
+
+  pthread_mutex_lock(&ut_rx_mutex);
+  calls = ut_rx_put_calls;
+  pthread_mutex_unlock(&ut_rx_mutex);
+  return calls;
+}
+
+int ut_ffmpeg_rx_free_calls(void) {
+  int calls;
+
+  pthread_mutex_lock(&ut_rx_mutex);
+  calls = ut_rx_free_calls;
+  pthread_mutex_unlock(&ut_rx_mutex);
+  return calls;
+}
+
+int ut_ffmpeg_rx_puts_before_free(void) {
+  return ut_rx_puts_before_free;
+}
+
+st20p_rx_handle ut_ffmpeg_rx_freed_handle(void) {
+  return ut_rx_freed;
 }
