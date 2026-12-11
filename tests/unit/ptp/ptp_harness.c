@@ -325,6 +325,31 @@ void ut_ptp_run_delay_req_task(ut_ptp_ctx* ctx) {
   ptp_delay_req_task(&ctx->ptp);
 }
 
+void ut_ptp_set_flags(ut_ptp_ctx* ctx, uint64_t flags) {
+  ctx->impl.user_para.flags = flags;
+}
+
+int ut_ptp_shared_memory_init(ut_ptp_ctx* ctx) {
+  ctx->impl.ptp[MTL_PORT_P] = &ctx->ptp;
+  return ptp_shared_memory_init(&ctx->impl, &ctx->ptp, MTL_PORT_P);
+}
+
+void ut_ptp_uinit(ut_ptp_ctx* ctx) {
+  ptp_uinit(&ctx->impl, &ctx->ptp);
+}
+
+bool ut_ptp_has_shared_memory(const ut_ptp_ctx* ctx) {
+  return ctx->ptp.shared_memory != NULL;
+}
+
+uint64_t ut_ptp_time(ut_ptp_ctx* ctx) {
+  return mt_get_ptp_time(&ctx->impl, MTL_PORT_P);
+}
+
+int ut_ptp_wait_stable(ut_ptp_ctx* ctx) {
+  return mt_ptp_wait_stable(&ctx->impl, MTL_PORT_P, 0);
+}
+
 void ut_ptp_result_reset(ut_ptp_ctx* ctx) {
   ptp_result_reset(&ctx->ptp);
 }
