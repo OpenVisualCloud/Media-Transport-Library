@@ -1,8 +1,9 @@
 # CPU isolation wrapper
 
 `isolate.sh [--] <command...>` runs one command at nice −20 inside a cgroup v2
-cpuset partition that exists only while the command runs. The NoCtx runner
-(`tests/integration_tests/noctx/run.sh`) uses it for the cases in `NOCTX_ISOLATE_CASES`,
+cpuset partition that exists only while the command runs. The integration runner
+(`tests/integration_tests/runner/gtest_runner.py`) uses it for the strict NoCtx
+cases in `NOCTX_ISO`,
 and acceptance tests sensitive to CPU stalls for RxTxApp (`cpu_isolation="require"`).
 Background on static and dynamic CPU isolation: [doc/performance/isolation.md](../../../doc/performance/isolation.md).
 
