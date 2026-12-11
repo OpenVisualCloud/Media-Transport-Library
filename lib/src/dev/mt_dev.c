@@ -1351,6 +1351,29 @@ static void dev_enable_timesync(struct mt_interface* inf) {
   if (dev_start_timesync(inf) >= 0) inf->feature |= MT_IF_FEATURE_TIMESYNC;
 }
 
+static void dev_set_user_mac(struct mt_interface* inf) {
+  struct rte_ether_addr mac;
+  enum mtl_port port = inf->port;
+  struct mtl_init_params* p = mt_get_user_params(inf->parent);
+
+  /* af_packet and af_xdp would set the MAC of the host netdev, which keeps it */
+  if (!mt_pmd_is_dpdk_user(inf->parent, port)) return;
+  memcpy(mac.addr_bytes, p->port_params[port].mac_addr, RTE_ETHER_ADDR_LEN);
+  if (rte_is_zero_ether_addr(&mac)) return;
+  int ret = rte_eth_dev_default_mac_addr_set(inf->port_id, &mac);
+  if (ret < 0 && inf->virtio_port_active)
+    warn("%s(%d), set mac " RTE_ETHER_ADDR_PRT_FMT
+         " fail %d, the port keeps its mac but the virtio_user netdev has this one: the "
+         "nic drops the kernel traffic to it, unless MTL_FLAG_NIC_RX_PROMISCUOUS\n",
+         __func__, port, RTE_ETHER_ADDR_BYTES(&mac), ret);
+  else if (ret < 0)
+    warn("%s(%d), set mac " RTE_ETHER_ADDR_PRT_FMT " fail %d, the port keeps its mac\n",
+         __func__, port, RTE_ETHER_ADDR_BYTES(&mac), ret);
+  else
+    info("%s(%d), mac " RTE_ETHER_ADDR_PRT_FMT "\n", __func__, port,
+         RTE_ETHER_ADDR_BYTES(&mac));
+}
+
 static int dev_start_eth_port(struct mt_interface* inf) {
   uint16_t port_id = inf->port_id;
   enum mtl_port port = inf->port;
@@ -1373,6 +1396,8 @@ static int dev_start_eth_port(struct mt_interface* inf) {
   }
 
   inf->status |= MT_IF_STAT_PORT_STARTED;
+
+  dev_set_user_mac(inf);
 
   if (igc_timesync) {
     /* IGC port start clears timesync registers, so enable and validate them again. */
@@ -1924,7 +1949,10 @@ static int dev_if_init_virtio_user(struct mt_interface* inf) {
   char args[256];
   struct rte_ether_addr addr = {0};
 
-  rte_eth_macaddr_get(port_id, &addr);
+  /* dev_set_user_mac() runs later, at the port start */
+  memcpy(addr.addr_bytes, mt_get_user_params(impl)->port_params[port].mac_addr,
+         RTE_ETHER_ADDR_LEN);
+  if (rte_is_zero_ether_addr(&addr)) rte_eth_macaddr_get(port_id, &addr);
 
   snprintf(name, sizeof(name), "virtio_user%u",
            (uint8_t)port_id); /* to limit name length, assume port_id < 255 */

@@ -577,6 +577,13 @@ struct mtl_port_init_params {
    * the range and fails the probe if the value is out of it.
    */
   uint32_t rl_burst_size;
+  /**
+   * Optional for MTL_PMD_DPDK_USER. The MAC address that MTL gives this port at start,
+   * and its virtio_user netdev, in place of the MAC address of the NIC, for example for
+   * a NIC whose NVM holds a placeholder address that each NIC of the batch has. All zero
+   * keeps the NIC address.
+   */
+  uint8_t mac_addr[MTL_MAC_ADDR_LEN];
 };
 
 /**

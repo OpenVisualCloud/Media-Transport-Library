@@ -101,6 +101,17 @@ int ut_sch_lcore_shm_init_over_smaller(bool attached, bool clear_on_first, size_
 int ut_sch_last_put_after_stop(int* warns);
 const char* ut_sch_first_warn(void);
 
+struct ut_sch_priority_calls {
+  int calls;      /* to mt_thread_priority_high() */
+  bool last_high; /* the argument of the last call */
+  int warns;
+};
+/* sch_tasklet_func() of a scheduler that stops at once, in thread or lcore mode;
+ * raise_ret is the return of the raise, -ENOTSUP as on Linux. The calls of
+ * mt_thread_priority_high() and the warn lines go to calls. */
+int ut_sch_run_priority(bool thread_mode, int raise_ret,
+                        struct ut_sch_priority_calls* calls);
+
 #ifdef __cplusplus
 }
 #endif

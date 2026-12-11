@@ -145,6 +145,20 @@ int ut_mtl_params_check_tsn_sessions_max(uint16_t tx_sessions_cnt_max) {
   return mt_user_params_check(&p);
 }
 
+int ut_mtl_params_check_mac(enum mtl_pmd_type pmd, const char* port) {
+  struct mtl_init_params p;
+
+  memset(&p, 0, sizeof(p));
+  p.num_ports = 1;
+  p.pmd[MTL_PORT_P] = pmd;
+  snprintf(p.port[MTL_PORT_P], MTL_PORT_MAX_LEN, "%s", port);
+  p.sip_addr[MTL_PORT_P][0] = 192;
+  p.sip_addr[MTL_PORT_P][3] = 1;
+  p.port_params[MTL_PORT_P].mac_addr[0] = 0x02;
+  p.port_params[MTL_PORT_P].mac_addr[5] = 0x01;
+  return mt_user_params_check(&p);
+}
+
 bool ut_mtl_spr_tuning(uint64_t flags) {
   struct mtl_main_impl* impl = calloc(1, sizeof(*impl));
   bool spr_tuning;

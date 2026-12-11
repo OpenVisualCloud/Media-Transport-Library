@@ -252,6 +252,19 @@ int mt_sch_quiescent_wait(struct mtl_sch_impl* sch, const struct mt_sch_dp_slot*
   return 0;
 }
 
+/* an lcore only: a scheduler thread has no CPU of its own, so it would starve Windows */
+static bool sch_raise_priority(struct mtl_sch_impl* sch) {
+  if (sch->run_in_thread) return false;
+  int ret = mt_thread_priority_high(true);
+  if (ret == -ENOTSUP) return false;
+  if (ret < 0) {
+    warn("%s(%d), thread priority raise fail %d\n", __func__, sch->idx, ret);
+    return false;
+  }
+  info("%s(%d), high thread priority\n", __func__, sch->idx);
+  return true;
+}
+
 static int sch_tasklet_func(struct mtl_sch_impl* sch) {
   struct mtl_main_impl* impl = sch->parent;
   int idx = sch->idx;
@@ -270,6 +283,7 @@ static int sch_tasklet_func(struct mtl_sch_impl* sch) {
   char thread_name[32];
   snprintf(thread_name, sizeof(thread_name), "mtl_sch_%d", idx);
   mtl_thread_setname(sch->tid, thread_name);
+  bool high_priority = sch_raise_priority(sch);
 
   for (i = 0; i < num_tasklet; i++) {
     tasklet = sch->tasklet[i];
@@ -342,6 +356,7 @@ static int sch_tasklet_func(struct mtl_sch_impl* sch) {
   }
 
   sch_restore_default_mempolicy(local_mempolicy);
+  if (high_priority) mt_thread_priority_high(false);
   rte_atomic32_set(&sch->stopped, 1);
   info("%s(%d), end with %d tasklets\n", __func__, idx, num_tasklet);
   return 0;

@@ -49,6 +49,9 @@ struct ut_dev_ctx {
   int fail_timesync_read_call;
   int fail_timesync_read_error;
   int fail_port_start_error;
+  int fail_mac_set_error;
+  char hotplug_args[256];
+  struct rte_ether_addr mac_set_addr;
   bool link_stub;
   bool link_up;
   int link_get_error;
@@ -99,10 +102,17 @@ static int ut_rte_eth_timesync_enable(uint16_t port_id);
 static int ut_rte_eth_timesync_read_time(uint16_t port_id, struct timespec* time);
 static int ut_rte_eth_link_get_nowait(uint16_t port_id, struct rte_eth_link* link);
 static int ut_rte_eth_dev_start(uint16_t port_id);
+static int ut_rte_eth_dev_default_mac_addr_set(uint16_t port_id,
+                                               struct rte_ether_addr* mac_addr);
 static int ut_rte_eth_dev_stop(uint16_t port_id);
 static int ut_rte_eth_stats_reset(uint16_t port_id);
 static int ut_rte_eth_promiscuous_enable(uint16_t port_id);
 static int ut_rte_eal_init(int argc, char** argv);
+#ifndef WINDOWSENV /* dev_if_init_virtio_user() calls them on Linux alone */
+static int ut_rte_eth_macaddr_get(uint16_t port_id, struct rte_ether_addr* mac_addr);
+static int ut_rte_eal_hotplug_add(const char* busname, const char* devname,
+                                  const char* drvargs);
+#endif
 static int ut_rte_eth_dev_configure(uint16_t port_id, uint16_t nb_rx_q, uint16_t nb_tx_q,
                                     const struct rte_eth_conf* conf);
 static int ut_rte_eth_dev_adjust_nb_rx_tx_desc(uint16_t port_id, uint16_t* nb_rx_desc,
@@ -144,10 +154,15 @@ static const char ut_dev_real_pmd_dir[] = RTE_EAL_PMD_PATH;
 #define rte_eth_timesync_read_time ut_rte_eth_timesync_read_time
 #define rte_eth_link_get_nowait ut_rte_eth_link_get_nowait
 #define rte_eth_dev_start ut_rte_eth_dev_start
+#define rte_eth_dev_default_mac_addr_set ut_rte_eth_dev_default_mac_addr_set
 #define rte_eth_dev_stop ut_rte_eth_dev_stop
 #define rte_eth_stats_reset ut_rte_eth_stats_reset
 #define rte_eth_promiscuous_enable ut_rte_eth_promiscuous_enable
 #define rte_eal_init ut_rte_eal_init
+#ifndef WINDOWSENV
+#define rte_eth_macaddr_get ut_rte_eth_macaddr_get
+#define rte_eal_hotplug_add ut_rte_eal_hotplug_add
+#endif
 #define rte_eth_dev_configure ut_rte_eth_dev_configure
 #define rte_eth_dev_adjust_nb_rx_tx_desc ut_rte_eth_dev_adjust_nb_rx_tx_desc
 #define rte_eth_dev_get_supported_ptypes ut_rte_eth_dev_get_supported_ptypes
@@ -186,6 +201,7 @@ static const char ut_dev_real_pmd_dir[] = RTE_EAL_PMD_PATH;
 #undef rte_eth_promiscuous_enable
 #undef rte_eth_stats_reset
 #undef rte_eth_dev_stop
+#undef rte_eth_dev_default_mac_addr_set
 #undef rte_eth_dev_start
 #undef rte_eth_link_get_nowait
 #undef rte_eth_timesync_read_time
@@ -288,6 +304,33 @@ static int ut_rte_eth_dev_start(uint16_t port_id) {
   ut_dev_record(UT_DEV_EVENT_PORT_START);
   return ut_active_ctx->fail_port_start_error;
 }
+
+static int ut_rte_eth_dev_default_mac_addr_set(uint16_t port_id,
+                                               struct rte_ether_addr* mac_addr) {
+  (void)port_id;
+  ut_dev_record(UT_DEV_EVENT_MAC_SET);
+  ut_active_ctx->mac_set_addr = *mac_addr;
+  return ut_active_ctx->fail_mac_set_error;
+}
+
+#ifndef WINDOWSENV
+static int ut_rte_eth_macaddr_get(uint16_t port_id, struct rte_ether_addr* mac_addr) {
+  static const struct rte_ether_addr nic = {{0xaa, 0xbb, 0xcc, 0x00, 0x00, 0x01}};
+
+  (void)port_id;
+  *mac_addr = nic;
+  return 0;
+}
+
+static int ut_rte_eal_hotplug_add(const char* busname, const char* devname,
+                                  const char* drvargs) {
+  (void)busname;
+  (void)devname;
+  snprintf(ut_active_ctx->hotplug_args, sizeof(ut_active_ctx->hotplug_args), "%s",
+           drvargs);
+  return -ENODEV;
+}
+#endif
 
 static int ut_rte_eth_dev_stop(uint16_t port_id) {
   (void)port_id;
@@ -607,9 +650,48 @@ void ut_dev_build_pci_devarg(ut_dev_ctx* ctx, enum mtl_port port, char* out, siz
   dev_build_pci_devarg(&ctx->impl.user_para, port, out, len);
 }
 
+void ut_dev_set_user_mac(ut_dev_ctx* ctx, const uint8_t mac[6]) {
+  memcpy(ctx->impl.user_para.port_params[MTL_PORT_P].mac_addr, mac, MTL_MAC_ADDR_LEN);
+}
+
+void ut_dev_fail_mac_set(ut_dev_ctx* ctx, int error) {
+  ctx->fail_mac_set_error = error;
+}
+
+void ut_dev_mac_set_addr(const ut_dev_ctx* ctx, uint8_t mac[6]) {
+  memcpy(mac, ctx->mac_set_addr.addr_bytes, MTL_MAC_ADDR_LEN);
+}
+
+static int ut_dev_warns;
+
+static void ut_dev_log_printer(enum mtl_log_level level, const char* format, ...) {
+  (void)format;
+  if (level == MTL_LOG_LEVEL_WARNING) ut_dev_warns++;
+}
+
+void ut_dev_log_start(void) {
+  ut_dev_warns = 0;
+  mtl_set_log_printer(ut_dev_log_printer);
+}
+
+void ut_dev_log_stop(void) {
+  mtl_set_log_printer(NULL);
+}
+
+int ut_dev_warn_lines(void) {
+  return ut_dev_warns;
+}
+
 int ut_dev_start_port(ut_dev_ctx* ctx) {
   ut_active_ctx = ctx;
   return dev_start_port(&ctx->impl.inf[MTL_PORT_P]);
+}
+
+const char* ut_dev_virtio_user_args(ut_dev_ctx* ctx) {
+  ut_active_ctx = ctx;
+  ctx->hotplug_args[0] = '\0';
+  dev_if_init_virtio_user(&ctx->impl.inf[MTL_PORT_P]);
+  return ctx->hotplug_args;
 }
 
 int ut_dev_config_port_nb_rx_desc(ut_dev_ctx* ctx, bool iavf, bool hw_timestamp,
