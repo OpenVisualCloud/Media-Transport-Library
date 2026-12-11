@@ -20,13 +20,13 @@ from report_generators.regression_analyzer import analyze_regressions
 def collect_pytest_reports(pytest_dir):
     """Collect and parse all pytest HTML reports."""
     pytest_data = []
-    pytest_reports = list(Path(pytest_dir).glob("*.html"))
+    pytest_reports = sorted(Path(pytest_dir).glob("*.html"))
 
     if not pytest_reports:
         print(f"Warning: No pytest HTML reports found in {pytest_dir}")
         return pytest_data
 
-    print(f"Found {len(pytest_reports)} pytest reports")
+    print(f"Found {len(pytest_reports)} pytest HTML reports")
     for html_file in pytest_reports:
         try:
             stats = parse_pytest_html(html_file)
@@ -38,25 +38,113 @@ def collect_pytest_reports(pytest_dir):
     return pytest_data
 
 
-def collect_gtest_reports(gtest_dir):
-    """Collect and parse all gtest log files."""
+def _merge_gtest_suites(suite_list):
+    """Merge suite entries sharing (nic, category) across sharded gtest artifacts."""
+    merged = {}
+    for s in suite_list:
+        key = (s["nic"], s["category"])
+        if key not in merged:
+            merged[key] = {
+                **s,
+                "test_cases": list(s.get("test_cases", [])),
+            }
+            continue
+        dst = merged[key]
+        for field in (
+            "passed",
+            "failed",
+            "skipped",
+            "error",
+            "xpassed",
+            "xfailed",
+            "total",
+        ):
+            dst[field] = dst.get(field, 0) + s.get(field, 0)
+        dst["test_cases"].extend(s.get("test_cases", []))
+    return list(merged.values())
+
+
+def _missing_shard_suite(shard_label, reason):
+    """Build a synthetic FAILED suite entry when an expected shard is absent or empty."""
+    nic = shard_label.split("-", 1)[0].upper() if shard_label else "UNKNOWN"
+    case = f"Shard.{shard_label}"
+    return {
+        "nic": nic,
+        "category": "Shard",
+        "runner": "Unknown",
+        "passed": 0,
+        "failed": 1,
+        "skipped": 0,
+        "error": 0,
+        "xpassed": 0,
+        "xfailed": 0,
+        "total": 1,
+        "test_cases": [
+            {
+                "nic": nic,
+                "category": "Shard",
+                "test_name": case,
+                "profile": shard_label,
+                "result": "FAILED",
+                "duration": "0 ms",
+                "platform": "gtest",
+                "unstable": False,
+                "log": reason,
+            }
+        ],
+    }
+
+
+def collect_gtest_reports(gtest_dir, expected_shards=None):
+    """Collect and parse gtest JSONL (preferred) or legacy log files.
+
+    Fails closed by recording synthetic FAILED shard entries when any discovered
+    artifact is empty or when an expected shard artifact is missing.
+    """
     gtest_data = []
-    gtest_logs = list(Path(gtest_dir).glob("*.log"))
+    shard_errors = []
+    gdir = Path(gtest_dir)
+    jsonl_files = sorted(gdir.glob("*.jsonl"))
+    seen_stems = {p.stem for p in jsonl_files}
+    log_files = [p for p in sorted(gdir.glob("*.log")) if p.stem not in seen_stems]
+    gtest_logs = jsonl_files + log_files
 
     if not gtest_logs:
         print(f"Warning: No gtest log files found in {gtest_dir}")
-        return gtest_data
 
     print(f"Found {len(gtest_logs)} gtest logs")
+    non_empty_stems = set()
     for log_file in gtest_logs:
         try:
             results = parse_gtest_log(log_file)
-            gtest_data.extend(results)
+            if not results:
+                msg = f"Empty or unparseable gtest artifact: {log_file.name}"
+                print(f"Error: {msg}")
+                shard_errors.append(msg)
+                shard_label = log_file.stem.removeprefix("nightly-gtest-report-")
+                gtest_data.append(_missing_shard_suite(shard_label, msg))
+            else:
+                non_empty_stems.add(log_file.stem)
+                gtest_data.extend(results)
         except Exception as e:
-            print(f"Error parsing {log_file}: {e}")
+            msg = f"Error parsing {log_file.name}: {e}"
+            print(msg)
+            shard_errors.append(msg)
+            shard_label = log_file.stem.removeprefix("nightly-gtest-report-")
+            gtest_data.append(_missing_shard_suite(shard_label, msg))
 
-    print(f"Parsed {len(gtest_logs)} gtest logs")
-    return gtest_data
+    if expected_shards:
+        for shard in expected_shards:
+            expected_stem = f"nightly-gtest-report-{shard}"
+            if expected_stem not in non_empty_stems:
+                msg = f"Missing expected gtest shard artifact: {expected_stem}"
+                print(f"Error: {msg}")
+                shard_errors.append(msg)
+                gtest_data.append(_missing_shard_suite(shard, msg))
+
+    merged = _merge_gtest_suites(gtest_data)
+    print(f"Parsed {len(gtest_logs)} gtest logs into {len(merged)} suite rows")
+    return merged, shard_errors
 
 
 def collect_system_info(system_info_dir):
@@ -156,6 +244,11 @@ def main():
     parser.add_argument("--baseline-gtest-run-number", help="Baseline gtest run number")
     parser.add_argument("--baseline-gtest-branch", help="Baseline gtest branch")
     parser.add_argument("--baseline-gtest-run-url", help="Baseline gtest run URL")
+    parser.add_argument(
+        "--expected-gtest-shards",
+        default="",
+        help="Comma-separated list of expected gtest shard suffixes (e.g. e810-pr_core,...).",
+    )
 
     args = parser.parse_args()
 
@@ -172,8 +265,11 @@ def main():
     print("Collecting pytest reports...")
     pytest_data = collect_pytest_reports(args.pytest_dir)
 
+    expected_shards = [
+        s.strip() for s in (args.expected_gtest_shards or "").split(",") if s.strip()
+    ]
     print("Collecting gtest reports...")
-    gtest_data = collect_gtest_reports(args.gtest_dir)
+    gtest_data, shard_errors = collect_gtest_reports(args.gtest_dir, expected_shards)
 
     print("Collecting system information...")
     system_info_list = collect_system_info(args.system_info_dir)
@@ -199,7 +295,7 @@ def main():
             baseline_pytest = collect_pytest_reports(baseline_pytest_dir)
         if baseline_gtest_dir and Path(baseline_gtest_dir).exists():
             print("Collecting baseline gtest reports...")
-            baseline_gtest = collect_gtest_reports(baseline_gtest_dir)
+            baseline_gtest, _ = collect_gtest_reports(baseline_gtest_dir)
 
         if baseline_pytest or baseline_gtest:
             print("Analyzing regressions...")
@@ -249,6 +345,9 @@ def main():
     print(f"  System info entries: {len(system_info_list)}")
     print(f"  Excel report: {args.output_excel}")
     print(f"  HTML report: {args.output_html}")
+    if shard_errors:
+        print(f"Error: {len(shard_errors)} missing or empty gtest shard(s) detected")
+        sys.exit(1)
 
 
 if __name__ == "__main__":
