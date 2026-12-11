@@ -98,10 +98,18 @@ void runMonoPoolSessions(NoCtxTest* test, st_tests_context* ctx, uint64_t monoPo
  *            Every TX and RX frame also passes the St20pHandler thread checks.
  * Skip/Fail: < 2 ports: std::runtime_error. No lcore for a session's scheduler: FAIL.
  */
+MTL_MARK(NoCtxTest, st20p_rx_mono_pool_sessions_full_fps, "mtl_init,st20p_tx,st20p_rx",
+         "INIT_MODE,MONO_POOL,RX_MONO_POOL", "lifecycle,fps",
+         "Enables MTL_FLAG_RX_MONO_POOL across 4x 1080p59.94 ST20p sessions on 8 "
+         "distinct schedulers and verifies >= 90% TX and RX FPS.");
 TEST_F(NoCtxTest, st20p_rx_mono_pool_sessions_full_fps) {
   runMonoPoolSessions(this, ctx, MTL_FLAG_RX_MONO_POOL);
 }
 
+MTL_MARK(NoCtxTest, st20p_tx_mono_pool_sessions_full_fps, "mtl_init,st20p_tx,st20p_rx",
+         "INIT_MODE,MONO_POOL,TX_MONO_POOL", "lifecycle,fps",
+         "Enables MTL_FLAG_TX_MONO_POOL across 4x 1080p59.94 ST20p sessions on 8 "
+         "distinct schedulers and verifies >= 90% TX and RX FPS.");
 TEST_F(NoCtxTest, st20p_tx_mono_pool_sessions_full_fps) {
   runMonoPoolSessions(this, ctx, MTL_FLAG_TX_MONO_POOL);
 }

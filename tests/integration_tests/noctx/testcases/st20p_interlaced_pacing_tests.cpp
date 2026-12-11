@@ -17,9 +17,7 @@
  * See README.md, "Test catalogue".
  */
 
-#include "core/constants.hpp"
 #include "core/test_fixture.hpp"
-#include "handlers/st20p_handler.hpp"
 #include "strategies/st20p_strategies.hpp"
 
 static_assert(kNoCtxPacingEarlyMaxNs == 0, "comments quote 0 us early");
@@ -47,6 +45,11 @@ static_assert(kNoCtxPacingElapsedErrorMaxNs == 10 * NS_PER_US, "comments quote +
  *            Every TX and RX field also passes the St20pHandler thread checks.
  * Skip/Fail: as st20p_user_pacing (strict topology, NOCTX_REQUIRE_STRICT=1).
  */
+MTL_MARK(NoCtxTest, st20p_user_pacing_interlaced, "st20p_tx,st20p_rx",
+         "STRICT_PACING,USER_PACING,INTERLACED",
+         "api_contract,timing,pacing,compliance_oracle",
+         "Runs 1080i50 interlaced ST20p USER_PACING on strict NIC RX timestamps, "
+         "verifying field parity, 0/+10 us launch, and RTP step 1800.");
 TEST_F(NoCtxTest, st20p_user_pacing_interlaced) {
   initStrictPacingContext();
   if (IsSkipped() || HasFatalFailure()) return;
@@ -69,7 +72,7 @@ TEST_F(NoCtxTest, st20p_user_pacing_interlaced) {
   auto* frameTestStrategy = static_cast<St20pUserPacingOracle*>(bundle.strategy);
 
   bundle.handler->startSession();
-  mtl_start(ctx->handle);
+  ASSERT_EQ(mtl_start(ctx->handle), 0);
 
   ASSERT_EQ(frameTestStrategy->getPacingParameters(), 0);
   EXPECT_GT(frameTestStrategy->pacing_tr_offset_ns, 0.0);
