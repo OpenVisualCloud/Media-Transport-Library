@@ -89,8 +89,6 @@ MT_PRIVATE int rv_detect_frame(struct st_rx_video_session_impl* s,
 MT_PRIVATE int rv_update_src(struct st_rx_video_sessions_mgr* mgr,
                              struct st_rx_video_session_impl* s,
                              struct st_rx_source_info* src);
-MT_PRIVATE int rv_migrate_dma(struct mtl_main_impl* impl,
-                              struct st_rx_video_session_impl* s);
 
 /* st_rx_video_stats.c */
 MT_PRIVATE void rv_stat(struct st_rx_video_sessions_mgr* mgr,

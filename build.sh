@@ -85,6 +85,7 @@ TEST_BUILD_DIR=${WORKSPACE}/build/tests
 PLUGINS_BUILD_DIR=${WORKSPACE}/build/plugins
 LD_PRELOAD_BUILD_DIR=${WORKSPACE}/build/ld_preload
 MANAGER_BUILD_DIR=${WORKSPACE}/build/manager
+PTP_SHARED_MEMORY_PUB_BUILD_DIR=${WORKSPACE}/build/ptp_shared_memory_pub
 RXTXAPP_BUILD_DIR=${WORKSPACE}/tests/tools/RxTxApp/build
 UNIT_BUILD_DIR=${WORKSPACE}/build_unit
 
@@ -142,6 +143,12 @@ fi
 if [ "$build_unit" == "true" ]; then
 	meson_setup "${UNIT_BUILD_DIR}" -Dbuildtype="$buildtype" -Denable_asan="$enable_asan" -Denable_unit_tests=true
 	ninja -C "${UNIT_BUILD_DIR}"
+
+	# no rpath on Windows: PATH finds libmtl.dll, in the MSYS2 form, as a C:/ path splits PATH
+	if [ "${OS:-}" == "Windows_NT" ]; then
+		PATH="$(cygpath -u "${UNIT_BUILD_DIR}/lib"):${PATH}"
+		export PATH
+	fi
 
 	if [ "$enable_asan" == "true" ]; then
 		ASAN_LIBRARY=$(cc -print-file-name=libasan.so)
@@ -302,6 +309,15 @@ if [ "$OS" != "Windows_NT" ]; then
 	ninja
 	do_install
 	popd
+fi
+
+# build and test tools/ptp_shared_memory_pub, not installed
+if [ "$OS" != "Windows_NT" ]; then
+	pushd tools/ptp_shared_memory_pub/
+	meson_setup "${PTP_SHARED_MEMORY_PUB_BUILD_DIR}" -Dbuildtype="$buildtype"
+	popd
+	ninja -C "${PTP_SHARED_MEMORY_PUB_BUILD_DIR}"
+	meson test -C "${PTP_SHARED_MEMORY_PUB_BUILD_DIR}" --print-errorlogs
 fi
 
 # build RxTxApp

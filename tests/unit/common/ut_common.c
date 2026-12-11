@@ -7,21 +7,55 @@
 #define _GNU_SOURCE /* sched_getaffinity() */
 #include "ut_common.h"
 
+#include <rte_lcore.h>
 #include <rte_malloc.h>
 #include <rte_mbuf_dyn.h>
 #include <sched.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef WINDOWSENV
+#include <windows.h>
+#else
 #include <sys/mman.h>
 #include <unistd.h>
+#endif
+
+#ifdef WINDOWSENV
+/* The EAL TLS is in libmtl.dll, and native Windows TLS cannot be read from another
+ * module, so this binary keeps its own copy. As on Linux, a thread that is not the main
+ * lcore is LCORE_ID_ANY, so it takes no mempool cache of lcore 0. */
+RTE_DEFINE_PER_LCORE(unsigned, _lcore_id) = LCORE_ID_ANY;
+/* rte_errno for the same reason: a harness that compiles mt_main.c in place
+ * reads it, so the binary keeps the copy that its own code writes and reads. */
+RTE_DEFINE_PER_LCORE(int, _rte_errno);
+/* rte_gettid() of the quiescent wait of mt_sch.c, for the same reason. -1, as
+ * in the EAL: the first call of each thread stores the id of that thread. */
+RTE_DEFINE_PER_LCORE(int, _thread_id) = -1;
+#endif
 
 /* ── globals ──────────────────────────────────────────────────────────── */
 
 static bool g_eal_ready;
 static struct rte_mempool* g_pool;
-static cpu_set_t g_cpus_allowed;
+static rte_cpuset_t g_cpus_allowed;
 
 /* ── EAL init ─────────────────────────────────────────────────────────── */
+
+#ifdef WINDOWSENV
+/* one mask holds 64 cores */
+static void ut_get_cpus_allowed(rte_cpuset_t* set) {
+  DWORD_PTR process_mask, system_mask;
+
+  CPU_ZERO(set);
+  if (!GetProcessAffinityMask(GetCurrentProcess(), &process_mask, &system_mask)) return;
+  for (int cpu = 0; cpu < 64 && cpu < CPU_SETSIZE; cpu++)
+    if (process_mask & ((DWORD_PTR)1 << cpu)) CPU_SET(cpu, set);
+}
+#else
+static void ut_get_cpus_allowed(rte_cpuset_t* set) {
+  if (sched_getaffinity(0, sizeof(*set), set)) CPU_ZERO(set);
+}
+#endif
 
 int ut_eal_init(void) {
   if (g_eal_ready && g_pool) return 0;
@@ -33,10 +67,14 @@ int ut_eal_init(void) {
     static char a3[] = "-c1";
     static char a4[] = "-n1";
     static char a5[] = "--no-pci";
-    static char* args[] = {a0, a1, a2, a3, a4, a5};
-    if (sched_getaffinity(0, sizeof(g_cpus_allowed), &g_cpus_allowed))
-      CPU_ZERO(&g_cpus_allowed);
+    static char a6[] = "-m";
+    static char a7[] = "128";
+    static char* args[] = {a0, a1, a2, a3, a4, a5, a6, a7};
+    ut_get_cpus_allowed(&g_cpus_allowed);
     if (rte_eal_init(RTE_DIM(args), args) < 0) return -1;
+#ifdef WINDOWSENV
+    RTE_PER_LCORE(_lcore_id) = 0; /* the main lcore of -c1 */
+#endif
     g_eal_ready = true;
   }
 
@@ -65,6 +103,28 @@ struct rte_mempool* ut_pool(void) {
 
 /* ── guard page ───────────────────────────────────────────────────────── */
 
+#ifdef WINDOWSENV
+static size_t ut_page_size(void) {
+  SYSTEM_INFO si;
+  GetSystemInfo(&si);
+  return si.dwPageSize;
+}
+
+uint8_t* ut_guarded_copy(const void* bytes, size_t len) {
+  size_t page = ut_page_size();
+  DWORD old_protect;
+  if (len > page) abort();
+  uint8_t* map = VirtualAlloc(NULL, 2 * page, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+  if (!map || !VirtualProtect(map + page, page, PAGE_NOACCESS, &old_protect)) abort();
+  uint8_t* copy = map + page - len;
+  if (len) memcpy(copy, bytes, len);
+  return copy;
+}
+
+void ut_guarded_free(uint8_t* copy, size_t len) {
+  VirtualFree(copy + len - ut_page_size(), 0, MEM_RELEASE);
+}
+#else
 uint8_t* ut_guarded_copy(const void* bytes, size_t len) {
   size_t page = (size_t)sysconf(_SC_PAGESIZE);
   if (len > page) abort();
@@ -80,6 +140,7 @@ void ut_guarded_free(uint8_t* copy, size_t len) {
   size_t page = (size_t)sysconf(_SC_PAGESIZE);
   munmap(copy + len - page, 2 * page);
 }
+#endif
 
 /* ── ring factory ─────────────────────────────────────────────────────── */
 

@@ -25,4 +25,14 @@ TEST(MtAdminWakeTest, UinitRetriesAlarmCancelWhileHandlerIsInProgress) {
   EXPECT_EQ(ut_admin_uinit_alarm_cancel_calls(2), 3);
 }
 
+/* Auto-detect can attach a DMA lender between the admin's can_migrate check and the move.
+ */
+TEST(MtAdminRxMigrateTest, ASessionThatGotADmaLenderStaysOnItsScheduler) {
+  bool stayed = false;
+  ASSERT_EQ(ut_txv_init(), 0);
+
+  EXPECT_NE(0, ut_admin_rx_migrate_dma_lender(&stayed));
+  EXPECT_TRUE(stayed);
+}
+
 }  // namespace

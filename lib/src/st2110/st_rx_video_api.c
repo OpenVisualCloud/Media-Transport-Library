@@ -227,11 +227,9 @@ int st_rx_video_sessions_sch_uinit(struct mtl_main_impl* impl, struct mtl_sch_im
   return 0;
 }
 
-int st_rx_video_session_migrate(struct mtl_main_impl* impl,
-                                struct st_rx_video_sessions_mgr* mgr,
+int st_rx_video_session_migrate(struct st_rx_video_sessions_mgr* mgr,
                                 struct st_rx_video_session_impl* s, int idx) {
   rv_session_bind(mgr, s, idx);
-  if (s->dma_dev) rv_migrate_dma(impl, s);
   return 0;
 }
 

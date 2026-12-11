@@ -59,10 +59,10 @@ Platforms
    :maxdepth: 1
    :caption: Platforms:
 
-   Build Guide on Windows <doc/platforms/build_WIN.md>
-   doc/platforms/run_WIN.md
+   Build Guide on Windows <doc/platforms/windows_build.md>
+   doc/platforms/windows_run.md
    doc/platforms/vm.md
-   doc/platforms/vm_WIN.md
+   doc/platforms/windows_vm.md
    doc/platforms/aws.md
    doc/platforms/sdm_appliance.md
 
@@ -171,6 +171,7 @@ Other
    Rust Support <rust/README.md>
    docker/README.md
    tools/ebpf/README.md
+   tools/ptp_shared_memory_pub/README.md
    tools/set_tai_offset/README.md
    doc/sphinx/build_docs.md
 

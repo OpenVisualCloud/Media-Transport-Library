@@ -1116,6 +1116,9 @@ int ut_admin_polls_after_early_wake(int timeout_ms);
 /* Calls mt_admin_uinit() while rte_eal_alarm_cancel() returns -EINPROGRESS for the first
  * einprogress_count calls; returns the total cancel calls made. */
 int ut_admin_uinit_alarm_cancel_calls(int einprogress_count);
+/* rx_video_migrate_to() of a session that got a DMA lender after the admin's check:
+ * *stayed tells that it is still on its scheduler; returns the call's result. */
+int ut_admin_rx_migrate_dma_lender(bool* stayed);
 
 /* ── build oracle ──────────────────────────────────────────────────────── */
 /* Runs one frame of the production builder tasklet, tvs_tasklet_handler(), with the

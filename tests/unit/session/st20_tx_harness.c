@@ -39,6 +39,11 @@
 #include "session/st20_tx_harness.h"
 #include "st2110/st_tx_video_session.h"
 
+/* RTE_IPV4_VHL_DEF takes IPVERSION from netinet/ip.h, which Windows does not have */
+#ifndef IPVERSION
+#define IPVERSION 4
+#endif
+
 /* ── opaque context ───────────────────────────────────────────────────── */
 
 #define UT_TXV_PIPE_EXT_MAX (4)
@@ -2658,6 +2663,16 @@ static int ut_txv_migration_get_next_frame(void* priv, uint16_t* next_frame_idx,
 /* Off the caller's CPU, which the EAL pinned every thread to: on it the callback could
  * not run while the migration spins, holding the source slot. */
 static void ut_txv_migration_leave_cpu(int cpu) {
+#ifdef _WIN32
+  SYSTEM_INFO si;
+  DWORD_PTR mask = 0;
+
+  GetSystemInfo(&si);
+  /* one mask holds 64 cores */
+  for (DWORD c = 0; c < si.dwNumberOfProcessors && c < 64; c++)
+    if ((int)c != cpu) mask |= (DWORD_PTR)1 << c;
+  if (mask) SetThreadAffinityMask(GetCurrentThread(), mask);
+#else
   long cpus = sysconf(_SC_NPROCESSORS_ONLN);
   cpu_set_t set;
 
@@ -2665,6 +2680,7 @@ static void ut_txv_migration_leave_cpu(int cpu) {
   for (long c = 0; c < cpus && c < CPU_SETSIZE; c++)
     if (c != cpu) CPU_SET(c, &set);
   if (CPU_COUNT(&set)) pthread_setaffinity_np(pthread_self(), sizeof(set), &set);
+#endif
 }
 
 static void* ut_txv_migration_destination_scheduler(void* arg) {
@@ -2708,7 +2724,11 @@ static int ut_txv_migration_attempt(ut_txv_ctx* ctx, int timeout_ms) {
       .destination_sch = destination_sch,
       .timeout_ms = timeout_ms,
       .call_ret = -ECANCELED,
+#ifdef _WIN32
+      .main_cpu = (int)GetCurrentProcessorNumber(),
+#else
       .main_cpu = sched_getcpu(),
+#endif
   };
   pthread_t scheduler_thread, watchdog_thread;
   bool scheduler_started = false, watchdog_started = false;
@@ -5079,7 +5099,7 @@ static int ut_txv_own_callback_get_next_frame(void* priv, uint16_t* next_frame_i
   (void)meta;
 
   atomic_store(&o->entered, true);
-  while (!atomic_load(&o->release)) usleep(100);
+  while (!atomic_load(&o->release)) rte_delay_us_sleep(100);
   return -EBUSY;
 }
 
@@ -5123,11 +5143,12 @@ int ut_txv_control_during_own_callback(ut_txv_ctx* ctx, enum ut_txv_control call
   ret = -pthread_create(&scheduler_thread, NULL, ut_txv_own_callback_scheduler, &o);
   if (!ret) {
     uint64_t deadline = rte_get_tsc_cycles() + rte_get_tsc_hz();
-    while (!atomic_load(&o.entered) && rte_get_tsc_cycles() < deadline) usleep(100);
+    while (!atomic_load(&o.entered) && rte_get_tsc_cycles() < deadline)
+      rte_delay_us_sleep(100);
     if (!atomic_load(&o.entered)) ret = -ETIMEDOUT;
     if (!ret) ret = -pthread_create(&writer_thread, NULL, ut_txv_own_callback_writer, &o);
     if (!ret) {
-      usleep(20 * 1000); /* far past the spin of the wait */
+      rte_delay_us_sleep(20 * 1000); /* far past the spin of the wait */
       *done_in_callback = atomic_load(&o.call_done);
       atomic_store(&o.release, true);
       pthread_join(writer_thread, NULL);
@@ -5577,7 +5598,7 @@ int ut_admin_polls_after_early_wake(int timeout_ms) {
   uint64_t end = rte_get_tsc_cycles() + (uint64_t)timeout_ms * rte_get_tsc_hz() / 1000;
   while (!__atomic_load_n(&admin->link_polls, __ATOMIC_ACQUIRE) &&
          rte_get_tsc_cycles() < end)
-    sched_yield();
+    rte_delay_us_sleep(10);
   int polls = (int)__atomic_load_n(&admin->link_polls, __ATOMIC_ACQUIRE);
   mt_admin_uinit(impl);
   ut_txv_destroy(ctx);
@@ -5668,6 +5689,7 @@ struct ut_txv_readers {
   uint64_t peer_work_cycles;
   int read_runs;
   atomic_int calling; /* reader threads past their start */
+  atomic_int exited;
   atomic_bool stop;
   /* each reset counts begun before its call and done after it */
   _Atomic uint64_t resets_begun;
@@ -5829,12 +5851,13 @@ static void* ut_txv_readers_getter(void* arg) {
     }
     last_resets = settled ? begun : UINT64_MAX;
     cur = !cur;
-    if (v->load->get_pause_us) usleep(v->load->get_pause_us);
+    if (v->load->get_pause_us) rte_delay_us_sleep(v->load->get_pause_us);
   }
   atomic_fetch_add(&v->gets, gets);
   atomic_fetch_add(&v->wrapped, wrapped);
   atomic_fetch_add(&v->compared, compared);
   atomic_fetch_add(&v->backwards, backwards);
+  atomic_fetch_add(&v->exited, 1);
   return NULL;
 }
 
@@ -5849,16 +5872,21 @@ static void* ut_txv_readers_resetter(void* arg) {
     atomic_fetch_add(&v->resets_done, 1);
     resets++;
     if (ret < 0) ut_txv_readers_err(v, ret);
-    if (v->load->reset_pause_us) usleep(v->load->reset_pause_us);
+    if (v->load->reset_pause_us) rte_delay_us_sleep(v->load->reset_pause_us);
   }
   atomic_fetch_add(&v->resets, resets);
+  atomic_fetch_add(&v->exited, 1);
   return NULL;
 }
 
 static int ut_txv_spare_cpu_list(int* cpus, int max) {
   int allowed[UT_TXV_READERS_MAX + 2];
   int got = ut_cpus_allowed(allowed, RTE_DIM(allowed));
+#ifdef _WIN32
+  int main_cpu = (int)GetCurrentProcessorNumber(), n = 0;
+#else
   int main_cpu = sched_getcpu(), n = 0;
+#endif
 
   for (int i = 0; i < got && n < max; i++)
     if (allowed[i] != main_cpu) cpus[n++] = allowed[i];
@@ -5871,6 +5899,35 @@ int ut_txv_spare_cpus(void) {
 }
 
 /* On a CPU of its own, off the EAL's that the caller and its threads are pinned to. */
+#ifdef _WIN32
+/* no pthread_attr_setaffinity_np() on Windows: the thread pins itself */
+struct ut_txv_pinned_start {
+  void* (*fn)(void*);
+  void* arg;
+  int cpu;
+};
+
+static void* ut_txv_pinned_main(void* arg) {
+  struct ut_txv_pinned_start start = *(struct ut_txv_pinned_start*)arg;
+
+  free(arg);
+  SetThreadAffinityMask(GetCurrentThread(), (DWORD_PTR)1 << start.cpu);
+  return start.fn(start.arg);
+}
+
+static int ut_txv_readers_thread(pthread_t* thread, int cpu, void* (*fn)(void*),
+                                 void* arg) {
+  struct ut_txv_pinned_start* start = malloc(sizeof(*start));
+
+  if (!start) return -ENOMEM;
+  start->fn = fn;
+  start->arg = arg;
+  start->cpu = cpu;
+  int ret = pthread_create(thread, NULL, ut_txv_pinned_main, start);
+  if (ret) free(start);
+  return -ret;
+}
+#else
 static int ut_txv_readers_thread(pthread_t* thread, int cpu, void* (*fn)(void*),
                                  void* arg) {
   pthread_attr_t attr;
@@ -5884,6 +5941,7 @@ static int ut_txv_readers_thread(pthread_t* thread, int cpu, void* (*fn)(void*),
   pthread_attr_destroy(&attr);
   return -ret;
 }
+#endif
 
 int ut_txv_run_readers(ut_txv_ctx* ctx, const struct ut_txv_reader_load* load,
                        struct ut_txv_reader_result* out) {
@@ -5934,12 +5992,23 @@ int ut_txv_run_readers(ut_txv_ctx* ctx, const struct ut_txv_reader_load* load,
   if (!ret) pthread_join(scheduler, NULL);
   atomic_store(&v->stop, true);
 
+#ifdef _WIN32
+  /* no pthread_timedjoin_np() in the pthread.h of the Windows EAL */
+  uint64_t deadline = rte_get_tsc_cycles() + 5 * rte_get_tsc_hz();
+  while (atomic_load(&v->exited) < started && rte_get_tsc_cycles() < deadline)
+    rte_delay_us_sleep(1000);
+  if (atomic_load(&v->exited) < started)
+    out->hung = true;
+  else
+    for (int i = 0; i < started; i++) pthread_join(reader[i], NULL);
+#else
   /* if the clock fails, the joins time out at once: hung */
   struct timespec deadline = {0};
   if (!clock_gettime(CLOCK_REALTIME, &deadline)) deadline.tv_sec += 5;
   for (int i = 0; i < started; i++) {
     if (pthread_timedjoin_np(reader[i], NULL, &deadline)) out->hung = true;
   }
+#endif
   out->gets = atomic_load(&v->gets);
   out->resets = atomic_load(&v->resets);
   out->call_err = atomic_load(&v->call_err);
@@ -6429,5 +6498,37 @@ out:
   ctx->app_busy = false;
   for (int port = 0; port < 2; port++) ut_txv_tx_leg_uinit(ctx, port);
   s->st20_frames = NULL;
+  return ret;
+}
+
+int ut_admin_rx_migrate_dma_lender(bool* stayed) {
+  struct mtl_sch_impl* sch = calloc(2, sizeof(*sch));
+  struct st_rx_video_session_impl* s = calloc(1, sizeof(*s));
+  struct st_rx_video_session_handle_impl* handle = calloc(1, sizeof(*handle));
+  int lender;
+
+  if (!sch || !s || !handle) {
+    free(sch);
+    free(s);
+    free(handle);
+    return -ENOMEM;
+  }
+  for (int i = 0; i < 2; i++) {
+    sch[i].idx = i;
+    sch[i].rx_video_mgr.idx = i;
+    mt_pthread_mutex_init(&sch[i].rx_video_mgr_mutex, NULL);
+  }
+  s->st20_handle = handle;
+  s->dma_dev = (struct mtl_dma_lender_dev*)&lender;
+  sch[0].rx_video_mgr.sessions[0] = s;
+  sch[0].rx_video_mgr.max_idx = 1;
+
+  int ret = rx_video_migrate_to(s, &sch[0], &sch[1]);
+  *stayed = sch[0].rx_video_mgr.sessions[0] == s && !sch[1].rx_video_mgr.sessions[0];
+
+  for (int i = 0; i < 2; i++) mt_pthread_mutex_destroy(&sch[i].rx_video_mgr_mutex);
+  free(handle);
+  free(s);
+  free(sch);
   return ret;
 }

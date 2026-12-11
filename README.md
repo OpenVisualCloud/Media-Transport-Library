@@ -114,7 +114,7 @@ The [Documentation Map](doc/README.md) lists every guide by topic.
 
 Please refer to [Build Guide](doc/getting_started/build.md) for instructions on how to build DPDK, the library, and the sample application. On Ubuntu, `MTL_PORTS=auto ./script/mtl_install.sh --quickstart` builds and installs them, and sets up the host: see the [Quick Start](doc/getting_started/build.md#quick-start-one-command). Guidance for the fuzz targets lives in [tests/doc/fuzz/index.rst](tests/doc/fuzz/index.rst).
 
-For Windows, please refer to the [Windows Build Guide](doc/platforms/build_WIN.md) for instructions on how to build.
+For Windows, install MTL with the Windows installer: see the [Run Guide on Windows](doc/platforms/windows_run.md). To build MTL on Windows, see the [Windows Build Guide](doc/platforms/windows_build.md).
 
 ## 3. Run ST2110
 
@@ -122,9 +122,9 @@ The [NIC Driver Guide](doc/getting_started/nic_drivers.md) tells which driver ea
 
 Please refer to [Run Guide](doc/getting_started/run.md) for instructions on how to set up and run the demo pipeline application based on DPDK PMD backend.
 
-For Windows, please refer to [Run Guide on Windows](doc/platforms/run_WIN.md).
+For Windows, the [Run Guide on Windows](doc/platforms/windows_run.md) installs MTL and runs a test with 2 video, 2 audio and 2 ancillary streams.
 
-Additionally, please refer to the [VM Guide](doc/platforms/vm.md) and [Windows VM Guide](doc/platforms/vm_WIN.md) for instructions on setting up Linux and Windows guest VMs based on VF passthrough.
+Additionally, please refer to the [VM Guide](doc/platforms/vm.md) and [Windows VM Guide](doc/platforms/windows_vm.md) for instructions on setting up Linux and Windows guest VMs based on VF passthrough.
 
 For AWS (cloud environment), please refer to [AWS Run Guide](doc/platforms/aws.md) for instructions on how to set up and run the demo.
 

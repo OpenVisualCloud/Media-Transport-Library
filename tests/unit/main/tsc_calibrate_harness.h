@@ -9,6 +9,7 @@
 #ifndef _UT_TSC_CALIBRATE_HARNESS_H_
 #define _UT_TSC_CALIBRATE_HARNESS_H_
 
+#include <mtl_api.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -36,6 +37,9 @@ int ut_mtl_params_check_pacing(int num_ports, int pacing, const uint16_t* tx_que
 /* Check the parameters of one valid DPDK port with TSN pacing, no TX queue and the
  * deprecated tx_sessions_cnt_max. Returns 0 or the error. */
 int ut_mtl_params_check_tsn_sessions_max(uint16_t tx_sessions_cnt_max);
+
+/* The same for one port of pmd and name port, with port_params[].mac_addr set. */
+int ut_mtl_params_check_mac(enum mtl_pmd_type pmd, const char* port);
 
 /* Whether mtl_init() turns the Sapphire Rapids tuning on for flags on this host. */
 bool ut_mtl_spr_tuning(uint64_t flags);

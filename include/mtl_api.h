@@ -354,6 +354,7 @@ enum mtl_init_flag {
    * Enable migrate mode for rx video session if current LCORE is too busy to handle the
    * rx video tasklet, the busy session may be migrated to a new LCORE.
    * If not enable, rx video will always use static mapping based on quota.
+   * A session with a DMA device stays on its LCORE.
    */
   MTL_FLAG_RX_VIDEO_MIGRATE = (MTL_BIT64(4)),
   /**
@@ -516,6 +517,14 @@ enum mtl_init_flag {
    * device on vfio-pci on the NUMA node of a port. Linux only.
    */
   MTL_FLAG_DMA_AUTO = (MTL_BIT64(49)),
+  /**
+   * Take the PTP time from the page that a host process writes into an ivshmem-plain
+   * device of the VM (PCI 1af4:1110), with no PTP protocol on the port. mtl_init fails
+   * if no such device holds a valid page, or with MTL_FLAG_PTP_ENABLE,
+   * MTL_FLAG_PTP_SOURCE_TSC or ptp_get_time_fn. TSN and PTP pacing fail with it: nothing
+   * syncs the PHC of the port, which the launch time is on. See doc/design.md 5.4.3.
+   */
+  MTL_FLAG_PTP_SHARED_MEMORY = (MTL_BIT64(50)),
 
   /** Debug option to enable dropping some percentage of packets for
    *  testing redundant video streams only works for video, needs the
@@ -576,6 +585,13 @@ struct mtl_port_init_params {
    * the range and fails the probe if the value is out of it.
    */
   uint32_t rl_burst_size;
+  /**
+   * Optional for MTL_PMD_DPDK_USER. The MAC address that MTL gives this port at start,
+   * and its virtio_user netdev, in place of the MAC address of the NIC, for example for
+   * a NIC whose NVM holds a placeholder address that each NIC of the batch has. All zero
+   * keeps the NIC address.
+   */
+  uint8_t mac_addr[MTL_MAC_ADDR_LEN];
 };
 
 /**
@@ -646,8 +662,8 @@ struct mtl_init_params {
   enum mtl_log_level log_level;
   /**
    * Optional. The logical cores list can be used in the MTL, e.g. "28,29,30,31", in the
-   * syntax of the DPDK -l option, by CPU id. If not assigned, MTL uses the CPUs of the
-   * process affinity.
+   * syntax of the DPDK -l option, by CPU id. If not assigned, MTL uses the list of the
+   * MTL_LCORES environment variable, else the CPUs of the process affinity.
    */
   char* lcores;
 

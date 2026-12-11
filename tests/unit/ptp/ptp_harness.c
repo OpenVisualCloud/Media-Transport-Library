@@ -17,14 +17,27 @@
 #define _GNU_SOURCE
 #endif
 
-#include <arpa/inet.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef WINDOWSENV
+/* ntohl comes from winsock2.h; mt_ptp.c calls clock_adjtime on Linux only */
+#include <win_posix.h>
+#else
+#include <arpa/inet.h>
 #include <sys/timex.h>
+#endif
 
 #undef MTL_HAS_USDT
 #include "common/ut_common.h"
+#include "datapath/mt_queue.h"
+
+static uint16_t ut_ptp_sys_tx_burst(struct mtl_main_impl* impl, enum mtl_port port,
+                                    struct rte_mbuf** tx_pkts, uint16_t nb_pkts);
+
+#define mt_sys_queue_tx_burst ut_ptp_sys_tx_burst
 #include "mt_ptp.c"
+#undef mt_sys_queue_tx_burst
 
 /* ── opaque context ───────────────────────────────────────────────────── */
 
@@ -40,16 +53,34 @@ struct ut_ptp_ctx {
 static int ut_g_read_tx_ret = 0;
 static uint64_t ut_g_read_tx_ns = 0;
 static uint64_t ut_g_raw_time_ns = 0;
+static int ut_g_read_time_ret = 0;
+static int ut_g_adjust_time_ret = 0;
+static int ut_g_tx_bursts = 0;
+
+/* sends each packet: frees it and counts the burst */
+static uint16_t ut_ptp_sys_tx_burst(struct mtl_main_impl* impl, enum mtl_port port,
+                                    struct rte_mbuf** tx_pkts, uint16_t nb_pkts) {
+  MTL_MAY_UNUSED(impl);
+  MTL_MAY_UNUSED(port);
+  rte_pktmbuf_free_bulk(tx_pkts, nb_pkts);
+  ut_g_tx_bursts++;
+  return nb_pkts;
+}
+
+int ut_ptp_tx_bursts(void) {
+  return ut_g_tx_bursts;
+}
 
 int rte_eth_timesync_read_time(uint16_t port_id, struct timespec* timestamp) {
   (void)port_id;
   timestamp->tv_sec = ut_g_raw_time_ns / NS_PER_S;
   timestamp->tv_nsec = ut_g_raw_time_ns % NS_PER_S;
-  return 0;
+  return ut_g_read_time_ret;
 }
 
 int rte_eth_timesync_adjust_time(uint16_t port_id, int64_t delta) {
   (void)port_id;
+  if (ut_g_adjust_time_ret) return ut_g_adjust_time_ret;
   ut_g_raw_time_ns += delta;
   return 0;
 }
@@ -76,6 +107,50 @@ void ut_ptp_set_read_tx_ns(uint64_t ns) {
   ut_g_read_tx_ns = ns;
 }
 
+void ut_ptp_set_read_time_ret(int ret) {
+  ut_g_read_time_ret = ret;
+}
+
+void ut_ptp_set_adjust_time_ret(int ret) {
+  ut_g_adjust_time_ret = ret;
+}
+
+static char ut_g_log_text[16384];
+static size_t ut_g_log_len;
+static int ut_g_log_errs;
+
+static void ut_ptp_log_printer(enum mtl_log_level level, const char* format, ...) {
+  va_list args;
+  int n;
+
+  if (level == MTL_LOG_LEVEL_ERR) ut_g_log_errs++;
+  if (ut_g_log_len >= sizeof(ut_g_log_text) - 1) return;
+  va_start(args, format);
+  n = vsnprintf(ut_g_log_text + ut_g_log_len, sizeof(ut_g_log_text) - ut_g_log_len,
+                format, args);
+  va_end(args);
+  if (n > 0) ut_g_log_len = RTE_MIN(ut_g_log_len + n, sizeof(ut_g_log_text) - 1);
+}
+
+void ut_ptp_log_start(void) {
+  ut_g_log_text[0] = '\0';
+  ut_g_log_len = 0;
+  ut_g_log_errs = 0;
+  mtl_set_log_printer(ut_ptp_log_printer);
+}
+
+void ut_ptp_log_stop(void) {
+  mtl_set_log_printer(NULL);
+}
+
+const char* ut_ptp_log_text(void) {
+  return ut_g_log_text;
+}
+
+int ut_ptp_log_errs(void) {
+  return ut_g_log_errs;
+}
+
 /* ── init ─────────────────────────────────────────────────────────────── */
 
 int ut_ptp_init(void) {
@@ -93,6 +168,9 @@ ut_ptp_ctx* ut_ptp_create(void) {
   ut_g_read_tx_ret = 0;
   ut_g_read_tx_ns = 0;
   ut_g_raw_time_ns = 0;
+  ut_g_read_time_ret = 0;
+  ut_g_adjust_time_ret = 0;
+  ut_g_tx_bursts = 0;
 
   ctx->impl.type = MT_HANDLE_MAIN;
   ctx->impl.tsc_hz = rte_get_tsc_hz();
@@ -110,6 +188,7 @@ ut_ptp_ctx* ut_ptp_create(void) {
 
 void ut_ptp_destroy(ut_ptp_ctx* ctx) {
   rte_eal_alarm_cancel(ptp_delay_req_handler, &ctx->ptp);
+  rte_eal_alarm_cancel(ptp_delay_req_read_tx_time_handler, &ctx->ptp);
   free(ctx);
 }
 
@@ -156,6 +235,22 @@ void ut_ptp_set_coefficient(ut_ptp_ctx* ctx, double coefficient) {
   ctx->ptp.coefficient = coefficient;
 }
 
+void ut_ptp_set_calibrate_t2_t3(ut_ptp_ctx* ctx, bool calibrate) {
+  ctx->ptp.calibrate_t2_t3 = calibrate;
+}
+
+void ut_ptp_set_expect_t2_t1_delta_avg(ut_ptp_ctx* ctx, int32_t avg) {
+  ctx->ptp.expect_t2_t1_delta_avg = avg;
+}
+
+void ut_ptp_set_expect_t4_t3_delta_avg(ut_ptp_ctx* ctx, int32_t avg) {
+  ctx->ptp.expect_t4_t3_delta_avg = avg;
+}
+
+void ut_ptp_set_delta_result_cnt(ut_ptp_ctx* ctx, uint64_t cnt) {
+  ctx->ptp.delta_result_cnt = cnt;
+}
+
 void ut_ptp_set_last_sync_ts(ut_ptp_ctx* ctx, uint64_t last_sync_ts) {
   ctx->ptp.last_sync_ts = last_sync_ts;
 }
@@ -200,7 +295,9 @@ uint64_t ut_ptp_mbuf_time_stamp(ut_ptp_ctx* ctx, uint64_t raw_ns) {
   struct ut_timestamp_mbuf {
     struct rte_mbuf mbuf;
     rte_mbuf_timestamp_t timestamp;
-  } timestamp_mbuf = {0};
+  } timestamp_mbuf;
+  /* not = {0}: mingw-w64 GCC sees an excess element of the zero-length rte_mbuf marker */
+  memset(&timestamp_mbuf, 0, sizeof(timestamp_mbuf));
 
   ctx->impl.ptp[MTL_PORT_P] = &ctx->ptp;
   ctx->impl.dynfield_offset = offsetof(struct ut_timestamp_mbuf, timestamp);
@@ -215,8 +312,66 @@ void ut_ptp_run_t3_handler(ut_ptp_ctx* ctx) {
   ptp_delay_req_read_tx_time_handler(&ctx->ptp);
 }
 
+void ut_ptp_set_tx_pool(ut_ptp_ctx* ctx) {
+  static struct rte_mempool* pool;
+  if (!pool)
+    pool = rte_pktmbuf_pool_create("ut_ptp_tx_pool", 63, 0, 0, RTE_MBUF_DEFAULT_BUF_SIZE,
+                                   SOCKET_ID_ANY);
+  ctx->ptp.mbuf_pool = pool;
+  ctx->impl.inf[MTL_PORT_P].drv_info.flags |= MT_DRV_F_NOT_DPDK_PMD; /* MAC of the inf */
+}
+
+void ut_ptp_run_delay_req_task(ut_ptp_ctx* ctx) {
+  ptp_delay_req_task(&ctx->ptp);
+}
+
+void ut_ptp_set_flags(ut_ptp_ctx* ctx, uint64_t flags) {
+  ctx->impl.user_para.flags = flags;
+}
+
+int ut_ptp_shared_memory_init(ut_ptp_ctx* ctx) {
+  ctx->impl.ptp[MTL_PORT_P] = &ctx->ptp;
+  return ptp_shared_memory_init(&ctx->impl, &ctx->ptp, MTL_PORT_P);
+}
+
+void ut_ptp_uinit(ut_ptp_ctx* ctx) {
+  ptp_uinit(&ctx->impl, &ctx->ptp);
+}
+
+bool ut_ptp_has_shared_memory(const ut_ptp_ctx* ctx) {
+  return ctx->ptp.shared_memory != NULL;
+}
+
+uint64_t ut_ptp_time(ut_ptp_ctx* ctx) {
+  return mt_get_ptp_time(&ctx->impl, MTL_PORT_P);
+}
+
+int ut_ptp_wait_stable(ut_ptp_ctx* ctx) {
+  return mt_ptp_wait_stable(&ctx->impl, MTL_PORT_P, 0);
+}
+
+void ut_ptp_result_reset(ut_ptp_ctx* ctx) {
+  ptp_result_reset(&ctx->ptp);
+}
+
 void ut_ptp_try_complete_result(ut_ptp_ctx* ctx) {
   ptp_try_complete_result(&ctx->ptp);
+}
+
+int ut_ptp_parse_result(ut_ptp_ctx* ctx) {
+  return ptp_parse_result(&ctx->ptp);
+}
+
+uint64_t ut_ptp_read_time(ut_ptp_ctx* ctx) {
+  return ptp_get_raw_time(&ctx->ptp);
+}
+
+void ut_ptp_stat_dump(ut_ptp_ctx* ctx) {
+  ctx->impl.ptp[MTL_PORT_P] = &ctx->ptp;
+  if (!ctx->impl.inf[MTL_PORT_P].ptp_get_time_fn)
+    ctx->impl.inf[MTL_PORT_P].ptp_get_time_fn = ptp_from_eth;
+  ctx->ptp.active = true;
+  ptp_stat(&ctx->ptp);
 }
 
 int ut_ptp_parse(ut_ptp_ctx* ctx, const uint8_t* msg, size_t len) {
@@ -330,6 +485,24 @@ bool ut_ptp_t3_no_tx_ts_reported(const ut_ptp_ctx* ctx) {
 uint32_t ut_ptp_t3_no_tx_ts_limit(void) {
   return MT_PTP_T3_NO_TX_TS_LIMIT;
 }
+bool ut_ptp_no_timesync(const ut_ptp_ctx* ctx) {
+  return ctx->ptp.no_timesync;
+}
+bool ut_ptp_calibrate_t2_t3(const ut_ptp_ctx* ctx) {
+  return ctx->ptp.calibrate_t2_t3;
+}
+uint64_t ut_ptp_now(ut_ptp_ctx* ctx) {
+  return ptp_get_raw_time(&ctx->ptp);
+}
 int32_t ut_ptp_result_claimed(const ut_ptp_ctx* ctx) {
   return rte_atomic32_read(&ctx->ptp.result_claimed);
+}
+int32_t ut_ptp_expect_result_avg(const ut_ptp_ctx* ctx) {
+  return ctx->ptp.expect_result_avg;
+}
+int32_t ut_ptp_expect_t2_t1_delta_avg(const ut_ptp_ctx* ctx) {
+  return ctx->ptp.expect_t2_t1_delta_avg;
+}
+int32_t ut_ptp_expect_t4_t3_delta_avg(const ut_ptp_ctx* ctx) {
+  return ctx->ptp.expect_t4_t3_delta_avg;
 }

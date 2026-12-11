@@ -235,3 +235,47 @@ INSTANTIATE_TEST_SUITE_P(IoatAndIdxd, MtDmaAutoIdTest,
                          ::testing::Values(0x6f20, 0x6f21, 0x6f22, 0x6f23, 0x6f24, 0x6f25,
                                            0x6f26, 0x6f27, 0x6f2e, 0x6f2f, 0x2021, 0x0b00,
                                            0x0b25, 0x11fb, 0x1212));
+
+class MtDmaInitTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    ctx_ = ut_dma_auto_create();
+    ASSERT_NE(ctx_, nullptr);
+  }
+
+  void TearDown() override {
+    ut_dma_auto_destroy(ctx_);
+  }
+
+  ut_dma_auto_ctx* ctx_ = nullptr;
+};
+
+/* Windows and many VMs give a PCI device no NUMA node */
+TEST_F(MtDmaInitTest, ADmaDeviceWithNoNodeTakesTheSocketOfThePrimaryPort) {
+  ut_dma_auto_add_port(ctx_, 1);
+  ASSERT_EQ(ut_dma_auto_add_dmadev(ctx_, "0000:03:00.0-q0", -1), 0);
+
+  ASSERT_EQ(ut_dma_auto_init(ctx_, false), 0);
+  ASSERT_EQ(ut_dma_auto_nb_dma_dev(ctx_), 1);
+  EXPECT_EQ(ut_dma_auto_dma_dev_socket(ctx_, 0), 1);
+}
+
+TEST_F(MtDmaInitTest, ADmaDeviceOnThePortNodeKeepsItsNode) {
+  ut_dma_auto_add_port(ctx_, 0);
+  ut_dma_auto_add_port(ctx_, 1);
+  ASSERT_EQ(ut_dma_auto_add_dmadev(ctx_, "0000:80:01.0", 1), 0);
+
+  ASSERT_EQ(ut_dma_auto_init(ctx_, false), 0);
+  ASSERT_EQ(ut_dma_auto_nb_dma_dev(ctx_), 1);
+  EXPECT_EQ(ut_dma_auto_dma_dev_socket(ctx_, 0), 1);
+}
+
+TEST_F(MtDmaInitTest, ADmaDeviceOnANodeWithNoPortIsSkipped) {
+  ut_dma_auto_add_port(ctx_, 0);
+  ASSERT_EQ(ut_dma_auto_add_dmadev(ctx_, "0000:80:01.0", 1), 0);
+  ASSERT_EQ(ut_dma_auto_add_dmadev(ctx_, "0000:00:01.0", 0), 0);
+
+  ASSERT_EQ(ut_dma_auto_init(ctx_, false), 0);
+  ASSERT_EQ(ut_dma_auto_nb_dma_dev(ctx_), 1);
+  EXPECT_EQ(ut_dma_auto_dma_dev_socket(ctx_, 0), 0);
+}

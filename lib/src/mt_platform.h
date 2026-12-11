@@ -61,6 +61,101 @@ typedef unsigned long int nfds_t;
 #define MT_ENABLE_P_SHARED /* default enable PTHREAD_PROCESS_SHARED */
 #endif
 
+/* MMCSS "Pro Audio" at this level gives priority 26; the process class stays, so other
+ * threads of the process cannot starve Windows */
+#define MT_WIN_AVRT_PRIORITY_CRITICAL 2
+
+struct mt_win_priority_ops {
+  void* (*mmcss_enter)(const char* task_name, unsigned long* task_index);
+  int (*mmcss_set_priority)(void* handle, int priority);
+  int (*mmcss_leave)(void* handle);
+  int (*set_thread_priority)(int high);
+};
+
+static inline int mt_win_priority_apply(bool high, void** mmcss_handle,
+                                        const struct mt_win_priority_ops* ops) {
+  if (!ops) return -EINVAL;
+  if (high) {
+    if (mmcss_handle && ops->mmcss_enter) {
+      unsigned long task_index = 0;
+      void* h = ops->mmcss_enter("Pro Audio", &task_index);
+      if (h) {
+        if (ops->mmcss_set_priority)
+          ops->mmcss_set_priority(h, MT_WIN_AVRT_PRIORITY_CRITICAL);
+        *mmcss_handle = h;
+        return 0;
+      }
+    }
+    if (ops->set_thread_priority) return ops->set_thread_priority(1) ? 0 : -EPERM;
+    return -EPERM;
+  }
+  if (mmcss_handle && *mmcss_handle) {
+    void* h = *mmcss_handle;
+    *mmcss_handle = NULL;
+    if (ops->mmcss_leave) return ops->mmcss_leave(h) ? 0 : -EPERM;
+    return 0;
+  }
+  if (ops->set_thread_priority) return ops->set_thread_priority(0) ? 0 : -EPERM;
+  return -EPERM;
+}
+
+#ifdef WINDOWSENV
+typedef HANDLE(WINAPI* mt_avrt_enter_fn)(LPCSTR, LPDWORD);
+typedef BOOL(WINAPI* mt_avrt_prio_fn)(HANDLE, int);
+typedef BOOL(WINAPI* mt_avrt_leave_fn)(HANDLE);
+
+static inline int mt_win_set_thread_prio_cb(int high) {
+  int priority = high ? THREAD_PRIORITY_HIGHEST : THREAD_PRIORITY_NORMAL;
+  return SetThreadPriority(GetCurrentThread(), priority) ? 1 : 0;
+}
+
+static inline void* mt_win_mmcss_enter_cb(const char* task_name,
+                                          unsigned long* task_index) {
+  HMODULE mod = GetModuleHandleA("avrt.dll");
+  if (!mod) mod = LoadLibraryA("avrt.dll");
+  if (!mod) return NULL;
+  mt_avrt_enter_fn fn =
+      (mt_avrt_enter_fn)(void*)GetProcAddress(mod, "AvSetMmThreadCharacteristicsA");
+  if (!fn) return NULL;
+  DWORD idx = task_index ? (DWORD)*task_index : 0;
+  HANDLE h = fn(task_name, &idx);
+  if (task_index) *task_index = idx;
+  return (void*)h;
+}
+
+static inline int mt_win_mmcss_prio_cb(void* handle, int priority) {
+  HMODULE mod = GetModuleHandleA("avrt.dll");
+  if (!mod) return 0;
+  mt_avrt_prio_fn fn =
+      (mt_avrt_prio_fn)(void*)GetProcAddress(mod, "AvSetMmThreadPriority");
+  return fn ? (fn((HANDLE)handle, priority) ? 1 : 0) : 0;
+}
+
+static inline int mt_win_mmcss_leave_cb(void* handle) {
+  HMODULE mod = GetModuleHandleA("avrt.dll");
+  if (!mod) return 0;
+  mt_avrt_leave_fn fn =
+      (mt_avrt_leave_fn)(void*)GetProcAddress(mod, "AvRevertMmThreadCharacteristics");
+  return fn ? (fn((HANDLE)handle) ? 1 : 0) : 0;
+}
+#endif
+
+static inline int mt_thread_priority_high(bool high) {
+#ifdef WINDOWSENV
+  static __thread void* mt_mmcss_handle = NULL;
+  static const struct mt_win_priority_ops ops = {
+      .mmcss_enter = mt_win_mmcss_enter_cb,
+      .mmcss_set_priority = mt_win_mmcss_prio_cb,
+      .mmcss_leave = mt_win_mmcss_leave_cb,
+      .set_thread_priority = mt_win_set_thread_prio_cb,
+  };
+  return mt_win_priority_apply(high, &mt_mmcss_handle, &ops);
+#else
+  (void)high;
+  return -ENOTSUP;
+#endif
+}
+
 /* not exported from libmtl.so, so calls to it inside the library stay direct */
 #ifdef WINDOWSENV
 #define MT_PRIVATE
@@ -129,9 +224,11 @@ static inline int mt_pthread_cond_wait_init(pthread_cond_t* cond) {
 #endif
 }
 
+/* tv_nsec is a 32-bit long on Windows: add only the sub-second part to it */
 static inline void timespec_add_ns(struct timespec* time, uint64_t ns) {
-  time->tv_nsec += ns;
-  while (time->tv_nsec >= 1000000000L) {
+  time->tv_sec += ns / 1000000000UL;
+  time->tv_nsec += ns % 1000000000UL;
+  if (time->tv_nsec >= 1000000000L) {
     time->tv_nsec -= 1000000000L;
     time->tv_sec++;
   }

@@ -490,13 +490,14 @@ static int dev_eal_init(struct mtl_init_params* p, struct mt_kport_info* kport_i
   }
 
   char lcores[MT_EAL_LCORES_MAX_LEN];
-  if (p->lcores) {
+  const char* user_lcores = p->lcores ? p->lcores : getenv("MTL_LCORES");
+  if (user_lcores && user_lcores[0]) {
     argv[argc] = "-l";
     argc++;
-    info("%s, lcores: %s\n", __func__, p->lcores);
-    int len = snprintf(lcores, sizeof(lcores), "%u,%s", p->main_lcore, p->lcores);
+    info("%s, lcores: %s%s\n", __func__, user_lcores, p->lcores ? "" : " (MTL_LCORES)");
+    int len = snprintf(lcores, sizeof(lcores), "%u,%s", p->main_lcore, user_lcores);
     if (len < 0 || len >= (int)sizeof(lcores)) {
-      err("%s, lcores list too long: %s\n", __func__, p->lcores);
+      err("%s, lcores list too long: %s\n", __func__, user_lcores);
       return -EINVAL;
     }
     argv[argc] = lcores;
@@ -509,8 +510,12 @@ static int dev_eal_init(struct mtl_init_params* p, struct mt_kport_info* kport_i
   if (cpus > RTE_MAX_LCORE) {
     warn("%s, %ld CPUs > RTE_MAX_LCORE %d, remap lcore ids: processes can share lcores\n",
          __func__, cpus, RTE_MAX_LCORE);
+#ifdef WINDOWSENV
+    warn("%s, rebuild DPDK with meson setup -Dmax_lcores=%ld\n", __func__, cpus);
+#else
     warn("%s, rebuild DPDK with DPDK_MAX_LCORES=%ld ./script/mtl_build_dpdk.sh -f\n",
          __func__, cpus);
+#endif
     argv[argc] = "--remap-lcore-ids";
     argc++;
   }
@@ -534,7 +539,7 @@ static int dev_eal_init(struct mtl_init_params* p, struct mt_kport_info* kport_i
   argv[argc] = "--log-level";
   argc++;
   if (p->log_level == MTL_LOG_LEVEL_DEBUG) {
-    argv[argc] = "user,debug";
+    argv[argc] = "user*:debug";
   } else if (p->log_level == MTL_LOG_LEVEL_INFO) {
     if (has_afxdp && has_afpkt)
       argv[argc] = "pmd.net.af_xdp,pmd.net.af_packet,info";
@@ -1351,6 +1356,29 @@ static void dev_enable_timesync(struct mt_interface* inf) {
   if (dev_start_timesync(inf) >= 0) inf->feature |= MT_IF_FEATURE_TIMESYNC;
 }
 
+static void dev_set_user_mac(struct mt_interface* inf) {
+  struct rte_ether_addr mac;
+  enum mtl_port port = inf->port;
+  struct mtl_init_params* p = mt_get_user_params(inf->parent);
+
+  /* af_packet and af_xdp would set the MAC of the host netdev, which keeps it */
+  if (!mt_pmd_is_dpdk_user(inf->parent, port)) return;
+  memcpy(mac.addr_bytes, p->port_params[port].mac_addr, RTE_ETHER_ADDR_LEN);
+  if (rte_is_zero_ether_addr(&mac)) return;
+  int ret = rte_eth_dev_default_mac_addr_set(inf->port_id, &mac);
+  if (ret < 0 && inf->virtio_port_active)
+    warn("%s(%d), set mac " RTE_ETHER_ADDR_PRT_FMT
+         " fail %d, the port keeps its mac but the virtio_user netdev has this one: the "
+         "nic drops the kernel traffic to it, unless MTL_FLAG_NIC_RX_PROMISCUOUS\n",
+         __func__, port, RTE_ETHER_ADDR_BYTES(&mac), ret);
+  else if (ret < 0)
+    warn("%s(%d), set mac " RTE_ETHER_ADDR_PRT_FMT " fail %d, the port keeps its mac\n",
+         __func__, port, RTE_ETHER_ADDR_BYTES(&mac), ret);
+  else
+    info("%s(%d), mac " RTE_ETHER_ADDR_PRT_FMT "\n", __func__, port,
+         RTE_ETHER_ADDR_BYTES(&mac));
+}
+
 static int dev_start_eth_port(struct mt_interface* inf) {
   uint16_t port_id = inf->port_id;
   enum mtl_port port = inf->port;
@@ -1373,6 +1401,8 @@ static int dev_start_eth_port(struct mt_interface* inf) {
   }
 
   inf->status |= MT_IF_STAT_PORT_STARTED;
+
+  dev_set_user_mac(inf);
 
   if (igc_timesync) {
     /* IGC port start clears timesync registers, so enable and validate them again. */
@@ -1716,6 +1746,27 @@ static enum st21_tx_pacing_way dev_if_pacing_way(struct mtl_main_impl* impl,
 }
 
 /* detect pacing */
+/* deletes the nodes a failed rl init left; the driver may have cleared them already */
+static void dev_rl_drop_hierarchy(struct mt_interface* inf) {
+  uint16_t port_id = inf->port_id;
+  struct rte_tm_error error;
+  int nonleaf = (inf->drv_info.drv_type == MT_DRV_IAVF) ? ST_TM_NONLEAF_NODES_NUM_VF
+                                                        : ST_TM_NONLEAF_NODES_NUM_PF;
+
+  for (uint16_t q = 0; q < inf->nb_tx_q; q++) {
+    rte_tm_node_delete(port_id, q, &error);
+    inf->tx_queues[q].rl_node = false;
+    inf->tx_queues[q].rl_shapers_mapping = -1;
+    inf->tx_queues[q].bps = 0;
+  }
+  for (int i = nonleaf - 1; i >= 0; i--)
+    rte_tm_node_delete(port_id, ST_ROOT_NODE_ID + i, &error);
+  inf->tx_rl_root_active = false;
+}
+
+/* the rl tree has one queue group node, and ice gives the port 8 queues per such node */
+#define MT_DEV_ICE_PF_RL_MAX_TX_Q (8)
+
 static int dev_if_select_pacing(struct mt_interface* inf) {
   enum mtl_port port = inf->port;
   int ret;
@@ -1756,6 +1807,22 @@ static int dev_if_select_pacing(struct mt_interface* inf) {
       /* detect done in the xdp pacing init already */
       return 0;
     }
+    /* a commit with more queues leaves the port unable to start queue 8 */
+    if (inf->drv_info.drv_type == MT_DRV_ICE &&
+        inf->nb_tx_q > MT_DEV_ICE_PF_RL_MAX_TX_Q) {
+      if (auto_detect) {
+        warn(
+            "%s(%d), use tsc as rl on an ice pf takes at most %d tx queues, not %u "
+            "(the system queue included)\n",
+            __func__, port, MT_DEV_ICE_PF_RL_MAX_TX_Q, inf->nb_tx_q);
+        inf->tx_pacing_way = ST21_TX_PACING_WAY_TSC;
+        return 0;
+      }
+      err("%s(%d), rl on an ice pf takes at most %d tx queues, not %u (the system queue "
+          "included)\n",
+          __func__, port, MT_DEV_ICE_PF_RL_MAX_TX_Q, inf->nb_tx_q);
+      return -ENOTSUP;
+    }
     ret = dev_rl_init_nonleaf_nodes(inf);
     if (ret < 0) {
       /* Same fallback as a failing queue rate limit below: rl was this port's
@@ -1782,6 +1849,18 @@ static int dev_if_select_pacing(struct mt_interface* inf) {
       if (auto_detect) {
         warn("%s(%d), fallback to tsc as rl init fail\n", __func__, port);
         inf->tx_pacing_way = ST21_TX_PACING_WAY_TSC;
+        if (inf->drv_info.drv_type != MT_DRV_IAVF) {
+          /* a failed ice commit can leave the port stopped */
+          if (inf->tx_rl_root_active) dev_rl_drop_hierarchy(inf);
+          if (inf->status & MT_IF_STAT_PORT_STARTED) {
+            ret = rte_eth_dev_start(inf->port_id);
+            if (ret < 0) {
+              err("%s(%d), port restart after rl fallback fail %d\n", __func__, port,
+                  ret);
+              return ret;
+            }
+          }
+        }
       } else {
         err("%s(%d), rl init fail\n", __func__, port);
         return ret;
@@ -1798,6 +1877,12 @@ static int dev_if_select_pacing(struct mt_interface* inf) {
     if (mt_user_ptp_tsc_source(inf->parent) || !mt_user_ptp_service(inf->parent)) {
       err("%s(%d), tsn pacing requires ptp synced with phc, enable MTL_FLAG_PTP_ENABLE "
           "(--ptp)\n",
+          __func__, port);
+      return -EINVAL;
+    }
+    if (mt_user_ptp_shared_memory(inf->parent)) {
+      err("%s(%d), tsn pacing needs the ptp service on the phc, not "
+          "MTL_FLAG_PTP_SHARED_MEMORY\n",
           __func__, port);
       return -EINVAL;
     }
@@ -1824,24 +1909,6 @@ static int dev_if_select_pacing(struct mt_interface* inf) {
 /* MTL DPDK patch "net/iavf: reject TM ops without QoS capability", from 26.07.91 */
 #if RTE_VERSION >= RTE_VERSION_NUM(26, 7, 91, 0)
 #define MT_DEV_HAS_IAVF_TM_QOS_CHECK
-#endif
-
-#ifdef MT_DEV_HAS_IAVF_TM_QOS_CHECK
-/* deletes the nodes a failed rl init left; iavf may have cleared them already */
-static void dev_rl_drop_hierarchy(struct mt_interface* inf) {
-  uint16_t port_id = inf->port_id;
-  struct rte_tm_error error;
-
-  for (uint16_t q = 0; q < inf->nb_tx_q; q++) {
-    rte_tm_node_delete(port_id, q, &error);
-    inf->tx_queues[q].rl_node = false;
-    inf->tx_queues[q].rl_shapers_mapping = -1;
-    inf->tx_queues[q].bps = 0;
-  }
-  for (int i = ST_TM_NONLEAF_NODES_NUM_VF - 1; i >= 0; i--)
-    rte_tm_node_delete(port_id, ST_ROOT_NODE_ID + i, &error);
-  inf->tx_rl_root_active = false;
-}
 #endif
 
 /* the PF replays old VF queue rates on queue enable; a no-shaper commit clears them */
@@ -1893,7 +1960,10 @@ static int dev_if_init_virtio_user(struct mt_interface* inf) {
   char args[256];
   struct rte_ether_addr addr = {0};
 
-  rte_eth_macaddr_get(port_id, &addr);
+  /* dev_set_user_mac() runs later, at the port start */
+  memcpy(addr.addr_bytes, mt_get_user_params(impl)->port_params[port].mac_addr,
+         RTE_ETHER_ADDR_LEN);
+  if (rte_is_zero_ether_addr(&addr)) rte_eth_macaddr_get(port_id, &addr);
 
   snprintf(name, sizeof(name), "virtio_user%u",
            (uint8_t)port_id); /* to limit name length, assume port_id < 255 */
@@ -2466,9 +2536,9 @@ int mt_dev_create(struct mtl_main_impl* impl) {
   struct mt_interface* inf;
   bool allow_port_down;
 
+  /* a port cabled to another port of this host gets no link while that port is stopped */
   for (int i = 0; i < num_ports; i++) {
     inf = mt_if(impl, i);
-    allow_port_down = mt_if_allow_port_down(impl, i);
 
     if (dev_timesync_wanted(inf) && dev_timesync_before_start(inf))
       dev_enable_timesync(inf);
@@ -2479,6 +2549,11 @@ int mt_dev_create(struct mtl_main_impl* impl) {
       goto err_exit;
     }
     if (inf->drv_info.drv_type == MT_DRV_IAVF) mt_flow_reset_cb_register(impl, i);
+  }
+
+  for (int i = 0; i < num_ports; i++) {
+    inf = mt_if(impl, i);
+    allow_port_down = mt_if_allow_port_down(impl, i);
 
     /*
      * Post-start timesync enable for PFs that do not enable before start (and

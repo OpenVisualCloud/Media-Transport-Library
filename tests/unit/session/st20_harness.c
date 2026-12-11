@@ -15,11 +15,12 @@
 #include <errno.h>
 #include <pthread.h>
 #include <rte_atomic.h>
+#include <stdarg.h>
 #include <stdatomic.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 #undef MTL_HAS_USDT
 #include "common/ut_common.h"
@@ -1273,7 +1274,60 @@ uint64_t ut20_stat_pkts_pool_empty(const ut20_test_ctx* ctx) {
 }
 
 void ut20_invoke_rv_stat(ut20_test_ctx* ctx) {
-  rv_stat(&ctx->mgr, &ctx->session);
+  struct rv_stat_dump dump;
+
+  rv_stat_collect(&ctx->mgr, &ctx->session, &dump);
+  rv_stat_log(&dump);
+}
+
+/* ── periodic stats dump ──────────────────────────────────────────────── */
+
+static struct ut20_test_ctx* ut20_stat_ctx;
+static int ut20_stat_lines;
+static int ut20_stat_locked_lines;
+static char ut20_stat_log_buf[8192];
+static size_t ut20_stat_log_len;
+
+static void ut20_stat_log_printer(enum mtl_log_level level, const char* format, ...) {
+  size_t room = sizeof(ut20_stat_log_buf) - ut20_stat_log_len;
+  va_list args;
+  int n;
+
+  (void)level;
+  if (rte_spinlock_is_locked(&ut20_stat_ctx->mgr.mutex[0])) ut20_stat_locked_lines++;
+  ut20_stat_lines++;
+  va_start(args, format);
+  n = vsnprintf(ut20_stat_log_buf + ut20_stat_log_len, room, format, args);
+  va_end(args);
+  if (n > 0) ut20_stat_log_len += RTE_MIN((size_t)n, room - 1);
+}
+
+int ut20_run_sessions_stat(ut20_test_ctx* ctx, int* locked_lines) {
+  ctx->mgr.sessions[0] = &ctx->session;
+  ctx->mgr.max_idx = 1;
+  ut20_stat_ctx = ctx;
+  ut20_stat_lines = 0;
+  ut20_stat_locked_lines = 0;
+  ut20_stat_log_len = 0;
+  ut20_stat_log_buf[0] = '\0';
+  mtl_set_log_printer(ut20_stat_log_printer);
+  rv_sessions_stat(&ctx->mgr);
+  mtl_set_log_printer(NULL);
+  ut20_stat_ctx = NULL;
+  *locked_lines = ut20_stat_locked_lines;
+  return ut20_stat_lines;
+}
+
+const char* ut20_stat_log(void) {
+  return ut20_stat_log_buf;
+}
+
+void ut20_set_stat_pkts_received(ut20_test_ctx* ctx, uint64_t pkts) {
+  ctx->session.port_user_stats.common.stat_pkts_received = pkts;
+}
+
+uint64_t ut20_stat_snapshot_pkts_received(const ut20_test_ctx* ctx) {
+  return ctx->session.stat_snapshot.common.stat_pkts_received;
 }
 
 uint64_t ut20_stat_idx_oo_bitmap(const ut20_test_ctx* ctx) {
@@ -1287,6 +1341,10 @@ uint64_t ut20_stat_frames_incomplete(const ut20_test_ctx* ctx) {
 void ut20_ctx_enable_dma(ut20_test_ctx* ctx) {
   ctx->session.dma_dev = &ctx->dma.lender;
   ctx->session.rx_burst_size = 128; /* rv_attach default, the completion poll budget */
+}
+
+bool ut20_can_migrate(ut20_test_ctx* ctx) {
+  return rx_video_session_can_migrate(&ctx->session);
 }
 
 void ut20_dma_set_stalled(ut20_test_ctx* ctx, bool stalled) {
@@ -1494,7 +1552,7 @@ static uint16_t ut20_rxq_burst(struct mt_rxq_entry* entry, struct rte_mbuf** rx_
   if (ctx->hook_fn) ctx->hook_ret = ctx->hook_fn(ctx->hook_arg);
   if (ctx->hook_blocks) {
     atomic_store(&ctx->entered, true);
-    while (!atomic_load(&ctx->release)) usleep(100);
+    while (!atomic_load(&ctx->release)) rte_delay_us_sleep(100);
   }
   return 0;
 }
@@ -1684,7 +1742,7 @@ static bool ut20_cb_wait(atomic_bool* flag) {
 
   while (!atomic_load(flag)) {
     if (rte_get_tsc_cycles() > end) return false;
-    usleep(100);
+    rte_delay_us_sleep(100);
   }
   return true;
 }
@@ -1693,7 +1751,9 @@ static bool ut20_cb_wait(atomic_bool* flag) {
 static bool ut20_cb_join(struct ut20_cb_ctx* ctx, pthread_t thread, atomic_bool* flag) {
   if (!ut20_cb_wait(flag)) {
     ctx->wedged = true;
+#ifndef WINDOWSENV /* the pthread.h of the Windows EAL has no pthread_detach() */
     pthread_detach(thread);
+#endif
     return false;
   }
   pthread_join(thread, NULL);
@@ -1766,7 +1826,8 @@ int ut20_cb_call_during_poll(ut20_cb_ctx* ctx, enum ut20_cb_api call,
   if (pthread_create(&sch_thread, NULL, ut20_cb_sch_main, ctx)) return -EIO;
   if (ut20_cb_wait(&ctx->entered)) {
     if (!pthread_create(&caller, NULL, ut20_cb_caller_main, ctx)) {
-      usleep(20 * 1000); /* a call that does not wait for the poll returns well within */
+      rte_delay_us_sleep(
+          20 * 1000); /* a call that does not wait for the poll returns well within */
       *returned_during_poll = atomic_load(&ctx->caller_done);
       atomic_store(&ctx->release, true);
       if (ut20_cb_join(ctx, caller, &ctx->caller_done)) ret = ctx->caller_ret;
@@ -2323,7 +2384,7 @@ int ut20_pkt_lcore_run(ut20_test_ctx* ctx) {
   rte_atomic32_set(&s->pkt_lcore_stopped, 0);
   rte_atomic32_set(&s->pkt_lcore_active, 1);
   if (pthread_create(&thread, NULL, ut20_pkt_lcore_main, s)) return -EIO;
-  while (!rte_ring_empty(s->pkt_lcore_ring)) usleep(100);
+  while (!rte_ring_empty(s->pkt_lcore_ring)) mt_sleep_us(100);
   /* the lcore finishes the packet it took before it sees the stop */
   rte_atomic32_set(&s->pkt_lcore_active, 0);
   pthread_join(thread, NULL);

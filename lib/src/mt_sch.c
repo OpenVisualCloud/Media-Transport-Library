@@ -174,8 +174,10 @@ static inline void sch_qs_pass_end(struct mtl_sch_impl* sch) {
   atomic_store_explicit(&sch->qs_seen, token, memory_order_release);
 }
 
+#ifndef WINDOWSENV
 /* 0 not tried yet, 1 registered for MEMBARRIER_CMD_PRIVATE_EXPEDITED, -1 unavailable */
 static _Atomic int sch_membarrier_state;
+#endif
 
 static bool sch_membarrier_registered(void) {
 #ifdef WINDOWSENV
@@ -252,6 +254,19 @@ int mt_sch_quiescent_wait(struct mtl_sch_impl* sch, const struct mt_sch_dp_slot*
   return 0;
 }
 
+/* an lcore only: a scheduler thread has no CPU of its own, so it would starve Windows */
+static bool sch_raise_priority(struct mtl_sch_impl* sch) {
+  if (sch->run_in_thread) return false;
+  int ret = mt_thread_priority_high(true);
+  if (ret == -ENOTSUP) return false;
+  if (ret < 0) {
+    warn("%s(%d), thread priority raise fail %d\n", __func__, sch->idx, ret);
+    return false;
+  }
+  info("%s(%d), high thread priority\n", __func__, sch->idx);
+  return true;
+}
+
 static int sch_tasklet_func(struct mtl_sch_impl* sch) {
   struct mtl_main_impl* impl = sch->parent;
   int idx = sch->idx;
@@ -270,6 +285,7 @@ static int sch_tasklet_func(struct mtl_sch_impl* sch) {
   char thread_name[32];
   snprintf(thread_name, sizeof(thread_name), "mtl_sch_%d", idx);
   mtl_thread_setname(sch->tid, thread_name);
+  bool high_priority = sch_raise_priority(sch);
 
   for (i = 0; i < num_tasklet; i++) {
     tasklet = sch->tasklet[i];
@@ -342,6 +358,7 @@ static int sch_tasklet_func(struct mtl_sch_impl* sch) {
   }
 
   sch_restore_default_mempolicy(local_mempolicy);
+  if (high_priority) mt_thread_priority_high(false);
   rte_atomic32_set(&sch->stopped, 1);
   info("%s(%d), end with %d tasklets\n", __func__, idx, num_tasklet);
   return 0;
@@ -349,6 +366,18 @@ static int sch_tasklet_func(struct mtl_sch_impl* sch) {
 
 static int sch_tasklet_lcore(void* arg) {
   struct mtl_sch_impl* sch = arg;
+#ifdef WINDOWSENV
+  /* the patched Windows EAL does not pin the lcore threads */
+  unsigned int lcore = rte_lcore_id();
+  rte_cpuset_t cpuset = rte_lcore_cpuset(lcore);
+  unsigned int cpu = 0;
+  while (cpu < CPU_SETSIZE && !CPU_ISSET(cpu, &cpuset)) cpu++;
+  int ret = rte_thread_set_affinity_by_id(rte_thread_self(), &cpuset);
+  if (ret)
+    warn("%s(%d), pin to lcore %u cpu %u fail %d\n", __func__, sch->idx, lcore, cpu, ret);
+  else
+    info("%s(%d), pinned to lcore %u cpu %u\n", __func__, sch->idx, lcore, cpu);
+#endif
   sch->tid = pthread_self();
   sch->t_pid = rte_sys_gettid();
   sch_tasklet_func(sch);
@@ -817,24 +846,34 @@ static inline bool sch_socket_match(int cpu_socket, int dev_socket,
   return mt_socket_match(cpu_socket, dev_socket);
 }
 
+#ifdef WINDOWSENV
+static bool lcore_shm_pid_alive(pid_t pid) {
+  HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, (DWORD)pid);
+  if (!process) return GetLastError() != ERROR_INVALID_PARAMETER;
+  bool alive = WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
+  CloseHandle(process);
+  return alive;
+}
+#else
+static bool lcore_shm_pid_alive(pid_t pid) {
+  return kill(pid, 0) == 0;
+}
+#endif
+
 /*
  * check if the lcore has not been properly released by previous(currently dead) process,
  * if so, clean it up
  */
 static void lcore_shm_check_and_clean(struct mt_lcore_shm_entry* shm_entry,
                                       struct mt_user_info* info) {
-#ifndef WINDOWSENV
   if (!shm_entry->active) return;
   struct mt_user_info* u_info = &shm_entry->u_info;
   if (0 != strncmp(u_info->hostname, info->hostname, sizeof(u_info->hostname))) return;
   if (0 != strncmp(u_info->user, info->user, sizeof(u_info->user))) return;
-  if (kill(shm_entry->pid, 0) != 0) {
+  if (!lcore_shm_pid_alive(shm_entry->pid)) {
     shm_entry->active = false;
-    info("%s, releasing lcore for dead process pid %d \n", __func__, shm_entry->pid);
+    info("%s, releasing lcore for dead process pid %d \n", __func__, (int)shm_entry->pid);
   }
-#else
-  err("%s, not supported on Windows\n", __func__);
-#endif
 }
 
 static int sch_get_lcore(struct mtl_main_impl* impl, unsigned int* lcore,
@@ -1248,7 +1287,7 @@ int mt_sch_put(struct mtl_sch_impl* sch, int quota_mbs) {
       err("%s(%d), still has %d data_quota_mbs_total\n", __func__, sidx,
           sch->data_quota_mbs_total);
     /* stop and free sch */
-    ret = sch_stop(sch);
+    ret = mt_sch_started(sch) ? sch_stop(sch) : 0;
     if (ret < 0) {
       err("%s(%d), sch_stop fail %d\n", __func__, sidx, ret);
     }

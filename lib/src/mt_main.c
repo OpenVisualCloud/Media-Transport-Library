@@ -244,6 +244,7 @@ static int mt_user_params_check(struct mtl_init_params* p) {
   uint8_t* ip = NULL;
   uint8_t if_ip[MTL_IP_ADDR_LEN];
   uint8_t if_netmask[MTL_IP_ADDR_LEN];
+  static const uint8_t zero_mac[MTL_MAC_ADDR_LEN];
 
   /* num_ports check */
   if ((num_ports > MTL_PORT_MAX) || (num_ports <= 0)) {
@@ -269,6 +270,10 @@ static int mt_user_params_check(struct mtl_init_params* p) {
     if (p->port_params[i].rl_burst_size && pmd != MTL_PMD_DPDK_USER) {
       warn("%s(%d), rl_burst_size %u ignored on pmd type %d\n", __func__, i,
            p->port_params[i].rl_burst_size, pmd);
+    }
+    if (pmd != MTL_PMD_DPDK_USER &&
+        memcmp(p->port_params[i].mac_addr, zero_mac, sizeof(zero_mac))) {
+      warn("%s(%d), mac_addr ignored on pmd type %d\n", __func__, i, pmd);
     }
 
     /* af xdp check */

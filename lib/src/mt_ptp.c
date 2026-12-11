@@ -9,6 +9,7 @@
 // #define DEBUG
 #include "mt_log.h"
 #include "mt_mcast.h"
+#include "mt_ptp_shared_memory.h"
 #include "mt_sch.h"
 #include "mt_stat.h"
 #include "mt_util.h"
@@ -59,6 +60,14 @@ static inline uint64_t ptp_net_tmstamp_to_ns(struct mt_ptp_tmstamp* ts) {
   return (sec * NS_PER_S) + ntohl(ts->ns);
 }
 
+static inline void ptp_stat_inc(_Atomic uint32_t* stat) {
+  atomic_fetch_add_explicit(stat, 1, memory_order_relaxed);
+}
+
+static inline uint32_t ptp_stat_take(_Atomic uint32_t* stat) {
+  return atomic_exchange_explicit(stat, 0, memory_order_relaxed);
+}
+
 static inline void ptp_timesync_lock(struct mt_ptp_impl* ptp) { /* todo */
   MTL_MAY_UNUSED(ptp);
 }
@@ -83,7 +92,6 @@ static inline void ptp_no_timesync_adjust(struct mt_ptp_impl* ptp, int64_t delta
 }
 
 static inline uint64_t ptp_timesync_read_time_no_lock(struct mt_ptp_impl* ptp) {
-  enum mtl_port port = ptp->port;
   uint16_t port_id = ptp->port_id;
   int ret;
   struct timespec spec;
@@ -95,14 +103,14 @@ static inline uint64_t ptp_timesync_read_time_no_lock(struct mt_ptp_impl* ptp) {
   ret = rte_eth_timesync_read_time(port_id, &spec);
 
   if (ret < 0) {
-    err("%s(%d), err %d\n", __func__, port, ret);
+    dbg("%s(%d), err %d\n", __func__, ptp->port, ret);
+    ptp_stat_inc(&ptp->stat_phc_read_err);
     return 0;
   }
   return mt_timespec_to_ns(&spec);
 }
 
 static inline uint64_t ptp_timesync_read_time(struct mt_ptp_impl* ptp) {
-  enum mtl_port port = ptp->port;
   uint16_t port_id = ptp->port_id;
   int ret;
   struct timespec spec;
@@ -116,7 +124,8 @@ static inline uint64_t ptp_timesync_read_time(struct mt_ptp_impl* ptp) {
   ptp_timesync_unlock(ptp);
 
   if (ret < 0) {
-    err("%s(%d), err %d\n", __func__, port, ret);
+    dbg("%s(%d), err %d\n", __func__, ptp->port, ret);
+    ptp_stat_inc(&ptp->stat_phc_read_err);
     return 0;
   }
   return mt_timespec_to_ns(&spec);
@@ -196,9 +205,11 @@ static void ptp_adj_system_clock_time(struct mt_ptp_impl* ptp, int64_t delta) {
 #endif
   dbg("%s(%d), delta %" PRId64 "\n", __func__, ptp->port, delta);
   if (ret < 0) {
-    err("%s(%d), adj system time offset fail %d\n", __func__, ptp->port, ret);
+    dbg("%s(%d), adj system time offset fail %d\n", __func__, ptp->port, ret);
+    ptp_stat_inc(&ptp->stat_phc2sys_err);
     if (ret == -EPERM)
-      err("%s(%d), please add capability to the app: sudo setcap 'cap_sys_time+ep' "
+      err_once(
+          "%s(%d), please add capability to the app: sudo setcap 'cap_sys_time+ep' "
           "<app>\n",
           __func__, ptp->port);
   }
@@ -231,9 +242,11 @@ static void ptp_adj_system_clock_freq(struct mt_ptp_impl* ptp, double ppb) {
     ret = (*win_set_systime_adj)(cur_adj - ppb / 100, FALSE) ? 0 : -1;
 #endif
   if (ret < 0) {
-    err("%s(%d), adj system time freq fail %d\n", __func__, ptp->port, ret);
+    dbg("%s(%d), adj system time freq fail %d\n", __func__, ptp->port, ret);
+    ptp_stat_inc(&ptp->stat_phc2sys_err);
     if (ret == -EPERM)
-      err("%s(%d), please add capability to the app: sudo setcap 'cap_sys_time+ep' "
+      err_once(
+          "%s(%d), please add capability to the app: sudo setcap 'cap_sys_time+ep' "
           "<app>\n",
           __func__, ptp->port);
   }
@@ -307,7 +320,8 @@ static void phc2sys_adjust(struct mt_ptp_impl* ptp) {
       }
     }
   } else {
-    err("%s(%d), PHC or system time retrieving failed.\n", __func__, ptp->port_id);
+    dbg("%s(%d), PHC or system time retrieving failed.\n", __func__, ptp->port_id);
+    ptp_stat_inc(&ptp->stat_phc2sys_err);
   }
 }
 
@@ -334,7 +348,6 @@ static inline int ptp_timesync_read_tx_time(struct mt_ptp_impl* ptp, uint64_t* t
 
 static inline int ptp_timesync_read_rx_time(struct mt_ptp_impl* ptp, uint32_t flags,
                                             uint64_t* tai) {
-  enum mtl_port port = ptp->port;
   uint16_t port_id = ptp->port_id;
   int ret;
   struct timespec spec;
@@ -350,7 +363,10 @@ static inline int ptp_timesync_read_rx_time(struct mt_ptp_impl* ptp, uint32_t fl
   ret = rte_eth_timesync_read_rx_timestamp(port_id, &spec, flags);
   ptp_timesync_unlock(ptp);
 
-  if (ret < 0) err("%s(%d), err %d\n", __func__, port, ret);
+  if (ret < 0) {
+    dbg("%s(%d), err %d\n", __func__, ptp->port, ret);
+    ptp_stat_inc(&ptp->stat_rx_sync_err);
+  }
   if (tai) *tai = mt_timespec_to_ns(&spec);
   return ret;
 }
@@ -400,6 +416,10 @@ static inline uint64_t ptp_get_correct_time(struct mt_ptp_impl* ptp) {
 
 static uint64_t ptp_from_eth(struct mtl_main_impl* impl, enum mtl_port port) {
   return ptp_get_correct_time(mt_get_ptp(impl, port));
+}
+
+static uint64_t ptp_from_shared_memory(struct mtl_main_impl* impl, enum mtl_port port) {
+  return mt_ptp_shared_memory_now(mt_get_ptp(impl, port)->shared_memory);
 }
 
 static void ptp_print_port_id(enum mtl_port port, struct mt_ptp_port_id* pid) {
@@ -494,7 +514,7 @@ static void ptp_adjust_delta(struct mt_ptp_impl* ptp, int64_t delta, bool error_
                 " adjust time.\n",
                 __func__, ptp->port_id, delta, ptp->path_delay);
           else
-            err("%s(%d), PHC time adjust failed.\n", __func__, ptp->port_id);
+            ptp_stat_inc(&ptp->stat_phc_adjust_err);
           break;
         case LOCKED:
           if (!ptp_timesync_adjust_freq(ptp, -1 * (long)(ppb * 65.536), delta))
@@ -502,7 +522,7 @@ static void ptp_adjust_delta(struct mt_ptp_impl* ptp, int64_t delta, bool error_
                 " adjust freq.\n",
                 __func__, ptp->port_id, delta, ptp->path_delay);
           else
-            err("%s(%d), PHC freqency adjust failed.\n", __func__, ptp->port_id);
+            ptp_stat_inc(&ptp->stat_phc_adjust_err);
           break;
       }
       phc2sys_adjust(ptp);
@@ -512,14 +532,14 @@ static void ptp_adjust_delta(struct mt_ptp_impl* ptp, int64_t delta, bool error_
       dbg("%s(%d), master offset: %" PRId64 " path delay: %" PRId64 " adjust time.\n",
           __func__, ptp->port_id, delta, ptp->path_delay);
     else
-      err("%s(%d), PHC time adjust failed.\n", __func__, ptp->port_id);
+      ptp_stat_inc(&ptp->stat_phc_adjust_err);
   }
 #else
   if (!ptp_timesync_adjust_time(ptp, delta))
     dbg("%s(%d), master offset: %" PRId64 " path delay: %" PRId64 " adjust time.\n",
         __func__, ptp->port_id, delta, ptp->stat_path_delay_max);
   else
-    err("%s(%d), PHC time adjust failed.\n", __func__, ptp->port_id);
+    ptp_stat_inc(&ptp->stat_phc_adjust_err);
   if (ptp->phc2sys_active) phc2sys_adjust(ptp);
 #endif
   dbg("%s(%d), delta %" PRId64 ", ptp %" PRIu64 "\n", __func__, ptp->port, delta,
@@ -576,7 +596,7 @@ static void ptp_result_reset(struct mt_ptp_impl* ptp) {
   ptp->expect_result_avg = 0;
   ptp->expect_correct_result_avg = 0;
   ptp->expect_t2_t1_delta_avg = 0;
-  ptp->expect_t2_t1_delta_avg = 0;
+  ptp->expect_t4_t3_delta_avg = 0;
 }
 
 static int ptp_sync_expect_result(struct mt_ptp_impl* ptp) {
@@ -640,8 +660,9 @@ static int ptp_parse_result(struct mt_ptp_impl* ptp) {
           t2_t1_delta > (ptp->expect_t2_t1_delta_avg + max_diff)) {
         ptp->t2_t1_delta_continuous_err++;
         if (ptp->t2_t1_delta_continuous_err > 20) {
-          err("%s(%d), t2_t1_delta %" PRId64 ", reset as too many continuous errors\n",
+          dbg("%s(%d), t2_t1_delta %" PRId64 ", reset as too many continuous errors\n",
               __func__, ptp->port, t2_t1_delta);
+          ptp_stat_inc(&ptp->stat_t2_t1_delta_reset);
         }
         t2_t1_delta = ptp->expect_t2_t1_delta_avg;
         ptp->t2 = ptp->t1 + t2_t1_delta; /* update t2 */
@@ -661,8 +682,9 @@ static int ptp_parse_result(struct mt_ptp_impl* ptp) {
           t4_t3_delta > (ptp->expect_t4_t3_delta_avg + max_diff)) {
         ptp->t4_t3_delta_continuous_err++;
         if (ptp->t4_t3_delta_continuous_err > 20) {
-          err("%s(%d), t4_t3_delta %" PRId64 ", reset as too many continuous errors\n",
+          dbg("%s(%d), t4_t3_delta %" PRId64 ", reset as too many continuous errors\n",
               __func__, ptp->port, t4_t3_delta);
+          ptp_stat_inc(&ptp->stat_t4_t3_delta_reset);
         }
         t4_t3_delta = ptp->expect_t4_t3_delta_avg;
         ptp->t3 = ptp->t4 - t4_t3_delta; /* update t3 */
@@ -769,7 +791,6 @@ static int ptp_parse_result(struct mt_ptp_impl* ptp) {
       ptp->expect_correct_result_sum += correct_delta;
       ptp->expect_t2_t1_delta_sum += t2_t1_delta;
       ptp->expect_t4_t3_delta_sum += t4_t3_delta;
-      ptp->expect_result_sum += delta;
       if (ptp->expect_result_cnt >= 10) {
         ptp->expect_result_avg = ptp->expect_result_sum / ptp->expect_result_cnt;
         ptp->expect_correct_result_avg =
@@ -836,14 +857,13 @@ static void ptp_delay_req_read_tx_time_handler(void* param) {
     rte_eal_alarm_set(MT_PTP_DELAY_REQ_TX_TS_RETRY_US, ptp_delay_req_read_tx_time_handler,
                       ptp);
   } else {
-    /* give up on this cycle and drop the partial result so the next sync is clean */
     ptp->t3_pending = false;
-    ptp->stat_t3_timeout++;
     ptp->t3_timeout_in_a_row++;
     if (ptp->t3_timeout_in_a_row >= MT_PTP_T3_NO_TX_TS_LIMIT &&
         !ptp->t3_no_tx_ts_reported) {
       /* timesync is on, but the NIC or the PMD latches no tx timestamp */
-      err("%s(%d), no tx timestamp for %u delay_req in a row, PTP cannot sync\n",
+      err("%s(%d), no tx timestamp for %u delay_req in a row, PTP takes software "
+          "timestamps now\n",
           __func__, ptp->port, ptp->t3_timeout_in_a_row);
       if (mt_if(ptp->impl, ptp->port)->drv_info.drv_type == MT_DRV_IXGBE)
         err("%s(%d), ixgbe latches a tx timestamp only with the MTL DPDK patch "
@@ -851,6 +871,15 @@ static void ptp_delay_req_read_tx_time_handler(void* param) {
             __func__, ptp->port);
       ptp->t3_no_tx_ts_reported = true;
     }
+    /* With no tx timestamp, take t2 and t3 from the TSC as a port with no
+     * timesync does, from the PHC time now on, so the PTP time does not jump. */
+    if (ptp->t3_timeout_in_a_row >= MT_PTP_T3_NO_TX_TS_LIMIT && !ptp->no_timesync) {
+      ptp->no_timesync_delta = (int64_t)(ptp_get_raw_time(ptp) - mt_get_tsc(ptp->impl));
+      ptp->no_timesync = true;
+      ptp->calibrate_t2_t3 = true;
+    }
+    /* give up on this cycle and drop the partial result so the next sync is clean */
+    ptp->stat_t3_timeout++;
     ptp_t_result_clear(ptp);
     ptp_expect_result_clear(ptp);
   }
@@ -865,12 +894,13 @@ static void ptp_delay_req_task(struct mt_ptp_impl* ptp) {
 
   struct rte_mbuf* m = rte_pktmbuf_alloc(ptp->mbuf_pool);
   if (!m) {
-    err("%s(%d), rte_pktmbuf_alloc fail\n", __func__, port);
+    dbg("%s(%d), rte_pktmbuf_alloc fail\n", __func__, port);
+    ptp_stat_inc(&ptp->stat_tx_sync_err);
     return;
   }
 
   if (ptp->t2_vlan) {
-    err("%s(%d), todo for vlan\n", __func__, port);
+    err_once("%s(%d), todo for vlan\n", __func__, port);
   } else {
 #if RTE_VERSION >= RTE_VERSION_NUM(21, 11, 0, 0)
     m->ol_flags |= RTE_MBUF_F_TX_IEEE1588_TMST;
@@ -921,7 +951,16 @@ static void ptp_delay_req_task(struct mt_ptp_impl* ptp) {
   uint16_t tx = mt_sys_queue_tx_burst(ptp->impl, port, &m, 1);
   if (tx < 1) {
     rte_pktmbuf_free(m);
-    err("%s(%d), tx fail\n", __func__, port);
+    dbg("%s(%d), tx fail\n", __func__, port);
+    ptp_stat_inc(&ptp->stat_tx_sync_err);
+    return;
+  }
+
+  if (ptp->no_timesync) {
+    ptp->t3 = ptp_no_timesync_time(ptp);
+    dbg("%s(%d), t3 %" PRIu64 ", seq %d\n", __func__, port, ptp->t3, ptp->t3_sequence_id);
+    MT_USDT_PTP_MSG(ptp->port, 3, ptp->t3);
+    ptp_try_complete_result(ptp);
     return;
   }
 
@@ -997,7 +1036,7 @@ static int ptp_parse_sync(struct mt_ptp_impl* ptp, struct mt_ptp_sync_msg* msg, 
   if (unlikely(delta > RX_MAX_DELTA)) {
     err("%s(%d), rx_ns %" PRIu64 ", delta %" PRIu64 "\n", __func__, ptp->port, rx_ns,
         delta);
-    ptp->stat_rx_sync_err++;
+    ptp_stat_inc(&ptp->stat_rx_sync_err);
   }
 #endif
 
@@ -1036,8 +1075,12 @@ static int ptp_parse_follow_up(struct mt_ptp_impl* ptp,
   MT_USDT_PTP_MSG(ptp->port, 1, ptp->t1);
 
 #if MT_PTP_USE_TX_TIMER
-  rte_eal_alarm_set(MT_PTP_DELAY_REQ_US + (ptp->port * MT_PTP_DELAY_STEP_US),
-                    ptp_delay_req_handler, ptp);
+  /* a software t3 is read after the burst: the alarm thread can be preempted there */
+  if (ptp->no_timesync)
+    ptp_delay_req_task(ptp);
+  else
+    rte_eal_alarm_set(MT_PTP_DELAY_REQ_US + (ptp->port * MT_PTP_DELAY_STEP_US),
+                      ptp_delay_req_handler, ptp);
 #else
   ptp_delay_req_task(ptp);
 #endif
@@ -1099,9 +1142,9 @@ static int ptp_parse_delay_resp(struct mt_ptp_impl* ptp,
   }
 
   if (ptp->t3_sequence_id != ntohs(msg->hdr.sequence_id)) {
-    err("%s(%d), mismatch sequence_id get %d expect %d\n", __func__, ptp->port,
+    dbg("%s(%d), mismatch sequence_id get %d expect %d\n", __func__, ptp->port,
         msg->hdr.sequence_id, ptp->t3_sequence_id);
-    ptp->stat_t3_sequence_id_mismatch++;
+    ptp_stat_inc(&ptp->stat_t3_sequence_id_mismatch);
     return -EIO;
   }
   ptp->t4 = ptp_net_tmstamp_to_ns(&msg->receive_timestamp) -
@@ -1128,8 +1171,6 @@ static void ptp_stat_clear(struct mt_ptp_impl* ptp) {
   ptp->stat_path_delay_sum = 0;
   ptp->stat_path_delay_min = INT_MAX;
   ptp->stat_path_delay_max = INT_MIN;
-  ptp->stat_rx_sync_err = 0;
-  ptp->stat_tx_sync_err = 0;
   ptp->stat_result_err = 0;
   ptp->stat_sync_timeout_err = 0;
   ptp->stat_sync_cnt = 0;
@@ -1289,6 +1330,36 @@ static int ptp_rxq_tasklet_handler(void* priv) {
   return 0;
 }
 
+static int ptp_shared_memory_init(struct mtl_main_impl* impl, struct mt_ptp_impl* ptp,
+                                  enum mtl_port port) {
+  struct mt_ptp_shared_memory_page snap;
+
+  if (mt_user_ptp_tsc_source(impl) || mt_user_ptp_time_fn(impl) ||
+      mt_user_ptp_service(impl)) {
+    err("%s(%d), MTL_FLAG_PTP_SHARED_MEMORY with another ptp time source\n", __func__,
+        port);
+    return -EINVAL;
+  }
+  ptp->shared_memory = mt_ptp_shared_memory_open();
+  if (!ptp->shared_memory) {
+    err("%s(%d), no ivshmem device with a valid ptp page\n", __func__, port);
+    return -ENODEV;
+  }
+  if (mt_ptp_shared_memory_snapshot(ptp->shared_memory, &snap)) {
+    ptp->master_initialized = true;
+    ptp->master_utc_offset = snap.utc_offset;
+    memcpy(&ptp->master_port_id.clock_identity.id[0], snap.gm_id, sizeof(snap.gm_id));
+    ptp->locked = snap.locked;
+    info("%s(%d), domain %u, utc_offset %d, locked %u\n", __func__, port, snap.domain,
+         snap.utc_offset, snap.locked);
+    ptp_print_port_id(port, &ptp->master_port_id);
+  }
+  ptp->connected = true;
+  ptp->active = true;
+  mt_if(impl, port)->ptp_get_time_fn = ptp_from_shared_memory;
+  return 0;
+}
+
 static int ptp_init(struct mtl_main_impl* impl, struct mt_ptp_impl* ptp,
                     enum mtl_port port) {
   uint16_t port_id = mt_port_id(impl, port);
@@ -1339,6 +1410,8 @@ static int ptp_init(struct mtl_main_impl* impl, struct mt_ptp_impl* ptp,
 
   ptp_stat_clear(ptp);
   ptp_coefficient_result_reset(ptp);
+
+  if (mt_user_ptp_shared_memory(impl)) return ptp_shared_memory_init(impl, ptp, port);
 
   if (!mt_user_ptp_service(impl)) {
     if (mt_if_has_offload_timestamp(impl, port)) {
@@ -1429,6 +1502,14 @@ static int ptp_uinit(struct mtl_main_impl* impl, struct mt_ptp_impl* ptp) {
   rte_eal_alarm_cancel(ptp_delay_req_read_tx_time_handler, ptp);
 #endif
 
+  if (ptp->shared_memory) {
+    mt_ptp_shared_memory_close(ptp->shared_memory);
+    ptp->shared_memory = NULL;
+    ptp->active = false;
+    info("%s(%d), shared memory succ\n", __func__, port);
+    return 0;
+  }
+
   if (!ptp->active) return 0;
 
   if (mt_has_cni(impl, port) && !mt_drv_mcast_in_dp(impl, port)) {
@@ -1457,8 +1538,9 @@ int mt_ptp_parse(struct mt_ptp_impl* ptp, struct mt_ptp_header* hdr, size_t len,
                  bool vlan, enum mt_ptp_l_mode mode, uint16_t timesync,
                  struct mt_ipv4_udp* ipv4_hdr) {
   enum mtl_port port = ptp->port;
+  MTL_MAY_UNUSED(port);
 
-  if (!ptp->active) return 0;
+  if (!ptp->active || ptp->shared_memory) return 0;
 
   if (len < sizeof(*hdr)) {
     dbg("%s(%d), ptp msg too short: %zu\n", __func__, port, len);
@@ -1514,7 +1596,8 @@ int mt_ptp_parse(struct mt_ptp_impl* ptp, struct mt_ptp_header* hdr, size_t len,
     case PTP_PDELAY_REQ:
       break;
     default:
-      err("%s(%d), unknown message_type %d\n", __func__, port, hdr->message_type);
+      dbg("%s(%d), unknown message_type %d\n", __func__, port, hdr->message_type);
+      ptp_stat_inc(&ptp->stat_unknown_msg);
       return -EINVAL;
   }
 
@@ -1522,6 +1605,32 @@ int mt_ptp_parse(struct mt_ptp_impl* ptp, struct mt_ptp_header* hdr, size_t len,
   // struct timespec timestamp;
   // ptp_timesync_read_rx_time(ptp, &timestamp, timesync);
   return 0;
+}
+
+static void ptp_shared_memory_stat(struct mt_ptp_impl* ptp) {
+  enum mtl_port port = ptp->port;
+  struct mt_ptp_shared_memory_page snap;
+  uint32_t fallbacks = mt_ptp_shared_memory_take_fallbacks(ptp->shared_memory);
+
+  if (!mt_ptp_shared_memory_snapshot(ptp->shared_memory, &snap)) {
+    ptp->locked = false;
+    warn("PTP(%d): shared memory page not readable, %u refreshes kept the last anchor\n",
+         port, fallbacks);
+    return;
+  }
+  int64_t age_tsc = (int64_t)(rte_rdtsc() - snap.guest_tsc);
+  uint64_t age_ns = age_tsc > 0 ? (uint64_t)((double)age_tsc * snap.ns_per_tsc) : 0;
+  bool stale = age_ns > MT_PTP_SHARED_MEMORY_STALE_NS;
+
+  ptp->locked = snap.locked && !stale;
+  notice("PTP(%d): shared memory gm_offset %" PRId64 ", path_delay %" PRId64
+         ", phc_resid %" PRIu64 ", age %" PRIu64 " us, host locked %u, fallbacks %u\n",
+         port, snap.gm_offset_ns, snap.path_delay_ns, snap.phc_resid_ns, age_ns / 1000,
+         snap.locked, fallbacks);
+  if (stale)
+    warn("PTP(%d): shared memory page sample is %" PRIu64
+         " ms old, the host writes no more\n",
+         port, age_ns / (uint64_t)NS_PER_MS);
 }
 
 static int ptp_stat(void* priv) {
@@ -1540,6 +1649,11 @@ static int ptp_stat(void* priv) {
   notice("PTP(%d): time %" PRIu64 ", %s\n", port, ns, date_time);
 
   if (!ptp->active) return 0;
+
+  if (ptp->shared_memory) {
+    ptp_shared_memory_stat(ptp);
+    return 0;
+  }
 
   if (ptp->stat_delta_cnt) {
     if (ptp->phc2sys_active) {
@@ -1569,9 +1683,11 @@ static int ptp_stat(void* priv) {
       port, ptp_mode_str(ptp->t2_mode), ptp->stat_sync_cnt, ptp->expect_result_avg,
       ptp->expect_correct_result_avg, (float)ptp->expect_result_period_ns / NS_PER_S,
       ptp->expect_t2_t1_delta_avg, ptp->expect_t4_t3_delta_avg);
-  if (ptp->stat_rx_sync_err || ptp->stat_result_err || ptp->stat_tx_sync_err)
-    notice("PTP(%d): rx time error %d, tx time error %d, delta result error %d\n", port,
-           ptp->stat_rx_sync_err, ptp->stat_tx_sync_err, ptp->stat_result_err);
+  uint32_t rx_sync_err = ptp_stat_take(&ptp->stat_rx_sync_err);
+  uint32_t tx_sync_err = ptp_stat_take(&ptp->stat_tx_sync_err);
+  if (rx_sync_err || ptp->stat_result_err || tx_sync_err)
+    notice("PTP(%d): rx time error %u, tx time error %u, delta result error %d\n", port,
+           rx_sync_err, tx_sync_err, ptp->stat_result_err);
   if (ptp->stat_sync_timeout_err)
     warn("PTP(%d): sync timeout %d\n", port, ptp->stat_sync_timeout_err);
 
@@ -1581,14 +1697,25 @@ static int ptp_stat(void* priv) {
     ptp->stat_t2_t1_delta_calibrate = 0;
     ptp->stat_t4_t3_delta_calibrate = 0;
   }
-  if (ptp->stat_t3_sequence_id_mismatch) {
-    err("PTP(%d): t3 sequence id mismatch %d\n", port, ptp->stat_t3_sequence_id_mismatch);
-    ptp->stat_t3_sequence_id_mismatch = 0;
-  }
+  uint32_t t2_t1_reset = ptp_stat_take(&ptp->stat_t2_t1_delta_reset);
+  uint32_t t4_t3_reset = ptp_stat_take(&ptp->stat_t4_t3_delta_reset);
+  if (t2_t1_reset || t4_t3_reset)
+    notice("PTP(%d): t2_t1_delta reset %u, t4_t3_delta reset %u\n", port, t2_t1_reset,
+           t4_t3_reset);
+  uint32_t mismatch = ptp_stat_take(&ptp->stat_t3_sequence_id_mismatch);
+  if (mismatch) err("PTP(%d): t3 sequence id mismatch %u\n", port, mismatch);
   if (ptp->stat_t3_timeout) {
     err("PTP(%d): t3 tx timestamp timeout %d\n", port, ptp->stat_t3_timeout);
     ptp->stat_t3_timeout = 0;
   }
+  uint32_t unknown_msg = ptp_stat_take(&ptp->stat_unknown_msg);
+  if (unknown_msg) warn("PTP(%d): unknown message type %u\n", port, unknown_msg);
+  uint32_t phc_read_err = ptp_stat_take(&ptp->stat_phc_read_err);
+  uint32_t phc_adjust_err = ptp_stat_take(&ptp->stat_phc_adjust_err);
+  uint32_t phc2sys_err = ptp_stat_take(&ptp->stat_phc2sys_err);
+  if (phc_read_err || phc_adjust_err || phc2sys_err)
+    err("PTP(%d): PHC read error %u, PHC adjust error %u, phc2sys error %u\n", port,
+        phc_read_err, phc_adjust_err, phc2sys_err);
 
   ptp_stat_clear(ptp);
 
@@ -1682,7 +1809,7 @@ int mt_ptp_wait_stable(struct mtl_main_impl* impl, enum mtl_port port, int timeo
   uint64_t start_ts = mt_get_tsc(impl);
   int retry = 0;
 
-  if (!ptp->active) return 0;
+  if (!ptp->active || ptp->shared_memory) return 0;
 
   while (ptp->delta_result_cnt <= 5) {
     if (mt_aborted(impl)) {

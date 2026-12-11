@@ -1554,9 +1554,3 @@ int rv_update_src(struct st_rx_video_sessions_mgr* mgr,
 
   return 0;
 }
-
-int rv_migrate_dma(struct mtl_main_impl* impl, struct st_rx_video_session_impl* s) {
-  rv_free_dma(impl, s);
-  rv_init_dma(impl, s);
-  return 0;
-}
