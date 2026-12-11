@@ -9,6 +9,7 @@
 // #define DEBUG
 #include "mt_log.h"
 #include "mt_mcast.h"
+#include "mt_ptp_shared_memory.h"
 #include "mt_sch.h"
 #include "mt_stat.h"
 #include "mt_util.h"
@@ -415,6 +416,10 @@ static inline uint64_t ptp_get_correct_time(struct mt_ptp_impl* ptp) {
 
 static uint64_t ptp_from_eth(struct mtl_main_impl* impl, enum mtl_port port) {
   return ptp_get_correct_time(mt_get_ptp(impl, port));
+}
+
+static uint64_t ptp_from_shared_memory(struct mtl_main_impl* impl, enum mtl_port port) {
+  return mt_ptp_shared_memory_now(mt_get_ptp(impl, port)->shared_memory);
 }
 
 static void ptp_print_port_id(enum mtl_port port, struct mt_ptp_port_id* pid) {
@@ -1325,6 +1330,36 @@ static int ptp_rxq_tasklet_handler(void* priv) {
   return 0;
 }
 
+static int ptp_shared_memory_init(struct mtl_main_impl* impl, struct mt_ptp_impl* ptp,
+                                  enum mtl_port port) {
+  struct mt_ptp_shared_memory_page snap;
+
+  if (mt_user_ptp_tsc_source(impl) || mt_user_ptp_time_fn(impl) ||
+      mt_user_ptp_service(impl)) {
+    err("%s(%d), MTL_FLAG_PTP_SHARED_MEMORY with another ptp time source\n", __func__,
+        port);
+    return -EINVAL;
+  }
+  ptp->shared_memory = mt_ptp_shared_memory_open();
+  if (!ptp->shared_memory) {
+    err("%s(%d), no ivshmem device with a valid ptp page\n", __func__, port);
+    return -ENODEV;
+  }
+  if (mt_ptp_shared_memory_snapshot(ptp->shared_memory, &snap)) {
+    ptp->master_initialized = true;
+    ptp->master_utc_offset = snap.utc_offset;
+    memcpy(&ptp->master_port_id.clock_identity.id[0], snap.gm_id, sizeof(snap.gm_id));
+    ptp->locked = snap.locked;
+    info("%s(%d), domain %u, utc_offset %d, locked %u\n", __func__, port, snap.domain,
+         snap.utc_offset, snap.locked);
+    ptp_print_port_id(port, &ptp->master_port_id);
+  }
+  ptp->connected = true;
+  ptp->active = true;
+  mt_if(impl, port)->ptp_get_time_fn = ptp_from_shared_memory;
+  return 0;
+}
+
 static int ptp_init(struct mtl_main_impl* impl, struct mt_ptp_impl* ptp,
                     enum mtl_port port) {
   uint16_t port_id = mt_port_id(impl, port);
@@ -1375,6 +1410,8 @@ static int ptp_init(struct mtl_main_impl* impl, struct mt_ptp_impl* ptp,
 
   ptp_stat_clear(ptp);
   ptp_coefficient_result_reset(ptp);
+
+  if (mt_user_ptp_shared_memory(impl)) return ptp_shared_memory_init(impl, ptp, port);
 
   if (!mt_user_ptp_service(impl)) {
     if (mt_if_has_offload_timestamp(impl, port)) {
@@ -1465,6 +1502,14 @@ static int ptp_uinit(struct mtl_main_impl* impl, struct mt_ptp_impl* ptp) {
   rte_eal_alarm_cancel(ptp_delay_req_read_tx_time_handler, ptp);
 #endif
 
+  if (ptp->shared_memory) {
+    mt_ptp_shared_memory_close(ptp->shared_memory);
+    ptp->shared_memory = NULL;
+    ptp->active = false;
+    info("%s(%d), shared memory succ\n", __func__, port);
+    return 0;
+  }
+
   if (!ptp->active) return 0;
 
   if (mt_has_cni(impl, port) && !mt_drv_mcast_in_dp(impl, port)) {
@@ -1495,7 +1540,7 @@ int mt_ptp_parse(struct mt_ptp_impl* ptp, struct mt_ptp_header* hdr, size_t len,
   enum mtl_port port = ptp->port;
   MTL_MAY_UNUSED(port);
 
-  if (!ptp->active) return 0;
+  if (!ptp->active || ptp->shared_memory) return 0;
 
   if (len < sizeof(*hdr)) {
     dbg("%s(%d), ptp msg too short: %zu\n", __func__, port, len);
@@ -1562,6 +1607,32 @@ int mt_ptp_parse(struct mt_ptp_impl* ptp, struct mt_ptp_header* hdr, size_t len,
   return 0;
 }
 
+static void ptp_shared_memory_stat(struct mt_ptp_impl* ptp) {
+  enum mtl_port port = ptp->port;
+  struct mt_ptp_shared_memory_page snap;
+  uint32_t fallbacks = mt_ptp_shared_memory_take_fallbacks(ptp->shared_memory);
+
+  if (!mt_ptp_shared_memory_snapshot(ptp->shared_memory, &snap)) {
+    ptp->locked = false;
+    warn("PTP(%d): shared memory page not readable, %u refreshes kept the last anchor\n",
+         port, fallbacks);
+    return;
+  }
+  int64_t age_tsc = (int64_t)(rte_rdtsc() - snap.guest_tsc);
+  uint64_t age_ns = age_tsc > 0 ? (uint64_t)((double)age_tsc * snap.ns_per_tsc) : 0;
+  bool stale = age_ns > MT_PTP_SHARED_MEMORY_STALE_NS;
+
+  ptp->locked = snap.locked && !stale;
+  notice("PTP(%d): shared memory gm_offset %" PRId64 ", path_delay %" PRId64
+         ", phc_resid %" PRIu64 ", age %" PRIu64 " us, host locked %u, fallbacks %u\n",
+         port, snap.gm_offset_ns, snap.path_delay_ns, snap.phc_resid_ns, age_ns / 1000,
+         snap.locked, fallbacks);
+  if (stale)
+    warn("PTP(%d): shared memory page sample is %" PRIu64
+         " ms old, the host writes no more\n",
+         port, age_ns / (uint64_t)NS_PER_MS);
+}
+
 static int ptp_stat(void* priv) {
   struct mt_ptp_impl* ptp = priv;
   enum mtl_port port = ptp->port;
@@ -1578,6 +1649,11 @@ static int ptp_stat(void* priv) {
   notice("PTP(%d): time %" PRIu64 ", %s\n", port, ns, date_time);
 
   if (!ptp->active) return 0;
+
+  if (ptp->shared_memory) {
+    ptp_shared_memory_stat(ptp);
+    return 0;
+  }
 
   if (ptp->stat_delta_cnt) {
     if (ptp->phc2sys_active) {
@@ -1733,7 +1809,7 @@ int mt_ptp_wait_stable(struct mtl_main_impl* impl, enum mtl_port port, int timeo
   uint64_t start_ts = mt_get_tsc(impl);
   int retry = 0;
 
-  if (!ptp->active) return 0;
+  if (!ptp->active || ptp->shared_memory) return 0;
 
   while (ptp->delta_result_cnt <= 5) {
     if (mt_aborted(impl)) {

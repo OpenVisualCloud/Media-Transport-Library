@@ -171,6 +171,7 @@ Other
    Rust Support <rust/README.md>
    docker/README.md
    tools/ebpf/README.md
+   tools/ptp_shared_memory_pub/README.md
    tools/set_tai_offset/README.md
    doc/sphinx/build_docs.md
 

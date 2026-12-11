@@ -6,6 +6,7 @@ sources = files(
   'mt_sch.c',
   'mt_cni.c',
   'mt_ptp.c',
+  'mt_ptp_shared_memory.c',
   'mt_arp.c',
   'mt_dhcp.c',
   'mt_mcast.c',

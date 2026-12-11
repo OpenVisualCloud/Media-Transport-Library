@@ -517,6 +517,14 @@ enum mtl_init_flag {
    * device on vfio-pci on the NUMA node of a port. Linux only.
    */
   MTL_FLAG_DMA_AUTO = (MTL_BIT64(49)),
+  /**
+   * Take the PTP time from the page that a host process writes into an ivshmem-plain
+   * device of the VM (PCI 1af4:1110), with no PTP protocol on the port. mtl_init fails
+   * if no such device holds a valid page, or with MTL_FLAG_PTP_ENABLE,
+   * MTL_FLAG_PTP_SOURCE_TSC or ptp_get_time_fn. TSN and PTP pacing fail with it: nothing
+   * syncs the PHC of the port, which the launch time is on. See doc/design.md 5.4.3.
+   */
+  MTL_FLAG_PTP_SHARED_MEMORY = (MTL_BIT64(50)),
 
   /** Debug option to enable dropping some percentage of packets for
    *  testing redundant video streams only works for video, needs the

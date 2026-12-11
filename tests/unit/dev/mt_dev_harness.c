@@ -641,6 +641,15 @@ void ut_dev_set_ptp_enabled(ut_dev_ctx* ctx, bool enabled) {
     ctx->impl.user_para.flags &= ~MTL_FLAG_PTP_ENABLE;
 }
 
+void ut_dev_set_tsn_port(ut_dev_ctx* ctx, bool ptp_shared_memory) {
+  struct mt_interface* inf = &ctx->impl.inf[MTL_PORT_P];
+
+  inf->drv_info.drv_type = MT_DRV_ICE;
+  inf->tx_pacing_way = ST21_TX_PACING_WAY_TSN;
+  inf->feature |= MT_IF_FEATURE_TX_OFFLOAD_SEND_ON_TIMESTAMP | MT_IF_FEATURE_TIMESYNC;
+  if (ptp_shared_memory) ctx->impl.user_para.flags |= MTL_FLAG_PTP_SHARED_MEMORY;
+}
+
 void ut_dev_set_port(ut_dev_ctx* ctx, enum mtl_port port, const char* bdf,
                      uint32_t rl_burst_size) {
   struct mtl_init_params* p = &ctx->impl.user_para;

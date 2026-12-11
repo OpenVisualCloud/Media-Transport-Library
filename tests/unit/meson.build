@@ -129,6 +129,7 @@ unit_sources = [
   'dev/mt_dev_eal_pmd_dir_test.cpp',
   'dev/iavf_intr_unregister_test.cpp',
   'dev/mt_dev_port_stats_test.cpp',
+  'dev/mt_dev_tsn_test.cpp',
   'dev/mt_dev_pacing_test.cpp',
   'dev/mt_dev_mac_test.cpp',
   'dev/mt_dev_set_tx_bps_test.cpp',
@@ -351,6 +352,8 @@ unit_sources = [
   'ptp/parse_bounds_test.cpp',
   'ptp/stat_test.cpp',
   'ptp/result_test.cpp',
+  'ptp/ptp_shared_memory_harness.c',
+  'ptp/shared_memory_test.cpp',
   'main/tsc_calibrate_harness.c',
   'main/tsc_calibrate_test.cpp',
   'main/mtl_init_params_test.cpp',
@@ -373,9 +376,9 @@ if is_windows
   # MTL builds these paths on Linux alone, or mingw-w64 lacks the call that the
   # unit needs: the kernel socket backend, the dlopen() PMD directory and the ELF
   # symbols of the iavf PMD, the sysfs DMA probe and the ELF interposition of the
-  # DMA converter, the UNIX socket instance, the NUMA memory policy and lcore
-  # affinity of the scheduler (and each test of sch/mt_sch_harness.c), mprotect()
-  # and open_memstream().
+  # DMA converter, the sysfs ivshmem scan of MTL_FLAG_PTP_SHARED_MEMORY, the UNIX socket
+  # instance, the NUMA memory policy and lcore affinity of the scheduler (and each
+  # test of sch/mt_sch_harness.c), mprotect() and open_memstream().
   unit_posix_only = [
     'dev/mt_dev_eal_pmd_dir_test.cpp',
     'dev/iavf_intr_unregister_test.cpp',
@@ -385,6 +388,8 @@ if is_windows
     'datapath/mt_dp_socket_rx_test.cpp',
     'dma/mt_dma_auto_harness.c',
     'dma/mt_dma_auto_test.cpp',
+    'ptp/ptp_shared_memory_harness.c',
+    'ptp/shared_memory_test.cpp',
     'dma/st_cvt_dma_harness.c',
     'dma/st_cvt_dma_test.cpp',
     'main/mt_instance_harness.c',

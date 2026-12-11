@@ -1880,6 +1880,12 @@ static int dev_if_select_pacing(struct mt_interface* inf) {
           __func__, port);
       return -EINVAL;
     }
+    if (mt_user_ptp_shared_memory(inf->parent)) {
+      err("%s(%d), tsn pacing needs the ptp service on the phc, not "
+          "MTL_FLAG_PTP_SHARED_MEMORY\n",
+          __func__, port);
+      return -EINVAL;
+    }
     /* a phc the port cannot read leaves ptp on software time, which the nic never sees */
     if (!(inf->feature & MT_IF_FEATURE_TIMESYNC)) {
       err("%s(%d), tsn pacing requires hw timesync, which did not start\n", __func__,

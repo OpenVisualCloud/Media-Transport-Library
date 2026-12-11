@@ -1,0 +1,18 @@
+# A sample unit: the PF ens35f0np0, the VMs 191 and 192, after the ptp4l of the PF.
+# Put CPUAffinity on a host CPU that no VM uses.
+[Unit]
+Description=Write the PTP time of the PF into the ivshmem page of each VM
+After=ptp4l.service
+Requires=ptp4l.service
+
+[Service]
+Type=simple
+CPUAffinity=66
+CPUSchedulingPolicy=fifo
+CPUSchedulingPriority=80
+ExecStart=/usr/local/sbin/mtl-ptp-shared-memory-pub -d 0 -s /var/run/ptp4l ens35f0np0 191 192
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
