@@ -118,7 +118,7 @@ void ut20p_tx_ctx_destroy(ut20p_tx_ctx* ctx) {
   st_frame_nt_scratch_uinit(&ctx->pipeline.nt_scratch);
   free(ctx->transport_frames);
   free(ctx->transport_session);
-  free(ctx->frames_mem);
+  ut_aligned_free(ctx->frames_mem);
   free(ctx->framebuffs);
   free(ctx);
 }
@@ -305,7 +305,7 @@ int ut20p_tx_ctx_set_wire_frames(ut20p_tx_ctx* ctx, const struct st20p_tx_ops* o
 
   free(ctx->transport_frames);
   free(ctx->transport_session);
-  free(ctx->frames_mem);
+  ut_aligned_free(ctx->frames_mem);
   ctx->transport_frames = NULL;
   ctx->transport_session = NULL;
   ctx->frames_mem = NULL;
@@ -324,7 +324,10 @@ int ut20p_tx_ctx_set_wire_frames(ut20p_tx_ctx* ctx, const struct st20p_tx_ops* o
         st_frame_size(ops->input_fmt, ops->width, ops->height, ops->interlaced), 64);
   }
 
-  ctx->frames_mem = aligned_alloc(64, (size + src_size) * ctx->framebuff_cnt);
+  if (ctx->framebuff_cnt <= 0) return -EINVAL;
+  /* a local count: gcc reloads ctx->framebuff_cnt after the calls below */
+  const size_t fb_cnt = (size_t)ctx->framebuff_cnt;
+  ctx->frames_mem = ut_aligned_alloc(64, (size + src_size) * fb_cnt);
   if (!ctx->frames_mem) return -ENOMEM;
   for (int i = 0; i < ctx->framebuff_cnt; i++) {
     struct st20p_tx_frame* fb = &ctx->framebuffs[i];
@@ -348,7 +351,7 @@ int ut20p_tx_ctx_set_wire_frames(ut20p_tx_ctx* ctx, const struct st20p_tx_ops* o
   }
   /* what st20_tx_get_framebuffer() reads: the transport owns the wire frames */
   ctx->transport_session = calloc(1, sizeof(*ctx->transport_session));
-  ctx->transport_frames = calloc(ctx->framebuff_cnt, sizeof(*ctx->transport_frames));
+  ctx->transport_frames = calloc(fb_cnt, sizeof(*ctx->transport_frames));
   if (!ctx->transport_session || !ctx->transport_frames) return -ENOMEM;
   for (int i = 0; i < ctx->framebuff_cnt; i++)
     ctx->transport_frames[i].addr = ctx->framebuffs[i].dst.addr[0];

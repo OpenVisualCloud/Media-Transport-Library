@@ -319,6 +319,17 @@ tasks:
         git am ../patches/dpdk/{{.DPDK_VERSION}}/*.patch
         git am ../patches/dpdk/{{.DPDK_VERSION}}/windows/*.patch
 
+  ci:msys-unit:
+    desc: Build and run the unit gtest suite (tests/unit) in MSYS2
+    cmds:
+      # libmtl.dll imports wpcap.dll of npcap; libpcap.dll of MSYS2 has the same functions
+      - |
+        if [[ ! -f /c/Windows/System32/wpcap.dll && ! -f $MSYSTEM_PREFIX/bin/wpcap.dll ]]; then
+          cp "$MSYSTEM_PREFIX/bin/libpcap.dll" "$MSYSTEM_PREFIX/bin/wpcap.dll"
+        fi
+      # the shell of task cannot start a script on Windows
+      - bash ./build.sh unit
+
   ci:flatten-pytest-if-present:
     desc: Flatten downloaded baseline pytest reports when their directory exists
     cmds:

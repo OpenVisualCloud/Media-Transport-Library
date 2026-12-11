@@ -383,6 +383,27 @@ base_build:
   - 'tools/sch_smi_emulate/**'
   - 'tools/set_tai_offset/**'
 
+windows_build:
+  - .github/path_filters.yml
+  - .github/workflows/windows_build.yml
+  - 'windows/scripts/**'
+  - 'windows/installer/**'
+  - Taskfile.yml
+  - versions.env
+  - 'patches/dpdk/**'
+  - *libmtl
+  - *unit_sources
+  - 'app/**'
+  - plugins/meson.build
+  - plugins/meson_options.txt
+  - plugins/log.h
+  - plugins/plugin_platform.h
+  - 'plugins/sample/**'
+  - tests/meson.build
+  - tests/meson_options.txt
+  - 'tests/integration_tests/**'
+  - 'tests/tools/RxTxApp/**'
+
 # docker_build.yml, ubuntu-docker-build. The build context is the repository
 # root less .dockerignore, which drops .github/ except check-hardening.sh, so the
 # hash_<name> filters do not apply: they hold files that the job does not use,

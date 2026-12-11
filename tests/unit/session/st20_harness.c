@@ -21,7 +21,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 #undef MTL_HAS_USDT
 #include "common/ut_common.h"
@@ -1553,7 +1552,7 @@ static uint16_t ut20_rxq_burst(struct mt_rxq_entry* entry, struct rte_mbuf** rx_
   if (ctx->hook_fn) ctx->hook_ret = ctx->hook_fn(ctx->hook_arg);
   if (ctx->hook_blocks) {
     atomic_store(&ctx->entered, true);
-    while (!atomic_load(&ctx->release)) usleep(100);
+    while (!atomic_load(&ctx->release)) rte_delay_us_sleep(100);
   }
   return 0;
 }
@@ -1743,7 +1742,7 @@ static bool ut20_cb_wait(atomic_bool* flag) {
 
   while (!atomic_load(flag)) {
     if (rte_get_tsc_cycles() > end) return false;
-    usleep(100);
+    rte_delay_us_sleep(100);
   }
   return true;
 }
@@ -1752,7 +1751,9 @@ static bool ut20_cb_wait(atomic_bool* flag) {
 static bool ut20_cb_join(struct ut20_cb_ctx* ctx, pthread_t thread, atomic_bool* flag) {
   if (!ut20_cb_wait(flag)) {
     ctx->wedged = true;
+#ifndef WINDOWSENV /* the pthread.h of the Windows EAL has no pthread_detach() */
     pthread_detach(thread);
+#endif
     return false;
   }
   pthread_join(thread, NULL);
@@ -1825,7 +1826,8 @@ int ut20_cb_call_during_poll(ut20_cb_ctx* ctx, enum ut20_cb_api call,
   if (pthread_create(&sch_thread, NULL, ut20_cb_sch_main, ctx)) return -EIO;
   if (ut20_cb_wait(&ctx->entered)) {
     if (!pthread_create(&caller, NULL, ut20_cb_caller_main, ctx)) {
-      usleep(20 * 1000); /* a call that does not wait for the poll returns well within */
+      rte_delay_us_sleep(
+          20 * 1000); /* a call that does not wait for the poll returns well within */
       *returned_during_poll = atomic_load(&ctx->caller_done);
       atomic_store(&ctx->release, true);
       if (ut20_cb_join(ctx, caller, &ctx->caller_done)) ret = ctx->caller_ret;
@@ -2382,7 +2384,7 @@ int ut20_pkt_lcore_run(ut20_test_ctx* ctx) {
   rte_atomic32_set(&s->pkt_lcore_stopped, 0);
   rte_atomic32_set(&s->pkt_lcore_active, 1);
   if (pthread_create(&thread, NULL, ut20_pkt_lcore_main, s)) return -EIO;
-  while (!rte_ring_empty(s->pkt_lcore_ring)) usleep(100);
+  while (!rte_ring_empty(s->pkt_lcore_ring)) mt_sleep_us(100);
   /* the lcore finishes the packet it took before it sees the stop */
   rte_atomic32_set(&s->pkt_lcore_active, 0);
   pthread_join(thread, NULL);
