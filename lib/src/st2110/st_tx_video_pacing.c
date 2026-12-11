@@ -514,18 +514,26 @@ static void tv_init_pacing_times(struct st_tx_video_session_impl* s) {
   pacing->pad_interval = (float)s->st20_total_pkts;
 }
 
-/* trains each RL port; one whose training fails paces by TSC */
-static void tv_pacing_train_ports(struct mtl_main_impl* impl,
-                                  struct st_tx_video_session_impl* s) {
+/* trains each RL port; one whose training fails paces by TSC under auto, or fails the
+ * session */
+static int tv_pacing_train_ports(struct mtl_main_impl* impl,
+                                 struct st_tx_video_session_impl* s) {
+  bool fallback = mt_user_auto_pacing(impl);
+
   for (int i = 0; i < s->ops.num_port; i++) {
     if (s->pacing_way[i] != ST21_TX_PACING_WAY_RL) continue;
     int ret = tv_pacing_train(impl, s, i);
+    if (ret < 0 && !fallback) {
+      err("%s(%d), port %d rl training fail %d\n", __func__, s->idx, i, ret);
+      return ret;
+    }
     if (ret < 0) {
       err("%s(%d), port %d rl training fail %d, fallback to tsc pacing\n", __func__,
           s->idx, i, ret);
       s->pacing_way[i] = ST21_TX_PACING_WAY_TSC;
     }
   }
+  return 0;
 }
 
 /* both legs pace one way: TSC when they differ */
@@ -601,11 +609,13 @@ static void tv_init_pacing_start(struct st_tx_video_session_impl* s) {
   }
 }
 
-void tv_init_pacing(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s) {
+int tv_init_pacing(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s) {
   struct st_tx_video_pacing* pacing = &s->pacing;
+  int ret;
 
   tv_init_pacing_times(s);
-  tv_pacing_train_ports(impl, s);
+  ret = tv_pacing_train_ports(impl, s);
+  if (ret < 0) return ret;
   tv_pacing_unify_ways(s);
   tv_init_stamp_all(s);
   tv_init_pacing_pkts(s);
@@ -615,6 +625,7 @@ void tv_init_pacing(struct mtl_main_impl* impl, struct st_tx_video_session_impl*
   info("%s[%02d], trs %Lf trOffset %Lf vrx %u warm_pkts %u frame time %Lfms fps %f\n",
        __func__, s->idx, pacing->trs, pacing->tr_offset, pacing->vrx, pacing->warm_pkts,
        pacing->frame_time / NS_PER_MS, st_frame_rate(s->ops.fps));
+  return 0;
 }
 
 int tv_select_pacing_bursts(struct st_tx_video_session_impl* s) {

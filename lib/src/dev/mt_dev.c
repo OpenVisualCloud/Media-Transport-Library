@@ -1706,7 +1706,11 @@ static int dev_if_init_tx_queues(struct mt_interface* inf) {
 
 static enum st21_tx_pacing_way dev_if_pacing_way(struct mtl_main_impl* impl,
                                                  enum mtl_port port) {
-  if (!mt_user_tsn_no_txq(impl, port)) return mt_get_user_params(impl)->pacing;
+  struct mtl_init_params* p = mt_get_user_params(impl);
+
+  if (p->pacing != ST21_TX_PACING_WAY_TSN || p->tx_queues_cnt[port] ||
+      p->tx_sessions_cnt_max)
+    return p->pacing;
   info("%s(%d), use tsc as no tx queue requested\n", __func__, port);
   return ST21_TX_PACING_WAY_TSC;
 }
@@ -1718,6 +1722,13 @@ static int dev_if_select_pacing(struct mt_interface* inf) {
   bool auto_detect = false;
 
   if (mt_user_shared_txq(inf->parent, inf->port)) {
+    /* every session sends on a shared queue, which only tsc paces */
+    if (inf->tx_pacing_way != ST21_TX_PACING_WAY_AUTO &&
+        inf->tx_pacing_way != ST21_TX_PACING_WAY_TSC) {
+      err("%s(%d), %s pacing asked, but shared tx queue paces tsc only\n", __func__, port,
+          st_tx_pacing_way_name(inf->tx_pacing_way));
+      return -EINVAL;
+    }
     info("%s(%d), use tsc as shared tx queue\n", __func__, port);
     inf->tx_pacing_way = ST21_TX_PACING_WAY_TSC;
     return 0;
@@ -1787,6 +1798,21 @@ static int dev_if_select_pacing(struct mt_interface* inf) {
     if (mt_user_ptp_tsc_source(inf->parent) || !mt_user_ptp_service(inf->parent)) {
       err("%s(%d), tsn pacing requires ptp synced with phc, enable MTL_FLAG_PTP_ENABLE "
           "(--ptp)\n",
+          __func__, port);
+      return -EINVAL;
+    }
+    /* a phc the port cannot read leaves ptp on software time, which the nic never sees */
+    if (!(inf->feature & MT_IF_FEATURE_TIMESYNC)) {
+      err("%s(%d), tsn pacing requires hw timesync, which did not start\n", __func__,
+          port);
+      return -EINVAL;
+    }
+  } else if (ST21_TX_PACING_WAY_PTP == inf->tx_pacing_way) {
+    /* ptp pacing reads mt_get_ptp_time(), tsc or system time without a ptp source */
+    if (mt_user_ptp_tsc_source(inf->parent) ||
+        (!mt_user_ptp_service(inf->parent) && !mt_user_ptp_time_fn(inf->parent))) {
+      err("%s(%d), ptp pacing needs a ptp time: MTL_FLAG_PTP_ENABLE (--ptp) or "
+          "ptp_get_time_fn, and not MTL_FLAG_PTP_SOURCE_TSC\n",
           __func__, port);
       return -EINVAL;
     }
@@ -1971,6 +1997,11 @@ struct mt_tx_queue* mt_dev_get_tx_queue(struct mtl_main_impl* impl, enum mtl_por
     if (inf->tx_pacing_way == ST21_TX_PACING_WAY_RL && bytes_per_sec) {
       ret = dev_tx_queue_set_rl_rate(inf, q, bytes_per_sec);
       if (ret < 0) {
+        if (!mt_user_auto_pacing(impl)) {
+          err("%s(%d), q %u rl rate fail %d\n", __func__, port, q, ret);
+          mt_pthread_mutex_unlock(&inf->tx_queues_mutex);
+          return NULL;
+        }
         err("%s(%d), fallback to tsc as rl fail\n", __func__, port);
         inf->tx_pacing_way = ST21_TX_PACING_WAY_TSC;
       }

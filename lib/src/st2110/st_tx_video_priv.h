@@ -131,8 +131,8 @@ MT_PRIVATE int tv_init_trim_pads(struct mtl_main_impl* impl,
                                  struct st_tx_video_session_impl* s, int i,
                                  enum mtl_port port, struct rte_mempool* pool);
 MT_PRIVATE void tv_uinit_trim_pads(struct st_tx_video_session_impl* s, int i);
-MT_PRIVATE void tv_init_pacing(struct mtl_main_impl* impl,
-                               struct st_tx_video_session_impl* s);
+MT_PRIVATE int tv_init_pacing(struct mtl_main_impl* impl,
+                              struct st_tx_video_session_impl* s);
 MT_PRIVATE int tv_select_pacing_bursts(struct st_tx_video_session_impl* s);
 MT_PRIVATE int tv_reset_pacing_epoch(struct mtl_main_impl* impl,
                                      struct st_tx_video_session_impl* s);

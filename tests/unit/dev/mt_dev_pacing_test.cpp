@@ -54,7 +54,7 @@ TEST_F(MtDevPacingTest, IavfTmBeClearsEveryQueueRate) {
 }
 
 TEST_F(MtDevPacingTest, IavfTmSharedTxqClearsEveryQueueRate) {
-  ut_dev_set_pacing_port(ctx_, true, ST21_TX_PACING_WAY_RL);
+  ut_dev_set_pacing_port(ctx_, true, ST21_TX_PACING_WAY_AUTO);
   ut_dev_set_shared_txq(ctx_);
   ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
   EXPECT_EQ(ut_dev_pacing_way(ctx_), ST21_TX_PACING_WAY_TSC);
@@ -176,7 +176,8 @@ TEST_F(MtDevPacingTest, ExplicitRlQueueRateLimitFailureReturnsNullAndKeepsRl) {
   EXPECT_EQ(ut_dev_pacing_way(ctx_), ST21_TX_PACING_WAY_RL);
 }
 
-/* Explicit PTP pacing requires PHC-synced built-in PTP, not software or TSC time. */
+/* Explicit PTP pacing needs a PTP time, the built-in PTP or the user's ptp_get_time_fn,
+ * not the system time or the TSC. */
 TEST_F(MtDevPacingTest, ExplicitPtpWithoutPtpServiceReturnsError) {
   ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_PTP);
   ut_dev_set_tsn_features(ctx_, false, false);
@@ -201,4 +202,77 @@ TEST_F(MtDevPacingTest, ExplicitTsnWithoutTimesyncReturnsError) {
   ut_dev_set_user_flags(ctx_, MTL_FLAG_PTP_ENABLE);
 
   EXPECT_LT(ut_dev_init_pacing(ctx_), 0);
+}
+
+/* shared tx queue mode takes auto and tsc, both paced tsc, and refuses every other way */
+TEST_F(MtDevPacingTest, SharedTxqTakesOnlyAutoAndTsc) {
+  ut_dev_set_shared_txq(ctx_);
+  for (int w = ST21_TX_PACING_WAY_AUTO; w < ST21_TX_PACING_WAY_MAX; w++) {
+    SCOPED_TRACE(w);
+    ut_dev_set_pacing_port(ctx_, false, (enum st21_tx_pacing_way)w);
+    if (w == ST21_TX_PACING_WAY_AUTO || w == ST21_TX_PACING_WAY_TSC) {
+      EXPECT_EQ(ut_dev_init_pacing(ctx_), 0);
+      EXPECT_EQ(ut_dev_pacing_way(ctx_), ST21_TX_PACING_WAY_TSC);
+    } else {
+      EXPECT_LT(ut_dev_init_pacing(ctx_), 0);
+    }
+  }
+}
+
+/* an explicit rl queue rate that fails hands out no queue and unlocks the tx queues */
+TEST_F(MtDevPacingTest, ExplicitRlQueueRateLimitFailureReleasesTheTxQueues) {
+  ut_dev_set_pacing_port(ctx_, true, ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  ut_dev_fail_tm_commit(ctx_, -EIO);
+
+  ASSERT_FALSE(ut_dev_get_tx_queue_bps(ctx_, 100000000u));
+  EXPECT_FALSE(ut_dev_tx_queues_left_locked(ctx_));
+  EXPECT_EQ(ut_dev_active_tx_queues(ctx_), 0);
+}
+
+/* rl the port chose for auto falls back to tsc when a queue rate fails */
+TEST_F(MtDevPacingTest, AutoRlQueueRateLimitFailureFallsBackToTsc) {
+  ut_dev_set_pacing_port(ctx_, true, ST21_TX_PACING_WAY_AUTO);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  ASSERT_EQ(ut_dev_pacing_way(ctx_), ST21_TX_PACING_WAY_RL);
+  ut_dev_fail_tm_commit(ctx_, -EIO);
+
+  EXPECT_TRUE(ut_dev_get_tx_queue_bps(ctx_, 100000000u));
+  EXPECT_EQ(ut_dev_pacing_way(ctx_), ST21_TX_PACING_WAY_TSC);
+}
+
+/* ptp pacing takes the built-in ptp or the user's ptp_get_time_fn */
+TEST_F(MtDevPacingTest, ExplicitPtpWithPtpServiceKeepsPtp) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_PTP);
+  ut_dev_set_user_flags(ctx_, MTL_FLAG_PTP_ENABLE);
+
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  EXPECT_EQ(ut_dev_pacing_way(ctx_), ST21_TX_PACING_WAY_PTP);
+}
+
+TEST_F(MtDevPacingTest, ExplicitPtpWithUserPtpTimeKeepsPtp) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_PTP);
+  ut_dev_set_user_flags(ctx_, 0);
+  ut_dev_set_user_ptp_time_fn(ctx_);
+
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  EXPECT_EQ(ut_dev_pacing_way(ctx_), ST21_TX_PACING_WAY_PTP);
+}
+
+/* MTL_FLAG_PTP_SOURCE_TSC beats a user ptp time, as in mt_dev_if_init() */
+TEST_F(MtDevPacingTest, ExplicitPtpWithUserPtpTimeAndTscSourceReturnsError) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_PTP);
+  ut_dev_set_user_flags(ctx_, MTL_FLAG_PTP_SOURCE_TSC);
+  ut_dev_set_user_ptp_time_fn(ctx_);
+
+  EXPECT_LT(ut_dev_init_pacing(ctx_), 0);
+}
+
+TEST_F(MtDevPacingTest, ExplicitTsnWithTimesyncKeepsTsn) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_TSN);
+  ut_dev_set_tsn_features(ctx_, true, true);
+  ut_dev_set_user_flags(ctx_, MTL_FLAG_PTP_ENABLE);
+
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  EXPECT_EQ(ut_dev_pacing_way(ctx_), ST21_TX_PACING_WAY_TSN);
 }

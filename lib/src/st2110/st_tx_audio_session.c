@@ -2105,8 +2105,13 @@ static int tx_audio_session_attach(struct mtl_main_impl* impl,
   s->mgr = mgr;
 
   /* detect pacing */
-  s->tx_pacing_way = ST30_TX_PACING_WAY_TSC;
   double pkt_time = st30_get_packet_time(ops->ptime);
+  if ((ops->pacing_way == ST30_TX_PACING_WAY_RL) && (pkt_time >= (NS_PER_MS * 2))) {
+    err("%s(%d), rl pacing asked, but rl paces pkt times under 2ms, not %fns\n", __func__,
+        idx, pkt_time);
+    return -ENOTSUP;
+  }
+  s->tx_pacing_way = ST30_TX_PACING_WAY_TSC;
   bool detect_rl = false;
   if ((ops->pacing_way == ST30_TX_PACING_WAY_AUTO) && (pkt_time < (NS_PER_MS / 2))) {
     info("%s(%d), try detect rl as pkt_time %fns\n", __func__, idx, pkt_time);

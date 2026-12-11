@@ -33,16 +33,16 @@ The **pacing way** says what spaces the packets. It is set once per MTL instance
 With RL pacing each session port has its own **TX queue** on the NIC. The NIC's rate limiter, called the **shaper** in this guide, sends the packets of that queue at a fixed rate.
 MTL programs and measures that rate when the session is created, so that one video packet leaves per Trs. The CPU only has to keep the queue filled, so the spacing does not depend on the CPU reaching every packet at its time.
 
-A port does not always get the pacing way that was asked for. A session port that paces by RL prints either `rl plan` or `no rl plan` when the session is created; both mean RL, and chapter 8 tells them apart. A port that does not pace by RL is one of these cases.
+Under AUTO a port does not always pace by RL; under RL MTL fails rather than pace another way. A session port that paces by RL prints either `rl plan` or `no rl plan` when the session is created; both mean RL, and chapter 8 tells them apart. A port that does not pace by RL is one of these cases.
 
 | Case | Result | Log line |
 |---|---|---|
 | AUTO, and the rate limiter fails to set up | the port paces by TSC | `fallback to tsc as rl init fail` or `fallback to tsc as rl root init fail` |
 | RL, and the rate limiter is missing or fails to set up | `mtl_init()` fails | `this port not support rl`, `root init error` or `rl init fail` |
-| A shared TX queue (`MTL_FLAG_SHARED_TX_QUEUE`) | the port paces by TSC | `use tsc as shared tx queue` |
-| The queue rate cannot be programmed at session create | the whole port, and later sessions on it, pace by TSC | `fallback to tsc as rl fail` |
-| The rate measurement fails at session create | that session paces by TSC, on both ports of an ST 2022-7 pair | `rl training fail` |
-| ST 2110-22 in frame mode (st22p), whose packets per frame vary | the session paces by TSC | none |
+| A shared TX queue (`MTL_FLAG_SHARED_TX_QUEUE`) | AUTO: the port paces by TSC; RL: `mtl_init()` fails | `use tsc as shared tx queue`; `ratelimit pacing asked, but shared tx queue paces tsc only` |
+| The queue rate cannot be programmed at session create | AUTO: the whole port, and later sessions on it, pace by TSC; RL: the session create fails, and later ones on the port may too | `fallback to tsc as rl fail`; `rl rate fail` |
+| The rate measurement fails at session create, as it can for SD formats on a VF, or for 1080p30/60 4:2:2 10-bit GPM_SL on E830 and E835 | AUTO: that session paces by TSC, on both ports of an ST 2022-7 pair; RL: the session create fails | `rl training fail …, fallback to tsc pacing`; `rl training fail` and `tv_init_pacing fail` |
+| ST 2110-22 in frame mode (st22p), whose packets per frame vary | AUTO: the session paces by TSC; RL: the session create fails | none; `ratelimit pacing asked, but port P paces this st22 frame session tsc` |
 
 ### 3. Why the first packet of a frame is the hard one
 
@@ -137,7 +137,7 @@ MTL prepares the numbers of the pre-arm when a session is created, per port. Tog
 
 | Port without a plan | Why | What to do |
 |---|---|---|
-| SD formats (480i, 576i, 480p, 576p) | the warm-up window is only 8 packet times long, too short for the pads that end on the target | nothing, it is expected |
+| SD formats (480i, 576i, 480p, 576p), where the rate measurement passes (chapter 2) | the warm-up window is only 8 packet times long, too short for the pads that end on the target | nothing, it is expected |
 | 720p at 30 fps and below | the aim and the shaper's time step together exceed the launch share | nothing, it is expected |
 | RTP-level ST 2110-22, and wide pacing (`ST21_PACING_WIDE`) without `start_vrx` | there is no warm-up window | nothing, it is expected |
 | an application-set pad interval (`pad_interval`, `ST20_TX_FLAG_ENABLE_STATIC_PAD_P`) | the rate is not measured, so the time of a pad is unknown | remove the setting |
@@ -172,6 +172,8 @@ The **lead** is how long before its target a packet was built, and it is negativ
 | `port P vrx V leaves no VRX budget, VRX not judged` | warn, at session create | The send-ahead of V packet times, a user `start_vrx`, leaves no VRX budget, so check 1 does not watch this port. | use a larger `start_vrx`, or none |
 | `port P vrx V leaves no stall limit, frames may be flagged` | warn, at session create | The VRX budget is so small that no stall is kept, and check 1 can report frames that are on time. | use a larger `start_vrx`, or none |
 | `port P rl training fail …, fallback to tsc pacing` | err, at session create | The session paces by TSC for its whole life. | check the ice driver ([NIC Driver Guide](../getting_started/nic_drivers.md#21-check-the-e810-and-e830-driver)), then create the session again |
+| `port P rl training fail …`, then `tv_init_pacing fail` | err, at session create | RL was asked for, so the session is not created. | as above, or ask for AUTO to let the session pace by TSC |
+| `q Q rl rate fail …` | err, at session create | RL was asked for, and the NIC took no rate for the queue, so the session is not created. Later RL sessions on the port may fail too. | check the ice driver, then start the application again |
 | `N frames may break VRX >= 0, a pkt up to Xus past its target over the Yus budget: packet 0 A mid-frame B; K frames started up to Zus late` | err, per period | Check 1 reported N frames: A at packet 0, B mid-frame, the worst X late; Y is the VRX budget. K more came late from the application. | capture and verify; look for a busy core (A), a scheduler away too long (B), the application (K) |
 | `round Xus past the Yus budget, lead -Zus, frames fall behind: move sessions off this scheduler` | err, per period | Check 2: the round X is over the round budget Y, or a packet was built Z after its target, as told by a clock up to a builder call old. Either part can be missing. | put fewer sessions on that scheduler (chapter 10) |
 | `transmitter recalculate warmup N` | notice, per period | N stalls, whatever their outcome, and a few rarer events of the pre-arm. | a few per period are normal; many point to interrupts or ticks on the core (chapter 10) |
@@ -197,7 +199,7 @@ Nothing else needs to be set. The settings below take margin away, and each show
 | an `nb_tx_desc` set by the application | the TX queue keeps that depth and sent packets are not freed between frames, so more pad bursts are stalls | a higher `recalculate warmup` count |
 | a short user `start_vrx` | too little send-ahead: check 1 does not watch the port, or no stall is kept and check 1 can report frames that are on time | `leaves no VRX budget, VRX not judged` or `leaves no stall limit, frames may be flagged` |
 | `pad_interval` or `ST20_TX_FLAG_ENABLE_STATIC_PAD_P`, a DPDK-driven PF without `rl_burst_size`, wide pacing without `start_vrx` | no plan: the CPU sends every packet 0 (chapter 8) | `no rl plan` |
-| `MTL_FLAG_SHARED_TX_QUEUE` | no RL: the CPU times every packet | `use tsc as shared tx queue` |
+| `MTL_FLAG_SHARED_TX_QUEUE` under AUTO; under RL `mtl_init()` fails (chapter 2) | no RL: the CPU times every packet | `use tsc as shared tx queue` |
 
 ### 11. What to expect
 

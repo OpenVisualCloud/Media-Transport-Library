@@ -27,6 +27,7 @@ typedef struct ut_txv_ctx ut_txv_ctx;
 
 /* enum st21_tx_pacing_way */
 enum ut_txv_pacing_way {
+  UT_TXV_PACING_AUTO = 0,
   UT_TXV_PACING_RL = 1,
   UT_TXV_PACING_TSC = 2,
   UT_TXV_PACING_TSN = 3,
@@ -824,6 +825,8 @@ int ut_txv_frame_sh_info_max(void);
 int ut_txv_recovery_txq_gets(const ut_txv_ctx* ctx);
 /* the nth pool create from now fails */
 void ut_txv_recovery_fail_create(ut_txv_ctx* ctx, int nth);
+/* The recovery gets no new TX queue, as when the NIC refuses its rl rate. */
+void ut_txv_recovery_fail_txq_get(ut_txv_ctx* ctx);
 /* marks the recovery frame ST_FT_FLAG_EXT and link_held; notify_frame_done records its
  * refcnt, addr, done_addr, link_held and re-arms it via st20_tx_set_ext_frame() */
 void ut_txv_recovery_set_ext_frame(ut_txv_ctx* ctx, void* buf, void* rearm_buf);
@@ -1061,8 +1064,9 @@ struct ut_txv_fault_case {
   enum ut_txv_attach_kind kind; /* ST20_FRAME, ST20_RTP or ST22_FRAME */
   int num_port;
   bool rtcp;
-  bool rl;       /* RL pacing, which takes the trim pads */
-  bool line_pad; /* a padded line, which takes the copy pool */
+  bool rl;          /* RL pacing, which takes the trim pads */
+  bool line_pad;    /* a padded line, which takes the copy pool */
+  bool train_fails; /* with rl: trains, and the training times out */
 };
 struct ut_res_count;
 /* tv_attach() of a new 1080p session of c on iavf ports, with its fail_at-th fallible

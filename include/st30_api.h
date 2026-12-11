@@ -383,7 +383,8 @@ struct st30_tx_ops {
   /** Mandatory. 7 bits payload type define in RFC3550 */
   uint8_t payload_type;
 
-  /** Optional. The pacing engine */
+  /** Optional. The pacing engine. ST30_TX_PACING_WAY_RL needs a ptime under 2 ms and RL
+   * ports, else the session create fails */
   enum st30_tx_pacing_way pacing_way;
   /** Optional. Synchronization source defined in RFC3550, if zero the session will assign
    * a random value */

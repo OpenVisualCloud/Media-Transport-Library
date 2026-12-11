@@ -7,6 +7,8 @@ Please refer to section [Built-in PTP](#2-built-in-ptp) for instructions on how 
 
 By default, the built-in PTP feature is disabled, and the PTP clock relies on the system time source of the user application (clock_gettime). However, if the built-in PTP is enabled, the internal NIC time will be selected as the PTP source.
 
+PTP pacing (`--pacing_way ptp` / `ST21_TX_PACING_WAY_PTP`) does not take that default: it needs the built-in PTP or a `ptp_get_time_fn` in `mtl_init_params`, which can read a clock that phc2sys disciplines (section 1). Without either, or with `MTL_FLAG_PTP_SOURCE_TSC`, `mtl_init` fails.
+
 ## 1. Linux ptp4l Setup to Sync System Time with Grandmaster
 
 Firstly run ptp4l to sync the PHC time with grandmaster, customize the interface as your setup.

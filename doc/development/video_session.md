@@ -167,7 +167,7 @@ The other tables use the same run function. `tv_st22_ops` has the same five step
 ### 8. The transmitter and the pacing ways
 
 The transmitter tasklet visits each TX session of its scheduler (`video_trs_session_visit()`), and in each session each port. For a port it calls `s->pacing_burst[port]`, the variant for the port's **pacing way**, which says what makes a packet leave at its target.
-The way is set for the whole MTL instance (`mtl_init_params.pacing`), and `st_video_trs_select_pacing_burst()` picks the variant at attach. A port can fall back to another way when its NIC lacks a feature; the [RL pacing guide, chapter 2](../performance/rl_pacing.md#2-who-times-the-packets) lists the cases.
+The way is set for the whole MTL instance (`mtl_init_params.pacing`), and `st_video_trs_select_pacing_burst()` picks the variant at attach. Under `ST21_TX_PACING_WAY_AUTO` a port can fall back to another way when its NIC lacks a feature, where an explicit way fails instead; the [RL pacing guide, chapter 2](../performance/rl_pacing.md#2-who-times-the-packets) lists the cases.
 
 ![The first 8 packets of a frame under TSC, BE, TSN and RL: who holds each packet until its target, and when the packets reach the wire](../png/video_session/pacing_ways.svg)
 

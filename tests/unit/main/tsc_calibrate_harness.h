@@ -33,6 +33,10 @@ int ut_mtl_params_check_flags(uint64_t flags);
  * counts (0 for every port when tx_queues_cnt is NULL). Returns 0 or the error. */
 int ut_mtl_params_check_pacing(int num_ports, int pacing, const uint16_t* tx_queues_cnt);
 
+/* Check the parameters of one valid DPDK port with TSN pacing, no TX queue and the
+ * deprecated tx_sessions_cnt_max. Returns 0 or the error. */
+int ut_mtl_params_check_tsn_sessions_max(uint16_t tx_sessions_cnt_max);
+
 /* Whether mtl_init() turns the Sapphire Rapids tuning on for flags on this host. */
 bool ut_mtl_spr_tuning(uint64_t flags);
 

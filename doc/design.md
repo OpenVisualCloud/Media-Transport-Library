@@ -190,7 +190,7 @@ For transmitting (TX) data, there are two queue modes available:
 Dedicated Mode: In this mode, each session exclusively occupies one TX queue resource.
 
 Shared Mode: In contrast, shared mode allows multiple sessions to utilize the same TX queue. To ensure there is no conflict in the packet output path, a spin lock is employed. While this mode enables more efficient use of resources by sharing them, there can be a performance trade-off due to the overhead of acquiring and releasing the lock.
-The TX queue shared mode is enabled by `MTL_FLAG_SHARED_TX_QUEUE` flag. Please refer to [code](../lib/src/datapath/mt_shared_queue.c) for details.
+The TX queue shared mode is enabled by `MTL_FLAG_SHARED_TX_QUEUE` flag. Please refer to [code](../lib/src/datapath/mt_shared_queue.c) for details. It paces with TSC; asking for another pacing way with it fails `mtl_init`.
 
 #### 4.2.2. RX
 
@@ -268,19 +268,25 @@ MTL sends every ST 2110-20 stream with the gapped schedule. `ST21_PACING_LINEAR`
 
 In the case that the rate-limiting feature is unavailable, TSC (Timestamp Counter) based software pacing is provided as a fallback option.
 
+Only `ST21_TX_PACING_WAY_AUTO` falls back. A `pacing` the application asks for in `mtl_init_params` is never replaced; when MTL cannot pace that way, `mtl_init` or the session creation fails with an error, for example:
+
+- RL on ST22 frames, whose packets vary in size, or RL whose queue rate or rate-limiter training fails, as training can for SD formats on a VF, or for 1080p30/60 4:2:2 10-bit GPM_SL on E830 and E835. A driver can clear the port's rate limiter when a queue rate fails, so later RL sessions on that port may fail too, until `mtl_uninit`.
+- PTP on the default system time, with no PTP source: enable `MTL_FLAG_PTP_ENABLE` (`--ptp`) or set `ptp_get_time_fn`, which can read a clock that phc2sys disciplines, and do not set `MTL_FLAG_PTP_SOURCE_TSC`.
+- `ST30_TX_PACING_WAY_RL` audio at a packet time of 2 ms or more.
+
 How MTL uses the E810/E830 rate limiter to pace the packets, and to launch each frame's first packet on time, is described in [RL Pacing](performance/rl_pacing.md).
 
 ![TX Pacing](png/tx_pacing.svg)
 
 #### 4.3.3. TSN launch-time pacing
 
-TSN launch-time pacing (`--pacing_way tsn` / `ST21_TX_PACING_WAY_TSN`) offloads packet pacing to the NIC: MTL stamps each packet with a launch time and the NIC releases it once its internal clock (the PHC) reaches that timestamp. This has three requirements, all enforced at session init:
+TSN launch-time pacing (`--pacing_way tsn` / `ST21_TX_PACING_WAY_TSN`) offloads packet pacing to the NIC: MTL stamps each packet with a launch time and the NIC releases it once its internal clock (the PHC) reaches that timestamp. This has three requirements, all checked at `mtl_init`:
 
 - The NIC must be an Intel® E830 Series Ethernet Adapter. E810 lacks the TxPP launch-time hardware engine, so it never advertises the `RTE_ETH_TX_OFFLOAD_SEND_ON_TIMESTAMP` capability.
-- The port must be a PF (Physical Function). VFs do not support the hardware timesync feature, so there is no HW PHC to compare the launch time against.
+- The port must be a PF (Physical Function), whose hardware timesync starts. VFs do not support the hardware timesync feature, so there is no HW PHC to compare the launch time against; a PF whose timesync does not start, for example when its PHC cannot be read, fails `mtl_init` too, rather than run PTP on software time.
 - The built-in PTP service must be enabled (`--ptp` / `MTL_FLAG_PTP_ENABLE`), and not forced to the TSC source (`MTL_FLAG_PTP_SOURCE_TSC`). The packet launch time is only meaningful if it is expressed in the same, PHC-synced clock domain the NIC compares it against. See [PTP Guide](features/ptp.md) for how to enable it.
 
-A port with no `tx_queues_cnt`, in an instance without the deprecated, instance-wide `tx_sessions_cnt_max`, paces with TSC instead and needs none of these, so an RX-only VF can sit beside a TSN TX PF. A video TX session on such a port fails to create rather than pace TSC.
+A port with no `tx_queues_cnt`, in an instance without the deprecated, instance-wide `tx_sessions_cnt_max`, paces with TSC instead and needs none of these, so an RX-only VF can sit beside a TSN TX PF. A video TX session on such a port fails to create rather than pace TSC, and an instance in which no port requests a TX queue fails `mtl_init`.
 
 ### 4.4. ST2110 RX
 

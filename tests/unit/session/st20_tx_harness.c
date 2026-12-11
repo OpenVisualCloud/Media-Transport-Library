@@ -142,6 +142,7 @@ struct ut_txv_ctx {
   int recovery_flushes[MTL_SESSION_PORT_MAX];
   int recovery_fallback_flushes[MTL_SESSION_PORT_MAX];
   int recovery_warns;
+  bool recovery_no_txq; /* ut_txv_recovery_fail_txq_get() */
   int recovery_done_cleanups[MTL_SESSION_PORT_MAX];
   struct st_frame_trans recovery_frame;
   int fatal_events;
@@ -389,7 +390,7 @@ static struct mt_txq_entry* ut_txv_txq_get(struct mtl_main_impl* impl, enum mtl_
     return &fault_txq[port];
   }
   if (ctx->pipe_on) return ut_txv_pipe_new_queue(ctx, port);
-  if (ctx != ut_txv_recovery_ctx) return NULL;
+  if (ctx != ut_txv_recovery_ctx || ctx->recovery_no_txq) return NULL;
   /* the leg's other entry */
   int q = ctx->session.queue[port] == &ctx->recovery_queue[port][0] ? 1 : 0;
   ctx->recovery_txq[port][q].bps = flow->bytes_per_sec;
@@ -3209,7 +3210,8 @@ laid_out:
     ctx->rl_queue[i].txq = &ctx->rl_txq[i];
     s->queue[i] = &ctx->rl_queue[i];
   }
-  tv_init_pacing(&ctx->impl, s);
+  int ret = tv_init_pacing(&ctx->impl, s);
+  if (ret < 0) return ret;
   return tv_select_pacing_bursts(s);
 }
 
@@ -4289,6 +4291,10 @@ int ut_txv_frame_sh_info_max(void) {
 
 int ut_txv_recovery_txq_gets(const ut_txv_ctx* ctx) {
   return ctx->txq_get_calls;
+}
+
+void ut_txv_recovery_fail_txq_get(ut_txv_ctx* ctx) {
+  ctx->recovery_no_txq = true;
 }
 
 void ut_txv_recovery_fail_create(ut_txv_ctx* ctx, int nth) {
@@ -5406,7 +5412,8 @@ int ut_txv_attach_fault(ut_txv_ctx* ctx, const struct ut_txv_fault_case* c, int 
     inf->ptp_get_time_fn = ut_txv_ptp_time_fn;
     inf->tx_pacing_way = c->rl ? ST21_TX_PACING_WAY_RL : ST21_TX_PACING_WAY_TSC;
   }
-  if (c->rl) ops.pad_interval = 100; /* no training */
+  if (c->rl && !c->train_fails) ops.pad_interval = 100; /* no training */
+  ut_txv_ptp_wait_ret = c->train_fails ? -ETIMEDOUT : 0;
   if (c->rtcp) ops.flags |= ST20_TX_FLAG_ENABLE_RTCP;
   if (c->line_pad) ops.linesize = 5120; /* past the 4800 bytes of a line */
   memset(&st22_ops, 0, sizeof(st22_ops));
@@ -5428,6 +5435,7 @@ int ut_txv_attach_fault(ut_txv_ctx* ctx, const struct ut_txv_fault_case* c, int 
   int ret = tv_attach(&ctx->impl, &ctx->mgr, s, &ops, s_type, st22_frame_ops);
   if (ret == 0) tv_detach(&ctx->mgr, s);
   ut_fault_disarm(count);
+  ut_txv_ptp_wait_ret = 0;
   return ret;
 }
 

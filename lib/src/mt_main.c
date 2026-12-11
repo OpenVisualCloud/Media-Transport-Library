@@ -340,6 +340,17 @@ static int mt_user_params_check(struct mtl_init_params* p) {
     }
   }
 
+  /* tsn paces tx queues; a port that requests none paces tsc, so one must request some */
+  if (p->pacing == ST21_TX_PACING_WAY_TSN && !p->tx_sessions_cnt_max) {
+    bool tx_queues = false;
+    for (int i = 0; i < num_ports; i++)
+      if (p->tx_queues_cnt[i]) tx_queues = true;
+    if (!tx_queues) {
+      err("%s, tsn pacing asked, but no port requests a tx queue\n", __func__);
+      return -EINVAL;
+    }
+  }
+
   return 0;
 }
 

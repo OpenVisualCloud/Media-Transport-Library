@@ -2,9 +2,9 @@
  * Copyright(c) 2026 Intel Corporation
  *
  * Pins what attach and a session visit of the TX video builder do around the bursts: the
- * burst variant attach selects for each format and level, the TSN port attach refuses,
- * the stamping rule pacing init leaves after an RL training failure, and the RTCP visit
- * step that answers receivers before the burst.
+ * burst variant attach selects for each format and level, the pacing way it takes or
+ * refuses, the stamping rule pacing init leaves after an RL training failure, and the
+ * RTCP visit step that answers receivers before the burst.
  *
  * Run: ./build_unit/tests/unit/UnitTest --gtest_filter='*St20TxSessionVisit*'
  */
@@ -13,6 +13,7 @@
 
 #include <cerrno>
 #include <string>
+#include <tuple>
 
 #include "session/st20_tx_harness.h"
 
@@ -96,6 +97,15 @@ TEST_F(St20TxSessionVisitTest, ExplicitRlSt22FrameFailsAttachInsteadOfSilentTsc)
   EXPECT_FALSE(out.txq_requested);
 }
 
+/* rl the port chose for auto paces st22 frames with tsc */
+TEST_F(St20TxSessionVisitTest, AutoRlSt22FramePacesTscAndAsksForItsQueue) {
+  ut_txv_attach_out out;
+  ut_txv_set_attach_pacing(ctx_, UT_TXV_PACING_AUTO, 1, 0, UT_TXV_PACING_RL);
+  ASSERT_EQ(0, ut_txv_attach_select(ctx_, UT_TXV_ATTACH_ST22_FRAME, &out));
+  EXPECT_TRUE(out.txq_requested);
+  EXPECT_EQ(UT_TXV_PACING_TSC, ut_txv_session_pacing_way(ctx_, 0));
+}
+
 /* A 2022-7 session whose P and R ports have mismatched pacing ways must fail attach
  * instead of silently dropping both legs to TSC. */
 TEST_F(St20TxSessionVisitTest, RedundantMismatchedPacingFailsAttach) {
@@ -106,6 +116,67 @@ TEST_F(St20TxSessionVisitTest, RedundantMismatchedPacingFailsAttach) {
   EXPECT_EQ(-EINVAL, out.ret);
   EXPECT_FALSE(out.txq_requested);
 }
+
+/* with auto, the legs' ways may differ: attach goes on and unifies them later */
+TEST_F(St20TxSessionVisitTest, RedundantMismatchedPacingUnderAutoAsksForItsQueues) {
+  ut_txv_attach_out out;
+  ut_txv_set_user_pacing_way(ctx_, UT_TXV_PACING_AUTO);
+  ASSERT_EQ(
+      0, ut_txv_attach_select_redundant(ctx_, UT_TXV_PACING_RL, UT_TXV_PACING_TSC, &out));
+  EXPECT_TRUE(out.txq_requested);
+}
+
+/* explicit rl with both legs on rl ports: attach goes on */
+TEST_F(St20TxSessionVisitTest, RedundantExplicitRlOnRlLegsAsksForItsQueues) {
+  ut_txv_attach_out out;
+  ut_txv_set_user_pacing_way(ctx_, UT_TXV_PACING_RL);
+  ASSERT_EQ(
+      0, ut_txv_attach_select_redundant(ctx_, UT_TXV_PACING_RL, UT_TXV_PACING_RL, &out));
+  EXPECT_TRUE(out.txq_requested);
+}
+
+using ExplicitWayCase = std::tuple<ut_txv_pacing_way, ut_txv_attach_kind>;
+
+class St20TxSessionVisitExplicitWayTest
+    : public St20TxSessionVisitTest,
+      public ::testing::WithParamInterface<ExplicitWayCase> {};
+
+std::string ExplicitWayName(const ::testing::TestParamInfo<ExplicitWayCase>& info) {
+  static const char* const ways[] = {"Auto", "Rl", "Tsc",      "Tsn",
+                                     "Ptp",  "Be", "TscNarrow"};
+  static const char* const kinds[] = {"St20Frame", "St20Slice", "St20Rtp", "St22Frame",
+                                      "St22Rtp"};
+  return std::string(ways[std::get<0>(info.param)]) + kinds[std::get<1>(info.param)];
+}
+
+/* an explicit way on a port that paces it: each session kind takes that way and asks
+ * for its queue, but an st22 frame session, whose pkts vary in size, refuses rl */
+TEST_P(St20TxSessionVisitExplicitWayTest, SessionTakesTheWayItsPortPaces) {
+  const ut_txv_pacing_way way = std::get<0>(GetParam());
+  const ut_txv_attach_kind kind = std::get<1>(GetParam());
+  ut_txv_attach_out out;
+
+  ut_txv_set_attach_pacing(ctx_, way, 1, 0, way);
+  ASSERT_EQ(0, ut_txv_attach_select(ctx_, kind, &out));
+  if (kind == UT_TXV_ATTACH_ST22_FRAME && way == UT_TXV_PACING_RL) {
+    EXPECT_EQ(-EINVAL, out.ret);
+    EXPECT_FALSE(out.txq_requested);
+  } else {
+    EXPECT_TRUE(out.txq_requested);
+    EXPECT_EQ(way, ut_txv_session_pacing_way(ctx_, 0));
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Ways, St20TxSessionVisitExplicitWayTest,
+    ::testing::Combine(::testing::Values(UT_TXV_PACING_RL, UT_TXV_PACING_TSC,
+                                         UT_TXV_PACING_TSN, UT_TXV_PACING_PTP,
+                                         UT_TXV_PACING_BE, UT_TXV_PACING_TSC_NARROW),
+                       ::testing::Values(UT_TXV_ATTACH_ST20_FRAME,
+                                         UT_TXV_ATTACH_ST20_SLICE, UT_TXV_ATTACH_ST20_RTP,
+                                         UT_TXV_ATTACH_ST22_FRAME,
+                                         UT_TXV_ATTACH_ST22_RTP)),
+    ExplicitWayName);
 
 /* a leg whose RL training fails falls back to TSC, and then both legs do: their
  * transmitters read every pkt's stamps, so the builder must stamp mid-frame pkts too */
