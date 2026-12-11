@@ -453,13 +453,6 @@ jobs:
             e810-pr_core,e810-core_misc,e810-init_modes,e810-noctx,e830-pr_core,e830-core_misc,e830-init_modes,e830-noctx,e835-pr_core,e835-core_misc,e835-init_modes,e835-noctx
         run: task ci:report -- combine-all
 
-      - name: Upload combined Excel report
-        if: ${{ !cancelled() && steps.combine.outputs.reports_generated == 'true' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: nightly-combined-report-excel
-          path: combined_nightly_report.xlsx
-
       - name: Upload combined HTML report
         if: ${{ !cancelled() && steps.combine.outputs.reports_generated == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

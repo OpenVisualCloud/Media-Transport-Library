@@ -1505,7 +1505,7 @@ def main(argv: list[str] | None = None) -> int:
                 and not stop_ev.is_set()
             ):
                 seed = _commit_sha()
-                rng = random.Random(seed)
+                rng = random.Random(seed)  # nosec B311 # Repeatable test order only
                 batches: list[tuple[bool, tuple]] = []
                 for name, flt, topo, flag_s in budget_pool:
                     flags = flag_set(flag_s) | {"extra"}

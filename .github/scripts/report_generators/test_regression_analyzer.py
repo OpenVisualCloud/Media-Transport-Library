@@ -2,6 +2,7 @@
 # Copyright(c) 2026 Intel Corporation
 """Unit tests of the nightly report's regression analyzer."""
 
+import sys
 import unittest
 
 from report_generators.regression_analyzer import analyze_regressions
@@ -238,23 +239,13 @@ class AnalyzeRegressionsTest(unittest.TestCase):
 
     def test_combine_all_reports_fails_closed_on_missing_or_empty_shard(self):
         import importlib.util
-        import sys
         import tempfile
-        import types
         from pathlib import Path
-        from unittest import mock
 
         mod_path = Path(__file__).resolve().parents[1] / "combine_all_reports.py"
-        stub_excel = types.ModuleType("report_generators.excel_generator")
-        stub_excel.generate_excel_report = lambda *a, **kw: None
-        with mock.patch.dict(
-            sys.modules, {"report_generators.excel_generator": stub_excel}
-        ):
-            spec = importlib.util.spec_from_file_location(
-                "combine_all_reports", mod_path
-            )
-            mod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(mod)
+        spec = importlib.util.spec_from_file_location("combine_all_reports", mod_path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
 
         with tempfile.TemporaryDirectory() as td:
             gdir = Path(td)
@@ -280,10 +271,11 @@ class AnalyzeRegressionsTest(unittest.TestCase):
             self.assertEqual(len(shard_rows), 1)
             self.assertEqual(shard_rows[0]["failed"], 3)
 
+    @unittest.skipIf(sys.platform == "win32", "The shell test uses a POSIX stub")
     def test_combine_all_uploads_the_reports_of_a_failed_combine(self):
         import os
         import shutil
-        import subprocess
+        import subprocess  # nosec B404 # Fixed test command, no shell interpolation
         import tempfile
         from pathlib import Path
 
@@ -296,8 +288,7 @@ class AnalyzeRegressionsTest(unittest.TestCase):
             fake = root / "bin" / "python3"
             fake.parent.mkdir()
             fake.write_text(
-                "#!/bin/sh\ntouch combined_nightly_report.xlsx "
-                "combined_nightly_report.html\nexit 1\n",
+                "#!/bin/sh\ntouch combined_nightly_report.html\nexit 1\n",
                 encoding="utf-8",
             )
             fake.chmod(0o755)
