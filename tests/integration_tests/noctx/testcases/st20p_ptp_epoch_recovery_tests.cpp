@@ -12,6 +12,12 @@
 
 namespace {
 
+/* The packets of the RX port: 0 is a link or cable fault, not a pacing fault. */
+uint64_t RxPortPackets(mtl_handle mt) {
+  struct mtl_port_status st = {};
+  return mtl_get_port_stats(mt, MTL_PORT_R, &st) == 0 ? st.rx_packets : 0;
+}
+
 std::atomic<uint64_t> g_epoch_recovery_start_ns{0};
 std::atomic<int64_t> g_epoch_recovery_future_offset_ns{0};
 
@@ -112,7 +118,8 @@ void RunEpochOnwardRecoveryCase(NoCtxTest* self, struct st_tests_context* ctx,
   EXPECT_GT(stats.common.stat_frames_sent, sent_after_recovery)
       << "TX stat_frames_sent did not advance after PTP epoch recovery";
   EXPECT_GT(bundle.handler->rxFrames(), rx_after_recovery)
-      << "RX frames did not advance after PTP epoch recovery";
+      << "RX frames did not advance after PTP epoch recovery; the RX port got "
+      << RxPortPackets(ctx->handle) << " packets (0: its link is down)";
 }
 
 /* Waits for the first complete RX frame with a generous bound, since real PF
@@ -266,13 +273,15 @@ TEST_F(NoCtxTest, st20p_tx_packets_are_spread_over_frame_pf_tsn_pacing) {
 
   std::vector<double> span_ratios;
   int complete_frames = CollectPacingSpanRatios(bundle, trs_ns, span_ratios);
+  const uint64_t rx_port_pkts = RxPortPackets(ctx->handle);
 
   bundle.handler->stopSession();
 
   constexpr int kMinUsableFrames = 15;
   ASSERT_GE((int)span_ratios.size(), kMinUsableFrames)
       << "only " << span_ratios.size() << " of " << complete_frames
-      << " complete RX frames had adequate timing-parser packet coverage";
+      << " complete RX frames had adequate timing-parser packet coverage; the RX port "
+      << "got " << rx_port_pkts << " packets (0: its link is down)";
 
   int in_range = 0;
   for (double ratio : span_ratios) {
