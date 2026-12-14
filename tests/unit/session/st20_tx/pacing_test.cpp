@@ -1576,12 +1576,18 @@ TEST(St20TxRlCachedPacingTest, CachedFieldsAndPadDueMatchExactFloatingPoint) {
   };
   for (long double trs : trs_cases) {
     for (uint32_t warm : {0u, 1u, 59u, 118u, 128u, 4000u}) {
-      uint64_t got_warm = 0, got_near = 0, got_tx[5] = {};
+      uint64_t got_warm = 0, got_near = 0, got_tx[17] = {};
       ut_txv_check_cached_pacing(trs, warm, &got_warm, &got_near, got_tx);
       EXPECT_EQ(got_warm, (uint64_t)(warm * trs));
       EXPECT_EQ(got_near, (uint64_t)(2 * warm * trs));
       for (uint16_t tx = 0; tx <= 4; tx++) {
         EXPECT_EQ(got_tx[tx], (uint64_t)(tx * trs));
+      }
+      /* whole slices of an RL bulk of 16 add the bulk-4 trs that many bulk-4 bursts do */
+      const uint64_t bulk4 = (uint64_t)(4 * trs);
+      for (uint16_t tx = 5; tx <= 16; tx++) {
+        const bool slices = !(tx % 4) && bulk4 < UINT32_MAX;
+        EXPECT_EQ(got_tx[tx], slices ? tx / 4 * bulk4 : (uint64_t)(tx * trs)) << tx;
       }
     }
   }

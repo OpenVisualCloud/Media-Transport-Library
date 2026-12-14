@@ -1003,6 +1003,7 @@ static void tv_transmitter_port_state_init(struct st_tx_video_session_impl* s, i
   s->trs_target_tsc[i] = 0;
   s->trs_inflight_num[i] = 0;
   s->trs_inflight_idx[i] = 0;
+  s->trs_inflight_new_slice[i] = false;
   s->trs_pad_inflight_num[i] = 0;
   s->trs_inflight_cnt[i] = 0;
   s->trs_inflight_num2[i] = 0;
@@ -1392,7 +1393,7 @@ static void tv_init_vrx(struct st_tx_video_session_impl* s) {
        s->st21_vrx_narrow, s->st21_vrx_wide);
 }
 
-/* the builder at its first pkt, its bulk, the session's name */
+/* the builder at its first pkt and the session's name */
 static void tv_init_builder(struct st_tx_video_sessions_mgr* mgr,
                             struct st_tx_video_session_impl* s, struct st20_tx_ops* ops) {
   int idx = s->idx;
@@ -1401,12 +1402,8 @@ static void tv_init_builder(struct st_tx_video_sessions_mgr* mgr,
   s->st20_seq_id = 0;
   s->st20_rtp_time = UINT32_MAX;
   s->st20_frame_stat = ST21_TX_STAT_WAIT_FRAME;
-  if (ops->flags & ST20_TX_FLAG_DISABLE_BULK) {
-    s->bulk = 1;
+  if (ops->flags & ST20_TX_FLAG_DISABLE_BULK)
     info("%s(%d), bulk is disabled\n", __func__, idx);
-  } else {
-    s->bulk = RTE_MIN(4, ST_SESSION_MAX_BULK);
-  }
 
   if (ops->name) {
     snprintf(s->ops_name, sizeof(s->ops_name), "%s", ops->name);
@@ -1550,6 +1547,8 @@ int tv_attach(struct mtl_main_impl* impl, struct st_tx_video_sessions_mgr* mgr,
   tv_init_chain(impl, s, st22_frame);
   ret = tv_init_pacing_ways(impl, s, st22_frame);
   if (ret < 0) return ret;
+  /* the pools and tv_init_pacing() need it */
+  s->bulk = tv_bulk(impl, s);
 
   ret = tv_init_sw(impl, mgr, s, st22_frame_ops);
   if (ret < 0) {
@@ -1599,9 +1598,10 @@ int tv_attach(struct mtl_main_impl* impl, struct st_tx_video_sessions_mgr* mgr,
   info("%s(%d), len %d(%d) total %d each line %d type %d flags 0x%x, %s\n", __func__, idx,
        s->st20_pkt_len, s->st20_pkt_size, s->st20_total_pkts, s->st20_pkts_in_line,
        ops->type, ops->flags, ops->interlaced ? "interlace" : "progressive");
-  info("%s(%d), w %u h %u fmt %s packing %d pt %d, pacing way: %s\n", __func__, idx,
-       ops->width, ops->height, st20_fmt_name(ops->fmt), ops->packing, ops->payload_type,
-       st_tx_pacing_way_name(s->pacing_way[MTL_SESSION_PORT_P]));
+  info("%s(%d), w %u h %u fmt %s packing %d pt %d, pacing way: %s, bulk %u\n", __func__,
+       idx, ops->width, ops->height, st20_fmt_name(ops->fmt), ops->packing,
+       ops->payload_type, st_tx_pacing_way_name(s->pacing_way[MTL_SESSION_PORT_P]),
+       s->bulk);
   return 0;
 
 fail:

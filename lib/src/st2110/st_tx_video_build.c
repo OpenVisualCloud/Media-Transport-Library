@@ -1167,13 +1167,13 @@ static __rte_always_inline int tv_bulk_enqueue(struct st_tx_video_session_impl* 
   return -EBUSY;
 }
 
-/* the bulk one visit builds and enqueues on each leg */
+/* the bulk one visit builds and enqueues on each leg, up to 16 with tv_bulk() */
 struct tv_bulk {
-  struct rte_mbuf* pkts[ST_SESSION_MAX_BULK];
-  struct rte_mbuf* pkts_r[ST_SESSION_MAX_BULK];
+  struct rte_mbuf* pkts[ST_TX_VIDEO_MAX_BULK];
+  struct rte_mbuf* pkts_r[ST_TX_VIDEO_MAX_BULK];
   union {
-    struct rte_mbuf* pkts_chain[ST_SESSION_MAX_BULK];
-    struct rte_mbuf* pkts_rtp[ST_SESSION_MAX_BULK]; /* the app's, rtp_n of them */
+    struct rte_mbuf* pkts_chain[ST_TX_VIDEO_MAX_BULK];
+    struct rte_mbuf* pkts_rtp[ST_TX_VIDEO_MAX_BULK]; /* the app's, rtp_n of them */
   };
   unsigned int n;
   unsigned int rtp_n;

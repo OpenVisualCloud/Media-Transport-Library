@@ -113,6 +113,22 @@ TEST_F(St20TxFrameStampTest, FrameEndBeforeTheEndCursorIsNotLate) {
   EXPECT_EQ(ut_txv_stat_exceed_frame_time(ctx_), 0u);
 }
 
+/* tv_bulk()'s RL bulk: one visit builds its 16 pkts on each leg */
+TEST_F(St20TxFrameStampTest, AllRlBulkOf16BuildsItsPktsInOneVisit) {
+  constexpr int kRlBulk = 16;
+  const enum st21_tx_pacing_way ways[MTL_SESSION_PORT_MAX] = {ST21_TX_PACING_WAY_RL,
+                                                              ST21_TX_PACING_WAY_RL};
+  ASSERT_EQ(ut_txv_run_frame_stamps(ctx_, ways, 2, kRlBulk, kRlBulk, 0, &stamps_),
+            kRlBulk);
+
+  for (int port = 0; port < 2; port++) {
+    EXPECT_EQ(stamps_.tsc[port][0], kCurrentTsc) << "port " << port;
+    for (int i = 1; i < kRlBulk; i++)
+      EXPECT_EQ(stamps_.tsc[port][i], UT_TXV_NO_STAMP) << "port " << port << " pkt " << i;
+  }
+  EXPECT_EQ(ut_txv_tsc_time_cursor(ctx_), Cursor(kCurrentTsc, kRlBulk));
+}
+
 class St20TxFrameStampWayTest : public St20TxFrameStampTest,
                                 public ::testing::WithParamInterface<st21_tx_pacing_way> {
 };
