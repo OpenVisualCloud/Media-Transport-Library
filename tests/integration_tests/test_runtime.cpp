@@ -65,7 +65,7 @@ std::string read_line(const std::string& path) {
   FILE* f = fopen(path.c_str(), "r");
   if (!f) return "";
   if (!fgets(buf, sizeof(buf), f)) buf[0] = '\0';
-  fclose(f);
+  (void)fclose(f);
   buf[strcspn(buf, "\n")] = '\0';
   return buf;
 }
@@ -209,6 +209,23 @@ std::string missing_setup(const Decision& d,
   return "";
 }
 
+/* RUN_ALL_TESTS(), but 0 when each failed case is a MTL_KNOWN_BUG: an XFAIL. */
+int run_all_tests() {
+  const int ret = RUN_ALL_TESTS();
+  const auto* ut = testing::UnitTest::GetInstance();
+  if (ret == 0 || ut->ad_hoc_test_result().Failed()) return ret;
+  for (int i = 0; i < ut->total_test_suite_count(); ++i) {
+    const auto* ts = ut->GetTestSuite(i);
+    if (ts->ad_hoc_test_result().Failed()) return ret;
+    for (int j = 0; j < ts->total_test_count(); ++j) {
+      const auto* t = ts->GetTestInfo(j);
+      if (t->result()->Failed() && !find_test_bug(t->test_suite_name(), t->name()))
+        return ret;
+    }
+  }
+  return 0;
+}
+
 bool validate_ports(const struct st_tests_context* ctx) {
   if (ctx->para.num_ports > 0 && ctx->para.port[MTL_PORT_P][0] == '\0') {
     err("Primary port is empty (--r_port requires --p_port, or use --port_list)\n");
@@ -275,7 +292,7 @@ int run_shared_phase(struct st_tests_context* ctx, bool needs_dma) {
     err("%s, convert plugin register fail\n", __func__);
   } else {
     const uint64_t start_ns = st_test_get_monotonic_time();
-    ret = RUN_ALL_TESTS();
+    ret = run_all_tests();
     const int elapsed_s =
         static_cast<int>((st_test_get_monotonic_time() - start_ns) / NS_PER_S);
     constexpr int kLinkFlapMinS = 10;
@@ -298,7 +315,7 @@ int run_own_phase(struct st_tests_context* ctx) {
   if (!validate_ports(ctx)) return 1;
   prepare_common_params(ctx, /*enable_auto_dma=*/false);
   ctx->handle = nullptr;
-  return RUN_ALL_TESTS();
+  return run_all_tests();
 }
 
 #ifndef WINDOWSENV
@@ -436,18 +453,19 @@ void write_failed_json(const std::string& output, const std::vector<std::string>
   if (output.rfind("json:", 0) != 0) return;
   FILE* f = fopen(output.substr(5).c_str(), "w");
   if (!f) return;
-  fprintf(f, "{\"name\": \"AllTests\", \"testsuites\": [");
+  (void)fprintf(f, "{\"name\": \"AllTests\", \"testsuites\": [");
   for (size_t i = 0; i < cases.size(); ++i) {
     const std::string suite = cases[i].substr(0, cases[i].find('.'));
     const std::string name = cases[i].substr(cases[i].find('.') + 1);
-    fprintf(f,
-            "%s\n{\"name\": \"%s\", \"testsuite\": [{\"name\": \"%s\", \"classname\": "
-            "\"%s\", \"status\": \"RUN\", \"result\": \"COMPLETED\", \"time\": \"0s\", "
-            "\"failures\": [{\"failure\": \"%s\", \"type\": \"\"}]}]}",
-            i ? "," : "", suite.c_str(), name.c_str(), suite.c_str(), why.c_str());
+    (void)fprintf(
+        f,
+        "%s\n{\"name\": \"%s\", \"testsuite\": [{\"name\": \"%s\", \"classname\": "
+        "\"%s\", \"status\": \"RUN\", \"result\": \"COMPLETED\", \"time\": \"0s\", "
+        "\"failures\": [{\"failure\": \"%s\", \"type\": \"\"}]}]}",
+        i ? "," : "", suite.c_str(), name.c_str(), suite.c_str(), why.c_str());
   }
-  fprintf(f, "\n]}\n");
-  fclose(f);
+  (void)fprintf(f, "\n]}\n");
+  (void)fclose(f);
 }
 
 /* The --gtest_output of a child: the run's own, with ".<idx>.<tag>" before the end. */
@@ -638,8 +656,8 @@ int select_cases(struct st_tests_context* ctx) {
   /* stderr: --gtest_list_tests prints the selection on stdout. */
   for (const auto& kv : left_out)
     if (!ctx->single_process)
-      fprintf(stderr, "Left out: %d cases: %s; --list_plan names them\n", kv.second,
-              kv.first.c_str());
+      (void)fprintf(stderr, "Left out: %d cases: %s; --list_plan names them\n", kv.second,
+                    kv.first.c_str());
   testing::GTEST_FLAG(filter) = selected.empty() ? "-*" : selected;
   return 0;
 }
@@ -656,6 +674,8 @@ void print_plan(const struct st_tests_context* ctx) {
       if (!why.empty()) what = "fail: " + why;
     }
     if (d.isolated && what == "run") what = "run in an isolated CPU partition";
+    const char* bug = find_test_bug(d.suite.c_str(), d.name.c_str() + d.suite.size() + 1);
+    if (bug && d.why.empty()) what += ", known bug " + std::string(bug);
     const TestMark* m =
         find_test_mark(d.suite.c_str(), d.name.c_str() + d.suite.size() + 1);
     printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", d.name.c_str(), d.setup.c_str(),

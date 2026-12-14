@@ -85,6 +85,11 @@ JSON. A case that the host cannot run skips with `MTL_TEST_NA(cap, detail)`, wit
 the text `n/a: needs <cap>: <detail>` in the `mtl_skip` property, for example
 `n/a: needs ports:4: 2 given`. With `--nic`, it fails when the card has `cap`.
 
+`MTL_KNOWN_BUG(Suite, Name, "<bug id>: <why>")` marks a case that a known MTL
+bug makes fail. It still runs: a failure is XFAIL (the log prints `[  XFAIL   ]`
+with the bug, the JSON has `mtl_bug`) and does not fail the run; a pass is
+XPASS. Remove the mark with the fix.
+
 ## Pipeline TX Flag Semantics
 
 - `*_TX_FLAG_DROP_WHEN_LATE` requires `*_TX_FLAG_USER_PACING`; use a TAI frame timestamp for deterministic late-frame checks.

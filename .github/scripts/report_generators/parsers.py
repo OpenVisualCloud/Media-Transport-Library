@@ -82,6 +82,11 @@ def _gtest_json_records(directory):
                 result = "failed" if fails else "passed"
                 if not fails and tc.get("result") == "SKIPPED":
                     result = "n/a" if skip.startswith("n/a:") else "skipped"
+                # MTL_KNOWN_BUG: the case still runs; its result is XFAIL or XPASS.
+                bug = tc.get("mtl_bug", "")
+                if bug and result in ("failed", "passed"):
+                    result = "x" + result
+                    fails.insert(0, f"known bug: {bug}")
                 records.append(
                     {
                         "case": f"{suite['name']}.{tc['name']}",
@@ -400,10 +405,16 @@ def _parse_gtest_jsonl(records, default_nic):
             "failed": "FAILED",
             "skipped": "SKIPPED",
             "n/a": "N/A",
+            "xfailed": "XFAILED",
+            "xpassed": "XPASSED",
         }.get(raw_res, "FAILED")
-        key = {"PASSED": "passed", "SKIPPED": "skipped", "N/A": "na"}.get(
-            status, "failed"
-        )
+        key = {
+            "PASSED": "passed",
+            "SKIPPED": "skipped",
+            "N/A": "na",
+            "XFAILED": "xfailed",
+            "XPASSED": "xpassed",
+        }.get(status, "failed")
         suites[suite][key] += 1
         suites[suite]["total"] += 1
         suites[suite]["test_cases"].append(
@@ -421,7 +432,7 @@ def _parse_gtest_jsonl(records, default_nic):
                 "gtest_result": raw_res,
                 "log": (
                     (rec.get("log") or rec.get("message", ""))
-                    if status in ("FAILED", "SKIPPED", "N/A")
+                    if status in ("FAILED", "SKIPPED", "N/A", "XFAILED", "XPASSED")
                     else ""
                 ),
             }
@@ -432,11 +443,13 @@ def _parse_gtest_jsonl(records, default_nic):
 # The cell of a gtest result in the support matrix, worst first.
 _MATRIX_CELLS = {
     "failed": "FAIL",
+    "xfailed": "XFAIL",
+    "xpassed": "XPASS",
     "passed": "PASS",
     "skipped": "SKIP",
     "n/a": "N/A",
 }
-_MATRIX_ORDER = ("FAIL", "PASS", "SKIP", "N/A")
+_MATRIX_ORDER = ("FAIL", "XFAIL", "XPASS", "PASS", "SKIP", "N/A")
 
 
 def gtest_support_matrix(gtest_data):
