@@ -147,6 +147,7 @@ unit_sources = [
   'session/st20/st22_box_parse_test.cpp',
   'session/st20/st22_pkt_counter_test.cpp',
   'session/st20/st22_interlaced_test.cpp',
+  'session/st20/st22_retransmit_test.cpp',
   'session/st20/st20_rx_quota_test.cpp',
   'session/st20/st20_rx_ring_time_test.cpp',
   'session/st20/st20_first_pkt_idx_test.cpp',

@@ -523,7 +523,6 @@ static void rv_st22_frame_deliver(struct st_rx_video_session_impl* s,
     else
       rv_slot_put_frame(s, slot);
   }
-  s->st22_expect_frame_size = 0;
 }
 
 /* delivers the full frame to the app and takes it off the slot; the slot keeps its packet
@@ -744,6 +743,7 @@ static void rv_slot_reset(struct st_rx_video_session_impl* s,
   rv_slot_init_frame_size(slot);
   slot->tmstamp = tmstamp;
   slot->seq_id_got = false;
+  slot->st22_expect_frame_size = 0;
   slot->pkts_received = 0;
   slot->pkts_recv_per_port[MTL_SESSION_PORT_P] = 0;
   slot->pkts_recv_per_port[MTL_SESSION_PORT_R] = 0;
@@ -1555,23 +1555,22 @@ static __rte_always_inline bool rv_st22_pkt_account(struct st_rx_video_session_i
   slot->pkts_received++;
   slot->pkts_recv_per_port[s_port]++;
 
-  /* update the expect frame size */
   if (marker) {
-    s->st22_expect_frame_size = pkt->offset + payload_length;
-    s->st22_expect_size_per_frame = s->st22_expect_frame_size;
+    slot->st22_expect_frame_size = pkt->offset + payload_length;
+    s->st22_expect_size_per_frame = slot->st22_expect_frame_size;
   }
 
   /* check if frame is full */
-  if (s->st22_expect_frame_size) {
+  if (slot->st22_expect_frame_size) {
     size_t rece_frame_size = rv_slot_get_frame_size(slot);
 
     dbg("%s(%d,%d): marker got, frame size %" PRIu64 " %" PRIu64 ", tmstamp %u\n",
-        __func__, s->idx, s_port, rece_frame_size, s->st22_expect_frame_size,
+        __func__, s->idx, s_port, rece_frame_size, slot->st22_expect_frame_size,
         pkt->tmstamp);
-    if (s->st22_expect_frame_size == rece_frame_size) return true;
+    if (slot->st22_expect_frame_size == rece_frame_size) return true;
     dbg("%s(%d,%d): still has %" PRIu64
         " bytes unarrived pkt before marker, tmstamp %u\n",
-        __func__, s->idx, s_port, s->st22_expect_frame_size - rece_frame_size,
+        __func__, s->idx, s_port, slot->st22_expect_frame_size - rece_frame_size,
         pkt->tmstamp);
   }
   return false;

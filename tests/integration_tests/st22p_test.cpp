@@ -1247,7 +1247,7 @@ MTL_MARK(St22pRtcp, digest_s2_5pct_burst_loss, "st22p_tx,st22p_rx,st22_codec",
          "Verify RTCP NACK recovery on two 1080p JPEGXS pipeline sessions under 2% "
          "loss in bursts of up to 4 packets, checking SHA-256 and FPS.");
 MTL_KNOWN_BUG(St22pRtcp, digest_s2_5pct_burst_loss,
-              "SDBQ-4489: st22 RX with RTCP gets 0 frames at 5% packet loss");
+              "SDBQ-4492: a NACK storm at 2% burst loss, the st22 RX gets 0 frames");
 TEST(St22pRtcp, digest_s2_5pct_burst_loss) {
   St22pDigestScenario sc;
   sc.streams = {
