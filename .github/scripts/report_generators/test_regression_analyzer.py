@@ -266,6 +266,20 @@ class AnalyzeRegressionsTest(unittest.TestCase):
                 {r["nic"]: r["failed"] for r in shard_rows}, {"E830": 2, "E835": 1}
             )
 
+    def test_a_unit_run_with_no_result_fails_closed(self):
+        import importlib.util
+        import tempfile
+        from pathlib import Path
+
+        mod_path = Path(__file__).resolve().parents[1] / "combine_all_reports.py"
+        spec = importlib.util.spec_from_file_location("combine_all_reports", mod_path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        with tempfile.TemporaryDirectory() as td:
+            data, errs = mod.collect_unit_reports(Path(td) / "unit-reports")
+        self.assertEqual(len(errs), 1)
+        self.assertEqual([(s["nic"], s["failed"]) for s in data], [("UNIT", 1)])
+
     @unittest.skipIf(sys.platform == "win32", "The shell test uses a POSIX stub")
     def test_combine_all_uploads_the_reports_of_a_failed_combine(self):
         import os

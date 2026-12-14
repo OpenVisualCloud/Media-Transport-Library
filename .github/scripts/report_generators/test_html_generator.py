@@ -231,3 +231,38 @@ class SupportMatrixTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UnitSectionTest(unittest.TestCase):
+    """The unit suite of the nightly: one section of its own, in the overall counts."""
+
+    def _unit_dir(self, td):
+        unit = Path(td) / "unit-reports"
+        write_gtest_json(
+            unit / "UnitTest.json",
+            [("Cvt.ok", "passed", "", {}), ("Cvt.bad", "failed", "x.cpp:9 no", {})],
+        )
+        write_gtest_json(
+            unit / "FfmpegPluginUnitTest.json", [("Plugin.ok", "passed", "", {})]
+        )
+        return unit
+
+    def test_the_report_has_a_unit_section_and_counts_it(self):
+        from report_generators.html_generator import generate_html_report
+        from report_generators.parsers import parse_unit_dir
+
+        with tempfile.TemporaryDirectory() as td:
+            unit = parse_unit_dir(self._unit_dir(td))
+            out = Path(td) / "r.html"
+            gtest = _gtest("E810", ("S.a", "passed", "", "vf_pair"))
+            generate_html_report([], gtest, out, unit_data=unit)
+            html = out.read_text(encoding="utf-8")
+        self.assertEqual({s["category"] for s in unit}, {"Cvt", "Plugin"})
+        self.assertEqual(
+            {tc["profile"] for s in unit for tc in s["test_cases"]},
+            {"UnitTest", "FfmpegPluginUnitTest"},
+        )
+        self.assertIn("<h2>Unit Test Results", html)
+        self.assertIn("Cvt.bad", html)
+        # The overall summary counts 4 cases: 1 gtest and 3 unit.
+        self.assertEqual(_calculate_statistics([], gtest, unit)["combined"]["total"], 4)

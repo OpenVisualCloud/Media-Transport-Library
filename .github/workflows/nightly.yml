@@ -316,11 +316,11 @@ jobs:
           name: nightly-pytest-combined-report
           path: ${{ steps.combine.outputs.report_path }}
 
-  # ── The combined gtest and pytest report of this run ──
+  # ── The combined gtest, pytest and unit report of this run ──
   # The baseline is the last nightly of main before this one that kept its
   # reports (find-nightly-runs.js).
   combined-report:
-    needs: [build, run-gtest, run-pytest]
+    needs: [build, run-gtest, run-pytest, unit-tests]
     if: ${{ !cancelled() && needs.build.result == 'success' && inputs.gtest && inputs.pytest }}
     runs-on: ubuntu-22.04
     permissions:
@@ -366,6 +366,15 @@ jobs:
           pattern: nightly-gtest-report-*
           path: gtest-reports
           merge-multiple: false
+
+      # A missing unit result is a FAILED row of the report, not a failed download.
+      - name: Download the unit test results
+        if: inputs.unit
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nightly-unit-report
+          path: unit-reports
 
       - name: Flatten pytest report structure
         env:
@@ -459,6 +468,7 @@ jobs:
           BASELINE_GTEST_BRANCH: ${{ steps.baseline-gtest-metadata.outputs.branch }}
           BASELINE_GTEST_RUN_URL: ${{ steps.baseline-gtest-metadata.outputs.run_url }}
           EXPECTED_GTEST_SHARDS: e810,e830,e830_pf,e835
+          UNIT_EXPECTED: ${{ inputs.unit }}
         run: task ci:report -- combine-all
 
       - name: Upload combined HTML report
@@ -542,6 +552,15 @@ jobs:
 
       - name: Build and run the unit suite
         uses: ./.github/actions/unit-tests
+
+      # The combined report shows them in a section of their own.
+      - name: Upload the unit test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-unit-report
+          path: unit-results/
+          if-no-files-found: warn
 
   # Run Cvt SIMD unit tests on a self-hosted Xeon runner so AVX-512 and
   # AVX-512 VBMI2 kernels execute on real hardware instead of skipping on

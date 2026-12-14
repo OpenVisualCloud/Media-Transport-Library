@@ -61,12 +61,17 @@ def parse_gtest_log(artifact):
     return _parse_gtest_jsonl(records, nic)
 
 
+def parse_unit_dir(directory):
+    """Parse the unit artifact: one GoogleTest JSON file per binary, <binary>.json."""
+    return _parse_gtest_jsonl(_gtest_json_records(Path(directory)), "UNIT")
+
+
 def _gtest_json_records(directory):
-    """One record per case of the KahawaiTest JSON files gtest.<n>.<setup>.json."""
+    """One record per case of the JSON files: gtest.<n>.<setup>.json, or <binary>.json."""
     records = []
     for f in sorted(directory.glob("*.json")):
         parts = f.name.split(".")
-        setup = parts[-2] if len(parts) >= 4 else ""
+        setup = parts[-2] if len(parts) >= 4 else f.stem
         doc = json.loads(f.read_text(encoding="utf-8", errors="replace"))
         for suite in doc.get("testsuites", []):
             for tc in suite.get("testsuite", []):

@@ -24,6 +24,14 @@ _PYTEST_COLUMNS = [
     ("Total", "total"),
 ]
 
+_UNIT_COLUMNS = [
+    ("Suite", "category"),
+    ("Passed", "passed"),
+    ("Failed", "failed"),
+    ("Skipped", "skipped"),
+    ("Total", "total"),
+]
+
 _GTEST_COLUMNS = [
     ("NIC", "nic"),
     ("Category", "category"),
@@ -90,10 +98,11 @@ def generate_html_report(
     system_info_list=None,
     test_metadata=None,
     regression_data=None,
+    unit_data=None,
 ):
-    """Create HTML report combining pytest and gtest results."""
+    """Create HTML report combining pytest, gtest and unit results."""
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S UTC")
-    stats = _calculate_statistics(pytest_data, gtest_data)
+    stats = _calculate_statistics(pytest_data, gtest_data, unit_data)
 
     html = _get_html_template().format(
         timestamp=timestamp,
@@ -113,15 +122,21 @@ def generate_html_report(
             _generate_summary_cards("GTest Summary", stats["gtest"], "gtest")
             if gtest_data
             else ""
+        )
+        + (
+            _generate_summary_cards("Unit Summary", stats["unit"], "unit")
+            if unit_data
+            else ""
         ),
         regression_section=(
             _generate_regression_section(regression_data) if regression_data else ""
         ),
         pytest_table=_generate_pytest_table(pytest_data) if pytest_data else "",
         gtest_table=_generate_gtest_table(gtest_data) if gtest_data else "",
+        unit_table=_generate_unit_table(unit_data) if unit_data else "",
     )
 
-    with open(output_file, "w") as f:
+    with open(output_file, "w", encoding="utf-8") as f:
         f.write(html)
 
     print(f"HTML report saved to: {output_file}")
@@ -132,7 +147,7 @@ def generate_html_report(
 # ---------------------------------------------------------------------------
 
 
-def _calculate_statistics(pytest_data, gtest_data):
+def _calculate_statistics(pytest_data, gtest_data, unit_data=None):
     """Calculate test statistics from data."""
 
     def _suite_stats(data):
@@ -167,25 +182,15 @@ def _calculate_statistics(pytest_data, gtest_data):
 
     p = _suite_stats(pytest_data)
     g = _suite_stats(gtest_data)
-    cp = p["passed"] + g["passed"]
-    cf = p["failed"] + g["failed"]
-    ce = p["error"] + g["error"]
-    cxf = p["xfailed"] + g["xfailed"]
-    denominator = cp + cf + ce + cxf
-    return {
-        "pytest": p,
-        "gtest": g,
-        "combined": {
-            "total": p["total"] + g["total"],
-            "passed": cp,
-            "failed": cf,
-            "skipped": p["skipped"] + g["skipped"],
-            "na": p["na"] + g["na"],
-            "error": ce,
-            "xfailed": cxf,
-            "pass_rate": (cp + cxf) / denominator * 100 if denominator > 0 else 0,
-        },
-    }
+    u = _suite_stats(unit_data)
+    combined = {k: p[k] + g[k] + u[k] for k in p if k != "pass_rate"}
+    denominator = sum(combined[k] for k in ("passed", "failed", "error", "xfailed"))
+    combined["pass_rate"] = (
+        (combined["passed"] + combined["xfailed"]) / denominator * 100
+        if denominator > 0
+        else 0
+    )
+    return {"pytest": p, "gtest": g, "unit": u, "combined": combined}
 
 
 # ---------------------------------------------------------------------------
@@ -824,6 +829,17 @@ def _generate_gtest_table(gtest_data):
     )
 
 
+def _generate_unit_table(unit_data):
+    """The unit suite (UnitTest, FfmpegPluginUnitTest) of a GitHub-hosted VM, by suite."""
+    status_details = _generate_status_detail_sections(unit_data, "unit")
+    table = _generate_test_table(unit_data, "unit", _UNIT_COLUMNS)
+    return (
+        '<div class="section">'
+        "<h2>Unit Test Results by Suite (GitHub-hosted VM, no NIC)</h2>"
+        f"{status_details}{table}</div>"
+    )
+
+
 def _generate_support_matrix(gtest_data):
     """One row per gtest case with its MTL_NEEDS, one column per NIC label."""
     labels, rows = gtest_support_matrix(gtest_data)
@@ -1056,6 +1072,7 @@ def _get_html_template():
         {regression_section}
         {pytest_table}
         {gtest_table}
+        {unit_table}
     </main>
     <footer>Media Transport Library &mdash; Nightly Test Report</footer>
 </body>

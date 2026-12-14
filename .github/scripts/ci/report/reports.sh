@@ -109,6 +109,7 @@ combine-all)
 	if [[ -n ${EXPECTED_GTEST_SHARDS:-} ]]; then
 		args+=(--expected-gtest-shards "$EXPECTED_GTEST_SHARDS")
 	fi
+	[[ ${UNIT_EXPECTED:-} != true ]] || args+=(--unit-dir unit-reports)
 	rc=0
 	python3 .github/scripts/combine_all_reports.py "${args[@]}" || rc=$?
 	[[ -f combined_nightly_report.html ]]

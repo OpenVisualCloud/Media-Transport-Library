@@ -12,6 +12,7 @@ from report_generators.parsers import (
     parse_gtest_log,
     parse_pytest_html,
     parse_system_info,
+    parse_unit_dir,
 )
 from report_generators.regression_analyzer import analyze_regressions
 
@@ -138,6 +139,16 @@ def collect_gtest_reports(gtest_dir, expected_shards=None):
     return merged, shard_errors
 
 
+def collect_unit_reports(unit_dir):
+    """The unit suite of the nightly; a FAILED row when the unit job wrote no result."""
+    unit_data = parse_unit_dir(unit_dir) if Path(unit_dir).is_dir() else []
+    if unit_data:
+        return unit_data, []
+    msg = f"No unit test result in {unit_dir}"
+    print(f"Error: {msg}")
+    return [_missing_shard_suite("unit", msg)], [msg]
+
+
 def collect_system_info(system_info_dir):
     """Collect and parse system information files, deduplicated by hostname."""
     if not system_info_dir or not Path(system_info_dir).exists():
@@ -235,6 +246,9 @@ def main():
     parser.add_argument("--baseline-gtest-branch", help="Baseline gtest branch")
     parser.add_argument("--baseline-gtest-run-url", help="Baseline gtest run URL")
     parser.add_argument(
+        "--unit-dir", help="Directory of the unit GoogleTest JSON files, one per binary"
+    )
+    parser.add_argument(
         "--expected-gtest-shards",
         default="",
         help="Comma-separated list of expected gtest shard suffixes (e.g. e810-pr_core,...).",
@@ -260,6 +274,11 @@ def main():
     ]
     print("Collecting gtest reports...")
     gtest_data, shard_errors = collect_gtest_reports(args.gtest_dir, expected_shards)
+
+    unit_data, unit_errors = [], []
+    if args.unit_dir:
+        print("Collecting unit test reports...")
+        unit_data, unit_errors = collect_unit_reports(args.unit_dir)
 
     print("Collecting system information...")
     system_info_list = collect_system_info(args.system_info_dir)
@@ -315,6 +334,7 @@ def main():
         system_info_list,
         test_metadata,
         regression_data,
+        unit_data=unit_data,
     )
 
     # Print summary
@@ -323,8 +343,10 @@ def main():
     print(f"  GTest categories processed: {len(gtest_data)}")
     print(f"  System info entries: {len(system_info_list)}")
     print(f"  HTML report: {args.output_html}")
-    if shard_errors:
-        print(f"Error: {len(shard_errors)} missing or empty gtest shard(s) detected")
+    if shard_errors or unit_errors:
+        print(
+            f"Error: {len(shard_errors + unit_errors)} missing or empty result(s) detected"
+        )
         sys.exit(1)
 
 
