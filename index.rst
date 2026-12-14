@@ -140,8 +140,11 @@ Development and Testing
 
    doc/development/coding_standard.md
    doc/development/video_session.md
+   doc/development/unit_quickstart.md
+   doc/development/integration_quickstart.md
    doc/development/acceptance_quickstart.md
-   doc/development/acceptance-design.md
+   doc/development/fuzz_quickstart.md
+   doc/development/test_tools.md
    doc/development/ci_runner_setup.md
    doc/development/perf_compare.md
    doc/development/perf_compare_metrics.md

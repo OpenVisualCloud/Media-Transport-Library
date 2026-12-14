@@ -1,3 +1,3 @@
 # MTL Test Documentation
 
-This page moved to [doc/tests/README.md](../../doc/tests/README.md#sphinx-documentation-of-the-tests).
+This page moved to [doc/development/test_tools.md](../../doc/development/test_tools.md#sphinx-documentation-of-the-tests).

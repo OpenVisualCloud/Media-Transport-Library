@@ -1,3 +1,3 @@
 # Running tests with FFmpeg handlers
 
-The running guide is in [doc/tests/acceptance.md § FFmpeg handler running guide](../../../../doc/tests/acceptance.md#ffmpeg-handler-running-guide).
+The running guide is in [FFmpeg handler running guide](../../../../doc/development/acceptance_quickstart.md#ffmpeg-handler-running-guide) of the quick start.

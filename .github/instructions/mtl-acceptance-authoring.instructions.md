@@ -11,7 +11,7 @@ pixel format round-trips intact, latency stays bounded). It must not be written
 against one framework's mechanics. Follow this paradigm — [test_fps.py](../../tests/acceptance/tests/single/st20p/test_fps.py)
 is the reference.
 
-Architecture: [doc/development/acceptance-design.md](../../doc/development/acceptance-design.md) §3, §5.
+Architecture: [doc/tests/acceptance.md](../../doc/tests/acceptance.md): [What a test owns](../../doc/tests/acceptance.md#what-a-test-owns), [Oracles](../../doc/tests/acceptance.md#oracles).
 Running and debugging: [mtl-acceptance-tests.instructions.md](mtl-acceptance-tests.instructions.md).
 
 ## 1. Parametrize by `application`

@@ -1,3 +1,3 @@
 # Test Script Helper
 
-This page moved to [doc/tests/README.md](../../../../doc/tests/README.md#rxtxapp-test-scripts).
+This page moved to [doc/development/test_tools.md](../../../../doc/development/test_tools.md#rxtxapp-test-scripts).

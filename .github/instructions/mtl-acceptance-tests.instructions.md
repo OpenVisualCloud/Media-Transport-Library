@@ -58,8 +58,8 @@ $PY <selector> --collect-only -q                             # dry run
 ```
 
 Selection markers: `smoke` (smallest), `nightly` (bulk single-host), `performance` (long,
-hardware-bound). The full marker set and its authoring rules live in
-[mtl-acceptance-authoring.instructions.md](mtl-acceptance-authoring.instructions.md#markers).
+hardware-bound). The full marker set is in
+[Markers](../../doc/development/acceptance_quickstart.md#markers).
 
 ## Backend per category
 
@@ -123,6 +123,6 @@ Selector + counts (`X passed, Y failed, Z skipped`); for each FAIL/ERROR: 1-line
 ## See also
 
 Authoring new cases: [mtl-acceptance-authoring.instructions.md](mtl-acceptance-authoring.instructions.md) ·
-Architecture: [acceptance-design.md](../../doc/development/acceptance-design.md) ·
+Architecture: [doc/tests/acceptance.md](../../doc/tests/acceptance.md) ·
 Setup, configuration, troubleshooting: [acceptance_quickstart.md](../../doc/development/acceptance_quickstart.md) ·
 [tests/acceptance/README.md](../../tests/acceptance/README.md)

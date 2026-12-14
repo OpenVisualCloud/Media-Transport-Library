@@ -1,3 +1,3 @@
 # CPU isolation wrapper
 
-This page moved to [doc/tests/README.md](../../../doc/tests/README.md#cpu-isolation-isolatesh).
+This page moved to [doc/development/test_tools.md](../../../doc/development/test_tools.md#cpu-isolation-isolatesh).
