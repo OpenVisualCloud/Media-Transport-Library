@@ -45,29 +45,55 @@ def parse_pytest_html(html_file):
     return stats
 
 
-def parse_gtest_log(log_file):
-    """Parse gtest results from structured results.jsonl (or legacy gtest.log)."""
-    path = Path(log_file)
-    content = path.read_text(encoding="utf-8", errors="replace")
-    match = re.match(r"nightly-gtest-report-([^-]+)", path.stem)
-    default_nic = match.group(1).upper() if match else "UNKNOWN"
+def parse_gtest_log(artifact):
+    """Parse one gtest artifact directory: its GoogleTest JSON files, else its gtest.log."""
+    path = Path(artifact)
+    match = re.match(r"nightly-gtest-report-([^-.]+)", path.name)
+    nic = match.group(1).upper() if match else "UNKNOWN"
+    log = path / "gtest.log" if path.is_dir() else path
+    content = log.read_text(encoding="utf-8", errors="replace") if log.is_file() else ""
+    records = _gtest_json_records(path) if path.is_dir() else []
+    if not records:
+        return _parse_gtest_legacy_text(content, nic)
+    host = re.search(r"^Runner: Linux (\S+)", content, re.M)
+    for rec in records:
+        rec["host"] = host.group(1) if host else "Unknown"
+    return _parse_gtest_jsonl(records, nic)
 
-    # Preferred format: structured JSON lines from tests/integration_tests/runner/
-    jsonl_records = []
-    for raw in content.splitlines():
-        line = raw.strip()
-        if line.startswith("{") and line.endswith("}"):
-            try:
-                obj = json.loads(line)
-                if "case" in obj and "result" in obj:
-                    jsonl_records.append(obj)
-            except json.JSONDecodeError:
-                pass
-    if jsonl_records:
-        return _parse_gtest_jsonl(jsonl_records, default_nic)
 
-    # Minimal legacy fallback for older plain-text gtest.log artifacts
-    return _parse_gtest_legacy_text(content, default_nic)
+def _gtest_json_records(directory):
+    """One record per case of the KahawaiTest JSON files gtest.<n>.<setup>.json."""
+    records = []
+    for f in sorted(directory.glob("*.json")):
+        parts = f.name.split(".")
+        setup = parts[-2] if len(parts) >= 4 else ""
+        doc = json.loads(f.read_text(encoding="utf-8", errors="replace"))
+        for suite in doc.get("testsuites", []):
+            for tc in suite.get("testsuite", []):
+                if tc.get("status") == "NOTRUN":
+                    continue
+                fails = [x.get("failure", "") for x in tc.get("failures", [])]
+                skip = tc.get("mtl_skip", "")
+                result = "failed" if fails else "passed"
+                if not fails and tc.get("result") == "SKIPPED":
+                    result = "n/a" if skip.startswith("n/a:") else "skipped"
+                records.append(
+                    {
+                        "case": f"{suite['name']}.{tc['name']}",
+                        "profile": setup,
+                        "result": result,
+                        "duration_ms": round(
+                            float(tc.get("time", "0s").rstrip("s") or 0) * 1000
+                        ),
+                        "message": "\n".join(fails) or skip,
+                        "marks": {
+                            k: v
+                            for k, v in tc.items()
+                            if k.startswith("mtl_") and k != "mtl_skip"
+                        },
+                    }
+                )
+    return records
 
 
 def parse_system_info(info_file):
@@ -352,7 +378,7 @@ def _init_suite_result(results, suite, nic):
 
 
 def _parse_gtest_jsonl(records, default_nic):
-    """Aggregate structured results.jsonl records by suite without hiding failures."""
+    """Aggregate the case records of one artifact by suite without hiding failures."""
     suites = {}
     for rec in records:
         case = rec["case"]
@@ -366,7 +392,6 @@ def _parse_gtest_jsonl(records, default_nic):
         raw_res = str(rec.get("result", "")).lower()
         status = {
             "passed": "PASSED",
-            "flaky": "PASSED",
             "failed": "FAILED",
             "skipped": "SKIPPED",
             "n/a": "N/A",
@@ -385,13 +410,13 @@ def _parse_gtest_jsonl(records, default_nic):
                 "result": status,
                 "duration": f"{rec.get('duration_ms', 0)} ms",
                 "platform": "gtest",
-                "unstable": raw_res == "flaky",
+                "unstable": False,
                 "marks": rec.get("marks", {}),
                 "needs": rec.get("marks", {}).get("mtl_needs", ""),
                 "gtest_result": raw_res,
                 "log": (
                     (rec.get("log") or rec.get("message", ""))
-                    if (status in ("FAILED", "SKIPPED", "N/A") or raw_res == "flaky")
+                    if status in ("FAILED", "SKIPPED", "N/A")
                     else ""
                 ),
             }
@@ -402,13 +427,11 @@ def _parse_gtest_jsonl(records, default_nic):
 # The cell of a gtest result in the support matrix, worst first.
 _MATRIX_CELLS = {
     "failed": "FAIL",
-    "not_run": "NOT RUN",
     "passed": "PASS",
-    "flaky": "PASS",
     "skipped": "SKIP",
     "n/a": "N/A",
 }
-_MATRIX_ORDER = ("FAIL", "NOT RUN", "PASS", "SKIP", "N/A")
+_MATRIX_ORDER = ("FAIL", "PASS", "SKIP", "N/A")
 
 
 def gtest_support_matrix(gtest_data):

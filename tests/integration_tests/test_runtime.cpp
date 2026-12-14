@@ -5,34 +5,97 @@
 #include "test_runtime.hpp"
 
 #include <cerrno>
+#include <climits>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
+#include <map>
 #include <string>
 #include <vector>
 
 #ifndef WINDOWSENV
+#include <dirent.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
 
+#include "harness/cards.hpp"
+#include "harness/test_marks.hpp"
 #include "log.h"
 
 namespace mtl_test {
 
 namespace {
 
-bool test_port_is_vf(const char* port) {
+/* Seconds for the process of one NoCtxTest case, as the longest one takes 30 minutes. */
+constexpr int kOwnCaseTimeoutS = 2100;
+
+std::string sysfs_dev(const std::string& port) {
+  return "/sys/bus/pci/devices/" + port;
+}
+
+/* The PF of a VF port, "" for any other port. */
+std::string pf_of(const std::string& port) {
+#ifdef WINDOWSENV
+  (void)port;
+  return "";
+#else
+  char buf[PATH_MAX];
+  const ssize_t n = readlink((sysfs_dev(port) + "/physfn").c_str(), buf, sizeof(buf) - 1);
+  if (n <= 0) return "";
+  buf[n] = '\0';
+  const char* slash = strrchr(buf, '/');
+  return slash ? slash + 1 : buf;
+#endif
+}
+
+bool is_pci(const std::string& port) {
 #ifdef WINDOWSENV
   (void)port;
   return false;
 #else
-  if (!port || !port[0]) return false;
-  char path[256];
-  (void)snprintf(path, sizeof(path), "/sys/bus/pci/devices/%s/physfn", port);
-  return access(path, F_OK) == 0;
+  return access(sysfs_dev(port).c_str(), F_OK) == 0;
 #endif
+}
+
+std::string read_line(const std::string& path) {
+  char buf[64] = "";
+  FILE* f = fopen(path.c_str(), "r");
+  if (!f) return "";
+  if (!fgets(buf, sizeof(buf), f)) buf[0] = '\0';
+  fclose(f);
+  buf[strcspn(buf, "\n")] = '\0';
+  return buf;
+}
+
+bool same_card(const std::string& a, const std::string& b) {
+  return a.substr(0, a.rfind('.')) == b.substr(0, b.rfind('.'));
+}
+
+/* The ports of each setup that the ports of the run give. */
+std::map<std::string, std::vector<std::string>> available_setups(
+    const struct st_tests_context* ctx) {
+  std::map<std::string, std::vector<std::string>> s;
+  s["kernel_lo"] = {"kernel:lo", "kernel:lo"};
+  std::vector<std::string> p;
+  for (int i = 0; i < ctx->para.num_ports && i < MTL_PORT_MAX; i++)
+    p.emplace_back(ctx->para.port[i]);
+  if (p.size() == 4) {
+    const std::string a = pf_of(p[0]), b = pf_of(p[1]);
+    if (!a.empty() && !b.empty() && a != b && a == pf_of(p[2]) && b == pf_of(p[3]) &&
+        same_card(a, b))
+      s["cross_pf_quad"] = p;
+    if (!a.empty() && a == pf_of(p[2])) s["vf_pair"] = {p[0], p[2]};
+  }
+  if (p.size() >= 2 && !s.count("vf_pair") && !pf_of(p[0]).empty() &&
+      pf_of(p[0]) == pf_of(p[1]))
+    s["vf_pair"] = {p[0], p[1]};
+  if (p.size() == 2 && is_pci(p[0]) && is_pci(p[1]) && pf_of(p[0]).empty() &&
+      pf_of(p[1]).empty() && same_card(p[0], p[1]))
+    s["pf_pair"] = p;
+  return s;
 }
 
 bool is_disabled_name(const std::string& s) {
@@ -86,38 +149,64 @@ bool gtest_filter_matches(const std::string& filter, const std::string& full_nam
   return !matches_any_colon_pat(neg_str, full_name, true);
 }
 
-struct RunPlan {
-  bool has_shared = false;
-  bool needs_dma = false;
-  std::vector<std::string> own_cases;
+/* A case of the gtest filter: its setup, and why it does not run ("" if it runs). */
+struct Decision {
+  std::string name, suite, needs, setup, why;
+  bool isolated = false;
 };
 
-RunPlan build_run_plan() {
-  RunPlan plan;
+/* Each case of the gtest filter, with --nic and --pr applied; false on an unknown need.
+ */
+bool decide(std::vector<Decision>* out) {
+  const bool pr = pr_only();
   const std::string& filter = testing::GTEST_FLAG(filter);
   const bool run_disabled = testing::GTEST_FLAG(also_run_disabled_tests);
   const auto* ut = testing::UnitTest::GetInstance();
-
+  const Card* card = active_card();
   for (int i = 0; i < ut->total_test_suite_count(); ++i) {
     const auto* ts = ut->GetTestSuite(i);
-    const std::string suite = ts->name();
-    const bool suite_disabled = is_disabled_name(suite);
     for (int j = 0; j < ts->total_test_count(); ++j) {
-      const std::string name = ts->GetTestInfo(j)->name();
-      const std::string full = suite + "." + name;
-      if (!gtest_filter_matches(filter, full)) continue;
-      if (!run_disabled && (suite_disabled || is_disabled_name(name))) continue;
-      if (suite == "NoCtxTest") {
-        plan.own_cases.push_back(full);
-      } else {
-        plan.has_shared = true;
-        if (suite == "Dma" || suite == "Cvt" || suite == "St20_rx") {
-          plan.needs_dma = true;
+      Decision d;
+      d.suite = ts->name();
+      d.name = d.suite + "." + ts->GetTestInfo(j)->name();
+      if (!gtest_filter_matches(filter, d.name)) continue;
+      if (!run_disabled && (is_disabled_name(d.suite) || is_disabled_name(d.name)))
+        continue;
+      d.needs = find_test_needs(ts->name(), ts->GetTestInfo(j)->name());
+      d.setup = case_setup(d.suite, d.needs);
+      d.isolated = features_have(d.needs, "isolated_cpus");
+      const std::string all = d.needs.empty() ? d.setup : d.needs + "," + d.setup;
+      for (size_t start = 0, end = 0; end != std::string::npos; start = end + 1) {
+        end = all.find(',', start);
+        const std::string need = all.substr(start, end - start);
+        if (!strstr(kFeatureKeys, (" " + need.substr(0, need.find(':')) + " ").c_str())) {
+          err("%s: MTL_NEEDS has the unknown need %s\n", d.name.c_str(), need.c_str());
+          return false;
         }
+        if (card && d.why.empty() && !card_has(need))
+          d.why = std::string(card->name) + " has no " + need;
+      }
+      if (pr && d.why.empty() &&
+          (!gtest_filter_matches(kPrCases, d.name) || d.setup != "vf_pair" || d.isolated))
+        d.why = "not a pull request case";
+      out->push_back(d);
+      /* The kernel socket datapath runs these again, as a case of its own. */
+      if (card && !pr && d.why.empty() && d.setup == "vf_pair" && card_has("kernel_lo") &&
+          gtest_filter_matches(kKernelLoCases, d.name)) {
+        d.setup = "kernel_lo";
+        out->push_back(d);
       }
     }
   }
-  return plan;
+  return true;
+}
+
+/* Why a selected case cannot run on this run's ports and host; "" if it can. */
+std::string missing_setup(const Decision& d,
+                          const std::map<std::string, std::vector<std::string>>& setups) {
+  if (!setups.count(d.setup)) return "the ports give no " + d.setup;
+  if (d.isolated && !getenv("MTL_ISOLATE_SH")) return "MTL_ISOLATE_SH is not set";
+  return "";
 }
 
 bool validate_ports(const struct st_tests_context* ctx) {
@@ -137,7 +226,7 @@ bool prepare_common_params(struct st_tests_context* ctx, bool enable_auto_dma) {
       ctx->para.flags |= MTL_FLAG_RX_SEPARATE_VIDEO_LCORE;
     } else {
       has_dpdk_port = true;
-      if (!test_port_is_vf(ctx->para.port[i])) {
+      if (pf_of(ctx->para.port[i]).empty()) {
         /* Only physical functions flap the physical switch port on DPDK close. */
         link_flap_wa = true;
       }
@@ -223,55 +312,61 @@ void multi_phase_signal_handler(int sig) {
   if (child > 0) kill(child, sig);
 }
 
-std::string build_shared_filter() {
-  const std::string& orig = testing::GTEST_FLAG(filter);
-  if (orig == "*") return "*-NoCtxTest.*";
-  if (orig.find('-') == std::string::npos) return orig + "-NoCtxTest.*";
-  return orig + ":NoCtxTest.*";
+/* One child process: the binary with the arguments of this run, but its own cases. */
+struct Child {
+  std::vector<std::string> ports;   /* replace the port options; empty: keep them */
+  std::string filter, output;       /* output: a --gtest_output value, or "" */
+  std::vector<std::string> wrapper; /* runs the binary, as isolate.sh -- */
+  std::map<std::string, std::string> env;
+  int timeout_s = 0;
+};
+
+/* The option name of an argument such as --p_port=x, and whether a value follows it. */
+std::string option_name(const std::string& arg, bool* has_value) {
+  const size_t start = arg.find_first_not_of('-');
+  const size_t eq = arg.find('=');
+  *has_value = eq != std::string::npos;
+  if (start == std::string::npos || start == 0) return "";
+  return arg.substr(start, eq == std::string::npos ? std::string::npos : eq - start);
 }
 
-int spawn_child_phase(const std::vector<std::string>& orig_argv,
-                      const std::string& phase_filter, const std::string& label,
-                      size_t phase_idx) {
-  std::vector<std::string> args;
-  args.reserve(orig_argv.size() + 4);
-  args.push_back(orig_argv.empty() ? std::string("KahawaiTest") : orig_argv[0]);
+std::string self_path(const std::vector<std::string>& orig_argv) {
+  char buf[PATH_MAX];
+  const ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+  if (n > 0) return std::string(buf, static_cast<size_t>(n));
+  return orig_argv.empty() ? std::string("KahawaiTest") : orig_argv[0];
+}
 
-  auto suffix_output = [phase_idx](const std::string& out_spec) {
-    const size_t slash = out_spec.rfind('/');
-    const size_t dot = out_spec.rfind('.');
-    const bool has_ext =
-        (dot != std::string::npos) && (slash == std::string::npos || dot > slash);
-    return has_ext ? (out_spec.substr(0, dot) + ".phase" + std::to_string(phase_idx) +
-                      out_spec.substr(dot))
-                   : (out_spec + ".phase" + std::to_string(phase_idx));
-  };
-
+/* The exit status of the child, 128 + the signal that ended it, or -1 on an error. */
+int spawn_child(const std::vector<std::string>& orig_argv, const Child& c,
+                const std::string& label) {
+  const std::string self = self_path(orig_argv);
+  std::vector<std::string> args(c.wrapper);
+  args.push_back(self);
   for (size_t i = 1; i < orig_argv.size(); ++i) {
-    const std::string& a = orig_argv[i];
-    if (a == "--gtest_filter") {
-      if (i + 1 < orig_argv.size() && orig_argv[i + 1].rfind("--", 0) != 0) ++i;
+    bool has_value = false;
+    const std::string name = option_name(orig_argv[i], &has_value);
+    const bool drop_ports =
+        !c.ports.empty() && (name == "p_port" || name == "r_port" || name == "port_list");
+    if (name == "gtest_filter" || name == "gtest_output" || name == "single_process" ||
+        drop_ports) {
+      if (!has_value && name != "single_process" && i + 1 < orig_argv.size() &&
+          orig_argv[i + 1].rfind("-", 0) != 0)
+        ++i;
       continue;
     }
-    if (a.rfind("--gtest_filter=", 0) == 0 || a == "--single_process") continue;
-    if (a == "--gtest_output") {
-      if (i + 1 < orig_argv.size() && orig_argv[i + 1].rfind("--", 0) != 0) {
-        args.push_back("--gtest_output=" + suffix_output(orig_argv[++i]));
-      }
-      continue;
-    }
-    if (a.rfind("--gtest_output=", 0) == 0) {
-      args.push_back("--gtest_output=" +
-                     suffix_output(a.substr(strlen("--gtest_output="))));
-      continue;
-    }
-    args.push_back(a);
+    args.push_back(orig_argv[i]);
+  }
+  if (!c.ports.empty()) {
+    std::string list;
+    for (const auto& p : c.ports) list += (list.empty() ? "" : ",") + p;
+    args.push_back("--port_list=" + list);
   }
   args.push_back("--single_process");
-  args.push_back("--gtest_filter=" + phase_filter);
+  args.push_back("--gtest_filter=" + c.filter);
+  if (!c.output.empty()) args.push_back("--gtest_output=" + c.output);
 
   std::vector<char*> c_argv;
-  c_argv.reserve(args.size() + 1);
   for (auto& s : args) c_argv.push_back(&s[0]);
   c_argv.push_back(nullptr);
 
@@ -288,15 +383,15 @@ int spawn_child_phase(const std::vector<std::string>& orig_argv,
   if (pid < 0) {
     sigprocmask(SIG_SETMASK, &prev_set, nullptr);
     err("fork() failed for phase '%s': %s\n", label.c_str(), std::strerror(errno));
-    return 1;
+    return -1;
   }
   if (pid == 0) {
     (void)signal(SIGINT, SIG_DFL);
     (void)signal(SIGTERM, SIG_DFL);
     sigprocmask(SIG_SETMASK, &prev_set, nullptr);
     unsetenv("GTEST_FILTER");
-    execv("/proc/self/exe", c_argv.data());
-    if (!orig_argv.empty()) execvp(orig_argv[0].c_str(), c_argv.data());
+    for (const auto& kv : c.env) setenv(kv.first.c_str(), kv.second.c_str(), 0);
+    execv(c_argv[0], c_argv.data());
     _exit(127);
   }
 
@@ -304,56 +399,179 @@ int spawn_child_phase(const std::vector<std::string>& orig_argv,
   sigprocmask(SIG_SETMASK, &prev_set, nullptr);
   if (g_caught_signal != 0) kill(pid, static_cast<int>(g_caught_signal));
 
+  const time_t deadline = c.timeout_s ? time(nullptr) + c.timeout_s : 0;
+  time_t killed = 0;
   int status = 0;
-  while (waitpid(pid, &status, 0) < 0) {
-    if (errno == EINTR) {
-      if (g_caught_signal != 0) kill(pid, static_cast<int>(g_caught_signal));
-      continue;
+  while (true) {
+    const pid_t r = waitpid(pid, &status, deadline ? WNOHANG : 0);
+    if (r == pid) break;
+    if (r < 0 && errno != EINTR) {
+      g_active_child_pid = 0;
+      err("waitpid() failed for phase '%s': %s\n", label.c_str(), std::strerror(errno));
+      return -1;
     }
-    g_active_child_pid = 0;
-    err("waitpid() failed for phase '%s': %s\n", label.c_str(), std::strerror(errno));
-    return 1;
+    if (r < 0 && g_caught_signal != 0) kill(pid, static_cast<int>(g_caught_signal));
+    if (deadline && !killed && time(nullptr) >= deadline) {
+      err("Phase '%s' did not end in %d s; stopping it\n", label.c_str(), c.timeout_s);
+      kill(pid, SIGTERM);
+      killed = time(nullptr);
+    }
+    if (killed && time(nullptr) >= killed + 30) kill(pid, SIGKILL);
+    if (deadline) usleep(100 * 1000);
   }
   g_active_child_pid = 0;
 
-  if (g_caught_signal != 0) return 128 + static_cast<int>(g_caught_signal);
   if (WIFEXITED(status)) return WEXITSTATUS(status);
   if (WIFSIGNALED(status)) {
     err("Phase '%s' terminated by signal %d\n", label.c_str(), WTERMSIG(status));
     return 128 + WTERMSIG(status);
   }
-  return 1;
+  return -1;
 }
 
-int run_multi_phase(const RunPlan& plan, const std::vector<std::string>& orig_argv) {
+/* A GoogleTest JSON result that fails each case, for cases that wrote no result. */
+void write_failed_json(const std::string& output, const std::vector<std::string>& cases,
+                       const std::string& why) {
+  for (const auto& c : cases) err("[  FAILED  ] %s: %s\n", c.c_str(), why.c_str());
+  if (output.rfind("json:", 0) != 0) return;
+  FILE* f = fopen(output.substr(5).c_str(), "w");
+  if (!f) return;
+  fprintf(f, "{\"name\": \"AllTests\", \"testsuites\": [");
+  for (size_t i = 0; i < cases.size(); ++i) {
+    const std::string suite = cases[i].substr(0, cases[i].find('.'));
+    const std::string name = cases[i].substr(cases[i].find('.') + 1);
+    fprintf(f,
+            "%s\n{\"name\": \"%s\", \"testsuite\": [{\"name\": \"%s\", \"classname\": "
+            "\"%s\", \"status\": \"RUN\", \"result\": \"COMPLETED\", \"time\": \"0s\", "
+            "\"failures\": [{\"failure\": \"%s\", \"type\": \"\"}]}]}",
+            i ? "," : "", suite.c_str(), name.c_str(), suite.c_str(), why.c_str());
+  }
+  fprintf(f, "\n]}\n");
+  fclose(f);
+}
+
+/* The --gtest_output of a child: the run's own, with ".<idx>.<tag>" before the end. */
+std::string child_output(const std::vector<std::string>& orig_argv, size_t idx,
+                         const std::string& tag) {
+  std::string spec;
+  for (size_t i = 1; i < orig_argv.size(); ++i) {
+    const std::string& a = orig_argv[i];
+    if (a.rfind("--gtest_output=", 0) == 0) spec = a.substr(strlen("--gtest_output="));
+    if (a == "--gtest_output" && i + 1 < orig_argv.size()) spec = orig_argv[i + 1];
+  }
+  if (spec.empty()) return "";
+  const size_t slash = spec.rfind('/');
+  const size_t dot = spec.rfind('.');
+  const std::string part = "." + std::to_string(idx) + "." + tag;
+  if (dot == std::string::npos || (slash != std::string::npos && dot < slash))
+    return spec + part;
+  return spec.substr(0, dot) + part + spec.substr(dot);
+}
+
+/* The lowest link speed of the PFs of the ports, for MTL_TEST_REQUIRE_LINK_BPS. */
+void set_link_mbps(const struct st_tests_context* ctx) {
+  long mbps = 0;
+  for (int i = 0; i < ctx->para.num_ports && i < MTL_PORT_MAX; i++) {
+    std::string pf = pf_of(ctx->para.port[i]);
+    if (pf.empty() && is_pci(ctx->para.port[i])) pf = ctx->para.port[i];
+    DIR* dir = pf.empty() ? nullptr : opendir((sysfs_dev(pf) + "/net").c_str());
+    if (!dir) continue;
+    for (const dirent* e = readdir(dir); e; e = readdir(dir)) {
+      if (e->d_name[0] == '.') continue;
+      const long speed =
+          atol(read_line(sysfs_dev(pf) + "/net/" + e->d_name + "/speed").c_str());
+      if (speed > 0 && (!mbps || speed < mbps)) mbps = speed;
+      break;
+    }
+    closedir(dir);
+  }
+  if (mbps > 0) setenv("MTL_TEST_LINK_MBPS", std::to_string(mbps).c_str(), 0);
+}
+
+/* The shared cases of each setup in one process, then each NoCtxTest case in a new
+ * process, one after the other. With --nic each process gets the ports of its setup,
+ * and a case whose setup this run does not give fails without a process; without it
+ * each process gets the given ports. */
+int run_processes(struct st_tests_context* ctx,
+                  const std::vector<std::string>& orig_argv) {
+  std::vector<Decision> plan;
+  if (!decide(&plan)) return 1;
+  const bool card = active_card() != nullptr;
+  auto setups = available_setups(ctx);
+  setups["given"] = {};
+  if (card) {
+    set_link_mbps(ctx);
+    setenv("NOCTX_REQUIRE_STRICT", "1", 0);
+  }
+
+  struct Phase {
+    std::string label, setup;
+    std::vector<std::string> cases;
+    bool isolated = false, own = false;
+  };
+  std::vector<Phase> phases;
+  for (const char* setup :
+       {"given", "vf_pair", "cross_pf_quad", "pf_pair", "kernel_lo"}) {
+    Phase shared{"shared cases", setup, {}, false, false};
+    for (const auto& d : plan)
+      if ((card ? d.setup : "given") == setup && d.suite != "NoCtxTest")
+        shared.cases.push_back(d.name);
+    if (!shared.cases.empty()) phases.push_back(shared);
+  }
+  for (const auto& d : plan)
+    if (d.suite == "NoCtxTest")
+      phases.push_back(
+          {d.name, card ? d.setup : "given", {d.name}, card && d.isolated, true});
+
   g_active_child_pid = 0;
   g_caught_signal = 0;
   struct sigaction sa = {};
   sa.sa_handler = multi_phase_signal_handler;
   sigemptyset(&sa.sa_mask);
-  struct sigaction prev_int = {};
-  struct sigaction prev_term = {};
+  struct sigaction prev_int = {}, prev_term = {};
   sigaction(SIGINT, &sa, &prev_int);
   sigaction(SIGTERM, &sa, &prev_term);
 
-  const bool fail_fast = testing::GTEST_FLAG(fail_fast);
   int overall_rc = 0;
-  size_t phase_idx = 0;
-
-  auto run_one = [&](const std::string& label, const std::string& flt) {
-    info("=== KahawaiTest phase %zu: %s ===\n", ++phase_idx, label.c_str());
-    const int rc = spawn_child_phase(orig_argv, flt, label, phase_idx);
-    if (rc != 0) overall_rc = rc;
-    return rc == 0;
-  };
-
-  bool stop = false;
-  if (plan.has_shared && g_caught_signal == 0) {
-    if (!run_one("shared", build_shared_filter()) && fail_fast) stop = true;
-  }
-  for (const auto& own_case : plan.own_cases) {
-    if (stop || g_caught_signal != 0) break;
-    if (!run_one(own_case, own_case) && fail_fast) break;
+  size_t idx = 0;
+  for (const auto& ph : phases) {
+    if (g_caught_signal != 0) break;
+    const std::string output = child_output(orig_argv, ++idx, ph.setup);
+    Decision d;
+    d.setup = ph.setup;
+    d.isolated = ph.isolated;
+    const std::string why = missing_setup(d, setups);
+    if (!why.empty()) {
+      write_failed_json(
+          output, ph.cases,
+          std::string(active_card()->name) + " must pass " + ph.setup + ": " + why);
+      overall_rc = 1;
+      continue;
+    }
+    Child c;
+    c.ports = setups.at(ph.setup);
+    for (const auto& name : ph.cases) c.filter += (c.filter.empty() ? "" : ":") + name;
+    c.output = output;
+    c.timeout_s = ph.own ? kOwnCaseTimeoutS : 0;
+    if (ph.isolated) {
+      c.wrapper = {getenv("MTL_ISOLATE_SH"), "--"};
+      c.env["MTL_ISOLATE"] = "require";
+      /* CPUs on the nodes of the TX ports; the RX ports are timed by their NIC. */
+      for (size_t i = 0; i < c.ports.size(); i++) {
+        std::string& v = c.env[i % 2 ? "MTL_ISOLATE_MEM_PORTS" : "MTL_ISOLATE_PORTS"];
+        v += (v.empty() ? "" : ",") + c.ports[i];
+      }
+    }
+    info("=== KahawaiTest phase %zu: %s on %s%s ===\n", idx, ph.label.c_str(),
+         ph.setup.c_str(), ph.isolated ? ", isolated" : "");
+    const int rc = spawn_child(orig_argv, c, ph.label);
+    if (rc != 0) overall_rc = 1;
+    if (rc != 0 && !output.empty() &&
+        access(output.substr(output.find(':') + 1).c_str(), F_OK))
+      write_failed_json(output, ph.cases,
+                        "the process ended with " + std::to_string(rc) +
+                            " before it wrote a result; see the log");
+    if (rc != 0 && testing::GTEST_FLAG(fail_fast)) break;
   }
 
   sigaction(SIGINT, &prev_int, nullptr);
@@ -364,10 +582,92 @@ int run_multi_phase(const RunPlan& plan, const std::vector<std::string>& orig_ar
 
 #endif /* !WINDOWSENV */
 
+struct RunPlan {
+  bool has_shared = false;
+  bool needs_dma = false;
+  std::vector<std::string> own_cases;
+};
+
+RunPlan build_run_plan() {
+  RunPlan plan;
+  std::vector<Decision> cases;
+  decide(&cases);
+  for (const auto& d : cases) {
+    if (d.suite == "NoCtxTest") {
+      plan.own_cases.push_back(d.name);
+    } else {
+      plan.has_shared = true;
+      if (d.suite == "Dma" || d.suite == "Cvt" || d.suite == "St20_rx")
+        plan.needs_dma = true;
+    }
+  }
+  return plan;
+}
+
 }  // namespace
+
+int check_card_ports(const struct st_tests_context* ctx) {
+  const Card* card = active_card();
+  for (int i = 0; card && i < ctx->para.num_ports; i++) {
+    const std::string port = ctx->para.port[i];
+    const std::string pf = pf_of(port);
+    const std::string id = read_line(sysfs_dev(pf.empty() ? port : pf) + "/device");
+    if (!id.empty() && !strstr(card->pci_ids, (" " + id + " ").c_str())) {
+      err("%s, port %s is the device %s, not an %s\n", __func__, port.c_str(), id.c_str(),
+          card->name);
+      return -EINVAL;
+    }
+  }
+  return 0;
+}
+
+int select_cases(struct st_tests_context* ctx) {
+  std::vector<Decision> plan;
+  if (!decide(&plan)) return -EINVAL;
+  std::string selected;
+  std::map<std::string, int> left_out;
+  for (const auto& d : plan) {
+    if (d.why.empty() && d.setup != "kernel_lo")
+      selected += (selected.empty() ? "" : ":") + d.name;
+    if (!d.why.empty()) left_out[d.why]++;
+  }
+  /* stderr: --gtest_list_tests prints the selection on stdout. */
+  for (const auto& kv : left_out)
+    if (!ctx->single_process)
+      fprintf(stderr, "Left out: %d cases: %s; --list_plan names them\n", kv.second,
+              kv.first.c_str());
+  testing::GTEST_FLAG(filter) = selected.empty() ? "-*" : selected;
+  return 0;
+}
+
+void print_plan(const struct st_tests_context* ctx) {
+  std::vector<Decision> plan;
+  if (!decide(&plan)) return;
+  const auto setups = available_setups(ctx);
+  for (const auto& d : plan) {
+    std::string what = d.why.empty() ? "run" : "left out: " + d.why;
+    if (d.why.empty() && !active_card()) what = "run on the given ports";
+    if (d.why.empty() && active_card() && ctx->para.num_ports > 0) {
+      const std::string why = missing_setup(d, setups);
+      if (!why.empty()) what = "fail: " + why;
+    }
+    if (d.isolated && what == "run") what = "run in an isolated CPU partition";
+    const TestMark* m =
+        find_test_mark(d.suite.c_str(), d.name.c_str() + d.suite.size() + 1);
+    printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", d.name.c_str(), d.setup.c_str(),
+           what.c_str(), d.needs.c_str(), m ? m->api : "", m ? m->feature : "",
+           m ? m->checks : "", m ? m->summary : "");
+  }
+}
 
 int run_unified_tests(struct st_tests_context* ctx,
                       const std::vector<std::string>& orig_argv) {
+#ifndef WINDOWSENV
+  if (active_card() && !ctx->single_process) {
+    if (!validate_ports(ctx)) return 1;
+    return run_processes(ctx, orig_argv);
+  }
+#endif
   const RunPlan plan = build_run_plan();
   if (!plan.has_shared && plan.own_cases.empty()) return RUN_ALL_TESTS();
 
@@ -388,7 +688,7 @@ int run_unified_tests(struct st_tests_context* ctx,
   return 1;
 #else
   if (!validate_ports(ctx)) return 1;
-  return run_multi_phase(plan, orig_argv);
+  return run_processes(ctx, orig_argv);
 #endif
 }
 

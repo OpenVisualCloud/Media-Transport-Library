@@ -557,6 +557,7 @@ MTL_MARK(St40p, redundant_stats, "st40p_tx,st40p_rx", "ST40P_BASE,REDUNDANT",
          "stats,wire_counters",
          "Loop back a redundant 4-port st40p 59.94 fps session and verify balanced P/R "
          "port stats, redundant packets, and zero corruption.");
+MTL_NEEDS(St40p, redundant_stats, "cross_pf_quad");
 TEST(St40p, redundant_stats) {
   auto ctx = st_test_ctx();
   MTL_TEST_REQUIRE_PORTS(ctx, 4);

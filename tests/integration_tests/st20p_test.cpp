@@ -1740,6 +1740,7 @@ MTL_MARK(St20p, redundant_stats, "st20p_tx,st20p_rx", "REDUNDANT,BLOCK_GET",
          "stats,wire_counters",
          "Stream 1080p59.94 over 4-port ST 2022-7 redundant TX/RX and verify balanced "
          "port counters, redundant packets, and >=50 RX frames.");
+MTL_NEEDS(St20p, redundant_stats, "cross_pf_quad");
 TEST(St20p, redundant_stats) {
   auto ctx = st_test_ctx();
   MTL_TEST_REQUIRE_PORTS(ctx, 4);

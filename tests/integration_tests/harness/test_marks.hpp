@@ -6,7 +6,6 @@
 
 #include <gtest/gtest.h>
 
-#include <cstdio>
 #include <cstring>
 #include <string>
 #include <unordered_map>
@@ -18,8 +17,8 @@ namespace mtl_test {
  * Declarative test metadata attached to every KahawaiTest case via MTL_MARK().
  *
  * A TestEventListener automatically records these fields through GTest's
- * RecordProperty() on every run so JUnit XML, results.jsonl, HTML reports, and
- * `--list_marks` all share one source of truth next to the test definition.
+ * RecordProperty() on every run so the JSON results, the HTML reports and
+ * `--list_plan` all share one source of truth next to the test definition.
  */
 struct TestMark {
   const char* suite;
@@ -77,13 +76,6 @@ inline const TestMark* find_test_mark(const char* suite, const char* name) {
   return (it != idx.end()) ? it->second : nullptr;
 }
 
-inline void dump_test_marks() {
-  for (const auto& m : test_mark_registry()) {
-    printf("%s.%s\t%s\t%s\t%s\t%s\t%s\n", m.suite, m.name, m.api, m.feature, m.checks,
-           m.summary, find_test_needs(m.suite, m.name));
-  }
-}
-
 class TestMarkListener : public ::testing::EmptyTestEventListener {
  public:
   void OnTestStart(const ::testing::TestInfo& info) override {
@@ -95,6 +87,11 @@ class TestMarkListener : public ::testing::EmptyTestEventListener {
     ::testing::Test::RecordProperty("mtl_summary", m->summary);
     ::testing::Test::RecordProperty("mtl_needs",
                                     find_test_needs(info.test_suite_name(), info.name()));
+  }
+  /* The JSON result of GoogleTest has no skip message; the report reads "n/a: ..." here.
+   */
+  void OnTestPartResult(const ::testing::TestPartResult& result) override {
+    if (result.skipped()) ::testing::Test::RecordProperty("mtl_skip", result.message());
   }
 };
 
@@ -108,8 +105,8 @@ class TestMarkListener : public ::testing::EmptyTestEventListener {
       kMtlTestMark_, MTL_MARK_CONCAT(suite, MTL_MARK_CONCAT(_, name)))( \
       #suite, #name, (api), (feature), (checks), (summary))
 
-/* The host capabilities (runner/caps.py tokens, comma-separated) a case needs and
- * cannot check at run time; the runner does not run the case on a host without them. */
+/* The needs of a case, comma-separated, from kFeatureKeys of harness/cards.hpp: its
+ * setup and what a run can lack. --nic runs it only on a card that has them all. */
 #define MTL_NEEDS(suite, name, needs)                                                  \
   static const ::mtl_test::TestNeedsRegistrar MTL_MARK_CONCAT(                         \
       kMtlTestNeeds_, MTL_MARK_CONCAT(suite, MTL_MARK_CONCAT(_, name)))(#suite, #name, \

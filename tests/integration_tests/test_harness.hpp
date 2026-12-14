@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "harness/cards.hpp"
 #include "harness/lifecycle.hpp"
 #include "harness/memory.hpp"
 #include "harness/sessions.hpp"
@@ -24,12 +25,20 @@
  */
 namespace mtl_test {
 
-/* The GTEST_SKIP() text of a case this host cannot run; runner/caps.py parses it. */
+/* The GTEST_SKIP() text of a case this host cannot run; the nightly report parses it. */
 inline std::string na_reason(const std::string& cap, const std::string& detail) {
   return "n/a: needs " + cap + ": " + detail;
 }
 
-#define MTL_TEST_NA(cap, detail) GTEST_SKIP() << ::mtl_test::na_reason((cap), (detail))
+/* A skip, or a failure when the --nic card has the feature (harness/cards.hpp). */
+#define MTL_TEST_NA(cap, detail)                                              \
+  do {                                                                        \
+    const std::string na_cap_ = (cap);                                        \
+    if (::mtl_test::card_has(na_cap_))                                        \
+      FAIL() << ::mtl_test::active_card()->name << " has " << na_cap_ << ": " \
+             << (detail);                                                     \
+    GTEST_SKIP() << ::mtl_test::na_reason(na_cap_, (detail));                 \
+  } while (0)
 
 /* Precondition guards: report honest GTEST_SKIP() instead of silent return. */
 #define MTL_TEST_REQUIRE_PORTS(ctx, n)                               \

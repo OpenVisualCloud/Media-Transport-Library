@@ -122,6 +122,7 @@ MTL_MARK(NoCtxTest, st20p_default_timestamps, "st20p_tx,st20p_rx",
          "STRICT_PACING,DEFAULT_PACING", "timing,pacing,compliance_oracle",
          "Runs 1080p25 ST20p default pacing on strict NIC RX timestamps, verifying 0/+10 "
          "us launch, +-10 us elapsed drift, and exact RTP ticks.");
+MTL_NEEDS(NoCtxTest, st20p_default_timestamps, "isolated_cpus");
 TEST_F(NoCtxTest, st20p_default_timestamps) {
   runDefaultTimestamps(this, ctx, ST_FPS_P25, "st20p_default_timestamps");
 }
@@ -130,6 +131,7 @@ MTL_MARK(NoCtxTest, st20p_default_timestamps_1080p59_94, "st20p_tx,st20p_rx",
          "STRICT_PACING,DEFAULT_PACING", "timing,pacing,compliance_oracle",
          "Runs 1080p59.94 ST20p default pacing on strict NIC RX timestamps, verifying "
          "0/+10 us launch, +-10 us elapsed drift, and exact RTP.");
+MTL_NEEDS(NoCtxTest, st20p_default_timestamps_1080p59_94, "isolated_cpus");
 TEST_F(NoCtxTest, st20p_default_timestamps_1080p59_94) {
   runDefaultTimestamps(this, ctx, ST_FPS_P59_94, "st20p_default_timestamps_1080p59_94");
 }
@@ -138,6 +140,7 @@ MTL_MARK(NoCtxTest, st20p_default_timestamps_1080p60, "st20p_tx,st20p_rx",
          "STRICT_PACING,DEFAULT_PACING", "timing,pacing,compliance_oracle",
          "Runs 1080p60 ST20p default pacing on strict NIC RX timestamps, verifying 0/+10 "
          "us launch, +-10 us elapsed drift, and exact RTP ticks.");
+MTL_NEEDS(NoCtxTest, st20p_default_timestamps_1080p60, "isolated_cpus");
 TEST_F(NoCtxTest, st20p_default_timestamps_1080p60) {
   runDefaultTimestamps(this, ctx, ST_FPS_P60, "st20p_default_timestamps_1080p60");
 }
@@ -146,6 +149,7 @@ MTL_MARK(NoCtxTest, st20p_default_timestamps_480p59_94, "st20p_tx,st20p_rx",
          "STRICT_PACING,DEFAULT_PACING", "timing,pacing,compliance_oracle",
          "Runs 720x480p59.94 ST20p default pacing on strict NIC RX timestamps, verifying "
          "0/+10 us launch, +-10 us elapsed, and exact RTP.");
+MTL_NEEDS(NoCtxTest, st20p_default_timestamps_480p59_94, "isolated_cpus");
 TEST_F(NoCtxTest, st20p_default_timestamps_480p59_94) {
   runDefaultTimestamps(this, ctx, ST_FPS_P59_94, "st20p_default_timestamps_480p59_94",
                        720, 480);
@@ -155,6 +159,7 @@ MTL_MARK(NoCtxTest, st20p_default_timestamps_576p50, "st20p_tx,st20p_rx",
          "STRICT_PACING,DEFAULT_PACING", "timing,pacing,compliance_oracle",
          "Runs 720x576p50 ST20p default pacing on strict NIC RX timestamps, verifying "
          "0/+10 us launch, +-10 us elapsed drift, and exact RTP.");
+MTL_NEEDS(NoCtxTest, st20p_default_timestamps_576p50, "isolated_cpus");
 TEST_F(NoCtxTest, st20p_default_timestamps_576p50) {
   runDefaultTimestamps(this, ctx, ST_FPS_P50, "st20p_default_timestamps_576p50", 720,
                        576);
@@ -164,6 +169,7 @@ MTL_MARK(NoCtxTest, st20p_default_timestamps_720p25, "st20p_tx,st20p_rx",
          "STRICT_PACING,DEFAULT_PACING", "timing,pacing,compliance_oracle",
          "Runs 720p25 ST20p default pacing on strict NIC RX timestamps, verifying 0/+10 "
          "us launch, +-10 us elapsed drift, and exact RTP ticks.");
+MTL_NEEDS(NoCtxTest, st20p_default_timestamps_720p25, "isolated_cpus");
 TEST_F(NoCtxTest, st20p_default_timestamps_720p25) {
   runDefaultTimestamps(this, ctx, ST_FPS_P25, "st20p_default_timestamps_720p25", 1280,
                        720);
@@ -173,6 +179,7 @@ MTL_MARK(NoCtxTest, st20p_default_timestamps_720p50, "st20p_tx,st20p_rx",
          "STRICT_PACING,DEFAULT_PACING", "timing,pacing,compliance_oracle",
          "Runs 720p50 ST20p default pacing on strict NIC RX timestamps, verifying 0/+10 "
          "us launch, +-10 us elapsed drift, and exact RTP ticks.");
+MTL_NEEDS(NoCtxTest, st20p_default_timestamps_720p50, "isolated_cpus");
 TEST_F(NoCtxTest, st20p_default_timestamps_720p50) {
   runDefaultTimestamps(this, ctx, ST_FPS_P50, "st20p_default_timestamps_720p50", 1280,
                        720);
@@ -182,6 +189,7 @@ MTL_MARK(NoCtxTest, st20p_default_timestamps_720p59_94, "st20p_tx,st20p_rx",
          "STRICT_PACING,DEFAULT_PACING", "timing,pacing,compliance_oracle",
          "Runs 720p59.94 ST20p default pacing on strict NIC RX timestamps, verifying "
          "0/+10 us launch, +-10 us elapsed drift, and exact RTP.");
+MTL_NEEDS(NoCtxTest, st20p_default_timestamps_720p59_94, "isolated_cpus");
 TEST_F(NoCtxTest, st20p_default_timestamps_720p59_94) {
   runDefaultTimestamps(this, ctx, ST_FPS_P59_94, "st20p_default_timestamps_720p59_94",
                        1280, 720);
@@ -191,6 +199,7 @@ MTL_MARK(NoCtxTest, st20p_default_timestamps_2160p59_94, "st20p_tx,st20p_rx",
          "STRICT_PACING,DEFAULT_PACING", "timing,pacing,compliance_oracle",
          "Runs 2160p59.94 ST20p default pacing on strict NIC RX timestamps, verifying "
          "0/+10 us launch, +-10 us elapsed drift, and exact RTP.");
+MTL_NEEDS(NoCtxTest, st20p_default_timestamps_2160p59_94, "isolated_cpus");
 TEST_F(NoCtxTest, st20p_default_timestamps_2160p59_94) {
   runDefaultTimestamps(this, ctx, ST_FPS_P59_94, "st20p_default_timestamps_2160p59_94",
                        3840, 2160);
@@ -201,6 +210,7 @@ MTL_MARK(NoCtxTest, st20p_user_pacing, "st20p_tx,st20p_rx", "STRICT_PACING,USER_
          "api_contract,timing,pacing,compliance_oracle",
          "Runs 1080p25 ST20p USER_PACING on strict NIC RX timestamps, verifying pacing "
          "params, 0/+10 us launch, and 3600-tick RTP steps.");
+MTL_NEEDS(NoCtxTest, st20p_user_pacing, "isolated_cpus");
 TEST_F(NoCtxTest, st20p_user_pacing) {
   runUserPacingCase(this, ctx, "st20p_user_pacing", /*exact=*/false);
 }
@@ -211,6 +221,7 @@ MTL_MARK(NoCtxTest, st20p_user_pacing_offset_jitter, "st20p_tx,st20p_rx",
          "api_contract,timing,pacing,compliance_oracle",
          "Runs 1080p25 ST20p USER_PACING with +-0.49T jittered offsets, verifying epoch "
          "snapping within 0/+10 us on strict NIC RX timestamps.");
+MTL_NEEDS(NoCtxTest, st20p_user_pacing_offset_jitter, "isolated_cpus");
 TEST_F(NoCtxTest, st20p_user_pacing_offset_jitter) {
   runUserPacingCase(this, ctx, "st20p_user_pacing_offset_jitter", /*exact=*/false,
                     {0, 0.3, 0.1, -0.49, 0.37, -0.14, 0.0, 0.44});
@@ -223,6 +234,7 @@ MTL_MARK(NoCtxTest, st20p_exact_user_pacing, "st20p_tx,st20p_rx",
          "api_contract,timing,pacing,compliance_oracle",
          "Runs 1080p25 ST20p EXACT_USER_PACING with unsnapped sub-ms offsets, verifying "
          "exact launch and RTP ticks on strict NIC RX timestamps.");
+MTL_NEEDS(NoCtxTest, st20p_exact_user_pacing, "isolated_cpus");
 TEST_F(NoCtxTest, st20p_exact_user_pacing) {
   runUserPacingCase(this, ctx, "st20p_exact_user_pacing", /*exact=*/true,
                     {0.002, 0.007, -0.002, 0.008, -0.0005, 0.0033, -0.0025, 0.0051});

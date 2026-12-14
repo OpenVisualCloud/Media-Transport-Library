@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "harness/cards.hpp"
 #include "harness/test_marks.hpp"
 #include "log.h"
 #include "test_runtime.hpp"
@@ -28,6 +29,9 @@ enum test_args_cmd {
   TEST_ARG_SPR_TUNING,
   TEST_ARG_SINGLE_PROCESS,
   TEST_ARG_NB_RX_DESC,
+  TEST_ARG_NIC,
+  TEST_ARG_PR,
+  TEST_ARG_LIST_PLAN,
   TEST_ARG_COMPAT_ALIAS_NOARG,
   TEST_ARG_REMOVED_NOARG,
   TEST_ARG_REMOVED_ARG,
@@ -36,8 +40,7 @@ enum test_args_cmd {
 static const char* removed_flag_replacement(const char* name) {
   if (!strcmp(name, "pacing_way") || !strcmp(name, "tsc") || !strcmp(name, "iova_mode") ||
       !strcmp(name, "rss_mode") || !strcmp(name, "multi_src_port")) {
-    return "run NoCtxTest.init_mode_pacing_* / init_mode_iova_pa_* (gtest_runner.py "
-           "--group init_modes)";
+    return "run NoCtxTest.init_mode_pacing_* / init_mode_iova_pa_*";
   }
   if (!strcmp(name, "hdr_split")) {
     return "run NoCtxTest.init_mode_st20_rx_hdr_split";
@@ -72,10 +75,9 @@ static const char* removed_flag_replacement(const char* name) {
     return "run St30_tx.audio_pacing_ways";
   }
   if (!strcmp(name, "level")) {
-    return "all compiled cases run by default; use --gtest_filter or gtest_runner.py "
-           "--group";
+    return "all compiled cases run by default; use --gtest_filter or --nic";
   }
-  return "use --gtest_filter or gtest_runner.py --group init_modes";
+  return "use --gtest_filter=NoCtxTest.init_mode_*";
 }
 
 static struct option test_args_options[] = {
@@ -91,6 +93,9 @@ static struct option test_args_options[] = {
     {"spr_tuning", required_argument, nullptr, TEST_ARG_SPR_TUNING},
     {"single_process", no_argument, nullptr, TEST_ARG_SINGLE_PROCESS},
     {"nb_rx_desc", required_argument, nullptr, TEST_ARG_NB_RX_DESC},
+    {"nic", required_argument, nullptr, TEST_ARG_NIC},
+    {"pr", no_argument, nullptr, TEST_ARG_PR},
+    {"list_plan", no_argument, nullptr, TEST_ARG_LIST_PLAN},
     /* Compatibility aliases whose requested behavior is already always enabled. */
     {"auto_start_stop", no_argument, nullptr, TEST_ARG_COMPAT_ALIAS_NOARG},
     {"no_ctx_tests", no_argument, nullptr, TEST_ARG_COMPAT_ALIAS_NOARG},
@@ -241,6 +246,19 @@ static int test_parse_args(struct st_tests_context* ctx, struct mtl_init_params*
       case TEST_ARG_NB_RX_DESC:
         p->nb_rx_desc = atoi(optarg);
         break;
+      case TEST_ARG_NIC:
+        for (const auto& card : mtl_test::kCards)
+          if (!strcmp(optarg, card.name)) mtl_test::active_card() = &card;
+        if (!mtl_test::active_card()) {
+          err("%s, unknown nic %s, use e810, e830, e830_pf or e835\n", __func__, optarg);
+          return -EINVAL;
+        }
+        break;
+      case TEST_ARG_PR:
+        mtl_test::pr_only() = true;
+        break;
+      case TEST_ARG_LIST_PLAN: /* main() reads it */
+        break;
       case TEST_ARG_COMPAT_ALIAS_NOARG:
         warn("%s, option --%s is always enabled by default\n", __func__,
              test_args_options[opt_idx].name);
@@ -359,8 +377,14 @@ static void print_usage(const char* prog) {
       "  --afxdp_zc_disable         Disable AF_XDP zero-copy mode\n"
       "  --spr_tuning <auto|on|off> Override Sapphire/Emerald/Granite Rapids tuning\n"
       "  --nb_rx_desc <n>           RX descriptor ring size of each queue\n"
-      "  --list_marks               Print test markings (case, api, feature, checks, "
-      "summary, needs)\n"
+      "  --nic <card>               The CI job of a card (e810, e830, e830_pf, e835):\n"
+      "                             check the ports, run the cases that it must pass,\n"
+      "                             each on its setup (harness/cards.hpp)\n"
+      "  --pr                       Only the cases of a pull request\n"
+      "  --list_plan                Print each case: setup, what this run does with it "
+      "and why,\n"
+      "                             needs, api, feature, checks, summary; no hardware "
+      "setup\n"
       "  --help                     Show GoogleTest and KahawaiTest options\n"
       "\nExecution modes (IOVA, pacing, RSS, queues, PTP, hdr_split, init flags) are\n"
       "tested directly by self-contained NoCtxTest cases. Mode selection is automatic:\n"
@@ -400,23 +424,19 @@ GTEST_API_ int main(int argc, char** argv) {
   int norm_argc = static_cast<int>(norm_args.size());
 
   bool help_requested = false;
-  bool list_marks_requested = false;
+  bool list_plan_requested = false;
   for (int i = 1; i < norm_argc; ++i) {
     if (strcmp(norm_argv[i], "--help") == 0 || strcmp(norm_argv[i], "-h") == 0 ||
         strcmp(norm_argv[i], "-?") == 0 || strcmp(norm_argv[i], "--gtest_help") == 0) {
       help_requested = true;
-    } else if (strcmp(norm_argv[i], "--list_marks") == 0) {
-      list_marks_requested = true;
+    } else if (strcmp(norm_argv[i], "--list_plan") == 0) {
+      list_plan_requested = true;
     }
   }
 
   testing::InitGoogleTest(&norm_argc, norm_argv.data());
   if (help_requested) {
     print_usage(norm_argc > 0 ? norm_argv[0] : "KahawaiTest");
-    return 0;
-  }
-  if (list_marks_requested) {
-    mtl_test::dump_test_marks();
     return 0;
   }
   auto* ctx = static_cast<struct st_tests_context*>(
@@ -427,9 +447,17 @@ GTEST_API_ int main(int argc, char** argv) {
   }
 
   test_ctx_init(ctx);
-  if (test_parse_args(ctx, &ctx->para, norm_argc, norm_argv.data()) < 0) {
+  if (test_parse_args(ctx, &ctx->para, norm_argc, norm_argv.data()) < 0 ||
+      mtl_test::check_card_ports(ctx) < 0 ||
+      (!list_plan_requested && (mtl_test::active_card() || mtl_test::pr_only()) &&
+       mtl_test::select_cases(ctx) < 0)) {
     test_ctx_uinit(ctx);
     return 2;
+  }
+  if (list_plan_requested) {
+    mtl_test::print_plan(ctx);
+    test_ctx_uinit(ctx);
+    return 0;
   }
   if (testing::GTEST_FLAG(list_tests)) {
     test_ctx_uinit(ctx);

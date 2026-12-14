@@ -1,28 +1,23 @@
 name: Run gtest
 description: >-
-  Run the bare-metal gtest harness on a host that validate-host prepared, then
-  stop the test processes. The nightly mode runs a profile group (or the cases
-  of an MTL_MARK feature), keeps going after failures, and uploads structured
-  results.jsonl, gtest.log, and system status.
+  Run the bare-metal gtest job of one card on a host that validate-host
+  prepared, then stop the test processes. KahawaiTest --nic selects the cases.
+  The pull request mode runs the cases of a pull request. The nightly mode runs
+  all cases and uploads the GoogleTest JSON results, gtest.log and the system
+  status.
 
 inputs:
   nic:
-    description: NIC label of the runner, the runs-on of the job.
+    description: >-
+      Card tag of harness/cards.hpp: the NIC label of the runner (the runs-on of
+      the job), or e830_pf for the PF setup phase of an e830 runner.
     required: true
   nightly:
-    description: Run the nightly case list and upload the reports.
+    description: Run all cases and upload the reports.
     required: false
     default: 'false'
-  gtest_group:
-    description: Profile group name from gtest_runner.py. Nightly only.
-    required: false
-    default: ''
-  gtest_feature:
-    description: Comma list of MTL_MARK feature patterns; run only those cases. Nightly only.
-    required: false
-    default: ''
-  noctx_case_timeout:
-    description: Seconds a noctx* case may run (empty = gtest.sh's). Nightly only.
+  gtest_filter:
+    description: A gtest filter that narrows the cases of the card (empty = all).
     required: false
     default: ''
 
@@ -32,29 +27,19 @@ runs:
     # env -u BASH_XTRACEFD: the descriptor the variable names does not exist in
     # the privileged shell.
     - name: Run gtest bare metal
-      if: inputs.nightly != 'true'
       shell: bash
       env:
-        NIGHTLY: 0
-        EXIT_ON_FAILURE: 1
-        MTL_NIC_LABEL: ${{ inputs.nic }}
-        GTEST_OUT_DIR: ${{ github.workspace }}/gtest-results
-      run: sudo -E env -u BASH_XTRACEFD "${GITHUB_WORKSPACE}/.github/scripts/gtest.sh"
-
-    - name: Run nightly gtest bare metal
-      if: inputs.nightly == 'true'
-      shell: bash
-      env:
-        NIGHTLY: 1
-        MTL_NIC_LABEL: ${{ inputs.nic }}
-        GTEST_GROUP: ${{ inputs.gtest_group }}
-        GTEST_FEATURE: ${{ inputs.gtest_feature }}
-        NOCTX_CASE_TIMEOUT: ${{ inputs.noctx_case_timeout }}
-        EXIT_ON_FAILURE: 0
-        GTEST_OUT_DIR: ${{ github.workspace }}/gtest-results
-        LOG_FILE: ${{ github.workspace }}/gtest-results/gtest.log
-        TEST_CASE_TIMEOUT: 1800
-      run: task ci:gtest-nightly
+        NIC: ${{ inputs.nic }}
+        NIGHTLY: ${{ inputs.nightly }}
+        FILTER: ${{ inputs.gtest_filter }}
+      run: |
+        mkdir -p "gtest-results/${NIC}"
+        args=("--gtest_output=json:${GITHUB_WORKSPACE}/gtest-results/${NIC}/gtest.json")
+        [ "${NIGHTLY}" = true ] || args+=(--pr)
+        # Not an empty one: GoogleTest matches no case with it.
+        [ -z "${FILTER}" ] || args+=("--gtest_filter=${FILTER}")
+        sudo -E env -u BASH_XTRACEFD "${GITHUB_WORKSPACE}/.github/scripts/gtest.sh" "${NIC}" "${args[@]}" 2>&1 |
+          tee "gtest-results/${NIC}/gtest.log"
 
     - name: 'cleanup: Kill test processes'
       if: always()
@@ -65,23 +50,20 @@ runs:
       if: always() && inputs.nightly == 'true'
       shell: bash
       env:
-        STATUS_NAME: system-info-${{ inputs.nic }}${{ inputs.gtest_group && format('-{0}', inputs.gtest_group) || '' }}
+        STATUS_NAME: system-info-${{ inputs.nic }}
       run: task ci:report -- status
 
     - name: Upload the gtest report
       if: always() && inputs.nightly == 'true'
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: nightly-gtest-report-${{ inputs.nic }}${{ inputs.gtest_group && format('-{0}', inputs.gtest_group) || '' }}
-        path: |
-          gtest-results/results.jsonl
-          gtest-results/gtest.log
-          gtest-results/last*.log
+        name: nightly-gtest-report-${{ inputs.nic }}
+        path: gtest-results/${{ inputs.nic }}/
         if-no-files-found: error
 
     - name: Upload the system info
       if: always() && inputs.nightly == 'true'
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: system-info-${{ inputs.nic }}${{ inputs.gtest_group && format('-{0}', inputs.gtest_group) || '' }}
-        path: system-info-${{ inputs.nic }}${{ inputs.gtest_group && format('-{0}', inputs.gtest_group) || '' }}/
+        name: system-info-${{ inputs.nic }}
+        path: system-info-${{ inputs.nic }}/

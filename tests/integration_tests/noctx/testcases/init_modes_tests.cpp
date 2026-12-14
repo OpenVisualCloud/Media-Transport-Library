@@ -793,6 +793,8 @@ MTL_MARK(NoCtxTest, tx_queue_cnt_24, "mtl_init,st20_tx", "INIT_MODE,QUEUE_COUNT"
          "api_contract,negative,lifecycle,stats",
          "Configures 24 TX/RX queues, fills all 24 st20_tx sessions, rejects a 25th, "
          "frees them, and re-acquires all 24 queues.");
+/* --pr runs it, and the VFs of one PF are enough for it. */
+MTL_NEEDS(NoCtxTest, tx_queue_cnt_24, "vf_pair");
 TEST_F(NoCtxTest, tx_queue_cnt_24) {
   MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_P);
   if (ctx->para.flags & MTL_FLAG_SHARED_TX_QUEUE) {

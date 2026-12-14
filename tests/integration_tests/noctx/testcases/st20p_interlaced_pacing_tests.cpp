@@ -50,6 +50,7 @@ MTL_MARK(NoCtxTest, st20p_user_pacing_interlaced, "st20p_tx,st20p_rx",
          "api_contract,timing,pacing,compliance_oracle",
          "Runs 1080i50 interlaced ST20p USER_PACING on strict NIC RX timestamps, "
          "verifying field parity, 0/+10 us launch, and RTP step 1800.");
+MTL_NEEDS(NoCtxTest, st20p_user_pacing_interlaced, "isolated_cpus");
 TEST_F(NoCtxTest, st20p_user_pacing_interlaced) {
   initStrictPacingContext();
   if (IsSkipped() || HasFatalFailure()) return;

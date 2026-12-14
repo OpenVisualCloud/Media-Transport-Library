@@ -249,27 +249,22 @@ class AnalyzeRegressionsTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as td:
             gdir = Path(td)
-            # Shard 1 has valid records; shard 2 is empty; shard 3 is missing
-            row = (
-                '{"case":"St20p.a","profile":"st2110_20p","nic":"E810",'
-                '"host":"h","result":"passed","duration_ms":10,"message":""}\n'
+            # e810 has a result; e830 has none; e835 is missing
+            from report_generators.test_html_generator import write_gtest_json
+
+            rows = [("St20p.a", "passed", "", {})]
+            write_gtest_json(
+                gdir / "nightly-gtest-report-e810" / "gtest.1.vf_pair.json", rows
             )
-            (gdir / "nightly-gtest-report-e810-pr_core.jsonl").write_text(
-                row,
-                encoding="utf-8",
-            )
-            (gdir / "nightly-gtest-report-e810-core_misc.jsonl").write_text(
-                "", encoding="utf-8"
-            )
+            (gdir / "nightly-gtest-report-e830").mkdir()
             merged, errs = mod.collect_gtest_reports(
-                gdir, expected_shards=["e810-pr_core", "e810-core_misc", "e810-noctx"]
+                gdir, expected_shards=["e810", "e830", "e835"]
             )
-            self.assertEqual(
-                len(errs), 3
-            )  # empty file + 2 expected shards without data
+            self.assertEqual(len(errs), 3)  # empty e830 + 2 expected NICs without data
             shard_rows = [r for r in merged if r["category"] == "Shard"]
-            self.assertEqual(len(shard_rows), 1)
-            self.assertEqual(shard_rows[0]["failed"], 3)
+            self.assertEqual(
+                {r["nic"]: r["failed"] for r in shard_rows}, {"E830": 2, "E835": 1}
+            )
 
     @unittest.skipIf(sys.platform == "win32", "The shell test uses a POSIX stub")
     def test_combine_all_uploads_the_reports_of_a_failed_combine(self):

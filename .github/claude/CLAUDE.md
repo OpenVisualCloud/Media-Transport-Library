@@ -139,13 +139,13 @@ sudo ./build/tests/KahawaiTest --p_port 0000:c9:01.0 --r_port 0000:c9:01.1 \
   --gtest_filter='St20p*'
 sudo ./build/tests/KahawaiTest --port_list=0000:c9:01.0,0000:c9:01.1 \
   --gtest_filter='NoCtxTest.init_mode_pacing_*'   # execution mode checks (TSC/RL/PA/RSS)
-sudo -E .github/scripts/gtest.sh                 # thin wrapper around tests/integration_tests/runner/gtest_runner.py
+sudo -E .github/scripts/gtest.sh e810 --pr      # the PR job: VFs on 2 PFs, then KahawaiTest --nic=e810
 ```
 
 All compiled cases run by default (the legacy `--level`, `--pacing_way`, `--iova_mode`,
 and `--rss_mode` CLI flags were removed and replaced by self-contained `NoCtxTest.init_mode_*`
-cases). Use `tests/integration_tests/runner/gtest_runner.py` for full CI orchestration
-(port discovery, CPU isolation, retries, JUnit XML, and structured `results.jsonl`).
+cases). `KahawaiTest --nic=<card>` runs the cases that the card must pass, each on its
+setup (`tests/integration_tests/harness/cards.hpp`). `--list_plan` shows the plan.
 
 **Acceptance (`tests/acceptance/`, pytest, root, SSH-to-localhost)** — E2E through RxTxApp /
 FFmpeg / GStreamer; does not call the C API:

@@ -1249,8 +1249,8 @@ def run_noctx_tests(
     Each NoCtxTest case is run in its own KahawaiTest process because DPDK EAL
     cannot be re-initialised within a single process. The tool enumerates the
     test names that match `gtest_filter` via `--gtest_list_tests` and then
-    invokes one process per test, sleeping `cooldown_seconds` between them
-    (mirrors tests/integration_tests/runner/gtest_runner.py --profile '^noctx$').
+    invokes one process per test, as KahawaiTest does, sleeping
+    `cooldown_seconds` between them.
 
     All 4 ports are required — this is the full-suite run and a handful of
     tests exercise redundant (4-port) sessions; requiring fewer here would let
@@ -1417,8 +1417,8 @@ def run_noctx_pf_tests(
     cooldown_seconds: int = 10,
 ) -> str:
     """
-    Run the NoCtxTest cases that require PF ports (mirrors
-    tests/integration_tests/runner/gtest_runner.py --profile '^noctx_pf$').
+    Run the NoCtxTest cases that require PF ports (as
+    KahawaiTest --port_list=<PF0>,<PF1> --gtest_filter='NoCtxTest.*_pf_*').
 
     Tests named with a `_pf_` infix (e.g. TSN/launch-time-pacing) require a PF
     port — that offload is not advertised by VF drivers — so `run_noctx_tests`

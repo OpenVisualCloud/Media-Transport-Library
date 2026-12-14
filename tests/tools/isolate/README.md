@@ -1,9 +1,8 @@
 # CPU isolation wrapper
 
 `isolate.sh [--] <command...>` runs one command at nice −20 inside a cgroup v2
-cpuset partition that exists only while the command runs. The integration runner
-(`tests/integration_tests/runner/gtest_runner.py`) uses it for the strict NoCtx
-cases in `NOCTX_ISO`,
+cpuset partition that exists only while the command runs. `KahawaiTest --nic`
+uses it (`MTL_ISOLATE_SH`) for the NoCtx cases that need `isolated_cpus`,
 and acceptance tests sensitive to CPU stalls for RxTxApp (`cpu_isolation="require"`).
 Background on static and dynamic CPU isolation: [doc/performance/isolation.md](../../../doc/performance/isolation.md).
 
@@ -20,7 +19,7 @@ If the partition is unavailable, `try` prints one `WARNING` with the reason and
 runs the command unconfined; `require` prints `isolate.sh: ERROR ... (<why>)`
 and exits without running it: 3 when another wrapper holds the lock, else 1.
 Usage errors exit 2. Otherwise the command's exit status is the
-wrapper's. CI (`.github/scripts/gtest.sh`) runs NoCtx with `MTL_ISOLATE=require`.
+wrapper's. `KahawaiTest --nic` sets `MTL_ISOLATE=require` when the caller did not set it.
 
 ## Requirements
 
@@ -77,9 +76,8 @@ restores the saved settings. If the wrapper is SIGKILLed, a watcher in its own
 session does this, so a kill of the wrapper's session or process group does not
 reach it, and it ignores SIGPIPE in case its stderr pipe is already gone. If
 both die, the next wrapper or `isolate.sh --sweep` (root) does; it exits 1 if
-a partition is left, 3 if the lock is held. `.github/scripts/gtest.sh` sweeps
-before and after the NoCtx run, the acceptance suite at session start, and
-`task cleanup` at the start of each CI test job. `/run` is
+a partition is left, 3 if the lock is held. The acceptance suite sweeps at
+session start, and `task cleanup` at the start of each CI test job. `/run` is
 tmpfs, so a reboot also resets the settings. Wrappers and sweeps serialize on
 `flock /run/mtl-isolate.lock` (a wrapper waits 10 s, then gives up), and remove
 the stale `mtl-isolate-*` cgroups of dead wrappers.

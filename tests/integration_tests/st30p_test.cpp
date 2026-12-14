@@ -633,6 +633,7 @@ MTL_MARK(St30p, redundant_stats, "st30p_tx,st30p_rx", "ST30P_BASE,REDUNDANT",
          "stats,wire_counters",
          "Loop back a redundant 4-port st30p PCM24 48k 2ch session and verify balanced "
          "P/R port stats with zero corrupted frames.");
+MTL_NEEDS(St30p, redundant_stats, "cross_pf_quad");
 TEST(St30p, redundant_stats) {
   auto ctx = st_test_ctx();
   MTL_TEST_REQUIRE_PORTS(ctx, 4);

@@ -19,27 +19,39 @@ from report_generators.html_generator import (
 from report_generators.parsers import gtest_support_matrix, parse_gtest_log
 
 
+def write_gtest_json(path, rows):
+    """Write one GoogleTest JSON file of KahawaiTest: rows of (case, result, message, props)."""
+    suites = {}
+    for case, result, message, props in rows:
+        suite, name = case.split(".", 1)
+        skipped = result in ("skipped", "n/a")
+        tc = {"name": name, "classname": suite, "status": "RUN", "time": "0.001s"}
+        tc["result"] = "SKIPPED" if skipped else "COMPLETED"
+        tc.update(props)
+        if result == "failed":
+            tc["failures"] = [{"failure": message, "type": ""}]
+        if skipped:
+            tc["mtl_skip"] = message
+        suites.setdefault(suite, []).append(tc)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    doc = {"testsuites": [{"name": s, "testsuite": t} for s, t in suites.items()]}
+    path.write_text(json.dumps(doc), encoding="utf-8")
+
+
 def _gtest(nic, *rows):
-    """Parse one shard of results.jsonl rows (case, result, needs, profile)."""
-    recs = [
-        {
-            "case": case,
-            "profile": profile,
-            "nic": nic,
-            "host": "h",
-            "result": result,
-            "duration_ms": 1.0,
-            "message": (
-                f"x.cpp:1\nn/a: needs {needs or 'dma'}" if result == "n/a" else ""
-            ),
-            "marks": {"mtl_needs": needs},
-        }
-        for case, result, needs, profile in rows
-    ]
+    """Parse the artifact of one NIC: rows of (case, result, needs, setup)."""
     with tempfile.TemporaryDirectory() as td:
-        p = Path(td) / f"nightly-gtest-report-{nic.lower()}.jsonl"
-        p.write_text("".join(json.dumps(r) + "\n" for r in recs), encoding="utf-8")
-        return parse_gtest_log(p)
+        art = Path(td) / f"nightly-gtest-report-{nic.lower()}"
+        for i, (case, result, needs, setup) in enumerate(rows):
+            msg = f"n/a: needs {needs or 'dma'}: x" if result == "n/a" else ""
+            write_gtest_json(
+                art / f"gtest.{i + 1}.{setup}.json",
+                [(case, result, msg, {"mtl_needs": needs})],
+            )
+        (art / "gtest.log").write_text(
+            "Runner: Linux h 6.8.0 x86_64\n", encoding="utf-8"
+        )
+        return parse_gtest_log(art)
 
 
 class RegressionSectionTest(unittest.TestCase):
@@ -99,31 +111,34 @@ class RegressionSectionTest(unittest.TestCase):
         self.assertIn("[p1] st2110_20.&lt;process&gt;", status_html)
         self.assertNotIn("<process>", status_html)
 
-    def test_parse_gtest_jsonl_preserves_full_log_and_profile(self):
+    def test_parse_gtest_json_preserves_full_log_and_setup(self):
         long_msg = "line\n" * 200
         with tempfile.TemporaryDirectory() as td:
-            p = Path(td) / "nightly-gtest-report-e810.jsonl"
-            p.write_text(
-                json.dumps(
-                    {
-                        "case": "St20p.digest_1080p_s1",
-                        "profile": "st2110_20p",
-                        "nic": "E810",
-                        "host": "mtl-runner-1",
-                        "result": "failed",
-                        "duration_ms": 1234.0,
-                        "message": long_msg,
-                    }
-                )
-                + "\n",
-                encoding="utf-8",
+            art = Path(td) / "nightly-gtest-report-e810"
+            rows = [("St20p.digest_1080p_s1", "failed", long_msg, {})]
+            write_gtest_json(art / "gtest.1.vf_pair.json", rows)
+            (art / "gtest.log").write_text(
+                "Runner: Linux mtl-runner-1 6.8.0 x86_64\n", encoding="utf-8"
             )
-            suites = parse_gtest_log(p)
+            suites = parse_gtest_log(art)
         self.assertEqual(len(suites), 1)
+        self.assertEqual(suites[0]["runner"], "mtl-runner-1")
         tc = suites[0]["test_cases"][0]
-        self.assertEqual(tc["profile"], "st2110_20p")
+        self.assertEqual(tc["profile"], "vf_pair")
         self.assertEqual(tc["result"], "FAILED")
         self.assertEqual(tc["log"], long_msg)
+
+    def test_a_case_that_skips_with_n_a_is_n_a(self):
+        with tempfile.TemporaryDirectory() as td:
+            art = Path(td) / "nightly-gtest-report-e810"
+            rows = [
+                ("NoCtxTest.a", "n/a", "n/a: needs hdr_split: x", {}),
+                ("NoCtxTest.b", "skipped", "no peer", {}),
+            ]
+            write_gtest_json(art / "gtest.4.cross_pf_quad.json", rows)
+            suites = parse_gtest_log(art)
+        got = {tc["test_name"]: tc["result"] for tc in suites[0]["test_cases"]}
+        self.assertEqual(got, {"NoCtxTest.a": "N/A", "NoCtxTest.b": "SKIPPED"})
 
 
 class NotApplicableTest(unittest.TestCase):
@@ -168,9 +183,9 @@ class SupportMatrixTest(unittest.TestCase):
         ) + _gtest(
             "E830",
             ("S.a", "passed", "", "p"),
-            ("S.b", "not_run", "", "p"),
+            ("S.b", "failed", "", "p"),
             ("N.pf", "passed", "pf_pair,launch_time", "noctx_pf"),
-            ("S.e", "flaky", "", "p"),
+            ("S.e", "passed", "", "p"),
         )
         labels, rows = gtest_support_matrix(data)
         self.assertEqual(labels, ["E810", "E830"])
@@ -180,7 +195,7 @@ class SupportMatrixTest(unittest.TestCase):
             {
                 "N.pf": ("pf_pair,launch_time", {"E810": "N/A", "E830": "PASS"}),
                 "S.a": ("", {"E810": "PASS", "E830": "PASS"}),
-                "S.b": ("", {"E810": "FAIL", "E830": "NOT RUN"}),
+                "S.b": ("", {"E810": "FAIL", "E830": "FAIL"}),
                 "S.c": ("", {"E810": "SKIP"}),
                 "S.e": ("", {"E830": "PASS"}),
             },
@@ -192,7 +207,6 @@ class SupportMatrixTest(unittest.TestCase):
             (("passed", "failed"), "FAIL"),
             (("skipped", "passed"), "PASS"),
             (("n/a", "skipped"), "SKIP"),
-            (("passed", "not_run"), "NOT RUN"),
         ):
             with self.subTest(results=results):
                 data = _gtest(

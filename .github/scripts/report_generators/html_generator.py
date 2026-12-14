@@ -73,7 +73,6 @@ _RESULT_CLASSES = {
     "SKIPPED": "result-skipped",
     "SKIP": "result-skipped",
     "N/A": "result-na",
-    "NOT RUN": "result-notrun",
 }
 
 _APPLICATION_RE = re.compile(r"\|application\s*=\s*(\w+)\|")
@@ -963,7 +962,6 @@ def _get_html_template():
         .result-failed  {{ background: #fce8e6; color: #a50e0e; font-weight: 500; }}
         .result-skipped {{ background: #fef7e0; color: #7c6900; }}
         .result-na      {{ background: #eef1f4; color: #5f6368; }}
-        .result-notrun  {{ background: #fce8e6; color: #a50e0e; }}
         .category-pill {{
             display: inline-block; background: #e8f0fe; color: #1a73e8;
             padding: 3px 14px; border-radius: 14px; cursor: pointer;

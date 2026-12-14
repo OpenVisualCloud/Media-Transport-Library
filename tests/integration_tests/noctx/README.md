@@ -17,51 +17,31 @@ no `--no_ctx_tests` flag is needed (accepted as a deprecated no-op alias).
 When a single `NoCtxTest` case is selected, `KahawaiTest` skips global
 `mtl_init()` and runs that case directly. Because DPDK EAL cannot initialize
 twice in one process, selecting multiple `NoCtxTest` cases or mixing shared and
-`NoCtxTest` suites automatically spawns one clean child process per phase and
-merges JUnit XML output when `--gtest_output=xml:...` is set.
-
-| Runner | Selects | Ports |
-|---|---|---|
-| `tests/integration_tests/runner/gtest_runner.py --profile '^noctx$'` | `NoCtxTest.*`, excluding `*_pf_*`, `init_mode_*`, `st20p_rl_*`, and `st20p_redundant_1080p59_s8_equal_vrx_margin` | 4 VF ports (`--ports` or auto-discovered) |
-| `tests/integration_tests/runner/gtest_runner.py --profile '^noctx_rl$'` | `NoCtxTest.st20p_rl_*` and `NoCtxTest.st20p_redundant_1080p59_s8_equal_vrx_margin` | 4 VF ports (interleaved across 2 cabled PFs) |
-| `tests/integration_tests/runner/gtest_runner.py --profile '^noctx_pf$'` | `NoCtxTest.*_pf_*` | 2 PF ports (`BIND_PVFS=...`) |
+`NoCtxTest` suites automatically spawns one clean child process per phase.
+`--gtest_output=json:<dir>/gtest.json` gives one file per process:
+`gtest.<n>.<setup>.json`.
 
 ```bash
-python3 tests/integration_tests/runner/gtest_runner.py --profile '^noctx$'
-python3 tests/integration_tests/runner/gtest_runner.py --group init_modes --ports 0000:4b:01.0,0000:4b:01.1
-BIND_PVFS=0000:31:00.0,0000:31:00.1 python3 tests/integration_tests/runner/gtest_runner.py --profile '^noctx_pf$'
-```
-
-`gtest_runner.py` enumerates cases with `--gtest_list_tests`, wraps strict
-timing cases in `tests/tools/isolate/isolate.sh`, and writes JUnit XML plus
-structured `results.jsonl`. One case or multiple cases by hand:
-
-```bash
+sudo -E .github/scripts/gtest.sh e810 --gtest_filter='NoCtxTest.*'   # as CI
 sudo ./build/tests/KahawaiTest \
   --port_list=0000:xx:xx.x,0000:yy:yy.y --gtest_filter=NoCtxTest.st20p_user_pacing
+sudo -E .github/scripts/gtest.sh e830_pf   # the *_pf_* cases: it binds the 2 PFs to vfio-pci
 ```
 
-**Tiers.** `--tier smoke` (`pr` is the old name) runs only `tx_queue_cnt_24` of
-the NoCtx cases, then `init_mode_*` cases as extras of the `GTEST_TIME_BUDGET_S`
-time budget, but not `init_mode_pacing_tsc*` and `init_mode_pacing_be*`: an RL
-case before them can leave the PF shaped. `--tier nightly` runs each profile.
+**Card runs.** `KahawaiTest --nic=<card>` runs the cases that the card must pass
+(`tests/integration_tests/harness/cards.hpp`): each NoCtxTest case in a new
+process with a 2100 s limit, in series. A NoCtxTest case runs on `cross_pf_quad`
+(`A0,B0,A1,B1`) unless its `MTL_NEEDS()` names another setup. `--pr` leaves
+out the special setups (`cross_pf_quad`, `pf_pair`, `kernel_lo`,
+`isolated_cpus`): of the NoCtx cases only `tx_queue_cnt_24` runs, on `vf_pair`.
+The nightly runs them all. `--list_plan` shows what a run does with each case.
 
-**Needs and n/a.** `MTL_NEEDS()` gives the host capabilities of a case that the
-case cannot check itself: `pf_pair,launch_time` for the `*_pf_*` cases and
-`ports:4,bw_mbps:50000` for `st20p_redundant_1080p59_s8_equal_vrx_margin`.
-`gtest_runner.py` does not run a case on a host without them and records it as
-`n/a`. A case that skips with `MTL_TEST_NA()` (`n/a: needs <cap>: <detail>`) is
-also `n/a`, not skipped.
-
-**Label gates.** With `MTL_NIC_LABEL` (CI), the runner stops before the first
-case when the host does not have a capability of the label contract
-(`LABEL_CONTRACT` in `runner/caps.py`). After the run, it fails for a case whose
-needs are in the contract but that did not pass or fail, and for an `n/a` of a
-capability of the contract.
-
-**Features.** `--feature` (`GTEST_FEATURE`) runs only the cases with a matching
-`MTL_MARK` feature tag. The `rl_pacing` PR job runs the two `noctx_rl` cases with
-`--feature RL_WIRE`.
+**Needs and n/a.** `MTL_NEEDS()` gives the needs of a case that the case cannot
+check itself: `pf_pair,launch_time` for the `*_pf_*` cases, `isolated_cpus` for
+the 16 CPU-timed cases. `--nic` leaves out a case whose needs the card does not
+have. Only the `e830_pf` tag has `pf_pair`: the nightly e830 job runs it after the
+VF cases, on the 2 PFs of the card. A case that skips with `MTL_TEST_NA()`
+(`n/a: needs <cap>: <detail>`) fails instead with `--nic` when the card has `cap`.
 
 Code layout: `core/` holds the `NoCtxTest` fixture, the fake PTP clock and the
 `FrameTestStrategy` base; `handlers/` creates the TX/RX pipeline sessions and
@@ -83,7 +63,7 @@ redundant tests map sessions to ports by index.
 | `st30p_user_pacing` | An exclusive CPU partition: its own cgroup's `cpuset.cpus.partition` reads `isolated`. Checked after the strict topology, which may SKIP or FAIL the case first | FAIL, never SKIP |
 | `st20p_redundant_latency_drops_even_odd`, `st30p_redundant_latency*` | 4 ports | SKIP, FAIL with `NOCTX_REQUIRE_STRICT=1` |
 | `st20p_redundant_latency_drops_even_odd` | `MTL_SIMULATE_PACKET_DROPS` build (`./build.sh debug` / `debugonly`) | SKIP |
-| `*_pf_*` (TSN launch-time pacing) | E830 PF ports (`gtest_runner.py --profile '^noctx_pf$'`); `MTL_NEEDS` `pf_pair,launch_time` | `n/a` from the runner. With no PF ports (no `BIND_PVFS`) each case is `not_run`, which fails the coverage gate of the e830 label. Run by hand elsewhere: fails or hangs |
+| `*_pf_*` (TSN launch-time pacing) | E830 PF ports (`gtest.sh e830_pf`); `MTL_NEEDS` `pf_pair,launch_time` | Left out by each tag but `e830_pf`. On other PFs: fails |
 
 `strictPacingTopologyError()` resolves both BDFs to their PF through sysfs
 `physfn`. The RX PF must stay bound to its kernel driver so that
@@ -93,17 +73,14 @@ VFs of one PF are switched inside the NIC and get no RX timestamp, so on a host
 with two cabled ports interleave the VFs: `TEST_PORT_1=<PF0 VF0>`,
 `TEST_PORT_2=<PF1 VF0>`, `TEST_PORT_3=<PF0 VF1>`, `TEST_PORT_4=<PF1 VF1>`.
 
-**CI.** When no PF has four VFs on vfio-pci, `gtest_runner.py` creates six on a PF
-with link up and two on its sibling port, and removes them at exit. For the NoCtx run,
-`gtest_runner.py` interleaves them as above, for example
+**CI.** `.github/scripts/gtest.sh` gives two PFs of the card 2 VFs each when they
+have none, and passes them interleaved as above, for example
 `15:01.0,15:11.0,15:01.1,15:11.1` on an E830 with PFs `15:00.0` and `15:00.1`.
-Without VFs on the other port it passes the four VFs of one PF that the other
-suites use. It sets `NOCTX_REQUIRE_STRICT=1`, so there the strict tests fail
+`KahawaiTest --nic` sets `NOCTX_REQUIRE_STRICT=1`, so there the strict tests fail
 instead of skipping, and `MTL_ISOLATE=require`, so the isolated cases also fail
-without an exclusive CPU partition. Its `noctx_rl` profile runs the `st20p_rl_*`
-cells and the VRX margin case, which `noctx` leaves out, and retries them only
-after an attempt whose every failure is `RL_INVALID`; a pull request that touches
-the RL pacing paths runs it on an E810 runner.
+without an exclusive CPU partition. The nightly runs the `st20p_rl_*` cells and
+the VRX margin case on each card. A pull request that touches the RL pacing paths
+runs them on an E810 runner.
 
 
 **Policy.** A SKIP means the host cannot measure wire timing, never that pacing
@@ -121,10 +98,10 @@ any isolation level and may fail their timing checks.
 context, as NIC RX timestamps are the pacing oracle. It also clears
 `MTL_FLAG_CNI_TASKLET` and sets `MTL_FLAG_RX_SEPARATE_VIDEO_LCORE`: the TX
 tasklet launches each frame in software, so the CNI and RX video tasklets stay
-off its scheduler. `gtest_runner.py` wraps isolated cases in
+off its scheduler. `KahawaiTest --nic` runs each `isolated_cpus` case in
 [tests/tools/isolate/isolate.sh](../../tools/isolate/README.md) with
-`MTL_ISOLATE=require` in CI, giving CPUs on the TX ports' NUMA
-nodes (`initStrictPacingContext()` sets `MTL_FLAG_ALLOW_ACROSS_NUMA_CORE` for RX).
+`MTL_ISOLATE=require`, giving CPUs on the NUMA nodes of the A (TX) ports
+(`initStrictPacingContext()` sets `MTL_FLAG_ALLOW_ACROSS_NUMA_CORE` for RX).
 
 ## Timing model
 
@@ -315,9 +292,9 @@ VRX margin case is the compliant load, which must raise no RL line:
   packets or buffers, the TX app had no frame ready (`stat_user_busy`), the TX link
   is slower than the load or unknown (both legs count on one PF), or a TX session create
   failure cut the ramp short. That last one comes with the create's own untagged
-  failure, so its attempt is never retried. A leg that lost packets is not also held to
-  every frame of the window, so a loss alone fails on `RL_INVALID` lines only and is
-  retried. The VRX margin case fails those as hard checks, without the `RL_INVALID` tag.
+  failure. A leg that lost packets is not also held to every frame of the window, so
+  a loss alone fails on `RL_INVALID` lines only. The VRX margin case fails those as
+  hard checks, without the `RL_INVALID` tag.
 
 Each case prints one `RL_TREND {json}` line: the host, worst `vrx_min`, sessions per
 scheduler, and per port each group's frames, minimum, p1, median and frames below 1 and
@@ -390,7 +367,7 @@ legs, so it needs an exclusive partition.
 | Elapsed error jumps by ~2^32 ns (≈4.29 s), or "NIC RX timestamp moved backwards" | The iavf vector RX path dropped a descriptor timestamp and corrupted the 32→64-bit extension. Check the `nb_rx_desc` workaround in `dev_config_port()` is active (KB §7) |
 | `TX_VIDEO_SESSION(...): transmitter mismatch troffset N` next to a late frame | The tasklet stalled over the RL warm-up window, so no pads were sent (`stat_trans_troffset_mismatch`). Look for a busy or shared lcore |
 | `st30p_user_pacing` fails on a single late buffer | Kernel housekeeping or preemption of the TSC-paced audio scheduler. Check the case ran in an exclusive partition, and the work listed under [CPU isolation limits](../../tools/isolate/README.md#limits) that needs boot parameters |
-| `st30p_user_pacing ... needs an exclusive CPU partition` | Not run under `tests/tools/isolate/isolate.sh` with an exclusive partition (use `gtest_runner.py --profile '^noctx$'`); see the wrapper's `WARNING` |
+| `st30p_user_pacing ... needs an exclusive CPU partition` | Not run under `tests/tools/isolate/isolate.sh` with an exclusive partition (use `KahawaiTest --nic`); see the wrapper's `WARNING` |
 | `st30p_redundant_latency*` RX buffers short of TX; message shows `stat_slot_get_frame_fail` | Back-pressure: the RX consumer did not return buffers and the session refused packets |
 | Error of about `T` from some frame on | A frame was lost or a slot skipped, so `idx_rx` no longer matches the TX index. Check `stat_epoch_drop` and RX loss |
 | `frames timed with software RX times` | The RX port delivers no NIC RX timestamps and the parser used software times (`MTL_FLAG_ENABLE_HW_TIMESTAMP` is dropped silently when the port lacks the offload) |

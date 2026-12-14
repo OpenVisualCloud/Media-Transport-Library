@@ -97,54 +97,44 @@ def _missing_shard_suite(shard_label, reason):
 
 
 def collect_gtest_reports(gtest_dir, expected_shards=None):
-    """Collect and parse gtest JSONL (preferred) or legacy log files.
+    """Collect and parse each gtest artifact directory, nightly-gtest-report-<nic>.
 
     Fails closed by recording synthetic FAILED shard entries when any discovered
     artifact is empty or when an expected shard artifact is missing.
     """
     gtest_data = []
     shard_errors = []
-    gdir = Path(gtest_dir)
-    jsonl_files = sorted(gdir.glob("*.jsonl"))
-    seen_stems = {p.stem for p in jsonl_files}
-    log_files = [p for p in sorted(gdir.glob("*.log")) if p.stem not in seen_stems]
-    gtest_logs = jsonl_files + log_files
-
-    if not gtest_logs:
-        print(f"Warning: No gtest log files found in {gtest_dir}")
-
-    print(f"Found {len(gtest_logs)} gtest logs")
-    non_empty_stems = set()
-    for log_file in gtest_logs:
+    artifacts = [
+        p for p in sorted(Path(gtest_dir).glob("nightly-gtest-report-*")) if p.is_dir()
+    ]
+    if not artifacts:
+        print(f"Warning: No gtest artifacts found in {gtest_dir}")
+    print(f"Found {len(artifacts)} gtest artifacts")
+    non_empty = set()
+    for art in artifacts:
+        shard = art.name.removeprefix("nightly-gtest-report-")
         try:
-            results = parse_gtest_log(log_file)
-            if not results:
-                msg = f"Empty or unparseable gtest artifact: {log_file.name}"
-                print(f"Error: {msg}")
-                shard_errors.append(msg)
-                shard_label = log_file.stem.removeprefix("nightly-gtest-report-")
-                gtest_data.append(_missing_shard_suite(shard_label, msg))
-            else:
-                non_empty_stems.add(log_file.stem)
-                gtest_data.extend(results)
+            results = parse_gtest_log(art)
+            msg = f"Empty or unparseable gtest artifact: {art.name}"
         except Exception as e:
-            msg = f"Error parsing {log_file.name}: {e}"
-            print(msg)
+            results, msg = [], f"Error parsing {art.name}: {e}"
+        if results:
+            non_empty.add(shard)
+            gtest_data.extend(results)
+        else:
+            print(f"Error: {msg}")
             shard_errors.append(msg)
-            shard_label = log_file.stem.removeprefix("nightly-gtest-report-")
-            gtest_data.append(_missing_shard_suite(shard_label, msg))
+            gtest_data.append(_missing_shard_suite(shard, msg))
 
-    if expected_shards:
-        for shard in expected_shards:
-            expected_stem = f"nightly-gtest-report-{shard}"
-            if expected_stem not in non_empty_stems:
-                msg = f"Missing expected gtest shard artifact: {expected_stem}"
-                print(f"Error: {msg}")
-                shard_errors.append(msg)
-                gtest_data.append(_missing_shard_suite(shard, msg))
+    for shard in expected_shards or ():
+        if shard not in non_empty:
+            msg = f"Missing expected gtest shard artifact: nightly-gtest-report-{shard}"
+            print(f"Error: {msg}")
+            shard_errors.append(msg)
+            gtest_data.append(_missing_shard_suite(shard, msg))
 
     merged = _merge_gtest_suites(gtest_data)
-    print(f"Parsed {len(gtest_logs)} gtest logs into {len(merged)} suite rows")
+    print(f"Parsed {len(artifacts)} gtest artifacts into {len(merged)} suite rows")
     return merged, shard_errors
 
 

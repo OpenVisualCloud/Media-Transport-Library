@@ -27,7 +27,6 @@ tasks:
     desc: Kill stale test processes, release isolated CPUs and undo perf-compare's units and L3 partitions on this host
     cmds:
       - sudo killall -SIGKILL gtest.sh KahawaiTest ffmpeg gst-launch-1.0 RxTxApp RxTxApp_main || true
-      - sudo pkill -9 -f gtest_runner.py || true
       - sudo killall -SIGINT pytest MtlManager phc2sys ptp4l netsniff-ng || true
       - sleep 2
       - sudo {{.TASKFILE_DIR}}/tests/tools/isolate/isolate.sh --sweep
@@ -245,9 +244,9 @@ tasks:
       - cargo audit -f rust/Cargo.lock
 
   ci:gtest-nightly:
-    desc: Run the nightly bare-metal gtest harness
+    desc: 'Run the bare-metal gtest job of one card: task ci:gtest-nightly -- e810'
     cmds:
-      - sudo -E {{.TASKFILE_DIR}}/.github/scripts/gtest.sh
+      - sudo -E {{.TASKFILE_DIR}}/.github/scripts/gtest.sh {{.CLI_ARGS}}
 
   ci:rust-no-std:
     desc: Build the Rust no_std example with the repository's pinned Cargo dependency
@@ -326,14 +325,6 @@ tasks:
       - |
         if [[ -d ${REPORT_DIR:?} ]]; then
           {{.TASK_EXE}} ci:report -- flatten-pytest
-        fi
-
-  ci:flatten-gtest-if-present:
-    desc: Flatten downloaded baseline gtest reports when their directory exists
-    cmds:
-      - |
-        if [[ -d ${REPORT_DIR:?} ]]; then
-          {{.TASK_EXE}} ci:report -- flatten-gtest
         fi
 
   ci:run-metadata:

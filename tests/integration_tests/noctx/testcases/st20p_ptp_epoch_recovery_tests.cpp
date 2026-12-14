@@ -183,13 +183,12 @@ int CollectPacingSpanRatios(NoCtxTest::St20pHandlerBundle& bundle, double trs_ns
  * Plan:      run 6 s against the clock 3 s ahead, then step it back to real time.
  * Expect:    1. every TX stats query == 0
  *            2. stat_epoch_onward stops growing within three 1 s polls
- * Skip/Fail: _pf_tsn needs E830 PF ports (gtest_runner.py --profile '^noctx_pf$');
+ * Skip/Fail: _pf_tsn needs E830 PF ports (KahawaiTest --port_list=<PF0>,<PF1>);
  *            fails or hangs elsewhere.
  *
  * TSN pacing (launch-time offload) is only advertised by PF drivers; this
  * test requires the noctx port pair to be bound as PF, not VF. The "_pf_"
- * infix lets gtest_runner.py select/exclude it with a plain gtest_filter
- * wildcard instead of parsing the test source.
+ * infix lets a plain gtest_filter wildcard select or exclude it.
  *
  * TSN launch-time-pacing offload has only been validated on Intel E830 (PCI
  * device 0x12d2); other NICs may not advertise it or may behave differently.
@@ -227,7 +226,7 @@ TEST_F(NoCtxTest, st20p_tx_epoch_onward_recovers_after_ptp_step_tsc_pacing) {
  *            2. >= kMinUsableFrames (15) frames with timing-parser coverage
  *            3. >= 80 % of span ratios (ipt_avg / trs) in [0.5, 1.5]
  *            4. median span ratio in [0.7, 1.3]
- * Skip/Fail: E830 PF ports (gtest_runner.py --profile '^noctx_pf$'); fails or hangs
+ * Skip/Fail: E830 PF ports (KahawaiTest --port_list=<PF0>,<PF1>); fails or hangs
  *            elsewhere.
  *
  * Smoke-test: does TSN launch-time pacing actually spread packets across the

@@ -11,7 +11,7 @@ name: nightly
 
 run-name: >-
   ${{ (inputs.branch == '' && inputs.gtest && inputs.pytest && inputs.fuzz &&
-  inputs.unit && inputs.code_scan &&
+  inputs.unit && inputs.code_scan && inputs.gtest_filter == '' &&
   inputs.pytest_dir == '' && inputs.pytest_filter == '') &&
   format('nightly {0}', github.ref_name) ||
   format('nightly {0} (custom inputs)', inputs.branch || github.ref_name) }}
@@ -27,6 +27,10 @@ on:
         description: 'Run gtest on each NIC'
         type: boolean
         default: true
+      gtest_filter:
+        description: 'A gtest filter that narrows the cases of each NIC, for example Dma* (empty = all)'
+        required: false
+        type: string
       pytest:
         description: 'Run pytest on each NIC'
         type: boolean
@@ -105,12 +109,12 @@ jobs:
         id: build
         uses: ./.github/actions/build-artifacts
 
-  # ── gtest on each NIC, sharded by gtest_runner.py groups ──
+  # ── gtest on each NIC ──
   run-gtest:
     needs: build
     if: ${{ inputs.gtest }}
     concurrency:
-      group: gtest-${{ github.workflow }}-${{ github.ref }}-${{ matrix.nic }}-${{ matrix.group }}
+      group: gtest-${{ github.workflow }}-${{ github.ref }}-${{ matrix.nic }}
       cancel-in-progress: true
     strategy:
       matrix:
@@ -118,10 +122,14 @@ jobs:
           - e810
           - e830
           - e835
-        group: [pr_core, core_misc, init_modes, noctx]
+        # The PF setup phase of a card: the tag runs on the same runner after
+        # the VF cases, until it has runners of its own.
+        include:
+          - nic: e830
+            pf_nic: e830_pf
       fail-fast: false
     runs-on: ${{ matrix.nic }}
-    timeout-minutes: 180
+    timeout-minutes: 300
     steps:
       - name: 'preparation: Harden Runner'
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -159,11 +167,21 @@ jobs:
           build_outputs: ${{ toJSON(needs.build.outputs) }}
 
       - name: 'execution: Run the nightly gtest'
+        id: gtest
         uses: ./.github/actions/run-gtest
         with:
           nic: ${{ matrix.nic }}
           nightly: 'true'
-          gtest_group: ${{ matrix.group }}
+          gtest_filter: ${{ inputs.gtest_filter }}
+
+      # Also after a failed case of the VF phase: each phase has its own report.
+      - name: 'execution: Run the nightly gtest on the PFs'
+        if: ${{ !cancelled() && matrix.pf_nic && steps.gtest.outcome != 'skipped' }}
+        uses: ./.github/actions/run-gtest
+        with:
+          nic: ${{ matrix.pf_nic }}
+          nightly: 'true'
+          gtest_filter: ${{ inputs.gtest_filter }}
 
   # ── pytest on each NIC and each directory of tests/single ──
   run-pytest:
@@ -354,9 +372,6 @@ jobs:
           REPORT_DIR: pytest-reports
         run: task ci:report -- flatten-pytest
 
-      - name: Flatten gtest report structure
-        run: task ci:report -- flatten-gtest
-
       - name: Download system info artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
@@ -395,12 +410,6 @@ jobs:
         env:
           REPORT_DIR: baseline-pytest-reports
         run: task ci:flatten-pytest-if-present
-
-      - name: Flatten baseline gtest report structure
-        if: steps.baseline.outputs.baseline_gtest_run_id != ''
-        env:
-          REPORT_DIR: baseline-gtest-reports
-        run: task ci:flatten-gtest-if-present
 
       - name: Get baseline pytest run metadata
         id: baseline-pytest-metadata
@@ -449,8 +458,7 @@ jobs:
           BASELINE_GTEST_RUN_NUMBER: ${{ steps.baseline-gtest-metadata.outputs.run_number }}
           BASELINE_GTEST_BRANCH: ${{ steps.baseline-gtest-metadata.outputs.branch }}
           BASELINE_GTEST_RUN_URL: ${{ steps.baseline-gtest-metadata.outputs.run_url }}
-          EXPECTED_GTEST_SHARDS: >-
-            e810-pr_core,e810-core_misc,e810-init_modes,e810-noctx,e830-pr_core,e830-core_misc,e830-init_modes,e830-noctx,e835-pr_core,e835-core_misc,e835-init_modes,e835-noctx
+          EXPECTED_GTEST_SHARDS: e810,e830,e830_pf,e835
         run: task ci:report -- combine-all
 
       - name: Upload combined HTML report
