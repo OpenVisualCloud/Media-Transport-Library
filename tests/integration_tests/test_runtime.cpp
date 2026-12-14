@@ -510,13 +510,17 @@ int run_processes(struct st_tests_context* ctx,
     bool isolated = false, own = false;
   };
   std::vector<Phase> phases;
+  /* One process for each suite: a port has MT_MAX_RL_ITEMS (128) RL shapers in a
+   * process, and the 288 vf_pair cases in one process used them all on e830. */
   for (const char* setup :
        {"given", "vf_pair", "cross_pf_quad", "pf_pair", "kernel_lo"}) {
-    Phase shared{"shared cases", setup, {}, false, false};
-    for (const auto& d : plan)
-      if ((card ? d.setup : "given") == setup && d.suite != "NoCtxTest")
-        shared.cases.push_back(d.name);
-    if (!shared.cases.empty()) phases.push_back(shared);
+    for (const auto& d : plan) {
+      if ((card ? d.setup : "given") != setup || d.suite == "NoCtxTest") continue;
+      if (phases.empty() || phases.back().label != d.suite ||
+          phases.back().setup != setup)
+        phases.push_back({d.suite, setup, {}, false, false});
+      phases.back().cases.push_back(d.name);
+    }
   }
   for (const auto& d : plan)
     if (d.suite == "NoCtxTest")
