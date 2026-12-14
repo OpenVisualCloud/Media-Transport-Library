@@ -40,3 +40,46 @@ TEST_F(MtDevSetTxBpsTest, FailedCommitIsReturned) {
 
   EXPECT_EQ(ut_dev_set_tx_bps(ctx_, kQueue, kSecondBytesPerSec), kCommitError);
 }
+
+/* as mt_dev_get_tx_queue() does: a recovery calls it from a tasklet while another session
+ * may get or put a queue of the port */
+TEST_F(MtDevSetTxBpsTest, RateChangeEditsTheHierarchyUnderTheTxQueuesLock) {
+  ut_dev_set_pacing_port(ctx_, true, ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+
+  ASSERT_EQ(ut_dev_set_tx_bps(ctx_, kQueue, kFirstBytesPerSec), 0);
+
+  EXPECT_TRUE(ut_dev_tm_commit_queues_locked(ctx_));
+}
+
+class MtDevSetTxBpsNoShaperTest : public MtDevSetTxBpsTest,
+                                  public testing::WithParamInterface<bool> {
+ protected:
+  uint32_t QueueShaper() {
+    for (int i = 0; i < ut_dev_tm_node_count(ctx_); i++) {
+      ut_dev_tm_node node = ut_dev_tm_node_at(ctx_, i);
+      if (node.node_id == kQueue) return node.shaper_profile_id;
+    }
+    return 0;
+  }
+};
+
+/* the PMD and the PF apply a queue node without a shaper as no limit */
+TEST_P(MtDevSetTxBpsNoShaperTest, ZeroLinksTheQueueToNoShaper) {
+  ut_dev_set_pacing_port(ctx_, GetParam(), ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  ASSERT_EQ(ut_dev_set_tx_bps(ctx_, kQueue, kFirstBytesPerSec), 0);
+  const int commits = ut_dev_tm_commit_count(ctx_);
+
+  ASSERT_EQ(ut_dev_set_tx_bps(ctx_, kQueue, 0), 0);
+
+  EXPECT_EQ(QueueShaper(), ut_dev_tm_shaper_none());
+  EXPECT_EQ(ut_dev_tx_queue_rl_mapping(ctx_, kQueue), -1);
+  EXPECT_EQ(ut_dev_tx_queue_bps(ctx_, kQueue), 0u);
+  EXPECT_EQ(ut_dev_tm_commit_count(ctx_), commits + 1);
+}
+
+INSTANTIATE_TEST_SUITE_P(Drivers, MtDevSetTxBpsNoShaperTest, testing::Bool(),
+                         [](const testing::TestParamInfo<bool>& info) {
+                           return info.param ? "Iavf" : "IcePf";
+                         });

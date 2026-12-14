@@ -2064,7 +2064,11 @@ static int tv_recovery_requeue(struct mtl_main_impl* impl,
                                enum mtl_session_port s_port) {
   enum mtl_port port = mt_port_logic2phy(s->port_maps, s_port);
   uint64_t trained_bps = tv_queue_bps(s->queue[s_port]);
+  /* a queue an RL port left without a rate, as a training fallback does, stays so */
+  bool unshaped =
+      !trained_bps && mt_if(impl, port)->tx_pacing_way == ST21_TX_PACING_WAY_RL;
   struct mt_txq_flow flow;
+  int ret;
 
   mt_txq_fatal_error(s->queue[s_port]);
   mt_txq_put(s->queue[s_port]);
@@ -2074,12 +2078,20 @@ static int tv_recovery_requeue(struct mtl_main_impl* impl,
   flow.bytes_per_sec = tv_rl_bps(s);
   mt_pacing_train_bps_result_search(impl, port, flow.bytes_per_sec, &flow.bytes_per_sec);
   if (trained_bps) flow.bytes_per_sec = trained_bps;
+  if (unshaped) flow.bytes_per_sec = 0;
   mt_memcpy(&flow.dip_addr, &s->ops.dip_addr[s_port], MTL_IP_ADDR_LEN);
   flow.dst_port = s->ops.udp_port[s_port];
   s->queue[s_port] = mt_txq_get(impl, port, &flow);
   if (!s->queue[s_port]) {
     err("%s(%d,%d), get new txq fail\n", __func__, s_port, s->idx);
     return -EIO;
+  }
+  /* for 0 mt_txq_get() leaves the queue's rate: iavf's default or a last user's */
+  if (unshaped) {
+    ret = mt_txq_set_tx_bps(s->queue[s_port], 0);
+    if (ret < 0)
+      warn("%s(%d,%d), new queue keeps its rl rate %d, tsc may be capped\n", __func__,
+           s_port, s->idx, ret);
   }
   info("%s(%d,%d), new queue_id %u\n", __func__, s_port, s->idx,
        mt_txq_queue_id(s->queue[s_port]));

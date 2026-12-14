@@ -122,6 +122,54 @@ TEST_F(St20TxQueueRecoveryTest, RecoveryOfAQueueWithoutARateLooksItUp) {
   EXPECT_EQ(ut_txv_txq_get_bps(ctx_), kRetrainedBps);
 }
 
+/* a queue an RL port left unshaped, as a training fallback does, is replaced by one asked
+ * for no rate, which mt_txq_get() programs none on */
+TEST_F(St20TxQueueRecoveryTest, RecoveryOfAnUnshapedLegAsksForNoRate) {
+  ut_txv_recovery_set_tsc_on_rl_port(ctx_, kP);
+  ut_txv_recovery_set_queue_bps(ctx_, kP, 0);
+
+  ASSERT_EQ(ut_txv_recover(ctx_, kP), 0);
+
+  EXPECT_EQ(0u, ut_txv_txq_get_bps(ctx_));
+  EXPECT_EQ(0u, ut_txv_recovery_queue_bps(ctx_, kP));
+}
+
+/* the new queue may still carry the rate of its last user */
+TEST_F(St20TxQueueRecoveryTest,
+       RecoveryOfAnUnshapedLegClearsTheRateItsNewQueueWasLeftAt) {
+  constexpr uint64_t kLeftBps = 123456789;
+  ut_txv_recovery_set_tsc_on_rl_port(ctx_, kP);
+  ut_txv_recovery_set_queue_bps(ctx_, kP, 0);
+  ut_txv_recovery_set_left_bps(ctx_, kP, kLeftBps);
+
+  ASSERT_EQ(ut_txv_recover(ctx_, kP), 0);
+
+  EXPECT_EQ(0u, ut_txv_recovery_queue_bps(ctx_, kP));
+}
+
+/* A TSC leg of an RL port whose queue has a rate keeps it: an ST22 frame leg, which
+ * tv_init_hw() programs at tv_rl_bps() untrained, or the 2022-7 partner of a fallback,
+ * which keeps the rate it trained. */
+class St20TxQueueRecoveryRatedTscTest : public St20TxQueueRecoveryTest,
+                                        public ::testing::WithParamInterface<bool> {};
+
+TEST_P(St20TxQueueRecoveryRatedTscTest, RecoveryKeepsTheRate) {
+  constexpr uint64_t kTrainedBps = 300000000;
+  const uint64_t rate = GetParam() ? ut_txv_session_rl_bps(ctx_) : kTrainedBps;
+  ut_txv_recovery_set_tsc_on_rl_port(ctx_, kP);
+  ut_txv_recovery_set_queue_bps(ctx_, kP, rate);
+
+  ASSERT_EQ(ut_txv_recover(ctx_, kP), 0);
+
+  EXPECT_EQ(rate, ut_txv_txq_get_bps(ctx_));
+  EXPECT_EQ(rate, ut_txv_recovery_queue_bps(ctx_, kP));
+}
+
+INSTANTIATE_TEST_SUITE_P(Legs, St20TxQueueRecoveryRatedTscTest, ::testing::Bool(),
+                         [](const ::testing::TestParamInfo<bool>& info) {
+                           return info.param ? "St22FrameLeg" : "RedundantPartnerLeg";
+                         });
+
 /* the dropped pkts leave a seq gap that the RTCP ring of each leg would refuse */
 TEST_F(St20TxQueueRecoveryTest, RecoveryRestartsTheRtcpRingOfEachLeg) {
   ut_txv_set_rtcp_legs(ctx_);

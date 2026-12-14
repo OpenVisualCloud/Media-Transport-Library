@@ -336,7 +336,14 @@ static int tv_pacing_train(struct mtl_main_impl* impl, struct st_tx_video_sessio
   mt_sleep_us((unsigned int)((double)pad_pkts / pkts_per_sec * US_PER_S + 1));
 
   ret = tv_pacing_train_result(impl, s, s_port, &mix, pkts_per_sec, train_start_time);
-  if (ret > 0) return tv_pacing_train(impl, s, s_port);
+  if (ret <= 0) return ret;
+  enum mtl_port port = mt_port_logic2phy(s->port_maps, s_port);
+  uint64_t rl_bps = tv_rl_bps(s), retrain_bps = 0;
+  /* the rate's first result, which tv_pacing_train_result() just added */
+  mt_pacing_train_bps_result_search(impl, port, rl_bps, &retrain_bps);
+  ret = tv_pacing_train(impl, s, s_port);
+  /* a retrain that failed must not program later queues of the rate */
+  if (ret < 0) mt_pacing_train_bps_result_del(impl, port, rl_bps, retrain_bps);
   return ret;
 }
 
@@ -531,6 +538,11 @@ static int tv_pacing_train_ports(struct mtl_main_impl* impl,
       err("%s(%d), port %d rl training fail %d, fallback to tsc pacing\n", __func__,
           s->idx, i, ret);
       s->pacing_way[i] = ST21_TX_PACING_WAY_TSC;
+      /* TSC runs unshaped */
+      ret = mt_txq_set_tx_bps(s->queue[i], 0);
+      if (ret < 0)
+        warn("%s(%d), port %d queue keeps its rl rate %d, tsc may be capped\n", __func__,
+             s->idx, i, ret);
     }
   }
   return 0;
