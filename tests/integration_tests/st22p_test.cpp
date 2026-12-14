@@ -1267,10 +1267,15 @@ MTL_MARK(St22pRtcp, digest_s2_after_two_tx_sessions_freed, "st22p_tx,st22p_rx,st
 MTL_KNOWN_BUG(St22pRtcp, digest_s2_after_two_tx_sessions_freed,
               "SDBQ-4490: the RTCP TX queue keeps the RL rate of a freed session");
 TEST(St22pRtcp, digest_s2_after_two_tx_sessions_freed) {
-  /* the queues that the RTCP sessions get next keep the RL rates of these sessions */
+  /* the queues that the RTCP sessions get next keep the RL rate of these sessions:
+   * about 2 Mb/s, far below the retransmits of 2% loss */
   mtl_test::verify_create_free<struct st22p_tx_ops, st22p_tx_handle, st22p_tx_create,
-                               st22p_tx_free>(st22p_tx_ops_init, st22p_tx_assert_cnt, 2,
-                                              3, 4);
+                               st22p_tx_free>(
+      [](tests_context* st22, struct st22p_tx_ops* ops) {
+        st22p_tx_ops_init(st22, ops);
+        ops->codestream_size = 4096;
+      },
+      st22p_tx_assert_cnt, 2, 3, 4);
   St22pDigestScenario sc;
   sc.streams = {
       {ST_FPS_P59_94, 1920, 1080, ST_FRAME_FMT_YUV422PLANAR10LE, ST22_CODEC_JPEGXS, 10},
