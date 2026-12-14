@@ -1037,6 +1037,9 @@ bool ut_txv_tx_direct_chain(ut_txv_ctx* ctx, const struct ut_txv_direct_chain_ca
 /* tv_attach() of a 1080p BPM frame session on an iavf VF, with MTL_FLAG_TX_MONO_POOL or
  * not, up to its TX queue request, which fails. Outputs the s->tx_direct_chain it set */
 int ut_txv_attach_direct_chain(ut_txv_ctx* ctx, bool mono_pool, bool* direct);
+/* tv_attach() of the same session with ops->tx_hang_detect_ms, up to its TX queue
+ * request, which fails. Returns the s->tx_hang_detect_time_thresh it set */
+uint64_t ut_txv_attach_hang_thresh(ut_txv_ctx* ctx, uint32_t tx_hang_detect_ms);
 /* The sessions st20_tx_create() and st22_tx_create() attach, by format and level. */
 enum ut_txv_attach_kind {
   UT_TXV_ATTACH_ST20_FRAME,

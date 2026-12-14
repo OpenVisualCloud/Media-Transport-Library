@@ -1103,7 +1103,7 @@ static int rv_init_rtcp(struct mtl_main_impl* impl, struct st_rx_video_sessions_
         .port = port,
         .name = name,
         .udp_hdr = &uhdr,
-        .nacks_send_interval = (uint64_t)(ops->rtcp.nack_interval_us * NS_PER_US),
+        .nacks_send_interval = (uint64_t)ops->rtcp.nack_interval_us * NS_PER_US,
         .seq_bitmap_size = ops->rtcp.seq_bitmap_size,
         .seq_skip_window = ops->rtcp.seq_skip_window, /* this can be 0 */
     };

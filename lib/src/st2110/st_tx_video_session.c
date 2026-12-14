@@ -1533,7 +1533,8 @@ int tv_attach(struct mtl_main_impl* impl, struct st_tx_video_sessions_mgr* mgr,
   tv_transmitter_state_init(s);
   /* mark the queue to fatal error if burst fail exceed tx_hang_detect_time_thresh */
   if (ops->tx_hang_detect_ms)
-    s->tx_hang_detect_time_thresh = (uint64_t)(ops->tx_hang_detect_ms * NS_PER_MS);
+    s->tx_hang_detect_time_thresh =
+        (uint64_t)ops->tx_hang_detect_ms * (uint64_t)NS_PER_MS;
   else
     s->tx_hang_detect_time_thresh = NS_PER_S;
 

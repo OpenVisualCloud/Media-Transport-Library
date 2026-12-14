@@ -340,6 +340,11 @@ static int mt_user_params_check(struct mtl_init_params* p) {
     }
   }
 
+  if ((unsigned int)p->pacing >= ST21_TX_PACING_WAY_MAX) {
+    err("%s, invalid pacing %d\n", __func__, p->pacing);
+    return -EINVAL;
+  }
+
   /* tsn paces tx queues; a port that requests none paces tsc, so one must request some */
   if (p->pacing == ST21_TX_PACING_WAY_TSN && !p->tx_sessions_cnt_max) {
     bool tx_queues = false;
