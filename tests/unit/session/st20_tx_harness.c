@@ -5380,6 +5380,15 @@ int ut_txv_attach_direct_chain(ut_txv_ctx* ctx, bool mono_pool, bool* direct) {
   return ret;
 }
 
+uint64_t ut_txv_attach_hang_thresh(ut_txv_ctx* ctx, uint32_t tx_hang_detect_ms) {
+  struct st20_tx_ops ops;
+
+  ut_txv_attach_ops(ctx, &ops);
+  ops.tx_hang_detect_ms = tx_hang_detect_ms;
+  tv_attach(&ctx->impl, &ctx->mgr, &ctx->session, &ops, MT_HANDLE_TX_VIDEO, NULL);
+  return ctx->session.tx_hang_detect_time_thresh;
+}
+
 void ut_txv_set_attach_pacing(ut_txv_ctx* ctx, enum ut_txv_pacing_way user,
                               uint16_t tx_queues_cnt, uint16_t tx_sessions_cnt_max,
                               enum ut_txv_pacing_way port) {

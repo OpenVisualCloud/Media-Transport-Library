@@ -87,6 +87,12 @@ TEST_F(St20TxSessionVisitTest, TsnPortWithDeprecatedTxSessionsMaxAsksForItsQueue
   EXPECT_TRUE(out.txq_requested);
 }
 
+/* attach widens tx_hang_detect_ms before it scales it to ns: past 4294 ms a 32-bit
+ * product wraps, 5000 ms to 0.7 s */
+TEST_F(St20TxSessionVisitTest, HangDetectPast4294MsDoesNotWrap) {
+  EXPECT_EQ(ut_txv_attach_hang_thresh(ctx_, 5000), 5000000000ULL);
+}
+
 /* Explicit RL cannot pace variable-size ST22 frames: attach must fail with -EINVAL
  * before taking a queue instead of silently switching the session to TSC. */
 TEST_F(St20TxSessionVisitTest, ExplicitRlSt22FrameFailsAttachInsteadOfSilentTsc) {

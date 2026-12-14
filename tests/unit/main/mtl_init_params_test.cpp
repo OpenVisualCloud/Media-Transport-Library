@@ -54,3 +54,8 @@ TEST(MtlInitParams, OnlyTsnNeedsATxQueue) {
     EXPECT_EQ(ut_mtl_params_check_pacing(2, w, no_txq), 0);
   }
 }
+
+TEST(MtlInitParams, OutOfRangePacingIsRejected) {
+  EXPECT_LT(ut_mtl_params_check_pacing(1, ST21_TX_PACING_WAY_MAX, nullptr), 0);
+  EXPECT_LT(ut_mtl_params_check_pacing(1, -1, nullptr), 0);
+}
