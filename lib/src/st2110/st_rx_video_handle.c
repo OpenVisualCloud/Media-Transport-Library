@@ -1469,6 +1469,16 @@ static __rte_always_inline int rv_st22_pkt_find_idx(struct st_rx_video_session_i
       pkt_idx = seq_id + (0xFFFF - slot->seq_id_base) + 1;
     ret = rv_pkt_mark_idx(s, pkt, pkt_idx, false);
     if (ret <= 0) return ret;
+    if (!pkt_idx && !pkt_counter && !(s->st22_ops_flags & ST22_RX_FLAG_DISABLE_BOXES)) {
+      /* a late pkt 0: refused if its boxes moved the pkts before it; the slot keeps
+       * the new box length for its next frame */
+      uint16_t box_hdr_length = slot->st22_box_hdr_length;
+      ret = rv_parse_st22_boxes(s, pkt->payload, payload_length, slot);
+      if (ret < 0 || slot->st22_box_hdr_length != box_hdr_length) {
+        s->port_user_stats.stat_pkts_idx_dropped++;
+        return -EIO;
+      }
+    }
   } else {
     /* first packet */
     if (!pkt_counter) { /* first packet */
