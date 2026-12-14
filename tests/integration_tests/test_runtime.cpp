@@ -488,8 +488,8 @@ void set_link_mbps(const struct st_tests_context* ctx) {
   if (mbps > 0) setenv("MTL_TEST_LINK_MBPS", std::to_string(mbps).c_str(), 0);
 }
 
-/* The shared cases of each setup in one process, then each NoCtxTest case in a new
- * process, one after the other. With --nic each process gets the ports of its setup,
+/* The shared cases of each suite and setup in one process, then each NoCtxTest case in a
+ * new process, one after the other. With --nic each process gets the ports of its setup,
  * and a case whose setup this run does not give fails without a process; without it
  * each process gets the given ports. */
 int run_processes(struct st_tests_context* ctx,

@@ -118,7 +118,7 @@ sudo ./build/tests/KahawaiTest \
 `KahawaiTest --nic=<card>` runs the support contract of `harness/cards.hpp`: each card, its PCI IDs, and the features that its CI job must pass:
 - It exits with 2 when a port is not a function of the card
 - It leaves out each case whose needs the card does not have (`Left out: 2 cases: e810 has no pf_pair` on stderr)
-- It runs the shared cases of each setup in one process, then each NoCtxTest case in a new process (2100 s limit), in series, each on the ports of its setup. A new process resets EAL, not the NIC configuration
+- It runs the shared cases of each suite and setup in one process (a port has 128 RL shapers in a process), then each NoCtxTest case in a new process (2100 s limit), in series, each on the ports of its setup. A new process resets EAL, not the NIC configuration
 - A case whose setup the ports do not give fails with no process (`e810 must pass cross_pf_quad: the ports give no cross_pf_quad`)
 - It runs each `isolated_cpus` case under `$MTL_ISOLATE_SH --` with `MTL_ISOLATE=require`, `MTL_ISOLATE_PORTS` = the A ports and `MTL_ISOLATE_MEM_PORTS` = the B ports
 - Without `--pr`, each St20p `vf_pair` case runs again on `kernel:lo` (`kKernelLoCases`)
