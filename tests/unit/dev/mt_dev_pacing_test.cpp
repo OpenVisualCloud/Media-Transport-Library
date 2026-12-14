@@ -276,3 +276,38 @@ TEST_F(MtDevPacingTest, ExplicitTsnWithTimesyncKeepsTsn) {
   ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
   EXPECT_EQ(ut_dev_pacing_way(ctx_), ST21_TX_PACING_WAY_TSN);
 }
+
+/* a queue that moves to a new rate frees the shaper of its old rate */
+TEST_F(MtDevPacingTest, IavfRlTakesMoreRatesThanShapersOneAtATime) {
+  ut_dev_set_pacing_port(ctx_, true, ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+
+  for (int i = 0; i < ut_dev_rl_shapers_max() + 2; i++) {
+    SCOPED_TRACE(i);
+    ASSERT_TRUE(ut_dev_get_tx_queue_bps(ctx_, 100000000u + i));
+  }
+}
+
+TEST_F(MtDevPacingTest, IavfRlShaperGoesWithItsLastQueue) {
+  ut_dev_set_pacing_port(ctx_, true, ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  ASSERT_EQ(ut_dev_tm_profile_count(ctx_), 1);
+  ASSERT_EQ(ut_dev_set_tx_bps(ctx_, 0, 100000000u), 0);
+  ASSERT_EQ(ut_dev_set_tx_bps(ctx_, 1, 100000000u), 0);
+
+  ASSERT_EQ(ut_dev_set_tx_bps(ctx_, 0, 200000000u), 0);
+  EXPECT_EQ(ut_dev_tm_profile_count(ctx_), 3);
+  ASSERT_EQ(ut_dev_set_tx_bps(ctx_, 1, 200000000u), 0);
+  EXPECT_EQ(ut_dev_tm_profile_count(ctx_), 2);
+}
+
+/* a profile the port refuses to delete stays, so its rate can use it again */
+TEST_F(MtDevPacingTest, IavfRlShaperDeleteFailureKeepsItsRate) {
+  ut_dev_set_pacing_port(ctx_, true, ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  ASSERT_EQ(ut_dev_set_tx_bps(ctx_, 0, 100000000u), 0);
+  ut_dev_fail_tm_shaper_profile_delete(ctx_, -EINVAL);
+
+  EXPECT_EQ(ut_dev_set_tx_bps(ctx_, 0, 200000000u), 0);
+  EXPECT_EQ(ut_dev_set_tx_bps(ctx_, 1, 100000000u), 0);
+}

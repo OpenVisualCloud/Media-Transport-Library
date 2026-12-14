@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Dawid Wesierski <dawid.wesierski@intel.com>
+Date: Mon, 14 Dec 2026 13:23:44 -0500
+Subject: [PATCH] net/iavf: release shaper profile reference on node delete
+
+Adding a TC or queue node with a shaper profile increments the
+reference count of the profile, but deleting the node does not
+decrement it. The count only grows, so rte_tm_shaper_profile_delete()
+fails with "profile in use" for each profile that a node used once,
+also after the node is gone. An application that changes the rates of
+its queues cannot delete the profiles of the old rates.
+
+Decrement the reference count of the profile of the node on node
+delete, as the ice driver does.
+
+Fixes: 5779a8894d15 ("net/iavf: support queue rate limit configuration")
+Cc: stable@dpdk.org
+
+Signed-off-by: Dawid Wesierski <dawid.wesierski@intel.com>
+---
+ drivers/net/intel/iavf/iavf_tm.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/drivers/net/intel/iavf/iavf_tm.c b/drivers/net/intel/iavf/iavf_tm.c
+index 2a4ca95..44bb4b5 100644
+--- a/drivers/net/intel/iavf/iavf_tm.c
++++ b/drivers/net/intel/iavf/iavf_tm.c
+@@ -481,6 +481,8 @@ iavf_tm_node_delete(struct rte_eth_dev *dev, uint32_t node_id,
+ 
+ 	/* TC or queue node */
+ 	tm_node->parent->reference_count--;
++	if (tm_node->shaper_profile)
++		tm_node->shaper_profile->reference_count--;
+ 	if (node_type == IAVF_TM_NODE_TYPE_TC) {
+ 		TAILQ_REMOVE(&vf->tm_conf.tc_list, tm_node, node);
+ 		vf->tm_conf.nb_tc_node--;
+-- 
+2.47.3
+

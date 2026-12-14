@@ -857,8 +857,6 @@ MTL_MARK(NoCtxTest, st20_tx_rl_130_rates_one_at_a_time, "mtl_init,st20_tx",
          "Creates and frees 130 RL st20_tx sessions of 130 rates, one at a time, on one "
          "port, and checks that each create succeeds.");
 MTL_NEEDS(NoCtxTest, st20_tx_rl_130_rates_one_at_a_time, "vf_pair");
-MTL_KNOWN_BUG(NoCtxTest, st20_tx_rl_130_rates_one_at_a_time,
-              "SDBQ-4488: MTL never frees an RL shaper profile, 128 for each port");
 TEST_F(NoCtxTest, st20_tx_rl_130_rates_one_at_a_time) {
   MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_P);
   ctx->para.pacing = ST21_TX_PACING_WAY_RL;

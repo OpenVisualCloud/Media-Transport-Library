@@ -68,6 +68,7 @@ struct ut_dev_ctx {
   int fail_tm_queue_node_add_call;
   int fail_tm_queue_node_add_error;
   int fail_tm_commit_error;
+  int fail_tm_shaper_profile_delete_error;
   bool tx_queues_left_locked; /* by the last ut_dev_get_tx_queue_bps() */
   struct rte_mempool* sys_tx_pool;
   int l3_socket;
@@ -118,6 +119,8 @@ static int ut_rte_tm_node_delete(uint16_t port_id, uint32_t node_id,
 static int ut_rte_tm_shaper_profile_add(uint16_t port_id, uint32_t shaper_profile_id,
                                         const struct rte_tm_shaper_params* profile,
                                         struct rte_tm_error* error);
+static int ut_rte_tm_shaper_profile_delete(uint16_t port_id, uint32_t shaper_profile_id,
+                                           struct rte_tm_error* error);
 static int ut_rte_tm_hierarchy_commit(uint16_t port_id, int clear_on_fail,
                                       struct rte_tm_error* error);
 static void ut_rte_spinlock_unlock(rte_spinlock_t* sl);
@@ -153,6 +156,7 @@ static const char ut_dev_real_pmd_dir[] = RTE_EAL_PMD_PATH;
 #define rte_tm_node_add ut_rte_tm_node_add
 #define rte_tm_node_delete ut_rte_tm_node_delete
 #define rte_tm_shaper_profile_add ut_rte_tm_shaper_profile_add
+#define rte_tm_shaper_profile_delete ut_rte_tm_shaper_profile_delete
 #define rte_tm_hierarchy_commit ut_rte_tm_hierarchy_commit
 #define rte_spinlock_unlock ut_rte_spinlock_unlock
 #define rte_eth_tx_burst ut_eth_tx_burst
@@ -173,6 +177,7 @@ static const char ut_dev_real_pmd_dir[] = RTE_EAL_PMD_PATH;
 #undef rte_eth_tx_burst
 #undef rte_spinlock_unlock
 #undef rte_tm_hierarchy_commit
+#undef rte_tm_shaper_profile_delete
 #undef rte_tm_shaper_profile_add
 #undef rte_tm_node_delete
 #undef rte_tm_node_add
@@ -417,6 +422,24 @@ static int ut_rte_tm_shaper_profile_add(uint16_t port_id, uint32_t shaper_profil
   if (shaper_profile_id >= UT_DEV_TM_PROFILES_MAX || ctx->tm_profiles[shaper_profile_id])
     return -EINVAL;
   ctx->tm_profiles[shaper_profile_id] = true;
+  return 0;
+}
+
+static int ut_rte_tm_shaper_profile_delete(uint16_t port_id, uint32_t shaper_profile_id,
+                                           struct rte_tm_error* error) {
+  ut_dev_ctx* ctx = ut_active_ctx;
+
+  (void)port_id;
+  (void)error;
+  ctx->tm_call_count++;
+  if (ctx->fail_tm_shaper_profile_delete_error)
+    return ctx->fail_tm_shaper_profile_delete_error;
+  /* As in the real PMD: an unknown id, or a profile a node uses, fails. */
+  if (shaper_profile_id >= UT_DEV_TM_PROFILES_MAX || !ctx->tm_profiles[shaper_profile_id])
+    return -EINVAL;
+  for (int i = 0; i < ctx->tm_node_count; i++)
+    if (ctx->tm_nodes[i].shaper_profile_id == shaper_profile_id) return -EINVAL;
+  ctx->tm_profiles[shaper_profile_id] = false;
   return 0;
 }
 
@@ -1062,6 +1085,22 @@ void ut_dev_fail_tm_queue_node_add(ut_dev_ctx* ctx, int call, int error) {
 
 void ut_dev_fail_tm_commit(ut_dev_ctx* ctx, int error) {
   ctx->fail_tm_commit_error = error;
+}
+
+void ut_dev_fail_tm_shaper_profile_delete(ut_dev_ctx* ctx, int error) {
+  ctx->fail_tm_shaper_profile_delete_error = error;
+}
+
+int ut_dev_tm_profile_count(const ut_dev_ctx* ctx) {
+  int count = 0;
+
+  for (int i = 0; i < UT_DEV_TM_PROFILES_MAX; i++)
+    if (ctx->tm_profiles[i]) count++;
+  return count;
+}
+
+int ut_dev_rl_shapers_max(void) {
+  return MT_MAX_RL_ITEMS;
 }
 
 int ut_dev_init_pacing(ut_dev_ctx* ctx) {
