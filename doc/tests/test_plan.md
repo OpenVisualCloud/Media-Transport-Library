@@ -1,1718 +1,1668 @@
-# MTL test plan
+# Test Plan
 
-This plan lists the features of the Media Transport Library (MTL) to test. For each feature, it gives the priority, the test cases that cover the feature now, and a status sign. The features, the priorities, and the "tested?" values come from the feature list of the MTL team.
+This plan lists the features of MTL and the tests of each feature. Each test is a filter that runs only the tests of the feature.
 
-Snapshot: 2026-12-14.
-
-## The tiers
-
-| Tier | What it runs | Guide |
+| Label | Binary or tool | The value is |
 | --- | --- | --- |
-| Unit | `UnitTest`: the library code in one process, with no NIC | [unit.md](unit.md) |
-| Integration | `KahawaiTest`: the public API on real VFs or PFs of one host | [integration.md](integration.md) |
-| Acceptance | pytest in `tests/acceptance/`: RxTxApp, FFmpeg, and GStreamer on one or two hosts | [acceptance.md](acceptance.md) |
-| Fuzz | the packet parsers with random input | [fuzz.md](fuzz.md) |
+| `UnitTest` | `build_unit/tests/unit/UnitTest` | a `--gtest_filter` value |
+| `KahawaiTest` | `build/tests/KahawaiTest` | a `--gtest_filter` value |
+| `pytest` | pytest in `tests/acceptance/` | a node ID or a directory, and an optional `-k` expression |
 
-The other tiers are in the [test overview](README.md). The plan maps the unit, integration, and acceptance cases to the features. The fuzz tier tests the parsers, not a feature of the list, so the plan does not count it.
+A gtest filter is a list of patterns with `:` between them. `*` matches each string. The patterns after `-` leave cases out. Two lines with the same label are two filters: run each one.
 
-How the plan counts the cases:
-
-- Unit: the number of `UnitTest` cases in the listed suites. The plan does not map `FfmpegPluginUnitTest`.
-- Integration: the number of `KahawaiTest` cases. A case that also runs on the kernel socket (`kernel_lo`) counts one time.
-- Acceptance: the number of collected pytest IDs. The count does not include an ID with a skip mark, or an ID that the test body always skips (for example the H264_CBR IDs with a 10-bit source).
-- An acceptance case checks the wire with EBU LIST only when the test configuration turns on compliance. Without it, the case checks the frames, the frame rate, or the log.
-
-## Status signs
-
-| Sign | Name | Rule |
-| --- | --- | --- |
-| ✅ | covered | At least one integration or acceptance case checks the feature. |
-| 🟡 | partly | Only unit cases test the feature, or the feature list says "partially", or the cases cover only some APIs or values. |
-| ❌ | not covered | No case tests the feature. |
-| ❔ | to define | The feature list says "to be defined" for the row, or the priority is "p?". |
-
-The sign comes from the cases that this plan found. The column "Feature list" gives the "tested?" value of the feature list. When the two do not agree, the sign follows the found cases, the column "Note" says "differs", and the feature block gives the reason.
-
-## Coverage
-
-```mermaid
-pie showData
-    title Coverage of the 46 features
-    "Covered" : 21
-    "Partly" : 18
-    "Not covered" : 4
-    "To define" : 3
+```bash
+build_unit/tests/unit/UnitTest --gtest_filter='St20TxRlWarmUpTest.*'
+build/tests/KahawaiTest --nic=e810 --port_list=<VF>,<VF> --gtest_filter='NoCtxTest.st20p_rl_*'
+cd tests/acceptance && pytest 'tests/single/st20p/test_pacing_way.py::test_st20p_pacing_way_load' -k rl
 ```
 
-| Sign | Features |
-| --- | --- |
-| ✅ covered | 21 |
-| 🟡 partly | 18 |
-| ❌ not covered | 4 |
-| ❔ to define | 3 |
-| Total | 46 |
-
-## Summary
-
-| Feature | Area | Priority | Unit | Integration | Acceptance | Sign | Feature list | Note |
-| --- | --- | --- | ---: | ---: | ---: | --- | --- | --- |
-| [pacing mechanism](#pacing_way-pacing-mechanism) | instance | p0 | 634 | 12 | 32 | 🟡 | no | differs |
-| [VF vs PF](#port_vf_pf-vf-vs-pf) | instance | p-1 | 0 | 2 | 5 | 🟡 | no | differs |
-| [PTP](#ptp_enable-ptp) | instance | p-1 | 45 | 4 | 12 | 🟡 | no | differs |
-| [test max num of ports](#max_ports-test-max-num-of-ports) | instance | p3 | 1 | 1 | 9 | 🟡 | no | differs |
-| [Pacing](#st2110_pacing_type-pacing) | common pipeline | p2 | 65 | 19 | 27 | ✅ | no | differs |
-| [redundant](#redundant_2022_7-redundant) | common pipeline | p0 | 104 | 7 | 79 | ✅ | no | differs |
-| [destination MAC](#user_mac-destination-mac) | common pipeline | p2 | 0 | 0 | 0 | ❌ | no |  |
-| [source IP](#rx_source_filter-source-ip) | common pipeline | p2 | 0 | 0 | 0 | ❌ | no |  |
-| [User pacing](#user_pacing-user-pacing) | common pipeline | p0 | 45 | 25 | 6 | ✅ | no | differs |
-| [User timestamp](#user_timestamp-user-timestamp) | common pipeline | p0 | 17 | 5 | 0 | ✅ | no | differs |
-| [static pad - this is turned off](#enable_static_pad_p-static-pad---this-is-turned-off) | common pipeline | p4 | 1 | 0 | 0 | 🟡 | no | differs |
-| [lost packets simulation](#simulate_pkt_loss-lost-packets-simulation) | common pipeline | p1 | 2 | 7 | 4 | ✅ | no | differs |
-| [Force NUMA](#force_numa-force-numa) | common pipeline | p4 | 2 | 4 | 0 | 🟡 | no | differs |
-| [DATA_PATH_ONLY](#data_path_only-data_path_only) | common pipeline | p4 | 2 | 6 | 0 | 🟡 | no | differs |
-| [performance: sessions per core w/ mem monitoring](#perf_sessions_per_core-performance-sessions-per-core-w-mem-monitoring) | common pipeline | p1 | 25 | 2 | 196 | 🟡 | no | differs |
-| [fps](#video_fps-fps) | video | p0 | 18 | 20 | 151 | ✅ | yes |  |
-| [format](#video_format-format) | video | p0 | 125 | 26 | 99 | ✅ | yes |  |
-| [resolution](#video_resolution-resolution) | video | p0 | 0 | 14 | 105 | ✅ | yes |  |
-| [plugins](#video_plugins-plugins) | video | p2 | 7 | 19 | 6 | ✅ | no (not sure) | differs |
-| [session migration](#session_migrate-session-migration) | video | p3 | 14 | 1 | 0 | 🟡 | no | differs |
-| [interlaced](#video_interlaced-interlaced) | video | p0 | 24 | 11 | 16 | ✅ | yes, stream not checked |  |
-| [Ext frame](#ext_frame-ext-frame) | video | p1 | 16 | 16 | 69 | ✅ | no | differs |
-| [Vsync + callback](#vsync_callback-vsync--callback) | video | p3 | 0 | 28 | 0 | ✅ | no | differs |
-| [RTCP](#rtcp-rtcp) | video | p3 | 51 | 7 | 3 | 🟡 | no | differs |
-| [RTP_TIMESTAMP_FIRST_PKT](#rtp_timestamp_first_pkt-rtp_timestamp_first_pkt) | video | p3 | 0 | 0 | 0 | ❌ | no |  |
-| [RTP_TIMESTAMP_EPOCH](#rtp_timestamp_epoch-rtp_timestamp_epoch) | video | p3 | 2 | 0 | 0 | 🟡 | no | differs |
-| [tx Disable bulk](#disable_bulk-tx-disable-bulk) | video | p1 | 1 | 0 | 0 | 🟡 | no | differs |
-| [rx burst size](#rx_burst_size-rx-burst-size) | video | p1 | 0 | 0 | 0 | ❌ | no |  |
-| [RECEIVE_INCOMPLETE_FRAME](#receive_incomplete_frame-receive_incomplete_frame) | video | p1 | 5 | 3 | 0 | ✅ | no | differs |
-| [TIMING PARSER STAT + META](#timing_parser-timing-parser-stat--meta) | video | p2 | 14 | 7 | 11 | ✅ | no | differs |
-| [packing](#st20_packing-packing) | st20 | p0 | 182 | 9 | 27 | 🟡 | partially, stream not checked |  |
-| [offloads](#st20_offloads-offloads) | st20 | p3 | 102 | 7 | 52 | ✅ | no | differs |
-| [AUTO_DETECT](#auto_detect-auto_detect) | st20 | p3 | 9 | 6 | 1 | ✅ | no | differs |
-| [USE_MULTI_THREADS](#use_multi_threads-use_multi_threads) | st20 | p1 | 1 | 0 | 0 | 🟡 | no | differs |
-| [jpegxs plugin](#st22_jpegxs_plugin-jpegxs-plugin) | st22 | p? | 0 | 0 | 49 | ❔ | unknown |  |
-| [Encoder and decoder interfaces. sync and async](#st22_codec_api-encoder-and-decoder-interfaces-sync-and-async) | st22 | p? | 26 | 14 | 2 | ❔ | no |  |
-| [DISABLE_BOXES](#disable_boxes-disable_boxes) | st22 | p4 | 11 | 2 | 0 | 🟡 | no | differs |
-| [quality](#st22_quality-quality) | st22 | not set | 0 | 0 | 3 | ✅ | yes |  |
-| [sampling](#st30_sampling-sampling) | st30 | p0 | 1 | 7 | 42 | ✅ | yes |  |
-| [format](#st30_format-format) | st30 | p0 | 4 | 8 | 36 | ✅ | yes |  |
-| [packet time](#st30_ptime-packet-time) | st30 | p0 | 11 | 7 | 51 | ✅ | yes |  |
-| [channel](#st30_channels-channel) | st30 | p0 | 0 | 5 | 107 | ✅ | yes |  |
-| [DEDICATE_QUEUE](#dedicate_queue-dedicate_queue) | st30 | p1 | 12 | 2 | 0 | 🟡 | no | differs |
-| [framebuff_cnt](#st30_framebuff_cnt-framebuff_cnt) | st30 | p0 | 1 | 2 | 0 | 🟡 | no | differs |
-| [framebuff_size](#st30_framebuff_size-framebuff_size) | st30 | p0 | 0 | 8 | 0 | 🟡 | no | differs |
-| [To be defined](#st40-to-be-defined) | st40 | not set | 337 | 61 | 108 | ❔ | - |  |
-
-## Instance
-
-### PACING_WAY: pacing mechanism
-
-🟡 partly | Priority: p0 | Feature list: no (differs)
-
-Found: The ST 2110-20 cases select each pacing way: RL, TSC, TSC narrow, TSN, PTP, BE, and auto. They also check the pacing way that MTL uses. One ST 2110-30 integration case runs AUTO, TSC, and RL.
-
-Gap: No case selects the pacing way of an ST 2110-40 session. TSN runs only on the PF setup of an E830 and on a NIC with TxPP.
-
-<details><summary>Cases: 634 unit, 12 integration, 32 acceptance</summary>
-
-Unit (634):
-
-- `MtDevPacingTest` (28)
-- `Ways/St20TxTrsPacingWays` (44)
-- `WaysAndNics/St20TxTrsFuzz` (21)
-- `Ways/St20TxNonRlUntouched` (15)
-- `NonRl/St20TxFrameStampWayTest` (5)
-- `Ways/St20TxSessionVisitExplicitWayTest` (30)
-- `St20TxBePacing` (1)
-- `LinkSpeed/MtDevTxFlushTsnTest` (2)
-- `MtlInitParams` (4, cases with "Tsn")
-- `St30TxPacingTest` (2, cases with "ExplicitRl")
-- `NbTxDesc/St30TxRlProfilingTest` (2)
-- `St30TxRlPadsTest` (1)
-- 47 suites `St20TxRl*` (479):
-  `Fence/St20TxRlReleaseSlotWriter`, `FieldsAnd16Bit/St20TxRlTrainPadTest`, `Formats/St20TxRlQueueAhead`, `Formats/St20TxRlStallContract`, `Formats/St20TxRlTrainPadTest`, `Formats/St20TxRlVrxDetectBudget`, `Formats/St20TxRlVrxDetectWire`, `Formats/St20TxRlVrxFaults`, `GpmSl/St20TxRlTrainLineTailTest`,
-  `NbTxDesc/St20TxRlTrainingTest`, `Peers/St20TxRlReleaseNested`, `Refused/St20TxRlReleaseScan`, `Rows/St20TxRlVrxFaultRows`, `Sessions/St20TxRlIdleCost`, `Sessions/St20TxRlReleaseSlotScan`, `St20TxRlAbsorb`, `St20TxRlAnchor`, `St20TxRlCachedPacingTest`, `St20TxRlCatchUpBound`, `St20TxRlDrainModel`, `St20TxRlDrainStream`,
-  `St20TxRlFastClockTest`, `St20TxRlLinkUpTest`, `St20TxRlModelTest`, `St20TxRlPadSizeTest`, `St20TxRlPlanArming`, `St20TxRlPlanTest`, `St20TxRlPreTrainTest`, `St20TxRlReclaim`, `St20TxRlRelease`, `St20TxRlReleaseLeave`, `St20TxRlReleaseLocked`, `St20TxRlReleaseRefused`, `St20TxRlReleaseSlot`, `St20TxRlReleaseSt22`, `St20TxRlTail`,
-  `St20TxRlTrainingFallbackTest`, `St20TxRlTrainingTest`, `St20TxRlVrxDetectBudgetBelowZero`, `St20TxRlVrxDetectPkt0`, `St20TxRlVrxDetectSession`, `St20TxRlVrxDetectSnap`, `St20TxRlVrxDetectSt22`, `St20TxRlVrxDetectStream`, `St20TxRlWarmUpTest`, `Stamps/St20TxRlVrxDetectStale`, `WholePkts/St20TxRlTrainPadTest`
-
-Integration (12):
-
-- `NoCtxTest.init_mode_pacing_tsc_iova_pa_st20p_timeout`
-- `NoCtxTest.init_mode_pacing_tsc_va_rss_l3_l4_multi_src`
-- `NoCtxTest.st20p_tsc_pacing_after_rl_process_full_fps`
-- `NoCtxTest.st20p_tx_epoch_onward_recovers_after_ptp_step_tsc_pacing`
-- `NoCtxTest.init_mode_pacing_rl_va_rss_l3_l4_multi_src`
-- `NoCtxTest.init_mode_pacing_be_rss_l3`
-- `NoCtxTest.st20p_tx_epoch_onward_recovers_after_ptp_step_pf_tsn_pacing` (PF, e830_pf)
-- `NoCtxTest.st20p_tx_packets_are_spread_over_frame_pf_tsn_pacing` (PF, e830_pf)
-- `NoCtxTest.st20p_redundant_1080p59_s8_equal_vrx_margin`
-- `NoCtxTest.st20p_rl_staged_overload_is_loud`
-- `St30_rx.rtp_digest_sub_ms_ptime_mix_s2`
-- `St30_tx.audio_pacing_ways`
+KahawaiTest selects the setup of each case from the card (see [the support contract](integration.md#the-support-contract)). The build and the run of each tier: [unit](../development/unit_quickstart.md), [integration](../development/integration_quickstart.md), [acceptance](../development/acceptance_quickstart.md).
 
-Acceptance (32), in `tests/acceptance/tests/`:
+A feature with no filter has no test.
 
-- `single/st20p/test_pacing_way.py::test_st20p_pacing_way_load` (10): rl and tsc at 720p59 to 4320p29
-- `single/st20p/test_pacing_way.py::test_st20p_pacing_way_auto` (3): auto at 1080p59, 2160p59, 2160p119
-- `single/st20p/test_pacing_way.py::test_st20p_pacing_way_phc` (6): ptp and tsn (tsn needs TxPP)
-- `single/st20p/test_pacing_way.py::test_st20p_pacing_way_x_pacing` (9): rl, tsc, tsc_narrow x narrow, wide, linear
-- `single/st20p/test_pacing_way.py::test_st20p_pacing_way_sd_downgrade` (1): 576i50: RL falls back to TSC
-- `single/st20p/test_pacing_way.py::test_st20p_pacing_way_tsn_rejected_without_txpp` (1): E810: tsn is refused
-- `single/backends/test_backends.py::test_backend_pf` (2): rl and tsc on two PFs
+## Instance: start and ports
 
-</details>
+The parameters of `mtl_init()` and the ports of an instance.
 
-[Back to the summary](#summary)
+### Init parameters
 
-### PORT_VF_PF: VF vs PF
+`mtl_init()` checks the parameters. It refuses a missing port, a bad PCI address, a bad IP address, and a port count above `MTL_PORT_MAX`.
 
-🟡 partly | Priority: p-1 | Feature list: no (differs)
+```text
+UnitTest     MtlInitParams.*:MtDevEalArgvTest.*:MtDevDevargsTest.*:MtDevEalPmdDirTest.*
+KahawaiTest  Main.init_expect_fail:Main.re_init_fail
+```
 
-Test need: Run a subset of the tests on a VF and on a PF.
+### Start and stop
 
-Found: The two integration cases run only on the setup pf_pair (KahawaiTest --nic=e830_pf).
+`mtl_start()` and `mtl_stop()` start and stop the device. A second call does nothing. With `MTL_FLAG_DEV_AUTO_START_STOP`, `mtl_init()` starts the device.
 
-Gap: Only 7 cases run on a PF. No defined subset runs on both a VF and a PF.
+```text
+KahawaiTest  Main.start_*:Main.stop_*:Main.dev_started:NoCtxTest.init_mode_auto_start_stop_polarity
+```
 
-<details><summary>Cases: 0 unit, 2 integration, 5 acceptance</summary>
+### Instance information
 
-Integration (2):
+`mtl_get_fix_info()` and `mtl_get_var_info()` give the ports, the flags, the DMA count, and the lcore count. `mtl_rss_mode_get()`, `mtl_iova_mode_get()`, and `mtl_port_ip_info()` give the modes and the addresses of a port.
 
-- `NoCtxTest.st20p_tx_epoch_onward_recovers_after_ptp_step_pf_tsn_pacing` (PF, e830_pf)
-- `NoCtxTest.st20p_tx_packets_are_spread_over_frame_pf_tsn_pacing` (PF, e830_pf)
+```text
+KahawaiTest  Main.get_fix:Main.get_var:Main.mode_and_port_info_queries
+```
 
-Acceptance (5), in `tests/acceptance/tests/`:
+### Port statistics
 
-- `single/backends/test_backends.py::test_backend_pf` (2): PF to PF, rl and tsc
-- `single/ptp/st20_interfaces_mix/test_st20_interfaces_mix_refactored.py::test_st20_interfaces_mix_refactored` (3): PF TX to VF RX, 720p, 1080p, 4K (xfail)
+`mtl_get_port_stats()` gives the packet and byte counts of a port. `mtl_reset_port_stats()` sets them to zero.
 
-Related, not counted:
+```text
+UnitTest     MtDevPortStatsTest.*
+KahawaiTest  Main.port_stats_and_reset
+```
 
-- All other integration cases run on VFs: the setups vf_pair and cross_pf_quad.
-- Most acceptance cases take VFs from the topology (interface_type VF).
+### Port count
 
-</details>
+One instance opens 1 to `MTL_PORT_MAX` (8) ports. Each session uses one port, or two ports for ST 2022-7.
 
-[Back to the summary](#summary)
+```text
+UnitTest     MtlInitParams.NoPortIsRejected:MtlInitParams.MorePortsThanMtlPortMaxAreRejected
+KahawaiTest  Main.init_expect_fail
+pytest       tests/single/performance/test_4tx_4rx_4nics_8ports.py::test_perf_4tx_4rx_4nics_8ports
+pytest       tests/single/performance/test_2tx_2rx_4nics_4ports.py::test_perf_2tx_2rx_4nics_4ports
+pytest       tests/single/performance/test_4tx_4nics_4ports.py::test_perf_4tx_4nics_4ports
+```
 
-### PTP_ENABLE: PTP
+### PF ports
 
-🟡 partly | Priority: p-1 | Feature list: no (differs)
+MTL drives the PF of an Intel E810 or E830 card directly, with no VF. The `pf_pair` setup of the `e830_pf` card runs these cases.
 
-Test need: Check the PTP log lines of each test that uses the built-in PTP. Also test PTP under load (p2).
+```text
+KahawaiTest  NoCtxTest.*_pf_tsn_pacing
+pytest       tests/single/backends/test_backends.py::test_backend_pf
+pytest       tests/single/ptp/st20_interfaces_mix/test_st20_interfaces_mix_refactored.py::test_st20_interfaces_mix_refactored -k pf_tx_vf_rx
+```
 
-Found: Integration checks the PTP time API, the hardware PTP clock, and the epoch recovery after a PTP step.
+### VF reset
 
-Gap: No case checks the PTP sync state in the log. No case runs PTP under load.
+The PF driver can reset a VF. MTL then adds its flow rules again and goes on with the sessions.
 
-<details><summary>Cases: 45 unit, 4 integration, 12 acceptance</summary>
+```text
+UnitTest     MtFlowIavfResetTest.*:MtFlowRetryTest.*:DpdkIavfPatch.*:EalIntrCallback.*
+```
 
-Unit (45):
+### TX and RX queue count
 
-- `PiServoTest` (7)
-- `PtpAdjustDeltaTest` (3)
-- `PtpUserSyncTest` (7)
-- `PtpDeltaMathTest` (6)
-- `PtpT3Test` (4)
-- `PtpT3NoTxTimestampTest` (2)
-- `PtpHeaderBounds` (1)
-- `PtpRxqBounds` (3)
-- `Type/PtpParseBounds` (6)
-- `CniPtpBounds` (6)
+`tx_queues_cnt` and `rx_queues_cnt` set the queues of each port. The TX count and the RX count can differ.
 
-Integration (4):
+```text
+UnitTest     MtDevTxDescTest.*:*MtDevTxDescDefaultTest.*:*MtDevRxDescTest.*
+UnitTest     *MtDevRxDescDriverTest.*:MtDevRxDescDefaultL3Test.*
+KahawaiTest  NoCtxTest.init_*_queues*:NoCtxTest.uninit_rx_only_64_queues_is_fast:NoCtxTest.tx_queue_cnt_24
+```
 
-- `Misc.ptp`
-- `NoCtxTest.init_mode_hw_ptp_clock`
-- `NoCtxTest.st20p_tx_epoch_onward_recovers_after_ptp_step_pf_tsn_pacing` (PF, e830_pf)
-- `NoCtxTest.st20p_tx_epoch_onward_recovers_after_ptp_step_tsc_pacing`
+### Shared queues
 
-Acceptance (12), in `tests/acceptance/tests/`:
+With `MTL_FLAG_SHARED_TX_QUEUE` and `MTL_FLAG_SHARED_RX_QUEUE`, many sessions use one queue. A shared TX queue takes only the TSC and the auto pacing way.
 
-- `single/st20p/test_pacing_way.py::test_st20p_pacing_way_phc` (6): built-in PTP, ptp and tsn pacing
-- `single/ptp/st20_interfaces_mix/test_st20_interfaces_mix_refactored.py::test_st20_interfaces_mix_refactored` (6): built-in PTP, VF only and PF TX to VF RX (xfail)
+```text
+UnitTest     MtDevPacingTest.SharedTxq*:*St20TxDirectChainIneligibleTest.*/SharedTxQueue
+```
 
-</details>
+### RSS mode
 
-[Back to the summary](#summary)
+`rss_mode` (`MTL_RSS_MODE_L3`, `MTL_RSS_MODE_L3_L4`) spreads the RX packets over the queues by the IP header, or by the IP and UDP headers.
 
-### MAX_PORTS: test max num of ports
+```text
+UnitTest     MtDevRssRetaTest.*:*MtDevRxDescL3Test.*:*MtL3NodeShareTest.*:MtL3SizeTest.*
+KahawaiTest  NoCtxTest.init_mode_*rss_l3*
+pytest       tests/single/rss_mode/
+pytest       tests/single/st20p/test_rss_mode.py::test_st20p_rss_mode
+```
 
-🟡 partly | Priority: p3 | Feature list: no (differs)
+### IOVA mode
 
-Found: The integration case checks that mtl_init refuses an out-of-range num_ports.
+`iova_mode` (`MTL_IOVA_MODE_VA`, `MTL_IOVA_MODE_PA`) sets the addresses that the NIC and the DMA devices read. With PA, the DMA calls of the application give an error.
 
-Gap: The 8-port cases (MTL_PORT_MAX) measure performance. When no session starts, the case reports 0 sessions and does not fail.
+```text
+UnitTest     St20TxFrameIovaTest.*:*St20TxDirectChainIneligibleTest.*/IovaPaCopiesIntoTheChain
+KahawaiTest  NoCtxTest.init_mode_*iova_pa*:NoCtxTest.init_mode_pacing_*_va_*
+```
 
-<details><summary>Cases: 1 unit, 1 integration, 9 acceptance</summary>
+### Mono pool
 
-Unit (1):
+With `MTL_FLAG_TX_MONO_POOL` and `MTL_FLAG_RX_MONO_POOL`, all queues of a port use one packet pool.
 
-- `MtlInitParams` (1, cases with "MorePortsThanMtlPortMax")
+```text
+UnitTest     MtDevTxPoolTest.*:MtDevRxMonoPoolTest.*:*St20TxDirectChainIneligibleTest.*/MonoPool*
+KahawaiTest  NoCtxTest.*mono_pool*
+pytest       tests/single/st20p/test_mono_pool.py::test_st20p_mono_pool
+```
 
-Integration (1):
+### TX packet chain
 
-- `Main.init_expect_fail`
+MTL sends the payload of a video packet from the frame buffer, with no copy. `MTL_FLAG_TX_NO_CHAIN` turns this off and copies each payload.
 
-Acceptance (9), in `tests/acceptance/tests/`:
+```text
+UnitTest     St20TxDirectChain*:*St20TxDirectChainIneligibleTest.*
+KahawaiTest  NoCtxTest.init_mode_mono_pool_no_chain_sep_lcore:NoCtxTest.st40i_split_seq_gap_reports_loss
+```
 
-- `single/performance/test_4tx_4rx_4nics_8ports.py::test_perf_4tx_4rx_4nics_8ports` (9): 8 VF ports on 4 NICs, 1080p to 4320p
+### SIMD level
 
-</details>
+`MTL_FLAG_RXTX_SIMD_512` sets the SIMD width of the DPDK RX and TX burst to 512 bit (AVX-512).
 
-[Back to the summary](#summary)
+```text
+UnitTest     Cvt.simd_level
+KahawaiTest  NoCtxTest.init_mode_rxtx_simd_512
+```
 
-## Common pipeline
+### Link down
 
-### ST2110_PACING_TYPE: Pacing
+A port can lose its link while sessions send. MTL drops the packets, counts them, and sends again when the link comes back.
 
-✅ covered | Priority: p2 | Feature list: no (differs)
+```text
+UnitTest     MtDevLinkPollTest.*:St20TxLinkDown*:St30TxLinkDown*:St20TxLinkLossBetweenFramesTest.*
+UnitTest     St20TxRlLinkUpTest.*
+```
 
-Feature list note: Only the gapped mode works. The linear mode does not work.
+### TX queue recovery
 
-Found: Integration checks the frame start on NIC RX timestamps and the ST 2110-21 narrow thresholds. Acceptance runs the linear mode in 9 IDs, and these IDs expect a pass. This does not agree with the feature list note.
+A TX queue can stop. MTL finds the stopped queue, flushes it, and gives the frames back to the session.
 
-<details><summary>Cases: 65 unit, 19 integration, 27 acceptance</summary>
+```text
+UnitTest     St20TxQueueRecovery*:*St20TxQueueRecovery*:St20TxQueueStallTest.*:St20TxHangClockTest.*
+```
 
-Unit (65):
+### TX done and reclaim
 
-- `Formats/St20TxRlVrxFaults` (45)
-- `Rows/St20TxRlVrxFaultRows` (6)
-- `Formats/St20TxRlVrxDetectWire` (8)
-- `St20TxPreFillSnap` (5)
-- `St20TxRlPlanTest` (1, cases with "WidePacing")
+MTL frees the sent packets of each TX queue and gives each frame back when the NIC sent its last packet.
 
-Integration (19):
+```text
+UnitTest     MtDevTxReclaimTest.*:MtDevTxFlushTest.*:*MtDevTxFlush*
+UnitTest     MtDevTxDoneCleanupTest.*:*MtDevTxDoneCleanup*
+```
 
-- `NoCtxTest.st20p_default_timestamps`
-- `NoCtxTest.st20p_default_timestamps_1080p59_94`
-- `NoCtxTest.st20p_default_timestamps_1080p60`
-- `NoCtxTest.st20p_default_timestamps_2160p59_94`
-- `NoCtxTest.st20p_default_timestamps_480p59_94`
-- `NoCtxTest.st20p_default_timestamps_576p50`
-- `NoCtxTest.st20p_default_timestamps_720p25`
-- `NoCtxTest.st20p_default_timestamps_720p50`
-- `NoCtxTest.st20p_default_timestamps_720p59_94`
-- `NoCtxTest.st20p_exact_user_pacing`
-- `NoCtxTest.st20p_redundant_1080p59_s8_equal_vrx_margin`
-- `NoCtxTest.st20p_rl_staged_overload_is_loud`
-- `NoCtxTest.st20p_user_pacing`
-- `NoCtxTest.st20p_user_pacing_interlaced`
-- `NoCtxTest.st20p_user_pacing_offset_jitter`
-- `St20p.query_params` (also kernel_lo)
-- `St20_tx.query_params`
-- `St20p.rx_timing_parser_critical` (also kernel_lo)
-- `St20_rx.timing_parser_critical`
+## Instance: network backends
 
-Acceptance (27), in `tests/acceptance/tests/`:
+The data path of a port. Most cases use the DPDK PMD of a VF.
 
-- `single/st20p/test_pacing.py::test_st20p_pacing` (9): narrow, wide, linear at 1080p59, 2160p59, 2160p119
-- `dual/st20p/pacing/test_pacing.py::test_pacing_dual` (9): narrow, wide, linear at 720p, 1080p, 4K
-- `single/st20p/test_pacing_way.py::test_st20p_pacing_way_x_pacing` (9): narrow, wide, linear x rl, tsc, tsc_narrow
+### Kernel socket
 
-</details>
+`MTL_PMD_KERNEL_SOCKET` sends and receives through a kernel socket (`kernel:<interface>`). KahawaiTest runs the `St20p` suite a second time on `kernel:lo` (setup `kernel_lo`).
 
-[Back to the summary](#summary)
+```text
+UnitTest     MtDpSocketTxTest.*:MtDpSocketRxTest.*:MtRxqNoFlowTest.KernelSocketRejectsMissingFlow
+KahawaiTest  St20p.*-St20p.redundant_stats
+pytest       tests/single/kernel_socket/
+pytest       tests/single/backends/test_backends.py::test_backend_kernel_socket
+```
 
-### REDUNDANT_2022_7: redundant
+### AF_XDP
 
-✅ covered | Priority: p0 | Feature list: no (differs)
+`MTL_PMD_DPDK_AF_XDP` and `MTL_PMD_NATIVE_AF_XDP` use an AF_XDP socket of the kernel driver. `MTL_FLAG_AF_XDP_ZC_DISABLE` turns off the zero copy mode.
 
-Test need: Simulate packet loss on one path and a delay between the two paths.
+```text
+UnitTest     *MtDevRxDescDriverTest.*/*af_xdp:*MtDevTxDescDefaultTest.*AfXdp*
+pytest       tests/single/xdp/
+pytest       tests/single/backends/test_backends.py::test_backend_af_xdp
+pytest       tests/single/backends/test_backends.py::test_backend_af_xdp_zero_copy
+```
 
-Found: Integration delays the redundant path by 10 ms, drops even and odd packets on the two paths, and stops the primary path (failover).
+### virtio-user
 
-<details><summary>Cases: 104 unit, 7 integration, 79 acceptance</summary>
+`MTL_FLAG_VIRTIO_USER` adds a virtio-user port as the exception path to the kernel. It needs `CAP_NET_ADMIN`.
 
-Unit (104):
+```text
+pytest       tests/single/backends/test_backends.py::test_backend_virtio_user
+```
 
-- `St20RxRedundancyTest` (21)
-- `St20RxRedundancyWideTest` (6)
-- `St30RxRedundancyTest` (14)
-- `St40RxRedundancyTest` (25)
-- `St30TxRedundantAllocTest` (2)
-- `St40TxRedundantAllocTest` (2)
-- `Frames/St20TxRedundantLegTest` (6)
-- `Rules/RxRedundantIpTest` (25)
-- `St20RxDmaRedundantTest` (1)
-- `St20pRxPktConvertRedundantTest` (2)
+### PMD and kernel ports in one instance
 
-Integration (7):
+One instance can open a DPDK port and a kernel socket port at the same time.
 
-- `St20p.redundant_stats`
-- `St30p.redundant_stats`
-- `St40p.redundant_stats`
-- `NoCtxTest.st20p_redundant_1080p59_s8_equal_vrx_margin`
-- `NoCtxTest.st20p_redundant_latency_drops_even_odd`
-- `NoCtxTest.st30p_redundant_latency`
-- `NoCtxTest.st30p_redundant_latency2`
+```text
+pytest       tests/single/kernel_socket/pmd_kernel/
+```
 
-Acceptance (79), in `tests/acceptance/tests/`:
+## Instance: time
 
-- `single/st20p/test_redundant.py::test_st20p_redundant` (1): st20p, 1080p59, two paths
-- `single/st22p/test_redundant.py::test_st22p_redundant` (1): st22p JPEG-XS, two paths
-- `single/gstreamer/anc_format/test_anc_format.py::test_st40p_redundant_progressive` (1): st40p, two paths
-- `single/gstreamer/anc_format/test_anc_format.py::test_st40p_redundant_progressive_gap` (1): st40p, sequence gaps on one path
-- `single/gstreamer/anc_format/test_anc_format.py::test_st40p_redundant_progressive_split` (1): st40p split ANC, two paths
-- `single/gstreamer/anc_format/test_anc_format.py::test_st40p_redundant_progressive_split_gap` (1): st40p split ANC, sequence gaps
-- `single/gstreamer/anc_format/test_anc_format.py::test_st40i_redundant_split` (1): interlaced st40p split ANC
-- `single/gstreamer/anc_format/test_anc_format.py::test_st40i_redundant_split_gap` (1): interlaced st40p split ANC, sequence gaps
-- `dual/performance/test_vf_perf_dualhost.py::test_tx_redundant` (24): capacity sweep, TX
-- `dual/performance/test_vf_perf_dualhost.py::test_rx_redundant` (47): capacity sweep, RX, with and without DMA
+### Built-in PTP
 
-</details>
+`MTL_FLAG_PTP_ENABLE` starts the PTP client of MTL on the port. The servo locks the time of MTL to the grandmaster.
 
-[Back to the summary](#summary)
+```text
+UnitTest     PiServoTest.*:PtpAdjustDeltaTest.*:PtpDeltaMathTest.*:PtpT3Test.*:PtpT3NoTxTimestampTest.*
+UnitTest     PtpHeaderBounds.*:PtpRxqBounds.*:*PtpParseBounds.*:CniPtpBounds.*
+pytest       tests/single/st20p/test_pacing_way.py::test_st20p_pacing_way_phc
+pytest       tests/single/ptp/st20_interfaces_mix/test_st20_interfaces_mix_refactored.py::test_st20_interfaces_mix_refactored
+```
 
-### USER_MAC: destination MAC
+### PTP time API
 
-❌ not covered | Priority: p2 | Feature list: no
+`mtl_ptp_read_time()` gives the PTP time. For 10 ms after a sync, it gives the time from the TSC and does not read the PTP source again. `mtl_ptp_read_time_raw()` always reads the PTP source.
 
-Gap: No case tests the feature.
+```text
+UnitTest     MtTscCalibration.*:Misc.TaiToMClk*:Misc.MClkToTai*
+KahawaiTest  Misc.ptp
+```
 
-<details><summary>Cases: 0 unit, 0 integration, 0 acceptance</summary>
+### User PTP time source
 
-Related, not counted:
+`ptp_get_time_fn` gives MTL the time of the application, for example of `phc2sys`. MTL keeps the hardware timestamps of the NIC.
 
-- The companion TX of the dual-host RX performance cases sets the destination MAC (--p_tx_dst_mac) to skip ARP. No case checks the MAC.
-- Unit harnesses set ST20_TX_FLAG_USER_P_MAC and ST40_TX_FLAG_USER_P_MAC only to build a header without ARP.
+```text
+UnitTest     PtpUserSyncTest.*
+```
 
-</details>
+### NIC hardware clock
 
-[Back to the summary](#summary)
+MTL can read the PTP hardware clock of the NIC and stamp the packets with it.
 
-### RX_SOURCE_FILTER: source IP
+```text
+UnitTest     MtDevIxgbeTimesyncTest.*:MtDevIgcTest.*
+KahawaiTest  NoCtxTest.init_mode_hw_ptp_clock
+```
 
-❌ not covered | Priority: p2 | Feature list: no
+### PTP time step
 
-Feature list note: MTL does not filter the received data by the source IP address.
+The PTP time can step. The TX sessions find the new epoch and go on with no long gap.
 
-Gap: No case tests the feature.
+```text
+UnitTest     St20TxEpochTest.LargePtpStepResyncsInOneCall:St20TxEpochTest.*Onward*:St40TxPacingTest.*Onward*
+KahawaiTest  NoCtxTest.st20p_tx_epoch_onward_recovers_after_ptp_step_*
+```
 
-<details><summary>Cases: 0 unit, 0 integration, 0 acceptance</summary>
+## Instance: CPU, memory, and scheduler
 
-Related, not counted:
+### Lcores
 
-- The public API has mcast_sip_addr (a source-specific multicast filter) for each RX session type. No case sets it.
-- The UPDATE_SOURCE integration cases change the RX address. They do not filter by source IP.
+MTL takes the lcores of its schedulers from `lcores` or from MtlManager. `mtl_get_lcore()` and `mtl_bind_to_lcore()` give lcores to the application.
 
-</details>
+```text
+UnitTest     MtSchLcoreTest.*:MtSchLcoreShm.*:MtSchFilelock.*:MtlBindToLcoreTest.*:MtSchMempolicyTest.*
+KahawaiTest  Main.lcore*:Main.bind_to_lcore
+```
 
-[Back to the summary](#summary)
+### MtlManager
 
-### USER_PACING: User pacing
+MtlManager gives the lcores to each MTL process of the host. MTL goes on with no fault when MtlManager stops.
 
-✅ covered | Priority: p0 | Feature list: no (differs)
+```text
+UnitTest     MtInstanceManagerGoneTest.*
+KahawaiTest  Misc.manager_probe
+pytest       tests/single/manager/
+```
 
-Test need: Test the lip sync of video, audio, and ANC sessions that use user pacing.
+### NUMA
 
-Found: TxUserTimestampSync.st20_st30_st40_stay_in_sync checks that video, audio, and ANC stay in sync (lip sync).
+MTL puts the memory and the lcores of a port on the NUMA node of the NIC. `MTL_FLAG_ALLOW_ACROSS_NUMA_CORE` lets it take an lcore of another node.
 
-<details><summary>Cases: 45 unit, 25 integration, 6 acceptance</summary>
+```text
+KahawaiTest  Main.get_numa_id:Dma.auto_each_port:NoCtxTest.init_mode_migrate_quota_across_numa
+```
 
-Unit (45):
+### Hugepage memory
 
-- `St20TxRtpUserPacingTest` (18)
-- `St20TxSyncPacingTest` (8, cases with "UserPacing")
-- `St30TxPacingTest` (4, cases with "UserPacing")
-- `St40TxPacingTest` (6, cases with "UserPacing")
-- `FractionalPacketTimes/St30TxExactEpochTest` (5, cases with "UserPacing")
-- `St20TxRtpGateSnapTest` (4, cases with "ExactUserPacing")
+`mtl_hp_malloc()` and `mtl_hp_zmalloc()` give hugepage memory. `mtl_hp_virt2iova()` gives its IOVA.
 
-Integration (25):
+```text
+UnitTest     MtMempoolTest.*:StFrameCreateByMalloc.*
+KahawaiTest  Misc.hp_*:Misc.page_size:Dma.hp_virt2iova_and_page_size
+```
 
-- `NoCtxTest.st20_tx_tasklet_sleep_idle_peer`
-- `NoCtxTest.st20p_redundant_latency_drops_even_odd`
-- `NoCtxTest.st20p_user_pacing`
-- `NoCtxTest.st20p_user_pacing_interlaced`
-- `NoCtxTest.st20p_user_pacing_offset_jitter`
-- `NoCtxTest.st30p_redundant_latency`
-- `NoCtxTest.st30p_redundant_latency2`
-- `NoCtxTest.st30p_user_pacing`
-- `NoCtxTest.st40p_user_pacing`
-- `NoCtxTest.st40p_user_pacing_59fps`
-- `NoCtxTest.st40p_user_pacing_offset_jitter`
-- `St20_tx.rtp_exact_user_pacing_repeatable`
-- `St20_tx.tx_user_pacing`
-- `St20p.tx_user_pacing_no_epoch_drop` (also kernel_lo)
-- `St22_tx.put_mbuf_validation`
-- `St22_tx.rtp_user_pacing_nearest_epoch`
-- `St22_tx.tx_user_pacing`
-- `St22p.tx_drop_when_late`
-- `St30_rx.frame_user_timestamp`
-- `St30p.tx_user_pacing_no_epoch_drop`
-- `St40_rx.frame_user_timestamp`
-- `St40p.tx_user_pacing_no_epoch_drop`
-- `NoCtxTest.st20p_exact_user_pacing`
-- `NoCtxTest.st40p_exact_user_pacing`
-- `TxUserTimestampSync.st20_st30_st40_stay_in_sync`
+### Scheduler and tasklets
 
-Acceptance (6), in `tests/acceptance/tests/`:
+A scheduler runs the tasklets of the sessions on one lcore. `mtl_sch_create()` and `mtl_sch_register_tasklet()` let the application add schedulers and tasklets.
 
-- `single/st20/test_rtp_user_pacing.py::test_st20_rtp_user_pacing` (2): RTP level, user_pacing and exact_user_pacing
-- `single/st20p/test_drop_when_late.py::test_st20p_drop_when_late` (4): user pacing 2 s late at 25, 30, 50, 60 fps
+```text
+UnitTest     MtSchLoopAvgTest.*:MtSchQuiescentTest.*:*MtSchQuiescentPassTest.*:MtAdminWakeTest.*
+KahawaiTest  Sch.*
+```
 
-Related, not counted:
+### Tasklet sleep
 
-- single/st20/test_rtp_user_pacing.py: the ID rxtxapp-default is the baseline without user pacing.
+`MTL_FLAG_TASKLET_SLEEP` lets a scheduler sleep when its tasklets have no work.
 
-</details>
+```text
+UnitTest     MtlSchEnableSleepTest.*
+KahawaiTest  Sch.sleep_control:NoCtxTest.st20_tx_tasklet_sleep_idle_peer
+```
 
-[Back to the summary](#summary)
+### Scheduler thread options
 
-### USER_TIMESTAMP: User timestamp
+`MTL_FLAG_TASKLET_THREAD` runs the schedulers as threads, not as DPDK lcores. `MTL_FLAG_CNI_THREAD` runs the control traffic on its own thread. `MTL_FLAG_RX_SEPARATE_VIDEO_LCORE` puts the RX video sessions on their own lcores.
 
-✅ covered | Priority: p0 | Feature list: no (differs)
+```text
+KahawaiTest  NoCtxTest.init_mode_cni_tasklet_thread_desc:NoCtxTest.init_mode_mono_pool_no_chain_sep_lcore
+KahawaiTest  Sch.tasklet_runtime
+```
 
-Found: No acceptance case sets the user timestamp.
+### Scheduler quota
 
-<details><summary>Cases: 17 unit, 5 integration, 0 acceptance</summary>
+`data_quota_mbs_per_sch` sets the data rate that one scheduler takes. MTL adds a scheduler when the sessions need more.
 
-Unit (17):
+```text
+UnitTest     St20RxQuotaTest.*:St20RxQuotaTopUpTest.*:*St20RxQuotaHostTest.*
+KahawaiTest  St20_rx.no_dma_*_sessions_per_sch:NoCtxTest.init_mode_migrate_quota_across_numa
+```
 
-- `MultiEssenceUserTimestampSyncTest` (2)
-- `St20TxSyncPacingTest` (8, cases with "UserTimestamp")
-- `St30TxPacingTest` (4, cases with "UserTimestamp")
-- `St40TxPacingTest` (2, cases with "UserTimestamp")
-- `St20TxRtpUserPacingTest` (1, cases with "UserTimestamp")
+### Session migration
 
-Integration (5):
+`MTL_FLAG_TX_VIDEO_MIGRATE` and `MTL_FLAG_RX_VIDEO_MIGRATE` move a video session to another scheduler when its scheduler is busy.
 
-- `St20p.ext_digest_1080p_convert_s2` (also kernel_lo)
-- `St20p.tx_user_pacing_no_epoch_drop` (also kernel_lo)
-- `St22_tx.rtp_user_pacing_nearest_epoch`
-- `St22p.digest_st22_s2`
-- `TxUserTimestampSync.st20_st30_st40_stay_in_sync`
+```text
+UnitTest     *MtAdminMigrate*:*St20TxSessionLockMigratedTest.*
+KahawaiTest  NoCtxTest.init_mode_migrate_quota_across_numa
+```
 
-</details>
+### SPR tuning
 
-[Back to the summary](#summary)
+The st20p converters use non-temporal stores on Sapphire, Emerald, and Granite Rapids. `MTL_FLAG_SPR_TUNING_ON` uses them on each CPU, `MTL_FLAG_SPR_TUNING_OFF` on no CPU. `mtl_init()` refuses the two flags together.
 
-### ENABLE_STATIC_PAD_P: static pad - this is turned off
+```text
+UnitTest     MtlInitParams.*SprTuning*:MtSprTuningInitTest.*:*MtSprTuningCpuTest.*:*MtSprTuningEaxTest.*
+```
 
-🟡 partly | Priority: p4 | Feature list: no (differs)
+### Log
 
-Gap: Only unit cases test the feature.
+`mtl_set_log_level()` sets the log level. `mtl_set_log_printer()` and `mtl_openlog_stream()` send the log to the application.
 
-<details><summary>Cases: 1 unit, 0 integration, 0 acceptance</summary>
+```text
+KahawaiTest  Misc.log_*:Misc.thread_setname
+```
 
-Unit (1):
+## Instance: network control
 
-- `St20TxRlPlanTest` (1, cases with "StaticPad")
+The control traffic of a port: ARP, IGMP, DHCP, and the UDP source port.
 
-</details>
+### ARP
 
-[Back to the summary](#summary)
+MTL finds the MAC address of a unicast destination with ARP.
 
-### SIMULATE_PKT_LOSS: lost packets simulation
+```text
+UnitTest     CniArpBounds.*
+```
 
-✅ covered | Priority: p1 | Feature list: no (differs)
+### Multicast
 
-Test need: MTL has a parameter that simulates packet loss. A better test makes the loss outside of MTL.
+MTL joins a multicast group with IGMP for each RX session. `MTL_FLAG_NO_MULTICAST` sends no join, for an SDN switch that sends the stream directly.
 
-Found: NoCtxTest.st40i_split_seq_gap_reports_loss and the ST 2110-40 acceptance cases make the loss at the TX application, outside of the RX library.
+```text
+UnitTest     CniIgmpBounds.*:CniRxNoInstance.*
+pytest       tests/single/st20p/test_multicast.py::test_st20p_multicast
+pytest       tests/single/st30p/test_st30p.py::test_st30p_multicast
+pytest       tests/single/st40p/test_st40p.py::test_st40p_multicast_with_compliance
+pytest       tests/dual/st20p/test_mode/test_multicast.py::test_multicast_dual
+pytest       tests/dual/st30p/test_mode/test_multicast.py::test_multicast_dual
+pytest       tests/dual/st40p/test_mode/test_mode.py::test_mode_dual
+```
 
-<details><summary>Cases: 2 unit, 7 integration, 4 acceptance</summary>
+### DHCP
 
-Unit (2):
+With `net_proto` set to `MTL_PROTO_DHCP`, MTL gets the IP address of the port from a DHCP server.
 
-- `Features/St20RxBurstSelectFeatureTest` (1, cases with "simulated_loss")
-- `St20RxBurstSelectAttachTest` (1, cases with "SimulatedLoss")
+```text
+UnitTest     CniDhcpBounds.*:*CniDhcpShortValue.*
+```
 
-Integration (7):
+### Control packet RX
 
-- `St30p.rx_simulate_pkt_loss`
-- `NoCtxTest.st20p_redundant_latency_drops_even_odd`
-- `NoCtxTest.st40i_split_seq_gap_reports_loss`
-- `St20p.digest_rtcp_s1` (also kernel_lo)
-- `St20_rx.digest_rtcp_s3`
-- `St22_rx.digest_rtcp_s2`
-- `St22p.digest_st22_s2_rtcp`
+The CNI path takes the control packets (ARP, IGMP, PTP, DHCP) out of the RX queues and checks each header.
 
-Acceptance (4), in `tests/acceptance/tests/`:
+```text
+UnitTest     CniRxBounds.*
+```
 
-- `single/gstreamer/anc_format/test_anc_format.py::test_st40p_redundant_progressive_gap` (1): TX sequence-gap injection
-- `single/gstreamer/anc_format/test_anc_format.py::test_st40p_redundant_progressive_split_gap` (1): TX sequence-gap injection
-- `single/gstreamer/anc_format/test_anc_format.py::test_st40i_redundant_split_gap` (1): TX sequence-gap injection
-- `single/gstreamer/anc_format/test_anc_format.py::test_st40p_rx_seq_loss_logged` (1): RX logs the lost sequence numbers
+### UDP source port
 
-</details>
+`MTL_FLAG_MULTI_SRC_PORT` lets an ST 2110-20 TX session send from more than one UDP source port. `MTL_FLAG_RANDOM_SRC_PORT` selects a random source port.
 
-[Back to the summary](#summary)
+```text
+UnitTest     St20TxUpdateDestinationTest.*SourcePort*
+KahawaiTest  NoCtxTest.init_mode_pacing_*_multi_src
+```
 
-### FORCE_NUMA: Force NUMA
+## DMA
 
-🟡 partly | Priority: p4 | Feature list: no (differs)
+The DMA devices (`dma_dev_port`) that copy the RX video payload and the converted frames.
 
-Feature list note: This feature is a candidate for removal.
+### DMA device lifecycle
 
-Gap: Only a unit case checks the NUMA node of the session. Integration sets the flag or checks its reject path.
+`dma_dev_port` of the init parameters lists the DMA devices. `mtl_udma_create()` and `mtl_udma_free()` open and close a DMA device.
 
-<details><summary>Cases: 2 unit, 4 integration, 0 acceptance</summary>
+```text
+KahawaiTest  Dma.create_*
+pytest       tests/single/dma/test_dma.py::test_dma_setup_get
+```
 
-Unit (2):
+### DMA copy and fill
 
-- `St30PipelineTxCreate` (2)
+`mtl_udma_copy()` and `mtl_udma_fill()` copy and fill memory, with a sync or an async completion.
 
-Integration (4):
+```text
+KahawaiTest  Dma.copy*:Dma.fill*
+```
 
-- `St40p.tx_create_expect_fail`
-- `St40p.rx_create_expect_fail`
-- `St20_rx.no_dma_frame_sessions_per_sch`
-- `St20_rx.no_dma_slice_sessions_per_sch`
+### DMA memory map
 
-</details>
+`mtl_dma_map()` maps an application buffer for the DMA device. `mtl_dma_mem_alloc()` gives memory that is mapped.
 
-[Back to the summary](#summary)
+```text
+UnitTest     MtMapAddTest.*
+KahawaiTest  Dma.map*:Dma.mem_*
+```
 
-### DATA_PATH_ONLY: DATA_PATH_ONLY
+### DMA auto
 
-🟡 partly | Priority: p4 | Feature list: no (differs)
+`MTL_FLAG_DMA_AUTO` finds a free DMA device (IOAT or DSA) on the NUMA node of each port.
 
-Feature list note: This feature is a candidate for removal.
+```text
+UnitTest     MtDmaAutoProbeTest.*:*MtDmaAutoIdTest.*
+KahawaiTest  Dma.auto_each_port
+pytest       tests/single/dma/test_dma.py::test_dma_auto_st20p
+```
 
-Gap: Only ST 2110-40 RX sessions use the flag, to count the RX queues. No case sends data to such a session.
+## TX pacing way
 
-<details><summary>Cases: 2 unit, 6 integration, 0 acceptance</summary>
+The pacing way (`pacing`, `ST21_TX_PACING_WAY_*`) sets how MTL puts each packet on the wire at its time.
 
-Unit (2):
+### RL pacing
 
-- `MtRxqNoFlowTest` (2)
+`ST21_TX_PACING_WAY_RL` paces the packets with the rate limiter of the NIC. MTL sends pad packets to keep the rate.
 
-Integration (6):
+```text
+UnitTest     *St20TxRlPlan*:*St20TxRlDrain*:*St20TxRlReclaim*:*St20TxRlRelease*
+UnitTest     *St20TxRlAnchor*:*St20TxRlTail*
+UnitTest     *St20TxRlPadSizeTest.*:*St20TxRlModelTest.*:*St20TxRlQueueAhead.*
+UnitTest     *St20TxRlIdleCost.*:*St20TxRlStallContract.*
+UnitTest     MtDevPacingTest.*Rl*:MtDevSetTxBpsTest.*:*MtDevSetTxBpsNoShaperTest.*
+KahawaiTest  NoCtxTest.init_mode_pacing_rl_*
+pytest       tests/single/st20p/test_pacing_way.py::test_st20p_pacing_way_load -k rl
+pytest       tests/single/backends/test_backends.py::test_backend_pf -k rl
+```
 
-- `NoCtxTest.init_32_queues`
-- `NoCtxTest.init_64_queues`
-- `NoCtxTest.init_128_queues`
-- `NoCtxTest.init_asymmetric_queues_tx_heavy`
-- `NoCtxTest.init_asymmetric_queues_rx_heavy`
-- `NoCtxTest.uninit_rx_only_64_queues_is_fast`
+### RL pad training
 
-</details>
+Before the first frame, MTL measures the pad interval that keeps the rate limiter on the frame rate. A failed training gives a fixed interval.
 
-[Back to the summary](#summary)
+```text
+UnitTest     *St20TxRlTrain*:St20TxRlPreTrainTest.*:St20TxRlTrainingFallbackTest.*
+UnitTest     St20TxRlPlanTest.UserPadIntervalHolds
+```
 
-### PERF_SESSIONS_PER_CORE: performance: sessions per core w/ mem monitoring
+### RL warm-up
 
-🟡 partly | Priority: p1 | Feature list: no (differs)
+MTL fills the rate limiter before the first packet of each frame, so that the first packet leaves at its time.
 
-Found: The dual-host cases find the highest session count on one core and on more cores, with and without DMA. The single-host cases find the highest replica count for 1 to 8 ports.
+```text
+UnitTest     St20TxRlWarmUpTest.*:St20TxRlFastClockTest.*:St20TxRlAbsorb.*:St20TxRlCatchUpBound.*
+UnitTest     St20TxRlPlanArming.*:St20TxRlCachedPacingTest.*
+```
 
-Gap: No case monitors the memory use.
+### RL VRX limit
 
-<details><summary>Cases: 25 unit, 2 integration, 196 acceptance</summary>
+The RL transmitter counts each frame with a packet that can reach the receiver after its ST 2110-21 drain slot (`vrx_frames`). The statistics dump reports it as an error.
 
-Unit (25):
+```text
+UnitTest     *St20TxRlVrx*
+KahawaiTest  NoCtxTest.st20p_redundant_1080p59_s8_equal_vrx_margin
+```
 
-- `St20RxQuotaTest` (15)
-- `St20RxQuotaTopUpTest` (2)
-- `Hosts/St20RxQuotaHostTest` (8)
+### RL overload
 
-Integration (2):
+More RL sessions than one scheduler can serve make the frames late. MTL writes a VRX warning and a fall-behind warning to the log.
 
-- `St20_rx.no_dma_frame_sessions_per_sch`
-- `St20_rx.no_dma_slice_sessions_per_sch`
+```text
+KahawaiTest  NoCtxTest.st20p_rl_staged_overload_is_loud
+```
 
-Acceptance (196), in `tests/acceptance/tests/`:
+### RL to TSC fallback
 
-- `dual/performance/test_vf_perf_dualhost.py::test_tx` (24): capacity sweep, single core and multi core
-- `dual/performance/test_vf_perf_dualhost.py::test_rx` (47): capacity sweep, single core and multi core, with and without DMA
-- `dual/performance/test_vf_perf_dualhost.py::test_tx_redundant` (24): capacity sweep, ST 2022-7
-- `dual/performance/test_vf_perf_dualhost.py::test_rx_redundant` (47): capacity sweep, ST 2022-7
-- `single/performance/test_1tx_1nic_1port.py::test_perf_1tx_1nic_1port` (9): replicas sweep, 1080p to 4320p
-- `single/performance/test_1tx_1rx_2nics_2ports.py::test_perf_1tx_1rx_2nics_2ports` (9): replicas sweep
-- `single/performance/test_2tx_2nics_2ports.py::test_perf_2tx_2nics_2ports` (9): replicas sweep
-- `single/performance/test_2tx_2rx_4nics_4ports.py::test_perf_2tx_2rx_4nics_4ports` (9): replicas sweep
-- `single/performance/test_4tx_4nics_4ports.py::test_perf_4tx_4nics_4ports` (9): replicas sweep
-- `single/performance/test_4tx_4rx_4nics_8ports.py::test_perf_4tx_4rx_4nics_8ports` (9): replicas sweep
+When the NIC cannot give a rate limit, MTL uses TSC pacing. An SD format falls back to TSC too.
 
-Related, not counted:
+```text
+UnitTest     MtDevPacingTest.AutoRlQueueRateLimitFailureFallsBackToTsc:MtDevPacingTest.IavfTmAutoRl*
+KahawaiTest  NoCtxTest.st20p_tsc_pacing_after_rl_process_full_fps
+pytest       tests/single/st20p/test_pacing_way.py::test_st20p_pacing_way_sd_downgrade
+```
 
-- dual/performance/test_perf_compare.py::test_perf_compare runs only with --perf_compare_slots (4 IDs).
+### TSC pacing
 
-</details>
+`ST21_TX_PACING_WAY_TSC` paces the packets with the CPU timestamp counter.
 
-[Back to the summary](#summary)
+```text
+UnitTest     *St20TxTrsPacingWays.*/Tsc:*St20TxNonRlUntouched.*
+UnitTest     *St20TxFrameStampWayTest.*:MtDevPacingTest.*Tsc*
+KahawaiTest  NoCtxTest.init_mode_pacing_tsc_*
+KahawaiTest  NoCtxTest.st20p_tx_epoch_onward_recovers_after_ptp_step_tsc_pacing
+pytest       tests/single/st20p/test_pacing_way.py::test_st20p_pacing_way_load -k tsc
+pytest       tests/single/backends/test_backends.py::test_backend_pf -k tsc
+```
 
-## Video
+### TSC narrow pacing
 
-### VIDEO_FPS: fps
+`ST21_TX_PACING_WAY_TSC_NARROW` sends each packet on its own, so that the stream fits the narrow sender type.
 
-✅ covered | Priority: p0 | Feature list: yes
+```text
+UnitTest     *St20TxSessionVisitExplicitWayTest.*TscNarrow*:*St20TxTrsFuzz.*Narrow*
+pytest       tests/single/st20p/test_pacing_way.py::test_st20p_pacing_way_x_pacing -k tsc_narrow
+```
 
-<details><summary>Cases: 18 unit, 20 integration, 151 acceptance</summary>
+### TSN pacing
 
-Unit (18):
+`ST21_TX_PACING_WAY_TSN` gives each packet a launch time, and the NIC sends it at that time. It needs a PF with TX timestamps (E830).
 
-- `StFrameRateToStFps` (3)
-- `StFramePeriodNs` (2)
-- `OneThousandOneRates/St20TxExactEpochTest` (12)
-- `Main` (1, cases with "frame_rate")
+```text
+UnitTest     *St20TxTrsPacingWays.*/Tsn:MtDevPacingTest.*Tsn*:MtlInitParams.*Tsn*:*MtDevTxFlushTsnTest.*
+KahawaiTest  NoCtxTest.*_pf_tsn_pacing
+pytest       tests/single/st20p/test_pacing_way.py::test_st20p_pacing_way_phc -k tsn
+pytest       tests/single/st20p/test_pacing_way.py::test_st20p_pacing_way_tsn_rejected_without_txpp
+```
 
-Integration (20):
+### PTP pacing
 
-- `NoCtxTest.st20p_default_timestamps`
-- `NoCtxTest.st20p_default_timestamps_1080p59_94`
-- `NoCtxTest.st20p_default_timestamps_1080p60`
-- `NoCtxTest.st20p_default_timestamps_2160p59_94`
-- `NoCtxTest.st20p_default_timestamps_480p59_94`
-- `NoCtxTest.st20p_default_timestamps_576p50`
-- `NoCtxTest.st20p_default_timestamps_720p25`
-- `NoCtxTest.st20p_default_timestamps_720p50`
-- `NoCtxTest.st20p_default_timestamps_720p59_94`
-- `St20_rx.after_start_frame_720p_fps29_97_s1_r2`
-- `St20_rx.after_start_frame_720p_fps50_s1_r1`
-- `St20_rx.digest_frame_1080p_fps59_94_s1`
-- `St20_rx.digest_frame_4096_2160_fps59_94_12bit_yuv444_s1`
-- `St20_rx.digest_rtp_1080p_fps59_94_s1_pkt1396`
-- `St20_rx.digest_rtp_1080p_fps59_94_s1_pkt1452`
-- `St20_rx.frame_meta_1080p_fps59_94_s1`
-- `St20_tx.frame_720p_fps60_fps30_s2`
-- `St20_tx.mix_s3`
-- `St20_rx.mix_s2`
-- `St20_rx.digest_frame_s4_8bit`
+`ST21_TX_PACING_WAY_PTP` paces the packets with the PTP time of the built-in PTP client.
 
-Acceptance (151), in `tests/acceptance/tests/`:
+```text
+UnitTest     *St20TxTrsPacingWays.*/Ptp:MtDevPacingTest.ExplicitPtp*
+pytest       tests/single/st20p/test_pacing_way.py::test_st20p_pacing_way_phc -k ptp
+```
 
-- `single/st20p/test_fps.py::test_st20p_fps` (33): 11 frame rates, p23 to p120, 3 applications
-- `dual/st20p/fps/test_fps.py::test_fps_dual` (11): 11 frame rates, two hosts
-- `single/st22p/test_fps.py::test_st22p_fps` (22): JPEG-XS at 11 frame rates
-- `single/rx_timing/video/test_video_format_refactored.py::test_rx_timing_video_video_format_refactored` (7): 1080p25 to 1080p120 and 2160p60
-- `dual/gstreamer/video_resolution/test_video_resolution_dual.py::test_video_resolutions_dual` (42): GStreamer, 23 to 120 fps at 720p to 4320p
-- `dual/ffmpeg/test_rx_ffmpeg_tx_ffmpeg_dual.py::test_rx_ffmpeg_tx_ffmpeg_dual` (8): 1080p25, 1080p50, 1080p60, 2160p60, yuv and h264 output
-- `dual/ffmpeg/test_rx_ffmpeg_tx_rxtxapp_dual.py::test_rx_ffmpeg_tx_rxtxapp_dual` (16): 1080p and 2160p at 25, 30, 60, one and more sessions
-- `dual/ffmpeg/test_rx_ffmpeg_tx_ffmpeg_rgb24_dual.py::test_rx_ffmpeg_tx_ffmpeg_rgb24_dual` (5): RGB24 at 1080p and 2160p
-- `dual/ffmpeg/test_rx_ffmpeg_tx_ffmpeg_rgb24_multiple_dual.py::test_rx_ffmpeg_tx_ffmpeg_rgb24_multiple_dual` (7): two RGB24 sessions, mixed frame rates
+### Best effort pacing
 
-</details>
+`ST21_TX_PACING_WAY_BE` sends the packets with no pacing.
 
-[Back to the summary](#summary)
+```text
+UnitTest     *St20TxTrsPacingWays.*/Be:St20TxBePacing.*:MtDevPacingTest.IavfTmBe*
+KahawaiTest  NoCtxTest.init_mode_pacing_be_rss_l3
+```
 
-### VIDEO_FORMAT: format
+### Auto pacing
 
-✅ covered | Priority: p0 | Feature list: yes
+`ST21_TX_PACING_WAY_AUTO` selects the pacing way from the NIC and the format.
 
-<details><summary>Cases: 125 unit, 26 integration, 99 acceptance</summary>
+```text
+UnitTest     MtDevPacingTest.Auto*:St30TxPacingTest.AutoWithFourMsPtimePacesTsc
+KahawaiTest  NoCtxTest.uninit_rx_only_64_queues_is_fast
+pytest       tests/single/st20p/test_pacing_way.py::test_st20p_pacing_way_auto
+```
 
-Unit (125):
+### Audio pacing way
 
-- `Cvt` (19)
-- `St20pNtConvertErrorTest` (1)
-- `AllDirections/St20pNtConvertTest` (24)
-- `V210Directions/St20pNtConvertV210WidthTest` (6)
-- `AllDirections/St20pNtConvertLayoutTest` (20)
-- `St20pTxNtConvertTest` (1)
-- `St20pRxNtConvertTest` (1)
-- `SourceFormats/St20pTxConvertBlockTest` (12)
-- `St20pRxPktConvertTest` (10)
-- `FmtsWidths/St20pRxPktConvertRowTest` (12)
-- `Fmts/St20pRxPktConvertStageTest` (12)
-- `StFmtNameToCodec` (2)
-- `St10Conversions` (1)
-- `Main` (4, cases with "fmt")
+An ST 2110-30 session takes the RL, TSC, or auto pacing way. RL refuses a packet time of 4 ms, and auto selects TSC for it.
 
-Integration (26):
+```text
+UnitTest     St30TxPacingTest.Explicit*:St30TxPacingTest.Auto*:*St30TxRlProfilingTest.*:St30TxRlPadsTest.*
+KahawaiTest  St30_tx.audio_pacing_ways
+```
 
-- `St20p.digest_1080i_s2` (also kernel_lo)
-- `St20p.digest_1080p_convert_block_no_nt_s1` (also kernel_lo)
-- `St20p.digest_1080p_convert_block_s1` (also kernel_lo)
-- `St20p.digest_1080p_fail_interval` (also kernel_lo)
-- `St20p.digest_1080p_internal_s2` (also kernel_lo)
-- `St20p.digest_1080p_packet_convert_s2` (also kernel_lo)
-- `St20p.digest_1080p_s1` (also kernel_lo)
-- `St20p.digest_1080p_timeout_interval` (also kernel_lo)
-- `St20p.digest_user_meta_s2` (also kernel_lo)
-- `St20p.ext_digest_1080p_convert_s2` (also kernel_lo)
-- `St20p.ext_digest_1080p_convert_with_padding_s2` (also kernel_lo)
-- `St20p.ext_digest_1080p_packet_convert_with_padding_s2` (also kernel_lo)
-- `St20p.rx_dedicated_ext_digest_1080p_convert_s2` (also kernel_lo)
-- `St20p.rx_dedicated_ext_digest_1080p_convert_with_padding_s2` (also kernel_lo)
-- `St20p.digest_1080p_no_convert_s2` (also kernel_lo)
-- `St20p.ext_digest_1080p_no_convert_s2` (also kernel_lo)
-- `St20p.rx_ext_digest_1080p_no_convert_s2` (also kernel_lo)
-- `St20p.transport_yuv422p10le` (also kernel_lo)
-- `St20p.rx_create_expect_fail_packet_convert_ext_frame` (also kernel_lo)
-- `Cvt.dma_auto`
-- `Cvt.dma_avx512`
-- `Cvt.dma_avx512_vbmi2`
-- `St20_rx.digest_frame_s4_8bit`
-- `St20_rx.digest_frame_s4_10bit`
-- `St20_rx.digest_frame_4096_2160_fps59_94_12bit_yuv444_s1`
-- `St20_rx.uframe_mix_s2`
+## ST 2110-21 timing
 
-Acceptance (99), in `tests/acceptance/tests/`:
+The time of the packets on the wire: ST 2110-21 for video, the epoch of each media type.
 
-- `single/st20p/test_format.py::test_format` (8): FFmpeg, yuv and h264 output
-- `single/st20p/test_format_conversion.py::test_st20p_422p10le` (6): 4:2:2 10-bit planar, 3 applications
-- `single/st20p/test_format_conversion.py::test_st20p_convert_on_rx` (3): RX conversion to UYVY, 4:2:2 and 4:2:0 8-bit
-- `single/st20p/test_format_conversion.py::test_st20p_tx_rx_conversion` (7): 7 formats converted on TX and RX
-- `single/st20p/test_input_formats.py::test_st20p_input_format` (20): 10 input pixel formats
-- `single/st20p/test_transport_format.py::test_st20p_transport_format` (7): 7 transport formats
-- `single/st20p/test_rgb24.py::test_rgb24` (5): RGB24 through FFmpeg
-- `single/st20p/test_rgb24_multiple.py::test_rgb24_multiple` (7): two RGB24 sessions
-- `single/st20p/test_integrity.py::test_integrity` (8): frame integrity, two file formats
-- `dual/st20p/integrity/test_integrity.py::test_integrity_dual` (4): frame integrity, two hosts
-- `dual/gstreamer/video_format/test_video_format_dual.py::test_video_format_dual` (2): GStreamer v210 and I422_10LE
-- `single/st22p/test_format.py::test_st22p_format` (4): st22p, 4:2:2 10-bit planar
-- `single/st22p/test_format.py::test_st22p_input_format` (6): st22p, 6 input formats
-- `dual/ffmpeg/test_rx_ffmpeg_tx_ffmpeg_rgb24_dual.py::test_rx_ffmpeg_tx_ffmpeg_rgb24_dual` (5): RGB24 at 1080p and 2160p
-- `dual/ffmpeg/test_rx_ffmpeg_tx_ffmpeg_rgb24_multiple_dual.py::test_rx_ffmpeg_tx_ffmpeg_rgb24_multiple_dual` (7): two RGB24 sessions, mixed frame rates
+### Sender type: narrow, wide, linear
 
-</details>
+`pacing` of `st21_pacing` (`ST21_PACING_NARROW`, `ST21_PACING_WIDE`, `ST21_PACING_LINEAR`) sets the sender type of ST 2110-21.
 
-[Back to the summary](#summary)
+```text
+UnitTest     *St20TxRlVrxFaults.*:*St20TxRlVrxFaultRows.*:St20TxPreFillSnap.*
+UnitTest     St20TxRlPlanTest.WidePacingHolds
+KahawaiTest  NoCtxTest.st20p_default_timestamps*
+pytest       tests/single/st20p/test_pacing.py::test_st20p_pacing
+pytest       tests/dual/st20p/pacing/test_pacing.py::test_pacing_dual
+pytest       tests/single/st20p/test_pacing_way.py::test_st20p_pacing_way_x_pacing
+```
 
-### VIDEO_RESOLUTION: resolution
+### Frame start time
 
-✅ covered | Priority: p0 | Feature list: yes
+The first packet of a frame leaves at the epoch plus the TRO of ST 2110-21. MTL counts a late frame and a frame that it drops.
 
-<details><summary>Cases: 0 unit, 14 integration, 105 acceptance</summary>
+```text
+UnitTest     St20TxEpochTest.*:St20TxInterlacedFieldEpochTest.*:*St20TxExactEpochTest.*
+UnitTest     St20TxFrameStampTest.*:StEpochTai.*
+UnitTest     St20TxLead.*:*St20TxFrameBeginTest.*:*St20TxRoundBudget.*:*St20TxRoundLoads.*
+KahawaiTest  NoCtxTest.st20p_default_timestamps*
+pytest       tests/single/rx_timing/
+```
 
-Integration (14):
+### Packet spacing in the frame
 
-- `NoCtxTest.st20p_default_timestamps`
-- `NoCtxTest.st20p_default_timestamps_1080p59_94`
-- `NoCtxTest.st20p_default_timestamps_1080p60`
-- `NoCtxTest.st20p_default_timestamps_2160p59_94`
-- `NoCtxTest.st20p_default_timestamps_480p59_94`
-- `NoCtxTest.st20p_default_timestamps_576p50`
-- `NoCtxTest.st20p_default_timestamps_720p25`
-- `NoCtxTest.st20p_default_timestamps_720p50`
-- `NoCtxTest.st20p_default_timestamps_720p59_94`
-- `St20_rx.digest_frame_4096_2160_fps59_94_12bit_yuv444_s1`
-- `St20_rx.digest_ooo_slice_4320p`
-- `St20_rx.digest_frame_s3`
-- `St22p.digest_st22_4k_s1`
-- `St20_tx.ext_frame_mix_s3`
+MTL spreads the packets of a frame over the active time of the frame (TRS of ST 2110-21).
 
-Acceptance (105), in `tests/acceptance/tests/`:
+```text
+UnitTest     *St20TxTrsPacingWays.*:*St20TxTrsFuzz.*:*St20TxTransmitterBoundaryTest.*
+KahawaiTest  NoCtxTest.st20p_tx_packets_are_spread_over_frame_pf_tsn_pacing
+```
 
-- `single/st20p/test_resolutions.py::test_st20p_resolutions` (21): 720p to 8K, RxTxApp and GStreamer
-- `dual/st20p/resolutions/test_resolutions.py::test_resolutions_dual` (18): 720p to 8K, two hosts
-- `dual/gstreamer/video_resolution/test_video_resolution_dual.py::test_video_resolutions_dual` (42): GStreamer, 480i to 4320p
-- `dual/ffmpeg/test_rx_ffmpeg_tx_ffmpeg_dual.py::test_rx_ffmpeg_tx_ffmpeg_dual` (8): 1080p25, 1080p50, 1080p60, 2160p60, yuv and h264 output
-- `dual/ffmpeg/test_rx_ffmpeg_tx_rxtxapp_dual.py::test_rx_ffmpeg_tx_rxtxapp_dual` (16): 1080p and 2160p at 25, 30, 60, one and more sessions
+### RX timing parser
 
-</details>
+`ST20_RX_FLAG_TIMING_PARSER_STAT` and `ST20_RX_FLAG_TIMING_PARSER_META` measure the ST 2110-21 values of the received stream: Cinst, VRX, the frame start, and the RTP offset.
 
-[Back to the summary](#summary)
+```text
+UnitTest     St20RxTp*:St20RxInterlacedTpPhaseTest.*:St20RxBurstSelectAttachTest.TimingParser*
+UnitTest     *St20RxBurstSelectFeatureTest.*/timing_parser
+KahawaiTest  St20p.digest_1080p_s1:St20p.digest_1080i_s2:St20p.query_params:St20p.rx_timing_parser_critical
+KahawaiTest  St20_rx.timing_parser_critical
+pytest       tests/single/rx_timing/
+pytest       tests/single/st20/test_rtp_user_pacing.py::test_st20_rtp_user_pacing
+```
 
-### VIDEO_PLUGINS: plugins
+### Audio RX timing parser
 
-✅ covered | Priority: p2 | Feature list: no (not sure) (differs)
+`ST30_RX_FLAG_TIMING_PARSER_META` measures the packet times of a received ST 2110-30 stream.
 
-Found: The integration codec cases use a mock JPEG-XS codec. They check the register path, the fault path, and the timeout path.
+```text
+KahawaiTest  St30_rx.timing_parser_meta
+```
 
-<details><summary>Cases: 7 unit, 19 integration, 6 acceptance</summary>
+## Common session features
 
-Unit (7):
+The features that the sessions of each media type share.
 
-- `StPlugin` (1)
-- `Devs/StPluginSession` (6)
+### ST 2022-7: RX merge
 
-Integration (19):
+A redundant RX session takes the packets of two ports and keeps the first copy of each. A loss on one path does not make a gap.
 
-- `St20p.plugin_register_fail` (also kernel_lo)
-- `St20p.plugin_register_single` (also kernel_lo)
-- `St22p.codec_plugin_register_unregister`
-- `St22p.digest_st22_1080i`
-- `St22p.digest_st22_1080p_fail_interval`
-- `St22p.digest_st22_1080p_rand_size`
-- `St22p.digest_st22_1080p_timeout_interval`
-- `St22p.digest_st22_4k_s1`
-- `St22p.digest_st22_s2`
-- `St22p.digest_st22_s2_ext`
-- `St22p.digest_st22_s2_rtcp`
-- `St22p.put_frame_abort`
-- `St22p.rx_pcapng_dump`
-- `St22p.rx_update_source`
-- `St22p.tx_drop_when_late`
-- `St22p.tx_update_destination`
-- `St20p.digest_1080p_fail_interval` (also kernel_lo)
-- `St20p.digest_1080p_timeout_interval` (also kernel_lo)
-- `NoCtxTest.init_mode_pacing_tsc_iova_pa_st20p_timeout`
+```text
+UnitTest     St20RxRedundancy*:St30RxRedundancyTest.*:St40RxRedundancyTest.*:*RxRedundantIpTest.*
+UnitTest     St20RxDmaRedundantTest.*:St20pRxPktConvertRedundantTest.*
+KahawaiTest  St20p.redundant_stats:St30p.redundant_stats:St40p.redundant_stats
+pytest       tests/single/st20p/test_redundant.py::test_st20p_redundant
+pytest       tests/single/st22p/test_redundant.py::test_st22p_redundant
+pytest       tests/single/gstreamer/anc_format/test_anc_format.py -k redundant
+```
 
-Acceptance (6), in `tests/acceptance/tests/`:
+### ST 2022-7: TX on two ports
 
-- `single/st22p/test_codec.py::test_st22p_codec` (2): the JPEG-XS codec plugin
-- `single/cross_app/test_cross_app.py::test_cross_app` (4): FFmpeg and GStreamer plugins against RxTxApp
+A redundant TX session sends each packet on two ports.
 
-Related, not counted:
+```text
+UnitTest     *St20TxRedundantLegTest.*:St30TxRedundantAllocTest.*:St40TxRedundantAllocTest.*
+UnitTest     *PoolSizeTest.*Redundant*
+pytest       tests/dual/performance/test_vf_perf_dualhost.py::test_tx_redundant
+```
 
-- Each ST 2110-22 acceptance case loads the JPEG-XS codec plugin (see ST22_JPEGXS_PLUGIN).
-- Each acceptance ID with application = ffmpeg or gstreamer runs the MTL plugin of that framework.
+### ST 2022-7: path delay
 
-</details>
+The second path can come later than the first. The RX session merges the two paths in its time window.
 
-[Back to the summary](#summary)
+```text
+KahawaiTest  NoCtxTest.st30p_redundant_latency:NoCtxTest.st20p_redundant_latency_drops_even_odd
+```
 
-### SESSION_MIGRATE: session migration
+### ST 2022-7: loss on each path
 
-🟡 partly | Priority: p3 | Feature list: no (differs)
+Each path loses other packets. The RX session gives full frames.
 
-Gap: The integration case turns the migration on, but no scheduler gets busy, so no session moves.
+```text
+UnitTest     St30RxCorruptionTest.Redundancy*
+KahawaiTest  NoCtxTest.st20p_redundant_latency_drops_even_odd
+pytest       tests/single/gstreamer/anc_format/test_anc_format.py -k "redundant and gap"
+```
 
-<details><summary>Cases: 14 unit, 1 integration, 0 acceptance</summary>
+### ST 2022-7: failover
 
-Unit (14):
+The primary path stops. The RX session goes on with the second path.
 
-- `Sessions/MtAdminMigrateTest` (6)
-- `Sessions/MtAdminMigrateReplacedTest` (6)
-- `RxOptOut/MtAdminMigrateReplacedTest` (1)
-- `Calls/St20TxSessionLockMigratedTest` (1)
+```text
+KahawaiTest  NoCtxTest.st30p_redundant_latency2
+```
 
-Integration (1):
+### ST 2022-7: capacity
 
-- `NoCtxTest.init_mode_migrate_quota_across_numa`
+The highest count of redundant sessions on one core and on more cores.
 
-Related, not counted:
+```text
+pytest       tests/dual/performance/test_vf_perf_dualhost.py::test_tx_redundant
+pytest       tests/dual/performance/test_vf_perf_dualhost.py::test_rx_redundant
+```
 
-- The dual-host performance cases turn the migration off (disable_migrate).
+### User pacing
 
-</details>
+With `ST20_TX_FLAG_USER_PACING`, the application gives the time of each frame (`timestamp`). MTL sends the frame at the nearest epoch.
 
-[Back to the summary](#summary)
+```text
+UnitTest     St20TxRtpUserPacingTest.*:St20TxSyncPacingTest.*UserPacing*:St30TxPacingTest.*UserPacing*
+UnitTest     St40TxPacingTest.*UserPacing*
+KahawaiTest  *user_pacing*-*exact_user_pacing*
+pytest       tests/single/st20/test_rtp_user_pacing.py::test_st20_rtp_user_pacing -k "user_pacing and not exact"
+pytest       tests/single/st20p/test_drop_when_late.py::test_st20p_drop_when_late
+```
 
-### VIDEO_INTERLACED: interlaced
+### Exact user pacing
 
-✅ covered | Priority: p0 | Feature list: yes, stream not checked
+With `ST20_TX_FLAG_EXACT_USER_PACING`, MTL sends the first packet at the exact time that the application gives, not at an epoch.
 
-Found: NoCtxTest.st20p_user_pacing_interlaced checks the field parity and the field timing on NIC RX timestamps. St20p.digest_1080i_s2 checks the field balance and the phase.
+```text
+UnitTest     *Exact*User*:*St20TxRtpGateSnapTest.*Exact*:*St30TxExactEpochTest.*
+KahawaiTest  *exact_user_pacing*
+pytest       tests/single/st20/test_rtp_user_pacing.py::test_st20_rtp_user_pacing -k exact_user_pacing
+```
 
-<details><summary>Cases: 24 unit, 11 integration, 16 acceptance</summary>
+### User pacing offset jitter
 
-Unit (24):
+The time of each frame from the application moves a little from frame to frame. MTL keeps the frames on their epochs.
 
-- `St20TxInterlacedFieldEpochTest` (13)
-- `St20RxInterlacedTpPhaseTest` (2)
-- `St22RxFieldBudgetInterlacedTest` (2)
-- `St20pTxConvertBlockFieldTest` (2)
-- `FieldsAnd16Bit/St20TxRlTrainPadTest` (5)
+```text
+KahawaiTest  *offset_jitter
+```
 
-Integration (11):
+### User timestamp
 
-- `NoCtxTest.st20p_user_pacing_interlaced`
-- `St20_rx.detect_mix_frame_s3`
-- `St20_rx.detect_mix_slice_s3`
-- `St20_rx.digest20_field_slice_s3`
-- `St20_rx.digest_rtcp_s3`
-- `St20_rx.ext_frame_s3`
-- `St20_rx.linesize_digest_crosslines_s3`
-- `St20_rx.linesize_digest_ext_s3`
-- `St20_rx.linesize_digest_s3`
-- `St20p.digest_1080i_s2` (also kernel_lo)
-- `St22p.digest_st22_1080i`
+With `ST20_TX_FLAG_USER_TIMESTAMP`, the application gives the RTP timestamp of each frame.
 
-Acceptance (16), in `tests/acceptance/tests/`:
+```text
+UnitTest     *UserTimestamp*:St20TxSyncPacingTest.St22FrameStep*
+KahawaiTest  St30_rx.frame_user_timestamp:St40_rx.frame_user_timestamp:St20p.ext_digest_1080p_convert_s2
+KahawaiTest  St22p.digest_st22_s2:St22_tx.rtp_user_pacing_nearest_epoch
+```
 
-- `single/st20p/test_interlace.py::test_st20p_interlace` (4): 480i, 576i, 1080i, compliance on TX
-- `dual/st20p/interlace/test_interlace.py::test_interlace_dual` (4): 480i, 576i, 1080i, two hosts
-- `single/st22p/test_interlace.py::test_st22p_interlace` (4): st22p, 480i, 576i, 1080i
-- `dual/gstreamer/video_resolution/test_video_resolution_dual.py::test_video_resolutions_dual` (4): GStreamer, 480i59, 576i50, 1080i50, 1080i59
+### Lip sync of video, audio, and ANC
 
-</details>
+Video, audio, and ANC sessions with the same user timestamp leave at the same time and carry RTP timestamps of the same instant.
 
-[Back to the summary](#summary)
+```text
+UnitTest     MultiEssenceUserTimestampSyncTest.*
+KahawaiTest  TxUserTimestampSync.*
+```
 
-### EXT_FRAME: Ext frame
+### Default timestamps
 
-✅ covered | Priority: p1 | Feature list: no (differs)
+With no user pacing, MTL gives each frame the next epoch and its RTP timestamp.
 
-Found: The GStreamer st20p plugin sets ST20P_TX_FLAG_EXT_FRAME and ST20P_RX_FLAG_EXT_FRAME when the pixel format is not a transport format (zero copy). Each GStreamer st20p acceptance ID uses such a format, so it runs the external frame path. No RxTxApp or FFmpeg acceptance case uses external frames.
+```text
+UnitTest     St20TxSyncPacingTest.NormalCursorDerivation
+UnitTest     St20TxSyncPacingTest.TimestampIsIgnoredWithoutUserPacing
+KahawaiTest  NoCtxTest.*default_timestamps*:*.tx_no_epoch_drop
+```
 
-<details><summary>Cases: 16 unit, 16 integration, 69 acceptance</summary>
+### Drop when late
 
-Unit (16):
+With `ST20P_TX_FLAG_DROP_WHEN_LATE`, the pipeline drops a frame that comes after its epoch and tells the application.
 
-- `St20TxExtFrameDoneTest` (7)
-- `St20RxExtFrameTest` (5)
-- `St20PipelineTxExtFrameRelease` (4)
+```text
+UnitTest     St22PipelineTxDropWhenLate.*:PipelineTxNotifyFrameLate.*:StFrameIsLate.*:St20TxEpochTest.*Late*
+KahawaiTest  St22p.tx_drop_when_late:St30p.frame_is_late:St40p.frame_is_late:*.tx_user_pacing_no_epoch_drop
+pytest       tests/single/st20p/test_drop_when_late.py::test_st20p_drop_when_late
+```
 
-Integration (16):
+### RTP timestamp epoch
 
-- `St20_rx.dynamic_ext_frame_s3`
-- `St20_rx.ext_frame_mix_s2`
-- `St20_rx.ext_frame_s3`
-- `St20_rx.linesize_digest_ext_s3`
-- `St20_tx.ext_frame_mix_s3`
-- `St20_tx.set_ext_frame_expect_fail`
-- `St20p.ext_digest_1080p_convert_s2` (also kernel_lo)
-- `St20p.ext_digest_1080p_convert_with_padding_s2` (also kernel_lo)
-- `St20p.ext_digest_1080p_no_convert_s2` (also kernel_lo)
-- `St20p.ext_digest_1080p_packet_convert_with_padding_s2` (also kernel_lo)
-- `St20p.rx_create_expect_fail_packet_convert_ext_frame` (also kernel_lo)
-- `St20p.rx_dedicated_ext_digest_1080p_convert_with_padding_s2` (also kernel_lo)
-- `St20p.rx_ext_digest_1080p_no_convert_s2` (also kernel_lo)
-- `St20p.tx_ext_frame_manual_release_two_phase` (also kernel_lo)
-- `St22p.digest_st22_s2_ext`
-- `St20p.rx_dedicated_ext_digest_1080p_convert_s2` (also kernel_lo)
+With `ST20_TX_FLAG_RTP_TIMESTAMP_EPOCH`, the RTP timestamp is the epoch of the frame, with no TR offset.
 
-Acceptance (69), in `tests/acceptance/tests/`:
+```text
+UnitTest     St20TxSyncPacingTest.FrameTaskletRtpTimestamp*:RtpTimestampRoundingTest.*
+UnitTest     St20TxEpochTest.RequiredTaiRoundingToZero*
+```
 
-- `single/st20p/test_fps.py::test_st20p_fps` (11): GStreamer, 11 frame rates
-- `single/st20p/test_format_conversion.py::test_st20p_422p10le` (2): GStreamer, 720p and 1080p
-- `single/st20p/test_input_formats.py::test_st20p_input_format` (2): GStreamer, yuv422p10le and v210
-- `single/st20p/test_integrity.py::test_integrity` (2): GStreamer, frame integrity
-- `single/st20p/test_multicast.py::test_st20p_multicast` (2): GStreamer, 720p and 1080p
-- `single/st20p/test_resolutions.py::test_st20p_resolutions` (3): GStreamer, 720p, 1080p, 4K
-- `single/dma/test_dma.py::test_dma_auto_st20p` (1): GStreamer with DMA
-- `single/cross_app/test_cross_app.py::test_cross_app` (2): GStreamer against RxTxApp
-- `dual/gstreamer/video_format/test_video_format_dual.py::test_video_format_dual` (2): GStreamer v210 and I422_10LE
-- `dual/gstreamer/video_resolution/test_video_resolution_dual.py::test_video_resolutions_dual` (42): GStreamer, 480i to 4320p
+### Static pad
 
-</details>
+`ST20_TX_FLAG_ENABLE_STATIC_PAD_P` uses a static RL pad interval. MTL has this interval for the E810 only. The feature is off by default.
 
-[Back to the summary](#summary)
+```text
+UnitTest     St20TxRlPlanTest.StaticPadIntervalHolds
+```
 
-### VSYNC_CALLBACK: Vsync + callback
+### Simulated packet loss
 
-✅ covered | Priority: p3 | Feature list: no (differs)
+`ST20_RX_FLAG_SIMULATE_PKT_LOSS` drops RX packets on purpose, to test the loss paths. `MTL_FLAG_REDUNDANT_SIMULATE_PACKET_LOSS` drops packets on each redundant path.
 
-Found: The integration cases count the TX and RX vsync callbacks. No unit case and no acceptance case tests vsync.
+```text
+UnitTest     *St20RxBurstSelectFeatureTest.*/simulated_loss:St20RxBurstSelectAttachTest.SimulatedLoss*
+KahawaiTest  St30p.rx_simulate_pkt_loss:St20p.digest_rtcp_s1:St20_rx.digest_rtcp_s3
+KahawaiTest  St22_rx.digest_rtcp_s2:St22p.digest_st22_s2_rtcp
+```
 
-<details><summary>Cases: 0 unit, 28 integration, 0 acceptance</summary>
+### Loss count
 
-Integration (28):
+The RX session counts the lost packets from the RTP sequence numbers.
 
-- `St20p.digest_1080i_s2` (also kernel_lo)
-- `St20p.digest_1080p_convert_block_no_nt_s1` (also kernel_lo)
-- `St20p.digest_1080p_convert_block_s1` (also kernel_lo)
-- `St20p.digest_1080p_fail_interval` (also kernel_lo)
-- `St20p.digest_1080p_internal_s2` (also kernel_lo)
-- `St20p.digest_1080p_no_convert_s2` (also kernel_lo)
-- `St20p.digest_1080p_packet_convert_s2` (also kernel_lo)
-- `St20p.digest_1080p_s1` (also kernel_lo)
-- `St20p.digest_1080p_timeout_interval` (also kernel_lo)
-- `St20p.digest_rtcp_s1` (also kernel_lo)
-- `St20p.digest_user_meta_s2` (also kernel_lo)
-- `St20p.ext_digest_1080p_convert_s2` (also kernel_lo)
-- `St20p.ext_digest_1080p_convert_with_padding_s2` (also kernel_lo)
-- `St20p.ext_digest_1080p_no_convert_s2` (also kernel_lo)
-- `St20p.ext_digest_1080p_packet_convert_with_padding_s2` (also kernel_lo)
-- `St20p.rx_dedicated_ext_digest_1080p_convert_s2` (also kernel_lo)
-- `St20p.rx_dedicated_ext_digest_1080p_convert_with_padding_s2` (also kernel_lo)
-- `St20p.rx_ext_digest_1080p_no_convert_s2` (also kernel_lo)
-- `St20p.transport_yuv422p10le` (also kernel_lo)
-- `St22p.digest_derive_s2`
-- `St22p.digest_st22_1080i`
-- `St22p.digest_st22_1080p_fail_interval`
-- `St22p.digest_st22_1080p_rand_size`
-- `St22p.digest_st22_1080p_timeout_interval`
-- `St22p.digest_st22_4k_s1`
-- `St22p.digest_st22_s2`
-- `St22p.digest_st22_s2_ext`
-- `St22p.digest_st22_s2_rtcp`
+```text
+UnitTest     St20RxLossEstimateTest.*:St40RxBitmapSeqStatsTest.*:St40RxFmdTest.SeqGapCountsLostPackets
+KahawaiTest  NoCtxTest.st40i_split_seq_gap_reports_loss
+pytest       tests/single/gstreamer/anc_format/test_anc_format.py::test_st40p_rx_seq_loss_logged
+```
 
-</details>
+### Change the destination
 
-[Back to the summary](#summary)
+`st20_tx_update_destination()` and the same call of each TX type send to a new address while the session runs.
 
-### RTCP: RTCP
+```text
+UnitTest     St20TxUpdateDestinationTest.*
+KahawaiTest  *update_dest*
+```
 
-🟡 partly | Priority: p3 | Feature list: no (differs)
+### Change the source
 
-Test need: Test the RTCP retransmission of lost packets (NACK).
+`st20_rx_update_source()` and the same call of each RX type receive from a new address while the session runs.
 
-Found: Integration checks the NACK retransmission under simulated loss on the session API and on the pipeline API of ST 2110-20 and ST 2110-22.
+```text
+KahawaiTest  *update_source*
+```
 
-Gap: No case turns RTCP on for an ST 2110-30 session.
+### Session statistics
 
-<details><summary>Cases: 51 unit, 7 integration, 3 acceptance</summary>
+`st20_tx_get_session_stats()` and the same call of each type give the packet and frame counts. The reset call sets them to zero.
 
-Unit (51):
+```text
+UnitTest     St20RxStats*:St20Stats.*:St30RxStatsTest.*:St40RxStatsTest.*:St20TxSessionStatsTest.*
+UnitTest     *St20TxSessionStats*:St20TxStatDumpTest.*
+KahawaiTest  *session_stats_reset:St20p.rx_*_stats_concurrent_free_no_uaf
+```
 
-- `MtRtcpTxParseNack` (11)
-- `RtcpNackAttack` (20)
-- `RtcpCopyPoolTest` (2)
-- `RtcpTxBufferResetTest` (4)
-- `Queues/RtcpCopyPoolParityTest` (4)
-- `NbTxDesc/St20TxRtcpPoolTest` (4)
-- `Pkts/St20TxSessionVisitRtcpTest` (5)
-- `Features/St20RxBurstSelectFeatureTest` (1, cases with "rtcp")
+### Session parameters
 
-Integration (7):
+The query calls give the queue meta, the frame size, and the frame count of a session.
 
-- `NoCtxTest.init_mode_iova_pa_dma_reject_and_st20p`
-- `NoCtxTest.init_mode_pacing_rl_va_rss_l3_l4_multi_src`
-- `NoCtxTest.init_mode_pacing_tsc_va_rss_l3_l4_multi_src`
-- `St20_rx.digest_rtcp_s3`
-- `St20p.digest_rtcp_s1` (also kernel_lo)
-- `St22_rx.digest_rtcp_s2`
-- `St22p.digest_st22_s2_rtcp`
+```text
+KahawaiTest  *query_params
+```
 
-Acceptance (3), in `tests/acceptance/tests/`:
+### Create and free
 
-- `single/kernel_socket/kernel_lo_st20p/test_kernel_lo_st20p_rtcp_nack.py::test_kernello_st20p_rtcp_nack` (2): stock and crafted NACKs, kernel socket
-- `single/st40p/test_st40p.py::test_st40p_rtcp` (1): st40p with RTCP
+Each session type creates and frees the sessions. The create call refuses bad parameters and a session count above the limit.
 
-</details>
+```text
+UnitTest     St20TxAttachFails.*:St20RxAttachFails.*:*PipelineTxCreate.*:*PipelineRxCreate.*
+KahawaiTest  *create_free_*:*create_expect_fail*
+```
 
-[Back to the summary](#summary)
+### Create after start
 
-### RTP_TIMESTAMP_FIRST_PKT: RTP_TIMESTAMP_FIRST_PKT
+The application creates the sessions after `mtl_start()`.
 
-❌ not covered | Priority: p3 | Feature list: no
+```text
+KahawaiTest  *after_start*
+```
 
-Gap: No case tests the feature.
+### Frame buffer count
 
-<details><summary>Cases: 0 unit, 0 integration, 0 acceptance</summary>
+`framebuff_cnt` sets the frame buffers of a session. The create call refuses a count out of range.
 
-Related, not counted:
+```text
+UnitTest     St20TxPoolSizeTest.*:St30TxPoolSizeTest.*:St40TxPoolSizeTest.*
+UnitTest     St30RxFramePoolTest.*:St20RxFramePoolTest.*
+KahawaiTest  *create_expect_fail_fb_cnt:St30_tx.get_framebuffer*
+KahawaiTest  St40_tx.get_framebuffer*:St20_tx.get_framebuffer*
+```
 
-- The public headers have no flag of this name.
+### Ring size
 
-</details>
+`rtp_ring_size` sets the ring of an RTP level session. The create call refuses 0 and a size that is not a power of two.
 
-[Back to the summary](#summary)
+```text
+UnitTest     St20RxRingTimeTest.*:St30RxRtpRingTest.*:UtTxRingTest.*
+KahawaiTest  *create_expect_fail_ring_sz
+```
 
-### RTP_TIMESTAMP_EPOCH: RTP_TIMESTAMP_EPOCH
+### Block get
 
-🟡 partly | Priority: p3 | Feature list: no (differs)
+With `ST20P_TX_FLAG_BLOCK_GET` and `ST20P_RX_FLAG_BLOCK_GET`, the get frame call waits for a frame up to a timeout.
 
-Gap: Only unit cases test the feature.
+```text
+UnitTest     *PipelineTxBlocking.*:*PipelineRxBlocking.*:*St20PipelineRxBlocking.*
+UnitTest     PipelineTxWakeBlock.*:St22PipelineTxEncodeBlocking.*
+KahawaiTest  St20p.digest_1080i_s2:St20p.tx_ext_frame_manual_release_two_phase:St20p.put_frame_abort
+KahawaiTest  St20p.session_stats_reset:St22p.digest_st22_s2
+```
 
-<details><summary>Cases: 2 unit, 0 integration, 0 acceptance</summary>
+### Put frame abort
 
-Unit (2):
+A put frame call that waits ends when the session stops.
 
-- `St20TxSyncPacingTest` (1, cases with "RtpTimestampEpoch")
-- `St20TxEpochTest` (1, cases with "RequiredTaiRoundingToZero")
+```text
+KahawaiTest  *.put_frame_abort
+```
 
-</details>
+### Thread safety of a pipeline
 
-[Back to the summary](#summary)
+Many threads call one pipeline session at the same time. A call on a freed session gives an error and no crash.
 
-### DISABLE_BULK: tx Disable bulk
+```text
+UnitTest     *Concurrency*:PipelineStaleHandle.*:PipelineTxFrameDone.*:St20pTxCallbackFree.*
+KahawaiTest  St20p.rx_*_stats_concurrent_free_no_uaf
+```
 
-🟡 partly | Priority: p1 | Feature list: no (differs)
+### Thread safety of a session
 
-Test need: Test it in the performance tests.
+The session lock keeps the tasklet, the control calls, and the callbacks of one session from a race.
 
-Gap: Only unit cases test the feature.
+```text
+UnitTest     *SessionLock*
+```
 
-<details><summary>Cases: 1 unit, 0 integration, 0 acceptance</summary>
+### TX from many application threads
 
-Unit (1):
+Many application threads put frames into one TX pipeline session.
 
-- `St20TxPreFillSnap` (1, cases with "SnappedStartKeepsNarrowVrxOnEveryPhase")
+```text
+KahawaiTest  NoCtxTest.st20p_tx_multithread_stability
+```
 
-</details>
+### PCAP dump
 
-[Back to the summary](#summary)
+`st20_rx_pcapng_dump()` and the same call of each RX type write the received packets to a pcapng file.
 
-### RX_BURST_SIZE: rx burst size
+```text
+UnitTest     *St20RxPcapDumpTest.*:St20RxPcapTimestampTest.*
+KahawaiTest  *pcap*dump
+```
 
-❌ not covered | Priority: p1 | Feature list: no
+### Dedicated TX queue
 
-Test need: Test it in the performance tests.
+`ST30_TX_FLAG_DEDICATE_QUEUE` and `ST40_TX_FLAG_DEDICATE_QUEUE` give the session its own TX queue, not the shared queue.
 
-Gap: No case tests the feature.
+```text
+UnitTest     *TxPool*Test.*Dedicated*
+KahawaiTest  St30p.digest_s3:St40_rx.mix_s2
+```
 
-<details><summary>Cases: 0 unit, 0 integration, 0 acceptance</summary>
+### Force NUMA
 
-Related, not counted:
+`ST20_TX_FLAG_FORCE_NUMA` puts the CPU and the memory of the session on the NUMA node that `socket_id` gives. The feature can go away.
 
-- The unit harness sets the burst size of the session itself. No case sets rx_burst_size of struct st20_rx_ops.
+```text
+UnitTest     St30PipelineTxCreate.*
+```
 
-</details>
+### Data path only
 
-[Back to the summary](#summary)
+With `ST20_RX_FLAG_DATA_PATH_ONLY`, MTL adds no flow rule and no multicast join for the session. The application does it. The feature can go away.
 
-### RECEIVE_INCOMPLETE_FRAME: RECEIVE_INCOMPLETE_FRAME
+```text
+UnitTest     MtRxqNoFlowTest.DedicatedQueueHandedOutWithoutFlowRule
+KahawaiTest  NoCtxTest.init_*_queues*
+```
 
-✅ covered | Priority: p1 | Feature list: no (differs)
+### Destination MAC
 
-<details><summary>Cases: 5 unit, 3 integration, 0 acceptance</summary>
+`ST20_TX_FLAG_USER_P_MAC` lets the application give the destination MAC address, so that MTL sends no ARP request.
 
-Unit (5):
+### Source IP filter
 
-- `St20RxSlotTest` (1, cases with "Incomplete")
-- `St20RxCallbackRefusalTest` (1, cases with "Incomplete")
-- `St20PipelineRxTest` (1, cases with "Incomplete")
-- `St20pRxPktConvertTest` (2, cases with "Incomplete")
+`mcast_sip_addr` of each RX session sets a source-specific multicast filter. MTL does not filter the unicast packets by the source IP address.
 
-Integration (3):
+## Video pipeline
 
-- `St22_rx.fps_1080p_s2`
-- `St20_rx.frame_meta_1080p_fps59_94_s1`
-- `St30p.rx_simulate_pkt_loss`
+The ST 2110-20 and ST 2110-22 pipeline API (`st20p_*`, `st22p_*`): formats, conversion, frames.
 
-Related, not counted:
+### Frame rates
 
-- Many ST 2110-20 slice and digest cases set the flag. These three cases check the incomplete frames.
+The video sessions take each frame rate of `enum st_fps`, from 23.98 to 120 fps.
 
-</details>
+```text
+UnitTest     StFrameRateToStFps.*:StFramePeriodNs.*:*OneThousandOneRates*:Main.frame_rate_to_st_fps
+KahawaiTest  NoCtxTest.st20p_default_timestamps_*:St20_*.*fps*:St22_rx.fps_*
+pytest       tests/single/st20p/test_fps.py::test_st20p_fps
+pytest       tests/dual/st20p/fps/
+pytest       tests/single/st22p/test_fps.py::test_st22p_fps -k JPEG-XS
+```
 
-[Back to the summary](#summary)
+### Resolutions
 
-### TIMING_PARSER: TIMING PARSER STAT + META
+The video sessions take each resolution from 480i to 4320p (8K).
 
-✅ covered | Priority: p2 | Feature list: no (differs)
+```text
+KahawaiTest  NoCtxTest.st20p_default_timestamps_*:St20_rx.digest_ooo_slice_4320p
+KahawaiTest  St20_rx.digest_frame_4096_2160*:St22p.digest_st22_4k_s1
+pytest       tests/single/st20p/test_resolutions.py::test_st20p_resolutions
+pytest       tests/dual/st20p/resolutions/
+pytest       tests/dual/gstreamer/video_resolution/
+```
 
-<details><summary>Cases: 14 unit, 7 integration, 11 acceptance</summary>
+### Transport formats
 
-Unit (14):
+The ST 2110-20 sampling and bit depth of the wire (`transport_fmt`): YUV 4:2:2 8, 10, and 12 bit, YUV 4:4:4, and RGB.
 
-- `St20RxTpBurstTest` (2)
-- `St20RxTpLatencyTest` (3)
-- `St20RxTpRtpTsDeltaTest` (2)
-- `St20RxTpStatTest` (2)
-- `St20RxInterlacedTpPhaseTest` (2)
-- `St20RxBurstSelectTest` (1, cases with "TimingParser")
-- `St20RxBurstSelectAttachTest` (1, cases with "TimingParser")
-- `Features/St20RxBurstSelectFeatureTest` (1, cases with "timing_parser")
+```text
+UnitTest     Main.fmt_*:Main.st20_pgroup_and_fmt_name:Main.st20_frame_size:St10Conversions.*
+KahawaiTest  St20_rx.digest_frame_s4_8bit:St20_rx.digest_frame_s4_10bit
+KahawaiTest  St20_rx.digest_frame_4096_2160_fps59_94_12bit_yuv444_s1
+pytest       tests/single/st20p/test_transport_format.py::test_st20p_transport_format
+```
 
-Integration (7):
+### Frame format conversion
 
-- `NoCtxTest.st20p_tx_packets_are_spread_over_frame_pf_tsn_pacing` (PF, e830_pf)
-- `St20p.digest_1080i_s2` (also kernel_lo)
-- `St20p.digest_1080p_s1` (also kernel_lo)
-- `St20p.query_params` (also kernel_lo)
-- `St20p.rx_timing_parser_critical` (also kernel_lo)
-- `St30_rx.timing_parser_meta`
-- `St20_rx.timing_parser_critical`
+The pipeline converts between the frame format of the application (`input_fmt`, `output_fmt`) and the transport format.
 
-Acceptance (11), in `tests/acceptance/tests/`:
+```text
+UnitTest     Cvt.rfc4175*:Cvt.yuv422p16le*:Cvt.st_frame_convert*:*St20pNtConvert*
+UnitTest     St20pTxNtConvertTest.*:St20pRxNtConvertTest.*
+KahawaiTest  St20p.digest_1080p_s1:St20p.digest_1080p_internal_s2:St20p.ext_digest_1080p_convert_s2
+KahawaiTest  St20p.rx_dedicated_ext_digest_1080p_convert_s2
+pytest       tests/single/st20p/test_format_conversion.py
+pytest       tests/single/st20p/test_input_formats.py
+pytest       tests/single/st20p/test_format.py::test_format
+pytest       tests/single/st20p/test_rgb24.py
+pytest       tests/single/st20p/test_rgb24_multiple.py
+pytest       tests/dual/ffmpeg/test_rx_ffmpeg_tx_ffmpeg_rgb24_dual.py
+pytest       tests/dual/gstreamer/video_format/
+```
 
-- `single/rx_timing/video/test_video_format_refactored.py::test_rx_timing_video_video_format_refactored` (7): 7 formats
-- `single/rx_timing/video/test_replicas_refactored.py::test_rx_timing_video_replicas_refactored` (1): 1080p60 replicas
-- `single/st20/test_rtp_user_pacing.py::test_st20_rtp_user_pacing` (3): the parser measures the first packet time
+### No conversion
 
-</details>
+When the frame format is the transport format, the pipeline sends and receives the frames with no conversion.
 
-[Back to the summary](#summary)
+```text
+UnitTest     Main.fmt_equal_transport
+KahawaiTest  St20p.*no_convert*:St20p.transport_yuv422p10le
+```
 
-## ST 2110-20
+### RX packet conversion
 
-### ST20_PACKING: packing
+With `ST20P_RX_FLAG_PKT_CONVERT`, the RX pipeline converts each packet when it comes, not the full frame at the end.
 
-🟡 partly | Priority: p0 | Feature list: partially, stream not checked
+```text
+UnitTest     St20pRxPktConvert*:*St20pRxPktConvertRowTest.*:*St20pRxPktConvertStageTest.*
+KahawaiTest  St20p.*packet_convert*
+```
 
-Gap: Acceptance checks the packing on the wire only through the EBU LIST compliance check. Integration checks the frame digest, not the packet layout.
+### TX block conversion
 
-<details><summary>Cases: 182 unit, 9 integration, 27 acceptance</summary>
+The TX pipeline converts the frame in blocks of lines, so that the first packets leave before the conversion ends.
 
-Unit (182):
+```text
+UnitTest     *St20pTxConvertBlock*
+KahawaiTest  St20p.digest_1080p_convert_block*
+```
 
-- `Builders/St20TxBuildOracleTest` (132)
-- `Builders/St20TxBuildOracleFrameTest` (14)
-- `GpmSl/St20TxRlTrainLineTailTest` (36)
+### Non-temporal store
 
-Integration (9):
+The converters write the frame with non-temporal stores. `ST20P_TX_FLAG_DISABLE_NT_CONVERT` and `ST20P_RX_FLAG_DISABLE_NT_CONVERT` turn this off.
 
-- `St20_rx.digest_frame_s3`
-- `St20_rx.digest_frame_rtp_s3`
-- `St20_rx.digest_rtp_s3`
-- `St20_rx.digest_ooo_frame_s3`
-- `St20_rx.digest_slice_s3`
-- `St20_rx.digest_ooo_slice_s3`
-- `St20_rx.detect_mix_frame_s3`
-- `St20_rx.detect_mix_slice_s3`
-- `St20_rx.linesize_digest_crosslines_s3`
+```text
+UnitTest     *NtScratchTest.*:St20pNtConvertErrorTest.*
+KahawaiTest  St20p.digest_1080p_convert_block_no_nt_s1
+```
 
-Acceptance (27), in `tests/acceptance/tests/`:
+### DMA conversion
 
-- `single/st20p/test_packing.py::test_st20p_packing` (12): BPM, GPM, GPM_SL at 720p to 8K
-- `dual/st20p/packing/test_packing.py::test_packing_dual` (6): GPM, GPM_SL, two hosts
-- `single/st20p/test_transport_format.py::test_st20p_packing_transport_format` (9): BPM, GPM, GPM_SL x 7 transport formats
+The converter can use a DMA device to move the frame. It goes back to the CPU when the DMA device fails.
 
-</details>
+```text
+UnitTest     St20CvtDmaFallbackTest.*:*St20CvtDmaSkeletonTest.*
+KahawaiTest  Cvt.dma_*
+```
 
-[Back to the summary](#summary)
+### Converter plugins
 
-### ST20_OFFLOADS: offloads
+`st_plugin_register()` loads a converter or a codec from a shared library. The pipeline handles a plugin that fails or does not answer.
 
-✅ covered | Priority: p3 | Feature list: no (differs)
+```text
+UnitTest     StPlugin.*:*StPluginSession.*
+KahawaiTest  St20p.plugin_register_*:St20p.digest_1080p_fail_interval:St20p.digest_1080p_timeout_interval
+KahawaiTest  NoCtxTest.init_mode_pacing_tsc_iova_pa_st20p_timeout
+```
 
-Feature list note: The offloads are: attached external buffers on TX, DMA on RX, and header split on RX.
+### Interlaced video
 
-<details><summary>Cases: 102 unit, 7 integration, 52 acceptance</summary>
+With `interlaced`, a frame holds one field. MTL sends the two fields of a frame with their own field bit and time.
 
-Unit (102):
+```text
+UnitTest     St20TxInterlacedFieldEpochTest.*:St20RxInterlacedTpPhaseTest.*:St22RxFieldBudgetInterlacedTest.*
+UnitTest     St20pTxConvertBlockFieldTest.*:*FieldsAnd16Bit*:Cvt.field_to_frame
+KahawaiTest  St20p.digest_1080i_s2:St22p.digest_st22_1080i:St20_rx.digest20_field_slice_s3
+KahawaiTest  St20_rx.detect_mix_*:NoCtxTest.st20p_user_pacing_interlaced
+pytest       tests/single/st20p/test_interlace.py::test_st20p_interlace
+pytest       tests/dual/st20p/interlace/
+pytest       tests/single/st22p/test_interlace.py::test_st22p_interlace
+```
 
-- `St20TxZeroCopyTest` (8)
-- `St20TxZeroCopyReclaimTest` (16)
-- `Formats/St20TxZeroCopyLazyTest` (16)
-- `St20TxFrameIovaTest` (3)
-- `St20RxDmaTest` (4)
-- `St20RxDmaOffloadTest` (2)
-- `St20RxDmaRedundantTest` (1)
-- `Dma/St20RxSessionVisitTest` (2)
-- `St20RxHdrSplitTest` (14)
-- `Rows/St20RxHdrSplitSecondRowTest` (2)
-- `St20CvtDmaFallbackTest` (1)
-- `Frames/St20CvtDmaSkeletonTest` (2)
-- `MtDmaAutoProbeTest` (16)
-- `IoatAndIdxd/MtDmaAutoIdTest` (15)
+### TX external frame
 
-Integration (7):
+With `ST20P_TX_FLAG_EXT_FRAME`, the application gives its own frame buffers to the TX pipeline. MTL sends from them with no copy.
 
-- `NoCtxTest.init_mode_st20_rx_hdr_split`
-- `St20_rx.digest_ooo_slice_4320p`
-- `St20_rx.linesize_digest_ext_s3`
-- `Cvt.dma_auto`
-- `Cvt.dma_avx512`
-- `Cvt.dma_avx512_vbmi2`
-- `Dma.auto_each_port`
+```text
+UnitTest     St20TxExtFrameDoneTest.*:St20TxZeroCopy*:*St20TxZeroCopyLazyTest.*
+KahawaiTest  St20p.ext_digest_*:St20_tx.ext_frame_mix_s3:St20_tx.set_ext_frame_expect_fail
+KahawaiTest  St22p.digest_st22_s2_ext
+pytest       tests/single/st20p/test_fps.py::test_st20p_fps -k gstreamer
+```
 
-Acceptance (52), in `tests/acceptance/tests/`:
+### RX external frame
 
-- `single/dma/test_dma.py::test_dma_auto_st20p` (3): DMA auto, 3 applications
-- `single/dma/test_dma.py::test_dma_setup_get` (1): DMA device setup
-- `dual/performance/test_vf_perf_dualhost.py::test_rx` (24): RX capacity with DMA
-- `dual/performance/test_vf_perf_dualhost.py::test_rx_redundant` (24): RX capacity with DMA
+With `ST20P_RX_FLAG_EXT_FRAME`, the application gives the frame buffers that the RX pipeline fills.
 
-</details>
+```text
+UnitTest     St20RxExtFrameTest.*
+KahawaiTest  St20p.rx_ext_digest_1080p_no_convert_s2:St20p.rx_create_expect_fail_packet_convert_ext_frame
+KahawaiTest  St20_rx.ext_frame_*
+pytest       tests/single/st20p/test_integrity.py::test_integrity -k gstreamer
+```
 
-[Back to the summary](#summary)
+### Dedicated RX external frame
 
-### AUTO_DETECT: AUTO_DETECT
+The application gives one buffer of the frame size for each frame buffer of the RX pipeline.
 
-✅ covered | Priority: p3 | Feature list: no (differs)
+```text
+UnitTest     St20RxExtFrameTest.Dedicated*
+KahawaiTest  St20p.rx_dedicated_ext_*
+```
 
-<details><summary>Cases: 9 unit, 6 integration, 1 acceptance</summary>
+### Dynamic external frame
 
-Unit (9):
+The RX session asks the application for a buffer for each new frame (`query_ext_frame`).
 
-- `Burst/St20RxBurstSelectDetectTest` (4)
-- `Cases/St20RxDetectEndTest` (4)
-- `St20RxBurstSelectAttachTest` (1, cases with "Detect")
+```text
+UnitTest     St20RxExtFrameTest.Queried*:St20pRxPktConvertTest.DynamicExtFramesRefusedAtCreate
+KahawaiTest  St20_rx.dynamic_ext_frame_s3
+```
 
-Integration (6):
+### Manual release of a TX frame
 
-- `St20_rx.detect_mix_frame_s3`
-- `St20_rx.detect_mix_slice_s3`
-- `St20_rx.detect_uframe_mix_s2`
-- `St20p.digest_1080p_s1` (also kernel_lo)
-- `St20p.rx_ext_digest_1080p_no_convert_s2` (also kernel_lo)
-- `NoCtxTest.st40p_rx_auto_detect_interlace`
+With `ST20P_TX_FLAG_EXT_FRAME_MANUAL_RELEASE`, the application frees each external frame after MTL sent it.
 
-Acceptance (1), in `tests/acceptance/tests/`:
+```text
+UnitTest     St20PipelineTxExtFrameRelease.*
+KahawaiTest  St20p.tx_ext_frame_manual_release_two_phase
+```
 
-- `single/gstreamer/anc_format/test_anc_format.py::test_st40p_interlace_auto_detect_reset` (1): st40p RX detects interlaced ANC
+### Line padding
 
-</details>
+A frame line can have more bytes than the pixels (`linesize`). MTL skips the pad bytes.
 
-[Back to the summary](#summary)
+```text
+UnitTest     St20pTxConvertBlockRewriteTest.LargerLinesizeKeepsTheSessionLinesize
+UnitTest     *St20RxDetectEndTest.*/linesize_too_small
+KahawaiTest  St20p.*with_padding*:St20_rx.linesize_*
+```
 
-### USE_MULTI_THREADS: USE_MULTI_THREADS
+### Vsync
 
-🟡 partly | Priority: p1 | Feature list: no (differs)
+With `ST20P_TX_FLAG_ENABLE_VSYNC` and `ST20P_RX_FLAG_ENABLE_VSYNC`, MTL calls the application at each epoch.
 
-Test need: Test the performance with this flag.
+```text
+KahawaiTest  St20p.*digest*:St22p.*digest*
+```
 
-Gap: Only unit cases test the feature.
+### RTCP retransmission
 
-<details><summary>Cases: 1 unit, 0 integration, 0 acceptance</summary>
+With `ST20_TX_FLAG_ENABLE_RTCP` and `ST20_RX_FLAG_ENABLE_RTCP`, the receiver asks for the lost packets with an RTCP NACK, and the sender sends them again.
 
-Unit (1):
+```text
+UnitTest     MtRtcpTxParseNack.*:RtcpNackAttack.*:RtcpCopyPoolTest.*
+UnitTest     RtcpTxBufferResetTest.*:*RtcpCopyPoolParityTest.*
+UnitTest     *St20TxRtcpPoolTest.*:*St20TxSessionVisitRtcpTest.*:*St20RxBurstSelectFeatureTest.*/rtcp_rx
+KahawaiTest  *rtcp*
+pytest       tests/single/kernel_socket/kernel_lo_st20p/test_kernel_lo_st20p_rtcp_nack.py::test_kernello_st20p_rtcp_nack
+pytest       tests/single/st40p/test_st40p.py::test_st40p_rtcp
+```
 
-- `St20pRxPktConvertTest` (1, cases with "SessionsWithPktLcoreRefusedAtCreate")
+### Disable bulk
 
-Related, not counted:
+`ST20_TX_FLAG_DISABLE_BULK` moves the objects of the internal rings one at a time, not in bulk. It can make the performance lower.
 
-- NoCtxTest.st20p_tx_multithread_stability runs 8 application threads on one session. It does not set the flag.
+```text
+UnitTest     St20TxPreFillSnap.SnappedStartKeepsNarrowVrxOnEveryPhase
+```
 
-</details>
+### RX burst size
 
-[Back to the summary](#summary)
+`rx_burst_size` of `struct st20_rx_ops` sets the packets that MTL reads from the queue in one call.
+
+### Incomplete frames
+
+With `ST20_RX_FLAG_RECEIVE_INCOMPLETE_FRAME`, the RX session gives a frame that lost packets, and marks it incomplete.
+
+```text
+UnitTest     St20RxSlotTest.Incomplete*:St20RxCallbackRefusalTest.*:St20PipelineRxTest.RefusedIncomplete*
+UnitTest     St20pRxPktConvertTest.Incomplete*
+KahawaiTest  St22_rx.fps_1080p_s2:St20_rx.frame_meta_1080p_fps59_94_s1:St30p.rx_simulate_pkt_loss
+```
+
+### User meta
+
+The application adds its own data (`user_meta`) to a TX frame. The RX side gets the data with the frame.
+
+```text
+UnitTest     St20RxUserMetaTest.*
+KahawaiTest  St20p.digest_user_meta_s2:St20_rx.frame_meta_1080p_fps59_94_s1
+```
+
+### Format auto detect
+
+With `ST20_RX_FLAG_AUTO_DETECT`, the RX session finds the resolution, the frame rate, and the scan of the stream.
+
+```text
+UnitTest     *St20RxBurstSelectDetectTest.*:*St20RxDetectEndTest.*:St20RxBurstSelectAttachTest.*Detect*
+UnitTest     St20pRxPktConvertTest.AutoDetectRefusedAtCreate
+KahawaiTest  St20_rx.detect_*:St20p.digest_1080p_s1:St20p.rx_ext_digest_1080p_no_convert_s2
+```
+
+### RX copy threads
+
+With `ST20_RX_FLAG_USE_MULTI_THREADS`, two threads process the RX packets of a frame level session.
+
+```text
+UnitTest     St20RxPktLcoreTest.*:St20RxFrameMemcpyTest.PktLcore*
+UnitTest     St20pRxPktConvertTest.SessionsWithPktLcoreRefusedAtCreate
+```
+
+### Plugins of FFmpeg and GStreamer
+
+The MTL plugins of FFmpeg and GStreamer send to and receive from RxTxApp.
+
+```text
+pytest       tests/single/cross_app/test_cross_app.py::test_cross_app
+pytest       tests/dual/ffmpeg/
+pytest       tests/dual/gstreamer/
+```
+
+## ST 2110-20 session API
+
+The ST 2110-20 session API (`st20_tx_*`, `st20_rx_*`): levels, packing, and offloads.
+
+### Frame level
+
+`ST20_TYPE_FRAME_LEVEL` sends and receives full frames.
+
+```text
+UnitTest     St20RxSlotTest.*:St20RxBitmap*:St20RxFirstPktIdxTest.*
+KahawaiTest  St20_rx.digest_frame_*:St20_tx.frame_*:St20_tx.mix_s3
+```
+
+### RTP level
+
+`ST20_TYPE_RTP_LEVEL` gives the RTP packets to the application, and the application builds them.
+
+```text
+UnitTest     *St20RxRtpCheckTest.*:St20TxRtpGateSnapTest.*
+KahawaiTest  St20_rx.*rtp*:St20_tx.*rtp*:St20_rx.mix_s2
+```
+
+### Slice level
+
+`ST20_TYPE_SLICE_LEVEL` gives the frame to the application in slices of lines, before the frame is complete.
+
+```text
+UnitTest     *St20RxBurstSelectFeatureTest.*/slice
+KahawaiTest  St20_rx.*slice*
+```
+
+### Packing
+
+`packing` (`ST20_PACKING_BPM`, `ST20_PACKING_GPM`, `ST20_PACKING_GPM_SL`) sets how the pixels fill the packets.
+
+```text
+UnitTest     *St20TxBuildOracleTest.*:*St20TxBuildOracleFrameTest.*:*St20TxRlTrainLineTailTest.*
+UnitTest     St20RxFirstPktIdxTest.GpmSl*
+KahawaiTest  St20_rx.digest_frame_s3:St20_rx.digest_*_s3:St20_rx.linesize_digest_crosslines_s3
+pytest       tests/single/st20p/test_packing.py::test_st20p_packing
+pytest       tests/dual/st20p/packing/
+pytest       tests/single/st20p/test_transport_format.py::test_st20p_packing_transport_format
+```
+
+### RTP packet size
+
+`rtp_pkt_size` sets the size of the RTP packets of an RTP level session.
+
+```text
+UnitTest     *St20TxRtpPktSize*
+KahawaiTest  St20_tx.rtp_pkt_size:St22_tx.rtp_pkt_size:St20_rx.digest_rtp_1080p_fps59_94_s1_pkt*
+```
+
+### Packets out of order
+
+The RX session puts the packets that come out of order in their place in the frame.
+
+```text
+UnitTest     St20RxReorderTest.*:St20RxReorderWideTest.*
+KahawaiTest  St20_rx.digest_ooo_*
+```
+
+### Header split
+
+With `ST20_RX_FLAG_HDR_SPLIT`, the NIC writes the payload into the frame and the headers into other buffers.
+
+```text
+UnitTest     St20RxHdrSplitTest.*:*St20RxHdrSplitSecondRowTest.*:St20RxBurstSelectAttachTest.HeaderSplit*
+KahawaiTest  NoCtxTest.init_mode_st20_rx_hdr_split
+```
+
+### RX DMA offload
+
+With `ST20_RX_FLAG_DMA_OFFLOAD`, a DMA device copies the RX payload into the frame.
+
+```text
+UnitTest     St20RxDmaTest.*:St20RxDmaOffloadTest.*:St20RxDmaRedundantTest.*
+UnitTest     *St20RxSessionVisitTest.*:*St20RxBurstSelectFeatureTest.*/dma
+KahawaiTest  St20_rx.digest_ooo_slice_4320p:St20_rx.linesize_digest_ext_s3
+pytest       tests/dual/performance/test_vf_perf_dualhost.py::test_rx -k "dma and not no_dma"
+```
+
+### User frame
+
+With `uframe_size`, the RX session gives each packet to the application, which writes the pixels into its own frame.
+
+```text
+UnitTest     *St20RxBurstSelectFeatureTest.*/user_frame
+KahawaiTest  St20_rx.uframe_mix_s2:St20_rx.detect_uframe_mix_s2
+```
+
+### RX packet checks
+
+The RX session drops a packet with a bad header, a bad size, or a bad line number, and counts it.
+
+```text
+UnitTest     St20RxHeaderValidationTest.*:St20RxErrPacketsTest.*:St20RxBurstTest.*:*St20RxOracleTest.*
+```
+
+### TX packet build
+
+The TX session builds the headers of each packet, and refuses a frame that it cannot build.
+
+```text
+UnitTest     *St20TxBuilderRefuseTest.*:*St20TxTaskletPendingBuilderTest.*:St20TxTaskletPendingTest.*
+UnitTest     St20TxSessionVisitTest.*:*St20TxSessionVisitAttachTest.*
+```
 
 ## ST 2110-22
 
-### ST22_JPEGXS_PLUGIN: jpegxs plugin
+Compressed video: the codec plugins, the JPEG XS stream, and the boxes of ST 2110-22.
 
-❔ to define | Priority: p? | Feature list: unknown
+### JPEG XS codec plugin
 
-To define: the feature list gives the priority "p?". The cases below test the feature now.
+The JPEG XS plugin encodes the TX frames and decodes the RX frames of a pipeline session.
 
-<details><summary>Cases: 0 unit, 0 integration, 49 acceptance</summary>
+```text
+pytest       tests/single/st22p/test_codec.py::test_st22p_codec -k JPEG-XS
+pytest       tests/single/st22p/test_format.py
+pytest       tests/single/st22p/test_unicast.py::test_st22p_unicast
+```
 
-Acceptance (49), in `tests/acceptance/tests/`:
+### Codec interface
 
-- `single/st22p/test_codec.py::test_st22p_codec` (2): JPEG-XS on RxTxApp and FFmpeg
-- `single/st22p/test_fps.py::test_st22p_fps` (22): JPEG-XS at 11 frame rates, RxTxApp and FFmpeg
-- `single/st22p/test_format.py::test_st22p_format` (4): 720p and 1080p 4:2:2 10-bit planar
-- `single/st22p/test_format.py::test_st22p_input_format` (6): 6 input pixel formats
-- `single/st22p/test_interlace.py::test_st22p_interlace` (4): 480i, 576i, 1080i
-- `single/st22p/test_quality.py::test_st22p_quality` (3): quality and speed
-- `single/st22p/test_redundant.py::test_st22p_redundant` (1): ST 2022-7, 1080p
-- `single/st22p/test_unicast.py::test_st22p_unicast` (2): unicast, RxTxApp and FFmpeg
-- `single/kernel_socket/kernel_lo_st22p/test_kernel_lo_st22p_refactored.py::test_kernello_st22p_video_format_refactored` (2): kernel socket, 1 and 4 replicas
-- `single/backends/test_backends.py::test_backend_kernel_socket` (1): st22p over the kernel socket
-- `single/backends/test_backends.py::test_backend_af_xdp` (2): st22p over AF_XDP, unicast and multicast
+A codec plugin takes the frames from the pipeline and gives them back, with a sync call or an async call.
 
-Related, not counted:
+```text
+UnitTest     St22PipelineTxEncodeBlocking.*:St22PipelineRxBlocking.*:St22PipelineTxBlocking.*
+UnitTest     St22PipelineConcurrency*:St22pRxVideoCallbackTest.*
+KahawaiTest  St22p.codec_plugin_register_unregister:St22p.digest_st22_*
+```
 
-- The integration codec cases use a mock JPEG-XS codec, not the plugin.
+### Codec fault and timeout
 
-</details>
+The codec fails a frame or does not answer. The pipeline goes on with the next frame.
 
-[Back to the summary](#summary)
+```text
+KahawaiTest  St22p.digest_st22_1080p_fail_interval:St22p.digest_st22_1080p_timeout_interval
+```
 
-### ST22_CODEC_API: Encoder and decoder interfaces. sync and async
+### Codestream size
 
-❔ to define | Priority: p? | Feature list: no
+The size of each codestream changes from frame to frame.
 
-To define: the feature list gives the priority "p?". The cases below test the feature now.
+```text
+KahawaiTest  St22p.digest_st22_1080p_rand_size
+```
 
-<details><summary>Cases: 26 unit, 14 integration, 2 acceptance</summary>
+### Derive mode
 
-Unit (26):
+When `input_fmt` is a codestream format, the TX pipeline sends the codestream of the application with no encoder. The RX pipeline gives the codestream with no decoder.
 
-- `St22PipelineTxEncodeBlocking` (6)
-- `St22PipelineRxBlocking` (12)
-- `St22PipelineTxBlocking` (2)
-- `St22PipelineTxCreate` (1)
-- `St22PipelineRxCreate` (1)
-- `St22PipelineConcurrency` (2)
-- `St22PipelineConcurrencyStress` (1)
-- `St22pRxVideoCallbackTest` (1)
+```text
+KahawaiTest  St22p.digest_derive_s2
+```
 
-Integration (14):
+### Boxes
 
-- `St22p.codec_plugin_register_unregister`
-- `St22p.digest_st22_1080i`
-- `St22p.digest_st22_1080p_fail_interval`
-- `St22p.digest_st22_1080p_rand_size`
-- `St22p.digest_st22_1080p_timeout_interval`
-- `St22p.digest_st22_4k_s1`
-- `St22p.digest_st22_s2`
-- `St22p.digest_st22_s2_ext`
-- `St22p.digest_st22_s2_rtcp`
-- `St22p.put_frame_abort`
-- `St22p.rx_pcapng_dump`
-- `St22p.rx_update_source`
-- `St22p.tx_drop_when_late`
-- `St22p.tx_update_destination`
+MTL adds the JPEG XS boxes of ST 2110-22 to the first packet of each frame. `ST22_TX_FLAG_DISABLE_BOXES` turns this off.
 
-Acceptance (2), in `tests/acceptance/tests/`:
+```text
+UnitTest     St22RxBoxParseTest.*
+KahawaiTest  St22_rx.digest_s2:St22_rx.digest_rtcp_s2
+```
 
-- `single/st22p/test_codec.py::test_st22p_codec` (2): JPEG-XS
+### Quality
 
-</details>
+The quality parameter of the codec sets the speed or the quality of the encoder.
 
-[Back to the summary](#summary)
+```text
+pytest       tests/single/st22p/test_quality.py::test_st22p_quality
+```
 
-### DISABLE_BOXES: DISABLE_BOXES
+### ST 2110-22 session API
 
-🟡 partly | Priority: p4 | Feature list: no (differs)
+`st22_tx_*` and `st22_rx_*` send and receive the codestream at the frame level or the RTP level.
 
-Gap: The integration cases set the flag on the ST 2110-22 session API only, not on the pipeline API.
+```text
+UnitTest     St22Rx*
+KahawaiTest  St22_tx.*:St22_rx.*
+```
 
-<details><summary>Cases: 11 unit, 2 integration, 0 acceptance</summary>
+## ST 2110-30 and ST 2110-31
 
-Unit (11):
+Audio: PCM of ST 2110-30 and AES3 of ST 2110-31.
 
-- `St22RxBoxParseTest` (11)
+### Sampling rate
 
-Integration (2):
+`sampling` sets the sampling rate: 48 kHz or 96 kHz (`ST30_SAMPLING_48K`, `ST30_SAMPLING_96K`).
 
-- `St22_rx.digest_rtcp_s2`
-- `St22_rx.digest_s2`
+```text
+UnitTest     Misc.MClkToTaiHandlesAudioSamplingRates
+KahawaiTest  St30_tx.mix_48k_96_mix:St30_rx.digest_mix
+KahawaiTest  St30_rx.frame_digest_max_channel_96k_24bit_ptime_mix_s5:St30p.digest_s3*
+pytest       tests/single/st30p/test_st30p.py::test_st30p_sampling
+pytest       tests/dual/st30p/st30p_sampling/
+pytest       tests/dual/gstreamer/audio_format/
+```
 
-</details>
+### PCM format
 
-[Back to the summary](#summary)
+`fmt` sets the sample size: PCM 8, 16, or 24 bit (`ST30_FMT_PCM8`, `ST30_FMT_PCM16`, `ST30_FMT_PCM24`).
 
-### ST22_QUALITY: quality
+```text
+UnitTest     St30FormatHelpers.*
+KahawaiTest  St30_rx.digest_mix:St30_rx.frame_digest_max_channel_48k_*
+KahawaiTest  St30_rx.frame_meta_pcm16_48k_2ch_s1:St30p.digest_s3
+pytest       tests/single/st30p/test_st30p.py::test_st30p_format
+pytest       tests/single/st30p/test_st30p.py::test_st30p_integrity
+pytest       tests/dual/st30p/st30p_format/
+pytest       tests/dual/st30p/integrity/
+```
 
-✅ covered | Priority: not set | Feature list: yes
+### AM824 (ST 2110-31)
 
-Test need: The codec plugins have a quality parameter. Test each value of it.
+`ST31_FMT_AM824` carries AES3 audio in AM824 words.
 
-Found: FFmpeg runs speed in test_st22p_codec, so test_st22p_quality skips that ID.
+```text
+UnitTest     Cvt.st31_am824_aes3_roundtrip
+KahawaiTest  St30_rx.digest_st31_mix:St30_rx.frame_digest_stereo_ptime_mix_s5:St30p.digest_s3_block
+```
 
-<details><summary>Cases: 0 unit, 0 integration, 3 acceptance</summary>
+### Packet time
 
-Acceptance (3), in `tests/acceptance/tests/`:
+`ptime` sets the audio time in one packet: 1 ms, 125 us, 250 us, 333 us, 4 ms, and the other values of `enum st30_ptime`.
 
-- `single/st22p/test_quality.py::test_st22p_quality` (3): quality and speed, RxTxApp and FFmpeg
+```text
+UnitTest     St30PacketTime.*:*St30TxExactEpochTest.*
+KahawaiTest  *sub_ms_ptime*:St30_rx.frame_digest_*_ptime_mix_s5:St30p.digest_s3*
+pytest       tests/single/st30p/test_st30p.py::test_st30p_ptime
+pytest       tests/dual/st30p/st30p_ptime/
+```
 
-</details>
+### Channels
 
-[Back to the summary](#summary)
+`channel` sets the channel count, and the channel order of ST 2110-30 (M, DM, ST, LtRt, 51, 71, 222, SGRP).
 
-## ST 2110-30
+```text
+KahawaiTest  St30_rx.frame_digest_max_channel_*:St30p.digest_s3*
+pytest       tests/single/st30p/test_st30p.py::test_st30p_channel
+pytest       tests/dual/st30p/st30p_channel/
+```
 
-### ST30_SAMPLING: sampling
+### Frame buffer size
 
-✅ covered | Priority: p0 | Feature list: yes
+`framebuff_size` of an ST 2110-30 session sets the audio data in one frame buffer, one or more packets.
 
-<details><summary>Cases: 1 unit, 7 integration, 42 acceptance</summary>
+```text
+KahawaiTest  St30_rx.digest_*:St30_rx.frame_digest_*:St30p.digest_s3*
+```
 
-Unit (1):
+### Audio RX frames
 
-- `Misc` (1, cases with "MClkToTaiHandlesAudioSamplingRates")
+The RX session puts the packets in frames by the RTP timestamp. A gap marks the frame corrupt.
 
-Integration (7):
+```text
+UnitTest     St30RxTimestampTest.*:St30RxReorderTest.*:St30RxCorruptionTest.*
+UnitTest     St30RxBitmapBoundsTest.*:St30PipelineRxTest.*
+KahawaiTest  St30_rx.*digest*:St30p.digest_s3*
+```
 
-- `St30_tx.mix_48k_96_mix`
-- `St30_rx.digest_mix`
-- `St30_rx.digest_st31_mix`
-- `St30p.digest_s3`
-- `St30p.digest_s3_block`
-- `St30_rx.frame_digest_max_channel_96k_24bit_ptime_mix_s5`
-- `St30_rx.rtp_digest_sub_ms_ptime_mix_s2`
+### Audio RX packet checks
 
-Acceptance (42), in `tests/acceptance/tests/`:
+The RX session drops a packet with a bad header or a bad size, and counts it.
 
-- `single/st30p/test_st30p.py::test_st30p_sampling` (18): 48 and 96 kHz x PCM8, PCM16, PCM24, 3 applications
-- `dual/st30p/st30p_sampling/test_st30p_sampling.py::test_st30p_sampling_dual` (6): 48 and 96 kHz, two hosts
-- `dual/gstreamer/audio_format/test_audio_format_dual.py::test_audio_format_dual` (18): GStreamer, 44.1, 48, 96 kHz
+```text
+UnitTest     St30RxHeaderValidationTest.*:St30RxErrPacketsTest.*:St30RxStatsTest.*
+```
 
-</details>
+### Audio TX pipeline
 
-[Back to the summary](#summary)
+`st30p_tx_*` takes audio frames from the application and sends them at their epoch.
 
-### ST30_FORMAT: format
+```text
+UnitTest     St30PipelineTxBlocking.*:St30PipelineConcurrency.*
+KahawaiTest  St30p.*
+```
 
-✅ covered | Priority: p0 | Feature list: yes
+## ST 2110-40 and ST 2110-41
 
-Found: Integration also covers the ST 2110-31 AM824 format. No acceptance case uses AM824.
+Ancillary data (ANC) of ST 2110-40 and fast metadata of ST 2110-41.
 
-<details><summary>Cases: 4 unit, 8 integration, 36 acceptance</summary>
+### ANC stream
 
-Unit (4):
+`st40_tx_*`, `st40_rx_*`, and the `st40p_*` pipeline send and receive ANC packets at the frame level or the RTP level.
 
-- `St30FormatHelpers` (4)
+```text
+UnitTest     St40RxFrameAssemblyTest.*:St40RxFrameLevelDispatchTest.*:St40TxRtpLevelTest.*
+UnitTest     St40PipelineRxTest.*:St40PipelineTxFbs.*
+KahawaiTest  St40_tx.*:St40_rx.*:St40p.*
+pytest       tests/single/st40p/test_st40p.py::test_st40p_basic
+pytest       tests/dual/gstreamer/anc_format/
+```
 
-Integration (8):
+### RFC 8331 payload
 
-- `St30_tx.mix_48k_96_mix`
-- `St30_rx.digest_mix`
-- `St30_rx.digest_st31_mix`
-- `St30p.digest_s3`
-- `St30p.digest_s3_block`
-- `St30_rx.frame_digest_stereo_ptime_mix_s5`
-- `St30_rx.frame_digest_max_channel_48k_16bit_ptime_mix_s5`
-- `St30_rx.frame_digest_max_channel_48k_24bit_ptime_mix_s5`
+MTL packs the ANC data words into the RFC 8331 payload, with the parity bits and the checksum.
 
-Acceptance (36), in `tests/acceptance/tests/`:
+```text
+UnitTest     St40Rfc8331*:St40TxCorruptParityTest.*
+pytest       tests/single/gstreamer/anc_format/test_anc_format.py -k 8331
+```
 
-- `single/st30p/test_st30p.py::test_st30p_format` (9): PCM8, PCM16, PCM24, 3 applications
-- `single/st30p/test_st30p.py::test_st30p_integrity` (4): PCM8, PCM24, integrity
-- `dual/st30p/st30p_format/test_st30p_format.py::test_st30p_format_dual` (3): PCM8, PCM16, PCM24, two hosts
-- `dual/st30p/integrity/test_integrity.py::test_integrity_dual` (2): PCM8, PCM24, two hosts
-- `dual/gstreamer/audio_format/test_audio_format_dual.py::test_audio_format_dual` (18): GStreamer S8, S16BE, S24BE
+### ANC frame rate and size
 
-</details>
+The ANC sessions take each frame rate of `enum st_fps` and ANC packets of each size.
 
-[Back to the summary](#summary)
+```text
+KahawaiTest  St40_tx.mix_fps50_fps29_97:St40_tx.frame_fps29_97_fps59_94:St40_rx.rtp_fps50_fps59_94_digest
+pytest       tests/single/gstreamer/anc_format/test_anc_format.py::test_st40p_fps_size
+pytest       tests/single/gstreamer/anc_format/test_anc_format.py::test_st40p_framebuff
+pytest       tests/dual/gstreamer/anc_format/test_anc_format_dual.py::test_st40p_fps_size_dual
+```
 
-### ST30_PTIME: packet time
+### Fast metadata (ST 2110-41)
 
-✅ covered | Priority: p0 | Feature list: yes
+With `ST40_TX_FLAG_FAST_METADATA` and `ST40_RX_FLAG_FAST_METADATA`, the session sends and receives the fast metadata data items of ST 2110-41.
 
-<details><summary>Cases: 11 unit, 7 integration, 51 acceptance</summary>
+```text
+UnitTest     St40RxFmdTest.*:St40TxFmd*:*St40TxFmdBuildTest.*:*St40TxRtpLevelFmdTest.*
+UnitTest     *St40TxFmdDitCheckTest.*:*St40TxFmdPayloadTypeCheckTest.*
+KahawaiTest  *fmd*
+```
 
-Unit (11):
+### Split ANC by packet
 
-- `St30PacketTime` (1)
-- `FractionalPacketTimes/St30TxExactEpochTest` (10)
+With `ST40_TX_FLAG_SPLIT_ANC_BY_PKT`, MTL sends each ANC packet in its own RTP packet.
 
-Integration (7):
+```text
+KahawaiTest  NoCtxTest.st40i_split_*
+pytest       tests/single/gstreamer/anc_format/test_anc_format.py -k split
+```
 
-- `St30_rx.frame_digest_max_channel_48k_16bit_ptime_mix_s5`
-- `St30_rx.frame_digest_max_channel_48k_24bit_ptime_mix_s5`
-- `St30_rx.frame_digest_max_channel_96k_24bit_ptime_mix_s5`
-- `St30_rx.frame_digest_stereo_ptime_mix_s5`
-- `St30_rx.rtp_digest_sub_ms_ptime_mix_s2`
-- `St30p.digest_s3`
-- `St30p.digest_s3_block`
+### Interlaced ANC
 
-Acceptance (51), in `tests/acceptance/tests/`:
+An interlaced ANC session sends the ANC of each field with the field bits (F) of RFC 8331.
 
-- `single/st30p/test_st30p.py::test_st30p_ptime` (36): 1, 0.12, 0.25, 0.33, 4 ms (FFmpeg: 1 and 0.12 only)
-- `dual/st30p/st30p_ptime/test_st30p_ptime.py::test_st30p_ptime_dual` (15): 5 packet times, two hosts
+```text
+UnitTest     St40RxFBitsTest.*
+KahawaiTest  NoCtxTest.st40i_*:St40_rx.*interlaced*
+pytest       tests/single/gstreamer/anc_format/test_anc_format.py -k st40i
+```
 
-</details>
+### Interlace auto detect
 
-[Back to the summary](#summary)
+The ST 2110-40 RX session finds the scan of the stream from the field bits. `ST40_RX_FLAG_DISABLE_AUTO_DETECT` turns this off.
 
-### ST30_CHANNELS: channel
+```text
+UnitTest     St40RxFBitsTest.InterlaceAuto*
+KahawaiTest  NoCtxTest.st40p_rx_auto_detect_interlace
+pytest       tests/single/gstreamer/anc_format/test_anc_format.py::test_st40p_interlace_auto_detect_reset
+pytest       tests/single/gstreamer/anc_format/test_anc_format.py::test_st40i_interlace_flag_mismatch
+```
 
-✅ covered | Priority: p0 | Feature list: yes
+### Empty frames
 
-<details><summary>Cases: 0 unit, 5 integration, 107 acceptance</summary>
+A frame with no ANC packet sends one RTP packet with no payload, to keep the stream alive.
 
-Integration (5):
+```text
+KahawaiTest  *empty*
+```
 
-- `St30_rx.frame_digest_max_channel_48k_16bit_ptime_mix_s5`
-- `St30_rx.frame_digest_max_channel_48k_24bit_ptime_mix_s5`
-- `St30_rx.frame_digest_max_channel_96k_24bit_ptime_mix_s5`
-- `St30p.digest_s3`
-- `St30p.digest_s3_block`
+### ANC RX errors
 
-Acceptance (107), in `tests/acceptance/tests/`:
+The RX session handles a missing marker bit, a bad parity bit, a lost packet, and a stream that stops.
 
-- `single/st30p/test_st30p.py::test_st30p_channel` (65): M, DM, ST, LtRt, 51, 71, 222, SGRP x 3 formats
-- `dual/st30p/st30p_channel/test_st30p_channel.py::test_st30p_channel_dual` (24): 8 channel orders, two hosts
-- `dual/gstreamer/audio_format/test_audio_format_dual.py::test_audio_format_dual` (18): GStreamer, 1 and 2 channels
+```text
+UnitTest     St40RxHeaderValidationTest.*:St40RxErrPacketsTest.*:St40RxMarkerTest.*
+UnitTest     St40RxReorderTest.*:St40RxPrevWindowTest.*:St40RxBackpressureTest.*
+pytest       tests/single/gstreamer/anc_format/test_anc_format.py -k "rx_missing or rx_bad or rx_seq or rx_timeout or rx_multi"
+```
 
-</details>
+### ANC TX pacing
 
-[Back to the summary](#summary)
+The ST 2110-40 TX session sends each frame at its epoch, or at the time of the application.
 
-### DEDICATE_QUEUE: DEDICATE_QUEUE
+```text
+UnitTest     St40TxPacingTest.*:St40TxExactEpochTest.*:St40TxRtpGateSnapTest.*
+KahawaiTest  NoCtxTest.st40p_*user_pacing*
+pytest       tests/single/gstreamer/anc_format/test_anc_format.py::test_st40p_split_mode_pacing_respected
+```
 
-🟡 partly | Priority: p1 | Feature list: no (differs)
+## Performance
 
-Gap: The cases set the flag on TX only (ST 2110-30 pipeline and ST 2110-40). No case sets the RX flag.
+### Sessions on one core
 
-<details><summary>Cases: 12 unit, 2 integration, 0 acceptance</summary>
+The highest count of 1080p and 4K sessions on one core and on more cores, with and without DMA.
 
-Unit (12):
+```text
+UnitTest     St20RxQuotaTest.*:*St20RxQuotaHostTest.*
+KahawaiTest  St20_rx.no_dma_*_sessions_per_sch
+pytest       tests/dual/performance/test_vf_perf_dualhost.py::test_tx
+pytest       tests/dual/performance/test_vf_perf_dualhost.py::test_rx
+```
 
-- `Rings/St40TxPoolStallTest` (4, cases with "Dedicated")
-- `LazyRings/St40TxPoolBoundTest` (3, cases with "Dedicated")
-- `LazyRings/St30TxPoolBoundTest` (3, cases with "Dedicated")
-- `Rings/St30TxPoolStallTest` (2, cases with "Dedicated")
+### Sessions on more ports
 
-Integration (2):
+The highest count of sessions on 1 to 8 ports of 1 to 4 NICs.
 
-- `St30p.digest_s3`
-- `St40_rx.mix_s2`
+```text
+pytest       tests/single/performance/
+```
 
-</details>
+### Many sessions
 
-[Back to the summary](#summary)
+Many video sessions of one type run at the same time.
 
-### ST30_FRAMEBUFF_CNT: framebuff_cnt
+```text
+KahawaiTest  *create_free_max
+pytest       tests/single/st20p/test_multisession.py::test_multisession
+pytest       tests/single/rss_mode/video/test_performance_refactored.py::test_rss_mode_video_performance_refactored
+```
 
-🟡 partly | Priority: p0 | Feature list: no (differs)
+### Compare two builds
 
-Gap: Only the ST 2110-30 TX frame buffer API uses two counts (3 and 1000). No RX case and no pipeline case changes the count.
+The performance of two MTL builds on the same hosts. It runs only with `--perf_compare_slots`.
 
-<details><summary>Cases: 1 unit, 2 integration, 0 acceptance</summary>
-
-Unit (1):
-
-- `St30RxFramePoolTest` (1)
-
-Integration (2):
-
-- `St30_tx.get_framebuffer`
-- `St30_tx.get_framebuffer_expect_fail`
-
-</details>
-
-[Back to the summary](#summary)
-
-### ST30_FRAMEBUFF_SIZE: framebuff_size
-
-🟡 partly | Priority: p0 | Feature list: no (differs)
-
-Gap: The cases get the size from the audio format. The ST 2110-30 session cases use one packet for each frame buffer. No case sets a size of more packets or checks the reject path.
-
-<details><summary>Cases: 0 unit, 8 integration, 0 acceptance</summary>
-
-Integration (8):
-
-- `St30_rx.digest_mix`
-- `St30_rx.digest_st31_mix`
-- `St30_rx.frame_digest_stereo_ptime_mix_s5`
-- `St30_rx.frame_digest_max_channel_48k_16bit_ptime_mix_s5`
-- `St30_rx.frame_digest_max_channel_48k_24bit_ptime_mix_s5`
-- `St30_rx.frame_digest_max_channel_96k_24bit_ptime_mix_s5`
-- `St30p.digest_s3`
-- `St30p.digest_s3_block`
-
-</details>
-
-[Back to the summary](#summary)
-
-## ST 2110-40
-
-### ST40: To be defined
-
-❔ to define | Priority: not set | Feature list: -
-
-To define: the feature list does not define the ST 2110-40 features yet. The cases below test ST 2110-40 now.
-
-<details><summary>Cases: 337 unit, 61 integration, 108 acceptance</summary>
-
-Unit (337):
-
-- 40 suites `St40*` (337):
-  `Builders/St40TxFmdBuildTest`, `Builders/St40TxRtpLevelFmdTest`, `LazyRings/St40TxPoolBoundTest`, `Ranges/St40TxFmdDitCheckTest`, `Rings/St40TxPoolStallTest`, `St40PipelineConcurrency`, `St40PipelineRxBlocking`, `St40PipelineRxTest`, `St40PipelineTxBlocking`, `St40PipelineTxFbs`, `St40Rfc8331CodecTest`,
-  `St40Rfc8331PayloadBytesTest`, `St40RxBackpressureTest`, `St40RxBitmapSeqStatsTest`, `St40RxBitmapTest`, `St40RxErrPacketsTest`, `St40RxFBitsTest`, `St40RxFmdTest`, `St40RxFrameAssemblyTest`, `St40RxFrameLevelDispatchTest`, `St40RxHeaderValidationTest`, `St40RxMarkerTest`, `St40RxPrevWindowTest`, `St40RxRedundancyTest`,
-  `St40RxReorderTest`, `St40RxStatsTest`, `St40RxTimestampTest`, `St40TxCorruptParityTest`, `St40TxExactEpochTest`, `St40TxFmdCapacityTest`, `St40TxFmdNcmTest`, `St40TxFmdPayloadTypeTest`, `St40TxFmdTaskletTest`, `St40TxFmdTest`, `St40TxPacingTest`, `St40TxPoolSizeTest`, `St40TxRedundantAllocTest`, `St40TxRtpGateSnapTest`,
-  `St40TxRtpLevelTest`, `Values/St40TxFmdPayloadTypeCheckTest`
-
-Integration (61), each case in its first group:
-
-- Base stream (36):
-  `St40_rx.after_start_mix_s2_r2`, `St40_rx.create_expect_fail`, `St40_rx.create_expect_fail_ring_sz`, `St40_rx.create_free_max`, `St40_rx.create_free_mix`, `St40_rx.fmd_mix_digest`, `St40_rx.frame_level_put_framebuff`, `St40_rx.frame_user_timestamp`, `St40_rx.mix_s2`, `St40_rx.rtp_fps50_fps59_94_digest`,
-  `St40_rx.session_stats_reset`, `St40_rx.update_source_rtp`, `St40_tx.create_expect_fail`, `St40_tx.create_expect_fail_ring_sz`, `St40_tx.create_free_max`, `St40_tx.create_free_mix`, `St40_tx.frame_fps29_97_fps59_94`, `St40_tx.get_framebuffer`, `St40_tx.get_framebuffer_expect_fail`, `St40_tx.mix_fps50_fps29_97`,
-  `St40_tx.rtp_fps50_s3`, `St40_tx.update_dest_rtp`, `St40p.digest_non_block`, `St40p.frame_is_late`, `St40p.put_frame_abort`, `St40p.redundant_stats`, `St40p.rx_create_expect_fail`, `St40p.rx_create_free_max`, `St40p.rx_create_free_mix`, `St40p.session_stats_reset`, `St40p.tx_create_expect_fail`, `St40p.tx_create_free_max`,
-  `St40p.tx_create_free_mix`, `St40p.tx_no_epoch_drop`, `St40p.tx_user_pacing_no_epoch_drop`, `St40p.update_dest_and_source`
-- Fast metadata, ST 2110-41 (7):
-  `St40_rx.fmd_create_free_multi`, `St40_rx.fmd_frame_empty_keepalive_fps23_98`, `St40_rx.fmd_frame_interlaced_fps50_digest`, `St40_rx.fmd_rtp_annex_a_segments_digest`, `St40_rx.fmd_rtp_fps29_97_fps59_94_digest`, `St40_tx.fmd_create_free_multi`, `St40_tx.fmd_frame_oversize_aborted`
-- Split ANC by packet (4):
-  `NoCtxTest.st40i_split_flag_accepts_and_propagates`, `NoCtxTest.st40i_split_loopback`, `NoCtxTest.st40i_split_multi_packet_roundtrip`, `NoCtxTest.st40i_split_seq_gap_reports_loss`
-- Interlaced ANC (3):
-  `NoCtxTest.st40i_smoke`, `NoCtxTest.st40p_rx_auto_detect_interlace`, `St40_rx.frame_interlaced_empty`
-- User pacing (4):
-  `NoCtxTest.st40p_exact_user_pacing`, `NoCtxTest.st40p_user_pacing`, `NoCtxTest.st40p_user_pacing_59fps`, `NoCtxTest.st40p_user_pacing_offset_jitter`
-- Other (7):
-  `NoCtxTest.init_128_queues`, `NoCtxTest.init_32_queues`, `NoCtxTest.init_64_queues`, `NoCtxTest.init_asymmetric_queues_rx_heavy`, `NoCtxTest.init_asymmetric_queues_tx_heavy`, `NoCtxTest.uninit_rx_only_64_queues_is_fast`, `TxUserTimestampSync.st20_st30_st40_stay_in_sync`
-
-Acceptance (108), in `tests/acceptance/tests/`, each test in its first group.
-The files: `dual/gstreamer/anc_format/test_anc_format_dual.py`, `dual/st40p/test_mode/test_mode.py`, `single/gstreamer/anc_format/test_anc_format.py`, `single/st40p/test_st40p.py`.
-
-- Redundancy (6):
-  `test_st40i_redundant_split` (1), `test_st40i_redundant_split_gap` (1), `test_st40p_redundant_progressive` (1), `test_st40p_redundant_progressive_gap` (1), `test_st40p_redundant_progressive_split` (1), `test_st40p_redundant_progressive_split_gap` (1)
-- Split ANC by packet (6):
-  `test_st40i_split_mode_frame_info_logging` (1), `test_st40p_split_mode_frame_info_logging` (1), `test_st40p_split_mode_invalid_rtp_ring_rejected` (1), `test_st40p_split_mode_pacing_respected` (1), `test_st40p_split_padding_alignment_boundary` (1), `test_st40p_split_tx_mtu_guard_no_stall` (1)
-- Interlaced ANC (15):
-  `test_st40i_basic` (12), `test_st40i_interlace_flag_mismatch` (1), `test_st40i_rfc8331` (1), `test_st40p_interlace_auto_detect_reset` (1)
-- RFC 8331 payload (28):
-  `test_st40p_format_8331` (28)
-- Frame rate, size, and frame buffers (28):
-  `test_st40p_fps_size_dual` (10), `test_st40p_fps_size` (14), `test_st40p_framebuff` (4)
-- RX error handling (5):
-  `test_st40p_rx_bad_parity_drops_payload` (1), `test_st40p_rx_missing_marker_no_ready` (1), `test_st40p_rx_multi_packet_field_accumulates` (1), `test_st40p_rx_seq_loss_logged` (1), `test_st40p_rx_timeout` (1)
-- RTCP (1):
-  `test_st40p_rtcp` (1)
-- Base stream, unicast and multicast (19):
-  `test_st40p_dual_host_basic` (1), `test_mode_dual` (6), `test_st40p_basic` (6), `test_st40p_multicast_with_compliance` (6)
-
-Related, not counted:
-
-- Candidate features: the ANC base stream, ST 2110-41 fast metadata, split ANC by packet, interlaced ANC, ANC redundancy, and the RFC 8331 payload.
-
-</details>
-
-[Back to the summary](#summary)
-
-## How to update this plan
-
-Do these steps from the root of the MTL tree. Build the integration tests (`build/`) and the unit tests (`build_unit/`) first.
-
-1. List the integration cases. The command does not touch the NIC.
-
-   ```bash
-   ./build/tests/KahawaiTest --nic=e810 --list_plan
-   ./build/tests/KahawaiTest --nic=e830_pf --list_plan
-   ```
-
-   Each line has these columns, with a tab between them: case, setup, decision, needs, API, feature, checks, summary. The column "feature" has the `MTL_MARK` feature tags, for example `REDUNDANT` and `USER_PACING`.
-
-2. List the unit cases:
-
-   ```bash
-   ./build_unit/tests/unit/UnitTest --gtest_list_tests
-   ```
-
-3. List the acceptance cases. Install `tests/acceptance/requirements.txt` in a virtual environment first.
-
-   ```bash
-   cd tests/acceptance
-   python3 -m pytest --collect-only -q tests/
-   ```
-
-4. Read the acceptance test files for the parameters (formats, frame rates, resolutions, redundancy, pacing) and for the skips in the test body.
-5. For each feature, find the cases that set or check the feature. Use the feature tags, the API names, and the test names.
-6. Update the lists in the block of the feature, and the counts in the summary table.
-7. Apply the status rule again, and update the sign and the column "Note".
-8. Update the counts in the coverage chart and the date of the snapshot.
+```text
+pytest       tests/dual/performance/test_perf_compare.py::test_perf_compare
+```
