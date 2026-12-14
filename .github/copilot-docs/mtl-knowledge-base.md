@@ -1285,22 +1285,27 @@ delivered.
 | Hook point | Where | Runs | How "on" is tested today |
 |---|---|---|---|
 | TX visit features | `tv_visit_features()`, in `tv_session_visit()` before the burst | once a visit | `ops.flags`: `ST20_TX_FLAG_ENABLE_RTCP` (`tv_visit_rtcp()`), `ST20_TX_FLAG_ENABLE_VSYNC` (`tv_poll_vsync()`) |
-| RX visit features | `rv_visit_features()`, last in `rv_session_visit()` | once a visit | `ops.flags`: `ST20_RX_FLAG_ENABLE_VSYNC` (`rv_poll_vsync()`), `ST20_RX_FLAG_ENABLE_RTCP` (`rv_send_nack()`) |
-| TX frame begin | the checks in `tv_st20_frame_begin()` / `tv_st22_frame_begin()`, each returning its negated `STI_*` code | once a frame | any test: `meta.user_meta`, `ops->interlaced`, `MT_USDT_*_DUMP_ENABLED()` |
+| RX visit features | `rv_visit_features()`, last in `rv_session_visit()`; true when an IPMX SR came | once a visit | `ops.flags`: `ST20_RX_FLAG_ENABLE_VSYNC` (`rv_poll_vsync()`), `ST20_RX_FLAG_ENABLE_RTCP` (`rv_send_nack()`); `s->ipmx_sr` (`rv_ipmx_sr_poll()`, the IPMX SRs, after the media bursts that give their SSRC) |
+| TX frame begin | the checks in `tv_st20_frame_begin()` / `tv_st22_frame_begin()`, each returning its negated `STI_*` code | once a frame | any test: `meta.user_meta`, `ops->interlaced`, `MT_USDT_*_DUMP_ENABLED()`, `ST20_TX_FLAG_IPMX` (`tv_st22_frame_check_ipmx()`, the JPEG XS header) |
 
 The rule by frequency: once a visit or a frame any test is fine; once a burst or a packet only
 a pointer set at attach (NULL when off: RX `rtcp_rx[]`, `dma_dev`, transmitter `rtcp_tx[]`),
 the variant, a constant option of the variant (`enum rv_burst_opt`, `warm_payload`), or a NULL member of an ops table.
+IPMX keeps it with pointers: `s->ipmx_sr` on TX (transmitter) and RX (`ipmx_sr_rx_media()` per
+burst), and `tp->ipmx_vrx` per packet in the timing parser.
 Older tests that break it: `ops.flags & ST20_RX_FLAG_SIMULATE_PKT_LOSS` per packet in
 `rv_burst_loss_rtcp()`, `enable_timing_parser` per packet in `rv_st20_pkt_time()`, `ops.type`
 per burst in `tv_st20_bulk_wait()`.
 
-Packets that must go ahead of packet 0 (guidance; no such code exists): on RL inside the tail's
-one xmit, between the pads and the packets (`video_trs_rl_xmit_tail()` fills `tx_pkts` with the
-pads, then the inflight packets), so the shaper times them as it times the pads; on TSC, PTP
-and TSN before the `video_trs_xmit()` / `video_trs_tsn_xmit()` that carries packet 0, a refusal
-counting as an xmit fail (`video_trs_xmit_fail()`) with packet 0 kept back. For an RL packet 0
-that goes without a tail no place is chosen yet.
+Packets that must go ahead of packet 0, as the IPMX Sender Report does: packet 0 marks the
+frame start (`ipmx_sr_tx_frame_start()` in `video_trs_rl_pkt0_wait()` and `video_trs_pace()`).
+On RL the packet goes inside the tail's one xmit, between the pads and the packets
+(`video_trs_rl_xmit_tail()` fills `tx_pkts` with the pads, the SR, then the inflight packets),
+so the shaper times it as it times the pads, and the pre-arm target leads by its shaper time;
+an RL packet 0 without a tail sends it alone first in `video_trs_rl_xmit()`
+(`video_trs_rl_sr_xmit()`, through `video_trs_xmit_pads()`), a refusal holding packet 0. On
+TSC, BE, PTP and TSN it goes before the xmit that carries packet 0, in `video_trs_xmit_up()`, a
+refusal counting as an xmit fail (`video_trs_xmit_fail()`) with packet 0 kept back.
 
 Planned, not in the code: per hook point an array of the enabled features' functions, built at
 attach from each feature's ops struct, so a hook with no feature costs one count test.

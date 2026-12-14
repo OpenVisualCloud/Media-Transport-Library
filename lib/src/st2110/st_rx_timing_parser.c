@@ -71,8 +71,8 @@ void rv_tp_on_packet(struct st_rx_video_session_impl* s, enum mtl_session_port s
   slot->prev_pkt_time = pkt_time;
 
   slot->meta.pkts_cnt++;
-  if (s->ops.flags & ST20_RX_FLAG_IPMX)
-    ipmx_vrx_on_packet(&tp->ipmx, s_port, &slot->ipmx, pkt_idx, pkt_time);
+  if (tp->ipmx_vrx)
+    ipmx_vrx_on_packet(tp->ipmx_vrx, s_port, &slot->ipmx, pkt_idx, pkt_time);
 }
 
 static void rv_tp_compliant_set_cause(struct st20_rx_tp_meta* meta, char* cause) {
@@ -356,9 +356,11 @@ int rv_tp_init(struct mtl_main_impl* impl, struct st_rx_video_session_impl* s) {
   tp->pass.rtp_ts_delta_min = sampling;
 
   rv_tp_stat_init(s, tp);
-  if (ops->flags & ST20_RX_FLAG_IPMX)
+  if (ops->flags & ST20_RX_FLAG_IPMX) {
     ipmx_vrx_init(&tp->ipmx, st20_total_pkts, frame_time, reactive,
                   tp->pass.cinst_max_wide);
+    tp->ipmx_vrx = &tp->ipmx;
+  }
 
   info("%s[%02d], trs %f tr offset %d sampling %f\n", __func__, idx, tp->trs,
        tp->pass.tr_offset, s->frame_time_sampling);

@@ -760,6 +760,7 @@ struct st_rx_video_tp {
   struct st_rv_tp_stat stat[MTL_SESSION_PORT_MAX];
   uint32_t stat_untrusted_pkts;
   struct ipmx_vrx ipmx;
+  struct ipmx_vrx* ipmx_vrx; /* &ipmx with ST20_RX_FLAG_IPMX, else NULL: tested per pkt */
 };
 
 struct st_rx_video_session_impl {
