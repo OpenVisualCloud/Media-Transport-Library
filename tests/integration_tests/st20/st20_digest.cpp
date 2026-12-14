@@ -219,6 +219,8 @@ MTL_MARK(St20_rx, digest_frame_1080p_fps59_94_s1, "st20_tx,st20_rx",
          "ST20_DIGEST,ST20_BASE", "integrity,fps,timing",
          "Streams 1 frame-level 1080p59.94 BPM session and verifies SHA-256 integrity, "
          "RX frame rate, and gapped frame timing.");
+MTL_KNOWN_BUG(St20_rx, digest_frame_1080p_fps59_94_s1,
+              "SDBQ-4491: RL TX frames start up to 15 ms late after the session start");
 TEST(St20_rx, digest_frame_1080p_fps59_94_s1) {
   St20DigestScenario sc;
   sc.streams = {{ST20_TYPE_FRAME_LEVEL, ST20_TYPE_FRAME_LEVEL, ST20_PACKING_BPM,
