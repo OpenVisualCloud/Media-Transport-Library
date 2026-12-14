@@ -145,6 +145,8 @@ struct St22pDigestScenario {
   bool user_timestamp = false;
   bool vsync = true;
   bool rtcp = false;
+  float rtcp_loss = 0.002f; /* simulated RX loss rate of a burst */
+  uint16_t rtcp_burst = 1;  /* most packets in one burst */
   bool tx_ext = false;
   bool rx_ext = false;
   bool interlace = false;
@@ -1043,8 +1045,8 @@ static void st22p_rx_digest_test(const St22pDigestScenario& sc) {
       ops_rx.flags |= ST22P_RX_FLAG_ENABLE_RTCP | ST22P_RX_FLAG_SIMULATE_PKT_LOSS;
       ops_rx.rtcp.nack_interval_us = 100;
       ops_rx.rtcp.seq_skip_window = 0;
-      ops_rx.rtcp.burst_loss_max = 4;
-      ops_rx.rtcp.sim_loss_rate = 0.002f;
+      ops_rx.rtcp.burst_loss_max = sc.rtcp_burst;
+      ops_rx.rtcp.sim_loss_rate = sc.rtcp_loss;
     }
 
     if (sc.derive) {
@@ -1235,6 +1237,47 @@ TEST(St22p, digest_st22_s2_rtcp) {
   };
   sc.check_fps = true;
   sc.rtcp = true;
+  st22p_rx_digest_test(sc);
+}
+
+/* The St22pRtcp cases show 2 RTCP bugs. Their own suite gives them a process of their
+ * own, so a freed queue of an St22p case does not change them. */
+MTL_MARK(St22pRtcp, digest_s2_5pct_burst_loss, "st22p_tx,st22p_rx,st22_codec",
+         "ST22P_BASE,CODEC_PLUGIN,RTCP", "fps,integrity,rtcp",
+         "Verify RTCP NACK recovery on two 1080p JPEGXS pipeline sessions under 2% "
+         "loss in bursts of up to 4 packets, checking SHA-256 and FPS.");
+MTL_KNOWN_BUG(St22pRtcp, digest_s2_5pct_burst_loss,
+              "SDBQ-4489: st22 RX with RTCP gets 0 frames at 5% packet loss");
+TEST(St22pRtcp, digest_s2_5pct_burst_loss) {
+  St22pDigestScenario sc;
+  sc.streams = {
+      {ST_FPS_P59_94, 1920, 1080, ST_FRAME_FMT_YUV422PLANAR10LE, ST22_CODEC_JPEGXS, 10},
+      {ST_FPS_P50, 1920, 1080, ST_FRAME_FMT_YUV422PLANAR10LE, ST22_CODEC_JPEGXS, 16},
+  };
+  sc.rtcp = true;
+  sc.rtcp_loss = 0.02f;
+  sc.rtcp_burst = 4;
+  st22p_rx_digest_test(sc);
+}
+
+MTL_MARK(St22pRtcp, digest_s2_after_two_tx_sessions_freed, "st22p_tx,st22p_rx,st22_codec",
+         "ST22P_BASE,CODEC_PLUGIN,RTCP", "fps,integrity,rtcp",
+         "Free two ST22p TX sessions, then verify RTCP NACK recovery on two 1080p "
+         "JPEGXS pipeline sessions under 2% loss, checking SHA-256 and FPS.");
+MTL_KNOWN_BUG(St22pRtcp, digest_s2_after_two_tx_sessions_freed,
+              "SDBQ-4490: the RTCP TX queue keeps the RL rate of a freed session");
+TEST(St22pRtcp, digest_s2_after_two_tx_sessions_freed) {
+  /* the queues that the RTCP sessions get next keep the RL rates of these sessions */
+  mtl_test::verify_create_free<struct st22p_tx_ops, st22p_tx_handle, st22p_tx_create,
+                               st22p_tx_free>(st22p_tx_ops_init, st22p_tx_assert_cnt, 2,
+                                              3, 4);
+  St22pDigestScenario sc;
+  sc.streams = {
+      {ST_FPS_P59_94, 1920, 1080, ST_FRAME_FMT_YUV422PLANAR10LE, ST22_CODEC_JPEGXS, 10},
+      {ST_FPS_P50, 1920, 1080, ST_FRAME_FMT_YUV422PLANAR10LE, ST22_CODEC_JPEGXS, 16},
+  };
+  sc.rtcp = true;
+  sc.rtcp_loss = 0.02f; /* 2% of single packets: a fresh process recovers it */
   st22p_rx_digest_test(sc);
 }
 

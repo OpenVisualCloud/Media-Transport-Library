@@ -851,6 +851,31 @@ TEST_F(NoCtxTest, tx_queue_cnt_24) {
       << "all 24 TX queues must be reusable after freeing all 24 sessions";
 }
 
+/* A port has MT_MAX_RL_ITEMS (128) RL shaper profiles, one for each rate. */
+MTL_MARK(NoCtxTest, st20_tx_rl_130_rates_one_at_a_time, "mtl_init,st20_tx",
+         "RL_PACING,RL_SHAPER", "api_contract,lifecycle",
+         "Creates and frees 130 RL st20_tx sessions of 130 rates, one at a time, on one "
+         "port, and checks that each create succeeds.");
+MTL_NEEDS(NoCtxTest, st20_tx_rl_130_rates_one_at_a_time, "vf_pair");
+MTL_KNOWN_BUG(NoCtxTest, st20_tx_rl_130_rates_one_at_a_time,
+              "SDBQ-4488: MTL never frees an RL shaper profile, 128 for each port");
+TEST_F(NoCtxTest, st20_tx_rl_130_rates_one_at_a_time) {
+  MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_P);
+  ctx->para.pacing = ST21_TX_PACING_WAY_RL;
+  initDefaultContext();
+  if (HasFatalFailure()) return;
+
+  auto test_ctx = mtl_test::make_context(ctx, 0, 2);
+  struct st20_tx_ops ops = makeBasicSt20TxOps(ctx, test_ctx.get(), "rl_130_rates", 15000);
+  ops.pad_interval = 100; /* no pad training: only the shaper of the rate counts */
+  for (uint32_t i = 0; i < 130; i++) {
+    ops.height = 1080 - 2 * i; /* each height is another rate */
+    ScopedSt20Tx tx(st20_tx_create(ctx->handle, &ops));
+    ASSERT_TRUE(static_cast<bool>(tx))
+        << "RL session " << i << " (height " << ops.height << ") got no shaper";
+  }
+}
+
 /* Replaces --pacing_way tsc / --tsc + --iova_mode va + --rss_mode l3_l4 +
  * --multi_src_port (st20p_tsc_pacing profile). */
 MTL_MARK(NoCtxTest, init_mode_pacing_tsc_va_rss_l3_l4_multi_src,
