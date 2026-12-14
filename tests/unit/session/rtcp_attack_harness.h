@@ -13,6 +13,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "mtl_api.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -83,6 +85,17 @@ int ut_rtk_hold_copies(ut_rtk_ctx* ctx, unsigned int n);
 unsigned int ut_rtk_tx_pool_size(uint16_t nb_tx_desc, uint16_t buffer_size);
 /* the mbufs it asks that pool for, before the 2^q - 1 rounding */
 unsigned int ut_rtk_tx_pool_n(uint16_t nb_tx_desc, uint16_t buffer_size);
+
+struct ut_rtk_queue_rate {
+  bool created;
+  int set_calls;    /* mt_txq_set_tx_bps() calls on the RTCP queue */
+  uint64_t set_bps; /* the bytes/s of the last call */
+};
+
+/* mt_rtcp_tx_create() on a port that paces pacing, where mt_txq_set_tx_bps() of its
+ * queue returns set_ret */
+struct ut_rtk_queue_rate ut_rtk_tx_create_queue_rate(enum st21_tx_pacing_way pacing,
+                                                     int set_ret);
 
 /* Free mbufs of the copy pool now, and at create time. */
 unsigned int ut_rtk_pool_avail(ut_rtk_ctx* ctx);

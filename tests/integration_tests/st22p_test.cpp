@@ -1240,8 +1240,9 @@ TEST(St22p, digest_st22_s2_rtcp) {
   st22p_rx_digest_test(sc);
 }
 
-/* The St22pRtcp cases show 2 RTCP bugs. Their own suite gives them a process of their
- * own, so a freed queue of an St22p case does not change them. */
+/* The St22pRtcp cases check RTCP under loss and after freed TX sessions. Their own suite
+ * gives them a process of their own, so a freed queue of an St22p case does not change
+ * them. */
 MTL_MARK(St22pRtcp, digest_s2_5pct_burst_loss, "st22p_tx,st22p_rx,st22_codec",
          "ST22P_BASE,CODEC_PLUGIN,RTCP", "fps,integrity,rtcp",
          "Verify RTCP NACK recovery on two 1080p JPEGXS pipeline sessions under 2% "
@@ -1264,8 +1265,6 @@ MTL_MARK(St22pRtcp, digest_s2_after_two_tx_sessions_freed, "st22p_tx,st22p_rx,st
          "ST22P_BASE,CODEC_PLUGIN,RTCP", "fps,integrity,rtcp",
          "Free two ST22p TX sessions, then verify RTCP NACK recovery on two 1080p "
          "JPEGXS pipeline sessions under 2% loss, checking SHA-256 and FPS.");
-MTL_KNOWN_BUG(St22pRtcp, digest_s2_after_two_tx_sessions_freed,
-              "SDBQ-4490: the RTCP TX queue keeps the RL rate of a freed session");
 TEST(St22pRtcp, digest_s2_after_two_tx_sessions_freed) {
   /* the queues that the RTCP sessions get next keep the RL rate of these sessions:
    * about 2 Mb/s, far below the retransmits of 2% loss */

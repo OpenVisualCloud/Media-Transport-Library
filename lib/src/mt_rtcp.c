@@ -517,6 +517,13 @@ struct mt_rtcp_tx* mt_rtcp_tx_create(struct mtl_main_impl* impl,
     return NULL;
   }
   tx->mbuf_queue = q;
+  /* for 0 mt_txq_get() leaves the queue's rate: iavf's default or a last user's */
+  if (mt_if(impl, port)->tx_pacing_way == ST21_TX_PACING_WAY_RL) {
+    int ret = mt_txq_set_tx_bps(q, 0);
+    if (ret < 0)
+      warn("%s(%s), queue keeps its rl rate %d, retransmits may be capped\n", __func__,
+           name, ret);
+  }
 
   struct mt_u64_fifo* ring = mt_u64_fifo_init(ops->buffer_size, mt_socket_id(impl, port));
   if (!ring) {
