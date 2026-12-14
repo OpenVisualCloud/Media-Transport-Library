@@ -29,6 +29,9 @@ outputs:
   plugins_hash:
     description: st22 avcodec plugin source checksum
     value: ${{ steps.sums.outputs.plugins }}
+  mtl_build_sha256:
+    description: sha256 of mtl-build.tar.gz, which a get from the lab share checks
+    value: ${{ steps.lab.outputs.sha256 }}
 
 runs:
   using: composite
@@ -199,6 +202,16 @@ runs:
     - name: Pack the install trees
       shell: bash
       run: task ci:pack-build
+
+    # The fleet runners take the build from the lab share: the GitHub artifact
+    # goes out through the proxy and back, and its download can time out.
+    - name: Put the build on the lab share
+      id: lab
+      uses: ./.github/actions/lab-artifact
+      with:
+        mode: put
+        name: mtl-build
+        path: mtl-build.tar.gz
 
     - name: Upload the build for the test jobs of this run
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
