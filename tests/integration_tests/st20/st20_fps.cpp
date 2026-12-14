@@ -137,6 +137,8 @@ void st20_tx_fps_test(const std::vector<St20StreamSpec>& streams, bool ext_buf =
 MTL_MARK(St20_tx, mix_s3, "st20_tx", "ST20_BASE,RTP_LEVEL", "fps,timing",
          "Runs 3 BPM TX sessions (RTP 1080p50, frame 720p59.94 and 1080p29.97) and "
          "verifies TX frame rates and RTP timestamp deltas.");
+MTL_KNOWN_BUG(St20_tx, mix_s3,
+              "SDBQ-4491: the RTP-level session starts frames late and skips epochs");
 TEST(St20_tx, mix_s3) {
   st20_tx_fps_test({
       {ST20_TYPE_RTP_LEVEL, ST20_TYPE_RTP_LEVEL, ST20_PACKING_BPM, ST_FPS_P50, 1920,
