@@ -135,6 +135,41 @@ tasks:
     cmds:
       - tar -czf mtl-build.tar.gz {{.BUILD_TREES}}
 
+  # The fleet runners take the build from the lab share (an NFS mount), not
+  # through the proxy from GitHub. A copy has its sha256 in its name, and a
+  # get checks the sha256 that the put gave through the job outputs.
+  ci:lab-artifact-put:
+    desc: Put FILE of this run on the lab share as artifact NAME, and give its sha256
+    cmds:
+      - |
+        share=${LAB_ARTIFACT_SHARE:-/mnt/ci-artifacts}
+        sum=$(sha256sum "$FILE" | cut -d' ' -f1)
+        echo "sha256=$sum" >>"${GITHUB_OUTPUT:-/dev/null}"
+        dst="$share/${GITHUB_REPOSITORY%%/*}_${GITHUB_REPOSITORY#*/}/$GITHUB_RUN_ID/$NAME-$sum-${FILE##*/}"
+        if timeout 60 mountpoint -q "$share" &&
+          timeout 600 sh -c 'mkdir -p "${1%/*}" && cp "$2" "$1.tmp" && mv -f "$1.tmp" "$1"' _ "$dst" "$FILE"; then
+          echo "Put $dst"
+        else
+          echo "::notice::no copy on the lab share: the test jobs download the GitHub artifact"
+        fi
+
+  ci:lab-artifact-get:
+    desc: Get FILE of artifact NAME from the lab share when its sha256 is SUM, and give source=lab, else source=none
+    cmds:
+      - |
+        share=${LAB_ARTIFACT_SHARE:-/mnt/ci-artifacts}
+        src="$share/${GITHUB_REPOSITORY%%/*}_${GITHUB_REPOSITORY#*/}/$GITHUB_RUN_ID/$NAME-$SUM-${FILE##*/}"
+        if [ -n "$SUM" ] && timeout 60 mountpoint -q "$share" && timeout 600 cp "$src" "$FILE.tmp" &&
+          [ "$(sha256sum "$FILE.tmp" | cut -d' ' -f1)" = "$SUM" ]; then
+          mv -f "$FILE.tmp" "$FILE"
+          echo "source=lab" >>"${GITHUB_OUTPUT:-/dev/null}"
+          echo "Got $FILE from $src"
+        else
+          rm -f "$FILE.tmp"
+          echo "source=none" >>"${GITHUB_OUTPUT:-/dev/null}"
+          echo "No good copy on the lab share: download the GitHub artifact"
+        fi
+
   ci:unpack-build:
     desc: Replace the install trees with the ones of mtl-build.tar.gz
     cmds:

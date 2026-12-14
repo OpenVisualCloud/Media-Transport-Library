@@ -1,0 +1,59 @@
+name: Lab artifact
+description: >-
+  Put a file of this run on the lab share, or get it from there. The share is
+  an NFS directory that the fleet runners mount. A file there has its sha256 in
+  its name, and a get checks the sha256 that the put gave through the job
+  outputs, so a changed file is never used. When the share is not mounted or
+  has no good copy, a get sets source to none and the caller downloads the
+  GitHub artifact.
+
+inputs:
+  mode:
+    description: put or get.
+    required: true
+  name:
+    description: The name of the artifact, as for actions/upload-artifact.
+    required: true
+  path:
+    description: The file to put, or the file in the workspace that a get writes.
+    required: true
+  sha256:
+    description: For a get, the sha256 output of the put. Empty gets nothing.
+    required: false
+    default: ''
+  share:
+    description: The mount point of the lab share.
+    required: false
+    default: /mnt/ci-artifacts
+
+outputs:
+  sha256:
+    description: For a put, the sha256 of the file.
+    value: ${{ steps.put.outputs.sha256 }}
+  source:
+    description: For a get, lab when the file came from the share, else none.
+    value: ${{ steps.get.outputs.source }}
+
+runs:
+  using: composite
+  steps:
+    - name: Put the file on the lab share
+      id: put
+      if: inputs.mode == 'put'
+      shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+        FILE: ${{ inputs.path }}
+        LAB_ARTIFACT_SHARE: ${{ inputs.share }}
+      run: task ci:lab-artifact-put
+
+    - name: Get the file from the lab share
+      id: get
+      if: inputs.mode == 'get'
+      shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+        FILE: ${{ inputs.path }}
+        SUM: ${{ inputs.sha256 }}
+        LAB_ARTIFACT_SHARE: ${{ inputs.share }}
+      run: task ci:lab-artifact-get
