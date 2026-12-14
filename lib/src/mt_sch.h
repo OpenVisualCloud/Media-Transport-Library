@@ -53,6 +53,7 @@ static inline void mt_tasklet_set_sleep(struct mt_sch_tasklet_impl* tasklet,
 }
 
 int mt_sch_add_quota(struct mtl_sch_impl* sch, int quota_mbs);
+int mt_sch_top_up_quota(struct mtl_sch_impl* sch, int own_mbs, int quota_mbs);
 
 struct mtl_sch_impl* mt_sch_get_by_socket(struct mtl_main_impl* impl, int quota_mbs,
                                           enum mt_sch_type type, mt_sch_mask_t mask,

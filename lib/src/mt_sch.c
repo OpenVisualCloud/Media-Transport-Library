@@ -1236,6 +1236,22 @@ int mt_sch_add_quota(struct mtl_sch_impl* sch, int quota_mbs) {
   return -ENOMEM;
 }
 
+int mt_sch_top_up_quota(struct mtl_sch_impl* sch, int own_mbs, int quota_mbs) {
+  int ret = -ENOMEM;
+
+  sch_lock(sch);
+  /* past the limit only as the one non-zero charge on sch, as a first request */
+  if (sch->data_quota_mbs_total == own_mbs ||
+      sch->data_quota_mbs_total + quota_mbs <= sch->data_quota_mbs_limit) {
+    sch->data_quota_mbs_total += quota_mbs;
+    info("%s(%d), quota %d total now %d\n", __func__, sch->idx, quota_mbs,
+         sch->data_quota_mbs_total);
+    ret = 0;
+  }
+  sch_unlock(sch);
+  return ret;
+}
+
 int mt_sch_put(struct mtl_sch_impl* sch, int quota_mbs) {
   int sidx = sch->idx, ret;
   struct mtl_main_impl* impl = sch->parent;
