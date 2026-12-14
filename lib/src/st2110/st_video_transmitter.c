@@ -196,8 +196,8 @@ struct video_trs_pkts {
   uint64_t queued_bytes;
 };
 
-/* Reads the pkts of a burst (at most ST_SESSION_MAX_BULK) before the NIC owns them, and
- * takes an RTCP reference on them. */
+/* Reads the pkts of a burst (at most a bulk) before the NIC owns them, and takes an RTCP
+ * reference on them. */
 static inline void video_trs_pkts_prepare(struct st_tx_video_session_impl* s,
                                           enum mtl_session_port s_port,
                                           struct rte_mbuf** pkts, uint16_t nb_pkts,
@@ -329,8 +329,8 @@ static uint64_t video_trs_rl_pkts_bytes_min(const struct st_tx_video_session_imp
  * byte takes pad_ns / pad_size. At a refusal the PMD keeps less than an rs batch done:
  * a full ring counts nb_tx_desc less 3 rs batches, 2 descriptors a pkt, less a pad of
  * pre-arm cuts and the bucket the shaper may have refilled meanwhile to send at once.
- * The other 2 batches less a bulk of pkts are the margin a stall inside the call may
- * take. */
+ * The other 2 batches less 4 pkts are the margin a stall inside the call may take; the 4
+ * stay 4 for a bulk of 16, as the PMD checks the ring pkt by pkt. */
 static __rte_noinline void video_trs_rl_queue_init(struct mtl_main_impl* impl,
                                                    struct st_tx_video_session_impl* s,
                                                    enum mtl_session_port s_port,
@@ -815,6 +815,9 @@ static __rte_noinline bool video_trs_rl_pre_arm(struct mtl_main_impl* impl,
   return !hold;
 }
 
+static inline unsigned int video_trs_rl_due_slices(int pkt_idx, float pad_interval,
+                                                   unsigned int n);
+
 /* The last pre-arm burst, sized now from the drain end the pre-arm left, and the
  * inflight pkts of packet 0 behind it, in one call. Pads that would leave packet 0 past
  * absorb_ns are not sent: before its target it returns 0 at IDLE, for the caller to hold
@@ -826,13 +829,19 @@ static __rte_noinline uint16_t video_trs_rl_xmit_tail(struct mtl_main_impl* impl
                                                       uint64_t target_tsc,
                                                       uint16_t* pads_tx) {
   const struct st_tx_video_rl_plan* plan = &s->rl_plan[s_port];
-  struct rte_mbuf* tx_pkts[ST_TX_VIDEO_RL_MAX_PADS_PER_BURST + ST_SESSION_MAX_BULK];
+  struct rte_mbuf* tx_pkts[ST_TX_VIDEO_RL_MAX_PADS_PER_BURST + ST_TX_VIDEO_MAX_BULK];
   struct rte_mbuf** pkts = &s->trs_inflight[s_port][s->trs_inflight_idx[s_port]];
   uint16_t nb_pkts = s->trs_inflight_num[s_port];
   struct st_tx_video_rl_burst b = {0};
   struct video_trs_pkts p;
 
   s->trs_rl_tail[s_port] = false;
+  /* a bulk of 16 up to its first due slice after packet 0's, which pads none */
+  if (nb_pkts > ST_SESSION_MAX_BULK) {
+    unsigned int due = video_trs_rl_due_slices(
+        ST_SESSION_MAX_BULK, s->pacing.pad_interval, nb_pkts - ST_SESSION_MAX_BULK);
+    if (due) nb_pkts = (uint16_t)(ST_SESSION_MAX_BULK * (1 + rte_bsf32(due)));
+  }
   /* no pads: packet 0 and the pkts behind it go as the NIC took them */
   if (unlikely(video_trs_link_down(impl, s, s_port, NULL)))
     return video_trs_link_down_drop(s, pkts, nb_pkts);
@@ -910,21 +919,102 @@ static inline bool video_trs_rl_pad_due(int pkt_idx, float pad_interval, int bul
   return (float)(x - __builtin_trunc(x / y) * y) < (float)bulk;
 }
 
+/* Bit j: video_trs_rl_pad_due() of slice j of the n pkts from frame index pkt_idx. The
+ * slices' remainders lie 4 apart, so unless the first lies within the float rounding of
+ * x, under 2^-3 below 2^21, of 0 or of a wrap before the last slice, only the first can
+ * be due: one division decides most bulks. */
+static inline unsigned int video_trs_rl_due_slices(int pkt_idx, float pad_interval,
+                                                   unsigned int n) {
+  const unsigned int slice = ST_SESSION_MAX_BULK;
+  RTE_ASSERT(n > 0);
+  unsigned int last = (n - 1) / slice;
+  unsigned int due;
+  double y = (double)pad_interval;
+  double x = (double)((float)(pkt_idx + 1) + pad_interval * 0.5f);
+
+  if (likely(y > 0.0 && x < 2097152.0 && x / y < 268435456.0)) {
+    double r = x - __builtin_trunc(x / y) * y;
+    due = (float)r < (float)RTE_MIN(n, slice);
+    if (likely(r >= 0.5 && r + (double)(slice * last) < y - 0.5)) return due;
+  } else {
+    due = video_trs_rl_pad_due(pkt_idx, pad_interval, (int)RTE_MIN(n, slice));
+  }
+  for (unsigned int j = 1; j <= last; j++) {
+    unsigned int q = j * slice;
+    due |= (unsigned int)video_trs_rl_pad_due(pkt_idx + (int)q, pad_interval,
+                                              (int)RTE_MIN(slice, n - q))
+           << j;
+  }
+  return due;
+}
+
+/* Bursts the n pkts of an RL bulk of 16 with a pad after each slice of 4 that bulk 4 pads
+ * after, from the first slice if *new_slice, else from the next. It stops at a short
+ * burst, which pads its slice at once, and at a refused pad, so that no pkt passes it:
+ * then *new_slice says the rest starts at an untried slice. */
+static unsigned int video_trs_rl_slices(struct mtl_main_impl* impl,
+                                        struct st_tx_video_session_impl* s,
+                                        enum mtl_session_port s_port,
+                                        struct rte_mbuf** pkts, unsigned int n,
+                                        bool* new_slice) {
+  struct rte_mbuf** pad = &s->pad[s_port][ST20_PKT_TYPE_NORMAL];
+  int pkt_idx = (int)st_tx_mbuf_get_idx(pkts[0]);
+  unsigned int first =
+      *new_slice ? 0 : ST_SESSION_MAX_BULK - (unsigned int)pkt_idx % ST_SESSION_MAX_BULK;
+  unsigned int due = first < n
+                         ? video_trs_rl_due_slices(pkt_idx + (int)first,
+                                                   s->pacing.pad_interval, n - first)
+                         : 0;
+  unsigned int sent = 0;
+
+  *new_slice = false;
+  while (due) {
+    unsigned int q = first + (unsigned int)rte_bsf32(due) * ST_SESSION_MAX_BULK;
+    unsigned int end = RTE_MIN(q + ST_SESSION_MAX_BULK, n);
+    unsigned int nb = end - sent;
+    unsigned int tx = video_trs_rl_xmit(impl, s, s_port, &pkts[sent], (uint16_t)nb);
+
+    due &= due - 1;
+    sent += tx;
+    if (sent < q) return sent;
+    if (unlikely(video_trs_rl_behind(s, s_port, (uint32_t)pkt_idx + end))) {
+      s->stat_rl.pads_left_out++;
+    } else {
+      rte_mbuf_refcnt_update(*pad, 1);
+      if (!video_trs_xmit_pads(impl, s, s_port, pad, 1)) {
+        s->trs_pad_inflight_num[s_port]++;
+        s->trs_pad_inflight[s_port] = *pad;
+        *new_slice = tx == nb;
+        return sent;
+      }
+    }
+    if (tx < nb) return sent;
+  }
+  if (sent < n)
+    sent += video_trs_rl_xmit(impl, s, s_port, &pkts[sent], (uint16_t)(n - sent));
+  return sent;
+}
+
 /* sends a bulk on an RL port, keeps what the NIC refused in inflight, or in inflight2
- * with use_two, and inserts the in-frame pad when one is due */
+ * with use_two, and inserts the in-frame pad when one is due; a bulk of 16 pads its
+ * slices as it goes */
 static void video_trs_rl_send_bulk(struct mtl_main_impl* impl,
                                    struct st_tx_video_session_impl* s,
                                    enum mtl_session_port s_port, struct rte_mbuf** pkts,
                                    int bulk, bool use_two) {
   struct st_tx_video_pacing* pacing = &s->pacing;
-  int tx = video_trs_rl_xmit(impl, s, s_port, &pkts[0], bulk);
-  int pkt_idx = st_tx_mbuf_get_idx(pkts[0]);
+  bool slices = s->bulk > ST_SESSION_MAX_BULK && !use_two;
+  bool new_slice = true;
+  int tx = slices ? (int)video_trs_rl_slices(impl, s, s_port, pkts, (unsigned int)bulk,
+                                             &new_slice)
+                  : video_trs_rl_xmit(impl, s, s_port, &pkts[0], bulk);
 
   if (tx < bulk) {
     unsigned int remaining = bulk - tx;
 
     if (!use_two) {
       video_trs_inflight_save(s, s_port, &pkts[tx], remaining);
+      s->trs_inflight_new_slice[s_port] = new_slice;
     } else {
       s->trs_inflight_num2[s_port] = remaining;
       s->trs_inflight_idx2[s_port] = 0;
@@ -933,7 +1023,9 @@ static void video_trs_rl_send_bulk(struct mtl_main_impl* impl,
         s->trs_inflight2[s_port][i] = pkts[tx + i];
     }
   }
+  if (slices) return;
 
+  int pkt_idx = (int)st_tx_mbuf_get_idx(pkts[0]);
   if (video_trs_rl_pad_due(pkt_idx, pacing->pad_interval, bulk)) {
     if (unlikely(video_trs_rl_behind(s, s_port, pkt_idx + bulk))) {
       s->stat_rl.pads_left_out++;
@@ -1110,10 +1202,16 @@ static __rte_always_inline int video_trs_rl_inflight_xmit(
       tail = false;
     }
   }
-  if (!tail)
-    tx = video_trs_rl_xmit(impl, s, s_port,
-                           &s->trs_inflight[s_port][s->trs_inflight_idx[s_port]],
-                           s->trs_inflight_num[s_port]);
+  if (!tail) {
+    struct rte_mbuf** inflight = &s->trs_inflight[s_port][s->trs_inflight_idx[s_port]];
+    tx = s->bulk > ST_SESSION_MAX_BULK
+             ? video_trs_rl_slices(impl, s, s_port, inflight, s->trs_inflight_num[s_port],
+                                   &s->trs_inflight_new_slice[s_port])
+             : video_trs_rl_xmit(impl, s, s_port, inflight, s->trs_inflight_num[s_port]);
+  } else if (s->bulk > ST_SESSION_MAX_BULK) {
+    /* the tail stops at a slice start only before a due slice, or none is due after */
+    s->trs_inflight_new_slice[s_port] = tx && !(tx % ST_SESSION_MAX_BULK);
+  }
   video_trs_rl_inflight_sent(s, s_port, target_tsc, tx);
   /* the NIC taking only pads ahead of packet 0 still counts as work */
   return video_trs_rl_status(s, s_port, tx > 0 || pads_tx > 0,
@@ -1144,7 +1242,9 @@ static __rte_always_inline bool video_trs_rl_pkt0_wait(struct mtl_main_impl* imp
     int64_t delta = (int64_t)(target_tsc - cur_tsc);
     s->trs_target_tsc[s_port] = target_tsc;
     s->rl_state[s_port] = ST_TX_VIDEO_RL_STATE_WAIT_WARMUP;
+    /* save it on inflight, its first slice pads none */
     video_trs_inflight_save(s, s_port, &pkts[pos], bulk - pos);
+    s->trs_inflight_new_slice[s_port] = false;
     *tasklet_ret =
         video_trs_ret(s, s_port, -STI_RLTRS_1ST_PKT_TSC,
                       delta < (int64_t)mt_sch_schedule_ns(impl) ? MTL_TASKLET_HAS_PENDING
@@ -1172,7 +1272,7 @@ static __rte_always_inline int video_trs_rl_ring_idle(struct mtl_main_impl* impl
 /* the pkts of a bulk ahead of packet 0 or of the dummies that end a frame; writes the
  * index of the pkt it stops at, or of the last, to stop_idx */
 static __rte_always_inline int video_trs_rl_valid_bulk(
-    struct st_tx_video_session_impl* s, struct rte_mbuf* (*pkts)[ST_SESSION_MAX_BULK],
+    struct st_tx_video_session_impl* s, struct rte_mbuf* (*pkts)[ST_TX_VIDEO_MAX_BULK],
     unsigned int bulk, uint32_t* stop_idx) {
   int valid_bulk = bulk;
   uint32_t pkt_idx = 0;
@@ -1228,7 +1328,13 @@ static int video_trs_rl_pace(struct mtl_main_impl* impl,
   }
   if (s->trs_inflight_num[s_port] > 0)
     return video_trs_rl_inflight_xmit(impl, s, s_port, target_tsc);
-  struct rte_mbuf* pkts[ST_SESSION_MAX_BULK] = {NULL};
+  /* zeroed for the static analyzer only, as the dequeue is all or nothing and no read
+   * reaches bulk: a bulk of 1 or 4 zeroes only the first 4 entries */
+  struct rte_mbuf* pkts[ST_TX_VIDEO_MAX_BULK];
+  memset(pkts, 0, sizeof(struct rte_mbuf*) * ST_SESSION_MAX_BULK);
+  if (bulk > ST_SESSION_MAX_BULK)
+    memset(&pkts[ST_SESSION_MAX_BULK], 0,
+           sizeof(struct rte_mbuf*) * (ST_TX_VIDEO_MAX_BULK - ST_SESSION_MAX_BULK));
   if (video_trs_ring_empty(ring, pkts, bulk))
     return video_trs_rl_ring_idle(impl, s, s_port);
   uint32_t stop_idx;
@@ -1424,6 +1530,8 @@ static __rte_always_inline int video_trs_pace(struct mtl_main_impl* impl,
                                               enum mtl_session_port s_port,
                                               const struct video_trs_way_ops* way) {
   unsigned int bulk = way->pkt0_only ? 1 : s->bulk;
+  /* its pkts[] and inflight retries take a bulk of 4 at most */
+  RTE_ASSERT(bulk <= ST_SESSION_MAX_BULK);
   int tasklet_ret;
 
   if (way->clock && video_trs_target_wait(impl, s, s_port, way->clock, &tasklet_ret))

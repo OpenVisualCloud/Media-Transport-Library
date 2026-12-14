@@ -60,13 +60,14 @@ static long double tv_snap_loss_ns(struct st_tx_video_session_impl* s) {
 }
 
 /* how late of the target grid a pkt behind packet 0 leaves at most: the pad sawtooth,
- * (pad_interval / 2 + bulk) / (pad_interval + 1) trs, and one pad more where a frame's
- * whole pads round up */
+ * (pad_interval / 2 + slice) / (pad_interval + 1) trs, the pads of a bulk following its
+ * slices of up to 4 pkts, and one pad more where a frame's whole pads round up */
 static long double tv_rl_sawtooth_ns(struct st_tx_video_session_impl* s,
                                      long double pad) {
   struct st_tx_video_pacing* pacing = &s->pacing;
+  unsigned int slice = RTE_MIN(s->bulk, (unsigned int)ST_SESSION_MAX_BULK);
 
-  return (pacing->pad_interval / 2 + (float)s->bulk) / (pacing->pad_interval + 1) *
+  return (pacing->pad_interval / 2 + (float)slice) / (pacing->pad_interval + 1) *
              pacing->trs +
          pad;
 }
@@ -548,6 +549,22 @@ static int tv_pacing_train_ports(struct mtl_main_impl* impl,
   return 0;
 }
 
+/* The RL bulk for an all-RL frame-level session whose ring (ring_count - 1 deep) takes
+ * it, where the Sapphire Rapids tuning is on, by default on Sapphire Rapids and later
+ * Xeons (mt_cpu_spr_or_newer()): TSC spends bulk - 1 of the vrx, and a slice-level bulk
+ * waits for its lines. */
+unsigned int tv_bulk(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s) {
+  RTE_BUILD_BUG_ON(ST_TX_VIDEO_MAX_BULK % ST_SESSION_MAX_BULK);
+  RTE_BUILD_BUG_ON(ST_TX_VIDEO_RL_BULK > ST_TX_VIDEO_MAX_BULK);
+  if (s->ops.flags & ST20_TX_FLAG_DISABLE_BULK) return 1;
+  if (!mt_spr_tuning(impl) || s->s_type != MT_HANDLE_TX_VIDEO ||
+      s->ops.type != ST20_TYPE_FRAME_LEVEL || s->ring_count <= ST_TX_VIDEO_RL_BULK)
+    return ST_SESSION_MAX_BULK;
+  for (int i = 0; i < s->ops.num_port; i++)
+    if (s->pacing_way[i] != ST21_TX_PACING_WAY_RL) return ST_SESSION_MAX_BULK;
+  return ST_TX_VIDEO_RL_BULK;
+}
+
 /* both legs pace one way: TSC when they differ */
 static void tv_pacing_unify_ways(struct st_tx_video_session_impl* s) {
   if (s->ops.num_port <= 1 ||
@@ -629,6 +646,8 @@ int tv_init_pacing(struct mtl_main_impl* impl, struct st_tx_video_session_impl* 
   ret = tv_pacing_train_ports(impl, s);
   if (ret < 0) return ret;
   tv_pacing_unify_ways(s);
+  /* a fallback from RL shrinks the bulk the pools were sized for */
+  s->bulk = RTE_MIN(s->bulk, tv_bulk(impl, s));
   tv_init_stamp_all(s);
   tv_init_pacing_pkts(s);
   tv_init_pacing_start(s);
