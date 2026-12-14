@@ -147,6 +147,20 @@ Development and Testing
    doc/development/perf_compare_metrics.md
    doc/development/cicd_setup_proposition.md
 
+Tests
+-----
+
+.. toctree::
+   :maxdepth: 1
+   :caption: Tests:
+
+   doc/tests/README.md
+   doc/tests/unit.md
+   doc/tests/integration.md
+   doc/tests/acceptance.md
+   doc/tests/fuzz.md
+   doc/tests/test_plan.md
+
 Doxygen
 --------
 
