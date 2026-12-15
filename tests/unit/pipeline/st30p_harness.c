@@ -196,6 +196,10 @@ st30p_rx_handle ut30p_handle(ut30p_ctx* ctx) {
   return &ctx->pipeline;
 }
 
+void ut30p_set_transport(ut30p_ctx* ctx, st30_rx_handle transport) {
+  ctx->pipeline.transport = transport;
+}
+
 void ut30p_force_destroying(ut30p_ctx* ctx) {
   atomic_store_explicit(&ctx->pipeline.lc_destroying, 1, memory_order_release);
 }

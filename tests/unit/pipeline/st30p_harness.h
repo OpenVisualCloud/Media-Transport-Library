@@ -70,6 +70,8 @@ int ut30p_reset_session_stats(ut30p_ctx* ctx);
 
 /** The pipeline handle, for calling the public st*p API directly. */
 st30p_rx_handle ut30p_handle(ut30p_ctx* ctx);
+/** The transport session the pipeline calls instead of the fake one. */
+void ut30p_set_transport(ut30p_ctx* ctx, st30_rx_handle transport);
 
 /** Force ctx->lc_destroying, as a *_free() in progress sets it. */
 void ut30p_force_destroying(ut30p_ctx* ctx);

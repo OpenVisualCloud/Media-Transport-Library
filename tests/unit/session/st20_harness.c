@@ -44,6 +44,18 @@ static struct mtl_dma_lender_dev* ut20_dma_request_dev(struct mtl_main_impl* imp
 #define mt_rxq_put ut20_rxq_put
 #define mt_mcast_join ut20_mcast_join
 #define mt_mcast_leave ut20_mcast_leave
+/* rv_init_rtcp()'s receivers are counted fakes that take no packet and send no NACK; a
+ * real one, of ut20_ctx_enable_rtcp_rx(), passes through. */
+#include "mt_rtcp.h"
+static struct mt_rtcp_rx* ut20_rtcp_rx_create(struct mtl_main_impl* mtl,
+                                              struct mt_rtcp_rx_ops* ops);
+static void ut20_rtcp_rx_free(struct mt_rtcp_rx* rx);
+static int ut20_rtcp_rx_parse(struct mt_rtcp_rx* rx, struct st_rfc3550_rtp_hdr* rtp);
+static int ut20_rtcp_rx_nack(struct mt_rtcp_rx* rx);
+#define mt_rtcp_rx_create ut20_rtcp_rx_create
+#define mt_rtcp_rx_free ut20_rtcp_rx_free
+#define mt_rtcp_rx_parse_rtp_packet ut20_rtcp_rx_parse
+#define mt_rtcp_rx_send_nack_packet ut20_rtcp_rx_nack
 #include "st2110/st_rx_video_session.h"
 #undef ST_RX_VIDEO_DMA_MIN_SIZE
 #define ST_RX_VIDEO_DMA_MIN_SIZE 0
@@ -118,6 +130,10 @@ static uint16_t ut20_rxq_burst(struct mt_rxq_entry* entry, struct rte_mbuf** rx_
 #undef mt_rxq_put
 #undef mt_mcast_join
 #undef mt_mcast_leave
+#undef mt_rtcp_rx_create
+#undef mt_rtcp_rx_free
+#undef mt_rtcp_rx_parse_rtp_packet
+#undef mt_rtcp_rx_send_nack_packet
 /* Also compiled in, not just linked from libmtl: -DMTL_HAS_ASAN is scoped to the
  * lib target, so libmtl's mt_rte_zmalloc_socket() is the backtrace-tracking one
  * whose list head only mtl_init() ever initialises. Compiling rv_tp_init() here
@@ -225,6 +241,8 @@ struct ut20_test_ctx {
   char order[UT20_MAX_ORDER + 1]; /* 'F' frame ready, 'V' vsync, in call order */
   int notify_detected_ret;
   struct st20_detect_reply detect_reply;
+  struct st_rx_video_session_handle_impl handle;
+  struct st22_rx_video_session_handle_impl handle22;
 };
 
 #include "st2110/experimental/st20_redundant_combined_rx.h"
@@ -467,6 +485,7 @@ ut20_test_ctx* ut20_ctx_create_geom(int num_port, int pkts_per_frame) {
 void ut20_ctx_destroy(ut20_test_ctx* ctx) {
   if (!ctx) return;
   ut_rxw_reset();
+  rv_uinit_rtcp(&ctx->session);
   /* ASan is preloaded in this suite, so the tp allocation must be released. */
   if (ctx->rv_attached)
     rv_uinit(&ctx->impl, &ctx->session);
@@ -1439,20 +1458,112 @@ int ut20_st22_ops_check_source(const struct st_rx_source_info* src) {
   return rv_st22_ops_check(&ops);
 }
 
-int ut20_update_source(ut20_test_ctx* ctx, struct st_rx_source_info* src) {
+/* the session on the manager of scheduler 0 */
+static struct mtl_sch_impl* ut20_sch(ut20_test_ctx* ctx) {
   struct mtl_sch_impl* sch = mt_sch_instance(&ctx->impl, 0);
   struct st_rx_video_sessions_mgr* mgr = &sch->rx_video_mgr;
-  struct st_rx_video_session_handle_impl handle = {
-      .parent = &ctx->impl,
-      .type = MT_HANDLE_RX_VIDEO,
-      .sch = sch,
-      .impl = &ctx->session,
-  };
 
   mgr->parent = &ctx->impl;
   rte_spinlock_init(&mgr->mutex[ctx->session.idx]);
   mgr->sessions[ctx->session.idx] = &ctx->session;
-  return st20_rx_update_source(&handle, src);
+  return sch;
+}
+
+st20_rx_handle ut20_handle(ut20_test_ctx* ctx) {
+  ctx->handle.parent = &ctx->impl;
+  ctx->handle.type = MT_HANDLE_RX_VIDEO;
+  ctx->handle.sch = ut20_sch(ctx);
+  ctx->handle.impl = &ctx->session;
+  return &ctx->handle;
+}
+
+st22_rx_handle ut20_handle22(ut20_test_ctx* ctx) {
+  ctx->handle22.parent = &ctx->impl;
+  ctx->handle22.type = MT_ST22_HANDLE_RX_VIDEO;
+  ctx->handle22.sch = ut20_sch(ctx);
+  ctx->handle22.impl = &ctx->session;
+  return &ctx->handle22;
+}
+
+int ut20_update_source(ut20_test_ctx* ctx, struct st_rx_source_info* src) {
+  return st20_rx_update_source(ut20_handle(ctx), src);
+}
+
+static int ut20_rtcp_rx_live[MTL_PORT_MAX];
+
+static struct mt_rtcp_rx* ut20_rtcp_rx_create(struct mtl_main_impl* mtl,
+                                              struct mt_rtcp_rx_ops* ops) {
+  (void)mtl;
+  ut20_rtcp_rx_live[ops->port]++;
+  return (struct mt_rtcp_rx*)&ut20_rtcp_rx_live[ops->port];
+}
+
+static bool ut20_rtcp_rx_fake(const struct mt_rtcp_rx* rx) {
+  const int* p = (const int*)rx;
+  return p >= &ut20_rtcp_rx_live[0] && p < &ut20_rtcp_rx_live[MTL_PORT_MAX];
+}
+
+static void ut20_rtcp_rx_free(struct mt_rtcp_rx* rx) {
+  if (!ut20_rtcp_rx_fake(rx)) {
+    mt_rtcp_rx_free(rx);
+    return;
+  }
+  (*(int*)rx)--;
+}
+
+static int ut20_rtcp_rx_parse(struct mt_rtcp_rx* rx, struct st_rfc3550_rtp_hdr* rtp) {
+  if (!ut20_rtcp_rx_fake(rx)) return mt_rtcp_rx_parse_rtp_packet(rx, rtp);
+  return 0;
+}
+
+static int ut20_rtcp_rx_nack(struct mt_rtcp_rx* rx) {
+  if (!ut20_rtcp_rx_fake(rx)) return mt_rtcp_rx_send_nack_packet(rx);
+  return 0;
+}
+
+void ut20_ctx_enable_rtcp(ut20_test_ctx* ctx) {
+  ctx->session.ops.flags |= ST20_RX_FLAG_ENABLE_RTCP;
+  /* the source MAC then comes from inf->k_mac_addr instead of an ethdev */
+  for (int i = 0; i < MTL_PORT_MAX; i++)
+    ctx->impl.inf[i].drv_info.flags |= MT_DRV_F_NOT_DPDK_PMD;
+}
+
+int ut20_rtcp_receivers(enum mtl_session_port port) {
+  return ut20_rtcp_rx_live[port];
+}
+
+int ut20_queue_meta(ut20_test_ctx* ctx, struct st_queue_meta* meta) {
+  return st20_rx_get_queue_meta(ut20_handle(ctx), meta);
+}
+
+void ut20_wire_send_pkt(ut20_test_ctx* ctx, int pkt_idx, uint32_t ts,
+                        enum mtl_session_port port, const uint8_t ip[MTL_IP_ADDR_LEN],
+                        uint16_t udp_port) {
+  struct st_rx_video_session_impl* s = &ctx->session;
+  uint16_t ln, lo, ll;
+  uint32_t addr;
+
+  memcpy(&addr, ip, sizeof(addr));
+  pkt_idx_to_line(pkt_idx, &ln, &lo, &ll);
+  struct rte_mbuf* m =
+      make_video_mbuf(ts * s->ops.height + (uint32_t)pkt_idx, ts, ln, lo, ll);
+  if (m) ut_rxw_send(mt_port_logic2phy(s->port_maps, port), ntohl(addr), udp_port, m);
+}
+
+void ut20_wire_poll(ut20_test_ctx* ctx) {
+  struct st_rx_video_session_impl* s = &ctx->session;
+
+  if (!s->rx_burst_size) s->rx_burst_size = 4;
+  if (!ctx->rv_attached) rv_select_handle_burst(s);
+  for (int i = 0; i < UT_RXW_PKTS; i++) rv_session_visit(&ctx->impl, s);
+}
+
+void ut20_wire_send_frame(ut20_test_ctx* ctx, uint32_t ts, enum mtl_session_port port,
+                          const uint8_t ip[MTL_IP_ADDR_LEN], uint16_t udp_port) {
+  for (int i = 0; i < (int)ctx->session.ops.height; i++) {
+    ut20_wire_send_pkt(ctx, i, ts, port, ip, udp_port);
+    ut20_wire_poll(ctx);
+  }
 }
 
 /* ── own-callback rules: sessions polled by the RX tasklet ────────────── */
@@ -1525,11 +1636,10 @@ static uint16_t ut20_rxq_burst(struct mt_rxq_entry* entry, struct rte_mbuf** rx_
 /* the other tests get the queue of the port's wire */
 struct mt_rxq_entry* ut20_rxq_get(struct mtl_main_impl* impl, enum mtl_port port,
                                   struct mt_rxq_flow* flow) {
-  (void)flow;
   if (ut_fault_hit()) return NULL;
   /* only session 0 updates its source */
   if (ut20_cb_live && impl == &ut20_cb_live->impl) return &ut20_cb_live->queues[0].entry;
-  struct mt_rxq_entry* entry = ut_rxw_get(port);
+  struct mt_rxq_entry* entry = ut_rxw_get(port, flow);
   ut_res_take(UT_RES_RXQ, entry);
   return entry;
 }
@@ -1543,8 +1653,7 @@ int ut20_rxq_put(struct mt_rxq_entry* entry) {
 int ut20_mcast_join(struct mtl_main_impl* impl, uint32_t group_addr, uint32_t source_addr,
                     enum mtl_port port) {
   (void)impl;
-  (void)source_addr;
-  return ut_rxw_join(group_addr, port);
+  return ut_rxw_join(group_addr, source_addr, port);
 }
 
 int ut20_mcast_leave(struct mtl_main_impl* impl, uint32_t group_addr,

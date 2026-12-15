@@ -220,8 +220,10 @@ of the two counters per port. Frames that never complete on either port bump
 `stat_frames_incomplete` instead and leave both per-port counters untouched.
 
 > **Does NOT hold for:** ST22 single-port (port R is left at zero, since
-> there is no port R to account for) or any RTP-mode session (only the
-> winning port's `frames` is bumped; `frames_partial` is unused).
+> there is no port R to account for), any RTP-mode session (only the
+> winning port's `frames` is bumped; `frames_partial` is unused), or a port
+> while it is detached through `st_rx_source_info.detach` (it bumps neither
+> counter, and is charged no `lost_packets`).
 >
 > **Example.** A 2-port redundant RX session reports:
 >

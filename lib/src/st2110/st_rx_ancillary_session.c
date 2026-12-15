@@ -1660,6 +1660,10 @@ int st40_rx_update_source(st40_rx_handle handle, struct st_rx_source_info* src) 
 
   ret = st_rx_source_info_check(src, s->ops.num_port);
   if (ret < 0) goto out;
+  if (st_rx_source_info_detaches(src, s->ops.num_port)) {
+    ret = -ENOTSUP;
+    goto out;
+  }
 
   ret = rx_ancillary_sessions_mgr_update_src(&sch->rx_anc_mgr, s, src);
   if (ret < 0) {

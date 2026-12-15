@@ -255,14 +255,14 @@ static int rv_st22_usdt_dump_frame(struct mtl_main_impl* impl,
  * sum of the per-port deficits. A port whose link is down receives nothing
  * and is a dead wire (counted via frames_partial), not charged phantom
  * per-packet loss. A link-up port that fell short missed those packets and
- * is charged the full deficit. */
+ * is charged the full deficit. A detached port is charged nothing. */
 static void rv_slot_charge_loss(struct st_rx_video_session_impl* s,
                                 struct st_rx_video_slot_impl* slot, uint32_t expected) {
   struct mtl_main_impl* impl = s->impl;
   for (int s_port = 0; s_port < s->ops.num_port; s_port++) {
     uint32_t recv = slot->pkts_recv_per_port[s_port];
     enum mtl_port port = mt_port_logic2phy(s->port_maps, s_port);
-    if (mt_if_port_is_down(impl, port)) continue;
+    if (s->detached[s_port] || mt_if_port_is_down(impl, port)) continue;
     if (expected <= recv) continue;
     uint32_t deficit = expected - recv;
     s->port_user_stats.common.port[s_port].lost_packets += deficit;
@@ -318,6 +318,7 @@ static void rv_frame_ready(struct st_rx_video_session_impl* s,
                            struct st_rx_video_slot_impl* slot, int num_port) {
   slot->loss_pending = true;
   for (int s_port = 0; s_port < num_port; s_port++) {
+    if (s->detached[s_port]) continue;
     if (slot->pkts_recv_per_port[s_port] >= slot->pkts_received)
       s->port_user_stats.common.port[s_port].frames++;
     else
@@ -714,6 +715,7 @@ static bool rv_slots_in_past(struct st_rx_video_session_impl* s,
   }
 
   for (int i = 0; i < s->ops.num_port; i++) {
+    if (s->detached[i]) continue;
     if (s->redundant_error_cnt[i] < ST_SESSION_REDUNDANT_ERROR_THRESHOLD)
       all_redundant = false;
     if (s->past_frame_cnt[i] < ST_SESSION_REDUNDANT_ERROR_THRESHOLD) all_behind = false;

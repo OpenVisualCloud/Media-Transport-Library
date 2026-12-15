@@ -647,6 +647,9 @@ To offer significant flexibility in switch/forward scenarios, it is advantageous
   st40p_rx_update_source
 ```
 
+In an RX update, `detach` of `struct st_rx_source_info` stops one port of a redundant session: the port leaves its multicast group and frees its RX queue, while the session and its other port go on. An update without it attaches the port again. st20, st22, st30 and their pipelines take it; st40 and st40p return `-ENOTSUP`.
+An update that leaves the source of a port as it is does nothing on that port: the port does not leave and join its multicast group again, and st30 keeps its timeline.
+
 ### 6.14. Ecosystem
 
 The MTL provides comprehensive documentation that includes reference code, demonstrating the seamless integration with popular media frameworks. Currently, MTL supports the following plugins and SDKs:

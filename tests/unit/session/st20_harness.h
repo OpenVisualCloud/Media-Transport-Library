@@ -427,6 +427,25 @@ int ut20_st22_ops_check_source(const struct st_rx_source_info* src);
 /* st20_rx_update_source() of the session on scheduler 0; its queues, flows and groups
  * are those of common/ut_rx_wire.h. */
 int ut20_update_source(ut20_test_ctx* ctx, struct st_rx_source_info* src);
+/* The st20 and st22 handles of the session on scheduler 0, as a pipeline's transport. */
+st20_rx_handle ut20_handle(ut20_test_ctx* ctx);
+st22_rx_handle ut20_handle22(ut20_test_ctx* ctx);
+/* ST20_RX_FLAG_ENABLE_RTCP: the next ut20_update_source() creates an RTCP receiver a
+ * port, a fake that ut20_rtcp_receivers() counts while the session holds it. */
+void ut20_ctx_enable_rtcp(ut20_test_ctx* ctx);
+int ut20_rtcp_receivers(enum mtl_session_port port);
+/* st20_rx_get_queue_meta() of the session. */
+int ut20_queue_meta(ut20_test_ctx* ctx, struct st_queue_meta* meta);
+/* Packet pkt_idx of frame ts from the source ip:udp_port (a group, or the sender of a
+ * unicast flow) on the wire of `port` (common/ut_rx_wire.h); the queue holds it until
+ * ut20_wire_poll(), the RX tasklet of the session as often as a queue holds pkts. */
+void ut20_wire_send_pkt(ut20_test_ctx* ctx, int pkt_idx, uint32_t ts,
+                        enum mtl_session_port port, const uint8_t ip[MTL_IP_ADDR_LEN],
+                        uint16_t udp_port);
+void ut20_wire_poll(ut20_test_ctx* ctx);
+/* each pkt of frame ts, then ut20_wire_poll() */
+void ut20_wire_send_frame(ut20_test_ctx* ctx, uint32_t ts, enum mtl_session_port port,
+                          const uint8_t ip[MTL_IP_ADDR_LEN], uint16_t udp_port);
 
 /* ── own-callback rules ───────────────────────────────────────────────── */
 

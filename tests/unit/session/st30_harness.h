@@ -24,6 +24,7 @@
 #include <stdint.h>
 
 #include "mtl_api.h"
+#include "st30_api.h"
 #include "st_api.h"
 
 #ifdef __cplusplus
@@ -192,6 +193,10 @@ void ut30_invoke_rx_audio_session_stat(ut30_test_ctx* ctx);
 void* ut30_detach_frames(ut30_test_ctx* ctx);
 void ut30_reattach_frames(ut30_test_ctx* ctx, void* frames);
 
+/* Switch the session to ST30_TYPE_RTP_LEVEL: its pkts go to an rtps ring that the
+ * app empties at each notify_rtp_ready. Call before feeding any packet. */
+void ut30_ctx_enable_rtp(ut30_test_ctx* ctx);
+
 /* Directly bump the slot-get-frame-fail counter (the RTP rtps_ring-full
  * path bumps this; the harness does not yet drive packets through it). */
 void ut30_bump_slot_get_frame_fail(ut30_test_ctx* ctx, uint64_t n);
@@ -203,8 +208,23 @@ int ut30_ops_check_source(const struct st_rx_source_info* src);
  * common/ut_rx_wire.h. */
 int ut30_update_source(ut30_test_ctx* ctx, struct st_rx_source_info* src);
 /* ST_SESSION_REDUNDANT_ERROR_THRESHOLD: the frames in a row behind the floor on every
- * port, a stream gone back in time, after which the next pkt is taken. */
+ * attached port, a stream gone back in time, after which the next pkt is taken. */
 int ut30_redundant_error_threshold(void);
+/* The handle of the session on scheduler 0, as a pipeline's transport. */
+st30_rx_handle ut30_handle(ut30_test_ctx* ctx);
+/* st30_rx_get_queue_meta() of the session. */
+int ut30_queue_meta(ut30_test_ctx* ctx, struct st_queue_meta* meta);
+/* Packet seq of the source ip:udp_port on the wire of `port` (common/ut_rx_wire.h); the
+ * queue holds it until ut30_wire_poll(), the RX tasklet of the session as often as a
+ * queue holds pkts. */
+void ut30_wire_send_pkt(ut30_test_ctx* ctx, uint16_t seq, uint32_t ts,
+                        enum mtl_session_port port, const uint8_t ip[MTL_IP_ADDR_LEN],
+                        uint16_t udp_port);
+void ut30_wire_poll(ut30_test_ctx* ctx);
+/* each pkt of a frame from seq_start and ts_start, then ut30_wire_poll() */
+void ut30_wire_send_frame(ut30_test_ctx* ctx, uint16_t seq_start, uint32_t ts_start,
+                          enum mtl_session_port port, const uint8_t ip[MTL_IP_ADDR_LEN],
+                          uint16_t udp_port);
 
 #ifdef __cplusplus
 }

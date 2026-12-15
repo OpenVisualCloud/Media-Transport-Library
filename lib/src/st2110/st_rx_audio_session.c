@@ -17,7 +17,7 @@
 
 static inline uint16_t rx_audio_queue_id(struct st_rx_audio_session_impl* s,
                                          enum mtl_session_port s_port) {
-  return mt_rxq_queue_id(s->rxq[s_port]);
+  return s->rxq[s_port] ? mt_rxq_queue_id(s->rxq[s_port]) : 0;
 }
 
 /* call rx_audio_session_put always if get successfully */
@@ -466,6 +466,7 @@ static int rx_audio_session_handle_frame_pkt(struct mtl_main_impl* impl,
     if (s->redundant_error_cnt[s_port] < ST_SESSION_REDUNDANT_ERROR_THRESHOLD)
       rx_audio_session_count_behind(s, s_port, rx_audio_session_frame_base(s, tmstamp));
     for (int i = 0; i < s->ops.num_port; i++) {
+      if (s->detached[i]) continue;
       if (s->redundant_error_cnt[i] < ST_SESSION_REDUNDANT_ERROR_THRESHOLD) {
         return -EAGAIN; /* filtered redundant, not an error */
       }
@@ -605,6 +606,7 @@ static int rx_audio_session_handle_rtp_pkt(struct mtl_main_impl* impl,
     s->redundant_error_cnt[s_port]++;
     s->port_user_stats.common.stat_pkts_redundant++;
     for (int i = 0; i < s->ops.num_port; i++) {
+      if (s->detached[i]) continue;
       if (s->redundant_error_cnt[i] < ST_SESSION_REDUNDANT_ERROR_THRESHOLD) {
         return -EAGAIN; /* filtered redundant, not an error */
       }
@@ -880,6 +882,7 @@ static int rx_audio_session_init_hw(struct mtl_main_impl* impl,
   enum mtl_port port;
 
   for (int i = 0; i < num_port; i++) {
+    if (s->detached[i] || s->rxq[i]) continue;
     port = mt_port_logic2phy(s->port_maps, i);
 
     s->priv[i].session = s;
@@ -938,7 +941,8 @@ static int rx_audio_session_init_mcast(struct mtl_main_impl* impl,
   enum mtl_port port;
 
   for (int i = 0; i < ops->num_port; i++) {
-    if (!mt_is_multicast_ip(ops->ip_addr[i])) continue;
+    if (s->detached[i] || s->mcast_joined[i] || !mt_is_multicast_ip(ops->ip_addr[i]))
+      continue;
     port = mt_port_logic2phy(s->port_maps, i);
     if (ops->flags & ST20_RX_FLAG_DATA_PATH_ONLY) {
       info("%s(%d), skip mcast join for port %d\n", __func__, s->idx, i);
@@ -1279,43 +1283,78 @@ static int rx_audio_session_detach(struct mtl_main_impl* impl,
   return 0;
 }
 
+static void rx_audio_session_uinit_port(struct mtl_main_impl* impl,
+                                        struct st_rx_audio_session_impl* s, int i) {
+  if (s->mcast_joined[i]) {
+    mt_mcast_leave(impl, mt_ip_to_u32(s->ops.ip_addr[i]),
+                   mt_ip_to_u32(s->ops.mcast_sip_addr[i]),
+                   mt_port_logic2phy(s->port_maps, i));
+    s->mcast_joined[i] = false;
+  }
+  if (s->rxq[i]) {
+    mt_rxq_put(s->rxq[i]);
+    s->rxq[i] = NULL;
+  }
+}
+
 static int rx_audio_session_update_src(struct mtl_main_impl* impl,
                                        struct st_rx_audio_session_impl* s,
                                        struct st_rx_source_info* src) {
   int ret = -EIO;
   int idx = s->idx, num_port = s->ops.num_port;
   struct st30_rx_ops* ops = &s->ops;
+  bool live = false, keep_time = false;
 
-  rx_audio_session_uinit_mcast(impl, s);
-  rx_audio_session_uinit_hw(s);
-
-  /* update ip and port */
+  /* the session receives until this call while a port holds its queue; a failed update
+   * left none, so this one sets up each port anew */
+  for (int i = 0; i < num_port; i++)
+    if (s->rxq[i]) live = true;
+  /* update ip and port, a port whose source is the same keeps its queue and group */
   for (int i = 0; i < num_port; i++) {
+    /* a port attached after the call on the addresses it had, also one detached before,
+     * keeps the session on its timeline, so a lagging leg delivers no audio twice */
+    if (live && !src->detach[i] &&
+        st_rx_source_info_addr_same(src, i, ops->ip_addr[i], ops->mcast_sip_addr[i],
+                                    ops->udp_port[i]))
+      keep_time = true;
+    if (live && st_rx_source_info_port_same(src, i, s->detached[i], ops->ip_addr[i],
+                                            ops->mcast_sip_addr[i], ops->udp_port[i]))
+      continue;
+    rx_audio_session_uinit_port(impl, s, i);
+    s->latest_seq_id[i] = -1;
+    /* a detach restarts the guard count of every port, so the frames a lagging leg
+     * has behind, which the session delivered, are not taken a second time */
+    if (src->detach[i] && !s->detached[i])
+      for (int j = 0; j < num_port; j++) s->redundant_error_cnt[j] = 0;
+    s->detached[i] = src->detach[i];
     memcpy(ops->ip_addr[i], src->ip_addr[i], MTL_IP_ADDR_LEN);
     memcpy(ops->mcast_sip_addr[i], src->mcast_sip_addr[i], MTL_IP_ADDR_LEN);
     ops->udp_port[i] = src->udp_port[i];
     s->st30_dst_port[i] = (ops->udp_port[i]) ? (ops->udp_port[i]) : (20000 + idx * 2);
   }
-  /* reset seq id */
-
-  s->session_seq_id = -1;
-  s->latest_seq_id[MTL_SESSION_PORT_P] = -1;
-  s->latest_seq_id[MTL_SESSION_PORT_R] = -1;
-  s->tmstamp = -1;
+  if (!keep_time) {
+    s->session_seq_id = -1;
+    s->tmstamp = -1;
+  }
 
   ret = rx_audio_session_init_hw(impl, s);
   if (ret < 0) {
     err("%s(%d), init hw fail %d\n", __func__, idx, ret);
-    return ret;
+    goto fail;
   }
 
   ret = rx_audio_session_init_mcast(impl, s);
   if (ret < 0) {
     err("%s(%d), init mcast fail %d\n", __func__, idx, ret);
-    return ret;
+    goto fail;
   }
 
   return 0;
+
+fail:
+  rx_audio_session_uinit_mcast(impl, s);
+  rx_audio_session_uinit_hw(s);
+  return ret;
 }
 
 static int rx_audio_sessions_mgr_update_src(struct st_rx_audio_sessions_mgr* mgr,

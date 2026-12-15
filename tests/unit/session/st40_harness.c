@@ -155,8 +155,7 @@ void ut40_ctx_destroy(ut_test_ctx* ctx) {
 struct mt_rxq_entry* ut40_rxq_get(struct mtl_main_impl* impl, enum mtl_port port,
                                   struct mt_rxq_flow* flow) {
   (void)impl;
-  (void)flow;
-  return ut_rxw_get(port);
+  return ut_rxw_get(port, flow);
 }
 
 int ut40_rxq_put(struct mt_rxq_entry* entry) {
@@ -167,8 +166,7 @@ int ut40_rxq_put(struct mt_rxq_entry* entry) {
 int ut40_mcast_join(struct mtl_main_impl* impl, uint32_t group_addr, uint32_t source_addr,
                     enum mtl_port port) {
   (void)impl;
-  (void)source_addr;
-  return ut_rxw_join(group_addr, port);
+  return ut_rxw_join(group_addr, source_addr, port);
 }
 
 int ut40_mcast_leave(struct mtl_main_impl* impl, uint32_t group_addr,

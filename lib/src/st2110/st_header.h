@@ -776,6 +776,7 @@ struct st_rx_video_session_impl {
 
   uint16_t st20_dst_port[MTL_SESSION_PORT_MAX]; /* udp port */
   bool mcast_joined[MTL_SESSION_PORT_MAX];
+  bool detached[MTL_SESSION_PORT_MAX];
 
   struct st_rx_video_session_handle_impl* st20_handle;
   struct st22_rx_video_session_handle_impl* st22_handle;
@@ -1151,6 +1152,7 @@ struct st_rx_audio_session_impl {
 
   uint16_t st30_dst_port[MTL_SESSION_PORT_MAX]; /* udp port */
   bool mcast_joined[MTL_SESSION_PORT_MAX];
+  bool detached[MTL_SESSION_PORT_MAX];
 
   struct st_frame_trans* st30_frames;
   int st30_frames_cnt; /* numbers of frames requested */

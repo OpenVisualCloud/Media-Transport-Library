@@ -22,7 +22,7 @@ static inline struct mtl_main_impl* rv_get_impl(struct st_rx_video_session_impl*
 
 static inline uint16_t rv_queue_id(const struct st_rx_video_session_impl* s,
                                    enum mtl_session_port s_port) {
-  return mt_rxq_queue_id(s->rxq[s_port]);
+  return s->rxq[s_port] ? mt_rxq_queue_id(s->rxq[s_port]) : 0;
 }
 
 static inline bool rv_is_hdr_split(const struct st_rx_video_session_impl* s) {

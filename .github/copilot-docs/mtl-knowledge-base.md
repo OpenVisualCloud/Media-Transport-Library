@@ -569,7 +569,7 @@ counters under the lock, `put`, then log the copy (TX video: `tv_stat_collect()`
 - Manager mutex → session spinlock (never reverse)
 - Migration: target manager mutex → source manager mutex
 - RX flows: `rx_queues_mutex` → flow `mutex` (`impl->flow[port]`) → `vf_cmd_mutex` (leaf). An iavf VF reset holds the flow mutex from the pre to the post reset callback, on the `dpdk-iavf-event` thread, so `mt_rx_flow_create/free()` wait out a reset
-  - `rv_mgr_update_src()` and `rv_mgr_detach()` reach the flow mutex under a session slot spinlock (`rv_uinit_hw()` → `mt_rxq_put()`), so other lockers of that slot (e.g. `admin_cal_cpu_busy()`) spin until a reset ends; no cycle
+  - `rv_mgr_update_src()` and `rv_mgr_detach()` reach the flow mutex under a session slot spinlock (`rv_uinit_port()` or `rv_uinit_hw()` → `mt_rxq_put()`), so other lockers of that slot (e.g. `admin_cal_cpu_busy()`) spin until a reset ends; no cycle
 - `lcore_mutex` serialises lcore get/put per instance and is a leaf, taken under `mgr_mutex`, a scheduler's `mutex` and the RX video slot spinlocks; only the lcore flock and the manager round trip run inside it. Other `instance_fd` messages (flow, UDP filter, queue, xsk map) are not serialised with it. RX auto-detect takes it on a tasklet to add a pkt lcore, where flock / IPC already blocked
 
 ### Atomics Usage
@@ -1695,6 +1695,12 @@ Custom format (RTCP type 204, name "IMTL"):
 - Leave: IGMPv3 Leave on session destroy
 - Well-known group `224.0.0.1` always joined (accept IGMP Query from routers)
 - Switch without IGMP snooping → multicast floods all ports (doesn't break MTL, wastes bandwidth)
+
+### Per-Port Detach (`*_rx_update_source`)
+`rv_update_src()` and `rx_audio_session_update_src()` tear down only a port whose `detach`, `ip_addr`, `mcast_sip_addr` or `udp_port` changes (`rv_uinit_port()`), so the other leg keeps its queue, flow and group.
+The init functions skip a detached port and one that still holds its queue, group or RTCP receiver; a failed update tears down every port, so it holds nothing.
+A detached port has no `rxq`, so its queue meta reads 0, and is charged no packet loss or partial frame; an update first charges the loss the slots deferred (`rv_slots_charge_pending()`), so a port attached again is charged no loss of its detached time, except in the frame in progress at the attach, as at a session create. st40 RX: `-ENOTSUP`.
+The redundant error guards of video and audio leave a detached port out, and an update that detaches a port starts every count again, so the frames a lagging leg has behind are not delivered twice. A lagging leg more than the threshold in frames behind the leg detached still delivers the excess again.
 
 ### Audio/Ancillary/Fast-Metadata Sessions
 Same lifecycle pattern as video, simplified:
