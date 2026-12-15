@@ -197,6 +197,12 @@ void ut_dev_fail_tm_node_add(ut_dev_ctx* ctx, int error);
 void ut_dev_fail_tm_queue_node_add(ut_dev_ctx* ctx, int call, int error);
 /** Fails the next rte_tm_hierarchy_commit() with error, clearing as iavf does. */
 void ut_dev_fail_tm_commit(ut_dev_ctx* ctx, int error);
+/** Injects the rte_tm_shaper_profile_delete() return; 0 keeps the fake checking use. */
+void ut_dev_fail_tm_shaper_profile_delete(ut_dev_ctx* ctx, int error);
+/** Shaper profiles the port holds. */
+int ut_dev_tm_profile_count(const ut_dev_ctx* ctx);
+/** MT_MAX_RL_ITEMS, the shapers of one port. */
+int ut_dev_rl_shapers_max(void);
 int ut_dev_init_pacing(ut_dev_ctx* ctx);
 enum st21_tx_pacing_way ut_dev_pacing_way(const ut_dev_ctx* ctx);
 int ut_dev_nb_tx_queues(void);

@@ -6,7 +6,9 @@ applyTo: "tests/acceptance/conftest.py,tests/acceptance/configs/**,tests/accepta
 
 # Editing the validation harness
 
-Architecture: [doc/development/acceptance-design.md](../../doc/development/acceptance-design.md) §4, §6, §7, §8.
+Architecture: [doc/tests/acceptance.md](../../doc/tests/acceptance.md): [Configuration](../../doc/tests/acceptance.md#configuration), [Fixtures](../../doc/tests/acceptance.md#fixtures),
+[Remote execution](../../doc/tests/acceptance.md#remote-execution), [Topology and interface rules](../../doc/tests/acceptance.md#topology-and-interface-rules),
+[Clock model](../../doc/tests/acceptance.md#clock-model).
 `mfd` = the Intel `mfd-*` test library family that abstracts host access.
 
 ## The mfd contract — this is what makes tests remote-proof
@@ -85,8 +87,8 @@ in the same change:
 1. the reader in `conftest.py`, with a default — an old config must still load;
 2. `configs/gen_config.py`;
 3. `configs/examples/`;
-4. `configs/README.md`;
-5. [doc/development/acceptance-design.md](../../doc/development/acceptance-design.md) §4.1 if the key
+4. [Configuration](../../doc/development/acceptance_quickstart.md#configuration) of the quick start;
+5. [Configuration](../../doc/tests/acceptance.md#configuration) of doc/tests/acceptance.md if the key
    is architecturally significant.
 
 ## Capture and compliance split

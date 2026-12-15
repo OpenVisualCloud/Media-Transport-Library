@@ -728,6 +728,29 @@ static struct mt_rl_shaper* dev_rl_shaper_get(struct mt_interface* inf, uint64_t
   return dev_rl_shaper_add(inf, bps);
 }
 
+static void dev_rl_shaper_put(struct mt_interface* inf, int idx) {
+  struct mt_rl_shaper* shaper = &inf->tx_rl_shapers[idx];
+  enum mtl_port port = inf->port;
+  struct rte_tm_error error;
+  int ret;
+
+  for (uint16_t q = 0; q < inf->nb_tx_q; q++) {
+    if (inf->tx_queues[q].rl_shapers_mapping == idx) return;
+  }
+
+  memset(&error, 0, sizeof(error));
+  ret = rte_tm_shaper_profile_delete(inf->port_id, shaper->shaper_profile_id, &error);
+  if (ret < 0) {
+    warn("%s(%d), shaper %u delete fail %d(%s)\n", __func__, port,
+         shaper->shaper_profile_id, ret, mt_string_safe(error.message));
+    return;
+  }
+
+  info("%s(%d), bps %" PRIu64 " off shaper %u\n", __func__, port, shaper->rl_bps,
+       shaper->shaper_profile_id);
+  shaper->rl_bps = 0;
+}
+
 /* bps 0 adds each queue without a shaper */
 static int dev_init_ratelimit_all(struct mt_interface* inf, uint64_t bps) {
   uint16_t port_id = inf->port_id;
@@ -792,6 +815,7 @@ static int dev_tx_queue_link_shaper(struct mt_interface* inf, uint16_t queue,
   uint16_t port_id = inf->port_id;
   enum mtl_port port = inf->port;
   struct mt_tx_queue* tx_queue = &inf->tx_queues[queue];
+  int old_shaper = tx_queue->rl_shapers_mapping;
   int ret;
   struct rte_tm_error error;
   struct rte_tm_node_params qp;
@@ -857,6 +881,8 @@ static int dev_tx_queue_link_shaper(struct mt_interface* inf, uint16_t queue,
   }
 
   tx_queue->bps = bps;
+  /* the old node is gone; delete its profile only once the new rate is live */
+  if (old_shaper >= 0) dev_rl_shaper_put(inf, old_shaper);
 
   return 0;
 }
