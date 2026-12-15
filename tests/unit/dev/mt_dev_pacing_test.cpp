@@ -508,3 +508,31 @@ TEST_F(MtDevPacingTest, IavfAutoWithMoreThan8TxQueuesSelectsRl) {
   ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
   EXPECT_EQ(ut_dev_pacing_way(ctx_), ST21_TX_PACING_WAY_RL);
 }
+
+/* the ice PMD reads the peak rate as a 32-bit byte rate, 34.36 Gbit/s at most */
+TEST_F(MtDevPacingTest, PfRlQueueRateAboveTheIcePeakLimitFailsAndKeepsRl) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+
+  EXPECT_FALSE(ut_dev_get_tx_queue_bps(ctx_, UINT32_MAX + 1ull));
+  EXPECT_EQ(ut_dev_pacing_way(ctx_), ST21_TX_PACING_WAY_RL);
+  EXPECT_EQ(ut_dev_tm_shaper_update_count(ctx_), 0);
+}
+
+TEST_F(MtDevPacingTest, PfAutoRlQueueRateAboveTheIcePeakLimitFallsBackToTsc) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_AUTO);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  ASSERT_EQ(ut_dev_pacing_way(ctx_), ST21_TX_PACING_WAY_RL);
+
+  EXPECT_TRUE(ut_dev_get_tx_queue_bps(ctx_, UINT32_MAX + 1ull));
+  EXPECT_EQ(ut_dev_pacing_way(ctx_), ST21_TX_PACING_WAY_TSC);
+  EXPECT_EQ(ut_dev_tm_shaper_update_count(ctx_), 0);
+}
+
+TEST_F(MtDevPacingTest, PfRlQueueRateAtTheIcePeakLimitIsSet) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+
+  ASSERT_TRUE(ut_dev_get_tx_queue_bps(ctx_, UINT32_MAX));
+  EXPECT_EQ(ut_dev_tx_queue_bps(ctx_, 0), UINT32_MAX);
+}

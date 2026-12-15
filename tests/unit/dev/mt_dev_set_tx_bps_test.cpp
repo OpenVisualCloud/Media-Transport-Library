@@ -94,3 +94,14 @@ TEST_F(MtDevSetTxBpsTest, PfFailedShaperUpdateIsReturned) {
   EXPECT_EQ(ut_dev_set_tx_bps(ctx_, kQueue, kFirstBytesPerSec), kShaperUpdateError);
   EXPECT_EQ(ut_dev_tm_commit_count(ctx_), 1);
 }
+
+/* the ice PMD reads the peak rate as a 32-bit byte rate */
+TEST_F(MtDevSetTxBpsTest, PfRateAboveTheIcePeakLimitIsRefused) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  uint64_t bps = ut_dev_tx_queue_bps(ctx_, kQueue);
+
+  EXPECT_LT(ut_dev_set_tx_bps(ctx_, kQueue, UINT32_MAX + 1ull), 0);
+  EXPECT_EQ(ut_dev_tx_queue_bps(ctx_, kQueue), bps);
+  EXPECT_EQ(ut_dev_tm_shaper_update_count(ctx_), 0);
+}
