@@ -93,6 +93,99 @@ TEST_F(St20TxRlTrainingTest, TrainingOutpacesASlowBurstCall) {
   EXPECT_NEAR(ut_txv_rl_drain(ctx_, 0), ut_txv_pacing_trs(ctx_) * 0.997L, 0.001L);
 }
 
+/* the PTP servo still steps when mt_ptp_wait_stable() returns: the training times the
+ * queue on the TSC */
+TEST_F(St20TxRlTrainingTest, PtpStepsDuringTheMeasureKeepTheTrainedDrain) {
+  ut_txv_set_train_ptp_step(ctx_, -31970LL * 1000 * 1000 * 1000);
+
+  ASSERT_EQ(0, ut_txv_train_rl_pacing(ctx_, 512, kBpmPadNs, true));
+  EXPECT_GT(ut_txv_pad_interval(ctx_), 32);
+  EXPECT_NEAR(ut_txv_rl_drain(ctx_, 0), kBpmPadNs, 0.001L);
+  EXPECT_LT(ut_txv_slept_ns(ctx_), 2 * 512 * kBpmPadNs);
+}
+
+/* the VRX model runs on the RTP clock, PTP time (ST 2110-21 6.6.2): a pad that drains in
+ * kBpmPadNs of TSC time takes 100 ppm more of PTP time */
+TEST_F(St20TxRlTrainingTest, PtpFasterThanTheTscTrainsThePtpDrain) {
+  ut_txv_set_train_ptp_ppm(ctx_, 100);
+
+  ASSERT_EQ(0, ut_txv_train_rl_pacing(ctx_, 512, kBpmPadNs, true));
+  EXPECT_GT(ut_txv_pad_interval(ctx_), 32);
+  EXPECT_NEAR(ut_txv_rl_drain(ctx_, 0), kBpmPadNs * 1.0001L, 0.01L);
+}
+
+/* a rate on the TSC is no PTP rate: a later session at that rate trains its own */
+TEST_F(St20TxRlTrainingTest, TscFallbackRateIsNotKeptForTheNextTraining) {
+  ut_txv_set_train_ptp_step(ctx_, -31970LL * 1000 * 1000 * 1000);
+  ASSERT_EQ(0, ut_txv_train_rl_pacing(ctx_, 512, kBpmPadNs, true));
+  ut_txv_set_train_ptp_step(ctx_, 0);
+
+  /* a faster queue trains another drain */
+  ASSERT_EQ(0, ut_txv_train_rl_pacing(ctx_, 512, kBpmPadNs - 5, true));
+  EXPECT_NEAR(ut_txv_rl_drain(ctx_, 0), kBpmPadNs - 5, 0.001L);
+}
+
+/* a queue slower than the rate retrains on a TSC rate: its corrected rate is not kept */
+TEST_F(St20TxRlTrainingTest, TscFallbackRetrainRateIsNotKept) {
+  uint64_t bps = 0;
+  ut_txv_set_train_ptp_step(ctx_, -31970LL * 1000 * 1000 * 1000);
+
+  ASSERT_EQ(0, ut_txv_train_rl_pacing(ctx_, 512, 3900, true));
+  EXPECT_EQ(-EINVAL, ut_txv_trained_bps(ctx_, &bps));
+}
+
+/* with nothing kept, one retrain bounds a queue that takes no new rate */
+TEST_F(St20TxRlTrainingTest, TscFallbackRetrainsOnceOnAQueueThatKeepsItsRate) {
+  ut_txv_set_train_ptp_step(ctx_, -31970LL * 1000 * 1000 * 1000);
+  ut_txv_set_train_rate_fixed(ctx_, true);
+
+  EXPECT_EQ(-EINVAL, ut_txv_train_rl_pacing(ctx_, 512, 3900, true));
+}
+
+/* the retrain rate assumes a queue at the session rate: a second round, on the retrained
+ * queue, changes no rate and keeps no record before it fails */
+TEST_F(St20TxRlTrainingTest, TscFallbackSecondRoundOutOfRangeChangesNoRate) {
+  uint64_t bps = 0;
+  ut_txv_set_train_ptp_step(ctx_, -31970LL * 1000 * 1000 * 1000);
+  ut_txv_set_train_rate_no_speedup(ctx_, true);
+
+  EXPECT_EQ(-EINVAL, ut_txv_train_rl_pacing(ctx_, 512, 3900, true));
+  EXPECT_EQ(ut_txv_train_rate_sets(ctx_), 1);
+  EXPECT_EQ(-EINVAL, ut_txv_trained_bps(ctx_, &bps));
+}
+
+/* a servo phase step of 200 us, 169 ppm of the 1.18 s of frames, in one frame of the
+ * middle: the trim drops that frame, as it is no frequency offset */
+TEST_F(St20TxRlTrainingTest, OnePtpPhaseStepKeepsTheDrainOfNoStep) {
+  ut_txv_ctx* no_step = ut_txv_create();
+  ASSERT_NE(no_step, nullptr);
+  ASSERT_EQ(0, ut_txv_train_rl_gpm_sl(no_step, ST20_FMT_YUV_422_10BIT, 3840, 2160,
+                                      ST_FPS_P59_94, 0.997L));
+  const long double want = ut_txv_rl_drain(no_step, 0);
+  ut_txv_destroy(no_step);
+  ut_txv_set_train_ptp_step_once(ctx_, 200ll * 1000, 600ull * 1000 * 1000);
+
+  ASSERT_EQ(0, ut_txv_train_rl_gpm_sl(ctx_, ST20_FMT_YUV_422_10BIT, 3840, 2160,
+                                      ST_FPS_P59_94, 0.997L));
+  EXPECT_NEAR(ut_txv_rl_drain(ctx_, 0), want, want * 1e-6L);
+}
+
+/* a queue 100 times slower than its rate: the drain wait stays near the ring time at the
+ * queue rate, not the 190 ms the measured rate gives */
+TEST_F(St20TxRlTrainingTest, SlowQueueDrainWaitIsBoundedByTheQueueRate) {
+  const long double slow_pad_ns = 100 * kPadNs;
+
+  ut_txv_train_rl_pacing(ctx_, 512, slow_pad_ns, false);
+
+  EXPECT_LT(ut_txv_slept_ns(ctx_), 512 * slow_pad_ns / 10);
+}
+
+/* a measure of no time gives an infinite rate: a failed training, no retrain */
+TEST_F(St20TxRlTrainingTest, InfiniteMeasuredRateFailsTheTraining) {
+  EXPECT_EQ(-EIO, ut_txv_train_rl_pacing(ctx_, 512, 0, false));
+  EXPECT_LE(ut_txv_slept_ns(ctx_), 2 * 512 * kPadNs);
+}
+
 TEST_F(St20TxRlTrainingTest, FailedTrainingSaysTheSessionFallsBackToTsc) {
   const int wait_ret = -ETIMEDOUT;
   ut_txv_set_ptp_wait_ret(wait_ret);
