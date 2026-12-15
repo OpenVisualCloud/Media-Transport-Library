@@ -4,16 +4,11 @@
 
 #include "st_tx_video_priv.h"
 
-static int tv_u64_cmp(const void* a, const void* b) {
-  const uint64_t* ai = a;
-  const uint64_t* bi = b;
+static int tv_i64_cmp(const void* a, const void* b) {
+  const int64_t* ai = a;
+  const int64_t* bi = b;
 
-  if (*ai < *bi) {
-    return -1;
-  } else if (*ai > *bi) {
-    return 1;
-  }
-  return 0;
+  return (*ai > *bi) - (*ai < *bi);
 }
 
 /* burst bucket of the port's RL shaper in bytes, 0 when unknown */
@@ -200,21 +195,38 @@ static int tv_pacing_train_fill(struct mtl_main_impl* impl,
   return pad_pkts;
 }
 
-/* sends a frame of pads 71 times; the pkts/s of the middle 60 frames */
-static double tv_pacing_train_measure(struct mtl_main_impl* impl,
-                                      struct st_tx_video_session_impl* s,
-                                      enum mtl_session_port s_port) {
+/* the PTP time of the trained rate may run this far from the TSC; more is a PTP step */
+#define TV_TRAIN_PTP_PPM_MAX (500)
+#define TV_TRAIN_PTP_TRIES (3)
+
+/* the mean of the frame times past the low_trim shortest and the up_trim longest */
+static double tv_trimmed_mean_ns(int64_t* times_ns, int n, int low_trim, int up_trim) {
+  double sum = 0;
+
+  qsort(times_ns, n, sizeof(*times_ns), tv_i64_cmp);
+  for (int i = low_trim; i < n - up_trim; i++) sum += times_ns[i];
+  return sum / (n - low_trim - up_trim);
+}
+
+/* the mean time of the middle 60 of 71 frames of pads on the TSC and on PTP */
+static void tv_pacing_train_measure_frames(struct mtl_main_impl* impl,
+                                           struct st_tx_video_session_impl* s,
+                                           enum mtl_session_port s_port,
+                                           double* tsc_mean_ns, double* ptp_mean_ns) {
   struct mt_txq_entry* queue = s->queue[s_port];
   int up_trim = 5;
   int low_trim = up_trim + 1;
   int loop_frame = 60 * 1 + up_trim + low_trim; /* the frames to be trained */
-  uint64_t frame_times_ns[loop_frame];
+  int64_t tsc_ns[loop_frame];
+  int64_t ptp_ns[loop_frame];
   int total = s->st20_total_pkts;
   int remain = TV_TRAIN_BURST - (total % TV_TRAIN_BURST);
+  double share = (double)total / (total + remain);
   struct rte_mbuf* pads[TV_TRAIN_BURST];
 
   for (int loop = 0; loop < loop_frame; loop++) {
-    uint64_t start = mt_get_ptp_time(impl, MTL_PORT_P);
+    uint64_t start = mt_get_tsc(impl);
+    uint64_t ptp_start = mt_get_ptp_time(impl, MTL_PORT_P);
     for (int i = 0; i < total + remain; i += TV_TRAIN_BURST) {
       for (int j = 0; j < TV_TRAIN_BURST; j++) {
         enum st20_packet_type type =
@@ -224,37 +236,49 @@ static double tv_pacing_train_measure(struct mtl_main_impl* impl,
       }
       mt_txq_burst_busy(queue, pads, TV_TRAIN_BURST, 10);
     }
-    uint64_t end = mt_get_ptp_time(impl, MTL_PORT_P);
-    double time = (double)(end - start) * total / (total + remain);
-    frame_times_ns[loop] = (uint64_t)time;
+    uint64_t end = mt_get_tsc(impl);
+    uint64_t ptp_end = mt_get_ptp_time(impl, MTL_PORT_P);
+    tsc_ns[loop] = (int64_t)((double)(end - start) * share);
+    ptp_ns[loop] = (int64_t)((double)(int64_t)(ptp_end - ptp_start) * share);
+    dbg("%s(%d), frame_time_ns tsc %" PRId64 " ptp %" PRId64 "\n", __func__, s->idx,
+        tsc_ns[loop], ptp_ns[loop]);
   }
 
-  for (int loop = 0; loop < loop_frame; loop++) {
-    dbg("%s(%d), frame_time_ns %" PRIu64 "\n", __func__, s->idx, frame_times_ns[loop]);
-  }
-  qsort(frame_times_ns, loop_frame, sizeof(uint64_t), tv_u64_cmp);
-  for (int loop = 0; loop < loop_frame; loop++) {
-    dbg("%s(%d), sorted frame_time_ns %" PRIu64 "\n", __func__, s->idx,
-        frame_times_ns[loop]);
-  }
-  uint64_t frame_times_ns_sum = 0;
-  int entry_in_sum = 0;
-  for (int i = low_trim; i < (loop_frame - up_trim); i++) {
-    frame_times_ns_sum += frame_times_ns[i];
-    entry_in_sum++;
-  }
-  double frame_avg_time_sec = (double)frame_times_ns_sum / entry_in_sum / NS_PER_S;
-  return s->st20_total_pkts / frame_avg_time_sec;
+  *tsc_mean_ns = tv_trimmed_mean_ns(tsc_ns, loop_frame, low_trim, up_trim);
+  *ptp_mean_ns = tv_trimmed_mean_ns(ptp_ns, loop_frame, low_trim, up_trim);
 }
 
-/* Sets the pad interval of the measured rate and keeps it for the next training. A rate
- * below the frame's, or so far above it that pads cannot trim it, sets a corrected bps on
- * the queue instead and returns 1 to train again; -EINVAL past the trained range. */
+/* The pkts/s in PTP time, the RTP clock of the VRX model (ST 2110-21 6.6.2); a PTP step
+ * in a few frames is trimmed. *on_ptp false: PTP stepped in most frames, a TSC rate. */
+static double tv_pacing_train_measure(struct mtl_main_impl* impl,
+                                      struct st_tx_video_session_impl* s,
+                                      enum mtl_session_port s_port, bool* on_ptp) {
+  double tsc_mean_ns = 0;
+  double ptp_mean_ns = 0;
+
+  for (int i = 0; i < TV_TRAIN_PTP_TRIES; i++) {
+    tv_pacing_train_measure_frames(impl, s, s_port, &tsc_mean_ns, &ptp_mean_ns);
+    double ptp_per_tsc = tsc_mean_ns > 0 ? ptp_mean_ns / tsc_mean_ns : 0;
+    if (fabs(ptp_per_tsc - 1) * 1000000 <= TV_TRAIN_PTP_PPM_MAX) {
+      *on_ptp = true;
+      return s->st20_total_pkts / (ptp_mean_ns / NS_PER_S);
+    }
+    warn("%s(%d), ptp ran %f ns for each tsc ns, measure again\n", __func__, s->idx,
+         ptp_per_tsc);
+  }
+  warn("%s(%d), ptp steps, the rate is on the tsc and not kept\n", __func__, s->idx);
+  *on_ptp = false;
+  return s->st20_total_pkts / (tsc_mean_ns / NS_PER_S);
+}
+
+/* Sets the pad interval of the measured rate, or a corrected bps and returns 1 to train
+ * again; -EINVAL past the trained range or retrained. Keeps either for later if keep. */
 static int tv_pacing_train_result(struct mtl_main_impl* impl,
                                   struct st_tx_video_session_impl* s,
                                   enum mtl_session_port s_port,
                                   const struct mt_pacing_pad_mix* mix,
-                                  double pkts_per_sec, uint64_t train_start_time) {
+                                  double pkts_per_sec, bool keep, bool retrained,
+                                  uint64_t train_start_time) {
   enum mtl_port port = mt_port_logic2phy(s->port_maps, s_port);
   struct mt_txq_entry* queue = s->queue[s_port];
   int idx = s->idx;
@@ -282,8 +306,9 @@ static int tv_pacing_train_result(struct mtl_main_impl* impl,
    * value of 32 is chosen as a reasonable threshold. */
   if (measured_bps > (double)rl_bps && pad_interval > 32) {
     tv_set_measured_pad_interval(s, s_port, pad_interval);
-    mt_pacing_train_pad_result_add(impl, port, rl_bps, tv_queue_bps(queue), mix,
-                                   pad_interval);
+    if (keep)
+      mt_pacing_train_pad_result_add(impl, port, rl_bps, tv_queue_bps(queue), mix,
+                                     pad_interval);
     train_end_time = mt_get_tsc(impl);
     info("%s(%d,%d), trained pad_interval %f pkts_per_frame %f with time %fs\n", __func__,
          idx, s_port, pad_interval, pkts_per_frame,
@@ -302,6 +327,11 @@ static int tv_pacing_train_result(struct mtl_main_impl* impl,
     err("%s(%d), measured speed is out of range on already trained bps\n", __func__, idx);
     return -EINVAL;
   }
+  /* the bps record stops a second retrain only when it is kept */
+  if (retrained) {
+    err("%s(%d), measured speed is out of range after a retrain\n", __func__, idx);
+    return -EINVAL;
+  }
 
 /* Slightly increase the target bitrate to compensate for measurement inaccuracies,
  * rounding errors, and system overhead. This helps ensure the actual transmission bitrate
@@ -311,14 +341,28 @@ static int tv_pacing_train_result(struct mtl_main_impl* impl,
   bps_to_set = INCREASE_BPS_FACTOR * (double)rl_bps * (double)rl_bps / measured_bps;
   info("%s(%d), Retrain pacing with bps changed to %" PRIu64 "\n", __func__, idx,
        bps_to_set);
-  mt_pacing_train_bps_result_add(impl, port, rl_bps, bps_to_set);
+  if (keep) mt_pacing_train_bps_result_add(impl, port, rl_bps, bps_to_set);
   mt_txq_set_tx_bps(queue, bps_to_set);
   return 1;
 }
 
+/* the ring drain at the measured rate, at most 2x the drain at the queue rate or 1 s */
+static unsigned int tv_pacing_train_drain_us(struct st_tx_video_session_impl* s,
+                                             enum mtl_session_port s_port, int pad_pkts,
+                                             double pkts_per_sec) {
+  uint64_t bps = tv_queue_bps(s->queue[s_port]);
+  double pad_bytes = s->st20_pkt_info[ST20_PKT_TYPE_NORMAL].size;
+  double max_us = bps ? 2.0 * pad_pkts * pad_bytes / bps * US_PER_S : US_PER_S;
+  double us = (double)pad_pkts / pkts_per_sec * US_PER_S;
+
+  if (!(us <= max_us)) us = max_us;
+  return (unsigned int)us + 1;
+}
+
 /* the pad interval of the port's RL shaper, which the pre-arm and VRX checks build on */
-static int tv_pacing_train(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
-                           enum mtl_session_port s_port) {
+static int tv_pacing_train_round(struct mtl_main_impl* impl,
+                                 struct st_tx_video_session_impl* s,
+                                 enum mtl_session_port s_port, bool retrained) {
   struct mt_pacing_pad_mix mix;
   int ret;
 
@@ -331,13 +375,25 @@ static int tv_pacing_train(struct mtl_main_impl* impl, struct st_tx_video_sessio
 
   uint64_t train_start_time = mt_get_tsc(impl);
   int pad_pkts = tv_pacing_train_fill(impl, s, s_port);
-  double pkts_per_sec = tv_pacing_train_measure(impl, s, s_port);
+  bool on_ptp = false;
+  double pkts_per_sec = tv_pacing_train_measure(impl, s, s_port, &on_ptp);
   /* the ring is still full of pads, the session paces as if its queue were idle */
-  mt_sleep_us((unsigned int)((double)pad_pkts / pkts_per_sec * US_PER_S + 1));
+  mt_sleep_us(tv_pacing_train_drain_us(s, s_port, pad_pkts, pkts_per_sec));
+  if (!isfinite(pkts_per_sec) || pkts_per_sec <= 0) {
+    err("%s(%d), measured pkts_per_sec %f is not valid\n", __func__, s->idx,
+        pkts_per_sec);
+    return -EIO;
+  }
 
-  ret = tv_pacing_train_result(impl, s, s_port, &mix, pkts_per_sec, train_start_time);
-  if (ret > 0) return tv_pacing_train(impl, s, s_port);
-  return ret;
+  ret = tv_pacing_train_result(impl, s, s_port, &mix, pkts_per_sec, on_ptp, retrained,
+                               train_start_time);
+  if (ret <= 0) return ret;
+  return tv_pacing_train_round(impl, s, s_port, true);
+}
+
+static int tv_pacing_train(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
+                           enum mtl_session_port s_port) {
+  return tv_pacing_train_round(impl, s, s_port, false);
 }
 
 /* plans the pre-arm of RL port i from the pad_ns training measured and the rate on its
