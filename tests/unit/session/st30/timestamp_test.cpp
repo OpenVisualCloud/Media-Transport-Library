@@ -68,9 +68,9 @@ TEST_F(St30RxTimestampTest, FrameGridSurvivesGapEndingMidFrame) {
 }
 
 /* A long burst from behind the floor makes the redundancy filter give up and
- * accept one (ST_SESSION_REDUNDANT_ERROR_THRESHOLD), opening a frame from a
- * timestamp the stream moved past. It must land a whole number of frames back
- * on the same grid, or every later frame is spliced mid-frame. */
+ * accept one (ST_SESSION_REDUNDANT_ERROR_THRESHOLD frames), opening a frame
+ * from a timestamp the stream moved past. It must land a whole number of
+ * frames back on the same grid, or every later frame is spliced mid-frame. */
 TEST_F(St30RxTimestampTest, FrameGridSurvivesPacketAcceptedFromBehindTheFloor) {
   ut30_ctx_destroy(ctx_);
   ctx_ = ut30_ctx_create(1);
@@ -79,30 +79,34 @@ TEST_F(St30RxTimestampTest, FrameGridSurvivesPacketAcceptedFromBehindTheFloor) {
   const int total_pkts = ppf();
   const uint32_t ticks = (uint32_t)total_pkts * spp();
   const uint32_t first = 1000;
+  const int behind = ut30_redundant_error_threshold();
 
   uint16_t seq = 0;
-  for (int f = 0; f < 2; f++)
+  for (int f = 0; f < behind + 2; f++)
     for (int i = 0; i < total_pkts; i++)
       feed(seq++, first + (uint32_t)f * ticks + (uint32_t)i * spp(), MTL_SESSION_PORT_P);
-  ASSERT_EQ(ut30_frame_log_count(ctx_), 2);
+  ASSERT_EQ(ut30_frame_log_count(ctx_), behind + 2);
 
-  /* the second frame arrives all over again, long after the stream moved on */
+  /* the last frames arrive all over again, each from its fourth packet, long
+   * after the stream moved on */
   uint64_t recv_before = received();
-  for (int i = 0; i < total_pkts; i++)
-    feed(seq++, first + ticks + (uint32_t)i * spp(), MTL_SESSION_PORT_P);
+  for (int f = 2; f < behind + 2; f++)
+    for (int i = 3; i < total_pkts; i++)
+      feed(seq++, first + (uint32_t)f * ticks + (uint32_t)i * spp(), MTL_SESSION_PORT_P);
   ASSERT_GT(received(), recv_before)
       << "the filter must give up on a burst this long, or this case never opens"
          " a frame from behind the floor";
-  ASSERT_EQ(ut30_frame_log_count(ctx_), 2)
+  ASSERT_EQ(ut30_frame_log_count(ctx_), behind + 2)
       << "the re-opened frame is partial and must not be handed up";
 
   /* the stream continues where it left off */
   for (int i = 0; i < total_pkts; i++)
-    feed(seq++, first + 3 * ticks + (uint32_t)i * spp(), MTL_SESSION_PORT_P);
+    feed(seq++, first + (uint32_t)(behind + 3) * ticks + (uint32_t)i * spp(),
+         MTL_SESSION_PORT_P);
 
-  ASSERT_EQ(ut30_frame_log_count(ctx_), 3);
-  EXPECT_EQ(ut30_frame_log_status(ctx_, 2), ST_FRAME_STATUS_COMPLETE);
-  EXPECT_EQ(ut30_frame_log_ts(ctx_, 2), first + 3 * ticks)
+  ASSERT_EQ(ut30_frame_log_count(ctx_), behind + 3);
+  EXPECT_EQ(ut30_frame_log_status(ctx_, behind + 2), ST_FRAME_STATUS_COMPLETE);
+  EXPECT_EQ(ut30_frame_log_ts(ctx_, behind + 2), first + (uint32_t)(behind + 3) * ticks)
       << "a frame opened from behind the floor must snap to a whole frame back,"
          " leaving the grid the stream joined on unchanged";
 }

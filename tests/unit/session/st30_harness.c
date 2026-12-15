@@ -553,6 +553,10 @@ int ut30_update_source(ut30_test_ctx* ctx, struct st_rx_source_info* src) {
   return st30_rx_update_source(&handle, src);
 }
 
+int ut30_redundant_error_threshold(void) {
+  return ST_SESSION_REDUNDANT_ERROR_THRESHOLD;
+}
+
 void ut30_invoke_rx_audio_session_stat(ut30_test_ctx* ctx) {
   rx_audio_session_stat(&ctx->mgr, &ctx->session);
 }

@@ -264,6 +264,28 @@ static int rx_audio_session_usdt_dump_frame(struct st_rx_audio_session_impl* s,
   return 0;
 }
 
+/* Floor onto the grid s->tmstamp carries so frame boundaries never move. Signed:
+ * the redundancy filter can force-accept a packet from behind the floor. */
+static uint32_t rx_audio_session_frame_base(struct st_rx_audio_session_impl* s,
+                                            uint32_t tmstamp) {
+  int64_t ticks = s->rtp_ticks_per_frame ? s->rtp_ticks_per_frame : 1;
+  uint32_t grid_base = (uint32_t)(s->tmstamp + 1);
+  int32_t delta = (int32_t)(tmstamp - grid_base);
+  int64_t frames = delta / ticks - (delta % ticks < 0); /* floor, not truncate */
+  return grid_base + (uint32_t)(frames * ticks);
+}
+
+/* count a frame behind once on a port, so the late pkts of one frame never reach the
+ * threshold. The first frame of a count always counts, so a stream restarted at RTP
+ * timestamp 0 takes no frame more. */
+static void rx_audio_session_count_behind(struct st_rx_audio_session_impl* s,
+                                          enum mtl_session_port s_port, uint32_t frame) {
+  if (s->redundant_error_cnt[s_port] && frame == s->redundant_error_tmstamp[s_port])
+    return;
+  s->redundant_error_tmstamp[s_port] = frame;
+  s->redundant_error_cnt[s_port]++;
+}
+
 static int rx_audio_session_open_frame(struct st_rx_audio_session_impl* s,
                                        enum mtl_session_port s_port, uint32_t tmstamp,
                                        uint64_t ptp_ts) {
@@ -273,13 +295,7 @@ static int rx_audio_session_open_frame(struct st_rx_audio_session_impl* s,
     return -EIO;
   }
 
-  /* Floor onto the grid s->tmstamp carries so frame boundaries never move. Signed:
-   * the redundancy filter can force-accept a packet from behind the floor. */
-  int64_t ticks = s->rtp_ticks_per_frame ? s->rtp_ticks_per_frame : 1;
-  uint32_t grid_base = (uint32_t)(s->tmstamp + 1);
-  int32_t delta = (int32_t)(tmstamp - grid_base);
-  int64_t frames = delta / ticks - (delta % ticks < 0); /* floor, not truncate */
-  uint32_t base = grid_base + (uint32_t)(frames * ticks);
+  uint32_t base = rx_audio_session_frame_base(s, tmstamp);
 
   memset(s->frame_bitmap, 0, s->frame_bitmap_size);
   s->frame_recv_size = 0;
@@ -446,8 +462,9 @@ static int rx_audio_session_handle_frame_pkt(struct mtl_main_impl* impl,
   if (!mt_seq32_greater(tmstamp, s->tmstamp)) {
     dbg("%s(%d,%d), drop as pkt seq_id %u (%u) or tmstamp %u (%ld) is old\n", __func__,
         s->idx, s_port, seq_id, s->latest_seq_id[s_port], tmstamp, s->tmstamp);
-    s->redundant_error_cnt[s_port]++;
     s->port_user_stats.common.stat_pkts_redundant++;
+    if (s->redundant_error_cnt[s_port] < ST_SESSION_REDUNDANT_ERROR_THRESHOLD)
+      rx_audio_session_count_behind(s, s_port, rx_audio_session_frame_base(s, tmstamp));
     for (int i = 0; i < s->ops.num_port; i++) {
       if (s->redundant_error_cnt[i] < ST_SESSION_REDUNDANT_ERROR_THRESHOLD) {
         return -EAGAIN; /* filtered redundant, not an error */

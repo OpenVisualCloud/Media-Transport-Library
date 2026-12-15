@@ -202,6 +202,9 @@ int ut30_ops_check_source(const struct st_rx_source_info* src);
 /* st30_rx_update_source() on the session; its queues, flows and groups are those of
  * common/ut_rx_wire.h. */
 int ut30_update_source(ut30_test_ctx* ctx, struct st_rx_source_info* src);
+/* ST_SESSION_REDUNDANT_ERROR_THRESHOLD: the frames in a row behind the floor on every
+ * port, a stream gone back in time, after which the next pkt is taken. */
+int ut30_redundant_error_threshold(void);
 
 #ifdef __cplusplus
 }

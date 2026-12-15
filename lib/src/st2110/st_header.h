@@ -1176,6 +1176,7 @@ struct st_rx_audio_session_impl {
    * to prevent deadlock when streams reset or have large timestamp jumps.
    * Handles edge case of 2^31 timestamp wraparound (highly unlikely). */
   int redundant_error_cnt[MTL_SESSION_PORT_MAX];
+  uint32_t redundant_error_tmstamp[MTL_SESSION_PORT_MAX]; /* last frame counted behind */
 
   uint32_t first_pkt_rtp_ts; /* rtp time stamp for the first pkt */
   uint64_t first_pkt_ptp_ts; /* PTP time stamp for the first pkt */

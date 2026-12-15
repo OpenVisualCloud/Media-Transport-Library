@@ -1681,7 +1681,10 @@ Custom format (RTCP type 204, name "IMTL"):
 **Audio/Ancillary RX** — Timestamp-based dedup:
 - Reject packets where RTP timestamp ≤ current (`mt_seq32_greater`)
 - Ancillary also checks `seq_id` via `mt_seq16_greater`
-- Safety valve: after `ST_SESSION_REDUNDANT_ERROR_THRESHOLD = 20` consecutive rejects, bypass filter
+- Safety valve: after `ST_SESSION_REDUNDANT_ERROR_THRESHOLD = 20` consecutive rejects, bypass filter.
+  Frame-level audio counts a frame behind the floor once (`rx_audio_session_frame_base()`), so a
+  jump back costs 20 frames and the time scales with `framebuff_size`. RTP-level audio and
+  ancillary count packets
 - "redundant error threshold reached" in logs → investigate source
 
 **TX Redundancy**: Clone packet with different headers for second port. Clone shares same chain payload mbuf (refcnt incremented). Frame not free until BOTH ports complete DMA.

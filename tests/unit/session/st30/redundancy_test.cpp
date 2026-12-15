@@ -106,26 +106,43 @@ TEST_F(St30RxRedundancyTest, SameTimestampFiltered) {
   EXPECT_EQ(received(), 1u);
 }
 
-/* Redundancy error threshold bypass: 21 old-timestamp packets on both
- * ports should force-accept once both exceed threshold=20. */
+/* Redundancy error threshold bypass: old-timestamp packets of 21 frames on
+ * both ports should force-accept once both reach threshold=20, a frame each. */
 TEST_F(St30RxRedundancyTest, ThresholdBypass) {
+  const uint32_t ticks = (uint32_t)ppf() * spp();
   /* establish state with a newer timestamp */
-  feed_burst(0, 4, 5000, MTL_SESSION_PORT_P);
+  feed_burst(0, 4, 100000, MTL_SESSION_PORT_P);
   /* also init port 1 with same timestamps so its error counter resets */
-  feed_burst(0, 4, 5004, MTL_SESSION_PORT_R);
+  feed_burst(0, 4, 100004, MTL_SESSION_PORT_R);
 
   uint64_t recv_before = received();
 
-  /* send 21 old-timestamp packets on BOTH ports, alternating */
+  /* send a packet of each of 21 old frames on BOTH ports, alternating */
   for (int i = 0; i < 21; i++) {
-    feed(50 + i, 1000 + i, MTL_SESSION_PORT_P);
-    feed(50 + i, 1000 + i, MTL_SESSION_PORT_R);
+    feed(50 + i, 1000 + i * ticks, MTL_SESSION_PORT_P);
+    feed(50 + i, 1000 + i * ticks, MTL_SESSION_PORT_R);
   }
 
-  /* After both ports exceed threshold (20), the 21st pair should be accepted.
+  /* After both ports reach threshold (20), the 20th pair should be accepted.
    * Requires redundant_error_cnt to be incremented in the ST30 handler. */
   EXPECT_GT(received(), recv_before)
       << "After exceeding threshold on both ports, packets should be accepted";
+}
+
+/* The late packets of one frame, as many as a reorder at a frame boundary
+ * brings, count once on each port and never open the guard. */
+TEST_F(St30RxRedundancyTest, LatePktsOfOneFrameNeverOpenTheGuard) {
+  const uint32_t ticks = (uint32_t)ppf() * spp();
+  feed_burst(0, 4, 100000, MTL_SESSION_PORT_P);
+  feed_burst(0, 4, 100000, MTL_SESSION_PORT_R);
+  uint64_t recv_before = received();
+
+  for (int i = 0; i < ppf(); i++) {
+    feed(50 + i, 100000 - ticks + (uint32_t)i * spp(), MTL_SESSION_PORT_P);
+    feed(50 + i, 100000 - ticks + (uint32_t)i * spp(), MTL_SESSION_PORT_R);
+  }
+
+  EXPECT_EQ(received(), recv_before) << "a late packet of the frame before was taken";
 }
 
 /* Interleaved ports with strictly newer timestamps spaced by one slot each.
