@@ -156,6 +156,13 @@ struct ut_trs_ctx {
   uint64_t fuzz_clock_max; /* the latest the clock read in a visit */
   char fuzz_detail[160];   /* the pkt that broke a NIC check */
   char fuzz_msg[256];
+
+  /* ut_trs_set_poison(): a stream mbuf the transmitter or the NIC frees gets these as
+   * its index and stamps, so a read of it after the free shows */
+  bool poison;
+  uint32_t poison_idx;
+  uint64_t poison_tsc;
+  uint32_t nic_pads; /* the pads the stream NIC took */
   const char* fuzz_violation;
 };
 
@@ -281,6 +288,15 @@ static void ut_trs_cinst_add(struct ut_trs_ctx* ctx, long double t) {
   ctx->cinst_max = RTE_MAX(ctx->cinst_max, ctx->cinst);
 }
 
+static void ut_trs_poison_freed(const struct ut_trs_ctx* ctx, struct rte_mbuf* m) {
+  if (!ctx || !ctx->poison || !m || m->pool != ctx->stream_pool ||
+      rte_mbuf_refcnt_read(m) > 1)
+    return;
+  st_tx_mbuf_set_idx(m, ctx->poison_idx);
+  st_tx_mbuf_set_tsc(m, ctx->poison_tsc);
+  st_tx_mbuf_set_ptp(m, ctx->poison_tsc);
+}
+
 /* A TSC or PTP port sends no pkt before its stamp, a BE one no packet 0, but where the
  * stamp is over a second ahead of the clock that judged it, which may have stepped back
  * by up to UT_TRS_FUZZ_BACK_NS since. */
@@ -367,6 +383,8 @@ static uint16_t ut_trs_nic_burst(struct ut_trs_ctx* ctx, struct rte_mbuf** tx_pk
     ctx->nic_segs[ctx->nic_tail % UT_TRS_NIC_FIFO] = segs;
     ctx->nic_tail++;
     ctx->nic_used += segs;
+    if (m->pool != ctx->stream_pool) ctx->nic_pads++;
+    ut_trs_poison_freed(ctx, m);
     rte_pktmbuf_free(m);
   }
   /* the call's CPU stalls after its doorbell: only its return is late */
@@ -592,8 +610,16 @@ int ut_trs_link_get_nowait(uint16_t port_id, struct rte_eth_link* link) {
 #define mt_txq_reclaim ut_trs_txq_reclaim_mock
 #define tv_frame_tx_start ut_trs_frame_tx_start_mock
 #define mt_rtcp_tx_buffer_rtp_packets ut_trs_rtcp_buffer_mock
+/* the transmitter's frees of whole bulks: they poison freed stream mbufs */
+static void ut_trs_free_bulk_mock(struct rte_mbuf** mbufs, unsigned int count) {
+  for (unsigned int i = 0; i < count; i++)
+    ut_trs_poison_freed(ut_trs_active_ctx, mbufs[i]);
+  rte_pktmbuf_free_bulk(mbufs, count);
+}
 #define rte_mbuf_refcnt_update ut_trs_refcnt_update_mock
+#define rte_pktmbuf_free_bulk ut_trs_free_bulk_mock
 #include "st2110/st_video_transmitter.c"
+#undef rte_pktmbuf_free_bulk
 #undef rte_mbuf_refcnt_update
 #undef rte_eth_link_get_nowait
 #undef mt_txq_reclaim
@@ -1839,6 +1865,16 @@ int ut_trs_fuzz(ut_trs_ctx* ctx, int way, uint64_t seed, uint32_t steps,
   }
   ctx->fuzz_accept = INT32_MIN;
   return ret;
+}
+
+void ut_trs_set_poison(ut_trs_ctx* ctx, bool on, uint32_t idx, uint64_t tsc) {
+  ctx->poison = on;
+  ctx->poison_idx = idx;
+  ctx->poison_tsc = tsc;
+}
+
+uint32_t ut_trs_nic_pads(const ut_trs_ctx* ctx) {
+  return ctx->nic_pads;
 }
 
 void ut_trs_clock_reads(uint32_t* tsc, uint32_t* ptp) {

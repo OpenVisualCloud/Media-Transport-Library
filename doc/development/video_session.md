@@ -239,7 +239,7 @@ A slot holds the frame's RTP timestamp, the frame buffer it fills, a **bitmap** 
 2. If DMA is still copying the old frame, the copies are finished first (`rv_slots_dma_wait()`).
 3. The frame still on the slot is closed (`rv_slot_close()`). If it is not full, it is incomplete (see below).
 4. A loss that a full frame deferred, while its late redundant copies could still arrive, is charged now (`rv_slot_charge_pending()`).
-5. The slot is reset: the new timestamp, and the packet counts back to 0 (`rv_slot_reset()`).
+5. The slot is reset: the new timestamp, the packet counts back to 0, and the highest packet index each port got back to -1 (`rv_slot_reset()`).
 6. The slot takes a free frame buffer (`rv_slot_take_frame()`). If the application holds all of them, the packet is dropped, and the rest of the frame with it.
 7. The frame begins (`rv_slot_begin_frame()`): the slot notes the arrival time of the first packet and clears the bitmap.
 

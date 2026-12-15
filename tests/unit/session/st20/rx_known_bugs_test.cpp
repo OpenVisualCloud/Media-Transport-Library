@@ -1,0 +1,152 @@
+/* SPDX-License-Identifier: BSD-3-Clause
+ * Copyright(c) 2026 Intel Corporation
+ *
+ * Bugs of the ST 2110-20 RX session that main has too, pinned by their fixes. The
+ * timestamp step back is a known bug until it is fixed; run it with
+ * UT_RUN_KNOWN_BUGS=1 ./build_unit/tests/unit/UnitTest --gtest_filter='St20RxKnownBug*'
+ */
+
+#include <gtest/gtest.h>
+
+#include <vector>
+
+#include "common/ut_known_bug.h"
+#include "session/st20_harness.h"
+
+namespace {
+
+constexpr int kLine = 40; /* bytes of one line, and of one packet */
+
+class St20RxKnownBugTest : public ::testing::Test {
+ protected:
+  ut20_test_ctx* ctx_ = nullptr;
+
+  void Create(int num_port, int pkts_per_frame) {
+    ASSERT_EQ(ut20_init(), 0);
+    ctx_ = ut20_ctx_create_geom(num_port, pkts_per_frame);
+    ASSERT_NE(ctx_, nullptr);
+  }
+  void TearDown() override {
+    ut20_ctx_destroy(ctx_);
+  }
+
+  void FeedFrame(uint32_t ts, uint32_t first_seq, int pkts) {
+    std::vector<ut20_pkt> v;
+    for (int i = 0; i < pkts; i++) {
+      ut20_pkt p = {};
+      p.port = MTL_SESSION_PORT_P;
+      p.seq = first_seq + i;
+      p.ts = ts;
+      p.row_number = (uint16_t)i;
+      p.row_length = kLine;
+      v.push_back(p);
+    }
+    ut20_feed_burst(ctx_, v.data(), (int)v.size(), (int)v.size());
+  }
+};
+
+/* Bug: rv_slots_in_past() drops a packet whose timestamp is behind every slot unless
+ * redundant_error_cnt[] passed ST_SESSION_REDUNDANT_ERROR_THRESHOLD, but that count
+ * grows only on packets of a frame already delivered, and rv_pkt_find_slot() clears
+ * it on every other packet, these drops included. A sender whose RTP clock steps back
+ * (restart, PTP grandmaster change) is then dropped as no_slot until its timestamps
+ * pass the old ones again, up to 2^31 ticks (6.6 h at 90 kHz). The audio session counts
+ * these drops and takes the stream back after the threshold. */
+TEST_F(St20RxKnownBugTest, StreamWhoseTimestampsStepBackIsTakenBack) {
+  UT_KNOWN_BUG("a stream whose timestamps step back is dropped as no slot");
+  Create(1, 2);
+  uint32_t seq = 0;
+  for (uint32_t f = 0; f < 3; f++, seq += 2) FeedFrame(1000000 + f * 3003, seq, 2);
+  ASSERT_EQ(ut20_frames_received(ctx_), 3);
+
+  for (uint32_t f = 0; f < 30; f++, seq += 2) FeedFrame(1000 + f * 3003, seq, 2);
+  EXPECT_GT(ut20_frames_received(ctx_), 3) << "no_slot=" << ut20_stat_no_slot(ctx_);
+}
+
+/* a reused slot starts last_pkt_idx[] afresh: the in-order packets of its new frame
+ * are not reordered against the old frame's last index */
+TEST_F(St20RxKnownBugTest, InOrderFramesOnAReusedSlotAreNotReordered) {
+  Create(1, 4);
+  FeedFrame(1000, 0, 4);
+  FeedFrame(4003, 4, 4); /* the one slot of a single port session again */
+  ASSERT_EQ(ut20_frames_received(ctx_), 2);
+  EXPECT_EQ(ut20_stat_port_reordered(ctx_, MTL_SESSION_PORT_P), 0u);
+}
+
+/* nor does the old frame's last index hide a gap of an rtp level session */
+TEST_F(St20RxKnownBugTest, RtpGapOnAReusedSlotCountsAsLost) {
+  Create(1, 4);
+  ut20_ctx_enable_rtp(ctx_);
+  uint32_t seq = 0;
+  for (uint32_t f = 0; f < 2; f++) /* two frames fill the two rtp slots */
+    for (int i = 0; i < 4; i++)
+      ut20_feed_rtp_pkt(ctx_, i, seq++, 1000 + f * 3003, MTL_SESSION_PORT_P);
+  for (int i : {0, 1, 3}) /* the third reuses the first slot, packet 2 lost */
+    ut20_feed_rtp_pkt(ctx_, i, seq + i, 1000 + 2 * 3003, MTL_SESSION_PORT_P);
+  EXPECT_EQ(ut20_stat_port_lost(ctx_, MTL_SESSION_PORT_P), 1u);
+}
+
+/* A single port session counts no frame on the R port it does not have. */
+TEST_F(St20RxKnownBugTest, SinglePortSessionHasNoPartialFramesOnR) {
+  Create(1, 2);
+  FeedFrame(1000, 0, 2);
+  ASSERT_EQ(ut20_frames_received(ctx_), 1);
+  EXPECT_EQ(ut20_stat_frames_partial(ctx_, MTL_SESSION_PORT_R), 0u);
+}
+
+/* A header split packet shorter than its header declares would complete the frame with
+ * the stale bytes of the frame before it; it drops as wrong_len, as in st20. */
+TEST_F(St20RxKnownBugTest, HeaderSplitPayloadShorterThanDeclaredIsDropped) {
+  Create(1, 2);
+  ASSERT_EQ(ut20_ctx_enable_hdr_split(ctx_, 2, true), 0);
+  ut20_pkt p = {};
+  p.port = MTL_SESSION_PORT_P;
+  p.ts = 1000;
+  p.row_length = 1260; /* ST_VIDEO_BPM_SIZE */
+  ASSERT_EQ(ut20_feed_hdr_split_pkt(ctx_, &p, 0), 0);
+  p.seq = 1;
+  p.row_offset = 1260 / 5 * 2;
+  p.marker = 1;
+  p.data_len = 100; /* the nic split off 100 bytes */
+  ut20_feed_hdr_split_pkt(ctx_, &p, 1);
+
+  struct st20_rx_user_stats us;
+  ut20_user_stats(ctx_, &us);
+  EXPECT_EQ(us.stat_pkts_wrong_len_dropped, 1u);
+  EXPECT_EQ(ut20_frames_received(ctx_), 0);
+}
+
+/* A detect reply with a uframe_size but no uframe_pg_callback fails detection, as
+ * create refuses the same ops, so the packets after it reach no NULL callback. */
+TEST_F(St20RxKnownBugTest, DetectReplyUframeSizeNeedsAUframeCallback) {
+  Create(1, 2);
+  ASSERT_EQ(ut20_ctx_attach_st20(ctx_, true, 1920, 1080, ST_FPS_P59_94), 0);
+  ut20_ctx_set_notify_detected(ctx_, 0, 0, 4096);
+  std::vector<ut20_pkt> pkts;
+  for (int f = 0; f < 4; f++) {
+    for (int line : {0, 1079}) {
+      ut20_pkt p = {};
+      p.seq = (uint32_t)pkts.size();
+      p.ts = 1000 + f * 1501;
+      p.row_number = (uint16_t)line;
+      p.row_length = 1260;
+      p.marker = line == 1079;
+      pkts.push_back(p);
+    }
+  }
+  ut20_feed_burst(ctx_, pkts.data(), (int)pkts.size(), 128);
+  EXPECT_STREQ(ut20_handle_burst(ctx_), "detect_err");
+  EXPECT_EQ(ut20_uframe_size(ctx_), 0u);
+
+  ut20_pkt next = {};
+  next.seq = (uint32_t)pkts.size();
+  next.ts = 1000 + 4 * 1501;
+  next.row_length = 1260;
+  ut20_feed_burst(ctx_, &next, 1, 1);
+  struct st20_rx_user_stats us;
+  ut20_user_stats(ctx_, &us);
+  EXPECT_EQ(us.common.stat_pkts_received, 7u)
+      << "neither the fourth marker nor the next pkt counts";
+}
+
+} /* namespace */
