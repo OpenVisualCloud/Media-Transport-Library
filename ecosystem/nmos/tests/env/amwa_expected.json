@@ -1,0 +1,20 @@
+{
+  "IS-04-01": {
+    "args": ["--host", "198.18.10.21", "--port", "3212", "--version", "v1.3"],
+    "pass": 43,
+    "not_passed": {
+      "test_19_01": {"state": "Not Implemented", "why": "the kernel ports have no attached_network_device (LLDP)"},
+      "test_28": {"state": "Not Implemented", "why": "the node has no BCP-002-02 asset tags"}
+    }
+  },
+  "IS-05-01": {
+    "args": ["--host", "198.18.10.21", "--port", "3212", "--version", "v1.1"],
+    "pass": 62,
+    "not_passed": {}
+  },
+  "IS-05-02": {
+    "args": ["--host", "198.18.10.21", "198.18.10.21", "--port", "3212", "3212", "--version", "v1.3", "v1.1"],
+    "pass": 56,
+    "not_passed": {}
+  }
+}

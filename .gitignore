@@ -57,6 +57,7 @@ dkms.conf
 # Ours
 .*
 *.json
+!ecosystem/nmos/tests/env/*.json
 !.github/
 !.github/**
 # The blanket `.*` above hides every *new* dotfile, which is how .editorconfig and

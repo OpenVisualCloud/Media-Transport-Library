@@ -320,9 +320,9 @@ hardening: &hardening
 # cicd-pr-check.yml, nmos-unit. mtl_build_nmos.sh unit builds the unit tests of
 # the NMOS component against the MTL headers of the build artifact, and before
 # that cpprest-lts and nmos-cpp at the commits of ecosystem/nmos/versions.env
-# with their patches, unless the cache of main has them; then the component and
-# its app against that MTL. The headers are those that the component includes.
-# It needs the build job, so build_workflow holds it.
+# with their patches, unless the cache of main has them; then the component, its
+# app and its test tools against that MTL. The headers are those that the
+# component includes. It needs the build job, so build_workflow holds it.
 nmos: &nmos
   - .github/path_filters.yml
   - .github/workflows/cicd-pr-check.yml
@@ -347,6 +347,7 @@ nmos: &nmos
   - 'ecosystem/nmos/src/**'
   - 'ecosystem/nmos/app/**'
   - 'ecosystem/nmos/tests/unit/**'
+  - 'ecosystem/nmos/tests/tools/**'
 
 # cicd-pr-check.yml, build: the artifacts, and each filter of a job that needs
 # them. A test-only change also runs the build job: all of its caches hit, and

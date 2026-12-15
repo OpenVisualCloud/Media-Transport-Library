@@ -231,7 +231,8 @@ static std::string node_port_ip(void* ctx, const char* port_name) {
 template <typename Desc>
 static mtl_nmos_res_handle add_session(
     mtl_nmos_node_handle node, const struct mtl_nmos_res_meta* meta, Desc make_desc,
-    std::unique_ptr<res_binding> (*make_binding)(void*), void* handle, const void* ops) {
+    std::unique_ptr<res_binding> (*make_binding)(void*, const std::string&), void* handle,
+    const void* ops) {
   if (t_in_log || !node) return nullptr;
   if (!handle || !ops) {
     node->log(log_err, "add: the session handle and its ops are required");
@@ -258,7 +259,7 @@ static mtl_nmos_res_handle add_session(
       d.start_disabled = meta->start_disabled;
     }
     for (auto& l : d.legs) l.kernel_socket = node->impl->port_kernel_socket(l.port_name);
-    rec->binding = make_binding(handle);
+    rec->binding = make_binding(handle, d.name);
     init_state(*rec);
     rec->log = node->log;
     const int ret = node->impl->add(rec);

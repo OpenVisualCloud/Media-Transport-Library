@@ -758,10 +758,10 @@ jobs:
 
   # ── NMOS component: its unit tests ──
   # The release build of the unit tests, against the MTL headers of the build
-  # job, then a build of the component with its app against libmtl of that job.
-  # They need no NIC and no hugepages. cpprest-lts and nmos-cpp come from a cache
-  # of main, keyed on the files that select and build them; on a miss the job
-  # builds them.
+  # job, then a build of the component with its app and its test tools against
+  # libmtl of that job. They need no NIC and no hugepages. cpprest-lts and
+  # nmos-cpp come from a cache of main, keyed on the files that select and build
+  # them; on a miss the job builds them.
   nmos-unit:
     needs: [changes, build]
     # !cancelled(), as for run-gtest-tests.
@@ -799,7 +799,7 @@ jobs:
           key: nmos-deps-ubuntu-24.04-${{ hashFiles('ecosystem/nmos/versions.env', 'patches/cpprestsdk/**', 'patches/nmos-cpp/**', 'script/mtl_build_nmos.sh', 'script/mtl_install_dependencies.sh', 'script/mtl_common.sh') }}
           path: .local_install/nmos
 
-      - name: Build and run the unit tests, build the app
+      - name: Build and run the unit tests, build the app and the test tools
         run: task ci:nmos-unit
 
       # Main only, as the caches of the build job.

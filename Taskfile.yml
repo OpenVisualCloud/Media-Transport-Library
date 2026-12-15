@@ -14,6 +14,9 @@ vars:
   EBPF_SCRIPT: '{{.TASKFILE_DIR}}/script/mtl_build_ebpf_xdp.sh'
   CI_SCRIPTS: '{{.TASKFILE_DIR}}/.github/scripts/ci'
   BANDIT_CONFIG: '{{.TASKFILE_DIR}}/.github/code-scan/bandit.config'
+  # The files of the nodes of the NMOS e2e tests: logs, stats, captures, AMWA results
+  NMOS_RUN:
+    sh: echo "${NMOS_RUN:-${RUNNER_TEMP:-/tmp}/mtl-nmos}"
   # The install trees that the build job hands to the test jobs of its run.
   BUILD_TREES: .local_install/dpdk .local_install/mtl .local_install/conf .local_install/jpegxs .local_install/ffmpeg .local_install/gstreamer .local_install/plugins .local_install/ice
 
@@ -221,16 +224,46 @@ tasks:
     cmds:
       - bash {{.CI_SCRIPTS}}/pytest/pytest-run.sh {{.CLI_ARGS}}
 
+  # The NMOS component on its test image (ecosystem/nmos/tests/README.md). The
+  # files of the nodes go to NMOS_RUN.
+  ci:nmos-build:
+    desc: Build the NMOS test image mtl-nmos-env:ci
+    cmds:
+      - docker build -f ecosystem/nmos/tests/env/Dockerfile -t mtl-nmos-env:ci .
+
+  ci:nmos-image-unit:
+    desc: Run the NMOS unit tests of the release build of the test image
+    cmds:
+      - docker run --rm --network none mtl-nmos-env:ci meson test -C /opt/nmos/release --print-errorlogs
+
+  ci:nmos-e2e:
+    desc: Run the NMOS e2e and AMWA tests on the test image; pytest arguments may follow --
+    env:
+      NMOS_RUN: '{{.NMOS_RUN}}'
+    cmds:
+      - mkdir -p "{{.NMOS_RUN}}"
+      - python3 -m venv "{{.NMOS_RUN}}-venv"
+      - '"{{.NMOS_RUN}}-venv/bin/pip" install -q --require-hashes --only-binary :all: -r ecosystem/nmos/tests/e2e/requirements.txt'
+      - '"{{.NMOS_RUN}}-venv/bin/python" -m pytest ecosystem/nmos/tests/e2e --junitxml="{{.NMOS_RUN}}/e2e.xml" {{.CLI_ARGS}}'
+
+  ci:nmos-down:
+    desc: Take the NMOS test environment down after a run that was stopped
+    env:
+      NMOS_RUN: '{{.NMOS_RUN}}'
+    cmds:
+      - docker compose -f ecosystem/nmos/tests/env/compose.yaml --profile e2e --profile amwa down -v --remove-orphans -t 20
+
   # nmos-unit of cicd-pr-check.yml, against the MTL of the build job. cpprest-lts
   # and nmos-cpp go to .local_install/nmos, which the job caches.
   ci:nmos-unit:
-    desc: Build and run the NMOS unit tests, then build the component with its app
+    desc: Build and run the NMOS unit tests, then build the component with its app and test tools
     env:
       MTL_INSTALL_PREFIX: '{{.TASKFILE_DIR}}/.local_install/mtl'
     cmds:
       - script/mtl_install_dependencies.sh nmos
       - script/mtl_build_nmos.sh unit
-      - script/mtl_build_nmos.sh -n
+      # the test tools build only with the failure injection
+      - script/mtl_build_nmos.sh -n -t
 
   ci:perf-compare:
     desc: Run a step of perf-compare.yml (refs, build, sync, sweep or clean)
