@@ -37,8 +37,14 @@ struct ut_ptp_ctx {
 /* pull in the public header after the struct so the opaque typedef resolves */
 #include "ptp/ptp_harness.h"
 
+struct ut_timestamp_mbuf {
+  struct rte_mbuf mbuf;
+  rte_mbuf_timestamp_t timestamp;
+};
+
 static int ut_g_read_tx_ret = 0;
 static uint64_t ut_g_read_tx_ns = 0;
+static uint64_t ut_g_read_rx_ns = 0;
 static uint64_t ut_g_raw_time_ns = 0;
 
 int rte_eth_timesync_read_time(uint16_t port_id, struct timespec* timestamp) {
@@ -54,11 +60,6 @@ int rte_eth_timesync_adjust_time(uint16_t port_id, int64_t delta) {
   return 0;
 }
 
-/* The only rte_eth_timesync_* override in this object; its definition preempts libdpdk's.
- * The three this object still imports reach librte_ethdev, which returns an error for
- * the unregistered port_id: mt_ptp.c maps read_time's error to 0 and returns
- * read_rx_timestamp's and adjust_time's unchanged; adjust_freq is not compiled.
- * So no_timesync=false pins DPDK, not MTL. */
 int rte_eth_timesync_read_tx_timestamp(uint16_t port_id, struct timespec* timestamp) {
   (void)port_id;
   if (timestamp) {
@@ -68,12 +69,35 @@ int rte_eth_timesync_read_tx_timestamp(uint16_t port_id, struct timespec* timest
   return ut_g_read_tx_ret;
 }
 
+int rte_eth_timesync_read_rx_timestamp(uint16_t port_id, struct timespec* timestamp,
+                                       uint32_t flags) {
+  (void)port_id;
+  (void)flags;
+  timestamp->tv_sec = ut_g_read_rx_ns / NS_PER_S;
+  timestamp->tv_nsec = ut_g_read_rx_ns % NS_PER_S;
+  return 0;
+}
+
 void ut_ptp_set_read_tx_ret(int ret) {
   ut_g_read_tx_ret = ret;
 }
 
 void ut_ptp_set_read_tx_ns(uint64_t ns) {
   ut_g_read_tx_ns = ns;
+}
+
+void ut_ptp_set_read_rx_ns(uint64_t ns) {
+  ut_g_read_rx_ns = ns;
+}
+
+void ut_ptp_set_rx_timestamp(ut_ptp_ctx* ctx, int rx_ts) {
+  uint32_t* feature = &ctx->impl.inf[MTL_PORT_P].feature;
+
+  *feature &= ~(MT_IF_FEATURE_RX_OFFLOAD_TIMESTAMP | MT_IF_FEATURE_PTP_RX_TIMESTAMP);
+  if (rx_ts == UT_PTP_RX_TS_SESSIONS) *feature |= MT_IF_FEATURE_RX_OFFLOAD_TIMESTAMP;
+  if (rx_ts == UT_PTP_RX_TS_PTP) *feature |= MT_IF_FEATURE_PTP_RX_TIMESTAMP;
+  ctx->impl.dynfield_offset = offsetof(struct ut_timestamp_mbuf, timestamp);
+  ctx->impl.dyn_rx_timestamp_flag = ut_hw_rx_timestamp_flag();
 }
 
 /* ── init ─────────────────────────────────────────────────────────────── */
@@ -92,6 +116,7 @@ ut_ptp_ctx* ut_ptp_create(void) {
    * seeding it cannot inherit the previous test's value */
   ut_g_read_tx_ret = 0;
   ut_g_read_tx_ns = 0;
+  ut_g_read_rx_ns = 0;
   ut_g_raw_time_ns = 0;
 
   ctx->impl.type = MT_HANDLE_MAIN;
@@ -197,10 +222,7 @@ void ut_ptp_sync_from_user_no_timesync(ut_ptp_ctx* ctx) {
 }
 
 uint64_t ut_ptp_mbuf_time_stamp(ut_ptp_ctx* ctx, uint64_t raw_ns) {
-  struct ut_timestamp_mbuf {
-    struct rte_mbuf mbuf;
-    rte_mbuf_timestamp_t timestamp;
-  } timestamp_mbuf = {0};
+  struct ut_timestamp_mbuf timestamp_mbuf = {0};
 
   ctx->impl.ptp[MTL_PORT_P] = &ctx->ptp;
   ctx->impl.dynfield_offset = offsetof(struct ut_timestamp_mbuf, timestamp);
@@ -228,6 +250,21 @@ int ut_ptp_parse(ut_ptp_ctx* ctx, const uint8_t* msg, size_t len) {
                          NULL);
   ut_guarded_free(hdr, len);
   return ret;
+}
+
+int ut_ptp_parse_sync(ut_ptp_ctx* ctx, uint64_t stamp_ns, bool stamped) {
+  struct mt_ptp_sync_msg msg;
+  struct ut_timestamp_mbuf timestamp_mbuf = {0};
+
+  memset(&msg, 0, sizeof(msg));
+  msg.hdr.message_type = PTP_SYNC;
+  msg.hdr.version = 2;
+  timestamp_mbuf.timestamp = stamp_ns;
+  if (stamped) timestamp_mbuf.mbuf.ol_flags |= ctx->impl.dyn_rx_timestamp_flag;
+  ctx->ptp.active = true;
+  ctx->ptp.master_initialized = true;
+  return mt_ptp_parse(&ctx->ptp, &msg.hdr, sizeof(msg), false, MT_PTP_L2,
+                      &timestamp_mbuf.mbuf, NULL);
 }
 
 int ut_ptp_rxq_handle(ut_ptp_ctx* ctx, const uint8_t* frame, size_t len) {
@@ -310,6 +347,9 @@ double ut_ptp_servo_drift(const ut_ptp_ctx* ctx) {
 }
 uint64_t ut_ptp_t1(const ut_ptp_ctx* ctx) {
   return ctx->ptp.t1;
+}
+uint64_t ut_ptp_t2(const ut_ptp_ctx* ctx) {
+  return ctx->ptp.t2;
 }
 uint64_t ut_ptp_t3(const ut_ptp_ctx* ctx) {
   return ctx->ptp.t3;
