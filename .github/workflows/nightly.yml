@@ -621,7 +621,7 @@ jobs:
     if: ${{ inputs.nmos }}
     runs-on: ubuntu-24.04
     # twice the job measured on 4 CPUs: the image 19 min with no layer cache, the
-    # unit tests 10 s, the e2e and AMWA tests 3 min
+    # unit tests 10 s, the e2e and AMWA tests 5 min
     timeout-minutes: 50
     steps:
       - name: Harden Runner

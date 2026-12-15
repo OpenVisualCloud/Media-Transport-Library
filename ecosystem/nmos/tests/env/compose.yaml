@@ -177,6 +177,75 @@ services:
     networks:
       red: {ipv4_address: 198.18.10.16}
 
+  # The DPDK data path without a NIC (e2e/test_dpdk.py): dtx and drx run on
+  # dpdk_af_packet ports over two veth pairs, one per leg, in the network namespace of
+  # "wire" (env/wire.sh). Their APIs listen on wire's red address. The scheduler lcores
+  # are those of tx and rx: the tests stop the kernel port nodes first. drx asks for no
+  # queues, so that its ports have one AF_PACKET socket each: with more, the PMD puts
+  # them in a fanout group and MTL polls the first only (tests/README.md).
+  wire:
+    <<: *node
+    profiles: [e2e]
+    init: true
+    command: [/env/wire.sh]
+    # dtx and drx open their ports at start: wait for wire.sh
+    healthcheck:
+      test: [CMD, test, -e, /tmp/wire.ready]
+      interval: 1s
+      start_period: 10s
+      start_interval: 100ms
+    networks:
+      red: {ipv4_address: 198.18.10.31}
+
+  dtx:
+    <<: *node
+    profiles: [e2e]
+    network_mode: service:wire
+    depends_on:
+      wire: {condition: service_healthy}
+      registry: {condition: service_started}
+    command: >-
+      /env/node.sh dtx
+      --port dpdk_af_packet:vtx0
+      --rport dpdk_af_packet:vtx1
+      --main-lcore ${NMOS_C0:-0}
+      --lcores ${NMOS_C1:-1}
+      --nmos-cpus ${NMOS_C0:-0}
+      --label nmos-dtx
+      --seed nmos-dtx.ci
+      --host 198.18.10.31
+      --http-port 3214
+      --registry http://198.18.10.2:8010
+      --tx dtv,239.40.0.1,30000,239.41.0.1
+      --tx30 dta,239.40.0.2,30002,239.41.0.2
+      --tx dtu,239.40.0.3,30004
+      --tx dts,239.40.0.4,30006,239.41.0.4
+      --user-ts dts
+      --cmd /run/nmos/dtx.cmd
+
+  drx:
+    <<: *node
+    profiles: [e2e]
+    network_mode: service:wire
+    depends_on:
+      wire: {condition: service_healthy}
+      registry: {condition: service_started}
+    command: >-
+      /env/node.sh drx
+      --port dpdk_af_packet:vrx0
+      --rport dpdk_af_packet:vrx1
+      --main-lcore ${NMOS_C0:-0}
+      --lcores ${NMOS_C3:-3}
+      --nmos-cpus ${NMOS_C0:-0}
+      --label nmos-drx
+      --seed nmos-drx.ci
+      --host 198.18.10.31
+      --http-port 3215
+      --registry http://198.18.10.2:8010
+      --rx drv,239.40.0.99,30000,239.41.0.99
+      --rx30 dra,239.40.0.98,30002,239.41.0.98
+      --queues 0,0
+
   # The node under the AMWA suites: senders and receivers of one and two legs,
   # video and audio. RX payload type 0: no filter, the SDPs of the suites use
   # PT 97 and 102. The suites stage one unicast address of red on both legs: blue
