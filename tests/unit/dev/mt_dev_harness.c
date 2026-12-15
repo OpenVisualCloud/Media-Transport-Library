@@ -21,8 +21,9 @@
  * against it, without the harness overflowing in turn. */
 #define UT_DEV_EAL_ARGV_MAX (256)
 #define UT_DEV_TX_QUEUES (4)
-#define UT_DEV_TX_QUEUES_MAX (16)
-#define UT_DEV_TM_NODES_MAX (16)
+/* one past the 64 queues of the 8 PF queue groups of 8 */
+#define UT_DEV_TX_QUEUES_MAX (65)
+#define UT_DEV_TM_NODES_MAX (96)
 /* dev_rl_shaper_add() takes profile ids 1..MT_MAX_RL_ITEMS */
 #define UT_DEV_TM_PROFILES_MAX (MT_MAX_RL_ITEMS + 1)
 
@@ -73,6 +74,9 @@ struct ut_dev_ctx {
   int fail_tm_queue_node_add_call;
   int fail_tm_queue_node_add_error;
   int fail_tm_commit_error;
+  int tm_shaper_update_count;
+  int tm_unlocked_shaper_updates;
+  int fail_tm_shaper_update_error;
   bool tx_queues_left_locked; /* by the last ut_dev_get_tx_queue_bps() */
   struct rte_mempool* sys_tx_pool;
   int l3_socket;
@@ -132,6 +136,9 @@ static int ut_rte_tm_shaper_profile_add(uint16_t port_id, uint32_t shaper_profil
                                         struct rte_tm_error* error);
 static int ut_rte_tm_hierarchy_commit(uint16_t port_id, int clear_on_fail,
                                       struct rte_tm_error* error);
+static __attribute__((unused)) int ut_rte_tm_node_shaper_update(
+    uint16_t port_id, uint32_t node_id, uint32_t shaper_profile_id,
+    struct rte_tm_error* error);
 static void ut_rte_spinlock_unlock(rte_spinlock_t* sl);
 static uint64_t ut_mt_l3_size(int socket);
 static unsigned int ut_rte_lcore_count(void);
@@ -174,6 +181,7 @@ static const char ut_dev_real_pmd_dir[] = RTE_EAL_PMD_PATH;
 #define rte_tm_node_delete ut_rte_tm_node_delete
 #define rte_tm_shaper_profile_add ut_rte_tm_shaper_profile_add
 #define rte_tm_hierarchy_commit ut_rte_tm_hierarchy_commit
+#define rte_tm_node_shaper_update ut_rte_tm_node_shaper_update
 #define rte_spinlock_unlock ut_rte_spinlock_unlock
 #define rte_eth_tx_burst ut_eth_tx_burst
 #define rte_eth_tx_done_cleanup ut_eth_tx_done_cleanup
@@ -192,6 +200,7 @@ static const char ut_dev_real_pmd_dir[] = RTE_EAL_PMD_PATH;
 #undef rte_eth_tx_done_cleanup
 #undef rte_eth_tx_burst
 #undef rte_spinlock_unlock
+#undef rte_tm_node_shaper_update
 #undef rte_tm_hierarchy_commit
 #undef rte_tm_shaper_profile_add
 #undef rte_tm_node_delete
@@ -448,7 +457,9 @@ static int ut_rte_tm_node_delete(uint16_t port_id, uint32_t node_id,
   (void)port_id;
   (void)error;
   ctx->tm_call_count++;
-  /* As in the real PMD: an unknown id fails. */
+  /* As in the real PMD: an unknown id or a node with children fails. */
+  for (int i = 0; i < ctx->tm_node_count; i++)
+    if (ctx->tm_nodes[i].parent_node_id == node_id) return -EINVAL;
   for (int i = 0; i < ctx->tm_node_count; i++) {
     if (ctx->tm_nodes[i].node_id != node_id) continue;
     ctx->tm_nodes[i] = ctx->tm_nodes[--ctx->tm_node_count];
@@ -489,6 +500,34 @@ static int ut_rte_tm_hierarchy_commit(uint16_t port_id, int clear_on_fail,
     memset(ctx->tm_profiles, 0, sizeof(ctx->tm_profiles));
   }
   return ret;
+}
+
+static int ut_rte_tm_node_shaper_update(uint16_t port_id, uint32_t node_id,
+                                        uint32_t shaper_profile_id,
+                                        struct rte_tm_error* error) {
+  ut_dev_ctx* ctx = ut_active_ctx;
+
+  (void)port_id;
+  (void)error;
+  ctx->tm_call_count++;
+  ctx->tm_shaper_update_count++;
+  pthread_mutex_t* lock = &ctx->impl.inf[MTL_PORT_P].tx_queues_mutex;
+  if (pthread_mutex_trylock(lock) == 0) {
+    ctx->tm_unlocked_shaper_updates++;
+    mt_pthread_mutex_unlock(lock);
+  }
+  if (ctx->fail_tm_shaper_update_error) return ctx->fail_tm_shaper_update_error;
+  /* As in the real PMD: an unknown node or profile fails. */
+  if (shaper_profile_id != RTE_TM_SHAPER_PROFILE_ID_NONE &&
+      (shaper_profile_id >= UT_DEV_TM_PROFILES_MAX ||
+       !ctx->tm_profiles[shaper_profile_id]))
+    return -EINVAL;
+  for (int i = 0; i < ctx->tm_node_count; i++) {
+    if (ctx->tm_nodes[i].node_id != node_id) continue;
+    ctx->tm_nodes[i].shaper_profile_id = shaper_profile_id;
+    return 0;
+  }
+  return -EINVAL;
 }
 
 static uint64_t ut_mt_l3_size(int socket) {
@@ -546,8 +585,11 @@ ut_dev_ctx* ut_dev_create_ctx(void) {
   inf->nb_tx_desc = 128;
   inf->rx_queues = &ctx->rx_queue;
   inf->tx_queues = &ctx->tx_queues[0];
-  for (int q = 0; q < UT_DEV_TX_QUEUES_MAX; q++)
+  for (int q = 0; q < UT_DEV_TX_QUEUES_MAX; q++) {
     ctx->tx_queues[q].rl_shapers_mapping = -1;
+    ctx->tx_queues[q].queue_id = q;
+  }
+  mt_pthread_mutex_init(&inf->tx_queues_mutex, NULL);
   inf->rx_mbuf_pool = (struct rte_mempool*)(uintptr_t)1;
   ctx->cpus = RTE_MAX_LCORE;
   ut_dev_tx_cleanup_frees = RTE_VERSION >= RTE_VERSION_NUM(26, 7, 0, 0);
@@ -557,6 +599,7 @@ ut_dev_ctx* ut_dev_create_ctx(void) {
 
 void ut_dev_destroy_ctx(ut_dev_ctx* ctx) {
   if (ut_active_ctx == ctx) ut_active_ctx = NULL;
+  mt_pthread_mutex_destroy(&ctx->impl.inf[MTL_PORT_P].tx_queues_mutex);
   dev_if_free_pad(&ctx->impl.inf[MTL_PORT_P]);
   rte_mempool_free(ctx->sys_tx_pool);
   for (int i = 0; i < UT_DEV_EAL_ARGV_MAX; i++) free(ctx->eal_argv[i]);
@@ -1129,7 +1172,6 @@ bool ut_dev_get_tx_queue_bps(ut_dev_ctx* ctx, uint64_t bytes_per_sec) {
   struct mt_txq_flow flow;
   struct mt_tx_queue* txq;
 
-  mt_pthread_mutex_init(&inf->tx_queues_mutex, NULL);
   memset(&flow, 0, sizeof(flow));
   flow.bytes_per_sec = bytes_per_sec;
   ut_active_ctx = ctx;
@@ -1137,7 +1179,6 @@ bool ut_dev_get_tx_queue_bps(ut_dev_ctx* ctx, uint64_t bytes_per_sec) {
   if (txq) txq->active = false;
   ctx->tx_queues_left_locked = pthread_mutex_trylock(&inf->tx_queues_mutex) != 0;
   mt_pthread_mutex_unlock(&inf->tx_queues_mutex);
-  mt_pthread_mutex_destroy(&inf->tx_queues_mutex);
   return txq != NULL;
 }
 
@@ -1184,6 +1225,10 @@ void ut_dev_fail_tm_commit(ut_dev_ctx* ctx, int error) {
   ctx->fail_tm_commit_error = error;
 }
 
+void ut_dev_fail_tm_shaper_update(ut_dev_ctx* ctx, int error) {
+  ctx->fail_tm_shaper_update_error = error;
+}
+
 int ut_dev_init_pacing(ut_dev_ctx* ctx) {
   ut_active_ctx = ctx;
   return dev_if_init_pacing(&ctx->impl.inf[MTL_PORT_P]);
@@ -1203,6 +1248,14 @@ int ut_dev_tm_call_count(const ut_dev_ctx* ctx) {
 
 int ut_dev_tm_commit_count(const ut_dev_ctx* ctx) {
   return ctx->tm_commit_count;
+}
+
+int ut_dev_tm_shaper_update_count(const ut_dev_ctx* ctx) {
+  return ctx->tm_shaper_update_count;
+}
+
+int ut_dev_tm_unlocked_shaper_updates(const ut_dev_ctx* ctx) {
+  return ctx->tm_unlocked_shaper_updates;
 }
 
 int ut_dev_tm_node_count(const ut_dev_ctx* ctx) {
@@ -1281,6 +1334,11 @@ int ut_dev_get_tx_queue(ut_dev_ctx* ctx, uint64_t bytes_per_sec, bool launch_tim
   ut_active_ctx = ctx;
   struct mt_tx_queue* q = mt_dev_get_tx_queue(&ctx->impl, MTL_PORT_P, &flow);
   return q ? (int)q->queue_id : -1;
+}
+
+int ut_dev_put_tx_queue(ut_dev_ctx* ctx, uint16_t queue) {
+  ut_active_ctx = ctx;
+  return mt_dev_put_tx_queue(&ctx->impl, &ctx->tx_queues[queue]);
 }
 
 int ut_dev_set_tx_bps(ut_dev_ctx* ctx, uint16_t queue, uint64_t bytes_per_sec) {

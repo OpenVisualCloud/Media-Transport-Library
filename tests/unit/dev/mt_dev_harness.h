@@ -190,7 +190,7 @@ void ut_dev_enable_rxtx_simd_512(ut_dev_ctx* ctx);
 
 /** An ice or iavf TM port P, and the user, asking for pacing. */
 void ut_dev_set_pacing_port(ut_dev_ctx* ctx, bool iavf, enum st21_tx_pacing_way pacing);
-/** The TX queue count of that port, up to 16; 0 or -EINVAL. */
+/** The TX queue count of that port, up to 65; 0 or -EINVAL. */
 int ut_dev_set_pacing_tx_queues(ut_dev_ctx* ctx, uint16_t nb_tx_q);
 void ut_dev_set_shared_txq(ut_dev_ctx* ctx);
 void ut_dev_set_user_flags(ut_dev_ctx* ctx, uint64_t flags);
@@ -217,12 +217,17 @@ void ut_dev_fail_tm_node_add(ut_dev_ctx* ctx, int error);
 void ut_dev_fail_tm_queue_node_add(ut_dev_ctx* ctx, int call, int error);
 /** Fails the next rte_tm_hierarchy_commit() with error, clearing as iavf does. */
 void ut_dev_fail_tm_commit(ut_dev_ctx* ctx, int error);
+/** Fails each rte_tm_node_shaper_update() with error, -ENOSYS for a PMD without it. */
+void ut_dev_fail_tm_shaper_update(ut_dev_ctx* ctx, int error);
 int ut_dev_init_pacing(ut_dev_ctx* ctx);
 enum st21_tx_pacing_way ut_dev_pacing_way(const ut_dev_ctx* ctx);
 int ut_dev_nb_tx_queues(void);
 /** Every rte_tm_* call, of any kind. */
 int ut_dev_tm_call_count(const ut_dev_ctx* ctx);
 int ut_dev_tm_commit_count(const ut_dev_ctx* ctx);
+int ut_dev_tm_shaper_update_count(const ut_dev_ctx* ctx);
+/** The shaper updates made while the tx_queues_mutex of port P was free. */
+int ut_dev_tm_unlocked_shaper_updates(const ut_dev_ctx* ctx);
 int ut_dev_tm_node_count(const ut_dev_ctx* ctx);
 struct ut_dev_tm_node ut_dev_tm_node_at(const ut_dev_ctx* ctx, int index);
 /** RTE_TM_SHAPER_PROFILE_ID_NONE, so the tests need no DPDK header. */
@@ -271,6 +276,8 @@ unsigned int ut_dev_sys_tx_pool_in_use(const ut_dev_ctx* ctx);
 void ut_dev_set_tx_queue_bps(ut_dev_ctx* ctx, uint16_t queue, uint64_t bps);
 /** Allocates a TX queue via mt_dev_get_tx_queue(); returns queue_id or -1. */
 int ut_dev_get_tx_queue(ut_dev_ctx* ctx, uint64_t bytes_per_sec, bool launch_time);
+/** mt_dev_put_tx_queue() of that queue of port P; returns its result. */
+int ut_dev_put_tx_queue(ut_dev_ctx* ctx, uint16_t queue);
 /** mt_dev_set_tx_bps() of that queue of port P; returns its result. */
 int ut_dev_set_tx_bps(ut_dev_ctx* ctx, uint16_t queue, uint64_t bytes_per_sec);
 void ut_dev_set_link_speed(ut_dev_ctx* ctx, uint32_t mbps);

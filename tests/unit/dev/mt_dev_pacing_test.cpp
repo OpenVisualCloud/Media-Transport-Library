@@ -17,14 +17,23 @@ class MtDevPacingTest : public testing::Test {
     ut_dev_destroy_ctx(ctx_);
   }
 
-  int CountQueueNodes(bool with_shaper) {
+  int CountQueueNodes(bool with_shaper, int nb_tx_q = ut_dev_nb_tx_queues()) {
     int count = 0;
     for (int i = 0; i < ut_dev_tm_node_count(ctx_); i++) {
       ut_dev_tm_node node = ut_dev_tm_node_at(ctx_, i);
-      if (node.node_id >= static_cast<uint32_t>(ut_dev_nb_tx_queues())) continue;
+      if (node.node_id >= static_cast<uint32_t>(nb_tx_q)) continue;
       if ((node.shaper_profile_id != ut_dev_tm_shaper_none()) == with_shaper) count++;
     }
     return count;
+  }
+
+  ut_dev_tm_node QueueNode(uint32_t queue) {
+    for (int i = 0; i < ut_dev_tm_node_count(ctx_); i++) {
+      ut_dev_tm_node node = ut_dev_tm_node_at(ctx_, i);
+      if (node.node_id == queue) return node;
+    }
+    ADD_FAILURE() << "no node of queue " << queue;
+    return ut_dev_tm_node{};
   }
 
   void ExpectQueuesClearedOnce() {
@@ -298,20 +307,19 @@ TEST_F(MtDevPacingTest, PfAutoRlFallbackFailsIfPortRestartFails) {
   EXPECT_EQ(ut_dev_tm_node_count(ctx_), 0);
 }
 
-/* ice gives a port 8 TX queues per TM queue group node, and the rl tree has one: a commit
- * leaves the port unable to start queue 8, so rl must not be tried at all. */
-TEST_F(MtDevPacingTest, PfAutoWithMoreThan8TxQueuesSelectsTscWithNoTmCall) {
+/* 8 queue groups of 8 queues each, as ice gives its levels 5 and 6 */
+TEST_F(MtDevPacingTest, PfAutoWithMoreThan64TxQueuesSelectsTscWithNoTmCall) {
   ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_AUTO);
-  ASSERT_EQ(ut_dev_set_pacing_tx_queues(ctx_, 9), 0);
+  ASSERT_EQ(ut_dev_set_pacing_tx_queues(ctx_, 65), 0);
   ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
   EXPECT_EQ(ut_dev_pacing_way(ctx_), ST21_TX_PACING_WAY_TSC);
   EXPECT_EQ(ut_dev_tm_call_count(ctx_), 0);
   EXPECT_EQ(ut_dev_event_count(ctx_), 0);
 }
 
-TEST_F(MtDevPacingTest, PfRlWithMoreThan8TxQueuesFailsWithNoTmCall) {
+TEST_F(MtDevPacingTest, PfRlWithMoreThan64TxQueuesFailsWithNoTmCall) {
   ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_RL);
-  ASSERT_EQ(ut_dev_set_pacing_tx_queues(ctx_, 9), 0);
+  ASSERT_EQ(ut_dev_set_pacing_tx_queues(ctx_, 65), 0);
   EXPECT_EQ(ut_dev_init_pacing(ctx_), -ENOTSUP);
   EXPECT_EQ(ut_dev_tm_call_count(ctx_), 0);
 }
@@ -321,6 +329,177 @@ TEST_F(MtDevPacingTest, PfAutoWith8TxQueuesSelectsRl) {
   ASSERT_EQ(ut_dev_set_pacing_tx_queues(ctx_, 8), 0);
   ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
   EXPECT_EQ(ut_dev_pacing_way(ctx_), ST21_TX_PACING_WAY_RL);
+}
+
+TEST_F(MtDevPacingTest, PfAutoWith64TxQueuesSelectsRl) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_AUTO);
+  ASSERT_EQ(ut_dev_set_pacing_tx_queues(ctx_, 64), 0);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  EXPECT_EQ(ut_dev_pacing_way(ctx_), ST21_TX_PACING_WAY_RL);
+  EXPECT_EQ(CountQueueNodes(true, 64) + CountQueueNodes(false, 64), 64);
+}
+
+TEST_F(MtDevPacingTest, PfRlWith16TxQueuesPutsEach8InTheirOwnGroup) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(ut_dev_set_pacing_tx_queues(ctx_, 16), 0);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  EXPECT_EQ(ut_dev_pacing_way(ctx_), ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(CountQueueNodes(true, 16) + CountQueueNodes(false, 16), 16);
+  EXPECT_EQ(QueueNode(7).parent_node_id, QueueNode(0).parent_node_id);
+  EXPECT_EQ(QueueNode(15).parent_node_id, QueueNode(8).parent_node_id);
+  EXPECT_NE(QueueNode(8).parent_node_id, QueueNode(0).parent_node_id);
+}
+
+/* the PMD restarts a started port at each commit, so init commits the whole tree once */
+TEST_F(MtDevPacingTest, PfRlInitCommitsEveryQueueNodeOnceWithNoShaper) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  EXPECT_EQ(ut_dev_tm_commit_count(ctx_), 1);
+  EXPECT_EQ(CountQueueNodes(false), ut_dev_nb_tx_queues());
+  for (int q = 0; q < ut_dev_nb_tx_queues(); q++) {
+    EXPECT_EQ(ut_dev_tx_queue_bps(ctx_, q), 0u);
+    EXPECT_EQ(ut_dev_tx_queue_rl_mapping(ctx_, q), -1);
+  }
+}
+
+/* an audio or ancillary manager queue with tsc pacing, or a rtcp queue */
+TEST_F(MtDevPacingTest, PfRlQueueTakenWithNoRateHasNoShaper) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  ASSERT_EQ(ut_dev_get_tx_queue(ctx_, 0, false), 0); /* the system queue */
+
+  ASSERT_EQ(ut_dev_get_tx_queue(ctx_, 0, false), 1);
+  EXPECT_EQ(QueueNode(1).shaper_profile_id, ut_dev_tm_shaper_none());
+  EXPECT_EQ(ut_dev_tx_queue_bps(ctx_, 1), 0u);
+}
+
+TEST_F(MtDevPacingTest, PfAutoRlAfterTscFallbackGivesLaterQueuesNoShaper) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_AUTO);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  ASSERT_EQ(ut_dev_pacing_way(ctx_), ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(ut_dev_get_tx_queue(ctx_, 0, false), 0);
+  ut_dev_fail_tm_shaper_update(ctx_, -EIO);
+  ASSERT_EQ(ut_dev_get_tx_queue(ctx_, 100000000u, false), 1);
+  ASSERT_EQ(ut_dev_pacing_way(ctx_), ST21_TX_PACING_WAY_TSC);
+  ut_dev_fail_tm_shaper_update(ctx_, 0);
+
+  ASSERT_EQ(ut_dev_get_tx_queue(ctx_, 100000000u, false), 2);
+  EXPECT_EQ(QueueNode(1).shaper_profile_id, ut_dev_tm_shaper_none());
+  EXPECT_EQ(QueueNode(2).shaper_profile_id, ut_dev_tm_shaper_none());
+  EXPECT_EQ(ut_dev_tx_queue_bps(ctx_, 2), 0u);
+}
+
+/* a DPDK without the shaper update keeps the rate at the release */
+TEST_F(MtDevPacingTest, PfRlQueueTakenWithNoRateDropsTheRateTheReleaseKept) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  ut_dev_fail_tm_shaper_update(ctx_, -ENOSYS);
+  ASSERT_EQ(ut_dev_get_tx_queue(ctx_, 100000000u, false), 0);
+  ASSERT_EQ(ut_dev_put_tx_queue(ctx_, 0), 0);
+  ASSERT_EQ(ut_dev_tx_queue_bps(ctx_, 0), 100000000u);
+
+  ASSERT_EQ(ut_dev_get_tx_queue(ctx_, 0, false), 0);
+  EXPECT_EQ(QueueNode(0).shaper_profile_id, ut_dev_tm_shaper_none());
+  EXPECT_EQ(ut_dev_tx_queue_bps(ctx_, 0), 0u);
+  EXPECT_EQ(ut_dev_tx_queue_rl_mapping(ctx_, 0), -1);
+}
+
+/* a session after the fallback to tsc paces its queue itself */
+TEST_F(MtDevPacingTest, PfAutoRlQueueTakenAfterTscFallbackDropsTheRateTheReleaseKept) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_AUTO);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  ASSERT_EQ(ut_dev_get_tx_queue(ctx_, 100000000u, false), 0);
+  ut_dev_fail_tm_shaper_update(ctx_, -EIO);
+  ASSERT_EQ(ut_dev_get_tx_queue(ctx_, 100000000u, false), 1);
+  ASSERT_EQ(ut_dev_pacing_way(ctx_), ST21_TX_PACING_WAY_TSC);
+  ASSERT_EQ(ut_dev_put_tx_queue(ctx_, 0), 0);
+  ASSERT_EQ(ut_dev_tx_queue_bps(ctx_, 0), 100000000u);
+  ut_dev_fail_tm_shaper_update(ctx_, 0);
+
+  ASSERT_EQ(ut_dev_get_tx_queue(ctx_, 100000000u, false), 0);
+  EXPECT_EQ(QueueNode(0).shaper_profile_id, ut_dev_tm_shaper_none());
+  EXPECT_EQ(ut_dev_tx_queue_bps(ctx_, 0), 0u);
+}
+
+TEST_F(MtDevPacingTest, PfRlReleasedQueueDropsItsShaperWithNoCommit) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  ASSERT_EQ(ut_dev_get_tx_queue(ctx_, 0, false), 0);
+  ASSERT_EQ(ut_dev_get_tx_queue(ctx_, 100000000u, false), 1);
+
+  ASSERT_EQ(ut_dev_put_tx_queue(ctx_, 1), 0);
+  EXPECT_EQ(QueueNode(1).shaper_profile_id, ut_dev_tm_shaper_none());
+  EXPECT_EQ(ut_dev_tx_queue_bps(ctx_, 1), 0u);
+  EXPECT_EQ(ut_dev_tx_queue_rl_mapping(ctx_, 1), -1);
+  EXPECT_EQ(ut_dev_tm_commit_count(ctx_), 1);
+}
+
+/* tv_attach() trains the rate on the control thread while other sessions take queues */
+TEST_F(MtDevPacingTest, PfRlSetTxBpsUpdatesTheShaperUnderTheTxQueuesMutex) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+
+  ASSERT_EQ(ut_dev_set_tx_bps(ctx_, 1, 100000000u), 0);
+  ASSERT_EQ(ut_dev_tm_shaper_update_count(ctx_), 1);
+  EXPECT_EQ(ut_dev_tm_unlocked_shaper_updates(ctx_), 0);
+}
+
+TEST_F(MtDevPacingTest, PfRlReleaseUpdatesTheShaperUnderTheTxQueuesMutex) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  ASSERT_EQ(ut_dev_get_tx_queue(ctx_, 100000000u, false), 0);
+
+  ASSERT_EQ(ut_dev_put_tx_queue(ctx_, 0), 0);
+  ASSERT_EQ(ut_dev_tm_shaper_update_count(ctx_), 2);
+  EXPECT_EQ(ut_dev_tm_unlocked_shaper_updates(ctx_), 0);
+}
+
+TEST_F(MtDevPacingTest, PfRlQueueRateOnStartedPortUpdatesTheShaperWithNoCommit) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  ASSERT_EQ(ut_dev_tm_commit_count(ctx_), 1);
+
+  ASSERT_TRUE(ut_dev_get_tx_queue_bps(ctx_, 100000000u));
+  EXPECT_EQ(ut_dev_tm_commit_count(ctx_), 1);
+  EXPECT_EQ(ut_dev_tm_shaper_update_count(ctx_), 1);
+  EXPECT_EQ(ut_dev_tx_queue_bps(ctx_, 0), 100000000u);
+  EXPECT_NE(QueueNode(0).shaper_profile_id, QueueNode(1).shaper_profile_id);
+  EXPECT_NE(ut_dev_tx_queue_rl_mapping(ctx_, 0), ut_dev_tx_queue_rl_mapping(ctx_, 1));
+  EXPECT_EQ(ut_dev_event_count(ctx_), 0);
+}
+
+/* a DPDK without the patch of the ice PMD has no shaper update */
+TEST_F(MtDevPacingTest, PfRlQueueRateWithoutShaperUpdateCommitsTheQueueNode) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  ut_dev_fail_tm_shaper_update(ctx_, -ENOSYS);
+
+  ASSERT_TRUE(ut_dev_get_tx_queue_bps(ctx_, 100000000u));
+  EXPECT_EQ(ut_dev_tm_commit_count(ctx_), 2);
+  EXPECT_EQ(ut_dev_tx_queue_bps(ctx_, 0), 100000000u);
+  EXPECT_NE(QueueNode(0).shaper_profile_id, QueueNode(1).shaper_profile_id);
+}
+
+TEST_F(MtDevPacingTest, IavfRlQueueRateCommitsWithNoShaperUpdate) {
+  ut_dev_set_pacing_port(ctx_, true, ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+
+  ASSERT_TRUE(ut_dev_get_tx_queue_bps(ctx_, 100000000u));
+  EXPECT_EQ(ut_dev_tm_commit_count(ctx_), 2);
+  EXPECT_EQ(ut_dev_tm_shaper_update_count(ctx_), 0);
+  EXPECT_EQ(ut_dev_tx_queue_bps(ctx_, 0), 100000000u);
+}
+
+TEST_F(MtDevPacingTest, PfAutoRlQueueNodeFailureWithTwoGroupsDropsEveryNode) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_AUTO);
+  ASSERT_EQ(ut_dev_set_pacing_tx_queues(ctx_, 16), 0);
+  ut_dev_fail_tm_queue_node_add(ctx_, 3, -EIO);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  EXPECT_EQ(ut_dev_pacing_way(ctx_), ST21_TX_PACING_WAY_TSC);
+  EXPECT_EQ(ut_dev_tm_commit_count(ctx_), 0);
+  EXPECT_EQ(ut_dev_tm_node_count(ctx_), 0);
+  ASSERT_EQ(ut_dev_event_count(ctx_), 1);
+  EXPECT_EQ(ut_dev_event_at(ctx_, 0), UT_DEV_EVENT_PORT_START);
 }
 
 TEST_F(MtDevPacingTest, IavfAutoWithMoreThan8TxQueuesSelectsRl) {

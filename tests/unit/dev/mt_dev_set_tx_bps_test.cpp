@@ -13,6 +13,7 @@ constexpr uint16_t kQueue = 0;
 constexpr uint64_t kFirstBytesPerSec = 100ull * 1000 * 1000;
 constexpr uint64_t kSecondBytesPerSec = 2 * kFirstBytesPerSec;
 constexpr int kCommitError = -EIO;
+constexpr int kShaperUpdateError = -EIO;
 
 }  // namespace
 
@@ -39,4 +40,13 @@ TEST_F(MtDevSetTxBpsTest, FailedCommitIsReturned) {
   ut_dev_fail_tm_commit(ctx_, kCommitError);
 
   EXPECT_EQ(ut_dev_set_tx_bps(ctx_, kQueue, kSecondBytesPerSec), kCommitError);
+}
+
+TEST_F(MtDevSetTxBpsTest, PfFailedShaperUpdateIsReturned) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  ut_dev_fail_tm_shaper_update(ctx_, kShaperUpdateError);
+
+  EXPECT_EQ(ut_dev_set_tx_bps(ctx_, kQueue, kFirstBytesPerSec), kShaperUpdateError);
+  EXPECT_EQ(ut_dev_tm_commit_count(ctx_), 1);
 }
