@@ -1,0 +1,127 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Dawid Wesierski <dawid.wesierski@intel.com>
+Date: Tue, 15 Dec 2026 18:50:37 +0000
+Subject: [PATCH] net/ice: update a TM node shaper on a running port
+
+The ice TM ops had no node_shaper_update, so the only way to change
+the rate of a TX queue was to delete its node, add it again and commit
+the hierarchy. ice_hierarchy_commit() stops and starts a started port
+for that, so each rate change of one queue stops the RX and TX queues
+of the whole port while the application polls them.
+
+Add node_shaper_update. It sets the shaper profile of the node, or
+none for RTE_TM_SHAPER_PROFILE_ID_NONE, and keeps the reference counts
+of the old and the new profile. When the hierarchy is committed and
+the node has its scheduler node, a queue node only while its queue
+runs, it programs the new rate at once with ice_set_node_rate(), an
+admin queue command that needs no port stop. Otherwise the node keeps
+the profile, which the next commit or queue start programs. It holds
+the scheduler lock around the rate, as ice_sched_set_q_bw_lmt() does,
+and logs a failed restore of the old rate.
+
+Signed-off-by: Dawid Wesierski <dawid.wesierski@intel.com>
+---
+ drivers/net/intel/ice/ice_tm.c | 74 ++++++++++++++++++++++++++++++++++
+ 1 file changed, 74 insertions(+)
+
+diff --git a/drivers/net/intel/ice/ice_tm.c b/drivers/net/intel/ice/ice_tm.c
+index 2e6ef9c264..aacea03ac8 100644
+--- a/drivers/net/intel/ice/ice_tm.c
++++ b/drivers/net/intel/ice/ice_tm.c
+@@ -33,6 +33,9 @@ static int ice_shaper_profile_add(struct rte_eth_dev *dev,
+ static int ice_shaper_profile_del(struct rte_eth_dev *dev,
+ 				   uint32_t shaper_profile_id,
+ 				   struct rte_tm_error *error);
++static int ice_node_shaper_update(struct rte_eth_dev *dev, uint32_t node_id,
++				  uint32_t shaper_profile_id,
++				  struct rte_tm_error *error);
+ 
+ const struct rte_tm_ops ice_tm_ops = {
+ 	.shaper_profile_add = ice_shaper_profile_add,
+@@ -41,6 +44,7 @@ const struct rte_tm_ops ice_tm_ops = {
+ 	.node_delete = ice_tm_node_delete,
+ 	.node_type_get = ice_node_type_get,
+ 	.node_query = ice_node_query,
++	.node_shaper_update = ice_node_shaper_update,
+ 	.hierarchy_commit = ice_hierarchy_commit,
+ };
+ 
+@@ -652,6 +656,76 @@ static int ice_set_node_rate(struct ice_hw *hw,
+ 	return 0;
+ }
+ 
++/* A queue node has its scheduler node only while its queue runs. */
++static bool
++ice_tm_node_in_hw(struct rte_eth_dev *dev, const struct ice_pf *pf,
++		  const struct ice_tm_node *tm_node)
++{
++	if (!pf->tm_conf.committed || tm_node->sched_node == NULL)
++		return false;
++	if (tm_node->level != ice_get_leaf_level(pf))
++		return true;
++	return dev->data->tx_queue_state[tm_node->id] == RTE_ETH_QUEUE_STATE_STARTED;
++}
++
++static int
++ice_node_shaper_update(struct rte_eth_dev *dev, uint32_t node_id,
++		       uint32_t shaper_profile_id, struct rte_tm_error *error)
++{
++	struct ice_pf *pf = ICE_DEV_PRIVATE_TO_PF(dev->data->dev_private);
++	struct ice_hw *hw = ICE_DEV_PRIVATE_TO_HW(dev->data->dev_private);
++	struct ice_tm_shaper_profile *shaper_profile = NULL;
++	struct ice_tm_shaper_profile *old_profile;
++	struct ice_tm_node *tm_node;
++	int ret;
++
++	if (!error)
++		return -EINVAL;
++
++	tm_node = find_node(pf->tm_conf.root, node_id);
++	if (!tm_node) {
++		error->type = RTE_TM_ERROR_TYPE_NODE_ID;
++		error->message = "no such node";
++		return -EINVAL;
++	}
++
++	if (shaper_profile_id != RTE_TM_SHAPER_PROFILE_ID_NONE) {
++		shaper_profile = ice_shaper_profile_search(dev, shaper_profile_id);
++		if (!shaper_profile) {
++			error->type = RTE_TM_ERROR_TYPE_SHAPER_PROFILE_ID;
++			error->message = "shaper profile does not exist";
++			return -EINVAL;
++		}
++	}
++
++	old_profile = tm_node->shaper_profile;
++	tm_node->shaper_profile = shaper_profile;
++	if (ice_tm_node_in_hw(dev, pf, tm_node)) {
++		ice_acquire_lock(&hw->port_info->sched_lock);
++		ret = ice_set_node_rate(hw, tm_node, tm_node->sched_node);
++		if (ret != 0) {
++			tm_node->shaper_profile = old_profile;
++			if (ice_set_node_rate(hw, tm_node, tm_node->sched_node) != 0)
++				PMD_DRV_LOG(ERR, "restore the old rate of node %u failed",
++					    node_id);
++		}
++		ice_release_lock(&hw->port_info->sched_lock);
++		if (ret != 0) {
++			error->type = RTE_TM_ERROR_TYPE_UNSPECIFIED;
++			error->message = "failed to set the node rate";
++			return -EIO;
++		}
++	}
++
++	if (old_profile != NULL)
++		old_profile->reference_count--;
++	if (shaper_profile != NULL)
++		shaper_profile->reference_count++;
++	tm_node->params.shaper_profile_id = shaper_profile_id;
++
++	return 0;
++}
++
+ static int ice_cfg_hw_node(struct ice_hw *hw,
+ 			   struct ice_tm_node *tm_node,
+ 			   struct ice_sched_node *sched_node)
+-- 
+2.43.0
