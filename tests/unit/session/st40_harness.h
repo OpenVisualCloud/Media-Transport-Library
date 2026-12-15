@@ -124,6 +124,10 @@ int ut40_ops_check(enum st40_type type, uint32_t flags);
 /* rx_ancillary_ops_check() on valid two-port RTP-level ops with the IPs of `src`. */
 int ut40_ops_check_source(const struct st_rx_source_info* src);
 
+/* st40_rx_update_source() on the session; its queues and groups are those of
+ * common/ut_rx_wire.h. */
+int ut40_update_source(ut_test_ctx* ctx, struct st_rx_source_info* src);
+
 /* Enable the HW RX-timestamp offload path on `port`: registers the DPDK
  * dynfield, installs an identity-mapped PTP correction, and sets
  * MT_IF_FEATURE_RX_OFFLOAD_TIMESTAMP so mt_mbuf_time_stamp() reads the

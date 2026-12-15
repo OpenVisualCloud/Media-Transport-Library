@@ -10,7 +10,22 @@
 
 #undef MTL_HAS_USDT
 #include "common/ut_common.h"
+#include "common/ut_rx_wire.h"
+/* The session gets the queue and the group of the port's wire, without a NIC. */
+#define mt_rxq_get ut30_rxq_get
+#define mt_rxq_put ut30_rxq_put
+#define mt_mcast_join ut30_mcast_join
+#define mt_mcast_leave ut30_mcast_leave
+#include "datapath/mt_queue.h"
+static uint16_t ut30_rxq_burst(struct mt_rxq_entry* entry, struct rte_mbuf** rx_pkts,
+                               const uint16_t nb_pkts);
+#define mt_rxq_burst ut30_rxq_burst
 #include "st2110/st_rx_audio_session.c"
+#undef mt_rxq_get
+#undef mt_rxq_put
+#undef mt_rxq_burst
+#undef mt_mcast_join
+#undef mt_mcast_leave
 
 /* ── tuning constants ─────────────────────────────────────────────────── */
 
@@ -109,6 +124,7 @@ int ut30_init(void) {
 ut30_test_ctx* ut30_ctx_create(int num_port) {
   ut30_test_ctx* ctx = calloc(1, sizeof(*ctx));
   if (!ctx) return NULL;
+  ut_rxw_reset();
 
   ctx->impl.type = MT_HANDLE_MAIN;
   ctx->impl.tsc_hz = rte_get_tsc_hz();
@@ -186,8 +202,42 @@ ut30_test_ctx* ut30_ctx_create(int num_port) {
   return ctx;
 }
 
+struct mt_rxq_entry* ut30_rxq_get(struct mtl_main_impl* impl, enum mtl_port port,
+                                  struct mt_rxq_flow* flow) {
+  (void)impl;
+  (void)flow;
+  return ut_rxw_get(port);
+}
+
+int ut30_rxq_put(struct mt_rxq_entry* entry) {
+  ut_rxw_put(entry);
+  return 0;
+}
+
+static uint16_t ut30_rxq_burst(struct mt_rxq_entry* entry, struct rte_mbuf** rx_pkts,
+                               const uint16_t nb_pkts) {
+  uint16_t rx = 0;
+  ut_rxw_burst(entry, rx_pkts, nb_pkts, &rx);
+  return rx;
+}
+
+int ut30_mcast_join(struct mtl_main_impl* impl, uint32_t group_addr, uint32_t source_addr,
+                    enum mtl_port port) {
+  (void)impl;
+  (void)source_addr;
+  return ut_rxw_join(group_addr, port);
+}
+
+int ut30_mcast_leave(struct mtl_main_impl* impl, uint32_t group_addr,
+                     uint32_t source_addr, enum mtl_port port) {
+  (void)impl;
+  (void)source_addr;
+  return ut_rxw_leave(group_addr, port);
+}
+
 void ut30_ctx_destroy(ut30_test_ctx* ctx) {
   if (!ctx) return;
+  ut_rxw_reset();
   free(ctx->bitmap_storage);
   free(ctx);
 }
@@ -479,6 +529,28 @@ void ut30_feed_full_frame(ut30_test_ctx* ctx, uint16_t seq_start, uint32_t ts_st
   for (int i = 0; i < pkts; i++) {
     ut30_feed_pkt(ctx, (uint16_t)(seq_start + i), ts_start + (uint32_t)i * spp, port);
   }
+}
+
+/* the handle of the session, on the manager of scheduler 0 */
+static struct st_rx_audio_session_handle_impl ut30_handle(ut30_test_ctx* ctx) {
+  struct mtl_sch_impl* sch = mt_sch_instance(&ctx->impl, 0);
+  struct st_rx_audio_session_handle_impl handle = {
+      .parent = &ctx->impl,
+      .type = MT_HANDLE_RX_AUDIO,
+      .sch = sch,
+      .impl = &ctx->session,
+  };
+
+  sch->rx_a_mgr.parent = &ctx->impl;
+  rte_spinlock_init(&sch->rx_a_mgr.mutex[ctx->session.idx]);
+  sch->rx_a_mgr.sessions[ctx->session.idx] = &ctx->session;
+  return handle;
+}
+
+int ut30_update_source(ut30_test_ctx* ctx, struct st_rx_source_info* src) {
+  struct st_rx_audio_session_handle_impl handle = ut30_handle(ctx);
+
+  return st30_rx_update_source(&handle, src);
 }
 
 void ut30_invoke_rx_audio_session_stat(ut30_test_ctx* ctx) {

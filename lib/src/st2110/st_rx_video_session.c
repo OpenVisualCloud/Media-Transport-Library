@@ -1008,6 +1008,7 @@ static int rv_uinit_mcast(struct mtl_main_impl* impl,
     port = mt_port_logic2phy(s->port_maps, i);
     mt_mcast_leave(impl, mt_ip_to_u32(ops->ip_addr[i]),
                    mt_ip_to_u32(ops->mcast_sip_addr[i]), port);
+    s->mcast_joined[i] = false;
   }
 
   return 0;

@@ -199,6 +199,10 @@ void ut30_bump_slot_get_frame_fail(ut30_test_ctx* ctx, uint64_t n);
 /* rx_audio_ops_check() on valid two-port frame-level ops with the IPs of `src`. */
 int ut30_ops_check_source(const struct st_rx_source_info* src);
 
+/* st30_rx_update_source() on the session; its queues, flows and groups are those of
+ * common/ut_rx_wire.h. */
+int ut30_update_source(ut30_test_ctx* ctx, struct st_rx_source_info* src);
+
 #ifdef __cplusplus
 }
 #endif

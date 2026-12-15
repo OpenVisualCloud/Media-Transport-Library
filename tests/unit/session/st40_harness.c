@@ -18,7 +18,18 @@
  */
 #undef MTL_HAS_USDT
 #include "common/ut_common.h"
+#include "common/ut_rx_wire.h"
+/* The session gets the queue and the group of the port's wire, without a NIC. */
+#define mt_rxq_get ut40_rxq_get
+#define mt_rxq_put ut40_rxq_put
+#define mt_mcast_join ut40_mcast_join
+#define mt_mcast_leave ut40_mcast_leave
+#include "datapath/mt_queue.h"
 #include "st2110/st_rx_ancillary_session.c"
+#undef mt_rxq_get
+#undef mt_rxq_put
+#undef mt_mcast_join
+#undef mt_mcast_leave
 
 _Static_assert(
     __builtin_types_compatible_p(typeof(((struct st_rx_anc_frame_slot*)0)->state),
@@ -96,6 +107,7 @@ int ut40_ops_check_zero_init_with_rtp_callback(void) {
 ut_test_ctx* ut40_ctx_create(int num_port) {
   ut_test_ctx* ctx = calloc(1, sizeof(*ctx));
   if (!ctx) return NULL;
+  ut_rxw_reset();
 
   mt_stat_u64_init(&ctx->session.stat_time);
 
@@ -136,7 +148,34 @@ ut_test_ctx* ut40_ctx_create(int num_port) {
 }
 
 void ut40_ctx_destroy(ut_test_ctx* ctx) {
+  ut_rxw_reset();
   free(ctx);
+}
+
+struct mt_rxq_entry* ut40_rxq_get(struct mtl_main_impl* impl, enum mtl_port port,
+                                  struct mt_rxq_flow* flow) {
+  (void)impl;
+  (void)flow;
+  return ut_rxw_get(port);
+}
+
+int ut40_rxq_put(struct mt_rxq_entry* entry) {
+  ut_rxw_put(entry);
+  return 0;
+}
+
+int ut40_mcast_join(struct mtl_main_impl* impl, uint32_t group_addr, uint32_t source_addr,
+                    enum mtl_port port) {
+  (void)impl;
+  (void)source_addr;
+  return ut_rxw_join(group_addr, port);
+}
+
+int ut40_mcast_leave(struct mtl_main_impl* impl, uint32_t group_addr,
+                     uint32_t source_addr, enum mtl_port port) {
+  (void)impl;
+  (void)source_addr;
+  return ut_rxw_leave(group_addr, port);
 }
 
 void ut40_drain_ring(void) {
@@ -802,4 +841,21 @@ int ut40_ops_check_source(const struct st_rx_source_info* src) {
   ops.num_port = 2;
   memcpy(ops.ip_addr, src->ip_addr, sizeof(ops.ip_addr));
   return rx_ancillary_ops_check(&ops);
+}
+
+int ut40_update_source(ut_test_ctx* ctx, struct st_rx_source_info* src) {
+  struct mtl_sch_impl* sch = mt_sch_instance(&ctx->impl, 0);
+  struct st_rx_ancillary_session_handle_impl handle = {
+      .parent = &ctx->impl,
+      .type = MT_HANDLE_RX_ANC,
+      .sch = sch,
+      .impl = &ctx->session,
+  };
+
+  /* the ports and the manager slot the create gives the session */
+  for (int i = 0; i < ctx->session.ops.num_port; i++) ctx->session.port_maps[i] = i;
+  sch->rx_anc_mgr.parent = &ctx->impl;
+  rte_spinlock_init(&sch->rx_anc_mgr.mutex[ctx->session.idx]);
+  sch->rx_anc_mgr.sessions[ctx->session.idx] = &ctx->session;
+  return st40_rx_update_source(&handle, src);
 }

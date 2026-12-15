@@ -424,6 +424,10 @@ void ut20_session_detach(ut20_test_ctx* ctx);
 int ut20_ops_check_source(const struct st_rx_source_info* src);
 int ut20_st22_ops_check_source(const struct st_rx_source_info* src);
 
+/* st20_rx_update_source() of the session on scheduler 0; its queues, flows and groups
+ * are those of common/ut_rx_wire.h. */
+int ut20_update_source(ut20_test_ctx* ctx, struct st_rx_source_info* src);
+
 /* ── own-callback rules ───────────────────────────────────────────────── */
 
 /* Sessions 0 and 1 of scheduler 0, each on a fake RX queue that

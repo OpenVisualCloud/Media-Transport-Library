@@ -24,6 +24,7 @@
 #undef MTL_HAS_USDT
 #include "common/ut_common.h"
 #include "common/ut_fault.h"
+#include "common/ut_rx_wire.h"
 /* Fake DMA engine: the dmadev-backed mt_dma_* are shadowed so the RX DMA path runs
  * without a device, and the harness' 40-byte payloads are DMA-sized. */
 #define mt_dma_copy ut20_dma_copy
@@ -41,6 +42,8 @@ static struct mtl_dma_lender_dev* ut20_dma_request_dev(struct mtl_main_impl* imp
 /* rv_attach()'s rx queues are fakes, so a session attaches without a NIC. */
 #define mt_rxq_get ut20_rxq_get
 #define mt_rxq_put ut20_rxq_put
+#define mt_mcast_join ut20_mcast_join
+#define mt_mcast_leave ut20_mcast_leave
 #include "st2110/st_rx_video_session.h"
 #undef ST_RX_VIDEO_DMA_MIN_SIZE
 #define ST_RX_VIDEO_DMA_MIN_SIZE 0
@@ -113,6 +116,8 @@ static uint16_t ut20_rxq_burst(struct mt_rxq_entry* entry, struct rte_mbuf** rx_
 #undef mt_dma_request_dev
 #undef mt_rxq_get
 #undef mt_rxq_put
+#undef mt_mcast_join
+#undef mt_mcast_leave
 /* Also compiled in, not just linked from libmtl: -DMTL_HAS_ASAN is scoped to the
  * lib target, so libmtl's mt_rte_zmalloc_socket() is the backtrace-tracking one
  * whose list head only mtl_init() ever initialises. Compiling rv_tp_init() here
@@ -377,6 +382,7 @@ ut20_test_ctx* ut20_ctx_create_geom(int num_port, int pkts_per_frame) {
   if (pkts_per_frame < 1 || pkts_per_frame > UT20_MAX_HEIGHT) return NULL;
   ut20_test_ctx* ctx = calloc(1, sizeof(*ctx));
   if (!ctx) return NULL;
+  ut_rxw_reset();
 
   const int height = pkts_per_frame;
   const size_t frame_size = (size_t)UT20_LINESIZE * (size_t)height;
@@ -460,6 +466,7 @@ ut20_test_ctx* ut20_ctx_create_geom(int num_port, int pkts_per_frame) {
 
 void ut20_ctx_destroy(ut20_test_ctx* ctx) {
   if (!ctx) return;
+  ut_rxw_reset();
   /* ASan is preloaded in this suite, so the tp allocation must be released. */
   if (ctx->rv_attached)
     rv_uinit(&ctx->impl, &ctx->session);
@@ -1432,6 +1439,22 @@ int ut20_st22_ops_check_source(const struct st_rx_source_info* src) {
   return rv_st22_ops_check(&ops);
 }
 
+int ut20_update_source(ut20_test_ctx* ctx, struct st_rx_source_info* src) {
+  struct mtl_sch_impl* sch = mt_sch_instance(&ctx->impl, 0);
+  struct st_rx_video_sessions_mgr* mgr = &sch->rx_video_mgr;
+  struct st_rx_video_session_handle_impl handle = {
+      .parent = &ctx->impl,
+      .type = MT_HANDLE_RX_VIDEO,
+      .sch = sch,
+      .impl = &ctx->session,
+  };
+
+  mgr->parent = &ctx->impl;
+  rte_spinlock_init(&mgr->mutex[ctx->session.idx]);
+  mgr->sessions[ctx->session.idx] = &ctx->session;
+  return st20_rx_update_source(&handle, src);
+}
+
 /* ── own-callback rules: sessions polled by the RX tasklet ────────────── */
 
 #define UT20_CB_SESSIONS 2
@@ -1478,6 +1501,8 @@ static struct ut20_cb_ctx* ut20_cb_live;
 
 static uint16_t ut20_rxq_burst(struct mt_rxq_entry* entry, struct rte_mbuf** rx_pkts,
                                const uint16_t nb_pkts) {
+  uint16_t rx;
+  if (ut_rxw_burst(entry, rx_pkts, nb_pkts, &rx)) return rx;
   if (!ut20_cb_live || entry < &ut20_cb_live->queues[0].entry ||
       entry > &ut20_cb_live->queues[UT20_CB_SESSIONS - 1].entry) {
     struct ut20_rxq* tq = (struct ut20_rxq*)entry;
@@ -1487,8 +1512,6 @@ static uint16_t ut20_rxq_burst(struct mt_rxq_entry* entry, struct rte_mbuf** rx_
   struct ut20_cb_queue* q = (struct ut20_cb_queue*)entry;
   struct ut20_cb_ctx* ctx = q->ctx;
 
-  (void)rx_pkts;
-  (void)nb_pkts;
   q->polls++;
   if (q->idx != ctx->hook_idx) return 0;
   if (ctx->hook_fn) ctx->hook_ret = ctx->hook_fn(ctx->hook_arg);
@@ -1499,22 +1522,36 @@ static uint16_t ut20_rxq_burst(struct mt_rxq_entry* entry, struct rte_mbuf** rx_
   return 0;
 }
 
-/* rv_attach() of the other tests gets one fake queue */
+/* the other tests get the queue of the port's wire */
 struct mt_rxq_entry* ut20_rxq_get(struct mtl_main_impl* impl, enum mtl_port port,
                                   struct mt_rxq_flow* flow) {
-  static struct ut20_rxq empty;
-  (void)port;
   (void)flow;
   if (ut_fault_hit()) return NULL;
   /* only session 0 updates its source */
   if (ut20_cb_live && impl == &ut20_cb_live->impl) return &ut20_cb_live->queues[0].entry;
-  ut_res_take(UT_RES_RXQ, &empty.entry);
-  return &empty.entry;
+  struct mt_rxq_entry* entry = ut_rxw_get(port);
+  ut_res_take(UT_RES_RXQ, entry);
+  return entry;
 }
 
 int ut20_rxq_put(struct mt_rxq_entry* entry) {
   ut_res_give(UT_RES_RXQ, entry);
+  ut_rxw_put(entry);
   return 0;
+}
+
+int ut20_mcast_join(struct mtl_main_impl* impl, uint32_t group_addr, uint32_t source_addr,
+                    enum mtl_port port) {
+  (void)impl;
+  (void)source_addr;
+  return ut_rxw_join(group_addr, port);
+}
+
+int ut20_mcast_leave(struct mtl_main_impl* impl, uint32_t group_addr,
+                     uint32_t source_addr, enum mtl_port port) {
+  (void)impl;
+  (void)source_addr;
+  return ut_rxw_leave(group_addr, port);
 }
 
 static struct st_rx_video_sessions_mgr* ut20_cb_mgr(struct ut20_cb_ctx* ctx) {
