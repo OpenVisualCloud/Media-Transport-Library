@@ -173,6 +173,11 @@ void ut_txa30_pipe_last_dmac(const ut_txa30_ctx* ctx, int leg, uint8_t mac[6]);
  * from ut_txa30_pipe_mark() */
 void ut_txa30_pipe_expect_dip(ut_txa30_ctx* ctx, uint32_t dip);
 uint64_t ut_txa30_pipe_to_other_dip(const ut_txa30_ctx* ctx, int leg);
+/* the pkts the leg's ring took whose RTP sequence did not follow the one before */
+int ut_txa30_pipe_seq_breaks(const ut_txa30_ctx* ctx, int leg);
+/* the RTP timestamp tx_audio_session_rtp_update_packet() gives an app RTP pkt of the pipe
+ * session whose timestamp is app_tmstamp, as the RTP level path without a chain does */
+uint32_t ut_txa30_pipe_rtp_timestamp(ut_txa30_ctx* ctx, uint32_t app_tmstamp);
 /* The handle of the pipe session on scheduler 0, as a pipeline's transport. Each port
  * is at 192.168.0.1/24 without a gateway, so a group resolves and a WAN address fails. */
 st30_tx_handle ut_txa30_pipe_handle(ut_txa30_ctx* ctx);

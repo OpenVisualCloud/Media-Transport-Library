@@ -87,6 +87,9 @@ struct ut_txa30_ctx {
   bool arp_wait_reply;
   int arp_waits;
   int arp_waits_locked;
+  bool pipe_seq_seen[MTL_SESSION_PORT_MAX];
+  uint16_t pipe_last_seq[MTL_SESSION_PORT_MAX];
+  int pipe_seq_breaks[MTL_SESSION_PORT_MAX];
   struct st_tx_audio_session_handle_impl pipe_handle;
 
   bool attach_probe;
@@ -227,15 +230,28 @@ static struct mt_txq_entry* ut_txa30_txq_get(struct mtl_main_impl* impl,
   return mt_txq_get(impl, port, flow);
 }
 
-/* the destination of a session pkt */
+/* the destination and RTP sequence of a session pkt: one mbuf, or the header one chained
+ * to the RTP one */
 static void ut_txa30_pipe_record(struct ut_txa30_ctx* ctx, size_t leg,
                                  struct rte_mbuf* m) {
+  struct st_rfc3550_rtp_hdr* rtp = NULL;
+
   if (m->data_len < sizeof(struct mt_udp_hdr)) return;
   ctx->pipe_last_dip[leg] = rte_pktmbuf_mtod(m, struct mt_udp_hdr*)->ipv4.dst_addr;
   ctx->pipe_last_dmac[leg] =
       *mt_eth_d_addr(&rte_pktmbuf_mtod(m, struct mt_udp_hdr*)->eth);
   if (ntohl(ctx->pipe_last_dip[leg]) != ctx->pipe_expect_dip)
     ctx->pipe_to_other_dip[leg]++;
+  if (m->data_len >= sizeof(struct st_rfc3550_audio_hdr))
+    rtp = &rte_pktmbuf_mtod(m, struct st_rfc3550_audio_hdr*)->rtp;
+  else if (m->next)
+    rtp = rte_pktmbuf_mtod(m->next, struct st_rfc3550_rtp_hdr*);
+  if (!rtp) return;
+  uint16_t seq = ntohs(rtp->seq_number);
+  if (ctx->pipe_seq_seen[leg] && seq != (uint16_t)(ctx->pipe_last_seq[leg] + 1))
+    ctx->pipe_seq_breaks[leg]++;
+  ctx->pipe_seq_seen[leg] = true;
+  ctx->pipe_last_seq[leg] = seq;
 }
 
 static uint16_t ut_txa30_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf** tx_pkts,
@@ -830,6 +846,30 @@ void ut_txa30_pipe_expect_dip(ut_txa30_ctx* ctx, uint32_t dip) {
 
 uint64_t ut_txa30_pipe_to_other_dip(const ut_txa30_ctx* ctx, int leg) {
   return ctx->pipe_to_other_dip[leg];
+}
+
+int ut_txa30_pipe_seq_breaks(const ut_txa30_ctx* ctx, int leg) {
+  return ctx->pipe_seq_breaks[leg];
+}
+
+uint32_t ut_txa30_pipe_rtp_timestamp(ut_txa30_ctx* ctx, uint32_t app_tmstamp) {
+  struct st_tx_audio_session_impl* s = &ctx->session;
+  struct rte_mbuf* pkt = rte_pktmbuf_alloc(s->mbuf_mempool_hdr[MTL_SESSION_PORT_P]);
+  uint32_t tmstamp = 0;
+
+  if (!pkt) return 0;
+  char* data = rte_pktmbuf_append(
+      pkt, sizeof(struct mt_udp_hdr) + sizeof(struct st_rfc3550_rtp_hdr));
+  if (data) {
+    struct st_rfc3550_rtp_hdr* rtp =
+        (struct st_rfc3550_rtp_hdr*)(data + sizeof(struct mt_udp_hdr));
+    memset(rtp, 0, sizeof(*rtp));
+    rtp->tmstamp = htonl(app_tmstamp);
+    tx_audio_session_rtp_update_packet(s, pkt);
+    tmstamp = ntohl(rtp->tmstamp);
+  }
+  rte_pktmbuf_free(pkt);
+  return tmstamp;
 }
 
 st30_tx_handle ut_txa30_pipe_handle(ut_txa30_ctx* ctx) {

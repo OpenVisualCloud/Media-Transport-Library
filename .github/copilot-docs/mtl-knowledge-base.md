@@ -1705,6 +1705,7 @@ The redundant error guards of video and audio leave a detached port out, and an 
 ### TX Destination Update (`*_tx_update_destination`)
 Each call finds the eth header of every port first (`tv_init_eth_hdr()`, `tx_audio_session_init_eth_hdr()`, `tx_ancillary_session_init_eth_hdr()`: the destination MAC, by ARP for a unicast address) and changes the destinations only when it found each one, so a call that fails at one port leaves every destination as it was.
 It looks them up without the session lock (`tv_dst_eth()`, `tx_audio_session_dst_eth()`, `tx_ancillary_session_dst_eth()`), then takes the lock to apply them: the tasklets skip a session whose lock is held, so an ARP wait under it, up to `arp_timeout_s`, would silence both ports.
+An update of an st30 session keeps `st30_seq_id` and `st30_rtp_time`, so the RTP sequence of a port does not break when another port changes; only the attach sets them.
 
 ### Audio/Ancillary/Fast-Metadata Sessions
 Same lifecycle pattern as video, simplified:

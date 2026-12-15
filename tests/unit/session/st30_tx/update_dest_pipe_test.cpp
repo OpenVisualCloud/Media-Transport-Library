@@ -3,7 +3,8 @@
  *
  * st30_tx_update_destination() on the production audio session and its transmitter,
  * 1 ms pkts in 10-pkt frames on two ports: the destinations of a call change together,
- * each port to the MAC of its own, and the ARP lookup runs without the session lock.
+ * each port to the MAC of its own, the ARP lookup runs without the session lock, and the
+ * other port keeps its RTP sequence.
  */
 
 #include <gtest/gtest.h>
@@ -37,15 +38,17 @@ constexpr uint8_t kNoRoute[MTL_IP_ADDR_LEN] = {10, 0, 0, 1};
 constexpr uint8_t kUnicast[MTL_IP_ADDR_LEN] = {192, 168, 0, 2};
 constexpr uint64_t kArpNs = 3 * kFrameNs;
 
-class St30TxUpdateDestPipeTest : public ::testing::TestWithParam<ut_txa30_pipe_pacing> {
+class St30TxUpdateDestPipeBase : public ::testing::Test {
  protected:
   void SetUp() override {
     ASSERT_EQ(ut_txa30_init(), 0);
     ctx_ = ut_txa30_create();
     ASSERT_NE(ctx_, nullptr);
+  }
+  void Start(enum ut_txa30_pipe_pacing pacing) {
     ut_txa30_pipe_case c = {};
     c.ptime = ST30_PTIME_1MS;
-    c.pacing = GetParam();
+    c.pacing = pacing;
     c.num_port = 2;
     c.ring_mode = UT_TXR_FREE_ON_CLEANUP;
     c.free_thresh = 32;
@@ -69,6 +72,16 @@ class St30TxUpdateDestPipeTest : public ::testing::TestWithParam<ut_txa30_pipe_p
     ut_txa30_pipe_run(ctx_, kRunNs, kStepNs);
   }
   ut_txa30_ctx* ctx_ = nullptr;
+};
+
+class St30TxUpdateDestPipeTest
+    : public St30TxUpdateDestPipeBase,
+      public ::testing::WithParamInterface<ut_txa30_pipe_pacing> {
+ protected:
+  void SetUp() override {
+    St30TxUpdateDestPipeBase::SetUp();
+    Start(GetParam());
+  }
 };
 
 /* the destinations of a call change together: one that fails at R leaves P as it was */
@@ -128,5 +141,43 @@ INSTANTIATE_TEST_SUITE_P(Pacing, St30TxUpdateDestPipeTest,
                                return "Rl";
                            }
                          });
+
+/* TSC pacing: each pkt reaches the NIC ring at its time and in sequence */
+class St30TxUpdateDestSeqTest : public St30TxUpdateDestPipeBase {
+ protected:
+  void SetUp() override {
+    St30TxUpdateDestPipeBase::SetUp();
+    Start(UT_TXA30_PIPE_TSC_SHARED);
+  }
+};
+
+TEST_F(St30TxUpdateDestSeqTest, SeqIsContinuousWithoutAnUpdate) {
+  Run();
+  Run();
+
+  EXPECT_EQ(ut_txa30_pipe_seq_breaks(ctx_, kP), 0);
+  EXPECT_EQ(ut_txa30_pipe_seq_breaks(ctx_, kR), 0);
+}
+
+TEST_F(St30TxUpdateDestSeqTest, NewDestinationOfOnePortKeepsTheRtpSequenceOfTheOther) {
+  Run();
+  int before = ut_txa30_pipe_seq_breaks(ctx_, kP);
+  ASSERT_EQ(Update(kNewGroup), 0);
+
+  Run();
+
+  EXPECT_GE(ut_txa30_pipe_accepted(ctx_, kP), kRunPkts - 1);
+  EXPECT_EQ(ut_txa30_pipe_seq_breaks(ctx_, kP) - before, 0);
+}
+
+/* RTP level: the app pkts of one timestamp keep the RTP timestamp of the first */
+TEST_F(St30TxUpdateDestSeqTest, NewDestinationOfOnePortKeepsTheRtpTimestamp) {
+  constexpr uint32_t kAppTimestamp = 0x1234;
+  Run();
+  uint32_t first = ut_txa30_pipe_rtp_timestamp(ctx_, kAppTimestamp);
+  ASSERT_EQ(Update(kNewGroup), 0);
+
+  EXPECT_EQ(ut_txa30_pipe_rtp_timestamp(ctx_, kAppTimestamp), first);
+}
 
 }  // namespace
