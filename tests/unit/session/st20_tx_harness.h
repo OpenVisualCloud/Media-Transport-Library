@@ -429,6 +429,9 @@ void ut_txv_set_link_down(ut_txv_ctx* ctx, int port, bool down);
 /* each leg gets an rtcp_tx whose mt_rtcp_tx_buffer_reset() calls are counted */
 void ut_txv_set_rtcp_legs(ut_txv_ctx* ctx);
 int ut_txv_rtcp_resets(const ut_txv_ctx* ctx, int leg);
+/* the RTCP buffer of leg keeps a pkt of the frame the pipe session builds, a count on it
+ * that the next reset of the buffer frees; -EINVAL if no chain frame is in build */
+int ut_txv_pipe_rtcp_keep(ut_txv_ctx* ctx, int leg);
 /* tv_link_resync(), the start over of the builder after a port lost its link */
 void ut_txv_link_resync(ut_txv_ctx* ctx);
 /* recovery of leg pending, cleared as the transmitter would on handling it */
@@ -936,16 +939,83 @@ void ut_txv_pipe_last_dmac(const ut_txv_ctx* ctx, int leg, uint8_t mac[6]);
 /* from now and each mark on, the pkts the leg's ring took to another destination IP */
 void ut_txv_pipe_expect_dip(ut_txv_ctx* ctx, int leg, uint32_t dip);
 uint64_t ut_txv_pipe_to_other_dip(const ut_txv_ctx* ctx, int leg);
-/* the handle of the pipe session; each port is at 192.168.0.1/24 without a gateway, so
- * a group resolves and a WAN address fails */
+/* the index in its frame of the first pkt the leg's ring took since the mark */
+uint32_t ut_txv_pipe_first_idx(const ut_txv_ctx* ctx, int leg);
+/* the destination IP of the last pkt the leg's ring took, host order */
+uint32_t ut_txv_pipe_last_dip(const ut_txv_ctx* ctx, int leg);
+/* the RTP sequence breaks of the pkts the leg's ring took since the mark */
+int ut_txv_pipe_seq_breaks(const ut_txv_ctx* ctx, int leg);
+/* runs until the session ring of leg holds a packet 0 still to leave, at most max_ns:
+ * false if it never did */
+bool ut_txv_pipe_run_to_queued_frame_start(ut_txv_ctx* ctx, int leg, uint64_t max_ns,
+                                           uint64_t step_ns);
+/* the mt_txq_flush() calls on the leg's live ring, and those with a NULL queue or pad,
+ * which mt_txq_flush() reads */
+int ut_txv_pipe_flushes(const ut_txv_ctx* ctx, int leg);
+int ut_txv_pipe_null_flushes(const ut_txv_ctx* ctx);
+/* the session has no queue on leg, as after a failed recovery, or no NORMAL pad */
+void ut_txv_pipe_hide(ut_txv_ctx* ctx, int leg, bool queue, bool pad);
+/* the slots of the leg's ring whose data is in a frame of the session, and the sh_info
+ * of the frames a link pin holds */
+int ut_txv_pipe_ring_holds_frames(const ut_txv_ctx* ctx, int leg);
+int ut_txv_pipe_pinned_frames(const ut_txv_ctx* ctx);
+/* stat_pkts_link_down_drop of the session */
+uint64_t ut_txv_pipe_link_down_drops(const ut_txv_ctx* ctx);
+/* the handles of the pipe session; each port is at 192.168.0.1/24 without a gateway,
+ * so a group resolves and a WAN address fails */
 st20_tx_handle ut_txv_pipe_handle(ut_txv_ctx* ctx);
-/* st20_tx_update_destination() on the pipe session, between two runs */
+st22_tx_handle ut_txv_pipe_handle22(ut_txv_ctx* ctx);
+enum ut_txv_dest_api {
+  UT_TXV_DEST_ST20,
+  UT_TXV_DEST_ST22,
+  UT_TXV_DEST_ST20P, /* handle: an st20p_tx_handle on ut_txv_pipe_handle() */
+  UT_TXV_DEST_ST22P, /* handle: an st22p_tx_handle on ut_txv_pipe_handle22() */
+};
+/* *_tx_update_destination() on the pipe session, between two runs; its flush frees
+ * what the leg's ring holds */
+int ut_txv_pipe_update_dest_via(ut_txv_ctx* ctx, enum ut_txv_dest_api api, void* handle,
+                                struct st_tx_dest_info* dst);
 int ut_txv_pipe_update_dest(ut_txv_ctx* ctx, struct st_tx_dest_info* dst);
 /* In the update calls from now, the ARP lookup of dip takes wait_ns, through which the
  * pipe runs on in steps of step_ns, then gives a unicast MAC (reply) or fails as at its
  * timeout. */
 void ut_txv_pipe_arp_wait(ut_txv_ctx* ctx, const uint8_t dip[MTL_IP_ADDR_LEN],
                           uint64_t wait_ns, uint64_t step_ns, bool reply);
+/* then: a ut_txv_pipe_update_dest() made once at the end of the next such wait, if the
+ * session lock is free */
+void ut_txv_pipe_arp_wait_then(ut_txv_ctx* ctx, const struct st_tx_dest_info* then);
+/* In the update calls from now, each flush of a leg takes wait_ns, through which the
+ * pipe runs on in steps of step_ns; as it starts, the link flag of each leg in link_down
+ * goes down after the flag delay, its ring still sending, and each leg in recovery asks
+ * for a queue recovery (bit masks). */
+void ut_txv_pipe_flush_wait(ut_txv_ctx* ctx, uint64_t wait_ns, uint64_t step_ns,
+                            uint8_t link_down, uint8_t recovery);
+/* the flushes that ran with the session lock held, and without dst_mutex held */
+int ut_txv_pipe_locked_flushes(const ut_txv_ctx* ctx);
+int ut_txv_pipe_unserialized_flushes(const ut_txv_ctx* ctx);
+/* the NIC calls but the flush on the queue of leg while its flush ran */
+int ut_txv_pipe_flush_touches(const ut_txv_ctx* ctx, int leg);
+/* ut_txv_pipe_run() visits the session as the transmitter tasklet does
+ * (video_trs_session_visit()), with its queue recovery, instead of the harness loop */
+void ut_txv_pipe_set_real_visit(ut_txv_ctx* ctx, bool real);
+/* the TX queue recovery of leg on the pipe session now, before the next builder visit */
+int ut_txv_pipe_recover(ut_txv_ctx* ctx, int leg);
+/* the mt_txq_fatal_error() calls on the queue of leg, one a recovery */
+int ut_txv_pipe_queue_fatals(const ut_txv_ctx* ctx, int leg);
+/* the next flush of a leg leaves the session out of its scheduler slot, as a migration
+ * that moves it, until the next mt_sleep_us(); the sleeps that ended one */
+void ut_txv_pipe_flush_migrates(ut_txv_ctx* ctx);
+int ut_txv_pipe_migration_sleeps(const ut_txv_ctx* ctx);
+/* the next burst on the queue of leg takes no pkt, as a TX queue that other sessions
+ * share and filled; the run goes on past it. The bursts it refused so. */
+void ut_txv_pipe_refuse_burst(ut_txv_ctx* ctx, int leg);
+int ut_txv_pipe_refused_bursts(const ut_txv_ctx* ctx, int leg);
+/* frames are held over a link resync, see tv_link_drain() */
+bool ut_txv_pipe_link_drain(const ut_txv_ctx* ctx);
+/* the legs that took a link down the builder has not resynced yet */
+uint8_t ut_txv_pipe_link_resync(const ut_txv_ctx* ctx);
+/* the packet 0 time from which leg sends again after its link up, 0 for none */
+uint64_t ut_txv_pipe_link_resume_tsc(const ut_txv_ctx* ctx, int leg);
 /* tv_frames_free(), as a session free does with its rings still there: true when it
  * freed the frames array */
 bool ut_txv_pipe_free_frames(ut_txv_ctx* ctx);
@@ -966,6 +1036,9 @@ uint64_t ut_txv_pipe_now_ns(const ut_txv_ctx* ctx);
 bool ut_txv_pipe_direct_chain(const ut_txv_ctx* ctx);
 /* the frame dones while a ring still held a pkt whose data is in that frame */
 int ut_txv_pipe_done_while_held(const ut_txv_ctx* ctx);
+/* the frame dones inside ut_txv_pipe_update_dest_via(), on the thread of the app: not
+ * those of the pipe a flush runs through */
+int ut_txv_pipe_done_in_update(const ut_txv_ctx* ctx);
 /* the ones of them while that pkt was still to leave the wire */
 int ut_txv_pipe_done_while_unsent(const ut_txv_ctx* ctx);
 /* the ones of them on a leg whose link is up */

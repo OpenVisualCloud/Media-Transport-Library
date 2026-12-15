@@ -408,6 +408,10 @@ st20p_tx_handle ut20p_tx_handle(ut20p_tx_ctx* ctx) {
   return &ctx->pipeline;
 }
 
+void ut20p_tx_set_transport(ut20p_tx_ctx* ctx, st20_tx_handle transport) {
+  ctx->pipeline.transport = transport;
+}
+
 int ut20p_tx_free_in_callback(ut20p_tx_ctx* ctx, bool* destroying) {
   struct st20p_tx_ctx* p = &ctx->pipeline;
   struct st_tx_video_session_handle_impl transport = {

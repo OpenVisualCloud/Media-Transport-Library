@@ -158,6 +158,7 @@ struct st_frame_trans {
   uint8_t sh_pins[ST_FT_SH_INFO_MAX];
   uint8_t link_stale_sh; /* sh_info bits retired for a redundant link down */
   bool link_held;        /* held at a link resync, see tv_link_drain() */
+  bool mute_held;        /* held at a mute, see tv_mute_put_frames() */
   void* done_addr;       /* st20 tx ext: the cleared addr, during notify_frame_done */
 
   void* user_meta; /* the meta data from user */
@@ -458,6 +459,9 @@ struct st_tx_video_session_impl {
   uint64_t last_burst_succ_time_tsc[MTL_SESSION_PORT_MAX];
   bool tx_queue_recovery_pending[MTL_SESSION_PORT_MAX];
   struct st_tx_link tx_link[MTL_SESSION_PORT_MAX];
+  uint8_t tx_muted;       /* a bit per muted leg, see tv_update_mute() */
+  uint8_t tx_flushing;    /* of those, a bit per leg in its flush, see tv_mute_flush() */
+  bool tx_mute_held;      /* frames held at a mute, see tv_mute_put_frames() */
   uint8_t tx_link_resync; /* a bit per leg that found its link down */
   bool tx_link_drain;     /* frames held over a link resync, see tv_link_drain() */
   uint64_t tx_link_drain_tsc;
@@ -576,6 +580,8 @@ struct st_tx_video_session_impl {
   uint64_t trs_rl_trs_q16;
   /* packet 0's target of the last frame counted in pre_arm_behind */
   uint64_t trs_rl_behind_tsc[MTL_SESSION_PORT_MAX];
+  /* the update calls, but for their lookups, one at a time: see tv_mgr_update_dst() */
+  pthread_mutex_t dst_mutex;
 };
 
 struct st_tx_video_sessions_mgr {

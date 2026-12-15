@@ -1191,6 +1191,20 @@ void ut_trs_set_recovery_pending_port(ut_trs_ctx* ctx, int port, bool pending) {
   ctx->session.tx_queue_recovery_pending[port] = pending;
 }
 
+void ut_trs_set_flushing_port(ut_trs_ctx* ctx, int port, bool flushing) {
+  if (flushing)
+    ctx->session.tx_flushing |= 1 << port;
+  else
+    ctx->session.tx_flushing &= ~(1 << port);
+}
+
+void ut_trs_set_muted_port(ut_trs_ctx* ctx, int port, bool muted) {
+  if (muted)
+    ctx->session.tx_muted |= 1 << port;
+  else
+    ctx->session.tx_muted &= ~(1 << port);
+}
+
 bool ut_trs_process_recovery_cleanup(ut_trs_ctx* ctx, int port) {
   if (!ctx->session.tx_queue_recovery_pending[port]) return false;
 

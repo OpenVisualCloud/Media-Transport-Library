@@ -220,6 +220,103 @@ TEST_F(St20TxLinkDownTest, PtpBurstWhileTheLinkIsDownDropsThePkts) {
   EXPECT_EQ(bursts, ut_trs_burst_call_count(ctx_));
 }
 
+/* A muted port drops each burst of every pacing way as the link down does, with its
+ * link up, and counts no link-down drop. */
+TEST_F(St20TxLinkDownTest, MutedPortDropsPacket0OfTheTscPath) {
+  ut_trs_set_muted_port(ctx_, 0, true);
+  uint32_t bursts = ut_trs_burst_call_count(ctx_);
+
+  Pkt0At(false, kDownNs);
+
+  EXPECT_EQ(bursts, ut_trs_burst_call_count(ctx_));
+  EXPECT_EQ(0, ut_trs_link_down_drops(ctx_));
+}
+
+TEST_F(St20TxLinkDownTest, MutedPortDropsItsRlPads) {
+  ut_trs_set_muted_port(ctx_, 0, true);
+  uint32_t bursts = ut_trs_burst_call_count(ctx_);
+  uint16_t refcnt = ut_trs_pad_refcnt(ctx_);
+
+  BurstPadsAt(false, {kDownNs});
+
+  EXPECT_EQ(bursts, ut_trs_burst_call_count(ctx_));
+  EXPECT_EQ(refcnt, ut_trs_pad_refcnt(ctx_));
+  EXPECT_EQ(0, ut_trs_link_down_drops(ctx_));
+}
+
+TEST_F(St20TxLinkDownTest, MutedPortDropsItsRlPkts) {
+  ut_trs_set_muted_port(ctx_, 0, true);
+  ut_trs_set_rtcp(ctx_, true);
+  ut_trs_hold_pkt(ctx_);
+  ut_trs_enqueue_mid_pkt(ctx_);
+  uint32_t bursts = ut_trs_burst_call_count(ctx_);
+  uint64_t tsc[] = {kDownNs + kThreshNs};
+  ut_trs_set_mock_tsc_script(ctx_, tsc, 1);
+
+  ut_session::capture_stderr([&] { ut_trs_call_rl_burst(ctx_); });
+
+  EXPECT_EQ(1u, ut_trs_pkt_refcnt(ctx_));
+  EXPECT_EQ(0u, ut_trs_inflight_num(ctx_));
+  EXPECT_EQ(bursts, ut_trs_burst_call_count(ctx_));
+  EXPECT_EQ(0u, ut_trs_rtcp_buffered(ctx_, nullptr));
+  EXPECT_EQ(0, ut_trs_link_down_drops(ctx_));
+}
+
+TEST_F(St20TxLinkDownTest, MutedPortDropsPacket0OfItsRlTailAndNoPad) {
+  constexpr int kP = 0;
+  constexpr uint64_t kTargetTsc = 1000000;
+  ut_trs_set_trs(ctx_, 1000);
+  ut_trs_set_drain(ctx_, kP, 1000);
+  ut_trs_set_credit(ctx_, kP, 2000);
+  ut_trs_set_absorb(ctx_, kP, 1000);
+  ut_trs_hold_pkt(ctx_);
+  uint64_t entry[] = {kTargetTsc - 50000};
+  ut_trs_set_mock_tsc_script(ctx_, entry, 1);
+  ut_trs_enqueue_first_pkt(ctx_, kTargetTsc);
+  ut_trs_call_rl_burst(ctx_);
+  ASSERT_EQ(1u, ut_trs_inflight_num(ctx_));
+  ut_trs_set_rl_state_port(ctx_, kP, 0);
+  ut_trs_set_rl_tail(ctx_, kTargetTsc - 9950); /* 10 pads to the target */
+  ut_trs_set_muted_port(ctx_, kP, true);
+  uint32_t bursts = ut_trs_burst_call_count(ctx_);
+  uint64_t tail[] = {kTargetTsc - 20000};
+  ut_trs_set_mock_tsc_script(ctx_, tail, 1);
+
+  ut_session::capture_stderr([&] { ut_trs_call_rl_burst(ctx_); });
+
+  EXPECT_EQ(1u, ut_trs_pkt_refcnt(ctx_));
+  EXPECT_EQ(0u, ut_trs_inflight_num(ctx_));
+  EXPECT_EQ(bursts, ut_trs_burst_call_count(ctx_));
+  EXPECT_EQ(0u, ut_trs_pad_send_count(ctx_));
+  EXPECT_EQ(0, ut_trs_link_down_drops(ctx_));
+}
+
+TEST_F(St20TxLinkDownTest, MutedPortDropsTheBurstsOfTheLaunchTimePath) {
+  ut_trs_set_muted_port(ctx_, 0, true);
+  ut_trs_hold_pkt(ctx_);
+  ut_trs_enqueue_mid_pkt(ctx_);
+  uint32_t bursts = ut_trs_burst_call_count(ctx_);
+
+  ut_session::capture_stderr([&] { ut_trs_call_tsn_burst(ctx_); });
+
+  EXPECT_EQ(1u, ut_trs_pkt_refcnt(ctx_));
+  EXPECT_EQ(bursts, ut_trs_burst_call_count(ctx_));
+  EXPECT_EQ(0, ut_trs_link_down_drops(ctx_));
+}
+
+TEST_F(St20TxLinkDownTest, MutedPortDropsTheBurstsOfThePtpPath) {
+  ut_trs_set_muted_port(ctx_, 0, true);
+  ut_trs_hold_pkt(ctx_);
+  ut_trs_enqueue_mid_pkt(ctx_);
+  uint32_t bursts = ut_trs_burst_call_count(ctx_);
+
+  ut_session::capture_stderr([&] { ut_trs_call_ptp_burst(ctx_); });
+
+  EXPECT_EQ(1u, ut_trs_pkt_refcnt(ctx_));
+  EXPECT_EQ(bursts, ut_trs_burst_call_count(ctx_));
+  EXPECT_EQ(0, ut_trs_link_down_drops(ctx_));
+}
+
 TEST_F(St20TxLinkDownTest, DroppedPktsAreCounted) {
   GoDown();
 

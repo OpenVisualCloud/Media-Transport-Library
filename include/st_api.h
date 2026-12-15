@@ -155,8 +155,11 @@ struct st_tx_dest_info {
   /**
    * Optional, *_tx_update_destination() only. Mute the port: no packet built after the
    * call leaves it, and its dip_addr and udp_port are not read; the frames keep their
-   * cadence and the other port its RTP sequence. A call without it sends again, to the
-   * destination of that call only. st30 sessions and their pipelines; -ENOTSUP on others.
+   * cadence and the other port its RTP sequence. On st20 and st22, the flush of its NIC
+   * queue may send up to twice the queue size in pads, to 01:80:C2:00:00:01, which
+   * bridges do not forward. A call that fails still mutes. A call without it sends again,
+   * to the destination of that call only. st20, st22, st30 and their pipelines, else
+   * -ENOTSUP.
    */
   bool mute[MTL_SESSION_PORT_MAX];
 };

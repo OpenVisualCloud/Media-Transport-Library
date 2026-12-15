@@ -246,6 +246,14 @@ int ut22p_tx_transport_report_late(ut22p_tx_ctx* ctx, uint64_t epoch_skipped) {
                                                   epoch_skipped);
 }
 
+st22p_tx_handle ut22p_tx_handle(ut22p_tx_ctx* ctx) {
+  return &ctx->pipeline;
+}
+
+void ut22p_tx_set_transport(ut22p_tx_ctx* ctx, st22_tx_handle transport) {
+  ctx->pipeline.transport = transport;
+}
+
 static struct mtl_main_impl ut22p_tx_create_impl;
 
 st22p_tx_handle ut22p_tx_create(struct st22p_tx_ops* ops) {

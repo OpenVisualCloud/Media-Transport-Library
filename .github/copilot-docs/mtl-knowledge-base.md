@@ -1711,6 +1711,13 @@ Audio TX `mute[port]`: `tx_audio_session_update_mute()` sets `tx_muted` of each 
 The builder still builds its packets, which `tx_audio_session_tasklet_mute()` frees at their time, so frames keep their cadence and the other port its RTP sequence.
 The unmute frees what the port had queued (`trans_ring`, both inflights), built to the old header, and clears `tx_muted` once the header is set. st40 TX: `-ENOTSUP`.
 
+Video TX `mute[port]` (st20, st22 and their pipelines share `tv_update_mute()` and `tv_update_dst()`): the mute sets `tx_muted` under the session lock, and `video_trs_link_down()` then drops each burst of the port; a link down of a muted port sets no `tx_link_resync`, and its drops do not count in `stat_pkts_link_down_drop`.
+The first mute of a port flushes its NIC ring (`tv_mute_flush()`, see TX Pad Flush) after the lock is released, so the other leg keeps sending; `tx_flushing` keeps every tasklet off that queue until the call takes the lock again (no reclaim, no link change, link resync or drain, no queue recovery), and `dst_mutex` keeps other update calls of the session out, but not their ARP lookups.
+On a direct chain the mute pins `trs_frame_started` under the lock and forgets it, as a link down does, and `tv_mute_flushed()` drops the pins of a port whose ring the flush emptied (`st_tx_video_frames_link_unpin()`); the mute also resets the RTCP retransmit buffer of the port.
+The mute holds each frame in flight with a count on its `sh_cur` (`mute_held`), so no pkt the call frees (RTCP reset, flush, `tv_mute_flushed()`) calls `notify_frame_done` on its thread; the builder drops the holds once no flush runs (`tv_mute_put_frames()`, first in `tv_visit_link()`), as a queue recovery and `tv_uinit()` do first.
+A failed flush (warn, the call returns 0) sets `tx_link_resync` of the port unless its link down was already taken, so the ring it left gets the resync and link drain of an unmuted link down.
+The unmute sets `trs_link_resume_tsc` to at least the builder's `tsc_time_cursor`: the port starts at a packet 0 built after the call, as the session ring holds packets built to the old header.
+
 ### Audio/Ancillary/Fast-Metadata Sessions
 Same lifecycle pattern as video, simplified:
 - No per-packet pacing (frame-level)

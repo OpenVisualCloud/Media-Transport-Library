@@ -168,6 +168,10 @@ int ut_trs_rl_state_port(const ut_trs_ctx* ctx, int port);
 void ut_trs_set_rl_state_port(ut_trs_ctx* ctx, int port, int state);
 bool ut_trs_recovery_pending_port(const ut_trs_ctx* ctx, int port);
 void ut_trs_set_recovery_pending_port(ut_trs_ctx* ctx, int port, bool pending);
+/* a mute flush of the port runs, see tv_mgr_update_dst() */
+void ut_trs_set_flushing_port(ut_trs_ctx* ctx, int port, bool flushing);
+/* the port is muted, see tv_update_mute() */
+void ut_trs_set_muted_port(ut_trs_ctx* ctx, int port, bool muted);
 bool ut_trs_process_recovery_cleanup(ut_trs_ctx* ctx, int port);
 void ut_trs_call_recovery_cleanup(ut_trs_ctx* ctx);
 

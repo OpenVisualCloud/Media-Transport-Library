@@ -230,6 +230,7 @@ unit_sources = [
   'session/st20_tx/init_hw_test.cpp',
   'session/st20_tx/update_destination_test.cpp',
   'session/st20_tx/update_dest_pipe_test.cpp',
+  'session/st20_tx/mute_pipe_test.cpp',
   'session/st20_tx/session_lock_test.cpp',
   'session/st20_tx/rtp_pkt_size_test.cpp',
   'session/st20_tx/rtp_user_pacing_test.cpp',

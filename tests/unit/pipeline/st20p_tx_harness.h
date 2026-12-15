@@ -191,6 +191,8 @@ struct st_frame* ut20p_tx_wire_frame(ut20p_tx_ctx* ctx, int idx);
 
 /** The pipeline handle, for calling the public st*p API directly. */
 st20p_tx_handle ut20p_tx_handle(ut20p_tx_ctx* ctx);
+/** The pipeline hands its calls to transport, as st20p_tx_create() sets it. */
+void ut20p_tx_set_transport(ut20p_tx_ctx* ctx, st20_tx_handle transport);
 
 /**
  * st20p_tx_free() from the transport session's scheduler thread, as from a callback.

@@ -31,6 +31,22 @@ static inline void st_tx_video_frame_link_pin(struct st_frame_trans* frame,
   rte_mbuf_ext_refcnt_update(frame->sh_cur, 1);
 }
 
+/* Direct chain: the NIC ring of leg s_port holds no pkt of the frames it pinned */
+static inline void st_tx_video_frames_link_unpin(struct st_tx_video_session_impl* s,
+                                                 enum mtl_session_port s_port) {
+  uint8_t pin = 1 << s_port;
+
+  for (uint16_t i = 0; i < s->st20_frames_cnt; i++) {
+    struct st_frame_trans* frame = &s->st20_frames[i];
+    for (int j = 0; j < ST_FT_SH_INFO_MAX; j++) {
+      if (!(frame->sh_pins[j] & pin)) continue;
+      frame->sh_pins[j] &= ~pin;
+      struct rte_mbuf_ext_shared_info* sh = &frame->sh_info[j];
+      if (!rte_mbuf_ext_refcnt_update(sh, -1)) sh->free_cb(frame->addr, sh->fcb_opaque);
+    }
+  }
+}
+
 int st_tx_video_sessions_sch_init(struct mtl_main_impl* impl, struct mtl_sch_impl* sch);
 
 int st_tx_video_sessions_sch_uinit(struct mtl_main_impl* impl, struct mtl_sch_impl* sch);

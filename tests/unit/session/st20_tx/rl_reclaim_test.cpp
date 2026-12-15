@@ -384,6 +384,22 @@ TEST_F(St20TxRlReclaim, ThreadStallInsideABatchFreeDelaysTheBurst) {
   ut_trs_destroy(ctx);
 }
 
+/* the mute flush of the port owns its queue */
+TEST_F(St20TxRlReclaim, IdleVisitOfAPortInItsFlushReclaimsNothing) {
+  uint64_t now = kTargetTsc;
+  ut_trs_ctx* ctx = Idle(&now);
+  const long double batch_ns = kRsThresh / 2 * pkt_;
+  const uint32_t calls = ut_trs_reclaim_calls(ctx);
+  ut_trs_set_flushing_port(ctx, kPortP, true);
+  const uint64_t start = ut_trs_last_tsc(ctx);
+  while (ut_trs_last_tsc(ctx) < start + 4 * batch_ns) Visit(ctx);
+  EXPECT_EQ(calls, ut_trs_reclaim_calls(ctx));
+  ut_trs_set_flushing_port(ctx, kPortP, false);
+  while (ut_trs_last_tsc(ctx) < start + 8 * batch_ns) Visit(ctx);
+  EXPECT_LT(calls, ut_trs_reclaim_calls(ctx));
+  ut_trs_destroy(ctx);
+}
+
 /* The session start, attach, recovery and a hang move last_burst_succ_time_tsc with no
  * burst, which frees nothing: half a batch time after a reclaim, the next one is still
  * due a batch time after it */
