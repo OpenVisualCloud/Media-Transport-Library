@@ -1170,7 +1170,8 @@ static int dev_config_port(struct mt_interface* inf) {
 #endif
   }
 
-  if (inf->feature & MT_IF_FEATURE_RX_OFFLOAD_TIMESTAMP) {
+  if (inf->feature &
+      (MT_IF_FEATURE_RX_OFFLOAD_TIMESTAMP | MT_IF_FEATURE_PTP_RX_TIMESTAMP)) {
 #if RTE_VERSION >= RTE_VERSION_NUM(22, 3, 0, 0)
     port_conf.rxmode.offloads |= RTE_ETH_RX_OFFLOAD_TIMESTAMP;
 #else
@@ -1351,6 +1352,48 @@ static bool dev_timesync_wanted(const struct mt_interface* inf) {
  */
 static bool dev_timesync_before_start(const struct mt_interface* inf) {
   return inf->drv_info.drv_type == MT_DRV_ICE;
+}
+
+static uint32_t dev_rx_timestamp_feature(const struct mt_interface* inf) {
+  struct mtl_main_impl* impl = inf->parent;
+#if RTE_VERSION >= RTE_VERSION_NUM(22, 3, 0, 0)
+  bool capa = inf->dev_info.rx_offload_capa & RTE_ETH_RX_OFFLOAD_TIMESTAMP;
+#else
+  bool capa = inf->dev_info.rx_offload_capa & DEV_RX_OFFLOAD_TIMESTAMP;
+#endif
+
+  if (!capa) return 0;
+  if (mt_user_hw_timestamp(impl)) return MT_IF_FEATURE_RX_OFFLOAD_TIMESTAMP;
+  /* ice latches the timesync RX stamp of an L2 PTP packet only, never of an L4 one */
+  if (mt_user_ptp_service(impl) && inf->port == MTL_PORT_P &&
+      inf->drv_info.drv_type == MT_DRV_ICE)
+    return MT_IF_FEATURE_PTP_RX_TIMESTAMP;
+  return 0;
+}
+
+static int dev_if_init_rx_timestamp(struct mt_interface* inf) {
+  struct mtl_main_impl* impl = inf->parent;
+  uint32_t rx_timestamp = dev_rx_timestamp_feature(inf);
+  int ret;
+
+  if (!rx_timestamp) return 0;
+  if (!impl->dynfield_offset) {
+    ret = rte_mbuf_dyn_rx_timestamp_register(&impl->dynfield_offset,
+                                             &impl->dyn_rx_timestamp_flag);
+    if (ret < 0 && rx_timestamp == MT_IF_FEATURE_PTP_RX_TIMESTAMP) {
+      warn("%s(%d), rte_mbuf_dyn_rx_timestamp_register fail %d, ptp t2 from the api\n",
+           __func__, inf->port, ret);
+      return 0;
+    }
+    if (ret < 0) {
+      err("%s, rte_mbuf_dyn_rx_timestamp_register fail\n", __func__);
+      return ret;
+    }
+    info("%s, rte_mbuf_dyn_rx_timestamp_register: mbuf dynfield offset: %d\n", __func__,
+         impl->dynfield_offset);
+  }
+  inf->feature |= rx_timestamp;
+  return 0;
 }
 
 static void dev_enable_timesync(struct mt_interface* inf) {
@@ -2980,25 +3023,8 @@ int mt_dev_if_init(struct mtl_main_impl* impl) {
     }
 #endif
 
-    if (mt_user_hw_timestamp(impl) &&
-#if RTE_VERSION >= RTE_VERSION_NUM(22, 3, 0, 0)
-        (dev_info->rx_offload_capa & RTE_ETH_RX_OFFLOAD_TIMESTAMP)
-#else
-        (dev_info->rx_offload_capa & DEV_RX_OFFLOAD_TIMESTAMP)
-#endif
-    ) {
-      if (!impl->dynfield_offset) {
-        ret = rte_mbuf_dyn_rx_timestamp_register(&impl->dynfield_offset,
-                                                 &impl->dyn_rx_timestamp_flag);
-        if (ret < 0) {
-          err("%s, rte_mbuf_dyn_rx_timestamp_register fail\n", __func__);
-          return ret;
-        }
-        info("%s, rte_mbuf_dyn_rx_timestamp_register: mbuf dynfield offset: %d\n",
-             __func__, impl->dynfield_offset);
-      }
-      inf->feature |= MT_IF_FEATURE_RX_OFFLOAD_TIMESTAMP;
-    }
+    ret = dev_if_init_rx_timestamp(inf);
+    if (ret < 0) return ret;
 
 #ifdef RTE_ETH_RX_OFFLOAD_BUFFER_SPLIT
     if (dev_info->rx_queue_offload_capa & RTE_ETH_RX_OFFLOAD_BUFFER_SPLIT) {
