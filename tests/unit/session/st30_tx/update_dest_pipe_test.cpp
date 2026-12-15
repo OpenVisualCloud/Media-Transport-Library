@@ -3,7 +3,7 @@
  *
  * st30_tx_update_destination() on the production audio session and its transmitter,
  * 1 ms pkts in 10-pkt frames on two ports: the destinations of a call change together,
- * each port to the MAC of its own.
+ * each port to the MAC of its own, and the ARP lookup runs without the session lock.
  */
 
 #include <gtest/gtest.h>
@@ -20,6 +20,7 @@ constexpr int kP = 0;
 constexpr int kR = 1;
 constexpr uint64_t kStepNs = 1000;
 constexpr uint64_t kPktNs = 1000000;
+constexpr uint64_t kFrameNs = 10 * kPktNs;
 constexpr uint64_t kStartNs = 50 * kPktNs;
 constexpr uint64_t kRunNs = 100 * kPktNs;
 constexpr uint64_t kRunPkts = kRunNs / kPktNs;
@@ -32,6 +33,9 @@ constexpr Mac kGroupMacP = {0x01, 0x00, 0x5e, 0x01, 0x01, 0x01};
 constexpr Mac kNewGroupMac = {0x01, 0x00, 0x5e, 0x09, 0x09, 0x09};
 /* not on the /24 of the port, which has no gateway */
 constexpr uint8_t kNoRoute[MTL_IP_ADDR_LEN] = {10, 0, 0, 1};
+/* on the /24 of the port; its ARP reply takes kArpNs, or never comes */
+constexpr uint8_t kUnicast[MTL_IP_ADDR_LEN] = {192, 168, 0, 2};
+constexpr uint64_t kArpNs = 3 * kFrameNs;
 
 class St30TxUpdateDestPipeTest : public ::testing::TestWithParam<ut_txa30_pipe_pacing> {
  protected:
@@ -96,6 +100,19 @@ TEST_P(St30TxUpdateDestPipeTest, UpdateSendsEachPortToTheMacOfItsDestination) {
   ut_txa30_pipe_last_dmac(ctx_, kR, mac_r.data());
   EXPECT_EQ(mac_p, kGroupMacP);
   EXPECT_EQ(mac_r, kNewGroupMac);
+}
+
+/* the tasklet skips a session whose lock is held: none while ARP waits */
+TEST_P(St30TxUpdateDestPipeTest, ArpWaitForANewDestinationHoldsNoSessionLock) {
+  ut_txa30_pipe_arp_wait(ctx_, kUnicast, kArpNs, kStepNs, false);
+  struct st_tx_dest_info dst = {};
+  memcpy(dst.dip_addr[kP], kUnicast, MTL_IP_ADDR_LEN);
+  memcpy(dst.dip_addr[kR], kGroup[kR], MTL_IP_ADDR_LEN);
+
+  ASSERT_LT(ut_txa30_pipe_update_dest(ctx_, &dst), 0);
+
+  ASSERT_EQ(ut_txa30_pipe_arp_waits(ctx_, false), 1);
+  EXPECT_EQ(ut_txa30_pipe_arp_waits(ctx_, true), 0);
 }
 
 INSTANTIATE_TEST_SUITE_P(Pacing, St30TxUpdateDestPipeTest,

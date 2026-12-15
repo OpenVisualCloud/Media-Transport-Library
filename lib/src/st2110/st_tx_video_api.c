@@ -128,20 +128,23 @@ static int tv_api_lock(struct st_tx_video_session_impl* s,
 static int tv_mgr_update_dst(struct st_tx_video_session_impl* s,
                              struct st_tx_dest_info* dst) {
   struct st_tx_video_sessions_mgr* mgr = s->mgr;
-  int idx;
+  struct rte_ether_hdr eth[MTL_SESSION_PORT_MAX];
+  int idx = s->idx, ret;
 
   /* in a callback the ARP lookup of the new destination would stall the scheduler */
   if (mt_sch_on_own_thread(mt_sch_instance(mgr->parent, mgr->idx))) return -EBUSY;
-  int ret = tv_api_lock(s, &mgr, &idx);
-  if (ret < 0) return ret;
 
-  ret = tv_update_dst(mgr->parent, s, dst);
-  tx_video_session_put(mgr, idx);
+  /* the ports send on while ARP waits for a new destination */
+  ret = tv_dst_eth(mgr->parent, s, dst, eth);
   if (ret < 0) {
     err("%s(%d,%d), fail %d\n", __func__, mgr->idx, idx, ret);
     return ret;
   }
 
+  ret = tv_api_lock(s, &mgr, &idx);
+  if (ret < 0) return ret;
+  tv_update_dst(mgr->parent, s, dst, eth);
+  tx_video_session_put(mgr, idx);
   return 0;
 }
 

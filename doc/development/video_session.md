@@ -301,7 +301,8 @@ A step never cleans up after itself. When one fails, `tv_attach()` or `rv_attach
 
 - A link goes down and up again: the builder's own visit sees it (`tv_visit_link()`), drops the packets it holds, and starts the next frame on a new epoch (`tv_link_resync()`).
 - A TX queue fails: the transmitter's visit starts the recovery (`tv_queue_fatal_error()`), which gets a new queue.
-- The application changes the destination (`st20_tx_update_destination()`) or the source (`st20_rx_update_source()`): its own thread rewrites the header template or the flow rule, under the session's lock.
+- The application changes the destination (`st20_tx_update_destination()`): its own thread looks up the destination MACs, by ARP for a unicast address, without the session's lock, then rewrites the header template under it.
+- The application changes the source (`st20_rx_update_source()`): its own thread rewrites the flow rule, under the session's lock.
 - An RX session with format detection (`ST20_RX_FLAG_AUTO_DETECT`) learns the format from the first frames. Then it allocates the frames, and selects the variant again (`rv_detect_apply()`).
 
 **Free.** `st20_tx_free()` detaches the session from its manager under the session's lock, so that no visit runs while it does. It logs the final statistics, frees everything in the reverse order of create (`tv_detach()`), and gives the quota back to the scheduler.

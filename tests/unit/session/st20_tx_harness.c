@@ -183,6 +183,11 @@ struct ut_txv_ctx {
   struct rte_ether_addr pipe_last_dmac[MTL_SESSION_PORT_MAX];
   uint32_t pipe_expect_dip[MTL_SESSION_PORT_MAX];
   uint64_t pipe_to_other_dip[MTL_SESSION_PORT_MAX];
+  /* ut_txv_pipe_arp_wait() */
+  uint8_t arp_wait_dip[MTL_IP_ADDR_LEN];
+  uint64_t arp_wait_ns;
+  uint64_t arp_wait_step_ns;
+  bool arp_wait_reply;
   uint16_t pipe_stale_at_up[MTL_SESSION_PORT_MAX];
   int pipe_done_while_held;
   int pipe_done_while_unsent;
@@ -692,6 +697,24 @@ static void ut_txv_mbuf_free(struct rte_mbuf* m) {
   rte_pktmbuf_free(m);
 }
 
+/* ut_txv_pipe_arp_wait(): the ARP lookup of one destination takes its time, through
+ * which the pipe runs on */
+static int ut_txv_dst_ip_mac(struct mtl_main_impl* impl, uint8_t dip[MTL_IP_ADDR_LEN],
+                             struct rte_ether_addr* ea, enum mtl_port port,
+                             int timeout_ms) {
+  static const uint8_t mac[RTE_ETHER_ADDR_LEN] = {0x02, 0, 0, 0, 0, 0x01};
+  struct ut_txv_ctx* ctx = ut_txv_active_burst_ctx;
+
+  if (!ctx || !ctx->arp_wait_ns || memcmp(dip, ctx->arp_wait_dip, MTL_IP_ADDR_LEN))
+    return mt_dst_ip_mac(impl, dip, ea, port, timeout_ms);
+  ut_txv_pipe_run(ctx, ctx->arp_wait_ns, ctx->arp_wait_step_ns);
+  ut_txv_active_burst_ctx = ctx;
+  if (!ctx->arp_wait_reply) return -EIO;
+  memcpy(ea->addr_bytes, mac, RTE_ETHER_ADDR_LEN);
+  return 0;
+}
+
+#define mt_dst_ip_mac ut_txv_dst_ip_mac
 #define mt_rte_zmalloc_socket ut_txv_zmalloc
 #define st_frame_trans_uinit ut_txv_frame_uinit
 #define rte_ring_create ut_txv_ring_create
@@ -781,6 +804,7 @@ static int ut_txv_pool_free(struct rte_mempool* mp) {
 #undef rte_ring_create
 #undef st_frame_trans_uinit
 #undef mt_rte_zmalloc_socket
+#undef mt_dst_ip_mac
 #define mt_txq_burst ut_txv_txq_burst
 static uint16_t ut_txv_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf** tx_pkts,
                                  uint16_t nb_pkts) {
@@ -3154,7 +3178,9 @@ int ut_txv_update_dst(ut_txv_ctx* ctx, uint16_t udp_src_port, uint16_t created_s
   s->ops.flags |= ST20_TX_FLAG_USER_P_MAC;
   s->ops.udp_src_port[MTL_SESSION_PORT_P] = udp_src_port;
   s->st20_src_port[MTL_SESSION_PORT_P] = created_src_port;
-  if (tv_update_dst(&ctx->impl, s, &dst) < 0) return -1;
+  struct rte_ether_hdr eth[MTL_SESSION_PORT_MAX];
+  if (tv_dst_eth(&ctx->impl, s, &dst, eth) < 0) return -1;
+  tv_update_dst(&ctx->impl, s, &dst, eth);
   *hdr_src_port = ntohs(s->s_hdr[MTL_SESSION_PORT_P].udp.src_port);
   *hdr_dst_port = ntohs(s->s_hdr[MTL_SESSION_PORT_P].udp.dst_port);
   return 0;
@@ -4945,6 +4971,14 @@ int ut_txv_pipe_update_dest(ut_txv_ctx* ctx, struct st_tx_dest_info* dst) {
   int ret = st20_tx_update_destination(ut_txv_pipe_handle(ctx), dst);
   ut_txv_active_burst_ctx = NULL;
   return ret;
+}
+
+void ut_txv_pipe_arp_wait(ut_txv_ctx* ctx, const uint8_t dip[MTL_IP_ADDR_LEN],
+                          uint64_t wait_ns, uint64_t step_ns, bool reply) {
+  memcpy(ctx->arp_wait_dip, dip, MTL_IP_ADDR_LEN);
+  ctx->arp_wait_ns = wait_ns;
+  ctx->arp_wait_step_ns = step_ns;
+  ctx->arp_wait_reply = reply;
 }
 
 bool ut_txv_pipe_direct_chain(const ut_txv_ctx* ctx) {

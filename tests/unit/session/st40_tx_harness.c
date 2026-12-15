@@ -44,6 +44,11 @@ struct ut_txa_ctx {
   uint64_t pipe_step;
   uint64_t pipe_first_alloc_fail;
   uint64_t pipe_first_burst_fail;
+  /* ut_txa_arp_wait() */
+  uint8_t arp_wait_dip[MTL_IP_ADDR_LEN];
+  bool arp_wait_set;
+  int arp_waits;
+  int arp_waits_locked;
 };
 
 static uint64_t ut_txa_ptp_time_fn(struct mtl_main_impl* impl, enum mtl_port port) {
@@ -94,6 +99,11 @@ static struct ut_txa_ctx* ut_txa_active_ctx;
 static uint16_t ut_txa_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf** tx_pkts,
                                  uint16_t nb_pkts);
 
+static int ut_txa_dst_ip_mac(struct mtl_main_impl* impl, uint8_t dip[MTL_IP_ADDR_LEN],
+                             struct rte_ether_addr* ea, enum mtl_port port,
+                             int timeout_ms);
+
+#define mt_dst_ip_mac ut_txa_dst_ip_mac
 #define mt_get_tsc ut_txa_tsc_time_fn
 #define mt_txq_burst ut_txa_txq_burst
 #include "st2110/st_tx_ancillary_session.c"
@@ -104,6 +114,22 @@ static uint16_t ut_txa_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf** t
 #undef st_ancillary_transmitter_init
 #undef mt_txq_burst
 #undef mt_get_tsc
+#undef mt_dst_ip_mac
+
+/* ut_txa_arp_wait(): the ARP lookup of one destination, which gets no reply */
+static int ut_txa_dst_ip_mac(struct mtl_main_impl* impl, uint8_t dip[MTL_IP_ADDR_LEN],
+                             struct rte_ether_addr* ea, enum mtl_port port,
+                             int timeout_ms) {
+  struct ut_txa_ctx* ctx = ut_txa_active_ctx;
+
+  if (!ctx || !ctx->arp_wait_set || memcmp(dip, ctx->arp_wait_dip, MTL_IP_ADDR_LEN))
+    return mt_dst_ip_mac(impl, dip, ea, port, timeout_ms);
+  ctx->arp_waits++;
+  if (rte_spinlock_is_locked(
+          &mt_sch_instance(&ctx->impl, 0)->tx_anc_mgr.mutex[ctx->session.idx]))
+    ctx->arp_waits_locked++;
+  return -EIO;
+}
 
 static uint16_t ut_txa_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf** tx_pkts,
                                  uint16_t nb_pkts) {
@@ -692,7 +718,19 @@ int ut_txa_update_dest_held(ut_txa_ctx* ctx, struct st_tx_dest_info* dst) {
     memcpy(ctx->impl.user_para.netmask[i], netmask, MTL_IP_ADDR_LEN);
     ctx->session.port_maps[i] = (enum mtl_port)i;
   }
-  return ut_txa_update_dest(ctx, dst);
+  ut_txa_active_ctx = ctx;
+  int ret = ut_txa_update_dest(ctx, dst);
+  ut_txa_active_ctx = NULL;
+  return ret;
+}
+
+void ut_txa_arp_wait(ut_txa_ctx* ctx, const uint8_t dip[MTL_IP_ADDR_LEN]) {
+  memcpy(ctx->arp_wait_dip, dip, MTL_IP_ADDR_LEN);
+  ctx->arp_wait_set = true;
+}
+
+int ut_txa_arp_waits(const ut_txa_ctx* ctx, bool locked) {
+  return locked ? ctx->arp_waits_locked : ctx->arp_waits;
 }
 
 uint32_t ut_txa_hdr_dip(const ut_txa_ctx* ctx, int leg) {

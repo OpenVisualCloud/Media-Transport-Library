@@ -2303,22 +2303,32 @@ static int tx_audio_session_attach(struct mtl_main_impl* impl,
   return 0;
 }
 
-static int tx_audio_session_update_dst(struct mtl_main_impl* impl,
-                                       struct st_tx_audio_session_impl* s,
-                                       struct st_tx_dest_info* dst) {
-  int ret = -EIO;
+/* the eth header of each port a call changes, so a call that fails changes no
+ * destination; without the session lock, as ARP may wait arp_timeout_s for a unicast
+ * destination */
+static int tx_audio_session_dst_eth(struct mtl_main_impl* impl,
+                                    struct st_tx_audio_session_impl* s,
+                                    struct st_tx_dest_info* dst,
+                                    struct rte_ether_hdr* eth) {
   int idx = s->idx, num_port = s->ops.num_port;
-  struct st30_tx_ops* ops = &s->ops;
-  struct rte_ether_hdr eth[MTL_SESSION_PORT_MAX];
 
-  /* each eth header first, so a call that fails changes no destination */
   for (int i = 0; i < num_port; i++) {
-    ret = tx_audio_session_init_eth_hdr(impl, s, i, dst->dip_addr[i], &eth[i]);
+    int ret = tx_audio_session_init_eth_hdr(impl, s, i, dst->dip_addr[i], &eth[i]);
     if (ret < 0) {
       err("%s(%d), init hdr fail %d\n", __func__, idx, ret);
       return ret;
     }
   }
+
+  return 0;
+}
+
+static void tx_audio_session_update_dst(struct mtl_main_impl* impl,
+                                        struct st_tx_audio_session_impl* s,
+                                        struct st_tx_dest_info* dst,
+                                        const struct rte_ether_hdr* eth) {
+  int idx = s->idx, num_port = s->ops.num_port;
+  struct st30_tx_ops* ops = &s->ops;
 
   /* update ip and port */
   for (int i = 0; i < num_port; i++) {
@@ -2332,28 +2342,28 @@ static int tx_audio_session_update_dst(struct mtl_main_impl* impl,
     s->hdr[i].eth = eth[i];
     tx_audio_session_init_hdr_ip(impl, s, i);
   }
-
-  return 0;
 }
 
 static int tx_audio_sessions_mgr_update_dst(struct st_tx_audio_sessions_mgr* mgr,
                                             struct st_tx_audio_session_impl* s,
                                             struct st_tx_dest_info* dst) {
   int ret = -EIO, midx = mgr->idx, idx = s->idx;
+  struct rte_ether_hdr eth[MTL_SESSION_PORT_MAX];
+
+  /* the ports send on while ARP waits for a new destination */
+  ret = tx_audio_session_dst_eth(mgr->parent, s, dst, eth);
+  if (ret < 0) {
+    err("%s(%d,%d), fail %d\n", __func__, midx, idx, ret);
+    return ret;
+  }
 
   s = tx_audio_session_get(mgr, idx); /* get the lock */
   if (!s) {
     err("%s(%d,%d), get session fail\n", __func__, midx, idx);
     return -EIO;
   }
-
-  ret = tx_audio_session_update_dst(mgr->parent, s, dst);
+  tx_audio_session_update_dst(mgr->parent, s, dst, eth);
   tx_audio_session_put(mgr, idx);
-  if (ret < 0) {
-    err("%s(%d,%d), fail %d\n", __func__, midx, idx, ret);
-    return ret;
-  }
-
   return 0;
 }
 

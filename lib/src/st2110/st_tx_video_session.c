@@ -1622,21 +1622,25 @@ int tv_detach(struct st_tx_video_sessions_mgr* mgr, struct st_tx_video_session_i
   return 0;
 }
 
-int tv_update_dst(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
-                  struct st_tx_dest_info* dst) {
-  int ret = -EIO;
+int tv_dst_eth(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
+               struct st_tx_dest_info* dst, struct rte_ether_hdr* eth) {
   int idx = s->idx, num_port = s->ops.num_port;
-  struct st20_tx_ops* ops = &s->ops;
-  struct rte_ether_hdr eth[MTL_SESSION_PORT_MAX];
 
-  /* each eth header first, so a call that fails changes no destination */
   for (int i = 0; i < num_port; i++) {
-    ret = tv_init_eth_hdr(impl, s, i, dst->dip_addr[i], &eth[i]);
+    int ret = tv_init_eth_hdr(impl, s, i, dst->dip_addr[i], &eth[i]);
     if (ret < 0) {
       err("%s(%d), init hdr fail %d\n", __func__, idx, ret);
       return ret;
     }
   }
+
+  return 0;
+}
+
+void tv_update_dst(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
+                   struct st_tx_dest_info* dst, const struct rte_ether_hdr* eth) {
+  int idx = s->idx, num_port = s->ops.num_port;
+  struct st20_tx_ops* ops = &s->ops;
 
   /* update ip and port */
   for (int i = 0; i < num_port; i++) {
@@ -1651,8 +1655,6 @@ int tv_update_dst(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s
     s->s_hdr[i].eth = eth[i];
     tv_init_hdr_ip(impl, s, i);
   }
-
-  return 0;
 }
 
 static bool tv_link_held(struct st_tx_video_session_impl* s, bool stale) {

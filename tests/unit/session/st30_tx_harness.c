@@ -80,6 +80,13 @@ struct ut_txa30_ctx {
   struct rte_ether_addr pipe_last_dmac[MTL_SESSION_PORT_MAX];
   uint32_t pipe_expect_dip;
   uint64_t pipe_to_other_dip[MTL_SESSION_PORT_MAX];
+  /* ut_txa30_pipe_arp_wait() */
+  uint8_t arp_wait_dip[MTL_IP_ADDR_LEN];
+  uint64_t arp_wait_ns;
+  uint64_t arp_wait_step_ns;
+  bool arp_wait_reply;
+  int arp_waits;
+  int arp_waits_locked;
   struct st_tx_audio_session_handle_impl pipe_handle;
 
   bool attach_probe;
@@ -161,7 +168,11 @@ static uint16_t ut_txa30_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf**
 static struct mt_txq_entry* ut_txa30_txq_get(struct mtl_main_impl* impl,
                                              enum mtl_port port,
                                              struct mt_txq_flow* flow);
+static int ut_txa30_dst_ip_mac(struct mtl_main_impl* impl, uint8_t dip[MTL_IP_ADDR_LEN],
+                               struct rte_ether_addr* ea, enum mtl_port port,
+                               int timeout_ms);
 
+#define mt_dst_ip_mac ut_txa30_dst_ip_mac
 #define mt_get_tsc ut_txa30_tsc_time_fn
 #define mt_txq_get ut_txa30_txq_get
 #define mt_txq_burst ut_txa30_txq_burst
@@ -180,6 +191,29 @@ static struct mt_txq_entry* ut_txa30_txq_get(struct mtl_main_impl* impl,
 #undef mt_txq_burst
 #undef mt_txq_get
 #undef mt_get_tsc
+#undef mt_dst_ip_mac
+
+/* ut_txa30_pipe_arp_wait(): the ARP lookup of one destination takes its time, through
+ * which the pipe runs on */
+static int ut_txa30_dst_ip_mac(struct mtl_main_impl* impl, uint8_t dip[MTL_IP_ADDR_LEN],
+                               struct rte_ether_addr* ea, enum mtl_port port,
+                               int timeout_ms) {
+  static const uint8_t mac[RTE_ETHER_ADDR_LEN] = {0x02, 0, 0, 0, 0, 0x01};
+  struct ut_txa30_ctx* ctx = ut_txa30_active_ctx;
+
+  if (!ctx || !ctx->arp_wait_ns || memcmp(dip, ctx->arp_wait_dip, MTL_IP_ADDR_LEN))
+    return mt_dst_ip_mac(impl, dip, ea, port, timeout_ms);
+  /* the lock st30_tx_update_destination() takes, which the pipe tasklet does not */
+  rte_spinlock_t* lock =
+      &mt_sch_instance(&ctx->impl, 0)->tx_a_mgr.mutex[ctx->session.idx];
+  ctx->arp_waits++;
+  if (rte_spinlock_is_locked(lock)) ctx->arp_waits_locked++;
+  ut_txa30_pipe_run(ctx, ctx->arp_wait_ns, ctx->arp_wait_step_ns);
+  ut_txa30_active_ctx = ctx;
+  if (!ctx->arp_wait_reply) return -EIO;
+  memcpy(ea->addr_bytes, mac, RTE_ETHER_ADDR_LEN);
+  return 0;
+}
 
 static struct mt_txq_entry* ut_txa30_txq_get(struct mtl_main_impl* impl,
                                              enum mtl_port port,
@@ -826,6 +860,18 @@ int ut_txa30_pipe_update_dest(ut_txa30_ctx* ctx, struct st_tx_dest_info* dst) {
   int ret = st30_tx_update_destination(handle, dst);
   ut_txa30_active_ctx = NULL;
   return ret;
+}
+
+void ut_txa30_pipe_arp_wait(ut_txa30_ctx* ctx, const uint8_t dip[MTL_IP_ADDR_LEN],
+                            uint64_t wait_ns, uint64_t step_ns, bool reply) {
+  memcpy(ctx->arp_wait_dip, dip, MTL_IP_ADDR_LEN);
+  ctx->arp_wait_ns = wait_ns;
+  ctx->arp_wait_step_ns = step_ns;
+  ctx->arp_wait_reply = reply;
+}
+
+int ut_txa30_pipe_arp_waits(const ut_txa30_ctx* ctx, bool locked) {
+  return locked ? ctx->arp_waits_locked : ctx->arp_waits;
 }
 
 uint16_t ut_txa30_pipe_stale_at_up(const ut_txa30_ctx* ctx, int leg) {

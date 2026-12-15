@@ -3,7 +3,7 @@
  *
  * st20_tx_update_destination() on the production builder and transmitter of a
  * redundant 1080p59.94 session: the destinations of a call change together, each port
- * to the MAC of its own.
+ * to the MAC of its own, and both ports send while ARP waits for a new one.
  *
  * Run: ./build_unit/tests/unit/UnitTest --gtest_filter='*St20TxUpdateDestPipe*'
  */
@@ -40,6 +40,9 @@ constexpr Mac kGroupMacP = {0x01, 0x00, 0x5e, 0x01, 0x01, 0x01};
 constexpr Mac kNewGroupMac = {0x01, 0x00, 0x5e, 0x09, 0x09, 0x09};
 /* not on the /24 of the port, which has no gateway */
 constexpr uint8_t kNoRoute[MTL_IP_ADDR_LEN] = {10, 0, 0, 1};
+/* on the /24 of the port; its ARP reply takes kArpNs, or never comes */
+constexpr uint8_t kUnicast[MTL_IP_ADDR_LEN] = {192, 168, 0, 2};
+constexpr uint64_t kArpNs = 3 * kFrameNs;
 
 struct PipeCase {
   const char* name;
@@ -126,6 +129,22 @@ TEST_P(St20TxUpdateDestPipeTest, UpdateSendsEachPortToTheMacOfItsDestination) {
   ut_txv_pipe_last_dmac(ctx_, kR, mac_r.data());
   EXPECT_EQ(mac_p, kGroupMacP);
   EXPECT_EQ(mac_r, kNewGroupMac);
+}
+
+/* the ports send on while ARP waits for the new destination of one */
+TEST_P(St20TxUpdateDestPipeTest, BothPortsSendWhileArpWaitsForANewDestination) {
+  ASSERT_EQ(Update(), 0);
+  Run();
+  ut_txv_pipe_arp_wait(ctx_, kUnicast, kArpNs, kStepNs, false);
+  struct st_tx_dest_info dst = {};
+  memcpy(dst.dip_addr[kP], kUnicast, MTL_IP_ADDR_LEN);
+  memcpy(dst.dip_addr[kR], kGroup[kR], MTL_IP_ADDR_LEN);
+  ut_txv_pipe_mark(ctx_);
+
+  ASSERT_LT(ut_txv_pipe_update_dest(ctx_, &dst), 0);
+
+  EXPECT_GE(ut_txv_pipe_accepted(ctx_, kP), Pkts(2));
+  EXPECT_GE(ut_txv_pipe_accepted(ctx_, kR), Pkts(2));
 }
 
 INSTANTIATE_TEST_SUITE_P(Sessions, St20TxUpdateDestPipeTest,

@@ -472,10 +472,10 @@ int ut_txv_run_init_hw_rl_lookup(ut_txv_ctx* ctx, enum mtl_port phy_port,
                                  uint64_t* queue_bps);
 /* Toggle MTL_FLAG_RANDOM_SRC_PORT in the instance's init flags. */
 void ut_txv_set_random_src_port(ut_txv_ctx* ctx, bool enable);
-/* Drives tv_update_dst() on a one-port session with the given ops.udp_src_port and
- * the source port st20_tx_create() chose (created_src_port). A user-supplied
- * destination MAC keeps ARP out of it. Outputs the UDP ports now in the session's
- * packet header template, host order. Returns 0 on success. */
+/* Drives tv_dst_eth() and tv_update_dst() on a one-port session with the given
+ * ops.udp_src_port and the source port st20_tx_create() chose (created_src_port). A
+ * user-supplied destination MAC keeps ARP out of it. Outputs the UDP ports now in the
+ * session's packet header template, host order. Returns 0 on success. */
 int ut_txv_update_dst(ut_txv_ctx* ctx, uint16_t udp_src_port, uint16_t created_src_port,
                       uint16_t new_udp_port, uint16_t* hdr_src_port,
                       uint16_t* hdr_dst_port);
@@ -941,6 +941,11 @@ uint64_t ut_txv_pipe_to_other_dip(const ut_txv_ctx* ctx, int leg);
 st20_tx_handle ut_txv_pipe_handle(ut_txv_ctx* ctx);
 /* st20_tx_update_destination() on the pipe session, between two runs */
 int ut_txv_pipe_update_dest(ut_txv_ctx* ctx, struct st_tx_dest_info* dst);
+/* In the update calls from now, the ARP lookup of dip takes wait_ns, through which the
+ * pipe runs on in steps of step_ns, then gives a unicast MAC (reply) or fails as at its
+ * timeout. */
+void ut_txv_pipe_arp_wait(ut_txv_ctx* ctx, const uint8_t dip[MTL_IP_ADDR_LEN],
+                          uint64_t wait_ns, uint64_t step_ns, bool reply);
 /* tv_frames_free(), as a session free does with its rings still there: true when it
  * freed the frames array */
 bool ut_txv_pipe_free_frames(ut_txv_ctx* ctx);

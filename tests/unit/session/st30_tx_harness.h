@@ -178,6 +178,13 @@ uint64_t ut_txa30_pipe_to_other_dip(const ut_txa30_ctx* ctx, int leg);
 st30_tx_handle ut_txa30_pipe_handle(ut_txa30_ctx* ctx);
 /* st30_tx_update_destination() on the pipe session between two runs */
 int ut_txa30_pipe_update_dest(ut_txa30_ctx* ctx, struct st_tx_dest_info* dst);
+/* In the update calls from now, the ARP lookup of dip takes wait_ns, through which the
+ * pipe runs on in steps of step_ns, then gives a unicast MAC (reply) or fails as at its
+ * timeout. */
+void ut_txa30_pipe_arp_wait(ut_txa30_ctx* ctx, const uint8_t dip[MTL_IP_ADDR_LEN],
+                            uint64_t wait_ns, uint64_t step_ns, bool reply);
+/* the ARP waits so far, or those with the session lock of the update held */
+int ut_txa30_pipe_arp_waits(const ut_txa30_ctx* ctx, bool locked);
 
 /* Runs tx_audio_session_init_rl() without a port, so it sets only the per-session RL
  * values, then sends one packet through tx_audio_session_rl_tx_pkt() on a queue that
