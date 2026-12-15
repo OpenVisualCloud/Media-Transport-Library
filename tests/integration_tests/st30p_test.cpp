@@ -801,6 +801,26 @@ TEST(St30p, redundant_detach_port_r_then_attach) {
   });
 }
 
+MTL_MARK(St30p, redundant_mute_port_r_then_unmute, "st30p_tx",
+         "ST30P_BASE,REDUNDANT,UPDATE_DESTINATION", "wire_counters,fps,lifecycle",
+         "Mute TX port R of a 4-port ST 2022-7 PCM24 48k 2ch pair, verify RX port R gets "
+         "no packet while port P keeps 100 fps, then unmute it and verify packets.");
+MTL_NEEDS(St30p, redundant_mute_port_r_then_unmute, "cross_pf_quad");
+TEST(St30p, redundant_mute_port_r_then_unmute) {
+  auto ctx = st_test_ctx();
+
+  st30p_redundant_leg_off_on_test([ctx](st30p_tx_handle tx, st30p_rx_handle, bool on) {
+    struct st_tx_dest_info dst;
+    memset(&dst, 0, sizeof(dst));
+    for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) {
+      memcpy(dst.dip_addr[i], ctx->mcast_ip_addr[i], MTL_IP_ADDR_LEN);
+      dst.udp_port[i] = kSt30pLegUdpPort;
+    }
+    dst.mute[MTL_SESSION_PORT_R] = !on;
+    return st30p_tx_update_destination(tx, &dst);
+  });
+}
+
 MTL_MARK(St30p, rx_simulate_pkt_loss, "st30p_tx,st30p_rx", "ST30P_BASE,SIMULATE_PKT_LOSS",
          "integrity,stats",
          "Enable simulated RX packet loss on st30p loopback and verify corrupted frames "
