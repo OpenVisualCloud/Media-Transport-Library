@@ -453,6 +453,55 @@ def _host_tai_utc_offset(host) -> int:
     return int(text)
 
 
+# phc2sys measures the PHC with PTP_SYS_OFFSET_PRECISE (the PCIe PTM cross
+# timestamp) when the driver has it, and linuxptp 4.0 cannot select another
+# method. On mtl-runner-9 the E830 PTM cross timestamp has been wrong by
+# about 0.93 s since the PF cases of KahawaiTest set its PHC, while the plain
+# register read (PTP_SYS_OFFSET_EXTENDED) stays correct. An ice reload does
+# not clear it; a power cycle does. Then phc2sys cannot hold sync, or holds
+# the PHC 0.93 s off TAI and EBU LIST rejects each stream.
+_PTM_CHECK_LIMIT_NS = 10_000
+_PTM_CHECK_PY = r"""
+import fcntl, os, struct, sys
+fd = os.open(sys.argv[1], os.O_RDONLY)
+io = lambda nr, size: (3 << 30) | (size << 16) | (61 << 8) | nr
+ns = lambda b, o: (lambda s, n: s * 10**9 + n)(*struct.unpack_from("<qI", b, o))
+diffs = []
+for _ in range(5):
+    p = bytearray(64)
+    try:
+        fcntl.ioctl(fd, io(8, 64), p)
+    except OSError:
+        sys.exit(print("none"))
+    e = bytearray(1216)
+    struct.pack_into("<I", e, 0, 5)
+    fcntl.ioctl(fd, io(9, 1216), e)
+    o = min((16 + 48 * i for i in range(5)), key=lambda o: ns(e, o + 32) - ns(e, o))
+    ext = ns(e, o + 16) - (ns(e, o) + ns(e, o + 32)) // 2
+    diffs.append(ns(p, 0) - ns(p, 16) - ext)
+print(sorted(diffs)[2])
+"""
+
+
+def _ptm_crosststamp_error_ns(host, iface: str):
+    """Return PRECISE minus EXTENDED PHC offset of ``iface`` in ns, or None.
+
+    None means the check cannot run (no PHC, no PRECISE support, an error):
+    the capture then goes on as before.
+    """
+    cmd = (
+        f"phc=$(ethtool -T {shlex.quote(iface)} | "
+        "awk '/PTP Hardware Clock/{print $NF}') && "
+        f'sudo python3 -I -c {shlex.quote(_PTM_CHECK_PY)} "/dev/ptp$phc"'
+    )
+    try:
+        out = host.connection.execute_command(cmd, expected_return_codes=None).stdout
+        return int((out or "").strip().splitlines()[-1])
+    except Exception as e:
+        logger.debug("PTM cross timestamp check on %s: %s", iface, e)
+        return None
+
+
 def _start_capture_phc_sync(host, iface: str):
     """Discipline the capture NIC's PHC to TAI for the capture.
 
@@ -472,6 +521,14 @@ def _start_capture_phc_sync(host, iface: str):
     Returns the process handle or raises if synchronization fails. Always reap
     via :func:`_reap_ptp_daemons`, never via the handle (its pid is the root sudo).
     """
+    ptm_error_ns = _ptm_crosststamp_error_ns(host, iface)
+    if ptm_error_ns is not None and abs(ptm_error_ns) > _PTM_CHECK_LIMIT_NS:
+        pytest.xfail(
+            f"Host fault on {host.name}: the PTM cross timestamp of the {iface} "
+            f"PHC is {ptm_error_ns / 1e6:+.3f} ms off its register read, so "
+            "phc2sys cannot put the capture PHC on TAI. A power cycle of the "
+            "host clears it."
+        )
     # Clear any straggler before starting a fresh one.
     _reap_ptp_daemons(host, patterns=("phc2sys",))
     log_path = f"/tmp/phc2sys-{iface}.log"
