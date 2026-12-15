@@ -760,6 +760,13 @@ static struct mt_rl_shaper* dev_rl_shaper_add(struct mt_interface* inf, uint64_t
   struct rte_tm_shaper_params sp;
   uint32_t shaper_profile_id;
 
+  /* the ice PMD reads the peak rate as a 32-bit byte rate */
+  if (inf->drv_info.drv_type == MT_DRV_ICE && bps > UINT32_MAX) {
+    err("%s(%d), bps %" PRIu64 " above the ice limit %u\n", __func__, port, bps,
+        UINT32_MAX);
+    return NULL;
+  }
+
   memset(&error, 0, sizeof(error));
 
   for (int i = 0; i < MT_MAX_RL_ITEMS; i++) {
