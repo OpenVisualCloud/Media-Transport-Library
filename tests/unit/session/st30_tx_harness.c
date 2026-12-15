@@ -76,6 +76,11 @@ struct ut_txa30_ctx {
   uint16_t pipe_stale_at_up[MTL_SESSION_PORT_MAX];
   uint64_t pipe_last_accept_ns[MTL_SESSION_PORT_MAX];
   uint64_t pipe_min_gap_ns[MTL_SESSION_PORT_MAX];
+  uint32_t pipe_last_dip[MTL_SESSION_PORT_MAX];
+  struct rte_ether_addr pipe_last_dmac[MTL_SESSION_PORT_MAX];
+  uint32_t pipe_expect_dip;
+  uint64_t pipe_to_other_dip[MTL_SESSION_PORT_MAX];
+  struct st_tx_audio_session_handle_impl pipe_handle;
 
   bool attach_probe;
   int attach_txq_calls;
@@ -188,6 +193,17 @@ static struct mt_txq_entry* ut_txa30_txq_get(struct mtl_main_impl* impl,
   return mt_txq_get(impl, port, flow);
 }
 
+/* the destination of a session pkt */
+static void ut_txa30_pipe_record(struct ut_txa30_ctx* ctx, size_t leg,
+                                 struct rte_mbuf* m) {
+  if (m->data_len < sizeof(struct mt_udp_hdr)) return;
+  ctx->pipe_last_dip[leg] = rte_pktmbuf_mtod(m, struct mt_udp_hdr*)->ipv4.dst_addr;
+  ctx->pipe_last_dmac[leg] =
+      *mt_eth_d_addr(&rte_pktmbuf_mtod(m, struct mt_udp_hdr*)->eth);
+  if (ntohl(ctx->pipe_last_dip[leg]) != ctx->pipe_expect_dip)
+    ctx->pipe_to_other_dip[leg]++;
+}
+
 static uint16_t ut_txa30_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf** tx_pkts,
                                    uint16_t nb_pkts) {
   struct ut_txa30_ctx* ctx = ut_txa30_active_ctx;
@@ -208,6 +224,7 @@ static uint16_t ut_txa30_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf**
       ctx->pipe_min_gap_ns[leg] = RTE_MIN(
           ctx->pipe_min_gap_ns[leg], ctx->mock_tsc_ns - ctx->pipe_last_accept_ns[leg]);
     ctx->pipe_last_accept_ns[leg] = ctx->mock_tsc_ns;
+    ut_txa30_pipe_record(ctx, leg, tx_pkts[i]);
   }
   ctx->pipe_accepted[leg] += tx;
   return tx;
@@ -753,6 +770,7 @@ void ut_txa30_pipe_mark(ut_txa30_ctx* ctx) {
     ctx->pipe_max_late_ns[i] = INT64_MIN;
     ctx->pipe_last_accept_ns[i] = 0;
     ctx->pipe_min_gap_ns[i] = UINT64_MAX;
+    ctx->pipe_to_other_dip[i] = 0;
   }
 }
 
@@ -766,6 +784,48 @@ uint64_t ut_txa30_pipe_accepted(const ut_txa30_ctx* ctx, int leg) {
 
 int64_t ut_txa30_pipe_max_late_ns(const ut_txa30_ctx* ctx, int leg) {
   return ctx->pipe_max_late_ns[leg];
+}
+
+void ut_txa30_pipe_last_dmac(const ut_txa30_ctx* ctx, int leg, uint8_t mac[6]) {
+  memcpy(mac, ctx->pipe_last_dmac[leg].addr_bytes, RTE_ETHER_ADDR_LEN);
+}
+
+void ut_txa30_pipe_expect_dip(ut_txa30_ctx* ctx, uint32_t dip) {
+  ctx->pipe_expect_dip = dip;
+}
+
+uint64_t ut_txa30_pipe_to_other_dip(const ut_txa30_ctx* ctx, int leg) {
+  return ctx->pipe_to_other_dip[leg];
+}
+
+st30_tx_handle ut_txa30_pipe_handle(ut_txa30_ctx* ctx) {
+  struct mtl_sch_impl* sch = mt_sch_instance(&ctx->impl, 0);
+  static const uint8_t sip[MTL_IP_ADDR_LEN] = {192, 168, 0, 1};
+  static const uint8_t netmask[MTL_IP_ADDR_LEN] = {255, 255, 255, 0};
+
+  sch->tx_a_mgr.parent = &ctx->impl;
+  rte_spinlock_init(&sch->tx_a_mgr.mutex[ctx->session.idx]);
+  sch->tx_a_mgr.sessions[ctx->session.idx] = &ctx->session;
+  for (int i = 0; i < ctx->session.ops.num_port; i++) {
+    /* the source MAC then comes from inf->k_mac_addr instead of an ethdev */
+    ctx->impl.inf[i].drv_info.flags |= MT_DRV_F_NOT_DPDK_PMD;
+    memcpy(ctx->impl.user_para.sip_addr[i], sip, MTL_IP_ADDR_LEN);
+    memcpy(ctx->impl.user_para.netmask[i], netmask, MTL_IP_ADDR_LEN);
+  }
+  ctx->pipe_handle.parent = &ctx->impl;
+  ctx->pipe_handle.type = MT_HANDLE_TX_AUDIO;
+  ctx->pipe_handle.sch = sch;
+  ctx->pipe_handle.impl = &ctx->session;
+  return &ctx->pipe_handle;
+}
+
+int ut_txa30_pipe_update_dest(ut_txa30_ctx* ctx, struct st_tx_dest_info* dst) {
+  st30_tx_handle handle = ut_txa30_pipe_handle(ctx);
+
+  ut_txa30_active_ctx = ctx;
+  int ret = st30_tx_update_destination(handle, dst);
+  ut_txa30_active_ctx = NULL;
+  return ret;
 }
 
 uint16_t ut_txa30_pipe_stale_at_up(const ut_txa30_ctx* ctx, int leg) {

@@ -167,6 +167,17 @@ int64_t ut_txa30_pipe_max_late_ns(const ut_txa30_ctx* ctx, int leg);
 uint64_t ut_txa30_pipe_min_gap_ns(const ut_txa30_ctx* ctx, int leg);
 /* the descriptors the leg's ring still held when its link came up */
 uint16_t ut_txa30_pipe_stale_at_up(const ut_txa30_ctx* ctx, int leg);
+/* the destination MAC of the last pkt a leg sent */
+void ut_txa30_pipe_last_dmac(const ut_txa30_ctx* ctx, int leg, uint8_t mac[6]);
+/* the session pkts to another destination IP than dip, host order, each leg's ring took
+ * from ut_txa30_pipe_mark() */
+void ut_txa30_pipe_expect_dip(ut_txa30_ctx* ctx, uint32_t dip);
+uint64_t ut_txa30_pipe_to_other_dip(const ut_txa30_ctx* ctx, int leg);
+/* The handle of the pipe session on scheduler 0, as a pipeline's transport. Each port
+ * is at 192.168.0.1/24 without a gateway, so a group resolves and a WAN address fails. */
+st30_tx_handle ut_txa30_pipe_handle(ut_txa30_ctx* ctx);
+/* st30_tx_update_destination() on the pipe session between two runs */
+int ut_txa30_pipe_update_dest(ut_txa30_ctx* ctx, struct st_tx_dest_info* dst);
 
 /* Runs tx_audio_session_init_rl() without a port, so it sets only the per-session RL
  * values, then sends one packet through tx_audio_session_rl_tx_pkt() on a queue that

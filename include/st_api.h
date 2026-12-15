@@ -143,7 +143,8 @@ MTL_PACK(struct st_rfc3550_rtp_hdr {
 
 /**
  * The structure describing the destination address(ip addr and port) info for TX.
- * Leave redundant info to zero if the session only has primary port.
+ * Leave redundant info to zero if the session only has primary port. A
+ * *_tx_update_destination() call that fails changes no destination.
  */
 struct st_tx_dest_info {
   /** destination IP address of sender */

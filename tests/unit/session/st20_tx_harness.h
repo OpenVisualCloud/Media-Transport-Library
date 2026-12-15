@@ -931,6 +931,16 @@ void ut_txv_pipe_set_flag_delay(ut_txv_ctx* ctx, uint64_t ns);
 void ut_txv_pipe_mark(ut_txv_ctx* ctx);
 uint64_t ut_txv_pipe_accepted(const ut_txv_ctx* ctx, int leg);
 int64_t ut_txv_pipe_max_late_ns(const ut_txv_ctx* ctx, int leg);
+/* the destination MAC of the last pkt the leg's ring took */
+void ut_txv_pipe_last_dmac(const ut_txv_ctx* ctx, int leg, uint8_t mac[6]);
+/* from now and each mark on, the pkts the leg's ring took to another destination IP */
+void ut_txv_pipe_expect_dip(ut_txv_ctx* ctx, int leg, uint32_t dip);
+uint64_t ut_txv_pipe_to_other_dip(const ut_txv_ctx* ctx, int leg);
+/* the handle of the pipe session; each port is at 192.168.0.1/24 without a gateway, so
+ * a group resolves and a WAN address fails */
+st20_tx_handle ut_txv_pipe_handle(ut_txv_ctx* ctx);
+/* st20_tx_update_destination() on the pipe session, between two runs */
+int ut_txv_pipe_update_dest(ut_txv_ctx* ctx, struct st_tx_dest_info* dst);
 /* tv_frames_free(), as a session free does with its rings still there: true when it
  * freed the frames array */
 bool ut_txv_pipe_free_frames(ut_txv_ctx* ctx);

@@ -665,6 +665,44 @@ int ut_txa_ops_check_dest(const struct st_tx_dest_info* dst) {
   return tx_ancillary_ops_check(&ops);
 }
 
+int ut_txa_update_dest(ut_txa_ctx* ctx, struct st_tx_dest_info* dst) {
+  struct st_tx_ancillary_session_handle_impl handle = {
+      .parent = &ctx->impl,
+      .type = MT_HANDLE_TX_ANC,
+      .sch = mt_sch_instance(&ctx->impl, 0),
+      .impl = &ctx->session,
+  };
+
+  ctx->session.ops.num_port = 2;
+  return st40_tx_update_destination(&handle, dst);
+}
+
+int ut_txa_update_dest_held(ut_txa_ctx* ctx, struct st_tx_dest_info* dst) {
+  struct mtl_sch_impl* sch = mt_sch_instance(&ctx->impl, 0);
+  static const uint8_t sip[MTL_IP_ADDR_LEN] = {192, 168, 0, 1};
+  static const uint8_t netmask[MTL_IP_ADDR_LEN] = {255, 255, 255, 0};
+
+  sch->tx_anc_mgr.parent = &ctx->impl;
+  rte_spinlock_init(&sch->tx_anc_mgr.mutex[ctx->session.idx]);
+  sch->tx_anc_mgr.sessions[ctx->session.idx] = &ctx->session;
+  for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) {
+    /* the source MAC then comes from inf->k_mac_addr instead of an ethdev */
+    ctx->impl.inf[i].drv_info.flags |= MT_DRV_F_NOT_DPDK_PMD;
+    memcpy(ctx->impl.user_para.sip_addr[i], sip, MTL_IP_ADDR_LEN);
+    memcpy(ctx->impl.user_para.netmask[i], netmask, MTL_IP_ADDR_LEN);
+    ctx->session.port_maps[i] = (enum mtl_port)i;
+  }
+  return ut_txa_update_dest(ctx, dst);
+}
+
+uint32_t ut_txa_hdr_dip(const ut_txa_ctx* ctx, int leg) {
+  return ntohl(ctx->session.hdr[leg].ipv4.dst_addr);
+}
+
+void ut_txa_hdr_dmac(ut_txa_ctx* ctx, int leg, uint8_t mac[6]) {
+  memcpy(mac, mt_eth_d_addr(&ctx->session.hdr[leg].eth)->addr_bytes, RTE_ETHER_ADDR_LEN);
+}
+
 /* ── session and transmitter over modeled NIC rings ───────────────────── */
 
 static struct rte_mempool* ut_txa_pipe_pool(unsigned int n, uint16_t data_room) {

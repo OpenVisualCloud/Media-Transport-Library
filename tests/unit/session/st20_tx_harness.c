@@ -179,6 +179,10 @@ struct ut_txv_ctx {
   bool pipe_flag_down[MTL_SESSION_PORT_MAX];
   uint64_t pipe_accepted[MTL_SESSION_PORT_MAX];
   int64_t pipe_max_late_ns[MTL_SESSION_PORT_MAX];
+  uint32_t pipe_last_dip[MTL_SESSION_PORT_MAX];
+  struct rte_ether_addr pipe_last_dmac[MTL_SESSION_PORT_MAX];
+  uint32_t pipe_expect_dip[MTL_SESSION_PORT_MAX];
+  uint64_t pipe_to_other_dip[MTL_SESSION_PORT_MAX];
   uint16_t pipe_stale_at_up[MTL_SESSION_PORT_MAX];
   int pipe_done_while_held;
   int pipe_done_while_unsent;
@@ -794,6 +798,13 @@ static uint16_t ut_txv_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf** t
     if (tx < nb_pkts && !ctx->pipe_first_burst_fail)
       ctx->pipe_first_burst_fail = ctx->pipe_step;
     for (uint16_t i = 0; i < tx; i++) {
+      ctx->pipe_last_dip[leg] =
+          rte_pktmbuf_mtod(tx_pkts[i], struct st_rfc4175_video_hdr*)->ipv4.dst_addr;
+      ctx->pipe_last_dmac[leg] = *mt_eth_d_addr(
+          &rte_pktmbuf_mtod(tx_pkts[i], struct st_rfc4175_video_hdr*)->eth);
+      if (ctx->pipe_expect_dip[leg] &&
+          ctx->pipe_last_dip[leg] != ctx->pipe_expect_dip[leg])
+        ctx->pipe_to_other_dip[leg]++;
       if (st_tx_mbuf_get_idx(tx_pkts[i]) == 0) {
         struct st_rfc4175_video_hdr* hdr =
             rte_pktmbuf_mtod(tx_pkts[i], struct st_rfc4175_video_hdr*);
@@ -4890,6 +4901,7 @@ void ut_txv_pipe_mark(ut_txv_ctx* ctx) {
   for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) {
     ctx->pipe_accepted[i] = 0;
     ctx->pipe_max_late_ns[i] = INT64_MIN;
+    ctx->pipe_to_other_dip[i] = 0;
   }
 }
 
@@ -4899,6 +4911,40 @@ uint64_t ut_txv_pipe_accepted(const ut_txv_ctx* ctx, int leg) {
 
 int64_t ut_txv_pipe_max_late_ns(const ut_txv_ctx* ctx, int leg) {
   return ctx->pipe_max_late_ns[leg];
+}
+
+void ut_txv_pipe_last_dmac(const ut_txv_ctx* ctx, int leg, uint8_t mac[6]) {
+  memcpy(mac, ctx->pipe_last_dmac[leg].addr_bytes, RTE_ETHER_ADDR_LEN);
+}
+
+void ut_txv_pipe_expect_dip(ut_txv_ctx* ctx, int leg, uint32_t dip) {
+  ctx->pipe_expect_dip[leg] = htonl(dip);
+  ctx->pipe_to_other_dip[leg] = 0;
+}
+
+uint64_t ut_txv_pipe_to_other_dip(const ut_txv_ctx* ctx, int leg) {
+  return ctx->pipe_to_other_dip[leg];
+}
+
+st20_tx_handle ut_txv_pipe_handle(ut_txv_ctx* ctx) {
+  struct st_tx_video_session_impl* s = &ctx->session;
+  static const uint8_t sip[MTL_IP_ADDR_LEN] = {192, 168, 0, 1};
+  static const uint8_t netmask[MTL_IP_ADDR_LEN] = {255, 255, 255, 0};
+
+  for (int i = 0; i < s->ops.num_port; i++) {
+    /* the source MAC then comes from inf->k_mac_addr instead of an ethdev */
+    ctx->impl.inf[i].drv_info.flags |= MT_DRV_F_NOT_DPDK_PMD;
+    memcpy(ctx->impl.user_para.sip_addr[i], sip, MTL_IP_ADDR_LEN);
+    memcpy(ctx->impl.user_para.netmask[i], netmask, MTL_IP_ADDR_LEN);
+  }
+  return ut_txv_session_handle(ctx, s);
+}
+
+int ut_txv_pipe_update_dest(ut_txv_ctx* ctx, struct st_tx_dest_info* dst) {
+  ut_txv_active_burst_ctx = ctx;
+  int ret = st20_tx_update_destination(ut_txv_pipe_handle(ctx), dst);
+  ut_txv_active_burst_ctx = NULL;
+  return ret;
 }
 
 bool ut_txv_pipe_direct_chain(const ut_txv_ctx* ctx) {

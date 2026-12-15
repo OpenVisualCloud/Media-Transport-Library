@@ -546,7 +546,7 @@ stall of one admin period):
   Why: a stats reader in a loop re-locked before each pass reached its session and kept it off every pass (`St20TxSessionLockStarvation*`)
 - Callbacks run on a scheduler thread, mid-pass, and a writer may hold a session lock while it waits for the tasklets to leave that session.
   Stats get/reset work from any callback, the session's own included, as they take no session lock
-- Everything else is not for callbacks: `*_tx_free()` and `st20p/st22p_tx_free()` return -EBUSY on the session's own scheduler thread (the calling tasklet may still use the session, and the pipeline would free a ctx the transport still calls back into); `update_destination` too, as `tv_init_hdr()` may wait for ARP (`arp_timeout_ms`, 60 s by default) and stall the scheduler;
+- Everything else is not for callbacks: `*_tx_free()` and `st20p/st22p_tx_free()` return -EBUSY on the session's own scheduler thread (the calling tasklet may still use the session, and the pipeline would free a ctx the transport still calls back into); `update_destination` too, as `tv_init_eth_hdr()` may wait for ARP (`arp_timeout_ms`, 60 s by default) and stall the scheduler;
   `*_tx_create()` takes `tx_video_mgr_mutex`, which attach/detach hold across an untimed wait
 - The untimed wait lasts as long as the tasklets are in that one session, as the old lock did: two callback paths on different schedulers that each take the other's session with an internal `tx_video_session_get()` deadlock, as they did under the lock
 - Why: the per-session `trylock`/`unlock` is a locked `xchg` each, and the unlock after `rte_eth_tx_burst()` waits for the descriptor stores and the doorbell; it was ~19% of a saturated scheduler core. An unprotected prototype that dropped both locks went from 6.98 to 7.89 Mpps (+13%); this protocol, 28 1080p59.94 sessions at full clock:
@@ -1701,6 +1701,9 @@ Custom format (RTCP type 204, name "IMTL"):
 The init functions skip a detached port and one that still holds its queue, group or RTCP receiver; a failed update tears down every port, so it holds nothing.
 A detached port has no `rxq`, so its queue meta reads 0, and is charged no packet loss or partial frame; an update first charges the loss the slots deferred (`rv_slots_charge_pending()`), so a port attached again is charged no loss of its detached time, except in the frame in progress at the attach, as at a session create. st40 RX: `-ENOTSUP`.
 The redundant error guards of video and audio leave a detached port out, and an update that detaches a port starts every count again, so the frames a lagging leg has behind are not delivered twice. A lagging leg more than the threshold in frames behind the leg detached still delivers the excess again.
+
+### TX Destination Update (`*_tx_update_destination`)
+Each call finds the eth header of every port first (`tv_init_eth_hdr()`, `tx_audio_session_init_eth_hdr()`, `tx_ancillary_session_init_eth_hdr()`: the destination MAC, by ARP for a unicast address) and changes the destinations only when it found each one, so a call that fails at one port leaves every destination as it was.
 
 ### Audio/Ancillary/Fast-Metadata Sessions
 Same lifecycle pattern as video, simplified:

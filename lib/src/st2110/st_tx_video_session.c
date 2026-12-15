@@ -222,14 +222,14 @@ static int tv_init_st22_boxes(struct st_tx_video_session_impl* s) {
   return 0;
 }
 
-/* the destination MAC the user sets or ARP finds, and the port's own */
+/* the eth header of a port to dip: the destination MAC the user sets or ARP finds, and
+ * the port's own */
 static int tv_init_eth_hdr(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
-                           enum mtl_session_port s_port) {
+                           enum mtl_session_port s_port, uint8_t* dip,
+                           struct rte_ether_hdr* eth) {
   int idx = s->idx;
   enum mtl_port port = mt_port_logic2phy(s->port_maps, s_port);
-  struct rte_ether_hdr* eth = &s->s_hdr[s_port].eth;
   struct st20_tx_ops* ops = &s->ops;
-  uint8_t* dip = ops->dip_addr[s_port];
   struct rte_ether_addr* d_addr = mt_eth_d_addr(eth);
   int ret;
 
@@ -313,16 +313,13 @@ static uint32_t tv_init_rtp_hdr(struct st_tx_video_session_impl* s,
   return ssrc;
 }
 
-/* the port's header template, which each pkt copies */
-static int tv_init_hdr(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
-                       enum mtl_session_port s_port) {
+/* the port's header template, which each pkt copies, after its eth header */
+static void tv_init_hdr_ip(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
+                           enum mtl_session_port s_port) {
   int idx = s->idx;
   uint8_t* dip = s->ops.dip_addr[s_port];
   struct rte_ether_addr* d_addr = mt_eth_d_addr(&s->s_hdr[s_port].eth);
-  int ret;
 
-  ret = tv_init_eth_hdr(impl, s, s_port);
-  if (ret < 0) return ret;
   tv_init_ipv4_udp_hdr(impl, s, s_port);
   uint32_t ssrc = tv_init_rtp_hdr(s, s_port);
 
@@ -331,6 +328,15 @@ static int tv_init_hdr(struct mtl_main_impl* impl, struct st_tx_video_session_im
   info("%s(%d), mac: %02hhx:%02hhx:%02hhx:%02hhx:%02hhx:%02hhx, ssrc %u\n", __func__, idx,
        d_addr->addr_bytes[0], d_addr->addr_bytes[1], d_addr->addr_bytes[2],
        d_addr->addr_bytes[3], d_addr->addr_bytes[4], d_addr->addr_bytes[5], ssrc);
+}
+
+/* the port's header template, which each pkt copies */
+static int tv_init_hdr(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
+                       enum mtl_session_port s_port) {
+  int ret =
+      tv_init_eth_hdr(impl, s, s_port, s->ops.dip_addr[s_port], &s->s_hdr[s_port].eth);
+  if (ret < 0) return ret;
+  tv_init_hdr_ip(impl, s, s_port);
   return 0;
 }
 
@@ -1621,6 +1627,16 @@ int tv_update_dst(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s
   int ret = -EIO;
   int idx = s->idx, num_port = s->ops.num_port;
   struct st20_tx_ops* ops = &s->ops;
+  struct rte_ether_hdr eth[MTL_SESSION_PORT_MAX];
+
+  /* each eth header first, so a call that fails changes no destination */
+  for (int i = 0; i < num_port; i++) {
+    ret = tv_init_eth_hdr(impl, s, i, dst->dip_addr[i], &eth[i]);
+    if (ret < 0) {
+      err("%s(%d), init hdr fail %d\n", __func__, idx, ret);
+      return ret;
+    }
+  }
 
   /* update ip and port */
   for (int i = 0; i < num_port; i++) {
@@ -1632,11 +1648,8 @@ int tv_update_dst(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s
           (ops->udp_src_port[i]) ? (ops->udp_src_port[i]) : s->st20_dst_port[i];
 
     /* update hdr */
-    ret = tv_init_hdr(impl, s, i);
-    if (ret < 0) {
-      err("%s(%d), init hdr fail %d\n", __func__, idx, ret);
-      return ret;
-    }
+    s->s_hdr[i].eth = eth[i];
+    tv_init_hdr_ip(impl, s, i);
   }
 
   return 0;
