@@ -117,6 +117,16 @@ struct ut_txv_ctx {
   long double train_burst_trs; /* the CPU time of one burst call, in trs */
   bool train_rate_deferred;    /* ut_txv_set_train_rate_deferred() */
   bool train_init_pacing;      /* ut_txv_set_train_init_pacing() */
+  int64_t train_ptp_step_ns;   /* the PTP step at each burst call of the training */
+  long double train_ptp_ppm;   /* how much faster than the TSC the PTP time runs */
+  long double train_ptp_frac;  /* the PTP ns of that offset not added yet */
+  bool train_rate_fixed;       /* the training queue refuses a new rate */
+  bool train_rate_no_speedup;  /* it takes a new rate, but drains as before */
+  int train_rate_sets;         /* the new rates it took */
+  /* one PTP step at the first burst call that far into the training */
+  int64_t train_ptp_step_once_ns;
+  uint64_t train_ptp_step_once_after_ns;
+  uint64_t train_start_tsc_ns;
   bool
       no_trim_pads; /* ut_txv_init_rl_pacing() leaves s->trim_pad and pre_arm_pad empty */
   uint32_t rl_width; /* ut_txv_set_rl_format(), 0 for 1920x1080 */
@@ -512,8 +522,11 @@ static int ut_txv_txq_reclaim(struct mt_txq_entry* entry) {
 }
 
 static void ut_txv_advance(struct ut_txv_ctx* ctx, uint64_t ns) {
+  ctx->train_ptp_frac += ns * ctx->train_ptp_ppm / 1000000;
+  int64_t offset = (int64_t)floorl(ctx->train_ptp_frac);
+  ctx->train_ptp_frac -= offset;
   ctx->mock_tsc_ns += ns;
-  ctx->mock_ptp_ns += ns;
+  ctx->mock_ptp_ns += ns + (uint64_t)offset;
 }
 
 static uint16_t ut_txv_txq_burst_busy(struct mt_txq_entry* entry,
@@ -525,6 +538,12 @@ static uint16_t ut_txv_txq_burst_busy(struct mt_txq_entry* entry,
   (void)timeout_ms;
 
   ut_txv_advance(ctx, (uint64_t)ceill(ctx->train_burst_trs * ctx->session.pacing.trs));
+  ctx->mock_ptp_ns += (uint64_t)ctx->train_ptp_step_ns;
+  if (ctx->train_ptp_step_once_ns &&
+      ctx->mock_tsc_ns >= ctx->train_start_tsc_ns + ctx->train_ptp_step_once_after_ns) {
+    ctx->mock_ptp_ns += (uint64_t)ctx->train_ptp_step_once_ns;
+    ctx->train_ptp_step_once_ns = 0;
+  }
   for (uint16_t i = 0; i < nb_pkts; i++) {
     /* the busy burst spins until the shaper frees a descriptor */
     long double full = ctx->train_drain_end_ns - (nb_desc - 1) * ctx->train_pad_ns;
@@ -547,6 +566,12 @@ static int ut_txv_txq_set_tx_bps(struct mt_txq_entry* entry, uint64_t bytes_per_
     return 0;
   }
   if (!ctx) return -ENOTSUP;
+  if (ctx->train_rate_fixed) return -EINVAL;
+  ctx->train_rate_sets++;
+  if (ctx->train_rate_no_speedup) {
+    entry->txq->bps = bytes_per_sec;
+    return 0;
+  }
   if (!ctx->train_rate_deferred)
     ctx->train_pad_ns = ctx->train_pad_ns * entry->txq->bps / bytes_per_sec;
   entry->txq->bps = bytes_per_sec;
@@ -3336,6 +3361,7 @@ static int ut_txv_train_rl(ut_txv_ctx* ctx, uint16_t nb_tx_desc, long double pad
   ctx->train_pad_ns = pad_ns;
   ctx->train_normal_len = s->st20_pkt_info[ST20_PKT_TYPE_NORMAL].size;
   ctx->train_drain_end_ns = ctx->mock_tsc_ns;
+  ctx->train_start_tsc_ns = ctx->mock_tsc_ns;
 
   if (!ret) {
     ut_txv_train_ctx = ctx;
@@ -3518,6 +3544,23 @@ int ut_txv_add_trained_bps(ut_txv_ctx* ctx, uint64_t bps) {
                                         bps);
 }
 
+int ut_txv_trained_bps(ut_txv_ctx* ctx, uint64_t* bps) {
+  return mt_pacing_train_bps_result_search(&ctx->impl, MTL_PORT_P,
+                                           tv_rl_bps(&ctx->session), bps);
+}
+
+void ut_txv_set_train_rate_fixed(ut_txv_ctx* ctx, bool fixed) {
+  ctx->train_rate_fixed = fixed;
+}
+
+void ut_txv_set_train_rate_no_speedup(ut_txv_ctx* ctx, bool no_speedup) {
+  ctx->train_rate_no_speedup = no_speedup;
+}
+
+int ut_txv_train_rate_sets(const ut_txv_ctx* ctx) {
+  return ctx->train_rate_sets;
+}
+
 uint64_t ut_txv_train_queued_ns(const ut_txv_ctx* ctx) {
   long double left = ctx->train_drain_end_ns - ctx->mock_tsc_ns;
   return left > 0 ? (uint64_t)left : 0;
@@ -3636,6 +3679,19 @@ void ut_txv_set_rl_queue_bps(ut_txv_ctx* ctx, int port, uint64_t bps) {
 
 void ut_txv_set_train_burst_trs(ut_txv_ctx* ctx, long double trs) {
   ctx->train_burst_trs = trs;
+}
+
+void ut_txv_set_train_ptp_step(ut_txv_ctx* ctx, int64_t step_ns) {
+  ctx->train_ptp_step_ns = step_ns;
+}
+
+void ut_txv_set_train_ptp_ppm(ut_txv_ctx* ctx, long double ppm) {
+  ctx->train_ptp_ppm = ppm;
+}
+
+void ut_txv_set_train_ptp_step_once(ut_txv_ctx* ctx, int64_t step_ns, uint64_t after_ns) {
+  ctx->train_ptp_step_once_ns = step_ns;
+  ctx->train_ptp_step_once_after_ns = after_ns;
 }
 
 void ut_txv_set_ptp_wait_ret(int ret) {
