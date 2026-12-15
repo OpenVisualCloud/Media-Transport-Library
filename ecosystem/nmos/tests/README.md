@@ -24,6 +24,7 @@ red 198.18.10.0/24 (internal)              blue 198.18.20.0/24 (internal)
  │    tx  :3212  tx1, tx2, tx3 (2 legs)        (tx and rx share the network
  │    rx  :3213  rx1, rx2 (2 legs)              namespace of media)
  ├─ rxu .13      rxu1, unicast
+ ├─ txu .15      txu0-txu5 (audio), ARP timeout 3 s
  ├─ txp .16      txp0 (audio), MTL_FLAG_PTP_ENABLE and MTL_FLAG_PHC2SYS_ENABLE
  └─ dut .21 ─────────────────────────────── dut .21   (the AMWA target, ASan build)
 ```
@@ -39,8 +40,9 @@ The environment follows these rules:
 - DNS-SD is off. The nodes and AMWA use the static registry address.
 - DPDK runs with `--in-memory`. It takes memfd hugepages, so the containers
   need no hugetlbfs mount. The host must still have free hugepages: 512 MiB of
-  2 MiB pages. Four nodes run at once at the most, and took 378 MiB together
-  (tx, rx, rxu and dut, measured). With 1 GiB pages, each node takes one page.
+  2 MiB pages. Five nodes run at once at the most (tx, rx, rxu, txu and txp, in
+  `e2e/test_clock.py`). The largest use measured is 378 MiB (tx, rx, rxu and
+  dut). With 1 GiB pages, each node takes one page.
 - The nodes use four CPUs. These are `NMOS_CPUS` (a comma list), or else the
   first four CPUs that pytest may use.
 

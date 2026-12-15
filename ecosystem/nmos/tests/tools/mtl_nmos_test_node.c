@@ -82,7 +82,8 @@ static struct {
   const char* stats;
   const char* igmp;
   const char* ready;
-  bool phc2sys; /* MTL_FLAG_PTP_ENABLE and MTL_FLAG_PHC2SYS_ENABLE */
+  int arp_timeout; /* s, default 1 */
+  bool phc2sys;    /* MTL_FLAG_PTP_ENABLE and MTL_FLAG_PHC2SYS_ENABLE */
   struct session s[MAX_SESSIONS];
   int n;
   mtl_handle mt;
@@ -468,7 +469,7 @@ static void usage(void) {
       "  [--main-lcore N] [--label L] [--seed S] [--http-port N] [--host IP]\n"
       "  [--registry URL] [--nmos-cpus C] [--log-level 0-3]\n"
       "  [--rx-pt N] [--rx30-pt N] [--tx|--rx|--tx30|--rx30 NAME,IP[,PORT[,IP2]]]...\n"
-      "  [--stats FILE] [--igmp FILE] [--ready FILE] [--phc2sys]\n");
+      "  [--stats FILE] [--igmp FILE] [--ready FILE] [--arp-timeout S] [--phc2sys]\n");
 }
 
 static int add_spec(enum kind k, const char* spec) {
@@ -555,6 +556,8 @@ int main(int argc, char** argv) {
       g.igmp = v;
     else if (ARG("--ready"))
       g.ready = v;
+    else if (ARG("--arp-timeout"))
+      g.arp_timeout = atoi(v);
     else if (!strcmp(a, "--phc2sys"))
       g.phc2sys = true;
     else
@@ -594,7 +597,7 @@ int main(int argc, char** argv) {
   p->lcores = (char*)g.lcores;
   if (g.main_lcore >= 0) p->main_lcore = (uint32_t)g.main_lcore;
   /* unicast destinations ARP inside update_destination, under the NMOS lock */
-  p->arp_timeout_s = 1;
+  p->arp_timeout_s = (uint16_t)(g.arp_timeout > 0 ? g.arp_timeout : 1);
 
   g.mt = mtl_init(p);
   if (!g.mt) {

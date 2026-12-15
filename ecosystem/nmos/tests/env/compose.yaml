@@ -20,7 +20,7 @@ x-node: &node
     nofile: 65536
   # The main lcores and the nmos-cpp threads of all nodes share NMOS_C0. The
   # scheduler lcores busy-poll, so each e2e node has its own: tx C1, rxu C2, rx C3.
-  # txp shares C1 with tx: its test uses no other node.
+  # txu shares C2 with rxu, and txp C1 with tx: their tests use no other of them.
   cpuset: ${NMOS_C0:-0},${NMOS_C1:-1},${NMOS_C2:-2},${NMOS_C3:-3}
   environment: &env
     NMOS_NODE_BUILD: hooks
@@ -127,6 +127,33 @@ services:
       --rx rxu1,198.18.10.11,20000
     networks:
       red: {ipv4_address: 198.18.10.13}
+
+  # Six audio senders with a 3 s ARP timeout: one bulk activation towards
+  # six hosts that do not answer ARP holds the model lock for about 19 s.
+  txu:
+    <<: *node
+    profiles: [e2e]
+    depends_on: [registry]
+    command: >-
+      /env/node.sh txu
+      --port kernel:red
+      --main-lcore ${NMOS_C0:-0}
+      --lcores ${NMOS_C2:-2}
+      --nmos-cpus ${NMOS_C0:-0}
+      --label nmos-txu
+      --seed nmos-txu.ci
+      --host 198.18.10.15
+      --http-port 3212
+      --registry http://198.18.10.2:8010
+      --arp-timeout 3
+      --tx30 txu0,239.40.0.1,20000
+      --tx30 txu1,239.40.0.2,20002
+      --tx30 txu2,239.40.0.3,20004
+      --tx30 txu3,239.40.0.4,20006
+      --tx30 txu4,239.40.0.5,20008
+      --tx30 txu5,239.40.0.6,20010
+    networks:
+      red: {ipv4_address: 198.18.10.15}
 
   # MTL_FLAG_PTP_ENABLE and MTL_FLAG_PHC2SYS_ENABLE (e2e/test_clock.py). No PTP
   # grandmaster answers here, so CLOCK_REALTIME stays as it is.
