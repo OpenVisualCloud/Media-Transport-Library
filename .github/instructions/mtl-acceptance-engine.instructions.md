@@ -6,7 +6,7 @@ applyTo: "tests/acceptance/mtl_engine/**"
 
 # Editing `tests/acceptance/mtl_engine/`
 
-Architecture: [doc/development/acceptance-design.md](../../doc/development/acceptance-design.md) §2, §5.
+Architecture: [doc/tests/acceptance.md](../../doc/tests/acceptance.md): [Test engine](../../doc/tests/acceptance.md#test-engine), [Oracles](../../doc/tests/acceptance.md#oracles).
 
 ## Module ownership — put the code in the right file
 
@@ -24,7 +24,7 @@ Architecture: [doc/development/acceptance-design.md](../../doc/development/accep
 | `integrity.py` | Frame/sample comparison + size math | Test policy about *when* to run it |
 | `execute.py` | `run()`, `log_fail()`, stale-process cleanup | Anything app-specific |
 | `csv_report.py`, `stash.py` | Result recording | Pass/fail decisions |
-| `perf_compare/` | perf-compare, acceptance-design.md §2.4: the case's `PerfCompare` (`compare.py`); slots, CAT, DSA (`host.py`); load (`load.py`); instances, collectors (`instance.py`); records (`records.py`); rounds, LIST pass (`rounds.py`); scoring (`scoring.py`); `perf_compare.html` (`report.py`) | Building or editing RxTxApp's JSON config (`rxtxapp.py`), anything another case uses |
+| `perf_compare/` | perf-compare, [perf-compare](../../doc/tests/acceptance.md#perf-compare): the case's `PerfCompare` (`compare.py`); slots, CAT, DSA (`host.py`); load (`load.py`); instances, collectors (`instance.py`); records (`records.py`); rounds, LIST pass (`rounds.py`); scoring (`scoring.py`); `perf_compare.html` (`report.py`) | Building or editing RxTxApp's JSON config (`rxtxapp.py`), anything another case uses |
 
 ## The adapter contract
 

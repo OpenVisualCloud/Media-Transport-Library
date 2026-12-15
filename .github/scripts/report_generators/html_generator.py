@@ -8,6 +8,8 @@ from datetime import datetime
 from itertools import groupby
 from math import pi
 
+from report_generators.parsers import gtest_support_matrix
+
 # Column definitions for test result tables: (header_label, data_key)
 _PYTEST_COLUMNS = [
     ("NIC", "nic"),
@@ -22,6 +24,14 @@ _PYTEST_COLUMNS = [
     ("Total", "total"),
 ]
 
+_UNIT_COLUMNS = [
+    ("Suite", "category"),
+    ("Passed", "passed"),
+    ("Failed", "failed"),
+    ("Skipped", "skipped"),
+    ("Total", "total"),
+]
+
 _GTEST_COLUMNS = [
     ("NIC", "nic"),
     ("Category", "category"),
@@ -29,6 +39,9 @@ _GTEST_COLUMNS = [
     ("Passed", "passed"),
     ("Failed", "failed"),
     ("Skipped", "skipped"),
+    ("N/A", "na"),
+    ("XFailed", "xfailed"),
+    ("XPassed", "xpassed"),
     ("Total", "total"),
 ]
 
@@ -61,7 +74,16 @@ _CHART_COLORS = {
 _APP_ORDER = ["rxtxapp", "ffmpeg", "gstreamer"]
 
 # Statuses that carry displayable log output
-_LOG_STATUSES = ("FAILED", "ERROR", "SKIPPED")
+_LOG_STATUSES = ("FAILED", "ERROR", "SKIPPED", "N/A")
+_RESULT_CLASSES = {
+    "PASSED": "result-passed",
+    "PASS": "result-passed",
+    "FAILED": "result-failed",
+    "FAIL": "result-failed",
+    "SKIPPED": "result-skipped",
+    "SKIP": "result-skipped",
+    "N/A": "result-na",
+}
 
 _APPLICATION_RE = re.compile(r"\|application\s*=\s*(\w+)\|")
 
@@ -78,10 +100,11 @@ def generate_html_report(
     system_info_list=None,
     test_metadata=None,
     regression_data=None,
+    unit_data=None,
 ):
-    """Create HTML report combining pytest and gtest results."""
+    """Create HTML report combining pytest, gtest and unit results."""
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S UTC")
-    stats = _calculate_statistics(pytest_data, gtest_data)
+    stats = _calculate_statistics(pytest_data, gtest_data, unit_data)
 
     html = _get_html_template().format(
         timestamp=timestamp,
@@ -101,15 +124,21 @@ def generate_html_report(
             _generate_summary_cards("GTest Summary", stats["gtest"], "gtest")
             if gtest_data
             else ""
+        )
+        + (
+            _generate_summary_cards("Unit Summary", stats["unit"], "unit")
+            if unit_data
+            else ""
         ),
         regression_section=(
             _generate_regression_section(regression_data) if regression_data else ""
         ),
         pytest_table=_generate_pytest_table(pytest_data) if pytest_data else "",
         gtest_table=_generate_gtest_table(gtest_data) if gtest_data else "",
+        unit_table=_generate_unit_table(unit_data) if unit_data else "",
     )
 
-    with open(output_file, "w") as f:
+    with open(output_file, "w", encoding="utf-8") as f:
         f.write(html)
 
     print(f"HTML report saved to: {output_file}")
@@ -120,7 +149,7 @@ def generate_html_report(
 # ---------------------------------------------------------------------------
 
 
-def _calculate_statistics(pytest_data, gtest_data):
+def _calculate_statistics(pytest_data, gtest_data, unit_data=None):
     """Calculate test statistics from data."""
 
     def _suite_stats(data):
@@ -130,6 +159,7 @@ def _calculate_statistics(pytest_data, gtest_data):
                 "passed": 0,
                 "failed": 0,
                 "skipped": 0,
+                "na": 0,
                 "error": 0,
                 "xfailed": 0,
                 "pass_rate": 0,
@@ -144,6 +174,7 @@ def _calculate_statistics(pytest_data, gtest_data):
             "passed": passed,
             "failed": failed,
             "skipped": sum(d.get("skipped", 0) for d in data),
+            "na": sum(d.get("na", 0) for d in data),
             "error": error,
             "xfailed": xfailed,
             "pass_rate": (
@@ -153,24 +184,15 @@ def _calculate_statistics(pytest_data, gtest_data):
 
     p = _suite_stats(pytest_data)
     g = _suite_stats(gtest_data)
-    cp = p["passed"] + g["passed"]
-    cf = p["failed"] + g["failed"]
-    ce = p["error"] + g["error"]
-    cxf = p["xfailed"] + g["xfailed"]
-    denominator = cp + cf + ce + cxf
-    return {
-        "pytest": p,
-        "gtest": g,
-        "combined": {
-            "total": p["total"] + g["total"],
-            "passed": cp,
-            "failed": cf,
-            "skipped": p["skipped"] + g["skipped"],
-            "error": ce,
-            "xfailed": cxf,
-            "pass_rate": (cp + cxf) / denominator * 100 if denominator > 0 else 0,
-        },
-    }
+    u = _suite_stats(unit_data)
+    combined = {k: p[k] + g[k] + u[k] for k in p if k != "pass_rate"}
+    denominator = sum(combined[k] for k in ("passed", "failed", "error", "xfailed"))
+    combined["pass_rate"] = (
+        (combined["passed"] + combined["xfailed"]) / denominator * 100
+        if denominator > 0
+        else 0
+    )
+    return {"pytest": p, "gtest": g, "unit": u, "combined": combined}
 
 
 # ---------------------------------------------------------------------------
@@ -208,6 +230,7 @@ def _generate_summary_cards(title, stats, section_prefix=""):
         + _card("Failed", stats["failed"], "card-danger", "failed")
         + _card("Error", stats.get("error", 0), "card-danger", "error")
         + _card("Skipped", stats["skipped"], "card-warning", "skipped")
+        + _card("N/A", stats.get("na", 0), "")
         + f'<div class="card {rate_cls}"><div class="card-label">Pass Rate</div>'
         f'<div class="card-value">{rate:.1f}%</div></div>'
         "</div></div>"
@@ -253,11 +276,17 @@ def _generate_status_detail_sections(data, prefix):
         for idx, (d, tc) in enumerate(tests):
             log_id = f"{section_id}-log-{idx}"
             log_cell = _log_toggle_span(tc, log_id)
+            prof = tc.get("profile", "")
+            disp_name = (
+                f"[{prof}] {tc.get('test_name', '')}"
+                if prof
+                else tc.get("test_name", "")
+            )
             panels += (
-                f"<tr><td>{d.get('nic', '')}</td>"
-                f"<td>{d.get('category', '')}</td>"
-                f"<td>{tc.get('test_name', '')}</td>"
-                f"<td>{tc.get('duration', '')}</td>"
+                f"<tr><td>{_escape_html(str(d.get('nic', '')))}</td>"
+                f"<td>{_escape_html(str(d.get('category', '')))}</td>"
+                f"<td>{_escape_html(str(disp_name))}</td>"
+                f"<td>{_escape_html(str(tc.get('duration', '')))}</td>"
                 f"<td>{log_cell}</td></tr>"
             )
             panels += _log_row(tc, log_id, colspan=5)
@@ -411,8 +440,10 @@ def _build_regression_table(key, entries, show_baseline):
                 f"onclick=\"toggleDetails('{log_id}', this)\">Show log</span>"
             )
         html += (
-            f"<tr><td>{e['platform']}</td><td>{e['nic']}</td>"
-            f"<td>{e['category']}</td><td>{e['test_name']}{log_cell}</td>"
+            f"<tr><td>{_escape_html(str(e['platform']))}</td>"
+            f"<td>{_escape_html(str(e['nic']))}</td>"
+            f"<td>{_escape_html(str(e['category']))}</td>"
+            f"<td>{_escape_html(str(e['test_name']))}{log_cell}</td>"
         )
         if show_baseline:
             html += (
@@ -744,21 +775,29 @@ def _detail_section(d, detail_id, col_count, title_prefix=""):
     if not test_cases:
         return ""
 
+    # Keep 3-column order (Test Name, Result, Duration) so lab-portal's TOKEN
+    # regex parses every gtest row; embed [profile] in the Test Name cell.
     html = (
         f'<tr><td colspan="{col_count}">'
         f'<div id="{detail_id}" class="details">'
-        f"<h4>{title_prefix}{d['nic']} &mdash; {d['category']} &mdash; "
-        f"Detailed Results</h4>"
-        "<table><thead><tr><th>Test Name</th><th>Result</th>"
-        "<th>Duration</th></tr></thead><tbody>"
+        f"<h4>{title_prefix}{_escape_html(str(d['nic']))} &mdash; "
+        f"{_escape_html(str(d['category']))} &mdash; Detailed Results</h4>"
+        "<table><thead><tr>"
+        "<th>Test Name</th><th>Result</th><th>Duration</th>"
+        "</tr></thead><tbody>"
     )
-    for tc in sorted(test_cases, key=lambda x: x["test_name"]):
-        log_id = f"{detail_id}-log-{tc['test_name']}"
+    for tc_idx, tc in enumerate(
+        sorted(test_cases, key=lambda x: (x.get("profile", ""), x["test_name"]))
+    ):
+        log_id = f"{detail_id}-log-{tc_idx}"
         log_cell = _log_toggle_span(tc, log_id)
+        prof = tc.get("profile", "")
+        disp_name = f"[{prof}] {tc['test_name']}" if prof else tc["test_name"]
         html += (
-            f'<tr><td>{tc["test_name"]}{log_cell}</td>'
-            f'<td class="{_result_class(tc["result"])}">{tc["result"]}</td>'
-            f'<td>{tc["duration"]}</td></tr>'
+            f"<tr><td>{_escape_html(str(disp_name))}{log_cell}</td>"
+            f'<td class="{_result_class(tc["result"])}">'
+            f'{_escape_html(str(tc["result"]))}</td>'
+            f'<td>{_escape_html(str(tc["duration"]))}</td></tr>'
         )
         html += _log_row(tc, log_id, colspan=3)
     html += "</tbody></table></div></td></tr>"
@@ -788,7 +827,42 @@ def _generate_gtest_table(gtest_data):
         '<div class="section">'
         "<h2>GTest Results by NIC and Test Category</h2>"
         f"{charts}{status_details}{table}</div>"
+        f"{_generate_support_matrix(gtest_data)}"
     )
+
+
+def _generate_unit_table(unit_data):
+    """The unit suite (UnitTest, FfmpegPluginUnitTest) of a GitHub-hosted VM, by suite."""
+    status_details = _generate_status_detail_sections(unit_data, "unit")
+    table = _generate_test_table(unit_data, "unit", _UNIT_COLUMNS)
+    return (
+        '<div class="section">'
+        "<h2>Unit Test Results by Suite (GitHub-hosted VM, no NIC)</h2>"
+        f"{status_details}{table}</div>"
+    )
+
+
+def _generate_support_matrix(gtest_data):
+    """One row per gtest case with its MTL_NEEDS, one column per NIC label."""
+    labels, rows = gtest_support_matrix(gtest_data)
+    if not rows:
+        return ""
+    html = (
+        '<div class="section"><h2>GTest Support Matrix</h2>'
+        "<table><thead><tr><th>Case</th><th>Needs</th>"
+        + "".join(f"<th>{_escape_html(label)}</th>" for label in labels)
+        + "</tr></thead><tbody>"
+    )
+    for row in rows:
+        html += (
+            f"<tr><td>{_escape_html(row['case'])}</td>"
+            f"<td>{_escape_html(row['needs'])}</td>"
+        )
+        for label in labels:
+            cell = row["cells"].get(label, "")
+            html += f'<td class="{_result_class(cell)}">{cell}</td>'
+        html += "</tr>"
+    return html + "</tbody></table></div>"
 
 
 # ---------------------------------------------------------------------------
@@ -820,9 +894,7 @@ def _log_row(tc, log_id, colspan):
 
 def _result_class(result):
     """Return CSS class name for a test result string."""
-    if result and result.lower() in ("passed", "failed", "skipped"):
-        return f"result-{result.lower()}"
-    return ""
+    return _RESULT_CLASSES.get((result or "").upper(), "")
 
 
 def _escape_html(text):
@@ -907,6 +979,7 @@ def _get_html_template():
         .result-passed  {{ background: #e6f4ea; color: #137333; font-weight: 500; }}
         .result-failed  {{ background: #fce8e6; color: #a50e0e; font-weight: 500; }}
         .result-skipped {{ background: #fef7e0; color: #7c6900; }}
+        .result-na      {{ background: #eef1f4; color: #5f6368; }}
         .category-pill {{
             display: inline-block; background: #e8f0fe; color: #1a73e8;
             padding: 3px 14px; border-radius: 14px; cursor: pointer;
@@ -1001,6 +1074,7 @@ def _get_html_template():
         {regression_section}
         {pytest_table}
         {gtest_table}
+        {unit_table}
     </main>
     <footer>Media Transport Library &mdash; Nightly Test Report</footer>
 </body>

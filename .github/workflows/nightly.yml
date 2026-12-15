@@ -11,7 +11,7 @@ name: nightly
 
 run-name: >-
   ${{ (inputs.branch == '' && inputs.gtest && inputs.pytest && inputs.fuzz &&
-  inputs.unit && inputs.code_scan && inputs.gtest_cases == '' &&
+  inputs.unit && inputs.code_scan && inputs.gtest_filter == '' &&
   inputs.pytest_dir == '' && inputs.pytest_filter == '') &&
   format('nightly {0}', github.ref_name) ||
   format('nightly {0} (custom inputs)', inputs.branch || github.ref_name) }}
@@ -27,8 +27,8 @@ on:
         description: 'Run gtest on each NIC'
         type: boolean
         default: true
-      gtest_cases:
-        description: 'Regex of the gtest.sh case names to run, for example ^Dma (empty = all)'
+      gtest_filter:
+        description: 'A gtest filter that narrows the cases of each NIC, for example Dma* (empty = all)'
         required: false
         type: string
       pytest:
@@ -123,6 +123,11 @@ jobs:
           - e810
           - e830
           - e835
+        # The PF setup phase of a card: the tag runs on the same runner after
+        # the VF cases, until it has runners of its own.
+        include:
+          - nic: e830
+            pf_nic: e830_pf
       fail-fast: false
     runs-on: ${{ matrix.nic }}
     timeout-minutes: 300
@@ -163,11 +168,21 @@ jobs:
           build_outputs: ${{ toJSON(needs.build.outputs) }}
 
       - name: 'execution: Run the nightly gtest'
+        id: gtest
         uses: ./.github/actions/run-gtest
         with:
           nic: ${{ matrix.nic }}
           nightly: 'true'
-          gtest_cases: ${{ inputs.gtest_cases }}
+          gtest_filter: ${{ inputs.gtest_filter }}
+
+      # Also after a failed case of the VF phase: each phase has its own report.
+      - name: 'execution: Run the nightly gtest on the PFs'
+        if: ${{ !cancelled() && matrix.pf_nic && steps.gtest.outcome != 'skipped' }}
+        uses: ./.github/actions/run-gtest
+        with:
+          nic: ${{ matrix.pf_nic }}
+          nightly: 'true'
+          gtest_filter: ${{ inputs.gtest_filter }}
 
   # ── pytest on each NIC and each directory of tests/single ──
   run-pytest:
@@ -302,11 +317,11 @@ jobs:
           name: nightly-pytest-combined-report
           path: ${{ steps.combine.outputs.report_path }}
 
-  # ── The combined gtest and pytest report of this run ──
+  # ── The combined gtest, pytest and unit report of this run ──
   # The baseline is the last nightly of main before this one that kept its
   # reports (find-nightly-runs.js).
   combined-report:
-    needs: [build, run-gtest, run-pytest]
+    needs: [build, run-gtest, run-pytest, unit-tests]
     if: ${{ !cancelled() && needs.build.result == 'success' && inputs.gtest && inputs.pytest }}
     runs-on: ubuntu-22.04
     permissions:
@@ -353,13 +368,19 @@ jobs:
           path: gtest-reports
           merge-multiple: false
 
+      # A missing unit result is a FAILED row of the report, not a failed download.
+      - name: Download the unit test results
+        if: inputs.unit
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nightly-unit-report
+          path: unit-reports
+
       - name: Flatten pytest report structure
         env:
           REPORT_DIR: pytest-reports
         run: task ci:report -- flatten-pytest
-
-      - name: Flatten gtest report structure
-        run: task ci:report -- flatten-gtest
 
       - name: Download system info artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -399,12 +420,6 @@ jobs:
         env:
           REPORT_DIR: baseline-pytest-reports
         run: task ci:flatten-pytest-if-present
-
-      - name: Flatten baseline gtest report structure
-        if: steps.baseline.outputs.baseline_gtest_run_id != ''
-        env:
-          REPORT_DIR: baseline-gtest-reports
-        run: task ci:flatten-gtest-if-present
 
       - name: Get baseline pytest run metadata
         id: baseline-pytest-metadata
@@ -453,17 +468,12 @@ jobs:
           BASELINE_GTEST_RUN_NUMBER: ${{ steps.baseline-gtest-metadata.outputs.run_number }}
           BASELINE_GTEST_BRANCH: ${{ steps.baseline-gtest-metadata.outputs.branch }}
           BASELINE_GTEST_RUN_URL: ${{ steps.baseline-gtest-metadata.outputs.run_url }}
+          EXPECTED_GTEST_SHARDS: e810,e830,e830_pf,e835
+          UNIT_EXPECTED: ${{ inputs.unit }}
         run: task ci:report -- combine-all
 
-      - name: Upload combined Excel report
-        if: steps.combine.outputs.reports_generated == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: nightly-combined-report-excel
-          path: combined_nightly_report.xlsx
-
       - name: Upload combined HTML report
-        if: steps.combine.outputs.reports_generated == 'true'
+        if: ${{ !cancelled() && steps.combine.outputs.reports_generated == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nightly-combined-report-html
@@ -543,6 +553,56 @@ jobs:
 
       - name: Build and run the unit suite
         uses: ./.github/actions/unit-tests
+
+      # The combined report shows them in a section of their own.
+      - name: Upload the unit test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-unit-report
+          path: unit-results/
+          if-no-files-found: warn
+
+  # Run Cvt SIMD unit tests on a self-hosted Xeon runner so AVX-512 and
+  # AVX-512 VBMI2 kernels execute on real hardware instead of skipping on
+  # GitHub-hosted VMs.
+  unit-tests-simd:
+    if: ${{ inputs.unit }}
+    runs-on: dpdk
+    timeout-minutes: 30
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: OpenVisualCloud/Media-Transport-Library/.github/actions/checkout-clean@afc7aa1d43a5cecd26c382685ef89814147c3ef3
+        with:
+          ref: ${{ inputs.branch }}
+          fetch-depth: ${{ inputs.branch && '0' || '1' }}
+
+      - name: Install Task
+        if: inputs.branch != ''
+        uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3.0.0
+        with:
+          repo-token: ${{ github.token }}
+
+      - name: Overlay CI and tests from the workflow commit
+        if: inputs.branch != ''
+        env:
+          MTL_SOURCE: ${{ inputs.branch }}
+          TEST_SHA: ${{ github.sha }}
+          TEST_REF: ${{ github.ref_name }}
+        run: task ci:workflow -- overlay-tests
+
+      - name: Install DPDK and run unit tests on Xeon
+        uses: ./.github/actions/unit-tests
+
+      - name: Verify Cvt AVX-512 VBMI2 SIMD unit tests on Xeon
+        run: |
+          out=$(./build_unit/tests/unit/UnitTest --gtest_filter='Cvt.*')
+          echo "$out"
+          echo "$out" | grep -qiE 'CPU SIMD level:.*avx512_vbmi'
 
   # The Clang Static Analyzer results of main, which code scanning compares the
   # alerts of a pull request with. It configures MTL against the DPDK of the

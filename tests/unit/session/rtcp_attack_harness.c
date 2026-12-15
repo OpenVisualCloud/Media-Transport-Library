@@ -32,6 +32,7 @@
 #define mt_txq_get ut_rtk_txq_get
 #define mt_txq_put ut_rtk_txq_put
 #define mt_txq_flush ut_rtk_txq_flush
+#define mt_txq_set_tx_bps ut_rtk_txq_set_tx_bps
 #include "mt_stat.h"
 #define mt_stat_register(impl, cb, priv, name) \
   ((void)(impl), (void)(cb), (void)(priv), (void)(name))
@@ -39,6 +40,7 @@
 #include "mt_rtcp.c"
 #undef mt_stat_unregister
 #undef mt_stat_register
+#undef mt_txq_set_tx_bps
 #undef mt_txq_flush
 #undef mt_txq_put
 #undef mt_txq_get
@@ -120,6 +122,17 @@ int ut_rtk_txq_flush(struct mt_txq_entry* entry, struct rte_mbuf* pad) {
   (void)entry;
   (void)pad;
   return 0;
+}
+
+static int ut_rtk_set_bps_ret;
+static int ut_rtk_set_bps_calls;
+static uint64_t ut_rtk_set_bps_last;
+
+int ut_rtk_txq_set_tx_bps(struct mt_txq_entry* entry, uint64_t bytes_per_sec) {
+  (void)entry;
+  ut_rtk_set_bps_calls++;
+  ut_rtk_set_bps_last = bytes_per_sec;
+  return ut_rtk_set_bps_ret;
 }
 
 __attribute__((noinline)) int ut_rtk_fifo_read_front(struct mt_u64_fifo* fifo,
@@ -351,6 +364,34 @@ unsigned int ut_rtk_tx_pool_size(uint16_t nb_tx_desc, uint16_t buffer_size) {
   }
   free(impl);
   return size;
+}
+
+struct ut_rtk_queue_rate ut_rtk_tx_create_queue_rate(enum st21_tx_pacing_way pacing,
+                                                     int set_ret) {
+  struct ut_rtk_queue_rate r = {false, 0, 0};
+  struct mtl_main_impl* impl = calloc(1, sizeof(*impl));
+  struct mt_udp_hdr udp_hdr;
+  struct mt_rtcp_tx_ops ops;
+
+  if (!impl) return r;
+  impl->inf[MTL_PORT_P].nb_tx_desc = 512;
+  impl->inf[MTL_PORT_P].tx_pacing_way = pacing;
+  memset(&udp_hdr, 0, sizeof(udp_hdr));
+  memset(&ops, 0, sizeof(ops));
+  ops.name = "ut_rtk_rate";
+  ops.udp_hdr = &udp_hdr;
+  ops.buffer_size = 512;
+  ops.port = MTL_PORT_P;
+  ut_rtk_set_bps_ret = set_ret;
+  ut_rtk_set_bps_calls = 0;
+  ut_rtk_set_bps_last = UINT64_MAX;
+  struct mt_rtcp_tx* tx = ut_rtk_tx_create(impl, &ops);
+  r.created = tx != NULL;
+  r.set_calls = ut_rtk_set_bps_calls;
+  r.set_bps = ut_rtk_set_bps_last;
+  if (tx) ut_rtk_tx_free(tx);
+  free(impl);
+  return r;
 }
 
 unsigned int ut_rtk_tx_pool_n(uint16_t nb_tx_desc, uint16_t buffer_size) {
