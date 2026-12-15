@@ -2543,6 +2543,10 @@ int st40_tx_update_destination(st40_tx_handle handle, struct st_tx_dest_info* ds
 
   ret = st_tx_dest_info_check(dst, s->ops.num_port);
   if (ret < 0) goto out;
+  if (st_tx_dest_info_mutes(dst, s->ops.num_port)) {
+    ret = -ENOTSUP;
+    goto out;
+  }
 
   ret = tx_ancillary_sessions_mgr_update_dst(&sch->tx_anc_mgr, s, dst);
   if (ret < 0) {

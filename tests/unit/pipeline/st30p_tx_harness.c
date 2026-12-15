@@ -238,6 +238,10 @@ st30p_tx_handle ut30p_tx_handle(ut30p_tx_ctx* ctx) {
   return &ctx->pipeline;
 }
 
+void ut30p_tx_set_transport(ut30p_tx_ctx* ctx, st30_tx_handle transport) {
+  ctx->pipeline.transport = transport;
+}
+
 void ut30p_tx_set_notify_frame_done(ut30p_tx_ctx* ctx,
                                     int (*cb)(void* priv, struct st30_frame* frame),
                                     void* priv) {

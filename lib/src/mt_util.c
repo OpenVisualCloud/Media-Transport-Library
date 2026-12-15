@@ -916,6 +916,7 @@ int st_tx_dest_info_check(struct st_tx_dest_info* dst, int num_ports) {
 
   for (int i = 0; i < num_ports; i++) {
     ip = dst->dip_addr[i];
+    if (dst->mute[i]) continue;
     ret = mt_ip_addr_check(ip);
     if (ret < 0) {
       err("%s(%d), invalid ip %d.%d.%d.%d\n", __func__, i, ip[0], ip[1], ip[2], ip[3]);

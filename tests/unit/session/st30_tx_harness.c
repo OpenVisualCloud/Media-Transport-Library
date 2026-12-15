@@ -85,6 +85,8 @@ struct ut_txa30_ctx {
   uint64_t arp_wait_ns;
   uint64_t arp_wait_step_ns;
   bool arp_wait_reply;
+  bool arp_wait_then_set;
+  struct st_tx_dest_info arp_wait_then;
   int arp_waits;
   int arp_waits_locked;
   bool pipe_seq_seen[MTL_SESSION_PORT_MAX];
@@ -212,6 +214,11 @@ static int ut_txa30_dst_ip_mac(struct mtl_main_impl* impl, uint8_t dip[MTL_IP_AD
   ctx->arp_waits++;
   if (rte_spinlock_is_locked(lock)) ctx->arp_waits_locked++;
   ut_txa30_pipe_run(ctx, ctx->arp_wait_ns, ctx->arp_wait_step_ns);
+  /* a call under the session lock would spin on it for good */
+  if (ctx->arp_wait_then_set && !rte_spinlock_is_locked(lock)) {
+    ctx->arp_wait_then_set = false;
+    ut_txa30_pipe_update_dest(ctx, &ctx->arp_wait_then);
+  }
   ut_txa30_active_ctx = ctx;
   if (!ctx->arp_wait_reply) return -EIO;
   memcpy(ea->addr_bytes, mac, RTE_ETHER_ADDR_LEN);
@@ -848,6 +855,10 @@ uint64_t ut_txa30_pipe_to_other_dip(const ut_txa30_ctx* ctx, int leg) {
   return ctx->pipe_to_other_dip[leg];
 }
 
+uint32_t ut_txa30_pipe_last_dip(const ut_txa30_ctx* ctx, int leg) {
+  return ntohl(ctx->pipe_last_dip[leg]);
+}
+
 int ut_txa30_pipe_seq_breaks(const ut_txa30_ctx* ctx, int leg) {
   return ctx->pipe_seq_breaks[leg];
 }
@@ -893,6 +904,10 @@ st30_tx_handle ut_txa30_pipe_handle(ut_txa30_ctx* ctx) {
   return &ctx->pipe_handle;
 }
 
+uint64_t ut_txa30_port_pkts(const ut_txa30_ctx* ctx, int port) {
+  return ctx->session.port_user_stats.common.port[port].packets;
+}
+
 int ut_txa30_pipe_update_dest(ut_txa30_ctx* ctx, struct st_tx_dest_info* dst) {
   st30_tx_handle handle = ut_txa30_pipe_handle(ctx);
 
@@ -910,8 +925,22 @@ void ut_txa30_pipe_arp_wait(ut_txa30_ctx* ctx, const uint8_t dip[MTL_IP_ADDR_LEN
   ctx->arp_wait_reply = reply;
 }
 
+void ut_txa30_pipe_arp_wait_then(ut_txa30_ctx* ctx, const struct st_tx_dest_info* then) {
+  ctx->arp_wait_then_set = true;
+  ctx->arp_wait_then = *then;
+}
+
 int ut_txa30_pipe_arp_waits(const ut_txa30_ctx* ctx, bool locked) {
   return locked ? ctx->arp_waits_locked : ctx->arp_waits;
+}
+
+int ut_txa30_pipe_update_dest_st30p(ut_txa30_ctx* ctx, st30p_tx_handle pipe,
+                                    struct st_tx_dest_info* dst) {
+  ut_txa30_pipe_handle(ctx);
+  ut_txa30_active_ctx = ctx;
+  int ret = st30p_tx_update_destination(pipe, dst);
+  ut_txa30_active_ctx = NULL;
+  return ret;
 }
 
 uint16_t ut_txa30_pipe_stale_at_up(const ut_txa30_ctx* ctx, int leg) {

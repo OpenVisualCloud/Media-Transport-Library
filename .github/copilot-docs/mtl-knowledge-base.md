@@ -1702,10 +1702,14 @@ The init functions skip a detached port and one that still holds its queue, grou
 A detached port has no `rxq`, so its queue meta reads 0, and is charged no packet loss or partial frame; an update first charges the loss the slots deferred (`rv_slots_charge_pending()`), so a port attached again is charged no loss of its detached time, except in the frame in progress at the attach, as at a session create. st40 RX: `-ENOTSUP`.
 The redundant error guards of video and audio leave a detached port out, and an update that detaches a port starts every count again, so the frames a lagging leg has behind are not delivered twice. A lagging leg more than the threshold in frames behind the leg detached still delivers the excess again.
 
-### TX Destination Update (`*_tx_update_destination`)
+### TX Destination Update and Mute (`*_tx_update_destination`)
 Each call finds the eth header of every port first (`tv_init_eth_hdr()`, `tx_audio_session_init_eth_hdr()`, `tx_ancillary_session_init_eth_hdr()`: the destination MAC, by ARP for a unicast address) and changes the destinations only when it found each one, so a call that fails at one port leaves every destination as it was.
 It looks them up without the session lock (`tv_dst_eth()`, `tx_audio_session_dst_eth()`, `tx_ancillary_session_dst_eth()`), then takes the lock to apply them: the tasklets skip a session whose lock is held, so an ARP wait under it, up to `arp_timeout_s`, would silence both ports.
 An update of an st30 session keeps `st30_seq_id` and `st30_rtp_time`, so the RTP sequence of a port does not break when another port changes; only the attach sets them.
+
+Audio TX `mute[port]`: `tx_audio_session_update_mute()` sets `tx_muted` of each muted port under the session lock before the lookups of the call and again as it applies, so a call that fails still mutes and one that unmuted the port meanwhile does not undo it; `tx_audio_session_update_dst()` skips the address and header of a muted port.
+The builder still builds its packets, which `tx_audio_session_tasklet_mute()` frees at their time, so frames keep their cadence and the other port its RTP sequence.
+The unmute frees what the port had queued (`trans_ring`, both inflights), built to the old header, and clears `tx_muted` once the header is set. st40 TX: `-ENOTSUP`.
 
 ### Audio/Ancillary/Fast-Metadata Sessions
 Same lifecycle pattern as video, simplified:

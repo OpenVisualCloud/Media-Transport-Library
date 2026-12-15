@@ -248,6 +248,14 @@ int mt_ip_addr_check(uint8_t* ip);
 
 int st_tx_dest_info_check(struct st_tx_dest_info* src, int num_ports);
 
+/* true if dst mutes one of its num_ports ports */
+static inline bool st_tx_dest_info_mutes(const struct st_tx_dest_info* dst,
+                                         int num_ports) {
+  for (int i = 0; i < num_ports; i++)
+    if (dst->mute[i]) return true;
+  return false;
+}
+
 int st_rx_source_info_check(struct st_rx_source_info* src, int num_ports);
 
 /* true if src detaches one of its num_ports ports */

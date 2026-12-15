@@ -991,6 +991,7 @@ struct st_tx_audio_session_impl {
   struct mt_u64_fifo* trans_ring[MTL_SESSION_PORT_MAX];
   uint16_t trans_ring_thresh;
   struct rte_mbuf* trans_ring_inflight[MTL_SESSION_PORT_MAX];
+  bool tx_muted[MTL_SESSION_PORT_MAX];
   struct rte_ring* packet_ring;
   bool pacing_in_build; /* if control pacing in the build stage */
   /* dedicated queue tx mode */

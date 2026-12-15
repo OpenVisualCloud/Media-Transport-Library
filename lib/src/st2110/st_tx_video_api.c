@@ -131,6 +131,7 @@ static int tv_mgr_update_dst(struct st_tx_video_session_impl* s,
   struct rte_ether_hdr eth[MTL_SESSION_PORT_MAX];
   int idx = s->idx, ret;
 
+  if (st_tx_dest_info_mutes(dst, s->ops.num_port)) return -ENOTSUP;
   /* in a callback the ARP lookup of the new destination would stall the scheduler */
   if (mt_sch_on_own_thread(mt_sch_instance(mgr->parent, mgr->idx))) return -EBUSY;
 

@@ -18,6 +18,7 @@
 #include <stdint.h>
 
 #include "st30_api.h"
+#include "st30_pipeline_api.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -173,6 +174,8 @@ void ut_txa30_pipe_last_dmac(const ut_txa30_ctx* ctx, int leg, uint8_t mac[6]);
  * from ut_txa30_pipe_mark() */
 void ut_txa30_pipe_expect_dip(ut_txa30_ctx* ctx, uint32_t dip);
 uint64_t ut_txa30_pipe_to_other_dip(const ut_txa30_ctx* ctx, int leg);
+/* the destination IP of the last session pkt the leg's ring took, host order */
+uint32_t ut_txa30_pipe_last_dip(const ut_txa30_ctx* ctx, int leg);
 /* the pkts the leg's ring took whose RTP sequence did not follow the one before */
 int ut_txa30_pipe_seq_breaks(const ut_txa30_ctx* ctx, int leg);
 /* the RTP timestamp tx_audio_session_rtp_update_packet() gives an app RTP pkt of the pipe
@@ -183,13 +186,21 @@ uint32_t ut_txa30_pipe_rtp_timestamp(ut_txa30_ctx* ctx, uint32_t app_tmstamp);
 st30_tx_handle ut_txa30_pipe_handle(ut_txa30_ctx* ctx);
 /* st30_tx_update_destination() on the pipe session between two runs */
 int ut_txa30_pipe_update_dest(ut_txa30_ctx* ctx, struct st_tx_dest_info* dst);
+/* port_user_stats.common.port[port].packets of the session */
+uint64_t ut_txa30_port_pkts(const ut_txa30_ctx* ctx, int port);
 /* In the update calls from now, the ARP lookup of dip takes wait_ns, through which the
  * pipe runs on in steps of step_ns, then gives a unicast MAC (reply) or fails as at its
  * timeout. */
 void ut_txa30_pipe_arp_wait(ut_txa30_ctx* ctx, const uint8_t dip[MTL_IP_ADDR_LEN],
                             uint64_t wait_ns, uint64_t step_ns, bool reply);
+/* a ut_txa30_pipe_update_dest() of then, made once at the end of the next ARP wait if
+ * the session lock of the update is free */
+void ut_txa30_pipe_arp_wait_then(ut_txa30_ctx* ctx, const struct st_tx_dest_info* then);
 /* the ARP waits so far, or those with the session lock of the update held */
 int ut_txa30_pipe_arp_waits(const ut_txa30_ctx* ctx, bool locked);
+/* st30p_tx_update_destination() on a pipeline whose transport is the pipe session */
+int ut_txa30_pipe_update_dest_st30p(ut_txa30_ctx* ctx, st30p_tx_handle pipe,
+                                    struct st_tx_dest_info* dst);
 
 /* Runs tx_audio_session_init_rl() without a port, so it sets only the per-session RL
  * values, then sends one packet through tx_audio_session_rl_tx_pkt() on a queue that
