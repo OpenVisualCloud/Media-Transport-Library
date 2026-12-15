@@ -17,8 +17,8 @@ import pytest
 from nmos_e2e import Nmos, Wire, wait_for
 
 ENV_DIR = Path(__file__).resolve().parent.parent / "env"
-# DPDK --in-memory: four nodes at once took 370 MiB of 2 MiB pages at the most.
-# A node takes a whole page of a larger size.
+# DPDK --in-memory: four nodes at once took 378 MiB of 2 MiB pages at the most (tx,
+# rx, rxu and dut, test_fuzz.py). A node takes a whole page of a larger size.
 HUGEPAGES_MIN = 512 << 20
 # from up to the ready mark of a node: 5 s at the most measured on 4 CPUs (an ASan
 # build); the bound is for a node that never gets ready

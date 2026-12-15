@@ -39,8 +39,8 @@ The environment follows these rules:
 - DNS-SD is off. The nodes and AMWA use the static registry address.
 - DPDK runs with `--in-memory`. It takes memfd hugepages, so the containers
   need no hugetlbfs mount. The host must still have free hugepages: 512 MiB of
-  2 MiB pages. Four nodes run at once at the most, and took 370 MiB together
-  (measured). With 1 GiB pages, each node takes one page.
+  2 MiB pages. Four nodes run at once at the most, and took 378 MiB together
+  (tx, rx, rxu and dut, measured). With 1 GiB pages, each node takes one page.
 - The nodes use four CPUs. These are `NMOS_CPUS` (a comma list), or else the
   first four CPUs that pytest may use.
 
