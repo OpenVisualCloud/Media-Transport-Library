@@ -638,6 +638,7 @@ struct st_rx_video_slot_impl {
   /* payload len for codestream packetization mode */
   uint16_t st22_payload_length;
   uint16_t st22_box_hdr_length;
+  size_t st22_expect_frame_size; /* from the marker of the frame, 0 before it */
   /* timestamp(ST10_TIMESTAMP_FMT_TAI, PTP) value for the first pkt */
   uint64_t timestamp_first_pkt;
   /* Per-port high-water mark of pkt_idx within the current frame (init -1). */
@@ -802,10 +803,8 @@ struct st_rx_video_session_impl {
   size_t st20_uframe_size; /* size per user frame */
   struct st20_rx_uframe_pg_meta pg_meta;
 
-  uint32_t st22_ops_flags;       /* copy of st22_rx_ops->flags */
-  size_t st22_expect_frame_size; /* total frame size calculated from marker */
-  /* expect for each frame, st22_expect_frame_size is clear to zero in the init slot of
-   * each frame, in case we don't get maker, it can use previous frame size */
+  uint32_t st22_ops_flags; /* copy of st22_rx_ops->flags */
+  /* the size of the last marker, for the loss estimate of an incomplete frame */
   size_t st22_expect_size_per_frame;
 
   /* rtp info */

@@ -532,6 +532,7 @@ static void rv_slot_clear(struct st_rx_video_session_impl* s,
   slot->second_field = false;
   slot->st22_payload_length = 0;
   slot->st22_box_hdr_length = 0;
+  slot->st22_expect_frame_size = 0;
   slot->last_pkt_idx[MTL_SESSION_PORT_P] = -1;
   slot->last_pkt_idx[MTL_SESSION_PORT_R] = -1;
   memset(&slot->meta, 0, sizeof(slot->meta));
@@ -1146,7 +1147,6 @@ static void rv_session_reset(struct st_rx_video_session_impl* s,
   s->dma_copy = false;
   s->dma_flush_failed = false;
   s->dma_flush_fail_tmstamp = 0;
-  s->st22_expect_frame_size = 0;
   s->st22_expect_size_per_frame = 0;
   s->st20_frame_pkts = 0;
   s->usdt_frame_cnt = 0;

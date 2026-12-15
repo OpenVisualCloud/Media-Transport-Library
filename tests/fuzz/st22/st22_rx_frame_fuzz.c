@@ -221,7 +221,6 @@ static void st22_fuzz_reset_context(void) {
   g_session.st22_info = &g_st22_info;
   g_st22_info.notify_frame_ready = st22_fuzz_notify_frame_ready;
   g_session.st22_ops_flags = 0;
-  g_session.st22_expect_frame_size = 0;
   g_session.st22_expect_size_per_frame = ST22_FUZZ_FRAME_SIZE_BYTES;
 
   st22_fuzz_prepare_frames();

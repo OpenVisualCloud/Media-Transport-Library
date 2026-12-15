@@ -523,7 +523,6 @@ static void rv_st22_frame_deliver(struct st_rx_video_session_impl* s,
     else
       rv_slot_put_frame(s, slot);
   }
-  s->st22_expect_frame_size = 0;
 }
 
 /* delivers the full frame to the app and takes it off the slot; the slot keeps its packet
@@ -744,6 +743,7 @@ static void rv_slot_reset(struct st_rx_video_session_impl* s,
   rv_slot_init_frame_size(slot);
   slot->tmstamp = tmstamp;
   slot->seq_id_got = false;
+  slot->st22_expect_frame_size = 0;
   slot->pkts_received = 0;
   slot->pkts_recv_per_port[MTL_SESSION_PORT_P] = 0;
   slot->pkts_recv_per_port[MTL_SESSION_PORT_R] = 0;
@@ -1469,6 +1469,16 @@ static __rte_always_inline int rv_st22_pkt_find_idx(struct st_rx_video_session_i
       pkt_idx = seq_id + (0xFFFF - slot->seq_id_base) + 1;
     ret = rv_pkt_mark_idx(s, pkt, pkt_idx, false);
     if (ret <= 0) return ret;
+    if (!pkt_idx && !pkt_counter && !(s->st22_ops_flags & ST22_RX_FLAG_DISABLE_BOXES)) {
+      /* a late pkt 0: refused if its boxes moved the pkts before it; the slot keeps
+       * the new box length for its next frame */
+      uint16_t box_hdr_length = slot->st22_box_hdr_length;
+      ret = rv_parse_st22_boxes(s, pkt->payload, payload_length, slot);
+      if (ret < 0 || slot->st22_box_hdr_length != box_hdr_length) {
+        s->port_user_stats.stat_pkts_idx_dropped++;
+        return -EIO;
+      }
+    }
   } else {
     /* first packet */
     if (!pkt_counter) { /* first packet */
@@ -1555,23 +1565,22 @@ static __rte_always_inline bool rv_st22_pkt_account(struct st_rx_video_session_i
   slot->pkts_received++;
   slot->pkts_recv_per_port[s_port]++;
 
-  /* update the expect frame size */
   if (marker) {
-    s->st22_expect_frame_size = pkt->offset + payload_length;
-    s->st22_expect_size_per_frame = s->st22_expect_frame_size;
+    slot->st22_expect_frame_size = pkt->offset + payload_length;
+    s->st22_expect_size_per_frame = slot->st22_expect_frame_size;
   }
 
   /* check if frame is full */
-  if (s->st22_expect_frame_size) {
+  if (slot->st22_expect_frame_size) {
     size_t rece_frame_size = rv_slot_get_frame_size(slot);
 
     dbg("%s(%d,%d): marker got, frame size %" PRIu64 " %" PRIu64 ", tmstamp %u\n",
-        __func__, s->idx, s_port, rece_frame_size, s->st22_expect_frame_size,
+        __func__, s->idx, s_port, rece_frame_size, slot->st22_expect_frame_size,
         pkt->tmstamp);
-    if (s->st22_expect_frame_size == rece_frame_size) return true;
+    if (slot->st22_expect_frame_size == rece_frame_size) return true;
     dbg("%s(%d,%d): still has %" PRIu64
         " bytes unarrived pkt before marker, tmstamp %u\n",
-        __func__, s->idx, s_port, s->st22_expect_frame_size - rece_frame_size,
+        __func__, s->idx, s_port, slot->st22_expect_frame_size - rece_frame_size,
         pkt->tmstamp);
   }
   return false;
