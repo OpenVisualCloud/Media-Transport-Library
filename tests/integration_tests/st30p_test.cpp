@@ -693,6 +693,114 @@ TEST(St30p, redundant_stats_same_group) {
   st30p_redundant_stats_test(true);
 }
 
+/* The RX frame rate and the packets of each RX port in a 2 s window. */
+struct St30pLegWindow {
+  double fps = 0.0;
+  uint64_t pkts[MTL_SESSION_PORT_MAX] = {};
+};
+
+static St30pLegWindow st30p_leg_window(St30pLoopback& lb) {
+  St30pLegWindow w;
+  struct st30_rx_user_stats s0, s1;
+
+  /* 100 ms, 10 frame times, for the packets sent before the change to arrive. */
+  st_usleep(100 * 1000);
+  EXPECT_GE(st30p_rx_get_session_stats(lb.rx.get(), &s0), 0);
+  /* 2 s of 10 ms frames is 200 frames, so a loss of 10 % shows. */
+  const auto res = mtl_test::measure_rate_window(
+      std::vector<tests_context*>{lb.rx_ctx.get()}, mtl_test::rx_frames,
+      /*warmup_frames=*/0, /*min_delta_frames=*/180, /*min_window_ms=*/2000);
+  EXPECT_GE(st30p_rx_get_session_stats(lb.rx.get(), &s1), 0);
+  EXPECT_TRUE(res.complete) << "RX got under 180 frames in the window";
+  w.fps = res.rate[0];
+  for (int i = 0; i < MTL_SESSION_PORT_MAX; i++)
+    w.pkts[i] = s1.common.port[i].packets - s0.common.port[i].packets;
+  return w;
+}
+
+static uint64_t st30p_rx_port_lost(st30p_rx_handle rx, enum mtl_session_port port) {
+  struct st30_rx_user_stats s;
+  EXPECT_GE(st30p_rx_get_session_stats(rx, &s), 0);
+  return s.common.port[port].lost_packets;
+}
+
+static constexpr uint16_t kSt30pLegUdpPort = ST30P_TEST_UDP_PORT + 110;
+
+/*
+ * Leg R of a redundant PCM24 48k 2ch pair, TX on ports 0+1 and RX on ports 2+3, goes
+ * off and then on again through leg_r(). While it is off, RX port R gets no packet and RX
+ * keeps the frame rate from port P alone; once it is on again, RX port R gets packets
+ * again. RX port P loses no packet in either change.
+ */
+static void st30p_redundant_leg_off_on_test(
+    const std::function<int(st30p_tx_handle, st30p_rx_handle, bool on)>& leg_r) {
+  auto ctx = st_test_ctx();
+  MTL_TEST_REQUIRE_PORTS(ctx, 4);
+
+  St30pLoopback lb(ctx);
+  ASSERT_NO_FATAL_FAILURE(
+      lb.create(ctx, kSt30pLegUdpPort, "st30p_leg", /*redundant=*/true));
+  EXPECT_GE(lb.mtl.start(), 0);
+  /* 10 ms frames. */
+  const double expect_fps = 100.0;
+
+  /* The first packets on both legs. */
+  EXPECT_TRUE(mtl_test::wait_until(
+      [&]() {
+        struct st30_rx_user_stats probe;
+        if (st30p_rx_get_session_stats(lb.rx.get(), &probe) < 0) return false;
+        return probe.common.port[MTL_SESSION_PORT_P].packets > 0 &&
+               probe.common.port[MTL_SESSION_PORT_R].packets > 0;
+      },
+      kSt30pPhaseTimeoutMs))
+      << "Both redundant RX legs must receive traffic";
+  /* 2 s of frames more: the first ones of a session may lose packets. */
+  const int base_rx = mtl_test::rx_frames(lb.rx_ctx.get());
+  EXPECT_TRUE(mtl_test::wait_until(
+      [&]() { return mtl_test::rx_frames(lb.rx_ctx.get()) >= base_rx + 200; },
+      kSt30pPhaseTimeoutMs));
+
+  const uint64_t lost_p = st30p_rx_port_lost(lb.rx.get(), MTL_SESSION_PORT_P);
+  EXPECT_GE(leg_r(lb.tx.get(), lb.rx.get(), false), 0);
+  const St30pLegWindow off = st30p_leg_window(lb);
+  EXPECT_EQ(off.pkts[MTL_SESSION_PORT_R], 0u) << "RX port R got packets, leg R off";
+  EXPECT_GT(off.pkts[MTL_SESSION_PORT_P], 0u);
+  EXPECT_NEAR(off.fps, expect_fps, expect_fps * 0.1) << "leg R off";
+
+  EXPECT_GE(leg_r(lb.tx.get(), lb.rx.get(), true), 0);
+  const St30pLegWindow on = st30p_leg_window(lb);
+  EXPECT_GT(on.pkts[MTL_SESSION_PORT_R], 0u) << "RX port R got no packet, leg R on";
+  EXPECT_NEAR(on.fps, expect_fps, expect_fps * 0.1) << "leg R on";
+  EXPECT_EQ(st30p_rx_port_lost(lb.rx.get(), MTL_SESSION_PORT_P), lost_p)
+      << "RX port P lost packets while leg R went off and on";
+  info("%s, off: %f fps, pkts P %" PRIu64 " R %" PRIu64 "; on: %f fps, pkts R %" PRIu64
+       "\n",
+       __func__, off.fps, off.pkts[MTL_SESSION_PORT_P], off.pkts[MTL_SESSION_PORT_R],
+       on.fps, on.pkts[MTL_SESSION_PORT_R]);
+
+  lb.stop_all();
+}
+
+MTL_MARK(St30p, redundant_detach_port_r_then_attach, "st30p_rx",
+         "ST30P_BASE,REDUNDANT,UPDATE_SOURCE", "wire_counters,fps,lifecycle",
+         "Detach RX port R of a 4-port ST 2022-7 PCM24 48k 2ch pair, verify it gets no "
+         "packet while port P keeps 100 fps, then attach it and verify packets.");
+MTL_NEEDS(St30p, redundant_detach_port_r_then_attach, "cross_pf_quad");
+TEST(St30p, redundant_detach_port_r_then_attach) {
+  auto ctx = st_test_ctx();
+
+  st30p_redundant_leg_off_on_test([ctx](st30p_tx_handle, st30p_rx_handle rx, bool on) {
+    struct st_rx_source_info src;
+    memset(&src, 0, sizeof(src));
+    for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) {
+      memcpy(src.ip_addr[i], ctx->mcast_ip_addr[i], MTL_IP_ADDR_LEN);
+      src.udp_port[i] = kSt30pLegUdpPort;
+    }
+    src.detach[MTL_SESSION_PORT_R] = !on;
+    return st30p_rx_update_source(rx, &src);
+  });
+}
+
 MTL_MARK(St30p, rx_simulate_pkt_loss, "st30p_tx,st30p_rx", "ST30P_BASE,SIMULATE_PKT_LOSS",
          "integrity,stats",
          "Enable simulated RX packet loss on st30p loopback and verify corrupted frames "

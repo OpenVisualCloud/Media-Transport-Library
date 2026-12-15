@@ -1821,6 +1821,115 @@ TEST(St20p, redundant_stats) {
        mtl_test::tx_frames(pair.tx_ctx.get()), mtl_test::rx_frames(pair.rx_ctx.get()));
 }
 
+/* The RX frame rate and the packets of each RX port in a 2 s window. */
+struct St20pLegWindow {
+  double fps = 0.0;
+  uint64_t pkts[MTL_SESSION_PORT_MAX] = {};
+};
+
+static St20pLegWindow st20p_leg_window(St20pLoopbackPair& pair) {
+  St20pLegWindow w;
+  struct st20_rx_user_stats s0, s1;
+
+  /* 100 ms, 6 frame times, for the packets sent before the change to arrive. */
+  st_usleep(100 * 1000);
+  EXPECT_GE(st20p_rx_get_session_stats(pair.rx.get(), &s0), 0);
+  /* 2 s at 59.94 fps is 120 frames, so a loss of 10 % shows. */
+  const auto res = mtl_test::measure_rate_window(
+      std::vector<tests_context*>{pair.rx_ctx.get()}, mtl_test::rx_frames,
+      /*warmup_frames=*/0, /*min_delta_frames=*/100, /*min_window_ms=*/2000);
+  EXPECT_GE(st20p_rx_get_session_stats(pair.rx.get(), &s1), 0);
+  EXPECT_TRUE(res.complete) << "RX got under 100 frames in the window";
+  w.fps = res.rate[0];
+  for (int i = 0; i < MTL_SESSION_PORT_MAX; i++)
+    w.pkts[i] = s1.common.port[i].packets - s0.common.port[i].packets;
+  return w;
+}
+
+static uint64_t st20p_rx_port_lost(st20p_rx_handle rx, enum mtl_session_port port) {
+  struct st20_rx_user_stats s;
+  EXPECT_GE(st20p_rx_get_session_stats(rx, &s), 0);
+  return s.common.port[port].lost_packets;
+}
+
+static constexpr uint16_t kSt20pLegUdpPort = ST20P_TEST_UDP_PORT + 150;
+
+/*
+ * Leg R of a redundant 1080p59.94 pair, TX on ports 0+1 and RX on ports 2+3, goes off
+ * and then on again through leg_r(). While it is off, RX port R gets no packet and RX
+ * keeps the frame rate from port P alone; once it is on again, RX port R gets packets
+ * again. RX port P loses no packet in either change.
+ */
+static void st20p_redundant_leg_off_on_test(
+    const std::function<int(st20p_tx_handle, st20p_rx_handle, bool on)>& leg_r) {
+  auto ctx = st_test_ctx();
+  MTL_TEST_REQUIRE_PORTS(ctx, 4);
+
+  St20pLoopbackPair pair(ctx->handle);
+  St20pLoopbackOpts opts;
+  opts.redundant = true;
+  opts.width = 1920;
+  opts.height = 1080;
+  pair.init(ctx, kSt20pLegUdpPort, opts);
+  if (::testing::Test::HasFatalFailure()) return;
+  const double expect_fps = st_frame_rate(opts.fps);
+
+  /* The pacing training, then packets on both legs. */
+  EXPECT_TRUE(mtl_test::wait_until(
+      [&]() {
+        struct st20_rx_user_stats probe;
+        if (st20p_rx_get_session_stats(pair.rx.get(), &probe) < 0) return false;
+        return probe.common.port[MTL_SESSION_PORT_P].packets > 0 &&
+               probe.common.port[MTL_SESSION_PORT_R].packets > 0;
+      },
+      6000))
+      << "Both redundant RX legs must receive traffic";
+  /* 2 s of frames more: the first ones of a session may lose packets. */
+  const int base_rx = mtl_test::rx_frames(pair.rx_ctx.get());
+  EXPECT_TRUE(mtl_test::wait_until(
+      [&]() { return mtl_test::rx_frames(pair.rx_ctx.get()) >= base_rx + 120; }, 6000));
+
+  const uint64_t lost_p = st20p_rx_port_lost(pair.rx.get(), MTL_SESSION_PORT_P);
+  EXPECT_GE(leg_r(pair.tx.get(), pair.rx.get(), false), 0);
+  const St20pLegWindow off = st20p_leg_window(pair);
+  EXPECT_EQ(off.pkts[MTL_SESSION_PORT_R], 0u) << "RX port R got packets, leg R off";
+  EXPECT_GT(off.pkts[MTL_SESSION_PORT_P], 0u);
+  EXPECT_NEAR(off.fps, expect_fps, expect_fps * 0.1) << "leg R off";
+
+  EXPECT_GE(leg_r(pair.tx.get(), pair.rx.get(), true), 0);
+  const St20pLegWindow on = st20p_leg_window(pair);
+  EXPECT_GT(on.pkts[MTL_SESSION_PORT_R], 0u) << "RX port R got no packet, leg R on";
+  EXPECT_NEAR(on.fps, expect_fps, expect_fps * 0.1) << "leg R on";
+  EXPECT_EQ(st20p_rx_port_lost(pair.rx.get(), MTL_SESSION_PORT_P), lost_p)
+      << "RX port P lost packets while leg R went off and on";
+  info("%s, off: %f fps, pkts P %" PRIu64 " R %" PRIu64 "; on: %f fps, pkts R %" PRIu64
+       "\n",
+       __func__, off.fps, off.pkts[MTL_SESSION_PORT_P], off.pkts[MTL_SESSION_PORT_R],
+       on.fps, on.pkts[MTL_SESSION_PORT_R]);
+
+  pair.stop_all();
+}
+
+MTL_MARK(St20p, redundant_detach_port_r_then_attach, "st20p_rx",
+         "REDUNDANT,UPDATE_SOURCE,BLOCK_GET", "wire_counters,fps,lifecycle",
+         "Detach RX port R of a 4-port ST 2022-7 1080p59.94 pair, verify it gets no "
+         "packet while port P keeps the frame rate, then attach it and verify packets.");
+MTL_NEEDS(St20p, redundant_detach_port_r_then_attach, "cross_pf_quad");
+TEST(St20p, redundant_detach_port_r_then_attach) {
+  auto ctx = st_test_ctx();
+
+  st20p_redundant_leg_off_on_test([ctx](st20p_tx_handle, st20p_rx_handle rx, bool on) {
+    struct st_rx_source_info src;
+    memset(&src, 0, sizeof(src));
+    for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) {
+      memcpy(src.ip_addr[i], ctx->mcast_ip_addr[i], MTL_IP_ADDR_LEN);
+      src.udp_port[i] = kSt20pLegUdpPort;
+    }
+    src.detach[MTL_SESSION_PORT_R] = !on;
+    return st20p_rx_update_source(rx, &src);
+  });
+}
+
 /*
  * Concurrency reproducer: get/reset_session_stats racing with _free().
  * Handle refcounting ensures readers either complete safely or receive -EIO.
