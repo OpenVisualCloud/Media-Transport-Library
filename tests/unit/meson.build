@@ -292,6 +292,7 @@ unit_sources = [
   'ptp/t3_test.cpp',
   'ptp/parse_bounds_test.cpp',
   'ptp/sync_rx_time_test.cpp',
+  'ptp/win_time_adjustment_test.cpp',
   'main/tsc_calibrate_harness.c',
   'main/tsc_calibrate_test.cpp',
   'main/mtl_init_params_test.cpp',
