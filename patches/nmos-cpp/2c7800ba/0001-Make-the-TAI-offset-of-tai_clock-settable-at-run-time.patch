@@ -1,0 +1,140 @@
+From c14357e2155f7bd135a3360c6a086b10b5531577 Mon Sep 17 00:00:00 2001
+From: "Wilczynski, Andrzej" <andrzej.wilczynski@intel.com>
+Date: Thu, 17 Dec 2026 10:46:09 +0000
+Subject: [PATCH 1/2] Make the TAI offset of tai_clock settable at run time
+
+tai_clock::now() adds 37 s to system_clock, the TAI-UTC offset since
+2017, for a system_clock that keeps UTC. A host whose system clock is
+disciplined to PTP time without the UTC offset keeps TAI in it, and
+then now(), the version timestamps and the IS-05 scheduled activations
+are 37 s ahead.
+
+tai_offset() now returns the offset that now() adds, 37 s by default,
+and set_tai_offset() changes it. utc_tai_offset() is the 37 s constant.
+
+Modified by Intel Corporation for Media Transport Library. This patch
+changes nmos-cpp (https://github.com/sony/nmos-cpp, Copyright (c) 2017
+Sony Corporation), which is licensed under the Apache License, Version
+2.0, and Intel licenses the change under the same licence. The licence
+text and the NOTICE of nmos-cpp are in sections 3.1 and 2.1 of
+ecosystem/nmos/third-party-programs.txt.
+SPDX-License-Identifier: Apache-2.0
+
+Signed-off-by: Wilczynski, Andrzej <andrzej.wilczynski@intel.com>
+---
+ Development/cmake/NmosCppTest.cmake |  1 +
+ Development/nmos/tai.h              | 16 ++++++++-
+ Development/nmos/test/tai_test.cpp  | 51 +++++++++++++++++++++++++++++
+ 3 files changed, 67 insertions(+), 1 deletion(-)
+ create mode 100644 Development/nmos/test/tai_test.cpp
+
+diff --git a/Development/cmake/NmosCppTest.cmake b/Development/cmake/NmosCppTest.cmake
+index 481a8c7..9108665 100644
+--- a/Development/cmake/NmosCppTest.cmake
++++ b/Development/cmake/NmosCppTest.cmake
+@@ -74,6 +74,7 @@ set(NMOS_CPP_TEST_NMOS_TEST_SOURCES
+     nmos/test/settings_test.cpp
+     nmos/test/slog_test.cpp
+     nmos/test/system_resources_test.cpp
++    nmos/test/tai_test.cpp
+     nmos/test/video_jxsv_test.cpp
+     )
+ set(NMOS_CPP_TEST_NMOS_TEST_HEADERS
+diff --git a/Development/nmos/tai.h b/Development/nmos/tai.h
+index b8e6824..f82a543 100644
+--- a/Development/nmos/tai.h
++++ b/Development/nmos/tai.h
+@@ -1,6 +1,7 @@
+ #ifndef NMOS_TAI_H
+ #define NMOS_TAI_H
+ 
++#include <atomic>
+ #include <cstdint>
+ #include <tuple>
+ #include "bst/shared_mutex.h" // for bst::nano
+@@ -47,7 +48,13 @@ namespace nmos
+         static const bool is_steady = bst::chrono::system_clock::is_steady;
+ 
+         // UTC is 37 seconds behind TAI; see comments below for details
+-        static const duration tai_offset() { return bst::chrono::seconds(37); }
++        static const duration utc_tai_offset() { return bst::chrono::seconds(37); }
++
++        // The offset that now() adds to system_clock: utc_tai_offset() by default, for a system_clock
++        // that keeps UTC; 0 for a system_clock that keeps TAI, e.g. one disciplined to PTP time without
++        // the UTC offset
++        static const duration tai_offset() { return duration(offset().load()); }
++        static void set_tai_offset(const duration& d) { offset().store(d.count()); }
+ 
+         static time_point now()
+         {
+@@ -76,6 +83,13 @@ namespace nmos
+             // and https://data.iana.org/time-zones/data/leap-seconds.list
+             return time_point(tai_offset() + bst::chrono::system_clock::now().time_since_epoch());
+         }
++
++    private:
++        static std::atomic<rep>& offset()
++        {
++            static std::atomic<rep> value(duration(utc_tai_offset()).count());
++            return value;
++        }
+     };
+ 
+     inline tai tai_from_duration(const tai_clock::duration& d)
+diff --git a/Development/nmos/test/tai_test.cpp b/Development/nmos/test/tai_test.cpp
+new file mode 100644
+index 0000000..ec3b7cd
+--- /dev/null
++++ b/Development/nmos/test/tai_test.cpp
+@@ -0,0 +1,51 @@
++// The first "test" is of course whether the header compiles standalone
++#include "nmos/tai.h"
++
++#include <utility>
++#include "bst/test/test.h"
++
++namespace
++{
++    // the offset of tai_clock::now() from system_clock::now() lies between these two
++    std::pair<nmos::tai_clock::duration, nmos::tai_clock::duration> measure_tai_offset()
++    {
++        using bst::chrono::duration_cast;
++        const auto before = duration_cast<nmos::tai_clock::duration>(bst::chrono::system_clock::now().time_since_epoch());
++        const auto now = nmos::tai_clock::now().time_since_epoch();
++        const auto after = duration_cast<nmos::tai_clock::duration>(bst::chrono::system_clock::now().time_since_epoch());
++        return{ now - after, now - before };
++    }
++}
++
++////////////////////////////////////////////////////////////////////////////////////////////
++BST_TEST_CASE(testTaiOffsetDefault)
++{
++    BST_REQUIRE_EQUAL(37, bst::chrono::duration_cast<bst::chrono::seconds>(nmos::tai_clock::utc_tai_offset()).count());
++    BST_REQUIRE(nmos::tai_clock::utc_tai_offset() == nmos::tai_clock::tai_offset());
++
++    const auto offset = measure_tai_offset();
++    BST_REQUIRE(offset.first <= nmos::tai_clock::tai_offset());
++    BST_REQUIRE(nmos::tai_clock::tai_offset() <= offset.second);
++}
++
++////////////////////////////////////////////////////////////////////////////////////////////
++BST_TEST_CASE(testSetTaiOffset)
++{
++    for (const auto seconds : { 0, 36, 37 })
++    {
++        const nmos::tai_clock::duration expected = bst::chrono::seconds(seconds);
++        nmos::tai_clock::set_tai_offset(expected);
++        BST_REQUIRE(expected == nmos::tai_clock::tai_offset());
++
++        const auto offset = measure_tai_offset();
++        BST_REQUIRE(offset.first <= expected);
++        BST_REQUIRE(expected <= offset.second);
++
++        // tai_now() and the version timestamps follow too
++        const auto tai = nmos::tai_now();
++        const auto utc = bst::chrono::duration_cast<bst::chrono::seconds>(bst::chrono::system_clock::now().time_since_epoch()).count();
++        BST_REQUIRE(utc + seconds - 1 <= tai.seconds);
++        BST_REQUIRE(tai.seconds <= utc + seconds);
++    }
++    nmos::tai_clock::set_tai_offset(nmos::tai_clock::utc_tai_offset());
++}

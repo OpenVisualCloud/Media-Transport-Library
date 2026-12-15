@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright 2026 Intel Corporation
+
+option('enable_asan', type : 'boolean', value : false, description : 'enable address sanitizer')
+option('enable_tests', type : 'boolean', value : false, description : 'build the unit tests (gtest)')

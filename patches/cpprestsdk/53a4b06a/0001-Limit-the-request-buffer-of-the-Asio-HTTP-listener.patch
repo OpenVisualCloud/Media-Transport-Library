@@ -1,0 +1,123 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Wilczynski, Andrzej" <andrzej.wilczynski@intel.com>
+Date: Thu, 17 Dec 2026 10:46:45 +0000
+Subject: [PATCH 1/2] Limit the request buffer of the Asio HTTP listener
+
+The Asio HTTP listener reads the request line and headers with
+async_read_until up to CRLFCRLF, and each chunk size line with
+async_read_until up to CRLF, into m_request_buf, a
+boost::asio::streambuf.
+
+Construct m_request_buf with a maximum size of 64 KiB. A read_until that
+fills the buffer without finding its delimiter then fails with
+error::not_found. Reply 431 Request Header Fields Too Large when the
+request line and headers do not fit, and complete the request body with
+an error when a chunk size line does not fit, as for an invalid chunk
+size.
+
+64 KiB is more than the defaults of common servers: nginx takes a
+request line or header line of up to 8 KiB, Node.js up to 16 KiB of
+headers, and Boost.Beast up to 8 KiB. Asio reads at most 64 KiB into a
+streambuf at a time, so a body is still read up to 64 KiB at a time into
+the emptied buffer.
+
+Add tests of both limits.
+
+Modified by Intel Corporation for Media Transport Library. This patch
+changes the C++ REST SDK of cpprest-lts
+(https://github.com/cpprest-lts/cpprestsdk, Copyright (c) Microsoft
+Corporation), which is licensed under the MIT License, and Intel licenses
+the change under the same licence. The copyright and permission notice
+are in sections 2.8 and 3.2 of ecosystem/nmos/third-party-programs.txt.
+SPDX-License-Identifier: MIT
+
+Signed-off-by: Wilczynski, Andrzej <andrzej.wilczynski@intel.com>
+---
+ .../src/http/listener/http_server_asio.cpp    | 10 ++++--
+ .../http/listener/connections_and_errors.cpp  | 35 +++++++++++++++++++
+ 2 files changed, 43 insertions(+), 2 deletions(-)
+
+diff --git a/Release/src/http/listener/http_server_asio.cpp b/Release/src/http/listener/http_server_asio.cpp
+index fe4549ad..779dc2c6 100644
+--- a/Release/src/http/listener/http_server_asio.cpp
++++ b/Release/src/http/listener/http_server_asio.cpp
+@@ -311,6 +311,9 @@ struct will_deref_t
+ {
+ };
+ 
++// The request line and headers, and each chunk size line, must fit in the request buffer
++const size_t RequestBufferMaxSize = 64 * 1024;
++
+ class asio_server_connection
+ {
+ private:
+@@ -352,7 +355,7 @@ private:
+                            http_linux_server* server,
+                            hostport_listener* parent)
+         : m_socket(std::move(socket))
+-        , m_request_buf()
++        , m_request_buf(RequestBufferMaxSize)
+         , m_response_buf()
+         , m_p_server(server)
+         , m_p_parent(parent)
+@@ -673,7 +676,10 @@ will_deref_and_erase_t asio_server_connection::handle_http_line(const boost::sys
+         }
+         else
+         {
+-            thisRequest._reply_if_not_already(status_codes::BadRequest);
++            // not_found if the request line and headers do not fit in the request buffer
++            thisRequest._reply_if_not_already(ec == boost::asio::error::not_found
++                                                  ? status_codes::RequestHeaderFieldsTooLarge
++                                                  : status_codes::BadRequest);
+             m_close = true;
+             (will_erase_from_parent_t) do_bad_response();
+             (will_deref_t) deref();
+diff --git a/Release/tests/functional/http/listener/connections_and_errors.cpp b/Release/tests/functional/http/listener/connections_and_errors.cpp
+index 802010b8..c84a1efa 100644
+--- a/Release/tests/functional/http/listener/connections_and_errors.cpp
++++ b/Release/tests/functional/http/listener/connections_and_errors.cpp
+@@ -577,6 +577,41 @@ SUITE(connections_and_errors)
+         listener.close().wait();
+     }
+ 
++    TEST_FIXTURE(uri_address, headers_and_chunk_size_line_limit)
++    {
++        http_listener listener(m_uri);
++        listener.support([](http_request request) {
++            request.extract_string(true).then([request](pplx::task<utility::string_t> body) {
++                try
++                {
++                    request.reply(body.get() == U("hello") ? status_codes::OK : status_codes::InternalError);
++                }
++                catch (const http_exception&)
++                {
++                    request.reply(status_codes::BadRequest);
++                }
++            });
++        });
++        listener.open().wait();
++
++        // the request line and headers, and each chunk size line, must fit in 64 KiB
++        const size_t limit = 64 * 1024;
++        const std::string start = "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5\r\nX-Test: ";
++        VERIFY_ARE_EQUAL("HTTP/1.1 200 OK",
++                         send_raw_request(m_uri, start + std::string(limit - start.size() - 4, 'x') + "\r\n\r\nhello"));
++        VERIFY_ARE_EQUAL("HTTP/1.1 431 Request Header Fields Too Large",
++                         send_raw_request(m_uri, start + std::string(limit - start.size(), 'x')));
++
++        const std::string headers = "POST / HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n";
++        VERIFY_ARE_EQUAL(
++            "HTTP/1.1 200 OK",
++            send_raw_request(m_uri, headers + "5;" + std::string(limit - 4, 'x') + "\r\nhello\r\n0\r\n\r\n"));
++        VERIFY_ARE_EQUAL("HTTP/1.1 400 Bad Request",
++                         send_raw_request(m_uri, headers + "5;" + std::string(limit - 2, 'x')));
++
++        listener.close().wait();
++    }
++
+     TEST_FIXTURE(uri_address, close_releases_port)
+     {
+         http_listener other(U("http://localhost:24570/"));
+-- 
+2.34.1
+

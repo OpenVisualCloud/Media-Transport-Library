@@ -1,0 +1,206 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Wilczynski, Andrzej" <andrzej.wilczynski@intel.com>
+Date: Thu, 17 Dec 2026 10:46:45 +0000
+Subject: [PATCH 2/2] Answer a request that no listener takes without reading
+ its body
+
+The Asio HTTP listener started to read the body of each request, and
+then looked for the listener of its path. When there was none, or when
+uri::decode could not decode the path, as for /%zz, it replied 404 Not
+Found or 400 Bad Request once the body had been read.
+
+Look for the listener before reading the body. For a request that no
+listener takes, send the reply at once, as for the other requests that
+the listener rejects, and do not read the body. If the request has a
+body, add Connection: close to the reply and close the connection after
+it, since the unread body would otherwise be read as the next request.
+
+Let send_raw_request in the tests also return the whole response, when
+the listener closes the connection after it.
+
+Modified by Intel Corporation for Media Transport Library. This patch
+changes the C++ REST SDK of cpprest-lts
+(https://github.com/cpprest-lts/cpprestsdk, Copyright (c) Microsoft
+Corporation), which is licensed under the MIT License, and Intel licenses
+the change under the same licence. The copyright and permission notice
+are in sections 2.8 and 3.2 of ecosystem/nmos/third-party-programs.txt.
+SPDX-License-Identifier: MIT
+
+Signed-off-by: Wilczynski, Andrzej <andrzej.wilczynski@intel.com>
+---
+ .../src/http/listener/http_server_asio.cpp    | 67 ++++++++++---------
+ .../http/listener/connections_and_errors.cpp  | 29 ++++++--
+ 2 files changed, 61 insertions(+), 35 deletions(-)
+
+diff --git a/Release/src/http/listener/http_server_asio.cpp b/Release/src/http/listener/http_server_asio.cpp
+index 779dc2c6..aedb7ec3 100644
+--- a/Release/src/http/listener/http_server_asio.cpp
++++ b/Release/src/http/listener/http_server_asio.cpp
+@@ -429,7 +429,7 @@ private:
+     will_deref_t handle_body(const boost::system::error_code& ec);
+     will_deref_t handle_chunked_header(const boost::system::error_code& ec);
+     will_deref_t handle_chunked_body(const boost::system::error_code& ec, size_t toWrite);
+-    will_deref_and_erase_t dispatch_request_to_listener();
++    will_deref_and_erase_t dispatch_request_to_listener(http_listener_impl* pListener);
+     will_erase_from_parent_t do_response()
+     {
+         auto unique_reference = this->get_reference();
+@@ -853,17 +853,44 @@ will_deref_and_erase_t asio_server_connection::handle_headers()
+         m_chunked = boost::ifind_first(name, U("chunked"));
+     }
+ 
++    if (!currentRequest.headers().match(header_names::content_length, m_read_size))
++    {
++        m_read_size = 0;
++    }
++
++    // locate the listener before reading the body, so that a request that no listener takes is answered at once
++    http_listener_impl* pListener = nullptr;
++    web::http::status_code status = status_codes::NotFound;
++    try
++    {
++        pListener = m_p_parent->find_listener(currentRequest.relative_uri());
++    }
++    catch (const std::exception&) // may be web::uri_exception, or std::range_error indicating invalid Unicode
++    {
++        status = status_codes::BadRequest;
++    }
++
++    if (pListener == nullptr)
++    {
++        http_response response(status);
++        if (m_chunked || m_read_size != 0)
++        {
++            // the body is not read, so the connection cannot be used for another request
++            response.headers().add(header_names::connection, U("close"));
++            m_close = true;
++        }
++        currentRequest.reply(response);
++        (will_erase_from_parent_t) do_bad_response();
++        (will_deref_t) deref();
++        return will_deref_and_erase_t {};
++    }
++
+     currentRequest._get_impl()->_prepare_to_receive_data();
+     if (m_chunked)
+     {
+         ++m_refs;
+         (will_deref_t) async_handle_chunked_header();
+-        return dispatch_request_to_listener();
+-    }
+-
+-    if (!currentRequest.headers().match(header_names::content_length, m_read_size))
+-    {
+-        m_read_size = 0;
++        return dispatch_request_to_listener(pListener);
+     }
+ 
+     if (m_read_size == 0)
+@@ -879,7 +906,7 @@ will_deref_and_erase_t asio_server_connection::handle_headers()
+             [this](const boost::system::error_code& ec, size_t) { (will_deref_t) this->handle_body(ec); });
+     }
+ 
+-    return dispatch_request_to_listener();
++    return dispatch_request_to_listener(pListener);
+ }
+ 
+ will_deref_t asio_server_connection::handle_chunked_header(const boost::system::error_code& ec)
+@@ -1077,31 +1104,9 @@ void asio_server_connection::async_read_until_buffersize(size_t size, const Read
+     }
+ }
+ 
+-will_deref_and_erase_t asio_server_connection::dispatch_request_to_listener()
++will_deref_and_erase_t asio_server_connection::dispatch_request_to_listener(http_listener_impl* pListener)
+ {
+-    // locate the listener:
+-    http_listener_impl* pListener = nullptr;
+     auto currentRequest = get_request();
+-    try
+-    {
+-        pListener = m_p_parent->find_listener(currentRequest.relative_uri());
+-    }
+-    catch (const std::exception&) // may be web::uri_exception, or std::range_error indicating invalid Unicode
+-    {
+-        currentRequest.reply(status_codes::BadRequest);
+-        (will_erase_from_parent_t) do_response();
+-        (will_deref_t) deref();
+-        return will_deref_and_erase_t {};
+-    }
+-
+-    if (pListener == nullptr)
+-    {
+-        currentRequest.reply(status_codes::NotFound);
+-        (will_erase_from_parent_t) do_response();
+-        (will_deref_t) deref();
+-        return will_deref_and_erase_t {};
+-    }
+-
+     currentRequest._set_listener_path(pListener->uri().path());
+     (will_erase_from_parent_t) do_response();
+ 
+diff --git a/Release/tests/functional/http/listener/connections_and_errors.cpp b/Release/tests/functional/http/listener/connections_and_errors.cpp
+index c84a1efa..2c19a039 100644
+--- a/Release/tests/functional/http/listener/connections_and_errors.cpp
++++ b/Release/tests/functional/http/listener/connections_and_errors.cpp
+@@ -51,8 +51,9 @@ namespace http
+ {
+ namespace listener
+ {
+-// Sends request bytes that an HTTP client would not send, and returns the status line of the response
+-static std::string send_raw_request(const web::http::uri& uri, const std::string& request)
++// Sends request bytes that an HTTP client would not send, and returns the status line of the response, or with
++// until_closed, the whole response if the connection is then closed, and otherwise an empty string
++static std::string send_raw_request(const web::http::uri& uri, const std::string& request, bool until_closed = false)
+ {
+ #ifdef _WIN32
+     typedef SOCKET socket_t;
+@@ -97,9 +98,10 @@ static std::string send_raw_request(const web::http::uri& uri, const std::string
+ 
+     std::string response;
+     char buffer[1024];
+-    while (response.find("\r\n") == std::string::npos)
++    while (until_closed || response.find("\r\n") == std::string::npos)
+     {
+         const auto received = recv(s, buffer, sizeof(buffer), 0);
++        if (received < 0 && until_closed) response.clear();
+         if (received <= 0) break;
+         response.append(buffer, static_cast<size_t>(received));
+     }
+@@ -108,7 +110,7 @@ static std::string send_raw_request(const web::http::uri& uri, const std::string
+     WSACleanup();
+ #endif
+ 
+-    return response.substr(0, response.find("\r\n"));
++    return until_closed ? response : response.substr(0, response.find("\r\n"));
+ }
+ 
+ SUITE(connections_and_errors)
+@@ -612,6 +614,25 @@ SUITE(connections_and_errors)
+         listener.close().wait();
+     }
+ 
++    TEST_FIXTURE(uri_address, request_with_body_for_no_listener)
++    {
++        http_listener listener(web::http::uri_builder(m_uri).append_path(U("path1")).to_uri());
++        listener.support([](http_request request) { request.reply(status_codes::OK); });
++        listener.open().wait();
++
++        // no body is sent, so the listener answers without reading the body, and then closes the connection
++        const std::string headers = " HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1048576\r\n\r\n";
++        const std::string chunked = " HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n";
++        VERIFY_ARE_EQUAL("HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
++                         send_raw_request(m_uri, "POST /%zz" + headers, true));
++        VERIFY_ARE_EQUAL("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
++                         send_raw_request(m_uri, "POST /path2" + headers, true));
++        VERIFY_ARE_EQUAL("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
++                         send_raw_request(m_uri, "POST /path2" + chunked, true));
++
++        listener.close().wait();
++    }
++
+     TEST_FIXTURE(uri_address, close_releases_port)
+     {
+         http_listener other(U("http://localhost:24570/"));
+-- 
+2.34.1
+

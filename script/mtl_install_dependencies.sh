@@ -26,6 +26,7 @@ COMPONENT is one of:
 	jpegxs		JPEG XS plugin build packages
 	avcodec		ST 2110-22 avcodec plugin build packages
 	gstreamer	GStreamer plugin build packages
+	nmos		NMOS component build packages, for mtl_build_nmos.sh
 	obs		OBS Studio plugin build packages
 	python		Python binding build packages, for mtl_build_python.sh
 	rust		Rust binding build packages
@@ -84,7 +85,7 @@ main() {
 
 	for component in "$@"; do
 		case "${component}" in
-		ice | ebpf_xdp | gpu_direct | ffmpeg | jpegxs | avcodec | gstreamer | obs | python | rust | readpcap) ;;
+		ice | ebpf_xdp | gpu_direct | ffmpeg | jpegxs | avcodec | gstreamer | nmos | obs | python | rust | readpcap) ;;
 		-h | --help)
 			show_help
 			exit 0
@@ -137,6 +138,14 @@ main() {
 		gstreamer)
 			install_packages libunwind-dev gstreamer1.0-plugins-base libgstreamer-plugins-base1.0-dev \
 				gstreamer1.0-plugins-good gstreamer1.0-tools gstreamer1.0-libav libgstreamer1.0-dev
+			;;
+		nmos)
+			# cpprest-lts and nmos-cpp with their patches, and the Avahi libdns_sd
+			# that nmos-cpp links
+			install_packages g++ patch zlib1g-dev \
+				libavahi-compat-libdnssd-dev libboost-dev libboost-atomic-dev libboost-chrono-dev \
+				libboost-date-time-dev libboost-filesystem-dev libboost-random-dev libboost-regex-dev \
+				libboost-system-dev libboost-thread-dev
 			;;
 		obs) install_packages libobs-dev ;;
 		python)

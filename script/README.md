@@ -88,7 +88,7 @@ enables `mtl-ports.service` and `mtl-manager.service`. Without it, see the
 | Script | What it does | Root |
 | --- | --- | --- |
 | `mtl_install.sh` | Runs the scripts below in the correct order. Environment variables or `mtl_install_template.env` select the steps. | `sudo` for each install |
-| `mtl_install_dependencies.sh` | Installs the Ubuntu packages of the MTL build, and the packages of each component that you give: `ice`, `ebpf_xdp`, `gpu_direct`, `ffmpeg`, `jpegxs`, `avcodec`, `gstreamer`, `obs`, `python`, `rust`, `readpcap`. | `sudo` |
+| `mtl_install_dependencies.sh` | Installs the Ubuntu packages of the MTL build, and the packages of each component that you give: `ice`, `ebpf_xdp`, `gpu_direct`, `ffmpeg`, `jpegxs`, `avcodec`, `gstreamer`, `nmos`, `obs`, `python`, `rust`, `readpcap`. | `sudo` |
 | `mtl_build_dpdk.sh` | Downloads DPDK of `versions.env`, applies the MTL patches of `patches/dpdk/`, and builds and installs it. Does nothing if that version is installed; `-f` builds it again. | `sudo`, unless `MTL_INSTALL_PREFIX` |
 | `mtl_build_drivers.sh` | Builds and installs the out-of-tree `ice` (E810, E830), with a kernel hook that builds it for each new kernel, and installs the in-tree `igc` (I225, I226) and `ixgbe` (E610, X540, X550). See the [NIC Driver Guide](../doc/getting_started/nic_drivers.md). | `sudo` |
 | `mtl_build_ebpf_xdp.sh` | Checks the host, then builds and installs xdp-tools and libbpf, for the AF_XDP backend. Run it before `build.sh`. | `sudo` |
@@ -97,6 +97,7 @@ enables `mtl-ports.service` and `mtl-manager.service`. Without it, see the
 | `mtl_build_st22_avcodec_plugin.sh` | Builds and installs the ST 2110-22 avcodec plugin of `plugins/st22_avcodec`. | `sudo`, unless `MTL_PLUGIN_PREFIX` |
 | `mtl_build_ffmpeg_plugin.sh` | Builds and installs FFmpeg with the MTL input and output devices. | `sudo`, unless `MTL_INSTALL_PREFIX` |
 | `mtl_build_gstreamer_plugin.sh` | Builds and installs the MTL GStreamer plugins. | `sudo`, unless `MTL_INSTALL_PREFIX` |
+| `mtl_build_nmos.sh` | Builds and installs cpprest-lts and nmos-cpp at the commits of `versions.env`, then the NMOS node of `ecosystem/nmos`. `unit` builds and runs its unit tests only. | `sudo`, unless `MTL_INSTALL_PREFIX` |
 | `mtl_build_obs_plugin.sh` | Builds and installs the OBS Studio plugin. | `sudo` |
 | `mtl_build_python.sh` | Builds and installs the SWIG Python binding into the system `python3`. | `sudo` |
 

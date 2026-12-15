@@ -47,3 +47,12 @@ See https://gstreamer.freedesktop.org/documentation/frequently-asked-questions/l
 You are solely responsible for determining if your use of GStreamer requires any additional licenses.
 Intel is not responsible for obtaining any such licenses, nor liable for any licensing fees due,
 in connection with your use of GStreamer.
+
+In the case of the NMOS component (ecosystem/nmos):
+The NMOS component uses third party software ("third party programs"). This third party software, even if included
+with the distribution of the Intel software, may be governed by separate license terms, including without limitation,
+third party license terms, other Intel software license terms, and open source software license terms.
+These separate license terms govern your use of the third party programs as set forth in the
+ecosystem/nmos/third-party-programs.txt file.
+The patches in patches/nmos-cpp and patches/cpprestsdk change nmos-cpp (Apache-2.0) and the C++ REST SDK (MIT),
+and are under the license of the software that they change.
