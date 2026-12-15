@@ -221,9 +221,11 @@ void ut_ptp_try_complete_result(ut_ptp_ctx* ctx) {
 
 int ut_ptp_parse(ut_ptp_ctx* ctx, const uint8_t* msg, size_t len) {
   uint8_t* hdr = ut_guarded_copy(msg, len);
+  struct rte_mbuf m;
+  memset(&m, 0, sizeof(m));
   ctx->ptp.active = true;
-  int ret =
-      mt_ptp_parse(&ctx->ptp, (struct mt_ptp_header*)hdr, len, false, MT_PTP_L2, 0, NULL);
+  int ret = mt_ptp_parse(&ctx->ptp, (struct mt_ptp_header*)hdr, len, false, MT_PTP_L2, &m,
+                         NULL);
   ut_guarded_free(hdr, len);
   return ret;
 }

@@ -962,8 +962,18 @@ static void ptp_delay_req_handler(void* param) {
 }
 #endif
 
+static bool ptp_mbuf_has_rx_time_stamp(struct mt_ptp_impl* ptp, struct rte_mbuf* m) {
+  struct mtl_main_impl* impl = ptp->impl;
+  uint32_t feature = mt_if(impl, ptp->port)->feature;
+
+  return !ptp->no_timesync &&
+         (feature &
+          (MT_IF_FEATURE_RX_OFFLOAD_TIMESTAMP | MT_IF_FEATURE_PTP_RX_TIMESTAMP)) &&
+         (m->ol_flags & impl->dyn_rx_timestamp_flag);
+}
+
 static int ptp_parse_sync(struct mt_ptp_impl* ptp, struct mt_ptp_sync_msg* msg, bool vlan,
-                          enum mt_ptp_l_mode mode, uint16_t timesync) {
+                          enum mt_ptp_l_mode mode, struct rte_mbuf* m) {
   uint64_t rx_ns = 0;
 #define RX_MAX_DELTA (1 * 1000 * 1000) /* 1ms */
 
@@ -984,7 +994,9 @@ static int ptp_parse_sync(struct mt_ptp_impl* ptp, struct mt_ptp_sync_msg* msg, 
     rte_eal_alarm_set(monitor_period_us, ptp_sync_timeout_handler, ptp);
   }
 
-  ptp_timesync_read_rx_time(ptp, timesync, &rx_ns);
+  ptp_timesync_read_rx_time(ptp, m->timesync, &rx_ns);
+  if (ptp_mbuf_has_rx_time_stamp(ptp, m))
+    rx_ns = *RTE_MBUF_DYNFIELD(m, ptp->impl->dynfield_offset, rte_mbuf_timestamp_t*);
 #if MT_PTP_CHECK_HW_SW_DELTA
   info("%s(%d), t2 hw-sw delta %" PRId64 "\n", __func__, ptp->port,
        ptp_get_raw_time(ptp) - rx_ns);
@@ -1261,8 +1273,8 @@ static int ptp_rxq_mbuf_handle(struct mt_ptp_impl* ptp, struct rte_mbuf* m) {
   ipv4_hdr = rte_pktmbuf_mtod_offset(m, struct mt_ipv4_udp*, hdr_offset);
   hdr_offset += sizeof(*ipv4_hdr);
   hdr = rte_pktmbuf_mtod_offset(m, struct mt_ptp_header*, sizeof(struct mt_udp_hdr));
-  mt_ptp_parse(ptp, hdr, m->data_len - sizeof(struct mt_udp_hdr), false, MT_PTP_L4,
-               m->timesync, ipv4_hdr);
+  mt_ptp_parse(ptp, hdr, m->data_len - sizeof(struct mt_udp_hdr), false, MT_PTP_L4, m,
+               ipv4_hdr);
 
   return 0;
 }
@@ -1454,7 +1466,7 @@ static int ptp_uinit(struct mtl_main_impl* impl, struct mt_ptp_impl* ptp) {
 }
 
 int mt_ptp_parse(struct mt_ptp_impl* ptp, struct mt_ptp_header* hdr, size_t len,
-                 bool vlan, enum mt_ptp_l_mode mode, uint16_t timesync,
+                 bool vlan, enum mt_ptp_l_mode mode, struct rte_mbuf* m,
                  struct mt_ipv4_udp* ipv4_hdr) {
   enum mtl_port port = ptp->port;
 
@@ -1486,7 +1498,7 @@ int mt_ptp_parse(struct mt_ptp_impl* ptp, struct mt_ptp_header* hdr, size_t len,
 
   switch (hdr->message_type) {
     case PTP_SYNC:
-      ptp_parse_sync(ptp, (struct mt_ptp_sync_msg*)hdr, vlan, mode, timesync);
+      ptp_parse_sync(ptp, (struct mt_ptp_sync_msg*)hdr, vlan, mode, m);
       break;
     case PTP_FOLLOW_UP:
       if (len < sizeof(struct mt_ptp_follow_up_msg)) {
