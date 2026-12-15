@@ -204,7 +204,7 @@ Bare-metal Windows has no hypervisor and no ivshmem page. Do not set
    and RX processes, use two physical cards (port 0 on each) or run one
    process.
 1. **Match TX pacing to the port:**
-   - **RL pacing:** Works with `--ptp`. An `ice` PF with more than 8 TX queues
+   - **RL pacing:** Works with `--ptp`. An `ice` PF with more than 64 TX queues
      (including the system queue) falls back to TSC in `auto` mode and fails
      with `-ENOTSUP` for explicit `rl`.
    - **TSC pacing:** Works with `--ptp` on any port.

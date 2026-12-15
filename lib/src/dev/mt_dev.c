@@ -669,6 +669,14 @@ static uint32_t dev_rl_queue_parent(struct mt_interface* inf, uint16_t queue) {
   return ST_TM_PF_GROUP_NODE_ID + queue / inf->tx_rl_queues_per_group;
 }
 
+/* the PF tree takes the queues of its queue groups, the children of the level above */
+static uint32_t dev_rl_pf_tx_q_max(struct mt_interface* inf) {
+  uint32_t group_level = ST_TM_NONLEAF_NODES_NUM_PF - 1;
+
+  return dev_rl_level_children(inf, group_level) *
+         dev_rl_level_children(inf, group_level - 1);
+}
+
 static uint32_t dev_rl_queue_level(struct mt_interface* inf) {
   return inf->drv_info.drv_type == MT_DRV_IAVF ? ST_TM_NONLEAF_NODES_NUM_VF
                                                : ST_TM_NONLEAF_NODES_NUM_PF;
@@ -718,6 +726,7 @@ static int dev_rl_init_nonleaf_nodes(struct mt_interface* inf) {
     if (level < nonleaf_nodes_num - 1) parent_id = node_id;
   }
 
+  inf->tx_rl_nonleaf_nodes = added;
   inf->tx_rl_root_active = true;
   return 0;
 }
@@ -777,14 +786,14 @@ static int dev_init_ratelimit_all(struct mt_interface* inf, uint64_t bps) {
   struct rte_tm_error error;
   struct rte_tm_node_params qp;
   struct mt_tx_queue* tx_queue;
-  struct mt_rl_shaper* shaper = NULL;
   int ret;
 
   memset(&error, 0, sizeof(error));
 
   for (uint16_t q = 0; q < inf->nb_tx_q; q++) {
-    tx_queue = &inf->tx_queues[q];
+    struct mt_rl_shaper* shaper = NULL;
 
+    tx_queue = &inf->tx_queues[q];
     memset(&qp, 0, sizeof(qp));
     qp.shaper_profile_id = RTE_TM_SHAPER_PROFILE_ID_NONE;
     if (bps) {
@@ -823,25 +832,61 @@ static int dev_init_ratelimit_all(struct mt_interface* inf, uint64_t bps) {
   return ret;
 }
 
+/* bps 0 drops the shaper; -ENOSYS: the PMD has no shaper update */
+static int dev_tx_queue_update_rl_shaper(struct mt_interface* inf, uint16_t queue,
+                                         uint64_t bps) {
+  enum mtl_port port = inf->port;
+  struct mt_tx_queue* tx_queue = &inf->tx_queues[queue];
+  uint32_t profile_id = RTE_TM_SHAPER_PROFILE_ID_NONE;
+  struct mt_rl_shaper* shaper = NULL;
+  struct rte_tm_error error;
+  int ret;
+
+  if (bps) {
+    shaper = dev_rl_shaper_get(inf, bps);
+    if (!shaper) {
+      err("%s(%d), rl shaper get fail for q %d\n", __func__, port, queue);
+      return -EIO;
+    }
+    profile_id = shaper->shaper_profile_id;
+  }
+
+  memset(&error, 0, sizeof(error));
+  ret = rte_tm_node_shaper_update(inf->port_id, queue, profile_id, &error);
+  if (ret < 0) {
+    if (ret != -ENOSYS)
+      err("%s(%d), q %d shaper update fail %d(%s)\n", __func__, port, queue, ret,
+          mt_string_safe(error.message));
+    return ret;
+  }
+
+  tx_queue->rl_shapers_mapping = shaper ? shaper->idx : -1;
+  tx_queue->bps = bps;
+  info("%s(%d), q %d update to bps %" PRIu64 "\n", __func__, port, queue, bps);
+  return 0;
+}
+
+/* bps 0 drops the shaper */
 static int dev_tx_queue_set_rl_rate(struct mt_interface* inf, uint16_t queue,
-                                    uint64_t bytes_per_sec) {
+                                    uint64_t bps) {
   uint16_t port_id = inf->port_id;
   enum mtl_port port = inf->port;
   struct mt_tx_queue* tx_queue = &inf->tx_queues[queue];
-  uint64_t bps = bytes_per_sec;
   int ret;
   struct rte_tm_error error;
   struct rte_tm_node_params qp;
-  struct mt_rl_shaper* shaper;
+  struct mt_rl_shaper* shaper = NULL;
 
   memset(&error, 0, sizeof(error));
 
-  if (!bps) { /* default */
-    bps = ST_DEFAULT_RL_BPS;
-  }
-
   /* not changed */
   if (bps == tx_queue->bps) return 0;
+
+  /* a PF commit restarts the port; iavf sends queue rates to the PF only at a commit */
+  if (tx_queue->rl_node && inf->drv_info.drv_type != MT_DRV_IAVF) {
+    ret = dev_tx_queue_update_rl_shaper(inf, queue, bps);
+    if (ret != -ENOSYS) return ret;
+  }
 
   /* delete old queue node */
   if (tx_queue->rl_node) {
@@ -855,28 +900,29 @@ static int dev_tx_queue_set_rl_rate(struct mt_interface* inf, uint16_t queue,
     tx_queue->rl_node = false;
   }
 
+  memset(&qp, 0, sizeof(qp));
+  qp.shaper_profile_id = RTE_TM_SHAPER_PROFILE_ID_NONE;
   if (bps) {
     shaper = dev_rl_shaper_get(inf, bps);
     if (!shaper) {
       err("%s(%d), rl shaper get fail for q %d\n", __func__, port, queue);
       return -EIO;
     }
-    memset(&qp, 0, sizeof(qp));
     qp.shaper_profile_id = shaper->shaper_profile_id;
-    qp.leaf.cman = RTE_TM_CMAN_TAIL_DROP;
-    qp.leaf.wred.wred_profile_id = RTE_TM_WRED_PROFILE_ID_NONE;
-    ret = rte_tm_node_add(port_id, queue, dev_rl_queue_parent(inf, queue), 0, 1,
-                          dev_rl_queue_level(inf), &qp, &error);
-    if (ret < 0) {
-      err("%s(%d), q %d add fail %d(%s)\n", __func__, port, queue, ret,
-          mt_string_safe(error.message));
-      return ret;
-    }
-    tx_queue->rl_shapers_mapping = shaper->idx;
-    tx_queue->rl_node = true;
-    info("%s(%d), q %d link to shaper id %d(%" PRIu64 ")\n", __func__, port, queue,
-         shaper->shaper_profile_id, shaper->rl_bps);
   }
+  qp.leaf.cman = RTE_TM_CMAN_TAIL_DROP;
+  qp.leaf.wred.wred_profile_id = RTE_TM_WRED_PROFILE_ID_NONE;
+  ret = rte_tm_node_add(port_id, queue, dev_rl_queue_parent(inf, queue), 0, 1,
+                        dev_rl_queue_level(inf), &qp, &error);
+  if (ret < 0) {
+    err("%s(%d), q %d add fail %d(%s)\n", __func__, port, queue, ret,
+        mt_string_safe(error.message));
+    return ret;
+  }
+  tx_queue->rl_shapers_mapping = shaper ? shaper->idx : -1;
+  tx_queue->rl_node = true;
+  info("%s(%d), q %d link to bps %" PRIu64 ", 0 for no shaper\n", __func__, port, queue,
+       bps);
   rte_atomic32_set(&inf->resetting, true);
   mt_pthread_mutex_lock(&inf->vf_cmd_mutex);
   ret = rte_tm_hierarchy_commit(port_id, 1, &error);
@@ -1777,8 +1823,6 @@ static enum st21_tx_pacing_way dev_if_pacing_way(struct mtl_main_impl* impl,
 static void dev_rl_drop_hierarchy(struct mt_interface* inf) {
   uint16_t port_id = inf->port_id;
   struct rte_tm_error error;
-  int nonleaf = (inf->drv_info.drv_type == MT_DRV_IAVF) ? ST_TM_NONLEAF_NODES_NUM_VF
-                                                        : ST_TM_NONLEAF_NODES_NUM_PF;
 
   for (uint16_t q = 0; q < inf->nb_tx_q; q++) {
     rte_tm_node_delete(port_id, q, &error);
@@ -1786,13 +1830,10 @@ static void dev_rl_drop_hierarchy(struct mt_interface* inf) {
     inf->tx_queues[q].rl_shapers_mapping = -1;
     inf->tx_queues[q].bps = 0;
   }
-  for (int i = nonleaf - 1; i >= 0; i--)
-    rte_tm_node_delete(port_id, ST_ROOT_NODE_ID + i, &error);
+  while (inf->tx_rl_nonleaf_nodes)
+    rte_tm_node_delete(port_id, ST_ROOT_NODE_ID + --inf->tx_rl_nonleaf_nodes, &error);
   inf->tx_rl_root_active = false;
 }
-
-/* the rl tree has one queue group node, and ice gives the port 8 queues per such node */
-#define MT_DEV_ICE_PF_RL_MAX_TX_Q (8)
 
 static int dev_if_select_pacing(struct mt_interface* inf) {
   enum mtl_port port = inf->port;
@@ -1834,20 +1875,20 @@ static int dev_if_select_pacing(struct mt_interface* inf) {
       /* detect done in the xdp pacing init already */
       return 0;
     }
-    /* a commit with more queues leaves the port unable to start queue 8 */
-    if (inf->drv_info.drv_type == MT_DRV_ICE &&
-        inf->nb_tx_q > MT_DEV_ICE_PF_RL_MAX_TX_Q) {
+    uint32_t pf_tx_q_max =
+        inf->drv_info.drv_type == MT_DRV_ICE ? dev_rl_pf_tx_q_max(inf) : 0;
+    if (pf_tx_q_max && inf->nb_tx_q > pf_tx_q_max) {
       if (auto_detect) {
         warn(
-            "%s(%d), use tsc as rl on an ice pf takes at most %d tx queues, not %u "
+            "%s(%d), use tsc as rl on an ice pf takes at most %u tx queues, not %u "
             "(the system queue included)\n",
-            __func__, port, MT_DEV_ICE_PF_RL_MAX_TX_Q, inf->nb_tx_q);
+            __func__, port, pf_tx_q_max, inf->nb_tx_q);
         inf->tx_pacing_way = ST21_TX_PACING_WAY_TSC;
         return 0;
       }
-      err("%s(%d), rl on an ice pf takes at most %d tx queues, not %u (the system queue "
+      err("%s(%d), rl on an ice pf takes at most %u tx queues, not %u (the system queue "
           "included)\n",
-          __func__, port, MT_DEV_ICE_PF_RL_MAX_TX_Q, inf->nb_tx_q);
+          __func__, port, pf_tx_q_max, inf->nb_tx_q);
       return -ENOTSUP;
     }
     ret = dev_rl_init_nonleaf_nodes(inf);
@@ -1865,13 +1906,9 @@ static int dev_if_select_pacing(struct mt_interface* inf) {
       err("%s(%d), root init error %d\n", __func__, port, ret);
       return ret;
     }
-    /* IAVF require all q config with RL */
-    if (inf->drv_info.drv_type == MT_DRV_IAVF) {
-      ret = dev_init_ratelimit_all(inf, ST_DEFAULT_RL_BPS);
-    } else {
-      ret = dev_tx_queue_set_rl_rate(inf, 0, ST_DEFAULT_RL_BPS);
-      if (ret >= 0) dev_tx_queue_set_rl_rate(inf, 0, 0);
-    }
+    /* one commit of every queue node, a PF commit restarts the port; iavf shapes each */
+    ret = dev_init_ratelimit_all(
+        inf, inf->drv_info.drv_type == MT_DRV_IAVF ? ST_DEFAULT_RL_BPS : 0);
     if (ret < 0) { /* fallback to tsc if no rl */
       if (auto_detect) {
         warn("%s(%d), fallback to tsc as rl init fail\n", __func__, port);
@@ -2090,6 +2127,17 @@ struct mt_tx_queue* mt_dev_get_tx_queue(struct mtl_main_impl* impl, enum mtl_por
     }
     tx_queue = &inf->tx_queues[q];
     if (tx_queue->active || tx_queue->fatal_error) continue;
+
+    /* the release keeps the rate on a PMD without the shaper update */
+    bool no_rl = !bytes_per_sec || inf->tx_pacing_way != ST21_TX_PACING_WAY_RL;
+    if (no_rl && tx_queue->rl_node && tx_queue->bps &&
+        inf->drv_info.drv_type != MT_DRV_IAVF) {
+      ret = dev_tx_queue_set_rl_rate(inf, q, 0);
+      if (ret < 0) {
+        warn("%s(%d), q %u keeps its rate %d, skip it\n", __func__, port, q, ret);
+        continue;
+      }
+    }
 
     if (inf->tx_pacing_way == ST21_TX_PACING_WAY_RL && bytes_per_sec) {
       ret = dev_tx_queue_set_rl_rate(inf, q, bytes_per_sec);
@@ -2393,6 +2441,9 @@ int mt_dev_put_tx_queue(struct mtl_main_impl* impl, struct mt_tx_queue* queue) {
     return -EIO;
   }
 
+  /* the next user of the queue may take it with no rate; iavf takes rates at a commit */
+  if (tx_queue->rl_node && tx_queue->bps && inf->drv_info.drv_type != MT_DRV_IAVF)
+    dev_tx_queue_update_rl_shaper(inf, queue_id, 0);
   tx_queue->active = false;
   mt_pthread_mutex_unlock(&inf->tx_queues_mutex);
 
@@ -2456,18 +2507,23 @@ int mt_dev_set_tx_bps(struct mtl_main_impl* impl, struct mt_tx_queue* queue,
   enum mtl_port port = queue->port;
   struct mt_interface* inf = mt_if(impl, port);
   uint16_t queue_id = queue->queue_id;
+  int ret;
 
   if (queue_id >= inf->nb_tx_q) {
     err("%s(%d), invalid queue %d\n", __func__, port, queue_id);
     return -EIO;
   }
 
+  mt_pthread_mutex_lock(&inf->tx_queues_mutex);
   if (inf->tx_pacing_way != ST21_TX_PACING_WAY_RL) {
+    mt_pthread_mutex_unlock(&inf->tx_queues_mutex);
     err("%s(%d,%u), pacing %d is not rl\n", __func__, port, queue_id, inf->tx_pacing_way);
     return -ENOTSUP;
   }
-
-  return dev_tx_queue_set_rl_rate(inf, queue_id, bytes_per_sec);
+  ret = dev_tx_queue_set_rl_rate(inf, queue_id,
+                                 bytes_per_sec ? bytes_per_sec : ST_DEFAULT_RL_BPS);
+  mt_pthread_mutex_unlock(&inf->tx_queues_mutex);
+  return ret;
 }
 
 int mt_dev_put_rx_queue(struct mtl_main_impl* impl, struct mt_rx_queue* queue) {
