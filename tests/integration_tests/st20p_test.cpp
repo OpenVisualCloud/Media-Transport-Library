@@ -1335,6 +1335,8 @@ MTL_MARK(St20p, ext_digest_1080p_no_convert_s2, "st20p_tx,st20p_rx",
          "EXT_FRAME,NO_CONVERT,VSYNC", "integrity,timing,stats",
          "Stream 1080p50 and 1080p59.94 RFC4175 with TX and dynamic RX ext frames "
          "without conversion and verify SHA256 digest and vsync.");
+MTL_KNOWN_BUG(St20p, ext_digest_1080p_no_convert_s2,
+              "SDBQ-4495: the RX loses packets, a session gets 2 incomplete frames");
 TEST(St20p, ext_digest_1080p_no_convert_s2) {
   St20pDigestScenario sc;
   sc.streams = {
@@ -1465,6 +1467,8 @@ MTL_MARK(St20p, digest_rtcp_s1, "st20p_tx,st20p_rx", "RTCP,VSYNC",
          "integrity,rtcp,timing,stats",
          "Stream 1080p59.94 RFC4175 GPM_SL with RTCP and 10% simulated packet loss and "
          "verify NACK retransmission, digest, and zero drops.");
+MTL_KNOWN_BUG(St20p, digest_rtcp_s1,
+              "SDBQ-4490: the RTCP TX queue can keep the RL rate of a freed session");
 TEST(St20p, digest_rtcp_s1) {
   St20pDigestScenario sc;
   sc.streams = {

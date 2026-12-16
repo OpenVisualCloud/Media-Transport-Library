@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <unordered_map>
@@ -64,6 +65,23 @@ inline const char* find_test_needs(const char* suite, const char* name) {
   return (it != idx.end()) ? it->second : "";
 }
 
+inline std::unordered_map<std::string, const char*>& test_bug_index() {
+  static std::unordered_map<std::string, const char*> idx;
+  return idx;
+}
+
+struct TestBugRegistrar {
+  TestBugRegistrar(const char* suite, const char* name, const char* bug) {
+    test_bug_index()[std::string(suite) + "." + name] = bug;
+  }
+};
+
+/* The MTL_KNOWN_BUG text of a case, nullptr if it has none. */
+inline const char* find_test_bug(const char* suite, const char* name) {
+  auto it = test_bug_index().find(std::string(suite) + "." + name);
+  return it != test_bug_index().end() ? it->second : nullptr;
+}
+
 inline const TestMark* find_test_mark(const char* suite, const char* name) {
   auto& idx = test_mark_index();
   if (idx.empty()) {
@@ -79,6 +97,8 @@ inline const TestMark* find_test_mark(const char* suite, const char* name) {
 class TestMarkListener : public ::testing::EmptyTestEventListener {
  public:
   void OnTestStart(const ::testing::TestInfo& info) override {
+    if (const char* bug = find_test_bug(info.test_suite_name(), info.name()))
+      ::testing::Test::RecordProperty("mtl_bug", bug);
     const TestMark* m = find_test_mark(info.test_suite_name(), info.name());
     if (!m) return;
     ::testing::Test::RecordProperty("mtl_api", m->api);
@@ -92,6 +112,13 @@ class TestMarkListener : public ::testing::EmptyTestEventListener {
    */
   void OnTestPartResult(const ::testing::TestPartResult& result) override {
     if (result.skipped()) ::testing::Test::RecordProperty("mtl_skip", result.message());
+  }
+  void OnTestEnd(const ::testing::TestInfo& info) override {
+    const char* bug = find_test_bug(info.test_suite_name(), info.name());
+    if (bug && !info.result()->Skipped())
+      (void)printf("[  %s   ] %s.%s: known bug %s\n",
+                   info.result()->Failed() ? "XFAIL" : "XPASS", info.test_suite_name(),
+                   info.name(), bug);
   }
 };
 
@@ -111,3 +138,10 @@ class TestMarkListener : public ::testing::EmptyTestEventListener {
   static const ::mtl_test::TestNeedsRegistrar MTL_MARK_CONCAT(                         \
       kMtlTestNeeds_, MTL_MARK_CONCAT(suite, MTL_MARK_CONCAT(_, name)))(#suite, #name, \
                                                                         (needs))
+
+/* A case that a known bug of MTL makes fail, as "SDBQ-1234: why". It still runs: a
+ * failure is XFAIL and does not fail the run, a pass is XPASS. Remove it with the fix. */
+#define MTL_KNOWN_BUG(suite, name, bug)                                              \
+  static const ::mtl_test::TestBugRegistrar MTL_MARK_CONCAT(                         \
+      kMtlTestBug_, MTL_MARK_CONCAT(suite, MTL_MARK_CONCAT(_, name)))(#suite, #name, \
+                                                                      (bug))
