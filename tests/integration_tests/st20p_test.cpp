@@ -2197,6 +2197,41 @@ TEST(St20p, query_params) {
   hp_frame.reset();
 }
 
+MTL_MARK(St20p, frame_cpuva_memcpy, "st_frame,mtl_memcpy", "ST_FRAME,MEMCPY",
+         "integrity,api_contract",
+         "Copy an MTL-allocated frame through st_frame_addr_cpuva and mtl_memcpy_action "
+         "and verify every destination byte.");
+TEST(St20p, frame_cpuva_memcpy) {
+  auto ctx = st_test_ctx();
+  ScopedStFrame src(
+      st_frame_create(ctx->handle, ST_FRAME_FMT_YUV422RFC4175PG2BE10, 64, 32, false));
+  ScopedStFrame dst(
+      st_frame_create(ctx->handle, ST_FRAME_FMT_YUV422RFC4175PG2BE10, 64, 32, false));
+  ASSERT_TRUE(static_cast<bool>(src));
+  ASSERT_TRUE(static_cast<bool>(dst));
+  ASSERT_GT(src.get()->data_size, 0u);
+  ASSERT_EQ(dst.get()->data_size, src.get()->data_size);
+  EXPECT_EQ(src.get()->flags & ST_FRAME_FLAG_SINGLE_MALLOC, ST_FRAME_FLAG_SINGLE_MALLOC);
+  EXPECT_EQ(src.get()->flags & ST_FRAME_FLAG_RTE_MALLOC, ST_FRAME_FLAG_RTE_MALLOC);
+  EXPECT_EQ(st_frame_addr_cpuva(src.get(), 0),
+            reinterpret_cast<mtl_cpuva_t>(src.get()->addr[0]));
+  EXPECT_EQ(st_frame_addr_cpuva(dst.get(), 0),
+            reinterpret_cast<mtl_cpuva_t>(dst.get()->addr[0]));
+
+  auto* src_bytes = static_cast<uint8_t*>(src.get()->addr[0]);
+  for (size_t i = 0; i < src.get()->data_size; i++) {
+    src_bytes[i] = static_cast<uint8_t>((i * 31 + 17) & 0xFF);
+  }
+  memset(dst.get()->addr[0], 0, dst.get()->data_size);
+  struct mtl_memcpy_ops copy = {
+      .dst = st_frame_addr_cpuva(dst.get(), 0),
+      .src = st_frame_addr_cpuva(src.get(), 0),
+      .sz = src.get()->data_size,
+  };
+  EXPECT_EQ(mtl_memcpy_action(&copy), 0);
+  EXPECT_EQ(memcmp(dst.get()->addr[0], src.get()->addr[0], src.get()->data_size), 0);
+}
+
 MTL_MARK(St20p, session_stats_reset, "st20p_tx,st20p_rx", "SESSION_STATS_RESET,BLOCK_GET",
          "stats,wire_counters",
          "Stream 720p59.94 loopback frames, verify non-zero TX/RX session stats, call "
