@@ -3,6 +3,7 @@
  */
 
 #ifndef WINDOWSENV
+#include <net/if.h>
 #include <pthread.h>
 #include <sched.h>
 #include <sys/socket.h>
@@ -558,6 +559,32 @@ TEST(Main, mode_and_port_info_queries) {
                              nullptr, nullptr),
             0);
 }
+
+#ifndef WINDOWSENV
+MTL_MARK(Main, kernel_interface_ip_query, "mtl_main", "PORT_INFO",
+         "api_contract,negative",
+         "Read the loopback address and netmask with mtl_get_if_ip and reject an unknown "
+         "interface.");
+TEST(Main, kernel_interface_ip_query) {
+  char loopback[] = "lo";
+  if (if_nametoindex(loopback) == 0) {
+    MTL_TEST_NA("kernel_lo", "the host has no loopback interface");
+    return;
+  }
+  uint8_t ip[MTL_IP_ADDR_LEN] = {};
+  uint8_t netmask[MTL_IP_ADDR_LEN] = {};
+
+  EXPECT_EQ(mtl_get_if_ip(loopback, ip, netmask), 0);
+  const uint8_t zero_addr[MTL_IP_ADDR_LEN] = {};
+  EXPECT_NE(memcmp(ip, zero_addr, MTL_IP_ADDR_LEN), 0);
+  EXPECT_NE(memcmp(netmask, zero_addr, MTL_IP_ADDR_LEN), 0);
+  EXPECT_EQ(mtl_get_if_ip(loopback, nullptr, nullptr), 0);
+
+  char unknown[] = "mtl_no_such_if0";
+  ASSERT_EQ(if_nametoindex(unknown), 0u);
+  EXPECT_LT(mtl_get_if_ip(unknown, ip, netmask), 0);
+}
+#endif
 
 MTL_MARK(Main, get_numa_id, "mtl_main", "NUMA", "api_contract,negative",
          "Verify mtl_get_numa_id matches sysfs PCI numa_node for configured ports and "
