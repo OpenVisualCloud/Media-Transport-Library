@@ -102,7 +102,7 @@ List all interfaces that can be used by app
 
 Common settings for following sessions in the group:
 
-​ **dip (array-string):** destination IP address, at least 1 primary IP, the second is redundant IP
+​ **dip (array-string):** destination IP address, at least 1 primary IP, the second is redundant IP. Both may be the same address, as one multicast group on two networks
 
 ​ **interfaces (array-int):** interfaces/ports used by the sessions, at least 1 primary interface, the second is redundant interface
 

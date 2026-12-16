@@ -184,6 +184,9 @@ int ut_txa30_attach_pacing(ut_txa30_ctx* ctx, enum st30_tx_pacing_way ops_pacing
                            enum st30_ptime ptime, bool port_rl, bool* txq_requested,
                            enum st30_tx_pacing_way* chosen);
 
+/* tx_audio_ops_check() on valid two-port frame-level ops with the IPs of `dst`. */
+int ut_txa30_ops_check_dest(const struct st_tx_dest_info* dst);
+
 #ifdef __cplusplus
 }
 #endif

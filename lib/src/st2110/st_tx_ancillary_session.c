@@ -2241,13 +2241,6 @@ static int tx_ancillary_ops_check(struct st40_tx_ops* ops) {
     }
   }
 
-  if (num_ports > 1) {
-    if (0 == memcmp(ops->dip_addr[0], ops->dip_addr[1], MTL_IP_ADDR_LEN)) {
-      err("%s, same %d.%d.%d.%d for both ip\n", __func__, ip[0], ip[1], ip[2], ip[3]);
-      return -EINVAL;
-    }
-  }
-
   if (ops->type == ST40_TYPE_FRAME_LEVEL) {
     if (ops->framebuff_cnt < 1) {
       err("%s, invalid framebuff_cnt %d\n", __func__, ops->framebuff_cnt);

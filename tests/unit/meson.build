@@ -224,6 +224,7 @@ unit_sources = [
   'session/st20_tx/session_stats_test.cpp',
   'session/multi_essence_sync_test.cpp',
   'session/rx_redundant_ip_test.cpp',
+  'session/tx_redundant_ip_test.cpp',
   'session/rtcp_tx_harness.c',
   'session/rtcp/parse_nack_bounds_test.cpp',
   'session/rtcp_attack_harness.c',
