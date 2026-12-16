@@ -887,6 +887,32 @@ static void st30_rx_fps_test(const std::vector<St30SessionSpec>& specs,
   }
 }
 
+MTL_MARK(St30_rx, create_expect_fail_framebuff_size, "st30_tx,st30_rx",
+         "ST30_BASE,FRAME_LEVEL", "negative,api_contract",
+         "Reject TX and RX framebuffers smaller than one packet or not a multiple of the "
+         "packet size.");
+TEST(St30_rx, create_expect_fail_framebuff_size) {
+  auto ctx = st_test_ctx();
+  auto ops_ctx = mtl_test::make_context(ctx, 0, 3);
+
+  for (uint32_t size_factor : {0u, 1u, 3u}) {
+    struct st30_tx_ops ops_tx;
+    st30_tx_ops_init(ops_ctx.get(), &ops_tx);
+    const uint32_t pkt_size = ops_tx.framebuff_size;
+    ops_tx.framebuff_size = size_factor ? pkt_size * size_factor / 2 : 0;
+    ScopedSt30Tx tx_handle(st30_tx_create(ctx->handle, &ops_tx));
+    EXPECT_EQ(tx_handle.get(), nullptr)
+        << "TX framebuff_size=" << ops_tx.framebuff_size << ", pkt_size=" << pkt_size;
+
+    struct st30_rx_ops ops_rx;
+    st30_rx_ops_init(ops_ctx.get(), &ops_rx);
+    ops_rx.framebuff_size = size_factor ? pkt_size * size_factor / 2 : 0;
+    ScopedSt30Rx rx_handle(st30_rx_create(ctx->handle, &ops_rx));
+    EXPECT_EQ(rx_handle.get(), nullptr)
+        << "RX framebuff_size=" << ops_rx.framebuff_size << ", pkt_size=" << pkt_size;
+  }
+}
+
 MTL_MARK(St30_tx, mix_48k_96_mix, "st30_tx", "ST30_BASE",
          "fps,stats,wire_counters,timing",
          "Stream 3 mixed frame/RTP TX sessions (PCM8 96k 2ch, PCM16 48k 1ch, PCM24 48k "
