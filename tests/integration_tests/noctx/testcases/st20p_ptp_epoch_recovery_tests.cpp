@@ -181,6 +181,15 @@ int CollectPacingSpanRatios(NoCtxTest::St20pHandlerBundle& bundle, double trs_ns
 
 } /* namespace */
 
+/* SDBQ-4493. Skipped for now, still registered and selected: on mtl-runner-9 on
+ * 2026-12-14 a run of these cases on the E830 PFs left the PTM cross timestamp of the
+ * card 0.6 to 0.9 s off, until a power cycle. phc2sys then cannot sync the capture PHC,
+ * and the pytest compliance cases of each later job on that host fail. */
+static const char* const kPfPhcSkip =
+    "SDBQ-4493: skipped for now: on mtl-runner-9 a run on the E830 PFs left the PTM "
+    "cross timestamp of the card 0.6-0.9 s off until a power cycle, and later pytest "
+    "jobs on that host failed phc2sys sync and EBU LIST compliance";
+
 /* st20p_tx_epoch_onward_recovers_after_ptp_step_{pf_tsn,tsc}_pacing
  * Config:    RunEpochOnwardRecoveryCase(): para.pacing = TSN or TSC (TSN adds
  *            MTL_FLAG_PTP_ENABLE), EpochRecoveryPtpClockNow (CLOCK_MONOTONIC since
@@ -208,6 +217,7 @@ MTL_MARK(NoCtxTest, st20p_tx_epoch_onward_recovers_after_ptp_step_pf_tsn_pacing,
 MTL_NEEDS(NoCtxTest, st20p_tx_epoch_onward_recovers_after_ptp_step_pf_tsn_pacing,
           "pf_pair,launch_time");
 TEST_F(NoCtxTest, st20p_tx_epoch_onward_recovers_after_ptp_step_pf_tsn_pacing) {
+  GTEST_SKIP() << kPfPhcSkip;
   RunEpochOnwardRecoveryCase(this, ctx, ST21_TX_PACING_WAY_TSN);
 }
 
@@ -249,6 +259,7 @@ MTL_MARK(NoCtxTest, st20p_tx_packets_are_spread_over_frame_pf_tsn_pacing,
 MTL_NEEDS(NoCtxTest, st20p_tx_packets_are_spread_over_frame_pf_tsn_pacing,
           "pf_pair,launch_time");
 TEST_F(NoCtxTest, st20p_tx_packets_are_spread_over_frame_pf_tsn_pacing) {
+  GTEST_SKIP() << kPfPhcSkip;
   ctx->para.pacing = ST21_TX_PACING_WAY_TSN;
   ctx->para.flags |= MTL_FLAG_PTP_ENABLE | MTL_FLAG_ENABLE_HW_TIMESTAMP;
   ctx->para.flags &= ~(MTL_FLAG_PTP_SOURCE_TSC | MTL_FLAG_DEV_AUTO_START_STOP);

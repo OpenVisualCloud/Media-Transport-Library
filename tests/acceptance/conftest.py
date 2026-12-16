@@ -453,9 +453,9 @@ def _host_tai_utc_offset(host) -> int:
     return int(text)
 
 
-# phc2sys measures the PHC with PTP_SYS_OFFSET_PRECISE (the PCIe PTM cross
-# timestamp) when the driver has it, and linuxptp 4.0 cannot select another
-# method. On mtl-runner-9 the E830 PTM cross timestamp has been wrong by
+# SDBQ-4493: phc2sys measures the PHC with PTP_SYS_OFFSET_PRECISE (the PCIe
+# PTM cross timestamp) when the driver has it, and linuxptp 4.0 cannot select
+# another method. On mtl-runner-9 the E830 PTM cross timestamp has been wrong by
 # about 0.93 s since the PF cases of KahawaiTest set its PHC, while the plain
 # register read (PTP_SYS_OFFSET_EXTENDED) stays correct. An ice reload does
 # not clear it; a power cycle does. Then phc2sys cannot hold sync, or holds
@@ -524,10 +524,10 @@ def _start_capture_phc_sync(host, iface: str):
     ptm_error_ns = _ptm_crosststamp_error_ns(host, iface)
     if ptm_error_ns is not None and abs(ptm_error_ns) > _PTM_CHECK_LIMIT_NS:
         pytest.xfail(
-            f"Host fault on {host.name}: the PTM cross timestamp of the {iface} "
-            f"PHC is {ptm_error_ns / 1e6:+.3f} ms off its register read, so "
-            "phc2sys cannot put the capture PHC on TAI. A power cycle of the "
-            "host clears it."
+            f"SDBQ-4493: host fault on {host.name}: the PTM cross timestamp of "
+            f"the {iface} PHC is {ptm_error_ns / 1e6:+.3f} ms off its register "
+            "read, so phc2sys cannot put the capture PHC on TAI. A power cycle "
+            "of the host clears it."
         )
     # Clear any straggler before starting a fresh one.
     _reap_ptp_daemons(host, patterns=("phc2sys",))
