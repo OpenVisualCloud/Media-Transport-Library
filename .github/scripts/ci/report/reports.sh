@@ -83,7 +83,6 @@ perf-compare)
 	cat "${report%.html}_summary.html" >>"${GITHUB_STEP_SUMMARY:?GITHUB_STEP_SUMMARY is required}"
 	;;
 flatten-pytest) flatten_reports "${REPORT_DIR:-python-reports}" 'nightly-test-report-*' report.html html ;;
-flatten-gtest) flatten_reports "${REPORT_DIR:-gtest-reports}" 'nightly-gtest-report-*' gtest.log log ;;
 list-system-info) ls -lah system-info-reports || echo "No system info reports found (this is optional)" ;;
 install-dependencies) python3 -m pip install --require-hashes --only-binary :all: -r .github/scripts/ci/report/requirements.txt ;;
 combine-pytest)
@@ -91,13 +90,12 @@ combine-pytest)
 	temporary_dir=$(mktemp -d)
 	trap 'rm -rf "$temporary_dir"' EXIT
 	python3 .github/scripts/combine_all_reports.py --pytest-dir python-reports --gtest-dir "$temporary_dir" \
-		--output-excel "$temporary_dir/pytest-report.xlsx" --output-html "$output_path"
+		--output-html "$output_path"
 	[[ -f $output_path ]]
 	echo "report_path=$output_path" >>"$GITHUB_OUTPUT"
 	;;
 combine-all)
-	args=(--system-info-dir system-info-reports
-		--output-excel combined_nightly_report.xlsx --output-html combined_nightly_report.html)
+	args=(--system-info-dir system-info-reports --output-html combined_nightly_report.html)
 	for kind in pytest gtest baseline-pytest baseline-gtest; do
 		[[ $kind != baseline-* || -d $kind-reports ]] || continue
 		args+=("--$kind-dir" "$kind-reports")
@@ -108,9 +106,15 @@ combine-all)
 			args+=("--$kind-$field" "${!var:-}")
 		done
 	done
-	python3 .github/scripts/combine_all_reports.py "${args[@]}"
-	[[ -f combined_nightly_report.xlsx && -f combined_nightly_report.html ]]
+	if [[ -n ${EXPECTED_GTEST_SHARDS:-} ]]; then
+		args+=(--expected-gtest-shards "$EXPECTED_GTEST_SHARDS")
+	fi
+	[[ ${UNIT_EXPECTED:-} != true ]] || args+=(--unit-dir unit-reports)
+	rc=0
+	python3 .github/scripts/combine_all_reports.py "${args[@]}" || rc=$?
+	[[ -f combined_nightly_report.html ]]
 	echo 'reports_generated=true' >>"$GITHUB_OUTPUT"
+	exit "$rc"
 	;;
 smoke-summary)
 	{
