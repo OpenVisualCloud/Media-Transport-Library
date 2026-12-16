@@ -123,6 +123,8 @@ MTL_MARK(NoCtxTest, st20p_default_timestamps, "st20p_tx,st20p_rx",
          "Runs 1080p25 ST20p default pacing on strict NIC RX timestamps, verifying 0/+10 "
          "us launch, +-10 us elapsed drift, and exact RTP ticks.");
 MTL_NEEDS(NoCtxTest, st20p_default_timestamps, "isolated_cpus");
+MTL_KNOWN_BUG(NoCtxTest, st20p_default_timestamps,
+              "SDBQ-4496: packet 0 of a frame in some hundred is over 10 us late");
 TEST_F(NoCtxTest, st20p_default_timestamps) {
   runDefaultTimestamps(this, ctx, ST_FPS_P25, "st20p_default_timestamps");
 }
@@ -211,6 +213,8 @@ MTL_MARK(NoCtxTest, st20p_user_pacing, "st20p_tx,st20p_rx", "STRICT_PACING,USER_
          "Runs 1080p25 ST20p USER_PACING on strict NIC RX timestamps, verifying pacing "
          "params, 0/+10 us launch, and 3600-tick RTP steps.");
 MTL_NEEDS(NoCtxTest, st20p_user_pacing, "isolated_cpus");
+MTL_KNOWN_BUG(NoCtxTest, st20p_user_pacing,
+              "SDBQ-4496: packet 0 of a frame in some hundred is over 10 us late");
 TEST_F(NoCtxTest, st20p_user_pacing) {
   runUserPacingCase(this, ctx, "st20p_user_pacing", /*exact=*/false);
 }

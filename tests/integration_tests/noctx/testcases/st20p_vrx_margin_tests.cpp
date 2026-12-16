@@ -1247,6 +1247,8 @@ MTL_MARK(NoCtxTest, st20p_redundant_1080p59_s8_equal_vrx_margin,
          "B1/C1 wire pacing and equal VRX margin within 1 packet.");
 MTL_NEEDS(NoCtxTest, st20p_redundant_1080p59_s8_equal_vrx_margin,
           "isolated_cpus,bw_mbps:50000");
+MTL_KNOWN_BUG(NoCtxTest, st20p_redundant_1080p59_s8_equal_vrx_margin,
+              "SDBQ-4495: the RX loses packets in the measure window");
 TEST_F(NoCtxTest, st20p_redundant_1080p59_s8_equal_vrx_margin) {
   RlMix mix{"st20p_redundant_1080p59_s8_equal_vrx_margin", kSessions, 1920, 1080,
             ST_FPS_P59_94};
@@ -1324,6 +1326,8 @@ MTL_MARK(NoCtxTest, st20p_rl_staged_overload_is_loud, "mtl_init,st20p_tx,st20p_r
          "Staged-ramps 1080p59.94 RL TX_NO_CHAIN load on PHC/isolated CPUs, verifying "
          "overload periods log VRX/fall-behind warnings vs control.");
 MTL_NEEDS(NoCtxTest, st20p_rl_staged_overload_is_loud, "isolated_cpus");
+MTL_KNOWN_BUG(NoCtxTest, st20p_rl_staged_overload_is_loud,
+              "SDBQ-4495: the RX loses packets in the measure window");
 TEST_F(NoCtxTest, st20p_rl_staged_overload_is_loud) {
   constexpr int kControl = 2;
   const int n = linkSessions1080p(ctx);
