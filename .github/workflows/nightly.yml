@@ -544,6 +544,47 @@ jobs:
       - name: Build and run the unit suite
         uses: ./.github/actions/unit-tests
 
+  # Run Cvt SIMD unit tests on a self-hosted Xeon runner so AVX-512 and
+  # AVX-512 VBMI2 kernels execute on real hardware instead of skipping on
+  # GitHub-hosted VMs.
+  unit-tests-simd:
+    if: ${{ inputs.unit }}
+    runs-on: dpdk
+    timeout-minutes: 30
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: OpenVisualCloud/Media-Transport-Library/.github/actions/checkout-clean@afc7aa1d43a5cecd26c382685ef89814147c3ef3
+        with:
+          ref: ${{ inputs.branch }}
+          fetch-depth: ${{ inputs.branch && '0' || '1' }}
+
+      # A fleet runner has no Task on PATH.
+      - name: Install Task
+        uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3.0.0
+        with:
+          repo-token: ${{ github.token }}
+
+      - name: Overlay CI and tests from the workflow commit
+        if: inputs.branch != ''
+        env:
+          MTL_SOURCE: ${{ inputs.branch }}
+          TEST_SHA: ${{ github.sha }}
+          TEST_REF: ${{ github.ref_name }}
+        run: task ci:workflow -- overlay-tests
+
+      # No apt on a fleet runner: its host layer owns the packages.
+      - name: Install DPDK and run unit tests on Xeon
+        uses: ./.github/actions/unit-tests
+        with:
+          setup_environment: '0'
+
+      - name: Verify Cvt AVX-512 VBMI2 SIMD unit tests on Xeon
+        run: task ci:unit-simd-check
+
   # The Clang Static Analyzer results of main, which code scanning compares the
   # alerts of a pull request with. It configures MTL against the DPDK of the
   # build artifact, and runs on the workflow commit only.

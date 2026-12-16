@@ -5,6 +5,14 @@ description: >-
   tier needs no NIC and no root; it still needs the DPDK headers and libraries
   to compile.
 
+inputs:
+  setup_environment:
+    description: >-
+      1 installs the build dependencies with apt, for a GitHub-hosted VM. A
+      fleet runner gives 0: its host layer owns the packages.
+    required: false
+    default: '1'
+
 runs:
   using: composite
   steps:
@@ -13,7 +21,7 @@ runs:
     - name: Install build dependencies and DPDK
       shell: bash
       env:
-        SETUP_ENVIRONMENT: '1'
+        SETUP_ENVIRONMENT: ${{ inputs.setup_environment }}
         CICD_BUILD: '1'
         SETUP_BUILD_AND_INSTALL_DPDK: '1'
         MTL_INSTALL_PREFIX: ${{ github.workspace }}/.local_install/mtl
