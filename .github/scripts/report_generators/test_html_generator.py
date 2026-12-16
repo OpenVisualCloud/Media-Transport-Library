@@ -266,3 +266,30 @@ class UnitSectionTest(unittest.TestCase):
         self.assertIn("Cvt.bad", html)
         # The overall summary counts 4 cases: 1 gtest and 3 unit.
         self.assertEqual(_calculate_statistics([], gtest, unit)["combined"]["total"], 4)
+
+
+class KnownBugTest(unittest.TestCase):
+    """MTL_KNOWN_BUG: a failure is XFAILED, a pass is XPASSED, with the bug in the log."""
+
+    def test_a_known_bug_is_xfailed_or_xpassed(self):
+        bug = {"mtl_bug": "SDBQ-1: the RL shaper stays"}
+        with tempfile.TemporaryDirectory() as td:
+            art = Path(td) / "nightly-gtest-report-e830"
+            rows = [
+                ("S.bug_fails", "failed", "x.cpp:1 late", bug),
+                ("S.bug_passes", "passed", "", bug),
+                ("S.plain", "failed", "x.cpp:2", {}),
+            ]
+            write_gtest_json(art / "gtest.1.vf_pair.json", rows)
+            suite = parse_gtest_log(art)[0]
+        got = {tc["test_name"]: tc["result"] for tc in suite["test_cases"]}
+        self.assertEqual(
+            got,
+            {"S.bug_fails": "XFAILED", "S.bug_passes": "XPASSED", "S.plain": "FAILED"},
+        )
+        self.assertEqual(
+            (suite["xfailed"], suite["xpassed"], suite["failed"]), (1, 1, 1)
+        )
+        log = {tc["test_name"]: tc["log"] for tc in suite["test_cases"]}
+        self.assertIn("SDBQ-1", log["S.bug_fails"])
+        self.assertIn("SDBQ-1", log["S.bug_passes"])

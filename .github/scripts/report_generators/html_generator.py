@@ -40,6 +40,8 @@ _GTEST_COLUMNS = [
     ("Failed", "failed"),
     ("Skipped", "skipped"),
     ("N/A", "na"),
+    ("XFailed", "xfailed"),
+    ("XPassed", "xpassed"),
     ("Total", "total"),
 ]
 

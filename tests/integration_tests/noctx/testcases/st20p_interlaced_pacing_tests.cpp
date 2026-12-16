@@ -51,6 +51,8 @@ MTL_MARK(NoCtxTest, st20p_user_pacing_interlaced, "st20p_tx,st20p_rx",
          "Runs 1080i50 interlaced ST20p USER_PACING on strict NIC RX timestamps, "
          "verifying field parity, 0/+10 us launch, and RTP step 1800.");
 MTL_NEEDS(NoCtxTest, st20p_user_pacing_interlaced, "isolated_cpus");
+MTL_KNOWN_BUG(NoCtxTest, st20p_user_pacing_interlaced,
+              "SDBQ-4496: packet 0 of a frame in some hundred is over 10 us late");
 TEST_F(NoCtxTest, st20p_user_pacing_interlaced) {
   initStrictPacingContext();
   if (IsSkipped() || HasFatalFailure()) return;

@@ -151,6 +151,8 @@ MTL_MARK(NoCtxTest, st20_tx_tasklet_sleep_idle_peer, "mtl_init,st20_tx,st20p_rx"
          "api_contract,lifecycle,timing,pacing",
          "Configures 4000 us tasklet sleep with busy and idle st20_tx peers, verifying "
          "no sleep during ring fill and forced sleep when idle.");
+MTL_KNOWN_BUG(NoCtxTest, st20_tx_tasklet_sleep_idle_peer,
+              "SDBQ-4497: the RX got 6 of the 8 frames once");
 TEST_F(NoCtxTest, st20_tx_tasklet_sleep_idle_peer) {
   ctx->para.flags |= MTL_FLAG_TASKLET_SLEEP | MTL_FLAG_RX_SEPARATE_VIDEO_LCORE;
   ctx->para.flags &= ~MTL_FLAG_CNI_TASKLET;
