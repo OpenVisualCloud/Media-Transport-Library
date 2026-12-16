@@ -90,23 +90,6 @@ def _validate_bdf(bdf: str) -> str | None:
     return None
 
 
-def _is_noctx_filter(gtest_filter: str) -> bool:
-    return bool(
-        gtest_filter == "NoCtxTest"
-        or re.search(r"(?:^|[:*])NoCtxTest[.*:]", gtest_filter)
-    )
-
-
-def _exclude_noctx_tests(gtest_filter: str) -> str:
-    positive, separator, negative = gtest_filter.partition("-")
-    if not positive:
-        positive = "*"
-    excluded = "NoCtxTest.*"
-    if separator and negative:
-        excluded = f"{negative}:{excluded}"
-    return f"{positive}-{excluded}"
-
-
 def _test_runtime_env() -> dict[str, str]:
     """No library path: a build tree carries meson's build rpath, and a prefix
     install records its libraries relative to itself ($ORIGIN). An inherited
@@ -1137,10 +1120,8 @@ def run_gtest(
         gtest_filter: Gtest filter pattern (e.g. 'St20p*', 'St30*', 'Misc*'). All if empty.
         dma_dev: Comma-separated DMA devices for DMA tests (e.g. '0000:00:01.0,0000:00:01.1').
         timeout_seconds: Max seconds for test run (default 600).
-        auto_start_stop: Pass --auto_start_stop flag (default True).
-        level: Test level, 'all' or 'mandatory'. Binary default (mandatory-only) if empty.
-            Non-mandatory cases (gated ST_TEST_LEVEL_ALL) silently no-op unless 'all' is
-            passed here -- they still report PASS at 0ms, so a real run must set this.
+        auto_start_stop: Kept for backward compatibility; KahawaiTest always enables auto_start_stop.
+        level: Kept for backward compatibility; all compiled cases run by default.
     """
     binary = REPO_ROOT / "build/tests/KahawaiTest"
     if not binary.is_file():
@@ -1181,25 +1162,13 @@ def run_gtest(
     if level and level not in ("all", "mandatory"):
         return "Error: level must be 'all' or 'mandatory'"
 
-    # NoCtxTest cases require one KahawaiTest process per test (DPDK EAL
-    # cannot be re-initialised within a single process) plus the --no_ctx /
-    # --no_ctx_tests flags this tool doesn't pass. Running them here would
-    # just fail/hang, so refuse up front and point at the right tool.
-    if _is_noctx_filter(gtest_filter):
-        return (
-            "Error: NoCtxTest cases cannot be run via run_gtest (each needs its "
-            "own KahawaiTest process). Use run_noctx_tests instead."
-        )
-
     # Build command as list for safe execution
     cmd_parts: list[str] = [str(binary), "--p_port", p_port, "--r_port", r_port]
-    if auto_start_stop:
-        cmd_parts.append("--auto_start_stop")
     if dma_dev:
         cmd_parts.extend(["--dma_dev", dma_dev])
-    if level:
-        cmd_parts.extend(["--level", level])
-    cmd_parts.append(f"--gtest_filter={_exclude_noctx_tests(gtest_filter)}")
+    # KahawaiTest runs each NoCtxTest case in a process of its own. With no filter, leave
+    # them out: they need 4 ports, and run_noctx_tests gives them.
+    cmd_parts.append(f"--gtest_filter={gtest_filter or '*-NoCtxTest.*'}")
 
     out = _run_output(cmd_parts, timeout=timeout_seconds, env=_test_runtime_env())
 
@@ -1255,8 +1224,8 @@ def run_noctx_tests(
     Each NoCtxTest case is run in its own KahawaiTest process because DPDK EAL
     cannot be re-initialised within a single process. The tool enumerates the
     test names that match `gtest_filter` via `--gtest_list_tests` and then
-    invokes one process per test, sleeping `cooldown_seconds` between them
-    (mirrors tests/integration_tests/noctx/run.sh).
+    invokes one process per test, as KahawaiTest does, sleeping
+    `cooldown_seconds` between them.
 
     All 4 ports are required — this is the full-suite run and a handful of
     tests exercise redundant (4-port) sessions; requiring fewer here would let
@@ -1332,7 +1301,6 @@ def run_noctx_tests(
         [
             str(binary),
             "--gtest_list_tests",
-            "--no_ctx",
             f"--port_list={port_list}",
             f"--gtest_filter={list_filter}",
         ],
@@ -1366,10 +1334,8 @@ def run_noctx_tests(
         out = _run_output(
             [
                 str(binary),
-                "--auto_start_stop",
                 f"--port_list={port_list}",
                 f"--gtest_filter={full}",
-                "--no_ctx_tests",
             ],
             timeout=timeout_seconds,
             env=_test_runtime_env(),
@@ -1426,8 +1392,8 @@ def run_noctx_pf_tests(
     cooldown_seconds: int = 10,
 ) -> str:
     """
-    Run the NoCtxTest cases that require PF ports (mirrors
-    tests/integration_tests/noctx/run_pf.sh).
+    Run the NoCtxTest cases that require PF ports (as
+    KahawaiTest --port_list=<PF0>,<PF1> --gtest_filter='NoCtxTest.*_pf_*').
 
     Tests named with a `_pf_` infix (e.g. TSN/launch-time-pacing) require a PF
     port — that offload is not advertised by VF drivers — so `run_noctx_tests`
@@ -1500,7 +1466,6 @@ def run_noctx_pf_tests(
         [
             str(binary),
             "--gtest_list_tests",
-            "--no_ctx",
             f"--port_list={port_list}",
             f"--gtest_filter={list_filter}",
         ],
@@ -1532,10 +1497,8 @@ def run_noctx_pf_tests(
         out = _run_output(
             [
                 str(binary),
-                "--auto_start_stop",
                 f"--port_list={port_list}",
                 f"--gtest_filter={full}",
-                "--no_ctx_tests",
             ],
             timeout=timeout_seconds,
             env=_test_runtime_env(),

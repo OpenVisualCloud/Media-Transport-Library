@@ -153,6 +153,21 @@ tasks:
           echo "::notice::no copy on the lab share: the test jobs download the GitHub artifact"
         fi
 
+  # The gtest of one card on a host that validate-host prepared. env -u BASH_XTRACEFD:
+  # the descriptor that the variable names does not exist in the privileged shell.
+  ci:gtest:
+    desc: Run gtest.sh for card NIC (--pr unless NIGHTLY=true, FILTER narrows) into gtest-results/NIC
+    cmds:
+      - |
+        set -euo pipefail
+        mkdir -p "gtest-results/${NIC}"
+        set -- "--gtest_output=json:${PWD}/gtest-results/${NIC}/gtest.json"
+        [ "${NIGHTLY:-}" = true ] || set -- "$@" --pr
+        # Not an empty one: GoogleTest matches no case with it.
+        [ -z "${FILTER:-}" ] || set -- "$@" "--gtest_filter=${FILTER}"
+        sudo -E env -u BASH_XTRACEFD "{{.TASKFILE_DIR}}/.github/scripts/gtest.sh" "${NIC}" "$@" 2>&1 |
+          tee "gtest-results/${NIC}/gtest.log"
+
   # The nightly SIMD unit job runs on a Xeon: the Cvt cases must run the AVX-512 VBMI2 kernels.
   ci:unit-simd-check:
     desc: Run the Cvt unit cases, and fail unless they report the AVX-512 VBMI2 SIMD level
