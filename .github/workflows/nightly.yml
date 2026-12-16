@@ -11,7 +11,7 @@ name: nightly
 
 run-name: >-
   ${{ (inputs.branch == '' && inputs.gtest && inputs.pytest && inputs.fuzz &&
-  inputs.unit && inputs.code_scan && inputs.gtest_cases == '' &&
+  inputs.unit && inputs.code_scan && inputs.gtest_filter == '' &&
   inputs.pytest_dir == '' && inputs.pytest_filter == '') &&
   format('nightly {0}', github.ref_name) ||
   format('nightly {0} (custom inputs)', inputs.branch || github.ref_name) }}
@@ -27,8 +27,8 @@ on:
         description: 'Run gtest on each NIC'
         type: boolean
         default: true
-      gtest_cases:
-        description: 'Regex of the gtest.sh case names to run, for example ^Dma (empty = all)'
+      gtest_filter:
+        description: 'A gtest filter that narrows the cases of each NIC, for example Dma* (empty = all)'
         required: false
         type: string
       pytest:
@@ -123,6 +123,11 @@ jobs:
           - e810
           - e830
           - e835
+        # The PF setup phase of a card: the tag runs on the same runner after
+        # the VF cases, until it has runners of its own.
+        include:
+          - nic: e830
+            pf_nic: e830_pf
       fail-fast: false
     runs-on: ${{ matrix.nic }}
     timeout-minutes: 300
@@ -163,11 +168,21 @@ jobs:
           build_outputs: ${{ toJSON(needs.build.outputs) }}
 
       - name: 'execution: Run the nightly gtest'
+        id: gtest
         uses: ./.github/actions/run-gtest
         with:
           nic: ${{ matrix.nic }}
           nightly: 'true'
-          gtest_cases: ${{ inputs.gtest_cases }}
+          gtest_filter: ${{ inputs.gtest_filter }}
+
+      # Also after a failed case of the VF phase: each phase has its own report.
+      - name: 'execution: Run the nightly gtest on the PFs'
+        if: ${{ !cancelled() && matrix.pf_nic && steps.gtest.outcome != 'skipped' }}
+        uses: ./.github/actions/run-gtest
+        with:
+          nic: ${{ matrix.pf_nic }}
+          nightly: 'true'
+          gtest_filter: ${{ inputs.gtest_filter }}
 
   # ── pytest on each NIC and each directory of tests/single ──
   run-pytest:
