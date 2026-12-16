@@ -234,6 +234,21 @@ int ut_dev_get_port_stats(ut_dev_ctx* ctx, struct mtl_port_status* stats);
 int ut_dev_reset_port_stats(ut_dev_ctx* ctx);
 void ut_dev_user_port_stats(const ut_dev_ctx* ctx, struct mtl_port_status* stats);
 
+/** Port P as a kernel socket port whose interface has mac. */
+void ut_dev_set_kernel_mac(ut_dev_ctx* ctx, const uint8_t mac[MTL_MAC_ADDR_LEN]);
+/** A second port, R, as a kernel socket port whose interface has mac. */
+void ut_dev_add_kernel_port_r(ut_dev_ctx* ctx, const uint8_t mac[MTL_MAC_ADDR_LEN]);
+/** Port P as a net_null ethdev of mac, removed with the ctx: 0, -ENOENT if this DPDK
+ * has no net_null driver, else a negative errno. */
+int ut_dev_set_null_port(ut_dev_ctx* ctx, const uint8_t mac[MTL_MAC_ADDR_LEN]);
+/** Port P as a DPDK port whose ethdev is gone. */
+void ut_dev_set_gone_port(ut_dev_ctx* ctx);
+/** mtl_port_mac_addr() of the ctx instance, which has port P only. */
+int ut_dev_port_mac_addr(ut_dev_ctx* ctx, enum mtl_port port,
+                         uint8_t mac[MTL_MAC_ADDR_LEN]);
+/** mtl_port_mac_addr() of port P through a handle that is not an MTL instance's. */
+int ut_dev_port_mac_addr_not_instance(ut_dev_ctx* ctx, uint8_t mac[MTL_MAC_ADDR_LEN]);
+
 /* TX queue flush and done cleanup of port P, the queues backed by common/ut_tx_ring.h
  * rings and timed by its fake clock. */
 
