@@ -177,3 +177,117 @@ TEST_F(St20RxSlotTest, SlotTimestampWrapAroundAdvance) {
       << "wrapped timestamp must allocate a new slot, not be dropped as past";
   EXPECT_EQ(frames_received() - frames_before, 1) << "the wrapped frame must complete";
 }
+
+namespace {
+constexpr uint32_t kTicks = 3003; /* a frame at 29.97 fps */
+}  // namespace
+
+/* 2022-7: R lags P by more than the two slots, so every R packet is in the past. R alone
+ * past the threshold must not open a slot while P is live. */
+TEST_F(St20RxSlotTest, LaggingRedundantPortStaysInThePast) {
+  const int lag = 3, frames = 2 * ut20_redundant_error_threshold();
+  for (int f = 0; f < frames; f++) {
+    feed_full(1000 + f * kTicks, MTL_SESSION_PORT_P);
+    if (f >= lag) feed_full(1000 + (f - lag) * kTicks, MTL_SESSION_PORT_R);
+  }
+
+  EXPECT_EQ(frames_received(), frames);
+  EXPECT_EQ(no_slot(), (uint64_t)(frames - lag) * pkts_per_frame())
+      << "no R packet may get a slot";
+}
+
+/* 2022-7: both senders restart 9 s behind, R a few frames after P. The slot opens on the
+ * frame where R, the later port, reaches the threshold. */
+TEST_F(St20RxSlotTest, BothPortsRestartBehindOpenOnceBothReachTheThreshold) {
+  const int r_late = 5, frames = 2 * ut20_redundant_error_threshold();
+  for (int f = 0; f < 2; f++) {
+    feed_full(900000 + f * kTicks, MTL_SESSION_PORT_P);
+    feed_full(900000 + f * kTicks, MTL_SESSION_PORT_R);
+  }
+  for (int f = 0; f < frames; f++) {
+    for (int i = 0; i < pkts_per_frame(); i++) {
+      feed(i, 90000 + f * kTicks, MTL_SESSION_PORT_P);
+      if (f >= r_late) feed(i, 90000 + f * kTicks, MTL_SESSION_PORT_R);
+    }
+  }
+
+  const int first_open = r_late + ut20_redundant_error_threshold() - 1;
+  EXPECT_EQ(frames_received(), 2 + frames - first_open);
+}
+
+/* 2022-7, a frame of more packets than the redundant error threshold */
+class St20RxSlotRedundantWideTest : public St20RxSlotTest {
+ protected:
+  int pkts_per_frame() const override {
+    return 32;
+  }
+};
+
+/* R lags P by more than the two slots while the app holds every frame, so each P frame
+ * without a buffer sends more redundant packets than the threshold. R must still never
+ * get a slot. */
+TEST_F(St20RxSlotRedundantWideTest, StarvedPrimaryKeepsTheLaggingPortInThePast) {
+  const int lag = 3, frames = 2 * ut20_redundant_error_threshold(), after = 10;
+  ASSERT_GT(pkts_per_frame() - 1, ut20_redundant_error_threshold());
+  int f = 0;
+  auto feed_frames = [&](int n) {
+    for (const int end = f + n; f < end; f++) {
+      feed_full(1000 + f * kTicks, MTL_SESSION_PORT_P);
+      if (f >= lag) feed_full(1000 + (f - lag) * kTicks, MTL_SESSION_PORT_R);
+    }
+  };
+  feed_frames(frames);
+  ut20_set_hold_frames(ctx_, true);
+  feed_frames(frames);
+  ut20_set_hold_frames(ctx_, false);
+  const int before = frames_received();
+  feed_frames(after);
+
+  EXPECT_EQ(frames_received() - before, after) << "P's frames only, each once";
+}
+
+/* single port, a frame of more packets than the redundant error threshold */
+class St20RxSlotSinglePortTest : public St20RxSlotTest {
+ protected:
+  int num_port() const override {
+    return 1;
+  }
+  int pkts_per_frame() const override {
+    return 32;
+  }
+};
+
+/* A sender that restarts 9 s of media time behind is in the past until its clock
+ * catches up. The frame that reaches the threshold must open the slot. */
+TEST_F(St20RxSlotSinglePortTest, BackwardRestartAcceptedAfterThreshold) {
+  const int t = ut20_redundant_error_threshold(), frames = 2 * t;
+  feed_full(900000, MTL_SESSION_PORT_P);
+  for (int f = 0; f < frames; f++) feed_full(90000 + f * kTicks, MTL_SESSION_PORT_P);
+
+  EXPECT_EQ(frames_received(), 1 + frames - (t - 1));
+}
+
+/* The old clock is just past the 32-bit wrap and the restart just below it, so it is
+ * behind across the wrap. */
+TEST_F(St20RxSlotSinglePortTest, BackwardRestartAcrossTheRtpWrapAccepted) {
+  const int t = ut20_redundant_error_threshold(), frames = 2 * t;
+  feed_full(1000, MTL_SESSION_PORT_P);
+  for (int f = 0; f < frames; f++)
+    feed_full(0u - (uint32_t)(frames - f) * kTicks, MTL_SESSION_PORT_P);
+
+  EXPECT_EQ(frames_received(), 1 + frames - (t - 1));
+}
+
+/* The tail of a frame that comes after the next frame began is in the past. A burst of
+ * it longer than the threshold must not evict the new frame. */
+TEST_F(St20RxSlotSinglePortTest, LateTailBurstKeepsTheNewFrame) {
+  const int late = ut20_redundant_error_threshold() + 2, head = pkts_per_frame() - late;
+  ASSERT_GT(head, 0);
+  for (int i = 0; i < head; i++) feed(i, 1000, MTL_SESSION_PORT_P);
+  feed(0, 1000 + kTicks, MTL_SESSION_PORT_P);
+  for (int i = head; i < pkts_per_frame(); i++) feed(i, 1000, MTL_SESSION_PORT_P);
+  for (int i = 1; i < pkts_per_frame(); i++) feed(i, 1000 + kTicks, MTL_SESSION_PORT_P);
+
+  EXPECT_EQ(frames_received(), 1);
+  EXPECT_EQ(no_slot(), (uint64_t)late);
+}

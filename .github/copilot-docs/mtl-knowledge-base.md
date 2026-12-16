@@ -1595,7 +1595,11 @@ Note: `ST21_TX_STAT_WAIT_PKTS` exists in enum but is dead code (never assigned/c
 ### Slot Assignment (`rv_slots_find`, `rv_slots_open`)
 ```text
 1. SCAN (`rv_slots_find()`, inline, per packet): check active slots — if tmstamp matches, return it. A miss calls `rv_slots_open()`, noinline, once a frame:
-2. STALE (`rv_slots_in_past()`): If T < active slot's tmstamp → drop packet (old frame)
+2. STALE (`rv_slots_in_past()`): If T is behind every slot → drop packet (old frame), counting the frame once in
+   past_frame_cnt[port], which that port zeroes when it puts a packet in a slot. Open the slot anyway once all
+   ports reach ST_SESSION_REDUNDANT_ERROR_THRESHOLD (20) in the same count, past_frame_cnt or redundant_error_cnt
+   (packets of delivered frames and of frames that got no buffer): the stream restarted behind. The port that
+   opens each frame's slot zeroes its own past_frame_cnt, so a 2022-7 port lagging past the slots stays out
 3. DMA GUARD (`rv_slots_dma_wait()`): If the session has copies pending (!mt_dma_empty(), lender nb_borrowed > 0)
    → rv_dma_flush(): copies go to the engine once per tasklet pass, so a burst holding
    frame N's tail and N+1's head gets here with N's copies unsubmitted. Submit them and
@@ -1672,6 +1676,7 @@ Custom format (RTCP type 204, name "IMTL"):
 - Same bitmap for both paths — first write wins (atomic test-and-set)
 - Even 50% loss on one path recoverable if other path has missing packets
 - Extra slot: `slot_max = 2`
+- Safety valve (slot assignment step 2): a timestamp behind both slots opens one once all ports reach `ST_SESSION_REDUNDANT_ERROR_THRESHOLD = 20` in the same count, `redundant_error_cnt` or `past_frame_cnt`. A port that goes silent keeps its counts, so it keeps the valve shut only if it stopped below the threshold. Opening logs "stream restarted behind"
 
 **Audio/Ancillary RX** — Timestamp-based dedup:
 - Reject packets where RTP timestamp ≤ current (`mt_seq32_greater`)
