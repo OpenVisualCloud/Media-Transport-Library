@@ -65,11 +65,22 @@ typedef unsigned long int nfds_t;
  * threads of the process cannot starve Windows */
 #define MT_WIN_AVRT_PRIORITY_CRITICAL 2
 
+/* mt_thread_priority_high() entered MMCSS, but did not restore the lcore affinity */
+#define MT_WIN_PRIORITY_NO_AFFINITY (1)
+
+/* the GROUP_AFFINITY of a thread */
+struct mt_win_affinity {
+  uint64_t mask;
+  uint16_t group;
+};
+
 struct mt_win_priority_ops {
   void* (*mmcss_enter)(const char* task_name, unsigned long* task_index);
   int (*mmcss_set_priority)(void* handle, int priority);
   int (*mmcss_leave)(void* handle);
   int (*set_thread_priority)(int high);
+  int (*get_affinity)(struct mt_win_affinity* affinity);
+  int (*set_affinity)(const struct mt_win_affinity* affinity);
 };
 
 static inline int mt_win_priority_apply(bool high, void** mmcss_handle,
