@@ -1,0 +1,67 @@
+# Tests
+
+MTL has four tiers of tests. This folder describes each tier. To run the tests,
+see the quick starts in [doc/development](../development/).
+
+| Tier | Where | Runner | Needs | Design | Run |
+| --- | --- | --- | --- | --- | --- |
+| Unit | `tests/unit/`, `ecosystem/ffmpeg_plugin/tests/` | `UnitTest`, `FfmpegPluginUnitTest` | no NIC, no root | [unit.md](unit.md) | [unit_quickstart.md](../development/unit_quickstart.md) |
+| Integration | `tests/integration_tests/` | `KahawaiTest` | NIC ports, hugepages, root | [integration.md](integration.md) | [integration_quickstart.md](../development/integration_quickstart.md) |
+| Acceptance | `tests/acceptance/` | pytest | one or two hosts, the sample apps and plugins | [acceptance.md](acceptance.md) | [acceptance_quickstart.md](../development/acceptance_quickstart.md) |
+| Fuzz | `tests/fuzz/` | libFuzzer targets | a fuzz build | [fuzz.md](fuzz.md) | [fuzz_quickstart.md](../development/fuzz_quickstart.md) |
+
+The [test plan](test_plan.md) lists the features of MTL and the test filters of
+each feature.
+
+## Which tier for a new test
+
+| The test checks | Tier |
+| --- | --- |
+| Library code with no NIC: a conversion, a parser, a pacing calculation, a state machine | Unit |
+| The public API on real ports: a session, its stats, its errors, a pacing way, an init option | Integration. Use a `NoCtxTest` case when the case needs its own `mtl_init()` parameters or a NIC timestamp oracle. |
+| An application end to end: RxTxApp, FFmpeg, GStreamer, media integrity, compliance, performance | Acceptance |
+| A parser against bad input | Fuzz |
+
+## CI
+
+| Job | Workflow | Runs on | Runs |
+| --- | --- | --- | --- |
+| `unit-tests` | PR, nightly | GitHub-hosted VM | the unit suite and the FFmpeg plugin unit tests |
+| `unit-tests-simd` | nightly | self-hosted Xeon | the unit suite, and a check of the AVX-512 VBMI2 `Cvt` kernels |
+| `fuzz-tests` | PR (60 s), nightly (600 s) | GitHub-hosted VM | each fuzz target |
+| `run-gtest-tests` | PR | `e810`, `e830`, `e835` | `gtest.sh <card> --pr` |
+| `run-noctx-rl` | PR, for a change of the RL pacing paths | `e810` | the 2 RL wire cases |
+| `run-gtest` | nightly | `e810`, `e830`, `e835` | `gtest.sh <card>`, and on e830 then `gtest.sh e830_pf` |
+| `run-smoke-tests` | PR | each NIC | the pytest smoke set |
+| `run-pytest` | nightly | each NIC and suite directory | the acceptance suite |
+| `combined-report` | nightly | GitHub-hosted VM | one HTML report of all results |
+
+The PR workflow is `.github/workflows/cicd-pr-check.yml`. The nightly workflow is
+`.github/workflows/nightly.yml`.
+
+## The nightly report
+
+`combined-report` writes `combined_nightly_report.html` with
+`.github/scripts/combine_all_reports.py`. The report has these parts:
+
+- A summary of all tiers.
+- One section for each tier: pytest, gtest and unit.
+- A support matrix: one row for each gtest case, one column for each card tag.
+- The regressions and fixes against the last nightly of `main`.
+
+The report reads the pytest HTML reports, the GoogleTest JSON files of each card
+tag, and the unit JSON files. A missing card tag or a missing unit result is a
+FAILED row, so a gap does not look like a pass.
+
+## Test tools
+
+`tests/tools/` holds the tools that the tests use. To use a tool, see
+[test_tools.md](../development/test_tools.md).
+
+| Tool | Purpose |
+| --- | --- |
+| `isolate/isolate.sh` | Runs one command in an exclusive CPU partition (cgroup v2). The timing cases of KahawaiTest and pytest use it. |
+| `RxTxApp/` | The sample application of the acceptance tests, and its loop test scripts. |
+| `latency_measurement/` | Measures the end-to-end latency with FFmpeg and OCR. |
+| `gstreamer_tools/` | GStreamer elements for the acceptance tests: an ancillary data generator and a time inserter. |
+| `perf_debug_mcp/` | A performance debugging MCP server. See [its README](../../tests/tools/perf_debug_mcp/README.md). |

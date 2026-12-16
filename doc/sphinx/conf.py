@@ -36,7 +36,7 @@ extensions = [
 # page that sends the reader on, also with its #anchor. A target is relative
 # to the folder of the old page.
 redirects = {
-    "doc/acceptance-design": "development/acceptance-design.html",
+    "doc/acceptance-design": "tests/acceptance.html",
     "doc/acceptance_quickstart": "development/acceptance_quickstart.html",
     "doc/asan": "debugging/asan.html",
     "doc/aws": "platforms/aws.html",
