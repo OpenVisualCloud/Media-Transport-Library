@@ -41,6 +41,7 @@ struct St40RxScenario {
   bool empty_frame = false;
   bool interlaced = false;
   bool dedicate_tx_queue = false;
+  bool fmd_trailing_gap = false;
 };
 
 } /* namespace */
@@ -701,13 +702,17 @@ static void st40_fmd_rx_ops_init(tests_context* st40, struct st40_rx_ops* ops) {
 }
 
 static void st40_fmd_expect_stats(tests_context* rx, st40_tx_handle tx_handle,
-                                  st40_rx_handle rx_handle, uint64_t stop_time) {
+                                  st40_rx_handle rx_handle, uint64_t stop_time,
+                                  bool expect_gap = false) {
   struct st40_tx_user_stats tx_stats;
   struct st40_rx_user_stats rx_stats;
 
   if (rx->last_rx_time && stop_time > rx->last_rx_time)
     rx->max_rx_gap = std::max(rx->max_rx_gap, stop_time - rx->last_rx_time);
-  EXPECT_LT(rx->max_rx_gap, ST40_TEST_FMD_MAX_GAP_NS);
+  if (expect_gap)
+    EXPECT_GE(rx->max_rx_gap, ST40_TEST_FMD_MAX_GAP_NS);
+  else
+    EXPECT_LT(rx->max_rx_gap, ST40_TEST_FMD_MAX_GAP_NS);
   ASSERT_GE(st40_tx_get_session_stats(tx_handle, &tx_stats), 0);
   ASSERT_GE(st40_rx_get_session_stats(rx_handle, &rx_stats), 0);
   EXPECT_GT(tx_stats.common.port[MTL_SESSION_PORT_P].packets, 0u);
@@ -1024,6 +1029,10 @@ static void st40_rx_fps_test(const St40RxScenario& s) {
   if (s.check_sha) {
     EXPECT_TRUE(mtl_test::wait_for_all(raw_rx, mtl_test::sha_checked_frames, 10, 4000));
   }
+  if (s.fmd_trailing_gap) {
+    for (auto* tx : raw_tx) tx->stop = true;
+    st_usleep(600 * 1000);
+  }
 
   const uint64_t stop_time = st_test_get_monotonic_time();
   for (auto& w : tx_workers) w.stop();
@@ -1039,7 +1048,7 @@ static void st40_rx_fps_test(const St40RxScenario& s) {
     EXPECT_EQ(mtl_test::relaxed_load(&raw_rx[i]->rx_meta_fail_cnt), 0);
     if (raw_rx[i]->st40_fmd) {
       st40_fmd_expect_stats(raw_rx[i], tx_handles[i].get(), rx_handles[i].get(),
-                            stop_time);
+                            stop_time, s.fmd_trailing_gap);
     }
     if (s.check_sha) {
       EXPECT_GT(mtl_test::sha_checked_frames(raw_rx[i]), 0);
@@ -1177,6 +1186,17 @@ TEST(St40_rx, fmd_rtp_fps29_97_fps59_94_digest) {
       {ST40_TYPE_RTP_LEVEL, ST_FPS_P59_94, true, 1336},
   };
   s.check_sha = true;
+  st40_rx_fps_test(s);
+}
+/* ST 2110-41 §5.1: a packet every 500 ms, so 600 ms of TX silence must fail the check */
+MTL_MARK(St40_rx, fmd_trailing_gap, "st40_tx,st40_rx", "ST40_FMD",
+         "negative,integrity,fps,timing,stats",
+         "Loop back a frame 59.94 fps FMD session (241B), stop the TX for 600 ms at the "
+         "end, and verify that the 500 ms RX gap check fires.");
+TEST(St40_rx, fmd_trailing_gap) {
+  St40RxScenario s;
+  s.sessions = {{ST40_TYPE_FRAME_LEVEL, ST_FPS_P59_94, true, 241}};
+  s.fmd_trailing_gap = true;
   st40_rx_fps_test(s);
 }
 
