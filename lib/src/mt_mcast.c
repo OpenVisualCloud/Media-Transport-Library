@@ -157,10 +157,6 @@ int mcast_membership_general_query(struct mtl_main_impl* impl, enum mtl_port por
   mb_query->num_sources = 0;
 
   uint16_t checksum = mcast_msg_checksum(MEMBERSHIP_QUERY, mb_query, 0);
-  if (checksum <= 0) {
-    err("%s(%d), err checksum %d\n", __func__, checksum, port);
-    return -EIO;
-  }
   mb_query->checksum = htons(checksum);
 
   ip_hdr->total_length = htons(sizeof(struct rte_ipv4_hdr) + mb_query_len);
@@ -231,10 +227,6 @@ static int mcast_membership_report_on_query(struct mtl_main_impl* impl,
   mt_pthread_mutex_unlock(&mcast->group_mutex);
 
   uint16_t checksum = mcast_msg_checksum(MEMBERSHIP_REPORT_V3, mb_report, mb_report_len);
-  if (checksum <= 0) {
-    err("%s(%d), err checksum %d\n", __func__, port, checksum);
-    return -EIO;
-  }
   dbg("%s(%d), checksum %d\n", __func__, port, checksum);
   mb_report->checksum = htons(checksum);
 
@@ -297,10 +289,6 @@ static int mcast_membership_report_on_action(struct mtl_main_impl* impl,
     mb_report_len += mcast_create_group_record_leave(group_addr, src_addr, group_record);
 
   uint16_t checksum = mcast_msg_checksum(MEMBERSHIP_REPORT_V3, mb_report, mb_report_len);
-  if (checksum <= 0) {
-    err("%s(%d), err checksum %d\n", __func__, checksum, port);
-    return -EIO;
-  }
   dbg("%s(%d), checksum %d\n", __func__, checksum, port);
   mb_report->checksum = htons(checksum);
 
