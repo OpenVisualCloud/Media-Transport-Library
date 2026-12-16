@@ -98,6 +98,10 @@ void ut20_feed_full_frame(ut20_test_ctx* ctx, uint32_t ts, enum mtl_session_port
  * rv_handle_rtp_pkt. Call once after ut20_ctx_create*() and before feeding. */
 void ut20_ctx_enable_rtp(ut20_test_ctx* ctx);
 
+/* ut20_ctx_enable_rtp() for a session made by st22_rx_create(), whose RTP-level
+ * packets carry only the 16-bit seq. */
+void ut20_ctx_enable_st22_rtp(ut20_test_ctx* ctx);
+
 /* Feed packet `pkt_idx` of an RTP-mode frame at timestamp `ts` with explicit
  * sequence `seq`, driving rv_handle_rtp_pkt directly. Requires a prior
  * ut20_ctx_enable_rtp(). */

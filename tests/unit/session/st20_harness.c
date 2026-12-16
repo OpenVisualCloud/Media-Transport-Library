@@ -193,6 +193,7 @@ struct ut20_test_ctx {
   char last_tp_failed_cause[64];
   struct ut20_fake_dma dma;            /* only used after ut20_ctx_enable_dma() */
   struct st22_rx_video_info st22_info; /* only used after ut20_ctx_enable_st22() */
+  struct st22_rx_video_session_handle_impl st22_handle; /* ut20_ctx_enable_st22_rtp() */
   uint64_t st22_frames_ready;
   size_t st22_last_frame_size;
   struct st20_ext_frame query_ext_frame;
@@ -673,6 +674,11 @@ void ut20_ctx_enable_rtp(ut20_test_ctx* ctx) {
       rte_ring_create(ring_name, 128, s->socket_id, RING_F_SP_ENQ | RING_F_SC_DEQ);
   s->ops.type = ST20_TYPE_RTP_LEVEL;
   s->ops.notify_rtp_ready = ut20_notify_rtp_ready;
+}
+
+void ut20_ctx_enable_st22_rtp(ut20_test_ctx* ctx) {
+  ut20_ctx_enable_rtp(ctx);
+  ctx->session.st22_handle = &ctx->st22_handle;
 }
 
 int ut20_feed_rtp_pkt(ut20_test_ctx* ctx, int pkt_idx, uint32_t seq, uint32_t ts,
