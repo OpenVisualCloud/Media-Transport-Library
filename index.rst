@@ -140,12 +140,29 @@ Development and Testing
 
    doc/development/coding_standard.md
    doc/development/video_session.md
+   doc/development/unit_quickstart.md
+   doc/development/integration_quickstart.md
    doc/development/acceptance_quickstart.md
-   doc/development/acceptance-design.md
+   doc/development/fuzz_quickstart.md
+   doc/development/test_tools.md
    doc/development/ci_runner_setup.md
    doc/development/perf_compare.md
    doc/development/perf_compare_metrics.md
    doc/development/cicd_setup_proposition.md
+
+Tests
+-----
+
+.. toctree::
+   :maxdepth: 1
+   :caption: Tests:
+
+   doc/tests/README.md
+   doc/tests/unit.md
+   doc/tests/integration.md
+   doc/tests/acceptance.md
+   doc/tests/fuzz.md
+   doc/tests/test_plan.md
 
 Doxygen
 --------
