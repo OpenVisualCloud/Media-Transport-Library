@@ -454,6 +454,29 @@ TEST_F(FfmpegMtlCommonTest, PtpEnableLeavesDefaultPacing) {
   ASSERT_EQ(ut_ffmpeg_put(handle), 0);
 }
 
+TEST_F(FfmpegMtlCommonTest, Phc2sysEnableSetsFlagWithPtp) {
+  StDevArgs args = {};
+  args.ptp_enable = 1;
+  args.phc2sys_enable = 1;
+
+  int idx = -1;
+  mtl_handle handle = ut_ffmpeg_get(&args, &idx);
+  ASSERT_NE(handle, nullptr);
+  const mtl_init_params* params = ut_ffmpeg_last_init_params();
+  EXPECT_TRUE(params->flags & MTL_FLAG_PTP_ENABLE);
+  EXPECT_TRUE(params->flags & MTL_FLAG_PHC2SYS_ENABLE);
+  ASSERT_EQ(ut_ffmpeg_put(handle), 0);
+}
+
+TEST_F(FfmpegMtlCommonTest, Phc2sysWithoutPtpRejectsBeforeMtlInit) {
+  StDevArgs args = {};
+  args.phc2sys_enable = 1;
+
+  int idx = -1;
+  EXPECT_EQ(ut_ffmpeg_get(&args, &idx), nullptr);
+  EXPECT_EQ(ut_ffmpeg_init_calls(), 0);
+}
+
 TEST_F(FfmpegMtlCommonTest, PacingWayMapsCanonicalValues) {
   struct PacingWayCase {
     const char* name;
@@ -698,6 +721,23 @@ TEST_F(FfmpegMtlCommonTest, SharedHandleRejectsPtpPiEnabledToDisabled) {
   first.ptp_pi = 1;
   StDevArgs second = first;
   second.ptp_pi = 0;
+  int idx = -1;
+  mtl_handle handle = ut_ffmpeg_get(&first, &idx);
+  ASSERT_NE(handle, nullptr);
+
+  mtl_handle rejected = ut_ffmpeg_get(&second, &idx);
+  EXPECT_EQ(rejected, nullptr);
+  if (rejected) {
+    ASSERT_EQ(ut_ffmpeg_put(rejected), 0);
+  }
+  ASSERT_EQ(ut_ffmpeg_put(handle), 0);
+}
+
+TEST_F(FfmpegMtlCommonTest, SharedHandleRejectsPhc2sysDisabledToEnabled) {
+  StDevArgs first = {};
+  first.ptp_enable = 1;
+  StDevArgs second = first;
+  second.phc2sys_enable = 1;
   int idx = -1;
   mtl_handle handle = ut_ffmpeg_get(&first, &idx);
   ASSERT_NE(handle, nullptr);

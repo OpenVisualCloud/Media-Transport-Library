@@ -149,6 +149,11 @@ Reading from a yuv stream from a local file and sending a ST 2110-20 10-bit YUV4
 ffmpeg -stream_loop -1 -video_size 1920x1080 -f rawvideo -pix_fmt yuv422p10le -i yuv422p10le_1080p.yuv -filter:v fps=59.94 -p_port 0000:af:01.1 -p_sip 192.168.96.3 -p_tx_ip 239.168.85.20 -udp_port 20000 -payload_type 96 -f mtl_st20p -
 ```
 
+The output takes the time from the built-in PTP client with `-ptp_enable 1`.
+Add `-phc2sys_enable 1` to also steer the system clock to the PTP time of the
+primary port (the built-in phc2sys). It needs `-ptp_enable 1`, and on Linux it
+needs `CAP_SYS_TIME`. Give the same PTP options to each output of one process.
+
 ### 2.2.1 Additional NIC port options (multi-BDF)
 
 The TX path can load more NICs than the primary and the redundant port. Use these options:
