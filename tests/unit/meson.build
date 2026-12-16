@@ -303,6 +303,8 @@ unit_sources = [
   'main/mt_instance_test.cpp',
   'main/mt_admin_migrate_test.cpp',
   'main/mt_admin_wake_test.cpp',
+  'main/mt_arp_harness.c',
+  'main/mt_arp_test.cpp',
   'cni/mt_cni_harness.c',
   'cni/rx_bounds_test.cpp',
   'dma/mt_map_harness.c',

@@ -87,7 +87,7 @@ The control traffic of a port: ARP, IGMP, DHCP, and the UDP source port.
 
 | Feature | Description | UnitTest | KahawaiTest | pytest |
 | --- | --- | --- | --- | --- |
-| ARP | MTL finds the MAC address of a unicast destination with ARP. | `CniArpBounds.*` |  |  |
+| ARP | MTL finds the MAC address of a unicast destination with ARP. A session waits for the reply up to `arp_timeout_s`. On a NIC where MTL runs ARP itself, it goes on within 10 ms of the reply. | `CniArpBounds.*`<br>`MtArpWaitTest.*` |  |  |
 | Multicast | MTL joins a multicast group with IGMP for each RX session. `MTL_FLAG_NO_MULTICAST` sends no join, for an SDN switch that sends the stream directly. | `CniIgmpBounds.*`<br>`CniRxNoInstance.*` |  | `tests/single/st20p/test_multicast.py::test_st20p_multicast`<br>`tests/single/st30p/test_st30p.py::test_st30p_multicast`<br>`tests/single/st40p/test_st40p.py::test_st40p_multicast_with_compliance`<br>`tests/dual/st20p/test_mode/test_multicast.py::test_multicast_dual`<br>`tests/dual/st30p/test_mode/test_multicast.py::test_multicast_dual`<br>`tests/dual/st40p/test_mode/test_mode.py::test_mode_dual` |
 | DHCP | With `net_proto` set to `MTL_PROTO_DHCP`, MTL gets the IP address of the port from a DHCP server. | `CniDhcpBounds.*`<br>`*CniDhcpShortValue.*` |  |  |
 | Control packet RX | The CNI path takes the control packets (ARP, IGMP, PTP, DHCP) out of the RX queues and checks each header. | `CniRxBounds.*` |  |  |
