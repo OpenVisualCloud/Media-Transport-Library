@@ -160,6 +160,17 @@ TEST_F(St20RxHdrSplitTest, RepeatedPacketCountsAsRedundant) {
   EXPECT_EQ(us.common.port[MTL_SESSION_PORT_P].packets, 5u);
 }
 
+TEST_F(St20RxHdrSplitTest, SeqWrapInsideFrameIsDeliveredComplete) {
+  ASSERT_NO_FATAL_FAILURE(Create(4));
+  for (int i = 0; i < 4; i++) {
+    ut20_pkt p = Pkt(i, 4);
+    p.seq = 0xFFFFFFFEu + (uint32_t)i;
+    EXPECT_EQ(Feed(p, i), 0) << "pkt " << i;
+  }
+
+  ASSERT_NO_FATAL_FAILURE(ExpectOneCompleteFrame(4, 4));
+}
+
 TEST_F(St20RxHdrSplitTest, ReorderedPacketIsCounted) {
   ASSERT_NO_FATAL_FAILURE(Create(4));
   for (int i : {0, 2, 1, 3}) EXPECT_EQ(Feed(Pkt(i, 4), i), 0) << "pkt " << i;

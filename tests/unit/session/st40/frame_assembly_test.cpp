@@ -865,3 +865,29 @@ TEST_F(St40RxBitmapSeqStatsTest, BackwardLateRecoveryFlipsBit) {
   EXPECT_EQ(ut40_captured_seq_lost(0), 1u);
   EXPECT_TRUE(ut40_captured_seq_discont(0));
 }
+
+/* A frame whose seqs run 65534..1 on P loses nothing and stays continuous. */
+TEST_F(St40RxBitmapSeqStatsTest, SeqWrapInsideFrameNoLoss) {
+  ut40_feed_pkt_anc0(ctx_, 65534, 14000, 0, MTL_SESSION_PORT_P);
+  ut40_feed_pkt_anc0(ctx_, 65535, 14000, 0, MTL_SESSION_PORT_P);
+  ut40_feed_pkt_anc0(ctx_, 0, 14000, 0, MTL_SESSION_PORT_P);
+  ut40_feed_pkt_anc0(ctx_, 1, 14000, 1, MTL_SESSION_PORT_P);
+  ASSERT_EQ(ut40_captured_count(), 1);
+  EXPECT_EQ(ut40_captured_seq_lost(0), 0u);
+  EXPECT_EQ(ut40_captured_port_seq_lost(0, MTL_SESSION_PORT_P), 0u);
+  EXPECT_FALSE(ut40_captured_port_seq_discont(0, MTL_SESSION_PORT_P));
+}
+
+/* Only seq 0 is lost to the session; P misses 65534..0, R misses 0 and 1 and
+ * delivers 65534 behind 65535. */
+TEST_F(St40RxBitmapSeqStatsTest, SeqWrapInsideFrameCountsLoss) {
+  ut40_feed_pkt_anc0(ctx_, 65533, 15000, 0, MTL_SESSION_PORT_P);
+  ut40_feed_pkt_anc0(ctx_, 65535, 15000, 0, MTL_SESSION_PORT_R);
+  ut40_feed_pkt_anc0(ctx_, 65534, 15000, 0, MTL_SESSION_PORT_R);
+  ut40_feed_pkt_anc0(ctx_, 1, 15000, 0, MTL_SESSION_PORT_P);
+  ut40_feed_pkt_anc0(ctx_, 2, 15000, 1, MTL_SESSION_PORT_R);
+  ASSERT_EQ(ut40_captured_count(), 1);
+  EXPECT_EQ(ut40_captured_seq_lost(0), 1u);
+  EXPECT_EQ(ut40_captured_port_seq_lost(0, MTL_SESSION_PORT_P), 3u);
+  EXPECT_EQ(ut40_captured_port_seq_lost(0, MTL_SESSION_PORT_R), 2u);
+}

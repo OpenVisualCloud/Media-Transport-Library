@@ -107,6 +107,48 @@ TEST_F(St30RxTimestampTest, FrameGridSurvivesPacketAcceptedFromBehindTheFloor) {
          " leaving the grid the stream joined on unchanged";
 }
 
+/* The opening packet's distance from the pre-wrap grid base must be taken modulo
+ * 2^32, or the grid moves and every later frame straddles two. */
+TEST_F(St30RxTimestampTest, FrameGridSurvivesGapEndingAfterWrap) {
+  const int total_pkts = ppf();
+  const uint32_t ticks = (uint32_t)total_pkts * spp();
+  const int lost_head = 3;
+  const uint32_t wrap_frame_base = 0u - (uint32_t)lost_head * spp();
+
+  uint16_t seq = 0;
+  for (int i = 0; i < total_pkts; i++)
+    feed(seq++, wrap_frame_base - ticks + (uint32_t)i * spp(), MTL_SESSION_PORT_P);
+  seq += lost_head;
+  for (int i = lost_head; i < total_pkts; i++)
+    feed(seq++, wrap_frame_base + (uint32_t)i * spp(), MTL_SESSION_PORT_P);
+  for (int i = 0; i < total_pkts; i++)
+    feed(seq++, wrap_frame_base + ticks + (uint32_t)i * spp(), MTL_SESSION_PORT_P);
+
+  ASSERT_EQ(ut30_frame_log_count(ctx_), 2) << "the partial frame must not be handed up";
+  EXPECT_EQ(ut30_frame_log_status(ctx_, 1), ST_FRAME_STATUS_COMPLETE);
+  EXPECT_EQ(ut30_frame_log_ts(ctx_, 1), wrap_frame_base + ticks)
+      << "the frame after the wrap must stay on the grid";
+}
+
+/* A frame opened at timestamp 0 has its floor at 0xFFFFFFFF, not the -1 of a session
+ * with no frame yet: R's stale copy from before the wrap must stay behind it. */
+TEST_F(St30RxTimestampTest, StalePacketStaysBehindFrameAtTimestampZero) {
+  const int total_pkts = ppf();
+  const uint32_t ticks = (uint32_t)total_pkts * spp();
+
+  uint16_t seq = 0;
+  for (int i = 0; i < total_pkts; i++)
+    feed(seq++, 0u - ticks + (uint32_t)i * spp(), MTL_SESSION_PORT_P);
+  feed(seq++, 0, MTL_SESSION_PORT_P);
+  feed(seq - 2, 0u - spp(), MTL_SESSION_PORT_R);
+  for (int i = 1; i < total_pkts; i++)
+    feed(seq++, (uint32_t)i * spp(), MTL_SESSION_PORT_P);
+
+  ASSERT_EQ(ut30_frame_log_count(ctx_), 2) << "the stale packet tore the frame at 0";
+  EXPECT_EQ(ut30_frame_log_status(ctx_, 1), ST_FRAME_STATUS_COMPLETE);
+  EXPECT_EQ(redundant(), 1u);
+}
+
 /* 32-bit timestamp wraparound from near UINT32_MAX past zero. Positional
  * slots span the wrap boundary and every packet is accepted. */
 TEST_F(St30RxTimestampTest, TimestampWrapAround) {
@@ -161,7 +203,7 @@ TEST_F(St30RxTimestampTest, BackToBackMonotonic) {
   EXPECT_EQ(received(), 40u);
 }
 
-/* Seq-wrap must be seen as forward, not reorder. */
+/* Seq-wrap must be seen as forward: no reorder, no loss. */
 TEST_F(St30RxTimestampTest, SeqWrapNotCountedAsReorder) {
   feed(65534, 1000, MTL_SESSION_PORT_P);
   feed(65535, 1001, MTL_SESSION_PORT_P);
@@ -171,6 +213,8 @@ TEST_F(St30RxTimestampTest, SeqWrapNotCountedAsReorder) {
   feed(1, 1003, MTL_SESSION_PORT_P);
 
   EXPECT_EQ(port_reordered(MTL_SESSION_PORT_P), reord_before);
+  EXPECT_EQ(port_ooo(MTL_SESSION_PORT_P), 0u);
+  EXPECT_EQ(unrecovered(), 0u);
 }
 
 /* session_seq_id is updated unconditionally after the gap-detection branch
