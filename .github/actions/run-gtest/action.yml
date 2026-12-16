@@ -20,6 +20,12 @@ inputs:
     description: A gtest filter that narrows the cases of the card (empty = all).
     required: false
     default: ''
+  build_sha256:
+    description: >-
+      The mtl_build_sha256 output of the build job. A failed run puts its logs
+      on the lab share under it, beside the build (empty = no put).
+    required: false
+    default: ''
 
 runs:
   using: composite
@@ -38,7 +44,7 @@ runs:
       run: task cleanup
 
     - name: 'collect: System status report'
-      if: always() && inputs.nightly == 'true'
+      if: always() && (inputs.nightly == 'true' || failure() || cancelled())
       shell: bash
       env:
         STATUS_NAME: system-info-${{ inputs.nic }}
@@ -58,3 +64,21 @@ runs:
       with:
         name: system-info-${{ inputs.nic }}
         path: system-info-${{ inputs.nic }}/
+
+    # The evidence of a failed run, beside the build that it tested:
+    # <share>/<repository>/<run>/mtl-build-<sha256 of the build>-gtest-logs-<job>-<nic>-<attempt>.tar.gz
+    - name: 'collect: Pack the logs of a failed run'
+      if: (failure() || cancelled()) && inputs.build_sha256 != ''
+      shell: bash
+      env:
+        NIC: ${{ inputs.nic }}
+      run: task ci:gtest-logs-pack
+
+    - name: 'collect: Put the logs of a failed run on the lab share'
+      if: (failure() || cancelled()) && inputs.build_sha256 != ''
+      uses: ./.github/actions/lab-artifact
+      with:
+        mode: put
+        name: mtl-build
+        sha256: ${{ inputs.build_sha256 }}
+        path: gtest-logs-${{ github.job }}-${{ inputs.nic }}-${{ github.run_attempt }}.tar.gz
