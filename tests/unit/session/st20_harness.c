@@ -2197,6 +2197,10 @@ uint32_t ut20_redundant_error_cnt(const ut20_test_ctx* ctx, enum mtl_session_por
   return ctx->session.redundant_error_cnt[port];
 }
 
+int ut20_redundant_error_threshold(void) {
+  return ST_SESSION_REDUNDANT_ERROR_THRESHOLD;
+}
+
 /* ── optional features ────────────────────────────────────────────────── */
 
 void ut20_ctx_set_interlaced(ut20_test_ctx* ctx, bool interlaced) {

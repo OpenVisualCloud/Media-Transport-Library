@@ -695,13 +695,39 @@ static __rte_always_inline struct st_rx_video_slot_impl* rv_slots_find(
   return NULL;
 }
 
-/* true when tmstamp is behind every slot, unless each port hit the redundant error
- * threshold, which says the stream restarted */
-static bool rv_slots_in_past(struct st_rx_video_session_impl* s, uint32_t tmstamp) {
+/* True when tmstamp is behind every slot, so the packet is dropped. past_frame_cnt counts
+ * these frames per port, in timestamp order: a newer frame adds one, a late tail up to
+ * two frames older adds nothing, and a frame further back, a second restart, starts the
+ * count again at 1. A packet ahead of a slot zeroes it, as does the one that opens the
+ * slot of a restart. Once every port reaches the threshold, the stream restarted behind:
+ * the slot opens, and *restarted says so. */
+static bool rv_slots_in_past(struct st_rx_video_session_impl* s,
+                             enum mtl_session_port s_port, uint32_t tmstamp,
+                             bool* restarted) {
+  bool all_behind = true;
+
   for (int i = 0; i < s->slot_max; i++) {
     struct st_rx_video_slot_impl* slot = &s->slots[i];
 
-    if (slot->tmstamp == -1 || mt_seq32_greater(tmstamp, slot->tmstamp)) return false;
+    if (slot->tmstamp == -1 || mt_seq32_greater(tmstamp, slot->tmstamp)) {
+      s->past_frame_cnt[s_port] = 0;
+      return false;
+    }
+  }
+  if (!s->past_frame_cnt[s_port] || mt_seq32_greater(tmstamp, s->past_tmstamp[s_port])) {
+    if (s->past_frame_cnt[s_port] < ST_SESSION_REDUNDANT_ERROR_THRESHOLD)
+      s->past_frame_cnt[s_port]++;
+    s->past_tmstamp[s_port] = tmstamp;
+  } else if (s->past_tmstamp[s_port] - tmstamp > 2 * s->frame_time_sampling) {
+    s->past_frame_cnt[s_port] = 1;
+    s->past_tmstamp[s_port] = tmstamp;
+  }
+
+  for (int i = 0; i < s->ops.num_port; i++)
+    if (s->past_frame_cnt[i] < ST_SESSION_REDUNDANT_ERROR_THRESHOLD) all_behind = false;
+  if (all_behind) {
+    *restarted = true;
+    return false;
   }
 
   for (int i = 0; i < s->ops.num_port; i++) {
@@ -841,8 +867,15 @@ static void rv_slot_begin_frame(struct st_rx_video_session_impl* s,
 static __rte_noinline struct st_rx_video_slot_impl* rv_slots_open(
     struct st_rx_video_session_impl* s, struct rte_mbuf* mbuf,
     enum mtl_session_port s_port, uint32_t tmstamp, void* hdr_split_pd) {
-  if (rv_slots_in_past(s, tmstamp)) return NULL;
+  bool restarted = false;
+
+  if (rv_slots_in_past(s, s_port, tmstamp, &restarted)) return NULL;
   if (!rv_slots_dma_wait(s, tmstamp)) return NULL;
+  if (restarted) {
+    warn("%s(%d), stream restarted behind, accept tmstamp %u\n", __func__, s->idx,
+         tmstamp);
+    s->past_frame_cnt[s_port] = 0;
+  }
 
   int slot_idx = (s->slot_idx + 1) % s->slot_max;
   struct st_rx_video_slot_impl* slot = &s->slots[slot_idx];

@@ -819,10 +819,15 @@ struct st_rx_video_session_impl {
   /* rtp info */
   struct rte_ring* rtps_ring;
 
-  /* Redundant packet threshold guard: Accept packets after error threshold
-   * to prevent deadlock when streams reset or have large timestamp jumps.
-   * Handles edge case of 2^31 timestamp wraparound (highly unlikely). */
+  /* Packets in a row this port sent for a frame already delivered or left without a
+   * buffer. */
   int redundant_error_cnt[MTL_SESSION_PORT_MAX];
+  /* Frames this port sent behind every slot, in timestamp order, since its last packet
+   * ahead of a slot or the one that opened the slot of a restart. Counted per port, so
+   * one live port keeps the guard shut. */
+  int past_frame_cnt[MTL_SESSION_PORT_MAX];
+  /* the newest frame counted, valid while past_frame_cnt is not 0 */
+  uint32_t past_tmstamp[MTL_SESSION_PORT_MAX];
 
   /* record two frames in case pkts out of order within marker */
   struct st_rx_video_slot_impl slots[ST_VIDEO_RX_REC_NUM_OFO];
