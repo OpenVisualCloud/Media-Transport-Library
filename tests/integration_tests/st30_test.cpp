@@ -991,6 +991,14 @@ TEST(St30_rx, single_framebuff_loopback) {
   st30_single_framebuff_loopback(0, ST30_TEST_UDP_PORT + 80);
 }
 
+MTL_MARK(St30_tx, dedicate_queue_loopback, "st30_tx,st30_rx",
+         "ST30_BASE,FRAME_LEVEL,DEDICATE_QUEUE", "integrity,fps,stats,api_contract",
+         "Stream raw audio on a dedicated TX queue and verify complete payloads and "
+         "zero packet loss.");
+TEST(St30_tx, dedicate_queue_loopback) {
+  st30_single_framebuff_loopback(ST30_TX_FLAG_DEDICATE_QUEUE, ST30_TEST_UDP_PORT + 82);
+}
+
 MTL_MARK(St30_tx, mix_48k_96_mix, "st30_tx", "ST30_BASE",
          "fps,stats,wire_counters,timing",
          "Stream 3 mixed frame/RTP TX sessions (PCM8 96k 2ch, PCM16 48k 1ch, PCM24 48k "
