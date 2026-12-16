@@ -89,11 +89,17 @@ static inline int mt_win_priority_apply(bool high, void** mmcss_handle,
   if (high) {
     if (mmcss_handle && ops->mmcss_enter) {
       unsigned long task_index = 0;
+      struct mt_win_affinity affinity = {0};
+      /* the MMCSS task replaces the lcore pin with all processors */
+      bool have_affinity =
+          ops->get_affinity && ops->set_affinity && ops->get_affinity(&affinity);
       void* h = ops->mmcss_enter("Pro Audio", &task_index);
       if (h) {
         if (ops->mmcss_set_priority)
           ops->mmcss_set_priority(h, MT_WIN_AVRT_PRIORITY_CRITICAL);
         *mmcss_handle = h;
+        if (!have_affinity || !ops->set_affinity(&affinity))
+          return MT_WIN_PRIORITY_NO_AFFINITY;
         return 0;
       }
     }
@@ -142,6 +148,23 @@ static inline int mt_win_mmcss_prio_cb(void* handle, int priority) {
   return fn ? (fn((HANDLE)handle, priority) ? 1 : 0) : 0;
 }
 
+static inline int mt_win_get_affinity_cb(struct mt_win_affinity* affinity) {
+  GROUP_AFFINITY ga = {0};
+
+  if (!GetThreadGroupAffinity(GetCurrentThread(), &ga)) return 0;
+  affinity->mask = ga.Mask;
+  affinity->group = ga.Group;
+  return 1;
+}
+
+static inline int mt_win_set_affinity_cb(const struct mt_win_affinity* affinity) {
+  GROUP_AFFINITY ga = {0};
+
+  ga.Mask = (KAFFINITY)affinity->mask;
+  ga.Group = affinity->group;
+  return SetThreadGroupAffinity(GetCurrentThread(), &ga, NULL) ? 1 : 0;
+}
+
 static inline int mt_win_mmcss_leave_cb(void* handle) {
   HMODULE mod = GetModuleHandleA("avrt.dll");
   if (!mod) return 0;
@@ -159,6 +182,8 @@ static inline int mt_thread_priority_high(bool high) {
       .mmcss_set_priority = mt_win_mmcss_prio_cb,
       .mmcss_leave = mt_win_mmcss_leave_cb,
       .set_thread_priority = mt_win_set_thread_prio_cb,
+      .get_affinity = mt_win_get_affinity_cb,
+      .set_affinity = mt_win_set_affinity_cb,
   };
   return mt_win_priority_apply(high, &mt_mmcss_handle, &ops);
 #else
