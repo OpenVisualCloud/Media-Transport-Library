@@ -221,6 +221,17 @@ int ut_txa30_attach_pacing(ut_txa30_ctx* ctx, enum st30_tx_pacing_way ops_pacing
 /* tx_audio_ops_check() on valid two-port frame-level ops with the IPs of `dst`. */
 int ut_txa30_ops_check_dest(const struct st_tx_dest_info* dst);
 
+/* Toggle MTL_FLAG_RANDOM_SRC_PORT in the instance's init flags. */
+void ut_txa30_set_random_src_port(ut_txa30_ctx* ctx, bool enable);
+/* Drives tx_audio_session_dst_eth() and tx_audio_session_update_dst() on a one-port
+ * session with the given ops.udp_src_port and the source port st30_tx_create() chose
+ * (created_src_port). A user-supplied destination MAC keeps ARP out of it. Outputs the
+ * UDP ports now in the session's packet header template, host order. Returns 0 on
+ * success. */
+int ut_txa30_update_dst(ut_txa30_ctx* ctx, uint16_t udp_src_port,
+                        uint16_t created_src_port, uint16_t new_udp_port,
+                        uint16_t* hdr_src_port, uint16_t* hdr_dst_port);
+
 #ifdef __cplusplus
 }
 #endif

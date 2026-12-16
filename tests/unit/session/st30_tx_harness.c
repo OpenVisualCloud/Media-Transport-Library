@@ -1135,3 +1135,31 @@ int ut_txa30_ops_check_dest(const struct st_tx_dest_info* dst) {
   ops.payload_type = 111;
   return tx_audio_ops_check(&ops);
 }
+
+void ut_txa30_set_random_src_port(ut_txa30_ctx* ctx, bool enable) {
+  if (enable)
+    ctx->impl.user_para.flags |= MTL_FLAG_RANDOM_SRC_PORT;
+  else
+    ctx->impl.user_para.flags &= ~MTL_FLAG_RANDOM_SRC_PORT;
+}
+
+int ut_txa30_update_dst(ut_txa30_ctx* ctx, uint16_t udp_src_port,
+                        uint16_t created_src_port, uint16_t new_udp_port,
+                        uint16_t* hdr_src_port, uint16_t* hdr_dst_port) {
+  struct st_tx_audio_session_impl* s = &ctx->session;
+  struct st_tx_dest_info dst = {.dip_addr[MTL_SESSION_PORT_P] = {239, 0, 0, 1},
+                                .udp_port[MTL_SESSION_PORT_P] = new_udp_port};
+
+  /* the source MAC then comes from inf->k_mac_addr instead of an ethdev */
+  ctx->impl.inf[MTL_PORT_P].drv_info.flags |= MT_DRV_F_NOT_DPDK_PMD;
+  s->ops.num_port = 1;
+  s->ops.flags |= ST30_TX_FLAG_USER_P_MAC;
+  s->ops.udp_src_port[MTL_SESSION_PORT_P] = udp_src_port;
+  s->st30_src_port[MTL_SESSION_PORT_P] = created_src_port;
+  struct rte_ether_hdr eth[MTL_SESSION_PORT_MAX];
+  if (tx_audio_session_dst_eth(&ctx->impl, s, &dst, eth) < 0) return -1;
+  tx_audio_session_update_dst(&ctx->impl, s, &dst, eth);
+  *hdr_src_port = ntohs(s->hdr[MTL_SESSION_PORT_P].udp.src_port);
+  *hdr_dst_port = ntohs(s->hdr[MTL_SESSION_PORT_P].udp.dst_port);
+  return 0;
+}
