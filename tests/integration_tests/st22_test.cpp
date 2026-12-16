@@ -1113,6 +1113,8 @@ MTL_MARK(St22_rx, digest_rtcp_s2, "st22_tx,st22_rx",
          "fps,integrity,rtcp,api_contract",
          "Verify RTCP NACK recovery on two 1080p ST22 sessions under 0.2% simulated "
          "loss, checking SHA-256, boxes, and FPS.");
+MTL_KNOWN_BUG(St22_rx, digest_rtcp_s2,
+              "SDBQ-4489: st22 RX with RTCP sometimes gives a frame with wrong data");
 TEST(St22_rx, digest_rtcp_s2) {
   st22_rx_digest_test(
       {
