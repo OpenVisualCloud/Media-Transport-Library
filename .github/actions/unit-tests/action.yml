@@ -3,7 +3,7 @@ description: >-
   Build DPDK into the workspace, then build and run the unit suite and the
   unit tests of the FFmpeg plugin. The unit
   tier needs no NIC and no root; it still needs the DPDK headers and libraries
-  to compile.
+  to compile. Each GoogleTest binary writes its JSON result to unit-results/.
 
 inputs:
   setup_environment:
@@ -31,10 +31,12 @@ runs:
       shell: bash
       env:
         MTL_INSTALL_PREFIX: ${{ github.workspace }}/.local_install/mtl
+        GTEST_OUTPUT: json:${{ github.workspace }}/unit-results/
       run: ./build.sh unit
 
     - name: Build and run the FFmpeg plugin unit tests
       shell: bash
       env:
         MTL_INSTALL_PREFIX: ${{ github.workspace }}/.local_install/mtl
+        GTEST_OUTPUT: json:${{ github.workspace }}/unit-results/
       run: script/mtl_build_ffmpeg_plugin.sh unit
