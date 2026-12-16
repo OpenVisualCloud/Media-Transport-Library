@@ -474,7 +474,9 @@ static GstFlowReturn gst_mtl_st20p_rx_get_external_frame(Gst_Mtl_St20p_Rx* src,
 
   ext_data = frame->opaque;
   *buffer = ext_data->buf;
-  GST_BUFFER_PTS(*buffer) = frame->timestamp;
+  GST_BUFFER_PTS(*buffer) =
+      gst_mtl_common_rx_pts(frame->tfmt, frame->timestamp, frame->receive_timestamp,
+                            ST10_VIDEO_SAMPLING_RATE_90K);
 
   gst_buffer_unmap(ext_data->buf, &ext_data->dest_info);
   st20p_rx_put_frame(src->rx_handle, frame);
@@ -510,7 +512,9 @@ static GstFlowReturn gst_mtl_st20p_rx_get_internal_frame(Gst_Mtl_St20p_Rx* src,
   gst_buffer_map(*buffer, &dest_info, GST_MAP_WRITE);
 
   fill_size = gst_buffer_fill(*buffer, 0, frame->addr[0], src->frame_size);
-  GST_BUFFER_PTS(*buffer) = frame->timestamp;
+  GST_BUFFER_PTS(*buffer) =
+      gst_mtl_common_rx_pts(frame->tfmt, frame->timestamp, frame->receive_timestamp,
+                            ST10_VIDEO_SAMPLING_RATE_90K);
 
   gst_buffer_unmap(*buffer, &dest_info);
 
