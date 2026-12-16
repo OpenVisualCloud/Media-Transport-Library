@@ -38,6 +38,7 @@ In this configuration:
 - The receiver's `nack_interval_us` specifies how frequently it will check and potentially request retransmission of lost packets.
 - The `seq_bitmap_size` determines the range of sequence numbers the receiver will monitor for loss detection. The total number of packets for tracking is `seq_bitmap_size * 8`.
 - The `seq_skip_window` configures the permissible range within which out-of-order packets will be accepted without triggering a NACK.
+- The `seq_bitmap_size` must be at most 4096 (0 selects 64) and the `seq_skip_window` less than the tracking window, or the session create fails.
 
 By integrating RTCP retransmission within MTL, the robustness and reliability of media streaming over IP in varied deployment scenarios are significantly enhanced, solidifying MTL's role in modern media transport solutions.
 
