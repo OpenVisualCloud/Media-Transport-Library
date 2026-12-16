@@ -153,6 +153,16 @@ tasks:
           echo "::notice::no copy on the lab share: the test jobs download the GitHub artifact"
         fi
 
+  # The nightly SIMD unit job runs on a Xeon: the Cvt cases must run the AVX-512 VBMI2 kernels.
+  ci:unit-simd-check:
+    desc: Run the Cvt unit cases, and fail unless they report the AVX-512 VBMI2 SIMD level
+    cmds:
+      - |
+        set -euo pipefail
+        out=$(./build_unit/tests/unit/UnitTest --gtest_filter='Cvt.*')
+        echo "$out"
+        echo "$out" | grep -qiE 'CPU SIMD level:.*avx512_vbmi'
+
   ci:lab-artifact-get:
     desc: Get FILE of artifact NAME from the lab share when its sha256 is SUM, and give source=lab, else source=none
     cmds:
@@ -279,9 +289,9 @@ tasks:
       - cargo audit -f rust/Cargo.lock
 
   ci:gtest-nightly:
-    desc: Run the nightly bare-metal gtest harness
+    desc: 'Run the bare-metal gtest job of one card: task ci:gtest-nightly -- e810'
     cmds:
-      - sudo -E {{.TASKFILE_DIR}}/.github/scripts/gtest.sh
+      - sudo -E {{.TASKFILE_DIR}}/.github/scripts/gtest.sh {{.CLI_ARGS}}
 
   ci:rust-no-std:
     desc: Build the Rust no_std example with the repository's pinned Cargo dependency
@@ -360,14 +370,6 @@ tasks:
       - |
         if [[ -d ${REPORT_DIR:?} ]]; then
           {{.TASK_EXE}} ci:report -- flatten-pytest
-        fi
-
-  ci:flatten-gtest-if-present:
-    desc: Flatten downloaded baseline gtest reports when their directory exists
-    cmds:
-      - |
-        if [[ -d ${REPORT_DIR:?} ]]; then
-          {{.TASK_EXE}} ci:report -- flatten-gtest
         fi
 
   ci:run-metadata:
