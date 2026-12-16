@@ -29,8 +29,8 @@ tree (`dma/mt_dma_auto_harness.c`), the le10-to-be10 DMA converter's CPU fallbac
 over a fake DMA device and the be12-to-yuv422p12le VBMI DMA converter, whose copies
 run through DPDK's software `dma_skeleton` dmadev (`dma/st_cvt_dma_harness.c`),
 port stats locking (`dev/mt_dev_harness.c`),
-the MtlManager IPC send (`main/mt_instance_harness.c`) and the CNI RX dispatch of
-control frames (`cni/mt_cni_harness.c`).
+the MtlManager IPC send (`main/mt_instance_harness.c`), the CNI RX dispatch of
+control frames, and the send of the IGMP join report (`cni/mt_cni_harness.c`).
 
 A case that needs a CPU instruction set, such as AVX-512 VBMI2, skips on a CPU
 without it, so a CI runner without that instruction set does not run it. A case

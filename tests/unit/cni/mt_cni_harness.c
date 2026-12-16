@@ -27,6 +27,8 @@ struct ut_cni_ctx {
   struct mt_mcast_impl mcast;
   struct mt_ptp_impl ptp;
   struct mt_dhcp_impl dhcp;
+  struct mt_txq_entry txq;
+  int tx_pkts;
 };
 
 ut_cni_ctx* ut_cni_create(void) {
@@ -73,6 +75,9 @@ ut_cni_ctx* ut_cni_create(void) {
 }
 
 void ut_cni_destroy(ut_cni_ctx* ctx) {
+  struct mt_mcast_group_entry* group;
+  while ((group = TAILQ_FIRST(&ctx->mcast.group_list)))
+    mt_mcast_leave(&ctx->impl, group->group_ip, 0, MTL_PORT_P);
   rte_eal_alarm_cancel(dhcp_renew_handler, &ctx->dhcp);
   rte_eal_alarm_cancel(dhcp_rebind_handler, &ctx->dhcp);
   rte_eal_alarm_cancel(dhcp_lease_handler, &ctx->dhcp);
@@ -121,6 +126,28 @@ const uint8_t* ut_cni_dhcp_server_ip(ut_cni_ctx* ctx) {
 
 const uint8_t* ut_cni_dhcp_netmask(ut_cni_ctx* ctx) {
   return ctx->dhcp.netmask;
+}
+
+static uint16_t ut_cni_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf** pkts,
+                                 uint16_t nb_pkts) {
+  container_of(entry, ut_cni_ctx, txq)->tx_pkts += nb_pkts;
+  rte_pktmbuf_free_bulk(pkts, nb_pkts);
+  return nb_pkts;
+}
+
+int ut_cni_mcast_join(ut_cni_ctx* ctx, const uint8_t group[4]) {
+  uint32_t group_addr;
+  memcpy(&group_addr, group, sizeof(group_addr));
+  /* no ethdev: the port takes its MAC and its multicast filter from the kernel */
+  ctx->impl.inf[MTL_PORT_P].drv_info.flags =
+      MT_DRV_F_NOT_DPDK_PMD | MT_DRV_F_USE_KERNEL_CTL;
+  ctx->txq.burst = ut_cni_txq_burst;
+  ctx->dp.txq_sys_entry = &ctx->txq;
+  return mt_mcast_join(&ctx->impl, group_addr, 0, MTL_PORT_P);
+}
+
+int ut_cni_tx_pkts(ut_cni_ctx* ctx) {
+  return ctx->tx_pkts;
 }
 
 void ut_cni_drop_ptp(ut_cni_ctx* ctx) {

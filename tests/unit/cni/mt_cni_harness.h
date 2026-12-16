@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: BSD-3-Clause
  * Copyright(c) 2026 Intel Corporation
  *
- * C harness API for the CNI RX dispatch unit tests: one port of a zeroed main handle,
- * whose frames end on the last byte before a PROT_NONE page.
+ * C harness API for the CNI unit tests: one port of a zeroed main handle,
+ * whose RX frames end on the last byte before a PROT_NONE page.
  */
 
 #ifndef TESTS_UNIT_CNI_MT_CNI_HARNESS_H
@@ -49,6 +49,10 @@ bool ut_cni_ptp_master_set(ut_cni_ctx* ctx);
 int ut_cni_dhcp_status(ut_cni_ctx* ctx);
 const uint8_t* ut_cni_dhcp_server_ip(ut_cni_ctx* ctx);
 const uint8_t* ut_cni_dhcp_netmask(ut_cni_ctx* ctx);
+
+/* Join group with any source; the system TX queue counts and frees each packet. */
+int ut_cni_mcast_join(ut_cni_ctx* ctx, const uint8_t group[4]);
+int ut_cni_tx_pkts(ut_cni_ctx* ctx);
 
 /* Remove the PTP or the multicast instance of the port. */
 void ut_cni_drop_ptp(ut_cni_ctx* ctx);
