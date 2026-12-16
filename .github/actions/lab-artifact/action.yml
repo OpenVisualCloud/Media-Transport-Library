@@ -18,7 +18,10 @@ inputs:
     description: The file to put, or the file in the workspace that a get writes.
     required: true
   sha256:
-    description: For a get, the sha256 output of the put. Empty gets nothing.
+    description: >-
+      For a get, the sha256 output of the put; empty gets nothing. For a put,
+      the sum that names the copy in place of its own: the logs of a failed
+      test job carry the sum of the build that they tested.
     required: false
     default: ''
   share:
@@ -44,6 +47,7 @@ runs:
       env:
         NAME: ${{ inputs.name }}
         FILE: ${{ inputs.path }}
+        SUM: ${{ inputs.sha256 }}
         LAB_ARTIFACT_SHARE: ${{ inputs.share }}
       run: task ci:lab-artifact-put
 

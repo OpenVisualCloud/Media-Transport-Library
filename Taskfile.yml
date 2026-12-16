@@ -137,20 +137,22 @@ tasks:
 
   # The fleet runners take the build from the lab share (an NFS mount), not
   # through the proxy from GitHub. A copy has its sha256 in its name, and a
-  # get checks the sha256 that the put gave through the job outputs.
+  # get checks the sha256 that the put gave through the job outputs. A put with
+  # SUM names the copy with that sum: the logs of a failed test job carry the
+  # sum of the build that they tested.
   ci:lab-artifact-put:
-    desc: Put FILE of this run on the lab share as artifact NAME, and give its sha256
+    desc: Put FILE of this run on the lab share as artifact NAME (named with SUM if set), and give its sha256
     cmds:
       - |
         share=${LAB_ARTIFACT_SHARE:-/mnt/ci-artifacts}
         sum=$(sha256sum "$FILE" | cut -d' ' -f1)
         echo "sha256=$sum" >>"${GITHUB_OUTPUT:-/dev/null}"
-        dst="$share/${GITHUB_REPOSITORY%%/*}_${GITHUB_REPOSITORY#*/}/$GITHUB_RUN_ID/$NAME-$sum-${FILE##*/}"
+        dst="$share/${GITHUB_REPOSITORY%%/*}_${GITHUB_REPOSITORY#*/}/$GITHUB_RUN_ID/$NAME-${SUM:-$sum}-${FILE##*/}"
         if timeout 60 mountpoint -q "$share" &&
           timeout 600 sh -c 'mkdir -p "${1%/*}" && cp "$2" "$1.tmp" && mv -f "$1.tmp" "$1"' _ "$dst" "$FILE"; then
           echo "Put $dst"
         else
-          echo "::notice::no copy on the lab share: the test jobs download the GitHub artifact"
+          echo "::notice::no copy of ${FILE##*/} on the lab share"
         fi
 
   # The gtest of one card on a host that validate-host prepared. env -u BASH_XTRACEFD:
@@ -160,6 +162,7 @@ tasks:
     cmds:
       - |
         set -euo pipefail
+        rm -rf "gtest-results/${NIC}"
         mkdir -p "gtest-results/${NIC}"
         set -- "--gtest_output=json:${PWD}/gtest-results/${NIC}/gtest.json"
         [ "${NIGHTLY:-}" = true ] || set -- "$@" --pr
@@ -177,6 +180,12 @@ tasks:
         out=$(./build_unit/tests/unit/UnitTest --gtest_filter='Cvt.*')
         echo "$out"
         echo "$out" | grep -qiE 'CPU SIMD level:.*avx512_vbmi'
+
+  # The evidence of a failed gtest run: its JSON results, gtest.log and the system status.
+  ci:gtest-logs-pack:
+    desc: Pack gtest-results/NIC and system-info-NIC into gtest-logs-<job>-NIC-<run attempt>.tar.gz
+    cmds:
+      - tar -czf "gtest-logs-${GITHUB_JOB:-local}-${NIC}-${GITHUB_RUN_ATTEMPT:-1}.tar.gz" --ignore-failed-read "gtest-results/${NIC}" "system-info-${NIC}"
 
   ci:lab-artifact-get:
     desc: Get FILE of artifact NAME from the lab share when its sha256 is SUM, and give source=lab, else source=none
