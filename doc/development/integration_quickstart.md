@@ -62,10 +62,10 @@ sudo -E .github/scripts/gtest.sh e830_pf                              # the *_pf
 
 1. It exports `MTL_ISOLATE_SH`.
 2. It finds the ice PFs with link up (`script/mtl_nicctl.sh list up`). It keeps each pair of PFs of one card that `KahawaiTest --nic=<tag> --port_list=<a>,<b> --list_plan --gtest_filter=-*` accepts.
-3. When the plan of the tag has a `pf_pair` case that runs (`e830_pf`), it removes the VFs of the first pair, binds the two PFs to `vfio-pci`, and passes `<a>,<b>`.
+3. When the plan of the tag has a `pf_pair` case that runs (`e830_pf`), it removes the VFs of the first pair, binds the two PFs to `vfio-pci`, and passes `<a>,<b>`. It refuses this (exit 3) while `vfio_pci` has `disable_idle_d3=N`: an E830 with both PFs in D3hot loses its PTM time until a reboot (SDBQ-4509).
 4. Else it takes the first pair whose PFs have 2 `vfio-pci` VFs each, runs `vf_rss_lut` on both PFs, and passes the VFs as `A0,B0,A1,B1`. When no pair has the VFs, it makes 2 trusted VFs on each PF of the first pair (`create_tvf`).
 5. It prints `Runner: <uname -a>` and `Card <tag>: PF <a> and PF <b>, ports <ports>`, and runs `KahawaiTest --nic=<tag> --port_list=<ports> "$@"`.
-6. At exit, it removes the VFs that it made and binds the PFs that it bound to ice again. The next VF run makes VFs again.
+6. It leaves the PFs and the VFs as they are. `task cleanup` runs before and after each CI job. It stops the test processes, and `stabilize-nics.sh` puts each PF on `vfio-pci` back on its kernel driver, removes the VFs of each ice PF, and gives a CORE reset to an ice card with a TX rate limit left, or with a PTM time more than 10 us off (SDBQ-4509). Each job makes the VFs that it needs.
 
 Each call of `mtl_nicctl.sh` has a limit of 180 s, because a wedged driver blocks it. `task ci:gtest-nightly -- <tag>` runs the same script.
 
@@ -96,7 +96,7 @@ KahawaiTest finds the `NoCtxTest.*` cases in the selection itself. [Process mode
 ## The e830_pf phase
 
 The `e830_pf` tag has only `pf_pair` and `launch_time`. So it runs the two `*_pf_tsn_pacing` cases (TSN launch-time pacing), and leaves out the others. The nightly `e830` job runs `gtest.sh e830` (the VF cases), then `gtest.sh e830_pf` on the same runner, also after a failed VF phase.
-Each phase has its own report. `gtest.sh` binds the two PFs to `vfio-pci` for this phase, and binds them to ice at the end.
+Each phase has its own report. `gtest.sh` binds the two PFs to `vfio-pci` for this phase, and `task cleanup` binds them to ice after it.
 
 ## CPU isolation
 
