@@ -66,12 +66,18 @@ restore() {
 	if [ "${#left[@]}" -gt 0 ]; then printf '%s\n' "${left[@]}" >"${bound_file}"; else rm -f "${bound_file}"; fi
 }
 trap restore EXIT
+# A signal to this script does not reach KahawaiTest. Without this trap bash runs
+# the EXIT trap at once, and restore() takes the ports from cases that still run.
+kahawai_pid=
+trap '[ -n "${kahawai_pid}" ] || exit 143; kill -TERM "${kahawai_pid}" 2>/dev/null' INT TERM HUP
 
 if [ -s "${bound_file}" ]; then
 	mapfile -t bound <"${bound_file}"
 	echo "An earlier run left ${bound[*]} on vfio-pci"
 	restore
+	# The PFs that restore() could not bind stay in the record.
 	bound=()
+	[ ! -s "${bound_file}" ] || mapfile -t bound <"${bound_file}"
 fi
 
 vfs_of() { # the vfio-pci VFs of a PF
@@ -84,7 +90,10 @@ vfs_of() { # the vfio-pci VFs of a PF
 }
 
 # Two ice PFs of one card with link up, that KahawaiTest says are the card.
-mapfile -t up < <(nicctl list up | awk '$3 == "ice" {print $2}')
+# nicctl() runs in a subshell here, so its exit 3 ends only the subshell.
+listing=$(nicctl list up)
+[ $? -ne 3 ] || { echo "${listing}" && exit 3; }
+mapfile -t up < <(awk '$3 == "ice" {print $2}' <<<"${listing}")
 pairs=()
 for a in "${up[@]}"; do
 	for b in "${up[@]}"; do
@@ -138,6 +147,13 @@ fi
 
 echo "Runner: $(uname -a)"
 echo "Card ${card}: PF ${a} and PF ${b}, ports ${ports}"
-rc=0
-"${kahawai}" --nic="${card}" --port_list="${ports}" "$@" || rc=$?
+"${kahawai}" --nic="${card}" --port_list="${ports}" "$@" &
+kahawai_pid=$!
+wait "${kahawai_pid}"
+rc=$?
+# A signal ends the wait early: KahawaiTest stops its case, then ends.
+while kill -0 "${kahawai_pid}" 2>/dev/null; do
+	wait "${kahawai_pid}"
+	rc=$?
+done
 exit "${rc}"
