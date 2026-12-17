@@ -5,12 +5,15 @@
 #include <arpa/inet.h>
 #include <openssl/sha.h>
 #ifndef WINDOWSENV
+#include <dirent.h>
 #include <dlfcn.h>
+#include <sched.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -18,6 +21,9 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <functional>
+#include <memory>
+#include <random>
 #include <set>
 #include <string>
 #include <thread>
@@ -55,6 +61,8 @@ struct ModeLogTap {
   static inline std::atomic<bool> saw_tx_be{false};
   static inline std::atomic<bool> saw_fallback_tsc{false};
   static inline std::atomic<bool> saw_ptp_active_stat{false};
+  static inline std::atomic<bool> saw_ptp_shm_other_source{false};
+  static inline std::atomic<bool> saw_ptp_shm_no_device{false};
 
   static void printer(enum mtl_log_level /*level*/, const char* format, ...) {
     char buf[512];
@@ -87,6 +95,13 @@ struct ModeLogTap {
     if (strstr(buf, "PTP(0): mode ") != nullptr) {
       saw_ptp_active_stat.store(true, std::memory_order_release);
     }
+    if (strstr(buf, "MTL_FLAG_PTP_SHARED_MEMORY with another ptp time source") !=
+        nullptr) {
+      saw_ptp_shm_other_source.store(true, std::memory_order_release);
+    }
+    if (strstr(buf, "no ivshmem device with a valid ptp page") != nullptr) {
+      saw_ptp_shm_no_device.store(true, std::memory_order_release);
+    }
     (void)fputs(buf, stderr);
   }
 
@@ -99,6 +114,8 @@ struct ModeLogTap {
     saw_tx_be.store(false, std::memory_order_relaxed);
     saw_fallback_tsc.store(false, std::memory_order_relaxed);
     saw_ptp_active_stat.store(false, std::memory_order_relaxed);
+    saw_ptp_shm_other_source.store(false, std::memory_order_relaxed);
+    saw_ptp_shm_no_device.store(false, std::memory_order_relaxed);
     mtl_set_log_printer(printer);
   }
   ~ModeLogTap() {
@@ -117,13 +134,14 @@ void setCompactQueues(st_tests_context* ctx, uint16_t q = 4) {
   }
 }
 
-/* Counts distinct UDP source ports matching dst_port in a pcapng capture. */
-size_t countDistinctUdpSrcPorts(const char* path, uint16_t dst_port) {
-  std::set<uint16_t> src_ports;
+/* Calls fn(frame, UDP source port) for each IPv4 UDP packet to dst_port in a pcapng
+ * capture. */
+void forEachUdpPacket(const char* path, uint16_t dst_port,
+                      const std::function<void(const uint8_t*, uint16_t)>& fn) {
   std::ifstream file(path, std::ios::binary | std::ios::ate);
-  if (!file.is_open()) return 0;
+  if (!file.is_open()) return;
   const std::streamoff sz_off = file.tellg();
-  if (sz_off < 28) return 0;
+  if (sz_off < 28) return;
   const uint64_t file_size = static_cast<uint64_t>(sz_off);
 
   auto read_le32 = [](const uint8_t* p) -> uint32_t {
@@ -166,7 +184,7 @@ size_t countDistinctUdpSrcPorts(const char* path, uint16_t dst_port) {
             if (proto == 17u && ihl >= 20u && to_read >= eth_len + ihl + 8u) {
               const uint16_t sport = read_be16(pkt.data() + eth_len + ihl);
               const uint16_t dport = read_be16(pkt.data() + eth_len + ihl + 2u);
-              if (dport == dst_port) src_ports.insert(sport);
+              if (dport == dst_port) fn(pkt.data(), sport);
             }
           }
         }
@@ -174,7 +192,47 @@ size_t countDistinctUdpSrcPorts(const char* path, uint16_t dst_port) {
     }
     off += blen;
   }
+}
+
+size_t countDistinctUdpSrcPorts(const char* path, uint16_t dst_port) {
+  std::set<uint16_t> src_ports;
+  forEachUdpPacket(path, dst_port,
+                   [&](const uint8_t*, uint16_t sport) { src_ports.insert(sport); });
   return src_ports.size();
+}
+
+/* The destination and the source MAC address of a frame, as on the wire. */
+using EthAddrs = std::array<uint8_t, size_t{2} * MTL_MAC_ADDR_LEN>;
+
+std::set<EthAddrs> ethAddrsOfUdpPackets(const char* path, uint16_t dst_port) {
+  std::set<EthAddrs> addrs;
+  forEachUdpPacket(path, dst_port, [&](const uint8_t* frame, uint16_t) {
+    EthAddrs a;
+    memcpy(a.data(), frame, a.size());
+    addrs.insert(a);
+  });
+  return addrs;
+}
+
+std::string macStr(const uint8_t* mac) {
+  char buf[18];
+  (void)snprintf(buf, sizeof(buf), "%02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1],
+                 mac[2], mac[3], mac[4], mac[5]);
+  return buf;
+}
+
+std::string ethAddrsStr(const std::set<EthAddrs>& addrs) {
+  std::string s;
+  for (const auto& a : addrs)
+    s += " dst " + macStr(a.data()) + " src " + macStr(a.data() + MTL_MAC_ADDR_LEN);
+  return addrs.empty() ? " none" : s;
+}
+
+EthAddrs makeEthAddrs(const uint8_t* dst, const uint8_t* src) {
+  EthAddrs a;
+  memcpy(a.data(), dst, MTL_MAC_ADDR_LEN);
+  memcpy(a.data() + MTL_MAC_ADDR_LEN, src, MTL_MAC_ADDR_LEN);
+  return a;
 }
 
 struct St20pDigestLoopbackResult {
@@ -187,6 +245,7 @@ struct St20pDigestLoopbackResult {
   int rx_sch_idx = -1;
   uint32_t vrx_pkts = 0;
   size_t distinct_src_ports = 0;
+  std::set<EthAddrs> eth_addrs;
   uint64_t median_frame_span_ns = 0;
   double rx_fps = 0.0;
 };
@@ -195,6 +254,7 @@ struct St20pLoopbackConfig {
   bool call_mtl_start = true;
   bool check_fps = false;
   bool check_multi_src_port = false;
+  bool capture_eth_addrs = false;
   bool check_quiescent_before_start = false;
 };
 
@@ -398,16 +458,17 @@ St20pDigestLoopbackResult runSt20pDigestLoopback(struct st_tests_context* ctx,
     }
   }
 
-  /* Optional wire-level check for MTL_FLAG_MULTI_SRC_PORT (8 rotating UDP src ports),
-   * run after FPS measurement so pcapng disk I/O does not perturb steady-state pacing. */
-  if (cfg.check_multi_src_port) {
+  /* Optional wire-level checks, after the FPS measurement so the pcapng disk I/O does not
+   * perturb the steady-state pacing. */
+  if (cfg.check_multi_src_port || cfg.capture_eth_addrs) {
     struct st_pcap_dump_meta dump_meta = {};
     const int dump_ret = st20p_rx_pcapng_dump(rx.get(), 1536, true, &dump_meta);
     St20UnlinkGuard unlink_guard{dump_meta.file_name[MTL_SESSION_PORT_P]};
     EXPECT_EQ(dump_ret, 0);
     if (dump_ret == 0) {
-      res.distinct_src_ports =
-          countDistinctUdpSrcPorts(dump_meta.file_name[MTL_SESSION_PORT_P], udp_port);
+      const char* path = dump_meta.file_name[MTL_SESSION_PORT_P];
+      res.distinct_src_ports = countDistinctUdpSrcPorts(path, udp_port);
+      res.eth_addrs = ethAddrsOfUdpPackets(path, udp_port);
     }
   }
 
@@ -784,6 +845,81 @@ struct st20_tx_ops makeBasicSt20TxOps(struct st_tests_context* ctx,
     return tx_next_frame(priv, next_frame_idx);
   };
   return ops;
+}
+
+#ifndef WINDOWSENV
+/* Runs body in a child process, as EAL can init only once in a process. Returns the exit
+ * code of body, -1 on a signal. out gets what body writes to its fd. */
+int runInChild(const std::function<int(int fd)>& body, std::string* out = nullptr) {
+  int fds[2];
+  if (pipe(fds) != 0) return -1;
+  const pid_t pid = fork();
+  if (pid < 0) {
+    close(fds[0]);
+    close(fds[1]);
+    return -1;
+  }
+  if (pid == 0) {
+    close(fds[0]);
+    alarm(120);
+    _exit(body(fds[1]));
+  }
+  close(fds[1]);
+  char buf[256];
+  ssize_t n;
+  while ((n = read(fds[0], buf, sizeof(buf))) > 0)
+    if (out) out->append(buf, static_cast<size_t>(n));
+  close(fds[0]);
+  int status = 0;
+  if (waitpid(pid, &status, 0) != pid || !WIFEXITED(status)) return -1;
+  return WEXITSTATUS(status);
+}
+
+/* Child body: mtl_init() must fail for the reason that saw names. */
+int expectInitRefused(struct st_tests_context* ctx, const std::atomic<bool>& saw) {
+  ModeLogTap log_tap;
+  ctx->handle = mtl_init(&ctx->para);
+  if (ctx->handle) {
+    mtl_uninit(ctx->handle);
+    ctx->handle = nullptr;
+    return 1;
+  }
+  return saw.load(std::memory_order_acquire) ? 0 : 2;
+}
+
+unsigned readSysfsHex(const std::string& path) {
+  std::ifstream f(path);
+  unsigned v = 0;
+  f >> std::hex >> v;
+  return v;
+}
+
+bool hasIvshmemPlainDevice() {
+  DIR* dir = opendir("/sys/bus/pci/devices");
+  if (!dir) return false;
+  bool found = false;
+  while (const struct dirent* ent = readdir(dir)) {
+    const std::string dev = std::string("/sys/bus/pci/devices/") + ent->d_name;
+    if (readSysfsHex(dev + "/vendor") == 0x1af4 &&
+        readSysfsHex(dev + "/device") == 0x1110)
+      found = true;
+  }
+  closedir(dir);
+  return found;
+}
+#endif
+
+/* A locally administered unicast MAC, random for each process, so that two hosts on one
+ * switch do not share it. */
+void testMac(uint8_t mac[MTL_MAC_ADDR_LEN], uint8_t tag) {
+  static const uint32_t run_id = std::random_device{}();
+  const uint8_t m[MTL_MAC_ADDR_LEN] = {0x02,
+                                       0x4d,
+                                       static_cast<uint8_t>(run_id >> 16),
+                                       static_cast<uint8_t>(run_id >> 8),
+                                       static_cast<uint8_t>(run_id),
+                                       tag};
+  memcpy(mac, m, MTL_MAC_ADDR_LEN);
 }
 
 }  // namespace
@@ -1525,4 +1661,260 @@ TEST_F(NoCtxTest, init_mode_pacing_tsc_iova_pa_st20p_timeout) {
   EXPECT_TRUE(ModeLogTap::saw_dev_tsc.load(std::memory_order_acquire));
   EXPECT_TRUE(ModeLogTap::saw_tx_tsc.load(std::memory_order_acquire));
   verifyModePortIpAndSt20pControl(ctx, kInitModeUdpPort + 54, expected_p_ip);
+}
+
+MTL_MARK(
+    NoCtxTest, init_mode_port_mac_addr_on_the_wire, "mtl_init,st20p_tx,st20p_rx",
+    "INIT_MODE,PORT_MAC_ADDR", "api_contract,integrity",
+    "Gives both ports a mac_addr, verifying that each unicast ST20p packet from port 0 "
+    "to port 1 has these MACs and that the SHA256 loopback passes.");
+MTL_NEEDS(NoCtxTest, init_mode_port_mac_addr_on_the_wire, "vf_pair");
+TEST_F(NoCtxTest, init_mode_port_mac_addr_on_the_wire) {
+  MTL_TEST_REQUIRE_PORTS(ctx, 2);
+  MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_P);
+  MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_R);
+
+  uint8_t mac_p[MTL_MAC_ADDR_LEN];
+  uint8_t mac_r[MTL_MAC_ADDR_LEN];
+  testMac(mac_p, 1);
+  testMac(mac_r, 2);
+  memcpy(ctx->para.port_params[MTL_PORT_P].mac_addr, mac_p, MTL_MAC_ADDR_LEN);
+  memcpy(ctx->para.port_params[MTL_PORT_R].mac_addr, mac_r, MTL_MAC_ADDR_LEN);
+  setCompactQueues(ctx);
+  initDefaultContext();
+  if (HasFatalFailure()) return;
+
+  St20pLoopbackConfig cfg;
+  cfg.capture_eth_addrs = true;
+  auto res = runSt20pDigestLoopback(ctx, kInitModeUdpPort + 90, cfg);
+  expectDigestLoopbackOk(res);
+  EXPECT_EQ(res.eth_addrs, std::set<EthAddrs>{makeEthAddrs(mac_r, mac_p)})
+      << "want dst " << macStr(mac_r) << " src " << macStr(mac_p) << ", captured"
+      << ethAddrsStr(res.eth_addrs);
+}
+
+MTL_MARK(
+    NoCtxTest, init_mode_port_zero_mac_addr_keeps_the_nic_mac,
+    "mtl_init,st20p_tx,st20p_rx", "INIT_MODE,PORT_MAC_ADDR", "api_contract,integrity",
+    "Captures the MACs of a run with no mac_addr in a child process, then gives only "
+    "port 1 a mac_addr, verifying that port 0 still sends from the MAC of the first "
+    "run.");
+MTL_NEEDS(NoCtxTest, init_mode_port_zero_mac_addr_keeps_the_nic_mac, "vf_pair");
+TEST_F(NoCtxTest, init_mode_port_zero_mac_addr_keeps_the_nic_mac) {
+  MTL_TEST_REQUIRE_PORTS(ctx, 2);
+  MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_P);
+  MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_R);
+#ifdef WINDOWSENV
+  GTEST_SKIP() << "needs fork()";
+#else
+  setCompactQueues(ctx);
+  ctx->para.ptp_get_time_fn = FakePtpClockNow;
+  ctx->para.flags &= ~MTL_FLAG_DEV_AUTO_START_STOP;
+  for (auto& pp : ctx->para.port_params) memset(pp.mac_addr, 0, MTL_MAC_ADDR_LEN);
+  constexpr uint16_t kUdpPort = kInitModeUdpPort + 92;
+
+  std::string nic_addrs;
+  const int rc = runInChild(
+      [&](int fd) {
+        ctx->handle = mtl_init(&ctx->para);
+        if (!ctx->handle) return 10;
+        St20pLoopbackConfig cfg;
+        cfg.capture_eth_addrs = true;
+        auto res = runSt20pDigestLoopback(ctx, kUdpPort, cfg);
+        mtl_uninit(ctx->handle);
+        ctx->handle = nullptr;
+        if (::testing::Test::HasFailure() || res.sha_ok < kInitModeMinRxFrames ||
+            res.sha_fail != 0)
+          return 11;
+        if (res.eth_addrs.size() != 1) return 12;
+        const EthAddrs& a = *res.eth_addrs.begin();
+        return write(fd, a.data(), a.size()) == static_cast<ssize_t>(a.size()) ? 0 : 13;
+      },
+      &nic_addrs);
+  ASSERT_EQ(rc, 0) << "the run with no mac_addr failed";
+  ASSERT_EQ(nic_addrs.size(), sizeof(EthAddrs));
+  const uint8_t* nic_mac_p =
+      reinterpret_cast<const uint8_t*>(nic_addrs.data()) + MTL_MAC_ADDR_LEN;
+
+  uint8_t mac_r[MTL_MAC_ADDR_LEN];
+  testMac(mac_r, 2);
+  memcpy(ctx->para.port_params[MTL_PORT_R].mac_addr, mac_r, MTL_MAC_ADDR_LEN);
+  initDefaultContext();
+  if (HasFatalFailure()) return;
+
+  St20pLoopbackConfig cfg;
+  cfg.capture_eth_addrs = true;
+  auto res = runSt20pDigestLoopback(ctx, kUdpPort, cfg);
+  expectDigestLoopbackOk(res);
+  EXPECT_EQ(res.eth_addrs, std::set<EthAddrs>{makeEthAddrs(mac_r, nic_mac_p)})
+      << "want dst " << macStr(mac_r) << " src " << macStr(nic_mac_p) << ", captured"
+      << ethAddrsStr(res.eth_addrs);
+#endif
+}
+
+MTL_MARK(
+    NoCtxTest, init_mode_ptp_shared_memory_with_no_ivshmem_fails, "mtl_init,mtl_ptp",
+    "INIT_MODE,PTP_SHARED_MEMORY", "api_contract,negative,lifecycle",
+    "Sets MTL_FLAG_PTP_SHARED_MEMORY on a host with no ivshmem-plain device, verifying "
+    "that mtl_init returns NULL for that reason and that a later mtl_init and "
+    "mtl_start pass.");
+MTL_NEEDS(NoCtxTest, init_mode_ptp_shared_memory_with_no_ivshmem_fails, "vf_pair");
+TEST_F(NoCtxTest, init_mode_ptp_shared_memory_with_no_ivshmem_fails) {
+  MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_P);
+#ifdef WINDOWSENV
+  GTEST_SKIP() << "needs fork()";
+#else
+  if (hasIvshmemPlainDevice())
+    GTEST_SKIP() << "the host has an ivshmem-plain device, which can hold a PTP page";
+  setCompactQueues(ctx);
+  ctx->para.flags &= ~(MTL_FLAG_PTP_ENABLE | MTL_FLAG_PTP_SOURCE_TSC);
+
+  const int rc = runInChild([&](int) {
+    ctx->para.flags &= ~MTL_FLAG_DEV_AUTO_START_STOP;
+    ctx->para.flags |= MTL_FLAG_PTP_SHARED_MEMORY;
+    ctx->para.ptp_get_time_fn = nullptr;
+    return expectInitRefused(ctx, ModeLogTap::saw_ptp_shm_no_device);
+  });
+  EXPECT_EQ(rc, 0) << "1: mtl_init passed, 2: it failed for another reason";
+
+  initDefaultContext();
+  if (HasFatalFailure()) return;
+  ASSERT_GE(mtl_start(ctx->handle), 0);
+  struct mtl_var_info var = {};
+  ASSERT_EQ(mtl_get_var_info(ctx->handle, &var), 0);
+  EXPECT_TRUE(var.dev_started);
+#endif
+}
+
+MTL_MARK(
+    NoCtxTest, init_mode_ptp_shared_memory_with_another_time_source_fails,
+    "mtl_init,mtl_ptp", "INIT_MODE,PTP_SHARED_MEMORY", "api_contract,negative,lifecycle",
+    "Sets MTL_FLAG_PTP_SHARED_MEMORY with MTL_FLAG_PTP_ENABLE, MTL_FLAG_PTP_SOURCE_TSC "
+    "or ptp_get_time_fn, verifying that each mtl_init returns NULL for that reason and "
+    "that a later mtl_init and mtl_start pass.");
+MTL_NEEDS(NoCtxTest, init_mode_ptp_shared_memory_with_another_time_source_fails,
+          "vf_pair");
+TEST_F(NoCtxTest, init_mode_ptp_shared_memory_with_another_time_source_fails) {
+  MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_P);
+#ifdef WINDOWSENV
+  GTEST_SKIP() << "needs fork()";
+#else
+  setCompactQueues(ctx);
+  ctx->para.flags &= ~(MTL_FLAG_PTP_ENABLE | MTL_FLAG_PTP_SOURCE_TSC);
+  struct OtherSource {
+    const char* name;
+    uint64_t flag;
+    PtpTimeFn time_fn;
+  };
+  const OtherSource sources[] = {
+      {"MTL_FLAG_PTP_ENABLE", MTL_FLAG_PTP_ENABLE, nullptr},
+      {"MTL_FLAG_PTP_SOURCE_TSC", MTL_FLAG_PTP_SOURCE_TSC, nullptr},
+      {"ptp_get_time_fn", 0, FakePtpClockNow},
+  };
+  for (const auto& src : sources) {
+    const int rc = runInChild([&](int) {
+      ctx->para.flags &= ~MTL_FLAG_DEV_AUTO_START_STOP;
+      ctx->para.flags |= MTL_FLAG_PTP_SHARED_MEMORY | src.flag;
+      ctx->para.ptp_get_time_fn = src.time_fn;
+      return expectInitRefused(ctx, ModeLogTap::saw_ptp_shm_other_source);
+    });
+    EXPECT_EQ(rc, 0) << src.name
+                     << ": 1: mtl_init passed, 2: it failed for another reason";
+  }
+
+  initDefaultContext();
+  if (HasFatalFailure()) return;
+  ASSERT_GE(mtl_start(ctx->handle), 0);
+  struct mtl_var_info var = {};
+  ASSERT_EQ(mtl_get_var_info(ctx->handle, &var), 0);
+  EXPECT_TRUE(var.dev_started);
+#endif
+}
+
+MTL_MARK(
+    NoCtxTest, init_mode_mtl_lcores_env_gives_the_sch_lcores, "mtl_init,mtl_sch",
+    "INIT_MODE,MTL_LCORES", "api_contract,lifecycle",
+    "Sets MTL_LCORES to 3 CPUs of the process with lcores NULL, verifying that the "
+    "schedulers run on these CPUs only and that a scheduler past them gets no lcore.");
+MTL_NEEDS(NoCtxTest, init_mode_mtl_lcores_env_gives_the_sch_lcores, "vf_pair");
+TEST_F(NoCtxTest, init_mode_mtl_lcores_env_gives_the_sch_lcores) {
+  MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_P);
+#ifdef WINDOWSENV
+  GTEST_SKIP() << "reads the CPU of a scheduler with sched_getcpu()";
+#else
+  cpu_set_t affinity;
+  ASSERT_EQ(sched_getaffinity(0, sizeof(affinity), &affinity), 0);
+  if (CPU_COUNT(&affinity) < 5)
+    GTEST_SKIP() << "needs 5 CPUs: the main lcore, 3 in MTL_LCORES and 1 out of it";
+  std::vector<int> cpus;
+  for (int c = CPU_SETSIZE - 1; c >= 0 && cpus.size() < 3; c--)
+    if (CPU_ISSET(c, &affinity) && c != static_cast<int>(ctx->para.main_lcore))
+      cpus.push_back(c);
+  const std::string list = std::to_string(cpus[0]) + "," + std::to_string(cpus[1]) + "," +
+                           std::to_string(cpus[2]);
+  ASSERT_EQ(setenv("MTL_LCORES", list.c_str(), 1), 0);
+  struct EnvGuard {
+    ~EnvGuard() {
+      unsetenv("MTL_LCORES");
+    }
+  } env_guard;
+
+  setCompactQueues(ctx);
+  ctx->para.lcores = nullptr;
+  ctx->para.flags &= ~(MTL_FLAG_TASKLET_THREAD | MTL_FLAG_CNI_TASKLET);
+  ctx->para.flags |= MTL_FLAG_ALLOW_ACROSS_NUMA_CORE;
+  initDefaultContext();
+  if (HasFatalFailure()) return;
+  ASSERT_GE(mtl_start(ctx->handle), 0);
+  struct mtl_var_info var = {};
+  ASSERT_EQ(mtl_get_var_info(ctx->handle, &var), 0);
+  const int free_lcores = static_cast<int>(cpus.size()) - var.lcore_cnt;
+  ASSERT_GE(free_lcores, 1) << "MTL took each lcore of MTL_LCORES " << list;
+
+  struct CpuProbe {
+    std::atomic<int> cpu{-1};
+  };
+  struct mtl_sch_ops sch_ops = {};
+  sch_ops.name = "mtl_lcores";
+  sch_ops.nb_tasklets = 1;
+  struct mtl_tasklet_ops t_ops = {};
+  t_ops.name = "cpu_probe";
+  t_ops.handler = [](void* priv) {
+    static_cast<CpuProbe*>(priv)->cpu.store(sched_getcpu(), std::memory_order_release);
+    return MTL_TASKLET_ALL_DONE;
+  };
+  /* destroyed in reverse: the tasklets, then the schedulers, then the probes */
+  std::vector<std::unique_ptr<CpuProbe>> probes;
+  std::vector<mtl_test::ScopedSch> schs;
+  std::vector<mtl_test::ScopedTasklet> tasklets;
+  std::vector<int> start_ret;
+  schs.reserve(static_cast<size_t>(free_lcores) + 1);
+  for (int i = 0; i <= free_lcores; i++) {
+    schs.emplace_back(mtl_sch_create(ctx->handle, &sch_ops));
+    ASSERT_TRUE(schs.back());
+    probes.push_back(std::make_unique<CpuProbe>());
+    t_ops.priv = probes.back().get();
+    tasklets.emplace_back(mtl_sch_register_tasklet(schs.back().get(), &t_ops));
+    ASSERT_TRUE(tasklets.back());
+    start_ret.push_back(schs.back().start());
+  }
+  EXPECT_LT(start_ret.back(), 0) << "a scheduler got an lcore that is not in " << list;
+  start_ret.pop_back();
+  for (int ret : start_ret) EXPECT_GE(ret, 0);
+
+  EXPECT_TRUE(mtl_test::wait_until(
+      [&]() {
+        for (size_t i = 0; i < start_ret.size(); i++)
+          if (probes[i]->cpu.load(std::memory_order_acquire) < 0) return false;
+        return true;
+      },
+      2000));
+  std::set<int> ran_on;
+  for (size_t i = 0; i < start_ret.size(); i++)
+    ran_on.insert(probes[i]->cpu.load(std::memory_order_acquire));
+  EXPECT_EQ(ran_on.size(), start_ret.size()) << "two schedulers share a CPU";
+  for (int cpu : ran_on)
+    EXPECT_NE(std::find(cpus.begin(), cpus.end(), cpu), cpus.end())
+        << "a scheduler runs on CPU " << cpu << ", not in " << list;
+#endif
 }
