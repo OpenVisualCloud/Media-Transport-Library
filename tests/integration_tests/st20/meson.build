@@ -9,6 +9,7 @@ st20_sources = files(
     'st20_ext_frame.cpp',
     'st20_fps.cpp',
     'st20_linesize_digest.cpp',
+    'st20_matrix.cpp',
     'st20_meta.cpp',
     'st20_create.cpp',
     'st20_uframe.cpp',
