@@ -11,8 +11,8 @@
 # two PFs to vfio-pci and passes them. Else it gives each PF 2 VFs with
 # mtl_nicctl.sh if it has none, and passes the VFs as A0,B0,A1,B1. KahawaiTest
 # --nic selects the cases, gives each case its setup, and runs it
-# (tests/integration_tests/harness/cards.hpp). At the end the PFs go back to
-# ice, and the VFs that this script made go away; the next VF run makes VFs
+# (tests/integration_tests/harness/cards.hpp). It leaves the PFs and the VFs as
+# they are: task cleanup, before and after each CI job, binds the PFs to ice
 # again. MTL_NIC_LABEL can give the card.
 #
 # Exit status: that of KahawaiTest; 2 when the host has no such card, 3 on a
@@ -47,33 +47,6 @@ nicctl() {
 	return "${rc}"
 }
 
-# The PFs that this card's runs bound to vfio-pci, until they are on ice again. The
-# EXIT trap does not run after a SIGKILL (a cancelled job), so each run reads it first.
-bound_file=/run/mtl-gtest-pfs-${card%_pf}
-
-created=() bound=()
-# shellcheck disable=SC2317,SC2329 # the EXIT trap calls it
-restore() {
-	local pf left=()
-	for pf in "${created[@]}"; do
-		echo "Removing the VFs of ${pf}"
-		nicctl disable_vf "${pf}" >/dev/null || echo "Warning: disable_vf ${pf} failed"
-	done
-	for pf in "${bound[@]}"; do
-		echo "Binding ${pf} to ice again"
-		nicctl bind_kernel "${pf}" >/dev/null || { echo "Warning: bind_kernel ${pf} failed" && left+=("${pf}"); }
-	done
-	if [ "${#left[@]}" -gt 0 ]; then printf '%s\n' "${left[@]}" >"${bound_file}"; else rm -f "${bound_file}"; fi
-}
-trap restore EXIT
-
-if [ -s "${bound_file}" ]; then
-	mapfile -t bound <"${bound_file}"
-	echo "An earlier run left ${bound[*]} on vfio-pci"
-	restore
-	bound=()
-fi
-
 vfs_of() { # the vfio-pci VFs of a PF
 	local vf
 	for vf in "/sys/bus/pci/devices/$1"/virtfn*; do
@@ -105,8 +78,6 @@ if grep -q -E $'\tpf_pair\trun[\t, ]' <<<"${plan}"; then
 	for pf in "${a}" "${b}"; do
 		[ ! -e "/sys/bus/pci/devices/${pf}/virtfn0" ] || nicctl disable_vf "${pf}" >/dev/null
 		echo "Binding ${pf} to vfio-pci"
-		bound+=("${pf}")
-		echo "${pf}" >>"${bound_file}"
 		nicctl bind_pmd "${pf}" >/dev/null || { echo "Error: bind_pmd ${pf} failed" && exit 3; }
 	done
 	ports=${a},${b}
@@ -128,7 +99,6 @@ if [ -z "${ports}" ]; then
 	read -r a b <<<"${pairs[0]}"
 	for pf in "${a}" "${b}"; do
 		echo "Creating 2 trusted VFs on ${pf}"
-		created+=("${pf}")
 		nicctl create_tvf "${pf}" 2 >/dev/null || { echo "Error: create_tvf ${pf} failed" && exit 3; }
 	done
 	mapfile -t va < <(vfs_of "${a}")
@@ -138,6 +108,4 @@ fi
 
 echo "Runner: $(uname -a)"
 echo "Card ${card}: PF ${a} and PF ${b}, ports ${ports}"
-rc=0
-"${kahawai}" --nic="${card}" --port_list="${ports}" "$@" || rc=$?
-exit "${rc}"
+exec "${kahawai}" --nic="${card}" --port_list="${ports}" "$@"

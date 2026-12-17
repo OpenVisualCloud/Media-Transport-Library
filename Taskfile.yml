@@ -24,11 +24,14 @@ tasks:
     silent: true
 
   cleanup:
-    desc: Kill stale test processes, release isolated CPUs and undo perf-compare's units and L3 partitions on this host
+    desc: Kill stale test processes, bind the PFs on vfio-pci to their kernel driver, release isolated CPUs and undo perf-compare's units and L3 partitions on this host
     cmds:
       - sudo killall -SIGKILL gtest.sh KahawaiTest ffmpeg gst-launch-1.0 RxTxApp RxTxApp_main || true
       - sudo killall -SIGINT pytest MtlManager phc2sys ptp4l netsniff-ng || true
+      # The suite runs as "python -m pytest"; [-] keeps pkill off its own command line.
+      - sudo pkill -INT -f '[-]m pytest' || true
       - sleep 2
+      - sudo bash {{.CI_SCRIPTS}}/host/kernel-pfs.sh
       - sudo {{.TASKFILE_DIR}}/tests/tools/isolate/isolate.sh --sweep
       # a warning only: a sweep that fails must not fail the jobs of other workflows
       - bash {{.CI_SCRIPTS}}/pytest/perf-compare.sh sweep || echo "::warning::Sweeping perf-compare's units and L3 groups failed"
