@@ -4,6 +4,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include <mutex>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -26,6 +30,40 @@ static constexpr int kSt30RateMinDeltaFrames = 100;
 static constexpr int kSt30RateMinWindowMs = 1500;
 static constexpr int kSt30PhaseTargetFrames = 50;
 static constexpr int kSt30PhaseTimeoutMs = 6000;
+
+struct St30LogCapture {
+  static St30LogCapture* active;
+  std::mutex mtx;
+  std::string group;
+  int joins = 0;
+  int leaves = 0;
+  int without_flow = 0;
+
+  St30LogCapture() {
+    active = this;
+    mtl_set_log_printer(print);
+  }
+  ~St30LogCapture() {
+    mtl_set_log_printer(nullptr);
+    active = nullptr;
+  }
+
+  static void print(enum mtl_log_level /*level*/, const char* format, ...) {
+    char line[512];
+    va_list args;
+    va_start(args, format);
+    (void)vsnprintf(line, sizeof(line), format, args);
+    va_end(args);
+    auto* self = active;
+    if (!self) return;
+    std::lock_guard<std::mutex> lock(self->mtx);
+    const std::string text(line);
+    if (text.find("rxq get without flow") != std::string::npos) self->without_flow++;
+    if (text.find("join group " + self->group) != std::string::npos) self->joins++;
+    if (text.find("leave group " + self->group) != std::string::npos) self->leaves++;
+  }
+};
+St30LogCapture* St30LogCapture::active = nullptr;
 
 static void put_st30_rx_framebuff(st30_rx_handle handle, void* frame) {
   (void)st30_rx_put_framebuff(handle, frame);
@@ -943,6 +981,42 @@ TEST(St30_rx, put_framebuff_returns_success) {
       kSt30PhaseTimeoutMs));
   EXPECT_GE(mtl_guard.stop(), 0);
   EXPECT_EQ(rx_state.result.load(std::memory_order_relaxed), 0);
+}
+
+MTL_MARK(St30_rx, data_path_only_skips_multicast, "st30_rx", "ST30_BASE,DATA_PATH_ONLY",
+         "lifecycle,api_contract",
+         "Create a multicast ST30 RX with DATA_PATH_ONLY and verify no multicast join "
+         "or leave occurs.");
+TEST(St30_rx, data_path_only_skips_multicast) {
+  auto ctx = st_test_ctx();
+  MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_R);
+  const enum mtl_log_level old_level = mtl_get_log_level(ctx->handle);
+  ASSERT_EQ(mtl_set_log_level(ctx->handle, MTL_LOG_LEVEL_INFO), 0);
+  St30LogCapture logs;
+  logs.group = "239.77.30.1";
+  auto rx_ctx = mtl_test::make_context(ctx, 0, 3);
+  struct st30_rx_ops ops;
+  st30_rx_ops_init(rx_ctx.get(), &ops, {}, /*loopback=*/true, ST30_TEST_UDP_PORT + 88, 0,
+                   "st30_data_path_only");
+  const uint8_t group[MTL_IP_ADDR_LEN] = {239, 77, 30, 1};
+  memcpy(ops.ip_addr[MTL_SESSION_PORT_P], group, MTL_IP_ADDR_LEN);
+  ops.flags |= ST30_RX_FLAG_DATA_PATH_ONLY;
+
+  ScopedSt30Rx rx(st30_rx_create(ctx->handle, &ops));
+  ASSERT_TRUE(static_cast<bool>(rx));
+  struct st_queue_meta meta = {};
+  EXPECT_EQ(st30_rx_get_queue_meta(rx.get(), &meta), 0);
+  EXPECT_EQ(meta.num_port, 1);
+  rx.reset();
+
+  {
+    /* mtl_set_log_level() logs through the printer, which takes this lock */
+    std::lock_guard<std::mutex> lock(logs.mtx);
+    EXPECT_EQ(logs.without_flow, 1);
+    EXPECT_EQ(logs.joins, 0);
+    EXPECT_EQ(logs.leaves, 0);
+  }
+  EXPECT_EQ(mtl_set_log_level(ctx->handle, old_level), 0);
 }
 
 MTL_MARK(St30_rx, create_expect_fail_framebuff_size, "st30_tx,st30_rx",
