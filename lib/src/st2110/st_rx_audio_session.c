@@ -277,7 +277,7 @@ static int rx_audio_session_open_frame(struct st_rx_audio_session_impl* s,
    * the redundancy filter can force-accept a packet from behind the floor. */
   int64_t ticks = s->rtp_ticks_per_frame ? s->rtp_ticks_per_frame : 1;
   uint32_t grid_base = (uint32_t)(s->tmstamp + 1);
-  int32_t delta = (int32_t)(tmstamp - grid_base);
+  int32_t delta = mt_seq32_diff(tmstamp, grid_base);
   int64_t frames = delta / ticks - (delta % ticks < 0); /* floor, not truncate */
   uint32_t base = grid_base + (uint32_t)(frames * ticks);
 
