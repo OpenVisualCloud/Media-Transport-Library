@@ -221,6 +221,17 @@ tasks:
     cmds:
       - bash {{.CI_SCRIPTS}}/pytest/pytest-run.sh {{.CLI_ARGS}}
 
+  # nmos-unit of cicd-pr-check.yml, against the MTL of the build job. cpprest-lts
+  # and nmos-cpp go to .local_install/nmos, which the job caches.
+  ci:nmos-unit:
+    desc: Build and run the NMOS unit tests, then build the component with its app
+    env:
+      MTL_INSTALL_PREFIX: '{{.TASKFILE_DIR}}/.local_install/mtl'
+    cmds:
+      - script/mtl_install_dependencies.sh nmos
+      - script/mtl_build_nmos.sh unit
+      - script/mtl_build_nmos.sh -n
+
   ci:perf-compare:
     desc: Run a step of perf-compare.yml (refs, build, sync, sweep or clean)
     cmds:

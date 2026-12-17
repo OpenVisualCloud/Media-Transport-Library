@@ -317,6 +317,37 @@ hardening: &hardening
   - .github/scripts/ci/scan/hardening-tools.sh
   - .github/scripts/ci/scan/tools.env
 
+# cicd-pr-check.yml, nmos-unit. mtl_build_nmos.sh unit builds the unit tests of
+# the NMOS component against the MTL headers of the build artifact, and before
+# that cpprest-lts and nmos-cpp at the commits of ecosystem/nmos/versions.env
+# with their patches, unless the cache of main has them; then the component and
+# its app against that MTL. The headers are those that the component includes.
+# It needs the build job, so build_workflow holds it.
+nmos: &nmos
+  - .github/path_filters.yml
+  - .github/workflows/cicd-pr-check.yml
+  - Taskfile.yml
+  - VERSION
+  - versions.env
+  - ecosystem/nmos/versions.env
+  - 'patches/cpprestsdk/**'
+  - 'patches/nmos-cpp/**'
+  - script/mtl_build_nmos.sh
+  - script/mtl_install_dependencies.sh
+  - script/mtl_common.sh
+  - include/mtl_api.h
+  - include/st_api.h
+  - include/st20_api.h
+  - include/st30_api.h
+  - include/st_pipeline_api.h
+  - include/st30_pipeline_api.h
+  - ecosystem/nmos/meson.build
+  - ecosystem/nmos/meson_options.txt
+  - 'ecosystem/nmos/include/**'
+  - 'ecosystem/nmos/src/**'
+  - 'ecosystem/nmos/app/**'
+  - 'ecosystem/nmos/tests/unit/**'
+
 # cicd-pr-check.yml, build: the artifacts, and each filter of a job that needs
 # them. A test-only change also runs the build job: all of its caches hit, and
 # it restores a cache that GitHub evicted, which a skipped build cannot do.
@@ -327,6 +358,7 @@ build_workflow:
   - *smoke_tests
   - *clang_tidy
   - *hardening
+  - *nmos
 
 # cicd-pr-check.yml, unit-tests. It builds DPDK, then runs ./build.sh unit,
 # which builds only the root meson project, and mtl_build_ffmpeg_plugin.sh unit,

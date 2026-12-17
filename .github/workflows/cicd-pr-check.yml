@@ -61,6 +61,7 @@ jobs:
       clang_tidy: ${{ github.repository == 'OpenVisualCloud/Media-Transport-Library' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && steps.filter.outputs.clang_tidy == 'true')) }}
       cargo_audit: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.cargo_audit == 'true' }}
       bandit: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.bandit == 'true' }}
+      nmos: ${{ github.repository == 'OpenVisualCloud/Media-Transport-Library' && (github.event_name == 'workflow_dispatch' || steps.filter.outputs.nmos == 'true') }}
       # clang-tidy needs the DPDK of this commit. When a cache of main has it,
       # clang-tidy starts at once; when not, it needs the build job and its
       # artifact.
@@ -755,6 +756,60 @@ jobs:
       - name: Check that Bandit scanned every file
         run: task ci:bandit-skipped
 
+  # ── NMOS component: its unit tests ──
+  # The release build of the unit tests, against the MTL headers of the build
+  # job, then a build of the component with its app against libmtl of that job.
+  # They need no NIC and no hugepages. cpprest-lts and nmos-cpp come from a cache
+  # of main, keyed on the files that select and build them; on a miss the job
+  # builds them.
+  nmos-unit:
+    needs: [changes, build]
+    # !cancelled(), as for run-gtest-tests.
+    if: ${{ !cancelled() && needs.changes.outputs.nmos == 'true' && needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    # apt 1 min, a build of cpprest-lts and nmos-cpp 4 min on a cache miss, the unit
+    # tests 20 s and the component 30 s, on 4 CPUs
+    timeout-minutes: 20
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+
+      - name: Install Task
+        uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3.0.0
+        with:
+          repo-token: ${{ github.token }}
+
+      - name: Download the build of this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mtl-build
+
+      - name: Unpack the build
+        run: task ci:unpack-build
+
+      - name: 'stash: Restore the nmos-cpp cache'
+        id: nmos-deps
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: nmos-deps-ubuntu-24.04-${{ hashFiles('ecosystem/nmos/versions.env', 'patches/cpprestsdk/**', 'patches/nmos-cpp/**', 'script/mtl_build_nmos.sh', 'script/mtl_install_dependencies.sh', 'script/mtl_common.sh') }}
+          path: .local_install/nmos
+
+      - name: Build and run the unit tests, build the app
+        run: task ci:nmos-unit
+
+      # Main only, as the caches of the build job.
+      - name: 'stash: Save the nmos-cpp cache'
+        if: success() && github.ref == 'refs/heads/main' && steps.nmos-deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.nmos-deps.outputs.cache-primary-key }}
+          path: .local_install/nmos
+
   ci-result:
     name: ci-result
     needs:
@@ -774,6 +829,7 @@ jobs:
       - hardening-scan
       - cargo-audit
       - bandit
+      - nmos-unit
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -797,6 +853,7 @@ jobs:
             (needs.changes.outputs.hardening != 'true' || needs.hardening-scan.result == 'success') &&
             (needs.changes.outputs.cargo_audit != 'true' || needs.cargo-audit.result == 'success') &&
             (needs.changes.outputs.bandit != 'true' || needs.bandit.result == 'success') &&
+            (needs.changes.outputs.nmos != 'true' || needs.nmos-unit.result == 'success') &&
             (needs.changes.outputs.clang_tidy != 'true' ||
               needs.clang-tidy.result == 'success' ||
               needs.clang-tidy-after-build.result == 'success')
@@ -821,6 +878,7 @@ jobs:
             (needs.changes.outputs.hardening == 'true' && needs.hardening-scan.result != 'success') ||
             (needs.changes.outputs.cargo_audit == 'true' && needs.cargo-audit.result != 'success') ||
             (needs.changes.outputs.bandit == 'true' && needs.bandit.result != 'success') ||
+            (needs.changes.outputs.nmos == 'true' && needs.nmos-unit.result != 'success') ||
             (needs.changes.outputs.clang_tidy == 'true' &&
               needs.clang-tidy.result != 'success' &&
               needs.clang-tidy-after-build.result != 'success')

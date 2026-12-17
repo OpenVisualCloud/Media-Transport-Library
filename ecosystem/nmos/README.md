@@ -58,7 +58,10 @@ component and installs these files:
 - `share/doc/mtl_nmos/third-party-programs.txt`.
 
 `mtl_build_nmos.sh unit` builds and runs the unit tests, and `--help` gives the
-other options. The meson options of `ecosystem/nmos` are:
+other options. The `nmos-unit` job of `cicd-pr-check.yml` runs `task
+ci:nmos-unit` on each pull request that matches the `nmos` path filter: the
+unit tests, then a build of the component and its app. The meson options of
+`ecosystem/nmos` are:
 
 | Option | Default | Use |
 |---|---|---|
