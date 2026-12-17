@@ -5,6 +5,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -53,6 +54,16 @@ struct St22pContext : public tests_context {
   std::atomic<int> first_field_cnt{0};
   std::atomic<int> second_field_cnt{0};
   std::atomic<int> interlace_meta_fail_cnt{0};
+  /* First incomplete codestream retained for post-run contract checks. */
+  bool expect_incomplete = false;
+  std::mutex incomplete_mtx;
+  size_t incomplete_data_size = 0;
+  size_t incomplete_total_size = 0;
+  uint32_t incomplete_pkts_recv = 0;
+  enum st_frame_status incomplete_status = ST_FRAME_STATUS_COMPLETE;
+  uint32_t incomplete_rtp_timestamp = 0;
+  std::vector<uint8_t> incomplete_payload;
+  uint8_t tx_prefix[ST22_TEST_SHA_HIST_NUM][SHA256_DIGEST_LENGTH] = {};
 };
 
 struct St22pContextDeleter {
@@ -154,6 +165,7 @@ struct St22pDigestScenario {
   bool block_get = false;
   bool codec_block_get = false;
   bool derive = false;
+  bool receive_incomplete = false;
 };
 
 constexpr uint32_t kSt22SizeTagMagic = 0x53543232U;
@@ -892,12 +904,26 @@ static void test_st22p_rx_frame_thread(St22pContext* s) {
 
     auto* in_use = static_cast<std::atomic<bool>*>(frame->opaque);
 
-    if (frame->data_size != s->frame_size || frame->buffer_size < s->frame_size ||
-        frame->width != s->width || frame->height != s->height || frame->fmt != s->fmt ||
-        frame->timestamp == 0) {
+    if (!(s->expect_incomplete && frame->status == ST_FRAME_STATUS_CORRUPTED) &&
+        (frame->data_size != s->frame_size || frame->buffer_size < s->frame_size ||
+         frame->width != s->width || frame->height != s->height || frame->fmt != s->fmt ||
+         frame->timestamp == 0)) {
       atomic_inc(s->incomplete_frame_cnt);
     }
     dbg("%s(%d), timestamp %" PRIu64 "\n", __func__, s->idx, frame->timestamp);
+
+    if (s->expect_incomplete && frame->status == ST_FRAME_STATUS_CORRUPTED) {
+      std::lock_guard<std::mutex> lock(s->incomplete_mtx);
+      if (s->incomplete_data_size == 0) {
+        s->incomplete_data_size = frame->data_size;
+        s->incomplete_total_size = s->frame_size;
+        s->incomplete_pkts_recv = frame->pkts_recv[MTL_SESSION_PORT_P];
+        s->incomplete_status = frame->status;
+        s->incomplete_rtp_timestamp = frame->rtp_timestamp;
+        const auto* bytes = static_cast<const uint8_t*>(frame->addr[0]);
+        s->incomplete_payload.assign(bytes, bytes + frame->data_size);
+      }
+    }
 
     if (s->user_timestamp && !s->user_pacing) {
       if (s->pre_timestamp && ((uint32_t)frame->timestamp - s->pre_timestamp) > 4) {
@@ -918,17 +944,20 @@ static void test_st22p_rx_frame_thread(St22pContext* s) {
       }
     }
 
-    unsigned char* sha =
-        (unsigned char*)frame->addr[0] + frame->data_size - SHA256_DIGEST_LENGTH;
-    bool matched = false;
-    for (int i = 0; i < ST22_TEST_SHA_HIST_NUM; i++) {
+    unsigned char* sha = nullptr;
+    if (frame->data_size >= SHA256_DIGEST_LENGTH) {
+      sha = static_cast<unsigned char*>(frame->addr[0]) + frame->data_size -
+            SHA256_DIGEST_LENGTH;
+    }
+    bool matched = s->expect_incomplete && frame->status == ST_FRAME_STATUS_CORRUPTED;
+    for (int i = 0; sha && i < ST22_TEST_SHA_HIST_NUM; i++) {
       if (!memcmp(sha, s->shas[i], SHA256_DIGEST_LENGTH)) {
         s->matched_tx0.fetch_add(1, std::memory_order_relaxed);
         matched = true;
         break;
       }
     }
-    if (!matched && s->check_dual_sha) {
+    if (!matched && s->check_dual_sha && sha) {
       for (int i = 0; i < ST22_TEST_SHA_HIST_NUM; i++) {
         if (!memcmp(sha, s->alt_shas[i], SHA256_DIGEST_LENGTH)) {
           s->matched_tx1.fetch_add(1, std::memory_order_relaxed);
@@ -937,7 +966,7 @@ static void test_st22p_rx_frame_thread(St22pContext* s) {
         }
       }
     }
-    if (!matched) {
+    if (!matched && sha) {
       test_sha_dump("st22p_rx_error_sha", sha);
       atomic_inc(s->sha_fail_cnt);
     }
@@ -959,7 +988,9 @@ static void st22p_rx_digest_test(const St22pDigestScenario& sc) {
   if (sc.tx_ext || sc.rx_ext) MTL_TEST_REQUIRE_IOVA_VA(ctx);
   uint64_t tx_bps = 0;
   for (const auto& s : sc.streams) {
-    const size_t frame = st_frame_size(s.fmt, s.width, s.height, sc.interlace);
+    const size_t frame = sc.derive
+                             ? static_cast<size_t>(s.width) * s.height
+                             : st_frame_size(s.fmt, s.width, s.height, sc.interlace);
     tx_bps += mtl_test::codestream_bps(frame / s.compress_ratio, s.fps);
   }
   MTL_TEST_REQUIRE_LINK_BPS(tx_bps);
@@ -1016,7 +1047,7 @@ static void st22p_rx_digest_test(const St22pDigestScenario& sc) {
     if (sc.vsync) ops_tx.flags |= ST22P_TX_FLAG_ENABLE_VSYNC;
     if (sc.tx_ext) ops_tx.flags |= ST22P_TX_FLAG_EXT_FRAME;
     if (sc.rtcp) {
-      ops_tx.flags |= ST22P_TX_FLAG_ENABLE_RTCP;
+      if (!sc.receive_incomplete) ops_tx.flags |= ST22P_TX_FLAG_ENABLE_RTCP;
       ops_tx.rtcp.buffer_size = 512;
     }
 
@@ -1043,6 +1074,14 @@ static void st22p_rx_digest_test(const St22pDigestScenario& sc) {
     }
 
     populate_st22p_tx_sha(s.ctx.get(), s.handle.get(), sc.tx_ext);
+    if (sc.receive_incomplete) {
+      for (int fb = 0; fb < ST22_TEST_SHA_HIST_NUM; fb++) {
+        const auto* bytes =
+            static_cast<const uint8_t*>(st22p_tx_get_fb_addr(s.handle.get(), fb));
+        ASSERT_NE(bytes, nullptr);
+        memcpy(s.ctx->tx_prefix[fb], bytes, SHA256_DIGEST_LENGTH);
+      }
+    }
     if (::testing::Test::HasFatalFailure()) return;
 
     set_handle(s.ctx.get(), s.handle.get());
@@ -1072,6 +1111,7 @@ static void st22p_rx_digest_test(const St22pDigestScenario& sc) {
     s.ctx->user_timestamp = sc.user_timestamp;
     s.ctx->block_get = sc.block_get;
     s.ctx->expect_interlaced = sc.interlace;
+    s.ctx->expect_incomplete = sc.receive_incomplete;
     memcpy(s.ctx->shas, tx[i].ctx->shas,
            static_cast<size_t>(ST22_TEST_SHA_HIST_NUM) * SHA256_DIGEST_LENGTH);
 
@@ -1101,6 +1141,7 @@ static void st22p_rx_digest_test(const St22pDigestScenario& sc) {
       ops_rx.flags |= ST22P_RX_FLAG_EXT_FRAME;
       ops_rx.query_ext_frame = test_st22p_rx_query_ext_frame;
     }
+    if (sc.receive_incomplete) ops_rx.flags |= ST22P_RX_FLAG_RECEIVE_INCOMPLETE_FRAME;
     if (sc.rtcp) {
       ops_rx.flags |= ST22P_RX_FLAG_ENABLE_RTCP | ST22P_RX_FLAG_SIMULATE_PKT_LOSS;
       ops_rx.rtcp.nack_interval_us = 100;
@@ -1186,6 +1227,26 @@ static void st22p_rx_digest_test(const St22pDigestScenario& sc) {
       const double tol = (sc.fail_interval || sc.timeout_interval) ? 0.5 : 0.1;
       EXPECT_NEAR(win.rx_fps[i], expect_framerate_rx[i], expect_framerate_rx[i] * tol);
     }
+  }
+  if (sc.receive_incomplete) {
+    ASSERT_EQ(sessions, 1u);
+    auto& rx_ctx = rx[0].ctx;
+    std::lock_guard<std::mutex> lock(rx_ctx->incomplete_mtx);
+    ASSERT_GT(rx_ctx->incomplete_data_size, 0u);
+    EXPECT_LT(rx_ctx->incomplete_data_size, rx_ctx->incomplete_total_size);
+    EXPECT_EQ(rx_ctx->incomplete_status, ST_FRAME_STATUS_CORRUPTED);
+    const auto& payload = rx_ctx->incomplete_payload;
+    ASSERT_GE(payload.size(), SHA256_DIGEST_LENGTH);
+    const std::vector<uint8_t> zero(SHA256_DIGEST_LENGTH, 0);
+    const bool zero_gap = std::equal(zero.begin(), zero.end(), payload.begin());
+    bool source_prefix = false;
+    for (int fb = 0; fb < ST22_TEST_SHA_HIST_NUM; fb++) {
+      if (memcmp(payload.data(), tx[0].ctx->tx_prefix[fb], SHA256_DIGEST_LENGTH) == 0)
+        source_prefix = true;
+    }
+    EXPECT_TRUE(zero_gap || source_prefix);
+    EXPECT_GT(rx_ctx->incomplete_pkts_recv, 0u);
+    EXPECT_NE(rx_ctx->incomplete_rtp_timestamp, 0u);
   }
   if (sc.rand_ratio > 0) {
     std::lock_guard<std::mutex> lk(g_rand_size_tracker.mtx);
@@ -1359,6 +1420,24 @@ TEST(St22p, digest_st22_s2_ext) {
   sc.tx_ext = true;
   sc.rx_ext = true;
   sc.codec_block_get = true;
+  st22p_rx_digest_test(sc);
+}
+
+MTL_MARK(St22p, receive_incomplete_derive, "st22p_tx,st22p_rx",
+         "ST22P_BASE,DERIVE,RECEIVE_INCOMPLETE_FRAME", "integrity,stats,api_contract",
+         "Deliver a truncated ST22p codestream with CORRUPTED status and verify its "
+         "length and received content.");
+TEST(St22p, receive_incomplete_derive) {
+  St22pDigestScenario sc;
+  sc.streams = {
+      {ST_FPS_P59_94, 1920, 1080, ST_FRAME_FMT_JPEGXS_CODESTREAM, ST22_CODEC_JPEGXS, 5},
+  };
+  sc.derive = true;
+  sc.receive_incomplete = true;
+  sc.rtcp = true;
+  sc.rtcp_loss = 0.1f;
+  sc.rtcp_burst = 4;
+  sc.check_fps = false;
   st22p_rx_digest_test(sc);
 }
 
