@@ -42,6 +42,10 @@ int ut30_init(void);
 ut30_test_ctx* ut30_ctx_create(int num_port);
 void ut30_ctx_destroy(ut30_test_ctx* ctx);
 
+/* Switch to ST30_TYPE_RTP_LEVEL with the production RTP ring, so the `_via_wrapper`
+ * feeder reaches rx_audio_session_handle_rtp_pkt(); ut30_ctx_destroy() frees the ring. */
+int ut30_ctx_enable_rtp(ut30_test_ctx* ctx);
+
 /* Feed one RFC 3550 audio packet directly to the per-packet handler.
  * Returns the production handler's return code (0 = accepted, < 0 = error
  * reason; e.g. -EIO for redundancy filtering). */
@@ -192,8 +196,7 @@ void ut30_invoke_rx_audio_session_stat(ut30_test_ctx* ctx);
 void* ut30_detach_frames(ut30_test_ctx* ctx);
 void ut30_reattach_frames(ut30_test_ctx* ctx, void* frames);
 
-/* Directly bump the slot-get-frame-fail counter (the RTP rtps_ring-full
- * path bumps this; the harness does not yet drive packets through it). */
+/* Directly bump the slot-get-frame-fail counter, as the RTP ring-full path does. */
 void ut30_bump_slot_get_frame_fail(ut30_test_ctx* ctx, uint64_t n);
 
 /* rx_audio_ops_check() on valid two-port frame-level ops with the IPs of `src`. */

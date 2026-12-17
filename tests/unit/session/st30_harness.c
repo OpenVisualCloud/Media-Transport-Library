@@ -188,8 +188,22 @@ ut30_test_ctx* ut30_ctx_create(int num_port) {
 
 void ut30_ctx_destroy(ut30_test_ctx* ctx) {
   if (!ctx) return;
+  rx_audio_session_free_rtps(&ctx->session);
   free(ctx->bitmap_storage);
   free(ctx);
+}
+
+static int ut30_notify_rtp_ready(void* priv) {
+  (void)priv;
+  return 0;
+}
+
+int ut30_ctx_enable_rtp(ut30_test_ctx* ctx) {
+  struct st_rx_audio_session_impl* s = &ctx->session;
+  s->ops.type = ST30_TYPE_RTP_LEVEL;
+  s->ops.rtp_ring_size = 128;
+  s->ops.notify_rtp_ready = ut30_notify_rtp_ready;
+  return rx_audio_session_alloc_rtps(&ctx->mgr, s);
 }
 
 /* ── mbuf builder ─────────────────────────────────────────────────────── */

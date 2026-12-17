@@ -2,11 +2,11 @@
  * Copyright(c) 2025 Intel Corporation
  *
  * Sequence-id and bitmap edge cases:
- * 32-bit seq wrap, packet index outside the bitmap, intra-frame ordering,
- * cross-port interleaving to fill a frame.
+ * 32-bit seq wrap (16-bit for ST 2110-22), packet index outside the bitmap,
+ * intra-frame ordering, cross-port interleaving to fill a frame.
  *
  * Build: meson setup build_unit -Denable_unit_tests=true && ninja -C build_unit
- * Run:   ./build_unit/tests/unit/UnitTest --gtest_filter='St20RxBitmapTest.*'
+ * Run:   ./build_unit/tests/unit/UnitTest --gtest_filter='St2*RxBitmapTest.*'
  */
 
 #include <gtest/gtest.h>
@@ -14,6 +14,25 @@
 #include "session/st20/st20_rx_test_base.h"
 
 class St20RxBitmapTest : public St20RxBaseTest {};
+
+/* ST 2110-22 has no extended seq, so a frame's packet index wraps at 16 bits. */
+class St22RxBitmapTest : public St20RxBaseTest {
+ protected:
+  static constexpr size_t kPayload = 1000;
+
+  int num_port() const override {
+    return 1;
+  }
+  void SetUp() override {
+    St20RxBaseTest::SetUp();
+    ASSERT_EQ(ut20_ctx_attach_st22(ctx_, false, 4096), 0);
+  }
+  void feed_st22(uint16_t seq, uint32_t pkt_counter, bool marker) {
+    uint8_t payload[kPayload] = {0};
+    ut20_feed_st22_pkt(ctx_, seq, 7000, pkt_counter, marker, payload, sizeof(payload),
+                       MTL_SESSION_PORT_P);
+  }
+};
 
 /* 32-bit seq_id wrap: base = 0xFFFFFFFF, next seq = 0 must take the wrap
  * branch (seq_id_u32 < seq_id_base_u32) and resolve to pkt_idx == 1. */
@@ -66,6 +85,40 @@ TEST_F(St20RxBitmapTest, ReorderAcrossWrapAccepted) {
   EXPECT_EQ(frames_received(), 1);
   EXPECT_EQ(idx_oo_bitmap(), 0u);
   EXPECT_EQ(redundant(), 0u);
+}
+
+/* RTP passthrough indexes its bitmap by the 32-bit seq too. */
+TEST_F(St20RxBitmapTest, RtpSeqIdWrapAround32) {
+  ut20_ctx_enable_rtp(ctx_);
+  ut20_feed_rtp_pkt(ctx_, 0, 0xFFFFFFFF, 1000, MTL_SESSION_PORT_P);
+  ut20_feed_rtp_pkt(ctx_, 1, 0x00000000, 1000, MTL_SESSION_PORT_P);
+
+  EXPECT_EQ(received(), 2u);
+  EXPECT_EQ(redundant(), 0u);
+  EXPECT_EQ(idx_oo_bitmap(), 0u);
+}
+
+/* ST 2110-22 RTP passthrough has no extended seq, so its index wraps at 16 bits. */
+TEST_F(St20RxBitmapTest, St22RtpSeqIdWrapAround16) {
+  ut20_ctx_enable_st22_rtp(ctx_);
+  ut20_feed_rtp_pkt(ctx_, 0, 0xFFFF, 1000, MTL_SESSION_PORT_P);
+  ut20_feed_rtp_pkt(ctx_, 1, 0x0000, 1000, MTL_SESSION_PORT_P);
+
+  EXPECT_EQ(received(), 2u);
+  EXPECT_EQ(redundant(), 0u);
+  EXPECT_EQ(idx_oo_bitmap(), 0u);
+}
+
+/* The seq wraps after the frame's second packet: seq 0 must take the wrap branch
+ * to pkt_idx 2, not fall out of the bitmap. */
+TEST_F(St22RxBitmapTest, Seq16WrapInsideFrameAssembles) {
+  feed_st22(65534, 0, false);
+  feed_st22(65535, 1, false);
+  feed_st22(0, 2, true);
+
+  EXPECT_EQ(idx_oo_bitmap(), 0u);
+  EXPECT_EQ(ut20_st22_frames_ready(ctx_), 1u);
+  EXPECT_EQ(ut20_st22_last_frame_size(ctx_), 3 * kPayload);
 }
 
 /* Packet index outside the bitmap range is rejected and counted in

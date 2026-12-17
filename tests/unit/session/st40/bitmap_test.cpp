@@ -146,3 +146,36 @@ TEST_F(St40RxBitmapTest, BitmapOffsetWrapsAtBaseSeq) {
   EXPECT_EQ(redundant(), 0u);
   EXPECT_EQ(unrecovered(), 0u);
 }
+
+/* P loses 65535 and 0 of a frame based at 65534: R's late 0 must still fill its hole. */
+TEST_F(St40RxBitmapTest, BitmapLateArrivalAfterSeqWrapFillsHole) {
+  constexpr uint32_t ts = 1000;
+
+  feed(65534, ts, false, MTL_SESSION_PORT_P);
+  feed(1, ts, true, MTL_SESSION_PORT_P);
+  feed(0, ts, false, MTL_SESSION_PORT_R);
+
+  EXPECT_EQ(received(), 3u);
+  EXPECT_EQ(unrecovered(), 1u) << "only 65535 is still missing";
+}
+
+/* The full ring refused the first packet after the ts wrap, so the session timestamp is
+ * still before the wrap: a late packet of that frame must still fill its hole. */
+TEST_F(St40RxBitmapTest, BitmapLateArrivalAfterRefusedWrapPacketFillsHole) {
+  constexpr uint32_t ts_n = 0xFFFFFF00;
+  constexpr uint32_t ts_n1 = 0x10;
+  uint16_t seq = 0;
+
+  {
+    ut40_drain_paused guard;
+    for (int i = 0; i < 4096 && enqueue_fail() == 0; i++)
+      feed(seq++, ts_n, false, MTL_SESSION_PORT_P);
+    feed(++seq, ts_n1, false, MTL_SESSION_PORT_P);
+  }
+  ut40_drain_ring();
+  ASSERT_EQ(enqueue_fail(), 2u);
+
+  uint64_t recv_before = received();
+  feed(seq - 1, ts_n1, false, MTL_SESSION_PORT_R);
+  EXPECT_EQ(received(), recv_before + 1);
+}

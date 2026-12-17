@@ -138,3 +138,21 @@ TEST_F(St40RxPrevWindowTest, PrevTimestampWindowAcrossTsWrap) {
   EXPECT_EQ(received(), recv_before + 1)
       << "prev_window match must work when prev_tmstamp wrapped via UINT32_MAX";
 }
+
+/* The previous frame sits at 0xFFFFFFFF and its seqs wrap: a late packet after the
+ * seq wrap fills its hole once. */
+TEST_F(St40RxPrevWindowTest, PrevWindowAtTimestampAllOnesAcrossSeqWrap) {
+  constexpr uint32_t ts_n = 0xFFFFFFFF;
+  constexpr uint32_t ts_n1 = 1000;
+
+  feed(65534, ts_n, false, MTL_SESSION_PORT_P);
+  feed(1, ts_n, false, MTL_SESSION_PORT_P);
+  feed(2, ts_n1, true, MTL_SESSION_PORT_P);
+
+  uint64_t recv_before = received();
+  feed(0, ts_n, false, MTL_SESSION_PORT_R);
+  feed(0, ts_n, false, MTL_SESSION_PORT_P);
+
+  EXPECT_EQ(received(), recv_before + 1);
+  EXPECT_EQ(redundant(), 1u);
+}

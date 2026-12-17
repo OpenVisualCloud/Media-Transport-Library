@@ -3,10 +3,10 @@
  *
  * Slot management:
  * slot allocation/reuse, frame-gone path, threshold bypass for past timestamps,
- * incomplete-frame and frame-completion accounting.
+ * incomplete-frame and frame-completion accounting, the empty-slot timestamp.
  *
  * Build: meson setup build_unit -Denable_unit_tests=true && ninja -C build_unit
- * Run:   ./build_unit/tests/unit/UnitTest --gtest_filter='St20RxSlotTest.*'
+ * Run:   ./build_unit/tests/unit/UnitTest --gtest_filter='St20RxSlot*'
  */
 
 #include <gtest/gtest.h>
@@ -176,4 +176,38 @@ TEST_F(St20RxSlotTest, SlotTimestampWrapAroundAdvance) {
   EXPECT_EQ(received() - recv_before, 2u)
       << "wrapped timestamp must allocate a new slot, not be dropped as past";
   EXPECT_EQ(frames_received() - frames_before, 1) << "the wrapped frame must complete";
+}
+
+/* Single port: slot_max 1, so one slot decides what is in the past. */
+class St20RxSlotSinglePortTest : public St20RxBaseTest {
+ protected:
+  int num_port() const override {
+    return 1;
+  }
+};
+
+/* An empty slot's 64-bit tmstamp is -1. RTP timestamp 0xFFFFFFFF, the last before
+ * the wrap, must not read as -1 in 32 bits: its frame is delivered, and a frame
+ * older than it is in the past. */
+TEST_F(St20RxSlotSinglePortTest, TimestampAllOnesIsNotTheEmptySlot) {
+  const uint32_t all_ones = 0xFFFFFFFF;
+
+  feed_full(all_ones, MTL_SESSION_PORT_P);
+  EXPECT_EQ(frames_received(), 1) << "the frame at 0xFFFFFFFF must be delivered";
+  EXPECT_EQ(redundant(), 0u) << "the frame's packets matched the empty slot";
+
+  feed(0, all_ones - 1000, MTL_SESSION_PORT_P);
+  EXPECT_EQ(no_slot(), 1u) << "a frame older than 0xFFFFFFFF must stay in the past";
+}
+
+/* RTP passthrough keeps two slots: the frame at 0xFFFFFFFF must take one, so a late
+ * packet of it still finds it after the next frame took the other. */
+TEST_F(St20RxSlotSinglePortTest, RtpTimestampAllOnesIsNotTheEmptySlot) {
+  const uint32_t all_ones = 0xFFFFFFFF;
+  ut20_ctx_enable_rtp(ctx_);
+
+  ut20_feed_rtp_pkt(ctx_, 0, 0, all_ones, MTL_SESSION_PORT_P);
+  ut20_feed_rtp_pkt(ctx_, 0, 2, all_ones + 1000, MTL_SESSION_PORT_P);
+  ut20_feed_rtp_pkt(ctx_, 1, 1, all_ones, MTL_SESSION_PORT_P);
+  EXPECT_EQ(frames_received(), 2) << "the late packet must join the frame at 0xFFFFFFFF";
 }

@@ -85,6 +85,20 @@ TEST_F(St20RxDmaTest, StalledEngineFlushesOncePerFrame) {
   EXPECT_EQ(ut20_dma_flush_timeouts(ctx_), 2u);
 }
 
+/* A flush that timed out before the RTP wrap is retried for a frame after it. */
+TEST_F(St20RxDmaTest, StalledEngineRetriesFlushForFrameAfterRtpWrap) {
+  const uint32_t pre_wrap = 0u - 1000;
+
+  feed_full(pre_wrap - 1000, MTL_SESSION_PORT_P);
+  ut20_dma_set_stalled(ctx_, true);
+  feed(0, pre_wrap, MTL_SESSION_PORT_P);
+  ASSERT_EQ(ut20_dma_flush_timeouts(ctx_), 1u);
+  const uint64_t polls = ut20_dma_polls(ctx_);
+
+  feed(0, pre_wrap + 2000, MTL_SESSION_PORT_P);
+  EXPECT_GT(ut20_dma_polls(ctx_), polls) << "a frame after the wrap must retry the flush";
+}
+
 /* A timed-out flush must not outlive an engine the tasklet drained: half an RTP wrap
  * later the next straddling burst would read as no newer than the timed-out frame. */
 TEST_F(St20RxDmaTest, TaskletDrainClearsTimedOutFlush) {

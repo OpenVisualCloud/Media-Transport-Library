@@ -16,7 +16,7 @@
 class St40RxTimestampTest : public St40RxBaseTest {};
 
 /* 16-bit sequence number wraparound (65533 → 65535 → 0 → 1).
- * All packets in order on a single port. Expects zero unrecovered. */
+ * All packets in order on a single port. Expects no loss, per session or per port. */
 TEST_F(St40RxTimestampTest, SeqWrapAround) {
   constexpr uint32_t ts1 = 1000;
   constexpr uint32_t ts2 = 2000;
@@ -32,6 +32,7 @@ TEST_F(St40RxTimestampTest, SeqWrapAround) {
   feed(2, ts2, true, MTL_SESSION_PORT_P);
 
   EXPECT_EQ(unrecovered(), 0u);
+  EXPECT_EQ(port_ooo(MTL_SESSION_PORT_P), 0u);
   EXPECT_EQ(received(), 6u);
 }
 
@@ -65,6 +66,13 @@ TEST_F(St40RxTimestampTest, TimestampWrapAround) {
 
   EXPECT_EQ(unrecovered(), 0u);
   EXPECT_EQ(received(), 8u);
+}
+
+/* Timestamp 0xFFFFFFFF is a timestamp, not the -1 of a session with no packet yet. */
+TEST_F(St40RxTimestampTest, TimestampAllOnesIsOneFrame) {
+  feed_burst(0, 4, 0xFFFFFFFF, true, MTL_SESSION_PORT_P);
+
+  EXPECT_EQ(frames_received(), 1);
 }
 
 /* Backward timestamp with advancing seq: a newer-ts frame is followed by

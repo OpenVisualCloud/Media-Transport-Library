@@ -138,6 +138,17 @@ TEST_F(St30RxStatsTest, PortLostNotInflatedAtSeqWrap) {
       << "session-seq gap across wrap must equal the true forward gap (2)";
 }
 
+/* Seq 65535 is a seq, not the -1 of a port or session with no packet yet: the gap
+ * right after it is counted. */
+TEST_F(St30RxStatsTest, GapAfterSeq65535Counted) {
+  feed(65534, 1000, MTL_SESSION_PORT_P);
+  feed(65535, 1001, MTL_SESSION_PORT_P);
+  feed(2, 1002, MTL_SESSION_PORT_P);
+
+  EXPECT_EQ(port_ooo(MTL_SESSION_PORT_P), 2u);
+  EXPECT_EQ(unrecovered(), 2u);
+}
+
 /* Disjoint per-wire losses whose union covers the full stream: P drops
  * seqs 0..2 but delivers 3..5; R drops 3..5 but delivers 0..2. Each pkt
  * has its own monotonic timestamp. Reconstruction must succeed — every

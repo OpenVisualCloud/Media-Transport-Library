@@ -110,6 +110,7 @@ unit_sources = [
   'session/st30_harness.c',
   'session/st30/redundancy_test.cpp',
   'session/st30/timestamp_test.cpp',
+  'session/st30/rtp_level_test.cpp',
   'session/st30/header_validation_test.cpp',
   'session/st30/stats_test.cpp',
   'session/st30/reorder_test.cpp',

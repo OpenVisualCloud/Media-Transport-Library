@@ -108,7 +108,7 @@ TEST_F(St40RxReorderTest, SeqWrapNotCountedAsReorder) {
       << "Wrap-around must be seen as forward, not reorder";
 }
 
-/* Same-port duplicate at seq-wrap boundary must still be counted. */
+/* Same-port duplicate at seq-wrap boundary must still be counted and filtered. */
 TEST_F(St40RxReorderTest, DuplicateSamePortAtSeqWrap) {
   constexpr uint32_t ts = 1000;
   feed(65534, ts, false, MTL_SESSION_PORT_P);
@@ -116,4 +116,5 @@ TEST_F(St40RxReorderTest, DuplicateSamePortAtSeqWrap) {
   feed(65535, ts, false, MTL_SESSION_PORT_P); /* dup right at boundary */
 
   EXPECT_EQ(port_duplicates(MTL_SESSION_PORT_P), 1u);
+  EXPECT_EQ(redundant(), 1u);
 }
