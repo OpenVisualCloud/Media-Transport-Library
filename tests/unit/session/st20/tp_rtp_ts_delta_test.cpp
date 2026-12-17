@@ -57,3 +57,15 @@ TEST_F(St20RxTpRtpTsDeltaTest, SecondFrameShortDeltaFails) {
   EXPECT_EQ(ut20_last_tp_compliant(ctx_), ST_RX_TP_COMPLIANT_FAILED);
   EXPECT_STREQ(ut20_last_tp_failed_cause(ctx_), "rtp_ts_delta exceed min");
 }
+
+/* 0 is an RTP timestamp like any other, the one the 90 kHz clock passes at its wrap,
+ * so the frame after it is gated as well. */
+TEST_F(St20RxTpRtpTsDeltaTest, ShortDeltaAfterATimestampOfZeroFails) {
+  FeedFrameInEpoch(kEpoch, 0);
+  FeedFrameInEpoch(kEpoch + 1, kTicksPerFrame - 1);
+  ASSERT_EQ(frames_received(), 2);
+
+  EXPECT_EQ(ut20_last_tp_compliant(ctx_), ST_RX_TP_COMPLIANT_FAILED);
+  EXPECT_STREQ(ut20_last_tp_failed_cause(ctx_), "rtp_ts_delta exceed min");
+  EXPECT_EQ(ut20_last_tp_rtp_ts_delta(ctx_), (int32_t)kTicksPerFrame - 1);
+}

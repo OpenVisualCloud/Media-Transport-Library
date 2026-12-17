@@ -37,10 +37,11 @@ void rv_tp_on_packet(struct st_rx_video_session_impl* s, enum mtl_session_port s
                             s->frame_time / s->frame_time_sampling;
     slot->meta.latency = slot->meta.fpt - diff_rtp_ts_ns;
     slot->meta.rtp_offset = diff_rtp_ts;
-    if (tp->pre_rtp_tmstamp[s_port]) {
+    if (tp->pre_rtp_tmstamp_valid[s_port]) {
       slot->meta.rtp_ts_delta = rtp_tmstamp - tp->pre_rtp_tmstamp[s_port];
     }
     tp->pre_rtp_tmstamp[s_port] = rtp_tmstamp;
+    tp->pre_rtp_tmstamp_valid[s_port] = true;
   }
 
   epoch_tmstamp = (uint64_t)(slot->cur_epochs * s->frame_time);

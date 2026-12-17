@@ -751,6 +751,7 @@ struct st_rx_video_tp {
   /* timing info for each slot */
   struct st_rv_tp_slot slots[ST_VIDEO_RX_REC_NUM_OFO][MTL_SESSION_PORT_MAX];
   uint32_t pre_rtp_tmstamp[MTL_SESSION_PORT_MAX];
+  bool pre_rtp_tmstamp_valid[MTL_SESSION_PORT_MAX]; /* 0 is a valid RTP timestamp */
 
   /* for the status */
   struct st_rv_tp_stat stat[MTL_SESSION_PORT_MAX];
