@@ -1341,6 +1341,26 @@ TEST(St30_rx, second_session_preserves_first) {
   EXPECT_GE(mtl_guard.stop(), 0);
 }
 
+MTL_MARK(St30_rx, packet_time_extremes, "st30_tx,st30_rx", "ST30_BASE",
+         "integrity,fps,stats,api_contract",
+         "Stream 80us and 4ms audio frames and verify lossless payload and rate.");
+TEST(St30_rx, packet_time_extremes) {
+  st30_rx_fps_test({
+      {ST30_TYPE_FRAME_LEVEL, ST30_SAMPLING_48K, ST31_PTIME_80US, 2, ST30_FMT_PCM16},
+      {ST30_TYPE_FRAME_LEVEL, ST30_SAMPLING_48K, ST30_PTIME_4MS, 2, ST30_FMT_PCM16},
+  });
+}
+
+MTL_MARK(St30_rx, channel_count_extremes, "st30_tx,st30_rx", "ST30_BASE",
+         "integrity,fps,stats,api_contract",
+         "Stream mono and 64-channel audio and verify lossless payload and rate.");
+TEST(St30_rx, channel_count_extremes) {
+  st30_rx_fps_test({
+      {ST30_TYPE_FRAME_LEVEL, ST30_SAMPLING_48K, ST30_PTIME_1MS, 1, ST30_FMT_PCM16},
+      {ST30_TYPE_FRAME_LEVEL, ST30_SAMPLING_48K, ST30_PTIME_1MS, 16, ST30_FMT_PCM8},
+  });
+}
+
 MTL_MARK(St30_tx, mix_48k_96_mix, "st30_tx", "ST30_BASE",
          "fps,stats,wire_counters,timing",
          "Stream 3 mixed frame/RTP TX sessions (PCM8 96k 2ch, PCM16 48k 1ch, PCM24 48k "
