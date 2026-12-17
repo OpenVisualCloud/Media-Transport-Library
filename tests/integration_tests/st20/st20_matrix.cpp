@@ -214,6 +214,17 @@ TEST(St20_rx, matrix_v210_min) {
                         ST_FPS_P30, 66, 32, false, ST20_FMT_V210});
 }
 
+MTL_MARK(St20_rx, tiny_frame_bulk_stalls, "st20_tx,st20_rx", "ST20_BASE,FRAME_LEVEL",
+         "integrity,api_contract",
+         "Stream a 5-packet frame with the default bulk and expect complete delivery.");
+MTL_KNOWN_BUG(St20_rx, tiny_frame_bulk_stalls,
+              "SDBQ-4507: a 4-packet bulk does not fit the ring of a tiny frame");
+TEST(St20_rx, tiny_frame_bulk_stalls) {
+  st20_format_loopback({ST20_TYPE_FRAME_LEVEL, ST20_TYPE_FRAME_LEVEL, ST20_PACKING_BPM,
+                        ST_FPS_P30, 64, 32, false, ST20_FMT_YUV_422_10BIT},
+                       0, false);
+}
+
 MTL_MARK(St20_rx, lifecycle_4k_10bit, "st20_tx,st20_rx", "ST20_BASE,RESOLUTION",
          "lifecycle,api_contract", "Create and free 3840x2160 YUV422 sessions.");
 TEST(St20_rx, lifecycle_4k_10bit) {
