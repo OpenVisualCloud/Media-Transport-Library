@@ -4,8 +4,8 @@ The component has three test tiers. Each tier catches a different class of fault
 
 | Tier | Where | When | What it checks |
 | --- | --- | --- | --- |
-| Unit | `unit/`, built by `script/mtl_build_nmos.sh unit` | Each pull request that matches the `nmos` path filter (`nmos-unit` job of `cicd-pr-check.yml`, release build) | The model, the activation logic, the request guard and the request gate, with no MTL instance and no network |
-| E2E and AMWA | `e2e/`, on the compose environment of `env/` | A manual run | Registration, connection, disable on the wire, ST 2022-7 legs, the restore after a failed activation, the AMWA suites |
+| Unit | `unit/`, built by `script/mtl_build_nmos.sh unit` | Each pull request that matches the `nmos` path filter (`nmos-unit` job of `cicd-pr-check.yml`, release build), and the `nmos` job of `nightly.yml` (release build) | The model, the activation logic, the request guard and the request gate, with no MTL instance and no network |
+| E2E and AMWA | `e2e/`, on the compose environment of `env/` | `nmos` job of `nightly.yml`, or a manual run | Registration, connection, disable on the wire, ST 2022-7 legs, the restore after a failed activation, the AMWA suites |
 | Fleet | `tests/acceptance` (not written yet) | Nightly, on the NICs of the fleet | The DPDK data path, real flow rules, PTP, a switch with IGMP snooping |
 
 The second tier runs MTL on kernel socket ports. It checks the behavior of the
@@ -74,7 +74,10 @@ stays as `<node>.<test module>.log`, named after the module that started it.
 The `nmos-unit` job of a pull request runs `task ci:nmos-unit`: the release
 build of the unit tests, against the MTL headers of the build job, with
 cpprest-lts and nmos-cpp with their patches from a cache of main, then a build
-of the component with its app and its test tools against that MTL.
+of the component with its app and its test tools against that MTL. The `nmos`
+job of the nightly workflow builds the test image, runs the unit tests of its
+release build, reserves 256 hugepages of 2 MiB (`task ci:nmos-host`), and then
+runs the e2e and AMWA tests. Its artifact has the files of `NMOS_RUN`.
 
 ## The AMWA results
 

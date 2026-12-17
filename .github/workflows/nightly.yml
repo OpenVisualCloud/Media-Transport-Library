@@ -11,7 +11,7 @@ name: nightly
 
 run-name: >-
   ${{ (inputs.branch == '' && inputs.gtest && inputs.pytest && inputs.fuzz &&
-  inputs.unit && inputs.code_scan && inputs.gtest_filter == '' &&
+  inputs.unit && inputs.code_scan && inputs.nmos && inputs.gtest_filter == '' &&
   inputs.pytest_dir == '' && inputs.pytest_filter == '') &&
   format('nightly {0}', github.ref_name) ||
   format('nightly {0} (custom inputs)', inputs.branch || github.ref_name) }}
@@ -53,6 +53,10 @@ on:
         default: true
       code_scan:
         description: 'Run the Clang Static Analyzer (only when branch is empty)'
+        type: boolean
+        default: true
+      nmos:
+        description: 'Run the e2e and AMWA tests of the NMOS component'
         type: boolean
         default: true
 
@@ -605,6 +609,92 @@ jobs:
 
       - name: Verify Cvt AVX-512 VBMI2 SIMD unit tests on Xeon
         run: task ci:unit-simd-check
+
+  # The unit tests of the release build of the NMOS component, then its e2e
+  # and AMWA tests in the compose environment of its test image
+  # (ecosystem/nmos/tests/README.md): kernel ports on internal Docker networks,
+  # so a hosted runner runs them. The run of main writes the layer cache of the
+  # image. With branch set, the component and its tests both come from the
+  # ref: overlay-tests does not bring ecosystem/nmos. A ref without the
+  # component skips the job with a notice.
+  nmos:
+    if: ${{ inputs.nmos }}
+    runs-on: ubuntu-24.04
+    # twice the job measured on 4 CPUs: the image 19 min with no layer cache, the
+    # unit tests 10 s, the e2e and AMWA tests 3 min
+    timeout-minutes: 50
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.branch }}
+          fetch-depth: ${{ inputs.branch && '0' || '1' }}
+
+      - name: Install Task
+        uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3.0.0
+        with:
+          repo-token: ${{ github.token }}
+
+      # Before the first local action: GitHub loads it from this checkout, and
+      # the ref may have none, or an older one. Twice: the ref's own
+      # overlay-tests may be older than the workflow commit's. The first run
+      # checks out the workflow commit's copy, the second runs it.
+      - name: Overlay CI and tests from the workflow commit
+        if: inputs.branch != ''
+        env:
+          MTL_SOURCE: ${{ inputs.branch }}
+          TEST_SHA: ${{ github.sha }}
+          TEST_REF: ${{ github.ref_name }}
+        run: task ci:workflow -- overlay-tests && task ci:workflow -- overlay-tests
+
+      - name: Check that the ref has the NMOS tests
+        id: ref
+        run: task ci:nmos-present
+
+      - name: Set up Docker Buildx
+        if: steps.ref.outputs.present == 'true'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build the test image
+        if: steps.ref.outputs.present == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ github.workspace }}
+          file: ${{ github.workspace }}/ecosystem/nmos/tests/env/Dockerfile
+          tags: mtl-nmos-env:ci
+          load: true
+          cache-from: type=gha,scope=mtl-nmos-env
+          cache-to: ${{ inputs.branch == '' && github.ref == 'refs/heads/main' && 'type=gha,scope=mtl-nmos-env,mode=max' || '' }}
+
+      - name: Run the unit tests
+        if: steps.ref.outputs.present == 'true'
+        run: task ci:nmos-image-unit
+
+      # After the image build, which needs the memory that the hugepages take
+      - name: Reserve the hugepages of this hosted runner
+        if: steps.ref.outputs.present == 'true'
+        run: task ci:nmos-host
+
+      - name: Run the e2e and AMWA tests
+        if: steps.ref.outputs.present == 'true'
+        run: task ci:nmos-e2e
+
+      - name: Take the test environment down
+        if: always() && steps.ref.outputs.present == 'true'
+        run: task ci:nmos-down
+
+      - name: Upload the logs, the stats and the AMWA results
+        if: always() && steps.ref.outputs.present == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nmos-e2e
+          path: ${{ runner.temp }}/mtl-nmos
+          if-no-files-found: warn
+          retention-days: 7
 
   # The Clang Static Analyzer results of main, which code scanning compares the
   # alerts of a pull request with. It configures MTL against the DPDK of the

@@ -101,6 +101,7 @@ another layer.
 | Kernel command line: `intel_iommu=on iommu=pt`, hugepage size | Host | watchdog, GRUB, `mtl_host_setup.sh` (IOMMU only) |
 | CPU isolation on the command-line (`isolcpus`, `nohz_full`, `rcu_nocbs`), when a host needs it | Host | GRUB |
 | Hugepage reservation per NUMA node, the `/dev/hugepages` mount | Host | watchdog, `acceptance_setup.sh`, `hugepages_set` MCP tool, `mtl_host_setup.sh` (2 MiB pages, kept for each boot) |
+| 256 hugepages of 2 MiB on a GitHub-hosted runner for the NMOS e2e tests | Host | `ci:nmos-host` (`sysctl vm.nr_hugepages`), on a GitHub-hosted runner only |
 | CPU governor `performance` | Host | watchdog, `acceptance_setup.sh` |
 | Turbo | Host | BIOS; the performance fixture warns when it is off |
 | `vfio` and `vfio-pci` loaded at boot, `/dev/vfio` udev rule, memlock limit | Host | watchdog, `mtl_host_setup.sh` |
@@ -133,6 +134,9 @@ Rules that follow from the table:
   check it and fail with one line that names the setting. Do not fix it.
 - Do not add a workflow that installs onto a runner or changes its boot
   configuration. Fleet provisioning is outside this repository.
+- The one exception to the two rules above is `ci:nmos-host`. It sets
+  `vm.nr_hugepages` on a GitHub-hosted runner, and refuses on any other: a
+  hosted runner lives for one job, and no watchdog sets it up.
 - A test-cycle step runs on each job. It must be safe to run again, and it
   must not depend on what the job before it did.
 - A test step undoes its change when the test ends, also when the test fails:

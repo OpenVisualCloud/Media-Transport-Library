@@ -761,7 +761,8 @@ jobs:
   # job, then a build of the component with its app and its test tools against
   # libmtl of that job. They need no NIC and no hugepages. cpprest-lts and
   # nmos-cpp come from a cache of main, keyed on the files that select and build
-  # them; on a miss the job builds them.
+  # them; on a miss the job builds them. The ASan build, the e2e and the AMWA
+  # tests run in the nightly workflow.
   nmos-unit:
     needs: [changes, build]
     # !cancelled(), as for run-gtest-tests.

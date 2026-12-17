@@ -265,6 +265,32 @@ tasks:
       # the test tools build only with the failure injection
       - script/mtl_build_nmos.sh -n -t
 
+  # A hosted runner lives for one job, so this job is its Host layer. Never on a
+  # runner of the fleet, whose hugepages the watchdog sets.
+  ci:nmos-host:
+    desc: Reserve the 2 MiB hugepages of the NMOS e2e tests, on a GitHub-hosted runner only
+    cmds:
+      - |
+        if [ "${RUNNER_ENVIRONMENT:-}" != github-hosted ]; then
+          echo "Only on a GitHub-hosted runner" >&2
+          exit 1
+        fi
+        sudo sysctl -w vm.nr_hugepages=256
+        free=$(cat /sys/kernel/mm/hugepages/hugepages-2048kB/free_hugepages)
+        [ "${free}" -ge 256 ] || { echo "::error::${free} of 256 2 MiB hugepages free" >&2; exit 1; }
+
+  # A nightly dispatch with branch set may name a ref from before the component;
+  # overlay-tests does not bring ecosystem/nmos.
+  ci:nmos-present:
+    desc: Write present=true or false to GITHUB_OUTPUT, whether this checkout has the NMOS tests
+    cmds:
+      - |
+        if [ -d ecosystem/nmos/tests/env ]; then present=true; else
+          present=false
+          echo "::notice::This ref has no ecosystem/nmos/tests: the NMOS tests do not run"
+        fi
+        echo "present=${present}" >>"${GITHUB_OUTPUT:-/dev/stdout}"
+
   ci:perf-compare:
     desc: Run a step of perf-compare.yml (refs, build, sync, sweep or clean)
     cmds:
