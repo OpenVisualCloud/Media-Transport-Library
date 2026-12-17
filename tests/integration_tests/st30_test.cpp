@@ -1049,6 +1049,122 @@ TEST(St30_rx, single_framebuff_loopback) {
   st30_single_framebuff_loopback(0, ST30_TEST_UDP_PORT + 80);
 }
 
+struct St30LossState {
+  tests_context* ctx = nullptr;
+  st30_rx_handle handle = nullptr;
+  size_t frame_size = 0;
+  size_t pkt_size = 0;
+  std::atomic<int> frames{0};
+  std::atomic<int> corrupted_frames{0};
+  std::atomic<int> complete_frames{0};
+  std::atomic<int> zero_gap_frames{0};
+  std::atomic<int> bad_gap_frames{0};
+  std::atomic<int> bad_meta_frames{0};
+};
+
+static int st30_loss_frame_ready(void* priv, void* frame,
+                                 struct st30_rx_frame_meta* meta) {
+  auto* state = static_cast<St30LossState*>(priv);
+  state->frames.fetch_add(1, std::memory_order_relaxed);
+  if (meta && meta->status == ST_FRAME_STATUS_COMPLETE &&
+      meta->frame_recv_size == state->frame_size) {
+    state->complete_frames.fetch_add(1, std::memory_order_relaxed);
+  } else if (!meta || meta->status != ST_FRAME_STATUS_CORRUPTED ||
+             !meta->frame_recv_size || meta->frame_recv_size >= state->frame_size) {
+    state->bad_meta_frames.fetch_add(1, std::memory_order_relaxed);
+  } else {
+    state->corrupted_frames.fetch_add(1, std::memory_order_relaxed);
+    const auto* bytes = static_cast<const uint8_t*>(frame);
+    size_t zero_packets = 0;
+    for (size_t offset = 0; offset + state->pkt_size <= state->frame_size;
+         offset += state->pkt_size) {
+      bool all_zero = true;
+      for (size_t i = 0; i < state->pkt_size; i++) {
+        if (bytes[offset + i] != 0) all_zero = false;
+      }
+      if (all_zero) zero_packets++;
+    }
+    if (zero_packets) state->zero_gap_frames.fetch_add(1, std::memory_order_relaxed);
+    const size_t missing_packets =
+        (state->frame_size - meta->frame_recv_size) / state->pkt_size;
+    if (zero_packets != missing_packets)
+      state->bad_gap_frames.fetch_add(1, std::memory_order_relaxed);
+  }
+  put_st30_rx_framebuff(state->handle, frame);
+  __atomic_fetch_add(&state->ctx->fb_rec, 1, __ATOMIC_RELAXED);
+  return 0;
+}
+
+MTL_MARK(St30_rx, simulate_pkt_loss_incomplete_frame, "st30_tx,st30_rx",
+         "ST30_BASE,FRAME_LEVEL,SIMULATE_PKT_LOSS,RECEIVE_INCOMPLETE_FRAME",
+         "integrity,stats,api_contract",
+         "Drop raw audio packets, deliver incomplete frames, and verify corrupted "
+         "metadata, zero-filled gaps, and loss counters.");
+TEST(St30_rx, simulate_pkt_loss_incomplete_frame) {
+  auto ctx = st_test_ctx();
+  auto m_handle = ctx->handle;
+  MTL_TEST_REQUIRE_PORTS(ctx, 2);
+
+  const uint16_t udp_port = ST30_TEST_UDP_PORT + 86;
+  auto tx_ctx = mtl_test::make_context(ctx, 0, 3);
+  auto rx_ctx = mtl_test::make_context(ctx, 0, 3);
+  struct st30_tx_ops ops_tx;
+  st30_tx_ops_init(tx_ctx.get(), &ops_tx, {}, /*loopback=*/true, udp_port, 0,
+                   "st30_loss_tx");
+  const size_t pkt_size = ops_tx.framebuff_size;
+  ops_tx.framebuff_size *= 10;
+  ScopedSt30Tx tx_handle(st30_tx_create(m_handle, &ops_tx));
+  ASSERT_TRUE(static_cast<bool>(tx_handle));
+  for (uint16_t i = 0; i < ops_tx.framebuff_cnt; i++) {
+    void* fb = st30_tx_get_framebuffer(tx_handle.get(), i);
+    ASSERT_NE(fb, nullptr);
+    memset(fb, 0x5A, ops_tx.framebuff_size);
+  }
+  __atomic_store_n(&tx_ctx->handle, tx_handle.get(), __ATOMIC_RELEASE);
+
+  St30LossState rx_state;
+  rx_state.ctx = rx_ctx.get();
+  rx_state.frame_size = ops_tx.framebuff_size;
+  rx_state.pkt_size = pkt_size;
+  struct st30_rx_ops ops_rx;
+  st30_rx_ops_init(rx_ctx.get(), &ops_rx, {}, /*loopback=*/true, udp_port, 0,
+                   "st30_loss_rx");
+  ops_rx.framebuff_size *= 10;
+  ops_rx.priv = &rx_state;
+  ops_rx.notify_frame_ready = st30_loss_frame_ready;
+  ops_rx.flags |= ST30_RX_FLAG_SIMULATE_PKT_LOSS | ST30_RX_FLAG_RECEIVE_INCOMPLETE_FRAME;
+  ScopedSt30Rx rx_handle(st30_rx_create(m_handle, &ops_rx));
+  ASSERT_TRUE(static_cast<bool>(rx_handle));
+  rx_state.handle = rx_handle.get();
+  __atomic_store_n(&rx_ctx->handle, rx_handle.get(), __ATOMIC_RELEASE);
+
+  mtl_test::ScopedMtlStart mtl_guard(m_handle);
+  ASSERT_GE(mtl_guard.start(), 0);
+  /* Ten 1 ms packets form each buffer. At 10 % simulated loss, a bounded run gives
+   * both complete and partial buffers without any timestamp assumptions. */
+  EXPECT_TRUE(mtl_test::wait_until(
+      [&]() {
+        struct st30_rx_user_stats stats;
+        return rx_state.complete_frames.load(std::memory_order_relaxed) > 0 &&
+               rx_state.zero_gap_frames.load(std::memory_order_relaxed) > 0 &&
+               st30_rx_get_session_stats(rx_handle.get(), &stats) == 0 &&
+               stats.common.stat_lost_packets > 0 && stats.stat_frames_incomplete > 0;
+      },
+      kSt30PhaseTimeoutMs));
+  EXPECT_GE(mtl_guard.stop(), 0);
+
+  struct st30_rx_user_stats rx_stats;
+  EXPECT_EQ(st30_rx_get_session_stats(rx_handle.get(), &rx_stats), 0);
+  EXPECT_GT(rx_state.frames.load(std::memory_order_relaxed), 0);
+  EXPECT_GT(rx_state.corrupted_frames.load(std::memory_order_relaxed), 0);
+  EXPECT_GT(rx_state.complete_frames.load(std::memory_order_relaxed), 0);
+  EXPECT_GT(rx_state.zero_gap_frames.load(std::memory_order_relaxed), 0);
+  EXPECT_EQ(rx_state.bad_gap_frames.load(std::memory_order_relaxed), 0);
+  EXPECT_EQ(rx_state.bad_meta_frames.load(std::memory_order_relaxed), 0);
+  EXPECT_GT(rx_stats.common.stat_lost_packets, 0u);
+  EXPECT_GT(rx_stats.stat_frames_incomplete, 0u);
+}
+
 MTL_MARK(St30_tx, dedicate_queue_loopback, "st30_tx,st30_rx",
          "ST30_BASE,FRAME_LEVEL,DEDICATE_QUEUE", "integrity,fps,stats,api_contract",
          "Stream raw audio on a dedicated TX queue and verify complete payloads and "
