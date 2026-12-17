@@ -291,3 +291,91 @@ TEST_F(St20RxSlotSinglePortTest, LateTailBurstKeepsTheNewFrame) {
   EXPECT_EQ(frames_received(), 1);
   EXPECT_EQ(no_slot(), (uint64_t)late);
 }
+
+namespace {
+/* the deliveries since the log was enabled whose frame the app got before */
+int deliveries_twice(const ut20_test_ctx* ctx) {
+  int twice = 0;
+  for (int i = 0; i < ut20_delivery_count(ctx); i++)
+    for (int j = 0; j < i; j++)
+      if (ut20_delivery_get(ctx, j)->rtp_timestamp ==
+          ut20_delivery_get(ctx, i)->rtp_timestamp) {
+        twice++;
+        break;
+      }
+  return twice;
+}
+}  // namespace
+
+/* 2022-7: R alone holds both slots, then P begins `lead` frames ahead, as a P link that
+ * comes up or a P sender that starts late: frame f + lead on P, then frame f on R */
+class St20RxSlotLeadingPortTest : public St20RxSlotTest {
+ protected:
+  void SetUp() override {
+    St20RxSlotTest::SetUp();
+    for (uint32_t f = 0; f < 10; f++) feed_full(ts(f), MTL_SESSION_PORT_R);
+    ut20_ctx_enable_delivery_log(ctx_);
+  }
+  static uint32_t ts(uint32_t f) {
+    return 1000 + f * kTicks;
+  }
+  void frames(uint32_t lead) {
+    for (uint32_t f = 10; f < 20; f++) {
+      feed_full(ts(f + lead), MTL_SESSION_PORT_P);
+      feed_full(ts(f), MTL_SESSION_PORT_R);
+    }
+  }
+};
+
+TEST_F(St20RxSlotLeadingPortTest, PortThatBeginsAFrameAheadDeliversNoFrameTwice) {
+  frames(1);
+
+  EXPECT_EQ(deliveries_twice(ctx_), 0);
+  EXPECT_EQ(ut20_delivery_count(ctx_), 11) << "frames 10 to 20";
+}
+
+TEST_F(St20RxSlotLeadingPortTest, PortThatBeginsTwoFramesAheadDeliversNoFrameTwice) {
+  frames(2);
+
+  EXPECT_EQ(deliveries_twice(ctx_), 0);
+  EXPECT_EQ(ut20_delivery_count(ctx_), 11) << "frames 10 and 12 to 21, 11 behind both";
+}
+
+/* P a frame and a half ahead, a pkt of each port in turn */
+TEST_F(St20RxSlotLeadingPortTest, PortThatBeginsInterleavedDeliversNoFrameTwice) {
+  const int n = pkts_per_frame(), h = n / 2;
+  for (uint32_t f = 10; f < 20; f++) {
+    for (int i = 0; i < n; i++) {
+      if (i < h)
+        feed(i + h, ts(f + 1), MTL_SESSION_PORT_P);
+      else
+        feed(i - h, ts(f + 2), MTL_SESSION_PORT_P);
+      feed(i, ts(f), MTL_SESSION_PORT_R);
+    }
+  }
+
+  EXPECT_EQ(deliveries_twice(ctx_), 0);
+}
+
+/* 2022-7: both senders restart behind. The slots of the old clock go with it, so the late
+ * twin on R of a pkt that P lost still completes its frame on the new clock */
+TEST_F(St20RxSlotTest, RestartBehindKeepsBothSlotsForTheNewClock) {
+  const int t = ut20_redundant_error_threshold();
+  for (int f = 0; f < 2; f++) {
+    feed_full(900000 + f * kTicks, MTL_SESSION_PORT_P);
+    feed_full(900000 + f * kTicks, MTL_SESSION_PORT_R);
+  }
+  for (int f = 0; f < t; f++) {
+    feed_full(90000 + f * kTicks, MTL_SESSION_PORT_P);
+    feed_full(90000 + f * kTicks, MTL_SESSION_PORT_R);
+  }
+  ASSERT_EQ(frames_received(), 3) << "the frame that reaches the threshold opens";
+  const int before = frames_received(), frames = 5;
+  for (int f = t; f < t + frames; f++) {
+    feed(0, 90000 + f * kTicks, MTL_SESSION_PORT_P);
+    feed(0, 90000 + (f + 1) * kTicks, MTL_SESSION_PORT_P);
+    feed(1, 90000 + f * kTicks, MTL_SESSION_PORT_R);
+  }
+
+  EXPECT_EQ(frames_received() - before, frames);
+}
