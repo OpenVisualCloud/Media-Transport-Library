@@ -104,7 +104,7 @@ NIC receives multicast packet (flow rule steers to session's RX queue)
 | Per-queue mempool (RX) | Multiple sessions share queue; pool sized to queue | Per-session = waste |
 | Bitmap not seq tracking (RX) | O(1) dedup with out-of-order delivery | Last-seq useless with reordering |
 | Slots not single buffer (RX) | Concurrent assembly of interleaved frames | Single buffer drops early arrivals |
-| Round-robin slot eviction | Fair eviction, simple | LRU penalizes longest-waiting slot |
+| Oldest-frame slot eviction (RX) | A frame that lost its slot is behind every slot, so none is delivered twice | Round-robin let 2022-7 ports a frame or more apart take turns at a slot |
 | Hugepages not regular pages | Fewer TLB misses at 5Gbps+ data rates | Regular pages = TLB thrashing |
 | DMA threshold 1024 bytes | CPU memcpy faster below threshold | DMA setup cost dominates small copies |
 | Stack mempool ops (LIFO) | Better cache reuse than FIFO ring ops | FIFO = cold cache lines |
@@ -1607,7 +1607,7 @@ Note: `ST21_TX_STAT_WAIT_PKTS` exists in enum but is dead code (never assigned/c
    full. Still pending (tried once per newer frame; never with a pkt lcore) → drop the
    packet (dma_previous_busy_cnt). Worst case per engine: each of up to
    MT_DMA_MAX_SESSIONS sessions sharing it spends one bounded flush per new frame
-4. EVICT (round-robin): Pick next free/oldest slot. If occupied → deliver the partial frame (`rv_slot_close()`, CORRUPTED status)
+4. EVICT (`rv_slots_oldest()`): Pick an empty slot, else the slot of the oldest frame. If occupied → deliver the partial frame (`rv_slot_close()`, CORRUPTED status). A restarted stream also ends the other slots (`rv_slots_forget()`)
 5. CLAIM: `rv_slot_reset()` sets tmstamp and recv_size, `rv_slot_take_frame()` acquires the frame buffer, `rv_slot_begin_frame()` clears the bitmap
 6. RETURN: Caller writes payload into slot's frame
 ```

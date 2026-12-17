@@ -695,18 +695,23 @@ static __rte_always_inline struct st_rx_video_slot_impl* rv_slots_find(
   return NULL;
 }
 
-/* True when tmstamp is behind every slot, so the packet is dropped; each such frame
- * counts once in past_frame_cnt. The slot opens anyway once all ports reach the threshold
- * in redundant_error_cnt, or all in past_frame_cnt: the stream restarted behind. */
-static bool rv_slots_in_past(struct st_rx_video_session_impl* s,
-                             enum mtl_session_port s_port, uint32_t tmstamp) {
-  bool all_redundant = true, all_behind = true;
-
+/* true when tmstamp is behind every slot */
+static bool rv_slots_behind(struct st_rx_video_session_impl* s, uint32_t tmstamp) {
   for (int i = 0; i < s->slot_max; i++) {
     struct st_rx_video_slot_impl* slot = &s->slots[i];
 
     if (slot->tmstamp == -1 || mt_seq32_greater(tmstamp, slot->tmstamp)) return false;
   }
+  return true;
+}
+
+/* For a tmstamp behind every slot: true drops the packet, and each such frame counts once
+ * in past_frame_cnt. The slot opens anyway once all ports reach the threshold in
+ * redundant_error_cnt, or all in past_frame_cnt: the stream restarted behind. */
+static bool rv_slots_in_past(struct st_rx_video_session_impl* s,
+                             enum mtl_session_port s_port, uint32_t tmstamp) {
+  bool all_redundant = true, all_behind = true;
+
   if (tmstamp != s->past_tmstamp[s_port]) {
     s->past_tmstamp[s_port] = tmstamp;
     if (s->past_frame_cnt[s_port] < ST_SESSION_REDUNDANT_ERROR_THRESHOLD)
@@ -846,21 +851,51 @@ static void rv_slot_begin_frame(struct st_rx_video_session_impl* s,
   if (slot->slice_info) memset(slot->slice_info, 0x0, sizeof(*slot->slice_info));
 }
 
-/* opens the next slot for the frame of tmstamp, ending the frame on it; NULL drops the
- * packet. Once a frame: kept out of the packet loop. */
+/* an empty slot, else the one of the oldest frame: the frame that loses its slot is then
+ * behind every slot and never opens one again, so two 2022-7 ports a frame or more apart
+ * cannot take turns at a slot and deliver each frame twice */
+static int rv_slots_oldest(struct st_rx_video_session_impl* s) {
+  int oldest = 0;
+
+  for (int i = 0; i < s->slot_max; i++) {
+    if (s->slots[i].tmstamp == -1) return i;
+    if (mt_seq32_greater(s->slots[oldest].tmstamp, s->slots[i].tmstamp)) oldest = i;
+  }
+  return oldest;
+}
+
+/* ends the frames of the other slots: they are of the clock the stream left, ahead of
+ * each frame of the new one, so they would hold their slot until it caught up */
+static void rv_slots_forget(struct st_rx_video_session_impl* s,
+                            struct st_rx_video_slot_impl* keep) {
+  for (int i = 0; i < s->slot_max; i++) {
+    struct st_rx_video_slot_impl* slot = &s->slots[i];
+
+    if (slot == keep) continue;
+    rv_slot_close(s, slot);
+    rv_slot_charge_pending(s, slot);
+    slot->tmstamp = -1;
+  }
+}
+
+/* opens the slot for the frame of tmstamp, ending the frame on it; NULL drops the packet.
+ * Once a frame: kept out of the packet loop. */
 static __rte_noinline struct st_rx_video_slot_impl* rv_slots_open(
     struct st_rx_video_session_impl* s, struct rte_mbuf* mbuf,
     enum mtl_session_port s_port, uint32_t tmstamp, void* hdr_split_pd) {
-  if (rv_slots_in_past(s, s_port, tmstamp)) return NULL;
+  bool restart = rv_slots_behind(s, tmstamp);
+
+  if (restart && rv_slots_in_past(s, s_port, tmstamp)) return NULL;
   if (!rv_slots_dma_wait(s, tmstamp)) return NULL;
 
-  int slot_idx = (s->slot_idx + 1) % s->slot_max;
+  int slot_idx = rv_slots_oldest(s);
   struct st_rx_video_slot_impl* slot = &s->slots[slot_idx];
 
   rv_slot_close(s, slot);
   rv_slot_charge_pending(s, slot);
   rv_slot_reset(s, slot, tmstamp);
   s->slot_idx = slot_idx;
+  if (restart) rv_slots_forget(s, slot);
   if (!rv_slot_take_frame(s, slot, tmstamp, hdr_split_pd)) return NULL;
   rv_slot_begin_frame(s, slot, mbuf, s_port);
   dbg("%s(%d): assign slot %d framebuff %p for tmstamp %u\n", __func__, s->idx, slot_idx,
