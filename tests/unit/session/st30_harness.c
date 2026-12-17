@@ -38,7 +38,7 @@ struct ut30_test_ctx {
 
   struct st_frame_trans frames[UT30_FRAME_STORAGE];
   uint8_t frame_storage[UT30_FRAME_STORAGE][UT30_FRAME_CAPACITY];
-  uint8_t* bitmap_storage;
+  uint8_t* bitmap_storage;   /* the open frame's bitmap, then the held frame's */
   size_t bitmap_alloc_bytes; /* declared size plus UT30_BITMAP_GUARD */
 
   bool hold_frames;
@@ -51,6 +51,7 @@ struct ut30_test_ctx {
   uint64_t rec_ts[64];
   int rec_status[64];
   const void* rec_addr[64];
+  uint64_t rec_first_pkt[64];
   int rec_n;
 };
 
@@ -81,6 +82,7 @@ static int ut30_notify_frame_ready(void* priv, void* frame,
       ctx->rec_ts[ctx->rec_n] = meta->timestamp;
       ctx->rec_status[ctx->rec_n] = meta->status;
       ctx->rec_addr[ctx->rec_n] = frame;
+      ctx->rec_first_pkt[ctx->rec_n] = meta->timestamp_first_pkt;
       ctx->rec_n++;
     }
   }
@@ -165,12 +167,13 @@ ut30_test_ctx* ut30_ctx_create(int num_port) {
       (uint32_t)(s->pkt_len / (st30_get_sample_size(s->ops.fmt) * UT30_CHANNELS));
   size_t bitmap_size = ((size_t)s->st30_total_pkts + 7) / 8;
   ctx->bitmap_alloc_bytes = bitmap_size + UT30_BITMAP_GUARD;
-  ctx->bitmap_storage = calloc(1, ctx->bitmap_alloc_bytes);
+  ctx->bitmap_storage = calloc(2, ctx->bitmap_alloc_bytes);
   if (!ctx->bitmap_storage) {
     free(ctx);
     return NULL;
   }
   s->frame_bitmap = ctx->bitmap_storage;
+  s->held_frame_bitmap = ctx->bitmap_storage + ctx->bitmap_alloc_bytes;
   s->frame_bitmap_size = bitmap_size;
 
   s->port_maps[MTL_SESSION_PORT_P] = MTL_PORT_P;
@@ -365,8 +368,10 @@ void ut30_set_samples_per_pkt(ut30_test_ctx* ctx, uint32_t spp) {
 }
 
 bool ut30_bitmap_guard_intact(const ut30_test_ctx* ctx) {
-  for (size_t i = ctx->session.frame_bitmap_size; i < ctx->bitmap_alloc_bytes; i++) {
-    if (ctx->bitmap_storage[i] != 0) return false;
+  for (size_t b = 0; b < 2 * ctx->bitmap_alloc_bytes; b += ctx->bitmap_alloc_bytes) {
+    for (size_t i = ctx->session.frame_bitmap_size; i < ctx->bitmap_alloc_bytes; i++) {
+      if (ctx->bitmap_storage[b + i] != 0) return false;
+    }
   }
   return true;
 }
@@ -397,6 +402,34 @@ int ut30_frame_log_status(const ut30_test_ctx* ctx, int i) {
 const void* ut30_frame_log_addr(const ut30_test_ctx* ctx, int i) {
   if (i < 0 || i >= ctx->rec_n) return NULL;
   return ctx->rec_addr[i];
+}
+
+uint64_t ut30_frame_log_first_pkt_ts(const ut30_test_ctx* ctx, int i) {
+  if (i < 0 || i >= ctx->rec_n) return 0;
+  return ctx->rec_first_pkt[i];
+}
+
+int ut30_alloc_session_frames(ut30_test_ctx* ctx) {
+  struct st_rx_audio_session_impl* s = &ctx->session;
+
+  /* as at attach, so no harness buffer stays in use */
+  s->st30_frames = NULL;
+  s->frame_bitmap = NULL;
+  s->held_frame_bitmap = NULL;
+  int ret = rx_audio_session_alloc_frames(s);
+  if (!ret && (!s->frame_bitmap || !s->held_frame_bitmap)) return -ENOMEM;
+  return ret;
+}
+
+void ut30_free_session_frames(ut30_test_ctx* ctx) {
+  struct st_rx_audio_session_impl* s = &ctx->session;
+  size_t bitmap_size = s->frame_bitmap_size;
+
+  rx_audio_session_free_frames(s);
+  s->st30_frames = ctx->frames;
+  s->frame_bitmap = ctx->bitmap_storage;
+  s->held_frame_bitmap = ctx->bitmap_storage + ctx->bitmap_alloc_bytes;
+  s->frame_bitmap_size = bitmap_size;
 }
 
 uint64_t ut30_stat_port_pkts(const ut30_test_ctx* ctx, enum mtl_session_port port) {

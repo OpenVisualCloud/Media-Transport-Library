@@ -16,6 +16,7 @@
 #include <gtest/gtest.h>
 
 #include "session/st30/st30_rx_test_base.h"
+#include "st30_api.h"
 
 class St30RxBitmapBoundsTest : public St30RxBaseTest {
  protected:
@@ -67,6 +68,21 @@ TEST_F(St30RxBitmapBoundsTest, IndexPastFrameRefusedAfterReopen) {
   EXPECT_TRUE(guard_intact()) << "a bit was set past the frame bitmap";
   EXPECT_TRUE(spare_frames_intact()) << "payload was copied past the frame buffer";
   EXPECT_EQ(received(), 1u) << "the out-of-frame packet must not count as received";
+}
+
+/* The same mismatch, seen by the app: the index past the open frame closes it, as
+ * before. Its timestamp is inside that frame, so holding the frame for a late
+ * ST 2022-7 leg would open a second frame on the same base. */
+TEST_F(St30RxBitmapBoundsTest, IndexPastFrameHoldsNoFrame) {
+  ut30_ctx_set_flags(ctx_, ST30_RX_FLAG_RECEIVE_INCOMPLETE_FRAME);
+  const uint32_t base = 10000;
+  const uint32_t real_spp = spp();
+
+  feed(0, base, MTL_SESSION_PORT_P);
+  ut30_set_samples_per_pkt(ctx_, real_spp / 2);
+  feed(1, base + (uint32_t)(ppf() - 1) * real_spp, MTL_SESSION_PORT_P);
+
+  EXPECT_EQ(ut30_frame_log_count(ctx_), 1) << "the open frame is closed, not held";
 }
 
 /* Same mismatch, every packet of the frame. None of them may write outside. */
