@@ -97,8 +97,8 @@ static void rv_detector_calc_dimension(struct st_rx_video_session_impl* s,
 static void rv_detector_calc_fps(struct st_rx_video_session_impl* s,
                                  struct st_rx_video_detector* detector) {
   struct st20_detect_meta* meta = &detector->meta;
-  int d0 = detector->rtp_tm[1] - detector->rtp_tm[0];
-  int d1 = detector->rtp_tm[2] - detector->rtp_tm[1];
+  int d0 = mt_seq32_diff(detector->rtp_tm[1], detector->rtp_tm[0]);
+  int d1 = mt_seq32_diff(detector->rtp_tm[2], detector->rtp_tm[1]);
 
   if (abs(d0 - d1) <= 1) {
     dbg("%s(%d), d0 = %d, d1 = %d\n", __func__, s->idx, d0, d1);

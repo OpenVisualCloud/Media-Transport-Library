@@ -139,6 +139,15 @@ static inline bool mt_seq32_greater(uint32_t a, uint32_t b) {
   return (diff & 0x80000000u) == 0 && diff != 0;
 }
 
+/**
+ * Signed distance from b to a with wrap-around support, valid while the two are
+ * less than 2^31 apart. For uint32_t: 5 - 4294967295 returns 6, and 4294967295 - 5
+ * returns -6.
+ */
+static inline int32_t mt_seq32_diff(uint32_t a, uint32_t b) {
+  return (int32_t)(a - b);
+}
+
 struct rte_mbuf* mt_build_pad(struct mtl_main_impl* impl, struct rte_mempool* mempool,
                               enum mtl_port port, uint16_t ether_type, uint16_t len);
 
