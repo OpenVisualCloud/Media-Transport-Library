@@ -1173,6 +1173,100 @@ TEST(St30_tx, dedicate_queue_loopback) {
   st30_single_framebuff_loopback(ST30_TX_FLAG_DEDICATE_QUEUE, ST30_TEST_UDP_PORT + 82);
 }
 
+MTL_MARK(St30_rx, second_session_preserves_first, "st30_tx,st30_rx", "ST30_BASE",
+         "lifecycle,integrity,stats,api_contract",
+         "Stabilize one ST30 loopback pair, create a second pair, and verify no new "
+         "packet loss or frame errors on the first session.");
+TEST(St30_rx, second_session_preserves_first) {
+  auto ctx = st_test_ctx();
+  auto m_handle = ctx->handle;
+  MTL_TEST_REQUIRE_PORTS(ctx, 2);
+
+  const std::vector<St30SessionSpec> specs = {
+      {ST30_TYPE_FRAME_LEVEL, ST30_SAMPLING_48K, ST30_PTIME_1MS, 2, ST30_FMT_PCM16},
+  };
+  std::vector<mtl_test::ScopedContext> tx_ctxs, rx_ctxs;
+  std::vector<tests_context*> raw_tx, raw_rx;
+  std::vector<ScopedSt30Tx> tx_handles;
+  std::vector<ScopedSt30Rx> rx_handles;
+  mtl_test::ScopedMtlStart mtl_guard(m_handle);
+
+  for (size_t i = 0; i < 2; i++) {
+    const uint16_t udp_port = ST30_TEST_UDP_PORT + static_cast<uint16_t>(90 + i * 2);
+    const uint32_t ssrc = static_cast<uint32_t>(i) + 0x66666666u;
+    tx_ctxs.push_back(mtl_test::make_context(ctx, static_cast<int>(i), 3));
+    raw_tx.push_back(tx_ctxs.back().get());
+    struct st30_tx_ops ops_tx;
+    st30_tx_ops_init(raw_tx[i], &ops_tx, specs[0], /*loopback=*/true, udp_port, ssrc);
+    ScopedSt30Tx tx(st30_tx_create(m_handle, &ops_tx));
+    ASSERT_TRUE(static_cast<bool>(tx));
+    for (int frame = 0; frame < TEST_SHA_HIST_NUM; frame++) {
+      auto* fb = static_cast<uint8_t*>(st30_tx_get_framebuffer(tx.get(), frame));
+      ASSERT_NE(fb, nullptr);
+      st_test_rand_data(fb, ops_tx.framebuff_size, frame);
+      SHA256(fb, ops_tx.framebuff_size, raw_tx[i]->shas[frame]);
+    }
+    __atomic_store_n(&raw_tx[i]->handle, tx.get(), __ATOMIC_RELEASE);
+    tx_handles.push_back(std::move(tx));
+
+    rx_ctxs.push_back(mtl_test::make_context(ctx, static_cast<int>(i), 3));
+    raw_rx.push_back(rx_ctxs.back().get());
+    struct st30_rx_ops ops_rx;
+    st30_rx_ops_init(raw_rx[i], &ops_rx, specs[0], /*loopback=*/true, udp_port, ssrc);
+    raw_rx[i]->frame_size = ops_rx.framebuff_size;
+    ops_rx.notify_frame_ready = st30_rx_meta_frame_ready;
+    auto meta = static_cast<struct st30_rx_frame_meta*>(
+        st_test_zmalloc(sizeof(struct st30_rx_frame_meta)));
+    ASSERT_NE(meta, nullptr);
+    meta->channel = ops_rx.channel;
+    meta->sampling = ops_rx.sampling;
+    meta->fmt = ops_rx.fmt;
+    raw_rx[i]->priv = meta; /* ScopedContext owns it. */
+    ScopedSt30Rx rx(st30_rx_create(m_handle, &ops_rx));
+    ASSERT_TRUE(static_cast<bool>(rx));
+    __atomic_store_n(&raw_rx[i]->handle, rx.get(), __ATOMIC_RELEASE);
+    rx_handles.push_back(std::move(rx));
+
+    if (i == 0) {
+      ASSERT_GE(mtl_guard.start(), 0);
+      ASSERT_TRUE(mtl_test::wait_until(
+          [&]() { return mtl_test::rx_frames(raw_rx[0]) >= 100; }, kSt30PhaseTimeoutMs));
+      struct st30_rx_user_stats before = {};
+      ASSERT_EQ(st30_rx_get_session_stats(rx_handles[0].get(), &before), 0);
+      ASSERT_EQ(before.common.stat_lost_packets, 0u);
+      ASSERT_EQ(before.stat_frames_incomplete, 0u);
+      ASSERT_EQ(before.stat_slot_get_frame_fail, 0u);
+      ASSERT_EQ(mtl_test::relaxed_load(&raw_rx[0]->rx_meta_fail_cnt), 0);
+    }
+  }
+
+  struct st30_rx_user_stats after_create = {};
+  ASSERT_EQ(st30_rx_get_session_stats(rx_handles[0].get(), &after_create), 0);
+  EXPECT_EQ(after_create.common.stat_lost_packets, 0u);
+  EXPECT_EQ(after_create.stat_frames_incomplete, 0u);
+  EXPECT_EQ(after_create.stat_slot_get_frame_fail, 0u);
+  EXPECT_EQ(mtl_test::relaxed_load(&raw_rx[0]->rx_meta_fail_cnt), 0);
+
+  std::vector<tests_context*> first_rx{raw_rx[0]};
+  auto rate =
+      mtl_test::measure_rate_window(first_rx, mtl_test::rx_frames, kSt30RateWarmupFrames,
+                                    kSt30RateMinDeltaFrames, kSt30RateMinWindowMs);
+  EXPECT_TRUE(rate.warmed_up);
+  EXPECT_TRUE(rate.complete);
+  EXPECT_NEAR(rate.rate[0], st30_expected_fps(specs[0].ptime),
+              st30_expected_fps(specs[0].ptime) * 0.1);
+  EXPECT_GT(mtl_test::rx_frames(raw_rx[1]), 0);
+
+  struct st30_rx_user_stats after = {};
+  ASSERT_EQ(st30_rx_get_session_stats(rx_handles[0].get(), &after), 0);
+  EXPECT_EQ(after.common.stat_lost_packets, 0u);
+  EXPECT_EQ(after.stat_frames_incomplete, 0u);
+  EXPECT_EQ(after.stat_slot_get_frame_fail, 0u);
+  EXPECT_EQ(mtl_test::relaxed_load(&raw_rx[0]->rx_meta_fail_cnt), 0);
+  EXPECT_EQ(mtl_test::relaxed_load(&raw_rx[1]->rx_meta_fail_cnt), 0);
+  EXPECT_GE(mtl_guard.stop(), 0);
+}
+
 MTL_MARK(St30_tx, mix_48k_96_mix, "st30_tx", "ST30_BASE",
          "fps,stats,wire_counters,timing",
          "Stream 3 mixed frame/RTP TX sessions (PCM8 96k 2ch, PCM16 48k 1ch, PCM24 48k "
