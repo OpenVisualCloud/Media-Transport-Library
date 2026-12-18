@@ -86,7 +86,7 @@ Each directory of `tests/single/` tests one protocol or one backend. One source 
 | `st20p/` | ST 2110-20 pipeline: formats, format conversion, input formats, frame rates, resolutions, interlace, pacing, pacing way, packing, ST 2022-7 redundancy, multicast, many sessions, RSS, RGB24, integrity, drop when late, mono pool, transport format |
 | `st22p/` | ST 2110-22 compressed video: codec, format, frame rate, interlace, quality, ST 2022-7 redundancy, unicast |
 | `st30p/` | ST 2110-30 audio: integrity, channels, formats, packet time, sampling, multicast |
-| `st40p/` | ST 2110-40 ancillary data: unicast, multicast with compliance, RTCP. ST 2110-41 fast metadata: DIT, K-bit, frame rate, payload type, byte-exact data items, multicast, ST 2022-7 redundancy, and the refusal of reserved DITs and static payload types |
+| `st40p/` | ST 2110-40 ancillary data: unicast, multicast with compliance, RTCP. ST 2110-41 fast metadata: DIT, K-bit, frame rate, payload type, byte-exact data items, multicast, ST 2022-7 redundancy, and the refusal of reserved DITs and static payload types. FFmpeg and GStreamer at both ends, and RxTxApp with GStreamer in each direction ([st40p streamer integrity check](#st40p-streamer-integrity-check)) |
 | `virtio_user/` | No test file. The virtio-user cases are in `backends/` |
 | `xdp/` | Native AF_XDP with mixed media (st20p, st30p and ancillary) |
 
@@ -237,7 +237,7 @@ An oracle is a check that proves a pass. A pass of one oracle does not show that
 ### Application result
 
 The adapter owns this check. RxTxApp parses the result markers of each session type from its output. FFmpeg checks the output of its mode (frame counts, file sizes). GStreamer checks the frame count of the RX recording and the RX rate that MTL logs for each interval.
-The check proves the operation, not the payload or the compliance. GStreamer st40p has no integrity check, so its recording must repeat the input UDW.
+The check proves the operation, not the payload or the compliance. The st40p recordings of FFmpeg and GStreamer have their own check: [st40p streamer integrity check](#st40p-streamer-integrity-check).
 
 ### Media integrity
 
@@ -337,12 +337,33 @@ A normal compliance run uses no PTP daemon. The framework gives the capture time
 - **Audio** (`audio_integrity.py`). The check compares the received frames byte for byte with the looped source, from the point where the receiver joined the loop. RxTxApp loops whole frames and FFmpeg loops the whole file, so the check tries the two periods.
   It accepts up to two lost whole frames in the first five frames. A source of silence or of a flat pattern matches at almost each position, so the check does not accept it as a pass.
 - **File mode** checks one output file. **Stream mode** checks the segment files of a stream, with a segment number in each name, for example `out_name_001.yuv`. `ffmpeg -f segment` makes such files.
-- There is no ancillary integrity check.
+- The `media_integrity` fixture has no ancillary check. The st40p recordings of FFmpeg and GStreamer have the check below.
 
 `integrity_runner.py` runs a check from a test: `FileVideoIntegrityRunner`, `StreamVideoIntegrityRunner`, `FileAudioIntegrityRunner` and `StreamAudioIntegrityRunner`. Each runner starts the script on the host that holds the file, over the host connection, with a limit of 600 seconds.
 A test usually uses the `media_integrity` fixture ([Media integrity](#media-integrity)). To use a runner directly, make it with the host, `test_repo_path`, `src_url`, `out_name` and the media arguments. Then call `setup()` and `run()`. `run()` gives `True` for a pass.
 
 `test_audio_integrity.sh` and `test_audio_runner.py` test the audio check on generated PCM files.
+
+### st40p streamer integrity check
+
+When FFmpeg or GStreamer is at RX, `st40p_recording_errors()` in `mtl_engine/integrity.py` gives the verdict, for RFC 8331 ancillary data and for ST 2110-41 fast metadata. When RxTxApp is at RX, RxTxApp checks the data items itself.
+
+- Each TX starts each pass over the input at byte 0. It cuts the pass into frames of at most 255 bytes (RFC 8331), or into data items of 1024 bytes (fast metadata). The last frame of a pass is shorter.
+- RX writes the bytes of each frame to the recording, and one line per frame to `<recording>.info`. RX pads each data item with zeros to a 32-bit word.
+- The host compares the recording with the input in two or three `cmp` calls. The recording must be the passes in order, and only the last pass can be cut.
+- The host reduces the log with `sort | uniq -c`. Each frame must have `seq_discont=0 seq_lost=0`. Each data item must also have `rtp_marker=0`, and the `fmd_dit=` and `fmd_k_bit=` that the test sets.
+
+```mermaid
+flowchart LR
+  IN[input file] -->|"each pass from byte 0"| TX["TX: RxTxApp, mtl_st40p_tx or ffmpeg -f mtl_st40p"]
+  TX -->|"ST 2110-40 or ST 2110-41"| RX["RX: mtl_st40p_rx or ffmpeg -f mtl_st40p -i"]
+  RX -->|"bytes of each frame"| REC[recording]
+  RX -->|"one line per frame"| INFO[recording.info]
+  REC --> CMP["cmp with the input, on the host"]
+  INFO --> UNIQ["sort and uniq -c, on the host"]
+  CMP --> V["st40p_recording_errors()"]
+  UNIQ --> V
+```
 
 ## FFmpeg handler
 

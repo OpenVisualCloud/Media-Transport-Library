@@ -7,7 +7,7 @@ The diagrams and tables drop the `tx_ancillary_session_` and `tx_ancillary_` pre
 
 - **API layers.** The pipeline (`st40p_tx_*`, `lib/src/st2110/pipeline/st40_pipeline_tx.c`) sits on top of this session and always uses the frame level.
   RxTxApp `tx_ancillary_app.c` uses the session API directly.
-  The GStreamer plugin uses the pipeline.
+  The GStreamer and FFmpeg 7.0 plugins use the pipeline.
 - **One tasklet does the work.** Each scheduler has one session manager (`sch->tx_anc_mgr`).
   Its tasklet, `tx_ancillary_sessions_mgr`, runs `sessions_tasklet_handler`, which runs `frame_run` or `rtp_run` for each session.
   That tasklet builds the packets and paces them with a TSC gate.
