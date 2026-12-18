@@ -48,7 +48,7 @@
  * Upper bound on the EAL argv dev_eal_init() builds: 19 fixed entries plus two per port
  * and two per DMA device. Bump the 19 when adding a fixed option.
  */
-#define MT_EAL_MAX_ARGS (19 + 2 * MTL_PORT_MAX + 2 * MTL_DMA_DEV_MAX)
+#define MT_EAL_MAX_ARGS (21 + 2 * MTL_PORT_MAX + 2 * MTL_DMA_DEV_MAX)
 
 /**
  * Width of the "-l" corelist dev_eal_init() builds: main_lcore plus every lcore named
