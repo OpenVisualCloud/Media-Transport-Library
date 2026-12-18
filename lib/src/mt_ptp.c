@@ -825,7 +825,7 @@ static void ptp_try_complete_result(struct mt_ptp_impl* ptp) {
   if (rte_atomic32_test_and_set(&ptp->result_claimed)) ptp_parse_result(ptp);
 }
 
-/* TSC t2/t3 leave the PHC free: only a port that never latched one, with no TSN */
+/* TSC t2/t3 free the PHC: only a non-TSN port that never latched a HW TX timestamp */
 static void ptp_t3_no_tx_ts(struct mt_ptp_impl* ptp) {
   struct mt_interface* inf = mt_if(ptp->impl, ptp->port);
   bool tsn = inf->tx_pacing_way == ST21_TX_PACING_WAY_TSN;
@@ -834,7 +834,7 @@ static void ptp_t3_no_tx_ts(struct mt_ptp_impl* ptp) {
   if (!ptp->t3_no_tx_ts_reported) {
     if (to_tsc)
       err("%s(%d), no tx timestamp for %u delay_req in a row, PTP takes software "
-          "timestamps now\n",
+          "timestamps now, and the rx hardware timestamps of the port run free\n",
           __func__, ptp->port, ptp->t3_timeout_in_a_row);
     else
       err("%s(%d), no tx timestamp for %u delay_req in a row, PTP keeps hardware "
