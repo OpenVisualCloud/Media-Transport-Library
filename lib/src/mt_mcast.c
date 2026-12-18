@@ -779,6 +779,11 @@ int mt_mcast_restore(struct mtl_main_impl* impl, enum mtl_port port) {
   return 0;
 }
 
+int mt_mcast_report(struct mtl_main_impl* impl, enum mtl_port port) {
+  if (!get_mcast(impl, port)) return 0;
+  return mcast_membership_report_on_query(impl, port);
+}
+
 int mt_mcast_parse(struct mtl_main_impl* impl, struct mcast_mb_query_v3* query,
                    size_t len, enum mtl_port port) {
   struct mt_mcast_impl* mcast = get_mcast(impl, port);

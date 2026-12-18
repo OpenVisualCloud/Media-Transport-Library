@@ -125,8 +125,7 @@ static void ut_rte_spinlock_unlock(rte_spinlock_t* sl);
 static uint64_t ut_mt_l3_size(int socket);
 static unsigned int ut_rte_lcore_count(void);
 static enum rte_hypervisor ut_rte_hypervisor_get(void);
-static __attribute__((unused)) int ut_mt_mcast_report(struct mtl_main_impl* impl,
-                                                      enum mtl_port port);
+static int ut_mt_mcast_report(struct mtl_main_impl* impl, enum mtl_port port);
 
 static int ut_dladdr(const void* addr, Dl_info* info);
 /* unused with a DPDK before 25.11: dev_eal_init() calls sysconf() only from 25.11 */
