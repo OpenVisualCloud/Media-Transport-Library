@@ -946,3 +946,17 @@ int ut_txa30_attach_pacing(ut_txa30_ctx* ctx, enum st30_tx_pacing_way ops_pacing
   if (chosen) *chosen = s->tx_pacing_way;
   return ret;
 }
+
+int ut_txa30_ops_check_dest(const struct st_tx_dest_info* dst) {
+  struct st30_tx_ops ops;
+
+  memset(&ops, 0, sizeof(ops));
+  ops.num_port = 2;
+  memcpy(ops.dip_addr, dst->dip_addr, sizeof(ops.dip_addr));
+  ops.type = ST30_TYPE_FRAME_LEVEL;
+  ops.framebuff_cnt = 2;
+  ops.framebuff_size = 1024;
+  ops.get_next_frame = ut_txa30_get_next_frame;
+  ops.payload_type = 111;
+  return tx_audio_ops_check(&ops);
+}

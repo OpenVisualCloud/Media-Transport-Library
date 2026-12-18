@@ -1006,6 +1006,12 @@ int ut_txv_pipe_total_pkts(const ut_txv_ctx* ctx);
 /* tv_ops_check() / tv_st22_ops_check() on a one-port RTP-level ops that is valid but
  * for rtp_pkt_size. */
 int ut_txv_rtp_ops_check(bool st22, uint16_t rtp_pkt_size);
+/* tv_ops_check() / tv_st22_ops_check() on valid two-port RTP-level ops with the IPs of
+ * `dst`. */
+int ut_txv_ops_check_dest(bool st22, const struct st_tx_dest_info* dst);
+/* tv_init_ports() of a two-port session whose legs use the MTL ports named port_p and
+ * port_r, of an instance with the ports "ut_txv_p0" and "ut_txv_p1". */
+int ut_txv_init_ports(ut_txv_ctx* ctx, const char* port_p, const char* port_r);
 /* st20_tx_put_mbuf() / st22_tx_put_mbuf() of a len-byte packet on a no-chain RTP-level
  * session created with rtp_pkt_size. *freed: the call gave the mbuf back to its pool.
  * *queued_len: data_len of the mbuf it queued for the builder, 0 if none. */

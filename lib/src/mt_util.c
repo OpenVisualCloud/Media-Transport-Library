@@ -923,13 +923,6 @@ int st_tx_dest_info_check(struct st_tx_dest_info* dst, int num_ports) {
     }
   }
 
-  if (num_ports > 1) {
-    if (0 == memcmp(dst->dip_addr[0], dst->dip_addr[1], MTL_IP_ADDR_LEN)) {
-      err("%s, same %d.%d.%d.%d for both ip\n", __func__, ip[0], ip[1], ip[2], ip[3]);
-      return -EINVAL;
-    }
-  }
-
   return 0;
 }
 

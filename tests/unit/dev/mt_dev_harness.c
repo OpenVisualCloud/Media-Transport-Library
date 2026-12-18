@@ -74,6 +74,7 @@ struct ut_dev_ctx {
   uint64_t l3_size;
   unsigned int lcore_count;
   enum rte_hypervisor hypervisor;
+  char null_port[32]; /* the net_null vdev of port P, empty for none */
 };
 
 static struct ut_dev_ctx* ut_active_ctx;
@@ -506,6 +507,7 @@ ut_dev_ctx* ut_dev_create_ctx(void) {
 
 void ut_dev_destroy_ctx(ut_dev_ctx* ctx) {
   if (ut_active_ctx == ctx) ut_active_ctx = NULL;
+  if (ctx->null_port[0]) rte_eal_hotplug_remove("vdev", ctx->null_port);
   dev_if_free_pad(&ctx->impl.inf[MTL_PORT_P]);
   rte_mempool_free(ctx->sys_tx_pool);
   for (int i = 0; i < UT_DEV_EAL_ARGV_MAX; i++) free(ctx->eal_argv[i]);
@@ -961,6 +963,68 @@ int ut_dev_reset_port_stats(ut_dev_ctx* ctx) {
 
 void ut_dev_user_port_stats(const ut_dev_ctx* ctx, struct mtl_port_status* stats) {
   *stats = ctx->impl.inf[MTL_PORT_P].user_stats_port;
+}
+
+void ut_dev_set_kernel_mac(ut_dev_ctx* ctx, const uint8_t mac[MTL_MAC_ADDR_LEN]) {
+  struct mt_interface* inf = &ctx->impl.inf[MTL_PORT_P];
+
+  inf->drv_info.flags |= MT_DRV_F_NOT_DPDK_PMD;
+  memcpy(inf->k_mac_addr.addr_bytes, mac, MTL_MAC_ADDR_LEN);
+}
+
+void ut_dev_add_kernel_port_r(ut_dev_ctx* ctx, const uint8_t mac[MTL_MAC_ADDR_LEN]) {
+  struct mt_interface* inf = &ctx->impl.inf[MTL_PORT_R];
+
+  ctx->impl.user_para.num_ports = 2;
+  inf->parent = &ctx->impl;
+  inf->port = MTL_PORT_R;
+  inf->drv_info.flags |= MT_DRV_F_NOT_DPDK_PMD;
+  memcpy(inf->k_mac_addr.addr_bytes, mac, MTL_MAC_ADDR_LEN);
+}
+
+int ut_dev_set_null_port(ut_dev_ctx* ctx, const uint8_t mac[MTL_MAC_ADDR_LEN]) {
+  static unsigned int seq;
+  struct rte_ether_addr addr;
+  uint16_t port_id;
+  int ret;
+
+  if (ut_eal_init() < 0) return -EIO;
+  /* a new name each time, so a port that a failed remove left cannot fail this add */
+  snprintf(ctx->null_port, sizeof(ctx->null_port), "net_null_ut_dev%u", seq++);
+  ret = rte_eal_hotplug_add("vdev", ctx->null_port, "");
+  if (ret < 0) {
+    ctx->null_port[0] = '\0';
+    /* no bus takes the name: this DPDK has no net_null driver */
+    return ret == -EFAULT ? -ENOENT : ret;
+  }
+  ret = rte_eth_dev_get_port_by_name(ctx->null_port, &port_id);
+  if (ret < 0) return ret;
+  memcpy(addr.addr_bytes, mac, MTL_MAC_ADDR_LEN);
+  ret = rte_eth_dev_default_mac_addr_set(port_id, &addr);
+  if (ret < 0) return ret;
+  ctx->impl.inf[MTL_PORT_P].port_id = port_id;
+  return 0;
+}
+
+void ut_dev_set_gone_port(ut_dev_ctx* ctx) {
+  struct mt_interface* inf = &ctx->impl.inf[MTL_PORT_P];
+
+  inf->drv_info.flags &= ~MT_DRV_F_NOT_DPDK_PMD;
+  inf->port_id = RTE_MAX_ETHPORTS - 1;
+}
+
+int ut_dev_port_mac_addr(ut_dev_ctx* ctx, enum mtl_port port,
+                         uint8_t mac[MTL_MAC_ADDR_LEN]) {
+  return mtl_port_mac_addr(&ctx->impl, port, mac);
+}
+
+int ut_dev_port_mac_addr_not_instance(ut_dev_ctx* ctx, uint8_t mac[MTL_MAC_ADDR_LEN]) {
+  int ret;
+
+  ctx->impl.type = MT_HANDLE_UNKNOWN;
+  ret = mtl_port_mac_addr(&ctx->impl, MTL_PORT_P, mac);
+  ctx->impl.type = MT_HANDLE_MAIN;
+  return ret;
 }
 
 void ut_dev_set_pacing_port(ut_dev_ctx* ctx, bool iavf, enum st21_tx_pacing_way pacing) {

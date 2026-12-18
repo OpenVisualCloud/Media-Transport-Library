@@ -1588,6 +1588,27 @@ int mtl_port_ip_info(mtl_handle mt, enum mtl_port port, uint8_t ip[MTL_IP_ADDR_L
                      uint8_t netmask[MTL_IP_ADDR_LEN], uint8_t gateway[MTL_IP_ADDR_LEN]);
 
 /**
+ * Get the MAC address of one mtl port.
+ *
+ * For MTL_PMD_DPDK_USER it is the MAC of the NIC. For a port on a kernel interface
+ * (MTL_PMD_NATIVE_AF_XDP, MTL_PMD_KERNEL_SOCKET, MTL_PMD_DPDK_AF_XDP and
+ * MTL_PMD_DPDK_AF_PACKET) it is the MAC of the interface as read at mtl_init; a change
+ * of the interface MAC after mtl_init is not seen. It is all zero for an interface
+ * without a MAC, such as the loopback, and for one whose MAC mtl_init could not read.
+ *
+ * @param mt
+ *   The handle to MTL instance.
+ * @param port
+ *   The port.
+ * @param mac
+ *   The buffer for the MAC address.
+ * @return
+ *   - 0: Success.
+ *   - <0: Error code.
+ */
+int mtl_port_mac_addr(mtl_handle mt, enum mtl_port port, uint8_t mac[MTL_MAC_ADDR_LEN]);
+
+/**
  * Check if the pmd of one mtl port is dpdk based or not.
  *
  * @param handle

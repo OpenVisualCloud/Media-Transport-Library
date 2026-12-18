@@ -5269,6 +5269,41 @@ int ut_txv_rtp_ops_check(bool st22, uint16_t rtp_pkt_size) {
   return tv_ops_check(&ops);
 }
 
+int ut_txv_ops_check_dest(bool st22, const struct st_tx_dest_info* dst) {
+  if (st22) {
+    struct st22_tx_ops ops = {.num_port = 2,
+                              .type = ST22_TYPE_RTP_LEVEL,
+                              .rtp_ring_size = 1024,
+                              .rtp_pkt_size = 1280,
+                              .notify_rtp_done = ut_txv_notify_rtp_done,
+                              .payload_type = 114};
+    memcpy(ops.dip_addr, dst->dip_addr, sizeof(ops.dip_addr));
+    return tv_st22_ops_check(&ops);
+  }
+  struct st20_tx_ops ops = {.num_port = 2,
+                            .type = ST20_TYPE_RTP_LEVEL,
+                            .rtp_ring_size = 1024,
+                            .rtp_frame_total_pkts = 1,
+                            .rtp_pkt_size = 1280,
+                            .notify_rtp_done = ut_txv_notify_rtp_done,
+                            .payload_type = 112};
+  memcpy(ops.dip_addr, dst->dip_addr, sizeof(ops.dip_addr));
+  return tv_ops_check(&ops);
+}
+
+int ut_txv_init_ports(ut_txv_ctx* ctx, const char* port_p, const char* port_r) {
+  struct mtl_init_params* p = &ctx->impl.user_para;
+  struct st_tx_video_session_impl* s = &ctx->session;
+
+  p->num_ports = 2;
+  snprintf(p->port[MTL_PORT_P], MTL_PORT_MAX_LEN, "ut_txv_p0");
+  snprintf(p->port[MTL_PORT_R], MTL_PORT_MAX_LEN, "ut_txv_p1");
+  s->ops.num_port = 2;
+  snprintf(s->ops.port[MTL_SESSION_PORT_P], MTL_PORT_MAX_LEN, "%s", port_p);
+  snprintf(s->ops.port[MTL_SESSION_PORT_R], MTL_PORT_MAX_LEN, "%s", port_r);
+  return tv_init_ports(&ctx->impl, s);
+}
+
 int ut_txv_put_mbuf(ut_txv_ctx* ctx, bool st22, uint16_t rtp_pkt_size, uint16_t len,
                     bool* freed, uint16_t* queued_len) {
   static unsigned int test_idx;

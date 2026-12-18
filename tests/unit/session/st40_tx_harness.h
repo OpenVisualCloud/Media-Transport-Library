@@ -130,6 +130,8 @@ uint64_t ut_txa_stat_interlace_second(const ut_txa_ctx* ctx);
 /* tx_ancillary_ops_check() on otherwise valid single-port frame-level ops. */
 int ut_txa_ops_check(uint32_t flags, uint32_t fmd_dit, uint8_t fmd_k_bit,
                      uint8_t payload_type);
+/* tx_ancillary_ops_check() on valid two-port frame-level ops with the IPs of `dst`. */
+int ut_txa_ops_check_dest(const struct st_tx_dest_info* dst);
 
 /* ── session and transmitter over modeled NIC rings ───────────────────── */
 enum { UT_TXA_PIPE_HOLD_MAX = 1024, UT_TXA_PIPE_CHAIN = 2 };
