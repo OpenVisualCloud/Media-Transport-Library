@@ -365,6 +365,7 @@ fuzz_tests:
   - 'include/**'
   - 'lib/**'
   - 'tests/fuzz/**'
+  - 'tests/common/**'
 
 # base_build.yml: release, eBPF/XDP, and release with fuzzing (clang).
 # mtl_install.sh builds DPDK, MTL, GPU Direct, the FFmpeg, GStreamer and

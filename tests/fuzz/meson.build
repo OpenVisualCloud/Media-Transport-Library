@@ -84,3 +84,8 @@ foreach target : fuzz_targets
     dependencies : deps,
     install : false)
 endforeach
+
+# Not a fuzz target: fuzz.sh runs it to seed the corpus of st40_rx_rtp_fuzz.
+executable('st41_fmd_seeds', 'st40/st41_fmd_seeds.c',
+  include_directories : include_directories('../common'),
+  install : false)
