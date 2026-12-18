@@ -368,6 +368,7 @@ unit_sources = [
   'main/tsc_calibrate_harness.c',
   'main/tsc_calibrate_test.cpp',
   'main/mtl_init_params_test.cpp',
+  'main/mtl_api_layout_test.cpp',
   'main/mt_spr_tuning_test.cpp',
   'main/mtl_misc_test.cpp',
   'main/mt_instance_harness.c',
