@@ -265,11 +265,7 @@ install_unit() {
 		log_success "removed ${unit}; the VFs stay"
 		return 0
 	fi
-	# The unit runs a copy: the tree can move or change.
-	mkdir -p "$INSTALL_DIR"
-	install -m 0755 "${script_folder}/${script_name}" "${INSTALL_DIR}/${script_name}"
-	install -m 0644 "${script_folder}/mtl_common.sh" "${INSTALL_DIR}/mtl_common.sh"
-	install -m 0644 "${REPO_DIR}/versions.env" "${INSTALL_DIR}/versions.env"
+	install_script_copy
 	args=$(printf ' %q' "$bdf" "$@")
 	cat >"${UNIT_DIR}/${unit}" <<EOF
 # Made by ${script_name} unit: the VFs of ${netdev} (${bdf}) for the Windows VMs of MTL.
@@ -290,6 +286,14 @@ EOF
 	systemctl daemon-reload
 	systemctl enable --now "$unit"
 	log_success "${unit} runs '${script_name} vfs${args}' at each boot"
+}
+
+# The unit runs a copy in INSTALL_DIR: the tree can move or change.
+install_script_copy() {
+	mkdir -p "$INSTALL_DIR"
+	install -m 0755 "${script_folder}/${script_name}" "${INSTALL_DIR}/${script_name}"
+	install -m 0644 "${script_folder}/mtl_common.sh" "${INSTALL_DIR}/mtl_common.sh"
+	install -m 0644 "${REPO_DIR}/versions.env" "${INSTALL_DIR}/versions.env"
 }
 
 # "8-11,20" -> one CPU number per line
