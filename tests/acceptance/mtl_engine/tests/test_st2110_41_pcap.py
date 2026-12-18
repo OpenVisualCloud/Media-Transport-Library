@@ -674,3 +674,38 @@ def test_recorder_stops_the_capture_when_the_clock_read_fails(monkeypatch):
     recorder.capture()
 
     assert stopped == [True] and recorder.end_ns is None
+
+
+def _lip_sync_capture(tmp_path, audio_from_ns=0, drop_audio=()):
+    """10 frames of fast metadata, ANC and video (56 ticks later), and 1 ms
+    audio packets from *audio_from_ns* after the first frame, as one sender
+    stamps them on one clock."""
+    frames, ports = [], {"fmd": 41000, "anc": 41100, "video": 20000, "audio": 30000}
+    for f in range(10):
+        t = T0 + f * FRAME_NS
+        ts = (T0 * 90000 // NS + f * 90000 * 1001 // 60000) % 2**32
+        frames.append((t, eth(rtp(f, ts, item()), dport=ports["fmd"])))
+        frames.append((t, eth(rtp(f, ts, item()), dport=ports["anc"])))
+        frames.append((t + 600_000, eth(rtp(f, ts + 56), dport=ports["video"])))
+    for n in range(-(-audio_from_ns // 1_000_000), 10 * FRAME_NS // 1_000_000):
+        if n not in drop_audio:
+            t = T0 + n * 1_000_000
+            ts = (t * 48000 // NS) % 2**32
+            frames.append((t, eth(rtp(n, ts), dport=ports["audio"])))
+    path = tmp_path / "lip.pcap"
+    write_pcap(path, sorted(frames, key=lambda f: f[0]))
+    found = fmd.rtp_timestamps(path, [f"{DST}:{p}" for p in ports.values()])
+    return [[list(e) for e in found[StreamKey(DST, p)]] for p in ports.values()]
+
+
+def test_lip_sync_leaves_out_the_frames_before_the_audio_of_the_capture(tmp_path):
+    # The capture starts 0.5 ms after the audio packet of the first instant.
+    errors, offsets = fmd.lip_sync_errors(*_lip_sync_capture(tmp_path, 500_000))
+    assert errors == [] and offsets == {56}
+
+
+def test_lip_sync_needs_the_audio_of_each_instant(tmp_path):
+    # The audio packet that holds the sample of frame 5 is lost.
+    lost = 5 * FRAME_NS // 1_000_000
+    errors, _ = fmd.lip_sync_errors(*_lip_sync_capture(tmp_path, drop_audio=(lost,)))
+    assert len(errors) == 1 and "48 kHz" in errors[0]
