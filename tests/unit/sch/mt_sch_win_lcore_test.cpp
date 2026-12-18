@@ -70,3 +70,57 @@ TEST(MtSchWinShm, GetOfALargerSizeThanTheHeldTableFails) {
   EXPECT_EQ(ut_sch_win_shmget(size + (1 << 20), &err), -1);
   EXPECT_EQ(err, EINVAL);
 }
+
+TEST(MtSchWinShm, AttachOfANegativeIdGivesMinusOne) {
+  int err = 0;
+  EXPECT_EQ(ut_sch_win_shmat_fails(-1, &err), 1);
+  EXPECT_EQ(err, EINVAL);
+}
+
+TEST(MtSchWinShm, GetOfTheSameSizeAttachesTheHeldTable) {
+  size_t size = ut_sch_win_lcore_shm_size();
+  int err = 0;
+  ASSERT_GE(ut_sch_win_shmget(size, &err), 0) << err;
+  int id = ut_sch_win_shmget(size, &err);
+  ASSERT_GE(id, 0) << err;
+  EXPECT_EQ(ut_sch_win_shmat_fails(id, &err), 0);
+}
+
+TEST(MtSchWinShm, GetOfASmallerSizeAttachesTheHeldTable) {
+  size_t size = ut_sch_win_lcore_shm_size();
+  int err = 0;
+  ASSERT_GE(ut_sch_win_shmget(size, &err), 0) << err;
+  int id = ut_sch_win_shmget(size / 2, &err);
+  ASSERT_GE(id, 0) << err;
+  EXPECT_EQ(ut_sch_win_shmat_fails(id, &err), 0);
+}
+
+/* The smaller table check of mt_sch.c opens the section with size 0 and reads its stat.
+ */
+TEST(MtSchWinShm, GetOfSizeZeroOpensTheHeldTable) {
+  size_t size = ut_sch_win_lcore_shm_size(), segsz = 0;
+  int err = 0, nattch = 0;
+  ASSERT_GE(ut_sch_win_shmget(size, &err), 0) << err;
+  int id = ut_sch_win_shmget(0, &err);
+  ASSERT_GE(id, 0) << err;
+
+  ASSERT_EQ(ut_sch_win_shm_stat(id, &segsz, &nattch), 0);
+  EXPECT_GE(segsz, size);
+  EXPECT_EQ(nattch, 2);
+  EXPECT_EQ(ut_sch_win_shmat_fails(id, &err), 0);
+}
+
+TEST(MtSchWinShm, StatGivesTheSizeOfTheGet) {
+  size_t size = ut_sch_win_lcore_shm_size(), segsz = 0;
+  int err = 0, nattch = 0;
+  int id = ut_sch_win_shmget(size, &err);
+  ASSERT_GE(id, 0) << err;
+  ASSERT_EQ(ut_sch_win_shm_stat(id, &segsz, &nattch), 0);
+  EXPECT_EQ(segsz, size);
+}
+
+TEST(MtSchWinShm, StatOfAnUnknownIdFails) {
+  size_t segsz = 0;
+  int nattch = 0;
+  EXPECT_EQ(ut_sch_win_shm_stat(1023, &segsz, &nattch), -1);
+}

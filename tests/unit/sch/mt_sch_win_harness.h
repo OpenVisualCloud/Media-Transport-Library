@@ -43,6 +43,9 @@ int ut_sch_win_shmget(size_t size, int* err);
  * shmdt(). */
 int ut_sch_win_shmat_fails(int shmid, int* err);
 
+/* shmctl(IPC_STAT) of shmid: 0 with the size and the attach count, or -1. */
+int ut_sch_win_shm_stat(int shmid, size_t* segsz, int* nattch);
+
 #ifdef __cplusplus
 }
 #endif
