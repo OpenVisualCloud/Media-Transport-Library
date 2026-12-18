@@ -852,14 +852,13 @@ static void ptp_delay_req_read_tx_time_handler(void* param) {
     rte_eal_alarm_set(MT_PTP_DELAY_REQ_TX_TS_RETRY_US, ptp_delay_req_read_tx_time_handler,
                       ptp);
   } else {
-    /* give up on this cycle and drop the partial result so the next sync is clean */
     ptp->t3_pending = false;
-    ptp->stat_t3_timeout++;
     ptp->t3_timeout_in_a_row++;
     if (ptp->t3_timeout_in_a_row >= MT_PTP_T3_NO_TX_TS_LIMIT &&
         !ptp->t3_no_tx_ts_reported) {
       /* timesync is on, but the NIC or the PMD latches no tx timestamp */
-      err("%s(%d), no tx timestamp for %u delay_req in a row, PTP cannot sync\n",
+      err("%s(%d), no tx timestamp for %u delay_req in a row, PTP takes software "
+          "timestamps now\n",
           __func__, ptp->port, ptp->t3_timeout_in_a_row);
       if (mt_if(ptp->impl, ptp->port)->drv_info.drv_type == MT_DRV_IXGBE)
         err("%s(%d), ixgbe latches a tx timestamp only with the MTL DPDK patch "
@@ -867,6 +866,15 @@ static void ptp_delay_req_read_tx_time_handler(void* param) {
             __func__, ptp->port);
       ptp->t3_no_tx_ts_reported = true;
     }
+    /* With no tx timestamp, take t2 and t3 from the TSC as a port with no
+     * timesync does, from the PHC time now on, so the PTP time does not jump. */
+    if (ptp->t3_timeout_in_a_row >= MT_PTP_T3_NO_TX_TS_LIMIT && !ptp->no_timesync) {
+      ptp->no_timesync_delta = (int64_t)(ptp_get_raw_time(ptp) - mt_get_tsc(ptp->impl));
+      ptp->no_timesync = true;
+      ptp->calibrate_t2_t3 = true;
+    }
+    /* give up on this cycle and drop the partial result so the next sync is clean */
+    ptp->stat_t3_timeout++;
     ptp_t_result_clear(ptp);
     ptp_expect_result_clear(ptp);
   }
@@ -940,6 +948,14 @@ static void ptp_delay_req_task(struct mt_ptp_impl* ptp) {
     rte_pktmbuf_free(m);
     dbg("%s(%d), tx fail\n", __func__, port);
     ptp_stat_inc(&ptp->stat_tx_sync_err);
+    return;
+  }
+
+  if (ptp->no_timesync) {
+    ptp->t3 = ptp_no_timesync_time(ptp);
+    dbg("%s(%d), t3 %" PRIu64 ", seq %d\n", __func__, port, ptp->t3, ptp->t3_sequence_id);
+    MT_USDT_PTP_MSG(ptp->port, 3, ptp->t3);
+    ptp_try_complete_result(ptp);
     return;
   }
 
@@ -1054,8 +1070,12 @@ static int ptp_parse_follow_up(struct mt_ptp_impl* ptp,
   MT_USDT_PTP_MSG(ptp->port, 1, ptp->t1);
 
 #if MT_PTP_USE_TX_TIMER
-  rte_eal_alarm_set(MT_PTP_DELAY_REQ_US + (ptp->port * MT_PTP_DELAY_STEP_US),
-                    ptp_delay_req_handler, ptp);
+  /* a software t3 is read after the burst: the alarm thread can be preempted there */
+  if (ptp->no_timesync)
+    ptp_delay_req_task(ptp);
+  else
+    rte_eal_alarm_set(MT_PTP_DELAY_REQ_US + (ptp->port * MT_PTP_DELAY_STEP_US),
+                      ptp_delay_req_handler, ptp);
 #else
   ptp_delay_req_task(ptp);
 #endif
