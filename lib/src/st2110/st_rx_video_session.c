@@ -957,6 +957,7 @@ static int rv_init_hw(struct mtl_main_impl* impl, struct st_rx_video_session_imp
   uint64_t bps;
 
   for (int i = 0; i < num_port; i++) {
+    if (s->detached[i] || s->rxq[i]) continue;
     port = mt_port_logic2phy(s->port_maps, i);
 
     memset(&flow, 0, sizeof(flow));
@@ -1008,6 +1009,7 @@ static int rv_uinit_mcast(struct mtl_main_impl* impl,
     port = mt_port_logic2phy(s->port_maps, i);
     mt_mcast_leave(impl, mt_ip_to_u32(ops->ip_addr[i]),
                    mt_ip_to_u32(ops->mcast_sip_addr[i]), port);
+    s->mcast_joined[i] = false;
   }
 
   return 0;
@@ -1019,7 +1021,8 @@ static int rv_init_mcast(struct mtl_main_impl* impl, struct st_rx_video_session_
   enum mtl_port port;
 
   for (int i = 0; i < ops->num_port; i++) {
-    if (!mt_is_multicast_ip(ops->ip_addr[i])) continue;
+    if (s->detached[i] || s->mcast_joined[i] || !mt_is_multicast_ip(ops->ip_addr[i]))
+      continue;
     port = mt_port_logic2phy(s->port_maps, i);
     if (ops->flags & ST20_RX_FLAG_DATA_PATH_ONLY) {
       info("%s(%d), skip mcast join for port %d\n", __func__, s->idx, i);
@@ -1089,6 +1092,7 @@ static int rv_init_rtcp(struct mtl_main_impl* impl, struct st_rx_video_sessions_
   enum mtl_port port;
 
   for (int i = 0; i < ops->num_port; i++) {
+    if (s->detached[i] || s->rtcp_rx[i]) continue;
     port = mt_port_logic2phy(s->port_maps, i);
     struct mt_udp_hdr uhdr;
     memset(&uhdr, 0x0, sizeof(uhdr));
@@ -1509,6 +1513,24 @@ __rte_noinline int rv_detect_frame(struct st_rx_video_session_impl* s,
   return rv_detect_apply(s, s_port);
 }
 
+static void rv_uinit_port(struct mtl_main_impl* impl, struct st_rx_video_session_impl* s,
+                          int i) {
+  if (s->rtcp_rx[i]) {
+    mt_rtcp_rx_free(s->rtcp_rx[i]);
+    s->rtcp_rx[i] = NULL;
+  }
+  if (s->mcast_joined[i]) {
+    mt_mcast_leave(impl, mt_ip_to_u32(s->ops.ip_addr[i]),
+                   mt_ip_to_u32(s->ops.mcast_sip_addr[i]),
+                   mt_port_logic2phy(s->port_maps, i));
+    s->mcast_joined[i] = false;
+  }
+  if (s->rxq[i]) {
+    mt_rxq_put(s->rxq[i]);
+    s->rxq[i] = NULL;
+  }
+}
+
 int rv_update_src(struct st_rx_video_sessions_mgr* mgr,
                   struct st_rx_video_session_impl* s, struct st_rx_source_info* src) {
   int ret = -EIO;
@@ -1516,12 +1538,26 @@ int rv_update_src(struct st_rx_video_sessions_mgr* mgr,
   struct st20_rx_ops* ops = &s->ops;
   struct mtl_main_impl* impl = mgr->parent;
 
-  rv_uinit_rtcp(s);
-  rv_uinit_mcast(impl, s);
-  rv_uinit_hw(s);
-
-  /* update ip and port */
+  /* the loss the slots deferred is charged with the detach state it was received in */
   for (int i = 0; i < num_port; i++) {
+    if (src->detach[i] == s->detached[i]) continue;
+    rv_slots_charge_pending(s);
+    break;
+  }
+  /* update ip and port, a port whose source is the same keeps its queue and group */
+  for (int i = 0; i < num_port; i++) {
+    if (st_rx_source_info_port_same(src, i, s->detached[i], ops->ip_addr[i],
+                                    ops->mcast_sip_addr[i], ops->udp_port[i]))
+      continue;
+    rv_uinit_port(impl, s, i);
+    /* a detach restarts the guard count of every port, so the frames a lagging leg
+     * has behind, which the session delivered, are not taken a second time */
+    if (src->detach[i] && !s->detached[i])
+      for (int j = 0; j < num_port; j++) {
+        s->redundant_error_cnt[j] = 0;
+        s->past_frame_cnt[j] = 0;
+      }
+    s->detached[i] = src->detach[i];
     memcpy(ops->ip_addr[i], src->ip_addr[i], MTL_IP_ADDR_LEN);
     memcpy(ops->mcast_sip_addr[i], src->mcast_sip_addr[i], MTL_IP_ADDR_LEN);
     ops->udp_port[i] = src->udp_port[i];
@@ -1531,28 +1567,30 @@ int rv_update_src(struct st_rx_video_sessions_mgr* mgr,
   ret = rv_init_hw(impl, s);
   if (ret < 0) {
     err("%s(%d), init hw fail %d\n", __func__, idx, ret);
-    rv_uinit_hw(s);
-    return ret;
+    goto fail;
   }
 
   ret = rv_init_mcast(impl, s);
   if (ret < 0) {
     err("%s(%d), init mcast fail %d\n", __func__, idx, ret);
-    rv_uinit_hw(s);
-    return ret;
+    goto fail;
   }
 
   if (ops->flags & ST20_RX_FLAG_ENABLE_RTCP) {
     ret = rv_init_rtcp(impl, mgr, s);
     if (ret < 0) {
-      rv_uinit_mcast(impl, s);
-      rv_uinit_hw(s);
       err("%s(%d), init rtcp fail %d\n", __func__, idx, ret);
-      return ret;
+      goto fail;
     }
   }
 
   return 0;
+
+fail:
+  rv_uinit_rtcp(s);
+  rv_uinit_mcast(impl, s);
+  rv_uinit_hw(s);
+  return ret;
 }
 
 int rv_migrate_dma(struct mtl_main_impl* impl, struct st_rx_video_session_impl* s) {

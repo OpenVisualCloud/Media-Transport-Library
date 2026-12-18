@@ -255,14 +255,14 @@ static int rv_st22_usdt_dump_frame(struct mtl_main_impl* impl,
  * sum of the per-port deficits. A port whose link is down receives nothing
  * and is a dead wire (counted via frames_partial), not charged phantom
  * per-packet loss. A link-up port that fell short missed those packets and
- * is charged the full deficit. */
+ * is charged the full deficit. A detached port is charged nothing. */
 static void rv_slot_charge_loss(struct st_rx_video_session_impl* s,
                                 struct st_rx_video_slot_impl* slot, uint32_t expected) {
   struct mtl_main_impl* impl = s->impl;
   for (int s_port = 0; s_port < s->ops.num_port; s_port++) {
     uint32_t recv = slot->pkts_recv_per_port[s_port];
     enum mtl_port port = mt_port_logic2phy(s->port_maps, s_port);
-    if (mt_if_port_is_down(impl, port)) continue;
+    if (s->detached[s_port] || mt_if_port_is_down(impl, port)) continue;
     if (expected <= recv) continue;
     uint32_t deficit = expected - recv;
     s->port_user_stats.common.port[s_port].lost_packets += deficit;
@@ -318,6 +318,7 @@ static void rv_frame_ready(struct st_rx_video_session_impl* s,
                            struct st_rx_video_slot_impl* slot, int num_port) {
   slot->loss_pending = true;
   for (int s_port = 0; s_port < num_port; s_port++) {
+    if (s->detached[s_port]) continue;
     if (slot->pkts_recv_per_port[s_port] >= slot->pkts_received)
       s->port_user_stats.common.port[s_port].frames++;
     else
@@ -695,25 +696,36 @@ static __rte_always_inline struct st_rx_video_slot_impl* rv_slots_find(
   return NULL;
 }
 
-/* true when tmstamp is behind every slot, unless each port hit the redundant error
- * threshold, which says the stream restarted */
-static bool rv_slots_in_past(struct st_rx_video_session_impl* s, uint32_t tmstamp) {
+/* True when tmstamp is behind every slot, so the packet is dropped; each such frame
+ * counts once in past_frame_cnt. The slot opens anyway once all ports reach the threshold
+ * in redundant_error_cnt, or all in past_frame_cnt: the stream restarted behind. */
+static bool rv_slots_in_past(struct st_rx_video_session_impl* s,
+                             enum mtl_session_port s_port, uint32_t tmstamp) {
+  bool all_redundant = true, all_behind = true;
+
   for (int i = 0; i < s->slot_max; i++) {
     struct st_rx_video_slot_impl* slot = &s->slots[i];
 
     if (slot->tmstamp == -1 || mt_seq32_greater(tmstamp, slot->tmstamp)) return false;
   }
-
-  for (int i = 0; i < s->ops.num_port; i++) {
-    if (s->redundant_error_cnt[i] < ST_SESSION_REDUNDANT_ERROR_THRESHOLD) {
-      dbg("%s(%d): tmstamp %u is in the past, drop it\n", __func__, s->idx, tmstamp);
-      return true;
-    }
+  if (tmstamp != s->past_tmstamp[s_port]) {
+    s->past_tmstamp[s_port] = tmstamp;
+    if (s->past_frame_cnt[s_port] < ST_SESSION_REDUNDANT_ERROR_THRESHOLD)
+      s->past_frame_cnt[s_port]++;
   }
 
-  /* should never happen */
-  warn("%s(%d), redundant error threshold reached, accept packet tmstamp %d\n", __func__,
-       s->idx, tmstamp);
+  for (int i = 0; i < s->ops.num_port; i++) {
+    if (s->detached[i]) continue;
+    if (s->redundant_error_cnt[i] < ST_SESSION_REDUNDANT_ERROR_THRESHOLD)
+      all_redundant = false;
+    if (s->past_frame_cnt[i] < ST_SESSION_REDUNDANT_ERROR_THRESHOLD) all_behind = false;
+  }
+  if (!all_redundant && !all_behind) {
+    dbg("%s(%d): tmstamp %u is in the past, drop it\n", __func__, s->idx, tmstamp);
+    return true;
+  }
+
+  warn("%s(%d), stream restarted behind, accept tmstamp %u\n", __func__, s->idx, tmstamp);
   return false;
 }
 
@@ -841,7 +853,7 @@ static void rv_slot_begin_frame(struct st_rx_video_session_impl* s,
 static __rte_noinline struct st_rx_video_slot_impl* rv_slots_open(
     struct st_rx_video_session_impl* s, struct rte_mbuf* mbuf,
     enum mtl_session_port s_port, uint32_t tmstamp, void* hdr_split_pd) {
-  if (rv_slots_in_past(s, tmstamp)) return NULL;
+  if (rv_slots_in_past(s, s_port, tmstamp)) return NULL;
   if (!rv_slots_dma_wait(s, tmstamp)) return NULL;
 
   int slot_idx = (s->slot_idx + 1) % s->slot_max;
@@ -976,6 +988,7 @@ static __rte_always_inline int rv_pkt_find_slot(struct st_rx_video_session_impl*
     s->port_user_stats.stat_pkts_no_slot++;
     return -EIO;
   }
+  s->past_frame_cnt[s_port] = 0;
   pkt->slot = slot;
   return RV_PKT_NEXT;
 }

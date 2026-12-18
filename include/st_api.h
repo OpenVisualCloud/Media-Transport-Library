@@ -154,7 +154,13 @@ struct st_tx_dest_info {
 
 /**
  * The structure describing the source address(ip addr and port) info for RX.
- * Leave redundant info to zero if the session only has primary port.
+ * Leave redundant info to zero if the session only has primary port. Zero the whole
+ * structure before setting it. In the *_rx_update_source() of st20, st22, st30 and their
+ * pipelines, a port whose detach state, ip_addr, mcast_sip_addr and udp_port are those
+ * it has keeps its RX queue, flow and multicast group; only a port that changes leaves
+ * and joins. A call that fails tears down every port, a kept one too, but keeps the
+ * source of the call: call it again to attach the ports. st40 tears down and sets up
+ * both ports in each call.
  */
 struct st_rx_source_info {
   union {
@@ -168,6 +174,14 @@ struct st_rx_source_info {
   uint16_t udp_port[MTL_SESSION_PORT_MAX];
   /** Optional. source filter IP address of multicast */
   uint8_t mcast_sip_addr[MTL_SESSION_PORT_MAX][MTL_IP_ADDR_LEN];
+  /**
+   * Optional, *_rx_update_source() only. Detach the port: the session leaves the
+   * multicast group of the port and frees its RX queue and flow, so it gets no packet
+   * from the port, and the other members of the port are ignored. The queue_id of the
+   * port in st_queue_meta reads 0. A call without it attaches the port to the source of
+   * that call. st20, st22 and st30 sessions and their pipelines only, -ENOTSUP on others.
+   */
+  bool detach[MTL_SESSION_PORT_MAX];
 };
 
 /**

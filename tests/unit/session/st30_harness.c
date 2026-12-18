@@ -10,7 +10,22 @@
 
 #undef MTL_HAS_USDT
 #include "common/ut_common.h"
+#include "common/ut_rx_wire.h"
+/* The session gets the queue and the group of the port's wire, without a NIC. */
+#define mt_rxq_get ut30_rxq_get
+#define mt_rxq_put ut30_rxq_put
+#define mt_mcast_join ut30_mcast_join
+#define mt_mcast_leave ut30_mcast_leave
+#include "datapath/mt_queue.h"
+static uint16_t ut30_rxq_burst(struct mt_rxq_entry* entry, struct rte_mbuf** rx_pkts,
+                               const uint16_t nb_pkts);
+#define mt_rxq_burst ut30_rxq_burst
 #include "st2110/st_rx_audio_session.c"
+#undef mt_rxq_get
+#undef mt_rxq_put
+#undef mt_rxq_burst
+#undef mt_mcast_join
+#undef mt_mcast_leave
 
 /* ── tuning constants ─────────────────────────────────────────────────── */
 
@@ -42,6 +57,7 @@ struct ut30_test_ctx {
   size_t bitmap_alloc_bytes; /* declared size plus UT30_BITMAP_GUARD */
 
   bool hold_frames;
+  struct st_rx_audio_session_handle_impl handle;
 
   uint64_t frames_complete;
   uint64_t frames_corrupted;
@@ -109,6 +125,7 @@ int ut30_init(void) {
 ut30_test_ctx* ut30_ctx_create(int num_port) {
   ut30_test_ctx* ctx = calloc(1, sizeof(*ctx));
   if (!ctx) return NULL;
+  ut_rxw_reset();
 
   ctx->impl.type = MT_HANDLE_MAIN;
   ctx->impl.tsc_hz = rte_get_tsc_hz();
@@ -186,8 +203,41 @@ ut30_test_ctx* ut30_ctx_create(int num_port) {
   return ctx;
 }
 
+struct mt_rxq_entry* ut30_rxq_get(struct mtl_main_impl* impl, enum mtl_port port,
+                                  struct mt_rxq_flow* flow) {
+  (void)impl;
+  return ut_rxw_get(port, flow);
+}
+
+int ut30_rxq_put(struct mt_rxq_entry* entry) {
+  ut_rxw_put(entry);
+  return 0;
+}
+
+static uint16_t ut30_rxq_burst(struct mt_rxq_entry* entry, struct rte_mbuf** rx_pkts,
+                               const uint16_t nb_pkts) {
+  uint16_t rx = 0;
+  ut_rxw_burst(entry, rx_pkts, nb_pkts, &rx);
+  return rx;
+}
+
+int ut30_mcast_join(struct mtl_main_impl* impl, uint32_t group_addr, uint32_t source_addr,
+                    enum mtl_port port) {
+  (void)impl;
+  return ut_rxw_join(group_addr, source_addr, port);
+}
+
+int ut30_mcast_leave(struct mtl_main_impl* impl, uint32_t group_addr,
+                     uint32_t source_addr, enum mtl_port port) {
+  (void)impl;
+  (void)source_addr;
+  return ut_rxw_leave(group_addr, port);
+}
+
 void ut30_ctx_destroy(ut30_test_ctx* ctx) {
   if (!ctx) return;
+  ut_rxw_reset();
+  if (ctx->session.st30_rtps_ring) rte_ring_free(ctx->session.st30_rtps_ring);
   free(ctx->bitmap_storage);
   free(ctx);
 }
@@ -468,6 +518,27 @@ void ut30_reattach_frames(ut30_test_ctx* ctx, void* frames) {
   ctx->session.st30_frames = frames;
 }
 
+/* the app takes each pkt at once, so the ring never fills */
+static int ut30_notify_rtp_ready(void* priv) {
+  ut30_test_ctx* ctx = priv;
+  void* m = NULL;
+
+  while (rte_ring_sc_dequeue(ctx->session.st30_rtps_ring, &m) == 0)
+    rte_pktmbuf_free((struct rte_mbuf*)m);
+  return 0;
+}
+
+void ut30_ctx_enable_rtp(ut30_test_ctx* ctx) {
+  struct st_rx_audio_session_impl* s = &ctx->session;
+  char ring_name[32];
+
+  snprintf(ring_name, sizeof(ring_name), "ut30_rtp_%p", (void*)ctx);
+  s->st30_rtps_ring =
+      rte_ring_create(ring_name, 128, s->socket_id, RING_F_SP_ENQ | RING_F_SC_DEQ);
+  s->ops.type = ST30_TYPE_RTP_LEVEL;
+  s->ops.notify_rtp_ready = ut30_notify_rtp_ready;
+}
+
 void ut30_bump_slot_get_frame_fail(ut30_test_ctx* ctx, uint64_t n) {
   ctx->session.port_user_stats.stat_slot_get_frame_fail += n;
 }
@@ -479,6 +550,58 @@ void ut30_feed_full_frame(ut30_test_ctx* ctx, uint16_t seq_start, uint32_t ts_st
   for (int i = 0; i < pkts; i++) {
     ut30_feed_pkt(ctx, (uint16_t)(seq_start + i), ts_start + (uint32_t)i * spp, port);
   }
+}
+
+st30_rx_handle ut30_handle(ut30_test_ctx* ctx) {
+  struct mtl_sch_impl* sch = mt_sch_instance(&ctx->impl, 0);
+
+  sch->rx_a_mgr.parent = &ctx->impl;
+  rte_spinlock_init(&sch->rx_a_mgr.mutex[ctx->session.idx]);
+  sch->rx_a_mgr.sessions[ctx->session.idx] = &ctx->session;
+  ctx->handle.parent = &ctx->impl;
+  ctx->handle.type = MT_HANDLE_RX_AUDIO;
+  ctx->handle.sch = sch;
+  ctx->handle.impl = &ctx->session;
+  return &ctx->handle;
+}
+
+int ut30_update_source(ut30_test_ctx* ctx, struct st_rx_source_info* src) {
+  return st30_rx_update_source(ut30_handle(ctx), src);
+}
+
+int ut30_queue_meta(ut30_test_ctx* ctx, struct st_queue_meta* meta) {
+  return st30_rx_get_queue_meta(ut30_handle(ctx), meta);
+}
+
+void ut30_wire_send_pkt(ut30_test_ctx* ctx, uint16_t seq, uint32_t ts,
+                        enum mtl_session_port port, const uint8_t ip[MTL_IP_ADDR_LEN],
+                        uint16_t udp_port) {
+  struct st_rx_audio_session_impl* s = &ctx->session;
+  struct rte_mbuf* m = make_audio_mbuf(seq, ts);
+  uint32_t addr;
+
+  memcpy(&addr, ip, sizeof(addr));
+  if (m) ut_rxw_send(mt_port_logic2phy(s->port_maps, port), ntohl(addr), udp_port, m);
+}
+
+void ut30_wire_poll(ut30_test_ctx* ctx) {
+  for (int i = 0; i < UT_RXW_PKTS; i++) rx_audio_session_tasklet(&ctx->session);
+}
+
+void ut30_wire_send_frame(ut30_test_ctx* ctx, uint16_t seq_start, uint32_t ts_start,
+                          enum mtl_session_port port, const uint8_t ip[MTL_IP_ADDR_LEN],
+                          uint16_t udp_port) {
+  struct st_rx_audio_session_impl* s = &ctx->session;
+
+  for (int i = 0; i < s->st30_total_pkts; i++) {
+    ut30_wire_send_pkt(ctx, (uint16_t)(seq_start + i),
+                       ts_start + (uint32_t)i * s->samples_per_pkt, port, ip, udp_port);
+    ut30_wire_poll(ctx);
+  }
+}
+
+int ut30_redundant_error_threshold(void) {
+  return ST_SESSION_REDUNDANT_ERROR_THRESHOLD;
 }
 
 void ut30_invoke_rx_audio_session_stat(ut30_test_ctx* ctx) {

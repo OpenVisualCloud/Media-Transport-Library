@@ -250,6 +250,34 @@ int st_tx_dest_info_check(struct st_tx_dest_info* src, int num_ports);
 
 int st_rx_source_info_check(struct st_rx_source_info* src, int num_ports);
 
+/* true if src detaches one of its num_ports ports */
+static inline bool st_rx_source_info_detaches(const struct st_rx_source_info* src,
+                                              int num_ports) {
+  for (int i = 0; i < num_ports; i++)
+    if (src->detach[i]) return true;
+  return false;
+}
+
+/* true if port i of src has the addresses the port has: ip, source filter and udp port */
+static inline bool st_rx_source_info_addr_same(const struct st_rx_source_info* src, int i,
+                                               const uint8_t ip[MTL_IP_ADDR_LEN],
+                                               const uint8_t sip[MTL_IP_ADDR_LEN],
+                                               uint16_t udp_port) {
+  return !memcmp(ip, src->ip_addr[i], MTL_IP_ADDR_LEN) &&
+         !memcmp(sip, src->mcast_sip_addr[i], MTL_IP_ADDR_LEN) &&
+         udp_port == src->udp_port[i];
+}
+
+/* true if port i of src is the source the port has: detach state and addresses */
+static inline bool st_rx_source_info_port_same(const struct st_rx_source_info* src, int i,
+                                               bool detached,
+                                               const uint8_t ip[MTL_IP_ADDR_LEN],
+                                               const uint8_t sip[MTL_IP_ADDR_LEN],
+                                               uint16_t udp_port) {
+  return detached == src->detach[i] &&
+         st_rx_source_info_addr_same(src, i, ip, sip, udp_port);
+}
+
 /* the IOVA of each hugepage of the frame's size bytes, for a DMA in IOVA PA mode */
 int st_frame_trans_init_page_table(struct st_frame_trans* frame, size_t size,
                                    int socket_id, int s_idx);

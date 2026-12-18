@@ -776,6 +776,7 @@ struct st_rx_video_session_impl {
 
   uint16_t st20_dst_port[MTL_SESSION_PORT_MAX]; /* udp port */
   bool mcast_joined[MTL_SESSION_PORT_MAX];
+  bool detached[MTL_SESSION_PORT_MAX];
 
   struct st_rx_video_session_handle_impl* st20_handle;
   struct st22_rx_video_session_handle_impl* st22_handle;
@@ -818,10 +819,13 @@ struct st_rx_video_session_impl {
   /* rtp info */
   struct rte_ring* rtps_ring;
 
-  /* Redundant packet threshold guard: Accept packets after error threshold
-   * to prevent deadlock when streams reset or have large timestamp jumps.
-   * Handles edge case of 2^31 timestamp wraparound (highly unlikely). */
+  /* Packets in a row this port sent for a frame already delivered or left without a
+   * buffer. */
   int redundant_error_cnt[MTL_SESSION_PORT_MAX];
+  /* Frames this port sent behind every slot since it last put a packet in one. Counted
+   * per port, so one live port keeps the guard shut. */
+  int past_frame_cnt[MTL_SESSION_PORT_MAX];
+  uint32_t past_tmstamp[MTL_SESSION_PORT_MAX]; /* the last frame counted */
 
   /* record two frames in case pkts out of order within marker */
   struct st_rx_video_slot_impl slots[ST_VIDEO_RX_REC_NUM_OFO];
@@ -1148,6 +1152,7 @@ struct st_rx_audio_session_impl {
 
   uint16_t st30_dst_port[MTL_SESSION_PORT_MAX]; /* udp port */
   bool mcast_joined[MTL_SESSION_PORT_MAX];
+  bool detached[MTL_SESSION_PORT_MAX];
 
   struct st_frame_trans* st30_frames;
   int st30_frames_cnt; /* numbers of frames requested */
@@ -1173,6 +1178,7 @@ struct st_rx_audio_session_impl {
    * to prevent deadlock when streams reset or have large timestamp jumps.
    * Handles edge case of 2^31 timestamp wraparound (highly unlikely). */
   int redundant_error_cnt[MTL_SESSION_PORT_MAX];
+  uint32_t redundant_error_tmstamp[MTL_SESSION_PORT_MAX]; /* last frame counted behind */
 
   uint32_t first_pkt_rtp_ts; /* rtp time stamp for the first pkt */
   uint64_t first_pkt_ptp_ts; /* PTP time stamp for the first pkt */

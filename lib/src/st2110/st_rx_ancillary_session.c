@@ -866,6 +866,7 @@ static int rx_ancillary_session_uinit_mcast(struct mtl_main_impl* impl,
     port = mt_port_logic2phy(s->port_maps, i);
     mt_mcast_leave(impl, mt_ip_to_u32(ops->ip_addr[i]),
                    mt_ip_to_u32(ops->mcast_sip_addr[i]), port);
+    s->mcast_joined[i] = false;
   }
 
   return 0;
@@ -1659,6 +1660,10 @@ int st40_rx_update_source(st40_rx_handle handle, struct st_rx_source_info* src) 
 
   ret = st_rx_source_info_check(src, s->ops.num_port);
   if (ret < 0) goto out;
+  if (st_rx_source_info_detaches(src, s->ops.num_port)) {
+    ret = -ENOTSUP;
+    goto out;
+  }
 
   ret = rx_ancillary_sessions_mgr_update_src(&sch->rx_anc_mgr, s, src);
   if (ret < 0) {

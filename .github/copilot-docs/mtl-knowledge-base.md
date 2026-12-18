@@ -569,7 +569,7 @@ counters under the lock, `put`, then log the copy (TX video: `tv_stat_collect()`
 - Manager mutex → session spinlock (never reverse)
 - Migration: target manager mutex → source manager mutex
 - RX flows: `rx_queues_mutex` → flow `mutex` (`impl->flow[port]`) → `vf_cmd_mutex` (leaf). An iavf VF reset holds the flow mutex from the pre to the post reset callback, on the `dpdk-iavf-event` thread, so `mt_rx_flow_create/free()` wait out a reset
-  - `rv_mgr_update_src()` and `rv_mgr_detach()` reach the flow mutex under a session slot spinlock (`rv_uinit_hw()` → `mt_rxq_put()`), so other lockers of that slot (e.g. `admin_cal_cpu_busy()`) spin until a reset ends; no cycle
+  - `rv_mgr_update_src()` and `rv_mgr_detach()` reach the flow mutex under a session slot spinlock (`rv_uinit_port()` or `rv_uinit_hw()` → `mt_rxq_put()`), so other lockers of that slot (e.g. `admin_cal_cpu_busy()`) spin until a reset ends; no cycle
 - `lcore_mutex` serialises lcore get/put per instance and is a leaf, taken under `mgr_mutex`, a scheduler's `mutex` and the RX video slot spinlocks; only the lcore flock and the manager round trip run inside it. Other `instance_fd` messages (flow, UDP filter, queue, xsk map) are not serialised with it. RX auto-detect takes it on a tasklet to add a pkt lcore, where flock / IPC already blocked
 
 ### Atomics Usage
@@ -1595,7 +1595,11 @@ Note: `ST21_TX_STAT_WAIT_PKTS` exists in enum but is dead code (never assigned/c
 ### Slot Assignment (`rv_slots_find`, `rv_slots_open`)
 ```text
 1. SCAN (`rv_slots_find()`, inline, per packet): check active slots — if tmstamp matches, return it. A miss calls `rv_slots_open()`, noinline, once a frame:
-2. STALE (`rv_slots_in_past()`): If T < active slot's tmstamp → drop packet (old frame)
+2. STALE (`rv_slots_in_past()`): If T is behind every slot → drop packet (old frame), counting the frame once in
+   past_frame_cnt[port], which that port zeroes when it puts a packet in a slot. Open the slot anyway once all
+   ports reach ST_SESSION_REDUNDANT_ERROR_THRESHOLD (20) in the same count, past_frame_cnt or redundant_error_cnt
+   (packets of delivered frames and of frames that got no buffer): the stream restarted behind. The port that
+   opens each frame's slot zeroes its own past_frame_cnt, so a 2022-7 port lagging past the slots stays out
 3. DMA GUARD (`rv_slots_dma_wait()`): If the session has copies pending (!mt_dma_empty(), lender nb_borrowed > 0)
    → rv_dma_flush(): copies go to the engine once per tasklet pass, so a burst holding
    frame N's tail and N+1's head gets here with N's copies unsubmitted. Submit them and
@@ -1672,11 +1676,15 @@ Custom format (RTCP type 204, name "IMTL"):
 - Same bitmap for both paths — first write wins (atomic test-and-set)
 - Even 50% loss on one path recoverable if other path has missing packets
 - Extra slot: `slot_max = 2`
+- Safety valve (slot assignment step 2): a timestamp behind both slots opens one once all ports reach `ST_SESSION_REDUNDANT_ERROR_THRESHOLD = 20` in the same count, `redundant_error_cnt` or `past_frame_cnt`. A port that goes silent keeps its counts, so it keeps the valve shut only if it stopped below the threshold. Opening logs "stream restarted behind"
 
 **Audio/Ancillary RX** — Timestamp-based dedup:
 - Reject packets where RTP timestamp ≤ current (`mt_seq32_greater`)
 - Ancillary also checks `seq_id` via `mt_seq16_greater`
-- Safety valve: after `ST_SESSION_REDUNDANT_ERROR_THRESHOLD = 20` consecutive rejects, bypass filter
+- Safety valve: after `ST_SESSION_REDUNDANT_ERROR_THRESHOLD = 20` consecutive rejects, bypass filter.
+  Frame-level audio counts a frame behind the floor once (`rx_audio_session_frame_base()`), so a
+  jump back costs 20 frames and the time scales with `framebuff_size`. RTP-level audio and
+  ancillary count packets
 - "redundant error threshold reached" in logs → investigate source
 
 **TX Redundancy**: Clone packet with different headers for second port. Clone shares same chain payload mbuf (refcnt incremented). Frame not free until BOTH ports complete DMA.
@@ -1687,6 +1695,12 @@ Custom format (RTCP type 204, name "IMTL"):
 - Leave: IGMPv3 Leave on session destroy
 - Well-known group `224.0.0.1` always joined (accept IGMP Query from routers)
 - Switch without IGMP snooping → multicast floods all ports (doesn't break MTL, wastes bandwidth)
+
+### Per-Port Detach (`*_rx_update_source`)
+`rv_update_src()` and `rx_audio_session_update_src()` tear down only a port whose `detach`, `ip_addr`, `mcast_sip_addr` or `udp_port` changes (`rv_uinit_port()`), so the other leg keeps its queue, flow and group.
+The init functions skip a detached port and one that still holds its queue, group or RTCP receiver; a failed update tears down every port, so it holds nothing.
+A detached port has no `rxq`, so its queue meta reads 0, and is charged no packet loss or partial frame; an update first charges the loss the slots deferred (`rv_slots_charge_pending()`), so a port attached again is charged no loss of its detached time, except in the frame in progress at the attach, as at a session create. st40 RX: `-ENOTSUP`.
+The redundant error guards of video and audio leave a detached port out, and an update that detaches a port starts every count again, so the frames a lagging leg has behind are not delivered twice. A lagging leg more than the threshold in frames behind the leg detached still delivers the excess again.
 
 ### Audio/Ancillary/Fast-Metadata Sessions
 Same lifecycle pattern as video, simplified:

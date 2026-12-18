@@ -932,6 +932,7 @@ int st_rx_source_info_check(struct st_rx_source_info* src, int num_ports) {
 
   for (int i = 0; i < num_ports; i++) {
     ip = src->ip_addr[i];
+    if (src->detach[i]) continue;
     ret = mt_ip_addr_check(ip);
     if (ret < 0) {
       err("%s(%d), invalid ip %d.%d.%d.%d\n", __func__, i, ip[0], ip[1], ip[2], ip[3]);
@@ -939,7 +940,8 @@ int st_rx_source_info_check(struct st_rx_source_info* src, int num_ports) {
     }
   }
 
-  if (num_ports > 1 && !mt_is_multicast_ip(src->ip_addr[0])) {
+  if (num_ports > 1 && !st_rx_source_info_detaches(src, num_ports) &&
+      !mt_is_multicast_ip(src->ip_addr[0])) {
     if (0 == memcmp(src->ip_addr[0], src->ip_addr[1], MTL_IP_ADDR_LEN)) {
       err("%s, same %d.%d.%d.%d for both ip\n", __func__, ip[0], ip[1], ip[2], ip[3]);
       return -EINVAL;
