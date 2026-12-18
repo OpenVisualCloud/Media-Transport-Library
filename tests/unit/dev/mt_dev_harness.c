@@ -147,9 +147,9 @@ static int ut_rte_tm_shaper_profile_add(uint16_t port_id, uint32_t shaper_profil
                                         struct rte_tm_error* error);
 static int ut_rte_tm_hierarchy_commit(uint16_t port_id, int clear_on_fail,
                                       struct rte_tm_error* error);
-static __attribute__((unused)) int ut_rte_tm_node_shaper_update(
-    uint16_t port_id, uint32_t node_id, uint32_t shaper_profile_id,
-    struct rte_tm_error* error);
+static int ut_rte_tm_node_shaper_update(uint16_t port_id, uint32_t node_id,
+                                        uint32_t shaper_profile_id,
+                                        struct rte_tm_error* error);
 static void ut_rte_spinlock_unlock(rte_spinlock_t* sl);
 static uint64_t ut_mt_l3_size(int socket);
 static unsigned int ut_rte_lcore_count(void);
