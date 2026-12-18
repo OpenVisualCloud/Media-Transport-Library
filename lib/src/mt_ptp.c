@@ -81,6 +81,11 @@ static inline uint64_t ptp_correct_ts(struct mt_ptp_impl* ptp, uint64_t ts) {
   return ptp->last_sync_ts + ts_ptp_advanced;
 }
 
+/* the alarm thread sets it at run time, after no_timesync_delta */
+static inline bool ptp_no_timesync(struct mt_ptp_impl* ptp) {
+  return __atomic_load_n(&ptp->no_timesync, __ATOMIC_ACQUIRE);
+}
+
 static inline uint64_t ptp_no_timesync_time(struct mt_ptp_impl* ptp) {
   uint64_t tsc = mt_get_tsc(ptp->impl);
   return tsc + ptp->no_timesync_delta;
@@ -95,7 +100,7 @@ static inline uint64_t ptp_timesync_read_time_no_lock(struct mt_ptp_impl* ptp) {
   int ret;
   struct timespec spec;
 
-  if (ptp->no_timesync) return ptp_no_timesync_time(ptp);
+  if (ptp_no_timesync(ptp)) return ptp_no_timesync_time(ptp);
 
   memset(&spec, 0, sizeof(spec));
 
@@ -114,7 +119,7 @@ static inline uint64_t ptp_timesync_read_time(struct mt_ptp_impl* ptp) {
   int ret;
   struct timespec spec;
 
-  if (ptp->no_timesync) return ptp_no_timesync_time(ptp);
+  if (ptp_no_timesync(ptp)) return ptp_no_timesync_time(ptp);
 
   memset(&spec, 0, sizeof(spec));
 
@@ -329,7 +334,7 @@ static inline int ptp_timesync_read_tx_time(struct mt_ptp_impl* ptp, uint64_t* t
   int ret;
   struct timespec spec;
 
-  if (ptp->no_timesync) {
+  if (ptp_no_timesync(ptp)) {
     if (tai) *tai = ptp_no_timesync_time(ptp);
     return 0;
   }
@@ -351,7 +356,7 @@ static inline int ptp_timesync_read_rx_time(struct mt_ptp_impl* ptp, uint32_t fl
   int ret;
   struct timespec spec;
 
-  if (ptp->no_timesync) {
+  if (ptp_no_timesync(ptp)) {
     if (tai) *tai = ptp_no_timesync_time(ptp);
     return 0;
   }
@@ -373,7 +378,7 @@ static inline int ptp_timesync_read_rx_time(struct mt_ptp_impl* ptp, uint32_t fl
 static inline int ptp_timesync_adjust_time(struct mt_ptp_impl* ptp, int64_t delta) {
   int ret;
 
-  if (ptp->no_timesync) {
+  if (ptp_no_timesync(ptp)) {
     ptp_no_timesync_adjust(ptp, delta);
     return 0;
   }
@@ -390,7 +395,7 @@ static inline int ptp_timesync_adjust_freq(struct mt_ptp_impl* ptp, int64_t ppm,
                                            int64_t delta) {
   int ret;
 
-  if (ptp->no_timesync) {
+  if (ptp_no_timesync(ptp)) {
     ptp_no_timesync_adjust(ptp, delta);
     return 0;
   }
@@ -820,6 +825,36 @@ static void ptp_try_complete_result(struct mt_ptp_impl* ptp) {
   if (rte_atomic32_test_and_set(&ptp->result_claimed)) ptp_parse_result(ptp);
 }
 
+/* TSC t2/t3 leave the PHC free: only a port that never latched one, with no TSN */
+static void ptp_t3_no_tx_ts(struct mt_ptp_impl* ptp) {
+  struct mt_interface* inf = mt_if(ptp->impl, ptp->port);
+  bool tsn = inf->tx_pacing_way == ST21_TX_PACING_WAY_TSN;
+  bool to_tsc = !ptp->t3_tx_ts_latched && !tsn;
+
+  if (!ptp->t3_no_tx_ts_reported) {
+    if (to_tsc)
+      err("%s(%d), no tx timestamp for %u delay_req in a row, PTP takes software "
+          "timestamps now\n",
+          __func__, ptp->port, ptp->t3_timeout_in_a_row);
+    else
+      err("%s(%d), no tx timestamp for %u delay_req in a row, PTP keeps hardware "
+          "timestamps%s\n",
+          __func__, ptp->port, ptp->t3_timeout_in_a_row,
+          tsn ? " for tsn launch time" : "");
+    if (inf->drv_info.drv_type == MT_DRV_IXGBE)
+      err("%s(%d), ixgbe latches a tx timestamp only with the MTL DPDK patch "
+          "0016-net-ixgbe-set-IEEE1588-Tx-timestamp-bit-at-runtime\n",
+          __func__, ptp->port);
+    ptp->t3_no_tx_ts_reported = true;
+  }
+
+  if (!to_tsc || ptp_no_timesync(ptp)) return;
+  ptp->no_timesync_delta = (int64_t)(ptp_get_raw_time(ptp) - mt_get_tsc(ptp->impl));
+  ptp->calibrate_t2_t3 = true;
+  ptp_result_reset(ptp);
+  __atomic_store_n(&ptp->no_timesync, true, __ATOMIC_RELEASE);
+}
+
 static void ptp_delay_req_read_tx_time_handler(void* param) {
   struct mt_ptp_impl* ptp = param;
   uint64_t tx_ns = 0;
@@ -843,6 +878,7 @@ static void ptp_delay_req_read_tx_time_handler(void* param) {
     ptp->t3_pending = false;
     ptp->t3_timeout_in_a_row = 0;
     ptp->t3_no_tx_ts_reported = false;
+    ptp->t3_tx_ts_latched = true;
     MT_USDT_PTP_MSG(ptp->port, 3, ptp->t3);
     ptp_try_complete_result(ptp);
     return;
@@ -854,25 +890,7 @@ static void ptp_delay_req_read_tx_time_handler(void* param) {
   } else {
     ptp->t3_pending = false;
     ptp->t3_timeout_in_a_row++;
-    if (ptp->t3_timeout_in_a_row >= MT_PTP_T3_NO_TX_TS_LIMIT &&
-        !ptp->t3_no_tx_ts_reported) {
-      /* timesync is on, but the NIC or the PMD latches no tx timestamp */
-      err("%s(%d), no tx timestamp for %u delay_req in a row, PTP takes software "
-          "timestamps now\n",
-          __func__, ptp->port, ptp->t3_timeout_in_a_row);
-      if (mt_if(ptp->impl, ptp->port)->drv_info.drv_type == MT_DRV_IXGBE)
-        err("%s(%d), ixgbe latches a tx timestamp only with the MTL DPDK patch "
-            "0016-net-ixgbe-set-IEEE1588-Tx-timestamp-bit-at-runtime\n",
-            __func__, ptp->port);
-      ptp->t3_no_tx_ts_reported = true;
-    }
-    /* With no tx timestamp, take t2 and t3 from the TSC as a port with no
-     * timesync does, from the PHC time now on, so the PTP time does not jump. */
-    if (ptp->t3_timeout_in_a_row >= MT_PTP_T3_NO_TX_TS_LIMIT && !ptp->no_timesync) {
-      ptp->no_timesync_delta = (int64_t)(ptp_get_raw_time(ptp) - mt_get_tsc(ptp->impl));
-      ptp->no_timesync = true;
-      ptp->calibrate_t2_t3 = true;
-    }
+    if (ptp->t3_timeout_in_a_row >= MT_PTP_T3_NO_TX_TS_LIMIT) ptp_t3_no_tx_ts(ptp);
     /* give up on this cycle and drop the partial result so the next sync is clean */
     ptp->stat_t3_timeout++;
     ptp_t_result_clear(ptp);
@@ -951,7 +969,7 @@ static void ptp_delay_req_task(struct mt_ptp_impl* ptp) {
     return;
   }
 
-  if (ptp->no_timesync) {
+  if (ptp_no_timesync(ptp)) {
     ptp->t3 = ptp_no_timesync_time(ptp);
     dbg("%s(%d), t3 %" PRIu64 ", seq %d\n", __func__, port, ptp->t3, ptp->t3_sequence_id);
     MT_USDT_PTP_MSG(ptp->port, 3, ptp->t3);
@@ -1072,7 +1090,7 @@ static int ptp_parse_follow_up(struct mt_ptp_impl* ptp,
 
 #if MT_PTP_USE_TX_TIMER
   /* a software t3 is read after the burst: the alarm thread can be preempted there */
-  if (ptp->no_timesync)
+  if (ptp_no_timesync(ptp))
     ptp_delay_req_task(ptp);
   else
     rte_eal_alarm_set(MT_PTP_DELAY_REQ_US + (ptp->port * MT_PTP_DELAY_STEP_US),
