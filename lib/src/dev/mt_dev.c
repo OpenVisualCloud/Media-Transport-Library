@@ -948,8 +948,10 @@ static int dev_tx_queue_set_rl_rate(struct mt_interface* inf, uint16_t queue,
   }
   tx_queue->rl_shapers_mapping = shaper ? shaper->idx : -1;
   tx_queue->rl_node = true;
-  info("%s(%d), q %d link to bps %" PRIu64 ", 0 for no shaper\n", __func__, port, queue,
-       bps);
+  if (bps)
+    info("%s(%d), q %d link to bps %" PRIu64 "\n", __func__, port, queue, bps);
+  else
+    info("%s(%d), q %d link to no shaper\n", __func__, port, queue);
   rte_atomic32_set(&inf->resetting, true);
   mt_pthread_mutex_lock(&inf->vf_cmd_mutex);
   ret = rte_tm_hierarchy_commit(port_id, 1, &error);
