@@ -244,6 +244,7 @@ struct mt_ptp_impl {
   /* delay_req with no tx timestamp since the last valid t3 */
   uint32_t t3_timeout_in_a_row;
   bool t3_no_tx_ts_reported;
+  bool t3_tx_ts_latched;
   /* single-owner claim so t3 and t4 completing on two threads apply the
    * cycle's result exactly once; reset per cycle in ptp_parse_sync */
   rte_atomic32_t result_claimed;

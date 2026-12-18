@@ -255,6 +255,7 @@ ffmpeg ... -f mtl_st20p -p_port 0000:15:00.0 -p_sip 192.168.151.10 -ptp_enable 1
 | --- | --- | --- |
 | `mtl_init` fails with `MTL_FLAG_PTP_SHARED_MEMORY` | No ivshmem device on NetUIO, or `mtl-ptp-shared-memory-pub` is not running on the host | Run `install_drivers.ps1 apply -Ivshmem` in the VM and verify `/dev/shm/mtl-ptp-vm<id>` updates on the host |
 | `tsn pacing needs the ptp service on the phc, not MTL_FLAG_PTP_SHARED_MEMORY` | TSN pacing combined with `MTL_FLAG_PTP_SHARED_MEMORY` | Use RL or TSC pacing in a VM, or run bare-metal PF with `--ptp` |
+| `no tx timestamp for 8 delay_req in a row, PTP keeps hardware timestamps` | The port had hardware TX timestamps before, or it uses TSN pacing: it does not change to software timestamps, because the PHC must stay synced | Check the link and the PTP grandmaster. A valid TX timestamp resets the count |
 | `PHC source timer owner port ... is not probed` | Secondary PF opened without port 0 in the same process | Open port 0 (`func 0`) of the NIC in the same process, or use a port that owns the PHC |
 | `path_delay` spikes to 5 to 60 ms with `t3 sequence id mismatch` on a Windows PF | DPDK built without updated Windows patch `0008` (`WB_ON_ITR` disabled) | Rebuild DPDK 26.07 with all Windows patches `0001` to `0010` |
 | Process with `--ptp` crashes after minutes on Windows | DPDK built without Windows patch `0007` | Rebuild DPDK 26.07 with all Windows patches `0001` to `0010` |
