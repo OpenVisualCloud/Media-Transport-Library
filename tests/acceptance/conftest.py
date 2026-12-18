@@ -1350,7 +1350,8 @@ def pcap_capture(
     to TAI (the RTP media timescale) for the capture window (phc_sync) for the
     absolute-offset check.
     """
-    capture_cfg = test_config.get("capture_cfg", {}) or {}
+    # A copy: the defaults below are for this test, not for the next ones.
+    capture_cfg = dict(test_config.get("capture_cfg", {}) or {})
     session = NO_COMPLIANCE
     sync_phc = False
     phc_sync_active = False
