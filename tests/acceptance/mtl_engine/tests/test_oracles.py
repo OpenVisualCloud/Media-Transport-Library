@@ -128,6 +128,24 @@ def test_tx_user_pacing_applied_reads_the_rxtxapp_line():
     assert app.tx_user_pacing_applied()
 
 
+def test_pacing_way_reads_the_tv_attach_line_with_and_without_the_bulk():
+    """tv_attach adds ", bulk N" after the pacing way since 1c0b0fea0; the comma is no part of the name."""
+    app = _rxtxapp({})
+    app.last_output = "\n".join(
+        [
+            "MT: tv_attach(0), w 1920 h 1080 fmt YUV422RFC4175PG2BE10 packing 0 pt 112, pacing way: ratelimit, bulk 16",
+            "MT: tv_attach(1), w 1280 h 720 fmt YUV422RFC4175PG2BE10 packing 0 pt 112, pacing way: ratelimit",
+        ]
+    )
+    assert app._session_pacing_ways() == ["ratelimit", "ratelimit"]
+    app.assert_pacing_way("rl")
+
+    app.last_output = "MT: tv_attach(0), w 1920 h 1080 fmt V210 packing 0 pt 112, pacing way: tsc_narrow, bulk 1"
+    app.assert_pacing_way("tsc_narrow")
+    with pytest.raises(AssertionError, match=r"resolved to \['tsc_narrow'\]"):
+        app.assert_pacing_way("tsc")
+
+
 def test_rejected_needs_both_a_failed_run_and_the_mtl_error():
     app = _rxtxapp({})
     marker = "invalid fmd_dit"
