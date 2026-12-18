@@ -238,7 +238,6 @@ static uint16_t tap_rx_packet(struct mt_cni_impl* cni, struct rte_mbuf** bufs,
                               uint16_t nb_pkts) {
   int len;
   uint16_t num_rx = 0;
-  unsigned long num_rx_bytes = 0;
   struct tap_rt_context* tap_ctx = (struct tap_rt_context*)cni->tap_context;
   if (!nb_pkts) return 0;
   if (io_active(&tap_ctx->reads)) overlapped_result(cni, &tap_ctx->reads);
@@ -281,7 +280,6 @@ static uint16_t tap_rx_packet(struct mt_cni_impl* cni, struct rte_mbuf** bufs,
     }
     seg->next = NULL;
     bufs[num_rx++] = mbuf;
-    num_rx_bytes += mbuf->pkt_len;
   }
 end:
   return num_rx;
