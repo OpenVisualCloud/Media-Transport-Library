@@ -2729,9 +2729,9 @@ int mt_dev_create(struct mtl_main_impl* impl) {
     if (inf->drv_info.drv_type == MT_DRV_IAVF) mt_flow_reset_cb_register(impl, i);
   }
 
+  /* an RL commit restarts an ice PF port: commit each port before the link waits */
   for (int i = 0; i < num_ports; i++) {
     inf = mt_if(impl, i);
-    allow_port_down = mt_if_allow_port_down(impl, i);
 
     /*
      * Post-start timesync enable for PFs that do not enable before start (and
@@ -2742,6 +2742,17 @@ int mt_dev_create(struct mtl_main_impl* impl) {
      */
     if (dev_timesync_wanted(inf) && !(inf->feature & MT_IF_FEATURE_TIMESYNC))
       dev_enable_timesync(inf);
+
+    ret = dev_if_init_pacing(inf);
+    if (ret < 0) {
+      err("%s(%d), init pacing fail\n", __func__, i);
+      goto err_exit;
+    }
+  }
+
+  for (int i = 0; i < num_ports; i++) {
+    inf = mt_if(impl, i);
+    allow_port_down = mt_if_allow_port_down(impl, i);
 
     for (int j = 0; j < MT_DEV_LINK_RETRY_COUNT; j++) {
       ret = dev_detect_link(
@@ -2761,12 +2772,6 @@ int mt_dev_create(struct mtl_main_impl* impl) {
       /* register the stats anyway */
       mt_stat_register(impl, dev_inf_stat, inf, "dev_inf");
       continue;
-    }
-
-    ret = dev_if_init_pacing(inf);
-    if (ret < 0) {
-      err("%s(%d), init pacing fail\n", __func__, i);
-      goto err_exit;
     }
 
     if (inf->drv_info.flags & MT_DRV_F_NO_STATUS_RESET) {
