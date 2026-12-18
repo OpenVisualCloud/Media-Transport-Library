@@ -426,6 +426,13 @@ uint64_t ut_ptp_time_of_port(ut_ptp_ctx* ctx, int port) {
   return mt_get_ptp_time(&ctx->impl, port);
 }
 
+void ut_ptp_stat_dump_port(ut_ptp_ctx* ctx, int port) {
+  struct mt_ptp_impl* ptp = ut_ptp_port(ctx, port);
+
+  ptp->active = true;
+  ptp_stat(ptp);
+}
+
 bool ut_ptp_has_shared_memory(const ut_ptp_ctx* ctx) {
   return ctx->ptp.shared_memory != NULL;
 }
