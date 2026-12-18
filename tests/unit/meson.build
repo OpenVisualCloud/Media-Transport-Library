@@ -109,6 +109,7 @@ unit_sources = [
   'session/st40_tx/rtp_gate_snap_test.cpp',
   'session/st40_tx/fmd_build_packet_test.cpp',
   'session/st40_tx/redundant_alloc_test.cpp',
+  'session/st40_tx/packet_paths_test.cpp',
   'session/st30_harness.c',
   'session/st30/redundancy_test.cpp',
   'session/st30/timestamp_test.cpp',
