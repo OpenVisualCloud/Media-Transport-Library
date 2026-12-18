@@ -193,9 +193,10 @@ Bare-metal Windows has no hypervisor and no ivshmem page. Do not set
    the shared hardware PHC (`src_tmr_owned`). If your MTL process opens both
    port 0 and port 1, DPDK initializes the owner port automatically. If your
    process opens only port 1 while port 0 is not opened in that process, DPDK
-   logs `PHC source timer owner port ... is not probed in this process`, TX
-   timestamps time out 8 times, MTL drops to software TSC timestamps, and TSN
-   pacing fails.
+   logs `PHC source timer owner port ... is not probed in this process`, and TX
+   timestamps time out 8 times. Then a port that never had a hardware TX
+   timestamp changes to software TSC timestamps. A port with TSN pacing keeps
+   hardware timestamps, does not sync, and logs one error.
 1. **Plan multi-process layouts carefully.** Windows has no `ptp4l` or
    `phc2sys` daemon that shares a NetUIO PHC between processes. If two
    processes split a single dual-port card, only the process that owns port 0
@@ -247,7 +248,10 @@ ffmpeg ... -f mtl_st20p -p_port 0000:15:00.0 -p_sip 192.168.151.10 -ptp_enable 1
 - **VF or non-owner PF with software `--ptp`:** Logs
   `no tx timestamp for 8 delay_req in a row, PTP takes software timestamps now`,
   then locks with `delta avg` around 300 to 1000 ns and `path_delay` around
-  12 to 15 us.
+  12 to 15 us. A known limit: after a PF changes to software timestamps,
+  nothing adjusts the PHC of the port. So with `MTL_FLAG_ENABLE_HW_TIMESTAMP`
+  the RX hardware timestamps of the port run free and move away from the PTP
+  time.
 
 #### Common issues
 
