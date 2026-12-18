@@ -6,7 +6,7 @@
 
 `./build.sh` builds `build/tests/KahawaiTest`. A run needs NIC ports (VFs or PFs), hugepages and root.
 
-- A build type other than release, for example `./build.sh debug` or `./build.sh debugonly`, defines `MTL_SIMULATE_PACKET_DROPS`. `NoCtxTest.st20p_redundant_latency_drops_even_odd` skips without it.
+- A build type other than release, for example `./build.sh debug` or `./build.sh debugonly`, defines `MTL_SIMULATE_PACKET_DROPS`. `NoCtxTest.st20p_redundant_latency_drops_even_odd` and `St40p.fmd_redundant_loss_each_path` skip without it.
 - `.github/scripts/gtest.sh` runs `.local_install/mtl/bin/KahawaiTest` when `.local_install/` exists, else `build/tests/KahawaiTest`. `KAHAWAI_TEST_BINARY` selects another binary.
 
 ## Options
