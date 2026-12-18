@@ -50,6 +50,9 @@ _SAMPLING_HZ = {"48kHz": 48000, "96kHz": 96000}
 
 # The cross-app pairs (tx_application, rx_application), by the end RxTxApp takes.
 _RXTXAPP_END = {("rxtxapp", "gstreamer"): "tx", ("gstreamer", "rxtxapp"): "rx"}
+# Seconds from the end of a fast metadata capture to the end of a GStreamer
+# run, see _fmd_capture_margin() and SDBQ-4575.
+FMD_GST_CAPTURE_MARGIN = 10
 
 # MTL's periodic RX stats, e.g. "RX_VIDEO_SESSION(0,0:st20src): fps 25.000227
 # frames 250 pkts 1028753", over the interval since the last line.
@@ -209,6 +212,17 @@ class GStreamer(Application):
             and p["session_type"] == "st40p"
             and p["fast_metadata"]
         )
+
+    def _fmd_capture_margin(self) -> int:
+        # With mtl_st40p_rx: SDBQ-4575, it cannot stop while it waits for a
+        # frame: its create() polls st40p_rx_get_frame for up to 60 s and has no
+        # unlock vfunc, so neither EOS nor SIGINT stops it. Its TX source holds
+        # test_time of items, so the capture ends 10 s before the run: the TX
+        # still sends when the run stops the RX.
+        # With the RxTxApp RX: it starts sleep_interval (5 s) before the TX, the
+        # capture after the TX, and the RX ends test_time after its own start.
+        # Then it leaves the group, and the capture port gets no more packets.
+        return FMD_GST_CAPTURE_MARGIN
 
     def _looping_items(self, host, test_time: int) -> str:
         """Fast metadata: mtl_st40p_tx sends each buffer as one data item. Each
