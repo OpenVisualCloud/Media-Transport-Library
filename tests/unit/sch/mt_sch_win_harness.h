@@ -33,6 +33,16 @@ int ut_sch_win_orphan_lcore(mtl_handle mt, unsigned int lcore);
  * can, negative on error. */
 int ut_sch_win_lock_excludes(mtl_handle mt);
 
+/* sizeof(struct mt_lcore_shm), the size that mtl_init() gives shmget(). */
+size_t ut_sch_win_lcore_shm_size(void);
+
+/* shmget() of the lcore shm key with IPC_CREAT. Returns its result, and errno in *err. */
+int ut_sch_win_shmget(size_t size, int* err);
+
+/* shmat() of shmid. Returns 1 if it gave (void*)-1, with errno in *err, else 0 after
+ * shmdt(). */
+int ut_sch_win_shmat_fails(int shmid, int* err);
+
 #ifdef __cplusplus
 }
 #endif

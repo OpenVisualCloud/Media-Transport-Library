@@ -50,13 +50,22 @@ static void ut_sch_qs_pause(void);
 static void ut_sch_qs_sleep_us(unsigned int us);
 static void ut_sch_sleep_ms(unsigned int ms);
 static int ut_sch_thread_priority_high(bool high);
+/* Only the lcore shm attach helper fails it. */
+static bool ut_sch_shmat_fail;
+static void* ut_sch_shmat(int shmid, const void* addr, int flags) {
+  if (!ut_sch_shmat_fail) return shmat(shmid, addr, flags);
+  errno = ENOMEM;
+  return (void*)-1;
+}
 #define rte_get_next_lcore ut_sch_next_lcore
 #define flock ut_sch_flock
 #define rte_pause ut_sch_qs_pause
 #define mt_sleep_us ut_sch_qs_sleep_us
 #define mt_sleep_ms ut_sch_sleep_ms
 #define mt_thread_priority_high ut_sch_thread_priority_high
+#define shmat ut_sch_shmat
 #include "mt_sch.c"
+#undef shmat
 #undef mt_thread_priority_high
 #undef mt_sleep_ms
 #undef mt_sleep_us
@@ -623,6 +632,25 @@ int ut_sch_lcore_shm_init_over_smaller(bool attached, bool clear_on_first, size_
   if (old && old != (void*)-1) shmdt(old);
   if (old_id >= 0) shmctl(old_id, IPC_RMID, NULL);
   if (shm_id >= 0) shmctl(shm_id, IPC_RMID, NULL);
+  unlink(path);
+  return ret;
+}
+
+int ut_sch_lcore_shm_init_attach_fails(bool* table_set) {
+  char path[] = "/tmp/ut_sch_shm_XXXXXX";
+  struct mt_lcore_mgr mgr;
+
+  memset(&mgr, 0, sizeof(mgr));
+  int fd = mkstemp(path);
+  if (fd < 0) return -errno;
+  close(fd);
+  ut_sch_ftok_path = path;
+  ut_sch_shmat_fail = true;
+  int ret = sch_lcore_shm_init(&mgr, true);
+  ut_sch_shmat_fail = false;
+  ut_sch_ftok_path = NULL;
+  *table_set = mgr.lcore_shm != NULL;
+  if (mgr.lcore_shm_id >= 0) shmctl(mgr.lcore_shm_id, IPC_RMID, NULL);
   unlink(path);
   return ret;
 }
