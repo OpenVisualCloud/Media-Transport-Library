@@ -510,8 +510,12 @@ static int dev_eal_init(struct mtl_init_params* p, struct mt_kport_info* kport_i
   if (cpus > RTE_MAX_LCORE) {
     warn("%s, %ld CPUs > RTE_MAX_LCORE %d, remap lcore ids: processes can share lcores\n",
          __func__, cpus, RTE_MAX_LCORE);
+#ifdef WINDOWSENV
+    warn("%s, rebuild DPDK with meson setup -Dmax_lcores=%ld\n", __func__, cpus);
+#else
     warn("%s, rebuild DPDK with DPDK_MAX_LCORES=%ld ./script/mtl_build_dpdk.sh -f\n",
          __func__, cpus);
+#endif
     argv[argc] = "--remap-lcore-ids";
     argc++;
   }
