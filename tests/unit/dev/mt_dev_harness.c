@@ -21,6 +21,7 @@
  * against it, without the harness overflowing in turn. */
 #define UT_DEV_EAL_ARGV_MAX (256)
 #define UT_DEV_TX_QUEUES (4)
+#define UT_DEV_TX_QUEUES_MAX (16)
 #define UT_DEV_TM_NODES_MAX (16)
 /* dev_rl_shaper_add() takes profile ids 1..MT_MAX_RL_ITEMS */
 #define UT_DEV_TM_PROFILES_MAX (MT_MAX_RL_ITEMS + 1)
@@ -28,7 +29,7 @@
 struct ut_dev_ctx {
   struct mtl_main_impl impl;
   struct mt_rx_queue rx_queue;
-  struct mt_tx_queue tx_queues[UT_DEV_TX_QUEUES];
+  struct mt_tx_queue tx_queues[UT_DEV_TX_QUEUES_MAX];
   struct mt_kport_info kport_info;
   char* lcores;
   char* compiled_pmd_dir;
@@ -496,7 +497,8 @@ ut_dev_ctx* ut_dev_create_ctx(void) {
   inf->nb_tx_desc = 128;
   inf->rx_queues = &ctx->rx_queue;
   inf->tx_queues = &ctx->tx_queues[0];
-  for (int q = 0; q < UT_DEV_TX_QUEUES; q++) ctx->tx_queues[q].rl_shapers_mapping = -1;
+  for (int q = 0; q < UT_DEV_TX_QUEUES_MAX; q++)
+    ctx->tx_queues[q].rl_shapers_mapping = -1;
   inf->rx_mbuf_pool = (struct rte_mempool*)(uintptr_t)1;
   ctx->cpus = RTE_MAX_LCORE;
   ut_dev_tx_cleanup_frees = RTE_VERSION >= RTE_VERSION_NUM(26, 7, 0, 0);
@@ -971,6 +973,13 @@ void ut_dev_set_pacing_port(ut_dev_ctx* ctx, bool iavf, enum st21_tx_pacing_way 
   inf->nb_tx_q = UT_DEV_TX_QUEUES;
   inf->tx_pacing_way = pacing;
   ctx->impl.user_para.pacing = pacing;
+  inf->status |= MT_IF_STAT_PORT_STARTED;
+}
+
+int ut_dev_set_pacing_tx_queues(ut_dev_ctx* ctx, uint16_t nb_tx_q) {
+  if (nb_tx_q > UT_DEV_TX_QUEUES_MAX) return -EINVAL;
+  ctx->impl.inf[MTL_PORT_P].nb_tx_q = nb_tx_q;
+  return 0;
 }
 
 void ut_dev_set_shared_txq(ut_dev_ctx* ctx) {
