@@ -17,6 +17,7 @@ from .config.mappings import APP_NAME_MAP, RXTXAPP_CMDLINE_PARAM_MAP
 from .config.universal_params import UNIVERSAL_PARAMS
 from .const import ISOLATE_SH
 from .execute import log_fail
+from .integrity import FMD_ITEM_BYTES
 from .integrity_session import IntegrityIntent
 
 logger = logging.getLogger(__name__)
@@ -1096,6 +1097,12 @@ class RxTxApp(Application):
                     # st40p_url, the file TX sends.
                     session["st40p_url"] = self.params.get("st40p_url", p("input_file"))
                 if fast_metadata:
+                    if p("fastmetadata_item_bytes") != FMD_ITEM_BYTES:
+                        # tx_st40p_app.c sends ST_APP_FMD_CHUNK_BYTES items.
+                        raise ValueError(
+                            f"RxTxApp sends {FMD_ITEM_BYTES}-byte data items, not "
+                            f"{p('fastmetadata_item_bytes')}"
+                        )
                     session.update(
                         fast_metadata=True,
                         fastmetadata_data_item_type=p(

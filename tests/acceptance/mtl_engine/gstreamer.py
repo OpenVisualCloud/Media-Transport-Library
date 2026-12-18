@@ -24,7 +24,7 @@ from mtl_engine.application_base import Application, ProcSpec
 from mtl_engine.config.mappings import APP_NAME_MAP, ST40P_DID, ST40P_SDID
 from mtl_engine.const import GSTREAMER_LIB_PATH, RXTXAPP_PATH
 from mtl_engine.integrity import (
-    FMD_ITEM_BYTES,
+    FMD_MAX_ITEM_BYTES,
     get_channel_number,
     get_frame_sample_number,
     get_sample_size,
@@ -212,14 +212,16 @@ class GStreamer(Application):
 
     def _looping_items(self, host, test_time: int) -> str:
         """Fast metadata: mtl_st40p_tx sends each buffer as one data item. Each
-        copy of the input is read in FMD_ITEM_BYTES blocks, the last block of a
-        copy is shorter, and the copies outlast the run (one item per frame)."""
+        copy of the input is read in fastmetadata_item_bytes blocks, the last
+        block of a copy is shorter, and the copies outlast the run (one item per
+        frame)."""
         p = self.params
-        items = -(-self._file_size(host, p["input_file"]) // FMD_ITEM_BYTES)
+        size = p["fastmetadata_item_bytes"]
+        items = -(-self._file_size(host, p["input_file"]) // size)
         if not items:
             raise ValueError(f"{p['input_file']} is empty")
         copies = math.ceil(test_time * _exact_fps(p["framerate"]) / items)
-        copy = f"filesrc location={p['input_file']} blocksize={FMD_ITEM_BYTES} ! loop."
+        copy = f"filesrc location={p['input_file']} blocksize={size} ! loop."
         return f"{' '.join([copy] * copies)} concat name=loop"
 
     def _build_st20p(self) -> tuple[list[str], str, str]:
@@ -272,9 +274,17 @@ class GStreamer(Application):
         rx = f"frame-info-path={st40p_frame_info_path(p['output_file'])}"
         if not p["fast_metadata"]:
             return [], f"{tx} tx-did={ST40P_DID} tx-sdid={ST40P_SDID}", rx
-        # The source gives one data item per buffer (_looping_items).
+        size = p["fastmetadata_item_bytes"]
+        if size <= 0 or size % 4 or size > FMD_MAX_ITEM_BYTES:
+            # mtl_st40p_tx refuses a buffer over one item; the lib pads to a word.
+            raise ValueError(
+                f"fastmetadata_item_bytes {size}: a multiple of 4 up to "
+                f"{FMD_MAX_ITEM_BYTES}, the item of a UDP size of 1460"
+            )
+        # The source gives one data item of this size per buffer (_looping_items).
         tx += (
-            f" tx-fast-metadata=true max-combined-udw-size={FMD_ITEM_BYTES} "
+            f" tx-fast-metadata=true "
+            f"max-combined-udw-size={p['fastmetadata_item_bytes']} "
             f"tx-fmd-dit={p['fastmetadata_data_item_type']} "
             f"tx-fmd-k-bit={p['fastmetadata_k_bit']}"
         )
@@ -379,7 +389,9 @@ class GStreamer(Application):
             return frame_size, _SAMPLING_HZ[p["audio_sampling"]] / frame_samples
         # st40p: the mean frame of one TX pass over the input.
         unit, frames = st40p_pass(
-            self._file_size(host, p["input_file"]), p["fast_metadata"]
+            self._file_size(host, p["input_file"]),
+            p["fast_metadata"],
+            p["fastmetadata_item_bytes"],
         )
         return unit // frames, _exact_fps(p["framerate"])
 

@@ -47,6 +47,9 @@ UNIVERSAL_PARAMS = {
     "fast_metadata": False,  # st40p session carries ST2110-41 fast metadata
     "fastmetadata_data_item_type": 1234567,  # 22-bit Data Item Type
     "fastmetadata_k_bit": 0,  # Data Item K-bit
+    # Data Item Contents bytes TX cuts from the input: GStreamer takes up to
+    # 1436, RxTxApp and FFmpeg cut 1024 (mtl_engine/integrity.py FMD_ITEM_BYTES)
+    "fastmetadata_item_bytes": 1024,
     "type_mode": "frame",  # Session type mode: "rtp" or "frame"
     "rx_type_mode": None,  # RX legacy video type; None = same as type_mode
     # Streaming parameters
