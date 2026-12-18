@@ -1033,13 +1033,16 @@ class Application(ABC):
         Two waiting strategies, picked by the caller:
 
         * ``wall_clock_seconds`` set: the orchestrator sleeps that long, then
-          tears every spec down (used by FFmpeg whose RX/TX streams never
-          self-terminate).
-        * ``proc_wait_timeout`` set: each ``bounded=True`` spec is awaited
-          with that timeout (used by RxTxApp/Gstreamer whose commands carry
-          their own ``timeout N`` shell wrapper).
+          stops each unbounded spec (FFmpeg and GStreamer, whose RX and TX
+          streams do not end by themselves). A ``bounded=True`` spec of such a
+          run ends by itself after that stop, as the GStreamer fast metadata
+          TX with its finite source: it is awaited for ``proc_wait_timeout``,
+          else BOUNDED_WALL_CLOCK_WAIT_S, and never signalled before.
+        * ``proc_wait_timeout`` set and no wall clock: each ``bounded=True``
+          spec is awaited with that timeout (RxTxApp, whose command carries
+          its own ``timeout N`` shell wrapper).
 
-        For each spec, ``cmd`` must already be timeout-wrapped if ``bounded``.
+        A ``bounded`` spec ends by itself: by its timeout wrapper or its source.
         Stdout is read inside ``finally`` and assigned to ``spec.captured_output``;
         the live process handle is left on ``spec.proc``.
 
