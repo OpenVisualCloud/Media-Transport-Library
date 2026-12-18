@@ -112,6 +112,15 @@ int ut_ptp_shared_memory_init(ut_ptp_ctx* ctx);
 void ut_ptp_uinit(ut_ptp_ctx* ctx);
 bool ut_ptp_has_shared_memory(const ut_ptp_ctx* ctx);
 uint64_t ut_ptp_time(ut_ptp_ctx* ctx);
+/* The same for one port of ctx: MTL_PORT_P is the port of ctx, and each other port
+ * shares its impl, as the ports of one mtl_init() do. */
+int ut_ptp_shared_memory_init_port(ut_ptp_ctx* ctx, int port);
+void ut_ptp_uinit_port(ut_ptp_ctx* ctx, int port);
+const void* ut_ptp_shared_memory_of_port(const ut_ptp_ctx* ctx, int port);
+uint64_t ut_ptp_time_of_port(ut_ptp_ctx* ctx, int port);
+/* The mt_ptp_shared_memory_open() and _close() calls since ut_ptp_create(). */
+int ut_ptp_shared_memory_opens(void);
+int ut_ptp_shared_memory_closes(void);
 int ut_ptp_wait_stable(ut_ptp_ctx* ctx);
 /* Run the static single-owner completion attempt for the current cycle. */
 void ut_ptp_try_complete_result(ut_ptp_ctx* ctx);
