@@ -182,6 +182,23 @@ def test_gstreamer_st40p_fast_metadata_command():
     assert f"frame-info-path={app.params['output_file']}.info" in app.command
 
 
+class _FileHost:
+    """A host whose stat of the input gives `size`."""
+
+    def __init__(self, size: int):
+        res = type("Res", (), {"return_code": 0, "stdout": f"{size}\n"})
+        self.connection = type("Conn", (), {"execute_command": lambda *a, **k: res})()
+
+
+def test_gstreamer_st40p_fast_metadata_source_gives_one_item_per_buffer():
+    app = _streamer("gstreamer", **FMD_PARAMS)
+    # 65 items of at most 1024 B per copy; 10 s at 59.94 fps = 600 items.
+    src = app._looping_source(_FileHost(64 * 1024 + 3), 10)
+    copy = f"filesrc location={PAYLOAD} blocksize=1024 ! loop."
+    assert src == " ".join([copy] * 10) + " concat name=loop"
+    assert "multifilesrc" not in src
+
+
 def test_ffmpeg_st40p_fast_metadata_command():
     app = _streamer("ffmpeg", **FMD_PARAMS)
     tx = app._tx_commands[0]

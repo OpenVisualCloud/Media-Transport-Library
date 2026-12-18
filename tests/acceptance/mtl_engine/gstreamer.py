@@ -176,6 +176,8 @@ class GStreamer(Application):
     def _looping_source(self, host, test_time: int) -> str:
         """The TX input on a loop -- FFmpeg's ``-stream_loop -1``."""
         p = self.params
+        if p["session_type"] == "st40p" and p["fast_metadata"]:
+            return self._looping_items(host, test_time)
         if p["session_type"] != "st20p":
             return f"multifilesrc location={p['input_file']} loop=true"
         # multifilesrc reads the whole file into one buffer per loop -- 6 GB at
@@ -197,6 +199,27 @@ class GStreamer(Application):
             f"width={p['width']} height={p['height']} "
             f"framerate={pformat_to_exact_fps(p['framerate'])} ! loop."
         )
+        return f"{' '.join([copy] * copies)} concat name=loop"
+
+    def _fmd_tx(self) -> bool:
+        """mtl_st40p_tx sends fast metadata from the finite _looping_items."""
+        p = self.params
+        return (
+            self._rxtxapp_end != "tx"
+            and p["session_type"] == "st40p"
+            and p["fast_metadata"]
+        )
+
+    def _looping_items(self, host, test_time: int) -> str:
+        """Fast metadata: mtl_st40p_tx sends each buffer as one data item. Each
+        copy of the input is read in FMD_ITEM_BYTES blocks, the last block of a
+        copy is shorter, and the copies outlast the run (one item per frame)."""
+        p = self.params
+        items = -(-self._file_size(host, p["input_file"]) // FMD_ITEM_BYTES)
+        if not items:
+            raise ValueError(f"{p['input_file']} is empty")
+        copies = math.ceil(test_time * _exact_fps(p["framerate"]) / items)
+        copy = f"filesrc location={p['input_file']} blocksize={FMD_ITEM_BYTES} ! loop."
         return f"{' '.join([copy] * copies)} concat name=loop"
 
     def _build_st20p(self) -> tuple[list[str], str, str]:
@@ -249,7 +272,7 @@ class GStreamer(Application):
         rx = f"frame-info-path={st40p_frame_info_path(p['output_file'])}"
         if not p["fast_metadata"]:
             return [], f"{tx} tx-did={ST40P_DID} tx-sdid={ST40P_SDID}", rx
-        # TX cuts each pass into the data items RxTxApp sends.
+        # The source gives one data item per buffer (_looping_items).
         tx += (
             f" tx-fast-metadata=true max-combined-udw-size={FMD_ITEM_BYTES} "
             f"tx-fmd-dit={p['fastmetadata_data_item_type']} "
@@ -305,7 +328,10 @@ class GStreamer(Application):
             )
         specs = [
             ProcSpec(cmd=rx_cmd, host=host, label="RX", bounded=False),
-            ProcSpec(cmd=tx_cmd, host=host, label="TX1", bounded=False),
+            # The fast metadata source holds test_time of items (_looping_items):
+            # the TX ends with its EOS after the stop of the RX. A SIGINT would
+            # fail it: a filesrc copy that it did not read yet posts an error.
+            ProcSpec(cmd=tx_cmd, host=host, label="TX1", bounded=self._fmd_tx()),
         ]
         # Traffic flows only once TX is up, so the capture arms after the last start.
         intent = self.capture_intent()

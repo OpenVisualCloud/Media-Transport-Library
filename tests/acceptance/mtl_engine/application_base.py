@@ -17,6 +17,9 @@ from .integrity import min_expected_frames
 from .integrity_session import NO_INTEGRITY, IntegrityIntent
 from .pcap_compliance import CAPTURE_SETTLE_TIME, NO_COMPLIANCE, CaptureIntent
 
+# Seconds a wall-clock run waits for a bounded spec after it stops the others.
+BOUNDED_WALL_CLOCK_WAIT_S = 60
+
 logger = logging.getLogger(__name__)
 
 
@@ -1027,6 +1030,22 @@ class Application(ABC):
             for spec in specs:
                 if not spec.bounded and spec.proc is not None:
                     self._stop_unbounded_proc(spec.proc, spec.label)
+            if wall_clock_seconds is not None:
+                # A bounded spec of a wall-clock run ends by itself after the
+                # stop of the others (a TX with a finite source): wait for it,
+                # as the cleanup below signals what is still running.
+                for spec in specs:
+                    if spec.bounded and spec.proc is not None:
+                        try:
+                            spec.proc.wait(
+                                timeout=proc_wait_timeout or BOUNDED_WALL_CLOCK_WAIT_S
+                            )
+                        except Exception:
+                            logger.warning(
+                                "[%s] %s did not end by itself",
+                                framework_name,
+                                spec.label,
+                            )
             if cleanup_host is not None:
                 # Drains every comm alias in MTL_APP_NAMES (incl. DPDK-renamed
                 # RxTxApp_main). Single call covers ffmpeg + RxTxApp orphans.
