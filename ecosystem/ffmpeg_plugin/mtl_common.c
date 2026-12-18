@@ -184,7 +184,11 @@ int64_t mtl_rx_pts(MtlRxPts* state, uint64_t epoch_ns, AVRational fps) {
     uint64_t div = (uint64_t)fps.den * NS_PER_S;
     uint64_t rest = sec_frames % fps.den * NS_PER_S + epoch_ns % NS_PER_S * fps.num;
     int64_t epoch = (int64_t)(sec_frames / fps.den + (rest + div / 2) / div);
-    if (epoch > state->last) pts = epoch;
+    int64_t one_second = (fps.num + fps.den - 1) / fps.den;
+    /* a longer gap is an outage: the CLI would send a frame for each pts of it */
+    if (state->last >= 0 && epoch - state->offset - state->last > one_second)
+      state->offset = epoch - state->last - 1;
+    if (epoch - state->offset > state->last) pts = epoch - state->offset;
   }
   state->last = pts;
   return pts;

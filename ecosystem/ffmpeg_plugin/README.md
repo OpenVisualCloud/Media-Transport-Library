@@ -154,7 +154,10 @@ The pts of an st20p input is the epoch index of the frame (`-ts_mode epoch`,
 the default): the RTP timestamp of the frame in the time base 1/fps. A lost
 frame is a gap in the pts, so the input does not fall behind the other inputs
 of the process. A frame with no timestamp, a repeated pts or a pts that steps
-back gets the last pts + 1. `-ts_mode counter` gives the frame count.
+back gets the last pts + 1. A gap of more than one second of frames, as a
+sender outage, goes on from the last pts + 1, because the FFmpeg CLI sends a
+copy of a frame for each pts of a gap. `-ts_mode counter` gives the frame
+count.
 
 Give `-latency_stat 1` to an st20p input to log its latency each stat period
 (`-stat_period`, 10 seconds by default), in one line for each input:
