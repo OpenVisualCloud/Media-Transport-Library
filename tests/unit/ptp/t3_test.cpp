@@ -12,7 +12,10 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <chrono>
 #include <cstring>
+#include <thread>
 
 #include "ptp/ptp_harness.h"
 
@@ -276,4 +279,110 @@ TEST_F(PtpT3Test, NoTimesyncFollowUpSendsTheDelayReqAtOnce) {
 
   EXPECT_EQ(ut_ptp_tx_bursts(), 1);
   EXPECT_NE(ut_ptp_t3(ctx_), 0u);
+}
+
+TEST_F(PtpT3SoftwareFallbackTest, ThePortSwitchesAtTheLimitAndNotBefore) {
+  uint32_t limit = ut_ptp_t3_no_tx_ts_limit();
+  for (uint32_t i = 1; i < limit; i++) {
+    RunOneTimeout(i);
+    ASSERT_FALSE(ut_ptp_no_timesync(ctx_)) << "timeout " << i;
+  }
+  RunOneTimeout(limit);
+  EXPECT_TRUE(ut_ptp_no_timesync(ctx_));
+}
+
+TEST_F(PtpT3SoftwareFallbackTest, APortThatLatchedKeepsHardwareTimestampsFor100Timeouts) {
+  RunOneValidTxTimestamp(1);
+  for (uint32_t i = 2; i <= 101; i++) {
+    RunOneTimeout(i);
+    ASSERT_FALSE(ut_ptp_no_timesync(ctx_)) << "timeout " << i;
+  }
+  EXPECT_EQ(ut_ptp_t3_timeout_in_a_row(ctx_), 100u);
+  EXPECT_FALSE(ut_ptp_calibrate_t2_t3(ctx_));
+}
+
+TEST_F(PtpT3SoftwareFallbackTest, ALatchedPortReportsOnceAndKeepsHardwareTimestamps) {
+  uint32_t limit = ut_ptp_t3_no_tx_ts_limit();
+  RunOneValidTxTimestamp(1);
+  ut_ptp_log_start();
+  for (uint32_t i = 2; i <= 3 * limit; i++) RunOneTimeout(i);
+  ut_ptp_log_stop();
+
+  EXPECT_EQ(ut_ptp_log_errs(), 1) << ut_ptp_log_text();
+  EXPECT_NE(strstr(ut_ptp_log_text(), "keeps hardware timestamps"), nullptr)
+      << ut_ptp_log_text();
+}
+
+TEST_F(PtpT3SoftwareFallbackTest, ATsnPortReportsOnce) {
+  uint32_t limit = ut_ptp_t3_no_tx_ts_limit();
+  ut_ptp_set_tsn_pacing(ctx_);
+  ut_ptp_log_start();
+  for (uint32_t i = 1; i <= 3 * limit; i++) {
+    RunOneTimeout(i);
+    ASSERT_FALSE(ut_ptp_no_timesync(ctx_)) << "timeout " << i;
+  }
+  ut_ptp_log_stop();
+
+  EXPECT_EQ(ut_ptp_log_errs(), 1) << ut_ptp_log_text();
+}
+
+TEST_F(PtpT3SoftwareFallbackTest, ATsnPortThatLatchedKeepsHardwareTimestamps) {
+  uint32_t limit = ut_ptp_t3_no_tx_ts_limit();
+  ut_ptp_set_tsn_pacing(ctx_);
+  RunOneValidTxTimestamp(1);
+  for (uint32_t i = 2; i <= 2 * limit; i++) RunOneTimeout(i);
+  EXPECT_FALSE(ut_ptp_no_timesync(ctx_));
+}
+
+TEST_F(PtpT3SoftwareFallbackTest, TheSwitchLogsThatPtpTakesSoftwareTimestamps) {
+  uint32_t limit = ut_ptp_t3_no_tx_ts_limit();
+  ut_ptp_log_start();
+  for (uint32_t i = 1; i <= limit; i++) RunOneTimeout(i);
+  ut_ptp_log_stop();
+  EXPECT_NE(strstr(ut_ptp_log_text(), "takes software timestamps"), nullptr)
+      << ut_ptp_log_text();
+}
+
+/* The PTP time of a reader that sees the switch comes from the delta of the switch. */
+TEST_F(PtpT3SoftwareFallbackTest, AReaderSeesTheSwitchWithItsDelta) {
+  uint32_t limit = ut_ptp_t3_no_tx_ts_limit();
+  const uint64_t phc_ns = 1796750000000000000ull;
+  ut_ptp_set_raw_time(phc_ns);
+
+  for (int round = 0; round < 50; round++) {
+    for (uint32_t i = 1; i < limit; i++) RunOneTimeout(i);
+    ut_ptp_set_no_timesync(ctx_, false);
+    ut_ptp_set_no_timesync_delta(ctx_, 0);
+    std::atomic<bool> start{false};
+    std::atomic<uint64_t> min_ns{UINT64_MAX};
+    std::thread reader([&] {
+      while (!start.load()) {
+      }
+      auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
+      while (std::chrono::steady_clock::now() < end) {
+        uint64_t now = ut_ptp_read_time(ctx_);
+        if (now < min_ns.load()) min_ns.store(now);
+        if (ut_ptp_no_timesync(ctx_)) break;
+      }
+    });
+    start.store(true);
+    RunOneTimeout(limit);
+    reader.join();
+    ASSERT_TRUE(ut_ptp_no_timesync(ctx_));
+    ASSERT_GE(min_ns.load(), phc_ns) << "round " << round;
+  }
+}
+
+/* A VF has no timesync from init: t3 comes from the TSC at the burst, with no alarm. */
+TEST_F(PtpT3Test, ASoftwarePortNeverWaitsForATxTimestamp) {
+  ut_ptp_set_tx_pool(ctx_);
+  for (int i = 0; i < 3; i++) {
+    ut_ptp_set_t3(ctx_, 0);
+    ut_ptp_run_delay_req_task(ctx_);
+    EXPECT_FALSE(ut_ptp_t3_pending(ctx_));
+    EXPECT_NE(ut_ptp_t3(ctx_), 0u);
+  }
+  EXPECT_EQ(ut_ptp_tx_bursts(), 3);
+  EXPECT_EQ(ut_ptp_stat_t3_timeout(ctx_), 0);
+  EXPECT_TRUE(ut_ptp_no_timesync(ctx_));
 }

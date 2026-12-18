@@ -246,6 +246,10 @@ void ut_ptp_set_delta_result_cnt(ut_ptp_ctx* ctx, uint64_t cnt) {
   ctx->ptp.delta_result_cnt = cnt;
 }
 
+void ut_ptp_set_no_timesync_delta(ut_ptp_ctx* ctx, int64_t delta) {
+  ctx->ptp.no_timesync_delta = delta;
+}
+
 void ut_ptp_set_tsn_pacing(ut_ptp_ctx* ctx) {
   ctx->impl.inf[MTL_PORT_P].tx_pacing_way = ST21_TX_PACING_WAY_TSN;
 }
