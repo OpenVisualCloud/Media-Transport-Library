@@ -297,10 +297,10 @@ class St40RxFmdFrameTest : public St40RxFmdTest {
   }
 
   uint64_t parse_err() {
-    return ut40_stat_anc_pkt_parse_err(ctx_);
+    return session_stats().stat_pkts_fmd_parse_err;
   }
   uint64_t frames_dropped() {
-    return ut40_stat_anc_frames_dropped(ctx_);
+    return session_stats().stat_fmd_items_dropped;
   }
 
   struct item_seq {
@@ -427,14 +427,14 @@ TEST_F(St40RxFmdFrameTest, TrailingZeroLengthItemCountsParseError) {
 
 /* §5.4: items are whole words, so a tail too short for an item header is malformed. */
 TEST_F(St40RxFmdFrameTest, TrailingBytesShortOfItemHeaderCountParseError) {
-  auto pkt = one_item_packet(0, kTs);
-  pkt.push_back(0);
-  pkt.push_back(0);
+  for (uint16_t tail = 1; tail <= 3; tail++) {
+    auto pkt = one_item_packet(tail, kTs + tail);
+    pkt.resize(pkt.size() + tail, 0);
+    ASSERT_EQ(feed_released(pkt), 0) << tail << " bytes";
+  }
 
-  ASSERT_EQ(feed_pkt(pkt), 0);
-
-  ASSERT_EQ(ut40_captured_count(), 1);
-  EXPECT_EQ(parse_err(), 1u);
+  EXPECT_EQ(items_.size(), 3u);
+  EXPECT_EQ(parse_err(), 3u);
 }
 
 /* §5.4: an item must sit wholly inside the packet. */
@@ -1240,4 +1240,36 @@ TEST_F(St40RxFmdTest, ReservedDitCountsSenderFaultAtRtpLevel) {
 
   EXPECT_EQ(round_trip(pkt), pkt);
   EXPECT_EQ(session_stats().stat_pkts_fmd_sender_fault, 1u);
+}
+
+TEST_F(St40RxFmdFrameTest, ParseErrorsAndDroppedItemsResetWithSessionStats) {
+  auto pkt = zero_item_packet(0, kTs);
+  append_item(pkt, 0x000001, 0, kSlotSize / 4 + 1);
+  append_be32(pkt, kDit << 10);
+  ASSERT_EQ(feed_pkt(pkt), 0);
+  ASSERT_EQ(parse_err(), 1u);
+  ASSERT_EQ(frames_dropped(), 1u);
+
+  ASSERT_EQ(ut40_reset_session_stats(ctx_), 0);
+
+  EXPECT_EQ(parse_err(), 0u);
+  EXPECT_EQ(frames_dropped(), 0u);
+}
+
+TEST_F(St40RxFmdFrameTest, StatDumpPrintsParseErrorsAndDroppedItemsOfItsInterval) {
+  auto pkt = zero_item_packet(0, kTs);
+  append_item(pkt, 0x000001, 0, kSlotSize / 4 + 1);
+  append_be32(pkt, kDit << 10);
+  ASSERT_EQ(feed_pkt(pkt), 0);
+
+  std::string first =
+      ut_session::capture_stderr([&] { ut40_invoke_rx_ancillary_session_stat(ctx_); });
+  std::string second =
+      ut_session::capture_stderr([&] { ut40_invoke_rx_ancillary_session_stat(ctx_); });
+
+  EXPECT_NE(first.find("fmd parse_err pkts 1 dropped items 1\n"), std::string::npos)
+      << first;
+  EXPECT_EQ(first.find("dropped 1 parse_err 1"), std::string::npos)
+      << "the RFC 8331 assembler line counts fast metadata again: " << first;
+  EXPECT_EQ(second.find("fmd parse_err"), std::string::npos) << second;
 }

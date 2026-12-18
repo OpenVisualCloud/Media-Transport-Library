@@ -49,6 +49,7 @@
 * GStreamer: `mtl_st40p_tx` gives a frame back with `st40p_tx_put_frame_abort()` when `st40p_tx_put_frame()` fails, so the frame no longer stays with the element
 * st40 RX: with fast metadata, `seq_lost` of a data item counts only the RTP seqs skipped past the highest seq received, so a reorder counts a gap once; a late (out of order) item sets `seq_discont` with `seq_lost` 0; RxTxApp resyncs its fast metadata check after a failed compare
 * st40 RX: add ABI field `stat_pkts_fmd_sender_fault` to `st40_rx_user_stats`: fast metadata packets with marker 1, a payload type out of 96-127 (when ops `payload_type` is 0) or a reserved Data Item Type; the items are still delivered; an app that reads the ST40 RX stats needs a rebuild
+* st40 RX: add ABI fields `stat_pkts_fmd_parse_err` and `stat_fmd_items_dropped` to `st40_rx_user_stats`, which only the log had; an app that reads the ST40 RX stats needs a rebuild
 * lcore: an lcore ID is the CPU ID again, so processes on different CPUs no longer claim the same lcore: build DPDK with `max_lcores` = build host CPUs (at least 128, at most 1024) or `DPDK_MAX_LCORES` (26.07.92_mtl_) and pass `--remap-lcore-ids` only on a host with more CPUs than `RTE_MAX_LCORE`, MtlManager hands out CPUs up to 1023; do not run MTL 26.09 or earlier on the same host
 
 ## Changelog for 26.09

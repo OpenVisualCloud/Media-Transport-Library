@@ -483,7 +483,7 @@ static int rx_anc_fmd_pkt_assemble(struct mtl_main_impl* impl,
     if (!slot) {
       dbg("%s(%d), drop %u bytes item of seq %u, no slot or over framebuff_size\n",
           __func__, s->idx, size, seq_id);
-      s->stat_anc_frames_dropped++;
+      s->port_user_stats.stat_fmd_items_dropped++;
       s->fmd_seq_discont = true;
       off += (int)size;
       continue;
@@ -512,7 +512,7 @@ malformed_item:
   dbg("%s(%d), malformed data item in %d bytes payload, seq %u\n", __func__, s->idx, room,
       seq_id);
 parse_err:
-  s->stat_anc_pkt_parse_err++;
+  s->port_user_stats.stat_pkts_fmd_parse_err++;
   s->fmd_seq_discont = true;
   return -EINVAL;
 }
@@ -1291,6 +1291,9 @@ static void rx_ancillary_session_stat(struct st_rx_ancillary_session_impl* s) {
       us->stat_interlace_second_field - snap->stat_interlace_second_field;
   uint64_t pkts_fmd_sender_fault =
       us->stat_pkts_fmd_sender_fault - snap->stat_pkts_fmd_sender_fault;
+  uint64_t pkts_fmd_parse_err =
+      us->stat_pkts_fmd_parse_err - snap->stat_pkts_fmd_parse_err;
+  uint64_t fmd_items_dropped = us->stat_fmd_items_dropped - snap->stat_fmd_items_dropped;
   uint64_t f_mismatch =
       s->stat_internal_field_bit_mismatch - s->stat_internal_field_bit_mismatch_snap;
   s->stat_internal_field_bit_mismatch_snap = s->stat_internal_field_bit_mismatch;
@@ -1377,6 +1380,11 @@ static void rx_ancillary_session_stat(struct st_rx_ancillary_session_impl* s) {
   if (pkts_fmd_sender_fault) {
     notice("RX_ANC_SESSION(%d): fmd sender fault pkts %" PRIu64 "\n", idx,
            pkts_fmd_sender_fault);
+  }
+  if (pkts_fmd_parse_err || fmd_items_dropped) {
+    notice("RX_ANC_SESSION(%d): fmd parse_err pkts %" PRIu64 " dropped items %" PRIu64
+           "\n",
+           idx, pkts_fmd_parse_err, fmd_items_dropped);
   }
   if (pkts_enqueue_fail) {
     notice("RX_ANC_SESSION(%d): enqueue failed pkts %" PRIu64 "\n", idx,

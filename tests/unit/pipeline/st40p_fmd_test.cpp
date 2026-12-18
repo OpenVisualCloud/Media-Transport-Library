@@ -233,7 +233,9 @@ TEST_F(St40PipelineFmdE2eTest, ItemDroppedForBusyFramesCountsFramesDropped) {
   struct st40_rx_user_stats stats;
   ASSERT_EQ(ut40p_get_session_stats(pipe_, &stats), 0);
   EXPECT_EQ(stats.common.stat_frames_received, kFrames);
-  EXPECT_EQ(ut40_stat_anc_frames_dropped(sess_), 0u)
+  struct st40_rx_user_stats transport = {};
+  ASSERT_EQ(ut40_get_session_stats(sess_, &transport), 0);
+  EXPECT_EQ(transport.stat_fmd_items_dropped, 0u)
       << "the transport has a slot left and hands the item to the pipeline";
   EXPECT_EQ(stats.common.stat_frames_dropped, 1u)
       << "the app never sees the last item, and no stat counts it";

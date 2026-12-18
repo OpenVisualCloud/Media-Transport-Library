@@ -706,6 +706,18 @@ struct st40_rx_user_stats {
    * packet and its items.
    */
   uint64_t stat_pkts_fmd_sender_fault;
+  /**
+   * Fast metadata, ST40_TYPE_FRAME_LEVEL: packets whose CSRC list, header extension or
+   * RTP padding overruns the RTP packet, or that hold a malformed item: a Data Item
+   * Length of 0, an item past the payload end, or 1-3 bytes after the last item. The
+   * items before the fault are delivered, the rest of the packet is not.
+   */
+  uint64_t stat_pkts_fmd_parse_err;
+  /**
+   * Fast metadata, ST40_TYPE_FRAME_LEVEL: items the lib dropped, for no free frame or
+   * for a size larger than framebuff_size.
+   */
+  uint64_t stat_fmd_items_dropped;
 };
 
 /**

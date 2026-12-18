@@ -1400,8 +1400,8 @@ struct st_rx_ancillary_session_impl {
   struct st_rx_anc_frame_slot* anc_pending_slot;
   uint64_t stat_assemble_dispatched; /* count of pkts routed to FRAME_LEVEL */
   uint64_t stat_anc_frames_ready;    /* frames handed to notify_frame_ready */
-  uint64_t stat_anc_frames_dropped;  /* no free slot, FMD item > framebuff_size */
-  uint64_t stat_anc_pkt_parse_err;   /* malformed UDW / parity / checksum / FMD item */
+  uint64_t stat_anc_frames_dropped;  /* no free slot */
+  uint64_t stat_anc_pkt_parse_err;   /* malformed UDW / parity / checksum */
   /* FMD: the gap not yet reported on a delivered item */
   uint32_t fmd_seq_lost;
   bool fmd_seq_discont;
