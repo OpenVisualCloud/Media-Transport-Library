@@ -576,3 +576,129 @@ TEST_F(RxTxAppFmdTest, TxInitSetsFastMetadataOps) {
   EXPECT_TRUE(ut_rx_st40p_ops_flags(rx) & ST40P_RX_FLAG_FAST_METADATA);
   ut_rx_st40p_free(rx);
 }
+
+/* sparse events: fastmetadata_keep_alive (TX) and fastmetadata_frame_every */
+static std::string sparse_json(const std::string& url, const std::string& keys) {
+  std::string j = session_json(url);
+  return j.substr(0, j.size() - 1) + ", " + keys + "}";
+}
+
+TEST_F(RxTxAppFmdTest, JsonSparseKeys) {
+  for (bool tx : {true, false}) {
+    struct ut_fmd_json out;
+    ut_parse_st40p(session_json("x").c_str(), tx, &out);
+    EXPECT_EQ(out.ret, 0);
+    EXPECT_FALSE(out.keep_alive);
+    EXPECT_EQ(out.frame_every, 1);
+    ut_parse_st40p(sparse_json("x", "\"fastmetadata_frame_every\": 60").c_str(), tx,
+                   &out);
+    EXPECT_EQ(out.ret, 0) << (tx ? "tx" : "rx");
+    EXPECT_EQ(out.frame_every, 60) << (tx ? "tx" : "rx");
+  }
+  struct ut_fmd_json out;
+  ut_parse_st40p(sparse_json("x", "\"fastmetadata_keep_alive\": true").c_str(), true,
+                 &out);
+  EXPECT_EQ(out.ret, 0);
+  EXPECT_TRUE(out.keep_alive);
+}
+
+TEST_F(RxTxAppFmdTest, JsonRejectsBadSparseKeys) {
+  const char* bad[] = {
+      "\"fastmetadata_keep_alive\": \"false\"", "\"fastmetadata_keep_alive\": 1",
+      "\"fastmetadata_frame_every\": 0",        "\"fastmetadata_frame_every\": -1",
+      "\"fastmetadata_frame_every\": 3601",     "\"fastmetadata_frame_every\": \"2\"",
+      "\"fastmetadata_frame_every\": 2.5",
+  };
+  for (const char* b : bad) {
+    struct ut_fmd_json out;
+    ut_parse_st40p(sparse_json("x", b).c_str(), true, &out);
+    EXPECT_LT(out.ret, 0) << b;
+  }
+  /* an RFC 8331 session has neither */
+  for (const char* b :
+       {"\"fastmetadata_keep_alive\": true", "\"fastmetadata_frame_every\": 2"}) {
+    for (bool tx : {true, false}) {
+      struct ut_fmd_json out;
+      std::string j = std::string(
+                          "{\"start_port\": 30000, \"fps\": \"p59\", \"st40p_url\": "
+                          "\"x\", ") +
+                      b + "}";
+      ut_parse_st40p(j.c_str(), tx, &out);
+      EXPECT_LT(out.ret, 0) << (tx ? "tx " : "rx ") << b;
+    }
+  }
+}
+
+TEST_F(RxTxAppFmdTest, TxInitSetsKeepAliveOnlyWhenAsked) {
+  std::string url = file(random_bytes(16, 47));
+  ut_tx_st40p* tx = ut_tx_st40p_create(session_json(url).c_str());
+  ASSERT_NE(tx, nullptr);
+  EXPECT_FALSE(ut_tx_st40p_ops_flags(tx) & ST40P_TX_FLAG_FMD_KEEP_ALIVE);
+  ut_tx_st40p_free(tx);
+  tx = ut_tx_st40p_create(sparse_json(url, "\"fastmetadata_keep_alive\": true").c_str());
+  ASSERT_NE(tx, nullptr);
+  EXPECT_TRUE(ut_tx_st40p_ops_flags(tx) & ST40P_TX_FLAG_FMD_KEEP_ALIVE);
+  ut_tx_st40p_free(tx);
+}
+
+/* item k waits until k * 60 frame times after the first, on the app clock */
+TEST_F(RxTxAppFmdTest, TxPutsOneItemEveryNFrames) {
+  std::string url = file(random_bytes(16, 48));
+  ut_rxtxapp_set_now(1000 * kNsPerMs);
+  ut_tx_st40p* tx =
+      ut_tx_st40p_create(sparse_json(url, "\"fastmetadata_frame_every\": 60").c_str());
+  ASSERT_NE(tx, nullptr);
+  ASSERT_EQ(ut_tx_st40p_run(tx, 10), 10);
+  for (int i = 0; i < 10; i++) {
+    uint64_t want = 1000 * kNsPerMs + (uint64_t)(i * 60 * (1e9 * 1001 / 60000));
+    EXPECT_GE(ut_tx_st40p_put_ns(tx, i), want) << i;
+    EXPECT_LT(ut_tx_st40p_put_ns(tx, i), want + 100 * kNsPerMs) << i;
+    EXPECT_EQ(ut_tx_st40p_fill(tx, i), 16u) << i;
+  }
+  ut_tx_st40p_free(tx);
+}
+
+/* one item each 60 frames: the expected rate and the longest gap follow it */
+TEST_F(RxTxAppFmdTest, RxSparseEventsAreOk) {
+  std::string url = file(random_bytes(16, 49));
+  std::vector<Item> items = tx_items(url, 20);
+  auto verdict = [&](const std::string& json, uint64_t every, uint64_t tail_ns) {
+    ut_rx_st40p* rx = ut_rx_st40p_create(json.c_str());
+    EXPECT_NE(rx, nullptr);
+    if (!rx) return -1;
+    uint64_t t = 1000 * kNsPerMs;
+    for (auto& item : items) {
+      ut_rx_st40p_push(rx, item.data(), item.size(), kDit, 0, false, false, 0, t);
+      t += every * kFrameNs;
+    }
+    ut_rx_st40p_run(rx);
+    ut_rxtxapp_set_now(t - every * kFrameNs + tail_ns);
+    testing::internal::CaptureStdout();
+    int ret = ut_rx_st40p_result(rx);
+    testing::internal::GetCapturedStdout();
+    ut_rx_st40p_free(rx);
+    return ret;
+  };
+  std::string sparse = sparse_json(url, "\"fastmetadata_frame_every\": 60");
+  EXPECT_EQ(verdict(sparse, 60, 60 * kFrameNs), 0);
+  /* the gap of 60 frames and the 500 ms of ST 2110-41 §5.1 on top */
+  EXPECT_EQ(verdict(sparse, 60, 59 * kFrameNs + 499 * kNsPerMs), 0);
+  EXPECT_EQ(verdict(sparse, 60, 59 * kFrameNs + 501 * kNsPerMs), -EIO);
+  /* the same items, for a session that expects one each frame */
+  EXPECT_EQ(verdict(session_json(url), 60, 60 * kFrameNs), -EIO);
+}
+
+/* sparse items wait on the app clock: user pacing would stamp them N frames late */
+TEST_F(RxTxAppFmdTest, TxRefusesSparseItemsWithUserPacing) {
+  std::string url = file(random_bytes(16, 50));
+  std::string every = "\"fastmetadata_frame_every\": 60";
+  EXPECT_EQ(
+      ut_tx_st40p_create(sparse_json(url, every + ", \"user_pacing\": true").c_str()),
+      nullptr);
+  ut_tx_st40p_set_ts_epoch(true); /* --timestamp_epoch */
+  EXPECT_EQ(ut_tx_st40p_create(sparse_json(url, every).c_str()), nullptr);
+  ut_tx_st40p* tx = ut_tx_st40p_create(session_json(url).c_str());
+  ut_tx_st40p_set_ts_epoch(false);
+  ASSERT_NE(tx, nullptr); /* a dense session keeps user pacing */
+  ut_tx_st40p_free(tx);
+}

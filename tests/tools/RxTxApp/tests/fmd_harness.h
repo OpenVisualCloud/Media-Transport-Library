@@ -22,12 +22,16 @@ void ut_rxtxapp_set_now(uint64_t ns);
 typedef struct ut_tx_st40p ut_tx_st40p;
 /* json: one tx st40p session, NULL if app_tx_st40p_init fails */
 ut_tx_st40p* ut_tx_st40p_create(const char* json);
+/* the --timestamp_epoch of the app context of the next ut_tx_st40p_create */
+void ut_tx_st40p_set_ts_epoch(bool on);
 uint32_t ut_tx_st40p_ops_flags(ut_tx_st40p* t);
 /* runs app_tx_st40p_frame_thread for n frames, returns the frames put */
 int ut_tx_st40p_run(ut_tx_st40p* t, int n);
 /* frame i as the lib sends it: the data item, zero padded to a word */
 uint32_t ut_tx_st40p_item(ut_tx_st40p* t, int i, uint8_t* out, uint32_t cap);
 uint32_t ut_tx_st40p_fill(ut_tx_st40p* t, int i);
+/* the app clock when frame i was put */
+uint64_t ut_tx_st40p_put_ns(ut_tx_st40p* t, int i);
 void ut_tx_st40p_free(ut_tx_st40p* t);
 
 /* rx_st40p_app.c, a fake st40p_rx_get_frame gives the pushed items */
@@ -70,6 +74,8 @@ struct ut_fmd_json {
   int dit;
   int k_bit;
   int payload_type;
+  bool keep_alive;
+  int frame_every;
   char url[256];
 };
 void ut_parse_st40p(const char* json, bool tx, struct ut_fmd_json* out);
