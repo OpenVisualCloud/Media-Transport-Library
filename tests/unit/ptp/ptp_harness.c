@@ -35,8 +35,16 @@
 static uint16_t ut_ptp_sys_tx_burst(struct mtl_main_impl* impl, enum mtl_port port,
                                     struct rte_mbuf** tx_pkts, uint16_t nb_pkts);
 
+#include "mt_ptp_shared_memory.h"
+struct mt_ptp_shared_memory_ctx* ut_ptp_shared_memory_open_counted(void);
+void ut_ptp_shared_memory_close_counted(struct mt_ptp_shared_memory_ctx* ctx);
+
 #define mt_sys_queue_tx_burst ut_ptp_sys_tx_burst
+#define mt_ptp_shared_memory_open ut_ptp_shared_memory_open_counted
+#define mt_ptp_shared_memory_close ut_ptp_shared_memory_close_counted
 #include "mt_ptp.c"
+#undef mt_ptp_shared_memory_close
+#undef mt_ptp_shared_memory_open
 #undef mt_sys_queue_tx_burst
 
 /* ── opaque context ───────────────────────────────────────────────────── */
@@ -44,6 +52,7 @@ static uint16_t ut_ptp_sys_tx_burst(struct mtl_main_impl* impl, enum mtl_port po
 struct ut_ptp_ctx {
   struct mtl_main_impl impl;
   struct mt_ptp_impl ptp;
+  struct mt_ptp_impl ports[MTL_PORT_MAX]; /* each port but MTL_PORT_P */
   uint64_t user_time_ns;
 };
 
@@ -56,6 +65,26 @@ static uint64_t ut_g_raw_time_ns = 0;
 static int ut_g_read_time_ret = 0;
 static int ut_g_adjust_time_ret = 0;
 static int ut_g_tx_bursts = 0;
+static int ut_g_shared_memory_opens = 0;
+static int ut_g_shared_memory_closes = 0;
+
+struct mt_ptp_shared_memory_ctx* ut_ptp_shared_memory_open_counted(void) {
+  ut_g_shared_memory_opens++;
+  return mt_ptp_shared_memory_open();
+}
+
+void ut_ptp_shared_memory_close_counted(struct mt_ptp_shared_memory_ctx* ctx) {
+  ut_g_shared_memory_closes++;
+  mt_ptp_shared_memory_close(ctx);
+}
+
+int ut_ptp_shared_memory_opens(void) {
+  return ut_g_shared_memory_opens;
+}
+
+int ut_ptp_shared_memory_closes(void) {
+  return ut_g_shared_memory_closes;
+}
 
 /* sends each packet: frees it and counts the burst */
 static uint16_t ut_ptp_sys_tx_burst(struct mtl_main_impl* impl, enum mtl_port port,
@@ -171,6 +200,8 @@ ut_ptp_ctx* ut_ptp_create(void) {
   ut_g_read_time_ret = 0;
   ut_g_adjust_time_ret = 0;
   ut_g_tx_bursts = 0;
+  ut_g_shared_memory_opens = 0;
+  ut_g_shared_memory_closes = 0;
 
   ctx->impl.type = MT_HANDLE_MAIN;
   ctx->impl.tsc_hz = rte_get_tsc_hz();
@@ -334,12 +365,36 @@ void ut_ptp_set_flags(ut_ptp_ctx* ctx, uint64_t flags) {
 }
 
 int ut_ptp_shared_memory_init(ut_ptp_ctx* ctx) {
-  ctx->impl.ptp[MTL_PORT_P] = &ctx->ptp;
-  return ptp_shared_memory_init(&ctx->impl, &ctx->ptp, MTL_PORT_P);
+  return ut_ptp_shared_memory_init_port(ctx, MTL_PORT_P);
 }
 
 void ut_ptp_uinit(ut_ptp_ctx* ctx) {
   ptp_uinit(&ctx->impl, &ctx->ptp);
+}
+
+static struct mt_ptp_impl* ut_ptp_port(ut_ptp_ctx* ctx, int port) {
+  return port == MTL_PORT_P ? &ctx->ptp : &ctx->ports[port];
+}
+
+int ut_ptp_shared_memory_init_port(ut_ptp_ctx* ctx, int port) {
+  struct mt_ptp_impl* ptp = ut_ptp_port(ctx, port);
+
+  ptp->impl = &ctx->impl;
+  ptp->port = port;
+  ctx->impl.ptp[port] = ptp;
+  return ptp_shared_memory_init(&ctx->impl, ptp, port);
+}
+
+void ut_ptp_uinit_port(ut_ptp_ctx* ctx, int port) {
+  ptp_uinit(&ctx->impl, ut_ptp_port(ctx, port));
+}
+
+const void* ut_ptp_shared_memory_of_port(const ut_ptp_ctx* ctx, int port) {
+  return ut_ptp_port((ut_ptp_ctx*)ctx, port)->shared_memory;
+}
+
+uint64_t ut_ptp_time_of_port(ut_ptp_ctx* ctx, int port) {
+  return mt_get_ptp_time(&ctx->impl, port);
 }
 
 bool ut_ptp_has_shared_memory(const ut_ptp_ctx* ctx) {
