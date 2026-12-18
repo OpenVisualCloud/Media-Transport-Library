@@ -261,6 +261,7 @@ The check proves the operation, not the payload or the compliance. The st40p rec
 - A failed upload, a response that cannot be parsed, or a missing pcap file fails the test. The check never passes silently.
 - A test that requests `pcap_capture` needs a verdict. It fails when `ebu_server` is not set. Only `capture_cfg.enable: false` turns the check off for the run. `pcap_capture.skip(reason)` turns it off for one test and records the reason.
 - The fixture turns off the capture for media that EBU LIST cannot judge: 8K, 119.88 fps, and PCM8 audio.
+- EBU LIST does not parse ST 2110-41. When the run sends fast metadata (`CaptureIntent.fast_metadata_streams`, "IP:PORT" of each stream), `evaluate()` gives the [ST 2110-41 wire check](#st-2110-41-wire-check) instead, and needs no `ebu_server`.
 - A test that requests `pcap_capture` and does not dispatch it fails in teardown.
 
 ### Compliance is a TX-side oracle
@@ -275,7 +276,7 @@ EBU LIST does not check ST 2110-41 (fast metadata). `mtl_engine/st2110_41_pcap.p
 
 | Check | Clause | Error |
 | --- | --- | --- |
-| K1 | ST 2110-41:2024 §5.1 (p5) | Two packets are more than 500 ms apart, or the last packet of the stream is more than 500 ms before the end of the capture: `capture_end_ns` (`--capture-end-ns`), the stop time of the capture, else its last packet. The gap before the first packet of the stream is information only |
+| K1 | ST 2110-41:2024 §5.1 (p5) | Two packets are more than 500 ms apart, or the last packet of the stream is more than 500 ms before the stop time of the capture (`capture_end_ns`). With no stop time the checker takes the last packet; `pcap_capture` fails K1 for a timed capture with no stop time. The gap before the first packet of the stream is information only |
 | K2 | ST 2110-41:2024 §5.2 (p5) | A marker bit is 1 |
 | K3 | ST 2110-41:2024 §5.2 (p5) | A payload type is not 96-127 |
 | K4 | ST 2110-10:2022 §6.3 (p9) | A UDP size, with the 8-octet UDP header, is more than 1460 octets, or an IP datagram is a fragment |
@@ -296,6 +297,10 @@ Gaps in the RTP sequence numbers also give a warning: the capture can lose packe
 
 - `check_st2110_41(pcap_path, streams=["239.1.1.1:30000"])` gives one `StreamResult` for each stream: `ok`, `errors`, `warnings`, and the measurements. A test asserts `result.ok` and puts `result.report()` in the message.
 - Capture at least 10 s. The checker reads a local file, so copy the pcap file from a remote capture host first.
+- In a test, the `pcap_capture` fixture runs the check. `evaluate()` runs `python3 -m mtl_engine.st2110_41_pcap --json` on the capture host, and fails the test on an error of a stream. Then `pcap_capture.fast_metadata_results` holds the JSON result of each stream ("IP:PORT"), and the test compares `dit_counts`, `k_counts`, `item_len_min` and `item_len_max` with the values that TX sets.
+- `NetsniffRecorder` reads the PHC of the capture interface (`phc_ctl get`) when the capture stops, and the check takes it as `--capture-end-ns`. A run with video or audio as well gets no EBU LIST verdict, and the session logs it.
+- The fixture puts the capture clock on TAI (`capture_cfg.phc_sync`), and sets `capture_on_tai`. When it does not, the check uses `timescale="first"`.
+- `pcap_capture.rtp_timestamps(["IP:PORT", ...])` gives `[capture ns, RTP timestamp]` at each change of the RTP timestamp of each stream, of any media type (`--rtp-timestamps`). The lip sync case compares the streams with it. The capture stays on the host until the teardown of the fixture.
 - From the shell: `python3 -m mtl_engine.st2110_41_pcap file.pcap --dst 239.1.1.1:30000 --json`. The exit code is 0 when each stream passes. Its tests need no host: `python3 -m pytest --noconftest mtl_engine/tests/test_st2110_41_pcap.py`.
 
 ## Remote execution

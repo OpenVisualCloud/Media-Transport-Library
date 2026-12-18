@@ -279,6 +279,16 @@ def test_rx_check_needs_each_session_and_the_check_of_its_kind(lines):
         _multi_run("\n".join(lines)).validate_results(fail_on_error=False)
 
 
+def test_fast_metadata_streams_are_each_replica_of_each_session():
+    app = _multi_run("")
+    group = ip_pools.rx_multicast[0]
+    assert app.capture_intent().fast_metadata_streams == (
+        f"{group}:41000",
+        f"{group}:41100",
+        f"{group}:41102",
+    )
+
+
 def test_rx_frames_received_reads_each_ok_result():
     app = _multi_run("\n".join([_fmd_ok(0), FMD_RX_OK.replace(", OK,", ", FAILED,")]))
     assert app.rx_frames_received("st40p") == [1797]

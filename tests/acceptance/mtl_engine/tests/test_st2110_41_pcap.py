@@ -11,10 +11,14 @@ import json
 import logging
 import socket
 import struct
+import subprocess  # nosec B404 # runs the checker CLI via an argv list, no shell
 from fractions import Fraction
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from mtl_engine import st2110_41_pcap as fmd
+from mtl_engine.pcap_compliance import CaptureIntent, ComplianceSession
 from mtl_engine.st2110_41_pcap import StreamKey, check_st2110_41
 
 NS = 1_000_000_000
@@ -501,3 +505,172 @@ def test_command_line(tmp_path, capsys):
     assert out[0]["dit_counts"] == {"0x000100": ITEMS}
     assert fmd.main([str(bad), "--dst", KEY, "--src", SRC]) == 1
     assert "error: K2" in capsys.readouterr().out
+
+
+def test_rtp_timestamps_give_each_change_of_each_stream(tmp_path):
+    audio = 30002
+    frames = [
+        (T0 + i * NS // 1000, eth(rtp(i, 48 * i), dport=audio)) for i in range(40)
+    ]
+    frames += [(t, eth(p)) for t, p in stream(frames=3, per_frame=2)]
+    frames.append((T0, ARP))
+    path = tmp_path / "mixed.pcap"
+    write_pcap(path, sorted(frames, key=lambda f: f[0]))
+
+    found = fmd.rtp_timestamps(path, [KEY, f"{DST}:{audio}", f"{DST}:9"])
+
+    # Two packets of each frame share one timestamp: one entry for each frame.
+    assert [ts for _, ts in found[StreamKey(DST, DST_PORT)]] == [0, 1501, 3003]
+    assert (
+        found[StreamKey(DST, DST_PORT)][1][0]
+        == T0 + FRAME_NS // TDRAIN_NS * TDRAIN_NS + 1000
+    )
+    assert [ts for _, ts in found[StreamKey(DST, audio)]] == [48 * i for i in range(40)]
+    assert found[StreamKey(DST, 9)] == []
+
+
+def test_command_line_rtp_timestamps(tmp_path, capsys):
+    path = capture(tmp_path, stream(frames=2))
+
+    assert fmd.main([str(path), "--dst", KEY, "--rtp-timestamps"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out == [{"stream": KEY, "timestamps": [[T0, 0], [T0 + FRAME_NS, 1501]]}]
+    with pytest.raises(SystemExit):
+        fmd.main([str(path), "--rtp-timestamps"])
+
+
+class _LocalHost:
+    """The capture host: runs each command here, as root runs it there."""
+
+    def __init__(self):
+        self.connection = self
+
+    def execute_command(self, cmd, cwd=None, **_):
+        cmd = cmd.removeprefix("sudo ")
+        res = subprocess.run(cmd, shell=True, cwd=cwd, capture_output=True, text=True)
+        return SimpleNamespace(
+            return_code=res.returncode, stdout=res.stdout, stderr=res.stderr
+        )
+
+
+LAST = object()  # _session(): the capture stopped at its last packet
+
+
+def _session(path, end_ns=LAST, packets_capture=None) -> ComplianceSession:
+    """The session of a timed capture (packets_capture None) that stopped at
+    *end_ns*, or of a capture of *packets_capture* packets."""
+    if end_ns is LAST:
+        end_ns = max(t for _, t, _ in fmd.read_capture(path))
+    recorder = SimpleNamespace(
+        host=_LocalHost(),
+        pcap_file=str(path),
+        stop=lambda: None,
+        end_ns=end_ns,
+        packets_capture=packets_capture,
+    )
+    tree = Path(__file__).resolve().parents[4]
+    return ComplianceSession(recorder, ebu_server={}, mtl_path=tree, node_id="fmd")
+
+
+FMD_INTENT = CaptureIntent(
+    dst_ips=(DST,), capture_time=10, fast_metadata_streams=(KEY,)
+)
+
+
+def test_capture_of_fast_metadata_gets_the_wire_check_not_ebu_list(tmp_path):
+    path = capture(tmp_path, stream())
+    session = _session(path)
+
+    # No ebu_server: EBU LIST does not parse ST 2110-41, so it is not asked.
+    assert session.evaluate(FMD_INTENT, fail_on_error=False)
+    result = session.fast_metadata_results[KEY]
+    assert result["ok"] and result["items"] == ITEMS
+    assert result["dit_counts"] == {"0x000100": ITEMS}
+    # The capture stays for the RTP timestamps of the test, until close().
+    assert session.rtp_timestamps([KEY])[KEY][:2] == [[T0, 0], [T0 + FRAME_NS, 1501]]
+    session.close()
+    assert not path.exists()
+
+
+def test_capture_of_fast_metadata_fails_on_a_wire_check_error(tmp_path):
+    session = _session(capture(tmp_path, stream(at={5: {"marker": 1}})))
+
+    assert not session.evaluate(FMD_INTENT, fail_on_error=False)
+    assert session.fast_metadata_results[KEY]["errors"][0].startswith("K2")
+
+
+def test_capture_on_a_clock_that_is_not_tai_counts_from_the_first_packet(tmp_path):
+    # As test_drain_instants_follow_the_timescale: CMAX holds on the TAI drain
+    # instants, and not on drain instants from the first packet.
+    path = capture(tmp_path, stream(per_frame=5, offset_ns=1_000_000))
+    on_tai, not_on_tai = _session(path), _session(path)
+    not_on_tai.capture_on_tai = False
+
+    assert on_tai.evaluate(FMD_INTENT, fail_on_error=False)
+    assert not not_on_tai.evaluate(FMD_INTENT, fail_on_error=False)
+
+
+def test_wire_check_counts_the_tail_gap_to_the_stop_of_the_capture(tmp_path):
+    pkts = stream()
+    path = capture(tmp_path, pkts)
+    late = _session(path, end_ns=pkts[-1][0] + 600_000_000)
+
+    assert _session(path, end_ns=pkts[-1][0] + 400_000_000).evaluate(
+        FMD_INTENT, fail_on_error=False
+    )
+    assert not late.evaluate(FMD_INTENT, fail_on_error=False)
+    assert late.fast_metadata_results[KEY]["errors"][0].startswith("K1")
+
+
+def test_recorder_reads_the_stop_time_on_the_capture_clock():
+    from create_pcap_file.netsniff import NetsniffRecorder
+
+    out = "phc_ctl[1847971.864]: clock time is 1797634209.414898975 or Fri Dec 18"
+    recorder = object.__new__(NetsniffRecorder)
+    recorder.interface = "eth0"
+    recorder.host = SimpleNamespace(
+        connection=SimpleNamespace(
+            execute_command=lambda cmd, **_: SimpleNamespace(stdout=out, return_code=0)
+        )
+    )
+    assert recorder._clock_ns() == 1797634209414898975
+    recorder.host.connection.execute_command = lambda cmd, **_: SimpleNamespace(
+        stdout="phc_ctl: no such device", return_code=255
+    )
+    assert recorder._clock_ns() is None
+
+
+def test_timed_capture_with_no_stop_time_fails_k1(tmp_path):
+    # The PHC read failed: K1 cannot see the tail of a one-stream capture.
+    path = capture(tmp_path, stream())
+    blind = _session(path, end_ns=None)
+
+    assert not blind.evaluate(FMD_INTENT, fail_on_error=False)
+    # A capture of a packet count stops at its last packet: no stop time needed.
+    assert _session(path, end_ns=None, packets_capture=FRAMES).evaluate(
+        FMD_INTENT, fail_on_error=False
+    )
+
+
+def test_recorder_stops_the_capture_when_the_clock_read_fails(monkeypatch):
+    from create_pcap_file import netsniff
+    from create_pcap_file.netsniff import NetsniffRecorder
+
+    def fail(cmd, **_):
+        raise RuntimeError("ssh lost")
+
+    recorder = object.__new__(NetsniffRecorder)
+    recorder.interface, recorder.packets_capture, recorder.capture_time = (
+        "eth0",
+        None,
+        1,
+    )
+    recorder.host = SimpleNamespace(connection=SimpleNamespace(execute_command=fail))
+    stopped = []
+    monkeypatch.setattr(recorder, "start", lambda: True)
+    monkeypatch.setattr(recorder, "stop", lambda: stopped.append(True))
+    monkeypatch.setattr(netsniff, "sleep", lambda s: None)
+
+    recorder.capture()
+
+    assert stopped == [True] and recorder.end_ns is None
