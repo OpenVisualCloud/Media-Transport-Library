@@ -175,8 +175,8 @@ int mtl_rx_no_frame(const AVIOInterruptCB* interrupt) {
   return AVERROR(EAGAIN);
 }
 
-int64_t mtl_rx_pts(int64_t* last_pts, uint64_t epoch_ns, AVRational fps) {
-  int64_t pts = *last_pts + 1;
+int64_t mtl_rx_pts(MtlRxPts* state, uint64_t epoch_ns, AVRational fps) {
+  int64_t pts = state->last + 1;
 
   if (epoch_ns && (fps.num > 0) && (fps.den > 0)) {
     /* round(epoch_ns * num / (den * 1e9)), split at the second so it cannot overflow */
@@ -184,9 +184,9 @@ int64_t mtl_rx_pts(int64_t* last_pts, uint64_t epoch_ns, AVRational fps) {
     uint64_t div = (uint64_t)fps.den * NS_PER_S;
     uint64_t rest = sec_frames % fps.den * NS_PER_S + epoch_ns % NS_PER_S * fps.num;
     int64_t epoch = (int64_t)(sec_frames / fps.den + (rest + div / 2) / div);
-    if (epoch > *last_pts) pts = epoch;
+    if (epoch > state->last) pts = epoch;
   }
-  *last_pts = pts;
+  state->last = pts;
   return pts;
 }
 

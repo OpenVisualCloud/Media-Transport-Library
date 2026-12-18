@@ -735,8 +735,13 @@ void mtl_st20p_rx_ref_close(MtlSt20pRxRef* ref);
 AVRational mtl_st_fps_rational(enum st_fps fps);
 /* The epoch of frame in TAI ns, its media clock unwrapped at now_ns; 0 if none */
 uint64_t mtl_frame_epoch_ns(const struct st_frame* frame, uint64_t now_ns);
-/* The pts of a frame in 1/fps: its epoch index, else *last_pts + 1; always > *last_pts */
-int64_t mtl_rx_pts(int64_t* last_pts, uint64_t epoch_ns, AVRational fps);
+typedef struct MtlRxPts {
+  int64_t last; /* -1 before the first frame */
+  int64_t offset;
+} MtlRxPts;
+#define MTL_RX_PTS_INIT {-1, 0}
+/* The pts of a frame in 1/fps: its epoch index, else last + 1; always > last */
+int64_t mtl_rx_pts(MtlRxPts* state, uint64_t epoch_ns, AVRational fps);
 /* The read_packet return of a live input that got no frame in its block timeout:
  * EAGAIN, so FFmpeg reads again, or AVERROR_EXIT once FFmpeg wants to stop. */
 int mtl_rx_no_frame(const AVIOInterruptCB* interrupt);

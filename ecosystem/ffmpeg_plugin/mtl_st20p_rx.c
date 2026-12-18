@@ -48,7 +48,7 @@ typedef struct MtlSt20pDemuxerContext {
 
   int64_t frame_counter;
   int ts_mode;
-  int64_t last_pts;
+  MtlRxPts pts;
   int latency_stat;
   MtlLatencyStat latency;
 
@@ -129,7 +129,7 @@ static int mtl_st20p_read_header(AVFormatContext* ctx) {
   }
   /* -fps 59.94 parses to 2997/50: the epoch index needs the exact rate */
   s->framerate = mtl_st_fps_rational(ops_rx.fps);
-  s->last_pts = -1;
+  s->pts = (MtlRxPts)MTL_RX_PTS_INIT;
   /* transport_fmt is hardcode now */
   pix_fmt = s->pixel_format;
   pix_fmt_desc = av_pix_fmt_desc_get(pix_fmt);
@@ -320,7 +320,7 @@ static int mtl_st20p_read_packet(AVFormatContext* ctx, AVPacket* pkt) {
   if (s->ts_mode == MTL_ST20P_RX_TS_COUNTER)
     pts = s->frame_counter;
   else
-    pts = mtl_rx_pts(&s->last_pts, mtl_frame_epoch_ns(frame, now_ns), s->framerate);
+    pts = mtl_rx_pts(&s->pts, mtl_frame_epoch_ns(frame, now_ns), s->framerate);
   if (frame->data_size != ctx->packet_size) {
     err(ctx, "%s(%d), unexpected frame size received: %" PRId64 " (%u expected)\n",
         __func__, s->idx, frame->data_size, ctx->packet_size);
