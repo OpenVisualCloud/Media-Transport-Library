@@ -490,13 +490,14 @@ static int dev_eal_init(struct mtl_init_params* p, struct mt_kport_info* kport_i
   }
 
   char lcores[MT_EAL_LCORES_MAX_LEN];
-  if (p->lcores) {
+  const char* user_lcores = p->lcores ? p->lcores : getenv("MTL_LCORES");
+  if (user_lcores && user_lcores[0]) {
     argv[argc] = "-l";
     argc++;
-    info("%s, lcores: %s\n", __func__, p->lcores);
-    int len = snprintf(lcores, sizeof(lcores), "%u,%s", p->main_lcore, p->lcores);
+    info("%s, lcores: %s%s\n", __func__, user_lcores, p->lcores ? "" : " (MTL_LCORES)");
+    int len = snprintf(lcores, sizeof(lcores), "%u,%s", p->main_lcore, user_lcores);
     if (len < 0 || len >= (int)sizeof(lcores)) {
-      err("%s, lcores list too long: %s\n", __func__, p->lcores);
+      err("%s, lcores list too long: %s\n", __func__, user_lcores);
       return -EINVAL;
     }
     argv[argc] = lcores;
