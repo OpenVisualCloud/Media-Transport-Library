@@ -277,6 +277,26 @@ class PtpSharedMemoryPortsTest : public PtpSharedMemoryInitTest {
   }
 };
 
+/* The fallbacks count the refreshes of the one map of the instance, not of a port. */
+TEST_F(PtpSharedMemoryPortsTest, OnlyPort0ReportsTheFallbacksOfTheInstance) {
+  AddDevice();
+  InitPorts(2);
+  ut_ptp_log_start();
+  ut_ptp_stat_dump_port(ctx_, 1);
+  ut_ptp_log_stop();
+  std::string port1 = ut_ptp_log_text();
+  ut_ptp_log_start();
+  ut_ptp_stat_dump_port(ctx_, 0);
+  ut_ptp_log_stop();
+  std::string port0 = ut_ptp_log_text();
+
+  EXPECT_NE(port1.find("PTP(1): shared memory gm_offset"), std::string::npos) << port1;
+  EXPECT_EQ(port1.find("fallbacks"), std::string::npos) << port1;
+  EXPECT_NE(port0.find("PTP(0): shared memory fallbacks of the instance 0"),
+            std::string::npos)
+      << port0;
+}
+
 TEST_F(PtpSharedMemoryPortsTest, OnePortOpensTheDeviceOnce) {
   AddDevice();
   InitPorts(1);
