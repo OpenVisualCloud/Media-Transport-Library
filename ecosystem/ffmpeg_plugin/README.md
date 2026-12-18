@@ -227,7 +227,8 @@ ffmpeg -f rawvideo -pix_fmt yuv422p10le -video_size 3840x2160 -framerate 30000/1
 The output takes the time from the built-in PTP client with `-ptp_enable 1`.
 Add `-phc2sys_enable 1` to also steer the system clock to the PTP time of the
 primary port (the built-in phc2sys). It needs `-ptp_enable 1`, and on Linux it
-needs `CAP_SYS_TIME`. Give the same PTP options to each output of one process.
+needs `CAP_SYS_TIME`. Give the same PTP options to each input and output of one
+process: they share one MTL instance.
 
 ### 2.2.1 Additional NIC port options (multi-BDF)
 
