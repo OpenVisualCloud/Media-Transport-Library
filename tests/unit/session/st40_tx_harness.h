@@ -187,6 +187,8 @@ enum ut_txa_pool { UT_TXA_POOL_P, UT_TXA_POOL_R, UT_TXA_POOL_CHAIN };
 unsigned int ut_txa_pool_count(const ut_txa_ctx* ctx, enum ut_txa_pool pool);
 /* Take every free mbuf of a pool; ut_txa_cleanup_frame_tasklet() gives them back. */
 void ut_txa_hold_pool(ut_txa_ctx* ctx, enum ut_txa_pool pool);
+/* Give back the mbufs of ut_txa_hold_pool() now. */
+void ut_txa_release_pools(ut_txa_ctx* ctx);
 struct ut_txa_pkt_meta {
   uint64_t tsc;
   uint32_t idx;

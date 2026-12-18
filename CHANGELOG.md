@@ -43,6 +43,7 @@
 * FFmpeg 7.0: add the `mtl_st40p` device for ST 2110-40 ancillary data and ST 2110-41 fast metadata
 * st40: add `ST40_FMD_MAX_ITEM_BYTES` (1436), the largest fast metadata data item of one packet
 * GStreamer, FFmpeg 7.0: `mtl_st40p_tx` and the `mtl_st40p` muxer refuse a fast metadata buffer above `ST40_FMD_MAX_ITEM_BYTES` instead of cutting it into data items with no Segment Data Offset; `mtl_st40p_tx` also refuses a `max-combined-udw-size` above it with `tx-fast-metadata`
+* st40 TX: when the R mbuf alloc of a frame level redundant session fails, the retry sends the frame with the same RTP seq, instead of a one-packet seq gap on both ports
 * lcore: an lcore ID is the CPU ID again, so processes on different CPUs no longer claim the same lcore: build DPDK with `max_lcores` = build host CPUs (at least 128, at most 1024) or `DPDK_MAX_LCORES` (26.07.92_mtl_) and pass `--remap-lcore-ids` only on a host with more CPUs than `RTE_MAX_LCORE`, MtlManager hands out CPUs up to 1023; do not run MTL 26.09 or earlier on the same host
 
 ## Changelog for 26.09

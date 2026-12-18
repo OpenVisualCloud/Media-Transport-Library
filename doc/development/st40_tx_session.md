@@ -205,7 +205,7 @@ A ring full, an inflight retry, the TSC gate and an alloc failure leave the stat
 | frame | no chain payload mbuf | `-STI_FRAME_PKT_ALLOC_FAIL` | 0 | none |
 | frame | RFC 8331 build error: an ANC_Count 0 packet ends the frame | builder code: `-STI_FRAME_ANC_TOO_LARGE`, `-EINVAL` | 1 | `PP::Paths/St40TxChainTest.BuildErrorEndsFrameWithEmptyMarkerPacket/*`, `FB::St40TxFmdTest.Rfc8331BuildErrorSendsEmptyMarkerPacketInItsEpoch` |
 | frame | fast metadata build error, frame ended with no packet | `-STI_FRAME_ANC_TOO_LARGE`, `-ENOSPC` | 0 | `FB::St40TxFmdTest.OversizedDataItemAbortsFrame` |
-| frame | no R mbuf or copy | `-STI_FRAME_PKT_ALLOC_FAIL` | 0 | `PP::Paths/St40TxChainTest.RAllocFailureFreesPayloadOnce/*` |
+| frame | no R mbuf or copy, the seq given back | `-STI_FRAME_PKT_ALLOC_FAIL` | 0 | `PP::Paths/St40TxChainTest.RAllocFailureFreesPayloadOnce/*`, `PP::Paths/St40TxChainTest.RAllocRetryKeepsSeqContiguous/*` |
 | frame | P send refused, not a return | `-STI_FRAME_PKT_ENQUEUE_FAIL` | 0 | none |
 | frame | R send refused, not a return | `-STI_FRAME_PKT_R_ENQUEUE_FAIL` | 0 | `PP::Paths/St40TxSendPathTest.ParkedRGoesFirst/Frame` |
 | RTP | P ring full | `-STI_RTP_RING_FULL` | 0 | `PP::Paths/St40TxSendPathTest.RingFullSkipsTick/Rtp` |
@@ -315,7 +315,7 @@ Which path a case runs depends on the run:
 | `tx_ancillary_pkt_stamp` | mbuf idx and TSC target, port build, packets and bytes | data | `FT`, `RT`; `PP::Paths/St40TxChainTest.SplitFrameSendsOnePacketPerAnc/*`, `PP::St40TxPathTest.RedundantTwinMatchesPrimary`, `PT::St40TxPacingTest.FrameTaskletUserPacingAlignsFirstPacketTarget` | `KF`, `KR` |
 | `tx_ancillary_frame_begin` | take the next app frame and a ref, plan its packets, `ACTIVATE_FRAME`, `SEQ_GAP_PLAN`, USDT | data | `FT`; `PP::St40TxPathTest.FrameInFlightIsNotClaimed`, `PP::St40TxPathTest.PlanAboveOnePacketReportsErrorAfterClaim`, `PP::Paths/St40TxSendPathTest.ParkedRGoesFirst/Frame`, `FB::St40TxFmdTest.TaskletSendsOnePacketDespiteStaleAncMeta` | `KF` |
 | `tx_ancillary_frame_sync` | once per frame: user TAI, field count, pacing sync, RTP timestamp, written back to `tc_meta` | data | `FT`; `PT::St40TxPacingTest.FrameTasklet*`, `PT::St40TxPacingTest.*CompletionMetadata`, `PP::St40TxPathTest.InterlacedFramesAlternateFields`, `FB::St40TxFmdTest.FrameAfterOversizedItemReportsRtpTimestampSent` | `KF` |
-| `tx_ancillary_frame_build_pkts` | P and its R twin, chain or no chain, stamped; a build error ends the frame (RFC 8331 with ANC_Count 0), an alloc error does not | data | `FT`; `PP::Paths/St40TxChainTest.BuildErrorEndsFrameWithEmptyMarkerPacket/*`, `PP::Paths/St40TxChainTest.RAllocFailureFreesPayloadOnce/*`, `PP::St40TxPathTest.RedundantTwinMatchesPrimary` | `KF` |
+| `tx_ancillary_frame_build_pkts` | P and its R twin, chain or no chain, stamped; a build error ends the frame (RFC 8331 with ANC_Count 0), an alloc error gives back the seq | data | `FT`; `PP::Paths/St40TxChainTest.BuildErrorEndsFrameWithEmptyMarkerPacket/*`, `PP::Paths/St40TxChainTest.RAlloc*/*`, `PP::St40TxPathTest.RedundantTwinMatchesPrimary` | `KF` |
 | `tx_ancillary_frame_run` | one frame level visit: `visit_begin`, `frame_begin`, `frame_sync`, `pacing_wait`, `frame_build_pkts`, `visit_send`, `frame_end` | data | `FT` | `KF` |
 | `tx_ancillary_rtp_build_pkts` | the next app packet as P and its R twin, stamped, chain or no chain | data | `RT`; `PP::Paths/St40TxChainTest.RtpRedundantFrameCounts/*`, `PP::St40TxPathTest.Rfc8331NoChainSwapsOnlyFirstPacketOfTimestamp` | `KR` |
 | `tx_ancillary_rtp_run` | one RTP level visit: `visit_begin`, `pacing_wait`, `rtp_build_pkts`, `visit_send` | data | `RT` | `KR` |
@@ -372,10 +372,9 @@ The session keeps these. Each item has one name, and a comment of the code or of
    With `--tx_no_chain`, `St40_rx.mix_s2` and `St40_rx.rtp_fps50_fps59_94_digest` fail for this reason, before and after the refactor: RX reads anc_count 0.
    `PP::St40TxPathTest.Rfc8331NoChainSwapsOnlyFirstPacketOfTimestamp`.
 4. **The R inflight retry reports the P code** (RTP level). `tx_ancillary_rtp_codes` gives R `-STI_RTP_INFLIGHT_ENQUEUE_FAIL`; `-STI_RTP_INFLIGHT_R_ENQUEUE_FAIL` is not used. `PP::Paths/St40TxSendPathTest.ParkedRGoesFirst/Rtp`.
-5. **No R mbuf: a seq gap and no abort.** At the frame level, `frame_build_pkts` frees P and returns `-STI_FRAME_PKT_ALLOC_FAIL` after the build used a seq.
-   The frame stays claimed, and the next tick builds the same ANCs with the next seq.
-   At the RTP level the app packet is lost, and without chain the P stats already count it.
-   `PP::Paths/St40TxChainTest.RAllocFailureFreesPayloadOnce/*`, `PP::Paths/St40TxChainTest.RtpRAllocFailureSendsNothing/*`.
+5. **No R mbuf at the RTP level: the app packet is lost.** `rtp_build_pkts` frees the app packet, and without chain the P stats already count it.
+   The frame level keeps the frame claimed and gives back the seq, so the next tick sends the frame with the same seq.
+   `PP::Paths/St40TxChainTest.RtpRAllocFailureSendsNothing/*`.
 6. **The RFC 8331 packet plan.** Without split, `frame_begin` plans `total_udw * 10 / 8` bytes, which leaves out the ANC headers, checksum and padding.
    A frame planned as one packet can lose its last ANCs with no error, for example 19 of 20 ANCs of 50 UDW (`PP::St40TxPathTest.Rfc8331PacksAncsWhileTheyFit`).
    A plan above one packet sets `-STI_FRAME_APP_ERR_TX_FRAME` but keeps the frame claimed, and the next ticks send it in that many packets (`PP::St40TxPathTest.PlanAboveOnePacketReportsErrorAfterClaim` pins the first tick).

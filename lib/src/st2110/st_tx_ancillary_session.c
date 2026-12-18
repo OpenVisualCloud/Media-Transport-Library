@@ -936,7 +936,7 @@ static void tx_ancillary_frame_sync(struct mtl_main_impl* impl,
 }
 
 /* builds and stamps the P pkt and its R twin; a build error ends the frame, an alloc
- * error does not. 0 or the code the visit ends with */
+ * error gives back the seq. 0 or the code the visit ends with */
 static int tx_ancillary_frame_build_pkts(struct mtl_main_impl* impl,
                                          struct st_tx_ancillary_session_impl* s,
                                          struct rte_mbuf** out_p,
@@ -991,6 +991,8 @@ static int tx_ancillary_frame_build_pkts(struct mtl_main_impl* impl,
     if (!pkt_r) {
       err("%s(%d), redundant pkt alloc fail\n", __func__, s->idx);
       rte_pktmbuf_free(pkt);
+      s->st40_seq_id = seq_id;
+      s->st40_ext_seq_id = ext_seq_id;
       return -STI_FRAME_PKT_ALLOC_FAIL;
     }
     if (s->tx_no_chain)

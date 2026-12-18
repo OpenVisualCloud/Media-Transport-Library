@@ -332,7 +332,7 @@ void ut_txa_cleanup_frame_tasklet(ut_txa_ctx* ctx) {
 
   if (!ctx) return;
   s = &ctx->session;
-  while (ctx->held_cnt) rte_pktmbuf_free(ctx->held[--ctx->held_cnt]);
+  ut_txa_release_pools(ctx);
   for (int i = 0; i < MTL_PORT_MAX; i++) {
     if (!ctx->mgr.ring[i]) continue;
     ut_ring_drain(ctx->mgr.ring[i]);
@@ -919,6 +919,10 @@ void ut_txa_hold_pool(ut_txa_ctx* ctx, enum ut_txa_pool pool) {
 
   while (ctx->held_cnt < RTE_DIM(ctx->held) && (m = rte_pktmbuf_alloc(mp)))
     ctx->held[ctx->held_cnt++] = m;
+}
+
+void ut_txa_release_pools(ut_txa_ctx* ctx) {
+  while (ctx->held_cnt) rte_pktmbuf_free(ctx->held[--ctx->held_cnt]);
 }
 
 int ut_txa_pop_port_packet(ut_txa_ctx* ctx, enum mtl_session_port port,
