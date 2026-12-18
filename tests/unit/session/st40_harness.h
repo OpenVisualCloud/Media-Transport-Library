@@ -116,6 +116,10 @@ int ut40_feed_rtp_bytes_padded(ut_test_ctx* ctx, const uint8_t* rtp, uint16_t le
 /* Same, with a UDP length that claims `udp_payload_len` RTP bytes instead of `len`. */
 int ut40_feed_rtp_bytes_udp_len(ut_test_ctx* ctx, const uint8_t* rtp, uint16_t len,
                                 uint16_t udp_payload_len, enum mtl_session_port port);
+/* Same, in a stack mbuf whose data ends at a PROT_NONE page, so a read past the UDP
+ * datagram faults. For FRAME_LEVEL only: the mbuf has no pool. */
+int ut40_feed_rtp_bytes_guarded(ut_test_ctx* ctx, const uint8_t* rtp, uint16_t len,
+                                enum mtl_session_port port);
 
 /* Dequeue one packet through st40_rx_get_mbuf() and copy the `len` bytes it reports
  * into `out`. Returns that length, or < 0 if the ring is empty or `cap` is too small. */
