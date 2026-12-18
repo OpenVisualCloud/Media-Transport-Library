@@ -751,6 +751,9 @@ int mtl_st_frame_planes(const struct st_frame* frame, uint8_t* data[4], int line
 int mtl_st_frame_copy_avframe(struct st_frame* frame, const uint8_t* const src_data[4],
                               const int src_linesize[4], enum AVPixelFormat pix_fmt,
                               int width, int height);
+/* -numa_socket N of a session: force_numa_flag and socket N; -1 keeps the NIC socket */
+void mtl_session_numa_socket(int numa_socket, uint32_t force_numa_flag, uint32_t* flags,
+                             int* socket_id);
 /* The first set rate of avg, codec and real, else 1/time_base if MTL supports it */
 AVRational mtl_stream_framerate(AVRational avg, AVRational codec, AVRational real,
                                 AVRational time_base);

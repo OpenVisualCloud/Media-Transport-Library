@@ -1841,6 +1841,28 @@ TEST_F(FfmpegMtlCommonTest, WrappedFrameRejectsAOnePlaneFrameOverIntMax) {
   EXPECT_EQ(ut_ffmpeg_image_copy_to_buffer()->calls, 0);
 }
 
+TEST_F(FfmpegMtlCommonTest, NumaSocketForcesTheSocketOfTheSession) {
+  for (uint32_t force : {static_cast<uint32_t>(ST20P_RX_FLAG_FORCE_NUMA),
+                         static_cast<uint32_t>(ST20P_TX_FLAG_FORCE_NUMA)}) {
+    SCOPED_TRACE(force);
+    uint32_t flags = MTL_BIT32(0);
+    int socket_id = 0;
+
+    mtl_session_numa_socket(1, force, &flags, &socket_id);
+    EXPECT_EQ(flags, MTL_BIT32(0) | force);
+    EXPECT_EQ(socket_id, 1);
+  }
+}
+
+TEST_F(FfmpegMtlCommonTest, NumaSocketMinusOneKeepsTheNicSocket) {
+  uint32_t flags = MTL_BIT32(0);
+  int socket_id = 0;
+
+  mtl_session_numa_socket(-1, ST20P_RX_FLAG_FORCE_NUMA, &flags, &socket_id);
+  EXPECT_EQ(flags, MTL_BIT32(0));
+  EXPECT_EQ(socket_id, 0);
+}
+
 TEST_F(FfmpegMtlCommonTest, VideoMigrateOptionIsOnByDefaultInBothDirections) {
   for (const AVOption* options : {kTxOptions, kRxOptions}) {
     size_t count =
