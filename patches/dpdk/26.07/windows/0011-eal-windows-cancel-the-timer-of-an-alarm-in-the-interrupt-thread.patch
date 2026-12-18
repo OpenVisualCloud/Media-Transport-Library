@@ -1,0 +1,57 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Wesierski, Dawid" <dawid.wesierski@intel.com>
+Date: Fri, 18 Dec 2026 23:30:00 +0000
+Subject: [PATCH] eal/windows: cancel the timer of an alarm in the interrupt
+ thread
+
+rte_eal_alarm_cancel() calls CancelWaitableTimer() in the thread of the
+caller. When the timer has expired, this removes the queued APC of the
+timer from the interrupt thread. If the interrupt thread dispatches its
+APCs at the same time, Windows can run the next APC from a frame that
+RtlDispatchAPC() already used. That APC calls the saved registers of
+the interrupt thread as its routine and argument, and the process stops
+with an access violation at a low address in the interrupt thread.
+
+A two-way 4K FFmpeg run with the MTL PTP client stops in minutes this
+way. A test that sets and cancels 1 to 60 us alarms from two threads
+stops in less than one second.
+
+Cancel the timer in the free task of the cancelled entry. The task runs
+in the interrupt thread, so no other thread removes an APC from its
+queue. The task also removes an APC of the timer that came after the
+task, before the task frees the entry.
+
+Signed-off-by: Wesierski, Dawid <dawid.wesierski@intel.com>
+---
+ lib/eal/windows/eal_alarm.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/lib/eal/windows/eal_alarm.c b/lib/eal/windows/eal_alarm.c
+index c50bf1a1ae..660e6e20f4 100644
+--- a/lib/eal/windows/eal_alarm.c
++++ b/lib/eal/windows/eal_alarm.c
+@@ -55,6 +55,7 @@ alarm_free_task(void *arg)
+ {
+ 	struct alarm_entry *ap = arg;
+ 
++	CancelWaitableTimer(ap->timer);
+ 	CloseHandle(ap->timer);
+ 	free(ap);
+ }
+@@ -64,11 +65,12 @@ alarm_free_task(void *arg)
+  * interrupt thread already: CloseHandle() does not remove it. Free the
+  * entry in a task of the interrupt thread. Tasks are APCs too, so the task
+  * runs after such an APC, which then sees ALARM_CANCELLED and returns.
++ * The task also cancels the timer: when another thread removes a queued
++ * APC, Windows can run the APC from a stale frame.
+  */
+ static void
+ alarm_free_deferred(struct alarm_entry *ap)
+ {
+-	CancelWaitableTimer(ap->timer);
+ 	if (eal_intr_thread_schedule(alarm_free_task, ap) < 0)
+ 		EAL_LOG(ERR, "Cannot free a cancelled alarm, it leaks");
+ }
+-- 
+2.43.0
+
