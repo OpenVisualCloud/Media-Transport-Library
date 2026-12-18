@@ -292,8 +292,7 @@ TEST_F(PtpSharedMemoryPortsTest, OnlyPort0ReportsTheFallbacksOfTheInstance) {
 
   EXPECT_NE(port1.find("PTP(1): shared memory gm_offset"), std::string::npos) << port1;
   EXPECT_EQ(port1.find("fallbacks"), std::string::npos) << port1;
-  EXPECT_NE(port0.find("PTP(0): shared memory fallbacks of the instance 0"),
-            std::string::npos)
+  EXPECT_NE(port0.find("PTP(0): shared memory fallbacks 0, all ports"), std::string::npos)
       << port0;
 }
 
