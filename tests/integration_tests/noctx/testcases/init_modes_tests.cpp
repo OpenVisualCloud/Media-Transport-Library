@@ -63,6 +63,9 @@ struct ModeLogTap {
   static inline std::atomic<bool> saw_ptp_active_stat{false};
   static inline std::atomic<bool> saw_ptp_shm_other_source{false};
   static inline std::atomic<bool> saw_ptp_shm_no_device{false};
+  static inline std::atomic<bool> saw_ptp_software_timestamps{false};
+  static inline std::atomic<bool> saw_ptp_keeps_hardware_timestamps{false};
+  static inline std::atomic<int> ptp_shm_maps{0};
 
   static void printer(enum mtl_log_level /*level*/, const char* format, ...) {
     char buf[512];
@@ -102,6 +105,16 @@ struct ModeLogTap {
     if (strstr(buf, "no ivshmem device with a valid ptp page") != nullptr) {
       saw_ptp_shm_no_device.store(true, std::memory_order_release);
     }
+    if (strstr(buf, "page_open_sysfs, ") != nullptr ||
+        strstr(buf, "page_open_netuio, ") != nullptr) {
+      ptp_shm_maps.fetch_add(1, std::memory_order_acq_rel);
+    }
+    if (strstr(buf, "PTP takes software timestamps now") != nullptr) {
+      saw_ptp_software_timestamps.store(true, std::memory_order_release);
+    }
+    if (strstr(buf, "PTP keeps hardware timestamps") != nullptr) {
+      saw_ptp_keeps_hardware_timestamps.store(true, std::memory_order_release);
+    }
     (void)fputs(buf, stderr);
   }
 
@@ -116,6 +129,9 @@ struct ModeLogTap {
     saw_ptp_active_stat.store(false, std::memory_order_relaxed);
     saw_ptp_shm_other_source.store(false, std::memory_order_relaxed);
     saw_ptp_shm_no_device.store(false, std::memory_order_relaxed);
+    saw_ptp_software_timestamps.store(false, std::memory_order_relaxed);
+    saw_ptp_keeps_hardware_timestamps.store(false, std::memory_order_relaxed);
+    ptp_shm_maps.store(0, std::memory_order_relaxed);
     mtl_set_log_printer(printer);
   }
   ~ModeLogTap() {
@@ -922,6 +938,29 @@ void testMac(uint8_t mac[MTL_MAC_ADDR_LEN], uint8_t tag) {
   memcpy(mac, m, MTL_MAC_ADDR_LEN);
 }
 
+/* Gives both ports a test mac_addr, and returns them in mac_p and mac_r. */
+void setTestMacAddrs(struct st_tests_context* ctx, uint8_t mac_p[MTL_MAC_ADDR_LEN],
+                     uint8_t mac_r[MTL_MAC_ADDR_LEN]) {
+  testMac(mac_p, 1);
+  testMac(mac_r, 2);
+  memcpy(ctx->para.port_params[MTL_PORT_P].mac_addr, mac_p, MTL_MAC_ADDR_LEN);
+  memcpy(ctx->para.port_params[MTL_PORT_R].mac_addr, mac_r, MTL_MAC_ADDR_LEN);
+  setCompactQueues(ctx);
+}
+
+/* The RX dump of a unicast loopback from port 0 to port 1 holds these MACs only. */
+void expectLoopbackWithMacAddrs(struct st_tests_context* ctx, uint16_t udp_port,
+                                const uint8_t mac_p[MTL_MAC_ADDR_LEN],
+                                const uint8_t mac_r[MTL_MAC_ADDR_LEN]) {
+  St20pLoopbackConfig cfg;
+  cfg.capture_eth_addrs = true;
+  auto res = runSt20pDigestLoopback(ctx, udp_port, cfg);
+  expectDigestLoopbackOk(res);
+  EXPECT_EQ(res.eth_addrs, std::set<EthAddrs>{makeEthAddrs(mac_r, mac_p)})
+      << "want dst " << macStr(mac_r) << " src " << macStr(mac_p) << ", captured"
+      << ethAddrsStr(res.eth_addrs);
+}
+
 }  // namespace
 
 /* Replaces --queue_cnt 24 CLI profile (st2110_20_tx_queue_cnt). */
@@ -1673,24 +1712,30 @@ TEST_F(NoCtxTest, init_mode_port_mac_addr_on_the_wire) {
   MTL_TEST_REQUIRE_PORTS(ctx, 2);
   MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_P);
   MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_R);
-
   uint8_t mac_p[MTL_MAC_ADDR_LEN];
   uint8_t mac_r[MTL_MAC_ADDR_LEN];
-  testMac(mac_p, 1);
-  testMac(mac_r, 2);
-  memcpy(ctx->para.port_params[MTL_PORT_P].mac_addr, mac_p, MTL_MAC_ADDR_LEN);
-  memcpy(ctx->para.port_params[MTL_PORT_R].mac_addr, mac_r, MTL_MAC_ADDR_LEN);
-  setCompactQueues(ctx);
+  setTestMacAddrs(ctx, mac_p, mac_r);
   initDefaultContext();
   if (HasFatalFailure()) return;
+  expectLoopbackWithMacAddrs(ctx, kInitModeUdpPort + 90, mac_p, mac_r);
+}
 
-  St20pLoopbackConfig cfg;
-  cfg.capture_eth_addrs = true;
-  auto res = runSt20pDigestLoopback(ctx, kInitModeUdpPort + 90, cfg);
-  expectDigestLoopbackOk(res);
-  EXPECT_EQ(res.eth_addrs, std::set<EthAddrs>{makeEthAddrs(mac_r, mac_p)})
-      << "want dst " << macStr(mac_r) << " src " << macStr(mac_p) << ", captured"
-      << ethAddrsStr(res.eth_addrs);
+MTL_MARK(
+    NoCtxTest, init_mode_port_mac_addr_on_the_wire_of_a_pf, "mtl_init,st20p_tx,st20p_rx",
+    "INIT_MODE,PORT_MAC_ADDR", "api_contract,integrity",
+    "Gives both PFs a mac_addr, verifying that each unicast ST20p packet from port 0 "
+    "to port 1 has these MACs and that the SHA256 loopback passes.");
+MTL_NEEDS(NoCtxTest, init_mode_port_mac_addr_on_the_wire_of_a_pf, "pf_pair");
+TEST_F(NoCtxTest, init_mode_port_mac_addr_on_the_wire_of_a_pf) {
+  MTL_TEST_REQUIRE_PORTS(ctx, 2);
+  MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_P);
+  MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_R);
+  uint8_t mac_p[MTL_MAC_ADDR_LEN];
+  uint8_t mac_r[MTL_MAC_ADDR_LEN];
+  setTestMacAddrs(ctx, mac_p, mac_r);
+  initDefaultContext();
+  if (HasFatalFailure()) return;
+  expectLoopbackWithMacAddrs(ctx, kInitModeUdpPort + 94, mac_p, mac_r);
 }
 
 MTL_MARK(
@@ -1829,6 +1874,89 @@ TEST_F(NoCtxTest, init_mode_ptp_shared_memory_with_another_time_source_fails) {
   ASSERT_EQ(mtl_get_var_info(ctx->handle, &var), 0);
   EXPECT_TRUE(var.dev_started);
 #endif
+}
+
+/* 20 s of syncs at the 1 Hz default of ptp4l give 20 delay_req, 2.5 times the 8 in a row
+ * after which a port that never latched a TX timestamp switches. */
+constexpr auto kPtpPfRun = std::chrono::seconds(20);
+
+MTL_MARK(NoCtxTest, init_mode_hw_ptp_pf_keeps_hardware_timestamps,
+         "mtl_init,mtl_ptp,st20p_tx,st20p_rx", "INIT_MODE,PTP_HW",
+         "timing,stats,integrity",
+         "Runs the built-in PTP on a PF for 20 s under ST20p loopbacks on the same port, "
+         "verifying that the port never takes software timestamps and that the PTP "
+         "stat dump reports it.");
+MTL_NEEDS(NoCtxTest, init_mode_hw_ptp_pf_keeps_hardware_timestamps, "pf_pair");
+TEST_F(NoCtxTest, init_mode_hw_ptp_pf_keeps_hardware_timestamps) {
+  MTL_TEST_REQUIRE_PORTS(ctx, 2);
+  MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_P);
+  MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_R);
+  setCompactQueues(ctx);
+
+  ModeLogTap log_tap;
+  ctx->para.flags |= MTL_FLAG_PTP_ENABLE;
+  ctx->para.flags &= ~MTL_FLAG_PTP_SOURCE_TSC;
+  ctx->para.log_level = MTL_LOG_LEVEL_INFO;
+  ctx->para.dump_period_s = 1;
+  initDefaultContext(nullptr);
+  if (HasFatalFailure()) return;
+
+  const auto end = std::chrono::steady_clock::now() + kPtpPfRun;
+  int runs = 0;
+  St20pLoopbackConfig cfg;
+  while (std::chrono::steady_clock::now() < end && !HasFailure()) {
+    cfg.call_mtl_start = runs == 0;
+    expectDigestLoopbackOk(runSt20pDigestLoopback(ctx, kInitModeUdpPort + 96, cfg));
+    runs++;
+  }
+
+  EXPECT_GT(runs, 0);
+  EXPECT_TRUE(ModeLogTap::saw_ptp_active_stat.load(std::memory_order_acquire))
+      << "built-in PTP service did not report active PTP(0) status";
+  EXPECT_FALSE(ModeLogTap::saw_ptp_software_timestamps.load(std::memory_order_acquire))
+      << "the PF changed to software PTP timestamps";
+  RecordProperty("t3_timeouts_kept_hardware_timestamps",
+                 ModeLogTap::saw_ptp_keeps_hardware_timestamps.load() ? 1 : 0);
+}
+
+MTL_MARK(
+    NoCtxTest, init_mode_ptp_shared_memory_with_two_ports,
+    "mtl_init,mtl_ptp,st20p_tx,st20p_rx", "INIT_MODE,PTP_SHARED_MEMORY",
+    "api_contract,lifecycle,integrity",
+    "Sets MTL_FLAG_PTP_SHARED_MEMORY on 2 ports of a VM with an ivshmem-plain device "
+    "that holds a PTP page, verifying that mtl_init maps the device once, that the PTP "
+    "time is near the CLOCK_REALTIME of the VM, and that a ST20p loopback from port 0 "
+    "to port 1 passes.");
+MTL_NEEDS(NoCtxTest, init_mode_ptp_shared_memory_with_two_ports, "vf_pair");
+TEST_F(NoCtxTest, init_mode_ptp_shared_memory_with_two_ports) {
+  MTL_TEST_REQUIRE_PORTS(ctx, 2);
+  MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_P);
+  MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_R);
+#ifndef WINDOWSENV
+  if (!hasIvshmemPlainDevice()) GTEST_SKIP() << "the host has no ivshmem-plain device";
+#endif
+  setCompactQueues(ctx);
+  ModeLogTap log_tap;
+  ctx->para.flags &= ~(MTL_FLAG_PTP_ENABLE | MTL_FLAG_PTP_SOURCE_TSC);
+  /* with NIC RX timestamps each port, not only port 0, takes the page */
+  ctx->para.flags |= MTL_FLAG_PTP_SHARED_MEMORY | MTL_FLAG_ENABLE_HW_TIMESTAMP;
+  ctx->para.pacing = ST21_TX_PACING_WAY_TSC;
+  ctx->para.log_level = MTL_LOG_LEVEL_INFO;
+  initDefaultContext(nullptr);
+  if (HasFatalFailure()) return;
+  expectInitFlagsSet(ctx->handle, MTL_FLAG_PTP_SHARED_MEMORY);
+  EXPECT_EQ(ModeLogTap::ptp_shm_maps.load(std::memory_order_acquire), 1)
+      << "each port mapped the ivshmem device";
+
+  /* the host page follows the PHC that ptp4l syncs, and the VM clock follows the host */
+  struct timespec now = {};
+  ASSERT_EQ(clock_gettime(CLOCK_REALTIME, &now), 0);
+  const int64_t ptp_minus_utc_s =
+      static_cast<int64_t>(mtl_ptp_read_time(ctx->handle) / NS_PER_S) - now.tv_sec;
+  EXPECT_GE(ptp_minus_utc_s, -1);
+  EXPECT_LE(ptp_minus_utc_s, 40) << "TAI is UTC plus 37 s";
+
+  expectDigestLoopbackOk(runSt20pDigestLoopback(ctx, kInitModeUdpPort + 98));
 }
 
 MTL_MARK(
