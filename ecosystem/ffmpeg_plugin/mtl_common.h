@@ -270,6 +270,14 @@
        0,                                                                                  \
        1,                                                                                  \
        DEC},                                                                               \
+      {"phc2sys_enable",                                                                   \
+       "steer the system clock to the built-in PTP time (needs ptp_enable)",               \
+       OFFSET(devArgs.phc2sys_enable),                                                     \
+       AV_OPT_TYPE_BOOL,                                                                   \
+       {.i64 = 0},                                                                         \
+       0,                                                                                  \
+       1,                                                                                  \
+       DEC},                                                                               \
   {                                                                                        \
     "pacing_way", "set packet pacing way", OFFSET(devArgs.pacing_way),                     \
         AV_OPT_TYPE_STRING, {.str = NULL}, .flags = DEC                                    \
