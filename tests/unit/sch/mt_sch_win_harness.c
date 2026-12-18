@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #undef MTL_HAS_USDT
 #include "common/ut_common.h"
@@ -156,5 +157,15 @@ int ut_sch_win_shmat_fails(int shmid, int* err) {
   *err = errno;
   if (addr == (void*)-1) return 1;
   if (addr) shmdt(addr);
+  return 0;
+}
+
+int ut_sch_win_shm_stat(int shmid, size_t* segsz, int* nattch) {
+  struct shmid_ds stat;
+
+  memset(&stat, 0, sizeof(stat));
+  if (shmctl(shmid, IPC_STAT, &stat) < 0) return -1;
+  *segsz = (size_t)stat.shm_segsz;
+  *nattch = stat.shm_nattch;
   return 0;
 }
