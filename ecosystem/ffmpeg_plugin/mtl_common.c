@@ -172,7 +172,7 @@ uint64_t mtl_frame_epoch_ns(const struct st_frame* frame, uint64_t now_ns) {
 int mtl_rx_no_frame(const AVIOInterruptCB* interrupt) {
   if (interrupt && interrupt->callback && interrupt->callback(interrupt->opaque))
     return AVERROR_EXIT;
-  return AVERROR(EAGAIN);
+  return AVERROR(EIO);
 }
 
 int64_t mtl_rx_pts(MtlRxPts* state, uint64_t epoch_ns, AVRational fps) {

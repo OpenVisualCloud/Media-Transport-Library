@@ -114,6 +114,10 @@ ffmpeg -p_port 0000:af:01.0 -p_sip 192.168.96.2 -p_rx_ip 239.168.85.20 -udp_port
 ```
 
 Following error indicates that MTL cannot detect a video stream on the listening address.
+The input waits `-init_retry` (5) times the block timeout for the first frame,
+and the block timeout for each next frame: 1 second, or `-timeout_s N`
+seconds. Then the input ends. Give a larger `-timeout_s` to keep an input
+through a sender outage.
 
 ```text
 [mtl_st20p @ 0x55634f8b3c80] mtl_st20p_read_packet(0), st20p_rx_get_frame timeout
@@ -146,8 +150,8 @@ default). With `-zero_copy 1` it gives the MTL frame to FFmpeg with no copy,
 and the frame goes back to MTL when FFmpeg frees the packet. While FFmpeg
 holds a frame, MTL cannot receive into it. The decoder and each filter can
 hold frames: a filter that keeps N frames (`yadif`, `bwdif` and `tmix` keep
-3) needs `-fb_cnt` larger than N, else the input stops with a
-`get_frame timeout` line each second. When the stat dump shows
+3) needs `-fb_cnt` larger than N, else the input ends with a
+`get_frame timeout` line. When the stat dump shows
 `busy drop frame`, give more frames with `-fb_cnt` (3 to 8, default 3).
 
 The pts of an st20p input is the epoch index of the frame (`-ts_mode epoch`,
