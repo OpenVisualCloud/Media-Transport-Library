@@ -572,8 +572,16 @@ struct mt_rtcp_rx* mt_rtcp_rx_create(struct mtl_main_impl* impl,
                                      struct mt_rtcp_rx_ops* ops) {
   const enum mtl_port port = ops->port;
   const char* name = ops->name;
-  struct mt_rtcp_rx* rx =
-      mt_rte_zmalloc_socket(sizeof(struct mt_rtcp_rx), mt_socket_id(impl, port));
+  struct mt_rtcp_rx* rx;
+
+  if (!ops->seq_bitmap_size || ops->seq_bitmap_size > UINT16_MAX_HALF / 8 ||
+      ops->seq_skip_window >= ops->seq_bitmap_size * 8) {
+    err("%s(%s), seq_bitmap_size(%u) not in 1..%u or seq_skip_window(%u) not below %u\n",
+        __func__, name, ops->seq_bitmap_size, UINT16_MAX_HALF / 8, ops->seq_skip_window,
+        ops->seq_bitmap_size * 8);
+    return NULL;
+  }
+  rx = mt_rte_zmalloc_socket(sizeof(struct mt_rtcp_rx), mt_socket_id(impl, port));
   if (!rx) {
     err("%s(%s), failed to allocate memory for mt_rtcp_rx\n", __func__, name);
     return NULL;
@@ -597,6 +605,7 @@ struct mt_rtcp_rx* mt_rtcp_rx_create(struct mtl_main_impl* impl,
   rx->seq_bitmap = seq_bitmap;
   rx->seq_bitmap_size = ops->seq_bitmap_size;
   rx->seq_window_size = ops->seq_bitmap_size * 8;
+  rx->seq_skip_window = ops->seq_skip_window;
 
   mt_stat_register(impl, rtcp_rx_stat, rx, rx->name);
   rx->active = true;
