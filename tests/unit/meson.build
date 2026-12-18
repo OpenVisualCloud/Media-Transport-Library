@@ -159,6 +159,7 @@ unit_sources = [
   'session/st20/dma_offload_test.cpp',
   'session/st20/frame_memcpy_test.cpp',
   'session/st20/session_lock_test.cpp',
+  'session/st20/stat_dump_test.cpp',
   'session/st20/rx_oracle_test.cpp',
   'session/st20/rx_burst_select_test.cpp',
   'session/st20/rx_hdr_split_test.cpp',
