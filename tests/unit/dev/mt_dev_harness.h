@@ -172,6 +172,8 @@ void ut_dev_enable_rxtx_simd_512(ut_dev_ctx* ctx);
 
 /** An ice or iavf TM port P, and the user, asking for pacing. */
 void ut_dev_set_pacing_port(ut_dev_ctx* ctx, bool iavf, enum st21_tx_pacing_way pacing);
+/** The TX queue count of that port, up to 16; 0 or -EINVAL. */
+int ut_dev_set_pacing_tx_queues(ut_dev_ctx* ctx, uint16_t nb_tx_q);
 void ut_dev_set_shared_txq(ut_dev_ctx* ctx);
 void ut_dev_set_user_flags(ut_dev_ctx* ctx, uint64_t flags);
 /** Gives the user params a ptp_get_time_fn, the user's PTP source. */
