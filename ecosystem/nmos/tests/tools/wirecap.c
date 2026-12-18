@@ -8,7 +8,8 @@
  *
  * <out>.udp   one line per flow and millisecond with packets:
  *             <time of last pkt> <if> <in|out> <dst ip> <dst port> <pkts> <time of first
- *             pkt>
+ *             pkt> <largest gap to the packet before, us>
+ *             MTL's flush pads (IPv4 ethertype, zero header) count as flow 0.0.0.0 0.
  * <out>.igmp  one line per IGMP packet: <time> <if> <in|out> <type> [<record type>
  *             <group>]...
  * <out>.arp   one line per ARP packet: <time> <if> <in|out> <request|reply>
@@ -40,7 +41,7 @@ struct flow {
   int out;
   uint32_t dst;
   uint16_t port;
-  uint64_t bucket_ms, first_ns, last_ns;
+  uint64_t bucket_ms, first_ns, last_ns, prev_ns, max_gap_ns;
   unsigned pkts;
 };
 
@@ -58,9 +59,11 @@ static void on_sig(int s) {
 static void flush_flow(struct flow* f) {
   if (!f->pkts) return;
   struct in_addr a = {.s_addr = f->dst};
-  fprintf(fudp, "%.6f %s %s %s %u %u %.6f\n", f->last_ns / 1e9, ifnames[f->ifi],
-          f->out ? "out" : "in", inet_ntoa(a), f->port, f->pkts, f->first_ns / 1e9);
+  fprintf(fudp, "%.6f %s %s %s %u %u %.6f %.1f\n", f->last_ns / 1e9, ifnames[f->ifi],
+          f->out ? "out" : "in", inet_ntoa(a), f->port, f->pkts, f->first_ns / 1e9,
+          f->max_gap_ns / 1e3);
   f->pkts = 0;
+  f->max_gap_ns = 0;
 }
 
 static void on_udp(int ifi, int out, uint32_t dst, uint16_t port, uint64_t ns) {
@@ -80,6 +83,9 @@ static void on_udp(int ifi, int out, uint32_t dst, uint16_t port, uint64_t ns) {
   const uint64_t b = ns / 1000000;
   if (f->pkts && b != f->bucket_ms) flush_flow(f);
   if (!f->pkts) f->bucket_ms = b, f->first_ns = ns;
+  if (f->prev_ns && ns > f->prev_ns && ns - f->prev_ns > f->max_gap_ns)
+    f->max_gap_ns = ns - f->prev_ns;
+  f->prev_ns = ns;
   f->last_ns = ns;
   f->pkts++;
 }
@@ -189,6 +195,10 @@ int main(int argc, char** argv) {
           continue;
         }
         if (from.sll_protocol != htons(ETH_P_IP)) continue;
+        if (pkt[0] == 0) { /* not an IPv4 header: an MTL pad */
+          on_udp(i, out, 0, 0, ns);
+          continue;
+        }
         const int ihl = (pkt[0] & 0xf) * 4;
         if (pkt[9] == IPPROTO_UDP && ihl + 4 <= (int)sizeof(pkt)) {
           uint32_t dst;

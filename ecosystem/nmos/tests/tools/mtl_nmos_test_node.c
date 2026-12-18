@@ -10,7 +10,8 @@
  *
  * Senders send a moving pattern all the time, whatever the NMOS state; receivers count
  * frames, record which sender they come from (a tag in the frame) and count the frames
- * missing in its numbering. Stats are written as JSON (--stats), plus a copy of
+ * missing in its numbering, delivered twice or behind. Audio has the tag in each packet
+ * and counts packets. Stats are written as JSON (--stats), plus a copy of
  * /proc/net/igmp and /proc/net/mcfilter (--igmp). The node exits with 1 when a
  * session fails to create or mtl_nmos_node_free fails.
  */
@@ -35,6 +36,10 @@
 #define TX30_PT 97
 /* the main loop wakes this often to see a signal, and writes the stats once a second */
 #define MAIN_LOOP_US (100 * 1000)
+/* with --cmd, it wakes this often to run the commands of the tests */
+#define CMD_LOOP_US (10 * 1000)
+/* a --user-ts sender checks the PTP time this often for the due time of its frame */
+#define USER_TS_POLL_US 1000
 
 enum kind { K_TX20, K_RX20, K_TX30, K_RX30 };
 static const char* kind_str[] = {"st20p_tx", "st20p_rx", "st30p_tx", "st30p_rx"};
@@ -59,9 +64,14 @@ struct session {
   atomic_uint_fast64_t frames;
   /* rx: frames missing in the sender's numbering, frame number of the last */
   atomic_uint_fast64_t lost;
+  /* rx: frames of the sender delivered again (same number) or behind the one before */
+  atomic_uint_fast64_t dup, back;
   atomic_uint_fast64_t last_n;
   char last_tag[TAG_LEN + 1];
   pthread_mutex_t tag_lock;
+  /* tx video: RTP timestamps of the app (--user-ts), this much behind (cmd "shift") */
+  bool user_ts;
+  atomic_int_fast64_t ts_shift_ns;
 };
 
 static struct {
@@ -82,7 +92,10 @@ static struct {
   const char* stats;
   const char* igmp;
   const char* ready;
-  bool phc2sys; /* MTL_FLAG_PTP_ENABLE and MTL_FLAG_PHC2SYS_ENABLE */
+  const char* cmd; /* command file polled by the main loop (tests) */
+  int arp_timeout; /* s, default 1 */
+  int txq, rxq;    /* queues per port, -1: one per session and one more */
+  bool phc2sys;    /* MTL_FLAG_PTP_ENABLE and MTL_FLAG_PHC2SYS_ENABLE */
   struct session s[MAX_SESSIONS];
   int n;
   mtl_handle mt;
@@ -95,7 +108,9 @@ static struct {
        .fps = ST_FPS_P25,
        .rx_pt = 96,
        .rx30_pt = 97,
-       .log_level = 2};
+       .log_level = 2,
+       .txq = -1,
+       .rxq = -1};
 
 static double now_s(void) {
   struct timespec ts;
@@ -143,9 +158,16 @@ static void read_tag(struct session* s, const uint8_t* p, size_t len) {
     tagged = true;
   }
   pthread_mutex_lock(&s->tag_lock);
-  /* same sender as the frame before and a jump in its numbering: frames were lost */
-  if (tagged && !strcmp(s->last_tag, t) && n > s->last_n + 1)
-    s->lost += n - s->last_n - 1;
+  /* same sender as the frame before: a jump in its numbering lost frames, the same
+   * number came twice, a lower one came late or the sender restarted */
+  if (tagged && !strcmp(s->last_tag, t)) {
+    if (n > s->last_n + 1)
+      s->lost += n - s->last_n - 1;
+    else if (n == s->last_n)
+      s->dup++;
+    else if (n < s->last_n)
+      s->back++;
+  }
   snprintf(s->last_tag, sizeof(s->last_tag), "%s", t);
   pthread_mutex_unlock(&s->tag_lock);
   s->last_n = n;
@@ -159,8 +181,18 @@ static void* tx20_thread(void* arg) {
   uint8_t* p;
   size_t line, band;
   uint32_t lines;
+  /* --user-ts: frame n is due n frame times after an epoch of the PTP clock and has its
+   * due time less the shift as timestamp, so a shift is a sender on a clock behind. The
+   * thread puts each frame one frame time before it is due: MTL paces an unshifted
+   * frame to its due time and sends a shifted one, late for it, at once. Either way
+   * the stream keeps its frame rate and only its RTP timestamps move. */
+  const uint64_t frame_ns = (uint64_t)(1e9 / st_frame_rate(g.fps));
+  const uint64_t ts0 = (mtl_ptp_read_time(g.mt) / frame_ns + 2) * frame_ns;
 
   while (!g.stop) {
+    while (s->user_ts && !g.stop &&
+           mtl_ptp_read_time(g.mt) + frame_ns < ts0 + n * frame_ns)
+      usleep(USER_TS_POLL_US);
     f = st20p_tx_get_frame(h);
     if (!f) continue;
     p = f->addr[0];
@@ -172,6 +204,10 @@ static void* tx20_thread(void* arg) {
     for (uint32_t y = 0; y < lines; y++)
       memset(p + y * line + band, 0xf0, line - band < 40 ? line - band : 40);
     fill_tag(s, p, n);
+    if (s->user_ts) {
+      f->tfmt = ST10_TIMESTAMP_FMT_TAI;
+      f->timestamp = ts0 + n * frame_ns - (uint64_t)s->ts_shift_ns;
+    }
     st20p_tx_put_frame(h, f);
     n++;
     s->frames++;
@@ -194,17 +230,31 @@ static void* rx20_thread(void* arg) {
   return NULL;
 }
 
+/* the payload of one audio packet in the format that create_session() set: each one has
+ * the tag of the senders and receivers of this node */
+static size_t pkt30_size(enum st30_fmt fmt, enum st30_ptime ptime,
+                         enum st30_sampling sampling, uint16_t channel) {
+  const int n = st30_get_packet_size(fmt, ptime, sampling, channel);
+
+  return n > 0 ? (size_t)n : 0;
+}
+
 static void* tx30_thread(void* arg) {
   struct session* s = arg;
   st30p_tx_handle h = s->handle;
-  uint64_t n = 0;
+  const size_t pkt =
+      pkt30_size(s->tx30.fmt, s->tx30.ptime, s->tx30.sampling, s->tx30.channel);
+  uint64_t n = 0, np = 0;
   struct st30_frame* f;
 
   while (!g.stop) {
     f = st30p_tx_get_frame(h);
     if (!f) continue;
     memset(f->addr, (int)(n & 0xff), f->data_size);
-    if (f->data_size >= TAG_OFF + TAG_LEN) fill_tag(s, f->addr, n);
+    /* a receiver frame need not start where a sender frame does: tag each packet */
+    for (size_t off = 0; pkt >= TAG_OFF + TAG_LEN && off + pkt <= f->data_size;
+         off += pkt)
+      fill_tag(s, (uint8_t*)f->addr + off, np++);
     st30p_tx_put_frame(h, f);
     n++;
     s->frames++;
@@ -215,12 +265,15 @@ static void* tx30_thread(void* arg) {
 static void* rx30_thread(void* arg) {
   struct session* s = arg;
   st30p_rx_handle h = s->handle;
+  const size_t pkt =
+      pkt30_size(s->rx30.fmt, s->rx30.ptime, s->rx30.sampling, s->rx30.channel);
   struct st30_frame* f;
 
   while (!g.stop) {
     f = st30p_rx_get_frame(h);
     if (!f) continue;
-    read_tag(s, f->addr, f->data_size);
+    for (size_t off = 0; pkt && off + pkt <= f->data_size; off += pkt)
+      read_tag(s, (uint8_t*)f->addr + off, pkt);
     st30p_rx_put_frame(h, f);
     s->frames++;
   }
@@ -324,6 +377,7 @@ static int create_session(struct session* s) {
       t20->device = ST_PLUGIN_DEVICE_AUTO;
       t20->framebuff_cnt = 3;
       t20->flags = ST20P_TX_FLAG_BLOCK_GET;
+      if (s->user_ts) t20->flags |= ST20P_TX_FLAG_USER_TIMESTAMP;
       s->handle = st20p_tx_create(g.mt, t20);
       break;
     case K_RX20:
@@ -399,6 +453,32 @@ static int free_session_handle(struct session* s) {
   return ret;
 }
 
+/* test control: "shift <session> <ms>" lines in the --cmd file, run by the main loop:
+ * the RTP timestamps of a --user-ts sender go <ms> behind */
+static void run_cmds(void) {
+  FILE* f = fopen(g.cmd, "r");
+  char line[128], verb[16], name[32];
+  struct session* s;
+  long ms;
+  int ret;
+
+  if (!f) return;
+  while (fgets(line, sizeof(line), f)) {
+    if (sscanf(line, "%15s %31s %ld", verb, name, &ms) != 3) continue;
+    s = NULL;
+    for (int i = 0; i < g.n; i++)
+      if (!strcmp(g.s[i].name, name)) s = &g.s[i];
+    ret = -ENOENT;
+    if (s && !strcmp(verb, "shift") && s->user_ts) {
+      s->ts_shift_ns = (int_fast64_t)ms * 1000000;
+      ret = 0;
+    }
+    fprintf(stderr, "%.3f APP cmd: %s %s %ld -> %d\n", now_s(), verb, name, ms, ret);
+  }
+  (void)fclose(f);
+  unlink(g.cmd);
+}
+
 static void copy_file(const char* from, const char* to) {
   char tmp[512], buf[4096];
   FILE *in, *out;
@@ -430,9 +510,32 @@ static long rss_kb(void) {
   return kb;
 }
 
+/* MTL's packet counts of a session: per port and, for a receiver, the unrecovered */
+static void mtl_stats(struct session* s, uint64_t pkts[2], int64_t* unrecovered) {
+  const struct st_rx_user_stats* rc = NULL;
+  const struct st_tx_user_stats* tc = NULL;
+  struct st20_rx_user_stats r20;
+  struct st30_rx_user_stats r30;
+  struct st20_tx_user_stats t20;
+  struct st30_tx_user_stats t30;
+
+  pkts[0] = pkts[1] = 0;
+  *unrecovered = -1;
+  if (!s->handle) return;
+  if (s->k == K_RX20 && !st20p_rx_get_session_stats(s->handle, &r20)) rc = &r20.common;
+  if (s->k == K_RX30 && !st30p_rx_get_session_stats(s->handle, &r30)) rc = &r30.common;
+  if (s->k == K_TX20 && !st20p_tx_get_session_stats(s->handle, &t20)) tc = &t20.common;
+  if (s->k == K_TX30 && !st30p_tx_get_session_stats(s->handle, &t30)) tc = &t30.common;
+  for (int i = 0; i < 2; i++)
+    pkts[i] = rc ? rc->port[i].packets : tc ? tc->port[i].packets : 0;
+  if (rc) *unrecovered = (int64_t)rc->stat_pkts_unrecovered;
+}
+
 static void write_stats(void) {
   char tmp[512], tag[TAG_LEN + 1];
   struct session* s;
+  uint64_t pkts[2];
+  int64_t unrecovered;
   FILE* f;
 
   if (!g.stats) return;
@@ -446,10 +549,13 @@ static void write_stats(void) {
     pthread_mutex_lock(&s->tag_lock);
     snprintf(tag, sizeof(tag), "%s", s->last_tag);
     pthread_mutex_unlock(&s->tag_lock);
+    mtl_stats(s, pkts, &unrecovered);
     fprintf(f,
             "%s{\"name\":\"%s\",\"frames\":%" PRIu64 ",\"tag\":\"%s\",\"lost\":%" PRIu64
-            "}",
-            i ? "," : "", s->name, (uint64_t)s->frames, tag, (uint64_t)s->lost);
+            ",\"dup\":%" PRIu64 ",\"back\":%" PRIu64 ",\"pkts\":[%" PRIu64 ",%" PRIu64
+            "],\"unrecovered\":%" PRId64 "}",
+            i ? "," : "", s->name, (uint64_t)s->frames, tag, (uint64_t)s->lost,
+            (uint64_t)s->dup, (uint64_t)s->back, pkts[0], pkts[1], unrecovered);
   }
   fprintf(f, "]}\n");
   (void)fclose(f);
@@ -468,7 +574,8 @@ static void usage(void) {
       "  [--main-lcore N] [--label L] [--seed S] [--http-port N] [--host IP]\n"
       "  [--registry URL] [--nmos-cpus C] [--log-level 0-3]\n"
       "  [--rx-pt N] [--rx30-pt N] [--tx|--rx|--tx30|--rx30 NAME,IP[,PORT[,IP2]]]...\n"
-      "  [--stats FILE] [--igmp FILE] [--ready FILE] [--phc2sys]\n");
+      "  [--stats FILE] [--igmp FILE] [--ready FILE] [--arp-timeout S] [--cmd FILE]\n"
+      "  [--queues TX,RX] [--user-ts NAME] [--phc2sys]\n");
 }
 
 static int add_spec(enum kind k, const char* spec) {
@@ -555,6 +662,16 @@ int main(int argc, char** argv) {
       g.igmp = v;
     else if (ARG("--ready"))
       g.ready = v;
+    else if (ARG("--arp-timeout"))
+      g.arp_timeout = atoi(v);
+    else if (ARG("--cmd"))
+      g.cmd = v;
+    else if (ARG("--user-ts")) {
+      bad = 1;
+      for (int k = 0; k < g.n; k++)
+        if (!strcmp(g.s[k].name, v) && g.s[k].k == K_TX20) g.s[k].user_ts = true, bad = 0;
+    } else if (ARG("--queues"))
+      bad = sscanf(v, "%d,%d", &g.txq, &g.rxq) != 2 || g.txq < 0 || g.rxq < 0;
     else if (!strcmp(a, "--phc2sys"))
       g.phc2sys = true;
     else
@@ -581,8 +698,8 @@ int main(int argc, char** argv) {
   for (int i = 0; i < nport; i++) {
     snprintf(p->port[i], MTL_PORT_MAX_LEN, "%s", g.port[i]);
     p->pmd[i] = mtl_pmd_by_port_name(p->port[i]);
-    p->tx_queues_cnt[i] = (uint16_t)(ntx + 1);
-    p->rx_queues_cnt[i] = (uint16_t)(nrx + 1);
+    p->tx_queues_cnt[i] = (uint16_t)(g.txq >= 0 ? g.txq : ntx + 1);
+    p->rx_queues_cnt[i] = (uint16_t)(g.rxq >= 0 ? g.rxq : nrx + 1);
   }
   /* MTL sends to a unicast destination off the subnet of a port through its gateway */
   memcpy(p->gateway[MTL_PORT_R], g.rgateway, MTL_IP_ADDR_LEN);
@@ -594,7 +711,7 @@ int main(int argc, char** argv) {
   p->lcores = (char*)g.lcores;
   if (g.main_lcore >= 0) p->main_lcore = (uint32_t)g.main_lcore;
   /* unicast destinations ARP inside update_destination, under the NMOS lock */
-  p->arp_timeout_s = 1;
+  p->arp_timeout_s = (uint16_t)(g.arp_timeout > 0 ? g.arp_timeout : 1);
 
   g.mt = mtl_init(p);
   if (!g.mt) {
@@ -642,7 +759,8 @@ int main(int argc, char** argv) {
 
   last = now_s();
   while (!g.stop) {
-    usleep(MAIN_LOOP_US);
+    usleep(g.cmd ? CMD_LOOP_US : MAIN_LOOP_US);
+    if (g.cmd) run_cmds();
     t = now_s();
     if (t - last < 1.0) continue;
     last = t;

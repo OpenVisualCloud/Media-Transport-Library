@@ -4,8 +4,11 @@
 limits that it sets on a request, on the ASan node, which must exit clean at the
 end."""
 
+import collections
+import itertools
 import logging
 import socket
+import threading
 import time
 
 import pytest
@@ -19,6 +22,8 @@ FLOOD_MIB = 64
 LEAD = b"0" * (64 << 10)
 # what the node may grow by during one flood (ASan RSS does not shrink after a free)
 GROWTH_MAX_KB = 16 << 10
+# refused requests on new connections, to rxu: a build without ASan, fast enough for a race
+REFUSALS, REFUSALS_S, REFUSAL_THREADS = 150000, 20, 8
 # the time that the guard has to refuse a head before the lead follows it: the
 # listener sends the refusal at its next read of the body, which the lead brings
 REFUSE_S = 0.2
@@ -131,6 +136,56 @@ def test_bad_bulk_item_does_not_lock_the_items_before_it(dut, nmos, bad):
     assert status == 400
     assert staged.status_code == 200, f"{staged.elapsed.total_seconds():.1f} s"
     assert staged.json()["activation"]["mode"] is None
+
+
+@pytest.fixture
+def rxu_alone(e2e_nodes, nmos):
+    """rxu with tx and rx stopped, whose scheduler lcores busy-poll two of the four CPUs:
+    a race between two threads of rxu needs CPUs to run on"""
+    e2e_nodes.stop("tx", "rx")
+    yield e2e_nodes
+    e2e_nodes.start("tx", "rx")
+    assert wait_for(
+        lambda: all(nmos.in_registry("nodes", f"nmos-{n}") for n in ("tx", "rx")), 30
+    )
+
+
+def test_a_flood_of_refusals_keeps_the_node_up(rxu_alone):
+    """A smoke test, not a proof: the node must stay up and answer only 405 and 411. A
+    refused body must have one completer, the read of the listener: a node that adds a
+    second one ends the process. Such a node can pass a run: this flood caught the
+    two-completer design in 3 runs of 8."""
+    host, port = NODES["rxu"].removeprefix("http://").split(":")
+    trace = b"TRACE / HTTP/1.1\r\nHost: rxu\r\n\r\n"
+    chunked = (
+        b"GET /x-nmos/ HTTP/1.1\r\nHost: rxu\r\nTransfer-Encoding: chunked\r\n\r\n"
+    )
+    kinds = [trace, trace, trace, chunked + b"0\r\n\r\n"]
+    end = time.monotonic() + REFUSALS_S
+    numbers = itertools.count()
+    answers = collections.Counter()
+    lock = threading.Lock()
+
+    def refusals():
+        while time.monotonic() < end and (n := next(numbers)) < REFUSALS:
+            try:
+                with socket.create_connection((host, int(port)), timeout=3) as s:
+                    s.sendall(kinds[n % len(kinds)])
+                    status = status_of(s, 3)
+            except OSError:
+                status = None
+            with lock:
+                answers[status] += 1
+
+    threads = [threading.Thread(target=refusals) for _ in range(REFUSAL_THREADS)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    running = rxu_alone("ps", "--status", "running", "--services").stdout.split()
+    assert "rxu" in running, rxu_alone.tail("rxu")
+    assert set(answers) <= {405, 411} and answers.total() > 10000, answers
 
 
 def test_node_still_serves_and_is_registered(dut, nmos):

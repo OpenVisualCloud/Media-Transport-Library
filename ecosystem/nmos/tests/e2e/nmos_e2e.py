@@ -20,8 +20,11 @@ NODES = {
     "tx": "http://198.18.10.11:3212",
     "rx": "http://198.18.10.11:3213",
     "rxu": "http://198.18.10.13:3212",
+    "txu": "http://198.18.10.15:3212",
     "txp": "http://198.18.10.16:3212",
     "dut": "http://198.18.10.21:3212",
+    "dtx": "http://198.18.10.31:3214",
+    "drx": "http://198.18.10.31:3215",
 }
 # the test pattern runs at 25 frames per second
 FRAME_S = 0.04
@@ -216,7 +219,7 @@ class Wire:
         rows = []
         for ln in self._lines("udp").splitlines():
             w = ln.split()
-            if len(w) != 7 or w[2] != "out" or w[3] != dst:
+            if len(w) < 7 or w[2] != "out" or w[3] != dst:
                 continue
             if (port and int(w[4]) != port) or (leg and w[1] != self.ifs[leg]):
                 continue
