@@ -91,6 +91,8 @@ gboolean gst_mtl_common_gst_to_st_sampling(gint sampling,
                                            enum st30_sampling* st_sampling);
 gboolean gst_mtl_common_st_to_gst_sampling(enum st30_sampling st_sampling,
                                            gint* gst_sampling);
+GstClockTime gst_mtl_common_rx_pts(enum st10_timestamp_fmt tfmt, guint64 timestamp,
+                                   guint64 receive_timestamp, guint32 sampling_rate);
 
 guint gst_mtl_common_parse_tx_port_arguments(struct st_tx_port* port,
                                              SessionPortArgs* port_args);

@@ -76,6 +76,7 @@ UNIVERSAL_PARAMS = {
     "test_time": 30,  # Test duration in seconds
     "enable_rtcp": False,  # Enable RTCP
     "measure_latency": False,  # Enable latency measurement
+    "rx_pts_log": False,  # Log each RX buffer with its PTS (GStreamer adapter only)
     "display": False,  # Enable display output
     "enable_ptp": False,  # Enable PTP synchronization
     "virtio_user": False,  # Enable virtio-user mode

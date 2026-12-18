@@ -191,6 +191,20 @@ When using this feature, you can specify an offset for the packets. The offset
 should be large enough to account for any delays between placing the frame in
 the framebuffer and the actual transmission of packets onto the wire.
 
+#### 2.3.4 PTS of received buffers
+
+mtl_st20p_rx, mtl_st30p_rx and mtl_st40p_rx set the PTS of each buffer to the
+instant of its RTP timestamp in MTL time, in nanoseconds: the PTP time with
+`enable-ptp`, else CLOCK_REALTIME. That is the time `use-pts-for-pacing` takes.
+The PTS is already in the past when the whole frame has arrived, so
+`pts-pacing-offset` must cover the reception of the frame plus the latency of
+the pipeline; its default does not. Releases before this one set the PTS to the
+raw RTP timestamp, in 90 kHz or sampling rate ticks.
+
+The PTS is absolute, not a running time from 0, so a sink with `sync=true` (the
+default of display and audio sinks) renders at most the first buffer and then
+stalls; set `sync=false`.
+
 ## 3. SMPTE ST 2110-20 Rawvideo plugins
 
 Video plugins for MTL that are able to send, receive synchronous video via the MTL pipeline API.

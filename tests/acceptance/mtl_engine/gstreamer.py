@@ -58,6 +58,12 @@ _RX_STATS = re.compile(
     r"RX_(?:VIDEO|AUDIO|ANC)_SESSION\([^)]*\): fps ([\d.]+) frames (\d+)"
 )
 
+# The last-message of the rx_pts_log identity, one per buffer: "last-message =
+# chain ******* (identity0:sink) (4147200 bytes, dts: none, pts: 499287:39:18.633888889"
+_IDENTITY_PTS = re.compile(
+    r"last-message = chain .*? pts: (?:none|(\d+):(\d\d):(\d\d)\.(\d{9}))"
+)
+
 
 def _exact_fps(framerate) -> float:
     num, _, den = pformat_to_exact_fps(framerate).partition("/")
@@ -139,13 +145,30 @@ class GStreamer(Application):
             f"mtl_{session_type}_rx {self._net_props(False)} {rx_props}",
             f"filesink location={self.params['output_file']}",
         ]
-        return self._pipeline(rx), None
+        pts_log = bool(self.params.get("rx_pts_log"))
+        if pts_log:
+            rx.insert(1, "identity silent=false")
+        return self._pipeline(rx, verbose=pts_log), None
 
-    def _pipeline(self, stages: list[str]) -> str:
+    def rx_buffer_pts_ns(self) -> list[int | None]:
+        """The PTS in ns of each buffer the RX logged under ``rx_pts_log``, None for
+        a buffer without a PTS."""
+        pts = []
+        for m in _IDENTITY_PTS.finditer(self.last_output or ""):
+            if m[1] is None:
+                pts.append(None)
+                continue
+            h, mi, s, ns = map(int, m.groups())
+            pts.append(((h * 60 + mi) * 60 + s) * 10**9 + ns)
+        return pts
+
+    def _pipeline(self, stages: list[str], verbose: bool = False) -> str:
         # The path is relative to ``build``, the process cwd, like FFMPEG_EXE.
+        # -v prints the last-message of an identity stage: each buffer's PTS.
+        verbose_flag = "-v " if verbose else ""
         return (
-            f"{self.get_executable_path()} --gst-plugin-path={GSTREAMER_LIB_PATH} "
-            + " ! ".join(stages)
+            f"{self.get_executable_path()} {verbose_flag}"
+            f"--gst-plugin-path={GSTREAMER_LIB_PATH} {' ! '.join(stages)}"
         )
 
     def _dst_ip(self) -> str:
