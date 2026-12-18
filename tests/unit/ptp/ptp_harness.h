@@ -71,7 +71,6 @@ void ut_ptp_set_read_time_ret(int ret);
 void ut_ptp_set_adjust_time_ret(int ret);
 void ut_ptp_set_delta_result_cnt(ut_ptp_ctx* ctx, uint64_t cnt);
 void ut_ptp_set_tsn_pacing(ut_ptp_ctx* ctx);
-void ut_ptp_set_no_timesync_delta(ut_ptp_ctx* ctx, int64_t delta);
 void ut_ptp_set_last_sync_ts(ut_ptp_ctx* ctx, uint64_t last_sync_ts);
 void ut_ptp_set_raw_time(uint64_t raw_ns);
 /* The mocked NIC PHC, moved only by rte_eth_timesync_adjust_time(). Lets a test
