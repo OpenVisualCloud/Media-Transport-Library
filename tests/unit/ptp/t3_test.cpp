@@ -332,6 +332,17 @@ TEST_F(PtpT3SoftwareFallbackTest, ATsnPortThatLatchedKeepsHardwareTimestamps) {
   EXPECT_FALSE(ut_ptp_no_timesync(ctx_));
 }
 
+/* Nothing adjusts the PHC after the switch, so the NIC RX timestamps run free. */
+TEST_F(PtpT3SoftwareFallbackTest, TheSwitchLogsThatRxHardwareTimestampsRunFree) {
+  uint32_t limit = ut_ptp_t3_no_tx_ts_limit();
+  ut_ptp_log_start();
+  for (uint32_t i = 1; i <= limit; i++) RunOneTimeout(i);
+  ut_ptp_log_stop();
+  EXPECT_NE(strstr(ut_ptp_log_text(), "rx hardware timestamps of the port run free"),
+            nullptr)
+      << ut_ptp_log_text();
+}
+
 TEST_F(PtpT3SoftwareFallbackTest, TheSwitchLogsThatPtpTakesSoftwareTimestamps) {
   uint32_t limit = ut_ptp_t3_no_tx_ts_limit();
   ut_ptp_log_start();
