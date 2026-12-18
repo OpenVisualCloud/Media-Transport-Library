@@ -30,6 +30,7 @@ struct ut_tx_st40p {
   int put;
   int target;
   uint32_t fill[UT_MAX_ITEMS];
+  uint64_t put_ns[UT_MAX_ITEMS];
   uint8_t item[UT_MAX_ITEMS][UT_ITEM_BYTES];
 };
 
@@ -66,6 +67,7 @@ struct ut_rx_anc {
 
 static uint64_t ut_now_ns;
 static bool ut_rx_create_fail;
+static bool ut_tx_ts_epoch;
 static struct ut_tx_st40p* ut_tx_cur;
 static struct ut_rx_st40p* ut_rx_cur;
 static struct ut_rx_anc* ut_anc_cur;
@@ -118,6 +120,7 @@ static int ut_st40p_tx_put_frame(st40p_tx_handle handle, struct st40_frame_info*
   memset(t->item[t->put], 0, UT_ITEM_BYTES);
   memcpy(t->item[t->put], f->udw_buff_addr, fill);
   t->fill[t->put] = fill;
+  t->put_ns[t->put] = ut_now_ns;
   t->put++;
   return 0;
 }
@@ -224,6 +227,11 @@ static int ut_pthread_join(pthread_t tid, void** ret) {
   return 0;
 }
 
+/* a sleep moves the app clock on */
+static void ut_usleep(useconds_t usec) {
+  ut_now_ns += (uint64_t)usec * 1000;
+}
+
 static int ut_mtl_thread_setname(pthread_t tid, const char* name) {
   (void)tid;
   (void)name;
@@ -252,9 +260,11 @@ static int ut_mtl_thread_setname(pthread_t tid, const char* name) {
 #define pthread_create ut_pthread_create
 #define pthread_join ut_pthread_join
 #define mtl_thread_setname ut_mtl_thread_setname
+#define st_usleep ut_usleep
 #include "../src/rx_ancillary_app.c"
 #include "../src/rx_st40p_app.c"
 #include "../src/tx_st40p_app.c"
+#undef st_usleep
 #undef mtl_thread_setname
 #undef pthread_join
 #undef pthread_create
@@ -312,6 +322,8 @@ void ut_parse_st40p(const char* json, bool tx, struct ut_fmd_json* out) {
   out->dit = st40p.info.fmd_dit;
   out->k_bit = st40p.info.fmd_k_bit;
   out->payload_type = st40p.base.payload_type;
+  out->keep_alive = st40p.info.fmd_keep_alive;
+  out->frame_every = st40p.info.fmd_frame_every;
   (void)snprintf(out->url, sizeof(out->url), "%s", st40p.info.st40p_url);
 }
 
@@ -340,11 +352,16 @@ ut_tx_st40p* ut_tx_st40p_create(const char* json) {
   (void)snprintf(t->s.st40p_source_url, sizeof(t->s.st40p_source_url), "%s",
                  t->json.info.st40p_url);
   ut_tx_cur = t;
+  t->ctx.tx_ts_epoch = ut_tx_ts_epoch;
   if (app_tx_st40p_init(&t->ctx, &t->json, &t->s) < 0) {
     free(t);
     return NULL;
   }
   return t;
+}
+
+void ut_tx_st40p_set_ts_epoch(bool on) {
+  ut_tx_ts_epoch = on;
 }
 
 uint32_t ut_tx_st40p_ops_flags(ut_tx_st40p* t) {
@@ -367,6 +384,10 @@ uint32_t ut_tx_st40p_item(ut_tx_st40p* t, int i, uint8_t* out, uint32_t cap) {
 
 uint32_t ut_tx_st40p_fill(ut_tx_st40p* t, int i) {
   return t->fill[i];
+}
+
+uint64_t ut_tx_st40p_put_ns(ut_tx_st40p* t, int i) {
+  return t->put_ns[i];
 }
 
 void ut_tx_st40p_free(ut_tx_st40p* t) {
