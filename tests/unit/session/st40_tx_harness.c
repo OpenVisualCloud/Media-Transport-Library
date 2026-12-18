@@ -574,12 +574,11 @@ void ut_txa_free_mbuf(struct rte_mbuf* m) {
 }
 
 int ut_txa_build_packet(ut_txa_ctx* ctx, struct rte_mbuf* pkt) {
-  return tx_ancillary_session_build_packet(&ctx->session, pkt);
+  return tx_ancillary_pkt_build(&ctx->session, pkt);
 }
 
 int ut_txa_build_rtp_packet(ut_txa_ctx* ctx, struct rte_mbuf* pkt) {
-  return tx_ancillary_session_build_rtp_packet(&ctx->session, pkt,
-                                               ctx->session.st40_anc_idx);
+  return tx_ancillary_pkt_build_payload(&ctx->session, pkt);
 }
 
 uint8_t* ut_txa_pkt_data(struct rte_mbuf* pkt) {
@@ -630,13 +629,12 @@ void ut_txa_set_rtp_level(ut_txa_ctx* ctx, bool interlaced) {
 }
 
 int ut_txa_rtp_update_packet(ut_txa_ctx* ctx, struct rte_mbuf* pkt) {
-  return tx_ancillary_session_rtp_update_packet(&ctx->impl, &ctx->session, pkt);
+  return tx_ancillary_rtp_pkt_update(&ctx->impl, &ctx->session, pkt);
 }
 
 int ut_txa_build_packet_chain(ut_txa_ctx* ctx, struct rte_mbuf* pkt,
                               struct rte_mbuf* rtp) {
-  return tx_ancillary_session_build_packet_chain(&ctx->impl, &ctx->session, pkt, rtp,
-                                                 MTL_SESSION_PORT_P);
+  return tx_ancillary_pkt_build_chain(&ctx->impl, &ctx->session, pkt, rtp);
 }
 
 uint64_t ut_txa_stat_interlace_first(const ut_txa_ctx* ctx) {

@@ -102,9 +102,9 @@ void ut_txa_set_seq(ut_txa_ctx* ctx, uint16_t seq);
 /* An mbuf with exactly `room` bytes of tailroom, or NULL if that exceeds the pool. */
 struct rte_mbuf* ut_txa_alloc_mbuf(size_t room);
 void ut_txa_free_mbuf(struct rte_mbuf* m);
-/* tx_ancillary_session_build_packet(): eth/ipv4/udp + RTP (no-chain path). */
+/* tx_ancillary_pkt_build(): eth/ipv4/udp + RTP (no-chain path). */
 int ut_txa_build_packet(ut_txa_ctx* ctx, struct rte_mbuf* pkt);
-/* tx_ancillary_session_build_rtp_packet(): RTP only (chain payload path). */
+/* tx_ancillary_pkt_build_payload(): RTP only (chain payload path). */
 int ut_txa_build_rtp_packet(ut_txa_ctx* ctx, struct rte_mbuf* pkt);
 uint8_t* ut_txa_pkt_data(struct rte_mbuf* pkt);
 uint32_t ut_txa_pkt_data_len(const struct rte_mbuf* pkt);
@@ -122,9 +122,9 @@ int ut_txa_err_anc_too_large(void);
 bool ut_txa_session_waiting_frame(const ut_txa_ctx* ctx);
 /* Switch to ST40_TYPE_RTP_LEVEL; `interlaced` arms the RFC 8331 F-bit handling. */
 void ut_txa_set_rtp_level(ut_txa_ctx* ctx, bool interlaced);
-/* tx_ancillary_session_rtp_update_packet(): app RTP packet behind eth/ipv4/udp. */
+/* tx_ancillary_rtp_pkt_update(): app RTP packet behind eth/ipv4/udp. */
 int ut_txa_rtp_update_packet(ut_txa_ctx* ctx, struct rte_mbuf* pkt);
-/* tx_ancillary_session_build_packet_chain() for port P; `pkt` then owns `rtp`. */
+/* tx_ancillary_pkt_build_chain(); `pkt` then owns `rtp`. */
 int ut_txa_build_packet_chain(ut_txa_ctx* ctx, struct rte_mbuf* pkt,
                               struct rte_mbuf* rtp);
 uint64_t ut_txa_stat_interlace_first(const ut_txa_ctx* ctx);
