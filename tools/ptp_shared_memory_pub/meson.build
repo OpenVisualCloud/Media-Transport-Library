@@ -35,3 +35,7 @@ test('phc_tracker', executable('phc_tracker_test', 'tests/phc_tracker_test.c',
   dependencies : [cc.find_library('m')],
   build_by_default : false,
 ))
+
+test('page_file', executable('page_file_test', 'tests/page_file_test.c',
+  build_by_default : false,
+))
