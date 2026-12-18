@@ -113,6 +113,18 @@ int mtl_st_frame_planes(const struct st_frame* frame, uint8_t* data[4], int line
   return 0;
 }
 
+int mtl_st_frame_copy_avframe(struct st_frame* frame, const uint8_t* const src_data[4],
+                              const int src_linesize[4], enum AVPixelFormat pix_fmt,
+                              int width, int height) {
+  uint8_t* data[4];
+  int linesize[4];
+
+  if (mtl_st_frame_planes(frame, data, linesize) < 0) return AVERROR(EINVAL);
+  av_image_copy(data, linesize, (const uint8_t**)src_data, src_linesize, pix_fmt, width,
+                height);
+  return 0;
+}
+
 AVRational mtl_st_fps_rational(enum st_fps fps) {
   switch (fps) {
     case ST_FPS_P59_94:

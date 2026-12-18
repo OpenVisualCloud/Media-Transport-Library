@@ -741,6 +741,10 @@ int64_t mtl_rx_pts(int64_t* last_pts, uint64_t epoch_ns, AVRational fps);
  * EAGAIN, so FFmpeg reads again, or AVERROR_EXIT once FFmpeg wants to stop. */
 int mtl_rx_no_frame(const AVIOInterruptCB* interrupt);
 int mtl_st_frame_planes(const struct st_frame* frame, uint8_t* data[4], int linesize[4]);
+/* Copy the planes of a decoded frame into the MTL frame */
+int mtl_st_frame_copy_avframe(struct st_frame* frame, const uint8_t* const src_data[4],
+                              const int src_linesize[4], enum AVPixelFormat pix_fmt,
+                              int width, int height);
 /* The first set rate of avg, codec and real, else 1/time_base if MTL supports it */
 AVRational mtl_stream_framerate(AVRational avg, AVRational codec, AVRational real,
                                 AVRational time_base);

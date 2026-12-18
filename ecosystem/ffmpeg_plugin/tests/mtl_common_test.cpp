@@ -1779,6 +1779,68 @@ TEST_F(FfmpegMtlCommonTest, FramePlanesRejectALineSizeOverIntMax) {
   EXPECT_EQ(mtl_st_frame_planes(&frame, data, linesize), AVERROR(EINVAL));
 }
 
+static const uint8_t* const kSrcData[4] = {
+    reinterpret_cast<const uint8_t*>(0x1000), reinterpret_cast<const uint8_t*>(0x2000),
+    reinterpret_cast<const uint8_t*>(0x3000), nullptr};
+static const int kSrcLinesize[4] = {1984, 992, 992, 0};
+
+/* YUV420CUSTOM8 is one plane that holds Y, then U, then V, as a rawvideo packet */
+TEST_F(FfmpegMtlCommonTest, WrappedFrameFillsAOnePlaneFrameWithEachPlaneInTurn) {
+  uint8_t buf[16];
+  st_frame frame = {};
+  frame.fmt = ST_FRAME_FMT_YUV420CUSTOM8;
+  frame.addr[0] = buf;
+  frame.linesize[0] = 2880;
+  frame.data_size = 1920 * 1080 * 3 / 2;
+
+  ASSERT_EQ(mtl_st_frame_copy_avframe(&frame, kSrcData, kSrcLinesize, AV_PIX_FMT_YUV420P,
+                                      1920, 1080),
+            0);
+  EXPECT_EQ(ut_ffmpeg_image_copy()->calls, 0);
+  const UtFfmpegImageCopy* copy = ut_ffmpeg_image_copy_to_buffer();
+  EXPECT_EQ(copy->calls, 1);
+  EXPECT_EQ(copy->dst_data[0], buf);
+  EXPECT_EQ(copy->dst_size, 1920 * 1080 * 3 / 2);
+  EXPECT_EQ(copy->pix_fmt, AV_PIX_FMT_YUV420P);
+  EXPECT_EQ(copy->width, 1920);
+  EXPECT_EQ(copy->height, 1080);
+  EXPECT_EQ(copy->align, 1);
+}
+
+TEST_F(FfmpegMtlCommonTest, WrappedFrameCopiesEachPlaneOfAPlanarFrame) {
+  uint8_t buf[3][16];
+  st_frame frame = {};
+  frame.fmt = ST_FRAME_FMT_YUV422PLANAR10LE;
+  for (int i = 0; i < 3; i++) {
+    frame.addr[i] = buf[i];
+    frame.linesize[i] = 3840 >> (i ? 1 : 0);
+  }
+
+  ASSERT_EQ(mtl_st_frame_copy_avframe(&frame, kSrcData, kSrcLinesize,
+                                      AV_PIX_FMT_YUV422P10LE, 1920, 1080),
+            0);
+  EXPECT_EQ(ut_ffmpeg_image_copy_to_buffer()->calls, 0);
+  const UtFfmpegImageCopy* copy = ut_ffmpeg_image_copy();
+  EXPECT_EQ(copy->calls, 1);
+  for (int i = 0; i < 3; i++) {
+    EXPECT_EQ(copy->dst_data[i], buf[i]) << i;
+    EXPECT_EQ(copy->dst_linesize[i], static_cast<int>(frame.linesize[i])) << i;
+  }
+}
+
+TEST_F(FfmpegMtlCommonTest, WrappedFrameRejectsAOnePlaneFrameOverIntMax) {
+  uint8_t buf[16];
+  st_frame frame = {};
+  frame.fmt = ST_FRAME_FMT_YUV420CUSTOM8;
+  frame.addr[0] = buf;
+  frame.data_size = static_cast<size_t>(INT_MAX) + 1;
+
+  EXPECT_EQ(mtl_st_frame_copy_avframe(&frame, kSrcData, kSrcLinesize, AV_PIX_FMT_YUV420P,
+                                      1920, 1080),
+            AVERROR(EINVAL));
+  EXPECT_EQ(ut_ffmpeg_image_copy_to_buffer()->calls, 0);
+}
+
 TEST_F(FfmpegMtlCommonTest, VideoMigrateOptionIsOnByDefaultInBothDirections) {
   for (const AVOption* options : {kTxOptions, kRxOptions}) {
     size_t count =
