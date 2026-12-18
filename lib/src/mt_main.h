@@ -763,7 +763,7 @@ struct mt_interface {
   /* tx queue resources */
   uint16_t nb_tx_q;
   struct mt_tx_queue* tx_queues;
-  pthread_mutex_t tx_queues_mutex; /* protect tx_queues */
+  pthread_mutex_t tx_queues_mutex; /* protect tx_queues and their rte_tm calls */
 
   /* rx queue resources */
   uint16_t nb_rx_q;
@@ -776,6 +776,8 @@ struct mt_interface {
   struct mt_rl_shaper tx_rl_shapers[MT_MAX_RL_ITEMS];
   bool tx_rl_root_active;
   uint32_t tx_rl_queues_per_group; /* PF: the queues of each parent node */
+  /* the nonleaf nodes in the tree, PF queue groups included */
+  uint32_t tx_rl_nonleaf_nodes;
   /* video rl pacing train result */
   struct mt_pacing_train_result pt_results[MT_MAX_RL_ITEMS];
 
