@@ -84,8 +84,8 @@ typedef struct st_rx_ancillary_session_handle_impl* st40_rx_handle;
  * The session sends SMPTE ST 2110-41 fast metadata instead of RFC 8331 ANC.
  * payload_type must be 0 (the 115 default) or dynamic, 96-127.
  * For ST40_TYPE_FRAME_LEVEL, st40_frame.data/data_size carry one data item of at
- * most 1436 bytes (meta[]/meta_num are ignored), sent as one RTP packet per frame
- * with marker 0, with the Data Item Type and K-bit taken from fmd_dit/fmd_k_bit. A
+ * most ST40_FMD_MAX_ITEM_BYTES (meta[]/meta_num are ignored), sent as one RTP packet per
+ * frame with marker 0, with the Data Item Type and K-bit taken from fmd_dit/fmd_k_bit. A
  * larger item is not sent; the frame is handed back through notify_frame_done. An
  * empty frame (data_size 0) is sent as a zero-item packet, the RTP header alone.
  * ST 2110-41 requires a packet at least every 500 ms, so keep frames flowing.
@@ -100,6 +100,9 @@ typedef struct st_rx_ancillary_session_handle_impl* st40_rx_handle;
  * Not compatible with ST40_TX_FLAG_SPLIT_ANC_BY_PKT.
  */
 #define ST40_TX_FLAG_FAST_METADATA (MTL_BIT32(9))
+
+/** Largest fast metadata item: UDP limit 1460 of ST 2110-10 - UDP 8 - RTP 12 - item 4 */
+#define ST40_FMD_MAX_ITEM_BYTES (1436)
 
 /**
  * DEBUG / test-only mutation pattern for st40 TX.

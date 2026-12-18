@@ -146,8 +146,8 @@ enum st40p_tx_flag {
   /**
    * Send SMPTE ST 2110-41 fast metadata instead of RFC 8331 ANC, see
    * ST40_TX_FLAG_FAST_METADATA. Each frame is one data item: its contents in
-   * udw_buff_addr, its size in udw_buffer_fill (at most 1436 bytes and at most
-   * max_udw_buff_size, else st40p_tx_put_frame fails; the lib zero-pads it to a word);
+   * udw_buff_addr, its size in udw_buffer_fill (at most ST40_FMD_MAX_ITEM_BYTES and at
+   * most max_udw_buff_size, else st40p_tx_put_frame fails; the lib zero-pads it to a word);
    * meta/meta_num are ignored. The Data Item Type and K-bit come from
    * fmd_dit/fmd_k_bit of struct st40p_tx_ops.
    * Not compatible with ST40P_TX_FLAG_SPLIT_ANC_BY_PKT.

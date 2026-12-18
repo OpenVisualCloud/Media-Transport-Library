@@ -1558,7 +1558,7 @@ static int tx_ancillary_session_attach(struct mtl_main_impl* impl,
   /* manually disable chain or any port can't support chain */
   s->tx_no_chain = mt_user_tx_no_chain(impl) || !tx_ancillary_session_has_chain_buf(s);
   s->max_pkt_len = tx_ancillary_session_is_fmd(s)
-                       ? ST_PKT_FMD_MAX_ITEM_BYTES
+                       ? ST40_FMD_MAX_ITEM_BYTES
                        : ST_PKT_MAX_ETHER_BYTES - sizeof(struct st_rfc8331_anc_hdr);
 
   s->st40_frames_cnt = ops->framebuff_cnt;
@@ -1779,8 +1779,10 @@ static int tx_ancillary_sessions_mgr_init(struct mtl_main_impl* impl,
   RTE_BUILD_BUG_ON(sizeof(struct st_rfc8331_anc_hdr) != 62);
   RTE_BUILD_BUG_ON(offsetof(struct st_rfc8331_anc_hdr, rtp) != sizeof(struct mt_udp_hdr));
   RTE_BUILD_BUG_ON(sizeof(struct st_fmd_hdr) != 58);
+  RTE_BUILD_BUG_ON(ST40_FMD_MAX_ITEM_BYTES !=
+                   ST_PKT_MAX_ETHER_BYTES - sizeof(struct st_fmd_hdr));
   /* build_fmd rounds the data item up to a word, max_pkt_len must stay word aligned */
-  RTE_BUILD_BUG_ON((ST_PKT_MAX_ETHER_BYTES - sizeof(struct st_fmd_hdr)) % 4 != 0);
+  RTE_BUILD_BUG_ON(ST40_FMD_MAX_ITEM_BYTES % 4 != 0);
 
   mgr->parent = impl;
   mgr->idx = idx;

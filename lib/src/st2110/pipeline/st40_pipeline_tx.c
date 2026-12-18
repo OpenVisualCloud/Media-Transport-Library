@@ -586,11 +586,11 @@ int st40p_tx_put_frame(st40p_tx_handle handle, struct st40_frame_info* frame_inf
   /* fast metadata TX copies data_size bytes from the buffer as one data item */
   if ((ctx->ops.flags & ST40P_TX_FLAG_FAST_METADATA) &&
       (frame_info->udw_buffer_fill > ctx->ops.max_udw_buff_size ||
-       frame_info->udw_buffer_fill > ST_PKT_FMD_MAX_ITEM_BYTES)) {
+       frame_info->udw_buffer_fill > ST40_FMD_MAX_ITEM_BYTES)) {
     err("%s(%d), frame %u udw_buffer_fill %u over max_udw_buff_size %u"
         " or the %u bytes of one data item\n",
         __func__, idx, producer_idx, frame_info->udw_buffer_fill,
-        ctx->ops.max_udw_buff_size, (unsigned)ST_PKT_FMD_MAX_ITEM_BYTES);
+        ctx->ops.max_udw_buff_size, ST40_FMD_MAX_ITEM_BYTES);
     ret = -EIO;
     goto out;
   }
