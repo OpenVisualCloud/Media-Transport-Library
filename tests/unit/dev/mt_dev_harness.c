@@ -30,6 +30,8 @@ struct ut_dev_ctx {
   struct mtl_main_impl impl;
   struct mt_rx_queue rx_queue;
   struct mt_tx_queue tx_queues[UT_DEV_TX_QUEUES_MAX];
+  struct mt_rx_queue rx_queue_r;
+  struct mt_tx_queue tx_queues_r[UT_DEV_TX_QUEUES_MAX];
   struct mt_kport_info kport_info;
   char* lcores;
   char* compiled_pmd_dir;
@@ -38,7 +40,7 @@ struct ut_dev_ctx {
   int eal_argc;
   char* eal_argv[UT_DEV_EAL_ARGV_MAX];
   long cpus;
-  enum ut_dev_event events[16];
+  enum ut_dev_event events[32];
   int event_count;
   int timesync_enable_calls;
   int fail_timesync_call;
@@ -265,6 +267,7 @@ static int ut_rte_eth_link_get_nowait(uint16_t port_id, struct rte_eth_link* lin
   if (!ut_active_ctx || !ut_active_ctx->link_stub)
     return rte_eth_link_get_nowait(port_id, link);
   ut_active_ctx->link_reads++;
+  ut_dev_record(UT_DEV_EVENT_LINK_READ);
   memset(link, 0, sizeof(*link));
   link->link_status = ut_active_ctx->link_up;
   return ut_active_ctx->link_get_error;
@@ -567,6 +570,18 @@ void ut_dev_set_user_nb_tx_desc(ut_dev_ctx* ctx, uint16_t nb_tx_desc) {
 
 void ut_dev_set_driver(ut_dev_ctx* ctx, const char* driver_name) {
   parse_driver_info(driver_name, &ctx->impl.inf[MTL_PORT_P].drv_info);
+}
+
+void ut_dev_add_port_r(ut_dev_ctx* ctx) {
+  struct mt_interface* p = &ctx->impl.inf[MTL_PORT_P];
+  struct mt_interface* r = &ctx->impl.inf[MTL_PORT_R];
+
+  *r = *p;
+  r->port = MTL_PORT_R;
+  r->port_id = 1;
+  r->rx_queues = &ctx->rx_queue_r;
+  r->tx_queues = &ctx->tx_queues_r[0];
+  ctx->impl.user_para.num_ports = 2;
 }
 
 void ut_dev_use_non_igc_driver(ut_dev_ctx* ctx) {
