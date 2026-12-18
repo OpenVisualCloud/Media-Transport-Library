@@ -174,8 +174,10 @@ static inline void sch_qs_pass_end(struct mtl_sch_impl* sch) {
   atomic_store_explicit(&sch->qs_seen, token, memory_order_release);
 }
 
+#ifndef WINDOWSENV
 /* 0 not tried yet, 1 registered for MEMBARRIER_CMD_PRIVATE_EXPEDITED, -1 unavailable */
 static _Atomic int sch_membarrier_state;
+#endif
 
 static bool sch_membarrier_registered(void) {
 #ifdef WINDOWSENV
@@ -833,6 +835,8 @@ static void lcore_shm_check_and_clean(struct mt_lcore_shm_entry* shm_entry,
     info("%s, releasing lcore for dead process pid %d \n", __func__, shm_entry->pid);
   }
 #else
+  MTL_MAY_UNUSED(shm_entry);
+  MTL_MAY_UNUSED(info);
   err("%s, not supported on Windows\n", __func__);
 #endif
 }
