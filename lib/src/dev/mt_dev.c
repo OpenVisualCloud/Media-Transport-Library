@@ -407,6 +407,26 @@ static int dev_eal_init(struct mtl_init_params* p, struct mt_kport_info* kport_i
   argv[argc] = "--in-memory";
   argc++;
 
+  /* the EAL of Windows has no --socket-mem */
+  char memory_mb[16];
+  const char* user_memory_mb = getenv("MTL_EAL_MEMORY_MB");
+  if (user_memory_mb && user_memory_mb[0]) {
+    char* end;
+    errno = 0;
+    unsigned long mb = strtoul(user_memory_mb, &end, 10);
+    if (!isdigit((unsigned char)user_memory_mb[0]) || *end || errno || !mb ||
+        mb > INT32_MAX) {
+      err("%s, MTL_EAL_MEMORY_MB %s is not a size in MB\n", __func__, user_memory_mb);
+      return -EINVAL;
+    }
+    info("%s, eal memory: %lu MB (MTL_EAL_MEMORY_MB)\n", __func__, mb);
+    snprintf(memory_mb, sizeof(memory_mb), "%lu", mb);
+    argv[argc] = "-m";
+    argc++;
+    argv[argc] = memory_mb;
+    argc++;
+  }
+
   for (int i = 0; i < num_ports; i++) {
     pmd = p->pmd[i];
     if (pmd == MTL_PMD_KERNEL_SOCKET) {
