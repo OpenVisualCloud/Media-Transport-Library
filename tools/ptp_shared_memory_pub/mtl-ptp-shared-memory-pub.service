@@ -13,6 +13,25 @@ CPUSchedulingPriority=80
 ExecStart=/usr/local/sbin/mtl-ptp-shared-memory-pub -d 0 -s /var/run/ptp4l ens35f0np0 191 192
 Restart=always
 RestartSec=2
+# root for the PHC, KVM debugfs and the page files; the rest of the host read-only
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/dev/shm /run
+ProtectHome=yes
+PrivateTmp=yes
+DevicePolicy=closed
+DeviceAllow=char-ptp r
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target

@@ -62,4 +62,9 @@ In the VM, give MTL `MTL_FLAG_PTP_SHARED_MEMORY` (FFmpeg: `-ptp_shared_memory 1`
   a slave with an offset below 100 us and the tracker has converged.
 
 Only root can read and write the page files (mode 0600). QEMU of Proxmox runs
-as root.
+as root. QEMU maps the page file that it finds, so the tool does not open a
+symbolic link, a file of another user, a file that other users can write, or a
+file with a second hard link, and it stops with an error.
+
+The sample unit lets the tool write only `/dev/shm` and `/run` (the socket of
+pmc), and read only the PTP devices of `/dev`.
