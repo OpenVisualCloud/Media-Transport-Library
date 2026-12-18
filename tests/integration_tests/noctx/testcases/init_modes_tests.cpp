@@ -5,6 +5,7 @@
 #include <arpa/inet.h>
 #include <openssl/sha.h>
 #ifndef WINDOWSENV
+#include <dirent.h>
 #include <dlfcn.h>
 #include <sched.h>
 #include <sys/wait.h>
@@ -60,8 +61,11 @@ struct ModeLogTap {
   static inline std::atomic<bool> saw_tx_be{false};
   static inline std::atomic<bool> saw_fallback_tsc{false};
   static inline std::atomic<bool> saw_ptp_active_stat{false};
+  static inline std::atomic<bool> saw_ptp_shm_other_source{false};
+  static inline std::atomic<bool> saw_ptp_shm_no_device{false};
   static inline std::atomic<bool> saw_ptp_software_timestamps{false};
   static inline std::atomic<bool> saw_ptp_keeps_hardware_timestamps{false};
+  static inline std::atomic<int> ptp_shm_maps{0};
 
   static void printer(enum mtl_log_level /*level*/, const char* format, ...) {
     char buf[512];
@@ -94,6 +98,17 @@ struct ModeLogTap {
     if (strstr(buf, "PTP(0): mode ") != nullptr) {
       saw_ptp_active_stat.store(true, std::memory_order_release);
     }
+    if (strstr(buf, "MTL_FLAG_PTP_SHARED_MEMORY with another ptp time source") !=
+        nullptr) {
+      saw_ptp_shm_other_source.store(true, std::memory_order_release);
+    }
+    if (strstr(buf, "no ivshmem device with a valid ptp page") != nullptr) {
+      saw_ptp_shm_no_device.store(true, std::memory_order_release);
+    }
+    if (strstr(buf, "page_open_sysfs, ") != nullptr ||
+        strstr(buf, "page_open_netuio, ") != nullptr) {
+      ptp_shm_maps.fetch_add(1, std::memory_order_acq_rel);
+    }
     if (strstr(buf, "PTP takes software timestamps now") != nullptr) {
       saw_ptp_software_timestamps.store(true, std::memory_order_release);
     }
@@ -112,8 +127,11 @@ struct ModeLogTap {
     saw_tx_be.store(false, std::memory_order_relaxed);
     saw_fallback_tsc.store(false, std::memory_order_relaxed);
     saw_ptp_active_stat.store(false, std::memory_order_relaxed);
+    saw_ptp_shm_other_source.store(false, std::memory_order_relaxed);
+    saw_ptp_shm_no_device.store(false, std::memory_order_relaxed);
     saw_ptp_software_timestamps.store(false, std::memory_order_relaxed);
     saw_ptp_keeps_hardware_timestamps.store(false, std::memory_order_relaxed);
+    ptp_shm_maps.store(0, std::memory_order_relaxed);
     mtl_set_log_printer(printer);
   }
   ~ModeLogTap() {
@@ -873,6 +891,38 @@ int runInChild(const std::function<int(int fd)>& body, std::string* out = nullpt
   return WEXITSTATUS(status);
 }
 
+/* Child body: mtl_init() must fail for the reason that saw names. */
+int expectInitRefused(struct st_tests_context* ctx, const std::atomic<bool>& saw) {
+  ModeLogTap log_tap;
+  ctx->handle = mtl_init(&ctx->para);
+  if (ctx->handle) {
+    mtl_uninit(ctx->handle);
+    ctx->handle = nullptr;
+    return 1;
+  }
+  return saw.load(std::memory_order_acquire) ? 0 : 2;
+}
+
+unsigned readSysfsHex(const std::string& path) {
+  std::ifstream f(path);
+  unsigned v = 0;
+  f >> std::hex >> v;
+  return v;
+}
+
+bool hasIvshmemPlainDevice() {
+  DIR* dir = opendir("/sys/bus/pci/devices");
+  if (!dir) return false;
+  bool found = false;
+  while (const struct dirent* ent = readdir(dir)) {
+    const std::string dev = std::string("/sys/bus/pci/devices/") + ent->d_name;
+    if (readSysfsHex(dev + "/vendor") == 0x1af4 &&
+        readSysfsHex(dev + "/device") == 0x1110)
+      found = true;
+  }
+  closedir(dir);
+  return found;
+}
 #endif
 
 /* A locally administered unicast MAC, random for each process, so that two hosts on one
@@ -1747,6 +1797,85 @@ TEST_F(NoCtxTest, init_mode_port_zero_mac_addr_keeps_the_nic_mac) {
 #endif
 }
 
+MTL_MARK(
+    NoCtxTest, init_mode_ptp_shared_memory_with_no_ivshmem_fails, "mtl_init,mtl_ptp",
+    "INIT_MODE,PTP_SHARED_MEMORY", "api_contract,negative,lifecycle",
+    "Sets MTL_FLAG_PTP_SHARED_MEMORY on a host with no ivshmem-plain device, verifying "
+    "that mtl_init returns NULL for that reason and that a later mtl_init and "
+    "mtl_start pass.");
+MTL_NEEDS(NoCtxTest, init_mode_ptp_shared_memory_with_no_ivshmem_fails, "vf_pair");
+TEST_F(NoCtxTest, init_mode_ptp_shared_memory_with_no_ivshmem_fails) {
+  MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_P);
+#ifdef WINDOWSENV
+  GTEST_SKIP() << "needs fork()";
+#else
+  if (hasIvshmemPlainDevice())
+    GTEST_SKIP() << "the host has an ivshmem-plain device, which can hold a PTP page";
+  setCompactQueues(ctx);
+  ctx->para.flags &= ~(MTL_FLAG_PTP_ENABLE | MTL_FLAG_PTP_SOURCE_TSC);
+
+  const int rc = runInChild([&](int) {
+    ctx->para.flags &= ~MTL_FLAG_DEV_AUTO_START_STOP;
+    ctx->para.flags |= MTL_FLAG_PTP_SHARED_MEMORY;
+    ctx->para.ptp_get_time_fn = nullptr;
+    return expectInitRefused(ctx, ModeLogTap::saw_ptp_shm_no_device);
+  });
+  EXPECT_EQ(rc, 0) << "1: mtl_init passed, 2: it failed for another reason";
+
+  initDefaultContext();
+  if (HasFatalFailure()) return;
+  ASSERT_GE(mtl_start(ctx->handle), 0);
+  struct mtl_var_info var = {};
+  ASSERT_EQ(mtl_get_var_info(ctx->handle, &var), 0);
+  EXPECT_TRUE(var.dev_started);
+#endif
+}
+
+MTL_MARK(
+    NoCtxTest, init_mode_ptp_shared_memory_with_another_time_source_fails,
+    "mtl_init,mtl_ptp", "INIT_MODE,PTP_SHARED_MEMORY", "api_contract,negative,lifecycle",
+    "Sets MTL_FLAG_PTP_SHARED_MEMORY with MTL_FLAG_PTP_ENABLE, MTL_FLAG_PTP_SOURCE_TSC "
+    "or ptp_get_time_fn, verifying that each mtl_init returns NULL for that reason and "
+    "that a later mtl_init and mtl_start pass.");
+MTL_NEEDS(NoCtxTest, init_mode_ptp_shared_memory_with_another_time_source_fails,
+          "vf_pair");
+TEST_F(NoCtxTest, init_mode_ptp_shared_memory_with_another_time_source_fails) {
+  MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_P);
+#ifdef WINDOWSENV
+  GTEST_SKIP() << "needs fork()";
+#else
+  setCompactQueues(ctx);
+  ctx->para.flags &= ~(MTL_FLAG_PTP_ENABLE | MTL_FLAG_PTP_SOURCE_TSC);
+  struct OtherSource {
+    const char* name;
+    uint64_t flag;
+    PtpTimeFn time_fn;
+  };
+  const OtherSource sources[] = {
+      {"MTL_FLAG_PTP_ENABLE", MTL_FLAG_PTP_ENABLE, nullptr},
+      {"MTL_FLAG_PTP_SOURCE_TSC", MTL_FLAG_PTP_SOURCE_TSC, nullptr},
+      {"ptp_get_time_fn", 0, FakePtpClockNow},
+  };
+  for (const auto& src : sources) {
+    const int rc = runInChild([&](int) {
+      ctx->para.flags &= ~MTL_FLAG_DEV_AUTO_START_STOP;
+      ctx->para.flags |= MTL_FLAG_PTP_SHARED_MEMORY | src.flag;
+      ctx->para.ptp_get_time_fn = src.time_fn;
+      return expectInitRefused(ctx, ModeLogTap::saw_ptp_shm_other_source);
+    });
+    EXPECT_EQ(rc, 0) << src.name
+                     << ": 1: mtl_init passed, 2: it failed for another reason";
+  }
+
+  initDefaultContext();
+  if (HasFatalFailure()) return;
+  ASSERT_GE(mtl_start(ctx->handle), 0);
+  struct mtl_var_info var = {};
+  ASSERT_EQ(mtl_get_var_info(ctx->handle, &var), 0);
+  EXPECT_TRUE(var.dev_started);
+#endif
+}
+
 /* 20 s of syncs at the 1 Hz default of ptp4l give 20 delay_req, 2.5 times the 8 in a row
  * after which a port that never latched a TX timestamp switches. */
 constexpr auto kPtpPfRun = std::chrono::seconds(20);
@@ -1788,6 +1917,46 @@ TEST_F(NoCtxTest, init_mode_hw_ptp_pf_keeps_hardware_timestamps) {
       << "the PF changed to software PTP timestamps";
   RecordProperty("t3_timeouts_kept_hardware_timestamps",
                  ModeLogTap::saw_ptp_keeps_hardware_timestamps.load() ? 1 : 0);
+}
+
+MTL_MARK(
+    NoCtxTest, init_mode_ptp_shared_memory_with_two_ports,
+    "mtl_init,mtl_ptp,st20p_tx,st20p_rx", "INIT_MODE,PTP_SHARED_MEMORY",
+    "api_contract,lifecycle,integrity",
+    "Sets MTL_FLAG_PTP_SHARED_MEMORY on 2 ports of a VM with an ivshmem-plain device "
+    "that holds a PTP page, verifying that mtl_init maps the device once, that the PTP "
+    "time is near the CLOCK_REALTIME of the VM, and that a ST20p loopback from port 0 "
+    "to port 1 passes.");
+MTL_NEEDS(NoCtxTest, init_mode_ptp_shared_memory_with_two_ports, "vf_pair");
+TEST_F(NoCtxTest, init_mode_ptp_shared_memory_with_two_ports) {
+  MTL_TEST_REQUIRE_PORTS(ctx, 2);
+  MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_P);
+  MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_R);
+#ifndef WINDOWSENV
+  if (!hasIvshmemPlainDevice()) GTEST_SKIP() << "the host has no ivshmem-plain device";
+#endif
+  setCompactQueues(ctx);
+  ModeLogTap log_tap;
+  ctx->para.flags &= ~(MTL_FLAG_PTP_ENABLE | MTL_FLAG_PTP_SOURCE_TSC);
+  /* with NIC RX timestamps each port, not only port 0, takes the page */
+  ctx->para.flags |= MTL_FLAG_PTP_SHARED_MEMORY | MTL_FLAG_ENABLE_HW_TIMESTAMP;
+  ctx->para.pacing = ST21_TX_PACING_WAY_TSC;
+  ctx->para.log_level = MTL_LOG_LEVEL_INFO;
+  initDefaultContext(nullptr);
+  if (HasFatalFailure()) return;
+  expectInitFlagsSet(ctx->handle, MTL_FLAG_PTP_SHARED_MEMORY);
+  EXPECT_EQ(ModeLogTap::ptp_shm_maps.load(std::memory_order_acquire), 1)
+      << "each port mapped the ivshmem device";
+
+  /* the host page follows the PHC that ptp4l syncs, and the VM clock follows the host */
+  struct timespec now = {};
+  ASSERT_EQ(clock_gettime(CLOCK_REALTIME, &now), 0);
+  const int64_t ptp_minus_utc_s =
+      static_cast<int64_t>(mtl_ptp_read_time(ctx->handle) / NS_PER_S) - now.tv_sec;
+  EXPECT_GE(ptp_minus_utc_s, -1);
+  EXPECT_LE(ptp_minus_utc_s, 40) << "TAI is UTC plus 37 s";
+
+  expectDigestLoopbackOk(runSt20pDigestLoopback(ctx, kInitModeUdpPort + 98));
 }
 
 MTL_MARK(
