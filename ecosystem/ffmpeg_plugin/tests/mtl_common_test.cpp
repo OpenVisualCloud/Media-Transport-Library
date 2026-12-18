@@ -2114,6 +2114,8 @@ TEST_F(FfmpegMtlCommonTest, OptInOptionsInBothDirections) {
   } names[] = {
       {"ptp_shared_memory", offsetof(FfmpegOptionContext, devArgs.ptp_shared_memory),
        AV_OPT_TYPE_BOOL},
+      {"phc2sys_enable", offsetof(FfmpegOptionContext, devArgs.phc2sys_enable),
+       AV_OPT_TYPE_BOOL},
       {"mac", offsetof(FfmpegOptionContext, devArgs.mac[MTL_PORT_P]), AV_OPT_TYPE_STRING},
       {"r_mac", offsetof(FfmpegOptionContext, devArgs.mac[MTL_PORT_R]),
        AV_OPT_TYPE_STRING},
