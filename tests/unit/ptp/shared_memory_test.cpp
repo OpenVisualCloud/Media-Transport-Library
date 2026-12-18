@@ -262,6 +262,101 @@ TEST_F(PtpSharedMemoryInitTest, UinitClosesThePage) {
   EXPECT_FALSE(ut_ptp_has_shared_memory(ctx_));
 }
 
+/* The ports of one mtl_init() share one map of the ivshmem device: a NetUIO handle that
+ * one port closes can unmap the page that another port still reads. */
+class PtpSharedMemoryPortsTest : public PtpSharedMemoryInitTest {
+ protected:
+  void TearDown() override {
+    for (int port = MTL_PORT_P + 1; port < MTL_PORT_MAX; port++)
+      ut_ptp_uinit_port(ctx_, port);
+    PtpSharedMemoryInitTest::TearDown();
+  }
+  void InitPorts(int num_ports) {
+    for (int port = 0; port < num_ports; port++)
+      ASSERT_EQ(ut_ptp_shared_memory_init_port(ctx_, port), 0) << port;
+  }
+};
+
+TEST_F(PtpSharedMemoryPortsTest, OnePortOpensTheDeviceOnce) {
+  AddDevice();
+  InitPorts(1);
+  EXPECT_EQ(ut_ptp_shared_memory_opens(), 1);
+}
+
+TEST_F(PtpSharedMemoryPortsTest, TwoPortsOpenTheDeviceOnce) {
+  AddDevice();
+  InitPorts(2);
+  EXPECT_EQ(ut_ptp_shared_memory_opens(), 1);
+  EXPECT_EQ(ut_ptp_shared_memory_of_port(ctx_, 1), ut_ptp_shared_memory_of_port(ctx_, 0));
+}
+
+TEST_F(PtpSharedMemoryPortsTest, EachPortOfAllPortsUsesTheOneMap) {
+  AddDevice();
+  InitPorts(MTL_PORT_MAX);
+  EXPECT_EQ(ut_ptp_shared_memory_opens(), 1);
+  for (int port = 1; port < MTL_PORT_MAX; port++)
+    EXPECT_EQ(ut_ptp_shared_memory_of_port(ctx_, port),
+              ut_ptp_shared_memory_of_port(ctx_, 0))
+        << port;
+}
+
+TEST_F(PtpSharedMemoryPortsTest, APortKeepsThePageWhenAnotherPortStops) {
+  AddDevice();
+  InitPorts(2);
+  ut_ptp_uinit_port(ctx_, 0);
+  EXPECT_EQ(ut_ptp_shared_memory_closes(), 0);
+  EXPECT_FALSE(ut_ptp_has_shared_memory(ctx_));
+  EXPECT_GE(ut_ptp_time_of_port(ctx_, 1), kPtpNs);
+}
+
+TEST_F(PtpSharedMemoryPortsTest, TheLastPortClosesTheDeviceOnce) {
+  AddDevice();
+  InitPorts(MTL_PORT_MAX);
+  for (int port = 0; port < MTL_PORT_MAX; port++) ut_ptp_uinit_port(ctx_, port);
+  EXPECT_EQ(ut_ptp_shared_memory_closes(), 1);
+  EXPECT_EQ(ut_ptp_shared_memory_of_port(ctx_, MTL_PORT_MAX - 1), nullptr);
+}
+
+TEST_F(PtpSharedMemoryPortsTest, AnInitAfterTheUinitOpensTheDeviceAgain) {
+  AddDevice();
+  InitPorts(2);
+  ut_ptp_uinit_port(ctx_, 0);
+  ut_ptp_uinit_port(ctx_, 1);
+  InitPorts(2);
+  EXPECT_EQ(ut_ptp_shared_memory_opens(), 2);
+  EXPECT_EQ(ut_ptp_shared_memory_closes(), 1);
+}
+
+TEST_F(PtpSharedMemoryPortsTest, ASecondInstanceHasItsOwnMap) {
+  AddDevice();
+  ut_ptp_ctx* other = ut_ptp_create();
+  ASSERT_NE(other, nullptr);
+  InitPorts(2);
+  ASSERT_EQ(ut_ptp_shared_memory_init_port(other, 0), 0);
+
+  EXPECT_EQ(ut_ptp_shared_memory_opens(), 2);
+  EXPECT_NE(ut_ptp_shared_memory_of_port(other, 0),
+            ut_ptp_shared_memory_of_port(ctx_, 0));
+  ut_ptp_uinit_port(other, 0);
+  EXPECT_EQ(ut_ptp_shared_memory_closes(), 1);
+  EXPECT_GE(ut_ptp_time_of_port(ctx_, 1), kPtpNs);
+  ut_ptp_destroy(other);
+}
+
+TEST_F(PtpSharedMemoryPortsTest, AFailedOpenKeepsNoMap) {
+  EXPECT_EQ(ut_ptp_shared_memory_init_port(ctx_, 0), -ENODEV);
+  EXPECT_EQ(ut_ptp_shared_memory_of_port(ctx_, 0), nullptr);
+  ut_ptp_uinit_port(ctx_, 0);
+  EXPECT_EQ(ut_ptp_shared_memory_closes(), 0);
+
+  AddDevice();
+  InitPorts(2);
+  EXPECT_EQ(ut_ptp_shared_memory_opens(), 2);
+  ut_ptp_uinit_port(ctx_, 0);
+  ut_ptp_uinit_port(ctx_, 1);
+  EXPECT_EQ(ut_ptp_shared_memory_closes(), 1);
+}
+
 TEST_F(PtpSharedMemoryInitTest, StatGivesThePageValues) {
   page_.locked = 1;
   page_.gm_offset_ns = -12;
