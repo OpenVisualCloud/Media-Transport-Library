@@ -193,9 +193,6 @@ static int mtl_st20p_write_header(AVFormatContext* ctx) {
 
 static int mtl_st20p_copy_wrapped_frame(AVFormatContext* ctx, mtlSt20pMuxerContext* s,
                                         const AVFrame* src, struct st_frame* frame) {
-  uint8_t* data[4];
-  int linesize[4];
-
   if ((src->format != s->pixel_format) || (src->width != s->width) ||
       (src->height != s->height)) {
     err(ctx, "%s(%d), frame %dx%d format %d, the stream is %dx%d format %d\n", __func__,
@@ -203,10 +200,8 @@ static int mtl_st20p_copy_wrapped_frame(AVFormatContext* ctx, mtlSt20pMuxerConte
         s->pixel_format);
     return AVERROR(EINVAL);
   }
-  if (mtl_st_frame_planes(frame, data, linesize) < 0) return AVERROR(EINVAL);
-  av_image_copy(data, linesize, (const uint8_t**)src->data, src->linesize,
-                s->pixel_format, s->width, s->height);
-  return 0;
+  return mtl_st_frame_copy_avframe(frame, (const uint8_t* const*)src->data, src->linesize,
+                                   s->pixel_format, s->width, s->height);
 }
 
 static int mtl_st20p_write_packet(AVFormatContext* ctx, AVPacket* pkt) {

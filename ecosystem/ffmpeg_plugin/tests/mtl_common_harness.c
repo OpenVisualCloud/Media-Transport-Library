@@ -144,6 +144,52 @@ int st20p_rx_free(st20p_rx_handle handle) {
   return 0;
 }
 
+static UtFfmpegImageCopy ut_image_copy;
+static UtFfmpegImageCopy ut_image_copy_to_buffer;
+
+int av_pix_fmt_count_planes(enum AVPixelFormat pix_fmt) {
+  (void)pix_fmt;
+  return 3;
+}
+
+void av_image_copy(uint8_t* const dst_data[4], const int dst_linesizes[4],
+                   const uint8_t* const src_data[4], const int src_linesizes[4],
+                   enum AVPixelFormat pix_fmt, int width, int height) {
+  (void)src_data;
+  (void)src_linesizes;
+  ut_image_copy.calls++;
+  for (int i = 0; i < 4; i++) {
+    ut_image_copy.dst_data[i] = dst_data[i];
+    ut_image_copy.dst_linesize[i] = dst_linesizes[i];
+  }
+  ut_image_copy.pix_fmt = pix_fmt;
+  ut_image_copy.width = width;
+  ut_image_copy.height = height;
+}
+
+int av_image_copy_to_buffer(uint8_t* dst, int dst_size, const uint8_t* const src_data[4],
+                            const int src_linesize[4], enum AVPixelFormat pix_fmt,
+                            int width, int height, int align) {
+  (void)src_data;
+  (void)src_linesize;
+  ut_image_copy_to_buffer.calls++;
+  ut_image_copy_to_buffer.dst_data[0] = dst;
+  ut_image_copy_to_buffer.dst_size = dst_size;
+  ut_image_copy_to_buffer.pix_fmt = pix_fmt;
+  ut_image_copy_to_buffer.width = width;
+  ut_image_copy_to_buffer.height = height;
+  ut_image_copy_to_buffer.align = align;
+  return dst_size;
+}
+
+const UtFfmpegImageCopy* ut_ffmpeg_image_copy(void) {
+  return &ut_image_copy;
+}
+
+const UtFfmpegImageCopy* ut_ffmpeg_image_copy_to_buffer(void) {
+  return &ut_image_copy_to_buffer;
+}
+
 uint8_t st_frame_fmt_planes(enum st_frame_fmt fmt) {
   return (fmt == ST_FRAME_FMT_YUV422PLANAR10LE) ? 3 : 1;
 }
@@ -175,6 +221,8 @@ void ut_ffmpeg_reset(void) {
   ut_media_clk_ts = 0;
   ut_media_clk_rate = 0;
   ut_lifecycle_lock_calls = 0;
+  memset(&ut_image_copy, 0, sizeof(ut_image_copy));
+  memset(&ut_image_copy_to_buffer, 0, sizeof(ut_image_copy_to_buffer));
   ut_block_init = false;
   ut_release_init = false;
   pthread_mutex_unlock(&ut_init_mutex);

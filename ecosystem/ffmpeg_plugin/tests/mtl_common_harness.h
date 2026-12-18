@@ -51,6 +51,8 @@ typedef struct AVIOInterruptCB {
 
 void av_log(void* avcl, int level, const char* fmt, ...);
 
+enum AVPixelFormat { AV_PIX_FMT_YUV420P = 0, AV_PIX_FMT_YUV422P10LE = 64 };
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -89,6 +91,27 @@ int ut_ffmpeg_media_clk_to_tai_calls(void);
 uint64_t ut_ffmpeg_media_clk_anchor(void);
 uint32_t ut_ffmpeg_media_clk_ts(void);
 uint32_t ut_ffmpeg_media_clk_rate(void);
+
+/* libavutil image copies, recorded: 3 planes for each format */
+int av_pix_fmt_count_planes(enum AVPixelFormat pix_fmt);
+void av_image_copy(uint8_t* const dst_data[4], const int dst_linesizes[4],
+                   const uint8_t* const src_data[4], const int src_linesizes[4],
+                   enum AVPixelFormat pix_fmt, int width, int height);
+int av_image_copy_to_buffer(uint8_t* dst, int dst_size, const uint8_t* const src_data[4],
+                            const int src_linesize[4], enum AVPixelFormat pix_fmt,
+                            int width, int height, int align);
+typedef struct UtFfmpegImageCopy {
+  int calls;
+  uint8_t* dst_data[4];
+  int dst_linesize[4];
+  int dst_size;
+  int align;
+  enum AVPixelFormat pix_fmt;
+  int width;
+  int height;
+} UtFfmpegImageCopy;
+const UtFfmpegImageCopy* ut_ffmpeg_image_copy(void);
+const UtFfmpegImageCopy* ut_ffmpeg_image_copy_to_buffer(void);
 
 /* The plugin's option tables, built in C as the plugin builds them: C++ does not allow
  * their mix of positional and designated initializers */
