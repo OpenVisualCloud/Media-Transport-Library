@@ -117,6 +117,8 @@ int ut30p_tx_transport_report_late(ut30p_tx_ctx* ctx, uint64_t epoch_skipped);
 
 /** The pipeline handle, for calling the public st*p API directly. */
 st30p_tx_handle ut30p_tx_handle(ut30p_tx_ctx* ctx);
+/** The transport session the pipeline calls instead of the fake one. */
+void ut30p_tx_set_transport(ut30p_tx_ctx* ctx, st30_tx_handle transport);
 
 /** Register ops.notify_frame_done (and ops.priv). */
 void ut30p_tx_set_notify_frame_done(ut30p_tx_ctx* ctx,

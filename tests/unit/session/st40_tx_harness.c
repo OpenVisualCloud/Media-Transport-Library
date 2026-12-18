@@ -44,6 +44,11 @@ struct ut_txa_ctx {
   uint64_t pipe_step;
   uint64_t pipe_first_alloc_fail;
   uint64_t pipe_first_burst_fail;
+  /* ut_txa_arp_wait() */
+  uint8_t arp_wait_dip[MTL_IP_ADDR_LEN];
+  bool arp_wait_set;
+  int arp_waits;
+  int arp_waits_locked;
 };
 
 static uint64_t ut_txa_ptp_time_fn(struct mtl_main_impl* impl, enum mtl_port port) {
@@ -94,6 +99,11 @@ static struct ut_txa_ctx* ut_txa_active_ctx;
 static uint16_t ut_txa_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf** tx_pkts,
                                  uint16_t nb_pkts);
 
+static int ut_txa_dst_ip_mac(struct mtl_main_impl* impl, uint8_t dip[MTL_IP_ADDR_LEN],
+                             struct rte_ether_addr* ea, enum mtl_port port,
+                             int timeout_ms);
+
+#define mt_dst_ip_mac ut_txa_dst_ip_mac
 #define mt_get_tsc ut_txa_tsc_time_fn
 #define mt_txq_burst ut_txa_txq_burst
 #include "st2110/st_tx_ancillary_session.c"
@@ -104,6 +114,22 @@ static uint16_t ut_txa_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf** t
 #undef st_ancillary_transmitter_init
 #undef mt_txq_burst
 #undef mt_get_tsc
+#undef mt_dst_ip_mac
+
+/* ut_txa_arp_wait(): the ARP lookup of one destination, which gets no reply */
+static int ut_txa_dst_ip_mac(struct mtl_main_impl* impl, uint8_t dip[MTL_IP_ADDR_LEN],
+                             struct rte_ether_addr* ea, enum mtl_port port,
+                             int timeout_ms) {
+  struct ut_txa_ctx* ctx = ut_txa_active_ctx;
+
+  if (!ctx || !ctx->arp_wait_set || memcmp(dip, ctx->arp_wait_dip, MTL_IP_ADDR_LEN))
+    return mt_dst_ip_mac(impl, dip, ea, port, timeout_ms);
+  ctx->arp_waits++;
+  if (rte_spinlock_is_locked(
+          &mt_sch_instance(&ctx->impl, 0)->tx_anc_mgr.mutex[ctx->session.idx]))
+    ctx->arp_waits_locked++;
+  return -EIO;
+}
 
 static uint16_t ut_txa_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf** tx_pkts,
                                  uint16_t nb_pkts) {
@@ -663,6 +689,56 @@ int ut_txa_ops_check_dest(const struct st_tx_dest_info* dst) {
   ops.get_next_frame = ut_txa_get_next_frame;
   ops.payload_type = 113;
   return tx_ancillary_ops_check(&ops);
+}
+
+int ut_txa_update_dest(ut_txa_ctx* ctx, struct st_tx_dest_info* dst) {
+  struct st_tx_ancillary_session_handle_impl handle = {
+      .parent = &ctx->impl,
+      .type = MT_HANDLE_TX_ANC,
+      .sch = mt_sch_instance(&ctx->impl, 0),
+      .impl = &ctx->session,
+  };
+
+  ctx->session.ops.num_port = 2;
+  return st40_tx_update_destination(&handle, dst);
+}
+
+int ut_txa_update_dest_held(ut_txa_ctx* ctx, struct st_tx_dest_info* dst) {
+  struct mtl_sch_impl* sch = mt_sch_instance(&ctx->impl, 0);
+  static const uint8_t sip[MTL_IP_ADDR_LEN] = {192, 168, 0, 1};
+  static const uint8_t netmask[MTL_IP_ADDR_LEN] = {255, 255, 255, 0};
+
+  sch->tx_anc_mgr.parent = &ctx->impl;
+  rte_spinlock_init(&sch->tx_anc_mgr.mutex[ctx->session.idx]);
+  sch->tx_anc_mgr.sessions[ctx->session.idx] = &ctx->session;
+  for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) {
+    /* the source MAC then comes from inf->k_mac_addr instead of an ethdev */
+    ctx->impl.inf[i].drv_info.flags |= MT_DRV_F_NOT_DPDK_PMD;
+    memcpy(ctx->impl.user_para.sip_addr[i], sip, MTL_IP_ADDR_LEN);
+    memcpy(ctx->impl.user_para.netmask[i], netmask, MTL_IP_ADDR_LEN);
+    ctx->session.port_maps[i] = (enum mtl_port)i;
+  }
+  ut_txa_active_ctx = ctx;
+  int ret = ut_txa_update_dest(ctx, dst);
+  ut_txa_active_ctx = NULL;
+  return ret;
+}
+
+void ut_txa_arp_wait(ut_txa_ctx* ctx, const uint8_t dip[MTL_IP_ADDR_LEN]) {
+  memcpy(ctx->arp_wait_dip, dip, MTL_IP_ADDR_LEN);
+  ctx->arp_wait_set = true;
+}
+
+int ut_txa_arp_waits(const ut_txa_ctx* ctx, bool locked) {
+  return locked ? ctx->arp_waits_locked : ctx->arp_waits;
+}
+
+uint32_t ut_txa_hdr_dip(const ut_txa_ctx* ctx, int leg) {
+  return ntohl(ctx->session.hdr[leg].ipv4.dst_addr);
+}
+
+void ut_txa_hdr_dmac(ut_txa_ctx* ctx, int leg, uint8_t mac[6]) {
+  memcpy(mac, mt_eth_d_addr(&ctx->session.hdr[leg].eth)->addr_bytes, RTE_ETHER_ADDR_LEN);
 }
 
 /* ── session and transmitter over modeled NIC rings ───────────────────── */

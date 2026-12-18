@@ -5,6 +5,9 @@
 #include "st_tx_video_priv.h"
 
 #define TV_RTP_PKT_MAX_SIZE (ST_PKT_MAX_ETHER_BYTES - sizeof(struct mt_udp_hdr))
+/* the wait to lock a session again after a mute flush, which only a migration delays */
+#define TV_RELOCK_SLEEP_US (1)
+#define TV_RELOCK_WARN_TRIES (1000) /* a warning every 1000 tries */
 
 static int tvs_tasklet_start(void* priv) {
   struct st_tx_video_sessions_mgr* mgr = priv;
@@ -56,10 +59,12 @@ static struct st_tx_video_session_impl* tv_mgr_attach(
       return NULL;
     }
     s->socket_id = socket;
+    mt_pthread_mutex_init(&s->dst_mutex, NULL);
     ret = tv_session_bind(s, i);
     if (ret < 0) {
       err("%s(%d), init fail on %d\n", __func__, midx, i);
       tx_video_session_put(mgr, i);
+      mt_pthread_mutex_destroy(&s->dst_mutex);
       mt_rte_free(s);
       return NULL;
     }
@@ -67,6 +72,7 @@ static struct st_tx_video_session_impl* tv_mgr_attach(
     if (ret < 0) {
       err("%s(%d), attach fail on %d\n", __func__, midx, i);
       tx_video_session_put(mgr, i);
+      mt_pthread_mutex_destroy(&s->dst_mutex);
       mt_rte_free(s);
       return NULL;
     }
@@ -87,6 +93,7 @@ static void tv_mgr_free_session(struct st_tx_video_sessions_mgr* mgr,
 
   tv_detach(mgr, s);
   mgr->sessions[idx] = NULL;
+  mt_pthread_mutex_destroy(&s->dst_mutex);
   mt_rte_free(s);
 }
 
@@ -125,24 +132,64 @@ static int tv_api_lock(struct st_tx_video_session_impl* s,
   return -EIO;
 }
 
+/* Apply the mutes of dst, and with eth its new destinations, under the session lock.
+ * Then flush the NIC queue of each newly muted port without the lock, so the other ports
+ * keep sending. tx_flushing keeps the tasklets off a queue in its flush, and dst_mutex
+ * keeps out every other update. */
+static int tv_mgr_update_section(struct st_tx_video_session_impl* s,
+                                 struct st_tx_dest_info* dst,
+                                 const struct rte_ether_hdr* eth) {
+  struct st_tx_video_sessions_mgr* mgr;
+  int idx;
+
+  mt_pthread_mutex_lock(&s->dst_mutex);
+  int ret = tv_api_lock(s, &mgr, &idx);
+  if (ret < 0) {
+    mt_pthread_mutex_unlock(&s->dst_mutex);
+    return ret;
+  }
+  uint8_t flush = eth ? tv_update_dst(mgr->parent, s, dst, eth) : tv_update_mute(s, dst);
+  tx_video_session_put(mgr, idx);
+
+  if (flush) {
+    uint8_t emptied = tv_mute_flush(s, flush);
+    /* Only migrations make tv_api_lock() fail. Each moves s before it frees the old
+     * slot, and the handle guard keeps s alive, so this loop ends. It must not give up:
+     * the flushed queues stay off until tv_mute_flushed() runs. */
+    for (int tries = 1; tv_api_lock(s, &mgr, &idx) < 0; tries++) {
+      if (!(tries % TV_RELOCK_WARN_TRIES))
+        warn("%s(%d), lock retry %d\n", __func__, s->idx, tries);
+      mt_sleep_us(TV_RELOCK_SLEEP_US);
+    }
+    tv_mute_flushed(s, flush, emptied);
+    tx_video_session_put(mgr, idx);
+  }
+  mt_pthread_mutex_unlock(&s->dst_mutex);
+  return 0;
+}
+
 static int tv_mgr_update_dst(struct st_tx_video_session_impl* s,
                              struct st_tx_dest_info* dst) {
   struct st_tx_video_sessions_mgr* mgr = s->mgr;
-  int idx;
+  struct rte_ether_hdr eth[MTL_SESSION_PORT_MAX];
+  int idx = s->idx, ret;
 
   /* in a callback the ARP lookup of the new destination would stall the scheduler */
   if (mt_sch_on_own_thread(mt_sch_instance(mgr->parent, mgr->idx))) return -EBUSY;
-  int ret = tv_api_lock(s, &mgr, &idx);
-  if (ret < 0) return ret;
+  /* first, so a call that fails at a lookup still mutes */
+  if (st_tx_dest_info_mutes(dst, s->ops.num_port)) {
+    ret = tv_mgr_update_section(s, dst, NULL);
+    if (ret < 0) return ret;
+  }
 
-  ret = tv_update_dst(mgr->parent, s, dst);
-  tx_video_session_put(mgr, idx);
+  /* the ports send on while ARP waits for a new destination */
+  ret = tv_dst_eth(mgr->parent, s, dst, eth);
   if (ret < 0) {
     err("%s(%d,%d), fail %d\n", __func__, mgr->idx, idx, ret);
     return ret;
   }
 
-  return 0;
+  return tv_mgr_update_section(s, dst, eth);
 }
 
 static int tv_mgr_init(struct mtl_main_impl* impl, struct mtl_sch_impl* sch,

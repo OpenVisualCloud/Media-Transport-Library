@@ -411,4 +411,35 @@ TEST_F(St20TxRlBulkTest, LinkDownDropsWhatBulk4Drops) {
   EXPECT_EQ(drops[0], drops[1]);
 }
 
+/* A muted R of a redundant session drops each pkt and pad of a bulk of 16 or 4, frees
+ * every pkt of the frames, and leaves the wire of P as it is with no port muted. */
+TEST_F(St20TxRlBulkTest, MutedRDropsAllAndLeavesTheWireOfP) {
+  for (unsigned int bulk : {4u, 16u}) {
+    ut_trs_frames_case c = {};
+    c.bulk = bulk;
+    c.total_pkts = 70;
+    c.frames = 2;
+    c.pad_interval = 5.0f;
+    c.hold_ns = kHoldNs;
+    c.redundant = true;
+    ut_trs_ctx* ref = New();
+    ASSERT_NE(nullptr, ref);
+    ASSERT_EQ(0, ut_trs_run_frames(ref, &c)) << "bulk " << bulk;
+    ut_trs_ctx* ctx = New();
+    ASSERT_NE(nullptr, ctx);
+    ut_trs_set_muted_port(ctx, 1, true);
+
+    ASSERT_EQ(0, ut_trs_run_frames(ctx, &c)) << "bulk " << bulk;
+
+    EXPECT_EQ(0u, ut_trs_wire_count_port(ctx, 1)) << "bulk " << bulk;
+    EXPECT_EQ(0u, ut_trs_frame_pkts_in_use(ctx)) << "bulk " << bulk;
+    EXPECT_EQ(0, ut_trs_link_down_drops(ctx)) << "bulk " << bulk;
+    ASSERT_GT(ut_trs_wire_count_port(ref, 1), 0u) << "bulk " << bulk;
+    ASSERT_EQ(ut_trs_wire_count_port(ref, 0), ut_trs_wire_count_port(ctx, 0));
+    for (uint32_t i = 0; i < ut_trs_wire_count_port(ref, 0); i++)
+      ASSERT_EQ(ut_trs_wire_port(ref, 0, i), ut_trs_wire_port(ctx, 0, i))
+          << "bulk " << bulk << " pos " << i;
+  }
+}
+
 }  // namespace

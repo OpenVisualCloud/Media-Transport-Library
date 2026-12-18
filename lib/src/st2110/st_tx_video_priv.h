@@ -118,9 +118,33 @@ MT_PRIVATE int tv_attach(struct mtl_main_impl* impl, struct st_tx_video_sessions
                          enum mt_handle_type s_type, struct st22_tx_ops* st22_frame_ops);
 MT_PRIVATE int tv_detach(struct st_tx_video_sessions_mgr* mgr,
                          struct st_tx_video_session_impl* s);
-MT_PRIVATE int tv_update_dst(struct mtl_main_impl* impl,
-                             struct st_tx_video_session_impl* s,
-                             struct st_tx_dest_info* dst);
+/* the mutes of a call, before its lookups and again as it applies, so a call that fails
+ * still mutes; returns the ports to flush, which it marks in tx_flushing, holds the
+ * frames in flight, and on a direct chain pins the frame each started */
+MT_PRIVATE uint8_t tv_update_mute(struct st_tx_video_session_impl* s,
+                                  struct st_tx_dest_info* dst);
+/* on a tasklet once no mute flush runs: drops the holds of tv_update_mute(), so the
+ * frames go back to the app there (notify_frame_done) */
+MT_PRIVATE void tv_mute_put_frames(struct st_tx_video_session_impl* s);
+/* the flush of the NIC ring of each port in flush, without the session lock; returns
+ * those it emptied */
+MT_PRIVATE uint8_t tv_mute_flush(struct st_tx_video_session_impl* s, uint8_t flush);
+/* under the session lock after tv_mute_flush(): the tasklets may use the queues again;
+ * an emptied ring drops the pins of its port, one that keeps its pkts takes a link
+ * resync */
+MT_PRIVATE void tv_mute_flushed(struct st_tx_video_session_impl* s, uint8_t flush,
+                                uint8_t emptied);
+/* the eth header of each port a call changes, so a call that fails changes no
+ * destination; without the session lock, as ARP may wait arp_timeout_s for a unicast
+ * destination */
+MT_PRIVATE int tv_dst_eth(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
+                          struct st_tx_dest_info* dst, struct rte_ether_hdr* eth);
+/* the destinations of a call, with the eth headers tv_dst_eth() found; returns the ports
+ * to flush, as tv_update_mute() */
+MT_PRIVATE uint8_t tv_update_dst(struct mtl_main_impl* impl,
+                                 struct st_tx_video_session_impl* s,
+                                 struct st_tx_dest_info* dst,
+                                 const struct rte_ether_hdr* eth);
 MT_PRIVATE void tv_link_drain(struct mtl_main_impl* impl,
                               struct st_tx_video_session_impl* s);
 MT_PRIVATE void tv_link_resync(struct mtl_main_impl* impl,

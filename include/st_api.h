@@ -143,13 +143,25 @@ MTL_PACK(struct st_rfc3550_rtp_hdr {
 
 /**
  * The structure describing the destination address(ip addr and port) info for TX.
- * Leave redundant info to zero if the session only has primary port.
+ * Leave redundant info to zero if the session only has primary port. Zero the whole
+ * structure before setting it. A *_tx_update_destination() call that fails changes no
+ * destination.
  */
 struct st_tx_dest_info {
   /** destination IP address of sender */
   uint8_t dip_addr[MTL_SESSION_PORT_MAX][MTL_IP_ADDR_LEN];
   /** UDP port number */
   uint16_t udp_port[MTL_SESSION_PORT_MAX];
+  /**
+   * Optional, *_tx_update_destination() only. Mute the port: no packet built after the
+   * call leaves it, and its dip_addr and udp_port are not read; the frames keep their
+   * cadence and the other port its RTP sequence. On st20 and st22, the flush of its NIC
+   * queue may send up to twice the queue size in pads, to 01:80:C2:00:00:01, which
+   * bridges do not forward. A call that fails still mutes. A call without it sends again,
+   * to the destination of that call only. st20, st22, st30 and their pipelines, else
+   * -ENOTSUP.
+   */
+  bool mute[MTL_SESSION_PORT_MAX];
 };
 
 /**

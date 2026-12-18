@@ -117,22 +117,16 @@ static int tx_audio_session_alloc_frames(struct st_tx_audio_session_impl* s) {
   return 0;
 }
 
-static int tx_audio_session_init_hdr(struct mtl_main_impl* impl,
-                                     struct st_tx_audio_sessions_mgr* mgr,
-                                     struct st_tx_audio_session_impl* s,
-                                     enum mtl_session_port s_port) {
-  MTL_MAY_UNUSED(mgr);
+/* the eth header of a port to dip: the destination MAC the user sets or ARP finds, and
+ * the port's own */
+static int tx_audio_session_init_eth_hdr(struct mtl_main_impl* impl,
+                                         struct st_tx_audio_session_impl* s,
+                                         enum mtl_session_port s_port, uint8_t* dip,
+                                         struct rte_ether_hdr* eth) {
   int idx = s->idx;
   enum mtl_port port = mt_port_logic2phy(s->port_maps, s_port);
   struct st30_tx_ops* ops = &s->ops;
   int ret;
-  struct st_rfc3550_audio_hdr* hdr = &s->hdr[s_port];
-  struct rte_ether_hdr* eth = &hdr->eth;
-  struct rte_ipv4_hdr* ipv4 = &hdr->ipv4;
-  struct rte_udp_hdr* udp = &hdr->udp;
-  struct st_rfc3550_rtp_hdr* rtp = &hdr->rtp;
-  uint8_t* dip = ops->dip_addr[s_port];
-  uint8_t* sip = mt_sip_addr(impl, port);
   struct rte_ether_addr* d_addr = mt_eth_d_addr(eth);
 
   /* ether hdr */
@@ -157,6 +151,23 @@ static int tx_audio_session_init_hdr(struct mtl_main_impl* impl,
     return ret;
   }
   eth->ether_type = htons(RTE_ETHER_TYPE_IPV4);
+  return 0;
+}
+
+/* the port's header template, which each pkt copies, after its eth header */
+static void tx_audio_session_init_hdr_ip(struct mtl_main_impl* impl,
+                                         struct st_tx_audio_session_impl* s,
+                                         enum mtl_session_port s_port) {
+  int idx = s->idx;
+  enum mtl_port port = mt_port_logic2phy(s->port_maps, s_port);
+  struct st30_tx_ops* ops = &s->ops;
+  struct st_rfc3550_audio_hdr* hdr = &s->hdr[s_port];
+  struct rte_ipv4_hdr* ipv4 = &hdr->ipv4;
+  struct rte_udp_hdr* udp = &hdr->udp;
+  struct st_rfc3550_rtp_hdr* rtp = &hdr->rtp;
+  uint8_t* dip = ops->dip_addr[s_port];
+  uint8_t* sip = mt_sip_addr(impl, port);
+  struct rte_ether_addr* d_addr = mt_eth_d_addr(&hdr->eth);
 
   /* ipv4 hdr */
   memset(ipv4, 0x0, sizeof(*ipv4));
@@ -188,15 +199,23 @@ static int tx_audio_session_init_hdr(struct mtl_main_impl* impl,
   uint32_t ssrc = ops->ssrc ? ops->ssrc : (uint32_t)s->idx + 0x223450;
   rtp->ssrc = htonl(ssrc);
 
-  s->st30_seq_id = 0;
-  s->st30_rtp_time = -1;
-
   info("%s(%d,%d), ip %u.%u.%u.%u port %u:%u payload_type %u\n", __func__, idx, s_port,
        dip[0], dip[1], dip[2], dip[3], s->st30_src_port[s_port], s->st30_dst_port[s_port],
        rtp->payload_type);
   info("%s(%d), mac: %02hhx:%02hhx:%02hhx:%02hhx:%02hhx:%02hhx, ssrc %u\n", __func__, idx,
        d_addr->addr_bytes[0], d_addr->addr_bytes[1], d_addr->addr_bytes[2],
        d_addr->addr_bytes[3], d_addr->addr_bytes[4], d_addr->addr_bytes[5], ssrc);
+}
+
+static int tx_audio_session_init_hdr(struct mtl_main_impl* impl,
+                                     struct st_tx_audio_sessions_mgr* mgr,
+                                     struct st_tx_audio_session_impl* s,
+                                     enum mtl_session_port s_port) {
+  MTL_MAY_UNUSED(mgr);
+  int ret = tx_audio_session_init_eth_hdr(impl, s, s_port, s->ops.dip_addr[s_port],
+                                          &s->hdr[s_port].eth);
+  if (ret < 0) return ret;
+  tx_audio_session_init_hdr_ip(impl, s, s_port);
   return 0;
 }
 
@@ -695,6 +714,15 @@ static int tx_audio_session_usdt_dump_frame(struct st_tx_audio_session_impl* s,
   return 0;
 }
 
+/* the pkts a port sends: a muted port, which sends none, counts none, as on video */
+static inline void tx_audio_session_count_pkt(struct st_tx_audio_session_impl* s,
+                                              enum mtl_session_port s_port,
+                                              struct rte_mbuf* pkt) {
+  if (s->tx_muted[s_port]) return;
+  s->port_user_stats.common.port[s_port].packets++;
+  s->port_user_stats.common.port[s_port].bytes += pkt->pkt_len;
+}
+
 static int tx_audio_session_tasklet_frame(struct mtl_main_impl* impl,
                                           struct st_tx_audio_session_impl* s) {
   int idx = s->idx;
@@ -887,13 +915,11 @@ static int tx_audio_session_tasklet_frame(struct mtl_main_impl* impl,
 
   st_tx_mbuf_set_idx(pkt, s->st30_pkt_idx);
   st_tx_mbuf_set_tsc(pkt, pacing->tsc_time_cursor);
-  s->port_user_stats.common.port[MTL_SESSION_PORT_P].packets++;
-  s->port_user_stats.common.port[MTL_SESSION_PORT_P].bytes += pkt->pkt_len;
+  tx_audio_session_count_pkt(s, MTL_SESSION_PORT_P, pkt);
   if (send_r) {
     st_tx_mbuf_set_idx(pkt_r, s->st30_pkt_idx);
     st_tx_mbuf_set_tsc(pkt_r, pacing->tsc_time_cursor);
-    s->port_user_stats.common.port[MTL_SESSION_PORT_R].packets++;
-    s->port_user_stats.common.port[MTL_SESSION_PORT_R].bytes += pkt_r->pkt_len;
+    tx_audio_session_count_pkt(s, MTL_SESSION_PORT_R, pkt_r);
   }
 
   s->st30_pkt_idx++;
@@ -1050,8 +1076,7 @@ static int tx_audio_session_tasklet_rtp(struct mtl_main_impl* impl,
     tx_audio_session_build_packet_chain(s, pkt, pkt_rtp, MTL_SESSION_PORT_P);
   }
   st_tx_mbuf_set_tsc(pkt, pacing->tsc_time_cursor);
-  s->port_user_stats.common.port[MTL_SESSION_PORT_P].packets++;
-  s->port_user_stats.common.port[MTL_SESSION_PORT_P].bytes += pkt->pkt_len;
+  tx_audio_session_count_pkt(s, MTL_SESSION_PORT_P, pkt);
 
   if (send_r) {
     if (s->tx_no_chain) {
@@ -1067,8 +1092,7 @@ static int tx_audio_session_tasklet_rtp(struct mtl_main_impl* impl,
       tx_audio_session_build_packet_chain(s, pkt_r, pkt_rtp, MTL_SESSION_PORT_R);
     }
     st_tx_mbuf_set_tsc(pkt_r, pacing->tsc_time_cursor);
-    s->port_user_stats.common.port[MTL_SESSION_PORT_R].packets++;
-    s->port_user_stats.common.port[MTL_SESSION_PORT_R].bytes += pkt_r->pkt_len;
+    tx_audio_session_count_pkt(s, MTL_SESSION_PORT_R, pkt_r);
   }
   pacing->tsc_time_cursor = 0;
 
@@ -1633,6 +1657,21 @@ static int tx_audio_session_tasklet_rl_transmit(struct mtl_main_impl* impl,
   return 0;
 }
 
+/* frees the pkt of a muted port at its time, so the builder keeps its pace */
+static void tx_audio_session_tasklet_mute(struct mtl_main_impl* impl,
+                                          struct st_tx_audio_session_impl* s,
+                                          int s_port) {
+  struct rte_mbuf* pkt = s->trans_ring_inflight[s_port];
+
+  if (!pkt && mt_u64_fifo_get(s->trans_ring[s_port], (uint64_t*)&pkt) < 0) return;
+  if (mt_get_tsc(impl) < st_tx_mbuf_get_tsc(pkt)) {
+    s->trans_ring_inflight[s_port] = pkt;
+    return;
+  }
+  s->trans_ring_inflight[s_port] = NULL;
+  rte_pktmbuf_free(pkt);
+}
+
 static int tx_audio_sessions_tasklet(void* priv) {
   struct st_tx_audio_sessions_mgr* mgr = priv;
   struct mtl_main_impl* impl = mgr->parent;
@@ -1654,7 +1693,9 @@ static int tx_audio_sessions_tasklet(void* priv) {
       pending += tx_audio_session_tasklet_rtp(impl, s);
 
     for (int port = 0; port < s->ops.num_port; port++) {
-      if (s->tx_pacing_way == ST30_TX_PACING_WAY_RL)
+      if (s->tx_muted[port])
+        tx_audio_session_tasklet_mute(impl, s, port);
+      else if (s->tx_pacing_way == ST30_TX_PACING_WAY_RL)
         pending += tx_audio_session_tasklet_rl_transmit(impl, s, port);
       else
         pending += tx_audio_session_tasklet_transmit(impl, mgr, s, port);
@@ -2281,24 +2322,28 @@ static int tx_audio_session_attach(struct mtl_main_impl* impl,
   return 0;
 }
 
-static int tx_audio_session_update_dst(struct mtl_main_impl* impl,
-                                       struct st_tx_audio_sessions_mgr* mgr,
-                                       struct st_tx_audio_session_impl* s,
-                                       struct st_tx_dest_info* dst) {
-  int ret = -EIO;
+/* before the lookups of a call and again as it applies: a call that fails still mutes */
+static void tx_audio_session_update_mute(struct st_tx_audio_session_impl* s,
+                                         struct st_tx_dest_info* dst) {
+  for (int i = 0; i < s->ops.num_port; i++) {
+    if (!dst->mute[i] || s->tx_muted[i]) continue;
+    info("%s(%d,%d), mute\n", __func__, s->idx, i);
+    s->tx_muted[i] = true;
+  }
+}
+
+/* the eth header of each port a call changes, so a call that fails changes no
+ * destination; without the session lock, as ARP may wait arp_timeout_s for a unicast
+ * destination */
+static int tx_audio_session_dst_eth(struct mtl_main_impl* impl,
+                                    struct st_tx_audio_session_impl* s,
+                                    struct st_tx_dest_info* dst,
+                                    struct rte_ether_hdr* eth) {
   int idx = s->idx, num_port = s->ops.num_port;
-  struct st30_tx_ops* ops = &s->ops;
 
-  /* update ip and port */
   for (int i = 0; i < num_port; i++) {
-    memcpy(ops->dip_addr[i], dst->dip_addr[i], MTL_IP_ADDR_LEN);
-    ops->udp_port[i] = dst->udp_port[i];
-    s->st30_dst_port[i] = (ops->udp_port[i]) ? (ops->udp_port[i]) : (20000 + idx * 2);
-    s->st30_src_port[i] =
-        (ops->udp_src_port[i]) ? (ops->udp_src_port[i]) : s->st30_dst_port[i];
-
-    /* update hdr */
-    ret = tx_audio_session_init_hdr(impl, mgr, s, i);
+    if (dst->mute[i]) continue;
+    int ret = tx_audio_session_init_eth_hdr(impl, s, i, dst->dip_addr[i], &eth[i]);
     if (ret < 0) {
       err("%s(%d), init hdr fail %d\n", __func__, idx, ret);
       return ret;
@@ -2308,24 +2353,71 @@ static int tx_audio_session_update_dst(struct mtl_main_impl* impl,
   return 0;
 }
 
+static void tx_audio_session_update_dst(struct mtl_main_impl* impl,
+                                        struct st_tx_audio_session_impl* s,
+                                        struct st_tx_dest_info* dst,
+                                        const struct rte_ether_hdr* eth) {
+  int idx = s->idx, num_port = s->ops.num_port;
+  struct st30_tx_ops* ops = &s->ops;
+
+  /* again, as a call between the lookups and this one may have unmuted the port */
+  tx_audio_session_update_mute(s, dst);
+
+  /* update ip and port */
+  for (int i = 0; i < num_port; i++) {
+    if (dst->mute[i]) continue;
+    memcpy(ops->dip_addr[i], dst->dip_addr[i], MTL_IP_ADDR_LEN);
+    ops->udp_port[i] = dst->udp_port[i];
+    s->st30_dst_port[i] = (ops->udp_port[i]) ? (ops->udp_port[i]) : (20000 + idx * 2);
+    if (!mt_user_random_src_port(impl))
+      s->st30_src_port[i] =
+          (ops->udp_src_port[i]) ? (ops->udp_src_port[i]) : s->st30_dst_port[i];
+
+    /* update hdr */
+    s->hdr[i].eth = eth[i];
+    tx_audio_session_init_hdr_ip(impl, s, i);
+    if (s->tx_muted[i]) {
+      /* built while muted, to the destination before it */
+      mt_fifo_mbuf_clean(s->trans_ring[i]);
+      rte_pktmbuf_free(s->trans_ring_inflight[i]);
+      s->trans_ring_inflight[i] = NULL;
+      rte_pktmbuf_free(s->inflight[i]);
+      s->inflight[i] = NULL;
+    }
+    s->tx_muted[i] = false;
+  }
+}
+
 static int tx_audio_sessions_mgr_update_dst(struct st_tx_audio_sessions_mgr* mgr,
                                             struct st_tx_audio_session_impl* s,
                                             struct st_tx_dest_info* dst) {
   int ret = -EIO, midx = mgr->idx, idx = s->idx;
+  struct rte_ether_hdr eth[MTL_SESSION_PORT_MAX];
+
+  if (st_tx_dest_info_mutes(dst, s->ops.num_port)) {
+    s = tx_audio_session_get(mgr, idx); /* get the lock */
+    if (!s) {
+      err("%s(%d,%d), get session fail\n", __func__, midx, idx);
+      return -EIO;
+    }
+    tx_audio_session_update_mute(s, dst);
+    tx_audio_session_put(mgr, idx);
+  }
+
+  /* the ports send on while ARP waits for a new destination */
+  ret = tx_audio_session_dst_eth(mgr->parent, s, dst, eth);
+  if (ret < 0) {
+    err("%s(%d,%d), fail %d\n", __func__, midx, idx, ret);
+    return ret;
+  }
 
   s = tx_audio_session_get(mgr, idx); /* get the lock */
   if (!s) {
     err("%s(%d,%d), get session fail\n", __func__, midx, idx);
     return -EIO;
   }
-
-  ret = tx_audio_session_update_dst(mgr->parent, mgr, s, dst);
+  tx_audio_session_update_dst(mgr->parent, s, dst, eth);
   tx_audio_session_put(mgr, idx);
-  if (ret < 0) {
-    err("%s(%d,%d), fail %d\n", __func__, midx, idx, ret);
-    return ret;
-  }
-
   return 0;
 }
 

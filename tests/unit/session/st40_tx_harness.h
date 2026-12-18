@@ -132,6 +132,19 @@ int ut_txa_ops_check(uint32_t flags, uint32_t fmd_dit, uint8_t fmd_k_bit,
                      uint8_t payload_type);
 /* tx_ancillary_ops_check() on valid two-port frame-level ops with the IPs of `dst`. */
 int ut_txa_ops_check_dest(const struct st_tx_dest_info* dst);
+/* st40_tx_update_destination() on the session, as a two-port one no manager holds. */
+int ut_txa_update_dest(ut_txa_ctx* ctx, struct st_tx_dest_info* dst);
+/* ut_txa_update_dest() with the session held by the manager of scheduler 0, on two
+ * ports of 192.168.0.1/24 with no gateway. */
+int ut_txa_update_dest_held(ut_txa_ctx* ctx, struct st_tx_dest_info* dst);
+/* The destination IP in the header template of a leg, in host order. */
+uint32_t ut_txa_hdr_dip(const ut_txa_ctx* ctx, int leg);
+/* The destination MAC in the header template of a leg. */
+void ut_txa_hdr_dmac(ut_txa_ctx* ctx, int leg, uint8_t mac[6]);
+/* In ut_txa_update_dest_held() from now, the ARP lookup of dip gets no reply. */
+void ut_txa_arp_wait(ut_txa_ctx* ctx, const uint8_t dip[MTL_IP_ADDR_LEN]);
+/* the ARP lookups of that dip so far, or those with the session lock held */
+int ut_txa_arp_waits(const ut_txa_ctx* ctx, bool locked);
 
 /* ── session and transmitter over modeled NIC rings ───────────────────── */
 enum { UT_TXA_PIPE_HOLD_MAX = 1024, UT_TXA_PIPE_CHAIN = 2 };

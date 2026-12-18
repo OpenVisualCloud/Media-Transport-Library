@@ -301,7 +301,14 @@ A step never cleans up after itself. When one fails, `tv_attach()` or `rv_attach
 
 - A link goes down and up again: the builder's own visit sees it (`tv_visit_link()`), drops the packets it holds, and starts the next frame on a new epoch (`tv_link_resync()`).
 - A TX queue fails: the transmitter's visit starts the recovery (`tv_queue_fatal_error()`), which gets a new queue.
-- The application changes the destination (`st20_tx_update_destination()`) or the source (`st20_rx_update_source()`): its own thread rewrites the header template or the flow rule, under the session's lock.
+- The application changes the destination (`st20_tx_update_destination()`): its own thread looks up the destination MACs, by ARP for a unicast address, without the session's lock, then rewrites the header template under it.
+- The application mutes a port (`mute[port]` of `st20_tx_update_destination()`): under the session's lock its own thread marks the port muted, and the transmitter drops each packet of the port at its time from then on. A call that fails still mutes the ports it mutes.
+  - The first mute then flushes the NIC ring of the port (`mt_txq_flush()`) without the lock, so the other port sends on, and the call returns when the ring holds no packet of the session. On a direct chain session the mute first pins the frame the port started, as a link down does, and an emptied ring drops the pin.
+  - The flush queues pads to 01:80:C2:00:00:01, which no switch forwards, behind what the ring holds: with TX reclaim it waits until the ring sent them, at most 2 ms plus `nb_tx_desc` packets at the queue's rate; else it queues 2 × `nb_tx_desc` pads and gives up after 64 ms without progress. On a shared queue the pads also delay the other sessions of the queue.
+  - While it runs no visit touches that queue (`tx_flushing`: the reclaim, the link resync and the queue recovery wait), and other update calls of the session wait (`dst_mutex`).
+  - A flush can fail, as on a link that went down before MTL saw it. Then MTL logs a warning, the call still returns 0, and the ring keeps its packets, which leave when the link is back, to the destination before the mute.
+  - After a failed flush the session takes a link resync of the port, as at a link down. So the link drain holds the frames of the ring, as long as it holds them for a link down (`tv_link_drain()`), and the other port goes on.
+- The application changes the source (`st20_rx_update_source()`): its own thread rewrites the flow rule, under the session's lock.
 - An RX session with format detection (`ST20_RX_FLAG_AUTO_DETECT`) learns the format from the first frames. Then it allocates the frames, and selects the variant again (`rv_detect_apply()`).
 
 **Free.** `st20_tx_free()` detaches the session from its manager under the session's lock, so that no visit runs while it does. It logs the final statistics, frees everything in the reverse order of create (`tv_detach()`), and gives the quota back to the scheduler.

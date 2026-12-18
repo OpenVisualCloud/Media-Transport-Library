@@ -130,6 +130,11 @@ int ut22p_tx_transport_report_late(ut22p_tx_ctx* ctx, uint64_t epoch_skipped);
  */
 st22p_tx_handle ut22p_tx_create(struct st22p_tx_ops* ops);
 
+/** The pipeline of ctx, which hands its calls to transport, as st22p_tx_create() sets
+ * it. */
+st22p_tx_handle ut22p_tx_handle(ut22p_tx_ctx* ctx);
+void ut22p_tx_set_transport(ut22p_tx_ctx* ctx, st22_tx_handle transport);
+
 #ifdef __cplusplus
 }
 #endif

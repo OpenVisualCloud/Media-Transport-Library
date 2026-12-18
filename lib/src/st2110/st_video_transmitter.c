@@ -17,30 +17,20 @@
 /* the ring took nb_tx_desc pkts since the link up: it freed each pkt of the down */
 static void video_trs_link_unpin(struct st_tx_video_session_impl* s,
                                  enum mtl_session_port s_port, uint16_t tx) {
-  uint8_t pin = 1 << s_port;
-
   s->trs_link_fence[s_port] -= RTE_MIN(s->trs_link_fence[s_port], tx);
-  if (s->trs_link_fence[s_port]) return;
-  for (uint16_t i = 0; i < s->st20_frames_cnt; i++) {
-    struct st_frame_trans* frame = &s->st20_frames[i];
-    for (int j = 0; j < ST_FT_SH_INFO_MAX; j++) {
-      if (!(frame->sh_pins[j] & pin)) continue;
-      frame->sh_pins[j] &= ~pin;
-      struct rte_mbuf_ext_shared_info* sh = &frame->sh_info[j];
-      if (!rte_mbuf_ext_refcnt_update(sh, -1)) sh->free_cb(frame->addr, sh->fcb_opaque);
-    }
-  }
+  if (!s->trs_link_fence[s_port]) st_tx_video_frames_link_unpin(s, s_port);
 }
 
 /* True to drop the burst: while the link flag of the port says down, and after the up
  * until a packet 0 first of a burst, at least the drain of a full NIC ring later. So the
  * stale pkts leave first, and the leg starts again at a frame start, with its warm-up or
  * pre-arm. A change restarts the hang time and drops the queue end, as the ring's pkts
- * leave at no known time; to down, the builder starts over. */
-static inline bool video_trs_link_down(struct mtl_main_impl* impl,
+ * leave at no known time; to down, the builder starts over if the port sends. A muted
+ * port drops each burst after it took any link change. */
+static inline bool video_trs_link_take(struct mtl_main_impl* impl,
                                        struct st_tx_video_session_impl* s,
                                        enum mtl_session_port s_port,
-                                       struct rte_mbuf* first) {
+                                       struct rte_mbuf* first, bool muted) {
   struct st_tx_link* link = &s->tx_link[s_port];
   enum mtl_port port = mt_port_logic2phy(s->port_maps, s_port);
 
@@ -57,7 +47,7 @@ static inline bool video_trs_link_down(struct mtl_main_impl* impl,
         st_tx_video_frame_link_pin(s->trs_frame_started[s_port], s_port);
         s->trs_frame_started[s_port] = NULL;
       }
-      s->tx_link_resync |= 1 << s_port;
+      if (!muted) s->tx_link_resync |= 1 << s_port;
     } else {
       /* a descriptor of the ring leaves within a trs, a pkt or a pad at its rate;
        * on RL, warm-up pads enter warm_pkts * trs before packet 0 and an armed plan
@@ -71,17 +61,40 @@ static inline bool video_trs_link_down(struct mtl_main_impl* impl,
       if (s->tx_direct_chain) s->trs_link_fence[s_port] = nb_tx_desc;
     }
   }
+  if (muted) return true;
   if (unlikely(s->trs_link_resume_tsc[s_port]) && first && !st_tx_mbuf_get_idx(first) &&
       st_tx_mbuf_get_tsc(first) >= s->trs_link_resume_tsc[s_port])
     s->trs_link_resume_tsc[s_port] = 0;
   return link->down || s->trs_link_resume_tsc[s_port];
 }
 
+/* a session with a muted port; a port in its mute flush, which owns the queue
+ * (tv_mute_flush()), takes no link change until the flush ends */
+static __rte_noinline bool video_trs_link_down_muted(struct mtl_main_impl* impl,
+                                                     struct st_tx_video_session_impl* s,
+                                                     enum mtl_session_port s_port,
+                                                     struct rte_mbuf* first) {
+  uint8_t port_bit = 1 << s_port;
+
+  if (s->tx_flushing & port_bit) return true;
+  return video_trs_link_take(impl, s, s_port, first, s->tx_muted & port_bit);
+}
+
+/* true to drop the burst, see video_trs_link_take() */
+static __rte_always_inline bool video_trs_link_down(struct mtl_main_impl* impl,
+                                                    struct st_tx_video_session_impl* s,
+                                                    enum mtl_session_port s_port,
+                                                    struct rte_mbuf* first) {
+  if (unlikely(s->tx_muted)) return video_trs_link_down_muted(impl, s, s_port, first);
+  return video_trs_link_take(impl, s, s_port, first, false);
+}
+
 /* frees the pkts as if the NIC took them, so each later pkt still leaves at its time */
 static uint16_t video_trs_link_down_drop(struct st_tx_video_session_impl* s,
+                                         enum mtl_session_port s_port,
                                          struct rte_mbuf** tx_pkts, uint16_t nb_pkts) {
   rte_pktmbuf_free_bulk(tx_pkts, nb_pkts);
-  s->stat_pkts_link_down_drop += nb_pkts;
+  if (!(s->tx_muted & (1 << s_port))) s->stat_pkts_link_down_drop += nb_pkts;
   return nb_pkts;
 }
 
@@ -304,7 +317,7 @@ static __rte_always_inline uint16_t video_trs_xmit(struct mtl_main_impl* impl,
                                                    uint16_t nb_pkts) {
   if (!nb_pkts) return 0;
   if (unlikely(video_trs_link_down(impl, s, s_port, tx_pkts[0])))
-    return video_trs_link_down_drop(s, tx_pkts, nb_pkts);
+    return video_trs_link_down_drop(s, s_port, tx_pkts, nb_pkts);
   return video_trs_xmit_up(impl, s, s_port, tx_pkts, nb_pkts);
 }
 
@@ -410,7 +423,7 @@ static inline void video_trs_rl_reclaim(struct mtl_main_impl* impl,
   enum mtl_port port = mt_port_logic2phy(s->port_maps, s_port);
   uint16_t rs = mt_if_tx_reclaim_rs_thresh(impl, port);
   if (!rs || video_trs_rl_plain(s)) return;
-  if (idle_tsc) mt_txq_reclaim(s->queue[s_port]);
+  if (idle_tsc && !(s->tx_flushing & (1 << s_port))) mt_txq_reclaim(s->queue[s_port]);
   uint64_t batch_ns = s->trs_reclaim_batch_ns[s_port];
   if (!batch_ns) {
     const struct st_tx_video_rl_plan* plan = &s->rl_plan[s_port];
@@ -488,7 +501,7 @@ static uint16_t video_trs_xmit_pads(struct mtl_main_impl* impl,
                                     enum mtl_session_port s_port,
                                     struct rte_mbuf** tx_pkts, uint16_t nb_pkts) {
   if (unlikely(video_trs_link_down(impl, s, s_port, NULL)))
-    return video_trs_link_down_drop(s, tx_pkts, nb_pkts);
+    return video_trs_link_down_drop(s, s_port, tx_pkts, nb_pkts);
   uint16_t tx = video_trs_rl_txq_xmit(impl, s, s_port, tx_pkts, nb_pkts, false);
   if (tx)
     video_trs_rl_queue_add(s, s_port, video_trs_pads_end(s, s_port, tx_pkts, tx),
@@ -505,7 +518,7 @@ static uint16_t video_trs_rl_xmit(struct mtl_main_impl* impl,
   struct video_trs_pkts p;
 
   if (unlikely(video_trs_link_down(impl, s, s_port, NULL)))
-    return video_trs_link_down_drop(s, tx_pkts, nb_pkts);
+    return video_trs_link_down_drop(s, s_port, tx_pkts, nb_pkts);
   video_trs_pkts_prepare(s, s_port, tx_pkts, nb_pkts, &p);
   uint16_t tx = video_trs_rl_txq_xmit(impl, s, s_port, tx_pkts, nb_pkts, true);
   if (!tx) {
@@ -844,7 +857,7 @@ static __rte_noinline uint16_t video_trs_rl_xmit_tail(struct mtl_main_impl* impl
   }
   /* no pads: packet 0 and the pkts behind it go as the NIC took them */
   if (unlikely(video_trs_link_down(impl, s, s_port, NULL)))
-    return video_trs_link_down_drop(s, pkts, nb_pkts);
+    return video_trs_link_down_drop(s, s_port, pkts, nb_pkts);
   uint64_t now = mt_get_tsc(impl);
   long double drained = RTE_MAX(s->trs_rl_drained[s_port], now - plan->bucket_ns);
 
@@ -1793,6 +1806,8 @@ static __rte_always_inline int video_trs_session_visit(
   for (int s_port = 0; s_port < s->ops.num_port; s_port++) {
     if (!s->queue[s_port]) continue;
     if (s->tx_queue_recovery_pending[s_port]) {
+      /* after the mute flush: the recovery flushes the queues of the other ports */
+      if (unlikely(s->tx_flushing)) continue;
       s->tx_queue_recovery_pending[s_port] = false;
       tv_queue_fatal_error(impl, s, s_port);
       if (!s->active) break;

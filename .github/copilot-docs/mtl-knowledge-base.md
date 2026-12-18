@@ -546,7 +546,7 @@ stall of one admin period):
   Why: a stats reader in a loop re-locked before each pass reached its session and kept it off every pass (`St20TxSessionLockStarvation*`)
 - Callbacks run on a scheduler thread, mid-pass, and a writer may hold a session lock while it waits for the tasklets to leave that session.
   Stats get/reset work from any callback, the session's own included, as they take no session lock
-- Everything else is not for callbacks: `*_tx_free()` and `st20p/st22p_tx_free()` return -EBUSY on the session's own scheduler thread (the calling tasklet may still use the session, and the pipeline would free a ctx the transport still calls back into); `update_destination` too, as `tv_init_hdr()` may wait for ARP (`arp_timeout_ms`, 60 s by default) and stall the scheduler;
+- Everything else is not for callbacks: `*_tx_free()` and `st20p/st22p_tx_free()` return -EBUSY on the session's own scheduler thread (the calling tasklet may still use the session, and the pipeline would free a ctx the transport still calls back into); `update_destination` too, as `tv_dst_eth()` may wait for ARP (`arp_timeout_ms`, 60 s by default) and stall the scheduler;
   `*_tx_create()` takes `tx_video_mgr_mutex`, which attach/detach hold across an untimed wait
 - The untimed wait lasts as long as the tasklets are in that one session, as the old lock did: two callback paths on different schedulers that each take the other's session with an internal `tx_video_session_get()` deadlock, as they did under the lock
 - Why: the per-session `trylock`/`unlock` is a locked `xchg` each, and the unlock after `rte_eth_tx_burst()` waits for the descriptor stores and the doorbell; it was ~19% of a saturated scheduler core. An unprotected prototype that dropped both locks went from 6.98 to 7.89 Mpps (+13%); this protocol, 28 1080p59.94 sessions at full clock:
@@ -1701,6 +1701,23 @@ Custom format (RTCP type 204, name "IMTL"):
 The init functions skip a detached port and one that still holds its queue, group or RTCP receiver; a failed update tears down every port, so it holds nothing.
 A detached port has no `rxq`, so its queue meta reads 0, and is charged no packet loss or partial frame; an update first charges the loss the slots deferred (`rv_slots_charge_pending()`), so a port attached again is charged no loss of its detached time, except in the frame in progress at the attach, as at a session create. st40 RX: `-ENOTSUP`.
 The redundant error guards of video and audio leave a detached port out, and an update that detaches a port starts every count again, so the frames a lagging leg has behind are not delivered twice. A lagging leg more than the threshold in frames behind the leg detached still delivers the excess again.
+
+### TX Destination Update and Mute (`*_tx_update_destination`)
+Each call finds the eth header of every port first (`tv_init_eth_hdr()`, `tx_audio_session_init_eth_hdr()`, `tx_ancillary_session_init_eth_hdr()`: the destination MAC, by ARP for a unicast address) and changes the destinations only when it found each one, so a call that fails at one port leaves every destination as it was.
+It looks them up without the session lock (`tv_dst_eth()`, `tx_audio_session_dst_eth()`, `tx_ancillary_session_dst_eth()`), then takes the lock to apply them: the tasklets skip a session whose lock is held, so an ARP wait under it, up to `arp_timeout_s`, would silence both ports.
+An update of an st30 session keeps `st30_seq_id` and `st30_rtp_time`, so the RTP sequence of a port does not break when another port changes; only the attach sets them.
+It also keeps a source port that `MTL_FLAG_RANDOM_SRC_PORT` picked at create, as `tv_update_dst()` does.
+
+Audio TX `mute[port]`: `tx_audio_session_update_mute()` sets `tx_muted` of each muted port under the session lock before the lookups of the call and again as it applies, so a call that fails still mutes and one that unmuted the port meanwhile does not undo it; `tx_audio_session_update_dst()` skips the address and header of a muted port.
+The builder still builds its packets, which `tx_audio_session_tasklet_mute()` frees at their time, so frames keep their cadence and the other port its RTP sequence.
+The unmute frees what the port had queued (`trans_ring`, both inflights), built to the old header, and clears `tx_muted` once the header is set. st40 TX: `-ENOTSUP`.
+
+Video TX `mute[port]` (st20, st22 and their pipelines share `tv_update_mute()` and `tv_update_dst()`): the mute sets `tx_muted` under the session lock, and `video_trs_link_down()` then drops each burst of the port; a link down of a muted port sets no `tx_link_resync`, and its drops do not count in `stat_pkts_link_down_drop`.
+The first mute of a port flushes its NIC ring (`tv_mute_flush()`, see TX Pad Flush) after the lock is released, so the other leg keeps sending; `tx_flushing` keeps every tasklet off that queue until the call takes the lock again (no reclaim, no link change, link resync or drain, no queue recovery), and `dst_mutex` keeps other update calls of the session out, but not their ARP lookups.
+On a direct chain the mute pins `trs_frame_started` under the lock and forgets it, as a link down does, and `tv_mute_flushed()` drops the pins of a port whose ring the flush emptied (`st_tx_video_frames_link_unpin()`); the mute also resets the RTCP retransmit buffer of the port.
+The mute holds each frame in flight with a count on its `sh_cur` (`mute_held`), so no pkt the call frees (RTCP reset, flush, `tv_mute_flushed()`) calls `notify_frame_done` on its thread; the builder drops the holds once no flush runs (`tv_mute_put_frames()`, first in `tv_visit_link()`), as a queue recovery and `tv_uinit()` do first.
+A failed flush (warn, the call returns 0) sets `tx_link_resync` of the port unless its link down was already taken, so the ring it left gets the resync and link drain of an unmuted link down.
+The unmute sets `trs_link_resume_tsc` to at least the builder's `tsc_time_cursor`: the port starts at a packet 0 built after the call, as the session ring holds packets built to the old header.
 
 ### Audio/Ancillary/Fast-Metadata Sessions
 Same lifecycle pattern as video, simplified:

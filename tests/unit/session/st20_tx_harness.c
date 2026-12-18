@@ -38,6 +38,7 @@
 #include "mt_rtcp.h"
 #include "session/st20_tx_harness.h"
 #include "st2110/st_tx_video_session.h"
+#include "st_pipeline_api.h"
 
 /* ── opaque context ───────────────────────────────────────────────────── */
 
@@ -92,6 +93,7 @@ struct ut_txv_ctx {
    * reclaim it for free when the ctx itself is destroyed. */
   struct st22_tx_video_info st22_info;
   struct st_tx_video_session_handle_impl handle;
+  struct st22_tx_video_session_handle_impl handle22;
   struct st20_tx_user_stats control_stats;
   struct st_frame_trans ext_frame;
   bool ext_frame_ready;
@@ -179,8 +181,43 @@ struct ut_txv_ctx {
   bool pipe_flag_down[MTL_SESSION_PORT_MAX];
   uint64_t pipe_accepted[MTL_SESSION_PORT_MAX];
   int64_t pipe_max_late_ns[MTL_SESSION_PORT_MAX];
+  uint32_t pipe_last_dip[MTL_SESSION_PORT_MAX];
+  struct rte_ether_addr pipe_last_dmac[MTL_SESSION_PORT_MAX];
+  uint32_t pipe_expect_dip[MTL_SESSION_PORT_MAX];
+  uint64_t pipe_to_other_dip[MTL_SESSION_PORT_MAX];
+  uint32_t pipe_first_idx[MTL_SESSION_PORT_MAX]; /* of the first pkt since the mark */
+  int pipe_flushes[MTL_SESSION_PORT_MAX];        /* mt_txq_flush() of the live ring */
+  int pipe_null_flushes;
+  struct rte_mbuf* pipe_hidden_pad[MTL_SESSION_PORT_MAX];
+  /* ut_txv_pipe_arp_wait() */
+  uint8_t arp_wait_dip[MTL_IP_ADDR_LEN];
+  uint64_t arp_wait_ns;
+  uint64_t arp_wait_step_ns;
+  bool arp_wait_reply;
+  bool arp_wait_then_set;
+  struct st_tx_dest_info arp_wait_then;
+  /* ut_txv_pipe_flush_wait(): the pipe runs through each flush of a leg */
+  uint64_t flush_wait_ns;
+  uint64_t flush_wait_step_ns;
+  uint8_t flush_link_down; /* legs whose link goes down as a flush starts */
+  uint8_t flush_recovery;  /* legs whose queue recovery a flush start asks for */
+  bool pipe_flushing;
+  int pipe_flushing_leg;
+  int flush_locked;       /* flushes that ran with the session lock held */
+  int flush_unserialized; /* flushes that ran without dst_mutex held */
+  int pipe_flush_touches[MTL_SESSION_PORT_MAX]; /* other NIC calls on it meanwhile */
+  /* ut_txv_pipe_flush_migrates(): the session is out of its slot until a sleep */
+  bool flush_migrates;
+  bool pipe_slot_vacated;
+  int pipe_migration_sleeps;
+  /* ut_txv_pipe_refuse_burst() */
+  bool pipe_refuse[MTL_SESSION_PORT_MAX];
+  int pipe_refused[MTL_SESSION_PORT_MAX];
+  bool pipe_real_visit; /* ut_txv_pipe_run() visits as the transmitter tasklet */
   uint16_t pipe_stale_at_up[MTL_SESSION_PORT_MAX];
   int pipe_done_while_held;
+  bool pipe_in_update; /* in ut_txv_pipe_update_dest_via() */
+  int pipe_done_in_update;
   int pipe_done_while_unsent;
   int pipe_done_while_up_unsent;
   int rtcp_resets[MTL_SESSION_PORT_MAX];
@@ -210,6 +247,9 @@ struct ut_txv_ctx {
   bool pipe_rtp_seen[MTL_SESSION_PORT_MAX];
   uint32_t pipe_last_rtp[MTL_SESSION_PORT_MAX];
   int pipe_rtp_repeats[MTL_SESSION_PORT_MAX];
+  bool pipe_seq_seen[MTL_SESSION_PORT_MAX];
+  uint16_t pipe_last_seq[MTL_SESSION_PORT_MAX];
+  int pipe_seq_breaks[MTL_SESSION_PORT_MAX];
   bool pipe_app_out[UT_TXV_PIPE_FRAMES_MAX]; /* the app handed the frame over */
   int pipe_done_while_built;
   int pipe_done_twice;
@@ -310,6 +350,7 @@ static int ut_txv_notify_frame_done(void* priv, uint16_t frame_idx,
       ctx->rearm_ret = st20_tx_set_ext_frame(&ctx->handle, frame_idx, &ext);
     }
   }
+  if (ctx->pipe_in_update) ctx->pipe_done_in_update++;
   if (ctx->pipe_on) {
     const struct st_tx_video_session_impl* s = &ctx->session;
     const struct st_frame_trans* frame = &s->st20_frames[frame_idx];
@@ -420,11 +461,19 @@ static void ut_txv_note_flush(struct ut_txv_ctx* ctx, int leg) {
 }
 
 static int ut_txv_pipe_leg(struct mt_txq_entry* entry);
+/* a NIC call on the queue of a pipe leg; one on a leg in its flush is a touch */
+static void ut_txv_pipe_touch(struct ut_txv_ctx* ctx, int leg) {
+  if (ctx->pipe_flushing && leg == ctx->pipe_flushing_leg) ctx->pipe_flush_touches[leg]++;
+}
+
 static int ut_txv_txq_recovery_flush(struct mt_txq_entry* entry, struct rte_mbuf* pad) {
   int pipe_leg = ut_txv_pipe_leg(entry);
   int leg = ut_txv_recovery_leg(entry);
   (void)pad;
-  if (pipe_leg >= 0) return ut_txr_flush(ut_txv_active_burst_ctx->pipe_ring[pipe_leg]);
+  if (pipe_leg >= 0) {
+    ut_txv_pipe_touch(ut_txv_active_burst_ctx, pipe_leg);
+    return ut_txr_flush(ut_txv_active_burst_ctx->pipe_ring[pipe_leg]);
+  }
   if (leg < 0) return 0;
   ut_txv_note_flush(ut_txv_recovery_ctx, leg);
   ut_txv_recovery_ctx->recovery_flushes[leg]++;
@@ -434,11 +483,49 @@ static int ut_txv_txq_recovery_flush(struct mt_txq_entry* entry, struct rte_mbuf
 /* ut_txv_pipe_stop_last_pkt_unsent(): its queues hold the pkts the legs kept */
 static struct ut_txv_ctx* ut_txv_stop_ctx;
 
+static void ut_txv_pipe_flag(struct ut_txv_ctx* ctx, int leg, bool up);
+
+/* ut_txv_pipe_flush_wait(): the flush of leg takes its time, through which the pipe runs
+ * on; it notes the locks held, and what a flush start asks for comes first */
+static void ut_txv_pipe_flush_through(struct ut_txv_ctx* ctx, int leg) {
+  struct st_tx_video_session_impl* s = &ctx->session;
+
+  if (rte_spinlock_is_locked(&ctx->mgr.mutex[s->idx])) ctx->flush_locked++;
+  if (pthread_mutex_trylock(&s->dst_mutex) == 0) {
+    ctx->flush_unserialized++;
+    pthread_mutex_unlock(&s->dst_mutex);
+  }
+  for (int i = 0; i < s->ops.num_port; i++) {
+    if (ctx->flush_link_down & (1 << i)) ut_txv_pipe_flag(ctx, i, false);
+    if (ctx->flush_recovery & (1 << i)) s->tx_queue_recovery_pending[i] = true;
+  }
+  ctx->pipe_flushing = true;
+  ctx->pipe_flushing_leg = leg;
+  ctx->pipe_in_update = false; /* the pipe runs as the tasklets */
+  ut_txv_pipe_run(ctx, ctx->flush_wait_ns, ctx->flush_wait_step_ns);
+  ctx->pipe_in_update = true;
+  ctx->pipe_flushing = false;
+  ut_txv_active_burst_ctx = ctx;
+}
+
 /* the flush that falls back to the per-pad loop */
 static int ut_txv_txq_flush(struct mt_txq_entry* entry, struct rte_mbuf* pad) {
   int leg = ut_txv_recovery_leg(entry);
   struct ut_txv_ctx* stop = ut_txv_stop_ctx;
-  (void)pad;
+  int pipe_leg = stop ? -1 : ut_txv_pipe_leg(entry);
+  if (pipe_leg >= 0) {
+    struct ut_txv_ctx* ctx = ut_txv_active_burst_ctx;
+    /* mt_txq_flush() reads both */
+    if (!entry || !pad) return -(++ctx->pipe_null_flushes);
+    ctx->pipe_flushes[pipe_leg]++;
+    if (ctx->flush_wait_ns) ut_txv_pipe_flush_through(ctx, pipe_leg);
+    if (ctx->flush_migrates) {
+      ctx->flush_migrates = false;
+      ctx->mgr.sessions[ctx->session.idx] = NULL;
+      ctx->pipe_slot_vacated = true;
+    }
+    return ut_txr_flush(ctx->pipe_ring[pipe_leg]);
+  }
   if (leg >= 0) ut_txv_recovery_ctx->recovery_fallback_flushes[leg]++;
   for (int i = 0; stop && i < MTL_SESSION_PORT_MAX; i++) {
     if (entry != &stop->pipe_queue[i]) continue;
@@ -462,6 +549,7 @@ static int ut_txv_txq_done_cleanup(struct mt_txq_entry* entry) {
   if (pipe_leg >= 0) {
     struct ut_txv_ctx* ctx = ut_txv_active_burst_ctx;
     ctx->pipe_done_cleanups[pipe_leg]++;
+    ut_txv_pipe_touch(ctx, pipe_leg);
     if (ctx->pipe_case.cleanup_enotsup) return -ENOTSUP;
     return ut_txr_done_cleanup(ctx->pipe_ring[pipe_leg], 0, ctx->mock_tsc_ns);
   }
@@ -472,7 +560,10 @@ static int ut_txv_txq_done_cleanup(struct mt_txq_entry* entry) {
 
 static int ut_txv_txq_fatal_error(struct mt_txq_entry* entry) {
   int pipe_leg = ut_txv_pipe_leg(entry);
-  if (pipe_leg >= 0) ut_txv_active_burst_ctx->pipe_queue_fatal[pipe_leg]++;
+  if (pipe_leg >= 0) {
+    ut_txv_active_burst_ctx->pipe_queue_fatal[pipe_leg]++;
+    ut_txv_pipe_touch(ut_txv_active_burst_ctx, pipe_leg);
+  }
   return 0;
 }
 
@@ -490,6 +581,7 @@ static int ut_txv_txq_reclaim(struct mt_txq_entry* entry) {
   int pipe_leg = ut_txv_pipe_leg(entry);
   if (pipe_leg >= 0) {
     struct ut_txv_ctx* pipe = ut_txv_active_burst_ctx;
+    ut_txv_pipe_touch(pipe, pipe_leg);
     ut_txr_xmit(pipe->pipe_ring[pipe_leg], NULL, 0, pipe->mock_tsc_ns);
     return 0;
   }
@@ -549,6 +641,15 @@ static int ut_txv_txq_set_tx_bps(struct mt_txq_entry* entry, uint64_t bytes_per_
 }
 
 static void ut_txv_sleep_us(unsigned int us) {
+  struct ut_txv_ctx* pipe = ut_txv_active_burst_ctx;
+
+  /* the migration of ut_txv_pipe_flush_migrates() ends in the sleep of a retry */
+  if (pipe && pipe->pipe_slot_vacated) {
+    pipe->mgr.sessions[pipe->session.idx] = &pipe->session;
+    pipe->pipe_slot_vacated = false;
+    pipe->pipe_migration_sleeps++;
+    return;
+  }
   ut_txv_advance(ut_txv_train_ctx, (uint64_t)us * NS_PER_US);
   ut_txv_train_ctx->slept_ns += (uint64_t)us * NS_PER_US;
 }
@@ -583,12 +684,19 @@ static void ut_txv_rtcp_tx_free(struct mt_rtcp_tx* tx) {
   ut_res_give(UT_RES_RTCP, tx);
 }
 
-/* ut_txv_set_rtcp_legs(): a leg's fake rtcp_tx is its counter of resets */
+/* ut_txv_set_rtcp_legs(): a leg's fake rtcp_tx is its counter of resets; a reset frees
+ * the pkt ut_txv_pipe_rtcp_keep() kept */
 static int* ut_txv_rtcp_reset_counts;
+static struct st_frame_trans* ut_txv_rtcp_kept[MTL_SESSION_PORT_MAX];
 static void ut_txv_rtcp_tx_buffer_reset(struct mt_rtcp_tx* tx) {
-  for (int i = 0; ut_txv_rtcp_reset_counts && i < MTL_SESSION_PORT_MAX; i++)
-    if (tx == (struct mt_rtcp_tx*)&ut_txv_rtcp_reset_counts[i])
-      ut_txv_rtcp_reset_counts[i]++;
+  for (int i = 0; ut_txv_rtcp_reset_counts && i < MTL_SESSION_PORT_MAX; i++) {
+    if (tx != (struct mt_rtcp_tx*)&ut_txv_rtcp_reset_counts[i]) continue;
+    ut_txv_rtcp_reset_counts[i]++;
+    struct st_frame_trans* frame = ut_txv_rtcp_kept[i];
+    ut_txv_rtcp_kept[i] = NULL;
+    if (frame && !rte_mbuf_ext_refcnt_update(frame->sh_cur, -1))
+      frame->sh_cur->free_cb(frame->addr, frame->sh_cur->fcb_opaque);
+  }
 }
 
 static struct mt_rxq_entry* ut_txv_rxq_get(struct mtl_main_impl* impl, enum mtl_port port,
@@ -688,6 +796,30 @@ static void ut_txv_mbuf_free(struct rte_mbuf* m) {
   rte_pktmbuf_free(m);
 }
 
+/* ut_txv_pipe_arp_wait(): the ARP lookup of one destination takes its time, through
+ * which the pipe runs on */
+static int ut_txv_dst_ip_mac(struct mtl_main_impl* impl, uint8_t dip[MTL_IP_ADDR_LEN],
+                             struct rte_ether_addr* ea, enum mtl_port port,
+                             int timeout_ms) {
+  static const uint8_t mac[RTE_ETHER_ADDR_LEN] = {0x02, 0, 0, 0, 0, 0x01};
+  struct ut_txv_ctx* ctx = ut_txv_active_burst_ctx;
+
+  if (!ctx || !ctx->arp_wait_ns || memcmp(dip, ctx->arp_wait_dip, MTL_IP_ADDR_LEN))
+    return mt_dst_ip_mac(impl, dip, ea, port, timeout_ms);
+  ut_txv_pipe_run(ctx, ctx->arp_wait_ns, ctx->arp_wait_step_ns);
+  /* a call under the session lock would spin on it for good */
+  if (ctx->arp_wait_then_set &&
+      !rte_spinlock_is_locked(&ctx->mgr.mutex[ctx->session.idx])) {
+    ctx->arp_wait_then_set = false;
+    ut_txv_pipe_update_dest(ctx, &ctx->arp_wait_then);
+  }
+  ut_txv_active_burst_ctx = ctx;
+  if (!ctx->arp_wait_reply) return -EIO;
+  memcpy(ea->addr_bytes, mac, RTE_ETHER_ADDR_LEN);
+  return 0;
+}
+
+#define mt_dst_ip_mac ut_txv_dst_ip_mac
 #define mt_rte_zmalloc_socket ut_txv_zmalloc
 #define st_frame_trans_uinit ut_txv_frame_uinit
 #define rte_ring_create ut_txv_ring_create
@@ -777,6 +909,7 @@ static int ut_txv_pool_free(struct rte_mempool* mp) {
 #undef rte_ring_create
 #undef st_frame_trans_uinit
 #undef mt_rte_zmalloc_socket
+#undef mt_dst_ip_mac
 #define mt_txq_burst ut_txv_txq_burst
 static uint16_t ut_txv_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf** tx_pkts,
                                  uint16_t nb_pkts) {
@@ -786,6 +919,11 @@ static uint16_t ut_txv_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf** t
   if (ctx->pipe_on) {
     int leg = entry == &ctx->pipe_queue[MTL_SESSION_PORT_R] ? MTL_SESSION_PORT_R
                                                             : MTL_SESSION_PORT_P;
+    if (ctx->pipe_refuse[leg]) {
+      ctx->pipe_refuse[leg] = false;
+      ctx->pipe_refused[leg]++;
+      return 0;
+    }
     uint64_t done[ST_SESSION_MAX_BULK];
     uint64_t grid_tsc = ctx->mock_tsc_ns - ctx->mock_ptp_ns;
     uint16_t tx = ut_txr_xmit_done(ctx->pipe_ring[leg], tx_pkts,
@@ -793,7 +931,23 @@ static uint16_t ut_txv_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf** t
                                    ctx->mock_tsc_ns, done);
     if (tx < nb_pkts && !ctx->pipe_first_burst_fail)
       ctx->pipe_first_burst_fail = ctx->pipe_step;
+    ut_txv_pipe_touch(ctx, leg);
+    if (tx && !ctx->pipe_accepted[leg])
+      ctx->pipe_first_idx[leg] = st_tx_mbuf_get_idx(tx_pkts[0]);
     for (uint16_t i = 0; i < tx; i++) {
+      ctx->pipe_last_dip[leg] =
+          rte_pktmbuf_mtod(tx_pkts[i], struct st_rfc4175_video_hdr*)->ipv4.dst_addr;
+      ctx->pipe_last_dmac[leg] = *mt_eth_d_addr(
+          &rte_pktmbuf_mtod(tx_pkts[i], struct st_rfc4175_video_hdr*)->eth);
+      if (ctx->pipe_expect_dip[leg] &&
+          ctx->pipe_last_dip[leg] != ctx->pipe_expect_dip[leg])
+        ctx->pipe_to_other_dip[leg]++;
+      uint16_t seq = ntohs(rte_pktmbuf_mtod(tx_pkts[i], struct st_rfc4175_video_hdr*)
+                               ->rtp.base.seq_number);
+      if (ctx->pipe_seq_seen[leg] && seq != (uint16_t)(ctx->pipe_last_seq[leg] + 1))
+        ctx->pipe_seq_breaks[leg]++;
+      ctx->pipe_seq_seen[leg] = true;
+      ctx->pipe_last_seq[leg] = seq;
       if (st_tx_mbuf_get_idx(tx_pkts[i]) == 0) {
         struct st_rfc4175_video_hdr* hdr =
             rte_pktmbuf_mtod(tx_pkts[i], struct st_rfc4175_video_hdr*);
@@ -917,6 +1071,7 @@ int ut_txv_init(void) {
 ut_txv_ctx* ut_txv_create(void) {
   ut_txv_ctx* ctx = calloc(1, sizeof(*ctx));
   if (!ctx) return NULL;
+  pthread_mutex_init(&ctx->session.dst_mutex, NULL); /* as tv_mgr_attach() */
 
   ut_txv_ptp_wait_ret = 0;
   ctx->visit_slice_lines = -1;
@@ -971,6 +1126,7 @@ void ut_txv_destroy(ut_txv_ctx* ctx) {
     ctx->session.mbuf_mempool_hdr[MTL_SESSION_PORT_P] = NULL;
   }
   if (ctx->recovery_owns_pools) tv_mempool_free(&ctx->session);
+  pthread_mutex_destroy(&ctx->session.dst_mutex);
   free(ctx);
 }
 
@@ -2041,6 +2197,16 @@ void ut_txv_set_rtcp_legs(ut_txv_ctx* ctx) {
   ut_txv_rtcp_reset_counts = ctx->rtcp_resets;
   for (int i = 0; i < ctx->session.ops.num_port; i++)
     ctx->session.rtcp_tx[i] = (struct mt_rtcp_tx*)&ctx->rtcp_resets[i];
+}
+
+int ut_txv_pipe_rtcp_keep(ut_txv_ctx* ctx, int leg) {
+  struct st_tx_video_session_impl* s = &ctx->session;
+  struct st_frame_trans* frame = &s->st20_frames[s->st20_frame_idx];
+
+  if (s->tx_no_chain || s->st20_frame_stat != ST21_TX_STAT_SENDING_PKTS) return -EINVAL;
+  rte_mbuf_ext_refcnt_update(frame->sh_cur, 1);
+  ut_txv_rtcp_kept[leg] = frame;
+  return 0;
 }
 
 int ut_txv_rtcp_resets(const ut_txv_ctx* ctx, int leg) {
@@ -3143,7 +3309,9 @@ int ut_txv_update_dst(ut_txv_ctx* ctx, uint16_t udp_src_port, uint16_t created_s
   s->ops.flags |= ST20_TX_FLAG_USER_P_MAC;
   s->ops.udp_src_port[MTL_SESSION_PORT_P] = udp_src_port;
   s->st20_src_port[MTL_SESSION_PORT_P] = created_src_port;
-  if (tv_update_dst(&ctx->impl, s, &dst) < 0) return -1;
+  struct rte_ether_hdr eth[MTL_SESSION_PORT_MAX];
+  if (tv_dst_eth(&ctx->impl, s, &dst, eth) < 0) return -1;
+  tv_update_dst(&ctx->impl, s, &dst, eth);
   *hdr_src_port = ntohs(s->s_hdr[MTL_SESSION_PORT_P].udp.src_port);
   *hdr_dst_port = ntohs(s->s_hdr[MTL_SESSION_PORT_P].udp.dst_port);
   return 0;
@@ -4486,6 +4654,14 @@ int ut_txv_recovery_run_transmitter(ut_txv_ctx* ctx, bool pending_p, bool pendin
   return ctx->recovery_pacing_calls;
 }
 
+int ut_txv_pipe_recover(ut_txv_ctx* ctx, int leg) {
+  ut_txv_active_burst_ctx = ctx;
+  ctx->pipe_recoveries++;
+  int ret = tv_queue_fatal_error(&ctx->impl, &ctx->session, leg);
+  ut_txv_active_burst_ctx = NULL;
+  return ret;
+}
+
 int ut_txv_recover(ut_txv_ctx* ctx, int leg) {
   enum mtl_log_level level = mt_get_log_global_level();
 
@@ -4697,7 +4873,13 @@ void ut_txv_pipe_run(ut_txv_ctx* ctx, uint64_t duration_ns, uint64_t step_ns) {
       ctx->pipe_first_frame_busy = ctx->pipe_step;
       break; /* the builder errs on each later try */
     }
-    for (int i = 0; s->active && i < s->ops.num_port; i++) {
+    if (ctx->pipe_real_visit && s->active) {
+      static struct st_video_transmitter_impl trs; /* read by RL ports only */
+      bool catch_up = false;
+      uint64_t near_tsc = UINT64_MAX;
+      video_trs_session_visit(&ctx->impl, &trs, s, &catch_up, &near_tsc);
+    }
+    for (int i = 0; !ctx->pipe_real_visit && s->active && i < s->ops.num_port; i++) {
       if (s->tx_queue_recovery_pending[i]) {
         s->tx_queue_recovery_pending[i] = false;
         ctx->pipe_recoveries++;
@@ -4744,8 +4926,12 @@ int ut_txv_pipe_teardown(ut_txv_ctx* ctx) {
   struct st_tx_video_session_impl* s = &ctx->session;
   int ret;
 
+  tv_mute_put_frames(s);
   tv_frames_build_drop(s);
   for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) {
+    if (ctx->pipe_hidden_pad[i])
+      s->pad[i][ST20_PKT_TYPE_NORMAL] = ctx->pipe_hidden_pad[i];
+    ctx->pipe_hidden_pad[i] = NULL;
     if (s->ring[i]) {
       ut_ring_drain(s->ring[i]);
       rte_ring_free(s->ring[i]);
@@ -4890,6 +5076,8 @@ void ut_txv_pipe_mark(ut_txv_ctx* ctx) {
   for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) {
     ctx->pipe_accepted[i] = 0;
     ctx->pipe_max_late_ns[i] = INT64_MIN;
+    ctx->pipe_to_other_dip[i] = 0;
+    ctx->pipe_seq_breaks[i] = 0;
   }
 }
 
@@ -4901,12 +5089,234 @@ int64_t ut_txv_pipe_max_late_ns(const ut_txv_ctx* ctx, int leg) {
   return ctx->pipe_max_late_ns[leg];
 }
 
+void ut_txv_pipe_last_dmac(const ut_txv_ctx* ctx, int leg, uint8_t mac[6]) {
+  memcpy(mac, ctx->pipe_last_dmac[leg].addr_bytes, RTE_ETHER_ADDR_LEN);
+}
+
+void ut_txv_pipe_expect_dip(ut_txv_ctx* ctx, int leg, uint32_t dip) {
+  ctx->pipe_expect_dip[leg] = htonl(dip);
+  ctx->pipe_to_other_dip[leg] = 0;
+}
+
+uint64_t ut_txv_pipe_to_other_dip(const ut_txv_ctx* ctx, int leg) {
+  return ctx->pipe_to_other_dip[leg];
+}
+
+st20_tx_handle ut_txv_pipe_handle(ut_txv_ctx* ctx) {
+  struct st_tx_video_session_impl* s = &ctx->session;
+  static const uint8_t sip[MTL_IP_ADDR_LEN] = {192, 168, 0, 1};
+  static const uint8_t netmask[MTL_IP_ADDR_LEN] = {255, 255, 255, 0};
+
+  for (int i = 0; i < s->ops.num_port; i++) {
+    /* the source MAC then comes from inf->k_mac_addr instead of an ethdev */
+    ctx->impl.inf[i].drv_info.flags |= MT_DRV_F_NOT_DPDK_PMD;
+    memcpy(ctx->impl.user_para.sip_addr[i], sip, MTL_IP_ADDR_LEN);
+    memcpy(ctx->impl.user_para.netmask[i], netmask, MTL_IP_ADDR_LEN);
+  }
+  return ut_txv_session_handle(ctx, s);
+}
+
+st22_tx_handle ut_txv_pipe_handle22(ut_txv_ctx* ctx) {
+  ut_txv_pipe_handle(ctx);
+  ctx->handle22.parent = ctx->handle.parent;
+  ctx->handle22.type = MT_ST22_HANDLE_TX_VIDEO;
+  ctx->handle22.impl = ctx->handle.impl;
+  ctx->handle22.sch = ctx->handle.sch;
+  return &ctx->handle22;
+}
+
+int ut_txv_pipe_update_dest_via(ut_txv_ctx* ctx, enum ut_txv_dest_api api, void* handle,
+                                struct st_tx_dest_info* dst) {
+  int ret = -EINVAL;
+
+  ut_txv_active_burst_ctx = ctx;
+  ctx->pipe_in_update = true;
+  switch (api) {
+    case UT_TXV_DEST_ST20:
+      ret = st20_tx_update_destination(ut_txv_pipe_handle(ctx), dst);
+      break;
+    case UT_TXV_DEST_ST22:
+      ret = st22_tx_update_destination(ut_txv_pipe_handle22(ctx), dst);
+      break;
+    case UT_TXV_DEST_ST20P:
+      ret = st20p_tx_update_destination(handle, dst);
+      break;
+    case UT_TXV_DEST_ST22P:
+      ret = st22p_tx_update_destination(handle, dst);
+      break;
+  }
+  ctx->pipe_in_update = false;
+  /* a call that took no sleep in its retry */
+  if (ctx->pipe_slot_vacated) {
+    ctx->mgr.sessions[ctx->session.idx] = &ctx->session;
+    ctx->pipe_slot_vacated = false;
+  }
+  ut_txv_active_burst_ctx = NULL;
+  return ret;
+}
+
+int ut_txv_pipe_update_dest(ut_txv_ctx* ctx, struct st_tx_dest_info* dst) {
+  return ut_txv_pipe_update_dest_via(ctx, UT_TXV_DEST_ST20, NULL, dst);
+}
+
+void ut_txv_pipe_arp_wait(ut_txv_ctx* ctx, const uint8_t dip[MTL_IP_ADDR_LEN],
+                          uint64_t wait_ns, uint64_t step_ns, bool reply) {
+  memcpy(ctx->arp_wait_dip, dip, MTL_IP_ADDR_LEN);
+  ctx->arp_wait_ns = wait_ns;
+  ctx->arp_wait_step_ns = step_ns;
+  ctx->arp_wait_reply = reply;
+}
+
+void ut_txv_pipe_arp_wait_then(ut_txv_ctx* ctx, const struct st_tx_dest_info* then) {
+  ctx->arp_wait_then_set = true;
+  ctx->arp_wait_then = *then;
+}
+
+void ut_txv_pipe_flush_wait(ut_txv_ctx* ctx, uint64_t wait_ns, uint64_t step_ns,
+                            uint8_t link_down, uint8_t recovery) {
+  ctx->flush_wait_ns = wait_ns;
+  ctx->flush_wait_step_ns = step_ns;
+  ctx->flush_link_down = link_down;
+  ctx->flush_recovery = recovery;
+}
+
+int ut_txv_pipe_locked_flushes(const ut_txv_ctx* ctx) {
+  return ctx->flush_locked;
+}
+
+int ut_txv_pipe_unserialized_flushes(const ut_txv_ctx* ctx) {
+  return ctx->flush_unserialized;
+}
+
+int ut_txv_pipe_flush_touches(const ut_txv_ctx* ctx, int leg) {
+  return ctx->pipe_flush_touches[leg];
+}
+
+void ut_txv_pipe_set_real_visit(ut_txv_ctx* ctx, bool real) {
+  ctx->pipe_real_visit = real;
+}
+
+int ut_txv_pipe_queue_fatals(const ut_txv_ctx* ctx, int leg) {
+  return ctx->pipe_queue_fatal[leg];
+}
+
+void ut_txv_pipe_flush_migrates(ut_txv_ctx* ctx) {
+  ctx->flush_migrates = true;
+}
+
+int ut_txv_pipe_migration_sleeps(const ut_txv_ctx* ctx) {
+  return ctx->pipe_migration_sleeps;
+}
+
+void ut_txv_pipe_refuse_burst(ut_txv_ctx* ctx, int leg) {
+  ctx->pipe_refuse[leg] = true;
+}
+
+int ut_txv_pipe_refused_bursts(const ut_txv_ctx* ctx, int leg) {
+  return ctx->pipe_refused[leg];
+}
+
+bool ut_txv_pipe_link_drain(const ut_txv_ctx* ctx) {
+  return ctx->session.tx_link_drain;
+}
+
+uint8_t ut_txv_pipe_link_resync(const ut_txv_ctx* ctx) {
+  return ctx->session.tx_link_resync;
+}
+
+uint64_t ut_txv_pipe_link_resume_tsc(const ut_txv_ctx* ctx, int leg) {
+  return ctx->session.trs_link_resume_tsc[leg];
+}
+
+uint32_t ut_txv_pipe_first_idx(const ut_txv_ctx* ctx, int leg) {
+  return ctx->pipe_first_idx[leg];
+}
+
+uint32_t ut_txv_pipe_last_dip(const ut_txv_ctx* ctx, int leg) {
+  return ntohl(ctx->pipe_last_dip[leg]);
+}
+
+int ut_txv_pipe_seq_breaks(const ut_txv_ctx* ctx, int leg) {
+  return ctx->pipe_seq_breaks[leg];
+}
+
+/* a packet 0 still to leave in the session ring of leg */
+static bool ut_txv_pipe_ring_holds_frame_start(ut_txv_ctx* ctx, int leg) {
+  struct rte_ring* ring = ctx->session.ring[leg];
+  struct rte_mbuf* pkts[ST_TX_VIDEO_SESSIONS_RING_SIZE];
+  unsigned int n = 0;
+  bool found = false;
+
+  while (n < RTE_DIM(pkts) && rte_ring_sc_dequeue(ring, (void**)&pkts[n]) == 0) n++;
+  for (unsigned int i = 0; i < n; i++) {
+    if (!st_tx_mbuf_get_idx(pkts[i]) && st_tx_mbuf_get_tsc(pkts[i]) > ctx->mock_tsc_ns)
+      found = true;
+    rte_ring_sp_enqueue(ring, pkts[i]);
+  }
+  return found;
+}
+
+bool ut_txv_pipe_run_to_queued_frame_start(ut_txv_ctx* ctx, int leg, uint64_t max_ns,
+                                           uint64_t step_ns) {
+  for (uint64_t ran = 0; ran < max_ns; ran += step_ns) {
+    if (ut_txv_pipe_ring_holds_frame_start(ctx, leg)) return true;
+    ut_txv_pipe_run(ctx, step_ns, step_ns);
+  }
+  return false;
+}
+
+int ut_txv_pipe_flushes(const ut_txv_ctx* ctx, int leg) {
+  return ctx->pipe_flushes[leg];
+}
+
+int ut_txv_pipe_null_flushes(const ut_txv_ctx* ctx) {
+  return ctx->pipe_null_flushes;
+}
+
+void ut_txv_pipe_hide(ut_txv_ctx* ctx, int leg, bool queue, bool pad) {
+  struct st_tx_video_session_impl* s = &ctx->session;
+
+  if (queue) s->queue[leg] = NULL;
+  if (pad) {
+    ctx->pipe_hidden_pad[leg] = s->pad[leg][ST20_PKT_TYPE_NORMAL];
+    s->pad[leg][ST20_PKT_TYPE_NORMAL] = NULL;
+  }
+}
+
+int ut_txv_pipe_ring_holds_frames(const ut_txv_ctx* ctx, int leg) {
+  const struct st_tx_video_session_impl* s = &ctx->session;
+  int held = 0;
+
+  for (uint16_t i = 0; i < s->st20_frames_cnt; i++)
+    held +=
+        ut_txr_holds_range(ctx->pipe_ring[leg], s->st20_frames[i].addr, s->st20_fb_size);
+  return held;
+}
+
+int ut_txv_pipe_pinned_frames(const ut_txv_ctx* ctx) {
+  const struct st_tx_video_session_impl* s = &ctx->session;
+  int n = 0;
+
+  for (uint16_t i = 0; i < s->st20_frames_cnt; i++)
+    for (int j = 0; j < ST_FT_SH_INFO_MAX; j++)
+      if (s->st20_frames[i].sh_pins[j]) n++;
+  return n;
+}
+
+uint64_t ut_txv_pipe_link_down_drops(const ut_txv_ctx* ctx) {
+  return ctx->session.stat_pkts_link_down_drop;
+}
+
 bool ut_txv_pipe_direct_chain(const ut_txv_ctx* ctx) {
   return ctx->session.tx_direct_chain;
 }
 
 int ut_txv_pipe_done_while_held(const ut_txv_ctx* ctx) {
   return ctx->pipe_done_while_held;
+}
+
+int ut_txv_pipe_done_in_update(const ut_txv_ctx* ctx) {
+  return ctx->pipe_done_in_update;
 }
 
 int ut_txv_pipe_done_while_unsent(const ut_txv_ctx* ctx) {

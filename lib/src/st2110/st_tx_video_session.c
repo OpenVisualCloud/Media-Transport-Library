@@ -222,14 +222,14 @@ static int tv_init_st22_boxes(struct st_tx_video_session_impl* s) {
   return 0;
 }
 
-/* the destination MAC the user sets or ARP finds, and the port's own */
+/* the eth header of a port to dip: the destination MAC the user sets or ARP finds, and
+ * the port's own */
 static int tv_init_eth_hdr(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
-                           enum mtl_session_port s_port) {
+                           enum mtl_session_port s_port, uint8_t* dip,
+                           struct rte_ether_hdr* eth) {
   int idx = s->idx;
   enum mtl_port port = mt_port_logic2phy(s->port_maps, s_port);
-  struct rte_ether_hdr* eth = &s->s_hdr[s_port].eth;
   struct st20_tx_ops* ops = &s->ops;
-  uint8_t* dip = ops->dip_addr[s_port];
   struct rte_ether_addr* d_addr = mt_eth_d_addr(eth);
   int ret;
 
@@ -313,16 +313,13 @@ static uint32_t tv_init_rtp_hdr(struct st_tx_video_session_impl* s,
   return ssrc;
 }
 
-/* the port's header template, which each pkt copies */
-static int tv_init_hdr(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
-                       enum mtl_session_port s_port) {
+/* the port's header template, which each pkt copies, after its eth header */
+static void tv_init_hdr_ip(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
+                           enum mtl_session_port s_port) {
   int idx = s->idx;
   uint8_t* dip = s->ops.dip_addr[s_port];
   struct rte_ether_addr* d_addr = mt_eth_d_addr(&s->s_hdr[s_port].eth);
-  int ret;
 
-  ret = tv_init_eth_hdr(impl, s, s_port);
-  if (ret < 0) return ret;
   tv_init_ipv4_udp_hdr(impl, s, s_port);
   uint32_t ssrc = tv_init_rtp_hdr(s, s_port);
 
@@ -331,6 +328,15 @@ static int tv_init_hdr(struct mtl_main_impl* impl, struct st_tx_video_session_im
   info("%s(%d), mac: %02hhx:%02hhx:%02hhx:%02hhx:%02hhx:%02hhx, ssrc %u\n", __func__, idx,
        d_addr->addr_bytes[0], d_addr->addr_bytes[1], d_addr->addr_bytes[2],
        d_addr->addr_bytes[3], d_addr->addr_bytes[4], d_addr->addr_bytes[5], ssrc);
+}
+
+/* the port's header template, which each pkt copies */
+static int tv_init_hdr(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
+                       enum mtl_session_port s_port) {
+  int ret =
+      tv_init_eth_hdr(impl, s, s_port, s->ops.dip_addr[s_port], &s->s_hdr[s_port].eth);
+  if (ret < 0) return ret;
+  tv_init_hdr_ip(impl, s, s_port);
   return 0;
 }
 
@@ -1325,6 +1331,7 @@ static int tv_init_pkt(struct mtl_main_impl* impl, struct st_tx_video_session_im
 
 static int tv_uinit(struct st_tx_video_session_impl* s) {
   tv_uinit_rtcp(s);
+  tv_mute_put_frames(s); /* no tasklet may have run since the mute */
   /* software mbufs, then hw, then pools and frames -- ordering rationale is on
    * tv_transmitter_port_state_cleanup() */
   tv_frames_build_drop(s);
@@ -1616,14 +1623,107 @@ int tv_detach(struct st_tx_video_sessions_mgr* mgr, struct st_tx_video_session_i
   return 0;
 }
 
-int tv_update_dst(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
-                  struct st_tx_dest_info* dst) {
-  int ret = -EIO;
+/* the RTCP reset and the flush of a port free pkts on the thread of the call, so the
+ * last one of a frame would hand it back there: a count on each frame in flight defers
+ * that to tv_mute_put_frames() */
+static void tv_mute_hold_frames(struct st_tx_video_session_impl* s) {
+  for (uint16_t i = 0; i < s->st20_frames_cnt; i++) {
+    struct st_frame_trans* frame = &s->st20_frames[i];
+    if (frame->mute_held || !frame->sh_cur || !rte_mbuf_ext_refcnt_read(frame->sh_cur))
+      continue;
+    rte_mbuf_ext_refcnt_update(frame->sh_cur, 1);
+    frame->mute_held = true;
+  }
+  s->tx_mute_held = true;
+}
+
+void tv_mute_put_frames(struct st_tx_video_session_impl* s) {
+  for (uint16_t i = 0; s->st20_frames && i < s->st20_frames_cnt; i++) {
+    struct st_frame_trans* frame = &s->st20_frames[i];
+    if (!frame->mute_held) continue;
+    frame->mute_held = false;
+    struct rte_mbuf_ext_shared_info* sh = frame->sh_cur;
+    if (!rte_mbuf_ext_refcnt_update(sh, -1)) sh->free_cb(frame->addr, sh->fcb_opaque);
+  }
+  s->tx_mute_held = false;
+}
+
+uint8_t tv_update_mute(struct st_tx_video_session_impl* s, struct st_tx_dest_info* dst) {
+  uint8_t flush = 0;
+
+  for (int i = 0; i < s->ops.num_port; i++) {
+    if (!dst->mute[i] || (s->tx_muted & (1 << i))) continue;
+    tv_mute_hold_frames(s);
+    /* the pkts its NIC ring holds pin their frames until the port sends again */
+    if (s->queue[i] && s->pad[i][ST20_PKT_TYPE_NORMAL]) {
+      flush |= 1 << i;
+      /* direct chain: the drops would free the last pkt of the frame the ring holds */
+      if (s->tx_direct_chain) {
+        st_tx_video_frame_link_pin(s->trs_frame_started[i], i);
+        s->trs_frame_started[i] = NULL;
+      }
+    }
+    /* no retransmit of a pkt the port sent before */
+    if (s->rtcp_tx[i]) mt_rtcp_tx_buffer_reset(s->rtcp_tx[i]);
+    info("%s(%d,%d), mute\n", __func__, s->idx, i);
+    s->tx_muted |= 1 << i;
+  }
+  s->tx_flushing |= flush;
+  return flush;
+}
+
+uint8_t tv_mute_flush(struct st_tx_video_session_impl* s, uint8_t flush) {
+  uint8_t emptied = 0;
+
+  for (int i = 0; i < s->ops.num_port; i++) {
+    if (!(flush & (1 << i))) continue;
+    if (mt_txq_flush(s->queue[i], s->pad[i][ST20_PKT_TYPE_NORMAL]) < 0)
+      warn("%s(%d,%d), flush fail, its NIC ring keeps its pkts\n", __func__, s->idx, i);
+    else
+      emptied |= 1 << i;
+  }
+  return emptied;
+}
+
+void tv_mute_flushed(struct st_tx_video_session_impl* s, uint8_t flush, uint8_t emptied) {
+  for (int i = 0; i < s->ops.num_port; i++) {
+    if (!(flush & (1 << i))) continue;
+    if (emptied & (1 << i))
+      st_tx_video_frames_link_unpin(s, i);
+    else if (!s->tx_link[i].down)
+      /* the drain of a link down, which a muted port takes with no resync; a down taken
+       * before the mute had its resync, and none is taken in the flush */
+      s->tx_link_resync |= 1 << i;
+  }
+  s->tx_flushing &= ~flush;
+}
+
+int tv_dst_eth(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
+               struct st_tx_dest_info* dst, struct rte_ether_hdr* eth) {
+  int idx = s->idx, num_port = s->ops.num_port;
+
+  for (int i = 0; i < num_port; i++) {
+    if (dst->mute[i]) continue;
+    int ret = tv_init_eth_hdr(impl, s, i, dst->dip_addr[i], &eth[i]);
+    if (ret < 0) {
+      err("%s(%d), init hdr fail %d\n", __func__, idx, ret);
+      return ret;
+    }
+  }
+
+  return 0;
+}
+
+uint8_t tv_update_dst(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
+                      struct st_tx_dest_info* dst, const struct rte_ether_hdr* eth) {
   int idx = s->idx, num_port = s->ops.num_port;
   struct st20_tx_ops* ops = &s->ops;
+  /* again, as a call between the lookups and this one may have unmuted the port */
+  uint8_t flush = tv_update_mute(s, dst);
 
   /* update ip and port */
   for (int i = 0; i < num_port; i++) {
+    if (dst->mute[i]) continue;
     memcpy(ops->dip_addr[i], dst->dip_addr[i], MTL_IP_ADDR_LEN);
     ops->udp_port[i] = dst->udp_port[i];
     s->st20_dst_port[i] = (ops->udp_port[i]) ? (ops->udp_port[i]) : (10000 + idx * 2);
@@ -1632,14 +1732,18 @@ int tv_update_dst(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s
           (ops->udp_src_port[i]) ? (ops->udp_src_port[i]) : s->st20_dst_port[i];
 
     /* update hdr */
-    ret = tv_init_hdr(impl, s, i);
-    if (ret < 0) {
-      err("%s(%d), init hdr fail %d\n", __func__, idx, ret);
-      return ret;
+    s->s_hdr[i].eth = eth[i];
+    tv_init_hdr_ip(impl, s, i);
+    /* from a packet 0 the builder makes after the call, see video_trs_link_down() */
+    if (s->tx_muted & (1 << i)) {
+      s->trs_link_resume_tsc[i] =
+          RTE_MAX(s->trs_link_resume_tsc[i], (uint64_t)s->pacing.tsc_time_cursor);
+      /* the muted port tried no burst: its hang time starts now */
+      s->last_burst_succ_time_tsc[i] = mt_get_tsc(impl);
     }
+    s->tx_muted &= ~(1 << i);
   }
-
-  return 0;
+  return flush;
 }
 
 static bool tv_link_held(struct st_tx_video_session_impl* s, bool stale) {
@@ -2145,6 +2249,8 @@ int tv_queue_fatal_error(struct mtl_main_impl* impl, struct st_tx_video_session_
     return -EIO;
   }
 
+  /* the holds of a mute first: the recovery may retire the sh_cur they count on */
+  tv_mute_put_frames(s);
   tv_recovery_find_legs(impl, s, s_port, &legs);
   ret = tv_recovery_begin(impl, s, s_port, legs.keep_pins);
   if (ret < 0) return tv_recovery_fail(s, true, ret);

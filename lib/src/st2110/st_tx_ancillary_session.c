@@ -184,24 +184,16 @@ static int tx_ancillary_session_alloc_frames(struct st_tx_ancillary_session_impl
   return 0;
 }
 
-static int tx_ancillary_session_init_hdr(struct mtl_main_impl* impl,
-                                         struct st_tx_ancillary_sessions_mgr* mgr,
-                                         struct st_tx_ancillary_session_impl* s,
-                                         enum mtl_session_port s_port) {
-  MTL_MAY_UNUSED(mgr);
+/* the eth header of a port to dip: the destination MAC the user sets or ARP finds, and
+ * the port's own */
+static int tx_ancillary_session_init_eth_hdr(struct mtl_main_impl* impl,
+                                             struct st_tx_ancillary_session_impl* s,
+                                             enum mtl_session_port s_port, uint8_t* dip,
+                                             struct rte_ether_hdr* eth) {
   int idx = s->idx;
   enum mtl_port port = mt_port_logic2phy(s->port_maps, s_port);
   struct st40_tx_ops* ops = &s->ops;
   int ret;
-  struct st_rfc8331_anc_hdr* hdr = &s->hdr[s_port];
-  struct rte_ether_hdr* eth = &hdr->eth;
-  struct rte_ipv4_hdr* ipv4 = &hdr->ipv4;
-  struct rte_udp_hdr* udp = &hdr->udp;
-  struct st40_rfc8331_rtp_hdr* rtp = &hdr->rtp;
-
-  /* Print rtp_header in both host and network byte order to check endianness */
-  uint8_t* dip = ops->dip_addr[s_port];
-  uint8_t* sip = mt_sip_addr(impl, port);
   struct rte_ether_addr* d_addr = mt_eth_d_addr(eth);
 
   /* ether hdr */
@@ -226,6 +218,25 @@ static int tx_ancillary_session_init_hdr(struct mtl_main_impl* impl,
     return ret;
   }
   eth->ether_type = htons(RTE_ETHER_TYPE_IPV4);
+  return 0;
+}
+
+/* the port's header template, which each pkt copies, after its eth header */
+static void tx_ancillary_session_init_hdr_ip(struct mtl_main_impl* impl,
+                                             struct st_tx_ancillary_session_impl* s,
+                                             enum mtl_session_port s_port) {
+  int idx = s->idx;
+  enum mtl_port port = mt_port_logic2phy(s->port_maps, s_port);
+  struct st40_tx_ops* ops = &s->ops;
+  struct st_rfc8331_anc_hdr* hdr = &s->hdr[s_port];
+  struct rte_ipv4_hdr* ipv4 = &hdr->ipv4;
+  struct rte_udp_hdr* udp = &hdr->udp;
+  struct st40_rfc8331_rtp_hdr* rtp = &hdr->rtp;
+
+  /* Print rtp_header in both host and network byte order to check endianness */
+  uint8_t* dip = ops->dip_addr[s_port];
+  uint8_t* sip = mt_sip_addr(impl, port);
+  struct rte_ether_addr* d_addr = mt_eth_d_addr(&hdr->eth);
 
   /* ipv4 hdr */
   memset(ipv4, 0x0, sizeof(*ipv4));
@@ -267,6 +278,17 @@ static int tx_ancillary_session_init_hdr(struct mtl_main_impl* impl,
   info("%s(%d), mac: %02hhx:%02hhx:%02hhx:%02hhx:%02hhx:%02hhx, ssrc %u\n", __func__, idx,
        d_addr->addr_bytes[0], d_addr->addr_bytes[1], d_addr->addr_bytes[2],
        d_addr->addr_bytes[3], d_addr->addr_bytes[4], d_addr->addr_bytes[5], ssrc);
+}
+
+static int tx_ancillary_session_init_hdr(struct mtl_main_impl* impl,
+                                         struct st_tx_ancillary_sessions_mgr* mgr,
+                                         struct st_tx_ancillary_session_impl* s,
+                                         enum mtl_session_port s_port) {
+  MTL_MAY_UNUSED(mgr);
+  int ret = tx_ancillary_session_init_eth_hdr(impl, s, s_port, s->ops.dip_addr[s_port],
+                                              &s->hdr[s_port].eth);
+  if (ret < 0) return ret;
+  tx_ancillary_session_init_hdr_ip(impl, s, s_port);
   return 0;
 }
 
@@ -1959,11 +1981,30 @@ static int tx_ancillary_session_detach(struct st_tx_ancillary_sessions_mgr* mgr,
   return 0;
 }
 
-static int tx_ancillary_session_update_dst(struct mtl_main_impl* impl,
-                                           struct st_tx_ancillary_sessions_mgr* mgr,
-                                           struct st_tx_ancillary_session_impl* s,
-                                           struct st_tx_dest_info* dest) {
-  int ret = -EIO;
+/* the eth header of each port a call changes, so a call that fails changes no
+ * destination; without the session lock, as ARP may wait arp_timeout_s for a unicast
+ * destination */
+static int tx_ancillary_session_dst_eth(struct mtl_main_impl* impl,
+                                        struct st_tx_ancillary_session_impl* s,
+                                        struct st_tx_dest_info* dest,
+                                        struct rte_ether_hdr* eth) {
+  int idx = s->idx, num_port = s->ops.num_port;
+
+  for (int i = 0; i < num_port; i++) {
+    int ret = tx_ancillary_session_init_eth_hdr(impl, s, i, dest->dip_addr[i], &eth[i]);
+    if (ret < 0) {
+      err("%s(%d), init hdr fail %d\n", __func__, idx, ret);
+      return ret;
+    }
+  }
+
+  return 0;
+}
+
+static void tx_ancillary_session_update_dst(struct mtl_main_impl* impl,
+                                            struct st_tx_ancillary_session_impl* s,
+                                            struct st_tx_dest_info* dest,
+                                            const struct rte_ether_hdr* eth) {
   int idx = s->idx, num_port = s->ops.num_port;
   struct st40_tx_ops* ops = &s->ops;
 
@@ -1976,34 +2017,31 @@ static int tx_ancillary_session_update_dst(struct mtl_main_impl* impl,
         (ops->udp_src_port[i]) ? (ops->udp_src_port[i]) : s->st40_dst_port[i];
 
     /* update hdr */
-    ret = tx_ancillary_session_init_hdr(impl, mgr, s, i);
-    if (ret < 0) {
-      err("%s(%d), init hdr fail %d\n", __func__, idx, ret);
-      return ret;
-    }
+    s->hdr[i].eth = eth[i];
+    tx_ancillary_session_init_hdr_ip(impl, s, i);
   }
-
-  return 0;
 }
 
 static int tx_ancillary_sessions_mgr_update_dst(struct st_tx_ancillary_sessions_mgr* mgr,
                                                 struct st_tx_ancillary_session_impl* s,
                                                 struct st_tx_dest_info* dest) {
   int ret = -EIO, midx = mgr->idx, idx = s->idx;
+  struct rte_ether_hdr eth[MTL_SESSION_PORT_MAX];
+
+  /* the ports send on while ARP waits for a new destination */
+  ret = tx_ancillary_session_dst_eth(mgr->parent, s, dest, eth);
+  if (ret < 0) {
+    err("%s(%d,%d), fail %d\n", __func__, midx, idx, ret);
+    return ret;
+  }
 
   s = tx_ancillary_session_get(mgr, idx); /* get the lock */
   if (!s) {
     err("%s(%d,%d), get session fail\n", __func__, midx, idx);
     return -EIO;
   }
-
-  ret = tx_ancillary_session_update_dst(mgr->parent, mgr, s, dest);
+  tx_ancillary_session_update_dst(mgr->parent, s, dest, eth);
   tx_ancillary_session_put(mgr, idx);
-  if (ret < 0) {
-    err("%s(%d,%d), fail %d\n", __func__, midx, idx, ret);
-    return ret;
-  }
-
   return 0;
 }
 
@@ -2505,6 +2543,10 @@ int st40_tx_update_destination(st40_tx_handle handle, struct st_tx_dest_info* ds
 
   ret = st_tx_dest_info_check(dst, s->ops.num_port);
   if (ret < 0) goto out;
+  if (st_tx_dest_info_mutes(dst, s->ops.num_port)) {
+    ret = -ENOTSUP;
+    goto out;
+  }
 
   ret = tx_ancillary_sessions_mgr_update_dst(&sch->tx_anc_mgr, s, dst);
   if (ret < 0) {

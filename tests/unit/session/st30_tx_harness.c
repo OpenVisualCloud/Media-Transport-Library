@@ -76,6 +76,23 @@ struct ut_txa30_ctx {
   uint16_t pipe_stale_at_up[MTL_SESSION_PORT_MAX];
   uint64_t pipe_last_accept_ns[MTL_SESSION_PORT_MAX];
   uint64_t pipe_min_gap_ns[MTL_SESSION_PORT_MAX];
+  uint32_t pipe_last_dip[MTL_SESSION_PORT_MAX];
+  struct rte_ether_addr pipe_last_dmac[MTL_SESSION_PORT_MAX];
+  uint32_t pipe_expect_dip;
+  uint64_t pipe_to_other_dip[MTL_SESSION_PORT_MAX];
+  /* ut_txa30_pipe_arp_wait() */
+  uint8_t arp_wait_dip[MTL_IP_ADDR_LEN];
+  uint64_t arp_wait_ns;
+  uint64_t arp_wait_step_ns;
+  bool arp_wait_reply;
+  bool arp_wait_then_set;
+  struct st_tx_dest_info arp_wait_then;
+  int arp_waits;
+  int arp_waits_locked;
+  bool pipe_seq_seen[MTL_SESSION_PORT_MAX];
+  uint16_t pipe_last_seq[MTL_SESSION_PORT_MAX];
+  int pipe_seq_breaks[MTL_SESSION_PORT_MAX];
+  struct st_tx_audio_session_handle_impl pipe_handle;
 
   bool attach_probe;
   int attach_txq_calls;
@@ -156,7 +173,11 @@ static uint16_t ut_txa30_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf**
 static struct mt_txq_entry* ut_txa30_txq_get(struct mtl_main_impl* impl,
                                              enum mtl_port port,
                                              struct mt_txq_flow* flow);
+static int ut_txa30_dst_ip_mac(struct mtl_main_impl* impl, uint8_t dip[MTL_IP_ADDR_LEN],
+                               struct rte_ether_addr* ea, enum mtl_port port,
+                               int timeout_ms);
 
+#define mt_dst_ip_mac ut_txa30_dst_ip_mac
 #define mt_get_tsc ut_txa30_tsc_time_fn
 #define mt_txq_get ut_txa30_txq_get
 #define mt_txq_burst ut_txa30_txq_burst
@@ -175,6 +196,34 @@ static struct mt_txq_entry* ut_txa30_txq_get(struct mtl_main_impl* impl,
 #undef mt_txq_burst
 #undef mt_txq_get
 #undef mt_get_tsc
+#undef mt_dst_ip_mac
+
+/* ut_txa30_pipe_arp_wait(): the ARP lookup of one destination takes its time, through
+ * which the pipe runs on */
+static int ut_txa30_dst_ip_mac(struct mtl_main_impl* impl, uint8_t dip[MTL_IP_ADDR_LEN],
+                               struct rte_ether_addr* ea, enum mtl_port port,
+                               int timeout_ms) {
+  static const uint8_t mac[RTE_ETHER_ADDR_LEN] = {0x02, 0, 0, 0, 0, 0x01};
+  struct ut_txa30_ctx* ctx = ut_txa30_active_ctx;
+
+  if (!ctx || !ctx->arp_wait_ns || memcmp(dip, ctx->arp_wait_dip, MTL_IP_ADDR_LEN))
+    return mt_dst_ip_mac(impl, dip, ea, port, timeout_ms);
+  /* the lock st30_tx_update_destination() takes, which the pipe tasklet does not */
+  rte_spinlock_t* lock =
+      &mt_sch_instance(&ctx->impl, 0)->tx_a_mgr.mutex[ctx->session.idx];
+  ctx->arp_waits++;
+  if (rte_spinlock_is_locked(lock)) ctx->arp_waits_locked++;
+  ut_txa30_pipe_run(ctx, ctx->arp_wait_ns, ctx->arp_wait_step_ns);
+  /* a call under the session lock would spin on it for good */
+  if (ctx->arp_wait_then_set && !rte_spinlock_is_locked(lock)) {
+    ctx->arp_wait_then_set = false;
+    ut_txa30_pipe_update_dest(ctx, &ctx->arp_wait_then);
+  }
+  ut_txa30_active_ctx = ctx;
+  if (!ctx->arp_wait_reply) return -EIO;
+  memcpy(ea->addr_bytes, mac, RTE_ETHER_ADDR_LEN);
+  return 0;
+}
 
 static struct mt_txq_entry* ut_txa30_txq_get(struct mtl_main_impl* impl,
                                              enum mtl_port port,
@@ -186,6 +235,30 @@ static struct mt_txq_entry* ut_txa30_txq_get(struct mtl_main_impl* impl,
     return NULL;
   }
   return mt_txq_get(impl, port, flow);
+}
+
+/* the destination and RTP sequence of a session pkt: one mbuf, or the header one chained
+ * to the RTP one */
+static void ut_txa30_pipe_record(struct ut_txa30_ctx* ctx, size_t leg,
+                                 struct rte_mbuf* m) {
+  struct st_rfc3550_rtp_hdr* rtp = NULL;
+
+  if (m->data_len < sizeof(struct mt_udp_hdr)) return;
+  ctx->pipe_last_dip[leg] = rte_pktmbuf_mtod(m, struct mt_udp_hdr*)->ipv4.dst_addr;
+  ctx->pipe_last_dmac[leg] =
+      *mt_eth_d_addr(&rte_pktmbuf_mtod(m, struct mt_udp_hdr*)->eth);
+  if (ntohl(ctx->pipe_last_dip[leg]) != ctx->pipe_expect_dip)
+    ctx->pipe_to_other_dip[leg]++;
+  if (m->data_len >= sizeof(struct st_rfc3550_audio_hdr))
+    rtp = &rte_pktmbuf_mtod(m, struct st_rfc3550_audio_hdr*)->rtp;
+  else if (m->next)
+    rtp = rte_pktmbuf_mtod(m->next, struct st_rfc3550_rtp_hdr*);
+  if (!rtp) return;
+  uint16_t seq = ntohs(rtp->seq_number);
+  if (ctx->pipe_seq_seen[leg] && seq != (uint16_t)(ctx->pipe_last_seq[leg] + 1))
+    ctx->pipe_seq_breaks[leg]++;
+  ctx->pipe_seq_seen[leg] = true;
+  ctx->pipe_last_seq[leg] = seq;
 }
 
 static uint16_t ut_txa30_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf** tx_pkts,
@@ -208,6 +281,7 @@ static uint16_t ut_txa30_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf**
       ctx->pipe_min_gap_ns[leg] = RTE_MIN(
           ctx->pipe_min_gap_ns[leg], ctx->mock_tsc_ns - ctx->pipe_last_accept_ns[leg]);
     ctx->pipe_last_accept_ns[leg] = ctx->mock_tsc_ns;
+    ut_txa30_pipe_record(ctx, leg, tx_pkts[i]);
   }
   ctx->pipe_accepted[leg] += tx;
   return tx;
@@ -753,6 +827,7 @@ void ut_txa30_pipe_mark(ut_txa30_ctx* ctx) {
     ctx->pipe_max_late_ns[i] = INT64_MIN;
     ctx->pipe_last_accept_ns[i] = 0;
     ctx->pipe_min_gap_ns[i] = UINT64_MAX;
+    ctx->pipe_to_other_dip[i] = 0;
   }
 }
 
@@ -766,6 +841,106 @@ uint64_t ut_txa30_pipe_accepted(const ut_txa30_ctx* ctx, int leg) {
 
 int64_t ut_txa30_pipe_max_late_ns(const ut_txa30_ctx* ctx, int leg) {
   return ctx->pipe_max_late_ns[leg];
+}
+
+void ut_txa30_pipe_last_dmac(const ut_txa30_ctx* ctx, int leg, uint8_t mac[6]) {
+  memcpy(mac, ctx->pipe_last_dmac[leg].addr_bytes, RTE_ETHER_ADDR_LEN);
+}
+
+void ut_txa30_pipe_expect_dip(ut_txa30_ctx* ctx, uint32_t dip) {
+  ctx->pipe_expect_dip = dip;
+}
+
+uint64_t ut_txa30_pipe_to_other_dip(const ut_txa30_ctx* ctx, int leg) {
+  return ctx->pipe_to_other_dip[leg];
+}
+
+uint32_t ut_txa30_pipe_last_dip(const ut_txa30_ctx* ctx, int leg) {
+  return ntohl(ctx->pipe_last_dip[leg]);
+}
+
+int ut_txa30_pipe_seq_breaks(const ut_txa30_ctx* ctx, int leg) {
+  return ctx->pipe_seq_breaks[leg];
+}
+
+uint32_t ut_txa30_pipe_rtp_timestamp(ut_txa30_ctx* ctx, uint32_t app_tmstamp) {
+  struct st_tx_audio_session_impl* s = &ctx->session;
+  struct rte_mbuf* pkt = rte_pktmbuf_alloc(s->mbuf_mempool_hdr[MTL_SESSION_PORT_P]);
+  uint32_t tmstamp = 0;
+
+  if (!pkt) return 0;
+  char* data = rte_pktmbuf_append(
+      pkt, sizeof(struct mt_udp_hdr) + sizeof(struct st_rfc3550_rtp_hdr));
+  if (data) {
+    struct st_rfc3550_rtp_hdr* rtp =
+        (struct st_rfc3550_rtp_hdr*)(data + sizeof(struct mt_udp_hdr));
+    memset(rtp, 0, sizeof(*rtp));
+    rtp->tmstamp = htonl(app_tmstamp);
+    tx_audio_session_rtp_update_packet(s, pkt);
+    tmstamp = ntohl(rtp->tmstamp);
+  }
+  rte_pktmbuf_free(pkt);
+  return tmstamp;
+}
+
+st30_tx_handle ut_txa30_pipe_handle(ut_txa30_ctx* ctx) {
+  struct mtl_sch_impl* sch = mt_sch_instance(&ctx->impl, 0);
+  static const uint8_t sip[MTL_IP_ADDR_LEN] = {192, 168, 0, 1};
+  static const uint8_t netmask[MTL_IP_ADDR_LEN] = {255, 255, 255, 0};
+
+  sch->tx_a_mgr.parent = &ctx->impl;
+  rte_spinlock_init(&sch->tx_a_mgr.mutex[ctx->session.idx]);
+  sch->tx_a_mgr.sessions[ctx->session.idx] = &ctx->session;
+  for (int i = 0; i < ctx->session.ops.num_port; i++) {
+    /* the source MAC then comes from inf->k_mac_addr instead of an ethdev */
+    ctx->impl.inf[i].drv_info.flags |= MT_DRV_F_NOT_DPDK_PMD;
+    memcpy(ctx->impl.user_para.sip_addr[i], sip, MTL_IP_ADDR_LEN);
+    memcpy(ctx->impl.user_para.netmask[i], netmask, MTL_IP_ADDR_LEN);
+  }
+  ctx->pipe_handle.parent = &ctx->impl;
+  ctx->pipe_handle.type = MT_HANDLE_TX_AUDIO;
+  ctx->pipe_handle.sch = sch;
+  ctx->pipe_handle.impl = &ctx->session;
+  return &ctx->pipe_handle;
+}
+
+uint64_t ut_txa30_port_pkts(const ut_txa30_ctx* ctx, int port) {
+  return ctx->session.port_user_stats.common.port[port].packets;
+}
+
+int ut_txa30_pipe_update_dest(ut_txa30_ctx* ctx, struct st_tx_dest_info* dst) {
+  st30_tx_handle handle = ut_txa30_pipe_handle(ctx);
+
+  ut_txa30_active_ctx = ctx;
+  int ret = st30_tx_update_destination(handle, dst);
+  ut_txa30_active_ctx = NULL;
+  return ret;
+}
+
+void ut_txa30_pipe_arp_wait(ut_txa30_ctx* ctx, const uint8_t dip[MTL_IP_ADDR_LEN],
+                            uint64_t wait_ns, uint64_t step_ns, bool reply) {
+  memcpy(ctx->arp_wait_dip, dip, MTL_IP_ADDR_LEN);
+  ctx->arp_wait_ns = wait_ns;
+  ctx->arp_wait_step_ns = step_ns;
+  ctx->arp_wait_reply = reply;
+}
+
+void ut_txa30_pipe_arp_wait_then(ut_txa30_ctx* ctx, const struct st_tx_dest_info* then) {
+  ctx->arp_wait_then_set = true;
+  ctx->arp_wait_then = *then;
+}
+
+int ut_txa30_pipe_arp_waits(const ut_txa30_ctx* ctx, bool locked) {
+  return locked ? ctx->arp_waits_locked : ctx->arp_waits;
+}
+
+int ut_txa30_pipe_update_dest_st30p(ut_txa30_ctx* ctx, st30p_tx_handle pipe,
+                                    struct st_tx_dest_info* dst) {
+  ut_txa30_pipe_handle(ctx);
+  ut_txa30_active_ctx = ctx;
+  int ret = st30p_tx_update_destination(pipe, dst);
+  ut_txa30_active_ctx = NULL;
+  return ret;
 }
 
 uint16_t ut_txa30_pipe_stale_at_up(const ut_txa30_ctx* ctx, int leg) {
@@ -959,4 +1134,32 @@ int ut_txa30_ops_check_dest(const struct st_tx_dest_info* dst) {
   ops.get_next_frame = ut_txa30_get_next_frame;
   ops.payload_type = 111;
   return tx_audio_ops_check(&ops);
+}
+
+void ut_txa30_set_random_src_port(ut_txa30_ctx* ctx, bool enable) {
+  if (enable)
+    ctx->impl.user_para.flags |= MTL_FLAG_RANDOM_SRC_PORT;
+  else
+    ctx->impl.user_para.flags &= ~MTL_FLAG_RANDOM_SRC_PORT;
+}
+
+int ut_txa30_update_dst(ut_txa30_ctx* ctx, uint16_t udp_src_port,
+                        uint16_t created_src_port, uint16_t new_udp_port,
+                        uint16_t* hdr_src_port, uint16_t* hdr_dst_port) {
+  struct st_tx_audio_session_impl* s = &ctx->session;
+  struct st_tx_dest_info dst = {.dip_addr[MTL_SESSION_PORT_P] = {239, 0, 0, 1},
+                                .udp_port[MTL_SESSION_PORT_P] = new_udp_port};
+
+  /* the source MAC then comes from inf->k_mac_addr instead of an ethdev */
+  ctx->impl.inf[MTL_PORT_P].drv_info.flags |= MT_DRV_F_NOT_DPDK_PMD;
+  s->ops.num_port = 1;
+  s->ops.flags |= ST30_TX_FLAG_USER_P_MAC;
+  s->ops.udp_src_port[MTL_SESSION_PORT_P] = udp_src_port;
+  s->st30_src_port[MTL_SESSION_PORT_P] = created_src_port;
+  struct rte_ether_hdr eth[MTL_SESSION_PORT_MAX];
+  if (tx_audio_session_dst_eth(&ctx->impl, s, &dst, eth) < 0) return -1;
+  tx_audio_session_update_dst(&ctx->impl, s, &dst, eth);
+  *hdr_src_port = ntohs(s->hdr[MTL_SESSION_PORT_P].udp.src_port);
+  *hdr_dst_port = ntohs(s->hdr[MTL_SESSION_PORT_P].udp.dst_port);
+  return 0;
 }

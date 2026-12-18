@@ -251,7 +251,9 @@ static bool tv_frames_reclaim_poll(struct st_tx_video_session_impl* s, uint64_t 
   /* a gap past half of hang is the scheduler stalling, not the queue: restart the wait */
   if (now - reclaim->last_tsc > tv_reclaim_hang_ns(s) / 2) reclaim->wait_tsc = now;
   reclaim->last_tsc = now;
-  for (int p = 0; p < s->ops.num_port; p++) mt_txq_reclaim(s->queue[p]);
+  for (int p = 0; p < s->ops.num_port; p++)
+    if (!(s->tx_flushing & (1 << p)))
+      mt_txq_reclaim(s->queue[p]); /* see tv_mute_flush() */
   return true;
 }
 
@@ -2116,11 +2118,13 @@ static int tv_poll_vsync(struct mtl_main_impl* impl, struct st_tx_video_session_
   return 0;
 }
 
-/* resyncs or drains the session's legs after a link change */
+/* hands back the frames a mute held, then resyncs or drains the session's legs after a
+ * link change, once no mute flush runs: both touch the queue of each leg */
 static __rte_always_inline void tv_visit_link(struct mtl_main_impl* impl,
                                               struct st_tx_video_session_impl* s) {
-  if (unlikely(s->tx_link_resync)) tv_link_resync(impl, s);
-  if (unlikely(s->tx_link_drain)) tv_link_drain(impl, s);
+  if (unlikely(s->tx_mute_held) && !s->tx_flushing) tv_mute_put_frames(s);
+  if (unlikely(s->tx_link_resync) && !s->tx_flushing) tv_link_resync(impl, s);
+  if (unlikely(s->tx_link_drain) && !s->tx_flushing) tv_link_drain(impl, s);
 }
 
 static inline void tv_visit_features(struct mtl_main_impl* impl,
