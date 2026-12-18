@@ -41,3 +41,17 @@
 | libatomic                       | [libatomic](https://gcc.gnu.org/git/?p=gcc.git)                              | GNU Public License V2                         |
 | python3                         | [CPython](https://github.com/python/cpython)                                 | PSF                                           |
 | pip                             | [pip](https://github.com/pypa/pip)                                           | MIT                                           |
+| nmos-cpp (NMOS)                 | [nmos-cpp](https://github.com/sony/nmos-cpp)                                 | Apache-2.0                                    |
+| AMWA NMOS JSON schemas (NMOS)   | [AMWA-TV](https://github.com/AMWA-TV), as copied by nmos-cpp                 | Apache-2.0                                    |
+| cpprestsdk (NMOS)               | [C++ REST SDK (cpprest-lts)](https://github.com/cpprest-lts/cpprestsdk)      | MIT; SafeInt3.hpp: MS-PL                      |
+| WebSocket++ (NMOS)              | [WebSocket++ (cpprest-lts)](https://github.com/cpprest-lts/websocketpp)      | BSD-3-Clause; parts MIT and Zlib              |
+| Boost (NMOS)                    | [Boost](https://www.boost.org/)                                              | BSL-1.0; rational.hpp: own notice             |
+| dns_sd.h (NMOS)                 | [Avahi](https://github.com/avahi/avahi), the DNS-SD API header of Apple      | BSD-3-Clause                                  |
+| libdns_sd (NMOS)                | [Avahi](https://github.com/avahi/avahi)                                      | LGPL-2.1-or-later                             |
+| nlohmann/json (NMOS)            | [JSON for Modern C++](https://github.com/nlohmann/json)                      | MIT                                           |
+| json-schema-validator (NMOS)    | [json-schema-validator](https://github.com/pboettch/json-schema-validator)   | MIT                                           |
+| jwt-cpp (NMOS)                  | [jwt-cpp](https://github.com/Thalhammer/jwt-cpp)                             | MIT                                           |
+
+The components marked (NMOS) are those of the NMOS component (`ecosystem/nmos`).
+[ecosystem/nmos/third-party-programs.txt](ecosystem/nmos/third-party-programs.txt) has their notices and license texts.
+nmos-cpp and cpprestsdk are built with changes made by Intel, from the patches in `patches/nmos-cpp` and `patches/cpprestsdk`.

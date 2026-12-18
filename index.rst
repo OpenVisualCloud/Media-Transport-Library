@@ -130,6 +130,7 @@ Ecosystem
    plugins/st22_avcodec/README.md
    OBS Studio <ecosystem/obs_mtl/README.md>
    MTL with MXL <ecosystem/MTL_with_MXL/README.md>
+   NMOS Node <ecosystem/nmos/README.md>
 
 Development and Testing
 ------------------------
