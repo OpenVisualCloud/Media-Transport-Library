@@ -32,6 +32,7 @@
 #include <unistd.h>
 
 #include "mt_ptp_shared_memory.h"
+#include "page_file.h"
 #include "phc_tracker.h"
 
 _Static_assert(sizeof(struct mt_ptp_shared_memory_page) == 96, "the page of the reader");
@@ -263,14 +264,9 @@ static void page_write(struct vm_slot* s, struct mt_ptp_shared_memory_page* src)
 static int open_page(struct vm_slot* s) {
   snprintf(s->page_path, sizeof(s->page_path), "/dev/shm/mtl-ptp-vm%u", s->vmid);
   /* only root (QEMU of Proxmox) may write the time of the VM */
-  int fd = open(s->page_path, O_RDWR | O_CREAT, 0600);
+  int fd = page_file_open(s->page_path, PAGE_FILE_SIZE, geteuid());
   if (fd < 0) {
     fprintf(stderr, "Cannot open %s: %s\n", s->page_path, strerror(errno));
-    return -1;
-  }
-  if (ftruncate(fd, (off_t)PAGE_FILE_SIZE) != 0) {
-    fprintf(stderr, "ftruncate %s failed: %s\n", s->page_path, strerror(errno));
-    close(fd);
     return -1;
   }
   void* mem = mmap(NULL, PAGE_FILE_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
