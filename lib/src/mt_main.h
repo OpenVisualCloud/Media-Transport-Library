@@ -1248,6 +1248,9 @@ struct mtl_main_impl {
 
   /* ptp context */
   struct mt_ptp_impl* ptp[MTL_PORT_MAX];
+  /* MTL_FLAG_PTP_SHARED_MEMORY: one map of the ivshmem device for all ports */
+  struct mt_ptp_shared_memory_ctx* ptp_shared_memory;
+  int ptp_shared_memory_refs;
   uint64_t ptp_usync;
   uint64_t ptp_usync_tsc;
   /* arp context */
