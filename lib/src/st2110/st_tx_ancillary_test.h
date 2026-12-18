@@ -114,7 +114,8 @@ static inline bool tx_ancillary_test_frame_active(
   } while (0)
 
 /**
- * Reset test state when a frame build is aborted.
+ * Reset test state when a frame build is aborted, and before the empty packet of
+ * ST 2110-40 §5.5.
  */
 #define TX_ANC_TEST_RESET_STATE(_s)   \
   do {                                \

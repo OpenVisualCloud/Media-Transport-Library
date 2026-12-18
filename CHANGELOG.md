@@ -1,5 +1,6 @@
 # Changelog
 
+* st40 TX: an RFC 8331 frame that fails to build, such as an ANC packet of more than 255 user data words, now ends with a packet of ANC_Count 0 and the marker in its own epoch, as SMPTE ST 2110-40 §5.5 asks
 * DPDK: 26.07 patch 0019: stopping a TSN-paced ice port that does not own the device's shared PHC timer, as a second PF beside a first on the kernel ice driver, no longer stops that timer for the other PFs and the kernel; rebuild DPDK (26.07.98_mtl_)
 * dev: only auto `pacing` falls back to tsc; an explicit way MTL cannot pace fails `mtl_init` or the session create: shared TX queues with a way but tsc, ptp with neither `MTL_FLAG_PTP_ENABLE` nor `ptp_get_time_fn` or with `MTL_FLAG_PTP_SOURCE_TSC`, tsn without HW timesync or a TX queue on any port, rl on st22 frames, after a failed queue rate or training (SD on a VF), audio rl at 2 ms or more
 * dev: with TSN pacing, a port with no `tx_queues_cnt`, in an instance without the deprecated `tx_sessions_cnt_max`, paces with tsc from the start, so it arms no launch time, needs no PTP and gets a tsc port's TX ring; an RX-only VF, which failed `mtl_init` with -EINVAL, can sit beside a TSN TX PF; a video TX session on such a port, as on a padded iavf queue, fails to create instead of pacing tsc
@@ -37,6 +38,9 @@
 * nicctl.sh: give each VF of an ice PF a 512-entry RSS LUT, so that it can have more than 16 queue pairs; `vf_rss_lut` does so for existing VFs
 * dev: warn when a port gets fewer queues than it asks for
 * st40: carry SMPTE ST 2110-41 Fast Metadata as an opt-in ST40 mode (`ST40_TX_FLAG_FAST_METADATA`/`ST40_RX_FLAG_FAST_METADATA`); add ABI fields `fmd_dit`/`fmd_k_bit` to `st40_tx_ops`; remove RxTxApp `"fastmetadata"` groups and `--*fmd*` options; share one 180-session scheduler limit between ANC and Fast Metadata (previously 180 each)
+* st40p: add `ST40P_TX_FLAG_FAST_METADATA` and `ST40P_RX_FLAG_FAST_METADATA`; ST40 RX frame level now accepts fast metadata and delivers each data item as its own frame; add ABI fields `fmd_dit`/`fmd_k_bit` to `st40p_tx_ops`, `st40_frame_info` and `st40_rx_frame_meta`
+* GStreamer: add fast metadata to `mtl_st40p_tx` (`tx-fast-metadata`, `tx-fmd-dit`, `tx-fmd-k-bit`) and `mtl_st40p_rx` (`rx-fast-metadata`); `mtl_st40p_rx` with no `payload-type` now receives only payload type 113, or 115 with fast metadata
+* FFmpeg 7.0: add the `mtl_st40p` device for ST 2110-40 ancillary data and ST 2110-41 fast metadata
 * lcore: an lcore ID is the CPU ID again, so processes on different CPUs no longer claim the same lcore: build DPDK with `max_lcores` = build host CPUs (at least 128, at most 1024) or `DPDK_MAX_LCORES` (26.07.92_mtl_) and pass `--remap-lcore-ids` only on a host with more CPUs than `RTE_MAX_LCORE`, MtlManager hands out CPUs up to 1023; do not run MTL 26.09 or earlier on the same host
 
 ## Changelog for 26.09

@@ -140,6 +140,7 @@ Development and Testing
 
    doc/development/coding_standard.md
    doc/development/video_session.md
+   doc/development/st40_tx_session.md
    doc/development/unit_quickstart.md
    doc/development/integration_quickstart.md
    doc/development/acceptance_quickstart.md

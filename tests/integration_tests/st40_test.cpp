@@ -834,6 +834,23 @@ TEST(St40_rx, fmd_create_free_multi) {
                                st40_rx_free>(st40_fmd_rx_ops_init, st40_rx_assert_cnt, 0,
                                              4, 1);
 }
+MTL_MARK(St40_rx, fmd_create_free_frame_level, "st40_rx", "ST40_FMD",
+         "lifecycle,api_contract",
+         "Create and free a frame-level ST 2110-41 fast-metadata RX session.");
+TEST(St40_rx, fmd_create_free_frame_level) {
+  auto ctx = st_test_ctx();
+  tests_context st40;
+  struct st40_rx_ops ops;
+
+  st40.ctx = ctx;
+  st40_fmd_rx_ops_init(&st40, &ops);
+  ops.type = ST40_TYPE_FRAME_LEVEL;
+  ops.notify_frame_ready = [](void*, void*, struct st40_rx_frame_meta*) { return 0; };
+  ops.framebuff_cnt = 2;
+  ops.framebuff_size = 2048;
+  ScopedSt40Rx handle(st40_rx_create(ctx->handle, &ops));
+  EXPECT_TRUE(handle);
+}
 
 static void st40_tx_frame_init(tests_context* st40, st40_tx_handle handle,
                                enum st40_type type, size_t frame_size = 240) {

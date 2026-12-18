@@ -174,6 +174,32 @@ tasks:
         sudo -E env -u BASH_XTRACEFD "{{.TASKFILE_DIR}}/.github/scripts/gtest.sh" "${NIC}" "$@" 2>&1 |
           tee "gtest-results/${NIC}/gtest.log"
 
+  # RxTxAppUnitTest is a part of the RxTxApp project, so it builds with the flags of
+  # RxTxApp against an installed MTL: the libmtl of this checkout, in a prefix of its own.
+  ci:rxtxapp-unit:
+    desc: Install the libmtl of this checkout into build_rxtxapp_unit, then build and run RxTxAppUnitTest of tests/tools/RxTxApp against it
+    cmds:
+      - |
+        set -euo pipefail
+        dir="${PWD}/build_rxtxapp_unit"
+        # The shell of Task stops on an unset variable also in ${VAR:+...}.
+        PKG_CONFIG_PATH=${PKG_CONFIG_PATH:-}
+        # The DPDK of mtl_install.sh sits beside MTL_INSTALL_PREFIX, where build.sh finds it.
+        if [ -n "${MTL_INSTALL_PREFIX:-}" ]; then
+          dpdk_pc=$(find "$(dirname "${MTL_INSTALL_PREFIX}")/dpdk" -name libdpdk.pc -print -quit 2>/dev/null || true)
+          [ -z "${dpdk_pc}" ] || PKG_CONFIG_PATH="$(dirname "${dpdk_pc}")${PKG_CONFIG_PATH:+:${PKG_CONFIG_PATH}}"
+        fi
+        export PKG_CONFIG_PATH
+        # Each part goes inside the MTL build directory, which the .gitignore of meson covers.
+        rm -rf "${dir}"
+        meson setup "${dir}" --prefix="${dir}/install"
+        ninja -C "${dir}" install
+        mtl_pc=$(find "${dir}/install" -name mtl.pc -print -quit)
+        PKG_CONFIG_PATH="$(dirname "${mtl_pc}")${PKG_CONFIG_PATH:+:${PKG_CONFIG_PATH}}"
+        meson setup "${dir}/app" tests/tools/RxTxApp -Denable_unit_tests=true
+        ninja -C "${dir}/app" tests/RxTxAppUnitTest
+        "${dir}/app/tests/RxTxAppUnitTest"
+
   # The nightly SIMD unit job runs on a Xeon: the Cvt cases must run the AVX-512 VBMI2 kernels.
   ci:unit-simd-check:
     desc: Run the Cvt unit cases, and fail unless they report the AVX-512 VBMI2 SIMD level

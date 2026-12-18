@@ -1,9 +1,10 @@
 # Unit Tests
 
-The unit tier tests the library code in one process, with no NIC, no PTP clock, no hugepages and no root. It has two GoogleTest binaries:
+The unit tier tests the library code in one process, with no NIC, no PTP clock, no hugepages and no root. It has three GoogleTest binaries:
 
 - `UnitTest`, from `tests/unit/`. It calls the code of `lib/` directly: the RX and TX sessions, the pipelines, the device layer, the scheduler, PTP, DMA and the format code. It uses real DPDK mbufs from an EAL with no hugepages.
 - `FfmpegPluginUnitTest`, from `ecosystem/ffmpeg_plugin/tests/`. It tests `ecosystem/ffmpeg_plugin/mtl_common.c`, with stubs for MTL and FFmpeg.
+- `RxTxAppUnitTest`, from `tests/tools/RxTxApp/tests/`. It tests the fast metadata mode of RxTxApp, with fakes for the session calls of the library.
 
 [Unit tests: build and run](../development/unit_quickstart.md) tells how to build and run them. The other tiers are in the [test overview](README.md).
 
@@ -56,6 +57,12 @@ Each directory holds the harnesses and the cases of one part of `lib/src/`. The 
 | Total | | 398 | 3078 |
 
 `FfmpegPluginUnitTest` has 54 cases in one suite, `FfmpegMtlCommonTest`, at the time of writing. They test the device and session options, the port and IP checks, the pacing and quality maps, the software clock, and the shared MTL handle of the devices.
+
+`RxTxAppUnitTest` has 39 cases in three suites, `RxTxAppFmd*`, at the time of writing. They test RxTxApp: the json keys, the TX chunking and the RX verdict of an ST 2110-41 fast metadata session.
+The pytest acceptance suite uses this verdict, so a fault in it can hide a fault in the library.
+`tests/tools/RxTxApp/tests/fmd_harness.c` compiles `parse_json.c`, `tx_st40p_app.c`, `rx_st40p_app.c` and `rx_ancillary_app.c` in place, and a `#define` replaces each library call of these files with a fake.
+A static archive holds the RxTxApp sources, with `main` renamed, for the link. The link takes no member of the four files, because the harness defines each of their symbols.
+The app threads run on the test thread. The RxTxApp meson project builds it with `-Denable_unit_tests=true`, with the flags of RxTxApp, against an installed MTL.
 
 ## The harness pattern
 
