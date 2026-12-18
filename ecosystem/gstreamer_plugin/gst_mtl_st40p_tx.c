@@ -793,6 +793,7 @@ static GstFlowReturn gst_mtl_st40p_tx_parse_8331_anc_words(
 
   if (st40p_tx_put_frame(sink->tx_handle, frame_info)) {
     GST_ERROR("Failed to put frame");
+    st40p_tx_put_frame_abort(sink->tx_handle, frame_info);
     return GST_FLOW_ERROR;
   }
 
@@ -925,6 +926,7 @@ static GstFlowReturn gst_mtl_st40p_tx_parse_8331_simple_block(Gst_Mtl_St40p_Tx* 
 
   if (st40p_tx_put_frame(sink->tx_handle, frame_info)) {
     GST_ERROR("Failed to enqueue simplified RFC8331 frame");
+    st40p_tx_put_frame_abort(sink->tx_handle, frame_info);
     return GST_FLOW_ERROR;
   }
 
@@ -994,6 +996,7 @@ static GstFlowReturn gst_mtl_st40p_tx_parse_memory_block(Gst_Mtl_St40p_Tx* sink,
 
     if (st40p_tx_put_frame(sink->tx_handle, frame_info)) {
       GST_ERROR("Failed to put frame");
+      st40p_tx_put_frame_abort(sink->tx_handle, frame_info);
       return GST_FLOW_ERROR;
     }
 
