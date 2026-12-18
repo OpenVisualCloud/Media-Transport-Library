@@ -2512,9 +2512,9 @@ int mt_dev_create(struct mtl_main_impl* impl) {
   struct mt_interface* inf;
   bool allow_port_down;
 
+  /* a port cabled to another port of this host gets no link while that port is stopped */
   for (int i = 0; i < num_ports; i++) {
     inf = mt_if(impl, i);
-    allow_port_down = mt_if_allow_port_down(impl, i);
 
     if (dev_timesync_wanted(inf) && dev_timesync_before_start(inf))
       dev_enable_timesync(inf);
@@ -2525,6 +2525,11 @@ int mt_dev_create(struct mtl_main_impl* impl) {
       goto err_exit;
     }
     if (inf->drv_info.drv_type == MT_DRV_IAVF) mt_flow_reset_cb_register(impl, i);
+  }
+
+  for (int i = 0; i < num_ports; i++) {
+    inf = mt_if(impl, i);
+    allow_port_down = mt_if_allow_port_down(impl, i);
 
     /*
      * Post-start timesync enable for PFs that do not enable before start (and
