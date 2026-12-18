@@ -478,6 +478,7 @@ scripts:
   - script/mtl_nicctl.sh
   - script/mtl_status_report.sh
   - script/mtl_host_setup.sh
+  - script/mtl_win_vm_host.sh
   # The stubs of the old names, which test-scripts.sh runs.
   - script/build_app.sh
   - script/build_dpdk.sh
