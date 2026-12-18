@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright(c) 2026 Intel Corporation
-"""ST 2110-41 fast metadata workflows: bit patterns, large objects, lip sync, failover.
+"""ST 2110-41 fast metadata workflows: bit patterns, large objects, sparse events,
+lip sync, failover.
 
 Each RX gives back the bytes of the file that its TX sends, in order
 (RxTxApp compares each data item with its reference file; FFmpeg and
@@ -18,6 +19,7 @@ import os
 import pytest
 from common.nicctl import InterfaceSetup
 from mtl_engine import ip_pools
+from mtl_engine.csv_report import update_compliance_result
 from mtl_engine.media_files import (
     anc_files,
     audio_files,
@@ -56,6 +58,11 @@ GST_MAX_ITEM = 1436
 MIB = 1024 * 1024
 FPS_FAST = "p120"
 FPS_FAST_HZ = 119.88  # the lowest rate that RX accepts for p120 is 5 % below 120
+# Sparse events: one each 60 frames of p59, 1.001 s. A run of 60 s or more keeps the
+# rate that RxTxApp RX measures, from the first event to the end, within its 5 %.
+EVERY = 60
+SPARSE_TEST_TIME = 60
+KEEPALIVE_NS = 500_000_000  # ST 2110-41:2024 §5.1 (p5)
 
 
 def _make(host, path: str, cmd: str) -> str:
@@ -255,6 +262,79 @@ def test_fast_metadata_large_object(
         assert (
             received and received[0] >= items
         ), f"RX got {received} data items, the object is {items}"
+
+
+@pytest.mark.parametrize("keep_alive", [True, False], ids=["keep_alive", "k1_control"])
+def test_fast_metadata_sparse_events(
+    keep_alive,
+    app_factory,
+    hosts,
+    mtl_path,
+    setup_interfaces: InterfaceSetup,
+    test_time,
+    test_config,
+    media_file,
+    output_files,
+    pcap_capture,
+    request,
+):
+    """One event of 16 bytes each second reaches RX, keep-alive packets between.
+
+    A sender sends a packet at least every 500 ms, also when it has no data
+    item, and an RTP packet with zero items may do it (ST 2110-41:2024 §5.1
+    (p5)). RxTxApp TX sends one item each 60 frames (fastmetadata_frame_every)
+    and sets ST40P_TX_FLAG_FMD_KEEP_ALIVE (fastmetadata_keep_alive). RX gets
+    each event byte exact, with no lost or reordered packet. The capture holds
+    the events and the keep-alive packets, and K1 passes: no gap of 500 ms,
+    also at the end of the capture.
+
+    The control k1_control sends the same events with no keep-alive. Its K1
+    check must fail, and only K1, so the oracle is shown to see the gaps. The
+    capture is its oracle, so with no capture it is skipped.
+    """
+    _, ramdisk = media_file
+    if not keep_alive and not pcap_capture.enabled:
+        pytest.skip("the K1 control needs the capture, its oracle, and none runs")
+    host = list(hosts.values())[0]
+    interfaces = setup_interfaces.get_interfaces_list_single(
+        test_config.get("interface_type", "VF")
+    )
+    path = output_files.register(os.path.join(ramdisk, "fmd_event.bin"))
+    _make(host, path, "head -c 16 /dev/urandom")
+    app = app_factory("rxtxapp")
+    test_time = app.create_fast_metadata_command(
+        max(test_time, SPARSE_TEST_TIME),
+        pcap_capture,
+        nic_port_list=interfaces,
+        input_file=path,
+        port=FMD_PORT,
+        fastmetadata_frame_every=EVERY,
+        fastmetadata_keep_alive=keep_alive,
+    )
+    run_ok = app.execute_test(
+        build=mtl_path,
+        test_time=test_time,
+        host=host,
+        compliance=pcap_capture,
+        fail_on_error=keep_alive,
+    )
+    # RxTxApp writes an OK result only with each event in order and byte exact.
+    assert app.rx_frames_received("st40p"), "RxTxApp RX gave no OK result"
+    if not pcap_capture.enabled:
+        return
+    r = pcap_capture.fast_metadata_results[_key(FMD_PORT)]
+    if keep_alive:
+        assert run_ok and r["max_gap_ns"] < KEEPALIVE_NS
+        assert r["tail_gap_ns"] < KEEPALIVE_NS
+        # Each second holds one event and the keep-alive packets around it.
+        assert 0 < r["items"] < r["packets"], f"{r['items']} items in {r['packets']}"
+        assert (r["item_len_min"], r["item_len_max"]) == (4, 4)
+        return
+    assert not run_ok and r["errors"], "K1 passed with no keep-alive"
+    assert all(e.startswith("K1 ") for e in r["errors"]), r["errors"]
+    assert r["max_gap_ns"] > KEEPALIVE_NS and r["items"] == r["packets"]
+    # The K1 error is the result that the control expects.
+    update_compliance_result(request.node.nodeid, "Pass")
 
 
 @pytest.mark.parametrize(
