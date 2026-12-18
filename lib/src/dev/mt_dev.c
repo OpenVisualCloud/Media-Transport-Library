@@ -2171,6 +2171,8 @@ struct mt_tx_queue* mt_dev_get_tx_queue(struct mtl_main_impl* impl, enum mtl_por
   struct mt_interface* inf = mt_if(impl, port);
   uint64_t bytes_per_sec = flow->bytes_per_sec;
   struct mt_tx_queue* tx_queue;
+  bool has_kept = false;
+  bool drop_kept = false;
   int ret;
 
   if (mt_user_shared_txq(impl, port)) {
@@ -2180,6 +2182,7 @@ struct mt_tx_queue* mt_dev_get_tx_queue(struct mtl_main_impl* impl, enum mtl_por
   }
 
   mt_pthread_mutex_lock(&inf->tx_queues_mutex);
+retry:
   for (uint16_t q = 0; q < inf->nb_tx_q; q++) {
     if ((ST21_TX_PACING_WAY_TSN == inf->tx_pacing_way) &&
         (MT_DRV_IGC == inf->drv_info.drv_type)) {
@@ -2204,10 +2207,19 @@ struct mt_tx_queue* mt_dev_get_tx_queue(struct mtl_main_impl* impl, enum mtl_por
     bool no_rl = !bytes_per_sec || inf->tx_pacing_way != ST21_TX_PACING_WAY_RL;
     if (no_rl && tx_queue->rl_node && tx_queue->bps &&
         inf->drv_info.drv_type != MT_DRV_IAVF) {
-      ret = dev_tx_queue_update_rl_shaper(inf, q, 0);
-      /* the commit restarts the port: only for a flow that the kept rate caps */
-      if (ret == -ENOSYS)
-        ret = bytes_per_sec > tx_queue->bps ? dev_tx_queue_set_rl_rate(inf, q, 0) : 0;
+      if (drop_kept) {
+        ret = dev_tx_queue_set_rl_rate(inf, q, 0);
+      } else {
+        ret = dev_tx_queue_update_rl_shaper(inf, q, 0);
+        /* the commit restarts the port: first try each free queue the rate cannot cap */
+        if (ret == -ENOSYS) {
+          if (!bytes_per_sec || bytes_per_sec > tx_queue->bps) {
+            has_kept = true;
+            continue;
+          }
+          ret = 0;
+        }
+      }
       if (ret < 0) {
         warn("%s(%d), q %u keeps its rate %d, skip it\n", __func__, port, q, ret);
         continue;
@@ -2224,6 +2236,7 @@ struct mt_tx_queue* mt_dev_get_tx_queue(struct mtl_main_impl* impl, enum mtl_por
         }
         err("%s(%d), fallback to tsc as rl fail\n", __func__, port);
         inf->tx_pacing_way = ST21_TX_PACING_WAY_TSC;
+        if (tx_queue->bps && tx_queue->bps < bytes_per_sec) continue;
       }
     } else if (inf->tx_pacing_way == ST21_TX_PACING_WAY_TSN) {
       /* Record stream bps so dev_flush_tx_eager() scales its drain deadline
@@ -2239,6 +2252,10 @@ struct mt_tx_queue* mt_dev_get_tx_queue(struct mtl_main_impl* impl, enum mtl_por
       info("%s(%d), q %d without rl\n", __func__, port, q);
     }
     return tx_queue;
+  }
+  if (has_kept && !drop_kept) {
+    drop_kept = true;
+    goto retry;
   }
   mt_pthread_mutex_unlock(&inf->tx_queues_mutex);
 
