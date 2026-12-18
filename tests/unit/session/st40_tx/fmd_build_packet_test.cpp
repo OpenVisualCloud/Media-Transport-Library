@@ -14,9 +14,9 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <deque>
 #include <string>
 #include <vector>
 
@@ -63,19 +63,21 @@ int ncm_c_max(double r_nominal) {
   return std::max(4, static_cast<int>(r_nominal / 43200));
 }
 
-/* §7: largest C_INST with one packet draining every 1 / MAX(800, 1.1 R_NOMINAL) s */
+/* §7 (p8): the largest C_INST. The bucket drains a packet at each N * TDRAIN since the
+ * epoch of the arrival times, after the arrivals of that instant. */
 int ncm_max_c_inst(const std::vector<uint64_t>& arrival_ns, double r_nominal) {
   const double t_drain_ns = 1e9 / std::max(800.0, r_nominal * 1.1);
-  std::deque<double> drain_ns;
-  int c_inst = 0;
+  int64_t next_drain = 0;
+  int64_t c_inst = 0, max_c_inst = 0;
   for (uint64_t a : arrival_ns) {
-    while (!drain_ns.empty() && drain_ns.front() <= static_cast<double>(a))
-      drain_ns.pop_front();
-    drain_ns.push_back((drain_ns.empty() ? static_cast<double>(a) : drain_ns.back()) +
-                       t_drain_ns);
-    c_inst = std::max(c_inst, static_cast<int>(drain_ns.size()));
+    auto n = static_cast<int64_t>(std::ceil(static_cast<double>(a) / t_drain_ns));
+    if (n > next_drain) {
+      c_inst = std::max<int64_t>(0, c_inst - (n - next_drain));
+      next_drain = n;
+    }
+    max_c_inst = std::max(max_c_inst, ++c_inst);
   }
-  return c_inst;
+  return static_cast<int>(max_c_inst);
 }
 }  // namespace
 
@@ -683,6 +685,22 @@ TEST(St40TxFmdNcmTest, CheckerPassesFourSimultaneousPacketsAndFailsFive) {
   EXPECT_EQ(ncm_c_max(60), 4);
   EXPECT_LE(ncm_max_c_inst(four, 60), ncm_c_max(60));
   EXPECT_GT(ncm_max_c_inst(five, 60), ncm_c_max(60));
+}
+
+/* §7 (p8): the drain instants are N * TDRAIN since the epoch, 1.25 ms at 60 pps. A burst
+ * of 4 that ends just before or at a drain instant loses one packet at it; the same burst
+ * just after it keeps all 4 for a whole TDRAIN. */
+TEST(St40TxFmdNcmTest, DrainInstantsAreOnTheEpochGrid) {
+  const uint64_t instant = 1000 * 1250000ull; /* N = 1000 */
+  const std::vector<uint64_t> across = {instant - 1, instant - 1, instant - 1,
+                                        instant - 1, instant + 1};
+  const std::vector<uint64_t> at = {instant, instant, instant, instant, instant + 1};
+  const std::vector<uint64_t> after = {instant + 1, instant + 1, instant + 1, instant + 1,
+                                       instant + 2};
+
+  EXPECT_EQ(ncm_max_c_inst(across, 60), 4);
+  EXPECT_EQ(ncm_max_c_inst(at, 60), 4);
+  EXPECT_EQ(ncm_max_c_inst(after, 60), 5);
 }
 
 /* §7 over 2 s at 59.94 fps, on scheduled TX time rather than wire egress */
