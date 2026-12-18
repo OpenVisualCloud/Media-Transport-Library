@@ -1919,26 +1919,26 @@ TEST_F(FfmpegMtlCommonTest, RxPtsIsTheEpochIndexInTheFrameTimeBase) {
   const AVRational fps = {30000, 1001};
   const int64_t epoch = 54000000000ll;
   const uint64_t tai_ns = 18000000000ull * 100100000; /* epoch * 1001e9 / 30000 */
-  int64_t last = -1;
+  MtlRxPts last = MTL_RX_PTS_INIT;
 
   EXPECT_EQ(mtl_rx_pts(&last, tai_ns, fps), epoch);
-  EXPECT_EQ(last, epoch);
+  EXPECT_EQ(last.last, epoch);
   EXPECT_EQ(mtl_rx_pts(&last, tai_ns + 33366667 + 4000, fps), epoch + 1);
 }
 
 TEST_F(FfmpegMtlCommonTest, RxPtsRoundsToTheNearestEpoch) {
   const AVRational fps = {60000, 1001};
-  int64_t last = -1;
+  MtlRxPts last = MTL_RX_PTS_INIT;
 
   /* epoch 3 starts at 50.05 ms */
   EXPECT_EQ(mtl_rx_pts(&last, 50050000 - 8000000, fps), 3);
-  last = -1;
+  last = MTL_RX_PTS_INIT;
   EXPECT_EQ(mtl_rx_pts(&last, 50050000 + 8000000, fps), 3);
 }
 
 TEST_F(FfmpegMtlCommonTest, RxPtsOfALostFrameIsAGapNotALag) {
   const AVRational fps = {25, 1};
-  int64_t last = -1;
+  MtlRxPts last = MTL_RX_PTS_INIT;
 
   EXPECT_EQ(mtl_rx_pts(&last, 40000000ull * 100, fps), 100);
   EXPECT_EQ(mtl_rx_pts(&last, 40000000ull * 102, fps), 102);
@@ -1946,7 +1946,7 @@ TEST_F(FfmpegMtlCommonTest, RxPtsOfALostFrameIsAGapNotALag) {
 
 TEST_F(FfmpegMtlCommonTest, RxPtsNeverRepeatsOrStepsBack) {
   const AVRational fps = {25, 1};
-  int64_t last = -1;
+  MtlRxPts last = MTL_RX_PTS_INIT;
 
   EXPECT_EQ(mtl_rx_pts(&last, 40000000ull * 100, fps), 100);
   EXPECT_EQ(mtl_rx_pts(&last, 40000000ull * 100, fps), 101);
@@ -1954,9 +1954,30 @@ TEST_F(FfmpegMtlCommonTest, RxPtsNeverRepeatsOrStepsBack) {
   EXPECT_EQ(mtl_rx_pts(&last, 40000000ull * 110, fps), 110);
 }
 
+/* the CLI duplicates frames to fill a pts gap, so an outage must not be one */
+TEST_F(FfmpegMtlCommonTest, RxPtsAfterAGapOfMoreThanASecondGoesOnFromTheLastPts) {
+  const AVRational fps = {25, 1};
+  MtlRxPts last = MTL_RX_PTS_INIT;
+
+  EXPECT_EQ(mtl_rx_pts(&last, 40000000ull * 100, fps), 100);
+  EXPECT_EQ(mtl_rx_pts(&last, 40000000ull * 101, fps), 101);
+  EXPECT_EQ(mtl_rx_pts(&last, 40000000ull * (101 + 26), fps), 102);
+  EXPECT_EQ(mtl_rx_pts(&last, 40000000ull * (101 + 27), fps), 103);
+  EXPECT_EQ(mtl_rx_pts(&last, 40000000ull * (101 + 29), fps), 105);
+}
+
+TEST_F(FfmpegMtlCommonTest, RxPtsKeepsAGapOfUpToASecond) {
+  const AVRational fps = {60000, 1001};
+  MtlRxPts last = MTL_RX_PTS_INIT;
+
+  EXPECT_EQ(mtl_rx_pts(&last, 1001000000ull / 60 * 100, fps), 100);
+  EXPECT_EQ(mtl_rx_pts(&last, 1001000000ull / 60 * 160, fps), 160);
+  EXPECT_EQ(mtl_rx_pts(&last, 1001000000ull / 60 * 221, fps), 161);
+}
+
 TEST_F(FfmpegMtlCommonTest, RxPtsWithNoEpochCountsFrames) {
   const AVRational fps = {25, 1};
-  int64_t last = -1;
+  MtlRxPts last = MTL_RX_PTS_INIT;
 
   EXPECT_EQ(mtl_rx_pts(&last, 0, fps), 0);
   EXPECT_EQ(mtl_rx_pts(&last, 0, fps), 1);
