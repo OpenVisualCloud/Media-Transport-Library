@@ -1110,6 +1110,12 @@ class RxTxApp(Application):
                         ),
                         fastmetadata_k_bit=p("fastmetadata_k_bit", cast=int),
                     )
+                    every = p("fastmetadata_frame_every", cast=int)
+                    if every != 1:
+                        # RX takes it too: its rate and its longest gap follow it.
+                        session["fastmetadata_frame_every"] = every
+                    if is_tx and p("fastmetadata_keep_alive"):
+                        session["fastmetadata_keep_alive"] = True
                 return session
 
             logger.warning(
