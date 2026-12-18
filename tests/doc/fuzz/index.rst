@@ -98,9 +98,10 @@ The workflow runs in three cases:
 * A pull request to ``main`` or to a ``maint-*`` branch, with 60 s for each
   target. The job runs only when the pull request changes a path of the
   ``fuzz_tests`` filter in ``.github/path_filters.yml``: ``lib/``,
-  ``include/``, ``tests/fuzz/``, the DPDK inputs, the root meson files or the
-  workflow files. Each harness links ``libmtl``, so each file of ``lib/`` can
-  change a target. For a different change, the job does not run.
+  ``include/``, ``tests/fuzz/``, ``tests/common/``, the DPDK inputs, the root
+  meson files or the workflow files. Each harness links ``libmtl``, so each
+  file of ``lib/`` can change a target. For a different change, the job does
+  not run.
 * The ``fuzz-tests`` job of ``.github/workflows/nightly.yml``, each workday
   night on ``main`` and on a manual run, with 600 s for each target.
 * A manual run of ``cicd-pr-check.yml``, with 60 s for each target.
@@ -110,7 +111,11 @@ is the workflow's branch-protection check and fails when a requested fuzz job
 does not succeed.
 
 The corpus stays in the Actions cache from one run to the next. A pull request
-can read the corpus of ``main``.
+can read the corpus of ``main``. Before the targets run, ``st41_fmd_seeds`` writes
+each ST 2110-41 pattern of ``tests/common/st41_fmd_patterns.h`` that a header can
+hold as one packet, ``fmd_<id>``, into the corpus of ``st40_rx_rtp_fuzz``. Each packet has a
+multicast destination MAC, so the target takes its FRAME_LEVEL fast metadata
+path. ``st41_fmd_seeds`` is not a fuzz target.
 
 The ``fuzz-report`` artifact holds one ``<target>.log`` with the libFuzzer
 output, and one ``<target>/`` directory with the inputs that caused a fault.
