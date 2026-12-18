@@ -38,6 +38,7 @@ typedef struct MtlSt20pDemuxerContext {
   enum AVPixelFormat pixel_format;
   AVRational framerate;
   int fb_cnt;
+  int numa_socket;
   int timeout_sec;
   int session_init_retry;
 
@@ -213,6 +214,8 @@ static int mtl_st20p_read_header(AVFormatContext* ctx) {
   st->codecpar->bit_rate =
       av_rescale_q(ctx->packet_size, (AVRational){8, 1}, st->time_base);
 
+  mtl_session_numa_socket(s->numa_socket, ST20P_RX_FLAG_FORCE_NUMA, &ops_rx.flags,
+                          &ops_rx.socket_id);
   ops_rx.name = "st20p_rx_ffmpeg";
   ops_rx.priv = s;  // Handle of priv_data registered to lib
   ops_rx.device = ST_PLUGIN_DEVICE_AUTO;
@@ -416,6 +419,14 @@ static const AVOption mtl_st20p_rx_options[] = {
      {.i64 = 5},
      0,
      60,
+     DEC},
+    {"numa_socket",
+     "NUMA socket of the session frames, -1 for the socket of the NIC",
+     OFFSET(numa_socket),
+     AV_OPT_TYPE_INT,
+     {.i64 = -1},
+     -1,
+     INT_MAX,
      DEC},
     {"fb_cnt",
      "Frame buffer count",

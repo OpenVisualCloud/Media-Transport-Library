@@ -135,10 +135,9 @@ int mtl_st_frame_copy_avframe(struct st_frame* frame, const uint8_t* const src_d
 
 void mtl_session_numa_socket(int numa_socket, uint32_t force_numa_flag, uint32_t* flags,
                              int* socket_id) {
-  (void)numa_socket;
-  (void)force_numa_flag;
-  (void)flags;
-  (void)socket_id;
+  if (numa_socket < 0) return;
+  *flags |= force_numa_flag;
+  *socket_id = numa_socket;
 }
 
 AVRational mtl_st_fps_rational(enum st_fps fps) {
