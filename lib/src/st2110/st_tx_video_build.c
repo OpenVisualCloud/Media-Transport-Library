@@ -1832,6 +1832,24 @@ static int tv_st22_frame_check_size(struct st_tx_video_session_impl* s,
   return -STI_ST22_APP_GET_FRAME_ERR_SIZE;
 }
 
+/* hands back (notify_frame_done) an IPMX codestream whose JPEG XS header fails the
+ * check; -STI_ST22_APP_GET_FRAME_ERR_PIH */
+static int tv_st22_frame_check_ipmx(struct st_tx_video_session_impl* s,
+                                    uint16_t frame_idx,
+                                    const struct st22_tx_frame_meta* meta) {
+  struct st20_tx_ops* ops = &s->ops;
+  struct st_frame_trans* frame = &s->st20_frames[frame_idx];
+
+  if (!(ops->flags & ST20_TX_FLAG_IPMX)) return 0;
+  if (ipmx_jxs_frame_check(s->ops_name, s->idx, &s->st22_info->st22_boxes,
+                           (uint8_t*)frame->addr + s->st22_box_hdr_length,
+                           meta->codestream_size, ops->width, ops->height,
+                           &s->stat_ipmx_pih_fail) >= 0)
+    return 0;
+  tv_notify_frame_done(s, frame_idx);
+  return -STI_ST22_APP_GET_FRAME_ERR_PIH;
+}
+
 /* the pkts of the boxes and the codestream */
 static void tv_st22_frame_pkts(struct st_tx_video_session_impl* s,
                                size_t codestream_size) {
@@ -1884,6 +1902,8 @@ static __rte_noinline int tv_st22_frame_begin(struct mtl_main_impl* impl,
   if (ret < 0) return ret;
   if (!tv_frames_check_free(s, frame_idx)) return -STI_ST22_APP_ERR_TX_FRAME;
   ret = tv_st22_frame_check_size(s, frame_idx, &meta);
+  if (ret < 0) return ret;
+  ret = tv_st22_frame_check_ipmx(s, frame_idx, &meta);
   if (ret < 0) return ret;
   struct st_frame_trans* frame = &s->st20_frames[frame_idx];
   frame->tx_st22_meta = meta;

@@ -6,7 +6,7 @@ The fuzz tier sends random input to the parsers of the library, and finds the in
 
 ## The targets
 
-`fuzz_targets` in `tests/fuzz/meson.build` lists the targets. The source of a target is `tests/fuzz/<area>/<target>.c`, with the area `st20`, `st22`, `st30`, `st40` or `rtcp`. Its top comment tells which function it fuzzes, with which setup.
+`fuzz_targets` in `tests/fuzz/meson.build` lists the targets. The source of a target is `tests/fuzz/<area>/<target>.c`, with the area `st20`, `st22`, `st30`, `st40`, `rtcp` or `ipmx`. Its top comment tells which function it fuzzes, with which setup.
 
 | Target | Function | Setup | Input |
 | --- | --- | --- | --- |
@@ -16,12 +16,13 @@ The fuzz tier sends random input to the parsers of the library, and finds the in
 | `st40_rx_rtp_fuzz` | `rx_ancillary_session_handle_pkt()`, the RX path of an ST 2110-40 session | `ST40_TYPE_RTP_LEVEL`. The notify callback empties the RTP ring after each packet | One packet, from the Ethernet header. It ignores an input shorter than `struct st_rfc8331_anc_hdr` (62 bytes), and uses only the first 2048 bytes |
 | `st40_ancillary_helpers_fuzz` | The public helpers `st40_set_udw()`, `st40_get_udw()`, `st40_calc_checksum()`, `st40_add_parity_bits()` and `st40_check_parity_bits()` | No EAL | The first 512 bytes go to a scratch buffer. The input also gives the word index, the word value and the word count |
 | `mt_rtcp_tx_parse_fuzz` | `mt_rtcp_tx_parse_rtcp_packet()`, the NACK parser of the TX side | No EAL. The retransmit ring is empty, so the parser touches no mempool | The input goes to a fixed 2048-byte buffer, and the parser gets the length of the input. A NACK walk past the received data overflows this buffer, and ASan reports it |
+| `ipmx_sr_parse_fuzz` | `ipmx_sr_rx_parse()`, the IPMX Sender Report parser of the ST 2110-20 and -22 RX side | No EAL. The low bit of the first input byte is the session type: 0 ST 2110-20 (video Media Info Block 0x0001), 1 ST 2110-22 (0x0003 and the JPEG XS 0x0008) | The rest of the input is one RTCP compound packet, in a heap buffer of its exact size, so a read past the packet trips ASan |
 
 The four RX targets start the EAL once for each process, with `--no-huge --no-shconf -c1 -n1 --no-pci --vdev=net_null0`. Before each input, they reset the session to the same state. Because of `-c1`, each of them runs on CPU 0.
 
 ## Symbol preemption
 
-Five of the six targets `#include` a production `.c` file, so that its `static` functions are visible. Such a target defines the same non-static symbols as `libmtl`. It needs no linker flag, because `libmtl` is a shared library and a definition in the executable preempts it. Preemption is global, so a call from inside `libmtl` also goes to the copy of the target.
+Six of the seven targets `#include` a production `.c` file, so that its `static` functions are visible. Such a target defines the same non-static symbols as `libmtl`. It needs no linker flag, because `libmtl` is a shared library and a definition in the executable preempts it. Preemption is global, so a call from inside `libmtl` also goes to the copy of the target.
 
 This is true only while the build sets no `-fvisibility=hidden`, `-Bsymbolic` or `-fno-semantic-interposition`. These flags bind the call inside the library, and the target then loses the coverage with no error. Each target links one source file only, so two targets cannot collide.
 

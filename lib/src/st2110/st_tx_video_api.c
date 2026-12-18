@@ -105,16 +105,20 @@ static int tv_mgr_detach(struct st_tx_video_sessions_mgr* mgr,
   return 0;
 }
 
-/* 0 with the lock of s held and its slot in *mgr / *idx; -EIO if neither try found s in
- * the slot it read, i.e. migrations raced both. */
-static int tv_api_lock(struct st_tx_video_session_impl* s,
-                       struct st_tx_video_sessions_mgr** mgr, int* idx) {
+int st_tx_video_session_api_lock(struct st_tx_video_session_impl* s,
+                                 struct st_tx_video_sessions_mgr** mgr, int* idx) {
   /* a migration moves s before it releases the old slot, so one retry finds it */
   for (int tries = 0; tries < 2; tries++) {
     struct st_tx_video_sessions_mgr* m = s->mgr;
     int i = s->idx;
 
-    if (!tx_video_session_get(m, i)) continue;
+    /* in the session's own callback a holder waits for that callback, so no spinning */
+    if (mt_sch_on_own_thread(mt_sch_instance(m->parent, m->idx)) &&
+        atomic_load_explicit(&m->dp_slot.idx, memory_order_relaxed) == i) {
+      if (!rte_spinlock_trylock(&m->mutex[i])) return -EBUSY;
+    } else if (!tx_video_session_get(m, i)) {
+      continue;
+    }
     if (m->sessions[i] == s) {
       *mgr = m;
       *idx = i;
@@ -132,7 +136,7 @@ static int tv_mgr_update_dst(struct st_tx_video_session_impl* s,
 
   /* in a callback the ARP lookup of the new destination would stall the scheduler */
   if (mt_sch_on_own_thread(mt_sch_instance(mgr->parent, mgr->idx))) return -EBUSY;
-  int ret = tv_api_lock(s, &mgr, &idx);
+  int ret = st_tx_video_session_api_lock(s, &mgr, &idx);
   if (ret < 0) return ret;
 
   ret = tv_update_dst(mgr->parent, s, dst);
@@ -397,6 +401,8 @@ static int tv_ops_check(struct st20_tx_ops* ops) {
     return -EINVAL;
   }
 
+  if (ops->flags & ST20_TX_FLAG_IPMX) return ipmx_tx_ops_check(ops);
+
   return 0;
 }
 
@@ -506,6 +512,8 @@ static int tv_st22_ops_check(struct st22_tx_ops* ops) {
     err("%s, invalid payload_type %d\n", __func__, ops->payload_type);
     return -EINVAL;
   }
+
+  if (ops->flags & ST22_TX_FLAG_IPMX) return ipmx_st22_tx_ops_check(ops);
 
   return 0;
 }
@@ -1129,6 +1137,7 @@ static void tv_st22_to_st20_ops(struct st22_tx_ops* ops, struct st20_tx_ops* st2
   }
   if (ops->flags & ST22_TX_FLAG_DISABLE_BULK)
     st20_ops->flags |= ST20_TX_FLAG_DISABLE_BULK;
+  if (ops->flags & ST22_TX_FLAG_IPMX) st20_ops->flags |= ST20_TX_FLAG_IPMX;
   st20_ops->pacing = ops->pacing;
   if (ST22_TYPE_RTP_LEVEL == ops->type)
     st20_ops->type = ST20_TYPE_RTP_LEVEL;

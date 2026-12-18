@@ -31,6 +31,9 @@ struct tv_stat_dump {
   struct mt_stat_u64 stat_time;
   uint32_t max_next_frame_us;
   uint32_t max_notify_frame_us;
+  uint32_t ipmx_pih_fail;
+  bool ipmx_sr_on;
+  struct ipmx_sr_stats ipmx_sr;
 };
 
 /* the tasklets skip the session while this holds its lock: copy and reset only, no log */
@@ -93,6 +96,10 @@ static void tv_stat_collect(struct st_tx_video_sessions_mgr* mgr,
   d->max_notify_frame_us = s->stat_max_notify_frame_us;
   s->stat_max_next_frame_us = 0;
   s->stat_max_notify_frame_us = 0;
+  d->ipmx_pih_fail = s->stat_ipmx_pih_fail;
+  s->stat_ipmx_pih_fail = 0;
+  d->ipmx_sr_on = s->ipmx_sr != NULL;
+  if (s->ipmx_sr) ipmx_sr_stat_take(s->ipmx_sr, &d->ipmx_sr);
 }
 
 static uint64_t tv_stat_frames(const struct tv_stat_dump* dump) {
@@ -292,6 +299,11 @@ static void tv_stat_log(const struct tv_stat_dump* dump) {
   tv_stat_log_app(dump);
   tv_stat_log_frames(dump);
   tv_stat_log_time(dump);
+  if (dump->ipmx_pih_fail) {
+    notice("TX_VIDEO_SESSION(%d,%d): ipmx jpeg xs header check dropped frames %u\n",
+           dump->m_idx, dump->idx, dump->ipmx_pih_fail);
+  }
+  if (dump->ipmx_sr_on) ipmx_sr_stat_log(&dump->ipmx_sr, dump->m_idx, dump->idx);
 }
 
 /* Frames fall behind once the round averages past the tightest budget or a pkt met the

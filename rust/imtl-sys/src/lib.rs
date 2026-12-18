@@ -4,6 +4,9 @@
 
 include!(concat!(env!("OUT_DIR"), "/mtl_bindings.rs"));
 
+mod ipmx;
+pub use ipmx::*;
+
 #[cfg(test)]
 mod tests {
     use super::*;

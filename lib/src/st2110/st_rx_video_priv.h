@@ -6,6 +6,8 @@
 #define _ST_LIB_RX_VIDEO_PRIV_HEAD_H_
 
 #include "../datapath/mt_queue.h"
+#include "../ipmx/ipmx.h"
+#include "../ipmx/ipmx_sr_rx.h"
 #include "../mt_log.h"
 #include "st_rx_video_session.h"
 

@@ -401,6 +401,7 @@ static void rv_stat_log_time(struct st_rx_video_session_impl* s, int m_idx) {
     tp->stat_untrusted_pkts = 0;
   }
   if (s->enable_timing_parser_stat) rv_tp_stat(s);
+  if (s->ipmx_sr) ipmx_sr_rx_stat_log(s, m_idx);
 
   struct mt_stat_u64* stat_time = &s->stat_time;
   if (stat_time->cnt) {

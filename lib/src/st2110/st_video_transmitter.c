@@ -7,6 +7,7 @@
 #include <math.h>
 
 #include "../datapath/mt_queue.h"
+#include "../ipmx/ipmx_sr.h"
 #include "../mt_log.h"
 #include "../mt_ptp.h"
 #include "../mt_rtcp.h"
@@ -270,6 +271,9 @@ static __rte_noinline uint16_t video_trs_xmit_up(struct mtl_main_impl* impl,
                                                  enum mtl_session_port s_port,
                                                  struct rte_mbuf** tx_pkts,
                                                  uint16_t nb_pkts) {
+  if (s->ipmx_sr &&
+      !ipmx_sr_tx_before_burst(s->ipmx_sr, s_port, s->queue[s_port], tx_pkts[0]))
+    return video_trs_xmit_fail(s, s_port, mt_get_tsc(impl));
   uint32_t pkt_idx = st_tx_mbuf_get_idx(tx_pkts[0]);
   struct st_frame_trans* frame = (0 == pkt_idx) ? st_tx_mbuf_get_priv(tx_pkts[0]) : NULL;
   uint64_t queued_bytes = video_trs_pkts_bytes(tx_pkts, nb_pkts);
@@ -463,9 +467,10 @@ static inline uint16_t video_trs_rl_txq_xmit(struct mtl_main_impl* impl,
   return tx;
 }
 
-/* Moves trs_rl_pads_end past the tx pads just sent, and returns their bytes. The shaper
- * starts them at the burst's return less refill_ns, or after the pads before, and drains
- * them by their bytes: pad_ns per pre-arm pad, or trs per NORMAL one without a plan. */
+/* Moves trs_rl_pads_end past the tx pads just sent, and an IPMX SR ahead of packet 0,
+ * and returns their bytes. The shaper starts them at the burst's return less refill_ns,
+ * or after the pads before, and drains them by their bytes: pad_ns per pre-arm pad, or
+ * trs per NORMAL one without a plan. */
 static inline uint32_t video_trs_pads_end(struct st_tx_video_session_impl* s,
                                           enum mtl_session_port s_port,
                                           struct rte_mbuf** pads, uint16_t tx) {
@@ -496,6 +501,19 @@ static uint16_t video_trs_xmit_pads(struct mtl_main_impl* impl,
   return tx;
 }
 
+/* The SR of packet 0's frame ahead of it on an RL port, timed as a pad. False when the
+ * NIC refused it: packet 0 waits, the SR retries ahead of it. */
+static bool video_trs_rl_sr_xmit(struct mtl_main_impl* impl,
+                                 struct st_tx_video_session_impl* s,
+                                 enum mtl_session_port s_port, struct rte_mbuf* pkt0) {
+  if (likely(!ipmx_sr_tx_has_pending(s->ipmx_sr, s_port))) return true;
+  struct rte_mbuf* sr = ipmx_sr_tx_pending_get(s->ipmx_sr, s_port, pkt0);
+  if (!sr) return true;
+  uint16_t tx = video_trs_xmit_pads(impl, s, s_port, &sr, 1);
+  ipmx_sr_tx_pending_done(s->ipmx_sr, s_port, tx);
+  return tx;
+}
+
 /* video_trs_xmit() of an RL port, which reads the pkts before the NIC owns them and
  * keeps the wire end */
 static uint16_t video_trs_rl_xmit(struct mtl_main_impl* impl,
@@ -506,6 +524,8 @@ static uint16_t video_trs_rl_xmit(struct mtl_main_impl* impl,
 
   if (unlikely(video_trs_link_down(impl, s, s_port, NULL)))
     return video_trs_link_down_drop(s, tx_pkts, nb_pkts);
+  if (s->ipmx_sr && nb_pkts && !video_trs_rl_sr_xmit(impl, s, s_port, tx_pkts[0]))
+    return 0;
   video_trs_pkts_prepare(s, s_port, tx_pkts, nb_pkts, &p);
   uint16_t tx = video_trs_rl_txq_xmit(impl, s, s_port, tx_pkts, nb_pkts, true);
   if (!tx) {
@@ -688,6 +708,8 @@ static __rte_noinline bool video_trs_rl_pre_arm(struct mtl_main_impl* impl,
     err("%s(%d), target_tsc is zero\n", __func__, s->idx);
     return false;
   }
+  /* an armed plan ends the pads the SR's shaper time early, packet 0 keeps its launch */
+  if (s->ipmx_sr) target_tsc -= ipmx_sr_tx_rl_lead_ns(s->ipmx_sr, s_port, plan);
 
   gap = (int64_t)(target_tsc - mt_get_tsc(impl));
   /* the lower bound is video_trs_rl_warm_up()'s pkts_needed < 0 */
@@ -821,15 +843,17 @@ static inline unsigned int video_trs_rl_due_slices(int pkt_idx, float pad_interv
 /* The last pre-arm burst, sized now from the drain end the pre-arm left, and the
  * inflight pkts of packet 0 behind it, in one call. Pads that would leave packet 0 past
  * absorb_ns are not sent: before its target it returns 0 at IDLE, for the caller to hold
- * it, and after it packet 0 goes alone. Returns the pkts sent and sets *pads_tx; refused
- * pads retry ahead of the pkts. */
+ * it, and after it packet 0 goes alone. An IPMX SR goes between the pads and the pkts.
+ * Returns the pkts sent and sets *pads_tx; refused pads, and a refused SR, retry ahead
+ * of the pkts. */
 static __rte_noinline uint16_t video_trs_rl_xmit_tail(struct mtl_main_impl* impl,
                                                       struct st_tx_video_session_impl* s,
                                                       enum mtl_session_port s_port,
                                                       uint64_t target_tsc,
                                                       uint16_t* pads_tx) {
   const struct st_tx_video_rl_plan* plan = &s->rl_plan[s_port];
-  struct rte_mbuf* tx_pkts[ST_TX_VIDEO_RL_MAX_PADS_PER_BURST + ST_TX_VIDEO_MAX_BULK];
+  struct rte_mbuf* tx_pkts[ST_TX_VIDEO_RL_MAX_PADS_PER_BURST + 1 + ST_TX_VIDEO_MAX_BULK];
+  struct rte_mbuf* sr = NULL;
   struct rte_mbuf** pkts = &s->trs_inflight[s_port][s->trs_inflight_idx[s_port]];
   uint16_t nb_pkts = s->trs_inflight_num[s_port];
   struct st_tx_video_rl_burst b = {0};
@@ -845,6 +869,8 @@ static __rte_noinline uint16_t video_trs_rl_xmit_tail(struct mtl_main_impl* impl
   /* no pads: packet 0 and the pkts behind it go as the NIC took them */
   if (unlikely(video_trs_link_down(impl, s, s_port, NULL)))
     return video_trs_link_down_drop(s, pkts, nb_pkts);
+  /* the pads end the SR's shaper time early, as video_trs_rl_pre_arm() planned them */
+  if (s->ipmx_sr) target_tsc -= ipmx_sr_tx_rl_lead_ns(s->ipmx_sr, s_port, plan);
   uint64_t now = mt_get_tsc(impl);
   long double drained = RTE_MAX(s->trs_rl_drained[s_port], now - plan->bucket_ns);
 
@@ -864,12 +890,16 @@ static __rte_noinline uint16_t video_trs_rl_xmit_tail(struct mtl_main_impl* impl
   video_trs_rl_trim(s, s_port, tx_pkts, &b);
   video_trs_rl_pads_ref(s, s_port, (int16_t)b.coarse, (int16_t)b.fine,
                         (int16_t)(b.n - b.coarse - b.fine));
-  for (uint16_t i = 0; i < nb_pkts; i++) tx_pkts[b.n + i] = pkts[i];
+  uint16_t head = b.n;
+  if (s->ipmx_sr) sr = ipmx_sr_tx_pending_get(s->ipmx_sr, s_port, pkts[0]);
+  if (sr) tx_pkts[head++] = sr;
+  for (uint16_t i = 0; i < nb_pkts; i++) tx_pkts[head + i] = pkts[i];
   video_trs_pkts_prepare(s, s_port, pkts, nb_pkts, &p);
 
-  uint16_t tx = video_trs_rl_txq_xmit(impl, s, s_port, tx_pkts, b.n + nb_pkts, false);
+  uint16_t tx = video_trs_rl_txq_xmit(impl, s, s_port, tx_pkts, head + nb_pkts, false);
+  if (sr) ipmx_sr_tx_pending_done(s->ipmx_sr, s_port, tx > b.n);
   *pads_tx = RTE_MIN(tx, b.n);
-  uint16_t pkts_tx = tx - *pads_tx;
+  uint16_t pkts_tx = tx > head ? tx - head : 0;
   if (*pads_tx < b.coarse + b.fine) {
     int16_t coarse = (int16_t)(b.coarse - RTE_MIN(b.coarse, *pads_tx));
     int16_t fine = (int16_t)(b.coarse + b.fine - RTE_MAX(b.coarse, *pads_tx));
@@ -887,7 +917,7 @@ static __rte_noinline uint16_t video_trs_rl_xmit_tail(struct mtl_main_impl* impl
   s->trs_pad_inflight_num[s_port] += b.n - *pads_tx;
   if (*pads_tx < b.n) s->trs_pad_inflight[s_port] = pad;
   uint64_t bytes =
-      video_trs_pads_end(s, s_port, tx_pkts, *pads_tx) +
+      video_trs_pads_end(s, s_port, tx_pkts, RTE_MIN(tx, head)) +
       video_trs_sent_bytes(p.queued_bytes, &pkts[pkts_tx], nb_pkts - pkts_tx);
   video_trs_rl_queue_add(s, s_port, bytes, s->last_burst_succ_time_tsc[s_port]);
   /* a stall before the doorbell, as video_trs_rl_pre_arm() counts one */
@@ -1229,6 +1259,8 @@ static __rte_always_inline bool video_trs_rl_pkt0_wait(struct mtl_main_impl* imp
   uint64_t cur_tsc = mt_get_tsc(impl);
   if (pos) video_trs_rl_send_bulk(impl, s, s_port, pkts, pos, true);
   uint64_t target_tsc = st_tx_mbuf_get_tsc(pkts[pos]);
+  if (s->ipmx_sr)
+    ipmx_sr_tx_frame_start(s->ipmx_sr, s_port, pkts[pos], cur_tsc >= target_tsc);
   dbg("%s(%d), first pkt, ts cur %" PRIu64 " target %" PRIu64 "\n", __func__, s->idx,
       cur_tsc, target_tsc);
   /* before its pads: this frame start may end the drop after a link up */
@@ -1547,6 +1579,10 @@ static __rte_always_inline int video_trs_pace(struct mtl_main_impl* impl,
   uint64_t now = paced ? way->clock(impl) : 0;
   /* "|| begins" changes no result, but without it GCC spills more in the BE burst */
   uint64_t target = paced || begins ? way->target_of(pkts[0]) : 0;
+  /* TSN reads no clock to pace: its packet 0 is late on the PTP time it launches on */
+  if (s->ipmx_sr && begins)
+    ipmx_sr_tx_frame_start(s->ipmx_sr, s_port, pkts[0],
+                           (paced ? now : video_trs_ptp_now(impl)) >= target);
   if (paced && video_trs_hold(impl, s, s_port, pkts, n, now, target, &tasklet_ret))
     return tasklet_ret;
   if (!way->clock) return video_trs_launch(impl, s, s_port, pkts, n, bulk, way->xmit);

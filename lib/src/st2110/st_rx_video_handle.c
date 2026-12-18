@@ -351,6 +351,11 @@ static void rv_st20_frame_meta(struct st_rx_video_session_impl* s,
     for (int s_port = 0; s_port < ops->num_port; s_port++) {
       struct st_rv_tp_slot* tp_slot = &s->tp->slots[slot->idx][s_port];
       rv_tp_slot_parse_result(s, s_port, tp_slot, slot->second_field);
+      if (ops->flags & ST20_RX_FLAG_IPMX) {
+        bool complete = rv_slot_get_frame_size(slot) >= s->st20_frame_size &&
+                        slot->pkts_recv_per_port[s_port] >= slot->pkts_received;
+        ipmx_vrx_frame_done(&s->tp->ipmx, s_port, &tp_slot->ipmx, complete);
+      }
       if (s->enable_timing_parser_meta) {
         meta->tp[s_port] = &tp_slot->meta;
       }
@@ -2474,12 +2479,24 @@ static int rv_send_nack(struct st_rx_video_session_impl* s) {
   return 0;
 }
 
-/* runs the optional features once a visit: vsync (calls the app), rtcp nack (sends) */
-static __rte_always_inline void rv_visit_features(struct mtl_main_impl* impl,
+/* reads the SRs of each port, after the media bursts that gave their SSRC; true when
+ * one came */
+static bool rv_ipmx_sr_poll(struct st_rx_video_session_impl* s) {
+  bool got = false;
+
+  for (int s_port = 0; s_port < s->ops.num_port; s_port++)
+    if (ipmx_sr_rx_poll(s, s_port)) got = true;
+  return got;
+}
+
+/* runs the optional features once a visit, after the media bursts: vsync (calls the
+ * app), rtcp nack (sends), IPMX SRs (reads); true when an SR came */
+static __rte_always_inline bool rv_visit_features(struct mtl_main_impl* impl,
                                                   struct st_rx_video_session_impl* s) {
   /* check vsync if it has vsync flag enabled */
   if (s->ops.flags & ST20_RX_FLAG_ENABLE_VSYNC) rv_poll_vsync(impl, s);
   if (s->ops.flags & ST20_RX_FLAG_ENABLE_RTCP) rv_send_nack(s);
+  return s->ipmx_sr && rv_ipmx_sr_poll(s);
 }
 
 static int rv_session_visit(struct mtl_main_impl* impl,
@@ -2500,12 +2517,13 @@ static int rv_session_visit(struct mtl_main_impl* impl,
     if (check_err_status < 0) {
       dbg("%s(%d,%d), burst fail %d\n", __func__, s->idx, s_port, check_err_status);
     }
+    if (s->ipmx_sr) ipmx_sr_rx_media(s->ipmx_sr, s_port, mbuf[rv - 1]);
     rte_pktmbuf_free_bulk(&mbuf[0], rv);
     done = false;
   }
 
   rv_dma_submit(s);
-  rv_visit_features(impl, s);
+  if (rv_visit_features(impl, s)) done = false;
   return done ? MTL_TASKLET_ALL_DONE : MTL_TASKLET_HAS_PENDING;
 }
 

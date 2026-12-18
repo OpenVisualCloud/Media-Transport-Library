@@ -939,6 +939,7 @@ static int rv_init_sw(struct mtl_main_impl* impl, struct st_rx_video_sessions_mg
 static int rv_uinit_hw(struct st_rx_video_session_impl* s) {
   int num_port = s->ops.num_port;
 
+  if (s->ipmx_sr) ipmx_sr_rx_queue_put(s);
   for (int i = 0; i < num_port; i++) {
     if (s->rxq[i]) {
       mt_rxq_put(s->rxq[i]);
@@ -993,6 +994,7 @@ static int rv_init_hw(struct mtl_main_impl* impl, struct st_rx_video_session_imp
     if (!s->rxq[i]) return -EIO;
     info("%s(%d), port(l:%d,p:%d), queue %d udp %d\n", __func__, idx, i, port,
          rv_queue_id(s, i), flow.dst_port);
+    if (s->ipmx_sr && ipmx_sr_rx_queue_get(s, i, port, &flow) < 0) return -EIO;
   }
 
   return 0;
@@ -1134,6 +1136,7 @@ static int rv_uinit(struct mtl_main_impl* impl, struct st_rx_video_session_impl*
   rv_uinit_mcast(impl, s);
   rv_uinit_sw(impl, s);
   rv_uinit_hw(s);
+  ipmx_sr_rx_uinit(s);
   return 0;
 }
 
@@ -1351,6 +1354,8 @@ int rv_attach(struct mtl_main_impl* impl, struct st_rx_video_sessions_mgr* mgr,
   rv_init_options(mgr, s, ops, st22_ops);
   rv_session_reset(s, true);
 
+  ret = ipmx_sr_rx_init(impl, s);
+  if (ret < 0) goto fail;
   ret = rv_init_hw(impl, s);
   if (ret < 0) {
     err("%s(%d), rv_init_hw fail %d\n", __func__, idx, ret);
@@ -1515,6 +1520,11 @@ int rv_update_src(struct st_rx_video_sessions_mgr* mgr,
   int idx = s->idx, num_port = s->ops.num_port;
   struct st20_rx_ops* ops = &s->ops;
   struct mtl_main_impl* impl = mgr->parent;
+
+  if (ops->flags & ST20_RX_FLAG_IPMX) {
+    ret = ipmx_udp_ports_check(s->ops_name, src->udp_port, num_port);
+    if (ret < 0) return ret;
+  }
 
   rv_uinit_rtcp(s);
   rv_uinit_mcast(impl, s);

@@ -162,7 +162,7 @@ static void tv_frames_build_drop(struct st_tx_video_session_impl* s) {
   rte_mbuf_ext_refcnt_update(s->st20_frames[s->st20_frame_idx].sh_cur, -1);
 }
 
-static int tv_init_st22_boxes(struct st_tx_video_session_impl* s) {
+static int tv_init_st22_boxes(struct st_tx_video_session_impl* s, enum st20_fmt fmt) {
   struct st22_tx_video_info* st22_info = s->st22_info;
   struct st22_jpvs* jpvs = &st22_info->st22_boxes.jpvs;
   uint32_t lbox = sizeof(*jpvs);
@@ -219,6 +219,9 @@ static int tv_init_st22_boxes(struct st_tx_video_session_impl* s) {
   colr->methdat[5] = 0x01;
   colr->methdat[6] = 0x80;
 
+  if (s->ops.flags & ST20_TX_FLAG_IPMX)
+    return ipmx_jxs_boxes_fill(&st22_info->st22_boxes, fmt, s->ops.width, s->ops.height,
+                               s->ops.fps, s->st22_codestream_size);
   return 0;
 }
 
@@ -268,7 +271,7 @@ static void tv_init_ipv4_udp_hdr(struct mtl_main_impl* impl,
   memset(ipv4, 0x0, sizeof(*ipv4));
   ipv4->version_ihl = (4 << 4) | (sizeof(struct rte_ipv4_hdr) / 4);
   ipv4->time_to_live = 64;
-  ipv4->type_of_service = 0;
+  ipv4->type_of_service = (s->ops.flags & ST20_TX_FLAG_IPMX) ? IPMX_VIDEO_IPV4_TOS : 0;
   ipv4->packet_id = 0; /* always 0 when DONT_FRAGMENT set */
   ipv4->fragment_offset = MT_IP_DONT_FRAGMENT_FLAG;
   ipv4->next_proto_id = IPPROTO_UDP;
@@ -1142,7 +1145,11 @@ static int tv_init_sw(struct mtl_main_impl* impl, struct st_tx_video_sessions_mg
       err("%s(%d), tv_init_sw fail %d\n", __func__, idx, ret);
       return -EIO;
     }
-    tv_init_st22_boxes(s);
+    ret = tv_init_st22_boxes(s, st22_frame_ops->fmt);
+    if (ret < 0) {
+      err("%s(%d), tv_init_st22_boxes fail %d\n", __func__, idx, ret);
+      return ret;
+    }
   }
 
   /* free the pool if any in previous session */
@@ -1331,6 +1338,7 @@ static int tv_uinit(struct st_tx_video_session_impl* s) {
   tv_frames_hold(s);
   st_tx_video_transmitter_state_cleanup(s);
   tv_uinit_hw(s);
+  ipmx_sr_tx_uinit(s); /* after the queue flush returned its mbufs */
   tv_frames_release(s);
   tv_uinit_sw(s);
   return 0;
@@ -1579,6 +1587,14 @@ int tv_attach(struct mtl_main_impl* impl, struct st_tx_video_sessions_mgr* mgr,
     }
   }
 
+  if (ops->flags & ST20_TX_FLAG_IPMX) {
+    ret = ipmx_sr_tx_init(impl, s);
+    if (ret < 0) {
+      err("%s(%d), ipmx_sr_tx_init fail %d\n", __func__, idx, ret);
+      goto fail;
+    }
+  }
+
   ret = tv_init_pacing(impl, s);
   if (ret < 0) {
     err("%s(%d), tv_init_pacing fail %d\n", __func__, idx, ret);
@@ -1621,6 +1637,11 @@ int tv_update_dst(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s
   int ret = -EIO;
   int idx = s->idx, num_port = s->ops.num_port;
   struct st20_tx_ops* ops = &s->ops;
+
+  if (ops->flags & ST20_TX_FLAG_IPMX) {
+    ret = ipmx_udp_ports_check(s->ops_name, dst->udp_port, num_port);
+    if (ret < 0) return ret;
+  }
 
   /* update ip and port */
   for (int i = 0; i < num_port; i++) {

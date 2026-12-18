@@ -2,6 +2,8 @@
  * Copyright(c) 2025 Intel Corporation
  */
 
+#include "st20p_test.h"
+
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -130,51 +132,6 @@ struct ConverterTraits {
 };
 
 using MockConverterPool = mtl_test::MockPluginPool<ConverterTraits>;
-
-struct St20pStreamSpec {
-  enum st_fps fps = ST_FPS_P59_94;
-  int width = 1920;
-  int height = 1080;
-  enum st_frame_fmt tx_fmt = ST_FRAME_FMT_YUV422PLANAR10LE;
-  enum st20_fmt t_fmt = ST20_FMT_YUV_422_10BIT;
-  enum st_frame_fmt rx_fmt = ST_FRAME_FMT_YUV422PLANAR10LE;
-};
-
-St20pStreamSpec make_stream(enum st_fps fps, int width, int height, enum st_frame_fmt fmt,
-                            enum st20_fmt t_fmt = ST20_FMT_YUV_422_10BIT,
-                            enum st_frame_fmt rx_fmt = ST_FRAME_FMT_MAX) {
-  return {fps, width, height, fmt, t_fmt, (rx_fmt == ST_FRAME_FMT_MAX) ? fmt : rx_fmt};
-}
-
-struct St20pDigestScenario {
-  std::vector<St20pStreamSpec> streams;
-  enum st_plugin_device device = ST_PLUGIN_DEVICE_TEST;
-  int fail_interval = 0;
-  int timeout_interval = 0;
-  int timeout_ms = 0;
-  bool tx_ext = false;
-  bool rx_ext = false;
-  bool rx_dedicated_ext = false;
-  bool check_fps = true;
-  bool user_timestamp = false;
-  bool vsync = true;
-  bool pkt_convert = false;
-  size_t line_padding_size = 0;
-  bool interlace = false;
-  bool user_meta = false;
-  bool rtcp = false;
-  enum st20_packing packing = ST20_PACKING_BPM;
-  enum st21_pacing pacing = ST21_PACING_NARROW;
-  uint32_t ssrc = 0;
-  bool block_get = false;
-  bool rx_timing_parser = false;
-  bool rx_auto_detect = false;
-  bool zero_payload_type = false;
-  /* tx builds each frame from yuv422p10le blocks of this many lines through
-   * st20p_tx_convert_block(), tx_fmt must be the transport format, rx_fmt yuv422p10le */
-  uint32_t convert_block_lines = 0;
-  bool disable_nt_convert = false;
-};
 
 /* Holds the first completed slot past notify_frame_done to verify MANUAL_RELEASE. */
 struct tx_ext_release_ctx {
@@ -826,11 +783,11 @@ static void populate_tx_frames(St20pContext* s, st20p_tx_handle handle,
   }
 }
 
-static void st20p_rx_digest_test(const St20pDigestScenario& sc) {
+void st20p_rx_digest_test(const St20pDigestScenario& sc) {
   auto ctx = st_test_ctx();
   auto st = ctx->handle;
 
-  MTL_TEST_REQUIRE_PORTS(ctx, 2);
+  MTL_TEST_REQUIRE_PORTS(ctx, sc.redundant ? 4 : 2);
   if (sc.tx_ext || sc.rx_ext) MTL_TEST_REQUIRE_IOVA_VA(ctx);
   if (sc.pkt_convert) MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_R);
   uint64_t tx_bps = 0;
@@ -883,7 +840,7 @@ static void st20p_rx_digest_test(const St20pDigestScenario& sc) {
     st20p_tx_ops_init(raw_tx, &ops_tx);
     mtl_test::fill_tx_port(ops_tx.port, ctx,
                            ST20P_TEST_UDP_PORT + static_cast<uint16_t>(i * 2), pt,
-                           sc.ssrc);
+                           sc.ssrc, sc.redundant);
     ops_tx.width = spec.width;
     ops_tx.height = spec.height;
     ops_tx.fps = spec.fps;
@@ -904,6 +861,7 @@ static void st20p_rx_digest_test(const St20pDigestScenario& sc) {
     if (sc.disable_nt_convert) ops_tx.flags |= ST20P_TX_FLAG_DISABLE_NT_CONVERT;
     if (sc.user_timestamp) ops_tx.flags |= ST20P_TX_FLAG_USER_TIMESTAMP;
     if (sc.vsync) ops_tx.flags |= ST20P_TX_FLAG_ENABLE_VSYNC;
+    if (sc.ipmx) ops_tx.flags |= ST20P_TX_FLAG_IPMX;
     if (sc.rtcp) {
       ops_tx.flags |= ST20P_TX_FLAG_ENABLE_RTCP;
       ops_tx.rtcp.buffer_size = 1024;
@@ -934,6 +892,7 @@ static void st20p_rx_digest_test(const St20pDigestScenario& sc) {
       info("%s, session %zu ext_fb %p\n", __func__, i, raw_tx->ext_frames.data());
     }
 
+    if (sc.tx_created) sc.tx_created(tx_handles[i].get());
     populate_tx_frames(raw_tx, tx_handles[i].get(), spec, sc);
     if (::testing::Test::HasFatalFailure()) return;
 
@@ -979,7 +938,7 @@ static void st20p_rx_digest_test(const St20pDigestScenario& sc) {
 
     mtl_test::fill_rx_port(ops_rx.port, ctx,
                            ST20P_TEST_UDP_PORT + static_cast<uint16_t>(i * 2), pt,
-                           sc.ssrc);
+                           sc.ssrc, sc.redundant);
     ops_rx.width = spec.width;
     ops_rx.height = spec.height;
     ops_rx.fps = spec.fps;
@@ -1007,6 +966,7 @@ static void st20p_rx_digest_test(const St20pDigestScenario& sc) {
       }
     }
     if (sc.vsync) ops_rx.flags |= ST20P_RX_FLAG_ENABLE_VSYNC;
+    if (sc.ipmx || sc.ipmx_rx_only) ops_rx.flags |= ST20P_RX_FLAG_IPMX;
     if (sc.pkt_convert) ops_rx.flags |= ST20P_RX_FLAG_PKT_CONVERT;
     if (sc.rx_auto_detect) {
       ops_rx.flags |= ST20P_RX_FLAG_AUTO_DETECT;
@@ -1069,6 +1029,19 @@ static void st20p_rx_digest_test(const St20pDigestScenario& sc) {
   EXPECT_TRUE(win.warmed_up);
   EXPECT_TRUE(win.complete);
 
+  if (sc.mid_stream) {
+    std::vector<st20p_tx_handle> tx_raw(sessions);
+    std::vector<st20p_rx_handle> rx_raw(sessions);
+    for (size_t i = 0; i < sessions; i++) {
+      tx_raw[i] = tx_handles[i].get();
+      rx_raw[i] = rx_handles[i].get();
+    }
+    sc.mid_stream(tx_raw.data(), rx_raw.data(), static_cast<int>(sessions));
+  }
+  int duration_s = sc.duration_s;
+  if (!duration_s && sc.mid_stream) duration_s = 5;
+  if (duration_s) std::this_thread::sleep_for(std::chrono::seconds(duration_s));
+
   for (size_t i = 0; i < sessions; i++) tx_workers[i].stop();
   for (size_t i = 0; i < sessions; i++) rx_workers[i].stop();
   EXPECT_GE(mtl_run.stop(), 0);
@@ -1089,6 +1062,7 @@ static void st20p_rx_digest_test(const St20pDigestScenario& sc) {
   }
 
   for (size_t i = 0; i < sessions; i++) {
+    if (sc.tx_check) sc.tx_check(tx_handles[i].get());
     tx_handles[i].reset();
     const int sent = mtl_test::tx_frames(raw_tx_ctxs[i]);
     info("%s, session %zu fb_send %d framerate %f:%f\n", __func__, i, sent, win.tx_fps[i],
@@ -1104,6 +1078,7 @@ static void st20p_rx_digest_test(const St20pDigestScenario& sc) {
     struct st20_rx_user_stats rx_stats = {};
     const int stats_ret = st20p_rx_get_session_stats(rx_handles[i].get(), &rx_stats);
     EXPECT_GE(stats_ret, 0);
+    if (sc.rx_check) sc.rx_check(rx_handles[i].get());
     rx_handles[i].reset();
     const int rec = mtl_test::rx_frames(raw_rx_ctxs[i]);
     info("%s, session %zu fb_rec %d framerate %f:%f\n", __func__, i, rec, win.rx_fps[i],

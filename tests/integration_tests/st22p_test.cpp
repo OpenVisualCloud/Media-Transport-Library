@@ -2,6 +2,8 @@
  * Copyright(c) 2022 Intel Corporation
  */
 
+#include "st22p_test.h"
+
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -18,6 +20,7 @@
 
 #include "harness/mock_plugin.hpp"
 #include "harness/pcapng.hpp"
+#include "ipmx/ipmx_jxs_test_header.h"
 #include "log.h"
 #include "test_harness.hpp"
 
@@ -53,6 +56,11 @@ struct St22pContext : public tests_context {
   std::atomic<int> first_field_cnt{0};
   std::atomic<int> second_field_cnt{0};
   std::atomic<int> interlace_meta_fail_cnt{0};
+  bool no_digest = false;
+  void (*rx_frame)(struct st_frame* frame) = nullptr;
+  /* RX: its TX, and the TX frames put at the first RX frame, for the IPMX count */
+  tests_context* tx_peer = nullptr;
+  int tx_fb_send_at_first_rec = 0;
 };
 
 struct St22pContextDeleter {
@@ -125,36 +133,6 @@ std::vector<tests_context*> collect_ctxs(const SessionVec& sessions) {
   for (const auto& s : sessions) ptrs.push_back(s.ctx.get());
   return ptrs;
 }
-
-struct St22pStreamSpec {
-  enum st_fps fps = ST_FPS_P59_94;
-  int width = 1920;
-  int height = 1080;
-  enum st_frame_fmt fmt = ST_FRAME_FMT_YUV422PLANAR10LE;
-  enum st22_codec codec = ST22_CODEC_JPEGXS;
-  int compress_ratio = 10;
-};
-
-struct St22pDigestScenario {
-  std::vector<St22pStreamSpec> streams;
-  int fail_interval = 0;
-  int timeout_interval = 0;
-  int timeout_ms = 0;
-  int rand_ratio = 0;
-  bool check_fps = true;
-  bool user_timestamp = false;
-  bool vsync = true;
-  bool rtcp = false;
-  float rtcp_loss = 0.002f; /* simulated RX loss rate of a burst */
-  uint16_t rtcp_burst = 1;  /* most packets in one burst */
-  bool tx_ext = false;
-  bool rx_ext = false;
-  bool interlace = false;
-  uint32_t ssrc = 0;
-  bool block_get = false;
-  bool codec_block_get = false;
-  bool derive = false;
-};
 
 constexpr uint32_t kSt22SizeTagMagic = 0x53543232U;
 
@@ -237,9 +215,15 @@ struct St22EncoderTraits {
       return -EIO;
     }
 
+    auto* sha_dst = static_cast<uint8_t*>(f->dst->addr[0]);
+    /* a GBRPLANAR8 or GBRPLANAR10LE codestream gets a High444.12 header, which IPMX TX
+     * checks per frame */
+    if (req.input_fmt == ST_FRAME_FMT_GBRPLANAR8 ||
+        req.input_fmt == ST_FRAME_FMT_GBRPLANAR10LE)
+      sha_dst += ipmx_test_jxs_header(sha_dst, f->dst->buffer_size, &req);
     /* copy src sha to the start of encode frame */
     memcpy(
-        f->dst->addr[0],
+        sha_dst,
         static_cast<uint8_t*>(f->src->addr[0]) + f->src->data_size - SHA256_DIGEST_LENGTH,
         SHA256_DIGEST_LENGTH);
     if (sleep_time_us > 0) st_usleep(static_cast<unsigned int>(sleep_time_us));
@@ -249,8 +233,10 @@ struct St22EncoderTraits {
       codestream_size = codestream_size * static_cast<size_t>(ratio) / 100;
     }
     constexpr size_t kShaLen = static_cast<size_t>(SHA256_DIGEST_LENGTH);
-    if (codestream_size >= kShaLen + 2 * sizeof(uint32_t)) {
-      auto* tag = static_cast<uint8_t*>(f->dst->addr[0]) + kShaLen;
+    const size_t tag_off =
+        static_cast<size_t>(sha_dst - static_cast<uint8_t*>(f->dst->addr[0])) + kShaLen;
+    if (codestream_size >= tag_off + 2 * sizeof(uint32_t)) {
+      auto* tag = static_cast<uint8_t*>(f->dst->addr[0]) + tag_off;
       const uint32_t magic = kSt22SizeTagMagic;
       const uint32_t encoded_sz = static_cast<uint32_t>(codestream_size);
       memcpy(tag, &magic, sizeof(magic));
@@ -308,12 +294,19 @@ struct St22DecoderTraits {
       return -EIO;
     }
 
+    const auto* sha_src = static_cast<const uint8_t*>(f->src->addr[0]);
+    if (req.output_fmt == ST_FRAME_FMT_GBRPLANAR8 ||
+        req.output_fmt == ST_FRAME_FMT_GBRPLANAR10LE)
+      sha_src += IPMX_TEST_JXS_HDR_LEN;
     if (rand_ratio > 0) {
       constexpr size_t kShaLen = static_cast<size_t>(SHA256_DIGEST_LENGTH);
+      const size_t tag_off =
+          static_cast<size_t>(sha_src - static_cast<const uint8_t*>(f->src->addr[0])) +
+          kShaLen;
       uint32_t magic = 0;
       uint32_t expected_sz = 0;
-      if (f->src->data_size >= kShaLen + 2 * sizeof(uint32_t)) {
-        const auto* tag = static_cast<const uint8_t*>(f->src->addr[0]) + kShaLen;
+      if (f->src->data_size >= tag_off + 2 * sizeof(uint32_t)) {
+        const auto* tag = static_cast<const uint8_t*>(f->src->addr[0]) + tag_off;
         memcpy(&magic, tag, sizeof(magic));
         memcpy(&expected_sz, tag + sizeof(magic), sizeof(expected_sz));
       }
@@ -331,7 +324,7 @@ struct St22DecoderTraits {
     /* copy sha to the end of decode frame */
     memcpy(
         static_cast<uint8_t*>(f->dst->addr[0]) + f->dst->data_size - SHA256_DIGEST_LENGTH,
-        f->src->addr[0], SHA256_DIGEST_LENGTH);
+        sha_src, SHA256_DIGEST_LENGTH);
     if (sleep_time_us > 0) st_usleep(static_cast<unsigned int>(sleep_time_us));
     frame_cnt++;
     return 0;
@@ -364,6 +357,8 @@ int st_test_st22_plugin_register(struct st_tests_context* ctx) {
   d_dev.target_device = ST_PLUGIN_DEVICE_TEST;
   d_dev.input_fmt_caps = ST_FMT_CAP_JPEGXS_CODESTREAM | ST_FMT_CAP_H264_CBR_CODESTREAM;
   d_dev.output_fmt_caps = ST_FMT_CAP_YUV422PLANAR10LE | ST_FMT_CAP_YUV422PLANAR8;
+  d_dev.output_fmt_caps |=
+      MTL_BIT64(ST_FRAME_FMT_GBRPLANAR8) | MTL_BIT64(ST_FRAME_FMT_GBRPLANAR10LE);
   d_dev.create_session = St22MockDecoder::create_session;
   d_dev.free_session = St22MockDecoder::free_session;
   d_dev.notify_frame_available = St22MockDecoder::notify_frame_available;
@@ -378,6 +373,8 @@ int st_test_st22_plugin_register(struct st_tests_context* ctx) {
   e_dev.priv = ctx;
   e_dev.target_device = ST_PLUGIN_DEVICE_TEST;
   e_dev.input_fmt_caps = ST_FMT_CAP_YUV422PLANAR10LE | ST_FMT_CAP_YUV422PLANAR8;
+  e_dev.input_fmt_caps |=
+      MTL_BIT64(ST_FRAME_FMT_GBRPLANAR8) | MTL_BIT64(ST_FRAME_FMT_GBRPLANAR10LE);
   e_dev.output_fmt_caps = ST_FMT_CAP_JPEGXS_CODESTREAM | ST_FMT_CAP_H264_CBR_CODESTREAM;
   e_dev.create_session = St22MockEncoder::create_session;
   e_dev.free_session = St22MockEncoder::free_session;
@@ -811,13 +808,18 @@ static struct st_frame* st22p_get_frame_or_wait(St22pContext* s, GetFn&& get_fn)
   return frame;
 }
 
-static void populate_st22p_tx_sha(St22pContext* ctx, st22p_tx_handle handle,
-                                  bool tx_ext) {
+static void populate_st22p_tx_sha(St22pContext* ctx, st22p_tx_handle handle, bool tx_ext,
+                                  void (*tx_fill)(uint8_t* fb, uint32_t width,
+                                                  uint32_t height) = nullptr) {
   const size_t frame_size = ctx->frame_size;
   for (int frame = 0; frame < ST22_TEST_SHA_HIST_NUM; frame++) {
     uint8_t* fb = tx_ext ? (ctx->ext_frames.data() + frame * frame_size)
                          : (uint8_t*)st22p_tx_get_fb_addr(handle, frame);
     ASSERT_NE(fb, nullptr);
+    if (tx_fill) {
+      tx_fill(fb, ctx->width, ctx->height);
+      continue;
+    }
     st_test_rand_data(fb, frame_size,
                       static_cast<uint8_t>(ctx->idx * ST22_TEST_SHA_HIST_NUM + frame));
     SHA256((unsigned char*)fb, frame_size, ctx->shas[frame]);
@@ -891,6 +893,8 @@ static void test_st22p_rx_frame_thread(St22pContext* s) {
     if (!frame) continue;
 
     auto* in_use = static_cast<std::atomic<bool>*>(frame->opaque);
+    if (!mtl_test::rx_frames(s) && s->tx_peer)
+      s->tx_fb_send_at_first_rec = mtl_test::tx_frames(s->tx_peer);
 
     if (frame->data_size != s->frame_size || frame->buffer_size < s->frame_size ||
         frame->width != s->width || frame->height != s->height || frame->fmt != s->fmt ||
@@ -920,8 +924,8 @@ static void test_st22p_rx_frame_thread(St22pContext* s) {
 
     unsigned char* sha =
         (unsigned char*)frame->addr[0] + frame->data_size - SHA256_DIGEST_LENGTH;
-    bool matched = false;
-    for (int i = 0; i < ST22_TEST_SHA_HIST_NUM; i++) {
+    bool matched = s->no_digest;
+    for (int i = 0; !matched && i < ST22_TEST_SHA_HIST_NUM; i++) {
       if (!memcmp(sha, s->shas[i], SHA256_DIGEST_LENGTH)) {
         s->matched_tx0.fetch_add(1, std::memory_order_relaxed);
         matched = true;
@@ -941,6 +945,7 @@ static void test_st22p_rx_frame_thread(St22pContext* s) {
       test_sha_dump("st22p_rx_error_sha", sha);
       atomic_inc(s->sha_fail_cnt);
     }
+    if (s->rx_frame) s->rx_frame(frame);
     st22p_rx_put_frame(handle, frame);
     if (in_use && !in_use->exchange(false, std::memory_order_acq_rel)) {
       atomic_inc(s->incomplete_frame_cnt);
@@ -950,12 +955,12 @@ static void test_st22p_rx_frame_thread(St22pContext* s) {
   dbg("%s(%d), stop\n", __func__, s->idx);
 }
 
-static void st22p_rx_digest_test(const St22pDigestScenario& sc) {
+void st22p_rx_digest_test(const St22pDigestScenario& sc) {
   auto ctx = st_test_ctx();
   auto st = ctx->handle;
 
   /* All GTEST_SKIP() precondition checks MUST precede plugin state mutation. */
-  MTL_TEST_REQUIRE_PORTS(ctx, 2);
+  MTL_TEST_REQUIRE_PORTS(ctx, sc.redundant ? 4 : 2);
   if (sc.tx_ext || sc.rx_ext) MTL_TEST_REQUIRE_IOVA_VA(ctx);
   uint64_t tx_bps = 0;
   for (const auto& s : sc.streams) {
@@ -1000,13 +1005,15 @@ static void st22p_rx_digest_test(const St22pDigestScenario& sc) {
 
     struct st22p_tx_ops ops_tx;
     st22p_tx_ops_init(s.ctx.get(), &ops_tx);
-    mtl_test::fill_tx_port(ops_tx.port, ctx, udp_port, ST22P_TEST_PAYLOAD_TYPE, sc.ssrc);
+    mtl_test::fill_tx_port(ops_tx.port, ctx, udp_port, ST22P_TEST_PAYLOAD_TYPE, sc.ssrc,
+                           sc.redundant);
     ops_tx.width = stream.width;
     ops_tx.height = stream.height;
     ops_tx.fps = stream.fps;
     ops_tx.interlaced = sc.interlace;
     ops_tx.input_fmt = stream.fmt;
     ops_tx.codec = stream.codec;
+    ops_tx.device = sc.device;
     ops_tx.notify_frame_done = test_st22p_tx_frame_done;
     if (sc.block_get) {
       ops_tx.notify_frame_available = nullptr;
@@ -1014,6 +1021,7 @@ static void st22p_rx_digest_test(const St22pDigestScenario& sc) {
     }
     if (sc.user_timestamp) ops_tx.flags |= ST22P_TX_FLAG_USER_TIMESTAMP;
     if (sc.vsync) ops_tx.flags |= ST22P_TX_FLAG_ENABLE_VSYNC;
+    if (sc.ipmx) ops_tx.flags |= ST22P_TX_FLAG_IPMX;
     if (sc.tx_ext) ops_tx.flags |= ST22P_TX_FLAG_EXT_FRAME;
     if (sc.rtcp) {
       ops_tx.flags |= ST22P_TX_FLAG_ENABLE_RTCP;
@@ -1042,7 +1050,7 @@ static void st22p_rx_digest_test(const St22pDigestScenario& sc) {
       info("%s, session %zu tx ext_frames %p\n", __func__, i, s.ctx->ext_frames.data());
     }
 
-    populate_st22p_tx_sha(s.ctx.get(), s.handle.get(), sc.tx_ext);
+    populate_st22p_tx_sha(s.ctx.get(), s.handle.get(), sc.tx_ext, sc.tx_fill);
     if (::testing::Test::HasFatalFailure()) return;
 
     set_handle(s.ctx.get(), s.handle.get());
@@ -1065,7 +1073,15 @@ static void st22p_rx_digest_test(const St22pDigestScenario& sc) {
 
     rx.emplace_back();
     auto& s = rx.back();
-    s.ctx = make_st22p_context(ctx, static_cast<int>(i), ST22_TEST_SHA_HIST_NUM);
+    s.ctx = make_st22p_context(ctx, static_cast<int>(i),
+                               sc.rx_fb_cnt ? sc.rx_fb_cnt : ST22_TEST_SHA_HIST_NUM);
+    /* an ST 2022-7 RX keeps 2 frames open (ST_RX_VIDEO_REDUNDANT_SLOT_NUM) out of the
+     * same framebuffers: one more, so a slow decode does not empty the pool and skip a
+     * frame under the IPMX frame count check */
+    if (sc.ipmx && sc.redundant) s.ctx->fb_cnt++;
+    s.ctx->no_digest = sc.no_digest;
+    s.ctx->rx_frame = sc.rx_frame;
+    if (sc.ipmx) s.ctx->tx_peer = tx[i].ctx.get();
     s.ctx->width = stream.width;
     s.ctx->height = stream.height;
     s.ctx->fmt = stream.fmt;
@@ -1085,18 +1101,21 @@ static void st22p_rx_digest_test(const St22pDigestScenario& sc) {
 
     struct st22p_rx_ops ops_rx;
     st22p_rx_ops_init(s.ctx.get(), &ops_rx);
-    mtl_test::fill_rx_port(ops_rx.port, ctx, udp_port, ST22P_TEST_PAYLOAD_TYPE, sc.ssrc);
+    mtl_test::fill_rx_port(ops_rx.port, ctx, udp_port, ST22P_TEST_PAYLOAD_TYPE, sc.ssrc,
+                           sc.redundant);
     ops_rx.width = stream.width;
     ops_rx.height = stream.height;
     ops_rx.fps = stream.fps;
     ops_rx.interlaced = sc.interlace;
     ops_rx.output_fmt = stream.fmt;
     ops_rx.codec = stream.codec;
+    ops_rx.device = sc.device;
     if (sc.block_get) {
       ops_rx.notify_frame_available = nullptr;
       ops_rx.flags |= ST22P_RX_FLAG_BLOCK_GET;
     }
     if (sc.vsync) ops_rx.flags |= ST22P_RX_FLAG_ENABLE_VSYNC;
+    if (sc.ipmx || sc.ipmx_rx_only) ops_rx.flags |= ST22P_RX_FLAG_IPMX;
     if (sc.rx_ext) {
       ops_rx.flags |= ST22P_RX_FLAG_EXT_FRAME;
       ops_rx.query_ext_frame = test_st22p_rx_query_ext_frame;
@@ -1137,7 +1156,7 @@ static void st22p_rx_digest_test(const St22pDigestScenario& sc) {
 
     struct st_queue_meta meta = {};
     EXPECT_GE(st22p_rx_get_queue_meta(s.handle.get(), &meta), 0);
-    EXPECT_EQ(meta.num_port, 1);
+    EXPECT_EQ(meta.num_port, ops_rx.port.num_port);
   }
 
   EXPECT_GE(mtl_guard.start(), 0);
@@ -1151,8 +1170,26 @@ static void st22p_rx_digest_test(const St22pDigestScenario& sc) {
   EXPECT_TRUE(win.warmed_up);
   EXPECT_TRUE(win.complete);
 
+  if (sc.mid_stream) {
+    std::vector<st22p_tx_handle> tx_raw(sessions);
+    std::vector<st22p_rx_handle> rx_raw(sessions);
+    for (size_t i = 0; i < sessions; i++) {
+      tx_raw[i] = tx[i].handle.get();
+      rx_raw[i] = rx[i].handle.get();
+    }
+    sc.mid_stream(tx_raw.data(), rx_raw.data(), static_cast<int>(sessions));
+  }
+  int duration_s = sc.duration_s;
+  if (!duration_s && sc.mid_stream) duration_s = 5;
+  if (duration_s) std::this_thread::sleep_for(std::chrono::seconds(duration_s));
+
   for (auto& w : workers) w.stop();
   EXPECT_GE(mtl_guard.stop(), 0);
+
+  if (sc.tx_check)
+    for (auto& s : tx) sc.tx_check(s.handle.get());
+  if (sc.rx_check)
+    for (auto& s : rx) sc.rx_check(s.handle.get());
 
   for (size_t i = 0; i < sessions; i++) {
     const double nominal_fps = st_frame_rate(sc.streams[i].fps);
@@ -1177,6 +1214,18 @@ static void st22p_rx_digest_test(const St22pDigestScenario& sc) {
     EXPECT_GT(rx_fb_rec, 0);
     EXPECT_EQ(mtl_test::relaxed_load(&rx[i].ctx->incomplete_frame_cnt), 0);
     EXPECT_EQ(mtl_test::relaxed_load(&rx[i].ctx->sha_fail_cnt), 0);
+    /* IPMX TX drops a frame that fails its header check, so the RX gets every frame
+     * the app put from the RX's first frame on. Frames put before the RX's first frame
+     * (start-up, the one joined mid-frame) are not counted, so start-up drops are not
+     * checked; the TX count read at the RX's first frame includes that frame, hence
+     * the + 1. The tolerance is the frames in flight at either end: in the TX pipeline
+     * (encode, send: up to its framebuffers), in the RX pipeline (up to its framebuffers,
+     * the extra ST 2022-7 one above included), plus the one on the wire, and with ST
+     * 2022-7 the second frame the RX keeps open (ST_RX_VIDEO_REDUNDANT_SLOT_NUM) */
+    if (sc.ipmx) {
+      EXPECT_NEAR(rx_fb_rec, tx_fb_send - rx[i].ctx->tx_fb_send_at_first_rec + 1,
+                  tx[i].ctx->fb_cnt + rx[i].ctx->fb_cnt + 1 + (sc.redundant ? 1 : 0));
+    }
     if (sc.interlace) {
       EXPECT_EQ(rx[i].ctx->interlace_meta_fail_cnt.load(std::memory_order_relaxed), 0);
       EXPECT_GT(rx[i].ctx->first_field_cnt.load(std::memory_order_relaxed), 0);
