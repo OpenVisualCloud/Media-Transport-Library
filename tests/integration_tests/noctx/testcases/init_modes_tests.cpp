@@ -6,6 +6,7 @@
 #include <openssl/sha.h>
 #ifndef WINDOWSENV
 #include <dlfcn.h>
+#include <sched.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -20,6 +21,7 @@
 #include <cstring>
 #include <fstream>
 #include <functional>
+#include <memory>
 #include <random>
 #include <set>
 #include <string>
@@ -1786,4 +1788,92 @@ TEST_F(NoCtxTest, init_mode_hw_ptp_pf_keeps_hardware_timestamps) {
       << "the PF changed to software PTP timestamps";
   RecordProperty("t3_timeouts_kept_hardware_timestamps",
                  ModeLogTap::saw_ptp_keeps_hardware_timestamps.load() ? 1 : 0);
+}
+
+MTL_MARK(
+    NoCtxTest, init_mode_mtl_lcores_env_gives_the_sch_lcores, "mtl_init,mtl_sch",
+    "INIT_MODE,MTL_LCORES", "api_contract,lifecycle",
+    "Sets MTL_LCORES to 3 CPUs of the process with lcores NULL, verifying that the "
+    "schedulers run on these CPUs only and that a scheduler past them gets no lcore.");
+MTL_NEEDS(NoCtxTest, init_mode_mtl_lcores_env_gives_the_sch_lcores, "vf_pair");
+TEST_F(NoCtxTest, init_mode_mtl_lcores_env_gives_the_sch_lcores) {
+  MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_P);
+#ifdef WINDOWSENV
+  GTEST_SKIP() << "reads the CPU of a scheduler with sched_getcpu()";
+#else
+  cpu_set_t affinity;
+  ASSERT_EQ(sched_getaffinity(0, sizeof(affinity), &affinity), 0);
+  if (CPU_COUNT(&affinity) < 5)
+    GTEST_SKIP() << "needs 5 CPUs: the main lcore, 3 in MTL_LCORES and 1 out of it";
+  std::vector<int> cpus;
+  for (int c = CPU_SETSIZE - 1; c >= 0 && cpus.size() < 3; c--)
+    if (CPU_ISSET(c, &affinity) && c != static_cast<int>(ctx->para.main_lcore))
+      cpus.push_back(c);
+  const std::string list = std::to_string(cpus[0]) + "," + std::to_string(cpus[1]) + "," +
+                           std::to_string(cpus[2]);
+  ASSERT_EQ(setenv("MTL_LCORES", list.c_str(), 1), 0);
+  struct EnvGuard {
+    ~EnvGuard() {
+      unsetenv("MTL_LCORES");
+    }
+  } env_guard;
+
+  setCompactQueues(ctx);
+  ctx->para.lcores = nullptr;
+  ctx->para.flags &= ~(MTL_FLAG_TASKLET_THREAD | MTL_FLAG_CNI_TASKLET);
+  ctx->para.flags |= MTL_FLAG_ALLOW_ACROSS_NUMA_CORE;
+  initDefaultContext();
+  if (HasFatalFailure()) return;
+  ASSERT_GE(mtl_start(ctx->handle), 0);
+  struct mtl_var_info var = {};
+  ASSERT_EQ(mtl_get_var_info(ctx->handle, &var), 0);
+  const int free_lcores = static_cast<int>(cpus.size()) - var.lcore_cnt;
+  ASSERT_GE(free_lcores, 1) << "MTL took each lcore of MTL_LCORES " << list;
+
+  struct CpuProbe {
+    std::atomic<int> cpu{-1};
+  };
+  struct mtl_sch_ops sch_ops = {};
+  sch_ops.name = "mtl_lcores";
+  sch_ops.nb_tasklets = 1;
+  struct mtl_tasklet_ops t_ops = {};
+  t_ops.name = "cpu_probe";
+  t_ops.handler = [](void* priv) {
+    static_cast<CpuProbe*>(priv)->cpu.store(sched_getcpu(), std::memory_order_release);
+    return MTL_TASKLET_ALL_DONE;
+  };
+  /* destroyed in reverse: the tasklets, then the schedulers, then the probes */
+  std::vector<std::unique_ptr<CpuProbe>> probes;
+  std::vector<mtl_test::ScopedSch> schs;
+  std::vector<mtl_test::ScopedTasklet> tasklets;
+  std::vector<int> start_ret;
+  schs.reserve(static_cast<size_t>(free_lcores) + 1);
+  for (int i = 0; i <= free_lcores; i++) {
+    schs.emplace_back(mtl_sch_create(ctx->handle, &sch_ops));
+    ASSERT_TRUE(schs.back());
+    probes.push_back(std::make_unique<CpuProbe>());
+    t_ops.priv = probes.back().get();
+    tasklets.emplace_back(mtl_sch_register_tasklet(schs.back().get(), &t_ops));
+    ASSERT_TRUE(tasklets.back());
+    start_ret.push_back(schs.back().start());
+  }
+  EXPECT_LT(start_ret.back(), 0) << "a scheduler got an lcore that is not in " << list;
+  start_ret.pop_back();
+  for (int ret : start_ret) EXPECT_GE(ret, 0);
+
+  EXPECT_TRUE(mtl_test::wait_until(
+      [&]() {
+        for (size_t i = 0; i < start_ret.size(); i++)
+          if (probes[i]->cpu.load(std::memory_order_acquire) < 0) return false;
+        return true;
+      },
+      2000));
+  std::set<int> ran_on;
+  for (size_t i = 0; i < start_ret.size(); i++)
+    ran_on.insert(probes[i]->cpu.load(std::memory_order_acquire));
+  EXPECT_EQ(ran_on.size(), start_ret.size()) << "two schedulers share a CPU";
+  for (int cpu : ran_on)
+    EXPECT_NE(std::find(cpus.begin(), cpus.end(), cpu), cpus.end())
+        << "a scheduler runs on CPU " << cpu << ", not in " << list;
+#endif
 }
