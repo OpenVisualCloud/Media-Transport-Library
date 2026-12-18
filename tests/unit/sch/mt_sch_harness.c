@@ -49,12 +49,15 @@ static int ut_sch_flock(int fd, int op);
 static void ut_sch_qs_pause(void);
 static void ut_sch_qs_sleep_us(unsigned int us);
 static void ut_sch_sleep_ms(unsigned int ms);
+static int ut_sch_thread_priority_high(bool high);
 #define rte_get_next_lcore ut_sch_next_lcore
 #define flock ut_sch_flock
 #define rte_pause ut_sch_qs_pause
 #define mt_sleep_us ut_sch_qs_sleep_us
 #define mt_sleep_ms ut_sch_sleep_ms
+#define mt_thread_priority_high ut_sch_thread_priority_high
 #include "mt_sch.c"
+#undef mt_thread_priority_high
 #undef mt_sleep_ms
 #undef mt_sleep_us
 #undef rte_pause
@@ -663,4 +666,38 @@ int ut_sch_last_put_after_stop(int* warns) {
 
 const char* ut_sch_first_warn(void) {
   return ut_sch_warn_line;
+}
+
+static int ut_sch_priority_ret;
+static int ut_sch_priority_calls;
+static bool ut_sch_priority_last;
+
+static int ut_sch_thread_priority_high(bool high) {
+  ut_sch_priority_calls++;
+  ut_sch_priority_last = high;
+  return high ? ut_sch_priority_ret : 0;
+}
+
+int ut_sch_run_priority(bool thread_mode, int raise_ret,
+                        struct ut_sch_priority_calls* calls) {
+  int mode;
+  struct ut_sch_mempolicy_ctx* ctx = ut_sch_mempolicy_ctx_create(&mode);
+  if (!ctx) return -ENOMEM;
+
+  ctx->sch.run_in_thread = thread_mode;
+  ctx->sch.tid = pthread_self();
+  rte_atomic32_set(&ctx->sch.request_stop, 1);
+  ut_sch_priority_ret = raise_ret;
+  ut_sch_priority_calls = 0;
+  ut_sch_priority_last = false;
+  ut_sch_warns = 0;
+  ut_sch_warn_line[0] = '\0';
+  mtl_set_log_printer(ut_sch_count_warns);
+  int ret = sch_tasklet_func(&ctx->sch);
+  mtl_set_log_printer(NULL);
+  calls->calls = ut_sch_priority_calls;
+  calls->last_high = ut_sch_priority_last;
+  calls->warns = ut_sch_warns;
+  ut_sch_mempolicy_ctx_destroy(ctx);
+  return ret;
 }
