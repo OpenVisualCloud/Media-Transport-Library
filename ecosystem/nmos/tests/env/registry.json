@@ -1,0 +1,9 @@
+{
+  "label": "nmos-registry",
+  "host_address": "198.18.10.2",
+  "http_port": 8010,
+  "logging_level": 0,
+  "pri": 2147483647,
+  "highest_pri": 2147483647,
+  "lowest_pri": 2147483647
+}

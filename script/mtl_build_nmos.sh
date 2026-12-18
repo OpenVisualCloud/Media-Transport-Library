@@ -40,7 +40,11 @@ OPTIONS:
 	-p, --prefix DIR	Install into DIR (default: /usr/local)
 	-b, --build-dir DIR	The meson build directory of the component (default:
 				script/build/nmos, script/build/nmos_unit for unit)
+	-r, --registry		Also build and install the nmos-cpp examples, of which
+				the tests of ecosystem/nmos/tests run nmos-cpp-registry
 	-a, --asan		Build the component with AddressSanitizer
+	-t, --test-hooks	Compile the failure injection of the tests into the
+				library. Only for the tests: never ship such a build
 	-n, --no-install	Build the component, do not install it
 	-J, --jobs JOBS		Parallel build jobs (default: ${NPROC})
 	-f, --force		Download the archives and build the libraries again
@@ -56,7 +60,7 @@ ENVIRONMENT:
 
 EXAMPLES:
 	${script_name}
-	${script_name} deps
+	${script_name} --registry deps
 	MTL_INSTALL_PREFIX=\$PWD/.local_install/mtl ${script_name} unit	# into .local_install/nmos
 EOF
 }
@@ -123,11 +127,11 @@ cmake_install() {
 	rm -rf "${build}"
 }
 
-# build_deps <prefix> <jobs> <force>: cpprest-lts with WebSocket++,
+# build_deps <prefix> <jobs> <registry> <force>: cpprest-lts with WebSocket++,
 # then nmos-cpp, unless the stamp of the prefix names the same commits and
 # patches.
 build_deps() {
-	local prefix=$1 jobs=$2 force=$3 src="${deps_dir}/src" stamp want sum
+	local prefix=$1 jobs=$2 registry=$3 force=$4 src="${deps_dir}/src" stamp want sum examples=OFF
 	local -a install_cmd=() patches=()
 
 	shopt -s nullglob
@@ -136,10 +140,14 @@ build_deps() {
 	shopt -u nullglob
 	sum=$(cat /dev/null "${patches[@]}" | sha256sum)
 	stamp="${prefix}/share/mtl_nmos/nmos-deps.env"
-	want="CPPREST_LTS_VER=${CPPREST_LTS_VER} WEBSOCKETPP_LTS_VER=${WEBSOCKETPP_LTS_VER} NMOS_CPP_VER=${NMOS_CPP_VER} patches=${sum%% *}"
-	if [ "${force}" -eq 0 ] && [ -f "${stamp}" ] && [ "$(cat "${stamp}")" = "${want}" ]; then
-		log_info "${prefix} has cpprest-lts ${CPPREST_LTS_VER:0:8} and nmos-cpp ${NMOS_CPP_VER:0:8}, not building them"
-		return 0
+	want="CPPREST_LTS_VER=${CPPREST_LTS_VER} WEBSOCKETPP_LTS_VER=${WEBSOCKETPP_LTS_VER} NMOS_CPP_VER=${NMOS_CPP_VER} patches=${sum%% *} registry=${registry}"
+	if [ "${force}" -eq 0 ] && [ -f "${stamp}" ]; then
+		case "$(cat "${stamp}")" in
+		"${want}" | "${want/registry=0/registry=1}")
+			log_info "${prefix} has cpprest-lts ${CPPREST_LTS_VER:0:8} and nmos-cpp ${NMOS_CPP_VER:0:8}, not building them"
+			return 0
+			;;
+		esac
 	fi
 	require_commands cmake:cmake ninja:ninja-build "${CXX:-c++}:g++" tar:tar sha256sum:coreutils patch:patch || exit 1
 	mkdir -p "${deps_dir}"
@@ -155,6 +163,7 @@ build_deps() {
 	cmake_install "${src}/cpprestsdk/Release" "${deps_dir}/build-cpprestsdk" "${prefix}" "${jobs}" \
 		-DWERROR=OFF -DBUILD_TESTS=OFF -DBUILD_SAMPLES=OFF
 
+	[ "${registry}" -eq 0 ] || examples=ON
 	log_info "Build nmos-cpp ${NMOS_CPP_VER:0:8} into ${prefix}"
 	fetch_archive "${NMOS_CPP_REPO}" "${NMOS_CPP_SHA256}" "nmos-cpp-${NMOS_CPP_VER}" "${src}/nmos-cpp" "${force}"
 	apply_patches nmos-cpp "${NMOS_CPP_VER}" "${src}/nmos-cpp"
@@ -163,7 +172,7 @@ build_deps() {
 	cmake_install "${src}/nmos-cpp/Development" "${deps_dir}/build-nmos-cpp" "${prefix}" "${jobs}" \
 		-DNMOS_CPP_USE_CONAN=OFF -DNMOS_CPP_USE_SUPPLIED_JSON_SCHEMA_VALIDATOR=ON \
 		-DNMOS_CPP_USE_SUPPLIED_JWT_CPP=ON -DNMOS_CPP_BUILD_TESTS=OFF \
-		-DNMOS_CPP_BUILD_EXAMPLES=OFF
+		-DNMOS_CPP_BUILD_EXAMPLES="${examples}"
 
 	# The installs of the libraries leave out their licence and notice files.
 	prefix_writable "${prefix}" || install_cmd=(as_root)
@@ -183,7 +192,7 @@ build_deps() {
 }
 
 main() {
-	local prefix="" build_dir="" jobs="${NPROC}" asan=false install=1
+	local prefix="" build_dir="" jobs="${NPROC}" registry=0 asan=false hooks=false install=1
 	local force=0 mode=all option local_base="" mtl_pc component="${REPO_DIR}/ecosystem/nmos" link_args
 	local -a install_cmd=() libdirs=()
 
@@ -202,7 +211,9 @@ main() {
 			esac
 			shift
 			;;
+		-r | --registry) registry=1 ;;
 		-a | --asan) asan=true ;;
+		-t | --test-hooks) hooks=true ;;
 		-n | --no-install) install=0 ;;
 		-f | --force) force=1 ;;
 		deps | unit) mode=${option} ;;
@@ -235,7 +246,7 @@ main() {
 	prefix=$(realpath -m "${prefix}")
 	deps_dir="${script_folder}/build/nmos-deps"
 
-	build_deps "${prefix}" "${jobs}" "${force}"
+	build_deps "${prefix}" "${jobs}" "${registry}" "${force}"
 	[ "${mode}" != deps ] || {
 		log_success "cpprest-lts and nmos-cpp are installed in ${prefix}"
 		return 0
@@ -271,7 +282,7 @@ main() {
 	# A meson build directory is set up again from scratch.
 	[ ! -d "${build_dir}/meson-private" ] || rm -rf "${build_dir}"
 	meson setup "${build_dir}" "${component}" --prefix "${prefix}" \
-		-Denable_asan="${asan}" -Denable_tests=true \
+		-Denable_asan="${asan}" -Dtest_hooks="${hooks}" -Denable_tests=true \
 		"-Dc_link_args=${link_args}" "-Dcpp_link_args=${link_args}"
 	if [ "${mode}" = unit ]; then
 		# The unit tests need the MTL headers only: no libmtl, no DPDK.

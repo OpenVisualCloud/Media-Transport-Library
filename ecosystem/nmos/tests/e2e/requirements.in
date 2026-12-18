@@ -1,0 +1,4 @@
+# What the NMOS e2e tests import, for `task ci:nmos-e2e`.
+# requirements.txt is the pip-compile lock, with the hash of every package.
+pytest==9.2.0
+requests==2.34.2

@@ -3,3 +3,4 @@
 
 option('enable_asan', type : 'boolean', value : false, description : 'enable address sanitizer')
 option('enable_tests', type : 'boolean', value : false, description : 'build the unit tests (gtest)')
+option('test_hooks', type : 'boolean', value : false, description : 'compile the failure injection of the test tools into the library, and build the test tools')

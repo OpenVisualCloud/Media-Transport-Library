@@ -34,10 +34,10 @@ class res_binding {
 };
 
 /* the MTL bindings; the session handle stays owned by the application */
-std::unique_ptr<res_binding> make_st20p_tx_binding(void* handle);
-std::unique_ptr<res_binding> make_st20p_rx_binding(void* handle);
-std::unique_ptr<res_binding> make_st30p_tx_binding(void* handle);
-std::unique_ptr<res_binding> make_st30p_rx_binding(void* handle);
+std::unique_ptr<res_binding> make_st20p_tx_binding(void* handle, const std::string& name);
+std::unique_ptr<res_binding> make_st20p_rx_binding(void* handle, const std::string& name);
+std::unique_ptr<res_binding> make_st30p_tx_binding(void* handle, const std::string& name);
+std::unique_ptr<res_binding> make_st30p_rx_binding(void* handle, const std::string& name);
 
 }  // namespace mtl_nmos
 

@@ -1,0 +1,208 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright 2026 Intel Corporation
+#
+# The test environment of the NMOS component (doc: ecosystem/nmos/tests/README.md).
+# Two internal networks, red and blue, stand for the two legs of ST 2022-7. Nothing
+# is published and no container is privileged. Docker drops multicast between
+# the containers of an internal bridge, so the sender and the receiver of the
+# multicast cases share the network namespace of "media".
+# The pytest fixtures of ecosystem/nmos/tests/e2e start and stop the services;
+# they set NMOS_RUN (a host directory for the files of the nodes) and NMOS_C0 to
+# NMOS_C3 (four CPUs).
+name: mtl-nmos
+
+x-node: &node
+  image: mtl-nmos-env:ci
+  # DPDK --in-memory takes memfd hugepages: no hugetlbfs mount, no SYS_ADMIN.
+  cap_add: [IPC_LOCK, SYS_NICE, NET_ADMIN, NET_RAW]
+  ulimits:
+    memlock: -1
+    nofile: 65536
+  # The main lcores and the nmos-cpp threads of all nodes share NMOS_C0. The
+  # scheduler lcores busy-poll, so each e2e node has its own: tx C1, rxu C2, rx C3.
+  # txp shares C1 with tx: its test uses no other node.
+  cpuset: ${NMOS_C0:-0},${NMOS_C1:-1},${NMOS_C2:-2},${NMOS_C3:-3}
+  environment: &env
+    NMOS_NODE_BUILD: hooks
+    MTL_NMOS_TEST_FAIL_APPLY: /run/nmos/fail_apply
+    # a proxy that the Docker client sets cannot reach the internal networks
+    NO_PROXY: "*"
+    no_proxy: "*"
+  volumes:
+    - ${NMOS_RUN:?NMOS_RUN is required}:/run/nmos
+    - ./:/env:ro
+  stop_signal: SIGINT
+  stop_grace_period: 20s
+
+networks:
+  red:
+    internal: true
+    ipam:
+      config:
+        - subnet: 198.18.10.0/24
+          gateway: 198.18.10.1
+  blue:
+    internal: true
+    ipam:
+      config:
+        - subnet: 198.18.20.0/24
+          gateway: 198.18.20.1
+
+services:
+  registry:
+    <<: *node
+    cap_add: []
+    command: [nmos-cpp-registry, /env/registry.json]
+    networks:
+      red: {ipv4_address: 198.18.10.2}
+
+  # The network namespace of tx and rx.
+  media:
+    <<: *node
+    profiles: [e2e]
+    # sleep as PID 1 ignores the stop signal: an init stops it at once
+    init: true
+    command: [sleep, infinity]
+    networks:
+      red: {ipv4_address: 198.18.10.11}
+      blue: {ipv4_address: 198.18.20.11}
+
+  tx:
+    <<: *node
+    profiles: [e2e]
+    network_mode: service:media
+    depends_on: [media, registry]
+    command: >-
+      /env/node.sh tx
+      --port kernel:red
+      --rport kernel:blue
+      --main-lcore ${NMOS_C0:-0}
+      --lcores ${NMOS_C1:-1}
+      --nmos-cpus ${NMOS_C0:-0}
+      --label nmos-tx
+      --seed nmos-tx.ci
+      --host 198.18.10.11
+      --http-port 3212
+      --registry http://198.18.10.2:8010
+      --tx tx1,239.10.0.1,20000
+      --tx tx2,239.10.0.2,20002
+      --tx tx3,239.10.0.3,20004,239.20.0.3
+
+  rx:
+    <<: *node
+    profiles: [e2e]
+    network_mode: service:media
+    depends_on: [media, registry]
+    command: >-
+      /env/node.sh rx
+      --port kernel:red
+      --rport kernel:blue
+      --main-lcore ${NMOS_C0:-0}
+      --lcores ${NMOS_C3:-3}
+      --nmos-cpus ${NMOS_C0:-0}
+      --label nmos-rx
+      --seed nmos-rx.ci
+      --host 198.18.10.11
+      --http-port 3213
+      --registry http://198.18.10.2:8010
+      --rx rx1,239.10.0.99,20000
+      --rx rx2,239.10.0.98,20004,239.20.0.98
+
+  # A unicast receiver on another host.
+  rxu:
+    <<: *node
+    profiles: [e2e]
+    depends_on: [registry]
+    command: >-
+      /env/node.sh rxu
+      --port kernel:red
+      --main-lcore ${NMOS_C0:-0}
+      --lcores ${NMOS_C2:-2}
+      --nmos-cpus ${NMOS_C0:-0}
+      --label nmos-rxu
+      --seed nmos-rxu.ci
+      --host 198.18.10.13
+      --http-port 3212
+      --registry http://198.18.10.2:8010
+      --rx rxu1,198.18.10.11,20000
+    networks:
+      red: {ipv4_address: 198.18.10.13}
+
+  # MTL_FLAG_PTP_ENABLE and MTL_FLAG_PHC2SYS_ENABLE (e2e/test_clock.py). No PTP
+  # grandmaster answers here, so CLOCK_REALTIME stays as it is.
+  txp:
+    <<: *node
+    profiles: [e2e]
+    depends_on: [registry]
+    command: >-
+      /env/node.sh txp
+      --port kernel:red
+      --main-lcore ${NMOS_C0:-0}
+      --lcores ${NMOS_C1:-1}
+      --nmos-cpus ${NMOS_C0:-0}
+      --label nmos-txp
+      --seed nmos-txp.ci
+      --host 198.18.10.16
+      --http-port 3212
+      --registry http://198.18.10.2:8010
+      --phc2sys
+      --tx30 txp0,239.40.1.1,20000
+    networks:
+      red: {ipv4_address: 198.18.10.16}
+
+  # The node under the AMWA suites: senders and receivers of one and two legs,
+  # video and audio. RX payload type 0: no filter, the SDPs of the suites use
+  # PT 97 and 102. The suites stage one unicast address of red on both legs: blue
+  # reaches it through the gateway of the Docker bridge, which drops it.
+  dut:
+    <<: *node
+    profiles: [amwa]
+    depends_on: [registry]
+    # The AMWA suites pick a destination_port in 5000-49151. The kernel TX
+    # sockets of MTL take ephemeral ports on their interface, and an RX session
+    # cannot bind a port that one of them holds: keep them above that range.
+    sysctls:
+      net.ipv4.ip_local_port_range: "50000 60999"
+    environment:
+      <<: *env
+      NMOS_NODE_BUILD: asan
+      # the reports go to stderr, so to dut.log
+      ASAN_OPTIONS: detect_leaks=1
+    command: >-
+      /env/node.sh dut
+      --port kernel:red
+      --rport kernel:blue
+      --rgateway 198.18.20.1
+      --main-lcore ${NMOS_C0:-0}
+      --lcores ${NMOS_C1:-1}
+      --nmos-cpus ${NMOS_C2:-2},${NMOS_C3:-3}
+      --label nmos-dut
+      --seed nmos-dut.ci
+      --host 198.18.10.21
+      --http-port 3212
+      --registry http://198.18.10.2:8010
+      --rx-pt 0
+      --rx30-pt 0
+      --tx tx1,239.30.0.1,20000
+      --tx tx2,239.30.0.2,20002,239.31.0.2
+      --tx30 txa,239.30.0.3,20004
+      --rx rx1,239.30.0.1,20000
+      --rx rx2,239.30.0.2,20002,239.31.0.2
+      --rx30 rxa,239.30.0.3,20004
+    networks:
+      red: {ipv4_address: 198.18.10.21}
+      blue: {ipv4_address: 198.18.20.21}
+
+  # AMWA nmos-testing, run by the tests with docker compose exec.
+  amwa:
+    <<: *node
+    profiles: [amwa]
+    cap_add: []
+    working_dir: /opt/nmos-testing
+    init: true
+    command: [sleep, infinity]
+    volumes:
+      - ${NMOS_RUN:?NMOS_RUN is required}:/run/nmos
+      - ./UserConfig.py:/opt/nmos-testing/nmostesting/UserConfig.py:ro
+    networks:
+      red: {ipv4_address: 198.18.10.4}

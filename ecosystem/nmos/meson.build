@@ -39,6 +39,9 @@ nmos_args = ['-Wall', '-Wunused-parameter']
 if get_option('buildtype') != 'debug'
   nmos_args += ['-Werror']
 endif
+if get_option('test_hooks')
+  nmos_args += ['-DMTL_NMOS_TEST_HOOKS']
+endif
 
 # default no asan dep
 asan_dep = []
@@ -84,4 +87,12 @@ if get_option('enable_tests')
     dependencies : [asan_dep, mtl_dep.partial_dependency(compile_args : true, includes : true),
       nmos_dep, gtest_dep, thread_dep])
   test('mtl_nmos_unit', unit)
+endif
+
+# The tools of the e2e tests: only in a build with the failure injection that they
+# drive, never installed.
+if get_option('test_hooks')
+  executable('mtl_nmos_test_node', 'tests/tools/mtl_nmos_test_node.c',
+    c_args : nmos_args, dependencies : [asan_dep, mtl_nmos_dep])
+  executable('wirecap', 'tests/tools/wirecap.c', c_args : nmos_args, dependencies : [asan_dep])
 endif

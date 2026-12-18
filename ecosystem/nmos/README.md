@@ -9,7 +9,9 @@ with the calls in [include/mtl_nmos.h](include/mtl_nmos.h). The node registers
 the sessions with an NMOS registry. When a controller activates a sender or a
 receiver, the node re-targets the MTL session in place.
 
-This is not an AMWA certification: AMWA does not certify products.
+This is not an AMWA certification. AMWA does not certify products, and the
+results of the AMWA NMOS Testing Tool in [tests/README.md](tests/README.md) are
+self-run.
 
 ## What the node supports
 
@@ -60,13 +62,14 @@ component and installs these files:
 `mtl_build_nmos.sh unit` builds and runs the unit tests, and `--help` gives the
 other options. The `nmos-unit` job of `cicd-pr-check.yml` runs `task
 ci:nmos-unit` on each pull request that matches the `nmos` path filter: the
-unit tests, then a build of the component and its app. The meson options of
-`ecosystem/nmos` are:
+unit tests, then a build of the component, its app and its test tools. The
+meson options of `ecosystem/nmos` are:
 
 | Option | Default | Use |
 |---|---|---|
 | `enable_tests` | `false` | Builds the unit tests. `mtl_build_nmos.sh` sets it. |
 | `enable_asan` | `false` | Builds with AddressSanitizer. |
+| `test_hooks` | `false` | Compiles failure injection into the library, and builds the tools of the e2e tests (`tests/tools`). Only for the tests: never ship a build that has it. |
 
 ## Use
 
@@ -123,6 +126,11 @@ mtl_nmos_node --port kernel:eth0 --host 10.0.0.5 --registry http://10.0.0.2:8010
     sets `CLOCK_REALTIME` to TAI, such as an MTL application with
     `MTL_FLAG_PHC2SYS_ENABLE`, the scheduled activations of the node fire 37 s
     early.
+
+## Tests
+
+[tests/README.md](tests/README.md) describes the unit tests, the end-to-end
+tests and the AMWA testing-tool runs, and how to run them.
 
 ## Licences
 
