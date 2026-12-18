@@ -228,17 +228,22 @@ def calculate_st30p_framebuff_size(
 # ST_APP_FMD_CHUNK_BYTES), the last one of a pass shorter.
 ANC_FRAME_BYTES = 255
 FMD_ITEM_BYTES = 1024
+# The largest data item: UDP size 1460 - UDP 8 - RTP 12 - item header 4 (ST40_FMD_MAX_ITEM_BYTES)
+FMD_MAX_ITEM_BYTES = 1436
 _FRAME_INFO_FIELD = re.compile(r"(\w+)=(\d+)")
 
 
-def st40p_pass(src_size: int, fast_metadata: bool) -> tuple[int, int]:
+def st40p_pass(
+    src_size: int, fast_metadata: bool, item_bytes: int = FMD_ITEM_BYTES
+) -> tuple[int, int]:
     """``(bytes, frames)`` of one TX pass over the input, as RX records it.
 
-    RX gets each data item zero padded to a 32-bit word, and only the last
-    item of a pass is not a whole number of words.
+    RX gets each data item of *item_bytes* (a whole number of 32-bit words)
+    zero padded to a 32-bit word, and only the last item of a pass is not a
+    whole number of words.
     """
     if fast_metadata:
-        return src_size + -src_size % 4, -(-src_size // FMD_ITEM_BYTES)
+        return src_size + -src_size % 4, -(-src_size // item_bytes)
     return src_size, -(-src_size // ANC_FRAME_BYTES)
 
 

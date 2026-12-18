@@ -292,3 +292,24 @@ def test_fast_metadata_streams_are_each_replica_of_each_session():
 def test_rx_frames_received_reads_each_ok_result():
     app = _multi_run("\n".join([_fmd_ok(0), FMD_RX_OK.replace(", OK,", ", FAILED,")]))
     assert app.rx_frames_received("st40p") == [1797]
+
+
+def test_gstreamer_cuts_data_items_of_the_size_set():
+    app = _streamer("gstreamer", **FMD_PARAMS, fastmetadata_item_bytes=1436)
+    assert "max-combined-udw-size=1436 " in app._tx_stages[-1]
+
+
+@pytest.mark.parametrize("application", ["rxtxapp", "ffmpeg"])
+def test_fixed_size_data_item_apps_refuse_another_size(application):
+    with pytest.raises(ValueError, match="1024-byte data items"):
+        if application == "rxtxapp":
+            _config(**FMD_PARAMS, input_file=PAYLOAD, fastmetadata_item_bytes=1436)
+        else:
+            _streamer("ffmpeg", **FMD_PARAMS, fastmetadata_item_bytes=1436)
+
+
+@pytest.mark.parametrize("size", [0, 1030, 1440])
+def test_gstreamer_refuses_a_data_item_size_it_cannot_send(size):
+    # A whole number of 32-bit words, and the 1436 bytes of a UDP size of 1460.
+    with pytest.raises(ValueError, match="fastmetadata_item_bytes"):
+        _streamer("gstreamer", **FMD_PARAMS, fastmetadata_item_bytes=size)
