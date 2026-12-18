@@ -2,6 +2,7 @@
  * Copyright(c) 2026 Intel Corporation
  */
 
+#include <errno.h>
 #include <gtest/gtest.h>
 
 #include "sch/mt_sch_win_harness.h"
@@ -49,4 +50,23 @@ TEST_F(MtSchWinLcoreTest, HeldLockShutsOutAnotherOpenOfTheLockFile) {
   a_ = ut_sch_win_create_main(kLcores);
   ASSERT_NE(a_, nullptr);
   EXPECT_EQ(ut_sch_win_lock_excludes(a_), 1);
+}
+
+/* mt_sch.c takes the POSIX results: shmat() gives (void*)-1, and shmget() of a size
+ * larger than the held table gives EINVAL, which starts the smaller table check. */
+TEST(MtSchWinShm, AttachOfAnUnknownIdGivesMinusOne) {
+  int err = 0;
+  EXPECT_EQ(ut_sch_win_shmat_fails(1023, &err), 1);
+  EXPECT_EQ(err, EINVAL);
+}
+
+TEST(MtSchWinShm, GetOfALargerSizeThanTheHeldTableFails) {
+  size_t size = ut_sch_win_lcore_shm_size();
+  int err = 0;
+  int id = ut_sch_win_shmget(size, &err);
+  ASSERT_GE(id, 0) << err;
+  EXPECT_EQ(ut_sch_win_shmat_fails(id, &err), 0);
+
+  EXPECT_EQ(ut_sch_win_shmget(size + (1 << 20), &err), -1);
+  EXPECT_EQ(err, EINVAL);
 }

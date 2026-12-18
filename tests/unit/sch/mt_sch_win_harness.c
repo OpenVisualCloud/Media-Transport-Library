@@ -138,3 +138,23 @@ int ut_sch_win_lock_excludes(mtl_handle mt) {
   if (sch_filelock_unlock(mgr) < 0 || fd < 0) return -EIO;
   return excludes;
 }
+
+size_t ut_sch_win_lcore_shm_size(void) {
+  return sizeof(struct mt_lcore_shm);
+}
+
+int ut_sch_win_shmget(size_t size, int* err) {
+  errno = 0;
+  int id = shmget(ftok("/dev/null", 21), size, 0666 | IPC_CREAT);
+  *err = errno;
+  return id;
+}
+
+int ut_sch_win_shmat_fails(int shmid, int* err) {
+  errno = 0;
+  void* addr = shmat(shmid, NULL, 0);
+  *err = errno;
+  if (addr == (void*)-1) return 1;
+  if (addr) shmdt(addr);
+  return 0;
+}
