@@ -30,6 +30,7 @@ typedef struct mtlSt20pMuxerContext {
   StTxSessionPortArgs portArgs;
   /* arguments for session */
   int fb_cnt;
+  int numa_socket;
   int width;
   int height;
   enum AVPixelFormat pixel_format;
@@ -159,6 +160,8 @@ static int mtl_st20p_write_header(AVFormatContext* ctx) {
       return AVERROR(EINVAL);
   }
 
+  mtl_session_numa_socket(s->numa_socket, ST20P_TX_FLAG_FORCE_NUMA, &ops_tx.flags,
+                          &ops_tx.socket_id);
   ops_tx.name = "st20p_ffmpge";
   ops_tx.priv = s;  // Handle of priv_data registered to lib
   ops_tx.device = ST_PLUGIN_DEVICE_AUTO;
@@ -249,6 +252,14 @@ static const AVOption mtl_st20p_tx_options[] = {
     MTL_TX_DEV_ARGS,
     // mtl tx port info
     MTL_TX_PORT_ARGS,
+    {"numa_socket",
+     "NUMA socket of the session frames, -1 for the socket of the NIC",
+     OFFSET(numa_socket),
+     AV_OPT_TYPE_INT,
+     {.i64 = -1},
+     -1,
+     INT_MAX,
+     ENC},
     {"fb_cnt",
      "Frame buffer count",
      OFFSET(fb_cnt),

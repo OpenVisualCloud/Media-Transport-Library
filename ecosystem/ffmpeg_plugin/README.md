@@ -210,6 +210,11 @@ The st20p output also has `-tx_copy_once 1`: it copies a frame into each frame
 buffer once, and after that it sends the same buffers again. Use it only for a
 test with a looped source.
 
+The st20p input and the st20p output also have `-numa_socket N`: MTL puts the
+frames of the session on NUMA socket N (`ST20P_RX_FLAG_FORCE_NUMA`,
+`ST20P_TX_FLAG_FORCE_NUMA`), for example the socket of the CPUs of FFmpeg
+that read or write the frames. -1, the default, takes the socket of the NIC.
+
 The st20p output also takes decoded frames with `-c:v wrapped_avframe`: it
 copies the planes of each frame into the MTL frame, with no packet of the full
 frame size. With the `loop` filter, FFmpeg keeps the frames of the file and
