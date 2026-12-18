@@ -421,6 +421,35 @@ static int rx_anc_fmd_payload(struct rte_mbuf* mbuf, const uint8_t** payload) {
   return len - off;
 }
 
+/* ST 2110-41 §5.2 marker 0 and PT 96-127, §8.5 no reserved DIT: count, still deliver */
+static void rx_anc_fmd_pkt_check_sender(struct st_rx_ancillary_session_impl* s,
+                                        struct rte_mbuf* mbuf,
+                                        const struct st_rfc3550_rtp_hdr* rtp,
+                                        uint16_t seq_id) {
+  const uint8_t* payload = NULL;
+  int room = rx_anc_fmd_payload(mbuf, &payload);
+  const char* fault = NULL;
+  int off = 0;
+  uint32_t word;
+
+  if (rtp->marker)
+    fault = "marker 1";
+  else if (!s->ops.payload_type && rtp->payload_type < 96)
+    fault = "payload type out of 96-127";
+  while (!fault && off + (int)sizeof(word) <= room) {
+    memcpy(&word, payload + off, sizeof(word));
+    word = ntohl(word);
+    if (word >> 10 >= 0x300000 && word >> 10 <= 0x3fefff)
+      fault = "reserved data item type";
+    off += (int)sizeof(word) + (int)(word & 0x1ff) * 4;
+  }
+  if (!fault) return;
+
+  s->port_user_stats.stat_pkts_fmd_sender_fault++;
+  if (s->port_user_stats.stat_pkts_fmd_sender_fault == 1)
+    notice("%s(%d), sender fault in seq %u: %s\n", __func__, s->idx, seq_id, fault);
+}
+
 /* No marker and no item spans packets in ST 2110-41: deliver each item as a frame now */
 static int rx_anc_fmd_pkt_assemble(struct mtl_main_impl* impl,
                                    struct st_rx_ancillary_session_impl* s,
@@ -718,6 +747,7 @@ static int rx_ancillary_session_handle_pkt(struct mtl_main_impl* impl,
 
   if (fmd) {
     if (rx_anc_fmd_pkt_filter(s, seq_id, s_port) < 0) return -EAGAIN;
+    rx_anc_fmd_pkt_check_sender(s, mbuf, rtp, seq_id);
     goto dispatch_pkt;
   }
 
@@ -1259,6 +1289,8 @@ static void rx_ancillary_session_stat(struct st_rx_ancillary_session_impl* s) {
       us->stat_interlace_first_field - snap->stat_interlace_first_field;
   uint64_t interlace_second_field =
       us->stat_interlace_second_field - snap->stat_interlace_second_field;
+  uint64_t pkts_fmd_sender_fault =
+      us->stat_pkts_fmd_sender_fault - snap->stat_pkts_fmd_sender_fault;
   uint64_t f_mismatch =
       s->stat_internal_field_bit_mismatch - s->stat_internal_field_bit_mismatch_snap;
   s->stat_internal_field_bit_mismatch_snap = s->stat_internal_field_bit_mismatch;
@@ -1341,6 +1373,10 @@ static void rx_ancillary_session_stat(struct st_rx_ancillary_session_impl* s) {
   if (pkts_wrong_interlace_dropped) {
     notice("RX_ANC_SESSION(%d): wrong hdr interlace dropped pkts %" PRIu64 "\n", idx,
            pkts_wrong_interlace_dropped);
+  }
+  if (pkts_fmd_sender_fault) {
+    notice("RX_ANC_SESSION(%d): fmd sender fault pkts %" PRIu64 "\n", idx,
+           pkts_fmd_sender_fault);
   }
   if (pkts_enqueue_fail) {
     notice("RX_ANC_SESSION(%d): enqueue failed pkts %" PRIu64 "\n", idx,

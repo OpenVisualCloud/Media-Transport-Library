@@ -436,6 +436,18 @@ int ut40_frames_received(const ut_test_ctx* ctx) {
   return rte_atomic32_read(&ctx->session.stat_frames_received);
 }
 
+int ut40_get_session_stats(ut_test_ctx* ctx, struct st40_rx_user_stats* stats) {
+  struct st_rx_ancillary_session_handle_impl handle = {.type = MT_HANDLE_RX_ANC,
+                                                       .impl = &ctx->session};
+  return st40_rx_get_session_stats(&handle, stats);
+}
+
+int ut40_reset_session_stats(ut_test_ctx* ctx) {
+  struct st_rx_ancillary_session_handle_impl handle = {.type = MT_HANDLE_RX_ANC,
+                                                       .impl = &ctx->session};
+  return st40_rx_reset_session_stats(&handle);
+}
+
 /* ── ring marker inspection ───────────────────────────────────────────── */
 
 void ut40_set_skip_drain(bool skip) {

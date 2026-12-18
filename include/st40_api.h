@@ -699,6 +699,13 @@ struct st40_rx_user_stats {
   uint64_t stat_interlace_first_field;
   uint64_t stat_interlace_second_field;
   uint64_t stat_pkts_wrong_interlace_dropped;
+  /**
+   * Fast metadata packets that break a "shall" of SMPTE ST 2110-41 §5.2, RTP marker 1
+   * or a payload type below 96 when ops payload_type is 0, or that hold an item with a
+   * reserved Data Item Type (§8.5), 0x300000-0x3FEFFF. The lib still delivers the
+   * packet and its items.
+   */
+  uint64_t stat_pkts_fmd_sender_fault;
 };
 
 /**

@@ -18,11 +18,13 @@
 #include <vector>
 
 #include "session/st40/st40_rx_test_base.h"
+#include "session/stderr_capture.h"
 #include "st40_api.h"
 
 namespace {
 constexpr uint32_t kDit = 0x123456;
 constexpr uint32_t kTs = 1000;
+constexpr uint8_t kPt = 115; /* §5.2: a dynamic payload type */
 constexpr size_t kRtpBaseLen = 12;
 
 /* An FMD data item whose first word reads as an RFC 8331 header with `f_bits`. */
@@ -39,7 +41,7 @@ std::vector<uint8_t> rfc8331_lookalike_item(uint8_t f_bits) {
 }
 
 std::vector<uint8_t> fmd_packet(uint16_t seq, uint32_t ts,
-                                const std::vector<uint8_t>& item, uint8_t pt = 0) {
+                                const std::vector<uint8_t>& item, uint8_t pt = kPt) {
   struct st40_fmd_rtp_hdr hdr;
   memset(&hdr, 0, sizeof(hdr));
   hdr.base.version = 2;
@@ -106,6 +108,12 @@ class St40RxFmdTest : public St40RxBaseTest {
                enum mtl_session_port port) {
     auto pkt = fmd_packet(seq, ts, item);
     return ut40_feed_rtp_bytes(ctx_, pkt.data(), static_cast<uint16_t>(pkt.size()), port);
+  }
+
+  struct st40_rx_user_stats session_stats() {
+    struct st40_rx_user_stats stats = {};
+    EXPECT_EQ(ut40_get_session_stats(ctx_, &stats), 0);
+    return stats;
   }
 
   /* `pkt` fed on port P and read back through st40_rx_get_mbuf(). */
@@ -1100,4 +1108,136 @@ TEST_F(St40RxFmdFrameTest, SeqLostSumsGapsAcrossZeroItemPackets) {
   ASSERT_EQ(ut40_captured_count(), 2);
   EXPECT_TRUE(ut40_captured_seq_discont(1));
   EXPECT_EQ(ut40_captured_seq_lost(1), 3u);
+}
+
+/* §5.2: the marker bit shall be 0; the receiver counts the fault and keeps the item. */
+TEST_F(St40RxFmdFrameTest, MarkerOneCountsSenderFault) {
+  auto pkt = one_item_packet(0, kTs);
+  pkt[1] |= 0x80;
+
+  ASSERT_EQ(feed_pkt(pkt), 0);
+
+  EXPECT_EQ(ut40_captured_count(), 1);
+  EXPECT_EQ(session_stats().stat_pkts_fmd_sender_fault, 1u);
+}
+
+/* §5.2: the payload type shall be dynamic, 96-127. */
+TEST_F(St40RxFmdFrameTest, PayloadTypeBelowDynamicRangeCountsSenderFault) {
+  ASSERT_EQ(feed_pkt(fmd_packet(0, kTs, item_words(1), 95)), 0);
+
+  EXPECT_EQ(ut40_captured_count(), 1);
+  EXPECT_EQ(session_stats().stat_pkts_fmd_sender_fault, 1u);
+}
+
+/* §8.5: 0x300000-0x3FEFFF is reserved for future use, both ends included. */
+TEST_F(St40RxFmdFrameTest, ReservedDitCountsSenderFault) {
+  auto first = one_item_packet(0, kTs);
+  append_item(first, 0x300000, 0, 1);
+  auto last = one_item_packet(1, kTs + 1);
+  append_item(last, 0x3fefff, 0, 1);
+
+  ASSERT_EQ(feed_released(first), 0);
+  ASSERT_EQ(feed_released(last), 0);
+
+  EXPECT_EQ(items_.size(), 4u);
+  EXPECT_EQ(session_stats().stat_pkts_fmd_sender_fault, 2u);
+}
+
+TEST_F(St40RxFmdFrameTest, PacketWithSeveralFaultsCountsOnce) {
+  auto pkt = fmd_packet(0, kTs, item_words(1), 0);
+  pkt[1] |= 0x80;
+  append_item(pkt, 0x300000, 0, 1);
+  append_item(pkt, 0x3fefff, 0, 1);
+
+  ASSERT_EQ(feed_pkt(pkt), 0);
+
+  EXPECT_EQ(ut40_captured_count(), 3);
+  EXPECT_EQ(session_stats().stat_pkts_fmd_sender_fault, 1u);
+}
+
+/* The edges of each range that §5.2 and §8.2-§8.6 allow. */
+TEST_F(St40RxFmdFrameTest, CompliantStreamCountsNoSenderFault) {
+  auto low = fmd_packet(0, kTs, item_words(1), 96);
+  append_item(low, 0x000000, 0, 1);
+  append_item(low, 0x2fffff, 0, 1);
+  auto high = fmd_packet(1, kTs + 1, item_words(1), 127);
+  append_item(high, 0x3ff000, 0, 1);
+  append_item(high, 0x3fffff, 1, 1);
+
+  ASSERT_EQ(feed_released(low), 0);
+  ASSERT_EQ(feed_released(high), 0);
+  ASSERT_EQ(feed_released(zero_item_packet(2, kTs + 2)), 0);
+
+  EXPECT_EQ(items_.size(), 6u);
+  EXPECT_EQ(session_stats().stat_pkts_fmd_sender_fault, 0u);
+}
+
+/* An app that sets payload_type chose it; only 0, any type, checks the dynamic range. */
+TEST_F(St40RxFmdFrameTest, PayloadTypeSetByAppIsNoSenderFault) {
+  ut40_ctx_set_pt(ctx_, 95);
+
+  ASSERT_EQ(feed_pkt(fmd_packet(0, kTs, item_words(1), 95)), 0);
+
+  EXPECT_EQ(ut40_captured_count(), 1);
+  EXPECT_EQ(session_stats().stat_pkts_fmd_sender_fault, 0u);
+}
+
+TEST_F(St40RxFmdFrameTest, RedundantCopyOfFaultyPacketCountsOnce) {
+  auto pkt = one_item_packet(0, kTs);
+  pkt[1] |= 0x80;
+
+  ASSERT_EQ(feed_pkt(pkt, 0, MTL_SESSION_PORT_P), 0);
+  EXPECT_EQ(feed_pkt(pkt, 0, MTL_SESSION_PORT_R), -EAGAIN);
+
+  EXPECT_EQ(session_stats().stat_pkts_fmd_sender_fault, 1u);
+}
+
+TEST_F(St40RxFmdFrameTest, SenderFaultsResetWithSessionStats) {
+  auto pkt = one_item_packet(0, kTs);
+  pkt[1] |= 0x80;
+  ASSERT_EQ(feed_pkt(pkt), 0);
+  ASSERT_EQ(session_stats().stat_pkts_fmd_sender_fault, 1u);
+
+  ASSERT_EQ(ut40_reset_session_stats(ctx_), 0);
+
+  EXPECT_EQ(session_stats().stat_pkts_fmd_sender_fault, 0u);
+}
+
+TEST_F(St40RxFmdFrameTest, StatDumpPrintsSenderFaultsOfItsInterval) {
+  for (uint16_t seq = 0; seq < 2; seq++) {
+    auto pkt = one_item_packet(seq, kTs + seq);
+    pkt[1] |= 0x80;
+    ASSERT_EQ(feed_released(pkt), 0);
+  }
+
+  std::string first =
+      ut_session::capture_stderr([&] { ut40_invoke_rx_ancillary_session_stat(ctx_); });
+  std::string second =
+      ut_session::capture_stderr([&] { ut40_invoke_rx_ancillary_session_stat(ctx_); });
+
+  EXPECT_NE(first.find("fmd sender fault pkts 2\n"), std::string::npos) << first;
+  EXPECT_EQ(second.find("fmd sender fault"), std::string::npos) << second;
+}
+
+TEST_F(St40RxFmdFrameTest, OnlyTheFirstSenderFaultLogsANotice) {
+  std::string log = ut_session::capture_stderr([&] {
+    for (uint16_t seq = 0; seq < 3; seq++) {
+      auto pkt = one_item_packet(seq, kTs + seq);
+      pkt[1] |= 0x80;
+      feed_released(pkt);
+    }
+  });
+
+  size_t first = log.find("sender fault in seq 0");
+  EXPECT_NE(first, std::string::npos) << log;
+  EXPECT_EQ(log.find("sender fault in seq", first + 1), std::string::npos) << log;
+}
+
+/* RTP_LEVEL reads the item headers too, and still delivers the packet untouched. */
+TEST_F(St40RxFmdTest, ReservedDitCountsSenderFaultAtRtpLevel) {
+  auto pkt = one_item_packet(0, kTs);
+  append_item(pkt, 0x300000, 0, 1);
+
+  EXPECT_EQ(round_trip(pkt), pkt);
+  EXPECT_EQ(session_stats().stat_pkts_fmd_sender_fault, 1u);
 }
