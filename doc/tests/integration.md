@@ -110,7 +110,7 @@ are on the same card when their PCI addresses differ only in the function number
 | `cross_pf_quad` | `A0,B0,A1,B1`: 2 VFs of PF A and 2 VFs of PF B, on the same card | Exactly 4 ports are given, in this order | A NoCtx case: it gives NIC RX timestamps |
 | `pf_pair` | 2 PFs of one card on `vfio-pci` | Exactly 2 PCI ports are given, both PFs of the same card | No suite: the `*_pf_tsn_pacing` cases name it, and only `e830_pf` has it |
 | `kernel_lo` | `kernel:lo,kernel:lo`: the kernel socket data path | Always | No suite: without `--pr`, each `vf_pair` case of `kKernelLoCases` (`St20p*`) runs again on it |
-| `isolated_cpus` | The ports of the other setup, in a CPU partition of `isolate.sh` | `MTL_ISOLATE_SH` names `isolate.sh` | No suite: 19 CPU-timed NoCtx cases name it |
+| `isolated_cpus` | The ports of the other setup, in a CPU partition of `isolate.sh` | `MTL_ISOLATE_SH` names `isolate.sh` | No suite: 20 CPU-timed NoCtx cases name it |
 
 ### Needs: `MTL_NEEDS`
 
@@ -471,6 +471,7 @@ buffers. ST40p is 60p. Each strict ST20p frame must also be `COMPLETE`, with the
 | `st40p_fmd_user_pacing` | The same for fast metadata at 59.94p, with requests up to 0.49 T before an epoch | As `st40p_user_pacing`, offsets `{0, −.1, −.3, −.49, −.25}·T` | Software RX time in [0, +1 ms] |
 | `st40p_fmd_default_timestamps` | Default pacing of fast metadata: one frame in each epoch. ST 2110-41:2024 §5.3 leaves the RTP clock to the data item: the ANC grid and 1 ms are the choice of MTL. | The epoch of the RTP instant is the epoch of the frame before + 1. `RTP == tick90k(epoch)`. TX count == RX count. | Software RX time in [0, +1 ms] after the RTP instant |
 | `st40p_fmd_epoch_onward_after_ptp_step` | Fast metadata takes the new epochs after the PTP clock steps back 3 s | `stat_epoch_onward` grows, then holds. In the second after that, each frame is 0/+1 ms after its RTP instant. The RX frame rate holds: RX frames == runtime × 59.94 ± 10 %. | No RX gap above 500 ms (ST 2110-41:2024 §5.1) |
+| `st20p_st30p_st40p_fmd_leave_together` | With `USER_PACING` and one TAI for each beat, video, audio, ANC, and fast metadata leave together | 720p50, 10 ms audio buffers, ANC and fast metadata at 50p. Each RX frame: `RTP == tick(beat)` (audio at 48 kHz), one frame for each beat, in order. | Software RX time − beat in [0, +1 ms] (ANC, fast metadata, audio), [0, TR_offset + 1 ms] (video) |
 | `st40p_exact_user_pacing` | Exact ST40 pacing sends at the request | TX at `t_user`. `RTP == tick(t_user)`. No step check. | Software RX time in [0, +1 ms] |
 | `st20_tx_tasklet_sleep_idle_peer` | With `MTL_FLAG_TASKLET_SLEEP`, an idle TX video session after a busy one on one scheduler does not let it sleep while the busy one has packets to build | Scheduler iterations (the idle session's `get_next_frame` counts them) per user-paced frame 100 ms ahead: in the first 10 ms (TX ring prefill) and from 20 to 60 ms (nothing to do) | ≥ 64, ≤ 200 |
 | Other NoCtx tests | ST20 2022-7 even/odd loss recovery, epoch recovery after a PTP step, TSN packet spread and epoch recovery (`_pf_`), ST20p TX multithread stability (default 1800 s), ST20p RX and TX mono pool at full rate with one session for each scheduler, ST40 interlace, split and auto-detect, 32–128 and asymmetric queue init | Stats, counts, frame content | See each file |
