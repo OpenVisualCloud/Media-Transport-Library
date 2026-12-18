@@ -204,6 +204,12 @@ Each frame arrived. In a VM, also do the host steps of the
     .\windows_setup.ps1 undo -Items updates
     ```
 
+1. **Give the EAL its memory at the start for many streams.** The EAL of
+   Windows has no `--socket-mem`. Set `MTL_EAL_MEMORY_MB` to the memory in
+   MB that the EAL reserves at the start (its option `-m`), for example
+   `$env:MTL_EAL_MEMORY_MB = 16384` before RxTxApp or FFmpeg. With no
+   variable, the EAL reserves memory as MTL asks for it.
+
 1. **Do not start a long test just after a start of Windows.** In the first
    minutes the start-up work stopped all CPUs at one time for up to 4 ms.
    With TX and RX in two processes, the 10 min tests that started 5 to 17
