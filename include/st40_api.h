@@ -39,10 +39,13 @@ typedef struct st_rx_ancillary_session_handle_impl* st40_rx_handle;
 #define ST40_TX_FLAG_USER_R_MAC (MTL_BIT32(1))
 /**
  * Flag bit in flags of struct st40_tx_ops.
- * User control the frame pacing by pass a timestamp in st40_tx_frame_meta,
- * lib will wait until timestamp is reached for each frame.
- * Only ST10_TIMESTAMP_FMT_TAI is honored; ST10_TIMESTAMP_FMT_MEDIA_CLK is not
- * supported for pacing and falls back to the default epoch-based pacing.
+ * The app gives the time of each frame in timestamp of struct st40_tx_frame_meta. The lib
+ * sends the frame at the start of the epoch nearest that time, up to half a frame time
+ * before or after it, or at the time itself with ST40_TX_FLAG_EXACT_USER_PACING. A past
+ * time, or one more than 1 s ahead, goes at once; with ST40_TX_FLAG_EXACT_USER_PACING
+ * such a time falls back to the default epoch pacing. Only ST10_TIMESTAMP_FMT_TAI is
+ * honored; ST10_TIMESTAMP_FMT_MEDIA_CLK is not supported for pacing and falls back to the
+ * default epoch-based pacing.
  */
 #define ST40_TX_FLAG_USER_PACING (MTL_BIT32(3))
 /**
