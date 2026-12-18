@@ -106,6 +106,7 @@ int ut_ptp_shared_memory_init_port(ut_ptp_ctx* ctx, int port);
 void ut_ptp_uinit_port(ut_ptp_ctx* ctx, int port);
 const void* ut_ptp_shared_memory_of_port(const ut_ptp_ctx* ctx, int port);
 uint64_t ut_ptp_time_of_port(ut_ptp_ctx* ctx, int port);
+void ut_ptp_stat_dump_port(ut_ptp_ctx* ctx, int port);
 /* The mt_ptp_shared_memory_open() and _close() calls since ut_ptp_create(). */
 int ut_ptp_shared_memory_opens(void);
 int ut_ptp_shared_memory_closes(void);
