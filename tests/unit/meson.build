@@ -109,6 +109,8 @@ unit_sources = [
   'common/mt_bitmap_test.cpp',
   'common/mt_mempool_harness.c',
   'common/mt_mempool_test.cpp',
+  'common/mt_platform_harness.c',
+  'common/mt_platform_test.cpp',
   'dev/mt_dev_harness.c',
   'dev/mt_dev_igc_test.cpp',
   'dev/mt_dev_ixgbe_timesync_test.cpp',
