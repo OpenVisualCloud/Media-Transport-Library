@@ -2202,7 +2202,10 @@ struct mt_tx_queue* mt_dev_get_tx_queue(struct mtl_main_impl* impl, enum mtl_por
     bool no_rl = !bytes_per_sec || inf->tx_pacing_way != ST21_TX_PACING_WAY_RL;
     if (no_rl && tx_queue->rl_node && tx_queue->bps &&
         inf->drv_info.drv_type != MT_DRV_IAVF) {
-      ret = dev_tx_queue_set_rl_rate(inf, q, 0);
+      ret = dev_tx_queue_update_rl_shaper(inf, q, 0);
+      /* the commit restarts the port: only for a flow that the kept rate caps */
+      if (ret == -ENOSYS)
+        ret = bytes_per_sec > tx_queue->bps ? dev_tx_queue_set_rl_rate(inf, q, 0) : 0;
       if (ret < 0) {
         warn("%s(%d), q %u keeps its rate %d, skip it\n", __func__, port, q, ret);
         continue;
