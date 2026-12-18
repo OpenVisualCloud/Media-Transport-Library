@@ -12,6 +12,11 @@ zero-length or truncated data item (§5.4).
 With FFmpeg or GStreamer at RX, st40p_recording_errors() in
 mtl_engine/integrity.py checks the bytes, the DIT, the K-bit and the marker.
 Only RxTxApp checks the 500 ms limit, and FFmpeg does not check the rate.
+
+Each multicast case that sends requests pcap_capture: the ST 2110-41 wire
+check of mtl_engine/st2110_41_pcap.py (K1-K7) checks the stream that TX puts
+on the wire. Application.fmd_test_time() makes the run long enough for the
+10 s of capture that the packet rate of §7 needs.
 """
 
 import os
@@ -20,6 +25,7 @@ import mtl_engine.media_creator as media_create
 import pytest
 from common.nicctl import InterfaceSetup
 from mtl_engine import ip_pools
+from mtl_engine.pcap_compliance import NO_COMPLIANCE
 
 pytestmark = pytest.mark.nightly
 
@@ -56,26 +62,28 @@ def fmd_payload(hosts, media_file, output_files):
 
 
 def _run(
-    app, hosts, mtl_path, interfaces, test_time, payload, fail_on_error=True, **params
+    app,
+    hosts,
+    mtl_path,
+    interfaces,
+    test_time,
+    payload,
+    fail_on_error=True,
+    compliance=NO_COMPLIANCE,
+    **params,
 ):
-    params.setdefault("test_mode", "multicast")
-    params.setdefault("payload_type", 115)
     params.setdefault("fastmetadata_data_item_type", DIT)
     params.setdefault("fastmetadata_k_bit", 0)
     params.setdefault("framerate", FPS)
-    app.create_command(
-        session_type="st40p",
-        fast_metadata=True,
-        nic_port_list=interfaces,
-        input_file=payload,
-        test_time=test_time,
-        **params,
+    test_time = app.create_fast_metadata_command(
+        test_time, compliance, nic_port_list=interfaces, input_file=payload, **params
     )
     return app.execute_test(
         build=mtl_path,
         test_time=test_time,
         host=list(hosts.values())[0],
         fail_on_error=fail_on_error,
+        compliance=compliance,
     )
 
 
@@ -90,6 +98,7 @@ def test_fast_metadata_basic(
     test_time,
     test_config,
     fmd_payload,
+    pcap_capture,
 ):
     """A multicast session delivers every data item intact."""
     interfaces = setup_interfaces.get_interfaces_list_single(
@@ -102,6 +111,7 @@ def test_fast_metadata_basic(
         interfaces,
         test_time,
         fmd_payload,
+        compliance=pcap_capture,
     )
 
 
@@ -115,6 +125,7 @@ def test_fast_metadata_streamer_header(
     test_time,
     test_config,
     fmd_payload,
+    pcap_capture,
 ):
     """A streamer sends and receives every bit of the DIT and the K-bit."""
     interfaces = setup_interfaces.get_interfaces_list_single(
@@ -127,6 +138,7 @@ def test_fast_metadata_streamer_header(
         interfaces,
         test_time,
         fmd_payload,
+        compliance=pcap_capture,
         fastmetadata_data_item_type=ALLOCATABLE_DITS["experimental_max"],
         fastmetadata_k_bit=1,
     )
@@ -147,6 +159,7 @@ def test_fast_metadata_cross_app(
     test_time,
     test_config,
     fmd_payload,
+    pcap_capture,
 ):
     """RxTxApp and GStreamer cut the same data items, so each checks the other."""
     interfaces = setup_interfaces.get_interfaces_list_single(
@@ -159,6 +172,7 @@ def test_fast_metadata_cross_app(
         interfaces,
         test_time,
         fmd_payload,
+        compliance=pcap_capture,
         tx_application=tx_application,
         rx_application=rx_application,
     )
@@ -177,6 +191,8 @@ def test_fast_metadata_unicast(
 
     On a single-port card (i225) both ends of a test share one kernel
     interface, and the unicast destination is an address no host owns.
+    No capture: the PF of a VF does not get a copy of a unicast frame to the
+    VF, so the capture PF holds no packet of the stream.
     """
     if test_config.get("interface_type") == "KERNEL":
         pytest.skip("unicast needs a peer, a single kernel-socket port has none")
@@ -206,6 +222,7 @@ def test_fast_metadata_fps(
     test_time,
     test_config,
     fmd_payload,
+    pcap_capture,
     fps,
 ):
     """Data items are paced at every supported frame rate.
@@ -223,6 +240,7 @@ def test_fast_metadata_fps(
         interfaces,
         test_time,
         fmd_payload,
+        compliance=pcap_capture,
         framerate=fps,
     )
 
@@ -238,6 +256,7 @@ def test_fast_metadata_data_item_type(
     test_time,
     test_config,
     fmd_payload,
+    pcap_capture,
     dit,
 ):
     """A Data Item Type from each range a sender may use reaches RX unchanged."""
@@ -251,6 +270,7 @@ def test_fast_metadata_data_item_type(
         interfaces,
         test_time,
         fmd_payload,
+        compliance=pcap_capture,
         fastmetadata_data_item_type=dit,
     )
 
@@ -294,6 +314,7 @@ def test_fast_metadata_k_bit(
     test_time,
     test_config,
     fmd_payload,
+    pcap_capture,
     k_bit,
 ):
     """The K-bit reaches RX unchanged and does not disturb the DIT."""
@@ -307,6 +328,7 @@ def test_fast_metadata_k_bit(
         interfaces,
         test_time,
         fmd_payload,
+        compliance=pcap_capture,
         fastmetadata_k_bit=k_bit,
     )
 
@@ -322,6 +344,7 @@ def test_fast_metadata_payload_type(
     test_time,
     test_config,
     fmd_payload,
+    pcap_capture,
     payload_type,
 ):
     """RX filters on the configured RTP payload type, across the dynamic range."""
@@ -335,6 +358,7 @@ def test_fast_metadata_payload_type(
         interfaces,
         test_time,
         fmd_payload,
+        compliance=pcap_capture,
         payload_type=payload_type,
     )
 
@@ -377,6 +401,7 @@ def test_fast_metadata_no_chain(
     test_time,
     test_config,
     fmd_payload,
+    pcap_capture,
 ):
     """The copy path builds the same packets as the mbuf-chain path."""
     interfaces = setup_interfaces.get_interfaces_list_single(
@@ -389,6 +414,7 @@ def test_fast_metadata_no_chain(
         interfaces,
         test_time,
         fmd_payload,
+        compliance=pcap_capture,
         tx_no_chain=True,
     )
 
@@ -400,6 +426,7 @@ def test_fast_metadata_redundant(
     setup_interfaces: InterfaceSetup,
     test_time,
     fmd_payload,
+    pcap_capture,
 ):
     """An ST 2022-7 session merges both legs into one intact stream."""
     interfaces = setup_interfaces.get_interfaces_list_single("VF", count=4)
@@ -410,6 +437,7 @@ def test_fast_metadata_redundant(
         interfaces,
         test_time,
         fmd_payload,
+        compliance=pcap_capture,
         test_mode="multicast",
         redundant=True,
         source_ip=ip_pools.tx[0],

@@ -17,6 +17,10 @@ from .integrity import min_expected_frames
 from .integrity_session import NO_INTEGRITY, IntegrityIntent
 from .pcap_compliance import CAPTURE_SETTLE_TIME, NO_COMPLIANCE, CaptureIntent
 
+# Seconds of a fast metadata run with a capture: the settle time, then 10 s or
+# more of capture, as ST 2110-41 §7 averages Rnominal over 10 s.
+FMD_CAPTURE_TEST_TIME = 30
+
 # Seconds a wall-clock run waits for a bounded spec after it stops the others.
 BOUNDED_WALL_CLOCK_WAIT_S = 60
 
@@ -317,6 +321,27 @@ class Application(ABC):
             audio_ptime=audio.get("audio_ptime"),
             fast_metadata_streams=self._fast_metadata_streams(),
         )
+
+    def fmd_test_time(self, test_time: int, compliance=NO_COMPLIANCE) -> int:
+        """The test_time of a fast metadata run, long enough for its capture."""
+        if not compliance.enabled:
+            return test_time
+        return max(test_time, FMD_CAPTURE_TEST_TIME)
+
+    def create_fast_metadata_command(
+        self, test_time: int, compliance=NO_COMPLIANCE, **params
+    ) -> int:
+        """create_command() of one st40p fast metadata session, multicast at
+        p59 with payload type 115 unless *params* set them. Returns the
+        test_time of the run: give it to execute_test()."""
+        test_time = self.fmd_test_time(test_time, compliance)
+        params.setdefault("test_mode", "multicast")
+        params.setdefault("framerate", "p59")
+        params.setdefault("payload_type", 115)
+        self.create_command(
+            session_type="st40p", fast_metadata=True, test_time=test_time, **params
+        )
+        return test_time
 
     def _fast_metadata_streams(self) -> tuple[str, ...]:
         """ "IP:PORT" of each ST 2110-41 stream that the run sends."""
