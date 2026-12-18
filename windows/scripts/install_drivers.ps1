@@ -231,14 +231,16 @@ function Item-Build([string]$act, $state) {
             $lines | Set-Content $inf -Encoding ASCII
             $log = Join-Path $WorkDir 'build.log'
             $bat = Join-Path $WorkDir 'build.cmd'
+            # stampinf writes the local date, which inf2cat checks against UTC by default.
+            $msbuild = 'msbuild /p:Configuration=Release /p:Platform=x64 /p:Inf2CatUseLocalTime=true /m /nr:false /v:minimal /nologo'
             @(
                 '@echo off'
                 'set VSCMD_SKIP_SENDTELEMETRY=1'
                 "call `"$(Join-Path $root 'BuildEnv\SetupBuildEnv.cmd')`" amd64 >NUL || exit /b 1"
                 "cd /d `"$src\virt2phys`" || exit /b 2"
-                'msbuild virt2phys.sln /p:Configuration=Release /p:Platform=x64 /m /nr:false /v:minimal /nologo || exit /b 3'
+                "$msbuild virt2phys.sln || exit /b 3"
                 "cd /d `"$src\netuio`" || exit /b 4"
-                'msbuild netuio.sln /p:Configuration=Release /p:Platform=x64 /m /nr:false /v:minimal /nologo || exit /b 5'
+                "$msbuild netuio.sln || exit /b 5"
             ) | Set-Content $bat -Encoding ASCII
             # Wait for cmd.exe only. Start-Process -Wait also waits for each
             # child, and VCTIP.EXE of the EWDK compiler stays after the build.
