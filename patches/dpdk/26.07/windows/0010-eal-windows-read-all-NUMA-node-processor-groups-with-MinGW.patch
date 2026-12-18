@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Wesierski, Dawid" <dawid.wesierski@intel.com>
+Date: Thu, 10 Dec 2026 14:05:00 +0000
+Subject: [PATCH] eal/windows: read all NUMA node processor groups with MinGW
+
+Under RTE_TOOLCHAIN_GCC, eal_lcore.c hardcodes EAL_NUMA_GROUP_COUNT to 1
+because MinGW-w64 headers still declare NUMA_NODE_RELATIONSHIP with
+Reserved[20] + GroupMask instead of Reserved[18] + WORD GroupCount +
+GROUP_AFFINITY GroupMasks[ANYSIZE_ARRAY].
+
+On a multi-group Windows host where a single NUMA node spans more than
+one processor group (for example 144 CPUs across 64 + 16 + 64 groups,
+two 72-CPU sockets), eal_create_lcore_map() reads only the first group of
+each node, detects 128 of 144 lcores even with -Dmax_lcores=256, drops
+Group 1's CPUs, and misaligns cpu_map.lcores[64..127] against
+cpu_map.cpus[64..127].
+
+Read the Windows ABI WORD GroupCount from offset 22 (&numa->Reserved[18])
+with memcpy() so MinGW builds enumerate every processor group of each
+NUMA node.
+
+Signed-off-by: Wesierski, Dawid <dawid.wesierski@intel.com>
+---
+ lib/eal/windows/eal_lcore.c | 11 ++++++++++-
+ 1 file changed, 10 insertions(+), 1 deletion(-)
+
+diff --git a/lib/eal/windows/eal_lcore.c b/lib/eal/windows/eal_lcore.c
+index 9730d61f82..b6149b8f31 100644
+--- a/lib/eal/windows/eal_lcore.c
++++ b/lib/eal/windows/eal_lcore.c
+@@ -23,7 +23,16 @@
+  *  - MinGW-w64: only GroupMask (MinGW headers lag behind Windows SDK ABI changes)
+  */
+ #ifdef RTE_TOOLCHAIN_GCC
+-#define EAL_NUMA_GROUP_COUNT(numa) (RTE_SET_USED(numa), 1)
++static inline WORD
++eal_numa_group_count(const NUMA_NODE_RELATIONSHIP *numa)
++{
++	WORD count;
++
++	/* Windows ABI places WORD GroupCount at offset 22 (Reserved[18..19]). */
++	memcpy(&count, &numa->Reserved[18], sizeof(count));
++	return count;
++}
++#define EAL_NUMA_GROUP_COUNT(numa) eal_numa_group_count(&(numa))
+ #define EAL_NUMA_GROUP_MASKS(numa) (&((numa).GroupMask))
+ #else
+ #define EAL_NUMA_GROUP_COUNT(numa) ((numa).GroupCount)
+-- 
+2.43.0
