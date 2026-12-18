@@ -11,8 +11,8 @@
 #define ST40P_APP_RX_MAX_UDW_SIZE 2048
 #define ST40P_APP_RX_RTP_RING_SIZE 2048
 
-/* each frame is one data item, the lib already rejected malformed packets and flags a
- * lost, dropped or reordered item with seq_discont on the next one */
+/* each frame is one data item, the lib already rejected malformed packets and sets
+ * seq_discont after a gap or a dropped item, and on a late item */
 static bool app_rx_st40p_fmd_check(struct st_app_rx_st40p_session* s,
                                    struct st40_frame_info* frame_info) {
   const char* fail = NULL;

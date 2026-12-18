@@ -316,6 +316,12 @@ class St40RxFmdFrameTest : public St40RxFmdTest {
     return ret;
   }
 
+  uint32_t items_lost() const {
+    uint32_t lost = 0;
+    for (const auto& item : items_) lost += item.lost;
+    return lost;
+  }
+
   /* One-item packet whose DIT is its seq, to tell the delivered items apart. */
   static std::vector<uint8_t> seq_item_packet(uint16_t seq, uint32_t ts) {
     auto pkt = zero_item_packet(seq, ts);
@@ -696,19 +702,77 @@ TEST_F(St40RxFmdFrameTest, SeqGapAcrossWrapFlagsNextItemWithLostCount) {
   EXPECT_EQ(ut40_captured_seq_lost(1), 2u);
 }
 
-/* In arrival order a late packet and the packet after it both break the sequence. */
-TEST_F(St40RxFmdFrameTest, ReorderFlagsLatePacketAndItsSuccessor) {
-  ASSERT_EQ(feed_pkt(one_item_packet(0, kTs)), 0);
-  ASSERT_EQ(feed_pkt(one_item_packet(2, kTs + 1)), 0);
-  ASSERT_EQ(feed_pkt(one_item_packet(1, kTs + 1)), 0);
-  ASSERT_EQ(feed_pkt(one_item_packet(3, kTs + 2)), 0);
+/* The item that skips a seq counts the gap; the late item is flagged, with 0 lost. */
+TEST_F(St40RxFmdFrameTest, ReorderFlagsTheLateItemAndCountsTheGapOnce) {
+  const uint16_t seqs[] = {4, 6, 5, 7};
+  for (uint16_t seq : seqs) ASSERT_EQ(feed_released(seq_item_packet(seq, kTs + seq)), 0);
 
-  ASSERT_EQ(ut40_captured_count(), 4);
-  EXPECT_TRUE(ut40_captured_seq_discont(1));
-  EXPECT_EQ(ut40_captured_seq_lost(1), 1u);
-  EXPECT_TRUE(ut40_captured_seq_discont(2));
-  EXPECT_EQ(ut40_captured_seq_lost(2), 0u);
-  EXPECT_TRUE(ut40_captured_seq_discont(3));
+  ASSERT_EQ(items_.size(), 4u);
+  EXPECT_TRUE(items_[1].discont);
+  EXPECT_EQ(items_[1].lost, 1u);
+  EXPECT_TRUE(items_[2].discont);
+  EXPECT_EQ(items_[2].lost, 0u);
+  EXPECT_FALSE(items_[3].discont);
+  EXPECT_EQ(items_[3].lost, 0u);
+  EXPECT_EQ(items_lost(), 1u);
+}
+
+/* §5.2: the 16-bit seq wraps; a reorder across the wrap counts its one gap once. */
+TEST_F(St40RxFmdFrameTest, ReorderAcrossWrapCountsTheGapOnce) {
+  const uint16_t seqs[] = {0xfffe, 0x0000, 0xffff, 0x0001};
+  for (uint16_t seq : seqs) ASSERT_EQ(feed_released(seq_item_packet(seq, kTs + seq)), 0);
+
+  ASSERT_EQ(items_.size(), 4u);
+  EXPECT_TRUE(items_[1].discont);
+  EXPECT_EQ(items_[1].lost, 1u);
+  EXPECT_TRUE(items_[2].discont);
+  EXPECT_EQ(items_[2].lost, 0u);
+  EXPECT_FALSE(items_[3].discont);
+  EXPECT_EQ(items_lost(), 1u);
+}
+
+/* ST 2022-7: a late R copy of a delivered seq is dropped, no flag; a late R copy that
+ * fills the gap of P is flagged, with 0 lost: P counted the gap already. */
+TEST_F(St40RxFmdFrameTest, LateRedundantCopyFlagsOnlyTheItemThatFillsAGap) {
+  ASSERT_EQ(feed_released(seq_item_packet(0, kTs), MTL_SESSION_PORT_P), 0);
+  ASSERT_EQ(feed_released(seq_item_packet(2, kTs + 2), MTL_SESSION_PORT_P), 0);
+  EXPECT_EQ(feed_released(seq_item_packet(0, kTs), MTL_SESSION_PORT_R), -EAGAIN);
+  ASSERT_EQ(feed_released(seq_item_packet(1, kTs + 1), MTL_SESSION_PORT_R), 0);
+  EXPECT_EQ(feed_released(seq_item_packet(2, kTs + 2), MTL_SESSION_PORT_R), -EAGAIN);
+  ASSERT_EQ(feed_released(seq_item_packet(3, kTs + 3), MTL_SESSION_PORT_P), 0);
+
+  ASSERT_EQ(items_.size(), 4u);
+  EXPECT_EQ(items_[2].dit, 1u);
+  EXPECT_TRUE(items_[2].discont);
+  EXPECT_EQ(items_[2].lost, 0u);
+  EXPECT_FALSE(items_[3].discont);
+  EXPECT_EQ(items_lost(), 1u);
+}
+
+/* A gap that no item reported yet goes on the next item delivered, also a late one. */
+TEST_F(St40RxFmdFrameTest, PendingGapGoesOnALateItem) {
+  ASSERT_EQ(feed_released(seq_item_packet(0, kTs)), 0);
+  ASSERT_EQ(feed_released(zero_item_packet(2, kTs + 2)), 0);
+  ASSERT_EQ(feed_released(seq_item_packet(1, kTs + 1)), 0);
+  ASSERT_EQ(feed_released(seq_item_packet(3, kTs + 3)), 0);
+
+  ASSERT_EQ(items_.size(), 3u);
+  EXPECT_TRUE(items_[1].discont);
+  EXPECT_EQ(items_[1].lost, 1u);
+  EXPECT_FALSE(items_[2].discont);
+  EXPECT_EQ(items_[2].lost, 0u);
+}
+
+TEST_F(St40RxFmdFrameTest, DuplicatePacketIsNoBreak) {
+  ASSERT_EQ(feed_released(seq_item_packet(0, kTs)), 0);
+  ASSERT_EQ(feed_released(seq_item_packet(2, kTs + 2)), 0);
+  EXPECT_EQ(feed_released(seq_item_packet(2, kTs + 2)), -EAGAIN);
+  ASSERT_EQ(feed_released(seq_item_packet(3, kTs + 3)), 0);
+
+  ASSERT_EQ(items_.size(), 3u);
+  EXPECT_FALSE(items_[2].discont);
+  EXPECT_EQ(items_[2].lost, 0u);
+  EXPECT_EQ(items_lost(), 1u);
 }
 
 TEST_F(St40RxFmdFrameTest, SeqGapFlagsOnlyFirstItemOfPacket) {
@@ -895,19 +959,18 @@ TEST_F(St40RxFmdFrameTest, SeqRestartBelowLastSeqSinglePortReportsNoLoss) {
   EXPECT_EQ(lost, 0u) << items_.size() << " items delivered of 62";
 }
 
-/* In arrival order packet 1 is late; it comes outside the timestamp window that lets a
- * late packet in, so the lib drops it. Either way the next item reports a break. */
-TEST_F(St40RxFmdFrameTest, LatePacketOutsideWindowFlagsNextItem) {
-  ASSERT_EQ(feed_pkt(one_item_packet(0, kTs)), 0);
-  ASSERT_EQ(feed_pkt(one_item_packet(2, kTs + 2)), 0);
-  ASSERT_EQ(feed_pkt(one_item_packet(3, kTs + 3)), 0);
-  feed_pkt(one_item_packet(1, kTs + 1));
-  ASSERT_EQ(feed_pkt(one_item_packet(4, kTs + 4)), 0);
+/* Seq 1 comes two behind the newest seq, inside the filter window: only it is flagged */
+TEST_F(St40RxFmdFrameTest, LatePacketTwoBehindFlagsOnlyItself) {
+  const uint16_t seqs[] = {0, 2, 3, 1, 4};
+  for (uint16_t seq : seqs) ASSERT_EQ(feed_released(seq_item_packet(seq, kTs + seq)), 0);
 
-  int last = ut40_captured_count() - 1;
-  ASSERT_GE(last, 0);
-  EXPECT_EQ(ut40_captured_fmd_dit(last), kDit);
-  EXPECT_TRUE(ut40_captured_seq_discont(last));
+  ASSERT_EQ(items_.size(), 5u);
+  EXPECT_EQ(items_[1].lost, 1u);
+  EXPECT_FALSE(items_[2].discont);
+  EXPECT_TRUE(items_[3].discont);
+  EXPECT_EQ(items_[3].lost, 0u);
+  EXPECT_FALSE(items_[4].discont);
+  EXPECT_EQ(items_[4].lost, 0u);
 }
 
 /* seq_lost is a uint32_t sum; past UINT32_MAX lost packets it must not wrap to a few. */
@@ -1016,7 +1079,7 @@ TEST_F(St40RxFmdFrameTest, FrameHeldAcrossSourceUpdateIsReusedAfterPut) {
   EXPECT_TRUE(ut40_captured_seq_discont(kSlots));
 }
 
-/* A packet per frame has its own timestamp; the doc flags the late one too. */
+/* §5.3: the late packet has its own older timestamp; it is flagged, the next is not. */
 TEST_F(St40RxFmdFrameTest, ReorderAcrossTimestampsFlagsLatePacket) {
   ASSERT_EQ(feed_pkt(one_item_packet(0, kTs)), 0);
   ASSERT_EQ(feed_pkt(one_item_packet(2, kTs + 2)), 0);
@@ -1025,7 +1088,7 @@ TEST_F(St40RxFmdFrameTest, ReorderAcrossTimestampsFlagsLatePacket) {
 
   ASSERT_EQ(ut40_captured_count(), 4);
   EXPECT_TRUE(ut40_captured_seq_discont(2));
-  EXPECT_TRUE(ut40_captured_seq_discont(3));
+  EXPECT_FALSE(ut40_captured_seq_discont(3));
 }
 
 /* seq_lost sums the forward gaps since the previous delivered item. */

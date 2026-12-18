@@ -1402,8 +1402,7 @@ struct st_rx_ancillary_session_impl {
   uint64_t stat_anc_frames_ready;    /* frames handed to notify_frame_ready */
   uint64_t stat_anc_frames_dropped;  /* no free slot, FMD item > framebuff_size */
   uint64_t stat_anc_pkt_parse_err;   /* malformed UDW / parity / checksum / FMD item */
-  /* FMD: seq of the last packet, and the gap not yet reported on a delivered item */
-  int fmd_prev_seq;
+  /* FMD: the gap not yet reported on a delivered item */
   uint32_t fmd_seq_lost;
   bool fmd_seq_discont;
   /* FMD redundancy filter: bit n set when seq session_seq_id - n was accepted, and the

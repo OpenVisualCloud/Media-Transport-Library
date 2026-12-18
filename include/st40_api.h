@@ -183,13 +183,15 @@ struct st40_tx_test_config {
  * takes a free frame at once, so framebuff_cnt must cover the items per packet.
  * status is always ST_FRAME_STATUS_COMPLETE: the item is intact, and seq_discont and
  * seq_lost describe the stream before it. seq_discont is set on the first item
- * delivered after a break: a packet whose RTP seq does not follow the previous
- * packet's in arrival order (a gap or a late packet), or an item the lib dropped
- * (malformed packet, no free frame, larger than framebuff_size, or refused by
- * notify_frame_ready). seq_lost sums the forward RTP seq gaps between consecutive
- * packets since the previous delivered item, at most UINT32_MAX. The first packet
- * after create or a source update reports false/0, and so do later items of the same
- * packet unless an item between them was dropped.
+ * delivered after a break: a gap (an RTP seq that skips seqs past the highest seq
+ * received, 16-bit wrap aware), a seq restart, a late (out of order) packet, or an item
+ * the lib dropped (malformed packet, no free frame, larger than framebuff_size, or
+ * refused by notify_frame_ready). seq_lost sums the seqs skipped since the previous
+ * delivered item, at most UINT32_MAX; a late packet adds none. A gap that no item
+ * reported yet goes on the next item delivered, also on a late one. A duplicate that
+ * the ST 2022-7 filter drops is no break. The first packet after create or a source
+ * update reports false/0, and so do later items of the same packet unless an item
+ * between them was dropped.
  * The ST 2022-7 filter keys on the RTP seq alone, not on the RTP timestamp: it drops
  * a packet whose seq it already accepted, and one more than 63 behind the newest
  * seq. After 20 such old packets in a row, the seq tracking restarts at the seq of
@@ -569,10 +571,12 @@ struct st40_rx_frame_meta {
   bool port_seq_discont[MTL_SESSION_PORT_MAX];
 
   /** Session-level intra-frame seq gaps after redundancy bitmap correction. With
-   * ST40_RX_FLAG_FAST_METADATA: the RTP seq gaps since the previous data item. */
+   * ST40_RX_FLAG_FAST_METADATA: the RTP seqs skipped past the highest seq received
+   * since the previous data item; a late packet adds none. */
   uint32_t seq_lost;
   /** Session-level intra-frame seq discontinuity flag. With
-   * ST40_RX_FLAG_FAST_METADATA: a break in the stream before this data item. */
+   * ST40_RX_FLAG_FAST_METADATA: a gap, a seq restart or a dropped item before this
+   * data item, or a late (out of order) item. */
   bool seq_discont;
 
   /** True when an RTP marker bit was observed on any packet in this frame */

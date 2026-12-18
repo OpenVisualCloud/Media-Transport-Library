@@ -719,14 +719,16 @@ static int64_t app_fmd_ref_after(struct st_app_fmd_ref* ref, size_t off) {
 }
 
 /* TX cuts the file at chunk boundaries: resync on one only when unsynced or after a
- * loss (!in_seq), and only on an item that matches no other chunk */
+ * break (!in_seq), and only on an item that matches no other chunk */
 int st_app_fmd_ref_check(struct st_app_fmd_ref* ref, bool in_seq, uint8_t* item,
                          uint16_t padded_size) {
   int64_t off = ref->next;
 
   if (off >= 0 && in_seq) {
     ref->next = app_fmd_ref_after(ref, off);
-    return app_fmd_ref_match(ref, off, item, padded_size) ? 0 : -EIO;
+    if (app_fmd_ref_match(ref, off, item, padded_size)) return 0;
+    ref->next = -1;
+    return -EIO;
   }
 
   int64_t found = -1;

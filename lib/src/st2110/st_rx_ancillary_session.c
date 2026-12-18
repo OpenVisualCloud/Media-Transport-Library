@@ -434,17 +434,7 @@ static int rx_anc_fmd_pkt_assemble(struct mtl_main_impl* impl,
   int room = rx_anc_fmd_payload(mbuf, &payload);
   int off = 0;
   uint32_t word;
-
-  /* arrival order: a late packet breaks the sequence as much as a lost one */
-  if (s->fmd_prev_seq >= 0 && seq_id != (uint16_t)(s->fmd_prev_seq + 1)) {
-    s->fmd_seq_discont = true;
-    if (mt_seq16_greater(seq_id, s->fmd_prev_seq)) {
-      uint32_t gap = (uint16_t)(seq_id - s->fmd_prev_seq - 1);
-      s->fmd_seq_lost =
-          gap > UINT32_MAX - s->fmd_seq_lost ? UINT32_MAX : s->fmd_seq_lost + gap;
-    }
-  }
-  s->fmd_prev_seq = seq_id;
+  MTL_MAY_UNUSED(seq_id);
 
   if (room < 0) {
     dbg("%s(%d), rtp header overruns the packet, seq %u\n", __func__, s->idx, seq_id);
@@ -547,7 +537,7 @@ static int rx_ancillary_session_assemble_pkt(struct mtl_main_impl* impl,
 
 /* Fast metadata: each packet is a unit of its own, and §5.3 leaves its RTP timestamp to
  * the data item, so the ST 2022-7 filter keys on the RTP seq alone. A late packet that
- * no port delivered yet is accepted. */
+ * no port delivered yet is a break, not a loss: the seq that skipped it counted it. */
 static int rx_anc_fmd_pkt_filter(struct st_rx_ancillary_session_impl* s, uint16_t seq_id,
                                  enum mtl_session_port s_port) {
   struct st_rx_user_stats* stats = &s->port_user_stats.common;
@@ -555,7 +545,13 @@ static int rx_anc_fmd_pkt_filter(struct st_rx_ancillary_session_impl* s, uint16_
 
   if (mt_seq16_greater(seq_id, last)) {
     uint16_t ahead = (uint16_t)(seq_id - last);
-    if (ahead > 1) stats->stat_pkts_unrecovered += ahead - 1;
+    if (ahead > 1) {
+      uint32_t gap = ahead - 1;
+      stats->stat_pkts_unrecovered += gap;
+      s->fmd_seq_lost =
+          gap > UINT32_MAX - s->fmd_seq_lost ? UINT32_MAX : s->fmd_seq_lost + gap;
+      s->fmd_seq_discont = true;
+    }
     s->fmd_seq_window =
         ahead < ST_RX_ANC_BITMAP_BITS ? (s->fmd_seq_window << ahead) | 1 : 1;
     s->session_seq_id = seq_id;
@@ -574,6 +570,7 @@ static int rx_anc_fmd_pkt_filter(struct st_rx_ancillary_session_impl* s, uint16_
     s->fmd_seq_window |= (uint64_t)1 << back;
     if (stats->stat_pkts_unrecovered > 0) stats->stat_pkts_unrecovered--;
     s->fmd_old_pkt_run = 0;
+    s->fmd_seq_discont = true;
     return 0;
   }
 
@@ -587,6 +584,7 @@ static int rx_anc_fmd_pkt_filter(struct st_rx_ancillary_session_impl* s, uint16_
   s->session_seq_id = seq_id;
   s->fmd_seq_window = 1;
   s->fmd_old_pkt_run = 0;
+  s->fmd_seq_discont = true;
   return 0;
 }
 
@@ -902,7 +900,6 @@ static void rx_ancillary_session_reset(struct st_rx_ancillary_session_impl* s,
   s->stat_max_notify_us = 0;
   s->stat_consecutive_busy_intervals = 0;
   s->stat_assemble_dispatched = 0;
-  s->fmd_prev_seq = -1;
   s->fmd_seq_lost = 0;
   s->fmd_seq_discont = false;
   s->fmd_seq_window = 0;
@@ -1428,7 +1425,6 @@ static int rx_ancillary_session_update_src(struct mtl_main_impl* impl,
   s->latest_seq_id[MTL_SESSION_PORT_P] = -1;
   s->latest_seq_id[MTL_SESSION_PORT_R] = -1;
   s->tmstamp = -1;
-  s->fmd_prev_seq = -1;
   s->fmd_seq_lost = 0;
   s->fmd_seq_discont = false;
   s->fmd_seq_window = 0;

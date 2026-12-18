@@ -53,10 +53,12 @@ struct st40_frame_info {
   /** Whether a marker bit was seen on any RTP packet in this frame. */
   bool rtp_marker;
   /** True if a sequence number discontinuity was observed within this frame. With
-   * ST40P_RX_FLAG_FAST_METADATA: a break in the stream before this data item. */
+   * ST40P_RX_FLAG_FAST_METADATA: a gap, a seq restart or a dropped item before this
+   * data item, or a late (out of order) item. */
   bool seq_discont;
   /** Number of missing RTP sequence numbers observed while assembling this frame. With
-   * ST40P_RX_FLAG_FAST_METADATA: the RTP seq gaps since the previous data item. */
+   * ST40P_RX_FLAG_FAST_METADATA: the RTP seqs skipped past the highest seq received
+   * since the previous data item; a late packet adds none. */
   uint32_t seq_lost;
 
   /** TAI timestamp measured right after the RTP packet for this frame was received */
