@@ -141,6 +141,7 @@ void* ut_plugin_mgr_init(void) {
   return &ut_impl;
 }
 
+#ifndef _WIN32 /* no test plugins on Windows: tests/unit/meson.build */
 const char* ut_plugin_so_path(enum ut_plugin_so so) {
   switch (so) {
     case UT_SO_PLAIN:
@@ -162,6 +163,7 @@ const char* ut_plugin_so_path(enum ut_plugin_so so) {
   }
   return NULL;
 }
+#endif
 
 int ut_plugin_mgr_encoders(void) {
   int cnt = 0;
