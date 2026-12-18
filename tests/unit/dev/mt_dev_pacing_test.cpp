@@ -294,8 +294,9 @@ TEST_F(MtDevPacingTest, PfAutoRlCommitFailureDropsHierarchyAndRestartsPort) {
   EXPECT_EQ(ut_dev_tm_node_count(ctx_), 0);
   EXPECT_EQ(ut_dev_tx_queue_rl_mapping(ctx_, 0), -1);
   EXPECT_EQ(ut_dev_tx_queue_bps(ctx_, 0), 0u);
-  ASSERT_EQ(ut_dev_event_count(ctx_), 1);
-  EXPECT_EQ(ut_dev_event_at(ctx_, 0), UT_DEV_EVENT_PORT_START);
+  ASSERT_EQ(ut_dev_event_count(ctx_), 2);
+  EXPECT_EQ(ut_dev_event_at(ctx_, 0), UT_DEV_EVENT_TM_COMMIT);
+  EXPECT_EQ(ut_dev_event_at(ctx_, 1), UT_DEV_EVENT_PORT_START);
 }
 
 TEST_F(MtDevPacingTest, PfAutoRlFallbackFailsIfPortRestartFails) {
@@ -329,6 +330,20 @@ TEST_F(MtDevPacingTest, PfAutoWith8TxQueuesSelectsRl) {
   ASSERT_EQ(ut_dev_set_pacing_tx_queues(ctx_, 8), 0);
   ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
   EXPECT_EQ(ut_dev_pacing_way(ctx_), ST21_TX_PACING_WAY_RL);
+}
+
+/* mt_dev_create() waits for the link after the pacing init of each port */
+TEST_F(MtDevPacingTest, PfRlCommitReadsNoLink) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  EXPECT_EQ(ut_dev_tm_commit_count(ctx_), 1);
+  EXPECT_EQ(ut_dev_link_reads(ctx_), 0);
+}
+
+TEST_F(MtDevPacingTest, IavfRlCommitReadsNoLink) {
+  ut_dev_set_pacing_port(ctx_, true, ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  EXPECT_EQ(ut_dev_link_reads(ctx_), 0);
 }
 
 TEST_F(MtDevPacingTest, PfAutoWith64TxQueuesSelectsRl) {
@@ -555,6 +570,7 @@ TEST_F(MtDevPacingTest, PfRlQueueRateOnStartedPortUpdatesTheShaperWithNoCommit) 
   ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_RL);
   ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
   ASSERT_EQ(ut_dev_tm_commit_count(ctx_), 1);
+  int events = ut_dev_event_count(ctx_);
 
   ASSERT_TRUE(ut_dev_get_tx_queue_bps(ctx_, 100000000u));
   EXPECT_EQ(ut_dev_tm_commit_count(ctx_), 1);
@@ -562,7 +578,7 @@ TEST_F(MtDevPacingTest, PfRlQueueRateOnStartedPortUpdatesTheShaperWithNoCommit) 
   EXPECT_EQ(ut_dev_tx_queue_bps(ctx_, 0), 100000000u);
   EXPECT_NE(QueueNode(0).shaper_profile_id, QueueNode(1).shaper_profile_id);
   EXPECT_NE(ut_dev_tx_queue_rl_mapping(ctx_, 0), ut_dev_tx_queue_rl_mapping(ctx_, 1));
-  EXPECT_EQ(ut_dev_event_count(ctx_), 0);
+  EXPECT_EQ(ut_dev_event_count(ctx_), events);
 }
 
 /* a DPDK without the patch of the ice PMD has no shaper update */
