@@ -14,6 +14,7 @@ fn main() {
             flags: 0,
             socket_id: 0,
             rl_burst_size: 0,
+            mac_addr: [0; 6],
         };
         let port_loss = mtl_debug_port_packet_loss {
             tx_stream_loss_id: 0,
