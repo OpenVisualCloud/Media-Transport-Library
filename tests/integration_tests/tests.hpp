@@ -192,3 +192,6 @@ int test_ctx_notify_event(void* priv, enum st_event event, void* args);
 int tx_next_frame(void* priv, uint16_t* next_frame_idx);
 
 #define TEST_CREATE_FREE_MAX (16)
+#define ST40_TEST_FMD_DIT (0x2a5a5a)
+/* ST 2110-41:2024 §5.1 (p5): a sender sends at least one RTP packet every 500 ms */
+#define ST40_TEST_FMD_MAX_GAP_NS (500 * (uint64_t)NS_PER_MS)

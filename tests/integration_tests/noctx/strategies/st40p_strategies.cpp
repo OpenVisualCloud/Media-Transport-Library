@@ -5,12 +5,62 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cmath>
 #include <stdexcept>
 #include <utility>
 
 #include "core/constants.hpp"
 #include "handlers/st40p_handler.hpp"
+
+namespace {
+
+int64_t rxAfterRtpInstantNs(const st40_frame_info* info) {
+  const uint64_t rtp_ns =
+      st10_media_clk_to_tai(info->receive_timestamp, info->rtp_timestamp, VIDEO_CLOCK_HZ);
+  return static_cast<int64_t>(info->receive_timestamp - rtp_ns);
+}
+
+}  // namespace
+
+St40pDefaultPacingOracle::St40pDefaultPacingOracle(St40pHandler* parentHandler)
+    : FrameTestStrategy(parentHandler, false, true),
+      rate(st20pFrameRate(parentHandler->sessionsOpsTx.fps)) {
+}
+
+void St40pDefaultPacingOracle::rxTestFrameModifier(void* frame, size_t /*frame_size*/) {
+  auto* info = static_cast<st40_frame_info*>(frame);
+  const uint64_t frame_idx = idx_rx++;
+  const uint64_t epoch =
+      st20pNearestEpoch(rate, st10_media_clk_to_tai(info->receive_timestamp,
+                                                    info->rtp_timestamp, VIDEO_CLOCK_HZ));
+
+  EXPECT_EQ(info->rtp_timestamp,
+            st10_tai_to_media_clk(st20pEpochTaiNs(rate, epoch), VIDEO_CLOCK_HZ))
+      << " idx_rx: " << frame_idx << " epoch: " << epoch;
+  if (frame_idx) {
+    EXPECT_EQ(epoch, lastEpoch + 1) << " idx_rx: " << frame_idx;
+  }
+  const int64_t delta_ns = rxAfterRtpInstantNs(info);
+  EXPECT_GE(delta_ns, 0) << " idx_rx: " << frame_idx << " arrived before its RTP instant";
+  EXPECT_LE(delta_ns, kSt40pMaxLateNs) << " idx_rx: " << frame_idx;
+  lastEpoch = epoch;
+}
+
+St40pRxGapRecorder::St40pRxGapRecorder(St40pHandler* parentHandler)
+    : FrameTestStrategy(parentHandler, false, true) {
+}
+
+void St40pRxGapRecorder::rxTestFrameModifier(void* frame, size_t /*frame_size*/) {
+  const int64_t delta_ns = rxAfterRtpInstantNs(static_cast<st40_frame_info*>(frame));
+  if (delta_ns < 0 || delta_ns > kSt40pMaxLateNs) offEpochFrames++;
+
+  const auto now = std::chrono::steady_clock::now();
+  const uint64_t gap_ns =
+      std::chrono::duration_cast<std::chrono::nanoseconds>(now - lastRx).count();
+  if (idx_rx++ && gap_ns > maxGapNs) maxGapNs = gap_ns;
+  lastRx = now;
+}
 
 St40pUserPacingOracle::St40pUserPacingOracle(St40pHandler* parentHandler,
                                              std::vector<double> offsetMultipliers)
