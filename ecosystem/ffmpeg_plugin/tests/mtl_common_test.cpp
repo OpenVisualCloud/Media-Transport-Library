@@ -2060,12 +2060,13 @@ static int InterruptCallback(void* opaque) {
   return *static_cast<int*>(opaque);
 }
 
-TEST_F(FfmpegMtlCommonTest, NoFrameOfALiveInputMakesFfmpegReadAgain) {
+/* -init_retry and -timeout_s give the time an input waits for a frame */
+TEST_F(FfmpegMtlCommonTest, NoFrameInTheBlockTimeoutEndsTheInput) {
   g_interrupted = 0;
   AVIOInterruptCB cb = {InterruptCallback, &g_interrupted};
-  EXPECT_EQ(mtl_rx_no_frame(&cb), AVERROR(EAGAIN));
+  EXPECT_EQ(mtl_rx_no_frame(&cb), AVERROR(EIO));
   AVIOInterruptCB none = {nullptr, nullptr};
-  EXPECT_EQ(mtl_rx_no_frame(&none), AVERROR(EAGAIN));
+  EXPECT_EQ(mtl_rx_no_frame(&none), AVERROR(EIO));
 }
 
 TEST_F(FfmpegMtlCommonTest, NoFrameAfterAnInterruptStopsTheInput) {
