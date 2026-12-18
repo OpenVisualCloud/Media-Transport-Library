@@ -22,6 +22,7 @@
 
 #include "session/st40_tx_harness.h"
 #include "st40_api.h"
+#include "st41_fmd_patterns.h"
 
 namespace {
 constexpr uint32_t kDit = 0x2a5a5a;
@@ -31,17 +32,12 @@ constexpr size_t kFmdRtpLen = 16;
 constexpr size_t kRfc8331RtpLen = 20;
 constexpr uint8_t kFmdDefaultPt = 115;
 constexpr uint8_t kAncDefaultPt = 113;
-constexpr uint32_t kMaxDataItem = 1436;  /* ST_PKT_MAX_ETHER_BYTES - 58-byte FMD header */
 constexpr uint32_t kUdpSizeLimit = 1460; /* ST 2110-10 Standard UDP Size Limit */
 constexpr size_t kIpv4LenOffset = 14 + 2;
 constexpr size_t kUdpLenOffset = 14 + 20 + 4;
 
 uint32_t padded(uint32_t n) {
   return (n + 3) / 4 * 4;
-}
-
-uint32_t fmd_word(uint32_t dit, uint8_t k, uint32_t words) {
-  return (dit << 10) | (static_cast<uint32_t>(k) << 9) | words;
 }
 
 uint32_t be32_at(const uint8_t* p) {
@@ -180,10 +176,9 @@ TEST_P(St40TxFmdBuildTest, DataItemFollowsFmdWordPaddedToWord) {
     ASSERT_NE(rtp, nullptr) << "n=" << n;
 
     EXPECT_EQ(rtp_len, kFmdRtpLen + padded(n)) << "n=" << n;
-    uint32_t word = be32_at(rtp + kRtpBaseLen);
-    EXPECT_EQ(word >> 10, kDit) << "n=" << n;
-    EXPECT_EQ((word >> 9) & 0x1, kKBit) << "n=" << n;
-    EXPECT_EQ(word & 0x1ff, padded(n) / 4) << "n=" << n;
+    EXPECT_EQ(be32_at(rtp + kRtpBaseLen),
+              st41_fmd_header_word(kDit, kKBit, padded(n) / 4))
+        << "n=" << n;
     EXPECT_EQ(memcmp(rtp + kFmdRtpLen, data.data(), n), 0) << "n=" << n;
     for (uint32_t i = n; i < padded(n); i++)
       EXPECT_EQ(rtp[kFmdRtpLen + i], 0) << "pad byte " << i << " n=" << n;
@@ -220,16 +215,16 @@ TEST_P(St40TxFmdBuildTest, EmptyFrameSendsZeroItemPacket) {
 
 /* §5.4: the largest item fills the UDP size limit and its 359 words fit the 9-bit DIL. */
 TEST_P(St40TxFmdBuildTest, MaxDataItemFillsUdpSizeLimit) {
-  std::vector<uint8_t> data(kMaxDataItem, 0x5a);
+  std::vector<uint8_t> data(ST41_FMD_CONTENT_MAX, 0x5a);
   ut_txa_set_fmd(ctx_, kDit, kKBit);
-  ut_txa_set_frame_payload(ctx_, data.data(), kMaxDataItem);
+  ut_txa_set_frame_payload(ctx_, data.data(), ST41_FMD_CONTENT_MAX);
 
   Packet p;
   ASSERT_TRUE(build_packet(GetParam(), &p));
 
   EXPECT_EQ(be16_at(p.l2 + kUdpLenOffset), kUdpSizeLimit);
   EXPECT_EQ(be16_at(p.l2 + kIpv4LenOffset), kUdpSizeLimit + 20);
-  EXPECT_EQ(be32_at(p.rtp + kRtpBaseLen) & 0x1ff, 359u);
+  EXPECT_EQ(be32_at(p.rtp + kRtpBaseLen), st41_fmd_header_word(kDit, kKBit, 359));
 }
 
 /* No extended seq: bytes 12..15 stay the FMD word and seq wraps in the base header. */
@@ -244,7 +239,7 @@ TEST_P(St40TxFmdBuildTest, SeqWrapsInBaseHeaderOnly) {
     const uint8_t* rtp = build(GetParam(), &rtp_len);
     ASSERT_NE(rtp, nullptr);
     EXPECT_EQ(be16_at(rtp + 2), expected_seq);
-    EXPECT_EQ(be32_at(rtp + kRtpBaseLen), fmd_word(kDit, kKBit, 2))
+    EXPECT_EQ(be32_at(rtp + kRtpBaseLen), st41_fmd_header_word(kDit, kKBit, 2))
         << "seq " << expected_seq;
   }
 }
@@ -297,6 +292,63 @@ INSTANTIATE_TEST_SUITE_P(Builders, St40TxFmdBuildTest, ::testing::Bool(),
                            return info.param ? "NoChain" : "Chain";
                          });
 
+class St40TxFmdPatternTest
+    : public St40TxFmdTest,
+      public ::testing::WithParamInterface<const st41_fmd_pattern*> {};
+
+/* §5.4 (p6-7): each item of a pattern, sent as one frame, is the bytes of the pattern. */
+TEST_P(St40TxFmdPatternTest, EachItemIsSentAsThePatternBytes) {
+  const st41_fmd_pattern* p = GetParam();
+  uint8_t want[ST41_FMD_PAYLOAD_MAX];
+  int len = st41_fmd_build(p, want, sizeof(want));
+  ASSERT_GT(len, 0);
+  ASSERT_EQ(std::vector<uint8_t>(want, want + 4),
+            std::vector<uint8_t>(p->hdr, p->hdr + 4));
+
+  uint32_t off = 0;
+  for (int i = 0; i < p->item_num; i++) {
+    const st41_fmd_item_spec& s = p->items[i];
+    uint32_t size = 4 + padded(s.content_bytes);
+    EXPECT_EQ(ut_txa_ops_check(ST40_TX_FLAG_FAST_METADATA, s.dit, s.k, 0), 0)
+        << "item " << i;
+    ut_txa_set_fmd(ctx_, s.dit, s.k);
+    ut_txa_set_frame_payload(ctx_, want + off + 4, s.content_bytes);
+
+    uint32_t rtp_len = 0;
+    const uint8_t* rtp = build(true, &rtp_len);
+    ASSERT_NE(rtp, nullptr) << "item " << i;
+
+    ASSERT_EQ(rtp_len, kRtpBaseLen + size) << "item " << i;
+    EXPECT_EQ(std::vector<uint8_t>(rtp + kRtpBaseLen, rtp + kRtpBaseLen + size),
+              std::vector<uint8_t>(want + off, want + off + size))
+        << "item " << i;
+    off += size;
+  }
+  EXPECT_EQ(off, static_cast<uint32_t>(len));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    St41, St40TxFmdPatternTest,
+    ::testing::ValuesIn(st41_fmd_patterns_of({ST41_FMD_EXPECT_DELIVERED})),
+    st41_fmd_pattern_name());
+
+class St40TxFmdRefusedPatternTest
+    : public St40TxFmdTest,
+      public ::testing::WithParamInterface<const st41_fmd_pattern*> {};
+
+/* §8.5 (p9) reserves 0x300000-0x3FEFFF, and the Data Item Type has 22 bits (§5.4, p7). */
+TEST_P(St40TxFmdRefusedPatternTest, CreateRefusesTheDit) {
+  const st41_fmd_item_spec& s = GetParam()->items[0];
+
+  EXPECT_EQ(ut_txa_ops_check(ST40_TX_FLAG_FAST_METADATA, s.dit, s.k, 0), -EINVAL);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    St41, St40TxFmdRefusedPatternTest,
+    ::testing::ValuesIn(st41_fmd_patterns_of({ST41_FMD_EXPECT_RESERVED_DIT,
+                                              ST41_FMD_EXPECT_DIT_TOO_WIDE})),
+    st41_fmd_pattern_name());
+
 /* The public header struct maps onto the network-order FMD word. */
 TEST_F(St40TxFmdTest, RtpHdrStructMatchesWireLayout) {
   struct st40_fmd_rtp_hdr hdr;
@@ -308,7 +360,7 @@ TEST_F(St40TxFmdTest, RtpHdrStructMatchesWireLayout) {
 
   EXPECT_EQ(sizeof(hdr), kFmdRtpLen);
   EXPECT_EQ(be32_at(reinterpret_cast<const uint8_t*>(&hdr) + kRtpBaseLen),
-            fmd_word(kDit, kKBit, 5));
+            st41_fmd_header_word(kDit, kKBit, 5));
 }
 
 class St40TxFmdPayloadTypeTest : public St40TxFmdTest {
@@ -433,9 +485,9 @@ TEST_F(St40TxFmdCapacityTest, ChainRejectsBufferOneByteShortOfPayload) {
 
 /* The largest data item exactly fills the chain payload mbuf. */
 TEST_F(St40TxFmdTest, MaxDataItemFitsChainRoom) {
-  std::vector<uint8_t> data(kMaxDataItem, 0x5a);
+  std::vector<uint8_t> data(ST41_FMD_CONTENT_MAX, 0x5a);
   ut_txa_set_fmd(ctx_, kDit, kKBit);
-  ut_txa_set_frame_payload(ctx_, data.data(), kMaxDataItem);
+  ut_txa_set_frame_payload(ctx_, data.data(), ST41_FMD_CONTENT_MAX);
   struct rte_mbuf* m = mbuf(ut_txa_chain_room());
   ASSERT_NE(m, nullptr);
 
@@ -446,7 +498,7 @@ TEST_F(St40TxFmdTest, MaxDataItemFitsChainRoom) {
 
 /* One byte past the largest data item aborts the frame and hands the buffer back. */
 TEST_F(St40TxFmdTest, OversizedDataItemAbortsFrame) {
-  std::vector<uint8_t> data(kMaxDataItem + 1, 0x5a);
+  std::vector<uint8_t> data(ST41_FMD_CONTENT_MAX + 1, 0x5a);
   prepare_fmd_frame(data.data(), static_cast<uint32_t>(data.size()));
 
   step_frame();
@@ -459,7 +511,7 @@ TEST_F(St40TxFmdTest, OversizedDataItemAbortsFrame) {
 
 /* The item after an aborted oversized one still waits for its USER_PACING time. */
 TEST_F(St40TxFmdTest, FrameAfterOversizedItemKeepsUserPacing) {
-  std::vector<uint8_t> big(kMaxDataItem + 1, 0x5a);
+  std::vector<uint8_t> big(ST41_FMD_CONTENT_MAX + 1, 0x5a);
   auto data = pattern(13);
   ut_txa_set_user_pacing(ctx_, true);
   prepare_fmd_frame(big.data(), static_cast<uint32_t>(big.size()));
@@ -477,7 +529,7 @@ TEST_F(St40TxFmdTest, FrameAfterOversizedItemKeepsUserPacing) {
 
 /* notify_frame_done of the item after an aborted one reports the RTP timestamp sent. */
 TEST_F(St40TxFmdTest, FrameAfterOversizedItemReportsRtpTimestampSent) {
-  std::vector<uint8_t> big(kMaxDataItem + 1, 0x5a);
+  std::vector<uint8_t> big(ST41_FMD_CONTENT_MAX + 1, 0x5a);
   auto data = pattern(13);
   prepare_fmd_frame(big.data(), static_cast<uint32_t>(big.size()));
   ut_txa_set_frame_count(ctx_, 2);
@@ -778,9 +830,9 @@ std::vector<uint8_t> app_fmd_packet_two_items() {
   put_be32(pkt, 0x11223344);
   put_be32(pkt, 0xbede0001); /* one-byte header extension, one word */
   put_be32(pkt, 0x10aa0000);
-  put_be32(pkt, fmd_word(0x000001, 0, 1));
+  put_be32(pkt, st41_fmd_header_word(0x000001, 0, 1));
   put_be32(pkt, 0xc0c1c2c3);
-  put_be32(pkt, fmd_word(0x200002, 1, 2));
+  put_be32(pkt, st41_fmd_header_word(0x200002, 1, 2));
   put_be32(pkt, 0xd0d1d2d3);
   put_be32(pkt, 0xd4d5d6d7);
   return pkt;
@@ -888,27 +940,6 @@ std::string ops_check_case_name(const OpsCheckCase& c, const char* value_fmt) {
   (void)snprintf(value, sizeof(value), value_fmt, c.value);
   return std::string(c.accepted ? "Accepts" : "Rejects") + value;
 }
-
-class St40TxFmdDitCheckTest : public St40TxFmdTest,
-                              public ::testing::WithParamInterface<OpsCheckCase> {};
-
-/* §8: 0x300000-0x3FEFFF is reserved, and a DIT is 22 bits. */
-TEST_P(St40TxFmdDitCheckTest, OpsCheck) {
-  EXPECT_EQ(ut_txa_ops_check(ST40_TX_FLAG_FAST_METADATA, GetParam().value, 1, 0),
-            GetParam().accepted ? 0 : -EINVAL);
-}
-
-INSTANTIATE_TEST_SUITE_P(
-    Ranges, St40TxFmdDitCheckTest,
-    ::testing::Values(OpsCheckCase{0x000000, true}, OpsCheckCase{0x0fffff, true},
-                      OpsCheckCase{0x100000, true}, OpsCheckCase{0x1fffff, true},
-                      OpsCheckCase{0x200000, true}, OpsCheckCase{0x2fffff, true},
-                      OpsCheckCase{0x3ff000, true}, OpsCheckCase{0x3fffff, true},
-                      OpsCheckCase{0x300000, false}, OpsCheckCase{0x3fefff, false},
-                      OpsCheckCase{0x400000, false}, OpsCheckCase{0xffffffff, false}),
-    [](const ::testing::TestParamInfo<OpsCheckCase>& info) {
-      return ops_check_case_name(info.param, "0x%x");
-    });
 
 class St40TxFmdPayloadTypeCheckTest : public St40TxFmdTest,
                                       public ::testing::WithParamInterface<OpsCheckCase> {
