@@ -32,8 +32,9 @@ static struct mtl_init_params g_mtl_shared_params;
 static char g_mtl_shared_lcores[256];
 static pthread_mutex_t g_mtl_lifecycle_mutex = PTHREAD_MUTEX_INITIALIZER;
 
-#define MTL_FFMPEG_PTP_FLAGS \
-  (MTL_FLAG_PTP_ENABLE | MTL_FLAG_PTP_PI | MTL_FLAG_PTP_UNICAST_ADDR)
+#define MTL_FFMPEG_PTP_FLAGS                                           \
+  (MTL_FLAG_PTP_ENABLE | MTL_FLAG_PTP_PI | MTL_FLAG_PTP_UNICAST_ADDR | \
+   MTL_FLAG_PHC2SYS_ENABLE)
 
 enum st_fps framerate_to_st_fps(AVRational framerate) {
   double fps = (double)framerate.num / (double)framerate.den;
@@ -243,8 +244,8 @@ static int mtl_dev_build_params(AVFormatContext* ctx, const struct StDevArgs* ar
     return AVERROR(EINVAL);
   }
 
-  if (!args->ptp_enable && (args->ptp_pi || args->ptp_unicast)) {
-    err(ctx, "%s, ptp_pi and ptp_unicast require ptp_enable\n", __func__);
+  if (!args->ptp_enable && (args->ptp_pi || args->ptp_unicast || args->phc2sys_enable)) {
+    err(ctx, "%s, ptp_pi, ptp_unicast and phc2sys_enable require ptp_enable\n", __func__);
     return AVERROR(EINVAL);
   }
 
@@ -299,8 +300,9 @@ static int mtl_dev_build_params(AVFormatContext* ctx, const struct StDevArgs* ar
     p->flags |= MTL_FLAG_PTP_ENABLE;
     if (args->ptp_pi) p->flags |= MTL_FLAG_PTP_PI;
     if (args->ptp_unicast) p->flags |= MTL_FLAG_PTP_UNICAST_ADDR;
-    info(ctx, "%s, PTP enabled (pi=%d unicast=%d)\n", __func__, args->ptp_pi,
-         args->ptp_unicast);
+    if (args->phc2sys_enable) p->flags |= MTL_FLAG_PHC2SYS_ENABLE;
+    info(ctx, "%s, PTP enabled (pi=%d unicast=%d phc2sys=%d)\n", __func__, args->ptp_pi,
+         args->ptp_unicast, args->phc2sys_enable);
   } else if (args->ptp_shared_memory) {
     p->flags |= MTL_FLAG_PTP_SHARED_MEMORY;
   } else {
