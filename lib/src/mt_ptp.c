@@ -1639,7 +1639,7 @@ static void ptp_shared_memory_stat(struct mt_ptp_impl* ptp) {
 
   /* the ports of an instance share one map, so port 0 reports its fallbacks */
   if (port == MTL_PORT_P)
-    notice("PTP(%d): shared memory fallbacks of the instance %u\n", port,
+    notice("PTP(%d): shared memory fallbacks %u, all ports\n", port,
            mt_ptp_shared_memory_take_fallbacks(ptp->shared_memory));
   if (!mt_ptp_shared_memory_snapshot(ptp->shared_memory, &snap)) {
     ptp->locked = false;
