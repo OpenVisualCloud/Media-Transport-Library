@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cerrno>
 #include <string>
 #include <vector>
 
@@ -128,9 +129,9 @@ TEST_F(PtpStatTest, UnknownMessageTypeIsCountedNotLogged) {
   EXPECT_NE(DumpLog().find("unknown message type 1"), std::string::npos);
 }
 
-/* librte_ethdev fails the rx timestamp read of the harness port */
 TEST_F(PtpStatTest, SyncRxTimestampErrorIsCountedNotLogged) {
   ut_ptp_set_no_timesync(ctx_, false);
+  ut_ptp_set_read_rx_ret(-EIO);
   EXPECT_EQ(Parse(kSync, 44), 0);
   EXPECT_EQ(ut_ptp_log_errs(), 0) << ut_ptp_log_text();
   ut_ptp_set_no_timesync(ctx_, true);
