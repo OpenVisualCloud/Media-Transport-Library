@@ -313,3 +313,20 @@ def test_gstreamer_refuses_a_data_item_size_it_cannot_send(size):
     # A whole number of 32-bit words, and the 1436 bytes of a UDP size of 1460.
     with pytest.raises(ValueError, match="fastmetadata_item_bytes"):
         _streamer("gstreamer", **FMD_PARAMS, fastmetadata_item_bytes=size)
+
+
+class _Capture:
+    enabled = True
+
+
+def test_fast_metadata_command_of_a_run_with_a_capture():
+    from mtl_engine.pcap_compliance import NO_COMPLIANCE
+
+    app = RxTxApp(app_path="/unused")
+    nic = ["0000:00:01.0", "0000:00:01.1"]
+    assert app.create_fast_metadata_command(10, NO_COMPLIANCE, nic_port_list=nic) == 10
+    # The settle time of 12 s and 10 s of capture for §7, and more.
+    assert app.create_fast_metadata_command(10, _Capture(), nic_port_list=nic) == 30
+    session = app.config["tx_sessions"][0]["st40p"][0]
+    assert session["fast_metadata"] and session["payload_type"] == 115
+    assert session["fps"] == "p59" and app.params["test_mode"] == "multicast"
