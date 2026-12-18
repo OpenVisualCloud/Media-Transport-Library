@@ -34,8 +34,13 @@ source, see the [build guide](windows_build.md). For a Windows VM with VFs, see 
 1. Run the installer. On the "Host settings" page:
 
     - **Scheduler CPUs**: keep `auto` (the last half of the cores of the NUMA
-      node of the NetUIO ports, at most 8 cores with all their threads), or
-      give a list, for example `8-15`. A CPU number counts the CPUs of
+      node of the NetUIO ports, at most 8 cores with all their threads, in
+      one processor group), give `auto:<cores>`, or give a list, for example
+      `8-15`. Give one core for each MTL scheduler, and one more for each
+      process with a dedicated system lcore: on a host that copies with the
+      CPU, a 2160p59.94 stream takes one scheduler at a scheduler quota of 4
+      (`--sch_session_quota 4`), so 11 TX and 11 RX 2160p59.94 streams in two
+      processes take `auto:24`. A CPU number counts the CPUs of
       processor group 0 first, then of group 1, and so on. Windows runs no
       other thread on these CPUs. Setup writes the lcores of MTL, one thread
       of each reserved core, to the machine variable `MTL_LCORES`, and the

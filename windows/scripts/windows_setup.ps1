@@ -5,7 +5,7 @@ Prepare a Windows host for MTL: the DPDK drivers, large pages, and cores
 that only the MTL scheduler threads use.
 
 .DESCRIPTION
-windows_setup.ps1 status|apply|undo [-SchedulerCpus <list>|auto] [-Items <names>]
+windows_setup.ps1 status|apply|undo [-SchedulerCpus <list>|auto[:<cores>]] [-Items <names>]
 
 The items, in order:
 
@@ -90,8 +90,14 @@ the next logon.
 Do not reserve CPU 0, keep two CPUs or more for Windows, and reserve both
 threads of a core when SMT is on. -SchedulerCpus auto does this: the last
 half of the cores of the NUMA node of the NetUIO ports (of CPU 0 when no
-port gives its node), at most 8 cores, each core with all its threads. With
-fewer than 4 cores on that node, auto reserves no CPU.
+port gives its node), at most 8 cores, each core with all its threads, all
+in the last processor group of the node. With fewer than 4 cores on that
+node, auto reserves no CPU. auto:<cores> reserves that number of cores:
+give one core for each MTL scheduler (one lcore), and one more for each
+process with a dedicated system lcore. On a host that copies with the CPU,
+a 2160p59.94 stream takes one scheduler (-sch_session_quota 4): 11 TX and 11
+RX 2160p59.94 streams in two processes with --dedicated_sys_lcore take
+auto:24.
 
 A CPU number is the number that DPDK gives the CPU: the CPUs of processor
 group 0, then of group 1, and so on. With 64 CPUs in group 0 and 16 in group
@@ -100,6 +106,7 @@ group 0, then of group 1, and so on. With 64 CPUs in group 0 and 16 in group
 .EXAMPLE
 .\windows_setup.ps1 apply -SchedulerCpus 8-15
 .\windows_setup.ps1 apply -SchedulerCpus auto
+.\windows_setup.ps1 apply -SchedulerCpus auto:24
 .\windows_setup.ps1 status
 .\windows_setup.ps1 undo -Items cpusets,irq,rss
 .\windows_setup.ps1 apply -Items defender,dps,search,updates
@@ -315,16 +322,24 @@ function Get-PortNumaNode {
     return [int](@($nodes | Group-Object | Sort-Object @{ Expression = 'Count'; Descending = $true }, @{ Expression = { [int]$_.Name } })[0].Name)
 }
 
-# -SchedulerCpus auto: the last half of the cores of the NUMA node of the
-# NetUIO ports (of CPU 0 with no port), at most 8 cores. Never a CPU of another
-# node, which would put the scheduler threads far from the NIC.
-function Get-AutoCpus {
+# -SchedulerCpus auto[:<cores>]: the last cores of the NUMA node of the NetUIO
+# ports (of CPU 0 with no port), in the last processor group of the node: the
+# number of cores asked, else half of them, at most 8. Never a CPU of another
+# node, which would put the scheduler threads far from the NIC, or of another
+# group, whose lcores loop slower.
+function Get-AutoCpus([int]$asked) {
     $sets = @(Get-CpuSets)
     $node = Get-PortNumaNode
     if ($node -lt 0) { $node = ($sets | Where-Object { $_.Cpu -eq 0 }).Numa }
     $cores = @($sets | Where-Object { $_.Numa -eq $node } | Group-Object Group, Core | Sort-Object { [int]$_.Group[0].Cpu })
     if (-not $cores.Count) { return , @() }
+    $group = $cores[-1].Group[0].Group
+    $cores = @($cores | Where-Object { $_.Group[0].Group -eq $group })
     $n = [math]::Min([math]::Floor($cores.Count / 2), 8)
+    if ($asked) {
+        if ($asked -ge $cores.Count) { throw "auto:$asked`: NUMA node $node has $($cores.Count) cores in processor group $group, keep one or more for Windows" }
+        return , @($cores[($cores.Count - $asked)..($cores.Count - 1)] | ForEach-Object { $_.Group.Cpu } | Sort-Object)
+    }
     if ($cores.Count -lt 4 -or $n -lt 1) { return , @() }
     return , @($cores[($cores.Count - $n)..($cores.Count - 1)] | ForEach-Object { $_.Group.Cpu } | Sort-Object)
 }
@@ -337,7 +352,7 @@ function Get-LcoreCpus([int[]]$cpus, $sets) {
 
 # The CPUs to reserve: -SchedulerCpus, or the CPUs of the last apply.
 function Get-SchedulerCpus($state) {
-    if ($SchedulerCpus -eq 'auto') { return , (Get-AutoCpus) }
+    if ($SchedulerCpus -match '^auto(:([1-9]\d*))?$') { return , (Get-AutoCpus ([int]$Matches[2])) }
     if ($SchedulerCpus -ne '') { return , (ConvertTo-CpuList $SchedulerCpus) }
     if ($state.PSObject.Properties['SchedulerCpus']) { return , (ConvertTo-CpuList $state.SchedulerCpus) }
     return , @()
@@ -522,7 +537,7 @@ function Item-CpuSets([string]$act, $state) {
             return Result 'cpusets' $st "ReservedCpuSets $(ConvertTo-Hex $now), want $(ConvertTo-Hex $want) (CPUs $($cpus -join ',')); allocated now: $alloc; MTL_LCORES $lcores"
         }
         'apply' {
-            if (-not $cpus.Count -and $SchedulerCpus -eq 'auto') { return Result 'cpusets' 'skip' 'auto: fewer than 4 cores on the NUMA node of the ports, no CPU reserved' }
+            if (-not $cpus.Count -and $SchedulerCpus -like 'auto*') { return Result 'cpusets' 'skip' 'auto: fewer than 4 cores on the NUMA node of the ports, no CPU reserved' }
             if (-not $cpus.Count) { return Result 'cpusets' 'error' 'give -SchedulerCpus, for example 8-15' }
             Test-SchedulerCpus $cpus $sets
             $want = ConvertTo-CpuSetMask $cpus $sets
@@ -580,7 +595,7 @@ function Item-Irq([string]$act, $state) {
             return Result 'irq' $(if ($off.Count) { 'differs' } else { 'ok' }) "$($devs.Count - $off.Count) of $($devs.Count) devices on CPUs $($house -join ',')"
         }
         'apply' {
-            if (-not $cpus.Count -and $SchedulerCpus -eq 'auto') { return Result 'irq' 'skip' 'auto: no CPU reserved' }
+            if (-not $cpus.Count -and $SchedulerCpus -like 'auto*') { return Result 'irq' 'skip' 'auto: no CPU reserved' }
             if (-not $cpus.Count) { return Result 'irq' 'error' 'give -SchedulerCpus, for example 8-15' }
             if (-not $off.Count) { return Result 'irq' 'ok' "$($devs.Count) devices on CPUs $($house -join ',')" }
             $saved = @{}
@@ -684,7 +699,7 @@ function Item-Rss([string]$act, $state) {
             return Result 'rss' $(if ($off.Count) { 'differs' } else { 'ok' }) "$($adapters.Count - $off.Count) of $($adapters.Count) RSS adapters on CPUs 0-$rssMax$keptMsg"
         }
         'apply' {
-            if (-not $cpus.Count -and $SchedulerCpus -eq 'auto') { return Result 'rss' 'skip' 'auto: no CPU reserved' }
+            if (-not $cpus.Count -and $SchedulerCpus -like 'auto*') { return Result 'rss' 'skip' 'auto: no CPU reserved' }
             if (-not $cpus.Count) { return Result 'rss' 'error' 'give -SchedulerCpus, for example 8-15' }
             foreach ($k in $kept) { Write-Warning "RSS of $k stays: a change restarts the adapter of the default route or of this session" }
             if (-not $off.Count) { return Result 'rss' 'ok' "$($adapters.Count) RSS adapters on CPUs 0-$rssMax$keptMsg" }

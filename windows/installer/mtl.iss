@@ -193,7 +193,8 @@ begin
   HostPage := CreateInputQueryPage(wpSelectTasks, 'Host settings',
     'The settings of windows_setup.ps1 and install_drivers.ps1.',
     'Scheduler CPUs: the CPUs that only the MTL scheduler threads use. auto: the last half of ' +
-    'the cores, at most 8 cores with all their threads. Or give a list, for example 8-15: not CPU 0, two CPUs or more ' +
+    'the cores, at most 8 cores with all their threads. auto:24: 24 cores, one for each MTL scheduler. ' +
+    'Or give a list, for example 8-15: not CPU 0, two CPUs or more ' +
     'for Windows, and with SMT both threads of a core. Empty: no CPU reserved.' + #13#10#13#10 +
     'NetUIO device IDs: NetUIO takes each device with one of these IDs. Empty: the IDs of the ' +
     'last install, or the iavf VF of E810 and E830. For a PF, give its ID, for example ' +
@@ -231,9 +232,10 @@ begin
   end;
   if CurPageID = HostPage.ID then begin
     Cpus := Trim(HostPage.Values[0]);
+    if Copy(Cpus, 1, 5) = 'auto:' then Cpus := Copy(Cpus, 6, Length(Cpus));
     for I := 1 to Length(Cpus) do
       if (Cpus <> 'auto') and (Pos(Cpus[I], '0123456789,-') = 0) then begin
-        MsgBox('Scheduler CPUs: auto, or numbers and ranges, for example 8-15 or 8-11,20-23.', mbError, MB_OK);
+        MsgBox('Scheduler CPUs: auto, auto:<cores>, or numbers and ranges, for example 8-15 or 8-11,20-23.', mbError, MB_OK);
         Result := False;
         Exit;
       end;
