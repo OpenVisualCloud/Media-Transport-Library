@@ -263,7 +263,11 @@ static bool sch_raise_priority(struct mtl_sch_impl* sch) {
     warn("%s(%d), thread priority raise fail %d\n", __func__, sch->idx, ret);
     return false;
   }
-  info("%s(%d), high thread priority\n", __func__, sch->idx);
+  if (ret == MT_WIN_PRIORITY_NO_AFFINITY)
+    warn("%s(%d), high thread priority, but MMCSS left it on all CPUs of the group\n",
+         __func__, sch->idx);
+  else
+    info("%s(%d), high thread priority\n", __func__, sch->idx);
   return true;
 }
 
