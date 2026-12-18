@@ -147,8 +147,11 @@ function Get-Lcores {
     $file = Join-Path $env:ProgramData 'mtl-windows-setup\state.json'
     if (-not (Test-Path $file)) { return '' }
     $st = Get-Content $file -Raw | ConvertFrom-Json
-    if ($st.PSObject.Properties['Lcores']) { return [string]$st.Lcores }
-    return ''
+    if (-not $st.PSObject.Properties['Lcores']) { return '' }
+    # it goes into the command line of cmd.exe
+    $lcores = [string]$st.Lcores
+    if ($lcores -notmatch '^\d+(-\d+)?(,\d+(-\d+)?)*$') { throw "Lcores '$lcores' of $file is not a CPU list" }
+    return $lcores
 }
 
 function New-SourceFile([string]$path, [int]$size) {
@@ -238,7 +241,7 @@ $config | ConvertTo-Json -Depth 8 | Set-Content -Path $json -Encoding ASCII
 
 $lcores = Get-Lcores
 $base = @('--config_file', $json, '--test_time', "$Seconds")
-if ($lcores -ne '') { $base += @('--lcores', $lcores) }
+if ($lcores -ne '') { $base += @('--lcores', "`"$lcores`"") }
 # RxTxApp sends to the MAC of --p_tx_dst_mac from interface 0 and of
 # --r_tx_dst_mac from interface 1: four ports cannot be all unicast.
 if ($DstMac.Count -eq 1) { $base += @('--p_tx_dst_mac', ($DstMac[0] -replace '-', ':')) }
