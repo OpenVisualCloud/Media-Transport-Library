@@ -28,6 +28,7 @@ enum ut_dev_event {
   UT_DEV_EVENT_MAC_SET,
   UT_DEV_EVENT_PORT_STOP,
   UT_DEV_EVENT_LINK_READ,
+  UT_DEV_EVENT_TM_COMMIT,
 };
 
 struct ut_dev_tm_node {
@@ -62,6 +63,16 @@ void ut_dev_use_non_igc_driver(ut_dev_ctx* ctx);
 /** rte_eth_link_get_nowait() of the port reads up or down and returns get_error. */
 void ut_dev_set_link(ut_dev_ctx* ctx, bool up, int get_error);
 int ut_dev_link_reads(const ut_dev_ctx* ctx);
+/** A good TM commit or port start of any port reads both links down for down_ms. */
+void ut_dev_drop_link_at_port_restart(ut_dev_ctx* ctx, unsigned int down_ms);
+uint64_t ut_dev_link_down_ms_left(const ut_dev_ctx* ctx);
+/** Sets MTL_PORT_FLAG_ALLOW_DOWN_INITIALIZATION on the port. */
+void ut_dev_allow_port_down(ut_dev_ctx* ctx, enum mtl_port port);
+/** The link of the port reads down at all times. */
+void ut_dev_set_no_link(ut_dev_ctx* ctx, enum mtl_port port);
+/** The ms that the link waits of mt_dev.c asked for. */
+uint64_t ut_dev_slept_ms(const ut_dev_ctx* ctx);
+bool ut_dev_port_is_down(ut_dev_ctx* ctx, enum mtl_port port);
 void ut_dev_set_pmd(ut_dev_ctx* ctx, enum mtl_pmd_type pmd);
 /** One mt_dev_link_poll(), the control path read of each port link. */
 void ut_dev_link_poll(ut_dev_ctx* ctx);
@@ -200,7 +211,7 @@ void ut_dev_enable_rxtx_simd_512(ut_dev_ctx* ctx);
 
 /* Pacing init. The rte_tm_* calls of mt_dev.c go to fakes that record each node add. */
 
-/** An ice or iavf TM port P, and the user, asking for pacing. */
+/** An ice or iavf TM port P with its link up, and the user, asking for pacing. */
 void ut_dev_set_pacing_port(ut_dev_ctx* ctx, bool iavf, enum st21_tx_pacing_way pacing);
 /** The TX queue count of that port, up to 65; 0 or -EINVAL. */
 int ut_dev_set_pacing_tx_queues(ut_dev_ctx* ctx, uint16_t nb_tx_q);
@@ -225,6 +236,8 @@ enum st21_tx_pacing_way ut_dev_if_pacing_way(ut_dev_ctx* ctx, enum mtl_port port
 void ut_dev_fail_tm_capabilities(ut_dev_ctx* ctx, int error);
 /** Injects the rte_tm_node_add() return; 0 keeps the fake checking parent and id. */
 void ut_dev_fail_tm_node_add(ut_dev_ctx* ctx, int error);
+/** Injects the rte_tm_node_add() return of port R. */
+void ut_dev_fail_port_r_tm_node_add(ut_dev_ctx* ctx, int error);
 /** Fails the call-th TX queue node add (1-based) with error. */
 void ut_dev_fail_tm_queue_node_add(ut_dev_ctx* ctx, int call, int error);
 /** Fails the next rte_tm_hierarchy_commit() with error, clearing as iavf does. */

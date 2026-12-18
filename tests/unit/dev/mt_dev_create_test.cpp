@@ -58,4 +58,70 @@ TEST_F(MtDevCreateTest, ALinkFailureStopsBothStartedPorts) {
   EXPECT_EQ(Events(UT_DEV_EVENT_PORT_STOP), 2);
 }
 
+/* an RL commit restarts an ice PF: an E830 PF link is then down 16-24 s */
+class MtDevCreateRlTest : public MtDevCreateTest {
+ protected:
+  void SetUp() override {
+    ctx_ = ut_dev_create_ctx();
+    ASSERT_NE(ctx_, nullptr);
+  }
+  void TwoPorts(enum st21_tx_pacing_way pacing) {
+    ut_dev_set_pacing_port(ctx_, false, pacing);
+    ut_dev_add_port_r(ctx_);
+    ut_dev_drop_link_at_port_restart(ctx_, 20000);
+  }
+};
+
+TEST_F(MtDevCreateRlTest, TheRlCommitOfEachPortComesBeforeTheFirstLinkRead) {
+  TwoPorts(ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(ut_dev_create_ports(ctx_), 0);
+  EXPECT_EQ(EventsBeforeFirstLinkRead(UT_DEV_EVENT_TM_COMMIT), 2);
+}
+
+TEST_F(MtDevCreateRlTest, TheLinkIsUpWhenCreateReturns) {
+  TwoPorts(ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(ut_dev_create_ports(ctx_), 0);
+  EXPECT_EQ(ut_dev_link_down_ms_left(ctx_), 0u);
+}
+
+TEST_F(MtDevCreateRlTest, TwoPortsWaitOnceForTheirLinksTogether) {
+  TwoPorts(ST21_TX_PACING_WAY_RL);
+  const uint64_t one_link_poll_ms = 100;
+  ASSERT_EQ(ut_dev_create_ports(ctx_), 0);
+  EXPECT_LE(ut_dev_slept_ms(ctx_), 20000u + one_link_poll_ms);
+}
+
+TEST_F(MtDevCreateRlTest, TheAutoRlFallbackRestartComesBeforeTheFirstLinkRead) {
+  TwoPorts(ST21_TX_PACING_WAY_AUTO);
+  ut_dev_fail_tm_commit(ctx_, -EIO);
+  ASSERT_EQ(ut_dev_create_ports(ctx_), 0);
+  EXPECT_EQ(ut_dev_pacing_way(ctx_), ST21_TX_PACING_WAY_TSC);
+  EXPECT_EQ(EventsBeforeFirstLinkRead(UT_DEV_EVENT_PORT_START), 3);
+}
+
+TEST_F(MtDevCreateRlTest, APortWithNoLinkAfterTheRlCommitFailsCreate) {
+  TwoPorts(ST21_TX_PACING_WAY_RL);
+  ut_dev_set_no_link(ctx_, MTL_PORT_R);
+  EXPECT_EQ(ut_dev_create_ports(ctx_), -EIO);
+}
+
+TEST_F(MtDevCreateRlTest, APortAllowedDownWithNoLinkKeepsItsRlAndIsDown) {
+  TwoPorts(ST21_TX_PACING_WAY_RL);
+  ut_dev_allow_port_down(ctx_, MTL_PORT_R);
+  ut_dev_set_no_link(ctx_, MTL_PORT_R);
+  ASSERT_EQ(ut_dev_create_ports(ctx_), 0);
+  EXPECT_TRUE(ut_dev_port_is_down(ctx_, MTL_PORT_R));
+  EXPECT_FALSE(ut_dev_port_is_down(ctx_, MTL_PORT_P));
+  EXPECT_EQ(ut_dev_tm_commit_count(ctx_), 2);
+}
+
+TEST_F(MtDevCreateRlTest, APacingInitErrorOfAPortAllowedDownFailsCreate) {
+  TwoPorts(ST21_TX_PACING_WAY_RL);
+  ut_dev_allow_port_down(ctx_, MTL_PORT_R);
+  ut_dev_set_no_link(ctx_, MTL_PORT_R);
+  ut_dev_fail_port_r_tm_node_add(ctx_, -EIO);
+  EXPECT_LT(ut_dev_create_ports(ctx_), 0);
+  EXPECT_EQ(Events(UT_DEV_EVENT_PORT_STOP), 2);
+}
+
 }  // namespace
