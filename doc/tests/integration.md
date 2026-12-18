@@ -379,8 +379,9 @@ live values with `st20p_tx_get_pacing_params()`, and do not hardcode them. At 10
   within one 8-byte cut after the target. A frame that is late in its epoch goes out late in that
   epoch. A target that is more than two `trs` late when the warm-up starts gets no pads
   (`stat_trans_troffset_mismatch`).
-- **Pacing modes.** Default: the current epoch (ST40: the epoch itself, ST30: the next point of the
-  packet-time grid).
+- **Pacing modes.** Default: the current epoch (ST30: the next point of the packet-time grid). ST40
+  sends at the 90 kHz tick of its epoch, in default pacing and with `USER_PACING`, and at the epoch
+  itself only with `USER_TIMESTAMP`.
   - `USER_PACING`: the **nearest epoch** to `t_user` (a tie goes to the later epoch), plus
     `TR_offset − VRX·trs` for ST20. A request in the past or more than 1 s ahead still applies, and
     counts in `stat_error_user_timestamp`. For ST20 and ST22, a start more than 1 s ahead falls back
@@ -466,7 +467,7 @@ buffers. ST40p is 60p. Each strict ST20p frame must also be `COMPLETE`, with the
 | `st20p_redundant_1080p59_s8_equal_vrx_margin` | RL pacing does not depend on the TX scheduler that a session lands on. It does not prove the first-packet latency: the rx_timing acceptance suite and the unit model cover that. | Equal VRX margins, see [below](#equal-vrx-margin-oracle) | 1 packet |
 | `st30p_default_timestamps` | Default audio starts on the packet-time grid | The frame 0 RTP, as TAI, is a multiple of 1 ms, and less than one buffer before its (software) RX time. Step 480. | Exact |
 | `st30p_redundant_latency`, `st30p_redundant_latency2` | The ST 2022-7 audio merge, with R 10 ms behind, and with P stopped after 10 s | `_latency`: the packets on each port == TX ± 10 %. `_latency2`: the packets on port 1 (R) == TX ± 10 %, port 0 > 0, the accepted packets == TX ± 1 %. Both: loss ≤ 0.1 %, RX buffers == TX ± 1 % (100 RX buffers). | Counts |
-| `st40p_user_pacing`, `st40p_user_pacing_59fps`, `st40p_user_pacing_offset_jitter` | ST40 user pacing snaps to the nearest epoch, at 60p and at 59.94p (steps 1501/1502) | TX at `round(t_user/T)·T`. `RTP == tick90k(TX)`. The step from the planned grid. | Software RX time in [0, +1 ms] |
+| `st40p_user_pacing`, `st40p_user_pacing_59fps`, `st40p_user_pacing_offset_jitter` | ST40 user pacing snaps to the nearest epoch, at 60p and at 59.94p (steps 1501/1502) | TX at the tick of `round(t_user/T)·T`. `RTP == tick90k(TX)`. The step from the planned grid. | Software RX time in [0, +1 ms] |
 | `st40p_exact_user_pacing` | Exact ST40 pacing sends at the request | TX at `t_user`. `RTP == tick(t_user)`. No step check. | Software RX time in [0, +1 ms] |
 | `st20_tx_tasklet_sleep_idle_peer` | With `MTL_FLAG_TASKLET_SLEEP`, an idle TX video session after a busy one on one scheduler does not let it sleep while the busy one has packets to build | Scheduler iterations (the idle session's `get_next_frame` counts them) per user-paced frame 100 ms ahead: in the first 10 ms (TX ring prefill) and from 20 to 60 ms (nothing to do) | ≥ 64, ≤ 200 |
 | Other NoCtx tests | ST20 2022-7 even/odd loss recovery, epoch recovery after a PTP step, TSN packet spread and epoch recovery (`_pf_`), ST20p TX multithread stability (default 1800 s), ST20p RX and TX mono pool at full rate with one session for each scheduler, ST40 interlace, split and auto-detect, 32–128 and asymmetric queue init | Stats, counts, frame content | See each file |

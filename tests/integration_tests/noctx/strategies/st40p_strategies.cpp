@@ -63,11 +63,9 @@ double St40pUserPacingOracle::offsetMultiplierForFrame(uint64_t frame_idx) const
 }
 
 uint64_t St40pUserPacingOracle::expectedTransmitTimeNs(uint64_t frame_idx) const {
-  const double target_ns = static_cast<double>(plannedTimestampNs(frame_idx));
-  /* snap to the nearest epoch boundary as transport does when exact pacing is off */
-  const double snapped_epoch = std::floor((target_ns + frameTimeNs / 2.0) / frameTimeNs);
-  const double expected = snapped_epoch * frameTimeNs;
-  return expected <= 0.0 ? 0 : static_cast<uint64_t>(expected);
+  /* the nearest epoch, sent at the instant of its 90 kHz tick */
+  return st20pRoundedLaunchNs(
+      rate, st20pNearestEpoch(rate, plannedTimestampNs(frame_idx)), 0, 0, 0);
 }
 
 void St40pUserPacingOracle::verifyReceiveTiming(
@@ -117,6 +115,7 @@ void St40pUserPacingOracle::initializeTiming(St40pHandler* handler) {
   }
 
   frameTimeNs = static_cast<long double>(NS_PER_S) / framerate;
+  rate = st20pFrameRate(handler->sessionsOpsTx.fps);
 
   if (frameTimeNs <= 0.0) {
     frameTimeNs = static_cast<long double>(NS_PER_S) / 25.0;
