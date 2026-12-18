@@ -288,12 +288,12 @@ EOF
 	log_success "${unit} runs '${script_name} vfs${args}' at each boot"
 }
 
-# The unit runs a copy in INSTALL_DIR: the tree can move or change.
+# The unit runs a copy; mtl_common.sh of the copy reads versions.env one folder up.
 install_script_copy() {
 	mkdir -p "$INSTALL_DIR"
 	install -m 0755 "${script_folder}/${script_name}" "${INSTALL_DIR}/${script_name}"
 	install -m 0644 "${script_folder}/mtl_common.sh" "${INSTALL_DIR}/mtl_common.sh"
-	install -m 0644 "${REPO_DIR}/versions.env" "${INSTALL_DIR}/versions.env"
+	install -m 0644 "${REPO_DIR}/versions.env" "${INSTALL_DIR%/script}/versions.env"
 }
 
 # "8-11,20" -> one CPU number per line
