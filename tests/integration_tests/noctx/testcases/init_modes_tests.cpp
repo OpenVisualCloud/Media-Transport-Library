@@ -105,8 +105,11 @@ struct ModeLogTap {
     if (strstr(buf, "no ivshmem device with a valid ptp page") != nullptr) {
       saw_ptp_shm_no_device.store(true, std::memory_order_release);
     }
-    if (strstr(buf, "page_open_sysfs, ") != nullptr ||
-        strstr(buf, "page_open_netuio, ") != nullptr) {
+    /* only the info line of a map: a warning names the device of a failed open too */
+    if ((strstr(buf, "page_open_sysfs, ") != nullptr &&
+         strstr(buf, "/resource2, ") != nullptr) ||
+        (strstr(buf, "page_open_netuio, ") != nullptr &&
+         strstr(buf, ", BAR 2 ") != nullptr)) {
       ptp_shm_maps.fetch_add(1, std::memory_order_acq_rel);
     }
     if (strstr(buf, "PTP takes software timestamps now") != nullptr) {
