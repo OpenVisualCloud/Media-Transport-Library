@@ -368,6 +368,16 @@ class Application(ABC):
         )
         return test_time
 
+    def _refuse_sparse_fast_metadata(self) -> None:
+        """Only RxTxApp sends sparse fast metadata and fast metadata keep-alives."""
+        p = self.params
+        if p.get("fastmetadata_frame_every", 1) != 1 or p.get(
+            "fastmetadata_keep_alive"
+        ):
+            raise ValueError(
+                "fastmetadata_frame_every and fastmetadata_keep_alive are RxTxApp only"
+            )
+
     def _fast_metadata_streams(self) -> tuple[str, ...]:
         """ "IP:PORT" of each ST 2110-41 stream that the run sends."""
         if self.params.get("session_type") != "st40p" or not self.params.get(

@@ -295,6 +295,7 @@ class GStreamer(Application):
                 f"fastmetadata_item_bytes {size}: a multiple of 4 up to "
                 f"{FMD_MAX_ITEM_BYTES}, the item of a UDP size of 1460"
             )
+        self._refuse_sparse_fast_metadata()
         # The source gives one data item of this size per buffer (_looping_items).
         tx += (
             f" tx-fast-metadata=true "

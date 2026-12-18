@@ -50,6 +50,10 @@ UNIVERSAL_PARAMS = {
     # Data Item Contents bytes TX cuts from the input: GStreamer takes up to
     # 1436, RxTxApp and FFmpeg cut 1024 (mtl_engine/integrity.py FMD_ITEM_BYTES)
     "fastmetadata_item_bytes": 1024,
+    # Sparse events, RxTxApp only: a data item each N frames, and the keep-alive
+    # packets of ST40P_TX_FLAG_FMD_KEEP_ALIVE between them
+    "fastmetadata_frame_every": 1,
+    "fastmetadata_keep_alive": False,
     "type_mode": "frame",  # Session type mode: "rtp" or "frame"
     "rx_type_mode": None,  # RX legacy video type; None = same as type_mode
     # Streaming parameters

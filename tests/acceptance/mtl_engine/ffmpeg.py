@@ -594,6 +594,7 @@ class FFmpeg(Application):
         p = self.params
         session = f"-udp_port {p['port']} -payload_type {p['payload_type']}"
         if p["fast_metadata"]:
+            self._refuse_sparse_fast_metadata()
             if p["fastmetadata_item_bytes"] != FMD_ITEM_BYTES:
                 raise ValueError(
                     f"FFmpeg st40p TX sends {FMD_ITEM_BYTES}-byte data items, "

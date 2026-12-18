@@ -356,3 +356,30 @@ def test_gstreamer_capture_ends_10_s_before_the_run(rx, test_time, capture_time)
     assert app.capture_intent().capture_time == capture_time
     assert app.fmd_test_time(10, _Capture()) == 35
     assert app.fmd_test_time(10, _Capture(), settle_time=20) == 43
+
+
+def test_sparse_fast_metadata_keys_reach_rxtxapp():
+    config = _config(
+        **FMD_PARAMS,
+        input_file=PAYLOAD,
+        fastmetadata_keep_alive=True,
+        fastmetadata_frame_every=60,
+    )
+    tx = config["tx_sessions"][0]["st40p"][0]
+    rx = config["rx_sessions"][0]["st40p"][0]
+    assert (tx["fastmetadata_keep_alive"], tx["fastmetadata_frame_every"]) == (True, 60)
+    # RX needs the interval for its rate; keep-alive is a TX flag.
+    assert rx["fastmetadata_frame_every"] == 60 and "fastmetadata_keep_alive" not in rx
+    plain = _config(**FMD_PARAMS, input_file=PAYLOAD)["tx_sessions"][0]["st40p"][0]
+    assert not any(
+        k in plain for k in ("fastmetadata_keep_alive", "fastmetadata_frame_every")
+    )
+
+
+@pytest.mark.parametrize(
+    "sparse", [{"fastmetadata_keep_alive": True}, {"fastmetadata_frame_every": 2}]
+)
+@pytest.mark.parametrize("application", ["ffmpeg", "gstreamer"])
+def test_streamers_refuse_sparse_fast_metadata(application, sparse):
+    with pytest.raises(ValueError, match="RxTxApp only"):
+        _streamer(application, **FMD_PARAMS, **sparse)
