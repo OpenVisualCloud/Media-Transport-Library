@@ -95,6 +95,10 @@ size_t ut_sch_lcore_shm_size(void);
  * afterwards, 0 if none. */
 int ut_sch_lcore_shm_init_over_smaller(bool attached, bool clear_on_first, size_t* size);
 
+/* sch_lcore_shm_init() of a private key with a shmat() that gives (void*)-1. Returns its
+ * result, and in *table_set whether it kept a table pointer. */
+int ut_sch_lcore_shm_init_attach_fails(bool* table_set);
+
 /* The last mt_sch_put() of a tasklet-thread scheduler that sch_stop() stopped already, as
  * after mtl_stop(); *warns is how many warnings it logged, ut_sch_first_warn() the first.
  * Returns 0 on success. */
