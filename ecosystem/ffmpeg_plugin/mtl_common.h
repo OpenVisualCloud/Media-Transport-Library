@@ -742,8 +742,8 @@ typedef struct MtlRxPts {
 #define MTL_RX_PTS_INIT {-1, 0}
 /* The pts of a frame in 1/fps: its epoch index, else last + 1; always > last */
 int64_t mtl_rx_pts(MtlRxPts* state, uint64_t epoch_ns, AVRational fps);
-/* The read_packet return of a live input that got no frame in its block timeout:
- * EAGAIN, so FFmpeg reads again, or AVERROR_EXIT once FFmpeg wants to stop. */
+/* The read_packet return of an input that got no frame in its block timeout: EIO, the
+ * end of the input, or AVERROR_EXIT once FFmpeg wants to stop. */
 int mtl_rx_no_frame(const AVIOInterruptCB* interrupt);
 int mtl_st_frame_planes(const struct st_frame* frame, uint8_t* data[4], int linesize[4]);
 /* Copy the planes of a decoded frame into the MTL frame; a one-plane MTL frame, as
