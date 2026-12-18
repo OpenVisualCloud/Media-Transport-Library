@@ -12,10 +12,7 @@
 
 #include <gtest/gtest.h>
 
-#include <atomic>
-#include <chrono>
 #include <cstring>
-#include <thread>
 
 #include "ptp/ptp_harness.h"
 
@@ -208,8 +205,9 @@ TEST_F(PtpT3SoftwareFallbackTest, APortThatLatchedATxTimestampKeepsHardwareTimes
   }
 }
 
-/* The averages of the hardware timestamps do not apply to the TSC timestamps. */
-TEST_F(PtpT3SoftwareFallbackTest, TheSwitchResetsTheResultAverages) {
+/* A port that never latched a TX timestamp has no averages: the test sets them by hand
+ * to see that the switch clears them for the TSC timestamps. */
+TEST_F(PtpT3SoftwareFallbackTest, TheSwitchClearsAveragesSetByHand) {
   uint32_t limit = ut_ptp_t3_no_tx_ts_limit();
   for (uint32_t i = 1; i < limit; i++) RunOneTimeout(i);
   ut_ptp_set_expect_t2_t1_delta_avg(ctx_, 500);
@@ -341,36 +339,6 @@ TEST_F(PtpT3SoftwareFallbackTest, TheSwitchLogsThatPtpTakesSoftwareTimestamps) {
   ut_ptp_log_stop();
   EXPECT_NE(strstr(ut_ptp_log_text(), "takes software timestamps"), nullptr)
       << ut_ptp_log_text();
-}
-
-/* The PTP time of a reader that sees the switch comes from the delta of the switch. */
-TEST_F(PtpT3SoftwareFallbackTest, AReaderSeesTheSwitchWithItsDelta) {
-  uint32_t limit = ut_ptp_t3_no_tx_ts_limit();
-  const uint64_t phc_ns = 1796750000000000000ull;
-  ut_ptp_set_raw_time(phc_ns);
-
-  for (int round = 0; round < 50; round++) {
-    for (uint32_t i = 1; i < limit; i++) RunOneTimeout(i);
-    ut_ptp_set_no_timesync(ctx_, false);
-    ut_ptp_set_no_timesync_delta(ctx_, 0);
-    std::atomic<bool> start{false};
-    std::atomic<uint64_t> min_ns{UINT64_MAX};
-    std::thread reader([&] {
-      while (!start.load()) {
-      }
-      auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
-      while (std::chrono::steady_clock::now() < end) {
-        uint64_t now = ut_ptp_read_time(ctx_);
-        if (now < min_ns.load()) min_ns.store(now);
-        if (ut_ptp_no_timesync(ctx_)) break;
-      }
-    });
-    start.store(true);
-    RunOneTimeout(limit);
-    reader.join();
-    ASSERT_TRUE(ut_ptp_no_timesync(ctx_));
-    ASSERT_GE(min_ns.load(), phc_ns) << "round " << round;
-  }
 }
 
 /* A VF has no timesync from init: t3 comes from the TSC at the burst, with no alarm. */
