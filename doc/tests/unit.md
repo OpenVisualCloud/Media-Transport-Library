@@ -51,10 +51,10 @@ Each directory holds the harnesses and the cases of one part of `lib/src/`. The 
 | `session/st30/` | ST 2110-30 RX: redundancy, timestamps, header validation, stats, reorder, corruption, bitmap bounds | 10 | 78 |
 | `session/st30_tx/` | ST 2110-30 TX: pacing, the RL pads and profiling, link down, the redundant allocation | 10 | 83 |
 | `session/st40/` | ST 2110-40 RX: redundancy, timestamps, the F bits, the marker, frame assembly, the RFC 8331 codec, fast metadata and its [bit patterns](#shared-helpers). Also the TX parity check | 19 | 197 |
-| `session/st40_tx/` | ST 2110-40 TX: pacing, the packet builders (also in the fast metadata mode, with its [bit patterns](#shared-helpers)), the redundant allocation | 18 | 164 |
+| `session/st40_tx/` | ST 2110-40 TX: pacing, the packet builders (also in the fast metadata mode, with its [bit patterns](#shared-helpers)), the redundant allocation | 18 | 165 |
 | `session/rtcp/` | `mt_rtcp.c`: the NACK parse bounds, a NACK attack, the copy pool, the buffer reset | 5 | 41 |
 | `pipeline/` | `st20p`, `st22p`, `st30p` and `st40p`, RX and TX: blocking get, concurrency, packet convert, external frame release, callbacks, the plugin session of `st_plugin.c` | 58 | 295 |
-| Total | | 400 | 3122 |
+| Total | | 400 | 3123 |
 
 `FfmpegPluginUnitTest` has 54 cases in one suite, `FfmpegMtlCommonTest`, at the time of writing. They test the device and session options, the port and IP checks, the pacing and quality maps, the software clock, and the shared MTL handle of the devices.
 
