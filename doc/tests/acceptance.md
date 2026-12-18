@@ -105,7 +105,7 @@ Each test of `tests/dual/` sends from one host to the other host. All tests exce
 | `st30p/` | ST 2110-30: integrity, channels, formats, packet time, sampling, multicast |
 | `st40p/` | ST 2110-40: test modes |
 
-`mtl_engine/tests/` holds the tests of the engine itself: the oracles and the RxTxApp configuration.
+`mtl_engine/tests/` holds the tests of the engine itself: the oracles, the RxTxApp configuration and the [ST 2110-41 wire check](#st-2110-41-wire-check).
 
 ## Configuration
 
@@ -179,6 +179,7 @@ So it takes only the command and the configuration of `RxTxApp`, and `records.py
 | `integrity.py` | Frame comparison by MD5 (`check_st20p_integrity()`, `check_st30p_integrity()`), frame and sample sizes, and the minimum frame count of a recording. A new validation method goes here, or into a new module |
 | `integrity_session.py`, `pcap_compliance.py` | `IntegritySession` ([Media integrity](#media-integrity)), and `CaptureIntent`, `ComplianceSession`, `NO_COMPLIANCE` ([Packet compliance](#packet-compliance)) |
 | `wire_compliance.py` | The EBU LIST pass of the performance sweep and of perf-compare, on the wire |
+| `st2110_41_pcap.py` | The [ST 2110-41 wire check](#st-2110-41-wire-check) of the fast metadata streams in a pcap file |
 | `performance_monitoring.py` | The performance oracle: frame rate, frames, throughput and cores |
 | `csv_report.py` | The CSV report: `csv_add_test()`, `csv_write_report()`, `update_compliance_result()`, `get_compliance_result()`. A new report format goes here |
 | `stash.py` | The data of the current test: the result media and their cleanup, the result log, the issue, the result note |
@@ -229,7 +230,7 @@ An oracle is a check that proves a pass. A pass of one oracle does not show that
 | --- | --- | --- |
 | Application result | `validate_results()` of each adapter | The process ran, and its log and result markers are good |
 | Media integrity | `mtl_engine/integrity_session.py`, `common/integrity/` | The received payload is the same as the source |
-| Packet compliance | `mtl_engine/pcap_compliance.py`, `compliance/` | The stream on the wire is valid ST 2110, with the expected schedule |
+| Packet compliance | `mtl_engine/pcap_compliance.py`, `compliance/`, `mtl_engine/st2110_41_pcap.py` | The stream on the wire is valid ST 2110, with the expected schedule |
 | Performance | `mtl_engine/performance_monitoring.py` | A workload holds a target session count or frame rate |
 
 `csv_report.py` and `stash.py` record the results. They are not oracles.
@@ -267,6 +268,35 @@ The check proves the operation, not the payload or the compliance. The st40p rec
 EBU LIST measures what the TX side put on the wire. It tells nothing about how RX processes the traffic. So only a test of a TX-side parameter requests `pcap_capture`. A compliance verdict for each value of an RX-side parameter (for example `rss_mode`) wastes CI time and analyzer load, because the verdict is the same for each value.
 
 Each test has one of the markers `tx_side`, `rx_side` or `tx_and_rx`. The marker names the property that the test validates, not the data flow: almost each single-host test sends and receives. An `rx_side` test must not request `pcap_capture`. No fixture enforces this rule, so the review enforces it.
+
+### ST 2110-41 wire check
+
+EBU LIST does not check ST 2110-41 (fast metadata). `mtl_engine/st2110_41_pcap.py` is the oracle of these streams. It reads the Ethernet frames of a pcap file (microseconds or nanoseconds) or of a pcapng file (Enhanced Packet Blocks), as `netsniff-ng` and `--pcapng_dump` write them. It keeps each timestamp in integer nanoseconds. A stream fails when it has one of these errors:
+
+| Check | Clause | Error |
+| --- | --- | --- |
+| K1 | ST 2110-41:2024 §5.1 (p5) | Two packets are more than 500 ms apart, or the last packet of the stream is more than 500 ms before the end of the capture: `capture_end_ns` (`--capture-end-ns`), the stop time of the capture, else its last packet. The gap before the first packet of the stream is information only |
+| K2 | ST 2110-41:2024 §5.2 (p5) | A marker bit is 1 |
+| K3 | ST 2110-41:2024 §5.2 (p5) | A payload type is not 96-127 |
+| K4 | ST 2110-10:2022 §6.3 (p9) | A UDP size, with the 8-octet UDP header, is more than 1460 octets, or an IP datagram is a fragment |
+| K5 | ST 2110-41:2024 §5.4 (p6-7) | A payload is not a sequence of whole Data Item Packages: a Data Item Length of 0, a partial package, or bytes after the last package. The check skips the CSRC list, the RFC 8285 header extension and the RTP padding |
+| K6 | ST 2110-41:2024 §8.5 (p9), §2 (p4) | A Data Item Type is in the reserved range 0x300000-0x3FEFFF. A reserved value "shall not be used" |
+| K7 | ST 2110-41:2024 §7 (p8) | CINST is more than CMAX in the network compatibility model |
+| RTP | ST 2110-41:2024 §5.2 (p5-6) | A packet has no RTP version 2 header, a header extension that is not RFC 8285, or a header or padding that goes past the end of the packet |
+| capture | | The snap length cut a packet, so the check cannot read its payload |
+
+The model of K7 uses exact fractions:
+
+- Rnominal = (packets − 1) / (time of the last packet − time of the first packet). §7 says that the average "should" be taken over at least 10 s. A shorter capture gives a warning.
+- TDRAIN = 1 / MAX(800, Rnominal × 1.1), and CMAX = MAX(4, INT(Rnominal / 43200)), with INT the integer part.
+- The bucket drains one packet at each instant N × TDRAIN. A drain at the instant of an arrival comes before the arrival. The bucket is empty before the first packet.
+- The capture fixture holds the capture clock on TAI (`capture_cfg.phc_sync`), so N × TDRAIN counts from the PTP epoch. `timescale="first"` counts from the first packet of the stream, for a capture clock that is not PTP.
+
+Gaps in the RTP sequence numbers also give a warning: the capture can lose packets.
+
+- `check_st2110_41(pcap_path, streams=["239.1.1.1:30000"])` gives one `StreamResult` for each stream: `ok`, `errors`, `warnings`, and the measurements. A test asserts `result.ok` and puts `result.report()` in the message.
+- Capture at least 10 s. The checker reads a local file, so copy the pcap file from a remote capture host first.
+- From the shell: `python3 -m mtl_engine.st2110_41_pcap file.pcap --dst 239.1.1.1:30000 --json`. The exit code is 0 when each stream passes. Its tests need no host: `python3 -m pytest --noconftest mtl_engine/tests/test_st2110_41_pcap.py`.
 
 ## Remote execution
 
