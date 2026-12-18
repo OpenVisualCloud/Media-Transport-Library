@@ -588,7 +588,6 @@ TEST_F(St40TxFmdTest, Rfc8331BuildErrorSendsEmptyMarkerPacketInItsEpoch) {
 
 class St40TxFmdTaskletTest : public St40TxFmdTest {
  protected:
-  static constexpr long double kFrameNs = 1e9L * 1001 / 60000; /* 59.94 fps */
   static constexpr uint64_t kFirstEpoch = 100;
   std::vector<uint8_t> data_ = pattern(13);
   std::vector<uint64_t> tsc_;
@@ -601,11 +600,17 @@ class St40TxFmdTaskletTest : public St40TxFmdTest {
     ut_txa_set_mock_tsc_time(ctx_, ns);
   }
 
+  /* 1 ms before epoch kFirstEpoch, with the epoch before it sent */
+  void start_before_first_epoch(enum st_fps fps) {
+    ASSERT_EQ(ut_txa_set_fps(ctx_, fps), 0);
+    ut_txa_set_cur_epochs(ctx_, kFirstEpoch - 1);
+    set_time(static_cast<uint64_t>(kFirstEpoch * 1e9L / st_frame_rate(fps)) -
+             1000ull * 1000);
+  }
+
   /* `frames` frames of `per_ts` zero-item app packets each through the RTP tasklet. */
   void run_rtp_frames(int frames, int per_ts) {
-    ASSERT_EQ(ut_txa_set_fps(ctx_, ST_FPS_P59_94), 0);
-    ut_txa_set_cur_epochs(ctx_, kFirstEpoch - 1);
-    set_time(static_cast<uint64_t>(kFirstEpoch * kFrameNs) - 1000ull * 1000);
+    ASSERT_NO_FATAL_FAILURE(start_before_first_epoch(ST_FPS_P59_94));
     ASSERT_EQ(ut_txa_prepare_rtp_tasklet(ctx_), 0);
     ut_txa_set_fmd(ctx_, kDit, kKBit);
     ASSERT_EQ(ut_txa_init_hdr(ctx_, 0), 0);
@@ -632,10 +637,8 @@ class St40TxFmdTaskletTest : public St40TxFmdTest {
   }
 
   /* `frames` frames through the frame tasklet, PTP and TSC advancing together. */
-  void run_frames(int frames) {
-    ASSERT_EQ(ut_txa_set_fps(ctx_, ST_FPS_P59_94), 0);
-    ut_txa_set_cur_epochs(ctx_, kFirstEpoch - 1);
-    set_time(static_cast<uint64_t>(kFirstEpoch * kFrameNs) - 1000ull * 1000);
+  void run_frames(int frames, enum st_fps fps = ST_FPS_P59_94) {
+    ASSERT_NO_FATAL_FAILURE(start_before_first_epoch(fps));
     ASSERT_EQ(ut_txa_prepare_frame_tasklet(ctx_, ST10_TIMESTAMP_FMT_TAI, 0, 1), 0);
     ut_txa_set_fmd(ctx_, kDit, kKBit);
     ASSERT_EQ(ut_txa_init_hdr(ctx_, 0), 0);
@@ -665,17 +668,22 @@ TEST_F(St40TxFmdTaskletTest, MarkerStaysZeroAcrossFrames) {
   for (size_t i = 0; i < rtp_.size(); i++) EXPECT_FALSE(rtp_[i][1] & 0x80) << i;
 }
 
-/* MTL ST40 90 kHz pacing: one frame period per frame, 1501.5 ticks at 59.94 fps */
-TEST_F(St40TxFmdTaskletTest, RtpTimestampStepsByFramePeriod) {
+/* MTL puts FMD on the video frame grid (ST 2110-41:2024 §5.3, p6); epoch N is N x TFRAME,
+ * ST 2110-10:2022 §7.6.3, truncated per §7.6.1 (p11). At 59.94 fps that is N x 1501.5
+ * ticks of 90 kHz: a step from an even epoch is 1501, from an odd one 1502. */
+TEST_F(St40TxFmdTaskletTest, NtscSteps1501And1502) {
   ASSERT_NO_FATAL_FAILURE(run_frames(8));
 
-  for (size_t i = 1; i < rtp_.size(); i++) {
-    uint32_t step = be32_at(rtp_[i].data() + 4) - be32_at(rtp_[i - 1].data() + 4);
-    EXPECT_TRUE(step == 1501 || step == 1502) << "frame " << i << " step " << step;
-    if (i >= 2) {
-      EXPECT_EQ(be32_at(rtp_[i].data() + 4) - be32_at(rtp_[i - 2].data() + 4), 3003u);
-    }
-  }
+  for (size_t i = 0; i < rtp_.size(); i++)
+    EXPECT_EQ(be32_at(rtp_[i].data() + 4), (kFirstEpoch + i) * 3003 / 2) << "frame " << i;
+}
+
+/* §7.6.1 (p11): at 29.97 fps a frame is 3003 ticks, with no truncation. */
+TEST_F(St40TxFmdTaskletTest, NtscP2997Steps3003) {
+  ASSERT_NO_FATAL_FAILURE(run_frames(8, ST_FPS_P29_97));
+
+  for (size_t i = 0; i < rtp_.size(); i++)
+    EXPECT_EQ(be32_at(rtp_[i].data() + 4), (kFirstEpoch + i) * 3003) << "frame " << i;
 }
 
 /* The checker must catch a violation: at 60 pps C_MAX is 4. */
