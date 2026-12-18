@@ -83,6 +83,8 @@ foreach ($a in $Ip) {
 }
 if ($Ip.Count -ne 2) { Write-Host '-Ip takes two addresses: the TX port and the RX port.'; exit 1 }
 $Dir = Join-Path $env:ProgramData 'MTL\test'
+. (Join-Path $PSScriptRoot 'protect_folder.ps1')
+Protect-MtlFolder (Split-Path $Dir)
 New-Item -ItemType Directory -Force -Path $Dir | Out-Null
 
 # -Detach: run this script again in a process of WMI, which does not end with
