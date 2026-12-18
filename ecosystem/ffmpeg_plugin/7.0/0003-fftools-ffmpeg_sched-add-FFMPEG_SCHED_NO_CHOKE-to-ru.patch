@@ -1,0 +1,82 @@
+From 357d53245810b02cb5e6969ff03d68723e225d3b Mon Sep 17 00:00:00 2001
+From: "Wesierski, Dawid" <dawid.wesierski@intel.com>
+Date: Fri, 18 Dec 2026 21:55:10 +0000
+Subject: [PATCH] fftools/ffmpeg_sched: add FFMPEG_SCHED_NO_CHOKE to run each
+ source
+
+The scheduler holds a source (a demuxer or a filter graph) while one
+of its outputs is more than SCHEDULE_TOLERANCE ahead of the trailing
+output. A process that sends and receives live streams, for example
+MTL st20p outputs and inputs in one ffmpeg, then holds its senders
+while its receivers wait for the peer host, and when the peer runs the
+same pipeline, neither host sends: TX stays at 0 fps.
+
+With FFMPEG_SCHED_NO_CHOKE=1 in the environment, the scheduler holds no
+source. Without it, nothing changes. The check of terminate is made
+again before each release, because sch_stop() sets it without the
+schedule lock: a source released after the stop keeps its demuxer
+running, and "q" does not stop ffmpeg.
+
+Signed-off-by: Wesierski, Dawid <dawid.wesierski@intel.com>
+---
+ fftools/ffmpeg_sched.c | 23 +++++++++++++++++++++++
+ 1 file changed, 23 insertions(+)
+
+diff --git a/fftools/ffmpeg_sched.c b/fftools/ffmpeg_sched.c
+index cfcf5ce..e44283a 100644
+--- a/fftools/ffmpeg_sched.c
++++ b/fftools/ffmpeg_sched.c
+@@ -22,6 +22,8 @@
+ #include <stdatomic.h>
+ #include <stddef.h>
+ #include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
+ 
+ #include "cmdutils.h"
+ #include "ffmpeg_sched.h"
+@@ -305,6 +307,9 @@ struct Scheduler {
+     pthread_mutex_t     schedule_lock;
+ 
+     atomic_int_least64_t last_dts;
++
++    // FFMPEG_SCHED_NO_CHOKE=1: run each source with no sync between the outputs
++    int                 no_choke;
+ };
+ 
+ /**
+@@ -582,6 +587,11 @@ Scheduler *sch_alloc(void)
+     sch->class    = &scheduler_class;
+     sch->sdp_auto = 1;
+ 
++    {
++        const char *no_choke = getenv("FFMPEG_SCHED_NO_CHOKE");
++        sch->no_choke = no_choke && !strcmp(no_choke, "1");
++    }
++
+     ret = pthread_mutex_init(&sch->schedule_lock, NULL);
+     if (ret)
+         goto fail;
+@@ -1272,6 +1282,19 @@ static void schedule_update_locked(Scheduler *sch)
+ 
+     atomic_store(&sch->last_dts, dts);
+ 
++    // a process that sends and receives live streams must not hold its
++    // senders while its receivers wait for a peer; sch_stop() can set
++    // terminate after the check above, so check it again
++    if (sch->no_choke) {
++        for (unsigned type = 0; type < 2 && !atomic_load(&sch->terminate); type++)
++            for (unsigned i = 0; i < (type ? sch->nb_filters : sch->nb_demux); i++) {
++                SchWaiter *w = type ? &sch->filters[i].waiter : &sch->demux[i].waiter;
++                if (atomic_load(&w->choked))
++                    waiter_set(w, 0);
++            }
++        return;
++    }
++
+     // initialize our internal state
+     for (unsigned type = 0; type < 2; type++)
+         for (unsigned i = 0; i < (type ? sch->nb_filters : sch->nb_demux); i++) {
+-- 
+2.43.0
+
