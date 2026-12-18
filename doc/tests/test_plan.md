@@ -63,7 +63,7 @@ The data path of a port. Most cases use the DPDK PMD of a VF.
 | PTP time API | `mtl_ptp_read_time()` gives the PTP time. For 10 ms after a sync, it gives the time from the TSC and does not read the PTP source again. `mtl_ptp_read_time_raw()` always reads the PTP source. | `MtTscCalibration.*`<br>`Misc.TaiToMClk*`<br>`Misc.MClkToTai*` | `Misc.ptp` |  |
 | User PTP time source | `ptp_get_time_fn` gives MTL the time of the application, for example of `phc2sys`. MTL keeps the hardware timestamps of the NIC. | `PtpUserSyncTest.*` |  |  |
 | NIC hardware clock | MTL can read the PTP hardware clock of the NIC and stamp the packets with it. | `MtDevIxgbeTimesyncTest.*`<br>`MtDevIgcTest.*` | `NoCtxTest.init_mode_hw_ptp_clock` |  |
-| PTP time step | The PTP time can step. The TX sessions find the new epoch and go on with no long gap. | `St20TxEpochTest.LargePtpStepResyncsInOneCall`<br>`St20TxEpochTest.*Onward*`<br>`St40TxPacingTest.*Onward*` | `NoCtxTest.st20p_tx_epoch_onward_recovers_after_ptp_step_*` |  |
+| PTP time step | The PTP time can step. The TX sessions find the new epoch and go on with no long gap. | `St20TxEpochTest.LargePtpStepResyncsInOneCall`<br>`St20TxEpochTest.*Onward*`<br>`St40TxPacingTest.*Onward*` | `NoCtxTest.st20p_tx_epoch_onward_recovers_after_ptp_step_*`<br>`NoCtxTest.st40p_fmd_epoch_onward_after_ptp_step` |  |
 
 ## Instance: CPU, memory, and scheduler
 
@@ -277,7 +277,7 @@ Ancillary data (ANC) of ST 2110-40 and fast metadata of ST 2110-41.
 | Interlace auto detect | The ST 2110-40 RX session finds the scan of the stream from the field bits. `ST40_RX_FLAG_DISABLE_AUTO_DETECT` turns this off. | `St40RxFBitsTest.InterlaceAuto*` | `NoCtxTest.st40p_rx_auto_detect_interlace` | `tests/single/gstreamer/anc_format/test_anc_format.py::test_st40p_interlace_auto_detect_reset`<br>`tests/single/gstreamer/anc_format/test_anc_format.py::test_st40i_interlace_flag_mismatch` |
 | Empty frames | A frame with no ANC packet sends one RTP packet with no payload, to keep the stream alive. |  | `*empty*` |  |
 | ANC RX errors | The RX session handles a missing marker bit, a bad parity bit, a lost packet, and a stream that stops. | `St40RxHeaderValidationTest.*`<br>`St40RxErrPacketsTest.*`<br>`St40RxMarkerTest.*`<br>`St40RxReorderTest.*`<br>`St40RxPrevWindowTest.*`<br>`St40RxBackpressureTest.*` |  | `tests/single/gstreamer/anc_format/test_anc_format.py -k "rx_missing or rx_bad or rx_seq or rx_timeout or rx_multi"` |
-| ANC TX pacing | The ST 2110-40 TX session sends each frame at its epoch, or at the time of the application. | `St40TxPacingTest.*`<br>`St40TxExactEpochTest.*`<br>`St40TxRtpGateSnapTest.*` | `NoCtxTest.st40p_*user_pacing*` | `tests/single/gstreamer/anc_format/test_anc_format.py::test_st40p_split_mode_pacing_respected` |
+| ANC TX pacing | The ST 2110-40 TX session sends each frame at its epoch, or at the time of the application. | `St40TxPacingTest.*`<br>`St40TxExactEpochTest.*`<br>`St40TxRtpGateSnapTest.*` | `NoCtxTest.st40p_*user_pacing*`<br>`NoCtxTest.st40p_fmd_default_timestamps` | `tests/single/gstreamer/anc_format/test_anc_format.py::test_st40p_split_mode_pacing_respected` |
 
 ## Performance
 

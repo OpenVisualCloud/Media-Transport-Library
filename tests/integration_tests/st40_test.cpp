@@ -15,12 +15,10 @@
 
 #define ST40_TEST_PAYLOAD_TYPE (113)
 #define ST40_TEST_FMD_PAYLOAD_TYPE (115) /* the library default for fast metadata */
-#define ST40_TEST_FMD_DIT (0x2a5a5a)
 #define ST40_TEST_FMD_K_BIT (1)
 #define ST40_TEST_FMD_PADDED(size) (((size) + 3) & ~3)
 /* ST 2110-10 Standard UDP Size Limit minus the UDP header */
 #define ST40_TEST_FMD_MAX_RTP_BYTES (1452)
-#define ST40_TEST_FMD_MAX_GAP_NS (500 * (uint64_t)NS_PER_MS)
 
 namespace {
 

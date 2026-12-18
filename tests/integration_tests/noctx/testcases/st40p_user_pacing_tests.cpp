@@ -29,7 +29,8 @@ static_assert(kSt40pUserPacingStartFrames == 70.0, "comments quote 70 frames");
 namespace {
 
 void runSt40pPacingCase(NoCtxTest* test, st_tests_context* ctx, const char* name,
-                        enum st_fps fps, bool exact, std::vector<double> offsets = {}) {
+                        enum st_fps fps, bool exact, std::vector<double> offsets = {},
+                        bool fmd = false) {
   test->initDefaultContext();
   if (::testing::Test::HasFatalFailure()) return;
 
@@ -43,9 +44,10 @@ void runSt40pPacingCase(NoCtxTest* test, st_tests_context* ctx, const char* name
         if (exact) return new St40pExactUserPacingOracle(handler, offsets);
         return new St40pUserPacingOracle(handler, offsets);
       },
-      [tx_flags, fps](St40pHandler* handler) {
+      [tx_flags, fps, fmd](St40pHandler* handler) {
         handler->sessionsOpsTx.flags |= tx_flags;
         handler->sessionsOpsTx.fps = fps;
+        if (fmd) handler->enableFastMetadata();
       });
 
   auto* handler = bundle.handler;
@@ -108,4 +110,53 @@ MTL_MARK(NoCtxTest, st40p_exact_user_pacing, "st40p_tx,st40p_rx", "EXACT_USER_PA
 TEST_F(NoCtxTest, st40p_exact_user_pacing) {
   runSt40pPacingCase(this, ctx, "st40p_exact_user_pacing", ST_FPS_P60, /*exact=*/true,
                      {0.2, 0.7, -0.1, 0.8, -0.05, 0.33, -0.25, 0.51});
+}
+
+/* st40p_fmd_user_pacing: fast metadata at 59.94p; requests up to 0.49T before an epoch
+ * snap forward to it. */
+MTL_MARK(NoCtxTest, st40p_fmd_user_pacing, "st40p_tx,st40p_rx", "USER_PACING,ST40_FMD",
+         "timing,pacing,compliance_oracle",
+         "Runs 59.94p ST40p fast metadata USER_PACING with requests 0..0.49T before each "
+         "epoch and verifies the epoch, 0/+1 ms RX timing, and 1501/1502 RTP steps.");
+MTL_NEEDS(NoCtxTest, st40p_fmd_user_pacing, "isolated_cpus");
+TEST_F(NoCtxTest, st40p_fmd_user_pacing) {
+  runSt40pPacingCase(this, ctx, "st40p_fmd_user_pacing", ST_FPS_P59_94, /*exact=*/false,
+                     {0, -0.1, -0.3, -0.49, -0.25}, /*fmd=*/true);
+}
+
+/* st40p_fmd_default_timestamps
+ * Config:    as above, 59.94p, fast metadata (enableFastMetadata()), default pacing.
+ * Plan:      none.
+ * Expect:    on every frame, St40pDefaultPacingOracle
+ *            1. RTP == tick90k(its epoch)
+ *            2. epoch == previous epoch + 1 (RTP steps 1501/1502)
+ *            3. software RX time - RTP instant in [0, +1 ms]
+ *            TX count == RX count.
+ * Skip/Fail: none.
+ */
+MTL_MARK(NoCtxTest, st40p_fmd_default_timestamps, "st40p_tx,st40p_rx",
+         "DEFAULT_PACING,ST40_FMD", "timing,pacing,compliance_oracle",
+         "Runs 59.94p ST40p fast metadata with default pacing and verifies each frame "
+         "takes the next epoch, its 90 kHz RTP tick, and 0/+1 ms RX timing.");
+MTL_NEEDS(NoCtxTest, st40p_fmd_default_timestamps, "isolated_cpus");
+TEST_F(NoCtxTest, st40p_fmd_default_timestamps) {
+  initDefaultContext();
+  if (HasFatalFailure()) return;
+
+  auto bundle = createSt40pHandlerBundle(
+      /*createTx=*/true, /*createRx=*/true,
+      [](St40pHandler* handler) { return new St40pDefaultPacingOracle(handler); },
+      [](St40pHandler* handler) {
+        handler->sessionsOpsTx.fps = ST_FPS_P59_94;
+        handler->enableFastMetadata();
+      });
+  auto* handler = bundle.handler;
+
+  handler->startSession();
+  ASSERT_EQ(mtl_start(ctx->handle), 0);
+  sleepUntilFailure();
+  handler->stopSession();
+
+  ASSERT_GT(bundle.strategy->idx_rx, 0u) << "no RX frame";
+  EXPECT_EQ(handler->txFrames(), handler->rxFrames());
 }
