@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "core/strategy.hpp"
+#include "strategies/st20p_strategies.hpp"
 #include "test_util.h"
 
 class St40pHandler;
@@ -19,8 +20,8 @@ constexpr int64_t kSt40pMaxLateNs = 1 * NS_PER_MS;
 constexpr double kSt40pUserPacingStartFrames = 70.0;
 
 /* USER_PACING oracle. TX requests t_user(n) = (kSt40pUserPacingStartFrames + n +
- * offset[n % size]) * T from PTP zero; the expected TX is the epoch nearest t_user(n)
- * (expectedTransmitTimeNs()).
+ * offset[n % size]) * T from PTP zero; the expected TX is the instant of the 90 kHz tick
+ * of the epoch nearest t_user(n) (expectedTransmitTimeNs()).
  * Checks on every RX frame n:
  * 1. software RX time - expected TX in [0, kSt40pMaxLateNs]  verifyReceiveTiming()
  * 2. RTP == tick90k(expected TX)                            verifyMediaClock()
@@ -47,6 +48,7 @@ class St40pUserPacingOracle : public FrameTestStrategy {
                         uint64_t expected_media_clk) const;
   virtual void verifyTimestampStep(uint64_t frame_idx, uint64_t current_timestamp);
 
+  St20pFrameRate rate;
   long double frameTimeNs = 0.0;
   long double startingTime = 0;
   uint64_t lastTimestamp = 0;
