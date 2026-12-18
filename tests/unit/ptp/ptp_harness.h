@@ -34,6 +34,12 @@ extern "C" {
 #define UT_PTP_SERVO_JUMP 1
 #define UT_PTP_SERVO_LOCKED 2
 
+/* The NIC RX timestamp offload of port P: off, on for the sessions
+ * (MTL_FLAG_ENABLE_HW_TIMESTAMP), or on for the PTP t2 only. */
+#define UT_PTP_RX_TS_OFF 0
+#define UT_PTP_RX_TS_SESSIONS 1
+#define UT_PTP_RX_TS_PTP 2
+
 typedef struct ut_ptp_ctx ut_ptp_ctx;
 
 /* Initialise the shared DPDK EAL (idempotent). Returns 0 on success. */
@@ -59,8 +65,14 @@ void ut_ptp_set_t3_deadline_ns(ut_ptp_ctx* ctx, uint64_t deadline_ns);
 void ut_ptp_set_read_tx_ret(int ret);
 /* Timestamp (ns) the mocked read returns on success (default 0). */
 void ut_ptp_set_read_tx_ns(uint64_t ns);
+/* Timestamp (ns) the mocked rte_eth_timesync_read_rx_timestamp returns (default 0). */
+void ut_ptp_set_read_rx_ns(uint64_t ns);
+/* Return value of the mocked rte_eth_timesync_read_rx_timestamp (default 0). */
+void ut_ptp_set_read_rx_ret(int ret);
+/* One of UT_PTP_RX_TS_*. */
+void ut_ptp_set_rx_timestamp(ut_ptp_ctx* ctx, int rx_ts);
 /* Default is true (NIC bypassed). Set false to let the production wrappers call
- * `rte_eth_timesync_*`; only the tx-timestamp read resolves to a harness stub. */
+ * `rte_eth_timesync_*`; the tx and rx timestamp reads resolve to harness stubs. */
 void ut_ptp_set_no_timesync(ut_ptp_ctx* ctx, bool no_timesync);
 void ut_ptp_set_coefficient(ut_ptp_ctx* ctx, double coefficient);
 void ut_ptp_set_calibrate_t2_t3(ut_ptp_ctx* ctx, bool calibrate);
@@ -108,6 +120,9 @@ int ut_ptp_log_errs(void);
 /* Parse len bytes of an L2 PTP message whose last byte is the last before a PROT_NONE
  * page; mt_ptp_parse()'s return value. */
 int ut_ptp_parse(ut_ptp_ctx* ctx, const uint8_t* msg, size_t len);
+/* Parse an L2 sync of the master from an mbuf whose RX timestamp dynfield holds
+ * stamp_ns, with the timestamp flag set only when stamped; mt_ptp_parse()'s return. */
+int ut_ptp_parse_sync(ut_ptp_ctx* ctx, uint64_t stamp_ns, bool stamped);
 /* Hand a frame placed likewise to the static PTP RX queue handler; its return value. */
 int ut_ptp_rxq_handle(ut_ptp_ctx* ctx, const uint8_t* frame, size_t len);
 void ut_ptp_set_master_initialized(ut_ptp_ctx* ctx, bool initialized);
@@ -139,6 +154,7 @@ uint16_t ut_ptp_stat_sync_keep(const ut_ptp_ctx* ctx);
 int ut_ptp_servo_count(const ut_ptp_ctx* ctx);
 double ut_ptp_servo_drift(const ut_ptp_ctx* ctx);
 uint64_t ut_ptp_t1(const ut_ptp_ctx* ctx);
+uint64_t ut_ptp_t2(const ut_ptp_ctx* ctx);
 uint64_t ut_ptp_t3(const ut_ptp_ctx* ctx);
 uint64_t ut_ptp_t4(const ut_ptp_ctx* ctx);
 bool ut_ptp_t3_pending(const ut_ptp_ctx* ctx);
