@@ -225,3 +225,10 @@ def test_plain_st40p_streamer_command_carries_no_fast_metadata(application, ids)
 def test_streamer_refuses_fast_metadata_outside_st40p(application):
     with pytest.raises(ValueError, match="fast_metadata needs"):
         _streamer(application, session_type="st30p", fast_metadata=True)
+
+
+def test_rxtxapp_stdout_is_line_buffered():
+    # A pipe makes stdout of RxTxApp block buffered, and the unbuffered lib log
+    # then splits a result line in two at a 4 KiB flush.
+    app = _fmd_run("", 0)
+    assert app.command.startswith("stdbuf -oL /unused/RxTxApp --config_file ")

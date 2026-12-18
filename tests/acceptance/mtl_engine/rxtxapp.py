@@ -634,6 +634,9 @@ class RxTxApp(Application):
         # No sudo: RxTxApp runs as the SSH account, which may be unprivileged
         # (doc/development/ci_runner_setup.md). add_timeout adds sudo for cpu_isolation.
         cmd_parts = [
+            # Line buffered: a pipe makes stdout block buffered, and the lib
+            # log, which is not buffered, then splits a result line at a flush.
+            "stdbuf -oL",
             self.get_executable_path(),
             "--config_file",
             config_file_path,
