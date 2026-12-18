@@ -389,6 +389,9 @@ windows_build:
   - .github/path_filters.yml
   - .github/workflows/windows_build.yml
   - 'windows/scripts/**'
+  - 'windows/installer/**'
+  - 'ecosystem/ffmpeg_plugin/mtl_*'
+  - 'ecosystem/ffmpeg_plugin/*/*.patch'
   - Taskfile.yml
   - versions.env
   - 'patches/dpdk/**'
