@@ -1,117 +1,160 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 420" width="960" height="420">
-<defs><pattern id="or" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="7" height="7" fill="#fff1d6"/><line x1="0" y1="0" x2="0" y2="7" stroke="#f5c26b" stroke-width="4"/></pattern><pattern id="gr" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)"><rect width="7" height="7" fill="#f2f2f2"/><line x1="0" y1="0" x2="0" y2="7" stroke="#aaaaaa" stroke-width="3"/></pattern></defs>
-<rect x="0" y="0" width="960" height="420" fill="#ffffff" stroke="none" stroke-width="1.2"/>
-<text x="20" y="28" font-size="20" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">Only a burst into an idle shaper can be a stall</text>
-<text x="20" y="49" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">1080p59.94, not to scale: the same 6 µs CPU delay in burst 1, the anchor, and in burst 2.</text>
-<text x="20" y="123" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">CPU</text>
-<text x="20" y="230" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">NIC queue</text>
-<text x="20" y="246" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">pads waiting</text>
-<text x="20" y="329" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">wire</text>
-<text x="150" y="86" font-size="15" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">Burst 1, the anchor: the shaper is idle</text>
-<text x="575" y="86" font-size="15" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">Burst 2: the anchor's pads are still queued</text>
-<rect x="150" y="106" width="140" height="24" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.2"/>
-<rect x="164" y="106" width="112" height="24" fill="url(#or)" stroke="#d99a2b" stroke-width="1"/>
-<text x="154" y="100" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">burst 1 call</text>
-<text x="298" y="122" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#6a4500" text-anchor="start">6 µs delay</text>
-<line x1="150" y1="138" x2="290" y2="138" stroke="#4f7fb5" stroke-width="1.5"/>
-<line x1="150" y1="134" x2="150" y2="142" stroke="#4f7fb5" stroke-width="1.5"/>
-<line x1="290" y1="134" x2="290" y2="142" stroke="#4f7fb5" stroke-width="1.5"/>
-<text x="298" y="143" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">its doorbell: somewhere in here</text>
-<line x1="140" y1="290" x2="520" y2="290" stroke="#1f1f1f" stroke-width="1.5"/>
-<path d="M290,290 L290,230 L520,268.3 L520,290 Z" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.5"/>
-<text x="300" y="260" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">5 pads</text>
-<text x="220.0" y="282" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">empty</text>
-<rect x="150" y="312" width="140" height="26" fill="url(#gr)" stroke="#999999" stroke-width="1"/>
-<text x="220.0" y="329" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">idle</text>
-<rect x="293" y="312" width="227" height="26" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
-<line x1="302" y1="312" x2="302" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="311" y1="312" x2="311" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="320" y1="312" x2="320" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="329" y1="312" x2="329" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="338" y1="312" x2="338" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="347" y1="312" x2="347" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="356" y1="312" x2="356" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="365" y1="312" x2="365" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="374" y1="312" x2="374" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="383" y1="312" x2="383" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="392" y1="312" x2="392" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="401" y1="312" x2="401" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="410" y1="312" x2="410" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="419" y1="312" x2="419" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="428" y1="312" x2="428" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="437" y1="312" x2="437" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="446" y1="312" x2="446" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="455" y1="312" x2="455" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="464" y1="312" x2="464" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="473" y1="312" x2="473" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="482" y1="312" x2="482" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="491" y1="312" x2="491" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="500" y1="312" x2="500" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="509" y1="312" x2="509" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="518" y1="312" x2="518" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="150" y1="146" x2="150" y2="346" stroke="#555555" stroke-width="1" stroke-dasharray="3 3"/>
-<line x1="290" y1="146" x2="290" y2="346" stroke="#555555" stroke-width="1" stroke-dasharray="3 3"/>
-<text x="150" y="362" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">clock read</text>
-<text x="290" y="362" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">return</text>
-<line x1="150" y1="374" x2="290" y2="374" stroke="#8a5a00" stroke-width="2"/>
-<line x1="150" y1="369" x2="150" y2="379" stroke="#8a5a00" stroke-width="2"/>
-<line x1="290" y1="369" x2="290" y2="379" stroke="#8a5a00" stroke-width="2"/>
-<text x="300" y="379" font-size="15" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#8a5a00" text-anchor="start" font-weight="bold">gap +6.6 µs: a stall</text>
-<text x="150" y="402" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">The shaper may have sat idle for up to 6.6 µs.</text>
-<line x1="548" y1="70" x2="548" y2="408" stroke="#cccccc" stroke-width="1"/>
-<rect x="575" y="106" width="140" height="24" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.2"/>
-<rect x="589" y="106" width="112" height="24" fill="url(#or)" stroke="#d99a2b" stroke-width="1"/>
-<text x="579" y="100" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">burst 2 call</text>
-<text x="723" y="122" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#6a4500" text-anchor="start">6 µs delay</text>
-<line x1="575" y1="138" x2="715" y2="138" stroke="#4f7fb5" stroke-width="1.5"/>
-<line x1="575" y1="134" x2="575" y2="142" stroke="#4f7fb5" stroke-width="1.5"/>
-<line x1="715" y1="134" x2="715" y2="142" stroke="#4f7fb5" stroke-width="1.5"/>
-<text x="723" y="143" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">its doorbell: somewhere in here</text>
-<line x1="575" y1="290" x2="940" y2="290" stroke="#1f1f1f" stroke-width="1.5"/>
-<path d="M575,290 L575,230 L715,253.3 L715,162 L940,162 L940,290 Z" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.5"/>
-<text x="581" y="276" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">the anchor's 5 pads</text>
-<text x="725" y="182" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">burst 2 adds 32 pads</text>
-<rect x="575" y="312" width="365" height="26" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
-<line x1="584" y1="312" x2="584" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="593" y1="312" x2="593" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="602" y1="312" x2="602" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="611" y1="312" x2="611" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="620" y1="312" x2="620" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="629" y1="312" x2="629" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="638" y1="312" x2="638" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="647" y1="312" x2="647" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="656" y1="312" x2="656" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="665" y1="312" x2="665" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="674" y1="312" x2="674" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="683" y1="312" x2="683" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="692" y1="312" x2="692" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="701" y1="312" x2="701" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="710" y1="312" x2="710" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="719" y1="312" x2="719" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="728" y1="312" x2="728" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="737" y1="312" x2="737" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="746" y1="312" x2="746" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="755" y1="312" x2="755" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="764" y1="312" x2="764" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="773" y1="312" x2="773" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="782" y1="312" x2="782" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="791" y1="312" x2="791" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="800" y1="312" x2="800" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="809" y1="312" x2="809" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="818" y1="312" x2="818" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="827" y1="312" x2="827" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="836" y1="312" x2="836" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="845" y1="312" x2="845" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="854" y1="312" x2="854" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="863" y1="312" x2="863" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="872" y1="312" x2="872" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="881" y1="312" x2="881" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="890" y1="312" x2="890" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="899" y1="312" x2="899" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="908" y1="312" x2="908" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="917" y1="312" x2="917" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="926" y1="312" x2="926" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<line x1="935" y1="312" x2="935" y2="338" stroke="#3a9a2e" stroke-width="1"/>
-<text x="575" y="379" font-size="15" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#3a9a2e" text-anchor="start" font-weight="bold">gap −12.5 µs: no stall</text>
-<text x="575" y="402" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">Whenever the doorbell rang, the wire never paused.</text>
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1012" height="605" viewBox="0 0 1012 605" role="img" aria-labelledby="t d">
+<title id="t">Only a burst into an idle shaper can be a stall</title>
+<desc id="d">Burst 1 reaches an idle shaper, so its gap is the time of its call; burst 2 lands behind burst 1's pads, so its gap is below 0 whatever the delay.</desc>
+<defs>
+<linearGradient id="msBg" x1="0" y1="0" x2="1" y2="1">
+  <stop offset="0" stop-color="#030814"/><stop offset="1" stop-color="#03102C"/></linearGradient>
+<pattern id="msDots" width="22" height="22" patternUnits="userSpaceOnUse">
+  <circle cx="2" cy="2" r="1.1" fill="#FFFFFF" fill-opacity="0.055"/></pattern>
+<linearGradient id="msEdge" x1="0" y1="0" x2="1" y2="0">
+  <stop offset="0" stop-color="#22D3FF"/><stop offset="1" stop-color="#3F8CFF"/></linearGradient>
+<linearGradient id="msHero" x1="0" y1="0" x2="0" y2="1">
+  <stop offset="0" stop-color="#0B3A78"/><stop offset="1" stop-color="#082656"/></linearGradient>
+<linearGradient id="msWarm" x1="0" y1="0" x2="1" y2="0">
+  <stop offset="0" stop-color="#FF8A3D"/><stop offset="1" stop-color="#FFB070"/></linearGradient>
+<filter id="msShadow" x="-10%" y="-15%" width="120%" height="140%">
+  <feDropShadow dx="0" dy="5" stdDeviation="8" flood-color="#000000" flood-opacity="0.5"/></filter>
+<filter id="msGlow" x="-30%" y="-30%" width="160%" height="160%">
+  <feGaussianBlur stdDeviation="3.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<filter id="msSoft"><feGaussianBlur stdDeviation="6"/></filter>
+<marker id="msArrowWarm" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#FF8A3D"/></marker>
+<marker id="msArrowIce" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#9FD8FF"/></marker>
+<marker id="msArrowCyan" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#22D3FF"/></marker>
+<marker id="msArrowGood" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#34E39A"/></marker>
+<marker id="msArrowRed" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#FF5A5F"/></marker>
+
+<pattern id="rlCpu" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+  <rect width="8" height="8" fill="#2B1709"/><line x1="0" y1="0" x2="0" y2="8" stroke="#FF8A3D" stroke-opacity="0.5" stroke-width="4"/></pattern>
+<pattern id="rlIdle" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)">
+  <rect width="8" height="8" fill="#0F1830"/><line x1="0" y1="0" x2="0" y2="8" stroke="#8E9BC4" stroke-opacity="0.42" stroke-width="3.2"/></pattern>
+<pattern id="rlIdleFine" width="6.5" height="6.5" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)">
+  <rect width="6.5" height="6.5" fill="#0F1830"/><line x1="0" y1="0" x2="0" y2="6.5" stroke="#8E9BC4" stroke-opacity="0.5" stroke-width="1.8"/></pattern>
+<marker id="rlArrowInk" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#C7D5F0"/></marker>
+</defs>
+<g font-family="'Intel Clear', 'Segoe UI', 'Helvetica Neue', Arial, 'Liberation Sans', sans-serif">
+<rect width="1012" height="605" rx="22" fill="url(#msBg)"/><rect width="1012" height="605" rx="22" fill="url(#msDots)"/><rect x="0.75" y="0.75" width="1010.5" height="603.5" rx="22" fill="none" stroke="#2E5297" stroke-opacity="0.55" stroke-width="1.5"/>
+<rect x="46" y="28" width="60" height="5" rx="2.5" fill="url(#msEdge)"/><text x="46.0" y="68.0" font-size="24" fill="#FFFFFF" text-anchor="start" font-weight="700" >Only a burst into an idle shaper can be a stall</text><text x="46.0" y="96.0" font-size="16" fill="#8E9BC4" text-anchor="start" >1080p59.94, not to scale: the same 6 µs CPU delay in burst 1, the anchor, and in burst 2.</text>
+<g id="rl-data">
+<rect x="176" y="174" width="140" height="32" rx="3" fill="#3F8CFF" fill-opacity="0.3" stroke="#3F8CFF" stroke-width="1.5"/>
+<rect x="190" y="174" width="112" height="32" rx="3" fill="url(#rlCpu)" stroke="#FF8A3D" stroke-width="1.25"/>
+<line x1="176" y1="216.67" x2="316" y2="216.67" stroke="#3F8CFF" stroke-width="1.88" stroke-linecap="butt"/>
+<line x1="176" y1="211.33" x2="176" y2="222" stroke="#3F8CFF" stroke-width="1.88" stroke-linecap="butt"/>
+<line x1="316" y1="211.33" x2="316" y2="222" stroke="#3F8CFF" stroke-width="1.88" stroke-linecap="butt"/>
+<line x1="166" y1="419.33" x2="546" y2="419.33" stroke="#C7D5F0" stroke-width="1.88" stroke-linecap="butt"/>
+<path d="M316,419.33 L316,339.33 L546,390.4 L546,419.33 Z" fill="#34E39A" fill-opacity="0.2" stroke="#34E39A" stroke-width="1.88" stroke-linejoin="round"/>
+<rect x="176" y="448.67" width="140" height="34.67" rx="3" fill="url(#rlIdle)" stroke="#8E9BC4" stroke-width="1.25"/>
+<rect x="319" y="448.67" width="227" height="34.67" rx="3" fill="#34E39A" fill-opacity="0.2" stroke="#34E39A" stroke-width="1.5"/>
+<line x1="328" y1="448.67" x2="328" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="337" y1="448.67" x2="337" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="346" y1="448.67" x2="346" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="355" y1="448.67" x2="355" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="364" y1="448.67" x2="364" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="373" y1="448.67" x2="373" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="382" y1="448.67" x2="382" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="391" y1="448.67" x2="391" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="400" y1="448.67" x2="400" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="409" y1="448.67" x2="409" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="418" y1="448.67" x2="418" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="427" y1="448.67" x2="427" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="436" y1="448.67" x2="436" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="445" y1="448.67" x2="445" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="454" y1="448.67" x2="454" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="463" y1="448.67" x2="463" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="472" y1="448.67" x2="472" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="481" y1="448.67" x2="481" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="490" y1="448.67" x2="490" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="499" y1="448.67" x2="499" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="508" y1="448.67" x2="508" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="517" y1="448.67" x2="517" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="526" y1="448.67" x2="526" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="535" y1="448.67" x2="535" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="544" y1="448.67" x2="544" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="176" y1="227.33" x2="176" y2="494" stroke="#8E9BC4" stroke-width="1.25" stroke-dasharray="3.75 3.75" stroke-linecap="butt"/>
+<line x1="316" y1="227.33" x2="316" y2="494" stroke="#8E9BC4" stroke-width="1.25" stroke-dasharray="3.75 3.75" stroke-linecap="butt"/>
+<line x1="176" y1="531.33" x2="316" y2="531.33" stroke="#FF8A3D" stroke-width="2.5" stroke-linecap="butt"/>
+<line x1="176" y1="524.67" x2="176" y2="538" stroke="#FF8A3D" stroke-width="2.5" stroke-linecap="butt"/>
+<line x1="316" y1="524.67" x2="316" y2="538" stroke="#FF8A3D" stroke-width="2.5" stroke-linecap="butt"/>
+<line x1="574" y1="126" x2="574" y2="576.67" stroke="#2E5297" stroke-width="1.25" stroke-linecap="butt"/>
+<rect x="601" y="174" width="140" height="32" rx="3" fill="#3F8CFF" fill-opacity="0.3" stroke="#3F8CFF" stroke-width="1.5"/>
+<rect x="615" y="174" width="112" height="32" rx="3" fill="url(#rlCpu)" stroke="#FF8A3D" stroke-width="1.25"/>
+<line x1="601" y1="216.67" x2="741" y2="216.67" stroke="#3F8CFF" stroke-width="1.88" stroke-linecap="butt"/>
+<line x1="601" y1="211.33" x2="601" y2="222" stroke="#3F8CFF" stroke-width="1.88" stroke-linecap="butt"/>
+<line x1="741" y1="211.33" x2="741" y2="222" stroke="#3F8CFF" stroke-width="1.88" stroke-linecap="butt"/>
+<line x1="601" y1="419.33" x2="966" y2="419.33" stroke="#C7D5F0" stroke-width="1.88" stroke-linecap="butt"/>
+<path d="M601,419.33 L601,339.33 L741,370.4 L741,248.67 L966,248.67 L966,419.33 Z" fill="#34E39A" fill-opacity="0.2" stroke="#34E39A" stroke-width="1.88" stroke-linejoin="round"/>
+<rect x="601" y="448.67" width="365" height="34.67" rx="3" fill="#34E39A" fill-opacity="0.2" stroke="#34E39A" stroke-width="1.5"/>
+<line x1="610" y1="448.67" x2="610" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="619" y1="448.67" x2="619" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="628" y1="448.67" x2="628" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="637" y1="448.67" x2="637" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="646" y1="448.67" x2="646" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="655" y1="448.67" x2="655" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="664" y1="448.67" x2="664" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="673" y1="448.67" x2="673" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="682" y1="448.67" x2="682" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="691" y1="448.67" x2="691" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="700" y1="448.67" x2="700" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="709" y1="448.67" x2="709" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="718" y1="448.67" x2="718" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="727" y1="448.67" x2="727" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="736" y1="448.67" x2="736" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="745" y1="448.67" x2="745" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="754" y1="448.67" x2="754" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="763" y1="448.67" x2="763" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="772" y1="448.67" x2="772" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="781" y1="448.67" x2="781" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="790" y1="448.67" x2="790" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="799" y1="448.67" x2="799" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="808" y1="448.67" x2="808" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="817" y1="448.67" x2="817" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="826" y1="448.67" x2="826" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="835" y1="448.67" x2="835" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="844" y1="448.67" x2="844" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="853" y1="448.67" x2="853" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="862" y1="448.67" x2="862" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="871" y1="448.67" x2="871" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="880" y1="448.67" x2="880" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="889" y1="448.67" x2="889" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="898" y1="448.67" x2="898" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="907" y1="448.67" x2="907" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="916" y1="448.67" x2="916" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="925" y1="448.67" x2="925" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="934" y1="448.67" x2="934" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="943" y1="448.67" x2="943" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="952" y1="448.67" x2="952" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+<line x1="961" y1="448.67" x2="961" y2="483.33" stroke="#34E39A" stroke-width="1.25" stroke-linecap="butt"/>
+</g>
+<g id="rl-labels">
+<text x="46.0" y="196.7" font-size="17" fill="#FFFFFF" text-anchor="start" font-weight="700" >CPU</text>
+<text x="46.0" y="339.3" font-size="17" fill="#FFFFFF" text-anchor="start" font-weight="700" >NIC queue</text>
+<text x="46.0" y="360.7" font-size="16" fill="#8E9BC4" text-anchor="start" >pads waiting</text>
+<text x="46.0" y="471.3" font-size="17" fill="#FFFFFF" text-anchor="start" font-weight="700" >wire</text>
+<text x="176.0" y="147.3" font-size="19" fill="#FFFFFF" text-anchor="start" font-weight="700" >Burst 1, the anchor: the shaper is idle</text>
+<text x="601.0" y="147.3" font-size="19" fill="#FFFFFF" text-anchor="start" font-weight="700" >Burst 2: the anchor's pads are still queued</text>
+<text x="180.0" y="166.0" font-size="16" fill="#C7D5F0" text-anchor="start" >burst 1 call</text>
+<text x="324.0" y="195.3" font-size="16" fill="#FFB070" text-anchor="start" >6 µs delay</text>
+<text x="324.0" y="223.3" font-size="16" fill="#8E9BC4" text-anchor="start" >its doorbell: somewhere in here</text>
+<text x="326.0" y="379.3" font-size="16" fill="#C7D5F0" text-anchor="start" >5 pads</text>
+<text x="246.0" y="408.7" font-size="16" fill="#C7D5F0" text-anchor="middle" >empty</text>
+<text x="246.0" y="471.3" font-size="16" fill="#C7D5F0" text-anchor="middle" stroke="#060E24" stroke-width="5.5" stroke-linejoin="round" paint-order="stroke">idle</text>
+<text x="176.0" y="515.3" font-size="16" fill="#8E9BC4" text-anchor="middle" >clock read</text>
+<text x="316.0" y="515.3" font-size="16" fill="#8E9BC4" text-anchor="middle" >return</text>
+<text x="326.0" y="538.0" font-size="19" fill="#FF8A3D" text-anchor="start" font-weight="700" >gap +6.6 µs: a stall</text>
+<text x="176.0" y="568.7" font-size="16" fill="#8E9BC4" text-anchor="start" >The shaper may have sat idle for up to 6.6 µs.</text>
+<text x="605.0" y="166.0" font-size="16" fill="#C7D5F0" text-anchor="start" >burst 2 call</text>
+<text x="749.0" y="195.3" font-size="16" fill="#FFB070" text-anchor="start" >6 µs delay</text>
+<text x="749.0" y="223.3" font-size="16" fill="#8E9BC4" text-anchor="start" >its doorbell: somewhere in here</text>
+<text x="607.0" y="400.7" font-size="16" fill="#C7D5F0" text-anchor="start" >the anchor's 5 pads</text>
+<text x="751.0" y="275.3" font-size="16" fill="#C7D5F0" text-anchor="start" >burst 2 adds 32 pads</text>
+<text x="601.0" y="538.0" font-size="19" fill="#34E39A" text-anchor="start" font-weight="700" >gap −12.5 µs: no stall</text>
+<text x="601.0" y="568.7" font-size="16" fill="#8E9BC4" text-anchor="start" >Whenever the doorbell rang, the wire never paused.</text>
+</g>
+</g>
 </svg>

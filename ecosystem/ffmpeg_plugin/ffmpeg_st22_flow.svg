@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="720" viewBox="0 0 1200 720" role="img" aria-labelledby="t d">
+<title id="t">ST22 compressed video run guide</title>
+<desc id="d">The FFmpeg framework takes yuv from the YUV input, passes yuv to a JPEG XS or other codec and gets the code stream back, then passes the code stream to the IMTL ST22 plugin, which sends RTP packets to the network.</desc>
+<defs>
+<linearGradient id="msBg" x1="0" y1="0" x2="1" y2="1">
+  <stop offset="0" stop-color="#030814"/><stop offset="1" stop-color="#03102C"/></linearGradient>
+<pattern id="msDots" width="22" height="22" patternUnits="userSpaceOnUse">
+  <circle cx="2" cy="2" r="1.1" fill="#FFFFFF" fill-opacity="0.055"/></pattern>
+<linearGradient id="msEdge" x1="0" y1="0" x2="1" y2="0">
+  <stop offset="0" stop-color="#22D3FF"/><stop offset="1" stop-color="#3F8CFF"/></linearGradient>
+<linearGradient id="msHero" x1="0" y1="0" x2="0" y2="1">
+  <stop offset="0" stop-color="#0B3A78"/><stop offset="1" stop-color="#082656"/></linearGradient>
+<linearGradient id="msWarm" x1="0" y1="0" x2="1" y2="0">
+  <stop offset="0" stop-color="#FF8A3D"/><stop offset="1" stop-color="#FFB070"/></linearGradient>
+<filter id="msShadow" x="-10%" y="-15%" width="120%" height="140%">
+  <feDropShadow dx="0" dy="5" stdDeviation="8" flood-color="#000000" flood-opacity="0.5"/></filter>
+<filter id="msGlow" x="-30%" y="-30%" width="160%" height="160%">
+  <feGaussianBlur stdDeviation="3.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<filter id="msSoft"><feGaussianBlur stdDeviation="6"/></filter>
+<marker id="msArrowWarm" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#FF8A3D"/></marker>
+<marker id="msArrowIce" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#9FD8FF"/></marker>
+<marker id="msArrowCyan" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#22D3FF"/></marker>
+<marker id="msArrowGood" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#34E39A"/></marker>
+<marker id="msArrowRed" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#FF5A5F"/></marker>
+</defs>
+<g font-family="'Intel Clear', 'Segoe UI', 'Helvetica Neue', Arial, 'Liberation Sans', sans-serif">
+<rect width="1200" height="720" rx="22" fill="url(#msBg)"/><rect width="1200" height="720" rx="22" fill="url(#msDots)"/><rect x="0.75" y="0.75" width="1198.5" height="718.5" rx="22" fill="none" stroke="#2E5297" stroke-opacity="0.55" stroke-width="1.5"/>
+<rect x="40" y="40" width="60" height="5" rx="2.5" fill="url(#msEdge)"/><text x="40.0" y="85.0" font-size="29" fill="#FFFFFF" text-anchor="start" font-weight="700" >ST22 compressed video run guide</text><text x="40.0" y="116.0" font-size="19" fill="#8E9BC4" text-anchor="start" >A codec encodes the YUV frames; the ST22 plugin sends the code stream as ST 2110-22 RTP packets</text>
+<rect x="40" y="160" width="1120" height="88" rx="18" fill="#0A1A33" fill-opacity="0.92" stroke="url(#msEdge)" stroke-opacity="0.8" stroke-width="1.6" filter="url(#msShadow)"/><text x="484.7" y="211.5" font-size="25" fill="#FFFFFF" text-anchor="start" font-weight="700" >FFmpeg framework</text>
+<path d="M24 282 H1176" stroke="#8E9BC4" stroke-opacity="0.7" stroke-width="2" stroke-dasharray="3 7" stroke-linecap="round"/>
+<polyline points="220.0,370.0 220.0,254.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="12" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="220.0,370.0 220.0,254.0" fill="none" stroke="#FF8A3D" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<text x="236.0" y="328.0" font-size="21" fill="#FFE0BD" text-anchor="start" >yuv</text>
+<polyline points="556.0,248.0 556.0,364.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="12" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="556.0,248.0 556.0,364.0" fill="none" stroke="#FF8A3D" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<text x="540.0" y="328.0" font-size="21" fill="#FFE0BD" text-anchor="end" >yuv</text>
+<polyline points="644.0,370.0 644.0,254.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="12" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="644.0,370.0 644.0,254.0" fill="none" stroke="#FF8A3D" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<text x="660.0" y="328.0" font-size="21" fill="#FFE0BD" text-anchor="start" >code stream</text>
+<polyline points="980.0,248.0 980.0,364.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="12" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="980.0,248.0 980.0,364.0" fill="none" stroke="#FF8A3D" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<text x="996.0" y="328.0" font-size="21" fill="#FFE0BD" text-anchor="start" >code stream</text>
+<polyline points="980.0,470.0 980.0,570.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="12" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="980.0,470.0 980.0,570.0" fill="none" stroke="#FF8A3D" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<text x="996.0" y="531.0" font-size="21" fill="#FFE0BD" text-anchor="start" >RTP packet</text>
+<rect x="90.0" y="370" width="260" height="100" rx="14" fill="#0A1A33" fill-opacity="0.92" stroke="url(#msEdge)" stroke-opacity="0.8" stroke-width="1.6" filter="url(#msShadow)"/><text x="165.1" y="426.9" font-size="23" fill="#FFFFFF" text-anchor="start" font-weight="700" >YUV Input</text>
+<rect x="470.0" y="370" width="260" height="140" rx="14" fill="#0A1A33" fill-opacity="0.92" stroke="url(#msEdge)" stroke-opacity="0.8" stroke-width="1.6" filter="url(#msShadow)"/>
+<text x="600.0" y="414.0" font-size="23" fill="#FFFFFF" text-anchor="middle" font-weight="700" >JPEG XS</text>
+<text x="600.0" y="449.0" font-size="23" fill="#C7D5F0" text-anchor="middle" >or</text>
+<text x="600.0" y="484.0" font-size="23" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Other codec</text>
+<rect x="850.0" y="370" width="260" height="100" rx="14" fill="url(#msHero)" fill-opacity="0.92" stroke="url(#msEdge)" stroke-opacity="0.95" stroke-width="2.5" filter="url(#msShadow)"/><rect x="850.0" y="370" width="260" height="100" rx="14" fill="none" stroke="#22D3FF" stroke-width="2" filter="url(#msGlow)" opacity="0.8"/><text x="922.7" y="411.4" font-size="23" fill="#FFFFFF" text-anchor="start" font-weight="700" >IMTL ST22</text><text x="945.5" y="442.4" font-size="23" fill="#FFFFFF" text-anchor="start" font-weight="700" >plugin</text>
+<rect x="850.0" y="576" width="260" height="92" rx="14" fill="#0D2250" fill-opacity="0.92" stroke="url(#msEdge)" stroke-opacity="0.8" stroke-width="1.6" filter="url(#msShadow)"/><text x="934.6" y="628.9" font-size="23" fill="#FFFFFF" text-anchor="start" font-weight="700" >Network</text>
+</g>
+</svg>

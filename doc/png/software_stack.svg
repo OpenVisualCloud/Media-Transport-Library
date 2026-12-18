@@ -1,123 +1,70 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="640" viewBox="0 0 1320 640" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" width="1520" height="1124" viewBox="0 0 1520 1124" role="img" aria-labelledby="t d">
 <title id="t">MTL software stack</title>
-<desc id="d">The control plane configures sessions, schedules tasklets, trains the rate limit pacing and sets up devices. The data plane moves frames from the TX app through the packet encapsulation and transmitter tasklets to the NIC, and from the NIC through the burst and decapsulation tasklets, with an optional DMA copy, to the RX app.</desc>
-<g font-family="'Intel Clear', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
-<rect x="0" y="0" width="1320" height="640" fill="#DCC7BE"/>
-<rect x="14" y="14" width="1292" height="612" rx="12" fill="#ffffff" stroke="#1F271B" stroke-width="2"/>
-<rect x="80" y="34" width="240" height="46" rx="6" fill="#1F271B" stroke="#1F271B" stroke-width="2"/>
-<text x="200" y="62.4" font-size="15" font-weight="700" fill="#ffffff" text-anchor="middle">APP CONFIG</text>
-<rect x="400" y="34" width="240" height="46" rx="6" fill="#1F271B" stroke="#1F271B" stroke-width="2"/>
-<text x="520" y="62.4" font-size="15" font-weight="700" fill="#ffffff" text-anchor="middle">APP TX</text>
-<rect x="1020" y="34" width="240" height="46" rx="6" fill="#1F271B" stroke="#1F271B" stroke-width="2"/>
-<text x="1140" y="62.4" font-size="15" font-weight="700" fill="#ffffff" text-anchor="middle">APP RX</text>
-<rect x="40" y="140" width="320" height="280" rx="8" fill="#0B4F6C"/>
-<text x="56" y="163" font-size="17" font-weight="700" fill="#ffffff" text-anchor="start">Control Plane</text>
-<rect x="380" y="140" width="900" height="280" rx="8" fill="#145C9E"/>
-<text x="396" y="163" font-size="17" font-weight="700" fill="#ffffff" text-anchor="start">Data Plane</text>
-<text x="830" y="162" font-size="13.5" fill="#ffffff" text-anchor="middle">Media transport: RTP RX and TX  ·  Underlying protocols: PTP, ARP, IGMP, DHCP</text>
-<rect x="58" y="186" width="284" height="40.9" rx="6" fill="#ffffff"/>
-<text x="200" y="211.8" font-size="15" font-weight="700" fill="#1F271B" text-anchor="middle">Sessions Configuration</text>
-<rect x="58" y="236.9" width="284" height="40.9" rx="6" fill="#ffffff"/>
-<text x="200" y="262.7" font-size="15" font-weight="700" fill="#1F271B" text-anchor="middle">Schedule Tasklets</text>
-<rect x="58" y="287.8" width="284" height="63.4" rx="6" fill="#ffffff"/>
-<text x="200" y="304.4" font-size="15" font-weight="700" fill="#1F271B" text-anchor="middle">Pacing</text>
-<text x="200" y="327.6" font-size="14" fill="#1F271B" text-anchor="middle">Train and pick the</text>
-<text x="200" y="345.5" font-size="14" fill="#1F271B" text-anchor="middle">rate limit bandwidth</text>
-<rect x="58" y="361.1" width="284" height="40.9" rx="6" fill="#ffffff"/>
-<text x="200" y="387" font-size="15" font-weight="700" fill="#1F271B" text-anchor="middle">Setup Devices</text>
-<path d="M342 257.3 L371 257.3" fill="none" stroke="#1F271B" stroke-width="2.5" stroke-linejoin="round" stroke-dasharray="7 5"/>
-<path d="M380 257.3 L370 262.3 L370 252.3 Z" fill="#1F271B"/>
-<path d="M342 257.3 L360 257.3" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linejoin="round" stroke-dasharray="7 5"/>
-<rect x="400" y="186" width="240" height="80" rx="6" fill="#ffffff"/>
-<text x="520" y="210.3" font-size="15" font-weight="700" fill="#1F271B" text-anchor="middle">TX Packet</text>
-<text x="520" y="229.5" font-size="15" font-weight="700" fill="#1F271B" text-anchor="middle">Encapsulation Tasklet</text>
-<text x="520" y="252.7" font-size="14" fill="#1F271B" text-anchor="middle">Pacing: add padding packets</text>
-<rect x="400" y="322" width="240" height="80" rx="6" fill="#ffffff"/>
-<text x="520" y="347" font-size="15" font-weight="700" fill="#1F271B" text-anchor="middle">TX Transmitter Tasklet</text>
-<text x="520" y="370.2" font-size="14" fill="#1F271B" text-anchor="middle">Warm-up algorithm</text>
-<text x="520" y="388.1" font-size="14" fill="#1F271B" text-anchor="middle">Burst to NIC</text>
-<rect x="1020" y="186" width="240" height="80" rx="6" fill="#ffffff"/>
-<text x="1140" y="231.4" font-size="15" font-weight="700" fill="#1F271B" text-anchor="middle">RX Decap Tasklet</text>
-<rect x="1020" y="322" width="240" height="80" rx="6" fill="#ffffff"/>
-<text x="1140" y="367.4" font-size="15" font-weight="700" fill="#1F271B" text-anchor="middle">Burst from NIC</text>
-<rect x="735" y="330" width="190" height="64" rx="6" fill="#ffffff"/>
-<text x="830" y="357.8" font-size="15" font-weight="700" fill="#1F271B" text-anchor="middle">ARP / IGMP / PTP</text>
-<text x="830" y="377" font-size="15" font-weight="700" fill="#1F271B" text-anchor="middle">Tasklet</text>
-<rect x="810" y="203" width="150" height="46" rx="6" fill="#CBB9A8"/>
-<text x="885" y="231.4" font-size="15" font-weight="700" fill="#1F271B" text-anchor="middle">DMA Copy</text>
-<path d="M969 226 L1011 226" fill="none" stroke="#ffffff" stroke-width="2" stroke-linejoin="round" stroke-dasharray="6 4"/>
-<path d="M1020 226 L1010 231 L1010 221 Z" fill="#ffffff"/>
-<path d="M960 226 L970 221 L970 231 Z" fill="#ffffff"/>
-<rect x="40" y="460" width="1240" height="46" rx="6" fill="#CBB9A8" stroke="#1F271B" stroke-width="1.5"/>
-<text x="56" y="488.8" font-size="16" font-weight="700" fill="#1F271B" text-anchor="start">NIC Device Backend</text>
-<text x="235.1" y="488" font-size="14" fill="#1F271B" text-anchor="start">DPDK PMD, AF_XDP, kernel socket</text>
-<rect x="40" y="512" width="1240" height="40" rx="6" fill="#DCC7BE" stroke="#1F271B" stroke-width="1.5"/>
-<text x="56" y="537.8" font-size="16" font-weight="700" fill="#1F271B" text-anchor="start">NIC Driver</text>
-<rect x="40" y="558" width="1240" height="46" rx="6" fill="#ffffff" stroke="#1F271B" stroke-width="1.5"/>
-<text x="56" y="586.8" font-size="16" font-weight="700" fill="#1F271B" text-anchor="start">Foundational NIC</text>
-<path d="M506.5 266 L506.5 314" fill="none" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
-<path d="M506.5 322 L502 313 L511 313 Z" fill="#ffffff"/>
-<path d="M515.5 266 L515.5 314" fill="none" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
-<path d="M515.5 322 L511 313 L520 313 Z" fill="#ffffff"/>
-<path d="M524.5 266 L524.5 314" fill="none" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
-<path d="M524.5 322 L520 313 L529 313 Z" fill="#ffffff"/>
-<path d="M533.5 266 L533.5 314" fill="none" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
-<path d="M533.5 322 L529 313 L538 313 Z" fill="#ffffff"/>
-<path d="M506.5 402 L506.5 550" fill="none" stroke="#1F271B" stroke-width="2" stroke-linejoin="round"/>
-<path d="M506.5 558 L502 549 L511 549 Z" fill="#1F271B"/>
-<path d="M515.5 402 L515.5 550" fill="none" stroke="#1F271B" stroke-width="2" stroke-linejoin="round"/>
-<path d="M515.5 558 L511 549 L520 549 Z" fill="#1F271B"/>
-<path d="M524.5 402 L524.5 550" fill="none" stroke="#1F271B" stroke-width="2" stroke-linejoin="round"/>
-<path d="M524.5 558 L520 549 L529 549 Z" fill="#1F271B"/>
-<path d="M533.5 402 L533.5 550" fill="none" stroke="#1F271B" stroke-width="2" stroke-linejoin="round"/>
-<path d="M533.5 558 L529 549 L538 549 Z" fill="#1F271B"/>
-<path d="M506.5 402 L506.5 420" fill="none" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
-<path d="M515.5 402 L515.5 420" fill="none" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
-<path d="M524.5 402 L524.5 420" fill="none" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
-<path d="M533.5 402 L533.5 420" fill="none" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
-<path d="M1126.5 558 L1126.5 410" fill="none" stroke="#1F271B" stroke-width="2" stroke-linejoin="round"/>
-<path d="M1126.5 402 L1131 411 L1122 411 Z" fill="#1F271B"/>
-<path d="M1135.5 558 L1135.5 410" fill="none" stroke="#1F271B" stroke-width="2" stroke-linejoin="round"/>
-<path d="M1135.5 402 L1140 411 L1131 411 Z" fill="#1F271B"/>
-<path d="M1144.5 558 L1144.5 410" fill="none" stroke="#1F271B" stroke-width="2" stroke-linejoin="round"/>
-<path d="M1144.5 402 L1149 411 L1140 411 Z" fill="#1F271B"/>
-<path d="M1153.5 558 L1153.5 410" fill="none" stroke="#1F271B" stroke-width="2" stroke-linejoin="round"/>
-<path d="M1153.5 402 L1158 411 L1149 411 Z" fill="#1F271B"/>
-<path d="M1126.5 420 L1126.5 410" fill="none" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
-<path d="M1126.5 402 L1131 411 L1122 411 Z" fill="#ffffff"/>
-<path d="M1135.5 420 L1135.5 410" fill="none" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
-<path d="M1135.5 402 L1140 411 L1131 411 Z" fill="#ffffff"/>
-<path d="M1144.5 420 L1144.5 410" fill="none" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
-<path d="M1144.5 402 L1149 411 L1140 411 Z" fill="#ffffff"/>
-<path d="M1153.5 420 L1153.5 410" fill="none" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
-<path d="M1153.5 402 L1158 411 L1149 411 Z" fill="#ffffff"/>
-<path d="M1126.5 322 L1126.5 274" fill="none" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
-<path d="M1126.5 266 L1131 275 L1122 275 Z" fill="#ffffff"/>
-<path d="M1135.5 322 L1135.5 274" fill="none" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
-<path d="M1135.5 266 L1140 275 L1131 275 Z" fill="#ffffff"/>
-<path d="M1144.5 322 L1144.5 274" fill="none" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
-<path d="M1144.5 266 L1149 275 L1140 275 Z" fill="#ffffff"/>
-<path d="M1153.5 322 L1153.5 274" fill="none" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
-<path d="M1153.5 266 L1158 275 L1149 275 Z" fill="#ffffff"/>
-<path d="M830 403 L830 549" fill="none" stroke="#1F271B" stroke-width="2.5" stroke-linejoin="round"/>
-<path d="M830 558 L825 548 L835 548 Z" fill="#1F271B"/>
-<path d="M830 394 L835 404 L825 404 Z" fill="#1F271B"/>
-<path d="M830 403 L830 420" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linejoin="round"/>
-<path d="M830 394 L835 404 L825 404 Z" fill="#ffffff"/>
-<path d="M507 80 L533 80 L533 168 L543 168 L520 186 L497 168 L507 168 Z" fill="#CBB9A8" stroke="#1F271B" stroke-width="2" stroke-linejoin="round"/>
-<path d="M1127 186 L1153 186 L1153 98 L1163 98 L1140 80 L1117 98 L1127 98 Z" fill="#CBB9A8" stroke="#1F271B" stroke-width="2" stroke-linejoin="round"/>
-<rect x="554" y="100" width="62" height="24" rx="12" fill="#DCC7BE" stroke="#1F271B" stroke-width="1.5"/>
-<text x="585" y="116.9" font-size="13.5" font-weight="700" fill="#1F271B" text-anchor="middle">Frame</text>
-<rect x="550" y="282" width="62" height="24" rx="12" fill="#DCC7BE" stroke="#1F271B" stroke-width="1.5"/>
-<text x="581" y="298.9" font-size="13.5" font-weight="700" fill="#1F271B" text-anchor="middle">Mbufs</text>
-<rect x="550" y="428" width="77.1" height="24" rx="12" fill="#DCC7BE" stroke="#1F271B" stroke-width="1.5"/>
-<text x="588.5" y="444.9" font-size="13.5" font-weight="700" fill="#1F271B" text-anchor="middle">Packets</text>
-<rect x="1174" y="100" width="62" height="24" rx="12" fill="#DCC7BE" stroke="#1F271B" stroke-width="1.5"/>
-<text x="1205" y="116.9" font-size="13.5" font-weight="700" fill="#1F271B" text-anchor="middle">Frame</text>
-<rect x="1170" y="282" width="62" height="24" rx="12" fill="#DCC7BE" stroke="#1F271B" stroke-width="1.5"/>
-<text x="1201" y="298.9" font-size="13.5" font-weight="700" fill="#1F271B" text-anchor="middle">Mbufs</text>
-<rect x="1170" y="428" width="77.1" height="24" rx="12" fill="#DCC7BE" stroke="#1F271B" stroke-width="1.5"/>
-<text x="1208.5" y="444.9" font-size="13.5" font-weight="700" fill="#1F271B" text-anchor="middle">Packets</text>
+<desc id="d">The control plane configures sessions, schedules tasklets, trains the rate limit pacing and sets up devices. The data plane moves frames from the TX app through the packet encapsulation and transmitter tasklets to the NIC, and from the NIC through the burst and decapsulation tasklets, with an optional DMA copy, to the RX app. The ARP, IGMP and PTP tasklet exchanges packets with the NIC. Below the data plane sit the NIC device backend (DPDK PMD, AF_XDP, kernel socket), the NIC driver and the foundational NIC.</desc>
+<defs>
+<linearGradient id="msBg" x1="0" y1="0" x2="1" y2="1">
+  <stop offset="0" stop-color="#030814"/><stop offset="1" stop-color="#03102C"/></linearGradient>
+<pattern id="msDots" width="22" height="22" patternUnits="userSpaceOnUse">
+  <circle cx="2" cy="2" r="1.1" fill="#FFFFFF" fill-opacity="0.055"/></pattern>
+<linearGradient id="msEdge" x1="0" y1="0" x2="1" y2="0">
+  <stop offset="0" stop-color="#22D3FF"/><stop offset="1" stop-color="#3F8CFF"/></linearGradient>
+<linearGradient id="msHero" x1="0" y1="0" x2="0" y2="1">
+  <stop offset="0" stop-color="#0B3A78"/><stop offset="1" stop-color="#082656"/></linearGradient>
+<linearGradient id="msWarm" x1="0" y1="0" x2="1" y2="0">
+  <stop offset="0" stop-color="#FF8A3D"/><stop offset="1" stop-color="#FFB070"/></linearGradient>
+<filter id="msShadow" x="-10%" y="-15%" width="120%" height="140%">
+  <feDropShadow dx="0" dy="5" stdDeviation="8" flood-color="#000000" flood-opacity="0.5"/></filter>
+<filter id="msGlow" x="-30%" y="-30%" width="160%" height="160%">
+  <feGaussianBlur stdDeviation="3.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<filter id="msSoft"><feGaussianBlur stdDeviation="6"/></filter>
+<marker id="msArrowWarm" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#FF8A3D"/></marker>
+<marker id="msArrowIce" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#9FD8FF"/></marker>
+<marker id="msArrowCyan" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#22D3FF"/></marker>
+<marker id="msArrowGood" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#34E39A"/></marker>
+<marker id="msArrowRed" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#FF5A5F"/></marker>
+</defs>
+<g font-family="'Intel Clear', 'Segoe UI', 'Helvetica Neue', Arial, 'Liberation Sans', sans-serif">
+<rect width="1520" height="1124" rx="22" fill="url(#msBg)"/><rect width="1520" height="1124" rx="22" fill="url(#msDots)"/><rect x="0.75" y="0.75" width="1518.5" height="1122.5" rx="22" fill="none" stroke="#2E5297" stroke-opacity="0.55" stroke-width="1.5"/>
+<rect x="40" y="36" width="60" height="5" rx="2.5" fill="url(#msEdge)"/><text x="40.0" y="86.0" font-size="34" fill="#FFFFFF" text-anchor="start" font-weight="700" >MTL software stack</text><text x="40.0" y="122.0" font-size="24" fill="#8E9BC4" text-anchor="start" >A control plane and a lockless data plane, from the apps down to the NIC</text>
+<rect x="40.0" y="160.0" width="380.0" height="64" rx="12" fill="#0A1A33" fill-opacity="0.95" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/><text x="230.0" y="201.4" font-size="26" fill="#FFFFFF" text-anchor="middle" font-weight="700" >APP CONFIG</text>
+<rect x="493.0" y="160.0" width="300.0" height="64" rx="12" fill="#0A1A33" fill-opacity="0.95" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/><text x="643.0" y="201.4" font-size="26" fill="#FFFFFF" text-anchor="middle" font-weight="700" >APP TX</text>
+<rect x="1156.0" y="160.0" width="300.0" height="64" rx="12" fill="#0A1A33" fill-opacity="0.95" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/><text x="1306.0" y="201.4" font-size="26" fill="#FFFFFF" text-anchor="middle" font-weight="700" >APP RX</text>
+<rect x="40" y="330" width="380" height="446" rx="16" fill="#0A1A33" fill-opacity="0.9" stroke="#9FD8FF" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/><rect x="58" y="344" width="30" height="4" rx="2" fill="#9FD8FF"/><text x="58.0" y="380.0" font-size="28" fill="#FFFFFF" text-anchor="start" font-weight="700" >Control Plane</text>
+<rect x="60.0" y="406.0" width="340.0" height="60" rx="12" fill="#0A1A33" fill-opacity="0.95" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/><text x="230.0" y="445.4" font-size="26" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Sessions Configuration</text>
+<rect x="60.0" y="486.7" width="340.0" height="60" rx="12" fill="#0A1A33" fill-opacity="0.95" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/><text x="230.0" y="526.0" font-size="26" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Schedule Tasklets</text>
+<rect x="60.0" y="567.3" width="340.0" height="108" rx="12" fill="#0A1A33" fill-opacity="0.95" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/><text x="230.0" y="599.9" font-size="26" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Pacing</text><text x="230.0" y="632.2" font-size="24" fill="#C7D5F0" text-anchor="middle" >Train and pick the</text><text x="230.0" y="661.5" font-size="24" fill="#C7D5F0" text-anchor="middle" >rate limit bandwidth</text>
+<rect x="60.0" y="696.0" width="340.0" height="60" rx="12" fill="#0A1A33" fill-opacity="0.95" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/><text x="230.0" y="735.4" font-size="26" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Setup Devices</text>
+<rect x="444" y="330" width="1036" height="446" rx="16" fill="url(#msHero)" fill-opacity="0.9" stroke="url(#msEdge)" stroke-opacity="0.95" stroke-width="2.5" filter="url(#msShadow)"/><rect x="444" y="330" width="1036" height="446" rx="16" fill="none" stroke="#22D3FF" stroke-width="2" filter="url(#msGlow)" opacity="0.8"/><rect x="462" y="344" width="30" height="4" rx="2" fill="url(#msEdge)"/><text x="462.0" y="380.0" font-size="28" fill="#FFFFFF" text-anchor="start" font-weight="700" >Data Plane</text>
+<text x="987.0" y="380.0" font-size="24" fill="#9FD8FF" text-anchor="middle" >Media transport: RTP RX and TX</text><text x="987.0" y="409.3" font-size="24" fill="#9FD8FF" text-anchor="middle" >Underlying protocols: PTP, ARP, IGMP, DHCP</text>
+<rect x="468.0" y="442.0" width="350.0" height="112" rx="12" fill="#0A1A33" fill-opacity="0.95" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/><text x="643.0" y="475.4" font-size="26" fill="#FFFFFF" text-anchor="middle" font-weight="700" >TX Packet</text><text x="643.0" y="507.1" font-size="26" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Encapsulation Tasklet</text><text x="643.0" y="539.4" font-size="24" fill="#C7D5F0" text-anchor="middle" >Pacing: add padding packets</text>
+<rect x="468.0" y="638.0" width="350.0" height="112" rx="12" fill="#0A1A33" fill-opacity="0.95" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/><text x="643.0" y="672.6" font-size="26" fill="#FFFFFF" text-anchor="middle" font-weight="700" >TX Transmitter Tasklet</text><text x="643.0" y="704.9" font-size="24" fill="#C7D5F0" text-anchor="middle" >Warm-up algorithm</text><text x="643.0" y="734.1" font-size="24" fill="#C7D5F0" text-anchor="middle" >Burst to NIC</text>
+<rect x="1156.0" y="442.0" width="300.0" height="112" rx="12" fill="#0A1A33" fill-opacity="0.95" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/><text x="1306.0" y="507.4" font-size="26" fill="#FFFFFF" text-anchor="middle" font-weight="700" >RX Decap Tasklet</text>
+<rect x="1156.0" y="638.0" width="300.0" height="112" rx="12" fill="#0A1A33" fill-opacity="0.95" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/><text x="1306.0" y="703.4" font-size="26" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Burst from NIC</text>
+<rect x="900.0" y="466.0" width="180.0" height="64" rx="12" fill="#0D2250" fill-opacity="0.95" stroke="#3F8CFF" stroke-opacity="0.6" stroke-width="1.6" filter="url(#msShadow)"/><text x="990.0" y="507.4" font-size="26" fill="#FFFFFF" text-anchor="middle" font-weight="700" >DMA Copy</text>
+<rect x="857.0" y="646.0" width="260.0" height="96" rx="12" fill="#0A1A33" fill-opacity="0.95" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/><text x="987.0" y="687.5" font-size="26" fill="#FFFFFF" text-anchor="middle" font-weight="700" >ARP / IGMP / PTP</text><text x="987.0" y="719.2" font-size="26" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Tasklet</text>
+<polyline points="404.0,516.7 440.0,516.7" fill="none" stroke="#9FD8FF" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="7 6" marker-end="url(#msArrowIce)"/>
+<polyline points="1086.0,498.0 1150.0,498.0" fill="none" stroke="#9FD8FF" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="7 6" marker-start="url(#msArrowIce)" marker-end="url(#msArrowIce)"/>
+<rect x="40" y="860" width="1440" height="88" rx="12" fill="#0A1A33" fill-opacity="0.95" stroke="url(#msEdge)" stroke-opacity="0.7" stroke-width="1.6" filter="url(#msShadow)"/><text x="66.0" y="897.9" font-size="28" fill="#FFFFFF" text-anchor="start" font-weight="700" >NIC Device Backend</text><text x="66.0" y="930.2" font-size="24" fill="#C7D5F0" text-anchor="start" >DPDK PMD, AF_XDP, kernel socket</text>
+<rect x="40" y="958" width="1440" height="56" rx="12" fill="#0B1529" fill-opacity="0.95" stroke="#8E9BC4" stroke-opacity="0.55" stroke-width="1.6" filter="url(#msShadow)"/><text x="66.0" y="996.1" font-size="28" fill="#E1E8F7" text-anchor="start" font-weight="700" >NIC Driver</text>
+<rect x="40" y="1024" width="1440" height="64" rx="12" fill="#0D2250" fill-opacity="0.95" stroke="#3F8CFF" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/><text x="66.0" y="1066.1" font-size="28" fill="#FFFFFF" text-anchor="start" font-weight="700" >Foundational NIC</text>
+<polyline points="643.0,232.0 643.0,430.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.3" stroke-width="11.0" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="643.0,232.0 643.0,430.0" fill="none" stroke="#FF8A3D" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<polyline points="622.0,560.0 622.0,630.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="8.8" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="622.0,560.0 622.0,630.0" fill="none" stroke="#FF8A3D" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/><polyline points="636.0,560.0 636.0,630.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="8.8" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="636.0,560.0 636.0,630.0" fill="none" stroke="#FF8A3D" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/><polyline points="650.0,560.0 650.0,630.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="8.8" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="650.0,560.0 650.0,630.0" fill="none" stroke="#FF8A3D" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/><polyline points="664.0,560.0 664.0,630.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="8.8" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="664.0,560.0 664.0,630.0" fill="none" stroke="#FF8A3D" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<polyline points="622.0,756.0 622.0,1018.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="8.8" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="622.0,756.0 622.0,1018.0" fill="none" stroke="#FF8A3D" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/><polyline points="636.0,756.0 636.0,1018.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="8.8" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="636.0,756.0 636.0,1018.0" fill="none" stroke="#FF8A3D" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/><polyline points="650.0,756.0 650.0,1018.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="8.8" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="650.0,756.0 650.0,1018.0" fill="none" stroke="#FF8A3D" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/><polyline points="664.0,756.0 664.0,1018.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="8.8" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="664.0,756.0 664.0,1018.0" fill="none" stroke="#FF8A3D" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<polyline points="1285.0,1018.0 1285.0,756.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="8.8" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="1285.0,1018.0 1285.0,756.0" fill="none" stroke="#FF8A3D" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/><polyline points="1299.0,1018.0 1299.0,756.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="8.8" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="1299.0,1018.0 1299.0,756.0" fill="none" stroke="#FF8A3D" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/><polyline points="1313.0,1018.0 1313.0,756.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="8.8" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="1313.0,1018.0 1313.0,756.0" fill="none" stroke="#FF8A3D" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/><polyline points="1327.0,1018.0 1327.0,756.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="8.8" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="1327.0,1018.0 1327.0,756.0" fill="none" stroke="#FF8A3D" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<polyline points="1285.0,630.0 1285.0,560.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="8.8" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="1285.0,630.0 1285.0,560.0" fill="none" stroke="#FF8A3D" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/><polyline points="1299.0,630.0 1299.0,560.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="8.8" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="1299.0,630.0 1299.0,560.0" fill="none" stroke="#FF8A3D" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/><polyline points="1313.0,630.0 1313.0,560.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="8.8" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="1313.0,630.0 1313.0,560.0" fill="none" stroke="#FF8A3D" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/><polyline points="1327.0,630.0 1327.0,560.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="8.8" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="1327.0,630.0 1327.0,560.0" fill="none" stroke="#FF8A3D" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<polyline points="1306.0,434.0 1306.0,236.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.3" stroke-width="11.0" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="1306.0,434.0 1306.0,236.0" fill="none" stroke="#FF8A3D" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<polyline points="987.0,748.0 987.0,1018.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="10.4" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="987.0,748.0 987.0,1018.0" fill="none" stroke="#FF8A3D" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" marker-start="url(#msArrowWarm)" marker-end="url(#msArrowWarm)"/>
+<rect x="669.0" y="252.0" width="127.0" height="50" rx="25.0" fill="#030814" fill-opacity="0.9" stroke="#FF8A3D" stroke-width="1.5"/><circle cx="691.5" cy="277.0" r="4.8" fill="#FF8A3D"/><text x="704.7" y="285.6" font-size="24" fill="#E4EEFF" text-anchor="start" font-weight="700" >Frame</text>
+<rect x="1332.0" y="252.0" width="127.0" height="50" rx="25.0" fill="#030814" fill-opacity="0.9" stroke="#FF8A3D" stroke-width="1.5"/><circle cx="1354.5" cy="277.0" r="4.8" fill="#FF8A3D"/><text x="1367.7" y="285.6" font-size="24" fill="#E4EEFF" text-anchor="start" font-weight="700" >Frame</text>
+<rect x="683.0" y="571.0" width="125.7" height="50" rx="25.0" fill="#030814" fill-opacity="0.9" stroke="#FF8A3D" stroke-width="1.5"/><circle cx="705.5" cy="596.0" r="4.8" fill="#FF8A3D"/><text x="718.7" y="604.6" font-size="24" fill="#E4EEFF" text-anchor="start" font-weight="700" >Mbufs</text>
+<rect x="1346.0" y="571.0" width="125.7" height="50" rx="25.0" fill="#030814" fill-opacity="0.9" stroke="#FF8A3D" stroke-width="1.5"/><circle cx="1368.5" cy="596.0" r="4.8" fill="#FF8A3D"/><text x="1381.7" y="604.6" font-size="24" fill="#E4EEFF" text-anchor="start" font-weight="700" >Mbufs</text>
+<rect x="683.0" y="793.0" width="145.7" height="50" rx="25.0" fill="#030814" fill-opacity="0.9" stroke="#FF8A3D" stroke-width="1.5"/><circle cx="705.5" cy="818.0" r="4.8" fill="#FF8A3D"/><text x="718.7" y="826.6" font-size="24" fill="#E4EEFF" text-anchor="start" font-weight="700" >Packets</text>
+<rect x="1346.0" y="793.0" width="145.7" height="50" rx="25.0" fill="#030814" fill-opacity="0.9" stroke="#FF8A3D" stroke-width="1.5"/><circle cx="1368.5" cy="818.0" r="4.8" fill="#FF8A3D"/><text x="1381.7" y="826.6" font-size="24" fill="#E4EEFF" text-anchor="start" font-weight="700" >Packets</text>
 </g>
 </svg>

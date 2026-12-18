@@ -1,122 +1,76 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="842" viewBox="0 0 1320 842" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="880" viewBox="0 0 1320 880" role="img" aria-labelledby="t d">
 <title id="t">Synchronous playback through an Intel SDM appliance</title>
-<desc id="d">The HDMI output of laptop A goes into the sending device, an Intel NUC with i225 Ethernet at IP 192.168.100.32/24, through an HDMI-to-USB video capture card. The NUC streams the desktop to multicast 239.168.85.20. A 2.5GbE link connects it to a 10GbE switch, and a 2.5GbE link connects the switch to the receiving device, an Intel SDM based PC with i225 Ethernet at IP 192.168.100.30/24.</desc>
-<g font-family="'Intel Clear', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
-<rect width="1320" height="842" fill="#ffffff"/>
-<text x="429.5" y="38.0" font-size="24" font-weight="700" fill="#1F271B" text-anchor="middle">Sending Device</text>
-<text x="1170.5" y="38.0" font-size="24" font-weight="700" fill="#1F271B" text-anchor="middle">Receiving Device</text>
-<path d="M569.0 68.0 L1005.0 68.0 L1005.0 52.0 L1033.0 100.0 L1005.0 148.0 L1005.0 132.0 L569.0 132.0 Z" fill="#CBB9A8" stroke="#1F271B" stroke-width="3" stroke-linejoin="round"/>
-<text x="787.0" y="91.1" font-size="22" font-weight="700" fill="#1F271B" text-anchor="middle">Desktop streaming</text>
-<text x="787.0" y="119.7" font-size="22" font-weight="700" fill="#1F271B" text-anchor="middle">to multicast 239.168.85.20</text>
-<path d="M160 185 H310" stroke="#1F271B" stroke-width="5"/>
-<path d="M549 215 H730.0" stroke="#1F271B" stroke-width="5"/>
-<path d="M870.0 215 H1051" stroke="#1F271B" stroke-width="5"/>
-<rect x="24.0" y="140" width="136" height="100" rx="9" fill="#1F271B" stroke="#1F271B" stroke-width="3"/>
-<rect x="36.0" y="152" width="112" height="76" rx="4" fill="#145C9E"/>
-<path d="M24.0 240 H160.0 L178.0 266 H6.0 Z" fill="#DCC7BE" stroke="#1F271B" stroke-width="3" stroke-linejoin="round"/>
-<rect x="495" y="78" width="54" height="196" rx="6" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
-<rect x="509" y="100" width="28" height="7" rx="2" fill="#1F271B"/>
-<rect x="509" y="116" width="28" height="7" rx="2" fill="#1F271B"/>
-<circle cx="522.0" cy="248" r="7" fill="none" stroke="#1F271B" stroke-width="3"/>
-<rect x="310" y="100" width="175" height="150" rx="10" fill="#1F271B" stroke="#1F271B" stroke-width="3"/>
-<rect x="323" y="113" width="149" height="124" rx="4" fill="#145C9E"/>
-<rect x="385.5" y="250" width="24" height="20" fill="#1F271B"/>
-<rect x="347.5" y="268" width="100" height="9" rx="4" fill="#1F271B"/>
-<rect x="300" y="286" width="195" height="36" rx="8" fill="#DCC7BE" stroke="#1F271B" stroke-width="3"/>
-<rect x="314" y="294" width="18" height="7" rx="2" fill="#1F271B"/>
-<rect x="339" y="294" width="18" height="7" rx="2" fill="#1F271B"/>
-<rect x="364" y="294" width="18" height="7" rx="2" fill="#1F271B"/>
-<rect x="389" y="294" width="18" height="7" rx="2" fill="#1F271B"/>
-<rect x="414" y="294" width="18" height="7" rx="2" fill="#1F271B"/>
-<rect x="439" y="294" width="18" height="7" rx="2" fill="#1F271B"/>
-<rect x="464" y="294" width="18" height="7" rx="2" fill="#1F271B"/>
-<rect x="314" y="306" width="18" height="7" rx="2" fill="#1F271B"/>
-<rect x="339" y="306" width="18" height="7" rx="2" fill="#1F271B"/>
-<rect x="364" y="306" width="18" height="7" rx="2" fill="#1F271B"/>
-<rect x="389" y="306" width="18" height="7" rx="2" fill="#1F271B"/>
-<rect x="414" y="306" width="18" height="7" rx="2" fill="#1F271B"/>
-<rect x="439" y="306" width="18" height="7" rx="2" fill="#1F271B"/>
-<rect x="464" y="306" width="18" height="7" rx="2" fill="#1F271B"/>
-<rect x="1236" y="78" width="54" height="196" rx="6" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
-<rect x="1250" y="100" width="28" height="7" rx="2" fill="#1F271B"/>
-<rect x="1250" y="116" width="28" height="7" rx="2" fill="#1F271B"/>
-<circle cx="1263.0" cy="248" r="7" fill="none" stroke="#1F271B" stroke-width="3"/>
-<rect x="1051" y="100" width="175" height="150" rx="10" fill="#1F271B" stroke="#1F271B" stroke-width="3"/>
-<rect x="1064" y="113" width="149" height="124" rx="4" fill="#145C9E"/>
-<rect x="1126.5" y="250" width="24" height="20" fill="#1F271B"/>
-<rect x="1088.5" y="268" width="100" height="9" rx="4" fill="#1F271B"/>
-<rect x="1041" y="286" width="195" height="36" rx="8" fill="#DCC7BE" stroke="#1F271B" stroke-width="3"/>
-<rect x="1055" y="294" width="18" height="7" rx="2" fill="#1F271B"/>
-<rect x="1080" y="294" width="18" height="7" rx="2" fill="#1F271B"/>
-<rect x="1105" y="294" width="18" height="7" rx="2" fill="#1F271B"/>
-<rect x="1130" y="294" width="18" height="7" rx="2" fill="#1F271B"/>
-<rect x="1155" y="294" width="18" height="7" rx="2" fill="#1F271B"/>
-<rect x="1180" y="294" width="18" height="7" rx="2" fill="#1F271B"/>
-<rect x="1205" y="294" width="18" height="7" rx="2" fill="#1F271B"/>
-<rect x="1055" y="306" width="18" height="7" rx="2" fill="#1F271B"/>
-<rect x="1080" y="306" width="18" height="7" rx="2" fill="#1F271B"/>
-<rect x="1105" y="306" width="18" height="7" rx="2" fill="#1F271B"/>
-<rect x="1130" y="306" width="18" height="7" rx="2" fill="#1F271B"/>
-<rect x="1155" y="306" width="18" height="7" rx="2" fill="#1F271B"/>
-<rect x="1180" y="306" width="18" height="7" rx="2" fill="#1F271B"/>
-<rect x="1205" y="306" width="18" height="7" rx="2" fill="#1F271B"/>
-<rect x="730.0" y="165.0" width="140" height="100" rx="16" fill="#0B4F6C" stroke="#1F271B" stroke-width="3"/>
-<path d="M752.0 195.0 L830.0 195.0" fill="none" stroke="#ffffff" stroke-width="8" stroke-linejoin="round"/>
-<path d="M852.0 195.0 L828.0 208.2 L828.0 181.8 Z" fill="#ffffff"/>
-<path d="M848.0 235.0 L770.0 235.0" fill="none" stroke="#ffffff" stroke-width="8" stroke-linejoin="round"/>
-<path d="M748.0 235.0 L772.0 221.8 L772.0 248.2 Z" fill="#ffffff"/>
-<rect x="183.7" y="166" width="102.6" height="38" rx="19" fill="#DCC7BE" stroke="#1F271B" stroke-width="3"/>
-<text x="235.0" y="191.5" font-size="18" font-weight="700" fill="#1F271B" text-anchor="middle">HDMI-In</text>
-<text x="235.0" y="231.9" font-size="20" fill="#1F271B" text-anchor="middle">HDMI-to-USB</text>
-<text x="235.0" y="257.9" font-size="20" fill="#1F271B" text-anchor="middle">capture card</text>
-<rect x="564.5" y="196" width="150.0" height="38" rx="19" fill="#DCC7BE" stroke="#1F271B" stroke-width="3"/>
-<text x="639.5" y="221.5" font-size="18" font-weight="700" fill="#1F271B" text-anchor="middle">2.5GbE link</text>
-<rect x="885.5" y="196" width="150.0" height="38" rx="19" fill="#DCC7BE" stroke="#1F271B" stroke-width="3"/>
-<text x="960.5" y="221.5" font-size="18" font-weight="700" fill="#1F271B" text-anchor="middle">2.5GbE link</text>
-<text x="800.0" y="301.0" font-size="22" font-weight="700" fill="#1F271B" text-anchor="middle">10GbE Switch</text>
-<text x="92.0" y="314.4" font-size="22" font-weight="700" fill="#1F271B" text-anchor="middle">Laptop</text>
-<text x="92.0" y="343.0" font-size="20" fill="#1F271B" text-anchor="middle">(A)</text>
-<text x="397.5" y="366.4" font-size="22" font-weight="700" fill="#1F271B" text-anchor="middle">Intel® NUC</text>
-<text x="397.5" y="395.0" font-size="20" fill="#1F271B" text-anchor="middle">(with i225 ethernet)</text>
-<text x="397.5" y="421.0" font-size="20" fill="#1F271B" text-anchor="middle">IP: 192.168.100.32/24</text>
-<text x="397.5" y="447.0" font-size="20" fill="#1F271B" text-anchor="middle">(B)</text>
-<text x="1138.5" y="366.4" font-size="22" font-weight="700" fill="#1F271B" text-anchor="middle">Intel® SDM based PC</text>
-<text x="1138.5" y="395.0" font-size="20" fill="#1F271B" text-anchor="middle">(with i225 ethernet)</text>
-<text x="1138.5" y="421.0" font-size="20" fill="#1F271B" text-anchor="middle">IP: 192.168.100.30/24</text>
-<rect x="34.0" y="500" width="298.0" height="214" rx="8" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
-<path d="M34.0 550 V508 Q34.0 500 42.0 500 H324.0 Q332.0 500 332.0 508 V550 Z" fill="#1F271B" stroke="#1F271B" stroke-width="3"/>
-<text x="52.0" y="534.0" font-size="24" font-weight="700" fill="#ffffff" text-anchor="start">Source</text>
-<circle cx="56.0" cy="578.7" r="5" fill="#1F271B"/>
-<text x="72.0" y="586.0" font-size="22" fill="#1F271B" text-anchor="start">Laptop (A)</text>
-<circle cx="56.0" cy="613.9" r="5" fill="#1F271B"/>
-<text x="72.0" y="621.2" font-size="22" fill="#1F271B" text-anchor="start">HDMI-to-USB video</text>
-<text x="72.0" y="649.8" font-size="22" fill="#1F271B" text-anchor="start">capture device</text>
-<text x="72.0" y="678.4" font-size="22" fill="#1F271B" text-anchor="start">into the NUC</text>
-<rect x="352.0" y="500" width="298.0" height="214" rx="8" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
-<path d="M352.0 550 V508 Q352.0 500 360.0 500 H642.0 Q650.0 500 650.0 508 V550 Z" fill="#145C9E" stroke="#1F271B" stroke-width="3"/>
-<text x="370.0" y="534.0" font-size="24" font-weight="700" fill="#ffffff" text-anchor="start">Sender (B)</text>
-<circle cx="374.0" cy="578.7" r="5" fill="#1F271B"/>
-<text x="390.0" y="586.0" font-size="22" fill="#1F271B" text-anchor="start">Intel NUC11TNKi5</text>
-<circle cx="374.0" cy="613.9" r="5" fill="#1F271B"/>
-<text x="390.0" y="621.2" font-size="22" fill="#1F271B" text-anchor="start">NIC: i225-LM</text>
-<rect x="670.0" y="500" width="298.0" height="214" rx="8" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
-<path d="M670.0 550 V508 Q670.0 500 678.0 500 H960.0 Q968.0 500 968.0 508 V550 Z" fill="#0B4F6C" stroke="#1F271B" stroke-width="3"/>
-<text x="688.0" y="534.0" font-size="24" font-weight="700" fill="#ffffff" text-anchor="start">Network</text>
-<circle cx="692.0" cy="578.7" r="5" fill="#1F271B"/>
-<text x="708.0" y="586.0" font-size="22" fill="#1F271B" text-anchor="start">10GbE switch</text>
-<circle cx="692.0" cy="613.9" r="5" fill="#1F271B"/>
-<text x="708.0" y="621.2" font-size="22" fill="#1F271B" text-anchor="start">Cat6/7 cables</text>
-<circle cx="692.0" cy="649.1" r="5" fill="#1F271B"/>
-<text x="708.0" y="656.4" font-size="22" fill="#1F271B" text-anchor="start">2.5GbE links</text>
-<rect x="988.0" y="500" width="298.0" height="214" rx="8" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
-<path d="M988.0 550 V508 Q988.0 500 996.0 500 H1278.0 Q1286.0 500 1286.0 508 V550 Z" fill="#145C9E" stroke="#1F271B" stroke-width="3"/>
-<text x="1006.0" y="534.0" font-size="24" font-weight="700" fill="#ffffff" text-anchor="start">Receiver</text>
-<circle cx="1010.0" cy="578.7" r="5" fill="#1F271B"/>
-<text x="1026.0" y="586.0" font-size="22" fill="#1F271B" text-anchor="start">Intel SDM devkit</text>
-<circle cx="1010.0" cy="613.9" r="5" fill="#1F271B"/>
-<text x="1026.0" y="621.2" font-size="22" fill="#1F271B" text-anchor="start">NIC: i225-LMvP</text>
-<rect x="34" y="738" width="1252" height="64" rx="8" fill="#DCC7BE" stroke="#1F271B" stroke-width="3"/>
-<text x="660.0" y="775.4" font-size="22" font-weight="700" fill="#1F271B" text-anchor="middle">Stream: 1280x720, 30 fps, rgb24, UDP port 20000</text>
+<desc id="d">The HDMI output of laptop A goes into the sending device, an Intel NUC with i225 Ethernet at IP 192.168.100.32/24, through an HDMI-to-USB video capture card. The NUC streams the desktop to multicast 239.168.85.20. A 2.5GbE link connects it to a 10GbE switch, and a 2.5GbE link connects the switch to the receiving device, an Intel SDM based PC with i225 Ethernet at IP 192.168.100.30/24. Source: laptop A and an HDMI-to-USB video capture device into the NUC. Sender B: Intel NUC11TNKi5, NIC i225-LM. Network: 10GbE switch, Cat6/7 cables, 2.5GbE links. Receiver: Intel SDM devkit, NIC i225-LMvP. Stream: 1280x720, 30 fps, RGB24, UDP port 20000.</desc>
+<defs>
+<linearGradient id="msBg" x1="0" y1="0" x2="1" y2="1">
+  <stop offset="0" stop-color="#030814"/><stop offset="1" stop-color="#03102C"/></linearGradient>
+<pattern id="msDots" width="22" height="22" patternUnits="userSpaceOnUse">
+  <circle cx="2" cy="2" r="1.1" fill="#FFFFFF" fill-opacity="0.055"/></pattern>
+<linearGradient id="msEdge" x1="0" y1="0" x2="1" y2="0">
+  <stop offset="0" stop-color="#22D3FF"/><stop offset="1" stop-color="#3F8CFF"/></linearGradient>
+<linearGradient id="msHero" x1="0" y1="0" x2="0" y2="1">
+  <stop offset="0" stop-color="#0B3A78"/><stop offset="1" stop-color="#082656"/></linearGradient>
+<linearGradient id="msWarm" x1="0" y1="0" x2="1" y2="0">
+  <stop offset="0" stop-color="#FF8A3D"/><stop offset="1" stop-color="#FFB070"/></linearGradient>
+<filter id="msShadow" x="-10%" y="-15%" width="120%" height="140%">
+  <feDropShadow dx="0" dy="5" stdDeviation="8" flood-color="#000000" flood-opacity="0.5"/></filter>
+<filter id="msGlow" x="-30%" y="-30%" width="160%" height="160%">
+  <feGaussianBlur stdDeviation="3.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<filter id="msSoft"><feGaussianBlur stdDeviation="6"/></filter>
+<marker id="msArrowWarm" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#FF8A3D"/></marker>
+<marker id="msArrowIce" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#9FD8FF"/></marker>
+<marker id="msArrowCyan" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#22D3FF"/></marker>
+<marker id="msArrowGood" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#34E39A"/></marker>
+<marker id="msArrowRed" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#FF5A5F"/></marker>
+</defs>
+<g font-family="'Intel Clear', 'Segoe UI', 'Helvetica Neue', Arial, 'Liberation Sans', sans-serif">
+<rect width="1320" height="880" rx="22" fill="url(#msBg)"/><rect width="1320" height="880" rx="22" fill="url(#msDots)"/><rect x="0.75" y="0.75" width="1318.5" height="878.5" rx="22" fill="none" stroke="#2E5297" stroke-opacity="0.55" stroke-width="1.5"/>
+<rect x="48" y="36" width="60" height="5" rx="2.5" fill="url(#msEdge)"/><text x="48.0" y="83.0" font-size="31" fill="#FFFFFF" text-anchor="start" font-weight="700" >Synchronous playback through an Intel SDM appliance</text><text x="48.0" y="116.0" font-size="21" fill="#8E9BC4" text-anchor="start" >The sending device captures the laptop's HDMI output and streams it to the receiver</text>
+<text x="498.0" y="204.0" font-size="24" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Sending Device</text>
+<rect x="400" y="226" width="196" height="170" rx="16" fill="#0A1A33" fill-opacity="0.9" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/>
+<g fill="none" stroke="#9FD8FF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><rect x="427.0" y="266" width="100.0" height="64.0" rx="6.0"/><rect x="434.0" y="273.0" width="86.0" height="50.0" rx="3.0" fill="#22D3FF" fill-opacity="0.16" stroke-opacity="0.55" stroke-width="1.7999999999999998"/><path d="M477.0 330.0 V346.0 M459.0 348.0 H495.0"/><rect x="539.0" y="264.0" width="30.0" height="86.0" rx="5.0"/><path d="M546.0 278.0 H562.0 M546.0 288.0 H562.0"/><circle cx="554.0" cy="334.0" r="4.5"/></g>
+<text x="1182.0" y="204.0" font-size="24" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Receiving Device</text>
+<rect x="1084" y="226" width="196" height="170" rx="16" fill="#0A1A33" fill-opacity="0.9" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/>
+<g fill="none" stroke="#9FD8FF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><rect x="1111.0" y="266" width="100.0" height="64.0" rx="6.0"/><rect x="1118.0" y="273.0" width="86.0" height="50.0" rx="3.0" fill="#22D3FF" fill-opacity="0.16" stroke-opacity="0.55" stroke-width="1.7999999999999998"/><path d="M1161.0 330.0 V346.0 M1143.0 348.0 H1179.0"/><rect x="1223.0" y="264.0" width="30.0" height="86.0" rx="5.0"/><path d="M1230.0 278.0 H1246.0 M1230.0 288.0 H1246.0"/><circle cx="1238.0" cy="334.0" r="4.5"/></g>
+<text x="498.0" y="434.0" font-size="23" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Intel® NUC</text>
+<text x="498.0" y="464.0" font-size="21" fill="#C7D5F0" text-anchor="middle" >(with i225 ethernet)</text>
+<text x="498.0" y="494.0" font-size="21" fill="#C7D5F0" text-anchor="middle" >IP: 192.168.100.32/24</text>
+<text x="498.0" y="524.0" font-size="21" fill="#C7D5F0" text-anchor="middle" >(B)</text>
+<text x="1182.0" y="434.0" font-size="23" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Intel® SDM based PC</text>
+<text x="1182.0" y="464.0" font-size="21" fill="#C7D5F0" text-anchor="middle" >(with i225 ethernet)</text>
+<text x="1182.0" y="494.0" font-size="21" fill="#C7D5F0" text-anchor="middle" >IP: 192.168.100.30/24</text>
+<rect x="40" y="256" width="170" height="140" rx="16" fill="#0A1A33" fill-opacity="0.9" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/>
+<g fill="none" stroke="#9FD8FF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><rect x="79.4" y="298" width="91.2" height="60.0" rx="6.0"/><rect x="86.6" y="305.2" width="76.8" height="45.6" rx="2.4" fill="#22D3FF" fill-opacity="0.16" stroke-opacity="0.55" stroke-width="1.7999999999999998"/><path d="M72.2 365.2 H177.8 L185.0 377.2 H65.0 Z"/></g>
+<text x="125.0" y="434.0" font-size="23" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Laptop</text>
+<text x="125.0" y="464.0" font-size="21" fill="#C7D5F0" text-anchor="middle" >(A)</text>
+<polyline points="210.0,326.0 400.0,326.0" fill="none" stroke="#3F8CFF" stroke-opacity="0.25" stroke-width="12.8" stroke-linecap="round" stroke-linejoin="round" filter="url(#msSoft)"/><polyline points="210.0,326.0 400.0,326.0" fill="none" stroke="#3F8CFF" stroke-opacity="1.0" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="249.3" y="306.0" width="111.3" height="40" rx="20.0" fill="#0D2250" fill-opacity="0.95" stroke="#3F8CFF" stroke-width="1.6"/><text x="305.0" y="333.6" font-size="21" fill="#E4EEFF" text-anchor="middle" font-weight="700" >HDMI-In</text>
+<text x="305.0" y="376.0" font-size="21" fill="#C7D5F0" text-anchor="middle" >HDMI-to-USB</text>
+<text x="305.0" y="404.0" font-size="21" fill="#C7D5F0" text-anchor="middle" >capture card</text>
+<polyline points="596.0,354.0 784.0,354.0" fill="none" stroke="#3F8CFF" stroke-opacity="0.25" stroke-width="12.8" stroke-linecap="round" stroke-linejoin="round" filter="url(#msSoft)"/><polyline points="596.0,354.0 784.0,354.0" fill="none" stroke="#3F8CFF" stroke-opacity="1.0" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="896.0,354.0 1084.0,354.0" fill="none" stroke="#3F8CFF" stroke-opacity="0.25" stroke-width="12.8" stroke-linecap="round" stroke-linejoin="round" filter="url(#msSoft)"/><polyline points="896.0,354.0 1084.0,354.0" fill="none" stroke="#3F8CFF" stroke-opacity="1.0" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="618.8" y="334.0" width="142.3" height="40" rx="20.0" fill="#0D2250" fill-opacity="0.95" stroke="#3F8CFF" stroke-width="1.6"/><text x="690.0" y="361.6" font-size="21" fill="#E4EEFF" text-anchor="middle" font-weight="700" >2.5GbE link</text>
+<rect x="918.8" y="334.0" width="142.3" height="40" rx="20.0" fill="#0D2250" fill-opacity="0.95" stroke="#3F8CFF" stroke-width="1.6"/><text x="990.0" y="361.6" font-size="21" fill="#E4EEFF" text-anchor="middle" font-weight="700" >2.5GbE link</text>
+<rect x="784.0" y="302.0" width="112" height="104" rx="16" fill="#0D2250" fill-opacity="0.9" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/>
+<g fill="none" stroke="#9FD8FF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M808.0 345.04 H872.0 M861.76 334.8 L872.0 345.04 L861.76 355.28000000000003"/><path d="M872.0 362.96 H808.0 M818.24 352.71999999999997 L808.0 362.96 L818.24 373.2"/></g>
+<text x="840.0" y="442.0" font-size="23" fill="#FFFFFF" text-anchor="middle" font-weight="700" >10GbE Switch</text>
+<polyline points="614.0,276.0 1066.0,276.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="16" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="614.0,276.0 1066.0,276.0" fill="none" stroke="#FF8A3D" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<rect x="682" y="269" width="26" height="14" rx="7.0" fill="#FF8A3D" fill-opacity="0.25" filter="url(#msSoft)"/><rect x="684" y="271" width="22" height="10" rx="5.0" fill="#FF8A3D"/><rect x="690.6" y="274.0" width="8.8" height="4.0" rx="2.0" fill="#FFFFFF" fill-opacity="0.7"/>
+<rect x="812" y="269" width="26" height="14" rx="7.0" fill="#FF8A3D" fill-opacity="0.25" filter="url(#msSoft)"/><rect x="814" y="271" width="22" height="10" rx="5.0" fill="#FF8A3D"/><rect x="820.6" y="274.0" width="8.8" height="4.0" rx="2.0" fill="#FFFFFF" fill-opacity="0.7"/>
+<rect x="942" y="269" width="26" height="14" rx="7.0" fill="#FF8A3D" fill-opacity="0.25" filter="url(#msSoft)"/><rect x="944" y="271" width="22" height="10" rx="5.0" fill="#FF8A3D"/><rect x="950.6" y="274.0" width="8.8" height="4.0" rx="2.0" fill="#FFFFFF" fill-opacity="0.7"/>
+<text x="840.0" y="227.0" font-size="22" fill="#FFE0BD" text-anchor="middle" font-weight="700" >Desktop streaming</text>
+<text x="840.0" y="256.0" font-size="22" fill="#FFE0BD" text-anchor="middle" font-weight="700" >to multicast 239.168.85.20</text>
+<rect x="40.0" y="590" width="295.0" height="190" rx="16" fill="#0A1A33" fill-opacity="0.9" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/><rect x="58.0" y="604" width="30" height="4" rx="2" fill="url(#msEdge)"/><text x="58.0" y="637.0" font-size="25" fill="#FFFFFF" text-anchor="start" font-weight="700" >Source</text><text x="58.0" y="672.0" font-size="21" fill="#C7D5F0" text-anchor="start" >• Laptop (A)</text><text x="58.0" y="699.0" font-size="21" fill="#C7D5F0" text-anchor="start" >• HDMI-to-USB video</text><text x="89.5" y="726.0" font-size="21" fill="#C7D5F0" text-anchor="start" >capture device</text><text x="89.5" y="753.0" font-size="21" fill="#C7D5F0" text-anchor="start" >into the NUC</text>
+<rect x="355.0" y="590" width="295.0" height="190" rx="16" fill="#0A1A33" fill-opacity="0.9" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/><rect x="373.0" y="604" width="30" height="4" rx="2" fill="url(#msEdge)"/><text x="373.0" y="637.0" font-size="25" fill="#FFFFFF" text-anchor="start" font-weight="700" >Sender (B)</text><text x="373.0" y="672.0" font-size="21" fill="#C7D5F0" text-anchor="start" >• Intel NUC11TNKi5</text><text x="373.0" y="699.0" font-size="21" fill="#C7D5F0" text-anchor="start" >• NIC: i225-LM</text>
+<rect x="670.0" y="590" width="295.0" height="190" rx="16" fill="#0D2250" fill-opacity="0.9" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/><rect x="688.0" y="604" width="30" height="4" rx="2" fill="url(#msEdge)"/><text x="688.0" y="637.0" font-size="25" fill="#FFFFFF" text-anchor="start" font-weight="700" >Network</text><text x="688.0" y="672.0" font-size="21" fill="#C7D5F0" text-anchor="start" >• 10GbE switch</text><text x="688.0" y="699.0" font-size="21" fill="#C7D5F0" text-anchor="start" >• Cat6/7 cables</text><text x="688.0" y="726.0" font-size="21" fill="#C7D5F0" text-anchor="start" >• 2.5GbE links</text>
+<rect x="985.0" y="590" width="295.0" height="190" rx="16" fill="#0A1A33" fill-opacity="0.9" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/><rect x="1003.0" y="604" width="30" height="4" rx="2" fill="url(#msEdge)"/><text x="1003.0" y="637.0" font-size="25" fill="#FFFFFF" text-anchor="start" font-weight="700" >Receiver</text><text x="1003.0" y="672.0" font-size="21" fill="#C7D5F0" text-anchor="start" >• Intel SDM devkit</text><text x="1003.0" y="699.0" font-size="21" fill="#C7D5F0" text-anchor="start" >• NIC: i225-LMvP</text>
+<rect x="40" y="800" width="1240" height="56" rx="16" fill="#0A1A33" fill-opacity="0.9" stroke="#FF8A3D" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/>
+<text x="660.0" y="836.3" font-size="23" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Stream: 1280x720, 30 fps, RGB24, UDP port 20000</text>
 </g>
 </svg>
