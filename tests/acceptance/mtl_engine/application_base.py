@@ -17,12 +17,14 @@ from .integrity import min_expected_frames
 from .integrity_session import NO_INTEGRITY, IntegrityIntent
 from .pcap_compliance import CAPTURE_SETTLE_TIME, NO_COMPLIANCE, CaptureIntent
 
-# Seconds of a fast metadata run with a capture: the settle time, then 10 s or
-# more of capture, as ST 2110-41 §7 averages Rnominal over 10 s.
-FMD_CAPTURE_TEST_TIME = 30
-
 # Seconds a wall-clock run waits for a bounded spec after it stops the others.
 BOUNDED_WALL_CLOCK_WAIT_S = 60
+# Seconds of a fast metadata capture: the capture of a case (ST 2110-41 §7
+# averages Rnominal over 10 s, and the stream starts a little after the
+# capture), the shortest one, and its end before the run.
+FMD_CAPTURE_TIME = 13
+FMD_MIN_CAPTURE_TIME = 10
+FMD_CAPTURE_MARGIN = 5
 
 logger = logging.getLogger(__name__)
 
@@ -304,10 +306,21 @@ class Application(ABC):
         # Only an st30p session's params describe its audio: every other session
         # still carries the UNIVERSAL_PARAMS audio defaults.
         audio = self.params if self.params.get("session_type") == "st30p" else {}
+        settle_time = self.params.get("capture_settle_time", CAPTURE_SETTLE_TIME)
+        capture_time = self.params.get("test_time", 30)
+        fast_metadata_streams = self._fast_metadata_streams()
+        if fast_metadata_streams:
+            # K1 counts the tail gap to the stop of the capture, so the capture
+            # ends while TX still sends, before the run ends, but holds the
+            # 10 s that the packet rate of ST 2110-41 §7 needs.
+            capture_time = max(
+                FMD_MIN_CAPTURE_TIME,
+                capture_time - settle_time - self._fmd_capture_margin(),
+            )
         return CaptureIntent(
             dst_ips=self._resolve_capture_dst_ips(),
-            capture_time=self.params.get("test_time", 30),
-            settle_time=self.params.get("capture_settle_time", CAPTURE_SETTLE_TIME),
+            capture_time=capture_time,
+            settle_time=settle_time,
             ptp_wait=ptp_wait,
             packing=self.params.get("packing"),
             pacing=self.params.get("pacing"),
@@ -319,14 +332,25 @@ class Application(ABC):
             audio_channels=audio.get("audio_channels"),
             audio_sampling=audio.get("audio_sampling"),
             audio_ptime=audio.get("audio_ptime"),
-            fast_metadata_streams=self._fast_metadata_streams(),
+            fast_metadata_streams=fast_metadata_streams,
         )
 
-    def fmd_test_time(self, test_time: int, compliance=NO_COMPLIANCE) -> int:
-        """The test_time of a fast metadata run, long enough for its capture."""
+    def _fmd_capture_margin(self) -> int:
+        """Seconds from the end of a fast metadata capture to the end of the run."""
+        return FMD_CAPTURE_MARGIN
+
+    def fmd_test_time(
+        self,
+        test_time: int,
+        compliance=NO_COMPLIANCE,
+        settle_time: int = CAPTURE_SETTLE_TIME,
+    ) -> int:
+        """The test_time of a fast metadata run: with a capture, *settle_time*
+        (the capture_settle_time of the run), FMD_CAPTURE_TIME and the margin."""
         if not compliance.enabled:
             return test_time
-        return max(test_time, FMD_CAPTURE_TEST_TIME)
+        margin = self._fmd_capture_margin()
+        return max(test_time, settle_time + FMD_CAPTURE_TIME + margin)
 
     def create_fast_metadata_command(
         self, test_time: int, compliance=NO_COMPLIANCE, **params
@@ -334,7 +358,8 @@ class Application(ABC):
         """create_command() of one st40p fast metadata session, multicast at
         p59 with payload type 115 unless *params* set them. Returns the
         test_time of the run: give it to execute_test()."""
-        test_time = self.fmd_test_time(test_time, compliance)
+        settle_time = params.get("capture_settle_time", CAPTURE_SETTLE_TIME)
+        test_time = self.fmd_test_time(test_time, compliance, settle_time)
         params.setdefault("test_mode", "multicast")
         params.setdefault("framerate", "p59")
         params.setdefault("payload_type", 115)

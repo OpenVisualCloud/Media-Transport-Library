@@ -325,8 +325,34 @@ def test_fast_metadata_command_of_a_run_with_a_capture():
     app = RxTxApp(app_path="/unused")
     nic = ["0000:00:01.0", "0000:00:01.1"]
     assert app.create_fast_metadata_command(10, NO_COMPLIANCE, nic_port_list=nic) == 10
-    # The settle time of 12 s and 10 s of capture for §7, and more.
+    # The settle time of 12 s, 13 s of capture and its end 5 s before the run.
     assert app.create_fast_metadata_command(10, _Capture(), nic_port_list=nic) == 30
     session = app.config["tx_sessions"][0]["st40p"][0]
     assert session["fast_metadata"] and session["payload_type"] == 115
     assert session["fps"] == "p59" and app.params["test_mode"] == "multicast"
+
+
+@pytest.mark.parametrize("test_time, capture_time", [(30, 13), (60, 43), (20, 10)])
+def test_fast_metadata_capture_ends_before_the_run(test_time, capture_time):
+    # The capture starts after the settle time of 12 s. It ends 5 s before the
+    # run, so the stream lasts to the end of the capture and a streamer RX
+    # never sees the TX stop, but it holds the 10 s that §7 needs.
+    app = _fmd_run("", 0)
+    app.params["test_time"] = test_time
+    assert app.capture_intent().capture_time == capture_time
+
+
+@pytest.mark.parametrize(
+    "rx, test_time, capture_time", [(None, 35, 13), ("rxtxapp", 35, 13)]
+)
+def test_gstreamer_capture_ends_10_s_before_the_run(rx, test_time, capture_time):
+    # SDBQ-4575: mtl_st40p_rx cannot stop while it waits for a frame, so its
+    # TX still sends when the run stops it. An RxTxApp RX starts 5 s before
+    # the TX, and the capture after the TX, so it needs the 5 s too.
+    app = _streamer(
+        "gstreamer", **FMD_PARAMS, rx_application=rx, tx_application=rx and "gstreamer"
+    )
+    app.params["test_time"] = test_time
+    assert app.capture_intent().capture_time == capture_time
+    assert app.fmd_test_time(10, _Capture()) == 35
+    assert app.fmd_test_time(10, _Capture(), settle_time=20) == 43
