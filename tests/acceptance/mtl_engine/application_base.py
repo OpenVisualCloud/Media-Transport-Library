@@ -46,7 +46,8 @@ _PACING_LOG_NAMES = {
     "be": "be",
     "tsc_narrow": "tsc_narrow",
 }
-_SESSION_PACING_RE = re.compile(r"tv_attach\((\d+)\),.*?pacing way:\s*(\S+)")
+# The name ends at a comma: tv_attach logs "pacing way: tsc, bulk 16".
+_SESSION_PACING_RE = re.compile(r"tv_attach\((\d+)\),.*?pacing way:\s*([^,\s]+)")
 _PACING_DOWNGRADE_MARKERS = (
     "fallback to tsc as rl fail",
     "fallback to tsc as rl init fail",
