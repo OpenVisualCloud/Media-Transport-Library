@@ -160,22 +160,9 @@ begin
   end;
 end;
 
-// The root folder of a mounted EWDK, or ''.
-function EwdkRoot(): String;
-var
-  I: Integer;
-begin
-  Result := '';
-  for I := Ord('C') to Ord('Z') do
-    if FileExists(Chr(I) + ':\BuildEnv\SetupBuildEnv.cmd') then begin
-      Result := Chr(I) + ':\';
-      Exit;
-    end;
-end;
-
 function EwdkFound(): Boolean;
 begin
-  Result := (ExpandConstant('{param:EWDK|}') <> '') or (EwdkRoot() <> '') or (EwdkIso() <> '');
+  Result := (ExpandConstant('{param:EWDK|}') <> '') or (EwdkIso() <> '');
 end;
 
 // An ivshmem-plain device (1af4:1110) that Windows knows.
@@ -238,7 +225,7 @@ begin
         'and Windows loads them only with Secure Boot off. Setup goes on. Then turn off Secure ' +
         'Boot in the firmware, and run windows_setup.ps1 apply again.', mbInformation, MB_OK, IDOK);
     if not EwdkFound() then
-      SuppressibleMsgBox('No EWDK found (mounted, or an EWDK ISO in Downloads), so setup does not ' +
+      SuppressibleMsgBox('No EWDK ISO found in Downloads, so setup does not ' +
         'install the NetUIO and virt2phys drivers. Put the EWDK ISO in Downloads, then open ' +
         'Start > MTL > MTL install drivers.', mbInformation, MB_OK, IDOK);
   end;
