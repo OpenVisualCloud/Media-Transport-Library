@@ -668,6 +668,61 @@ def rtp_timestamps(
     return found
 
 
+RtpTimes = list[list[int]]  # [capture ns, RTP timestamp], as rtp_timestamps() gives
+VIDEO_FRAME_TICKS = 1502  # the longer frame period of 59.94 Hz at 90 kHz
+
+
+def lip_sync_errors(
+    fmd: RtpTimes,
+    anc: RtpTimes,
+    video: RtpTimes,
+    audio: RtpTimes,
+    audio_rate: int = 48000,
+    audio_packet_ticks: int = 48,
+) -> tuple[list[str], set[int]]:
+    """Why the 90 kHz fast metadata, ANC and video and the audio of one capture
+    do not carry one time for each instant; and the video offsets in ticks.
+
+    - Each fast metadata packet has the RTP time of an ANC packet.
+    - The nearest video frame is at one offset from each (to the 1 tick of
+      the truncation of ST 2110-10:2022 §7.6.1 (p11)), at most one frame
+      period away (§7.6.3 (p11)).
+    - An audio packet (*audio_packet_ticks* of *audio_rate*) holds the sample
+      of the instant.
+
+    A fast metadata packet less than 1 ms after the first audio packet of the
+    capture is left out: the audio packet of its instant can leave 0-1 ms
+    before it, before the capture started.
+    """
+    errors: list[str] = []
+    if not audio or not video:
+        return ["the capture holds no audio or no video packet"], set()
+    start = audio[0][0] + 1_000_000
+    checked = [(t, ts) for t, ts in fmd if t >= start]
+    if len(checked) < 2:
+        return [f"{len(checked)} fast metadata packets after the first audio"], set()
+    anc_ts = {ts for _, ts in anc}
+    video_ts = [ts for _, ts in video]
+    audio_ts = [ts for _, ts in audio]
+    offsets = set()
+    for cap_ns, t90 in checked:
+        if t90 not in anc_ts:
+            errors.append(f"fast metadata RTP time {t90} is no ANC RTP time")
+        # The signed 32-bit difference to the nearest video frame.
+        offsets.add(min(((v - t90 + 2**31) % 2**32 - 2**31 for v in video_ts), key=abs))
+        # The instant: the 90 kHz time, with its 32-bit wraps from the capture time.
+        wraps = round((cap_ns * 90000 // NS - t90) / 2**32)
+        t_audio = (wraps * 2**32 + t90) * audio_rate // 90000 % 2**32
+        if not any((t_audio - a) % 2**32 < audio_packet_ticks for a in audio_ts):
+            errors.append(
+                f"no audio packet holds {audio_rate // 1000} kHz time {t_audio} of "
+                f"RTP time {t90}"
+            )
+    if max(offsets) - min(offsets) > 1 or max(map(abs, offsets)) > VIDEO_FRAME_TICKS:
+        errors.append(f"the video is {sorted(offsets)} ticks from the fast metadata")
+    return errors, offsets
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     """The command line.  Exit 0 when each stream passes, 1 when not."""
     ap = argparse.ArgumentParser(
