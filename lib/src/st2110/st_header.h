@@ -1232,6 +1232,9 @@ struct st_tx_ancillary_session_pacing {
   long double tsc_time_cursor; /* in ns, tsc time cursor for packet pacing */
   /* ptp time may onward */
   uint32_t max_onward_epochs;
+  uint32_t keep_alive_epochs;         /* the most epochs from one pkt to the next */
+  uint32_t keep_alive_rtp_time_stamp; /* of the next keep-alive */
+  uint64_t keep_alive_tsc;            /* target of the next keep-alive, 0 before a plan */
 };
 
 struct st_tx_ancillary_session_impl {

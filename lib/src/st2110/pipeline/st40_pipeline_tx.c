@@ -326,6 +326,8 @@ static int tx_st40p_create_transport(struct mtl_main_impl* impl, struct st40p_tx
     ops_tx.flags |= ST40_TX_FLAG_SPLIT_ANC_BY_PKT;
   if (ops->flags & ST40P_TX_FLAG_FAST_METADATA)
     ops_tx.flags |= ST40_TX_FLAG_FAST_METADATA;
+  if (ops->flags & ST40P_TX_FLAG_FMD_KEEP_ALIVE)
+    ops_tx.flags |= ST40_TX_FLAG_FMD_KEEP_ALIVE;
   ops_tx.fmd_dit = ops->fmd_dit;
   ops_tx.fmd_k_bit = ops->fmd_k_bit;
   if (ops->notify_frame_late) ops_tx.notify_frame_late = tx_st40p_notify_frame_late;

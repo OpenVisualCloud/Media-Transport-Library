@@ -132,6 +132,12 @@ uint64_t ut_txa_stat_interlace_second(const ut_txa_ctx* ctx);
 /* tx_ancillary_ops_check() on otherwise valid single-port frame-level ops. */
 int ut_txa_ops_check(uint32_t flags, uint32_t fmd_dit, uint8_t fmd_k_bit,
                      uint8_t payload_type);
+/* tx_ancillary_ops_check() on otherwise valid single-port RTP level ops. */
+int ut_txa_ops_check_rtp_level(uint32_t flags);
+void ut_txa_set_keep_alive(ut_txa_ctx* ctx, bool enable);
+/* The pacing epoch of the mock PTP time, as attach and tasklet start set it. */
+void ut_txa_reset_pacing_epoch(ut_txa_ctx* ctx);
+uint64_t ut_txa_stat_fmd_keep_alive(const ut_txa_ctx* ctx);
 /* get_next_frame hands out `tfmt`/`timestamp` from its next call on. */
 void ut_txa_set_app_timestamp(ut_txa_ctx* ctx, enum st10_timestamp_fmt tfmt,
                               uint64_t timestamp);

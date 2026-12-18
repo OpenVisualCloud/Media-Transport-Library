@@ -147,12 +147,17 @@ enum st40p_tx_flag {
    * Send SMPTE ST 2110-41 fast metadata instead of RFC 8331 ANC, see
    * ST40_TX_FLAG_FAST_METADATA. Each frame is one data item: its contents in
    * udw_buff_addr, its size in udw_buffer_fill (at most ST40_FMD_MAX_ITEM_BYTES and at
-   * most max_udw_buff_size, else st40p_tx_put_frame fails; the lib zero-pads it to a word);
-   * meta/meta_num are ignored. The Data Item Type and K-bit come from
+   * most max_udw_buff_size, else st40p_tx_put_frame fails; the lib zero-pads it to a
+   * word); meta/meta_num are ignored. The Data Item Type and K-bit come from
    * fmd_dit/fmd_k_bit of struct st40p_tx_ops.
    * Not compatible with ST40P_TX_FLAG_SPLIT_ANC_BY_PKT.
    */
   ST40P_TX_FLAG_FAST_METADATA = (MTL_BIT32(11)),
+  /**
+   * Send a zero-item packet when no frame is ready, see ST40_TX_FLAG_FMD_KEEP_ALIVE.
+   * Only with ST40P_TX_FLAG_FAST_METADATA.
+   */
+  ST40P_TX_FLAG_FMD_KEEP_ALIVE = (MTL_BIT32(12)),
   /** Enable the st40p_tx_get_frame block behavior to wait until a frame becomes
    available or timeout(default: 1s, use st40p_tx_set_block_timeout to customize)*/
   ST40P_TX_FLAG_BLOCK_GET = (MTL_BIT32(15)),

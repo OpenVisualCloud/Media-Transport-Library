@@ -574,11 +574,11 @@ void ut_txa_free_mbuf(struct rte_mbuf* m) {
 }
 
 int ut_txa_build_packet(ut_txa_ctx* ctx, struct rte_mbuf* pkt) {
-  return tx_ancillary_pkt_build(&ctx->session, pkt);
+  return tx_ancillary_pkt_build(&ctx->session, pkt, false);
 }
 
 int ut_txa_build_rtp_packet(ut_txa_ctx* ctx, struct rte_mbuf* pkt) {
-  return tx_ancillary_pkt_build_payload(&ctx->session, pkt);
+  return tx_ancillary_pkt_build_payload(&ctx->session, pkt, false);
 }
 
 uint8_t* ut_txa_pkt_data(struct rte_mbuf* pkt) {
@@ -661,6 +661,35 @@ int ut_txa_ops_check(uint32_t flags, uint32_t fmd_dit, uint8_t fmd_k_bit,
   ops.fmd_k_bit = fmd_k_bit;
   ops.payload_type = payload_type;
   return tx_ancillary_ops_check(&ops);
+}
+
+int ut_txa_ops_check_rtp_level(uint32_t flags) {
+  struct st40_tx_ops ops;
+  static const uint8_t dip[MTL_IP_ADDR_LEN] = {239, 1, 1, 1};
+
+  memset(&ops, 0, sizeof(ops));
+  ops.num_port = 1;
+  memcpy(ops.dip_addr[MTL_SESSION_PORT_P], dip, sizeof(dip));
+  ops.type = ST40_TYPE_RTP_LEVEL;
+  ops.rtp_ring_size = 32;
+  ops.notify_rtp_done = ut_txa_notify_rtp_done;
+  ops.flags = flags;
+  return tx_ancillary_ops_check(&ops);
+}
+
+void ut_txa_set_keep_alive(ut_txa_ctx* ctx, bool enable) {
+  if (enable)
+    ctx->session.ops.flags |= ST40_TX_FLAG_FMD_KEEP_ALIVE;
+  else
+    ctx->session.ops.flags &= ~ST40_TX_FLAG_FMD_KEEP_ALIVE;
+}
+
+void ut_txa_reset_pacing_epoch(ut_txa_ctx* ctx) {
+  tx_ancillary_session_reset_pacing_epoch(&ctx->impl, &ctx->session);
+}
+
+uint64_t ut_txa_stat_fmd_keep_alive(const ut_txa_ctx* ctx) {
+  return ctx->session.port_user_stats.stat_fmd_keep_alive;
 }
 
 /* ── session and transmitter over modeled NIC rings ───────────────────── */

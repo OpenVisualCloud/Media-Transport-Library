@@ -42,6 +42,7 @@ struct St40RxScenario {
   bool interlaced = false;
   bool dedicate_tx_queue = false;
   bool fmd_trailing_gap = false;
+  bool fmd_keep_alive = false;
 };
 
 } /* namespace */
@@ -391,6 +392,11 @@ static void rx_handle_fmd(tests_context* s, struct st40_fmd_rtp_hdr* rtp, uint16
   size_t expect_len = s->frame_size ? sizeof(hdr) + padded_size : sizeof(hdr.base);
 
   rx_fmd_track(s, &rtp->base);
+  if (s->st40_fmd_keep_alive && len == sizeof(hdr.base) &&
+      rx_fmd_rtp_hdr_ok(&rtp->base, len)) {
+    s->rx_keep_alive++;
+    return;
+  }
   bool valid = rx_fmd_rtp_hdr_ok(&rtp->base, len) && len == expect_len;
   if (valid && s->frame_size) {
     memcpy(&hdr, rtp, sizeof(hdr));
@@ -715,6 +721,12 @@ static void st40_fmd_expect_stats(tests_context* rx, st40_tx_handle tx_handle,
     EXPECT_LT(rx->max_rx_gap, ST40_TEST_FMD_MAX_GAP_NS);
   ASSERT_GE(st40_tx_get_session_stats(tx_handle, &tx_stats), 0);
   ASSERT_GE(st40_rx_get_session_stats(rx_handle, &rx_stats), 0);
+  if (rx->st40_fmd_keep_alive) {
+    EXPECT_GT(rx->rx_keep_alive, 0u);
+    EXPECT_LE(rx->rx_keep_alive, tx_stats.stat_fmd_keep_alive);
+  } else {
+    EXPECT_EQ(tx_stats.stat_fmd_keep_alive, 0u);
+  }
   EXPECT_GT(tx_stats.common.port[MTL_SESSION_PORT_P].packets, 0u);
   EXPECT_GT(rx_stats.common.port[MTL_SESSION_PORT_P].packets, 0u);
   EXPECT_EQ(rx_stats.common.stat_pkts_wrong_pt_dropped, 0u);
@@ -972,6 +984,7 @@ static void st40_rx_fps_test(const St40RxScenario& s) {
     }
     if (s.dedicate_tx_queue) ops_tx.flags |= ST40_TX_FLAG_DEDICATE_QUEUE;
     if (spec.fmd) ops_tx.payload_type = 0; /* RX filters on lib default for FMD */
+    if (spec.fmd && s.fmd_keep_alive) ops_tx.flags |= ST40_TX_FLAG_FMD_KEEP_ALIVE;
 
     tx_handles.emplace_back(st40_tx_create(m_handle, &ops_tx));
     ASSERT_TRUE(tx_handles[i]);
@@ -1000,6 +1013,7 @@ static void st40_rx_fps_test(const St40RxScenario& s) {
     rx_ctxs.push_back(mtl_test::make_context(ctx, i, 3, s.check_sha));
     raw_rx.push_back(rx_ctxs.back().get());
     raw_rx[i]->st40_fmd = spec.fmd;
+    raw_rx[i]->st40_fmd_keep_alive = spec.fmd && s.fmd_keep_alive;
 
     struct st40_rx_ops ops_rx;
     st40_rx_loopback_ops_init(raw_rx[i], &ops_rx, static_cast<uint16_t>(30000 + i * 2),
@@ -1065,7 +1079,7 @@ static void st40_rx_fps_test(const St40RxScenario& s) {
     EXPECT_EQ(mtl_test::relaxed_load(&raw_rx[i]->rx_meta_fail_cnt), 0);
     if (raw_rx[i]->st40_fmd) {
       st40_fmd_expect_stats(raw_rx[i], tx_handles[i].get(), rx_handles[i].get(),
-                            stop_time, s.fmd_trailing_gap);
+                            stop_time, s.fmd_trailing_gap && !s.fmd_keep_alive);
     }
     if (s.check_sha) {
       EXPECT_GT(mtl_test::sha_checked_frames(raw_rx[i]), 0);
@@ -1214,6 +1228,19 @@ TEST(St40_rx, fmd_trailing_gap) {
   St40RxScenario s;
   s.sessions = {{ST40_TYPE_FRAME_LEVEL, ST_FPS_P59_94, true, 241}};
   s.fmd_trailing_gap = true;
+  st40_rx_fps_test(s);
+}
+/* ST 2110-41 §5.1 with FMD_KEEP_ALIVE: the same 600 ms leaves no gap of 500 ms */
+MTL_MARK(St40_rx, fmd_keep_alive_fills_trailing_gap, "st40_tx,st40_rx", "ST40_FMD",
+         "integrity,fps,timing,stats",
+         "Loop back a frame 59.94 fps FMD session (241B) with keep-alive, give no frame "
+         "for the last 600 ms, and verify that zero-item packets keep each RX gap below "
+         "500 ms.");
+TEST(St40_rx, fmd_keep_alive_fills_trailing_gap) {
+  St40RxScenario s;
+  s.sessions = {{ST40_TYPE_FRAME_LEVEL, ST_FPS_P59_94, true, 241}};
+  s.fmd_trailing_gap = true;
+  s.fmd_keep_alive = true;
   st40_rx_fps_test(s);
 }
 

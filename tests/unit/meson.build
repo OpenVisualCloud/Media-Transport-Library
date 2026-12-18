@@ -108,6 +108,7 @@ unit_sources = [
   'session/st40_tx/pool_stall_test.cpp',
   'session/st40_tx/rtp_gate_snap_test.cpp',
   'session/st40_tx/fmd_build_packet_test.cpp',
+  'session/st40_tx/fmd_keep_alive_test.cpp',
   'session/st40_tx/redundant_alloc_test.cpp',
   'session/st40_tx/packet_paths_test.cpp',
   'session/st30_harness.c',

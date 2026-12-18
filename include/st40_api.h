@@ -88,7 +88,9 @@ typedef struct st_rx_ancillary_session_handle_impl* st40_rx_handle;
  * frame with marker 0, with the Data Item Type and K-bit taken from fmd_dit/fmd_k_bit. A
  * larger item is not sent; the frame is handed back through notify_frame_done. An
  * empty frame (data_size 0) is sent as a zero-item packet, the RTP header alone.
- * ST 2110-41 requires a packet at least every 500 ms, so keep frames flowing.
+ * ST 2110-41 §5.1 requires a packet at least every 500 ms: without
+ * ST40_TX_FLAG_FMD_KEEP_ALIVE, a stream whose app gives no frame for 500 ms does not
+ * conform.
  * For ST40_TYPE_RTP_LEVEL, the app builds struct st40_fmd_rtp_hdr packets in
  * network order and the lib sends them as built: it only rewrites the RTP
  * timestamp, with no byte swap and no F-bit handling. The app must build them
@@ -97,9 +99,22 @@ typedef struct st_rx_ancillary_session_handle_impl* st40_rx_handle;
  * breaks the ST 2110-41 network compatibility model at frame rates.
  * st40_tx_put_mbuf caps a packet at MTL_PKT_MAX_RTP_BYTES (1352), so an RTP level
  * data item is at most 1336 bytes, not the 1436 of frame level.
+ * At the RTP level the app also sends a packet at least every 500 ms (ST 2110-41 §5.1):
+ * ST40_TX_FLAG_FMD_KEEP_ALIVE is for the frame level only.
  * Not compatible with ST40_TX_FLAG_SPLIT_ANC_BY_PKT.
  */
 #define ST40_TX_FLAG_FAST_METADATA (MTL_BIT32(9))
+/**
+ * Flag bit in flags of struct st40_tx_ops.
+ * Only with ST40_TX_FLAG_FAST_METADATA at ST40_TYPE_FRAME_LEVEL. When no frame packet
+ * goes out, the session sends a keep-alive: a zero-item packet (the RTP header alone,
+ * marker 0, the next seq, the RTP timestamp of its epoch) at the start of an epoch, less
+ * than 400 ms after the last packet. ST 2110-41 asks for a packet at least every 500 ms.
+ * A keep-alive does not change the time of a frame, also when the frame waits for a
+ * USER_PACING time. stat_fmd_keep_alive of struct st40_tx_user_stats counts the
+ * keep-alives.
+ */
+#define ST40_TX_FLAG_FMD_KEEP_ALIVE (MTL_BIT32(10))
 
 /** Largest fast metadata item: UDP limit 1460 of ST 2110-10 - UDP 8 - RTP 12 - item 4 */
 #define ST40_FMD_MAX_ITEM_BYTES (1436)
@@ -663,6 +678,8 @@ struct st40_tx_user_stats {
   struct st_tx_user_stats common;
   uint64_t stat_interlace_first_field;
   uint64_t stat_interlace_second_field;
+  /** zero-item packets that ST40_TX_FLAG_FMD_KEEP_ALIVE sent */
+  uint64_t stat_fmd_keep_alive;
 };
 
 /**

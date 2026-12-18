@@ -334,6 +334,18 @@ TEST_F(St40PipelineFmdTxTest, CreateTransportPassesFlagAndItemHeader) {
   EXPECT_EQ(created.fmd_k_bit, 1);
 }
 
+TEST_F(St40PipelineFmdTxTest, CreateTransportPassesKeepAliveFlag) {
+  struct st40p_tx_ops ops;
+  struct st40_tx_ops created;
+  memset(&ops, 0, sizeof(ops));
+  ops.flags = ST40P_TX_FLAG_FAST_METADATA | ST40P_TX_FLAG_FMD_KEEP_ALIVE;
+  ops.framebuff_cnt = ut40p_tx_framebuff_cnt(ctx_);
+
+  ut40p_tx_transport_ops_of(ctx_, &ops, &created);
+
+  EXPECT_TRUE(created.flags & ST40_TX_FLAG_FMD_KEEP_ALIVE);
+}
+
 /* meta[] does not exist on the wire in this mode, so its count must not fail put. */
 TEST_F(St40PipelineFmdTxTest, PutFrameIgnoresMetaNum) {
   ut40p_tx_ctx_set_flags(ctx_, ST40P_TX_FLAG_FAST_METADATA);
