@@ -388,6 +388,7 @@ base_build:
 windows_build:
   - .github/path_filters.yml
   - .github/workflows/windows_build.yml
+  - 'windows/scripts/**'
   - Taskfile.yml
   - versions.env
   - 'patches/dpdk/**'
