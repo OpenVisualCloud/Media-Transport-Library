@@ -384,13 +384,21 @@ def check_rx_output(
     # framerate-tolerance gate passes (ST_APP_EXPECT_NEAR within 5%). The token
     # appears between the parenthesized session index and `fps F`.
     success_token = "OK"
-    rx_session = config["rx_sessions"][0][session_type][0]
-    fast_metadata = session_type == "st40p" and rx_session.get("fast_metadata")
+    # One flag for each RX session, by its index: each replica of each entry of
+    # the type, in order (app_rx_st40p_result(N) of RxTxApp).
+    fast_metadata = [
+        session_type == "st40p" and bool(rx_session.get("fast_metadata"))
+        for rx_session in config["rx_sessions"][0][session_type]
+        for _ in range(rx_session["replicas"])
+    ]
     fault = ""
 
     for line in output:
         if pattern.search(line) and success_token in line:
-            line_fault = _fast_metadata_rx_fault(line) if fast_metadata else ""
+            index = re.search(r"_result\((\d+)\)", line)
+            n = int(index.group(1)) if index else 0
+            fmd = n < len(fast_metadata) and fast_metadata[n]
+            line_fault = _fast_metadata_rx_fault(line) if fmd else ""
             if line_fault:
                 fault = line_fault
                 logger.info(f"RX {session_type} result is not OK, {fault}: {line}")
@@ -398,7 +406,7 @@ def check_rx_output(
             ok_cnt += 1
             logger.info(f"Found RX {session_type} OK result: {line}")
 
-    replicas = rx_session["replicas"]
+    replicas = len(fast_metadata)
 
     logger.info(f"RX {session_type} check: {ok_cnt}/{replicas} OK results found")
 
@@ -1374,6 +1382,20 @@ class RxTxApp(Application):
             # the parser does not run on an RTP-level RX session
             if session.get("type") != "rtp"
         )
+
+    def rx_frames_received(self, session_type: str) -> list[int]:
+        """The frame count of each OK RX result of *session_type*, by index.
+
+        RxTxApp logs ``app_rx_<type>_result(N), OK, fps F, C frames received``.
+        """
+        return [
+            int(count)
+            for count in re.findall(
+                rf"app_rx_{session_type}_result\(\d+\), OK, fps [\d.]+, "
+                r"(\d+) frames received",
+                self.last_output or "",
+            )
+        ]
 
     def tx_user_pacing_applied(self) -> bool:
         """RxTxApp logs ``app_tx_video_init(N), user_pacing on`` when the legacy

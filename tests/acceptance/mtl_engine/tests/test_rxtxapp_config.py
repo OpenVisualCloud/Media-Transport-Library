@@ -232,3 +232,53 @@ def test_rxtxapp_stdout_is_line_buffered():
     # then splits a result line in two at a 4 KiB flush.
     app = _fmd_run("", 0)
     assert app.command.startswith("stdbuf -oL /unused/RxTxApp --config_file ")
+
+
+def _multi_run(output: str) -> RxTxApp:
+    """One RxTxApp run: 2 fast metadata st40p sessions, one with 2 replicas,
+    and one RFC 8331 st40p session."""
+    if not ip_pools.tx:
+        ip_pools.init(1)
+    app = RxTxApp(app_path="/unused")
+    fmd = dict(session_type="st40p", fast_metadata=True, input_file=PAYLOAD)
+    app.create_command(
+        nic_port_list=["0000:00:01.0", "0000:00:01.1"],
+        test_mode="multicast",
+        sessions=[
+            {**fmd, "port": 41000},
+            {**fmd, "port": 41100, "replicas": 2},
+            {"session_type": "st40p", "input_file": PAYLOAD, "port": 42000},
+        ],
+    )
+    app.last_output, app.last_return_code = output, 0
+    return app
+
+
+ANC_RX_OK = "app_rx_st40p_result(3), OK, fps 59.94, 1797 frames received, seq_discont 0"
+
+
+def _fmd_ok(index: int) -> str:
+    return FMD_RX_OK.replace("result(0)", f"result({index})")
+
+
+def test_rx_check_counts_each_session_of_a_type_by_its_index():
+    lines = [_fmd_ok(0), _fmd_ok(1), _fmd_ok(2), ANC_RX_OK]
+    assert _multi_run("\n".join(lines)).validate_results(fail_on_error=False)
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [_fmd_ok(0), _fmd_ok(1), ANC_RX_OK],
+        [_fmd_ok(0), _fmd_ok(1), ANC_RX_OK.replace("(3)", "(2)"), ANC_RX_OK],
+    ],
+    ids=["one_replica_missing", "fmd_session_without_the_fmd_check"],
+)
+def test_rx_check_needs_each_session_and_the_check_of_its_kind(lines):
+    with pytest.raises(AssertionError):
+        _multi_run("\n".join(lines)).validate_results(fail_on_error=False)
+
+
+def test_rx_frames_received_reads_each_ok_result():
+    app = _multi_run("\n".join([_fmd_ok(0), FMD_RX_OK.replace(", OK,", ", FAILED,")]))
+    assert app.rx_frames_received("st40p") == [1797]
