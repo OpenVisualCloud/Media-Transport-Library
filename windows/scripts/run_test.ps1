@@ -109,10 +109,12 @@ if ($Detach) {
     exit 0
 }
 
-# The PCI addresses of the NetUIO ports that work, in order.
+# The PCI addresses of the NetUIO ports that work, in order. NetUIO also drives
+# the DSA devices of install_drivers.ps1, which are not ports.
 function Get-NetuioPorts {
+    $dsa = '^PCI\\VEN_8086&DEV_(0B25|11FB|1212)&'
     $list = foreach ($d in Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue) {
-        if ($d.InstanceId -notlike 'PCI\*' -or $d.Status -ne 'OK') { continue }
+        if ($d.InstanceId -notlike 'PCI\*' -or $d.Status -ne 'OK' -or $d.InstanceId -match $dsa) { continue }
         $key = "HKLM:\SYSTEM\CurrentControlSet\Enum\$($d.InstanceId)"
         if ((Get-ItemProperty -Path $key -Name Service -ErrorAction SilentlyContinue).Service -ne 'netuio') { continue }
         $bus = (Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName DEVPKEY_Device_BusNumber).Data
