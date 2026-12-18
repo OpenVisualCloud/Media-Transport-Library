@@ -12,6 +12,8 @@
 
 #include <gtest/gtest.h>
 
+#include <cstring>
+
 #include "ptp/ptp_harness.h"
 
 class PtpT3Test : public ::testing::Test {
@@ -124,6 +126,15 @@ class PtpT3NoTxTimestampTest : public PtpT3Test {
     ut_ptp_set_t3_deadline_ns(ctx_, 1);
     ut_ptp_run_t3_handler(ctx_);
   }
+  void RunOneValidTxTimestamp(uint16_t seq) {
+    ut_ptp_set_no_timesync(ctx_, false);
+    ut_ptp_set_read_tx_ret(0);
+    ut_ptp_set_read_tx_ns(2000); /* after t2: a valid t3 */
+    ut_ptp_set_t2(ctx_, 1000);
+    ut_ptp_set_t3_sequence_id(ctx_, seq);
+    ut_ptp_set_t3_pending(ctx_, true, seq);
+    ut_ptp_run_t3_handler(ctx_);
+  }
 };
 
 TEST_F(PtpT3NoTxTimestampTest, TimeoutsInARowReportOnceAtTheLimit) {
@@ -144,18 +155,14 @@ TEST_F(PtpT3NoTxTimestampTest, TimeoutsInARowReportOnceAtTheLimit) {
   EXPECT_TRUE(ut_ptp_t3_no_tx_ts_reported(ctx_));
 }
 
-/* Before the limit, a valid TX timestamp resets the count. At the limit the
- * port takes software timestamps for good (PtpT3SoftwareFallbackTest). */
 TEST_F(PtpT3NoTxTimestampTest, ValidTxTimestampResetsTheCount) {
   uint32_t limit = ut_ptp_t3_no_tx_ts_limit();
-  for (uint32_t i = 1; i < limit; i++) RunOneTimeout(i);
-  ASSERT_EQ(ut_ptp_t3_timeout_in_a_row(ctx_), limit - 1);
+  RunOneValidTxTimestamp(1);
+  for (uint32_t i = 2; i <= limit + 1; i++) RunOneTimeout(i);
+  ASSERT_TRUE(ut_ptp_t3_no_tx_ts_reported(ctx_));
+  ASSERT_FALSE(ut_ptp_no_timesync(ctx_));
 
-  ut_ptp_set_read_tx_ret(0);
-  ut_ptp_set_read_tx_ns(2000); /* after t2: a valid t3 */
-  ut_ptp_set_t3_sequence_id(ctx_, 100);
-  ut_ptp_set_t3_pending(ctx_, true, 100);
-  ut_ptp_run_t3_handler(ctx_);
+  RunOneValidTxTimestamp(100);
 
   EXPECT_EQ(ut_ptp_t3(ctx_), 2000u);
   EXPECT_EQ(ut_ptp_t3_timeout_in_a_row(ctx_), 0u);
@@ -187,6 +194,42 @@ TEST_F(PtpT3SoftwareFallbackTest, AtTheLimitThePortSwitchesToSoftwareTimestamps)
   int64_t jump = (int64_t)(ut_ptp_now(ctx_) - phc_ns);
   EXPECT_GE(jump, 0);
   EXPECT_LT(jump, 1000000000);
+}
+
+TEST_F(PtpT3SoftwareFallbackTest, APortThatLatchedATxTimestampKeepsHardwareTimestamps) {
+  uint32_t limit = ut_ptp_t3_no_tx_ts_limit();
+  RunOneValidTxTimestamp(1);
+  for (uint32_t i = 2; i <= 2 * limit; i++) {
+    RunOneTimeout(i);
+    EXPECT_FALSE(ut_ptp_no_timesync(ctx_)) << "timeout " << i;
+  }
+}
+
+/* The averages of the hardware timestamps do not apply to the TSC timestamps. */
+TEST_F(PtpT3SoftwareFallbackTest, TheSwitchResetsTheResultAverages) {
+  uint32_t limit = ut_ptp_t3_no_tx_ts_limit();
+  for (uint32_t i = 1; i < limit; i++) RunOneTimeout(i);
+  ut_ptp_set_expect_t2_t1_delta_avg(ctx_, 500);
+  ut_ptp_set_expect_t4_t3_delta_avg(ctx_, 600);
+  ut_ptp_set_delta_result_cnt(ctx_, 10);
+  RunOneTimeout(limit);
+
+  ASSERT_TRUE(ut_ptp_no_timesync(ctx_));
+  EXPECT_EQ(ut_ptp_expect_t2_t1_delta_avg(ctx_), 0);
+  EXPECT_EQ(ut_ptp_expect_t4_t3_delta_avg(ctx_), 0);
+  EXPECT_EQ(ut_ptp_delta_result_cnt(ctx_), 0u);
+}
+
+/* The NIC compares the TSN launch time with the PHC, so the PHC must stay synced. */
+TEST_F(PtpT3SoftwareFallbackTest, ATsnPortKeepsHardwareTimestamps) {
+  uint32_t limit = ut_ptp_t3_no_tx_ts_limit();
+  ut_ptp_set_tsn_pacing(ctx_);
+  ut_ptp_log_start();
+  for (uint32_t i = 1; i <= limit; i++) RunOneTimeout(i);
+  ut_ptp_log_stop();
+
+  EXPECT_FALSE(ut_ptp_no_timesync(ctx_));
+  EXPECT_NE(strstr(ut_ptp_log_text(), "tsn"), nullptr) << ut_ptp_log_text();
 }
 
 TEST_F(PtpT3SoftwareFallbackTest, TheSwitchHappensOnce) {
