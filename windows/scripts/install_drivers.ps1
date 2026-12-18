@@ -31,8 +31,10 @@ packages, the virt2phys device and the certificates; Windows then gives each
 NIC its own driver again.
 
 -Ewdk: a folder (the EWDK ISO mounted, for example E:\) or the ISO file.
-With no -Ewdk, the script looks for a mounted EWDK on each drive, then for an
-EWDK ISO (*ewdk*.iso) in the Downloads folder, which it mounts.
+With no -Ewdk, the script takes the newest EWDK ISO (*ewdk*.iso) of the
+Downloads folder of the user that runs it, and mounts it. It does not look for
+an EWDK on each drive: a standard user can make C:\BuildEnv, and the script
+runs its SetupBuildEnv.cmd as administrator.
 
 -HardwareIds: the IDs of the last apply, or the Intel Ethernet Adaptive
 Virtual Function (the iavf VF of E810 and E830). For a PF, give its ID, for
@@ -114,15 +116,11 @@ function Save-State($state) {
     $state | ConvertTo-Json -Depth 4 | Set-Content -Path $StateFile -Encoding UTF8
 }
 
-# The root folder of the EWDK: -Ewdk, a mounted EWDK on a drive, or an EWDK
-# ISO of the Downloads folder. The script mounts an ISO, and the end of the
-# script unmounts it.
+# The root folder of the EWDK: -Ewdk, or an EWDK ISO of the Downloads folder
+# of this user. The script mounts an ISO, and the end of the script unmounts it.
 function Find-Ewdk {
     $iso = $Ewdk
     if ($iso -eq '') {
-        foreach ($d in Get-PSDrive -PSProvider FileSystem) {
-            if (Test-Path (Join-Path $d.Root 'BuildEnv\SetupBuildEnv.cmd')) { return $d.Root }
-        }
         $f = Get-ChildItem (Join-Path $env:USERPROFILE 'Downloads') -Filter '*ewdk*.iso' -ErrorAction SilentlyContinue |
             Sort-Object LastWriteTime -Descending | Select-Object -First 1
         if ($null -eq $f) { return '' }
