@@ -1371,11 +1371,15 @@ static int ptp_shared_memory_init(struct mtl_main_impl* impl, struct mt_ptp_impl
         port);
     return -EINVAL;
   }
-  ptp->shared_memory = mt_ptp_shared_memory_open();
-  if (!ptp->shared_memory) {
-    err("%s(%d), no ivshmem device with a valid ptp page\n", __func__, port);
-    return -ENODEV;
+  if (!impl->ptp_shared_memory) {
+    impl->ptp_shared_memory = mt_ptp_shared_memory_open();
+    if (!impl->ptp_shared_memory) {
+      err("%s(%d), no ivshmem device with a valid ptp page\n", __func__, port);
+      return -ENODEV;
+    }
   }
+  impl->ptp_shared_memory_refs++;
+  ptp->shared_memory = impl->ptp_shared_memory;
   if (mt_ptp_shared_memory_snapshot(ptp->shared_memory, &snap)) {
     ptp->master_initialized = true;
     ptp->master_utc_offset = snap.utc_offset;
@@ -1534,7 +1538,10 @@ static int ptp_uinit(struct mtl_main_impl* impl, struct mt_ptp_impl* ptp) {
 #endif
 
   if (ptp->shared_memory) {
-    mt_ptp_shared_memory_close(ptp->shared_memory);
+    if (!--impl->ptp_shared_memory_refs) {
+      mt_ptp_shared_memory_close(impl->ptp_shared_memory);
+      impl->ptp_shared_memory = NULL;
+    }
     ptp->shared_memory = NULL;
     ptp->active = false;
     info("%s(%d), shared memory succ\n", __func__, port);
