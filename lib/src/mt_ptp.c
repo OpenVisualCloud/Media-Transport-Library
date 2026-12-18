@@ -89,11 +89,11 @@ static inline bool ptp_no_timesync(struct mt_ptp_impl* ptp) {
 
 static inline uint64_t ptp_no_timesync_time(struct mt_ptp_impl* ptp) {
   uint64_t tsc = mt_get_tsc(ptp->impl);
-  return tsc + ptp->no_timesync_delta;
+  return tsc + __atomic_load_n(&ptp->no_timesync_delta, __ATOMIC_RELAXED);
 }
 
 static inline void ptp_no_timesync_adjust(struct mt_ptp_impl* ptp, int64_t delta) {
-  ptp->no_timesync_delta += delta;
+  __atomic_fetch_add(&ptp->no_timesync_delta, delta, __ATOMIC_RELAXED);
 }
 
 static inline uint64_t ptp_timesync_read_time_no_lock(struct mt_ptp_impl* ptp) {
@@ -854,7 +854,8 @@ static void ptp_t3_no_tx_ts(struct mt_ptp_impl* ptp) {
   }
 
   if (!to_tsc || ptp_no_timesync(ptp)) return;
-  ptp->no_timesync_delta = (int64_t)(ptp_get_raw_time(ptp) - mt_get_tsc(ptp->impl));
+  int64_t delta = (int64_t)(ptp_get_raw_time(ptp) - mt_get_tsc(ptp->impl));
+  __atomic_store_n(&ptp->no_timesync_delta, delta, __ATOMIC_RELAXED);
   ptp->calibrate_t2_t3 = true;
   ptp_result_reset(ptp);
   __atomic_store_n(&ptp->no_timesync, true, __ATOMIC_RELEASE);
