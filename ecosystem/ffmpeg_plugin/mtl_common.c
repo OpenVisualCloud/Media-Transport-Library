@@ -118,7 +118,15 @@ int mtl_st_frame_copy_avframe(struct st_frame* frame, const uint8_t* const src_d
                               int width, int height) {
   uint8_t* data[4];
   int linesize[4];
+  int ret;
 
+  /* one MTL plane for planar pixels: the planes one after the other, as in a packet */
+  if (st_frame_fmt_planes(frame->fmt) < av_pix_fmt_count_planes(pix_fmt)) {
+    if (frame->data_size > INT_MAX) return AVERROR(EINVAL);
+    ret = av_image_copy_to_buffer(frame->addr[0], (int)frame->data_size, src_data,
+                                  src_linesize, pix_fmt, width, height, 1);
+    return ret < 0 ? ret : 0;
+  }
   if (mtl_st_frame_planes(frame, data, linesize) < 0) return AVERROR(EINVAL);
   av_image_copy(data, linesize, (const uint8_t**)src_data, src_linesize, pix_fmt, width,
                 height);
