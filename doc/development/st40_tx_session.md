@@ -44,7 +44,7 @@ flowchart TD
     R2 --> R2
   end
   subgraph sgUpdate["st40_tx_update_destination"]
-    U1["sessions_mgr_update_dst: update_dst,<br/>init_hdr per port, seq back to 0"]
+    U1["sessions_mgr_update_dst: update_dst,<br/>init_hdr per port, the seq goes on"]
   end
   subgraph sgFree["st40_tx_free"]
     F1["sessions_mgr_detach: detach: stat, uinit:<br/>uinit_queue, uinit_sw: inflight, packet ring,<br/>flush, pools, frames"] --> F2["mt_sch_put, sessions_mgr_update"]
@@ -302,6 +302,7 @@ Unit test files (`tests/unit/`):
 - `FP` `pipeline/st40p_fmd_test.cpp`
 - `PS` `session/st40_tx/pool_stall_test.cpp`
 - `KA` `session/st40_tx/fmd_keep_alive_test.cpp`
+- `UD` `session/st40_tx/update_destination_test.cpp`
 
 All of them reach the file through `session/st40_tx_harness.c`, which includes the `.c` file.
 `FT` is the unit tests that run `frame_run`, and `RT` the ones that run `rtp_run`. In the unit test column, `FT` or `RT` means that some of those tests reach the function, and the named tests assert its result.
@@ -337,7 +338,7 @@ Which path a case runs depends on the run:
 | `tx_ancillary_frame_plan_empty_end` | after an RFC 8331 build error: the seq of the failed build, no ANC left, this packet the last, no test hook on it | data | `FT`; `FB::St40TxFmdTest.Rfc8331BuildErrorSendsEmptyMarkerPacketInItsEpoch`, `PP::Paths/St40TxChainTest.BuildErrorEndsFrameWithEmptyMarkerPacket/*` | none: a build error needs a bad ANC |
 | `tx_ancillary_session_free_frames` | drop the in-flight ref, free the frame slots | control | none | `K` |
 | `tx_ancillary_session_alloc_frames` | frame slots for `st40_tx_get_framebuffer()` | control | none | `K`; `St40_tx.get_framebuffer*` |
-| `tx_ancillary_session_init_hdr` | eth/ipv4/udp/RTP template of a port, payload type, SSRC; seq, ext seq and RTP time back to 0 | control | `FT`, `RT`; `FB::St40TxFmdPayloadTypeTest.*`, `FB::Builders/St40TxFmdBuildTest.FirstByteIsVersion2Only/*`, `FB::Builders/St40TxFmdBuildTest.OpsSsrcIsHonoured/*` (port P with a user MAC only) | `K`; `St40_tx.update_dest_rtp` |
+| `tx_ancillary_session_init_hdr` | eth/ipv4/udp/RTP template of a port, payload type, SSRC | control | `FT`, `RT`; `FB::St40TxFmdPayloadTypeTest.*`, `FB::Builders/St40TxFmdBuildTest.FirstByteIsVersion2Only/*`, `FB::Builders/St40TxFmdBuildTest.OpsSsrcIsHonoured/*` (port P with a user MAC only) | `K`; `St40_tx.update_dest_rtp` |
 | `tx_ancillary_session_init_pacing` | frame time, the 1 s onward limit and `keep_alive_epochs` from the fps | control | `KA::AllFps/St40TxFmdKeepAliveFpsTest.NoFramesKeepsGapsUnderLimit/*` | `K` |
 | `tx_ancillary_session_reset_pacing_epoch` | current epoch from the PTP time, and no keep-alive plan | control | `KA::AllFps/St40TxFmdKeepAliveFpsTest.NoFramesKeepsGapsUnderLimit/*` | `K` |
 | `tx_ancillary_pacing_time` | epoch to TAI ns in integer math (`st_epoch_to_tai()`), rounded down, saturated | data | `FT`, `RT`; `PT::St40TxPacingTest.AlignedTimestampNearUint64MaxDoesNotSendImmediately`, `PT::St40TxPacingTest.AlignedTimestampAtInt64MaxRemainsInFuture` | `KF`, `KR` |
@@ -390,10 +391,10 @@ Which path a case runs depends on the run:
 | `tx_ancillary_session_uinit_queue` | flush and release the dedicated queues | control | none | `St40_rx.mix_s2` |
 | `tx_ancillary_session_init_queue` | a dedicated queue per port | control | none | `St40_rx.mix_s2` |
 | `tx_ancillary_session_uinit` | `uinit_queue`, then `uinit_sw` | control | none | `K` |
-| `tx_ancillary_session_attach` | fill the session from the ops: ports, flags, queues, chain choice, `max_pkt_len`, pacing, headers, pools | control | none | `K` |
+| `tx_ancillary_session_attach` | fill the session from the ops: ports, flags, queues, chain choice, `max_pkt_len`, pacing, headers, seq, ext seq and RTP time to their start, pools | control | none | `K` |
 | `tx_ancillary_session_stat` | dump and restart the period stats, the keep-alives too | control | none | `K` at free |
 | `tx_ancillary_session_detach` | stat, uinit, one transmitter client less | control | none | `K` |
-| `tx_ancillary_session_update_dst` | new destination of each port and `init_hdr` | control | none | `St40_tx.update_dest_rtp` |
+| `tx_ancillary_session_update_dst` | new destination of each port and `init_hdr`; the seq goes on (ST 2110-41:2024 §5.2) | control | `UD::St40TxUpdateDestinationTest.SeqContinuesAfterUpdate` | `St40_tx.update_dest_rtp` |
 | `tx_ancillary_sessions_mgr_update_dst` | `update_dst` under the slot lock | control | none | `St40_tx.update_dest_rtp` |
 | `st_tx_ancillary_sessions_stat` | the periodic stat callback of the manager | control | none | cases that run longer than one stat period |
 | `tx_ancillary_sessions_mgr_init` | layout build checks, slot locks, the session tasklet and the stat callback | control | none | `K` |

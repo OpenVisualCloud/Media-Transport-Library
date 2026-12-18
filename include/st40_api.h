@@ -749,6 +749,7 @@ int st40_tx_free(st40_tx_handle handle);
 
 /**
  * Online update the destination info for the tx st2110-40(ancillary) session.
+ * The RTP seq goes on from the old destination.
  *
  * @param handle
  *   The handle to the tx st2110-40(ancillary) session.

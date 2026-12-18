@@ -692,6 +692,20 @@ uint64_t ut_txa_stat_fmd_keep_alive(const ut_txa_ctx* ctx) {
   return ctx->session.port_user_stats.stat_fmd_keep_alive;
 }
 
+int ut_txa_update_dst(ut_txa_ctx* ctx, uint16_t udp_port_r) {
+  static const uint8_t dip[MTL_SESSION_PORT_MAX][MTL_IP_ADDR_LEN] = {{239, 1, 1, 1},
+                                                                     {239, 1, 1, 2}};
+  struct st_tx_dest_info dest;
+
+  memset(&dest, 0, sizeof(dest));
+  for (int i = 0; i < MTL_SESSION_PORT_MAX; i++)
+    memcpy(dest.dip_addr[i], dip[i], MTL_IP_ADDR_LEN);
+  dest.udp_port[MTL_SESSION_PORT_P] = ctx->session.ops.udp_port[MTL_SESSION_PORT_P];
+  dest.udp_port[MTL_SESSION_PORT_R] = udp_port_r;
+  ctx->impl.inf[MTL_PORT_R].drv_info.flags |= MT_DRV_F_NOT_DPDK_PMD;
+  return tx_ancillary_session_update_dst(&ctx->impl, &ctx->mgr, &ctx->session, &dest);
+}
+
 /* ── session and transmitter over modeled NIC rings ───────────────────── */
 
 static struct rte_mempool* ut_txa_pipe_pool(unsigned int n, uint16_t data_room) {
