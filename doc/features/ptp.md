@@ -240,8 +240,10 @@ ffmpeg ... -f mtl_st20p -p_port 0000:15:00.0 -p_sip 192.168.151.10 -ptp_enable 1
 
 #### Expected healthy logs
 
-- **VM with `MTL_FLAG_PTP_SHARED_MEMORY`:** `PTP(0): shared memory gm_offset ..., host locked 1, fallbacks 0`,
-  with `gm_offset` within +/-200 ns.
+- **VM with `MTL_FLAG_PTP_SHARED_MEMORY`:**
+  `PTP(0): shared memory fallbacks of the instance 0` and
+  `PTP(0): shared memory gm_offset ..., host locked 1`, with `gm_offset`
+  within +/-200 ns.
 - **Bare-metal PF with hardware `--ptp`:** `PTP(0): delta avg` below 100 ns,
   stable microsecond `path_delay`, `t3 tx timestamp timeout 0`, and
   `t3 sequence id mismatch 0`.

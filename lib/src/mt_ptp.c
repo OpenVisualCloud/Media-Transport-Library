@@ -1636,12 +1636,14 @@ int mt_ptp_parse(struct mt_ptp_impl* ptp, struct mt_ptp_header* hdr, size_t len,
 static void ptp_shared_memory_stat(struct mt_ptp_impl* ptp) {
   enum mtl_port port = ptp->port;
   struct mt_ptp_shared_memory_page snap;
-  uint32_t fallbacks = mt_ptp_shared_memory_take_fallbacks(ptp->shared_memory);
 
+  /* the ports of an instance share one map, so port 0 reports its fallbacks */
+  if (port == MTL_PORT_P)
+    notice("PTP(%d): shared memory fallbacks of the instance %u\n", port,
+           mt_ptp_shared_memory_take_fallbacks(ptp->shared_memory));
   if (!mt_ptp_shared_memory_snapshot(ptp->shared_memory, &snap)) {
     ptp->locked = false;
-    warn("PTP(%d): shared memory page not readable, %u refreshes kept the last anchor\n",
-         port, fallbacks);
+    warn("PTP(%d): shared memory page not readable, the last anchor stays\n", port);
     return;
   }
   int64_t age_tsc = (int64_t)(rte_rdtsc() - snap.guest_tsc);
@@ -1650,9 +1652,9 @@ static void ptp_shared_memory_stat(struct mt_ptp_impl* ptp) {
 
   ptp->locked = snap.locked && !stale;
   notice("PTP(%d): shared memory gm_offset %" PRId64 ", path_delay %" PRId64
-         ", phc_resid %" PRIu64 ", age %" PRIu64 " us, host locked %u, fallbacks %u\n",
+         ", phc_resid %" PRIu64 ", age %" PRIu64 " us, host locked %u\n",
          port, snap.gm_offset_ns, snap.path_delay_ns, snap.phc_resid_ns, age_ns / 1000,
-         snap.locked, fallbacks);
+         snap.locked);
   if (stale)
     warn("PTP(%d): shared memory page sample is %" PRIu64
          " ms old, the host writes no more\n",
