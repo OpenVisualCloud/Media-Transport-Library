@@ -315,7 +315,17 @@ class Application(ABC):
             audio_channels=audio.get("audio_channels"),
             audio_sampling=audio.get("audio_sampling"),
             audio_ptime=audio.get("audio_ptime"),
+            fast_metadata_streams=self._fast_metadata_streams(),
         )
+
+    def _fast_metadata_streams(self) -> tuple[str, ...]:
+        """ "IP:PORT" of each ST 2110-41 stream that the run sends."""
+        if self.params.get("session_type") != "st40p" or not self.params.get(
+            "fast_metadata"
+        ):
+            return ()
+        port = self.params["port"]
+        return tuple(f"{ip}:{port}" for ip in self._resolve_capture_dst_ips())
 
     def _expected_video_streams(self) -> int:
         """Return the number of configured ST20 video streams."""

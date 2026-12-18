@@ -1431,6 +1431,7 @@ def pcap_capture(
         # timestamps -- see :func:`ptp_sync`.
         ptp_marked = request.node.get_closest_marker("ptp") is not None
         sync_phc = capture_cfg.get("phc_sync", True) and not ptp_marked
+        session.capture_on_tai = sync_phc
     try:
         if sync_phc:
             # This raises when the PHC will not discipline, and it runs inside

@@ -640,6 +640,34 @@ def check_st2110_41(
     return results
 
 
+def rtp_timestamps(
+    pcap_path: Union[str, os.PathLike], streams: Iterable[Selector]
+) -> dict[StreamKey, list[tuple[int, int]]]:
+    """(capture time in ns, RTP timestamp) at each change of the RTP timestamp.
+
+    It reads the streams of any media type, for example to compare the RTP
+    timestamps of the streams that a sender stamps from one clock
+    (ST 2110-10:2022 §7.1 (p9), §7.5 (p11)).  A video frame gives one entry:
+    its first packet in the capture.  A packet that is not RTP is left out.
+    """
+    selectors = [_selector(s) for s in streams]
+    found: dict[StreamKey, list[tuple[int, int]]] = {s: [] for s in selectors}
+    for _, t, data in read_capture(pcap_path):
+        udp = _udp(data)
+        if udp is None or len(udp.payload) < 12 or udp.payload[0] >> 6 != 2:
+            continue
+        key = next(
+            (s for s in selectors if s.matches(udp.dst_ip, udp.dst_port, udp.src_ip)),
+            None,
+        )
+        if key is None:
+            continue
+        ts = struct.unpack_from("!I", udp.payload, 4)[0]
+        if not found[key] or found[key][-1][1] != ts:
+            found[key].append((t, ts))
+    return found
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     """The command line.  Exit 0 when each stream passes, 1 when not."""
     ap = argparse.ArgumentParser(
@@ -667,13 +695,25 @@ def main(argv: Optional[list[str]] = None) -> int:
         help="the stop time of the capture on its clock: the end of the K1 tail gap",
     )
     ap.add_argument("--json", action="store_true", help="write the results as JSON")
+    ap.add_argument(
+        "--rtp-timestamps",
+        action="store_true",
+        help="write [capture ns, RTP timestamp] at each timestamp change of each "
+        "--dst stream as JSON, of any media type, and do no check",
+    )
     args = ap.parse_args(argv)
-    if args.src and not args.dst:
-        ap.error("--src needs --dst")
+    if (args.src or args.rtp_timestamps) and not args.dst:
+        ap.error("--src and --rtp-timestamps need --dst")
     try:
         streams = [StreamKey.parse(d, args.src) for d in args.dst] if args.dst else None
     except ValueError as e:
         ap.error(str(e))
+    if args.rtp_timestamps:
+        found = rtp_timestamps(args.pcap, streams)
+        print(
+            json.dumps([{"stream": str(k), "timestamps": v} for k, v in found.items()])
+        )
+        return 0
     results = check_st2110_41(
         args.pcap, streams, timescale=args.timescale, capture_end_ns=args.capture_end_ns
     )

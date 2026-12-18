@@ -1479,6 +1479,21 @@ class RxTxApp(Application):
             self.params = primary
         return intents
 
+    def _fast_metadata_streams(self) -> tuple[str, ...]:
+        """ "IP:PORT" of each replica of each st40p fast metadata TX session.
+
+        Each session of a run, not only the first: RxTxApp gives replica k
+        of a session the UDP port start_port + 2k (parse_base_udp_port()).
+        """
+        return tuple(
+            f"{ip}:{session['start_port'] + 2 * k}"
+            for group in (self.config or {}).get("tx_sessions") or []
+            for session in group.get("st40p") or []
+            if session.get("fast_metadata")
+            for ip in group.get("dip") or []
+            for k in range(int(session.get("replicas", 1)))
+        )
+
     def _resolve_capture_dst_ips(self) -> tuple[str, ...]:
         """Return the destination IPs for netsniff capture, possibly empty.
 
