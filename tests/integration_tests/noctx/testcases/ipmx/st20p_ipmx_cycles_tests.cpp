@@ -91,7 +91,7 @@ bool heapUsage(uint64_t* allocs, uint64_t* bytes) {
 }
 
 void heapDump(const char* when) {
-  using DumpFn = void (*)(FILE * f);
+  using DumpFn = void (*)(FILE* f);
 
   if (!getenv("IPMX_TEST_HEAP_DUMP")) return;
   (void)fprintf(stderr, "==== IPMX heap dump %s ====\n", when);
