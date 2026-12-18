@@ -99,6 +99,23 @@ MTL and FFmpeg are stubbed, so they need neither installed, nor a NIC or root.
 `FfmpegMtlCommonTest.ConcurrentGetsCreateOneSharedHandle` waits up to one second
 for each of its two threads, so a heavily loaded host can fail it.
 
+### 1.4. The fftools patches of FFmpeg 7.0
+
+Two patches of `7.0/` change the scheduler of the `ffmpeg` command
+(`fftools/ffmpeg_sched.c`) for a process that sends and receives live streams:
+
+| Patch | Change |
+| --- | --- |
+| `0003-fftools-ffmpeg_sched-add-FFMPEG_SCHED_NO_CHOKE-to-ru.patch` | With `FFMPEG_SCHED_NO_CHOKE=1` in the environment, the scheduler holds no input. Use it when one `ffmpeg` has MTL outputs and MTL inputs whose peer is another such `ffmpeg`: without it, each host holds its outputs while its inputs wait for the other host, and no host sends (0 fps). Without the variable, nothing changes. |
+| `0004-fftools-ffmpeg_sched-end-a-filter-graph-send-after-t.patch` | After "q", a filter graph that never asks for input, for example `-vf loop=loop=-1`, ends, so "q" stops `ffmpeg`. |
+
+```bash
+FFMPEG_SCHED_NO_CHOKE=1 ffmpeg <the MTL inputs> <the MTL outputs>
+```
+
+On Windows, set the variable in the shell or the process that starts `ffmpeg`
+(`$env:FFMPEG_SCHED_NO_CHOKE = '1'` in PowerShell).
+
 ## 2. ST20P raw video run guide
 
 The MTL ST20P plugin is implemented as an FFmpeg input/output device, enabling direct reading from or sending raw video via the ST 2110-20 stream.
