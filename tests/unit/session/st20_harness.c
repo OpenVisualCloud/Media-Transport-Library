@@ -1356,6 +1356,10 @@ void ut20_ctx_enable_dma(ut20_test_ctx* ctx) {
   ctx->session.rx_burst_size = 128; /* rv_attach default, the completion poll budget */
 }
 
+bool ut20_can_migrate(ut20_test_ctx* ctx) {
+  return rx_video_session_can_migrate(&ctx->session);
+}
+
 void ut20_dma_set_stalled(ut20_test_ctx* ctx, bool stalled) {
   ctx->dma.stalled = stalled;
 }
