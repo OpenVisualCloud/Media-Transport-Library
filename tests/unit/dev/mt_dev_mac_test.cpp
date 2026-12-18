@@ -67,6 +67,14 @@ TEST_F(MtDevMacTest, AnAfPacketPortMakesNoMacSet) {
   EXPECT_FALSE(MacSet());
 }
 
+TEST_F(MtDevMacTest, AnAfXdpPortMakesNoMacSet) {
+  const uint8_t mac[6] = {0x02, 0x4d, 0x39, 0x00, 0x01, 0x06};
+  ut_dev_set_user_mac(ctx_, mac);
+  ut_dev_set_pmd(ctx_, MTL_PMD_DPDK_AF_XDP);
+  ASSERT_EQ(ut_dev_start_port(ctx_), 0);
+  EXPECT_FALSE(MacSet());
+}
+
 /* the kernel netdev of the port carries its ARP and other kernel traffic */
 TEST_F(MtDevMacTest, TheVirtioUserNetdevTakesTheUserMac) {
 #ifdef _WIN32

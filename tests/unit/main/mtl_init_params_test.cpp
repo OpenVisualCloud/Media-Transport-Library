@@ -70,6 +70,27 @@ TEST(MtlInitParams, MacAddrOnAKernelSocketPortWarns) {
   EXPECT_NE(log.find("mac_addr"), std::string::npos);
 }
 
+TEST(MtlInitParams, MacAddrOnANativeAfXdpPortWarns) {
+  std::string log = ut_session::capture_stderr(
+      [&] { ut_mtl_params_check_mac(MTL_PMD_NATIVE_AF_XDP, "native_af_xdp:eth0"); });
+
+  EXPECT_NE(log.find("mac_addr"), std::string::npos);
+}
+
+TEST(MtlInitParams, MacAddrOnADpdkAfXdpPortWarns) {
+  std::string log = ut_session::capture_stderr(
+      [&] { ut_mtl_params_check_mac(MTL_PMD_DPDK_AF_XDP, "dpdk_af_xdp:eth0"); });
+
+  EXPECT_NE(log.find("mac_addr"), std::string::npos);
+}
+
+TEST(MtlInitParams, MacAddrOnADpdkAfPacketPortWarns) {
+  std::string log = ut_session::capture_stderr(
+      [&] { ut_mtl_params_check_mac(MTL_PMD_DPDK_AF_PACKET, "dpdk_af_packet:eth0"); });
+
+  EXPECT_NE(log.find("mac_addr"), std::string::npos);
+}
+
 TEST(MtlInitParams, MacAddrOnADpdkPortDoesNotWarn) {
   int ret = -1;
   std::string log = ut_session::capture_stderr(
