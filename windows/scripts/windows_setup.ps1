@@ -120,6 +120,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'protect_folder.ps1')
 # The installer puts this script in <MTL>\scripts, beside <MTL>\bin. A source
 # build puts its programs in MSYS2.
 $App = Split-Path $PSScriptRoot -Parent
@@ -947,6 +948,7 @@ function Item-Updates([string]$act, $state) {
 # Main
 # ---------------------------------------------------------------------------
 
+if ($Action -ne 'status') { Protect-MtlFolder (Split-Path $StateFile) }
 $state = Get-State
 $map = @{
     testsign = 'Item-TestSign'; lockpages = 'Item-LockPages'; dirs = 'Item-Dirs'; path = 'Item-Path'; cpusets = 'Item-CpuSets'

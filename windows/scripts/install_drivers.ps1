@@ -69,6 +69,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'protect_folder.ps1')
 # PowerShell 5.1 has no $PSScriptRoot yet in the param() block.
 if ($Source -eq '') { $Source = Join-Path $PSScriptRoot '..\drivers\dpdk-kmods\windows' }
 $StateFile = Join-Path $WorkDir 'state.json'
@@ -391,6 +392,9 @@ function Item-Netuio([string]$act, $state) {
 # Main
 # ---------------------------------------------------------------------------
 
+# The default -WorkDir is in C:\ProgramData\MTL, which run_test.ps1 also uses.
+$Protected = if ((Split-Path $WorkDir) -eq (Join-Path $env:ProgramData 'MTL')) { Split-Path $WorkDir } else { $WorkDir }
+if ($Action -ne 'status') { Protect-MtlFolder $Protected }
 $state = Get-State
 if (-not $HardwareIds.Count) {
     $HardwareIds = if ($state.PSObject.Properties['hardwareIds']) { @($state.hardwareIds) } else { @('PCI\VEN_8086&DEV_1889') }
