@@ -89,9 +89,39 @@ Print the DMA devices on `vfio-pci` for a port, in the format of `--dma_dev`:
 
 A DSA device (`8086:0b25`, SPR and later) is on `vfio-pci`'s built-in denylist, so
 the bind above fails with `Cannot bind to driver vfio-pci: [Errno 22]` and `dmesg`
-reads `exists in vfio-pci device denylist, driver probing disallowed`. The module
-parameter that turns the denylist off is read-only once the module is loaded, so
-it has to be given at load time:
+reads `exists in vfio-pci device denylist, driver probing disallowed`. `vfio-pci`
+itself refuses the device, so the driver that had the device before does not
+change the result. Only the module parameter `disable_denylist=1` lets the bind
+through, and `vfio-pci` reads it only when the module loads: the parameter is
+read-only after the load.
+
+#### Set up a host that uses DSA
+
+Do this once on each host that uses DSA, as a host setup step:
+
+```bash
+sudo tee /etc/modprobe.d/vfio-pci.conf <<'EOF'
+options vfio-pci disable_denylist=1
+blacklist idxd
+EOF
+sudo update-initramfs -u   # Ubuntu: the initramfs gets the file too
+```
+
+- `options vfio-pci disable_denylist=1`: each load of `vfio-pci` gets the
+  parameter. This includes the load at boot, the load of
+  `script/mtl_dma_setup.sh`, and a load by hand.
+- `blacklist idxd`: at boot, the kernel does not load `idxd` for a DSA device,
+  so `idxd` does not claim the device. MTL uses DSA only through `vfio-pci` (see
+  the end of this section), so an MTL host does not need `idxd`.
+
+The file applies at the next load of `vfio-pci`: the next boot, or a reload as
+below. After that load, `dmesg` reads
+`device denylist disabled - allowing device 8086:0b25` for each DSA device that
+`vfio-pci` binds.
+
+#### Apply the parameter without a reboot
+
+To apply the parameter now, load `vfio-pci` again:
 
 ```bash
 sudo modprobe -r vfio-pci
@@ -99,13 +129,21 @@ sudo modprobe vfio-pci disable_denylist=1
 cat /sys/module/vfio_pci/parameters/disable_denylist   # Y
 ```
 
-Reloading is a runtime operation — nothing holds `vfio_pci` open unless a device
-is in use by a running application — so this does not need a reboot. To make it
-survive one:
+Before you load `vfio-pci` again, know these two facts:
 
-```bash
-echo 'options vfio-pci disable_denylist=1' | sudo tee /etc/modprobe.d/vfio-pci.conf
-```
+- The unload removes each device from `vfio-pci`, also the NIC VFs and the
+  CBDMA devices. Do it only when no application uses a device, and bind each
+  device again after the load. `modprobe -r` fails when an application holds a
+  device.
+- A load gets only the parameters of `/etc/modprobe.d` and of its own command
+  line. A parameter that the earlier load got on its command-line is gone after
+  the reload. Thus a plain `sudo modprobe vfio-pci` turns the denylist on again
+  when the file is not there, and each DSA device then stays with no driver.
+
+`script/mtl_dma_setup.sh` loads `vfio-pci` again with `disable_denylist=1` only
+when no device is bound to `vfio-pci`. When a device is bound, the script stops
+with an error and prints the line for `/etc/modprobe.d/vfio-pci.conf`. A host
+with the file never gets this error.
 
 A device that comes up on the kernel's `idxd` driver does not have to be released
 by hand: `dpdk-devbind.py -b vfio-pci <bdf>` unbinds it from `idxd` and binds it
