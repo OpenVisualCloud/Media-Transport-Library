@@ -58,6 +58,8 @@ void ut_dev_use_non_igc_driver(ut_dev_ctx* ctx);
 /** rte_eth_link_get_nowait() of the port reads up or down and returns get_error. */
 void ut_dev_set_link(ut_dev_ctx* ctx, bool up, int get_error);
 int ut_dev_link_reads(const ut_dev_ctx* ctx);
+/** The membership reports mt_mcast_report() was asked to send. */
+int ut_dev_mcast_reports(const ut_dev_ctx* ctx);
 void ut_dev_set_pmd(ut_dev_ctx* ctx, enum mtl_pmd_type pmd);
 /** One mt_dev_link_poll(), the control path read of each port link. */
 void ut_dev_link_poll(ut_dev_ctx* ctx);

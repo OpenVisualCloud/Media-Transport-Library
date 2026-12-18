@@ -50,6 +50,7 @@ struct ut_dev_ctx {
   bool link_up;
   int link_get_error;
   int link_reads;
+  int mcast_reports;
   uint16_t tx_free_thresh[UT_DEV_TX_QUEUES];
   struct mtl_port_status sw_stats;
   pthread_t stats_writer;
@@ -124,6 +125,8 @@ static void ut_rte_spinlock_unlock(rte_spinlock_t* sl);
 static uint64_t ut_mt_l3_size(int socket);
 static unsigned int ut_rte_lcore_count(void);
 static enum rte_hypervisor ut_rte_hypervisor_get(void);
+static __attribute__((unused)) int ut_mt_mcast_report(struct mtl_main_impl* impl,
+                                                      enum mtl_port port);
 
 static int ut_dladdr(const void* addr, Dl_info* info);
 /* unused with a DPDK before 25.11: dev_eal_init() calls sysconf() only from 25.11 */
@@ -161,10 +164,12 @@ static const char ut_dev_real_pmd_dir[] = RTE_EAL_PMD_PATH;
 #define mt_l3_size ut_mt_l3_size
 #define rte_lcore_count ut_rte_lcore_count
 #define rte_hypervisor_get ut_rte_hypervisor_get
+#define mt_mcast_report ut_mt_mcast_report
 #define MT_DEV_TX_CLEANUP_FREES (ut_dev_tx_cleanup_frees)
 /* The pacing tests cover the iavf queue rate clear, which needs DPDK 26.07.91_mtl_. */
 #define MT_DEV_HAS_IAVF_TM_QOS_CHECK
 #include "dev/mt_dev.c"
+#undef mt_mcast_report
 #undef rte_hypervisor_get
 #undef rte_lcore_count
 #undef mt_l3_size
@@ -1237,6 +1242,17 @@ void ut_dev_set_link(ut_dev_ctx* ctx, bool up, int get_error) {
 
 int ut_dev_link_reads(const ut_dev_ctx* ctx) {
   return ctx->link_reads;
+}
+
+static int ut_mt_mcast_report(struct mtl_main_impl* impl, enum mtl_port port) {
+  (void)impl;
+  (void)port;
+  if (ut_active_ctx) ut_active_ctx->mcast_reports++;
+  return 0;
+}
+
+int ut_dev_mcast_reports(const ut_dev_ctx* ctx) {
+  return ctx->mcast_reports;
 }
 
 void ut_dev_set_pmd(ut_dev_ctx* ctx, enum mtl_pmd_type pmd) {
