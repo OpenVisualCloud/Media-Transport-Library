@@ -350,6 +350,19 @@ TEST_F(MtDevPacingTest, PfRlWith16TxQueuesPutsEach8InTheirOwnGroup) {
   EXPECT_NE(QueueNode(8).parent_node_id, QueueNode(0).parent_node_id);
 }
 
+TEST_F(MtDevPacingTest,
+       PfRlWith16TxQueuesWithoutShaperUpdateKeepsQueue9InTheSecondGroup) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(ut_dev_set_pacing_tx_queues(ctx_, 16), 0);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  ut_dev_fail_tm_shaper_update(ctx_, -ENOSYS);
+
+  ASSERT_EQ(ut_dev_set_tx_bps(ctx_, 9, 100000000u), 0);
+  EXPECT_EQ(ut_dev_tm_commit_count(ctx_), 2);
+  EXPECT_EQ(QueueNode(9).parent_node_id, QueueNode(8).parent_node_id);
+  EXPECT_NE(QueueNode(9).parent_node_id, QueueNode(0).parent_node_id);
+}
+
 /* the PMD restarts a started port at each commit, so init commits the whole tree once */
 TEST_F(MtDevPacingTest, PfRlInitCommitsEveryQueueNodeOnceWithNoShaper) {
   ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_RL);
@@ -389,19 +402,64 @@ TEST_F(MtDevPacingTest, PfAutoRlAfterTscFallbackGivesLaterQueuesNoShaper) {
   EXPECT_EQ(ut_dev_tx_queue_bps(ctx_, 2), 0u);
 }
 
-/* a DPDK without the shaper update keeps the rate at the release */
-TEST_F(MtDevPacingTest, PfRlQueueTakenWithNoRateDropsTheRateTheReleaseKept) {
+/* a DPDK without the shaper update keeps the rate at the release; a commit restarts the
+ * port, and a flow with no rate cannot exceed the kept rate */
+TEST_F(MtDevPacingTest, PfRlQueueTakenWithNoRateKeepsTheRateTheReleaseKeptWithNoCommit) {
   ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_RL);
   ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
   ut_dev_fail_tm_shaper_update(ctx_, -ENOSYS);
   ASSERT_EQ(ut_dev_get_tx_queue(ctx_, 100000000u, false), 0);
   ASSERT_EQ(ut_dev_put_tx_queue(ctx_, 0), 0);
   ASSERT_EQ(ut_dev_tx_queue_bps(ctx_, 0), 100000000u);
+  int commits = ut_dev_tm_commit_count(ctx_);
 
   ASSERT_EQ(ut_dev_get_tx_queue(ctx_, 0, false), 0);
-  EXPECT_EQ(QueueNode(0).shaper_profile_id, ut_dev_tm_shaper_none());
-  EXPECT_EQ(ut_dev_tx_queue_bps(ctx_, 0), 0u);
-  EXPECT_EQ(ut_dev_tx_queue_rl_mapping(ctx_, 0), -1);
+  EXPECT_EQ(ut_dev_tm_commit_count(ctx_), commits);
+  EXPECT_NE(QueueNode(0).shaper_profile_id, ut_dev_tm_shaper_none());
+  EXPECT_EQ(ut_dev_tx_queue_bps(ctx_, 0), 100000000u);
+}
+
+/* queue 1 keeps 100 MB/s from its release on a port that fell back to tsc, on a DPDK
+ * without the shaper update */
+static void KeptRateQueueOnTscFallbackPort(ut_dev_ctx* ctx) {
+  ut_dev_set_pacing_port(ctx, false, ST21_TX_PACING_WAY_AUTO);
+  ASSERT_EQ(ut_dev_init_pacing(ctx), 0);
+  ut_dev_fail_tm_shaper_update(ctx, -ENOSYS);
+  ASSERT_EQ(ut_dev_get_tx_queue(ctx, 100000000u, false), 0);
+  ASSERT_EQ(ut_dev_get_tx_queue(ctx, 100000000u, false), 1);
+  ASSERT_EQ(ut_dev_put_tx_queue(ctx, 0), 0);
+  ut_dev_fail_tm_shaper_update(ctx, -EIO);
+  ASSERT_EQ(ut_dev_get_tx_queue(ctx, 150000000u, false), 0);
+  ASSERT_EQ(ut_dev_pacing_way(ctx), ST21_TX_PACING_WAY_TSC);
+  ASSERT_EQ(ut_dev_put_tx_queue(ctx, 1), 0);
+  ut_dev_fail_tm_shaper_update(ctx, -ENOSYS);
+  ASSERT_EQ(ut_dev_tx_queue_bps(ctx, 1), 100000000u);
+}
+
+TEST_F(MtDevPacingTest, PfAutoRlTscFlowAboveTheKeptRateDropsItWithACommit) {
+  ASSERT_NO_FATAL_FAILURE(KeptRateQueueOnTscFallbackPort(ctx_));
+  int commits = ut_dev_tm_commit_count(ctx_);
+
+  ASSERT_EQ(ut_dev_get_tx_queue(ctx_, 200000000u, false), 1);
+  EXPECT_EQ(ut_dev_tm_commit_count(ctx_), commits + 1);
+  EXPECT_EQ(QueueNode(1).shaper_profile_id, ut_dev_tm_shaper_none());
+  EXPECT_EQ(ut_dev_tx_queue_bps(ctx_, 1), 0u);
+}
+
+TEST_F(MtDevPacingTest, PfAutoRlTscFlowAtTheKeptRateKeepsItWithNoCommit) {
+  ASSERT_NO_FATAL_FAILURE(KeptRateQueueOnTscFallbackPort(ctx_));
+  int commits = ut_dev_tm_commit_count(ctx_);
+
+  ASSERT_EQ(ut_dev_get_tx_queue(ctx_, 100000000u, false), 1);
+  EXPECT_EQ(ut_dev_tm_commit_count(ctx_), commits);
+  EXPECT_EQ(ut_dev_tx_queue_bps(ctx_, 1), 100000000u);
+}
+
+TEST_F(MtDevPacingTest, PfAutoRlKeptRateThatFailsToDropSkipsTheQueue) {
+  ASSERT_NO_FATAL_FAILURE(KeptRateQueueOnTscFallbackPort(ctx_));
+  ut_dev_fail_tm_commit(ctx_, -EIO);
+
+  EXPECT_EQ(ut_dev_get_tx_queue(ctx_, 200000000u, false), 2);
 }
 
 /* a session after the fallback to tsc paces its queue itself */
@@ -486,6 +544,17 @@ TEST_F(MtDevPacingTest, IavfRlQueueRateCommitsWithNoShaperUpdate) {
 
   ASSERT_TRUE(ut_dev_get_tx_queue_bps(ctx_, 100000000u));
   EXPECT_EQ(ut_dev_tm_commit_count(ctx_), 2);
+  EXPECT_EQ(ut_dev_tm_shaper_update_count(ctx_), 0);
+  EXPECT_EQ(ut_dev_tx_queue_bps(ctx_, 0), 100000000u);
+}
+
+/* iavf sends the queue rates to the PF only at a commit */
+TEST_F(MtDevPacingTest, IavfRlReleaseMakesNoShaperUpdate) {
+  ut_dev_set_pacing_port(ctx_, true, ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  ASSERT_EQ(ut_dev_get_tx_queue(ctx_, 100000000u, false), 0);
+
+  ASSERT_EQ(ut_dev_put_tx_queue(ctx_, 0), 0);
   EXPECT_EQ(ut_dev_tm_shaper_update_count(ctx_), 0);
   EXPECT_EQ(ut_dev_tx_queue_bps(ctx_, 0), 100000000u);
 }
