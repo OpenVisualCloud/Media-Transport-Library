@@ -26,6 +26,7 @@ enum ut_dev_event {
   UT_DEV_EVENT_TIMESYNC_READ,
   UT_DEV_EVENT_PORT_START,
   UT_DEV_EVENT_PORT_STOP,
+  UT_DEV_EVENT_LINK_READ,
 };
 
 struct ut_dev_tm_node {
@@ -54,6 +55,8 @@ bool ut_dev_tx_deep(const ut_dev_ctx* ctx);
 void ut_dev_set_user_nb_tx_desc(ut_dev_ctx* ctx, uint16_t nb_tx_desc);
 /** Takes the drv info a real port with this ethdev driver name gets. */
 void ut_dev_set_driver(ut_dev_ctx* ctx, const char* driver_name);
+/** Port R, DPDK port_id 1, a copy of port P as set so far; num_ports 2. */
+void ut_dev_add_port_r(ut_dev_ctx* ctx);
 void ut_dev_use_non_igc_driver(ut_dev_ctx* ctx);
 /** rte_eth_link_get_nowait() of the port reads up or down and returns get_error. */
 void ut_dev_set_link(ut_dev_ctx* ctx, bool up, int get_error);
@@ -172,6 +175,8 @@ void ut_dev_enable_rxtx_simd_512(ut_dev_ctx* ctx);
 
 /** An ice or iavf TM port P, and the user, asking for pacing. */
 void ut_dev_set_pacing_port(ut_dev_ctx* ctx, bool iavf, enum st21_tx_pacing_way pacing);
+/** The TX queue count of that port, up to 16; 0 or -EINVAL. */
+int ut_dev_set_pacing_tx_queues(ut_dev_ctx* ctx, uint16_t nb_tx_q);
 void ut_dev_set_shared_txq(ut_dev_ctx* ctx);
 void ut_dev_set_user_flags(ut_dev_ctx* ctx, uint64_t flags);
 /** Gives the user params a ptp_get_time_fn, the user's PTP source. */

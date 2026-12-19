@@ -55,6 +55,8 @@ struct ModeLogTap {
   static inline std::atomic<bool> saw_tx_be{false};
   static inline std::atomic<bool> saw_fallback_tsc{false};
   static inline std::atomic<bool> saw_ptp_active_stat{false};
+  static inline std::atomic<bool> saw_ptp_software_timestamps{false};
+  static inline std::atomic<bool> saw_ptp_keeps_hardware_timestamps{false};
 
   static void printer(enum mtl_log_level /*level*/, const char* format, ...) {
     char buf[512];
@@ -87,6 +89,12 @@ struct ModeLogTap {
     if (strstr(buf, "PTP(0): mode ") != nullptr) {
       saw_ptp_active_stat.store(true, std::memory_order_release);
     }
+    if (strstr(buf, "PTP takes software timestamps now") != nullptr) {
+      saw_ptp_software_timestamps.store(true, std::memory_order_release);
+    }
+    if (strstr(buf, "PTP keeps hardware timestamps") != nullptr) {
+      saw_ptp_keeps_hardware_timestamps.store(true, std::memory_order_release);
+    }
     (void)fputs(buf, stderr);
   }
 
@@ -99,6 +107,8 @@ struct ModeLogTap {
     saw_tx_be.store(false, std::memory_order_relaxed);
     saw_fallback_tsc.store(false, std::memory_order_relaxed);
     saw_ptp_active_stat.store(false, std::memory_order_relaxed);
+    saw_ptp_software_timestamps.store(false, std::memory_order_relaxed);
+    saw_ptp_keeps_hardware_timestamps.store(false, std::memory_order_relaxed);
     mtl_set_log_printer(printer);
   }
   ~ModeLogTap() {
@@ -1525,4 +1535,47 @@ TEST_F(NoCtxTest, init_mode_pacing_tsc_iova_pa_st20p_timeout) {
   EXPECT_TRUE(ModeLogTap::saw_dev_tsc.load(std::memory_order_acquire));
   EXPECT_TRUE(ModeLogTap::saw_tx_tsc.load(std::memory_order_acquire));
   verifyModePortIpAndSt20pControl(ctx, kInitModeUdpPort + 54, expected_p_ip);
+}
+
+/* 20 s of syncs at the 1 Hz default of ptp4l give 20 delay_req, 2.5 times the 8 in a row
+ * after which a port that never latched a TX timestamp switches. */
+constexpr auto kPtpPfRun = std::chrono::seconds(20);
+
+MTL_MARK(NoCtxTest, init_mode_hw_ptp_pf_keeps_hardware_timestamps,
+         "mtl_init,mtl_ptp,st20p_tx,st20p_rx", "INIT_MODE,PTP_HW",
+         "timing,stats,integrity",
+         "Runs the built-in PTP on a PF for 20 s under ST20p loopbacks on the same port, "
+         "verifying that the port never takes software timestamps and that the PTP "
+         "stat dump reports it.");
+MTL_NEEDS(NoCtxTest, init_mode_hw_ptp_pf_keeps_hardware_timestamps, "pf_pair");
+TEST_F(NoCtxTest, init_mode_hw_ptp_pf_keeps_hardware_timestamps) {
+  MTL_TEST_REQUIRE_PORTS(ctx, 2);
+  MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_P);
+  MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_R);
+  setCompactQueues(ctx);
+
+  ModeLogTap log_tap;
+  ctx->para.flags |= MTL_FLAG_PTP_ENABLE;
+  ctx->para.flags &= ~MTL_FLAG_PTP_SOURCE_TSC;
+  ctx->para.log_level = MTL_LOG_LEVEL_INFO;
+  ctx->para.dump_period_s = 1;
+  initDefaultContext(nullptr);
+  if (HasFatalFailure()) return;
+
+  const auto end = std::chrono::steady_clock::now() + kPtpPfRun;
+  int runs = 0;
+  St20pLoopbackConfig cfg;
+  while (std::chrono::steady_clock::now() < end && !HasFailure()) {
+    cfg.call_mtl_start = runs == 0;
+    expectDigestLoopbackOk(runSt20pDigestLoopback(ctx, kInitModeUdpPort + 96, cfg));
+    runs++;
+  }
+
+  EXPECT_GT(runs, 0);
+  EXPECT_TRUE(ModeLogTap::saw_ptp_active_stat.load(std::memory_order_acquire))
+      << "built-in PTP service did not report active PTP(0) status";
+  EXPECT_FALSE(ModeLogTap::saw_ptp_software_timestamps.load(std::memory_order_acquire))
+      << "the PF changed to software PTP timestamps";
+  RecordProperty("t3_timeouts_kept_hardware_timestamps",
+                 ModeLogTap::saw_ptp_keeps_hardware_timestamps.load() ? 1 : 0);
 }
