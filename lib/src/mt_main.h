@@ -197,6 +197,8 @@ struct mt_phc2sys_impl {
   uint16_t stat_sync_keep;
 };
 
+struct mt_ptp_shared_memory_ctx;
+
 struct mt_ptp_impl {
   struct mtl_main_impl* impl;
   enum mtl_port port;
@@ -204,6 +206,7 @@ struct mt_ptp_impl {
   bool active; /* if the ptp stack is running */
   bool no_timesync;
   int64_t no_timesync_delta;
+  struct mt_ptp_shared_memory_ctx* shared_memory; /* MTL_FLAG_PTP_SHARED_MEMORY */
 
   /* for no cni case */
   struct mt_rxq_entry* gen_rxq;   /* for MT_PTP_UDP_GEN_PORT */
@@ -1245,6 +1248,9 @@ struct mtl_main_impl {
 
   /* ptp context */
   struct mt_ptp_impl* ptp[MTL_PORT_MAX];
+  /* MTL_FLAG_PTP_SHARED_MEMORY: one map of the ivshmem device for all ports */
+  struct mt_ptp_shared_memory_ctx* ptp_shared_memory;
+  int ptp_shared_memory_refs;
   uint64_t ptp_usync;
   uint64_t ptp_usync_tsc;
   /* arp context */
@@ -1682,6 +1688,10 @@ static inline bool mt_user_no_system_rxq(struct mtl_main_impl* impl) {
     return true;
   else
     return false;
+}
+
+static inline bool mt_user_ptp_shared_memory(struct mtl_main_impl* impl) {
+  return mt_get_user_params(impl)->flags & MTL_FLAG_PTP_SHARED_MEMORY;
 }
 
 /* if user enable ptp tsc source */

@@ -1,0 +1,37 @@
+# A sample unit: the PF ens35f0np0, the VMs 191 and 192, after the ptp4l of the PF.
+# Put CPUAffinity on a host CPU that no VM uses.
+[Unit]
+Description=Write the PTP time of the PF into the ivshmem page of each VM
+After=ptp4l.service
+Requires=ptp4l.service
+
+[Service]
+Type=simple
+CPUAffinity=66
+CPUSchedulingPolicy=fifo
+CPUSchedulingPriority=80
+ExecStart=/usr/local/sbin/mtl-ptp-shared-memory-pub -d 0 -s /var/run/ptp4l ens35f0np0 191 192
+Restart=always
+RestartSec=2
+# root for the PHC, KVM debugfs and the page files; the rest of the host read-only
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/dev/shm /run
+ProtectHome=yes
+PrivateTmp=yes
+DevicePolicy=closed
+DeviceAllow=char-ptp r
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
