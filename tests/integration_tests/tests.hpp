@@ -168,11 +168,13 @@ class tests_context {
   std::vector<uint8_t> convert_block_src; /* source frames, st20p input of the blocks */
   bool st40_empty_frame = false;
   bool st40_fmd = false;
+  bool st40_fmd_keep_alive = false; /* ST40_TX_FLAG_FMD_KEEP_ALIVE on the TX */
   /* ST 2110-41 Annex A plan, owned by the test */
   struct fmd_annex_a* st40_annex_a = nullptr;
   uint64_t last_rx_time = 0; /* monotonic ns, 0 before the first packet */
   uint64_t max_rx_gap = 0;   /* ns */
   uint64_t rx_seq_lost = 0;
+  uint64_t rx_keep_alive = 0; /* zero-item packets of a keep-alive TX */
 };
 
 #define TEST_USER_META_MAGIC ST_PLUGIN_MAGIC('U', 'S', 'M', 'T')

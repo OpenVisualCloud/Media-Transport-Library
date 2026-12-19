@@ -432,7 +432,7 @@ The `mtl_st40p_tx` plugin supports all pad capabilities (the data is not checked
 | pts-pacing-offset     | uint     | [User controlled timestamping offset](#233-pts-controlled-pacing)  | 0 to G_MAXUINT   | 0             |
 | input-format          | enum     | Encoding of incoming ANC buffers (`raw-udw`, `rfc8331-packed`, `rfc8331`) | enum            | `raw-udw`     |
 | parse-8331-meta       | gboolean | **Deprecated.** Shortcut for `input-format=rfc8331-packed`.         | TRUE/FALSE       | FALSE         |
-| max-combined-udw-size | uint     | Maximum combined size of all user data words to send in one buffer. With `tx-fast-metadata`, the data item size. | 0 to (20 * 255)  | 20 * 255      |
+| max-combined-udw-size | uint     | Maximum combined size of all user data words to send in one buffer. With `tx-fast-metadata`, the largest data item, at most 1436. | 0 to (20 * 255)  | 20 * 255      |
 | tx-fast-metadata      | boolean  | Send SMPTE ST 2110-41 fast metadata instead of RFC 8331 ANC. See [5.3](#53-smpte-st-2110-41-fast-metadata). | TRUE/FALSE | FALSE |
 | tx-fmd-dit            | uint     | Data Item Type of each data item. The library refuses the reserved 0x300000 to 0x3FEFFF. | 0 to 0x3FFFFF | 0 |
 | tx-fmd-k-bit          | uint     | Data Item K-bit of each data item.                                 | 0 to 1           | 0             |
@@ -546,7 +546,8 @@ gst-launch-1.0 -v mtl_st40p_rx rx-queues=4 rx-framebuff-cnt=3 timeout=61 output-
 
 Set `tx-fast-metadata=true` on `mtl_st40p_tx` and `rx-fast-metadata=true` on `mtl_st40p_rx`. Each frame is one data item.
 
-- TX cuts each input buffer into data items of `max-combined-udw-size` bytes. The maximum is 1436, the largest data item that one packet holds. TX rounds the value down to a multiple of 4. The last data item of a buffer can be shorter. TX sends one data item per frame at `tx-fps`.
+- TX sends each input buffer as one data item, one data item per frame at `tx-fps`. A buffer can have at most 1436 bytes, the largest data item that one packet holds, or `max-combined-udw-size` bytes when that value is smaller.
+- TX stops with an error on a larger buffer, and on a `max-combined-udw-size` above 1436. To send a larger object, the application must cut it into data items, for example with the Simple Object Segmentation Method of SMPTE ST 2110-41 Annex A.
 - The library pads each data item with zeros to a multiple of 4 bytes. RX pushes one buffer for each data item, with the padding. Thus RX gives each TX input buffer, padded with zeros to a multiple of 4 bytes.
 - Each data item has the Data Item Type `tx-fmd-dit` and the K-bit `tx-fmd-k-bit`. With `frame-info-path`, RX adds `fmd_dit=` and `fmd_k_bit=` to each line.
 - On TX, `payload-type` must be 0 or 96 to 127. With 0, both elements use 115.
@@ -555,8 +556,8 @@ Set `tx-fast-metadata=true` on `mtl_st40p_tx` and `rx-fast-metadata=true` on `mt
 - RX drops a data item that is larger than `max-udw-size`.
 
 ```bash
-# TX: the input file again and again, in data items of 1024 bytes
-gst-launch-1.0 multifilesrc location=$INPUT loop=true ! mtl_st40p_tx tx-fast-metadata=true tx-fmd-dit=1234567 tx-fmd-k-bit=0 max-combined-udw-size=1024 tx-fps=60000/1001 udp-port=40000 payload-type=115 dev-ip="192.168.96.3" ip="239.168.75.30" dev-port=$VFIO_PORT_T --gst-plugin-path $GSTREAMER_PLUGINS_PATH
+# TX: the input file in buffers of 1024 bytes, one data item each
+gst-launch-1.0 filesrc location=$INPUT blocksize=1024 ! mtl_st40p_tx tx-fast-metadata=true tx-fmd-dit=1234567 tx-fmd-k-bit=0 tx-fps=60000/1001 udp-port=40000 payload-type=115 dev-ip="192.168.96.3" ip="239.168.75.30" dev-port=$VFIO_PORT_T --gst-plugin-path $GSTREAMER_PLUGINS_PATH
 
 # RX: one buffer per data item, with the Data Item Type and K-bit in $OUTPUT.info
 gst-launch-1.0 mtl_st40p_rx rx-fast-metadata=true frame-info-path=$OUTPUT.info udp-port=40000 payload-type=115 dev-ip="192.168.96.2" ip="239.168.75.30" dev-port=$VFIO_PORT_R ! filesink location=$OUTPUT --gst-plugin-path $GSTREAMER_PLUGINS_PATH

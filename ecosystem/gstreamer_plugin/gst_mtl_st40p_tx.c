@@ -287,8 +287,8 @@ static void gst_mtl_st40p_tx_class_init(Gst_Mtl_St40p_TxClass* klass) {
   g_object_class_install_property(
       gobject_class, PROP_ST40P_TX_FAST_METADATA,
       g_param_spec_boolean("tx-fast-metadata", "Fast metadata",
-                           "Send SMPTE ST 2110-41 fast metadata, each buffer cut into "
-                           "data items",
+                           "Send SMPTE ST 2110-41 fast metadata, each buffer as one "
+                           "data item",
                            FALSE, G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
 
   g_object_class_install_property(
@@ -563,13 +563,14 @@ static gboolean gst_mtl_st40p_tx_session_create(Gst_Mtl_St40p_Tx* sink) {
     if (sink->did || sink->sdid)
       GST_WARNING("tx-did %u and tx-sdid %u are ignored with tx-fast-metadata", sink->did,
                   sink->sdid);
-    /* one data item per frame, a word multiple: the lib pads only the last item */
-    sink->frame_size = MIN(ops_tx.max_udw_buff_size, GST_MTL_FMD_MAX_ITEM_BYTES) & ~3u;
-    if (!sink->frame_size) {
-      GST_ERROR("max-combined-udw-size %u holds no 4-byte word",
-                ops_tx.max_udw_buff_size);
+    if (sink->max_combined_udw_size > ST40_FMD_MAX_ITEM_BYTES) {
+      GST_ELEMENT_ERROR(sink, RESOURCE, SETTINGS, (NULL),
+                        ("max-combined-udw-size %u is above %u, the largest fast "
+                         "metadata item",
+                         sink->max_combined_udw_size, ST40_FMD_MAX_ITEM_BYTES));
       return FALSE;
     }
+    sink->frame_size = MIN(ops_tx.max_udw_buff_size, ST40_FMD_MAX_ITEM_BYTES);
     ops_tx.flags |= ST40P_TX_FLAG_FAST_METADATA;
     ops_tx.fmd_dit = sink->fmd_dit;
     ops_tx.fmd_k_bit = sink->fmd_k_bit;
@@ -792,6 +793,7 @@ static GstFlowReturn gst_mtl_st40p_tx_parse_8331_anc_words(
 
   if (st40p_tx_put_frame(sink->tx_handle, frame_info)) {
     GST_ERROR("Failed to put frame");
+    st40p_tx_put_frame_abort(sink->tx_handle, frame_info);
     return GST_FLOW_ERROR;
   }
 
@@ -924,6 +926,7 @@ static GstFlowReturn gst_mtl_st40p_tx_parse_8331_simple_block(Gst_Mtl_St40p_Tx* 
 
   if (st40p_tx_put_frame(sink->tx_handle, frame_info)) {
     GST_ERROR("Failed to enqueue simplified RFC8331 frame");
+    st40p_tx_put_frame_abort(sink->tx_handle, frame_info);
     return GST_FLOW_ERROR;
   }
 
@@ -957,6 +960,14 @@ static GstFlowReturn gst_mtl_st40p_tx_parse_memory_block(Gst_Mtl_St40p_Tx* sink,
   uint8_t* cur_addr_buf;
   gint bytes_left_to_process, bytes_left_to_process_cur;
 
+  if (sink->fast_metadata && map_info.size > sink->frame_size) {
+    GST_ELEMENT_ERROR(sink, STREAM, FAILED, (NULL),
+                      ("buffer of %" G_GSIZE_FORMAT
+                       " bytes is above the fast metadata item limit of %u bytes",
+                       map_info.size, sink->frame_size));
+    return GST_FLOW_ERROR;
+  }
+
   bytes_left_to_process = map_info.size;
 
   while (bytes_left_to_process > 0) {
@@ -985,6 +996,7 @@ static GstFlowReturn gst_mtl_st40p_tx_parse_memory_block(Gst_Mtl_St40p_Tx* sink,
 
     if (st40p_tx_put_frame(sink->tx_handle, frame_info)) {
       GST_ERROR("Failed to put frame");
+      st40p_tx_put_frame_abort(sink->tx_handle, frame_info);
       return GST_FLOW_ERROR;
     }
 

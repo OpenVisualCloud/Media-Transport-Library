@@ -132,6 +132,15 @@ uint64_t ut_txa_stat_interlace_second(const ut_txa_ctx* ctx);
 /* tx_ancillary_ops_check() on otherwise valid single-port frame-level ops. */
 int ut_txa_ops_check(uint32_t flags, uint32_t fmd_dit, uint8_t fmd_k_bit,
                      uint8_t payload_type);
+/* tx_ancillary_ops_check() on otherwise valid single-port RTP level ops. */
+int ut_txa_ops_check_rtp_level(uint32_t flags);
+void ut_txa_set_keep_alive(ut_txa_ctx* ctx, bool enable);
+/* The pacing epoch of the mock PTP time, as attach and tasklet start set it. */
+void ut_txa_reset_pacing_epoch(ut_txa_ctx* ctx);
+uint64_t ut_txa_stat_fmd_keep_alive(const ut_txa_ctx* ctx);
+/* After ut_txa_enable_redundant(): tx_ancillary_session_update_dst() to multicast
+ * 239.1.1.1 on P and 239.1.1.2 on R, the UDP port of R `udp_port_r`. */
+int ut_txa_update_dst(ut_txa_ctx* ctx, uint16_t udp_port_r);
 /* get_next_frame hands out `tfmt`/`timestamp` from its next call on. */
 void ut_txa_set_app_timestamp(ut_txa_ctx* ctx, enum st10_timestamp_fmt tfmt,
                               uint64_t timestamp);
@@ -187,6 +196,8 @@ enum ut_txa_pool { UT_TXA_POOL_P, UT_TXA_POOL_R, UT_TXA_POOL_CHAIN };
 unsigned int ut_txa_pool_count(const ut_txa_ctx* ctx, enum ut_txa_pool pool);
 /* Take every free mbuf of a pool; ut_txa_cleanup_frame_tasklet() gives them back. */
 void ut_txa_hold_pool(ut_txa_ctx* ctx, enum ut_txa_pool pool);
+/* Give back the mbufs of ut_txa_hold_pool() now. */
+void ut_txa_release_pools(ut_txa_ctx* ctx);
 struct ut_txa_pkt_meta {
   uint64_t tsc;
   uint32_t idx;

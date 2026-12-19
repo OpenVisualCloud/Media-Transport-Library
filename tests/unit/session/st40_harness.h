@@ -179,6 +179,10 @@ uint64_t ut40_stat_enqueue_fail(const ut_test_ctx* ctx);
 /* Number of frames delivered since session reset. */
 int ut40_frames_received(const ut_test_ctx* ctx);
 
+/* st40_rx_get_session_stats() and st40_rx_reset_session_stats() on the session. */
+int ut40_get_session_stats(ut_test_ctx* ctx, struct st40_rx_user_stats* stats);
+int ut40_reset_session_stats(ut_test_ctx* ctx);
+
 /* Pause or resume the auto-drain that runs inside every feeder. While
  * paused, accepted packets accumulate on the ring so the test can inspect
  * them with ut40_ring_dequeue_markers(). Prefer the `ut40_drain_paused`

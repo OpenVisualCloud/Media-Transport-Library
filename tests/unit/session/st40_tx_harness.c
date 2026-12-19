@@ -332,7 +332,7 @@ void ut_txa_cleanup_frame_tasklet(ut_txa_ctx* ctx) {
 
   if (!ctx) return;
   s = &ctx->session;
-  while (ctx->held_cnt) rte_pktmbuf_free(ctx->held[--ctx->held_cnt]);
+  ut_txa_release_pools(ctx);
   for (int i = 0; i < MTL_PORT_MAX; i++) {
     if (!ctx->mgr.ring[i]) continue;
     ut_ring_drain(ctx->mgr.ring[i]);
@@ -574,11 +574,11 @@ void ut_txa_free_mbuf(struct rte_mbuf* m) {
 }
 
 int ut_txa_build_packet(ut_txa_ctx* ctx, struct rte_mbuf* pkt) {
-  return tx_ancillary_pkt_build(&ctx->session, pkt);
+  return tx_ancillary_pkt_build(&ctx->session, pkt, false);
 }
 
 int ut_txa_build_rtp_packet(ut_txa_ctx* ctx, struct rte_mbuf* pkt) {
-  return tx_ancillary_pkt_build_payload(&ctx->session, pkt);
+  return tx_ancillary_pkt_build_payload(&ctx->session, pkt, false);
 }
 
 uint8_t* ut_txa_pkt_data(struct rte_mbuf* pkt) {
@@ -661,6 +661,49 @@ int ut_txa_ops_check(uint32_t flags, uint32_t fmd_dit, uint8_t fmd_k_bit,
   ops.fmd_k_bit = fmd_k_bit;
   ops.payload_type = payload_type;
   return tx_ancillary_ops_check(&ops);
+}
+
+int ut_txa_ops_check_rtp_level(uint32_t flags) {
+  struct st40_tx_ops ops;
+  static const uint8_t dip[MTL_IP_ADDR_LEN] = {239, 1, 1, 1};
+
+  memset(&ops, 0, sizeof(ops));
+  ops.num_port = 1;
+  memcpy(ops.dip_addr[MTL_SESSION_PORT_P], dip, sizeof(dip));
+  ops.type = ST40_TYPE_RTP_LEVEL;
+  ops.rtp_ring_size = 32;
+  ops.notify_rtp_done = ut_txa_notify_rtp_done;
+  ops.flags = flags;
+  return tx_ancillary_ops_check(&ops);
+}
+
+void ut_txa_set_keep_alive(ut_txa_ctx* ctx, bool enable) {
+  if (enable)
+    ctx->session.ops.flags |= ST40_TX_FLAG_FMD_KEEP_ALIVE;
+  else
+    ctx->session.ops.flags &= ~ST40_TX_FLAG_FMD_KEEP_ALIVE;
+}
+
+void ut_txa_reset_pacing_epoch(ut_txa_ctx* ctx) {
+  tx_ancillary_session_reset_pacing_epoch(&ctx->impl, &ctx->session);
+}
+
+uint64_t ut_txa_stat_fmd_keep_alive(const ut_txa_ctx* ctx) {
+  return ctx->session.port_user_stats.stat_fmd_keep_alive;
+}
+
+int ut_txa_update_dst(ut_txa_ctx* ctx, uint16_t udp_port_r) {
+  static const uint8_t dip[MTL_SESSION_PORT_MAX][MTL_IP_ADDR_LEN] = {{239, 1, 1, 1},
+                                                                     {239, 1, 1, 2}};
+  struct st_tx_dest_info dest;
+
+  memset(&dest, 0, sizeof(dest));
+  for (int i = 0; i < MTL_SESSION_PORT_MAX; i++)
+    memcpy(dest.dip_addr[i], dip[i], MTL_IP_ADDR_LEN);
+  dest.udp_port[MTL_SESSION_PORT_P] = ctx->session.ops.udp_port[MTL_SESSION_PORT_P];
+  dest.udp_port[MTL_SESSION_PORT_R] = udp_port_r;
+  ctx->impl.inf[MTL_PORT_R].drv_info.flags |= MT_DRV_F_NOT_DPDK_PMD;
+  return tx_ancillary_session_update_dst(&ctx->impl, &ctx->mgr, &ctx->session, &dest);
 }
 
 /* ── session and transmitter over modeled NIC rings ───────────────────── */
@@ -919,6 +962,10 @@ void ut_txa_hold_pool(ut_txa_ctx* ctx, enum ut_txa_pool pool) {
 
   while (ctx->held_cnt < RTE_DIM(ctx->held) && (m = rte_pktmbuf_alloc(mp)))
     ctx->held[ctx->held_cnt++] = m;
+}
+
+void ut_txa_release_pools(ut_txa_ctx* ctx) {
+  while (ctx->held_cnt) rte_pktmbuf_free(ctx->held[--ctx->held_cnt]);
 }
 
 int ut_txa_pop_port_packet(ut_txa_ctx* ctx, enum mtl_session_port port,

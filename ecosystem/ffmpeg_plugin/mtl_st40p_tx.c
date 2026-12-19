@@ -23,8 +23,6 @@
 
 /* one ANC packet per frame, its Data Count is 8 bits */
 #define MTL_ST40P_ANC_MAX_UDW 255
-/* the largest data item of st40p_tx_put_frame, see ST40P_TX_FLAG_FAST_METADATA */
-#define MTL_ST40P_FMD_MAX_ITEM 1436
 
 typedef struct mtlSt40pMuxerContext {
   const AVClass* class; /**< Class for private options. */
@@ -100,7 +98,7 @@ static int mtl_st40p_write_header(AVFormatContext* ctx) {
   ops_tx.max_udw_buff_size = MTL_ST40P_ANC_MAX_UDW;
   if (s->fast_metadata) {
     ops_tx.flags |= ST40P_TX_FLAG_FAST_METADATA;
-    ops_tx.max_udw_buff_size = MTL_ST40P_FMD_MAX_ITEM;
+    ops_tx.max_udw_buff_size = ST40_FMD_MAX_ITEM_BYTES;
     ops_tx.fmd_dit = s->fmd_dit;
     ops_tx.fmd_k_bit = s->fmd_k_bit;
   }
@@ -136,6 +134,12 @@ static int mtl_st40p_write_header(AVFormatContext* ctx) {
 
 static int mtl_st40p_write_packet(AVFormatContext* ctx, AVPacket* pkt) {
   mtlSt40pMuxerContext* s = ctx->priv_data;
+
+  if (s->fast_metadata && pkt->size > ST40_FMD_MAX_ITEM_BYTES) {
+    err(ctx, "%s(%d), packet of %d bytes is above %d, the largest fast metadata item\n",
+        __func__, s->idx, pkt->size, ST40_FMD_MAX_ITEM_BYTES);
+    return AVERROR(EINVAL);
+  }
 
   /* one frame for each udw_buffer_size bytes: one ANC packet or one data item */
   for (int off = 0; off < pkt->size;) {

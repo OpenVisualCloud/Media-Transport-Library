@@ -15,6 +15,9 @@
 #include "st_tx_ancillary_test.h"
 #include "st_tx_pkt.h"
 
+/* the ST40_TX_FLAG_FMD_KEEP_ALIVE bound, a margin under the 500 ms of ST 2110-41 §5.1 */
+#define TX_ANC_KEEP_ALIVE_GAP_NS (400 * (uint64_t)NS_PER_MS)
+
 /* call tx_ancillary_session_put always if get successfully */
 static inline struct st_tx_ancillary_session_impl* tx_ancillary_session_get(
     struct st_tx_ancillary_sessions_mgr* mgr, int idx) {
@@ -248,9 +251,6 @@ static int tx_ancillary_session_init_hdr(struct mtl_main_impl* impl,
     rtp->base.payload_type = ST_RANCRTP_PAYLOAD_TYPE_ANCILLARY;
   uint32_t ssrc = ops->ssrc ? ops->ssrc : (uint32_t)s->idx + 0x323450;
   rtp->base.ssrc = htonl(ssrc);
-  s->st40_seq_id = 0;
-  s->st40_ext_seq_id = 0;
-  s->st40_rtp_time = -1;
 
   info("%s(%d,%d), ip %u.%u.%u.%u port %u:%u\n", __func__, idx, s_port, dip[0], dip[1],
        dip[2], dip[3], s->st40_src_port[s_port], s->st40_dst_port[s_port]);
@@ -268,6 +268,9 @@ static int tx_ancillary_session_init_pacing(struct st_tx_ancillary_session_impl*
   pacing->frame_time = frame_time;
   pacing->max_onward_epochs = (double)(NS_PER_S * 1) / frame_time; /* 1s */
   dbg("%s[%02d], max_onward_epochs %u\n", __func__, idx, pacing->max_onward_epochs);
+  /* the most whole epochs shorter than TX_ANC_KEEP_ALIVE_GAP_NS, at least one */
+  pacing->keep_alive_epochs = RTE_MAX(1, (TX_ANC_KEEP_ALIVE_GAP_NS * s->fps_tm.mul - 1) /
+                                             ((uint64_t)NS_PER_S * s->fps_tm.den));
 
   info("%s[%02d], frame_time %Lf\n", __func__, idx, pacing->frame_time);
   return 0;
@@ -278,6 +281,7 @@ static int tx_ancillary_session_reset_pacing_epoch(
   uint64_t ptp_time = mt_get_ptp_time(impl, MTL_PORT_P);
   struct st_tx_ancillary_session_pacing* pacing = &s->pacing;
   pacing->cur_epochs = st_tai_to_epoch(ptp_time, s->fps_tm.mul, s->fps_tm.den);
+  pacing->keep_alive_tsc = 0;
   return 0;
 }
 
@@ -509,9 +513,10 @@ static void tx_ancillary_pkt_set_udp_hdr(struct st_tx_ancillary_session_impl* s,
 
 /* ST 2110-41 RTP header and padded data item at `offset`; mbuf untouched on error */
 static int tx_ancillary_pkt_build_fmd(struct st_tx_ancillary_session_impl* s,
-                                      struct rte_mbuf* pkt, size_t offset) {
+                                      struct rte_mbuf* pkt, size_t offset,
+                                      bool keep_alive) {
   struct st40_frame* src = s->st40_frames[s->st40_frame_idx].addr;
-  uint32_t data_size = src->data_size;
+  uint32_t data_size = keep_alive ? 0 : src->data_size;
   uint32_t padded_size;
   size_t rtp_len;
   struct st40_fmd_rtp_hdr* rtp;
@@ -534,7 +539,8 @@ static int tx_ancillary_pkt_build_fmd(struct st_tx_ancillary_session_impl* s,
   rtp = rte_pktmbuf_mtod_offset(pkt, struct st40_fmd_rtp_hdr*, offset);
   mt_memcpy(&rtp->base, &s->hdr[MTL_SESSION_PORT_P].rtp.base, sizeof(rtp->base));
   tx_ancillary_set_base_seq(s, &rtp->base);
-  rtp->base.tmstamp = htonl(s->pacing.rtp_time_stamp);
+  rtp->base.tmstamp =
+      htonl(keep_alive ? s->pacing.keep_alive_rtp_time_stamp : s->pacing.rtp_time_stamp);
   pkt->data_len = offset + rtp_len;
   pkt->pkt_len = pkt->data_len;
   if (!data_size) return 0;
@@ -614,18 +620,20 @@ static int tx_ancillary_pkt_build_rfc8331(struct st_tx_ancillary_session_impl* s
 }
 
 static int tx_ancillary_pkt_build(struct st_tx_ancillary_session_impl* s,
-                                  struct rte_mbuf* pkt) {
-  int next = tx_ancillary_session_is_fmd(s)
-                 ? tx_ancillary_pkt_build_fmd(s, pkt, sizeof(struct mt_udp_hdr))
-                 : tx_ancillary_pkt_build_rfc8331(s, pkt, sizeof(struct mt_udp_hdr));
+                                  struct rte_mbuf* pkt, bool keep_alive) {
+  int next =
+      tx_ancillary_session_is_fmd(s)
+          ? tx_ancillary_pkt_build_fmd(s, pkt, sizeof(struct mt_udp_hdr), keep_alive)
+          : tx_ancillary_pkt_build_rfc8331(s, pkt, sizeof(struct mt_udp_hdr));
 
   if (next >= 0) tx_ancillary_pkt_set_udp_hdr(s, pkt, MTL_SESSION_PORT_P);
   return next;
 }
 
 static int tx_ancillary_pkt_build_payload(struct st_tx_ancillary_session_impl* s,
-                                          struct rte_mbuf* pkt) {
-  if (tx_ancillary_session_is_fmd(s)) return tx_ancillary_pkt_build_fmd(s, pkt, 0);
+                                          struct rte_mbuf* pkt, bool keep_alive) {
+  if (tx_ancillary_session_is_fmd(s))
+    return tx_ancillary_pkt_build_fmd(s, pkt, 0, keep_alive);
   return tx_ancillary_pkt_build_rfc8331(s, pkt, 0);
 }
 
@@ -815,12 +823,11 @@ static inline int tx_ancillary_visit_send(struct st_tx_ancillary_sessions_mgr* m
   return ret;
 }
 
-/* true while the target tsc is at most 1 s ahead, *ret then pending or all done */
-static inline bool tx_ancillary_pacing_wait(struct mtl_main_impl* impl,
-                                            struct st_tx_ancillary_session_impl* s,
-                                            int* ret) {
+/* true while target_tsc is at most 1 s ahead, *ret then pending or all done */
+static inline bool tx_ancillary_tsc_wait(struct mtl_main_impl* impl,
+                                         struct st_tx_ancillary_session_impl* s,
+                                         uint64_t target_tsc, int code, int* ret) {
   uint64_t cur_tsc = mt_get_tsc(impl);
-  uint64_t target_tsc = (uint64_t)s->pacing.tsc_time_cursor;
 
   if (cur_tsc >= target_tsc) return false;
   uint64_t delta = target_tsc - cur_tsc;
@@ -829,17 +836,24 @@ static inline bool tx_ancillary_pacing_wait(struct mtl_main_impl* impl,
         cur_tsc, target_tsc);
     return false;
   }
-  *ret = tx_ancillary_visit_ret(s, -STI_TSCTRS_TARGET_TSC_NOT_REACH);
+  *ret = tx_ancillary_visit_ret(s, code);
   if (delta < mt_sch_schedule_ns(impl)) *ret = MTL_TASKLET_HAS_PENDING;
   return true;
+}
+
+static inline bool tx_ancillary_pacing_wait(struct mtl_main_impl* impl,
+                                            struct st_tx_ancillary_session_impl* s,
+                                            int* ret) {
+  return tx_ancillary_tsc_wait(impl, s, (uint64_t)s->pacing.tsc_time_cursor,
+                               -STI_TSCTRS_TARGET_TSC_NOT_REACH, ret);
 }
 
 /* mbuf idx and tsc for the transmitter, and the port stats */
 static inline void tx_ancillary_pkt_stamp(struct st_tx_ancillary_session_impl* s,
                                           enum mtl_session_port s_port,
-                                          struct rte_mbuf* pkt) {
+                                          struct rte_mbuf* pkt, uint64_t tsc) {
   st_tx_mbuf_set_idx(pkt, s->st40_pkt_idx);
-  st_tx_mbuf_set_tsc(pkt, (uint64_t)s->pacing.tsc_time_cursor);
+  st_tx_mbuf_set_tsc(pkt, tsc);
   s->port_user_stats.common.port[s_port].build++;
   s->port_user_stats.common.port[s_port].packets++;
   s->port_user_stats.common.port[s_port].bytes += pkt->pkt_len;
@@ -935,11 +949,11 @@ static void tx_ancillary_frame_sync(struct mtl_main_impl* impl,
   s->calculate_time_cursor = false; /* clear */
 }
 
-/* builds and stamps the P pkt and its R twin; a build error ends the frame, an alloc
- * error does not. 0 or the code the visit ends with */
+/* builds and stamps the P pkt and its R twin, the frame's or a keep-alive; a build error
+ * ends the frame, an alloc error gives back the seq. 0 or the code the visit ends with */
 static int tx_ancillary_frame_build_pkts(struct mtl_main_impl* impl,
                                          struct st_tx_ancillary_session_impl* s,
-                                         struct rte_mbuf** out_p,
+                                         bool keep_alive, struct rte_mbuf** out_p,
                                          struct rte_mbuf** out_r) {
   struct rte_mbuf* pkt;
   struct rte_mbuf* pkt_r = NULL;
@@ -955,7 +969,7 @@ static int tx_ancillary_frame_build_pkts(struct mtl_main_impl* impl,
   }
 
   if (s->tx_no_chain) {
-    next_anc_idx = tx_ancillary_pkt_build(s, pkt);
+    next_anc_idx = tx_ancillary_pkt_build(s, pkt, keep_alive);
   } else {
     pkt_rtp = rte_pktmbuf_alloc(s->mbuf_mempool_chain);
     if (!pkt_rtp) {
@@ -963,19 +977,21 @@ static int tx_ancillary_frame_build_pkts(struct mtl_main_impl* impl,
       rte_pktmbuf_free(pkt);
       return -STI_FRAME_PKT_ALLOC_FAIL;
     }
-    next_anc_idx = tx_ancillary_pkt_build_payload(s, pkt_rtp);
+    next_anc_idx = tx_ancillary_pkt_build_payload(s, pkt_rtp, keep_alive);
   }
   if (next_anc_idx < 0 && !tx_ancillary_session_is_fmd(s)) {
     tx_ancillary_visit_ret(s, next_anc_idx);
     tx_ancillary_frame_plan_empty_end(s, seq_id, ext_seq_id);
-    next_anc_idx = s->tx_no_chain ? tx_ancillary_pkt_build(s, pkt)
-                                  : tx_ancillary_pkt_build_payload(s, pkt_rtp);
+    next_anc_idx = s->tx_no_chain ? tx_ancillary_pkt_build(s, pkt, false)
+                                  : tx_ancillary_pkt_build_payload(s, pkt_rtp, false);
   }
   if (next_anc_idx < 0) {
     rte_pktmbuf_free(pkt);
     rte_pktmbuf_free(pkt_rtp); /* NULL without chain */
-    tx_ancillary_frame_end(impl, s);
-    TX_ANC_TEST_RESET_STATE(s);
+    if (!keep_alive) {
+      tx_ancillary_frame_end(impl, s);
+      TX_ANC_TEST_RESET_STATE(s);
+    }
     return next_anc_idx;
   }
 
@@ -991,6 +1007,8 @@ static int tx_ancillary_frame_build_pkts(struct mtl_main_impl* impl,
     if (!pkt_r) {
       err("%s(%d), redundant pkt alloc fail\n", __func__, s->idx);
       rte_pktmbuf_free(pkt);
+      s->st40_seq_id = seq_id;
+      s->st40_ext_seq_id = ext_seq_id;
       return -STI_FRAME_PKT_ALLOC_FAIL;
     }
     if (s->tx_no_chain)
@@ -998,13 +1016,78 @@ static int tx_ancillary_frame_build_pkts(struct mtl_main_impl* impl,
     else
       tx_ancillary_pkt_build_chain_r(s, pkt_r, pkt);
   }
-  s->st40_anc_idx = next_anc_idx;
+  uint64_t tsc =
+      keep_alive ? s->pacing.keep_alive_tsc : (uint64_t)s->pacing.tsc_time_cursor;
+  if (!keep_alive) s->st40_anc_idx = next_anc_idx;
 
-  tx_ancillary_pkt_stamp(s, MTL_SESSION_PORT_P, pkt);
-  if (pkt_r) tx_ancillary_pkt_stamp(s, MTL_SESSION_PORT_R, pkt_r);
+  tx_ancillary_pkt_stamp(s, MTL_SESSION_PORT_P, pkt, tsc);
+  if (pkt_r) tx_ancillary_pkt_stamp(s, MTL_SESSION_PORT_R, pkt_r, tsc);
   *out_p = pkt;
   *out_r = pkt_r;
   return 0;
+}
+
+/* the next keep-alive keep_alive_epochs after the epoch of now, on the TSC never more
+ * than that ahead whatever the PTP time or a user time did */
+static void tx_ancillary_keep_alive_plan(struct mtl_main_impl* impl,
+                                         struct st_tx_ancillary_session_impl* s) {
+  struct st_tx_ancillary_session_pacing* pacing = &s->pacing;
+  uint64_t cur_tai = mt_get_ptp_time(impl, MTL_PORT_P);
+  uint64_t cur_tsc = mt_get_tsc(impl);
+  uint32_t rate = s->fps_tm.sampling_clock_rate;
+  uint64_t epoch =
+      st_tai_to_epoch(cur_tai, s->fps_tm.mul, s->fps_tm.den) + pacing->keep_alive_epochs;
+  uint64_t start_time_tai =
+      st_tai_round_to_media_clk_ns(tx_ancillary_pacing_time(s, epoch), rate);
+
+  pacing->keep_alive_tsc =
+      cur_tsc + (start_time_tai > cur_tai ? start_time_tai - cur_tai : 0);
+  pacing->keep_alive_rtp_time_stamp = st10_tai_to_media_clk(start_time_tai, rate);
+}
+
+/* the planned keep-alive as a zero-item pkt on P and R, then the plan of the next one */
+static int tx_ancillary_keep_alive_send(struct mtl_main_impl* impl,
+                                        struct st_tx_ancillary_sessions_mgr* mgr,
+                                        struct st_tx_ancillary_session_impl* s) {
+  struct rte_mbuf* pkt = NULL;
+  struct rte_mbuf* pkt_r = NULL;
+  int ret = tx_ancillary_frame_build_pkts(impl, s, true, &pkt, &pkt_r);
+
+  if (ret < 0) return tx_ancillary_visit_ret(s, ret);
+  s->port_user_stats.stat_fmd_keep_alive++;
+  dbg("%s(%d), rtp timestamp %u\n", __func__, s->idx,
+      s->pacing.keep_alive_rtp_time_stamp);
+  tx_ancillary_keep_alive_plan(impl, s);
+  return tx_ancillary_visit_send(mgr, s, pkt, pkt_r, &tx_ancillary_frame_codes);
+}
+
+/* no app frame: the frame code, or with FMD_KEEP_ALIVE the keep-alive at its target */
+static int tx_ancillary_keep_alive_run(struct mtl_main_impl* impl,
+                                       struct st_tx_ancillary_sessions_mgr* mgr,
+                                       struct st_tx_ancillary_session_impl* s, int code) {
+  int ret;
+
+  if (!(s->ops.flags & ST40_TX_FLAG_FMD_KEEP_ALIVE))
+    return tx_ancillary_visit_ret(s, code);
+  if (!s->pacing.keep_alive_tsc) tx_ancillary_keep_alive_plan(impl, s);
+  if (tx_ancillary_tsc_wait(impl, s, s->pacing.keep_alive_tsc, code, &ret)) return ret;
+  return tx_ancillary_keep_alive_send(impl, mgr, s);
+}
+
+/* a frame waits for its TSC target: a keep-alive due before it goes first, else `ret` */
+static int tx_ancillary_keep_alive_first(struct mtl_main_impl* impl,
+                                         struct st_tx_ancillary_sessions_mgr* mgr,
+                                         struct st_tx_ancillary_session_impl* s,
+                                         int ret) {
+  struct st_tx_ancillary_session_pacing* pacing = &s->pacing;
+
+  if (!(s->ops.flags & ST40_TX_FLAG_FMD_KEEP_ALIVE)) return ret;
+  if (!pacing->keep_alive_tsc) tx_ancillary_keep_alive_plan(impl, s);
+  if (pacing->keep_alive_tsc >= (uint64_t)pacing->tsc_time_cursor) return ret;
+  if (tx_ancillary_tsc_wait(impl, s, pacing->keep_alive_tsc,
+                            -STI_TSCTRS_TARGET_TSC_NOT_REACH, &ret))
+    return ret;
+  return tx_ancillary_keep_alive_send(impl, mgr, s);
 }
 
 /* one visit of a frame level session: a frame begin when one is needed, the frame's
@@ -1021,13 +1104,15 @@ static int tx_ancillary_frame_run(struct mtl_main_impl* impl,
   if (ret < 0) return tx_ancillary_visit_ret(s, ret);
   if (s->st40_frame_stat == ST40_TX_STAT_WAIT_FRAME) {
     ret = tx_ancillary_frame_begin(impl, s);
-    if (ret < 0) return tx_ancillary_visit_ret(s, ret);
+    if (ret < 0) return tx_ancillary_keep_alive_run(impl, mgr, s, ret);
   }
   if (s->calculate_time_cursor) tx_ancillary_frame_sync(impl, s);
-  if (tx_ancillary_pacing_wait(impl, s, &ret)) return ret;
-  ret = tx_ancillary_frame_build_pkts(impl, s, &pkt, &pkt_r);
+  if (tx_ancillary_pacing_wait(impl, s, &ret))
+    return tx_ancillary_keep_alive_first(impl, mgr, s, ret);
+  ret = tx_ancillary_frame_build_pkts(impl, s, false, &pkt, &pkt_r);
   if (ret < 0) return tx_ancillary_visit_ret(s, ret);
 
+  if (s->ops.flags & ST40_TX_FLAG_FMD_KEEP_ALIVE) tx_ancillary_keep_alive_plan(impl, s);
   s->st40_pkt_idx++;
   double pkt_time = (double)(pacing->frame_time / RTE_MAX(1, s->st40_total_pkts));
   TX_ANC_TEST_PACING_OVERRIDE(s, pkt_time);
@@ -1074,7 +1159,8 @@ static int tx_ancillary_rtp_build_pkts(struct mtl_main_impl* impl,
   if (s->tx_no_chain) {
     pkt = pkt_rtp;
     tx_ancillary_rtp_pkt_update(impl, s, pkt);
-    tx_ancillary_pkt_stamp(s, MTL_SESSION_PORT_P, pkt);
+    tx_ancillary_pkt_stamp(s, MTL_SESSION_PORT_P, pkt,
+                           (uint64_t)s->pacing.tsc_time_cursor);
     if (send_r) {
       pkt_r = rte_pktmbuf_copy(pkt, hdr_pool_r, 0, UINT32_MAX);
       if (!pkt_r) {
@@ -1083,7 +1169,8 @@ static int tx_ancillary_rtp_build_pkts(struct mtl_main_impl* impl,
         return -STI_RTP_PKT_ALLOC_FAIL;
       }
       tx_ancillary_pkt_set_udp_hdr(s, pkt_r, MTL_SESSION_PORT_R);
-      tx_ancillary_pkt_stamp(s, MTL_SESSION_PORT_R, pkt_r);
+      tx_ancillary_pkt_stamp(s, MTL_SESSION_PORT_R, pkt_r,
+                             (uint64_t)s->pacing.tsc_time_cursor);
     }
   } else {
     pkt = rte_pktmbuf_alloc(hdr_pool_p);
@@ -1102,10 +1189,12 @@ static int tx_ancillary_rtp_build_pkts(struct mtl_main_impl* impl,
       }
     }
     tx_ancillary_pkt_build_chain(impl, s, pkt, pkt_rtp);
-    tx_ancillary_pkt_stamp(s, MTL_SESSION_PORT_P, pkt);
+    tx_ancillary_pkt_stamp(s, MTL_SESSION_PORT_P, pkt,
+                           (uint64_t)s->pacing.tsc_time_cursor);
     if (send_r) {
       tx_ancillary_pkt_build_chain_r(s, pkt_r, pkt);
-      tx_ancillary_pkt_stamp(s, MTL_SESSION_PORT_R, pkt_r);
+      tx_ancillary_pkt_stamp(s, MTL_SESSION_PORT_R, pkt_r,
+                             (uint64_t)s->pacing.tsc_time_cursor);
     }
   }
 
@@ -1558,7 +1647,7 @@ static int tx_ancillary_session_attach(struct mtl_main_impl* impl,
   /* manually disable chain or any port can't support chain */
   s->tx_no_chain = mt_user_tx_no_chain(impl) || !tx_ancillary_session_has_chain_buf(s);
   s->max_pkt_len = tx_ancillary_session_is_fmd(s)
-                       ? ST_PKT_FMD_MAX_ITEM_BYTES
+                       ? ST40_FMD_MAX_ITEM_BYTES
                        : ST_PKT_MAX_ETHER_BYTES - sizeof(struct st_rfc8331_anc_hdr);
 
   s->st40_frames_cnt = ops->framebuff_cnt;
@@ -1595,6 +1684,10 @@ static int tx_ancillary_session_attach(struct mtl_main_impl* impl,
       return ret;
     }
   }
+  /* only at create: a new destination keeps the seq of the stream */
+  s->st40_seq_id = 0;
+  s->st40_ext_seq_id = 0;
+  s->st40_rtp_time = -1;
 
   ret = tx_ancillary_session_init_sw(impl, mgr, s);
   if (ret < 0) {
@@ -1666,6 +1759,10 @@ static void tx_ancillary_session_stat(struct st_tx_ancillary_session_impl* s) {
   d = us->common.stat_error_user_timestamp - snap->common.stat_error_user_timestamp;
   if (d) {
     notice("TX_ANC_SESSION(%d): error user timestamp %" PRIu64 "\n", idx, d);
+  }
+  d = us->stat_fmd_keep_alive - snap->stat_fmd_keep_alive;
+  if (d) {
+    notice("TX_ANC_SESSION(%d): fmd keep-alive %" PRIu64 "\n", idx, d);
   }
 
   memcpy(snap, us, sizeof(*snap));
@@ -1779,8 +1876,10 @@ static int tx_ancillary_sessions_mgr_init(struct mtl_main_impl* impl,
   RTE_BUILD_BUG_ON(sizeof(struct st_rfc8331_anc_hdr) != 62);
   RTE_BUILD_BUG_ON(offsetof(struct st_rfc8331_anc_hdr, rtp) != sizeof(struct mt_udp_hdr));
   RTE_BUILD_BUG_ON(sizeof(struct st_fmd_hdr) != 58);
+  RTE_BUILD_BUG_ON(ST40_FMD_MAX_ITEM_BYTES !=
+                   ST_PKT_MAX_ETHER_BYTES - sizeof(struct st_fmd_hdr));
   /* build_fmd rounds the data item up to a word, max_pkt_len must stay word aligned */
-  RTE_BUILD_BUG_ON((ST_PKT_MAX_ETHER_BYTES - sizeof(struct st_fmd_hdr)) % 4 != 0);
+  RTE_BUILD_BUG_ON(ST40_FMD_MAX_ITEM_BYTES % 4 != 0);
 
   mgr->parent = impl;
   mgr->idx = idx;
@@ -2010,6 +2109,13 @@ static int tx_ancillary_ops_check(struct st40_tx_ops* ops) {
       !(ops->flags & ST40_TX_FLAG_USER_PACING)) {
     err("%s, invalid flags 0x%x, need set USER_PACING with EXACT_USER_PACING\n", __func__,
         ops->flags);
+    return -EINVAL;
+  }
+
+  if ((ops->flags & ST40_TX_FLAG_FMD_KEEP_ALIVE) &&
+      (!(ops->flags & ST40_TX_FLAG_FAST_METADATA) ||
+       ops->type != ST40_TYPE_FRAME_LEVEL)) {
+    err("%s, FMD_KEEP_ALIVE needs FAST_METADATA at the frame level\n", __func__);
     return -EINVAL;
   }
 

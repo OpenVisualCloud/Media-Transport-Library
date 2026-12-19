@@ -342,16 +342,33 @@ TEST_P(RxTxAppFmdGapTest, GapAtEveryPositionResyncsAndFails) {
 INSTANTIATE_TEST_SUITE_P(Sizes, RxTxAppFmdGapTest,
                          ::testing::Values(13, 1024, 1037, 2048, 3 * 1024 + 1));
 
-/* 0,2,1,3 on the wire: the lib flags 2, 1 and 3, RX resyncs on each */
+/* 0,2,1,3 on the wire: the lib flags 2 (1 lost) and the late 1 (0 lost), not 3. RX
+ * resyncs on each flag, and the compare of 3 fails once: one reorder, one invalid. */
 TEST_F(RxTxAppFmdTest, NetworkReorderResyncsAndFails) {
   std::string url = file(random_bytes(65536 + 3, 42));
   std::vector<Item> items = tx_items(url, 300);
   std::swap(items[101], items[102]);
-  std::vector<bool> discont(items.size(), false);
-  discont[101] = discont[102] = discont[103] = true;
+  ut_rx_st40p* rx = ut_rx_st40p_create(session_json(url).c_str());
+  ASSERT_NE(rx, nullptr);
+  uint64_t t = 1000 * kNsPerMs;
+  for (size_t i = 0; i < items.size(); i++, t += kFrameNs)
+    ut_rx_st40p_push(rx, items[i].data(), items[i].size(), kDit, 0, false,
+                     i == 101 || i == 102, i == 101 ? 1 : 0, t);
+  ut_rx_st40p_run(rx);
+  ut_rxtxapp_set_now(t);
+  EXPECT_EQ(ut_rx_st40p_result(rx), -EIO);
+  EXPECT_EQ(ut_rx_st40p_invalid(rx), 1);
+  ut_rx_st40p_free(rx);
+}
+
+/* an in-seq item of another chunk fails once; RX resyncs on the next item */
+TEST_F(RxTxAppFmdTest, InSeqMismatchResyncsOnTheNextItem) {
+  std::string url = file(random_bytes(65536 + 3, 47));
+  std::vector<Item> items = tx_items(url, 300);
+  items.erase(items.begin() + 60);
   std::string line;
-  EXPECT_EQ(rx_verdict(session_json(url), items, &line, discont), -EIO) << line;
-  EXPECT_EQ(invalid_, 0) << line;
+  EXPECT_EQ(rx_verdict(session_json(url), items, &line), -EIO) << line;
+  EXPECT_EQ(invalid_, 1) << line;
 }
 
 /* every item after a seq gap: RX resyncs on each, so the reference compare never

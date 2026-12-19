@@ -304,7 +304,8 @@ ffmpeg -p_port 0000:af:01.0 -p_sip 192.168.96.2 -p_rx_ip 239.168.85.20 -udp_port
 
 The `mtl_st40p` device of FFmpeg 7.0 sends and receives ST 2110-40 ancillary data (RFC 8331). The patches of FFmpeg 4.4 and 6.1 do not have it. With `-fast_metadata 1`, it sends and receives ST 2110-41 fast metadata. The data is raw bytes: the muxer takes a data stream or u8 audio, and the demuxer gives one data stream.
 
-1. TX cuts each input packet into frames. An ANC frame is one ANC packet of at most 255 user data words, with the `-did` and `-sdid` IDs (default 0x43 and 0x02). A fast metadata frame is one data item of at most 1436 bytes, with the `-fmd_dit` Data Item Type and the `-fmd_k_bit` K-bit.
+1. TX cuts each input packet into ANC frames. An ANC frame is one ANC packet of at most 255 user data words, with the `-did` and `-sdid` IDs (default 0x43 and 0x02).
+1. With `-fast_metadata 1`, TX sends each input packet as one data item, with the `-fmd_dit` Data Item Type and the `-fmd_k_bit` K-bit. A packet can have at most 1436 bytes, the largest data item that one RTP packet holds. TX stops with an error on a larger packet. To send a larger object, the application must cut it into data items, for example with the Simple Object Segmentation Method of SMPTE ST 2110-41 Annex A.
 1. RX gives one packet per frame: the user data words of the frame, or one data item with its zero padding to a 32-bit word.
 1. After the first frame, RX ends the stream when no frame comes in `-timeout_s` (default 1 s). If the first frame does not come in `-init_retry` + 1 tries, RX fails.
 1. `-frame_info_path` writes one line per frame. It is the line of the `frame-info-path` property of the GStreamer `mtl_st40p_rx`.

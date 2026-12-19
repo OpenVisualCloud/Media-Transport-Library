@@ -421,6 +421,35 @@ static int rx_anc_fmd_payload(struct rte_mbuf* mbuf, const uint8_t** payload) {
   return len - off;
 }
 
+/* ST 2110-41 §5.2 marker 0 and PT 96-127, §8.5 no reserved DIT: count, still deliver */
+static void rx_anc_fmd_pkt_check_sender(struct st_rx_ancillary_session_impl* s,
+                                        struct rte_mbuf* mbuf,
+                                        const struct st_rfc3550_rtp_hdr* rtp,
+                                        uint16_t seq_id) {
+  const uint8_t* payload = NULL;
+  int room = rx_anc_fmd_payload(mbuf, &payload);
+  const char* fault = NULL;
+  int off = 0;
+  uint32_t word;
+
+  if (rtp->marker)
+    fault = "marker 1";
+  else if (!s->ops.payload_type && rtp->payload_type < 96)
+    fault = "payload type out of 96-127";
+  while (!fault && off + (int)sizeof(word) <= room) {
+    memcpy(&word, payload + off, sizeof(word));
+    word = ntohl(word);
+    if (word >> 10 >= 0x300000 && word >> 10 <= 0x3fefff)
+      fault = "reserved data item type";
+    off += (int)sizeof(word) + (int)(word & 0x1ff) * 4;
+  }
+  if (!fault) return;
+
+  s->port_user_stats.stat_pkts_fmd_sender_fault++;
+  if (s->port_user_stats.stat_pkts_fmd_sender_fault == 1)
+    notice("%s(%d), sender fault in seq %u: %s\n", __func__, s->idx, seq_id, fault);
+}
+
 /* No marker and no item spans packets in ST 2110-41: deliver each item as a frame now */
 static int rx_anc_fmd_pkt_assemble(struct mtl_main_impl* impl,
                                    struct st_rx_ancillary_session_impl* s,
@@ -434,17 +463,7 @@ static int rx_anc_fmd_pkt_assemble(struct mtl_main_impl* impl,
   int room = rx_anc_fmd_payload(mbuf, &payload);
   int off = 0;
   uint32_t word;
-
-  /* arrival order: a late packet breaks the sequence as much as a lost one */
-  if (s->fmd_prev_seq >= 0 && seq_id != (uint16_t)(s->fmd_prev_seq + 1)) {
-    s->fmd_seq_discont = true;
-    if (mt_seq16_greater(seq_id, s->fmd_prev_seq)) {
-      uint32_t gap = (uint16_t)(seq_id - s->fmd_prev_seq - 1);
-      s->fmd_seq_lost =
-          gap > UINT32_MAX - s->fmd_seq_lost ? UINT32_MAX : s->fmd_seq_lost + gap;
-    }
-  }
-  s->fmd_prev_seq = seq_id;
+  MTL_MAY_UNUSED(seq_id);
 
   if (room < 0) {
     dbg("%s(%d), rtp header overruns the packet, seq %u\n", __func__, s->idx, seq_id);
@@ -464,7 +483,7 @@ static int rx_anc_fmd_pkt_assemble(struct mtl_main_impl* impl,
     if (!slot) {
       dbg("%s(%d), drop %u bytes item of seq %u, no slot or over framebuff_size\n",
           __func__, s->idx, size, seq_id);
-      s->stat_anc_frames_dropped++;
+      s->port_user_stats.stat_fmd_items_dropped++;
       s->fmd_seq_discont = true;
       off += (int)size;
       continue;
@@ -493,7 +512,7 @@ malformed_item:
   dbg("%s(%d), malformed data item in %d bytes payload, seq %u\n", __func__, s->idx, room,
       seq_id);
 parse_err:
-  s->stat_anc_pkt_parse_err++;
+  s->port_user_stats.stat_pkts_fmd_parse_err++;
   s->fmd_seq_discont = true;
   return -EINVAL;
 }
@@ -547,7 +566,7 @@ static int rx_ancillary_session_assemble_pkt(struct mtl_main_impl* impl,
 
 /* Fast metadata: each packet is a unit of its own, and §5.3 leaves its RTP timestamp to
  * the data item, so the ST 2022-7 filter keys on the RTP seq alone. A late packet that
- * no port delivered yet is accepted. */
+ * no port delivered yet is a break, not a loss: the seq that skipped it counted it. */
 static int rx_anc_fmd_pkt_filter(struct st_rx_ancillary_session_impl* s, uint16_t seq_id,
                                  enum mtl_session_port s_port) {
   struct st_rx_user_stats* stats = &s->port_user_stats.common;
@@ -555,7 +574,13 @@ static int rx_anc_fmd_pkt_filter(struct st_rx_ancillary_session_impl* s, uint16_
 
   if (mt_seq16_greater(seq_id, last)) {
     uint16_t ahead = (uint16_t)(seq_id - last);
-    if (ahead > 1) stats->stat_pkts_unrecovered += ahead - 1;
+    if (ahead > 1) {
+      uint32_t gap = ahead - 1;
+      stats->stat_pkts_unrecovered += gap;
+      s->fmd_seq_lost =
+          gap > UINT32_MAX - s->fmd_seq_lost ? UINT32_MAX : s->fmd_seq_lost + gap;
+      s->fmd_seq_discont = true;
+    }
     s->fmd_seq_window =
         ahead < ST_RX_ANC_BITMAP_BITS ? (s->fmd_seq_window << ahead) | 1 : 1;
     s->session_seq_id = seq_id;
@@ -574,6 +599,7 @@ static int rx_anc_fmd_pkt_filter(struct st_rx_ancillary_session_impl* s, uint16_
     s->fmd_seq_window |= (uint64_t)1 << back;
     if (stats->stat_pkts_unrecovered > 0) stats->stat_pkts_unrecovered--;
     s->fmd_old_pkt_run = 0;
+    s->fmd_seq_discont = true;
     return 0;
   }
 
@@ -587,6 +613,7 @@ static int rx_anc_fmd_pkt_filter(struct st_rx_ancillary_session_impl* s, uint16_
   s->session_seq_id = seq_id;
   s->fmd_seq_window = 1;
   s->fmd_old_pkt_run = 0;
+  s->fmd_seq_discont = true;
   return 0;
 }
 
@@ -720,6 +747,7 @@ static int rx_ancillary_session_handle_pkt(struct mtl_main_impl* impl,
 
   if (fmd) {
     if (rx_anc_fmd_pkt_filter(s, seq_id, s_port) < 0) return -EAGAIN;
+    rx_anc_fmd_pkt_check_sender(s, mbuf, rtp, seq_id);
     goto dispatch_pkt;
   }
 
@@ -902,7 +930,6 @@ static void rx_ancillary_session_reset(struct st_rx_ancillary_session_impl* s,
   s->stat_max_notify_us = 0;
   s->stat_consecutive_busy_intervals = 0;
   s->stat_assemble_dispatched = 0;
-  s->fmd_prev_seq = -1;
   s->fmd_seq_lost = 0;
   s->fmd_seq_discont = false;
   s->fmd_seq_window = 0;
@@ -1262,6 +1289,11 @@ static void rx_ancillary_session_stat(struct st_rx_ancillary_session_impl* s) {
       us->stat_interlace_first_field - snap->stat_interlace_first_field;
   uint64_t interlace_second_field =
       us->stat_interlace_second_field - snap->stat_interlace_second_field;
+  uint64_t pkts_fmd_sender_fault =
+      us->stat_pkts_fmd_sender_fault - snap->stat_pkts_fmd_sender_fault;
+  uint64_t pkts_fmd_parse_err =
+      us->stat_pkts_fmd_parse_err - snap->stat_pkts_fmd_parse_err;
+  uint64_t fmd_items_dropped = us->stat_fmd_items_dropped - snap->stat_fmd_items_dropped;
   uint64_t f_mismatch =
       s->stat_internal_field_bit_mismatch - s->stat_internal_field_bit_mismatch_snap;
   s->stat_internal_field_bit_mismatch_snap = s->stat_internal_field_bit_mismatch;
@@ -1344,6 +1376,15 @@ static void rx_ancillary_session_stat(struct st_rx_ancillary_session_impl* s) {
   if (pkts_wrong_interlace_dropped) {
     notice("RX_ANC_SESSION(%d): wrong hdr interlace dropped pkts %" PRIu64 "\n", idx,
            pkts_wrong_interlace_dropped);
+  }
+  if (pkts_fmd_sender_fault) {
+    notice("RX_ANC_SESSION(%d): fmd sender fault pkts %" PRIu64 "\n", idx,
+           pkts_fmd_sender_fault);
+  }
+  if (pkts_fmd_parse_err || fmd_items_dropped) {
+    notice("RX_ANC_SESSION(%d): fmd parse_err pkts %" PRIu64 " dropped items %" PRIu64
+           "\n",
+           idx, pkts_fmd_parse_err, fmd_items_dropped);
   }
   if (pkts_enqueue_fail) {
     notice("RX_ANC_SESSION(%d): enqueue failed pkts %" PRIu64 "\n", idx,
@@ -1428,7 +1469,6 @@ static int rx_ancillary_session_update_src(struct mtl_main_impl* impl,
   s->latest_seq_id[MTL_SESSION_PORT_P] = -1;
   s->latest_seq_id[MTL_SESSION_PORT_R] = -1;
   s->tmstamp = -1;
-  s->fmd_prev_seq = -1;
   s->fmd_seq_lost = 0;
   s->fmd_seq_discont = false;
   s->fmd_seq_window = 0;

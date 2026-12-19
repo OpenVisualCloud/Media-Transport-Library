@@ -41,6 +41,15 @@
 * st40p: add `ST40P_TX_FLAG_FAST_METADATA` and `ST40P_RX_FLAG_FAST_METADATA`; ST40 RX frame level now accepts fast metadata and delivers each data item as its own frame; add ABI fields `fmd_dit`/`fmd_k_bit` to `st40p_tx_ops`, `st40_frame_info` and `st40_rx_frame_meta`
 * GStreamer: add fast metadata to `mtl_st40p_tx` (`tx-fast-metadata`, `tx-fmd-dit`, `tx-fmd-k-bit`) and `mtl_st40p_rx` (`rx-fast-metadata`); `mtl_st40p_rx` with no `payload-type` now receives only payload type 113, or 115 with fast metadata
 * FFmpeg 7.0: add the `mtl_st40p` device for ST 2110-40 ancillary data and ST 2110-41 fast metadata
+* st40: add `ST40_FMD_MAX_ITEM_BYTES` (1436), the largest fast metadata data item of one packet
+* GStreamer, FFmpeg 7.0: `mtl_st40p_tx` and the `mtl_st40p` muxer refuse a fast metadata buffer above `ST40_FMD_MAX_ITEM_BYTES` instead of cutting it into data items with no Segment Data Offset; `mtl_st40p_tx` also refuses a `max-combined-udw-size` above it with `tx-fast-metadata`
+* st40 TX: when the R mbuf alloc of a frame level redundant session fails, the retry sends the frame with the same RTP seq, instead of a one-packet seq gap on both ports
+* st40: add `ST40_TX_FLAG_FMD_KEEP_ALIVE` and `ST40P_TX_FLAG_FMD_KEEP_ALIVE`: a frame level fast metadata session sends a zero-item packet when no frame packet goes out, less than 400 ms after the last packet (ST 2110-41 asks for 500 ms); add ABI field `stat_fmd_keep_alive` to `st40_tx_user_stats`, so an app that reads the ST40 TX stats needs a rebuild
+* st40: `st40_tx_update_destination()` and `st40p_tx_update_destination()` no longer restart the RTP seq at 0; the fast metadata RX dropped the next items as old packets
+* GStreamer: `mtl_st40p_tx` gives a frame back with `st40p_tx_put_frame_abort()` when `st40p_tx_put_frame()` fails, so the frame no longer stays with the element
+* st40 RX: with fast metadata, `seq_lost` of a data item counts only the RTP seqs skipped past the highest seq received, so a reorder counts a gap once; a late (out of order) item sets `seq_discont` with `seq_lost` 0; RxTxApp resyncs its fast metadata check after a failed compare
+* st40 RX: add ABI field `stat_pkts_fmd_sender_fault` to `st40_rx_user_stats`: fast metadata packets with marker 1, a payload type out of 96-127 (when ops `payload_type` is 0) or a reserved Data Item Type; the items are still delivered; an app that reads the ST40 RX stats needs a rebuild
+* st40 RX: add ABI fields `stat_pkts_fmd_parse_err` and `stat_fmd_items_dropped` to `st40_rx_user_stats`, which only the log had; an app that reads the ST40 RX stats needs a rebuild
 * lcore: an lcore ID is the CPU ID again, so processes on different CPUs no longer claim the same lcore: build DPDK with `max_lcores` = build host CPUs (at least 128, at most 1024) or `DPDK_MAX_LCORES` (26.07.92_mtl_) and pass `--remap-lcore-ids` only on a host with more CPUs than `RTE_MAX_LCORE`, MtlManager hands out CPUs up to 1023; do not run MTL 26.09 or earlier on the same host
 
 ## Changelog for 26.09

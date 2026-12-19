@@ -53,10 +53,12 @@ struct st40_frame_info {
   /** Whether a marker bit was seen on any RTP packet in this frame. */
   bool rtp_marker;
   /** True if a sequence number discontinuity was observed within this frame. With
-   * ST40P_RX_FLAG_FAST_METADATA: a break in the stream before this data item. */
+   * ST40P_RX_FLAG_FAST_METADATA: a gap, a seq restart or a dropped item before this
+   * data item, or a late (out of order) item. */
   bool seq_discont;
   /** Number of missing RTP sequence numbers observed while assembling this frame. With
-   * ST40P_RX_FLAG_FAST_METADATA: the RTP seq gaps since the previous data item. */
+   * ST40P_RX_FLAG_FAST_METADATA: the RTP seqs skipped past the highest seq received
+   * since the previous data item; a late packet adds none. */
   uint32_t seq_lost;
 
   /** TAI timestamp measured right after the RTP packet for this frame was received */
@@ -99,8 +101,11 @@ enum st40p_tx_flag {
   ST40P_TX_FLAG_USER_R_MAC = (MTL_BIT32(1)),
   /**
    * Flag bit in flags of struct st40_tx_ops.
-   * User control the frame pacing by pass a timestamp in st40_tx_frame_meta,
-   * lib will wait until timestamp is reached for each frame.
+   * The app gives the time of each frame in timestamp of struct st40_frame_info. The lib
+   * sends the frame at the start of the epoch nearest that time, up to half a frame time
+   * before or after it, or at the time itself with ST40P_TX_FLAG_EXACT_USER_PACING. A
+   * past time, or one more than 1 s ahead, goes at once; with
+   * ST40P_TX_FLAG_EXACT_USER_PACING such a time falls back to the default epoch pacing.
    * Only ST10_TIMESTAMP_FMT_TAI is honored; ST10_TIMESTAMP_FMT_MEDIA_CLK is not
    * supported for pacing and falls back to the default epoch-based pacing.
    */
@@ -146,13 +151,18 @@ enum st40p_tx_flag {
   /**
    * Send SMPTE ST 2110-41 fast metadata instead of RFC 8331 ANC, see
    * ST40_TX_FLAG_FAST_METADATA. Each frame is one data item: its contents in
-   * udw_buff_addr, its size in udw_buffer_fill (at most 1436 bytes and at most
-   * max_udw_buff_size, else st40p_tx_put_frame fails; the lib zero-pads it to a word);
-   * meta/meta_num are ignored. The Data Item Type and K-bit come from
+   * udw_buff_addr, its size in udw_buffer_fill (at most ST40_FMD_MAX_ITEM_BYTES and at
+   * most max_udw_buff_size, else st40p_tx_put_frame fails; the lib zero-pads it to a
+   * word); meta/meta_num are ignored. The Data Item Type and K-bit come from
    * fmd_dit/fmd_k_bit of struct st40p_tx_ops.
    * Not compatible with ST40P_TX_FLAG_SPLIT_ANC_BY_PKT.
    */
   ST40P_TX_FLAG_FAST_METADATA = (MTL_BIT32(11)),
+  /**
+   * Send a zero-item packet when no frame is ready, see ST40_TX_FLAG_FMD_KEEP_ALIVE.
+   * Only with ST40P_TX_FLAG_FAST_METADATA.
+   */
+  ST40P_TX_FLAG_FMD_KEEP_ALIVE = (MTL_BIT32(12)),
   /** Enable the st40p_tx_get_frame block behavior to wait until a frame becomes
    available or timeout(default: 1s, use st40p_tx_set_block_timeout to customize)*/
   ST40P_TX_FLAG_BLOCK_GET = (MTL_BIT32(15)),

@@ -21,6 +21,7 @@ The diagrams and tables drop the `tx_ancillary_session_` and `tx_ancillary_` pre
 - **RFC 8331 and fast metadata.** Without a flag the payload is RFC 8331: a 20-byte RTP header with extended seq, length, ANC count and field bits, then the ANC packets, with the marker on the last packet of a frame.
   `ST40_TX_FLAG_SPLIT_ANC_BY_PKT` sends one ANC per packet.
   `ST40_TX_FLAG_FAST_METADATA` selects ST 2110-41: one data item per frame in one packet, a 16-byte RTP header, no extended seq, marker 0, default payload type 115.
+  `ST40_TX_FLAG_FMD_KEEP_ALIVE` adds a zero-item packet when no frame packet goes out (see [Fast metadata keep-alive](#fast-metadata-keep-alive)).
 - **Chain and no chain.** With chain, a 42-byte eth/ipv4/udp header mbuf goes in front of a payload mbuf from the chain pool.
   The session uses chain when every port supports multi-segment TX (E810 does).
   `MTL_FLAG_TX_NO_CHAIN` (KahawaiTest `--tx_no_chain`), or a port without multi-segment TX (kernel socket, AF_XDP), selects no chain: one mbuf holds the header at offset 0 and the RTP packet at offset 42.
@@ -43,7 +44,7 @@ flowchart TD
     R2 --> R2
   end
   subgraph sgUpdate["st40_tx_update_destination"]
-    U1["sessions_mgr_update_dst: update_dst,<br/>init_hdr per port, seq back to 0"]
+    U1["sessions_mgr_update_dst: update_dst,<br/>init_hdr per port, the seq goes on"]
   end
   subgraph sgFree["st40_tx_free"]
     F1["sessions_mgr_detach: detach: stat, uinit:<br/>uinit_queue, uinit_sw: inflight, packet ring,<br/>flush, pools, frames"] --> F2["mt_sch_put, sessions_mgr_update"]
@@ -65,16 +66,16 @@ flowchart TD
   B -- yes --> X0(["visit_ret: return 0"])
   B -- no --> D{"WAIT_FRAME?"}
   D -- yes --> E{"frame_begin ok?"}
-  E -- no --> X0
+  E -- no --> KA(["keep_alive_run"])
   E -- yes --> F{"calculate_time_cursor?"}
   D -- no --> F
   F -- yes --> G["frame_sync"]
   F -- no --> H{"pacing_wait: target ahead?"}
   G --> H
-  H -- "yes, 1 s or less" --> X1(["return 1 inside the schedule window, else 0"])
+  H -- "yes, 1 s or less" --> KF(["keep_alive_first"])
   H -- no --> I{"frame_build_pkts ok?<br/>it stamps P and R"}
   I -- no --> X0
-  I -- yes --> J["pkt_idx++,<br/>TSC cursor += frame_time / total_pkts"]
+  I -- yes --> J["keep_alive_plan with FMD_KEEP_ALIVE, pkt_idx++,<br/>TSC cursor += frame_time / total_pkts"]
   J --> K["visit_send: pkt_send P, then R,<br/>a refused packet waits in inflight"]
   K --> L{"last packet of the frame?"}
   L -- yes --> M["frame_end, frames++ on P and R"]
@@ -86,6 +87,53 @@ flowchart TD
 - A target more than 1 s ahead is an invalid TSC: `pacing_wait` logs an error and the packet goes at once.
 - `frame_end` calls `notify_frame_done`, drops the frame refcnt, sets WAIT_FRAME and makes the next frame sync its pacing again.
 - `visit_ret` is the one writer of `stat_build_ret_code`. A step gives back the negated `STI_*` code, and `tx_ancillary_frame_codes` and `tx_ancillary_rtp_codes` hold the codes of each level.
+
+## Fast metadata keep-alive
+
+ST 2110-41:2024 §5.1 (p5): a sender shall send at least one RTP packet every 500 ms, and a packet with zero items can do this.
+With `ST40_TX_FLAG_FMD_KEEP_ALIVE` (fast metadata at the frame level only, `ops_check` refuses it otherwise) the session sends such a packet when no frame packet goes out in time.
+
+```mermaid
+flowchart TD
+  A(["keep_alive_run: frame_begin got no frame"]) --> B{"FMD_KEEP_ALIVE?"}
+  B -- no --> X0(["visit_ret: the frame code, return 0"])
+  B -- yes --> C["keep_alive_plan if there is no plan"]
+  C --> E{"tsc_wait on keep_alive_tsc,<br/>with the frame code"}
+  F(["keep_alive_first: the frame waits"]) --> G{"FMD_KEEP_ALIVE, and<br/>keep_alive_tsc before the frame target?"}
+  G -- no --> X1(["the result of the frame's pacing_wait"])
+  G -- yes --> H{"tsc_wait on keep_alive_tsc"}
+  E -- "target ahead" --> X2(["return 1 inside the schedule window, else 0"])
+  H -- "target ahead" --> X2
+  E -- reached --> S["keep_alive_send: frame_build_pkts of a zero-item pkt on P and R,<br/>stat, keep_alive_plan, visit_send"]
+  H -- reached --> S
+  S --> N(["return 0 if a send failed, else 1"])
+```
+
+- `keep_alive_epochs` is the largest count of whole epochs that is shorter than 400 ms (`TX_ANC_KEEP_ALIVE_GAP_NS`), so 100 ms of the 500 ms stay for the TX jitter.
+- `keep_alive_plan` reads the PTP time and the TSC once. It puts the next keep-alive `keep_alive_epochs` after the epoch of that PTP time, rounded to the 90 kHz clock, and keeps its TSC target (`keep_alive_tsc`) and its RTP timestamp.
+  It runs after each frame packet and each keep-alive, and at the first visit after `reset_pacing_epoch`.
+  So on the TSC the next keep-alive is never more than `keep_alive_epochs` frame times after a packet, also after a PTP step, a late user time or a user time more than 1 s ahead.
+- A keep-alive has the RTP timestamp of its epoch, the next seq and marker 0. It goes through `tsc_wait`, `frame_build_pkts` and `visit_send`, as a frame does, with `keep_alive_tsc` as its TSC stamp.
+- A keep-alive does not touch `cur_epochs`, the frame cursors or the frame state, so a frame gets the epoch, the TSC target, the RTP timestamp and the late stats that it gets without the flag.
+  A frame that waits for a target after `keep_alive_tsc`, for example a `USER_PACING` time, lets the keep-alive go first at its own time.
+  A frame with the same TSC target goes in place of the keep-alive. An `EXACT_USER_PACING` or `USER_TIMESTAMP` target is not rounded to the 90 kHz clock, so a keep-alive can go up to 5.6 µs before such a frame: two packets, within the C_MAX of 4 of ST 2110-41 §7.
+- An aborted frame sends nothing, so the plan of the packet before it stays.
+- While the idle session waits, `stat_build_ret_code` keeps the frame code, `-STI_FRAME_APP_GET_FRAME_BUSY`.
+- `stat_fmd_keep_alive` counts each keep-alive, and the stat dump prints the count of each period. Each keep-alive logs at debug only.
+
+| fps | `keep_alive_epochs` | Most time from a packet to the next keep-alive |
+| --- | --- | --- |
+| 23.98 | 9 | 375.4 ms |
+| 24 | 9 | 375.0 ms |
+| 25 | 9 | 360.0 ms |
+| 29.97 | 11 | 367.0 ms |
+| 30 | 11 | 366.7 ms |
+| 50 | 19 | 380.0 ms |
+| 59.94 | 23 | 383.7 ms |
+| 60 | 23 | 383.3 ms |
+| 100 | 39 | 390.0 ms |
+| 119.88 | 47 | 392.1 ms |
+| 120 | 47 | 391.7 ms |
 
 ## RTP tasklet
 
@@ -201,11 +249,13 @@ A ring full, an inflight retry, the TSC gate and an alloc failure leave the stat
 | frame | frame refcnt not 0 | `-STI_FRAME_APP_ERR_TX_FRAME` | 0 | `PP::St40TxPathTest.FrameInFlightIsNotClaimed` |
 | frame | RFC 8331 plan above one packet, no split | `-STI_FRAME_APP_ERR_TX_FRAME` | 0 | `PP::St40TxPathTest.PlanAboveOnePacketReportsErrorAfterClaim` |
 | frame | TSC gate | `-STI_TSCTRS_TARGET_TSC_NOT_REACH` | 1 inside `mt_sch_schedule_ns()`, else 0 | `PP::St40TxPathTest.GateReturnsPendingInsideScheduleWindow`, `PT::St40TxPacingTest.ExactTargetAtOneSecondWaits` |
+| frame | no frame, the keep-alive waits for its TSC target | `-STI_FRAME_APP_GET_FRAME_BUSY` | 1 inside `mt_sch_schedule_ns()`, else 0 | `KA::St40TxFmdKeepAliveTest.WaitForKeepAliveReportsNoFrame` |
+| frame | a frame waits, the keep-alive due before it waits for its TSC target | `-STI_TSCTRS_TARGET_TSC_NOT_REACH` | 1 inside `mt_sch_schedule_ns()`, else 0 | `KA::St40TxFmdKeepAliveTest.KeepAliveBeforeAFrameGatesTheVisit` |
 | frame | no header P mbuf | `-STI_FRAME_PKT_ALLOC_FAIL` | 0 | none |
 | frame | no chain payload mbuf | `-STI_FRAME_PKT_ALLOC_FAIL` | 0 | none |
 | frame | RFC 8331 build error: an ANC_Count 0 packet ends the frame | builder code: `-STI_FRAME_ANC_TOO_LARGE`, `-EINVAL` | 1 | `PP::Paths/St40TxChainTest.BuildErrorEndsFrameWithEmptyMarkerPacket/*`, `FB::St40TxFmdTest.Rfc8331BuildErrorSendsEmptyMarkerPacketInItsEpoch` |
 | frame | fast metadata build error, frame ended with no packet | `-STI_FRAME_ANC_TOO_LARGE`, `-ENOSPC` | 0 | `FB::St40TxFmdTest.OversizedDataItemAbortsFrame` |
-| frame | no R mbuf or copy | `-STI_FRAME_PKT_ALLOC_FAIL` | 0 | `PP::Paths/St40TxChainTest.RAllocFailureFreesPayloadOnce/*` |
+| frame | no R mbuf or copy, the seq given back | `-STI_FRAME_PKT_ALLOC_FAIL` | 0 | `PP::Paths/St40TxChainTest.RAllocFailureFreesPayloadOnce/*`, `PP::Paths/St40TxChainTest.RAllocRetryKeepsSeqContiguous/*` |
 | frame | P send refused, not a return | `-STI_FRAME_PKT_ENQUEUE_FAIL` | 0 | none |
 | frame | R send refused, not a return | `-STI_FRAME_PKT_R_ENQUEUE_FAIL` | 0 | `PP::Paths/St40TxSendPathTest.ParkedRGoesFirst/Frame` |
 | RTP | P ring full | `-STI_RTP_RING_FULL` | 0 | `PP::Paths/St40TxSendPathTest.RingFullSkipsTick/Rtp` |
@@ -251,6 +301,8 @@ Unit test files (`tests/unit/`):
 - `ME` `session/multi_essence_sync_test.cpp`
 - `FP` `pipeline/st40p_fmd_test.cpp`
 - `PS` `session/st40_tx/pool_stall_test.cpp`
+- `KA` `session/st40_tx/fmd_keep_alive_test.cpp`
+- `UD` `session/st40_tx/update_destination_test.cpp`
 
 All of them reach the file through `session/st40_tx_harness.c`, which includes the `.c` file.
 `FT` is the unit tests that run `frame_run`, and `RT` the ones that run `rtp_run`. In the unit test column, `FT` or `RT` means that some of those tests reach the function, and the named tests assert its result.
@@ -286,9 +338,9 @@ Which path a case runs depends on the run:
 | `tx_ancillary_frame_plan_empty_end` | after an RFC 8331 build error: the seq of the failed build, no ANC left, this packet the last, no test hook on it | data | `FT`; `FB::St40TxFmdTest.Rfc8331BuildErrorSendsEmptyMarkerPacketInItsEpoch`, `PP::Paths/St40TxChainTest.BuildErrorEndsFrameWithEmptyMarkerPacket/*` | none: a build error needs a bad ANC |
 | `tx_ancillary_session_free_frames` | drop the in-flight ref, free the frame slots | control | none | `K` |
 | `tx_ancillary_session_alloc_frames` | frame slots for `st40_tx_get_framebuffer()` | control | none | `K`; `St40_tx.get_framebuffer*` |
-| `tx_ancillary_session_init_hdr` | eth/ipv4/udp/RTP template of a port, payload type, SSRC; seq, ext seq and RTP time back to 0 | control | `FT`, `RT`; `FB::St40TxFmdPayloadTypeTest.*`, `FB::Builders/St40TxFmdBuildTest.FirstByteIsVersion2Only/*`, `FB::Builders/St40TxFmdBuildTest.OpsSsrcIsHonoured/*` (port P with a user MAC only) | `K`; `St40_tx.update_dest_rtp` |
-| `tx_ancillary_session_init_pacing` | frame time and the 1 s onward limit from the fps | control | none | `K` |
-| `tx_ancillary_session_reset_pacing_epoch` | current epoch from the PTP time | control | none | `K` |
+| `tx_ancillary_session_init_hdr` | eth/ipv4/udp/RTP template of a port, payload type, SSRC | control | `FT`, `RT`; `FB::St40TxFmdPayloadTypeTest.*`, `FB::Builders/St40TxFmdBuildTest.FirstByteIsVersion2Only/*`, `FB::Builders/St40TxFmdBuildTest.OpsSsrcIsHonoured/*` (port P with a user MAC only) | `K`; `St40_tx.update_dest_rtp` |
+| `tx_ancillary_session_init_pacing` | frame time, the 1 s onward limit and `keep_alive_epochs` from the fps | control | `KA::AllFps/St40TxFmdKeepAliveFpsTest.NoFramesKeepsGapsUnderLimit/*` | `K` |
+| `tx_ancillary_session_reset_pacing_epoch` | current epoch from the PTP time, and no keep-alive plan | control | `KA::AllFps/St40TxFmdKeepAliveFpsTest.NoFramesKeepsGapsUnderLimit/*` | `K` |
 | `tx_ancillary_pacing_time` | epoch to TAI ns in integer math (`st_epoch_to_tai()`), rounded down, saturated | data | `FT`, `RT`; `PT::St40TxPacingTest.AlignedTimestampNearUint64MaxDoesNotSendImmediately`, `PT::St40TxPacingTest.AlignedTimestampAtInt64MaxRemainsInFuture` | `KF`, `KR` |
 | `tx_ancillary_pacing_required_tai` | the user TAI under `USER_PACING`, or 0 to fall back | data | `FT`; `PT::St40TxPacingTest.TimestampIsIgnoredWithoutUserPacing`, `PT::St40TxPacingTest.MediaClockUserPacingFallsBackToDefaultPacing`, `PT::St40TxPacingTest.ExactZeroTimestamp*` | `St40_rx.frame_user_timestamp`, `St40p.tx_user_pacing_no_epoch_drop`, `NoCtxTest.st40p_*user_pacing*` |
 | `tx_ancillary_validate_user_timestamp` | count a user time in the past or too far ahead | data | `FT`; `PT::St40TxPacingTest.FutureValidationBoundaryIsInclusive`, `PT::St40TxPacingTest.TimestampBeyondFutureBoundaryIsPreservedAndFlagged`, `PT::St40TxPacingTest.RepeatedInvalidTimestampsAccumulateWithoutEpochRecovery` | as `pacing_required_tai` |
@@ -299,7 +351,7 @@ Which path a case runs depends on the run:
 | `tx_ancillary_session_init` | set the slot index | control | none | `K` |
 | `tx_ancillary_sessions_tasklet_start` | reset the epoch of each session at scheduler start | control | none | `K`, when the scheduler starts the tasklet |
 | `tx_ancillary_pkt_set_udp_hdr` | eth/ipv4/udp of a port, lengths from `pkt_len`, checksum without offload (`st_tx_pkt.h`) | data | `FT`, `RT`; `PP::St40TxPathTest.RedundantTwinMatchesPrimary`, `PP::Paths/St40TxChainTest.RtpRedundantFrameCounts/*`, `FB::Builders/St40TxFmdBuildTest.EmptyFrameSendsZeroItemPacket/*`, `FB::St40TxFmdTest.FullPacketIsFmdHeaderPlusPaddedItem` | `KF`, `KR` |
-| `tx_ancillary_pkt_build_fmd` | ST 2110-41 RTP header and one padded data item at an offset | data | `FT`; `FB::Builders/St40TxFmdBuildTest.*`, `FB::St40TxFmdCapacityTest.*`, `FB::St40TxFmdTest.AncMetaIsIgnored`, `FB::St40TxFmdTest.OversizedDataItemAbortsFrame` | the frame level fast metadata cases of `KF` |
+| `tx_ancillary_pkt_build_fmd` | ST 2110-41 RTP header and one padded data item at an offset, none for a keep-alive | data | `FT`; `FB::Builders/St40TxFmdBuildTest.*`, `FB::St40TxFmdCapacityTest.*`, `FB::St40TxFmdTest.AncMetaIsIgnored`, `FB::St40TxFmdTest.OversizedDataItemAbortsFrame` | the frame level fast metadata cases of `KF` |
 | `tx_ancillary_pkt_build_rfc8331` | RFC 8331 RTP header and the ANCs that fit (one in split mode) at an offset | data | `FT`; `PP::St40TxPathTest.Rfc8331PacksAncsWhileTheyFit`, `PP::Paths/St40TxChainTest.SplitFrameSendsOnePacketPerAnc/*`, `PP::Paths/St40TxChainTest.BuildErrorEndsFrameWithEmptyMarkerPacket/*`, `PP::St40TxTestHookTest.NoMarkerAndBadParityPerAnc` | `KF` |
 | `tx_ancillary_pkt_build` | no chain: the builder at offset 42, then the P header | data | `FT`; `FB::Builders/St40TxFmdBuildTest.*/NoChain`, `PP::St40TxPathTest.Rfc8331PacksAncsWhileTheyFit` | `KF` with `--tx_no_chain` |
 | `tx_ancillary_pkt_build_payload` | chain: the builder at offset 0 of the payload | data | `FT`; `FB::Builders/St40TxFmdBuildTest.*/Chain`, `FB::St40TxFmdCapacityTest.ChainRejectsBufferOneByteShortOfPayload`, `PP::St40TxPathTest.Rfc8331PacksAncsWhileTheyFit` | `KF` |
@@ -311,12 +363,17 @@ Which path a case runs depends on the run:
 | `tx_ancillary_visit_ret` | the one writer of `stat_build_ret_code`; all done | data | `FT`, `RT`; each test that reads `ut_txa_stat_build_ret_code()` | `KF`, `KR` |
 | `tx_ancillary_visit_begin` | the P ring room and the inflight retry of each leg, with the codes of the level | data | `FT`, `RT`; `PP::Paths/St40TxSendPathTest.ParkedRGoesFirst/*` | `KF`, `KR` |
 | `tx_ancillary_visit_send` | `pkt_send` P, then R; a refused packet records its code, the other leg is still tried | data | `FT`, `RT`; `PP::Paths/St40TxSendPathTest.ParkedRGoesFirst/*` | `KF`, `KR` |
-| `tx_ancillary_pacing_wait` | TSC gate and the tasklet result while it waits | data | `FT`, `RT`; `PP::St40TxPathTest.GateReturnsPendingInsideScheduleWindow`, `PP::St40TxPathTest.GateSendsWhenTargetIsOverOneSecondAhead`, `PT::St40TxPacingTest.ExactTarget*` | `KF`, `KR` |
-| `tx_ancillary_pkt_stamp` | mbuf idx and TSC target, port build, packets and bytes | data | `FT`, `RT`; `PP::Paths/St40TxChainTest.SplitFrameSendsOnePacketPerAnc/*`, `PP::St40TxPathTest.RedundantTwinMatchesPrimary`, `PT::St40TxPacingTest.FrameTaskletUserPacingAlignsFirstPacketTarget` | `KF`, `KR` |
+| `tx_ancillary_tsc_wait` | TSC gate on a target with the code of the wait, and the tasklet result while it waits | data | `FT`, `RT`; as `pacing_wait`, `KA::*` | `KF`, `KR` |
+| `tx_ancillary_pacing_wait` | `tsc_wait` on the frame cursor | data | `FT`, `RT`; `PP::St40TxPathTest.GateReturnsPendingInsideScheduleWindow`, `PP::St40TxPathTest.GateSendsWhenTargetIsOverOneSecondAhead`, `PT::St40TxPacingTest.ExactTarget*` | `KF`, `KR` |
+| `tx_ancillary_pkt_stamp` | mbuf idx and the TSC target it gets, port build, packets and bytes | data | `FT`, `RT`; `PP::Paths/St40TxChainTest.SplitFrameSendsOnePacketPerAnc/*`, `PP::St40TxPathTest.RedundantTwinMatchesPrimary`, `PT::St40TxPacingTest.FrameTaskletUserPacingAlignsFirstPacketTarget` | `KF`, `KR` |
 | `tx_ancillary_frame_begin` | take the next app frame and a ref, plan its packets, `ACTIVATE_FRAME`, `SEQ_GAP_PLAN`, USDT | data | `FT`; `PP::St40TxPathTest.FrameInFlightIsNotClaimed`, `PP::St40TxPathTest.PlanAboveOnePacketReportsErrorAfterClaim`, `PP::Paths/St40TxSendPathTest.ParkedRGoesFirst/Frame`, `FB::St40TxFmdTest.TaskletSendsOnePacketDespiteStaleAncMeta` | `KF` |
 | `tx_ancillary_frame_sync` | once per frame: user TAI, field count, pacing sync, RTP timestamp, written back to `tc_meta` | data | `FT`; `PT::St40TxPacingTest.FrameTasklet*`, `PT::St40TxPacingTest.*CompletionMetadata`, `PP::St40TxPathTest.InterlacedFramesAlternateFields`, `FB::St40TxFmdTest.FrameAfterOversizedItemReportsRtpTimestampSent` | `KF` |
-| `tx_ancillary_frame_build_pkts` | P and its R twin, chain or no chain, stamped; a build error ends the frame (RFC 8331 with ANC_Count 0), an alloc error does not | data | `FT`; `PP::Paths/St40TxChainTest.BuildErrorEndsFrameWithEmptyMarkerPacket/*`, `PP::Paths/St40TxChainTest.RAllocFailureFreesPayloadOnce/*`, `PP::St40TxPathTest.RedundantTwinMatchesPrimary` | `KF` |
-| `tx_ancillary_frame_run` | one frame level visit: `visit_begin`, `frame_begin`, `frame_sync`, `pacing_wait`, `frame_build_pkts`, `visit_send`, `frame_end` | data | `FT` | `KF` |
+| `tx_ancillary_frame_build_pkts` | P and R of a frame or a keep-alive, stamped; a build error ends the frame (RFC 8331 with ANC_Count 0), an alloc error gives back the seq | data | `FT`; `PP::Paths/St40TxChainTest.BuildErrorEndsFrameWithEmptyMarkerPacket/*`, `PP::Paths/St40TxChainTest.RAlloc*/*`, `PP::St40TxPathTest.RedundantTwinMatchesPrimary` | `KF` |
+| `tx_ancillary_keep_alive_plan` | one PTP and one TSC read: the TSC target and RTP timestamp of the keep-alive `keep_alive_epochs` after the epoch of now | data | `KA::*` | `St40_rx.fmd_keep_alive_fills_trailing_gap` |
+| `tx_ancillary_keep_alive_send` | the keep-alive through `frame_build_pkts`, its stat, the next plan, `visit_send` | data | `KA::*` | `St40_rx.fmd_keep_alive_fills_trailing_gap` |
+| `tx_ancillary_keep_alive_run` | a visit with no app frame: the frame code, or with `FMD_KEEP_ALIVE` the plan, `tsc_wait` with the frame code, `keep_alive_send` | data | `FT`; `KA::*` | `KF`; `St40_rx.fmd_keep_alive_fills_trailing_gap` |
+| `tx_ancillary_keep_alive_first` | a frame waits: with `FMD_KEEP_ALIVE` a keep-alive due before the frame target waits or goes, else the frame result | data | `KA::St40TxFmdKeepAliveTest.KeepAliveGoesBeforeALaterFrame`, `KA::AppTimes/St40TxFmdKeepAliveTimingTest.*` | `KF` |
+| `tx_ancillary_frame_run` | one frame level visit: `visit_begin`, `frame_begin` or `keep_alive_run`, `frame_sync`, `pacing_wait` and `keep_alive_first`, `frame_build_pkts`, `keep_alive_plan`, `visit_send`, `frame_end` | data | `FT`; `KA::AppTimes/St40TxFmdKeepAliveTimingTest.*` | `KF` |
 | `tx_ancillary_rtp_build_pkts` | the next app packet as P and its R twin, stamped, chain or no chain | data | `RT`; `PP::Paths/St40TxChainTest.RtpRedundantFrameCounts/*`, `PP::St40TxPathTest.Rfc8331NoChainSwapsOnlyFirstPacketOfTimestamp` | `KR` |
 | `tx_ancillary_rtp_run` | one RTP level visit: `visit_begin`, `pacing_wait`, `rtp_build_pkts`, `visit_send` | data | `RT` | `KR` |
 | `tx_ancillary_sessions_tasklet_handler` | the session tasklet: each session, code to 0, dispatch by type, time it | data | `FT`, `RT` | `KF`, `KR` |
@@ -334,10 +391,10 @@ Which path a case runs depends on the run:
 | `tx_ancillary_session_uinit_queue` | flush and release the dedicated queues | control | none | `St40_rx.mix_s2` |
 | `tx_ancillary_session_init_queue` | a dedicated queue per port | control | none | `St40_rx.mix_s2` |
 | `tx_ancillary_session_uinit` | `uinit_queue`, then `uinit_sw` | control | none | `K` |
-| `tx_ancillary_session_attach` | fill the session from the ops: ports, flags, queues, chain choice, `max_pkt_len`, pacing, headers, pools | control | none | `K` |
-| `tx_ancillary_session_stat` | dump and restart the period stats | control | none | `K` at free |
+| `tx_ancillary_session_attach` | fill the session from the ops: ports, flags, queues, chain choice, `max_pkt_len`, pacing, headers, seq, ext seq and RTP time to their start, pools | control | none | `K` |
+| `tx_ancillary_session_stat` | dump and restart the period stats, the keep-alives too | control | none | `K` at free |
 | `tx_ancillary_session_detach` | stat, uinit, one transmitter client less | control | none | `K` |
-| `tx_ancillary_session_update_dst` | new destination of each port and `init_hdr` | control | none | `St40_tx.update_dest_rtp` |
+| `tx_ancillary_session_update_dst` | new destination of each port and `init_hdr`; the seq goes on (ST 2110-41:2024 §5.2) | control | `UD::St40TxUpdateDestinationTest.SeqContinuesAfterUpdate` | `St40_tx.update_dest_rtp` |
 | `tx_ancillary_sessions_mgr_update_dst` | `update_dst` under the slot lock | control | none | `St40_tx.update_dest_rtp` |
 | `st_tx_ancillary_sessions_stat` | the periodic stat callback of the manager | control | none | cases that run longer than one stat period |
 | `tx_ancillary_sessions_mgr_init` | layout build checks, slot locks, the session tasklet and the stat callback | control | none | `K` |
@@ -346,7 +403,7 @@ Which path a case runs depends on the run:
 | `tx_ancillary_sessions_mgr_update` | recompute `max_idx` | control | none | `K` |
 | `tx_ancillary_sessions_mgr_uinit` | stop the stat and the tasklet, detach what is left, free the hardware | control | none | `K`, at the last free on the scheduler |
 | `tx_ancillary_ops_prune_down_ports` | remove the down ports from the ops; -EIO if every port is down | control | none | `K`; `St40_tx.create_expect_fail`; no case has a down port |
-| `tx_ancillary_ops_check` | validate the ops | control | `FB::St40TxFmdTest.OpsCheck*`, `FB::St40TxFmdTest.Rfc8331OpsCheckAcceptsStaticPayloadTypes`, `FB::Ranges/St40TxFmdDitCheckTest.OpsCheck/*`, `FB::Values/St40TxFmdPayloadTypeCheckTest.OpsCheck/*` | `K`; it rejects in `St40_tx.create_expect_fail*`, `St40_tx.fmd_create_expect_fail_*`, `St40p.fmd_create_expect_fail_*` |
+| `tx_ancillary_ops_check` | validate the ops; `FMD_KEEP_ALIVE` only with `FAST_METADATA` at the frame level | control | `FB::*OpsCheck*`, `KA::*OpsCheck*` | `K`; it rejects in `St40_tx.create_expect_fail*`, `St40_tx.fmd_create_expect_fail_*`, `St40p.fmd_create_expect_fail_*` |
 | `st_tx_anc_init` | the manager and the transmitter of a scheduler, once | control | none | `K` |
 | `st_tx_ancillary_sessions_sch_uinit` | free the transmitter and the manager of a scheduler | control | none | `K`, at the last free on the scheduler |
 | `st40_tx_create` | public create | control | none | `K` |
@@ -372,10 +429,9 @@ The session keeps these. Each item has one name, and a comment of the code or of
    With `--tx_no_chain`, `St40_rx.mix_s2` and `St40_rx.rtp_fps50_fps59_94_digest` fail for this reason, before and after the refactor: RX reads anc_count 0.
    `PP::St40TxPathTest.Rfc8331NoChainSwapsOnlyFirstPacketOfTimestamp`.
 4. **The R inflight retry reports the P code** (RTP level). `tx_ancillary_rtp_codes` gives R `-STI_RTP_INFLIGHT_ENQUEUE_FAIL`; `-STI_RTP_INFLIGHT_R_ENQUEUE_FAIL` is not used. `PP::Paths/St40TxSendPathTest.ParkedRGoesFirst/Rtp`.
-5. **No R mbuf: a seq gap and no abort.** At the frame level, `frame_build_pkts` frees P and returns `-STI_FRAME_PKT_ALLOC_FAIL` after the build used a seq.
-   The frame stays claimed, and the next tick builds the same ANCs with the next seq.
-   At the RTP level the app packet is lost, and without chain the P stats already count it.
-   `PP::Paths/St40TxChainTest.RAllocFailureFreesPayloadOnce/*`, `PP::Paths/St40TxChainTest.RtpRAllocFailureSendsNothing/*`.
+5. **No R mbuf at the RTP level: the app packet is lost.** `rtp_build_pkts` frees the app packet, and without chain the P stats already count it.
+   The frame level keeps the frame claimed and gives back the seq, so the next tick sends the frame with the same seq.
+   `PP::Paths/St40TxChainTest.RtpRAllocFailureSendsNothing/*`.
 6. **The RFC 8331 packet plan.** Without split, `frame_begin` plans `total_udw * 10 / 8` bytes, which leaves out the ANC headers, checksum and padding.
    A frame planned as one packet can lose its last ANCs with no error, for example 19 of 20 ANCs of 50 UDW (`PP::St40TxPathTest.Rfc8331PacksAncsWhileTheyFit`).
    A plan above one packet sets `-STI_FRAME_APP_ERR_TX_FRAME` but keeps the frame claimed, and the next ticks send it in that many packets (`PP::St40TxPathTest.PlanAboveOnePacketReportsErrorAfterClaim` pins the first tick).

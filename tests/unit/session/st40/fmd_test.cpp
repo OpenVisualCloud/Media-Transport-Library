@@ -18,11 +18,13 @@
 #include <vector>
 
 #include "session/st40/st40_rx_test_base.h"
+#include "session/stderr_capture.h"
 #include "st40_api.h"
 
 namespace {
 constexpr uint32_t kDit = 0x123456;
 constexpr uint32_t kTs = 1000;
+constexpr uint8_t kPt = 115; /* §5.2: a dynamic payload type */
 constexpr size_t kRtpBaseLen = 12;
 
 /* An FMD data item whose first word reads as an RFC 8331 header with `f_bits`. */
@@ -39,7 +41,7 @@ std::vector<uint8_t> rfc8331_lookalike_item(uint8_t f_bits) {
 }
 
 std::vector<uint8_t> fmd_packet(uint16_t seq, uint32_t ts,
-                                const std::vector<uint8_t>& item, uint8_t pt = 0) {
+                                const std::vector<uint8_t>& item, uint8_t pt = kPt) {
   struct st40_fmd_rtp_hdr hdr;
   memset(&hdr, 0, sizeof(hdr));
   hdr.base.version = 2;
@@ -106,6 +108,12 @@ class St40RxFmdTest : public St40RxBaseTest {
                enum mtl_session_port port) {
     auto pkt = fmd_packet(seq, ts, item);
     return ut40_feed_rtp_bytes(ctx_, pkt.data(), static_cast<uint16_t>(pkt.size()), port);
+  }
+
+  struct st40_rx_user_stats session_stats() {
+    struct st40_rx_user_stats stats = {};
+    EXPECT_EQ(ut40_get_session_stats(ctx_, &stats), 0);
+    return stats;
   }
 
   /* `pkt` fed on port P and read back through st40_rx_get_mbuf(). */
@@ -289,10 +297,10 @@ class St40RxFmdFrameTest : public St40RxFmdTest {
   }
 
   uint64_t parse_err() {
-    return ut40_stat_anc_pkt_parse_err(ctx_);
+    return session_stats().stat_pkts_fmd_parse_err;
   }
   uint64_t frames_dropped() {
-    return ut40_stat_anc_frames_dropped(ctx_);
+    return session_stats().stat_fmd_items_dropped;
   }
 
   struct item_seq {
@@ -314,6 +322,12 @@ class St40RxFmdFrameTest : public St40RxFmdTest {
     }
     ut40_captured_reset();
     return ret;
+  }
+
+  uint32_t items_lost() const {
+    uint32_t lost = 0;
+    for (const auto& item : items_) lost += item.lost;
+    return lost;
   }
 
   /* One-item packet whose DIT is its seq, to tell the delivered items apart. */
@@ -413,14 +427,14 @@ TEST_F(St40RxFmdFrameTest, TrailingZeroLengthItemCountsParseError) {
 
 /* §5.4: items are whole words, so a tail too short for an item header is malformed. */
 TEST_F(St40RxFmdFrameTest, TrailingBytesShortOfItemHeaderCountParseError) {
-  auto pkt = one_item_packet(0, kTs);
-  pkt.push_back(0);
-  pkt.push_back(0);
+  for (uint16_t tail = 1; tail <= 3; tail++) {
+    auto pkt = one_item_packet(tail, kTs + tail);
+    pkt.resize(pkt.size() + tail, 0);
+    ASSERT_EQ(feed_released(pkt), 0) << tail << " bytes";
+  }
 
-  ASSERT_EQ(feed_pkt(pkt), 0);
-
-  ASSERT_EQ(ut40_captured_count(), 1);
-  EXPECT_EQ(parse_err(), 1u);
+  EXPECT_EQ(items_.size(), 3u);
+  EXPECT_EQ(parse_err(), 3u);
 }
 
 /* §5.4: an item must sit wholly inside the packet. */
@@ -696,19 +710,77 @@ TEST_F(St40RxFmdFrameTest, SeqGapAcrossWrapFlagsNextItemWithLostCount) {
   EXPECT_EQ(ut40_captured_seq_lost(1), 2u);
 }
 
-/* In arrival order a late packet and the packet after it both break the sequence. */
-TEST_F(St40RxFmdFrameTest, ReorderFlagsLatePacketAndItsSuccessor) {
-  ASSERT_EQ(feed_pkt(one_item_packet(0, kTs)), 0);
-  ASSERT_EQ(feed_pkt(one_item_packet(2, kTs + 1)), 0);
-  ASSERT_EQ(feed_pkt(one_item_packet(1, kTs + 1)), 0);
-  ASSERT_EQ(feed_pkt(one_item_packet(3, kTs + 2)), 0);
+/* The item that skips a seq counts the gap; the late item is flagged, with 0 lost. */
+TEST_F(St40RxFmdFrameTest, ReorderFlagsTheLateItemAndCountsTheGapOnce) {
+  const uint16_t seqs[] = {4, 6, 5, 7};
+  for (uint16_t seq : seqs) ASSERT_EQ(feed_released(seq_item_packet(seq, kTs + seq)), 0);
 
-  ASSERT_EQ(ut40_captured_count(), 4);
-  EXPECT_TRUE(ut40_captured_seq_discont(1));
-  EXPECT_EQ(ut40_captured_seq_lost(1), 1u);
-  EXPECT_TRUE(ut40_captured_seq_discont(2));
-  EXPECT_EQ(ut40_captured_seq_lost(2), 0u);
-  EXPECT_TRUE(ut40_captured_seq_discont(3));
+  ASSERT_EQ(items_.size(), 4u);
+  EXPECT_TRUE(items_[1].discont);
+  EXPECT_EQ(items_[1].lost, 1u);
+  EXPECT_TRUE(items_[2].discont);
+  EXPECT_EQ(items_[2].lost, 0u);
+  EXPECT_FALSE(items_[3].discont);
+  EXPECT_EQ(items_[3].lost, 0u);
+  EXPECT_EQ(items_lost(), 1u);
+}
+
+/* §5.2: the 16-bit seq wraps; a reorder across the wrap counts its one gap once. */
+TEST_F(St40RxFmdFrameTest, ReorderAcrossWrapCountsTheGapOnce) {
+  const uint16_t seqs[] = {0xfffe, 0x0000, 0xffff, 0x0001};
+  for (uint16_t seq : seqs) ASSERT_EQ(feed_released(seq_item_packet(seq, kTs + seq)), 0);
+
+  ASSERT_EQ(items_.size(), 4u);
+  EXPECT_TRUE(items_[1].discont);
+  EXPECT_EQ(items_[1].lost, 1u);
+  EXPECT_TRUE(items_[2].discont);
+  EXPECT_EQ(items_[2].lost, 0u);
+  EXPECT_FALSE(items_[3].discont);
+  EXPECT_EQ(items_lost(), 1u);
+}
+
+/* ST 2022-7: a late R copy of a delivered seq is dropped, no flag; a late R copy that
+ * fills the gap of P is flagged, with 0 lost: P counted the gap already. */
+TEST_F(St40RxFmdFrameTest, LateRedundantCopyFlagsOnlyTheItemThatFillsAGap) {
+  ASSERT_EQ(feed_released(seq_item_packet(0, kTs), MTL_SESSION_PORT_P), 0);
+  ASSERT_EQ(feed_released(seq_item_packet(2, kTs + 2), MTL_SESSION_PORT_P), 0);
+  EXPECT_EQ(feed_released(seq_item_packet(0, kTs), MTL_SESSION_PORT_R), -EAGAIN);
+  ASSERT_EQ(feed_released(seq_item_packet(1, kTs + 1), MTL_SESSION_PORT_R), 0);
+  EXPECT_EQ(feed_released(seq_item_packet(2, kTs + 2), MTL_SESSION_PORT_R), -EAGAIN);
+  ASSERT_EQ(feed_released(seq_item_packet(3, kTs + 3), MTL_SESSION_PORT_P), 0);
+
+  ASSERT_EQ(items_.size(), 4u);
+  EXPECT_EQ(items_[2].dit, 1u);
+  EXPECT_TRUE(items_[2].discont);
+  EXPECT_EQ(items_[2].lost, 0u);
+  EXPECT_FALSE(items_[3].discont);
+  EXPECT_EQ(items_lost(), 1u);
+}
+
+/* A gap that no item reported yet goes on the next item delivered, also a late one. */
+TEST_F(St40RxFmdFrameTest, PendingGapGoesOnALateItem) {
+  ASSERT_EQ(feed_released(seq_item_packet(0, kTs)), 0);
+  ASSERT_EQ(feed_released(zero_item_packet(2, kTs + 2)), 0);
+  ASSERT_EQ(feed_released(seq_item_packet(1, kTs + 1)), 0);
+  ASSERT_EQ(feed_released(seq_item_packet(3, kTs + 3)), 0);
+
+  ASSERT_EQ(items_.size(), 3u);
+  EXPECT_TRUE(items_[1].discont);
+  EXPECT_EQ(items_[1].lost, 1u);
+  EXPECT_FALSE(items_[2].discont);
+  EXPECT_EQ(items_[2].lost, 0u);
+}
+
+TEST_F(St40RxFmdFrameTest, DuplicatePacketIsNoBreak) {
+  ASSERT_EQ(feed_released(seq_item_packet(0, kTs)), 0);
+  ASSERT_EQ(feed_released(seq_item_packet(2, kTs + 2)), 0);
+  EXPECT_EQ(feed_released(seq_item_packet(2, kTs + 2)), -EAGAIN);
+  ASSERT_EQ(feed_released(seq_item_packet(3, kTs + 3)), 0);
+
+  ASSERT_EQ(items_.size(), 3u);
+  EXPECT_FALSE(items_[2].discont);
+  EXPECT_EQ(items_[2].lost, 0u);
+  EXPECT_EQ(items_lost(), 1u);
 }
 
 TEST_F(St40RxFmdFrameTest, SeqGapFlagsOnlyFirstItemOfPacket) {
@@ -895,19 +967,18 @@ TEST_F(St40RxFmdFrameTest, SeqRestartBelowLastSeqSinglePortReportsNoLoss) {
   EXPECT_EQ(lost, 0u) << items_.size() << " items delivered of 62";
 }
 
-/* In arrival order packet 1 is late; it comes outside the timestamp window that lets a
- * late packet in, so the lib drops it. Either way the next item reports a break. */
-TEST_F(St40RxFmdFrameTest, LatePacketOutsideWindowFlagsNextItem) {
-  ASSERT_EQ(feed_pkt(one_item_packet(0, kTs)), 0);
-  ASSERT_EQ(feed_pkt(one_item_packet(2, kTs + 2)), 0);
-  ASSERT_EQ(feed_pkt(one_item_packet(3, kTs + 3)), 0);
-  feed_pkt(one_item_packet(1, kTs + 1));
-  ASSERT_EQ(feed_pkt(one_item_packet(4, kTs + 4)), 0);
+/* Seq 1 comes two behind the newest seq, inside the filter window: only it is flagged */
+TEST_F(St40RxFmdFrameTest, LatePacketTwoBehindFlagsOnlyItself) {
+  const uint16_t seqs[] = {0, 2, 3, 1, 4};
+  for (uint16_t seq : seqs) ASSERT_EQ(feed_released(seq_item_packet(seq, kTs + seq)), 0);
 
-  int last = ut40_captured_count() - 1;
-  ASSERT_GE(last, 0);
-  EXPECT_EQ(ut40_captured_fmd_dit(last), kDit);
-  EXPECT_TRUE(ut40_captured_seq_discont(last));
+  ASSERT_EQ(items_.size(), 5u);
+  EXPECT_EQ(items_[1].lost, 1u);
+  EXPECT_FALSE(items_[2].discont);
+  EXPECT_TRUE(items_[3].discont);
+  EXPECT_EQ(items_[3].lost, 0u);
+  EXPECT_FALSE(items_[4].discont);
+  EXPECT_EQ(items_[4].lost, 0u);
 }
 
 /* seq_lost is a uint32_t sum; past UINT32_MAX lost packets it must not wrap to a few. */
@@ -1016,7 +1087,7 @@ TEST_F(St40RxFmdFrameTest, FrameHeldAcrossSourceUpdateIsReusedAfterPut) {
   EXPECT_TRUE(ut40_captured_seq_discont(kSlots));
 }
 
-/* A packet per frame has its own timestamp; the doc flags the late one too. */
+/* §5.3: the late packet has its own older timestamp; it is flagged, the next is not. */
 TEST_F(St40RxFmdFrameTest, ReorderAcrossTimestampsFlagsLatePacket) {
   ASSERT_EQ(feed_pkt(one_item_packet(0, kTs)), 0);
   ASSERT_EQ(feed_pkt(one_item_packet(2, kTs + 2)), 0);
@@ -1025,7 +1096,7 @@ TEST_F(St40RxFmdFrameTest, ReorderAcrossTimestampsFlagsLatePacket) {
 
   ASSERT_EQ(ut40_captured_count(), 4);
   EXPECT_TRUE(ut40_captured_seq_discont(2));
-  EXPECT_TRUE(ut40_captured_seq_discont(3));
+  EXPECT_FALSE(ut40_captured_seq_discont(3));
 }
 
 /* seq_lost sums the forward gaps since the previous delivered item. */
@@ -1037,4 +1108,168 @@ TEST_F(St40RxFmdFrameTest, SeqLostSumsGapsAcrossZeroItemPackets) {
   ASSERT_EQ(ut40_captured_count(), 2);
   EXPECT_TRUE(ut40_captured_seq_discont(1));
   EXPECT_EQ(ut40_captured_seq_lost(1), 3u);
+}
+
+/* §5.2: the marker bit shall be 0; the receiver counts the fault and keeps the item. */
+TEST_F(St40RxFmdFrameTest, MarkerOneCountsSenderFault) {
+  auto pkt = one_item_packet(0, kTs);
+  pkt[1] |= 0x80;
+
+  ASSERT_EQ(feed_pkt(pkt), 0);
+
+  EXPECT_EQ(ut40_captured_count(), 1);
+  EXPECT_EQ(session_stats().stat_pkts_fmd_sender_fault, 1u);
+}
+
+/* §5.2: the payload type shall be dynamic, 96-127. */
+TEST_F(St40RxFmdFrameTest, PayloadTypeBelowDynamicRangeCountsSenderFault) {
+  ASSERT_EQ(feed_pkt(fmd_packet(0, kTs, item_words(1), 95)), 0);
+
+  EXPECT_EQ(ut40_captured_count(), 1);
+  EXPECT_EQ(session_stats().stat_pkts_fmd_sender_fault, 1u);
+}
+
+/* §8.5: 0x300000-0x3FEFFF is reserved for future use, both ends included. */
+TEST_F(St40RxFmdFrameTest, ReservedDitCountsSenderFault) {
+  auto first = one_item_packet(0, kTs);
+  append_item(first, 0x300000, 0, 1);
+  auto last = one_item_packet(1, kTs + 1);
+  append_item(last, 0x3fefff, 0, 1);
+
+  ASSERT_EQ(feed_released(first), 0);
+  ASSERT_EQ(feed_released(last), 0);
+
+  EXPECT_EQ(items_.size(), 4u);
+  EXPECT_EQ(session_stats().stat_pkts_fmd_sender_fault, 2u);
+}
+
+TEST_F(St40RxFmdFrameTest, PacketWithSeveralFaultsCountsOnce) {
+  auto pkt = fmd_packet(0, kTs, item_words(1), 0);
+  pkt[1] |= 0x80;
+  append_item(pkt, 0x300000, 0, 1);
+  append_item(pkt, 0x3fefff, 0, 1);
+
+  ASSERT_EQ(feed_pkt(pkt), 0);
+
+  EXPECT_EQ(ut40_captured_count(), 3);
+  EXPECT_EQ(session_stats().stat_pkts_fmd_sender_fault, 1u);
+}
+
+/* The edges of each range that §5.2 and §8.2-§8.6 allow. */
+TEST_F(St40RxFmdFrameTest, CompliantStreamCountsNoSenderFault) {
+  auto low = fmd_packet(0, kTs, item_words(1), 96);
+  append_item(low, 0x000000, 0, 1);
+  append_item(low, 0x2fffff, 0, 1);
+  auto high = fmd_packet(1, kTs + 1, item_words(1), 127);
+  append_item(high, 0x3ff000, 0, 1);
+  append_item(high, 0x3fffff, 1, 1);
+
+  ASSERT_EQ(feed_released(low), 0);
+  ASSERT_EQ(feed_released(high), 0);
+  ASSERT_EQ(feed_released(zero_item_packet(2, kTs + 2)), 0);
+
+  EXPECT_EQ(items_.size(), 6u);
+  EXPECT_EQ(session_stats().stat_pkts_fmd_sender_fault, 0u);
+}
+
+/* An app that sets payload_type chose it; only 0, any type, checks the dynamic range. */
+TEST_F(St40RxFmdFrameTest, PayloadTypeSetByAppIsNoSenderFault) {
+  ut40_ctx_set_pt(ctx_, 95);
+
+  ASSERT_EQ(feed_pkt(fmd_packet(0, kTs, item_words(1), 95)), 0);
+
+  EXPECT_EQ(ut40_captured_count(), 1);
+  EXPECT_EQ(session_stats().stat_pkts_fmd_sender_fault, 0u);
+}
+
+TEST_F(St40RxFmdFrameTest, RedundantCopyOfFaultyPacketCountsOnce) {
+  auto pkt = one_item_packet(0, kTs);
+  pkt[1] |= 0x80;
+
+  ASSERT_EQ(feed_pkt(pkt, 0, MTL_SESSION_PORT_P), 0);
+  EXPECT_EQ(feed_pkt(pkt, 0, MTL_SESSION_PORT_R), -EAGAIN);
+
+  EXPECT_EQ(session_stats().stat_pkts_fmd_sender_fault, 1u);
+}
+
+TEST_F(St40RxFmdFrameTest, SenderFaultsResetWithSessionStats) {
+  auto pkt = one_item_packet(0, kTs);
+  pkt[1] |= 0x80;
+  ASSERT_EQ(feed_pkt(pkt), 0);
+  ASSERT_EQ(session_stats().stat_pkts_fmd_sender_fault, 1u);
+
+  ASSERT_EQ(ut40_reset_session_stats(ctx_), 0);
+
+  EXPECT_EQ(session_stats().stat_pkts_fmd_sender_fault, 0u);
+}
+
+TEST_F(St40RxFmdFrameTest, StatDumpPrintsSenderFaultsOfItsInterval) {
+  for (uint16_t seq = 0; seq < 2; seq++) {
+    auto pkt = one_item_packet(seq, kTs + seq);
+    pkt[1] |= 0x80;
+    ASSERT_EQ(feed_released(pkt), 0);
+  }
+
+  std::string first =
+      ut_session::capture_stderr([&] { ut40_invoke_rx_ancillary_session_stat(ctx_); });
+  std::string second =
+      ut_session::capture_stderr([&] { ut40_invoke_rx_ancillary_session_stat(ctx_); });
+
+  EXPECT_NE(first.find("fmd sender fault pkts 2\n"), std::string::npos) << first;
+  EXPECT_EQ(second.find("fmd sender fault"), std::string::npos) << second;
+}
+
+TEST_F(St40RxFmdFrameTest, OnlyTheFirstSenderFaultLogsANotice) {
+  std::string log = ut_session::capture_stderr([&] {
+    for (uint16_t seq = 0; seq < 3; seq++) {
+      auto pkt = one_item_packet(seq, kTs + seq);
+      pkt[1] |= 0x80;
+      feed_released(pkt);
+    }
+  });
+
+  size_t first = log.find("sender fault in seq 0");
+  EXPECT_NE(first, std::string::npos) << log;
+  EXPECT_EQ(log.find("sender fault in seq", first + 1), std::string::npos) << log;
+}
+
+/* RTP_LEVEL reads the item headers too, and still delivers the packet untouched. */
+TEST_F(St40RxFmdTest, ReservedDitCountsSenderFaultAtRtpLevel) {
+  auto pkt = one_item_packet(0, kTs);
+  append_item(pkt, 0x300000, 0, 1);
+
+  EXPECT_EQ(round_trip(pkt), pkt);
+  EXPECT_EQ(session_stats().stat_pkts_fmd_sender_fault, 1u);
+}
+
+TEST_F(St40RxFmdFrameTest, ParseErrorsAndDroppedItemsResetWithSessionStats) {
+  auto pkt = zero_item_packet(0, kTs);
+  append_item(pkt, 0x000001, 0, kSlotSize / 4 + 1);
+  append_be32(pkt, kDit << 10);
+  ASSERT_EQ(feed_pkt(pkt), 0);
+  ASSERT_EQ(parse_err(), 1u);
+  ASSERT_EQ(frames_dropped(), 1u);
+
+  ASSERT_EQ(ut40_reset_session_stats(ctx_), 0);
+
+  EXPECT_EQ(parse_err(), 0u);
+  EXPECT_EQ(frames_dropped(), 0u);
+}
+
+TEST_F(St40RxFmdFrameTest, StatDumpPrintsParseErrorsAndDroppedItemsOfItsInterval) {
+  auto pkt = zero_item_packet(0, kTs);
+  append_item(pkt, 0x000001, 0, kSlotSize / 4 + 1);
+  append_be32(pkt, kDit << 10);
+  ASSERT_EQ(feed_pkt(pkt), 0);
+
+  std::string first =
+      ut_session::capture_stderr([&] { ut40_invoke_rx_ancillary_session_stat(ctx_); });
+  std::string second =
+      ut_session::capture_stderr([&] { ut40_invoke_rx_ancillary_session_stat(ctx_); });
+
+  EXPECT_NE(first.find("fmd parse_err pkts 1 dropped items 1\n"), std::string::npos)
+      << first;
+  EXPECT_EQ(first.find("dropped 1 parse_err 1"), std::string::npos)
+      << "the RFC 8331 assembler line counts fast metadata again: " << first;
+  EXPECT_EQ(second.find("fmd parse_err"), std::string::npos) << second;
 }

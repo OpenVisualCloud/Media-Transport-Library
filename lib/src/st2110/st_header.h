@@ -1232,6 +1232,9 @@ struct st_tx_ancillary_session_pacing {
   long double tsc_time_cursor; /* in ns, tsc time cursor for packet pacing */
   /* ptp time may onward */
   uint32_t max_onward_epochs;
+  uint32_t keep_alive_epochs;         /* the most epochs from one pkt to the next */
+  uint32_t keep_alive_rtp_time_stamp; /* of the next keep-alive */
+  uint64_t keep_alive_tsc;            /* target of the next keep-alive, 0 before a plan */
 };
 
 struct st_tx_ancillary_session_impl {
@@ -1397,10 +1400,9 @@ struct st_rx_ancillary_session_impl {
   struct st_rx_anc_frame_slot* anc_pending_slot;
   uint64_t stat_assemble_dispatched; /* count of pkts routed to FRAME_LEVEL */
   uint64_t stat_anc_frames_ready;    /* frames handed to notify_frame_ready */
-  uint64_t stat_anc_frames_dropped;  /* no free slot, FMD item > framebuff_size */
-  uint64_t stat_anc_pkt_parse_err;   /* malformed UDW / parity / checksum / FMD item */
-  /* FMD: seq of the last packet, and the gap not yet reported on a delivered item */
-  int fmd_prev_seq;
+  uint64_t stat_anc_frames_dropped;  /* no free slot */
+  uint64_t stat_anc_pkt_parse_err;   /* malformed UDW / parity / checksum */
+  /* FMD: the gap not yet reported on a delivered item */
   uint32_t fmd_seq_lost;
   bool fmd_seq_discont;
   /* FMD redundancy filter: bit n set when seq session_seq_id - n was accepted, and the

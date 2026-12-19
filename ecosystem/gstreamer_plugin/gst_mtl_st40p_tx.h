@@ -57,8 +57,6 @@
 #define RFC_8331_WORD_BYTE_SIZE (4)
 #define RFC_8331_PAYLOAD_HEADER_SIZE 8
 #define RFC_8331_PAYLOAD_HEADER_LOST_BITS 2
-/* the largest ST40P_TX_FLAG_FAST_METADATA data item (st40_pipeline_api.h) */
-#define GST_MTL_FMD_MAX_ITEM_BYTES 1436
 
 #include <mtl/st40_pipeline_api.h>
 #include <st40_api.h>

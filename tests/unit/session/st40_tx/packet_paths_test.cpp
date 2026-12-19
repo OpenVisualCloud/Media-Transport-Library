@@ -409,8 +409,7 @@ TEST_P(St40TxChainTest, BuildErrorEndsFrameWithEmptyMarkerPacket) {
 }
 
 /* No R mbuf: P and its chained payload go back to their pools once, nothing is sent, and
- * the seq of the lost packet stays used (known defect "no R mbuf: a seq gap and no
- * abort"). */
+ * the seq is not used. */
 TEST_P(St40TxChainTest, RAllocFailureFreesPayloadOnce) {
   prepare(GetParam(), true);
   ut_txa_hold_pool(ctx_, UT_TXA_POOL_R);
@@ -421,11 +420,35 @@ TEST_P(St40TxChainTest, RAllocFailureFreesPayloadOnce) {
 
   EXPECT_EQ(ut_txa_stat_build_ret_code(ctx_), -STI_FRAME_PKT_ALLOC_FAIL);
   EXPECT_EQ(ut_txa_queued_packets(ctx_), 0u);
-  EXPECT_EQ(ut_txa_seq(ctx_), 1);
+  EXPECT_EQ(ut_txa_seq(ctx_), 0);
   EXPECT_FALSE(ut_txa_session_waiting_frame(ctx_));
   EXPECT_EQ(ut_txa_notify_frame_done_calls(ctx_), 0);
   EXPECT_EQ(ut_txa_pool_count(ctx_, UT_TXA_POOL_P), 32u);
   EXPECT_EQ(ut_txa_pool_count(ctx_, UT_TXA_POOL_CHAIN), GetParam() ? 32u : 0u);
+}
+
+/* A retry after a failed R alloc sends the seq of the failed build on P and R. */
+TEST_P(St40TxChainTest, RAllocRetryKeepsSeqContiguous) {
+  for (bool fmd : {false, true}) {
+    SCOPED_TRACE(::testing::Message() << "fmd " << fmd);
+    prepare(GetParam(), true, 1, fmd);
+    ut_txa_set_frame_count(ctx_, 2);
+    ut_txa_hold_pool(ctx_, UT_TXA_POOL_R);
+    tick();
+    tick();
+    ASSERT_EQ(ut_txa_stat_build_ret_code(ctx_), -STI_FRAME_PKT_ALLOC_FAIL);
+    ut_txa_release_pools(ctx_);
+
+    send_frame();
+    send_frame();
+
+    for (auto port : {MTL_SESSION_PORT_P, MTL_SESSION_PORT_R}) {
+      auto pkts = pop(port);
+      ASSERT_EQ(pkts.size(), 2u) << port;
+      EXPECT_EQ(be16(pkts[0].rtp() + 2), 0) << port;
+      EXPECT_EQ(be16(pkts[1].rtp() + 2), 1) << port;
+    }
+  }
 }
 
 /* RTP level redundant: R carries the app RTP; chain counts no R frame (known defect "R
@@ -448,7 +471,8 @@ TEST_P(St40TxChainTest, RtpRedundantFrameCounts) {
 }
 
 /* RTP level, no R mbuf: nothing is sent and every mbuf is free once; without chain the P
- * stats already count the packet. */
+ * stats already count the packet (known defect "no R mbuf at the RTP level: the app
+ * packet is lost"). */
 TEST_P(St40TxChainTest, RtpRAllocFailureSendsNothing) {
   prepare(GetParam(), true, kRtpLevel);
   ut_txa_hold_pool(ctx_, UT_TXA_POOL_R);
