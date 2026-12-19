@@ -86,7 +86,7 @@ Each directory of `tests/single/` tests one protocol or one backend. One source 
 | `st20p/` | ST 2110-20 pipeline: formats, format conversion, input formats, frame rates, resolutions, interlace, pacing, pacing way, packing, ST 2022-7 redundancy, multicast, many sessions, RSS, RGB24, integrity, drop when late, mono pool, transport format |
 | `st22p/` | ST 2110-22 compressed video: codec, format, frame rate, interlace, quality, ST 2022-7 redundancy, unicast |
 | `st30p/` | ST 2110-30 audio: integrity, channels, formats, packet time, sampling, multicast |
-| `st40p/` | ST 2110-40 ancillary data: unicast, multicast with compliance, RTCP. ST 2110-41 fast metadata: DIT, K-bit, frame rate, payload type, byte-exact data items, multicast, ST 2022-7 redundancy, and the refusal of reserved DITs and static payload types. FFmpeg and GStreamer at both ends, and RxTxApp with GStreamer in each direction ([st40p streamer integrity check](#st40p-streamer-integrity-check)) |
+| `st40p/` | ST 2110-40 ancillary data: unicast, multicast with compliance, RTCP. ST 2110-41 fast metadata: DIT, K-bit, frame rate, payload type, byte-exact data items, multicast, ST 2022-7 redundancy, and the refusal of reserved DITs and static payload types. FFmpeg and GStreamer at both ends, and RxTxApp with GStreamer in each direction ([st40p streamer integrity check](#st40p-streamer-integrity-check)). `test_fast_metadata_workflows.py`: bit patterns of the DIT, the K-bit, the Length and the contents, a large object, sparse events with and without keep-alive packets (`fastmetadata_frame_every`, `fastmetadata_keep_alive`, RxTxApp only), lip sync with video, audio and ANC, and an outage of one ST 2022-7 path. Each multicast case that sends has the [ST 2110-41 wire check](#st-2110-41-wire-check), except the large object and the outage case |
 | `virtio_user/` | No test file. The virtio-user cases are in `backends/` |
 | `xdp/` | Native AF_XDP with mixed media (st20p, st30p and ancillary) |
 
@@ -105,7 +105,7 @@ Each test of `tests/dual/` sends from one host to the other host. All tests exce
 | `st30p/` | ST 2110-30: integrity, channels, formats, packet time, sampling, multicast |
 | `st40p/` | ST 2110-40: test modes |
 
-`mtl_engine/tests/` holds the tests of the engine itself: the oracles and the RxTxApp configuration.
+`mtl_engine/tests/` holds the tests of the engine itself: the oracles, the RxTxApp configuration and the [ST 2110-41 wire check](#st-2110-41-wire-check).
 
 ## Configuration
 
@@ -179,6 +179,7 @@ So it takes only the command and the configuration of `RxTxApp`, and `records.py
 | `integrity.py` | Frame comparison by MD5 (`check_st20p_integrity()`, `check_st30p_integrity()`), frame and sample sizes, and the minimum frame count of a recording. A new validation method goes here, or into a new module |
 | `integrity_session.py`, `pcap_compliance.py` | `IntegritySession` ([Media integrity](#media-integrity)), and `CaptureIntent`, `ComplianceSession`, `NO_COMPLIANCE` ([Packet compliance](#packet-compliance)) |
 | `wire_compliance.py` | The EBU LIST pass of the performance sweep and of perf-compare, on the wire |
+| `st2110_41_pcap.py` | The [ST 2110-41 wire check](#st-2110-41-wire-check) of the fast metadata streams in a pcap file |
 | `performance_monitoring.py` | The performance oracle: frame rate, frames, throughput and cores |
 | `csv_report.py` | The CSV report: `csv_add_test()`, `csv_write_report()`, `update_compliance_result()`, `get_compliance_result()`. A new report format goes here |
 | `stash.py` | The data of the current test: the result media and their cleanup, the result log, the issue, the result note |
@@ -229,7 +230,7 @@ An oracle is a check that proves a pass. A pass of one oracle does not show that
 | --- | --- | --- |
 | Application result | `validate_results()` of each adapter | The process ran, and its log and result markers are good |
 | Media integrity | `mtl_engine/integrity_session.py`, `common/integrity/` | The received payload is the same as the source |
-| Packet compliance | `mtl_engine/pcap_compliance.py`, `compliance/` | The stream on the wire is valid ST 2110, with the expected schedule |
+| Packet compliance | `mtl_engine/pcap_compliance.py`, `compliance/`, `mtl_engine/st2110_41_pcap.py` | The stream on the wire is valid ST 2110, with the expected schedule |
 | Performance | `mtl_engine/performance_monitoring.py` | A workload holds a target session count or frame rate |
 
 `csv_report.py` and `stash.py` record the results. They are not oracles.
@@ -260,6 +261,7 @@ The check proves the operation, not the payload or the compliance. The st40p rec
 - A failed upload, a response that cannot be parsed, or a missing pcap file fails the test. The check never passes silently.
 - A test that requests `pcap_capture` needs a verdict. It fails when `ebu_server` is not set. Only `capture_cfg.enable: false` turns the check off for the run. `pcap_capture.skip(reason)` turns it off for one test and records the reason.
 - The fixture turns off the capture for media that EBU LIST cannot judge: 8K, 119.88 fps, and PCM8 audio.
+- EBU LIST does not parse ST 2110-41. When the run sends fast metadata (`CaptureIntent.fast_metadata_streams`, "IP:PORT" of each stream), `evaluate()` gives the [ST 2110-41 wire check](#st-2110-41-wire-check) instead, and needs no `ebu_server`.
 - A test that requests `pcap_capture` and does not dispatch it fails in teardown.
 
 ### Compliance is a TX-side oracle
@@ -267,6 +269,41 @@ The check proves the operation, not the payload or the compliance. The st40p rec
 EBU LIST measures what the TX side put on the wire. It tells nothing about how RX processes the traffic. So only a test of a TX-side parameter requests `pcap_capture`. A compliance verdict for each value of an RX-side parameter (for example `rss_mode`) wastes CI time and analyzer load, because the verdict is the same for each value.
 
 Each test has one of the markers `tx_side`, `rx_side` or `tx_and_rx`. The marker names the property that the test validates, not the data flow: almost each single-host test sends and receives. An `rx_side` test must not request `pcap_capture`. No fixture enforces this rule, so the review enforces it.
+
+### ST 2110-41 wire check
+
+EBU LIST does not check ST 2110-41 (fast metadata). `mtl_engine/st2110_41_pcap.py` is the oracle of these streams. It reads the Ethernet frames of a pcap file (microseconds or nanoseconds) or of a pcapng file (Enhanced Packet Blocks), as `netsniff-ng` and `--pcapng_dump` write them. It keeps each timestamp in integer nanoseconds. A stream fails when it has one of these errors:
+
+| Check | Clause | Error |
+| --- | --- | --- |
+| K1 | ST 2110-41:2024 §5.1 (p5) | Two packets are more than 500 ms apart, or the last packet of the stream is more than 500 ms before the stop time of the capture (`capture_end_ns`). With no stop time the checker takes the last packet; `pcap_capture` fails K1 for a timed capture with no stop time. The gap before the first packet of the stream is information only |
+| K2 | ST 2110-41:2024 §5.2 (p5) | A marker bit is 1 |
+| K3 | ST 2110-41:2024 §5.2 (p5) | A payload type is not 96-127 |
+| K4 | ST 2110-10:2022 §6.3 (p9) | A UDP size, with the 8-octet UDP header, is more than 1460 octets, or an IP datagram is a fragment |
+| K5 | ST 2110-41:2024 §5.4 (p6-7) | A payload is not a sequence of whole Data Item Packages: a Data Item Length of 0, a partial package, or bytes after the last package. The check skips the CSRC list, the RFC 8285 header extension and the RTP padding |
+| K6 | ST 2110-41:2024 §8.5 (p9), §2 (p4) | A Data Item Type is in the reserved range 0x300000-0x3FEFFF. A reserved value "shall not be used" |
+| K7 | ST 2110-41:2024 §7 (p8) | CINST is more than CMAX in the network compatibility model |
+| RTP | ST 2110-41:2024 §5.2 (p5-6) | A packet has no RTP version 2 header, a header extension that is not RFC 8285, or a header or padding that goes past the end of the packet |
+| capture | | The snap length cut a packet, so the check cannot read its payload |
+
+The model of K7 uses exact fractions:
+
+- Rnominal = (packets − 1) / (time of the last packet − time of the first packet). §7 says that the average "should" be taken over at least 10 s. A shorter capture gives a warning.
+- TDRAIN = 1 / MAX(800, Rnominal × 1.1), and CMAX = MAX(4, INT(Rnominal / 43200)), with INT the integer part. The document does not define the square brackets around TDRAIN, so the check reads them as grouping.
+- The bucket drains one packet at each instant N × TDRAIN. A drain at the instant of an arrival comes before the arrival. The bucket is empty before the first packet.
+- The capture fixture holds the capture clock on TAI (`capture_cfg.phc_sync`), so N × TDRAIN counts from the PTP epoch. `timescale="first"` counts from the first packet of the stream, for a capture clock that is not PTP.
+
+Gaps in the RTP sequence numbers also give a warning: the capture can lose packets.
+
+- `check_st2110_41(pcap_path, streams=["239.1.1.1:30000"])` gives one `StreamResult` for each stream: `ok`, `errors`, `warnings`, and the measurements. A test asserts `result.ok` and puts `result.report()` in the message.
+- Capture at least 10 s. The checker reads a local file, so copy the pcap file from a remote capture host first.
+- In a test, the `pcap_capture` fixture runs the check. `evaluate()` runs `python3 -m mtl_engine.st2110_41_pcap --json` on the capture host, and fails the test on an error of a stream. Then `pcap_capture.fast_metadata_results` holds the JSON result of each stream ("IP:PORT"), and the test compares `dit_counts`, `k_counts`, `item_len_min` and `item_len_max` with the values that TX sets.
+- `NetsniffRecorder` reads the PHC of the capture interface (`phc_ctl get`) when the capture stops, and the check takes it as `--capture-end-ns`. A run with video or audio as well gets no EBU LIST verdict, and the session logs it.
+- The capture of a run that sends fast metadata ends 5 s before the run, so that the stream lasts to the end of the capture (K1).
+- With GStreamer the capture ends 10 s before the run. `mtl_st40p_rx` cannot stop while it waits for a frame (SDBQ-4575), so its TX must still send when the run stops it. An RxTxApp RX starts 5 s before the GStreamer TX and leaves the group at its end, and then the capture port gets no packet. `Application.fmd_test_time()` gives the run length for 13 s of capture.
+- The fixture puts the capture clock on TAI (`capture_cfg.phc_sync`), and sets `capture_on_tai`. When it does not, the check uses `timescale="first"`.
+- `pcap_capture.rtp_timestamps(["IP:PORT", ...])` gives `[capture ns, RTP timestamp]` at each change of the RTP timestamp of each stream, of any media type (`--rtp-timestamps`). The lip sync case compares the streams with it. The capture stays on the host until the teardown of the fixture.
+- From the shell: `python3 -m mtl_engine.st2110_41_pcap file.pcap --dst 239.1.1.1:30000 --json`. The exit code is 0 when each stream passes. Its tests need no host: `python3 -m pytest --noconftest mtl_engine/tests/test_st2110_41_pcap.py`.
 
 ## Remote execution
 
@@ -348,7 +385,7 @@ A test usually uses the `media_integrity` fixture ([Media integrity](#media-inte
 
 When FFmpeg or GStreamer is at RX, `st40p_recording_errors()` in `mtl_engine/integrity.py` gives the verdict, for RFC 8331 ancillary data and for ST 2110-41 fast metadata. When RxTxApp is at RX, RxTxApp checks the data items itself.
 
-- Each TX starts each pass over the input at byte 0. It cuts the pass into frames of at most 255 bytes (RFC 8331), or into data items of 1024 bytes (fast metadata). The last frame of a pass is shorter.
+- Each TX starts each pass over the input at byte 0. It cuts the pass into frames of at most 255 bytes (RFC 8331), or into data items of `fastmetadata_item_bytes` (fast metadata; 1024, the size that RxTxApp and FFmpeg send; GStreamer takes up to 1436). The last frame of a pass is shorter.
 - RX writes the bytes of each frame to the recording, and one line per frame to `<recording>.info`. RX pads each data item with zeros to a 32-bit word.
 - The host compares the recording with the input in two or three `cmp` calls. The recording must be the passes in order, and only the last pass can be cut.
 - The host reduces the log with `sort | uniq -c`. Each frame must have `seq_discont=0 seq_lost=0`. Each data item must also have `rtp_marker=0`, and the `fmd_dit=` and `fmd_k_bit=` that the test sets.

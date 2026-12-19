@@ -37,7 +37,8 @@ With no sanitizer, `CC=clang CXX=clang++ ./build.sh release enable_fuzzing` adds
 FUZZ_TIME=60 task ci:fuzz -- run
 ```
 
-`fuzz.sh run` runs each `build_fuzz/tests/fuzz/*_fuzz` target, one after the other. Each target gets `-max_total_time=<FUZZ_TIME>` (default `600` seconds), `-timeout=60` (for one input), `-artifact_prefix=fuzz-report/<target>/` and the corpus `fuzz-corpus/<target>/`. Do not run two RX targets at the same time: they share CPU 0.
+`fuzz.sh run` first runs `build_fuzz/tests/fuzz/st41_fmd_seeds`, which writes the ST 2110-41 seeds into `fuzz-corpus/st40_rx_rtp_fuzz/`.
+Then it runs each `build_fuzz/tests/fuzz/*_fuzz` target, one after the other. Each target gets `-max_total_time=<FUZZ_TIME>` (default `600` seconds), `-timeout=60` (for one input), `-artifact_prefix=fuzz-report/<target>/` and the corpus `fuzz-corpus/<target>/`. Do not run two RX targets at the same time: they share CPU 0.
 
 When a target fails, `fuzz.sh` prints `::error::<target> failed` and the last 50 lines of its log, and continues with the next target. It exits with `1` when a target failed.
 

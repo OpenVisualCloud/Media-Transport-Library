@@ -20,6 +20,7 @@
 #include "session/st40/st40_rx_test_base.h"
 #include "session/stderr_capture.h"
 #include "st40_api.h"
+#include "st41_fmd_patterns.h"
 
 namespace {
 constexpr uint32_t kDit = 0x123456;
@@ -77,7 +78,7 @@ std::vector<uint8_t> item_words(uint32_t words) {
 }
 
 void append_item(std::vector<uint8_t>& pkt, uint32_t dit, uint8_t k, uint32_t words) {
-  append_be32(pkt, (dit << 10) | (static_cast<uint32_t>(k) << 9) | words);
+  append_be32(pkt, st41_fmd_header_word(dit, k, words));
   auto contents = item_words(words);
   pkt.insert(pkt.end(), contents.begin(), contents.end());
 }
@@ -92,7 +93,7 @@ std::vector<uint8_t> one_item_packet(uint16_t seq, uint32_t ts) {
 void append_contents(std::vector<uint8_t>& pkt, uint32_t dit, uint8_t k,
                      std::vector<uint8_t> contents) {
   contents.resize((contents.size() + 3) & ~size_t(3), 0);
-  append_be32(pkt, (dit << 10) | (static_cast<uint32_t>(k) << 9) | (contents.size() / 4));
+  append_be32(pkt, st41_fmd_header_word(dit, k, contents.size() / 4));
   pkt.insert(pkt.end(), contents.begin(), contents.end());
 }
 }  // namespace
@@ -404,7 +405,7 @@ TEST_F(St40RxFmdFrameTest, EthernetPaddingIsNotParsedAsItem) {
 TEST_F(St40RxFmdFrameTest, ZeroLengthItemStopsParsingAndCountsParseError) {
   auto pkt = zero_item_packet(0, kTs);
   append_item(pkt, 0x000001, 0, 1);
-  append_be32(pkt, kDit << 10);
+  append_be32(pkt, st41_fmd_header_word(kDit, 0, 0));
   append_item(pkt, 0x000002, 0, 1);
 
   ASSERT_EQ(feed_pkt(pkt), 0);
@@ -417,24 +418,12 @@ TEST_F(St40RxFmdFrameTest, ZeroLengthItemStopsParsingAndCountsParseError) {
 TEST_F(St40RxFmdFrameTest, TrailingZeroLengthItemCountsParseError) {
   auto pkt = zero_item_packet(0, kTs);
   append_item(pkt, kDit, 0, 1);
-  append_be32(pkt, kDit << 10);
+  append_be32(pkt, st41_fmd_header_word(kDit, 0, 0));
 
   ASSERT_EQ(feed_pkt(pkt), 0);
 
   ASSERT_EQ(ut40_captured_count(), 1);
   EXPECT_EQ(parse_err(), 1u);
-}
-
-/* §5.4: items are whole words, so a tail too short for an item header is malformed. */
-TEST_F(St40RxFmdFrameTest, TrailingBytesShortOfItemHeaderCountParseError) {
-  for (uint16_t tail = 1; tail <= 3; tail++) {
-    auto pkt = one_item_packet(tail, kTs + tail);
-    pkt.resize(pkt.size() + tail, 0);
-    ASSERT_EQ(feed_released(pkt), 0) << tail << " bytes";
-  }
-
-  EXPECT_EQ(items_.size(), 3u);
-  EXPECT_EQ(parse_err(), 3u);
 }
 
 /* §5.4: an item must sit wholly inside the packet. */
@@ -572,21 +561,55 @@ TEST_F(St40RxFmdFrameTest, RtpPaddingFillingPayloadIsZeroItemPacket) {
   EXPECT_EQ(parse_err(), 0u);
 }
 
-/* §5.4: the Data Item Length has 9 bits; the largest item, 359 words, fills a packet. */
-TEST_F(St40RxFmdFrameTest, MaxDataItemUsesAllNineLengthBits) {
-  constexpr uint32_t kMaxWords = 359;
-  ut40_teardown_frame_pool(ctx_);
-  ut40_setup_frame_pool(ctx_, kSlots, kMaxWords * 4);
+class St40RxFmdPatternTest
+    : public St40RxFmdFrameTest,
+      public ::testing::WithParamInterface<const st41_fmd_pattern*> {
+ protected:
+  void SetUp() override {
+    St40RxFmdFrameTest::SetUp();
+    ut40_teardown_frame_pool(ctx_);
+    ut40_setup_frame_pool(ctx_, ST41_FMD_PATTERN_MAX_ITEMS, ST41_FMD_CONTENT_MAX);
+  }
+};
+
+/* §5.4 (p6-7): each whole item is one frame with its DIT, K-bit and contents. A bad
+ * Length or a tail short of a header is a parse error, with no read past the datagram. */
+TEST_P(St40RxFmdPatternTest, FrameLevelDeliversEachWholeItem) {
+  const st41_fmd_pattern* p = GetParam();
+  uint8_t payload[ST41_FMD_PAYLOAD_MAX];
+  int len = st41_fmd_build(p, payload, sizeof(payload));
+  ASSERT_GT(len, 0);
+  ASSERT_EQ(std::vector<uint8_t>(payload, payload + 4),
+            std::vector<uint8_t>(p->hdr, p->hdr + 4));
   auto pkt = zero_item_packet(0, kTs);
-  append_item(pkt, kDit, 1, kMaxWords);
+  pkt.insert(pkt.end(), payload, payload + len);
 
-  ASSERT_EQ(feed_pkt(pkt), 0);
+  ASSERT_EQ(ut40_feed_rtp_bytes_guarded(
+                ctx_, pkt.data(), static_cast<uint16_t>(pkt.size()), MTL_SESSION_PORT_P),
+            0);
 
-  ASSERT_EQ(ut40_captured_count(), 1);
-  EXPECT_EQ(ut40_captured_udw_fill(0), kMaxWords * 4);
-  EXPECT_EQ(ut40_captured_fmd_dit(0), kDit);
-  EXPECT_EQ(parse_err(), 0u);
+  int whole = 0;
+  for (uint32_t off = 0; whole < p->item_num; whole++) {
+    const st41_fmd_item_spec& s = p->items[whole];
+    uint32_t size = s.length * 4u;
+    if (!size || size != ((s.content_bytes + 3u) & ~3u)) break;
+    ASSERT_GT(ut40_captured_count(), whole);
+    EXPECT_EQ(ut40_captured_fmd_dit(whole), s.dit) << "item " << whole;
+    EXPECT_EQ(ut40_captured_fmd_k_bit(whole), s.k) << "item " << whole;
+    EXPECT_EQ(frame_bytes(whole),
+              std::vector<uint8_t>(payload + off + 4, payload + off + 4 + size))
+        << "item " << whole;
+    off += 4 + size;
+  }
+  EXPECT_EQ(ut40_captured_count(), whole);
+  EXPECT_EQ(parse_err(), p->expect == ST41_FMD_EXPECT_PARSE_ERROR ? 1u : 0u);
 }
+
+INSTANTIATE_TEST_SUITE_P(St41, St40RxFmdPatternTest,
+                         ::testing::ValuesIn(st41_fmd_patterns_of(
+                             {ST41_FMD_EXPECT_DELIVERED, ST41_FMD_EXPECT_RESERVED_DIT,
+                              ST41_FMD_EXPECT_PARSE_ERROR})),
+                         st41_fmd_pattern_name());
 
 TEST_F(St40RxFmdFrameTest, ItemLargerThanFramebuffIsDroppedAndNextDelivered) {
   auto pkt = zero_item_packet(0, kTs);
@@ -826,7 +849,7 @@ TEST_F(St40RxFmdFrameTest, LocallyDroppedItemFlagsNextItem) {
 
 TEST_F(St40RxFmdFrameTest, MalformedPacketFlagsNextItem) {
   auto bad = zero_item_packet(0, kTs);
-  append_be32(bad, kDit << 10); /* Data Item Length 0 */
+  append_be32(bad, st41_fmd_header_word(kDit, 0, 0));
 
   ASSERT_EQ(feed_pkt(bad), 0);
   ASSERT_EQ(feed_pkt(one_item_packet(1, kTs + 1)), 0);

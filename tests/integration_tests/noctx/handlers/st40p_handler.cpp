@@ -34,6 +34,12 @@ void St40pHandler::fillSt40pOps(uint transmissionPort, uint framebufferQueueSize
   sessionsOpsRx.flags = ST40P_RX_FLAG_BLOCK_GET;
 }
 
+void St40pHandler::enableFastMetadata() {
+  sessionsOpsTx.flags |= ST40P_TX_FLAG_FAST_METADATA;
+  sessionsOpsTx.fmd_dit = ST40_TEST_FMD_DIT;
+  sessionsOpsRx.flags |= ST40P_RX_FLAG_FAST_METADATA;
+}
+
 void St40pHandler::st40pTxDefaultFunction(std::atomic<bool>& stopFlag) {
   st40p_tx_handle handle = sessionsHandleTx;
   ASSERT_TRUE(handle != nullptr);
@@ -76,7 +82,12 @@ void St40pHandler::st40pRxDefaultFunction(std::atomic<bool>& stopFlag) {
     }
 
     EXPECT_NE(frame_info->meta, nullptr);
-    EXPECT_GT(frame_info->meta_num, 0u);
+    if (sessionsOpsRx.flags & ST40P_RX_FLAG_FAST_METADATA) {
+      EXPECT_EQ(frame_info->meta_num, 0u);
+      EXPECT_EQ(frame_info->fmd_dit, static_cast<uint32_t>(ST40_TEST_FMD_DIT));
+    } else {
+      EXPECT_GT(frame_info->meta_num, 0u);
+    }
     EXPECT_NE(frame_info->udw_buff_addr, nullptr);
     EXPECT_GT(frame_info->udw_buffer_fill, 0u);
 

@@ -48,6 +48,8 @@
 #define ST_APP_FMD_MAX_RTP_BYTES (1452)
 /* ST 2110-41: a sender sends a packet at least every 500 ms */
 #define ST_APP_FMD_MAX_GAP_NS (500 * (uint64_t)NS_PER_MS)
+/* the largest fastmetadata_frame_every: one data item each minute at 60 fps */
+#define ST_APP_FMD_FRAME_EVERY_MAX (3600)
 
 #define ST_APP_MAX_LCORES (48) /* follows MT_MAX_SCH_NUM, indexed by sch idx */
 
@@ -478,6 +480,9 @@ struct st_app_tx_st40p_session {
 
   size_t udw_payload_limit;
   bool st40p_fmd;
+  int fmd_frame_every;   /* one data item each fmd_frame_every frames */
+  uint64_t fmd_first_ns; /* the app clock of the first data item */
+  uint64_t fmd_items;
 
   pthread_t st40p_app_thread;
   bool st40p_app_thread_stop;
@@ -504,6 +509,7 @@ struct st_app_rx_st40p_session {
   struct st_app_fmd_ref st40p_fmd_ref;
   uint64_t st40p_fmd_last_rx_time;
   uint64_t st40p_fmd_max_gap_ns;
+  uint64_t st40p_fmd_gap_limit_ns;
 
   /* stat */
   int stat_frame_total_received;

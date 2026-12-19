@@ -24,7 +24,7 @@ from mtl_engine.application_base import Application, ProcSpec
 from mtl_engine.config.mappings import APP_NAME_MAP, ST40P_DID, ST40P_SDID
 from mtl_engine.const import GSTREAMER_LIB_PATH, RXTXAPP_PATH
 from mtl_engine.integrity import (
-    FMD_ITEM_BYTES,
+    FMD_MAX_ITEM_BYTES,
     get_channel_number,
     get_frame_sample_number,
     get_sample_size,
@@ -50,6 +50,9 @@ _SAMPLING_HZ = {"48kHz": 48000, "96kHz": 96000}
 
 # The cross-app pairs (tx_application, rx_application), by the end RxTxApp takes.
 _RXTXAPP_END = {("rxtxapp", "gstreamer"): "tx", ("gstreamer", "rxtxapp"): "rx"}
+# Seconds from the end of a fast metadata capture to the end of a GStreamer
+# run, see _fmd_capture_margin() and SDBQ-4575.
+FMD_GST_CAPTURE_MARGIN = 10
 
 # MTL's periodic RX stats, e.g. "RX_VIDEO_SESSION(0,0:st20src): fps 25.000227
 # frames 250 pkts 1028753", over the interval since the last line.
@@ -210,16 +213,29 @@ class GStreamer(Application):
             and p["fast_metadata"]
         )
 
+    def _fmd_capture_margin(self) -> int:
+        # With mtl_st40p_rx: SDBQ-4575, it cannot stop while it waits for a
+        # frame: its create() polls st40p_rx_get_frame for up to 60 s and has no
+        # unlock vfunc, so neither EOS nor SIGINT stops it. Its TX source holds
+        # test_time of items, so the capture ends 10 s before the run: the TX
+        # still sends when the run stops the RX.
+        # With the RxTxApp RX: it starts sleep_interval (5 s) before the TX, the
+        # capture after the TX, and the RX ends test_time after its own start.
+        # Then it leaves the group, and the capture port gets no more packets.
+        return FMD_GST_CAPTURE_MARGIN
+
     def _looping_items(self, host, test_time: int) -> str:
         """Fast metadata: mtl_st40p_tx sends each buffer as one data item. Each
-        copy of the input is read in FMD_ITEM_BYTES blocks, the last block of a
-        copy is shorter, and the copies outlast the run (one item per frame)."""
+        copy of the input is read in fastmetadata_item_bytes blocks, the last
+        block of a copy is shorter, and the copies outlast the run (one item per
+        frame)."""
         p = self.params
-        items = -(-self._file_size(host, p["input_file"]) // FMD_ITEM_BYTES)
+        size = p["fastmetadata_item_bytes"]
+        items = -(-self._file_size(host, p["input_file"]) // size)
         if not items:
             raise ValueError(f"{p['input_file']} is empty")
         copies = math.ceil(test_time * _exact_fps(p["framerate"]) / items)
-        copy = f"filesrc location={p['input_file']} blocksize={FMD_ITEM_BYTES} ! loop."
+        copy = f"filesrc location={p['input_file']} blocksize={size} ! loop."
         return f"{' '.join([copy] * copies)} concat name=loop"
 
     def _build_st20p(self) -> tuple[list[str], str, str]:
@@ -272,9 +288,18 @@ class GStreamer(Application):
         rx = f"frame-info-path={st40p_frame_info_path(p['output_file'])}"
         if not p["fast_metadata"]:
             return [], f"{tx} tx-did={ST40P_DID} tx-sdid={ST40P_SDID}", rx
-        # The source gives one data item per buffer (_looping_items).
+        size = p["fastmetadata_item_bytes"]
+        if size <= 0 or size % 4 or size > FMD_MAX_ITEM_BYTES:
+            # mtl_st40p_tx refuses a buffer over one item; the lib pads to a word.
+            raise ValueError(
+                f"fastmetadata_item_bytes {size}: a multiple of 4 up to "
+                f"{FMD_MAX_ITEM_BYTES}, the item of a UDP size of 1460"
+            )
+        self._refuse_sparse_fast_metadata()
+        # The source gives one data item of this size per buffer (_looping_items).
         tx += (
-            f" tx-fast-metadata=true max-combined-udw-size={FMD_ITEM_BYTES} "
+            f" tx-fast-metadata=true "
+            f"max-combined-udw-size={p['fastmetadata_item_bytes']} "
             f"tx-fmd-dit={p['fastmetadata_data_item_type']} "
             f"tx-fmd-k-bit={p['fastmetadata_k_bit']}"
         )
@@ -379,7 +404,9 @@ class GStreamer(Application):
             return frame_size, _SAMPLING_HZ[p["audio_sampling"]] / frame_samples
         # st40p: the mean frame of one TX pass over the input.
         unit, frames = st40p_pass(
-            self._file_size(host, p["input_file"]), p["fast_metadata"]
+            self._file_size(host, p["input_file"]),
+            p["fast_metadata"],
+            p["fastmetadata_item_bytes"],
         )
         return unit // frames, _exact_fps(p["framerate"])
 

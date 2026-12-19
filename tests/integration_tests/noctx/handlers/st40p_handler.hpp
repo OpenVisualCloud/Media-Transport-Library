@@ -19,6 +19,8 @@ class St40pHandler : public PipelineHandlerBase<st40p_tx_ops, st40p_rx_ops,
   void fillSt40pOps(uint transmissionPort = 31000, uint framebufferQueueSize = 4,
                     uint payloadType = 113, enum st_fps fps = ST_FPS_P60,
                     uint32_t maxUdwSize = 256, uint32_t rtpRingSize = 2048);
+  /* ST 2110-41 on both sessions: each frame is one data item of ST40_TEST_FMD_DIT. */
+  void enableFastMetadata();
 
   void startSessionTx() override;
   void startSessionRx() override;
@@ -26,8 +28,8 @@ class St40pHandler : public PipelineHandlerBase<st40p_tx_ops, st40p_rx_ops,
   /* Every frame: one ANC of up to 255 bytes (populateFrame()); strategy; EXPECT
    * put_frame >= 0. */
   void st40pTxDefaultFunction(std::atomic<bool>& stopFlag);
-  /* Every frame: ASSERT meta, meta_num > 0, udw_buff_addr, udw_buffer_fill > 0;
-   * strategy; EXPECT put_frame >= 0. */
+  /* Every frame: ASSERT meta, meta_num > 0 (FMD: meta_num 0, ST40_TEST_FMD_DIT),
+   * udw_buff_addr, udw_buffer_fill > 0; strategy; EXPECT put_frame >= 0. */
   void st40pRxDefaultFunction(std::atomic<bool>& stopFlag);
 
  private:

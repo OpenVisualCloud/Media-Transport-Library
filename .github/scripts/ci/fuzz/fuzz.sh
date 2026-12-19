@@ -20,7 +20,8 @@ build)
 	ninja -C "$build_dir"
 	;;
 run)
-	mkdir -p fuzz-report
+	mkdir -p fuzz-report fuzz-corpus/st40_rx_rtp_fuzz
+	"$build_dir"/tests/fuzz/st41_fmd_seeds fuzz-corpus/st40_rx_rtp_fuzz
 	status=0
 	for binary in "$build_dir"/tests/fuzz/*_fuzz; do
 		name=$(basename "$binary")

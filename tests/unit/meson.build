@@ -34,6 +34,7 @@ unit_include_dirs = [
   include_directories('../../include'),
   include_directories('../../lib/src'),
   include_directories('.'),
+  include_directories('../common'),
 ]
 
 gtest_dep = dependency('gtest', required : true)

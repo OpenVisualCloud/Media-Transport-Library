@@ -142,9 +142,10 @@ libmtl: &libmtl
   - 'include/**'
   - 'lib/**'
 
-# The unit suite.
+# The unit suite, and the test patterns that it includes.
 unit_sources: &unit_sources
   - 'tests/unit/**'
+  - 'tests/common/**'
 
 # What a bare-metal test job runs besides the artifacts: the workflow, the build
 # and host setup actions, the ci:* tasks and the scripts that they call: the
@@ -364,6 +365,7 @@ fuzz_tests:
   - 'include/**'
   - 'lib/**'
   - 'tests/fuzz/**'
+  - 'tests/common/**'
 
 # base_build.yml: release, eBPF/XDP, and release with fuzzing (clang).
 # mtl_install.sh builds DPDK, MTL, GPU Direct, the FFmpeg, GStreamer and
