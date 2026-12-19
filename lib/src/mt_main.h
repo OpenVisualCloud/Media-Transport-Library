@@ -720,6 +720,9 @@ struct mt_interface {
   rte_atomic32_t resetting;
   /* 1 while the link reads down, set by mt_dev_link_poll() of the admin thread */
   rte_atomic32_t link_down;
+  /* the IGMP reports sent since the last link up, and its time; admin thread only */
+  unsigned int link_up_reports;
+  uint64_t link_up_tsc;
 
   /* default tx mbuf_pool */
   struct rte_mempool* tx_mbuf_pool;

@@ -8,6 +8,7 @@
 
 #include "../mt_flow.h"
 #include "../mt_log.h"
+#include "../mt_mcast.h"
 #include "../mt_sch.h"
 #include "../mt_socket.h"
 #include "../mt_stat.h"
@@ -2340,6 +2341,20 @@ int mt_dev_tx_queue_fatal_error(struct mtl_main_impl* impl, struct mt_tx_queue* 
   return 0;
 }
 
+/* a switch can drop the IGMP reports of the first moments after a link up */
+static void dev_link_up_report(struct mtl_main_impl* impl, enum mtl_port port) {
+  static const uint64_t report_ms[] = {0, 500, 1000, 2000};
+  struct mt_interface* inf = mt_if(impl, port);
+
+  if (inf->link_up_reports >= MTL_ARRAY_SIZE(report_ms)) return;
+  uint64_t now = mt_get_tsc(impl);
+  if (!inf->link_up_reports) inf->link_up_tsc = now;
+  if (now - inf->link_up_tsc < report_ms[inf->link_up_reports] * (uint64_t)NS_PER_MS)
+    return;
+  inf->link_up_reports++;
+  mt_mcast_report(impl, port);
+}
+
 void mt_dev_link_poll(struct mtl_main_impl* impl) {
   struct rte_eth_link link;
 
@@ -2351,12 +2366,16 @@ void mt_dev_link_poll(struct mtl_main_impl* impl) {
     memset(&link, 0, sizeof(link));
     if (rte_eth_link_get_nowait(inf->port_id, &link) < 0) continue;
     int down = link.link_status == RTE_ETH_LINK_DOWN;
-    if (down == rte_atomic32_read(&inf->link_down)) continue;
-    rte_atomic32_set(&inf->link_down, down);
-    if (down)
-      warn("%s(%d), link down\n", __func__, port);
-    else
-      notice("%s(%d), link up\n", __func__, port);
+    if (down != rte_atomic32_read(&inf->link_down)) {
+      rte_atomic32_set(&inf->link_down, down);
+      if (down) {
+        warn("%s(%d), link down\n", __func__, port);
+      } else {
+        notice("%s(%d), link up\n", __func__, port);
+        inf->link_up_reports = 0;
+      }
+    }
+    if (!down) dev_link_up_report(impl, port);
   }
 }
 
