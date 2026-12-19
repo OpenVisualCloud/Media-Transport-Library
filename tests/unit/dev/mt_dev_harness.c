@@ -16,13 +16,16 @@
 #include "common/ut_tx_ring.h"
 #include "dev/mt_dev_harness.h"
 #include "mt_main.h"
+#include "mt_sch.h"
+#include "mt_stat.h"
 
 /* Wider than MT_EAL_MAX_ARGS so an argc past that bound can be recorded, and compared
  * against it, without the harness overflowing in turn. */
 #define UT_DEV_EAL_ARGV_MAX (256)
 #define UT_DEV_TX_QUEUES (4)
-#define UT_DEV_TX_QUEUES_MAX (16)
-#define UT_DEV_TM_NODES_MAX (16)
+/* one past the 64 queues of the 8 PF queue groups of 8 */
+#define UT_DEV_TX_QUEUES_MAX (65)
+#define UT_DEV_TM_NODES_MAX (96)
 /* dev_rl_shaper_add() takes profile ids 1..MT_MAX_RL_ITEMS */
 #define UT_DEV_TM_PROFILES_MAX (MT_MAX_RL_ITEMS + 1)
 
@@ -58,6 +61,10 @@ struct ut_dev_ctx {
   bool link_up;
   int link_get_error;
   int link_reads;
+  unsigned int restart_link_down_ms;
+  uint64_t slept_ms;
+  uint64_t link_up_at_ms;
+  bool no_link[MTL_PORT_MAX];
   uint16_t tx_free_thresh[UT_DEV_TX_QUEUES];
   struct mtl_port_status sw_stats;
   pthread_t stats_writer;
@@ -72,10 +79,14 @@ struct ut_dev_ctx {
   bool tm_commit_queues_locked; /* the last commit ran under the port's tx_queues_mutex */
   int fail_tm_capabilities_error;
   int fail_tm_node_add_error;
+  int fail_port_r_tm_node_add_error;
   int tm_queue_node_adds;
   int fail_tm_queue_node_add_call;
   int fail_tm_queue_node_add_error;
   int fail_tm_commit_error;
+  int tm_shaper_update_count;
+  int tm_unlocked_shaper_updates;
+  int fail_tm_shaper_update_error;
   bool tx_queues_left_locked; /* by the last ut_dev_get_tx_queue_bps() */
   struct rte_mempool* sys_tx_pool;
   int l3_socket;
@@ -104,6 +115,12 @@ static const struct rte_eth_rxtx_callback* ut_rte_eth_add_tx_callback(
 static int ut_rte_eth_timesync_enable(uint16_t port_id);
 static int ut_rte_eth_timesync_read_time(uint16_t port_id, struct timespec* time);
 static int ut_rte_eth_link_get_nowait(uint16_t port_id, struct rte_eth_link* link);
+static void ut_mt_sleep_ms(unsigned int ms);
+static int ut_mt_sch_mrg_init(struct mtl_main_impl* impl, int data_quota_mbs_limit);
+static struct mtl_sch_impl* ut_mt_sch_get(struct mtl_main_impl* impl, int quota_mbs,
+                                          enum mt_sch_type type, mt_sch_mask_t mask);
+static int ut_mt_stat_register(struct mtl_main_impl* impl, mt_stat_cb_t cb, void* priv,
+                               const char* name);
 static int ut_rte_eth_dev_start(uint16_t port_id);
 static int ut_rte_eth_dev_default_mac_addr_set(uint16_t port_id,
                                                struct rte_ether_addr* mac_addr);
@@ -143,6 +160,9 @@ static int ut_rte_tm_shaper_profile_add(uint16_t port_id, uint32_t shaper_profil
                                         struct rte_tm_error* error);
 static int ut_rte_tm_hierarchy_commit(uint16_t port_id, int clear_on_fail,
                                       struct rte_tm_error* error);
+static int ut_rte_tm_node_shaper_update(uint16_t port_id, uint32_t node_id,
+                                        uint32_t shaper_profile_id,
+                                        struct rte_tm_error* error);
 static void ut_rte_spinlock_unlock(rte_spinlock_t* sl);
 static uint64_t ut_mt_l3_size(int socket);
 static unsigned int ut_rte_lcore_count(void);
@@ -168,6 +188,10 @@ static const char ut_dev_real_pmd_dir[] = RTE_EAL_PMD_PATH;
 #define rte_eth_timesync_enable ut_rte_eth_timesync_enable
 #define rte_eth_timesync_read_time ut_rte_eth_timesync_read_time
 #define rte_eth_link_get_nowait ut_rte_eth_link_get_nowait
+#define mt_sleep_ms ut_mt_sleep_ms
+#define mt_sch_mrg_init ut_mt_sch_mrg_init
+#define mt_sch_get ut_mt_sch_get
+#define mt_stat_register ut_mt_stat_register
 #define rte_eth_dev_start ut_rte_eth_dev_start
 #define rte_eth_dev_default_mac_addr_set ut_rte_eth_dev_default_mac_addr_set
 #define rte_eth_dev_stop ut_rte_eth_dev_stop
@@ -186,6 +210,7 @@ static const char ut_dev_real_pmd_dir[] = RTE_EAL_PMD_PATH;
 #define rte_tm_node_delete ut_rte_tm_node_delete
 #define rte_tm_shaper_profile_add ut_rte_tm_shaper_profile_add
 #define rte_tm_hierarchy_commit ut_rte_tm_hierarchy_commit
+#define rte_tm_node_shaper_update ut_rte_tm_node_shaper_update
 #define rte_spinlock_unlock ut_rte_spinlock_unlock
 #define rte_eth_tx_burst ut_eth_tx_burst
 #define rte_eth_tx_done_cleanup ut_eth_tx_done_cleanup
@@ -205,6 +230,7 @@ static const char ut_dev_real_pmd_dir[] = RTE_EAL_PMD_PATH;
 #undef rte_eth_tx_done_cleanup
 #undef rte_eth_tx_burst
 #undef rte_spinlock_unlock
+#undef rte_tm_node_shaper_update
 #undef rte_tm_hierarchy_commit
 #undef rte_tm_shaper_profile_add
 #undef rte_tm_node_delete
@@ -219,6 +245,10 @@ static const char ut_dev_real_pmd_dir[] = RTE_EAL_PMD_PATH;
 #undef rte_eth_dev_stop
 #undef rte_eth_dev_default_mac_addr_set
 #undef rte_eth_dev_start
+#undef mt_stat_register
+#undef mt_sch_get
+#undef mt_sch_mrg_init
+#undef mt_sleep_ms
 #undef rte_eth_link_get_nowait
 #undef rte_eth_timesync_read_time
 #undef rte_eth_timesync_enable
@@ -304,8 +334,43 @@ static int ut_rte_eth_link_get_nowait(uint16_t port_id, struct rte_eth_link* lin
   ut_active_ctx->link_reads++;
   ut_dev_record(UT_DEV_EVENT_LINK_READ);
   memset(link, 0, sizeof(*link));
-  link->link_status = ut_active_ctx->link_up;
+  bool no_link = port_id < MTL_PORT_MAX && ut_active_ctx->no_link[port_id];
+  link->link_status = ut_active_ctx->link_up && !no_link &&
+                      ut_active_ctx->slept_ms >= ut_active_ctx->link_up_at_ms;
   return ut_active_ctx->link_get_error;
+}
+
+/* the main scheduler of a mt_dev_create() that gets to its end; it starts no lcore */
+static struct mtl_sch_impl ut_dev_main_sch;
+
+static int ut_mt_sch_mrg_init(struct mtl_main_impl* impl, int data_quota_mbs_limit) {
+  (void)impl;
+  (void)data_quota_mbs_limit;
+  return 0;
+}
+
+static struct mtl_sch_impl* ut_mt_sch_get(struct mtl_main_impl* impl, int quota_mbs,
+                                          enum mt_sch_type type, mt_sch_mask_t mask) {
+  (void)impl;
+  (void)quota_mbs;
+  (void)type;
+  (void)mask;
+  return &ut_dev_main_sch;
+}
+
+/* the ctx has no stat manager */
+static int ut_mt_stat_register(struct mtl_main_impl* impl, mt_stat_cb_t cb, void* priv,
+                               const char* name) {
+  (void)impl;
+  (void)cb;
+  (void)priv;
+  (void)name;
+  return 0;
+}
+
+/* the waits of mt_dev.c advance the time of the link stub, not the wall clock */
+static void ut_mt_sleep_ms(unsigned int ms) {
+  if (ut_active_ctx) ut_active_ctx->slept_ms += ms;
 }
 
 static int ut_rte_eth_timesync_read_time(uint16_t port_id, struct timespec* time) {
@@ -322,6 +387,9 @@ static int ut_rte_eth_timesync_read_time(uint16_t port_id, struct timespec* time
 static int ut_rte_eth_dev_start(uint16_t port_id) {
   (void)port_id;
   ut_dev_record(UT_DEV_EVENT_PORT_START);
+  if (!ut_active_ctx->fail_port_start_error)
+    ut_active_ctx->link_up_at_ms =
+        ut_active_ctx->slept_ms + ut_active_ctx->restart_link_down_ms;
   return ut_active_ctx->fail_port_start_error;
 }
 
@@ -419,18 +487,24 @@ static int ut_rte_tm_capabilities_get(uint16_t port_id, struct rte_tm_capabiliti
   return ut_active_ctx->fail_tm_capabilities_error;
 }
 
+/* the TM tree of the stub is the tree of port P; port R has only a node add fault */
+static bool ut_tm_of_port_r(uint16_t port_id) {
+  return ut_active_ctx->impl.user_para.num_ports > 1 &&
+         port_id == ut_active_ctx->impl.inf[MTL_PORT_R].port_id;
+}
+
 static int ut_rte_tm_node_add(uint16_t port_id, uint32_t node_id, uint32_t parent_node_id,
                               uint32_t priority, uint32_t weight, uint32_t level_id,
                               const struct rte_tm_node_params* params,
                               struct rte_tm_error* error) {
   ut_dev_ctx* ctx = ut_active_ctx;
 
-  (void)port_id;
   (void)priority;
   (void)weight;
   (void)level_id;
   (void)error;
   ctx->tm_call_count++;
+  if (ut_tm_of_port_r(port_id)) return ctx->fail_port_r_tm_node_add_error;
   if (ctx->fail_tm_node_add_error) return ctx->fail_tm_node_add_error;
   if (node_id < UT_DEV_TX_QUEUES &&
       ++ctx->tm_queue_node_adds == ctx->fail_tm_queue_node_add_call)
@@ -458,10 +532,12 @@ static int ut_rte_tm_node_delete(uint16_t port_id, uint32_t node_id,
                                  struct rte_tm_error* error) {
   ut_dev_ctx* ctx = ut_active_ctx;
 
-  (void)port_id;
   (void)error;
   ctx->tm_call_count++;
-  /* As in the real PMD: an unknown id fails. */
+  if (ut_tm_of_port_r(port_id)) return 0;
+  /* As in the real PMD: an unknown id or a node with children fails. */
+  for (int i = 0; i < ctx->tm_node_count; i++)
+    if (ctx->tm_nodes[i].parent_node_id == node_id) return -EINVAL;
   for (int i = 0; i < ctx->tm_node_count; i++) {
     if (ctx->tm_nodes[i].node_id != node_id) continue;
     ctx->tm_nodes[i] = ctx->tm_nodes[--ctx->tm_node_count];
@@ -475,10 +551,10 @@ static int ut_rte_tm_shaper_profile_add(uint16_t port_id, uint32_t shaper_profil
                                         struct rte_tm_error* error) {
   ut_dev_ctx* ctx = ut_active_ctx;
 
-  (void)port_id;
   (void)profile;
   (void)error;
   ctx->tm_call_count++;
+  if (ut_tm_of_port_r(port_id)) return 0;
   /* As in the real PMD: an id in use fails, even after the nodes using it are deleted. */
   if (shaper_profile_id >= UT_DEV_TM_PROFILES_MAX || ctx->tm_profiles[shaper_profile_id])
     return -EINVAL;
@@ -495,6 +571,7 @@ static int ut_rte_tm_hierarchy_commit(uint16_t port_id, int clear_on_fail,
   (void)error;
   ctx->tm_call_count++;
   ctx->tm_commit_count++;
+  ut_dev_record(UT_DEV_EVENT_TM_COMMIT);
   pthread_mutex_t* queues = &ctx->impl.inf[MTL_PORT_P].tx_queues_mutex;
   ctx->tm_commit_queues_locked = pthread_mutex_trylock(queues) == EBUSY;
   if (!ctx->tm_commit_queues_locked) pthread_mutex_unlock(queues);
@@ -504,7 +581,36 @@ static int ut_rte_tm_hierarchy_commit(uint16_t port_id, int clear_on_fail,
     ctx->tm_node_count = 0;
     memset(ctx->tm_profiles, 0, sizeof(ctx->tm_profiles));
   }
+  if (!ret) ctx->link_up_at_ms = ctx->slept_ms + ctx->restart_link_down_ms;
   return ret;
+}
+
+static int ut_rte_tm_node_shaper_update(uint16_t port_id, uint32_t node_id,
+                                        uint32_t shaper_profile_id,
+                                        struct rte_tm_error* error) {
+  ut_dev_ctx* ctx = ut_active_ctx;
+
+  (void)port_id;
+  (void)error;
+  ctx->tm_call_count++;
+  ctx->tm_shaper_update_count++;
+  pthread_mutex_t* lock = &ctx->impl.inf[MTL_PORT_P].tx_queues_mutex;
+  if (pthread_mutex_trylock(lock) == 0) {
+    ctx->tm_unlocked_shaper_updates++;
+    mt_pthread_mutex_unlock(lock);
+  }
+  if (ctx->fail_tm_shaper_update_error) return ctx->fail_tm_shaper_update_error;
+  /* As in the real PMD: an unknown node or profile fails. */
+  if (shaper_profile_id != RTE_TM_SHAPER_PROFILE_ID_NONE &&
+      (shaper_profile_id >= UT_DEV_TM_PROFILES_MAX ||
+       !ctx->tm_profiles[shaper_profile_id]))
+    return -EINVAL;
+  for (int i = 0; i < ctx->tm_node_count; i++) {
+    if (ctx->tm_nodes[i].node_id != node_id) continue;
+    ctx->tm_nodes[i].shaper_profile_id = shaper_profile_id;
+    return 0;
+  }
+  return -EINVAL;
 }
 
 static uint64_t ut_mt_l3_size(int socket) {
@@ -562,8 +668,10 @@ ut_dev_ctx* ut_dev_create_ctx(void) {
   inf->nb_tx_desc = 128;
   inf->rx_queues = &ctx->rx_queue;
   inf->tx_queues = &ctx->tx_queues[0];
-  for (int q = 0; q < UT_DEV_TX_QUEUES_MAX; q++)
+  for (int q = 0; q < UT_DEV_TX_QUEUES_MAX; q++) {
     ctx->tx_queues[q].rl_shapers_mapping = -1;
+    ctx->tx_queues[q].queue_id = q;
+  }
   inf->rx_mbuf_pool = (struct rte_mempool*)(uintptr_t)1;
   /* a zeroed winpthreads mutex is not valid, unlike a glibc one */
   mt_pthread_mutex_init(&inf->tx_queues_mutex, NULL);
@@ -1142,6 +1250,31 @@ void ut_dev_set_pacing_port(ut_dev_ctx* ctx, bool iavf, enum st21_tx_pacing_way 
   inf->tx_pacing_way = pacing;
   ctx->impl.user_para.pacing = pacing;
   inf->status |= MT_IF_STAT_PORT_STARTED;
+  ut_dev_set_link(ctx, true, 0);
+}
+
+void ut_dev_drop_link_at_port_restart(ut_dev_ctx* ctx, unsigned int down_ms) {
+  ctx->restart_link_down_ms = down_ms;
+}
+
+uint64_t ut_dev_link_down_ms_left(const ut_dev_ctx* ctx) {
+  return ctx->link_up_at_ms > ctx->slept_ms ? ctx->link_up_at_ms - ctx->slept_ms : 0;
+}
+
+void ut_dev_allow_port_down(ut_dev_ctx* ctx, enum mtl_port port) {
+  ctx->impl.user_para.port_params[port].flags |= MTL_PORT_FLAG_ALLOW_DOWN_INITIALIZATION;
+}
+
+void ut_dev_set_no_link(ut_dev_ctx* ctx, enum mtl_port port) {
+  ctx->no_link[ctx->impl.inf[port].port_id] = true;
+}
+
+uint64_t ut_dev_slept_ms(const ut_dev_ctx* ctx) {
+  return ctx->slept_ms;
+}
+
+bool ut_dev_port_is_down(ut_dev_ctx* ctx, enum mtl_port port) {
+  return mt_if_port_is_down(&ctx->impl, port);
 }
 
 int ut_dev_set_pacing_tx_queues(ut_dev_ctx* ctx, uint16_t nb_tx_q) {
@@ -1230,6 +1363,10 @@ void ut_dev_fail_tm_node_add(ut_dev_ctx* ctx, int error) {
   ctx->fail_tm_node_add_error = error;
 }
 
+void ut_dev_fail_port_r_tm_node_add(ut_dev_ctx* ctx, int error) {
+  ctx->fail_port_r_tm_node_add_error = error;
+}
+
 void ut_dev_fail_tm_queue_node_add(ut_dev_ctx* ctx, int call, int error) {
   ctx->fail_tm_queue_node_add_call = call;
   ctx->fail_tm_queue_node_add_error = error;
@@ -1237,6 +1374,10 @@ void ut_dev_fail_tm_queue_node_add(ut_dev_ctx* ctx, int call, int error) {
 
 void ut_dev_fail_tm_commit(ut_dev_ctx* ctx, int error) {
   ctx->fail_tm_commit_error = error;
+}
+
+void ut_dev_fail_tm_shaper_update(ut_dev_ctx* ctx, int error) {
+  ctx->fail_tm_shaper_update_error = error;
 }
 
 int ut_dev_init_pacing(ut_dev_ctx* ctx) {
@@ -1262,6 +1403,14 @@ int ut_dev_tm_commit_count(const ut_dev_ctx* ctx) {
 
 bool ut_dev_tm_commit_queues_locked(const ut_dev_ctx* ctx) {
   return ctx->tm_commit_queues_locked;
+}
+
+int ut_dev_tm_shaper_update_count(const ut_dev_ctx* ctx) {
+  return ctx->tm_shaper_update_count;
+}
+
+int ut_dev_tm_unlocked_shaper_updates(const ut_dev_ctx* ctx) {
+  return ctx->tm_unlocked_shaper_updates;
 }
 
 int ut_dev_tm_node_count(const ut_dev_ctx* ctx) {
@@ -1340,6 +1489,11 @@ int ut_dev_get_tx_queue(ut_dev_ctx* ctx, uint64_t bytes_per_sec, bool launch_tim
   ut_active_ctx = ctx;
   struct mt_tx_queue* q = mt_dev_get_tx_queue(&ctx->impl, MTL_PORT_P, &flow);
   return q ? (int)q->queue_id : -1;
+}
+
+int ut_dev_put_tx_queue(ut_dev_ctx* ctx, uint16_t queue) {
+  ut_active_ctx = ctx;
+  return mt_dev_put_tx_queue(&ctx->impl, &ctx->tx_queues[queue]);
 }
 
 int ut_dev_set_tx_bps(ut_dev_ctx* ctx, uint16_t queue, uint64_t bytes_per_sec) {
