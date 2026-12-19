@@ -209,7 +209,7 @@ static int mtl_st30p_read_packet(AVFormatContext* ctx, AVPacket* pkt) {
 
   if (!frame) {
     info(ctx, "%s(%d), st30p_rx_get_frame timeout\n", __func__, s->idx);
-    return AVERROR(EIO);
+    return mtl_rx_no_frame(&ctx->interrupt_callback);
   }
   dbg(ctx, "%s, st30p_rx_get_frame: %p\n", __func__, frame);
   if (frame->data_size != ctx->packet_size) {
