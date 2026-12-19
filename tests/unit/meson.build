@@ -351,6 +351,9 @@ unit_sources = [
   'sch/mt_sch_lcore_shm_test.cpp',
   'sch/mt_sch_quiescent_test.cpp',
   'sch/mt_sch_put_test.cpp',
+  'sch/mt_sch_priority_test.cpp',
+  'sch/mt_win_priority_harness.c',
+  'sch/mt_win_priority_test.cpp',
   'ptp/ptp_harness.c',
   'ptp/servo_test.cpp',
   'ptp/adjust_delta_test.cpp',
@@ -429,6 +432,7 @@ if is_windows
     'sch/mt_sch_lcore_test.cpp',
     'sch/mt_sch_quiescent_test.cpp',
     'sch/mt_sch_put_test.cpp',
+    'sch/mt_sch_priority_test.cpp',
     'sch/mt_sch_lcore_shm_test.cpp',
     'session/rtcp_attack_harness.c',
     'session/rtcp/nack_attack_test.cpp',
@@ -446,7 +450,11 @@ if is_windows
       unit_windows_sources += src
     endif
   endforeach
-  unit_sources = unit_windows_sources
+  # With no MtlManager on Windows, processes share lcores through the shims of lib/windows.
+  unit_sources = unit_windows_sources + [
+    'sch/mt_sch_win_harness.c',
+    'sch/mt_sch_win_lcore_test.cpp',
+  ]
 endif
 
 executable('UnitTest', unit_sources,

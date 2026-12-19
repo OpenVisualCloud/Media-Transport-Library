@@ -27,3 +27,9 @@ TEST(MtSchLcoreShm, LcoreMgrKeepsUnusedSmallerTable) {
   EXPECT_LT(ut_sch_lcore_shm_init_over_smaller(false, false, &size), 0);
   EXPECT_EQ(size, ut_sch_lcore_shm_size() / 2);
 }
+
+TEST(MtSchLcoreShm, AttachFailureFailsTheInitWithNoTable) {
+  bool table_set = true;
+  EXPECT_EQ(ut_sch_lcore_shm_init_attach_fails(&table_set), -EIO);
+  EXPECT_FALSE(table_set);
+}

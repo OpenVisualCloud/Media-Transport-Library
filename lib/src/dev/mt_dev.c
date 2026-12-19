@@ -407,6 +407,26 @@ static int dev_eal_init(struct mtl_init_params* p, struct mt_kport_info* kport_i
   argv[argc] = "--in-memory";
   argc++;
 
+  /* the EAL of Windows has no --socket-mem */
+  char memory_mb[16];
+  const char* user_memory_mb = getenv("MTL_EAL_MEMORY_MB");
+  if (user_memory_mb && user_memory_mb[0]) {
+    char* end;
+    errno = 0;
+    unsigned long mb = strtoul(user_memory_mb, &end, 10);
+    if (!isdigit((unsigned char)user_memory_mb[0]) || *end || errno || !mb ||
+        mb > INT32_MAX) {
+      err("%s, MTL_EAL_MEMORY_MB %s is not a size in MB\n", __func__, user_memory_mb);
+      return -EINVAL;
+    }
+    info("%s, eal memory: %lu MB (MTL_EAL_MEMORY_MB)\n", __func__, mb);
+    snprintf(memory_mb, sizeof(memory_mb), "%lu", mb);
+    argv[argc] = "-m";
+    argc++;
+    argv[argc] = memory_mb;
+    argc++;
+  }
+
   for (int i = 0; i < num_ports; i++) {
     pmd = p->pmd[i];
     if (pmd == MTL_PMD_KERNEL_SOCKET) {
@@ -490,13 +510,14 @@ static int dev_eal_init(struct mtl_init_params* p, struct mt_kport_info* kport_i
   }
 
   char lcores[MT_EAL_LCORES_MAX_LEN];
-  if (p->lcores) {
+  const char* user_lcores = p->lcores ? p->lcores : getenv("MTL_LCORES");
+  if (user_lcores && user_lcores[0]) {
     argv[argc] = "-l";
     argc++;
-    info("%s, lcores: %s\n", __func__, p->lcores);
-    int len = snprintf(lcores, sizeof(lcores), "%u,%s", p->main_lcore, p->lcores);
+    info("%s, lcores: %s%s\n", __func__, user_lcores, p->lcores ? "" : " (MTL_LCORES)");
+    int len = snprintf(lcores, sizeof(lcores), "%u,%s", p->main_lcore, user_lcores);
     if (len < 0 || len >= (int)sizeof(lcores)) {
-      err("%s, lcores list too long: %s\n", __func__, p->lcores);
+      err("%s, lcores list too long: %s\n", __func__, user_lcores);
       return -EINVAL;
     }
     argv[argc] = lcores;
@@ -509,8 +530,12 @@ static int dev_eal_init(struct mtl_init_params* p, struct mt_kport_info* kport_i
   if (cpus > RTE_MAX_LCORE) {
     warn("%s, %ld CPUs > RTE_MAX_LCORE %d, remap lcore ids: processes can share lcores\n",
          __func__, cpus, RTE_MAX_LCORE);
+#ifdef WINDOWSENV
+    warn("%s, rebuild DPDK with meson setup -Dmax_lcores=%ld\n", __func__, cpus);
+#else
     warn("%s, rebuild DPDK with DPDK_MAX_LCORES=%ld ./script/mtl_build_dpdk.sh -f\n",
          __func__, cpus);
+#endif
     argv[argc] = "--remap-lcore-ids";
     argc++;
   }
