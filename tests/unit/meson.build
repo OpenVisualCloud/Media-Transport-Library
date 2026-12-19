@@ -367,6 +367,7 @@ unit_sources = [
   'ptp/ptp_shared_memory_harness.c',
   'ptp/shared_memory_test.cpp',
   'ptp/sync_rx_time_test.cpp',
+  'ptp/win_time_adjustment_test.cpp',
   'main/tsc_calibrate_harness.c',
   'main/tsc_calibrate_test.cpp',
   'main/mtl_init_params_test.cpp',

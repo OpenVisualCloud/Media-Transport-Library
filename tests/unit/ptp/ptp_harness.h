@@ -156,6 +156,9 @@ bool ut_ptp_master_initialized(const ut_ptp_ctx* ctx);
 double ut_pi_sample(ut_ptp_ctx* ctx, double offset, double local_ts, int* out_state);
 
 /* Pure-function wrappers. */
+/* The SetSystemTimeAdjustmentPrecise() value of a system clock ppb faster than the
+ * increment nominal; *residue carries the rounding to the next call. */
+uint64_t ut_ptp_win_time_adjustment(uint64_t nominal, double ppb, double* residue);
 uint64_t ut_ptp_correct_ts(ut_ptp_ctx* ctx, uint64_t ts);
 /* Host-order seconds/ns are packed into a network-order tmstamp and fed
  * through the production `ptp_net_tmstamp_to_ns`. */

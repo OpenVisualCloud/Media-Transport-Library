@@ -532,6 +532,10 @@ double ut_pi_sample(ut_ptp_ctx* ctx, double offset, double local_ts, int* out_st
   return ppb;
 }
 
+uint64_t ut_ptp_win_time_adjustment(uint64_t nominal, double ppb, double* residue) {
+  return ptp_win_time_adjustment(nominal, ppb, residue);
+}
+
 uint64_t ut_ptp_correct_ts(ut_ptp_ctx* ctx, uint64_t ts) {
   return ptp_correct_ts(&ctx->ptp, ts);
 }
