@@ -116,7 +116,7 @@ The patch folder holds one folder per DPDK version. `DPDK_VER` from step 2.1 sel
 Some patches in the DPDK versions 22.03 to 23.11 are symlinks to a patch of an older version.
 They resolve without an extra step. If your clone is on a file system that cannot hold symlinks,
 Git writes each one as a text file that holds the target path, and `git am` rejects it. To
-convert the files, use the symlink step in the [Build guide for Windows](../platforms/build_WIN.md).
+convert the files, use the symlink step in the [Build guide for Windows](../platforms/windows_build.md).
 
 ```bash
 cd dpdk
