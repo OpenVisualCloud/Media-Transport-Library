@@ -1,0 +1,129 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Dawid Wesierski <dawid.wesierski@intel.com>
+Date: Tue, 8 Dec 2026 16:30:00 +0100
+Subject: [PATCH] eal/windows: fix use after free of a cancelled alarm
+
+rte_eal_alarm_cancel() frees an armed entry at once: CloseHandle() of
+its waitable timer, then free(). When the timer has expired already,
+its APC is in the queue of the interrupt thread, and CloseHandle() does
+not remove it. The APC then runs alarm_callback() on the freed entry.
+If the freed memory holds ALARM_ARMED, the callback calls a stale
+cb_fn and the process stops with an access violation.
+
+A process that sets and cancels short alarms often gets this in
+minutes: the MTL PTP client sets a 50 us alarm at each Follow_Up and
+cancels it at each Sync, 8 times a second for each port.
+
+Free a cancelled entry in a task of the interrupt thread. Tasks are
+APCs too, so the task runs after an APC of the timer that is in the
+queue, and that APC sees ALARM_CANCELLED and returns.
+
+rte_eal_alarm_set() also armed the timer before it put the entry in
+the list. An APC that ran first removed an entry that was not in the
+list. Arm the timer and add the entry in one step of the interrupt
+thread.
+
+Fixes: f4cbdbc7fbd2 ("eal/windows: implement alarm API")
+Cc: stable@dpdk.org
+Signed-off-by: Dawid Wesierski <dawid.wesierski@intel.com>
+---
+ lib/eal/windows/eal_alarm.c | 48 +++++++++++++++++++++++++++++++------
+ 1 file changed, 41 insertions(+), 7 deletions(-)
+
+diff --git a/lib/eal/windows/eal_alarm.c b/lib/eal/windows/eal_alarm.c
+index ed6e7f2245..c50bf1a1ae 100644
+--- a/lib/eal/windows/eal_alarm.c
++++ b/lib/eal/windows/eal_alarm.c
+@@ -42,6 +42,37 @@ alarm_remove_unsafe(struct alarm_entry *ap)
+ 	free(ap);
+ }
+ 
++static void
++alarm_insert(struct alarm_entry *ap)
++{
++	rte_spinlock_lock(&alarm_lock);
++	LIST_INSERT_HEAD(&alarm_list, ap, next);
++	rte_spinlock_unlock(&alarm_lock);
++}
++
++static void
++alarm_free_task(void *arg)
++{
++	struct alarm_entry *ap = arg;
++
++	CloseHandle(ap->timer);
++	free(ap);
++}
++
++/*
++ * A cancelled entry can have an APC of its timer in the queue of the
++ * interrupt thread already: CloseHandle() does not remove it. Free the
++ * entry in a task of the interrupt thread. Tasks are APCs too, so the task
++ * runs after such an APC, which then sees ALARM_CANCELLED and returns.
++ */
++static void
++alarm_free_deferred(struct alarm_entry *ap)
++{
++	CancelWaitableTimer(ap->timer);
++	if (eal_intr_thread_schedule(alarm_free_task, ap) < 0)
++		EAL_LOG(ERR, "Cannot free a cancelled alarm, it leaks");
++}
++
+ static void
+ alarm_callback(void *arg, DWORD low __rte_unused, DWORD high __rte_unused)
+ {
+@@ -82,6 +113,8 @@ alarm_task_exec(void *arg)
+ {
+ 	struct alarm_task *task = arg;
+ 	task->ret = alarm_set(task->entry, task->deadline);
++	if (task->ret == 0)
++		alarm_insert(task->entry);
+ }
+ 
+ RTE_EXPORT_SYMBOL(rte_eal_alarm_set)
+@@ -136,15 +169,19 @@ rte_eal_alarm_set(uint64_t us, rte_eal_alarm_callback cb_fn, void *cb_arg)
+ 	 * in the interrupt thread.
+ 	 */
+ 	if (rte_thread_is_intr()) {
+-		/* Directly schedule callback execution. */
++		/* Directly schedule callback execution. The APC cannot run
++		 * before this thread waits, so the entry is in the list first.
++		 */
+ 		ret = alarm_set(ap, deadline);
+ 		if (ret < 0) {
+ 			EAL_LOG(ERR, "Cannot setup alarm");
+ 			goto fail;
+ 		}
++		alarm_insert(ap);
+ 	} else {
+ 		/* Dispatch a task to set alarm into the interrupt thread.
+-		 * Execute it synchronously, because it can fail.
++		 * Execute it synchronously, because it can fail. The task
++		 * also puts the entry in the list, before the APC can run.
+ 		 */
+ 		struct alarm_task task = {
+ 			.entry = ap,
+@@ -162,10 +199,6 @@ rte_eal_alarm_set(uint64_t us, rte_eal_alarm_callback cb_fn, void *cb_arg)
+ 			goto fail;
+ 	}
+ 
+-	rte_spinlock_lock(&alarm_lock);
+-	LIST_INSERT_HEAD(&alarm_list, ap, next);
+-	rte_spinlock_unlock(&alarm_lock);
+-
+ 	goto exit;
+ 
+ fail:
+@@ -214,7 +247,8 @@ rte_eal_alarm_cancel(rte_eal_alarm_callback cb_fn, void *cb_arg)
+ 			state = ALARM_ARMED;
+ 			if (atomic_compare_exchange_strong(
+ 					&ap->state, &state, ALARM_CANCELLED)) {
+-				alarm_remove_unsafe(ap);
++				LIST_REMOVE(ap, next);
++				alarm_free_deferred(ap);
+ 				removed++;
+ 			} else if (state == ALARM_TRIGGERED)
+ 				executing = true;
+-- 
+2.43.0
+

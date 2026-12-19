@@ -17,11 +17,16 @@
 #define _GNU_SOURCE
 #endif
 
-#include <arpa/inet.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef WINDOWSENV
+/* ntohl comes from winsock2.h; mt_ptp.c calls clock_adjtime on Linux only */
+#include <win_posix.h>
+#else
+#include <arpa/inet.h>
 #include <sys/timex.h>
+#endif
 
 #undef MTL_HAS_USDT
 #include "common/ut_common.h"
@@ -323,7 +328,9 @@ void ut_ptp_sync_from_user_no_timesync(ut_ptp_ctx* ctx) {
 }
 
 uint64_t ut_ptp_mbuf_time_stamp(ut_ptp_ctx* ctx, uint64_t raw_ns) {
-  struct ut_timestamp_mbuf timestamp_mbuf = {0};
+  struct ut_timestamp_mbuf timestamp_mbuf;
+  /* not = {0}: mingw-w64 GCC sees an excess element of the zero-length rte_mbuf marker */
+  memset(&timestamp_mbuf, 0, sizeof(timestamp_mbuf));
 
   ctx->impl.ptp[MTL_PORT_P] = &ctx->ptp;
   ctx->impl.dynfield_offset = offsetof(struct ut_timestamp_mbuf, timestamp);

@@ -1,0 +1,95 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kevin Bowling <kevin.bowling@kev009.com>
+Date: Sun, 1 Nov 2026 16:21:40 -0700
+Subject: [PATCH] net/iavf: fix AdminQ polling after interrupt setup failure
+
+The device alarm skips AdminQ processing when the PF advertises WB_ON_ITR.
+However, this capability does not guarantee that interrupt registration
+succeeds. FreeBSD nic_uio cannot register device interrupts, so the VF
+still needs alarm polling. Without it, commands such as RSS configuration
+and statistics queries time out and device configuration fails.
+
+Record whether AdminQ uses alarm polling instead of deriving that choice
+from the PF capability. Initialize polling on each device initialization
+and disable it only after interrupt registration and enablement succeed.
+If enablement fails, unregister the callback before retaining polling.
+Keep the shared PHC alarm and unconditional alarm cancellation unchanged.
+
+Validated the backport to 25.11.4 on FreeBSD with an E810 ice PF: the stock
+PMD failed configuration in three trials, while the correction passed 45
+queue restarts, 42 full device resets and 6,432 exactly received frames.
+
+[ Backported from upstream commit 36f9648dde2f2e62d87c50c3187b2b77e64ef4c9;
+  omitted the .mailmap hunk. ]
+
+Fixes: 388f0b348065 ("net/iavf: reuse device alarm for PHC sync")
+Cc: stable@dpdk.org
+
+Signed-off-by: Kevin Bowling <kevin.bowling@kev009.com>
+Acked-by: Bruce Richardson <bruce.richardson@intel.com>
+Signed-off-by: Dawid Wesierski <dawid.wesierski@intel.com>
+---
+ drivers/net/intel/iavf/iavf.h        |  1 +
+ drivers/net/intel/iavf/iavf_ethdev.c | 17 +++++++++++------
+ 2 files changed, 12 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/net/intel/iavf/iavf.h b/drivers/net/intel/iavf/iavf.h
+index 40cfdab806..f7009c2458 100644
+--- a/drivers/net/intel/iavf/iavf.h
++++ b/drivers/net/intel/iavf/iavf.h
+@@ -400,6 +400,7 @@ struct iavf_adapter {
+ 	bool phc_sync_paused;
+ 	struct iavf_devargs devargs;
+ 	bool mac_primary_set;
++	bool adminq_polling; /* Interrupt setup fell back to alarm polling. */
+ 	uint16_t tpid;  /* VLAN tag identifier */
+ };
+ 
+diff --git a/drivers/net/intel/iavf/iavf_ethdev.c b/drivers/net/intel/iavf/iavf_ethdev.c
+index 78038396f7..98bc0514f0 100644
+--- a/drivers/net/intel/iavf/iavf_ethdev.c
++++ b/drivers/net/intel/iavf/iavf_ethdev.c
+@@ -2879,15 +2879,15 @@ void
+ iavf_dev_alarm_handler(void *param)
+ {
+ 	struct rte_eth_dev *dev = (struct rte_eth_dev *)param;
+-	struct iavf_info *vf;
++	struct iavf_adapter *adapter;
+ 	if (dev == NULL || dev->data == NULL || dev->data->dev_private == NULL)
+ 		return;
+ 
+-	vf = IAVF_DEV_PRIVATE_TO_VF(dev->data->dev_private);
++	adapter = IAVF_DEV_PRIVATE_TO_ADAPTER(dev->data->dev_private);
+ 	struct iavf_hw *hw = IAVF_DEV_PRIVATE_TO_HW(dev->data->dev_private);
+ 	uint32_t icr0;
+ 
+-	if (!(vf->vf_res->vf_cap_flags & VIRTCHNL_VF_OFFLOAD_WB_ON_ITR)) {
++	if (adapter->adminq_polling) {
+ 		iavf_disable_irq0(hw);
+ 
+ 		/* read out interrupt causes */
+@@ -3074,13 +3074,18 @@ iavf_dev_init(struct rte_eth_dev *eth_dev)
+ 			&eth_dev->data->mac_addrs[0]);
+ 
+ 
++	adapter->adminq_polling = true;
+ 	if (vf->vf_res->vf_cap_flags & VIRTCHNL_VF_OFFLOAD_WB_ON_ITR &&
+ 			/* register callback func to eal lib */
+ 			rte_intr_callback_register(pci_dev->intr_handle,
+-				   iavf_dev_interrupt_handler, (void *)eth_dev) == 0)
+-
++				   iavf_dev_interrupt_handler, (void *)eth_dev) == 0) {
+ 		/* enable uio intr after callback register */
+-		rte_intr_enable(pci_dev->intr_handle);
++		if (rte_intr_enable(pci_dev->intr_handle) == 0)
++			adapter->adminq_polling = false;
++		else
++			rte_intr_callback_unregister_sync(pci_dev->intr_handle,
++						  iavf_dev_interrupt_handler, eth_dev);
++	}
+ 
+ 	rte_eal_alarm_set(IAVF_ALARM_INTERVAL,
+ 			  iavf_dev_alarm_handler, eth_dev);
+-- 
+2.43.0
+
