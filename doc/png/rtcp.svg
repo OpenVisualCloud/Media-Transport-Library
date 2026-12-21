@@ -1,130 +1,97 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="1166" viewBox="0 0 1400 1166" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="1370" viewBox="0 0 1400 1370" role="img" aria-labelledby="t d">
 <title id="t">RTCP retransmission</title>
 <desc id="d">TX sends RTP packets 0 to 3 to RX and keeps a copy of each in the RTP packets buffer. Packet 3 is lost. RX marks each sequence number in a bitmap and finds the gap. RX sends an RTCP NACK packet to TX. TX sends packet 3 again from the buffer, between packets 101 and 102. TX drops the oldest packets from the buffer.</desc>
-<g font-family="'Intel Clear', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
-<rect width="1400" height="1166" fill="#ffffff"/>
-<path d="M330 100 V800" stroke="#1F271B" stroke-width="3" stroke-dasharray="12 8"/>
-<rect x="230" y="30" width="200" height="70" rx="10" fill="#1F271B" stroke="#1F271B" stroke-width="3"/>
-<text x="330.0" y="72.3" font-size="30" font-weight="700" fill="#ffffff" text-anchor="middle">TX</text>
-<path d="M900 100 V800" stroke="#1F271B" stroke-width="3" stroke-dasharray="12 8"/>
-<rect x="800" y="30" width="200" height="70" rx="10" fill="#1F271B" stroke="#1F271B" stroke-width="3"/>
-<text x="900.0" y="72.3" font-size="30" font-weight="700" fill="#ffffff" text-anchor="middle">RX</text>
-<text x="645.0" y="168.0" font-size="24" font-weight="700" fill="#1F271B" text-anchor="middle">RTP packets</text>
-<path d="M330.0 190.0 L884.0 190.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
-<path d="M900.0 190.0 L882.0 199.9 L882.0 180.1 Z" fill="#1F271B"/>
-<rect x="370.5" y="173" width="35.0" height="34" rx="8" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
-<text x="388.0" y="197.0" font-size="20" font-weight="700" fill="#1F271B" text-anchor="middle">0</text>
-<path d="M330.0 234.0 L884.0 234.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
-<path d="M900.0 234.0 L882.0 243.9 L882.0 224.1 Z" fill="#1F271B"/>
-<rect x="370.5" y="217" width="35.0" height="34" rx="8" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
-<text x="388.0" y="241.0" font-size="20" font-weight="700" fill="#1F271B" text-anchor="middle">1</text>
-<path d="M330.0 278.0 L884.0 278.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
-<path d="M900.0 278.0 L882.0 287.9 L882.0 268.1 Z" fill="#1F271B"/>
-<rect x="370.5" y="261" width="35.0" height="34" rx="8" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
-<text x="388.0" y="285.0" font-size="20" font-weight="700" fill="#1F271B" text-anchor="middle">2</text>
-<path d="M330.0 322.0 L726.0 322.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
-<path d="M726 302 L766 342 M766 302 L726 342" stroke="#1F271B" stroke-width="7" stroke-linecap="round" fill="none"/>
-<text x="776.0" y="330.0" font-size="22" font-weight="700" fill="#1F271B" text-anchor="start">lost</text>
-<rect x="370.5" y="305" width="35.0" height="34" rx="8" fill="#1F271B" stroke="#1F271B" stroke-width="3"/>
-<text x="388.0" y="329.0" font-size="20" font-weight="700" fill="#ffffff" text-anchor="middle">3</text>
-<circle cx="525.0" cy="356" r="4" fill="#1F271B"/>
-<circle cx="525.0" cy="368" r="4" fill="#1F271B"/>
-<circle cx="525.0" cy="380" r="4" fill="#1F271B"/>
-<text x="645.0" y="394.0" font-size="24" font-weight="700" fill="#1F271B" text-anchor="middle">RTCP packet</text>
-<path d="M330.0 410.0 L884.0 410.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round" stroke-dasharray="14 9"/>
-<path d="M900.0 410.0 L882.0 419.9 L882.0 400.1 Z" fill="#1F271B"/>
-<text x="645.0" y="484.0" font-size="24" font-weight="700" fill="#1F271B" text-anchor="middle">RTCP NACK packet</text>
-<path d="M900.0 500.0 L348.0 500.0" fill="none" stroke="#0B4F6C" stroke-width="5" stroke-linejoin="round" stroke-dasharray="14 9"/>
-<path d="M330.0 500.0 L350.0 489.0 L350.0 511.0 Z" fill="#0B4F6C"/>
-<text x="645.0" y="558.0" font-size="24" font-weight="700" fill="#1F271B" text-anchor="middle">RTP packets</text>
-<path d="M330.0 580.0 L884.0 580.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
-<path d="M900.0 580.0 L882.0 589.9 L882.0 570.1 Z" fill="#1F271B"/>
-<rect x="363.5" y="563" width="61.0" height="34" rx="8" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
-<text x="394.0" y="587.0" font-size="20" font-weight="700" fill="#1F271B" text-anchor="middle">100</text>
-<path d="M330.0 624.0 L884.0 624.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
-<path d="M900.0 624.0 L882.0 633.9 L882.0 614.1 Z" fill="#1F271B"/>
-<rect x="363.5" y="607" width="61.0" height="34" rx="8" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
-<text x="394.0" y="631.0" font-size="20" font-weight="700" fill="#1F271B" text-anchor="middle">101</text>
-<path d="M330.0 668.0 L880.0 668.0" fill="none" stroke="#145C9E" stroke-width="6" stroke-linejoin="round"/>
-<path d="M900.0 668.0 L878.0 680.1 L878.0 655.9 Z" fill="#145C9E"/>
-<rect x="590.6" y="649" width="188.8" height="38" rx="19" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
-<text x="685.0" y="675.2" font-size="20" font-weight="700" fill="#1F271B" text-anchor="middle">retransmit pkt</text>
-<rect x="370.5" y="651" width="35.0" height="34" rx="8" fill="#1F271B" stroke="#1F271B" stroke-width="3"/>
-<text x="388.0" y="675.0" font-size="20" font-weight="700" fill="#ffffff" text-anchor="middle">3</text>
-<path d="M330.0 712.0 L884.0 712.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
-<path d="M900.0 712.0 L882.0 721.9 L882.0 702.1 Z" fill="#1F271B"/>
-<rect x="363.5" y="695" width="61.0" height="34" rx="8" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
-<text x="394.0" y="719.0" font-size="20" font-weight="700" fill="#1F271B" text-anchor="middle">102</text>
-<circle cx="525.0" cy="746" r="4" fill="#1F271B"/>
-<circle cx="525.0" cy="758" r="4" fill="#1F271B"/>
-<circle cx="525.0" cy="770" r="4" fill="#1F271B"/>
-<path d="M324.0 256.0 L231.2 361.7" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
-<path d="M219.4 375.2 L224.3 352.9 L240.8 367.5 Z" fill="#1F271B"/>
-<path d="M214.9 528.7 L314.8 653.9" fill="none" stroke="#145C9E" stroke-width="5" stroke-linejoin="round"/>
-<path d="M326.0 668.0 L304.9 659.2 L322.1 645.5 Z" fill="#145C9E"/>
-<circle cx="150" cy="450" r="100" fill="#0B4F6C" stroke="#1F271B" stroke-width="3"/>
-<circle cx="150" cy="450" r="74" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
-<text x="150.0" y="426.8" font-size="22" font-weight="700" fill="#1F271B" text-anchor="middle">RTP</text>
-<text x="150.0" y="455.4" font-size="22" font-weight="700" fill="#1F271B" text-anchor="middle">packets</text>
-<text x="150.0" y="484.0" font-size="22" font-weight="700" fill="#1F271B" text-anchor="middle">buffer</text>
-<path d="M150.0 552.0 L150.0 594.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
-<path d="M150.0 612.0 L139.0 592.0 L161.0 592.0 Z" fill="#1F271B"/>
-<path d="M138 630 V622 H162 V630" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
-<path d="M120 632 H180" stroke="#1F271B" stroke-width="5" stroke-linecap="round"/>
-<path d="M125.0 638 L130.0 696 H170.0 L175.0 638 Z" fill="#DCC7BE" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
-<path d="M138 648 V686" stroke="#1F271B" stroke-width="4" stroke-linecap="round"/>
-<path d="M150 648 V686" stroke="#1F271B" stroke-width="4" stroke-linecap="round"/>
-<path d="M162 648 V686" stroke="#1F271B" stroke-width="4" stroke-linecap="round"/>
-<rect x="950" y="420" width="420" height="56" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
-<rect x="974" y="420" width="28" height="56" fill="#145C9E" stroke="#1F271B" stroke-width="3"/>
-<circle cx="1028" cy="448.0" r="4" fill="#1F271B"/>
-<circle cx="1042" cy="448.0" r="4" fill="#1F271B"/>
-<circle cx="1056" cy="448.0" r="4" fill="#1F271B"/>
-<rect x="1082" y="420" width="28" height="56" fill="#145C9E" stroke="#1F271B" stroke-width="3"/>
-<rect x="1110" y="420" width="28" height="56" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
-<path d="M1115.0 439.0 L1133.0 457.0 M1133.0 439.0 L1115.0 457.0" stroke="#1F271B" stroke-width="5" stroke-linecap="round" fill="none"/>
-<rect x="1138" y="420" width="28" height="56" fill="#145C9E" stroke="#1F271B" stroke-width="3"/>
-<rect x="1166" y="420" width="28" height="56" fill="#145C9E" stroke="#1F271B" stroke-width="3"/>
-<rect x="1194" y="420" width="28" height="56" fill="#145C9E" stroke="#1F271B" stroke-width="3"/>
-<rect x="1222" y="420" width="28" height="56" fill="#145C9E" stroke="#1F271B" stroke-width="3"/>
-<rect x="1250" y="420" width="28" height="56" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
-<path d="M1255.0 439.0 L1273.0 457.0 M1273.0 439.0 L1255.0 457.0" stroke="#1F271B" stroke-width="5" stroke-linecap="round" fill="none"/>
-<rect x="1278" y="420" width="28" height="56" fill="#145C9E" stroke="#1F271B" stroke-width="3"/>
-<rect x="1306" y="420" width="28" height="56" fill="#145C9E" stroke="#1F271B" stroke-width="3"/>
-<path d="M974 416 V404 H1334 V416" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
-<text x="1154.0" y="388.0" font-size="22" font-weight="700" fill="#1F271B" text-anchor="middle">window size: 128</text>
-<path d="M1194 480 V492 H1334 V480" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
-<text x="1264.0" y="528.0" font-size="22" font-weight="700" fill="#1F271B" text-anchor="middle">skip window: 10</text>
-<rect x="30" y="840" width="655" height="296" rx="8" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
-<path d="M30 890 V848 Q30 840 38 840 H677 Q685 840 685 848 V890 Z" fill="#145C9E" stroke="#1F271B" stroke-width="3"/>
-<text x="48.0" y="874.0" font-size="24" font-weight="700" fill="#ffffff" text-anchor="start">How RTCP retransmission works</text>
-<circle cx="52" cy="919.4" r="5" fill="#1F271B"/>
-<text x="68.0" y="926.0" font-size="20" fill="#1F271B" text-anchor="start">TX sends RTP packets and keeps a copy</text>
-<text x="68.0" y="952.0" font-size="20" fill="#1F271B" text-anchor="start">of each one in the buffer.</text>
-<circle cx="52" cy="977.4" r="5" fill="#1F271B"/>
-<text x="68.0" y="984.0" font-size="20" fill="#1F271B" text-anchor="start">RX marks each sequence number in a bitmap.</text>
-<circle cx="52" cy="1009.4" r="5" fill="#1F271B"/>
-<text x="68.0" y="1016.0" font-size="20" fill="#1F271B" text-anchor="start">A gap older than the skip window is a loss.</text>
-<circle cx="52" cy="1041.4" r="5" fill="#1F271B"/>
-<text x="68.0" y="1048.0" font-size="20" fill="#1F271B" text-anchor="start">Each NACK interval, RX sends a NACK.</text>
-<circle cx="52" cy="1073.4" r="5" fill="#1F271B"/>
-<text x="68.0" y="1080.0" font-size="20" fill="#1F271B" text-anchor="start">TX sends the lost packet again.</text>
-<circle cx="52" cy="1105.4" r="5" fill="#1F271B"/>
-<text x="68.0" y="1112.0" font-size="20" fill="#1F271B" text-anchor="start">When the buffer is full, TX drops the oldest.</text>
-<rect x="715" y="840" width="655" height="296" rx="8" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
-<path d="M715 890 V848 Q715 840 723 840 H1362 Q1370 840 1370 848 V890 Z" fill="#0B4F6C" stroke="#1F271B" stroke-width="3"/>
-<text x="733.0" y="874.0" font-size="24" font-weight="700" fill="#ffffff" text-anchor="start">Configuration (ops.rtcp)</text>
-<circle cx="737" cy="919.4" r="5" fill="#1F271B"/>
-<text x="753.0" y="926.0" font-size="20" fill="#1F271B" text-anchor="start">TX buffer_size: packets kept to send again</text>
-<text x="753.0" y="952.0" font-size="20" fill="#1F271B" text-anchor="start">(not less than the TX descriptor count)</text>
-<circle cx="737" cy="977.4" r="5" fill="#1F271B"/>
-<text x="753.0" y="984.0" font-size="20" fill="#1F271B" text-anchor="start">RX nack_interval_us: how often RX checks</text>
-<text x="753.0" y="1010.0" font-size="20" fill="#1F271B" text-anchor="start">for loss and sends a NACK</text>
-<circle cx="737" cy="1035.4" r="5" fill="#1F271B"/>
-<text x="753.0" y="1042.0" font-size="20" fill="#1F271B" text-anchor="start">RX seq_bitmap_size: tracks size x 8 packets</text>
-<circle cx="737" cy="1067.4" r="5" fill="#1F271B"/>
-<text x="753.0" y="1074.0" font-size="20" fill="#1F271B" text-anchor="start">RX seq_skip_window: out-of-order range</text>
-<text x="753.0" y="1100.0" font-size="20" fill="#1F271B" text-anchor="start">that gives no NACK</text>
+<defs>
+<linearGradient id="msBg" x1="0" y1="0" x2="1" y2="1">
+  <stop offset="0" stop-color="#030814"/><stop offset="1" stop-color="#03102C"/></linearGradient>
+<pattern id="msDots" width="22" height="22" patternUnits="userSpaceOnUse">
+  <circle cx="2" cy="2" r="1.1" fill="#FFFFFF" fill-opacity="0.055"/></pattern>
+<linearGradient id="msEdge" x1="0" y1="0" x2="1" y2="0">
+  <stop offset="0" stop-color="#22D3FF"/><stop offset="1" stop-color="#3F8CFF"/></linearGradient>
+<linearGradient id="msHero" x1="0" y1="0" x2="0" y2="1">
+  <stop offset="0" stop-color="#0B3A78"/><stop offset="1" stop-color="#082656"/></linearGradient>
+<linearGradient id="msWarm" x1="0" y1="0" x2="1" y2="0">
+  <stop offset="0" stop-color="#FF8A3D"/><stop offset="1" stop-color="#FFB070"/></linearGradient>
+<filter id="msShadow" x="-10%" y="-15%" width="120%" height="140%">
+  <feDropShadow dx="0" dy="5" stdDeviation="8" flood-color="#000000" flood-opacity="0.5"/></filter>
+<filter id="msGlow" x="-30%" y="-30%" width="160%" height="160%">
+  <feGaussianBlur stdDeviation="3.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<filter id="msSoft"><feGaussianBlur stdDeviation="6"/></filter>
+<marker id="msArrowWarm" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#FF8A3D"/></marker>
+<marker id="msArrowIce" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#9FD8FF"/></marker>
+<marker id="msArrowCyan" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#22D3FF"/></marker>
+<marker id="msArrowGood" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#34E39A"/></marker>
+<marker id="msArrowRed" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#FF5A5F"/></marker>
+<marker id="dpArrow1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#FF8A3D"/></marker><marker id="dpArrow2" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#22D3FF"/></marker><marker id="dpArrow3" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9FD8FF"/></marker></defs>
+<g font-family="'Intel Clear', 'Segoe UI', 'Helvetica Neue', Arial, 'Liberation Sans', sans-serif">
+<rect width="1400" height="1370" rx="22" fill="url(#msBg)"/><rect width="1400" height="1370" rx="22" fill="url(#msDots)"/><rect x="0.75" y="0.75" width="1398.5" height="1368.5" rx="22" fill="none" stroke="#2E5297" stroke-opacity="0.55" stroke-width="1.5"/>
+<rect x="50" y="44" width="60" height="5" rx="2.5" fill="url(#msEdge)"/><text x="50.0" y="93.0" font-size="33" fill="#FFFFFF" text-anchor="start" font-weight="700" >RTCP retransmission</text><text x="50.0" y="128.0" font-size="23" fill="#8E9BC4" text-anchor="start" >RX finds a lost packet and sends an RTCP NACK; TX sends that packet again from its buffer</text>
+<path d="M420 238 V980" stroke="#2E5297" stroke-width="2.4" stroke-dasharray="10 8"/>
+<rect x="320" y="172" width="200" height="66" rx="14" fill="#0A1A33" fill-opacity="0.92" stroke="url(#msEdge)" stroke-opacity="0.8" stroke-width="1.6" filter="url(#msShadow)"/><text x="401.5" y="213.7" font-size="29" fill="#FFFFFF" text-anchor="start" font-weight="700" >TX</text>
+<path d="M960 238 V980" stroke="#2E5297" stroke-width="2.4" stroke-dasharray="10 8"/>
+<rect x="860" y="172" width="200" height="66" rx="14" fill="#0A1A33" fill-opacity="0.92" stroke="url(#msEdge)" stroke-opacity="0.8" stroke-width="1.6" filter="url(#msShadow)"/><text x="939.9" y="213.7" font-size="29" fill="#FFFFFF" text-anchor="start" font-weight="700" >RX</text>
+<text x="690.0" y="292.0" font-size="23" fill="#C7D5F0" text-anchor="middle" font-weight="700" >RTP packets</text>
+<polyline points="420.0,322.0 956.0,322.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="10.4" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="420.0,322.0 956.0,322.0" fill="none" stroke="#FF8A3D" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<rect x="454" y="303.0" width="40" height="38" rx="10" fill="#0D2250" stroke="#FF8A3D" stroke-opacity="0.85" stroke-width="1.6"/><text x="474.0" y="330.3" font-size="23" fill="#FFFFFF" text-anchor="middle" font-weight="700" >0</text>
+<polyline points="420.0,368.0 956.0,368.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="10.4" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="420.0,368.0 956.0,368.0" fill="none" stroke="#FF8A3D" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<rect x="454" y="349.0" width="40" height="38" rx="10" fill="#0D2250" stroke="#FF8A3D" stroke-opacity="0.85" stroke-width="1.6"/><text x="474.0" y="376.3" font-size="23" fill="#FFFFFF" text-anchor="middle" font-weight="700" >1</text>
+<polyline points="420.0,414.0 956.0,414.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="10.4" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="420.0,414.0 956.0,414.0" fill="none" stroke="#FF8A3D" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<rect x="454" y="395.0" width="40" height="38" rx="10" fill="#0D2250" stroke="#FF8A3D" stroke-opacity="0.85" stroke-width="1.6"/><text x="474.0" y="422.3" font-size="23" fill="#FFFFFF" text-anchor="middle" font-weight="700" >2</text>
+<path d="M420,460 L764,460" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="10.4" stroke-linecap="round" filter="url(#msSoft)"/><path d="M420,460 L764,460" fill="none" stroke="#FF8A3D" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M772 442 L808 478 M808 442 L772 478" stroke="#FF5A5F" stroke-width="6" stroke-linecap="round" filter="url(#msGlow)"/>
+<text x="824.0" y="468.3" font-size="23" fill="#FF5A5F" text-anchor="start" font-weight="700" >lost</text>
+<rect x="451" y="438.0" width="46" height="44" rx="19.0" fill="#FF8A3D" fill-opacity="0.3" filter="url(#msSoft)"/><rect x="454" y="441.0" width="40" height="38" rx="10" fill="#FF8A3D" stroke="#FFE0BD" stroke-width="1.5"/><text x="474.0" y="468.3" font-size="23" fill="#030814" text-anchor="middle" font-weight="700" >3</text>
+<circle cx="570.0" cy="494" r="4.5" fill="#9FD8FF" fill-opacity="0.85"/><circle cx="570.0" cy="508" r="4.5" fill="#9FD8FF" fill-opacity="0.85"/><circle cx="570.0" cy="522" r="4.5" fill="#9FD8FF" fill-opacity="0.85"/>
+<text x="690.0" y="560.0" font-size="23" fill="#C7D5F0" text-anchor="middle" font-weight="700" >RTCP packet</text>
+<polyline points="420.0,582.0 956.0,582.0" fill="none" stroke="#9FD8FF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="7 6" marker-end="url(#msArrowIce)"/>
+<text x="690.0" y="642.0" font-size="23" fill="#22D3FF" text-anchor="middle" font-weight="700" >RTCP NACK packet</text>
+<path d="M960,664 L426,664" fill="none" stroke="#22D3FF" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="12 8" marker-end="url(#dpArrow2)"/>
+<text x="690.0" y="726.0" font-size="23" fill="#C7D5F0" text-anchor="middle" font-weight="700" >RTP packets</text>
+<polyline points="420.0,756.0 956.0,756.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="10.4" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="420.0,756.0 956.0,756.0" fill="none" stroke="#FF8A3D" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<rect x="454" y="737.0" width="62.390625" height="38" rx="10" fill="#0D2250" stroke="#FF8A3D" stroke-opacity="0.85" stroke-width="1.6"/><text x="485.2" y="764.3" font-size="23" fill="#FFFFFF" text-anchor="middle" font-weight="700" >100</text>
+<polyline points="420.0,802.0 956.0,802.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="10.4" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="420.0,802.0 956.0,802.0" fill="none" stroke="#FF8A3D" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<rect x="454" y="783.0" width="62.390625" height="38" rx="10" fill="#0D2250" stroke="#FF8A3D" stroke-opacity="0.85" stroke-width="1.6"/><text x="485.2" y="810.3" font-size="23" fill="#FFFFFF" text-anchor="middle" font-weight="700" >101</text>
+<polyline points="420,848 954,848" fill="none" stroke="#22D3FF" stroke-opacity="0.3" stroke-width="12" filter="url(#msSoft)"/>
+<polyline points="420.0,848.0 954.0,848.0" fill="none" stroke="#22D3FF" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowCyan)"/>
+<rect x="625.3" y="827" width="189.4" height="42" rx="21" fill="#0A1A33" stroke="#22D3FF" stroke-width="2"/>
+<text x="720.0" y="856.3" font-size="23" fill="#FFFFFF" text-anchor="middle" font-weight="700" >retransmit pkt</text>
+<rect x="451" y="826.0" width="46" height="44" rx="19.0" fill="#FF8A3D" fill-opacity="0.3" filter="url(#msSoft)"/><rect x="454" y="829.0" width="40" height="38" rx="10" fill="#FF8A3D" stroke="#FFE0BD" stroke-width="1.5"/><text x="474.0" y="856.3" font-size="23" fill="#030814" text-anchor="middle" font-weight="700" >3</text>
+<polyline points="420.0,894.0 956.0,894.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="10.4" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="420.0,894.0 956.0,894.0" fill="none" stroke="#FF8A3D" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<rect x="454" y="875.0" width="62.390625" height="38" rx="10" fill="#0D2250" stroke="#FF8A3D" stroke-opacity="0.85" stroke-width="1.6"/><text x="485.2" y="902.3" font-size="23" fill="#FFFFFF" text-anchor="middle" font-weight="700" >102</text>
+<circle cx="570.0" cy="928" r="4.5" fill="#9FD8FF" fill-opacity="0.85"/><circle cx="570.0" cy="942" r="4.5" fill="#9FD8FF" fill-opacity="0.85"/><circle cx="570.0" cy="956" r="4.5" fill="#9FD8FF" fill-opacity="0.85"/>
+<polyline points="414.0,392.0 270.6,509.4" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="10.4" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="414.0,392.0 270.6,509.4" fill="none" stroke="#FF8A3D" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<path d="M270.6,670.6 L414,844" fill="none" stroke="#22D3FF" stroke-opacity="0.25" stroke-width="12.8" stroke-linecap="round" filter="url(#msSoft)"/><path d="M270.6,670.6 L414,844" fill="none" stroke="#22D3FF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#dpArrow2)"/>
+<circle cx="190" cy="590" r="118" fill="#22D3FF" fill-opacity="0.07" filter="url(#msSoft)"/><circle cx="190" cy="590" r="112" fill="#0A1A33" fill-opacity="0.92" stroke="#22D3FF" stroke-opacity="0.55" stroke-width="1.6" filter="url(#msShadow)"/><path d="M192.7,492.0 A98,98 0 0 1 217.7,496.0 M222.9,497.7 A98,98 0 0 1 245.4,509.1 M249.8,512.4 A98,98 0 0 1 267.6,530.2 M92.0,587.3 A98,98 0 0 1 96.0,562.3 M97.7,557.1 A98,98 0 0 1 109.1,534.6 M112.4,530.2 A98,98 0 0 1 130.2,512.4 M134.6,509.1 A98,98 0 0 1 157.1,497.7 M162.3,496.0 A98,98 0 0 1 187.3,492.0" fill="none" stroke="#22D3FF" stroke-opacity="0.16" stroke-width="24"/><path d="M270.9,534.6 A98,98 0 0 1 282.3,557.1 M284.0,562.3 A98,98 0 0 1 288.0,587.3 M288.0,592.7 A98,98 0 0 1 284.0,617.7 M282.3,622.9 A98,98 0 0 1 270.9,645.4 M267.6,649.8 A98,98 0 0 1 249.8,667.6 M245.4,670.9 A98,98 0 0 1 222.9,682.3 M217.7,684.0 A98,98 0 0 1 192.7,688.0 M187.3,688.0 A98,98 0 0 1 162.3,684.0 M157.1,682.3 A98,98 0 0 1 134.6,670.9 M130.2,667.6 A98,98 0 0 1 112.4,649.8 M109.1,645.4 A98,98 0 0 1 97.7,622.9 M96.0,617.7 A98,98 0 0 1 92.0,592.7" fill="none" stroke="#22D3FF" stroke-opacity="0.9" stroke-width="24" filter="url(#msGlow)"/><circle cx="190" cy="590" r="80.0" fill="#030814" fill-opacity="0.55" stroke="#22D3FF" stroke-opacity="0.35" stroke-width="1.2"/><text x="190.0" y="567.4" font-size="23" fill="#FFFFFF" text-anchor="middle" font-weight="700" >RTP</text><text x="190.0" y="597.4" font-size="23" fill="#FFFFFF" text-anchor="middle" font-weight="700" >packets</text><text x="190.0" y="627.4" font-size="23" fill="#FFFFFF" text-anchor="middle" font-weight="700" >buffer</text>
+<path d="M190,706 L190,752" fill="none" stroke="#9FD8FF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#dpArrow3)"/>
+<g stroke="#8E9BC4" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M178 768 V760 H202 V768"/><path d="M158 770 H222"/><path d="M164 778 L169 838 H211 L216 778 Z" fill="#0A1A33"/><path d="M179 790 V826 M190 790 V826 M201 790 V826"/></g>
+<rect x="1015" y="560" width="345" height="54" fill="#030814" fill-opacity="0.6" stroke="#2E5297" stroke-width="1.5"/>
+<rect x="1038" y="560" width="23" height="54" fill="#3F8CFF" fill-opacity="0.9" stroke="#030814" stroke-width="2"/>
+<circle cx="1079.5" cy="587.0" r="3.6" fill="#9FD8FF"/>
+<circle cx="1095.5" cy="587.0" r="3.6" fill="#9FD8FF"/>
+<circle cx="1111.5" cy="587.0" r="3.6" fill="#9FD8FF"/>
+<rect x="1130" y="560" width="23" height="54" fill="#3F8CFF" fill-opacity="0.9" stroke="#030814" stroke-width="2"/>
+<rect x="1153" y="560" width="23" height="54" fill="#0A1A33" stroke="#2E5297" stroke-width="1.5"/>
+<path d="M1157.5 580.0 L1171.5 594.0 M1171.5 580.0 L1157.5 594.0" stroke="#FFFFFF" stroke-width="3.4" stroke-linecap="round"/>
+<rect x="1176" y="560" width="23" height="54" fill="#3F8CFF" fill-opacity="0.9" stroke="#030814" stroke-width="2"/>
+<rect x="1199" y="560" width="23" height="54" fill="#3F8CFF" fill-opacity="0.9" stroke="#030814" stroke-width="2"/>
+<rect x="1222" y="560" width="23" height="54" fill="#3F8CFF" fill-opacity="0.9" stroke="#030814" stroke-width="2"/>
+<rect x="1245" y="560" width="23" height="54" fill="#3F8CFF" fill-opacity="0.9" stroke="#030814" stroke-width="2"/>
+<rect x="1268" y="560" width="23" height="54" fill="#0A1A33" stroke="#2E5297" stroke-width="1.5"/>
+<path d="M1272.5 580.0 L1286.5 594.0 M1286.5 580.0 L1272.5 594.0" stroke="#FFFFFF" stroke-width="3.4" stroke-linecap="round"/>
+<rect x="1291" y="560" width="23" height="54" fill="#3F8CFF" fill-opacity="0.9" stroke="#030814" stroke-width="2"/>
+<rect x="1314" y="560" width="23" height="54" fill="#3F8CFF" fill-opacity="0.9" stroke="#030814" stroke-width="2"/>
+<rect x="1015" y="560" width="345" height="54" fill="none" stroke="#3F8CFF" stroke-opacity="0.8" stroke-width="1.8"/>
+<path d="M1038 554 V540 H1337 V554" fill="none" stroke="#9FD8FF" stroke-width="3" stroke-linejoin="round"/>
+<text x="1187.5" y="526.0" font-size="23" fill="#FFFFFF" text-anchor="middle" font-weight="700" >window size: 128</text>
+<path d="M1222 620 V634 H1337 V620" fill="none" stroke="#9FD8FF" stroke-width="3" stroke-linejoin="round"/>
+<text x="1279.5" y="670.0" font-size="23" fill="#FFFFFF" text-anchor="middle" font-weight="700" >skip window: 10</text>
+<rect x="40" y="1018" width="640" height="316" rx="16" fill="#0A1A33" fill-opacity="0.9" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/><rect x="62" y="1034" width="30" height="4" rx="2" fill="#22D3FF"/><text x="62.0" y="1071.0" font-size="27" fill="#FFFFFF" text-anchor="start" font-weight="700" >How RTCP retransmission works</text><circle cx="70" cy="1110.2" r="4.6" fill="#22D3FF"/><text x="96.0" y="1118.0" font-size="23" fill="#C7D5F0" text-anchor="start" >TX sends RTP packets and keeps a copy</text><text x="96.0" y="1147.0" font-size="23" fill="#C7D5F0" text-anchor="start" >of each one in the buffer.</text><circle cx="70" cy="1172.2" r="4.6" fill="#22D3FF"/><text x="96.0" y="1180.0" font-size="23" fill="#C7D5F0" text-anchor="start" >RX marks each sequence number in a bitmap.</text><circle cx="70" cy="1205.2" r="4.6" fill="#22D3FF"/><text x="96.0" y="1213.0" font-size="23" fill="#C7D5F0" text-anchor="start" >A gap older than the skip window is a loss.</text><circle cx="70" cy="1238.2" r="4.6" fill="#22D3FF"/><text x="96.0" y="1246.0" font-size="23" fill="#C7D5F0" text-anchor="start" >Each NACK interval, RX sends a NACK.</text><circle cx="70" cy="1271.2" r="4.6" fill="#22D3FF"/><text x="96.0" y="1279.0" font-size="23" fill="#C7D5F0" text-anchor="start" >TX sends the lost packet again.</text><circle cx="70" cy="1304.2" r="4.6" fill="#22D3FF"/><text x="96.0" y="1312.0" font-size="23" fill="#C7D5F0" text-anchor="start" >When the buffer is full, TX drops the oldest.</text>
+<rect x="720" y="1018" width="640" height="316" rx="16" fill="#0A1A33" fill-opacity="0.9" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/><rect x="742" y="1034" width="30" height="4" rx="2" fill="#9FD8FF"/><text x="742.0" y="1071.0" font-size="27" fill="#FFFFFF" text-anchor="start" font-weight="700" >Configuration (</text><text x="935.5" y="1071.0" font-size="27" fill="#FFFFFF" text-anchor="start" font-family="'JetBrains Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" font-weight="700" >ops.rtcp</text><text x="1065.5" y="1071.0" font-size="27" fill="#FFFFFF" text-anchor="start" font-weight="700" >)</text><circle cx="750" cy="1110.2" r="4.6" fill="#9FD8FF"/><text x="776.0" y="1118.0" font-size="23" fill="#C7D5F0" text-anchor="start" >TX</text><text x="811.8" y="1118.0" font-size="23" fill="#C7D5F0" text-anchor="start" font-family="'JetBrains Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" >buffer_size</text><text x="964.1" y="1118.0" font-size="23" fill="#C7D5F0" text-anchor="start" >: packets kept to send again</text><text x="776.0" y="1147.0" font-size="23" fill="#C7D5F0" text-anchor="start" >(not less than the TX descriptor count)</text><circle cx="750" cy="1172.2" r="4.6" fill="#9FD8FF"/><text x="776.0" y="1180.0" font-size="23" fill="#C7D5F0" text-anchor="start" >RX</text><text x="814.3" y="1180.0" font-size="23" fill="#C7D5F0" text-anchor="start" font-family="'JetBrains Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" >nack_interval_us</text><text x="1035.8" y="1180.0" font-size="23" fill="#C7D5F0" text-anchor="start" >: how often RX checks</text><text x="776.0" y="1209.0" font-size="23" fill="#C7D5F0" text-anchor="start" >for loss and sends a NACK</text><circle cx="750" cy="1234.2" r="4.6" fill="#9FD8FF"/><text x="776.0" y="1242.0" font-size="23" fill="#C7D5F0" text-anchor="start" >RX</text><text x="814.3" y="1242.0" font-size="23" fill="#C7D5F0" text-anchor="start" font-family="'JetBrains Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" >seq_bitmap_size</text><text x="1022.0" y="1242.0" font-size="23" fill="#C7D5F0" text-anchor="start" >: tracks size x 8 packets</text><circle cx="750" cy="1267.2" r="4.6" fill="#9FD8FF"/><text x="776.0" y="1275.0" font-size="23" fill="#C7D5F0" text-anchor="start" >RX</text><text x="814.3" y="1275.0" font-size="23" fill="#C7D5F0" text-anchor="start" font-family="'JetBrains Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" >seq_skip_window</text><text x="1022.0" y="1275.0" font-size="23" fill="#C7D5F0" text-anchor="start" >: out-of-order range</text><text x="776.0" y="1304.0" font-size="23" fill="#C7D5F0" text-anchor="start" >that gives no NACK</text>
 </g>
 </svg>

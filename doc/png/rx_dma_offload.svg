@@ -1,87 +1,100 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="1390" height="888" viewBox="0 0 1390 888" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="940" viewBox="0 0 1400 940" role="img" aria-labelledby="t d">
 <title id="t">RTP decapsulation with DMA engine acceleration</title>
-<desc id="d">Received packets sit in host memory, each one a header and a payload. The DMA engine copies each payload, without the header, into the raw video frame, also in host memory.</desc>
-<g font-family="'Intel Clear', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
-<rect width="1390" height="888" fill="#ffffff"/>
-<text x="40.0" y="58.0" font-size="32" font-weight="700" fill="#1F271B" text-anchor="start">RTP decapsulation with DMA engine acceleration</text>
-<text x="745.0" y="120.0" font-size="28" font-weight="700" fill="#1F271B" text-anchor="middle">Host memory</text>
-<text x="1225.0" y="120.0" font-size="28" font-weight="700" fill="#1F271B" text-anchor="middle">Host memory</text>
-<rect x="570" y="150" width="350" height="636" rx="8" fill="#DCC7BE" stroke="#1F271B" stroke-width="3" stroke-dasharray="12 8"/>
-<rect x="1100" y="150" width="250" height="636" rx="8" fill="#DCC7BE" stroke="#1F271B" stroke-width="3" stroke-dasharray="12 8"/>
-<text x="1225.0" y="186.0" font-size="24" font-weight="700" fill="#1F271B" text-anchor="middle">Raw video</text>
-<rect x="590" y="220" width="110" height="64" rx="8" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
-<text x="645.0" y="256.4" font-size="18" font-weight="700" fill="#1F271B" text-anchor="middle">Header</text>
-<rect x="710" y="220" width="180" height="64" rx="8" fill="#CBB9A8" stroke="#1F271B" stroke-width="3"/>
-<text x="800.0" y="256.4" font-size="18" font-weight="700" fill="#1F271B" text-anchor="middle">Payload</text>
-<rect x="1120" y="220" width="210" height="64" rx="8" fill="#CBB9A8" stroke="#1F271B" stroke-width="3"/>
-<text x="1225.0" y="256.4" font-size="18" font-weight="700" fill="#1F271B" text-anchor="middle">Payload</text>
-<path d="M940.0 241.0 L1052.0 241.0 L1052.0 225.0 L1080.0 252.0 L1052.0 279.0 L1052.0 263.0 L940.0 263.0 Z" fill="#1F271B" stroke="#1F271B" stroke-width="3" stroke-linejoin="round"/>
-<text x="1010.0" y="214.0" font-size="18" font-weight="700" fill="#1F271B" text-anchor="middle">Hardware copy</text>
-<rect x="590" y="344" width="110" height="64" rx="8" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
-<text x="645.0" y="380.4" font-size="18" font-weight="700" fill="#1F271B" text-anchor="middle">Header</text>
-<rect x="710" y="344" width="180" height="64" rx="8" fill="#CBB9A8" stroke="#1F271B" stroke-width="3"/>
-<text x="800.0" y="380.4" font-size="18" font-weight="700" fill="#1F271B" text-anchor="middle">Payload</text>
-<rect x="1120" y="344" width="210" height="64" rx="8" fill="#CBB9A8" stroke="#1F271B" stroke-width="3"/>
-<text x="1225.0" y="380.4" font-size="18" font-weight="700" fill="#1F271B" text-anchor="middle">Payload</text>
-<path d="M940.0 365.0 L1052.0 365.0 L1052.0 349.0 L1080.0 376.0 L1052.0 403.0 L1052.0 387.0 L940.0 387.0 Z" fill="#1F271B" stroke="#1F271B" stroke-width="3" stroke-linejoin="round"/>
-<text x="1010.0" y="338.0" font-size="18" font-weight="700" fill="#1F271B" text-anchor="middle">Hardware copy</text>
-<rect x="590" y="468" width="110" height="64" rx="8" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
-<text x="645.0" y="504.4" font-size="18" font-weight="700" fill="#1F271B" text-anchor="middle">Header</text>
-<rect x="710" y="468" width="180" height="64" rx="8" fill="#CBB9A8" stroke="#1F271B" stroke-width="3"/>
-<text x="800.0" y="504.4" font-size="18" font-weight="700" fill="#1F271B" text-anchor="middle">Payload</text>
-<rect x="1120" y="468" width="210" height="64" rx="8" fill="#CBB9A8" stroke="#1F271B" stroke-width="3"/>
-<text x="1225.0" y="504.4" font-size="18" font-weight="700" fill="#1F271B" text-anchor="middle">Payload</text>
-<path d="M940.0 489.0 L1052.0 489.0 L1052.0 473.0 L1080.0 500.0 L1052.0 527.0 L1052.0 511.0 L940.0 511.0 Z" fill="#1F271B" stroke="#1F271B" stroke-width="3" stroke-linejoin="round"/>
-<text x="1010.0" y="462.0" font-size="18" font-weight="700" fill="#1F271B" text-anchor="middle">Hardware copy</text>
-<rect x="590" y="692" width="110" height="64" rx="8" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
-<text x="645.0" y="728.4" font-size="18" font-weight="700" fill="#1F271B" text-anchor="middle">Header</text>
-<rect x="710" y="692" width="180" height="64" rx="8" fill="#CBB9A8" stroke="#1F271B" stroke-width="3"/>
-<text x="800.0" y="728.4" font-size="18" font-weight="700" fill="#1F271B" text-anchor="middle">Payload</text>
-<rect x="1120" y="692" width="210" height="64" rx="8" fill="#CBB9A8" stroke="#1F271B" stroke-width="3"/>
-<text x="1225.0" y="728.4" font-size="18" font-weight="700" fill="#1F271B" text-anchor="middle">Payload</text>
-<path d="M940.0 713.0 L1052.0 713.0 L1052.0 697.0 L1080.0 724.0 L1052.0 751.0 L1052.0 735.0 L940.0 735.0 Z" fill="#1F271B" stroke="#1F271B" stroke-width="3" stroke-linejoin="round"/>
-<text x="1010.0" y="686.0" font-size="18" font-weight="700" fill="#1F271B" text-anchor="middle">Hardware copy</text>
-<circle cx="800.0" cy="578.0" r="9" fill="#1F271B"/>
-<circle cx="800.0" cy="612.0" r="9" fill="#1F271B"/>
-<circle cx="800.0" cy="646.0" r="9" fill="#1F271B"/>
-<circle cx="1225.0" cy="578.0" r="9" fill="#1F271B"/>
-<circle cx="1225.0" cy="612.0" r="9" fill="#1F271B"/>
-<circle cx="1225.0" cy="646.0" r="9" fill="#1F271B"/>
-<circle cx="52" cy="145" r="7" fill="#1F271B"/>
-<text x="72.0" y="154.0" font-size="28" fill="#1F271B" text-anchor="start">Use the asynchronous tasklet</text>
-<text x="72.0" y="192.0" font-size="28" fill="#1F271B" text-anchor="start">design for hardware offload</text>
-<text x="72.0" y="230.0" font-size="28" fill="#1F271B" text-anchor="start">(async submit and complete).</text>
-<circle cx="52" cy="273" r="7" fill="#1F271B"/>
-<text x="72.0" y="282.0" font-size="28" fill="#1F271B" text-anchor="start">The Intel DMA engine</text>
-<text x="72.0" y="320.0" font-size="28" fill="#1F271B" text-anchor="start">accelerates the memory copy.</text>
-<rect x="40" y="368" width="500" height="500" rx="8" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
-<text x="290.0" y="416.0" font-size="26" font-weight="700" fill="#1F271B" text-anchor="middle">Speedup: CPU vs DSA</text>
-<text x="290.0" y="446.0" font-size="20" fill="#1F271B" text-anchor="middle">1080p streams that keep 60 fps</text>
-<text x="118.0" y="775.0" font-size="20" fill="#1F271B" text-anchor="end">0</text>
-<line x1="130" y1="716.0" x2="520" y2="716.0" stroke="#CBB9A8" stroke-width="2"/>
-<text x="118.0" y="723.0" font-size="20" fill="#1F271B" text-anchor="end">0.5</text>
-<line x1="130" y1="664.0" x2="520" y2="664.0" stroke="#CBB9A8" stroke-width="2"/>
-<text x="118.0" y="671.0" font-size="20" fill="#1F271B" text-anchor="end">1</text>
-<line x1="130" y1="612.0" x2="520" y2="612.0" stroke="#CBB9A8" stroke-width="2"/>
-<text x="118.0" y="619.0" font-size="20" fill="#1F271B" text-anchor="end">1.5</text>
-<line x1="130" y1="560.0" x2="520" y2="560.0" stroke="#CBB9A8" stroke-width="2"/>
-<text x="118.0" y="567.0" font-size="20" fill="#1F271B" text-anchor="end">2</text>
-<line x1="130" y1="508.0" x2="520" y2="508.0" stroke="#CBB9A8" stroke-width="2"/>
-<text x="118.0" y="515.0" font-size="20" fill="#1F271B" text-anchor="end">2.5</text>
-<text x="62" y="638.0" font-size="20" font-weight="700" fill="#1F271B" text-anchor="middle" transform="rotate(-90 62 638.0)">Speedup</text>
-<path d="M185.0 768 V670.0 Q185.0 664.0 191.0 664.0 H289.0 Q295.0 664.0 295.0 670.0 V768 Z" fill="#145C9E"><title>CPU: 1</title></path>
-<text x="240.0" y="652.0" font-size="24" font-weight="700" fill="#1F271B" text-anchor="middle">1</text>
-<text x="240.0" y="798.0" font-size="22" font-weight="700" fill="#1F271B" text-anchor="middle">CPU</text>
-<path d="M405.0 768 V540.0 Q405.0 534.0 411.0 534.0 H509.0 Q515.0 534.0 515.0 540.0 V768 Z" fill="#145C9E"><title>DSA: 2.25</title></path>
-<text x="460.0" y="522.0" font-size="24" font-weight="700" fill="#1F271B" text-anchor="middle">2.25</text>
-<text x="460.0" y="798.0" font-size="22" font-weight="700" fill="#1F271B" text-anchor="middle">DSA</text>
-<line x1="130" y1="768" x2="520" y2="768" stroke="#1F271B" stroke-width="3"/>
-<path d="M260.0 624.0 L377.1 562.4" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
-<path d="M393.0 554.0 L380.4 573.0 L370.2 553.6 Z" fill="#1F271B"/>
-<rect x="136" y="528.8" width="136" height="62" fill="#ffffff"/>
-<text x="140.0" y="550.8" font-size="22" font-weight="700" fill="#145C9E" text-anchor="start">2.25x more</text>
-<text x="140.0" y="580.8" font-size="22" font-weight="700" fill="#145C9E" text-anchor="start">streams</text>
-<text x="290.0" y="838.0" font-size="20" font-weight="700" fill="#1F271B" text-anchor="middle">ISO core (2 cores)</text>
+<desc id="d">Received packets sit in host memory, each one a header and a payload. The DMA engine copies each payload, without the header, into the raw video frame, also in host memory. The tasklet design submits and completes the copies asynchronously. Speedup, CPU vs DSA, in 1080p streams that keep 60 fps on the same 2 cores: CPU 1, DSA 2.25, so DSA carries 2.25x more streams.</desc>
+<defs>
+<linearGradient id="msBg" x1="0" y1="0" x2="1" y2="1">
+  <stop offset="0" stop-color="#030814"/><stop offset="1" stop-color="#03102C"/></linearGradient>
+<pattern id="msDots" width="22" height="22" patternUnits="userSpaceOnUse">
+  <circle cx="2" cy="2" r="1.1" fill="#FFFFFF" fill-opacity="0.055"/></pattern>
+<linearGradient id="msEdge" x1="0" y1="0" x2="1" y2="0">
+  <stop offset="0" stop-color="#22D3FF"/><stop offset="1" stop-color="#3F8CFF"/></linearGradient>
+<linearGradient id="msHero" x1="0" y1="0" x2="0" y2="1">
+  <stop offset="0" stop-color="#0B3A78"/><stop offset="1" stop-color="#082656"/></linearGradient>
+<linearGradient id="msWarm" x1="0" y1="0" x2="1" y2="0">
+  <stop offset="0" stop-color="#FF8A3D"/><stop offset="1" stop-color="#FFB070"/></linearGradient>
+<filter id="msShadow" x="-10%" y="-15%" width="120%" height="140%">
+  <feDropShadow dx="0" dy="5" stdDeviation="8" flood-color="#000000" flood-opacity="0.5"/></filter>
+<filter id="msGlow" x="-30%" y="-30%" width="160%" height="160%">
+  <feGaussianBlur stdDeviation="3.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<filter id="msSoft"><feGaussianBlur stdDeviation="6"/></filter>
+<marker id="msArrowWarm" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#FF8A3D"/></marker>
+<marker id="msArrowIce" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#9FD8FF"/></marker>
+<marker id="msArrowCyan" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#22D3FF"/></marker>
+<marker id="msArrowGood" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#34E39A"/></marker>
+<marker id="msArrowRed" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#FF5A5F"/></marker>
+</defs>
+<g font-family="'Intel Clear', 'Segoe UI', 'Helvetica Neue', Arial, 'Liberation Sans', sans-serif">
+<rect width="1400" height="940" rx="22" fill="url(#msBg)"/><rect width="1400" height="940" rx="22" fill="url(#msDots)"/><rect x="0.75" y="0.75" width="1398.5" height="938.5" rx="22" fill="none" stroke="#2E5297" stroke-opacity="0.55" stroke-width="1.5"/>
+<rect x="40" y="36" width="60" height="5" rx="2.5" fill="url(#msEdge)"/><text x="40.0" y="85.0" font-size="33" fill="#FFFFFF" text-anchor="start" font-weight="700" >RTP decapsulation with DMA engine acceleration</text><text x="40.0" y="120.0" font-size="23" fill="#8E9BC4" text-anchor="start" >The DMA engine copies each payload, without its header, into the raw video frame</text>
+<text x="742.0" y="174.0" font-size="27" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Host memory</text>
+<rect x="572" y="196" width="340" height="704" rx="16" fill="#0A1A33" fill-opacity="0.45" stroke="#8E9BC4" stroke-opacity="0.75" stroke-width="1.8" stroke-dasharray="10 8"/>
+<text x="1253.0" y="174.0" font-size="27" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Host memory</text>
+<rect x="1136" y="196" width="234" height="704" rx="16" fill="#0A1A33" fill-opacity="0.45" stroke="#8E9BC4" stroke-opacity="0.75" stroke-width="1.8" stroke-dasharray="10 8"/>
+<rect x="1156" y="214" width="30" height="4" rx="2" fill="#22D3FF"/>
+<text x="1156.0" y="250.0" font-size="27" fill="#FFFFFF" text-anchor="start" font-weight="700" >Raw video</text>
+<rect x="590" y="282" width="112" height="70" rx="10" fill="#0A1A33" stroke="#9FD8FF" stroke-opacity="0.55" stroke-width="1.6" filter="url(#msShadow)"/><text x="646.0" y="325.5" font-size="24" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Header</text>
+<rect x="714" y="282" width="188" height="70" rx="10" fill="#0A1A33" stroke="#22D3FF" stroke-width="2" filter="url(#msShadow)"/><rect x="714" y="282" width="188" height="70" rx="10" fill="#22D3FF" fill-opacity="0.2"/><text x="808.0" y="325.5" font-size="24" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Payload</text>
+<rect x="1156" y="282" width="194" height="70" rx="10" fill="#0A1A33" stroke="#22D3FF" stroke-width="2" filter="url(#msShadow)"/><rect x="1156" y="282" width="194" height="70" rx="10" fill="#22D3FF" fill-opacity="0.2"/><text x="1253.0" y="325.5" font-size="24" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Payload</text>
+<polyline points="926.0,317.0 1120.0,317.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="20" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="926.0,317.0 1120.0,317.0" fill="none" stroke="#FF8A3D" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<text x="1024.0" y="295.0" font-size="23" fill="#FFE0BD" text-anchor="middle" font-weight="700" >Hardware copy</text>
+<rect x="590" y="412" width="112" height="70" rx="10" fill="#0A1A33" stroke="#9FD8FF" stroke-opacity="0.55" stroke-width="1.6" filter="url(#msShadow)"/><text x="646.0" y="455.5" font-size="24" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Header</text>
+<rect x="714" y="412" width="188" height="70" rx="10" fill="#0A1A33" stroke="#22D3FF" stroke-width="2" filter="url(#msShadow)"/><rect x="714" y="412" width="188" height="70" rx="10" fill="#22D3FF" fill-opacity="0.2"/><text x="808.0" y="455.5" font-size="24" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Payload</text>
+<rect x="1156" y="412" width="194" height="70" rx="10" fill="#0A1A33" stroke="#22D3FF" stroke-width="2" filter="url(#msShadow)"/><rect x="1156" y="412" width="194" height="70" rx="10" fill="#22D3FF" fill-opacity="0.2"/><text x="1253.0" y="455.5" font-size="24" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Payload</text>
+<polyline points="926.0,447.0 1120.0,447.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="20" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="926.0,447.0 1120.0,447.0" fill="none" stroke="#FF8A3D" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<text x="1024.0" y="425.0" font-size="23" fill="#FFE0BD" text-anchor="middle" font-weight="700" >Hardware copy</text>
+<rect x="590" y="542" width="112" height="70" rx="10" fill="#0A1A33" stroke="#9FD8FF" stroke-opacity="0.55" stroke-width="1.6" filter="url(#msShadow)"/><text x="646.0" y="585.5" font-size="24" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Header</text>
+<rect x="714" y="542" width="188" height="70" rx="10" fill="#0A1A33" stroke="#22D3FF" stroke-width="2" filter="url(#msShadow)"/><rect x="714" y="542" width="188" height="70" rx="10" fill="#22D3FF" fill-opacity="0.2"/><text x="808.0" y="585.5" font-size="24" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Payload</text>
+<rect x="1156" y="542" width="194" height="70" rx="10" fill="#0A1A33" stroke="#22D3FF" stroke-width="2" filter="url(#msShadow)"/><rect x="1156" y="542" width="194" height="70" rx="10" fill="#22D3FF" fill-opacity="0.2"/><text x="1253.0" y="585.5" font-size="24" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Payload</text>
+<polyline points="926.0,577.0 1120.0,577.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="20" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="926.0,577.0 1120.0,577.0" fill="none" stroke="#FF8A3D" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<text x="1024.0" y="555.0" font-size="23" fill="#FFE0BD" text-anchor="middle" font-weight="700" >Hardware copy</text>
+<rect x="590" y="810" width="112" height="70" rx="10" fill="#0A1A33" stroke="#9FD8FF" stroke-opacity="0.55" stroke-width="1.6" filter="url(#msShadow)"/><text x="646.0" y="853.5" font-size="24" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Header</text>
+<rect x="714" y="810" width="188" height="70" rx="10" fill="#0A1A33" stroke="#22D3FF" stroke-width="2" filter="url(#msShadow)"/><rect x="714" y="810" width="188" height="70" rx="10" fill="#22D3FF" fill-opacity="0.2"/><text x="808.0" y="853.5" font-size="24" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Payload</text>
+<rect x="1156" y="810" width="194" height="70" rx="10" fill="#0A1A33" stroke="#22D3FF" stroke-width="2" filter="url(#msShadow)"/><rect x="1156" y="810" width="194" height="70" rx="10" fill="#22D3FF" fill-opacity="0.2"/><text x="1253.0" y="853.5" font-size="24" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Payload</text>
+<polyline points="926.0,845.0 1120.0,845.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="20" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="926.0,845.0 1120.0,845.0" fill="none" stroke="#FF8A3D" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<text x="1024.0" y="823.0" font-size="23" fill="#FFE0BD" text-anchor="middle" font-weight="700" >Hardware copy</text>
+<circle cx="808.0" cy="681.0" r="6" fill="#9FD8FF" fill-opacity="0.85"/><circle cx="808.0" cy="711.0" r="6" fill="#9FD8FF" fill-opacity="0.85"/><circle cx="808.0" cy="741.0" r="6" fill="#9FD8FF" fill-opacity="0.85"/>
+<circle cx="1253.0" cy="681.0" r="6" fill="#9FD8FF" fill-opacity="0.85"/><circle cx="1253.0" cy="711.0" r="6" fill="#9FD8FF" fill-opacity="0.85"/><circle cx="1253.0" cy="741.0" r="6" fill="#9FD8FF" fill-opacity="0.85"/>
+<circle cx="49" cy="187" r="6" fill="#22D3FF"/>
+<text x="70.0" y="196.0" font-size="26" fill="#C7D5F0" text-anchor="start" >Use the asynchronous tasklet</text>
+<text x="70.0" y="232.0" font-size="26" fill="#C7D5F0" text-anchor="start" >design for hardware offload</text>
+<text x="70.0" y="268.0" font-size="26" fill="#C7D5F0" text-anchor="start" >(async submit and complete).</text>
+<circle cx="49" cy="309" r="6" fill="#22D3FF"/>
+<text x="70.0" y="318.0" font-size="26" fill="#C7D5F0" text-anchor="start" >The Intel DMA engine</text>
+<text x="70.0" y="354.0" font-size="26" fill="#C7D5F0" text-anchor="start" >accelerates the memory copy.</text>
+<rect x="40" y="416" width="500" height="484" rx="16" fill="#0A1A33" fill-opacity="0.9" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/>
+<text x="290.0" y="466.0" font-size="27" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Speedup: CPU vs DSA</text>
+<text x="290.0" y="500.0" font-size="23" fill="#8E9BC4" text-anchor="middle" >1080p streams that keep 60 fps</text>
+<line x1="140" y1="748.0" x2="516" y2="748.0" stroke="#2E5297" stroke-opacity="0.8" stroke-width="1"/>
+<line x1="140" y1="700.0" x2="516" y2="700.0" stroke="#2E5297" stroke-opacity="0.8" stroke-width="1"/>
+<line x1="140" y1="652.0" x2="516" y2="652.0" stroke="#2E5297" stroke-opacity="0.8" stroke-width="1"/>
+<line x1="140" y1="604.0" x2="516" y2="604.0" stroke="#2E5297" stroke-opacity="0.8" stroke-width="1"/>
+<line x1="140" y1="556.0" x2="516" y2="556.0" stroke="#2E5297" stroke-opacity="0.8" stroke-width="1"/>
+<text x="128.0" y="804.0" font-size="23" fill="#8E9BC4" text-anchor="end" >0</text>
+<text x="128.0" y="756.0" font-size="23" fill="#8E9BC4" text-anchor="end" >0.5</text>
+<text x="128.0" y="708.0" font-size="23" fill="#8E9BC4" text-anchor="end" >1</text>
+<text x="128.0" y="660.0" font-size="23" fill="#8E9BC4" text-anchor="end" >1.5</text>
+<text x="128.0" y="612.0" font-size="23" fill="#8E9BC4" text-anchor="end" >2</text>
+<text x="128.0" y="564.0" font-size="23" fill="#8E9BC4" text-anchor="end" >2.5</text>
+<text x="70.0" y="676.0" font-size="23" fill="#C7D5F0" text-anchor="middle" font-weight="700" transform="rotate(-90 70 676.0)">Speedup</text>
+<path d="M219.5,796 V704.0 Q219.5,700.0 223.5,700.0 H259.5 Q263.5,700.0 263.5,704.0 V796 Z" fill="#22D3FF"><title>CPU: 1</title></path>
+<rect x="228.3" y="662.0" width="26.5" height="30" fill="#0A1A33"/>
+<text x="241.5" y="686.0" font-size="26" fill="#FFFFFF" text-anchor="middle" font-weight="700" >1</text>
+<text x="241.5" y="832.0" font-size="24" fill="#FFFFFF" text-anchor="middle" font-weight="700" >CPU</text>
+<path d="M392.5,796 V584.0 Q392.5,580.0 396.5,580.0 H432.5 Q436.5,580.0 436.5,584.0 V796 Z" fill="#22D3FF"><title>DSA: 2.25</title></path>
+<rect x="383.2" y="542.0" width="62.6" height="30" fill="#0A1A33"/>
+<text x="414.5" y="566.0" font-size="26" fill="#FFFFFF" text-anchor="middle" font-weight="700" >2.25</text>
+<text x="414.5" y="832.0" font-size="24" fill="#FFFFFF" text-anchor="middle" font-weight="700" >DSA</text>
+<line x1="140" y1="796" x2="516" y2="796" stroke="#C7D5F0" stroke-width="2"/>
+<text x="290.0" y="872.0" font-size="23" fill="#C7D5F0" text-anchor="middle" font-weight="700" >ISO core (2 cores)</text>
+<polyline points="259.5,656.0 378.5,596.0" fill="none" stroke="#22D3FF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowCyan)"/>
+<rect x="142" y="558.0" width="137.4" height="66" fill="#0A1A33"/>
+<text x="148.0" y="586.0" font-size="24" fill="#FFFFFF" text-anchor="start" font-weight="700" >2.25x more</text>
+<text x="148.0" y="616.0" font-size="24" fill="#FFFFFF" text-anchor="start" font-weight="700" >streams</text>
 </g>
 </svg>
