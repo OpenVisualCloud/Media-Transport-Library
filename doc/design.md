@@ -345,7 +345,51 @@ In contrast, `mtl_ptp_read_time` returns the cached software time, avoiding hard
 Some setups may utilize external tools, such as `ptp4l`, for synchronization with a grandmaster clock. MTL provides an option `ptp_get_time_fn` within `struct mtl_init_params`, allowing applications to customize the PTP time source. In this mode, whenever MTL requires a PTP time, it will invoke this function to acquire the actual PTP time.
 Consequently, it is the application's responsibility to retrieve the time from the PTP client configuration.
 
-#### 5.4.3. 37 seconds offset between UTC and TAI time
+#### 5.4.3. PTP time of the host PF in a VM
+
+In a VM whose NIC gives no PTP timestamps, a process on the host can run PTP on the
+PF and write the time into the shared memory of an ivshmem-plain device of the VM
+(QEMU `-device ivshmem-plain`, PCI `1af4:1110`). With `MTL_FLAG_PTP_SHARED_MEMORY`, MTL takes the
+PTP time from that page and sends no PTP message. MTL finds the device through the
+`resource2` file of sysfs on Linux, and through NetUIO on Windows
+(`install_drivers.ps1 -Ivshmem` binds it). `mtl_init` fails if no ivshmem device holds a
+valid page, or if `MTL_FLAG_PTP_ENABLE`, `MTL_FLAG_PTP_SOURCE_TSC` or `ptp_get_time_fn` is
+also set. PTP pacing fails with it, as it needs one of these. TSN pacing
+(`ST21_TX_PACING_WAY_TSN`) fails with it, because nothing syncs the PHC of the port, and
+the NIC compares the launch time with that PHC.
+
+`tools/ptp_shared_memory_pub` is such a host process for Proxmox VMs. The page is at offset 0 of
+BAR 2, 96 bytes, little endian:
+
+| Offset | Type | Field | Use |
+| --- | --- | --- | --- |
+| 0 | u64 | `magic` | `0x31305054504c544d`, "MTLPTP01" |
+| 8 | u32 | `version` | 1 |
+| 12 | u32 | `seq` | The writer makes it odd, writes the other fields, then makes it even |
+| 16 | u64 | `guest_tsc` | The guest TSC at `ptp_ns` |
+| 24 | u64 | `ptp_ns` | The PTP time (TAI) of the host PHC at `guest_tsc` |
+| 32 | f64 | `ns_per_tsc` | Nanoseconds for each guest TSC tick, more than 0 and less than 10 |
+| 40 | s64 | `gm_offset_ns` | The last offset of the host PHC to the grandmaster |
+| 48 | s64 | `path_delay_ns` | The last mean path delay to the grandmaster |
+| 56 | u64 | `host_mono_ns` | The host `CLOCK_MONOTONIC` at the write; MTL does not read it |
+| 64 | u64 | `phc_resid_ns` | The residual of the fit of the guest TSC to the host PHC |
+| 72 | u8[8] | `gm_id` | The clock identity of the grandmaster |
+| 80 | u8 | `domain` | The PTP domain |
+| 81 | u8 | `locked` | 1 when the host servo is locked |
+| 82 | s16 | `utc_offset` | The UTC offset of the grandmaster, in seconds |
+| 84 | u32 | `vmid` | The VM that the host writes for; MTL does not read it |
+| 88 | s64 | `tsc_offset` | The guest TSC minus the host TSC; MTL does not read it |
+
+MTL gives `ptp_ns + (TSC - guest_tsc) * ns_per_tsc`. Each thread keeps `guest_tsc`,
+`ptp_ns` and `ns_per_tsc` of the page as its own anchor, and reads the page again each
+5 ms, so a time read touches no cache line that the host writes. A new anchor up to
+10 us behind the last time of the thread gives the last time again; a larger step goes
+through. When the page cannot be read (a bad header, or `seq` odd for too long), the
+thread keeps its anchor, or takes the last good page. The stat dump counts these
+refreshes, and clears the locked state when the sample is older than 1 s: write the
+page at least each 100 ms.
+
+#### 5.4.4. 37 seconds offset between UTC and TAI time
 
 There's actually a difference of 37 seconds between Coordinated Universal Time (UTC) and International Atomic Time (TAI). This discrepancy is due to the number of leap seconds that have been added to UTC to keep it synchronized with Earth's rotation, which is gradually slowing down.
 
