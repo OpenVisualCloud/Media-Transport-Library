@@ -1111,6 +1111,41 @@ static int parse_anc_fast_metadata(json_object* anc_obj, bool tx, bool* fast_met
   return ST_JSON_SUCCESS;
 }
 
+/* sparse fast metadata of st40p: a data item each fastmetadata_frame_every frames and,
+ * TX only, fastmetadata_keep_alive (ST40P_TX_FLAG_FMD_KEEP_ALIVE) between them */
+static int parse_st40p_fmd_sparse(json_object* st40p_obj, bool tx,
+                                  st_json_st40p_info_t* info) {
+  json_object* keep_alive =
+      st_json_object_object_get(st40p_obj, "fastmetadata_keep_alive");
+  json_object* every = st_json_object_object_get(st40p_obj, "fastmetadata_frame_every");
+
+  info->fmd_frame_every = 1;
+  if ((keep_alive || every) && !info->fast_metadata) {
+    err("%s, fastmetadata_keep_alive and fastmetadata_frame_every need fast_metadata\n",
+        __func__);
+    return -ST_JSON_NOT_VALID;
+  }
+  if (keep_alive && tx) {
+    if (json_object_get_type(keep_alive) != json_type_boolean) {
+      err("%s, fastmetadata_keep_alive %s is not a json boolean\n", __func__,
+          json_object_to_json_string(keep_alive));
+      return -ST_JSON_NOT_VALID;
+    }
+    info->fmd_keep_alive = json_object_get_boolean(keep_alive);
+  }
+  if (every) {
+    int n = json_object_get_int(every);
+    if (json_object_get_type(every) != json_type_int || n < 1 ||
+        n > ST_APP_FMD_FRAME_EVERY_MAX) {
+      err("%s, invalid fastmetadata_frame_every %s, use 1 to %d\n", __func__,
+          json_object_get_string(every), ST_APP_FMD_FRAME_EVERY_MAX);
+      return -ST_JSON_NOT_VALID;
+    }
+    info->fmd_frame_every = n;
+  }
+  return ST_JSON_SUCCESS;
+}
+
 static uint8_t anc_default_payload_type(bool fast_metadata) {
   return fast_metadata ? ST_APP_PAYLOAD_TYPE_FASTMETADATA : ST_APP_PAYLOAD_TYPE_ANCILLARY;
 }
@@ -1161,6 +1196,8 @@ static int st_json_parse_tx_st40p(int idx, json_object* st40p_obj,
   ret = parse_anc_fast_metadata(st40p_obj, true, &st40p->info.fast_metadata,
                                 &st40p->info.fmd_dit, &st40p->info.fmd_k_bit);
   if (ret < 0) return ret;
+  ret = parse_st40p_fmd_sparse(st40p_obj, true, &st40p->info);
+  if (ret < 0) return ret;
 
   ret = parse_base_payload_type(st40p_obj, &st40p->base);
   if (ret < 0) {
@@ -1205,6 +1242,8 @@ static int st_json_parse_rx_st40p(int idx, json_object* st40p_obj,
 
   ret = parse_anc_fast_metadata(st40p_obj, false, &st40p->info.fast_metadata,
                                 &st40p->info.fmd_dit, &st40p->info.fmd_k_bit);
+  if (ret < 0) return ret;
+  ret = parse_st40p_fmd_sparse(st40p_obj, false, &st40p->info);
   if (ret < 0) return ret;
 
   ret = parse_base_payload_type(st40p_obj, &st40p->base);

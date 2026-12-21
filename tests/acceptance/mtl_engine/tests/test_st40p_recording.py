@@ -62,6 +62,11 @@ def test_st40p_pass(src_size, fast_metadata, expected):
     assert st40p_pass(src_size, fast_metadata) == expected
 
 
+def test_st40p_pass_of_larger_data_items():
+    # The 1436 + 1028 bytes of test_fast_metadata_long_items: 2 items, no padding.
+    assert st40p_pass(2464, True, item_bytes=1436) == (2464, 2)
+
+
 @pytest.mark.parametrize(
     "recording",
     [PASS * 3, PASS * 3 + PASS[:5000], PASS * 2 + SRC],

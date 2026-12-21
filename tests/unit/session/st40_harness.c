@@ -41,6 +41,7 @@ struct ut_test_ctx {
 
 /* pull in the header after the struct definition so types resolve */
 #include "session/st40_harness.h"
+#include "st41_fmd_patterns.h"
 
 /* ── globals ──────────────────────────────────────────────────────────── */
 
@@ -330,6 +331,29 @@ int ut40_feed_rtp_bytes_udp_len(ut_test_ctx* ctx, const uint8_t* rtp, uint16_t l
   return ut40_feed_rtp_bytes_full(ctx, rtp, len, 0, udp_payload_len, port);
 }
 
+int ut40_feed_rtp_bytes_guarded(ut_test_ctx* ctx, const uint8_t* rtp, uint16_t len,
+                                enum mtl_session_port port) {
+  uint8_t frame[2048];
+  size_t size = sizeof(struct mt_udp_hdr) + len;
+  if (size > sizeof(frame)) return -ENOSPC;
+
+  struct mt_udp_hdr* hdr = (struct mt_udp_hdr*)frame;
+  memset(hdr, 0, sizeof(*hdr));
+  hdr->udp.dgram_len = htons(sizeof(hdr->udp) + len);
+  memcpy(&hdr[1], rtp, len);
+  uint8_t* data = ut_guarded_copy(frame, size);
+  struct rte_mbuf m;
+  memset(&m, 0, sizeof(m));
+  m.buf_addr = data;
+  m.data_len = size;
+  m.pkt_len = size;
+  m.nb_segs = 1;
+
+  int rc = rx_ancillary_session_handle_pkt(&ctx->impl, &ctx->session, &m, port);
+  ut_guarded_free(data, size);
+  return rc;
+}
+
 int ut40_ring_dequeue_rtp(ut_test_ctx* ctx, uint8_t* out, uint16_t cap) {
   struct st_rx_ancillary_session_handle_impl handle = {.type = MT_HANDLE_RX_ANC,
                                                        .impl = &ctx->session};
@@ -497,7 +521,7 @@ struct ut40_captured_frame {
   /* deep copy of meta[] so caller can release the slot before inspecting */
   struct st40_meta meta[UT40_CAPTURE_META_PER_FRAME];
   /* deep copy of udw payload bytes (capped) */
-  uint8_t udw_copy[1024];
+  uint8_t udw_copy[ST41_FMD_CONTENT_MAX];
   uint32_t udw_copy_len;
 };
 

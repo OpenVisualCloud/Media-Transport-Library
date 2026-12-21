@@ -31,6 +31,7 @@ from mtl_engine.config.mappings import (
 )
 from mtl_engine.const import FFMPEG_EXE, RXTXAPP_EXE
 from mtl_engine.integrity import (
+    FMD_ITEM_BYTES,
     min_expected_frames,
     st40p_frame_info_path,
     st40p_recording_errors,
@@ -593,6 +594,12 @@ class FFmpeg(Application):
         p = self.params
         session = f"-udp_port {p['port']} -payload_type {p['payload_type']}"
         if p["fast_metadata"]:
+            self._refuse_sparse_fast_metadata()
+            if p["fastmetadata_item_bytes"] != FMD_ITEM_BYTES:
+                raise ValueError(
+                    f"FFmpeg st40p TX sends {FMD_ITEM_BYTES}-byte data items, "
+                    f"not {p['fastmetadata_item_bytes']}"
+                )
             tx_ids = (
                 f"-fast_metadata 1 -fmd_dit {p['fastmetadata_data_item_type']} "
                 f"-fmd_k_bit {p['fastmetadata_k_bit']}"

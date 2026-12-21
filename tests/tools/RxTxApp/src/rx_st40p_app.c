@@ -182,10 +182,19 @@ static int app_rx_st40p_init(struct st_app_context* ctx, st_json_st40p_session_t
   st_pthread_mutex_init(&s->st40p_wake_mutex, NULL);
   st_pthread_cond_init(&s->st40p_wake_cond, NULL);
   s->st40p_fmd = st40p && st40p->info.fast_metadata;
+  s->st40p_fmd_gap_limit_ns = ST_APP_FMD_MAX_GAP_NS;
   if (s->st40p_fmd) {
     ops.flags |= ST40P_RX_FLAG_FAST_METADATA;
     s->st40p_fmd_dit = st40p->info.fmd_dit;
     s->st40p_fmd_k_bit = st40p->info.fmd_k_bit;
+    /* fastmetadata_frame_every: one data item each N frames, so a rate N times lower
+     * and a gap of N frames, with the 500 ms of ST 2110-41 on top of the last one */
+    int every = st40p->info.fmd_frame_every;
+    if (every > 1) {
+      s->st40p_fmd_gap_limit_ns +=
+          (uint64_t)((double)(every - 1) * NS_PER_S / s->expect_fps);
+      s->expect_fps /= every;
+    }
     if (!st40p->info.st40p_url[0])
       info(
           "%s(%d), no st40p_url, the payload is not verified, only DIT, K-bit and "
@@ -236,7 +245,7 @@ static int app_rx_st40p_result(struct st_app_rx_st40p_session* s) {
         ST_MAX(s->st40p_fmd_max_gap_ns, cur_time_ns - s->st40p_fmd_last_rx_time);
     /* every item must arrive, in order: a loss or a reorder fails the session */
     ok = ok && !s->stat_frame_invalid && !s->stat_frame_seq_discont &&
-         !s->stat_seq_lost_total && s->st40p_fmd_max_gap_ns <= ST_APP_FMD_MAX_GAP_NS;
+         !s->stat_seq_lost_total && s->st40p_fmd_max_gap_ns <= s->st40p_fmd_gap_limit_ns;
     (void)snprintf(fmd, sizeof(fmd), ", %d invalid, max gap %.3f ms",
                    s->stat_frame_invalid, (double)s->st40p_fmd_max_gap_ns / NS_PER_MS);
   }

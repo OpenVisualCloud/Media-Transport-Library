@@ -45,16 +45,16 @@ Each directory holds the harnesses and the cases of one part of `lib/src/`. The 
 | `cni/` | `mt_cni.c`, `mt_dhcp.c`: the bounds of the CNI RX dispatch of control frames | 7 | 34 |
 | `ptp/` | `mt_ptp.c`: the servo, the delta adjustment, user sync, the delta calculation, T3, the parse bounds | 9 | 39 |
 | `sch/` | `mt_sch.c`: the scheduler API, the memory policy, the loop average, the file lock, the lcore allocation (also in shared memory), the quiescent state | 9 | 21 |
-| `session/` | The cases of more than one media type: the same `USER_TIMESTAMP` on ST 2110-20, -30 and -40 TX, the IP rules of a redundant RX session | 2 | 27 |
+| `session/` | The cases of more than one media type: the same `USER_TIMESTAMP` on ST 2110-20, -30, -40 and -41 TX, the IP rules of a redundant RX session | 2 | 27 |
 | `session/st20/` | ST 2110-20 and ST 2110-22 RX: slots, redundancy, bitmap, header validation, reorder, stats, the timing parser (`tp_*`), pcap dump, DMA offload, the external frame API, the session lock, header split | 59 | 342 |
 | `session/st20_tx/` | ST 2110-20 TX and the video transmitter: epoch, pacing, RL pacing (`rl_*`), TSC and PTP pacing (`trs_*`), frame completion, the destination update, the rate limit lookup, zero copy, packet builders, link down, the RTP timestamp, stats | 123 | 1372 |
 | `session/st30/` | ST 2110-30 RX: redundancy, timestamps, header validation, stats, reorder, corruption, bitmap bounds | 10 | 78 |
 | `session/st30_tx/` | ST 2110-30 TX: pacing, the RL pads and profiling, link down, the redundant allocation | 10 | 83 |
-| `session/st40/` | ST 2110-40 RX: redundancy, timestamps, the F bits, the marker, frame assembly, the RFC 8331 codec, fast metadata. Also the TX parity check | 18 | 168 |
-| `session/st40_tx/` | ST 2110-40 TX: pacing, the packet builders (also in the fast metadata mode), the redundant allocation | 17 | 149 |
+| `session/st40/` | ST 2110-40 RX: redundancy, timestamps, the F bits, the marker, frame assembly, the RFC 8331 codec, fast metadata and its [bit patterns](#shared-helpers). Also the TX parity check | 20 | 269 |
+| `session/st40_tx/` | ST 2110-40 TX: pacing, the packet builders (also in the fast metadata mode, with its [bit patterns](#shared-helpers)), the redundant allocation | 27 | 227 |
 | `session/rtcp/` | `mt_rtcp.c`: the NACK parse bounds, a NACK attack, the copy pool, the buffer reset | 5 | 41 |
-| `pipeline/` | `st20p`, `st22p`, `st30p` and `st40p`, RX and TX: blocking get, concurrency, packet convert, external frame release, callbacks, the plugin session of `st_plugin.c` | 58 | 295 |
-| Total | | 398 | 3078 |
+| `pipeline/` | `st20p`, `st22p`, `st30p` and `st40p`, RX and TX: blocking get, concurrency, packet convert, external frame release, callbacks, the plugin session of `st_plugin.c` | 62 | 316 |
+| Total | | 414 | 3278 |
 
 `FfmpegPluginUnitTest` has 54 cases in one suite, `FfmpegMtlCommonTest`, at the time of writing. They test the device and session options, the port and IP checks, the pacing and quality maps, the software clock, and the shared MTL handle of the devices.
 
@@ -110,6 +110,8 @@ For ASan over the library code, use the [integration tests](integration.md). [Ad
 | `ut_fault.h`, `ut_fault.c` | Fault injection for the attach tests: when armed, the N-th call that can fail at a seam fails. It also counts each resource that a seam gives or takes back |
 | `ut_tx_ring.h`, `ut_tx_ring.c` | A model of the TX ring of the DPDK Intel drivers, ported from DPDK 26.07 |
 | `ut_known_bug.h` | `UT_KNOWN_BUG(reason)`: see [Add a test](#add-a-test) |
+
+`tests/common/st41_fmd_patterns.h` holds one table of ST 2110-41 fast metadata payloads, with the first header word of each written by hand. The `St41/` cases of `session/st40/` and `session/st40_tx/` send each pattern that applies through the TX or the RX session, as one named case.
 
 The cases of one media type share a fixture: `session/st20/st20_rx_test_base.h`, `session/st30/st30_rx_test_base.h` and `session/st40/st40_rx_test_base.h`. Each feature file derives a thin subclass, for example `class St20RxSlotTest : public St20RxBaseTest {};`. So `--gtest_filter='St20RxSlotTest.*'` selects only the cases of that feature.
 

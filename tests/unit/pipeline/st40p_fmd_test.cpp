@@ -18,10 +18,10 @@
 #include "pipeline/st40p_tx_harness.h"
 #include "session/st40_harness.h"
 #include "session/st40_tx_harness.h"
+#include "st41_fmd_patterns.h"
 
 namespace {
 constexpr uint32_t kDit = 0x2a5a5a;
-constexpr uint32_t kMaxDataItem = 1436; /* the largest frame level data item */
 
 void append_be32(std::vector<uint8_t>& pkt, uint32_t word) {
   for (int shift = 24; shift >= 0; shift -= 8)
@@ -38,7 +38,7 @@ std::vector<uint8_t> zero_item_packet(uint16_t seq, uint32_t ts) {
 }
 
 void append_item(std::vector<uint8_t>& pkt, uint32_t dit, uint8_t k, uint32_t words) {
-  append_be32(pkt, (dit << 10) | (static_cast<uint32_t>(k) << 9) | words);
+  append_be32(pkt, st41_fmd_header_word(dit, k, words));
   for (uint32_t i = 0; i < words; i++) append_be32(pkt, 0xc0c1c2c3 + i);
 }
 }  // namespace
@@ -425,7 +425,7 @@ TEST_F(St40PipelineFmdTxTest, PutFrameRejectsItemPastMaxDataItem) {
   struct st40_frame_info* f = ut40p_tx_get_frame(ctx_);
   ASSERT_NE(f, nullptr);
   ut40p_tx_set_max_udw_buff_size(ctx_, 2048);
-  f->udw_buffer_fill = kMaxDataItem + 1;
+  f->udw_buffer_fill = ST41_FMD_CONTENT_MAX + 1;
 
   EXPECT_LT(ut40p_tx_put_frame(ctx_, f), 0);
 }
@@ -510,7 +510,7 @@ TEST_F(St40PipelineFmdTxSessionTest, OversizedItemIsNotReportedSent) {
   struct st40_frame_info* f = ut40p_tx_get_frame(p_);
   ASSERT_NE(f, nullptr);
   ut40p_tx_set_max_udw_buff_size(p_, 2048);
-  f->udw_buffer_fill = kMaxDataItem + 1;
+  f->udw_buffer_fill = ST41_FMD_CONTENT_MAX + 1;
   (void)ut40p_tx_put_frame(p_, f); /* rejected up front, or aborted by the transport */
 
   step_frame();

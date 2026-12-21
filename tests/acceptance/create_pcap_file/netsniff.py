@@ -146,6 +146,8 @@ class NetsniffRecorder:
         self.capture_filter = capture_filter
         self.packets_capture = packets_capture
         self.capture_time = capture_time
+        # The time on the clock of the packet times when a timed capture stopped.
+        self.end_ns = None
         self._promisc_was_off = False
         self._drop_rules = False
         self._clsact_added = False
@@ -276,6 +278,24 @@ class NetsniffRecorder:
                 self._restore_promisc()
                 return False
 
+    def _clock_ns(self):
+        """The time of the PHC of the interface, which stamps each packet, or
+        None when it cannot be read."""
+        try:
+            res = self.host.connection.execute_command(
+                f"sudo phc_ctl {self.interface} get 2>&1",
+                shell=True,
+                expected_return_codes=None,
+            )
+        except Exception as e:
+            logger.warning("phc_ctl get of %s failed: %s", self.interface, e)
+            return None
+        m = re.search(r"clock time is (\d+)\.(\d{9})", res.stdout or "")
+        if not m:
+            logger.warning("phc_ctl get of %s: %s", self.interface, res.stdout)
+            return None
+        return int(m.group(1)) * 1_000_000_000 + int(m.group(2))
+
     def capture(self, capture_time=None):
         """
         Starts netsniff-ng, captures packets count set in packets_capture or capture_time in seconds, then stops.
@@ -289,8 +309,11 @@ class NetsniffRecorder:
                 logger.info(
                     f"Capturing traffic for {effective_capture_time} seconds..."
                 )
-                sleep(effective_capture_time or 0)
-                self.stop()
+                try:
+                    sleep(effective_capture_time or 0)
+                    self.end_ns = self._clock_ns()
+                finally:
+                    self.stop()
                 logger.info("Capture complete.")
             else:
                 try:

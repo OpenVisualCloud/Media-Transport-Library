@@ -19,6 +19,12 @@ from .pcap_compliance import CAPTURE_SETTLE_TIME, NO_COMPLIANCE, CaptureIntent
 
 # Seconds a wall-clock run waits for a bounded spec after it stops the others.
 BOUNDED_WALL_CLOCK_WAIT_S = 60
+# Seconds of a fast metadata capture: the capture of a case (ST 2110-41 §7
+# averages Rnominal over 10 s, and the stream starts a little after the
+# capture), the shortest one, and its end before the run.
+FMD_CAPTURE_TIME = 13
+FMD_MIN_CAPTURE_TIME = 10
+FMD_CAPTURE_MARGIN = 5
 
 logger = logging.getLogger(__name__)
 
@@ -300,10 +306,21 @@ class Application(ABC):
         # Only an st30p session's params describe its audio: every other session
         # still carries the UNIVERSAL_PARAMS audio defaults.
         audio = self.params if self.params.get("session_type") == "st30p" else {}
+        settle_time = self.params.get("capture_settle_time", CAPTURE_SETTLE_TIME)
+        capture_time = self.params.get("test_time", 30)
+        fast_metadata_streams = self._fast_metadata_streams()
+        if fast_metadata_streams:
+            # K1 counts the tail gap to the stop of the capture, so the capture
+            # ends while TX still sends, before the run ends, but holds the
+            # 10 s that the packet rate of ST 2110-41 §7 needs.
+            capture_time = max(
+                FMD_MIN_CAPTURE_TIME,
+                capture_time - settle_time - self._fmd_capture_margin(),
+            )
         return CaptureIntent(
             dst_ips=self._resolve_capture_dst_ips(),
-            capture_time=self.params.get("test_time", 30),
-            settle_time=self.params.get("capture_settle_time", CAPTURE_SETTLE_TIME),
+            capture_time=capture_time,
+            settle_time=settle_time,
             ptp_wait=ptp_wait,
             packing=self.params.get("packing"),
             pacing=self.params.get("pacing"),
@@ -315,7 +332,60 @@ class Application(ABC):
             audio_channels=audio.get("audio_channels"),
             audio_sampling=audio.get("audio_sampling"),
             audio_ptime=audio.get("audio_ptime"),
+            fast_metadata_streams=fast_metadata_streams,
         )
+
+    def _fmd_capture_margin(self) -> int:
+        """Seconds from the end of a fast metadata capture to the end of the run."""
+        return FMD_CAPTURE_MARGIN
+
+    def fmd_test_time(
+        self,
+        test_time: int,
+        compliance=NO_COMPLIANCE,
+        settle_time: int = CAPTURE_SETTLE_TIME,
+    ) -> int:
+        """The test_time of a fast metadata run: with a capture, *settle_time*
+        (the capture_settle_time of the run), FMD_CAPTURE_TIME and the margin."""
+        if not compliance.enabled:
+            return test_time
+        margin = self._fmd_capture_margin()
+        return max(test_time, settle_time + FMD_CAPTURE_TIME + margin)
+
+    def create_fast_metadata_command(
+        self, test_time: int, compliance=NO_COMPLIANCE, **params
+    ) -> int:
+        """create_command() of one st40p fast metadata session, multicast at
+        p59 with payload type 115 unless *params* set them. Returns the
+        test_time of the run: give it to execute_test()."""
+        settle_time = params.get("capture_settle_time", CAPTURE_SETTLE_TIME)
+        test_time = self.fmd_test_time(test_time, compliance, settle_time)
+        params.setdefault("test_mode", "multicast")
+        params.setdefault("framerate", "p59")
+        params.setdefault("payload_type", 115)
+        self.create_command(
+            session_type="st40p", fast_metadata=True, test_time=test_time, **params
+        )
+        return test_time
+
+    def _refuse_sparse_fast_metadata(self) -> None:
+        """Only RxTxApp sends sparse fast metadata and fast metadata keep-alives."""
+        p = self.params
+        if p.get("fastmetadata_frame_every", 1) != 1 or p.get(
+            "fastmetadata_keep_alive"
+        ):
+            raise ValueError(
+                "fastmetadata_frame_every and fastmetadata_keep_alive are RxTxApp only"
+            )
+
+    def _fast_metadata_streams(self) -> tuple[str, ...]:
+        """ "IP:PORT" of each ST 2110-41 stream that the run sends."""
+        if self.params.get("session_type") != "st40p" or not self.params.get(
+            "fast_metadata"
+        ):
+            return ()
+        port = self.params["port"]
+        return tuple(f"{ip}:{port}" for ip in self._resolve_capture_dst_ips())
 
     def _expected_video_streams(self) -> int:
         """Return the number of configured ST20 video streams."""
@@ -963,13 +1033,16 @@ class Application(ABC):
         Two waiting strategies, picked by the caller:
 
         * ``wall_clock_seconds`` set: the orchestrator sleeps that long, then
-          tears every spec down (used by FFmpeg whose RX/TX streams never
-          self-terminate).
-        * ``proc_wait_timeout`` set: each ``bounded=True`` spec is awaited
-          with that timeout (used by RxTxApp/Gstreamer whose commands carry
-          their own ``timeout N`` shell wrapper).
+          stops each unbounded spec (FFmpeg and GStreamer, whose RX and TX
+          streams do not end by themselves). A ``bounded=True`` spec of such a
+          run ends by itself after that stop, as the GStreamer fast metadata
+          TX with its finite source: it is awaited for ``proc_wait_timeout``,
+          else BOUNDED_WALL_CLOCK_WAIT_S, and never signalled before.
+        * ``proc_wait_timeout`` set and no wall clock: each ``bounded=True``
+          spec is awaited with that timeout (RxTxApp, whose command carries
+          its own ``timeout N`` shell wrapper).
 
-        For each spec, ``cmd`` must already be timeout-wrapped if ``bounded``.
+        A ``bounded`` spec ends by itself: by its timeout wrapper or its source.
         Stdout is read inside ``finally`` and assigned to ``spec.captured_output``;
         the live process handle is left on ``spec.proc``.
 

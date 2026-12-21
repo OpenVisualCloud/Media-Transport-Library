@@ -27,7 +27,9 @@ This is true only while the build sets no `-fvisibility=hidden`, `-Bsymbolic` or
 
 ## The corpus
 
-The tree has no seed corpus. Each target starts from the inputs in its corpus directory, `fuzz-corpus/<target>/`. libFuzzer adds each input that reaches new code.
+Each target starts from the inputs in its corpus directory, `fuzz-corpus/<target>/`. libFuzzer adds each input that reaches new code.
+The tree has one seed writer: before the targets run, `fuzz.sh run` runs `st41_fmd_seeds`, which writes each ST 2110-41 pattern of `tests/common/st41_fmd_patterns.h` that a header can hold into `fuzz-corpus/st40_rx_rtp_fuzz/`.
+Each seed has a multicast destination MAC, so `st40_rx_rtp_fuzz` takes its FRAME_LEVEL fast metadata path.
 
 In CI, the Actions cache keeps `fuzz-corpus/`. Each run restores the newest entry with the key prefix `fuzz-corpus-`. Only a passed run on `main` saves the corpus, with the key `fuzz-corpus-<run id>`. A pull request reads the corpus of `main`, but does not save its own. So its entries do not push the corpus of `main` out of the 10 GB cache of the repository.
 
@@ -43,4 +45,4 @@ In CI, the Actions cache keeps `fuzz-corpus/`. Each run restores the newest entr
 8. Add `['<name>_fuzz', '<area>/<name>_fuzz.c']` to `fuzz_targets` in `tests/fuzz/meson.build`. Keep this form: `test_fuzzing.py` reads the list with a regular expression.
 9. Build the targets and run the new one for 60 s, as [Fuzz tests: build and run](../development/fuzz_quickstart.md) shows.
 
-The `fuzz_tests` filter of `.github/path_filters.yml` has `lib/`, `include/` and `tests/fuzz/`. So a pull request that adds a target runs the fuzz job.
+The `fuzz_tests` filter of `.github/path_filters.yml` has `lib/`, `include/`, `tests/fuzz/` and `tests/common/`. So a pull request that adds a target runs the fuzz job.
