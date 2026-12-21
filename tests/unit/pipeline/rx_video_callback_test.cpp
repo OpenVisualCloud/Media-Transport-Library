@@ -91,6 +91,7 @@ TEST_F(St20pRxVideoCallbackTest, FreeOnItsSchedulerKeepsThePipelineAndItsTranspo
     ASSERT_EQ(-EBUSY,
               ut20_cb_run_in_poll(transport_, poll, St20pFree, ut20p_handle(ctx_)));
     EXPECT_FALSE(ut20p_destroying(ctx_));
+    EXPECT_EQ(0u, ut20p_refs(ctx_)); /* the ref of its check */
     EXPECT_FALSE(ut20_cb_took_effect(transport_, UT20_CB_FREE));
   }
   ASSERT_EQ(0, ut20p_inject_frame(ctx_, ST_FRAME_STATUS_COMPLETE, 1));
@@ -103,6 +104,7 @@ TEST_F(St22pRxVideoCallbackTest, FreeOnItsSchedulerKeepsThePipelineAndItsTranspo
     ASSERT_EQ(-EBUSY,
               ut20_cb_run_in_poll(transport_, poll, St22pFree, ut22p_handle(ctx_)));
     EXPECT_FALSE(ut22p_destroying(ctx_));
+    EXPECT_EQ(0u, ut22p_refs(ctx_)); /* the ref of its check */
     EXPECT_FALSE(ut20_cb_took_effect(transport_, UT20_CB_ST22_FREE));
   }
   ASSERT_EQ(0, ut22p_inject_frame(ctx_, ST_FRAME_STATUS_COMPLETE, 1));

@@ -110,6 +110,8 @@ st22p_rx_handle ut22p_handle(ut22p_ctx* ctx);
 void ut22p_force_destroying(ut22p_ctx* ctx);
 /** Whether a *_free() began to destroy ctx. */
 bool ut22p_destroying(const ut22p_ctx* ctx);
+/** The public-API refs ctx holds. */
+uint32_t ut22p_refs(const ut22p_ctx* ctx);
 /** Point the pipeline at transport instead of its stub. */
 void ut22p_set_transport(ut22p_ctx* ctx, st22_rx_handle transport);
 
