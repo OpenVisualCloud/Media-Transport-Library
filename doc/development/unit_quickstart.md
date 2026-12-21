@@ -48,6 +48,15 @@ script/mtl_build_ffmpeg_plugin.sh unit
 
 This removes and builds `script/build/ffmpeg_plugin_unit/` from `ecosystem/ffmpeg_plugin/tests`, and runs `FfmpegPluginUnitTest`. It needs a C and a C++ compiler, meson, ninja and GoogleTest. It does not need MTL or FFmpeg installed: `ecosystem/ffmpeg_plugin/tests/mtl/meson.build` copies the MTL headers of the checkout, and `mtl_common_harness.c` gives the stubs.
 
+## RxTxAppUnitTest
+
+```bash
+task ci:rxtxapp-unit
+```
+
+This installs the `libmtl` of the checkout into `build_rxtxapp_unit/install`, builds the RxTxApp project of `tests/tools/RxTxApp` in `build_rxtxapp_unit/app` with `-Denable_unit_tests=true`, and runs `build_rxtxapp_unit/app/tests/RxTxAppUnitTest`.
+It needs meson, ninja, GoogleTest and the build dependencies of MTL and of RxTxApp. It needs no NIC and no root: fakes take the place of the session calls of the library.
+
 ## AddressSanitizer
 
 The first two commands make a debug build with `-Denable_asan=true`. When they run `UnitTest`, they preload the ASan runtime, so the instrumented `libmtl.so` does not fault on an interposition at init. The third command does the preload by hand:

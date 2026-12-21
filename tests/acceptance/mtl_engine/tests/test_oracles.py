@@ -451,3 +451,21 @@ def test_ebu_report_survives_a_dropped_connection(monkeypatch):
     report = client.download_report()
 
     assert report and report["analyzed"]
+
+
+def test_text_file_has_the_size_asked_for(tmp_path):
+    import subprocess  # nosec B404 # runs the command of a local fake host, test only
+
+    from mtl_engine.media_creator import create_text_file
+
+    class Conn:
+        def start_process(self, cmd, **_):
+            rc = subprocess.run(cmd, shell=True, check=True).returncode
+            return type("Proc", (), {"wait": lambda *_, **__: None, "return_code": rc})
+
+    path = tmp_path / "fast_metadata.txt"
+    host = type("Host", (), {"connection": Conn()})
+    create_text_file(size_kb=64, output_path=str(path), host=host)
+    # st40p/test_fast_metadata.py fmd_payload adds 3 bytes to these 64 KiB, so
+    # that its last data item is not a whole number of 32-bit words.
+    assert path.stat().st_size == 64 * 1024

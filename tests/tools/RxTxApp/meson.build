@@ -110,11 +110,17 @@ if get_option('enable_asan') == true
   asan_dep = cc.find_library('asan', required : true)
 endif
 
+# asan should be always the first dep
+app_deps = [asan_dep, mtl, libjson_c, libpcap, libsdl2, libsdl2_ttf, libm, libpthread, ws2_32_dep, mman_dep, libopenssl]
+
 # build executable
 executable('RxTxApp', sources,
   c_args : app_c_args,
   link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl, libjson_c, libpcap, libsdl2, libsdl2_ttf, libm, libpthread, ws2_32_dep, mman_dep, libopenssl],
+  dependencies: app_deps,
   install: true,
 )
+
+if get_option('enable_unit_tests')
+  subdir('tests')
+endif
