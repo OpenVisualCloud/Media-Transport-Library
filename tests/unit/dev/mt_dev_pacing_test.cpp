@@ -276,3 +276,56 @@ TEST_F(MtDevPacingTest, ExplicitTsnWithTimesyncKeepsTsn) {
   ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
   EXPECT_EQ(ut_dev_pacing_way(ctx_), ST21_TX_PACING_WAY_TSN);
 }
+
+TEST_F(MtDevPacingTest, PfAutoRlCommitFailureDropsHierarchyAndRestartsPort) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_AUTO);
+  ut_dev_fail_tm_commit(ctx_, -EIO);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  EXPECT_EQ(ut_dev_pacing_way(ctx_), ST21_TX_PACING_WAY_TSC);
+  EXPECT_EQ(ut_dev_tm_node_count(ctx_), 0);
+  EXPECT_EQ(ut_dev_tx_queue_rl_mapping(ctx_, 0), -1);
+  EXPECT_EQ(ut_dev_tx_queue_bps(ctx_, 0), 0u);
+  ASSERT_EQ(ut_dev_event_count(ctx_), 1);
+  EXPECT_EQ(ut_dev_event_at(ctx_, 0), UT_DEV_EVENT_PORT_START);
+}
+
+TEST_F(MtDevPacingTest, PfAutoRlFallbackFailsIfPortRestartFails) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_AUTO);
+  ut_dev_fail_tm_commit(ctx_, -EIO);
+  ut_dev_fail_port_start(ctx_, -EIO);
+  EXPECT_EQ(ut_dev_init_pacing(ctx_), -EIO);
+  EXPECT_EQ(ut_dev_pacing_way(ctx_), ST21_TX_PACING_WAY_TSC);
+  EXPECT_EQ(ut_dev_tm_node_count(ctx_), 0);
+}
+
+/* ice gives a port 8 TX queues per TM queue group node, and the rl tree has one: a commit
+ * leaves the port unable to start queue 8, so rl must not be tried at all. */
+TEST_F(MtDevPacingTest, PfAutoWithMoreThan8TxQueuesSelectsTscWithNoTmCall) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_AUTO);
+  ASSERT_EQ(ut_dev_set_pacing_tx_queues(ctx_, 9), 0);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  EXPECT_EQ(ut_dev_pacing_way(ctx_), ST21_TX_PACING_WAY_TSC);
+  EXPECT_EQ(ut_dev_tm_call_count(ctx_), 0);
+  EXPECT_EQ(ut_dev_event_count(ctx_), 0);
+}
+
+TEST_F(MtDevPacingTest, PfRlWithMoreThan8TxQueuesFailsWithNoTmCall) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(ut_dev_set_pacing_tx_queues(ctx_, 9), 0);
+  EXPECT_EQ(ut_dev_init_pacing(ctx_), -ENOTSUP);
+  EXPECT_EQ(ut_dev_tm_call_count(ctx_), 0);
+}
+
+TEST_F(MtDevPacingTest, PfAutoWith8TxQueuesSelectsRl) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_AUTO);
+  ASSERT_EQ(ut_dev_set_pacing_tx_queues(ctx_, 8), 0);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  EXPECT_EQ(ut_dev_pacing_way(ctx_), ST21_TX_PACING_WAY_RL);
+}
+
+TEST_F(MtDevPacingTest, IavfAutoWithMoreThan8TxQueuesSelectsRl) {
+  ut_dev_set_pacing_port(ctx_, true, ST21_TX_PACING_WAY_AUTO);
+  ASSERT_EQ(ut_dev_set_pacing_tx_queues(ctx_, 9), 0);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  EXPECT_EQ(ut_dev_pacing_way(ctx_), ST21_TX_PACING_WAY_RL);
+}

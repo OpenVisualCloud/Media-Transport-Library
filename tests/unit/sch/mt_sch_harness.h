@@ -95,6 +95,12 @@ size_t ut_sch_lcore_shm_size(void);
  * afterwards, 0 if none. */
 int ut_sch_lcore_shm_init_over_smaller(bool attached, bool clear_on_first, size_t* size);
 
+/* The last mt_sch_put() of a tasklet-thread scheduler that sch_stop() stopped already, as
+ * after mtl_stop(); *warns is how many warnings it logged, ut_sch_first_warn() the first.
+ * Returns 0 on success. */
+int ut_sch_last_put_after_stop(int* warns);
+const char* ut_sch_first_warn(void);
+
 #ifdef __cplusplus
 }
 #endif

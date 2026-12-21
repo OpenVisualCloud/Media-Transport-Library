@@ -1218,6 +1218,9 @@ struct ut_admin_migrate {
   struct ut_txv_sch_load load[3]; /* of schedulers 0..2 after */
 };
 int ut_admin_tx_video_migrate(bool no_free_sch, struct ut_admin_migrate* r);
+/* rx_video_migrate_to() of a session that got a DMA lender after the admin's check:
+ * *stayed tells that it is still on its scheduler; returns the call's result. */
+int ut_admin_rx_migrate_dma_lender(bool* stayed);
 
 /* ── build oracle ──────────────────────────────────────────────────────── */
 /* Runs one frame of the production builder tasklet, tvs_tasklet_handler(), with the
