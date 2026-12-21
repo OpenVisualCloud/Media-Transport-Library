@@ -384,9 +384,10 @@ Two facts make the runtime version work, and neither needs a reboot:
   against a denylisted device ends in `Cannot bind to driver vfio-pci: [Errno
   22]` with `exists in vfio-pci device denylist, driver probing disallowed` in
   `dmesg`. `disable_denylist=1` turns it off, and the parameter is `0444` once
-  the module is loaded — so the job *reloads* the module, which is allowed:
-  nothing holds `vfio_pci` open between jobs, and the ports and channels this
-  step binds are all bound after the reload.
+  the module is loaded — so the job *reloads* the module when no device is
+  bound to `vfio-pci`, and binds the ports and channels after the reload. When
+  a device is bound (a VF of an earlier job), the reload would remove it, so
+  the step stops with an error instead.
 - `idxd` releases a DSA device on request. On the EMR host this was proven on
   (kernel 6.8) `dpdk-devbind.py -b vfio-pci` moved one over with `dmesg` reading
   `device denylist disabled - allowing device 8086:0b25`, and all 17 `Dma` gtest
@@ -411,12 +412,24 @@ a limit of 16 for exactly this reason, and now runs the leg without DMA offload
 instead.
 
 A platform that lists no DMA device at all needs its DSA or CBDMA engines
-enabled in the BIOS first. A host where something else keeps `vfio_pci` loaded,
-so the reload cannot happen, is the one case left for the boot-time version:
+enabled in the BIOS first.
+
+Each runner with DSA gets the boot-time version as a host setup step. Then each
+load of `vfio-pci` has the parameter, the job never has to reload the module,
+and the kernel does not give the DSA devices to `idxd` at boot
+([`dma.md` section 2.4](../features/dma.md#24-intel-dsa-and-the-vfio-pci-denylist)):
 
 ```bash
-echo 'options vfio-pci disable_denylist=1' | sudo tee /etc/modprobe.d/vfio-pci.conf
+sudo tee /etc/modprobe.d/vfio-pci.conf <<'EOF'
+options vfio-pci disable_denylist=1
+blacklist idxd
+EOF
+sudo update-initramfs -u
 ```
+
+Do not load `vfio-pci` again with a plain `modprobe vfio-pci` on a host without
+this file. The reload drops the `disable_denylist=1` of the earlier command-line,
+and each DSA device then stays with no driver.
 
 ## Test hosts need hugepages
 
