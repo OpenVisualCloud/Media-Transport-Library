@@ -192,6 +192,10 @@ struct mt_phc2sys_impl {
   struct mt_pi_servo servo; /* PI for phc2sys */
   long realtime_hz;
   long realtime_nominal_tick;
+#ifdef WINDOWSENV
+  uint64_t win_nominal_adj; /* the time increment, the adjustment of 0 ppb */
+  double win_adj_residue;
+#endif
   int64_t stat_delta_max;
   bool locked;
   uint16_t stat_sync_keep;

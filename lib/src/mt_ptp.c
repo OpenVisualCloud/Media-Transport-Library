@@ -26,6 +26,8 @@
 #define MT_PTP_DEFAULT_KP 5e-10 /* to be tuned */
 #define MT_PTP_DEFAULT_KI 1e-10 /* to be tuned */
 
+#define MT_PTP_WIN_MAX_PPB (1e8) /* 10 %, the ADJ_TICK limit of Linux */
+
 #ifdef WINDOWSENV
 // clang-format off
 #define be64toh(x) \
@@ -38,6 +40,9 @@ static PGSTAP win_get_systime_adj;
 
 typedef BOOL(WINAPI* PSSTAP)(DWORD64 dwTimeAdjustment, BOOL bTimeAdjustmentDisabled);
 static PSSTAP win_set_systime_adj;
+
+typedef LONG(NTAPI* PNTSST)(PLARGE_INTEGER NewTime, PLARGE_INTEGER OldTime);
+static PNTSST win_nt_set_systime;
 #endif
 
 static char* ptp_mode_strs[MT_PTP_MAX_MODE] = {
@@ -160,9 +165,7 @@ static inline double pi_sample(struct mt_pi_servo* s, double offset, double loca
       break;
     case 3:
       *state = JUMP;
-#ifndef WINDOWSENV /* windows always adj offset since adj freq not ready */
       s->count = 4;
-#endif
       break;
     case 4:
       s->drift += 0.7 * offset;
@@ -196,17 +199,20 @@ static void ptp_adj_system_clock_time(struct mt_ptp_impl* ptp, int64_t delta) {
 
   ret = clock_adjtime(CLOCK_REALTIME, &adjtime);
 #else
+  /* SetSystemTime() takes a SYSTEMTIME of 1 ms, NtSetSystemTime() 100 ns */
   FILETIME ft;
-  SYSTEMTIME st;
+  LARGE_INTEGER li;
   GetSystemTimePreciseAsFileTime(&ft);
-  ULARGE_INTEGER ui;
-  ui.LowPart = ft.dwLowDateTime;
-  ui.HighPart = ft.dwHighDateTime;
-  ui.QuadPart += delta / 100; /* in 100ns */
-  ft.dwLowDateTime = ui.LowPart;
-  ft.dwHighDateTime = ui.HighPart;
-  FileTimeToSystemTime(&ft, &st);
-  ret = SetSystemTime(&st) ? 0 : -1;
+  li.LowPart = ft.dwLowDateTime;
+  li.HighPart = (LONG)ft.dwHighDateTime;
+  li.QuadPart += delta / 100;
+  LONG status = win_nt_set_systime(&li, NULL);
+  if (status < 0) {
+    err("%s(%d), NtSetSystemTime fail 0x%08lx\n", __func__, ptp->port,
+        (unsigned long)status);
+    return;
+  }
+  ret = 0;
 #endif
   dbg("%s(%d), delta %" PRId64 "\n", __func__, ptp->port, delta);
   if (ret < 0) {
@@ -218,6 +224,17 @@ static void ptp_adj_system_clock_time(struct mt_ptp_impl* ptp, int64_t delta) {
           "<app>\n",
           __func__, ptp->port);
   }
+}
+
+/* the system time advances nominal units for each adjustment units of the reference */
+static inline __attribute__((unused)) uint64_t ptp_win_time_adjustment(uint64_t nominal,
+                                                                       double ppb,
+                                                                       double* residue) {
+  ppb = RTE_MAX(RTE_MIN(ppb, MT_PTP_WIN_MAX_PPB), -MT_PTP_WIN_MAX_PPB);
+  double want = (double)nominal / (1.0 + ppb / 1e9) + *residue;
+  uint64_t adj = llround(want);
+  *residue = want - (double)adj;
+  return adj;
 }
 
 static void ptp_adj_system_clock_freq(struct mt_ptp_impl* ptp, double ppb) {
@@ -238,13 +255,10 @@ static void ptp_adj_system_clock_freq(struct mt_ptp_impl* ptp, double ppb) {
   adjfreq.freq =
       (long)(ppb * 65.536); /* 1 ppm = 1000 ppb = 2^16 freq unit (scaled ppm) */
   ret = clock_adjtime(CLOCK_REALTIME, &adjfreq);
-#else /* TBD */
-  uint64_t cur_adj = 0;
-  uint64_t time_inc = 0;
-  int time_adj_disable = 0;
-
-  if ((*win_get_systime_adj)(&cur_adj, &time_inc, &time_adj_disable))
-    ret = (*win_set_systime_adj)(cur_adj - ppb / 100, FALSE) ? 0 : -1;
+#else
+  uint64_t adj = ptp_win_time_adjustment(ptp->phc2sys.win_nominal_adj, ppb,
+                                         &ptp->phc2sys.win_adj_residue);
+  ret = win_set_systime_adj(adj, FALSE) ? 0 : -1;
 #endif
   if (ret < 0) {
     dbg("%s(%d), adj system time freq fail %d\n", __func__, ptp->port, ret);
@@ -1300,19 +1314,30 @@ static void phc2sys_init(struct mt_ptp_impl* ptp) {
   HANDLE hDll;
 
   hDll = LoadLibrary("api-ms-win-core-sysinfo-l1-2-4.dll");
-  win_get_systime_adj =
-      (PGSTAP)((void*)GetProcAddress(hDll, "GetSystemTimeAdjustmentPrecise"));
-  win_set_systime_adj =
-      (PSSTAP)((void*)GetProcAddress(hDll, "SetSystemTimeAdjustmentPrecise"));
+  if (hDll) {
+    win_get_systime_adj =
+        (PGSTAP)((void*)GetProcAddress(hDll, "GetSystemTimeAdjustmentPrecise"));
+    win_set_systime_adj =
+        (PSSTAP)((void*)GetProcAddress(hDll, "SetSystemTimeAdjustmentPrecise"));
+  }
+  win_nt_set_systime =
+      (PNTSST)((void*)GetProcAddress(GetModuleHandle("ntdll.dll"), "NtSetSystemTime"));
+  if (!win_get_systime_adj || !win_set_systime_adj || !win_nt_set_systime) {
+    err("%s(%d), no precise system time functions\n", __func__, ptp->port);
+    return;
+  }
 
   if (obtain_systime_privileges()) return;
 
-  /* set system internal adj */
-  if (!(*win_set_systime_adj)(0, TRUE)) {
-    err("failed to set the system time adjustment. hr:0x%08lx\n",
+  DWORD64 cur_adj, time_inc;
+  BOOL adj_disabled;
+  if (!win_get_systime_adj(&cur_adj, &time_inc, &adj_disabled) || !time_inc) {
+    err("%s(%d), get the system time adjustment fail. hr:0x%08lx\n", __func__, ptp->port,
         HRESULT_FROM_WIN32(GetLastError()));
     return;
   }
+  ptp->phc2sys.win_nominal_adj = time_inc;
+  ptp->phc2sys.win_adj_residue = 0;
 #endif
   ptp->phc2sys.realtime_nominal_tick = 0;
   if (ptp->phc2sys.realtime_hz > 0) {
@@ -1551,6 +1576,12 @@ static int ptp_uinit(struct mtl_main_impl* impl, struct mt_ptp_impl* ptp) {
   }
 
   if (!ptp->active) return 0;
+
+#ifdef WINDOWSENV
+  if (ptp->phc2sys_active && !win_set_systime_adj(0, TRUE))
+    err("%s(%d), restore the system time adjustment fail. hr:0x%08lx\n", __func__, port,
+        HRESULT_FROM_WIN32(GetLastError()));
+#endif
 
   if (mt_has_cni(impl, port) && !mt_drv_mcast_in_dp(impl, port)) {
     mt_mcast_l2_leave(impl, &ptp_l2_multicast_eaddr, port);
