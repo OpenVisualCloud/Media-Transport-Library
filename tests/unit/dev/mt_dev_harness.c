@@ -149,15 +149,18 @@ static unsigned int ut_rte_lcore_count(void);
 static enum rte_hypervisor ut_rte_hypervisor_get(void);
 static int ut_rte_mbuf_dyn_rx_timestamp_register(int* field_offset, uint64_t* flag);
 
-static int ut_dladdr(const void* addr, Dl_info* info);
 /* unused with a DPDK before 25.11: dev_eal_init() calls sysconf() only from 25.11 */
 static __attribute__((unused)) long ut_sysconf(int name);
+#ifndef WINDOWSENV
+/* the PMD directory of the EAL: mt_dev.c finds it with dladdr() on Linux alone */
+static int ut_dladdr(const void* addr, Dl_info* info);
 static const char* ut_dev_compiled_pmd_dir(void);
 static const char ut_dev_real_pmd_dir[] = RTE_EAL_PMD_PATH;
 
 #undef RTE_EAL_PMD_PATH
 #define RTE_EAL_PMD_PATH ut_dev_compiled_pmd_dir()
 #define dladdr ut_dladdr
+#endif
 #define sysconf ut_sysconf
 #define rte_eth_rx_queue_setup ut_rte_eth_rx_queue_setup
 #define rte_eth_tx_queue_setup ut_rte_eth_tx_queue_setup
@@ -225,22 +228,26 @@ static const char ut_dev_real_pmd_dir[] = RTE_EAL_PMD_PATH;
 #undef sysconf
 #undef dladdr
 
+#ifndef WINDOWSENV
 static int ut_dladdr(const void* addr, Dl_info* info) {
   if (!ut_active_ctx || !ut_active_ctx->eal_lib_path) return dladdr(addr, info);
   memset(info, 0, sizeof(*info));
   info->dli_fname = ut_active_ctx->eal_lib_path;
   return 1;
 }
+#endif
 
 static long ut_sysconf(int name) {
   if (name == _SC_NPROCESSORS_CONF && ut_active_ctx) return ut_active_ctx->cpus;
   return sysconf(name);
 }
 
+#ifndef WINDOWSENV
 static const char* ut_dev_compiled_pmd_dir(void) {
   if (!ut_active_ctx || !ut_active_ctx->compiled_pmd_dir) return ut_dev_real_pmd_dir;
   return ut_active_ctx->compiled_pmd_dir;
 }
+#endif
 
 static void ut_dev_record(enum ut_dev_event event) {
   if (ut_active_ctx && ut_active_ctx->event_count < (int)RTE_DIM(ut_active_ctx->events))
@@ -558,6 +565,8 @@ ut_dev_ctx* ut_dev_create_ctx(void) {
   for (int q = 0; q < UT_DEV_TX_QUEUES_MAX; q++)
     ctx->tx_queues[q].rl_shapers_mapping = -1;
   inf->rx_mbuf_pool = (struct rte_mempool*)(uintptr_t)1;
+  /* a zeroed winpthreads mutex is not valid, unlike a glibc one */
+  mt_pthread_mutex_init(&inf->tx_queues_mutex, NULL);
   ctx->cpus = RTE_MAX_LCORE;
   ut_dev_tx_cleanup_frees = RTE_VERSION >= RTE_VERSION_NUM(26, 7, 0, 0);
   ut_active_ctx = ctx;
@@ -566,6 +575,7 @@ ut_dev_ctx* ut_dev_create_ctx(void) {
 
 void ut_dev_destroy_ctx(ut_dev_ctx* ctx) {
   if (ut_active_ctx == ctx) ut_active_ctx = NULL;
+  mt_pthread_mutex_destroy(&ctx->impl.inf[MTL_PORT_P].tx_queues_mutex);
   dev_if_free_pad(&ctx->impl.inf[MTL_PORT_P]);
   rte_mempool_free(ctx->sys_tx_pool);
   for (int i = 0; i < UT_DEV_EAL_ARGV_MAX; i++) free(ctx->eal_argv[i]);
@@ -973,10 +983,12 @@ int ut_dev_eal_lcores_max_len(void) {
   return MT_EAL_LCORES_MAX_LEN;
 }
 
+#ifndef WINDOWSENV
 int ut_dev_eal_pmd_dir(const char* compiled_dir, const char* eal_dir, char* out,
                        size_t len) {
   return dev_eal_pmd_dir(compiled_dir, eal_dir, out, len);
 }
+#endif
 
 void ut_dev_set_eal_pmd_paths(ut_dev_ctx* ctx, const char* compiled_dir,
                               const char* eal_lib_path) {
@@ -1065,7 +1077,7 @@ static void* ut_dev_stats_writer(void* arg) {
   rte_spinlock_lock(&inf->stats_lock);
   inf->user_stats_port.rx_packets += UT_DEV_STATS_WRITER_STEP;
   rte_atomic32_set(&ctx->stats_writer_holding, 1);
-  usleep(50 * 1000);
+  mt_sleep_ms(50);
   inf->user_stats_port.tx_packets += UT_DEV_STATS_WRITER_STEP;
   rte_spinlock_unlock(&inf->stats_lock);
   return NULL;
@@ -1165,7 +1177,6 @@ bool ut_dev_get_tx_queue_bps(ut_dev_ctx* ctx, uint64_t bytes_per_sec) {
   struct mt_txq_flow flow;
   struct mt_tx_queue* txq;
 
-  mt_pthread_mutex_init(&inf->tx_queues_mutex, NULL);
   memset(&flow, 0, sizeof(flow));
   flow.bytes_per_sec = bytes_per_sec;
   ut_active_ctx = ctx;
@@ -1173,7 +1184,6 @@ bool ut_dev_get_tx_queue_bps(ut_dev_ctx* ctx, uint64_t bytes_per_sec) {
   if (txq) txq->active = false;
   ctx->tx_queues_left_locked = pthread_mutex_trylock(&inf->tx_queues_mutex) != 0;
   mt_pthread_mutex_unlock(&inf->tx_queues_mutex);
-  mt_pthread_mutex_destroy(&inf->tx_queues_mutex);
   return txq != NULL;
 }
 
