@@ -327,6 +327,10 @@ Typically, a PTP grandmaster is deployed within the network, and clients synchro
 
 MTL supports two type of PTP client settings, the built-in PTP client implementation inside MTL or using an external PTP time source.
 
+![PTP modes](png/ptp_modes.svg)
+
+The [PTP guide](features/ptp.md#3-the-ptp-modes-of-mtl) tells which TX pacing way each mode allows.
+
 #### 5.4.1. Built-in PTP
 
 This project includes a built-in support for the PTP client protocol, which is also based on the hardware offload timesync feature. This combination allows for achieving a PTP time clock source with an accuracy of approximately 30ns.
