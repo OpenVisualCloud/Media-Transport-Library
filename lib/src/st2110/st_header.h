@@ -1187,6 +1187,16 @@ struct st_rx_audio_session_impl {
   uint8_t* frame_bitmap;        /* per-pkt received bitmap for the open frame */
   size_t frame_bitmap_size;     /* length of frame_bitmap in bytes */
 
+  /* ST 2022-7: with two ports, an incomplete frame is held when the next one starts,
+   * so the copies of the late leg can still complete it, until the next one is
+   * complete or the one after starts. rx_audio_session_swap_held() swaps it with the
+   * open frame: st30_cur_frame, first_pkt_*, frame_recv_size and frame_bitmap. */
+  struct st_frame_trans* st30_held_frame;
+  uint32_t held_first_pkt_rtp_ts;
+  uint64_t held_first_pkt_ptp_ts;
+  size_t held_frame_recv_size;
+  uint8_t* held_frame_bitmap; /* frame_bitmap_size bytes too */
+
   /* simulated packet loss for test usage, ST30_RX_FLAG_SIMULATE_PKT_LOSS */
   uint16_t burst_loss_max;
   float sim_loss_rate;
