@@ -437,7 +437,9 @@ static GstFlowReturn gst_mtl_st30p_rx_create(GstBaseSrc* basesrc, guint64 offset
 
   gst_buffer_map(buf, &dest_info, GST_MAP_WRITE);
   fill_size = gst_buffer_fill(buf, 0, frame->addr, src->frame_size);
-  GST_BUFFER_PTS(buf) = frame->timestamp;
+  GST_BUFFER_PTS(buf) =
+      gst_mtl_common_rx_pts(frame->tfmt, frame->timestamp, frame->receive_timestamp,
+                            st30_get_sample_rate(frame->sampling));
   gst_buffer_unmap(buf, &dest_info);
 
   if (fill_size != src->frame_size) {
