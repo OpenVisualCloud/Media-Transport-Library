@@ -26,7 +26,7 @@ The parameters of `mtl_init()` and the ports of an instance.
 
 | Feature | Description | UnitTest | KahawaiTest | pytest |
 | --- | --- | --- | --- | --- |
-| Init parameters | `mtl_init()` checks the parameters. It refuses a missing port, a bad PCI address, a bad IP address, and a port count above `MTL_PORT_MAX`. | `MtlInitParams.*`<br>`MtDevEalArgvTest.*`<br>`MtDevDevargsTest.*`<br>`MtDevEalPmdDirTest.*` | `Main.init_expect_fail`<br>`Main.re_init_fail` |  |
+| Init parameters | `mtl_init()` checks the parameters. It refuses a missing port, a bad PCI address, a bad IP address, a port count above `MTL_PORT_MAX`, and a `MTL_EAL_MEMORY_MB` that is not a size in MB. | `MtlInitParams.*`<br>`MtDevEalArgvTest.*`<br>`MtDevDevargsTest.*`<br>`MtDevEalPmdDirTest.*` | `Main.init_expect_fail`<br>`Main.re_init_fail` |  |
 | Start and stop | `mtl_start()` and `mtl_stop()` start and stop the device. A second call does nothing. With `MTL_FLAG_DEV_AUTO_START_STOP`, `mtl_init()` starts the device. |  | `Main.start_*`<br>`Main.stop_*`<br>`NoCtxTest.init_mode_auto_start_stop_polarity` |  |
 | Instance information | `mtl_get_fix_info()` and `mtl_get_var_info()` give the ports, the flags, the DMA count, and the lcore count. `mtl_rss_mode_get()`, `mtl_iova_mode_get()`, and `mtl_port_ip_info()` give the modes and the addresses of a port. |  | `Main.get_fix`<br>`Main.get_var`<br>`Main.mode_and_port_info_queries` |  |
 | Port MAC address | `mac_addr` of `mtl_port_init_params` gives a `MTL_PMD_DPDK_USER` port and its virtio-user netdev this MAC address at the start. An all-zero `mac_addr` keeps the MAC address of the NIC. On another PMD, `mtl_init()` gives a warning and ignores it. | `MtDevMacTest.*`<br>`MtlInitParams.MacAddr*`<br>`MtlApiLayout.*` | `NoCtxTest.init_mode_port_*mac_addr*` |  |
@@ -70,7 +70,7 @@ The data path of a port. Most cases use the DPDK PMD of a VF.
 
 | Feature | Description | UnitTest | KahawaiTest | pytest |
 | --- | --- | --- | --- | --- |
-| Lcores | MTL takes the lcores of its schedulers from `lcores` or from MtlManager. `mtl_get_lcore()` and `mtl_bind_to_lcore()` give lcores to the application. | `MtSchLcoreTest.*`<br>`MtSchLcoreShm.*`<br>`MtSchFilelock.*`<br>`MtlBindToLcoreTest.*`<br>`MtSchMempolicyTest.*` | `Main.lcore*`<br>`Main.bind_to_lcore` |  |
+| Lcores | MTL takes the lcores of its schedulers from `lcores`, else from the `MTL_LCORES` environment variable, or from MtlManager. `mtl_get_lcore()` and `mtl_bind_to_lcore()` give lcores to the application. | `MtSchLcoreTest.*`<br>`MtSchLcoreShm.*`<br>`MtSchWinShm.*`<br>`MtSchFilelock.*`<br>`MtlBindToLcoreTest.*`<br>`MtSchMempolicyTest.*`<br>`MtDevEalArgvTest.*MtlLcores*` | `Main.lcore*`<br>`Main.bind_to_lcore`<br>`NoCtxTest.init_mode_mtl_lcores_*` |  |
 | MtlManager | MtlManager gives the lcores to each MTL process of the host. MTL goes on with no fault when MtlManager stops. | `MtInstanceManagerGoneTest.*` | `Misc.manager_probe` | `tests/single/manager/` |
 | NUMA | MTL puts the memory and the lcores of a port on the NUMA node of the NIC. `MTL_FLAG_ALLOW_ACROSS_NUMA_CORE` lets it take an lcore of another node. |  | `Main.get_numa_id`<br>`Dma.auto_each_port`<br>`NoCtxTest.init_mode_migrate_quota_across_numa` |  |
 | Hugepage memory | `mtl_hp_malloc()` and `mtl_hp_zmalloc()` give hugepage memory. `mtl_hp_virt2iova()` gives its IOVA. | `MtMempoolTest.*`<br>`StFrameCreateByMalloc.*` | `Misc.hp_*`<br>`Misc.page_size`<br>`Dma.hp_virt2iova_and_page_size` |  |
