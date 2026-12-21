@@ -1316,6 +1316,40 @@ int mtl_port_ip_info(mtl_handle mt, enum mtl_port port, uint8_t ip[MTL_IP_ADDR_L
   return 0;
 }
 
+int mtl_port_mac_addr(mtl_handle mt, enum mtl_port port, uint8_t mac[MTL_MAC_ADDR_LEN]) {
+  struct mtl_main_impl* impl = mt;
+  struct rte_ether_addr addr;
+  int ret;
+
+  if (!impl) {
+    err("%s, null handle\n", __func__);
+    return -EINVAL;
+  }
+
+  if (impl->type != MT_HANDLE_MAIN) {
+    err("%s, invalid type %d\n", __func__, impl->type);
+    return -EINVAL;
+  }
+
+  if (port >= (enum mtl_port)mt_num_ports(impl)) {
+    err("%s, invalid port %d\n", __func__, port);
+    return -EINVAL;
+  }
+
+  if (!mac) {
+    err("%s, null mac\n", __func__);
+    return -EINVAL;
+  }
+
+  ret = mt_macaddr_get(impl, port, &addr);
+  if (ret < 0) {
+    err("%s(%d), get mac fail %d\n", __func__, port, ret);
+    return ret;
+  }
+  mt_memcpy(mac, addr.addr_bytes, MTL_MAC_ADDR_LEN);
+  return 0;
+}
+
 enum mtl_simd_level mtl_get_simd_level(void) {
 #ifdef RTE_ARCH_X86
   if (rte_cpu_get_flag_enabled(RTE_CPUFLAG_AVX512VBMI2))

@@ -342,13 +342,6 @@ static int tv_ops_check(struct st20_tx_ops* ops) {
     }
   }
 
-  if (num_ports > 1) {
-    if (0 == memcmp(ops->dip_addr[0], ops->dip_addr[1], MTL_IP_ADDR_LEN)) {
-      err("%s, same %d.%d.%d.%d for both ip\n", __func__, ip[0], ip[1], ip[2], ip[3]);
-      return -EINVAL;
-    }
-  }
-
   if (st20_is_frame_type(ops->type)) {
     if ((ops->framebuff_cnt < 2) || (ops->framebuff_cnt > ST20_FB_MAX_COUNT)) {
       err("%s, invalid framebuff_cnt %d, should in range [2:%d]\n", __func__,
@@ -455,13 +448,6 @@ static int tv_st22_ops_check(struct st22_tx_ops* ops) {
     ret = mt_ip_addr_check(ip);
     if (ret < 0) {
       err("%s(%d), invalid ip %d.%d.%d.%d\n", __func__, i, ip[0], ip[1], ip[2], ip[3]);
-      return -EINVAL;
-    }
-  }
-
-  if (num_ports > 1) {
-    if (0 == memcmp(ops->dip_addr[0], ops->dip_addr[1], MTL_IP_ADDR_LEN)) {
-      err("%s, same %d.%d.%d.%d for both ip\n", __func__, ip[0], ip[1], ip[2], ip[3]);
       return -EINVAL;
     }
   }

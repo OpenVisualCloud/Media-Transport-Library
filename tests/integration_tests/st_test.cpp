@@ -622,6 +622,47 @@ TEST(Main, get_numa_id) {
   EXPECT_LT(mtl_get_numa_id(handle, static_cast<enum mtl_port>(MTL_PORT_MAX)), 0);
 }
 
+MTL_MARK(Main, port_mac_addr, "mtl_main", "PORT_INFO", "api_contract,negative",
+         "Verify mtl_port_mac_addr gives a unicast MAC for a NIC port, the sysfs address "
+         "for a kernel interface, and rejects a bad port or a null output");
+TEST(Main, port_mac_addr) {
+  auto* ctx = st_test_ctx();
+  mtl_handle handle = ctx->handle;
+  uint8_t mac[MTL_MAC_ADDR_LEN];
+  char got[32];
+
+  for (int port = 0; port < ctx->para.num_ports; port++) {
+    auto p = static_cast<enum mtl_port>(port);
+    const char* name = ctx->para.port[port];
+    const char* ifname = strchr(name, ':');
+
+    ASSERT_EQ(mtl_port_mac_addr(handle, p, mac), 0) << name;
+    (void)snprintf(got, sizeof(got), "%02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1],
+                   mac[2], mac[3], mac[4], mac[5]);
+    if (ctx->para.pmd[port] == MTL_PMD_DPDK_USER || !ifname) {
+      /* A NIC: a unicast address, not all zero. */
+      EXPECT_EQ(mac[0] & 0x1, 0) << name << " " << got;
+      EXPECT_NE(mac[0] | mac[1] | mac[2] | mac[3] | mac[4] | mac[5], 0) << name;
+      continue;
+    }
+#ifndef WINDOWSENV
+    /* A kernel interface: the address that the kernel gives. */
+    char path[128];
+    char want[32] = "";
+    (void)snprintf(path, sizeof(path), "/sys/class/net/%s/address", ifname + 1);
+    FILE* fp = fopen(path, "r");
+    ASSERT_NE(fp, nullptr) << path;
+    if (!fgets(want, sizeof(want), fp)) want[0] = '\0';
+    (void)fclose(fp);
+    want[strcspn(want, "\n")] = '\0';
+    EXPECT_STREQ(got, want) << name;
+#endif
+  }
+
+  EXPECT_LT(mtl_port_mac_addr(handle, static_cast<enum mtl_port>(MTL_PORT_MAX), mac), 0);
+  EXPECT_LT(mtl_port_mac_addr(handle, MTL_PORT_P, nullptr), 0);
+}
+
 MTL_MARK(Misc, hp_malloc, "mtl_hp", "HUGEPAGE_ALLOC", "lifecycle,api_contract",
          "Allocate 1, 1024, and 1027 byte hugepage buffers per port via mtl_hp_malloc "
          "and verify valid IOVA and writability");

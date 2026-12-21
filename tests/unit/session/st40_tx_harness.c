@@ -652,6 +652,19 @@ int ut_txa_ops_check(uint32_t flags, uint32_t fmd_dit, uint8_t fmd_k_bit,
   return tx_ancillary_ops_check(&ops);
 }
 
+int ut_txa_ops_check_dest(const struct st_tx_dest_info* dst) {
+  struct st40_tx_ops ops;
+
+  memset(&ops, 0, sizeof(ops));
+  ops.num_port = 2;
+  memcpy(ops.dip_addr, dst->dip_addr, sizeof(ops.dip_addr));
+  ops.type = ST40_TYPE_FRAME_LEVEL;
+  ops.framebuff_cnt = 1;
+  ops.get_next_frame = ut_txa_get_next_frame;
+  ops.payload_type = 113;
+  return tx_ancillary_ops_check(&ops);
+}
+
 /* ── session and transmitter over modeled NIC rings ───────────────────── */
 
 static struct rte_mempool* ut_txa_pipe_pool(unsigned int n, uint16_t data_room) {
