@@ -1201,6 +1201,10 @@ struct ut_admin_replaced {
 };
 int ut_admin_video_migrate_replaced(bool rx, enum ut_admin_replace how,
                                     struct ut_admin_replaced* r);
+/* rx_video_migrate_to() of a session off scheduler 0 onto scheduler 1, whose slot 0
+ * holds a session in a callback under its lock: *done_while_held whether the move ended
+ * while that lock was still held, *to_idx the slot it got. */
+int ut_admin_rx_migrate_past_held_slot(bool* done_while_held, int* to_idx);
 /* The admin thread of a new instance, started after its wake signal came: the link polls
  * it ran by timeout_ms. */
 int ut_admin_polls_after_early_wake(int timeout_ms);

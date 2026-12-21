@@ -78,7 +78,7 @@ These cases start threads and have a wall-clock budget. On a busy host, a case c
 
 - All the cases of these suites: `St20PipelineRxConcurrency`, `St20PipelineTxConcurrency`, `St20PipelineConcurrency`, `St20PipelineConcurrencyStress`, `St22PipelineConcurrency`,
   `St22PipelineConcurrencyStress`, `St30PipelineConcurrency`, `St40PipelineConcurrency`, `St20PipelineTxBlocking`, `WaitSites/St20PipelineRxBlocking`, `St20PipelineRxBlockingConvert`,
-  `PipelineTxWakeBlock`, `Calls/St20TxSessionStatsCallTest`, `MtSchQuiescentTest`, `Ends/MtSchQuiescentPassTest`, each `St20RxSessionLock*` suite and each `*RxVideoCallbackTest` suite.
+  `PipelineTxWakeBlock`, `Calls/St20TxSessionStatsCallTest`, `MtSchQuiescentTest`, `Ends/MtSchQuiescentPassTest`, `MtAdminRxMigrateTest`, each `St20RxSessionLock*` suite and each `*RxVideoCallbackTest` suite.
 - In `St22PipelineRxBlocking`, `St22PipelineTxBlocking`, `St22PipelineTxEncodeBlocking`, `St30PipelineRxBlocking`, `St30PipelineTxBlocking`, `St40PipelineRxBlocking` and `St40PipelineTxBlocking`: the 3 `*WakePostedBeforeWaitIsNotLost` cases, the 5 `*FrameReadyWakesABlockedGet` cases, the 2 `*FirstFrameEndsANotReadyWait` cases and the 8 `*DestroyEndsEveryBlockedGet` cases.
 - `St22PipelineRxBlocking.WakeBlockEndsTheBlockedGetDespiteAFastPathGet`, `St30PipelineRxBlocking.WakeBlockForABlockedGetIsNotSpentByAnotherFastPathGet`, `St40PipelineRxBlocking.FastPathGetDoesNotStealTheWakeOfABlockedGet`, `St20TxSessionLockTimeoutTest.GetTimeoutGivesUpOnAPassThatNeverEnds` and `St20TxSessionStatsTest.GetDoesNotWaitForAReset`.
 

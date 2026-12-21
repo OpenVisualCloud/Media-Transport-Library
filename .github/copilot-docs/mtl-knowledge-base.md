@@ -563,7 +563,8 @@ On the session's scheduler thread (`mt_sch_on_own_thread()` of the handle's `sch
 - Stats get/reset (`rv_stats_lock()`) use the tasklet's hold in the session's own callbacks (`mgr->polled == s`). Elsewhere there they only trylock: a transient -EBUSY while another thread holds the lock (admin, stat dump, update_source), as waiting would stall the scheduler for as long as that thread holds it.
   `st20p_rx_reset_session_stats()` then keeps the pipeline counters. Other threads block on the lock. After locking, they check that the slot still holds the session and retry once, as `tv_api_lock()` does, since a migration may have moved it
 - Not covered: the pkt lcore thread (`rv_pkt_lcore_func()`) completes frames without the lock and is not the scheduler thread; a free from its callbacks waits for that very thread to stop.
-  Nor are callbacks on another scheduler, which take the blocking branch of `rv_stats_lock()`: two of them that each query the stats of the other's session deadlock, and so does one that queries a session `rx_video_migrate_to()` holds while it waits for a slot lock of that callback's scheduler
+  Nor are callbacks on another scheduler, which take the blocking branch of `rv_stats_lock()`: two of them that each query the stats of the other's session deadlock.
+  `rx_video_migrate_to()` holds the moving session's slot while it looks for a free one on the new scheduler, so it skips the taken slots there unlocked (`rx_video_mgr_mutex` keeps `sessions[]` still): their callbacks may wait for the session it holds
 
 Never log under a session spinlock: tasklets skip the session while it is held. Copy the
 counters under the lock, `put`, then log the copy (TX video: `tv_stat_collect()` /

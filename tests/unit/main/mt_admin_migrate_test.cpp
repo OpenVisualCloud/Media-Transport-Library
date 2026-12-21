@@ -95,4 +95,15 @@ INSTANTIATE_TEST_SUITE_P(RxOptOut, MtAdminMigrateReplacedTest,
                          testing::Values(ReplacedCase{true, UT_ADMIN_REPLACE_NO_MIGRATE}),
                          ReplacedCaseName);
 
+/* That session's callback may wait for the session the move holds. */
+TEST(MtAdminRxMigrateTest, SkipsTheLockOfATakenSlot) {
+  ASSERT_EQ(ut_txv_init(), 0);
+  bool done_while_held = false;
+  int to_idx = -1;
+
+  EXPECT_EQ(0, ut_admin_rx_migrate_past_held_slot(&done_while_held, &to_idx));
+  EXPECT_TRUE(done_while_held);
+  EXPECT_EQ(1, to_idx);
+}
+
 }  // namespace
