@@ -478,6 +478,10 @@ bool ut20p_destroying(const ut20p_ctx* ctx) {
   return atomic_load(&ctx->pipeline.lc_destroying);
 }
 
+uint32_t ut20p_refs(const ut20p_ctx* ctx) {
+  return atomic_load(&ctx->pipeline.lc_refcnt);
+}
+
 void ut20p_set_transport(ut20p_ctx* ctx, st20_rx_handle transport) {
   ctx->pipeline.transport = transport;
 }

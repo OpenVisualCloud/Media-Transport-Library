@@ -881,13 +881,20 @@ st22p_rx_handle st22p_rx_create(mtl_handle mt, struct st22p_rx_ops* ops) {
 int st22p_rx_free(st22p_rx_handle handle) {
   struct st22p_rx_ctx* ctx = handle;
   struct mtl_main_impl* impl = ctx->impl;
-  struct st22_rx_video_session_handle_impl* transport = ctx->transport;
 
-  /* its scheduler thread may be in a callback of the transport, under its lock */
-  if (ctx->type == MT_ST22_HANDLE_PIPELINE_RX && transport &&
-      mt_sch_on_own_thread(transport->sch)) {
-    warn("%s(%d), not from a callback of its scheduler\n", __func__, ctx->idx);
-    return -EBUSY;
+  /* its scheduler thread may be in a callback of the transport, under its lock; the ref
+   * keeps a racing free from freeing the transport while this reads it */
+  if (!mt_handle_acquire(&ctx->lc_destroying, &ctx->lc_refcnt, &ctx->type,
+                         MT_ST22_HANDLE_PIPELINE_RX)) {
+    struct st22_rx_video_session_handle_impl* transport = ctx->transport;
+    bool on_sch = transport && mt_sch_on_own_thread(transport->sch);
+    int idx = ctx->idx; /* a racing free may free ctx once the ref is gone */
+
+    mt_handle_release(&ctx->lc_refcnt);
+    if (on_sch) {
+      warn("%s(%d), not from a callback of its scheduler\n", __func__, idx);
+      return -EBUSY;
+    }
   }
 
   int _gd = mt_handle_begin_destroy(&ctx->lc_destroying, &ctx->type,

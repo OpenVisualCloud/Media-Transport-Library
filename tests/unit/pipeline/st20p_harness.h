@@ -190,6 +190,8 @@ st20p_rx_handle ut20p_handle(ut20p_ctx* ctx);
 void ut20p_force_destroying(ut20p_ctx* ctx);
 /** Whether a *_free() began to destroy ctx. */
 bool ut20p_destroying(const ut20p_ctx* ctx);
+/** The public-API refs ctx holds. */
+uint32_t ut20p_refs(const ut20p_ctx* ctx);
 
 /** Point the pipeline at transport instead of its stub. */
 void ut20p_set_transport(ut20p_ctx* ctx, st20_rx_handle transport);

@@ -6115,6 +6115,87 @@ int ut_admin_video_migrate_replaced(bool rx, enum ut_admin_replace how,
   return 0;
 }
 
+struct ut_admin_rx_move {
+  struct mtl_main_impl* impl;
+  struct st_rx_video_session_impl* s;
+  struct mtl_sch_impl* from;
+  struct mtl_sch_impl* to;
+  int ret;
+  atomic_bool done;
+};
+
+static void* ut_admin_rx_move_main(void* arg) {
+  struct ut_admin_rx_move* m = arg;
+
+  m->ret =
+      rx_video_migrate_to(m->impl, m->s, 0, m->s->st20_handle->quota_mbs, m->from, m->to);
+  atomic_store(&m->done, true);
+  return NULL;
+}
+
+int ut_admin_rx_migrate_past_held_slot(bool* done_while_held, int* to_idx) {
+  ut_txv_ctx* ctx = ut_txv_create();
+  struct st_rx_video_session_impl* rs = calloc(2, sizeof(*rs));
+  struct st_rx_video_session_handle_impl rh = {.quota_mbs = 1};
+  struct ut_admin_rx_move m;
+  pthread_t thread;
+
+  if (!ctx || !rs) {
+    free(rs);
+    ut_txv_destroy(ctx);
+    return -ENOMEM;
+  }
+  struct mtl_main_impl* impl = &ctx->impl;
+  struct mtl_sch_impl* from = mt_sch_instance(impl, 0);
+  struct mtl_sch_impl* to = mt_sch_instance(impl, 1);
+  struct st_rx_video_sessions_mgr* from_mgr = &from->rx_video_mgr;
+  struct st_rx_video_sessions_mgr* to_mgr = &to->rx_video_mgr;
+
+  mt_pthread_mutex_init(&from->rx_video_mgr_mutex, NULL);
+  mt_pthread_mutex_init(&to->rx_video_mgr_mutex, NULL);
+  from_mgr->parent = impl;
+  to_mgr->parent = impl;
+  to_mgr->idx = 1;
+  rh.sch = from;
+  rs[0].st20_handle = &rh;
+  rs[0].parent = from_mgr;
+  from_mgr->sessions[0] = &rs[0];
+  from_mgr->max_idx = 1;
+  rs[1].parent = to_mgr; /* a session of scheduler 1, in a callback under its lock */
+  to_mgr->sessions[0] = &rs[1];
+  to_mgr->max_idx = 1;
+  rte_spinlock_lock(&to_mgr->mutex[0]);
+  memset(&m, 0, sizeof(m));
+  m.impl = impl;
+  m.s = &rs[0];
+  m.from = from;
+  m.to = to;
+  bool started = !pthread_create(&thread, NULL, ut_admin_rx_move_main, &m);
+  if (!started) {
+    m.ret = -EIO;
+  } else {
+    /* the lock still held */
+    uint64_t end = rte_get_tsc_cycles() + rte_get_tsc_hz();
+    while (!atomic_load(&m.done) && rte_get_tsc_cycles() < end) usleep(100);
+    *done_while_held = atomic_load(&m.done);
+  }
+  rte_spinlock_unlock(&to_mgr->mutex[0]);
+  if (started) pthread_join(thread, NULL);
+  *to_idx = -1;
+  for (int i = 0; i < ST_SCH_MAX_RX_VIDEO_SESSIONS; i++) {
+    if (to_mgr->sessions[i] == &rs[0]) *to_idx = i;
+    to_mgr->sessions[i] = NULL;
+  }
+  to_mgr->max_idx = 0;
+  from_mgr->sessions[0] = NULL;
+  from_mgr->max_idx = 0;
+  mt_pthread_mutex_destroy(&from->rx_video_mgr_mutex);
+  mt_pthread_mutex_destroy(&to->rx_video_mgr_mutex);
+  free(rs);
+  ut_txv_destroy(ctx);
+  return m.ret;
+}
+
 void ut_txv_control_stats(const ut_txv_ctx* ctx, struct st20_tx_user_stats* stats) {
   *stats = ctx->control_stats;
 }

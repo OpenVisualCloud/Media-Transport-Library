@@ -471,6 +471,25 @@ int ut20_cb_call_in_poll(ut20_cb_ctx* ctx, enum ut20_cb_api call, int idx);
  * *returned_during_poll whether it returned before that poll did. */
 int ut20_cb_call_during_poll(ut20_cb_ctx* ctx, enum ut20_cb_api call,
                              bool* returned_during_poll);
+/* Whether the lock of the session polled still was held once the call in the poll
+ * returned. */
+bool ut20_cb_poll_kept_lock(const ut20_cb_ctx* ctx);
+/* Whether the manager still publishes a polled session. */
+bool ut20_cb_polling(ut20_cb_ctx* ctx);
+/* The call on session 0 in the poll of session idx while this thread holds the lock of
+ * session 0: *returned_while_held whether that pass ended before the lock was released.
+ */
+int ut20_cb_call_in_poll_while_held(ut20_cb_ctx* ctx, enum ut20_cb_api call, int idx,
+                                    bool* returned_while_held);
+/* The call on session 0 from another thread while this thread moves the session to
+ * another slot, as a migration does, and then holds that slot: *old_slot_free whether
+ * the old slot's lock was free again, *waited_for_new_slot whether the call still waited
+ * for the new one. */
+int ut20_cb_call_during_migrate(ut20_cb_ctx* ctx, enum ut20_cb_api call,
+                                bool* old_slot_free, bool* waited_for_new_slot);
+
+/* How many DPDK allocations a st20rc_rx_create() that fails at its frames leaves. */
+int ut20_st20rc_create_fail_leaks(void);
 
 /* A port as the no-DMA packing reads it: mt_if_nb_rx_desc(), mt_if_rx_l3_fit() and
  * mt_if_rx_l3_desc(). */

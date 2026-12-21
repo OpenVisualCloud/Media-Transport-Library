@@ -280,7 +280,7 @@ st20rc_rx_handle st20rc_rx_create(mtl_handle mt, struct st20rc_rx_ops* ops) {
                                       mt_socket_id(impl, MTL_PORT_P));
   if (!ctx->frames) {
     err("%s, ctx frames malloc fail\n", __func__);
-    st20rc_rx_free(ctx);
+    mt_rte_free(ctx);
     return NULL;
   }
 
