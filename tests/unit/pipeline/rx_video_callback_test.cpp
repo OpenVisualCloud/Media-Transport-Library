@@ -118,4 +118,10 @@ TEST_F(St20rcRxVideoCallbackTest, FreeOnATransportsSchedulerKeepsTheSession) {
   EXPECT_FALSE(ut20_cb_took_effect(transport_, UT20_CB_FREE));
 }
 
+/* The ctx is freed although the create fails before it gets its type. */
+TEST(St20rcRxCreateTest, FailureAtTheFramesFreesTheCtx) {
+  ASSERT_EQ(0, ut20_init());
+  EXPECT_EQ(0, ut20_st20rc_create_fail_leaks());
+}
+
 }  // namespace

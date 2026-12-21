@@ -1876,6 +1876,35 @@ int ut20_cb_call_during_migrate(ut20_cb_ctx* ctx, enum ut20_cb_api call,
   return ret;
 }
 
+static int ut20_st20rc_frame_ready(void* priv, void* frame,
+                                   struct st20_rx_frame_meta* meta) {
+  (void)priv;
+  (void)frame;
+  (void)meta;
+  return 0;
+}
+
+int ut20_st20rc_create_fail_leaks(void) {
+  struct mtl_main_impl* impl = calloc(1, sizeof(*impl));
+  struct st20rc_rx_ops ops;
+
+  if (!impl) return -ENOMEM;
+  impl->type = MT_HANDLE_MAIN;
+  mt_if(impl, MTL_PORT_P)->socket_id = (int)rte_socket_id();
+  memset(&ops, 0, sizeof(ops));
+  ops.num_port = MTL_SESSION_PORT_MAX;
+  ops.ip_addr[MTL_SESSION_PORT_P][0] = 239;
+  ops.ip_addr[MTL_SESSION_PORT_R][0] = 238;
+  ops.notify_frame_ready = ut20_st20rc_frame_ready;
+  ops.framebuff_cnt = 0; /* the frames allocation fails, after the ctx one */
+  uint64_t allocs = ut_rte_alloc_count();
+  st20rc_rx_handle handle = st20rc_rx_create(impl, &ops);
+  int leaked = (int)(ut_rte_alloc_count() - allocs);
+  free(impl);
+  if (handle) return -EIO;
+  return leaked;
+}
+
 int ut20_rx_quota_mbs_wo_dma(enum st20_type type, const struct ut20_rx_port* p,
                              const struct ut20_rx_port* r, int quota_mbs) {
   const struct ut20_rx_port* ports[MTL_SESSION_PORT_MAX] = {p, r};

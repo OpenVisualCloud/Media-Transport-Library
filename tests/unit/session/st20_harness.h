@@ -488,6 +488,9 @@ int ut20_cb_call_in_poll_while_held(ut20_cb_ctx* ctx, enum ut20_cb_api call, int
 int ut20_cb_call_during_migrate(ut20_cb_ctx* ctx, enum ut20_cb_api call,
                                 bool* old_slot_free, bool* waited_for_new_slot);
 
+/* How many DPDK allocations a st20rc_rx_create() that fails at its frames leaves. */
+int ut20_st20rc_create_fail_leaks(void);
+
 /* A port as the no-DMA packing reads it: mt_if_nb_rx_desc(), mt_if_rx_l3_fit() and
  * mt_if_rx_l3_desc(). */
 struct ut20_rx_port {
