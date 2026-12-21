@@ -1478,10 +1478,12 @@ struct ut20_cb_ctx {
   bool hook_blocks; /* until release */
   enum ut20_cb_api hook_call;
   int caller_ret;
+  bool hook_kept_lock; /* the poll's lock still held after hook_fn */
   atomic_bool entered;
   atomic_bool release;
   atomic_bool sch_done;
   atomic_bool caller_done;
+  atomic_bool caller_started;
   bool wedged; /* a thread that never returned still uses the ctx, so it is leaked */
 };
 
@@ -1503,7 +1505,11 @@ static uint16_t ut20_rxq_burst(struct mt_rxq_entry* entry, struct rte_mbuf** rx_
   (void)nb_pkts;
   q->polls++;
   if (q->idx != ctx->hook_idx) return 0;
-  if (ctx->hook_fn) ctx->hook_ret = ctx->hook_fn(ctx->hook_arg);
+  if (ctx->hook_fn) {
+    ctx->hook_ret = ctx->hook_fn(ctx->hook_arg);
+    ctx->hook_kept_lock = rte_spinlock_is_locked(
+        &mt_sch_instance(&ctx->impl, 0)->rx_video_mgr.mutex[q->idx]);
+  }
   if (ctx->hook_blocks) {
     atomic_store(&ctx->entered, true);
     while (!atomic_load(&ctx->release)) usleep(100);
@@ -1691,6 +1697,14 @@ int ut20_cb_polls(const ut20_cb_ctx* ctx, int idx) {
   return ctx->queues[idx].polls;
 }
 
+bool ut20_cb_poll_kept_lock(const ut20_cb_ctx* ctx) {
+  return ctx->hook_kept_lock;
+}
+
+bool ut20_cb_polling(ut20_cb_ctx* ctx) {
+  return ut20_cb_mgr(ctx)->polled != NULL;
+}
+
 static bool ut20_cb_wait(atomic_bool* flag) {
   uint64_t end = rte_get_tsc_cycles() + rte_get_tsc_hz() * UT20_CB_TIMEOUT_MS / 1000;
 
@@ -1732,6 +1746,7 @@ static void ut20_cb_hook_reset(struct ut20_cb_ctx* ctx) {
   atomic_store(&ctx->release, false);
   atomic_store(&ctx->sch_done, false);
   atomic_store(&ctx->caller_done, false);
+  atomic_store(&ctx->caller_started, false);
 }
 
 int ut20_cb_run_in_poll(ut20_cb_ctx* ctx, int idx, int (*fn)(void* arg), void* arg) {
@@ -1742,6 +1757,7 @@ int ut20_cb_run_in_poll(ut20_cb_ctx* ctx, int idx, int (*fn)(void* arg), void* a
   ctx->hook_fn = fn;
   ctx->hook_arg = arg;
   ctx->hook_ret = -ECANCELED;
+  ctx->hook_kept_lock = false;
   if (pthread_create(&sch_thread, NULL, ut20_cb_sch_main, ctx)) return -EIO;
   if (!ut20_cb_join(ctx, sch_thread, &ctx->sch_done)) return -ETIMEDOUT;
   ut20_cb_hook_reset(ctx);
@@ -1761,6 +1777,7 @@ int ut20_cb_call_in_poll(ut20_cb_ctx* ctx, enum ut20_cb_api call, int idx) {
 static void* ut20_cb_caller_main(void* arg) {
   struct ut20_cb_ctx* ctx = arg;
 
+  atomic_store(&ctx->caller_started, true);
   ctx->caller_ret = ut20_cb_call(ctx, ctx->hook_call);
   atomic_store(&ctx->caller_done, true);
   return NULL;
@@ -1789,6 +1806,73 @@ int ut20_cb_call_during_poll(ut20_cb_ctx* ctx, enum ut20_cb_api call,
   atomic_store(&ctx->release, true);
   if (!ut20_cb_join(ctx, sch_thread, &ctx->sch_done)) return -ETIMEDOUT;
   ut20_cb_hook_reset(ctx);
+  return ret;
+}
+
+int ut20_cb_call_in_poll_while_held(ut20_cb_ctx* ctx, enum ut20_cb_api call, int idx,
+                                    bool* returned_while_held) {
+  rte_spinlock_t* lock = &ut20_cb_mgr(ctx)->mutex[0];
+  pthread_t sch_thread;
+
+  ut20_cb_hook_reset(ctx);
+  ctx->hook_idx = idx;
+  ctx->hook_fn = ut20_cb_call_hook;
+  ctx->hook_arg = ctx;
+  ctx->hook_call = call;
+  ctx->hook_ret = -ECANCELED;
+  rte_spinlock_lock(lock);
+  if (pthread_create(&sch_thread, NULL, ut20_cb_sch_main, ctx)) {
+    rte_spinlock_unlock(lock);
+    return -EIO;
+  }
+  *returned_while_held = ut20_cb_wait(&ctx->sch_done); /* the lock still held */
+  rte_spinlock_unlock(lock);
+  if (!ut20_cb_join(ctx, sch_thread, &ctx->sch_done)) return -ETIMEDOUT;
+  ut20_cb_hook_reset(ctx);
+  return ctx->hook_ret;
+}
+
+int ut20_cb_call_during_migrate(ut20_cb_ctx* ctx, enum ut20_cb_api call,
+                                bool* old_slot_free, bool* waited_for_new_slot) {
+  struct st_rx_video_sessions_mgr* mgr = ut20_cb_mgr(ctx);
+  struct st_rx_video_session_impl* s = ctx->sessions[0];
+  const int to = UT20_CB_SESSIONS; /* an empty slot */
+  pthread_t caller;
+  int ret = -ETIMEDOUT;
+
+  ut20_cb_hook_reset(ctx);
+  ctx->hook_call = call;
+  rte_spinlock_init(&mgr->mutex[to]);
+  rte_spinlock_lock(&mgr->mutex[0]); /* rx_video_migrate_to() holds the source slot */
+  if (pthread_create(&caller, NULL, ut20_cb_caller_main, ctx)) {
+    rte_spinlock_unlock(&mgr->mutex[0]);
+    return -EIO;
+  }
+  /* the call waits for the source slot */
+  if (ut20_cb_wait(&ctx->caller_started)) usleep(20 * 1000);
+  /* moves it as rx_video_migrate_to() does; the destination's tasklet then holds the
+   * new slot, as this thread does here */
+  rte_spinlock_lock(&mgr->mutex[to]);
+  mgr->sessions[0] = NULL;
+  st_rx_video_session_migrate(&ctx->impl, mgr, s, to);
+  mgr->sessions[to] = s;
+  rte_spinlock_unlock(&mgr->mutex[0]);
+  usleep(20 * 1000); /* the call takes the old slot again well within */
+  /* it holds the old slot only to find s gone; one that kept it holds it for good */
+  uint64_t end = rte_get_tsc_cycles() + rte_get_tsc_hz() * UT20_CB_TIMEOUT_MS / 1000;
+  while (rte_spinlock_is_locked(&mgr->mutex[0]) && rte_get_tsc_cycles() < end)
+    usleep(100);
+  *old_slot_free = !rte_spinlock_is_locked(&mgr->mutex[0]);
+  *waited_for_new_slot = !atomic_load(&ctx->caller_done);
+  rte_spinlock_unlock(&mgr->mutex[to]);
+  if (ut20_cb_join(ctx, caller, &ctx->caller_done)) ret = ctx->caller_ret;
+  if (ret == -ETIMEDOUT) return ret; /* the call still uses the session */
+  /* moves it back */
+  rte_spinlock_init(&mgr->mutex[0]);
+  mgr->sessions[to] = NULL;
+  st_rx_video_session_migrate(&ctx->impl, mgr, s, 0);
+  mgr->sessions[0] = s;
+  rte_spinlock_init(&mgr->mutex[to]);
   return ret;
 }
 

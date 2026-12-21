@@ -2261,18 +2261,18 @@ int st20p_rx_get_sch_idx(st20p_rx_handle handle);
 /**
  * Retrieve the general statistics(I/O) for one rx st2110-20(pipeline) session.
  *
- * @note Thread-safe. Briefly acquires the per-session spinlock; on the session's
- * scheduler thread it only tries it, so it returns -EBUSY in this session's callbacks
- * there, and may return a transient -EBUSY in other callbacks or tasklets on that
- * thread, which should retry.
+ * @note Thread-safe. Briefly acquires the per-session spinlock. In this session's own
+ * callbacks on its scheduler thread, which runs them under that lock, it uses that
+ * hold; in other callbacks or tasklets on that thread it only tries the lock, so it may
+ * return a transient -EBUSY there: retry in a later call, not in a loop there.
  * @param handle
  *   The handle to the rx st2110-20(pipeline) session.
  * @param stats
  *   A pointer to stats structure.
  * @return
  *   - >=0 succ.
- *   - -EBUSY: Called on the session's scheduler thread while the per-session spinlock
- *     is held.
+ *   - -EBUSY: Called in another callback or tasklet on the session's scheduler thread
+ *     while another thread holds the per-session spinlock.
  *   - <0: Error code.
  */
 int st20p_rx_get_session_stats(st20p_rx_handle handle, struct st20_rx_user_stats* stats);
@@ -2280,16 +2280,16 @@ int st20p_rx_get_session_stats(st20p_rx_handle handle, struct st20_rx_user_stats
 /**
  * Reset the general statistics(I/O) for one rx st2110-20(pipeline) session.
  *
- * @note Thread-safe. Briefly acquires the per-session spinlock; on the session's
- * scheduler thread it only tries it, so it returns -EBUSY in this session's callbacks
- * there, and may return a transient -EBUSY in other callbacks or tasklets on that
- * thread, which should retry.
+ * @note Thread-safe. Briefly acquires the per-session spinlock. In this session's own
+ * callbacks on its scheduler thread, which runs them under that lock, it uses that
+ * hold; in other callbacks or tasklets on that thread it only tries the lock, so it may
+ * return a transient -EBUSY there: retry in a later call, not in a loop there.
  * @param handle
  *   The handle to the rx st2110-20(pipeline) session.
  * @return
  *   - >=0 succ.
- *   - -EBUSY: Called on the session's scheduler thread while the per-session spinlock
- *     is held; nothing is reset.
+ *   - -EBUSY: Called in another callback or tasklet on the session's scheduler thread
+ *     while another thread holds the per-session spinlock; nothing is reset.
  *   - <0: Error code.
  */
 int st20p_rx_reset_session_stats(st20p_rx_handle handle);

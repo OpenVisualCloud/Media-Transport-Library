@@ -19,9 +19,13 @@ atomics read outside that lock; RX video with a dedicated packet lcore updates i
 without the lock; and TX video (`st20_tx_*`, `st20p_tx_*`) takes no session lock at all:
 its get reads each counter while the tasklets run, and its reset records the current
 values as the baseline the get subtracts.
-Callbacks of the other session types may run with that spinlock held, so do not call
-`get_session_stats` or `reset_session_stats` from a callback of the same session: it
-deadlocks. TX video stats work from any callback.
+Callbacks of audio, ancillary and fast-metadata sessions may run with that spinlock held,
+so do not call `get_session_stats` or `reset_session_stats` from a callback of the same
+session: it deadlocks. TX video stats work from any callback. RX video stats
+(`st20_rx_*`, `st20p_rx_*`) work from the session's own callbacks, and may return a
+transient `-EBUSY` from the other callbacks and tasklets on the session's scheduler
+thread; retry in a later call there. From a callback on another scheduler they wait for
+the lock, so two callbacks on different schedulers must not query each other's sessions.
 
 ## RX packet processing pipeline
 
