@@ -9,13 +9,9 @@
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <getopt.h>
 #include <inttypes.h>
-#include <linux/ethtool.h>
-#include <linux/sockios.h>
 #include <math.h>
-#include <net/if.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -24,15 +20,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/ioctl.h>
 #include <sys/mman.h>
-#include <sys/socket.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "mt_ptp_shared_memory.h"
 #include "page_file.h"
+#include "phc_read.h"
 #include "phc_tracker.h"
 
 _Static_assert(sizeof(struct mt_ptp_shared_memory_page) == 96, "the page of the reader");
@@ -40,7 +35,14 @@ _Static_assert(sizeof(struct mt_ptp_shared_memory_page) == 96, "the page of the 
 #define PAGE_FILE_SIZE \
   ((size_t)1024 * 1024) /* the size of the memory-backend-file of QEMU */
 #define MAX_VMS 16
+/* MTL in the VM takes a sample of this age as stale */
+#define PHC_FAIL_MS 1000
+#ifndef KVM_DEBUGFS
 #define KVM_DEBUGFS "/sys/kernel/debug/kvm"
+#endif
+#ifndef QEMU_PID_DIR
+#define QEMU_PID_DIR "/run/qemu-server"
+#endif
 
 struct ptp_meta {
   pthread_mutex_t lock;
@@ -61,7 +63,7 @@ struct vm_tsc {
 
 struct vm_slot {
   uint32_t vmid;
-  char page_path[128];
+  char page_path[256];
   struct mt_ptp_shared_memory_page* page;
   uint32_t seq; /* even: the seq of the last write */
   pid_t pid;
@@ -74,36 +76,11 @@ static struct ptp_meta g_meta;
 static const char* g_uds_path = "/var/run/ptp4l";
 static int g_domain;
 static unsigned int g_interval_ms = 20;
+static const char* g_page_dir = "/run/mtl-ptp"; /* only root can write there */
 
 static void on_sig(int s) {
   (void)s;
   g_stop = 1;
-}
-
-static inline uint64_t rdtsc_lfence(void) {
-  uint32_t lo, hi;
-  __asm__ __volatile__("lfence; rdtsc" : "=a"(lo), "=d"(hi)::"memory");
-  return ((uint64_t)hi << 32) | lo;
-}
-
-static inline uint64_t ts_to_ns(const struct timespec* ts) {
-  return (uint64_t)ts->tv_sec * 1000000000ULL + (uint64_t)ts->tv_nsec;
-}
-
-static int resolve_phc_index(const char* ifname) {
-  int sock = socket(AF_INET, SOCK_DGRAM, 0);
-  if (sock < 0) return -1;
-  struct ifreq ifr;
-  struct ethtool_ts_info info;
-  memset(&ifr, 0, sizeof(ifr));
-  memset(&info, 0, sizeof(info));
-  snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", ifname);
-  info.cmd = ETHTOOL_GET_TS_INFO;
-  ifr.ifr_data = (void*)&info;
-  int ret = ioctl(sock, SIOCETHTOOL, &ifr);
-  close(sock);
-  if (ret < 0) return -1;
-  return info.phc_index;
 }
 
 static bool read_u64(const char* path, bool is_signed, uint64_t* out) {
@@ -126,7 +103,7 @@ static bool read_u64(const char* path, bool is_signed, uint64_t* out) {
 /* the TSC offset and scale of vcpu 0 of the QEMU of the Proxmox VM vmid */
 static bool read_vm_tsc(uint32_t vmid, pid_t* pid_out, struct vm_tsc* tsc) {
   char path[sizeof(KVM_DEBUGFS) + 256 + 64];
-  snprintf(path, sizeof(path), "/run/qemu-server/%u.pid", vmid);
+  snprintf(path, sizeof(path), QEMU_PID_DIR "/%u.pid", vmid);
   uint64_t pid = 0;
   if (!read_u64(path, false, &pid) || !pid) return false;
 
@@ -230,25 +207,6 @@ static void* pmc_thread(void* arg) {
   return NULL;
 }
 
-/* the closest pair of TSC and clock in 16 reads; the TSC at the middle of the read */
-static bool sample_clock_tsc(clockid_t clk, uint64_t* tsc_out, uint64_t* ns_out,
-                             uint64_t* width_out) {
-  uint64_t best_w = UINT64_MAX;
-  struct timespec ts;
-  for (int i = 0; i < 16; i++) {
-    uint64_t t0 = rdtsc_lfence();
-    if (clock_gettime(clk, &ts) != 0) return false;
-    uint64_t t1 = rdtsc_lfence();
-    if (t1 - t0 < best_w) {
-      best_w = t1 - t0;
-      *tsc_out = t0 + best_w / 2;
-      *ns_out = ts_to_ns(&ts);
-    }
-  }
-  *width_out = best_w;
-  return true;
-}
-
 /* the seqlock writer: an odd seq while the fields change */
 static void page_write(struct vm_slot* s, struct mt_ptp_shared_memory_page* src) {
   struct mt_ptp_shared_memory_page* pg = s->page;
@@ -261,9 +219,20 @@ static void page_write(struct vm_slot* s, struct mt_ptp_shared_memory_page* src)
   __atomic_store_n(&pg->seq, s->seq, __ATOMIC_RELEASE);
 }
 
+/* a page with no magic: MTL refuses it at open, and reports it in the stat dump */
+static void page_clear(struct vm_slot* s) {
+  struct mt_ptp_shared_memory_page invalid;
+  memset(&invalid, 0, sizeof(invalid));
+  invalid.vmid = s->vmid;
+  page_write(s, &invalid);
+}
+
 static int open_page(struct vm_slot* s) {
-  snprintf(s->page_path, sizeof(s->page_path), "/dev/shm/mtl-ptp-vm%u", s->vmid);
-  /* only root (QEMU of Proxmox) may write the time of the VM */
+  int n = snprintf(s->page_path, sizeof(s->page_path), "%s/vm%u", g_page_dir, s->vmid);
+  if (n >= (int)sizeof(s->page_path)) {
+    fprintf(stderr, "The path of %s is too long\n", g_page_dir);
+    return -1;
+  }
   int fd = page_file_open(s->page_path, PAGE_FILE_SIZE, geteuid());
   if (fd < 0) {
     fprintf(stderr, "Cannot open %s: %s\n", s->page_path, strerror(errno));
@@ -278,100 +247,46 @@ static int open_page(struct vm_slot* s) {
   s->page = mem;
   /* a page of an earlier run may be read now: go on from its seq */
   s->seq = __atomic_load_n(&s->page->seq, __ATOMIC_RELAXED) & ~1u;
-  struct mt_ptp_shared_memory_page invalid;
-  memset(&invalid, 0, sizeof(invalid));
-  invalid.vmid = s->vmid;
-  page_write(s, &invalid);
+  page_clear(s);
   return 0;
 }
 
 static void usage(const char* prog) {
   fprintf(stderr,
-          "Usage: %s [-d domain] [-s ptp4l_uds] [-i interval_ms] <ifname> <vmid> "
-          "[vmid ...]\n",
+          "Usage: %s [-d domain] [-s ptp4l_uds] [-i interval_ms] [-p page_dir] "
+          "<ifname> <vmid> [vmid ...]\n",
           prog);
 }
 
-int main(int argc, char** argv) {
-  int opt;
-  while ((opt = getopt(argc, argv, "d:s:i:h")) != -1) {
-    switch (opt) {
-      case 'd':
-        g_domain = atoi(optarg);
-        break;
-      case 's':
-        g_uds_path = optarg;
-        break;
-      case 'i':
-        g_interval_ms = (unsigned int)atoi(optarg);
-        break;
-      default:
-        usage(argv[0]);
-        return opt == 'h' ? 0 : 1;
-    }
-  }
-  if (argc - optind < 2 || !g_interval_ms || g_interval_ms > 100) {
-    usage(argv[0]);
-    return 1;
-  }
-  const char* ifname = argv[optind];
-  int phc_idx = resolve_phc_index(ifname);
-  if (phc_idx < 0) {
-    fprintf(stderr, "%s has no PHC\n", ifname);
-    return 1;
-  }
-  char ptp_dev[64];
-  snprintf(ptp_dev, sizeof(ptp_dev), "/dev/ptp%d", phc_idx);
-  int phc_fd = open(ptp_dev, O_RDONLY);
-  if (phc_fd < 0) {
-    fprintf(stderr, "Cannot open %s: %s\n", ptp_dev, strerror(errno));
-    return 1;
-  }
-  clockid_t phc_clkid = ((~(clockid_t)phc_fd) << 3) | 3;
-
-  int n_vms = 0;
-  struct vm_slot vms[MAX_VMS];
-  memset(vms, 0, sizeof(vms));
-  for (int i = optind + 1; i < argc; i++) {
-    uint32_t vmid = (uint32_t)atoi(argv[i]);
-    if (!vmid) continue;
-    if (n_vms >= MAX_VMS) {
-      fprintf(stderr, "More than %d VMs, VM %u gets no page\n", MAX_VMS, vmid);
-      continue;
-    }
-    vms[n_vms].vmid = vmid;
-    if (open_page(&vms[n_vms]) < 0) return 1;
-    n_vms++;
-  }
-
-  (void)signal(SIGINT, on_sig);
-  (void)signal(SIGTERM, on_sig);
-  pthread_mutex_init(&g_meta.lock, NULL);
-  pthread_t pt;
-  if (pthread_create(&pt, NULL, pmc_thread, NULL)) {
-    fprintf(stderr, "Cannot start the pmc thread\n");
-    return 1;
-  }
-
+/* Writes the pages until a signal; -1 with a message when the PHC gives no time */
+static int pub_run(const char* ifname, struct vm_slot* vms, int n_vms) {
   /* the first rate from CLOCK_MONOTONIC_RAW: a step of the PHC by ptp4l now does not
    * enter it, and the tracker below takes the rate of the PHC in a few seconds */
-  uint64_t t0, n0, t1, n1, w;
-  if (!sample_clock_tsc(CLOCK_MONOTONIC_RAW, &t0, &n0, &w)) return 1;
+  struct tsc_clock r0, r1, smp;
+  if (!clock_tsc_sample(CLOCK_MONOTONIC_RAW, &r0)) return -1;
   usleep(100000);
-  if (!sample_clock_tsc(CLOCK_MONOTONIC_RAW, &t1, &n1, &w)) return 1;
-  double ns_per_tsc = (double)(n1 - n0) / (double)(t1 - t0);
+  if (!clock_tsc_sample(CLOCK_MONOTONIC_RAW, &r1)) return -1;
+  double ns_per_tsc = (double)(r1.ns - r0.ns) / (double)(r1.tsc - r0.tsc);
 
-  uint64_t tsc, phc;
-  if (!sample_clock_tsc(phc_clkid, &tsc, &phc, &w)) return 1;
+  struct phc phc;
+  if (!phc_open(&phc, ifname, ns_per_tsc)) return -1;
+  if (!phc_sample(&phc, ns_per_tsc, &smp)) {
+    fprintf(stderr, "Cannot read %s: %s\n", phc.dev, strerror(errno));
+    return -1;
+  }
   struct phc_tracker trk = {.ns_per_tsc = ns_per_tsc};
-  phc_tracker_reset(&trk, tsc, phc);
+  phc_tracker_reset(&trk, smp.tsc, smp.ns);
 
   printf(
-      "mtl-ptp-shared-memory-pub started on %s (%s), ns_per_tsc %.12f (%.3f MHz), vms "
+      "mtl-ptp-shared-memory-pub started on %s (%s, %s), ns_per_tsc %.12f (%.3f MHz), "
+      "vms "
       "%d\n",
-      ifname, ptp_dev, ns_per_tsc, 1000.0 / ns_per_tsc, n_vms);
+      ifname, phc.dev, phc_method_name(phc.method), ns_per_tsc, 1000.0 / ns_per_tsc,
+      n_vms);
   (void)fflush(stdout);
 
+  int ret = 0;
+  unsigned int fail_ms = 0;
   uint64_t loop = 0;
   double resid_abs_max = 0.0;
   double width_ns_min = 1e9;
@@ -379,17 +294,25 @@ int main(int argc, char** argv) {
 
   while (!g_stop) {
     usleep(g_interval_ms * 1000);
-    uint64_t width;
-    if (!sample_clock_tsc(phc_clkid, &tsc, &phc, &width)) continue;
+    if (!phc_sample(&phc, ns_per_tsc, &smp)) {
+      fail_ms += g_interval_ms;
+      if (fail_ms < PHC_FAIL_MS) continue;
+      fprintf(stderr, "Cannot read %s for %u ms: %s\n", phc.dev, fail_ms,
+              strerror(errno));
+      ret = -1;
+      break;
+    }
+    fail_ms = 0;
 
     struct timespec mono_ts;
     if (clock_gettime(CLOCK_MONOTONIC, &mono_ts) != 0) continue;
     uint64_t mono_ns = ts_to_ns(&mono_ts);
 
-    double width_ns = (double)width * trk.ns_per_tsc;
+    double width_ns = (double)smp.width_tsc * trk.ns_per_tsc;
     if (width_ns < width_ns_min) width_ns_min = width_ns;
     double err_ns;
-    if (phc_tracker_update(&trk, tsc, phc, &err_ns) && fabs(err_ns) > resid_abs_max)
+    if (phc_tracker_update(&trk, smp.tsc, smp.ns, &err_ns) &&
+        fabs(err_ns) > resid_abs_max)
       resid_abs_max = fabs(err_ns);
 
     struct ptp_meta meta;
@@ -459,7 +382,72 @@ int main(int argc, char** argv) {
     loop++;
   }
 
-  pthread_join(pt, NULL);
-  close(phc_fd);
-  return 0;
+  close(phc.fd);
+  return ret;
+}
+
+int main(int argc, char** argv) {
+  int opt;
+  while ((opt = getopt(argc, argv, "d:s:i:p:h")) != -1) {
+    switch (opt) {
+      case 'd':
+        g_domain = atoi(optarg);
+        break;
+      case 's':
+        g_uds_path = optarg;
+        break;
+      case 'i':
+        g_interval_ms = (unsigned int)atoi(optarg);
+        break;
+      case 'p':
+        g_page_dir = optarg;
+        break;
+      default:
+        usage(argv[0]);
+        return opt == 'h' ? 0 : 1;
+    }
+  }
+  if (argc - optind < 2 || !g_interval_ms || g_interval_ms > 100) {
+    usage(argv[0]);
+    return 1;
+  }
+  const char* ifname = argv[optind];
+  if (page_dir_prepare(g_page_dir, geteuid()) < 0) {
+    fprintf(stderr, "Cannot use the directory %s: %s\n", g_page_dir, strerror(errno));
+    return 1;
+  }
+
+  (void)signal(SIGINT, on_sig);
+  (void)signal(SIGTERM, on_sig);
+  (void)signal(SIGHUP, on_sig);
+  (void)signal(SIGQUIT, on_sig);
+  int n_vms = 0;
+  struct vm_slot vms[MAX_VMS];
+  memset(vms, 0, sizeof(vms));
+  for (int i = optind + 1; i < argc; i++) {
+    uint32_t vmid = (uint32_t)atoi(argv[i]);
+    if (!vmid) continue;
+    if (n_vms >= MAX_VMS) {
+      fprintf(stderr, "More than %d VMs, VM %u gets no page\n", MAX_VMS, vmid);
+      continue;
+    }
+    vms[n_vms].vmid = vmid;
+    if (open_page(&vms[n_vms]) == 0)
+      n_vms++;
+    else
+      fprintf(stderr, "VM %u gets no PTP time\n", vmid);
+  }
+  if (!n_vms) return 1;
+
+  pthread_mutex_init(&g_meta.lock, NULL);
+  pthread_t pt;
+  bool has_pmc = pthread_create(&pt, NULL, pmc_thread, NULL) == 0;
+  if (!has_pmc) fprintf(stderr, "Cannot start the pmc thread\n");
+  int ret = has_pmc && pub_run(ifname, vms, n_vms) == 0 ? 0 : 1;
+
+  /* before the join, which can wait for pmc */
+  for (int i = 0; i < n_vms; i++) page_clear(&vms[i]);
+  g_stop = 1;
+  if (has_pmc) pthread_join(pt, NULL);
+  return ret;
 }

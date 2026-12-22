@@ -523,7 +523,9 @@ enum mtl_init_flag {
    * device of the VM (PCI 1af4:1110), with no PTP protocol on the port. mtl_init fails
    * if no such device holds a valid page, or with MTL_FLAG_PTP_ENABLE,
    * MTL_FLAG_PTP_SOURCE_TSC or ptp_get_time_fn. TSN and PTP pacing fail with it: nothing
-   * syncs the PHC of the port, which the launch time is on. See doc/design.md 5.4.3.
+   * syncs the PHC of the port, which the launch time is on. Linux needs root and a kernel
+   * with no lockdown; on Windows only one MTL process of the VM can use the flag. See
+   * doc/design.md 5.4.3.
    */
   MTL_FLAG_PTP_SHARED_MEMORY = (MTL_BIT64(50)),
 

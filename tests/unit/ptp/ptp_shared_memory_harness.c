@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <ftw.h>
 #include <limits.h>
+#include <rte_cycles.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,8 +22,29 @@
 
 static char ut_ptp_shared_memory_pci_dir[UT_PTP_SHARED_MEMORY_ROOT_MAX] = "/nonexistent";
 
+static uint64_t ut_fixed_tsc; /* 0: the real TSC */
+static const char* ut_host_write_bdf;
+static struct mt_ptp_shared_memory_page ut_host_write_page;
+
+/* The TSC; once after ut_ptp_shared_memory_host_write_after_tsc(), the caller then loses
+ * the CPU for 2 ms and the host writes the page. */
+static uint64_t ut_rdtsc(void) {
+  uint64_t tsc = ut_fixed_tsc ? ut_fixed_tsc : rte_rdtsc();
+  const char* bdf = ut_host_write_bdf;
+
+  if (!bdf) return tsc;
+  ut_host_write_bdf = NULL;
+  rte_delay_us_block(2000);
+  ut_host_write_page.seq += 2;
+  ut_host_write_page.guest_tsc = rte_rdtsc();
+  (void)ut_ptp_shared_memory_tree_write(bdf, &ut_host_write_page);
+  return tsc;
+}
+
 #define MT_PTP_SHARED_MEMORY_PCI_DEVICES_DIR ut_ptp_shared_memory_pci_dir
+#define rte_rdtsc ut_rdtsc
 #include "mt_ptp_shared_memory.c"
+#undef rte_rdtsc
 #undef MT_PTP_SHARED_MEMORY_PCI_DEVICES_DIR
 
 void ut_ptp_shared_memory_page_init(struct mt_ptp_shared_memory_page* pg,
@@ -47,7 +69,10 @@ uint64_t ut_ptp_shared_memory_extrapolate(const struct mt_ptp_shared_memory_page
 
 struct mt_ptp_shared_memory_ctx* ut_ptp_shared_memory_open_page(
     struct mt_ptp_shared_memory_page* pg) {
-  return page_open(pg, sizeof(*pg));
+  ut_fixed_tsc = pg->guest_tsc;
+  struct mt_ptp_shared_memory_ctx* ctx = page_open(pg, sizeof(*pg));
+  ut_fixed_tsc = 0;
+  return ctx;
 }
 
 uint64_t ut_ptp_shared_memory_now_tsc(struct mt_ptp_shared_memory_ctx* ctx,
@@ -109,4 +134,24 @@ int ut_ptp_shared_memory_tree_add(const char* bdf, uint16_t vendor, uint16_t dev
   memset(bar, 0, sizeof(bar));
   memcpy(bar, pg, sizeof(*pg));
   return ut_write_file(dir, "resource2", bar, sizeof(bar));
+}
+
+int ut_ptp_shared_memory_tree_write(const char* bdf,
+                                    const struct mt_ptp_shared_memory_page* pg) {
+  char path[PATH_MAX];
+
+  if (snprintf(path, sizeof(path), "%s/%s/resource2", ut_ptp_shared_memory_pci_dir,
+               bdf) >= (int)sizeof(path))
+    return -ENAMETOOLONG;
+  FILE* fp = fopen(path, "r+");
+  if (!fp) return -errno;
+  size_t n = fwrite(pg, 1, sizeof(*pg), fp);
+  if (fclose(fp) || n != sizeof(*pg)) return -EIO;
+  return 0;
+}
+
+void ut_ptp_shared_memory_host_write_after_tsc(
+    const char* bdf, const struct mt_ptp_shared_memory_page* pg) {
+  ut_host_write_page = *pg;
+  ut_host_write_bdf = bdf;
 }

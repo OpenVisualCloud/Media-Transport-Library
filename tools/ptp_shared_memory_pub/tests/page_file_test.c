@@ -46,6 +46,12 @@ int main(void) {
   expect(fd >= 0, "the page file of an earlier run opens again");
   if (fd >= 0) close(fd);
 
+  expect(!truncate(page, 4 * SIZE), "make the page file of a larger QEMU memory");
+  fd = page_file_open(page, SIZE, geteuid());
+  expect(fd >= 0 && !fstat(fd, &st) && st.st_size == (off_t)(4 * SIZE),
+         "a larger page file keeps its size");
+  if (fd >= 0) close(fd);
+
   path_of(target, sizeof(target), "target");
   path_of(link_path, sizeof(link_path), "link");
   FILE* f = fopen(target, "w");

@@ -381,6 +381,7 @@ base_build:
   - 'python/swig/**'
   - 'rust/**'
   - 'tools/ebpf/**'
+  - 'tools/ptp_shared_memory_pub/**'
   - 'tools/readpcap/**'
   - 'tools/sch_smi_emulate/**'
   - 'tools/set_tai_offset/**'

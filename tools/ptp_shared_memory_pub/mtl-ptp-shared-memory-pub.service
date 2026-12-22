@@ -2,8 +2,14 @@
 # Put CPUAffinity on a host CPU that no VM uses.
 [Unit]
 Description=Write the PTP time of the PF into the ivshmem page of each VM
-After=ptp4l.service
-Requires=ptp4l.service
+# The unit of the linuxptp package: ptp4l@<interface> on Debian, Ubuntu and Proxmox,
+# ptp4l on Fedora and RHEL. Not Requires=: the pages say "not locked" while ptp4l is down.
+After=ptp4l@ens35f0np0.service
+Wants=ptp4l@ens35f0np0.service
+# QEMU needs the directory of the page files when Proxmox starts the VMs
+Before=pve-guests.service
+# the PHC can be away for some time after a NIC reset
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -13,10 +19,15 @@ CPUSchedulingPriority=80
 ExecStart=/usr/local/sbin/mtl-ptp-shared-memory-pub -d 0 -s /var/run/ptp4l ens35f0np0 191 192
 Restart=always
 RestartSec=2
+# Only root can make a page file here. A VM keeps the file that it mapped, so a restart
+# must not remove it.
+RuntimeDirectory=mtl-ptp
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
 # root for the PHC, KVM debugfs and the page files; the rest of the host read-only
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=/dev/shm /run
+ReadWritePaths=/run
 ProtectHome=yes
 PrivateTmp=yes
 DevicePolicy=closed

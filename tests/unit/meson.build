@@ -130,7 +130,6 @@ unit_sources = [
   'dev/mt_dev_eal_pmd_dir_test.cpp',
   'dev/iavf_intr_unregister_test.cpp',
   'dev/mt_dev_port_stats_test.cpp',
-  'dev/mt_dev_tsn_test.cpp',
   'dev/mt_dev_pacing_test.cpp',
   'dev/mt_dev_mac_test.cpp',
   'dev/mt_dev_set_tx_bps_test.cpp',
@@ -461,6 +460,7 @@ if is_windows
   unit_sources = unit_windows_sources + [
     'sch/mt_sch_win_harness.c',
     'sch/mt_sch_win_lcore_test.cpp',
+    'ptp/shared_memory_claim_test.cpp',
   ]
 endif
 

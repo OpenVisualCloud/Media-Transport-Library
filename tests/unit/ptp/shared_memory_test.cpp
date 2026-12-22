@@ -12,6 +12,7 @@
 #include <cerrno>
 #include <cstring>
 #include <string>
+#include <thread>
 
 #include "mtl_api.h"
 #include "ptp/ptp_harness.h"
@@ -80,6 +81,12 @@ TEST_F(PtpSharedMemoryReadTest, TheLastGoodSampleIsTheNewestPage) {
   page_.magic = 0;
   EXPECT_EQ(ut_ptp_shared_memory_now_tsc(shared_memory_, kGuestTsc + 12000),
             kPtpNs + 8000);
+  /* a new thread has no anchor, so it can take only the last good sample */
+  uint64_t new_thread_ns = 0;
+  std::thread([&] {
+    new_thread_ns = ut_ptp_shared_memory_now_tsc(shared_memory_, kGuestTsc + 12000);
+  }).join();
+  EXPECT_EQ(new_thread_ns, kPtpNs + 8000);
 }
 
 TEST_F(PtpSharedMemoryReadTest, AReadBeforeThePtpEpochIsNotZero) {
@@ -167,8 +174,8 @@ TEST_F(PtpSharedMemoryTreeTest, OpenMapsBar2OfTheIvshmemDevice) {
   ASSERT_EQ(ut_ptp_shared_memory_tree_add("0000:00:04.0", 0x8086, kIvshmem, &other), 0);
   ASSERT_EQ(ut_ptp_shared_memory_tree_add("0000:00:05.0", kRedHat, kIvshmem, &page_), 0);
 
-  struct mt_ptp_shared_memory_ctx* shared_memory = mt_ptp_shared_memory_open();
-  ASSERT_NE(shared_memory, nullptr);
+  struct mt_ptp_shared_memory_ctx* shared_memory = nullptr;
+  ASSERT_EQ(mt_ptp_shared_memory_open(&shared_memory), 0);
   struct mt_ptp_shared_memory_page snap;
   ASSERT_TRUE(mt_ptp_shared_memory_snapshot(shared_memory, &snap));
   EXPECT_EQ(snap.ptp_ns, kPtpNs);
@@ -181,7 +188,22 @@ TEST_F(PtpSharedMemoryTreeTest, OpenSkipsAnIvshmemDeviceWithNoValidPage) {
   bad.magic = 0;
   ASSERT_EQ(ut_ptp_shared_memory_tree_add("0000:00:04.0", kRedHat, kIvshmem, &bad), 0);
   ASSERT_EQ(ut_ptp_shared_memory_tree_add("0000:00:05.0", kRedHat, kIvshmem, nullptr), 0);
-  EXPECT_EQ(mt_ptp_shared_memory_open(), nullptr);
+  struct mt_ptp_shared_memory_ctx* shared_memory = nullptr;
+  EXPECT_EQ(mt_ptp_shared_memory_open(&shared_memory), -ENODEV);
+}
+
+TEST_F(PtpSharedMemoryTreeTest, OpenTakesAPageThatTheHostWritesDuringTheOpen) {
+  ASSERT_EQ(ut_ptp_shared_memory_tree_add("0000:00:05.0", kRedHat, kIvshmem, &page_), 0);
+  ut_ptp_shared_memory_host_write_after_tsc("0000:00:05.0", &page_);
+  struct mt_ptp_shared_memory_ctx* shared_memory = nullptr;
+  EXPECT_EQ(mt_ptp_shared_memory_open(&shared_memory), 0);
+  mt_ptp_shared_memory_close(shared_memory);
+}
+
+TEST_F(PtpSharedMemoryTreeTest, OpenSkipsAnotherRedHatDevice) {
+  ASSERT_EQ(ut_ptp_shared_memory_tree_add("0000:00:04.0", kRedHat, 0x1041, &page_), 0);
+  struct mt_ptp_shared_memory_ctx* shared_memory = nullptr;
+  EXPECT_EQ(mt_ptp_shared_memory_open(&shared_memory), -ENODEV);
 }
 
 class PtpSharedMemoryInitTest : public PtpSharedMemoryTreeTest {
@@ -200,6 +222,12 @@ class PtpSharedMemoryInitTest : public PtpSharedMemoryTreeTest {
   void AddDevice() {
     ASSERT_EQ(ut_ptp_shared_memory_tree_add("0000:00:05.0", kRedHat, kIvshmem, &page_),
               0);
+  }
+  /* the host writes page_ again, with its guest_tsc moved by delta_ns */
+  void MovePage(double delta_ns) {
+    page_.seq += 2;
+    page_.guest_tsc += (uint64_t)(int64_t)(delta_ns / page_.ns_per_tsc);
+    ASSERT_EQ(ut_ptp_shared_memory_tree_write("0000:00:05.0", &page_), 0);
   }
   std::string StatLog() {
     ut_ptp_log_start();
@@ -240,6 +268,29 @@ TEST_F(PtpSharedMemoryInitTest, TheBuiltInPtpFailsTheInit) {
   ut_ptp_set_flags(ctx_, MTL_FLAG_PTP_SHARED_MEMORY | MTL_FLAG_PTP_ENABLE);
   EXPECT_EQ(ut_ptp_shared_memory_init(ctx_), -EINVAL);
   EXPECT_FALSE(ut_ptp_has_shared_memory(ctx_));
+}
+
+TEST_F(PtpSharedMemoryInitTest, AUserPtpTimeFnFailsTheInit) {
+  AddDevice();
+  ut_ptp_set_flags(ctx_, MTL_FLAG_PTP_SHARED_MEMORY);
+  ut_ptp_set_user_time_fn(ctx_);
+  EXPECT_EQ(ut_ptp_shared_memory_init(ctx_), -EINVAL);
+  EXPECT_FALSE(ut_ptp_has_shared_memory(ctx_));
+}
+
+/* other PFs and the host can use the PHC of a PF, so MTL does not set it to the page */
+TEST_F(PtpSharedMemoryInitTest, OnlyAPfWithNicRxTimestampsWarnsAboutItsPhc) {
+  AddDevice();
+  for (bool pf : {false, true}) {
+    SCOPED_TRACE(pf);
+    ut_ptp_set_hw_rx_timestamp(ctx_, pf);
+    ut_ptp_log_start();
+    ASSERT_EQ(ut_ptp_shared_memory_init(ctx_), 0);
+    ut_ptp_log_stop();
+    std::string log = ut_ptp_log_text();
+    EXPECT_EQ(log.find("does not sync the PHC") != std::string::npos, pf) << log;
+    ut_ptp_uinit(ctx_);
+  }
 }
 
 TEST_F(PtpSharedMemoryInitTest, ThePortParsesNoPtpMessage) {
@@ -390,13 +441,53 @@ TEST_F(PtpSharedMemoryInitTest, StatGivesThePageValues) {
 
 TEST_F(PtpSharedMemoryInitTest, StatClearsLockedOnAStalePage) {
   page_.locked = 1;
-  page_.guest_tsc -= (uint64_t)(2e9 / page_.ns_per_tsc); /* 2 s old */
   AddDevice();
   ASSERT_EQ(ut_ptp_shared_memory_init(ctx_), 0);
   ASSERT_TRUE(ut_ptp_locked(ctx_));
+  MovePage(-2e9);
   std::string log = StatLog();
   EXPECT_NE(log.find("ms old"), std::string::npos) << log;
   EXPECT_FALSE(ut_ptp_locked(ctx_));
+}
+
+TEST_F(PtpSharedMemoryInitTest, StatClearsLockedOnAPageAheadOfTheTsc) {
+  page_.locked = 1;
+  AddDevice();
+  ASSERT_EQ(ut_ptp_shared_memory_init(ctx_), 0);
+  ASSERT_TRUE(ut_ptp_locked(ctx_));
+  MovePage(3600e9);
+  std::string log = StatLog();
+  EXPECT_NE(log.find("ahead of the TSC"), std::string::npos) << log;
+  EXPECT_FALSE(ut_ptp_locked(ctx_));
+}
+
+TEST_F(PtpSharedMemoryInitTest, StatClearsLockedOnAPageThatCannotBeRead) {
+  page_.locked = 1;
+  AddDevice();
+  ASSERT_EQ(ut_ptp_shared_memory_init(ctx_), 0);
+  ASSERT_TRUE(ut_ptp_locked(ctx_));
+  page_.magic = 0;
+  ASSERT_EQ(ut_ptp_shared_memory_tree_write("0000:00:05.0", &page_), 0);
+  std::string log = StatLog();
+  EXPECT_NE(log.find("page not readable"), std::string::npos) << log;
+  EXPECT_FALSE(ut_ptp_locked(ctx_));
+}
+
+/* the guest TSC starts at 0 on each boot, so a page of an earlier boot is ahead of it */
+TEST_F(PtpSharedMemoryInitTest, APageAheadOfTheTscFailsTheInit) {
+  page_.locked = 1;
+  page_.guest_tsc += (uint64_t)(3600e9 / page_.ns_per_tsc);
+  AddDevice();
+  EXPECT_EQ(ut_ptp_shared_memory_init(ctx_), -ENODEV);
+  EXPECT_FALSE(ut_ptp_has_shared_memory(ctx_));
+}
+
+TEST_F(PtpSharedMemoryInitTest, AStalePageFailsTheInit) {
+  page_.locked = 1;
+  page_.guest_tsc -= (uint64_t)(2e9 / page_.ns_per_tsc);
+  AddDevice();
+  EXPECT_EQ(ut_ptp_shared_memory_init(ctx_), -ENODEV);
+  EXPECT_FALSE(ut_ptp_has_shared_memory(ctx_));
 }
 
 }  // namespace

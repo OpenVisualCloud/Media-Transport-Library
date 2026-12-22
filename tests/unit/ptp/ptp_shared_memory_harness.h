@@ -37,6 +37,13 @@ void ut_ptp_shared_memory_tree_destroy(void);
 /* A device of the tree with pg in a resource2 file of 4096 bytes; pg NULL gives none. */
 int ut_ptp_shared_memory_tree_add(const char* bdf, uint16_t vendor, uint16_t device,
                                   const struct mt_ptp_shared_memory_page* pg);
+/* Writes pg at offset 0 of the resource2 file of a device of the tree, as the host does.
+ */
+int ut_ptp_shared_memory_tree_write(const char* bdf,
+                                    const struct mt_ptp_shared_memory_page* pg);
+/* At the next TSC read of the library, a 2 ms pause and then a host write of pg. */
+void ut_ptp_shared_memory_host_write_after_tsc(
+    const char* bdf, const struct mt_ptp_shared_memory_page* pg);
 
 #ifdef __cplusplus
 }

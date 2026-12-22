@@ -110,6 +110,10 @@ void ut_ptp_set_flags(ut_ptp_ctx* ctx, uint64_t flags);
  * time of the port. */
 int ut_ptp_shared_memory_init(ut_ptp_ctx* ctx);
 void ut_ptp_uinit(ut_ptp_ctx* ctx);
+/* A port with NIC RX timestamps: a PF with timesync, else a VF. */
+void ut_ptp_set_hw_rx_timestamp(ut_ptp_ctx* ctx, bool timesync);
+/* Gives mtl_init_params a ptp_get_time_fn. */
+void ut_ptp_set_user_time_fn(ut_ptp_ctx* ctx);
 bool ut_ptp_has_shared_memory(const ut_ptp_ctx* ctx);
 uint64_t ut_ptp_time(ut_ptp_ctx* ctx);
 /* The same for one port of ctx: MTL_PORT_P is the port of ctx, and each other port

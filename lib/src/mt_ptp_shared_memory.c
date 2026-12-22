@@ -72,6 +72,7 @@ typedef BOOL(WINAPI* pfn_SetupDiDestroyDeviceInfoList)(HDEVINFO);
 #define MT_PTP_SHARED_MEMORY_REFRESH_NS (5ull * 1000 * 1000)
 /* a new anchor up to this much behind the last time is a servo correction, not a step */
 #define MT_PTP_SHARED_MEMORY_MONO_NS (10ull * 1000)
+#define MT_PTP_SHARED_MEMORY_AHEAD_NS (1000ll * 1000)
 
 _Static_assert(sizeof(struct mt_ptp_shared_memory_page) == 96, "the page is 96 bytes");
 _Static_assert(offsetof(struct mt_ptp_shared_memory_page, seq) == 12, "seq at 12");
@@ -97,6 +98,7 @@ struct mt_ptp_shared_memory_ctx {
   struct mt_ptp_shared_memory_page good[2];
   _Atomic uint32_t fallbacks;
 #ifdef WINDOWSENV
+  HANDLE claim;
   HANDLE dev_handle;
   HMODULE setupapi_mod;
 #endif
@@ -211,12 +213,35 @@ static uint64_t page_now_tsc(struct mt_ptp_shared_memory_ctx* ctx, uint64_t now_
   return ns;
 }
 
+bool mt_ptp_shared_memory_stale(const struct mt_ptp_shared_memory_page* s,
+                                uint64_t now_tsc, int64_t* age_ns) {
+  int64_t age = llround((double)(int64_t)(now_tsc - s->guest_tsc) * s->ns_per_tsc);
+
+  *age_ns = age;
+  if (age > (int64_t)MT_PTP_SHARED_MEMORY_STALE_NS) {
+    warn("%s, page sample %" PRId64 " ms old, the host writes no more\n", __func__,
+         age / 1000000);
+    return true;
+  }
+  if (age < -MT_PTP_SHARED_MEMORY_AHEAD_NS) {
+    warn("%s, page sample %" PRId64
+         " ms ahead of the TSC, of an earlier boot of the VM\n",
+         __func__, -age / 1000000);
+    return true;
+  }
+  return false;
+}
+
 static struct mt_ptp_shared_memory_ctx* page_open(const volatile void* page,
                                                   size_t size) {
   struct mt_ptp_shared_memory_page s;
+  int64_t age_ns;
 
   if (!page || size < sizeof(s)) return NULL;
   if (!page_read(page, &s)) return NULL;
+  /* the TSC after the read: a pause between the two must not make a new page look ahead
+   */
+  if (mt_ptp_shared_memory_stale(&s, rte_rdtsc(), &age_ns)) return NULL;
   struct mt_ptp_shared_memory_ctx* ctx = mt_zmalloc(sizeof(*ctx));
   if (!ctx) return NULL;
   ctx->page = page;
@@ -288,7 +313,7 @@ static struct mt_ptp_shared_memory_ctx* page_open_netuio(
   return ctx;
 }
 
-struct mt_ptp_shared_memory_ctx* mt_ptp_shared_memory_open(void) {
+static struct mt_ptp_shared_memory_ctx* page_open_device(void) {
   HMODULE mod = LoadLibraryA("setupapi.dll");
   if (!mod) return NULL;
 
@@ -329,6 +354,31 @@ struct mt_ptp_shared_memory_ctx* mt_ptp_shared_memory_open(void) {
   else
     FreeLibrary(mod);
   return ctx;
+}
+
+/* NetUIO keeps one user mapping for each device: a second handle that maps it takes the
+ * place of the first, and the first close then unmaps the page of the other. The claim is
+ * that the named object exists, not that a thread owns it: any thread can release it, and
+ * Windows removes it when the process ends in any way. */
+static int page_claim(HANDLE* claim) {
+  SetLastError(ERROR_SUCCESS);
+  HANDLE h = CreateMutexA(NULL, FALSE, MT_PTP_SHARED_MEMORY_CLAIM_NAME);
+  DWORD win_err = GetLastError();
+
+  if (h && win_err != ERROR_ALREADY_EXISTS) {
+    *claim = h;
+    return 0;
+  }
+  if (h) CloseHandle(h);
+  /* access denied: the object of another user exists */
+  if (h || win_err == ERROR_ACCESS_DENIED) {
+    err("%s, another MTL instance on this machine uses the ivshmem device, only one "
+        "can\n",
+        __func__);
+    return -EBUSY;
+  }
+  err("%s, create %s fail %lu\n", __func__, MT_PTP_SHARED_MEMORY_CLAIM_NAME, win_err);
+  return -EIO;
 }
 #else
 static long page_sysfs_val(const char* bdf, const char* attr) {
@@ -380,7 +430,7 @@ static struct mt_ptp_shared_memory_ctx* page_open_sysfs(const char* bdf) {
   return ctx;
 }
 
-struct mt_ptp_shared_memory_ctx* mt_ptp_shared_memory_open(void) {
+static struct mt_ptp_shared_memory_ctx* page_open_device(void) {
   struct mt_ptp_shared_memory_ctx* ctx = NULL;
   struct dirent* ent;
   DIR* dir = opendir(MT_PTP_SHARED_MEMORY_PCI_DEVICES_DIR);
@@ -397,11 +447,33 @@ struct mt_ptp_shared_memory_ctx* mt_ptp_shared_memory_open(void) {
 }
 #endif
 
+int mt_ptp_shared_memory_open(struct mt_ptp_shared_memory_ctx** out) {
+#ifdef WINDOWSENV
+  HANDLE claim;
+  int ret = page_claim(&claim);
+  if (ret < 0) return ret;
+#endif
+  struct mt_ptp_shared_memory_ctx* ctx = page_open_device();
+  if (!ctx) {
+    err("%s, no ivshmem device with a valid ptp page\n", __func__);
+#ifdef WINDOWSENV
+    CloseHandle(claim);
+#endif
+    return -ENODEV;
+  }
+#ifdef WINDOWSENV
+  ctx->claim = claim;
+#endif
+  *out = ctx;
+  return 0;
+}
+
 void mt_ptp_shared_memory_close(struct mt_ptp_shared_memory_ctx* ctx) {
   if (!ctx) return;
 #ifdef WINDOWSENV
   if (ctx->dev_handle) CloseHandle(ctx->dev_handle);
   if (ctx->setupapi_mod) FreeLibrary(ctx->setupapi_mod);
+  if (ctx->claim) CloseHandle(ctx->claim); /* after the unmap */
 #else
   if (ctx->map) munmap(ctx->map, ctx->map_size);
 #endif

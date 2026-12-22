@@ -68,9 +68,6 @@ void ut_dev_link_poll(ut_dev_ctx* ctx);
 /** mt_dev_link_down() of port P: the flag the poll set. */
 bool ut_dev_link_down(ut_dev_ctx* ctx);
 void ut_dev_set_ptp_enabled(ut_dev_ctx* ctx, bool enabled);
-/** An ice PF port P with launch time and TSN pacing, with MTL_FLAG_PTP_SHARED_MEMORY if
- * asked. */
-void ut_dev_set_tsn_port(ut_dev_ctx* ctx, bool ptp_shared_memory);
 void ut_dev_set_port(ut_dev_ctx* ctx, enum mtl_port port, const char* bdf,
                      uint32_t rl_burst_size);
 /** Width of the devarg buffer dev_eal_init() passes, so tests cannot pick a wider one. */
@@ -84,10 +81,11 @@ void ut_dev_fail_mac_set(ut_dev_ctx* ctx, int error);
  * aa:bb:cc:00:00:01); "" on Windows. */
 const char* ut_dev_virtio_user_args(ut_dev_ctx* ctx);
 void ut_dev_mac_set_addr(const ut_dev_ctx* ctx, uint8_t mac[6]);
-/** Counts the WARNING lines of MTL from start to stop. */
+/** Counts the WARNING lines of MTL from start to stop, and keeps the last ERR line. */
 void ut_dev_log_start(void);
 void ut_dev_log_stop(void);
 int ut_dev_warn_lines(void);
+const char* ut_dev_last_err(void);
 int ut_dev_create_ports(ut_dev_ctx* ctx);
 /** The pacing way mtl_init_params asked of port P, as mt_dev_if_init() copies it. */
 void ut_dev_set_tx_pacing(ut_dev_ctx* ctx, enum st21_tx_pacing_way pacing);

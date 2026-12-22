@@ -10,6 +10,10 @@
 #include <sched.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#else
+#include <windows.h>
+/* after windows.h */
+#include <cfgmgr32.h>
 #endif
 
 #include <algorithm>
@@ -65,6 +69,7 @@ struct ModeLogTap {
   static inline std::atomic<bool> saw_ptp_shm_no_device{false};
   static inline std::atomic<bool> saw_ptp_software_timestamps{false};
   static inline std::atomic<bool> saw_ptp_keeps_hardware_timestamps{false};
+  static inline std::atomic<bool> saw_ptp_shm_port_r{false};
   static inline std::atomic<int> ptp_shm_maps{0};
 
   static void printer(enum mtl_log_level /*level*/, const char* format, ...) {
@@ -105,6 +110,9 @@ struct ModeLogTap {
     if (strstr(buf, "no ivshmem device with a valid ptp page") != nullptr) {
       saw_ptp_shm_no_device.store(true, std::memory_order_release);
     }
+    if (strstr(buf, "ptp_shared_memory_init(1), domain") != nullptr) {
+      saw_ptp_shm_port_r.store(true, std::memory_order_release);
+    }
     /* only the info line of a map: a warning names the device of a failed open too */
     if ((strstr(buf, "page_open_sysfs, ") != nullptr &&
          strstr(buf, "/resource2, ") != nullptr) ||
@@ -134,6 +142,7 @@ struct ModeLogTap {
     saw_ptp_shm_no_device.store(false, std::memory_order_relaxed);
     saw_ptp_software_timestamps.store(false, std::memory_order_relaxed);
     saw_ptp_keeps_hardware_timestamps.store(false, std::memory_order_relaxed);
+    saw_ptp_shm_port_r.store(false, std::memory_order_relaxed);
     ptp_shm_maps.store(0, std::memory_order_relaxed);
     mtl_set_log_printer(printer);
   }
@@ -925,6 +934,24 @@ bool hasIvshmemPlainDevice() {
   }
   closedir(dir);
   return found;
+}
+#else
+bool hasIvshmemPlainDevice() {
+  const ULONG flags = CM_GETIDLIST_FILTER_ENUMERATOR | CM_GETIDLIST_FILTER_PRESENT;
+  HMODULE mod = LoadLibraryA("cfgmgr32.dll");
+  if (!mod) return false;
+  const auto get_size = reinterpret_cast<decltype(&CM_Get_Device_ID_List_SizeA)>(
+      reinterpret_cast<void*>(GetProcAddress(mod, "CM_Get_Device_ID_List_SizeA")));
+  const auto get_list = reinterpret_cast<decltype(&CM_Get_Device_ID_ListA)>(
+      reinterpret_cast<void*>(GetProcAddress(mod, "CM_Get_Device_ID_ListA")));
+  ULONG len = 0;
+  std::string ids;
+  if (get_size && get_list && get_size(&len, "PCI", flags) == CR_SUCCESS && len) {
+    ids.resize(len);
+    if (get_list("PCI", &ids[0], len, flags) != CR_SUCCESS) ids.clear();
+  }
+  FreeLibrary(mod);
+  return ids.find("VEN_1AF4&DEV_1110") != std::string::npos;
 }
 #endif
 
@@ -1935,13 +1962,11 @@ TEST_F(NoCtxTest, init_mode_ptp_shared_memory_with_two_ports) {
   MTL_TEST_REQUIRE_PORTS(ctx, 2);
   MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_P);
   MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_R);
-#ifndef WINDOWSENV
   if (!hasIvshmemPlainDevice()) GTEST_SKIP() << "the host has no ivshmem-plain device";
-#endif
   setCompactQueues(ctx);
   ModeLogTap log_tap;
   ctx->para.flags &= ~(MTL_FLAG_PTP_ENABLE | MTL_FLAG_PTP_SOURCE_TSC);
-  /* with NIC RX timestamps each port, not only port 0, takes the page */
+  /* a port other than 0 takes the page only when its NIC gives RX timestamps */
   ctx->para.flags |= MTL_FLAG_PTP_SHARED_MEMORY | MTL_FLAG_ENABLE_HW_TIMESTAMP;
   ctx->para.pacing = ST21_TX_PACING_WAY_TSC;
   ctx->para.log_level = MTL_LOG_LEVEL_INFO;
@@ -1960,6 +1985,9 @@ TEST_F(NoCtxTest, init_mode_ptp_shared_memory_with_two_ports) {
   EXPECT_LE(ptp_minus_utc_s, 40) << "TAI is UTC plus 37 s";
 
   expectDigestLoopbackOk(runSt20pDigestLoopback(ctx, kInitModeUdpPort + 98));
+  if (!HasFailure() && !ModeLogTap::saw_ptp_shm_port_r.load(std::memory_order_acquire))
+    GTEST_SKIP() << "port 1 has no NIC RX timestamps and so did not take the page: the "
+                    "time and the loopback passed, the one map of 2 ports was not tested";
 }
 
 MTL_MARK(

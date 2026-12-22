@@ -4,6 +4,9 @@
 
 #include <gtest/gtest.h>
 
+#include <cerrno>
+#include <cstring>
+
 #include "dev/mt_dev_harness.h"
 
 class MtDevPacingTest : public testing::Test {
@@ -275,6 +278,23 @@ TEST_F(MtDevPacingTest, ExplicitTsnWithTimesyncKeepsTsn) {
 
   ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
   EXPECT_EQ(ut_dev_pacing_way(ctx_), ST21_TX_PACING_WAY_TSN);
+}
+
+/* the PTP time of the host page does not sync the PHC that the launch time is on, and the
+ * MTL_FLAG_PTP_ENABLE that TSN needs is refused with that page */
+TEST_F(MtDevPacingTest, ExplicitTsnWithPtpSharedMemoryNamesThatFlag) {
+  for (uint64_t ptp_service : {(uint64_t)0, (uint64_t)MTL_FLAG_PTP_ENABLE}) {
+    SCOPED_TRACE(ptp_service);
+    ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_TSN);
+    ut_dev_set_tsn_features(ctx_, true, true);
+    ut_dev_set_user_flags(ctx_, MTL_FLAG_PTP_SHARED_MEMORY | ptp_service);
+
+    ut_dev_log_start();
+    EXPECT_EQ(ut_dev_init_pacing(ctx_), -EINVAL);
+    ut_dev_log_stop();
+    EXPECT_NE(strstr(ut_dev_last_err(), "MTL_FLAG_PTP_SHARED_MEMORY"), nullptr)
+        << ut_dev_last_err();
+  }
 }
 
 TEST_F(MtDevPacingTest, PfAutoRlCommitFailureDropsHierarchyAndRestartsPort) {

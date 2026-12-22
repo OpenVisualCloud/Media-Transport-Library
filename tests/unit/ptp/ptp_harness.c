@@ -36,7 +36,7 @@ static uint16_t ut_ptp_sys_tx_burst(struct mtl_main_impl* impl, enum mtl_port po
                                     struct rte_mbuf** tx_pkts, uint16_t nb_pkts);
 
 #include "mt_ptp_shared_memory.h"
-struct mt_ptp_shared_memory_ctx* ut_ptp_shared_memory_open_counted(void);
+int ut_ptp_shared_memory_open_counted(struct mt_ptp_shared_memory_ctx** out);
 void ut_ptp_shared_memory_close_counted(struct mt_ptp_shared_memory_ctx* ctx);
 
 #define mt_sys_queue_tx_burst ut_ptp_sys_tx_burst
@@ -75,9 +75,9 @@ static int ut_g_tx_bursts = 0;
 static int ut_g_shared_memory_opens = 0;
 static int ut_g_shared_memory_closes = 0;
 
-struct mt_ptp_shared_memory_ctx* ut_ptp_shared_memory_open_counted(void) {
+int ut_ptp_shared_memory_open_counted(struct mt_ptp_shared_memory_ctx** out) {
   ut_g_shared_memory_opens++;
-  return mt_ptp_shared_memory_open();
+  return mt_ptp_shared_memory_open(out);
 }
 
 void ut_ptp_shared_memory_close_counted(struct mt_ptp_shared_memory_ctx* ctx) {
@@ -391,6 +391,22 @@ void ut_ptp_run_delay_req_task(ut_ptp_ctx* ctx) {
 
 void ut_ptp_set_flags(ut_ptp_ctx* ctx, uint64_t flags) {
   ctx->impl.user_para.flags = flags;
+}
+
+static uint64_t ut_ptp_user_time(void* priv) {
+  (void)priv;
+  return 1;
+}
+
+void ut_ptp_set_hw_rx_timestamp(ut_ptp_ctx* ctx, bool timesync) {
+  uint32_t* feature = &ctx->impl.inf[MTL_PORT_P].feature;
+
+  *feature |= MT_IF_FEATURE_RX_OFFLOAD_TIMESTAMP;
+  if (timesync) *feature |= MT_IF_FEATURE_TIMESYNC;
+}
+
+void ut_ptp_set_user_time_fn(ut_ptp_ctx* ctx) {
+  ctx->impl.user_para.ptp_get_time_fn = ut_ptp_user_time;
 }
 
 int ut_ptp_shared_memory_init(ut_ptp_ctx* ctx) {

@@ -42,7 +42,7 @@ Each directory holds the harnesses and the cases of one part of `lib/src/`. The 
 | `fmt/` | The color format conversions (`Cvt`: each SIMD level against the scalar code), the format, frame and frame rate API, `st_frame_period_ns()` | 13 | 55 |
 | `main/` | `mt_main.c`: TSC calibration, the `mtl_init()` parameter checks, the Sapphire Rapids tuning, the version, memcpy and media clock API, the IPC send to MtlManager, the admin thread (session migration, wake) | 12 | 64 |
 | `cni/` | `mt_cni.c`, `mt_dhcp.c`: the bounds of the CNI RX dispatch of control frames | 7 | 34 |
-| `ptp/` | `mt_ptp.c`: the servo, the delta adjustment, user sync, the delta calculation, T3, the parse bounds | 9 | 39 |
+| `ptp/` | `mt_ptp.c`: the servo, the delta adjustment, user sync, the delta calculation, T3, the parse bounds. `mt_ptp_shared_memory.c` (`PtpSharedMemory*`): the read and the anchor of a thread, the ivshmem scan over a fake sysfs tree, the refusal of a stale page or of a page of an earlier boot, one map for all ports, the stat dump, and on Windows one MTL instance per machine | 20 | 112 |
 | `sch/` | `mt_sch.c`: the scheduler API, the memory policy, the loop average, the file lock, the lcore allocation (also in shared memory), the quiescent state | 9 | 21 |
 | `session/` | The cases of more than one media type: the same `USER_TIMESTAMP` on ST 2110-20, -30 and -40 TX, the IP rules of a redundant RX session | 2 | 27 |
 | `session/st20/` | ST 2110-20 and ST 2110-22 RX: slots, redundancy, bitmap, header validation, reorder, stats, the timing parser (`tp_*`), pcap dump, DMA offload, the external frame API, the session lock, header split | 59 | 342 |
@@ -53,9 +53,11 @@ Each directory holds the harnesses and the cases of one part of `lib/src/`. The 
 | `session/st40_tx/` | ST 2110-40 TX: pacing, the packet builders (also in the fast metadata mode), the redundant allocation | 17 | 149 |
 | `session/rtcp/` | `mt_rtcp.c`: the NACK parse bounds, a NACK attack, the copy pool, the buffer reset | 5 | 41 |
 | `pipeline/` | `st20p`, `st22p`, `st30p` and `st40p`, RX and TX: blocking get, concurrency, packet convert, external frame release, callbacks, the plugin session of `st_plugin.c` | 58 | 295 |
-| Total | | 398 | 3078 |
+| Total | | 409 | 3151 |
 
 `FfmpegPluginUnitTest` has 54 cases in one suite, `FfmpegMtlCommonTest`, at the time of writing. They test the device and session options, the port and IP checks, the pacing and quality maps, the software clock, and the shared MTL handle of the devices.
+
+The host tool `tools/ptp_shared_memory_pub` has its own tests in `tests/` beside it: the PHC tracker, the PHC read methods, the page file, and the tool as a whole with a fake PHC and KVM. Run them with `meson test -C build` in that directory. `UnitTest` does not hold them.
 
 ## The harness pattern
 

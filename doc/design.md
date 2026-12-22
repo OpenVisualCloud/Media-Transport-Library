@@ -351,12 +351,31 @@ In a VM whose NIC gives no PTP timestamps, a process on the host can run PTP on 
 PF and write the time into the shared memory of an ivshmem-plain device of the VM
 (QEMU `-device ivshmem-plain`, PCI `1af4:1110`). With `MTL_FLAG_PTP_SHARED_MEMORY`, MTL takes the
 PTP time from that page and sends no PTP message. MTL finds the device through the
-`resource2` file of sysfs on Linux, and through NetUIO on Windows
-(`install_drivers.ps1 -Ivshmem` binds it). `mtl_init` fails if no ivshmem device holds a
+`resource2` file of sysfs on Linux, and through NetUIO, which must be the driver of the
+device, on Windows. `mtl_init` fails if no ivshmem device holds a
 valid page, or if `MTL_FLAG_PTP_ENABLE`, `MTL_FLAG_PTP_SOURCE_TSC` or `ptp_get_time_fn` is
 also set. PTP pacing fails with it, as it needs one of these. TSN pacing
 (`ST21_TX_PACING_WAY_TSN`) fails with it, because nothing syncs the PHC of the port, and
 the NIC compares the launch time with that PHC.
+
+On Linux, the process must run as root, because `resource2` has the mode 0600, and the
+kernel must have no lockdown, which refuses the map of `resource2`. Most distributions
+turn the lockdown on with Secure Boot. In both cases `mtl_init` fails with "no ivshmem
+device with a valid ptp page", after a warning with the errno: 13 (`EACCES`) with no root, 1 (`EPERM`) with
+lockdown.
+
+On Windows, only one MTL process of the VM can use the flag, with one `mtl_init` at a
+time. NetUIO keeps one user mapping for each device, so the stop of a second process
+would unmap the page of the first. MTL keeps the object `Global\MtlPtpSharedMemory` open
+as long as the map, and `mtl_init` of a second process fails with an error while that
+object exists. Windows removes the object when the process ends, also after a crash.
+
+With `MTL_FLAG_ENABLE_HW_TIMESTAMP`, the RX timestamps come from the PHC of the port, and
+MTL does not set that PHC to the page. The PHC of an E800 card is common to its PFs, so
+ptp4l on the host can sync the same PHC through another PF, and a step from the VM would
+move the time of the page. For a VF, the host syncs the PHC. In a VM with a full PF whose
+PHC no other process syncs, the RX timestamps are not PTP time: do not use the two flags
+together there. MTL gives a warning for each such port.
 
 `tools/ptp_shared_memory_pub` is such a host process for Proxmox VMs. The page is at offset 0 of
 BAR 2, 96 bytes, little endian:
@@ -386,8 +405,10 @@ MTL gives `ptp_ns + (TSC - guest_tsc) * ns_per_tsc`. Each thread keeps `guest_ts
 10 us behind the last time of the thread gives the last time again; a larger step goes
 through. When the page cannot be read (a bad header, or `seq` odd for too long), the
 thread keeps its anchor, or takes the last good page. The stat dump counts these
-refreshes, and clears the locked state when the sample is older than 1 s: write the
-page at least each 100 ms.
+refreshes. A sample older than 1 s, or more than 1 ms ahead of the TSC, is stale: the
+TSC of a VM starts at 0 at each boot, so a page of an earlier boot is ahead of it.
+`mtl_init` refuses a stale page, and the stat dump clears the locked state on one. Write
+the page at least each 100 ms, and write one with no magic when the writer stops.
 
 #### 5.4.4. 37 seconds offset between UTC and TAI time
 

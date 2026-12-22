@@ -39,3 +39,15 @@ test('phc_tracker', executable('phc_tracker_test', 'tests/phc_tracker_test.c',
 test('page_file', executable('page_file_test', 'tests/page_file_test.c',
   build_by_default : false,
 ))
+
+test('phc_read', executable('phc_read_test', 'tests/phc_read_test.c',
+  dependencies : [cc.find_library('m')],
+  build_by_default : false,
+))
+
+# main() of the tool in a child process, with a fake PHC and KVM
+test('pub', executable('pub_test', 'tests/pub_test.c',
+  include_directories : include_directories('../../lib/src'),
+  dependencies : [cc.find_library('m'), dependency('threads')],
+  build_by_default : false,
+))

@@ -40,13 +40,21 @@ struct mt_ptp_shared_memory_page {
 
 struct mt_ptp_shared_memory_ctx;
 
+/* the object that exists on Windows while one MTL instance has the device mapped */
+#define MT_PTP_SHARED_MEMORY_CLAIM_NAME "Global\\MtlPtpSharedMemory"
+
 /** Maps the first ivshmem device with a valid page: through NetUIO on Windows, through
- * the resource2 file of sysfs on Linux. NULL if no device has one. */
-struct mt_ptp_shared_memory_ctx* mt_ptp_shared_memory_open(void);
+ * the resource2 file of sysfs on Linux. -ENODEV if no device has one; on Windows -EBUSY
+ * if another MTL instance has the device. */
+int mt_ptp_shared_memory_open(struct mt_ptp_shared_memory_ctx** out);
 void mt_ptp_shared_memory_close(struct mt_ptp_shared_memory_ctx* ctx);
 /** The PTP time now, from the anchor of this thread, which it takes from the page each
  * 5 ms; never 0, and never a few ns back. Safe on each data plane thread. */
 uint64_t mt_ptp_shared_memory_now(struct mt_ptp_shared_memory_ctx* ctx);
+/** True, with a warning, if the sample of s is older than MT_PTP_SHARED_MEMORY_STALE_NS
+ * at now_tsc, or more than 1 ms ahead of it: a page of an earlier boot of the VM. */
+bool mt_ptp_shared_memory_stale(const struct mt_ptp_shared_memory_page* s,
+                                uint64_t now_tsc, int64_t* age_ns);
 /** A consistent copy of the page; false if the page cannot be read now. */
 bool mt_ptp_shared_memory_snapshot(const struct mt_ptp_shared_memory_ctx* ctx,
                                    struct mt_ptp_shared_memory_page* out);

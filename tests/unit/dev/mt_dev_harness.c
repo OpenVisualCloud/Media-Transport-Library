@@ -660,15 +660,6 @@ void ut_dev_set_ptp_enabled(ut_dev_ctx* ctx, bool enabled) {
     ctx->impl.user_para.flags &= ~MTL_FLAG_PTP_ENABLE;
 }
 
-void ut_dev_set_tsn_port(ut_dev_ctx* ctx, bool ptp_shared_memory) {
-  struct mt_interface* inf = &ctx->impl.inf[MTL_PORT_P];
-
-  inf->drv_info.drv_type = MT_DRV_ICE;
-  inf->tx_pacing_way = ST21_TX_PACING_WAY_TSN;
-  inf->feature |= MT_IF_FEATURE_TX_OFFLOAD_SEND_ON_TIMESTAMP | MT_IF_FEATURE_TIMESYNC;
-  if (ptp_shared_memory) ctx->impl.user_para.flags |= MTL_FLAG_PTP_SHARED_MEMORY;
-}
-
 void ut_dev_set_port(ut_dev_ctx* ctx, enum mtl_port port, const char* bdf,
                      uint32_t rl_burst_size) {
   struct mtl_init_params* p = &ctx->impl.user_para;
@@ -698,14 +689,20 @@ void ut_dev_mac_set_addr(const ut_dev_ctx* ctx, uint8_t mac[6]) {
 }
 
 static int ut_dev_warns;
+static char ut_dev_err_text[256];
 
 static void ut_dev_log_printer(enum mtl_log_level level, const char* format, ...) {
-  (void)format;
   if (level == MTL_LOG_LEVEL_WARNING) ut_dev_warns++;
+  if (level != MTL_LOG_LEVEL_ERR) return;
+  va_list args;
+  va_start(args, format);
+  (void)vsnprintf(ut_dev_err_text, sizeof(ut_dev_err_text), format, args);
+  va_end(args);
 }
 
 void ut_dev_log_start(void) {
   ut_dev_warns = 0;
+  ut_dev_err_text[0] = '\0';
   mtl_set_log_printer(ut_dev_log_printer);
 }
 
@@ -715,6 +712,10 @@ void ut_dev_log_stop(void) {
 
 int ut_dev_warn_lines(void) {
   return ut_dev_warns;
+}
+
+const char* ut_dev_last_err(void) {
+  return ut_dev_err_text;
 }
 
 int ut_dev_start_port(ut_dev_ctx* ctx) {

@@ -1374,11 +1374,8 @@ static int ptp_shared_memory_init(struct mtl_main_impl* impl, struct mt_ptp_impl
     return -EINVAL;
   }
   if (!impl->ptp_shared_memory) {
-    impl->ptp_shared_memory = mt_ptp_shared_memory_open();
-    if (!impl->ptp_shared_memory) {
-      err("%s(%d), no ivshmem device with a valid ptp page\n", __func__, port);
-      return -ENODEV;
-    }
+    int ret = mt_ptp_shared_memory_open(&impl->ptp_shared_memory);
+    if (ret < 0) return ret;
   }
   impl->ptp_shared_memory_refs++;
   ptp->shared_memory = impl->ptp_shared_memory;
@@ -1391,6 +1388,13 @@ static int ptp_shared_memory_init(struct mtl_main_impl* impl, struct mt_ptp_impl
          snap.utc_offset, snap.locked);
     ptp_print_port_id(port, &ptp->master_port_id);
   }
+  /* no ptp_sync_from_user(): on ice, the PHC of a PF is the one that ptp4l of the host
+   * can sync on another PF, so a step from here would move the time of the page */
+  if (mt_if_has_offload_timestamp(impl, port) && mt_if_has_timesync(impl, port))
+    warn(
+        "%s(%d), MTL does not sync the PHC of this port to the page: its NIC RX "
+        "timestamps are right only if another process does\n",
+        __func__, port);
   ptp->connected = true;
   ptp->active = true;
   mt_if(impl, port)->ptp_get_time_fn = ptp_from_shared_memory;
@@ -1660,19 +1664,14 @@ static void ptp_shared_memory_stat(struct mt_ptp_impl* ptp) {
     warn("PTP(%d): shared memory page not readable, the last anchor stays\n", port);
     return;
   }
-  int64_t age_tsc = (int64_t)(rte_rdtsc() - snap.guest_tsc);
-  uint64_t age_ns = age_tsc > 0 ? (uint64_t)((double)age_tsc * snap.ns_per_tsc) : 0;
-  bool stale = age_ns > MT_PTP_SHARED_MEMORY_STALE_NS;
+  int64_t age_ns;
+  bool stale = mt_ptp_shared_memory_stale(&snap, rte_rdtsc(), &age_ns);
 
   ptp->locked = snap.locked && !stale;
   notice("PTP(%d): shared memory gm_offset %" PRId64 ", path_delay %" PRId64
-         ", phc_resid %" PRIu64 ", age %" PRIu64 " us, host locked %u\n",
+         ", phc_resid %" PRIu64 ", age %" PRId64 " us, host locked %u\n",
          port, snap.gm_offset_ns, snap.path_delay_ns, snap.phc_resid_ns, age_ns / 1000,
          snap.locked);
-  if (stale)
-    warn("PTP(%d): shared memory page sample is %" PRIu64
-         " ms old, the host writes no more\n",
-         port, age_ns / (uint64_t)NS_PER_MS);
 }
 
 static int ptp_stat(void* priv) {
