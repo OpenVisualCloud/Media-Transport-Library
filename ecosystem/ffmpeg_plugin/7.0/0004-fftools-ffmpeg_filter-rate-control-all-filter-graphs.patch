@@ -1,0 +1,38 @@
+From bdbd92f93e6b1ea6ae7da8e137ced1108d62fe18 Mon Sep 17 00:00:00 2001
+From: Marton Balint <cus@passwd.hu>
+Date: Tue, 24 Jun 2025 21:23:10 +0200
+Subject: [PATCH] fftools/ffmpeg_filter: rate control all filter graphs
+
+It was never reliable to detect if a filtergraph have sources, because a filter
+can act as a source only after some time, for example the loop filter.
+
+So it is better to remove the source detection entirely and always give the
+scheduler an oppurtunity to stop processing.
+
+Fixes ticket #11604.
+
+Signed-off-by: Marton Balint <cus@passwd.hu>
+Signed-off-by: Niklas Haas <git@haasn.dev>
+[Backport to release/7.0 of upstream commit f48e5d4db451cc5174a6c67979c2d39cc0b42a52:
+only the read_frames() condition changes; the have_sources field stays.]
+Signed-off-by: Wesierski, Dawid <dawid.wesierski@intel.com>
+---
+ fftools/ffmpeg_filter.c | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/fftools/ffmpeg_filter.c b/fftools/ffmpeg_filter.c
+index 171e47be9e..d9859544d7 100644
+--- a/fftools/ffmpeg_filter.c
++++ b/fftools/ffmpeg_filter.c
+@@ -2419,8 +2419,9 @@ static int read_frames(FilterGraph *fg, FilterGraphThread *fgt,
+         }
+         fgt->next_in = fg->nb_inputs;
+ 
+-        // return after one iteration, so that scheduler can rate-control us
+-        if (did_step && fgp->have_sources)
++        // return after one iteration, so that scheduler can rate-control us;
++        // a filter such as loop can act as a source only after some time
++        if (did_step)
+             return 0;
+ 
+         /* Reap all buffers present in the buffer sinks */

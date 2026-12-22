@@ -1,0 +1,55 @@
+From 63d86d092b596812f65fa1bb72dbafe7625d52c9 Mon Sep 17 00:00:00 2001
+From: Niklas Haas <git@haasn.dev>
+Date: Fri, 19 Dec 2025 15:59:23 +0100
+Subject: [PATCH] fftools/ffmpeg_sched: fix sch_stop() and
+ schedule_update_locked() race
+
+schedule_update_locked() is supposed to be a no-op when `sch->terminate`
+is 1. However, there is a TOCTOU error here, where a different thread may
+currently be executing schedule_update_locked(), having successfully passed
+the sch->terminate check but without actually updating the choke status.
+
+This does not matter for the current code, but will matter with the following
+commit, where it creates the theoretical possibility of a race where sch_stop()
+is trying to choke the demuxers (and unchoke the decoders) while
+schedule_update_locked() is simultaneously trying to choke the decoders,
+leading to a deadlock if the last decoder is left choked and unable to
+propagate EOF downstream.
+
+The cleanest solution is to just take the scheduler lock while updating the
+choke status here. This ensures that any other schedule_update_locked() calls
+will have completed.
+
+Sponsored-by: nxtedition AB
+Signed-off-by: Niklas Haas <git@haasn.dev>
+[Backport to release/7.0 of upstream commit 04888287b38ef4b45351fad76cb32c2510628fe7:
+FFMPEG_SCHED_NO_CHOKE needs it, because it can release a demuxer that
+sch_stop() holds, and sch_stop() then waits for that demuxer.]
+Signed-off-by: Wesierski, Dawid <dawid.wesierski@intel.com>
+---
+ fftools/ffmpeg_sched.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/fftools/ffmpeg_sched.c b/fftools/ffmpeg_sched.c
+index 28e3368137..1134b794c7 100644
+--- a/fftools/ffmpeg_sched.c
++++ b/fftools/ffmpeg_sched.c
+@@ -2557,12 +2557,18 @@ int sch_stop(Scheduler *sch, int64_t *finish_ts)
+ 
+     atomic_store(&sch->terminate, 1);
+ 
++    // Ensure no other thread is currently in schedule_update_locked while
++    // we are choking all demuxers
++    pthread_mutex_lock(&sch->schedule_lock);
++
+     for (unsigned type = 0; type < 2; type++)
+         for (unsigned i = 0; i < (type ? sch->nb_demux : sch->nb_filters); i++) {
+             SchWaiter *w = type ? &sch->demux[i].waiter : &sch->filters[i].waiter;
+             waiter_set(w, 1);
+         }
+ 
++    pthread_mutex_unlock(&sch->schedule_lock);
++
+     for (unsigned i = 0; i < sch->nb_demux; i++) {
+         SchDemux *d = &sch->demux[i];
+ 

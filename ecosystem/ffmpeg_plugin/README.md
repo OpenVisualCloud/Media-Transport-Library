@@ -101,13 +101,16 @@ for each of its two threads, so a heavily loaded host can fail it.
 
 ### 1.4. The fftools patches of FFmpeg 7.0
 
-Two patches of `7.0/` change the scheduler of the `ffmpeg` command
-(`fftools/ffmpeg_sched.c`) for a process that sends and receives live streams:
+Three patches of `7.0/` change the `ffmpeg` command (`fftools/`). `0003` is for
+a process that sends and receives live streams, and works only with
+`FFMPEG_SCHED_NO_CHOKE=1`. `0004` and `0005` are backports of upstream fixes, and
+apply to each `ffmpeg` run:
 
 | Patch | Change |
 | --- | --- |
 | `0003-fftools-ffmpeg_sched-add-FFMPEG_SCHED_NO_CHOKE-to-ru.patch` | With `FFMPEG_SCHED_NO_CHOKE=1` in the environment, the scheduler holds no input. Use it when one `ffmpeg` has MTL outputs and MTL inputs whose peer is another such `ffmpeg`: without it, each host holds its outputs while its inputs wait for the other host, and no host sends (0 fps). Without the variable, nothing changes. |
-| `0004-fftools-ffmpeg_sched-end-a-filter-graph-send-after-t.patch` | After "q", a filter graph that never asks for input, for example `-vf loop=loop=-1`, ends, so "q" stops `ffmpeg`. |
+| `0004-fftools-ffmpeg_filter-rate-control-all-filter-graphs.patch` | Upstream f48e5d4db4. "q" stops `ffmpeg` also when a filter graph never asks for input, for example `-vf loop=loop=-1`. The frames that are in the graph go to the output, and the exit code does not change. |
+| `0005-fftools-ffmpeg_sched-fix-sch_stop-and-schedule_updat.patch` | Upstream 04888287b3. The scheduler does not release an input while "q" stops the inputs. Without it, `FFMPEG_SCHED_NO_CHOKE=1` can release an input after "q", and `ffmpeg` does not stop. |
 
 ```bash
 FFMPEG_SCHED_NO_CHOKE=1 ffmpeg <the MTL inputs> <the MTL outputs>
