@@ -689,12 +689,28 @@ static uint32_t dev_rl_queue_parent(struct mt_interface* inf, uint16_t queue) {
   return ST_TM_PF_GROUP_NODE_ID + queue / inf->tx_rl_queues_per_group;
 }
 
+/* no node has the null id, so a PMD with the op refuses it with another error */
+static bool dev_rl_has_shaper_update(struct mt_interface* inf) {
+  struct rte_tm_error error;
+
+  memset(&error, 0, sizeof(error));
+  return rte_tm_node_shaper_update(inf->port_id, RTE_TM_NODE_ID_NULL,
+                                   RTE_TM_SHAPER_PROFILE_ID_NONE, &error) != -ENOSYS;
+}
+
 /* the PF tree takes the queues of its queue groups, the children of the level above */
 static uint32_t dev_rl_pf_tx_q_max(struct mt_interface* inf) {
   uint32_t group_level = ST_TM_NONLEAF_NODES_NUM_PF - 1;
+  uint32_t per_group = dev_rl_level_children(inf, group_level);
 
-  return dev_rl_level_children(inf, group_level) *
-         dev_rl_level_children(inf, group_level - 1);
+  if (inf->nb_tx_q > per_group && !dev_rl_has_shaper_update(inf)) {
+    warn(
+        "%s(%d), no shaper update, an rl rate change restarts the port: use at most %u "
+        "tx queues or dpdk patch 0020\n",
+        __func__, inf->port, per_group);
+    return per_group;
+  }
+  return per_group * dev_rl_level_children(inf, group_level - 1);
 }
 
 static uint32_t dev_rl_queue_level(struct mt_interface* inf) {
@@ -889,7 +905,10 @@ static int dev_tx_queue_update_rl_shaper(struct mt_interface* inf, uint16_t queu
 
   tx_queue->rl_shapers_mapping = shaper ? shaper->idx : -1;
   tx_queue->bps = bps;
-  info("%s(%d), q %d update to bps %" PRIu64 "\n", __func__, port, queue, bps);
+  if (bps)
+    info("%s(%d), q %d update to bps %" PRIu64 "\n", __func__, port, queue, bps);
+  else
+    info("%s(%d), q %d update to no shaper\n", __func__, port, queue);
   return 0;
 }
 
@@ -2172,6 +2191,7 @@ struct mt_tx_queue* mt_dev_get_tx_queue(struct mtl_main_impl* impl, enum mtl_por
   uint64_t bytes_per_sec = flow->bytes_per_sec;
   struct mt_tx_queue* tx_queue;
   bool has_kept = false;
+  struct mt_tx_queue* capped = NULL;
   bool drop_kept = false;
   int ret;
 
@@ -2221,7 +2241,8 @@ retry:
         }
       }
       if (ret < 0) {
-        warn("%s(%d), q %u keeps its rate %d, skip it\n", __func__, port, q, ret);
+        warn("%s(%d), q %u skipped, its rate cannot be dropped: error %d\n", __func__,
+             port, q, ret);
         continue;
       }
     }
@@ -2236,12 +2257,21 @@ retry:
         }
         err("%s(%d), fallback to tsc as rl fail\n", __func__, port);
         inf->tx_pacing_way = ST21_TX_PACING_WAY_TSC;
-        if (tx_queue->bps && tx_queue->bps < bytes_per_sec) continue;
+        if (inf->drv_info.drv_type != MT_DRV_IAVF && tx_queue->bps &&
+            tx_queue->bps < bytes_per_sec)
+          continue;
       }
     } else if (inf->tx_pacing_way == ST21_TX_PACING_WAY_TSN) {
       /* Record stream bps so dev_flush_tx_eager() scales its drain deadline
        * to future launch times instead of line rate. */
       tx_queue->bps = bytes_per_sec;
+    }
+    /* the PF applies the rate a free iavf queue keeps: first try one that fits */
+    if (inf->drv_info.drv_type == MT_DRV_IAVF &&
+        inf->tx_pacing_way == ST21_TX_PACING_WAY_TSC && tx_queue->bps &&
+        tx_queue->bps < bytes_per_sec) {
+      if (!capped) capped = tx_queue;
+      continue;
     }
     tx_queue->active = true;
     mt_pthread_mutex_unlock(&inf->tx_queues_mutex);
@@ -2257,7 +2287,14 @@ retry:
     drop_kept = true;
     goto retry;
   }
+  if (capped) capped->active = true;
   mt_pthread_mutex_unlock(&inf->tx_queues_mutex);
+
+  if (capped) {
+    warn("%s(%d), q %u keeps %" PRIu64 " bytes/s, which caps the flow of %" PRIu64 "\n",
+         __func__, port, capped->queue_id, capped->bps, bytes_per_sec);
+    return capped;
+  }
 
   err("%s(%d), fail to find free tx queue\n", __func__, port);
   return NULL;

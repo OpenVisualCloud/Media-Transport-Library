@@ -395,7 +395,8 @@ static int tv_pacing_train_round(struct mtl_main_impl* impl,
   mt_pacing_train_bps_result_search(impl, port, rl_bps, &retrain_bps);
   ret = tv_pacing_train_round(impl, s, s_port, true);
   /* a retrain that failed must not program later queues of the rate */
-  if (ret < 0) mt_pacing_train_bps_result_del(impl, port, rl_bps, retrain_bps);
+  if (ret < 0 && retrain_bps)
+    mt_pacing_train_bps_result_del(impl, port, rl_bps, retrain_bps);
   return ret;
 }
 

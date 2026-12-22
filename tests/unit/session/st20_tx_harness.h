@@ -596,6 +596,8 @@ void ut_txv_set_rl_queue_bps(ut_txv_ctx* ctx, int port, uint64_t bps);
 void ut_txv_set_train_burst_trs(ut_txv_ctx* ctx, long double trs);
 /* The PTP time steps by step_ns at each burst call of the next RL training */
 void ut_txv_set_train_ptp_step(ut_txv_ctx* ctx, int64_t step_ns);
+/* Those steps end for_ns into the training, 0 for never */
+void ut_txv_set_train_ptp_step_for(ut_txv_ctx* ctx, uint64_t for_ns);
 /* The PTP time runs ppm faster than the TSC, with no step */
 void ut_txv_set_train_ptp_ppm(ut_txv_ctx* ctx, long double ppm);
 /* The PTP time steps once by step_ns, at the first burst call after_ns into training */

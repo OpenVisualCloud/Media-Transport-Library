@@ -114,6 +114,36 @@ TEST_F(St20TxRlTrainingTest, PtpFasterThanTheTscTrainsThePtpDrain) {
   EXPECT_NEAR(ut_txv_rl_drain(ctx_, 0), kBpmPadNs * 1.0001L, 0.01L);
 }
 
+/* an offset of up to 500 ppm is the rate of the PTP clock, more is a PTP step */
+TEST_F(St20TxRlTrainingTest, Ptp499PpmFasterThanTheTscTrainsThePtpDrain) {
+  ut_txv_set_train_ptp_ppm(ctx_, 499);
+
+  ASSERT_EQ(0, ut_txv_train_rl_pacing(ctx_, 512, kBpmPadNs, true));
+  EXPECT_NEAR(ut_txv_rl_drain(ctx_, 0), kBpmPadNs * 1.000499L, 0.01L);
+}
+
+TEST_F(St20TxRlTrainingTest, Ptp501PpmFasterThanTheTscTrainsTheTscDrainAndKeepsNone) {
+  ut_txv_set_train_ptp_ppm(ctx_, 501);
+  ASSERT_EQ(0, ut_txv_train_rl_pacing(ctx_, 512, kBpmPadNs, true));
+  EXPECT_NEAR(ut_txv_rl_drain(ctx_, 0), kBpmPadNs, 0.01L);
+  ut_txv_set_train_ptp_ppm(ctx_, 0);
+
+  /* a faster queue trains another drain */
+  ASSERT_EQ(0, ut_txv_train_rl_pacing(ctx_, 512, kBpmPadNs - 5, true));
+  EXPECT_NEAR(ut_txv_rl_drain(ctx_, 0), kBpmPadNs - 5, 0.01L);
+}
+
+/* the PTP time steps in half of the 71 frames of the first measure, ~1.2 s, and in none
+ * of the second, which gives the rate in PTP time */
+TEST_F(St20TxRlTrainingTest, PtpStepsInTheFirstMeasureTrainThePtpDrainOfTheSecond) {
+  ut_txv_set_train_ptp_step(ctx_, -31970LL * 1000 * 1000 * 1000);
+  ut_txv_set_train_ptp_step_for(ctx_, 600ull * 1000 * 1000);
+  ut_txv_set_train_ptp_ppm(ctx_, 100);
+
+  ASSERT_EQ(0, ut_txv_train_rl_pacing(ctx_, 512, kBpmPadNs, true));
+  EXPECT_NEAR(ut_txv_rl_drain(ctx_, 0), kBpmPadNs * 1.0001L, 0.01L);
+}
+
 /* a rate on the TSC is no PTP rate: a later session at that rate trains its own */
 TEST_F(St20TxRlTrainingTest, TscFallbackRateIsNotKeptForTheNextTraining) {
   ut_txv_set_train_ptp_step(ctx_, -31970LL * 1000 * 1000 * 1000);
@@ -152,6 +182,24 @@ TEST_F(St20TxRlTrainingTest, TscFallbackSecondRoundOutOfRangeChangesNoRate) {
   EXPECT_EQ(-EINVAL, ut_txv_train_rl_pacing(ctx_, 512, 3900, true));
   EXPECT_EQ(ut_txv_train_rate_sets(ctx_), 1);
   EXPECT_EQ(-EINVAL, ut_txv_trained_bps(ctx_, &bps));
+}
+
+/* the pad record of the rate on another queue rate has no bps: a failed retrain with no
+ * bps record must keep it */
+TEST_F(St20TxRlTrainingTest, TscFallbackFailedRetrainKeepsAPadRecordOfTheRate) {
+  float pad_interval = 0;
+  ut_txv_set_ptp_wait_ret(-ETIMEDOUT); /* lays the session out, no training */
+  ASSERT_EQ(-ETIMEDOUT, ut_txv_train_rl_pacing(ctx_, 512, 3900, true));
+  ut_txv_set_ptp_wait_ret(0);
+  const uint64_t rl_bps = ut_txv_session_rl_bps(ctx_);
+  const uint64_t other_queue_bps = ut_txv_queue_request_bps(ctx_) + 1;
+  ASSERT_EQ(0, ut_txv_pad_result_add(ctx_, rl_bps, other_queue_bps, 5000, 1200, 4, 500));
+  ut_txv_set_train_ptp_step(ctx_, -31970LL * 1000 * 1000 * 1000);
+  ut_txv_set_train_rate_no_speedup(ctx_, true);
+
+  ASSERT_EQ(-EINVAL, ut_txv_train_rl_pacing(ctx_, 512, 3900, true));
+  EXPECT_EQ(0, ut_txv_pad_result_search(ctx_, rl_bps, other_queue_bps, 5000, 1200, 4,
+                                        &pad_interval));
 }
 
 /* a servo phase step of 200 us, 169 ppm of the 1.18 s of frames, in one frame of the

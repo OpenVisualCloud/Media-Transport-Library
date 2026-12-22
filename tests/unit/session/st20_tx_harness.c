@@ -126,6 +126,7 @@ struct ut_txv_ctx {
   /* one PTP step at the first burst call that far into the training */
   int64_t train_ptp_step_once_ns;
   uint64_t train_ptp_step_once_after_ns;
+  uint64_t train_ptp_step_for_ns; /* ut_txv_set_train_ptp_step_for() */
   uint64_t train_start_tsc_ns;
   bool
       no_trim_pads; /* ut_txv_init_rl_pacing() leaves s->trim_pad and pre_arm_pad empty */
@@ -538,7 +539,9 @@ static uint16_t ut_txv_txq_burst_busy(struct mt_txq_entry* entry,
   (void)timeout_ms;
 
   ut_txv_advance(ctx, (uint64_t)ceill(ctx->train_burst_trs * ctx->session.pacing.trs));
-  ctx->mock_ptp_ns += (uint64_t)ctx->train_ptp_step_ns;
+  if (!ctx->train_ptp_step_for_ns ||
+      ctx->mock_tsc_ns < ctx->train_start_tsc_ns + ctx->train_ptp_step_for_ns)
+    ctx->mock_ptp_ns += (uint64_t)ctx->train_ptp_step_ns;
   if (ctx->train_ptp_step_once_ns &&
       ctx->mock_tsc_ns >= ctx->train_start_tsc_ns + ctx->train_ptp_step_once_after_ns) {
     ctx->mock_ptp_ns += (uint64_t)ctx->train_ptp_step_once_ns;
@@ -3683,6 +3686,10 @@ void ut_txv_set_train_burst_trs(ut_txv_ctx* ctx, long double trs) {
 
 void ut_txv_set_train_ptp_step(ut_txv_ctx* ctx, int64_t step_ns) {
   ctx->train_ptp_step_ns = step_ns;
+}
+
+void ut_txv_set_train_ptp_step_for(ut_txv_ctx* ctx, uint64_t for_ns) {
+  ctx->train_ptp_step_for_ns = for_ns;
 }
 
 void ut_txv_set_train_ptp_ppm(ut_txv_ctx* ctx, long double ppm) {

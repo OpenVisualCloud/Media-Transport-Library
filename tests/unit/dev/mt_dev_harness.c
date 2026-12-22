@@ -26,6 +26,8 @@
 /* one past the 64 queues of the 8 PF queue groups of 8 */
 #define UT_DEV_TX_QUEUES_MAX (65)
 #define UT_DEV_TM_NODES_MAX (96)
+/* hw->max_children of the ice levels 5 and 6 */
+#define UT_DEV_TM_ICE_CHILDREN_MAX (8)
 /* dev_rl_shaper_add() takes profile ids 1..MT_MAX_RL_ITEMS */
 #define UT_DEV_TM_PROFILES_MAX (MT_MAX_RL_ITEMS + 1)
 
@@ -83,6 +85,9 @@ struct ut_dev_ctx {
   int tm_queue_node_adds;
   int fail_tm_queue_node_add_call;
   int fail_tm_queue_node_add_error;
+  int tm_nonleaf_node_adds;
+  int fail_tm_nonleaf_node_add_call;
+  int fail_tm_nonleaf_node_add_error;
   int fail_tm_commit_error;
   int tm_shaper_update_count;
   int tm_unlocked_shaper_updates;
@@ -501,7 +506,6 @@ static int ut_rte_tm_node_add(uint16_t port_id, uint32_t node_id, uint32_t paren
 
   (void)priority;
   (void)weight;
-  (void)level_id;
   (void)error;
   ctx->tm_call_count++;
   if (ut_tm_of_port_r(port_id)) return ctx->fail_port_r_tm_node_add_error;
@@ -509,20 +513,35 @@ static int ut_rte_tm_node_add(uint16_t port_id, uint32_t node_id, uint32_t paren
   if (node_id < UT_DEV_TX_QUEUES &&
       ++ctx->tm_queue_node_adds == ctx->fail_tm_queue_node_add_call)
     return ctx->fail_tm_queue_node_add_error;
+  if (node_id >= UT_DEV_TX_QUEUES_MAX &&
+      ++ctx->tm_nonleaf_node_adds == ctx->fail_tm_nonleaf_node_add_call)
+    return ctx->fail_tm_nonleaf_node_add_error;
   if (ctx->tm_node_count >= UT_DEV_TM_NODES_MAX) return -ENOSPC;
-  /* As in the real PMD: a duplicate id, a second root, or an unknown parent fails. */
+  /* As in the real PMD: a duplicate id, a second root, an unknown parent, a level that is
+   * not the one below the parent, or a child past the limit of an ice node fails. */
   bool is_root = parent_node_id == RTE_TM_NODE_ID_NULL;
   bool root_found = false;
   bool parent_found = false;
+  uint32_t level = 0;
+  int siblings = 0;
   for (int i = 0; i < ctx->tm_node_count; i++) {
     if (ctx->tm_nodes[i].node_id == node_id) return -EINVAL;
     if (ctx->tm_nodes[i].parent_node_id == RTE_TM_NODE_ID_NULL) root_found = true;
-    if (ctx->tm_nodes[i].node_id == parent_node_id) parent_found = true;
+    if (ctx->tm_nodes[i].parent_node_id == parent_node_id) siblings++;
+    if (ctx->tm_nodes[i].node_id == parent_node_id) {
+      parent_found = true;
+      level = ctx->tm_nodes[i].level + 1;
+    }
   }
   if (is_root && root_found) return -EINVAL;
   if (!is_root && !parent_found) return -EINVAL;
+  if (level_id != level) return -EINVAL;
+  if (ctx->impl.inf[MTL_PORT_P].drv_info.drv_type == MT_DRV_ICE &&
+      siblings >= UT_DEV_TM_ICE_CHILDREN_MAX)
+    return -EINVAL;
   ctx->tm_nodes[ctx->tm_node_count].node_id = node_id;
   ctx->tm_nodes[ctx->tm_node_count].parent_node_id = parent_node_id;
+  ctx->tm_nodes[ctx->tm_node_count].level = level;
   ctx->tm_nodes[ctx->tm_node_count].shaper_profile_id = params->shaper_profile_id;
   ctx->tm_node_count++;
   return 0;
@@ -592,6 +611,9 @@ static int ut_rte_tm_node_shaper_update(uint16_t port_id, uint32_t node_id,
 
   (void)port_id;
   (void)error;
+  /* no node has this id: a probe for the op, which changes nothing */
+  if (node_id == RTE_TM_NODE_ID_NULL)
+    return ctx->fail_tm_shaper_update_error ? ctx->fail_tm_shaper_update_error : -EINVAL;
   ctx->tm_call_count++;
   ctx->tm_shaper_update_count++;
   pthread_mutex_t* lock = &ctx->impl.inf[MTL_PORT_P].tx_queues_mutex;
@@ -1370,6 +1392,11 @@ void ut_dev_fail_port_r_tm_node_add(ut_dev_ctx* ctx, int error) {
 void ut_dev_fail_tm_queue_node_add(ut_dev_ctx* ctx, int call, int error) {
   ctx->fail_tm_queue_node_add_call = call;
   ctx->fail_tm_queue_node_add_error = error;
+}
+
+void ut_dev_fail_tm_nonleaf_node_add(ut_dev_ctx* ctx, int call, int error) {
+  ctx->fail_tm_nonleaf_node_add_call = call;
+  ctx->fail_tm_nonleaf_node_add_error = error;
 }
 
 void ut_dev_fail_tm_commit(ut_dev_ctx* ctx, int error) {

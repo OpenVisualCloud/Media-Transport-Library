@@ -34,6 +34,7 @@ enum ut_dev_event {
 struct ut_dev_tm_node {
   uint32_t node_id;
   uint32_t parent_node_id;
+  uint32_t level;
   uint32_t shaper_profile_id;
 };
 
@@ -240,6 +241,8 @@ void ut_dev_fail_tm_node_add(ut_dev_ctx* ctx, int error);
 void ut_dev_fail_port_r_tm_node_add(ut_dev_ctx* ctx, int error);
 /** Fails the call-th TX queue node add (1-based) with error. */
 void ut_dev_fail_tm_queue_node_add(ut_dev_ctx* ctx, int call, int error);
+/** Fails the call-th add of a node that is not a TX queue (1-based) with error. */
+void ut_dev_fail_tm_nonleaf_node_add(ut_dev_ctx* ctx, int call, int error);
 /** Fails the next rte_tm_hierarchy_commit() with error, clearing as iavf does. */
 void ut_dev_fail_tm_commit(ut_dev_ctx* ctx, int error);
 /** Fails each rte_tm_node_shaper_update() with error, -ENOSYS for a PMD without it. */
@@ -247,7 +250,7 @@ void ut_dev_fail_tm_shaper_update(ut_dev_ctx* ctx, int error);
 int ut_dev_init_pacing(ut_dev_ctx* ctx);
 enum st21_tx_pacing_way ut_dev_pacing_way(const ut_dev_ctx* ctx);
 int ut_dev_nb_tx_queues(void);
-/** Every rte_tm_* call, of any kind. */
+/** Every rte_tm_* call, of any kind, but the probe for the shaper update. */
 int ut_dev_tm_call_count(const ut_dev_ctx* ctx);
 int ut_dev_tm_commit_count(const ut_dev_ctx* ctx);
 /** Whether port P's tx_queues_mutex was held at the last rte_tm_hierarchy_commit(). */

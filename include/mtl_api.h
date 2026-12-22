@@ -542,6 +542,8 @@ enum mtl_port_init_flag {
    * Allow session initialization to proceed even when this port is down.
    * Down ports are skipped; the session will initialize using only the ports
    * that are up. As long as at least one port is up, initialization succeeds.
+   * This covers a missing link only: an error in the port start or in the pacing
+   * init of a port with this flag, also one with no link, fails mtl_init().
    *
    * This also changes the link-up detection from STRICT to RELAXED mode:
    *
