@@ -127,6 +127,33 @@ TEST_F(St20RxDmaTest, StatDumpReportsFlushTimeoutsOfTheInterval) {
   EXPECT_NE(second.find("flush timeouts 0\n"), std::string::npos) << second;
 }
 
+/* A sender that restarts behind while the previous frame's copies are stuck gets its slot
+ * once they finish, and is reported once then, not for each packet dropped meanwhile. */
+TEST_F(St20RxDmaTest, RestartBehindIsReportedOnceItsSlotOpens) {
+  const int t = ut20_redundant_error_threshold();
+  const uint32_t ticks = 3003;
+  auto reports = [](const std::string& log) {
+    const std::string line = "stream restarted behind";
+    int n = 0;
+    for (size_t at = log.find(line); at != std::string::npos; at = log.find(line, at + 1))
+      n++;
+    return n;
+  };
+
+  feed_full(900000, MTL_SESSION_PORT_P);
+  ut20_dma_set_stalled(ctx_, true);
+  const std::string stalled = ut_session::capture_stderr([&] {
+    for (int f = 0; f <= t; f++) feed_full(90000 + f * ticks, MTL_SESSION_PORT_P);
+  });
+  ut20_dma_set_stalled(ctx_, false);
+  const std::string opened = ut_session::capture_stderr(
+      [&] { feed_full(90000 + (t + 1) * ticks, MTL_SESSION_PORT_P); });
+
+  EXPECT_EQ(reports(stalled), 0);
+  EXPECT_EQ(reports(opened), 1) << opened;
+  EXPECT_EQ(no_slot(), (uint64_t)(t + 1) * pkts_per_frame());
+}
+
 class St20RxDmaRedundantTest : public St20RxDmaTest {
  protected:
   int num_port() const override {

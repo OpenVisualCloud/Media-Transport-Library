@@ -236,6 +236,11 @@ A slot holds the frame's RTP timestamp, the frame buffer it fills, a **bitmap** 
 **Opening the slot.** The first packet with a new timestamp opens the slot again, once a frame. `rv_slots_open()` is `__rte_noinline`, as the TX frame begin is.
 
 1. A timestamp older than the slot's belongs to a frame that is already over: the packet is dropped (`rv_slots_in_past()`).
+
+   The slot opens anyway once every port has sent `ST_SESSION_REDUNDANT_ERROR_THRESHOLD` frames behind every slot since its last packet ahead of a slot (`past_frame_cnt`), as a stream that restarted behind does. That slot is logged once, as "stream restarted behind", after the previous frame's DMA copies finish, and opening it zeroes the count of the port that opened it.
+   A frame counts when it is newer than the last one counted. A late tail up to two frames older does not count, so the interleaved tails of two frames count as two frames at most, and a frame further back, a second restart, starts the count again at 1.
+   An R port that lags past both slots stays dropped while P carries the stream, even while the app holds every frame.
+   As before, the slot also opens once every port has sent that many packets in a row of frames already delivered or left without a buffer (`redundant_error_cnt`).
 2. If DMA is still copying the old frame, the copies are finished first (`rv_slots_dma_wait()`).
 3. The frame still on the slot is closed (`rv_slot_close()`). If it is not full, it is incomplete (see below).
 4. A loss that a full frame deferred, while its late redundant copies could still arrive, is charged now (`rv_slot_charge_pending()`).

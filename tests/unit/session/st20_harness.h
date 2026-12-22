@@ -611,6 +611,8 @@ const struct ut20_slice_event* ut20_slice_event_get(const ut20_test_ctx* ctx, in
 /* the session's whole port_user_stats */
 void ut20_user_stats(const ut20_test_ctx* ctx, struct st20_rx_user_stats* out);
 uint32_t ut20_redundant_error_cnt(const ut20_test_ctx* ctx, enum mtl_session_port port);
+/* ST_SESSION_REDUNDANT_ERROR_THRESHOLD, from a header a C++ TU cannot include */
+int ut20_redundant_error_threshold(void);
 /* the burst function rv_burst() calls: "plain_st20", "st20", "st22", "rtp",
  * "hdr_split", "detect", "detect_err", or NULL if none is set */
 const char* ut20_handle_burst(const ut20_test_ctx* ctx);
