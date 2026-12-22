@@ -26,6 +26,9 @@ uint64_t ut_cni_eth_rx_bytes(ut_cni_ctx* ctx);
 
 /* Hand len bytes of an Ethernet frame to the CNI RX handler; its return value. */
 int ut_cni_rx(ut_cni_ctx* ctx, const uint8_t* frame, size_t len);
+/* Same, from an mbuf with stamp_ns in its NIC RX timestamp. */
+int ut_cni_rx_stamped(ut_cni_ctx* ctx, const uint8_t* frame, size_t len,
+                      uint64_t stamp_ns);
 
 /* The port's address, and the peer whose ARP reply its table waits for. */
 #define UT_CNI_SIP_ADDR {192, 168, 0, 2}
@@ -38,6 +41,10 @@ bool ut_cni_igmp_query_seen(ut_cni_ctx* ctx);
 
 /* The PTP client of the port has taken the master of an announce. */
 bool ut_cni_ptp_master_set(ut_cni_ctx* ctx);
+/* The PTP of the port takes t2 from the NIC RX timestamp of the mbuf, as on an ice PF;
+ * < 0 if the timestamp dynfield does not register. */
+int ut_cni_set_ptp_rx_timestamp(ut_cni_ctx* ctx);
+uint64_t ut_cni_ptp_t2(ut_cni_ctx* ctx);
 
 /* The DHCP client of the port starts out discovering, in this transaction. */
 #define UT_CNI_DHCP_XID 0x4d544c31u

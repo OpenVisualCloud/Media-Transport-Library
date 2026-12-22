@@ -1356,6 +1356,7 @@ static bool dev_timesync_before_start(const struct mt_interface* inf) {
 
 static uint32_t dev_rx_timestamp_feature(const struct mt_interface* inf) {
   struct mtl_main_impl* impl = inf->parent;
+  uint32_t feature = 0;
 #if RTE_VERSION >= RTE_VERSION_NUM(22, 3, 0, 0)
   bool capa = inf->dev_info.rx_offload_capa & RTE_ETH_RX_OFFLOAD_TIMESTAMP;
 #else
@@ -1363,12 +1364,12 @@ static uint32_t dev_rx_timestamp_feature(const struct mt_interface* inf) {
 #endif
 
   if (!capa) return 0;
-  if (mt_user_hw_timestamp(impl)) return MT_IF_FEATURE_RX_OFFLOAD_TIMESTAMP;
+  if (mt_user_hw_timestamp(impl)) feature |= MT_IF_FEATURE_RX_OFFLOAD_TIMESTAMP;
   /* ice latches the timesync RX stamp of an L2 PTP packet only, never of an L4 one */
-  if (mt_user_ptp_service(impl) && inf->port == MTL_PORT_P &&
-      inf->drv_info.drv_type == MT_DRV_ICE)
-    return MT_IF_FEATURE_PTP_RX_TIMESTAMP;
-  return 0;
+  if (mt_user_ptp_service(impl) && !mt_user_no_system_rxq(impl) &&
+      inf->port == MTL_PORT_P && inf->drv_info.drv_type == MT_DRV_ICE)
+    feature |= MT_IF_FEATURE_PTP_RX_TIMESTAMP;
+  return feature;
 }
 
 static int dev_if_init_rx_timestamp(struct mt_interface* inf) {
@@ -1381,12 +1382,13 @@ static int dev_if_init_rx_timestamp(struct mt_interface* inf) {
     ret = rte_mbuf_dyn_rx_timestamp_register(&impl->dynfield_offset,
                                              &impl->dyn_rx_timestamp_flag);
     if (ret < 0 && rx_timestamp == MT_IF_FEATURE_PTP_RX_TIMESTAMP) {
-      warn("%s(%d), rte_mbuf_dyn_rx_timestamp_register fail %d, ptp t2 from the api\n",
-           __func__, inf->port, ret);
+      warn("%s(%d), rte_mbuf_dyn_rx_timestamp_register fail %d errno %d, t2 from api\n",
+           __func__, inf->port, ret, rte_errno);
       return 0;
     }
     if (ret < 0) {
-      err("%s, rte_mbuf_dyn_rx_timestamp_register fail\n", __func__);
+      err("%s(%d), rte_mbuf_dyn_rx_timestamp_register fail %d errno %d\n", __func__,
+          inf->port, ret, rte_errno);
       return ret;
     }
     info("%s, rte_mbuf_dyn_rx_timestamp_register: mbuf dynfield offset: %d\n", __func__,

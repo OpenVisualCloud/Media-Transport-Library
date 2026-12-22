@@ -317,6 +317,7 @@ unit_sources = [
   'main/mt_admin_wake_test.cpp',
   'cni/mt_cni_harness.c',
   'cni/rx_bounds_test.cpp',
+  'cni/ptp_rx_time_test.cpp',
   'dma/mt_map_harness.c',
   'dma/mt_map_test.cpp',
   'dma/mt_dma_auto_harness.c',

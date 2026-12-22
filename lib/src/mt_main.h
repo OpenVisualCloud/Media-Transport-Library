@@ -70,7 +70,7 @@
 #define MT_IF_FEATURE_TIMESYNC (MTL_BIT32(1))
 /* Port registers Rx timestamp in mbuf dynamic field */
 #define MT_IF_FEATURE_RX_OFFLOAD_TIMESTAMP (MTL_BIT32(2))
-/* Same, but only the PTP t2 reads it; the sessions keep their software RX time */
+/* The PTP t2 reads the Rx timestamp of the mbuf dynamic field */
 #define MT_IF_FEATURE_PTP_RX_TIMESTAMP (MTL_BIT32(3))
 /* Multi segment tx, chain buffer */
 #define MT_IF_FEATURE_TX_MULTI_SEGS (MTL_BIT32(4))

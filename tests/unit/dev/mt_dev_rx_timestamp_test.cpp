@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: BSD-3-Clause
  * Copyright(c) 2026 Intel Corporation
  *
- * Run: ./build_unit/tests/unit/UnitTest --gtest_filter='MtDevRxTimestamp*'
+ * Run: ./build_unit/tests/unit/UnitTest --gtest_filter='*MtDevRxTimestamp*'
  */
 
 #include <gtest/gtest.h>
@@ -21,6 +21,7 @@ struct RxTimestampCase {
   bool capa;
   int requested;
   bool sessions_hw;
+  bool ptp_hw;
 };
 
 void PrintTo(const RxTimestampCase& c, std::ostream* os) {
@@ -68,41 +69,57 @@ TEST_P(MtDevRxTimestampTest, OffloadOnlyWhereThePtpOrTheUserNeedsIt) {
 
   EXPECT_EQ(ut_dev_config_port_rx_timestamp(ctx_, c.port), c.requested);
   EXPECT_EQ(ut_dev_sessions_hw_timestamp(ctx_), c.sessions_hw);
+  EXPECT_EQ(ut_dev_ptp_hw_timestamp(ctx_), c.ptp_hw);
 }
 
 INSTANTIATE_TEST_SUITE_P(
     Cases, MtDevRxTimestampTest,
     testing::Values(
-        RxTimestampCase{"PtpIcePf", "net_ice", MTL_PORT_P, true, false, true, 1, false},
+        RxTimestampCase{"PtpIcePf", "net_ice", MTL_PORT_P, true, false, true, 1, false,
+                        true},
         RxTimestampCase{"PtpIcePfPortR", "net_ice", MTL_PORT_R, true, false, true, 0,
-                        false},
+                        false, false},
         RxTimestampCase{"PtpIcePfNoCapa", "net_ice", MTL_PORT_P, true, false, false, 0,
+                        false, false},
+        RxTimestampCase{"PtpIavfVf", "net_iavf", MTL_PORT_P, true, false, true, 0, false,
                         false},
-        RxTimestampCase{"PtpIavfVf", "net_iavf", MTL_PORT_P, true, false, true, 0, false},
-        RxTimestampCase{"PtpIgcPf", "net_igc", MTL_PORT_P, true, false, true, 0, false},
-        RxTimestampCase{"PtpMlx5Pf", "mlx5_pci", MTL_PORT_P, true, false, true, 0, false},
-        RxTimestampCase{"NoPtpIcePf", "net_ice", MTL_PORT_P, false, false, true, 0,
+        RxTimestampCase{"PtpIgcPf", "net_igc", MTL_PORT_P, true, false, true, 0, false,
+                        false},
+        RxTimestampCase{"PtpMlx5Pf", "mlx5_pci", MTL_PORT_P, true, false, true, 0, false,
+                        false},
+        RxTimestampCase{"NoPtpIcePf", "net_ice", MTL_PORT_P, false, false, true, 0, false,
                         false},
         RxTimestampCase{"UserFlagIcePf", "net_ice", MTL_PORT_P, false, true, true, 1,
-                        true},
+                        true, false},
         RxTimestampCase{"UserFlagPtpIcePf", "net_ice", MTL_PORT_P, true, true, true, 1,
-                        true},
+                        true, true},
+        /* the igc API read subtracts the RX PHY latency, the mbuf stamp does not */
+        RxTimestampCase{"UserFlagPtpIgcPf", "net_igc", MTL_PORT_P, true, true, true, 1,
+                        true, false},
         RxTimestampCase{"UserFlagIavfVf", "net_iavf", MTL_PORT_P, false, true, true, 1,
-                        true}),
+                        true, false}),
     [](const testing::TestParamInfo<RxTimestampCase>& info) { return info.param.name; });
 
 TEST_F(MtDevRxTimestampRegisterTest, PtpOnlyRunsWithoutTheOffloadWhenTheFieldFails) {
   ut_dev_set_hw_timestamp(ctx_, false);
-  ut_dev_fail_rx_timestamp_register(ctx_, -ENOSPC);
+  ut_dev_fail_rx_timestamp_register(ctx_, ENOSPC);
 
   EXPECT_EQ(ut_dev_config_port_rx_timestamp(ctx_, MTL_PORT_P), 0);
 }
 
+/* ptp_init() starts no PTP without the system RX queues */
+TEST_F(MtDevRxTimestampRegisterTest, PtpWithoutSystemRxQueuesGetsNoOffload) {
+  ut_dev_set_no_system_rxq(ctx_);
+
+  EXPECT_EQ(ut_dev_config_port_rx_timestamp(ctx_, MTL_PORT_P), 0);
+  EXPECT_FALSE(ut_dev_ptp_hw_timestamp(ctx_));
+}
+
 TEST_F(MtDevRxTimestampRegisterTest, UserFlagFailsWhenTheFieldFails) {
   ut_dev_set_hw_timestamp(ctx_, true);
-  ut_dev_fail_rx_timestamp_register(ctx_, -ENOSPC);
+  ut_dev_fail_rx_timestamp_register(ctx_, ENOSPC);
 
-  EXPECT_EQ(ut_dev_config_port_rx_timestamp(ctx_, MTL_PORT_P), -ENOSPC);
+  EXPECT_LT(ut_dev_config_port_rx_timestamp(ctx_, MTL_PORT_P), 0);
 }
 
 }  // namespace

@@ -1019,10 +1019,21 @@ static bool ptp_mbuf_has_rx_time_stamp(struct mt_ptp_impl* ptp, struct rte_mbuf*
   struct mtl_main_impl* impl = ptp->impl;
   uint32_t feature = mt_if(impl, ptp->port)->feature;
 
-  return !ptp->no_timesync &&
-         (feature &
-          (MT_IF_FEATURE_RX_OFFLOAD_TIMESTAMP | MT_IF_FEATURE_PTP_RX_TIMESTAMP)) &&
+  return !ptp_no_timesync(ptp) && (feature & MT_IF_FEATURE_PTP_RX_TIMESTAMP) &&
          (m->ol_flags & impl->dyn_rx_timestamp_flag);
+}
+
+/* ice reads the PHC for the upper 32 bits only after 4 ms without a packet on the queue,
+ * so a busy queue misses a PHC step: extend the descriptor stamp from the PHC instead */
+static uint64_t ptp_mbuf_rx_time(struct mt_ptp_impl* ptp, struct rte_mbuf* m) {
+  uint32_t stamp =
+      (uint32_t)*RTE_MBUF_DYNFIELD(m, ptp->impl->dynfield_offset, rte_mbuf_timestamp_t*);
+  uint64_t phc = ptp_get_raw_time(ptp);
+  uint32_t delta = stamp - (uint32_t)phc;
+
+  if (!phc) return 0; /* a failed read */
+  if (delta > UINT32_MAX / 2) return phc - (uint32_t)((uint32_t)phc - stamp);
+  return phc + delta;
 }
 
 static int ptp_parse_sync(struct mt_ptp_impl* ptp, struct mt_ptp_sync_msg* msg, bool vlan,
@@ -1047,9 +1058,8 @@ static int ptp_parse_sync(struct mt_ptp_impl* ptp, struct mt_ptp_sync_msg* msg, 
     rte_eal_alarm_set(monitor_period_us, ptp_sync_timeout_handler, ptp);
   }
 
-  ptp_timesync_read_rx_time(ptp, m->timesync, &rx_ns);
-  if (ptp_mbuf_has_rx_time_stamp(ptp, m))
-    rx_ns = *RTE_MBUF_DYNFIELD(m, ptp->impl->dynfield_offset, rte_mbuf_timestamp_t*);
+  if (ptp_mbuf_has_rx_time_stamp(ptp, m)) rx_ns = ptp_mbuf_rx_time(ptp, m);
+  if (!rx_ns) ptp_timesync_read_rx_time(ptp, m->timesync, &rx_ns);
 #if MT_PTP_CHECK_HW_SW_DELTA
   info("%s(%d), t2 hw-sw delta %" PRId64 "\n", __func__, ptp->port,
        ptp_get_raw_time(ptp) - rx_ns);

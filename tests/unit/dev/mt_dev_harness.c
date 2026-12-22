@@ -50,7 +50,7 @@ struct ut_dev_ctx {
   int fail_timesync_read_error;
   int fail_port_start_error;
   uint64_t rx_offloads;
-  int fail_rx_timestamp_register_error;
+  int fail_rx_timestamp_register_errno;
   bool link_stub;
   bool link_up;
   int link_get_error;
@@ -106,14 +106,6 @@ static int ut_rte_eth_dev_stop(uint16_t port_id);
 static int ut_rte_eth_stats_reset(uint16_t port_id);
 static int ut_rte_eth_promiscuous_enable(uint16_t port_id);
 static int ut_rte_eal_init(int argc, char** argv);
-static int ut_rte_mbuf_dyn_rx_timestamp_register(int* field_offset, uint64_t* flag) {
-  if (ut_active_ctx->fail_rx_timestamp_register_error)
-    return ut_active_ctx->fail_rx_timestamp_register_error;
-  *field_offset = 128;
-  *flag = RTE_BIT64(40);
-  return 0;
-}
-
 static int ut_rte_eth_dev_configure(uint16_t port_id, uint16_t nb_rx_q, uint16_t nb_tx_q,
                                     const struct rte_eth_conf* conf);
 static int ut_rte_eth_dev_adjust_nb_rx_tx_desc(uint16_t port_id, uint16_t* nb_rx_desc,
@@ -180,6 +172,7 @@ static const char ut_dev_real_pmd_dir[] = RTE_EAL_PMD_PATH;
 /* The pacing tests cover the iavf queue rate clear, which needs DPDK 26.07.91_mtl_. */
 #define MT_DEV_HAS_IAVF_TM_QOS_CHECK
 #include "dev/mt_dev.c"
+#undef rte_mbuf_dyn_rx_timestamp_register
 #undef rte_hypervisor_get
 #undef rte_lcore_count
 #undef mt_l3_size
@@ -493,6 +486,17 @@ void ut_dev_set_hypervisor(ut_dev_ctx* ctx, enum rte_hypervisor hypervisor) {
   ctx->hypervisor = hypervisor;
 }
 
+/* Fails as the real one does: -1 with rte_errno. */
+static int ut_rte_mbuf_dyn_rx_timestamp_register(int* field_offset, uint64_t* flag) {
+  if (ut_active_ctx && ut_active_ctx->fail_rx_timestamp_register_errno) {
+    rte_errno = ut_active_ctx->fail_rx_timestamp_register_errno;
+    return -1;
+  }
+  *field_offset = 128;
+  *flag = RTE_BIT64(40);
+  return 0;
+}
+
 ut_dev_ctx* ut_dev_create_ctx(void) {
   ut_dev_ctx* ctx = calloc(1, sizeof(*ctx));
   if (!ctx) return NULL;
@@ -659,7 +663,7 @@ void ut_dev_set_rx_timestamp_capa(ut_dev_ctx* ctx, bool capa) {
 }
 
 void ut_dev_fail_rx_timestamp_register(ut_dev_ctx* ctx, int error) {
-  ctx->fail_rx_timestamp_register_error = error;
+  ctx->fail_rx_timestamp_register_errno = error;
 }
 
 int ut_dev_config_port_rx_timestamp(ut_dev_ctx* ctx, enum mtl_port port) {
@@ -678,6 +682,14 @@ int ut_dev_config_port_rx_timestamp(ut_dev_ctx* ctx, enum mtl_port port) {
 
 bool ut_dev_sessions_hw_timestamp(ut_dev_ctx* ctx) {
   return mt_if_has_offload_timestamp(&ctx->impl, MTL_PORT_P);
+}
+
+bool ut_dev_ptp_hw_timestamp(ut_dev_ctx* ctx) {
+  return ctx->impl.inf[MTL_PORT_P].feature & MT_IF_FEATURE_PTP_RX_TIMESTAMP;
+}
+
+void ut_dev_set_no_system_rxq(ut_dev_ctx* ctx) {
+  ctx->impl.user_para.flags |= MTL_FLAG_DISABLE_SYSTEM_RX_QUEUES;
 }
 
 int ut_dev_init_mono_rx_queues(ut_dev_ctx* ctx, uint16_t nb_rx_q, uint16_t port_id,

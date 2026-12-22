@@ -90,7 +90,8 @@ int ut_dev_config_port_nb_rx_desc(ut_dev_ctx* ctx, bool iavf, bool hw_timestamp,
 void ut_dev_set_hw_timestamp(ut_dev_ctx* ctx, bool enabled);
 /** RTE_ETH_RX_OFFLOAD_TIMESTAMP in the rx_offload_capa of port P. */
 void ut_dev_set_rx_timestamp_capa(ut_dev_ctx* ctx, bool capa);
-/** rte_mbuf_dyn_rx_timestamp_register() returns error (< 0); 0 lets it succeed. */
+/** rte_mbuf_dyn_rx_timestamp_register() returns -1 with error in rte_errno;
+ * 0 lets it succeed. */
 void ut_dev_fail_rx_timestamp_register(ut_dev_ctx* ctx, int error);
 /** Runs the RX timestamp step of mt_dev_if_init() for port on the interface of port P,
  * then dev_config_port(): 1 if it requests RTE_ETH_RX_OFFLOAD_TIMESTAMP, 0 if not, or
@@ -98,6 +99,10 @@ void ut_dev_fail_rx_timestamp_register(ut_dev_ctx* ctx, int error);
 int ut_dev_config_port_rx_timestamp(ut_dev_ctx* ctx, enum mtl_port port);
 /** mt_mbuf_time_stamp() of the sessions reads the NIC RX timestamp of port P. */
 bool ut_dev_sessions_hw_timestamp(ut_dev_ctx* ctx);
+/** The PTP of port P takes t2 from the NIC RX timestamp of the mbuf. */
+bool ut_dev_ptp_hw_timestamp(ut_dev_ctx* ctx);
+/** MTL_FLAG_DISABLE_SYSTEM_RX_QUEUES of mtl_init_params. */
+void ut_dev_set_no_system_rxq(ut_dev_ctx* ctx);
 /* Runs dev_if_init_rx_queues() with MTL_FLAG_RX_MONO_POOL on MTL_PORT_R with nb_rx_q
  * queues and DPDK port_id; queue_ids[q] / port_ids[q] get what each queue would burst
  * from, ports[q] the MTL port it is put back to. */

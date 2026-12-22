@@ -86,7 +86,8 @@ uint64_t ut_cni_eth_rx_bytes(ut_cni_ctx* ctx) {
   return ctx->cni.eth_rx_bytes;
 }
 
-int ut_cni_rx(ut_cni_ctx* ctx, const uint8_t* frame, size_t len) {
+static int cni_rx(ut_cni_ctx* ctx, const uint8_t* frame, size_t len, bool stamped,
+                  uint64_t stamp_ns) {
   uint8_t* data = ut_guarded_copy(frame, len);
   struct rte_mbuf m;
   memset(&m, 0, sizeof(m));
@@ -94,9 +95,33 @@ int ut_cni_rx(ut_cni_ctx* ctx, const uint8_t* frame, size_t len) {
   m.data_len = len;
   m.pkt_len = len;
   m.nb_segs = 1;
+  if (stamped) ut_mbuf_set_hw_timestamp(&m, ctx->impl.dynfield_offset, stamp_ns);
   int ret = cni_rx_handle(&ctx->cni, &m);
   ut_guarded_free(data, len);
   return ret;
+}
+
+int ut_cni_rx(ut_cni_ctx* ctx, const uint8_t* frame, size_t len) {
+  return cni_rx(ctx, frame, len, false, 0);
+}
+
+int ut_cni_rx_stamped(ut_cni_ctx* ctx, const uint8_t* frame, size_t len,
+                      uint64_t stamp_ns) {
+  return cni_rx(ctx, frame, len, true, stamp_ns);
+}
+
+int ut_cni_set_ptp_rx_timestamp(ut_cni_ctx* ctx) {
+  int offset = ut_register_hw_rx_timestamp();
+
+  if (offset < 0) return offset;
+  ctx->impl.dynfield_offset = offset;
+  ctx->impl.dyn_rx_timestamp_flag = ut_hw_rx_timestamp_flag();
+  ctx->impl.inf[MTL_PORT_P].feature |= MT_IF_FEATURE_PTP_RX_TIMESTAMP;
+  return 0;
+}
+
+uint64_t ut_cni_ptp_t2(ut_cni_ctx* ctx) {
+  return ctx->ptp.t2;
 }
 
 bool ut_cni_arp_resolved(ut_cni_ctx* ctx) {

@@ -664,9 +664,11 @@ In addition to the built-in RxTxApp, MTL also provides numerous sample codes tha
 To verify the compliance of incoming ST2110-20 RX streams with the ST2110 standard, MTL provides several utilities for analysis.
 To support this functionality, if the Network Interface Card (NIC) supports the hardware time synchronization feature, MTL will read the RX timestamp directly from the NIC's hardware to obtain accurate timing. Please set `MTL_FLAG_ENABLE_HW_TIMESTAMP` flag to enable HW offload timestamp for all RX packets.
 
+On iavf VFs the DPDK vector RX path corrupts HW RX timestamps, so with this flag MTL raises a power-of-2 RX descriptor count by 32 (e.g. 2048 to 2080, or lowers it by 32 at the driver maximum), which makes iavf use its scalar RX path. The adjusted count is printed in the `dev_config_port` log.
+
 `MTL_FLAG_PTP_ENABLE` also enables the offload on port P of an ice PF, because ice gives the RX timestamp of an L4 PTP sync only in the mbuf. Only PTP reads it: the sessions keep the software RX time.
 
-On iavf VFs the DPDK vector RX path corrupts HW RX timestamps, so with this flag MTL raises a power-of-2 RX descriptor count by 32 (e.g. 2048 to 2080, or lowers it by 32 at the driver maximum), which makes iavf use its scalar RX path. The adjusted count is printed in the `dev_config_port` log.
+This offload adds a TSC read, a 64-bit division and a store for each packet on every RX queue of the port. The estimated cost is at least 10 ns per packet: about 1 % of a core for each Mpps, or 0.24 % for one 1080p59 stream. It is not measured on a loaded port.
 
 The fallback method is to read the time when MTL processes the packet. However, it's important to note that this fallback method cannot guarantee timing accuracy, potentially rendering the parsed results unreliable.
 
