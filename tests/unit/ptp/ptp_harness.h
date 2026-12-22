@@ -62,6 +62,8 @@ void ut_ptp_set_read_tx_ns(uint64_t ns);
 /* Default is true (NIC bypassed). Set false to let the production wrappers call
  * `rte_eth_timesync_*`; only the tx-timestamp read resolves to a harness stub. */
 void ut_ptp_set_no_timesync(ut_ptp_ctx* ctx, bool no_timesync);
+/* MT_IF_FEATURE_TIMESYNC on port P, as on a PF that started timesync. */
+void ut_ptp_set_timesync_feature(ut_ptp_ctx* ctx);
 void ut_ptp_set_coefficient(ut_ptp_ctx* ctx, double coefficient);
 void ut_ptp_set_calibrate_t2_t3(ut_ptp_ctx* ctx, bool calibrate);
 void ut_ptp_set_expect_t2_t1_delta_avg(ut_ptp_ctx* ctx, int32_t avg);
@@ -71,6 +73,8 @@ void ut_ptp_set_read_time_ret(int ret);
 void ut_ptp_set_adjust_time_ret(int ret);
 void ut_ptp_set_delta_result_cnt(ut_ptp_ctx* ctx, uint64_t cnt);
 void ut_ptp_set_tsn_pacing(ut_ptp_ctx* ctx);
+/* TSN pacing on two ports, where port P has no TX queue and so paces tsc. */
+void ut_ptp_set_tsn_pacing_on_r(ut_ptp_ctx* ctx);
 void ut_ptp_set_last_sync_ts(ut_ptp_ctx* ctx, uint64_t last_sync_ts);
 void ut_ptp_set_raw_time(uint64_t raw_ns);
 /* The mocked NIC PHC, moved only by rte_eth_timesync_adjust_time(). Lets a test

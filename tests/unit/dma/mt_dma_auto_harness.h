@@ -44,6 +44,8 @@ int ut_dma_auto_add_dmadev(ut_dma_auto_ctx* ctx, const char* name, int numa_node
 /* The DMA devices that mt_dma_init() kept, and the socket of each. */
 int ut_dma_auto_nb_dma_dev(ut_dma_auto_ctx* ctx);
 int ut_dma_auto_dma_dev_socket(ut_dma_auto_ctx* ctx, int idx);
+/* The warning and error log lines of ut_dma_auto_init(). */
+int ut_dma_auto_init_warns(ut_dma_auto_ctx* ctx);
 
 #ifdef __cplusplus
 }

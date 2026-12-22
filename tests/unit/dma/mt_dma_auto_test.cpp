@@ -122,6 +122,20 @@ TEST_F(MtDmaAutoProbeTest, SkipsADeviceOnANodeWithNoPort) {
   EXPECT_EQ(ut_dma_auto_nb_probes(ctx_), 0);
 }
 
+/* mt_dma_init() gives such a device the socket of the primary port */
+TEST_F(MtDmaAutoProbeTest, ADeviceWithNoNodeUsesTheShareOfThePrimaryPort) {
+  ut_dma_auto_add_port(ctx_, 1);
+  ut_dma_auto_add_port(ctx_, 0);
+  for (int i = 0; i <= MTL_DMA_DEV_MAX / 2; i++)
+    AddDev(Bdf(2, i), kIntel, kSprDsa, kVfio, -1);
+  AddDsas(0, 1);
+
+  Probe();
+
+  EXPECT_EQ(ProbesOnNode(2), MTL_DMA_DEV_MAX / 2);
+  EXPECT_EQ(ProbesOnNode(0), 1);
+}
+
 TEST_F(MtDmaAutoProbeTest, ProbesTheDevicesOfEachPortNode) {
   ut_dma_auto_add_port(ctx_, 0);
   ut_dma_auto_add_port(ctx_, 1);
@@ -278,4 +292,5 @@ TEST_F(MtDmaInitTest, ADmaDeviceOnANodeWithNoPortIsSkipped) {
   ASSERT_EQ(ut_dma_auto_init(ctx_, false), 0);
   ASSERT_EQ(ut_dma_auto_nb_dma_dev(ctx_), 1);
   EXPECT_EQ(ut_dma_auto_dma_dev_socket(ctx_, 0), 0);
+  EXPECT_EQ(ut_dma_auto_init_warns(ctx_), 1);
 }

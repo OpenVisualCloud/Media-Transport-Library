@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <set>
@@ -55,6 +56,8 @@ struct ModeLogTap {
   static inline std::atomic<bool> saw_tx_be{false};
   static inline std::atomic<bool> saw_fallback_tsc{false};
   static inline std::atomic<bool> saw_ptp_active_stat{false};
+  static inline std::atomic<bool> saw_ptp_sync{false};
+  static inline std::atomic<bool> saw_ptp_delta{false};
   static inline std::atomic<bool> saw_ptp_software_timestamps{false};
   static inline std::atomic<bool> saw_ptp_keeps_hardware_timestamps{false};
 
@@ -86,8 +89,14 @@ struct ModeLogTap {
     if (strstr(buf, "fallback to tsc") != nullptr) {
       saw_fallback_tsc.store(true, std::memory_order_release);
     }
-    if (strstr(buf, "PTP(0): mode ") != nullptr) {
+    if (const char* mode = strstr(buf, "PTP(0): mode ")) {
       saw_ptp_active_stat.store(true, std::memory_order_release);
+      const char* sync = strstr(mode, ", sync cnt ");
+      if (sync && atoi(sync + strlen(", sync cnt ")) > 0)
+        saw_ptp_sync.store(true, std::memory_order_release);
+    }
+    if (strstr(buf, "PTP(0): delta avg ") != nullptr) {
+      saw_ptp_delta.store(true, std::memory_order_release);
     }
     if (strstr(buf, "PTP takes software timestamps now") != nullptr) {
       saw_ptp_software_timestamps.store(true, std::memory_order_release);
@@ -107,6 +116,8 @@ struct ModeLogTap {
     saw_tx_be.store(false, std::memory_order_relaxed);
     saw_fallback_tsc.store(false, std::memory_order_relaxed);
     saw_ptp_active_stat.store(false, std::memory_order_relaxed);
+    saw_ptp_sync.store(false, std::memory_order_relaxed);
+    saw_ptp_delta.store(false, std::memory_order_relaxed);
     saw_ptp_software_timestamps.store(false, std::memory_order_relaxed);
     saw_ptp_keeps_hardware_timestamps.store(false, std::memory_order_relaxed);
     mtl_set_log_printer(printer);
@@ -1545,8 +1556,8 @@ MTL_MARK(NoCtxTest, init_mode_hw_ptp_pf_keeps_hardware_timestamps,
          "mtl_init,mtl_ptp,st20p_tx,st20p_rx", "INIT_MODE,PTP_HW",
          "timing,stats,integrity",
          "Runs the built-in PTP on a PF for 20 s under ST20p loopbacks on the same port, "
-         "verifying that the port never takes software timestamps and that the PTP "
-         "stat dump reports it.");
+         "verifying that the port completes PTP cycles and never takes software "
+         "timestamps; skips with no grandmaster.");
 MTL_NEEDS(NoCtxTest, init_mode_hw_ptp_pf_keeps_hardware_timestamps, "pf_pair");
 TEST_F(NoCtxTest, init_mode_hw_ptp_pf_keeps_hardware_timestamps) {
   MTL_TEST_REQUIRE_PORTS(ctx, 2);
@@ -1574,6 +1585,10 @@ TEST_F(NoCtxTest, init_mode_hw_ptp_pf_keeps_hardware_timestamps) {
   EXPECT_GT(runs, 0);
   EXPECT_TRUE(ModeLogTap::saw_ptp_active_stat.load(std::memory_order_acquire))
       << "built-in PTP service did not report active PTP(0) status";
+  if (!ModeLogTap::saw_ptp_sync.load(std::memory_order_acquire))
+    GTEST_SKIP() << "no PTP grandmaster: port 0 got no sync";
+  EXPECT_TRUE(ModeLogTap::saw_ptp_delta.load(std::memory_order_acquire))
+      << "the PF completed no PTP cycle";
   EXPECT_FALSE(ModeLogTap::saw_ptp_software_timestamps.load(std::memory_order_acquire))
       << "the PF changed to software PTP timestamps";
   RecordProperty("t3_timeouts_kept_hardware_timestamps",

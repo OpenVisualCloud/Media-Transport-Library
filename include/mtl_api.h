@@ -515,7 +515,7 @@ enum mtl_init_flag {
   MTL_FLAG_ALLOW_DOWN_PORTS = (MTL_BIT64(48)),
   /**
    * Find the DMA devices without dma_dev_port. MTL probes each Intel CBDMA or DSA
-   * device on vfio-pci on the NUMA node of a port. Linux only.
+   * device on vfio-pci on the NUMA node of a port, or with no NUMA node. Linux only.
    */
   MTL_FLAG_DMA_AUTO = (MTL_BIT64(49)),
 

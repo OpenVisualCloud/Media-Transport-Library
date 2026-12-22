@@ -825,11 +825,26 @@ static void ptp_try_complete_result(struct mt_ptp_impl* ptp) {
   if (rte_atomic32_test_and_set(&ptp->result_claimed)) ptp_parse_result(ptp);
 }
 
-/* TSC t2/t3 free the PHC: only a non-TSN port that never latched a HW TX timestamp */
+/* TSC t2/t3 free the PHC: only a port that never latched a HW TX timestamp, with no TSN
+ * pacing in the instance, as a TSN port takes its launch time from the PTP of port P */
 static void ptp_t3_no_tx_ts(struct mt_ptp_impl* ptp) {
   struct mt_interface* inf = mt_if(ptp->impl, ptp->port);
-  bool tsn = inf->tx_pacing_way == ST21_TX_PACING_WAY_TSN;
+  bool tsn = mt_get_user_params(ptp->impl)->pacing == ST21_TX_PACING_WAY_TSN;
   bool to_tsc = !ptp->t3_tx_ts_latched && !tsn;
+  int64_t delta = 0;
+
+  if (ptp_no_timesync(ptp)) return;
+  if (to_tsc) {
+    struct timespec spec;
+    ptp_timesync_lock(ptp);
+    int ret = rte_eth_timesync_read_time(ptp->port_id, &spec);
+    ptp_timesync_unlock(ptp);
+    if (ret < 0) {
+      ptp_stat_inc(&ptp->stat_phc_read_err);
+      return; /* switch at the next timeout */
+    }
+    delta = (int64_t)(mt_timespec_to_ns(&spec) - mt_get_tsc(ptp->impl));
+  }
 
   if (!ptp->t3_no_tx_ts_reported) {
     if (to_tsc)
@@ -848,8 +863,7 @@ static void ptp_t3_no_tx_ts(struct mt_ptp_impl* ptp) {
     ptp->t3_no_tx_ts_reported = true;
   }
 
-  if (!to_tsc || ptp_no_timesync(ptp)) return;
-  int64_t delta = (int64_t)(ptp_get_raw_time(ptp) - mt_get_tsc(ptp->impl));
+  if (!to_tsc) return;
   __atomic_store_n(&ptp->no_timesync_delta, delta, __ATOMIC_RELAXED);
   ptp->calibrate_t2_t3 = true;
   ptp_result_reset(ptp);
@@ -1738,6 +1752,8 @@ static uint64_t mbuf_hw_time_stamp(struct mtl_main_impl* impl, struct rte_mbuf* 
   struct mt_ptp_impl* ptp = mt_get_ptp(impl, port);
   uint64_t time_stamp =
       *RTE_MBUF_DYNFIELD(mbuf, impl->dynfield_offset, rte_mbuf_timestamp_t*);
+  /* a PF that switched to TSC t2/t3: the servo state is not in the time of its PHC */
+  if (ptp_no_timesync(ptp) && mt_if_has_timesync(impl, port)) return time_stamp;
   return ptp_correct_ts(ptp, time_stamp);
 }
 

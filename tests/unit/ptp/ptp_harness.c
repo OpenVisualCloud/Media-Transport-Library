@@ -226,6 +226,10 @@ void ut_ptp_set_no_timesync(ut_ptp_ctx* ctx, bool no_timesync) {
   ctx->ptp.no_timesync = no_timesync;
 }
 
+void ut_ptp_set_timesync_feature(ut_ptp_ctx* ctx) {
+  ctx->impl.inf[MTL_PORT_P].feature |= MT_IF_FEATURE_TIMESYNC;
+}
+
 void ut_ptp_set_coefficient(ut_ptp_ctx* ctx, double coefficient) {
   ctx->ptp.coefficient = coefficient;
 }
@@ -247,7 +251,15 @@ void ut_ptp_set_delta_result_cnt(ut_ptp_ctx* ctx, uint64_t cnt) {
 }
 
 void ut_ptp_set_tsn_pacing(ut_ptp_ctx* ctx) {
+  ctx->impl.user_para.pacing = ST21_TX_PACING_WAY_TSN;
   ctx->impl.inf[MTL_PORT_P].tx_pacing_way = ST21_TX_PACING_WAY_TSN;
+}
+
+void ut_ptp_set_tsn_pacing_on_r(ut_ptp_ctx* ctx) {
+  ctx->impl.user_para.pacing = ST21_TX_PACING_WAY_TSN;
+  ctx->impl.user_para.num_ports = 2;
+  ctx->impl.inf[MTL_PORT_P].tx_pacing_way = ST21_TX_PACING_WAY_TSC;
+  ctx->impl.inf[MTL_PORT_R].tx_pacing_way = ST21_TX_PACING_WAY_TSN;
 }
 
 void ut_ptp_set_last_sync_ts(ut_ptp_ctx* ctx, uint64_t last_sync_ts) {

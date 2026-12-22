@@ -35,6 +35,7 @@ struct ut_dma_auto_ctx {
   int nb_fake_dmadev;
   char fake_dmadev_name[UT_DMA_DEVS_MAX][NAME_MAX + 1];
   int16_t fake_dmadev_numa[UT_DMA_DEVS_MAX];
+  int init_warns;
 };
 
 static struct ut_dma_auto_ctx* ut_active_ctx;
@@ -181,11 +182,18 @@ void ut_dma_auto_set_probe(ut_dma_auto_ctx* ctx, int call, int ret, int nb_dmade
   ctx->probe_dmadevs[call] = nb_dmadev;
 }
 
+static void ut_dma_count_warns(enum mtl_log_level level, const char* format, ...) {
+  (void)format;
+  if (level >= MTL_LOG_LEVEL_WARNING) ut_active_ctx->init_warns++;
+}
+
 int ut_dma_auto_init(ut_dma_auto_ctx* ctx, bool dma_auto) {
   struct mtl_init_params* p = mt_get_user_params(&ctx->impl);
 
   if (dma_auto) p->flags |= MTL_FLAG_DMA_AUTO;
+  mtl_set_log_printer(ut_dma_count_warns);
   int ret = mt_dma_init(&ctx->impl);
+  mtl_set_log_printer(NULL);
   if (!ret) ctx->dma_inited = true;
   return ret;
 }
@@ -213,4 +221,8 @@ int ut_dma_auto_nb_dma_dev(ut_dma_auto_ctx* ctx) {
 
 int ut_dma_auto_dma_dev_socket(ut_dma_auto_ctx* ctx, int idx) {
   return mt_get_dma_mgr(&ctx->impl)->devs[idx].soc_id;
+}
+
+int ut_dma_auto_init_warns(ut_dma_auto_ctx* ctx) {
+  return ctx->init_warns;
 }

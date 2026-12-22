@@ -85,7 +85,6 @@ bool mt_is_valid_socket(struct mtl_main_impl* impl, int soc_id) {
     if (soc_id == mt_socket_id(impl, i)) return true;
   }
 
-  err("%s, invalid soc_id %d\n", __func__, soc_id);
   return false;
 }
 

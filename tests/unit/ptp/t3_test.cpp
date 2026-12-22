@@ -196,6 +196,32 @@ TEST_F(PtpT3SoftwareFallbackTest, AtTheLimitThePortSwitchesToSoftwareTimestamps)
   EXPECT_LT(jump, 1000000000);
 }
 
+/* A failed PHC read gives 0, which would set the time of the port to the TSC time. */
+TEST_F(PtpT3SoftwareFallbackTest, AFailedPhcReadAtTheLimitWaitsForTheNextTimeout) {
+  uint32_t limit = ut_ptp_t3_no_tx_ts_limit();
+  for (uint32_t i = 1; i < limit; i++) RunOneTimeout(i);
+  const uint64_t phc_ns = 1796750000000000000ull;
+  ut_ptp_set_raw_time(phc_ns);
+  ut_ptp_set_read_time_ret(-1);
+  ut_ptp_log_start();
+  RunOneTimeout(limit);
+  ut_ptp_log_stop();
+  EXPECT_FALSE(ut_ptp_no_timesync(ctx_));
+  EXPECT_EQ(strstr(ut_ptp_log_text(), "software timestamps now"), nullptr)
+      << ut_ptp_log_text();
+
+  ut_ptp_set_read_time_ret(0);
+  ut_ptp_log_start();
+  RunOneTimeout(limit + 1);
+  ut_ptp_log_stop();
+  ASSERT_TRUE(ut_ptp_no_timesync(ctx_));
+  EXPECT_NE(strstr(ut_ptp_log_text(), "software timestamps now"), nullptr)
+      << ut_ptp_log_text();
+  int64_t jump = (int64_t)(ut_ptp_now(ctx_) - phc_ns);
+  EXPECT_GE(jump, 0);
+  EXPECT_LT(jump, 1000000000);
+}
+
 TEST_F(PtpT3SoftwareFallbackTest, APortThatLatchedATxTimestampKeepsHardwareTimestamps) {
   uint32_t limit = ut_ptp_t3_no_tx_ts_limit();
   RunOneValidTxTimestamp(1);
@@ -233,6 +259,15 @@ TEST_F(PtpT3SoftwareFallbackTest, ATsnPortKeepsHardwareTimestamps) {
   EXPECT_NE(strstr(ut_ptp_log_text(), "tsn"), nullptr) << ut_ptp_log_text();
 }
 
+/* Port R launches by the PHC that the PTP of port P syncs, as both are on one device. */
+TEST_F(PtpT3SoftwareFallbackTest, ATscPortOfATsnInstanceKeepsHardwareTimestamps) {
+  uint32_t limit = ut_ptp_t3_no_tx_ts_limit();
+  ut_ptp_set_tsn_pacing_on_r(ctx_);
+  for (uint32_t i = 1; i <= 2 * limit; i++) RunOneTimeout(i);
+
+  EXPECT_FALSE(ut_ptp_no_timesync(ctx_));
+}
+
 TEST_F(PtpT3SoftwareFallbackTest, TheSwitchHappensOnce) {
   uint32_t limit = ut_ptp_t3_no_tx_ts_limit();
   for (uint32_t i = 1; i <= limit; i++) RunOneTimeout(i);
@@ -245,6 +280,25 @@ TEST_F(PtpT3SoftwareFallbackTest, TheSwitchHappensOnce) {
   EXPECT_TRUE(ut_ptp_no_timesync(ctx_));
   EXPECT_EQ(ut_ptp_no_timesync_delta(ctx_), delta);
   EXPECT_EQ(ut_ptp_t3_timeout_in_a_row(ctx_), 0u);
+}
+
+/* A t2 after each software t3 makes the handler time out again on a switched port. */
+TEST_F(PtpT3SoftwareFallbackTest, ATimeoutAfterTheSwitchDoesNotSwitchAgain) {
+  uint32_t limit = ut_ptp_t3_no_tx_ts_limit();
+  for (uint32_t i = 1; i <= limit; i++) RunOneTimeout(i);
+  ASSERT_TRUE(ut_ptp_no_timesync(ctx_));
+  int64_t delta = ut_ptp_no_timesync_delta(ctx_);
+  ut_ptp_set_raw_time(5);
+  ut_ptp_set_delta_result_cnt(ctx_, 10);
+  ut_ptp_set_t2(ctx_, UINT64_MAX);
+  ut_ptp_set_t3_sequence_id(ctx_, limit + 1);
+  ut_ptp_set_t3_pending(ctx_, true, limit + 1);
+  ut_ptp_set_t3_deadline_ns(ctx_, 1);
+  ut_ptp_run_t3_handler(ctx_);
+
+  ASSERT_EQ(ut_ptp_t3_timeout_in_a_row(ctx_), limit + 1);
+  EXPECT_EQ(ut_ptp_no_timesync_delta(ctx_), delta);
+  EXPECT_EQ(ut_ptp_delta_result_cnt(ctx_), 10u);
 }
 
 /* With software timestamps, t3 is the TSC time of the TX burst. An alarm that
@@ -341,6 +395,21 @@ TEST_F(PtpT3SoftwareFallbackTest, TheSwitchLogsThatRxHardwareTimestampsRunFree) 
   EXPECT_NE(strstr(ut_ptp_log_text(), "rx hardware timestamps of the port run free"),
             nullptr)
       << ut_ptp_log_text();
+}
+
+/* After the switch the servo runs in the TSC time, which a free PHC stamp is not in. */
+TEST_F(PtpT3SoftwareFallbackTest, AfterTheSwitchRxHardwareTimestampsAreNotCorrected) {
+  uint32_t limit = ut_ptp_t3_no_tx_ts_limit();
+  ut_ptp_set_timesync_feature(ctx_);
+  for (uint32_t i = 1; i <= limit; i++) RunOneTimeout(i);
+  ASSERT_TRUE(ut_ptp_no_timesync(ctx_));
+  /* 2^30 ns after the last sync at a coefficient of 1 + 2^-20: a correction of 2^10 ns */
+  constexpr uint64_t kLastSyncNs = 1ull << 40;
+  constexpr uint64_t kStampNs = kLastSyncNs + (1ull << 30);
+  ut_ptp_set_last_sync_ts(ctx_, kLastSyncNs);
+  ut_ptp_set_coefficient(ctx_, 1.0 + 1.0 / 1048576.0);
+
+  EXPECT_EQ(ut_ptp_mbuf_time_stamp(ctx_, kStampNs), kStampNs);
 }
 
 TEST_F(PtpT3SoftwareFallbackTest, TheSwitchLogsThatPtpTakesSoftwareTimestamps) {

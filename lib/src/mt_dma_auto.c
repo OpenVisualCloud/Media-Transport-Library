@@ -38,7 +38,7 @@ static long dma_auto_sysfs_val(const char* bdf, const char* attr) {
   return val;
 }
 
-/* the index in socks of the NUMA node of an Intel DMA device on vfio-pci, or -1 */
+/* the index in socks of the socket of an Intel DMA device on vfio-pci, or -1 */
 static int dma_auto_match(const char* bdf, const int* socks, int nb_socks) {
   char path[PATH_MAX];
   char link[128];
@@ -58,6 +58,7 @@ static int dma_auto_match(const char* bdf, const int* socks, int nb_socks) {
   if (strcmp(basename(link), "vfio-pci")) return -1;
 
   long numa = dma_auto_sysfs_val(bdf, "numa_node");
+  if (numa < 0) return 0; /* no node: the socket of port 0, as mt_dma_init() */
   for (int i = 0; i < nb_socks; i++) {
     if (numa == socks[i]) return i;
   }
