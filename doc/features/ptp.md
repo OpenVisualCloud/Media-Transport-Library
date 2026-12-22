@@ -101,8 +101,10 @@ layout.
    `/etc/pve/qemu-server/<vmid>.conf`):
 
     ```text
-    args: -object memory-backend-file,id=mtlptp,share=on,mem-path=/dev/shm/mtl-ptp-vm<vmid>,size=1M -device ivshmem-plain,memdev=mtlptp
+    args: -object memory-backend-file,id=mtlptp,share=on,mem-path=/run/mtl-ptp/vm<vmid>,size=1M -device ivshmem-plain,memdev=mtlptp
     ```
+
+    QEMU does not make `/run/mtl-ptp`: start `mtl-ptp-shared-memory-pub` before the VM.
 
     `sudo script/mtl_win_vm_host.sh vm <vmid> --ivshmem` adds the device
     with the CPU line of the [VM guide](../platforms/windows_vm.md#vm).
@@ -151,6 +153,9 @@ extrapolate from the last valid anchor.
 - TSN launch-time pacing (`ST21_TX_PACING_WAY_TSN`) fails `mtl_init()` because
   nothing disciplines the NIC PHC of the VM port. Use RL or TSC pacing.
 - Only Linux KVM hosts with `ptp4l` and `mtl-ptp-shared-memory-pub` provide the page.
+- In a Windows VM, one MTL process at a time can use the flag: `mtl_init()` of a second
+  one fails with `-EBUSY`. So do not use `-ptp_shared_memory 1` in a TX and an RX
+  `ffmpeg` process of one VM. Put both in one process, or use Option B for the second.
 
 #### Option B: Built-in wire PTP in a VM (`--ptp`)
 
@@ -260,7 +265,7 @@ ffmpeg ... -f mtl_st20p -p_port 0000:15:00.0 -p_sip 192.168.151.10 -ptp_enable 1
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| `mtl_init` fails with `MTL_FLAG_PTP_SHARED_MEMORY` | No ivshmem device on NetUIO, or `mtl-ptp-shared-memory-pub` is not running on the host | Run `install_drivers.ps1 apply -Ivshmem` in the VM and verify `/dev/shm/mtl-ptp-vm<id>` updates on the host |
+| `mtl_init` fails with `MTL_FLAG_PTP_SHARED_MEMORY` | No ivshmem device on NetUIO, or `mtl-ptp-shared-memory-pub` is not running on the host | Run `install_drivers.ps1 apply -Ivshmem` in the VM and verify `/run/mtl-ptp/vm<id>` updates on the host |
 | `tsn pacing needs the ptp service on the phc, not MTL_FLAG_PTP_SHARED_MEMORY` | TSN pacing combined with `MTL_FLAG_PTP_SHARED_MEMORY` | Use RL or TSC pacing in a VM, or run bare-metal PF with `--ptp` |
 | `no tx timestamp for 8 delay_req in a row, PTP keeps hardware timestamps` | The port had hardware TX timestamps before, or it uses TSN pacing: it does not change to software timestamps, because the PHC must stay synced | Check the link and the PTP grandmaster. A valid TX timestamp resets the count |
 | `PHC source timer owner port ... is not probed` | Secondary PF opened without port 0 in the same process | Open port 0 (`func 0`) of the NIC in the same process, or use a port that owns the PHC |

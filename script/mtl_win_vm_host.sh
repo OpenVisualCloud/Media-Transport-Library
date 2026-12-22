@@ -75,7 +75,8 @@ Commands:
 			management NIC in place of an e1000 one (same MAC; the
 			guest needs the NetKVM driver of virtio-win). --ivshmem
 			adds the ivshmem-plain device that mtl-ptp-shared-memory-pub
-			writes (/dev/shm/mtl-ptp-vm<vmid>). Restart the VM to apply it.
+			writes (/run/mtl-ptp/vm<vmid>). Start that tool before the VM,
+			as QEMU does not make the directory. Restart the VM to apply it.
 
 ENVIRONMENT:
 	SYS_ROOT	The root of sysfs (default: /sys)
@@ -436,7 +437,7 @@ set_vm() {
 	}
 	args="$VM_CPU_ARGS"
 	if [ "$ivshmem" = 1 ]; then
-		args+=" -object memory-backend-file,id=mtlptp,share=on,mem-path=/dev/shm/mtl-ptp-vm${vmid},size=1M"
+		args+=" -object memory-backend-file,id=mtlptp,share=on,mem-path=/run/mtl-ptp/vm${vmid},size=1M"
 		args+=" -device ivshmem-plain,memdev=mtlptp"
 	fi
 	old=$(qm config "$vmid" | sed -n 's/^args: //p')
@@ -451,6 +452,7 @@ set_vm() {
 	else
 		log_info "VM ${vmid}: net0 ${net:-none}, no change"
 	fi
+	[ "$ivshmem" != 1 ] || log_info "Start mtl-ptp-shared-memory-pub before the VM: it makes /run/mtl-ptp"
 	log_info "Restart VM ${vmid} to apply it: qm shutdown ${vmid} && qm start ${vmid}"
 }
 
