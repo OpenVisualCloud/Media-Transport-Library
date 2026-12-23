@@ -9,6 +9,7 @@ import json
 import logging
 import re
 
+import pytest
 from mfd_connect import SSHConnection
 
 from . import ip_pools
@@ -16,7 +17,7 @@ from .application_base import Application, st22_codec_devices_ok
 from .config.mappings import APP_NAME_MAP, RXTXAPP_CMDLINE_PARAM_MAP
 from .config.universal_params import UNIVERSAL_PARAMS
 from .const import ISOLATE_SH
-from .execute import log_fail
+from .execute import has_root, log_fail
 from .integrity_session import IntegrityIntent
 
 logger = logging.getLogger(__name__)
@@ -1107,6 +1108,9 @@ class RxTxApp(Application):
             raise RuntimeError(
                 "create_command() must be called before prepare_execution()"
             )
+
+        if self.params.get("cpu_isolation") and not has_root(host):
+            pytest.skip(f"cpu_isolation needs root, and sudo gives none on {host.name}")
 
         # Write config file using mfd library (handles both local and remote hosts)
         remote_conn = host.connection

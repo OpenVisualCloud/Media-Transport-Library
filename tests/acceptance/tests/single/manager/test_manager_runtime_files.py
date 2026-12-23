@@ -21,6 +21,7 @@ import threading
 import pytest
 from conftest import get_host_mtl_path
 from mtl_engine.const import MTL_MANAGER_EXE
+from mtl_engine.execute import has_root
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +54,11 @@ def socket_exists(dut):
 def dut(hosts, mtl_manager):
     """The DUT, with the session MtlManager stopped until the module ends."""
     host = list(hosts.values())[0]
+    if not has_root(host):
+        pytest.skip(
+            "needs root to make the runtime dir and to connect as another user, "
+            f"and sudo gives none on {host.name}"
+        )
     # The service starts again at the session end, not while this module runs.
     mtl_manager[host.name].stop(restore_service=False)
     try:

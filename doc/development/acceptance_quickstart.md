@@ -246,6 +246,8 @@ The two performance markers select no test of `tests/single/`. Select the `tests
 
 A test that is sensitive to CPU stalls runs RxTxApp in an exclusive CPU partition (`cpu_isolation="require"`). The `rx_timing/video/` tests, `st20p/test_pacing_way.py` and the dual-host performance sweep do this. The adapter runs `sudo -n timeout ... tests/tools/isolate/isolate.sh -- setpriv ...`, with the first interface as port P. The test fails when the host cannot give a partition.
 
+When sudo gives no root on the host, a single-host test that needs the partition skips.
+
 1. Make sure that the host meets the requirements of [isolate.sh](test_tools.md#cpu-isolation-isolatesh).
 2. Give the test account passwordless `sudo -n`.
 3. Give the interfaces of such a test as PCI addresses.

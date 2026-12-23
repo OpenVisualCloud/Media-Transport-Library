@@ -321,6 +321,15 @@ MTL_APP_NAMES = list(
 )
 
 
+def has_root(host) -> bool:
+    """Whether sudo gives root on *host*. ``sudo -n true`` does not tell: a sudo that
+    allows only some commands can allow ``true``."""
+    res = host.connection.execute_command(
+        "sudo -n id -u", shell=True, expected_return_codes=None
+    )
+    return res.return_code == 0 and (res.stdout or "").strip() == "0"
+
+
 def kill_stale_processes(*hosts, names: list[str] | None = None) -> None:
     """Kill leftover MTL-related processes on the given hosts.
 
