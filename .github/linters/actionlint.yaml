@@ -8,3 +8,7 @@ self-hosted-runner:
     - i225
     - perf
     - sut
+    - windows
+    - windows-vf
+    - win11
+    - ws2025
