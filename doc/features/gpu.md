@@ -95,6 +95,8 @@ An application that uses `st20_rx_create()` calls `st20_rx_sync_framebuff()` onc
 
 Do not read the frame with the CPU. Each read goes over PCIe and is slow. Copy the frame to host memory with the GPU.
 
+[gpu_perf.c](../../tests/tools/gpu_perf/gpu_perf.c) shows this way with kernels, and measures it against a copy from host memory.
+
 ### 5.3. Limits
 
 * The PCIe path from the NIC to the GPU can be slower than the port. Above the limit, no session gets complete frames. Measure your host first.
@@ -102,3 +104,36 @@ Do not read the frame with the CPU. Each read goes over PCIe and is slow. Copy t
 * A lost or a late packet makes the frame incomplete, and sometimes the next one.
 * One RX port for each session. There is no ST 2022-7 redundancy.
 * The RX tasklet polls the queue each 20 us, and writes 8 bytes to the GPU each time. This write keeps the GPU memory awake in the blanking gap. With the tasklet sleep of MTL on, the GPU memory can sleep and packets are lost.
+
+## 6. Measure
+
+`tests/tools/gpu_perf` receives streams and runs a kernel on each frame. Build it with `TOOLS_BUILD_AND_INSTALL_MTL_GPU_PERF=1 script/mtl_install.sh`, or with meson in its directory. It needs `ocloc`.
+
+It has three paths to the GPU:
+
+| `--path` | Who writes the pixels | Where the GPU finds the frame |
+| --- | --- | --- |
+| `copy` | The CPU copies the packets to a host frame | The GPU copies the frame to its memory |
+| `host` | The NIC, to a host frame (header split) | The GPU copies the frame to its memory |
+| `gpu` | The NIC, to GPU memory (header split) | It is there |
+
+and the work of real applications:
+
+| `--work` | Application |
+| --- | --- |
+| `none` | Only the way to the GPU |
+| `csc` | Ingest: BT.709 YCbCr to RGB |
+| `hdr2sdr` | An HDR program (PQ, BT.2020) for an SDR channel |
+| `denoise` | The same for a noisy camera, with a 3 x 3 filter |
+| `tile` | A multiviewer: each stream is a tile of a 4 x 4 wall |
+
+Start the receiver first, then the sender with the same `--gate` file:
+
+```bash
+gpu_perf --port 0000:af:01.1 --sip 192.168.100.20 --ip 192.168.100.10 --sessions 2 --work hdr2sdr --path copy --check 20 --gate /tmp/gate --kernels kernels.spv
+gpu_perf --tx --port 0000:af:01.0 --sip 192.168.100.10 --ip 192.168.100.20 --sessions 2 --gate /tmp/gate --seconds 60
+```
+
+The receiver prints one JSON line: frame rate, incomplete frames, packets that the NIC dropped, time of the CPU for each packet, times of the copy and of the kernel, and latency. `--check N` compares each Nth frame with the sent frame, and its result with an exact result of the CPU. `--port`, `--sip` and `--ip` take a list for more than one port.
+
+The acceptance test `tests/acceptance/tests/single/performance/test_rx_gpu.py` runs these loads, on one port and close to 200 Gb/s on two ports.

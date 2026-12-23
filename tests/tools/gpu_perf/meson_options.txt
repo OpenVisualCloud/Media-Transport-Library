@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright 2026 Intel Corporation
+
+option('gpu_device', type : 'string', value : 'bmg', description : 'ocloc device name, for the features that the kernels can use')
