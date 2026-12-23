@@ -70,6 +70,8 @@
 #define MT_IF_FEATURE_TIMESYNC (MTL_BIT32(1))
 /* Port registers Rx timestamp in mbuf dynamic field */
 #define MT_IF_FEATURE_RX_OFFLOAD_TIMESTAMP (MTL_BIT32(2))
+/* Same, but only the PTP t2 reads it; the sessions keep their software RX time */
+#define MT_IF_FEATURE_PTP_RX_TIMESTAMP (MTL_BIT32(3))
 /* Multi segment tx, chain buffer */
 #define MT_IF_FEATURE_TX_MULTI_SEGS (MTL_BIT32(4))
 /* tx ip hdr checksum offload */
@@ -190,10 +192,16 @@ struct mt_phc2sys_impl {
   struct mt_pi_servo servo; /* PI for phc2sys */
   long realtime_hz;
   long realtime_nominal_tick;
+#ifdef WINDOWSENV
+  uint64_t win_nominal_adj; /* the time increment, the adjustment of 0 ppb */
+  double win_adj_residue;
+#endif
   int64_t stat_delta_max;
   bool locked;
   uint16_t stat_sync_keep;
 };
+
+struct mt_ptp_shared_memory_ctx;
 
 struct mt_ptp_impl {
   struct mtl_main_impl* impl;
@@ -202,6 +210,7 @@ struct mt_ptp_impl {
   bool active; /* if the ptp stack is running */
   bool no_timesync;
   int64_t no_timesync_delta;
+  struct mt_ptp_shared_memory_ctx* shared_memory; /* MTL_FLAG_PTP_SHARED_MEMORY */
 
   /* for no cni case */
   struct mt_rxq_entry* gen_rxq;   /* for MT_PTP_UDP_GEN_PORT */
@@ -241,6 +250,7 @@ struct mt_ptp_impl {
   /* delay_req with no tx timestamp since the last valid t3 */
   uint32_t t3_timeout_in_a_row;
   bool t3_no_tx_ts_reported;
+  bool t3_tx_ts_latched;
   /* single-owner claim so t3 and t4 completing on two threads apply the
    * cycle's result exactly once; reset per cycle in ptp_parse_sync */
   rte_atomic32_t result_claimed;
@@ -297,16 +307,23 @@ struct mt_ptp_impl {
   int64_t stat_path_delay_max;
   int32_t stat_path_delay_cnt;
   int64_t stat_path_delay_sum;
-  int32_t stat_rx_sync_err;
-  int32_t stat_tx_sync_err;
   int32_t stat_result_err;
   int32_t stat_sync_timeout_err;
-  int32_t stat_t3_sequence_id_mismatch;
   int32_t stat_sync_cnt;
   int32_t stat_t2_t1_delta_calibrate;
   int32_t stat_t4_t3_delta_calibrate;
   int32_t stat_t3_timeout;
   uint16_t stat_sync_keep;
+  /* written on the data path, read and cleared by the stat thread */
+  _Atomic uint32_t stat_rx_sync_err;
+  _Atomic uint32_t stat_tx_sync_err;
+  _Atomic uint32_t stat_t3_sequence_id_mismatch;
+  _Atomic uint32_t stat_t2_t1_delta_reset;
+  _Atomic uint32_t stat_t4_t3_delta_reset;
+  _Atomic uint32_t stat_unknown_msg;
+  _Atomic uint32_t stat_phc_read_err;
+  _Atomic uint32_t stat_phc_adjust_err;
+  _Atomic uint32_t stat_phc2sys_err;
 };
 
 /* used for cni sys queue */
@@ -746,7 +763,7 @@ struct mt_interface {
   /* tx queue resources */
   uint16_t nb_tx_q;
   struct mt_tx_queue* tx_queues;
-  pthread_mutex_t tx_queues_mutex; /* protect tx_queues */
+  pthread_mutex_t tx_queues_mutex; /* protect tx_queues and their rte_tm calls */
 
   /* rx queue resources */
   uint16_t nb_rx_q;
@@ -758,6 +775,9 @@ struct mt_interface {
   /* tx rl info */
   struct mt_rl_shaper tx_rl_shapers[MT_MAX_RL_ITEMS];
   bool tx_rl_root_active;
+  uint32_t tx_rl_queues_per_group; /* PF: the queues of each parent node */
+  /* the nonleaf nodes in the tree, PF queue groups included */
+  uint32_t tx_rl_nonleaf_nodes;
   /* video rl pacing train result */
   struct mt_pacing_train_result pt_results[MT_MAX_RL_ITEMS];
 
@@ -1235,6 +1255,9 @@ struct mtl_main_impl {
 
   /* ptp context */
   struct mt_ptp_impl* ptp[MTL_PORT_MAX];
+  /* MTL_FLAG_PTP_SHARED_MEMORY: one map of the ivshmem device for all ports */
+  struct mt_ptp_shared_memory_ctx* ptp_shared_memory;
+  int ptp_shared_memory_refs;
   uint64_t ptp_usync;
   uint64_t ptp_usync_tsc;
   /* arp context */
@@ -1672,6 +1695,10 @@ static inline bool mt_user_no_system_rxq(struct mtl_main_impl* impl) {
     return true;
   else
     return false;
+}
+
+static inline bool mt_user_ptp_shared_memory(struct mtl_main_impl* impl) {
+  return mt_get_user_params(impl)->flags & MTL_FLAG_PTP_SHARED_MEMORY;
 }
 
 /* if user enable ptp tsc source */

@@ -139,6 +139,18 @@ PY
 
 test_jpegxs_helpers
 
+# The unit of mtl_win_vm_host.sh runs the copy that it installs, at each boot.
+test_win_vm_host_copy() {
+	local work
+	work=$(mktemp -d)
+	bash -c '. script/mtl_win_vm_host.sh; INSTALL_DIR="$1"; install_script_copy' \
+		_ "${work}/share/mtl/script" || fail script/mtl_win_vm_host.sh "cannot install its copy"
+	bash "${work}/share/mtl/script/mtl_win_vm_host.sh" -h >/dev/null 2>&1 ||
+		fail script/mtl_win_vm_host.sh "the copy that the unit runs exits at the start"
+	rm -rf "${work:?}"
+}
+test_win_vm_host_copy
+
 # The ICE version rule that mtl_build_drivers.sh, mtl_host_common.sh and
 # validate-ice.sh share: "<driver version> <ICE version> <accepted: yes or no>".
 test_ice_version_rule() {

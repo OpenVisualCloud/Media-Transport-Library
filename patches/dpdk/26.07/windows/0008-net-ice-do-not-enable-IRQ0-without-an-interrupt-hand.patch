@@ -1,0 +1,133 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Wesierski, Dawid" <dawid.wesierski@intel.com>
+Date: Wed, 9 Dec 2026 17:59:25 +0000
+Subject: [PATCH] net/ice: do not enable IRQ0 without an interrupt handler
+
+On Windows with NetUIO, rte_intr_callback_register() and rte_intr_enable()
+return -ENOTSUP because NetUIO provides no MSI-X or interrupt callback for
+a PF. Previously ice_dev_init() enabled all OICR causes and IRQ0 anyway,
+and ice_rxq_intr_setup() re-enabled GLINT_DYN_CTL(0) with INTENA on port
+start. Any AdminQ or link event then asserted the shared legacy INTx line
+(IRQ 16) with no ISR to clear PFINT_OICR, freezing the Windows guest.
+
+Track whether an interrupt callback is registered and enabled with EAL,
+and unregister the callback when rte_intr_enable() fails. Without one,
+mask PFINT_OICR_ENA, PFINT_OICR_CTL, PFINT_FW_CTL and GLINT_DYN_CTL(0) in
+ice_dev_init(). On port start, still bind the queues to vector 0 with
+ITR0 configured and write GLINT_DYN_CTL with WB_ON_ITR and ITR_INDX
+NO_UPDATE while leaving INTENA cleared. Keeping queue binding and
+WB_ON_ITR active flushes sparse Rx descriptors (such as PTP or audio) on
+each ITR interval instead of coalescing them into batches of four, while
+preventing legacy INTx assertion.
+
+Signed-off-by: Wesierski, Dawid <dawid.wesierski@intel.com>
+---
+ drivers/net/intel/ice/ice_ethdev.c | 56 ++++++++++++++++++++----------
+ drivers/net/intel/ice/ice_ethdev.h |  1 +
+ 2 files changed, 38 insertions(+), 19 deletions(-)
+
+diff --git a/drivers/net/intel/ice/ice_ethdev.c b/drivers/net/intel/ice/ice_ethdev.c
+index f4fd6189e7..5a933a9fa4 100644
+--- a/drivers/net/intel/ice/ice_ethdev.c
++++ b/drivers/net/intel/ice/ice_ethdev.c
+@@ -2809,13 +2809,27 @@ ice_dev_init(struct rte_eth_dev *dev)
+ 	if (ret != ICE_SUCCESS)
+ 		PMD_INIT_LOG(DEBUG, "Failed to cfg lldp");
+ 	/* register callback func to eal lib */
+-	rte_intr_callback_register(intr_handle,
+-				   ice_interrupt_handler, dev);
+-
+-	ice_pf_enable_irq0(hw);
+-
+-	/* enable uio intr after callback register */
+-	rte_intr_enable(intr_handle);
++	pf->intr_cb_registered = false;
++	if (rte_intr_callback_register(intr_handle,
++				       ice_interrupt_handler, dev) == 0) {
++		if (rte_intr_enable(intr_handle) == 0)
++			pf->intr_cb_registered = true;
++		else
++			rte_intr_callback_unregister(intr_handle,
++						     ice_interrupt_handler, dev);
++	}
++	if (pf->intr_cb_registered) {
++		ice_pf_enable_irq0(hw);
++	} else {
++		/* Without an interrupt handler (for example Windows NetUIO),
++		 * mask OICR and IRQ0 so legacy INTx cannot wedge a shared IRQ.
++		 */
++		ICE_WRITE_REG(hw, PFINT_OICR_ENA, 0);
++		ICE_WRITE_REG(hw, PFINT_OICR_CTL, 0);
++		ICE_WRITE_REG(hw, PFINT_FW_CTL, 0);
++		ICE_READ_REG(hw, PFINT_OICR);
++		ice_pf_disable_irq0(hw);
++	}
+ 
+ 	/* get base queue pairs index  in the device */
+ 	ice_base_queue_get(pf);
+@@ -4301,23 +4315,26 @@ ice_vsi_enable_queues_intr(struct ice_vsi *vsi)
+ 	struct rte_pci_device *pci_dev = ICE_DEV_TO_PCI(dev);
+ 	struct rte_intr_handle *intr_handle = pci_dev->intr_handle;
+ 	struct ice_hw *hw = ICE_VSI_TO_HW(vsi);
++	uint32_t dyn_ctl;
+ 	uint16_t msix_intr, i;
+ 
++	/* Without an interrupt handler, keep WB_ON_ITR set with INTENA cleared
++	 * so sparse Rx/Tx descriptors still write back without asserting INTx.
++	 */
++	dyn_ctl = GLINT_DYN_CTL_CLEARPBA_M |
++		  GLINT_DYN_CTL_ITR_INDX_M |
++		  GLINT_DYN_CTL_WB_ON_ITR_M;
++	if (vsi->adapter->pf.intr_cb_registered)
++		dyn_ctl |= GLINT_DYN_CTL_INTENA_M;
++
+ 	if (rte_intr_allow_others(intr_handle))
+ 		for (i = 0; i < vsi->nb_used_qps; i++) {
+ 			msix_intr = vsi->msix_intr + i;
+-			ICE_WRITE_REG(hw, GLINT_DYN_CTL(msix_intr),
+-				      GLINT_DYN_CTL_INTENA_M |
+-				      GLINT_DYN_CTL_CLEARPBA_M |
+-				      GLINT_DYN_CTL_ITR_INDX_M |
+-				      GLINT_DYN_CTL_WB_ON_ITR_M);
++			ICE_WRITE_REG(hw, GLINT_DYN_CTL(msix_intr), dyn_ctl);
+ 		}
+ 	else
+-		ICE_WRITE_REG(hw, GLINT_DYN_CTL(0),
+-			      GLINT_DYN_CTL_INTENA_M |
+-			      GLINT_DYN_CTL_CLEARPBA_M |
+-			      GLINT_DYN_CTL_ITR_INDX_M |
+-			      GLINT_DYN_CTL_WB_ON_ITR_M);
++		ICE_WRITE_REG(hw, GLINT_DYN_CTL(0), dyn_ctl);
++	ice_flush(hw);
+ }
+ 
+ static int
+@@ -4359,10 +4376,11 @@ ice_rxq_intr_setup(struct rte_eth_dev *dev)
+ 	vsi->nb_used_qps = dev->data->nb_rx_queues;
+ 	ice_vsi_queues_bind_intr(vsi);
+ 
+-	/* Enable interrupts for all the queues */
++	/* Enable interrupts (or WB_ON_ITR alone when no handler is registered) */
+ 	ice_vsi_enable_queues_intr(vsi);
+ 
+-	rte_intr_enable(intr_handle);
++	if (pf->intr_cb_registered)
++		rte_intr_enable(intr_handle);
+ 
+ 	return 0;
+ }
+diff --git a/drivers/net/intel/ice/ice_ethdev.h b/drivers/net/intel/ice/ice_ethdev.h
+index b7fc23f0dc..97d4d2ccd4 100644
+--- a/drivers/net/intel/ice/ice_ethdev.h
++++ b/drivers/net/intel/ice/ice_ethdev.h
+@@ -584,6 +584,7 @@ struct ice_pf {
+ 	struct rte_eth_dev_data *dev_data; /* Pointer to the device data */
+ 	struct rte_ether_addr dev_addr; /* PF device mac address */
+ 	uint64_t flags; /* PF feature flags */
++	bool intr_cb_registered; /* interrupt handler registered with EAL */
+ 	uint16_t hash_lut_size; /* The size of hash lookup table */
+ 	uint16_t lan_nb_qp_max;
+ 	uint16_t lan_nb_qps; /* The number of queue pairs of LAN */
+-- 
+2.43.0
+

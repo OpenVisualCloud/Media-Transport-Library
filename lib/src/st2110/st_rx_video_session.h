@@ -92,15 +92,14 @@ static inline float rx_video_session_get_cpu_busy(struct st_rx_video_session_imp
   return s->cpu_busy_score;
 }
 
+/* a DMA lender is of a device of this scheduler: its copies cannot follow the session */
 static inline bool rx_video_session_can_migrate(struct st_rx_video_session_impl* s) {
-  if (s->ops.flags & ST20_RX_FLAG_DISABLE_MIGRATE)
-    return false;
-  else
-    return true;
+  if (s->ops.flags & ST20_RX_FLAG_DISABLE_MIGRATE) return false;
+  if (s->dma_dev) return false;
+  return true;
 }
 
-int st_rx_video_session_migrate(struct mtl_main_impl* impl,
-                                struct st_rx_video_sessions_mgr* mgr,
+int st_rx_video_session_migrate(struct st_rx_video_sessions_mgr* mgr,
                                 struct st_rx_video_session_impl* s, int idx);
 
 #endif

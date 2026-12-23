@@ -9,6 +9,7 @@
 #include "sch/mt_sch_harness.h"
 
 #include <limits.h>
+#include <stdarg.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -48,12 +49,24 @@ static int ut_sch_flock(int fd, int op);
 static void ut_sch_qs_pause(void);
 static void ut_sch_qs_sleep_us(unsigned int us);
 static void ut_sch_sleep_ms(unsigned int ms);
+static int ut_sch_thread_priority_high(bool high);
+/* Only the lcore shm attach helper fails it. */
+static bool ut_sch_shmat_fail;
+static void* ut_sch_shmat(int shmid, const void* addr, int flags) {
+  if (!ut_sch_shmat_fail) return shmat(shmid, addr, flags);
+  errno = ENOMEM;
+  return (void*)-1;
+}
 #define rte_get_next_lcore ut_sch_next_lcore
 #define flock ut_sch_flock
 #define rte_pause ut_sch_qs_pause
 #define mt_sleep_us ut_sch_qs_sleep_us
 #define mt_sleep_ms ut_sch_sleep_ms
+#define mt_thread_priority_high ut_sch_thread_priority_high
+#define shmat ut_sch_shmat
 #include "mt_sch.c"
+#undef shmat
+#undef mt_thread_priority_high
 #undef mt_sleep_ms
 #undef mt_sleep_us
 #undef rte_pause
@@ -620,5 +633,99 @@ int ut_sch_lcore_shm_init_over_smaller(bool attached, bool clear_on_first, size_
   if (old_id >= 0) shmctl(old_id, IPC_RMID, NULL);
   if (shm_id >= 0) shmctl(shm_id, IPC_RMID, NULL);
   unlink(path);
+  return ret;
+}
+
+int ut_sch_lcore_shm_init_attach_fails(bool* table_set) {
+  char path[] = "/tmp/ut_sch_shm_XXXXXX";
+  struct mt_lcore_mgr mgr;
+
+  memset(&mgr, 0, sizeof(mgr));
+  int fd = mkstemp(path);
+  if (fd < 0) return -errno;
+  close(fd);
+  ut_sch_ftok_path = path;
+  ut_sch_shmat_fail = true;
+  int ret = sch_lcore_shm_init(&mgr, true);
+  ut_sch_shmat_fail = false;
+  ut_sch_ftok_path = NULL;
+  *table_set = mgr.lcore_shm != NULL;
+  if (mgr.lcore_shm_id >= 0) shmctl(mgr.lcore_shm_id, IPC_RMID, NULL);
+  unlink(path);
+  return ret;
+}
+
+static int ut_sch_warns;
+static char ut_sch_warn_line[256];
+
+static void ut_sch_count_warns(enum mtl_log_level level, const char* format, ...) {
+  va_list args;
+
+  if (level != MTL_LOG_LEVEL_WARNING || ut_sch_warns++) return;
+  va_start(args, format);
+  (void)vsnprintf(ut_sch_warn_line, sizeof(ut_sch_warn_line), format, args);
+  va_end(args);
+}
+
+int ut_sch_last_put_after_stop(int* warns) {
+  struct ut_sch_mempolicy_ctx* ctx = ut_sch_qs_ctx_create(ut_sch_idle_handler, NULL);
+  if (!ctx) return -ENOMEM;
+
+  int ret = sch_start(&ctx->sch);
+  if (!ret) ret = sch_stop(&ctx->sch);
+  if (!ret) {
+    enum mtl_log_level level = mt_get_log_global_level();
+
+    ctx->sch.tasklet = NULL; /* sch_free() must not rte_free the harness array */
+    rte_atomic32_set(&ctx->sch.active, 1);
+    rte_atomic32_set(&ctx->sch.ref_cnt, 1);
+    ut_sch_warns = 0;
+    ut_sch_warn_line[0] = '\0';
+    mt_set_log_global_level(MTL_LOG_LEVEL_WARNING);
+    mtl_set_log_printer(ut_sch_count_warns);
+    ret = mt_sch_put(&ctx->sch, 0);
+    mtl_set_log_printer(NULL);
+    mt_set_log_global_level(level);
+    *warns = ut_sch_warns;
+  }
+  ut_sch_mempolicy_ctx_destroy(ctx);
+  return ret;
+}
+
+const char* ut_sch_first_warn(void) {
+  return ut_sch_warn_line;
+}
+
+static int ut_sch_priority_ret;
+static int ut_sch_priority_calls;
+static bool ut_sch_priority_last;
+
+static int ut_sch_thread_priority_high(bool high) {
+  ut_sch_priority_calls++;
+  ut_sch_priority_last = high;
+  return high ? ut_sch_priority_ret : 0;
+}
+
+int ut_sch_run_priority(bool thread_mode, int raise_ret,
+                        struct ut_sch_priority_calls* calls) {
+  int mode;
+  struct ut_sch_mempolicy_ctx* ctx = ut_sch_mempolicy_ctx_create(&mode);
+  if (!ctx) return -ENOMEM;
+
+  ctx->sch.run_in_thread = thread_mode;
+  ctx->sch.tid = pthread_self();
+  rte_atomic32_set(&ctx->sch.request_stop, 1);
+  ut_sch_priority_ret = raise_ret;
+  ut_sch_priority_calls = 0;
+  ut_sch_priority_last = false;
+  ut_sch_warns = 0;
+  ut_sch_warn_line[0] = '\0';
+  mtl_set_log_printer(ut_sch_count_warns);
+  int ret = sch_tasklet_func(&ctx->sch);
+  mtl_set_log_printer(NULL);
+  calls->calls = ut_sch_priority_calls;
+  calls->last_high = ut_sch_priority_last;
+  calls->warns = ut_sch_warns;
+  ut_sch_mempolicy_ctx_destroy(ctx);
   return ret;
 }

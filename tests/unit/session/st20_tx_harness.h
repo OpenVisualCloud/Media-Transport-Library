@@ -527,6 +527,14 @@ int ut_txv_pad_result_search(ut_txv_ctx* ctx, uint64_t bps, uint64_t queue_bps,
                              float* pad_interval);
 /* a bps retrain result for the rate of the session ut_txv_train_rl_pacing() set up */
 int ut_txv_add_trained_bps(ut_txv_ctx* ctx, uint64_t bps);
+/* the bps retrain result of that rate; -EINVAL for none */
+int ut_txv_trained_bps(ut_txv_ctx* ctx, uint64_t* bps);
+/* mt_txq_set_tx_bps() of the next RL training fails and keeps the queue rate */
+void ut_txv_set_train_rate_fixed(ut_txv_ctx* ctx, bool fixed);
+/* the training queue takes a new rate, but drains as before */
+void ut_txv_set_train_rate_no_speedup(ut_txv_ctx* ctx, bool no_speedup);
+/* the new rates the training queue took */
+int ut_txv_train_rate_sets(const ut_txv_ctx* ctx);
 /* Training traffic still in that queue, as shaper time. */
 uint64_t ut_txv_train_queued_ns(const ut_txv_ctx* ctx);
 uint64_t ut_txv_slept_ns(const ut_txv_ctx* ctx);
@@ -586,6 +594,12 @@ void ut_txv_set_rl_layout(ut_txv_ctx* ctx, enum st20_packing packing, enum st20_
 void ut_txv_set_rl_queue_bps(ut_txv_ctx* ctx, int port, uint64_t bps);
 /* Each burst call of the next RL training costs the CPU that many trs, 0 unset */
 void ut_txv_set_train_burst_trs(ut_txv_ctx* ctx, long double trs);
+/* The PTP time steps by step_ns at each burst call of the next RL training */
+void ut_txv_set_train_ptp_step(ut_txv_ctx* ctx, int64_t step_ns);
+/* The PTP time runs ppm faster than the TSC, with no step */
+void ut_txv_set_train_ptp_ppm(ut_txv_ctx* ctx, long double ppm);
+/* The PTP time steps once by step_ns, at the first burst call after_ns into training */
+void ut_txv_set_train_ptp_step_once(ut_txv_ctx* ctx, int64_t step_ns, uint64_t after_ns);
 /* mt_ptp_wait_stable()'s return to tv_pacing_train(), 0 again at ut_txv_create() */
 void ut_txv_set_ptp_wait_ret(int ret);
 /* Physical port is a DPDK-driven ice PF with this mtl_port_init_params.rl_burst_size
@@ -1218,6 +1232,9 @@ struct ut_admin_migrate {
   struct ut_txv_sch_load load[3]; /* of schedulers 0..2 after */
 };
 int ut_admin_tx_video_migrate(bool no_free_sch, struct ut_admin_migrate* r);
+/* rx_video_migrate_to() of a session that got a DMA lender after the admin's check:
+ * *stayed tells that it is still on its scheduler; returns the call's result. */
+int ut_admin_rx_migrate_dma_lender(bool* stayed);
 
 /* ── build oracle ──────────────────────────────────────────────────────── */
 /* Runs one frame of the production builder tasklet, tvs_tasklet_handler(), with the

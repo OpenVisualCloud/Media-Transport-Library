@@ -34,7 +34,7 @@ meson compile -C build usdt_provider_header
 # source file, so cpp-linter does not report it, and the file passes unchecked.
 ln -sfn ../include build/mtl
 for project in app tests plugins ld_preload manager ecosystem/gstreamer_plugin \
-	tests/tools/gstreamer_tools ecosystem/obs_mtl/linux-mtl tools/set_tai_offset; do
+	tests/tools/gstreamer_tools ecosystem/obs_mtl/linux-mtl tools/set_tai_offset tools/ptp_shared_memory_pub; do
 	meson setup "build/$(basename "$project")" "$project"
 done
 meson setup build/RxTxApp tests/tools/RxTxApp -Denable_unit_tests=true

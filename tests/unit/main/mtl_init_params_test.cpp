@@ -6,6 +6,7 @@
 #include <mtl_api.h>
 
 #include "main/tsc_calibrate_harness.h"
+#include "session/stderr_capture.h"
 
 /* mtl_init() reads socket[MTL_PORT_P] after its per-port loop, so that loop must run. */
 TEST(MtlInitParams, NoPortIsRejected) {
@@ -58,4 +59,43 @@ TEST(MtlInitParams, OnlyTsnNeedsATxQueue) {
 TEST(MtlInitParams, OutOfRangePacingIsRejected) {
   EXPECT_LT(ut_mtl_params_check_pacing(1, ST21_TX_PACING_WAY_MAX, nullptr), 0);
   EXPECT_LT(ut_mtl_params_check_pacing(1, -1, nullptr), 0);
+}
+
+/* Only the DPDK PMD sets the port MAC, so a mac_addr on another PMD must not pass
+ * silently. */
+TEST(MtlInitParams, MacAddrOnAKernelSocketPortWarns) {
+  std::string log = ut_session::capture_stderr(
+      [&] { ut_mtl_params_check_mac(MTL_PMD_KERNEL_SOCKET, "kernel:lo"); });
+
+  EXPECT_NE(log.find("mac_addr"), std::string::npos);
+}
+
+TEST(MtlInitParams, MacAddrOnANativeAfXdpPortWarns) {
+  std::string log = ut_session::capture_stderr(
+      [&] { ut_mtl_params_check_mac(MTL_PMD_NATIVE_AF_XDP, "native_af_xdp:eth0"); });
+
+  EXPECT_NE(log.find("mac_addr"), std::string::npos);
+}
+
+TEST(MtlInitParams, MacAddrOnADpdkAfXdpPortWarns) {
+  std::string log = ut_session::capture_stderr(
+      [&] { ut_mtl_params_check_mac(MTL_PMD_DPDK_AF_XDP, "dpdk_af_xdp:eth0"); });
+
+  EXPECT_NE(log.find("mac_addr"), std::string::npos);
+}
+
+TEST(MtlInitParams, MacAddrOnADpdkAfPacketPortWarns) {
+  std::string log = ut_session::capture_stderr(
+      [&] { ut_mtl_params_check_mac(MTL_PMD_DPDK_AF_PACKET, "dpdk_af_packet:eth0"); });
+
+  EXPECT_NE(log.find("mac_addr"), std::string::npos);
+}
+
+TEST(MtlInitParams, MacAddrOnADpdkPortDoesNotWarn) {
+  int ret = -1;
+  std::string log = ut_session::capture_stderr(
+      [&] { ret = ut_mtl_params_check_mac(MTL_PMD_DPDK_USER, "0000:af:01.0"); });
+
+  EXPECT_EQ(ret, 0);
+  EXPECT_EQ(log.find("mac_addr"), std::string::npos);
 }

@@ -13,6 +13,7 @@ constexpr uint16_t kQueue = 0;
 constexpr uint64_t kFirstBytesPerSec = 100ull * 1000 * 1000;
 constexpr uint64_t kSecondBytesPerSec = 2 * kFirstBytesPerSec;
 constexpr int kCommitError = -EIO;
+constexpr int kShaperUpdateError = -EIO;
 
 }  // namespace
 
@@ -76,10 +77,31 @@ TEST_P(MtDevSetTxBpsNoShaperTest, ZeroLinksTheQueueToNoShaper) {
   EXPECT_EQ(QueueShaper(), ut_dev_tm_shaper_none());
   EXPECT_EQ(ut_dev_tx_queue_rl_mapping(ctx_, kQueue), -1);
   EXPECT_EQ(ut_dev_tx_queue_bps(ctx_, kQueue), 0u);
-  EXPECT_EQ(ut_dev_tm_commit_count(ctx_), commits + 1);
+  /* an ice PF drops the shaper of its queue node with no commit */
+  EXPECT_EQ(ut_dev_tm_commit_count(ctx_), commits + (GetParam() ? 1 : 0));
 }
 
 INSTANTIATE_TEST_SUITE_P(Drivers, MtDevSetTxBpsNoShaperTest, testing::Bool(),
                          [](const testing::TestParamInfo<bool>& info) {
                            return info.param ? "Iavf" : "IcePf";
                          });
+
+TEST_F(MtDevSetTxBpsTest, PfFailedShaperUpdateIsReturned) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  ut_dev_fail_tm_shaper_update(ctx_, kShaperUpdateError);
+
+  EXPECT_EQ(ut_dev_set_tx_bps(ctx_, kQueue, kFirstBytesPerSec), kShaperUpdateError);
+  EXPECT_EQ(ut_dev_tm_commit_count(ctx_), 1);
+}
+
+/* the ice PMD reads the peak rate as a 32-bit byte rate */
+TEST_F(MtDevSetTxBpsTest, PfRateAboveTheIcePeakLimitIsRefused) {
+  ut_dev_set_pacing_port(ctx_, false, ST21_TX_PACING_WAY_RL);
+  ASSERT_EQ(ut_dev_init_pacing(ctx_), 0);
+  uint64_t bps = ut_dev_tx_queue_bps(ctx_, kQueue);
+
+  EXPECT_LT(ut_dev_set_tx_bps(ctx_, kQueue, UINT32_MAX + 1ull), 0);
+  EXPECT_EQ(ut_dev_tx_queue_bps(ctx_, kQueue), bps);
+  EXPECT_EQ(ut_dev_tm_shaper_update_count(ctx_), 0);
+}

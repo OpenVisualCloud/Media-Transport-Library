@@ -1,9 +1,20 @@
 # Changelog
 
+* DPDK: 26.07 patch 0020: the ice PMD changes the shaper of a TM node with `rte_tm_node_shaper_update()`, at once on a running queue, with no port stop and start; rebuild DPDK (26.07.99_mtl_)
 * st40 TX: an RFC 8331 frame that fails to build, such as an ANC packet of more than 255 user data words, now ends with a packet of ANC_Count 0 and the marker in its own epoch, as SMPTE ST 2110-40 §5.5 asks
 * DPDK: 26.07 patch 0019: stopping a TSN-paced ice port that does not own the device's shared PHC timer, as a second PF beside a first on the kernel ice driver, no longer stops that timer for the other PFs and the kernel; rebuild DPDK (26.07.98_mtl_)
 * dev: only auto `pacing` falls back to tsc; an explicit way MTL cannot pace fails `mtl_init` or the session create: shared TX queues with a way but tsc, ptp with neither `MTL_FLAG_PTP_ENABLE` nor `ptp_get_time_fn` or with `MTL_FLAG_PTP_SOURCE_TSC`, tsn without HW timesync or a TX queue on any port, rl on st22 frames, after a failed queue rate or training (SD on a VF), audio rl at 2 ms or more
 * dev: with TSN pacing, a port with no `tx_queues_cnt`, in an instance without the deprecated `tx_sessions_cnt_max`, paces with tsc from the start, so it arms no launch time, needs no PTP and gets a tsc port's TX ring; an RX-only VF, which failed `mtl_init` with -EINVAL, can sit beside a TSN TX PF; a video TX session on such a port, as on a padded iavf queue, fails to create instead of pacing tsc
+* API: `mtl_port_init_params.mac_addr` gives a DPDK port (`MTL_PMD_DPDK_USER`) and its virtio_user netdev their MAC address at start, for example for a NIC whose NVM holds a placeholder address; all zero keeps the NIC address. Another PMD warns and does not set the MAC, so the host netdev of an AF_PACKET or AF_XDP port keeps its own
+* ABI: `mac_addr` makes `struct mtl_port_init_params` 8 bytes larger, so `struct mtl_init_params` grows and each field after `port_params` moves. `libmtl.so` has no soname version: build each application and plugin again with the new `mtl_api.h`, because one built with the 26.09 headers gives `mtl_init()` wrong values
+* dev: an ice PF with RL takes up to 64 TX queues, the system queue included, in 8 TM queue groups of 8; with more, auto pacing selects TSC with a warning, and an explicit `rl` fails with `-ENOTSUP`. Before, the TM commit left the port unable to start TX queue 8
+* dev: an ice PF with RL gives each TX queue its TM node at `mtl_init` in one commit, with no shaper. A TX session then changes only the shaper of its queue (DPDK 26.07.99_mtl_), and a queue taken with no rate has none, so the port no longer stops and starts: a TX session made while RX sessions run on the port, as in FFmpeg, hung the process. With an older DPDK each rate change still commits
+* dev: an ice PF with RL refuses a queue rate above 4294967295 bytes per second (34.36 Gbit/s), because the ice PMD reads the rate in 32 bits and a higher rate wrapped to a low one: an explicit `rl` session fails, and auto pacing falls back to TSC
+* st20: the RL training of a TX video session times each frame of pads on the TSC and converts the rate to PTP time with the trimmed PTP times of the frames, so a PTP step no longer gives a wrong rate or a wait of minutes; at a step it measures again, up to 3 times. A measured rate of 0 or not finite fails the training, and the drain wait is at most twice the ring time at the queue rate
+* lib: on Windows, each scheduler lcore thread registers with MMCSS "Pro Audio" at critical priority and keeps its lcore pin, or takes `THREAD_PRIORITY_HIGHEST` when MMCSS is not available; the process priority class does not change, and a scheduler of `MTL_FLAG_TASKLET_THREAD` keeps its priority
+* lib: with no `mtl_init_params.lcores`, MTL takes the corelist of the `MTL_LCORES` environment variable, on Linux and on Windows. On Windows, `windows_setup.ps1` sets it to one thread of each core that it reserves for the MTL schedulers
+* lib: the `MTL_EAL_MEMORY_MB` environment variable gives the EAL `-m`, the memory in MB that it reserves at the start, on Linux and on Windows, whose EAL has no `--socket-mem`. A value that is not a whole number from 1 fails `mtl_init()`
+* API: `MTL_FLAG_PTP_SHARED_MEMORY` takes the PTP time of a VM from an ivshmem page that `tools/ptp_shared_memory_pub` (`mtl-ptp-shared-memory-pub`) writes on the host from the PHC that ptp4l syncs; no PTP protocol runs on the port, and TSN pacing is not available with it
 * script: `mtl_host_setup` sets up the runtime one time and for each boot: the IOMMU on the kernel command-line, VFIO access, 2 MiB hugepages, the NIC ports (`mtl-ports.service`) and `mtl-manager.service`; `mtl_install.sh --quickstart` runs it with `MTL_PORTS`
 * script: `mtl_build_drivers.sh` adds a kernel hook that builds `ice` for each new kernel; `doc/getting_started/nic_drivers.md` replaces the two E800 driver pages
 * script: `mtl_install.sh --quickstart` sets up a new Ubuntu host in one command: packages, DPDK, the NIC drivers and MTL. `mtl_build_drivers.sh` also installs the in-tree `ixgbe` (E610, X540, X550). The Docker images build with `mtl_install.sh`
@@ -182,7 +193,7 @@
 * tx/st2110: add epoch information in stxx_tx_frame_meta for get_next_frame callback.
 * DPDK: upgrade DPDK version to latest 23.03
 * Windows: add MSYS2 build guide and CI
-* vm: add Windows guest OS support, see vm_WIN.md.
+* vm: add Windows guest OS support, see doc/platforms/windows_vm.md.
 * rx/video: add fpt(first packet time to epoch) in struct st20_rx_frame_meta.
 * st20p: add interlace format support, refer to tests/script/loop_json/st20p_2v_1080i50.json
 * CI: add ossf scorecard support.

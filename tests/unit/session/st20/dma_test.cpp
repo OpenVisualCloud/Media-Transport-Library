@@ -159,3 +159,20 @@ TEST_F(St20RxDmaRedundantTest, StalledEngineSkewedPortsFlushOncePerNewerFrame) {
   feed(0, 4000, MTL_SESSION_PORT_P);
   EXPECT_EQ(frames_received(), 1) << "frame 1000 completes once its copies do";
 }
+
+/* A moved session leaves its copies on the DMA device of the old scheduler, whose
+ * completions then count on a lender of another session. */
+TEST_F(St20RxDmaTest, ASessionWithADmaLenderDoesNotMigrate) {
+  EXPECT_FALSE(ut20_can_migrate(ctx_));
+}
+
+class St20RxNoDmaMigrateTest : public St20RxBaseTest {
+ protected:
+  int num_port() const override {
+    return 1;
+  }
+};
+
+TEST_F(St20RxNoDmaMigrateTest, ASessionWithNoDmaCanMigrate) {
+  EXPECT_TRUE(ut20_can_migrate(ctx_));
+}
