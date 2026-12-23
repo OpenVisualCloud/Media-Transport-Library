@@ -38,7 +38,7 @@ export MTL_INSTALL_PREFIX
 : "${SETUP_BUILD_AND_INSTALL_DRIVERS_IGC:=0}"
 : "${SETUP_BUILD_AND_INSTALL_DRIVERS_IXGBE:=0}"
 : "${SETUP_BUILD_AND_INSTALL_EBPF_XDP:=0}"
-: "${SETUP_BUILD_AND_INSTALL_GPU_DIRECT:=0}"
+: "${SETUP_BUILD_AND_INSTALL_LEVEL_ZERO:=0}"
 
 # MTL build and install
 : "${MTL_BUILD_AND_INSTALL:=0}"
@@ -82,7 +82,7 @@ export MTL_PORTS
 # and the summary. "<variable>|<group>|<what the step does>".
 setup_flags=(
 	"SETUP_ENVIRONMENT|host|Install the build packages of each selected component (mtl_install_dependencies.sh). Ubuntu only."
-	"SETUP_BUILD_AND_INSTALL_GPU_DIRECT|host|Build and install gpu_direct/ (mtl_gpu_direct) into the system."
+	"SETUP_BUILD_AND_INSTALL_LEVEL_ZERO|host|Build and install Level Zero into the system, for the frames in GPU memory (doc/features/gpu.md)."
 	"SETUP_BUILD_AND_INSTALL_EBPF_XDP|host|Build and install xdp-tools and libbpf (mtl_build_ebpf_xdp.sh) into the system, for the AF_XDP backend."
 	"SETUP_BUILD_AND_INSTALL_DPDK|host|Download, patch, build and install DPDK of versions.env (mtl_build_dpdk.sh -f). Rebuilds on each run."
 	"SETUP_BUILD_AND_INSTALL_DRIVERS|host|Install the kernel drivers of each supported NIC (mtl_build_drivers.sh): ice, built from source, for E810 and E830; the in-tree igc for I225 and I226, and ixgbe for E610, X540 and X550."
@@ -212,7 +212,7 @@ ENVIRONMENT:
 		space. For example
 		\$PWD/.local_install/mtl gives .local_install/dpdk,
 		.local_install/jpegxs, .local_install/ffmpeg and others. Such a
-		directory needs no root and no ldconfig. The eBPF/XDP, GPU Direct,
+		directory needs no root and no ldconfig. The eBPF/XDP, Level Zero,
 		OBS, sample plugin and Python steps still install into the system.
 	NPROC
 		Parallel build jobs (default: the CPU count)
@@ -220,7 +220,7 @@ ENVIRONMENT:
 		Passed to the Docker builds. Keep them with 'sudo -E'.
 
 ORDER OF THE STEPS:
-	packages -> GPU Direct -> eBPF/XDP -> DPDK -> drivers -> MTL -> Docker
+	packages, Level Zero -> eBPF/XDP -> DPDK -> drivers -> MTL -> Docker
 	images -> JPEG XS -> FFmpeg -> GStreamer -> OBS -> sample plugins ->
 	avcodec plugin -> Python -> Rust -> tools -> host setup. A step that
 	fails stops the script; the steps before it stay installed. Run the
@@ -396,7 +396,7 @@ main() {
 
 		local -a dependencies=()
 		if [ "${setup_build_ice}" == "1" ]; then dependencies+=(ice); fi
-		for entry in SETUP_BUILD_AND_INSTALL_EBPF_XDP:ebpf_xdp SETUP_BUILD_AND_INSTALL_GPU_DIRECT:gpu_direct \
+		for entry in SETUP_BUILD_AND_INSTALL_EBPF_XDP:ebpf_xdp SETUP_BUILD_AND_INSTALL_LEVEL_ZERO:level_zero \
 			ECOSYSTEM_BUILD_AND_INSTALL_FFMPEG_PLUGIN:ffmpeg PLUGIN_BUILD_AND_INSTALL_JPEGXS:jpegxs \
 			PLUGIN_BUILD_AND_INSTALL_AVCODEC:avcodec \
 			ECOSYSTEM_BUILD_AND_INSTALL_GSTREAMER_PLUGIN:gstreamer ECOSYSTEM_BUILD_AND_INSTALL_OBS_PLUGIN:obs \
@@ -405,29 +405,6 @@ main() {
 			if [ "${!var}" == "1" ]; then dependencies+=("${entry#*:}"); fi
 		done
 		bash "${root_folder}/script/mtl_install_dependencies.sh" "${dependencies[@]}"
-		STEP=$((STEP + 1))
-	fi
-
-	if [ "${SETUP_BUILD_AND_INSTALL_GPU_DIRECT}" == "1" ]; then
-		log_info "$STEP Install the build dependency for GPU Direct"
-		# shellcheck disable=SC1091
-		pushd "${root_folder}/gpu_direct" >/dev/null || exit 1
-
-		if [[ ":${LIBRARY_PATH:-}:" != *":/usr/local/lib:"* ]]; then
-			export LIBRARY_PATH="/usr/local/lib:${LIBRARY_PATH:-}"
-		fi
-
-		meson setup build
-		as_root meson install -C build
-
-		if pkg-config --libs mtl_gpu_direct >/dev/null 2>&1; then
-			log_info "mtl_gpu_direct is available via pkg-config."
-		else
-			log_warning "mtl_gpu_direct is NOT available via pkg-config."
-		fi
-
-		popd >/dev/null
-
 		STEP=$((STEP + 1))
 	fi
 
@@ -525,7 +502,6 @@ main() {
 	if [ "${ECOSYSTEM_BUILD_AND_INSTALL_FFMPEG_PLUGIN}" == "1" ]; then
 		log_info "$STEP Ecosystem FFMPEG plugin build and install"
 		ffmpeg_build_options=()
-		[ "${SETUP_BUILD_AND_INSTALL_GPU_DIRECT}" != "1" ] || ffmpeg_build_options+=(--gpu-direct)
 		# --jpegxs needs a JPEG XS bundle, not a JPEG XS build. The two are the
 		# same thing on a clean host, but not under per-component caching: JPEG XS
 		# can be restored while FFmpeg is rebuilt, and the plugin must still link it.

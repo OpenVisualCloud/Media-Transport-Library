@@ -38,7 +38,6 @@ REQUIRED PACKAGES (Debian/Ubuntu):
 OPTIONS:
 	-v, --version VERSION	FFmpeg release branch (default: ${FFMPEG_VERSION})
 	-p, --prefix DIR	Install into DIR (default: /usr/local)
-	-g, --gpu-direct	Compile the MTL devices with GPU direct support
 	-j, --jpegxs		Add the SVT-JPEG-XS codecs
 	-J, --jobs JOBS		Parallel build jobs (default: ${NPROC})
 	-f, --force		Download the source archives again
@@ -159,7 +158,7 @@ ffmpeg_prefix_conflicts() {
 }
 
 main() {
-	local prefix="" jobs="${NPROC}" force=0 gpu_direct=0 jpegxs=0 unit=0 option
+	local prefix="" jobs="${NPROC}" force=0 jpegxs=0 unit=0 option
 	local unit_dir="${script_folder}/build/ffmpeg_plugin_unit"
 	local local_base="" ffmpeg_dir archive patch_file plugin_dir="${REPO_DIR}/ecosystem/ffmpeg_plugin"
 	local mtl_pc dpdk_pc jpeg_pc pc_dirs=() libdirs=() file conflicts
@@ -187,7 +186,6 @@ main() {
 			prefix=$2
 			shift
 			;;
-		-g | --gpu-direct) gpu_direct=1 ;;
 		-j | --jpegxs) jpegxs=1 ;;
 		-J | --jobs)
 			[ "$#" -ge 2 ] || {
@@ -265,13 +263,6 @@ main() {
 	PKG_CONFIG_PATH="$(printf '%s:' "${pc_dirs[@]}")${PKG_CONFIG_PATH:-}"
 	require_pkg_config "mtl:MTL (build and install it with build.sh)" "libdpdk:DPDK (mtl_build_dpdk.sh)" || exit 1
 	[ "${jpegxs}" -eq 0 ] || require_pkg_config "SvtJpegxs:SVT-JPEG-XS (mtl_build_jpegxs.sh)" || exit 1
-	if [ "${gpu_direct}" -eq 1 ]; then
-		require_pkg_config "mtl_gpu_direct:MTL GPU direct (gpu_direct/, see doc/features/gpu.md)" || exit 1
-		readelf -d "$(pkg_libdir mtl)/libmtl.so" | grep -q 'NEEDED.*libmtl_gpu_direct' || {
-			log_error "--gpu-direct needs an MTL that links mtl_gpu_direct: remove build/ and run build.sh again"
-			exit 1
-		}
-	fi
 
 	build_openh264 "${prefix}" "${jobs}" "${force}"
 
@@ -295,7 +286,6 @@ main() {
 
 	configure_flags=(--prefix="${prefix}" --enable-shared --disable-static --enable-pic
 		--enable-libopenh264 --enable-encoder=libopenh264 --enable-mtl)
-	[ "${gpu_direct}" -eq 0 ] || configure_flags+=(--extra-cflags=-DMTL_GPU_DIRECT_ENABLED)
 	if [ "${jpegxs}" -eq 1 ]; then
 		add_svt_jpeg_xs "${ffmpeg_dir}"
 		configure_flags+=(--enable-libsvtjpegxs)

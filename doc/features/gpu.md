@@ -1,57 +1,52 @@
-# GPU
+# GPU Memory for RX Frames
 
-## General Info
+## 1. Overview
 
-It's possible to create a memory buffer in GPU for the frames in st20 protocol.
-This is done by using [gpu direct](../../gpu_direct/README.md) library.
+A `st20p` RX session can put its frames in GPU memory. A GPU kernel then reads the frame, and the application does not copy it. `include/mtl_gpu_api.h` gives the GPU functions, on oneAPI Level Zero.
 
-Refer to [gpu direct s20 pipeline](../../app/sample/gpu_direct) to see an example.
+The frames are in shared memory: the CPU copies the packets to them, and the GPU driver moves them on access. MTL allocates the frames. There is no GPU memory for TX frames.
 
-## Build MTL GPU-Direct Library
+## 2. Build
 
-Use Meson to build the GPU-Direct library specifically.
+Install the GPU driver, the Level Zero loader and its development files. Make sure that pkg-config finds Level Zero, then build MTL:
 
 ```bash
-cd <mtl>/gpu_direct
-meson setup build
-sudo meson install -C build
-
-# check package installed
-pkg-config --libs mtl_gpu_direct
-
-# build the mtl library
+pkg-config --modversion level-zero
 ./build.sh
 ```
 
-Run TX Sample App
+If pkg-config does not find `level-zero`, MTL builds without it. Then `mtl_gpu_init()` returns NULL.
 
-Prepare a file (test.yuv) of 1920x1080 UYVY frames to send. You can refer to [run guide](../getting_started/run.md) for more details.
+## 3. Open the GPU
 
-```bash
-./build/app/GpuDirectVideoTxMultiSample 192.168.99.110 20000 test.yuv
+`mtl_gpu_list()` logs the driver index and the device index of each GPU.
+
+```c
+#include <mtl/mtl_gpu_api.h>
+
+mtl_gpu_handle gpu = mtl_gpu_init(driver_index, device_index);
 ```
 
-Run RX Sample App
+Create the kernels in the context of `mtl_gpu_ze_context()`. `mtl_gpu_device_ptr()` changes the address of a frame, `st_frame.addr[0]`, to the address for a kernel.
 
-You need the SDL library to display the received frame.
+Free each session before you call `mtl_gpu_uninit()`.
 
-```bash
-./build/app/GpuDirectVideoRxMultiSample 192.168.99.111 192.168.99.110 20000
+## 4. Shared memory
+
+The CPU copies each packet to the frame. The GPU driver moves the frame to the GPU when a kernel reads it. The CPU and the GPU use the same address.
+
+```c
+ops.transport_fmt = ST20_FMT_YUV_422_10BIT;
+ops.output_fmt = ST_FRAME_FMT_YUV422RFC4175PG2BE10;
+ops.flags |= ST20P_RX_FLAG_USE_GPU_DIRECT_FRAMEBUFFERS;
+ops.gpu_context = gpu;
 ```
 
-## How to enable it in MTL
+Set `output_fmt` to the transport format. With a different format, MTL converts the frame, and the application gets a frame in host memory.
 
-Currently, only the ST20P receive frame mode supports VRAM frame allocation.
+[rx_st20_pipeline_gpu_sample.c](../../app/sample/gpu/rx_st20_pipeline_gpu_sample.c) shows this way. [tx_st20_pipeline_gpu_sample.c](../../app/sample/gpu/tx_st20_pipeline_gpu_sample.c) sends the frames from host memory:
 
-To enable this feature, use the following flag while initializing the session:  
-`ST20P_RX_FLAG_USE_GPU_DIRECT_FRAMEBUFFERS`
-
-This setting instructs MTL to allocate frames directly in VRAM.
-
-Additionally, you must initialize the GPU device in your application using gpu direct library by
-`init_gpu_device` function.
-
-Pass the address of the device with the gpu_context parameter:  
-`gpu_context` to the st20p rx flags during session initialization.
-
-**Warning:** Direct memory access functionality is disabled when using this flag. Memory allocated in VRAM cannot be accessed directly using DPDK API.
+```bash
+./build/app/TxSt20PipelineGpuSample --p_port 0000:af:01.0 --p_sip 192.168.75.11 --p_tx_ip 239.168.75.20 --pipeline_fmt YUV422RFC4175PG2BE10 --tx_url test.yuv
+./build/app/RxSt20PipelineGpuSample --p_port 0000:af:01.1 --p_sip 192.168.75.22 --p_rx_ip 239.168.75.20 --pipeline_fmt YUV422RFC4175PG2BE10
+```

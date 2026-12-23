@@ -40,13 +40,6 @@ gtest_dep = dependency('gtest', required : true)
 gmock_dep = dependency('gmock', required : true)
 libpthread_dep = meson.get_compiler('c').find_library('pthread', required : true)
 
-# When GPU-direct is enabled, the included production .c files reference
-# gpu_allocate_shared_buffer; link the gpu_direct DSO so --no-undefined passes.
-unit_extra_deps = []
-if gpu_direct_dep.found()
-  unit_extra_deps += gpu_direct_dep
-endif
-
 unit_sources = [
   'common/ut_common.c',
   'common/ut_fault.c',
@@ -312,6 +305,8 @@ unit_sources = [
   'dma/mt_dma_auto_test.cpp',
   'dma/st_cvt_dma_harness.c',
   'dma/st_cvt_dma_test.cpp',
+  'gpu/mt_gpu_none_harness.c',
+  'gpu/mt_gpu_test.cpp',
   'main.cpp',
 ]
 
@@ -332,6 +327,13 @@ foreach so : [['', []], ['_keep_dev', ['-DUT_PLUGIN_KEEP_DEV']],
 endforeach
 unit_c_args += ut_plugin_so_args
 
+# mt_gpu.c on a fake Level Zero: gpu/fake goes before the headers of a real one.
+ut_gpu_lib = static_library('ut_gpu', 'gpu/mt_gpu_harness.c',
+  c_args : unit_c_args,
+  include_directories : [include_directories('gpu/fake'), unit_include_dirs, mtl_include_dir],
+  dependencies : [mtl_internal_dep, dpdk_dep, usdt_provider_header_dep],
+  install : false)
+
 executable('UnitTest', unit_sources,
   c_args : unit_c_args,
   cpp_args : unit_cpp_args,
@@ -339,6 +341,7 @@ executable('UnitTest', unit_sources,
   link_args : unit_link_args,
   build_rpath : unit_build_rpath,
   include_directories : unit_include_dirs,
+  link_with : ut_gpu_lib,
   dependencies : [mtl_internal_dep, dpdk_dep, libm_dep, libnuma_dep, gtest_dep, gmock_dep,
-                  libpthread_dep, libdl_dep, usdt_provider_header_dep] + unit_extra_deps,
+                  libpthread_dep, libdl_dep, usdt_provider_header_dep, level_zero_dep],
   install : false)

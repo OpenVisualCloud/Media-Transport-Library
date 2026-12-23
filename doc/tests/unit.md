@@ -83,7 +83,7 @@ The rules of a harness that includes a production `.c` file:
 
 - `-Wl,--disable-new-dtags` and a build rpath to the library directory of DPDK. `rte_eal_init()` loads each driver of `RTE_EAL_PMD_PATH`. With a second DPDK on the `ld.so` path, a bus library can load twice, and its constructor stops the process. The `DT_RPATH` keeps the process on the DPDK that the binary compiled against.
 - The compiler hardening flags of [the Advanced Build Guide](../getting_started/build_advanced.md), on Linux.
-- The `gpu_direct` library, when meson finds it, because the included production files reference `gpu_allocate_shared_buffer`.
+- The Level Zero loader, when meson finds `level-zero`, because the included production files reference it.
 
 ### AddressSanitizer coverage
 
