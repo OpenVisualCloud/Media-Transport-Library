@@ -78,6 +78,9 @@ struct ut_flow_ctx {
   /* attr.group observed on each rte_flow_create() call, used to confirm the
    * e810 group-2 fallback attempt. */
   uint32_t create_call_group[8];
+  /* UDP destination port of the last rte_flow_create() pattern, -1 if it has no UDP item
+   */
+  int last_udp_dst_port;
   int destroy_calls;
   /* Same shape as create_fail_count, for rte_flow_destroy(). */
   int destroy_fail_count;
@@ -124,6 +127,12 @@ static struct rte_flow* ut_rte_flow_create(uint16_t port_id,
   (void)port_id;
   struct ut_flow_ctx* ctx = ut_active_ctx;
 
+  ctx->last_udp_dst_port = -1;
+  for (int i = 0; pattern[i].type != RTE_FLOW_ITEM_TYPE_END; i++) {
+    if (pattern[i].type != RTE_FLOW_ITEM_TYPE_UDP) continue;
+    const struct rte_flow_item_udp* udp = pattern[i].spec;
+    ctx->last_udp_dst_port = ntohs(udp->hdr.dst_port);
+  }
   if ((size_t)ctx->create_calls < RTE_DIM(ctx->create_call_group))
     ctx->create_call_group[ctx->create_calls] = attr->group;
   ctx->create_calls++;
@@ -496,4 +505,15 @@ bool ut_flow_reset_cb_on(const ut_flow_ctx* ctx) {
 int ut_flow_uinit_frees(ut_flow_ctx* ctx) {
   mt_flow_uinit(&ctx->impl);
   return ctx->flow_impl_frees;
+}
+
+bool ut_flow_rx_flow_create_hdr_split_queue(ut_flow_ctx* ctx) {
+  ctx->rx_queue[0].mbuf_payload_pool = (struct rte_mempool*)(uintptr_t)0x1;
+  bool created = ut_flow_rx_flow_create(ctx, false);
+  ctx->rx_queue[0].mbuf_payload_pool = NULL;
+  return created;
+}
+
+int ut_flow_last_udp_dst_port(const ut_flow_ctx* ctx) {
+  return ctx->last_udp_dst_port;
 }

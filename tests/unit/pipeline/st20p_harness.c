@@ -31,6 +31,8 @@
  * and crashed.
  */
 #define st20_rx_put_framebuff ut20p_stub_put_framebuff
+#define rv_st20_free ut20p_stub_rx_free
+#define st20_rx_sync_framebuff ut20p_stub_sync_framebuff
 #define st20_rx_get_session_stats ut20p_stub_get_session_stats
 #define st20_rx_reset_session_stats ut20p_stub_reset_session_stats
 #define st20_rx_create ut20p_stub_rx_create
@@ -40,6 +42,8 @@
 #include "st2110/pipeline/st20_pipeline_rx.c"
 #pragma GCC diagnostic pop
 #undef st20_rx_put_framebuff
+#undef rv_st20_free
+#undef st20_rx_sync_framebuff
 #undef st20_rx_get_session_stats
 #undef st20_rx_reset_session_stats
 #undef st20_rx_create
@@ -88,6 +92,23 @@ int ut20p_stub_get_session_stats(st20_rx_handle handle,
 int ut20p_stub_reset_session_stats(st20_rx_handle handle) {
   (void)handle;
   return ut20p_stats_ret;
+}
+
+static int ut20p_rx_free_ret;
+
+int ut20p_stub_rx_free(st20_rx_handle handle) {
+  (void)handle;
+  return ut20p_rx_free_ret;
+}
+
+static int ut20p_sync_ret;
+static int ut20p_syncs;
+
+int ut20p_stub_sync_framebuff(st20_rx_handle handle, void* framebuff) {
+  (void)handle;
+  (void)framebuff;
+  ut20p_syncs++;
+  return ut20p_sync_ret;
 }
 
 /* ── opaque context ───────────────────────────────────────────────────── */
@@ -484,4 +505,101 @@ void ut20p_set_transport(ut20p_ctx* ctx, st20_rx_handle transport) {
 
 void ut20p_set_transport_stats_ret(int ret) {
   ut20p_stats_ret = ret;
+}
+
+int ut20p_check_hdr_split(enum st_frame_fmt output_fmt, bool pkt_convert) {
+  struct st20p_rx_ops ops;
+
+  memset(&ops, 0, sizeof(ops));
+  ops.flags = ST20P_RX_FLAG_HDR_SPLIT;
+  if (pkt_convert) ops.flags |= ST20P_RX_FLAG_PKT_CONVERT;
+  ops.transport_fmt = ST20_FMT_YUV_422_10BIT;
+  ops.output_fmt = output_fmt;
+  struct mtl_main_impl* impl = calloc(1, sizeof(*impl));
+  impl->user_para.hdr_split_mode = MTL_HDR_SPLIT_UDP;
+  int ret = rx_st20p_check_hdr_split(impl, &ops);
+  free(impl);
+  return ret;
+}
+
+int ut20p_check_split_st2110(enum st_frame_fmt output_fmt, bool gpu) {
+  struct st20p_rx_ops ops;
+
+  memset(&ops, 0, sizeof(ops));
+  ops.flags = ST20P_RX_FLAG_HDR_SPLIT;
+  if (gpu) ops.flags |= ST20P_RX_FLAG_USE_GPU_DIRECT_FRAMEBUFFERS;
+  ops.transport_fmt = ST20_FMT_YUV_422_10BIT;
+  ops.output_fmt = output_fmt;
+  struct mtl_main_impl* impl = calloc(1, sizeof(*impl));
+  impl->user_para.hdr_split_mode = MTL_HDR_SPLIT_ST2110;
+  int ret = rx_st20p_check_hdr_split(impl, &ops);
+  free(impl);
+  return ret;
+}
+
+int ut20p_transport_packing(enum st20_packing packing) {
+  struct st20p_rx_ctx ctx;
+  struct st20p_rx_ops ops;
+
+  memset(&ctx, 0, sizeof(ctx));
+  memset(&ops, 0, sizeof(ops));
+  ops.port.num_port = 1;
+  ops.width = 16;
+  ops.height = 2;
+  ops.transport_fmt = ST20_FMT_YUV_422_10BIT;
+  ops.transport_packing = packing;
+  ut20p_created_rx_ops.packing = ST20_PACKING_BPM;
+  if (rx_st20p_create_transport(NULL, &ctx, &ops) < 0) return -1;
+  return ut20p_created_rx_ops.packing;
+}
+
+int ut20p_free_with_transport_ret(int transport_ret) {
+  struct mtl_sch_impl* sch = calloc(1, sizeof(*sch));
+  struct st_rx_video_session_handle_impl transport = {.sch = sch};
+  struct st20p_rx_ctx* ctx = mt_rte_zmalloc_socket(sizeof(*ctx), (int)rte_socket_id());
+  if (!ctx || !sch) {
+    mt_rte_free(ctx);
+    free(sch);
+    return -ENOMEM;
+  }
+
+  ctx->type = MT_ST20_HANDLE_PIPELINE_RX;
+  ctx->transport = &transport;
+  mt_pthread_mutex_init(&ctx->block_wake_mutex, NULL);
+  mt_pthread_cond_wait_init(&ctx->block_wake_cond);
+  ut20p_rx_free_ret = transport_ret;
+  int ret = st20p_rx_free(ctx);
+  ut20p_rx_free_ret = 0;
+  free(sch);
+  return ret;
+}
+
+void ut20p_set_gpu_frames(ut20p_ctx* ctx, int sync_ret) {
+  ctx->pipeline.ops.flags |= ST20P_RX_FLAG_USE_GPU_DIRECT_FRAMEBUFFERS;
+  ut20p_sync_ret = sync_ret;
+  ut20p_syncs = 0;
+}
+
+int ut20p_frame_syncs(void) {
+  return ut20p_syncs;
+}
+
+bool ut20p_create_hdr_split(enum st_frame_fmt output_fmt) {
+  struct mtl_main_impl* impl = calloc(1, sizeof(*impl));
+  struct st20p_rx_ops ops;
+
+  if (!impl) return false;
+  impl->type = MT_HANDLE_MAIN;
+  memset(&ops, 0, sizeof(ops));
+  ops.name = "ut20p";
+  ops.flags = ST20P_RX_FLAG_HDR_SPLIT;
+  ops.width = 16;
+  ops.height = 2;
+  ops.transport_fmt = ST20_FMT_YUV_422_10BIT;
+  ops.output_fmt = output_fmt;
+  ops.framebuff_cnt = 3;
+  ops.flags |= ST20P_RX_FLAG_BLOCK_GET;
+  st20p_rx_handle handle = st20p_rx_create(impl, &ops);
+  free(impl);
+  return handle != NULL;
 }

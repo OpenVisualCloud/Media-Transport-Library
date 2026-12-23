@@ -208,7 +208,7 @@ class St20RxHdrSplitSecondRowTest : public ::testing::TestWithParam<SecondRow> {
     ASSERT_EQ(ut20_init(), 0);
     ctx_ = ut20_ctx_create(1);
     ASSERT_NE(ctx_, nullptr);
-    ASSERT_EQ(ut20_ctx_enable_hdr_split(ctx_, 2, true), 0);
+    ASSERT_EQ(ut20_ctx_enable_hdr_split(ctx_, 2), 0);
   }
   void TearDown() override {
     ut20_ctx_destroy(ctx_);

@@ -107,17 +107,7 @@ While the command runs, the other workloads lose the CPUs of the partition.
 4. For the AF_XDP loop test, go to `afxdp_json/`. Set `setup.sh` and the JSON
    files for your setup. Run `./setup.sh`, then `./afxdp_test.sh`.
 5. For the dual core redundant test, run `./redundant_test.sh`.
-6. For the header split test (PF PMD mode only), bind the PFs as root, then run
-   the test:
-
-   ```bash
-   export PATH=$PATH:/usr/local/bin/
-   ../../script/mtl_nicctl.sh bind_pmd 0000:af:00.0
-   ../../script/mtl_nicctl.sh bind_pmd 0000:af:00.1
-   ./hdr_split_test.sh
-   ```
-
-7. For the sample test, set `sample_test.sh` for your setup and run it.
+6. For the sample test, set `sample_test.sh` for your setup and run it.
 
 ## End-to-end latency measurement
 

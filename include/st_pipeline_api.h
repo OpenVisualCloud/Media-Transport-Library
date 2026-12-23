@@ -648,8 +648,13 @@ enum st20p_rx_flag {
   ST20P_RX_FLAG_AUTO_DETECT = (MTL_BIT32(18)),
   /**
    * Flag bit in flags of struct st20p_rx_ops.
-   * Only ST20_PACKING_BPM stream can enable this offload as software limit
-   * Try to enable header split offload feature.
+   * Enable the header split offload, see ST20_RX_FLAG_HDR_SPLIT for the layout and, with
+   * MTL_HDR_SPLIT_ST2110, for how many frames the app can hold. No converter can read the
+   * slotted layout of MTL_HDR_SPLIT_UDP or a frame in GPU memory: the output format must
+   * then be the transport format, without ST20P_RX_FLAG_PKT_CONVERT. As for
+   * st20_rx_free(), st20p_rx_free() returns -EADDRINUSE if the rx queue keeps the frames,
+   * and a st20p_rx_create() that fails logs "the rx queue keeps the slots"; ext frames
+   * must stay allocated.
    */
   ST20P_RX_FLAG_HDR_SPLIT = (MTL_BIT32(19)),
   /**
@@ -671,7 +676,8 @@ enum st20p_rx_flag {
    */
   ST20P_RX_FLAG_USE_MULTI_THREADS = (MTL_BIT32(23)),
   /**
-   * Put the frames in the shared memory of the GPU of gpu_context.
+   * Put the frames in the memory of the GPU of gpu_context: shared memory, or memory
+   * that the NIC writes with ST20P_RX_FLAG_HDR_SPLIT and MTL_HDR_SPLIT_ST2110.
    */
   ST20P_RX_FLAG_USE_GPU_DIRECT_FRAMEBUFFERS = (MTL_BIT32(24)),
   /**
@@ -1113,6 +1119,8 @@ struct st20p_rx_ops {
 
   /** The mtl_gpu_handle of ST20P_RX_FLAG_USE_GPU_DIRECT_FRAMEBUFFERS */
   void* gpu_context;
+  /** Optional. Session transport packing, sizes the slots of ST20P_RX_FLAG_HDR_SPLIT */
+  enum st20_packing transport_packing;
 };
 
 /** The structure describing how to create a tx st2110-22 pipeline session. */
@@ -2146,6 +2154,8 @@ st20p_rx_handle st20p_rx_create(mtl_handle mt, struct st20p_rx_ops* ops);
  *   - -EBUSY: Called on the session's scheduler thread (in a callback), or another
  *     free of this handle is in progress; the session is not freed.
  *   - <0: Error code of the rx st2110-20 pipeline session free.
+ *   - -EADDRINUSE: freed, but the rx queue keeps the hdr split frames; ext frames must
+ * stay allocated.
  */
 int st20p_rx_free(st20p_rx_handle handle);
 

@@ -7,8 +7,8 @@
 #include <algorithm>
 #include <cmath>
 
-uint16_t udp_port_for_idx(int idx, bool hdr_split, int base) {
-  return (hdr_split ? 6970 : base) + idx * 2;
+uint16_t udp_port_for_idx(int idx, int base) {
+  return base + idx * 2;
 }
 
 tests_context* init_test_ctx(struct st_tests_context* global_ctx, int idx,
@@ -1360,8 +1360,30 @@ int st20_digest_rx_slice_ready(void* priv, void* frame, struct st20_rx_slice_met
   return 0;
 }
 
+/* Packet k of a ST20_RX_FLAG_HDR_SPLIT frame is in slot k, behind its RTP and SRD
+ * headers. */
+static const unsigned char* st20_hdr_split_gather(tests_context* ctx, void* frame,
+                                                  std::vector<uint8_t>& pixels) {
+  size_t pkt_len = ctx->hdr_split_pkt_len;
+  size_t slot = sizeof(struct st20_rfc4175_rtp_hdr) +
+                sizeof(struct st20_rfc4175_extra_rtp_hdr) + pkt_len;
+  /* 1536, the RX buffer of the default rx_pool_data_size */
+  size_t stride = (128 + std::max(slot, (size_t)1536) + 63) / 64 * 64;
+
+  pixels.resize(ctx->fb_size);
+  for (size_t off = 0, k = 0; off < ctx->fb_size; off += pkt_len, k++) {
+    auto rtp = (struct st20_rfc4175_rtp_hdr*)((uint8_t*)frame + k * stride);
+    auto src = (uint8_t*)&rtp[1];
+    if (ntohs(rtp->row_offset) & ST20_SRD_OFFSET_CONTINUATION)
+      src += sizeof(struct st20_rfc4175_extra_rtp_hdr);
+    memcpy(pixels.data() + off, src, std::min(pkt_len, ctx->fb_size - off));
+  }
+  return pixels.data();
+}
+
 static void st20_digest_rx_check_common(tests_context* ctx, bool interlaced) {
   unsigned char result[SHA256_DIGEST_LENGTH];
+  std::vector<uint8_t> pixels;
   while (true) {
     void* frame;
     bool second_field = false;
@@ -1375,8 +1397,13 @@ static void st20_digest_rx_check_common(tests_context* ctx, bool interlaced) {
     }
     dbg("%s, frame %p\n", __func__, frame);
     int i;
-    SHA256((unsigned char*)frame, ctx->uframe_size ? ctx->uframe_size : ctx->fb_size,
-           result);
+    auto handle = (st20_rx_handle)st20_get_handle(ctx);
+    if (ctx->sync_frames && st20_rx_sync_framebuff(handle, frame) < 0)
+      err("%s, sync of frame %p fail\n", __func__, frame);
+    const unsigned char* data = ctx->hdr_split_pkt_len
+                                    ? st20_hdr_split_gather(ctx, frame, pixels)
+                                    : (const unsigned char*)frame;
+    SHA256(data, ctx->uframe_size ? ctx->uframe_size : ctx->fb_size, result);
     for (i = 0; i < TEST_SHA_HIST_NUM; i++) {
       if (!memcmp(result, ctx->shas[i], SHA256_DIGEST_LENGTH)) break;
     }
@@ -1388,7 +1415,6 @@ static void st20_digest_rx_check_common(tests_context* ctx, bool interlaced) {
       __atomic_fetch_add(&ctx->rx_field_fail_cnt, 1, __ATOMIC_RELAXED);
     }
     __atomic_fetch_add(&ctx->check_sha_frame_cnt, 1, __ATOMIC_RELAXED);
-    auto handle = (st20_rx_handle)st20_get_handle(ctx);
     if (handle) st20_rx_put_framebuff(handle, frame);
     st20_release_rx_ext_frame(ctx, frame);
     {

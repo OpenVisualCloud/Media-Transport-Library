@@ -2,7 +2,7 @@
  * Copyright(c) 2026 Intel Corporation
  *
  * ST 2110-20 RX in header split mode, through rv_burst() and the header split
- * burst: the nic writes each payload in place into the frame buffer, the handler checks
+ * burst: the nic writes each packet to a slot of the frame memory, the handler checks
  * that it landed where its index says, copies a misplaced marker packet, and counts the
  * frame complete once every packet arrived.
  */
@@ -34,11 +34,11 @@ class St20RxHdrSplitTest : public ::testing::Test {
  protected:
   ut20_test_ctx* ctx_ = nullptr;
 
-  void Create(int pkts_per_frame, bool pool_ready = true) {
+  void Create(int pkts_per_frame) {
     ASSERT_EQ(ut20_init(), 0);
     ctx_ = ut20_ctx_create(1);
     ASSERT_NE(ctx_, nullptr);
-    ASSERT_EQ(ut20_ctx_enable_hdr_split(ctx_, pkts_per_frame, pool_ready), 0);
+    ASSERT_EQ(ut20_ctx_enable_hdr_split(ctx_, pkts_per_frame), 0);
     ut20_ctx_enable_delivery_log(ctx_);
   }
   void TearDown() override {
@@ -64,17 +64,13 @@ class St20RxHdrSplitTest : public ::testing::Test {
     EXPECT_EQ(d->pkts_recv[MTL_SESSION_PORT_P], (uint32_t)pkts_recv);
   }
 
-  /* the delivered frame holds each packet's payload at its place: the log has the first
-   * UT20_DELIVERY_BYTES, the buffer the rest (the log zeroes what it copied) */
+  /* the delivered frame holds each packet's payload in its slot */
   void ExpectFrameBytes(int pkts_per_frame) {
-    const ut20_delivery* d = ut20_delivery_get(ctx_, 0);
     for (int k = 0; k < pkts_per_frame; k++) {
       const uint8_t* payload = ut20_hdr_split_payload(ctx_, k);
-      for (int j = 0; j < kBpm; j++) {
-        size_t at = (size_t)k * kBpm + j;
-        uint8_t got = at < UT20_DELIVERY_BYTES ? d->bytes[at] : payload[j];
-        ASSERT_EQ(got, (uint8_t)(0x10 * (k + 1) + j)) << "pkt " << k << " byte " << j;
-      }
+      for (int j = 0; j < kBpm; j++)
+        ASSERT_EQ(payload[j], (uint8_t)(0x10 * (k + 1) + j))
+            << "pkt " << k << " byte " << j;
     }
   }
 };
@@ -223,16 +219,6 @@ TEST_F(St20RxHdrSplitTest, MisplacedPacketDrops) {
   struct st20_rx_user_stats us = Stats();
   EXPECT_EQ(us.stat_pkts_wrong_payload_hdr_split, 1u);
   EXPECT_EQ(us.common.stat_pkts_received, 1u);
-}
-
-TEST_F(St20RxHdrSplitTest, PoolNotReadyDrops) {
-  ASSERT_NO_FATAL_FAILURE(Create(4, false));
-  EXPECT_EQ(Feed(Pkt(0, 4), 0), -EINVAL);
-
-  struct st20_rx_user_stats us = Stats();
-  EXPECT_EQ(us.stat_pkts_no_slot, 1u);
-  EXPECT_EQ(us.common.stat_pkts_received, 0u);
-  EXPECT_EQ(us.common.port[MTL_SESSION_PORT_P].err_packets, 1u);
 }
 
 }  // namespace

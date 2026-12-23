@@ -70,4 +70,27 @@ struct mt_sch_dp_slot {
   bool fence;      /* no membarrier(2): a full fence follows every store of idx */
 };
 
+/* frame memory of a hdr split session: the NIC writes the data segment of slot i at
+ * frames + i * stride, or with a split_len at frames + (i / mbufs_per_frame) *
+ * frame_stride + data_offs[i % mbufs_per_frame] */
+struct mt_hdr_split_slots {
+  void* frames;
+  rte_iova_t frames_iova;
+  uint32_t stride;
+  uint32_t nb_slots;
+  uint32_t mbufs_per_frame;
+  /* slot of the last first packet of a frame the session handler saw */
+  uint32_t cur_frame_mbuf_idx;
+  /* MTL_HDR_SPLIT_ST2110: bytes of each packet the NIC puts in the header mbuf, else 0 */
+  uint32_t split_len;
+  size_t frame_stride;
+  uint32_t* data_offs;
+  /* slots the next dequeue leaves out, to bring a packet back to its slot after a loss */
+  uint32_t skip;
+  /* true while the app or a session slot holds the frame: the NIC must not get its slots
+   */
+  bool (*frame_busy)(void* priv, uint32_t frame);
+  void* frame_busy_priv;
+};
+
 #endif

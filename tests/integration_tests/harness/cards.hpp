@@ -25,7 +25,7 @@ namespace mtl_test {
  *   isolated_cpus  a CPU partition of isolate.sh (MTL_ISOLATE_SH)
  *
  * The other needs are what a run can lack: dma, bw_mbps:N (the link speed),
- * ports:N, iova_va, dpdk_pmd, hdr_split, avx512 and launch_time. A card tag
+ * ports:N, iova_va, dpdk_pmd, hdr_split, gpu, avx512 and launch_time. A card tag
  * runs on one hardware setup: the VFs, or for a _pf tag the PFs of the card.
  */
 struct Card {
@@ -43,7 +43,7 @@ inline const Card kCards[] = {
     {"e830", " 0x12d1 0x12d2 0x12d3 0x12d5 0x12d8 0x12da 0x12dc 0x12dd 0x12de ",
      MTL_CI_FEATURES},
     {"e830_pf", " 0x12d1 0x12d2 0x12d3 0x12d5 0x12d8 0x12da 0x12dc 0x12dd 0x12de ",
-     "pf_pair,launch_time"},
+     "pf_pair,launch_time,hdr_split"},
     {"e835", " 0x1248 0x1249 0x124a 0x1261 0x1262 0x1263 0x1265 0x1266 0x1267 ",
      MTL_CI_FEATURES},
 };
@@ -58,7 +58,7 @@ inline const char* const kKernelLoCases = "St20p*";
 
 inline const char* const kFeatureKeys =
     " vf_pair cross_pf_quad pf_pair kernel_lo isolated_cpus ports dma iova_va dpdk_pmd "
-    "bw_mbps hdr_split avx512 launch_time ";
+    "bw_mbps hdr_split gpu avx512 launch_time ";
 
 inline const Card*& active_card() {
   static const Card* card = nullptr;

@@ -101,7 +101,7 @@ inline void* st20_get_handle(const tests_context* c) {
   return __atomic_load_n(&c->handle, __ATOMIC_ACQUIRE);
 }
 
-uint16_t udp_port_for_idx(int idx, bool hdr_split = false, int base = 10000);
+uint16_t udp_port_for_idx(int idx, int base = 10000);
 tests_context* init_test_ctx(struct st_tests_context* global_ctx, int idx,
                              uint16_t fb_cnt, bool check_sha = false);
 bool st20_alloc_ext_frames(mtl_handle m_handle, tests_context* tctx, size_t frame_size);

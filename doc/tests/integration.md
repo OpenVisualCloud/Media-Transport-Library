@@ -91,12 +91,12 @@ pass. `KahawaiTest --nic=<tag>`:
 | --- | --- | --- | --- |
 | `e810` | `0x1591 0x1592 0x1593 0x1599 0x159a 0x159b` | `MTL_CI_FEATURES` | VFs |
 | `e830` | `0x12d1 0x12d2 0x12d3 0x12d5 0x12d8 0x12da 0x12dc 0x12dd 0x12de` | `MTL_CI_FEATURES` | VFs |
-| `e830_pf` | The IDs of `e830` | `pf_pair,launch_time` | The 2 PFs of the card, on `vfio-pci` |
+| `e830_pf` | The IDs of `e830` | `pf_pair,launch_time,hdr_split` | The 2 PFs of the card, on `vfio-pci` |
 | `e835` | `0x1248 0x1249 0x124a 0x1261 0x1262 0x1263 0x1265 0x1266 0x1267` | `MTL_CI_FEATURES` | VFs |
 
 `MTL_CI_FEATURES` is `vf_pair,cross_pf_quad,kernel_lo,isolated_cpus,ports:4,dma,bw_mbps:100000`:
 each CI runner has 100 Gb/s links. A card tag runs on one hardware setup: the VFs, or for a `_pf`
-tag the PFs of the card. No tag has `iova_va`, `dpdk_pmd`, `hdr_split` or `avx512`, so `--nic`
+tag the PFs of the card. No tag has `iova_va`, `dpdk_pmd`, `gpu` or `avx512`, so `--nic`
 leaves out each case that needs one of them.
 
 ### Setups
@@ -108,7 +108,7 @@ are on the same card when their PCI addresses differ only in the function number
 | --- | --- | --- | --- |
 | `vf_pair` | 2 VFs of one PF | 4 ports are given and ports 0 and 2 are VFs of one PF (A0, A1). Else ports 0 and 1 are VFs of one PF. | A shared case |
 | `cross_pf_quad` | `A0,B0,A1,B1`: 2 VFs of PF A and 2 VFs of PF B, on the same card | Exactly 4 ports are given, in this order | A NoCtx case: it gives NIC RX timestamps |
-| `pf_pair` | 2 PFs of one card on `vfio-pci` | Exactly 2 PCI ports are given, both PFs of the same card | No suite: the `*_pf_tsn_pacing` cases name it, and only `e830_pf` has it |
+| `pf_pair` | 2 PFs of one card on `vfio-pci` | Exactly 2 PCI ports are given, both PFs of the same card | No suite: the `*_pf_tsn_pacing` and header split cases name it, and only `e830_pf` has it |
 | `kernel_lo` | `kernel:lo,kernel:lo`: the kernel socket data path | Always | No suite: without `--pr`, each `vf_pair` case of `kKernelLoCases` (`St20p*`) runs again on it |
 | `isolated_cpus` | The ports of the other setup, in a CPU partition of `isolate.sh` | `MTL_ISOLATE_SH` names `isolate.sh` | No suite: 16 CPU-timed NoCtx cases name it |
 
@@ -116,8 +116,8 @@ are on the same card when their PCI addresses differ only in the function number
 
 `MTL_NEEDS(Suite, name, "need,need")` gives the needs of a case that the case cannot check itself.
 Each need is a key of `kFeatureKeys`: `vf_pair`, `cross_pf_quad`, `pf_pair`, `kernel_lo`,
-`isolated_cpus`, `ports`, `dma`, `iova_va`, `dpdk_pmd`, `bw_mbps`, `hdr_split`, `avx512`,
-`launch_time`. `ports:N` and `bw_mbps:N` take a number, and a card with `bw_mbps:100000` has each
+`isolated_cpus`, `ports`, `dma`, `iova_va`, `dpdk_pmd`, `bw_mbps`, `hdr_split`, `gpu`,
+`avx512`, `launch_time`. `ports:N` and `bw_mbps:N` take a number, and a card with `bw_mbps:100000` has each
 `bw_mbps:N` with N ≤ 100000. An unknown need stops the run with
 `MTL_NEEDS has the unknown need <need>` and exit status 2. The setup of a case is the first of
 `pf_pair`, `cross_pf_quad` and `vf_pair` that its needs name, else the default of its suite.
