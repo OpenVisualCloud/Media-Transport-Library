@@ -308,6 +308,7 @@ if ! setup; then
 fi
 log "exclusive CPU isolation of $(cat "$cg/cpuset.cpus.effective") mems $(cat "$cg/cpuset.mems") at nice -20 in $cg"
 export MTL_CPU_ISOLATION=exclusive
+unset MTL_LCORE_ARGUMENT # its CPUs are not in the partition
 
 # Cleans up if this wrapper is SIGKILLed; inherits LOCK and holds it until then.
 setsid -f bash "${BASH_SOURCE[0]}" --watch $$ </dev/null ||

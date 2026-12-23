@@ -380,6 +380,38 @@ static int dev_eal_loaded_pmd_dir(char* out, size_t len) {
 }
 #endif
 
+/* The EAL "-l" list: the application's lcores, else MTL_LCORE_ARGUMENT, else "". */
+static int dev_eal_corelist(struct mtl_init_params* p, char* out, size_t len) {
+  const char* env = getenv("MTL_LCORE_ARGUMENT");
+  int ret;
+
+  out[0] = '\0';
+  if (p->lcores) {
+    info("%s, lcores: %s, from the application\n", __func__, p->lcores);
+    ret = snprintf(out, len, "%u,%s", p->main_lcore, p->lcores);
+  } else if (env && env[0]) {
+    info("%s, lcores: %s, from MTL_LCORE_ARGUMENT\n", __func__, env);
+    if (!strpbrk(env, "0123456789") || env[strspn(env, "0123456789,-@() ")]) {
+      err("%s, MTL_LCORE_ARGUMENT is no lcore list: %s\n", __func__, env);
+      return -EINVAL;
+    }
+    /* a port such as kernel:lo can be on a NUMA node where the list has no CPU */
+    p->flags |= MTL_FLAG_ALLOW_ACROSS_NUMA_CORE;
+    /* no CPU 0 in front, it can be another user's: EAL's main lcore is the lowest one */
+    if (p->main_lcore)
+      ret = snprintf(out, len, "%u,%s", p->main_lcore, env);
+    else
+      ret = snprintf(out, len, "%s", env);
+  } else {
+    return 0;
+  }
+  if (ret < 0 || (size_t)ret >= len) {
+    err("%s, lcores list too long: %s\n", __func__, p->lcores ? p->lcores : env);
+    return -EINVAL;
+  }
+  return 0;
+}
+
 static int dev_eal_init(struct mtl_init_params* p, struct mt_kport_info* kport_info) {
   char* argv[MT_EAL_MAX_ARGS];
   int argc, ret;
@@ -490,15 +522,11 @@ static int dev_eal_init(struct mtl_init_params* p, struct mt_kport_info* kport_i
   }
 
   char lcores[MT_EAL_LCORES_MAX_LEN];
-  if (p->lcores) {
+  ret = dev_eal_corelist(p, lcores, sizeof(lcores));
+  if (ret < 0) return ret;
+  if (lcores[0]) {
     argv[argc] = "-l";
     argc++;
-    info("%s, lcores: %s\n", __func__, p->lcores);
-    int len = snprintf(lcores, sizeof(lcores), "%u,%s", p->main_lcore, p->lcores);
-    if (len < 0 || len >= (int)sizeof(lcores)) {
-      err("%s, lcores list too long: %s\n", __func__, p->lcores);
-      return -EINVAL;
-    }
     argv[argc] = lcores;
     argc++;
   }
