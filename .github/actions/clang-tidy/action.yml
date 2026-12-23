@@ -83,10 +83,11 @@ runs:
         # The sources only. compile_commands.json has no entry for a header,
         # so clang-tidy cannot check a header on its own.
         extensions: c,cpp,cc,cxx
-        # compile_commands.json has no entry for the FFmpeg plugin, so clang-tidy
-        # does not find the MTL headers of this file. .github is the action's
+        # compile_commands.json has no entry for the FFmpeg plugin, and gpu_perf
+        # builds only with Level Zero, which this job does not install. clang-tidy
+        # would guess the flags of these files and fail. .github is the action's
         # default.
-        ignore-tidy: .github|ecosystem/ffmpeg_plugin/mtl_st20p_rx.c
+        ignore-tidy: .github|ecosystem/ffmpeg_plugin/mtl_st20p_rx.c|tests/tools/gpu_perf
         style: ''
         tidy-checks: ''
         database: .

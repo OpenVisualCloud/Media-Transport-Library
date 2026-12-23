@@ -71,6 +71,7 @@ export MTL_PORTS
 : "${TOOLS_BUILD_AND_INSTALL_MTL_READPCAP:=0}"
 : "${TOOLS_BUILD_AND_INSTALL_MTL_CPU_EMULATOR:=0}"
 : "${TOOLS_BUILD_AND_INSTALL_SET_TAI_OFFSET:=0}"
+: "${TOOLS_BUILD_AND_INSTALL_MTL_GPU_PERF:=0}"
 : "${TOOLS_RUN_SET_TAI_OFFSET:=0}"
 
 # CI/CD-only settings
@@ -108,6 +109,7 @@ setup_flags=(
 	"TOOLS_BUILD_AND_INSTALL_MTL_READPCAP|tool|Build readpcap (tools/readpcap)."
 	"TOOLS_BUILD_AND_INSTALL_MTL_CPU_EMULATOR|tool|Build the SMI emulator of the scheduler (tools/sch_smi_emulate)."
 	"TOOLS_BUILD_AND_INSTALL_SET_TAI_OFFSET|tool|Build set_tai_offset (tools/set_tai_offset)."
+	"TOOLS_BUILD_AND_INSTALL_MTL_GPU_PERF|tool|Build gpu_perf (tests/tools/gpu_perf). Needs ocloc and the Level Zero headers (intel-ocloc, libze-dev)."
 	"TOOLS_RUN_SET_TAI_OFFSET|tool|Run set_tai_offset as root: set the TAI offset of the kernel to 37 s. Builds it first if needed."
 	"SETUP_HOST|runtime|Set up the runtime (mtl_host_setup.sh): the IOMMU, VFIO access, hugepages, the ports of MTL_PORTS and the MtlManager service. Each part stays after a reboot."
 	"CICD_BUILD|ci|Non-interactive mode for CI and containers: stop at the first failed package install."
@@ -625,6 +627,15 @@ main() {
 	if [ "${TOOLS_BUILD_AND_INSTALL_SET_TAI_OFFSET}" == "1" ]; then
 		log_info "$STEP Tools set_tai_offset build"
 		pushd "${root_folder}/tools/set_tai_offset" >/dev/null || exit 1
+		meson setup build || true
+		ninja -C build -j"${NPROC}"
+		popd >/dev/null
+		STEP=$((STEP + 1))
+	fi
+
+	if [ "${TOOLS_BUILD_AND_INSTALL_MTL_GPU_PERF}" == "1" ]; then
+		log_info "$STEP Tools MTL gpu_perf build"
+		pushd "${root_folder}/tests/tools/gpu_perf" >/dev/null || exit 1
 		meson setup build || true
 		ninja -C build -j"${NPROC}"
 		popd >/dev/null
