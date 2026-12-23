@@ -101,7 +101,7 @@ Each phase has its own report. `gtest.sh` binds the two PFs to `vfio-pci` for th
 ## CPU isolation
 
 `KahawaiTest --nic` runs each case that needs `isolated_cpus` as `$MTL_ISOLATE_SH -- KahawaiTest ...`, with `MTL_ISOLATE=require`. `MTL_ISOLATE_PORTS` gets the A ports (TX), and `MTL_ISOLATE_MEM_PORTS` gets the B ports (RX, timed by their NIC).
-When `MTL_ISOLATE_SH` is not set, the case fails with no process. When `isolate.sh` cannot make the partition, it exits with an error, and the planner fails the case. [CPU isolation (isolate.sh)](test_tools.md#cpu-isolation-isolatesh) gives the tool, its requirements and its limits.
+When `MTL_ISOLATE_SH` is not set, the case fails with no process. When `isolate.sh` cannot make the partition, it exits with an error, and the planner fails the case. When `KahawaiTest` does not run as root, the case skips with `needs root: ...`. [CPU isolation (isolate.sh)](test_tools.md#cpu-isolation-isolatesh) gives the tool, its requirements and its limits.
 [CPU isolation](../performance/isolation.md) gives the background.
 
 ## Print the plan

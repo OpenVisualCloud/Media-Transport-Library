@@ -342,8 +342,9 @@ VFs of two cabled ports, `<PF0 VF0>,<PF1 VF0>,<PF0 VF1>,<PF1 VF1>`: the `cross_p
 
 A SKIP means that the host cannot measure wire timing. It never means that pacing passed, and its
 message gives the reason. `KahawaiTest --nic` sets `NOCTX_REQUIRE_STRICT=1`, so in CI a strict case
-fails and does not skip. No NoCtx case skips because of CPU isolation: an `isolated_cpus` case runs
-with `MTL_ISOLATE=require` and fails without an exclusive partition. The other strict cases run at
+fails and does not skip. As root, no NoCtx case skips because of CPU isolation: an `isolated_cpus` case runs
+with `MTL_ISOLATE=require` and fails without an exclusive partition. With no root, the `isolated_cpus`
+cases and the two IOVA PA cases skip with `needs root: <why>`. The other strict cases run at
 each isolation level, and can fail their timing checks. The nightly runs the `st20p_rl_*` cells and
 the VRX margin case on each card. A pull request that changes the RL pacing paths runs them on an
 E810 runner (the `run-noctx-rl` job).

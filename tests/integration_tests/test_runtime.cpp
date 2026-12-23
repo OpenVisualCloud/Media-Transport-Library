@@ -590,7 +590,8 @@ int run_processes(struct st_tests_context* ctx,
     for (const auto& name : ph.cases) c.filter += (c.filter.empty() ? "" : ":") + name;
     c.output = output;
     c.timeout_s = ph.own ? kOwnCaseTimeoutS : kSharedPhaseTimeoutS;
-    if (ph.isolated) {
+    /* With no root there is no partition: the case runs without isolate.sh and skips. */
+    if (ph.isolated && geteuid() == 0) {
       c.wrapper = {getenv("MTL_ISOLATE_SH"), "--"};
       c.env["MTL_ISOLATE"] = "require";
       /* CPUs on the nodes of the TX ports; the RX ports are timed by their NIC. */

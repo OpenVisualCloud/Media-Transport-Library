@@ -14,6 +14,7 @@
 #include <thread>
 
 #include "strategies/st20p_strategies.hpp"
+#include "test_harness.hpp"
 
 namespace {
 
@@ -27,6 +28,13 @@ TestPtpClockState g_test_ptp_clock;
 } /* namespace */
 
 void NoCtxTest::SetUp() {
+  const auto* info = testing::UnitTest::GetInstance()->current_test_info();
+  if (mtl_test::active_card() &&
+      mtl_test::features_have(
+          mtl_test::find_test_needs(info->test_suite_name(), info->name()),
+          "isolated_cpus"))
+    MTL_TEST_REQUIRE_ROOT("isolate.sh cannot make a CPU partition");
+
   const auto* base = st_test_ctx();
   if (!base) {
     throw std::runtime_error("NoCtxTest::SetUp: base test context is not initialized");
