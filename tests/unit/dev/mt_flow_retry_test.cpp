@@ -82,3 +82,8 @@ TEST_F(MtFlowRetryTest, CreateFailsWhenTheResponseAllocFails) {
   EXPECT_EQ(ut_flow_create(ctx_, 20016), -1);
   EXPECT_EQ(ut_flow_create_calls(ctx_), 8);
 }
+
+TEST_F(MtFlowRetryTest, HdrSplitQueueGetsTheUdpFlowOfTheSession) {
+  EXPECT_TRUE(ut_flow_rx_flow_create_hdr_split_queue(ctx_));
+  EXPECT_EQ(ut_flow_last_udp_dst_port(ctx_), 20000);
+}

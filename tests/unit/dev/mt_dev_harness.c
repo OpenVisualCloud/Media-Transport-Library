@@ -24,6 +24,8 @@
 #define UT_DEV_TM_NODES_MAX (16)
 /* dev_rl_shaper_add() takes profile ids 1..MT_MAX_RL_ITEMS */
 #define UT_DEV_TM_PROFILES_MAX (MT_MAX_RL_ITEMS + 1)
+#define UT_DEV_INIT_PAYLOAD_POOL ((struct rte_mempool*)(uintptr_t)0x20)
+#define UT_DEV_HDR_SPLIT_SLOTS ((struct mt_hdr_split_slots*)(uintptr_t)0x40)
 
 struct ut_dev_ctx {
   struct mtl_main_impl impl;
@@ -51,6 +53,26 @@ struct ut_dev_ctx {
   int link_get_error;
   int link_reads;
   uint16_t tx_free_thresh[UT_DEV_TX_QUEUES];
+  uint16_t last_rx_nseg;
+  bool last_rx_deferred_start;
+  uint32_t last_rx_split_len; /* of the first segment */
+  int fail_rx_queue_setup_error;
+  int fail_rx_queue_stop_error;
+  int fail_ops_register_error;
+  bool fail_hdr_split_pool;
+  int hdr_split_pools; /* created, not freed */
+  int flows;           /* created, not freed */
+  uint32_t hdr_split_pool_mbufs;
+  bool steer_flow;
+  struct rte_mempool* last_rx_payload_pool;
+  int fail_hdr_split_bind_error;
+  int fail_hdr_split_unbind_error;
+  uint16_t mtu;
+  struct mt_hdr_split_pool bound_pool;
+  struct mt_hdr_split_slots bound_slots;
+  int rx_queue_start_calls;
+  int fail_rx_queue_start_call;
+  uint64_t last_shaper_rate;
   struct mtl_port_status sw_stats;
   pthread_t stats_writer;
   bool stats_writer_started;
@@ -62,6 +84,7 @@ struct ut_dev_ctx {
   int tm_call_count;
   int tm_commit_count;
   bool tm_commit_queues_locked; /* the last commit ran under the port's tx_queues_mutex */
+  bool tm_commit_rx_queues_locked;
   int fail_tm_capabilities_error;
   int fail_tm_node_add_error;
   int tm_queue_node_adds;
@@ -97,6 +120,26 @@ static int ut_rte_eth_timesync_enable(uint16_t port_id);
 static int ut_rte_eth_timesync_read_time(uint16_t port_id, struct timespec* time);
 static int ut_rte_eth_link_get_nowait(uint16_t port_id, struct rte_eth_link* link);
 static int ut_rte_eth_dev_start(uint16_t port_id);
+static int ut_rte_eth_dev_rx_queue_start(uint16_t port_id, uint16_t rx_queue_id);
+static int ut_rte_eth_dev_rx_queue_stop(uint16_t port_id, uint16_t rx_queue_id);
+static int ut_rte_eth_dev_get_mtu(uint16_t port_id, uint16_t* mtu);
+struct mt_hdr_split_pool;
+struct mt_hdr_split_slots;
+static int ut_mt_hdr_split_ops_register(void);
+static struct mt_hdr_split_pool* ut_mt_hdr_split_pool_create(const char* name,
+                                                             uint32_t nb_mbufs,
+                                                             uint32_t nb_scratch,
+                                                             uint32_t scratch_size,
+                                                             int socket_id);
+static int ut_mt_hdr_split_pool_free(struct mt_hdr_split_pool* hp);
+static struct mt_rx_flow_rsp* ut_mt_rx_flow_create(struct mtl_main_impl* impl,
+                                                   enum mtl_port port, uint16_t q,
+                                                   struct mt_rxq_flow* flow);
+static int ut_mt_rx_flow_free(struct mtl_main_impl* impl, enum mtl_port port,
+                              struct mt_rx_flow_rsp* rsp);
+static int ut_mt_hdr_split_bind(struct mt_hdr_split_pool* hp,
+                                struct mt_hdr_split_slots* slots);
+static int ut_mt_hdr_split_unbind(struct mt_hdr_split_pool* hp);
 static int ut_rte_eth_dev_stop(uint16_t port_id);
 static int ut_rte_eth_stats_reset(uint16_t port_id);
 static int ut_rte_eth_promiscuous_enable(uint16_t port_id);
@@ -142,6 +185,16 @@ static const char ut_dev_real_pmd_dir[] = RTE_EAL_PMD_PATH;
 #define rte_eth_timesync_read_time ut_rte_eth_timesync_read_time
 #define rte_eth_link_get_nowait ut_rte_eth_link_get_nowait
 #define rte_eth_dev_start ut_rte_eth_dev_start
+#define rte_eth_dev_rx_queue_start ut_rte_eth_dev_rx_queue_start
+#define rte_eth_dev_rx_queue_stop ut_rte_eth_dev_rx_queue_stop
+#define rte_eth_dev_get_mtu ut_rte_eth_dev_get_mtu
+#define mt_hdr_split_ops_register ut_mt_hdr_split_ops_register
+#define mt_hdr_split_pool_create ut_mt_hdr_split_pool_create
+#define mt_hdr_split_pool_free ut_mt_hdr_split_pool_free
+#define mt_rx_flow_create ut_mt_rx_flow_create
+#define mt_rx_flow_free ut_mt_rx_flow_free
+#define mt_hdr_split_bind ut_mt_hdr_split_bind
+#define mt_hdr_split_unbind ut_mt_hdr_split_unbind
 #define rte_eth_dev_stop ut_rte_eth_dev_stop
 #define rte_eth_stats_reset ut_rte_eth_stats_reset
 #define rte_eth_promiscuous_enable ut_rte_eth_promiscuous_enable
@@ -184,6 +237,16 @@ static const char ut_dev_real_pmd_dir[] = RTE_EAL_PMD_PATH;
 #undef rte_eth_promiscuous_enable
 #undef rte_eth_stats_reset
 #undef rte_eth_dev_stop
+#undef mt_hdr_split_unbind
+#undef mt_hdr_split_bind
+#undef mt_rx_flow_free
+#undef mt_rx_flow_create
+#undef mt_hdr_split_pool_free
+#undef mt_hdr_split_pool_create
+#undef mt_hdr_split_ops_register
+#undef rte_eth_dev_get_mtu
+#undef rte_eth_dev_rx_queue_stop
+#undef rte_eth_dev_rx_queue_start
 #undef rte_eth_dev_start
 #undef rte_eth_link_get_nowait
 #undef rte_eth_timesync_read_time
@@ -224,10 +287,97 @@ static int ut_rte_eth_rx_queue_setup(uint16_t port_id, uint16_t rx_queue_id,
   (void)rx_queue_id;
   (void)nb_rx_desc;
   (void)socket_id;
-  (void)rx_conf;
   (void)mb_pool;
   ut_dev_record(UT_DEV_EVENT_RX_QUEUE_SETUP);
+  ut_active_ctx->last_rx_nseg = rx_conf->rx_nseg;
+  ut_active_ctx->last_rx_deferred_start = rx_conf->rx_deferred_start;
+  ut_active_ctx->last_rx_payload_pool =
+      rx_conf->rx_nseg == 2 ? rx_conf->rx_seg[1].split.mp : NULL;
+  ut_active_ctx->last_rx_split_len =
+      rx_conf->rx_nseg == 2 ? rx_conf->rx_seg[0].split.length : 0;
+  return ut_active_ctx->fail_rx_queue_setup_error;
+}
+
+static int ut_rte_eth_dev_get_mtu(uint16_t port_id, uint16_t* mtu) {
+  (void)port_id;
+  *mtu = ut_active_ctx->mtu;
   return 0;
+}
+
+static int ut_mt_hdr_split_ops_register(void) {
+  return ut_active_ctx->fail_ops_register_error;
+}
+
+static struct mt_hdr_split_pool* ut_mt_hdr_split_pool_create(const char* name,
+                                                             uint32_t nb_mbufs,
+                                                             uint32_t nb_scratch,
+                                                             uint32_t scratch_size,
+                                                             int socket_id) {
+  (void)name;
+  (void)nb_scratch;
+  (void)scratch_size;
+  (void)socket_id;
+  if (ut_active_ctx->fail_hdr_split_pool) return NULL;
+  ut_active_ctx->hdr_split_pools++;
+  ut_active_ctx->hdr_split_pool_mbufs = nb_mbufs;
+  ut_active_ctx->bound_pool.mp = UT_DEV_INIT_PAYLOAD_POOL;
+  return &ut_active_ctx->bound_pool;
+}
+
+static int ut_mt_hdr_split_pool_free(struct mt_hdr_split_pool* hp) {
+  (void)hp;
+  ut_active_ctx->hdr_split_pools--;
+  return 0;
+}
+
+static struct mt_rx_flow_rsp* ut_mt_rx_flow_create(struct mtl_main_impl* impl,
+                                                   enum mtl_port port, uint16_t q,
+                                                   struct mt_rxq_flow* flow) {
+  (void)impl;
+  (void)port;
+  (void)q;
+  (void)flow;
+  ut_active_ctx->flows++;
+  return (struct mt_rx_flow_rsp*)(uintptr_t)0x60;
+}
+
+static int ut_mt_rx_flow_free(struct mtl_main_impl* impl, enum mtl_port port,
+                              struct mt_rx_flow_rsp* rsp) {
+  (void)impl;
+  (void)port;
+  (void)rsp;
+  ut_active_ctx->flows--;
+  return 0;
+}
+
+static int ut_rte_eth_dev_rx_queue_start(uint16_t port_id, uint16_t rx_queue_id) {
+  (void)port_id;
+  (void)rx_queue_id;
+  ut_dev_record(UT_DEV_EVENT_RX_QUEUE_START);
+  ut_active_ctx->rx_queue_start_calls++;
+  if (ut_active_ctx->rx_queue_start_calls == ut_active_ctx->fail_rx_queue_start_call)
+    return -EIO;
+  return 0;
+}
+
+static int ut_rte_eth_dev_rx_queue_stop(uint16_t port_id, uint16_t rx_queue_id) {
+  (void)port_id;
+  (void)rx_queue_id;
+  ut_dev_record(UT_DEV_EVENT_RX_QUEUE_STOP);
+  return ut_active_ctx->fail_rx_queue_stop_error;
+}
+
+static int ut_mt_hdr_split_bind(struct mt_hdr_split_pool* hp,
+                                struct mt_hdr_split_slots* slots) {
+  ut_dev_record(UT_DEV_EVENT_HDR_SPLIT_BIND);
+  if (!ut_active_ctx->fail_hdr_split_bind_error) hp->slots = slots;
+  return ut_active_ctx->fail_hdr_split_bind_error;
+}
+
+static int ut_mt_hdr_split_unbind(struct mt_hdr_split_pool* hp) {
+  ut_dev_record(UT_DEV_EVENT_HDR_SPLIT_UNBIND);
+  if (!ut_active_ctx->fail_hdr_split_unbind_error) hp->slots = NULL;
+  return ut_active_ctx->fail_hdr_split_unbind_error;
 }
 
 static int ut_rte_eth_tx_queue_setup(uint16_t port_id, uint16_t tx_queue_id,
@@ -432,6 +582,9 @@ static int ut_rte_tm_hierarchy_commit(uint16_t port_id, int clear_on_fail,
   pthread_mutex_t* queues = &ctx->impl.inf[MTL_PORT_P].tx_queues_mutex;
   ctx->tm_commit_queues_locked = pthread_mutex_trylock(queues) == EBUSY;
   if (!ctx->tm_commit_queues_locked) pthread_mutex_unlock(queues);
+  queues = &ctx->impl.inf[MTL_PORT_P].rx_queues_mutex;
+  ctx->tm_commit_rx_queues_locked = pthread_mutex_trylock(queues) == EBUSY;
+  if (!ctx->tm_commit_rx_queues_locked) pthread_mutex_unlock(queues);
   ctx->fail_tm_commit_error = 0;
   /* as iavf: a failed commit with clear_on_fail drops every node and profile */
   if (ret && clear_on_fail) {
@@ -793,6 +946,201 @@ int ut_dev_config_rss_reta(ut_dev_ctx* ctx, uint16_t nb_rx_q, uint16_t reta_size
   inf->dev_info.reta_size = reta_size;
   ut_active_ctx = ctx;
   return dev_config_rss_reta(inf);
+}
+
+bool ut_dev_get_hdr_split_rx_queue(ut_dev_ctx* ctx, bool has_hdr_split, bool payload_pool,
+                                   bool runtime_rx_queue) {
+  struct mt_interface* inf = &ctx->impl.inf[MTL_PORT_P];
+  struct mt_rxq_flow flow;
+
+  if (has_hdr_split) inf->feature |= MT_IF_FEATURE_RXQ_OFFLOAD_BUFFER_SPLIT;
+  if (runtime_rx_queue) inf->feature |= MT_IF_FEATURE_RUNTIME_RX_QUEUE;
+  ctx->rx_queue.mbuf_payload_pool = payload_pool ? UT_DEV_INIT_PAYLOAD_POOL : NULL;
+  ctx->rx_queue.hdr_split = payload_pool ? &ctx->bound_pool : NULL;
+  inf->nb_rx_desc = 0; /* no ring to flush, the port is not started */
+  memset(&flow, 0, sizeof(flow));
+  /* MT_RXQ_FLOW_F_SYS_QUEUE skips the rte_flow rule */
+  flow.flags = MT_RXQ_FLOW_F_HDR_SPLIT;
+  if (!ctx->steer_flow) flow.flags |= MT_RXQ_FLOW_F_SYS_QUEUE;
+  flow.hdr_split_slots = UT_DEV_HDR_SPLIT_SLOTS;
+  ut_active_ctx = ctx;
+  return mt_dev_get_rx_queue(&ctx->impl, MTL_PORT_P, &flow) != NULL;
+}
+
+bool ut_dev_rx_queue_taken(const ut_dev_ctx* ctx) {
+  return ctx->rx_queue.active;
+}
+
+void ut_dev_fail_hdr_split_bind(ut_dev_ctx* ctx, int error) {
+  ctx->fail_hdr_split_bind_error = error;
+}
+
+void ut_dev_fail_hdr_split_unbind(ut_dev_ctx* ctx, int error) {
+  ctx->fail_hdr_split_unbind_error = error;
+}
+
+void ut_dev_fail_rx_queue_start(ut_dev_ctx* ctx, int call) {
+  ctx->fail_rx_queue_start_call = call;
+}
+
+int ut_dev_hdr_split_check(ut_dev_ctx* ctx, bool iova_va, uint16_t nb_rx_desc,
+                           uint16_t rx_free_thresh, uint32_t hdr_split_slots) {
+  struct mt_interface* inf = &ctx->impl.inf[MTL_PORT_P];
+
+  inf->feature |= MT_IF_FEATURE_RXQ_OFFLOAD_BUFFER_SPLIT;
+  inf->system_rx_queues_end = 0;
+  inf->hdr_split_rx_queues_end = 1;
+  inf->nb_rx_desc = nb_rx_desc;
+  inf->dev_info.default_rxconf.rx_free_thresh = rx_free_thresh;
+  ctx->impl.iova_mode = iova_va ? RTE_IOVA_VA : RTE_IOVA_PA;
+  ctx->impl.user_para.hdr_split_slots = hdr_split_slots;
+  ut_active_ctx = ctx;
+  return dev_hdr_split_check(&ctx->impl, inf);
+}
+
+void ut_dev_add_hdr_split_pool(ut_dev_ctx* ctx, bool bound) {
+  struct mt_interface* inf = &ctx->impl.inf[MTL_PORT_P];
+
+  inf->feature |= MT_IF_FEATURE_RXQ_OFFLOAD_BUFFER_SPLIT;
+  inf->system_rx_queues_end = 0;
+  inf->hdr_split_rx_queues_end = 1;
+  ctx->bound_pool.slots = bound ? &ctx->bound_slots : NULL;
+  ctx->rx_queue.hdr_split = &ctx->bound_pool;
+}
+
+int ut_dev_set_rl_rate(ut_dev_ctx* ctx, uint64_t bytes_per_sec) {
+  ut_active_ctx = ctx;
+  return dev_tx_queue_set_rl_rate(&ctx->impl.inf[MTL_PORT_P], 0, bytes_per_sec);
+}
+
+bool ut_dev_commit_held_rx_queues(const ut_dev_ctx* ctx) {
+  return ctx->tm_commit_rx_queues_locked;
+}
+
+bool ut_dev_hdr_split_nic_buf_ok(ut_dev_ctx* ctx, uint16_t data_room, uint16_t mtu) {
+  struct mt_interface* inf = &ctx->impl.inf[MTL_PORT_P];
+  static int pool_idx;
+  char name[32];
+
+  if (ut_eal_init() < 0) return false;
+  snprintf(name, sizeof(name), "ut_dev_hs_%d", pool_idx++);
+  struct rte_mempool* mp =
+      rte_pktmbuf_pool_create(name, 63, 0, 0, data_room, (int)rte_socket_id());
+  if (!mp) return false;
+  inf->feature |= MT_IF_FEATURE_RXQ_OFFLOAD_BUFFER_SPLIT;
+  inf->system_rx_queues_end = 0;
+  inf->hdr_split_rx_queues_end = 1;
+  ctx->mtu = mtu;
+  ut_active_ctx = ctx;
+  bool ok = dev_hdr_split_nic_buf_ok(inf, mp);
+  rte_mempool_free(mp);
+  return ok;
+}
+
+bool ut_dev_has_hdr_split_queues(const ut_dev_ctx* ctx) {
+  const struct mt_interface* inf = &ctx->impl.inf[MTL_PORT_P];
+  return (inf->feature & MT_IF_FEATURE_RXQ_OFFLOAD_BUFFER_SPLIT) &&
+         (inf->hdr_split_rx_queues_end > inf->system_rx_queues_end);
+}
+
+int ut_dev_put_rx_queue(ut_dev_ctx* ctx) {
+  ut_active_ctx = ctx;
+  return mt_dev_put_rx_queue(&ctx->impl, &ctx->rx_queue);
+}
+
+int ut_dev_start_hdr_split_port(ut_dev_ctx* ctx) {
+  struct mt_interface* inf = &ctx->impl.inf[MTL_PORT_P];
+
+  inf->feature |= MT_IF_FEATURE_RXQ_OFFLOAD_BUFFER_SPLIT | MT_IF_FEATURE_RUNTIME_RX_QUEUE;
+  ctx->rx_queue.mbuf_payload_pool = UT_DEV_INIT_PAYLOAD_POOL;
+  ut_active_ctx = ctx;
+  return dev_start_port(inf);
+}
+
+int ut_dev_last_rx_nseg(const ut_dev_ctx* ctx) {
+  return ctx->last_rx_nseg;
+}
+
+int ut_dev_setup_rx_queue(ut_dev_ctx* ctx, bool header_pool, bool split_st2110,
+                          int error) {
+  struct mt_interface* inf = &ctx->impl.inf[MTL_PORT_P];
+
+  if (!header_pool) inf->rx_mbuf_pool = NULL;
+  inf->feature |= MT_IF_FEATURE_RUNTIME_RX_QUEUE;
+  ctx->impl.user_para.hdr_split_mode =
+      split_st2110 ? MTL_HDR_SPLIT_ST2110 : MTL_HDR_SPLIT_UDP;
+  ctx->fail_rx_queue_setup_error = error;
+  ut_active_ctx = ctx;
+  return dev_rx_queue_setup(inf, 0, UT_DEV_INIT_PAYLOAD_POOL);
+}
+
+bool ut_dev_last_rx_deferred_start(const ut_dev_ctx* ctx) {
+  return ctx->last_rx_deferred_start;
+}
+
+uint32_t ut_dev_last_rx_split_len(const ut_dev_ctx* ctx) {
+  return ctx->last_rx_split_len;
+}
+
+void ut_dev_fail_rx_queue_stop(ut_dev_ctx* ctx, int error) {
+  ctx->fail_rx_queue_stop_error = error;
+}
+
+void ut_dev_steer_rx_flow(ut_dev_ctx* ctx) {
+  ctx->steer_flow = true;
+}
+
+int ut_dev_rx_flows(const ut_dev_ctx* ctx) {
+  return ctx->flows;
+}
+
+int ut_dev_init_hdr_split_queues(ut_dev_ctx* ctx, uint32_t slots, bool fail,
+                                 uint32_t* pool_mbufs) {
+  struct mt_interface* inf = &ctx->impl.inf[MTL_PORT_P];
+  struct mt_rx_queue* rx_queues = inf->rx_queues;
+
+  if (ut_eal_init() < 0) return -EIO;
+  ut_active_ctx = ctx;
+  ctx->fail_hdr_split_pool = fail;
+  ctx->mtu = 1500;
+  ctx->impl.user_para.hdr_split_slots = slots;
+  inf->feature |= MT_IF_FEATURE_RXQ_OFFLOAD_BUFFER_SPLIT;
+  inf->nb_rx_q = 2;
+  inf->system_rx_queues_end = 1;
+  inf->hdr_split_rx_queues_end = 2;
+  inf->rx_queues = NULL;
+  int ret = dev_if_init_rx_queues(&ctx->impl, inf);
+  *pool_mbufs = ctx->hdr_split_pool_mbufs;
+  if (ret >= 0 && (inf->rx_queues[0].hdr_split || !inf->rx_queues[1].hdr_split ||
+                   ctx->hdr_split_pools != 1))
+    ret = -EINVAL;
+  if (ret >= 0) dev_if_uinit_rx_queues(inf);
+  /* a failed init frees the array and the pools it made */
+  if (inf->rx_queues) ret = -EADDRINUSE;
+  inf->rx_queues = rx_queues;
+  inf->nb_rx_q = 1;
+  return ret;
+}
+
+int ut_dev_hdr_split_pools(const ut_dev_ctx* ctx) {
+  return ctx->hdr_split_pools;
+}
+
+int ut_dev_init_ops_register(ut_dev_ctx* ctx, int error) {
+  struct mtl_init_params p;
+
+  memset(&p, 0, sizeof(p));
+  p.nb_rx_hdr_split_queues = 1;
+  ctx->fail_ops_register_error = error;
+  ut_active_ctx = ctx;
+  return mt_dev_init(&p, &ctx->kport_info);
+}
+
+enum ut_dev_pool ut_dev_last_rx_payload_pool(const ut_dev_ctx* ctx) {
+  if (!ctx->last_rx_payload_pool) return UT_DEV_POOL_NONE;
+  if (ctx->last_rx_payload_pool == UT_DEV_INIT_PAYLOAD_POOL)
+    return UT_DEV_POOL_INIT_PAYLOAD;
+  return UT_DEV_POOL_OTHER;
 }
 
 int ut_dev_create_ports(ut_dev_ctx* ctx) {
@@ -1164,7 +1512,7 @@ int ut_dev_get_tx_queue(ut_dev_ctx* ctx, uint64_t bytes_per_sec, bool launch_tim
   if (launch_time) flow.flags |= MT_TXQ_FLOW_F_LAUNCH_TIME;
   ut_active_ctx = ctx;
   struct mt_tx_queue* q = mt_dev_get_tx_queue(&ctx->impl, MTL_PORT_P, &flow);
-  return q ? (int)q->queue_id : -1;
+  return q ? (int)(q - ctx->tx_queues) : -1;
 }
 
 int ut_dev_set_tx_bps(ut_dev_ctx* ctx, uint16_t queue, uint64_t bytes_per_sec) {

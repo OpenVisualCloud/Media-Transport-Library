@@ -13,6 +13,8 @@
 
 #include <gtest/gtest.h>
 
+#include <cerrno>
+
 #include "pipeline/st20p_harness.h"
 
 class St20PipelineRxTest : public ::testing::Test {
@@ -233,5 +235,58 @@ TEST_F(St20PipelineRxTest, GetFbAddrReturnsFrameBuffer) {
 
   EXPECT_EQ(st20p_rx_get_fb_addr(ut20p_handle(ctx_), ut20p_frame_idx(f)), f->addr[0]);
 
+  EXPECT_EQ(put_frame(f), 0);
+}
+
+TEST(St20PipelineRxTransportTest, PassesTheTransportPackingToTheSession) {
+  ASSERT_EQ(ut20p_init(), 0);
+  EXPECT_EQ(ut20p_transport_packing(ST20_PACKING_GPM_SL), ST20_PACKING_GPM_SL);
+}
+
+TEST(St20PipelineRxTransportTest, HdrSplitTakesTheTransportFormat) {
+  EXPECT_EQ(ut20p_check_hdr_split(ST_FRAME_FMT_YUV422RFC4175PG2BE10, false), 0);
+}
+
+TEST(St20PipelineRxTransportTest, HdrSplitRejectsAConverter) {
+  EXPECT_LT(ut20p_check_hdr_split(ST_FRAME_FMT_YUV422PLANAR10LE, false), 0);
+}
+
+TEST(St20PipelineRxTransportTest, HdrSplitRejectsThePacketConvert) {
+  EXPECT_LT(ut20p_check_hdr_split(ST_FRAME_FMT_YUV422RFC4175PG2BE10, true), 0);
+}
+
+TEST(St20PipelineRxTransportTest, SplitSt2110TakesAConverterForHostFramesOnly) {
+  EXPECT_EQ(ut20p_check_split_st2110(ST_FRAME_FMT_YUV422PLANAR10LE, false), 0);
+  EXPECT_LT(ut20p_check_split_st2110(ST_FRAME_FMT_YUV422PLANAR10LE, true), 0);
+  EXPECT_EQ(ut20p_check_split_st2110(ST_FRAME_FMT_YUV422RFC4175PG2BE10, true), 0);
+}
+
+TEST(St20PipelineRxTransportTest, FreeReturnsTheErrorOfTheTransport) {
+  ASSERT_EQ(ut20p_init(), 0);
+  EXPECT_EQ(ut20p_free_with_transport_ret(-EADDRINUSE), -EADDRINUSE);
+}
+
+TEST(St20PipelineRxTransportTest, CreateFailsWhenAConverterCannotReadTheSlots) {
+  ASSERT_EQ(ut20p_init(), 0);
+  EXPECT_FALSE(ut20p_create_hdr_split(ST_FRAME_FMT_YUV422PLANAR10LE));
+}
+
+TEST_F(St20PipelineRxTest, GetFrameWaitsForTheGpuToCompleteTheFrame) {
+  ut20p_set_gpu_frames(ctx_, 0);
+  ASSERT_EQ(inject_complete(1000), 0);
+  EXPECT_EQ(ut20p_frame_syncs(), 0) << "not on the tasklet";
+  struct st_frame* f = get_frame();
+  ASSERT_NE(f, nullptr);
+  EXPECT_EQ(ut20p_frame_syncs(), 1);
+  EXPECT_EQ(f->status, ST_FRAME_STATUS_COMPLETE);
+  EXPECT_EQ(put_frame(f), 0);
+}
+
+TEST_F(St20PipelineRxTest, FrameTheGpuCannotCompleteIsCorrupted) {
+  ut20p_set_gpu_frames(ctx_, -EFAULT);
+  ASSERT_EQ(inject_complete(1000), 0);
+  struct st_frame* f = get_frame();
+  ASSERT_NE(f, nullptr);
+  EXPECT_EQ(f->status, ST_FRAME_STATUS_CORRUPTED);
   EXPECT_EQ(put_frame(f), 0);
 }

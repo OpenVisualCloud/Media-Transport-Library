@@ -683,18 +683,30 @@ struct st22_rx_video_info {
 };
 
 struct st_rx_video_hdr_split_info {
-  void* frames;
+  struct mt_hdr_split_slots* slots;
   size_t frames_size;
-  rte_iova_t frames_iova;
-  uint32_t mbuf_alloc_idx;
-  uint32_t mbufs_per_frame;
-  uint32_t mbufs_total;
-  bool mbuf_pool_ready;
-
-  /* base frame add for current frame */
-  void* cur_frame_addr;
-  /* mbuf idx for current frame */
-  uint32_t cur_frame_mbuf_idx;
+  /* pixel bytes of every packet but the last */
+  uint32_t pkt_len;
+  /* the largest UDP payload of a packet */
+  uint32_t slot_size;
+  /* an rx queue failed to unbind and may still write the frames */
+  bool slots_kept;
+  /* MTL_HDR_SPLIT_ST2110: unit_pkts packets carry unit_size bytes, a line for GPM_SL,
+   * else the frame */
+  uint32_t unit_size;
+  uint32_t unit_pkts;
+  /* the last skew_cnt packets came skew slots too early; skew_max of them ask for a skip
+   */
+  uint32_t skew;
+  uint32_t skew_cnt;
+  uint32_t skew_max;
+  uint32_t in_use_max;
+  /* the frames are GPU memory, mapped for the NIC with gpu_map_size */
+  size_t gpu_map_size;
+  mtl_iova_t gpu_iova;
+  struct mt_gpu_scatter* gpu_scatter;
+  /* the time of the next poll */
+  uint64_t gpu_poll_tsc;
 };
 
 struct st_rx_video_sessions_mgr; /* forward declare */
@@ -784,7 +796,7 @@ struct st_rx_video_session_impl {
   struct st22_rx_video_info* st22_info;
 
   bool is_hdr_split;
-  struct st_rx_video_hdr_split_info hdr_split_info[MTL_SESSION_PORT_MAX];
+  struct st_rx_video_hdr_split_info hdr_split_info;
 
   /* st20 detector info */
   struct st_rx_video_detector detector;

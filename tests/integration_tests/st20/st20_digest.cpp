@@ -10,7 +10,6 @@ struct St20DigestScenario {
   std::vector<St20StreamSpec> streams;
   bool check_fps = false;
   bool out_of_order = false;
-  bool hdr_split = false;
   bool enable_rtcp = false;
   uint16_t rtp_pkt_size = 0;
 };
@@ -51,7 +50,7 @@ void st20_rx_digest_test(const St20DigestScenario& s) {
 
     struct st20_tx_ops ops_tx;
     st20_fill_loopback_tx_ops(ops_tx, test_ctx_tx[i], st, "st20_digest_test",
-                              udp_port_for_idx(i, s.hdr_split), s.rtp_pkt_size);
+                              udp_port_for_idx(i), s.rtp_pkt_size);
     ops_tx.query_frame_lines_ready = tx_frame_lines_ready;
     if (s.enable_rtcp) {
       ops_tx.flags |= ST20_TX_FLAG_ENABLE_RTCP;
@@ -79,11 +78,10 @@ void st20_rx_digest_test(const St20DigestScenario& s) {
 
     struct st20_rx_ops ops_rx;
     st20_fill_loopback_rx_ops(ops_rx, test_ctx_rx[i], st, "st20_digest_test",
-                              udp_port_for_idx(i, s.hdr_split));
+                              udp_port_for_idx(i));
     ops_rx.notify_frame_ready =
         st.interlaced ? st20_digest_rx_field_ready : st20_digest_rx_frame_ready;
     ops_rx.rtp_ring_size = 1024 * 2;
-    if (s.hdr_split) ops_rx.flags |= ST20_RX_FLAG_HDR_SPLIT;
     if (s.enable_rtcp) {
       ops_rx.flags |= ST20_RX_FLAG_ENABLE_RTCP | ST20_RX_FLAG_SIMULATE_PKT_LOSS;
       ops_rx.rtcp.nack_interval_us = 250;

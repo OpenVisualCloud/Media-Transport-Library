@@ -74,12 +74,12 @@ markings. `MTL_NEEDS(Suite, Name, "a,b")` gives its needs, from
 `tests/integration_tests/harness/cards.hpp`. One need is its setup:
 - `vf_pair`: 2 VFs of one PF, the default of a shared case
 - `cross_pf_quad`: `A0,B0,A1,B1`, 2 VFs of PF A and 2 of PF B, the default of a NoCtxTest case
-- `pf_pair`: 2 PFs of one card on vfio-pci (the `*_pf_tsn_pacing` cases, tag `e830_pf`)
+- `pf_pair`: 2 PFs of one card on vfio-pci (the `*_pf_tsn_pacing` and the header split cases, tag `e830_pf`)
 - `kernel_lo`: the kernel socket loopback
 
 `isolated_cpus` runs the case in a CPU partition of `isolate.sh`. The other needs
 are what a run can lack: `dma`, `bw_mbps:N`, `ports:N`, `iova_va`, `dpdk_pmd`,
-`hdr_split`, `avx512`, `launch_time`. Each case records `mtl_api`,
+`hdr_split`, `gpu`, `avx512`, `launch_time`. Each case records `mtl_api`,
 `mtl_feature`, `mtl_checks`, `mtl_summary` and `mtl_needs` in the GoogleTest
 JSON. A case that the host cannot run skips with `MTL_TEST_NA(cap, detail)`, with
 the text `n/a: needs <cap>: <detail>` in the `mtl_skip` property, for example

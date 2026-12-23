@@ -1,0 +1,57 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Dawid Wesierski <dawid.wesierski@intel.com>
+Date: Tue, 22 Dec 2026 23:53:37 +0100
+Subject: [PATCH] net/ice: support buffer split by length
+
+The driver splits a packet only at a protocol header. An application
+that places the payload by a header above UDP, such as RTP, then gets
+that header in the payload buffer. This is slow when the payload buffer
+is device memory, because the CPU must read the header from there.
+
+The hardware also has a mode that splits each packet at the header
+buffer size. Use it when segment 0 has a length and no protocol. The
+length must be a multiple of 64 bytes, up to ICE_RX_HDR_BUF_SIZE.
+
+Signed-off-by: Dawid Wesierski <dawid.wesierski@intel.com>
+---
+ drivers/net/intel/ice/ice_rxtx.c | 18 +++++++++++++++---
+ 1 file changed, 15 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/net/intel/ice/ice_rxtx.c b/drivers/net/intel/ice/ice_rxtx.c
+--- a/drivers/net/intel/ice/ice_rxtx.c
++++ b/drivers/net/intel/ice/ice_rxtx.c
+@@ -293,8 +293,19 @@
+ 		proto_hdr = rxq->rxseg[0].proto_hdr;
+ 
+ 		if (proto_hdr == RTE_PTYPE_UNKNOWN) {
+-			PMD_DRV_LOG(ERR, "Buffer split protocol must be configured");
+-			return -EINVAL;
++			/* No protocol: split each packet at the length of segment 0 */
++			uint32_t length = rxq->rxseg[0].length;
++
++			if (length == 0 || length > ICE_RX_HDR_BUF_SIZE ||
++			    length % (1 << ICE_RLAN_CTX_HBUF_S)) {
++				PMD_DRV_LOG(ERR,
++					    "Buffer split needs a protocol or a length that is a multiple of %u, up to %u",
++					    1 << ICE_RLAN_CTX_HBUF_S, ICE_RX_HDR_BUF_SIZE);
++				return -EINVAL;
++			}
++			rx_ctx.dtype = ICE_RX_DTYPE_SPLIT_ALWAYS;
++			rxq->rx_hdr_len = length;
++			goto set_hsplit_finish;
+ 		}
+ 
+ 		switch (proto_hdr & RTE_PTYPE_L4_MASK) {
+@@ -363,7 +374,8 @@
+ 		return -EINVAL;
+ 
+ set_hsplit_finish:
+-		rxq->rx_hdr_len = ICE_RX_HDR_BUF_SIZE;
++		if (rx_ctx.dtype != ICE_RX_DTYPE_SPLIT_ALWAYS)
++			rxq->rx_hdr_len = ICE_RX_HDR_BUF_SIZE;
+ 	} else {
+ 		rxq->rx_hdr_len = 0;
+ 		rx_ctx.dtype = 0; /* No Protocol Based Buffer Split mode */
+-- 
+2.43.0
+

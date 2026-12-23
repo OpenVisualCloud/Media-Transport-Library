@@ -18,6 +18,7 @@ sources = files(
   'mt_rtcp.c',
   'mt_flow.c',
   'mt_gpu.c',
+  'mt_hdr_split.c',
   'mt_instance.c',
   'mt_log.c',
   'mt_pcap.c',

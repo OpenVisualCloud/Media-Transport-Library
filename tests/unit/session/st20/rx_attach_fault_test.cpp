@@ -10,7 +10,10 @@
 
 #include <gtest/gtest.h>
 
+#include <cerrno>
+
 #include "common/ut_fault.h"
+#include "gpu/mt_gpu_harness.h"
 #include "session/st20_harness.h"
 
 namespace {
@@ -43,14 +46,16 @@ class St20RxAttachFails : public ::testing::Test {
 
 TEST_F(St20RxAttachFails, EachStepFreesWhatItTook) {
   const Case cases[] = {
-      {"st20 frame", {ST20_TYPE_FRAME_LEVEL, false, 1, false}},
-      {"st20 frame, 2 ports", {ST20_TYPE_FRAME_LEVEL, false, 2, false}},
-      {"st20 slice", {ST20_TYPE_SLICE_LEVEL, false, 1, false}},
-      {"st20 rtp", {ST20_TYPE_RTP_LEVEL, false, 1, false}},
-      {"st20 frame, dma", {ST20_TYPE_FRAME_LEVEL, false, 1, true}},
-      {"st22 frame", {ST20_TYPE_FRAME_LEVEL, true, 1, false}},
+      {"st20 frame", {ST20_TYPE_FRAME_LEVEL, false, 1, false, 0, false}},
+      {"st20 frame, 2 ports", {ST20_TYPE_FRAME_LEVEL, false, 2, false, 0, false}},
+      {"st20 slice", {ST20_TYPE_SLICE_LEVEL, false, 1, false, 0, false}},
+      {"st20 rtp", {ST20_TYPE_RTP_LEVEL, false, 1, false, 0, false}},
+      {"st20 frame, dma", {ST20_TYPE_FRAME_LEVEL, false, 1, true, 0, false}},
+      {"st22 frame", {ST20_TYPE_FRAME_LEVEL, true, 1, false, 0, false}},
       /* n = 2 fails rv_init_st22() with the DMA device already taken */
-      {"st22 frame, dma", {ST20_TYPE_FRAME_LEVEL, true, 1, true}},
+      {"st22 frame, dma", {ST20_TYPE_FRAME_LEVEL, true, 1, true, 0, false}},
+      {"st20 hdr split", {ST20_TYPE_FRAME_LEVEL, false, 1, false, 1, false}},
+      {"st20 ST 2110 split", {ST20_TYPE_FRAME_LEVEL, false, 1, false, 2, false}},
   };
 
   for (const Case& k : cases) {
@@ -76,12 +81,48 @@ TEST_F(St20RxAttachFails, EachStepFreesWhatItTook) {
 
 /* rv_init_frames() refuses the type after rv_init_st22() took the st22 info */
 TEST_F(St20RxAttachFails, InvalidTypeFreesTheSt22Info) {
-  const ut20_fault_case c = {(enum st20_type)ST20_TYPE_MAX, true, 1, false};
+  const ut20_fault_case c = {(enum st20_type)ST20_TYPE_MAX, true, 1, false, 0, false};
   ut_res_count n = {};
 
   EXPECT_LT(ut20_attach_fault(ctx_, &c, 0, &n), 0);
   EXPECT_GE(n.takes[UT_RES_MEM], 1);
   ExpectBalanced(n);
+}
+
+/* neither the frames in GPU memory nor what the split needs beside them may leak */
+TEST_F(St20RxAttachFails, GpuFramesGoBackToTheGpu) {
+  const struct {
+    const char* name;
+    ut20_fault_case c;
+    const char* fn; /* fails once per frame, or once */
+  } cases[] = {
+      {"shared", {ST20_TYPE_FRAME_LEVEL, false, 1, false, 0, true}, "zeMemAllocShared"},
+      {"split",
+       {ST20_TYPE_FRAME_LEVEL, false, 1, false, 1 + MTL_HDR_SPLIT_ST2110, true},
+       "zeMemAllocDevice"},
+  };
+
+  ASSERT_EQ(ut20_ctx_use_gpu(ctx_), 0);
+  int live = ut_ze_live();
+  for (const auto& k : cases) {
+    SCOPED_TRACE(k.name);
+    ut_res_count full = {}, failed = {};
+    ASSERT_EQ(ut20_attach_fault(ctx_, &k.c, 0, &full), 0);
+    ExpectBalanced(full);
+    EXPECT_EQ(ut_ze_live(), live);
+    EXPECT_EQ(ut20_dma_mapped(), 0);
+    for (int n = 1; n <= full.calls; n++) {
+      SCOPED_TRACE(n);
+      EXPECT_LT(ut20_attach_fault(ctx_, &k.c, n, &failed), 0);
+      ExpectBalanced(failed);
+      EXPECT_EQ(ut_ze_live(), live);
+      EXPECT_EQ(ut20_dma_mapped(), 0);
+    }
+    ut_ze_fail(k.fn, 1);
+    EXPECT_EQ(ut20_attach_fault(ctx_, &k.c, 0, &failed), -ENOMEM);
+    ExpectBalanced(failed);
+    EXPECT_EQ(ut_ze_live(), live);
+  }
 }
 
 }  // namespace

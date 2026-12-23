@@ -166,88 +166,6 @@ static void rv_detector_calc_packing(struct st_rx_video_detector* detector) {
     meta->packing = ST20_PACKING_GPM;
 }
 
-static int rv_uinit_hdr_split_frame(struct st_rx_video_session_impl* s) {
-  for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) {
-    if (s->hdr_split_info[i].frames) {
-      if (!s->ops.ext_frames) mt_rte_free(s->hdr_split_info[i].frames);
-      s->hdr_split_info[i].frames = NULL;
-    }
-  }
-
-  return 0;
-}
-
-static int rv_init_hdr_split_frame(struct st_rx_video_session_impl* s) {
-  int num_port = s->ops.num_port;
-  int idx = s->idx;
-  size_t frame_size = s->st20_frame_size;
-  int soc_id;
-  uint32_t mbufs_per_frame;
-  uint32_t mbufs_total;
-
-  mbufs_per_frame = frame_size / ST_VIDEO_BPM_SIZE;
-  if (frame_size % ST_VIDEO_BPM_SIZE) mbufs_per_frame++;
-  mbufs_total = mbufs_per_frame * s->st20_frames_cnt;
-  /* extra mbufs since frame may not start from zero pos */
-  mbufs_total += (mbufs_per_frame - 1);
-
-  for (int i = 0; i < num_port; i++) {
-    soc_id = s->socket_id;
-    size_t frames_size = mbufs_total * ST_VIDEO_BPM_SIZE;
-
-    if (s->hdr_split_info[i].frames) {
-      err("%s(%d, %d), frames malloc already\n", __func__, idx, i);
-      return -EIO;
-    }
-
-    /* more extra space since rte_mbuf_data_iova_default has offset */
-    size_t malloc_size = frames_size + 4096;
-    void* frames;
-    rte_iova_t frames_iova;
-
-    if (s->ops.ext_frames) {
-      struct st20_ext_frame* ext_frame = &s->ops.ext_frames[i];
-      frames = ext_frame->buf_addr;
-      if (!frames) {
-        err("%s(%d, %d), NULL frame for ext frames\n", __func__, idx, i);
-        rv_uinit_hdr_split_frame(s);
-        return -EIO;
-      }
-      frames_iova = ext_frame->buf_iova;
-      if (!frames_iova) {
-        err("%s(%d, %d), no iova for ext frames\n", __func__, idx, i);
-        rv_uinit_hdr_split_frame(s);
-        return -EIO;
-      }
-      if (ext_frame->buf_len < malloc_size) {
-        err("%s(%d, %d), ext frames size too small, need %" PRIu64 " but only %" PRIu64
-            "\n",
-            __func__, idx, i, malloc_size, ext_frame->buf_len);
-        rv_uinit_hdr_split_frame(s);
-        return -EIO;
-      }
-    } else {
-      frames = mt_rte_zmalloc_socket(malloc_size, soc_id);
-      if (!frames) {
-        err("%s(%d), frames malloc fail for %d, mbufs_total %u\n", __func__, idx, i,
-            mbufs_total);
-        rv_uinit_hdr_split_frame(s);
-        return -ENOMEM;
-      }
-      frames_iova = rte_malloc_virt2iova(frames);
-    }
-    s->hdr_split_info[i].frames = frames;
-    s->hdr_split_info[i].frames_iova = frames_iova;
-    s->hdr_split_info[i].frames_size = frames_size;
-    s->hdr_split_info[i].mbufs_per_frame = mbufs_per_frame;
-    s->hdr_split_info[i].mbufs_total = mbufs_total;
-    info("%s(%d,%d), frames (%p-%p), mbufs_total %u, iova %" PRIx64 "\n", __func__, idx,
-         i, frames, frames + frames_size, mbufs_total, s->hdr_split_info[i].frames_iova);
-  }
-
-  return 0;
-}
-
 static int rv_frames_free(struct st_rx_video_session_impl* s) {
   if (s->st20_frames) {
     struct st_frame_trans* frame;
@@ -258,8 +176,6 @@ static int rv_frames_free(struct st_rx_video_session_impl* s) {
     mt_rte_free(s->st20_frames);
     s->st20_frames = NULL;
   }
-
-  rv_uinit_hdr_split_frame(s);
 
   dbg("%s(%d), succ\n", __func__, s->idx);
   return 0;
@@ -370,14 +286,6 @@ static int rv_frames_alloc(struct mtl_main_impl* impl,
 
   for (int i = 0; i < s->st20_frames_cnt; i++) s->st20_frames[i].idx = i;
   rv_frames_reset(s);
-
-  if (rv_is_hdr_split(s)) {
-    ret = rv_init_hdr_split_frame(s);
-    if (ret < 0) {
-      rv_frames_free(s);
-      return ret;
-    }
-  }
 
   for (int i = 0; i < s->st20_frames_cnt; i++) {
     ret = rv_frame_alloc(impl, s, &s->st20_frames[i], size);
@@ -589,6 +497,10 @@ int rv_start_pcap(struct st_rx_video_session_impl* s, enum mtl_session_port s_po
   if (pcap->pcap) {
     err("%s(%d,%d), pcap dump already started\n", __func__, idx, s_port);
     return -EIO;
+  }
+  if (s->hdr_split_info.gpu_scatter) {
+    err("%s(%d,%d), no pcap dump of frames in GPU memory\n", __func__, idx, s_port);
+    return -ENOTSUP;
   }
   /* the count is in the log, not the name: six digits overflow MTL_PCAP_FILE_MAX_LEN */
   snprintf(pcap->file_name, sizeof(pcap->file_name), "st22rx_s%dp%d_XXXXXX.pcapng", idx,
@@ -929,7 +841,7 @@ static int rv_uinit_hw(struct st_rx_video_session_impl* s) {
 
   for (int i = 0; i < num_port; i++) {
     if (s->rxq[i]) {
-      mt_rxq_put(s->rxq[i]);
+      if ((mt_rxq_put(s->rxq[i]) < 0) && rv_is_hdr_split(s)) rv_hdr_split_keep_slots(s);
       s->rxq[i] = NULL;
     }
   }
@@ -960,13 +872,7 @@ static int rv_init_hw(struct mtl_main_impl* impl, struct st_rx_video_session_imp
     flow.dst_port = s->st20_dst_port[i];
     if (rv_is_hdr_split(s)) {
       flow.flags |= MT_RXQ_FLOW_F_HDR_SPLIT;
-#ifdef ST_HAS_DPDK_HDR_SPLIT
-      flow.hdr_split_mbuf_cb_priv = s;
-      flow.hdr_split_mbuf_cb = rv_hdr_split_mbuf_cb;
-#else
-      err("%s(%d), no hdr_split support on this build\n", __func__, idx);
-      return -ENOTSUP;
-#endif
+      flow.hdr_split_slots = s->hdr_split_info.slots;
     }
     if (mt_has_cni_rx(impl, port)) flow.flags |= MT_RXQ_FLOW_F_FORCE_CNI;
 
@@ -978,7 +884,12 @@ static int rv_init_hw(struct mtl_main_impl* impl, struct st_rx_video_session_imp
     } else {
       s->rxq[i] = mt_rxq_get(impl, port, &flow);
     }
-    if (!s->rxq[i]) return -EIO;
+    if (!s->rxq[i]) {
+      /* the queue did not start and failed to unbind */
+      if (rv_is_hdr_split(s) && rv_hdr_split_bound(s, mt_if(impl, port)))
+        rv_hdr_split_keep_slots(s);
+      return -EIO;
+    }
     info("%s(%d), port(l:%d,p:%d), queue %d udp %d\n", __func__, idx, i, port,
          rv_queue_id(s, i), flow.dst_port);
   }
@@ -1122,7 +1033,7 @@ static int rv_uinit(struct mtl_main_impl* impl, struct st_rx_video_session_impl*
   rv_uinit_mcast(impl, s);
   rv_uinit_sw(impl, s);
   rv_uinit_hw(s);
-  return 0;
+  return rv_hdr_split_uinit(s);
 }
 
 static void rv_session_reset(struct st_rx_video_session_impl* s,
@@ -1339,6 +1250,14 @@ int rv_attach(struct mtl_main_impl* impl, struct st_rx_video_sessions_mgr* mgr,
   rv_init_options(mgr, s, ops, st22_ops);
   rv_session_reset(s, true);
 
+  if (rv_is_hdr_split(s)) {
+    ret = rv_hdr_split_init(impl, s);
+    if (ret < 0) {
+      err("%s(%d), rv_hdr_split_init fail %d\n", __func__, idx, ret);
+      goto fail;
+    }
+  }
+
   ret = rv_init_hw(impl, s);
   if (ret < 0) {
     err("%s(%d), rv_init_hw fail %d\n", __func__, idx, ret);
@@ -1389,7 +1308,7 @@ int rv_attach(struct mtl_main_impl* impl, struct st_rx_video_sessions_mgr* mgr,
   return 0;
 
 fail:
-  rv_uinit(impl, s);
+  if (rv_uinit(impl, s) == -EADDRINUSE) return -EADDRINUSE;
   return ret;
 }
 
@@ -1399,8 +1318,7 @@ int rv_detach(struct mtl_main_impl* impl, struct st_rx_video_sessions_mgr* mgr,
   s->attached = false;
   rv_slots_charge_pending(s);
   rv_stat(mgr, s);
-  rv_uinit(impl, s);
-  return 0;
+  return rv_uinit(impl, s);
 }
 
 /* sets the detect status and selects the burst variant for it */
@@ -1504,9 +1422,25 @@ int rv_update_src(struct st_rx_video_sessions_mgr* mgr,
   struct st20_rx_ops* ops = &s->ops;
   struct mtl_main_impl* impl = mgr->parent;
 
+  if (rv_is_hdr_split(s) && rv_hdr_split_st2110(impl)) {
+    uint16_t nb_rx_desc =
+        mt_if_nb_rx_desc(impl, mt_port_logic2phy(s->port_maps, MTL_SESSION_PORT_P));
+    uint32_t free_slots = rv_hdr_split_free_slots(s);
+    if (free_slots < nb_rx_desc) {
+      err("%s(%d), %u free slots for %u rx descriptors, put frames back first\n",
+          __func__, idx, free_slots, nb_rx_desc);
+      return -EBUSY;
+    }
+  }
+
   rv_uinit_rtcp(s);
   rv_uinit_mcast(impl, s);
   rv_uinit_hw(s);
+  /* a second queue must not write the frames the first still holds */
+  if (s->hdr_split_info.slots_kept) {
+    err("%s(%d), the old rx queue keeps the hdr split slots\n", __func__, idx);
+    return -EADDRINUSE;
+  }
 
   /* update ip and port */
   for (int i = 0; i < num_port; i++) {

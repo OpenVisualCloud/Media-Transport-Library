@@ -64,10 +64,10 @@ static int rv_mgr_init(struct mtl_main_impl* impl, struct mtl_sch_impl* sch,
 
 static int rv_mgr_free_session(struct st_rx_video_sessions_mgr* mgr,
                                struct st_rx_video_session_impl* s, int idx) {
-  rv_detach(mgr->parent, mgr, s);
+  int ret = rv_detach(mgr->parent, mgr, s);
   mgr->sessions[idx] = NULL;
   mt_rte_free(s);
-  return 0;
+  return ret;
 }
 
 static int rv_mgr_uinit(struct st_rx_video_sessions_mgr* mgr) {
@@ -148,11 +148,11 @@ static int rv_mgr_detach(struct st_rx_video_sessions_mgr* mgr,
     return -EIO;
   }
 
-  rv_mgr_free_session(mgr, s, idx);
+  int ret = rv_mgr_free_session(mgr, s, idx);
 
   rx_video_session_put(mgr, idx);
 
-  return 0;
+  return ret;
 }
 
 int rv_mgr_update(struct st_rx_video_sessions_mgr* mgr) {
@@ -339,6 +339,17 @@ static int rv_ops_check(struct st20_rx_ops* ops) {
       if (num_ports > 1) {
         /* only 1 port allowed since the pkt payload is assigned to frame directly */
         err("%s, hdr split only support 1 port, num_ports %d\n", __func__, num_ports);
+        return -EINVAL;
+      }
+      if (ops->flags & ST20_RX_FLAG_AUTO_DETECT) {
+        /* the slots are sized from the ops before any packet */
+        err("%s, hdr split needs the format, no auto detect\n", __func__);
+        return -EINVAL;
+      }
+      if (ops->flags &
+          (ST20_RX_FLAG_TIMING_PARSER_STAT | ST20_RX_FLAG_TIMING_PARSER_META)) {
+        /* the detector reads RTP from the header mbuf, which ends at UDP */
+        err("%s, hdr split has no timing parser\n", __func__);
         return -EINVAL;
       }
     }
@@ -531,16 +542,17 @@ static int rv_api_update_source(struct mtl_sch_impl* sch,
   return 0;
 }
 
-/* detaches the session and gives its quota back to the scheduler */
-static void rv_api_free(struct mtl_sch_impl* sch, struct st_rx_video_session_impl* s,
-                        int quota_mbs) {
+/* detaches the session and gives its quota back to the scheduler; returns the error of
+ * the detach, the session is gone also then */
+static int rv_api_free(struct mtl_sch_impl* sch, struct st_rx_video_session_impl* s,
+                       int quota_mbs) {
   int sch_idx = sch->idx, idx = s->idx;
-  int ret;
+  int ret, detach_ret;
 
   mt_pthread_mutex_lock(&sch->rx_video_mgr_mutex);
-  ret = rv_mgr_detach(&sch->rx_video_mgr, s);
+  detach_ret = rv_mgr_detach(&sch->rx_video_mgr, s);
   mt_pthread_mutex_unlock(&sch->rx_video_mgr_mutex);
-  if (ret < 0)
+  if (detach_ret < 0)
     err("%s(%d,%d), st_rx_video_sessions_mgr_detach fail\n", __func__, sch_idx, idx);
 
   ret = mt_sch_put(sch, quota_mbs);
@@ -550,13 +562,15 @@ static void rv_api_free(struct mtl_sch_impl* sch, struct st_rx_video_session_imp
   mt_pthread_mutex_lock(&sch->rx_video_mgr_mutex);
   rv_mgr_update(&sch->rx_video_mgr);
   mt_pthread_mutex_unlock(&sch->rx_video_mgr_mutex);
+  return detach_ret;
 }
 
 static int rv_api_put_framebuff(struct st_rx_video_session_impl* s, void* framebuff) {
   for (int i = 0; i < s->st20_frames_cnt; i++) {
     struct st_frame_trans* st20_frame = &s->st20_frames[i];
 
-    if (st20_frame->addr == framebuff) {
+    /* slotted hdr split can give two frames one address, take one that is out */
+    if (st20_frame->addr == framebuff && rte_atomic32_read(&st20_frame->refcnt) > 0) {
       dbg("%s(%d), put frame at %d\n", __func__, s->idx, i);
       return rv_frames_put(s, st20_frame);
     }
@@ -875,6 +889,31 @@ int st20_rx_put_framebuff(st20_rx_handle handle, void* framebuff) {
   return ret;
 }
 
+int st20_rx_sync_framebuff(st20_rx_handle handle, void* framebuff) {
+  struct st_rx_video_session_handle_impl* s_impl = handle;
+  struct st_rx_video_hdr_split_info* hs;
+  int ret = 0;
+
+  MT_HANDLE_GUARD(s_impl, MT_HANDLE_RX_VIDEO, -EIO);
+
+  hs = &s_impl->impl->hdr_split_info;
+  if (hs->gpu_scatter) {
+    size_t offset = (uint8_t*)framebuff - (uint8_t*)hs->slots->frames;
+    size_t frame = offset / hs->slots->frame_stride;
+
+    if ((offset % hs->slots->frame_stride) ||
+        (frame >= (size_t)s_impl->impl->st20_frames_cnt)) {
+      err("%s(%d), invalid frame %p\n", __func__, s_impl->impl->idx, framebuff);
+      ret = -EINVAL;
+    } else {
+      ret = mt_gpu_scatter_run(hs->gpu_scatter, frame);
+    }
+  }
+
+  MT_HANDLE_RELEASE(s_impl);
+  return ret;
+}
+
 size_t st20_rx_get_framebuffer_size(st20_rx_handle handle) {
   struct st_rx_video_session_handle_impl* s_impl = handle;
   struct st_rx_video_session_impl* s;
@@ -985,11 +1024,12 @@ int rv_st20_free(st20_rx_handle handle) {
   int sch_idx = sch->idx, idx = s_impl->impl->idx;
 
   notice("%s(%d,%d), start\n", __func__, sch_idx, idx);
-  rv_api_free(sch, s_impl->impl, s_impl->quota_mbs);
+  int ret = rv_api_free(sch, s_impl->impl, s_impl->quota_mbs);
   mt_rte_free(s_impl);
   rte_atomic32_dec(&impl->st20_rx_sessions_cnt);
   notice("%s, succ on sch %d session %d\n", __func__, sch_idx, idx);
-  return 0;
+  /* -EADDRINUSE: a hdr split rx queue still holds the frames, ext frames must stay */
+  return ret;
 }
 
 int st20_rx_free(st20_rx_handle handle) {

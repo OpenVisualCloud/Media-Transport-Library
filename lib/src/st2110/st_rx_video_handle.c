@@ -28,6 +28,9 @@ static __rte_always_inline void rv_slot_pkt_lcore_add_frame_size(
   slot->pkt_lcore_frame_recv_size += size;
 }
 
+/* time between two polls of a queue that fills GPU memory */
+#define ST_RX_HDR_SPLIT_GPU_POLL_US (20)
+
 static struct st_frame_trans* rv_frames_get(struct st_rx_video_session_impl* s) {
   struct st_frame_trans* st20_frame;
 
@@ -428,7 +431,9 @@ static void rv_st20_frame_deliver(struct st_rx_video_session_impl* s,
   rv_frame_field_stat(s, slot);
   MT_USDT_ST20_RX_FRAME_AVAILABLE(s->parent->idx, s->idx, frame->idx, frame->addr,
                                   slot->tmstamp, meta->frame_recv_size);
-  if (rv_frame_dump_due(s, MT_USDT_ST20_RX_FRAME_DUMP_ENABLED()))
+  /* a CPU read of GPU memory blocks the tasklet */
+  if (rv_frame_dump_due(s, MT_USDT_ST20_RX_FRAME_DUMP_ENABLED()) &&
+      !s->hdr_split_info.gpu_scatter)
     rv_usdt_dump_frame(s->impl, s, frame);
 
   if (meta->frame_recv_size >= s->st20_frame_size) {
@@ -802,8 +807,20 @@ static int rv_frames_query_ext(struct st_rx_video_session_impl* s,
 static bool rv_slot_take_frame(struct st_rx_video_session_impl* s,
                                struct st_rx_video_slot_impl* slot, uint32_t tmstamp,
                                void* hdr_split_pd) {
-  struct st_frame_trans* frame_info = rv_frames_get(s);
+  const struct mt_hdr_split_slots* hs_slots = s->hdr_split_info.slots;
   MTL_MAY_UNUSED(tmstamp);
+
+  /* after an outage a later frame can go on in the memory of the frame before it */
+  if (hdr_split_pd && hs_slots->split_len &&
+      rv_hdr_split_frame_busy(s, ((uint8_t*)hdr_split_pd - (uint8_t*)hs_slots->frames) /
+                                     hs_slots->frame_stride)) {
+    dbg("%s(%d): frame %p still in use, tmstamp %u\n", __func__, s->idx, hdr_split_pd,
+        tmstamp);
+    s->port_user_stats.stat_slot_get_frame_fail++;
+    return false;
+  }
+
+  struct st_frame_trans* frame_info = rv_frames_get(s);
 
   if (!frame_info) {
     s->port_user_stats.stat_slot_get_frame_fail++;
@@ -912,6 +929,11 @@ struct rv_pkt {
   uint64_t offset;
   size_t payload_length;
   bool dma_copy;
+  /* header split: the slot the NIC wrote, the slot of the packet in its frame, and the
+   * header bytes before the pixels */
+  uint32_t mbuf_slot;
+  uint32_t pkt_slot;
+  uint32_t hdr_len;
 };
 
 /* The jobs of one packet kind, NULL where the kind has none. They byte-swap with the
@@ -1700,25 +1722,106 @@ static __rte_always_inline bool rv_rtp_pkt_notify(struct st_rx_video_session_imp
   return false;
 }
 
+/* A lost packet moves each later one to the slot before its own. Once enough packets
+ * agree on the distance, leave that many slots out. */
+static void rv_hdr_split_skew(struct st_rx_video_session_impl* s, uint32_t skew) {
+  struct st_rx_video_hdr_split_info* hs = &s->hdr_split_info;
+
+  if (skew != hs->skew) {
+    hs->skew = skew;
+    hs->skew_cnt = 0;
+  }
+  if (++hs->skew_cnt < hs->skew_max) return;
+  hs->slots->skip = skew;
+  hs->skew_cnt = 0;
+  /* the slots in the rx ring still have the old distance */
+  hs->skew_max = hs->in_use_max + ST_RX_HDR_SPLIT_SKEW_PKTS;
+}
+
+/* Finds the frame of a packet the NIC split after the SRD headers, or NULL if its pixels
+ * are not at their place in the frame. */
+static uint8_t* rv_hdr_split_contiguous_frame(struct st_rx_video_session_impl* s,
+                                              struct rte_mbuf* mbuf, uint32_t mbuf_slot,
+                                              uint32_t offset, uint32_t hdr_len,
+                                              size_t payload_length) {
+  struct st_rx_video_hdr_split_info* hs = &s->hdr_split_info;
+  struct mt_hdr_split_slots* slots = hs->slots;
+  uint32_t mpf = slots->mbufs_per_frame;
+  uint32_t pkt_slot =
+      offset / hs->unit_size * hs->unit_pkts + offset % hs->unit_size / hs->pkt_len;
+  uint32_t pos = mbuf_slot % mpf;
+
+  if (!payload_length || (payload_length > hs->pkt_len) ||
+      (hdr_len + payload_length > (size_t)mbuf->data_len + mbuf->next->data_len) ||
+      (slots->data_offs[pkt_slot] != offset + slots->split_len - hdr_len)) {
+    s->port_user_stats.stat_pkts_not_bpm++;
+    return NULL;
+  }
+  if (pos != pkt_slot) {
+    rv_hdr_split_skew(s, (pkt_slot + mpf - pos) % mpf);
+    s->port_user_stats.stat_pkts_wrong_payload_hdr_split++;
+    return NULL;
+  }
+  hs->skew_cnt = 0;
+  hs->skew_max = ST_RX_HDR_SPLIT_SKEW_PKTS;
+  return (uint8_t*)slots->frames + mbuf_slot / mpf * slots->frame_stride;
+}
+
+/* the rtp header of a packet the NIC split after UDP: the start of the payload segment */
+static __rte_always_inline struct st20_rfc4175_rtp_hdr* rv_hdr_split_rtp_in_slot(
+    struct st_rx_video_session_impl* s, struct rv_pkt* pkt) {
+  struct st_rx_video_hdr_split_info* hs = &s->hdr_split_info;
+  struct rte_mbuf* mbuf_next = pkt->mbuf->next;
+  uint8_t* frames = hs->slots->frames;
+
+  if (!mbuf_next || ((uint8_t*)mbuf_next->buf_addr < frames) ||
+      ((uint8_t*)mbuf_next->buf_addr >= frames + hs->frames_size) ||
+      (mbuf_next->data_len < sizeof(struct st20_rfc4175_rtp_hdr)) ||
+      (mbuf_next->data_len > hs->slot_size))
+    return NULL;
+  pkt->mbuf_slot = ((uint8_t*)mbuf_next->buf_addr - frames) / hs->slots->stride;
+  return rte_pktmbuf_mtod(mbuf_next, struct st20_rfc4175_rtp_hdr*);
+}
+
+/* the rtp header of a packet the NIC split at split_len: no header is in the frame */
+static __rte_always_inline struct st20_rfc4175_rtp_hdr* rv_hdr_split_rtp_in_hdr(
+    struct st_rx_video_session_impl* s, struct rv_pkt* pkt) {
+  struct rte_mbuf* mbuf = pkt->mbuf;
+
+  if (!mbuf->next || (mbuf->data_len < sizeof(struct st_rfc4175_video_hdr) +
+                                           sizeof(struct st20_rfc4175_extra_rtp_hdr)))
+    return NULL;
+  pkt->mbuf_slot = mt_hdr_split_mbuf_idx(mbuf->next);
+  if (pkt->mbuf_slot >= s->hdr_split_info.slots->nb_slots) return NULL;
+  return rte_pktmbuf_mtod_offset(
+      mbuf, struct st20_rfc4175_rtp_hdr*,
+      sizeof(struct st_rfc4175_video_hdr) - sizeof(struct st20_rfc4175_rtp_hdr));
+}
+
 static __rte_always_inline int rv_hdr_split_pkt_parse(struct st_rx_video_session_impl* s,
                                                       struct rv_pkt* pkt) {
-  size_t hdr_offset =
-      sizeof(struct st_rfc4175_video_hdr) - sizeof(struct st20_rfc4175_rtp_hdr);
-  struct st20_rfc4175_rtp_hdr* rtp =
-      rte_pktmbuf_mtod_offset(pkt->mbuf, struct st20_rfc4175_rtp_hdr*, hdr_offset);
-  MTL_MAY_UNUSED(s);
-
+  struct st20_rfc4175_rtp_hdr* rtp = s->hdr_split_info.slots->split_len
+                                         ? rv_hdr_split_rtp_in_hdr(s, pkt)
+                                         : rv_hdr_split_rtp_in_slot(s, pkt);
+  if (!rtp) {
+    s->port_user_stats.stat_pkts_wrong_payload_hdr_split++;
+    return -EINVAL;
+  }
   pkt->rtp = &rtp->base;
-  pkt->payload = &rtp[1];
+  pkt->hdr_len = sizeof(struct st_rfc4175_video_hdr);
   pkt->line1_number = __builtin_bswap16(rtp->row_number); /* 0 to 1079 for 1080p */
+  pkt->second_field = (pkt->line1_number & ST20_SECOND_FIELD) ? true : false;
+  pkt->line1_number &= ~ST20_SECOND_FIELD;
   /* [0, 480, 960, 1440] for 1080p */
   pkt->line1_offset = __builtin_bswap16(rtp->row_offset);
+  pkt->line1_length = __builtin_bswap16(rtp->row_length); /* 1200 for 1080p */
+  pkt->payload_length = pkt->line1_length;
   if (pkt->line1_offset & ST20_SRD_OFFSET_CONTINUATION) {
     pkt->line1_offset &= ~ST20_SRD_OFFSET_CONTINUATION;
-    pkt->extra_rtp = pkt->payload;
-    pkt->payload += sizeof(*pkt->extra_rtp);
+    pkt->extra_rtp = (struct st20_rfc4175_extra_rtp_hdr*)&rtp[1];
+    pkt->hdr_len += sizeof(*pkt->extra_rtp);
+    pkt->payload_length += __builtin_bswap16(pkt->extra_rtp->row_length);
   }
-  pkt->line1_length = __builtin_bswap16(rtp->row_length); /* 1200 for 1080p */
   pkt->tmstamp = __builtin_bswap32(rtp->base.tmstamp);
   pkt->seq_id_u32 = rv_rtp_seq_id(rtp);
   return RV_PKT_NEXT;
@@ -1726,25 +1829,65 @@ static __rte_always_inline int rv_hdr_split_pkt_parse(struct st_rx_video_session
 
 static __rte_always_inline int rv_hdr_split_pkt_check_hdr(
     struct st_rx_video_session_impl* s, struct rv_pkt* pkt) {
-  int ret = rv_pkt_check_rtp(s, pkt->s_port, pkt->rtp->payload_type, pkt->rtp);
-  if (ret <= 0) return ret;
-  if (!s->hdr_split_info[pkt->s_port].mbuf_pool_ready) {
-    s->port_user_stats.stat_pkts_no_slot++;
-    return -EINVAL;
-  }
-  return RV_PKT_NEXT;
+  return rv_pkt_check_rtp(s, pkt->s_port, pkt->rtp->payload_type, pkt->rtp);
 }
 
-/* the nic split the payload to the second segment, which locates the slot */
+/* the start of the frame of a packet the NIC split after UDP, NULL if the frame does not
+ * lie in the slots */
+static __rte_always_inline uint8_t* rv_hdr_split_slotted_frame(
+    struct st_rx_video_session_impl* s, struct rv_pkt* pkt, uint32_t offset) {
+  struct st_rx_video_hdr_split_info* hs = &s->hdr_split_info;
+  struct mt_hdr_split_slots* slots = hs->slots;
+  const size_t rtp_off =
+      sizeof(struct st_rfc4175_video_hdr) - sizeof(struct st20_rfc4175_rtp_hdr);
+
+  if ((offset % hs->pkt_len) ||
+      ((pkt->payload_length != hs->pkt_len) && !pkt->rtp->marker)) {
+    s->port_user_stats.stat_pkts_not_bpm++;
+    return NULL;
+  }
+  if (pkt->hdr_len - rtp_off + pkt->payload_length != pkt->mbuf->next->data_len) {
+    s->port_user_stats.stat_pkts_wrong_len_dropped++;
+    return NULL;
+  }
+  /* the packet of offset k * pkt_len belongs to slot k of the frame */
+  pkt->pkt_slot = offset / hs->pkt_len;
+  /* a frame must lie in the slots, also an incomplete one the app may read */
+  if ((pkt->mbuf_slot < pkt->pkt_slot) ||
+      (pkt->mbuf_slot - pkt->pkt_slot + slots->mbufs_per_frame > slots->nb_slots)) {
+    s->port_user_stats.stat_pkts_wrong_payload_hdr_split++;
+    return NULL;
+  }
+  return (uint8_t*)pkt->rtp - (size_t)pkt->pkt_slot * slots->stride;
+}
+
+/* checks where the NIC put the pixels, before a slot opens at that frame: the payload of
+ * pkt becomes the start of the frame */
+static __rte_always_inline int rv_hdr_split_pkt_check_mbuf(
+    struct st_rx_video_session_impl* s, struct rv_pkt* pkt) {
+  uint32_t offset = (pkt->line1_number * s->ops.width + pkt->line1_offset) /
+                    s->st20_pg.coverage * s->st20_pg.size;
+
+  if ((offset + pkt->payload_length) > s->st20_frame_size) {
+    dbg("%s(%d,%d): invalid offset %u frame size %" PRIu64 "\n", __func__, s->idx,
+        pkt->s_port, offset, s->st20_frame_size);
+    s->port_user_stats.stat_pkts_offset_dropped++;
+    return -EIO;
+  }
+  pkt->offset = offset;
+  if (s->hdr_split_info.slots->split_len)
+    pkt->payload = rv_hdr_split_contiguous_frame(s, pkt->mbuf, pkt->mbuf_slot, offset,
+                                                 pkt->hdr_len, pkt->payload_length);
+  else
+    pkt->payload = rv_hdr_split_slotted_frame(s, pkt, offset);
+  return pkt->payload ? RV_PKT_NEXT : -EIO;
+}
+
 static __rte_always_inline int rv_hdr_split_pkt_find_slot(
     struct st_rx_video_session_impl* s, struct rv_pkt* pkt) {
-  struct rte_mbuf* mbuf_next = pkt->mbuf->next;
-
-  if (mbuf_next && mbuf_next->data_len) pkt->payload = rte_pktmbuf_mtod(mbuf_next, void*);
   int ret = rv_pkt_find_slot(s, pkt, pkt->payload);
   if (ret <= 0) return ret;
-  pkt->slot->second_field = (pkt->line1_number & ST20_SECOND_FIELD) ? true : false;
-  pkt->line1_number &= ~ST20_SECOND_FIELD;
+  pkt->slot->second_field = pkt->second_field;
   return RV_PKT_NEXT;
 }
 
@@ -1787,74 +1930,71 @@ static __rte_always_inline int rv_hdr_split_pkt_find_idx(
   return RV_PKT_NEXT;
 }
 
-static __rte_always_inline int rv_hdr_split_pkt_check_offset(
-    struct st_rx_video_session_impl* s, struct rv_pkt* pkt, bool marker) {
-  /* calculate offset */
-  uint32_t offset = (pkt->line1_number * s->ops.width + pkt->line1_offset) /
-                    s->st20_pg.coverage * s->st20_pg.size;
-  size_t payload_length = pkt->line1_length;
-  if (pkt->extra_rtp) payload_length += __builtin_bswap16(pkt->extra_rtp->row_length);
-  if ((offset + payload_length) > s->st20_frame_size) {
-    dbg("%s(%d,%d): invalid offset %u frame size %" PRIu64 "\n", __func__, s->idx,
-        pkt->s_port, offset, s->st20_frame_size);
-    s->port_user_stats.stat_pkts_offset_dropped++;
+/* puts the first pixels, which are in the header mbuf, to their place in the frame, or in
+ * the host table of a frame in GPU memory */
+static __rte_always_inline void rv_hdr_split_place_first(
+    struct st_rx_video_session_impl* s, struct rv_pkt* pkt) {
+  struct st_rx_video_hdr_split_info* hs = &s->hdr_split_info;
+  struct mt_hdr_split_slots* slots = hs->slots;
+  uint8_t* first = rte_pktmbuf_mtod_offset(pkt->mbuf, uint8_t*, pkt->hdr_len);
+  uint32_t gap = slots->split_len - pkt->hdr_len;
+  uint32_t len = RTE_MIN(gap, pkt->payload_length);
+
+  if (!hs->gpu_scatter) {
+    rte_memcpy((uint8_t*)pkt->payload + pkt->offset, first, len);
+    return;
+  }
+  uint32_t frame = pkt->mbuf_slot / slots->mbufs_per_frame;
+  struct mt_gpu_scatter_pkt* entry = mt_gpu_scatter_pkts(hs->gpu_scatter, frame) +
+                                     pkt->mbuf_slot % slots->mbufs_per_frame;
+  rte_memcpy(entry->data, first, sizeof(entry->data));
+  entry->gap = gap;
+  entry->len = len;
+}
+
+/* moves a last packet that is in the wrong slot, and drops any other one */
+static __rte_always_inline int rv_hdr_split_move_marker(
+    struct st_rx_video_session_impl* s, struct rv_pkt* pkt) {
+  struct st_rx_video_hdr_split_info* hs = &s->hdr_split_info;
+  struct mt_hdr_split_slots* slots = hs->slots;
+  uint16_t len = pkt->mbuf->next->data_len;
+  uint8_t* expect =
+      (uint8_t*)pkt->slot->frame->addr + (size_t)pkt->pkt_slot * slots->stride;
+
+  dbg("%s(%d,%d), payload mismatch %p:%p on pkt %d\n", __func__, s->idx, pkt->s_port,
+      pkt->rtp, expect, pkt->pkt_idx);
+  /* may caused by ooo, imiss, the last pkt(ddp not split for unknow cause) */
+  if (!pkt->rtp->marker || (expect + len > (uint8_t*)slots->frames + hs->frames_size)) {
+    s->port_user_stats.stat_pkts_wrong_payload_hdr_split++;
     return -EIO;
   }
-  if ((payload_length != ST_VIDEO_BPM_SIZE) && !marker) {
-    s->port_user_stats.stat_pkts_not_bpm++;
-    return -EIO;
-  }
-  pkt->offset = offset;
-  pkt->payload_length = payload_length;
+  s->port_user_stats.stat_pkts_copy_hdr_split++;
+  rv_frame_memcpy(s, expect, pkt->rtp, len);
   return RV_PKT_NEXT;
 }
 
-/* checks where the nic put the payload; copies only a misplaced marker packet */
+/* the nic wrote the pixels: only the first ones or a misplaced marker packet need work */
 static __rte_always_inline int rv_hdr_split_pkt_place(struct st_rx_video_session_impl* s,
                                                       struct rv_pkt* pkt) {
-  struct st_rx_video_hdr_split_info* hdr_split = &s->hdr_split_info[pkt->s_port];
-  void* payload = pkt->payload;
-  int pkt_idx = pkt->pkt_idx;
-  bool marker = pkt->rtp->marker;
-  bool need_copy = false;
+  struct mt_hdr_split_slots* slots = s->hdr_split_info.slots;
+  bool in_place = (pkt->payload == pkt->slot->frame->addr);
 
-  int ret = rv_hdr_split_pkt_check_offset(s, pkt, marker);
-  if (ret <= 0) return ret;
-
-  if (!pkt_idx) {
-    hdr_split->cur_frame_addr = payload;
-    /* Cut RTE_PKTMBUF_HEADROOM since rte_mbuf_data_iova_default has offset */
-    hdr_split->cur_frame_mbuf_idx =
-        (payload - RTE_PKTMBUF_HEADROOM - hdr_split->frames) / ST_VIDEO_BPM_SIZE;
-    dbg("%s(%d,%d), cur_frame_addr %p cur_frame_idx %u\n", __func__, s->idx, pkt->s_port,
-        hdr_split->cur_frame_addr, hdr_split->cur_frame_mbuf_idx);
-    if (hdr_split->cur_frame_mbuf_idx % hdr_split->mbufs_per_frame) {
+  if (!pkt->pkt_idx) {
+    slots->cur_frame_mbuf_idx = pkt->mbuf_slot;
+    if (pkt->mbuf_slot % slots->mbufs_per_frame) {
       s->port_user_stats.stat_mismatch_hdr_split_frame++;
-      dbg("%s(%d,%d), cur_frame_addr %p cur_frame_idx %u mbufs_per_frame %u\n", __func__,
-          s->idx, pkt->s_port, hdr_split->cur_frame_addr, hdr_split->cur_frame_mbuf_idx,
-          hdr_split->mbufs_per_frame);
-    }
-  } else {
-    void* expect_payload =
-        hdr_split->cur_frame_addr + (ptrdiff_t)(pkt_idx * ST_VIDEO_BPM_SIZE);
-    if (expect_payload != payload) {
-      dbg("%s(%d,%d), payload mismatch %p:%p on pkt %d\n", __func__, s->idx, pkt->s_port,
-          payload, expect_payload, pkt_idx);
-      /* may caused by ooo, imiss, the last pkt(ddp not split for unknow cause) */
-      if (marker && (expect_payload < (hdr_split->frames + hdr_split->frames_size))) {
-        need_copy = true;
-        s->port_user_stats.stat_pkts_copy_hdr_split++;
-      } else { /* no way to recover since nic is in writing dram */
-        s->port_user_stats.stat_pkts_wrong_payload_hdr_split++;
-        return -EIO;
-      }
+      dbg("%s(%d,%d), frame starts at slot %u, mbufs_per_frame %u\n", __func__, s->idx,
+          pkt->s_port, pkt->mbuf_slot, slots->mbufs_per_frame);
     }
   }
+  if (!slots->split_len) return in_place ? RV_PKT_NEXT : rv_hdr_split_move_marker(s, pkt);
 
-  if (need_copy) {
-    rv_frame_memcpy(s, pkt->slot->frame->addr + pkt->offset, payload,
-                    pkt->payload_length);
+  /* the rest of a frame that a skip moved to the next frame memory */
+  if (!in_place) {
+    s->port_user_stats.stat_pkts_wrong_payload_hdr_split++;
+    return -EIO;
   }
+  rv_hdr_split_place_first(s, pkt);
   return RV_PKT_NEXT;
 }
 
@@ -1964,6 +2104,7 @@ static const struct rv_kind_ops rv_rtp_ops = {
 static const struct rv_kind_ops rv_hdr_split_ops = {
     .parse = rv_hdr_split_pkt_parse,
     .check_hdr = rv_hdr_split_pkt_check_hdr,
+    .check_mbuf = rv_hdr_split_pkt_check_mbuf,
     .find_slot = rv_hdr_split_pkt_find_slot,
     .find_idx = rv_hdr_split_pkt_find_idx,
     .place = rv_hdr_split_pkt_place,
@@ -2281,59 +2422,6 @@ int rv_pkt_lcore_func(void* args) {
   return 0;
 }
 
-#ifdef ST_HAS_DPDK_HDR_SPLIT
-/* run within the context of receiver lcore */
-int rv_hdr_split_mbuf_cb(void* priv, struct rte_eth_hdrs_mbuf* mbuf) {
-  struct st_rx_video_session_impl* s = priv;
-  struct st_rx_video_hdr_split_info* hdr_split = &s->hdr_split_info[MTL_SESSION_PORT_P];
-  uint32_t alloc_idx = hdr_split->mbuf_alloc_idx;
-  uint32_t cur_frame_mbuf_idx = hdr_split->cur_frame_mbuf_idx;
-
-  if (cur_frame_mbuf_idx) {
-    uint32_t next_frame_start_idx = cur_frame_mbuf_idx + hdr_split->mbufs_per_frame;
-
-    if (alloc_idx == next_frame_start_idx) {
-      /* start of next frame, reset if remaining frame space is capable one frame */
-      if ((alloc_idx + hdr_split->mbufs_per_frame) >= hdr_split->mbufs_total) {
-        dbg("%s(%d), idx reset at idx %u, cur_frame_mbuf_idx %u\n", __func__, s->idx,
-            alloc_idx, cur_frame_mbuf_idx);
-        /* notify for mismatch frame address */
-        if (cur_frame_mbuf_idx % hdr_split->mbufs_per_frame) {
-          dbg("%s(%d), idx reset for mismatch frame at idx %u, cur_frame_mbuf_idx %u\n",
-              __func__, s->idx, alloc_idx, cur_frame_mbuf_idx);
-        }
-        alloc_idx = 0;
-      }
-    }
-  } else { /* warm up mbuf stage */
-    uint32_t remaining_mbufs = hdr_split->mbufs_total - alloc_idx;
-    if (remaining_mbufs < hdr_split->mbufs_per_frame) {
-      /* all mbuf ready, start from zero */
-      info("%s(%d), alloc idx reset at %u as pool ready\n", __func__, s->idx, alloc_idx);
-      alloc_idx = 0;
-      hdr_split->mbuf_pool_ready = true;
-    }
-  }
-
-  mbuf->buf_addr = hdr_split->frames + alloc_idx * ST_VIDEO_BPM_SIZE;
-  mbuf->buf_iova = hdr_split->frames_iova + alloc_idx * ST_VIDEO_BPM_SIZE;
-  dbg("%s(%d), mbuf alloc idx %u, buf %p\n", __func__, s->idx, alloc_idx, mbuf->buf_addr);
-
-  /* point to next alloc_idx */
-  alloc_idx++;
-  if (alloc_idx >= hdr_split->mbufs_total) {
-    /* only happen if cur_frame_mbuf_idx not get updated since imiss */
-    err("%s(%d), alloc idx %u(%p) reset as it reach end %u\n", __func__, s->idx,
-        alloc_idx, mbuf->buf_addr, hdr_split->mbufs_total);
-    alloc_idx = 0;
-    hdr_split->mbuf_pool_ready = true;
-  }
-  hdr_split->mbuf_alloc_idx = alloc_idx;
-
-  return 0;
-}
-#endif
-
 static int rv_dump_pcap(struct st_rx_video_session_impl* s, struct rte_mbuf** mbufs,
                         uint16_t nb, enum mtl_session_port s_port) {
   enum mtl_port port = mt_port_logic2phy(s->port_maps, s_port);
@@ -2427,6 +2515,24 @@ static __rte_always_inline void rv_usdt_pcap(struct st_rx_video_session_impl* s,
   }
 }
 
+/* Whether to poll a queue that fills GPU memory now. At a high rate, two effects drop
+ * packets:
+ * - Polls of an almost empty ring slow down the NIC writes to the GPU, so they need a
+ * gap.
+ * - A GPU with no work puts its memory to sleep in the blanking gap of the stream, and
+ * the next NIC write waits for it. A CPU write per poll keeps it awake. The last
+ * bytes of the mapping are behind the frames. */
+static inline bool rv_hdr_split_gpu_poll(struct st_rx_video_hdr_split_info* hs) {
+  uint64_t tsc = rte_rdtsc();
+
+  if (tsc < hs->gpu_poll_tsc) return false;
+  hs->gpu_poll_tsc = tsc + rte_get_tsc_hz() / US_PER_S * ST_RX_HDR_SPLIT_GPU_POLL_US;
+  *(volatile uint64_t*)((uint8_t*)hs->slots->frames + hs->gpu_map_size -
+                        sizeof(uint64_t)) = tsc;
+  rte_wmb();
+  return true;
+}
+
 /* counts the burst and writes the timing parser inputs (burst count, continuous burst) */
 static __rte_always_inline void rv_burst_stats(struct st_rx_video_session_impl* s,
                                                int s_port, uint16_t rv) {
@@ -2486,6 +2592,9 @@ static int rv_session_visit(struct mtl_main_impl* impl,
                             struct st_rx_video_session_impl* s) {
   struct rte_mbuf* mbuf[s->rx_burst_size];
   int num_port = s->ops.num_port;
+  struct st_rx_video_hdr_split_info* hs = &s->hdr_split_info;
+
+  if (hs->gpu_scatter && !rv_hdr_split_gpu_poll(hs)) return MTL_TASKLET_ALL_DONE;
   bool done = rv_dma_poll(s);
 
   for (int s_port = 0; s_port < num_port; s_port++) {
@@ -2495,6 +2604,7 @@ static int rv_session_visit(struct mtl_main_impl* impl,
     uint16_t rv = mt_rxq_burst(s->rxq[s_port], &mbuf[0], s->rx_burst_size);
     rv_burst_stats(s, s_port, rv);
     if (!rv) continue;
+    if (rv == s->rx_burst_size) hs->gpu_poll_tsc = 0; /* more packets wait */
 
     int check_err_status = rv_burst(s, s_port, &mbuf[0], rv);
     if (check_err_status < 0) {

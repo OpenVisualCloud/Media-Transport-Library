@@ -38,6 +38,7 @@
 #undef MTL_HAS_USDT
 #include "st2110/st_rx_video_api.c"
 #include "st2110/st_rx_video_handle.c"
+#include "st2110/st_rx_video_hdr_split.c"
 #include "st2110/st_rx_video_session.c"
 #include "st2110/st_rx_video_stats.c"
 #include "st40_api.h"

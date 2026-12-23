@@ -147,6 +147,18 @@ TEST_F(St20TxQueueRecoveryTest,
   EXPECT_EQ(0u, ut_txv_recovery_queue_bps(ctx_, kP));
 }
 
+/* TSC on a queue with the rate of another stream sends packets after their TPR,
+ * ST 2110-21:2022 6.6.2 */
+TEST_F(St20TxQueueRecoveryTest,
+       RecoveryFailsWhenAnUnshapedLegGetsAQueueThatKeepsItsRate) {
+  ut_txv_recovery_set_tsc_on_rl_port(ctx_, kP);
+  ut_txv_recovery_set_queue_bps(ctx_, kP, 0);
+  ut_txv_recovery_set_left_bps(ctx_, kP, 123456789);
+  ut_txv_set_train_set_bps_ret(ctx_, -EBUSY);
+
+  EXPECT_EQ(-EBUSY, ut_txv_recover(ctx_, kP));
+}
+
 /* A TSC leg of an RL port whose queue has a rate keeps it: an ST22 frame leg, which
  * tv_init_hw() programs at tv_rl_bps() untrained, or the 2022-7 partner of a fallback,
  * which keeps the rate it trained. */
