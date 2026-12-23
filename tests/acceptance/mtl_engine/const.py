@@ -29,6 +29,8 @@ FFMPEG_EXE = f"{FFMPEG_PATH}/ffmpeg"
 FFPROBE_EXE = f"{FFMPEG_PATH}/ffprobe"
 RXTXAPP_PATH = f"{PREFIX}/mtl/bin"
 RXTXAPP_EXE = f"{RXTXAPP_PATH}/RxTxApp"
+# The performance tests select their CPUs, so the CPU list of the user must not.
+PERF_RXTXAPP_PATH = f"env -u MTL_LCORE_ARGUMENT {RXTXAPP_PATH}"
 MTL_MANAGER_EXE = f"{RXTXAPP_PATH}/MtlManager"
 MTL_LIB_PATH = f"{PREFIX}/mtl/lib64"
 MTL_LIB_PATH = f"{MTL_LIB_PATH}:{PREFIX}/mtl/lib/x86_64-linux-gnu"

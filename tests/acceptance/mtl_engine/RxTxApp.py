@@ -10,7 +10,7 @@ from typing import List, Optional, Tuple
 
 from mfd_connect import SSHConnection
 from mtl_engine import ip_pools
-from mtl_engine.const import RXTXAPP_EXE
+from mtl_engine.const import PERF_RXTXAPP_PATH, RXTXAPP_EXE
 
 from . import rxtxapp_config
 from .execute import log_fail, run
@@ -728,7 +728,10 @@ def execute_perf_test(
     f.write_text(config_json, encoding="utf-8")
     config_path = os.path.join(build, config_file)
 
-    command = f"sudo {RXTXAPP_EXE} --config_file {config_path} --test_time {test_time}"
+    command = (
+        f"sudo {PERF_RXTXAPP_PATH}/RxTxApp --config_file {config_path} "
+        f"--test_time {test_time}"
+    )
 
     logger.info(f"Performance RxTxApp Command: {command}")
 

@@ -21,7 +21,7 @@ from common.nicctl import ensure_vfio_bound, reset_vfio_bindings
 from conftest import get_host_mtl_path, is_host_sut
 from mfd_common_libs.log_levels import TEST_PASS
 from mtl_engine import ip_pools
-from mtl_engine.const import PERF_LOG_FOLDER, RXTXAPP_PATH
+from mtl_engine.const import PERF_LOG_FOLDER, PERF_RXTXAPP_PATH
 from mtl_engine.dma import setup_host_dma_all
 from mtl_engine.execute import (
     MTL_APP_NAMES,
@@ -693,7 +693,7 @@ def _run_iteration(
         }
 
     # ── Companion app ──
-    companion_app = RxTxApp(RXTXAPP_PATH)
+    companion_app = RxTxApp(PERF_RXTXAPP_PATH)
     # E830 HW rate-limiter takes ~2 s per TX queue; with many sessions
     # the measured TX app runs much longer than test_time alone.
     rl_overhead = num_sessions * 3 if is_tx else 0
@@ -813,7 +813,7 @@ def _run_iteration(
 
     try:
         # ── Build measured app ──
-        measured_app = RxTxApp(RXTXAPP_PATH)
+        measured_app = RxTxApp(PERF_RXTXAPP_PATH)
         measured_kwargs = {
             **base_kwargs,
             **sut_extra_kwargs,  # SC or MC scheduler settings for SUT only
