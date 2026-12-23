@@ -14,14 +14,15 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <deque>
 #include <string>
 #include <vector>
 
 #include "session/st40_tx_harness.h"
 #include "st40_api.h"
+#include "st41_fmd_patterns.h"
 
 namespace {
 constexpr uint32_t kDit = 0x2a5a5a;
@@ -31,17 +32,12 @@ constexpr size_t kFmdRtpLen = 16;
 constexpr size_t kRfc8331RtpLen = 20;
 constexpr uint8_t kFmdDefaultPt = 115;
 constexpr uint8_t kAncDefaultPt = 113;
-constexpr uint32_t kMaxDataItem = 1436;  /* ST_PKT_MAX_ETHER_BYTES - 58-byte FMD header */
 constexpr uint32_t kUdpSizeLimit = 1460; /* ST 2110-10 Standard UDP Size Limit */
 constexpr size_t kIpv4LenOffset = 14 + 2;
 constexpr size_t kUdpLenOffset = 14 + 20 + 4;
 
 uint32_t padded(uint32_t n) {
   return (n + 3) / 4 * 4;
-}
-
-uint32_t fmd_word(uint32_t dit, uint8_t k, uint32_t words) {
-  return (dit << 10) | (static_cast<uint32_t>(k) << 9) | words;
 }
 
 uint32_t be32_at(const uint8_t* p) {
@@ -67,19 +63,21 @@ int ncm_c_max(double r_nominal) {
   return std::max(4, static_cast<int>(r_nominal / 43200));
 }
 
-/* §7: largest C_INST with one packet draining every 1 / MAX(800, 1.1 R_NOMINAL) s */
+/* §7 (p8): the largest C_INST. The bucket drains a packet at each N * TDRAIN since the
+ * epoch of the arrival times, after the arrivals of that instant. */
 int ncm_max_c_inst(const std::vector<uint64_t>& arrival_ns, double r_nominal) {
   const double t_drain_ns = 1e9 / std::max(800.0, r_nominal * 1.1);
-  std::deque<double> drain_ns;
-  int c_inst = 0;
+  int64_t next_drain = 0;
+  int64_t c_inst = 0, max_c_inst = 0;
   for (uint64_t a : arrival_ns) {
-    while (!drain_ns.empty() && drain_ns.front() <= static_cast<double>(a))
-      drain_ns.pop_front();
-    drain_ns.push_back((drain_ns.empty() ? static_cast<double>(a) : drain_ns.back()) +
-                       t_drain_ns);
-    c_inst = std::max(c_inst, static_cast<int>(drain_ns.size()));
+    auto n = static_cast<int64_t>(std::ceil(static_cast<double>(a) / t_drain_ns));
+    if (n > next_drain) {
+      c_inst = std::max<int64_t>(0, c_inst - (n - next_drain));
+      next_drain = n;
+    }
+    max_c_inst = std::max(max_c_inst, ++c_inst);
   }
-  return c_inst;
+  return static_cast<int>(max_c_inst);
 }
 }  // namespace
 
@@ -180,10 +178,9 @@ TEST_P(St40TxFmdBuildTest, DataItemFollowsFmdWordPaddedToWord) {
     ASSERT_NE(rtp, nullptr) << "n=" << n;
 
     EXPECT_EQ(rtp_len, kFmdRtpLen + padded(n)) << "n=" << n;
-    uint32_t word = be32_at(rtp + kRtpBaseLen);
-    EXPECT_EQ(word >> 10, kDit) << "n=" << n;
-    EXPECT_EQ((word >> 9) & 0x1, kKBit) << "n=" << n;
-    EXPECT_EQ(word & 0x1ff, padded(n) / 4) << "n=" << n;
+    EXPECT_EQ(be32_at(rtp + kRtpBaseLen),
+              st41_fmd_header_word(kDit, kKBit, padded(n) / 4))
+        << "n=" << n;
     EXPECT_EQ(memcmp(rtp + kFmdRtpLen, data.data(), n), 0) << "n=" << n;
     for (uint32_t i = n; i < padded(n); i++)
       EXPECT_EQ(rtp[kFmdRtpLen + i], 0) << "pad byte " << i << " n=" << n;
@@ -220,16 +217,16 @@ TEST_P(St40TxFmdBuildTest, EmptyFrameSendsZeroItemPacket) {
 
 /* §5.4: the largest item fills the UDP size limit and its 359 words fit the 9-bit DIL. */
 TEST_P(St40TxFmdBuildTest, MaxDataItemFillsUdpSizeLimit) {
-  std::vector<uint8_t> data(kMaxDataItem, 0x5a);
+  std::vector<uint8_t> data(ST41_FMD_CONTENT_MAX, 0x5a);
   ut_txa_set_fmd(ctx_, kDit, kKBit);
-  ut_txa_set_frame_payload(ctx_, data.data(), kMaxDataItem);
+  ut_txa_set_frame_payload(ctx_, data.data(), ST41_FMD_CONTENT_MAX);
 
   Packet p;
   ASSERT_TRUE(build_packet(GetParam(), &p));
 
   EXPECT_EQ(be16_at(p.l2 + kUdpLenOffset), kUdpSizeLimit);
   EXPECT_EQ(be16_at(p.l2 + kIpv4LenOffset), kUdpSizeLimit + 20);
-  EXPECT_EQ(be32_at(p.rtp + kRtpBaseLen) & 0x1ff, 359u);
+  EXPECT_EQ(be32_at(p.rtp + kRtpBaseLen), st41_fmd_header_word(kDit, kKBit, 359));
 }
 
 /* No extended seq: bytes 12..15 stay the FMD word and seq wraps in the base header. */
@@ -244,7 +241,7 @@ TEST_P(St40TxFmdBuildTest, SeqWrapsInBaseHeaderOnly) {
     const uint8_t* rtp = build(GetParam(), &rtp_len);
     ASSERT_NE(rtp, nullptr);
     EXPECT_EQ(be16_at(rtp + 2), expected_seq);
-    EXPECT_EQ(be32_at(rtp + kRtpBaseLen), fmd_word(kDit, kKBit, 2))
+    EXPECT_EQ(be32_at(rtp + kRtpBaseLen), st41_fmd_header_word(kDit, kKBit, 2))
         << "seq " << expected_seq;
   }
 }
@@ -297,6 +294,63 @@ INSTANTIATE_TEST_SUITE_P(Builders, St40TxFmdBuildTest, ::testing::Bool(),
                            return info.param ? "NoChain" : "Chain";
                          });
 
+class St40TxFmdPatternTest
+    : public St40TxFmdTest,
+      public ::testing::WithParamInterface<const st41_fmd_pattern*> {};
+
+/* §5.4 (p6-7): each item of a pattern, sent as one frame, is the bytes of the pattern. */
+TEST_P(St40TxFmdPatternTest, EachItemIsSentAsThePatternBytes) {
+  const st41_fmd_pattern* p = GetParam();
+  uint8_t want[ST41_FMD_PAYLOAD_MAX];
+  int len = st41_fmd_build(p, want, sizeof(want));
+  ASSERT_GT(len, 0);
+  ASSERT_EQ(std::vector<uint8_t>(want, want + 4),
+            std::vector<uint8_t>(p->hdr, p->hdr + 4));
+
+  uint32_t off = 0;
+  for (int i = 0; i < p->item_num; i++) {
+    const st41_fmd_item_spec& s = p->items[i];
+    uint32_t size = 4 + padded(s.content_bytes);
+    EXPECT_EQ(ut_txa_ops_check(ST40_TX_FLAG_FAST_METADATA, s.dit, s.k, 0), 0)
+        << "item " << i;
+    ut_txa_set_fmd(ctx_, s.dit, s.k);
+    ut_txa_set_frame_payload(ctx_, want + off + 4, s.content_bytes);
+
+    uint32_t rtp_len = 0;
+    const uint8_t* rtp = build(true, &rtp_len);
+    ASSERT_NE(rtp, nullptr) << "item " << i;
+
+    ASSERT_EQ(rtp_len, kRtpBaseLen + size) << "item " << i;
+    EXPECT_EQ(std::vector<uint8_t>(rtp + kRtpBaseLen, rtp + kRtpBaseLen + size),
+              std::vector<uint8_t>(want + off, want + off + size))
+        << "item " << i;
+    off += size;
+  }
+  EXPECT_EQ(off, static_cast<uint32_t>(len));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    St41, St40TxFmdPatternTest,
+    ::testing::ValuesIn(st41_fmd_patterns_of({ST41_FMD_EXPECT_DELIVERED})),
+    st41_fmd_pattern_name());
+
+class St40TxFmdRefusedPatternTest
+    : public St40TxFmdTest,
+      public ::testing::WithParamInterface<const st41_fmd_pattern*> {};
+
+/* §8.5 (p9) reserves 0x300000-0x3FEFFF, and the Data Item Type has 22 bits (§5.4, p7). */
+TEST_P(St40TxFmdRefusedPatternTest, CreateRefusesTheDit) {
+  const st41_fmd_item_spec& s = GetParam()->items[0];
+
+  EXPECT_EQ(ut_txa_ops_check(ST40_TX_FLAG_FAST_METADATA, s.dit, s.k, 0), -EINVAL);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    St41, St40TxFmdRefusedPatternTest,
+    ::testing::ValuesIn(st41_fmd_patterns_of({ST41_FMD_EXPECT_RESERVED_DIT,
+                                              ST41_FMD_EXPECT_DIT_TOO_WIDE})),
+    st41_fmd_pattern_name());
+
 /* The public header struct maps onto the network-order FMD word. */
 TEST_F(St40TxFmdTest, RtpHdrStructMatchesWireLayout) {
   struct st40_fmd_rtp_hdr hdr;
@@ -308,7 +362,7 @@ TEST_F(St40TxFmdTest, RtpHdrStructMatchesWireLayout) {
 
   EXPECT_EQ(sizeof(hdr), kFmdRtpLen);
   EXPECT_EQ(be32_at(reinterpret_cast<const uint8_t*>(&hdr) + kRtpBaseLen),
-            fmd_word(kDit, kKBit, 5));
+            st41_fmd_header_word(kDit, kKBit, 5));
 }
 
 class St40TxFmdPayloadTypeTest : public St40TxFmdTest {
@@ -433,9 +487,9 @@ TEST_F(St40TxFmdCapacityTest, ChainRejectsBufferOneByteShortOfPayload) {
 
 /* The largest data item exactly fills the chain payload mbuf. */
 TEST_F(St40TxFmdTest, MaxDataItemFitsChainRoom) {
-  std::vector<uint8_t> data(kMaxDataItem, 0x5a);
+  std::vector<uint8_t> data(ST41_FMD_CONTENT_MAX, 0x5a);
   ut_txa_set_fmd(ctx_, kDit, kKBit);
-  ut_txa_set_frame_payload(ctx_, data.data(), kMaxDataItem);
+  ut_txa_set_frame_payload(ctx_, data.data(), ST41_FMD_CONTENT_MAX);
   struct rte_mbuf* m = mbuf(ut_txa_chain_room());
   ASSERT_NE(m, nullptr);
 
@@ -446,7 +500,7 @@ TEST_F(St40TxFmdTest, MaxDataItemFitsChainRoom) {
 
 /* One byte past the largest data item aborts the frame and hands the buffer back. */
 TEST_F(St40TxFmdTest, OversizedDataItemAbortsFrame) {
-  std::vector<uint8_t> data(kMaxDataItem + 1, 0x5a);
+  std::vector<uint8_t> data(ST41_FMD_CONTENT_MAX + 1, 0x5a);
   prepare_fmd_frame(data.data(), static_cast<uint32_t>(data.size()));
 
   step_frame();
@@ -457,9 +511,83 @@ TEST_F(St40TxFmdTest, OversizedDataItemAbortsFrame) {
   EXPECT_EQ(ut_txa_queued_packets(ctx_), 0u);
 }
 
+/* The item after an aborted oversized one still waits for its USER_PACING time. */
+TEST_F(St40TxFmdTest, FrameAfterOversizedItemKeepsUserPacing) {
+  std::vector<uint8_t> big(ST41_FMD_CONTENT_MAX + 1, 0x5a);
+  auto data = pattern(13);
+  ut_txa_set_user_pacing(ctx_, true);
+  prepare_fmd_frame(big.data(), static_cast<uint32_t>(big.size()));
+  ut_txa_set_frame_count(ctx_, 2);
+  step_frame();
+  ASSERT_EQ(ut_txa_notify_frame_done_calls(ctx_), 1);
+
+  /* PTP time is 10 ms, the next item asks for 15 ms */
+  ut_txa_set_app_timestamp(ctx_, ST10_TIMESTAMP_FMT_TAI, 15ull * 1000 * 1000);
+  ut_txa_set_frame_payload(ctx_, data.data(), 13);
+  ut_txa_step_frame_tasklet(ctx_);
+
+  EXPECT_EQ(ut_txa_queued_packets(ctx_), 0u) << "sent 5 ms before its user time";
+}
+
+/* notify_frame_done of the item after an aborted one reports the RTP timestamp sent. */
+TEST_F(St40TxFmdTest, FrameAfterOversizedItemReportsRtpTimestampSent) {
+  std::vector<uint8_t> big(ST41_FMD_CONTENT_MAX + 1, 0x5a);
+  auto data = pattern(13);
+  prepare_fmd_frame(big.data(), static_cast<uint32_t>(big.size()));
+  ut_txa_set_frame_count(ctx_, 2);
+  step_frame();
+  ASSERT_EQ(ut_txa_notify_frame_done_calls(ctx_), 1);
+
+  ut_txa_set_frame_payload(ctx_, data.data(), 13);
+  step_frame();
+  ASSERT_EQ(ut_txa_notify_frame_done_calls(ctx_), 2);
+  std::vector<uint8_t> pkt(2048);
+  uint64_t tsc = 0;
+  ASSERT_GT(ut_txa_pop_packet(ctx_, &tsc, pkt.data(), static_cast<uint32_t>(pkt.size())),
+            static_cast<int>(ut_txa_udp_hdr_len()));
+
+  EXPECT_EQ(ut_txa_notify_frame_done_rtp_timestamp(ctx_),
+            be32_at(pkt.data() + ut_txa_udp_hdr_len() + 4));
+}
+
+/* ST 2110-40:2023 §5.5: a failed ANC frame sends ANC_Count 0 + marker in its epoch */
+TEST_F(St40TxFmdTest, Rfc8331BuildErrorSendsEmptyMarkerPacketInItsEpoch) {
+  auto udw = pattern(256);
+  ut_txa_set_cur_epochs(ctx_, 10);
+  ut_txa_set_mock_ptp_time(ctx_, 10ull * 1000 * 1000);
+  ut_txa_set_mock_tsc_time(ctx_, 0);
+  ASSERT_EQ(ut_txa_prepare_frame_tasklet(ctx_, ST10_TIMESTAMP_FMT_TAI, 0, 1), 0);
+  ut_txa_set_frame_payload(ctx_, udw.data(), 256);
+  ut_txa_set_anc_meta(ctx_, 256,
+                      1); /* st40_rfc8331_encode_packet() refuses a DC of 256 */
+  ut_txa_set_frame_count(ctx_, 2);
+  std::vector<uint8_t> pkt(2048);
+  uint64_t tsc = 0;
+  const uint8_t* rtp = pkt.data() + ut_txa_udp_hdr_len();
+  const int empty_len = static_cast<int>(ut_txa_udp_hdr_len() + kRfc8331RtpLen);
+
+  step_frame();
+  ASSERT_EQ(ut_txa_pop_packet(ctx_, &tsc, pkt.data(), static_cast<uint32_t>(pkt.size())),
+            empty_len);
+  EXPECT_TRUE(rtp[1] & 0x80) << "marker";
+  EXPECT_EQ(be16_at(rtp + 14), 0u) << "length";
+  EXPECT_EQ(rtp[16], 0u) << "ANC_Count";
+  EXPECT_EQ(ut_txa_notify_frame_done_calls(ctx_), 1);
+  const uint64_t epoch = ut_txa_cur_epochs(ctx_);
+  const uint32_t tmstamp = be32_at(rtp + 4);
+  const uint16_t seq = be16_at(rtp + 2);
+
+  ut_txa_set_anc_meta(ctx_, 0, 0);
+  step_frame();
+  ASSERT_EQ(ut_txa_pop_packet(ctx_, &tsc, pkt.data(), static_cast<uint32_t>(pkt.size())),
+            empty_len);
+  EXPECT_EQ(ut_txa_cur_epochs(ctx_), epoch + 1);
+  EXPECT_EQ(be32_at(rtp + 4) - tmstamp, 90u) << "one 1 ms frame of the 90 kHz clock";
+  EXPECT_EQ(be16_at(rtp + 2), static_cast<uint16_t>(seq + 1)) << "no seq gap";
+}
+
 class St40TxFmdTaskletTest : public St40TxFmdTest {
  protected:
-  static constexpr long double kFrameNs = 1e9L * 1001 / 60000; /* 59.94 fps */
   static constexpr uint64_t kFirstEpoch = 100;
   std::vector<uint8_t> data_ = pattern(13);
   std::vector<uint64_t> tsc_;
@@ -472,11 +600,17 @@ class St40TxFmdTaskletTest : public St40TxFmdTest {
     ut_txa_set_mock_tsc_time(ctx_, ns);
   }
 
+  /* 1 ms before epoch kFirstEpoch, with the epoch before it sent */
+  void start_before_first_epoch(enum st_fps fps) {
+    ASSERT_EQ(ut_txa_set_fps(ctx_, fps), 0);
+    ut_txa_set_cur_epochs(ctx_, kFirstEpoch - 1);
+    set_time(static_cast<uint64_t>(kFirstEpoch * 1e9L / st_frame_rate(fps)) -
+             1000ull * 1000);
+  }
+
   /* `frames` frames of `per_ts` zero-item app packets each through the RTP tasklet. */
   void run_rtp_frames(int frames, int per_ts) {
-    ASSERT_EQ(ut_txa_set_fps(ctx_, ST_FPS_P59_94), 0);
-    ut_txa_set_cur_epochs(ctx_, kFirstEpoch - 1);
-    set_time(static_cast<uint64_t>(kFirstEpoch * kFrameNs) - 1000ull * 1000);
+    ASSERT_NO_FATAL_FAILURE(start_before_first_epoch(ST_FPS_P59_94));
     ASSERT_EQ(ut_txa_prepare_rtp_tasklet(ctx_), 0);
     ut_txa_set_fmd(ctx_, kDit, kKBit);
     ASSERT_EQ(ut_txa_init_hdr(ctx_, 0), 0);
@@ -503,10 +637,8 @@ class St40TxFmdTaskletTest : public St40TxFmdTest {
   }
 
   /* `frames` frames through the frame tasklet, PTP and TSC advancing together. */
-  void run_frames(int frames) {
-    ASSERT_EQ(ut_txa_set_fps(ctx_, ST_FPS_P59_94), 0);
-    ut_txa_set_cur_epochs(ctx_, kFirstEpoch - 1);
-    set_time(static_cast<uint64_t>(kFirstEpoch * kFrameNs) - 1000ull * 1000);
+  void run_frames(int frames, enum st_fps fps = ST_FPS_P59_94) {
+    ASSERT_NO_FATAL_FAILURE(start_before_first_epoch(fps));
     ASSERT_EQ(ut_txa_prepare_frame_tasklet(ctx_, ST10_TIMESTAMP_FMT_TAI, 0, 1), 0);
     ut_txa_set_fmd(ctx_, kDit, kKBit);
     ASSERT_EQ(ut_txa_init_hdr(ctx_, 0), 0);
@@ -536,17 +668,22 @@ TEST_F(St40TxFmdTaskletTest, MarkerStaysZeroAcrossFrames) {
   for (size_t i = 0; i < rtp_.size(); i++) EXPECT_FALSE(rtp_[i][1] & 0x80) << i;
 }
 
-/* MTL ST40 90 kHz pacing: one frame period per frame, 1501.5 ticks at 59.94 fps */
-TEST_F(St40TxFmdTaskletTest, RtpTimestampStepsByFramePeriod) {
+/* MTL puts FMD on the video frame grid (ST 2110-41:2024 §5.3, p6); epoch N is N x TFRAME,
+ * ST 2110-10:2022 §7.6.3, truncated per §7.6.1 (p11). At 59.94 fps that is N x 1501.5
+ * ticks of 90 kHz: a step from an even epoch is 1501, from an odd one 1502. */
+TEST_F(St40TxFmdTaskletTest, NtscSteps1501And1502) {
   ASSERT_NO_FATAL_FAILURE(run_frames(8));
 
-  for (size_t i = 1; i < rtp_.size(); i++) {
-    uint32_t step = be32_at(rtp_[i].data() + 4) - be32_at(rtp_[i - 1].data() + 4);
-    EXPECT_TRUE(step == 1501 || step == 1502) << "frame " << i << " step " << step;
-    if (i >= 2) {
-      EXPECT_EQ(be32_at(rtp_[i].data() + 4) - be32_at(rtp_[i - 2].data() + 4), 3003u);
-    }
-  }
+  for (size_t i = 0; i < rtp_.size(); i++)
+    EXPECT_EQ(be32_at(rtp_[i].data() + 4), (kFirstEpoch + i) * 3003 / 2) << "frame " << i;
+}
+
+/* §7.6.1 (p11): at 29.97 fps a frame is 3003 ticks, with no truncation. */
+TEST_F(St40TxFmdTaskletTest, NtscP2997Steps3003) {
+  ASSERT_NO_FATAL_FAILURE(run_frames(8, ST_FPS_P29_97));
+
+  for (size_t i = 0; i < rtp_.size(); i++)
+    EXPECT_EQ(be32_at(rtp_[i].data() + 4), (kFirstEpoch + i) * 3003) << "frame " << i;
 }
 
 /* The checker must catch a violation: at 60 pps C_MAX is 4. */
@@ -556,6 +693,22 @@ TEST(St40TxFmdNcmTest, CheckerPassesFourSimultaneousPacketsAndFailsFive) {
   EXPECT_EQ(ncm_c_max(60), 4);
   EXPECT_LE(ncm_max_c_inst(four, 60), ncm_c_max(60));
   EXPECT_GT(ncm_max_c_inst(five, 60), ncm_c_max(60));
+}
+
+/* §7 (p8): the drain instants are N * TDRAIN since the epoch, 1.25 ms at 60 pps. A burst
+ * of 4 that ends just before or at a drain instant loses one packet at it; the same burst
+ * just after it keeps all 4 for a whole TDRAIN. */
+TEST(St40TxFmdNcmTest, DrainInstantsAreOnTheEpochGrid) {
+  const uint64_t instant = 1000 * 1250000ull; /* N = 1000 */
+  const std::vector<uint64_t> across = {instant - 1, instant - 1, instant - 1,
+                                        instant - 1, instant + 1};
+  const std::vector<uint64_t> at = {instant, instant, instant, instant, instant + 1};
+  const std::vector<uint64_t> after = {instant + 1, instant + 1, instant + 1, instant + 1,
+                                       instant + 2};
+
+  EXPECT_EQ(ncm_max_c_inst(across, 60), 4);
+  EXPECT_EQ(ncm_max_c_inst(at, 60), 4);
+  EXPECT_EQ(ncm_max_c_inst(after, 60), 5);
 }
 
 /* §7 over 2 s at 59.94 fps, on scheduled TX time rather than wire egress */
@@ -703,9 +856,9 @@ std::vector<uint8_t> app_fmd_packet_two_items() {
   put_be32(pkt, 0x11223344);
   put_be32(pkt, 0xbede0001); /* one-byte header extension, one word */
   put_be32(pkt, 0x10aa0000);
-  put_be32(pkt, fmd_word(0x000001, 0, 1));
+  put_be32(pkt, st41_fmd_header_word(0x000001, 0, 1));
   put_be32(pkt, 0xc0c1c2c3);
-  put_be32(pkt, fmd_word(0x200002, 1, 2));
+  put_be32(pkt, st41_fmd_header_word(0x200002, 1, 2));
   put_be32(pkt, 0xd0d1d2d3);
   put_be32(pkt, 0xd4d5d6d7);
   return pkt;
@@ -778,6 +931,21 @@ TEST_F(St40TxRtpLevelTest, Rfc8331ChainSwapsChunk) {
   EXPECT_EQ(be32_at(got + 16), host_word_at(sent.data() + 16));
 }
 
+/* Interlaced: the field count reads F from the header mbuf, where the 0xa5 fill reads as
+ * 0b10, not from the app packet (known defect "the field count reads the header mbuf").
+ * The RTP chunk is still swapped once. */
+TEST_F(St40TxRtpLevelTest, Rfc8331ChainInterlacedReadsFieldFromHeaderMbuf) {
+  ut_txa_set_rtp_level(ctx_, true);
+  auto sent = app_rfc8331_packet(0x3);
+
+  const uint8_t* got = update_chain(sent);
+  ASSERT_NE(got, nullptr);
+
+  EXPECT_EQ(be32_at(got + 16), host_word_at(sent.data() + 16));
+  EXPECT_EQ(ut_txa_stat_interlace_first(ctx_), 1u);
+  EXPECT_EQ(ut_txa_stat_interlace_second(ctx_), 0u);
+}
+
 TEST_F(St40TxFmdTest, OpsCheckRejectsFmdWithSplitAnc) {
   EXPECT_EQ(ut_txa_ops_check(ST40_TX_FLAG_FAST_METADATA | ST40_TX_FLAG_SPLIT_ANC_BY_PKT,
                              0, 0, 0),
@@ -798,27 +966,6 @@ std::string ops_check_case_name(const OpsCheckCase& c, const char* value_fmt) {
   (void)snprintf(value, sizeof(value), value_fmt, c.value);
   return std::string(c.accepted ? "Accepts" : "Rejects") + value;
 }
-
-class St40TxFmdDitCheckTest : public St40TxFmdTest,
-                              public ::testing::WithParamInterface<OpsCheckCase> {};
-
-/* §8: 0x300000-0x3FEFFF is reserved, and a DIT is 22 bits. */
-TEST_P(St40TxFmdDitCheckTest, OpsCheck) {
-  EXPECT_EQ(ut_txa_ops_check(ST40_TX_FLAG_FAST_METADATA, GetParam().value, 1, 0),
-            GetParam().accepted ? 0 : -EINVAL);
-}
-
-INSTANTIATE_TEST_SUITE_P(
-    Ranges, St40TxFmdDitCheckTest,
-    ::testing::Values(OpsCheckCase{0x000000, true}, OpsCheckCase{0x0fffff, true},
-                      OpsCheckCase{0x100000, true}, OpsCheckCase{0x1fffff, true},
-                      OpsCheckCase{0x200000, true}, OpsCheckCase{0x2fffff, true},
-                      OpsCheckCase{0x3ff000, true}, OpsCheckCase{0x3fffff, true},
-                      OpsCheckCase{0x300000, false}, OpsCheckCase{0x3fefff, false},
-                      OpsCheckCase{0x400000, false}, OpsCheckCase{0xffffffff, false}),
-    [](const ::testing::TestParamInfo<OpsCheckCase>& info) {
-      return ops_check_case_name(info.param, "0x%x");
-    });
 
 class St40TxFmdPayloadTypeCheckTest : public St40TxFmdTest,
                                       public ::testing::WithParamInterface<OpsCheckCase> {

@@ -2,3 +2,4 @@
 # Copyright 2022 Intel Corporation
 
 option('enable_asan', type: 'boolean', value: false, description: 'enable/disable address sanitizer, debug usage only')
+option('enable_unit_tests', type: 'boolean', value: false, description: 'build RxTxAppUnitTest of tests/, which needs gtest')

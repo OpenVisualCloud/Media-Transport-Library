@@ -451,3 +451,56 @@ def test_ebu_report_survives_a_dropped_connection(monkeypatch):
     report = client.download_report()
 
     assert report and report["analyzed"]
+
+
+def test_text_file_has_the_size_asked_for(tmp_path):
+    import subprocess  # nosec B404 # runs the command of a local fake host, test only
+
+    from mtl_engine.media_creator import create_text_file
+
+    class Conn:
+        def start_process(self, cmd, **_):
+            rc = subprocess.run(cmd, shell=True, check=True).returncode
+            return type("Proc", (), {"wait": lambda *_, **__: None, "return_code": rc})
+
+    path = tmp_path / "fast_metadata.txt"
+    host = type("Host", (), {"connection": Conn()})
+    create_text_file(size_kb=64, output_path=str(path), host=host)
+    # st40p/test_fast_metadata.py fmd_payload adds 3 bytes to these 64 KiB, so
+    # that its last data item is not a whole number of 32-bit words.
+    assert path.stat().st_size == 64 * 1024
+
+
+def test_wall_clock_run_waits_for_a_bounded_spec_after_the_stop(monkeypatch):
+    # A streamer TX with a finite source ends by itself: the run stops the RX,
+    # then waits for the TX, and never signals it (a SIGINT fails its pipeline).
+    from mtl_engine import application_base
+    from mtl_engine.application_base import ProcSpec
+
+    events = []
+
+    class Proc:
+        def __init__(self, label):
+            self.label = label
+
+        def wait(self, timeout=None):
+            events.append(("wait", self.label, timeout))
+
+    app = _MinimalApp(app_path="minimal")
+    monkeypatch.setattr(app, "start_process", lambda cmd, *a: Proc(cmd))
+    monkeypatch.setattr(
+        app, "_stop_unbounded_proc", lambda proc, label: events.append(("stop", label))
+    )
+    monkeypatch.setattr(app, "capture_stdout", lambda proc, label: "")
+    monkeypatch.setattr(
+        application_base, "kill_stale_processes", lambda host: events.append(("kill",))
+    )
+    specs = [
+        ProcSpec(cmd="RX", host=None, label="RX", bounded=False),
+        ProcSpec(cmd="TX1", host=None, label="TX1", bounded=True),
+    ]
+    app._run_proc_group(
+        specs, build="", test_time=0, wall_clock_seconds=0, cleanup_host="host"
+    )
+
+    assert events == [("stop", "RX"), ("wait", "TX1", 60), ("kill",)]

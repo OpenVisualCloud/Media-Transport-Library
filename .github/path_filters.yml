@@ -142,9 +142,10 @@ libmtl: &libmtl
   - 'include/**'
   - 'lib/**'
 
-# The unit suite.
+# The unit suite, and the test patterns that it includes.
 unit_sources: &unit_sources
   - 'tests/unit/**'
+  - 'tests/common/**'
 
 # What a bare-metal test job runs besides the artifacts: the workflow, the build
 # and host setup actions, the ci:* tasks and the scripts that they call: the
@@ -329,16 +330,19 @@ build_workflow:
   - *hardening
 
 # cicd-pr-check.yml, unit-tests. It builds DPDK, then runs ./build.sh unit,
-# which builds only the root meson project, and mtl_build_ffmpeg_plugin.sh unit,
-# which builds the FFmpeg plugin's unit tests and the plugin files that they
-# compile.
+# which builds only the root meson project, task ci:rxtxapp-unit, which installs
+# libmtl and builds the RxTxApp project with its unit test, and
+# mtl_build_ffmpeg_plugin.sh unit, which builds the FFmpeg plugin's unit tests
+# and the plugin files that they compile.
 unit_tests:
   - .github/path_filters.yml
   - .github/workflows/cicd-pr-check.yml
+  - Taskfile.yml
   - '.github/actions/unit-tests/**'
   - *hash_dpdk
   - *libmtl
   - *unit_sources
+  - 'tests/tools/RxTxApp/**'
   - 'ecosystem/ffmpeg_plugin/tests/**'
   - ecosystem/ffmpeg_plugin/mtl_common.c
   - ecosystem/ffmpeg_plugin/mtl_common.h
@@ -361,6 +365,7 @@ fuzz_tests:
   - 'include/**'
   - 'lib/**'
   - 'tests/fuzz/**'
+  - 'tests/common/**'
 
 # base_build.yml: release, eBPF/XDP, and release with fuzzing (clang).
 # mtl_install.sh builds DPDK, MTL, GPU Direct, the FFmpeg, GStreamer and

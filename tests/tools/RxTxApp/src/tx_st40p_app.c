@@ -36,7 +36,8 @@ static void app_tx_st40p_fill_payload(struct st_app_tx_st40p_session* s,
                                       struct st40_frame_info* frame_info) {
   uint32_t chunk = frame_info->udw_buffer_size;
   if (s->udw_payload_limit && chunk > s->udw_payload_limit) chunk = s->udw_payload_limit;
-  if (chunk > ST40P_APP_MAX_UDW_SIZE) chunk = ST40P_APP_MAX_UDW_SIZE;
+  /* fast metadata sends ST_APP_FMD_CHUNK_BYTES data items, RX resyncs on them */
+  if (!s->st40p_fmd && chunk > ST40P_APP_MAX_UDW_SIZE) chunk = ST40P_APP_MAX_UDW_SIZE;
 
   if (s->st40p_source_begin) {
     size_t remaining = s->st40p_source_end - s->st40p_frame_cursor;
@@ -55,7 +56,10 @@ static void app_tx_st40p_fill_payload(struct st_app_tx_st40p_session* s,
     }
   }
 
-  app_tx_st40p_fill_meta(s, frame_info, chunk);
+  if (s->st40p_fmd)
+    frame_info->udw_buffer_fill = chunk;
+  else
+    app_tx_st40p_fill_meta(s, frame_info, chunk);
 }
 
 static int app_tx_st40p_open_source(struct st_app_tx_st40p_session* s) {
@@ -122,6 +126,21 @@ static void app_tx_st40p_close_source(struct st_app_tx_st40p_session* s) {
   }
 }
 
+/* fastmetadata_frame_every: data item k waits until k * fmd_frame_every frame times after
+ * the first, so the lib sends no data item in the epochs between */
+static void app_tx_st40p_wait_item(struct st_app_tx_st40p_session* s) {
+  uint64_t now = st_app_get_monotonic_time();
+  if (!s->fmd_items) s->fmd_first_ns = now;
+  uint64_t at = s->fmd_first_ns +
+                (uint64_t)((double)s->fmd_items * s->fmd_frame_every * s->frame_time);
+  s->fmd_items++;
+  /* a short sleep each time, so a stop does not wait for the next item */
+  while (!s->st40p_app_thread_stop && now < at) {
+    st_usleep(ST_MIN(at - now, 100 * (uint64_t)NS_PER_MS) / NS_PER_US);
+    now = st_app_get_monotonic_time();
+  }
+}
+
 static void* app_tx_st40p_frame_thread(void* arg) {
   struct st_app_tx_st40p_session* s = arg;
   st40p_tx_handle handle = s->handle;
@@ -129,6 +148,10 @@ static void* app_tx_st40p_frame_thread(void* arg) {
 
   info("%s(%d), start\n", __func__, s->idx);
   while (!s->st40p_app_thread_stop) {
+    if (s->fmd_frame_every > 1) {
+      app_tx_st40p_wait_item(s);
+      if (s->st40p_app_thread_stop) break;
+    }
     frame_info = st40p_tx_get_frame(handle);
     if (!frame_info) {
       warn("%s(%d), get frame timeout\n", __func__, s->idx);
@@ -224,6 +247,9 @@ static int app_tx_st40p_init(struct st_app_context* ctx, st_json_st40p_session_t
   s->st40p_source_end = NULL;
   s->st40p_frame_cursor = NULL;
   s->udw_payload_limit = 0;
+  s->fmd_frame_every = 1;
+  s->fmd_first_ns = 0;
+  s->fmd_items = 0;
 
   snprintf(name, sizeof(name), "app_tx_st40p_%d", idx);
   ops.name = name;
@@ -270,12 +296,27 @@ static int app_tx_st40p_init(struct st_app_context* ctx, st_json_st40p_session_t
   ops.framebuff_cnt = s->framebuff_cnt;
   ops.max_udw_buff_size = ST40P_APP_MAX_UDW_SIZE;
   ops.flags |= ST40P_TX_FLAG_BLOCK_GET;
+  s->st40p_fmd = st40p && st40p->info.fast_metadata;
+  if (s->st40p_fmd) {
+    ops.flags |= ST40P_TX_FLAG_FAST_METADATA;
+    ops.fmd_dit = st40p->info.fmd_dit;
+    ops.fmd_k_bit = st40p->info.fmd_k_bit;
+    ops.max_udw_buff_size = ST_APP_FMD_CHUNK_BYTES;
+    if (st40p->info.fmd_keep_alive) ops.flags |= ST40P_TX_FLAG_FMD_KEEP_ALIVE;
+    s->fmd_frame_every = st40p->info.fmd_frame_every;
+  }
 
   s->expect_fps = st_frame_rate(ops.fps);
   s->frame_time = s->expect_fps ? (NS_PER_S / s->expect_fps) : 0;
 
   /* enable user pacing when requested */
   if ((st40p && st40p->user_pacing) || ctx->tx_ts_epoch || ctx->tx_exact_user_pacing) {
+    /* a sparse item waits on the app clock, user pacing would stamp it N frames late */
+    if (s->fmd_frame_every > 1) {
+      err("%s(%d), fastmetadata_frame_every does not work with user pacing\n", __func__,
+          idx);
+      return -EINVAL;
+    }
     ops.flags |= ST40P_TX_FLAG_USER_PACING;
     s->user_time = &ctx->user_time;
   }

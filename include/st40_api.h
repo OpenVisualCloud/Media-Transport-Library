@@ -39,10 +39,13 @@ typedef struct st_rx_ancillary_session_handle_impl* st40_rx_handle;
 #define ST40_TX_FLAG_USER_R_MAC (MTL_BIT32(1))
 /**
  * Flag bit in flags of struct st40_tx_ops.
- * User control the frame pacing by pass a timestamp in st40_tx_frame_meta,
- * lib will wait until timestamp is reached for each frame.
- * Only ST10_TIMESTAMP_FMT_TAI is honored; ST10_TIMESTAMP_FMT_MEDIA_CLK is not
- * supported for pacing and falls back to the default epoch-based pacing.
+ * The app gives the time of each frame in timestamp of struct st40_tx_frame_meta. The lib
+ * sends the frame at the start of the epoch nearest that time, up to half a frame time
+ * before or after it, or at the time itself with ST40_TX_FLAG_EXACT_USER_PACING. A past
+ * time, or one more than 1 s ahead, goes at once; with ST40_TX_FLAG_EXACT_USER_PACING
+ * such a time falls back to the default epoch pacing. Only ST10_TIMESTAMP_FMT_TAI is
+ * honored; ST10_TIMESTAMP_FMT_MEDIA_CLK is not supported for pacing and falls back to the
+ * default epoch-based pacing.
  */
 #define ST40_TX_FLAG_USER_PACING (MTL_BIT32(3))
 /**
@@ -84,11 +87,13 @@ typedef struct st_rx_ancillary_session_handle_impl* st40_rx_handle;
  * The session sends SMPTE ST 2110-41 fast metadata instead of RFC 8331 ANC.
  * payload_type must be 0 (the 115 default) or dynamic, 96-127.
  * For ST40_TYPE_FRAME_LEVEL, st40_frame.data/data_size carry one data item of at
- * most 1436 bytes (meta[]/meta_num are ignored), sent as one RTP packet per frame
- * with marker 0, with the Data Item Type and K-bit taken from fmd_dit/fmd_k_bit. A
+ * most ST40_FMD_MAX_ITEM_BYTES (meta[]/meta_num are ignored), sent as one RTP packet per
+ * frame with marker 0, with the Data Item Type and K-bit taken from fmd_dit/fmd_k_bit. A
  * larger item is not sent; the frame is handed back through notify_frame_done. An
  * empty frame (data_size 0) is sent as a zero-item packet, the RTP header alone.
- * ST 2110-41 requires a packet at least every 500 ms, so keep frames flowing.
+ * ST 2110-41 §5.1 requires a packet at least every 500 ms: without
+ * ST40_TX_FLAG_FMD_KEEP_ALIVE, a stream whose app gives no frame for 500 ms does not
+ * conform.
  * For ST40_TYPE_RTP_LEVEL, the app builds struct st40_fmd_rtp_hdr packets in
  * network order and the lib sends them as built: it only rewrites the RTP
  * timestamp, with no byte swap and no F-bit handling. The app must build them
@@ -97,9 +102,25 @@ typedef struct st_rx_ancillary_session_handle_impl* st40_rx_handle;
  * breaks the ST 2110-41 network compatibility model at frame rates.
  * st40_tx_put_mbuf caps a packet at MTL_PKT_MAX_RTP_BYTES (1352), so an RTP level
  * data item is at most 1336 bytes, not the 1436 of frame level.
+ * At the RTP level the app also sends a packet at least every 500 ms (ST 2110-41 §5.1):
+ * ST40_TX_FLAG_FMD_KEEP_ALIVE is for the frame level only.
  * Not compatible with ST40_TX_FLAG_SPLIT_ANC_BY_PKT.
  */
 #define ST40_TX_FLAG_FAST_METADATA (MTL_BIT32(9))
+/**
+ * Flag bit in flags of struct st40_tx_ops.
+ * Only with ST40_TX_FLAG_FAST_METADATA at ST40_TYPE_FRAME_LEVEL. When no frame packet
+ * goes out, the session sends a keep-alive: a zero-item packet (the RTP header alone,
+ * marker 0, the next seq, the RTP timestamp of its epoch) at the start of an epoch, less
+ * than 400 ms after the last packet. ST 2110-41 asks for a packet at least every 500 ms.
+ * A keep-alive does not change the time of a frame, also when the frame waits for a
+ * USER_PACING time. stat_fmd_keep_alive of struct st40_tx_user_stats counts the
+ * keep-alives.
+ */
+#define ST40_TX_FLAG_FMD_KEEP_ALIVE (MTL_BIT32(10))
+
+/** Largest fast metadata item: UDP limit 1460 of ST 2110-10 - UDP 8 - RTP 12 - item 4 */
+#define ST40_FMD_MAX_ITEM_BYTES (1436)
 
 /**
  * DEBUG / test-only mutation pattern for st40 TX.
@@ -151,9 +172,30 @@ struct st40_tx_test_config {
 /**
  * Flag bit in flags of struct st40_rx_ops.
  * The session receives SMPTE ST 2110-41 fast metadata (struct st40_fmd_rtp_hdr)
- * instead of RFC 8331 ANC. ST40_TYPE_RTP_LEVEL only. The RTP packet is delivered
- * untouched, in network byte order: no F-bit parsing, interlace detection or
- * F-bit based drop.
+ * instead of RFC 8331 ANC, with no F-bit parsing, interlace detection or F-bit
+ * based drop.
+ * For ST40_TYPE_RTP_LEVEL, the RTP packet is delivered untouched, in network order.
+ * For ST40_TYPE_FRAME_LEVEL, each Data Item Package is delivered as its own frame:
+ * the frame holds the Data Item Contents, zero padding included, udw_buffer_fill is
+ * the Data Item Length * 4, meta_num is 0 and fmd_dit/fmd_k_bit of
+ * struct st40_rx_frame_meta hold the item header. A zero-item packet delivers no
+ * frame, and an item larger than framebuff_size is dropped. Each item of a packet
+ * takes a free frame at once, so framebuff_cnt must cover the items per packet.
+ * status is always ST_FRAME_STATUS_COMPLETE: the item is intact, and seq_discont and
+ * seq_lost describe the stream before it. seq_discont is set on the first item
+ * delivered after a break: a gap (an RTP seq that skips seqs past the highest seq
+ * received, 16-bit wrap aware), a seq restart, a late (out of order) packet, or an item
+ * the lib dropped (malformed packet, no free frame, larger than framebuff_size, or
+ * refused by notify_frame_ready). seq_lost sums the seqs skipped since the previous
+ * delivered item, at most UINT32_MAX; a late packet adds none. A gap that no item
+ * reported yet goes on the next item delivered, also on a late one. A duplicate that
+ * the ST 2022-7 filter drops is no break. The first packet after create or a source
+ * update reports false/0, and so do later items of the same packet unless an item
+ * between them was dropped.
+ * The ST 2022-7 filter keys on the RTP seq alone, not on the RTP timestamp: it drops
+ * a packet whose seq it already accepted, and one more than 63 behind the newest
+ * seq. After 20 such old packets in a row, the seq tracking restarts at the seq of
+ * the 20th, as for a sender that restarted with a lower seq.
  */
 #define ST40_RX_FLAG_FAST_METADATA (MTL_BIT32(3))
 
@@ -528,9 +570,13 @@ struct st40_rx_frame_meta {
   /** Per-session-port intra-frame seq discontinuity flag */
   bool port_seq_discont[MTL_SESSION_PORT_MAX];
 
-  /** Session-level intra-frame seq gaps after redundancy bitmap correction */
+  /** Session-level intra-frame seq gaps after redundancy bitmap correction. With
+   * ST40_RX_FLAG_FAST_METADATA: the RTP seqs skipped past the highest seq received
+   * since the previous data item; a late packet adds none. */
   uint32_t seq_lost;
-  /** Session-level intra-frame seq discontinuity flag */
+  /** Session-level intra-frame seq discontinuity flag. With
+   * ST40_RX_FLAG_FAST_METADATA: a gap, a seq restart or a dropped item before this
+   * data item, or a late (out of order) item. */
   bool seq_discont;
 
   /** True when an RTP marker bit was observed on any packet in this frame */
@@ -549,6 +595,11 @@ struct st40_rx_frame_meta {
 
   /** Frame status (complete / corrupted) */
   enum st_frame_status status;
+
+  /** Only with ST40_RX_FLAG_FAST_METADATA. Data Item Type of the delivered item */
+  uint32_t fmd_dit;
+  /** Only with ST40_RX_FLAG_FAST_METADATA. Data Item K-bit of the delivered item */
+  uint8_t fmd_k_bit;
 };
 
 /**
@@ -634,6 +685,8 @@ struct st40_tx_user_stats {
   struct st_tx_user_stats common;
   uint64_t stat_interlace_first_field;
   uint64_t stat_interlace_second_field;
+  /** zero-item packets that ST40_TX_FLAG_FMD_KEEP_ALIVE sent */
+  uint64_t stat_fmd_keep_alive;
 };
 
 /**
@@ -646,6 +699,25 @@ struct st40_rx_user_stats {
   uint64_t stat_interlace_first_field;
   uint64_t stat_interlace_second_field;
   uint64_t stat_pkts_wrong_interlace_dropped;
+  /**
+   * Fast metadata packets that break a "shall" of SMPTE ST 2110-41 §5.2, RTP marker 1
+   * or a payload type below 96 when ops payload_type is 0, or that hold an item with a
+   * reserved Data Item Type (§8.5), 0x300000-0x3FEFFF. The lib still delivers the
+   * packet and its items.
+   */
+  uint64_t stat_pkts_fmd_sender_fault;
+  /**
+   * Fast metadata, ST40_TYPE_FRAME_LEVEL: packets whose CSRC list, header extension or
+   * RTP padding overruns the RTP packet, or that hold a malformed item: a Data Item
+   * Length of 0, an item past the payload end, or 1-3 bytes after the last item. The
+   * items before the fault are delivered, the rest of the packet is not.
+   */
+  uint64_t stat_pkts_fmd_parse_err;
+  /**
+   * Fast metadata, ST40_TYPE_FRAME_LEVEL: items the lib dropped, for no free frame or
+   * for a size larger than framebuff_size.
+   */
+  uint64_t stat_fmd_items_dropped;
 };
 
 /**
@@ -703,6 +775,7 @@ int st40_tx_free(st40_tx_handle handle);
 
 /**
  * Online update the destination info for the tx st2110-40(ancillary) session.
+ * The RTP seq goes on from the old destination.
  *
  * @param handle
  *   The handle to the tx st2110-40(ancillary) session.

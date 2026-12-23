@@ -17,6 +17,7 @@ from .config.mappings import APP_NAME_MAP, RXTXAPP_CMDLINE_PARAM_MAP
 from .config.universal_params import UNIVERSAL_PARAMS
 from .const import ISOLATE_SH
 from .execute import log_fail
+from .integrity import FMD_ITEM_BYTES
 from .integrity_session import IntegrityIntent
 
 logger = logging.getLogger(__name__)
@@ -315,6 +316,31 @@ def check_tx_fps_performance(
     return False
 
 
+# The fields that app_rx_st40p_result (rx_st40p_app.c) adds to the RX result
+# of a fast metadata session. An RxTxApp without st40p fast metadata ignores
+# the fast_metadata keys, runs RFC 8331 and does not write them.
+_FMD_RX_RESULT_RE = re.compile(
+    r"seq_discont (\d+), marker_missing \d+, seq_lost (\d+), "
+    r"\d+ invalid, max gap [\d.]+ ms"
+)
+
+
+def _fast_metadata_rx_fault(line: str) -> str:
+    """Return why an OK fast metadata RX result fails, or "" if it passes."""
+    match = _FMD_RX_RESULT_RE.search(line)
+    if not match:
+        return "no fast metadata fields, RxTxApp did not check the data items"
+    seq_discont, seq_lost = (int(count) for count in match.groups())
+    if seq_discont or seq_lost:
+        # RX stays OK after a lost data item while the rate is within 5%, but
+        # every data item must arrive intact and in order.
+        return (
+            "data items lost or out of order "
+            f"(seq_discont {seq_discont}, seq_lost {seq_lost})"
+        )
+    return ""
+
+
 def check_rx_output(
     config: dict,
     output: list,
@@ -359,13 +385,29 @@ def check_rx_output(
     # framerate-tolerance gate passes (ST_APP_EXPECT_NEAR within 5%). The token
     # appears between the parenthesized session index and `fps F`.
     success_token = "OK"
+    # One flag for each RX session, by its index: each replica of each entry of
+    # the type, in order (app_rx_st40p_result(N) of RxTxApp).
+    fast_metadata = [
+        session_type == "st40p" and bool(rx_session.get("fast_metadata"))
+        for rx_session in config["rx_sessions"][0][session_type]
+        for _ in range(rx_session["replicas"])
+    ]
+    fault = ""
 
     for line in output:
         if pattern.search(line) and success_token in line:
+            index = re.search(r"_result\((\d+)\)", line)
+            n = int(index.group(1)) if index else 0
+            fmd = n < len(fast_metadata) and fast_metadata[n]
+            line_fault = _fast_metadata_rx_fault(line) if fmd else ""
+            if line_fault:
+                fault = line_fault
+                logger.info(f"RX {session_type} result is not OK, {fault}: {line}")
+                continue
             ok_cnt += 1
             logger.info(f"Found RX {session_type} OK result: {line}")
 
-    replicas = config["rx_sessions"][0][session_type][0]["replicas"]
+    replicas = len(fast_metadata)
 
     logger.info(f"RX {session_type} check: {ok_cnt}/{replicas} OK results found")
 
@@ -373,10 +415,11 @@ def check_rx_output(
         logger.info(f"RX {session_type} check PASSED: all {replicas} sessions OK")
         return True
 
+    msg = f"rx {session_type} session failed" + (f", {fault}" if fault else "")
     if fail_on_error:
-        log_fail(f"rx {session_type} session failed")
+        log_fail(msg)
     else:
-        logger.info(f"rx {session_type} session failed")
+        logger.info(msg)
 
     return False
 
@@ -600,6 +643,9 @@ class RxTxApp(Application):
         # No sudo: RxTxApp runs as the SSH account, which may be unprivileged
         # (doc/development/ci_runner_setup.md). add_timeout adds sudo for cpu_isolation.
         cmd_parts = [
+            # Line buffered: a pipe makes stdout block buffered, and the lib
+            # log, which is not buffered, then splits a result line at a flush.
+            "stdbuf -oL",
             self.get_executable_path(),
             "--config_file",
             config_file_path,
@@ -706,6 +752,11 @@ class RxTxApp(Application):
         # We rebuild the legacy shell for all session types but only populate the active one.
 
         session_type = self.params.get("session_type", UNIVERSAL_PARAMS["session_type"])
+        if self.params.get("fast_metadata") and session_type != "st40p":
+            # Only st40p carries it here; anything else would silently run RFC 8331.
+            raise ValueError(
+                f"fast_metadata needs session_type st40p, not {session_type}"
+            )
         direction = self.params.get("direction")  # None means loopback
         test_mode = self.params.get("test_mode", UNIVERSAL_PARAMS["test_mode"])
 
@@ -1016,17 +1067,6 @@ class RxTxApp(Application):
                     session["ancillary_format"] = p("ancillary_format")
                     session["ancillary_url"] = p("ancillary_url")
                     session["ancillary_fps"] = p("ancillary_fps")
-                if p("fast_metadata"):
-                    # ST2110-41 opt-in. RX checks DIT/K-bit and compares every
-                    # data item against ancillary_url, the file TX sends.
-                    session.update(
-                        fast_metadata=True,
-                        fastmetadata_data_item_type=p(
-                            "fastmetadata_data_item_type", cast=int
-                        ),
-                        fastmetadata_k_bit=p("fastmetadata_k_bit", cast=int),
-                        ancillary_url=p("ancillary_url"),
-                    )
                 return session
 
             if session_type == "st30p":
@@ -1043,6 +1083,7 @@ class RxTxApp(Application):
             if session_type == "st40p":
                 # st40p (ancillary pipeline) — port/pt default to 40000/113;
                 # mirrors add_st40p_sessions() in legacy RxTxApp.py.
+                fast_metadata = p("fast_metadata")
                 session = {
                     **_hdr(port_default=40000, pt_default=113),
                     # RX needs the fps too: it is the expected rate the C-side
@@ -1051,8 +1092,30 @@ class RxTxApp(Application):
                     "interlaced": p("interlaced"),
                     "enable_rtcp": p("enable_rtcp"),
                 }
-                if is_tx:
+                if is_tx or fast_metadata:
+                    # ST2110-41 opt-in: RX compares every data item against
+                    # st40p_url, the file TX sends.
                     session["st40p_url"] = self.params.get("st40p_url", p("input_file"))
+                if fast_metadata:
+                    if p("fastmetadata_item_bytes") != FMD_ITEM_BYTES:
+                        # tx_st40p_app.c sends ST_APP_FMD_CHUNK_BYTES items.
+                        raise ValueError(
+                            f"RxTxApp sends {FMD_ITEM_BYTES}-byte data items, not "
+                            f"{p('fastmetadata_item_bytes')}"
+                        )
+                    session.update(
+                        fast_metadata=True,
+                        fastmetadata_data_item_type=p(
+                            "fastmetadata_data_item_type", cast=int
+                        ),
+                        fastmetadata_k_bit=p("fastmetadata_k_bit", cast=int),
+                    )
+                    every = p("fastmetadata_frame_every", cast=int)
+                    if every != 1:
+                        # RX takes it too: its rate and its longest gap follow it.
+                        session["fastmetadata_frame_every"] = every
+                    if is_tx and p("fastmetadata_keep_alive"):
+                        session["fastmetadata_keep_alive"] = True
                 return session
 
             logger.warning(
@@ -1333,6 +1396,20 @@ class RxTxApp(Application):
             if session.get("type") != "rtp"
         )
 
+    def rx_frames_received(self, session_type: str) -> list[int]:
+        """The frame count of each OK RX result of *session_type*, by index.
+
+        RxTxApp logs ``app_rx_<type>_result(N), OK, fps F, C frames received``.
+        """
+        return [
+            int(count)
+            for count in re.findall(
+                rf"app_rx_{session_type}_result\(\d+\), OK, fps [\d.]+, "
+                r"(\d+) frames received",
+                self.last_output or "",
+            )
+        ]
+
     def tx_user_pacing_applied(self) -> bool:
         """RxTxApp logs ``app_tx_video_init(N), user_pacing on`` when the legacy
         video session took the flags, and a warning when it ignored them."""
@@ -1414,6 +1491,21 @@ class RxTxApp(Application):
         finally:
             self.params = primary
         return intents
+
+    def _fast_metadata_streams(self) -> tuple[str, ...]:
+        """ "IP:PORT" of each replica of each st40p fast metadata TX session.
+
+        Each session of a run, not only the first: RxTxApp gives replica k
+        of a session the UDP port start_port + 2k (parse_base_udp_port()).
+        """
+        return tuple(
+            f"{ip}:{session['start_port'] + 2 * k}"
+            for group in (self.config or {}).get("tx_sessions") or []
+            for session in group.get("st40p") or []
+            if session.get("fast_metadata")
+            for ip in group.get("dip") or []
+            for k in range(int(session.get("replicas", 1)))
+        )
 
     def _resolve_capture_dst_ips(self) -> tuple[str, ...]:
         """Return the destination IPs for netsniff capture, possibly empty.

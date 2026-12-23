@@ -113,6 +113,13 @@ int ut40_feed_rtp_bytes(ut_test_ctx* ctx, const uint8_t* rtp, uint16_t len,
 /* Same, with `eth_pad` zero bytes of Ethernet padding past the UDP datagram. */
 int ut40_feed_rtp_bytes_padded(ut_test_ctx* ctx, const uint8_t* rtp, uint16_t len,
                                uint16_t eth_pad, enum mtl_session_port port);
+/* Same, with a UDP length that claims `udp_payload_len` RTP bytes instead of `len`. */
+int ut40_feed_rtp_bytes_udp_len(ut_test_ctx* ctx, const uint8_t* rtp, uint16_t len,
+                                uint16_t udp_payload_len, enum mtl_session_port port);
+/* Same, in a stack mbuf whose data ends at a PROT_NONE page, so a read past the UDP
+ * datagram faults. For FRAME_LEVEL only: the mbuf has no pool. */
+int ut40_feed_rtp_bytes_guarded(ut_test_ctx* ctx, const uint8_t* rtp, uint16_t len,
+                                enum mtl_session_port port);
 
 /* Dequeue one packet through st40_rx_get_mbuf() and copy the `len` bytes it reports
  * into `out`. Returns that length, or < 0 if the ring is empty or `cap` is too small. */
@@ -176,6 +183,10 @@ uint64_t ut40_stat_enqueue_fail(const ut_test_ctx* ctx);
 /* Number of frames delivered since session reset. */
 int ut40_frames_received(const ut_test_ctx* ctx);
 
+/* st40_rx_get_session_stats() and st40_rx_reset_session_stats() on the session. */
+int ut40_get_session_stats(ut_test_ctx* ctx, struct st40_rx_user_stats* stats);
+int ut40_reset_session_stats(ut_test_ctx* ctx);
+
 /* Pause or resume the auto-drain that runs inside every feeder. While
  * paused, accepted packets accumulate on the ring so the test can inspect
  * them with ut40_ring_dequeue_markers(). Prefer the `ut40_drain_paused`
@@ -186,6 +197,10 @@ void ut40_set_skip_drain(bool skip);
  * threshold counters) without destroying the context. Use to start a fresh
  * sub-scenario inside a test. */
 void ut40_session_reset(ut_test_ctx* ctx);
+
+/* Switch the session to a new unicast source through the locked update path the
+ * public st40_rx_update_source() takes. RX queues are stubbed. */
+int ut40_update_source(ut_test_ctx* ctx);
 
 /* Drive the mt_stat-thread stat callback synchronously for assertions on
  * the rate-limited stat lines. */
@@ -222,6 +237,10 @@ void ut40_notify_rtp_calls_reset(void);
  * ut40_release_frame() (or ut40_teardown_frame_pool) to recycle slots. */
 void ut40_setup_frame_pool(ut_test_ctx* ctx, uint16_t framebuff_cnt,
                            uint32_t framebuff_size);
+/* Same, but frames go to `notify(priv, ...)`, e.g. a pipeline, not to the capture. */
+void ut40_setup_frame_pool_cb(
+    ut_test_ctx* ctx, uint16_t framebuff_cnt, uint32_t framebuff_size,
+    int (*notify)(void* priv, void* addr, struct st40_rx_frame_meta* meta), void* priv);
 void ut40_teardown_frame_pool(ut_test_ctx* ctx);
 
 int ut40_captured_count(void);
@@ -247,6 +266,9 @@ bool ut40_captured_port_seq_discont(int i, enum mtl_session_port p);
 uint32_t ut40_captured_port_pkts_recv(int i, enum mtl_session_port p);
 uint32_t ut40_captured_pkts_total(int i);
 int ut40_captured_status(int i);
+/* Data Item Type / K-bit of a frame delivered with ST40_RX_FLAG_FAST_METADATA. */
+uint32_t ut40_captured_fmd_dit(int i);
+uint8_t ut40_captured_fmd_k_bit(int i);
 
 void ut40_set_notify_frame_fail_after(int n);
 void ut40_release_frame(ut_test_ctx* ctx, void* addr);

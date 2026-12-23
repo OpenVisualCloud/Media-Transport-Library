@@ -34,6 +34,7 @@ unit_include_dirs = [
   include_directories('../../include'),
   include_directories('../../lib/src'),
   include_directories('.'),
+  include_directories('../common'),
 ]
 
 gtest_dep = dependency('gtest', required : true)
@@ -108,7 +109,10 @@ unit_sources = [
   'session/st40_tx/pool_stall_test.cpp',
   'session/st40_tx/rtp_gate_snap_test.cpp',
   'session/st40_tx/fmd_build_packet_test.cpp',
+  'session/st40_tx/fmd_keep_alive_test.cpp',
+  'session/st40_tx/update_destination_test.cpp',
   'session/st40_tx/redundant_alloc_test.cpp',
+  'session/st40_tx/packet_paths_test.cpp',
   'session/st30_harness.c',
   'session/st30/redundancy_test.cpp',
   'session/st30/timestamp_test.cpp',
@@ -262,6 +266,7 @@ unit_sources = [
   'pipeline/st40p_rx_blocking_test.cpp',
   'pipeline/st40p_tx_fbs_test.cpp',
   'pipeline/st40p_concurrency_test.cpp',
+  'pipeline/st40p_fmd_test.cpp',
   'pipeline/st22p_harness.c',
   'pipeline/st22p_tx_harness.c',
   'pipeline/st22p_tx_drop_when_late_test.cpp',

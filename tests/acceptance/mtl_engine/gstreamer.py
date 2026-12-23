@@ -21,13 +21,17 @@ import re
 from common.integrity.video_integrity import calculate_yuv_frame_size
 from mtl_engine import ip_pools
 from mtl_engine.application_base import Application, ProcSpec
-from mtl_engine.config.mappings import APP_NAME_MAP
+from mtl_engine.config.mappings import APP_NAME_MAP, ST40P_DID, ST40P_SDID
 from mtl_engine.const import GSTREAMER_LIB_PATH, RXTXAPP_PATH
 from mtl_engine.integrity import (
+    FMD_MAX_ITEM_BYTES,
     get_channel_number,
     get_frame_sample_number,
     get_sample_size,
     min_expected_frames,
+    st40p_frame_info_path,
+    st40p_pass,
+    st40p_recording_errors,
 )
 from mtl_engine.integrity_session import NO_INTEGRITY
 from mtl_engine.media_files import pformat_to_exact_fps
@@ -44,13 +48,11 @@ _PCM_FORMATS = {"PCM8": "s8", "PCM16": "s16be", "PCM24": "s24be"}
 _PTIMES = {"1": "1ms", "0.12": "125us", "0.25": "250us", "0.33": "333us", "4": "4ms"}
 _SAMPLING_HZ = {"48kHz": 48000, "96kHz": 96000}
 
-# The ANC IDs RxTxApp's st40p sender uses (tx_st40p_app.c), so that every app
-# puts the same packets on the wire; the plugin defaults to DID 0.
-_ST40P_DID = 0x43
-_ST40P_SDID = 0x02
-
 # The cross-app pairs (tx_application, rx_application), by the end RxTxApp takes.
 _RXTXAPP_END = {("rxtxapp", "gstreamer"): "tx", ("gstreamer", "rxtxapp"): "rx"}
+# Seconds from the end of a fast metadata capture to the end of a GStreamer
+# run, see _fmd_capture_margin() and SDBQ-4575.
+FMD_GST_CAPTURE_MARGIN = 10
 
 # MTL's periodic RX stats, e.g. "RX_VIDEO_SESSION(0,0:st20src): fps 25.000227
 # frames 250 pkts 1028753", over the interval since the last line.
@@ -98,6 +100,10 @@ class GStreamer(Application):
         }
         if session_type not in builders:
             raise ValueError(f"GStreamer adapter does not support {session_type}")
+        if self.params.get("fast_metadata") and session_type != "st40p":
+            raise ValueError(
+                f"fast_metadata needs session_type st40p, not {session_type}"
+            )
         nic_port_list = self.params["nic_port_list"]
         if not nic_port_list or len(nic_port_list) < 2:
             raise ValueError("nic_port_list needs a TX and an RX port")
@@ -173,6 +179,8 @@ class GStreamer(Application):
     def _looping_source(self, host, test_time: int) -> str:
         """The TX input on a loop -- FFmpeg's ``-stream_loop -1``."""
         p = self.params
+        if p["session_type"] == "st40p" and p["fast_metadata"]:
+            return self._looping_items(host, test_time)
         if p["session_type"] != "st20p":
             return f"multifilesrc location={p['input_file']} loop=true"
         # multifilesrc reads the whole file into one buffer per loop -- 6 GB at
@@ -194,6 +202,40 @@ class GStreamer(Application):
             f"width={p['width']} height={p['height']} "
             f"framerate={pformat_to_exact_fps(p['framerate'])} ! loop."
         )
+        return f"{' '.join([copy] * copies)} concat name=loop"
+
+    def _fmd_tx(self) -> bool:
+        """mtl_st40p_tx sends fast metadata from the finite _looping_items."""
+        p = self.params
+        return (
+            self._rxtxapp_end != "tx"
+            and p["session_type"] == "st40p"
+            and p["fast_metadata"]
+        )
+
+    def _fmd_capture_margin(self) -> int:
+        # With mtl_st40p_rx: SDBQ-4575, it cannot stop while it waits for a
+        # frame: its create() polls st40p_rx_get_frame for up to 60 s and has no
+        # unlock vfunc, so neither EOS nor SIGINT stops it. Its TX source holds
+        # test_time of items, so the capture ends 10 s before the run: the TX
+        # still sends when the run stops the RX.
+        # With the RxTxApp RX: it starts sleep_interval (5 s) before the TX, the
+        # capture after the TX, and the RX ends test_time after its own start.
+        # Then it leaves the group, and the capture port gets no more packets.
+        return FMD_GST_CAPTURE_MARGIN
+
+    def _looping_items(self, host, test_time: int) -> str:
+        """Fast metadata: mtl_st40p_tx sends each buffer as one data item. Each
+        copy of the input is read in fastmetadata_item_bytes blocks, the last
+        block of a copy is shorter, and the copies outlast the run (one item per
+        frame)."""
+        p = self.params
+        size = p["fastmetadata_item_bytes"]
+        items = -(-self._file_size(host, p["input_file"]) // size)
+        if not items:
+            raise ValueError(f"{p['input_file']} is empty")
+        copies = math.ceil(test_time * _exact_fps(p["framerate"]) / items)
+        copy = f"filesrc location={p['input_file']} blocksize={size} ! loop."
         return f"{' '.join([copy] * copies)} concat name=loop"
 
     def _build_st20p(self) -> tuple[list[str], str, str]:
@@ -241,9 +283,27 @@ class GStreamer(Application):
         return tx, f"tx-ptime={ptime}", rx
 
     def _build_st40p(self) -> tuple[list[str], str, str]:
-        fps = pformat_to_exact_fps(self.params["framerate"])
-        tx_props = f"tx-fps={fps} tx-did={_ST40P_DID} tx-sdid={_ST40P_SDID}"
-        return [], tx_props, ""
+        p = self.params
+        tx = f"tx-fps={pformat_to_exact_fps(p['framerate'])}"
+        rx = f"frame-info-path={st40p_frame_info_path(p['output_file'])}"
+        if not p["fast_metadata"]:
+            return [], f"{tx} tx-did={ST40P_DID} tx-sdid={ST40P_SDID}", rx
+        size = p["fastmetadata_item_bytes"]
+        if size <= 0 or size % 4 or size > FMD_MAX_ITEM_BYTES:
+            # mtl_st40p_tx refuses a buffer over one item; the lib pads to a word.
+            raise ValueError(
+                f"fastmetadata_item_bytes {size}: a multiple of 4 up to "
+                f"{FMD_MAX_ITEM_BYTES}, the item of a UDP size of 1460"
+            )
+        self._refuse_sparse_fast_metadata()
+        # The source gives one data item of this size per buffer (_looping_items).
+        tx += (
+            f" tx-fast-metadata=true "
+            f"max-combined-udw-size={p['fastmetadata_item_bytes']} "
+            f"tx-fmd-dit={p['fastmetadata_data_item_type']} "
+            f"tx-fmd-k-bit={p['fastmetadata_k_bit']}"
+        )
+        return [], tx, f"rx-fast-metadata=true {rx}"
 
     # ----------------------------------------------------- execute_test
     def execute_test(  # type: ignore[override]
@@ -275,6 +335,11 @@ class GStreamer(Application):
 
         self.params["test_time"] = test_time
         self._output_files = [self.params["output_file"]]
+        if self.params["session_type"] == "st40p":
+            # mtl_st40p_rx appends to its frame-info log.
+            info = st40p_frame_info_path(self.params["output_file"])
+            host.connection.execute_command(f": > {info}", shell=True)
+            self._output_files.append(info)
         if self._rxtxapp:
             self._rxtxapp.prepare_execution(build=build, host=host)
         rx_cmd = self._rxtxapp.command if self._rxtxapp_end == "rx" else self.command
@@ -288,7 +353,10 @@ class GStreamer(Application):
             )
         specs = [
             ProcSpec(cmd=rx_cmd, host=host, label="RX", bounded=False),
-            ProcSpec(cmd=tx_cmd, host=host, label="TX1", bounded=False),
+            # The fast metadata source holds test_time of items (_looping_items):
+            # the TX ends with its EOS after the stop of the RX. A SIGINT would
+            # fail it: a filesrc copy that it did not read yet posts an error.
+            ProcSpec(cmd=tx_cmd, host=host, label="TX1", bounded=self._fmd_tx()),
         ]
         # Traffic flows only once TX is up, so the capture arms after the last start.
         intent = self.capture_intent()
@@ -334,8 +402,13 @@ class GStreamer(Application):
                 * get_channel_number(p["audio_channels"][0])
             )
             return frame_size, _SAMPLING_HZ[p["audio_sampling"]] / frame_samples
-        # st40p: every frame carries the whole input file as its UDW.
-        return self._file_size(host, p["input_file"]), _exact_fps(p["framerate"])
+        # st40p: the mean frame of one TX pass over the input.
+        unit, frames = st40p_pass(
+            self._file_size(host, p["input_file"]),
+            p["fast_metadata"],
+            p["fastmetadata_item_bytes"],
+        )
+        return unit // frames, _exact_fps(p["framerate"])
 
     def _rx_stats(self) -> tuple[list[float], int]:
         """MTL's RX stats: the rate of each full interval, and the frames in all.
@@ -419,17 +492,9 @@ class GStreamer(Application):
                     f"MTL received"
                 )
             elif self.params["session_type"] == "st40p":
-                # No integrity check covers ANC. The recording repeats the UDW
-                # iff its first frame is the input and it equals itself shifted
-                # by one frame.
-                res = host.connection.execute_command(
-                    f"cmp -s -n {frame_size} {self.params['input_file']} {out_file} && "
-                    f"cmp -s -n {size - frame_size} {out_file} {out_file} {frame_size} 0",
-                    shell=True,
-                    expected_return_codes=None,
+                errors += st40p_recording_errors(
+                    host, self.params, out_file, min_frames
                 )
-                if res.return_code != 0 or size % frame_size:
-                    errors.append(f"{out_file} is not the input UDW repeated")
             self._cleanup_output_files(host)
         except AssertionError:
             raise

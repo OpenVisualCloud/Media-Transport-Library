@@ -6,10 +6,11 @@ import pytest
 from mtl_engine.stash import set_issue
 
 
-def add_issue(issue: str, request):
+def add_issue(issue: str, request, strict: bool = False):
+    """Mark the case XFAIL for *issue*; *strict* fails it when it passes."""
     logging.debug(issue)
     set_issue(issue)
-    request.node.add_marker(pytest.mark.xfail)
+    request.node.add_marker(pytest.mark.xfail(strict=strict, reason=issue))
 
 
 def SDBQ1002_pg_format_error_check(video_format: str, pg_format: str, request):

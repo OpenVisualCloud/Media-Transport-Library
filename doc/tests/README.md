@@ -5,7 +5,7 @@ see the quick starts in [doc/development](../development/).
 
 | Tier | Where | Runner | Needs | Design | Run |
 | --- | --- | --- | --- | --- | --- |
-| Unit | `tests/unit/`, `ecosystem/ffmpeg_plugin/tests/` | `UnitTest`, `FfmpegPluginUnitTest` | no NIC, no root | [unit.md](unit.md) | [unit_quickstart.md](../development/unit_quickstart.md) |
+| Unit | `tests/unit/`, `ecosystem/ffmpeg_plugin/tests/`, `tests/tools/RxTxApp/tests/` | `UnitTest`, `FfmpegPluginUnitTest`, `RxTxAppUnitTest` | no NIC, no root | [unit.md](unit.md) | [unit_quickstart.md](../development/unit_quickstart.md) |
 | Integration | `tests/integration_tests/` | `KahawaiTest` | NIC ports, hugepages, root | [integration.md](integration.md) | [integration_quickstart.md](../development/integration_quickstart.md) |
 | Acceptance | `tests/acceptance/` | pytest | one or two hosts, the sample apps and plugins | [acceptance.md](acceptance.md) | [acceptance_quickstart.md](../development/acceptance_quickstart.md) |
 | Fuzz | `tests/fuzz/` | libFuzzer targets | a fuzz build | [fuzz.md](fuzz.md) | [fuzz_quickstart.md](../development/fuzz_quickstart.md) |

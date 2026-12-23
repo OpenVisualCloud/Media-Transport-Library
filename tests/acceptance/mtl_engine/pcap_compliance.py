@@ -15,6 +15,7 @@ don't want compliance checking get ``NO_COMPLIANCE``, a no-op stand-in with
 the same surface.
 """
 
+import json
 import logging
 import time
 from dataclasses import dataclass
@@ -221,6 +222,9 @@ class CaptureIntent:
     audio_channels: Optional[list] = None
     audio_sampling: Optional[str] = None
     audio_ptime: Optional[str] = None
+    # "IP:PORT" of each ST 2110-41 stream. EBU LIST does not parse ST 2110-41,
+    # so with one or more the ST 2110-41 wire check gives the verdict.
+    fast_metadata_streams: tuple[str, ...] = ()
 
 
 # MTL audio_format/audio_sampling -> EBU LIST's media_specific.encoding and
@@ -293,6 +297,16 @@ class ComplianceSession:
         self.allow_wide = allow_wide
         self._skip_reason: Optional[str] = None
         self._evaluated = False
+        # The fixture sets it False when the capture clock is not on TAI.
+        self.capture_on_tai = True
+        # The ST 2110-41 wire check result of each stream, "IP:PORT": dict.
+        self.fast_metadata_results: dict[str, dict] = {}
+        self._remove_pcap_at_close = False
+
+    @property
+    def pcap_file(self) -> Optional[str]:
+        """The capture file on the capture host, None before a capture."""
+        return self._recorder.pcap_file
 
     @property
     def enabled(self) -> bool:
@@ -373,6 +387,14 @@ class ComplianceSession:
         if not self.enabled:
             return True
         try:
+            if intent.fast_metadata_streams:
+                if intent.expected_video_streams or intent.audio_format:
+                    logger.warning(
+                        "No EBU LIST verdict: the capture holds fast metadata, so "
+                        "only the ST 2110-41 wire check judges it"
+                    )
+                self._fast_metadata_verdict(intent, fail_on_error)
+                return True
             if not self.ebu_server:
                 self._fail(
                     "Compliance check required (test uses the pcap_capture "
@@ -423,6 +445,8 @@ class ComplianceSession:
         a second, misleading one.
         """
         self._recorder.stop()
+        if self._remove_pcap_at_close:
+            self._remove_pcap()
         if not self._evaluated and enforce_dispatch:
             log_fail(
                 "Compliance check required (test uses the pcap_capture "
@@ -430,6 +454,91 @@ class ComplianceSession:
                 "the test calls execute_test(compliance=pcap_capture, ...) "
                 "or pcap_capture.skip(...)."
             )
+
+    def _wire_check(self, args: str) -> Optional[list]:
+        """Run mtl_engine/st2110_41_pcap.py on the capture host; its JSON output."""
+        res = self._recorder.host.connection.execute_command(
+            f"python3 -m mtl_engine.st2110_41_pcap '{self._recorder.pcap_file}' {args}",
+            cwd=f"{self.mtl_path}/tests/acceptance",
+            expected_return_codes=None,
+        )
+        try:
+            return json.loads(res.stdout)
+        except ValueError:
+            logger.warning(
+                "ST 2110-41 wire check output: %s %s", res.stdout, res.stderr
+            )
+            return None
+
+    def _fast_metadata_verdict(
+        self, intent: CaptureIntent, fail_on_error: bool
+    ) -> None:
+        """Check each ST 2110-41 stream of the capture: K1-K7 of st2110_41_pcap.py.
+
+        The capture stays on the host until close(), for rtp_timestamps().
+        """
+        if not self._recorder.pcap_file:
+            self._fail(
+                "ST 2110-41 wire check required but PCAP capture failed to "
+                "produce a file (netsniff-ng did not start)",
+                fail_on_error,
+            )
+        self._remove_pcap_at_close = True
+        dsts = " ".join(f"--dst {s}" for s in intent.fast_metadata_streams)
+        timescale = "tai" if self.capture_on_tai else "first"
+        # The stop time ends the K1 tail gap: the capture holds this run only.
+        # A capture of a packet count stops at its last packet, a timed one
+        # needs its stop time.
+        end_ns = self._recorder.end_ns
+        if end_ns is None and self._recorder.packets_capture is None:
+            self._fail(
+                "K1 ST 2110-41:2024 §5.1 (p5): the timed capture has no stop time "
+                "(phc_ctl get failed), so its tail gap cannot be checked",
+                fail_on_error,
+            )
+        end = f" --capture-end-ns {end_ns}" if end_ns is not None else ""
+        data = self._wire_check(f"{dsts} --timescale {timescale}{end} --json")
+        if data is None:
+            self._fail("the ST 2110-41 wire check gave no result", fail_on_error)
+        self.fast_metadata_results = {r["stream"]: r for r in data}
+        errors = [f"{r['stream']}: {e}" for r in data for e in r["errors"]]
+        for r in data:
+            logger.info(
+                "ST 2110-41 wire check of %s: %s, %d packets, %d items%s",
+                r["stream"],
+                "PASS" if r["ok"] else "FAIL",
+                r["packets"],
+                r["items"],
+                "".join(f"\n  warning: {w}" for w in r["warnings"]),
+            )
+        if errors:
+            self._fail(
+                "ST 2110-41 wire check failed: " + "; ".join(errors), fail_on_error
+            )
+        update_compliance_result(self.node_id, "Pass")
+
+    def rtp_timestamps(self, streams) -> dict[str, list[list[int]]]:
+        """[capture ns, RTP timestamp] at each timestamp change of each stream.
+
+        *streams* holds "IP:PORT" keys of any media type. It reads the capture
+        that the ST 2110-41 verdict kept, so call it after execute_test().
+        """
+        if not self._remove_pcap_at_close:
+            raise RuntimeError("rtp_timestamps() needs the capture of an FMD verdict")
+        dsts = " ".join(f"--dst {s}" for s in streams)
+        data = self._wire_check(f"{dsts} --rtp-timestamps")
+        if data is None:
+            raise AssertionError("the RTP timestamp read of the capture gave no result")
+        return {r["stream"]: r["timestamps"] for r in data}
+
+    def _remove_pcap(self) -> None:
+        # The capture belongs to root, see _fetch_report().
+        try:
+            self._recorder.host.connection.execute_command(
+                f"sudo rm -f '{self._recorder.pcap_file}'"
+            )
+        except ConnectionCalledProcessError as e:
+            logger.warning(f"Failed to remove pcap file: {e}")
 
     def _fail(self, msg: str, fail_on_error: bool) -> None:
         update_compliance_result(self.node_id, "Fail")
@@ -568,18 +677,12 @@ class ComplianceSession:
                 )
             return report
         finally:
-            try:
-                # netsniff-ng captures under sudo, so the pcap belongs to root.
-                # The default pcap_dir is /tmp, which is sticky, and there the
-                # unprivileged test account cannot unlink a root-owned file --
-                # every run would leave its capture behind and eventually fill
-                # the filesystem with multi-gigabyte pcaps.
-                capturer.host.connection.execute_command(
-                    f"sudo rm -f '{capturer.pcap_file}'"
-                )
-                logger.debug(f"Removed pcap file: {capturer.pcap_file}")
-            except ConnectionCalledProcessError as e:
-                logger.warning(f"Failed to remove pcap file: {e}")
+            # netsniff-ng captures under sudo, so the pcap belongs to root.
+            # The default pcap_dir is /tmp, which is sticky, and there the
+            # unprivileged test account cannot unlink a root-owned file --
+            # every run would leave its capture behind and eventually fill
+            # the filesystem with multi-gigabyte pcaps.
+            self._remove_pcap()
 
     def _apply_checks(
         self, report: dict, intent: CaptureIntent, allow_wide: bool, fail_on_error: bool
@@ -677,6 +780,8 @@ class _NullComplianceSession:
     """No-op stand-in used when capture is disabled (config opt-out or 8K skip)."""
 
     enabled = False
+    pcap_file = None
+    fast_metadata_results: dict = {}
 
     def skip(self, reason: str) -> None:
         pass

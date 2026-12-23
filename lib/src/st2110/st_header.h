@@ -1224,15 +1224,17 @@ struct st_rx_audio_sessions_mgr {
 };
 
 struct st_tx_ancillary_session_pacing {
-  long double frame_time;          /* time of the frame in nanoseconds */
-  long double frame_time_sampling; /* time of the frame in sampling(90k) */
-  uint64_t cur_epochs;             /* epoch of current frame */
+  long double frame_time; /* time of the frame in nanoseconds */
+  uint64_t cur_epochs;    /* epoch of current frame */
   /* timestamp for rtp header */
   uint32_t rtp_time_stamp;
   long double ptp_time_cursor;
   long double tsc_time_cursor; /* in ns, tsc time cursor for packet pacing */
   /* ptp time may onward */
   uint32_t max_onward_epochs;
+  uint32_t keep_alive_epochs;         /* the most epochs from one pkt to the next */
+  uint32_t keep_alive_rtp_time_stamp; /* of the next keep-alive */
+  uint64_t keep_alive_tsc;            /* target of the next keep-alive, 0 before a plan */
 };
 
 struct st_tx_ancillary_session_impl {
@@ -1252,7 +1254,6 @@ struct st_tx_ancillary_session_impl {
   /* if the eth dev support ipv4 checksum offload */
   bool eth_ipv4_cksum_offload[MTL_SESSION_PORT_MAX];
   struct rte_mbuf* inflight[MTL_SESSION_PORT_MAX];
-  int inflight_cnt[MTL_SESSION_PORT_MAX]; /* for stats */
   struct rte_ring* packet_ring;
   bool second_field;
 
@@ -1273,7 +1274,6 @@ struct st_tx_ancillary_session_impl {
 
   struct st_tx_ancillary_session_pacing pacing;
   bool calculate_time_cursor;
-  bool check_frame_done_time;
   struct st_fps_timing fps_tm;
 
   uint16_t st40_seq_id;     /* seq id for each pkt */
@@ -1361,6 +1361,8 @@ struct st_rx_anc_frame_slot {
   bool interlaced;
   bool second_field;
   bool rtp_marker;
+  uint32_t fmd_dit;
+  uint8_t fmd_k_bit;
   /* per-frame seq tracking (session bitmap + per-port deltas) */
   uint64_t seq_bitmap;     /* 1 bit per accepted seq offset (max 64 pkts) */
   uint16_t seq_base;       /* offset 0 corresponds to this seq_id */
@@ -1398,8 +1400,15 @@ struct st_rx_ancillary_session_impl {
   struct st_rx_anc_frame_slot* anc_pending_slot;
   uint64_t stat_assemble_dispatched; /* count of pkts routed to FRAME_LEVEL */
   uint64_t stat_anc_frames_ready;    /* frames handed to notify_frame_ready */
-  uint64_t stat_anc_frames_dropped;  /* frame slot pool exhausted */
+  uint64_t stat_anc_frames_dropped;  /* no free slot */
   uint64_t stat_anc_pkt_parse_err;   /* malformed UDW / parity / checksum */
+  /* FMD: the gap not yet reported on a delivered item */
+  uint32_t fmd_seq_lost;
+  bool fmd_seq_discont;
+  /* FMD redundancy filter: bit n set when seq session_seq_id - n was accepted, and the
+   * packets in a row that came older than that window */
+  uint64_t fmd_seq_window;
+  int fmd_old_pkt_run;
 
   uint16_t st40_dst_port[MTL_SESSION_PORT_MAX]; /* udp port */
   bool mcast_joined[MTL_SESSION_PORT_MAX];

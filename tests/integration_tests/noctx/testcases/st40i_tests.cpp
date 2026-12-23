@@ -354,7 +354,7 @@ MTL_MARK(NoCtxTest, st40i_split_seq_gap_reports_loss, "mtl_init,st40_tx,st40p_rx
 TEST_F(NoCtxTest, st40i_split_seq_gap_reports_loss) {
   /* Force the no-chain RTP-level TX path so the library transmits the pre-swapped
    * RFC 8331 RTP header as-is on both chain-capable and no-chain NICs instead of
-   * swapping first_hdr_chunk a second time in tx_ancillary_session_build_packet_chain().
+   * swapping first_hdr_chunk a second time in tx_ancillary_pkt_build_chain().
    */
   ctx->para.flags |= MTL_FLAG_TX_NO_CHAIN;
   initDefaultContext();

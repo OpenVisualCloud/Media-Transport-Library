@@ -19,6 +19,12 @@
 #define ABORT_TEST_UDP_PORT (40000)
 #define EPOCH_DROP_TEST_UDP_PORT (40100)
 #define ST40P_TEST_PAYLOAD_TYPE (113)
+#define FMD_TEST_UDP_PORT (40200)
+#define FMD_TEST_PAYLOAD_TYPE (115)
+#define FMD_TEST_DIT (0x2a5a5a)
+#define FMD_TEST_PADDED(size) (((size) + 3) & ~3u)
+/* 5 s at 59.94 fps is ~300 items, enough for a 10% rate check */
+#define FMD_TEST_DURATION_S (5)
 
 namespace {
 
@@ -148,6 +154,17 @@ void st40p_rx_ops_init(tests_context* st40, struct st40p_rx_ops* ops_rx) {
   *ops_rx = make_st40p_rx_ops(st40->ctx, st40, "st40p_test_rx",
                               ABORT_TEST_UDP_PORT + st40->idx, /*block_get=*/true,
                               /*redundant=*/false, /*mcast_single_port=*/true);
+}
+
+void st40p_fmd_tx_mcast_ops_init(tests_context* st40, struct st40p_tx_ops* ops_tx) {
+  st40p_tx_ops_init(st40, ops_tx);
+  ops_tx->flags |= ST40P_TX_FLAG_FAST_METADATA;
+  ops_tx->fmd_dit = FMD_TEST_DIT;
+}
+
+void st40p_fmd_rx_mcast_ops_init(tests_context* st40, struct st40p_rx_ops* ops_rx) {
+  st40p_rx_ops_init(st40, ops_rx);
+  ops_rx->flags |= ST40P_RX_FLAG_FAST_METADATA;
 }
 
 void st40p_tx_assert_cnt(int expect_cnt) {
@@ -297,11 +314,13 @@ struct St40pLoopback {
 
   void create(struct st_tests_context* ctx, uint16_t udp_port, const char* tag,
               bool block_get = true, bool redundant = false, uint32_t tx_max_udw = 1024,
-              uint32_t rx_max_udw = 1024, bool notify_tx_done = false) {
+              uint32_t rx_max_udw = 1024, bool notify_tx_done = false, bool fmd = false) {
     tx_avail_ctx.ctx = tx_ctx.get();
     rx_avail_ctx.ctx = rx_ctx.get();
     ops_tx = make_st40p_tx_ops(ctx, tx_ctx.get(), tag, udp_port, block_get, redundant,
-                               /*mcast_single_port=*/false, 0, tx_max_udw);
+                               /*mcast_single_port=*/false,
+                               fmd ? ST40P_TX_FLAG_FAST_METADATA : 0, tx_max_udw);
+    if (fmd) ops_tx.fmd_dit = FMD_TEST_DIT;
     if (!block_get) {
       ops_tx.priv = &tx_avail_ctx;
       ops_tx.notify_frame_available = test_st40p_avail_cb;
@@ -318,6 +337,7 @@ struct St40pLoopback {
 
     ops_rx = make_st40p_rx_ops(ctx, rx_ctx.get(), tag, udp_port, block_get, redundant,
                                /*mcast_single_port=*/false, rx_max_udw);
+    if (fmd) ops_rx.flags |= ST40P_RX_FLAG_FAST_METADATA;
     if (!block_get) {
       ops_rx.priv = &rx_avail_ctx;
       ops_rx.notify_frame_available = test_st40p_avail_cb;
@@ -607,16 +627,14 @@ TEST(St40p, tx_user_pacing_no_epoch_drop) {
   st40p_tx_epoch_drop_test(true);
 }
 
-MTL_MARK(St40p, session_stats_reset, "st40p_tx,st40p_rx",
-         "ST40P_BASE,SESSION_STATS_RESET", "stats,negative,api_contract",
-         "Stream st40p loopback, verify TX/RX session stats accumulate and reset to "
-         "zero, and check null-argument errors.");
-TEST(St40p, session_stats_reset) {
+static void st40p_session_stats_reset_test(bool fmd) {
   auto ctx = st_test_ctx();
   MTL_TEST_REQUIRE_PORTS(ctx, 2);
 
   St40pLoopback lb(ctx);
-  ASSERT_NO_FATAL_FAILURE(lb.create(ctx, ABORT_TEST_UDP_PORT + 24, "st40p_stats"));
+  ASSERT_NO_FATAL_FAILURE(lb.create(ctx, ABORT_TEST_UDP_PORT + 24, "st40p_stats",
+                                    /*block_get=*/true, /*redundant=*/false, 1024, 1024,
+                                    /*notify_tx_done=*/false, fmd));
   St40pWorkerCfg cfg;
   cfg.udw_len = 16;
   cfg.fill_pattern = true;
@@ -669,6 +687,21 @@ TEST(St40p, session_stats_reset) {
   EXPECT_LT(st40p_rx_get_session_stats(nullptr, &rx_stats), 0);
   EXPECT_LT(st40p_rx_get_session_stats(lb.rx.get(), nullptr), 0);
   EXPECT_LT(st40p_rx_reset_session_stats(nullptr), 0);
+}
+
+MTL_MARK(St40p, session_stats_reset, "st40p_tx,st40p_rx",
+         "ST40P_BASE,SESSION_STATS_RESET", "stats,negative,api_contract",
+         "Stream st40p loopback, verify TX/RX session stats accumulate and reset to "
+         "zero, and check null-argument errors.");
+TEST(St40p, session_stats_reset) {
+  st40p_session_stats_reset_test(false);
+}
+MTL_MARK(St40p, fmd_session_stats_reset, "st40p_tx,st40p_rx",
+         "ST40P_BASE,ST40_FMD,SESSION_STATS_RESET", "stats,negative,api_contract",
+         "Stream st40p fast metadata loopback, verify TX/RX session stats accumulate "
+         "and reset to zero, and check null-argument errors.");
+TEST(St40p, fmd_session_stats_reset) {
+  st40p_session_stats_reset_test(true);
 }
 
 MTL_MARK(St40p, update_dest_and_source, "st40p_tx,st40p_rx", "ST40P_BASE,UPDATE_SOURCE",
@@ -910,4 +943,486 @@ TEST(St40p, digest_non_block) {
   EXPECT_EQ(mtl_test::relaxed_load(&lb.rx_ctx->sha_fail_cnt), 0);
   EXPECT_EQ(mtl_test::relaxed_load(&lb.rx_ctx->incomplete_frame_cnt), 0);
   EXPECT_NEAR(win.rate[0], expect_fps, expect_fps * 0.1);
+}
+
+struct st40p_fmd_case {
+  uint32_t dit;
+  uint8_t k_bit;
+  uint32_t item_size; /* at least 4: the first 4 bytes carry the item seq */
+  bool redundant;
+  /* USER_TIMESTAMP: item n gets the TAI of epoch ts_epoch + n, plus ts_offset_ns */
+  bool user_timestamp = false;
+  uint64_t ts_offset_ns = 0;
+  /* ST40_TX_TEST_SEQ_GAP on this many frames; debug builds only */
+  uint16_t seq_gap_frames = 0;
+  /* the lost items, and the frames with seq_discont, that the case allows */
+  uint64_t max_lost = 2;
+  /* run until each RX port lost this many packets; 0: run FMD_TEST_DURATION_S */
+  uint64_t min_port_lost = 0;
+};
+
+struct st40p_fmd_rx_check {
+  st40p_fmd_case c;
+  std::vector<uint8_t> want;
+  int frames = 0;
+  int bad_frames = 0;   /* header, fill, contents or zero padding wrong */
+  int out_of_order = 0; /* seq not after the previous one: a duplicate or reorder */
+  uint64_t seq_lost = 0;
+  bool have_seq = false;
+  uint32_t last_seq = 0;
+  int discont_frames = 0;
+  /* seq_discont set, or not, against whether the item follows the one before it */
+  int discont_mismatch = 0;
+  int marker_frames = 0;
+  bool have_prev = false;
+  uint32_t prev_seq = 0;
+  uint64_t first_ns = 0;
+  uint64_t last_ns = 0;
+  uint64_t ts_epoch = 0;
+  int rtp_mismatch = 0;
+};
+
+static uint64_t st40p_fmd_item_tai(const st40p_fmd_rx_check* chk, uint32_t seq) {
+  const unsigned __int128 epoch = chk->ts_epoch + seq;
+  return static_cast<uint64_t>(epoch * NS_PER_S * 1001 / 60000) + chk->c.ts_offset_ns;
+}
+
+static void st40p_fmd_fill_item(uint8_t* item, uint32_t size, uint32_t seq) {
+  for (uint32_t i = 0; i < size; i++)
+    item[i] = i < 4 ? (uint8_t)(seq >> (24 - 8 * i)) : (uint8_t)(seq + i);
+}
+
+static void st40p_fmd_rx_check_frame(st40p_fmd_rx_check* chk,
+                                     const struct st40_frame_info* f) {
+  uint32_t padded = FMD_TEST_PADDED(chk->c.item_size);
+  bool ok = f->fmd_dit == chk->c.dit && f->fmd_k_bit == chk->c.k_bit &&
+            f->meta_num == 0 && f->udw_buffer_fill == padded && f->udw_buff_addr;
+  uint32_t seq = 0;
+
+  if (ok) {
+    const uint8_t* b = f->udw_buff_addr;
+    seq = ((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) | ((uint32_t)b[2] << 8) | b[3];
+    std::fill(chk->want.begin(), chk->want.end(), 0);
+    st40p_fmd_fill_item(chk->want.data(), chk->c.item_size, seq);
+    ok = memcmp(b, chk->want.data(), padded) == 0;
+    if (ok && chk->c.user_timestamp &&
+        f->rtp_timestamp != st10_tai_to_media_clk(st40p_fmd_item_tai(chk, seq), 90000))
+      chk->rtp_mismatch++;
+  }
+
+  uint64_t now = st_test_get_monotonic_time();
+  if (!chk->frames) chk->first_ns = now;
+  chk->last_ns = now;
+  chk->frames++;
+  if (f->rtp_marker) chk->marker_frames++;
+  if (f->seq_discont) chk->discont_frames++;
+  if (!ok) {
+    chk->bad_frames++;
+    chk->have_prev = false;
+    return;
+  }
+  bool broken = chk->have_prev && seq != chk->prev_seq + 1;
+  if (f->seq_discont != broken) chk->discont_mismatch++;
+  chk->have_prev = true;
+  chk->prev_seq = seq;
+  if (chk->have_seq) {
+    int32_t delta = (int32_t)(seq - chk->last_seq);
+    if (delta <= 0) {
+      chk->out_of_order++;
+      return;
+    }
+    chk->seq_lost += delta - 1;
+  }
+  chk->have_seq = true;
+  chk->last_seq = seq;
+}
+
+static void st40p_fmd_tx_ops_init(struct st40p_tx_ops* ops, tests_context* test_ctx,
+                                  uint32_t dit, uint8_t k_bit, uint32_t item_size) {
+  auto ctx = test_ctx->ctx;
+
+  memset(ops, 0, sizeof(*ops));
+  ops->name = "st40p_fmd_tx";
+  ops->priv = test_ctx;
+  ops->port.num_port = 1;
+  memcpy(ops->port.dip_addr[MTL_SESSION_PORT_P], ctx->para.sip_addr[MTL_PORT_R],
+         MTL_IP_ADDR_LEN);
+  (void)snprintf(ops->port.port[MTL_SESSION_PORT_P], MTL_PORT_MAX_LEN, "%s",
+                 ctx->para.port[MTL_PORT_P]);
+  ops->port.udp_port[MTL_SESSION_PORT_P] = FMD_TEST_UDP_PORT;
+  ops->port.payload_type = FMD_TEST_PAYLOAD_TYPE;
+  ops->fps = ST_FPS_P59_94;
+  ops->framebuff_cnt = test_ctx->fb_cnt;
+  ops->max_udw_buff_size = item_size;
+  ops->flags = ST40P_TX_FLAG_FAST_METADATA | ST40P_TX_FLAG_BLOCK_GET;
+  ops->fmd_dit = dit;
+  ops->fmd_k_bit = k_bit;
+}
+
+static void st40p_fmd_rx_ops_init(struct st40p_rx_ops* ops, tests_context* test_ctx,
+                                  uint32_t item_size) {
+  auto ctx = test_ctx->ctx;
+
+  memset(ops, 0, sizeof(*ops));
+  ops->name = "st40p_fmd_rx";
+  ops->priv = test_ctx;
+  ops->port.num_port = 1;
+  memcpy(ops->port.ip_addr[MTL_SESSION_PORT_P], ctx->para.sip_addr[MTL_PORT_P],
+         MTL_IP_ADDR_LEN);
+  (void)snprintf(ops->port.port[MTL_SESSION_PORT_P], MTL_PORT_MAX_LEN, "%s",
+                 ctx->para.port[MTL_PORT_R]);
+  ops->port.udp_port[MTL_SESSION_PORT_P] = FMD_TEST_UDP_PORT;
+  ops->port.payload_type = FMD_TEST_PAYLOAD_TYPE;
+  ops->framebuff_cnt = test_ctx->fb_cnt;
+  /* exactly one padded item: an item that fills framebuff_size must still arrive */
+  ops->max_udw_buff_size = FMD_TEST_PADDED(item_size);
+  ops->rtp_ring_size = 1024;
+  ops->flags = ST40P_RX_FLAG_FAST_METADATA | ST40P_RX_FLAG_BLOCK_GET;
+}
+
+/* st40p FMD TX -> st40p FMD RX; every frame is one data item, checked byte by byte */
+static void st40p_fmd_loopback_test(const st40p_fmd_case& c) {
+  auto ctx = (struct st_tests_context*)st_test_ctx();
+  auto st = ctx->handle;
+  int ret;
+  struct st40p_tx_ops ops_tx;
+  struct st40p_rx_ops ops_rx;
+
+  ASSERT_GE(c.item_size, 4u);
+  MTL_TEST_REQUIRE_PORTS(ctx, c.redundant ? 4 : 2);
+
+  auto test_ctx_tx = new tests_context();
+  ASSERT_TRUE(test_ctx_tx != nullptr);
+  test_ctx_tx->ctx = ctx;
+  test_ctx_tx->fb_cnt = 3;
+  st40p_fmd_tx_ops_init(&ops_tx, test_ctx_tx, c.dit, c.k_bit, c.item_size);
+  if (c.redundant) {
+    ops_tx.port.num_port = 2;
+    memcpy(ops_tx.port.dip_addr[MTL_SESSION_PORT_P], ctx->mcast_ip_addr[MTL_PORT_P],
+           MTL_IP_ADDR_LEN);
+    memcpy(ops_tx.port.dip_addr[MTL_SESSION_PORT_R], ctx->mcast_ip_addr[MTL_PORT_R],
+           MTL_IP_ADDR_LEN);
+    (void)snprintf(ops_tx.port.port[MTL_SESSION_PORT_R], MTL_PORT_MAX_LEN, "%s",
+                   ctx->para.port[MTL_PORT_R]);
+    ops_tx.port.udp_port[MTL_SESSION_PORT_R] = FMD_TEST_UDP_PORT;
+  }
+  if (c.user_timestamp) ops_tx.flags |= ST40P_TX_FLAG_USER_TIMESTAMP;
+  if (c.seq_gap_frames) {
+    ops_tx.test.pattern = ST40_TX_TEST_SEQ_GAP;
+    ops_tx.test.frame_count = c.seq_gap_frames;
+  }
+  auto tx_handle = st40p_tx_create(st, &ops_tx);
+  ASSERT_TRUE(tx_handle != nullptr);
+
+  auto test_ctx_rx = new tests_context();
+  ASSERT_TRUE(test_ctx_rx != nullptr);
+  test_ctx_rx->ctx = ctx;
+  test_ctx_rx->fb_cnt = 3;
+  st40p_fmd_rx_check chk;
+  chk.c = c;
+  chk.want.resize(FMD_TEST_PADDED(c.item_size));
+  chk.ts_epoch = static_cast<uint64_t>((unsigned __int128)mtl_ptp_read_time(st) * 60000 /
+                                       (1001 * (unsigned __int128)NS_PER_S)) +
+                 1;
+  test_ctx_rx->priv = &chk;
+
+  st40p_fmd_rx_ops_init(&ops_rx, test_ctx_rx, c.item_size);
+  if (c.redundant) {
+    ops_rx.port.num_port = 2;
+    memcpy(ops_rx.port.ip_addr[MTL_SESSION_PORT_P], ctx->mcast_ip_addr[MTL_PORT_P],
+           MTL_IP_ADDR_LEN);
+    memcpy(ops_rx.port.ip_addr[MTL_SESSION_PORT_R], ctx->mcast_ip_addr[MTL_PORT_R],
+           MTL_IP_ADDR_LEN);
+    (void)snprintf(ops_rx.port.port[MTL_SESSION_PORT_P], MTL_PORT_MAX_LEN, "%s",
+                   ctx->para.port[MTL_PORT_2]);
+    (void)snprintf(ops_rx.port.port[MTL_SESSION_PORT_R], MTL_PORT_MAX_LEN, "%s",
+                   ctx->para.port[MTL_PORT_3]);
+    ops_rx.port.udp_port[MTL_SESSION_PORT_R] = FMD_TEST_UDP_PORT;
+  }
+  auto rx_handle = st40p_rx_create(st, &ops_rx);
+  ASSERT_TRUE(rx_handle != nullptr);
+
+  test_ctx_tx->handle = tx_handle;
+  auto tx_thread = std::thread(
+      [](tests_context* s, const st40p_fmd_rx_check* chk) {
+        auto handle = (st40p_tx_handle)s->handle;
+        uint32_t seq = 0;
+        while (!s->stop) {
+          auto fi = st40p_tx_get_frame(handle);
+          if (!fi) continue;
+          if (chk->c.user_timestamp) {
+            fi->tfmt = ST10_TIMESTAMP_FMT_TAI;
+            fi->timestamp = st40p_fmd_item_tai(chk, seq);
+          }
+          st40p_fmd_fill_item(fi->udw_buff_addr, chk->c.item_size, seq++);
+          fi->udw_buffer_fill = chk->c.item_size;
+          st40p_tx_put_frame(handle, fi);
+          s->fb_send++;
+        }
+      },
+      test_ctx_tx, &chk);
+
+  test_ctx_rx->handle = rx_handle;
+  auto rx_thread = std::thread(
+      [](tests_context* s) {
+        auto handle = (st40p_rx_handle)s->handle;
+        auto chk = (st40p_fmd_rx_check*)s->priv;
+        while (!s->stop) {
+          auto fi = st40p_rx_get_frame(handle);
+          if (!fi) continue;
+          st40p_fmd_rx_check_frame(chk, fi);
+          st40p_rx_put_frame(handle, fi);
+        }
+      },
+      test_ctx_rx);
+
+  ret = mtl_start(st);
+  EXPECT_GE(ret, 0);
+  if (c.min_port_lost) {
+    struct st40_rx_user_stats stats;
+    EXPECT_TRUE(mtl_test::wait_until(
+        [&]() {
+          return st40p_rx_get_session_stats(rx_handle, &stats) >= 0 &&
+                 stats.common.port[MTL_SESSION_PORT_P].lost_packets >= c.min_port_lost &&
+                 stats.common.port[MTL_SESSION_PORT_R].lost_packets >= c.min_port_lost;
+        },
+        FMD_TEST_DURATION_S * 1000))
+        << "lost on P " << stats.common.port[MTL_SESSION_PORT_P].lost_packets << ", on R "
+        << stats.common.port[MTL_SESSION_PORT_R].lost_packets;
+    EXPECT_EQ(stats.common.stat_pkts_unrecovered, 0u);
+  } else {
+    sleep(FMD_TEST_DURATION_S);
+  }
+
+  test_ctx_tx->stop = true;
+  st40p_tx_wake_block(tx_handle);
+  tx_thread.join();
+  test_ctx_rx->stop = true;
+  st40p_rx_wake_block(rx_handle);
+  rx_thread.join();
+
+  double expect_rate = st_frame_rate(ST_FPS_P59_94);
+  double rate = 0;
+  if (chk.frames > 1 && chk.last_ns > chk.first_ns)
+    rate = (double)(chk.frames - 1) * NS_PER_S / (double)(chk.last_ns - chk.first_ns);
+  info(
+      "%s, dit 0x%x k %u size %u redundant %d: sent %d, received %d, discont %d, rate "
+      "%f\n",
+      __func__, c.dit, c.k_bit, c.item_size, c.redundant, test_ctx_tx->fb_send,
+      chk.frames, chk.discont_frames, rate);
+  EXPECT_GT(chk.frames, 0);
+  EXPECT_NEAR(rate, expect_rate, expect_rate * 0.1);
+  EXPECT_EQ(chk.bad_frames, 0);
+  EXPECT_EQ(chk.out_of_order, 0);
+  EXPECT_LE(chk.seq_lost, c.max_lost);
+  EXPECT_EQ(chk.discont_mismatch, 0);
+  EXPECT_LE(static_cast<uint64_t>(chk.discont_frames), c.max_lost);
+  EXPECT_EQ(chk.marker_frames, 0);
+  EXPECT_EQ(chk.rtp_mismatch, 0);
+
+  ret = st40p_rx_free(rx_handle);
+  EXPECT_GE(ret, 0);
+  ret = st40p_tx_free(tx_handle);
+  EXPECT_GE(ret, 0);
+  delete test_ctx_rx;
+  delete test_ctx_tx;
+}
+
+MTL_MARK(St40p, fmd_loopback, "st40p_tx,st40p_rx", "ST40P_BASE,ST40_FMD",
+         "integrity,fps,api_contract",
+         "Loop back st40p ST 2110-41 fast metadata at 59.94 fps for 5 s and verify "
+         "the DIT, K-bit, bytes, padding, order, rate and seq_discont of each item.");
+TEST(St40p, fmd_loopback) {
+  st40p_fmd_loopback_test({FMD_TEST_DIT, 1, 61, false});
+}
+
+/* 0x3fffff is the top experimental DIT (§8.6); 1436 bytes fill the packet */
+MTL_MARK(St40p, fmd_loopback_max_dit_max_item, "st40p_tx,st40p_rx", "ST40P_BASE,ST40_FMD",
+         "integrity,fps,api_contract",
+         "Loop back st40p fast metadata with DIT 0x3fffff and 1436-byte items and verify "
+         "each item arrives whole and in order at 59.94 fps.");
+TEST(St40p, fmd_loopback_max_dit_max_item) {
+  st40p_fmd_loopback_test({0x3fffff, 0, 1436, false});
+}
+
+MTL_MARK(St40p, fmd_redundant_loopback, "st40p_tx,st40p_rx",
+         "ST40P_BASE,ST40_FMD,REDUNDANT", "integrity,fps,api_contract",
+         "Loop back redundant 4-port st40p fast metadata and verify that RX merges the "
+         "two legs into one in-order item stream at 59.94 fps.");
+MTL_NEEDS(St40p, fmd_redundant_loopback, "cross_pf_quad");
+TEST(St40p, fmd_redundant_loopback) {
+  st40p_fmd_loopback_test({0x000000, 1, 13, true});
+}
+
+MTL_MARK(St40p, fmd_user_timestamp_off_grid, "st40p_tx,st40p_rx",
+         "ST40P_BASE,ST40_FMD,USER_TIMESTAMP", "integrity,timing,api_contract",
+         "Loop back st40p fast metadata with USER_TIMESTAMP TAI times 2.123 ms after "
+         "each epoch and verify each RX item carries the 90 kHz tick of its user "
+         "timestamp.");
+TEST(St40p, fmd_user_timestamp_off_grid) {
+  st40p_fmd_case c{FMD_TEST_DIT, 1, 61, false};
+  c.user_timestamp = true;
+  c.ts_offset_ns = 2123 * (uint64_t)NS_PER_US;
+  st40p_fmd_loopback_test(c);
+}
+
+/* ST 2022-7:2019 §7 (p7): with a loss on one path only, the stream is whole */
+MTL_MARK(St40p, fmd_redundant_loss_each_path, "st40p_tx,st40p_rx",
+         "ST40P_BASE,ST40_FMD,REDUNDANT", "integrity,stats,api_contract",
+         "Send redundant st40p fast metadata that drops runs of packets on each TX path "
+         "in turn, and verify RX gives each item once, in order, with no loss.");
+MTL_NEEDS(St40p, fmd_redundant_loss_each_path, "cross_pf_quad");
+TEST(St40p, fmd_redundant_loss_each_path) {
+#ifndef MTL_SIMULATE_PACKET_DROPS
+  GTEST_SKIP() << "requires MTL_SIMULATE_PACKET_DROPS (build with debugonly/debug); "
+                  "without it ST40_TX_TEST_SEQ_GAP drops no packet and the test cannot "
+                  "validate per-path loss";
+#else
+  /* ST40_TX_TEST_SEQ_GAP drops ~120 packets on each path in 240 frames, 4 or 5 a run */
+  st40p_fmd_case c{0x000000, 1, 13, true};
+  c.seq_gap_frames = 240;
+  c.max_lost = 0;
+  c.min_port_lost = 60;
+  st40p_fmd_loopback_test(c);
+#endif
+}
+
+MTL_MARK(St40p, fmd_tx_create_free_max, "st40p_tx", "ST40P_BASE,ST40_FMD",
+         "lifecycle,api_contract",
+         "Allocate st40p fast metadata TX sessions to capacity, free all, and verify "
+         "scheduler count and resource reclamation.");
+TEST(St40p, fmd_tx_create_free_max) {
+  mtl_test::verify_create_free_max<struct st40p_tx_ops, st40p_tx_handle, st40p_tx_create,
+                                   st40p_tx_free>(
+      st40p_fmd_tx_mcast_ops_init, st40p_tx_assert_cnt, TEST_CREATE_FREE_MAX);
+}
+MTL_MARK(St40p, fmd_rx_create_free_max, "st40p_rx", "ST40P_BASE,ST40_FMD",
+         "lifecycle,api_contract",
+         "Allocate st40p fast metadata RX sessions to capacity, free all, and verify "
+         "scheduler count and resource reclamation.");
+TEST(St40p, fmd_rx_create_free_max) {
+  mtl_test::verify_create_free_max<struct st40p_rx_ops, st40p_rx_handle, st40p_rx_create,
+                                   st40p_rx_free>(
+      st40p_fmd_rx_mcast_ops_init, st40p_rx_assert_cnt, TEST_CREATE_FREE_MAX);
+}
+
+struct st40p_fmd_late_ctx {
+  std::atomic<int> dropped{0};
+  std::atomic<int> complete{0};
+  std::atomic<int> late{0};
+};
+
+static int st40p_fmd_late_frame_done(void* priv, struct st40_frame_info* fi) {
+  auto* s = static_cast<st40p_fmd_late_ctx*>(priv);
+  if (fi->status == ST_FRAME_STATUS_DROPPED)
+    s->dropped++;
+  else if (fi->status == ST_FRAME_STATUS_COMPLETE)
+    s->complete++;
+  return 0;
+}
+
+static int st40p_fmd_late_frame_late(void* priv, uint64_t /*epoch_skipped*/) {
+  static_cast<st40p_fmd_late_ctx*>(priv)->late++;
+  return 0;
+}
+
+MTL_MARK(St40p, fmd_tx_drop_when_late, "st40p_tx,st40p_rx",
+         "ST40P_BASE,ST40_FMD,USER_PACING,DROP_WHEN_LATE", "pacing,timing,lifecycle",
+         "Send st40p fast metadata with DROP_WHEN_LATE and verify each stale item is "
+         "DROPPED with notify_frame_late and never reaches RX, and on-time items do.");
+TEST(St40p, fmd_tx_drop_when_late) {
+  auto ctx = st_test_ctx();
+  auto st = ctx->handle;
+  MTL_TEST_REQUIRE_PORTS(ctx, 2);
+
+  constexpr uint32_t kItemSize = 61;
+  constexpr int kOnTimeCnt = 3;
+  /* more than the 3 frame buffers, so a DROPPED frame that keeps its slot stops TX */
+  constexpr int kStaleCnt = 5;
+  constexpr uint32_t kStaleSeq = 1000;
+  const uint64_t ahead_ns = 4ULL * NS_PER_S * 1001 / 60000;
+
+  st40p_fmd_late_ctx late;
+  auto tx_ctx = mtl_test::make_context(ctx, 0, 3);
+  auto rx_ctx = mtl_test::make_context(ctx, 0, 3);
+  st40p_fmd_rx_check chk;
+  chk.c = {FMD_TEST_DIT, 1, kItemSize, false};
+  chk.want.resize(FMD_TEST_PADDED(kItemSize));
+  std::atomic<uint32_t> rx_last_seq{UINT32_MAX};
+
+  struct st40p_tx_ops ops_tx;
+  st40p_fmd_tx_ops_init(&ops_tx, tx_ctx.get(), FMD_TEST_DIT, 1, kItemSize);
+  ops_tx.priv = &late;
+  ops_tx.flags |= ST40P_TX_FLAG_USER_PACING | ST40P_TX_FLAG_DROP_WHEN_LATE;
+  ops_tx.notify_frame_done = st40p_fmd_late_frame_done;
+  ops_tx.notify_frame_late = st40p_fmd_late_frame_late;
+  struct st40p_rx_ops ops_rx;
+  st40p_fmd_rx_ops_init(&ops_rx, rx_ctx.get(), kItemSize);
+
+  ScopedSt40pRx rx(st40p_rx_create(st, &ops_rx));
+  ASSERT_TRUE(rx);
+  ScopedSt40pTx tx(st40p_tx_create(st, &ops_tx));
+  ASSERT_TRUE(tx);
+  EXPECT_EQ(st40p_tx_set_block_timeout(tx.get(), 3ULL * NS_PER_S), 0);
+  mtl_test::ScopedMtlStart mtl(st);
+  EXPECT_GE(mtl.start(), 0);
+  mtl_test::ScopedWorker rx_worker(rx_ctx.get(), std::thread([&]() {
+                                     while (!rx_ctx->stop) {
+                                       auto* fi = st40p_rx_get_frame(rx.get());
+                                       if (!fi) continue;
+                                       st40p_fmd_rx_check_frame(&chk, fi);
+                                       rx_last_seq = chk.last_seq;
+                                       st40p_rx_put_frame(rx.get(), fi);
+                                     }
+                                   }),
+                                   [h = rx.get()]() { st40p_rx_wake_block(h); });
+
+  /* One item in flight at a time, so each done callback names that item. */
+  auto put_one = [&](uint64_t timestamp, uint32_t seq) -> bool {
+    const int done_before = late.dropped + late.complete;
+    auto* fi = st40p_tx_get_frame(tx.get());
+    if (!fi) return false;
+    st40p_fmd_fill_item(fi->udw_buff_addr, kItemSize, seq);
+    fi->udw_buffer_fill = kItemSize;
+    fi->tfmt = ST10_TIMESTAMP_FMT_TAI;
+    fi->timestamp = timestamp;
+    if (st40p_tx_put_frame(tx.get(), fi) < 0) return false;
+    return mtl_test::wait_until(
+        [&]() { return late.dropped + late.complete > done_before; }, 3000, 1);
+  };
+
+  uint32_t seq = 0;
+  EXPECT_TRUE(mtl_test::wait_until(
+      [&]() {
+        put_one(mtl_ptp_read_time(st) + ahead_ns, seq++);
+        return rx_last_seq != UINT32_MAX;
+      },
+      15000, 1))
+      << "no item reached RX";
+  const int complete_base = late.complete;
+
+  for (int i = 0; i < kOnTimeCnt; i++)
+    EXPECT_TRUE(put_one(mtl_ptp_read_time(st) + ahead_ns, seq++)) << "on-time item " << i;
+  for (int i = 0; i < kStaleCnt; i++) {
+    const int late_before = late.late;
+    EXPECT_TRUE(put_one(mtl_ptp_read_time(st) - NS_PER_S, kStaleSeq + i))
+        << "stale item " << i << " never left the pipeline";
+    EXPECT_TRUE(mtl_test::wait_until([&]() { return late.late > late_before; }, 3000, 1))
+        << "stale item " << i << " never triggered notify_frame_late";
+  }
+  const uint32_t last_seq = seq;
+  EXPECT_TRUE(put_one(mtl_ptp_read_time(st) + ahead_ns, seq++)) << "post-drop item";
+  EXPECT_TRUE(mtl_test::wait_until([&]() { return rx_last_seq == last_seq; }, 2000))
+      << "the last on-time item did not reach RX";
+  rx_worker.stop();
+
+  struct st40_tx_user_stats stats;
+  ASSERT_GE(st40p_tx_get_session_stats(tx.get(), &stats), 0);
+  EXPECT_EQ(stats.common.stat_frames_dropped, static_cast<uint64_t>(kStaleCnt));
+  EXPECT_EQ(late.dropped.load(), kStaleCnt);
+  EXPECT_EQ(late.late.load(), kStaleCnt);
+  EXPECT_EQ(late.complete.load() - complete_base, kOnTimeCnt + 1);
+  EXPECT_EQ(chk.bad_frames, 0);
+  EXPECT_EQ(chk.out_of_order, 0);
+  EXPECT_EQ(chk.seq_lost, 0u) << "a stale item reached RX";
 }

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "core/test_fixture.hpp"
+#include "strategies/st40p_strategies.hpp"
 
 namespace {
 
@@ -40,6 +41,28 @@ uint64_t EpochRecoveryPtpClockNow(void* priv) {
   }
   int64_t offset = g_epoch_recovery_future_offset_ns.load(std::memory_order_acquire);
   return (EpochRecoveryMonotonicNowNs() - start) + offset;
+}
+
+struct OnwardRecovery {
+  uint64_t before = 0;
+  uint64_t last = 0;
+  bool recovered = false;
+};
+
+/* Steps the clock back to real time, then polls stat_epoch_onward each 1 s, up to 4
+ * times. A session that resyncs on the first frame after the step grows the stat once. */
+template <typename OnwardFn>
+OnwardRecovery StepClockBackAndPollOnward(OnwardFn onward) {
+  OnwardRecovery r;
+  r.before = r.last = onward();
+  g_epoch_recovery_future_offset_ns.store(0, std::memory_order_release);
+  for (int i = 0; i < 4 && !r.recovered; i++) {
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    const uint64_t now = onward();
+    r.recovered = now > r.before && now == r.last;
+    r.last = now;
+  }
+  return r;
 }
 
 /* Shared repro body: tv_frame_count_since_epoch() (the epoch/onward-gap
@@ -79,27 +102,10 @@ void RunEpochOnwardRecoveryCase(NoCtxTest* self, struct st_tests_context* ctx,
   std::this_thread::sleep_for(std::chrono::seconds(6));
 
   struct st20_tx_user_stats stats = {};
-  ASSERT_EQ(st20p_tx_get_session_stats(bundle.handler->sessionsHandleTx, &stats), 0);
-  const uint64_t onward_before_step = stats.common.stat_epoch_onward;
-  uint64_t last_onward = onward_before_step;
-
-  /* simulate the PTP servo correcting the clock back to the true grandmaster time */
-  g_epoch_recovery_future_offset_ns.store(0, std::memory_order_release);
-
-  bool recovered = false;
-
-  /* a correct fix resyncs on the first frame after the step, so stat_epoch_onward
-   * increments at least once and its delta hits 0 on the next poll */
-  for (int i = 0; i < 4; i++) {
-    std::this_thread::sleep_for(std::chrono::seconds(1));
-    ASSERT_EQ(st20p_tx_get_session_stats(bundle.handler->sessionsHandleTx, &stats), 0);
-    uint64_t delta = stats.common.stat_epoch_onward - last_onward;
-    last_onward = stats.common.stat_epoch_onward;
-    if (last_onward > onward_before_step && delta == 0) {
-      recovered = true;
-      break;
-    }
-  }
+  const OnwardRecovery r = StepClockBackAndPollOnward([&]() {
+    EXPECT_EQ(st20p_tx_get_session_stats(bundle.handler->sessionsHandleTx, &stats), 0);
+    return stats.common.stat_epoch_onward;
+  });
 
   const uint64_t sent_after_recovery = stats.common.stat_frames_sent;
   const uint64_t rx_after_recovery = bundle.handler->rxFrames();
@@ -108,12 +114,12 @@ void RunEpochOnwardRecoveryCase(NoCtxTest* self, struct st_tests_context* ctx,
 
   bundle.handler->stopSession();
 
-  EXPECT_GT(last_onward, onward_before_step)
+  EXPECT_GT(r.last, r.before)
       << "simulated backward PTP step did not trigger stat_epoch_onward";
-  EXPECT_TRUE(recovered)
+  EXPECT_TRUE(r.recovered)
       << "stat_epoch_onward kept incrementing after the simulated PTP correction "
          "(cumulative value "
-      << last_onward
+      << r.last
       << ") -- TX pacing never recovered from an epoch initialized ahead of real time";
   EXPECT_GT(stats.common.stat_frames_sent, sent_after_recovery)
       << "TX stat_frames_sent did not advance after PTP epoch recovery";
@@ -198,7 +204,7 @@ static const char* const kPfPhcSkip =
  *            strategy.
  * Plan:      run 6 s against the clock 3 s ahead, then step it back to real time.
  * Expect:    1. every TX stats query == 0
- *            2. stat_epoch_onward stops growing within three 1 s polls
+ *            2. stat_epoch_onward stops growing within four 1 s polls
  * Skip/Fail: _pf_tsn needs E830 PF ports (KahawaiTest --port_list=<PF0>,<PF1>);
  *            fails or hangs elsewhere.
  *
@@ -311,4 +317,69 @@ TEST_F(NoCtxTest, st20p_tx_packets_are_spread_over_frame_pf_tsn_pacing) {
                       : (sorted_ratios[mid - 1] + sorted_ratios[mid]) / 2.0;
   EXPECT_GE(median, 0.7);
   EXPECT_LE(median, 1.3);
+}
+
+/* st40p_fmd_epoch_onward_after_ptp_step
+ * Config:    EpochRecoveryPtpClockNow with kFutureOffsetNs = 3 s, DEV_AUTO_START_STOP
+ *            off; TX TEST_PORT_1 -> RX TEST_PORT_2 st40p fast metadata at 59.94p
+ *            (ST40 paces with the TSC), St40pRxGapRecorder.
+ * Plan:      run 6 s against the clock 3 s ahead, then step it back to real time.
+ * Expect:    1. stat_epoch_onward grows, then holds within four 1 s polls
+ *            2. in the 1 s after that: RX frames, each 0/+1 ms after its RTP instant
+ *            3. no RX gap above ST40_TEST_FMD_MAX_GAP_NS
+ *            4. RX frames == run time * 59.94 +-10 %
+ * Skip/Fail: none.
+ */
+MTL_MARK(NoCtxTest, st40p_fmd_epoch_onward_after_ptp_step, "mtl_init,st40p_tx,st40p_rx",
+         "PTP_EPOCH_RECOVERY,ST40_FMD", "stats,timing,pacing",
+         "Steps a +3 s PTP clock back to 0 under ST40p fast metadata and verifies "
+         "stat_epoch_onward recovers, the frames take the new epochs, and no RX gap "
+         "exceeds 500 ms.");
+MTL_NEEDS(NoCtxTest, st40p_fmd_epoch_onward_after_ptp_step, "isolated_cpus");
+TEST_F(NoCtxTest, st40p_fmd_epoch_onward_after_ptp_step) {
+  constexpr int64_t kFutureOffsetNs = 3 * (int64_t)NS_PER_S;
+  g_epoch_recovery_start_ns.store(0, std::memory_order_release);
+  g_epoch_recovery_future_offset_ns.store(kFutureOffsetNs, std::memory_order_release);
+  initDefaultContext(EpochRecoveryPtpClockNow);
+  if (HasFatalFailure()) return;
+
+  auto bundle = createSt40pHandlerBundle(
+      /*createTx=*/true, /*createRx=*/true,
+      [](St40pHandler* handler) { return new St40pRxGapRecorder(handler); },
+      [](St40pHandler* handler) {
+        handler->sessionsOpsTx.fps = ST_FPS_P59_94;
+        handler->enableFastMetadata();
+      });
+  auto* handler = bundle.handler;
+  auto* recorder = static_cast<St40pRxGapRecorder*>(bundle.strategy);
+
+  handler->startSession();
+  const auto start = std::chrono::steady_clock::now();
+  ASSERT_EQ(mtl_start(ctx->handle), 0);
+  std::this_thread::sleep_for(std::chrono::seconds(6));
+
+  const OnwardRecovery r = StepClockBackAndPollOnward([&]() {
+    struct st40_tx_user_stats stats = {};
+    EXPECT_EQ(st40p_tx_get_session_stats(handler->sessionsHandleTx, &stats), 0);
+    return stats.common.stat_epoch_onward;
+  });
+  const uint32_t off_epoch_after_recovery = recorder->offEpochFrames;
+  const uint32_t rx_after_recovery = handler->rxFrames();
+  std::this_thread::sleep_for(std::chrono::seconds(1));
+  const double expect_frames =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() *
+      st_frame_rate(ST_FPS_P59_94);
+  handler->stopSession();
+
+  EXPECT_GT(r.last, r.before) << "the PTP step did not trigger stat_epoch_onward";
+  EXPECT_TRUE(r.recovered) << "stat_epoch_onward kept growing, cumulative " << r.last;
+  EXPECT_GT(handler->rxFrames(), rx_after_recovery)
+      << "no RX frame after recovery; the RX port got " << RxPortPackets(ctx->handle)
+      << " packets (0: its link is down)";
+  EXPECT_EQ(recorder->offEpochFrames, off_epoch_after_recovery)
+      << "frames after recovery are not on their epoch";
+  EXPECT_LE(recorder->maxGapNs, ST40_TEST_FMD_MAX_GAP_NS);
+  EXPECT_NEAR(static_cast<double>(handler->rxFrames()), expect_frames,
+              expect_frames * 0.1)
+      << "the RX frame rate changed across the step";
 }
