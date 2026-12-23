@@ -671,7 +671,7 @@ enum st20p_rx_flag {
    */
   ST20P_RX_FLAG_USE_MULTI_THREADS = (MTL_BIT32(23)),
   /**
-   * Use gpu_direct vram for framebuffers
+   * Put the frames in the shared memory of the GPU of gpu_context.
    */
   ST20P_RX_FLAG_USE_GPU_DIRECT_FRAMEBUFFERS = (MTL_BIT32(24)),
   /**
@@ -1111,7 +1111,7 @@ struct st20p_rx_ops {
   /**  Use this socket if ST20P_RX_FLAG_FORCE_NUMA is on, default use the NIC numa */
   int socket_id;
 
-  /* use to store framebuffers on vram */
+  /** The mtl_gpu_handle of ST20P_RX_FLAG_USE_GPU_DIRECT_FRAMEBUFFERS */
   void* gpu_context;
 };
 

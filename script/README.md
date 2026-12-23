@@ -88,7 +88,7 @@ enables `mtl-ports.service` and `mtl-manager.service`. Without it, see the
 | Script | What it does | Root |
 | --- | --- | --- |
 | `mtl_install.sh` | Runs the scripts below in the correct order. Environment variables or `mtl_install_template.env` select the steps. | `sudo` for each install |
-| `mtl_install_dependencies.sh` | Installs the Ubuntu packages of the MTL build, and the packages of each component that you give: `ice`, `ebpf_xdp`, `gpu_direct`, `ffmpeg`, `jpegxs`, `avcodec`, `gstreamer`, `obs`, `python`, `rust`, `readpcap`. | `sudo` |
+| `mtl_install_dependencies.sh` | Installs the Ubuntu packages of the MTL build, and the packages of each component that you give: `ice`, `ebpf_xdp`, `level_zero`, `ffmpeg`, `jpegxs`, `avcodec`, `gstreamer`, `obs`, `python`, `rust`, `readpcap`. | `sudo` |
 | `mtl_build_dpdk.sh` | Downloads DPDK of `versions.env`, applies the MTL patches of `patches/dpdk/`, and builds and installs it. Does nothing if that version is installed; `-f` builds it again. | `sudo`, unless `MTL_INSTALL_PREFIX` |
 | `mtl_build_drivers.sh` | Builds and installs the out-of-tree `ice` (E810, E830), with a kernel hook that builds it for each new kernel, and installs the in-tree `igc` (I225, I226) and `ixgbe` (E610, X540, X550). See the [NIC Driver Guide](../doc/getting_started/nic_drivers.md). | `sudo` |
 | `mtl_build_ebpf_xdp.sh` | Checks the host, then builds and installs xdp-tools and libbpf, for the AF_XDP backend. Run it before `build.sh`. | `sudo` |

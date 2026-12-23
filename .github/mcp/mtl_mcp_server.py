@@ -771,7 +771,7 @@ def dpdk_build() -> str:
         "SETUP_BUILD_AND_INSTALL_DPDK=1 "
         "SETUP_BUILD_AND_INSTALL_DRIVERS=0 "
         "SETUP_BUILD_AND_INSTALL_EBPF_XDP=0 "
-        "SETUP_BUILD_AND_INSTALL_GPU_DIRECT=0 "
+        "SETUP_BUILD_AND_INSTALL_LEVEL_ZERO=0 "
         "MTL_BUILD_AND_INSTALL=0 "
         "bash script/mtl_install.sh",
         timeout=600,
@@ -813,15 +813,6 @@ def build_mtl(mode: str = "debugonly") -> str:
     cmd = "./build.sh"
     if mode != "release":
         cmd = f"./build.sh {mode}"
-
-    # Auto-clean stale build directories that cause permission errors
-    for stale in [
-        REPO_ROOT / "build/meson-private/cmake_mtl_gpu_direct/CMakeCache.txt",
-        REPO_ROOT
-        / "tests/tools/RxTxApp/build/meson-private/cmake_mtl_gpu_direct/CMakeCache.txt",
-    ]:
-        if stale.is_file():
-            _run(["rm", "-rf", str(stale.parent)], sudo=True, check=False)
 
     rc, out = _run_rc(cmd, timeout=600)
 
@@ -1016,7 +1007,7 @@ def build_ebpf_xdp() -> str:
         "SETUP_BUILD_AND_INSTALL_DPDK=0 "
         "SETUP_BUILD_AND_INSTALL_DRIVERS=0 "
         "SETUP_BUILD_AND_INSTALL_EBPF_XDP=1 "
-        "SETUP_BUILD_AND_INSTALL_GPU_DIRECT=0 "
+        "SETUP_BUILD_AND_INSTALL_LEVEL_ZERO=0 "
         "MTL_BUILD_AND_INSTALL=0 "
         "bash script/mtl_install.sh",
         timeout=300,

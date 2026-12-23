@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: Copyright (c) 2024 Intel Corporation
  */
 
+#include <mtl/mtl_gpu_api.h>
+
 #include "../sample_util.h"
 
 /* struct to handle st20p rx session */
@@ -119,33 +121,30 @@ int main(int argc, char** argv) {
   int gpu_driver_index = 0;
   int gpu_device_index = 0;
 
-  print_gpu_drivers_and_devices();
-
   /* init sample(st) dev */
   memset(&ctx, 0, sizeof(ctx));
   ret = rx_sample_parse_args(&ctx, argc, argv);
   if (ret < 0) return ret;
+
+  mtl_gpu_list();
+  mtl_gpu_handle gpu = mtl_gpu_init(gpu_driver_index, gpu_device_index);
+  if (!gpu) {
+    err("%s, mtl_gpu_init fail\n", __func__);
+    return -ENXIO;
+  }
 
   /* enable auto start/stop */
   ctx.param.flags |= MTL_FLAG_DEV_AUTO_START_STOP;
   ctx.st = mtl_init(&ctx.param);
   if (!ctx.st) {
     err("%s: mtl_init fail\n", __func__);
+    mtl_gpu_uninit(gpu);
     return -EIO;
   }
 
   uint32_t session_num = ctx.sessions;
   struct rx_st20p_sample_ctx* app[session_num];
-
-  // create contex for one gpu device
-  GpuContext gpu_ctx = {0};
-
-  int res = init_gpu_device(&gpu_ctx, gpu_driver_index, gpu_device_index);
-  if (res < 0) {
-    err("%s, app gpu initialization failed %d\n", __func__, res);
-    return -ENXIO;
-  }
-  ctx.gpu_ctx = (void*)(&gpu_ctx);
+  memset(app, 0, sizeof(app));
 
   // create and register rx session
   for (uint32_t i = 0; i < session_num; i++) {
@@ -194,7 +193,7 @@ int main(int argc, char** argv) {
     ops_rx.framebuff_cnt = app[i]->fb_cnt;
     ops_rx.flags = ST20P_RX_FLAG_BLOCK_GET;
     ops_rx.flags |= ST20P_RX_FLAG_USE_GPU_DIRECT_FRAMEBUFFERS;
-    ops_rx.gpu_context = ctx.gpu_ctx;
+    ops_rx.gpu_context = gpu;
 
     st20p_rx_handle rx_handle = st20p_rx_create(ctx.st, &ops_rx);
     if (!rx_handle) {
@@ -257,6 +256,6 @@ error:
     ctx.st = NULL;
   }
 
-  free_gpu_context(&gpu_ctx);
+  mtl_gpu_uninit(gpu);
   return ret;
 }

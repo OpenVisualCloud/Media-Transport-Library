@@ -10,10 +10,6 @@
 #include "st_rx_timing_parser.h"
 #include "st_rx_video_priv.h"
 
-#ifdef MTL_GPU_DIRECT_ENABLED
-#include <mtl_gpu_direct/gpu.h>
-#endif /* MTL_GPU_DIRECT_ENABLED */
-
 static int rv_detector_init(struct st_rx_video_session_impl* s) {
   struct st_rx_video_detector* detector = &s->detector;
   struct st20_detect_meta* meta = &detector->meta;
@@ -309,17 +305,9 @@ static int rv_frame_alloc(struct mtl_main_impl* impl, struct st_rx_video_session
     st20_frame->addr = NULL;
     st20_frame->flags = 0;
   } else {
-#ifdef MTL_GPU_DIRECT_ENABLED
-    if (rv_framebuffer_in_gpu_direct_vram(s)) {
-      info("%s: using GPU direct feature.\n", __func__);
-      GpuContext* gpu = s->ops.gpu_context;
-      ret = gpu_allocate_shared_buffer(gpu, &frame, size);
-      if (ret < 0) {
-        err("%s: failed to allocate GPU memory on vram. ret: %d\n", __func__, ret);
-        return -ENOMEM;
-      }
-    } else
-#endif /* MTL_GPU_DIRECT_ENABLED */
+    if (rv_framebuffer_in_gpu_direct_vram(s))
+      frame = mtl_gpu_malloc_shared(s->ops.gpu_context, size);
+    else
       frame = mt_rte_zmalloc_socket(size, soc_id);
 
     if (!frame) {
