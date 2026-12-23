@@ -341,15 +341,22 @@ class Nicctl:
     def _force_pci_reset(self, pci_id: str) -> None:
         """Last-resort: PCI remove + rescan. Does not wait on refcounts."""
         try:
-            self.connection.execute_command(
+            res = self.connection.execute_command(
                 f"echo 1 | sudo tee /sys/bus/pci/devices/{pci_id}/remove "
-                f">/dev/null 2>&1; sleep 1; "
-                "echo 1 | sudo tee /sys/bus/pci/rescan >/dev/null 2>&1; true",
+                f">/dev/null 2>&1; rc=$?; sleep 1; "
+                "echo 1 | sudo tee /sys/bus/pci/rescan >/dev/null 2>&1; exit $rc",
                 shell=True,
                 timeout=15,
                 expected_return_codes=None,
             )
-            logger.info("PCI %s removed and rescanned", pci_id)
+            if res.return_code == 0:
+                logger.info("PCI %s removed and rescanned", pci_id)
+            else:
+                logger.error(
+                    "PCI %s not removed (rc %s): the removal needs root",
+                    pci_id,
+                    res.return_code,
+                )
         except Exception as e:
             logger.error("PCI reset of %s failed: %s", pci_id, e)
 
