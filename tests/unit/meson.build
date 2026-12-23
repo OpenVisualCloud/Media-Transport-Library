@@ -91,12 +91,7 @@ gtest_dep = dependency('gtest', required : true)
 gmock_dep = dependency('gmock', required : true)
 libpthread_dep = meson.get_compiler('c').find_library('pthread', required : true)
 
-# When GPU-direct is enabled, the included production .c files reference
-# gpu_allocate_shared_buffer; link the gpu_direct DSO so --no-undefined passes.
-unit_extra_deps = []
-if gpu_direct_dep.found()
-  unit_extra_deps += gpu_direct_dep
-endif
+unit_extra_deps = [level_zero_dep]
 if is_windows
   unit_extra_deps += meson.get_compiler('c').find_library('mman', required : true)
 endif
@@ -135,6 +130,7 @@ unit_sources = [
   'dev/mt_dev_pacing_test.cpp',
   'dev/mt_dev_mac_test.cpp',
   'dev/mt_dev_set_tx_bps_test.cpp',
+  'dev/mt_dev_hdr_split_test.cpp',
   'dev/mt_flow_harness.c',
   'dev/mt_flow_retry_test.cpp',
   'dev/mt_flow_iavf_reset_test.cpp',
@@ -229,6 +225,9 @@ unit_sources = [
   'session/st20/rx_rtp_check_test.cpp',
   'session/st20/rx_edge_test.cpp',
   'session/st20/rx_attach_fault_test.cpp',
+  'session/st20/hdr_split_test.cpp',
+  'session/st20_hdr_split_pool_harness.c',
+  'session/st20/hdr_split_pool_test.cpp',
   'session/st20_tx_harness.c',
   'session/st20_tx/attach_fault_test.cpp',
   'session/st20_tx/epoch_test.cpp',
@@ -350,6 +349,7 @@ unit_sources = [
   'pipeline/st_plugin_unregister_test.cpp',
   'sch/mt_sch_harness.c',
   'sch/mtl_sch_api_test.cpp',
+  'sch/mtl_sch_stats_test.cpp',
   'sch/mt_sch_mempolicy_test.cpp',
   'sch/mt_sch_loop_avg_test.cpp',
   'sch/mt_sch_filelock_test.cpp',
@@ -392,6 +392,8 @@ unit_sources = [
   'dma/mt_dma_auto_test.cpp',
   'dma/st_cvt_dma_harness.c',
   'dma/st_cvt_dma_test.cpp',
+  'gpu/mt_gpu_none_harness.c',
+  'gpu/mt_gpu_test.cpp',
   'main.cpp',
 ]
 
@@ -470,6 +472,13 @@ if is_windows
   ]
 endif
 
+# mt_gpu.c on a fake Level Zero: gpu/fake goes before the headers of a real one.
+ut_gpu_lib = static_library('ut_gpu', 'gpu/mt_gpu_harness.c',
+  c_args : unit_c_args,
+  include_directories : [include_directories('gpu/fake'), unit_include_dirs, mtl_include_dir],
+  dependencies : [mtl_internal_dep, dpdk_dep, usdt_provider_header_dep],
+  install : false)
+
 executable('UnitTest', unit_sources,
   c_args : unit_c_args,
   cpp_args : unit_cpp_args,
@@ -477,6 +486,7 @@ executable('UnitTest', unit_sources,
   link_args : unit_link_args,
   build_rpath : unit_build_rpath,
   include_directories : unit_include_dirs,
+  link_with : ut_gpu_lib,
   dependencies : [unit_mtl_dep, unit_dpdk_dep, libm_dep, libnuma_dep, gtest_dep, gmock_dep,
                   libpthread_dep, libdl_dep, usdt_provider_header_dep] + unit_platform_deps + unit_extra_deps,
   install : false)

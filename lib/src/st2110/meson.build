@@ -10,6 +10,7 @@ sources += files(
   'st_video_transmitter.c',
   'st_rx_video_handle.c',
   'st_rx_video_session.c',
+  'st_rx_video_hdr_split.c',
   'st_rx_video_stats.c',
   'st_rx_video_api.c',
   'st_tx_audio_session.c',

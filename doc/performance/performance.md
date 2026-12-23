@@ -143,3 +143,35 @@ Other Intel CPUs below family 19, client parts included; other vendors; non-x86 
 `MTL_FLAG_SPR_TUNING_ON` and `MTL_FLAG_SPR_TUNING_OFF` in `mtl_init_params.flags` force the tuning on or off on any CPU, and `mtl_init()` fails when both are set.
 With the tuning on, `ST20P_TX_FLAG_DISABLE_NT_CONVERT` and `ST20P_RX_FLAG_DISABLE_NT_CONVERT` still turn the non-temporal stores off, and the `enable_rx_video_nt_store` build option (section 5.1) those of `ST20P_RX_FLAG_PKT_CONVERT`.
 KahawaiTest takes `--spr_tuning auto|on|off`.
+
+## 7. RX header split
+
+Without an offload, the RX video tasklet copies the payload of each packet from the mbuf into the frame. The copy reads about 1.2 KB and writes about 1.2 KB for each packet, and it fills the cache with lines that the next packets need.
+DMA offload gives the copy to a DSA device, but the tasklet must submit the copy and poll for its completion. With header split, the NIC writes the payload of each packet directly into the frame, so the CPU copies at most the first 66 bytes of pixels and needs no DMA device.
+
+![RX header split](../png/hdr_split.svg)
+
+See [Header Split Guide](../experimental/header_split.md) for the use cases, the requirements and the frame layout.
+
+### 7.1. Where header split helps
+
+* Many RX video sessions on one core, when the payload copy limits the session count. The copy is the largest per packet cost of the CPU copy path, so a receiver at 4K or with many 1080p sessions gains most.
+* A host that is bound by memory bandwidth, see section 3. Header split removes the read and the write of the copy, so each session moves less DDR traffic.
+* A host without a DSA device, or with its DSA devices used for other work. Header split takes the copy off the CPU without a DMA device.
+* An application that reads the frame in the transport format: for example a recorder or a forwarder of RFC 4175 data, or an application that reads the frame one packet at a time and can step over the slots.
+
+### 7.2. Where header split does not help
+
+* With `MTL_HDR_SPLIT_UDP`, an application that needs a contiguous frame, or a `st20p` converter. The converters cannot read a slotted frame, and a copy out of the slots costs as much as the copy that header split removes. Use the default mode, `MTL_HDR_SPLIT_ST2110`.
+* ST 2022-7 redundancy, a VF on iavf, shared RSS, a shared RX queue, AF_XDP or the kernel socket path. Header split needs a dedicated RX queue on an ice PF.
+* A port that changes its rate limit while it receives, without DPDK patch 0020. The change then fails with `-EBUSY` while a header split session runs.
+* A port with many plain RX sessions. When one RX queue of the port splits, the ice PMD uses the scalar RX path for all RX queues of the port, and the plain sessions can cost more.
+* A sender whose GPM packet length is not the length that the RX session expects, or GPM_SL lines that end in a shorter packet.
+* With `MTL_HDR_SPLIT_UDP`, an application that holds a frame for longer than one lap of the slots. The NIC writes the slots again while the application reads them.
+
+### 7.3. Measure the gain
+
+Measure on the target platform before you select header split. Set `MTL_FLAG_TASKLET_TIME_MEASURE` in `mtl_init_params.flags`, and read the scheduler counters of your application with `mtl_sch_get_stats()`.
+Do this once with header split and once without it, with the same session count and format. Compare the work time of the `rvs_pkt_rx` tasklet. Send from a second process, so that no TX session shares the RX scheduler.
+
+Then add sessions until the first incomplete frame for each path, to find the session count on one core. The CPU copy baseline changes with `enable_rx_video_nt_store` of section 5, so record that option with the result.

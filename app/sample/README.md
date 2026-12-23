@@ -229,3 +229,7 @@ The runtime log summarizes the number of metadata entries and UDW bytes received
 ```bash
 ./build/app/RxSt20pDynExtFrameSample --p_port 0000:af:01.1 --p_sip 192.168.75.22 --p_rx_ip 239.168.75.20
 ```
+
+## 9. GPU sample
+
+[rx_st20_pipeline_gpu_sample.c](gpu/rx_st20_pipeline_gpu_sample.c): A rx video(st2110-20) application that receives the frames in shared GPU memory. [tx_st20_pipeline_gpu_sample.c](gpu/tx_st20_pipeline_gpu_sample.c) sends the frames. See [GPU](../../doc/features/gpu.md) for the commands.

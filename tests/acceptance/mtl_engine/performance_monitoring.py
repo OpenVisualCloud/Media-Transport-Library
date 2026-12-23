@@ -378,6 +378,23 @@ def monitor_dev_rate(log_lines, window):
     return {"tx_rate_history": tx_hist, "rx_rate_history": rx_hist}
 
 
+def rx_loss(log_lines, window):
+    """Count (incomplete frames, lost packets, packets the NIC dropped) of an RX process
+    in the dumps of *window*.  MTL prints no such line when nothing was lost.  Lost
+    packets that the NIC did not drop were lost before the receiver."""
+    frames = lost = dropped = 0
+    for m in _collect_in_window(
+        log_lines,
+        r"RX_VIDEO_SESSION\(\d+,\d+\): (?:incomplete frames (\d+)|per-port lost pkts (\d+))"
+        r"|DEV\(\d+\): Status: rx_hw_dropped_packets (\d+)",
+        window,
+    ):
+        frames += int(m.group(1) or 0)
+        lost += int(m.group(2) or 0)
+        dropped += int(m.group(3) or 0)
+    return frames, lost, dropped
+
+
 # ── VRX ─────────────────────────────────────────────────────────────────
 
 

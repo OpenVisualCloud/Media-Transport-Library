@@ -708,7 +708,6 @@ struct st_app_context {
   uint64_t last_stat_time_ns;
 
   bool runtime_session;
-  bool enable_hdr_split;
   bool tx_copy_once;
   bool tx_st20p_fused;
   /* the st20p TX sources on the nearest other online node to its port P's node */

@@ -227,6 +227,22 @@ Put quotes around a test ID that holds `[`, `]` or `|`. `--collect-only -q` show
 
 The two performance markers select no test of `tests/single/`. Select the `tests/single/performance/` modules by path.
 
+### Receive at the rate of two ports
+
+`tests/single/performance/test_rx_two_ports.py`, and the `two_ports` cases of `test_rx_gpu.py`, receive about 90 Gb/s on each of two 100GbE ports. They need:
+
+- the two PFs as interface 0 and 1 of the topology, on one switch in one VLAN;
+- 6 VFs on each PF, and a NUMA node of 32 cores for the NIC;
+- 8 GiB of 2 MB hugepages on each NUMA node of that socket;
+- isolated CPUs for the lcores: without them, a few frames are incomplete. See [isolation.md](../performance/isolation.md);
+- about 2 minutes for each load. `test_rx_two_ports.py` runs for at least 90 s.
+
+The load leaves about 9 Gb/s of each switch port free. A burst of other traffic in the VLAN overflows the port, also when it lasts only 1 ms: the test then fails and reports packets that the network lost, not the NIC.
+
+### Work on a GPU
+
+`tests/single/performance/test_rx_gpu.py` receives streams and processes each frame on an Intel GPU: color conversion, HDR to SDR, noise reduction, a multiviewer and 8K. The `one_port` cases need two VFs. They skip on a host with no Intel GPU, or with no `tests/tools/gpu_perf/build/gpu_perf`: build it with `TOOLS_BUILD_AND_INSTALL_MTL_GPU_PERF=1 script/mtl_install.sh`. See [GPU](../features/gpu.md#6-measure).
+
 ### Options
 
 | Option | What it does |

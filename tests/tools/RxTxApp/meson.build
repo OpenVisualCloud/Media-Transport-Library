@@ -4,11 +4,6 @@
 project('mtl_app', 'c', default_options: ['buildtype=release', 'warning_level=2', 'b_pie=true'],
   version: run_command(find_program('cat'), files('../../../VERSION'), check: true).stdout().strip(),)
 
-gpu_direct = dependency('mtl_gpu_direct', required: false)
-if gpu_direct.found()
-  add_global_arguments('-DMTL_GPU_DIRECT_ENABLED', language : 'c')
-endif
-
 # allow experimental api
 add_global_arguments('-DALLOW_EXPERIMENTAL_API', language : 'c')
 

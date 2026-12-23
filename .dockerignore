@@ -105,9 +105,6 @@ script/*.zip*
 
 FFmpeg-release-*
 ecosystem/librist/librsit
-gpu_direct/subprojects/*
-!gpu_direct/subprojects/gtest.wrap
-gpu_direct/tests/fff.h
 gpu_offline_install
 level-zero-*
 openh264*

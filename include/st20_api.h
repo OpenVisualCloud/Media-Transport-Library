@@ -223,9 +223,49 @@ extern "C" {
 #define ST20_RX_FLAG_AUTO_DETECT (MTL_BIT32(18))
 /**
  * Flag bit in flags of struct st20_rx_ops.
- * Only for ST20_TYPE_FRAME_LEVEL/ST20_TYPE_SLICE_LEVEL.
- * Only ST20_PACKING_BPM stream can enable this offload as software limit
- * Try to enable header split offload feature.
+ * Only for ST20_TYPE_FRAME_LEVEL/ST20_TYPE_SLICE_LEVEL, one port, no
+ * ST20_RX_FLAG_AUTO_DETECT, no ST20_RX_FLAG_DATA_PATH_ONLY.
+ * Enable the header split offload in the hdr_split_mode of struct mtl_init_params.
+ *
+ * MTL_HDR_SPLIT_UDP: the NIC splits each packet after the UDP header and
+ * writes the UDP payload (RTP header, SRD headers, pixels) into the frame, with no CPU
+ * copy. The frame is slotted: the packet at pixel byte offset k * pkt_len of the frame
+ * is in slot k, which starts at the frame address + k * stride, where:
+ *   pkt_len = pixel bytes per packet of the packing (ops.packing), 1260 for BPM; for
+ *     GPM and GPM_SL the length the MTL TX session picks, so other senders may differ,
+ *   slot = 20 (RTP and SRD header) + 6 (second SRD header) + pkt_len,
+ *   buf = data room of the RX mbufs - 128, 1536 by default (see rx_pool_data_size),
+ *   stride = (128 + max(slot, buf) + 63) / 64 * 64, 128 is RTE_PKTMBUF_HEADROOM.
+ * Every packet of a frame but the last must carry pkt_len pixel bytes, other packets
+ * are dropped. The NIC writes a slot again one lap of the slots later, also while the
+ * app still holds the frame of that slot, and from slot 0 again right after
+ * st20_rx_update_source().
+ * framebuff_cnt * packets per frame must exceed pmd = nb_rx_desc + rx_free_thresh + 32 +
+ * rx_burst_size. The session uses (framebuff_cnt + 1) * packets per frame - 1 slots.
+ *
+ * MTL_HDR_SPLIT_ST2110: the frame is contiguous and has no headers. The frames are
+ * (frame size + buf) rounded up to 4096 bytes apart, ext frames need framebuff_cnt times
+ * that. A packet with more than pkt_len pixel bytes, or not at its place, is dropped.
+ * The session uses framebuff_cnt * packets per frame slots. The NIC gets no slot of a
+ * frame that the app holds, so the app must leave slots free:
+ *   (framebuff_cnt - 1 - held frames) * packets per frame >= pmd.
+ * The session needs this for one held frame. With the defaults and 1080p or larger the
+ * app can hold framebuff_cnt - 2 frames, of which an outage can take one for a moment. If
+ * it holds more, no packet arrives until it puts a frame back. st20_rx_update_source()
+ * returns -EBUSY and keeps the source while less than nb_rx_desc slots are free.
+ *
+ * Both modes: the session uses at most hdr_split_slots of struct mtl_init_params. Needs
+ * IOVA as VA, a port with buffer split, a dedicated rx queue (no shared RSS, shared rx
+ * queue or CNI rx) and nb_rx_hdr_split_queues in struct mtl_init_params. No timing
+ * parser. While the session runs, a rate limit change on the port fails with -EBUSY if
+ * the PMD has no live shaper update (DPDK patch 0020) and restarts the port. The port
+ * keeps rate limit pacing: a new TX session needs a free queue that has its rate already,
+ * and a TX session whose training needs another rate, or none, fails to create. In the
+ * recovery of a TX queue, a TX session that gets no queue of its rate, or with TSC pacing
+ * one that has a rate, stops with ST_EVENT_FATAL_ERROR. If the rx queue fails to give the
+ * frames back, the queue stays bound and this lasts until the process exits:
+ * st20_rx_free() then returns -EADDRINUSE, and a st20_rx_create() that fails after it
+ * took the queue logs "the rx queue keeps the slots"; ext frames must stay allocated.
  */
 #define ST20_RX_FLAG_HDR_SPLIT (MTL_BIT32(19))
 /**
@@ -1516,7 +1556,7 @@ struct st20_rx_ops {
   uint32_t ssrc;
   /** Optional. Not in use now as RX support all pacing type, reserved for future */
   enum st21_pacing pacing;
-  /** Optional. Not in use now as RX support all packing type, reserved for future */
+  /** Optional. Session packing, only ST20_RX_FLAG_HDR_SPLIT uses it to size the slots */
   enum st20_packing packing;
 
   /** Optional. Name */
@@ -2270,7 +2310,10 @@ st20_rx_handle st20_rx_create(mtl_handle mt, struct st20_rx_ops* ops);
  * @return
  *   - 0: Success, rx st2110-20(video) session source update succ.
  *   - -EBUSY: Called on the session's scheduler thread (in a callback); the source is
- *     not updated.
+ *     not updated. With ST20_RX_FLAG_HDR_SPLIT also: too few slots are free, the session
+ *     keeps its source.
+ *   - -EADDRINUSE: The old rx queue keeps the frames of a ST20_RX_FLAG_HDR_SPLIT session.
+ *     The session receives no more, free it.
  *   - <0: Error code of the rx st2110-20(video) session source update.
  */
 int st20_rx_update_source(st20_rx_handle handle, struct st_rx_source_info* src);
@@ -2303,7 +2346,8 @@ int st20_rx_get_sch_idx(st20_rx_handle handle);
  *   The meta data returned, only for synchronous, leave to NULL if not need the meta.
  * @return
  *   - 0: Success, rx st2110-20(video) session pcapng dump succ.
- *   - <0: Error code of the rx st2110-20(video) session pcapng dump.
+ *   - <0: Error code of the rx st2110-20(video) session pcapng dump. -ENOTSUP for
+ *         frames that the NIC writes to GPU memory.
  */
 int st20_rx_pcapng_dump(st20_rx_handle handle, uint32_t max_dump_packets, bool sync,
                         struct st_pcap_dump_meta* meta);
@@ -2319,6 +2363,8 @@ int st20_rx_pcapng_dump(st20_rx_handle handle, uint32_t max_dump_packets, bool s
  *   - -EBUSY: Called on the session's scheduler thread (in a callback), or another
  *     free of this handle is in progress; the session is not freed.
  *   - <0: Error code of the rx st2110-20(video) session free.
+ *   - -EADDRINUSE: Success, but the rx queue of a header split session keeps the frames;
+ *     ext frames must stay allocated.
  */
 int st20_rx_free(st20_rx_handle handle);
 
@@ -2355,6 +2401,25 @@ int st20_rx_get_framebuffer_count(st20_rx_handle handle);
  *   - <0: Error code.
  */
 int st20_rx_put_framebuff(st20_rx_handle handle, void* frame);
+
+/**
+ * Complete a received frame in GPU memory before the GPU reads it.
+ * With MTL_HDR_SPLIT_ST2110 the NIC writes most pixels to the GPU, this call moves the
+ * rest. Call it once per frame, not in notify_frame_ready: it waits for the GPU.
+ * st20p_rx_get_frame() does it for a pipeline session. No effect on a frame in host
+ * memory.
+ *
+ * @param handle
+ *   The handle to the rx st2110-20(video) session.
+ * @param frame
+ *   The framebuffer pointer.
+ * @return
+ *   - 0: Success.
+ *   - -EFAULT: The pixels are not in the frame. If this repeats, the GPU driver moved the
+ *     frames because its memory is full: free the session.
+ *   - <0: Error code.
+ */
+int st20_rx_sync_framebuff(st20_rx_handle handle, void* frame);
 
 /**
  * Get the mbuf pointer and usrptr of the mbuf from the rx st2110-20(video) session.

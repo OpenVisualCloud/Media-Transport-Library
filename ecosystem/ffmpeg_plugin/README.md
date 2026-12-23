@@ -456,51 +456,18 @@ A frame info line for fast metadata. For ANC, the line has no `fmd_dit` and `fmd
 ts=4137576201 meta=0 rtp_marker=0 seq_discont=0 seq_lost=0 pkts_total=1 pkts_recv_p=1 pkts_recv_r=0 fmd_dit=1234567 fmd_k_bit=0
 ```
 
-## 6. St20 GPU direct guide
+## 6. ST20 frames in GPU memory
 
-The MTL_GPU_DIRECT experimental feature aims at enhancing FFmpeg's performance by allowing direct access to GPU memory, which can be particularly beneficial when working with high-throughput video streams such as those handled by the MTL ST20 codec plugin.
+The `mtl_st20p` demuxer can put the received frames in shared GPU memory. MTL must be built with Level Zero, see [GPU](../../doc/features/gpu.md). The plugin copies each frame to a packet in host memory.
 
-### 6.1. Enabling experimental MTL_GPU_DIRECT in FFmpeg with ST20p Support
-
-To take advantage of the MTL_GPU_DIRECT feature FFmpeg has to be built with this option enabled. Here’s how to do it:
-
-```bash
-./configure --enable-shared --disable-static --enable-pic --enable-libopenh264 --enable-encoder=libopenh264 --enable-mtl --extra-cflags="-DMTL_GPU_DIRECT_ENABLED"
-```
-
-or use
-
-```bash
-./mtl_build_ffmpeg_plugin.sh -g
-```
-
-Reading a ST 2110-20 10-bit YUV422 stream on 239.168.85.20:20000 with payload_type 96 and
-enabled gpu_direct:
+Set `-gpu_direct 1` to read a ST 2110-20 10-bit YUV422 stream on 239.168.85.20:20000 with payload_type 96:
 
 ```bash
 ./ffmpeg -p_port 0000:af:01.0 -p_sip 192.168.96.2 -p_rx_ip 239.168.85.20 -udp_port 20000 -payload_type 96 -fps 59.94 -pix_fmt yuv422p10le -video_size 1920x1080 -gpu_direct 1 -gpu_driver 0 -gpu_device 0 -f mtl_st20p -i "k" -f rawvideo /dev/null -y
 ```
 
-### 6.2. Additional Notes
-
-**GPU Direct Flag:** When compiling FFmpeg with the MTL_GPU_DIRECT feature enabled, ensure that your system's GPU drivers and hardware support direct GPU memory access.  
-GPU device IDs and GPU driver IDs are printed during initialization.
-
-**Options:**
-
-1. `-gpu_device`
-1. `-gpu_driver`
-
-Both default to 0, but if your device doesn't initialize, adjust it using the information printed during initialization.
-
-**Example:**
+`-gpu_driver` and `-gpu_device` select the GPU, and the default of each is 0. The log shows the indexes of each GPU:
 
 ```text
-Drivers count: 1
-Driver: 0: Device: 0: Name: Intel(R) Data Center GPU Flex 170, Type: 1, VendorID: 8086, DeviceID: 22208
+mtl_gpu_list, driver 0 device 0: Intel(R) Data Center GPU Flex 170, id 0x56c0
 ```
-
-
-[GPU Documentation](../../doc/features/gpu.md)
-
-By following these steps, you can effectively build and utilize FFmpeg with the MTL_GPU_DIRECT feature enabled.

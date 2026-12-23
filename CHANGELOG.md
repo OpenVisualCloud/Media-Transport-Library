@@ -1,5 +1,10 @@
 # Changelog
 
+* GPU: `mtl_gpu_api.h` of libmtl replaces the `mtl_gpu_direct` library, which is removed. The GPU samples are now `app/sample/gpu`, and the FFmpeg plugin has the GPU options in each build. See `doc/features/gpu.md`.
+* tests: `tests/tools/gpu_perf` runs a GPU kernel on each frame of ST 2110-20 streams and compares the result with the CPU; `test_rx_gpu.py` uses it for the acceptance loads
+* RX header split: a new default mode, `MTL_HDR_SPLIT_ST2110`, splits after the RTP and SRD headers, so the frame is contiguous and can be in GPU memory. The old layout is `MTL_HDR_SPLIT_UDP` of `hdr_split_mode` in `struct mtl_init_params`. `hdr_split_slots` gives the payload mbufs of a queue.
+* RX header split: without DPDK patch 0020, a rate limit change on the port fails while a header split session runs. Rebuild DPDK (26.07.100_mtl_, patches 0021 and 0022) and the applications: public structs are larger. See `doc/experimental/header_split.md`
+* sch: `mtl_sch_get_stats()` gives the time that each tasklet of a scheduler spent on work, with `MTL_FLAG_TASKLET_TIME_MEASURE`
 * DPDK: 26.07 patch 0020: the ice PMD changes the shaper of a TM node with `rte_tm_node_shaper_update()`, at once on a running queue, with no port stop and start; rebuild DPDK (26.07.99_mtl_)
 * st40 TX: an RFC 8331 frame that fails to build, such as an ANC packet of more than 255 user data words, now ends with a packet of ANC_Count 0 and the marker in its own epoch, as SMPTE ST 2110-40 §5.5 asks
 * DPDK: 26.07 patch 0019: stopping a TSN-paced ice port that does not own the device's shared PHC timer, as a second PF beside a first on the kernel ice driver, no longer stops that timer for the other PFs and the kernel; rebuild DPDK (26.07.98_mtl_)

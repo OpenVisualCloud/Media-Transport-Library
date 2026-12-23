@@ -40,7 +40,9 @@ TEST(MtlApiLayout, InitParamsMoveEachFieldAfterPortParams) {
             offsetof(struct mtl_init_params, port_params) +
                 MTL_PORT_MAX * sizeof(struct mtl_port_init_params));
   EXPECT_EQ(offsetof(struct mtl_init_params, main_lcore), 3136u);
-  EXPECT_EQ(sizeof(struct mtl_init_params), 3144u);
+  EXPECT_EQ(offsetof(struct mtl_init_params, hdr_split_slots), 3144u);
+  EXPECT_EQ(offsetof(struct mtl_init_params, hdr_split_mode), 3148u);
+  EXPECT_EQ(sizeof(struct mtl_init_params), 3152u);
 }
 
 #endif

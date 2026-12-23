@@ -78,7 +78,7 @@ Each directory of `tests/single/` tests one protocol or one backend. One source 
 | `gstreamer/` | `anc_format/`: the ST 2110-40 GStreamer elements: frame rates, sizes, and redundant progressive streams |
 | `kernel_socket/` | The kernel-socket backend: kernel loopback with mixed media, with st20p and with st22p, RTCP NACK on st20p, and PMD and kernel-socket ports in one run |
 | `manager/` | MtlManager runtime files: the modes of the directory and the socket, and no socket after a stop |
-| `performance/` | Capacity sweeps on 1 to 4 NICs, TX only and TX with RX |
+| `performance/` | Capacity sweeps on 1 to 4 NICs, TX only and TX with RX. `test_rx_two_ports.py`: receive at the rate of two 100GbE ports. `test_rx_gpu.py`: process each received frame on a GPU |
 | `ptp/` | The internal PTP of MTL, with ST 2110-20 across interface profiles |
 | `rss_mode/` | The RSS modes, for audio and for video |
 | `rx_timing/` | The RX timing parser (ST 2110-21) for video formats and replicas, in an exclusive CPU partition |
@@ -181,6 +181,8 @@ So it takes only the command and the configuration of `RxTxApp`, and `records.py
 | `wire_compliance.py` | The EBU LIST pass of the performance sweep and of perf-compare, on the wire |
 | `st2110_41_pcap.py` | The [ST 2110-41 wire check](#st-2110-41-wire-check) of the fast metadata streams in a pcap file |
 | `performance_monitoring.py` | The performance oracle: frame rate, frames, throughput and cores |
+| `cpu_layout.py` | The CPUs of the senders, the receivers and the application on the socket of a NIC |
+| `gpu_perf.py` | The `gpu_perf` process, its result and the faults in it |
 | `csv_report.py` | The CSV report: `csv_add_test()`, `csv_write_report()`, `update_compliance_result()`, `get_compliance_result()`. A new report format goes here |
 | `stash.py` | The data of the current test: the result media and their cleanup, the result log, the issue, the result note |
 | `ip_pools.py` | The IP address pools that `session_id` selects |

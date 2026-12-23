@@ -14,12 +14,9 @@
 #endif
 
 #include "datapath/mt_queue.h"
+#include "mt_gpu.h"
 #include "mt_log.h"
 #include "mt_main.h"
-
-#ifdef MTL_GPU_DIRECT_ENABLED
-#include <mtl_gpu_direct/gpu.h>
-#endif /* MTL_GPU_DIRECT_ENABLED */
 
 #ifdef MTL_HAS_ASAN
 #include <execinfo.h>
@@ -1000,7 +997,6 @@ int st_frame_trans_init_page_table(struct st_frame_trans* frame, size_t size,
 int st_frame_trans_uinit(struct st_frame_trans* frame, void* device) {
   int idx = frame->idx;
   bool sh_active = false;
-  MTL_MAY_UNUSED(device);
 
   /* check if it's still shared */
   for (int i = 0; i < (int)RTE_DIM(frame->sh_info); i++) {
@@ -1019,13 +1015,9 @@ int st_frame_trans_uinit(struct st_frame_trans* frame, void* device) {
     if (frame->flags & ST_FT_FLAG_RTE_MALLOC) {
       dbg("%s(%d), free rte mem\n", __func__, idx);
       mt_rte_free(frame->addr);
+    } else if (frame->flags & ST_FT_FLAG_GPU_MALLOC) {
+      mtl_gpu_free(device, frame->addr);
     }
-#ifdef MTL_GPU_DIRECT_ENABLED
-    else if (frame->flags & ST_FT_FLAG_GPU_MALLOC) {
-      GpuContext* GpuDevice = device;
-      gpu_free_buf(GpuDevice, frame->addr);
-    }
-#endif /* MTL_GPU_DIRECT_ENABLED */
 
     frame->addr = NULL;
     frame->iova = 0;

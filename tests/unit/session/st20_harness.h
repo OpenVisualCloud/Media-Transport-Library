@@ -372,7 +372,9 @@ struct ut20_fault_case {
   enum st20_type type;
   bool st22;
   int num_port;
-  bool dma; /* ST20_RX_FLAG_DMA_OFFLOAD, granted a fake DMA device */
+  bool dma;  /* ST20_RX_FLAG_DMA_OFFLOAD, granted a fake DMA device */
+  int split; /* hdr split: 1 + enum mtl_hdr_split_mode, 0 for none */
+  bool gpu;  /* frames in GPU memory, needs ut20_ctx_use_gpu() */
 };
 struct ut_res_count;
 /* rv_attach() of a new 1080p session of c, with its fail_at-th fallible call failing (0:
@@ -628,17 +630,15 @@ const char* ut20_handle_burst(const ut20_test_ctx* ctx);
 /* mark the session header split, as a NIC that splits would, select its burst function
  * again with rv_select_handle_burst() and return it as ut20_handle_burst() does */
 const char* ut20_reselect_hdr_split(ut20_test_ctx* ctx);
-/* Header split on port P, as rv_init_hdr_split_frame() sets it up: frames of
- * pkts_per_frame packets of ST_VIDEO_BPM_SIZE bytes whose payloads the nic writes in
- * place into a harness buffer; pool_ready false is a session whose header split pool is
- * not ready. */
-int ut20_ctx_enable_hdr_split(ut20_test_ctx* ctx, int pkts_per_frame, bool pool_ready);
-/* Feed one header split packet through rv_burst(): its header in the first
- * segment, its payload (data_len or row_length bytes of fill + j) in a second one at
- * payload place `place` of the buffer. Returns rv_burst()'s result. */
+/* Header split after UDP on port P, as rv_hdr_split_init() sets it up: frames of
+ * pkts_per_frame packets of ST_VIDEO_BPM_SIZE pixel bytes, one packet per slot. */
+int ut20_ctx_enable_hdr_split(ut20_test_ctx* ctx, int pkts_per_frame);
+/* Feed one header split packet through rv_burst(): the headers up to UDP in the first
+ * segment, its RTP header and payload in a second one at slot `place`. Returns
+ * rv_burst()'s result. */
 int ut20_feed_hdr_split_pkt(ut20_test_ctx* ctx, const struct ut20_pkt* p, int place);
-/* The payload at place `place` of the header split buffer, where a frame that starts at
- * place 0 holds its packet `place`. */
+/* The payload at slot `place`, where a frame that starts at slot 0 holds its packet
+ * `place`. */
 const uint8_t* ut20_hdr_split_payload(const ut20_test_ctx* ctx, int place);
 
 /* ── optional features ────────────────────────────────────────────────── */
@@ -690,6 +690,98 @@ size_t ut20_uframe_size(const ut20_test_ctx* ctx);
 int ut20_pkt_lcore_run(ut20_test_ctx* ctx);
 /* the bytes of a slot's frame that the tasklet (or, pkt_lcore, the slot owner) added */
 uint64_t ut20_slot_recv_size(const ut20_test_ctx* ctx, int slot, bool pkt_lcore);
+
+/* Sets the session up for hdr split with GPM_SL packing, as rv_attach() does, on a port
+ * with nb_rx_desc RX descriptors and a burst of burst, and binds a payload pool to its
+ * slots. Returns the rv_hdr_split_init() ret. */
+int ut20_ctx_hdr_split_init(ut20_test_ctx* ctx, uint16_t nb_rx_desc, uint16_t burst);
+/* Another frame is with the app too, at the address of the last frame. Returns it. */
+void* ut20_share_frame_addr(ut20_test_ctx* ctx);
+/* Feeds packet line_num as the NIC splits it: a 42-byte eth/ip/udp mbuf chained to a
+ * payload mbuf from the session pool, which holds the RTP header and the pixels. */
+int ut20_feed_slotted_pkt(ut20_test_ctx* ctx, uint32_t seq, uint32_t ts,
+                          uint16_t line_num, bool marker);
+/* the same, but the SRD header gives row_length bytes, the packet has
+ * UT20_PAYLOAD_PER_PKT */
+int ut20_feed_slotted_pkt_len(ut20_test_ctx* ctx, uint32_t seq, uint32_t ts,
+                              uint16_t line_num, bool marker, uint16_t row_length);
+/* ut20_ctx_hdr_split_init() with MTL_HDR_SPLIT_ST2110 and UT20_SPLIT_PKTS packets per
+ * frame: 720x42 with BPM, or 1228x20 with GPM_SL, whose third packet of each line is
+ * shorter. */
+#define UT20_SPLIT_PKTS 60
+#define UT20_SPLIT_FRAMES 3
+int ut20_ctx_split_st2110_init(ut20_test_ctx* ctx, bool single_line);
+int ut20_ctx_split_st2110_init_desc(ut20_test_ctx* ctx, bool single_line,
+                                    uint16_t nb_rx_desc);
+/* Packet pkt of a frame as on the wire, split like the NIC does, in the next slot. */
+int ut20_feed_split_st2110(ut20_test_ctx* ctx, uint32_t seq, uint32_t ts, int pkt);
+/* A packet with row_length 0 at the place of BPM packet pkt, in the next slot. */
+int ut20_feed_split_st2110_empty(ut20_test_ctx* ctx, uint32_t seq, uint32_t ts, int pkt);
+/* rv_start_pcap() of a session with its frames in GPU memory. */
+int ut20_start_pcap_gpu(ut20_test_ctx* ctx);
+/* Counts the wrong pixel bytes of the last frame. */
+int ut20_split_st2110_wrong_bytes(const ut20_test_ctx* ctx);
+/* The address of the last frame, in frames from the start of the frame memory. */
+int ut20_split_st2110_frame_pos(const ut20_test_ctx* ctx);
+/* Bytes from the end of a full NIC buffer at the last slot of a frame to the next frame.
+ */
+int ut20_split_st2110_last_slot_room(ut20_test_ctx* ctx);
+/* Frame references on the frame memory at pos. */
+int ut20_split_st2110_refs(const ut20_test_ctx* ctx, int pos);
+/* The application keeps each frame until ut20_split_st2110_release(). */
+void ut20_split_st2110_hold(ut20_test_ctx* ctx);
+void ut20_split_st2110_release(ut20_test_ctx* ctx);
+/* ut20_ctx_hdr_split_init() of a 4 descriptor port for a session width pixels wide. */
+int ut20_ctx_hdr_split_init_width(ut20_test_ctx* ctx, uint32_t width);
+void ut20_ctx_set_data_path_only(ut20_test_ctx* ctx);
+void ut20_ctx_set_receive_incomplete(ut20_test_ctx* ctx);
+/* Takes and frees one payload mbuf, as for a packet the NIC flushed. */
+void ut20_hdr_split_skip_slot(ut20_test_ctx* ctx);
+/* RTP row_number at packet pkt_idx of the slotted frame last notified. */
+int ut20_hdr_split_frame_row(const ut20_test_ctx* ctx, int pkt_idx);
+uint64_t ut20_stat_wrong_payload_hdr_split(const ut20_test_ctx* ctx);
+uint64_t ut20_stat_copy_hdr_split(const ut20_test_ctx* ctx);
+/* rv_uinit_hw() of a session with a port P queue whose mt_rxq_put() returns put_ret. */
+int ut20_hdr_split_uinit_hw(ut20_test_ctx* ctx, int put_ret);
+bool ut20_hdr_split_slots_kept(const ut20_test_ctx* ctx);
+/* rv_update_src() to an empty source. The get of the new rx queue fails, and the pool is
+ * still bound to the slots. */
+int ut20_hdr_split_update_src(ut20_test_ctx* ctx);
+int ut20_hdr_split_uinit(ut20_test_ctx* ctx);
+bool ut20_hdr_split_frames_allocated(const ut20_test_ctx* ctx);
+/* rv_ops_check() of valid one port frame ops with ST20_RX_FLAG_HDR_SPLIT | flags. */
+int ut20_ops_check_hdr_split(uint32_t flags);
+
+/* The next split init takes GPU memory of a fake Level Zero, after ut_ze_reset(). */
+int ut20_ctx_use_gpu(ut20_test_ctx* ctx);
+/* mtl_dma_map() of the GPU memory fails; and the buffers it has mapped now. */
+void ut20_dma_map_fail(bool fail);
+int ut20_dma_mapped(void);
+/* ops.linesize of the next ut20_ctx_split_st2110_init(). */
+void ut20_ctx_set_split_linesize(ut20_test_ctx* ctx, uint32_t linesize);
+/* ut20_ctx_hdr_split_init() with this enum st20_packing and a UDP payload of max_pkt
+ * bytes. Returns the pixel bytes per packet, or the error. */
+int ut20_ctx_split_packing(ut20_test_ctx* ctx, int packing, uint16_t max_pkt);
+/* The next split init takes its frames from the app. */
+void ut20_ctx_set_split_ext_frame(ut20_test_ctx* ctx, void* addr, uint64_t iova,
+                                  size_t len);
+const void* ut20_split_frames(const ut20_test_ctx* ctx);
+/* st20_rx_sync_framebuff() of the last frame, or of the address off bytes from the start
+ * of the frame memory. */
+int ut20_split_sync(ut20_test_ctx* ctx, ptrdiff_t off);
+/* The app gives the last frame back, rv_frames_put(). Needs ut20_split_st2110_hold(). */
+int ut20_split_put_frame(ut20_test_ctx* ctx);
+/* Whether the tasklet polls the queue now; awake is the last word of the GPU memory. */
+bool ut20_split_gpu_poll(ut20_test_ctx* ctx, uint64_t* awake);
+enum ut20_bad_split {
+  UT20_BAD_SPLIT_UNSPLIT,     /* no payload mbuf */
+  UT20_BAD_SPLIT_SCRATCH,     /* the payload is in no slot of the session */
+  UT20_BAD_SPLIT_SHORT,       /* the payload is shorter than the RTP header */
+  UT20_BAD_SPLIT_LONG,        /* the payload is longer than a slot */
+  UT20_BAD_SPLIT_NO_HDR_ROOM, /* the header mbuf ends in the packet header */
+};
+/* Feeds a packet the NIC did not split as the session needs it. */
+int ut20_feed_bad_split(ut20_test_ctx* ctx, enum ut20_bad_split bad);
 
 #ifdef __cplusplus
 }

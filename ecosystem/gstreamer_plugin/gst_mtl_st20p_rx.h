@@ -79,14 +79,6 @@ struct _Gst_Mtl_St20p_Rx {
   gchar pixel_format[MTL_PORT_MAX_LEN];
   guint framebuffer_num;
   guint fps_n, fps_d;
-
-  /* TODO add support for gpu direct */
-#ifdef MTL_GPU_DIRECT_ENABLED
-  gboolean gpu_direct_enabled;
-  gint gpu_driver_index;
-  gint gpu_device_index;
-  guint8* gpu_context;
-#endif /* MTL_GPU_DIRECT_ENABLED */
 };
 
 G_END_DECLS

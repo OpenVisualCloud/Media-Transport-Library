@@ -29,6 +29,17 @@ enum ut_dev_event {
   UT_DEV_EVENT_PORT_STOP,
   UT_DEV_EVENT_LINK_READ,
   UT_DEV_EVENT_TM_COMMIT,
+  UT_DEV_EVENT_RX_QUEUE_START,
+  UT_DEV_EVENT_RX_QUEUE_STOP,
+  UT_DEV_EVENT_HDR_SPLIT_BIND,
+  UT_DEV_EVENT_HDR_SPLIT_UNBIND,
+};
+
+/* The payload segment pool of an RX queue setup. */
+enum ut_dev_pool {
+  UT_DEV_POOL_NONE,
+  UT_DEV_POOL_INIT_PAYLOAD, /* the hdr split pool the queue gets at port init */
+  UT_DEV_POOL_OTHER,
 };
 
 struct ut_dev_tm_node {
@@ -176,6 +187,64 @@ uint32_t ut_dev_rx_elem_size(ut_dev_ctx* ctx);
 /** Creates port P's session RX pool as mt_dev_if_init() does, the mono pool with
  * MTL_FLAG_RX_MONO_POOL: its object size, 0 on failure. */
 uint32_t ut_dev_rx_pool_obj_size(ut_dev_ctx* ctx);
+
+/* Runs mt_dev_get_rx_queue() for a hdr split flow with session slots on a port with or
+ * without the buffer split offload and runtime RX queue setup, whose one RX queue has or
+ * lacks a hdr split pool. True if it got a queue. */
+bool ut_dev_get_hdr_split_rx_queue(ut_dev_ctx* ctx, bool has_hdr_split, bool payload_pool,
+                                   bool runtime_rx_queue);
+bool ut_dev_rx_queue_taken(const ut_dev_ctx* ctx);
+/* Injects the mt_hdr_split_bind() return; 0 keeps the bind successful. */
+void ut_dev_fail_hdr_split_bind(ut_dev_ctx* ctx, int error);
+/* Injects the mt_hdr_split_unbind() return; 0 keeps the unbind successful. */
+void ut_dev_fail_hdr_split_unbind(ut_dev_ctx* ctx, int error);
+/* Fails rte_eth_dev_rx_queue_start() call number call, counted from 1; 0 fails none. */
+void ut_dev_fail_rx_queue_start(ut_dev_ctx* ctx, int call);
+/* Runs dev_hdr_split_check() on a port with one hdr split queue, IOVA as VA or PA, the
+ * given ring and rx_free_thresh, and mtl_init_params.hdr_split_slots. */
+int ut_dev_hdr_split_check(ut_dev_ctx* ctx, bool iova_va, uint16_t nb_rx_desc,
+                           uint16_t rx_free_thresh, uint32_t hdr_split_slots);
+/* Makes RX queue 0 a hdr split queue, with or without a session on its pool. */
+void ut_dev_add_hdr_split_pool(ut_dev_ctx* ctx, bool bound);
+/* Sets the rate limit of tx queue 0. */
+int ut_dev_set_rl_rate(ut_dev_ctx* ctx, uint64_t bytes_per_sec);
+/* Whether the last TM commit ran with the rx_queues_mutex held. */
+bool ut_dev_commit_held_rx_queues(const ut_dev_ctx* ctx);
+/* Runs dev_hdr_split_nic_buf_ok() for a header pool of data_room bytes on a port of the
+ * given MTU, which has one hdr split queue. */
+bool ut_dev_hdr_split_nic_buf_ok(ut_dev_ctx* ctx, uint16_t data_room, uint16_t mtu);
+/* True if the port still has the buffer split feature and hdr split queues. */
+bool ut_dev_has_hdr_split_queues(const ut_dev_ctx* ctx);
+/* Runs mt_dev_put_rx_queue() on the one RX queue. */
+int ut_dev_put_rx_queue(ut_dev_ctx* ctx);
+/* Runs dev_start_port() on a port that can split, whose one RX queue has a payload pool.
+ */
+int ut_dev_start_hdr_split_port(ut_dev_ctx* ctx);
+/* rx_nseg and the payload segment pool of the last rte_eth_rx_queue_setup(). */
+int ut_dev_last_rx_nseg(const ut_dev_ctx* ctx);
+enum ut_dev_pool ut_dev_last_rx_payload_pool(const ut_dev_ctx* ctx);
+/* Runs dev_rx_queue_setup() of a hdr split queue of a port with runtime rx queues, with
+ * or without a pool for the headers, with the split of the mtl_hdr_split_mode. The DPDK
+ * call returns error. */
+int ut_dev_setup_rx_queue(ut_dev_ctx* ctx, bool header_pool, bool split_st2110,
+                          int error);
+bool ut_dev_last_rx_deferred_start(const ut_dev_ctx* ctx);
+/* The split length of the first segment of the last rte_eth_rx_queue_setup(). */
+uint32_t ut_dev_last_rx_split_len(const ut_dev_ctx* ctx);
+/* Injects the rte_eth_dev_rx_queue_stop() return; 0 keeps the stop successful. */
+void ut_dev_fail_rx_queue_stop(ut_dev_ctx* ctx, int error);
+/* The hdr split get makes a flow rule; and the rules that live. */
+void ut_dev_steer_rx_flow(ut_dev_ctx* ctx);
+int ut_dev_rx_flows(const ut_dev_ctx* ctx);
+/* Runs dev_if_init_rx_queues() for a system queue and a hdr split queue with
+ * mtl_init_params.hdr_split_slots, then the uinit. pool_mbufs: the mbufs asked for the
+ * hdr split pool. -EINVAL if the wrong queue has it, -EADDRINUSE if queues are left. */
+int ut_dev_init_hdr_split_queues(ut_dev_ctx* ctx, uint32_t slots, bool fail,
+                                 uint32_t* pool_mbufs);
+/* The hdr split pools that live. */
+int ut_dev_hdr_split_pools(const ut_dev_ctx* ctx);
+/* Runs mt_dev_init() with a hdr split queue; the mempool ops register returns error. */
+int ut_dev_init_ops_register(ut_dev_ctx* ctx, int error);
 
 /* EAL argv builder. rte_eal_init() is stubbed out and fails, which keeps dev_eal_init()'s
  * one-shot guard unlatched, so these may be called repeatedly in one process. */

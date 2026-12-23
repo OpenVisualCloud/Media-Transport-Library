@@ -21,7 +21,7 @@ COMPONENT is one of:
 	ice		Linux headers and extra modules (gnss) of the running kernel,
 			for mtl_build_drivers.sh
 	ebpf_xdp	Build packages of mtl_build_ebpf_xdp.sh
-	gpu_direct	Level Zero ${ONE_API_GPU_VER}, built from source
+	level_zero	Level Zero ${ONE_API_GPU_VER}, built from source
 	ffmpeg		FFmpeg plugin build packages
 	jpegxs		JPEG XS plugin build packages
 	avcodec		ST 2110-22 avcodec plugin build packages
@@ -38,9 +38,9 @@ OPTIONS:
 	-h, --help	Show this help message
 
 ENVIRONMENT:
-	NPROC		Parallel build jobs of gpu_direct (default: the CPU count)
+	NPROC		Parallel build jobs of Level Zero (default: the CPU count)
 	CC, CXX, CFLAGS, CXXFLAGS, LDFLAGS
-			The compilers and flags of the Level Zero build of gpu_direct;
+			The compilers and flags of the Level Zero build;
 			the script adds the hardening flags of doc/getting_started/build_advanced.md to them
 	MTL_HARDENING	0 builds Level Zero without the hardening flags (default: 1)
 
@@ -50,7 +50,7 @@ EXAMPLES:
 EOF
 }
 
-install_gpu_direct() {
+install_level_zero() {
 	local tgz="oneapi.tgz"
 
 	install_packages file
@@ -84,7 +84,7 @@ main() {
 
 	for component in "$@"; do
 		case "${component}" in
-		ice | ebpf_xdp | gpu_direct | ffmpeg | jpegxs | avcodec | gstreamer | obs | python | rust | readpcap) ;;
+		ice | ebpf_xdp | level_zero | ffmpeg | jpegxs | avcodec | gstreamer | obs | python | rust | readpcap) ;;
 		-h | --help)
 			show_help
 			exit 0
@@ -130,7 +130,7 @@ main() {
 			done
 			;;
 		ebpf_xdp) install_packages make m4 zlib1g-dev libelf-dev libcap-ng-dev libcap2-bin gcc-multilib ;;
-		gpu_direct) install_gpu_direct ;;
+		level_zero) install_level_zero ;;
 		ffmpeg) install_packages nasm unzip patch patchelf ;;
 		jpegxs) install_packages cmake yasm nasm build-essential ;;
 		avcodec) install_packages libavcodec-dev libavutil-dev ;;

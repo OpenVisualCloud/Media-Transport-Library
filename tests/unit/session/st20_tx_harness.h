@@ -543,6 +543,9 @@ uint64_t ut_txv_rl_queue_bps(const ut_txv_ctx* ctx, int port);
 /* The training queue keeps its first drain when the training reprograms it, as a PF
  * that applies a VF queue rate only at the next queue enable. */
 void ut_txv_set_train_rate_deferred(ut_txv_ctx* ctx, bool deferred);
+/* Each rate change of the training queue returns ret, as -EBUSY while a hdr split session
+ * holds the port. */
+void ut_txv_set_train_set_bps_ret(ut_txv_ctx* ctx, int ret);
 /* The next ut_txv_train_rl_pacing() runs through tv_init_pacing(), which falls back to
  * TSC on a failed training. */
 void ut_txv_set_train_init_pacing(ut_txv_ctx* ctx, bool init_pacing);

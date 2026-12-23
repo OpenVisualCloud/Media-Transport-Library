@@ -38,7 +38,7 @@ class St20RxRtpCheckTest : public ::testing::TestWithParam<Case> {
         ut20_ctx_enable_rtp(ctx_);
         break;
       case Kind::kHdrSplit:
-        ASSERT_EQ(ut20_ctx_enable_hdr_split(ctx_, 4, true), 0);
+        ASSERT_EQ(ut20_ctx_enable_hdr_split(ctx_, 4), 0);
         break;
       case Kind::kDetect:
         ASSERT_EQ(ut20_ctx_attach_st20(ctx_, true, 1920, 1080, ST_FPS_P59_94), 0);

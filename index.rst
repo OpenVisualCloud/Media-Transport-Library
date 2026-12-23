@@ -78,7 +78,6 @@ Features
    doc/features/external_frame.md
    doc/features/gpu.md
    doc/features/ptp.md
-   gpu_direct/README.md
    doc/features/plugin.md
    doc/features/rtcp.md
 

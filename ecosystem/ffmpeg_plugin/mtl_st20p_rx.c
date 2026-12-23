@@ -17,10 +17,9 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
  */
 
+#include <mtl/mtl_gpu_api.h>
+
 #include "mtl_common.h"
-#ifdef MTL_GPU_DIRECT_ENABLED
-#include <mtl_gpu_direct/gpu.h>
-#endif /* MTL_GPU_DIRECT_ENABLED */
 
 #define MTL_ST20P_RX_TS_EPOCH (0)
 #define MTL_ST20P_RX_TS_COUNTER (1)
@@ -53,12 +52,10 @@ typedef struct MtlSt20pDemuxerContext {
   int latency_stat;
   MtlLatencyStat latency;
 
-#ifdef MTL_GPU_DIRECT_ENABLED
   bool gpu_direct_enabled;
   int gpu_driver_index;
   int gpu_device_index;
-  GpuContext gpu_context;
-#endif /* MTL_GPU_DIRECT_ENABLED */
+  mtl_gpu_handle gpu;
 } MtlSt20pDemuxerContext;
 
 static int mtl_st20p_read_close(AVFormatContext* ctx) {
@@ -84,11 +81,10 @@ static int mtl_st20p_read_close(AVFormatContext* ctx) {
     s->dev_handle = NULL;
   }
 
-#ifdef MTL_GPU_DIRECT_ENABLED
-  if (s->gpu_direct_enabled) {
-    free_gpu_context(&s->gpu_context);
+  if (s->gpu) {
+    mtl_gpu_uninit(s->gpu);
+    s->gpu = NULL;
   }
-#endif /* MTL_GPU_DIRECT_ENABLED */
 
   info(ctx, "%s(%d), frame_counter %" PRId64 "\n", __func__, s->idx, s->frame_counter);
   return 0;
@@ -222,21 +218,17 @@ static int mtl_st20p_read_header(AVFormatContext* ctx) {
   dbg(ctx, "%s, fb_cnt: %d\n", __func__, s->fb_cnt);
   ops_rx.framebuff_cnt = s->fb_cnt;
 
-#ifdef MTL_GPU_DIRECT_ENABLED
   if (s->gpu_direct_enabled) {
-    /* print GPU device and driver IDs */
-    print_gpu_drivers_and_devices();
-
-    ret = init_gpu_device(&s->gpu_context, s->gpu_driver_index, s->gpu_device_index);
-    if (ret < 0) {
-      err(ctx, "%s, app gpu initialization failed %d\n", __func__, ret);
-      return -ENXIO;
+    mtl_gpu_list();
+    s->gpu = mtl_gpu_init(s->gpu_driver_index, s->gpu_device_index);
+    if (!s->gpu) {
+      err(ctx, "%s, mtl_gpu_init fail\n", __func__);
+      return AVERROR(ENXIO);
     }
-    ops_rx.gpu_context = &s->gpu_context;
+    ops_rx.gpu_context = s->gpu;
     ops_rx.flags |= ST20P_RX_FLAG_USE_GPU_DIRECT_FRAMEBUFFERS;
     s->zero_copy = 0;
   }
-#endif /* MTL_GPU_DIRECT_ENABLED */
 
   // get mtl dev
   s->dev_handle = mtl_dev_get(ctx, &s->devArgs, &s->idx);
@@ -480,9 +472,8 @@ static const AVOption mtl_st20p_rx_options[] = {
      0,
      1,
      DEC},
-#ifdef MTL_GPU_DIRECT_ENABLED
     {"gpu_direct",
-     "Store frames in framebuffer directly on GPU",
+     "Store frames in shared GPU memory",
      OFFSET(gpu_direct_enabled),
      AV_OPT_TYPE_BOOL,
      {.i64 = 0},
@@ -505,7 +496,6 @@ static const AVOption mtl_st20p_rx_options[] = {
      0,
      60,
      DEC},
-#endif /* MTL_GPU_DIRECT_ENABLED */
     {NULL},
 };
 

@@ -368,7 +368,7 @@ fuzz_tests:
   - 'tests/common/**'
 
 # base_build.yml: release, eBPF/XDP, and release with fuzzing (clang).
-# mtl_install.sh builds DPDK, MTL, GPU Direct, the FFmpeg, GStreamer and
+# mtl_install.sh builds DPDK, Level Zero, MTL, the FFmpeg, GStreamer and
 # OBS plugins, the Python and Rust bindings, and the tools. It does not build
 # JPEG XS or the st22 avcodec plugin, but ubuntu-build runs the plugin's tests.
 base_build:
@@ -381,7 +381,6 @@ base_build:
   - *hash_gstreamer
   - script/mtl_build_ebpf_xdp.sh
   - 'tests/fuzz/**'
-  - 'gpu_direct/**'
   - 'ecosystem/obs_mtl/linux-mtl/**'
   - 'python/swig/**'
   - 'rust/**'

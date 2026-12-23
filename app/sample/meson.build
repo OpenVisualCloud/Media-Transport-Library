@@ -27,7 +27,6 @@ rx_st20p_auto_detect_sample_sources = files('rx_st20p_auto_detect_sample.c', 'sa
 # ext frame
 pipeline_tx_st20_ext_frame_sample_sources = files('ext_frame/tx_st20_pipeline_ext_frame_sample.c', 'sample_util.c')
 pipeline_rx_st20_dyn_ext_frame_sample_sources = files('ext_frame/rx_st20_pipeline_dyn_ext_frame_sample.c', 'sample_util.c')
-pipeline_rx_st20_dyn_hdr_split_gpu_direct_sources = files('ext_frame/rx_st20p_hdr_split_gpu_direct.c', 'sample_util.c')
 video_tx_split_sample_sources = files('ext_frame/tx_video_split_sample.c', 'sample_util.c')
 
 # legacy
@@ -50,6 +49,6 @@ dma_sample_sources = files('dma/dma_sample.c', 'sample_util.c')
 redundant_rx_st20_combined_sample_sources = files('experimental/rx_st20_redundant_combined_sample.c',
     'sample_util.c')
 
-# gpu direct
-gpu_direct_tx_sample_sources = files('gpu_direct/tx_st20_pipeline_gpu_direct.c', 'sample_util.c')
-gpu_direct_rx_sample_sources = files('gpu_direct/rx_st20_pipeline_gpu_direct.c', 'sample_util.c')
+# gpu
+pipeline_tx_st20_gpu_sample_sources = files('gpu/tx_st20_pipeline_gpu_sample.c', 'sample_util.c')
+pipeline_rx_st20_gpu_sample_sources = files('gpu/rx_st20_pipeline_gpu_sample.c', 'sample_util.c')

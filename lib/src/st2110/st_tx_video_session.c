@@ -2090,6 +2090,11 @@ static int tv_recovery_requeue(struct mtl_main_impl* impl,
   /* for 0 mt_txq_get() leaves the queue's rate: iavf's default or a last user's */
   if (unshaped) {
     ret = mt_txq_set_tx_bps(s->queue[s_port], 0);
+    if (ret == -EBUSY) {
+      err("%s(%d,%d), new queue keeps its rl rate, no tsc pacing on it\n", __func__,
+          s_port, s->idx);
+      return ret;
+    }
     if (ret < 0)
       warn("%s(%d,%d), new queue keeps its rl rate %d, tsc may be capped\n", __func__,
            s_port, s->idx, ret);

@@ -134,8 +134,8 @@ TEST_F(St20TxRlTrainingTest, TscFallbackRetrainRateIsNotKept) {
   EXPECT_EQ(-EINVAL, ut_txv_trained_bps(ctx_, &bps));
 }
 
-/* with nothing kept, one retrain bounds a queue that takes no new rate */
-TEST_F(St20TxRlTrainingTest, TscFallbackRetrainsOnceOnAQueueThatKeepsItsRate) {
+/* a queue that refuses the retrain rate fails the training */
+TEST_F(St20TxRlTrainingTest, TscFallbackFailsOnAQueueThatRefusesTheRate) {
   ut_txv_set_train_ptp_step(ctx_, -31970LL * 1000 * 1000 * 1000);
   ut_txv_set_train_rate_fixed(ctx_, true);
 
@@ -230,6 +230,23 @@ TEST_F(St20TxRlTrainingFallbackTest, TscFallbackTakesTheQueueOffItsShaper) {
   ASSERT_NO_FATAL_FAILURE(FallBack());
 
   EXPECT_EQ(0u, ut_txv_rl_queue_bps(ctx_, 0));
+}
+
+/* a TSC session on a queue that keeps the average rate of the frame sends the last packet
+ * after its TPR, ST 2110-21:2022 6.6.2 */
+TEST_F(St20TxRlTrainingFallbackTest, NoTscFallbackOnAQueueThatKeepsItsShaper) {
+  ut_txv_set_train_set_bps_ret(ctx_, -EBUSY);
+  ut_txv_set_train_init_pacing(ctx_, true);
+
+  EXPECT_EQ(-EBUSY, ut_txv_train_rl_pacing(ctx_, 512, kPadNs / 30, false));
+}
+
+/* the training measured the old rate: no pad interval of the new one */
+TEST_F(St20TxRlTrainingTest, TrainingFailsWhenTheRetrainRateIsNotSet) {
+  ut_txv_set_train_set_bps_ret(ctx_, -EBUSY);
+
+  EXPECT_EQ(-EBUSY, ut_txv_train_rl_pacing(ctx_, 512, kPadNs / 30, false));
+  EXPECT_EQ(ut_txv_session_rl_bps(ctx_), ut_txv_queue_request_bps(ctx_));
 }
 
 TEST_F(St20TxRlTrainingFallbackTest, NextSessionOfTheRateAsksForItsOwnRate) {

@@ -116,6 +116,7 @@ struct ut_txv_ctx {
   uint16_t train_normal_len;
   long double train_burst_trs; /* the CPU time of one burst call, in trs */
   bool train_rate_deferred;    /* ut_txv_set_train_rate_deferred() */
+  int train_set_bps_ret;       /* ut_txv_set_train_set_bps_ret() */
   bool train_init_pacing;      /* ut_txv_set_train_init_pacing() */
   int64_t train_ptp_step_ns;   /* the PTP step at each burst call of the training */
   long double train_ptp_ppm;   /* how much faster than the TSC the PTP time runs */
@@ -561,6 +562,8 @@ static uint16_t ut_txv_txq_burst_busy(struct mt_txq_entry* entry,
 static int ut_txv_txq_set_tx_bps(struct mt_txq_entry* entry, uint64_t bytes_per_sec) {
   struct ut_txv_ctx* ctx = ut_txv_train_ctx;
   if (!entry->txq) return -ENOTSUP;
+  const struct ut_txv_ctx* owner = ctx ? ctx : ut_txv_recovery_ctx;
+  if (owner && owner->train_set_bps_ret) return owner->train_set_bps_ret;
   if (!bytes_per_sec) {
     entry->txq->bps = 0;
     return 0;
@@ -3572,6 +3575,10 @@ uint64_t ut_txv_slept_ns(const ut_txv_ctx* ctx) {
 
 uint64_t ut_txv_rl_queue_bps(const ut_txv_ctx* ctx, int port) {
   return ctx->rl_txq[port].bps;
+}
+
+void ut_txv_set_train_set_bps_ret(ut_txv_ctx* ctx, int ret) {
+  ctx->train_set_bps_ret = ret;
 }
 
 void ut_txv_set_train_rate_deferred(ut_txv_ctx* ctx, bool deferred) {

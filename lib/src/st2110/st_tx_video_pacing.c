@@ -343,7 +343,12 @@ static int tv_pacing_train_result(struct mtl_main_impl* impl,
   info("%s(%d), Retrain pacing with bps changed to %" PRIu64 "\n", __func__, idx,
        bps_to_set);
   if (keep) mt_pacing_train_bps_result_add(impl, port, rl_bps, bps_to_set);
-  mt_txq_set_tx_bps(queue, bps_to_set);
+  int ret = mt_txq_set_tx_bps(queue, bps_to_set);
+  if (ret < 0) {
+    err("%s(%d), port %d retrain rate not set %d\n", __func__, idx, s_port, ret);
+    if (keep) mt_pacing_train_bps_result_del(impl, port, rl_bps, bps_to_set);
+    return ret;
+  }
   return 1;
 }
 
@@ -597,6 +602,12 @@ static int tv_pacing_train_ports(struct mtl_main_impl* impl,
       s->pacing_way[i] = ST21_TX_PACING_WAY_TSC;
       /* TSC runs unshaped */
       ret = mt_txq_set_tx_bps(s->queue[i], 0);
+      if (ret == -EBUSY) {
+        /* the average rate of the frame sends the last packets after their TPR */
+        err("%s(%d), port %d queue keeps its rl rate, no tsc pacing on it\n", __func__,
+            s->idx, i);
+        return ret;
+      }
       if (ret < 0)
         warn("%s(%d), port %d queue keeps its rl rate %d, tsc may be capped\n", __func__,
              s->idx, i, ret);

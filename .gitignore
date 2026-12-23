@@ -123,10 +123,6 @@ csa_compile_commands.json
 csa-reports/
 csa.sarif
 
-# Gpu direct files
-gpu_direct/tests/fff.h
-gpu_direct/subprojects/*
-!gpu_direct/subprojects/gtest.wrap
 _temp*
 gpu_offline_install
 

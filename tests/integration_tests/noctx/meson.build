@@ -22,6 +22,7 @@ noctx_sources = files(
     'testcases/st20p_ptp_epoch_recovery_tests.cpp',
     'testcases/st20_tasklet_sleep_tests.cpp',
     'testcases/st20_tx_bulk_tests.cpp',
+    'testcases/st20_hdr_split_tests.cpp',
     'testcases/st40i_tests.cpp',
     'testcases/st40p_auto_detect_tests.cpp',
     'testcases/st40p_user_pacing_tests.cpp',
