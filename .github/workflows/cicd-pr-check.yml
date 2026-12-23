@@ -16,8 +16,6 @@ on:
     branches:
       - main
       - 'maint-**'
-      # A PR of a PR stack has the branch of the PR below it as its base.
-      - '*-stack/**'
 
 # One run per pull request at a time. The build job runs on the single shared
 # dpdk host and the test legs on the NIC fleet, so a superseded run would sit in

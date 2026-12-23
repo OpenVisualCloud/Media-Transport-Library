@@ -12,7 +12,6 @@ on:
       - main
       - 'maint-**'
       # A PR of a PR stack has the branch of the PR below it as its base.
-      - '*-stack/**'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
