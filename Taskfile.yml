@@ -402,6 +402,27 @@ tasks:
       # the shell of task cannot start a script on Windows
       - bash ./build.sh unit
 
+  ci:msys-build-dpdk:
+    desc: Build the patched DPDK tree in dpdk/ and install it into MSYS2
+    dir: '{{.TASKFILE_DIR}}/dpdk'
+    cmds:
+      - meson setup build -Dplatform=generic -Dmax_lcores=256
+      - meson install -C build
+
+  ci:msys-build:
+    desc: Build MTL and RxTxApp in MSYS2
+    cmds:
+      # the shell of task cannot start a script on Windows
+      - bash ./build.sh
+
+  ci:windows-vf-smoke:
+    desc: Send and receive between two VFs of this Windows host (tests/windows)
+    cmds:
+      # The python of MSYS2 is for meson. pytest gets the Python of Windows.
+      - py -3.12 -m venv build_windows_test
+      - build_windows_test/Scripts/python.exe -m pip install --quiet pytest==9.2.0
+      - build_windows_test/Scripts/python.exe -m pytest -v -rA --junitxml=build_windows_test/report.xml tests/windows
+
   ci:flatten-pytest-if-present:
     desc: Flatten downloaded baseline pytest reports when their directory exists
     cmds:

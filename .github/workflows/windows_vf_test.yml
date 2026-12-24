@@ -1,0 +1,70 @@
+name: Windows VF test
+
+# It runs only by hand, from a branch of this repository: the runners stay up
+# between the jobs, so a job must never run the code of a fork.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  windows-vf:
+    # Self-hosted VMs with two VFs of one E810 port on NetUIO. The runner user is
+    # no administrator, and MSYS2 with each build dependency is on the VM.
+    runs-on: [windows, windows-vf, '${{ matrix.os }}']
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [win11, ws2025]
+    env:
+      MSYSTEM: UCRT64
+      CHERE_INVOKING: 1
+      # Windows programs such as task and py stay in the PATH, after those of MSYS2.
+      MSYS2_PATH_TYPE: inherit
+    defaults:
+      run:
+        # The runner makes this copy of MSYS2 clean before each job.
+        shell: C:\ci\msys64\usr\bin\bash.exe -leo pipefail {0}
+    steps:
+      - name: Checkout MTL
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read the DPDK version
+        id: versions
+        run: sed -n 's/^DPDK_VER=/dpdk=/p' versions.env >>"$GITHUB_OUTPUT"
+
+      - name: Checkout DPDK
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: DPDK/dpdk
+          ref: v${{ steps.versions.outputs.dpdk }}
+          path: dpdk
+          persist-credentials: false
+
+      - name: Convert the DPDK patches
+        run: task ci:msys-prepare-dpdk-patches DPDK_VERSION=${{ steps.versions.outputs.dpdk }}
+
+      - name: Apply the DPDK patches
+        run: task ci:msys-apply-dpdk-patches DPDK_VERSION=${{ steps.versions.outputs.dpdk }}
+
+      - name: Build DPDK
+        run: task ci:msys-build-dpdk
+
+      - name: Build MTL
+        run: task ci:msys-build
+
+      # Before the unit tests, which take 30 minutes.
+      - name: Send and receive between two VFs
+        run: task ci:windows-vf-smoke
+
+      - name: Unit tests
+        if: ${{ !cancelled() }}
+        run: task ci:msys-unit
