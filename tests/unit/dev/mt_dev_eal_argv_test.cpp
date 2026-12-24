@@ -260,16 +260,15 @@ TEST_F(MtDevEalArgvTest, LcoresOfTheApplicationWinOverTheEnvironment) {
   EXPECT_EQ(ValueAfter("-l"), "0,52,53");
 }
 
-/* kernel:lo has no NUMA node and counts as node 0, where the list can have no CPU. */
-TEST_F(MtDevEalArgvTest, OnlyTheEnvironmentCorelistAllowsLcoresOfAnotherNumaNode) {
+/* The FFmpeg plugin compares the parameters of a second session with the ones that it
+ * gave to mtl_init(). */
+TEST_F(MtDevEalArgvTest, EnvironmentCorelistKeepsTheFlagsOfTheApplication) {
+  uint64_t flags = ut_dev_flags(ctx_);
   setenv("MTL_LCORE_ARGUMENT", "10-12,15", 1);
-  ut_dev_set_lcores(ctx_, 0, "52,53");
-  ut_dev_eal_init(ctx_);
-  EXPECT_FALSE(ut_dev_flags(ctx_) & MTL_FLAG_ALLOW_ACROSS_NUMA_CORE);
 
-  ut_dev_set_lcores(ctx_, 0, nullptr);
   ut_dev_eal_init(ctx_);
-  EXPECT_TRUE(ut_dev_flags(ctx_) & MTL_FLAG_ALLOW_ACROSS_NUMA_CORE);
+
+  EXPECT_EQ(ut_dev_flags(ctx_), flags);
 }
 
 TEST_F(MtDevEalArgvTest, EmptyEnvironmentCorelistIsUnset) {

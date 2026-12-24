@@ -401,8 +401,6 @@ static int dev_eal_corelist(struct mtl_init_params* p, char* out, size_t len) {
       err("%s, MTL_LCORE_ARGUMENT is no lcore list: %s\n", __func__, env);
       return -EINVAL;
     }
-    /* a port such as kernel:lo can be on a NUMA node where the list has no CPU */
-    p->flags |= MTL_FLAG_ALLOW_ACROSS_NUMA_CORE;
     /* no CPU 0 in front, it can be another user's: EAL's main lcore is the lowest one */
     if (p->main_lcore)
       ret = snprintf(out, len, "%u,%s", p->main_lcore, env);

@@ -589,6 +589,14 @@ int ut_sch_qs_pass_end_publishes(bool* published) {
   return ret;
 }
 
+int ut_sch_get_lcore_of_node(mtl_handle mt, int node) {
+  struct mtl_main_impl* impl = (struct mtl_main_impl*)mt;
+  unsigned int lcore;
+
+  impl->user_para.flags &= ~MTL_FLAG_NOT_BIND_NUMA;
+  return mt_sch_get_lcore(impl, &lcore, MT_LCORE_TYPE_SCH, node);
+}
+
 size_t ut_sch_lcore_shm_size(void) {
   return sizeof(struct mt_lcore_shm);
 }
