@@ -21,8 +21,16 @@ from .execute import has_root, log_fail
 from .integrity_session import IntegrityIntent
 
 logger = logging.getLogger(__name__)
-
 PCI_BDF_RE = re.compile(r"[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]")
+
+
+def _cpu_list(text: str) -> set:
+    """The CPUs of a list such as ``10-13,20``."""
+    cpus = set()
+    for part in filter(None, text.strip().split(",")):
+        first, _, last = part.partition("-")
+        cpus.update(range(int(first), int(last or first) + 1))
+    return cpus
 
 
 # ============================================================================
@@ -1110,7 +1118,19 @@ class RxTxApp(Application):
             )
 
         if self.params.get("cpu_isolation") and not has_root(host):
-            pytest.skip(f"cpu_isolation needs root, and sudo gives none on {host.name}")
+            # isolate.sh needs root. The lcores of the account can be isolated already.
+            out = host.connection.execute_command(
+                "echo $MTL_LCORE_ARGUMENT; cat /sys/devices/system/cpu/isolated",
+                shell=True,
+                expected_return_codes=None,
+            ).stdout.split("\n")
+            lcores = _cpu_list(out[0])
+            if not lcores or not lcores <= _cpu_list(out[1]):
+                pytest.skip(
+                    f"no root and no isolated MTL_LCORE_ARGUMENT on {host.name}"
+                )
+            logger.info(f"RxTxApp runs on the isolated lcores {out[0]}")
+            self.params["cpu_isolation"] = None
 
         # Write config file using mfd library (handles both local and remote hosts)
         remote_conn = host.connection

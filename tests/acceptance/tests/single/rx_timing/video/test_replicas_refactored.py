@@ -22,7 +22,8 @@ def test_rx_timing_video_replicas_refactored(
 ):
     """Refactored test for rx timing video replicas.
 
-    Requires an exclusive CPU partition (tests/tools/isolate/README.md) and fails without one.
+    Requires an exclusive CPU partition (tests/tools/isolate/README.md), or an
+    MTL_LCORE_ARGUMENT of isolated CPUs when there is no root.
 
     :param hosts: Mapping of host objects from the topology configuration.
     :param mtl_path: Path to the MTL build directory on the remote host.
