@@ -13,7 +13,8 @@
 # --nic selects the cases, gives each case its setup, and runs it
 # (tests/integration_tests/harness/cards.hpp). It leaves the PFs and the VFs as
 # they are: task cleanup, before and after each CI job, binds the PFs to ice
-# again. MTL_NIC_LABEL can give the card.
+# again. MTL_NIC_LABEL can give the card. A user that is not root needs sudo for
+# mtl_nicctl.sh.
 #
 # Exit status: that of KahawaiTest; 2 when the host has no such card, 3 on a
 # host fault.
@@ -34,12 +35,14 @@ if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then
 fi
 [ -n "${card}" ] || { echo "Usage: gtest.sh <e810|e830|e830_pf|e835> [KahawaiTest options]" && exit 2; }
 [ -x "${kahawai}" ] || { echo "Error: no KahawaiTest at ${kahawai}" && exit 2; }
+as_root=()
+[ "$(id -u)" -eq 0 ] || as_root=(sudo)
 export MTL_ISOLATE_SH=${mtl_folder}/tests/tools/isolate/isolate.sh
 
 # mtl_nicctl.sh asks the same driver as the tests do; a wedged driver blocks it.
 nicctl() {
 	local rc=0
-	timeout --kill-after=30 180 "${mtl_folder}/script/mtl_nicctl.sh" "$@" || rc=$?
+	timeout --kill-after=30 180 "${as_root[@]}" "${mtl_folder}/script/mtl_nicctl.sh" "$@" || rc=$?
 	if [ "${rc}" -eq 124 ] || [ "${rc}" -eq 137 ]; then
 		echo "Error: host fault: mtl_nicctl.sh $1 did not end. Recover the host first."
 		exit 3
@@ -77,7 +80,7 @@ if grep -q -E $'\tpf_pair\trun[\t, ]' <<<"${plan}"; then
 	read -r a b <<<"${pairs[0]}"
 	# Both E830 PFs in D3hot stop its PTM time until a reboot (SDBQ-4509). vfio-pci
 	# keeps a bound, unused PF in D0 only with disable_idle_d3=Y.
-	modprobe vfio-pci
+	"${as_root[@]}" modprobe vfio-pci
 	if [ "$(cat /sys/module/vfio_pci/parameters/disable_idle_d3)" != Y ]; then
 		echo "Error: host fault: vfio_pci disable_idle_d3 is not Y; load vfio-pci with disable_idle_d3=1 (SDBQ-4509)"
 		exit 3
