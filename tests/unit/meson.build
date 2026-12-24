@@ -297,6 +297,7 @@ unit_sources = [
   'ptp/correction_test.cpp',
   'main/tsc_calibrate_harness.c',
   'main/tsc_calibrate_test.cpp',
+  'main/mt_bind_numa_test.cpp',
   'main/mtl_init_params_test.cpp',
   'main/mt_spr_tuning_test.cpp',
   'main/mtl_misc_test.cpp',

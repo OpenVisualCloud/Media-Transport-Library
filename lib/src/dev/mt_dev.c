@@ -380,16 +380,22 @@ static int dev_eal_loaded_pmd_dir(char* out, size_t len) {
 }
 #endif
 
+const char* mt_dev_env_lcores(const struct mtl_init_params* p) {
+  const char* env = getenv("MTL_LCORE_ARGUMENT");
+
+  return !p->lcores && env && env[0] ? env : NULL;
+}
+
 /* The EAL "-l" list: the application's lcores, else MTL_LCORE_ARGUMENT, else "". */
 static int dev_eal_corelist(struct mtl_init_params* p, char* out, size_t len) {
-  const char* env = getenv("MTL_LCORE_ARGUMENT");
+  const char* env = mt_dev_env_lcores(p);
   int ret;
 
   out[0] = '\0';
   if (p->lcores) {
     info("%s, lcores: %s, from the application\n", __func__, p->lcores);
     ret = snprintf(out, len, "%u,%s", p->main_lcore, p->lcores);
-  } else if (env && env[0]) {
+  } else if (env) {
     info("%s, lcores: %s, from MTL_LCORE_ARGUMENT\n", __func__, env);
     if (!strpbrk(env, "0123456789") || env[strspn(env, "0123456789,-@() ")]) {
       err("%s, MTL_LCORE_ARGUMENT is no lcore list: %s\n", __func__, env);

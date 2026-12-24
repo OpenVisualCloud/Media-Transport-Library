@@ -412,6 +412,28 @@ static int _mt_stop(struct mtl_main_impl* impl) {
   return 0;
 }
 
+#ifndef WINDOWSENV
+/* Bind the current thread and its children to a NUMA node. numa_bind() allows each CPU
+ * of the node, also the isolated ones, where the kernel leaves the threads of the
+ * application beside a scheduler. With MTL_LCORE_ARGUMENT, keep the CPUs of before. */
+static void main_bind_numa(const struct mtl_init_params* p, int socket, int numa_nodes) {
+  struct bitmask* mask = numa_bitmask_alloc(numa_nodes);
+  cpu_set_t before, cpus;
+  bool keep = mt_dev_env_lcores(p) &&
+              !pthread_getaffinity_np(pthread_self(), sizeof(before), &before);
+
+  info("%s, bind to socket %d, numa_nodes %d\n", __func__, socket, numa_nodes);
+  numa_bitmask_setbit(mask, socket);
+  numa_bind(mask);
+  numa_bitmask_free(mask);
+
+  if (!keep || pthread_getaffinity_np(pthread_self(), sizeof(cpus), &cpus)) return;
+  CPU_AND(&cpus, &cpus, &before);
+  pthread_setaffinity_np(pthread_self(), sizeof(cpus),
+                         CPU_COUNT(&cpus) ? &cpus : &before);
+}
+#endif
+
 mtl_handle mtl_init(struct mtl_init_params* p) {
   struct mtl_main_impl* impl = NULL;
   int socket[MTL_PORT_MAX] = {0}, ret;
@@ -487,16 +509,8 @@ mtl_handle mtl_init(struct mtl_init_params* p) {
 #ifndef WINDOWSENV
   int numa_nodes = 0;
   if (numa_available() >= 0) numa_nodes = numa_max_node() + 1;
-  if (!(p->flags & MTL_FLAG_NOT_BIND_PROCESS_NUMA) && (numa_nodes > 1)) {
-    /* bind current thread and its children to socket node */
-    struct bitmask* mask = numa_bitmask_alloc(numa_nodes);
-
-    info("%s, bind to socket %d, numa_nodes %d\n", __func__, socket[MTL_PORT_P],
-         numa_nodes);
-    numa_bitmask_setbit(mask, socket[MTL_PORT_P]);
-    numa_bind(mask);
-    numa_bitmask_free(mask);
-  }
+  if (!(p->flags & MTL_FLAG_NOT_BIND_PROCESS_NUMA) && (numa_nodes > 1))
+    main_bind_numa(p, socket[MTL_PORT_P], numa_nodes);
 #endif
 
   impl = mt_rte_zmalloc_socket(sizeof(*impl), socket[MTL_PORT_P]);
