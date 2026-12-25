@@ -13,6 +13,7 @@
 #include <string>
 #include <thread>
 
+#include "harness/lcore_isolation.hpp"
 #include "strategies/st20p_strategies.hpp"
 #include "test_harness.hpp"
 
@@ -32,8 +33,11 @@ void NoCtxTest::SetUp() {
   if (mtl_test::active_card() &&
       mtl_test::features_have(
           mtl_test::find_test_needs(info->test_suite_name(), info->name()),
-          "isolated_cpus"))
-    MTL_TEST_REQUIRE_ROOT("isolate.sh cannot make a CPU partition");
+          "isolated_cpus")) {
+    const std::string why = mtl_test::lcore_isolation_error();
+    if (!why.empty())
+      MTL_TEST_REQUIRE_ROOT("a CPU partition; or isolcpus and nohz_full, but " + why);
+  }
 
   const auto* base = st_test_ctx();
   if (!base) {

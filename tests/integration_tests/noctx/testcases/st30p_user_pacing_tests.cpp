@@ -12,6 +12,7 @@
 #include <string>
 
 #include "core/test_fixture.hpp"
+#include "harness/lcore_isolation.hpp"
 #include "strategies/st30p_strategies.hpp"
 
 static_assert(kSt30pRxToleranceNs == int64_t{40} * NS_PER_US, "comments quote +40 us");
@@ -19,8 +20,12 @@ static_assert(kSt30pFirstBufferRxToleranceNs == 80 * NS_PER_US, "comments quote 
 static_assert(kSt30pUserPacingStartBuffers == 60, "comments quote 600 ms");
 
 namespace {
-/* Empty if this process runs in an isolated cgroup v2 cpuset partition, else why not. */
+/* Empty if this process runs in an isolated cgroup v2 cpuset partition or on lcores with
+ * isolcpus and nohz_full, else why not. */
 std::string exclusivePartitionError() {
+  const std::string lcores = mtl_test::lcore_isolation_error();
+  if (lcores.empty()) return "";
+
   std::string path;
   std::ifstream cgroup("/proc/self/cgroup");
   for (std::string line; std::getline(cgroup, line);)
@@ -35,7 +40,7 @@ std::string exclusivePartitionError() {
   return "st30p_user_pacing (software TSC paced audio, 0..+40 us) needs an exclusive CPU "
          "partition: cgroup " +
          path + ", partition '" + partition +
-         "', MTL_CPU_ISOLATION=" + (isolation ? isolation : "unset") +
+         "', MTL_CPU_ISOLATION=" + (isolation ? isolation : "unset") + ", and " + lcores +
          "; run via KahawaiTest --nic, which runs it under "
          "tests/tools/isolate/isolate.sh, on a host that allows it; see "
          "tests/tools/isolate/README.md";

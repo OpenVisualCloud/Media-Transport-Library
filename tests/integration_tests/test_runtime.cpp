@@ -23,6 +23,7 @@
 #endif
 
 #include "harness/cards.hpp"
+#include "harness/lcore_isolation.hpp"
 #include "harness/test_marks.hpp"
 #include "log.h"
 
@@ -590,7 +591,9 @@ int run_processes(struct st_tests_context* ctx,
     for (const auto& name : ph.cases) c.filter += (c.filter.empty() ? "" : ":") + name;
     c.output = output;
     c.timeout_s = ph.own ? kOwnCaseTimeoutS : kSharedPhaseTimeoutS;
-    /* With no root there is no partition: the case runs without isolate.sh and skips. */
+    /* With no root, the case runs on the isolated lcores of the account, or skips. */
+    if (ph.isolated && geteuid() != 0 && lcore_isolation_error().empty())
+      c.env["MTL_CPU_ISOLATION"] = "exclusive";
     if (ph.isolated && geteuid() == 0) {
       c.wrapper = {getenv("MTL_ISOLATE_SH"), "--"};
       c.env["MTL_ISOLATE"] = "require";

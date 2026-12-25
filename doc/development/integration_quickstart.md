@@ -40,7 +40,7 @@ KahawaiTest also takes `--gtest_filter <pattern>` and `--gtest_output <spec>` wi
 | --- | --- | --- |
 | `MTL_ISOLATE_SH` | `gtest.sh` | The path of `tests/tools/isolate/isolate.sh`. Without it, an `isolated_cpus` case fails with `--nic`. |
 | `MTL_ISOLATE`, `MTL_ISOLATE_PORTS`, `MTL_ISOLATE_MEM_PORTS` | `KahawaiTest --nic`, when the caller did not set them | `require`, the A ports (ports 0 and 2), the B ports (ports 1 and 3) of an `isolated_cpus` child |
-| `MTL_CPU_ISOLATION` | `isolate.sh`, for the command | `exclusive` or `none`. The RL cases read it. |
+| `MTL_CPU_ISOLATION` | `isolate.sh`, for the command; `KahawaiTest --nic` with no root on isolated lcores | `exclusive` or `none`. The RL cases read it. |
 | `NOCTX_REQUIRE_STRICT` | `KahawaiTest --nic`, when the caller did not set it | `1`: an unsuitable strict topology fails, and does not skip |
 | `MTL_TEST_LINK_MBPS` | `KahawaiTest --nic`, when the caller did not set it | The lowest link speed of the PFs of the ports. `MTL_TEST_REQUIRE_LINK_BPS()` reads it. |
 | `NOCTX_TEST_DURATION` | The caller | The run length of a NoCtx case in seconds, 1 to 3600. The default is 20. |
@@ -103,6 +103,8 @@ Each phase has its own report. `gtest.sh` binds the two PFs to `vfio-pci` for th
 `KahawaiTest --nic` runs each case that needs `isolated_cpus` as `$MTL_ISOLATE_SH -- KahawaiTest ...`, with `MTL_ISOLATE=require`. `MTL_ISOLATE_PORTS` gets the A ports (TX), and `MTL_ISOLATE_MEM_PORTS` gets the B ports (RX, timed by their NIC).
 When `MTL_ISOLATE_SH` is not set, the case fails with no process. When `isolate.sh` cannot make the partition, it exits with an error, and the planner fails the case. When `KahawaiTest` does not run as root, the case skips with `needs root: ...`. [CPU isolation (isolate.sh)](test_tools.md#cpu-isolation-isolatesh) gives the tool, its requirements and its limits.
 [CPU isolation](../performance/isolation.md) gives the background.
+
+With no root there is no partition. Then the case runs with no `isolate.sh` when each CPU of `MTL_LCORE_ARGUMENT` has the boot parameters `isolcpus` and `nohz_full`, and skips when one CPU has not.
 
 ## Print the plan
 

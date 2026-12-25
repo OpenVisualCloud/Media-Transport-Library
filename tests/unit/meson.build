@@ -52,6 +52,7 @@ unit_sources = [
   'common/ut_fault.c',
   'common/ut_tx_ring.c',
   'common/ut_tx_ring_test.cpp',
+  'common/lcore_isolation_test.cpp',
   'common/mt_bitmap_harness.c',
   'common/mt_bitmap_test.cpp',
   'common/mt_mempool_harness.c',

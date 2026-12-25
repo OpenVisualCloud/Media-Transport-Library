@@ -110,7 +110,7 @@ are on the same card when their PCI addresses differ only in the function number
 | `cross_pf_quad` | `A0,B0,A1,B1`: 2 VFs of PF A and 2 VFs of PF B, on the same card | Exactly 4 ports are given, in this order | A NoCtx case: it gives NIC RX timestamps |
 | `pf_pair` | 2 PFs of one card on `vfio-pci` | Exactly 2 PCI ports are given, both PFs of the same card | No suite: the `*_pf_tsn_pacing` cases name it, and only `e830_pf` has it |
 | `kernel_lo` | `kernel:lo,kernel:lo`: the kernel socket data path | Always | No suite: without `--pr`, each `vf_pair` case of `kKernelLoCases` (`St20p*`) runs again on it |
-| `isolated_cpus` | The ports of the other setup, in a CPU partition of `isolate.sh` | `MTL_ISOLATE_SH` names `isolate.sh` | No suite: 16 CPU-timed NoCtx cases name it |
+| `isolated_cpus` | The ports of the other setup, in a CPU partition of `isolate.sh`; with no root, on the lcores of `MTL_LCORE_ARGUMENT` when the kernel isolates them | `MTL_ISOLATE_SH` names `isolate.sh` | No suite: 16 CPU-timed NoCtx cases name it |
 
 ### Needs: `MTL_NEEDS`
 
@@ -343,11 +343,14 @@ VFs of two cabled ports, `<PF0 VF0>,<PF1 VF0>,<PF0 VF1>,<PF1 VF1>`: the `cross_p
 A SKIP means that the host cannot measure wire timing. It never means that pacing passed, and its
 message gives the reason. `KahawaiTest --nic` sets `NOCTX_REQUIRE_STRICT=1`, so in CI a strict case
 fails and does not skip. As root, no NoCtx case skips because of CPU isolation: an `isolated_cpus` case runs
-with `MTL_ISOLATE=require` and fails without an exclusive partition. With no root, the `isolated_cpus`
-cases and the two IOVA PA cases skip with `needs root: <why>`. The other strict cases run at
+with `MTL_ISOLATE=require` and fails without an exclusive partition. With no root, an `isolated_cpus`
+case runs with no `isolate.sh` when each CPU of `MTL_LCORE_ARGUMENT` is in
+`/sys/devices/system/cpu/isolated` and in `/sys/devices/system/cpu/nohz_full` (the boot parameters
+`isolcpus` and `nohz_full`). Else it skips with `needs root: <why>`, as the two IOVA PA cases do. The other strict cases run at
 each isolation level, and can fail their timing checks. The nightly runs the `st20p_rl_*` cells and
 the VRX margin case on each card. A pull request that changes the RL pacing paths runs them on an
-E810 runner (the `run-noctx-rl` job).
+E810 runner (the `run-noctx-rl` job). That job fails when each case skipped on a host with
+`nohz_full` CPUs; on another host it gives a warning.
 
 `initStrictPacingContext()` adds `MTL_FLAG_ENABLE_HW_TIMESTAMP`, because NIC RX timestamps are the
 pacing oracle. It clears `MTL_FLAG_CNI_TASKLET` and sets `MTL_FLAG_RX_SEPARATE_VIDEO_LCORE`: the TX

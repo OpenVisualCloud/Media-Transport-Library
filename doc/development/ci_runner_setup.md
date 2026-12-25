@@ -60,12 +60,13 @@ setup gives, the programs of a test need no `sudo`:
 | Read and write `/dev/vfio/<group>` of the test ports | RxTxApp, KahawaiTest, FFmpeg and GStreamer |
 | Write to `/var/run/imtl`, which exists | the socket of MtlManager |
 | Write to `/dev/ptp<N>` of the capture port | `phc2sys` and the PTM check |
+| `MTL_LCORE_ARGUMENT` names CPUs that the kernel isolates with both `isolcpus=` and `nohz_full=` | the `isolated_cpus` cases of KahawaiTest; without it they skip |
 
 Without the right to `/var/run/imtl` or `/dev/ptp<N>`, the suite starts the program
 with `sudo`, and without the right to a VFIO node, it takes the node with `sudo`. A
 run as root needs none of this. The steps that change the host still use `sudo`: VFs
 and driver binds, link state and addresses, `tc`, the capture, the RAM disks, and the
-CPU partition of `isolate.sh`.
+CPU partition of `isolate.sh`. KahawaiTest makes that partition only as root.
 
 ## NIC labels
 
