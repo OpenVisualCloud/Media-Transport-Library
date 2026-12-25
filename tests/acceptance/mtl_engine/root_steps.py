@@ -6,8 +6,6 @@ A test calls these functions, so a host that gives an account its root steps in
 another way needs a change of this file only. Root runs ``sudo`` too.
 """
 
-REFUSED = "sudo:"  # starts the message of a sudo that does not run the command
-
 
 def as_root(command: str, prompt: bool = True) -> str:
     """Return *command* as root runs it. With ``prompt=False`` it fails at once when

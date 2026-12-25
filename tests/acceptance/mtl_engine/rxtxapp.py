@@ -16,23 +16,48 @@ from . import ip_pools
 from .application_base import Application, st22_codec_devices_ok
 from .config.mappings import APP_NAME_MAP, RXTXAPP_CMDLINE_PARAM_MAP
 from .config.universal_params import UNIVERSAL_PARAMS
-from .const import ISOLATE_SH
 from .execute import log_fail
 from .integrity_session import IntegrityIntent
-from .root_steps import REFUSED, as_root, has_root
 
 logger = logging.getLogger(__name__)
 RX_FILE_FB_CNT = 8  # ST20_FB_MAX_COUNT and ST22_FB_MAX_COUNT
-PCI_BDF_RE = re.compile(r"[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]")
 
 
 def _cpu_list(text: str) -> set:
-    """The CPUs of a list such as ``10-13,20``."""
+    """The CPUs of a list such as ``10-13,20``; empty for any other text, such as the
+    ``(null)`` of an empty nohz_full."""
     cpus = set()
-    for part in filter(None, text.strip().split(",")):
+    if not re.fullmatch(r"\d+(-\d+)?(,\d+(-\d+)?)*", text.strip()):
+        return cpus
+    for part in text.strip().split(","):
         first, _, last = part.partition("-")
         cpus.update(range(int(first), int(last or first) + 1))
     return cpus
+
+
+def require_isolated_lcores(host) -> None:
+    """Fail unless each CPU of MTL_LCORE_ARGUMENT is in isolcpus and in nohz_full."""
+    lcore_arg, isolated, nohz_full = (
+        host.connection.execute_command(
+            "echo $MTL_LCORE_ARGUMENT; cd /sys/devices/system/cpu && cat isolated nohz_full",
+            shell=True,
+            expected_return_codes=None,
+        ).stdout.split("\n")
+        + ["", ""]
+    )[:3]
+    lcores = _cpu_list(lcore_arg)
+    if not lcores:
+        pytest.fail(
+            f"cpu_isolation: MTL_LCORE_ARGUMENT={lcore_arg} on {host.name} is no CPU list"
+        )
+    for option, text in (("isolated", isolated), ("nohz_full", nohz_full)):
+        missing = lcores - _cpu_list(text)
+        if missing:
+            pytest.fail(
+                f"cpu_isolation: CPU {min(missing)} of MTL_LCORE_ARGUMENT is not in "
+                f"/sys/devices/system/cpu/{option} ({text}) on {host.name}"
+            )
+    logger.info(f"RxTxApp runs on the isolated lcores {lcore_arg}")
 
 
 # ============================================================================
@@ -609,7 +634,7 @@ class RxTxApp(Application):
 
         # Build command line
         # Not as root: RxTxApp runs as the SSH account, which may be unprivileged
-        # (doc/development/ci_runner_setup.md). add_timeout adds root for cpu_isolation.
+        # (doc/development/ci_runner_setup.md).
         cmd_parts = [
             self.get_executable_path(),
             "--config_file",
@@ -649,52 +674,12 @@ class RxTxApp(Application):
 
         return " ".join(cmd_parts), self._create_rxtxapp_config_dict()
 
-    def add_timeout(self, command: str, test_time: int, grace: int = None) -> str:
-        """Wrap command with timeout, and as root in isolate.sh when ``cpu_isolation`` is set::
-
-            timeout <T+grace> env MTL_ISOLATE=require MTL_ISOLATE_PORTS=<BDFs>
-            tests/tools/isolate/isolate.sh -- setpriv --reuid=$(id -u) ... <command>
-
-        setpriv runs RxTxApp as the SSH account again. The timeout is not raised:
-        past process_timeout_buffer, the Python wait would give up first.
-        """
-        isolation = self.params.get("cpu_isolation")
-        if isolation is None:
-            return super().add_timeout(command, test_time, grace)
-        if isolation != "require":
-            raise ValueError(f"cpu_isolation={isolation!r}, expected None or 'require'")
-        isolated = (
-            f"env MTL_ISOLATE=require MTL_ISOLATE_PORTS={self._isolate_ports()} "
-            f"{ISOLATE_SH} -- setpriv --reuid=$(id -u) --regid=$(id -g) "
-            f"--init-groups {command}"
-        )
-        return as_root(super().add_timeout(isolated, test_time, grace), prompt=False)
-
-    def _isolate_ports(self) -> str:
-        """The config's interface BDFs in order, port P first, without repeats."""
-        ports = list(dict.fromkeys(i["name"] for i in self.config["interfaces"]))
-        for name in ports:
-            if not PCI_BDF_RE.fullmatch(name):
-                raise ValueError(
-                    f"cpu_isolation needs PCI BDF interfaces, got {name!r}"
-                )
-        return ",".join(ports)
-
     @staticmethod
-    def _rc_failure(rc: int, output_lines: list) -> str:
-        """Message for a failing rc: isolate.sh's error, a timeout, then a refusal of root."""
-
-        def line_with(marker):
-            return next(
-                (ln.strip() for ln in output_lines if ln.startswith(marker)), None
-            )
-
-        return (
-            line_with("isolate.sh: ERROR")
-            or ("timed out (rc 124)" if rc == 124 else None)
-            or line_with(REFUSED)
-            or f"Process return code {rc} indicates failure"
-        )
+    def _rc_failure(rc: int) -> str:
+        """Message for a failing rc."""
+        if rc == 124:
+            return "timed out (rc 124)"
+        return f"Process return code {rc} indicates failure"
 
     # Sentinel for ``_p`` so callers can pass ``None`` as an explicit default.
     _PARAM_UNSET = object()
@@ -1130,20 +1115,11 @@ class RxTxApp(Application):
                 "create_command() must be called before prepare_execution()"
             )
 
-        if self.params.get("cpu_isolation") and not has_root(host):
-            # isolate.sh needs root. The lcores of the account can be isolated already.
-            out = host.connection.execute_command(
-                "echo $MTL_LCORE_ARGUMENT; cat /sys/devices/system/cpu/isolated",
-                shell=True,
-                expected_return_codes=None,
-            ).stdout.split("\n")
-            lcores = _cpu_list(out[0])
-            if not lcores or not lcores <= _cpu_list(out[1]):
-                pytest.skip(
-                    f"no root and no isolated MTL_LCORE_ARGUMENT on {host.name}"
-                )
-            logger.info(f"RxTxApp runs on the isolated lcores {out[0]}")
-            self.params["cpu_isolation"] = None
+        isolation = self.params.get("cpu_isolation")
+        if isolation not in (None, "require"):
+            raise ValueError(f"cpu_isolation={isolation!r}, expected None or 'require'")
+        if isolation:
+            require_isolated_lcores(host)
 
         # Write config file using mfd library (handles both local and remote hosts)
         remote_conn = host.connection
@@ -1227,12 +1203,6 @@ class RxTxApp(Application):
             if not self.config:
                 _fail("RxTxApp validate_results called without config")
 
-            if self.params.get("cpu_isolation"):
-                for line in (self.last_output or "").split("\n"):
-                    if "isolate.sh: exclusive CPU isolation of" in line:
-                        logger.info(line.strip())
-                        break
-
             # Multi-session aware: when more than one session type is populated
             # (e.g. kernel_lo / xdp / rx_timing/mixed run st20p+st30p+ancillary
             # in a single RxTxApp invocation), validate every type sequentially.
@@ -1241,7 +1211,7 @@ class RxTxApp(Application):
                 output_lines = self.last_output.split("\n") if self.last_output else []
                 rc = self.last_return_code
                 if rc not in (0, None):
-                    _fail(self._rc_failure(rc, output_lines))
+                    _fail(self._rc_failure(rc))
                 for stype in all_types:
                     if not self._validate_single_session_type(stype, output_lines):
                         _fail(f"{stype} validation failed (multi-session)")
@@ -1255,7 +1225,7 @@ class RxTxApp(Application):
 
             # 1. Check return code (must be 0 or None for dual-host secondary)
             if rc not in (0, None):
-                _fail(self._rc_failure(rc, output_lines))
+                _fail(self._rc_failure(rc))
 
             # 2. Validate based on session type. Single- and multi-session
             #    paths share the same per-type dispatch via

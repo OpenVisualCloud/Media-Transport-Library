@@ -30,7 +30,6 @@ from mtl_engine import ip_pools
 from mtl_engine.const import (
     FFMPEG_PATH,
     FRAMES_CAPTURE,
-    ISOLATE_SH,
     LOG_FOLDER,
     NIC_FAMILY_BY_DEVICE_ID,
     PERF_LOG_FOLDER,
@@ -49,7 +48,7 @@ from mtl_engine.pcap_compliance import (
     unparsable_reason,
 )
 from mtl_engine.ramdisk import Ramdisk
-from mtl_engine.root_steps import REFUSED, as_root, pkill_cmd, root_unless
+from mtl_engine.root_steps import as_root, pkill_cmd, root_unless
 from mtl_engine.rxtxapp import RxTxApp
 from mtl_engine.stash import (
     clear_issue,
@@ -1631,12 +1630,8 @@ def pytest_collection_finish(session):
 # hermetic without killing any test on timeout.
 
 
-def _reset_host_state(host, mtl_path: str) -> None:
-    """Best-effort cleanup of MTL leftovers on a single host.
-
-    Raises when isolate.sh --sweep cannot run or fails, unless the account
-    gets no root: a CPU partition left behind would skew every later test.
-    """
+def _reset_host_state(host) -> None:
+    """Best-effort cleanup of MTL leftovers on a single host."""
     try:
         kill_stale_processes(host)
     except Exception as e:  # pragma: no cover — best-effort
@@ -1666,27 +1661,10 @@ def _reset_host_state(host, mtl_path: str) -> None:
         )
     except Exception as e:  # pragma: no cover
         logger.debug("capture drop rule cleanup failed: %s", e)
-    res = host.connection.execute_command(
-        as_root(f"{mtl_path}/{ISOLATE_SH} --sweep", prompt=False),
-        shell=True,
-        timeout=30,
-        stderr_to_stdout=True,
-        expected_return_codes=None,
-    )
-    output = (res.stdout or "").strip()
-    if res.return_code == 0:
-        if output:
-            logger.info("isolate.sh --sweep on %s:\n%s", host.name, output)
-    elif "isolate.sh: ERROR" not in output and output.startswith(REFUSED):
-        logger.warning("isolate.sh --sweep not run on %s: %s", host.name, output)
-    else:
-        raise RuntimeError(
-            f"isolate.sh --sweep failed on {host.name} (rc {res.return_code}): {output}"
-        )
 
 
 @pytest.fixture(scope="session", autouse=True)
-def _ensure_clean_hw_state(hosts, mtl_path):
+def _ensure_clean_hw_state(hosts):
     """Guarantee a clean hardware state at session start and end.
 
     Runs before any test: kills stray RxTxApp/gtest processes that may
@@ -1694,10 +1672,10 @@ def _ensure_clean_hw_state(hosts, mtl_path):
     wipes stale DPDK hugepage mappings. The next session's start hook will
     repeat the work, so we deliberately do **not** run it again at session
     teardown — that just adds wall-clock for no observable benefit. Errors
-    are logged but never propagated, except a failing isolate.sh sweep.
+    are logged but never propagated.
     """
     for host in hosts.values():
-        _reset_host_state(host, get_host_mtl_path(host, default=mtl_path))
+        _reset_host_state(host)
     yield
 
 
