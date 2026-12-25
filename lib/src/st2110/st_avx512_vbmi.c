@@ -1942,5 +1942,173 @@ int st20_rfc4175_422be12_to_yuv422p12le_avx512_vbmi_dma(
   return 0;
 }
 /* end st20_rfc4175_422be12_to_yuv422p12le_avx512_vbmi */
+
+/* begin 4:4:4 planar, 10 and 12 bit. The sample order of each pixel on the wire is
+ * Cb/R, Y/G, Cr/B. Each function returns the pixels that it converted, and the caller
+ * converts the rest. */
+uint32_t st20_444p10le_to_rfc4175_444be10_avx512_vbmi(
+    uint16_t* y_g, uint16_t* b_r, uint16_t* r_b, struct st20_rfc4175_444_10_pg4_be* pg,
+    uint32_t pixels) {
+  uint8_t bytes_tbl[64] = {0};
+  uint32_t done;
+
+  /* 15 big-endian bytes of each lane: the first qword, then 7 bytes of the second */
+  for (int i = 0; i < 60; i++) {
+    int byte = i % 15;
+    bytes_tbl[i] = i / 15 * 16 + (byte < 8 ? 7 - byte : 22 - byte);
+  }
+
+  __m512i bytes_mask = _mm512_loadu_si512(bytes_tbl);
+  __m512i sample_mask = _mm512_set1_epi32(0x3ff);
+  __m512i pair_mask = _mm512_set1_epi64((1ULL << 60) - 1);
+  __mmask64 k = (1ULL << 60) - 1; /* 4 pg4, 60 bytes */
+
+  for (done = 0; done + 16 <= pixels; done += 16) {
+    __m512i c0 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((__m256i*)(b_r + done)));
+    __m512i c1 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((__m256i*)(y_g + done)));
+    __m512i c2 = _mm512_cvtepu16_epi32(_mm256_loadu_si256((__m256i*)(r_b + done)));
+    c0 = _mm512_slli_epi32(_mm512_and_si512(c0, sample_mask), 20);
+    c1 = _mm512_slli_epi32(_mm512_and_si512(c1, sample_mask), 10);
+    c2 = _mm512_and_si512(c2, sample_mask);
+
+    /* 30 bits in each dword, then 60 bits in each qword */
+    __m512i px = _mm512_or_si512(_mm512_or_si512(c0, c1), c2);
+    px = _mm512_or_si512(_mm512_slli_epi64(px, 30), _mm512_srli_epi64(px, 32));
+    px = _mm512_and_si512(px, pair_mask);
+    /* the first qword of each lane takes the top 4 bits of the second */
+    px = _mm512_mask_or_epi64(px, 0x55, _mm512_slli_epi64(px, 4),
+                              _mm512_bsrli_epi128(px, 15));
+    _mm512_mask_storeu_epi8(pg, k, _mm512_permutexvar_epi8(bytes_mask, px));
+    pg += 4;
+  }
+
+  return done;
+}
+
+uint32_t st20_rfc4175_444be10_to_444p10le_avx512_vbmi(
+    struct st20_rfc4175_444_10_pg4_be* pg, uint16_t* y_g, uint16_t* b_r, uint16_t* r_b,
+    uint32_t pixels) {
+  uint8_t qwords_tbl[64], c01_tbl[64], c2_tbl[64];
+  uint32_t done;
+
+  /* two little-endian qwords of each pg4: bytes 0 to 7 and bytes 7 to 14 */
+  for (int i = 0; i < 64; i++) qwords_tbl[i] = i / 16 * 15 + i / 8 % 2 * 7 + 7 - i % 8;
+
+  /* the bit offset of each output byte: the low, then the high byte of a sample. c01
+   * holds c0 and c1 of the two pixels of the qword, and c2 holds their c2 twice. */
+  for (int i = 0; i < 8; i++) {
+    int top = i % 2 ? 50 : 54; /* the offset of the first sample of the qword */
+    for (int j = 0; j < 8; j++) {
+      int pixel = j / 2 % 2, high = j % 2 * 8;
+      c01_tbl[i * 8 + j] = top - pixel * 30 - j / 4 * 10 + high;
+      c2_tbl[i * 8 + j] = top - pixel * 30 - 20 + high;
+    }
+  }
+
+  __m512i qwords_mask = _mm512_loadu_si512(qwords_tbl);
+  __m512i c01_shift = _mm512_loadu_si512(c01_tbl);
+  __m512i c2_shift = _mm512_loadu_si512(c2_tbl);
+  __m512i sample_mask = _mm512_set1_epi16(0x3ff);
+  __m512i planes_mask =
+      _mm512_set_epi32(15, 13, 11, 9, 7, 5, 3, 1, 14, 12, 10, 8, 6, 4, 2, 0);
+  __mmask64 k = (1ULL << 60) - 1; /* 4 pg4, 60 bytes */
+  for (done = 0; done + 16 <= pixels; done += 16) {
+    __m512i in = _mm512_maskz_loadu_epi8(k, pg);
+    in = _mm512_permutexvar_epi8(qwords_mask, in);
+    __m512i c01 = _mm512_multishift_epi64_epi8(c01_shift, in);
+    __m512i c2 = _mm512_multishift_epi64_epi8(c2_shift, in);
+    c01 = _mm512_permutexvar_epi32(planes_mask, _mm512_and_si512(c01, sample_mask));
+    c2 = _mm512_and_si512(c2, sample_mask);
+
+    _mm256_storeu_si256((__m256i*)(b_r + done), _mm512_castsi512_si256(c01));
+    _mm256_storeu_si256((__m256i*)(y_g + done), _mm512_extracti64x4_epi64(c01, 1));
+    _mm256_storeu_si256((__m256i*)(r_b + done), _mm512_cvtepi64_epi32(c2));
+    pg += 4;
+  }
+
+  return done;
+}
+
+uint32_t st20_444p12le_to_rfc4175_444be12_avx512_vbmi(
+    uint16_t* y_g, uint16_t* b_r, uint16_t* r_b, struct st20_rfc4175_444_12_pg2_be* pg,
+    uint32_t pixels) {
+  uint16_t c01_tbl[96], c2_tbl[96];
+  __mmask32 c2_k[3] = {0};
+  uint8_t bytes_tbl[64] = {0};
+  uint32_t done;
+
+  for (int i = 0; i < 96; i++) {
+    c01_tbl[i] = i / 3 + (i % 3 == 1 ? 32 : 0);
+    c2_tbl[i] = i / 3;
+    if (i % 3 == 2) c2_k[i / 32] |= 1U << (i % 32);
+  }
+  /* the 24-bit sample pair of each dword in big-endian order */
+  for (int i = 0; i < 48; i++) bytes_tbl[i] = i / 3 * 4 + 2 - i % 3;
+
+  __m512i bytes_mask = _mm512_loadu_si512(bytes_tbl);
+  __m512i sample_mask = _mm512_set1_epi16(0xfff);
+  __m512i madd_mask = _mm512_set1_epi32(0x00011000); /* (s0 << 12) + s1 */
+  __mmask64 k = (1ULL << 48) - 1;                    /* 32 samples, 48 bytes */
+
+  for (done = 0; done + 32 <= pixels; done += 32) {
+    __m512i c0 = _mm512_loadu_si512(b_r + done);
+    __m512i c1 = _mm512_loadu_si512(y_g + done);
+    __m512i c2 = _mm512_loadu_si512(r_b + done);
+
+    for (int j = 0; j < 3; j++) {
+      __m512i s = _mm512_permutex2var_epi16(c0, _mm512_loadu_si512(c01_tbl + 32 * j), c1);
+      s = _mm512_mask_permutexvar_epi16(s, c2_k[j], _mm512_loadu_si512(c2_tbl + 32 * j),
+                                        c2);
+      s = _mm512_madd_epi16(_mm512_and_si512(s, sample_mask), madd_mask);
+      _mm512_mask_storeu_epi8((uint8_t*)pg + 48 * j, k,
+                              _mm512_permutexvar_epi8(bytes_mask, s));
+    }
+    pg += 16;
+  }
+
+  return done;
+}
+
+uint32_t st20_rfc4175_444be12_to_444p12le_avx512_vbmi(
+    struct st20_rfc4175_444_12_pg2_be* pg, uint16_t* y_g, uint16_t* b_r, uint16_t* r_b,
+    uint32_t pixels) {
+  uint16_t* planes[3] = {b_r, y_g, r_b};
+  uint16_t s01_tbl[3][32], s2_tbl[3][32];
+  __mmask32 s2_k[3] = {0};
+  uint8_t words_tbl[64];
+  uint32_t done;
+
+  /* the two bytes that hold each 12-bit sample, as a little-endian word */
+  for (int i = 0; i < 64; i++) words_tbl[i] = i / 2 * 3 / 2 + (i % 2 ? 0 : 1);
+  for (int i = 0; i < 96; i++) {
+    s01_tbl[i % 3][i / 3] = i % 64;
+    s2_tbl[i % 3][i / 3] = i % 32;
+    if (i >= 64) s2_k[i % 3] |= 1U << (i / 3);
+  }
+
+  __m512i words_mask = _mm512_loadu_si512(words_tbl);
+  __m512i srlv_mask = _mm512_set1_epi32(4); /* the even samples start at the top bit */
+  __m512i sample_mask = _mm512_set1_epi16(0xfff);
+  __mmask64 k = (1ULL << 48) - 1; /* 32 samples, 48 bytes */
+
+  for (done = 0; done + 32 <= pixels; done += 32) {
+    __m512i s[3];
+
+    for (int j = 0; j < 3; j++) {
+      s[j] = _mm512_maskz_loadu_epi8(k, (uint8_t*)pg + 48 * j);
+      s[j] = _mm512_permutexvar_epi8(words_mask, s[j]);
+      s[j] = _mm512_and_si512(_mm512_srlv_epi16(s[j], srlv_mask), sample_mask);
+    }
+    for (int j = 0; j < 3; j++) {
+      __m512i c = _mm512_permutex2var_epi16(s[0], _mm512_loadu_si512(s01_tbl[j]), s[1]);
+      c = _mm512_mask_permutexvar_epi16(c, s2_k[j], _mm512_loadu_si512(s2_tbl[j]), s[2]);
+      _mm512_storeu_si512(planes[j] + done, c);
+    }
+    pg += 16;
+  }
+
+  return done;
+}
+/* end 4:4:4 planar, 10 and 12 bit */
 MT_TARGET_CODE_STOP
 #endif

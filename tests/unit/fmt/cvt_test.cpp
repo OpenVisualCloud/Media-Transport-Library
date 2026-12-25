@@ -538,7 +538,8 @@ TEST(Cvt, rfc4175_444_10) {
             w, h, sz, st20_rfc4175_444be10_to_444le10_simd,
             st20_rfc4175_444le10_to_444be10_simd, fl, bl);
       },
-      {MTL_SIMD_LEVEL_NONE, MTL_SIMD_LEVEL_MAX}, kTail444W, kTail444H, false);
+      {MTL_SIMD_LEVEL_NONE, MTL_SIMD_LEVEL_AVX512_VBMI2, MTL_SIMD_LEVEL_MAX}, kTail444W,
+      kTail444H, false);
 
   const size_t sz = static_cast<size_t>(kFullW) * kFullH * 15 / 4;
   check_planar16<st20_rfc4175_444_10_pg4_le, 1>(kFullW, kFullH, sz, 0x3FFu,
@@ -565,7 +566,8 @@ TEST(Cvt, rfc4175_444_12) {
             w, h, sz, st20_rfc4175_444be12_to_444le12_simd,
             st20_rfc4175_444le12_to_444be12_simd, fl, bl);
       },
-      {MTL_SIMD_LEVEL_NONE, MTL_SIMD_LEVEL_MAX}, kTailW, kTailH, false);
+      {MTL_SIMD_LEVEL_NONE, MTL_SIMD_LEVEL_AVX512_VBMI2, MTL_SIMD_LEVEL_MAX}, kTailW,
+      kTailH, false);
 
   const size_t sz = static_cast<size_t>(kFullW) * kFullH * 9 / 2;
   check_planar16<st20_rfc4175_444_12_pg2_le, 1>(kFullW, kFullH, sz, 0xFFFu,

@@ -80,4 +80,20 @@ int st20_downsample_rfc4175_422be10_wh_half_avx512_vbmi(uint8_t* pg_old, uint8_t
                                                         uint32_t linesize_old,
                                                         uint32_t linesize_new);
 
+uint32_t st20_444p10le_to_rfc4175_444be10_avx512_vbmi(
+    uint16_t* y_g, uint16_t* b_r, uint16_t* r_b, struct st20_rfc4175_444_10_pg4_be* pg,
+    uint32_t pixels);
+
+uint32_t st20_rfc4175_444be10_to_444p10le_avx512_vbmi(
+    struct st20_rfc4175_444_10_pg4_be* pg, uint16_t* y_g, uint16_t* b_r, uint16_t* r_b,
+    uint32_t pixels);
+
+uint32_t st20_444p12le_to_rfc4175_444be12_avx512_vbmi(
+    uint16_t* y_g, uint16_t* b_r, uint16_t* r_b, struct st20_rfc4175_444_12_pg2_be* pg,
+    uint32_t pixels);
+
+uint32_t st20_rfc4175_444be12_to_444p12le_avx512_vbmi(
+    struct st20_rfc4175_444_12_pg2_be* pg, uint16_t* y_g, uint16_t* b_r, uint16_t* r_b,
+    uint32_t pixels);
+
 #endif
