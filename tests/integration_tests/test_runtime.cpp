@@ -210,8 +210,7 @@ bool decide(std::vector<Decision>* out) {
 std::string missing_setup(const Decision& d,
                           const std::map<std::string, std::vector<std::string>>& setups) {
   if (!setups.count(d.setup)) return "the ports give no " + d.setup;
-  if (d.isolated && !getenv("MTL_ISOLATE_SH")) return "MTL_ISOLATE_SH is not set";
-  return "";
+  return d.isolated ? lcore_isolation_error() : "";
 }
 
 /* RUN_ALL_TESTS(), but 0 when each failed case is a MTL_KNOWN_BUG: an XFAIL. */
@@ -336,10 +335,8 @@ void multi_phase_signal_handler(int sig) {
 
 /* One child process: the binary with the arguments of this run, but its own cases. */
 struct Child {
-  std::vector<std::string> ports;   /* replace the port options; empty: keep them */
-  std::string filter, output;       /* output: a --gtest_output value, or "" */
-  std::vector<std::string> wrapper; /* runs the binary, as isolate.sh -- */
-  std::map<std::string, std::string> env;
+  std::vector<std::string> ports; /* replace the port options; empty: keep them */
+  std::string filter, output;     /* output: a --gtest_output value, or "" */
   int timeout_s = 0;
 };
 
@@ -362,9 +359,7 @@ std::string self_path(const std::vector<std::string>& orig_argv) {
 /* The exit status of the child, 128 + the signal that ended it, or -1 on an error. */
 int spawn_child(const std::vector<std::string>& orig_argv, const Child& c,
                 const std::string& label) {
-  const std::string self = self_path(orig_argv);
-  std::vector<std::string> args(c.wrapper);
-  args.push_back(self);
+  std::vector<std::string> args = {self_path(orig_argv)};
   for (size_t i = 1; i < orig_argv.size(); ++i) {
     bool has_value = false;
     const std::string name = option_name(orig_argv[i], &has_value);
@@ -413,7 +408,6 @@ int spawn_child(const std::vector<std::string>& orig_argv, const Child& c,
     sigprocmask(SIG_SETMASK, &prev_set, nullptr);
     unsetenv("GTEST_FILTER");
     unsetenv("GTEST_OUTPUT");
-    for (const auto& kv : c.env) setenv(kv.first.c_str(), kv.second.c_str(), 1);
     execv(c_argv[0], c_argv.data());
     _exit(127);
   }
@@ -591,18 +585,6 @@ int run_processes(struct st_tests_context* ctx,
     for (const auto& name : ph.cases) c.filter += (c.filter.empty() ? "" : ":") + name;
     c.output = output;
     c.timeout_s = ph.own ? kOwnCaseTimeoutS : kSharedPhaseTimeoutS;
-    /* With no root, the case runs on the isolated lcores of the account, or skips. */
-    if (ph.isolated && geteuid() != 0 && lcore_isolation_error().empty())
-      c.env["MTL_CPU_ISOLATION"] = "exclusive";
-    if (ph.isolated && geteuid() == 0) {
-      c.wrapper = {getenv("MTL_ISOLATE_SH"), "--"};
-      c.env["MTL_ISOLATE"] = "require";
-      /* CPUs on the nodes of the TX ports; the RX ports are timed by their NIC. */
-      for (size_t i = 0; i < c.ports.size(); i++) {
-        std::string& v = c.env[i % 2 ? "MTL_ISOLATE_MEM_PORTS" : "MTL_ISOLATE_PORTS"];
-        v += (v.empty() ? "" : ",") + c.ports[i];
-      }
-    }
     info("=== KahawaiTest phase %zu: %s on %s%s ===\n", idx, ph.label.c_str(),
          ph.setup.c_str(), ph.isolated ? ", isolated" : "");
     const int rc = spawn_child(orig_argv, c, ph.label);
@@ -697,7 +679,7 @@ void print_plan(const struct st_tests_context* ctx) {
       const std::string why = missing_setup(d, setups);
       if (!why.empty()) what = "fail: " + why;
     }
-    if (d.isolated && what == "run") what = "run in an isolated CPU partition";
+    if (d.isolated && what == "run") what = "run on isolated CPUs";
     const char* bug = find_test_bug(d.suite.c_str(), d.name.c_str() + d.suite.size() + 1);
     if (bug && d.why.empty()) what += ", known bug " + std::string(bug);
     const TestMark* m =

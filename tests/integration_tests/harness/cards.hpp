@@ -22,8 +22,8 @@ namespace mtl_test {
  *                  the default of a NoCtxTest case (NIC RX timestamps)
  *   pf_pair        2 PFs of one card on vfio-pci: the card tags that end in _pf
  *   kernel_lo      the kernel socket datapath; kKernelLoCases run on it again
- *   isolated_cpus  as root a CPU partition of isolate.sh (MTL_ISOLATE_SH), else
- *                  lcores with isolcpus and nohz_full (lcore_isolation.hpp)
+ *   isolated_cpus  each CPU of MTL_LCORE_ARGUMENT is in isolcpus and nohz_full
+ *                  (lcore_isolation.hpp)
  *
  * The other needs are what a run can lack: dma, bw_mbps:N (the link speed),
  * ports:N, iova_va, dpdk_pmd, hdr_split, avx512 and launch_time. A card tag

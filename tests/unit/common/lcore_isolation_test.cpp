@@ -1,8 +1,7 @@
 /* SPDX-License-Identifier: BSD-3-Clause
  * Copyright(c) 2026 Intel Corporation
  *
- * lcore_isolation_error(): the gate of the isolated_cpus cases of KahawaiTest for an
- * account that is not root.
+ * lcore_isolation_error(): the gate of the isolated_cpus cases of KahawaiTest.
  *
  * Run: ./build_unit/tests/unit/UnitTest --gtest_filter='LcoreIsolationTest.*'
  */

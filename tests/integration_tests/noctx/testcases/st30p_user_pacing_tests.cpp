@@ -7,45 +7,14 @@
  * See README.md, "Test catalogue".
  */
 
-#include <cstdlib>
-#include <fstream>
 #include <string>
 
 #include "core/test_fixture.hpp"
-#include "harness/lcore_isolation.hpp"
 #include "strategies/st30p_strategies.hpp"
 
 static_assert(kSt30pRxToleranceNs == int64_t{40} * NS_PER_US, "comments quote +40 us");
 static_assert(kSt30pFirstBufferRxToleranceNs == 80 * NS_PER_US, "comments quote 80 us");
 static_assert(kSt30pUserPacingStartBuffers == 60, "comments quote 600 ms");
-
-namespace {
-/* Empty if this process runs in an isolated cgroup v2 cpuset partition or on lcores with
- * isolcpus and nohz_full, else why not. */
-std::string exclusivePartitionError() {
-  const std::string lcores = mtl_test::lcore_isolation_error();
-  if (lcores.empty()) return "";
-
-  std::string path;
-  std::ifstream cgroup("/proc/self/cgroup");
-  for (std::string line; std::getline(cgroup, line);)
-    if (line.rfind("0::", 0) == 0) path = line.substr(3);
-
-  std::string partition;
-  std::ifstream state("/sys/fs/cgroup" + path + "/cpuset.cpus.partition");
-  if (!std::getline(state, partition)) partition = "<absent>";
-  if (partition == "isolated") return "";
-
-  const char* isolation = getenv("MTL_CPU_ISOLATION");
-  return "st30p_user_pacing (software TSC paced audio, 0..+40 us) needs an exclusive CPU "
-         "partition: cgroup " +
-         path + ", partition '" + partition +
-         "', MTL_CPU_ISOLATION=" + (isolation ? isolation : "unset") + ", and " + lcores +
-         "; run via KahawaiTest --nic, which runs it under "
-         "tests/tools/isolate/isolate.sh, on a host that allows it; see "
-         "tests/tools/isolate/README.md";
-}
-}  // namespace
 
 /* st30p_default_timestamps
  * Config:    initDefaultContext() (FakePtpClockNow, INFO log, DEV_AUTO_START_STOP off,
@@ -100,8 +69,7 @@ TEST_F(NoCtxTest, st30p_default_timestamps) {
  *            4. idx_tx > 0, idx_rx > 0, idx_tx == idx_rx
  *            Every TX and RX buffer also passes the St30pHandler thread checks.
  * Skip/Fail: strict topology as the ST20p strict tests (SKIP, FAIL with
- *            NOCTX_REQUIRE_STRICT=1); then FAIL, never SKIP, without an exclusive
- *            CPU partition (exclusivePartitionError()).
+ *            NOCTX_REQUIRE_STRICT=1).
  */
 MTL_MARK(NoCtxTest, st30p_user_pacing, "st30p_tx,st30p_rx",
          "STRICT_PACING,USER_PACING,CPU_ISOLATION", "timing,pacing,compliance_oracle",
@@ -111,9 +79,6 @@ MTL_NEEDS(NoCtxTest, st30p_user_pacing, "isolated_cpus");
 TEST_F(NoCtxTest, st30p_user_pacing) {
   initStrictPacingContext();
   if (IsSkipped() || HasFatalFailure()) return;
-
-  const std::string isolation_error = exclusivePartitionError();
-  if (!isolation_error.empty()) FAIL() << isolation_error;
 
   constexpr uint32_t kTxFlags = ST30P_TX_FLAG_USER_PACING;
   auto bundle = createSt30pHandlerBundle(
