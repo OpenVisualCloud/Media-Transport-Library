@@ -3,8 +3,11 @@ import os
 
 from mfd_connect.exceptions import ConnectionCalledProcessError
 from mtl_engine.const import MTL_MANAGER_EXE
+from mtl_engine.execute import pkill_cmd, sudo_unless
 
 logger = logging.getLogger(__name__)
+
+RUN_DIR = "/var/run/imtl"  # of MTL_MANAGER_SOCK_PATH
 
 
 class MtlManager:
@@ -24,10 +27,9 @@ class MtlManager:
         """
         self.host = host
         if mtl_path:
-            exe = os.path.join(mtl_path, MTL_MANAGER_EXE)
+            self.exe = os.path.join(mtl_path, MTL_MANAGER_EXE)
         else:
-            exe = MTL_MANAGER_EXE
-        self.cmd = f"sudo {exe}"
+            self.exe = MTL_MANAGER_EXE
         self.mtl_manager_process = None
         # A host set up by mtl_host_setup runs MtlManager as mtl-manager.service.
         # The suite runs the MtlManager of the build under test instead: it stops
@@ -54,16 +56,18 @@ class MtlManager:
 
     def start(self):
         """
-        Starts the MtlManager process on the remote host using sudo.
+        Starts the MtlManager process on the remote host, with sudo only when the
+        account cannot make the socket in RUN_DIR.
         Returns True if started successfully, False otherwise.
         """
         if not self.mtl_manager_process or not self.mtl_manager_process.running:
             connection = self.host.connection
             try:
                 self._stop_service()
-                logger.info(f"Running command on host {self.host.name}: {self.cmd}")
+                cmd = sudo_unless(self.host, f"-w {RUN_DIR}") + self.exe
+                logger.info(f"Running command on host {self.host.name}: {cmd}")
                 self.mtl_manager_process = connection.start_process(
-                    self.cmd, stderr_to_stdout=True
+                    cmd, stderr_to_stdout=True
                 )
 
                 if not self.mtl_manager_process.running:
@@ -112,8 +116,8 @@ class MtlManager:
         # Fallback to pkill if the process object is not available or the above failed
         connection = self.host.connection
         try:
-            logger.info("Stopping MtlManager using sudo pkill MtlManager (fallback)...")
-            connection.execute_command("sudo pkill MtlManager")
+            logger.info("Stopping MtlManager using pkill (fallback)...")
+            connection.execute_command(pkill_cmd("TERM", "MtlManager"), shell=True)
             logger.info("MtlManager stopped (via pkill).")
         except ConnectionCalledProcessError as e:
             logger.error(f"Failed to stop MtlManager via pkill: {e}")

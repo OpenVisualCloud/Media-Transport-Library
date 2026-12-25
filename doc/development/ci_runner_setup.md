@@ -50,6 +50,23 @@ synced `.local_install`.
 Only credentials for genuinely external services remain repository secrets:
 `COVERITY_EMAIL`, `COVERITY_TOKEN`, and the built-in `GITHUB_TOKEN`.
 
+## The account that runs the tests
+
+The tests run as an account that is not root. With these rights, which the host
+setup gives, the programs of a test need no `sudo`:
+
+| Right | For |
+| --- | --- |
+| Read and write `/dev/vfio/<group>` of the test ports | RxTxApp, KahawaiTest, FFmpeg and GStreamer |
+| Write to `/var/run/imtl`, which exists | the socket of MtlManager |
+| Write to `/dev/ptp<N>` of the capture port | `phc2sys` and the PTM check |
+
+Without the right to `/var/run/imtl` or `/dev/ptp<N>`, the suite starts the program
+with `sudo`, and without the right to a VFIO node, it takes the node with `sudo`. A
+run as root needs none of this. The steps that change the host still use `sudo`: VFs
+and driver binds, link state and addresses, `tc`, the capture, the RAM disks, and the
+CPU partition of `isolate.sh`.
+
 ## NIC labels
 
 A runner label is a claim about hardware, so it is verified rather than trusted:

@@ -330,6 +330,25 @@ def has_root(host) -> bool:
     return res.return_code == 0 and (res.stdout or "").strip() == "0"
 
 
+def sudo_unless(host, test: str) -> str:
+    """Return "" when the account of *host* passes the shell test *test* (root always
+    does), else the prefix "sudo ". Example: ``sudo_unless(host, "-w /dev/ptp0")``."""
+    res = host.connection.execute_command(
+        f'[ "$(id -u)" = 0 ] || [ {test} ]', shell=True, expected_return_codes=None
+    )
+    return "" if res.return_code == 0 else "sudo "
+
+
+def pkill_cmd(signal_name: str, name: str) -> str:
+    """Return a shell command that signals each process *name* of the account, and
+    with sudo only when root runs one."""
+    return (
+        f"pkill -{signal_name} -x {name} 2>/dev/null; "
+        f"if pgrep -u 0 -x {name} >/dev/null; "
+        f"then sudo pkill -{signal_name} -x {name} 2>/dev/null; fi"
+    )
+
+
 def kill_stale_processes(*hosts, names: list[str] | None = None) -> None:
     """Kill leftover MTL-related processes on the given hosts.
 
@@ -349,7 +368,7 @@ def kill_stale_processes(*hosts, names: list[str] | None = None) -> None:
     kill_cmds = []
     for sig in ("INT", "TERM", "KILL"):
         for name in targets:
-            kill_cmds.append(f"sudo pkill -{sig} -x {name} 2>/dev/null")
+            kill_cmds.append(pkill_cmd(sig, name))
         kill_cmds.append("sleep 1")
     cmd = "; ".join(kill_cmds) + "; true"
     for host in hosts:

@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 _NICCTL_TIMEOUT = 30
 _NICCTL_LONG_TIMEOUT = 60  # create_vf binds N VFs, allow more headroom
 _VFIO_IDLE_TIMEOUT = 20  # how long to wait for VFIO group to be released
+VFIO_DIR = "/dev/vfio"  # the node of each IOMMU group
 
 
 class Nicctl:
@@ -152,9 +153,11 @@ class Nicctl:
         groups -= self._vfio_granted
         if not groups:
             return
-        nodes = " ".join(f"/dev/vfio/{group}" for group in sorted(groups))
+        nodes = " ".join(f"{VFIO_DIR}/{group}" for group in sorted(groups))
         res = self.connection.execute_command(
-            f"sudo chown {self._test_user} {nodes} && sudo chmod 0600 {nodes}",
+            f"for node in {nodes}; do [ -r $node ] && [ -w $node ] || "
+            f"{{ sudo chown {self._test_user} $node && sudo chmod 0600 $node; }} "
+            "|| exit 1; done",
             shell=True,
             timeout=_NICCTL_TIMEOUT,
             expected_return_codes=None,

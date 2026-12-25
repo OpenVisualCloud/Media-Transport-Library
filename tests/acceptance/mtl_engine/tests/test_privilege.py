@@ -5,7 +5,11 @@
 import os
 import subprocess  # nosec B404 # runs the commands of the engine with stub programs
 
+import pytest
 from common.collect_platform_info import _collect_sw_configuration
+from common.mtl_manager.mtlManager import MtlManager
+from common.nicctl import Nicctl
+from mtl_engine.execute import kill_stale_processes, pkill_cmd, sudo_unless
 
 
 class _ShellHost:
@@ -42,6 +46,60 @@ class _ShellHost:
     def start_process(self, cmd, **_):
         self.cmds.append(cmd)
         return type("Process", (), {"running": True, "pid": 1})()
+
+
+@pytest.mark.parametrize("root_runs, sudo_calls", [("", 0), ("RxTxApp", 1)])
+def test_pkill_uses_sudo_only_for_a_process_of_root(tmp_path, root_runs, sudo_calls):
+    host = _ShellHost(tmp_path, root_runs)
+    host.execute_command(pkill_cmd("TERM", "RxTxApp"))
+    log = host.log.read_text().splitlines()
+    assert log[0] == "pkill -TERM -x RxTxApp"
+    assert log[1:] == ["sudo pkill -TERM -x RxTxApp"] * sudo_calls
+
+
+def test_kill_stale_processes_signals_each_name_with_no_sudo(tmp_path):
+    host = _ShellHost(tmp_path)
+    kill_stale_processes(host, names=["RxTxApp", "gst-launch-1.0"])
+    assert host.log.read_text().splitlines() == [
+        f"pkill -{sig} -x {name}"
+        for sig in ("INT", "TERM", "KILL")
+        for name in ("RxTxApp", "gst-launch-1.0")
+    ]
+
+
+def test_sudo_only_when_the_account_lacks_the_right(tmp_path):
+    host = _ShellHost(tmp_path)
+    assert sudo_unless(host, f"-w {tmp_path}") == ""
+    if os.geteuid():  # root needs no sudo for anything
+        assert sudo_unless(host, "-w /nonexistent") == "sudo "
+
+
+@pytest.mark.parametrize("prefix", ["", "sudo "])
+def test_mtl_manager_starts_with_the_prefix_of_the_account(
+    tmp_path, monkeypatch, prefix
+):
+    monkeypatch.setattr(
+        "common.mtl_manager.mtlManager.sudo_unless", lambda host, test: prefix
+    )
+    host = _ShellHost(tmp_path)
+    assert MtlManager(host, mtl_path="/mtl").start()
+    assert host.cmds[-1].startswith(f"{prefix}/mtl/")
+
+
+@pytest.mark.parametrize("usable", [True, False])
+def test_vfio_node_gets_a_new_owner_only_when_unusable(tmp_path, monkeypatch, usable):
+    host = _ShellHost(tmp_path)
+    node = tmp_path / "42"
+    if usable:
+        node.touch()
+    nicctl = object.__new__(Nicctl)
+    nicctl.connection, nicctl._vfio_granted, nicctl._remote_user = host, set(), "me"
+    monkeypatch.setattr(nicctl, "get_iommu_group", lambda vf: "42")
+    monkeypatch.setattr("common.nicctl.VFIO_DIR", str(tmp_path))
+    nicctl.grant_vfio_access(["0000:af:01.0"])
+    assert host.log.read_text().splitlines() == (
+        [] if usable else [f"sudo chown me {node}", f"sudo chmod 0600 {node}"]
+    )
 
 
 def test_bios_version_needs_no_sudo(tmp_path):

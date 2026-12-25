@@ -39,7 +39,7 @@ from mtl_engine.const import (
     TXPP_FAMILIES,
 )
 from mtl_engine.csv_report import csv_add_test, csv_write_report, get_compliance_result
-from mtl_engine.execute import kill_stale_processes
+from mtl_engine.execute import kill_stale_processes, pkill_cmd, sudo_unless
 from mtl_engine.ffmpeg import FFmpeg
 from mtl_engine.gstreamer import GStreamer
 from mtl_engine.integrity_session import IntegritySession
@@ -397,9 +397,9 @@ _PHC_SYNC_TIMEOUT_SEC = 30  # Max wait for phc2sys to converge before capturing
 def _reap_ptp_daemons(host, *, patterns=("phc2sys", "ptp4l")) -> None:
     """Forcefully kill any ptp4l/phc2sys daemons.
 
-    Required because the pid of ``host.connection.start_process('sudo <tool> ...')``
-    is the root ``sudo``: when the SSH user is not root, ``process.kill()`` fails
-    with EPERM and raises, and the daemon persists. Leaked daemons hold
+    Required because the process handle can be a root ``sudo`` (see _phc_sudo):
+    when the SSH user is not root, ``process.kill()`` then fails with EPERM and
+    raises, and the daemon persists. Leaked daemons hold
     stale ``struct ptp_clock *`` across SR-IOV VF cycling and have been seen to
     trigger ``ice``-driver use-after-free in ``ptp_clock_index()``, hanging the
     host. Always cleanup via ``pkill`` on the argv, not via the process handle.
@@ -407,7 +407,7 @@ def _reap_ptp_daemons(host, *, patterns=("phc2sys", "ptp4l")) -> None:
     for name in patterns:
         try:
             host.connection.execute_command(
-                f"sudo pkill -TERM -x {name} || true", expected_return_codes=None
+                pkill_cmd("TERM", name), shell=True, expected_return_codes=None
             )
         except Exception as e:
             logger.debug("pkill -TERM %s: %s", name, e)
@@ -415,7 +415,7 @@ def _reap_ptp_daemons(host, *, patterns=("phc2sys", "ptp4l")) -> None:
     for name in patterns:
         try:
             host.connection.execute_command(
-                f"sudo pkill -KILL -x {name} || true", expected_return_codes=None
+                pkill_cmd("KILL", name), shell=True, expected_return_codes=None
             )
         except Exception as e:
             logger.debug("pkill -KILL %s: %s", name, e)
@@ -483,6 +483,19 @@ print(sorted(diffs)[2])
 """
 
 
+def _phc_dev(iface: str) -> str:
+    """Return the /dev/ptpN path of ``iface`` as a shell expression."""
+    return (
+        f"/dev/ptp$(ethtool -T {shlex.quote(iface)} | "
+        "awk '/PTP Hardware Clock/{print $NF}')"
+    )
+
+
+def _phc_sudo(host, iface: str) -> str:
+    """Return the prefix that a program needs to set the PHC of ``iface``."""
+    return sudo_unless(host, f"-w {_phc_dev(iface)}")
+
+
 def _ptm_crosststamp_error_ns(host, iface: str):
     """Return PRECISE minus EXTENDED PHC offset of ``iface`` in ns, or None.
 
@@ -490,9 +503,8 @@ def _ptm_crosststamp_error_ns(host, iface: str):
     the capture then goes on as before.
     """
     cmd = (
-        f"phc=$(ethtool -T {shlex.quote(iface)} | "
-        "awk '/PTP Hardware Clock/{print $NF}') && "
-        f'sudo python3 -I -c {shlex.quote(_PTM_CHECK_PY)} "/dev/ptp$phc"'
+        f"{_phc_sudo(host, iface)}python3 -I -c {shlex.quote(_PTM_CHECK_PY)} "
+        f"{_phc_dev(iface)}"
     )
     try:
         out = host.connection.execute_command(cmd, expected_return_codes=None).stdout
@@ -519,7 +531,7 @@ def _start_capture_phc_sync(host, iface: str):
     makes ST 2110-21 VRX fail even with flawless on-wire pacing.
 
     Returns the process handle or raises if synchronization fails. Always reap
-    via :func:`_reap_ptp_daemons`, never via the handle (its pid is the root sudo).
+    via :func:`_reap_ptp_daemons`, never via the handle (it can be a root sudo).
     """
     ptm_error_ns = _ptm_crosststamp_error_ns(host, iface)
     if ptm_error_ns is not None and abs(ptm_error_ns) > _PTM_CHECK_LIMIT_NS:
@@ -538,7 +550,7 @@ def _start_capture_phc_sync(host, iface: str):
     # initial offset exceeds 1ms instead of slewing for tens of seconds;
     # once synced the offset stays sub-microsecond so no further steps occur.
     cmd = (
-        f"sudo phc2sys -s CLOCK_REALTIME -c '{iface}' "
+        f"{_phc_sudo(host, iface)}phc2sys -s CLOCK_REALTIME -c '{iface}' "
         f"-O {tai_utc_offset} -S 0.001 -m"
     )
     logger.info(f"Starting phc2sys to sync capture PHC to TAI: {cmd}")
@@ -626,7 +638,7 @@ def ptp_sync(request, test_config: dict, hosts):
       RTP with, which is what ``packet_ts_vs_rtp_ts`` then reports. Leaving the
       PHC to MTL puts the pcap and the RTP timestamps on one clock by
       construction -- see also the phc2sys skip in :func:`pcap_capture`;
-    * cleanup via ``sudo pkill`` on the argv, never via the process handle.
+    * cleanup via ``pkill`` on the argv, never via the process handle.
     """
     if not request.node.get_closest_marker("ptp"):
         yield
