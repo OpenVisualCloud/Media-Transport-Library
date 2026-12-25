@@ -21,6 +21,7 @@ from .execute import has_root, log_fail
 from .integrity_session import IntegrityIntent
 
 logger = logging.getLogger(__name__)
+RX_FILE_FB_CNT = 8  # ST20_FB_MAX_COUNT and ST22_FB_MAX_COUNT
 PCI_BDF_RE = re.compile(r"[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]")
 
 
@@ -617,6 +618,17 @@ class RxTxApp(Application):
         # Add command-line parameters from RXTXAPP_CMDLINE_PARAM_MAP
         # Parameters with default 0 that should be skipped when not explicitly set
         skip_if_zero = {"rx_max_file_size"}
+
+        # RxTxApp writes each received frame to the file before it returns the buffer.
+        # Its default of 3 buffers drops a frame when one write takes 2 frame times,
+        # and the integrity check needs every frame.
+        if (
+            self.params.get("output_file")
+            and self.params.get("session_type") in ("st20p", "st22p")
+            and not self.params.get("framebuffer_count")
+            and not self.params.get("rx_video_fb_cnt")
+        ):
+            cmd_parts.extend(["--rx_video_fb_cnt", str(RX_FILE_FB_CNT)])
 
         for universal_param, rxtx_param in RXTXAPP_CMDLINE_PARAM_MAP.items():
             # Skip test_time unless explicitly provided

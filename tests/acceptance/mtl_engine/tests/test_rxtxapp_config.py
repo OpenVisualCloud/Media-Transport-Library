@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright(c) 2026 Intel Corporation
 
+import pytest
 from mtl_engine.rxtxapp import RxTxApp
 
 PAYLOAD = "/mnt/ramdisk/media/payload.txt"
@@ -53,3 +54,29 @@ def test_plain_ancillary_session_carries_no_fast_metadata_keys():
             key.startswith(("fast_metadata", "fastmetadata")) for key in session
         )
     assert "ancillary_url" not in rx
+
+
+@pytest.mark.parametrize(
+    "params, expected",
+    [
+        ({"output_file": "/mnt/ramdisk/media/out.yuv"}, "--rx_video_fb_cnt 8"),
+        (
+            {"output_file": "/mnt/ramdisk/media/out.yuv", "rx_video_fb_cnt": 4},
+            "--rx_video_fb_cnt 4",
+        ),
+        ({}, None),
+    ],
+    ids=["file", "file-explicit", "no-file"],
+)
+def test_receiver_that_writes_a_file_gets_the_largest_frame_pool(params, expected):
+    app = RxTxApp(app_path="/unused")
+    app.set_params(
+        session_type="st20p",
+        nic_port_list=["0000:00:01.0", "0000:00:01.1"],
+        test_mode="unicast",
+        **params,
+    )
+    command, _ = app._create_command_and_config()
+
+    assert command.count("--rx_video_fb_cnt") == (1 if expected else 0)
+    assert expected is None or expected in command
