@@ -287,18 +287,6 @@ python video_integrity.py stream <source_file> <segment_prefix> <resolution> <fo
 | `--min_frames` | File mode | Audio 0, video 1 | Audio: fail a capture with fewer frames than a healthy run of that length (0 sets no limit). Video: the whole frames of a complete recording |
 | `--segment_duration`, `--workers` | Stream mode | 3, 5 | Seconds for each segment. Worker processes (video only) |
 
-## FFmpeg handler running guide
-
-The [FFmpeg handler](../tests/acceptance.md#ffmpeg-handler) needs `mcm.Engine` of the MCM test framework, which is not in this tree. To run a command with it:
-
-1. Make the input and the output: two `FFmpegIO` objects, or objects of child classes, for example `FFmpegMtlSt20pRx`.
-2. Make an `FFmpeg` object with the input and the output. As necessary, set `prefix_variables`, `ffmpeg_path` and `yes_overwrite`.
-3. Make an `FFmpegExecutor` with the host and the `FFmpeg` object, and optionally `log_path`.
-4. Call `start()`.
-5. Call `stop(wait)`.
-
-To run the assertion tests of the handler, go to the Engine folder of the test framework. Then run each test as a module: `python -m ffmpeg_handler.<module_name>`. For example, `python -m ffmpeg_handler.test_ffmpeg` runs `./ffmpeg_handler/test_ffmpeg.py`. This tree has no such test module.
-
 ## Troubleshooting
 
 Start with `./.github/scripts/acceptance_setup.sh status`. It checks the kernel, the hugepages, the governor, the ICE driver, the NIC PFs, the `.local_install` build, the NFS, the virtual environment and the configuration files in one read-only pass. It usually names the broken stage. Run `setup --base-only` or `setup --pytest-only` again to repair it.

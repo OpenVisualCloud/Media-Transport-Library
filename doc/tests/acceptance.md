@@ -58,7 +58,7 @@ Each host needs an Intel E810, E830 or E835 NIC. The suite connects to each host
 | `tests/single/`, `tests/dual/` | The single-host and dual-host suites, one directory for each protocol or backend |
 | `tests/xfail.py` | Checks for known MTL issues. Each check marks the case `xfail` and records the issue for the report. |
 | `mtl_engine/` | The adapters, the media registry, the compliance and the integrity sessions: [Test engine](#test-engine) |
-| `common/` | Host control, the integrity tools, the FFmpeg handler, the reports: [Common helpers](#common-helpers) |
+| `common/` | Host control, the integrity tools, the reports: [Common helpers](#common-helpers) |
 | `configs/` | The two configuration files, their examples and their generator: [Configuration](#configuration) |
 | `compliance/` | The EBU LIST client (`compliance_client.py`, `upload_pcap.py`): it uploads a pcap file and reads the report |
 | `create_pcap_file/` | The packet capture: `netsniff.py` (`NetsniffRecorder`) and `tcpdump.py` |
@@ -321,7 +321,6 @@ A normal compliance run uses no PTP daemon. The framework gives the capture time
 | `host_setup.py` | Host checks: hugepages, turbo boost, the CPU performance governor, CPU isolation, and a PF that is up |
 | `mtl_manager/mtlManager.py` | `MtlManager`: starts and stops the MtlManager process of a host (the `mtl_manager` fixture) |
 | `integrity/` | The video and audio integrity checks: [Integrity checks](#integrity-checks) |
-| `ffmpeg_handler/` | FFmpeg command classes: [FFmpeg handler](#ffmpeg-handler) |
 | `collect_platform_info.py` | Reads the software and hardware configuration of a host over SSH. The `collect_platform_config` fixture writes one JSON file for each host into the log directory |
 | `generate_report.py` | Makes an HTML performance report from the log directories |
 | `gen_frames.sh` | Makes YUV test frames with a frame number for the video integrity check |
@@ -343,68 +342,6 @@ A normal compliance run uses no PTP daemon. The framework gives the capture time
 A test usually uses the `media_integrity` fixture ([Media integrity](#media-integrity)). To use a runner directly, make it with the host, `test_repo_path`, `src_url`, `out_name` and the media arguments. Then call `setup()` and `run()`. `run()` gives `True` for a pass.
 
 `test_audio_integrity.sh` and `test_audio_runner.py` test the audio check on generated PCM files.
-
-## FFmpeg handler
-
-`common/ffmpeg_handler/` holds classes that build and run FFmpeg commands for the MTL plugin and for the Media Communications Mesh (MCM) plugin.
-
-> **Note:** No test of this tree imports `common/ffmpeg_handler/`. Its `ffmpeg.py` imports `mcm.Engine`, a module of the MCM test framework, which is not in this tree. The FFmpeg tests of this suite use the adapter `mtl_engine/ffmpeg.py`.
-
-| Module | What it holds |
-| --- | --- |
-| `ffmpeg_io.py`, `mtl_ffmpeg.py`, `mcm_ffmpeg.py` | `FFmpegIO`, `FFmpegVideoIO` and `FFmpegAudioIO`. The `FFmpegMtl*` classes: the input and output of the MTL plugin (st20p, st22p, st30p). The `FFmpegMcm*` classes: the input and output of the MCM plugin |
-| `ffmpeg.py` | `FFmpeg` (builds the command), `FFmpegExecutor` (starts and stops the process), and `no_proxy_to_prefix_variables()` |
-| `ffmpeg_enums.py` | The format enumerations (`FFmpegAudioFormat`, `FFmpegAudioRate`, `FFmpegVideoFormat`, `MtlPcmFmt`, `MtlFAudioFormat`, `McmFAudioFormat`, `PacketTime`, `McmConnectionType`, `McmTransport`, `McmTransportPixelFormat`) and their helpers |
-| `mtl_st30p.py` | No code: the license header only |
-
-### FFmpegIO class and subclasses
-
-The source of each class lists its attributes.
-
-```mermaid
-classDiagram
-    direction LR
-    FFmpegIO <|-- FFmpegVideoIO
-    FFmpegIO <|-- FFmpegAudioIO
-    FFmpegIO <|-- FFmpegMcmMemifAudioIO
-    FFmpegIO <|-- FFmpegMcmMemifVideoIO
-    FFmpegIO <|-- FFmpegMcmST2110CommonIO
-    FFmpegMcmST2110CommonIO <|-- FFmpegMcmST2110AudioIO
-    FFmpegMcmST2110AudioIO <|-- FFmpegMcmST2110AudioRx
-    FFmpegMcmST2110AudioIO <|-- FFmpegMcmST2110AudioTx
-    FFmpegMcmST2110CommonIO <|-- FFmpegMcmST2110VideoIO
-    FFmpegMcmST2110VideoIO <|-- FFmpegMcmST2110VideoRx
-    FFmpegMcmST2110VideoIO <|-- FFmpegMcmST2110VideoTx
-    FFmpegIO <|-- FFmpegMtlCommonIO
-    FFmpegMtlCommonIO <|-- FFmpegMtlCommonRx
-    FFmpegMtlCommonIO <|-- FFmpegMtlCommonTx
-    FFmpegMtlCommonRx <|-- FFmpegMtlSt20pRx
-    FFmpegMtlCommonTx <|-- FFmpegMtlSt20pTx
-    FFmpegMtlCommonRx <|-- FFmpegMtlSt22pRx
-    FFmpegMtlCommonTx <|-- FFmpegMtlSt22pTx
-    FFmpegMtlCommonRx <|-- FFmpegMtlSt30pRx
-    FFmpegMtlCommonTx <|-- FFmpegMtlSt30pTx
-```
-
-`mcm_ffmpeg.py` also has `FFmpegMcmMultipointGroupCommonIO` (a child of `FFmpegIO`) and its two children `FFmpegMcmMultipointGroupAudioIO` and `FFmpegMcmMultipointGroupVideoIO`. The diagram does not show them.
-
-### FFmpeg and FFmpegExecutor classes
-
-| Class | Attributes | Methods |
-| --- | --- | --- |
-| `FFmpeg` | `prefix_variables: dict`, `ffmpeg_path: str = "ffmpeg"` (the `ffmpeg` of `$PATH`), `ffmpeg_input: FFmpegIO = None`, `ffmpeg_output: FFmpegIO = None`, `yes_overwrite: bool = False` | `get_items()`. `get_command()`: each `key=value` of `prefix_variables` and a space, then `ffmpeg_path`, the input, the output, and `-y` when `yes_overwrite` is true |
-| `FFmpegExecutor` | `host`, `ff: FFmpeg`, `log_path = None`, `_processes = []` | `start()`: starts the command of `ff` on the host, and saves its output to a log file. `stop(wait=0.0)`: waits up to `wait` seconds for each process to end, then stops it, and kills it if it does not stop |
-
-One `FFmpeg` object takes one input and one output only. The handler has no filters for more inputs or outputs.
-
-### Audio format value matrix
-
-| PCM format | FFmpeg `-f` (`FFmpegAudioIO`) | MCM `-f` (`FFmpegMcmMemifAudioIO`, `FFmpegMcmMultipointGroupAudioIO`, `FFmpegMcmST2110AudioIO`) | MTL TX `-pcm_fmt` (`FFmpegMtlSt30pTx`) | MTL RX `-pcm_fmt` (`FFmpegMtlSt30pRx`) | MTL TX `-f` (`FFmpegMtlSt30pTx`) | MTL RX `-f` (`FFmpegMtlCommonRx`) |
-| --- | --- | --- | --- | --- | --- | --- |
-| PCM16 | `s16be` (`FFmpegAudioFormat.pcm16.value`) | `mcm_audio_pcm16` (`McmFAudioFormat.pcm16.value`) | None | `pcm16` (`MtlPcmFmt.pcm16.value`) | `mtl_st30p_pcm16` (`MtlFAudioFormat.pcm16.value`) | `mtl_st30p` (`"mtl_st30p"`) |
-| PCM24 | `s24be` (`FFmpegAudioFormat.pcm24.value`) | `mcm_audio_pcm24` (`McmFAudioFormat.pcm24.value`) | None | `pcm24` (`MtlPcmFmt.pcm24.value`) | `mtl_st30p` (`MtlFAudioFormat.pcm24.value`) | `mtl_st30p` (`"mtl_st30p"`) |
-
-"None" in the MTL TX `-pcm_fmt` column means: do not use this option for a transmission.
 
 ## Test strategy
 
