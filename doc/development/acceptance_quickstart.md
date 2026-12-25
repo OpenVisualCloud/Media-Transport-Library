@@ -69,12 +69,12 @@ test_time: 30                 # Seconds of traffic for each case (default 30). S
 interface_type: VF            # VF (default), PF, KERNEL (kernel-socket backend), or <n>VFxPF (n VFs on each PF)
 delay_between_tests: 3        # The maximum wait in seconds for VFIO to become idle. 0 disables the wait
 ramdisk:
-  media: {mountpoint: /mnt/ramdisk/media, size_gib: 32}   # media_file copies each source file to this RAM disk
-  pcap_dir: /home/pcap_files  # The pcap RAM disk. prepare_ramdisk mounts it when capture_cfg.enable is true
-  tmpfs_size_gib: 768
+  media: {mountpoint: /dev/shm/mtl/media, size_gib: 32}   # media_file copies each source file to this RAM disk
+  pcap_dir: /dev/shm/mtl/pcap # The pcap RAM disk. prepare_ramdisk makes it when capture_cfg.enable is true
+  tmpfs_size_gib: 8
 capture_cfg:
   enable: false               # false turns off the capture and the compliance check. Absent or true: on
-  pcap_dir: /tmp              # The directory of the pcap files
+  pcap_dir: /dev/shm/mtl/pcap # The directory of the pcap files
   # capture_time: 5           # Seconds of capture. Default: the packets of 4 frames
   # frames_number: 4          # Frames to capture. The fixture changes it to a packet count
   # sniff_interface: enp24s0f0      # The capture NIC by OS name. First priority
@@ -90,8 +90,8 @@ ebu_server: {ebu_ip: <ebu-list-address>, user: <user>, password_file: <file with
 - With `capture_cfg.enable: false`, `pcap_capture` gives `NO_COMPLIANCE`: no capture and no EBU LIST upload. The test runs, and its other oracles give the result.
 - With the capture on, a test that uses `pcap_capture` fails when `ebu_server` is missing.
 - `compliance` does not change the run. `gen_config.py` writes `true` when it has an EBU LIST server and a capture NIC, and the setup scripts show the value.
-- Root mounts a RAM disk under `/mnt/ramdisk`. A RAM disk under `/dev/shm`, for example `/dev/shm/me/media`, is a directory of the test account, with no mount. The suite stops when `/dev/shm` or the available memory is smaller than the configured size.
-- The code does not read `build`, `ramdisk.pcap.mountpoint` or `ramdisk.pcap.size_gib`.
+- A RAM disk is a directory under `/dev/shm`, which the suite makes and removes. `gen_config.py` uses `/dev/shm/mtl-<username>`. The suite stops when `/dev/shm` or the available memory is smaller than the configured size.
+- The code does not read `build`.
 - The fixture names the pcap file after the test. It does not read the old keys `capture_cfg.test_name` and `capture_cfg.interface`. Install `netsniff-ng` on the capture host.
 
 ### topology_config.yaml
@@ -147,7 +147,6 @@ cd tests/acceptance/configs
 | `--password`, `--key_path` | The SSH password or the key, one for each host. Give one of them |
 | `--ebu_ip`, `--ebu_user`, `--ebu_password_file` | The EBU LIST server, its account, and a file with only the password |
 | `--test_time`, `--media_path` | Default 60 and `/mnt/media` |
-| `--ramdisk_dir` | The parent directory of the RAM disks (default `/mnt/ramdisk`, which only root can mount). `/dev/shm/<name>` is for another account |
 | `--no_capture` | Writes `capture_cfg.enable: false`, so the second port is free for the ST 2022-7 tests |
 | `--interface_type` | `VF` (the default, SR-IOV cards), `PF` (cards without SR-IOV, for example a two-port i225 or i226), or `KERNEL` (the only backend that a single-port card can serve) |
 | `--capture_pci_device` | The PCI address of a capture NIC of the `sut` host, separate from the ports of `--pci_device` |
@@ -179,7 +178,7 @@ cd tests/acceptance
 It prints the MD5 sum of each file and compresses the file to a `.tgz` file. To make MP4 files too, remove the comment marks of these lines in the script. It needs an FFmpeg with `--enable-libfreetype`, `--enable-libharfbuzz` and `--enable-libfontconfig`.
 `No such filter: 'drawtext'` means that the FFmpeg is too minimal (`sudo apt install ffmpeg`).
 
-The ST 2110-40 GStreamer suites keep their inputs and outputs on `ramdisk.media.mountpoint`. Mount and size that RAM disk, else the files go to `/tmp`.
+The ST 2110-40 GStreamer suites keep their inputs and outputs on `ramdisk.media.mountpoint`. Without it, the files go to `/tmp`.
 
 ## Run the tests
 

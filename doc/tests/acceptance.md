@@ -175,7 +175,7 @@ So it takes only the command and the configuration of `RxTxApp`, and `records.py
 | `const.py` | The log directories (`logs`, `logs/performance`), the `TESTCMD` log level, `FRAMES_CAPTURE`, the NIC family of each device ID, the TxPP families, and the `.local_install` path of each binary and library |
 | `media_files.py` | The media registry: [Media](#media) |
 | `media_creator.py` | Makes media files: video (GStreamer), audio (SoX), text, and an RFC 8331 ancillary file |
-| `ramdisk.py` | `Ramdisk`: makes a directory under `/dev/shm`, or, as root, mounts and unmounts a tmpfs RAM disk |
+| `ramdisk.py` | `Ramdisk`: makes a directory under `/dev/shm` and removes it |
 | `integrity.py` | Frame comparison by MD5 (`check_st20p_integrity()`, `check_st30p_integrity()`), frame and sample sizes, and the minimum frame count of a recording. A new validation method goes here, or into a new module |
 | `integrity_session.py`, `pcap_compliance.py` | `IntegritySession` ([Media integrity](#media-integrity)), and `CaptureIntent`, `ComplianceSession`, `NO_COMPLIANCE` ([Packet compliance](#packet-compliance)) |
 | `wire_compliance.py` | The EBU LIST pass of the performance sweep and of perf-compare, on the wire |
@@ -195,7 +195,7 @@ The `pytest-mfd-config` plugin gives `topology`, `test_config` and `hosts`, the 
 flowchart TD
     A[topology / test_config / hosts<br/><i>pytest-mfd-config</i>] --> B[nic_port_list<br/>session VF pool -> host.vfs]
     A --> C[setup_interfaces<br/>InterfaceSetup, per test]
-    A --> D[media_ramdisk / prepare_ramdisk<br/>tmpfs for media and pcaps]
+    A --> D[media_ramdisk / prepare_ramdisk<br/>/dev/shm for media and pcaps]
     A --> E[mtl_manager<br/>MtlManager per host]
     A --> F[ptp_sync<br/>only for @pytest.mark.ptp]
     D --> G[media_file<br/>stage asset to ramdisk]

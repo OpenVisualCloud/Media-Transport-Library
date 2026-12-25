@@ -140,17 +140,19 @@ def test_ramdisk_in_shm_needs_no_root(tmp_path, monkeypatch):
     path.mkdir(parents=True)
     (path / "left").touch()
     ramdisk = Ramdisk(host, str(path), 0)
-    ramdisk.mount()
+    ramdisk.create()
     assert path.is_dir() and not list(path.iterdir())
-    ramdisk.unmount()
+    ramdisk.remove()
     assert not path.exists()
     with pytest.raises(RuntimeError, match="needs 1000000 GiB"):
-        Ramdisk(host, str(path), 1000000).mount()
+        Ramdisk(host, str(path), 1000000).create()
     assert not path.exists()
     assert not host.log.read_text()
 
 
-@pytest.mark.parametrize("path", ["/dev/shm", "/dev/shm/", "/dev/shm/../etc", "/tmp/a"])
+@pytest.mark.parametrize(
+    "path", ["/dev/shm", "/dev/shm/", "/dev/shm/../etc", "/mnt/ramdisk/media"]
+)
 def test_ramdisk_refuses_a_directory_that_is_not_its_own(tmp_path, path):
     with pytest.raises(ValueError):
         Ramdisk(_ShellHost(tmp_path), path, 1)

@@ -35,6 +35,7 @@ def _bdf_to_vendor_device(pci_id: str) -> str:
 def gen_test_config(
     mtl_path: str,
     pci_device: str,
+    username: str,
     ebu_ip: str = None,
     ebu_user: str = None,
     ebu_password_file: str = None,
@@ -43,10 +44,11 @@ def gen_test_config(
     no_capture: bool = False,
     capture_pci_device: str = None,
     interface_type: str = None,
-    ramdisk_dir: str = "/mnt/ramdisk",
 ) -> str:
     pci_devices = [dev.strip() for dev in pci_device.split(",") if dev.strip()]
 
+    # Two accounts of one host each have their own directory.
+    ramdisk_dir = f"/dev/shm/mtl-{username}"  # nosec B108
     test_config = {
         "mtl_path": mtl_path,
         "media_path": media_path,
@@ -252,13 +254,6 @@ def main() -> None:
     parser.add_argument("--test_time", type=int, default=60)
     parser.add_argument("--media_path", type=str, default="/mnt/media")
     parser.add_argument(
-        "--ramdisk_dir",
-        type=str,
-        default="/mnt/ramdisk",
-        help="Parent of the RAM disks. Root mounts them, except under /dev/shm, "
-        "where they are directories and need no root",
-    )
-    parser.add_argument(
         "--no_capture",
         action="store_true",
         help="Disable packet capture so the 2nd NIC port is available for redundant (ST2022-7) tests",
@@ -305,6 +300,7 @@ def main() -> None:
     test_config_yaml = gen_test_config(
         mtl_path=mtl_paths[-1],
         pci_device=pci_devices[-1],
+        username=usernames[-1],
         ebu_ip=args.ebu_ip,
         ebu_user=args.ebu_user,
         ebu_password_file=args.ebu_password_file,
@@ -313,7 +309,6 @@ def main() -> None:
         no_capture=args.no_capture,
         capture_pci_device=args.capture_pci_device,
         interface_type=args.interface_type,
-        ramdisk_dir=args.ramdisk_dir,
     )
 
     with open("test_config.yaml", "w") as file:

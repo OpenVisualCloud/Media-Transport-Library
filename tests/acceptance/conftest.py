@@ -993,36 +993,36 @@ def delay_between_tests(test_config: dict, hosts):
 def prepare_ramdisk(hosts, test_config):
     ramdisk_cfg = test_config.get("ramdisk", {})
     capture_cfg = test_config.get("capture_cfg", {})
-    pcap_dir = ramdisk_cfg.get("pcap_dir", "/home/pcap_files")
-    tmpfs_size_gib = ramdisk_cfg.get("tmpfs_size_gib", "768")
+    pcap_dir = ramdisk_cfg.get("pcap_dir", "/dev/shm/mtl/pcap")
+    tmpfs_size_gib = ramdisk_cfg.get("tmpfs_size_gib", 8)
 
     ramdisks = []
     if capture_cfg.get("enable", False):
         ramdisks = [
-            Ramdisk(host=host, mount_point=pcap_dir, size_gib=tmpfs_size_gib)
+            Ramdisk(host=host, path=pcap_dir, size_gib=tmpfs_size_gib)
             for host in hosts.values()
         ]
         for ramdisk in ramdisks:
-            ramdisk.mount()
+            ramdisk.create()
     yield
     for ramdisk in ramdisks:
-        ramdisk.unmount()
+        ramdisk.remove()
 
 
 @pytest.fixture(scope="session")
 def media_ramdisk(hosts, test_config):
     ramdisk_config = test_config.get("ramdisk", {}).get("media", {})
-    ramdisk_mountpoint = ramdisk_config.get("mountpoint", "/mnt/ramdisk/media")
+    ramdisk_mountpoint = ramdisk_config.get("mountpoint", "/dev/shm/mtl/media")
     ramdisk_size_gib = ramdisk_config.get("size_gib", 32)
     ramdisks = [
-        Ramdisk(host=host, mount_point=ramdisk_mountpoint, size_gib=ramdisk_size_gib)
+        Ramdisk(host=host, path=ramdisk_mountpoint, size_gib=ramdisk_size_gib)
         for host in hosts.values()
     ]
     for ramdisk in ramdisks:
-        ramdisk.mount()
+        ramdisk.create()
     yield
     for ramdisk in ramdisks:
-        ramdisk.unmount()
+        ramdisk.remove()
 
 
 """Fixture that copies requested media files into the media ramdisk for each test host.
@@ -1094,7 +1094,7 @@ def media_file(media_ramdisk, request, hosts, test_config, output_files):
     media_file_info = getattr(request, "param", None)
 
     ramdisk_config = test_config.get("ramdisk", {}).get("media", {})
-    ramdisk_mountpoint = ramdisk_config.get("mountpoint", "/mnt/ramdisk/media")
+    ramdisk_mountpoint = ramdisk_config.get("mountpoint", "/dev/shm/mtl/media")
     # Global fallback — only used when topology extra_info has no media_path
     default_media_path = test_config.get("media_path", "/mnt/media")
 
