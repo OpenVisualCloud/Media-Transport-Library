@@ -336,8 +336,9 @@ tasks:
     cmds:
       - |
         . ../../versions.env
-        cargo update home --precise "${RUST_HOOK_CARGO_VER:?}"
-        cargo build --example no_std
+        # sudo: the installer ran as root before, so root owns the cargo cache.
+        sudo -E cargo update home --precise "${RUST_HOOK_CARGO_VER:?}"
+        sudo -E cargo build --example no_std
 
   ci:require-file-linters:
     desc: Fail unless both file-linter jobs succeeded
