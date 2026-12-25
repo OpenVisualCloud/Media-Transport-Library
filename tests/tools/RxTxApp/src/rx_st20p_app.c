@@ -9,7 +9,10 @@ static void app_rx_st20p_consume_frame(struct st_app_rx_st20p_session* s,
   struct st_display* d = s->display;
   int idx = s->idx;
 
-  if (s->st20p_destination_file && !s->rx_file_size_limit_reached) {
+  /* a file that starts with a second field pairs the fields of different frames */
+  bool lone_field = frame->interlaced && frame->second_field && !s->rx_file_bytes_written;
+
+  if (s->st20p_destination_file && !s->rx_file_size_limit_reached && !lone_field) {
     /* check if writing this frame would exceed the file size limit */
     uint64_t max_size = s->ctx->rx_max_file_size;
     if (max_size > 0 && (s->rx_file_bytes_written + s->st20p_frame_size) > max_size) {
