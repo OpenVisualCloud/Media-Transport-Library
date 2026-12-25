@@ -36,6 +36,11 @@ fi
 [ -n "${card}" ] || { echo "Usage: gtest.sh <e810|e830|e830_pf|e835> [KahawaiTest options]" && exit 2; }
 [ -x "${kahawai}" ] || { echo "Error: no KahawaiTest at ${kahawai}" && exit 2; }
 
+# The runners share one network, so each one needs its own addresses.
+for range in MTL_TEST_IP_RANGE MTL_TEST_MCAST_RANGE; do
+	[ -z "${GITHUB_ACTIONS:-}" ] || [ -n "${!range:-}" ] || { echo "Error: host fault: ${range} is not set" && exit 3; }
+done
+
 # mtl_nicctl.sh asks the same driver as the tests do; a wedged driver blocks it.
 nicctl() {
 	local rc=0
@@ -112,13 +117,6 @@ if [ -z "${ports}" ]; then
 	ports=${va[0]:-},${vb[0]:-},${va[1]:-},${vb[1]:-}
 fi
 
-# The CI runners share one network: a random address of KahawaiTest can be the
-# multicast group of another runner. 64: outside 239.1.x.x, the groups of pytest.
-sip=()
-if [[ ${RUNNER_NAME:-} =~ -([0-9]+)$ ]] && [ "$((10#${BASH_REMATCH[1]}))" -lt 64 ]; then
-	sip=("--p_sip=197.$((64 + 10#${BASH_REMATCH[1]})).$((RANDOM % 255)).1")
-fi
-
 echo "Runner: $(uname -a)"
 echo "Card ${card}: PF ${a} and PF ${b}, ports ${ports}"
-exec "${kahawai}" --nic="${card}" --port_list="${ports}" "${sip[@]}" "$@"
+exec "${kahawai}" --nic="${card}" --port_list="${ports}" "$@"

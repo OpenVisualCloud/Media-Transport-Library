@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <arpa/inet.h>
 #include <openssl/sha.h>
 #include <unistd.h>
 
@@ -68,34 +69,31 @@ static inline uint64_t st_test_get_realtime_ns() {
 #endif
 }
 
-static inline uint64_t st_test_prng_seed() {
-  static const uint64_t seed = []() {
-    const char* env = getenv("MTL_TEST_SEED");
-    uint64_t s = 0;
-    if (env && env[0] != '\0') {
-      s = strtoull(env, nullptr, 0);
-    }
-    if (!s) {
-      s = st_test_get_monotonic_time() ^ 0x2545f4914f6cdd1dULL;
-      if (!s) s = 0x2545f4914f6cdd1dULL;
-    }
-    fprintf(stderr,
-            "KahawaiTest PRNG seed: 0x%016llx (replay with MTL_TEST_SEED=0x%016llx)\n",
-            static_cast<unsigned long long>(s), static_cast<unsigned long long>(s));
-    return s;
-  }();
-  return seed;
+/* Writes address host of range "a.b.c.d/len" to ip. False when the range is not valid or
+ * not of the wanted kind, or when host is its first or last address, or outside it. */
+static inline bool st_test_range_ip(const char* range, bool multicast, uint32_t host,
+                                    uint8_t* ip) {
+  char net[INET_ADDRSTRLEN], end;
+  unsigned int len;
+  struct in_addr addr;
+  if (sscanf(range, "%15[0-9.]/%2u%c", net, &len, &end) != 2 || len < 1 || len > 32 ||
+      inet_pton(AF_INET, net, &addr) != 1)
+    return false;
+  const uint32_t first = ntohl(addr.s_addr), last_host = 0xFFFFFFFFu >> len;
+  if (first & last_host || IN_MULTICAST(first) != multicast || host < 1 ||
+      host >= last_host)
+    return false;
+  addr.s_addr = htonl(first + host);
+  memcpy(ip, &addr, sizeof(addr));
+  return true;
 }
 
 static inline void st_test_rand_data(uint8_t* p, size_t sz, uint8_t base) {
-  /* Thread-local xorshift64* PRNG: lock-free, replayable via MTL_TEST_SEED. */
-  static thread_local uint64_t tls_state = 0;
-  if (!tls_state) {
-    tls_state = st_test_prng_seed() ^
-                (static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&tls_state)) *
-                 0x9e3779b97f4a7c15ULL);
-    if (!tls_state) tls_state = 0x2545f4914f6cdd1dULL;
-  }
+  /* Thread-local xorshift64* PRNG: lock-free, and the same data in each run. */
+  static thread_local uint64_t tls_state = []() {
+    const char* env = getenv("MTL_TEST_SEED");
+    return env ? strtoull(env, nullptr, 0) : 0x2545f4914f6cdd1dULL;
+  }();
   uint64_t s = tls_state ^ (static_cast<uint64_t>(base + 1) * 0x9e3779b97f4a7c15ULL);
   if (!s) s = 0x2545f4914f6cdd1dULL;
   size_t i = 0;
@@ -113,6 +111,13 @@ static inline void st_test_rand_data(uint8_t* p, size_t sz, uint8_t base) {
     p[i] = static_cast<uint8_t>((s * 0x2545f4914f6cdd1dULL) >> 56);
   }
   tls_state = s;
+}
+
+/* Not rand(): the library seeds that one with the time. */
+static inline int st_test_rand() {
+  uint16_t value;
+  st_test_rand_data(reinterpret_cast<uint8_t*>(&value), sizeof(value), 0);
+  return value;
 }
 
 static inline void test_sha_dump(const char* tag, const unsigned char* sha) {

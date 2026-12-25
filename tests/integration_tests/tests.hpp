@@ -29,7 +29,6 @@ struct st_tests_context {
   mtl_handle handle;
   uint8_t mcast_ip_addr[MTL_PORT_MAX][MTL_IP_ADDR_LEN];
   uint64_t ptp_time;
-  bool user_p_sip;
   bool dhcp;
   enum mtl_iova_mode iova;
   enum mtl_rss_mode rss_mode;

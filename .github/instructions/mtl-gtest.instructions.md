@@ -17,7 +17,6 @@ applyTo: "tests/integration_tests/**,.github/scripts/gtest.sh"
 --p_port <BDF>          Primary (producer) port (or kernel:lo)
 --r_port <BDF>          Receiver port (or kernel:lo)
 --port_list <B1,...>    Comma-separated list of up to 4 ports
---p_sip <IP>            Primary station IP (auto-generated if omitted)
 --lcores <list>         DPDK lcore list
 --dma_dev <p>,<r>       DMA devices (auto-probed when omitted)
 --log_level <lvl>       debug | info | notice | warning | error

@@ -11,7 +11,7 @@ How to use the tools of `tests/tools/`. The list of tools is in
    `test_720p.yuv`, `test_4k.yuv`, `test_8k.yuv`, `test.pcm` (audio), `test.txt`
    (ancillary), `test.pcap` (RTP pcap), `test_st22.pcap` (ST 2110-22 pcap).
 2. For the loop test, go to `loop_json/`. Set the port in `change_port.sh` and
-   run it. To use random IP addresses, run `random_ip.sh`.
+   run it.
 3. Run `./loop_test.sh`. For the software timing parser, run `./loop_TP_test.sh`.
 4. For the AF_XDP loop test, go to `afxdp_json/`. Set `setup.sh` and the JSON
    files for your setup. Run `./setup.sh`, then `./afxdp_test.sh`.

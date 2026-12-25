@@ -1924,7 +1924,7 @@ One binary:
 
 Architecture: one `mtl_init()` for each process. KahawaiTest runs the shared cases of each suite and setup in one process (`st_test_ctx()`), and each NoCtxTest case in a process of its own. Sessions are ephemeral per test.
 
-Key CLI flags: `--p_port`, `--r_port`, `--port_list`, `--p_sip`, `--lcores`, `--dma_dev`, `--log_level`, `--spr_tuning`, `--nb_rx_desc`, `--nic`, `--pr`, `--list_plan`. `--nic=<card>` runs the cases of the CI job of the card (`harness/cards.hpp`). Execution modes (`pacing_way`, `iova_mode`, `rss_mode`, etc.) are tested via self-contained `NoCtxTest.init_mode_*` cases.
+Key CLI flags: `--p_port`, `--r_port`, `--port_list`, `--lcores`, `--dma_dev`, `--log_level`, `--spr_tuning`, `--nb_rx_desc`, `--nic`, `--pr`, `--list_plan`. `--nic=<card>` runs the cases of the CI job of the card (`harness/cards.hpp`). Execution modes (`pacing_way`, `iova_mode`, `rss_mode`, etc.) are tested via self-contained `NoCtxTest.init_mode_*` cases.
 
 #### Test Suites
 

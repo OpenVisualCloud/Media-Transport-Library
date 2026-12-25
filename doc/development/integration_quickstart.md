@@ -16,7 +16,6 @@
 | `--p_port <bdf\|kernel:lo>` | The primary port (TX, port 0) |
 | `--r_port <bdf\|kernel:lo>` | The secondary port (RX, port 1) |
 | `--port_list <p0,p1,...>` | A comma-separated list of up to 4 ports |
-| `--p_sip <ip>` | The IPv4 address of the primary port |
 | `--dma_dev <bdf,...>` | Explicit DMA devices. Without it, a shared process with `Dma`, `Cvt` or `St20_rx` cases, a DPDK port and no IOVA PA probes them (`MTL_FLAG_DMA_AUTO`). |
 | `--lcores <list>` | An explicit lcore list |
 | `--log_level <level>` | `debug`, `info`, `notice`, `warning` or `error` |
@@ -39,10 +38,12 @@ KahawaiTest also takes `--gtest_filter <pattern>` and `--gtest_output <spec>` wi
 | Variable | Set by | Function |
 | --- | --- | --- |
 | `MTL_LCORE_ARGUMENT` | The caller | The CPUs of the DPDK lcores, for example `54-63`. An `isolated_cpus` case fails unless the kernel isolates each of them: see [CPU isolation](#cpu-isolation). |
+| `MTL_TEST_IP_RANGE` | The caller | The port addresses: a unicast range `a.b.c.d/len` of 16 addresses or more. The default is `192.168.0.0/25`. |
+| `MTL_TEST_MCAST_RANGE` | The caller | The multicast groups: a multicast range `a.b.c.d/len` of 16 addresses or more. The default is `239.1.0.0/25`. |
 | `NOCTX_REQUIRE_STRICT` | `KahawaiTest --nic`, when the caller did not set it | `1`: an unsuitable strict topology fails, and does not skip |
 | `MTL_TEST_LINK_MBPS` | `KahawaiTest --nic`, when the caller did not set it | The lowest link speed of the PFs of the ports. `MTL_TEST_REQUIRE_LINK_BPS()` reads it. |
 | `NOCTX_TEST_DURATION` | The caller | The run length of a NoCtx case in seconds, 1 to 3600. The default is 20. |
-| `MTL_TEST_SEED` | The caller | The seed of the random payload data. Each run prints `KahawaiTest PRNG seed: 0x... (replay with MTL_TEST_SEED=0x...)`. |
+| `MTL_TEST_SEED` | The caller | The seed of the random test data. The default is fixed, so each run sends the same data. |
 | `GTEST_FILTER` | The caller | As `--gtest_filter`. The planner removes it from each child. |
 | `KAHAWAI_TEST_BINARY` | The caller of `gtest.sh` | The binary: see [Build](#build) |
 | `MTL_NIC_LABEL` | The caller of `gtest.sh` | The card tag, when the first argument is not a tag |
@@ -70,8 +71,8 @@ sudo -E .github/scripts/gtest.sh e830_pf                              # the *_pf
 | --- | --- |
 | 0 | Each case passed, or failed as a known bug (XFAIL) |
 | 1 | A case failed |
-| 2 | Usage error, no binary, or no card of the tag with 2 ports up. Or KahawaiTest refused an option, a port or a need. |
-| 3 | Host fault: `mtl_nicctl.sh` did not end in 180 s, or `bind_pmd` or `create_tvf` failed |
+| 2 | Usage error, no binary, or no card of the tag with 2 ports up. Or KahawaiTest refused an option, a port, an address range or a need. |
+| 3 | Host fault: `mtl_nicctl.sh` did not end in 180 s, or `bind_pmd` or `create_tvf` failed. Or, in GitHub Actions, `MTL_TEST_IP_RANGE` or `MTL_TEST_MCAST_RANGE` is not set. |
 | 128 + N | A signal N stopped the run |
 
 ## Run by hand
@@ -144,6 +145,7 @@ KahawaiTest refuses each removed mode option with `option --<name> was removed: 
 | `[  FAILED  ] <case>: the process ended with <rc> before it wrote a result; see the log` | The child crashed, or a signal stopped it, before it wrote its JSON file |
 | `Phase '<label>' did not end in <900 or 2100> s; stopping it` | A shared suite ran past 900 s, or a NoCtx case past 2100 s |
 | `main, --gtest_repeat and GTEST_REPEAT are not supported: run KahawaiTest again` | `--gtest_repeat` or `GTEST_REPEAT` is set. Exit status 2. |
+| `<variable>=<value> is not a <kind> range a.b.c.d/len of 16 addresses or more` | `MTL_TEST_IP_RANGE` or `MTL_TEST_MCAST_RANGE` is not valid. `a.b.c.d` must be the first address of the range. Exit status 2. |
 | `An earlier run left <PFs> on vfio-pci` | `gtest.sh`: a killed run of a `_pf` tag left the PFs on `vfio-pci`; it binds them to `ice` again first |
 | `Phase '<label>' terminated by signal <n>` | A signal ended the child |
 | `check_card_ports, port <port> is the device <id>, not an <tag>` | `--nic` names another card than the ports. Exit status 2. |
