@@ -21,7 +21,8 @@ import os
 import re
 import shlex
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from pathlib import Path
 
 from compliance.compliance_client import PcapComplianceClient
 
@@ -47,19 +48,20 @@ FLOOD_PPS = 10_000
 class EbuServer:
     """test_config's ebu_server.
 
-    Its repr leaves out the password, so that a traceback cannot show it.  It is
-    false when test_config has no ebu_server.
+    It is false when test_config has no ebu_server.
     """
 
     ip: str
     user: str
-    password: str = field(repr=False)
+    password_file: str
 
     @classmethod
     def of(cls, config: dict | None) -> "EbuServer":
         config = config or {}
         return cls(
-            config.get("ebu_ip", ""), config.get("user", ""), config.get("password", "")
+            config.get("ebu_ip", ""),
+            config.get("user", ""),
+            config.get("password_file", ""),
         )
 
     def __bool__(self) -> bool:
@@ -240,18 +242,19 @@ def list_report(
     analysed twice more, as pcap_compliance.py does.
     """
     try:
-        client = PcapComplianceClient(ebu.ip, ebu.user, ebu.password)
+        password = Path(ebu.password_file).read_text().strip()
+        client = PcapComplianceClient(ebu.ip, ebu.user, password)
     except Exception as e:
         why = f"the login to LIST failed: {(str(e) or repr(e)).splitlines()[0]}"
         return None, why, ""
     res = host.connection.execute_command(
         f"sudo -n timeout 300 python3 {mtl_path}/tests/acceptance/compliance/"
-        f"upload_pcap.py --ip {ebu.ip} --user {ebu.user} --password-stdin "
+        f"upload_pcap.py --ip {ebu.ip} --user {ebu.user} "
         f"--pcap {pcap}",
         shell=True,
         stderr_to_stdout=True,
         expected_return_codes=None,
-        input_data=f"{ebu.password}\n",
+        input_data=f"{password}\n",
     )
     uuid = re.search(r">>>UUID: (\S+)", res.stdout or "")
     if not uuid:  # the last line of a traceback is its error

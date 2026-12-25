@@ -108,7 +108,7 @@ another layer.
 | `net.core.rmem_max` for the kernel socket datapath | Host | watchdog, `acceptance_setup.sh` |
 | NFS media at `/mnt/media` | Host | watchdog, `acceptance_setup.sh` |
 | SSH key and the login of the suite to the host itself | Host | watchdog, `acceptance_setup.sh` |
-| `/etc/mtl-ci/runner.env`, `/etc/mtl-ci/shadow-host` | Host | watchdog |
+| [Environment of the account](../../doc/development/ci_runner_setup.md#the-environment-of-the-account) | Host | watchdog |
 | TAI offset, PTP, EBU LIST server | Host | watchdog |
 | DSA or CBDMA enabled | Host | BIOS |
 | Stop the processes, bind the PFs on `vfio-pci` to their kernel driver, remove the VFs, CORE reset an ice card with a left rate limit or a bad PTM time, and release the CPUs that an earlier job left | Test cycle | `task cleanup` |
@@ -118,7 +118,7 @@ another layer.
 | Bind the DMA devices to `vfio-pci`, because the DPDK under test can change | Test cycle | `script/mtl_dma_setup.sh reset` |
 | Job environment: `PATH`, `PKG_CONFIG_PATH`, `GST_PLUGIN_PATH`, `KAHAWAI_CFG_PATH` | Test cycle | `ci:configure-host -- environment` |
 | Acceptance virtualenv cache, free disk space, generated test configuration | Test cycle | `ci:pytest-setup` steps of the test job |
-| Same tree, ICE check and DMA binding on the shadow host | Test cycle | `ci:configure-host -- shadow-*` |
+| Same tree, ICE check and DMA binding on the shadow host | Test cycle | `ci:configure-host -- shadow` |
 | Number of VFs on a PF, their bind to `vfio-pci`, and their 512-entry RSS LUT | Test | `gtest.sh` (`mtl_nicctl.sh create_tvf`), `Nicctl.create_vfs` (`mtl_nicctl.sh vf_rss_lut` for VFs they reuse) |
 | A PF on `vfio-pci` for a PF test, or on its kernel driver for a kernel socket test | Test | pytest fixtures, `script/mtl_nicctl.sh` |
 | Permissions of the test account: capabilities, sysfs files, `/dev/vfio` nodes | Host | watchdog, udev; the list is in `doc/development/ci_runner_setup.md`. A job and a test call no `sudo` |

@@ -1990,7 +1990,7 @@ The harnesses link `libmtl`, so the filter holds all of `lib/**` and `include/**
 ### Acceptance Tests (`tests/acceptance/`)
 E2E framework launching real MTL apps over SSH. Tests do NOT call MTL C API.
 
-Config: `topology_config.yaml` (hosts, PCI BDFs) + `test_config.yaml` (session_id, paths)
+Config: `topology_config.yaml` (hosts, PCI BDFs) + `test_config.yaml` (test time, paths). The addresses come from `MTL_TEST_IP_RANGE` and `MTL_TEST_MCAST_RANGE`
 
 Setup: `.github/scripts/setup_acceptance.sh` stage functions must run in the parent shell; `stage_ssh` exports `SSH_KEY` for `stage_configs`.
 

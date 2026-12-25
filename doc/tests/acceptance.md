@@ -114,13 +114,13 @@ Two YAML files in `configs/` describe a run. Each pytest command names them with
 | File | Tells | Holds |
 | --- | --- | --- |
 | `topology_config.yaml` | Which hardware the run uses | The hosts and their roles (`sut`, `client`), the NIC ports of each host (`pci_device` and `interface_index`), the SSH connections, and `extra_info` for each host (`mtl_path`, `media_path`) |
-| `test_config.yaml` | How the run behaves | `session_id`, `test_time`, `interface_type`, the RAM disks, `capture_cfg` (the capture and its NIC), `ebu_server` |
+| `test_config.yaml` | How the run behaves | `test_time`, `interface_type`, the RAM disks, `capture_cfg` (the capture and its NIC), `ebu_server` |
 
 - `configs/gen_config.py` makes the two files from command-line arguments. It changes each PCI address (BDF) to its vendor:device ID. The setup script runs it.
 - `configs/examples/` holds a minimal example of each file.
 - The framework reads only the two files that the options name.
 - The `test_config` fixture gives `test_config.yaml` to a test as a dictionary. A test reads it, and does not write to it.
-- `session_id` selects the addresses of the run (`192.168.<session_id>.x`, multicast `239.1.<session_id>.x`), so two runs can share one network.
+- `MTL_TEST_IP_RANGE` and `MTL_TEST_MCAST_RANGE` of the environment give the addresses of the run. Two runs on one network need different ranges.
 
 ## Test engine
 
@@ -182,7 +182,7 @@ So it takes only the command and the configuration of `RxTxApp`, and `records.py
 | `performance_monitoring.py` | The performance oracle: frame rate, frames, throughput and cores |
 | `csv_report.py` | The CSV report: `csv_add_test()`, `csv_write_report()`, `update_compliance_result()`, `get_compliance_result()`. A new report format goes here |
 | `stash.py` | The data of the current test: the result media and their cleanup, the result log, the issue, the result note |
-| `ip_pools.py` | The IP address pools that `session_id` selects |
+| `ip_pools.py` | The IP address pools, from `MTL_TEST_IP_RANGE` and `MTL_TEST_MCAST_RANGE` |
 | `dma.py` | DMA devices: detection, NUMA check, setup (DSA, CBDMA and the other DMA engines that DPDK supports) |
 | `rtcp_nack.py` | Crafted RTCP NACK datagrams for the TX retransmit path |
 | `perf_compare/` | Two builds side by side: [perf-compare](#perf-compare) |

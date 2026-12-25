@@ -58,7 +58,7 @@ mcp = FastMCP(
           (NFS media/localhost-root-SSH/venv/configs).
         • Re-run either phase alone: setup_acceptance_tests_base / setup_acceptance_tests_pytest.
         • EBU LIST pcap compliance checking (optional, ask the human first):
-          pass ebu_ip/ebu_user/ebu_password + capture_pci_device (a 2nd NIC
+          pass ebu_ip/ebu_user/ebu_password_file + capture_pci_device (a 2nd NIC
           PF) to setup_acceptance_tests_full / setup_acceptance_tests_pytest. Without
           these, test_config.yaml's `compliance` stays false and the
           `pcap_capture` fixture only skips (no capture, no EBU upload).
@@ -197,7 +197,7 @@ def setup_acceptance_tests_pytest(
     nfs_persist: bool = False,
     ebu_ip: str = "",
     ebu_user: str = "",
-    ebu_password: str = "",
+    ebu_password_file: str = "",
     capture_pci_device: str = "",
 ) -> str:
     """
@@ -229,16 +229,15 @@ def setup_acceptance_tests_pytest(
             `pcap_capture` fixture's teardown upload/verdict step). OPTIONAL
             — only pass this if the human explicitly asked for compliance/
             EBU checking; never assume or guess an EBU server, ask via
-            askQuestions. Requires ebu_user and ebu_password too.
+            askQuestions. Requires ebu_user and ebu_password_file too.
         ebu_user: EBU LIST server username. Required together with ebu_ip.
-        ebu_password: EBU LIST server password. Required together with
-            ebu_ip. Passed through the subprocess environment, never placed
-            on a command line, so it won't leak into `ps` output.
+        ebu_password_file: Path of a file with only the password of ebu_user.
+            Required together with ebu_ip.
         capture_pci_device: a SECOND NIC PF BDF, different from `pf_bdf`
             (e.g. '0000:15:00.1' when pf_bdf is '0000:15:00.0' — two ports
             of the same or a different card), used for netsniff-ng packet
             capture. Compliance checking needs this in addition to
-            ebu_ip/ebu_user/ebu_password — without a second PF there's no
+            ebu_ip/ebu_user/ebu_password_file — without a second PF there's no
             wire capture, and "compliance" in test_config.yaml stays false
             even with valid EBU credentials. Ask the human for this only
             when they want compliance checking; probe available PFs first
@@ -263,12 +262,9 @@ def setup_acceptance_tests_pytest(
     if ebu_ip:
         env["EBU_IP"] = ebu_ip
         env["EBU_USER"] = ebu_user
-        env["EBU_PASSWORD"] = ebu_password
+        env["EBU_PASSWORD_FILE"] = ebu_password_file
     if capture_pci_device:
         env["CAPTURE_PCI_DEVICE"] = capture_pci_device
-    # Pass secrets/inputs through the subprocess environment (not an inline
-    # "VAR=val bash script.sh" command string) so EBU_PASSWORD never appears
-    # in the executed command line / process listing.
     rc, out = _run_rc(
         "bash .github/scripts/setup_acceptance.sh",
         env=env,
@@ -291,7 +287,7 @@ def setup_acceptance_tests_full(
     test_time: int = 30,
     ebu_ip: str = "",
     ebu_user: str = "",
-    ebu_password: str = "",
+    ebu_password_file: str = "",
     capture_pci_device: str = "",
 ) -> str:
     """
@@ -320,11 +316,10 @@ def setup_acceptance_tests_full(
         ebu_ip: EBU LIST server IP for PCAP compliance analysis. OPTIONAL —
             only pass this if the human explicitly asked for compliance/EBU
             checking; never assume or guess a server, ask via askQuestions.
-            Requires ebu_user and ebu_password too.
+            Requires ebu_user and ebu_password_file too.
         ebu_user: EBU LIST server username. Required together with ebu_ip.
-        ebu_password: EBU LIST server password. Required together with
-            ebu_ip. Passed through the subprocess environment, never a
-            command line, so it won't leak into `ps` output.
+        ebu_password_file: Path of a file with only the password of ebu_user.
+            Required together with ebu_ip.
         capture_pci_device: a SECOND NIC PF BDF (different physical PF than
             pf_bdf) used for netsniff-ng packet capture. Compliance checking
             needs this in addition to the ebu_* args — without it,
@@ -349,7 +344,7 @@ def setup_acceptance_tests_full(
             test_time=test_time,
             ebu_ip=ebu_ip,
             ebu_user=ebu_user,
-            ebu_password=ebu_password,
+            ebu_password_file=ebu_password_file,
             capture_pci_device=capture_pci_device,
         )
     )

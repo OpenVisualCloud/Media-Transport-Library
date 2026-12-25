@@ -24,9 +24,7 @@ performance)
 	# Joined with '=': the value starts with '--', which pytest would otherwise
 	# read as an option of its own.
 	[[ -n ${SUT_APP_ARGS:-} ]] && args+=("--sut_app_args=$SUT_APP_ARGS")
-	# A long traceback prints the functions' arguments into a public log, and
-	# test_config, with the EBU LIST password, is one of them.
-	[[ ${COMPLIANCE:-} != true ]] || args+=(--perf_compliance --tb=short)
+	[[ ${COMPLIANCE:-} != true ]] || args+=(--perf_compliance)
 	;;
 perf-compare)
 	video=${VIDEO:-1080p59}
@@ -42,8 +40,7 @@ perf-compare)
 	# booleans: "true" or "false", or empty in a run without inputs
 	[[ ${SINGLE_CORE_RX:-} == true ]] && args+=(--perf_compare_single_core_rx)
 	[[ ${SINGLE_CORE_TX:-} == true ]] && args+=(--perf_compare_single_core_tx)
-	# --tb=short as for performance: test_config holds the EBU LIST password.
-	[[ ${COMPLIANCE:-} == true ]] && args+=(--perf_compare_compliance --tb=short)
+	[[ ${COMPLIANCE:-} == true ]] && args+=(--perf_compare_compliance)
 	;;
 nightly)
 	args=("./tests/single/${TEST_PATH:?TEST_PATH is required}" -m nightly)

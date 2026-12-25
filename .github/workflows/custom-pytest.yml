@@ -24,11 +24,6 @@ on:
         required: true
         type: string
         default: tests
-      shadow_host:
-        description: 'Path to shadow host credentials file (IP/USER) on the runner. Empty uses the runner default.'
-        required: false
-        type: string
-        default: ''
       enable_shadow_host:
         description: 'Enable shadow host sync'
         required: false
@@ -126,8 +121,10 @@ jobs:
         timeout-minutes: 10
         uses: ./.github/actions/validate-host
         with:
-          shadow_host: ${{ inputs.enable_shadow_host && (inputs.shadow_host || '/etc/mtl-ci/shadow-host') || '' }}
           build_outputs: ${{ toJSON(needs.build.outputs) }}
+      - name: Prepare the shadow host
+        if: inputs.enable_shadow_host
+        run: task ci:configure-host -- shadow
       - name: Set up the acceptance suite
         uses: ./.github/actions/pytest-setup
         with:

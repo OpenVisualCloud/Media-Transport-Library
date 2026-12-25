@@ -10,26 +10,8 @@ acceptance_dir="${root_dir}/tests/acceptance"
 # shellcheck source-path=SCRIPTDIR source=../../lib/mtl_acceptance_venv.sh disable=SC1091
 . "${root_dir}/.github/scripts/lib/mtl_acceptance_venv.sh"
 stamp="${acceptance_venv}/.mtl-requirements-sha256"
-runner_env=/etc/mtl-ci/runner.env
-
-load_runner_env() {
-	if [[ -r ${runner_env} ]]; then
-		echo "Loading runner configuration from ${runner_env}"
-		set -a
-		# shellcheck source=/dev/null
-		source "${runner_env}"
-		set +a
-		# EBU_PASSWORD comes from the runner, not from a GitHub secret, so GitHub does
-		# not mask it in the job log by itself.
-		[[ -z ${GITHUB_ACTIONS:-} || -z ${EBU_PASSWORD:-} ]] || echo "::add-mask::${EBU_PASSWORD}"
-	else
-		echo "No runner configuration at ${runner_env}, using defaults"
-	fi
-	user=${RUNNER_USERNAME:-$(id -un)}
-	home=$(getent passwd "${user}" | cut -d: -f6) || true
-	home=${home:-${HOME}}
-	key=${RUNNER_SSH_KEY:-${home}/.ssh/id_ed25519}
-}
+user=$(id -un)
+key=${HOME}/.ssh/id_ed25519
 
 # Prints "<pci_device> <interface_type>"; two-port cards list the device twice.
 resolve_nic() {
@@ -112,6 +94,12 @@ provision_venv() {
 	echo "Provisioned ${acceptance_venv}"
 }
 
+# The EBU LIST options of gen_config.py. The suite reads the password when it logs in.
+ebu_args() {
+	ebu=(--ebu_ip "${EBU_IP:?EBU_IP is required}" --ebu_user "${EBU_USER:?EBU_USER is required}"
+		--ebu_password_file "${EBU_PASSWORD_FILE:?EBU_PASSWORD_FILE is required}")
+}
+
 # The suite reaches even this host over SSH; paramiko misreports a bad key as a refused password.
 verify_self_login() {
 	local output
@@ -131,7 +119,6 @@ verify_self_login() {
 
 case "${1:-}" in
 connection)
-	load_runner_env
 	verify_self_login
 	;;
 ensure)
@@ -159,10 +146,6 @@ workspace)
 		exit 1
 	fi
 	;;
-session)
-	: "${RUNNER_NAME:?RUNNER_NAME is required}"
-	printf 'SESSION_ID=%s\n' "${RUNNER_NAME##*-}" >>"${GITHUB_ENV:?GITHUB_ENV is required}"
-	;;
 pci)
 	read -r pci_device interface_type < <(resolve_nic "${NIC:?NIC is required}")
 	# Kernel socket RX asks SO_RCVBUF for 4 MiB, capped by rmem_max (doc/experimental/kernel_socket.md).
@@ -173,16 +156,13 @@ pci)
 	printf 'PCI_DEVICE=%s\nINTERFACE_TYPE=%s\n' "${pci_device}" "${interface_type}" >>"${GITHUB_ENV:?GITHUB_ENV is required}"
 	;;
 pci-env)
-	load_runner_env
 	# A separate assignment so set -e stops on a card the host does not have.
-	pci_device=$(perf_card_ports "${PCI_DEVICE:-${PERF_PCI_DEVICE:-8086:12d2}}" "${PERF_PORTS:-2}")
+	pci_device=$(perf_card_ports "${PERF_PCI_DEVICE:?PERF_PCI_DEVICE is required}" "${PERF_PORTS:-2}")
 	printf 'PCI_DEVICE=%s\n' "${pci_device}" >>"${GITHUB_ENV:?GITHUB_ENV is required}"
 	;;
 config-single)
-	load_runner_env
 	args=(
-		--session_id "${SESSION_ID:?SESSION_ID is required}"
-		--mtl_path "${MTL_PATH:-${root_dir}}"
+		--mtl_path "${root_dir}"
 		--pci_device "${PCI_DEVICE:?PCI_DEVICE is required}"
 		--ip_address 127.0.0.1
 		--username "${user}"
@@ -194,26 +174,19 @@ config-single)
 	[[ -z ${INTERFACE_TYPE:-} ]] || args+=(--interface_type "${INTERFACE_TYPE}")
 	if [[ ${NO_CAPTURE:-0} == 1 ]]; then
 		args+=(--no_capture)
-	elif [[ -n ${EBU_IP:-} ]]; then
-		args+=(--ebu_ip "${EBU_IP}" --ebu_user "${EBU_USER:-}" --ebu_password "${EBU_PASSWORD:-}")
+	else
+		ebu_args
+		args+=("${ebu[@]}")
 	fi
 	cd "${acceptance_dir}/configs"
 	"${venv_python}" gen_config.py "${args[@]}"
 	;;
 config-perf)
-	load_runner_env
 	# The compliance pass uploads its own captures; --no_capture keeps pcap_capture off.
 	ebu=()
-	if [[ ${COMPLIANCE:-} == true ]]; then
-		# gen_config.py reads the password from the environment, which other users
-		# cannot read, unlike a command line.
-		: "${EBU_PASSWORD:?EBU_PASSWORD is required for the compliance pass}"
-		ebu=(--ebu_ip "${EBU_IP:?EBU_IP is required for the compliance pass}"
-			--ebu_user "${EBU_USER:?EBU_USER is required for the compliance pass}")
-	fi
+	[[ ${COMPLIANCE:-} != true ]] || ebu_args
 	cd "${acceptance_dir}/configs"
 	"${venv_python}" gen_config.py \
-		--session_id "${SESSION_ID:?SESSION_ID is required}" \
 		--mtl_path "${root_dir}" "${root_dir}" \
 		--pci_device "${PCI_DEVICE:?PCI_DEVICE is required}" "${PCI_DEVICE}" \
 		--ip_address "${SHADOW_IP:?SHADOW_IP is required}" "${SUT_IP:?SUT_IP is required}" \

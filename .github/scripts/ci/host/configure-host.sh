@@ -6,8 +6,6 @@ set -euo pipefail
 
 root_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)
 local_install="${root_dir}/.local_install"
-# The shadow host of the perf pair, reached as SHADOW_HOST_USER@SHADOW_HOST_IP.
-shadow_ssh_options=(-o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=30)
 
 case "$1" in
 dpdk-plugins)
@@ -58,20 +56,16 @@ stray-libraries)
 	fi
 	echo "stray libraries: none"
 	;;
-shadow-credentials)
-	# shellcheck disable=SC1090
-	. "$SHADOW_HOST_FILE"
-	printf 'ip=%s\nuser=%s\n' "${SHADOW_IP:-${IP:?}}" "${SHADOW_USER:-${USER:?}}" >>"$GITHUB_OUTPUT"
-	;;
-shadow-sync)
-	# The tree the SUT validated, and the scripts that validate and activate its
-	# ICE bundle, at the same path: the shadow runs exactly what the SUT runs.
+shadow)
+	# The tree the SUT validated, and the scripts that validate and prepare a host,
+	# at the same path: the shadow host runs exactly what the SUT runs.
 	# script/mtl_common.sh reads versions.env and patches/ice_drv for the ICE version
 	# check of validate-ice.sh.
-	remote="${SHADOW_HOST_USER}@${SHADOW_HOST_IP}"
+	remote="${SHADOW_USER:?SHADOW_USER is required}@${SHADOW_IP:?SHADOW_IP is required}"
+	ssh_options=(-o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=30)
 	# shellcheck disable=SC2029
-	ssh "${shadow_ssh_options[@]}" "$remote" "mkdir -p '${root_dir}'"
-	rsync -azR --delete -e "ssh ${shadow_ssh_options[*]}" \
+	ssh "${ssh_options[@]}" "$remote" "mkdir -p '${root_dir}'"
+	rsync -azR --delete -e "ssh ${ssh_options[*]}" \
 		"${root_dir}/./.local_install" \
 		"${root_dir}/./script" \
 		"${root_dir}/./patches/ice_drv" \
@@ -79,20 +73,9 @@ shadow-sync)
 		"${root_dir}/./.github/scripts/ci/cache" \
 		"${root_dir}/./.github/scripts/ci/host" \
 		"${root_dir}/./versions.env" "${remote}:${root_dir}/"
-	;;
-shadow-activate-ice)
-	# The check of the SUT, on the shadow, from the synced copy.
-	remote="${SHADOW_HOST_USER}@${SHADOW_HOST_IP}"
 	# shellcheck disable=SC2029
-	ssh "${shadow_ssh_options[@]}" "$remote" \
-		"bash '${root_dir}/.github/scripts/ci/host/activate-ice.sh'"
-	;;
-shadow-reset-dma)
-	# Prepare the synced shadow with the same command that prepared the SUT.
-	remote="${SHADOW_HOST_USER}@${SHADOW_HOST_IP}"
-	# shellcheck disable=SC2029
-	ssh "${shadow_ssh_options[@]}" "$remote" \
-		"bash '${root_dir}/script/mtl_dma_setup.sh' reset"
+	ssh "${ssh_options[@]}" "$remote" "cd '${root_dir}' &&
+		bash .github/scripts/ci/host/activate-ice.sh && bash script/mtl_dma_setup.sh reset"
 	;;
 *)
 	echo "unknown configure-host mode: $1" >&2

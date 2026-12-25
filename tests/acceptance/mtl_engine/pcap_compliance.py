@@ -18,6 +18,7 @@ the same surface.
 import logging
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Optional, Protocol
 
 import requests
@@ -493,7 +494,7 @@ class ComplianceSession:
         capturer = self._recorder
         ebu_ip = self.ebu_server.get("ebu_ip", None)
         ebu_login = self.ebu_server.get("user", None)
-        ebu_passwd = self.ebu_server.get("password", None)
+        ebu_passwd = Path(self.ebu_server["password_file"]).read_text().strip()
         ebu_proxy = self.ebu_server.get("proxy", None)
         proxy_cmd = f" --proxy {ebu_proxy}" if ebu_proxy else ""
         try:
@@ -504,7 +505,6 @@ class ComplianceSession:
                 "python3 ./tests/acceptance/compliance/upload_pcap.py"
                 f" --ip {ebu_ip}"
                 f" --user {ebu_login}"
-                " --password-stdin"
                 f" --pcap '{capturer.pcap_file}'{proxy_cmd}",
                 cwd=f"{str(self.mtl_path)}",
                 input_data=f"{ebu_passwd}\n",

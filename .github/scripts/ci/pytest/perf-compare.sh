@@ -15,7 +15,7 @@ ssh_options=(-o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTime
 
 companion() {
 	# shellcheck disable=SC2029
-	ssh "${ssh_options[@]}" "${SHADOW_HOST_USER:?SHADOW_HOST_USER is required}@${SHADOW_HOST_IP:?SHADOW_HOST_IP is required}" "$@"
+	ssh "${ssh_options[@]}" "${SHADOW_USER:?SHADOW_USER is required}@${SHADOW_IP:?SHADOW_IP is required}" "$@"
 }
 
 # The units, CAT groups and saved schemata of tests/acceptance/mtl_engine/perf_compare/.
@@ -193,17 +193,15 @@ sync)
 	}
 	companion "sudo rm -rf '${slots}' && mkdir -p '${slots}'"
 	rsync -az -e "ssh ${ssh_options[*]}" "${slots}/a" "${slots}/b" \
-		"${SHADOW_HOST_USER}@${SHADOW_HOST_IP}:${slots}/"
+		"${SHADOW_USER}@${SHADOW_IP}:${slots}/"
 	echo "PERF_COMPARE_SLOTS=${slots}/a,${slots}/b" >>"${GITHUB_ENV:?GITHUB_ENV is required}"
 	;;
 sweep) sweep ;;
 clean)
-	# The companion first, so a sweep that fails here does not skip it. Without the
-	# credentials the job failed before it reached the companion.
-	if [[ -n ${SHADOW_HOST_IP:-} && -n ${SHADOW_HOST_USER:-} ]]; then
-		companion "$(declare -f sweep); sweep; sudo rm -rf '${slots}'" ||
-			echo "::warning::Cleaning the companion failed" >&2
-	fi
+	# The companion first, so a sweep that fails here does not skip it. In a subshell,
+	# which a missing variable ends in place of this script.
+	(companion "$(declare -f sweep); sweep; sudo rm -rf '${slots}'") ||
+		echo "::warning::Cleaning the companion failed" >&2
 	sweep
 	sudo rm -rf "$slots"
 	;;

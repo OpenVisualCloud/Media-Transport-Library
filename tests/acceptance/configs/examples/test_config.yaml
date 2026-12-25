@@ -1,4 +1,3 @@
-session_id: 0
 mtl_path: path/to/Media-Transport-Library
 media_path: /mnt/media
 ramdisk:
@@ -24,6 +23,6 @@ capture_cfg:
 ebu_server:
   ebu_ip: ebu_ip
   user: user
-  password: password
+  password_file: path/to/file  # with only the password
   proxy: false
 interface_type: VF

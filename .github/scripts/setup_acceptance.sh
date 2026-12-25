@@ -35,11 +35,9 @@
 #                    OPTIONAL — only set this if the human explicitly asked
 #                    for compliance/EBU checking (agent must ASK, never
 #                    assume or guess an EBU server). Requires EBU_USER and
-#                    EBU_PASSWORD too; all three are required together.
+#                    EBU_PASSWORD_FILE too; all three are required together.
 #   EBU_USER         EBU LIST server username (paired with EBU_IP).
-#   EBU_PASSWORD     EBU LIST server password (paired with EBU_IP). Never
-#                    placed on a command line — read from the environment
-#                    only, so it doesn't leak into `ps` output.
+#   EBU_PASSWORD_FILE  file with only the password of EBU_USER.
 #   CAPTURE_PCI_DEVICE  dedicated NIC PF BDF (different physical PF/card than
 #                    PCI_DEVICE_BDF, e.g. 0000:15:00.1) used for netsniff-ng
 #                    packet capture. Passed to gen_config.py as its own
@@ -82,7 +80,7 @@ set -uo pipefail # NOTE: no -e; we manage errors per stage
 : "${CAPTURE_PCI_DEVICE:=}"
 : "${EBU_IP:=}"
 : "${EBU_USER:=}"
-: "${EBU_PASSWORD:=}"
+: "${EBU_PASSWORD_FILE:=}"
 : "${SSH_KEY:=}"
 : "${VERBOSE:=0}"
 : "${CHECK_ONLY:=0}"
@@ -540,9 +538,7 @@ stage_configs() {
 
 	local ebu_args=()
 	if [[ -n "$EBU_IP" ]]; then
-		# gen_config.py reads EBU_PASSWORD from the environment.
-		export EBU_PASSWORD
-		ebu_args=(--ebu_ip "$EBU_IP" --ebu_user "$EBU_USER")
+		ebu_args=(--ebu_ip "$EBU_IP" --ebu_user "$EBU_USER" --ebu_password_file "$EBU_PASSWORD_FILE")
 	fi
 
 	log "configs: gen_config.py PCI=$pci_device_arg CAPTURE_PCI=${CAPTURE_PCI_DEVICE:-<none>} KEY=$SSH_KEY TEST_TIME=$TEST_TIME$([[ -n "$EBU_IP" ]] && echo " EBU_IP=$EBU_IP")"
@@ -552,7 +548,7 @@ stage_configs() {
 	# needed here.
 	(cd tests/acceptance/configs &&
 		"../venv/bin/python3" gen_config.py \
-			--session_id 0 --mtl_path "$repo_root" \
+			--mtl_path "$repo_root" \
 			--pci_device "$pci_device_arg" --ip_address 127.0.0.1 \
 			--username root --key_path "$SSH_KEY" "${capture_args[@]}" \
 			--media_path /mnt/media --test_time "$TEST_TIME" "${ebu_args[@]}")

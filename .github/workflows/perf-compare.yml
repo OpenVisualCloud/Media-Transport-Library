@@ -242,34 +242,24 @@ jobs:
           fetch-depth: '0'
           persist-credentials: 'false'
       - name: Validate host and restore the workflow commit's build
-        id: validate
         uses: ./.github/actions/validate-host
         with:
-          shadow_host: '/etc/mtl-ci/runner.env'
           build_outputs: ${{ toJSON(needs.build.outputs) }}
+      - name: Prepare the companion
+        run: task ci:configure-host -- shadow
       - name: Build A and B
         run: task ci:perf-compare -- build
       - name: Copy both builds to the companion
-        env:
-          SHADOW_HOST_IP: ${{ steps.validate.outputs.shadow_host_ip }}
-          SHADOW_HOST_USER: ${{ steps.validate.outputs.shadow_host_user }}
         run: task ci:perf-compare -- sync
 
       - name: Ensure the acceptance virtualenv
         run: task ci:pytest-setup -- ensure
-      - name: Set session ID
-        env:
-          RUNNER_NAME: ${{ runner.name }}
-        run: task ci:pytest-setup -- session
       - name: Set PCI device
         env:
           # both ports of two cards for the modes that use NIC 1
           PERF_PORTS: ${{ (inputs.nics || 'single') == 'single' && '2' || '4' }}
         run: task ci:pytest-setup -- pci-env
       - name: Generate pytest configuration files
-        env:
-          SHADOW_IP: ${{ steps.validate.outputs.shadow_host_ip }}
-          SHADOW_USER: ${{ steps.validate.outputs.shadow_host_user }}
         run: task ci:pytest-setup -- config-perf
 
       # A missing clip fails the case (the media_file fixture).
@@ -279,9 +269,6 @@ jobs:
       # First: a cancelled job gives the always() steps 5 minutes.
       - name: Remove both builds and the cache partitions
         if: always()
-        env:
-          SHADOW_HOST_IP: ${{ steps.validate.outputs.shadow_host_ip }}
-          SHADOW_HOST_USER: ${{ steps.validate.outputs.shadow_host_user }}
         run: task ci:perf-compare -- clean
       - name: Summarize the comparison
         if: always() && steps.compare.outcome != 'skipped'

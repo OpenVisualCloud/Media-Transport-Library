@@ -6,10 +6,6 @@ description: >-
   artifact mtl-build.
 
 inputs:
-  shadow_host:
-    description: Path to a file defining IP and USER for the shadow host.
-    required: false
-    default: ''
   nic:
     description: >-
       NIC label of the runner this job landed on, i.e. runs-on. It decides
@@ -27,14 +23,6 @@ inputs:
       the check.
     required: false
     default: ''
-
-outputs:
-  shadow_host_ip:
-    description: IP address of the shadow host
-    value: ${{ steps.shadow-creds.outputs.ip }}
-  shadow_host_user:
-    description: Username for the shadow host
-    value: ${{ steps.shadow-creds.outputs.user }}
 
 runs:
   using: composite
@@ -126,29 +114,3 @@ runs:
     - name: Configure dependency environment
       shell: bash
       run: task ci:configure-host -- environment
-
-    - name: Read shadow host credentials
-      id: shadow-creds
-      if: inputs.shadow_host != ''
-      shell: bash
-      env:
-        SHADOW_HOST_FILE: ${{ inputs.shadow_host }}
-      run: task ci:configure-host -- shadow-credentials
-
-    - name: Sync caches to shadow host
-      if: steps.shadow-creds.outputs.ip != ''
-      shell: bash
-      env:
-        SHADOW_HOST_IP: ${{ steps.shadow-creds.outputs.ip }}
-        SHADOW_HOST_USER: ${{ steps.shadow-creds.outputs.user }}
-      run: task ci:configure-host -- shadow-sync
-
-    - name: Check ICE and set up DMA on the shadow host
-      if: steps.shadow-creds.outputs.ip != '' && steps.ice.outputs.required == 'true'
-      shell: bash
-      env:
-        SHADOW_HOST_IP: ${{ steps.shadow-creds.outputs.ip }}
-        SHADOW_HOST_USER: ${{ steps.shadow-creds.outputs.user }}
-      run: |
-        task ci:configure-host -- shadow-activate-ice
-        task ci:configure-host -- shadow-reset-dma

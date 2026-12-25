@@ -3,7 +3,6 @@
 # Copyright(c) 2026 Intel Corporation
 
 import argparse
-import os
 import subprocess  # nosec B404 # runs lspci via an argv list, no shell
 
 import yaml
@@ -34,12 +33,11 @@ def _bdf_to_vendor_device(pci_id: str) -> str:
 
 
 def gen_test_config(
-    session_id: int,
     mtl_path: str,
     pci_device: str,
     ebu_ip: str = None,
     ebu_user: str = None,
-    ebu_password: str = None,
+    ebu_password_file: str = None,
     media_path: str = "/mnt/media",
     test_time: int = 60,
     no_capture: bool = False,
@@ -50,7 +48,6 @@ def gen_test_config(
     pci_devices = [dev.strip() for dev in pci_device.split(",") if dev.strip()]
 
     test_config = {
-        "session_id": session_id,
         "mtl_path": mtl_path,
         "media_path": media_path,
         "test_time": test_time,
@@ -72,7 +69,7 @@ def gen_test_config(
     if interface_type:
         test_config["interface_type"] = interface_type
 
-    has_ebu = all([ebu_ip, ebu_user, ebu_password])
+    has_ebu = all([ebu_ip, ebu_user, ebu_password_file])
     # capture_pci_device is the preferred, unambiguous way to designate the
     # sniff NIC: it is a dedicated BDF, separate from --pci_device's DUT PF
     # list, so --pci_device can hold 1+ DUT PF candidates (e.g. two PFs on a
@@ -104,7 +101,7 @@ def gen_test_config(
         test_config["ebu_server"] = {
             "ebu_ip": ebu_ip,
             "user": ebu_user,
-            "password": ebu_password,
+            "password_file": ebu_password_file,
             "proxy": False,
         }
 
@@ -213,13 +210,6 @@ def main() -> None:
         description="Generate test and topology configs for the test framework."
     )
     parser.add_argument(
-        "--session_id",
-        type=int,
-        choices=range(0, 256),
-        required=True,
-        help="session ID (0-255)",
-    )
-    parser.add_argument(
         "--mtl_path",
         type=str,
         nargs="+",
@@ -252,9 +242,11 @@ def main() -> None:
     # Optional EBU args
     parser.add_argument("--ebu_ip", type=str, default=None)
     parser.add_argument("--ebu_user", type=str, default=None)
-    # The environment keeps the password off the command line, where ps shows it.
     parser.add_argument(
-        "--ebu_password", type=str, default=os.environ.get("EBU_PASSWORD")
+        "--ebu_password_file",
+        type=str,
+        default=None,
+        help="File with only the password of --ebu_user",
     )
     # Optional test settings
     parser.add_argument("--test_time", type=int, default=60)
@@ -311,12 +303,11 @@ def main() -> None:
         parser.error("at least one of --password or --key_path is required")
 
     test_config_yaml = gen_test_config(
-        session_id=args.session_id,
         mtl_path=mtl_paths[-1],
         pci_device=pci_devices[-1],
         ebu_ip=args.ebu_ip,
         ebu_user=args.ebu_user,
-        ebu_password=args.ebu_password,
+        ebu_password_file=args.ebu_password_file,
         media_path=args.media_path,
         test_time=args.test_time,
         no_capture=args.no_capture,

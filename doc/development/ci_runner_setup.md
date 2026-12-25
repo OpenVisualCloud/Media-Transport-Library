@@ -11,7 +11,7 @@ The full table is in
 
 | Layer | When | Who does it | Examples |
 | --- | --- | --- | --- |
-| Host | Once, and again after each boot | Not CI: the fleet watchdog, or a person with `mtl_install.sh` and `acceptance_setup.sh` | packages, kernel command-line, hugepages, CPU governor, `vfio` access, `net.core.rmem_max`, `/mnt/media`, SSH self-login, `/etc/mtl-ci/runner.env` |
+| Host | Once, and again after each boot | Not CI: the fleet watchdog, or a person with `mtl_install.sh` and `acceptance_setup.sh` | packages, kernel command-line, hugepages, CPU governor, `vfio` access, `net.core.rmem_max`, `/mnt/media`, SSH self-login, [the environment](#the-environment-of-the-account) of the account |
 | Test cycle | Start of each CI job | the `validate-host` action and the `ci:pytest-setup` steps | stop stale processes, restore the builds, check the loaded ICE driver, bind the DMA devices, the acceptance virtualenv |
 | Test | One test or suite, undone after it | `gtest.sh`, the pytest fixtures | VFs on a PF, PF driver, C-states, NoCtx CPU isolation |
 
@@ -30,18 +30,29 @@ takes an `flock`. It lives outside the workspace (`~/.cache/mtl-ci`, or
 `tests/acceptance/venv` that `setup_acceptance.sh` writes is used when it is
 present.
 
-## Host configuration instead of repository secrets
+## The environment of the account
 
-Lab facts live on the runner, in `/etc/mtl-ci/runner.env`, not in GitHub
-secrets.
+The host gives these variables to the runner service and to a login shell of the account.
+The jobs read them from the environment and read no file of the host. A job stops with
+the name of a variable that it needs and does not have.
 
-The shadow/SUT host pair used by `performance.yml` and the optional shadow sync
-in `custom-pytest.yml` reads `/etc/mtl-ci/shadow-host`, a file defining `IP` and
-`USER`.
+| Variable | Value | Needed for |
+| --- | --- | --- |
+| `MTL_TEST_IP_RANGE` | `192.168.11.0/25`: 128 addresses that no other account uses | the sender, the receiver and each unicast destination |
+| `MTL_TEST_MCAST_RANGE` | `239.1.11.0/25`: 128 multicast groups that no other account uses. Their low 23 bits must also be unique, because the multicast MAC holds only these | each multicast destination |
+| `MTL_LCORE_ARGUMENT` | a CPU list | a host with isolated CPUs |
+| `EBU_IP`, `EBU_USER` | the address and the account of the [analyser](#the-ebu-list-compliance-analyser) | a job that captures |
+| `EBU_PASSWORD_FILE` | the path of a file with only the password, mode 0600 | a job that captures |
+| `PERF_PCI_DEVICE` | the first port of the card, or its `vendor:device` | `performance.yml`, `perf-compare.yml` |
+| `SUT_IP`, `SHADOW_IP`, `SHADOW_USER` | the address of this host, and the address and the account of the other one | a job on a pair of hosts |
 
-The validate-host action syncs the SUT's `.local_install`, `script/`, `tests/`
-and its cache and host scripts to the shadow, at the same path, and then runs
-the SUT's ICE check and DMA setup there. `SHADOW_USER` needs the permissions of
+The password is in a file, because each step of a job can print its environment. Only the
+code that logs in to the analyser reads the file.
+
+`task ci:configure-host -- shadow` syncs the SUT's `.local_install`, `script/`, `tests/`
+and its cache and host scripts to the shadow host, at the same path, and then runs
+the SUT's ICE check and DMA setup there. `performance.yml` and `perf-compare.yml` run it,
+and `custom-pytest.yml` with `enable_shadow_host`. `SHADOW_USER` needs the permissions of
 [the account that runs the tests](#the-account-that-runs-the-tests). The VFs need no kernel module: DPDK's iavf driver is part of the
 synced `.local_install`.
 
@@ -193,7 +204,7 @@ to a different port.
 #### The ST 2022-7 leg needs both ports cabled too
 
 The performance rig carries no NIC label, so `performance.yml` resolves its card
-from `PERF_PCI_DEVICE` in the lab file (`task ci:pytest-setup -- pci-env`) rather
+from `PERF_PCI_DEVICE` (`task ci:pytest-setup -- pci-env`) rather
 than from a label. One entry there is enough: the step asks `lspci` how many
 ports the named card has and declares two of them, because a redundant session
 needs a second interface to put its second leg on and `gen_config.py` numbers
@@ -304,23 +315,8 @@ analyser therefore produces no verdict, and says so late, inside a test.
 
 `task ci:ebu-list -- verify` checks it up front: that `netsniff-ng` is installed
 and that a capture starts on the second port of `PCI_DEVICE`, and that the instance in
-`EBU_IP` returns a token for `EBU_USER`/`EBU_PASSWORD`. Like every other CI-facing check it installs
+`EBU_IP` returns a token for `EBU_USER`. Like every other CI-facing check it installs
 nothing and fails with one line that names what is missing.
-
-It separates absence from misconfiguration, because only one of the two is the
-leg's problem. With `EBU_IP` unset there is nothing to configure wrongly:
-`pytest-setup.sh` leaves the `ebu_server` block out of the generated
-configuration and the suite runs without a compliance verdict, still
-transmitting, receiving and comparing every frame. The check says so on the run's
-summary and lets the leg proceed — a check added to stop a late failure inside a
-test must not become an earlier failure of its own. With `EBU_IP` set but the
-credentials missing, or the instance not answering, the analyser would reject
-every upload minutes into the run, and that fails the leg.
-
-Set `MTL_CI_REQUIRE_COMPLIANCE=1` in `runner.env` on a host whose analyser is
-deployed. Absence then fails the leg on that host, so a stack that stops
-answering is a red leg rather than a run that silently stopped judging
-compliance.
 
 EBU LIST is a Docker Compose stack. On the fleet, the watchdog writes and starts
 the stack on a host with `EBU_LIST_ROLE=server`. The stack publishes port 80
@@ -382,7 +378,7 @@ sudo netsniff-ng --silent --in "${IFACE}" --out /tmp/replay.pcap -T 0xa1b23c4d \
   --num 10001 'udp and dst 239.0.0.1' &
 sudo tcpreplay --preload-pcap --intf1="${IFACE}" /tmp/st2110.pcap
 python3 tests/acceptance/compliance/upload_pcap.py --ip "${EBU_IP}" \
-  --user "${EBU_USER}" --password "${EBU_PASSWORD}" --pcap /tmp/replay.pcap
+  --user "${EBU_USER}" --pcap /tmp/replay.pcap <"${EBU_PASSWORD_FILE}"
 ```
 
 A working chain reports `video_streams: 1` and a `media_specific` block carrying
@@ -527,8 +523,7 @@ Three prerequisites are easy to miss:
   700 and the file at 600 — sshd's `StrictModes` ignores a key that anyone else
   in the group could have written). Not `ssh-copy-id`: it authenticates before
   it copies, and a fleet host that offers publickey only cannot let it in to do
-  the work, which is the very failure being fixed. A host that keeps
-  its key elsewhere sets `RUNNER_SSH_KEY`. Worth checking deliberately, because
+  the work, which is the very failure being fixed. Worth checking deliberately, because
   the failure names the wrong thing: paramiko is handed the key *and* the empty
   password `gen_config.py` always writes, and it tries the password last, so a key
   it cannot use is reported two minutes in as

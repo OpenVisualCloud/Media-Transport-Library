@@ -7,7 +7,8 @@ from compliance_client import PcapComplianceClient
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Upload a PCAP file to the EBU LIST server."
+        description="Upload a PCAP file to the EBU LIST server. The password is the"
+        " first line of standard input."
     )
     parser.add_argument(
         "--pcap",
@@ -28,29 +29,12 @@ def parse_args():
         help="Username for EBU LIST service.",
     )
     parser.add_argument(
-        "--password",
-        type=str,
-        required=False,
-        help="Password for EBU LIST service. Prefer --password-stdin: an argument"
-        " is visible in /proc and in whatever log recorded the command line.",
-    )
-    parser.add_argument(
-        "--password-stdin",
-        action="store_true",
-        help="Read the password from the first line of standard input.",
-    )
-    parser.add_argument(
         "--proxy",
         type=str,
         required=False,
         help="Proxy for uploading to EBU LIST service.",
     )
-    args = parser.parse_args()
-    if args.password_stdin:
-        args.password = sys.stdin.readline().rstrip("\n")
-    if not args.password:
-        parser.error("a password is required: pass --password-stdin or --password")
-    return args
+    return parser.parse_args()
 
 
 def upload_pcap(file_path, ip, login, password, proxies):
@@ -76,6 +60,8 @@ if __name__ == "__main__":
     proxies = None
     if args.proxy is not None:
         proxies = {"http": args.proxy, "https": args.proxy, "ftp": args.proxy}
-    uuid = upload_pcap(args.pcap, args.ip, args.user, args.password, proxies)
+    uuid = upload_pcap(
+        args.pcap, args.ip, args.user, sys.stdin.readline().rstrip("\n"), proxies
+    )
     # Print extractable UUID
     print(f">>>UUID: {uuid}")

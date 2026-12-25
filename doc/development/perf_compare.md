@@ -588,9 +588,9 @@ instance's unit and build, such as `mtl-perf-rx0 (main 1a2b3c4d5)`.
 | --- | --- | --- |
 | `perf-compare refused the inputs:` (refs job) | Inputs that cannot run (§2.4), a ref that does not resolve, or a bad number | Fix what it lists |
 | `N x <video> take more than a 100G port carries ...` (refs job) | More st20p sessions than a port carries (§2.5) | Fewer `sessions`, or `nics` `whole` |
-| `This host or the companion has no bpftrace, or the companion is unreachable` (sync) | No bpftrace, or no SSH to the companion | Install bpftrace; check `runner.env` |
+| `This host or the companion has no bpftrace, or the companion is unreachable` (sync) | No bpftrace, or no SSH to the companion | Install bpftrace; check `SHADOW_IP` and `SHADOW_USER` |
 | `one perf-compare case per run: select it with -k` | `-k` selected more than one case | Select one video |
-| `--perf_compare_compliance needs ebu_server in test_config` | No LIST account | `ebu_server` in `test_config.yaml`; in CI, `runner.env` ([EBU LIST](ci_runner_setup.md#the-ebu-list-compliance-analyser)) |
+| `--perf_compare_compliance needs ebu_server in test_config` | No LIST account | `ebu_server` in `test_config.yaml`; in CI, the `EBU_*` variables ([EBU LIST](ci_runner_setup.md#the-ebu-list-compliance-analyser)) |
 | `--tasklet_time`, `--dma_dev`, `--dma_auto` or `--lcores would ...`, `--<option> would give a single core instance more schedulers` | An option in `args` that the case sets or refuses | Remove it |
 | `--perf_compare_codec jpegxs takes ...`, `... runs 1080p` | An input that JPEG XS cannot run with (§4.7) | Fix what it names |
 | `<host> needs a VF on each of two PFs` | No VF on one of NIC 0's ports | The PCI devices of the topology |
