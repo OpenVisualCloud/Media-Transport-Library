@@ -10,8 +10,9 @@
 #include "../../integration_tests/harness/lcore_isolation.hpp"
 
 #include <gtest/gtest.h>
-#include <stdlib.h>
 #include <unistd.h>
+
+#include <cstdlib>
 
 namespace {
 
