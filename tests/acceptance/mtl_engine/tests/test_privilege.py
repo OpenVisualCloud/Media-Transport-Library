@@ -4,12 +4,14 @@
 
 import os
 import subprocess  # nosec B404 # runs the commands of the engine with stub programs
+from pathlib import Path
 
 import pytest
 from common.collect_platform_info import _collect_sw_configuration
 from common.mtl_manager.mtlManager import MtlManager
 from common.nicctl import Nicctl
-from mtl_engine.execute import kill_stale_processes, pkill_cmd, sudo_unless
+from mtl_engine.execute import kill_stale_processes
+from mtl_engine.root_steps import pkill_cmd, root_unless
 
 
 class _ShellHost:
@@ -69,9 +71,9 @@ def test_kill_stale_processes_signals_each_name_with_no_sudo(tmp_path):
 
 def test_sudo_only_when_the_account_lacks_the_right(tmp_path):
     host = _ShellHost(tmp_path)
-    assert sudo_unless(host, f"-w {tmp_path}") == ""
+    assert root_unless(host, f"-w {tmp_path}", "phc2sys -m") == "phc2sys -m"
     if os.geteuid():  # root needs no sudo for anything
-        assert sudo_unless(host, "-w /nonexistent") == "sudo "
+        assert root_unless(host, "-w /nonexistent", "phc2sys") == "sudo phc2sys"
 
 
 @pytest.mark.parametrize("prefix", ["", "sudo "])
@@ -79,7 +81,8 @@ def test_mtl_manager_starts_with_the_prefix_of_the_account(
     tmp_path, monkeypatch, prefix
 ):
     monkeypatch.setattr(
-        "common.mtl_manager.mtlManager.sudo_unless", lambda host, test: prefix
+        "common.mtl_manager.mtlManager.root_unless",
+        lambda host, test, command: prefix + command,
     )
     host = _ShellHost(tmp_path)
     assert MtlManager(host, mtl_path="/mtl").start()
@@ -106,3 +109,32 @@ def test_bios_version_needs_no_sudo(tmp_path):
     host = _ShellHost(tmp_path)
     _collect_sw_configuration(host)
     assert "sudo" not in host.log.read_text()
+
+
+# The files of the performance tests, which run as root on their own hosts.
+_PERF = (
+    "mtl_engine/perf_compare/",
+    "mtl_engine/wire_compliance.py",
+    "mtl_engine/RxTxApp.py",
+)
+
+
+def test_only_root_steps_names_sudo():
+    suite = Path(__file__).parents[2]
+    files = [
+        *suite.glob("conftest.py"),
+        *(
+            f
+            for d in ("common", "create_pcap_file", "mtl_engine", "tests/single")
+            for f in (suite / d).rglob("*.py")
+        ),
+    ]
+    assert len(files) > 100
+    assert [
+        name
+        for name in (str(f.relative_to(suite)) for f in files)
+        if not name.startswith(
+            (*_PERF, "mtl_engine/tests/", "mtl_engine/root_steps.py")
+        )
+        and "sudo" in (suite / name).read_text()
+    ] == []

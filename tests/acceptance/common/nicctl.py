@@ -9,6 +9,7 @@ import pytest
 from mfd_connect.exceptions import RemoteProcessTimeoutExpired
 from mfd_network_adapter import NetworkInterface
 from mtl_engine.dma import DSA_DEVICE_ID, setup_host_dma
+from mtl_engine.root_steps import as_root
 
 logger = logging.getLogger(__name__)
 
@@ -91,7 +92,7 @@ class Nicctl:
             # with "fail to find free tx queue".
             try:
                 res = self.connection.execute_command(
-                    f"sudo {self.nicctl} vf_rss_lut {pci_id}",
+                    as_root(f"{self.nicctl} vf_rss_lut {pci_id}"),
                     shell=True,
                     timeout=_NICCTL_TIMEOUT,
                     expected_return_codes=None,
@@ -108,7 +109,7 @@ class Nicctl:
             return existing
         cmd = "create_tvf" if trusted else "create_vf"
         self.connection.execute_command(
-            f"sudo {self.nicctl} {cmd} {pci_id} {num_of_vfs}",
+            as_root(f"{self.nicctl} {cmd} {pci_id} {num_of_vfs}"),
             shell=True,
             timeout=_NICCTL_LONG_TIMEOUT,
         )
@@ -156,7 +157,8 @@ class Nicctl:
         nodes = " ".join(f"{VFIO_DIR}/{group}" for group in sorted(groups))
         res = self.connection.execute_command(
             f"for node in {nodes}; do [ -r $node ] && [ -w $node ] || "
-            f"{{ sudo chown {self._test_user} $node && sudo chmod 0600 $node; }} "
+            f"{{ {as_root(f'chown {self._test_user} $node')} && "
+            f"{as_root('chmod 0600 $node')}; }} "
             "|| exit 1; done",
             shell=True,
             timeout=_NICCTL_TIMEOUT,
@@ -213,7 +215,7 @@ class Nicctl:
         self._wait_vfio_idle(pci_id, timeout_s=_VFIO_IDLE_TIMEOUT)
         try:
             self.connection.execute_command(
-                f"sudo {self.nicctl} disable_vf {pci_id}",
+                as_root(f"{self.nicctl} disable_vf {pci_id}"),
                 shell=True,
                 timeout=_NICCTL_TIMEOUT,
             )
@@ -226,7 +228,7 @@ class Nicctl:
             self._force_pci_reset(pci_id)
         except Exception as e:
             # Name the failure before it propagates -- it otherwise surfaces as
-            # a bare non-zero exit from a sudo command with no hint of which
+            # a bare non-zero exit from a root command with no hint of which
             # stage failed or why the escape hatch was not taken.
             logger.warning(
                 "disable_vf %s failed (%s: %s); NOT attempting PCI "
@@ -256,7 +258,7 @@ class Nicctl:
         if self.vfio_list(pci_id):
             self.disable_vf(pci_id)
         self.connection.execute_command(
-            f"sudo {self.nicctl} bind_pmd {pci_id}",
+            as_root(f"{self.nicctl} bind_pmd {pci_id}"),
             shell=True,
             timeout=_NICCTL_TIMEOUT,
         )
@@ -270,7 +272,7 @@ class Nicctl:
         self._wait_vfio_idle(pci_id, timeout_s=_VFIO_IDLE_TIMEOUT)
         try:
             self.connection.execute_command(
-                f"sudo {self.nicctl} bind_kernel {pci_id}",
+                as_root(f"{self.nicctl} bind_kernel {pci_id}"),
                 shell=True,
                 timeout=_NICCTL_TIMEOUT,
             )
@@ -345,9 +347,9 @@ class Nicctl:
         """Last-resort: PCI remove + rescan. Does not wait on refcounts."""
         try:
             res = self.connection.execute_command(
-                f"echo 1 | sudo tee /sys/bus/pci/devices/{pci_id}/remove "
+                f"echo 1 | {as_root('tee')} /sys/bus/pci/devices/{pci_id}/remove "
                 f">/dev/null 2>&1; rc=$?; sleep 1; "
-                "echo 1 | sudo tee /sys/bus/pci/rescan >/dev/null 2>&1; exit $rc",
+                f"echo 1 | {as_root('tee')} /sys/bus/pci/rescan >/dev/null 2>&1; exit $rc",
                 shell=True,
                 timeout=15,
                 expected_return_codes=None,
@@ -728,7 +730,8 @@ class InterfaceSetup:
         for connection, interface_name, ip_address in self.ip_cleanups:
             try:
                 connection.execute_command(
-                    f"sudo ip addr del {ip_address} dev {interface_name}", shell=True
+                    as_root(f"ip addr del {ip_address} dev {interface_name}"),
+                    shell=True,
                 )
             except Exception:
                 pass
@@ -814,8 +817,10 @@ def _flr_rebind_vf(host, vf: str, host_name: str) -> bool:
     devbind = _get_dpdk_devbind_path(host)
     # Unbind
     host.connection.execute_command(
-        f"sudo sh -c \"echo '{vf}' > /sys/bus/pci/devices/{vf}/driver/unbind\" "
-        f"2>/dev/null || true",
+        as_root(
+            f"sh -c \"echo '{vf}' > /sys/bus/pci/devices/{vf}/driver/unbind\" "
+            "2>/dev/null || true"
+        ),
         shell=True,
         timeout=15,
     )
@@ -823,8 +828,9 @@ def _flr_rebind_vf(host, vf: str, host_name: str) -> bool:
 
     # Function Level Reset — clears PF queue state
     host.connection.execute_command(
-        f'sudo sh -c "echo 1 > /sys/bus/pci/devices/{vf}/reset" '
-        f"2>/dev/null || true",
+        as_root(
+            f'sh -c "echo 1 > /sys/bus/pci/devices/{vf}/reset" 2>/dev/null || true'
+        ),
         shell=True,
         timeout=15,
     )
@@ -832,7 +838,7 @@ def _flr_rebind_vf(host, vf: str, host_name: str) -> bool:
 
     # Rebind to vfio-pci
     host.connection.execute_command(
-        f"sudo {devbind} -b vfio-pci {vf}",
+        as_root(f"{devbind} -b vfio-pci {vf}"),
         shell=True,
         timeout=30,
     )

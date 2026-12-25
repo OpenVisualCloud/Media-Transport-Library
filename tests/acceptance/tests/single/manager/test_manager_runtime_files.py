@@ -21,7 +21,7 @@ import threading
 import pytest
 from conftest import get_host_mtl_path
 from mtl_engine.const import MTL_MANAGER_EXE
-from mtl_engine.execute import has_root
+from mtl_engine.root_steps import as_root, has_root
 
 logger = logging.getLogger(__name__)
 
@@ -36,16 +36,18 @@ TIMEOUT = 10  # seconds; starting and stopping each take well under one
 def stop_manager(dut, process, sig):
     """Send ``sig`` to the manager and return its exit status.
 
-    The SSH user may not own the root sudo, so the kill runs under sudo too.
-    sudo relays the signal to the manager.
+    The SSH user may not own the root process, so the kill runs as root too.
+    The process relays the signal to the manager.
     """
-    dut.connection.execute_command(f"sudo kill -{int(sig)} {process.pid}", shell=True)
+    dut.connection.execute_command(
+        as_root(f"kill -{int(sig)} {process.pid}"), shell=True
+    )
     return process.wait(timeout=TIMEOUT)
 
 
 def socket_exists(dut):
     result = dut.connection.execute_command(
-        f"sudo test -e {SOCKET}", shell=True, expected_return_codes=None
+        as_root(f"test -e {SOCKET}"), shell=True, expected_return_codes=None
     )
     return result.return_code == 0
 
@@ -57,7 +59,7 @@ def dut(hosts, mtl_manager):
     if not has_root(host):
         pytest.skip(
             "needs root to make the runtime dir and to connect as another user, "
-            f"and sudo gives none on {host.name}"
+            f"and the account gets none on {host.name}"
         )
     # The service starts again at the session end, not while this module runs.
     mtl_manager[host.name].stop(restore_service=False)
@@ -83,15 +85,15 @@ def manager(request, dut, mtl_path):
     dir made before it starts, or None to let the manager create it."""
     exe = os.path.join(get_host_mtl_path(dut, default=mtl_path), MTL_MANAGER_EXE)
     umask, dir_mode = getattr(request, "param", ("022", None))
-    dut.connection.execute_command(f"sudo rm -rf {RUN_DIR}", shell=True)
+    dut.connection.execute_command(as_root(f"rm -rf {RUN_DIR}"), shell=True)
     if dir_mode:
         dut.connection.execute_command(
-            f"sudo mkdir -m {dir_mode} {RUN_DIR}", shell=True
+            as_root(f"mkdir -m {dir_mode} {RUN_DIR}"), shell=True
         )
-    # sudo applies its own umask, so set it inside. exec, so that the signal
-    # sudo relays reaches the manager and not the shell.
+    # as_root applies its own umask, so set it inside. exec, so that the signal
+    # that it relays reaches the manager and not the shell.
     process = dut.connection.start_process(
-        f"sudo sh -c 'umask {umask} && exec {exe}'", stderr_to_stdout=True
+        as_root(f"sh -c 'umask {umask} && exec {exe}'"), stderr_to_stdout=True
     )
     ready = threading.Event()
 
@@ -111,7 +113,7 @@ def manager(request, dut, mtl_path):
         # Whatever failed, leave no manager behind. The session one is stopped,
         # so any MtlManager is this one.
         dut.connection.execute_command(
-            "sudo pkill -KILL -x MtlManager", shell=True, expected_return_codes=None
+            as_root("pkill -KILL -x MtlManager"), shell=True, expected_return_codes=None
         )
 
 
@@ -128,16 +130,18 @@ def test_manager_runtime_files_modes(dut, manager):
     077 removes every bit the clients need.
     """
     modes = dut.connection.execute_command(
-        f"sudo stat -c '%a %F' {RUN_DIR} {SOCKET}",
+        as_root(f"stat -c '%a %F' {RUN_DIR} {SOCKET}"),
         shell=True,
         expected_return_codes=None,
     )
     assert modes.stdout.splitlines() == ["755 directory", "666 socket"], modes.stderr
 
-    # setpriv, as sudo -u would need a sudoers rule for another run-as user.
+    # setpriv: root is the one account that each host lets the tests change to.
     connect = dut.connection.execute_command(
-        "sudo setpriv --reuid=65534 --regid=65534 --clear-groups python3 -c "
-        f"\"import socket; socket.socket(socket.AF_UNIX).connect('{SOCKET}')\"",
+        as_root(
+            "setpriv --reuid=65534 --regid=65534 --clear-groups python3 -c "
+            f"\"import socket; socket.socket(socket.AF_UNIX).connect('{SOCKET}')\""
+        ),
         shell=True,
         stderr_to_stdout=True,
         expected_return_codes=None,
@@ -150,13 +154,15 @@ def test_existing_dir_others_cannot_remove_socket(dut, manager):
     """A dir every user can write loses write for others and keeps the rest of
     its mode, so no other user can replace the socket."""
     mode = dut.connection.execute_command(
-        f"sudo stat -c %a {RUN_DIR}", shell=True, expected_return_codes=None
+        as_root(f"stat -c %a {RUN_DIR}"), shell=True, expected_return_codes=None
     )
     assert mode.stdout.strip() == "775", mode.stderr
     assert socket_exists(dut), f"no {SOCKET} to remove"
     removed = dut.connection.execute_command(
-        "sudo setpriv --reuid=65534 --regid=65534 --clear-groups "
-        f"env LC_ALL=C rm -f {SOCKET}",
+        as_root(
+            "setpriv --reuid=65534 --regid=65534 --clear-groups "
+            f"env LC_ALL=C rm -f {SOCKET}"
+        ),
         shell=True,
         stderr_to_stdout=True,
         expected_return_codes=None,

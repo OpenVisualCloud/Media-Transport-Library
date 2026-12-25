@@ -13,6 +13,7 @@ from mfd_connect.exceptions import (
     RemoteProcessTimeoutExpired,
     SSHRemoteProcessEndException,
 )
+from mtl_engine.root_steps import as_root
 
 logger = logging.getLogger(__name__)
 STARTUP_WAIT = 2  # Default wait time after starting the process
@@ -223,13 +224,11 @@ class NetsniffRecorder:
                 # former and "Creation of PF socket failed" for the latter, and
                 # then exits 0 -- so a capture over an SSH session running as an
                 # ordinary lab user recorded nothing while looking like it had
-                # worked. sudo is how the framework's other privileged steps run
-                # (see _enable_promisc below), and it is the only option here:
+                # worked. Root is the only option here:
                 # file capabilities are not enough, because netsniff-ng also asks
                 # for a realtime I/O priority, which needs CAP_SYS_ADMIN, and
                 # granting that to a binary is no better than running it as root.
                 cmd = [
-                    "sudo",
                     "netsniff-ng",
                     "--silent" if self.silent else "",
                     "--in",
@@ -251,9 +250,10 @@ class NetsniffRecorder:
                     ),
                     f'-f "{self.capture_filter}"' if self.capture_filter else "",
                 ]
-                logger.info(f"Running command: {' '.join(cmd)}")
+                command = as_root(" ".join(cmd))
+                logger.info(f"Running command: {command}")
                 self.netsniff_process = connection.start_process(
-                    " ".join(cmd), stderr_to_stdout=True
+                    command, stderr_to_stdout=True
                 )
                 logger.info(f"PCAP file will be saved at: {self.pcap_file}")
 
@@ -355,8 +355,7 @@ class NetsniffRecorder:
     def _reap(self):
         """Make sure no root ``netsniff-ng`` survives the process handle.
 
-        The pid of ``start_process("sudo netsniff-ng ...")`` is the root
-        ``sudo``: when the SSH user is not root, the handle's kill above fails
+        The process handle is a root process: when the SSH user is not root, the handle's kill above fails
         with EPERM. The capture then keeps running as root: it grows the pcap
         while it is being uploaded and holds the interface open for the next
         test. This is the same reason
@@ -371,7 +370,7 @@ class NetsniffRecorder:
         for signal_name in ("TERM", "KILL"):
             try:
                 connection.execute_command(
-                    f"sudo pkill -{signal_name} -x netsniff-ng || true",
+                    as_root(f"pkill -{signal_name} -x netsniff-ng || true"),
                     expected_return_codes=None,
                 )
             except Exception as e:
@@ -404,7 +403,7 @@ class NetsniffRecorder:
                 # Keeps ownership when an earlier start() is what turned it on.
                 return
             set_res = connection.execute_command(
-                f"sudo ip link set dev {self.interface} promisc on",
+                as_root(f"ip link set dev {self.interface} promisc on"),
                 expected_return_codes=None,
             )
             if set_res.return_code != 0:
@@ -426,7 +425,7 @@ class NetsniffRecorder:
             return
         try:
             self.host.connection.execute_command(
-                f"sudo ip link set dev {self.interface} promisc off",
+                as_root(f"ip link set dev {self.interface} promisc off"),
                 expected_return_codes=None,
             )
             logger.debug("Restored promiscuous mode off on %s", self.interface)
@@ -445,11 +444,13 @@ class NetsniffRecorder:
         """
         probe_file = os.path.join(self.pcap_dir, "first_packet.pcap")
         started = monotonic()
-        # The form of the capture below, so the same sudo grant covers it.
+        # The form of the capture below, so the same grant of root covers it.
         probe = connection.start_process(
-            f"sudo netsniff-ng --silent --in {self.interface} --out '{probe_file}' "
-            f"-T 0xa1b23c4d --ring-size {_MIN_RING_MIB}MiB --num 1"
-            + (f' -f "{self.capture_filter}"' if self.capture_filter else ""),
+            as_root(
+                f"netsniff-ng --silent --in {self.interface} --out '{probe_file}' "
+                f"-T 0xa1b23c4d --ring-size {_MIN_RING_MIB}MiB --num 1"
+                + (f' -f "{self.capture_filter}"' if self.capture_filter else "")
+            ),
             stderr_to_stdout=True,
         )
         try:
@@ -473,7 +474,7 @@ class NetsniffRecorder:
                 )
                 sleep(TRAFFIC_SETTLE_SEC)
         connection.execute_command(
-            f"sudo rm -f '{probe_file}'", expected_return_codes=None
+            as_root(f"rm -f '{probe_file}'"), expected_return_codes=None
         )
 
     def _multicast_dst_ips(self) -> list[str]:
@@ -503,19 +504,21 @@ class NetsniffRecorder:
         dev = self.interface
         self._drop_rules = True  # undo is idempotent, so arm it before any change
         res = connection.execute_command(
-            f"sudo tc qdisc add dev {dev} clsact", expected_return_codes=None
+            as_root(f"tc qdisc add dev {dev} clsact"), expected_return_codes=None
         )
         self._clsact_added = self._clsact_added or res.return_code == 0
         # Replaces a killed test's or an earlier start()'s rules; flower rejects a
         # duplicate key.
         connection.execute_command(
-            f"sudo tc filter del dev {dev} ingress pref {DROP_AFTER_TAP_PREF}",
+            as_root(f"tc filter del dev {dev} ingress pref {DROP_AFTER_TAP_PREF}"),
             expected_return_codes=None,
         )
         for ip in ips:
             res = connection.execute_command(
-                f"sudo tc filter add dev {dev} ingress pref {DROP_AFTER_TAP_PREF} "
-                f"protocol ip flower skip_hw dst_ip {ip} action drop",
+                as_root(
+                    f"tc filter add dev {dev} ingress pref {DROP_AFTER_TAP_PREF} "
+                    f"protocol ip flower skip_hw dst_ip {ip} action drop"
+                ),
                 expected_return_codes=None,
             )
             if res.return_code != 0:
@@ -534,7 +537,7 @@ class NetsniffRecorder:
         connection = self.host.connection
         try:
             res = connection.execute_command(
-                f"sudo tc filter del dev {dev} ingress pref {DROP_AFTER_TAP_PREF}",
+                as_root(f"tc filter del dev {dev} ingress pref {DROP_AFTER_TAP_PREF}"),
                 expected_return_codes=None,
             )
             if res.return_code != 0:
@@ -553,7 +556,7 @@ class NetsniffRecorder:
                 )
                 if not (res.stdout or "").strip():
                     connection.execute_command(
-                        f"sudo tc qdisc del dev {dev} clsact",
+                        as_root(f"tc qdisc del dev {dev} clsact"),
                         expected_return_codes=None,
                     )
         except Exception as e:

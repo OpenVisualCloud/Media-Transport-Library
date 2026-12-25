@@ -17,8 +17,9 @@ from .application_base import Application, st22_codec_devices_ok
 from .config.mappings import APP_NAME_MAP, RXTXAPP_CMDLINE_PARAM_MAP
 from .config.universal_params import UNIVERSAL_PARAMS
 from .const import ISOLATE_SH
-from .execute import has_root, log_fail
+from .execute import log_fail
 from .integrity_session import IntegrityIntent
+from .root_steps import REFUSED, as_root, has_root
 
 logger = logging.getLogger(__name__)
 RX_FILE_FB_CNT = 8  # ST20_FB_MAX_COUNT and ST22_FB_MAX_COUNT
@@ -607,8 +608,8 @@ class RxTxApp(Application):
         config_file_path = self.config_file_path or "tests/config.json"
 
         # Build command line
-        # No sudo: RxTxApp runs as the SSH account, which may be unprivileged
-        # (doc/development/ci_runner_setup.md). add_timeout adds sudo for cpu_isolation.
+        # Not as root: RxTxApp runs as the SSH account, which may be unprivileged
+        # (doc/development/ci_runner_setup.md). add_timeout adds root for cpu_isolation.
         cmd_parts = [
             self.get_executable_path(),
             "--config_file",
@@ -649,9 +650,9 @@ class RxTxApp(Application):
         return " ".join(cmd_parts), self._create_rxtxapp_config_dict()
 
     def add_timeout(self, command: str, test_time: int, grace: int = None) -> str:
-        """Wrap command with timeout, and in isolate.sh when ``cpu_isolation`` is set::
+        """Wrap command with timeout, and as root in isolate.sh when ``cpu_isolation`` is set::
 
-            sudo -n timeout <T+grace> env MTL_ISOLATE=require MTL_ISOLATE_PORTS=<BDFs>
+            timeout <T+grace> env MTL_ISOLATE=require MTL_ISOLATE_PORTS=<BDFs>
             tests/tools/isolate/isolate.sh -- setpriv --reuid=$(id -u) ... <command>
 
         setpriv runs RxTxApp as the SSH account again. The timeout is not raised:
@@ -667,7 +668,7 @@ class RxTxApp(Application):
             f"{ISOLATE_SH} -- setpriv --reuid=$(id -u) --regid=$(id -g) "
             f"--init-groups {command}"
         )
-        return "sudo -n " + super().add_timeout(isolated, test_time, grace)
+        return as_root(super().add_timeout(isolated, test_time, grace), prompt=False)
 
     def _isolate_ports(self) -> str:
         """The config's interface BDFs in order, port P first, without repeats."""
@@ -681,7 +682,7 @@ class RxTxApp(Application):
 
     @staticmethod
     def _rc_failure(rc: int, output_lines: list) -> str:
-        """Message for a failing rc: isolate.sh's error, a timeout, then sudo's error."""
+        """Message for a failing rc: isolate.sh's error, a timeout, then a refusal of root."""
 
         def line_with(marker):
             return next(
@@ -691,7 +692,7 @@ class RxTxApp(Application):
         return (
             line_with("isolate.sh: ERROR")
             or ("timed out (rc 124)" if rc == 124 else None)
-            or line_with("sudo:")
+            or line_with(REFUSED)
             or f"Process return code {rc} indicates failure"
         )
 

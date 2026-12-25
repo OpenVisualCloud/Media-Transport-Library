@@ -28,6 +28,7 @@ from .csv_report import update_compliance_result
 from .execute import log_fail
 from .integrity import get_channel_number, get_sample_number
 from .media_files import parse_fps_to_pformat
+from .root_steps import as_root
 
 logger = logging.getLogger(__name__)
 
@@ -569,13 +570,13 @@ class ComplianceSession:
             return report
         finally:
             try:
-                # netsniff-ng captures under sudo, so the pcap belongs to root.
+                # netsniff-ng captures as root, so the pcap belongs to root.
                 # The default pcap_dir is /tmp, which is sticky, and there the
                 # unprivileged test account cannot unlink a root-owned file --
                 # every run would leave its capture behind and eventually fill
                 # the filesystem with multi-gigabyte pcaps.
                 capturer.host.connection.execute_command(
-                    f"sudo rm -f '{capturer.pcap_file}'"
+                    as_root(f"rm -f '{capturer.pcap_file}'")
                 )
                 logger.debug(f"Removed pcap file: {capturer.pcap_file}")
             except ConnectionCalledProcessError as e:

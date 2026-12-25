@@ -3,7 +3,7 @@ import os
 
 from mfd_connect.exceptions import ConnectionCalledProcessError
 from mtl_engine.const import MTL_MANAGER_EXE
-from mtl_engine.execute import pkill_cmd, sudo_unless
+from mtl_engine.root_steps import as_root, pkill_cmd, root_unless
 
 logger = logging.getLogger(__name__)
 
@@ -43,20 +43,21 @@ class MtlManager:
         )
         if result.return_code == 0:
             logger.info("Stopping mtl-manager.service for the run of the suite")
-            connection.execute_command("sudo systemctl stop mtl-manager.service")
+            connection.execute_command(as_root("systemctl stop mtl-manager.service"))
             self.service_was_active = True
 
     def _restart_service(self):
         if self.service_was_active:
             logger.info("Starting mtl-manager.service again")
             self.host.connection.execute_command(
-                "sudo systemctl start mtl-manager.service", expected_return_codes=None
+                as_root("systemctl start mtl-manager.service"),
+                expected_return_codes=None,
             )
             self.service_was_active = False
 
     def start(self):
         """
-        Starts the MtlManager process on the remote host, with sudo only when the
+        Starts the MtlManager process on the remote host, as root only when the
         account cannot make the socket in RUN_DIR.
         Returns True if started successfully, False otherwise.
         """
@@ -64,7 +65,7 @@ class MtlManager:
             connection = self.host.connection
             try:
                 self._stop_service()
-                cmd = sudo_unless(self.host, f"-w {RUN_DIR}") + self.exe
+                cmd = root_unless(self.host, f"-w {RUN_DIR}", self.exe)
                 logger.info(f"Running command on host {self.host.name}: {cmd}")
                 self.mtl_manager_process = connection.start_process(
                     cmd, stderr_to_stdout=True

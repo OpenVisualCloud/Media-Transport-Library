@@ -10,6 +10,8 @@ helpers change the host for one test or session.
 import logging
 import time
 
+from mtl_engine.root_steps import as_root
+
 logger = logging.getLogger(__name__)
 
 
@@ -105,7 +107,9 @@ def ensure_pf_up(host, pf_pci: str) -> None:
         )
         state = (state_result.stdout or "").strip()
         if state != "up":
-            host.connection.execute_command(f"sudo ip link set {pf_if} up", shell=True)
+            host.connection.execute_command(
+                as_root(f"ip link set {pf_if} up"), shell=True
+            )
             time.sleep(2)
             logger.info(
                 f"Host {host.name}: brought PF {pf_if} ({pf_pci}) UP"

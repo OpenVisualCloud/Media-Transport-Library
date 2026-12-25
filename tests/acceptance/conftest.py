@@ -39,7 +39,7 @@ from mtl_engine.const import (
     TXPP_FAMILIES,
 )
 from mtl_engine.csv_report import csv_add_test, csv_write_report, get_compliance_result
-from mtl_engine.execute import kill_stale_processes, pkill_cmd, sudo_unless
+from mtl_engine.execute import kill_stale_processes
 from mtl_engine.ffmpeg import FFmpeg
 from mtl_engine.gstreamer import GStreamer
 from mtl_engine.integrity_session import IntegritySession
@@ -49,6 +49,7 @@ from mtl_engine.pcap_compliance import (
     unparsable_reason,
 )
 from mtl_engine.ramdisk import Ramdisk
+from mtl_engine.root_steps import REFUSED, as_root, pkill_cmd, root_unless
 from mtl_engine.rxtxapp import RxTxApp
 from mtl_engine.stash import (
     clear_issue,
@@ -397,7 +398,7 @@ _PHC_SYNC_TIMEOUT_SEC = 30  # Max wait for phc2sys to converge before capturing
 def _reap_ptp_daemons(host, *, patterns=("phc2sys", "ptp4l")) -> None:
     """Forcefully kill any ptp4l/phc2sys daemons.
 
-    Required because the process handle can be a root ``sudo`` (see _phc_sudo):
+    Required because the process handle can be a root process (see _phc_cmd):
     when the SSH user is not root, ``process.kill()`` then fails with EPERM and
     raises, and the daemon persists. Leaked daemons hold
     stale ``struct ptp_clock *`` across SR-IOV VF cycling and have been seen to
@@ -491,9 +492,9 @@ def _phc_dev(iface: str) -> str:
     )
 
 
-def _phc_sudo(host, iface: str) -> str:
-    """Return the prefix that a program needs to set the PHC of ``iface``."""
-    return sudo_unless(host, f"-w {_phc_dev(iface)}")
+def _phc_cmd(host, iface: str, command: str) -> str:
+    """Return *command* with the rights that it needs to set the PHC of ``iface``."""
+    return root_unless(host, f"-w {_phc_dev(iface)}", command)
 
 
 def _ptm_crosststamp_error_ns(host, iface: str):
@@ -502,9 +503,10 @@ def _ptm_crosststamp_error_ns(host, iface: str):
     None means the check cannot run (no PHC, no PRECISE support, an error):
     the capture then goes on as before.
     """
-    cmd = (
-        f"{_phc_sudo(host, iface)}python3 -I -c {shlex.quote(_PTM_CHECK_PY)} "
-        f"{_phc_dev(iface)}"
+    cmd = _phc_cmd(
+        host,
+        iface,
+        f"python3 -I -c {shlex.quote(_PTM_CHECK_PY)} {_phc_dev(iface)}",
     )
     try:
         out = host.connection.execute_command(cmd, expected_return_codes=None).stdout
@@ -531,7 +533,7 @@ def _start_capture_phc_sync(host, iface: str):
     makes ST 2110-21 VRX fail even with flawless on-wire pacing.
 
     Returns the process handle or raises if synchronization fails. Always reap
-    via :func:`_reap_ptp_daemons`, never via the handle (it can be a root sudo).
+    via :func:`_reap_ptp_daemons`, never via the handle (it can be a root process).
     """
     ptm_error_ns = _ptm_crosststamp_error_ns(host, iface)
     if ptm_error_ns is not None and abs(ptm_error_ns) > _PTM_CHECK_LIMIT_NS:
@@ -549,9 +551,10 @@ def _start_capture_phc_sync(host, iface: str):
     # ``-S 0.001`` steps the (free-running) PHC straight onto TAI when the
     # initial offset exceeds 1ms instead of slewing for tens of seconds;
     # once synced the offset stays sub-microsecond so no further steps occur.
-    cmd = (
-        f"{_phc_sudo(host, iface)}phc2sys -s CLOCK_REALTIME -c '{iface}' "
-        f"-O {tai_utc_offset} -S 0.001 -m"
+    cmd = _phc_cmd(
+        host,
+        iface,
+        f"phc2sys -s CLOCK_REALTIME -c '{iface}' -O {tai_utc_offset} -S 0.001 -m",
     )
     logger.info(f"Starting phc2sys to sync capture PHC to TAI: {cmd}")
     try:
@@ -623,7 +626,7 @@ def ptp_sync(request, test_config: dict, hosts):
     """Keep every external PTP daemon off the PHC for ``@pytest.mark.ptp`` tests.
 
     Historical design ran phc2sys for every pcap-capturing test, which
-    multiplied the sudo+kill leak (see _reap_ptp_daemons) into 8+ daemons in
+    multiplied the root+kill leak (see _reap_ptp_daemons) into 8+ daemons in
     seconds and disciplined CLOCK_REALTIME backward by hundreds of ms against
     a free-running PHC (no grandmaster on the test fabric) -- enough to
     corrupt systemd-journald. We now:
@@ -991,8 +994,8 @@ def delay_between_tests(test_config: dict, hosts):
     for host in hosts.values():
         try:
             host.connection.execute_command(
-                "ip link show virtio_user0 &>/dev/null && sudo ip link delete virtio_user0; "
-                "ip link show virtio_user1 &>/dev/null && sudo ip link delete virtio_user1; "
+                f"ip link show virtio_user0 &>/dev/null && {as_root('ip link delete virtio_user0')}; "
+                f"ip link show virtio_user1 &>/dev/null && {as_root('ip link delete virtio_user1')}; "
                 "true",
                 shell=True,
                 timeout=5,
@@ -1631,8 +1634,8 @@ def pytest_collection_finish(session):
 def _reset_host_state(host, mtl_path: str) -> None:
     """Best-effort cleanup of MTL leftovers on a single host.
 
-    Raises when isolate.sh --sweep cannot run or fails, unless sudo itself
-    refuses: a CPU partition left behind would skew every later test.
+    Raises when isolate.sh --sweep cannot run or fails, unless the account
+    gets no root: a CPU partition left behind would skew every later test.
     """
     try:
         kill_stale_processes(host)
@@ -1650,7 +1653,9 @@ def _reset_host_state(host, mtl_path: str) -> None:
     # Capture drop rules a killed session left (NetsniffRecorder._drop_after_tap).
     try:
         sweep_drops = [
-            f"sudo tc filter del dev {nic.name} ingress pref {DROP_AFTER_TAP_PREF} 2>/dev/null"
+            as_root(
+                f"tc filter del dev {nic.name} ingress pref {DROP_AFTER_TAP_PREF} 2>/dev/null"
+            )
             for nic in host.network_interfaces
         ]
         host.connection.execute_command(
@@ -1662,7 +1667,7 @@ def _reset_host_state(host, mtl_path: str) -> None:
     except Exception as e:  # pragma: no cover
         logger.debug("capture drop rule cleanup failed: %s", e)
     res = host.connection.execute_command(
-        f"sudo -n {mtl_path}/{ISOLATE_SH} --sweep",
+        as_root(f"{mtl_path}/{ISOLATE_SH} --sweep", prompt=False),
         shell=True,
         timeout=30,
         stderr_to_stdout=True,
@@ -1672,7 +1677,7 @@ def _reset_host_state(host, mtl_path: str) -> None:
     if res.return_code == 0:
         if output:
             logger.info("isolate.sh --sweep on %s:\n%s", host.name, output)
-    elif "isolate.sh: ERROR" not in output and output.startswith("sudo:"):
+    elif "isolate.sh: ERROR" not in output and output.startswith(REFUSED):
         logger.warning("isolate.sh --sweep not run on %s: %s", host.name, output)
     else:
         raise RuntimeError(

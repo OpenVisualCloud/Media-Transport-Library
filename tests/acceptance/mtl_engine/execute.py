@@ -14,6 +14,7 @@ from mfd_common_libs.log_levels import TEST_FAIL
 from pytest_check import check
 
 from .const import LOG_FOLDER, TESTCMD_LVL
+from .root_steps import pkill_cmd
 from .stash import add_result_log, set_result_note
 
 logger = logging.getLogger(__name__)
@@ -319,34 +320,6 @@ MTL_APP_NAMES = list(
         n for base in _MTL_APP_BASE_NAMES for n in (base, _dpdk_comm_alias(base))
     )
 )
-
-
-def has_root(host) -> bool:
-    """Whether sudo gives root on *host*. ``sudo -n true`` does not tell: a sudo that
-    allows only some commands can allow ``true``."""
-    res = host.connection.execute_command(
-        "sudo -n id -u", shell=True, expected_return_codes=None
-    )
-    return res.return_code == 0 and (res.stdout or "").strip() == "0"
-
-
-def sudo_unless(host, test: str) -> str:
-    """Return "" when the account of *host* passes the shell test *test* (root always
-    does), else the prefix "sudo ". Example: ``sudo_unless(host, "-w /dev/ptp0")``."""
-    res = host.connection.execute_command(
-        f'[ "$(id -u)" = 0 ] || [ {test} ]', shell=True, expected_return_codes=None
-    )
-    return "" if res.return_code == 0 else "sudo "
-
-
-def pkill_cmd(signal_name: str, name: str) -> str:
-    """Return a shell command that signals each process *name* of the account, and
-    with sudo only when root runs one."""
-    return (
-        f"pkill -{signal_name} -x {name} 2>/dev/null; "
-        f"if pgrep -u 0 -x {name} >/dev/null; "
-        f"then sudo pkill -{signal_name} -x {name} 2>/dev/null; fi"
-    )
 
 
 def kill_stale_processes(*hosts, names: list[str] | None = None) -> None:

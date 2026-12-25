@@ -13,6 +13,8 @@ import re
 from dataclasses import dataclass
 from typing import Optional
 
+from .root_steps import as_root
+
 logger = logging.getLogger(__name__)
 
 # Intel DMA Accelerator device IDs
@@ -177,7 +179,7 @@ def _prepare_idxd_for_unbind(host) -> bool:
     # Blacklist idxd modules so they don't reload after reboot
     host.connection.execute_command(
         'echo -e "blacklist iaa_crypto\\nblacklist idxd\\nblacklist idxd_bus" '
-        "| sudo tee /etc/modprobe.d/blacklist-idxd.conf >/dev/null 2>&1 || true",
+        f"| {as_root('tee')} /etc/modprobe.d/blacklist-idxd.conf >/dev/null 2>&1 || true",
         shell=True,
     )
 
@@ -196,13 +198,13 @@ def _prepare_idxd_for_unbind(host) -> bool:
         # This releases refcounts so modules can be removed cleanly
         host.connection.execute_command(
             "for wq in $(ls /sys/bus/dsa/drivers/dsa/ 2>/dev/null | grep '^wq'); do "
-            "  echo $wq | sudo tee /sys/bus/dsa/drivers/dsa/unbind 2>/dev/null; "
+            f"  echo $wq | {as_root('tee')} /sys/bus/dsa/drivers/dsa/unbind 2>/dev/null; "
             "done; "
             "for wq in $(ls /sys/bus/dsa/drivers/crypto/ 2>/dev/null | grep '^wq'); do "
-            "  echo $wq | sudo tee /sys/bus/dsa/drivers/crypto/unbind 2>/dev/null; "
+            f"  echo $wq | {as_root('tee')} /sys/bus/dsa/drivers/crypto/unbind 2>/dev/null; "
             "done; "
             "for wq in $(ls /sys/bus/dsa/drivers/user/ 2>/dev/null | grep '^wq'); do "
-            "  echo $wq | sudo tee /sys/bus/dsa/drivers/user/unbind 2>/dev/null; "
+            f"  echo $wq | {as_root('tee')} /sys/bus/dsa/drivers/user/unbind 2>/dev/null; "
             "done",
             shell=True,
             timeout=30,
@@ -213,7 +215,7 @@ def _prepare_idxd_for_unbind(host) -> bool:
         host.connection.execute_command(
             "for dev in $(ls /sys/bus/dsa/drivers/idxd/ 2>/dev/null "
             "  | grep -E '^(dsa|iax)'); do "
-            "  echo $dev | sudo tee /sys/bus/dsa/drivers/idxd/unbind 2>/dev/null; "
+            f"  echo $dev | {as_root('tee')} /sys/bus/dsa/drivers/idxd/unbind 2>/dev/null; "
             "done",
             shell=True,
             timeout=30,
@@ -223,9 +225,9 @@ def _prepare_idxd_for_unbind(host) -> bool:
         # Remove idxd module chain (cleanly unbinds all PCI devices from idxd)
         # This avoids the per-device unbind segfault in idxd_remove
         result = host.connection.execute_command(
-            "sudo modprobe -r iaa_crypto 2>&1; "
-            "sudo modprobe -r idxd 2>&1; "
-            "sudo modprobe -r idxd_bus 2>&1; "
+            f"{as_root('modprobe')} -r iaa_crypto 2>&1; "
+            f"{as_root('modprobe')} -r idxd 2>&1; "
+            f"{as_root('modprobe')} -r idxd_bus 2>&1; "
             "lsmod | grep -q '^idxd ' && echo still_loaded || echo removed",
             shell=True,
             timeout=30,
@@ -257,8 +259,8 @@ def _prepare_idxd_for_unbind(host) -> bool:
     )
     if denylist_disabled not in ("Y", "1"):
         host.connection.execute_command(
-            "sudo modprobe -r vfio_pci 2>/dev/null; "
-            "sudo modprobe vfio-pci disable_denylist=1 "
+            f"{as_root('modprobe')} -r vfio_pci 2>/dev/null; "
+            f"{as_root('modprobe')} vfio-pci disable_denylist=1 "
             "2>/dev/null || true",
             shell=True,
         )
@@ -266,7 +268,7 @@ def _prepare_idxd_for_unbind(host) -> bool:
     # Make disable_denylist persistent across reboots
     host.connection.execute_command(
         'echo "options vfio-pci disable_denylist=1" '
-        "| sudo tee /etc/modprobe.d/vfio-pci-denylist.conf >/dev/null 2>&1 || true",
+        f"| {as_root('tee')} /etc/modprobe.d/vfio-pci-denylist.conf >/dev/null 2>&1 || true",
         shell=True,
     )
 
@@ -304,7 +306,7 @@ def _sysfs_bind_vfio(host, pci_address: str) -> bool:
 
     # Set driver_override so the device will only match vfio-pci
     result = host.connection.execute_command(
-        f'echo "vfio-pci" | sudo tee /sys/bus/pci/devices/{pci_address}/driver_override '
+        f'echo "vfio-pci" | {as_root("tee")} /sys/bus/pci/devices/{pci_address}/driver_override '
         f">/dev/null 2>&1; echo $?",
         shell=True,
         timeout=10,
@@ -319,7 +321,7 @@ def _sysfs_bind_vfio(host, pci_address: str) -> bool:
     # can trigger kernel segfaults (e.g. idxd use-after-free)
     if current_drv not in ("none", "vfio-pci"):
         result = host.connection.execute_command(
-            f"echo {pci_address} | sudo tee "
+            f"echo {pci_address} | {as_root('tee')} "
             f"/sys/bus/pci/devices/{pci_address}/driver/unbind >/dev/null 2>&1; echo $?",
             shell=True,
             timeout=15,
@@ -329,7 +331,7 @@ def _sysfs_bind_vfio(host, pci_address: str) -> bool:
 
     # Bind directly to vfio-pci driver (avoids drivers_probe which can hang)
     host.connection.execute_command(
-        f"echo {pci_address} | sudo tee /sys/bus/pci/drivers/vfio-pci/bind "
+        f"echo {pci_address} | {as_root('tee')} /sys/bus/pci/drivers/vfio-pci/bind "
         f">/dev/null 2>&1 || true",
         shell=True,
         timeout=15,
@@ -353,7 +355,7 @@ def bind_dma_to_vfio(host, pci_address: str) -> bool:
     DMA device cannot be used and this function returns False.
     """
     try:
-        host.connection.execute_command("sudo modprobe vfio-pci", shell=True)
+        host.connection.execute_command(as_root("modprobe vfio-pci"), shell=True)
 
         # Check if already bound to vfio-pci
         if _current_driver(host, pci_address) != "vfio-pci":
@@ -372,7 +374,7 @@ def bind_dma_to_vfio(host, pci_address: str) -> bool:
                     f"sysfs bind failed for {pci_address}, " "trying dpdk-devbind.py"
                 )
                 host.connection.execute_command(
-                    f"sudo dpdk-devbind.py -b vfio-pci {pci_address}",
+                    as_root(f"dpdk-devbind.py -b vfio-pci {pci_address}"),
                     shell=True,
                     timeout=60,
                     expected_return_codes=None,
@@ -409,7 +411,7 @@ def bind_dma_to_vfio(host, pci_address: str) -> bool:
             )
             # Unbind to avoid leaving an orphaned vfio-pci binding
             host.connection.execute_command(
-                f"sudo dpdk-devbind.py -u {pci_address} 2>/dev/null || true",
+                as_root(f"dpdk-devbind.py -u {pci_address} 2>/dev/null || true"),
                 shell=True,
             )
             return False

@@ -3,6 +3,7 @@ import os
 import time
 
 from mfd_connect.exceptions import ConnectionCalledProcessError
+from mtl_engine.root_steps import as_root
 
 logger = logging.getLogger(__name__)
 
@@ -33,14 +34,13 @@ class TcpDumpRecorder:
 
     def start(self, startup_wait=2):
         """
-        Starts the tcpdump process with sudo.
+        Starts the tcpdump process as root.
         :param startup_wait: Time in seconds to wait after starting tcpdump (default: 2)
         """
         if not self.tcpdump_process or not self.tcpdump_process.running:
             connection = self.host.connection
             try:
                 cmd = [
-                    "sudo",
                     "tcpdump",
                     "-i",
                     self.interface,
@@ -50,9 +50,10 @@ class TcpDumpRecorder:
                     self.pcap_file,
                     "--time-stamp-type=adapter_unsynced",
                 ]
-                logger.info(f"Running command: {' '.join(cmd)}")
+                command = as_root(" ".join(cmd))
+                logger.info(f"Running command: {command}")
                 self.tcpdump_process = connection.start_process(
-                    " ".join(cmd), stderr_to_stdout=True
+                    command, stderr_to_stdout=True
                 )
                 logger.info(
                     f"PCAP file will be saved at: {os.path.abspath(self.pcap_file)}"
@@ -87,12 +88,12 @@ class TcpDumpRecorder:
 
     def stop(self):
         """
-        Stops all tcpdump processes on the host using sudo pkill.
+        Stops all tcpdump processes on the host as root.
         """
         connection = self.host.connection
         try:
-            logger.info("Stopping tcpdump using sudo pkill tcpdump...")
-            connection.execute_command("sudo pkill tcpdump")
+            logger.info("Stopping tcpdump with pkill...")
+            connection.execute_command(as_root("pkill tcpdump"))
             logger.info("tcpdump stopped (via pkill).")
         except ConnectionCalledProcessError as e:
             logger.error(f"Failed to stop tcpdump: {e}")

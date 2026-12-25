@@ -3,6 +3,8 @@ import re
 
 from mfd_connect.exceptions import ConnectionCalledProcessError
 
+from .root_steps import as_root
+
 logger = logging.getLogger(__name__)
 
 # Allowed parent directories for ramdisk mount points
@@ -59,10 +61,14 @@ class Ramdisk:
                 logger.warning(f"{self._mount_point} already mounted, unmounting first")
                 self.unmount()
 
-            self._host.connection.execute_command(f"sudo mkdir -p {self._mount_point}")
             self._host.connection.execute_command(
-                f"sudo mount -t tmpfs -o size={self._size_gib}G,nosuid,nodev,noexec "
-                f"tmpfs {self._mount_point}"
+                as_root(f"mkdir -p {self._mount_point}")
+            )
+            self._host.connection.execute_command(
+                as_root(
+                    f"mount -t tmpfs -o size={self._size_gib}G,nosuid,nodev,noexec "
+                    f"tmpfs {self._mount_point}"
+                )
             )
             logger.info(f"Mounted ramdisk at {self._mount_point}")
         except ConnectionCalledProcessError as e:
@@ -74,12 +80,14 @@ class Ramdisk:
         try:
             if self.is_mounted():
                 self._host.connection.execute_command(
-                    f"sudo umount {self._mount_point}"
+                    as_root(f"umount {self._mount_point}")
                 )
                 logger.info(f"Unmounted {self._mount_point}")
 
             # Safe to remove - already validated in __init__, check not mounted
-            self._host.connection.execute_command(f"sudo rm -rf {self._mount_point}")
+            self._host.connection.execute_command(
+                as_root(f"rm -rf {self._mount_point}")
+            )
             logger.debug(f"Removed directory {self._mount_point}")
         except ConnectionCalledProcessError as e:
             logger.warning(f"Cleanup issue at {self._mount_point}: {e}")
