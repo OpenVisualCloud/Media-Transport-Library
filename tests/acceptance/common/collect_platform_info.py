@@ -18,7 +18,7 @@ import logging
 import re
 from typing import Any, Dict
 
-from mtl_engine.root_steps import as_root
+from mtl_engine.root_steps import as_root, has_root
 
 logger = logging.getLogger(__name__)
 
@@ -246,12 +246,15 @@ def _collect_hw_configuration(host, topo_pci_addrs: list = None) -> Dict[str, st
         hw["hyper_threading"] = "N/A"
 
     # TDP (Thermal Design Power)
-    tdp = _remote_cmd(
-        host,
-        as_root(
-            "turbostat --quiet --show PkgWatt --num_iterations 1 2>/dev/null"
-            " | tail -1 | awk '{print $1}'"
-        ),
+    root = has_root(host)
+
+    def root_cmd(cmd: str) -> str:
+        """The output of *cmd* as root, or "" for an account with no root."""
+        return _remote_cmd(host, as_root(cmd)) if root else ""
+
+    tdp = root_cmd(
+        "turbostat --quiet --show PkgWatt --num_iterations 1 2>/dev/null"
+        " | tail -1 | awk '{print $1}'"
     )
     if not tdp or not tdp.replace(".", "").isdigit():
         # Fallback: lscpu TDP field (available on some platforms)
@@ -312,30 +315,26 @@ def _collect_hw_configuration(host, topo_pci_addrs: list = None) -> Dict[str, st
     hw["storage"] = storage.replace("\n", "; ") if storage else "N/A"
 
     # Memory
-    mem_type = _remote_cmd(
-        host,
-        f"{as_root('dmidecode')} -t memory 2>/dev/null"
+    mem_type = root_cmd(
+        "dmidecode -t memory 2>/dev/null"
         " | grep 'Type:' | grep -v 'Error\\|Detail\\|Unknown'"
         " | head -1 | awk '{print $2}'",
     )
-    mem_speed = _remote_cmd(
-        host,
-        f"{as_root('dmidecode')} -t memory 2>/dev/null"
+    mem_speed = root_cmd(
+        "dmidecode -t memory 2>/dev/null"
         " | grep 'Speed:' | grep -v 'Unknown\\|Configured'"
         " | head -1 | awk '{print $2, $3}'",
     )
     mem_total = _remote_cmd(host, "free -h | awk '/^Mem:/ {print $2}'")
-    mem_dimm_size = _remote_cmd(
-        host,
-        f"{as_root('dmidecode')} -t memory 2>/dev/null"
+    mem_dimm_size = root_cmd(
+        "dmidecode -t memory 2>/dev/null"
         " | grep 'Size:' | grep -v 'No Module\\|Maximum'"
         " | head -1 | awk '{print $2, $3}'",
     )
-    mem_dimm_count = _remote_cmd(
-        host,
-        f"{as_root('dmidecode')} -t memory 2>/dev/null | grep 'Size:' | grep -v 'No Module\\|Maximum' | wc -l",
+    mem_dimm_count = root_cmd(
+        "dmidecode -t memory 2>/dev/null | grep 'Size:' | grep -v 'No Module\\|Maximum' | wc -l",
     )
-    parts = []
+    parts = [] if root else ["DIMMs N/A"]
     if mem_type:
         parts.append(mem_type)
     if mem_speed:

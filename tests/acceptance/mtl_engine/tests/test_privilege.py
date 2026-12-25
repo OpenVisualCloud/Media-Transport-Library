@@ -7,7 +7,10 @@ import subprocess  # nosec B404 # runs the commands of the engine with stub prog
 from pathlib import Path
 
 import pytest
-from common.collect_platform_info import _collect_sw_configuration
+from common.collect_platform_info import (
+    _collect_hw_configuration,
+    _collect_sw_configuration,
+)
 from common.host_setup import ensure_pf_up
 from common.mtl_manager.mtlManager import MtlManager
 from common.nicctl import Nicctl
@@ -173,6 +176,24 @@ def test_dma_bind_without_root_changes_no_module(caplog):
     assert not dma.bind_dma_to_vfio(host, "0000:6a:01.0")
     assert not any("modprobe" in cmd or "tee" in cmd for cmd in host.cmds)
     assert "mtl_dma_setup.sh reset" in " ".join(caplog.messages)
+
+
+@pytest.mark.parametrize(
+    "uid, memory", [("0", "DDR5, 251GB"), ("", "DIMMs N/A, 251GB")]
+)
+def test_platform_details_of_root_are_na_without_root(uid, memory):
+    host = _FakeHost(
+        {
+            "id -u": (uid, 0),
+            "'Type:'": ("DDR5", 0),
+            "free -h": ("251Gi", 0),
+            "turbostat": ("180.5", 0),
+        }
+    )
+    hw = _collect_hw_configuration(host)
+    assert hw["memory"] == memory
+    assert hw["tdp"] == ("180.5 W" if uid else "N/A")
+    assert uid or not any("dmidecode" in c or "turbostat" in c for c in host.cmds)
 
 
 def test_bios_version_needs_no_sudo(tmp_path):
