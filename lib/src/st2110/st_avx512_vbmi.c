@@ -1946,6 +1946,26 @@ int st20_rfc4175_422be12_to_yuv422p12le_avx512_vbmi_dma(
 /* begin 4:4:4 planar, 10 and 12 bit. The sample order of each pixel on the wire is
  * Cb/R, Y/G, Cr/B. Each function returns the pixels that it converted, and the caller
  * converts the rest. */
+
+/* A frame larger than the cache share of one core goes to memory in any case. A
+ * streaming store then saves the read of each output line. */
+#define ST_CVT_STREAM_MIN_BYTES ((size_t)32 << 20)
+
+static inline bool cvt_444_use_stream(const uint16_t* y_g, const uint16_t* b_r,
+                                      const uint16_t* r_b, uint32_t pixels) {
+  uintptr_t planes = (uintptr_t)y_g | (uintptr_t)b_r | (uintptr_t)r_b;
+
+  if (planes % sizeof(__m512i)) return false;
+  return (size_t)pixels * 3 * sizeof(uint16_t) >= ST_CVT_STREAM_MIN_BYTES;
+}
+
+static inline void cvt_444_store(uint16_t* dst, __m512i samples, bool stream) {
+  if (stream)
+    _mm512_stream_si512((__m512i*)dst, samples);
+  else
+    _mm512_storeu_si512(dst, samples);
+}
+
 uint32_t st20_444p10le_to_rfc4175_444be10_avx512_vbmi(
     uint16_t* y_g, uint16_t* b_r, uint16_t* r_b, struct st20_rfc4175_444_10_pg4_be* pg,
     uint32_t pixels) {
@@ -2012,19 +2032,28 @@ uint32_t st20_rfc4175_444be10_to_444p10le_avx512_vbmi(
   __m512i planes_mask =
       _mm512_set_epi32(15, 13, 11, 9, 7, 5, 3, 1, 14, 12, 10, 8, 6, 4, 2, 0);
   __mmask64 k = (1ULL << 60) - 1; /* 4 pg4, 60 bytes */
-  for (done = 0; done + 16 <= pixels; done += 16) {
-    __m512i in = _mm512_maskz_loadu_epi8(k, pg);
-    in = _mm512_permutexvar_epi8(qwords_mask, in);
-    __m512i c01 = _mm512_multishift_epi64_epi8(c01_shift, in);
-    __m512i c2 = _mm512_multishift_epi64_epi8(c2_shift, in);
-    c01 = _mm512_permutexvar_epi32(planes_mask, _mm512_and_si512(c01, sample_mask));
-    c2 = _mm512_and_si512(c2, sample_mask);
+  bool stream = cvt_444_use_stream(y_g, b_r, r_b, pixels);
 
-    _mm256_storeu_si256((__m256i*)(b_r + done), _mm512_castsi512_si256(c01));
-    _mm256_storeu_si256((__m256i*)(y_g + done), _mm512_extracti64x4_epi64(c01, 1));
-    _mm256_storeu_si256((__m256i*)(r_b + done), _mm512_cvtepi64_epi32(c2));
-    pg += 4;
+  for (done = 0; done + 32 <= pixels; done += 32) {
+    __m512i c01[2], c2[2];
+
+    for (int j = 0; j < 2; j++) {
+      __m512i in = _mm512_maskz_loadu_epi8(k, pg);
+      in = _mm512_permutexvar_epi8(qwords_mask, in);
+      c01[j] = _mm512_multishift_epi64_epi8(c01_shift, in);
+      c2[j] = _mm512_multishift_epi64_epi8(c2_shift, in);
+      c01[j] =
+          _mm512_permutexvar_epi32(planes_mask, _mm512_and_si512(c01[j], sample_mask));
+      c2[j] = _mm512_permutexvar_epi32(planes_mask, _mm512_and_si512(c2[j], sample_mask));
+      pg += 4;
+    }
+
+    /* the low half of c01 holds c0, and the high half holds c1 */
+    cvt_444_store(b_r + done, _mm512_shuffle_i64x2(c01[0], c01[1], 0x44), stream);
+    cvt_444_store(y_g + done, _mm512_shuffle_i64x2(c01[0], c01[1], 0xee), stream);
+    cvt_444_store(r_b + done, _mm512_shuffle_i64x2(c2[0], c2[1], 0x44), stream);
   }
+  if (stream) _mm_sfence();
 
   return done;
 }
@@ -2091,6 +2120,8 @@ uint32_t st20_rfc4175_444be12_to_444p12le_avx512_vbmi(
   __m512i sample_mask = _mm512_set1_epi16(0xfff);
   __mmask64 k = (1ULL << 48) - 1; /* 32 samples, 48 bytes */
 
+  bool stream = cvt_444_use_stream(y_g, b_r, r_b, pixels);
+
   for (done = 0; done + 32 <= pixels; done += 32) {
     __m512i s[3];
 
@@ -2102,10 +2133,11 @@ uint32_t st20_rfc4175_444be12_to_444p12le_avx512_vbmi(
     for (size_t j = 0; j < 3; j++) {
       __m512i c = _mm512_permutex2var_epi16(s[0], _mm512_loadu_si512(s01_tbl[j]), s[1]);
       c = _mm512_mask_permutexvar_epi16(c, s2_k[j], _mm512_loadu_si512(s2_tbl[j]), s[2]);
-      _mm512_storeu_si512(planes[j] + done, c);
+      cvt_444_store(planes[j] + done, c, stream);
     }
     pg += 16;
   }
+  if (stream) _mm_sfence();
 
   return done;
 }
