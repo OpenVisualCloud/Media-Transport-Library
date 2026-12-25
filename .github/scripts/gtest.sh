@@ -16,7 +16,7 @@
 # again. MTL_NIC_LABEL can give the card. The account needs the permissions of
 # doc/development/ci_runner_setup.md, or root.
 #
-# Exit status: that of KahawaiTest; 2 when the host has no such card, 3 on a
+# Exit status: that of KahawaiTest; 2 when the account has no such card, 3 on a
 # host fault.
 
 set -uo pipefail
@@ -61,18 +61,19 @@ vfs_of() { # the vfio-pci VFs of a PF
 	done
 }
 
-# Two ice PFs of one card with link up, that KahawaiTest says are the card.
+# Two ice PFs of one card with link up, that KahawaiTest says are the card. A PF
+# that the account cannot change is the card of another account.
 mapfile -t up < <(nicctl list up | awk '$3 == "ice" {print $2}')
 pairs=()
 for a in "${up[@]}"; do
 	for b in "${up[@]}"; do
-		if [[ ${a} < ${b} && ${a%.*} == "${b%.*}" ]] &&
+		if [[ ${a} < ${b} && ${a%.*} == "${b%.*}" && -w /sys/bus/pci/devices/${a}/sriov_numvfs ]] &&
 			"${kahawai}" --nic="${card}" --port_list="${a},${b}" --list_plan --gtest_filter=-* >/dev/null; then
 			pairs+=("${a} ${b}")
 		fi
 	done
 done
-[ "${#pairs[@]}" -gt 0 ] || { echo "Error: this host has no ${card} with 2 ports up" && exit 2; }
+[ "${#pairs[@]}" -gt 0 ] || { echo "Error: $(id -un) has no ${card} with 2 ports up" && exit 2; }
 read -r a b <<<"${pairs[0]}"
 
 # The PFs, for a card tag whose cases need pf_pair; their VFs go first.

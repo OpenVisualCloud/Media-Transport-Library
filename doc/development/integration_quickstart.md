@@ -59,7 +59,7 @@ sudo -E .github/scripts/gtest.sh e830_pf                              # the *_pf
 
 `gtest.sh <tag> [KahawaiTest options]` prepares the hardware of one card, then runs `KahawaiTest --nic=<tag>`. It does these steps:
 
-1. It finds the ice PFs with link up (`script/mtl_nicctl.sh list up`). It keeps each pair of PFs of one card that `KahawaiTest --nic=<tag> --port_list=<a>,<b> --list_plan --gtest_filter=-*` accepts.
+1. It finds the ice PFs with link up (`script/mtl_nicctl.sh list up`). It skips a card whose `sriov_numvfs` the account cannot write: that card belongs to another account. It keeps each pair of PFs of one card that `KahawaiTest --nic=<tag> --port_list=<a>,<b> --list_plan --gtest_filter=-*` accepts.
 2. When the plan of the tag has a `pf_pair` case that runs (`e830_pf`), it removes the VFs of the first pair, binds the two PFs to `vfio-pci`, and passes `<a>,<b>`. It refuses this (exit 3) while `vfio_pci` has `disable_idle_d3=N`: an E830 with both PFs in D3hot loses its PTM time until a reboot (SDBQ-4509).
 3. Else it makes 2 new trusted VFs on each PF of the first pair (`create_tvf`, which first removes the old VFs), and passes the VFs as `A0,B0,A1,B1`.
 4. It prints `Runner: <uname -a>` and `Card <tag>: PF <a> and PF <b>, ports <ports>`, and runs `KahawaiTest --nic=<tag> --port_list=<ports> "$@"`.
@@ -71,7 +71,7 @@ sudo -E .github/scripts/gtest.sh e830_pf                              # the *_pf
 | --- | --- |
 | 0 | Each case passed, or failed as a known bug (XFAIL) |
 | 1 | A case failed |
-| 2 | Usage error, no binary, or no card of the tag with 2 ports up. Or KahawaiTest refused an option, a port, an address range or a need. |
+| 2 | Usage error, no binary, or no card of the tag with 2 ports up that the account can change. Or KahawaiTest refused an option, a port, an address range or a need. |
 | 3 | Host fault: `mtl_nicctl.sh` did not end in 180 s, or `bind_pmd` or `create_tvf` failed. Or, in GitHub Actions, `MTL_TEST_IP_RANGE` or `MTL_TEST_MCAST_RANGE` is not set. |
 | 128 + N | A signal N stopped the run |
 
@@ -201,4 +201,4 @@ For the TX statistics (`stat_epoch_drop`, `stat_epoch_onward`, `stat_error_user_
 | `MTL_NEEDS has the unknown need <need>` (exit status 2) | A need that is not a key of `kFeatureKeys` in `harness/cards.hpp` |
 | After a pass: `EAL: PANIC in eal_intr_thread_main(): Error adding fd N epoll_ctl, Bad file descriptor`, or SIGSEGV in `mt_dev_if_uinit` | The race between the iavf close and the interrupt callback. Make sure that the DPDK build has [patch 0009](../../patches/dpdk/26.07/0009-net-iavf-fix-interrupt-callback-race-on-close.md). |
 | `gtest.sh`: `Error: host fault: mtl_nicctl.sh <cmd> did not end` (exit status 3) | A wedged driver. Recover the host, then run again. |
-| `gtest.sh`: `Error: this host has no <tag> with 2 ports up` (exit status 2) | No two ice PFs of one card of the tag have link up |
+| `gtest.sh`: `Error: <account> has no <tag> with 2 ports up` (exit status 2) | No two ice PFs of one card of the tag have link up, or the account cannot write their `sriov_numvfs` |
