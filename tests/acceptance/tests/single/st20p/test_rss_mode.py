@@ -18,7 +18,8 @@ RSS_CASES = [
     pytest.param("l3_l4", 1, yuv_files["i1080p59"], id="l3_l4-x1-i1080p59"),
     pytest.param("l3", 1, yuv_files["i1080p59"], id="l3-x1-i1080p59"),
     pytest.param("none", 1, yuv_files["i1080p59"], id="none-x1-i1080p59"),
-    pytest.param("l3_l4", 4, yuv_files["i2160p119"], id="l3_l4-x4-i2160p119"),
+    # 42 Gb/s: the port must have room for the multicast that a switch floods to it.
+    pytest.param("l3_l4", 4, yuv_files["i2160p59"], id="l3_l4-x4-i2160p59"),
     # The replicas differ only in the UDP port, so the L3 hash puts all four on one
     # RX queue. Keep their sum below what one core can receive.
     pytest.param("l3", 4, yuv_files["i1080p59"], id="l3-x4-i1080p59"),
@@ -55,7 +56,7 @@ def test_st20p_rss_mode(
         destination_ip=ip_pools.rx_multicast[0] if replicas == 1 else ip_pools.rx[0],
         port=20000,
         # A switch without IGMP snooping floods multicast to every host, and the
-        # 84 Gb/s of four 2160p119 streams takes packets from the tests there.
+        # sum of four streams takes packets from the tests there.
         test_mode="multicast" if replicas == 1 else "unicast",
         input_file=media_path,
         width=media_info["width"],
