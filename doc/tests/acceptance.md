@@ -56,7 +56,7 @@ Each host needs an Intel E810, E830 or E835 NIC. The suite connects to each host
 | `pytest.ini` | The markers, the log file `pytest.log`, and the pytest cache directory |
 | `requirements.txt` | The Python packages of the suite |
 | `tests/single/`, `tests/dual/` | The single-host and dual-host suites, one directory for each protocol or backend |
-| `tests/xfail.py` | Checks for known MTL issues. Each check marks the case `xfail` and records the issue for the report. `known_timing_issue()` does so only when the wire timing alone fails |
+| `tests/xfail.py` | Checks for known MTL issues. Each check marks the case `xfail` and records the issue for the report. |
 | `mtl_engine/` | The adapters, the media registry, the compliance and the integrity sessions: [Test engine](#test-engine) |
 | `common/` | Host control, the integrity tools, the FFmpeg handler, the reports: [Common helpers](#common-helpers) |
 | `configs/` | The two configuration files, their examples and their generator: [Configuration](#configuration) |
