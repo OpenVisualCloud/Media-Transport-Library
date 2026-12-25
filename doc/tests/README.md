@@ -60,7 +60,6 @@ FAILED row, so a gap does not look like a pass.
 
 | Tool | Purpose |
 | --- | --- |
-| `isolate/isolate.sh` | Runs one command in an exclusive CPU partition (cgroup v2). The timing cases of KahawaiTest and pytest use it. |
 | `RxTxApp/` | The sample application of the acceptance tests, and its loop test scripts. |
 | `latency_measurement/` | Measures the end-to-end latency with FFmpeg and OCR. |
 | `gstreamer_tools/` | GStreamer elements for the acceptance tests: an ancillary data generator and a time inserter. |

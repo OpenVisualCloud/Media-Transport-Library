@@ -38,9 +38,7 @@ KahawaiTest also takes `--gtest_filter <pattern>` and `--gtest_output <spec>` wi
 
 | Variable | Set by | Function |
 | --- | --- | --- |
-| `MTL_ISOLATE_SH` | `gtest.sh` | The path of `tests/tools/isolate/isolate.sh`. Without it, an `isolated_cpus` case fails with `--nic`. |
-| `MTL_ISOLATE`, `MTL_ISOLATE_PORTS`, `MTL_ISOLATE_MEM_PORTS` | `KahawaiTest --nic`, when the caller did not set them | `require`, the A ports (ports 0 and 2), the B ports (ports 1 and 3) of an `isolated_cpus` child |
-| `MTL_CPU_ISOLATION` | `isolate.sh`, for the command; `KahawaiTest --nic` with no root on isolated lcores | `exclusive` or `none`. The RL cases read it. |
+| `MTL_LCORE_ARGUMENT` | The caller | The CPUs of the DPDK lcores, for example `54-63`. An `isolated_cpus` case fails unless the kernel isolates each of them: see [CPU isolation](#cpu-isolation). |
 | `NOCTX_REQUIRE_STRICT` | `KahawaiTest --nic`, when the caller did not set it | `1`: an unsuitable strict topology fails, and does not skip |
 | `MTL_TEST_LINK_MBPS` | `KahawaiTest --nic`, when the caller did not set it | The lowest link speed of the PFs of the ports. `MTL_TEST_REQUIRE_LINK_BPS()` reads it. |
 | `NOCTX_TEST_DURATION` | The caller | The run length of a NoCtx case in seconds, 1 to 3600. The default is 20. |
@@ -60,12 +58,11 @@ sudo -E .github/scripts/gtest.sh e830_pf                              # the *_pf
 
 `gtest.sh <tag> [KahawaiTest options]` prepares the hardware of one card, then runs `KahawaiTest --nic=<tag>`. It does these steps:
 
-1. It exports `MTL_ISOLATE_SH`.
-2. It finds the ice PFs with link up (`script/mtl_nicctl.sh list up`). It keeps each pair of PFs of one card that `KahawaiTest --nic=<tag> --port_list=<a>,<b> --list_plan --gtest_filter=-*` accepts.
-3. When the plan of the tag has a `pf_pair` case that runs (`e830_pf`), it removes the VFs of the first pair, binds the two PFs to `vfio-pci`, and passes `<a>,<b>`. It refuses this (exit 3) while `vfio_pci` has `disable_idle_d3=N`: an E830 with both PFs in D3hot loses its PTM time until a reboot (SDBQ-4509).
-4. Else it takes the first pair whose PFs have 2 `vfio-pci` VFs each, runs `vf_rss_lut` on both PFs, and passes the VFs as `A0,B0,A1,B1`. When no pair has the VFs, it makes 2 trusted VFs on each PF of the first pair (`create_tvf`).
-5. It prints `Runner: <uname -a>` and `Card <tag>: PF <a> and PF <b>, ports <ports>`, and runs `KahawaiTest --nic=<tag> --port_list=<ports> "$@"`.
-6. It leaves the PFs and the VFs as they are. `task cleanup` runs before and after each CI job. It stops the test processes, and `stabilize-nics.sh` puts each PF on `vfio-pci` back on its kernel driver, removes the VFs of each ice PF, and gives a CORE reset to an ice card with a TX rate limit left, or with a PTM time more than 10 us off (SDBQ-4509). Each job makes the VFs that it needs.
+1. It finds the ice PFs with link up (`script/mtl_nicctl.sh list up`). It keeps each pair of PFs of one card that `KahawaiTest --nic=<tag> --port_list=<a>,<b> --list_plan --gtest_filter=-*` accepts.
+2. When the plan of the tag has a `pf_pair` case that runs (`e830_pf`), it removes the VFs of the first pair, binds the two PFs to `vfio-pci`, and passes `<a>,<b>`. It refuses this (exit 3) while `vfio_pci` has `disable_idle_d3=N`: an E830 with both PFs in D3hot loses its PTM time until a reboot (SDBQ-4509).
+3. Else it takes the first pair whose PFs have 2 `vfio-pci` VFs each, runs `vf_rss_lut` on both PFs, and passes the VFs as `A0,B0,A1,B1`. When no pair has the VFs, it makes 2 trusted VFs on each PF of the first pair (`create_tvf`).
+4. It prints `Runner: <uname -a>` and `Card <tag>: PF <a> and PF <b>, ports <ports>`, and runs `KahawaiTest --nic=<tag> --port_list=<ports> "$@"`.
+5. It leaves the PFs and the VFs as they are. `task cleanup` runs before and after each CI job. It stops the test processes, and `stabilize-nics.sh` puts each PF on `vfio-pci` back on its kernel driver, removes the VFs of each ice PF, and gives a CORE reset to an ice card with a TX rate limit left, or with a PTM time more than 10 us off (SDBQ-4509). Each job makes the VFs that it needs.
 
 A user that is not root needs `sudo` for `mtl_nicctl.sh` and `modprobe vfio-pci`: `gtest.sh` calls it itself. Each call of `mtl_nicctl.sh` has a limit of 180 s, because a wedged driver blocks it. `task ci:gtest-nightly -- <tag>` runs the same script.
 
@@ -85,12 +82,12 @@ sudo ./build/tests/KahawaiTest --port_list=0000:xx:01.0,0000:xx:01.1 --gtest_fil
 # One NoCtx case in this process, for 60 s. An unsuitable topology fails, and does not skip.
 sudo NOCTX_TEST_DURATION=60 NOCTX_REQUIRE_STRICT=1 ./build/tests/KahawaiTest \
   --port_list=0000:xx:xx.x,0000:yy:yy.y --gtest_filter=NoCtxTest.st20p_user_pacing
-# The contract of a card on your own ports, with CPU isolation
-sudo MTL_ISOLATE_SH="${PWD}/tests/tools/isolate/isolate.sh" ./build/tests/KahawaiTest \
+# The contract of a card on your own ports, on isolated CPUs
+sudo MTL_LCORE_ARGUMENT=<CPUs> ./build/tests/KahawaiTest \
   --nic=e810 --port_list=<A0>,<B0>,<A1>,<B1> --gtest_filter='NoCtxTest.st30p_*'
 ```
 
-Without `--nic`, each case runs on the given ports, and `MTL_TEST_NA()` skips. The strict NoCtx cases skip on an unsuitable topology, unless `NOCTX_REQUIRE_STRICT=1`. No case runs under `isolate.sh`. So run an `isolated_cpus` case with `--nic` and `MTL_ISOLATE_SH`, as the third example does.
+Without `--nic`, each case runs on the given ports, and `MTL_TEST_NA()` skips. The strict NoCtx cases skip on an unsuitable topology, unless `NOCTX_REQUIRE_STRICT=1`.
 KahawaiTest finds the `NoCtxTest.*` cases in the selection itself. [Process model](../tests/integration.md#process-model) tells which cases share a process.
 
 ## The e830_pf phase
@@ -100,11 +97,10 @@ Each phase has its own report. `gtest.sh` binds the two PFs to `vfio-pci` for th
 
 ## CPU isolation
 
-`KahawaiTest --nic` runs each case that needs `isolated_cpus` as `$MTL_ISOLATE_SH -- KahawaiTest ...`, with `MTL_ISOLATE=require`. `MTL_ISOLATE_PORTS` gets the A ports (TX), and `MTL_ISOLATE_MEM_PORTS` gets the B ports (RX, timed by their NIC).
-When `MTL_ISOLATE_SH` is not set, the case fails with no process. When `isolate.sh` cannot make the partition, it exits with an error, and the planner fails the case. When `KahawaiTest` does not run as root, the case skips with `needs root: ...`. [CPU isolation (isolate.sh)](test_tools.md#cpu-isolation-isolatesh) gives the tool, its requirements and its limits.
+A case that needs `isolated_cpus` runs only when each CPU of `MTL_LCORE_ARGUMENT` is in `/sys/devices/system/cpu/isolated` and in `/sys/devices/system/cpu/nohz_full`. The boot parameters `isolcpus=` and `nohz_full=` put it there. Else the case fails and names the CPU: it does not skip, with or without `--nic`, as root or not.
 [CPU isolation](../performance/isolation.md) gives the background.
 
-With no root there is no partition. Then the case runs with no `isolate.sh` when each CPU of `MTL_LCORE_ARGUMENT` has the boot parameters `isolcpus` and `nohz_full`, and skips when one CPU has not.
+`sudo` drops the variable. Use `sudo -E`, or give it on the command line: `sudo MTL_LCORE_ARGUMENT=<CPUs> ...`.
 
 ## Print the plan
 
@@ -144,7 +140,7 @@ KahawaiTest refuses each removed mode option with `option --<name> was removed: 
 | `=== KahawaiTest phase <n>: <label> on <setup>[, isolated] ===` | A process starts. The label is the suite, or the NoCtx case. |
 | `Left out: <count> cases: <why>; --list_plan names them` | `--nic` or `--pr` left cases out (stderr) |
 | `[  FAILED  ] <case>: <tag> must pass <setup>: the ports give no <setup>` | The card must pass the case, but the ports of the run do not give its setup. No process starts. |
-| `[  FAILED  ] <case>: <tag> must pass <setup>: MTL_ISOLATE_SH is not set` | An `isolated_cpus` case, and no `MTL_ISOLATE_SH` |
+| `[  FAILED  ] <case>: <tag> must pass <setup>: CPU <n> of MTL_LCORE_ARGUMENT is not in <list>` | An `isolated_cpus` case, and the kernel does not isolate the CPU. No process starts. |
 | `[  FAILED  ] <case>: the process ended with <rc> before it wrote a result; see the log` | The child crashed, or a signal stopped it, before it wrote its JSON file |
 | `Phase '<label>' did not end in <900 or 2100> s; stopping it` | A shared suite ran past 900 s, or a NoCtx case past 2100 s |
 | `main, --gtest_repeat and GTEST_REPEAT are not supported: run KahawaiTest again` | `--gtest_repeat` or `GTEST_REPEAT` is set. Exit status 2. |
@@ -182,8 +178,8 @@ These are the failures of the NoCtx timing cases. [Timing model](../tests/integr
 | --- | --- |
 | The elapsed error jumps by ~2^32 ns (≈4.29 s), or "NIC RX timestamp moved backwards" | The iavf vector RX path dropped a descriptor timestamp and corrupted the 32→64-bit extension. Make sure that the `nb_rx_desc` workaround in `dev_config_port()` is active ([RX Timing Parser](../design.md#616-rx-timing-parser)). |
 | `TX_VIDEO_SESSION(...): transmitter mismatch troffset N` next to a late frame | The tasklet stalled over the RL warm-up window, so it sent no pads (`stat_trans_troffset_mismatch`). Look for a busy or shared lcore. |
-| `st30p_user_pacing` fails on one late buffer | Kernel housekeeping or preemption of the TSC-paced audio scheduler. Make sure that the case ran in an exclusive partition. Also look at the work that needs boot parameters, in the [limits of isolate.sh](test_tools.md#limits). |
-| `st30p_user_pacing ... needs an exclusive CPU partition` | The case did not run under `tests/tools/isolate/isolate.sh` with an exclusive partition. Use `KahawaiTest --nic`. See the `WARNING` of the wrapper. |
+| `st30p_user_pacing` fails on one late buffer | Kernel housekeeping or preemption of the TSC-paced audio scheduler. Look for IRQs, RCU callbacks and per-CPU work on the isolated CPUs ([CPU isolation](../performance/isolation.md)). |
+| `needs isolated CPUs, but <why>` | `MTL_LCORE_ARGUMENT` names no CPUs, or CPUs that the kernel does not isolate. See [CPU isolation](#cpu-isolation). |
 | `st30p_redundant_latency*` RX buffers short of TX, and the message shows `stat_slot_get_frame_fail` | Back-pressure: the RX consumer did not return buffers, and the session refused packets. |
 | An error of about `T` from one frame to the end | A frame was lost or a slot was skipped, so `idx_rx` no longer matches the TX index. Look at `stat_epoch_drop` and at the RX loss. |
 | `frames timed with software RX times` | The RX port gives no NIC RX timestamps, and the parser used software times. MTL drops `MTL_FLAG_ENABLE_HW_TIMESTAMP` with no message when the port does not have the offload. |

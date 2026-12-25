@@ -21,9 +21,7 @@ inputs:
     required: false
     default: ''
   require_run:
-    description: >-
-      Fail when each selected case skipped, on a host whose kernel has nohz_full
-      CPUs. On another host it is a warning.
+    description: Fail when each selected case skipped.
     required: false
     default: 'false'
   build_sha256:

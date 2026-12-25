@@ -81,7 +81,7 @@ Each directory of `tests/single/` tests one protocol or one backend. One source 
 | `performance/` | Capacity sweeps on 1 to 4 NICs, TX only and TX with RX |
 | `ptp/` | The internal PTP of MTL, with ST 2110-20 across interface profiles |
 | `rss_mode/` | The RSS modes, for audio and for video |
-| `rx_timing/` | The RX timing parser (ST 2110-21) for video formats and replicas, in an exclusive CPU partition |
+| `rx_timing/` | The RX timing parser (ST 2110-21) for video formats and replicas, on isolated CPUs |
 | `st20/` | ST 2110-20 RTP-level TX user pacing |
 | `st20p/` | ST 2110-20 pipeline: formats, format conversion, input formats, frame rates, resolutions, interlace, pacing, pacing way, packing, ST 2022-7 redundancy, multicast, many sessions, RSS, RGB24, integrity, drop when late, mono pool, transport format |
 | `st22p/` | ST 2110-22 compressed video: codec, format, frame rate, interlace, quality, ST 2022-7 redundancy, unicast |

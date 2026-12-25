@@ -77,7 +77,7 @@ markings. `MTL_NEEDS(Suite, Name, "a,b")` gives its needs, from
 - `pf_pair`: 2 PFs of one card on vfio-pci (the `*_pf_tsn_pacing` cases, tag `e830_pf`)
 - `kernel_lo`: the kernel socket loopback
 
-`isolated_cpus` runs the case in a CPU partition of `isolate.sh`. The other needs
+`isolated_cpus` runs the case on the isolated lcores of `MTL_LCORE_ARGUMENT`. The other needs
 are what a run can lack: `dma`, `bw_mbps:N`, `ports:N`, `iova_va`, `dpdk_pmd`,
 `hdr_split`, `avx512`, `launch_time`. Each case records `mtl_api`,
 `mtl_feature`, `mtl_checks`, `mtl_summary` and `mtl_needs` in the GoogleTest
@@ -117,7 +117,7 @@ sudo ./build/tests/KahawaiTest \
 - It finds two ice PFs of one card with link up, and asks `KahawaiTest --nic=<card> --list_plan` that they are that card
 - For a tag whose cases need `pf_pair` (`e830_pf`), it removes the VFs of the two PFs, binds the PFs to vfio-pci, passes them, and binds them to ice at the end
 - Else it gives each PF 2 trusted VFs (`mtl_nicctl.sh create_tvf`) when the PF has none, and removes them at the end. On PFs that have VFs, it runs `vf_rss_lut`
-- It exports `MTL_ISOLATE_SH` and runs `KahawaiTest --nic=<card> --port_list=A0,B0,A1,B1 "$@"`
+- It runs `KahawaiTest --nic=<card> --port_list=A0,B0,A1,B1 "$@"`
 - Exit status: that of KahawaiTest, 2 when the host has no such card, 3 on a host fault (`mtl_nicctl.sh` did not end in 180 s)
 
 `KahawaiTest --nic=<card>` runs the support contract of `harness/cards.hpp`: each card, its PCI IDs, and the features that its CI job must pass:
@@ -125,7 +125,7 @@ sudo ./build/tests/KahawaiTest \
 - It leaves out each case whose needs the card does not have (`Left out: 2 cases: e810 has no pf_pair` on stderr)
 - It runs the shared cases of each suite and setup in one process (a port has 128 RL shapers in a process), then each NoCtxTest case in a new process (2100 s limit), in series, each on the ports of its setup. A new process resets EAL, not the NIC configuration
 - A case whose setup the ports do not give fails with no process (`e810 must pass cross_pf_quad: the ports give no cross_pf_quad`)
-- It runs each `isolated_cpus` case under `$MTL_ISOLATE_SH --` with `MTL_ISOLATE=require`, `MTL_ISOLATE_PORTS` = the A ports and `MTL_ISOLATE_MEM_PORTS` = the B ports
+- An `isolated_cpus` case fails with no process unless each CPU of `MTL_LCORE_ARGUMENT` is in `isolcpus` and in `nohz_full` (`harness/lcore_isolation.hpp`). Without `--nic` it fails too
 - Without `--pr`, each St20p `vf_pair` case runs again on `kernel:lo` (`kKernelLoCases`)
 - It sets `NOCTX_REQUIRE_STRICT=1`, and `MTL_TEST_LINK_MBPS` from the PF link speed, when they are not set
 - `--gtest_output=json:<dir>/gtest.json` gives one file per process: `gtest.<n>.<setup>.json`
@@ -155,8 +155,8 @@ The MCP tool `run_noctx_tests(gtest_filter=...)` also runs matching cases one pr
 Strict pacing cases SKIP unless TX and RX are on different physical ports with a
 reachable PHC and NIC RX timestamps (FAIL with `NOCTX_REQUIRE_STRICT=1`, as in
 CI); `st20p_redundant_1080p59_s8_equal_vrx_margin` needs 4 ports, TX on one PF and RX
-on the other on both legs (fewer than 4 ports: FAIL); `st30p_user_pacing` FAILs outside an isolated
-cpuset partition (`KahawaiTest --nic` runs it under `tests/tools/isolate/isolate.sh`). Per-case oracles and
+on the other on both legs (fewer than 4 ports: FAIL); an `isolated_cpus` case FAILs
+without isolated lcores. Per-case oracles and
 tolerances: [tests/integration_tests/noctx/README.md](../../tests/integration_tests/noctx/README.md).
 
 ## Interpreting Results

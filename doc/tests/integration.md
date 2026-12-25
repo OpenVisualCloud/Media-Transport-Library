@@ -111,7 +111,7 @@ are on the same card when their PCI addresses differ only in the function number
 | `cross_pf_quad` | `A0,B0,A1,B1`: 2 VFs of PF A and 2 VFs of PF B, on the same card | Exactly 4 ports are given, in this order | A NoCtx case: it gives NIC RX timestamps |
 | `pf_pair` | 2 PFs of one card on `vfio-pci` | Exactly 2 PCI ports are given, both PFs of the same card | No suite: the `*_pf_tsn_pacing` cases name it, and only `e830_pf` has it |
 | `kernel_lo` | `kernel:lo,kernel:lo`: the kernel socket data path | Always | No suite: without `--pr`, each `vf_pair` case of `kKernelLoCases` (`St20p*`) runs again on it |
-| `isolated_cpus` | The ports of the other setup, in a CPU partition of `isolate.sh`; with no root, on the lcores of `MTL_LCORE_ARGUMENT` when the kernel isolates them | `MTL_ISOLATE_SH` names `isolate.sh` | No suite: 16 CPU-timed NoCtx cases name it |
+| `isolated_cpus` | The ports of the other setup, on the lcores of `MTL_LCORE_ARGUMENT` | Each of these CPUs is in `isolcpus` and in `nohz_full` | No suite: 16 CPU-timed NoCtx cases name it |
 
 ### Needs: `MTL_NEEDS`
 
@@ -172,10 +172,10 @@ setup. The columns are: the case, its setup, what the run does with it and why, 
 | Third column | Meaning |
 | --- | --- |
 | `run` | The case runs |
-| `run in an isolated CPU partition` | The case runs under `isolate.sh` |
+| `run on isolated CPUs` | The case runs, and the kernel isolates its lcores |
 | `run on the given ports` | There is no `--nic`, so the case runs on the given ports |
 | `left out: <why>` | `--nic` or `--pr` left the case out, for example `e810 has no pf_pair` |
-| `fail: <why>` | With `--nic` and ports: the case fails with no process, for example `the ports give no cross_pf_quad` or `MTL_ISOLATE_SH is not set` |
+| `fail: <why>` | With `--nic` and ports: the case fails with no process, for example `the ports give no cross_pf_quad` or `CPU 3 of MTL_LCORE_ARGUMENT is not in ...` |
 
 ## Class structure
 
@@ -327,8 +327,8 @@ its sessions to the ports by index. `TEST_PORT_1` to `TEST_PORT_4` are the ports
 | --- | --- | --- |
 | Strict: `st20p_default_timestamps*`, `st20p_user_pacing`, `st20p_user_pacing_offset_jitter`, `st20p_exact_user_pacing`, `st20p_user_pacing_interlaced`, `st30p_user_pacing`, the next row | TX and RX on **different physical ports**. An RX port **PHC** that reads to ±1 µs. A NIC RX timestamp on frame 0. | SKIP, FAIL with `NOCTX_REQUIRE_STRICT=1`. A software RX time after frame 0: FAIL. |
 | `st20p_redundant_1080p59_s8_equal_vrx_margin` | 4 ports. The strict topology on `TEST_PORT_1` -> `_2` (leg P) and `_3` -> `_4` (leg R). The RX ports on one PHC. NIC RX timestamps ([oracle](#equal-vrx-margin-oracle)). Links of ≥ 50 Gb/s (`bw_mbps:50000`): the TX PF link carries 16 streams, ~42.5 Gb/s. | Fewer than 4 ports: FAIL. Topology: as the strict row. A software RX time: FAIL. |
-| `st20p_rl_*` | As the strict row. A TX link that carries the load (the staged cell sizes its load to the link). An exclusive CPU partition. | Topology: as the strict row. Else FAIL `RL_INVALID` ([RL wire oracle](#rl-wire-oracle)). The staged cell keeps up with its whole ramp: SKIP. |
-| `st30p_user_pacing` | An exclusive CPU partition: the `cpuset.cpus.partition` of its own cgroup reads `isolated`. The case checks it after the strict topology, which can SKIP or FAIL the case first. | FAIL, never SKIP |
+| `st20p_rl_*` | As the strict row. A TX link that carries the load (the staged cell sizes its load to the link). Isolated lcores. | Topology: as the strict row. Else FAIL `RL_INVALID` ([RL wire oracle](#rl-wire-oracle)). The staged cell keeps up with its whole ramp: SKIP. |
+| `st30p_user_pacing` | Isolated lcores: `isolated_cpus` in [Setups](#setups). The case checks them before the topology. | FAIL, never SKIP |
 | `st20p_redundant_latency_drops_even_odd`, `st30p_redundant_latency*` | 4 ports | SKIP, FAIL with `NOCTX_REQUIRE_STRICT=1` |
 | `st20p_redundant_latency_drops_even_odd` | A `MTL_SIMULATE_PACKET_DROPS` build: a build type other than release, for example `./build.sh debug` or `debugonly` | SKIP |
 | `*_pf_*` (TSN launch-time pacing) | The E830 PF ports (`gtest.sh e830_pf`). `MTL_NEEDS` `pf_pair,launch_time`. | Each tag except `e830_pf` leaves them out. On other PFs: FAIL. |
@@ -343,22 +343,19 @@ VFs of two cabled ports, `<PF0 VF0>,<PF1 VF0>,<PF0 VF1>,<PF1 VF1>`: the `cross_p
 
 A SKIP means that the host cannot measure wire timing. It never means that pacing passed, and its
 message gives the reason. `KahawaiTest --nic` sets `NOCTX_REQUIRE_STRICT=1`, so in CI a strict case
-fails and does not skip. As root, no NoCtx case skips because of CPU isolation: an `isolated_cpus` case runs
-with `MTL_ISOLATE=require` and fails without an exclusive partition. With no root, an `isolated_cpus`
-case runs with no `isolate.sh` when each CPU of `MTL_LCORE_ARGUMENT` is in
-`/sys/devices/system/cpu/isolated` and in `/sys/devices/system/cpu/nohz_full` (the boot parameters
-`isolcpus` and `nohz_full`). Else it skips with `needs root: <why>`, as the two IOVA PA cases do. The other strict cases run at
+fails and does not skip. An `isolated_cpus` case never skips because of CPU isolation. It fails when
+a CPU of `MTL_LCORE_ARGUMENT` is not in `/sys/devices/system/cpu/isolated` and in
+`/sys/devices/system/cpu/nohz_full` (the boot parameters `isolcpus` and `nohz_full`), and such a
+failure is never the known bug of the case. The two IOVA PA cases skip with `needs root: <why>`. The other strict cases run at
 each isolation level, and can fail their timing checks. The nightly runs the `st20p_rl_*` cells and
 the VRX margin case on each card. A pull request that changes the RL pacing paths runs them on an
-E810 runner (the `run-noctx-rl` job). That job fails when each case skipped on a host with
-`nohz_full` CPUs; on another host it gives a warning.
+E810 runner (the `run-noctx-rl` job). That job fails when each case skipped.
 
 `initStrictPacingContext()` adds `MTL_FLAG_ENABLE_HW_TIMESTAMP`, because NIC RX timestamps are the
 pacing oracle. It clears `MTL_FLAG_CNI_TASKLET` and sets `MTL_FLAG_RX_SEPARATE_VIDEO_LCORE`: the TX
 tasklet launches each frame in software, so the CNI and RX video tasklets stay off its scheduler.
-The partition of [isolate.sh](../development/test_tools.md#cpu-isolation-isolatesh) gets CPUs on
-the NUMA nodes of the A (TX) ports. For RX, `initStrictPacingContext()` sets
-`MTL_FLAG_ALLOW_ACROSS_NUMA_CORE`.
+The isolated lcores can all be on the NUMA node of the A (TX) ports. For RX,
+`initStrictPacingContext()` sets `MTL_FLAG_ALLOW_ACROSS_NUMA_CORE`.
 
 ### Timing model
 
@@ -526,8 +523,8 @@ The VRX margin case is the compliant load. It must raise no RL line, and pass ea
   session, named `rl_tx_<i>`) and the `frames fall behind` lines (for each scheduler). A compliant
   cell allows none of them in a stats period that started in the window. The window must hold a
   parsed dump for each second, except 2.
-- **`RL_INVALID`**: the window is invalid, and the case fails, when `MTL_CPU_ISOLATION` is not
-  `exclusive`, the PHC follower is not healthy, a frame has a software time, RX lost packets or
+- **`RL_INVALID`**: the window is invalid, and the case fails, when
+  the PHC follower is not healthy, a frame has a software time, RX lost packets or
   buffers, the TX app had no frame ready (`stat_user_busy`), the TX link is slower than the load or
   unknown (both legs count on one PF), or a failed TX session create cut the ramp short. The failed
   create also fails on its own, with no tag. The oracle does not also hold a leg that lost packets
@@ -601,5 +598,5 @@ packets, and the sessions on the busy TX scheduler failed the margin check. Leg 
 than 4 packets behind on 1799 of 1799 frames, because the redundant leg looked up the wrong trained
 rate. On shared CPUs (E830 VF TX and RX), the margin check passed 18 of 18 runs, with a spread of
 0.17–0.40 packets. But a shared CPU can underflow each session of one TX scheduler at the same time
-(up to 8 of 1799 frames seen). The case also runs the RL wire oracle on both legs, so it needs an
-exclusive partition.
+(up to 8 of 1799 frames seen). The case also runs the RL wire oracle on both legs, so it needs
+isolated CPUs.

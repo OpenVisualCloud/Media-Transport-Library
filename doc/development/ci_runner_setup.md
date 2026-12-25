@@ -60,13 +60,12 @@ setup gives, the programs of a test need no `sudo`:
 | Read and write `/dev/vfio/<group>` of the test ports | RxTxApp, KahawaiTest, FFmpeg and GStreamer |
 | Write to `/var/run/imtl`, which exists | the socket of MtlManager |
 | Write to `/dev/ptp<N>` of the capture port | `phc2sys` and the PTM check |
-| `MTL_LCORE_ARGUMENT` names CPUs that the kernel isolates with both `isolcpus=` and `nohz_full=` | the `isolated_cpus` cases of KahawaiTest; without it they skip |
+| `MTL_LCORE_ARGUMENT` names CPUs that the kernel isolates with both `isolcpus=` and `nohz_full=` | the `isolated_cpus` cases of KahawaiTest, and the pytest cases with `cpu_isolation="require"`; without it they fail |
 
 Without the right to `/var/run/imtl` or `/dev/ptp<N>`, the suite starts the program
 with `sudo`, and without the right to a VFIO node, it takes the node with `sudo`. A
 run as root needs none of this. The steps that change the host still use `sudo`: VFs
-and driver binds, addresses, `tc`, the capture, and the CPU partition of `isolate.sh`,
-which KahawaiTest makes only as root. In the acceptance suite, only `mtl_engine/root_steps.py` adds it.
+and driver binds, addresses, `tc`, and the capture. In the acceptance suite, only `mtl_engine/root_steps.py` adds it.
 
 These steps run only when the host is not ready. Without root, the message names what
 the host must prepare:

@@ -37,7 +37,6 @@ fi
 [ -x "${kahawai}" ] || { echo "Error: no KahawaiTest at ${kahawai}" && exit 2; }
 as_root=()
 [ "$(id -u)" -eq 0 ] || as_root=(sudo)
-export MTL_ISOLATE_SH=${mtl_folder}/tests/tools/isolate/isolate.sh
 
 # mtl_nicctl.sh asks the same driver as the tests do; a wedged driver blocks it.
 nicctl() {
@@ -75,7 +74,7 @@ done
 # The PFs, for a card tag whose cases need pf_pair; their VFs go first.
 ports=""
 plan=$("${kahawai}" --nic="${card}" --list_plan)
-# "run", "run, known bug ..." (MTL_KNOWN_BUG) or "run in an isolated CPU partition".
+# "run", "run, known bug ..." (MTL_KNOWN_BUG) or "run on isolated CPUs".
 if grep -q -E $'\tpf_pair\trun[\t, ]' <<<"${plan}"; then
 	read -r a b <<<"${pairs[0]}"
 	# Both E830 PFs in D3hot stop its PTM time until a reboot (SDBQ-4509). vfio-pci

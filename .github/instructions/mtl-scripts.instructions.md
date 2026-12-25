@@ -92,7 +92,7 @@ another layer.
 | --- | --- | --- |
 | **Host** | Once, and again after each boot | Not CI. On the fleet: the runner watchdog. By hand: `script/mtl_install.sh`, `script/mtl_host_setup.sh` (it keeps its parts for each boot), `.github/scripts/acceptance_setup.sh`, the `mtl-system-setup` MCP server. |
 | **Test cycle** | At the start of each CI job, before the first test | CI: the `validate-host` action, and the `ci:` tasks that each test job runs before its tests. |
-| **Test** | Before one test or suite, undone after it | The test harness: `.github/scripts/gtest.sh` (the VFs of a job) and `KahawaiTest --nic` (the process and the CPU partition of each NoCtx case), the pytest fixtures. |
+| **Test** | Before one test or suite, undone after it | The test harness: `.github/scripts/gtest.sh` (the VFs of a job) and `KahawaiTest --nic` (the process of each NoCtx case), the pytest fixtures. |
 
 | Setting | Layer | Where |
 | --- | --- | --- |
@@ -123,7 +123,6 @@ another layer.
 | A PF on `vfio-pci` for a PF test, or on its kernel driver for a kernel socket test | Test | pytest fixtures, `script/mtl_nicctl.sh` |
 | Owner of the `/dev/vfio` nodes for the test account | Test | `Nicctl.grant_vfio_access` |
 | C-state limit (`/dev/cpu_dma_latency`), for a test that needs it | Test | the fixture of that test (no test needs it yet) |
-| CPU isolation for NoCtx | Test | `tests/tools/isolate/isolate.sh` |
 | MtlManager, `ptp4l`/`phc2sys`, interface addresses, packet capture | Test | pytest fixtures. When `mtl-manager.service` runs, the MtlManager fixture stops it for the run and starts it again at the end |
 
 Rules that follow from the table:

@@ -242,11 +242,11 @@ rl_pacing: &rl_pacing
   - tests/integration_tests/noctx/handlers/st30p_handler.hpp
   - tests/integration_tests/noctx/handlers/st40p_handler.hpp
   - tests/integration_tests/harness/cards.hpp
+  - tests/integration_tests/harness/lcore_isolation.hpp
   - tests/integration_tests/harness/test_marks.hpp
   - tests/integration_tests/noctx/strategies/st20p_strategies.cpp
   - tests/integration_tests/noctx/strategies/st20p_strategies.hpp
   - tests/integration_tests/noctx/testcases/st20p_vrx_margin_tests.cpp
-  - tests/tools/isolate/isolate.sh
   - .github/workflows/cicd-pr-check.yml
   - '.github/actions/run-gtest/**'
   - Taskfile.yml

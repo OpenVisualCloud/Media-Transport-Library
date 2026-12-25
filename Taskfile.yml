@@ -24,7 +24,7 @@ tasks:
     silent: true
 
   cleanup:
-    desc: Kill stale test processes, put the PFs on their kernel driver, remove the VFs, CORE reset an ice card with a left rate limit or a bad PTM time, release isolated CPUs, remove the RAM disks of a killed run and undo perf-compare's units and L3 partitions on this host
+    desc: Kill stale test processes, put the PFs on their kernel driver, remove the VFs, CORE reset an ice card with a left rate limit or a bad PTM time, remove the RAM disks of a killed run and undo perf-compare's units and L3 partitions on this host
     cmds:
       - sudo killall -SIGKILL gtest.sh KahawaiTest ffmpeg gst-launch-1.0 RxTxApp RxTxApp_main || true
       - sudo killall -SIGINT pytest MtlManager phc2sys ptp4l netsniff-ng || true
@@ -33,7 +33,6 @@ tasks:
       - sleep 2
       - rm -rf "/dev/shm/mtl-$(id -un)"
       - sudo bash {{.CI_SCRIPTS}}/host/stabilize-nics.sh
-      - sudo {{.TASKFILE_DIR}}/tests/tools/isolate/isolate.sh --sweep
       # a warning only: a sweep that fails must not fail the jobs of other workflows
       - bash {{.CI_SCRIPTS}}/pytest/perf-compare.sh sweep || echo "::warning::Sweeping perf-compare's units and L3 groups failed"
 
@@ -178,12 +177,8 @@ tasks:
         [ "${REQUIRE_RUN:-}" = true ] || exit 0
         ran=$(jq -s '[.[] | .. | objects | select(has("result") and .result != "SKIPPED")] | length' "gtest-results/${NIC}"/gtest*.json)
         [ "${ran}" -eq 0 ] || exit 0
-        # Without nohz_full CPUs this host cannot run the isolated_cpus cases.
-        if grep -q '[0-9]' /sys/devices/system/cpu/nohz_full; then
-          echo "::error::Each selected case skipped: this run tested nothing"
-          exit 1
-        fi
-        echo "::warning::Each selected case skipped: this host has no nohz_full CPUs"
+        echo "::error::Each selected case skipped: this run tested nothing"
+        exit 1
 
   # The nightly SIMD unit job runs on a Xeon: the Cvt cases must run the AVX-512 VBMI2 kernels.
   ci:unit-simd-check:
