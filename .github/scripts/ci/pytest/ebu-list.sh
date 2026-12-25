@@ -46,7 +46,13 @@ verify)
 		echo "EBU_IP is set but EBU_USER/EBU_PASSWORD are not in ${runner_env}" >&2
 		exit 1
 	fi
-	if [[ -z $(token) ]]; then
+	# A restart of the analyser takes a few minutes. Without it, each case that captures fails.
+	for ((try = 1; try <= 10; try++)); do
+		answer=$(token)
+		[[ -z ${answer} && ${try} -lt 10 ]] || break
+		sleep "${RETRY_SECONDS:-30}"
+	done
+	if [[ -z ${answer} ]]; then
 		echo "EBU LIST at http://${ebu_ip} returned no token for ${ebu_user}" >&2
 		exit 1
 	fi

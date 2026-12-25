@@ -254,6 +254,8 @@ jobs:
         uses: ./.github/actions/pytest-setup
         with:
           nic: ${{ matrix.nic }}
+          # Without disk space, media or the analyser each case of the leg fails.
+          smoke: 'true'
 
       - name: 'execution: Run the nightly tests of ${{ env.SUITE }}'
         env:
