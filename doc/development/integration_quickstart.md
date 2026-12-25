@@ -4,7 +4,7 @@
 
 ## Build
 
-`./build.sh` builds `build/tests/KahawaiTest`. A run needs NIC ports (VFs or PFs), hugepages and root.
+`./build.sh` builds `build/tests/KahawaiTest`. A run needs NIC ports (VFs or PFs), hugepages, and root or [these permissions](ci_runner_setup.md#the-account-that-runs-the-tests).
 
 - A build type other than release, for example `./build.sh debug` or `./build.sh debugonly`, defines `MTL_SIMULATE_PACKET_DROPS`. `NoCtxTest.st20p_redundant_latency_drops_even_odd` skips without it.
 - `.github/scripts/gtest.sh` runs `.local_install/mtl/bin/KahawaiTest` when `.local_install/` exists, else `build/tests/KahawaiTest`. `KAHAWAI_TEST_BINARY` selects another binary.
@@ -64,7 +64,7 @@ sudo -E .github/scripts/gtest.sh e830_pf                              # the *_pf
 4. It prints `Runner: <uname -a>` and `Card <tag>: PF <a> and PF <b>, ports <ports>`, and runs `KahawaiTest --nic=<tag> --port_list=<ports> "$@"`.
 5. It leaves the PFs and the VFs as they are. `task cleanup` runs before and after each CI job. It stops the test processes, and `stabilize-nics.sh` puts each PF on `vfio-pci` back on its kernel driver, removes the VFs of each ice PF, and gives a CORE reset to an ice card with a TX rate limit left, or with a PTM time more than 10 us off (SDBQ-4509). Each job makes the VFs that it needs.
 
-A user that is not root needs `sudo` for `mtl_nicctl.sh` and `modprobe vfio-pci`: `gtest.sh` calls it itself. Each call of `mtl_nicctl.sh` has a limit of 180 s, because a wedged driver blocks it. `task ci:gtest-nightly -- <tag>` runs the same script.
+`gtest.sh` calls no `sudo`: run it as root, or as an account with [the permissions of the tests](ci_runner_setup.md#the-account-that-runs-the-tests). `vfio-pci` must be loaded. Each call of `mtl_nicctl.sh` has a limit of 180 s, because a wedged driver blocks it. `task ci:gtest-nightly -- <tag>` runs the same script.
 
 | Exit status | Meaning |
 | --- | --- |

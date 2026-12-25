@@ -14,7 +14,7 @@ inputs:
     description: >-
       NIC label of the runner this job landed on, i.e. runs-on. It decides
       whether the host needs the out-of-tree ICE driver: only the E8xx family is
-      served by ice, so an i225/i226 runner neither validates nor activates
+      served by ice, so an i225/i226 runner neither validates nor checks
       the module. Empty means "assume it is needed", which is what an
       unlabeled runner such as the performance rig gets.
     required: false
@@ -109,21 +109,15 @@ runs:
       shell: bash
       run: task ci:configure-host -- dpdk-plugins
 
-    - name: Preserve Task path for privileged activation
-      shell: bash
-      run: echo "TASK_BIN=$(command -v task)" >> "$GITHUB_ENV"
-
-    # env -u BASH_XTRACEFD for the same reason as the run-gtest action: the
-    # descriptor the variable names does not exist in the privileged shell.
-    - name: Activate ICE if required
+    - name: Check the loaded ICE driver if required
       if: steps.ice.outputs.required == 'true'
       shell: bash
-      run: sudo -E env -u BASH_XTRACEFD "$TASK_BIN" ci:activate-ice
+      run: task ci:activate-ice
 
     - name: Set up DMA
       if: steps.ice.outputs.required == 'true'
       shell: bash
-      run: sudo -E env -u BASH_XTRACEFD ./script/mtl_dma_setup.sh reset
+      run: ./script/mtl_dma_setup.sh reset
 
     - name: Refuse stray system copies of the install's libraries
       shell: bash
@@ -149,7 +143,7 @@ runs:
         SHADOW_HOST_USER: ${{ steps.shadow-creds.outputs.user }}
       run: task ci:configure-host -- shadow-sync
 
-    - name: Activate ICE and set up DMA on the shadow host
+    - name: Check ICE and set up DMA on the shadow host
       if: steps.shadow-creds.outputs.ip != '' && steps.ice.outputs.required == 'true'
       shell: bash
       env:

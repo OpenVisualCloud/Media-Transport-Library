@@ -69,28 +69,9 @@ rejects a bundle whose `modinfo -F vermagic` does not match the running kernel,
 and one whose `ice.ko` has no `ice_vc_cfg_q_bw`, which is the Kahawai VF rate
 limiter and the one thing a stock driver of the same kernel would pass without.
 
-Comparing the cached module with `modinfo -n ice` is not enough, because the file
-on disk can differ from the module already loaded in memory. Use `srcversion`:
-the `.ko` carries one, the kernel exports the one it loaded, and both must equal
-the cached file's before activation is skipped. No host state file is needed --
-the kernel is the state.
-
-ICE activation is a host-maintenance operation and must be implemented as one
-idempotent Taskfile command. The processes that hold a NIC are already stopped by
-the cleanup action every job runs first, so activation does not repeat that. When
-the running module differs it must:
-
-1. remove the existing VFs of the `ice` PFs, and leave a card on another driver
-  alone;
-2. unload dependent modules such as `irdma`, then unload `ice`;
-3. install and load the validated module with the host's normal module tooling;
-  and
-4. verify that the loaded module is now the cached one.
-
-It does not reload `irdma`: nothing in the suite uses RDMA, and the module returns
-on the next boot. It must not recreate VFs: every consumer builds the VF state it
-needs, and does it idempotently. If any step fails, validation fails. It must not
-continue with an unknown driver or a partly configured NIC.
+The host loads the ICE driver, and a job changes no module. `ci:activate-ice`
+compares the version of the loaded driver with `ICE_VER` of `versions.env`, and the
+job fails when they differ: it must not continue with an unknown driver.
 
 ## Workflow authoring rules
 
@@ -102,11 +83,11 @@ locally and in CI, for example:
 
 ```sh
 task ci:validate-cache COMPONENT=ice
-sudo -E "$(command -v task)" ci:activate-ice
+task ci:activate-ice
 task ci:validate-cache COMPONENT=jpegxs
 ```
 
-`ci:activate-ice` reloads the ICE module and removes the VFs of each PF.
+`ci:activate-ice` checks the loaded ICE driver and changes nothing.
 
 This keeps logs grouped by operation, makes failures reproducible without a
 runner, and avoids maintaining separate local and CI implementations.

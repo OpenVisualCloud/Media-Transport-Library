@@ -83,7 +83,7 @@ jobs:
       # The branch is resolved to a commit here, once. The test jobs check out
       # that commit, never the branch again.
       - name: Checkout MTL
-        uses: OpenVisualCloud/Media-Transport-Library/.github/actions/checkout-clean@afc7aa1d43a5cecd26c382685ef89814147c3ef3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.branch }}
           fetch-depth: ${{ inputs.branch && '0' || '1' }}
@@ -138,7 +138,7 @@ jobs:
           egress-policy: audit
 
       - name: 'preparation: Checkout MTL'
-        uses: OpenVisualCloud/Media-Transport-Library/.github/actions/checkout-clean@afc7aa1d43a5cecd26c382685ef89814147c3ef3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.build.outputs.mtl_commit }}
           fetch-depth: ${{ inputs.branch && '0' || '1' }}
@@ -222,7 +222,7 @@ jobs:
           egress-policy: audit
 
       - name: 'preparation: Checkout MTL'
-        uses: OpenVisualCloud/Media-Transport-Library/.github/actions/checkout-clean@afc7aa1d43a5cecd26c382685ef89814147c3ef3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.build.outputs.mtl_commit }}
           fetch-depth: ${{ inputs.branch && '0' || '1' }}
@@ -580,7 +580,7 @@ jobs:
         with:
           egress-policy: audit
 
-      - uses: OpenVisualCloud/Media-Transport-Library/.github/actions/checkout-clean@afc7aa1d43a5cecd26c382685ef89814147c3ef3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.branch }}
           fetch-depth: ${{ inputs.branch && '0' || '1' }}

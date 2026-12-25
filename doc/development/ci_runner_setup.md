@@ -12,8 +12,8 @@ The full table is in
 | Layer | When | Who does it | Examples |
 | --- | --- | --- | --- |
 | Host | Once, and again after each boot | Not CI: the fleet watchdog, or a person with `mtl_install.sh` and `acceptance_setup.sh` | packages, kernel command-line, hugepages, CPU governor, `vfio` access, `net.core.rmem_max`, `/mnt/media`, SSH self-login, `/etc/mtl-ci/runner.env` |
-| Test cycle | Start of each CI job | the `validate-host` action and the `ci:pytest-setup` steps | stop stale processes, restore the builds, load the ICE module under test, bind the DMA devices, the acceptance virtualenv |
-| Test | One test or suite, undone after it | `gtest.sh`, the pytest fixtures | VFs on a PF, PF driver, `/dev/vfio` owner, C-states, NoCtx CPU isolation |
+| Test cycle | Start of each CI job | the `validate-host` action and the `ci:pytest-setup` steps | stop stale processes, restore the builds, check the loaded ICE driver, bind the DMA devices, the acceptance virtualenv |
+| Test | One test or suite, undone after it | `gtest.sh`, the pytest fixtures | VFs on a PF, PF driver, C-states, NoCtx CPU isolation |
 
 A CI job never installs packages and never changes a host setting. A missing
 host setting fails the job, and the host owner fixes the host. A host that
@@ -41,10 +41,8 @@ in `custom-pytest.yml` reads `/etc/mtl-ci/shadow-host`, a file defining `IP` and
 
 The validate-host action syncs the SUT's `.local_install`, `script/`, `tests/`
 and its cache and host scripts to the shadow, at the same path, and then runs
-the SUT's ICE activation there: the shadow loads the same out-of-tree ice module.
-The shadow therefore runs the SUT's kernel release, and `SHADOW_USER` has
-passwordless sudo; with another kernel the bundle has no module for it, and
-the step fails. The VFs need no kernel module: DPDK's iavf driver is part of the
+the SUT's ICE check and DMA setup there. `SHADOW_USER` needs the permissions of
+[the account that runs the tests](#the-account-that-runs-the-tests). The VFs need no kernel module: DPDK's iavf driver is part of the
 synced `.local_install`.
 
 Only credentials for genuinely external services remain repository secrets:
@@ -52,23 +50,44 @@ Only credentials for genuinely external services remain repository secrets:
 
 ## The account that runs the tests
 
-The tests run as an account that is not root. With these rights, which the host
-setup gives, the programs of a test need no `sudo`:
+The jobs and the tests run each command as one account, with no `sudo`. Root has all of
+these permissions. Another account needs them from the host. In the code, a comment
+`needs permission:` marks each command that uses one.
 
-| Right | For |
+Capabilities, as ambient capabilities of the runner service and of the SSH sessions of
+the account (the suite logs in to its own host over SSH):
+
+| Capability | For |
 | --- | --- |
-| Read and write `/dev/vfio/<group>` of the test ports | RxTxApp, KahawaiTest, FFmpeg and GStreamer |
-| Write to `/var/run/imtl`, which exists | the socket of MtlManager |
-| Write to `/dev/ptp<N>` of the capture port | `phc2sys` and the PTM check |
-| `MTL_LCORE_ARGUMENT` names CPUs that the kernel isolates with both `isolcpus=` and `nohz_full=` | the `isolated_cpus` cases of KahawaiTest, and the pytest cases with `cpu_isolation="require"`; without it they fail |
+| `CAP_NET_ADMIN` | link state, addresses, VF trust, `tc` rules, promiscuous mode, `ethtool --reset`, the flow rules of the kernel datapath |
+| `CAP_NET_RAW` | the packet sockets of `netsniff-ng` and `tcpdump` |
+| `CAP_SYS_NICE` | real-time priority and CPU affinity of the data-plane threads |
+| `CAP_SYSLOG` | `dmesg`: the ice driver prints its TX scheduler there |
 
-Without the right to `/var/run/imtl` or `/dev/ptp<N>`, the suite starts the program
-with `sudo`, and without the right to a VFIO node, it takes the node with `sudo`. A
-run as root needs none of this. The steps that change the host still use `sudo`: VFs
-and driver binds, addresses, `tc`, and the capture. In the acceptance suite, only `mtl_engine/root_steps.py` adds it.
+Files. The kernel makes new files, owned by root, for each new VF and for each
+`/dev/vfio` group, so give them with a udev rule and not once at boot. A script waits up
+to 5 s for the rule.
 
-These steps run only when the host is not ready. Without root, the message names what
-the host must prepare:
+| Write access to | For |
+| --- | --- |
+| `sriov_numvfs`, `sriov_drivers_autoprobe` and `driver_override` of each test PF | to create and remove VFs, to bind the PF. CI resets only a card whose `sriov_numvfs` the account can write, so two accounts can share a host with one card each |
+| `driver_override`, `reset` and `rss_lut_vf_attr` (out-of-tree `ice` only) of each VF of these PFs | to bind the VF, to reset it after a crash, to give it more than 16 queue pairs |
+| `driver_override` of each DMA device of the account | `script/mtl_dma_setup.sh` |
+| `bind` and `unbind` of the drivers `vfio-pci`, `ice`, `iavf`, `igc`, `ioatdma` and `idxd` in `/sys/bus/pci/drivers`, and `/sys/bus/pci/drivers_probe` | each driver change. `driver/unbind` of a device is the `unbind` of its driver |
+| `/sys/kernel/debug/ice/<PF>/command`, and search on the directories above it | to read the TX scheduler of the card after a job |
+| `/dev/vfio/<group>` of the VFs, PFs and DMA devices, also read | RxTxApp, KahawaiTest, FFmpeg and GStreamer |
+| `/dev/ptp<N>` of the test ports, also read | `phc2sys` and the PTM check |
+| `/var/run/imtl`, which exists | the socket of MtlManager |
+
+The account also needs an unlimited `memlock`, write access to `/dev/hugepages`, and
+`MTL_LCORE_ARGUMENT` with CPUs that the kernel isolates with both `isolcpus=` and
+`nohz_full=`. Without isolated CPUs, the `isolated_cpus` cases of KahawaiTest and the
+pytest cases with `cpu_isolation="require"` fail.
+
+A job loads no module, mounts nothing, and stops no service. A bus rescan, after a port
+that does not answer, needs root: the test then fails and names the port.
+
+The host must also be ready. A message names what is missing:
 
 | State of the host | Without it |
 | --- | --- |
@@ -77,7 +96,8 @@ the host must prepare:
 | The media share is mounted | The job stops after 5 minutes |
 | `/dev/shm` has 32 GiB for the media and 8 GiB for a pcap file | The tests stop |
 | logind keeps the files of the account in `/dev/shm` when its last login ends: `RemoveIPC=no`, or `loginctl enable-linger` | The tests lose their media when the SSH connection drops |
-| `vfio-pci` is loaded with `disable_denylist=1 disable_idle_d3=1`, and the DMA channels are bound to it | The DMA cases skip |
+| `vfio-pci` is loaded with `disable_denylist=1 disable_idle_d3=1` | The DMA setup and the `e830_pf` cases stop |
+| The out-of-tree `ice` of `ICE_VER` in `versions.env` is loaded (E8xx hosts) | The job stops |
 
 ## NIC labels
 
@@ -137,15 +157,15 @@ nothing tying it to the driver. `rte_tm_capabilities_get` is no help as a
 pre-check: the iavf implementation reads the same pointer in its first
 instructions.
 
-The validation action aligns the driver on the fleet. It runs `ci:activate-ice`
-on the test host and on a configured shadow host.
+The host loads the driver at boot. A job changes no module: the validation action
+runs `ci:activate-ice` on the test host and on a configured shadow host, and it
+fails when the loaded `ice` is not the release of `ICE_VER` in `versions.env`.
 
-`ci:activate-ice` stops before it changes the host when the kernel had an oops
-since boot: bit 7 (`D`) of `/proc/sys/kernel/tainted` is set. After an oops, a
+`ci:activate-ice` also stops when the kernel had an oops since boot: bit 7 (`D`) of `/proc/sys/kernel/tainted` is set. After an oops, a
 driver can hold a lock for ever, and a write to `sriov_numvfs` then blocks the
 job until its timeout. Read the oops in the kernel log, then reboot the host.
 
-After driver activation, verify that each expected PF has a kernel netdev and
+After a change of the driver, verify that each expected PF has a kernel netdev and
 that the capture PF exposes a PHC and hardware RX timestamping (`ethtool -T`).
 A loaded module alone does not establish capture readiness.
 
@@ -338,10 +358,9 @@ including a session that is streaming -- sees the media clock jump by the
 leap-second offset. Change the watchdog's expected value if the fleet needs a
 different one.
 
-CI activation retries a PF that reports no hardware RX timestamps or PHC once,
-after every PF has probed and before VFs are created, because a PF probed ahead
-of its shared-clock owner comes up without one. A PF still without one is
-reported and not failed: only the sniff PF's timestamps reach a verdict, and the
+A PF probed ahead of its shared-clock owner comes up without hardware RX
+timestamps or a PHC, until it is bound to `ice` again. `ci:activate-ice` reports
+such a PF and does not fail: only the sniff PF's timestamps reach a verdict, and the
 acceptance suite gates that interface itself — a capture clock that will not
 synchronise blocks the test. PTP tests and hosts using `capture_cfg.phc_sync:
 false` need their configured clock arrangement verified rather than an additional
@@ -375,24 +394,9 @@ timing checks legitimately fail. `media_type: video` plus a correct
 
 ### Capture needs privilege, and it fails quietly without it
 
-`netsniff-ng` opens a `PF_PACKET` socket and raises
-`/proc/sys/net/core/{r,w}mem_max`, so unprivileged it prints `Permission denied`
-and `Creation of PF socket failed` — and then **exits 0**, which made an SSH
-session running as the ordinary lab user look like it had captured. It runs under
-`sudo`, so the host must let the account of the tests run `sudo netsniff-ng`. The
-verify step starts a capture for 3 seconds and fails when it does not keep running.
-
-File capabilities are not an alternative: `setcap cap_net_raw,cap_net_admin+ep`
-gets past the socket, but netsniff-ng then fails on `ioprio_set` for a realtime
-I/O class, which wants `CAP_SYS_ADMIN`. Granting that to a binary is no better
-than running it as root.
-
-Two consequences of capturing as root are handled in the framework, and are worth
-knowing when reading it: the pcap belongs to root, so it is removed with
-`sudo rm` (the default `pcap_dir` is sticky `/tmp`, where the test account cannot
-unlink a root-owned file); and because `sudo` does not pass signals to its child,
-the capture is reaped with `sudo pkill` on the argv rather than through the
-process handle, the same way `conftest._reap_ptp_daemons` reaps ptp4l.
+`netsniff-ng` opens a `PF_PACKET` socket and sets promiscuous mode, so it needs
+`CAP_NET_RAW` and `CAP_NET_ADMIN`. Without them it prints `Creation of PF socket
+failed`, and some versions then **exit 0**. The verify step starts a capture for 3 seconds and fails when it does not keep running.
 
 ## The DMA channels that host validation serves
 
@@ -408,15 +412,13 @@ device comes up on `idxd`, so a step that refused to touch those refused every
 host in the fleet — and it refused the leg, not just the DMA cases, which cost
 three gtest legs a round for nothing.
 
-Two facts make the runtime version work, and neither needs a reboot:
+Two facts make this work:
 
 - `vfio-pci` carries a denylist that includes Intel DSA (`8086:0b25`), and a bind
   against a denylisted device ends in `Cannot bind to driver vfio-pci: [Errno
   22]` with `exists in vfio-pci device denylist, driver probing disallowed` in
   `dmesg`. `disable_denylist=1` turns it off, and the parameter is `0444` once
-  the module is loaded — so the job *reloads* the module, which is allowed:
-  nothing holds `vfio_pci` open between jobs, and the ports and channels this
-  step binds are all bound after the reload.
+  the module is loaded. So the host sets it at boot, and the step fails without it.
 - `idxd` releases a DSA device on request. On the EMR host this was proven on
   (kernel 6.8) `dpdk-devbind.py -b vfio-pci` moved one over with `dmesg` reading
   `device denylist disabled - allowing device 8086:0b25`, and all 17 `Dma` gtest
@@ -441,11 +443,11 @@ a limit of 16 for exactly this reason, and now runs the leg without DMA offload
 instead.
 
 A platform that lists no DMA device at all needs its DSA or CBDMA engines
-enabled in the BIOS first. A host where something else keeps `vfio_pci` loaded,
-so the reload cannot happen, is the one case left for the boot-time version:
+enabled in the BIOS first. The options of `vfio-pci`, which need a reboot when
+the module is loaded:
 
 ```bash
-echo 'options vfio-pci disable_denylist=1' | sudo tee /etc/modprobe.d/vfio-pci.conf
+echo 'options vfio-pci disable_denylist=1 disable_idle_d3=1' | sudo tee /etc/modprobe.d/vfio-pci.conf
 ```
 
 ## Test hosts need hugepages

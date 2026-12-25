@@ -81,20 +81,18 @@ shadow-sync)
 		"${root_dir}/./versions.env" "${remote}:${root_dir}/"
 	;;
 shadow-activate-ice)
-	# The activation of the SUT, on the shadow, from the synced copy: it loads
-	# the same out-of-tree ice module, and fails when the bundle has no module for
-	# the shadow's kernel rather than leaving the in-tree ice in place.
+	# The check of the SUT, on the shadow, from the synced copy.
 	remote="${SHADOW_HOST_USER}@${SHADOW_HOST_IP}"
 	# shellcheck disable=SC2029
 	ssh "${shadow_ssh_options[@]}" "$remote" \
-		"sudo -n bash '${root_dir}/.github/scripts/ci/host/activate-ice.sh'"
+		"bash '${root_dir}/.github/scripts/ci/host/activate-ice.sh'"
 	;;
 shadow-reset-dma)
 	# Prepare the synced shadow with the same command that prepared the SUT.
 	remote="${SHADOW_HOST_USER}@${SHADOW_HOST_IP}"
 	# shellcheck disable=SC2029
 	ssh "${shadow_ssh_options[@]}" "$remote" \
-		"sudo -n bash '${root_dir}/script/mtl_dma_setup.sh' reset"
+		"bash '${root_dir}/script/mtl_dma_setup.sh' reset"
 	;;
 *)
 	echo "unknown configure-host mode: $1" >&2

@@ -40,12 +40,12 @@ capture_works() {
 		return 1
 	}
 	dir=$(mktemp -d)
-	# shellcheck disable=SC2024 # the log belongs to this account
-	sudo -n netsniff-ng --silent --in "${interface}" --out "${dir}/check.pcap" -T 0xa1b23c4d >"${dir}/log" 2>&1 &
+	# needs permission: CAP_NET_RAW, CAP_NET_ADMIN
+	netsniff-ng --silent --in "${interface}" --out "${dir}/check.pcap" -T 0xa1b23c4d >"${dir}/log" 2>&1 &
 	sleep 3
 	if [[ -n $(jobs -rp) ]]; then
 		works=0
-		sudo -n pkill -TERM -x netsniff-ng || true
+		pkill -TERM -x netsniff-ng || true
 	else
 		echo "netsniff-ng cannot capture on ${interface}; the host must give $(id -un) that right:" >&2
 		cat "${dir}/log" >&2

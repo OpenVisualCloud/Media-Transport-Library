@@ -240,15 +240,9 @@ same ICE bundle of the `mtl-build` artifact. NIC type is not part of the key and
 not require separate producer jobs. A kernel mismatch indicates runner drift
 and fails validation instead of triggering a host-side build.
 
-Driver activation is separate from driver compilation. Activation asks one
-question — is the running driver already the cached module? — and does nothing
-if it is. The kernel exposes no hash of a loaded module, so the answer comes
-from the artifact being the file at the `updates/` path modprobe prefers, the
-loaded `srcversion` matching that file, and the reported Kahawai version. On a
-mismatch it stops NIC users, zeroes the VFs of the ice PFs, unloads dependent
-modules and ICE, installs the validated module, and confirms the running driver
-is that artifact. Gtest and pytest jobs never compile, install, or reload a
-driver.
+The host loads the driver at boot. `ci:activate-ice` compares its version with
+`ICE_VER` of `versions.env`, and the job fails when they differ. Gtest and pytest
+jobs never compile, install, or reload a driver.
 
 Host validation prepares each E8xx NIC before a test suite starts.
 `script/mtl_dma_setup.sh reset` binds two DMA channels on each NUMA node. Validation
