@@ -38,6 +38,22 @@ environment)
 	printf '%s\n' "${local_install}/mtl/bin" "${local_install}/ffmpeg/bin" \
 		"${local_install}/dpdk/bin" >>"$GITHUB_PATH"
 	;;
+lcores)
+	# A host without isolated CPUs, such as a performance host, sets no MTL_LCORE_ARGUMENT.
+	[ -n "${MTL_LCORE_ARGUMENT:-}" ] || {
+		echo "MTL_LCORE_ARGUMENT is not set: the tests use any CPU"
+		exit 0
+	}
+	cpus() { tr , '\n' <<<"$1" | while IFS=- read -r first last; do seq "$first" "${last:-$first}"; done | sort; }
+	lcores=$(cpus "$MTL_LCORE_ARGUMENT")
+	for list in isolated nohz_full; do
+		missing=$(comm -23 <(echo "$lcores") <(cpus "$(<"${SYS_ROOT:-/sys}/devices/system/cpu/${list}")" 2>/dev/null) | paste -sd,)
+		[ -z "$missing" ] || {
+			echo "CPUs ${missing} of MTL_LCORE_ARGUMENT are not in /sys/devices/system/cpu/${list}" >&2
+			exit 1
+		}
+	done
+	;;
 stray-libraries)
 	# The install carries libmtl, DPDK, SVT-JPEG-XS and the plugins and finds
 	# them relative to itself. A copy of one of them in a system directory is

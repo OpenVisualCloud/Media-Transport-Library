@@ -198,6 +198,30 @@ test_ice_install_guards() {
 
 test_ice_install_guards
 
+# "<MTL_LCORE_ARGUMENT> <isolated> <nohz_full> <CPUs named as missing, or ->".
+test_lcores() {
+	local sys lcores isolated nohz want out
+	sys=$(mktemp -d)
+	mkdir -p "${sys}/devices/system/cpu"
+	while read -r lcores isolated nohz want; do
+		echo "${isolated}" >"${sys}/devices/system/cpu/isolated"
+		echo "${nohz}" >"${sys}/devices/system/cpu/nohz_full"
+		out=$(MTL_LCORE_ARGUMENT=${lcores#unset} SYS_ROOT=${sys} \
+			bash .github/scripts/ci/host/configure-host.sh lcores 2>&1 >/dev/null) || true
+		[[ ${want} = - && -z ${out} || ${out} == "CPUs ${want} of "* ]] ||
+			fail .github/scripts/ci/host/configure-host.sh "lcores ${lcores} ${isolated} ${nohz}: '${out}'"
+	done <<'CASES'
+54-55,118 54-63,118-127 54-63,118-127 -
+53-55 54-63 50-63 53
+54-58 54-63 54-57 58
+54-55 54-63 (null) 54,55
+unset 0 (null) -
+CASES
+	rm -rf "${sys}"
+}
+
+test_lcores
+
 # A fake /sys and host.conf: a kept plain port on vfio-pci, a kept E810 PF with
 # 4 VFs, and a kept igc port that the host now uses in a bond.
 test_host_setup_kept_ports() {

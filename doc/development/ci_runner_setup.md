@@ -92,8 +92,8 @@ to 5 s for the rule.
 
 The account also needs an unlimited `memlock`, write access to `/dev/hugepages`, and
 `MTL_LCORE_ARGUMENT` with CPUs that the kernel isolates with both `isolcpus=` and
-`nohz_full=`. Without isolated CPUs, the `isolated_cpus` cases of KahawaiTest and the
-pytest cases with `cpu_isolation="require"` fail.
+`nohz_full=`. The job stops when a CPU of `MTL_LCORE_ARGUMENT` is not isolated.
+Without the variable, the host has no isolated CPUs, and the job runs.
 
 A job loads no module, mounts nothing, and stops no service. A bus rescan, after a port
 that does not answer, needs root: the test then fails and names the port.

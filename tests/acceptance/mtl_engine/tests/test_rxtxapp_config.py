@@ -2,7 +2,7 @@
 # Copyright(c) 2026 Intel Corporation
 
 import pytest
-from mtl_engine.rxtxapp import RxTxApp, require_isolated_lcores
+from mtl_engine.rxtxapp import RxTxApp
 
 PAYLOAD = "/mnt/ramdisk/media/payload.txt"
 
@@ -80,40 +80,3 @@ def test_receiver_that_writes_a_file_gets_the_largest_frame_pool(params, expecte
 
     assert command.count("--rx_video_fb_cnt") == (1 if expected else 0)
     assert expected is None or expected in command
-
-
-class _Host:
-    """A host that prints MTL_LCORE_ARGUMENT, isolated and nohz_full, one per line."""
-
-    name = "host"
-
-    def __init__(self, *lines):
-        self.lines, self.connection = lines, self
-
-    def execute_command(self, cmd, **_):
-        return type("Result", (), {"stdout": "\n".join(self.lines) + "\n"})()
-
-
-@pytest.mark.parametrize(
-    "lines, why",
-    [
-        (("", "0-63", "0-63"), "MTL_LCORE_ARGUMENT"),
-        (("(0-3)@4", "0-63", "0-63"), "MTL_LCORE_ARGUMENT"),
-        (("53-55", "54-63", "50-63"), "CPU 53 .*/isolated"),
-        (("54-58", "54-63", "54-57"), "CPU 58 .*/nohz_full"),
-        (("54-58", "54-63", "(null)"), "CPU 54 .*/nohz_full"),
-    ],
-)
-def test_cpu_isolation_fails_on_a_host_without_it(lines, why):
-    with pytest.raises(pytest.fail.Exception, match=why):
-        require_isolated_lcores(_Host(*lines))
-
-
-def test_cpu_isolation_accepts_lcores_in_both_lists():
-    require_isolated_lcores(_Host("54-55,118", "54-63,118-127", "54-63,118-127"))
-
-
-def test_cpu_isolation_needs_no_root_and_no_wrapper():
-    app = RxTxApp(app_path="/unused")
-    app.set_params(cpu_isolation="require")
-    assert app.add_timeout("RxTxApp", 30).startswith("timeout ")

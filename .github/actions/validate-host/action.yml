@@ -105,6 +105,10 @@ runs:
       shell: bash
       run: ./script/mtl_dma_setup.sh reset
 
+    - name: Check that the kernel isolates the lcores of the tests
+      shell: bash
+      run: task ci:configure-host -- lcores
+
     - name: Refuse stray system copies of the install's libraries
       shell: bash
       run: task ci:configure-host -- stray-libraries

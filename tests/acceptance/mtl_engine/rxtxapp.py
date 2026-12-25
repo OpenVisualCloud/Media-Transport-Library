@@ -9,7 +9,6 @@ import json
 import logging
 import re
 
-import pytest
 from mfd_connect import SSHConnection
 
 from . import ip_pools
@@ -21,43 +20,6 @@ from .integrity_session import IntegrityIntent
 
 logger = logging.getLogger(__name__)
 RX_FILE_FB_CNT = 8  # ST20_FB_MAX_COUNT and ST22_FB_MAX_COUNT
-
-
-def _cpu_list(text: str) -> set:
-    """The CPUs of a list such as ``10-13,20``; empty for any other text, such as the
-    ``(null)`` of an empty nohz_full."""
-    cpus = set()
-    if not re.fullmatch(r"\d+(-\d+)?(,\d+(-\d+)?)*", text.strip()):
-        return cpus
-    for part in text.strip().split(","):
-        first, _, last = part.partition("-")
-        cpus.update(range(int(first), int(last or first) + 1))
-    return cpus
-
-
-def require_isolated_lcores(host) -> None:
-    """Fail unless each CPU of MTL_LCORE_ARGUMENT is in isolcpus and in nohz_full."""
-    lcore_arg, isolated, nohz_full = (
-        host.connection.execute_command(
-            "echo $MTL_LCORE_ARGUMENT; cd /sys/devices/system/cpu && cat isolated nohz_full",
-            shell=True,
-            expected_return_codes=None,
-        ).stdout.split("\n")
-        + ["", ""]
-    )[:3]
-    lcores = _cpu_list(lcore_arg)
-    if not lcores:
-        pytest.fail(
-            f"cpu_isolation: MTL_LCORE_ARGUMENT={lcore_arg} on {host.name} is no CPU list"
-        )
-    for option, text in (("isolated", isolated), ("nohz_full", nohz_full)):
-        missing = lcores - _cpu_list(text)
-        if missing:
-            pytest.fail(
-                f"cpu_isolation: CPU {min(missing)} of MTL_LCORE_ARGUMENT is not in "
-                f"/sys/devices/system/cpu/{option} ({text}) on {host.name}"
-            )
-    logger.info(f"RxTxApp runs on the isolated lcores {lcore_arg}")
 
 
 # ============================================================================
@@ -1109,12 +1071,6 @@ class RxTxApp(Application):
             raise RuntimeError(
                 "create_command() must be called before prepare_execution()"
             )
-
-        isolation = self.params.get("cpu_isolation")
-        if isolation not in (None, "require"):
-            raise ValueError(f"cpu_isolation={isolation!r}, expected None or 'require'")
-        if isolation:
-            require_isolated_lcores(host)
 
         # Write config file using mfd library (handles both local and remote hosts)
         remote_conn = host.connection
