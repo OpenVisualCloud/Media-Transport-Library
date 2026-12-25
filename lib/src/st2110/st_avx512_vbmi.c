@@ -2055,7 +2055,7 @@ uint32_t st20_444p12le_to_rfc4175_444be12_avx512_vbmi(
     __m512i c1 = _mm512_loadu_si512(y_g + done);
     __m512i c2 = _mm512_loadu_si512(r_b + done);
 
-    for (int j = 0; j < 3; j++) {
+    for (size_t j = 0; j < 3; j++) {
       __m512i s = _mm512_permutex2var_epi16(c0, _mm512_loadu_si512(c01_tbl + 32 * j), c1);
       s = _mm512_mask_permutexvar_epi16(s, c2_k[j], _mm512_loadu_si512(c2_tbl + 32 * j),
                                         c2);
@@ -2094,12 +2094,12 @@ uint32_t st20_rfc4175_444be12_to_444p12le_avx512_vbmi(
   for (done = 0; done + 32 <= pixels; done += 32) {
     __m512i s[3];
 
-    for (int j = 0; j < 3; j++) {
+    for (size_t j = 0; j < 3; j++) {
       s[j] = _mm512_maskz_loadu_epi8(k, (uint8_t*)pg + 48 * j);
       s[j] = _mm512_permutexvar_epi8(words_mask, s[j]);
       s[j] = _mm512_and_si512(_mm512_srlv_epi16(s[j], srlv_mask), sample_mask);
     }
-    for (int j = 0; j < 3; j++) {
+    for (size_t j = 0; j < 3; j++) {
       __m512i c = _mm512_permutex2var_epi16(s[0], _mm512_loadu_si512(s01_tbl[j]), s[1]);
       c = _mm512_mask_permutexvar_epi16(c, s2_k[j], _mm512_loadu_si512(s2_tbl[j]), s[2]);
       _mm512_storeu_si512(planes[j] + done, c);
