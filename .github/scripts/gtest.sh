@@ -80,7 +80,7 @@ if grep -q -E $'\tpf_pair\trun[\t, ]' <<<"${plan}"; then
 	read -r a b <<<"${pairs[0]}"
 	# Both E830 PFs in D3hot stop its PTM time until a reboot (SDBQ-4509). vfio-pci
 	# keeps a bound, unused PF in D0 only with disable_idle_d3=Y.
-	"${as_root[@]}" modprobe vfio-pci
+	[ -d /sys/module/vfio_pci ] || "${as_root[@]}" modprobe vfio-pci
 	if [ "$(cat /sys/module/vfio_pci/parameters/disable_idle_d3)" != Y ]; then
 		echo "Error: host fault: vfio_pci disable_idle_d3 is not Y; load vfio-pci with disable_idle_d3=1 (SDBQ-4509)"
 		exit 3
