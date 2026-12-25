@@ -8,8 +8,10 @@ from pathlib import Path
 
 import pytest
 from common.collect_platform_info import _collect_sw_configuration
+from common.host_setup import ensure_pf_up
 from common.mtl_manager.mtlManager import MtlManager
 from common.nicctl import Nicctl
+from mtl_engine import dma
 from mtl_engine.execute import kill_stale_processes
 from mtl_engine.ramdisk import Ramdisk
 from mtl_engine.root_steps import pkill_cmd, root_unless
@@ -127,6 +129,50 @@ def test_ramdisk_in_shm_needs_no_root(tmp_path, monkeypatch):
 def test_ramdisk_refuses_a_directory_that_is_not_its_own(tmp_path, path):
     with pytest.raises(ValueError):
         Ramdisk(_ShellHost(tmp_path), path, 1)
+
+
+class _FakeHost:
+    """A host whose commands give the reply of the first key that they contain."""
+
+    name = "host"
+
+    def __init__(self, replies):
+        self.replies, self.cmds, self.connection = replies, [], self
+
+    def execute_command(self, cmd, **_):
+        self.cmds.append(cmd)
+        out, rc = next((r for key, r in self.replies.items() if key in cmd), ("", 0))
+        return type("Result", (), {"stdout": out, "stderr": "no", "return_code": rc})()
+
+
+@pytest.mark.parametrize("flags, up", [("0x1003", True), ("0x1002", False)])
+def test_pf_is_set_up_only_when_down(flags, up):
+    host = _FakeHost({"basename": ("eth0", 0), "flags": (flags, 0), "sudo": ("", 1)})
+    if up:
+        ensure_pf_up(host, "0000:af:00.0")
+    else:
+        with pytest.raises(RuntimeError, match="eth0 .* is down.*the host must"):
+            ensure_pf_up(host, "0000:af:00.0")
+    assert ("sudo ip link set eth0 up" in host.cmds) is not up
+
+
+def test_a_running_manager_service_that_nobody_can_stop_is_an_error():
+    host = _FakeHost({"is-active": ("", 0), "sudo": ("", 1)})
+    with pytest.raises(RuntimeError, match="mtl-manager.service runs on host"):
+        MtlManager(host).start()
+
+
+def test_dma_device_on_vfio_needs_no_root():
+    host = _FakeHost({"iommu_group": ("", 0), "/driver": ("vfio-pci", 0)})
+    assert dma.bind_dma_to_vfio(host, "0000:6a:01.0")
+    assert not any("sudo" in cmd for cmd in host.cmds)
+
+
+def test_dma_bind_without_root_changes_no_module(caplog):
+    host = _FakeHost({"/driver": ("idxd", 0), "sudo": ("", 1)})
+    assert not dma.bind_dma_to_vfio(host, "0000:6a:01.0")
+    assert not any("modprobe" in cmd or "tee" in cmd for cmd in host.cmds)
+    assert "mtl_dma_setup.sh reset" in " ".join(caplog.messages)
 
 
 def test_bios_version_needs_no_sudo(tmp_path):

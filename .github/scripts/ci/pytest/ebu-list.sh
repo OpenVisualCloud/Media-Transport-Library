@@ -24,14 +24,44 @@ token() {
 			"http://${ebu_ip}/auth/login" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p' || true
 }
 
+# A capture on the second port of the card, as the suite does it. Without its rights
+# netsniff-ng ends at once, sometimes with exit status 0.
+capture_works() {
+	local bdf interface dir works=1
+	[[ -n ${PCI_DEVICE:-} ]] || {
+		echo "PCI_DEVICE is unset; the capture is not checked." >&2
+		return 0
+	}
+	interface=$(for bdf in $(lspci -Dn -d "${PCI_DEVICE##*,}" | cut -d' ' -f1); do
+		ls "/sys/bus/pci/devices/${bdf}/net" 2>/dev/null || true
+	done | sed -n 2p)
+	[[ -n ${interface} ]] || {
+		echo "No second kernel port of ${PCI_DEVICE} for the capture" >&2
+		return 1
+	}
+	dir=$(mktemp -d)
+	# shellcheck disable=SC2024 # the log belongs to this account
+	sudo -n netsniff-ng --silent --in "${interface}" --out "${dir}/check.pcap" -T 0xa1b23c4d >"${dir}/log" 2>&1 &
+	sleep 3
+	if [[ -n $(jobs -rp) ]]; then
+		works=0
+		sudo -n pkill -TERM -x netsniff-ng || true
+	else
+		echo "netsniff-ng cannot capture on ${interface}; the host must give $(id -un) that right:" >&2
+		cat "${dir}/log" >&2
+	fi
+	wait || true
+	rm -rf "${dir}"
+	return "${works}"
+}
+
 case "${1:-}" in
 verify)
 	failed=0
 	if ! command -v netsniff-ng >/dev/null; then
 		echo "netsniff-ng is not installed" >&2
 		failed=1
-	elif ! sudo -n true 2>/dev/null; then
-		echo "sudo netsniff-ng needs passwordless sudo" >&2
+	elif ! capture_works; then
 		failed=1
 	fi
 	if [[ -z ${ebu_ip} ]]; then

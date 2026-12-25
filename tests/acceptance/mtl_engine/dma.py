@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass
 from typing import Optional
 
-from .root_steps import as_root
+from .root_steps import as_root, has_root
 
 logger = logging.getLogger(__name__)
 
@@ -355,21 +355,25 @@ def bind_dma_to_vfio(host, pci_address: str) -> bool:
     DMA device cannot be used and this function returns False.
     """
     try:
-        host.connection.execute_command(as_root("modprobe vfio-pci"), shell=True)
-
         # Check if already bound to vfio-pci
         if _current_driver(host, pci_address) != "vfio-pci":
             logger.info(f"Binding DMA {pci_address} to vfio-pci on {host.name}")
+            root = has_root(host)
+            if root:
+                host.connection.execute_command(
+                    f"[ -d /sys/module/vfio_pci ] || {as_root('modprobe vfio-pci')}",
+                    shell=True,
+                )
 
             # Prepare idxd subsystem once per host: disable workqueues, rmmod,
             # configure vfio-pci denylist.  Cached to avoid redundant work
             # when binding multiple DMA devices in a loop.
-            if not getattr(host, "_idxd_prepared", False):
+            if root and not getattr(host, "_idxd_prepared", False):
                 _prepare_idxd_for_unbind(host)
                 host._idxd_prepared = True
 
             # Try manual sysfs bind first (avoids dpdk-devbind.py kernel crashes)
-            if not _sysfs_bind_vfio(host, pci_address):
+            if not root or not _sysfs_bind_vfio(host, pci_address):
                 logger.debug(
                     f"sysfs bind failed for {pci_address}, " "trying dpdk-devbind.py"
                 )
@@ -385,7 +389,9 @@ def bind_dma_to_vfio(host, pci_address: str) -> bool:
         if bound_drv != "vfio-pci":
             logger.error(
                 f"Failed to bind DMA {pci_address} to vfio-pci "
-                f"on {host.name}: driver={bound_drv}"
+                f"on {host.name}: driver={bound_drv}. An account with no root needs a "
+                "host that bound it before the tests (script/mtl_dma_setup.sh reset), "
+                "with the vfio-pci option disable_denylist=1 for DSA"
             )
             return False
 

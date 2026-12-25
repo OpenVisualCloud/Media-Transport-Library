@@ -43,7 +43,16 @@ class MtlManager:
         )
         if result.return_code == 0:
             logger.info("Stopping mtl-manager.service for the run of the suite")
-            connection.execute_command(as_root("systemctl stop mtl-manager.service"))
+            result = connection.execute_command(
+                as_root("systemctl stop mtl-manager.service"),
+                expected_return_codes=None,
+            )
+            if result.return_code != 0:
+                raise RuntimeError(
+                    f"mtl-manager.service runs on {self.host.name}, and the test account "
+                    f"cannot stop it ({(result.stderr or '').strip()}): the host must "
+                    "stop it before the tests"
+                )
             self.service_was_active = True
 
     def _restart_service(self):

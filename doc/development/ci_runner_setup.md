@@ -65,8 +65,19 @@ setup gives, the programs of a test need no `sudo`:
 Without the right to `/var/run/imtl` or `/dev/ptp<N>`, the suite starts the program
 with `sudo`, and without the right to a VFIO node, it takes the node with `sudo`. A
 run as root needs none of this. The steps that change the host still use `sudo`: VFs
-and driver binds, link state and addresses, `tc`, the capture, the RAM disks, and the
-CPU partition of `isolate.sh`. KahawaiTest makes that partition only as root.
+and driver binds, addresses, `tc`, the capture, and the CPU partition of `isolate.sh`,
+which KahawaiTest makes only as root. In the acceptance suite, only `mtl_engine/root_steps.py` adds it.
+
+These steps run only when the host is not ready. Without root, the message names what
+the host must prepare:
+
+| State of the host | Without it |
+| --- | --- |
+| Each PF is up | The tests stop |
+| `mtl-manager.service` does not run | The tests stop |
+| The media share is mounted | The job stops after 5 minutes |
+| `/dev/shm` has 32 GiB for the media and 8 GiB for a pcap file | The tests stop |
+| `vfio-pci` is loaded with `disable_denylist=1 disable_idle_d3=1`, and the DMA channels are bound to it | The DMA cases skip |
 
 ## NIC labels
 
@@ -272,8 +283,8 @@ EBU LIST instance, and reads the verdict out of the returned report
 analyser therefore produces no verdict, and says so late, inside a test.
 
 `task ci:ebu-list -- verify` checks it up front: that `netsniff-ng` is installed
-and can be run under passwordless sudo, and that the instance in `EBU_IP` returns
-a token for `EBU_USER`/`EBU_PASSWORD`. Like every other CI-facing check it installs
+and that a capture starts on the second port of `PCI_DEVICE`, and that the instance in
+`EBU_IP` returns a token for `EBU_USER`/`EBU_PASSWORD`. Like every other CI-facing check it installs
 nothing and fails with one line that names what is missing.
 
 It separates absence from misconfiguration, because only one of the two is the
@@ -368,7 +379,8 @@ timing checks legitimately fail. `media_type: video` plus a correct
 `/proc/sys/net/core/{r,w}mem_max`, so unprivileged it prints `Permission denied`
 and `Creation of PF socket failed` — and then **exits 0**, which made an SSH
 session running as the ordinary lab user look like it had captured. It runs under
-`sudo`, so the account the tests run as needs passwordless sudo.
+`sudo`, so the host must let the account of the tests run `sudo netsniff-ng`. The
+verify step starts a capture for 3 seconds and fails when it does not keep running.
 
 File capabilities are not an alternative: `setcap cap_net_raw,cap_net_admin+ep`
 gets past the socket, but netsniff-ng then fails on `ioprio_set` for a realtime
@@ -523,7 +535,8 @@ Three prerequisites are easy to miss:
   `ssh` instead, in its own step, and prints what `ssh` said.
 - the media assets. The tests read ST 2110 source files from `media_path`
   (`/mnt/media` by default), normally the lab's NFS share. `task ci:media-assets
-  -- verify` lists each file a suite reads and fails when one is missing. The test
+  -- verify` lists each file a suite reads and fails when one is missing. It gives the
+  host 5 minutes to mount the share, and does not mount it. The test
   jobs run it, because a case whose file is absent skips, and a host that lost
   the share would otherwise report a green leg that transmitted nothing.
   `MEDIA_ASSET_SET=perf` selects the sources of the performance sweep.
