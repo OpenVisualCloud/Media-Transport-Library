@@ -955,7 +955,7 @@ def delay_between_tests(test_config: dict, hosts):
                 res = host.connection.execute_command(
                     "ls /dev/vfio/ 2>/dev/null "
                     "| grep -E '^[0-9]+$' "
-                    "| xargs -I{} sudo fuser /dev/vfio/{} 2>/dev/null "
+                    "| xargs -I{} fuser /dev/vfio/{} 2>/dev/null "
                     "| tr -d ' \\n' | wc -c",
                     shell=True,
                     timeout=2,
@@ -1065,7 +1065,7 @@ class OutputFileTracker:
         """Remove all registered output files from all hosts."""
         for file_path in self._files:
             for host in self._hosts.values():
-                cmd = f"sudo rm -f {file_path}"
+                cmd = f"rm -f {file_path}"
                 try:
                     host.connection.execute_command(cmd)
                 except ConnectionCalledProcessError as e:
@@ -1123,7 +1123,7 @@ def media_file(media_ramdisk, request, hosts, test_config, output_files):
                 f"Media file not present on {host}: {src_media_file_path}",
                 pytrace=False,
             )
-        cmd = f"sudo cp {src_media_file_path} {ramdisk_media_file_path}"
+        cmd = f"cp {src_media_file_path} {ramdisk_media_file_path}"
         try:
             host.connection.execute_command(cmd)
         except ConnectionCalledProcessError as e:
@@ -1628,7 +1628,7 @@ def _reset_host_state(host, mtl_path: str) -> None:
         logger.debug("kill_stale_processes failed: %s", e)
     try:
         host.connection.execute_command(
-            "sudo rm -f /dev/hugepages/rtemap_* 2>/dev/null; true",
+            "rm -f /dev/hugepages/rtemap_* 2>/dev/null; true",
             shell=True,
             timeout=10,
             expected_return_codes=None,

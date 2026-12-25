@@ -143,11 +143,7 @@ def _collect_sw_configuration(host) -> Dict[str, str]:
     sw["cpu_cores"] = governor if governor and governor != "N/A" else "N/A"
 
     # BIOS version
-    bios_ver = _remote_cmd(
-        host,
-        "sudo dmidecode -t bios 2>/dev/null"
-        " | grep 'Version:' | head -1 | cut -d: -f2",
-    )
+    bios_ver = _remote_cmd(host, "cat /sys/class/dmi/id/bios_version 2>/dev/null")
     sw["bios_version"] = bios_ver.strip() if bios_ver else "N/A"
 
     # CPU Microcode revision
@@ -212,13 +208,8 @@ def _collect_hw_configuration(host, topo_pci_addrs: list = None) -> Dict[str, st
     hw = {}
 
     # Server model
-    server = _remote_cmd(
-        host, "sudo dmidecode -t system 2>/dev/null | grep 'Product Name' | head -1"
-    )
-    if ":" in server:
-        hw["server"] = server.split(":", 1)[1].strip()
-    else:
-        hw["server"] = server or "N/A"
+    server = _remote_cmd(host, "cat /sys/class/dmi/id/product_name 2>/dev/null")
+    hw["server"] = server.strip() if server else "N/A"
 
     # CPU info
     cpu_model = _remote_cmd(

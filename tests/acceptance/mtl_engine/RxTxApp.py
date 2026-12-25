@@ -534,7 +534,7 @@ def execute_test(
         if config["tx_sessions"][0]["st20p"][0]["height"] in (4320, 2160):
             test_time = max(test_time, HIGHRES_FLOOR_S)
 
-    command = f"sudo {RXTXAPP_EXE} --config_file {config_path}"
+    command = f"{RXTXAPP_EXE} --config_file {config_path}"
 
     if virtio_user:
         command += " --virtio_user"
@@ -1910,7 +1910,7 @@ def execute_dual_test(
             test_time = max(test_time, HIGHRES_FLOOR_S)
 
     # Prepare commands
-    base_command = f"sudo {RXTXAPP_EXE} --test_time {test_time}"
+    base_command = f"{RXTXAPP_EXE} --test_time {test_time}"
     if virtio_user:
         base_command += " --virtio_user"
     if rx_timing_parser:

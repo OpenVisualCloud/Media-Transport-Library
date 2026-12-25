@@ -319,7 +319,7 @@ class Nicctl:
         while time.monotonic() < deadline:
             try:
                 check = self.connection.execute_command(
-                    f"sudo fuser /dev/vfio/{group} 2>/dev/null; echo EXIT:$?",
+                    f"fuser /dev/vfio/{group} 2>/dev/null; echo EXIT:$?",
                     shell=True,
                     timeout=5,
                     expected_return_codes=None,
@@ -760,7 +760,7 @@ def _cleanup_hugepages(host, host_name: str) -> None:
         count = int((result.stdout or "0").strip())
         if count > 0:
             host.connection.execute_command(
-                "sudo rm -f /dev/hugepages/rtemap_*",
+                "rm -f /dev/hugepages/rtemap_*",
                 shell=True,
                 timeout=15,
             )
@@ -779,7 +779,7 @@ def _cleanup_hugepages(host, host_name: str) -> None:
         if stale_ids:
             for shm_id in stale_ids:
                 host.connection.execute_command(
-                    f"sudo ipcrm -m {shm_id}",
+                    f"ipcrm -m {shm_id}",
                     shell=True,
                     timeout=5,
                 )
@@ -834,7 +834,7 @@ def _flr_rebind_vf(host, vf: str, host_name: str) -> bool:
         timeout=30,
     )
     result = host.connection.execute_command(
-        f"sudo {devbind} -s | grep '{vf}' | head -1",
+        f"{devbind} -s | grep '{vf}' | head -1",
         shell=True,
         timeout=15,
     )
@@ -879,7 +879,7 @@ def ensure_vfio_bound(host, host_name: str, vf_list: list) -> bool:
             continue
         try:
             result = host.connection.execute_command(
-                f"sudo {devbind} -s | grep '{vf}' | head -1",
+                f"{devbind} -s | grep '{vf}' | head -1",
                 shell=True,
                 timeout=15,
             )
