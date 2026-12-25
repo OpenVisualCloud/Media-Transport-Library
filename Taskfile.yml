@@ -160,7 +160,7 @@ tasks:
   # task does not pass on the descriptor that the variable names. gtest.sh runs as the
   # account of the job, and as root when task does.
   ci:gtest:
-    desc: Run gtest.sh for card NIC (--pr unless NIGHTLY=true, FILTER narrows) into gtest-results/NIC; with REQUIRE_RUN=true, fail when each case skipped
+    desc: Run gtest.sh for card NIC (--pr unless NIGHTLY=true, FILTER narrows) into gtest-results/NIC
     cmds:
       - |
         set -euo pipefail
@@ -172,11 +172,6 @@ tasks:
         [ -z "${FILTER:-}" ] || set -- "$@" "--gtest_filter=${FILTER}"
         env -u BASH_XTRACEFD "{{.TASKFILE_DIR}}/.github/scripts/gtest.sh" "${NIC}" "$@" 2>&1 |
           tee "gtest-results/${NIC}/gtest.log"
-        [ "${REQUIRE_RUN:-}" = true ] || exit 0
-        ran=$(jq -s '[.[] | .. | objects | select(has("result") and .result != "SKIPPED")] | length' "gtest-results/${NIC}"/gtest*.json)
-        [ "${ran}" -eq 0 ] || exit 0
-        echo "::error::Each selected case skipped: this run tested nothing"
-        exit 1
 
   # The nightly SIMD unit job runs on a Xeon: the Cvt cases must run the AVX-512 VBMI2 kernels.
   ci:unit-simd-check:

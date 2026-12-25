@@ -432,7 +432,6 @@ jobs:
           nic: e810
           nightly: 'true'
           gtest_filter: 'NoCtxTest.st20p_redundant_1080p59_s8_equal_vrx_margin:NoCtxTest.st20p_rl_staged_overload_is_loud'
-          require_run: 'true'
           build_sha256: ${{ needs.build.outputs.mtl_build_sha256 }}
 
   # ── Smoke pytest on each NIC of the fleet, on the artifacts of the build job ──

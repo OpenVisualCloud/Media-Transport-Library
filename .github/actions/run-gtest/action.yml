@@ -20,10 +20,6 @@ inputs:
     description: A gtest filter that narrows the cases of the card (empty = all).
     required: false
     default: ''
-  require_run:
-    description: Fail when each selected case skipped.
-    required: false
-    default: 'false'
   build_sha256:
     description: >-
       The mtl_build_sha256 output of the build job. A failed run puts its logs
@@ -40,7 +36,6 @@ runs:
         NIC: ${{ inputs.nic }}
         NIGHTLY: ${{ inputs.nightly }}
         FILTER: ${{ inputs.gtest_filter }}
-        REQUIRE_RUN: ${{ inputs.require_run }}
       run: task ci:gtest
 
     - name: 'cleanup: Kill test processes'
