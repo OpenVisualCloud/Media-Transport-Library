@@ -10,7 +10,7 @@ import pytest
 from common.nicctl import InterfaceSetup
 from mtl_engine import ip_pools
 from mtl_engine.media_files import parse_fps_to_pformat, yuv_files
-from tests.xfail import add_issue
+from tests.xfail import known_timing_issue
 
 pytestmark = [pytest.mark.verified, pytest.mark.nightly, pytest.mark.tx_side]
 
@@ -36,19 +36,20 @@ VF_PACING_WAYS = [
 TSC_PACING_WAYS = ("tsc", "tsc_narrow")
 
 
-def _add_tick_issue(host, pacing_way, pcap_capture, request) -> None:
-    """Mark a LIST-judged TSC case as a known issue on a host with no nohz_full.
+def _tick_issue(host, pacing_way, pcap_capture):
+    """Return the known issue of a LIST-judged TSC case on a host with no nohz_full.
 
     The timer tick then stops the TX scheduler for up to 30 us each 100 ms.
     """
     if pacing_way not in TSC_PACING_WAYS or not pcap_capture.enabled:
-        return
+        return None
     nohz_full = host.connection.execute_command(
         "cat /sys/devices/system/cpu/nohz_full", expected_return_codes=None
     ).stdout
     # The kernel prints "(null)" for an empty list.
-    if not any(char.isdigit() for char in nohz_full):
-        add_issue("XFAIL: SDBQ-4623 - the timer tick stalls TSC pacing", request)
+    if any(char.isdigit() for char in nohz_full):
+        return None
+    return "XFAIL: SDBQ-4623 - the timer tick stalls TSC pacing"
 
 
 @pytest.mark.parametrize(
@@ -91,8 +92,11 @@ def test_st20p_pacing_way_load(
     media_info, media_path = media_file
     host = list(hosts.values())[0]
     # Only this load failed so far.
-    if media_info["height"] == 1080:
-        _add_tick_issue(host, pacing_way, pcap_capture, request)
+    issue = (
+        _tick_issue(host, pacing_way, pcap_capture)
+        if media_info["height"] == 1080
+        else None
+    )
     config_params = dict(
         session_type="st20p",
         nic_port_list=setup_interfaces.get_interfaces_list_single("VF"),
@@ -117,13 +121,14 @@ def test_st20p_pacing_way_load(
     )
     app = app_factory(application)
     app.create_command(**config_params)
-    app.execute_test(
-        build=mtl_path,
-        test_time=test_time,
-        host=host,
-        compliance=pcap_capture,
-        integrity=media_integrity,
-    )
+    with known_timing_issue(issue, request):
+        app.execute_test(
+            build=mtl_path,
+            test_time=test_time,
+            host=host,
+            compliance=pcap_capture,
+            integrity=media_integrity,
+        )
     app.assert_pacing_way(pacing_way)
 
 
@@ -356,8 +361,7 @@ def test_st20p_pacing_way_x_pacing(
     media_info, media_path = media_file
     host = list(hosts.values())[0]
     # The wide limits leave room for the stall.
-    if pacing != "wide":
-        _add_tick_issue(host, pacing_way, pcap_capture, request)
+    issue = _tick_issue(host, pacing_way, pcap_capture) if pacing != "wide" else None
     config_params = dict(
         session_type="st20p",
         nic_port_list=setup_interfaces.get_interfaces_list_single("VF"),
@@ -383,13 +387,14 @@ def test_st20p_pacing_way_x_pacing(
     )
     app = app_factory(application)
     app.create_command(**config_params)
-    app.execute_test(
-        build=mtl_path,
-        test_time=test_time,
-        host=host,
-        compliance=pcap_capture,
-        integrity=media_integrity,
-    )
+    with known_timing_issue(issue, request):
+        app.execute_test(
+            build=mtl_path,
+            test_time=test_time,
+            host=host,
+            compliance=pcap_capture,
+            integrity=media_integrity,
+        )
     app.assert_pacing_way(pacing_way)
 
 

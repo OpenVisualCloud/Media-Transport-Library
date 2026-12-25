@@ -10,8 +10,9 @@ from create_pcap_file.netsniff import NetsniffRecorder
 from mfd_connect.exceptions import RemoteProcessTimeoutExpired
 from mtl_engine.application_base import Application
 from mtl_engine.integrity_session import NO_INTEGRITY
-from mtl_engine.pcap_compliance import CaptureIntent
+from mtl_engine.pcap_compliance import CaptureIntent, TimingNonCompliance
 from mtl_engine.rxtxapp import RxTxApp
+from tests.xfail import known_timing_issue
 
 
 def _rxtxapp(config: dict) -> RxTxApp:
@@ -274,6 +275,29 @@ class _MinimalApp(Application):
 
     def validate_results(self, fail_on_error: bool = True) -> bool:
         return True
+
+
+@pytest.mark.parametrize("rx_error", [None, "RX reported lost packets"])
+def test_known_timing_issue_does_not_hide_a_second_failure(rx_error):
+    class WideStream:
+        def evaluate(self, intent, fail_on_error):
+            raise TimingNonCompliance("EBU LIST: wide")
+
+    class App:
+        def _dispatch_validate(self, fail_on_error):
+            if rx_error:
+                raise AssertionError(rx_error)
+            return True
+
+    class Request:
+        class node:
+            marks = []
+            add_marker = marks.append
+
+    with pytest.raises(AssertionError):
+        with known_timing_issue("SDBQ-1", Request):
+            Application._finalize_run(App(), WideStream(), None, True)
+    assert len(Request.node.marks) == (0 if rx_error else 1)
 
 
 def test_create_command_defaults_dma_auto_from_app_factory_when_unset():

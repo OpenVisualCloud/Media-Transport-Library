@@ -48,6 +48,10 @@ CAPTURE_SETTLE_TIME = 12
 _ANALYSIS_ATTEMPTS = 3
 
 
+class TimingNonCompliance(AssertionError):
+    """EBU LIST judged a stream wide where the test requires narrow."""
+
+
 def _video_streams(report: dict) -> list[dict]:
     """Return every ``media_type == "video"`` stream in an EBU LIST report."""
     return [s for s in (report.get("streams") or []) if s.get("media_type") == "video"]
@@ -432,13 +436,13 @@ class ComplianceSession:
                 "or pcap_capture.skip(...)."
             )
 
-    def _fail(self, msg: str, fail_on_error: bool) -> None:
+    def _fail(self, msg: str, fail_on_error: bool, error=AssertionError) -> None:
         update_compliance_result(self.node_id, "Fail")
         if fail_on_error:
             log_fail(msg)
         else:
             logger.info("Compliance soft-fail (fail_on_error=False): %s", msg)
-        raise AssertionError(msg)
+        raise error(msg)
 
     def _verdict(
         self, intent: CaptureIntent, *, allow_wide: bool, fail_on_error: bool
@@ -620,7 +624,7 @@ class ComplianceSession:
                 "this test but wide compliance is still expected/acceptable, "
                 "mark it with @pytest.mark.allow_wide_compliance."
             )
-            self._fail(msg, fail_on_error)
+            self._fail(msg, fail_on_error, TimingNonCompliance)
 
         packing_mismatch = _packing_mismatch_streams(report, intent.packing)
         if packing_mismatch:

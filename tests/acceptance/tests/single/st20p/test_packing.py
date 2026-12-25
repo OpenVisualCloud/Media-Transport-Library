@@ -5,7 +5,7 @@ import pytest
 from common.nicctl import InterfaceSetup
 from mtl_engine import ip_pools
 from mtl_engine.media_files import yuv_files_422rfc10
-from tests.xfail import add_issue
+from tests.xfail import known_timing_issue
 
 pytestmark = pytest.mark.verified
 
@@ -61,12 +61,13 @@ def test_st20p_packing(
     """Test each packetizer across representative frame geometry."""
     media_file_info, media_file_path = media_file
     # These cards send the short packets of this stream in pairs.
+    issue = None
     if (
         nic_family in ("e830", "e835")
         and packing == "GPM_SL"
         and media_file_info["height"] == 720
     ):
-        add_issue("XFAIL: SDBQ-4622 - VRX is over the narrow limit", request)
+        issue = "XFAIL: SDBQ-4622 - VRX is over the narrow limit"
     rx_output = output_files.register(f"{media_file_path}.out")
     host = list(hosts.values())[0]
     interfaces_list = setup_interfaces.get_interfaces_list_single(
@@ -99,10 +100,11 @@ def test_st20p_packing(
 
     app = app_factory(application)
     app.create_command(**config_params)
-    app.execute_test(
-        build=mtl_path,
-        test_time=actual_test_time,
-        host=host,
-        compliance=pcap_capture,
-        integrity=media_integrity,
-    )
+    with known_timing_issue(issue, request):
+        app.execute_test(
+            build=mtl_path,
+            test_time=actual_test_time,
+            host=host,
+            compliance=pcap_capture,
+            integrity=media_integrity,
+        )
