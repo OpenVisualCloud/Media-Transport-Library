@@ -1537,9 +1537,11 @@ def log_case(request, caplog: pytest.LogCaptureFixture):
 
 
 @pytest.fixture(scope="session", autouse=True)
-def init_ip_address_pools(test_config: dict[Any, Any]) -> None:
-    session_id = int(test_config["session_id"])
-    ip_pools.init(session_id=session_id)
+def init_ip_address_pools() -> None:
+    try:
+        ip_pools.init()
+    except ValueError as e:
+        pytest.exit(str(e), returncode=1)
 
 
 @pytest.fixture(params=["rxtxapp"])

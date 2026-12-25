@@ -7,6 +7,7 @@ import os
 import mtl_engine.RxTxApp as rxtxapp
 import pytest
 from common.nicctl import InterfaceSetup
+from mtl_engine import ip_pools
 from mtl_engine.execute import log_result_note
 from mtl_engine.media_files import parse_fps_to_pformat, yuv_files
 
@@ -47,8 +48,8 @@ def test_perf_1tx_1nic_1port(
     config = rxtxapp.add_perf_st20p_session_tx(
         config=config,
         nic_port=interfaces_list[0],
-        ip="192.168.17.101",
-        dip="239.168.48.9",
+        ip=ip_pools.tx[0],
+        dip=ip_pools.rx_multicast[0],
         width=video_file["width"],
         height=video_file["height"],
         fps=parse_fps_to_pformat(video_file["fps"]),

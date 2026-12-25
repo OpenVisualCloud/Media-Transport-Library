@@ -143,10 +143,6 @@ def add_interfaces(
     return config
 
 
-# The multicast group of session entry e's leg and its group g, of multicast_groups().
-MULTICAST_GROUP = "239.168.{}.{}"
-
-
 def entry_sessions(entry: dict) -> list:
     """The sessions of an RxTxApp session entry: its st22p ones, or its st20p ones."""
     return entry.get("st22p") or entry["st20p"]
@@ -175,14 +171,13 @@ def multicast_groups(config: dict, role: str, per_group: int) -> None:
     group of their own, so that a capture can take a group at a time: each leg of each
     session entry, a port's, has groups of its own."""
     key = "dip" if role == "tx" else "ip"
+    addresses = iter(ip_pools.rx_multicast)
     entries = []
-    for e, entry in enumerate(config[f"{role}_sessions"]):
+    for entry in config[f"{role}_sessions"]:
         n = entry_sessions(entry)[0]["replicas"]
-        for g, first in enumerate(range(0, n, per_group), 1):
+        for first in range(0, n, per_group):
             group = copy.deepcopy(entry)
-            group[key] = [
-                MULTICAST_GROUP.format(2 * e + leg, g) for leg in range(len(entry[key]))
-            ]
+            group[key] = [next(addresses) for _ in entry[key]]
             entry_sessions(group)[0]["replicas"] = min(per_group, n - first)
             entries.append(group)
     config[f"{role}_sessions"] = entries

@@ -207,13 +207,6 @@ class Options:
         return opts
 
 
-def _subnet(ip: str, by: int) -> str:
-    a, b, c, d = ip.split(".")
-    if not 0 < int(c) + by < 256:
-        raise ValueError(f"no subnet {by} above {ip}")
-    return f"{a}.{b}.{int(c) + by}.{d}"
-
-
 def _app_cmd(opts, media_config, media_path, fps, test_time, shares, per_group=0):
     """Return app_cmd(side, slot, label) for Round.run(): the RxTxApp of one instance,
     with *shares* of its sessions on each port of its slot, and with *per_group* its
@@ -221,12 +214,12 @@ def _app_cmd(opts, media_config, media_path, fps, test_time, shares, per_group=0
 
     It returns the command and the RxTxApp configuration it runs with.
     """
-    # Each port has a subnet of its own: port 1 the redundant pools', and NIC 1's
-    # ports those 100 above NIC 0's.
-    pools = [(ip_pools.tx[0], ip_pools.rx[0]), (ip_pools.tx_r[0], ip_pools.rx_r[0])]
-    if opts["nics"] != "single":
-        pools += [(_subnet(tx, 100), _subnet(rx, 100)) for tx, rx in pools]
-
+    # The addresses of the ports 0 and 1 of NIC 0, then those of NIC 1.
+    pools = [
+        (tx[i], rx[i])
+        for i in range(2)
+        for tx, rx in ((ip_pools.tx, ip_pools.rx), (ip_pools.tx_r, ip_pools.rx_r))
+    ]
     redundant = opts["nics"] == "redundant"
 
     def app_cmd(side, slot, label):

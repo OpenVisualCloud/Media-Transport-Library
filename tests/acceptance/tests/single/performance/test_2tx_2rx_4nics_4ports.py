@@ -7,6 +7,7 @@ import os
 import mtl_engine.RxTxApp as rxtxapp
 import pytest
 from common.nicctl import InterfaceSetup
+from mtl_engine import ip_pools
 from mtl_engine.execute import log_result_note
 from mtl_engine.media_files import yuv_files
 
@@ -53,8 +54,8 @@ def test_perf_2tx_2rx_4nics_4ports(
     config = rxtxapp.add_perf_video_session_tx(
         config=config,
         nic_port=interfaces_list[0],
-        ip="192.168.17.101",
-        dip="239.168.48.9",
+        ip=ip_pools.tx[0],
+        dip=ip_pools.rx_multicast[0],
         video_format=video_format,
         pg_format=video_file["format"],
         video_url=os.path.join(media, video_file["filename"]),
@@ -62,8 +63,8 @@ def test_perf_2tx_2rx_4nics_4ports(
     config = rxtxapp.add_perf_video_session_tx(
         config=config,
         nic_port=interfaces_list[1],
-        ip="192.168.17.102",
-        dip="239.168.48.9",
+        ip=ip_pools.tx[1],
+        dip=ip_pools.rx_multicast[0],
         video_format=video_format,
         pg_format=video_file["format"],
         video_url=os.path.join(media, video_file["filename"]),
@@ -71,16 +72,16 @@ def test_perf_2tx_2rx_4nics_4ports(
     config = rxtxapp.add_perf_video_session_rx(
         config=config,
         nic_port=interfaces_list[2],
-        ip="192.168.17.103",
-        sip="239.168.48.9",
+        ip=ip_pools.rx[0],
+        sip=ip_pools.rx_multicast[0],
         video_format=video_format,
         pg_format=video_file["format"],
     )
     config = rxtxapp.add_perf_video_session_rx(
         config=config,
         nic_port=interfaces_list[3],
-        ip="192.168.17.104",
-        sip="239.168.48.9",
+        ip=ip_pools.rx[1],
+        sip=ip_pools.rx_multicast[0],
         video_format=video_format,
         pg_format=video_file["format"],
     )

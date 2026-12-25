@@ -100,7 +100,7 @@ class FFmpegMcmST2110AudioIO(FFmpegMcmST2110CommonIO):
 class FFmpegMcmST2110AudioRx(FFmpegMcmST2110AudioIO):
     def __init__(
         self,
-        ip_addr: str = "239.168.68.190",
+        ip_addr: str,
         mcast_sip_addr: str | None = None,
         **kwargs,
     ):
@@ -110,7 +110,7 @@ class FFmpegMcmST2110AudioRx(FFmpegMcmST2110AudioIO):
 
 
 class FFmpegMcmST2110AudioTx(FFmpegMcmST2110AudioIO):
-    def __init__(self, ip_addr: str = "192.168.96.2", **kwargs):
+    def __init__(self, ip_addr: str, **kwargs):
         super().__init__(**kwargs)
         self.ip_addr = ip_addr
 
@@ -140,7 +140,7 @@ class FFmpegMcmST2110VideoIO(FFmpegMcmST2110CommonIO):
 
 
 class FFmpegMcmST2110VideoTx(FFmpegMcmST2110VideoIO):
-    def __init__(self, ip_addr: str = "192.168.96.2", **kwargs):
+    def __init__(self, ip_addr: str, **kwargs):
         super().__init__(**kwargs)
         self.ip_addr = ip_addr
 
@@ -148,7 +148,7 @@ class FFmpegMcmST2110VideoTx(FFmpegMcmST2110VideoIO):
 class FFmpegMcmST2110VideoRx(FFmpegMcmST2110VideoIO):
     def __init__(
         self,
-        ip_addr: str = "239.168.68.190",
+        ip_addr: str,
         mcast_sip_addr: str | None = None,
         **kwargs,
     ):
