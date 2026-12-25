@@ -28,7 +28,6 @@ from .csv_report import update_compliance_result
 from .execute import log_fail
 from .integrity import get_channel_number, get_sample_number
 from .media_files import parse_fps_to_pformat
-from .root_steps import as_root
 
 logger = logging.getLogger(__name__)
 
@@ -580,7 +579,7 @@ class ComplianceSession:
                 # every run would leave its capture behind and eventually fill
                 # the filesystem with multi-gigabyte pcaps.
                 capturer.host.connection.execute_command(
-                    as_root(f"rm -f '{capturer.pcap_file}'")
+                    f"rm -f '{capturer.pcap_file}'"
                 )
                 logger.debug(f"Removed pcap file: {capturer.pcap_file}")
             except ConnectionCalledProcessError as e:

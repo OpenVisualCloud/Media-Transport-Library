@@ -3,8 +3,6 @@ import re
 
 from mfd_connect.exceptions import ConnectionCalledProcessError
 
-from .root_steps import as_root
-
 logger = logging.getLogger(__name__)
 
 # Allowed parent directories for ramdisk mount points
@@ -14,7 +12,7 @@ SHM = "/dev/shm"  # nosec B108
 
 
 class Ramdisk:
-    """A tmpfs that root mounts, or a directory of the account under ``/dev/shm``."""
+    """A directory of the account under ``/dev/shm``, or a tmpfs mount, which only root can do."""
 
     def __init__(self, host, mount_point: str, size_gib: int):
         self._host = host
@@ -87,14 +85,10 @@ class Ramdisk:
                 logger.warning(f"{self._mount_point} already mounted, unmounting first")
                 self.unmount()
 
+            self._host.connection.execute_command(f"mkdir -p {self._mount_point}")
             self._host.connection.execute_command(
-                as_root(f"mkdir -p {self._mount_point}")
-            )
-            self._host.connection.execute_command(
-                as_root(
-                    f"mount -t tmpfs -o size={self._size_gib}G,nosuid,nodev,noexec "
-                    f"tmpfs {self._mount_point}"
-                )
+                f"mount -t tmpfs -o size={self._size_gib}G,nosuid,nodev,noexec "
+                f"tmpfs {self._mount_point}"
             )
             logger.info(f"Mounted ramdisk at {self._mount_point}")
         except ConnectionCalledProcessError as e:
@@ -108,15 +102,11 @@ class Ramdisk:
                 self._host.connection.execute_command(f"rm -rf {self._mount_point}")
                 return
             if self.is_mounted():
-                self._host.connection.execute_command(
-                    as_root(f"umount {self._mount_point}")
-                )
+                self._host.connection.execute_command(f"umount {self._mount_point}")
                 logger.info(f"Unmounted {self._mount_point}")
 
             # Safe to remove - already validated in __init__, check not mounted
-            self._host.connection.execute_command(
-                as_root(f"rm -rf {self._mount_point}")
-            )
+            self._host.connection.execute_command(f"rm -rf {self._mount_point}")
             logger.debug(f"Removed directory {self._mount_point}")
         except ConnectionCalledProcessError as e:
             logger.warning(f"Cleanup issue at {self._mount_point}: {e}")

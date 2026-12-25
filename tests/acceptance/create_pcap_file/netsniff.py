@@ -13,7 +13,6 @@ from mfd_connect.exceptions import (
     RemoteProcessTimeoutExpired,
     SSHRemoteProcessEndException,
 )
-from mtl_engine.root_steps import as_root
 
 logger = logging.getLogger(__name__)
 STARTUP_WAIT = 2  # Default wait time after starting the process
@@ -149,7 +148,6 @@ class NetsniffRecorder:
         self.capture_filter = capture_filter
         self.packets_capture = packets_capture
         self.capture_time = capture_time
-        self._promisc_was_off = False
         self._drop_rules = False
         self._clsact_added = False
 
@@ -213,21 +211,13 @@ class NetsniffRecorder:
         """
         if not self.netsniff_process or not self.netsniff_process.running:
             connection = self.host.connection
-            self._enable_promisc(connection)
             try:
                 self._drop_after_tap(connection)
                 self._wait_for_traffic(connection)
                 self.pcap_file = self._build_pcap_path()
-                # netsniff-ng needs privilege for two separate things: it raises
-                # /proc/sys/net/core/{r,w}mem_max, and it opens a PF_PACKET
-                # socket. Unprivileged it reports "Permission denied" for the
-                # former and "Creation of PF socket failed" for the latter, and
-                # then exits 0 -- so a capture over an SSH session running as an
-                # ordinary lab user recorded nothing while looking like it had
-                # worked. Root is the only option here:
-                # file capabilities are not enough, because netsniff-ng also asks
-                # for a realtime I/O priority, which needs CAP_SYS_ADMIN, and
-                # granting that to a binary is no better than running it as root.
+                # Without its rights netsniff-ng prints an error and can exit 0. It
+                # sets promiscuous mode itself, and clears it at its end.
+                # needs permission: CAP_NET_RAW, CAP_NET_ADMIN
                 cmd = [
                     "netsniff-ng",
                     "--silent" if self.silent else "",
@@ -250,7 +240,7 @@ class NetsniffRecorder:
                     ),
                     f'-f "{self.capture_filter}"' if self.capture_filter else "",
                 ]
-                command = as_root(" ".join(cmd))
+                command = " ".join(cmd)
                 logger.info(f"Running command: {command}")
                 self.netsniff_process = connection.start_process(
                     command, stderr_to_stdout=True
@@ -266,7 +256,6 @@ class NetsniffRecorder:
                     # No pcap was written; clear so teardown skips upload.
                     self.pcap_file = None
                     self._undo_drop_after_tap()
-                    self._restore_promisc()
                     return False
                 logger.info(
                     f"netsniff-ng started with PID {self.netsniff_process.pid}."
@@ -276,7 +265,6 @@ class NetsniffRecorder:
                 logger.error(f"Failed to start netsniff-ng: {e}")
                 self.pcap_file = None
                 self._undo_drop_after_tap()
-                self._restore_promisc()
                 return False
 
     def capture(self, capture_time=None):
@@ -324,7 +312,6 @@ class NetsniffRecorder:
             logger.debug("No netsniff-ng process to stop.")
             # start() may have raised after changing the netdev.
             self._undo_drop_after_tap()
-            self._restore_promisc()
             return
 
         # Check if process is still running before trying to stop
@@ -332,7 +319,6 @@ class NetsniffRecorder:
             logger.debug("netsniff-ng process has already finished.")
             self._reap()
             self._undo_drop_after_tap()
-            self._restore_promisc()
             return
 
         try:
@@ -350,17 +336,10 @@ class NetsniffRecorder:
         finally:
             self._reap()
             self._undo_drop_after_tap()
-            self._restore_promisc()
 
     def _reap(self):
-        """Make sure no root ``netsniff-ng`` survives the process handle.
-
-        The process handle is a root process: when the SSH user is not root, the handle's kill above fails
-        with EPERM. The capture then keeps running as root: it grows the pcap
-        while it is being uploaded and holds the interface open for the next
-        test. This is the same reason
-        ``conftest._reap_ptp_daemons`` reaps ptp4l/phc2sys by argv, and the fix
-        is the same -- ``pkill`` on the argv rather than on the handle.
+        """Make sure no ``netsniff-ng`` survives the process handle: it would grow the
+        pcap during the upload and hold the interface open for the next test.
 
         SIGTERM first, because netsniff-ng flushes and closes the pcap on it;
         SIGKILL only for anything that ignored that, where a truncated pcap is
@@ -370,69 +349,13 @@ class NetsniffRecorder:
         for signal_name in ("TERM", "KILL"):
             try:
                 connection.execute_command(
-                    as_root(f"pkill -{signal_name} -x netsniff-ng || true"),
+                    f"pkill -{signal_name} -x netsniff-ng",
                     expected_return_codes=None,
                 )
             except Exception as e:
                 logger.debug("pkill -%s netsniff-ng: %s", signal_name, e)
             if signal_name == "TERM":
                 sleep(_REAP_GRACE_SEC)
-
-    def _enable_promisc(self, connection):
-        """Enable promiscuous mode on the capture interface; remember prior state.
-
-        No-op when the interface has no kernel netdev (e.g. the PF is bound
-        to vfio-pci for DPDK use). The caller will still try to start
-        netsniff-ng, which will then fail loudly with a useful error.
-        """
-        try:
-            res = connection.execute_command(
-                f"ip -o link show dev {self.interface}", expected_return_codes=None
-            )
-            if res.return_code != 0:
-                logger.warning(
-                    "No kernel netdev for %s (rc=%s): %s",
-                    self.interface,
-                    res.return_code,
-                    (res.stderr or res.stdout or "").strip(),
-                )
-                self._promisc_was_off = False
-                return
-            flags = (res.stdout or "").upper()
-            if "PROMISC" in flags:
-                # Keeps ownership when an earlier start() is what turned it on.
-                return
-            set_res = connection.execute_command(
-                as_root(f"ip link set dev {self.interface} promisc on"),
-                expected_return_codes=None,
-            )
-            if set_res.return_code != 0:
-                logger.warning(
-                    "Failed to enable promisc on %s: %s",
-                    self.interface,
-                    (set_res.stderr or set_res.stdout or "").strip(),
-                )
-                self._promisc_was_off = False
-                return
-            self._promisc_was_off = True
-            logger.debug("Enabled promiscuous mode on %s", self.interface)
-        except Exception as e:
-            logger.warning("Could not enable promisc on %s: %s", self.interface, e)
-            self._promisc_was_off = False
-
-    def _restore_promisc(self):
-        if not self._promisc_was_off:
-            return
-        try:
-            self.host.connection.execute_command(
-                as_root(f"ip link set dev {self.interface} promisc off"),
-                expected_return_codes=None,
-            )
-            logger.debug("Restored promiscuous mode off on %s", self.interface)
-        except Exception as e:
-            logger.warning("Could not restore promisc on %s: %s", self.interface, e)
-        finally:
-            self._promisc_was_off = False
 
     def _wait_for_traffic(self, connection):
         """Wait until the stream reaches the capture interface.
@@ -444,13 +367,11 @@ class NetsniffRecorder:
         """
         probe_file = os.path.join(self.pcap_dir, "first_packet.pcap")
         started = monotonic()
-        # The form of the capture below, so the same grant of root covers it.
+        # needs permission: CAP_NET_RAW, CAP_NET_ADMIN
         probe = connection.start_process(
-            as_root(
-                f"netsniff-ng --silent --in {self.interface} --out '{probe_file}' "
-                f"-T 0xa1b23c4d --ring-size {_MIN_RING_MIB}MiB --num 1"
-                + (f' -f "{self.capture_filter}"' if self.capture_filter else "")
-            ),
+            f"netsniff-ng --silent --in {self.interface} --out '{probe_file}' "
+            f"-T 0xa1b23c4d --ring-size {_MIN_RING_MIB}MiB --num 1"
+            + (f' -f "{self.capture_filter}"' if self.capture_filter else ""),
             stderr_to_stdout=True,
         )
         try:
@@ -473,9 +394,7 @@ class NetsniffRecorder:
                     TRAFFIC_SETTLE_SEC,
                 )
                 sleep(TRAFFIC_SETTLE_SEC)
-        connection.execute_command(
-            as_root(f"rm -f '{probe_file}'"), expected_return_codes=None
-        )
+        connection.execute_command(f"rm -f '{probe_file}'", expected_return_codes=None)
 
     def _multicast_dst_ips(self) -> list[str]:
         ips = []
@@ -503,22 +422,21 @@ class NetsniffRecorder:
             return
         dev = self.interface
         self._drop_rules = True  # undo is idempotent, so arm it before any change
+        # needs permission: CAP_NET_ADMIN
         res = connection.execute_command(
-            as_root(f"tc qdisc add dev {dev} clsact"), expected_return_codes=None
+            f"tc qdisc add dev {dev} clsact", expected_return_codes=None
         )
         self._clsact_added = self._clsact_added or res.return_code == 0
         # Replaces a killed test's or an earlier start()'s rules; flower rejects a
         # duplicate key.
         connection.execute_command(
-            as_root(f"tc filter del dev {dev} ingress pref {DROP_AFTER_TAP_PREF}"),
+            f"tc filter del dev {dev} ingress pref {DROP_AFTER_TAP_PREF}",
             expected_return_codes=None,
         )
         for ip in ips:
             res = connection.execute_command(
-                as_root(
-                    f"tc filter add dev {dev} ingress pref {DROP_AFTER_TAP_PREF} "
-                    f"protocol ip flower skip_hw dst_ip {ip} action drop"
-                ),
+                f"tc filter add dev {dev} ingress pref {DROP_AFTER_TAP_PREF} "
+                f"protocol ip flower skip_hw dst_ip {ip} action drop",
                 expected_return_codes=None,
             )
             if res.return_code != 0:
@@ -537,7 +455,7 @@ class NetsniffRecorder:
         connection = self.host.connection
         try:
             res = connection.execute_command(
-                as_root(f"tc filter del dev {dev} ingress pref {DROP_AFTER_TAP_PREF}"),
+                f"tc filter del dev {dev} ingress pref {DROP_AFTER_TAP_PREF}",
                 expected_return_codes=None,
             )
             if res.return_code != 0:
@@ -556,7 +474,7 @@ class NetsniffRecorder:
                 )
                 if not (res.stdout or "").strip():
                     connection.execute_command(
-                        as_root(f"tc qdisc del dev {dev} clsact"),
+                        f"tc qdisc del dev {dev} clsact",
                         expected_return_codes=None,
                     )
         except Exception as e:

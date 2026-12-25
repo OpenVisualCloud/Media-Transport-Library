@@ -48,7 +48,6 @@ from mtl_engine.pcap_compliance import (
     unparsable_reason,
 )
 from mtl_engine.ramdisk import Ramdisk
-from mtl_engine.root_steps import as_root, pkill_cmd, root_unless
 from mtl_engine.rxtxapp import RxTxApp
 from mtl_engine.stash import (
     clear_issue,
@@ -397,9 +396,7 @@ _PHC_SYNC_TIMEOUT_SEC = 30  # Max wait for phc2sys to converge before capturing
 def _reap_ptp_daemons(host, *, patterns=("phc2sys", "ptp4l")) -> None:
     """Forcefully kill any ptp4l/phc2sys daemons.
 
-    Required because the process handle can be a root process (see _phc_cmd):
-    when the SSH user is not root, ``process.kill()`` then fails with EPERM and
-    raises, and the daemon persists. Leaked daemons hold
+    ``process.kill()`` can leave the daemon behind. Leaked daemons hold
     stale ``struct ptp_clock *`` across SR-IOV VF cycling and have been seen to
     trigger ``ice``-driver use-after-free in ``ptp_clock_index()``, hanging the
     host. Always cleanup via ``pkill`` on the argv, not via the process handle.
@@ -407,7 +404,7 @@ def _reap_ptp_daemons(host, *, patterns=("phc2sys", "ptp4l")) -> None:
     for name in patterns:
         try:
             host.connection.execute_command(
-                pkill_cmd("TERM", name), shell=True, expected_return_codes=None
+                f"pkill -TERM -x {name}", expected_return_codes=None
             )
         except Exception as e:
             logger.debug("pkill -TERM %s: %s", name, e)
@@ -415,7 +412,7 @@ def _reap_ptp_daemons(host, *, patterns=("phc2sys", "ptp4l")) -> None:
     for name in patterns:
         try:
             host.connection.execute_command(
-                pkill_cmd("KILL", name), shell=True, expected_return_codes=None
+                f"pkill -KILL -x {name}", expected_return_codes=None
             )
         except Exception as e:
             logger.debug("pkill -KILL %s: %s", name, e)
@@ -491,22 +488,14 @@ def _phc_dev(iface: str) -> str:
     )
 
 
-def _phc_cmd(host, iface: str, command: str) -> str:
-    """Return *command* with the rights that it needs to set the PHC of ``iface``."""
-    return root_unless(host, f"-w {_phc_dev(iface)}", command)
-
-
 def _ptm_crosststamp_error_ns(host, iface: str):
     """Return PRECISE minus EXTENDED PHC offset of ``iface`` in ns, or None.
 
     None means the check cannot run (no PHC, no PRECISE support, an error):
     the capture then goes on as before.
     """
-    cmd = _phc_cmd(
-        host,
-        iface,
-        f"python3 -I -c {shlex.quote(_PTM_CHECK_PY)} {_phc_dev(iface)}",
-    )
+    # needs permission: read of the PTP clock
+    cmd = f"python3 -I -c {shlex.quote(_PTM_CHECK_PY)} {_phc_dev(iface)}"
     try:
         out = host.connection.execute_command(cmd, expected_return_codes=None).stdout
         return int((out or "").strip().splitlines()[-1])
@@ -532,7 +521,7 @@ def _start_capture_phc_sync(host, iface: str):
     makes ST 2110-21 VRX fail even with flawless on-wire pacing.
 
     Returns the process handle or raises if synchronization fails. Always reap
-    via :func:`_reap_ptp_daemons`, never via the handle (it can be a root process).
+    via :func:`_reap_ptp_daemons`.
     """
     ptm_error_ns = _ptm_crosststamp_error_ns(host, iface)
     if ptm_error_ns is not None and abs(ptm_error_ns) > _PTM_CHECK_LIMIT_NS:
@@ -550,11 +539,8 @@ def _start_capture_phc_sync(host, iface: str):
     # ``-S 0.001`` steps the (free-running) PHC straight onto TAI when the
     # initial offset exceeds 1ms instead of slewing for tens of seconds;
     # once synced the offset stays sub-microsecond so no further steps occur.
-    cmd = _phc_cmd(
-        host,
-        iface,
-        f"phc2sys -s CLOCK_REALTIME -c '{iface}' -O {tai_utc_offset} -S 0.001 -m",
-    )
+    # needs permission: write to the PTP clock
+    cmd = f"phc2sys -s CLOCK_REALTIME -c '{iface}' -O {tai_utc_offset} -S 0.001 -m"
     logger.info(f"Starting phc2sys to sync capture PHC to TAI: {cmd}")
     try:
         proc = host.connection.start_process(
@@ -800,9 +786,7 @@ def host_dma_devices(hosts: dict, mtl_path) -> None:
 
     Session scope so pytest runs it before any function-scoped
     setup_interfaces binds a VF or PF to vfio-pci, and nic_port_list
-    depends on it for the same reason: on a host's first call,
-    Nicctl.bind_dma()'s one-time vfio_pci reload (to lift Intel DSA's
-    denylist) detaches every device already bound to it, DSA or not.
+    depends on it for the same reason.
 
     Kept apart from nic_port_list so tests that never use a session VF pool
     (single-host setup_interfaces tests, NICs without SR-IOV such as i225)
@@ -993,8 +977,8 @@ def delay_between_tests(test_config: dict, hosts):
     for host in hosts.values():
         try:
             host.connection.execute_command(
-                f"ip link show virtio_user0 &>/dev/null && {as_root('ip link delete virtio_user0')}; "
-                f"ip link show virtio_user1 &>/dev/null && {as_root('ip link delete virtio_user1')}; "
+                "ip link show virtio_user0 &>/dev/null && ip link delete virtio_user0; "
+                "ip link show virtio_user1 &>/dev/null && ip link delete virtio_user1; "
                 "true",
                 shell=True,
                 timeout=5,
@@ -1648,9 +1632,7 @@ def _reset_host_state(host) -> None:
     # Capture drop rules a killed session left (NetsniffRecorder._drop_after_tap).
     try:
         sweep_drops = [
-            as_root(
-                f"tc filter del dev {nic.name} ingress pref {DROP_AFTER_TAP_PREF} 2>/dev/null"
-            )
+            f"tc filter del dev {nic.name} ingress pref {DROP_AFTER_TAP_PREF} 2>/dev/null"
             for nic in host.network_interfaces
         ]
         host.connection.execute_command(

@@ -9,7 +9,6 @@ import pytest
 from mfd_connect.exceptions import RemoteProcessTimeoutExpired
 from mfd_network_adapter import NetworkInterface
 from mtl_engine.dma import DSA_DEVICE_ID, setup_host_dma
-from mtl_engine.root_steps import as_root
 
 logger = logging.getLogger(__name__)
 
@@ -35,8 +34,6 @@ class Nicctl:
         self.mtl_path = mtl_path
         self.nicctl = self._nicctl_path
         self._iommu_group_cache = {}
-        self._vfio_granted = set()
-        self._remote_user = ""
 
     @property
     def _nicctl_path(self) -> str:
@@ -87,32 +84,17 @@ class Nicctl:
                 pci_id,
                 num_of_vfs,
             )
-            # VFs made before mtl_nicctl.sh set the RSS LUT have 16 queue pairs.
-            # Not fatal: a VF left at 16 fails only the cases that need more,
-            # with "fail to find free tx queue".
-            try:
-                res = self.connection.execute_command(
-                    as_root(f"{self.nicctl} vf_rss_lut {pci_id}"),
-                    shell=True,
-                    timeout=_NICCTL_TIMEOUT,
-                    expected_return_codes=None,
-                )
-                if res.return_code != 0:
-                    logger.warning(
-                        "mtl_nicctl.sh vf_rss_lut %s failed: %s",
-                        pci_id,
-                        (res.stderr or "").strip(),
-                    )
-            except RemoteProcessTimeoutExpired as e:
-                logger.warning("mtl_nicctl.sh vf_rss_lut %s timed out (%s)", pci_id, e)
-            self.grant_vfio_access(existing)
+            self._fix_rss_lut(pci_id)
+            self._check_vfio_access(existing)
             return existing
         cmd = "create_tvf" if trusted else "create_vf"
+        # needs permission: CAP_NET_ADMIN, and write to the sysfs files of the PF and its VFs
         self.connection.execute_command(
-            as_root(f"{self.nicctl} {cmd} {pci_id} {num_of_vfs}"),
+            f"{self.nicctl} {cmd} {pci_id} {num_of_vfs}",
             shell=True,
             timeout=_NICCTL_LONG_TIMEOUT,
         )
+        self._rss_lut_done.add(pci_id)
         # Allow VFIO bindings to stabilize after VF creation.
         # Without this delay, the first DPDK process to open a VF may
         # hit "Unable to reset device! Error: 11 (Resource temporarily
@@ -123,69 +105,62 @@ class Nicctl:
         # The create_vf output mixes PF and VF PCI addresses in status
         # messages, while list_vf outputs only VF addresses.
         vfs = self.vfio_list(pci_id)
-        self.grant_vfio_access(vfs)
+        self._check_vfio_access(vfs)
         return vfs
 
-    def grant_vfio_access(self, vfs: list) -> None:
-        """Let the test account open the ``/dev/vfio/<group>`` node of each VF.
+    @property
+    def _rss_lut_done(self) -> set:
+        """The PFs whose VFs got their RSS LUT in this session."""
+        if not hasattr(self.host, "rss_lut_done"):
+            self.host.rss_lut_done = set()
+        return self.host.rss_lut_done
 
-        A VF is bound to vfio-pci by root, and the IOMMU group node the kernel
-        then creates is ``0600 root:root`` unless the host carries the udev rule
-        from ``doc/getting_started/run.md`` section 3.1. The suite drives the DUT over SSH as an
-        unprivileged account, so without this every case on such a host dies in
-        EAL with ``Cannot open /dev/vfio/<group>: Permission denied`` -- a whole
-        smoke leg lost to a file mode, which is what three hosts of the fleet
-        did while one that happens to carry the rule passed.
+    def _fix_rss_lut(self, pci_id: str) -> None:
+        """Give VFs that an older mtl_nicctl.sh made more than 16 queue pairs.
 
-        Granting it here rather than asking for the udev rule is deliberate: the
-        node is recreated with root ownership every time the VFs are, so a rule
-        installed once is a host that silently regresses, while this runs in the
-        same session that created them. It is a no-op on a host where the rule
-        is in place and the account can already open the node.
-
-        :param vfs: VF PCI addresses whose IOMMU groups have to be openable
+        Once per PF and session. Not fatal: a VF left at 16 fails only the cases
+        that need more, with "fail to find free tx queue".
         """
-        groups = set()
-        for vf in vfs:
-            try:
-                groups.add(self.get_iommu_group(vf))
-            except Exception as exc:  # a VF that vanished is nicctl's problem
-                logger.debug("No IOMMU group for %s: %s", vf, exc)
-        groups -= self._vfio_granted
-        if not groups:
+        if pci_id in self._rss_lut_done:
             return
-        nodes = " ".join(f"{VFIO_DIR}/{group}" for group in sorted(groups))
+        self._rss_lut_done.add(pci_id)
+        try:
+            # needs permission: write to rss_lut_vf_attr of the VFs
+            res = self.connection.execute_command(
+                f"{self.nicctl} vf_rss_lut {pci_id}",
+                shell=True,
+                timeout=_NICCTL_TIMEOUT,
+                expected_return_codes=None,
+            )
+            if res.return_code != 0:
+                logger.warning(
+                    "mtl_nicctl.sh vf_rss_lut %s failed: %s",
+                    pci_id,
+                    (res.stderr or "").strip(),
+                )
+        except RemoteProcessTimeoutExpired as e:
+            logger.warning("mtl_nicctl.sh vf_rss_lut %s timed out (%s)", pci_id, e)
+
+    def _check_vfio_access(self, vfs: list) -> None:
+        """Fail unless the account can open ``/dev/vfio/<group>`` of each VF.
+
+        The kernel makes the node when vfio-pci takes the VF, and a udev rule gives
+        it to the account (doc/getting_started/run.md section 3.1), so wait for it.
+        """
+        nodes = " ".join(f"{VFIO_DIR}/{self.get_iommu_group(vf)}" for vf in vfs)
         res = self.connection.execute_command(
-            f"for node in {nodes}; do [ -r $node ] && [ -w $node ] || "
-            f"{{ {as_root(f'chown {self._test_user} $node')} && "
-            f"{as_root('chmod 0600 $node')}; }} "
-            "|| exit 1; done",
+            f"for node in {nodes}; do for try in 1 2 3 4 5; do "
+            "[ -r $node ] && [ -w $node ] && continue 2; sleep 1; done; "
+            "echo $node; done",
             shell=True,
             timeout=_NICCTL_TIMEOUT,
-            expected_return_codes=None,
         )
-        if res.return_code != 0:
-            # Not fatal: the account may already be able to open the node, and a
-            # case that cannot says so with the EAL error this docstring names.
-            logger.warning(
-                "Could not hand %s to %s: %s",
-                nodes,
-                self._test_user,
-                (res.stderr or "").strip(),
+        closed = (res.stdout or "").split()
+        if closed:
+            raise RuntimeError(
+                f"the account cannot open {', '.join(closed)} on {self.host.name}: it "
+                "needs the udev rule of doc/development/ci_runner_setup.md"
             )
-            return
-        logger.debug("VFIO group node(s) %s now belong to %s", nodes, self._test_user)
-        self._vfio_granted |= groups
-
-    @property
-    def _test_user(self) -> str:
-        """The account the suite reaches this host as (cached)."""
-        if not self._remote_user:
-            res = self.connection.execute_command(
-                "id -un", shell=True, timeout=_NICCTL_TIMEOUT
-            )
-            self._remote_user = res.stdout.strip()
-        return self._remote_user
 
     def disable_vf(self, pci_id: str) -> None:
         """Remove VFs on NIC.
@@ -214,8 +189,9 @@ class Nicctl:
         """
         self._wait_vfio_idle(pci_id, timeout_s=_VFIO_IDLE_TIMEOUT)
         try:
+            # needs permission: CAP_NET_ADMIN, and write to sriov_numvfs of the PF
             self.connection.execute_command(
-                as_root(f"{self.nicctl} disable_vf {pci_id}"),
+                f"{self.nicctl} disable_vf {pci_id}",
                 shell=True,
                 timeout=_NICCTL_TIMEOUT,
             )
@@ -228,7 +204,7 @@ class Nicctl:
             self._force_pci_reset(pci_id)
         except Exception as e:
             # Name the failure before it propagates -- it otherwise surfaces as
-            # a bare non-zero exit from a root command with no hint of which
+            # a bare non-zero exit with no hint of which
             # stage failed or why the escape hatch was not taken.
             logger.warning(
                 "disable_vf %s failed (%s: %s); NOT attempting PCI "
@@ -257,8 +233,9 @@ class Nicctl:
         """
         if self.vfio_list(pci_id):
             self.disable_vf(pci_id)
+        # needs permission: CAP_NET_ADMIN, and write to driver_override and the bind files
         self.connection.execute_command(
-            as_root(f"{self.nicctl} bind_pmd {pci_id}"),
+            f"{self.nicctl} bind_pmd {pci_id}",
             shell=True,
             timeout=_NICCTL_TIMEOUT,
         )
@@ -271,8 +248,9 @@ class Nicctl:
         """
         self._wait_vfio_idle(pci_id, timeout_s=_VFIO_IDLE_TIMEOUT)
         try:
+            # needs permission: CAP_NET_ADMIN, and write to driver_override and the bind files
             self.connection.execute_command(
-                as_root(f"{self.nicctl} bind_kernel {pci_id}"),
+                f"{self.nicctl} bind_kernel {pci_id}",
                 shell=True,
                 timeout=_NICCTL_TIMEOUT,
             )
@@ -345,25 +323,20 @@ class Nicctl:
 
     def _force_pci_reset(self, pci_id: str) -> None:
         """Last-resort: PCI remove + rescan. Does not wait on refcounts."""
-        try:
-            res = self.connection.execute_command(
-                f"echo 1 | {as_root('tee')} /sys/bus/pci/devices/{pci_id}/remove "
-                f">/dev/null 2>&1; rc=$?; sleep 1; "
-                f"echo 1 | {as_root('tee')} /sys/bus/pci/rescan >/dev/null 2>&1; exit $rc",
-                shell=True,
-                timeout=15,
-                expected_return_codes=None,
+        # needs permission: write to remove of the device and to rescan (root)
+        res = self.connection.execute_command(
+            f"[ -w /sys/bus/pci/rescan ] && echo 1 > /sys/bus/pci/devices/{pci_id}/remove"
+            " && sleep 1 && echo 1 > /sys/bus/pci/rescan",
+            shell=True,
+            timeout=15,
+            expected_return_codes=None,
+        )
+        if res.return_code != 0:
+            raise RuntimeError(
+                f"{pci_id} on {self.host.name} does not answer, and the account cannot "
+                "remove it and scan the bus again: the host needs that, or a reboot"
             )
-            if res.return_code == 0:
-                logger.info("PCI %s removed and rescanned", pci_id)
-            else:
-                logger.error(
-                    "PCI %s not removed (rc %s): the removal needs root",
-                    pci_id,
-                    res.return_code,
-                )
-        except Exception as e:
-            logger.error("PCI reset of %s failed: %s", pci_id, e)
+        logger.info("PCI %s removed and rescanned", pci_id)
 
     def get_iommu_group(self, pci_id: str) -> str:
         """Return the IOMMU group number *pci_id* belongs to (cached)."""
@@ -385,20 +358,6 @@ class Nicctl:
 
         DSA only, never setup_host_dma()'s CBDMA fallback: RxTxApp given a
         CBDMA channel dies with SIGILL during EAL init on the i225 runner.
-
-        Delegates to mtl_engine.dma.setup_host_dma() rather than a bash
-        reimplementation: DSA's kernel driver (idxd) has a documented
-        use-after-free that can segfault the host on an unsafe unbind (see
-        _prepare_idxd_for_unbind() there), which that function avoids and a
-        bash version would not have.
-
-        Caller must invoke this before binding anything else on the NIC to
-        vfio-pci: on the first call on a given host (before the denylist
-        override persists), _prepare_idxd_for_unbind()'s modprobe reload of
-        vfio_pci detaches every device already bound to it, DSA or not --
-        calling this first means nothing else is bound yet to lose, and
-        whatever runs afterward (e.g. create_vfs()) establishes its own
-        bindings idempotently regardless of that churn.
 
         Best-effort: called from the session-scoped host_dma_devices
         fixture, which app_factory and nic_port_list depend on, so a
@@ -423,9 +382,8 @@ class Nicctl:
             if not self.host.vfs:
                 self.create_vfs(nic_pci)
                 self.host.vfs = self.vfio_list(nic_pci)
-            # VFs a previous job left behind never went through create_vfs, and
-            # their group nodes belong to the root that made them.
-            self.grant_vfio_access(self.host.vfs)
+            # VFs a previous job left behind never went through create_vfs.
+            self._check_vfio_access(self.host.vfs)
         return self.host.vfs
 
 
@@ -729,8 +687,9 @@ class InterfaceSetup:
         """Remove all IP addresses configured on kernel interfaces during tests."""
         for connection, interface_name, ip_address in self.ip_cleanups:
             try:
+                # needs permission: CAP_NET_ADMIN
                 connection.execute_command(
-                    as_root(f"ip addr del {ip_address} dev {interface_name}"),
+                    f"ip addr del {ip_address} dev {interface_name}",
                     shell=True,
                 )
             except Exception:
@@ -815,12 +774,10 @@ def _flr_rebind_vf(host, vf: str, host_name: str) -> bool:
     Returns True if the VF ended up bound to vfio-pci.
     """
     devbind = _get_dpdk_devbind_path(host)
-    # Unbind
+    dev = f"/sys/bus/pci/devices/{vf}"
+    # needs permission: write to driver/unbind, reset, driver_override and vfio-pci/bind
     host.connection.execute_command(
-        as_root(
-            f"sh -c \"echo '{vf}' > /sys/bus/pci/devices/{vf}/driver/unbind\" "
-            "2>/dev/null || true"
-        ),
+        f"[ ! -e {dev}/driver ] || echo {vf} > {dev}/driver/unbind",
         shell=True,
         timeout=15,
     )
@@ -828,19 +785,12 @@ def _flr_rebind_vf(host, vf: str, host_name: str) -> bool:
 
     # Function Level Reset — clears PF queue state
     host.connection.execute_command(
-        as_root(
-            f'sh -c "echo 1 > /sys/bus/pci/devices/{vf}/reset" 2>/dev/null || true'
-        ),
-        shell=True,
-        timeout=15,
+        f"[ ! -e {dev}/reset ] || echo 1 > {dev}/reset", shell=True, timeout=15
     )
     time.sleep(1)
 
-    # Rebind to vfio-pci
     host.connection.execute_command(
-        as_root(f"{devbind} -b vfio-pci {vf}"),
-        shell=True,
-        timeout=30,
+        f"{devbind} -b vfio-pci {vf}", shell=True, timeout=30
     )
     result = host.connection.execute_command(
         f"{devbind} -s | grep '{vf}' | head -1",

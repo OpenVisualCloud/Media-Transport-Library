@@ -10,8 +10,6 @@ helpers change the host for one test or session.
 import logging
 import time
 
-from mtl_engine.root_steps import as_root
-
 logger = logging.getLogger(__name__)
 
 
@@ -107,8 +105,9 @@ def ensure_pf_up(host, pf_pci: str) -> None:
         )
         if int((state_result.stdout or "").strip(), 16) & 1:  # IFF_UP
             return
+        # needs permission: CAP_NET_ADMIN
         result = host.connection.execute_command(
-            as_root(f"ip link set {pf_if} up"), shell=True, expected_return_codes=None
+            f"ip link set {pf_if} up", shell=True, expected_return_codes=None
         )
     except Exception as e:
         logger.warning(f"Host {host.name}: could not ensure PF UP for {pf_pci}: {e}")

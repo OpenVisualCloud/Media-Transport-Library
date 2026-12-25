@@ -18,8 +18,6 @@ import logging
 import re
 from typing import Any, Dict
 
-from mtl_engine.root_steps import as_root, has_root
-
 logger = logging.getLogger(__name__)
 
 
@@ -246,23 +244,11 @@ def _collect_hw_configuration(host, topo_pci_addrs: list = None) -> Dict[str, st
         hw["hyper_threading"] = "N/A"
 
     # TDP (Thermal Design Power)
-    root = has_root(host)
-
-    def root_cmd(cmd: str) -> str:
-        """The output of *cmd* as root, or "" for an account with no root."""
-        return _remote_cmd(host, as_root(cmd)) if root else ""
-
-    tdp = root_cmd(
-        "turbostat --quiet --show PkgWatt --num_iterations 1 2>/dev/null"
-        " | tail -1 | awk '{print $1}'"
+    # lscpu gives it on some platforms.
+    tdp = _remote_cmd(
+        host,
+        "lscpu 2>/dev/null | grep -i 'TDP' | head -1 | awk -F: '{print $2}'",
     )
-    if not tdp or not tdp.replace(".", "").isdigit():
-        # Fallback: lscpu TDP field (available on some platforms)
-        tdp = _remote_cmd(
-            host,
-            "lscpu 2>/dev/null | grep -i 'TDP' | head -1 | awk -F: '{print $2}'",
-        )
-        tdp = tdp.strip() if tdp else ""
     if tdp and tdp.replace(".", "").isdigit():
         hw["tdp"] = f"{tdp} W"
     elif tdp:
@@ -315,30 +301,9 @@ def _collect_hw_configuration(host, topo_pci_addrs: list = None) -> Dict[str, st
     hw["storage"] = storage.replace("\n", "; ") if storage else "N/A"
 
     # Memory
-    mem_type = root_cmd(
-        "dmidecode -t memory 2>/dev/null"
-        " | grep 'Type:' | grep -v 'Error\\|Detail\\|Unknown'"
-        " | head -1 | awk '{print $2}'",
-    )
-    mem_speed = root_cmd(
-        "dmidecode -t memory 2>/dev/null"
-        " | grep 'Speed:' | grep -v 'Unknown\\|Configured'"
-        " | head -1 | awk '{print $2, $3}'",
-    )
+    # The type, speed and count of the DIMMs need dmidecode, so root.
     mem_total = _remote_cmd(host, "free -h | awk '/^Mem:/ {print $2}'")
-    mem_dimm_size = root_cmd(
-        "dmidecode -t memory 2>/dev/null"
-        " | grep 'Size:' | grep -v 'No Module\\|Maximum'"
-        " | head -1 | awk '{print $2, $3}'",
-    )
-    mem_dimm_count = root_cmd(
-        "dmidecode -t memory 2>/dev/null | grep 'Size:' | grep -v 'No Module\\|Maximum' | wc -l",
-    )
-    parts = [] if root else ["DIMMs N/A"]
-    if mem_type:
-        parts.append(mem_type)
-    if mem_speed:
-        parts.append(mem_speed)
+    parts = ["DIMMs N/A"]
     if mem_total:
         total_str = mem_total.rstrip("GiMBT")
         try:
@@ -346,9 +311,7 @@ def _collect_hw_configuration(host, topo_pci_addrs: list = None) -> Dict[str, st
             parts.append(f"{total_gb}GB")
         except (ValueError, TypeError):
             parts.append(mem_total)
-    if mem_dimm_count and mem_dimm_size:
-        parts.append(f"({mem_dimm_count}x{mem_dimm_size})")
-    hw["memory"] = ", ".join(parts) if parts else "N/A"
+    hw["memory"] = ", ".join(parts)
 
     # ── Identify the test NIC via topology PCI address ──
     # Derive PF BDF from the first topology PCI address (strip domain,

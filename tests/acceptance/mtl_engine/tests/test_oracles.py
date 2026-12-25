@@ -367,27 +367,6 @@ def test_netsniff_drops_only_multicast_capture_destinations(capture_filter, expe
     assert recorder._multicast_dst_ips() == expected
 
 
-def test_netsniff_restores_promisc_after_a_second_start():
-    class Conn:
-        def __init__(self):
-            self.promisc, self.cmds = False, []
-
-        def execute_command(self, cmd, **_):
-            self.cmds.append(cmd)
-            if "promisc on" in cmd:
-                self.promisc = True
-            flags = "<BROADCAST,MULTICAST,PROMISC,UP>" if self.promisc else "<UP>"
-            return type("Res", (), {"return_code": 0, "stdout": flags, "stderr": ""})
-
-    recorder = object.__new__(NetsniffRecorder)
-    recorder.interface, recorder._promisc_was_off = "eth0", False
-    recorder.host = type("Host", (), {"connection": Conn()})
-    recorder._enable_promisc(recorder.host.connection)
-    recorder._enable_promisc(recorder.host.connection)
-    recorder._restore_promisc()
-    assert recorder.host.connection.cmds[-1] == "sudo ip link set dev eth0 promisc off"
-
-
 @pytest.mark.parametrize(
     "arrives_after, slept",
     [(0.1, 0), (5, netsniff.TRAFFIC_SETTLE_SEC), (None, netsniff._REAP_GRACE_SEC)],
@@ -427,7 +406,7 @@ def test_netsniff_settles_only_after_a_late_first_packet(
     assert clock.now == (arrives_after or netsniff.TRAFFIC_WAIT_SEC) + slept
     assert "--num 1" in cmds[0] and '-f "dst 239.1.0.1"' in cmds[0]
     assert any("pkill" in cmd for cmd in cmds) == (arrives_after is None)
-    assert cmds[-1] == "sudo rm -f '/pcap/first_packet.pcap'"
+    assert cmds[-1] == "rm -f '/pcap/first_packet.pcap'"
 
 
 class _FakeClock:

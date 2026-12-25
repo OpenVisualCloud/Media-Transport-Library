@@ -14,7 +14,6 @@ from mfd_common_libs.log_levels import TEST_FAIL
 from pytest_check import check
 
 from .const import LOG_FOLDER, TESTCMD_LVL
-from .root_steps import pkill_cmd
 from .stash import add_result_log, set_result_note
 
 logger = logging.getLogger(__name__)
@@ -341,7 +340,11 @@ def kill_stale_processes(*hosts, names: list[str] | None = None) -> None:
     kill_cmds = []
     for sig in ("INT", "TERM", "KILL"):
         for name in targets:
-            kill_cmds.append(pkill_cmd(sig, name))
+            kill = f"pkill -{sig} -x {name}"
+            # Only the performance tests run an app as root, so sudo.
+            kill_cmds.append(
+                f"{kill}; ! pgrep -u 0 -x {name} >/dev/null || sudo -n {kill}"
+            )
         kill_cmds.append("sleep 1")
     cmd = "; ".join(kill_cmds) + "; true"
     for host in hosts:

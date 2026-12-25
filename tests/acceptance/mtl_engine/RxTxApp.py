@@ -14,7 +14,6 @@ from mtl_engine.const import PERF_RXTXAPP_PATH, RXTXAPP_EXE
 
 from . import rxtxapp_config
 from .execute import log_fail, run
-from .root_steps import as_root
 
 logger = logging.getLogger(__name__)
 
@@ -1494,10 +1493,11 @@ def check_and_set_ip(interface_name: str, ip_address: str, connection):
         logger.debug(f"IP {ip_address} already configured on {interface_name}")
         return
 
+    # needs permission: CAP_NET_ADMIN
     connection.execute_command(
-        as_root(f"ip addr add {ip_address} dev {interface_name}"), shell=True
+        f"ip addr add {ip_address} dev {interface_name}", shell=True
     )
-    connection.execute_command(as_root(f"ip link set {interface_name} up"), shell=True)
+    connection.execute_command(f"ip link set {interface_name} up", shell=True)
     logger.info(f"Configured IP {ip_address} on {interface_name}")
 
 

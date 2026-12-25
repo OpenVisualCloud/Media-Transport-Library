@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright 2026 Intel Corporation
-"""An account that owns its devices runs the suite with no sudo."""
+"""The suite runs each command as the account, with no sudo."""
 
 import os
+import re
 import subprocess  # nosec B404 # runs the commands of the engine with stub programs
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 from common.collect_platform_info import (
@@ -17,7 +18,6 @@ from common.nicctl import Nicctl
 from mtl_engine import dma
 from mtl_engine.execute import kill_stale_processes
 from mtl_engine.ramdisk import Ramdisk
-from mtl_engine.root_steps import pkill_cmd, root_unless
 
 
 class _ShellHost:
@@ -25,16 +25,17 @@ class _ShellHost:
 
     name = "host"
 
-    def __init__(self, tmp_path, root_runs=""):
+    def __init__(self, tmp_path, root_runs="", stubs=None):
         self.log = tmp_path / "log"
         self.log.touch()
         self.cmds = []
         stubs = {
-            "sudo": f'echo "sudo $*" >>{self.log}',
+            "sudo": f'shift; echo "sudo $*" >>{self.log}',
             "pkill": f'echo "pkill $*" >>{self.log}',
             # pgrep -u 0 -x NAME: the processes that root runs
             "pgrep": f'[ "$4" = "{root_runs}" ]',
             "sleep": ":",
+            **(stubs or {}),
         }
         for name, body in stubs.items():
             stub = tmp_path / name
@@ -56,59 +57,80 @@ class _ShellHost:
         return type("Process", (), {"running": True, "pid": 1})()
 
 
-@pytest.mark.parametrize("root_runs, sudo_calls", [("", 0), ("RxTxApp", 1)])
-def test_pkill_uses_sudo_only_for_a_process_of_root(tmp_path, root_runs, sudo_calls):
+# RxTxApp of a performance test runs as root.
+@pytest.mark.parametrize("root_runs", ["", "RxTxApp"])
+def test_kill_stale_processes_uses_sudo_only_for_a_process_of_root(tmp_path, root_runs):
     host = _ShellHost(tmp_path, root_runs)
-    host.execute_command(pkill_cmd("TERM", "RxTxApp"))
-    log = host.log.read_text().splitlines()
-    assert log[0] == "pkill -TERM -x RxTxApp"
-    assert log[1:] == ["sudo pkill -TERM -x RxTxApp"] * sudo_calls
-
-
-def test_kill_stale_processes_signals_each_name_with_no_sudo(tmp_path):
-    host = _ShellHost(tmp_path)
     kill_stale_processes(host, names=["RxTxApp", "gst-launch-1.0"])
-    assert host.log.read_text().splitlines() == [
+    log = host.log.read_text().splitlines()
+    assert [line for line in log if not line.startswith("sudo")] == [
         f"pkill -{sig} -x {name}"
         for sig in ("INT", "TERM", "KILL")
         for name in ("RxTxApp", "gst-launch-1.0")
     ]
+    assert [line for line in log if line.startswith("sudo")] == [
+        f"sudo pkill -{sig} -x RxTxApp" for sig in ("INT", "TERM", "KILL") if root_runs
+    ]
 
 
-def test_sudo_only_when_the_account_lacks_the_right(tmp_path):
-    host = _ShellHost(tmp_path)
-    assert root_unless(host, f"-w {tmp_path}", "phc2sys -m") == "phc2sys -m"
-    if os.geteuid():  # root needs no sudo for anything
-        assert root_unless(host, "-w /nonexistent", "phc2sys") == "sudo phc2sys"
-
-
-@pytest.mark.parametrize("prefix", ["", "sudo "])
-def test_mtl_manager_starts_with_the_prefix_of_the_account(
-    tmp_path, monkeypatch, prefix
+@pytest.mark.parametrize("writable", [True, False])
+def test_mtl_manager_starts_only_where_the_account_can_make_its_socket(
+    tmp_path, monkeypatch, writable
 ):
-    monkeypatch.setattr(
-        "common.mtl_manager.mtlManager.root_unless",
-        lambda host, test, command: prefix + command,
-    )
-    host = _ShellHost(tmp_path)
-    assert MtlManager(host, mtl_path="/mtl").start()
-    assert host.cmds[-1].startswith(f"{prefix}/mtl/")
+    run_dir = tmp_path / "imtl" if writable else "/nonexistent/imtl"
+    monkeypatch.setattr("common.mtl_manager.mtlManager.RUN_DIR", str(run_dir))
+    host = _ShellHost(tmp_path, stubs={"systemctl": "exit 3"})
+    manager = MtlManager(host, mtl_path="/mtl")
+    if writable:
+        assert manager.start()
+        assert host.cmds[-1].startswith("/mtl/")
+    else:
+        with pytest.raises(RuntimeError, match="cannot write /nonexistent/imtl"):
+            manager.start()
+
+
+def _nicctl(host):
+    host.topology = type("Topology", (), {"extra_info": None})
+    host.path = PurePosixPath
+    return Nicctl("/mtl", host)
 
 
 @pytest.mark.parametrize("usable", [True, False])
-def test_vfio_node_gets_a_new_owner_only_when_unusable(tmp_path, monkeypatch, usable):
-    host = _ShellHost(tmp_path)
-    node = tmp_path / "42"
+def test_vfio_node_that_the_account_cannot_open_is_an_error(
+    tmp_path, monkeypatch, usable
+):
+    nicctl = _nicctl(_ShellHost(tmp_path))
     if usable:
-        node.touch()
-    nicctl = object.__new__(Nicctl)
-    nicctl.connection, nicctl._vfio_granted, nicctl._remote_user = host, set(), "me"
+        (tmp_path / "42").touch()
     monkeypatch.setattr(nicctl, "get_iommu_group", lambda vf: "42")
     monkeypatch.setattr("common.nicctl.VFIO_DIR", str(tmp_path))
-    nicctl.grant_vfio_access(["0000:af:01.0"])
-    assert host.log.read_text().splitlines() == (
-        [] if usable else [f"sudo chown me {node}", f"sudo chmod 0600 {node}"]
-    )
+    if usable:
+        nicctl._check_vfio_access(["0000:af:01.0"])
+    else:
+        with pytest.raises(RuntimeError, match=f"cannot open {tmp_path}/42 on host"):
+            nicctl._check_vfio_access(["0000:af:01.0"])
+
+
+def test_rss_lut_of_reused_vfs_is_set_once_for_each_pf():
+    vfs = "0000:af:01.0\n0000:af:01.1"
+    host = _FakeHost({"list 0000": (vfs, 0), "iommu_group": ("/x/42", 0)})
+    for pf in ("0000:af:00.0", "0000:af:00.0", "0000:af:00.1"):
+        # Each test has its own Nicctl.
+        assert _nicctl(host).create_vfs(pf, 2) == vfs.split()
+    assert [cmd.split()[-1] for cmd in host.cmds if "vf_rss_lut" in cmd] == [
+        "0000:af:00.0",
+        "0000:af:00.1",
+    ]
+
+
+@pytest.mark.parametrize("rc", [0, 1])
+def test_a_pci_rescan_that_the_account_cannot_do_is_an_error(rc):
+    nicctl = _nicctl(_FakeHost({"rescan": ("", rc)}))
+    if rc:
+        with pytest.raises(RuntimeError, match="does not answer"):
+            nicctl._force_pci_reset("0000:af:00.0")
+    else:
+        nicctl._force_pci_reset("0000:af:00.0")
 
 
 def test_ramdisk_in_shm_needs_no_root(tmp_path, monkeypatch):
@@ -150,67 +172,72 @@ class _FakeHost:
 
 @pytest.mark.parametrize("flags, up", [("0x1003", True), ("0x1002", False)])
 def test_pf_is_set_up_only_when_down(flags, up):
-    host = _FakeHost({"basename": ("eth0", 0), "flags": (flags, 0), "sudo": ("", 1)})
+    host = _FakeHost({"basename": ("eth0", 0), "flags": (flags, 0), "ip link": ("", 1)})
     if up:
         ensure_pf_up(host, "0000:af:00.0")
     else:
         with pytest.raises(RuntimeError, match="eth0 .* is down.*the host must"):
             ensure_pf_up(host, "0000:af:00.0")
-    assert ("sudo ip link set eth0 up" in host.cmds) is not up
+    assert ("ip link set eth0 up" in host.cmds) is not up
 
 
-def test_a_running_manager_service_that_nobody_can_stop_is_an_error():
-    host = _FakeHost({"is-active": ("", 0), "sudo": ("", 1)})
+def test_a_running_manager_service_is_an_error():
+    host = _FakeHost({"is-active": ("", 0)})
     with pytest.raises(RuntimeError, match="mtl-manager.service runs on host"):
         MtlManager(host).start()
 
 
-def test_dma_device_on_vfio_needs_no_root():
-    host = _FakeHost({"iommu_group": ("", 0), "/driver": ("vfio-pci", 0)})
-    assert dma.bind_dma_to_vfio(host, "0000:6a:01.0")
-    assert not any("sudo" in cmd for cmd in host.cmds)
-
-
-def test_dma_bind_without_root_changes_no_module(caplog):
-    host = _FakeHost({"/driver": ("idxd", 0), "sudo": ("", 1)})
-    assert not dma.bind_dma_to_vfio(host, "0000:6a:01.0")
-    assert not any("modprobe" in cmd or "tee" in cmd for cmd in host.cmds)
-    assert "mtl_dma_setup.sh reset" in " ".join(caplog.messages)
+@pytest.mark.parametrize("closed_node, usable", [("", True), ("/dev/vfio/7", False)])
+def test_dma_device_of_another_account_is_not_used(closed_node, usable):
+    host = _FakeHost(
+        {
+            "node=": (closed_node, 0),
+            "iommu_grp": ("", 0),
+            "/driver": ("vfio-pci", 0),
+        }
+    )
+    assert dma.bind_dma_to_vfio(host, "0000:6a:01.0") is usable
+    assert not any("driver_override" in cmd for cmd in host.cmds)
 
 
 @pytest.mark.parametrize(
-    "uid, memory", [("0", "DDR5, 251GB"), ("", "DIMMs N/A, 251GB")]
+    "driver, reason, writes",
+    [
+        ("idxd", "mtl_dma_setup.sh reset", False),
+        ("none", "driver=none: no. The account needs write access", True),
+    ],
 )
-def test_platform_details_of_root_are_na_without_root(uid, memory):
-    host = _FakeHost(
-        {
-            "id -u": (uid, 0),
-            "'Type:'": ("DDR5", 0),
-            "free -h": ("251Gi", 0),
-            "turbostat": ("180.5", 0),
-        }
-    )
+def test_dma_bind_that_the_account_cannot_do_tells_why(caplog, driver, reason, writes):
+    host = _FakeHost({"driver_override": ("", 1), "/driver": (driver, 0)})
+    assert not dma.bind_dma_to_vfio(host, "0000:6a:01.0")
+    assert any("driver_override" in cmd for cmd in host.cmds) is writes
+    assert reason in " ".join(caplog.messages)
+
+
+def test_platform_details_of_root_are_na():
+    host = _FakeHost({"free -h": ("251Gi", 0)})
     hw = _collect_hw_configuration(host)
-    assert hw["memory"] == memory
-    assert hw["tdp"] == ("180.5 W" if uid else "N/A")
-    assert uid or not any("dmidecode" in c or "turbostat" in c for c in host.cmds)
+    assert hw["memory"] == "DIMMs N/A, 251GB"
+    assert hw["tdp"] == "N/A"
+    assert not any("dmidecode" in c or "turbostat" in c for c in host.cmds)
 
 
-def test_bios_version_needs_no_sudo(tmp_path):
+def test_software_details_need_no_sudo(tmp_path):
     host = _ShellHost(tmp_path)
     _collect_sw_configuration(host)
     assert "sudo" not in host.log.read_text()
 
 
-# The files of the performance tests, which run as root on their own hosts.
+# The performance tests run their apps as root, and execute.py stops them.
 _PERF = (
     "mtl_engine/perf_compare/",
     "mtl_engine/wire_compliance.py",
     "mtl_engine/RxTxApp.py",
+    "mtl_engine/execute.py",
 )
 
 
-def test_only_root_steps_names_sudo():
+def test_only_the_performance_tests_name_sudo():
     suite = Path(__file__).parents[2]
     files = [
         *suite.glob("conftest.py"),
@@ -224,8 +251,6 @@ def test_only_root_steps_names_sudo():
     assert [
         name
         for name in (str(f.relative_to(suite)) for f in files)
-        if not name.startswith(
-            (*_PERF, "mtl_engine/tests/", "mtl_engine/root_steps.py")
-        )
-        and "sudo" in (suite / name).read_text()
+        if not name.startswith((*_PERF, "mtl_engine/tests/"))
+        and re.search(r"\bsudo\b", (suite / name).read_text())
     ] == []

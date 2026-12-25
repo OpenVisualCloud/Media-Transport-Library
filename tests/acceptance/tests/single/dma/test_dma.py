@@ -6,7 +6,7 @@ import re
 import pytest
 from common.nicctl import InterfaceSetup
 from mtl_engine import ip_pools
-from mtl_engine.dma import get_numa_node_from_pci
+from mtl_engine.dma import discover_dma_devices, get_numa_node_from_pci
 from mtl_engine.media_files import yuv_files_422p10le
 
 pytestmark = pytest.mark.verified
@@ -24,15 +24,21 @@ def _driver(host, bdf: str) -> str:
 
 
 def _skip_without_dma_on_port_node(host) -> str:
-    """Skip unless the bound DMA device is on the NUMA node of the port.
+    """Skip unless the NUMA node of the port has a DMA device, fail unless it is bound.
 
     setup_host_dma falls back to a device on another node, but the auto probe
     only takes devices on the node of a port. Return the port BDF.
     """
     dma = getattr(host, "dma_device", None)
-    if not dma:
-        pytest.skip("no DMA device on vfio-pci")
     port = host.network_interfaces[0].pci_address.lspci
+    if not dma:
+        node = get_numa_node_from_pci(host, port)
+        on_node = [d for d in discover_dma_devices(host) if d.numa_node == node]
+        assert not on_node, (
+            f"no DMA device of {on_node} is on vfio-pci for this account; the session "
+            "setup logs the reason"
+        )
+        pytest.skip("no DMA device on the NUMA node of the port")
     if get_numa_node_from_pci(host, dma.split(",")[0]) != get_numa_node_from_pci(
         host, port
     ):

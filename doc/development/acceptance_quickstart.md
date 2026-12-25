@@ -147,7 +147,7 @@ cd tests/acceptance/configs
 | `--password`, `--key_path` | The SSH password or the key, one for each host. Give one of them |
 | `--ebu_ip`, `--ebu_user` | The EBU LIST server. The password comes from `--ebu_password` or from `EBU_PASSWORD`, which keeps it out of the process list |
 | `--test_time`, `--media_path` | Default 60 and `/mnt/media` |
-| `--ramdisk_dir` | The parent directory of the RAM disks (default `/mnt/ramdisk`). `/dev/shm/<name>` needs no root |
+| `--ramdisk_dir` | The parent directory of the RAM disks (default `/mnt/ramdisk`, which only root can mount). `/dev/shm/<name>` is for another account |
 | `--no_capture` | Writes `capture_cfg.enable: false`, so the second port is free for the ST 2022-7 tests |
 | `--interface_type` | `VF` (the default, SR-IOV cards), `PF` (cards without SR-IOV, for example a two-port i225 or i226), or `KERNEL` (the only backend that a single-port card can serve) |
 | `--capture_pci_device` | The PCI address of a capture NIC of the `sut` host, separate from the ports of `--pci_device` |
@@ -183,7 +183,8 @@ The ST 2110-40 GStreamer suites keep their inputs and outputs on `ramdisk.media.
 
 ## Run the tests
 
-Run pytest from `tests/acceptance/`, as root, with the interpreter of the virtual environment. The configuration paths, `pytest.ini`, `pytest.log` and `logs/` are relative to that directory. `sudo python3` uses the system interpreter, which does not have pytest or the `pytest-mfd-config` plugin that registers `--topology_config` and `--test_config`.
+Run pytest from `tests/acceptance/`, as root or as an account with [the permissions of the tests](ci_runner_setup.md#the-account-that-runs-the-tests), with the interpreter of the virtual environment.
+The configuration paths, `pytest.ini`, `pytest.log` and `logs/` are relative to that directory. `sudo python3` uses the system interpreter, which does not have pytest or the `pytest-mfd-config` plugin that registers `--topology_config` and `--test_config`.
 
 ### Select tests
 

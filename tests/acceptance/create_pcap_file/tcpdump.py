@@ -3,7 +3,6 @@ import os
 import time
 
 from mfd_connect.exceptions import ConnectionCalledProcessError
-from mtl_engine.root_steps import as_root
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +33,7 @@ class TcpDumpRecorder:
 
     def start(self, startup_wait=2):
         """
-        Starts the tcpdump process as root.
+        Starts the tcpdump process.
         :param startup_wait: Time in seconds to wait after starting tcpdump (default: 2)
         """
         if not self.tcpdump_process or not self.tcpdump_process.running:
@@ -50,7 +49,8 @@ class TcpDumpRecorder:
                     self.pcap_file,
                     "--time-stamp-type=adapter_unsynced",
                 ]
-                command = as_root(" ".join(cmd))
+                # needs permission: CAP_NET_RAW, CAP_NET_ADMIN
+                command = " ".join(cmd)
                 logger.info(f"Running command: {command}")
                 self.tcpdump_process = connection.start_process(
                     command, stderr_to_stdout=True
@@ -88,12 +88,12 @@ class TcpDumpRecorder:
 
     def stop(self):
         """
-        Stops all tcpdump processes on the host as root.
+        Stops all tcpdump processes of the account on the host.
         """
         connection = self.host.connection
         try:
             logger.info("Stopping tcpdump with pkill...")
-            connection.execute_command(as_root("pkill tcpdump"))
+            connection.execute_command("pkill tcpdump")
             logger.info("tcpdump stopped (via pkill).")
         except ConnectionCalledProcessError as e:
             logger.error(f"Failed to stop tcpdump: {e}")
