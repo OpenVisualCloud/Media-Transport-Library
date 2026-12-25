@@ -104,7 +104,7 @@ The host must also be ready. A message names what is missing:
 | --- | --- |
 | Each PF is up | The tests stop |
 | `mtl-manager.service` does not run | The tests stop |
-| The media share is mounted | The job stops after 5 minutes |
+| The media share is mounted | The job stops |
 | `/dev/shm` has 32 GiB for the media and 8 GiB for a pcap file | The tests stop |
 | logind keeps the files of the account in `/dev/shm` when its last login ends: `RemoveIPC=no`, or `loginctl enable-linger` | The tests lose their media when the SSH connection drops |
 | `vfio-pci` is loaded with `disable_denylist=1 disable_idle_d3=1` | The DMA setup and the `e830_pf` cases stop |
@@ -353,9 +353,8 @@ leap-second offset. Change the watchdog's expected value if the fleet needs a
 different one.
 
 A PF probed ahead of its shared-clock owner comes up without hardware RX
-timestamps or a PHC, until it is bound to `ice` again. `ci:activate-ice` reports
-such a PF and does not fail: only the sniff PF's timestamps reach a verdict, and the
-acceptance suite gates that interface itself — a capture clock that will not
+timestamps or a PHC, until it is bound to `ice` again. The
+acceptance suite checks the capture port: a capture clock that will not
 synchronise blocks the test. PTP tests and hosts using `capture_cfg.phc_sync:
 false` need their configured clock arrangement verified rather than an additional
 competing `phc2sys` process.
@@ -530,8 +529,8 @@ Three prerequisites are easy to miss:
   `ssh` instead, in its own step, and prints what `ssh` said.
 - the media assets. The tests read ST 2110 source files from `media_path`
   (`/mnt/media` by default), normally the lab's NFS share. `task ci:media-assets
-  -- verify` lists each file a suite reads and fails when one is missing. It gives the
-  host 5 minutes to mount the share, and does not mount it. The test
+  -- verify` lists each file a suite reads and fails when one is missing. It does not
+  mount the share. The test
   jobs run it, because a case whose file is absent skips, and a host that lost
   the share would otherwise report a green leg that transmitted nothing.
   `MEDIA_ASSET_SET=perf` selects the sources of the performance sweep.

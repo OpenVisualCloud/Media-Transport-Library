@@ -28,20 +28,15 @@ for asset in sys.argv[1:]:
     group, _, key = asset.partition(":")
     print(getattr(media_files, group)[key]["filename"])
 ' ${assets})
-	# The media share can come up after the runner: give the host 5 minutes to mount it.
-	for ((try = 1; try <= 10; try++)); do
-		missing=0
-		while read -r filename; do
-			if [[ -s ${media_dir}/${filename} ]]; then
-				echo "present ${media_dir}/${filename}"
-			else
-				echo "missing ${media_dir}/${filename}"
-				missing=1
-			fi
-		done <<<"${filenames}"
-		((missing && try < 10)) || break
-		sleep "${RETRY_SECONDS:-30}"
-	done
+	missing=0
+	while read -r filename; do
+		if [[ -s ${media_dir}/${filename} ]]; then
+			echo "present ${media_dir}/${filename}"
+		else
+			echo "missing ${media_dir}/${filename}"
+			missing=1
+		fi
+	done <<<"${filenames}"
 	((missing == 0)) || mountpoint -q "${media_dir}" ||
 		echo "${media_dir} is not mounted: the host must mount the media share there" >&2
 	exit "${missing}"

@@ -32,20 +32,4 @@ if [ -n "$missing" ]; then
 	exit 1
 fi
 
-has_hw_timestamp() {
-	local netdev caps
-	for netdev in "$1"/net/*; do
-		caps=$(LC_ALL=C ethtool -T "$(basename "$netdev")") || return 1
-		grep -Eq '^[[:space:]]*hardware-receive[[:space:]]*$' <<<"$caps" || return 1
-		grep -Eq '^PTP Hardware Clock: [0-9]+[[:space:]]*$' <<<"$caps" || return 1
-	done
-}
-
-# Only reported, as few jobs capture. A PF probed before its shared-clock owner has no PHC until it is bound again.
-hash ethtool
-for pf in "$pfs"/0000:*; do
-	[ ! -e "$pf" ] || has_hw_timestamp "$pf" ||
-		echo "ICE $(basename "$pf"): no hardware RX timestamps or PHC" >&2
-done
-
 echo "ICE ${version} is loaded"
