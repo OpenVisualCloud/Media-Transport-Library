@@ -90,7 +90,6 @@ jobs:
           HASH_DPDK: ${{ steps.sums.outputs.dpdk }}
           HASH_MTL: ${{ steps.sums.outputs.mtl }}
           HASH_JPEGXS: ${{ steps.sums.outputs.jpegxs }}
-          HASH_ICE: ${{ steps.sums.outputs.ice }}
           HASH_FFMPEG: ${{ steps.sums.outputs.ffmpeg }}
           HASH_GSTREAMER: ${{ steps.sums.outputs.gstreamer }}
           HASH_PLUGINS: ${{ steps.sums.outputs.plugins }}
@@ -282,7 +281,6 @@ jobs:
       mtl_commit: ${{ steps.build.outputs.mtl_commit }}
       mtl_hash: ${{ steps.build.outputs.mtl_hash }}
       jpegxs_hash: ${{ steps.build.outputs.jpegxs_hash }}
-      ice_hash: ${{ steps.build.outputs.ice_hash }}
       ffmpeg_hash: ${{ steps.build.outputs.ffmpeg_hash }}
       gstreamer_hash: ${{ steps.build.outputs.gstreamer_hash }}
       plugins_hash: ${{ steps.build.outputs.plugins_hash }}

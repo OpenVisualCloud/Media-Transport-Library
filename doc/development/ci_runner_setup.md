@@ -147,9 +147,7 @@ chosen for a card with two ports. The resolved value is exported as
 
 Only the E8xx family is served by the out-of-tree ICE driver. `task ci:ice-required`
 answers for the label in `NIC`, and `.github/actions/validate-host` skips both
-the ICE validation and the driver alignment when the answer is `false` — an
-i225 runner neither needs a kernel module built for a card it does not have, nor
-should fail because that artifact was built for a different kernel. An unlabeled
+the ICE check and the DMA setup when the answer is `false`. An unlabeled
 runner (the performance rig) is assumed to need it, which is what every job did
 before this existed.
 

@@ -85,8 +85,6 @@ runs:
 
     - name: Validate the downloaded dependencies
       shell: bash
-      env:
-        NIC: ${{ inputs.nic }}
       run: task ci:validate-dependencies
 
     - name: Make the downloaded binaries executable

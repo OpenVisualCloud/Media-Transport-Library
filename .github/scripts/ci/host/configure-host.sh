@@ -60,7 +60,7 @@ shadow)
 	# The tree the SUT validated, and the scripts that validate and prepare a host,
 	# at the same path: the shadow host runs exactly what the SUT runs.
 	# script/mtl_common.sh reads versions.env and patches/ice_drv for the ICE version
-	# check of validate-ice.sh.
+	# check of activate-ice.sh.
 	remote="${SHADOW_USER:?SHADOW_USER is required}@${SHADOW_IP:?SHADOW_IP is required}"
 	ssh_options=(-o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=30)
 	# shellcheck disable=SC2029

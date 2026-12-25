@@ -140,7 +140,7 @@ PY
 test_jpegxs_helpers
 
 # The ICE version rule that mtl_build_drivers.sh, mtl_host_common.sh and
-# validate-ice.sh share: "<driver version> <ICE version> <accepted: yes or no>".
+# activate-ice.sh share: "<driver version> <ICE version> <accepted: yes or no>".
 test_ice_version_rule() {
 	local driver ver want got refusal
 	while read -r driver ver want; do

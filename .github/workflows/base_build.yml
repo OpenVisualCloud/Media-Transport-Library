@@ -96,6 +96,10 @@ jobs:
       - name: Run the st22 avcodec plugin tests
         run: sudo -E script/mtl_build_st22_avcodec_plugin.sh unit
 
+      # The one compile of the ICE driver in CI: the runners load it at boot.
+      - name: Build the ICE driver
+        run: sudo -E script/mtl_build_drivers.sh --driver ice --build-only
+
       - name: Build the Rust no_std example
         run: task ci:rust-no-std
 

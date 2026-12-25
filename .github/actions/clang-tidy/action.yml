@@ -31,7 +31,6 @@ runs:
         HASH_DPDK: ${{ steps.sums.outputs.dpdk }}
         HASH_MTL: ${{ steps.sums.outputs.mtl }}
         HASH_JPEGXS: ${{ steps.sums.outputs.jpegxs }}
-        HASH_ICE: ${{ steps.sums.outputs.ice }}
         HASH_FFMPEG: ${{ steps.sums.outputs.ffmpeg }}
         HASH_GSTREAMER: ${{ steps.sums.outputs.gstreamer }}
         HASH_PLUGINS: ${{ steps.sums.outputs.plugins }}

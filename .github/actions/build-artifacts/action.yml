@@ -17,9 +17,6 @@ outputs:
   jpegxs_hash:
     description: JPEG XS source checksum
     value: ${{ steps.sums.outputs.jpegxs }}
-  ice_hash:
-    description: ICE source checksum
-    value: ${{ steps.sums.outputs.ice }}
   ffmpeg_hash:
     description: FFmpeg source checksum
     value: ${{ steps.sums.outputs.ffmpeg }}
@@ -65,7 +62,6 @@ runs:
         HASH_DPDK: ${{ steps.sums.outputs.dpdk }}
         HASH_MTL: ${{ steps.sums.outputs.mtl }}
         HASH_JPEGXS: ${{ steps.sums.outputs.jpegxs }}
-        HASH_ICE: ${{ steps.sums.outputs.ice }}
         HASH_FFMPEG: ${{ steps.sums.outputs.ffmpeg }}
         HASH_GSTREAMER: ${{ steps.sums.outputs.gstreamer }}
         HASH_PLUGINS: ${{ steps.sums.outputs.plugins }}
@@ -116,13 +112,6 @@ runs:
         key: ${{ steps.keys.outputs.plugins_key }}
         path: .local_install/plugins
 
-    - name: 'stash: Restore ICE cache'
-      id: ice-cache
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        key: ${{ steps.keys.outputs.ice_key }}
-        path: .local_install/ice
-
     - name: Evaluate cache results
       id: cache-state
       shell: bash
@@ -133,7 +122,6 @@ runs:
         CACHE_HIT_FFMPEG: ${{ steps.ffmpeg-cache.outputs.cache-hit }}
         CACHE_HIT_GSTREAMER: ${{ steps.gstreamer-cache.outputs.cache-hit }}
         CACHE_HIT_PLUGINS: ${{ steps.plugins-cache.outputs.cache-hit }}
-        CACHE_HIT_ICE: ${{ steps.ice-cache.outputs.cache-hit }}
       run: task ci:evaluate-caches
 
     - name: Build missing dependencies
@@ -191,13 +179,6 @@ runs:
       with:
         key: ${{ steps.keys.outputs.plugins_key }}
         path: .local_install/plugins
-
-    - name: 'stash: Save ICE cache'
-      if: success() && github.ref == 'refs/heads/main' && steps.cache-state.outputs.ice_miss == '1'
-      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        key: ${{ steps.keys.outputs.ice_key }}
-        path: .local_install/ice
 
     - name: Pack the install trees
       shell: bash

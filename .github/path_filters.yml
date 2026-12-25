@@ -84,17 +84,6 @@ hash_jpegxs: &hash_jpegxs
   - script/hash_sources_jpegxs.env
   - versions.env
 
-hash_ice: &hash_ice
-  - .github/scripts/ci/cache/build-dependencies.sh
-  - .github/scripts/ci/cache/validate-ice.sh
-  - script/mtl_install.sh
-  - script/mtl_install_dependencies.sh
-  - 'patches/ice_drv/**'
-  - script/mtl_build_drivers.sh
-  - script/mtl_common.sh
-  - script/hash_sources_ice.env
-  - versions.env
-
 hash_ffmpeg: &hash_ffmpeg
   - script/mtl_install.sh
   - script/mtl_install_dependencies.sh
@@ -126,7 +115,6 @@ hash_sources: &hash_sources
   - *hash_dpdk
   - *hash_mtl
   - *hash_jpegxs
-  - *hash_ice
   - *hash_ffmpeg
   - *hash_gstreamer
   - *hash_plugins
@@ -193,7 +181,6 @@ gtest: &gtest
   - tests/meson.build
   - tests/meson_options.txt
   - 'tests/integration_tests/**'
-  - *hash_ice
   - *hash_jpegxs
   - *hash_plugins
   - *bare_metal_ci
@@ -206,7 +193,6 @@ gtest: &gtest
 rl_pacing: &rl_pacing
   - *hash_dpdk
   - versions.env
-  - *hash_ice
   - include/mtl_api.h
   - include/st20_api.h
   - include/st_pipeline_api.h
@@ -374,6 +360,8 @@ base_build:
   - *hash_mtl
   - *hash_ffmpeg
   - *hash_gstreamer
+  - script/mtl_build_drivers.sh
+  - 'patches/ice_drv/**'
   - script/mtl_build_ebpf_xdp.sh
   - 'tests/fuzz/**'
   - 'gpu_direct/**'

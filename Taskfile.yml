@@ -15,7 +15,7 @@ vars:
   CI_SCRIPTS: '{{.TASKFILE_DIR}}/.github/scripts/ci'
   BANDIT_CONFIG: '{{.TASKFILE_DIR}}/.github/code-scan/bandit.config'
   # The install trees that the build job hands to the test jobs of its run.
-  BUILD_TREES: .local_install/dpdk .local_install/mtl .local_install/conf .local_install/jpegxs .local_install/ffmpeg .local_install/gstreamer .local_install/plugins .local_install/ice
+  BUILD_TREES: .local_install/dpdk .local_install/mtl .local_install/conf .local_install/jpegxs .local_install/ffmpeg .local_install/gstreamer .local_install/plugins
 
 tasks:
   default:
@@ -70,7 +70,6 @@ tasks:
           echo "ffmpeg_key=${v}-ffmpeg-${HASH_FFMPEG:?}"
           echo "gstreamer_key=${v}-gstreamer-${HASH_GSTREAMER:?}"
           echo "plugins_key=${v}-plugins-${HASH_PLUGINS:?}"
-          echo "ice_key=${v}-ice-${HASH_ICE:?}-$(uname -r)-$(uname -m)"
         } >>"${GITHUB_OUTPUT:-/dev/stdout}"
 
   ci:evaluate-caches:
@@ -80,7 +79,7 @@ tasks:
       - |
         set -euo pipefail
         any_miss=0
-        for c in dpdk mtl jpegxs ffmpeg gstreamer plugins ice; do
+        for c in dpdk mtl jpegxs ffmpeg gstreamer plugins; do
           hit=CACHE_HIT_${c^^} miss=1 state=MISS
           if [ "${!hit:-}" = true ]; then
             bash {{.CI_SCRIPTS}}/cache/validate-cache.sh "$c" || {
@@ -130,7 +129,6 @@ tasks:
       - for: [dpdk, mtl, jpegxs, ffmpeg, gstreamer, plugins, conf]
         task: ci:validate-cache
         vars: {COMPONENT: '{{.ITEM}}'}
-      - '[ "$({{.TASK_EXE}} --silent ci:ice-required)" != true ] || {{.TASK_EXE}} ci:validate-cache COMPONENT=ice'
 
   # One tar, because an artifact keeps neither the symlinks nor the file modes.
   ci:pack-build:

@@ -45,7 +45,6 @@ jobs:
       mtl_commit: ${{ steps.build.outputs.mtl_commit }}
       mtl_hash: ${{ steps.build.outputs.mtl_hash }}
       jpegxs_hash: ${{ steps.build.outputs.jpegxs_hash }}
-      ice_hash: ${{ steps.build.outputs.ice_hash }}
       ffmpeg_hash: ${{ steps.build.outputs.ffmpeg_hash }}
       gstreamer_hash: ${{ steps.build.outputs.gstreamer_hash }}
       plugins_hash: ${{ steps.build.outputs.plugins_hash }}
