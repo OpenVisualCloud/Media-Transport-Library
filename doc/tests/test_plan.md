@@ -70,7 +70,7 @@ The data path of a port. Most cases use the DPDK PMD of a VF.
 | Feature | Description | UnitTest | KahawaiTest | pytest |
 | --- | --- | --- | --- | --- |
 | Lcores | MTL takes the lcores of its schedulers from `lcores` or from MtlManager. `mtl_get_lcore()` and `mtl_bind_to_lcore()` give lcores to the application. | `MtSchLcoreTest.*`<br>`MtSchLcoreShm.*`<br>`MtSchFilelock.*`<br>`MtlBindToLcoreTest.*`<br>`MtSchMempolicyTest.*` | `Main.lcore*`<br>`Main.bind_to_lcore` |  |
-| MtlManager | MtlManager gives the lcores to each MTL process of the host. MTL goes on with no fault when MtlManager stops. | `MtInstanceManagerGoneTest.*` | `Misc.manager_probe` | `tests/single/manager/` |
+| MtlManager | MtlManager gives the lcores to each MTL process of the host. MTL goes on with no fault when MtlManager stops. | `MtInstanceManagerGoneTest.*`<br>`MtlManagerFiles.*` | `Misc.manager_probe` |  |
 | NUMA | MTL puts the memory and the lcores of a port on the NUMA node of the NIC. `MTL_FLAG_ALLOW_ACROSS_NUMA_CORE` lets it take an lcore of another node. |  | `Main.get_numa_id`<br>`Dma.auto_each_port`<br>`NoCtxTest.init_mode_migrate_quota_across_numa` |  |
 | Hugepage memory | `mtl_hp_malloc()` and `mtl_hp_zmalloc()` give hugepage memory. `mtl_hp_virt2iova()` gives its IOVA. | `MtMempoolTest.*`<br>`StFrameCreateByMalloc.*` | `Misc.hp_*`<br>`Misc.page_size`<br>`Dma.hp_virt2iova_and_page_size` |  |
 | Scheduler and tasklets | A scheduler runs the tasklets of the sessions on one lcore. `mtl_sch_create()` and `mtl_sch_register_tasklet()` let the application add schedulers and tasklets. | `MtSchLoopAvgTest.*`<br>`MtSchQuiescentTest.*`<br>`*MtSchQuiescentPassTest.*`<br>`MtAdminWakeTest.*` | `Sch.*` |  |
