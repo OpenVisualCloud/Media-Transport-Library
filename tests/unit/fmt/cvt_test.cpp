@@ -560,7 +560,7 @@ TEST(Cvt, rfc4175_444_10) {
  * a cache line. Both paths must give the samples of the scalar code. */
 template <typename Pg, typename Conv>
 void check_444_large_frame(size_t bytes, Conv to_planar) {
-  constexpr int w = 3840, h = 2160;
+  constexpr int w = 7680, h = 2160;
   constexpr size_t px = static_cast<size_t>(w) * h;
   constexpr size_t align = 64 / sizeof(uint16_t);
   std::vector<uint8_t> pg(bytes);
@@ -583,7 +583,7 @@ void check_444_large_frame(size_t bytes, Conv to_planar) {
 }
 
 TEST(Cvt, rfc4175_444_large_frame) {
-  constexpr size_t px = 3840UL * 2160;
+  constexpr size_t px = 7680UL * 2160;
   check_444_large_frame<st20_rfc4175_444_10_pg4_be>(
       px * 15 / 4, st20_rfc4175_444be10_to_444p10le_simd);
   check_444_large_frame<st20_rfc4175_444_12_pg2_be>(

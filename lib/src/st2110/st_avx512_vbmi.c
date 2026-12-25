@@ -1947,9 +1947,10 @@ int st20_rfc4175_422be12_to_yuv422p12le_avx512_vbmi_dma(
  * Cb/R, Y/G, Cr/B. Each function returns the pixels that it converted, and the caller
  * converts the rest. */
 
-/* A frame larger than the cache share of one core goes to memory in any case. A
- * streaming store then saves the read of each output line. */
-#define ST_CVT_STREAM_MIN_BYTES ((size_t)32 << 20)
+/* An 8K frame goes to memory in any case, and a streaming store saves the read of each
+ * output line. A 4K frame can stay in a large L3 cache, where the consumer reads it
+ * faster, so it does not stream. */
+#define ST_CVT_STREAM_MIN_BYTES ((size_t)64 << 20)
 
 static inline bool cvt_444_use_stream(const uint16_t* y_g, const uint16_t* b_r,
                                       const uint16_t* r_b, uint32_t pixels) {
