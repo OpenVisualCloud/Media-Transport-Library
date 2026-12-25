@@ -443,28 +443,38 @@ class NetsniffRecorder:
         lose packets just after it starts. A capture that waits for its first packet
         records that loss. So take one packet first, and settle when it came late.
         """
+        probe_file = os.path.join(self.pcap_dir, "first_packet.pcap")
         started = monotonic()
-        res = connection.execute_command(
-            f"sudo timeout {TRAFFIC_WAIT_SEC} tcpdump -ni {self.interface} -c 1 "
-            f"'{self.capture_filter or ''}'",
-            expected_return_codes=None,
+        # The form of the capture below, so the same sudo grant covers it.
+        probe = connection.start_process(
+            f"sudo netsniff-ng --silent --in {self.interface} --out '{probe_file}' "
+            f"-T 0xa1b23c4d --ring-size {_MIN_RING_MIB}MiB --num 1"
+            + (f' -f "{self.capture_filter}"' if self.capture_filter else ""),
+            stderr_to_stdout=True,
         )
-        waited = monotonic() - started
-        if res.return_code != 0:
+        try:
+            if probe.running:
+                probe.wait(timeout=TRAFFIC_WAIT_SEC)
+        except RemoteProcessTimeoutExpired:
             logger.warning(
-                "No packet of the stream on %s after %.1f s: %s",
+                "No packet of the stream on %s in %d s",
                 self.interface,
-                waited,
-                (res.stderr or "").strip(),
+                TRAFFIC_WAIT_SEC,
             )
-        elif waited > 1:
-            logger.info(
-                "The stream reached %s after %.1f s; waiting %d s more",
-                self.interface,
-                waited,
-                TRAFFIC_SETTLE_SEC,
-            )
-            sleep(TRAFFIC_SETTLE_SEC)
+            self._reap()
+        else:
+            waited = monotonic() - started
+            if waited > 1:
+                logger.info(
+                    "The stream reached %s after %.1f s; waiting %d s more",
+                    self.interface,
+                    waited,
+                    TRAFFIC_SETTLE_SEC,
+                )
+                sleep(TRAFFIC_SETTLE_SEC)
+        connection.execute_command(
+            f"sudo rm -f '{probe_file}'", expected_return_codes=None
+        )
 
     def _multicast_dst_ips(self) -> list[str]:
         ips = []

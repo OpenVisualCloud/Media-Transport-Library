@@ -7,6 +7,7 @@ from compliance import compliance_client
 from compliance.compliance_client import PcapComplianceClient
 from create_pcap_file import netsniff
 from create_pcap_file.netsniff import NetsniffRecorder
+from mfd_connect.exceptions import RemoteProcessTimeoutExpired
 from mtl_engine.application_base import Application
 from mtl_engine.integrity_session import NO_INTEGRITY
 from mtl_engine.pcap_compliance import CaptureIntent
@@ -364,27 +365,45 @@ def test_netsniff_restores_promisc_after_a_second_start():
 
 
 @pytest.mark.parametrize(
-    "return_code, arrives_after, slept",
-    [(0, 0.1, 0), (0, 5, netsniff.TRAFFIC_SETTLE_SEC), (124, 20, 0)],
+    "arrives_after, slept",
+    [(0.1, 0), (5, netsniff.TRAFFIC_SETTLE_SEC), (None, netsniff._REAP_GRACE_SEC)],
     ids=["flowing", "late", "never"],
 )
 def test_netsniff_settles_only_after_a_late_first_packet(
-    monkeypatch, return_code, arrives_after, slept
+    monkeypatch, arrives_after, slept
 ):
     clock = _FakeClock()
+    cmds = []
+
+    class Process:
+        running = True
+
+        def wait(self, timeout):
+            if arrives_after is None:
+                clock.sleep(timeout)
+                raise RemoteProcessTimeoutExpired("netsniff-ng", timeout)
+            clock.sleep(arrives_after)
 
     class Conn:
+        def start_process(self, cmd, **_):
+            cmds.append(cmd)
+            return Process()
+
         def execute_command(self, cmd, **_):
-            assert "tcpdump -ni eth0 -c 1 'dst 239.1.0.1'" in cmd
-            clock.sleep(arrives_after)
-            return type("Res", (), {"return_code": return_code, "stderr": ""})
+            cmds.append(cmd)
 
     monkeypatch.setattr(netsniff, "monotonic", clock.monotonic)
     monkeypatch.setattr(netsniff, "sleep", clock.sleep)
     recorder = object.__new__(NetsniffRecorder)
     recorder.interface, recorder.capture_filter = "eth0", "dst 239.1.0.1"
-    recorder._wait_for_traffic(Conn())
-    assert clock.now == arrives_after + slept
+    recorder.pcap_dir = "/pcap"
+    recorder.host = type("Host", (), {"connection": Conn()})
+    recorder._wait_for_traffic(recorder.host.connection)
+
+    assert clock.now == (arrives_after or netsniff.TRAFFIC_WAIT_SEC) + slept
+    assert "--num 1" in cmds[0] and '-f "dst 239.1.0.1"' in cmds[0]
+    assert any("pkill" in cmd for cmd in cmds) == (arrives_after is None)
+    assert cmds[-1] == "sudo rm -f '/pcap/first_packet.pcap'"
 
 
 class _FakeClock:

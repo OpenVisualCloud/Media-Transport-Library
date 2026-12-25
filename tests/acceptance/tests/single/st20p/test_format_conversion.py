@@ -213,7 +213,9 @@ def test_st20p_tx_rx_conversion(
     app.create_command(
         session_type="st20p",
         nic_port_list=interfaces_list,
-        test_mode="multicast",
+        # Up to 37 Gb/s. A switch without IGMP snooping floods multicast to every
+        # host, and takes packets from the tests there.
+        test_mode="unicast",
         packing="GPM",
         width=media_file_info["width"],
         height=media_file_info["height"],
