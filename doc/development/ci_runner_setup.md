@@ -77,6 +77,7 @@ the host must prepare:
 | `mtl-manager.service` does not run | The tests stop |
 | The media share is mounted | The job stops after 5 minutes |
 | `/dev/shm` has 32 GiB for the media and 8 GiB for a pcap file | The tests stop |
+| logind keeps the files of the account in `/dev/shm` when its last login ends: `RemoveIPC=no`, or `loginctl enable-linger` | The tests lose their media when the SSH connection drops |
 | `vfio-pci` is loaded with `disable_denylist=1 disable_idle_d3=1`, and the DMA channels are bound to it | The DMA cases skip |
 
 ## NIC labels
