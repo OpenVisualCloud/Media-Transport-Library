@@ -16,7 +16,8 @@ The shared context (`test_ctx_init()` in `tests.cpp`) sets `MTL_FLAG_BIND_NUMA`,
 `MTL_FLAG_RANDOM_SRC_PORT`, `MTL_FLAG_CNI_TASKLET` and `MTL_FLAG_DEV_AUTO_START_STOP`, the log level
 `error`, a PTP time from `CLOCK_REALTIME`, and 16 TX and 16 RX queues on each port. The primary port
 gets a random address `197.x.y.1`, unless `--p_sip` gives one. The other ports get addresses in the
-same subnet.
+same subnet, and the multicast groups are `239.x.y.1` and `239.x.y.2`. On a CI runner, `gtest.sh`
+sets `x` from the number of the runner, so two runners never use the same group.
 
 ## The parts
 
