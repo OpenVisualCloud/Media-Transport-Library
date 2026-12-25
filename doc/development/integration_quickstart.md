@@ -61,7 +61,7 @@ sudo -E .github/scripts/gtest.sh e830_pf                              # the *_pf
 
 1. It finds the ice PFs with link up (`script/mtl_nicctl.sh list up`). It keeps each pair of PFs of one card that `KahawaiTest --nic=<tag> --port_list=<a>,<b> --list_plan --gtest_filter=-*` accepts.
 2. When the plan of the tag has a `pf_pair` case that runs (`e830_pf`), it removes the VFs of the first pair, binds the two PFs to `vfio-pci`, and passes `<a>,<b>`. It refuses this (exit 3) while `vfio_pci` has `disable_idle_d3=N`: an E830 with both PFs in D3hot loses its PTM time until a reboot (SDBQ-4509).
-3. Else it takes the first pair whose PFs have 2 `vfio-pci` VFs each, runs `vf_rss_lut` on both PFs, and passes the VFs as `A0,B0,A1,B1`. When no pair has the VFs, it makes 2 trusted VFs on each PF of the first pair (`create_tvf`).
+3. Else it makes 2 new trusted VFs on each PF of the first pair (`create_tvf`, which first removes the old VFs), and passes the VFs as `A0,B0,A1,B1`.
 4. It prints `Runner: <uname -a>` and `Card <tag>: PF <a> and PF <b>, ports <ports>`, and runs `KahawaiTest --nic=<tag> --port_list=<ports> "$@"`.
 5. It leaves the PFs and the VFs as they are. `task cleanup` runs before and after each CI job. It stops the test processes, and `stabilize-nics.sh` puts each PF on `vfio-pci` back on its kernel driver, removes the VFs of each ice PF, and gives a CORE reset to an ice card with a TX rate limit left, or with a PTM time more than 10 us off (SDBQ-4509). Each job makes the VFs that it needs.
 

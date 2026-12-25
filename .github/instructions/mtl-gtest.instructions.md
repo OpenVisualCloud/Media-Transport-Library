@@ -115,7 +115,7 @@ sudo ./build/tests/KahawaiTest \
 `.github/scripts/gtest.sh <card> [KahawaiTest options]` prepares the hardware only:
 - It finds two ice PFs of one card with link up, and asks `KahawaiTest --nic=<card> --list_plan` that they are that card
 - For a tag whose cases need `pf_pair` (`e830_pf`), it removes the VFs of the two PFs, binds the PFs to vfio-pci, passes them, and binds them to ice at the end
-- Else it gives each PF 2 trusted VFs (`mtl_nicctl.sh create_tvf`) when the PF has none, and removes them at the end. On PFs that have VFs, it runs `vf_rss_lut`
+- Else it gives each PF 2 new trusted VFs (`mtl_nicctl.sh create_tvf`)
 - It runs `KahawaiTest --nic=<card> --port_list=A0,B0,A1,B1 "$@"`
 - Exit status: that of KahawaiTest, 2 when the host has no such card, 3 on a host fault (`mtl_nicctl.sh` did not end in 180 s)
 

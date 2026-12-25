@@ -8,8 +8,8 @@
 #
 # It finds two ice PFs of one card with link up and asks KahawaiTest that they
 # are that card. For a card tag whose cases run on PFs (e830_pf), it binds the
-# two PFs to vfio-pci and passes them. Else it gives each PF 2 VFs with
-# mtl_nicctl.sh if it has none, and passes the VFs as A0,B0,A1,B1. KahawaiTest
+# two PFs to vfio-pci and passes them. Else it gives each PF 2 new VFs with
+# mtl_nicctl.sh, and passes the VFs as A0,B0,A1,B1. KahawaiTest
 # --nic selects the cases, gives each case its setup, and runs it
 # (tests/integration_tests/harness/cards.hpp). It leaves the PFs and the VFs as
 # they are: task cleanup, before and after each CI job, binds the PFs to ice
@@ -73,13 +73,13 @@ for a in "${up[@]}"; do
 	done
 done
 [ "${#pairs[@]}" -gt 0 ] || { echo "Error: this host has no ${card} with 2 ports up" && exit 2; }
+read -r a b <<<"${pairs[0]}"
 
 # The PFs, for a card tag whose cases need pf_pair; their VFs go first.
 ports=""
 plan=$("${kahawai}" --nic="${card}" --list_plan)
 # "run", "run, known bug ..." (MTL_KNOWN_BUG) or "run on isolated CPUs".
 if grep -q -E $'\tpf_pair\trun[\t, ]' <<<"${plan}"; then
-	read -r a b <<<"${pairs[0]}"
 	# Both E830 PFs in D3hot stop its PTM time until a reboot (SDBQ-4509). vfio-pci
 	# keeps a bound, unused PF in D0 only with disable_idle_d3=Y.
 	if [ "$(cat /sys/module/vfio_pci/parameters/disable_idle_d3)" != Y ]; then
@@ -94,20 +94,8 @@ if grep -q -E $'\tpf_pair\trun[\t, ]' <<<"${plan}"; then
 	ports=${a},${b}
 fi
 
-# The first pair whose PFs have 2 VFs each, else 2 new VFs on each PF of the first pair.
-for pair in "${pairs[@]}"; do
-	[ -z "${ports}" ] || break
-	read -r a b <<<"${pair}"
-	mapfile -t va < <(vfs_of "${a}")
-	mapfile -t vb < <(vfs_of "${b}")
-	if [ "${#va[@]}" -ge 2 ] && [ "${#vb[@]}" -ge 2 ]; then
-		{ nicctl vf_rss_lut "${a}" && nicctl vf_rss_lut "${b}"; } >/dev/null || echo "Warning: vf_rss_lut failed"
-		ports=${va[0]},${vb[0]},${va[1]},${vb[1]}
-		break
-	fi
-done
+# Else 2 new VFs on each PF. create_tvf first removes the VFs that a PF has.
 if [ -z "${ports}" ]; then
-	read -r a b <<<"${pairs[0]}"
 	for pf in "${a}" "${b}"; do
 		echo "Creating 2 trusted VFs on ${pf}"
 		nicctl create_tvf "${pf}" 2 >/dev/null || { echo "Error: create_tvf ${pf} failed" && exit 3; }
