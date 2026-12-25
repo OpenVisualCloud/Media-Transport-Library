@@ -5,6 +5,7 @@ import pytest
 import requests
 from compliance import compliance_client
 from compliance.compliance_client import PcapComplianceClient
+from create_pcap_file import netsniff
 from create_pcap_file.netsniff import NetsniffRecorder
 from mtl_engine.application_base import Application
 from mtl_engine.integrity_session import NO_INTEGRITY
@@ -360,6 +361,30 @@ def test_netsniff_restores_promisc_after_a_second_start():
     recorder._enable_promisc(recorder.host.connection)
     recorder._restore_promisc()
     assert recorder.host.connection.cmds[-1] == "sudo ip link set dev eth0 promisc off"
+
+
+@pytest.mark.parametrize(
+    "return_code, arrives_after, slept",
+    [(0, 0.1, 0), (0, 5, netsniff.TRAFFIC_SETTLE_SEC), (124, 20, 0)],
+    ids=["flowing", "late", "never"],
+)
+def test_netsniff_settles_only_after_a_late_first_packet(
+    monkeypatch, return_code, arrives_after, slept
+):
+    clock = _FakeClock()
+
+    class Conn:
+        def execute_command(self, cmd, **_):
+            assert "tcpdump -ni eth0 -c 1 'dst 239.1.0.1'" in cmd
+            clock.sleep(arrives_after)
+            return type("Res", (), {"return_code": return_code, "stderr": ""})
+
+    monkeypatch.setattr(netsniff, "monotonic", clock.monotonic)
+    monkeypatch.setattr(netsniff, "sleep", clock.sleep)
+    recorder = object.__new__(NetsniffRecorder)
+    recorder.interface, recorder.capture_filter = "eth0", "dst 239.1.0.1"
+    recorder._wait_for_traffic(Conn())
+    assert clock.now == arrives_after + slept
 
 
 class _FakeClock:

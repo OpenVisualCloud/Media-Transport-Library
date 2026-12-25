@@ -5,7 +5,7 @@ import logging
 import math
 import os
 import re
-from time import sleep
+from time import monotonic, sleep
 
 from mfd_connect.exceptions import (
     ConnectionCalledProcessError,
@@ -16,6 +16,8 @@ from mfd_connect.exceptions import (
 
 logger = logging.getLogger(__name__)
 STARTUP_WAIT = 2  # Default wait time after starting the process
+TRAFFIC_WAIT_SEC = 20  # Longest wait for the first packet of the stream
+TRAFFIC_SETTLE_SEC = 2  # Wait after a first packet that came late
 _REAP_GRACE_SEC = 0.3  # Grace period between SIGTERM and SIGKILL for the capture
 
 _PCAP_HEADER_BYTES = 24  # written when netsniff-ng opens the file, before any packet
@@ -213,6 +215,7 @@ class NetsniffRecorder:
             self._enable_promisc(connection)
             try:
                 self._drop_after_tap(connection)
+                self._wait_for_traffic(connection)
                 self.pcap_file = self._build_pcap_path()
                 # netsniff-ng needs privilege for two separate things: it raises
                 # /proc/sys/net/core/{r,w}mem_max, and it opens a PF_PACKET
@@ -431,6 +434,37 @@ class NetsniffRecorder:
             logger.warning("Could not restore promisc on %s: %s", self.interface, e)
         finally:
             self._promisc_was_off = False
+
+    def _wait_for_traffic(self, connection):
+        """Wait until the stream reaches the capture interface.
+
+        A switch port forwards nothing for up to 30 s after its link comes up, for
+        example after the previous test bound the PF to another driver, and it can
+        lose packets just after it starts. A capture that waits for its first packet
+        records that loss. So take one packet first, and settle when it came late.
+        """
+        started = monotonic()
+        res = connection.execute_command(
+            f"sudo timeout {TRAFFIC_WAIT_SEC} tcpdump -ni {self.interface} -c 1 "
+            f"'{self.capture_filter or ''}'",
+            expected_return_codes=None,
+        )
+        waited = monotonic() - started
+        if res.return_code != 0:
+            logger.warning(
+                "No packet of the stream on %s after %.1f s: %s",
+                self.interface,
+                waited,
+                (res.stderr or "").strip(),
+            )
+        elif waited > 1:
+            logger.info(
+                "The stream reached %s after %.1f s; waiting %d s more",
+                self.interface,
+                waited,
+                TRAFFIC_SETTLE_SEC,
+            )
+            sleep(TRAFFIC_SETTLE_SEC)
 
     def _multicast_dst_ips(self) -> list[str]:
         ips = []
