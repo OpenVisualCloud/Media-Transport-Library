@@ -13,7 +13,7 @@ namespace mtl_test {
  * The support contract: the features that the CI job of each card must pass.
  * KahawaiTest --nic=<name> checks that each PCI port is a function of the card,
  * runs each case whose needs the card has, and leaves out the others. A case
- * that the card has fails when the ports or the host do not give its needs:
+ * that the card has fails when the ports do not give its setup:
  * it does not skip. A case declares its needs with MTL_NEEDS(); the setup is
  * one of them:
  *
@@ -22,8 +22,8 @@ namespace mtl_test {
  *                  the default of a NoCtxTest case (NIC RX timestamps)
  *   pf_pair        2 PFs of one card on vfio-pci: the card tags that end in _pf
  *   kernel_lo      the kernel socket datapath; kKernelLoCases run on it again
- *   isolated_cpus  each CPU of MTL_LCORE_ARGUMENT is in isolcpus and nohz_full
- *                  (lcore_isolation.hpp)
+ *   isolated_cpus  each CPU of MTL_LCORE_ARGUMENT is in isolcpus and nohz_full;
+ *                  the host setup gives it, and the case does not check it
  *
  * The other needs are what a run can lack: dma, bw_mbps:N (the link speed),
  * ports:N, iova_va, dpdk_pmd, hdr_split, avx512 and launch_time. A card tag

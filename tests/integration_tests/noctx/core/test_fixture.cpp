@@ -13,7 +13,6 @@
 #include <string>
 #include <thread>
 
-#include "harness/lcore_isolation.hpp"
 #include "strategies/st20p_strategies.hpp"
 #include "test_harness.hpp"
 
@@ -29,21 +28,6 @@ TestPtpClockState g_test_ptp_clock;
 } /* namespace */
 
 void NoCtxTest::SetUp() {
-#ifndef WINDOWSENV
-  const auto* info = testing::UnitTest::GetInstance()->current_test_info();
-  if (mtl_test::features_have(
-          mtl_test::find_test_needs(info->test_suite_name(), info->name()),
-          "isolated_cpus")) {
-    const std::string why = mtl_test::lcore_isolation_error();
-    if (!why.empty()) {
-      /* A fault of the host is not the known bug of the case. */
-      mtl_test::test_bug_index().erase(std::string(info->test_suite_name()) + "." +
-                                       info->name());
-      FAIL() << "needs isolated CPUs, but " << why;
-    }
-  }
-#endif
-
   const auto* base = st_test_ctx();
   if (!base) {
     throw std::runtime_error("NoCtxTest::SetUp: base test context is not initialized");

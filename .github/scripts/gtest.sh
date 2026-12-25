@@ -79,8 +79,8 @@ read -r a b <<<"${pairs[0]}"
 # The PFs, for a card tag whose cases need pf_pair; their VFs go first.
 ports=""
 plan=$("${kahawai}" --nic="${card}" --list_plan)
-# "run", "run, known bug ..." (MTL_KNOWN_BUG) or "run on isolated CPUs".
-if grep -q -E $'\tpf_pair\trun[\t, ]' <<<"${plan}"; then
+# "run" or "run, known bug ..." (MTL_KNOWN_BUG).
+if grep -q -E $'\tpf_pair\trun[\t,]' <<<"${plan}"; then
 	# Both E830 PFs in D3hot stop its PTM time until a reboot (SDBQ-4509). vfio-pci
 	# keeps a bound, unused PF in D0 only with disable_idle_d3=Y.
 	if [ "$(cat /sys/module/vfio_pci/parameters/disable_idle_d3)" != Y ]; then

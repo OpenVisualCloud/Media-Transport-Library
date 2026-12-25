@@ -228,7 +228,6 @@ rl_pacing: &rl_pacing
   - tests/integration_tests/noctx/handlers/st30p_handler.hpp
   - tests/integration_tests/noctx/handlers/st40p_handler.hpp
   - tests/integration_tests/harness/cards.hpp
-  - tests/integration_tests/harness/lcore_isolation.hpp
   - tests/integration_tests/harness/test_marks.hpp
   - tests/integration_tests/noctx/strategies/st20p_strategies.cpp
   - tests/integration_tests/noctx/strategies/st20p_strategies.hpp

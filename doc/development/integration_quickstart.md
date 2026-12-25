@@ -37,7 +37,7 @@ KahawaiTest also takes `--gtest_filter <pattern>` and `--gtest_output <spec>` wi
 
 | Variable | Set by | Function |
 | --- | --- | --- |
-| `MTL_LCORE_ARGUMENT` | The caller | The CPUs of the DPDK lcores, for example `54-63`. An `isolated_cpus` case fails unless the kernel isolates each of them: see [CPU isolation](#cpu-isolation). |
+| `MTL_LCORE_ARGUMENT` | The caller | The CPUs of the DPDK lcores, for example `54-63`. The timing of an `isolated_cpus` case needs CPUs that the kernel isolates: see [CPU isolation](#cpu-isolation). |
 | `MTL_TEST_IP_RANGE` | The caller | The port addresses: a unicast range `a.b.c.d/len` of 16 addresses or more. The default is `192.168.0.0/25`. |
 | `MTL_TEST_MCAST_RANGE` | The caller | The multicast groups: a multicast range `a.b.c.d/len` of 16 addresses or more. The default is `239.1.0.0/25`. |
 | `NOCTX_REQUIRE_STRICT` | `KahawaiTest --nic`, when the caller did not set it | `1`: an unsuitable strict topology fails, and does not skip |
@@ -98,7 +98,7 @@ Each phase has its own report. `gtest.sh` binds the two PFs to `vfio-pci` for th
 
 ## CPU isolation
 
-A case that needs `isolated_cpus` runs only when each CPU of `MTL_LCORE_ARGUMENT` is in `/sys/devices/system/cpu/isolated` and in `/sys/devices/system/cpu/nohz_full`. The boot parameters `isolcpus=` and `nohz_full=` put it there. Else the case fails and names the CPU: it does not skip, with or without `--nic`, as root or not.
+A case that needs `isolated_cpus` measures timing on the CPUs of `MTL_LCORE_ARGUMENT`. Each of them must be in `/sys/devices/system/cpu/isolated` and in `/sys/devices/system/cpu/nohz_full`: the boot parameters `isolcpus=` and `nohz_full=` put it there. KahawaiTest does not check this. On other CPUs, the case can fail its timing checks.
 [CPU isolation](../performance/isolation.md) gives the background.
 
 `sudo` drops the variable. Use `sudo -E`, or give it on the command line: `sudo MTL_LCORE_ARGUMENT=<CPUs> ...`.
@@ -138,10 +138,9 @@ KahawaiTest refuses each removed mode option with `option --<name> was removed: 
 
 | Message | Meaning |
 | --- | --- |
-| `=== KahawaiTest phase <n>: <label> on <setup>[, isolated] ===` | A process starts. The label is the suite, or the NoCtx case. |
+| `=== KahawaiTest phase <n>: <label> on <setup> ===` | A process starts. The label is the suite, or the NoCtx case. |
 | `Left out: <count> cases: <why>; --list_plan names them` | `--nic` or `--pr` left cases out (stderr) |
 | `[  FAILED  ] <case>: <tag> must pass <setup>: the ports give no <setup>` | The card must pass the case, but the ports of the run do not give its setup. No process starts. |
-| `[  FAILED  ] <case>: <tag> must pass <setup>: CPU <n> of MTL_LCORE_ARGUMENT is not in <list>` | An `isolated_cpus` case, and the kernel does not isolate the CPU. No process starts. |
 | `[  FAILED  ] <case>: the process ended with <rc> before it wrote a result; see the log` | The child crashed, or a signal stopped it, before it wrote its JSON file |
 | `Phase '<label>' did not end in <900 or 2100> s; stopping it` | A shared suite ran past 900 s, or a NoCtx case past 2100 s |
 | `main, --gtest_repeat and GTEST_REPEAT are not supported: run KahawaiTest again` | `--gtest_repeat` or `GTEST_REPEAT` is set. Exit status 2. |
@@ -181,7 +180,6 @@ These are the failures of the NoCtx timing cases. [Timing model](../tests/integr
 | The elapsed error jumps by ~2^32 ns (≈4.29 s), or "NIC RX timestamp moved backwards" | The iavf vector RX path dropped a descriptor timestamp and corrupted the 32→64-bit extension. Make sure that the `nb_rx_desc` workaround in `dev_config_port()` is active ([RX Timing Parser](../design.md#616-rx-timing-parser)). |
 | `TX_VIDEO_SESSION(...): transmitter mismatch troffset N` next to a late frame | The tasklet stalled over the RL warm-up window, so it sent no pads (`stat_trans_troffset_mismatch`). Look for a busy or shared lcore. |
 | `st30p_user_pacing` fails on one late buffer | Kernel housekeeping or preemption of the TSC-paced audio scheduler. Look for IRQs, RCU callbacks and per-CPU work on the isolated CPUs ([CPU isolation](../performance/isolation.md)). |
-| `needs isolated CPUs, but <why>` | `MTL_LCORE_ARGUMENT` names no CPUs, or CPUs that the kernel does not isolate. See [CPU isolation](#cpu-isolation). |
 | `st30p_redundant_latency*` RX buffers short of TX, and the message shows `stat_slot_get_frame_fail` | Back-pressure: the RX consumer did not return buffers, and the session refused packets. |
 | An error of about `T` from one frame to the end | A frame was lost or a slot was skipped, so `idx_rx` no longer matches the TX index. Look at `stat_epoch_drop` and at the RX loss. |
 | `frames timed with software RX times` | The RX port gives no NIC RX timestamps, and the parser used software times. MTL drops `MTL_FLAG_ENABLE_HW_TIMESTAMP` with no message when the port does not have the offload. |

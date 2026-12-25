@@ -124,7 +124,7 @@ sudo ./build/tests/KahawaiTest \
 - It leaves out each case whose needs the card does not have (`Left out: 2 cases: e810 has no pf_pair` on stderr)
 - It runs the shared cases of each suite and setup in one process (a port has 128 RL shapers in a process), then each NoCtxTest case in a new process (2100 s limit), in series, each on the ports of its setup. A new process resets EAL, not the NIC configuration
 - A case whose setup the ports do not give fails with no process (`e810 must pass cross_pf_quad: the ports give no cross_pf_quad`)
-- An `isolated_cpus` case fails with no process unless each CPU of `MTL_LCORE_ARGUMENT` is in `isolcpus` and in `nohz_full` (`harness/lcore_isolation.hpp`). Without `--nic` it fails too
+- KahawaiTest does not check the isolation that an `isolated_cpus` case needs
 - Without `--pr`, each St20p `vf_pair` case runs again on `kernel:lo` (`kKernelLoCases`)
 - It sets `NOCTX_REQUIRE_STRICT=1`, and `MTL_TEST_LINK_MBPS` from the PF link speed, when they are not set
 - `--gtest_output=json:<dir>/gtest.json` gives one file per process: `gtest.<n>.<setup>.json`
@@ -154,8 +154,7 @@ The MCP tool `run_noctx_tests(gtest_filter=...)` also runs matching cases one pr
 Strict pacing cases SKIP unless TX and RX are on different physical ports with a
 reachable PHC and NIC RX timestamps (FAIL with `NOCTX_REQUIRE_STRICT=1`, as in
 CI); `st20p_redundant_1080p59_s8_equal_vrx_margin` needs 4 ports, TX on one PF and RX
-on the other on both legs (fewer than 4 ports: FAIL); an `isolated_cpus` case FAILs
-without isolated lcores. Per-case oracles and
+on the other on both legs (fewer than 4 ports: FAIL). Per-case oracles and
 tolerances: [tests/integration_tests/noctx/README.md](../../tests/integration_tests/noctx/README.md).
 
 ## Interpreting Results

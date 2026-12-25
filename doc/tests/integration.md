@@ -172,10 +172,9 @@ setup. The columns are: the case, its setup, what the run does with it and why, 
 | Third column | Meaning |
 | --- | --- |
 | `run` | The case runs |
-| `run on isolated CPUs` | The case runs, and the kernel isolates its lcores |
 | `run on the given ports` | There is no `--nic`, so the case runs on the given ports |
 | `left out: <why>` | `--nic` or `--pr` left the case out, for example `e810 has no pf_pair` |
-| `fail: <why>` | With `--nic` and ports: the case fails with no process, for example `the ports give no cross_pf_quad` or `CPU 3 of MTL_LCORE_ARGUMENT is not in ...` |
+| `fail: <why>` | With `--nic` and ports: the case fails with no process, for example `the ports give no cross_pf_quad` |
 
 ## Class structure
 
@@ -328,7 +327,7 @@ its sessions to the ports by index. `TEST_PORT_1` to `TEST_PORT_4` are the ports
 | Strict: `st20p_default_timestamps*`, `st20p_user_pacing`, `st20p_user_pacing_offset_jitter`, `st20p_exact_user_pacing`, `st20p_user_pacing_interlaced`, `st30p_user_pacing`, the next row | TX and RX on **different physical ports**. An RX port **PHC** that reads to ±1 µs. A NIC RX timestamp on frame 0. | SKIP, FAIL with `NOCTX_REQUIRE_STRICT=1`. A software RX time after frame 0: FAIL. |
 | `st20p_redundant_1080p59_s8_equal_vrx_margin` | 4 ports. The strict topology on `TEST_PORT_1` -> `_2` (leg P) and `_3` -> `_4` (leg R). The RX ports on one PHC. NIC RX timestamps ([oracle](#equal-vrx-margin-oracle)). Links of ≥ 50 Gb/s (`bw_mbps:50000`): the TX PF link carries 16 streams, ~42.5 Gb/s. | Fewer than 4 ports: FAIL. Topology: as the strict row. A software RX time: FAIL. |
 | `st20p_rl_*` | As the strict row. A TX link that carries the load (the staged cell sizes its load to the link). Isolated lcores. | Topology: as the strict row. Else FAIL `RL_INVALID` ([RL wire oracle](#rl-wire-oracle)). The staged cell keeps up with its whole ramp: SKIP. |
-| `st30p_user_pacing` | Isolated lcores: `isolated_cpus` in [Setups](#setups). The case checks them before the topology. | FAIL, never SKIP |
+| `st30p_user_pacing` | Isolated lcores: `isolated_cpus` in [Setups](#setups) | Not checked: the case can fail its timing checks |
 | `st20p_redundant_latency_drops_even_odd`, `st30p_redundant_latency*` | 4 ports | SKIP, FAIL with `NOCTX_REQUIRE_STRICT=1` |
 | `st20p_redundant_latency_drops_even_odd` | A `MTL_SIMULATE_PACKET_DROPS` build: a build type other than release, for example `./build.sh debug` or `debugonly` | SKIP |
 | `*_pf_*` (TSN launch-time pacing) | The E830 PF ports (`gtest.sh e830_pf`). `MTL_NEEDS` `pf_pair,launch_time`. | Each tag except `e830_pf` leaves them out. On other PFs: FAIL. |
@@ -343,12 +342,9 @@ VFs of two cabled ports, `<PF0 VF0>,<PF1 VF0>,<PF0 VF1>,<PF1 VF1>`: the `cross_p
 
 A SKIP means that the host cannot measure wire timing. It never means that pacing passed, and its
 message gives the reason. `KahawaiTest --nic` sets `NOCTX_REQUIRE_STRICT=1`, so in CI a strict case
-fails and does not skip. An `isolated_cpus` case never skips because of CPU isolation. It fails when
-a CPU of `MTL_LCORE_ARGUMENT` is not in `/sys/devices/system/cpu/isolated` and in
-`/sys/devices/system/cpu/nohz_full` (the boot parameters `isolcpus` and `nohz_full`), and such a
-failure is never the known bug of the case. The two IOVA PA cases skip with `needs root: <why>`. The other strict cases run at
-each isolation level, and can fail their timing checks. The nightly runs the `st20p_rl_*` cells and
-the VRX margin case on each card. A pull request that changes the RL pacing paths runs them on an
+fails and does not skip. KahawaiTest does not check the CPU isolation of an `isolated_cpus` case.
+The two IOVA PA cases skip with `needs root: <why>`. The strict cases run at each isolation level,
+and can fail their timing checks. The nightly runs the `st20p_rl_*` cells and the VRX margin case on each card. A pull request that changes the RL pacing paths runs them on an
 E810 runner (the `run-noctx-rl` job). That job fails when each case skipped.
 
 `initStrictPacingContext()` adds `MTL_FLAG_ENABLE_HW_TIMESTAMP`, because NIC RX timestamps are the
