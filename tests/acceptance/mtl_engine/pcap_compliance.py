@@ -608,6 +608,7 @@ class ComplianceSession:
             )
         wide_streams = _wide_video_streams(report)
         if wide_streams and not allow_wide:
+            logger.info(f"Compliance report: {report}")
             msg = (
                 f"PCAP compliance check failed: {len(wide_streams)} video "
                 "stream(s) are only ST 2110-21 'wide' compliant (not "
