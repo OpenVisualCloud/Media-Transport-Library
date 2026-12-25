@@ -16,8 +16,10 @@ show_help() {
 Usage: ${script_name} <command> <bb:dd:ff.x> [args]
 
 Bind a NIC port to the DPDK PMD or to the kernel driver, create and remove
-VFs, and list the NIC ports. The list commands write the data to stdout and
-need no root. The other commands need root. Status messages go to stderr.
+VFs, and list the NIC ports. The list commands write the data to stdout.
+Status messages go to stderr. The list commands need no rights. The other
+commands need CAP_NET_ADMIN and write access to the sysfs files of the port,
+or root: see doc/development/ci_runner_setup.md. Only root can load vfio-pci.
 
 REQUIRED PACKAGES (Debian/Ubuntu):
 	dpdk (dpdk-devbind.py, from script/mtl_build_dpdk.sh) pciutils iproute2 kmod
@@ -49,8 +51,8 @@ ENVIRONMENT:
 
 EXAMPLES:
 	${script_name} list all
-	sudo ${script_name} create_vf 0000:af:00.0 4
-	sudo ${script_name} bind_pmd 0000:af:00.0
+	${script_name} create_vf 0000:af:00.0 4
+	${script_name} bind_pmd 0000:af:00.0
 EOF
 }
 
@@ -88,11 +90,30 @@ on_dpdk_driver() {
 	return 1
 }
 
+# Binds port $1 to vfio-pci. dpdk-devbind.py exits 0 also when the bind failed.
+bind_vfio() {
+	local dev="/sys/bus/pci/devices/$1"
+	# needs permission: write to driver_override, driver/unbind and vfio-pci/bind
+	require_writable "$dev/driver_override" /sys/bus/pci/drivers/vfio-pci/bind || return 1
+	[ ! -e "$dev/driver" ] || require_writable "$dev/driver/unbind" || return 1
+	dpdk-devbind.py -b vfio-pci "$1" || true
+	[ "$(basename "$(readlink -f "$dev/driver")")" = vfio-pci ] && return 0
+	log_error "$1 is not on vfio-pci after dpdk-devbind.py -b. Look at dmesg."
+	return 1
+}
+
 bind_kernel() {
 	local kernel_drv
 	kernel_drv=$({ dpdk-devbind.py -s | grep "$bdf" | sed -e s/.*unused=//g | awk '{print $1;}'; } || true)
 	if [ -n "$kernel_drv" ]; then
+		# needs permission: write to driver_override, driver/unbind and bind of the kernel driver
+		require_writable "/sys/bus/pci/devices/$bdf/driver_override" "/sys/bus/pci/devices/$bdf/driver/unbind" \
+			"/sys/bus/pci/drivers/$kernel_drv/bind" || return 1
 		dpdk-devbind.py -b "$kernel_drv" "$bdf"
+		if [ "$(devbind_field "$bdf" drv)" != "$kernel_drv" ]; then
+			log_error "$bdf is not on $kernel_drv after dpdk-devbind.py -b. Look at dmesg."
+			return 1
+		fi
 	else
 		log_warning "No kernel drv found for $bdf"
 	fi
@@ -111,7 +132,9 @@ vf_rss_lut_small() {
 }
 
 set_vf_rss_lut() {
-	if vf_rss_lut_small "$1" && ! { echo 512 >"/sys/bus/pci/devices/$1/rss_lut_vf_attr"; } 2>/dev/null; then
+	vf_rss_lut_small "$1" || return 0
+	require_writable "/sys/bus/pci/devices/$1/rss_lut_vf_attr" || exit 1
+	if ! { echo 512 >"/sys/bus/pci/devices/$1/rss_lut_vf_attr"; } 2>/dev/null; then
 		log_warning "$1 keeps its small RSS LUT and at most 16 queue pairs"
 	fi
 }
@@ -125,8 +148,11 @@ vf_rss_lut() {
 		vf_rss_lut_small "$vf" || continue
 		group=$(basename "$(readlink -f "$vfpath/iommu_group")")
 		# find fails when a process exits under it, so only its output counts.
+		# A find of an account does not see the processes of another account, but a
+		# group that a process holds gives EBUSY.
 		held=$(find /proc/[0-9]*/fd \( -lname "/dev/vfio/$group" -o -lname "/dev/vfio/noiommu-$group" \) \
 			-print -quit 2>/dev/null || true)
+		[ ! -e "/dev/vfio/$group" ] || { : <>"/dev/vfio/$group"; } 2>/dev/null || held=${held:-other}
 		if [ "$(basename "$(readlink -f "$vfpath/driver")")" != vfio-pci ] || [ -n "$held" ]; then
 			log_warning "$vf is in use or not on vfio-pci; create the VFs again to give it a 512-entry RSS LUT"
 			continue
@@ -161,9 +187,8 @@ create_vf() {
 			ip link set "$inf" vf $i trust on
 		fi
 		if [ $bifurcated_driver -eq 0 ]; then
-			if dpdk-devbind.py -b vfio-pci "$vfport"; then
-				log_success "Bind $vfport($vfif) to vfio-pci success"
-			fi
+			bind_vfio "$vfport" || exit 1
+			log_success "Bind $vfport($vfif) to vfio-pci success"
 			vfports+=("$vfport")
 		else
 			log_info "PMD uses bifurcated driver, No need to bind the $vfport($vfif) to vfio-pci"
@@ -193,6 +218,8 @@ create_kvf() {
 	# iavf asks for its queue pairs when it probes a VF, so the VFs get their RSS
 	# LUT before the probe: autoprobe off to create them, on to probe them (also
 	# drivers_probe needs it), then back to what it was, also if a step fails.
+	# needs permission: write to these files
+	require_writable "$autoprobe" /sys/bus/pci/drivers_probe || exit 1
 	autoprobe_was=$(<"$autoprobe")
 	# shellcheck disable=SC2064
 	trap "echo '$autoprobe_was' >'$autoprobe'" EXIT
@@ -327,10 +354,10 @@ main() {
 		fi
 	fi
 
-	require_root "${script_name} ${cmd}" || exit 1
 	require_commands dpdk-devbind.py:dpdk lspci:pciutils ip:iproute2 modprobe:kmod || exit 1
 
 	bdf=$2
+	[[ $bdf == *:*:* ]] || bdf=0000:$bdf
 	numvfs=0
 	case "$cmd" in
 	create_*) numvfs=$(vf_count "${3:-}") ;;
@@ -349,6 +376,12 @@ main() {
 		exit 0
 	fi
 
+	# needs permission: CAP_NET_ADMIN
+	require_net_admin || exit 1
+	case "$cmd" in
+	create_* | disable_vf) require_writable "/sys/bus/pci/devices/$bdf/sriov_numvfs" || exit 1 ;;
+	esac
+
 	inf=$(devbind_field "$bdf" if)
 	if [ "$cmd" == "bind_kernel" ]; then
 		if on_dpdk_driver; then
@@ -364,11 +397,11 @@ main() {
 	iommu_check
 
 	if [ "$cmd" == "bind_pmd" ]; then
-		modprobe vfio-pci
+		require_vfio_pci || exit 1
 		if [ -n "$inf" ]; then
 			ip link set "$inf" down
 		fi
-		dpdk-devbind.py -b vfio-pci "$bdf"
+		bind_vfio "$bdf" || exit 1
 		log_success "Bind bdf: $bdf to vfio-pci succ"
 		exit 0
 	fi
@@ -386,7 +419,7 @@ main() {
 	fi
 
 	if [ "$cmd" == "create_vf" ]; then
-		modprobe vfio-pci
+		require_vfio_pci || exit 1
 		disable_vf
 		create_vf "$numvfs"
 		# Ensure PF is UP so the VF admin queue works for DPDK init
@@ -397,7 +430,7 @@ main() {
 	fi
 
 	if [ "$cmd" == "create_tvf" ]; then
-		modprobe vfio-pci
+		require_vfio_pci || exit 1
 		disable_vf
 		create_vf "$numvfs" trusted
 		# Ensure PF is UP so the VF admin queue works for DPDK init

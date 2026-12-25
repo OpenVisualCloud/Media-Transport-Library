@@ -249,6 +249,21 @@ test_nicctl_dpdk_driver() {
 
 test_nicctl_dpdk_driver
 
+# Root writes each file, so the file that the account cannot write is a missing one.
+test_require_writable() {
+	local file out
+	file=$(mktemp)
+	out=$(bash -c ". script/mtl_common.sh && require_writable ${file}" 2>&1) ||
+		fail script/mtl_common.sh "require_writable refuses a file of the account: ${out}"
+	out=$(bash -c ". script/mtl_common.sh && sleep() { :; } && ! require_writable ${file} ${file}.missing" 2>&1) ||
+		fail script/mtl_common.sh "require_writable takes a file that the account cannot write"
+	grep -q "cannot write ${file}.missing" <<<"${out}" ||
+		fail script/mtl_common.sh "require_writable does not name the file: ${out}"
+	rm -f "${file}"
+}
+
+test_require_writable
+
 # Prints the flags that hardening_flags of mtl_common.sh sets for CC $1, CFLAGS $2,
 # CPPFLAGS $3 and MTL_HARDENING $4 (default: 1, whatever the caller exports).
 dependency_flags() {

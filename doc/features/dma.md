@@ -66,8 +66,8 @@ sudo ./script/mtl_dma_setup.sh bind 0000:af:00.0
 ```
 
 Set `DMA_CHANNELS` to change the number of devices. Without a port, the script
-binds the devices on each NUMA node. If DSA needs it, the script loads
-`vfio-pci` with `disable_denylist=1`.
+binds the devices on each NUMA node. DSA needs `vfio-pci` with
+`disable_denylist=1` (section 2.4): without it, the script stops.
 
 To start again from a known state, `reset` unbinds each DMA device on the
 NUMA node from `vfio-pci`, and then binds as `bind` does. A device that a
@@ -99,9 +99,8 @@ sudo modprobe vfio-pci disable_denylist=1
 cat /sys/module/vfio_pci/parameters/disable_denylist   # Y
 ```
 
-Reloading is a runtime operation — nothing holds `vfio_pci` open unless a device
-is in use by a running application — so this does not need a reboot. To make it
-survive one:
+The reload releases each device on `vfio-pci`, so do it only when no application
+uses one. To keep the option after a reboot:
 
 ```bash
 echo 'options vfio-pci disable_denylist=1' | sudo tee /etc/modprobe.d/vfio-pci.conf
