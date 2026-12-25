@@ -573,11 +573,6 @@ class ComplianceSession:
             return report
         finally:
             try:
-                # netsniff-ng captures as root, so the pcap belongs to root.
-                # The default pcap_dir is /tmp, which is sticky, and there the
-                # unprivileged test account cannot unlink a root-owned file --
-                # every run would leave its capture behind and eventually fill
-                # the filesystem with multi-gigabyte pcaps.
                 capturer.host.connection.execute_command(
                     f"rm -f '{capturer.pcap_file}'"
                 )

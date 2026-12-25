@@ -6,7 +6,6 @@ import re
 import time
 
 import pytest
-from mfd_connect.exceptions import RemoteProcessTimeoutExpired
 from mfd_network_adapter import NetworkInterface
 from mtl_engine.dma import DSA_DEVICE_ID, setup_host_dma
 
@@ -16,7 +15,7 @@ logger = logging.getLogger(__name__)
 # mtl_nicctl.sh (sriov_numvfs, dpdk-devbind unbind) can block forever in
 # pci_disable_sriov() / vfio_unregister_group_dev() if any process still
 # holds /dev/vfio/<group> open. The timeouts below convert that infinite
-# wait into a logged warning + escape-hatch (PCI remove/rescan).
+# wait into an error.
 _NICCTL_TIMEOUT = 30
 _NICCTL_LONG_TIMEOUT = 60  # create_vf binds N VFs, allow more headroom
 _VFIO_IDLE_TIMEOUT = 20  # how long to wait for VFIO group to be released
@@ -130,59 +129,19 @@ class Nicctl:
     def disable_vf(self, pci_id: str) -> None:
         """Remove VFs on NIC.
 
-        Robust against the well-known VFIO refcount hang: if any process
-        still holds ``/dev/vfio/<group>`` open, the kernel sysfs write
-        ``echo 0 > sriov_numvfs`` blocks forever in
-        ``vfio_unregister_group_dev``. We mitigate in three layers:
-
-          1. Wait for the IOMMU group to go idle (lsof poll).
-          2. Run ``mtl_nicctl.sh disable_vf`` with a hard timeout.
-          3. If it timed out, fall back to PCI remove/rescan — the
-             kernel's documented escape hatch that does not wait on
-             refcounts.
-
-        Only a timeout takes the escape hatch. A non-zero exit — the script
-        rejecting the BDF, a missing dpdk-devbind.py — means the PF
-        answered, so a PCI remove/rescan would be gratuitously
-        destructive: it re-probes the whole device, which invalidates the
-        VFs of every PF on that card and so breaks the *sibling* ports this
-        run is still using. Those failures propagate instead, because a PF
-        whose VFs could not be destroyed must not go on to be bound to
-        vfio-pci for exactly the reason ``bind_pmd`` documents.
+        If a process still holds ``/dev/vfio/<group>`` open, the write to
+        ``sriov_numvfs`` blocks in ``vfio_unregister_group_dev``, so wait for
+        the group first, and limit the time of the write.
 
         :param pci_id: pci_id of the nic adapter
         """
         self._wait_vfio_idle(pci_id, timeout_s=_VFIO_IDLE_TIMEOUT)
-        try:
-            # needs permission: CAP_NET_ADMIN, and write to sriov_numvfs of the PF
-            self.connection.execute_command(
-                f"{self.nicctl} disable_vf {pci_id}",
-                shell=True,
-                timeout=_NICCTL_TIMEOUT,
-            )
-        except RemoteProcessTimeoutExpired as e:
-            logger.warning(
-                "disable_vf %s timed out (%s); attempting PCI remove/rescan",
-                pci_id,
-                e,
-            )
-            self._force_pci_reset(pci_id)
-        except Exception as e:
-            # Name the failure before it propagates -- it otherwise surfaces as
-            # a bare non-zero exit with no hint of which
-            # stage failed or why the escape hatch was not taken.
-            logger.warning(
-                "disable_vf %s failed (%s: %s); NOT attempting PCI "
-                "remove/rescan -- the PF answered, so a rescan would "
-                "re-probe the card and invalidate every sibling port's VFs. "
-                "Check that %s accepts this BDF and that dpdk-devbind.py is "
-                "present.",
-                pci_id,
-                type(e).__name__,
-                e,
-                self.nicctl,
-            )
-            raise
+        # needs permission: CAP_NET_ADMIN, and write to sriov_numvfs of the PF
+        self.connection.execute_command(
+            f"{self.nicctl} disable_vf {pci_id}",
+            shell=True,
+            timeout=_NICCTL_TIMEOUT,
+        )
 
     def bind_pmd(self, pci_id: str) -> None:
         """Bind a PF/VF to the DPDK PMD driver (vfio-pci).
@@ -206,39 +165,14 @@ class Nicctl:
         )
 
     def bind_kernel(self, pci_id: str) -> None:
-        """Bind VF to kernel driver.
-
-        As in :meth:`disable_vf`, only a timeout warrants the destructive
-        PCI remove/rescan.
-        """
+        """Bind VF to kernel driver."""
         self._wait_vfio_idle(pci_id, timeout_s=_VFIO_IDLE_TIMEOUT)
-        try:
-            # needs permission: CAP_NET_ADMIN, and write to driver_override and the bind files
-            self.connection.execute_command(
-                f"{self.nicctl} bind_kernel {pci_id}",
-                shell=True,
-                timeout=_NICCTL_TIMEOUT,
-            )
-        except RemoteProcessTimeoutExpired as e:
-            logger.warning(
-                "bind_kernel %s timed out (%s); attempting PCI remove/rescan",
-                pci_id,
-                e,
-            )
-            self._force_pci_reset(pci_id)
-        except Exception as e:
-            # As in :meth:`disable_vf`: the PF answered, so the escape hatch
-            # stays shut. Say so, and say what to look at.
-            logger.warning(
-                "bind_kernel %s failed (%s: %s); NOT attempting PCI "
-                "remove/rescan -- the PF answered, so a rescan would "
-                "re-probe the card and invalidate every sibling port's VFs. "
-                "Check that the VF is not still held by vfio-pci.",
-                pci_id,
-                type(e).__name__,
-                e,
-            )
-            raise
+        # needs permission: CAP_NET_ADMIN, and write to driver_override and the bind files
+        self.connection.execute_command(
+            f"{self.nicctl} bind_kernel {pci_id}",
+            shell=True,
+            timeout=_NICCTL_TIMEOUT,
+        )
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -285,23 +219,6 @@ class Nicctl:
             timeout_s,
         )
         return False
-
-    def _force_pci_reset(self, pci_id: str) -> None:
-        """Last-resort: PCI remove + rescan. Does not wait on refcounts."""
-        # needs permission: write to remove of the device and to rescan (root)
-        res = self.connection.execute_command(
-            f"[ -w /sys/bus/pci/rescan ] && echo 1 > /sys/bus/pci/devices/{pci_id}/remove"
-            " && sleep 1 && echo 1 > /sys/bus/pci/rescan",
-            shell=True,
-            timeout=15,
-            expected_return_codes=None,
-        )
-        if res.return_code != 0:
-            raise RuntimeError(
-                f"{pci_id} on {self.host.name} does not answer, and the account cannot "
-                "remove it and scan the bus again: the host needs that, or a reboot"
-            )
-        logger.info("PCI %s removed and rescanned", pci_id)
 
     def get_iommu_group(self, pci_id: str) -> str:
         """Return the IOMMU group number *pci_id* belongs to (cached)."""

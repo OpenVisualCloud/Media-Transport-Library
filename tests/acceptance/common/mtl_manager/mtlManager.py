@@ -1,12 +1,11 @@
 import logging
 import os
+import time
 
 from mfd_connect.exceptions import ConnectionCalledProcessError
 from mtl_engine.const import MTL_MANAGER_EXE
 
 logger = logging.getLogger(__name__)
-
-RUN_DIR = "/var/run/imtl"  # of MTL_MANAGER_SOCK_PATH
 
 
 class MtlManager:
@@ -31,29 +30,6 @@ class MtlManager:
             self.exe = MTL_MANAGER_EXE
         self.mtl_manager_process = None
 
-    def _check_host(self):
-        """Fail when the host does not let the account run its own MtlManager."""
-        connection = self.host.connection
-        result = connection.execute_command(
-            "systemctl is-active -q mtl-manager.service", expected_return_codes=None
-        )
-        if result.return_code == 0:
-            raise RuntimeError(
-                f"mtl-manager.service runs on {self.host.name}: stop it before the "
-                "tests, which run the MtlManager of the build under test"
-            )
-        # needs permission: write to RUN_DIR, or to its parent to make it
-        result = connection.execute_command(
-            f"[ -w {RUN_DIR} ] || {{ [ ! -e {RUN_DIR} ] && [ -w $(dirname {RUN_DIR}) ]; }}",
-            shell=True,
-            expected_return_codes=None,
-        )
-        if result.return_code != 0:
-            raise RuntimeError(
-                f"the account cannot write {RUN_DIR} on {self.host.name}, where "
-                "MtlManager makes its socket (doc/development/ci_runner_setup.md)"
-            )
-
     def start(self):
         """
         Starts the MtlManager process on the remote host.
@@ -62,15 +38,14 @@ class MtlManager:
         if not self.mtl_manager_process or not self.mtl_manager_process.running:
             connection = self.host.connection
             try:
-                self._check_host()
                 cmd = self.exe
                 logger.info(f"Running command on host {self.host.name}: {cmd}")
                 self.mtl_manager_process = connection.start_process(
                     cmd, stderr_to_stdout=True
                 )
-
+                time.sleep(1)  # it exits when it cannot make its socket
                 if not self.mtl_manager_process.running:
-                    err = self.mtl_manager_process.stderr_text
+                    err = self.mtl_manager_process.stdout_text
                     logger.error(f"MtlManager failed to start. Error output:\n{err}")
                     return False
                 logger.info(

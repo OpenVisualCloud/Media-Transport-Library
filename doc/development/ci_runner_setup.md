@@ -95,8 +95,8 @@ The account also needs an unlimited `memlock`, write access to `/dev/hugepages`,
 `nohz_full=`. The job stops when a CPU of `MTL_LCORE_ARGUMENT` is not isolated.
 Without the variable, the host has no isolated CPUs, and the job runs.
 
-A job loads no module, mounts nothing, and stops no service. A bus rescan, after a port
-that does not answer, needs root: the test then fails and names the port.
+A job loads no module, mounts nothing, and stops no service. A test fails when a
+port does not answer.
 
 The host must also be ready. A message names what is missing:
 

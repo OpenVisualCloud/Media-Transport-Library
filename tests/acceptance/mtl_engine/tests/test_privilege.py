@@ -24,6 +24,7 @@ class _ShellHost:
     """A host whose commands run in a local shell; ``log`` gets the stub calls."""
 
     name = "host"
+    manager_runs = True
 
     def __init__(self, tmp_path, root_runs="", stubs=None):
         self.log = tmp_path / "log"
@@ -54,7 +55,11 @@ class _ShellHost:
 
     def start_process(self, cmd, **_):
         self.cmds.append(cmd)
-        return type("Process", (), {"running": True, "pid": 1})()
+        return type(
+            "Process",
+            (),
+            {"running": self.manager_runs, "pid": 1, "stdout_text": "no socket"},
+        )()
 
 
 # RxTxApp of a performance test runs as root.
@@ -73,20 +78,12 @@ def test_kill_stale_processes_uses_sudo_only_for_a_process_of_root(tmp_path, roo
     ]
 
 
-@pytest.mark.parametrize("writable", [True, False])
-def test_mtl_manager_starts_only_where_the_account_can_make_its_socket(
-    tmp_path, monkeypatch, writable
-):
-    run_dir = tmp_path / "imtl" if writable else "/nonexistent/imtl"
-    monkeypatch.setattr("common.mtl_manager.mtlManager.RUN_DIR", str(run_dir))
-    host = _ShellHost(tmp_path, stubs={"systemctl": "exit 3"})
+def test_mtl_manager_that_exits_at_once_is_a_failure(tmp_path):
+    host = _ShellHost(tmp_path)
     manager = MtlManager(host, mtl_path="/mtl")
-    if writable:
-        assert manager.start()
-        assert host.cmds[-1].startswith("/mtl/")
-    else:
-        with pytest.raises(RuntimeError, match="cannot write /nonexistent/imtl"):
-            manager.start()
+    assert manager.start()
+    host.manager_runs = False
+    assert not MtlManager(host, mtl_path="/mtl").start()
 
 
 def _nicctl(host):
@@ -109,16 +106,6 @@ def test_vfio_node_that_the_account_cannot_open_is_an_error(
     else:
         with pytest.raises(RuntimeError, match=f"cannot open {tmp_path}/42 on host"):
             nicctl._check_vfio_access(["0000:af:01.0"])
-
-
-@pytest.mark.parametrize("rc", [0, 1])
-def test_a_pci_rescan_that_the_account_cannot_do_is_an_error(rc):
-    nicctl = _nicctl(_FakeHost({"rescan": ("", rc)}))
-    if rc:
-        with pytest.raises(RuntimeError, match="does not answer"):
-            nicctl._force_pci_reset("0000:af:00.0")
-    else:
-        nicctl._force_pci_reset("0000:af:00.0")
 
 
 def test_ramdisk_in_shm_needs_no_root(tmp_path, monkeypatch):
@@ -169,12 +156,6 @@ def test_pf_is_set_up_only_when_down(flags, up):
         with pytest.raises(RuntimeError, match="eth0 .* is down.*the host must"):
             ensure_pf_up(host, "0000:af:00.0")
     assert ("ip link set eth0 up" in host.cmds) is not up
-
-
-def test_a_running_manager_service_is_an_error():
-    host = _FakeHost({"is-active": ("", 0)})
-    with pytest.raises(RuntimeError, match="mtl-manager.service runs on host"):
-        MtlManager(host).start()
 
 
 @pytest.mark.parametrize("closed_node, usable", [("", True), ("/dev/vfio/7", False)])
