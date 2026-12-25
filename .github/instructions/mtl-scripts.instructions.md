@@ -119,7 +119,7 @@ another layer.
 | Job environment: `PATH`, `PKG_CONFIG_PATH`, `GST_PLUGIN_PATH`, `KAHAWAI_CFG_PATH` | Test cycle | `ci:configure-host -- environment` |
 | Acceptance virtualenv cache, free disk space, generated test configuration | Test cycle | `ci:pytest-setup` steps of the test job |
 | Same tree, ICE check and DMA binding on the shadow host | Test cycle | `ci:configure-host -- shadow` |
-| Number of VFs on a PF, their bind to `vfio-pci`, and their 512-entry RSS LUT | Test | `gtest.sh` (`mtl_nicctl.sh create_tvf`), `Nicctl.create_vfs` (`mtl_nicctl.sh vf_rss_lut` for VFs they reuse) |
+| Number of VFs on a PF, their bind to `vfio-pci`, and their 512-entry RSS LUT | Test | `gtest.sh` (`mtl_nicctl.sh create_tvf`), `Nicctl.create_vfs` |
 | A PF on `vfio-pci` for a PF test, or on its kernel driver for a kernel socket test | Test | pytest fixtures, `script/mtl_nicctl.sh` |
 | Permissions of the test account: capabilities, sysfs files, `/dev/vfio` nodes | Host | watchdog, udev; the list is in `doc/development/ci_runner_setup.md`. A job and a test call no `sudo` |
 | C-state limit (`/dev/cpu_dma_latency`), for a test that needs it | Test | the fixture of that test (no test needs it yet) |

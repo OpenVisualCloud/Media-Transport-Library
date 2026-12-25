@@ -84,7 +84,6 @@ class Nicctl:
                 pci_id,
                 num_of_vfs,
             )
-            self._fix_rss_lut(pci_id)
             self._check_vfio_access(existing)
             return existing
         cmd = "create_tvf" if trusted else "create_vf"
@@ -94,7 +93,6 @@ class Nicctl:
             shell=True,
             timeout=_NICCTL_LONG_TIMEOUT,
         )
-        self._rss_lut_done.add(pci_id)
         # Allow VFIO bindings to stabilize after VF creation.
         # Without this delay, the first DPDK process to open a VF may
         # hit "Unable to reset device! Error: 11 (Resource temporarily
@@ -107,39 +105,6 @@ class Nicctl:
         vfs = self.vfio_list(pci_id)
         self._check_vfio_access(vfs)
         return vfs
-
-    @property
-    def _rss_lut_done(self) -> set:
-        """The PFs whose VFs got their RSS LUT in this session."""
-        if not hasattr(self.host, "rss_lut_done"):
-            self.host.rss_lut_done = set()
-        return self.host.rss_lut_done
-
-    def _fix_rss_lut(self, pci_id: str) -> None:
-        """Give VFs that an older mtl_nicctl.sh made more than 16 queue pairs.
-
-        Once per PF and session. Not fatal: a VF left at 16 fails only the cases
-        that need more, with "fail to find free tx queue".
-        """
-        if pci_id in self._rss_lut_done:
-            return
-        self._rss_lut_done.add(pci_id)
-        try:
-            # needs permission: write to rss_lut_vf_attr of the VFs
-            res = self.connection.execute_command(
-                f"{self.nicctl} vf_rss_lut {pci_id}",
-                shell=True,
-                timeout=_NICCTL_TIMEOUT,
-                expected_return_codes=None,
-            )
-            if res.return_code != 0:
-                logger.warning(
-                    "mtl_nicctl.sh vf_rss_lut %s failed: %s",
-                    pci_id,
-                    (res.stderr or "").strip(),
-                )
-        except RemoteProcessTimeoutExpired as e:
-            logger.warning("mtl_nicctl.sh vf_rss_lut %s timed out (%s)", pci_id, e)
 
     def _check_vfio_access(self, vfs: list) -> None:
         """Fail unless the account can open ``/dev/vfio/<group>`` of each VF.

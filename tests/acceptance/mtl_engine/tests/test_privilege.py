@@ -111,18 +111,6 @@ def test_vfio_node_that_the_account_cannot_open_is_an_error(
             nicctl._check_vfio_access(["0000:af:01.0"])
 
 
-def test_rss_lut_of_reused_vfs_is_set_once_for_each_pf():
-    vfs = "0000:af:01.0\n0000:af:01.1"
-    host = _FakeHost({"list 0000": (vfs, 0), "iommu_group": ("/x/42", 0)})
-    for pf in ("0000:af:00.0", "0000:af:00.0", "0000:af:00.1"):
-        # Each test has its own Nicctl.
-        assert _nicctl(host).create_vfs(pf, 2) == vfs.split()
-    assert [cmd.split()[-1] for cmd in host.cmds if "vf_rss_lut" in cmd] == [
-        "0000:af:00.0",
-        "0000:af:00.1",
-    ]
-
-
 @pytest.mark.parametrize("rc", [0, 1])
 def test_a_pci_rescan_that_the_account_cannot_do_is_an_error(rc):
     nicctl = _nicctl(_FakeHost({"rescan": ("", rc)}))

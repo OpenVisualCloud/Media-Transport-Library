@@ -34,15 +34,13 @@ Commands:
 	create_kvf <bdf> [n]		Create VFs and bind to kernel driver
 	create_tvf <bdf> [n]		Create trusted VFs, bind to VFIO, and bring PF UP
 	disable_vf <bdf>		Disable VF
-	vf_rss_lut <bdf>		Give the idle VFs of a PF a 512-entry RSS LUT
 	list all			List all NIC devices and the brief
 	list up				List all NIC devices and the brief with UP status
 	list <bdf>			List VFs of the specified PF
 
 	The default VF count [n] is 6. On an ice PF, the create commands give each
 	VF a 512-entry RSS LUT (rss_lut_vf_attr), so it can have more than 16 queue
-	pairs. vf_rss_lut does so for VFs made another way that are on vfio-pci and
-	that no process holds open.
+	pairs.
 
 ENVIRONMENT:
 	MTL_INSTALL_PREFIX	The MTL prefix: find dpdk-devbind.py in its dpdk
@@ -137,28 +135,6 @@ set_vf_rss_lut() {
 	if ! { echo 512 >"/sys/bus/pci/devices/$1/rss_lut_vf_attr"; } 2>/dev/null; then
 		log_warning "$1 keeps its small RSS LUT and at most 16 queue pairs"
 	fi
-}
-
-# set_vf_rss_lut for each VF of the PF on vfio-pci that no process holds open,
-# as the LUT of a VF in use would change under its driver.
-vf_rss_lut() {
-	local vfpath vf group held
-	for vfpath in /sys/bus/pci/devices/"$bdf"/virtfn*; do
-		vf=$(basename "$(readlink -f "$vfpath")")
-		vf_rss_lut_small "$vf" || continue
-		group=$(basename "$(readlink -f "$vfpath/iommu_group")")
-		# find fails when a process exits under it, so only its output counts.
-		# A find of an account does not see the processes of another account, but a
-		# group that a process holds gives EBUSY.
-		held=$(find /proc/[0-9]*/fd \( -lname "/dev/vfio/$group" -o -lname "/dev/vfio/noiommu-$group" \) \
-			-print -quit 2>/dev/null || true)
-		[ ! -e "/dev/vfio/$group" ] || { : <>"/dev/vfio/$group"; } 2>/dev/null || held=${held:-other}
-		if [ "$(basename "$(readlink -f "$vfpath/driver")")" != vfio-pci ] || [ -n "$held" ]; then
-			log_warning "$vf is in use or not on vfio-pci; create the VFs again to give it a 512-entry RSS LUT"
-			continue
-		fi
-		set_vf_rss_lut "$vf"
-	done
 }
 
 create_vf() {
@@ -331,7 +307,7 @@ main() {
 	fi
 
 	case "$cmd" in
-	bind_kernel | create_vf | create_kvf | create_tvf | disable_vf | bind_pmd | vf_rss_lut | list) ;;
+	bind_kernel | create_vf | create_kvf | create_tvf | disable_vf | bind_pmd | list) ;;
 	*)
 		log_error "Command $1 not found"
 		show_help >&2
@@ -369,12 +345,6 @@ main() {
 		exit 1
 	fi
 	log_info "$bdf_stat"
-
-	if [ "$cmd" == "vf_rss_lut" ]; then
-		vf_rss_lut
-		log_success "RSS LUT of the VFs of $bdf done"
-		exit 0
-	fi
 
 	# needs permission: CAP_NET_ADMIN
 	require_net_admin || exit 1
