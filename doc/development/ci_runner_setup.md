@@ -63,7 +63,7 @@ Only credentials for genuinely external services remain repository secrets:
 
 The jobs and the tests run each command as one account, with no `sudo`. Root has all of
 these permissions. Another account needs them from the host. In the code, a comment
-`needs permission:` marks each command that uses one.
+`needs permission:` marks the first command of a file that uses one.
 
 Capabilities, as ambient capabilities of the runner service and of the SSH sessions of
 the account (the suite logs in to its own host over SSH):

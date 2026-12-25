@@ -1607,13 +1607,13 @@ def pytest_collection_finish(session):
 # ---------------------------------------------------------------------------
 # Session-level hardware state guardrails
 # ---------------------------------------------------------------------------
-# Rationale: even with graceful stop_process + nicctl timeouts + PCI reset
-# escape hatch, a previous pytest session that died abnormally (CI runner
-# killed, kernel panic, operator Ctrl-C) can leave leftover RxTxApp processes
-# holding VFIO fds and/or stale hugepage mappings. A new session that inherits
-# that state will hang on its very first setup. This fixture wipes known
-# leftovers before any test runs and again after the last test, keeping runs
-# hermetic without killing any test on timeout.
+# Rationale: even with graceful stop_process + nicctl timeouts, a previous
+# pytest session that died abnormally (CI runner killed, kernel panic, operator
+# Ctrl-C) can leave leftover RxTxApp processes holding VFIO fds and/or stale
+# hugepage mappings. A new session that inherits that state will hang on its
+# very first setup. This fixture wipes known leftovers before any test runs and
+# again after the last test, keeping runs hermetic without killing any test on
+# timeout.
 
 
 def _reset_host_state(host) -> None:

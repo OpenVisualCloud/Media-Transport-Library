@@ -19,7 +19,6 @@ logger = logging.getLogger(__name__)
 _NICCTL_TIMEOUT = 30
 _NICCTL_LONG_TIMEOUT = 60  # create_vf binds N VFs, allow more headroom
 _VFIO_IDLE_TIMEOUT = 20  # how long to wait for VFIO group to be released
-VFIO_DIR = "/dev/vfio"  # the node of each IOMMU group
 
 
 class Nicctl:
@@ -83,7 +82,6 @@ class Nicctl:
                 pci_id,
                 num_of_vfs,
             )
-            self._check_vfio_access(existing)
             return existing
         cmd = "create_tvf" if trusted else "create_vf"
         # needs permission: CAP_NET_ADMIN, and write to the sysfs files of the PF and its VFs
@@ -102,29 +100,7 @@ class Nicctl:
         # The create_vf output mixes PF and VF PCI addresses in status
         # messages, while list_vf outputs only VF addresses.
         vfs = self.vfio_list(pci_id)
-        self._check_vfio_access(vfs)
         return vfs
-
-    def _check_vfio_access(self, vfs: list) -> None:
-        """Fail unless the account can open ``/dev/vfio/<group>`` of each VF.
-
-        The kernel makes the node when vfio-pci takes the VF, and a udev rule gives
-        it to the account (doc/getting_started/run.md section 3.1), so wait for it.
-        """
-        nodes = " ".join(f"{VFIO_DIR}/{self.get_iommu_group(vf)}" for vf in vfs)
-        res = self.connection.execute_command(
-            f"for node in {nodes}; do for try in 1 2 3 4 5; do "
-            "[ -r $node ] && [ -w $node ] && continue 2; sleep 1; done; "
-            "echo $node; done",
-            shell=True,
-            timeout=_NICCTL_TIMEOUT,
-        )
-        closed = (res.stdout or "").split()
-        if closed:
-            raise RuntimeError(
-                f"the account cannot open {', '.join(closed)} on {self.host.name}: it "
-                "needs the udev rule of doc/development/ci_runner_setup.md"
-            )
 
     def disable_vf(self, pci_id: str) -> None:
         """Remove VFs on NIC.
@@ -136,7 +112,6 @@ class Nicctl:
         :param pci_id: pci_id of the nic adapter
         """
         self._wait_vfio_idle(pci_id, timeout_s=_VFIO_IDLE_TIMEOUT)
-        # needs permission: CAP_NET_ADMIN, and write to sriov_numvfs of the PF
         self.connection.execute_command(
             f"{self.nicctl} disable_vf {pci_id}",
             shell=True,
@@ -157,7 +132,6 @@ class Nicctl:
         """
         if self.vfio_list(pci_id):
             self.disable_vf(pci_id)
-        # needs permission: CAP_NET_ADMIN, and write to driver_override and the bind files
         self.connection.execute_command(
             f"{self.nicctl} bind_pmd {pci_id}",
             shell=True,
@@ -167,7 +141,6 @@ class Nicctl:
     def bind_kernel(self, pci_id: str) -> None:
         """Bind VF to kernel driver."""
         self._wait_vfio_idle(pci_id, timeout_s=_VFIO_IDLE_TIMEOUT)
-        # needs permission: CAP_NET_ADMIN, and write to driver_override and the bind files
         self.connection.execute_command(
             f"{self.nicctl} bind_kernel {pci_id}",
             shell=True,
@@ -264,8 +237,6 @@ class Nicctl:
             if not self.host.vfs:
                 self.create_vfs(nic_pci)
                 self.host.vfs = self.vfio_list(nic_pci)
-            # VFs a previous job left behind never went through create_vfs.
-            self._check_vfio_access(self.host.vfs)
         return self.host.vfs
 
 
@@ -569,7 +540,6 @@ class InterfaceSetup:
         """Remove all IP addresses configured on kernel interfaces during tests."""
         for connection, interface_name, ip_address in self.ip_cleanups:
             try:
-                # needs permission: CAP_NET_ADMIN
                 connection.execute_command(
                     f"ip addr del {ip_address} dev {interface_name}",
                     shell=True,
@@ -657,7 +627,7 @@ def _flr_rebind_vf(host, vf: str, host_name: str) -> bool:
     """
     devbind = _get_dpdk_devbind_path(host)
     dev = f"/sys/bus/pci/devices/{vf}"
-    # needs permission: write to driver/unbind, reset, driver_override and vfio-pci/bind
+    # needs permission: write to reset of the VF
     host.connection.execute_command(
         f"[ ! -e {dev}/driver ] || echo {vf} > {dev}/driver/unbind",
         shell=True,

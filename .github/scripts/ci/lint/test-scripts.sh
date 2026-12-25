@@ -274,19 +274,26 @@ test_nicctl_dpdk_driver() {
 test_nicctl_dpdk_driver
 
 # Root writes each file, so the file that the account cannot write is a missing one.
-test_require_writable() {
-	local file out
-	file=$(mktemp)
-	out=$(bash -c ". script/mtl_common.sh && require_writable ${file}" 2>&1) ||
-		fail script/mtl_common.sh "require_writable refuses a file of the account: ${out}"
-	out=$(bash -c ". script/mtl_common.sh && sleep() { :; } && ! require_writable ${file} ${file}.missing" 2>&1) ||
-		fail script/mtl_common.sh "require_writable takes a file that the account cannot write"
-	grep -q "cannot write ${file}.missing" <<<"${out}" ||
-		fail script/mtl_common.sh "require_writable does not name the file: ${out}"
-	rm -f "${file}"
+# Three DSA devices of node 0 on vfio-pci; /dev/vfio/8 is of another account.
+test_dma_get() {
+	local sys group out
+	sys=$(mktemp -d)
+	mkdir -p "${sys}/vfio-pci"
+	for group in 7 8 9; do
+		mkdir -p "${sys}/pci/0000:0${group}:01.0" "${sys}/groups/${group}"
+		echo 0x8086 >"${sys}/pci/0000:0${group}:01.0/vendor"
+		echo 0x0b25 >"${sys}/pci/0000:0${group}:01.0/device"
+		echo 0 >"${sys}/pci/0000:0${group}:01.0/numa_node"
+		ln -s "${sys}/vfio-pci" "${sys}/pci/0000:0${group}:01.0/driver"
+		ln -s "${sys}/groups/${group}" "${sys}/pci/0000:0${group}:01.0/iommu_group"
+		[ "${group}" = 8 ] || touch "${sys}/${group}"
+	done
+	out=$(bash -c '. script/mtl_dma_setup.sh && SYSFS_PCI_DEVICES=$1/pci VFIO_DIR=$1 && main get 0000:07:01.0' _ "${sys}" 2>&1) || true
+	[ "${out}" = 0000:07:01.0,0000:09:01.0 ] || fail script/mtl_dma_setup.sh "get gives '${out}'"
+	rm -rf "${sys}"
 }
 
-test_require_writable
+test_dma_get
 
 # Prints the flags that hardening_flags of mtl_common.sh sets for CC $1, CFLAGS $2,
 # CPPFLAGS $3 and MTL_HARDENING $4 (default: 1, whatever the caller exports).

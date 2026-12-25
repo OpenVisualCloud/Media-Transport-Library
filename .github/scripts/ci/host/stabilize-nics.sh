@@ -38,9 +38,9 @@ print(sorted(diffs)[2])
 '
 rc=0
 
-# needs permission: write to sriov_numvfs of the PF, or to driver_override of a
-# port without SR-IOV. Tested only: a read of sriov_numvfs can hang on a PF that
-# a VF reset locked.
+# needs permission: write to sriov_numvfs of the PF
+# Tested only: a read of sriov_numvfs can hang on a PF that a VF reset locked. A
+# port without SR-IOV has driver_override.
 own_port() {
 	local file="$1/sriov_numvfs"
 	[ -e "${file}" ] || file="$1/driver_override"
@@ -149,7 +149,6 @@ for pass in 1 2; do
 			rc=1
 		else
 			echo "${bdf} (${ifname}): ${bad}. CORE reset of card ${card}"
-			# needs permission: CAP_NET_ADMIN
 			ethtool --reset "${ifname}" irq-shared dma-shared filter-shared offload-shared ram-shared ||
 				rc=1
 			reset[${card}]=1

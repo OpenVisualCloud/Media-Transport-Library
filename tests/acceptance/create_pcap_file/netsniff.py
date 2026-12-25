@@ -367,7 +367,6 @@ class NetsniffRecorder:
         """
         probe_file = os.path.join(self.pcap_dir, "first_packet.pcap")
         started = monotonic()
-        # needs permission: CAP_NET_RAW, CAP_NET_ADMIN
         probe = connection.start_process(
             f"netsniff-ng --silent --in {self.interface} --out '{probe_file}' "
             f"-T 0xa1b23c4d --ring-size {_MIN_RING_MIB}MiB --num 1"
@@ -422,7 +421,6 @@ class NetsniffRecorder:
             return
         dev = self.interface
         self._drop_rules = True  # undo is idempotent, so arm it before any change
-        # needs permission: CAP_NET_ADMIN
         res = connection.execute_command(
             f"tc qdisc add dev {dev} clsact", expected_return_codes=None
         )

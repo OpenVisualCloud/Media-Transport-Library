@@ -91,9 +91,7 @@ on_dpdk_driver() {
 # Binds port $1 to vfio-pci. dpdk-devbind.py exits 0 also when the bind failed.
 bind_vfio() {
 	local dev="/sys/bus/pci/devices/$1"
-	# needs permission: write to driver_override, driver/unbind and vfio-pci/bind
-	require_writable "$dev/driver_override" /sys/bus/pci/drivers/vfio-pci/bind || return 1
-	[ ! -e "$dev/driver" ] || require_writable "$dev/driver/unbind" || return 1
+	# needs permission: write to driver_override, unbind and bind of the drivers
 	dpdk-devbind.py -b vfio-pci "$1" || true
 	[ "$(basename "$(readlink -f "$dev/driver")")" = vfio-pci ] && return 0
 	log_error "$1 is not on vfio-pci after dpdk-devbind.py -b. Look at dmesg."
@@ -104,9 +102,6 @@ bind_kernel() {
 	local kernel_drv
 	kernel_drv=$({ dpdk-devbind.py -s | grep "$bdf" | sed -e s/.*unused=//g | awk '{print $1;}'; } || true)
 	if [ -n "$kernel_drv" ]; then
-		# needs permission: write to driver_override, driver/unbind and bind of the kernel driver
-		require_writable "/sys/bus/pci/devices/$bdf/driver_override" "/sys/bus/pci/devices/$bdf/driver/unbind" \
-			"/sys/bus/pci/drivers/$kernel_drv/bind" || return 1
 		dpdk-devbind.py -b "$kernel_drv" "$bdf"
 		if [ "$(devbind_field "$bdf" drv)" != "$kernel_drv" ]; then
 			log_error "$bdf is not on $kernel_drv after dpdk-devbind.py -b. Look at dmesg."
@@ -118,6 +113,7 @@ bind_kernel() {
 }
 
 disable_vf() {
+	# needs permission: write to sriov_numvfs, and CAP_NET_ADMIN for each ip link command
 	echo 0 >/sys/bus/pci/devices/"$bdf"/sriov_numvfs
 }
 
@@ -131,10 +127,8 @@ vf_rss_lut_small() {
 
 set_vf_rss_lut() {
 	vf_rss_lut_small "$1" || return 0
-	require_writable "/sys/bus/pci/devices/$1/rss_lut_vf_attr" || exit 1
-	if ! { echo 512 >"/sys/bus/pci/devices/$1/rss_lut_vf_attr"; } 2>/dev/null; then
+	echo 512 >"/sys/bus/pci/devices/$1/rss_lut_vf_attr" ||
 		log_warning "$1 keeps its small RSS LUT and at most 16 queue pairs"
-	fi
 }
 
 create_vf() {
@@ -142,6 +136,8 @@ create_vf() {
 
 	# Enable VFs
 	echo "$numvfs" >/sys/bus/pci/devices/"$bdf"/sriov_numvfs
+	# udev gives the sysfs files of the new VFs to the account.
+	udevadm settle --timeout=10 || true
 	# wait VF driver
 	kernel_drv=$(devbind_field "$bdf" drv)
 	# check if mellanox driver is loaded, NVIDIA/Mellanox PMD uses bifurcated driver
@@ -182,6 +178,8 @@ create_vf() {
 	for vfport in "${vfports[@]}"; do
 		set_vf_rss_lut "$vfport"
 	done
+	# The same for /dev/vfio/<group>, which the bind made.
+	udevadm settle --timeout=10 || true
 }
 
 create_kvf() {
@@ -194,13 +192,12 @@ create_kvf() {
 	# iavf asks for its queue pairs when it probes a VF, so the VFs get their RSS
 	# LUT before the probe: autoprobe off to create them, on to probe them (also
 	# drivers_probe needs it), then back to what it was, also if a step fails.
-	# needs permission: write to these files
-	require_writable "$autoprobe" /sys/bus/pci/drivers_probe || exit 1
 	autoprobe_was=$(<"$autoprobe")
 	# shellcheck disable=SC2064
 	trap "echo '$autoprobe_was' >'$autoprobe'" EXIT
 	echo 0 >"$autoprobe"
 	echo "$numvfs" >/sys/bus/pci/devices/"$bdf"/sriov_numvfs
+	udevadm settle --timeout=10 || true
 	for vfpath in /sys/bus/pci/devices/"$bdf"/virtfn*; do
 		[ -e "$vfpath" ] || continue
 		vfports+=("$(basename "$(readlink -f "$vfpath")")")
@@ -345,12 +342,6 @@ main() {
 		exit 1
 	fi
 	log_info "$bdf_stat"
-
-	# needs permission: CAP_NET_ADMIN
-	require_net_admin || exit 1
-	case "$cmd" in
-	create_* | disable_vf) require_writable "/sys/bus/pci/devices/$bdf/sriov_numvfs" || exit 1 ;;
-	esac
 
 	inf=$(devbind_field "$bdf" if)
 	if [ "$cmd" == "bind_kernel" ]; then

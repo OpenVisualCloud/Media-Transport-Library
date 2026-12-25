@@ -92,22 +92,6 @@ def _nicctl(host):
     return Nicctl("/mtl", host)
 
 
-@pytest.mark.parametrize("usable", [True, False])
-def test_vfio_node_that_the_account_cannot_open_is_an_error(
-    tmp_path, monkeypatch, usable
-):
-    nicctl = _nicctl(_ShellHost(tmp_path))
-    if usable:
-        (tmp_path / "42").touch()
-    monkeypatch.setattr(nicctl, "get_iommu_group", lambda vf: "42")
-    monkeypatch.setattr("common.nicctl.VFIO_DIR", str(tmp_path))
-    if usable:
-        nicctl._check_vfio_access(["0000:af:01.0"])
-    else:
-        with pytest.raises(RuntimeError, match=f"cannot open {tmp_path}/42 on host"):
-            nicctl._check_vfio_access(["0000:af:01.0"])
-
-
 def test_ramdisk_in_shm_needs_no_root(tmp_path, monkeypatch):
     monkeypatch.setattr("mtl_engine.ramdisk.SHM", str(tmp_path))
     host = _ShellHost(tmp_path)
