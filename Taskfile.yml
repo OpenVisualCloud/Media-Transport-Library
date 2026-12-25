@@ -327,8 +327,8 @@ tasks:
     cmds:
       - |
         . ../../versions.env
-        sudo -E cargo update home --precise "${RUST_HOOK_CARGO_VER:?}"
-        sudo -E cargo build --example no_std
+        cargo update home --precise "${RUST_HOOK_CARGO_VER:?}"
+        cargo build --example no_std
 
   ci:require-file-linters:
     desc: Fail unless both file-linter jobs succeeded
