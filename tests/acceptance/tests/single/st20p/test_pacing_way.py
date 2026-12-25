@@ -90,7 +90,9 @@ def test_st20p_pacing_way_load(
     """Each pacing way across the load surface its arithmetic depends on."""
     media_info, media_path = media_file
     host = list(hosts.values())[0]
-    _add_tick_issue(host, pacing_way, pcap_capture, request)
+    # Only this load failed so far.
+    if media_info["height"] == 1080:
+        _add_tick_issue(host, pacing_way, pcap_capture, request)
     config_params = dict(
         session_type="st20p",
         nic_port_list=setup_interfaces.get_interfaces_list_single("VF"),
