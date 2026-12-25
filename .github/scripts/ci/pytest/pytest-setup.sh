@@ -188,6 +188,8 @@ config-single)
 		--username "${user}"
 		--key_path "${key}"
 	)
+	# The account of the job cannot mount a tmpfs.
+	[[ $(id -u) == 0 ]] || args+=(--ramdisk_dir "/dev/shm/mtl-${user}")
 	[[ -z ${TEST_TIME:-} ]] || args+=(--test_time "${TEST_TIME}")
 	[[ -z ${INTERFACE_TYPE:-} ]] || args+=(--interface_type "${INTERFACE_TYPE}")
 	if [[ ${NO_CAPTURE:-0} == 1 ]]; then

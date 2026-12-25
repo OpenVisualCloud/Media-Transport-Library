@@ -11,6 +11,7 @@ from common.collect_platform_info import _collect_sw_configuration
 from common.mtl_manager.mtlManager import MtlManager
 from common.nicctl import Nicctl
 from mtl_engine.execute import kill_stale_processes
+from mtl_engine.ramdisk import Ramdisk
 from mtl_engine.root_steps import pkill_cmd, root_unless
 
 
@@ -103,6 +104,29 @@ def test_vfio_node_gets_a_new_owner_only_when_unusable(tmp_path, monkeypatch, us
     assert host.log.read_text().splitlines() == (
         [] if usable else [f"sudo chown me {node}", f"sudo chmod 0600 {node}"]
     )
+
+
+def test_ramdisk_in_shm_needs_no_root(tmp_path, monkeypatch):
+    monkeypatch.setattr("mtl_engine.ramdisk.SHM", str(tmp_path))
+    host = _ShellHost(tmp_path)
+    path = tmp_path / "me" / "media"
+    path.mkdir(parents=True)
+    (path / "left").touch()
+    ramdisk = Ramdisk(host, str(path), 0)
+    ramdisk.mount()
+    assert path.is_dir() and not list(path.iterdir())
+    ramdisk.unmount()
+    assert not path.exists()
+    with pytest.raises(RuntimeError, match="needs 1000000 GiB"):
+        Ramdisk(host, str(path), 1000000).mount()
+    assert not path.exists()
+    assert not host.log.read_text()
+
+
+@pytest.mark.parametrize("path", ["/dev/shm", "/dev/shm/", "/dev/shm/../etc", "/tmp/a"])
+def test_ramdisk_refuses_a_directory_that_is_not_its_own(tmp_path, path):
+    with pytest.raises(ValueError):
+        Ramdisk(_ShellHost(tmp_path), path, 1)
 
 
 def test_bios_version_needs_no_sudo(tmp_path):

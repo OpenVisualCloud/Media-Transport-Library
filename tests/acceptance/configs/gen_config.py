@@ -45,6 +45,7 @@ def gen_test_config(
     no_capture: bool = False,
     capture_pci_device: str = None,
     interface_type: str = None,
+    ramdisk_dir: str = "/mnt/ramdisk",
 ) -> str:
     pci_devices = [dev.strip() for dev in pci_device.split(",") if dev.strip()]
 
@@ -59,7 +60,7 @@ def gen_test_config(
             # up to the 8 GiB rx_max_file_size cap in
             # mtl_engine/config/universal_params.py. 32 GiB is what the
             # framework's other configs already document.
-            "media": {"mountpoint": "/mnt/ramdisk/media", "size_gib": 32},
+            "media": {"mountpoint": f"{ramdisk_dir}/media", "size_gib": 32},
             "tmpfs_size_gib": 8,
         },
     }
@@ -86,10 +87,10 @@ def gen_test_config(
     test_config["compliance"] = has_ebu and has_sniff
 
     if has_sniff:
-        test_config["ramdisk"]["pcap_dir"] = "/mnt/ramdisk/pcap"
+        test_config["ramdisk"]["pcap_dir"] = f"{ramdisk_dir}/pcap"
         test_config["capture_cfg"] = {
             "enable": True,
-            "pcap_dir": "/mnt/ramdisk/pcap",
+            "pcap_dir": f"{ramdisk_dir}/pcap",
             "sniff_pci_device": _bdf_to_vendor_device(sniff_pci_device),
         }
     elif no_capture:
@@ -259,6 +260,13 @@ def main() -> None:
     parser.add_argument("--test_time", type=int, default=60)
     parser.add_argument("--media_path", type=str, default="/mnt/media")
     parser.add_argument(
+        "--ramdisk_dir",
+        type=str,
+        default="/mnt/ramdisk",
+        help="Parent of the RAM disks. Root mounts them, except under /dev/shm, "
+        "where they are directories and need no root",
+    )
+    parser.add_argument(
         "--no_capture",
         action="store_true",
         help="Disable packet capture so the 2nd NIC port is available for redundant (ST2022-7) tests",
@@ -314,6 +322,7 @@ def main() -> None:
         no_capture=args.no_capture,
         capture_pci_device=args.capture_pci_device,
         interface_type=args.interface_type,
+        ramdisk_dir=args.ramdisk_dir,
     )
 
     with open("test_config.yaml", "w") as file:

@@ -90,6 +90,7 @@ ebu_server: {ebu_ip: <ebu-list-address>, user: <user>, password: <password>, pro
 - With `capture_cfg.enable: false`, `pcap_capture` gives `NO_COMPLIANCE`: no capture and no EBU LIST upload. The test runs, and its other oracles give the result.
 - With the capture on, a test that uses `pcap_capture` fails when `ebu_server` is missing.
 - `compliance` does not change the run. `gen_config.py` writes `true` when it has an EBU LIST server and a capture NIC, and the setup scripts show the value.
+- Root mounts a RAM disk under `/mnt/ramdisk`. A RAM disk under `/dev/shm`, for example `/dev/shm/me/media`, is a directory of the test account, with no mount. The suite stops when `/dev/shm` or the available memory is smaller than the configured size.
 - The code does not read `build`, `ramdisk.pcap.mountpoint` or `ramdisk.pcap.size_gib`.
 - The fixture names the pcap file after the test. It does not read the old keys `capture_cfg.test_name` and `capture_cfg.interface`. Install `netsniff-ng` on the capture host.
 
@@ -146,6 +147,7 @@ cd tests/acceptance/configs
 | `--password`, `--key_path` | The SSH password or the key, one for each host. Give one of them |
 | `--ebu_ip`, `--ebu_user` | The EBU LIST server. The password comes from `--ebu_password` or from `EBU_PASSWORD`, which keeps it out of the process list |
 | `--test_time`, `--media_path` | Default 60 and `/mnt/media` |
+| `--ramdisk_dir` | The parent directory of the RAM disks (default `/mnt/ramdisk`). `/dev/shm/<name>` needs no root |
 | `--no_capture` | Writes `capture_cfg.enable: false`, so the second port is free for the ST 2022-7 tests |
 | `--interface_type` | `VF` (the default, SR-IOV cards), `PF` (cards without SR-IOV, for example a two-port i225 or i226), or `KERNEL` (the only backend that a single-port card can serve) |
 | `--capture_pci_device` | The PCI address of a capture NIC of the `sut` host, separate from the ports of `--pci_device` |
