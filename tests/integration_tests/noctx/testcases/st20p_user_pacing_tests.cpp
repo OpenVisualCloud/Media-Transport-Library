@@ -26,7 +26,8 @@
 #include "strategies/st20p_strategies.hpp"
 
 static_assert(kNoCtxPacingEarlyMaxNs == 0, "comments quote 0 us early");
-static_assert(kNoCtxPacingLateAvgMaxNs == 10 * NS_PER_US, "comments quote +10 us");
+static_assert(kNoCtxPacingLateAvgMaxNs == INT64_C(10) * NS_PER_US,
+              "comments quote +10 us");
 static_assert(kNoCtxPacingElapsedErrorMaxNs == 10 * NS_PER_US, "comments quote +-10 us");
 static_assert(kSt20pUserPacingLeadNs == 800 * NS_PER_MS, "comments quote 800 ms");
 

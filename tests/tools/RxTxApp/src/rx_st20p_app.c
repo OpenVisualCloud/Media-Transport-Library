@@ -9,11 +9,12 @@
 static void app_rx_st20p_reserve_file(struct st_app_rx_st20p_session* s) {
 #ifdef FALLOC_FL_KEEP_SIZE /* Linux only */
   uint64_t size = s->ctx->rx_max_file_size;
-  uint64_t frames = s->ctx->test_time_s * s->expect_fps;
+  uint64_t frames = (uint64_t)(s->ctx->test_time_s * s->expect_fps);
 
   if (!s->st20p_destination_file || !size || !frames) return;
   if (size > frames * s->st20p_frame_size) size = frames * s->st20p_frame_size;
-  if (fallocate(fileno(s->st20p_destination_file), FALLOC_FL_KEEP_SIZE, 0, size) < 0)
+  if (fallocate(fileno(s->st20p_destination_file), FALLOC_FL_KEEP_SIZE, 0, (off_t)size) <
+      0)
     warn("%s(%d), no space reserved for %s: %s\n", __func__, s->idx,
          s->st20p_destination_url, strerror(errno));
 #else
@@ -197,10 +198,10 @@ static int app_rx_st20p_uinit(struct st_app_rx_st20p_session* s) {
   }
 
   if (s->st20p_destination_file) {
-    fflush(s->st20p_destination_file);
     /* give the reserved space that has no frame back */
-    if (ftruncate(fileno(s->st20p_destination_file), s->rx_file_bytes_written) < 0)
-      warn("%s(%d), ftruncate fail: %s\n", __func__, idx, strerror(errno));
+    if (fflush(s->st20p_destination_file) ||
+        ftruncate(fileno(s->st20p_destination_file), (off_t)s->rx_file_bytes_written) < 0)
+      warn("%s(%d), flush or truncate fail: %s\n", __func__, idx, strerror(errno));
     fclose(s->st20p_destination_file);
     s->st20p_destination_file = NULL;
   }
