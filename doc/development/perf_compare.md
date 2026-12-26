@@ -20,6 +20,7 @@ hosts.
 2. The usual cases `test_tx` and `test_rx` run on one core, with and without DMA. In
    place of the search for the maximum, each run has a fixed load: 24 sessions, or
    `num_sessions`. Use a load that both versions carry.
+   Keep `test_time` at 80 s or more: a shorter run has too few statistics to judge.
 3. Four rounds run each version one time: A B, B A, A B, B A. So a slow drift of the
    host has the same effect on both.
 
