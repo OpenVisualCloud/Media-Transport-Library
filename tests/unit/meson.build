@@ -52,6 +52,8 @@ unit_sources = [
   'common/ut_fault.c',
   'common/ut_tx_ring.c',
   'common/ut_tx_ring_test.cpp',
+  'common/integration_util_test.cpp',
+  'common/mtl_manager_test.cpp',
   'common/mt_bitmap_harness.c',
   'common/mt_bitmap_test.cpp',
   'common/mt_mempool_harness.c',
@@ -297,6 +299,7 @@ unit_sources = [
   'ptp/correction_test.cpp',
   'main/tsc_calibrate_harness.c',
   'main/tsc_calibrate_test.cpp',
+  'main/mt_bind_numa_test.cpp',
   'main/mtl_init_params_test.cpp',
   'main/mt_spr_tuning_test.cpp',
   'main/mtl_misc_test.cpp',
@@ -331,6 +334,22 @@ foreach so : [['', []], ['_keep_dev', ['-DUT_PLUGIN_KEEP_DEV']],
                                                         ut_st22_plugin.full_path())
 endforeach
 unit_c_args += ut_plugin_so_args
+
+# MtlManager with its socket in the working directory, for common/mtl_manager_test.cpp. No
+# MTL_HAS_XDP_BACKEND: the test opens no NIC.
+ut_manager_conf = configuration_data()
+foreach v : ['MAJOR', 'MINOR', 'LAST']
+  ut_manager_conf.set('MTLM_VERSION_' + v, 0)
+endforeach
+ut_manager_conf.set_quoted('MTLM_VERSION_EXTRA', 'ut')
+ut_manager_conf.set_quoted('MTLM_COMPILER', 'ut')
+configure_file(output : 'mtlm_build_config.h', configuration : ut_manager_conf)
+ut_manager = executable('MtlManagerUt', '../../manager/mtl_manager.cpp',
+  cpp_args : unit_cpp_args + ['-D__MTLM_GIT__="ut"', '-DMTL_MANAGER_SOCK_PATH="imtl/mtl_manager.sock"'],
+  override_options : ['cpp_std=c++17'],
+  link_args : unit_link_args,
+  install : false)
+unit_cpp_args += '-DUT_MTL_MANAGER="@0@"'.format(ut_manager.full_path())
 
 executable('UnitTest', unit_sources,
   c_args : unit_c_args,

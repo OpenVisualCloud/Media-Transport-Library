@@ -4,6 +4,7 @@
 import pytest
 from common.nicctl import InterfaceSetup
 from mtl_engine import ip_pools
+from mtl_engine.config.universal_params import UNIVERSAL_PARAMS
 from mtl_engine.media_files import (
     yuv_files_422p10le,
     yuv_files_422p10le_4k,
@@ -77,6 +78,9 @@ def test_st20p_resolutions(
         "test_mode": "multicast",
         "test_time": test_time,
     }
+    if application == "gstreamer" and media_file_info["height"] >= 2160:
+        # The receiver stops at this size: 8 GiB can end before the capture does.
+        config_params["rx_max_file_size"] = 2 * UNIVERSAL_PARAMS["rx_max_file_size"]
 
     app = app_factory(application)
     app.create_command(**config_params)

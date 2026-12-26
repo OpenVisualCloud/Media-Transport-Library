@@ -1,5 +1,8 @@
 import logging
 import os
+import threading
+import time
+from collections import deque
 
 from mfd_connect.exceptions import ConnectionCalledProcessError
 from mtl_engine.const import MTL_MANAGER_EXE
@@ -24,72 +27,55 @@ class MtlManager:
         """
         self.host = host
         if mtl_path:
-            exe = os.path.join(mtl_path, MTL_MANAGER_EXE)
+            self.exe = os.path.join(mtl_path, MTL_MANAGER_EXE)
         else:
-            exe = MTL_MANAGER_EXE
-        self.cmd = f"sudo {exe}"
+            self.exe = MTL_MANAGER_EXE
         self.mtl_manager_process = None
-        # A host set up by mtl_host_setup runs MtlManager as mtl-manager.service.
-        # The suite runs the MtlManager of the build under test instead: it stops
-        # the service while it runs, and starts it again in stop().
-        self.service_was_active = False
+        self._output = deque()
 
-    def _stop_service(self):
-        connection = self.host.connection
-        result = connection.execute_command(
-            "systemctl is-active -q mtl-manager.service", expected_return_codes=None
-        )
-        if result.return_code == 0:
-            logger.info("Stopping mtl-manager.service for the run of the suite")
-            connection.execute_command("sudo systemctl stop mtl-manager.service")
-            self.service_was_active = True
-
-    def _restart_service(self):
-        if self.service_was_active:
-            logger.info("Starting mtl-manager.service again")
-            self.host.connection.execute_command(
-                "sudo systemctl start mtl-manager.service", expected_return_codes=None
-            )
-            self.service_was_active = False
+    def take_output(self) -> str:
+        """Return what MtlManager printed since the last call."""
+        return "".join(self._output.popleft() for _ in range(len(self._output)))
 
     def start(self):
         """
-        Starts the MtlManager process on the remote host using sudo.
+        Starts the MtlManager process on the remote host.
         Returns True if started successfully, False otherwise.
         """
         if not self.mtl_manager_process or not self.mtl_manager_process.running:
             connection = self.host.connection
             try:
-                self._stop_service()
-                logger.info(f"Running command on host {self.host.name}: {self.cmd}")
+                cmd = self.exe
+                logger.info(f"Running command on host {self.host.name}: {cmd}")
                 self.mtl_manager_process = connection.start_process(
-                    self.cmd, stderr_to_stdout=True
+                    cmd, stderr_to_stdout=True
                 )
-
+                time.sleep(1)  # it exits when it cannot make its socket
                 if not self.mtl_manager_process.running:
-                    err = self.mtl_manager_process.stderr_text
+                    err = self.mtl_manager_process.stdout_text
                     logger.error(f"MtlManager failed to start. Error output:\n{err}")
-                    self._restart_service()
                     return False
+                threading.Thread(
+                    target=self._output.extend,
+                    args=(self.mtl_manager_process.get_stdout_iter(),),
+                    daemon=True,
+                ).start()
                 logger.info(
                     f"MtlManager started with PID {self.mtl_manager_process.pid}."
                 )
                 return True
             except ConnectionCalledProcessError as e:
                 logger.error(f"Failed to start MtlManager: {e}")
-                self._restart_service()
                 return False
         else:
             logger.info("MtlManager is already running.")
             return True
 
-    def stop(self, restore_service=True):
+    def stop(self):
         """
         Stops the MtlManager process on the remote host.
         First attempts to gracefully stop the process if it's tracked,
         then falls back to pkill if needed.
-        With restore_service=False, mtl-manager.service stays stopped until a
-        later stop() of the session end: a test that needs no MtlManager.
         """
         # Skip the slow ``process.stop()`` graceful path entirely. It calls
         # the underlying mfd_connect process .wait() which can block on the
@@ -101,8 +87,6 @@ class MtlManager:
                 logger.info("Stopping MtlManager via direct kill (fast path)...")
                 self.mtl_manager_process.kill(wait=2)
                 logger.info("MtlManager stopped successfully.")
-                if restore_service:
-                    self._restart_service()
                 return
             except Exception as e:
                 logger.warning(
@@ -112,10 +96,10 @@ class MtlManager:
         # Fallback to pkill if the process object is not available or the above failed
         connection = self.host.connection
         try:
-            logger.info("Stopping MtlManager using sudo pkill MtlManager (fallback)...")
-            connection.execute_command("sudo pkill MtlManager")
+            logger.info("Stopping MtlManager using pkill (fallback)...")
+            connection.execute_command(
+                "pkill -TERM -x MtlManager", expected_return_codes=None
+            )
             logger.info("MtlManager stopped (via pkill).")
         except ConnectionCalledProcessError as e:
             logger.error(f"Failed to stop MtlManager via pkill: {e}")
-        if restore_service:
-            self._restart_service()

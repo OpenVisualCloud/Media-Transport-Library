@@ -11,6 +11,7 @@
 #include <st_convert_api.h>
 #include <st_pipeline_api.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
@@ -538,7 +539,8 @@ TEST(Cvt, rfc4175_444_10) {
             w, h, sz, st20_rfc4175_444be10_to_444le10_simd,
             st20_rfc4175_444le10_to_444be10_simd, fl, bl);
       },
-      {MTL_SIMD_LEVEL_NONE, MTL_SIMD_LEVEL_MAX}, kTail444W, kTail444H, false);
+      {MTL_SIMD_LEVEL_NONE, MTL_SIMD_LEVEL_AVX512_VBMI2, MTL_SIMD_LEVEL_MAX}, kTail444W,
+      kTail444H, false);
 
   const size_t sz = static_cast<size_t>(kFullW) * kFullH * 15 / 4;
   check_planar16<st20_rfc4175_444_10_pg4_le, 1>(kFullW, kFullH, sz, 0x3FFu,
@@ -554,6 +556,40 @@ TEST(Cvt, rfc4175_444_10) {
       st20_rfc4175_444le10_to_444be10_simd, MTL_SIMD_LEVEL_NONE, MTL_SIMD_LEVEL_NONE);
 }
 
+/* The receive converters stream a large frame to memory when each plane is aligned to
+ * a cache line. Both paths must give the samples of the scalar code. */
+template <typename Pg, typename Conv>
+void check_444_large_frame(size_t bytes, Conv to_planar) {
+  constexpr int w = 7680, h = 2160;
+  constexpr size_t px = static_cast<size_t>(w) * h;
+  constexpr size_t align = 64 / sizeof(uint16_t);
+  std::vector<uint8_t> pg(bytes);
+  std::vector<uint16_t> ref(px * 3), buf(px * 3 + 2 * align);
+
+  fill_bytes(pg.data(), bytes);
+  ASSERT_EQ(to_planar(ptr<Pg>(pg), ref.data(), ref.data() + px, ref.data() + 2 * px, w, h,
+                      MTL_SIMD_LEVEL_NONE),
+            0);
+
+  size_t to_line = align - reinterpret_cast<uintptr_t>(buf.data()) / 2 % align;
+  for (size_t shift : {size_t{0}, size_t{1}}) {
+    SCOPED_TRACE(shift ? "unaligned planes" : "aligned planes");
+    uint16_t* got = buf.data() + to_line + shift;
+    std::fill(buf.begin(), buf.end(), 0);
+    ASSERT_EQ(
+        to_planar(ptr<Pg>(pg), got, got + px, got + 2 * px, w, h, MTL_SIMD_LEVEL_MAX), 0);
+    EXPECT_EQ(0, memcmp(got, ref.data(), ref.size() * sizeof(uint16_t)));
+  }
+}
+
+TEST(Cvt, rfc4175_444_large_frame) {
+  constexpr size_t px = 7680UL * 2160;
+  check_444_large_frame<st20_rfc4175_444_10_pg4_be>(
+      px * 15 / 4, st20_rfc4175_444be10_to_444p10le_simd);
+  check_444_large_frame<st20_rfc4175_444_12_pg2_be>(
+      px * 9 / 2, st20_rfc4175_444be12_to_444p12le_simd);
+}
+
 TEST(Cvt, rfc4175_444_12) {
   sweep_simd_rt(
       [](int w, int h, enum mtl_simd_level fl, enum mtl_simd_level bl) {
@@ -565,7 +601,8 @@ TEST(Cvt, rfc4175_444_12) {
             w, h, sz, st20_rfc4175_444be12_to_444le12_simd,
             st20_rfc4175_444le12_to_444be12_simd, fl, bl);
       },
-      {MTL_SIMD_LEVEL_NONE, MTL_SIMD_LEVEL_MAX}, kTailW, kTailH, false);
+      {MTL_SIMD_LEVEL_NONE, MTL_SIMD_LEVEL_AVX512_VBMI2, MTL_SIMD_LEVEL_MAX}, kTailW,
+      kTailH, false);
 
   const size_t sz = static_cast<size_t>(kFullW) * kFullH * 9 / 2;
   check_planar16<st20_rfc4175_444_12_pg2_le, 1>(kFullW, kFullH, sz, 0xFFFu,

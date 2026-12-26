@@ -30,6 +30,8 @@ void ut_sch_destroy_lcore_main(mtl_handle mt);
 /* The lcores its shm table counts as used, and its own lcore count. */
 int ut_sch_lcore_shm_used(mtl_handle mt);
 int ut_sch_lcore_cnt(mtl_handle mt);
+/* Takes an lcore for a NUMA node, as a session on a port of that node does. */
+int ut_sch_get_lcore_of_node(mtl_handle mt, int node);
 
 /* RTE_MAX_LCORE, the first lcore id mt_sch_lcore_valid() must reject. */
 unsigned int ut_sch_max_lcore(void);

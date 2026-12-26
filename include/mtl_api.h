@@ -647,8 +647,10 @@ struct mtl_init_params {
   enum mtl_log_level log_level;
   /**
    * Optional. The logical cores list can be used in the MTL, e.g. "28,29,30,31", in the
-   * syntax of the DPDK -l option, by CPU id. If not assigned, MTL uses the CPUs of the
-   * process affinity.
+   * syntax of the DPDK -l option, by CPU id. If not assigned, MTL uses the list in the
+   * environment variable MTL_LCORE_ARGUMENT, and without it the CPUs of the process
+   * affinity. No scheduler runs on the main lcore: main_lcore, or CPU 0 when that is 0,
+   * and with MTL_LCORE_ARGUMENT the lowest lcore of the list when main_lcore is 0.
    */
   char* lcores;
 

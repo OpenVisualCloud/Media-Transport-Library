@@ -1252,7 +1252,7 @@ class Application(ABC):
         while time.monotonic() < deadline:
             try:
                 res = host.connection.execute_command(
-                    "sudo lsof /dev/vfio/* 2>/dev/null | "
+                    "lsof /dev/vfio/* 2>/dev/null | "
                     "awk 'NR>1 && $1 != \"vfio-pci\" {print}' | wc -l",
                     shell=True,
                     timeout=5,

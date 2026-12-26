@@ -51,7 +51,7 @@
 #define MT_EAL_MAX_ARGS (19 + 2 * MTL_PORT_MAX + 2 * MTL_DMA_DEV_MAX)
 
 /**
- * Width of the "-l" corelist dev_eal_init() builds: main_lcore plus every lcore named
+ * Width of the "-l" corelist dev_eal_corelist() builds: main_lcore plus every lcore named
  * individually, at most 10 digits and a separator each, plus the NUL.
  */
 #define MT_EAL_LCORES_MAX_LEN ((RTE_MAX_LCORE + 1) * 11 + 1)
@@ -74,6 +74,8 @@
 
 int mt_dev_get_socket_id(const char* port);
 
+/** The lcore list of MTL_LCORE_ARGUMENT, or NULL when it is not in use. */
+const char* mt_dev_env_lcores(const struct mtl_init_params* p);
 int mt_dev_init(struct mtl_init_params* p, struct mt_kport_info* kport_info);
 int mt_dev_uinit(struct mtl_init_params* p);
 

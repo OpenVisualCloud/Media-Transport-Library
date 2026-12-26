@@ -10,6 +10,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstdlib>
 #include <thread>
 #include <vector>
 
@@ -72,5 +73,21 @@ TEST(MtSchLcoreTest, ConcurrentGetPutHandsEachLcoreToOneThread) {
   EXPECT_EQ(shared.load(), 0);
   EXPECT_EQ(ut_sch_lcore_shm_used(mt), 0);
   EXPECT_EQ(ut_sch_lcore_cnt(mt), 0);
+  ut_sch_destroy_lcore_main(mt);
+}
+
+/* kernel:lo has no NUMA node and counts as node 0, where the list can have no CPU. */
+TEST(MtSchLcoreTest, OnlyTheEnvironmentCorelistGivesAnLcoreOfAnotherNode) {
+  constexpr int kNodeWithNoLcore = 1000;
+  ASSERT_EQ(ut_sch_init(), 0);
+  mtl_handle mt = ut_sch_create_lcore_main(1);
+  ASSERT_NE(mt, nullptr);
+
+  unsetenv("MTL_LCORE_ARGUMENT");
+  EXPECT_LT(ut_sch_get_lcore_of_node(mt, kNodeWithNoLcore), 0);
+  setenv("MTL_LCORE_ARGUMENT", "1", 1);
+  EXPECT_EQ(ut_sch_get_lcore_of_node(mt, kNodeWithNoLcore), 0);
+
+  unsetenv("MTL_LCORE_ARGUMENT");
   ut_sch_destroy_lcore_main(mt);
 }

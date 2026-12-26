@@ -19,11 +19,11 @@ import logging
 import math
 import os
 import re
-import shlex
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
-from compliance.compliance_client import PcapComplianceClient
+from compliance.compliance_client import PcapComplianceClient, execute_with_password
+from mtl_engine.execute import sh
 
 logger = logging.getLogger(__name__)
 
@@ -47,20 +47,16 @@ FLOOD_PPS = 10_000
 class EbuServer:
     """test_config's ebu_server.
 
-    Its repr leaves out the password, so that a traceback cannot show it.  It is
-    false when test_config has no ebu_server.
+    It is false when test_config has no ebu_server.
     """
 
     ip: str
     user: str
-    password: str = field(repr=False)
 
     @classmethod
     def of(cls, config: dict | None) -> "EbuServer":
         config = config or {}
-        return cls(
-            config.get("ebu_ip", ""), config.get("user", ""), config.get("password", "")
-        )
+        return cls(config.get("ebu_ip", ""), config.get("user", ""))
 
     def __bool__(self) -> bool:
         return bool(self.ip)
@@ -152,21 +148,6 @@ print(json.dumps({
 """
 
 
-def sh(host, script: str, check: bool = True) -> str:
-    """Run *script* as root on *host* and return its output."""
-    res = host.connection.execute_command(
-        f"sudo -n bash -c {shlex.quote(script)}",
-        shell=True,
-        stderr_to_stdout=True,
-        expected_return_codes=None,
-    )
-    if check and res.return_code != 0:
-        raise RuntimeError(
-            f"{host.name}: rc {res.return_code} from {script[:200]!r}: {res.stdout}"
-        )
-    return res.stdout or ""
-
-
 def frame_packets(width: int, height: int) -> int:
     """The packets of a 4:2:2 10-bit frame, of 1320 bytes of pixels: 3928 at 1080p."""
     return math.ceil(width * height * 20 / 8 / 1320)
@@ -226,7 +207,11 @@ def captured(cap: dict, streams: list[str]) -> str:
 
 
 def list_report(
-    host, mtl_path: str, ebu: EbuServer, pcap: str, sdp: str | None = None
+    host,
+    mtl_path: str,
+    ebu: EbuServer,
+    pcap: str,
+    sdp: str | None = None,
 ) -> tuple[dict | None, str, str]:
     """Upload *pcap* of *host* to EBU LIST *ebu*.  Returns LIST's report of it, or
     None and why, and the capture's id on LIST, or "".  With *sdp*, LIST analyses it
@@ -235,23 +220,22 @@ def list_report(
 
     The capture stays on LIST, so that the report can link to it, as the captures of
     pcap_compliance.py do.  LIST's own cleanup deletes it after a few days.  The
-    client logs in first, so that a login that fails uploads nothing.  The password
-    goes over stdin, as mfd_connect logs every command line.  An empty report is
-    analysed twice more, as pcap_compliance.py does.
+    client logs in first, so that a login that fails uploads nothing.  An empty
+    report is analysed twice more, as pcap_compliance.py does.
     """
     try:
-        client = PcapComplianceClient(ebu.ip, ebu.user, ebu.password)
+        client = PcapComplianceClient(ebu.ip, ebu.user)
     except Exception as e:
         why = f"the login to LIST failed: {(str(e) or repr(e)).splitlines()[0]}"
         return None, why, ""
-    res = host.connection.execute_command(
-        f"sudo -n timeout 300 python3 {mtl_path}/tests/acceptance/compliance/"
-        f"upload_pcap.py --ip {ebu.ip} --user {ebu.user} --password-stdin "
+    res = execute_with_password(
+        host.connection,
+        f"timeout 300 python3 {mtl_path}/tests/acceptance/compliance/"
+        f"upload_pcap.py --ip {ebu.ip} --user {ebu.user} "
         f"--pcap {pcap}",
         shell=True,
         stderr_to_stdout=True,
         expected_return_codes=None,
-        input_data=f"{ebu.password}\n",
     )
     uuid = re.search(r">>>UUID: (\S+)", res.stdout or "")
     if not uuid:  # the last line of a traceback is its error
@@ -285,9 +269,17 @@ def tai_utc(host) -> int:
 
 class WireCapture:
     """The captures of a sender's multicast groups on *pf* of *host*, which sends
-    nothing, run on *cpus*, away from the sender's, in *run_dir*."""
+    nothing, run on *cpus*, away from the sender's, in *run_dir*.  They need
+    CAP_NET_ADMIN, CAP_NET_RAW and the PF's /dev/ptp."""
 
-    def __init__(self, host, pf: str, run_dir: str, cpus: str | None, label: str):
+    def __init__(
+        self,
+        host,
+        pf: str,
+        run_dir: str,
+        cpus: str | None,
+        label: str,
+    ):
         self.host, self.pf, self.run_dir, self.label = host, pf, run_dir, label
         self.pin = f"taskset -c {cpus} " if cpus else ""
         self.pcaps: dict[str, tuple[list[str], str]] = {}  # group → (streams, why)
@@ -300,8 +292,11 @@ class WireCapture:
         self.tai = None
         self.held_from = None  # the first phc2sys sample that must be locked
 
+    def _sh(self, script: str, check: bool = True) -> str:
+        return sh(self.host, script, check)
+
     def _samples(self) -> list[tuple[int, int]]:
-        log = sh(self.host, f"cat {self.run_dir}/phc2sys.log", check=False)
+        log = self._sh(f"cat {self.run_dir}/phc2sys.log", check=False)
         return [(int(o), int(state)) for o, state in RE_PHC.findall(log)]
 
     @staticmethod
@@ -313,17 +308,15 @@ class WireCapture:
         PF's clock.  Returns why the PF cannot capture, or ""."""
         # A new run dir, so that stop() never reads a phc2sys.pid of an earlier run.
         script = base64.b64encode(CAPTURE_SCRIPT.encode()).decode()
-        sh(
-            self.host,
+        self._sh(
             f"rm -rf {self.run_dir} && mkdir -m 0700 {self.run_dir} && "
             f"echo {script} | base64 -d > {self.run_dir}/capture.py",
         )
-        types = sh(self.host, f"tcpdump -J -i {self.pf}", check=False)
+        types = self._sh(f"tcpdump -J -i {self.pf}", check=False)
         if "adapter_unsynced" not in types:  # else tcpdump falls back to the host's
             return f"{self.pf} gives no hardware time stamps (tcpdump -J)"
         self.tai = tai_utc(self.host)
-        sh(
-            self.host,
+        self._sh(
             f"{{ {self.pin}timeout {seconds} phc2sys -s CLOCK_REALTIME -c {self.pf} "
             f"-O {self.tai} -S 0.001 -m > {self.run_dir}/phc2sys.log 2>&1 & "
             f"echo $! > {self.run_dir}/phc2sys.pid; }}",
@@ -350,8 +343,7 @@ class WireCapture:
         The port counts every multicast packet that reaches it (rx_multicast.nic),
         before the filter that drops those of a group it did not join.
         """
-        out = sh(
-            self.host,
+        out = self._sh(
             f"c() {{ ethtool -S {self.pf} | awk '/rx_multicast.nic:/ {{print $2}}'; }}; "
             "echo $(c); sleep 1; echo $(c)",
             check=False,
@@ -390,8 +382,7 @@ class WireCapture:
         count = math.ceil(len(streams) * pps * (CAPTURE_S + 4 / fps))
         before = len(self._samples())
         try:
-            lines = sh(
-                self.host,
+            lines = self._sh(
                 f"{self.pin}python3 -I {self.run_dir}/capture.py {self.pf} {address} "
                 f'{count} {pcap}.raw {pcap}; echo "exit $?"; rm -f {pcap}.raw',
                 check=False,
@@ -436,7 +427,7 @@ class WireCapture:
         """Stop phc2sys, and note whether it held the clock through the captures."""
         window = self._samples()[self.held_from :]
         held = self._held(window)
-        sh(self.host, f"kill $(cat {self.run_dir}/phc2sys.pid)", check=False)
+        self._sh(f"kill $(cat {self.run_dir}/phc2sys.pid)", check=False)
         if self.held_from is None:
             return
         if not window:
@@ -470,7 +461,11 @@ class WireCapture:
                     try:
                         pcap = self._pcap(address)
                         report, why, pcap_id = list_report(
-                            self.host, mtl_path, ebu, pcap, self.sdps.get(address)
+                            self.host,
+                            mtl_path,
+                            ebu,
+                            pcap,
+                            self.sdps.get(address),
                         )
                         if why.startswith(("the upload failed", "the login to LIST")):
                             down = why
@@ -486,7 +481,7 @@ class WireCapture:
                 why = why or "LIST found no video stream there"
                 verdicts.update({s: got.get(s) or {"why": why} for s in streams})
         finally:
-            sh(self.host, f"rm -rf {self.run_dir}", check=False)
+            self._sh(f"rm -rf {self.run_dir}", check=False)
         return verdicts
 
 

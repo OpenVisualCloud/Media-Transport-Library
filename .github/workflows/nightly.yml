@@ -1,9 +1,9 @@
 name: nightly
 
 # Every nightly test of MTL in one workflow: one build of the cached artifacts,
-# then gtest and pytest on each NIC of the fleet, the long fuzz run, the unit
-# suite and the Clang Static Analyzer of main, then the combined report. Each
-# job waits for the jobs it depends on through needs; no job polls for another
+# then gtest and pytest on each NIC of the fleet, the performance sweeps, the long
+# fuzz run, the unit suite and the Clang Static Analyzer of main, then the combined
+# report. Each job waits for the jobs it depends on through needs; no job polls for another
 # workflow.
 #
 # A dispatch starts the nightly of main, since a cron run starts hours late. Only
@@ -11,7 +11,7 @@ name: nightly
 
 run-name: >-
   ${{ (inputs.branch == '' && inputs.gtest && inputs.pytest && inputs.fuzz &&
-  inputs.unit && inputs.code_scan && inputs.gtest_filter == '' &&
+  inputs.performance && inputs.unit && inputs.code_scan && inputs.gtest_filter == '' &&
   inputs.pytest_dir == '' && inputs.pytest_filter == '') &&
   format('nightly {0}', github.ref_name) ||
   format('nightly {0} (custom inputs)', inputs.branch || github.ref_name) }}
@@ -43,6 +43,10 @@ on:
         description: 'pytest -k expression for each directory (empty = all nightly tests)'
         required: false
         type: string
+      performance:
+        description: 'Run the performance sweeps on the perf rig (never with a gtest or pytest filter)'
+        type: boolean
+        default: true
       fuzz:
         description: 'Run each fuzz target for 600 seconds'
         type: boolean
@@ -60,16 +64,15 @@ permissions:
   contents: read
 
 jobs:
-  # ── One build of the artifacts that the gtest and pytest legs restore ──
+  # ── One build of the artifacts that the gtest, pytest and performance jobs restore ──
   build:
-    if: ${{ inputs.gtest || inputs.pytest || (inputs.code_scan && inputs.branch == '') }}
+    if: ${{ inputs.gtest || inputs.pytest || inputs.performance || (inputs.code_scan && inputs.branch == '') }}
     runs-on: dpdk
     timeout-minutes: 60
     outputs:
       mtl_commit: ${{ steps.build.outputs.mtl_commit }}
       mtl_hash: ${{ steps.build.outputs.mtl_hash }}
       jpegxs_hash: ${{ steps.build.outputs.jpegxs_hash }}
-      ice_hash: ${{ steps.build.outputs.ice_hash }}
       ffmpeg_hash: ${{ steps.build.outputs.ffmpeg_hash }}
       gstreamer_hash: ${{ steps.build.outputs.gstreamer_hash }}
       plugins_hash: ${{ steps.build.outputs.plugins_hash }}
@@ -83,7 +86,7 @@ jobs:
       # The branch is resolved to a commit here, once. The test jobs check out
       # that commit, never the branch again.
       - name: Checkout MTL
-        uses: OpenVisualCloud/Media-Transport-Library/.github/actions/checkout-clean@afc7aa1d43a5cecd26c382685ef89814147c3ef3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.branch }}
           fetch-depth: ${{ inputs.branch && '0' || '1' }}
@@ -110,24 +113,22 @@ jobs:
         id: build
         uses: ./.github/actions/build-artifacts
 
-  # ── gtest on each NIC ──
+  # ── gtest on each NIC and each setup ──
   run-gtest:
     needs: build
     if: ${{ inputs.gtest }}
     concurrency:
-      group: gtest-${{ github.workflow }}-${{ github.ref }}-${{ matrix.nic }}
+      group: gtest-${{ github.workflow }}-${{ github.ref }}-${{ matrix.nic }}-${{ matrix.setup }}
       cancel-in-progress: true
     strategy:
       matrix:
-        nic:
-          - e810
-          - e830
-          - e835
-        # The PF setup phase of a card: the tag runs on the same runner after
-        # the VF cases, until it has runners of its own.
+        # pf: only a card with PF cases (pf_features in harness/cards.hpp). Each
+        # leg is also in EXPECTED_GTEST_SHARDS.
         include:
-          - nic: e830
-            pf_nic: e830_pf
+          - {nic: e810, setup: vf}
+          - {nic: e830, setup: vf}
+          - {nic: e830, setup: pf}
+          - {nic: e835, setup: vf}
       fail-fast: false
     runs-on: ${{ matrix.nic }}
     timeout-minutes: 300
@@ -138,7 +139,7 @@ jobs:
           egress-policy: audit
 
       - name: 'preparation: Checkout MTL'
-        uses: OpenVisualCloud/Media-Transport-Library/.github/actions/checkout-clean@afc7aa1d43a5cecd26c382685ef89814147c3ef3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.build.outputs.mtl_commit }}
           fetch-depth: ${{ inputs.branch && '0' || '1' }}
@@ -168,20 +169,10 @@ jobs:
           build_outputs: ${{ toJSON(needs.build.outputs) }}
 
       - name: 'execution: Run the nightly gtest'
-        id: gtest
         uses: ./.github/actions/run-gtest
         with:
           nic: ${{ matrix.nic }}
-          nightly: 'true'
-          gtest_filter: ${{ inputs.gtest_filter }}
-          build_sha256: ${{ needs.build.outputs.mtl_build_sha256 }}
-
-      # Also after a failed case of the VF phase: each phase has its own report.
-      - name: 'execution: Run the nightly gtest on the PFs'
-        if: ${{ !cancelled() && matrix.pf_nic && steps.gtest.outcome != 'skipped' }}
-        uses: ./.github/actions/run-gtest
-        with:
-          nic: ${{ matrix.pf_nic }}
+          setup: ${{ matrix.setup }}
           nightly: 'true'
           gtest_filter: ${{ inputs.gtest_filter }}
           build_sha256: ${{ needs.build.outputs.mtl_build_sha256 }}
@@ -208,8 +199,15 @@ jobs:
           {"dir": "st20p", "shard": 3, "shards": 4},
           {"dir": "st20p", "shard": 4, "shards": 4},
           {"dir": "st22p"}, {"dir": "st30p"}, {"dir": "xdp"}]') }}
+        # kernel_socket: all but one of its cases use kernel:lo, and that one needs any card.
+        exclude:
+          - {nic: e830, suite: {dir: kernel_socket}}
+          - {nic: e835, suite: {dir: kernel_socket}}
+          # xdp: the account needs CAP_BPF, which only the runner with that label gives.
+          - {nic: e830, suite: {dir: xdp}}
+          - {nic: e835, suite: {dir: xdp}}
       fail-fast: false
-    runs-on: ${{ matrix.nic }}
+    runs-on: ${{ matrix.suite.dir == 'xdp' && 'xdp' || matrix.nic }}
     timeout-minutes: 720
     env:
       # Names the artifacts: <dir>, or <dir>-<shard>, which the report parser
@@ -222,7 +220,7 @@ jobs:
           egress-policy: audit
 
       - name: 'preparation: Checkout MTL'
-        uses: OpenVisualCloud/Media-Transport-Library/.github/actions/checkout-clean@afc7aa1d43a5cecd26c382685ef89814147c3ef3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.build.outputs.mtl_commit }}
           fetch-depth: ${{ inputs.branch && '0' || '1' }}
@@ -248,12 +246,15 @@ jobs:
         timeout-minutes: 10
         uses: ./.github/actions/validate-host
         with:
+          variables: MTL_LCORE_ARGUMENT EBU_IP EBU_USER EBU_PASSWORD
           build_outputs: ${{ toJSON(needs.build.outputs) }}
 
       - name: 'preparation: Set up the acceptance suite'
         uses: ./.github/actions/pytest-setup
         with:
           nic: ${{ matrix.nic }}
+          # Without disk space, media or the analyser each case of the leg fails.
+          smoke: 'true'
 
       - name: 'execution: Run the nightly tests of ${{ env.SUITE }}'
         env:
@@ -269,6 +270,61 @@ jobs:
           report_name: nightly-test-report-${{ matrix.nic }}-${{ env.SUITE }}
           report_path: ./tests/acceptance/report.html
           status_name: system-info-${{ matrix.nic }}-${{ env.SUITE }}
+
+  # ── The performance sweeps on the perf rig ──
+  # No job needs this one, so the combined report neither waits for it nor shows it:
+  # the report is the artifact perf-test-report-<runner>-<attempt>.
+  run-performance:
+    needs: build
+    if: >-
+      ${{ inputs.performance && inputs.gtest_filter == '' && inputs.pytest_dir == '' &&
+      inputs.pytest_filter == '' }}
+    runs-on: [self-hosted, perf, sut]
+    timeout-minutes: 720
+    permissions:
+      contents: read
+      actions: read # the session history of earlier runs
+    steps:
+      - name: 'preparation: Harden Runner'
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: 'preparation: Checkout MTL'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.build.outputs.mtl_commit }}
+          fetch-depth: ${{ inputs.branch && '0' || '1' }}
+
+      - name: 'preparation: Install Task'
+        if: inputs.branch != ''
+        uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3.0.0
+        with:
+          repo-token: ${{ github.token }}
+
+      # Twice: the branch's own overlay-tests may be older than the workflow
+      # commit's. The first run checks out the workflow commit's copy, the
+      # second runs it.
+      - name: 'preparation: Overlay CI and tests from the workflow commit'
+        if: inputs.branch != ''
+        env:
+          MTL_SOURCE: ${{ inputs.branch }}
+          TEST_SHA: ${{ github.sha }}
+          TEST_REF: ${{ github.ref_name }}
+        run: task ci:workflow -- overlay-tests && task ci:workflow -- overlay-tests
+
+      - name: 'preparation: Validate host and download artifacts'
+        timeout-minutes: 10
+        uses: ./.github/actions/validate-host
+        with:
+          variables: MTL_LCORE_ARGUMENT SHADOW_IP SHADOW_USER EBU_IP EBU_USER EBU_PASSWORD
+          build_outputs: ${{ toJSON(needs.build.outputs) }}
+
+      - name: 'execution: Run the performance tests'
+        uses: ./.github/actions/run-performance
+        with:
+          branch: ${{ inputs.branch || github.ref_name }}
+          mtl_commit: ${{ needs.build.outputs.mtl_commit }}
 
   aggregate-python-reports:
     needs: run-pytest
@@ -470,7 +526,7 @@ jobs:
           BASELINE_GTEST_RUN_NUMBER: ${{ steps.baseline-gtest-metadata.outputs.run_number }}
           BASELINE_GTEST_BRANCH: ${{ steps.baseline-gtest-metadata.outputs.branch }}
           BASELINE_GTEST_RUN_URL: ${{ steps.baseline-gtest-metadata.outputs.run_url }}
-          EXPECTED_GTEST_SHARDS: e810,e830,e830_pf,e835
+          EXPECTED_GTEST_SHARDS: e810-vf,e830-vf,e830-pf,e835-vf
           UNIT_EXPECTED: ${{ inputs.unit }}
         run: task ci:report -- combine-all
 
@@ -578,7 +634,7 @@ jobs:
         with:
           egress-policy: audit
 
-      - uses: OpenVisualCloud/Media-Transport-Library/.github/actions/checkout-clean@afc7aa1d43a5cecd26c382685ef89814147c3ef3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.branch }}
           fetch-depth: ${{ inputs.branch && '0' || '1' }}
@@ -596,6 +652,9 @@ jobs:
           TEST_SHA: ${{ github.sha }}
           TEST_REF: ${{ github.ref_name }}
         run: task ci:workflow -- overlay-tests
+
+      - name: Mask the password of the account
+        run: task ci:check-env
 
       # No apt on a fleet runner: its host layer owns the packages.
       - name: Install DPDK and run unit tests on Xeon

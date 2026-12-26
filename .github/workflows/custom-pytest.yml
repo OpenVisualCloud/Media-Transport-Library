@@ -24,11 +24,6 @@ on:
         required: true
         type: string
         default: tests
-      shadow_host:
-        description: 'Path to shadow host credentials file (IP/USER) on the runner. Empty uses the runner default.'
-        required: false
-        type: string
-        default: ''
       enable_shadow_host:
         description: 'Enable shadow host sync'
         required: false
@@ -50,7 +45,6 @@ jobs:
       mtl_commit: ${{ steps.build.outputs.mtl_commit }}
       mtl_hash: ${{ steps.build.outputs.mtl_hash }}
       jpegxs_hash: ${{ steps.build.outputs.jpegxs_hash }}
-      ice_hash: ${{ steps.build.outputs.ice_hash }}
       ffmpeg_hash: ${{ steps.build.outputs.ffmpeg_hash }}
       gstreamer_hash: ${{ steps.build.outputs.gstreamer_hash }}
       plugins_hash: ${{ steps.build.outputs.plugins_hash }}
@@ -64,7 +58,7 @@ jobs:
       # The branch is resolved to a commit here, once. The test job checks out
       # that commit, never the branch again.
       - name: Checkout MTL
-        uses: OpenVisualCloud/Media-Transport-Library/.github/actions/checkout-clean@afc7aa1d43a5cecd26c382685ef89814147c3ef3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.branch }}
           fetch-depth: ${{ inputs.branch && '0' || '1' }}
@@ -103,7 +97,7 @@ jobs:
       - name: Set current date
         run: echo "CURRENT_DATE=$(date '+%y%m%d-%H%M%S')" >> "$GITHUB_ENV"
       - name: Checkout MTL
-        uses: OpenVisualCloud/Media-Transport-Library/.github/actions/checkout-clean@afc7aa1d43a5cecd26c382685ef89814147c3ef3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: "${{ needs.build.outputs.mtl_commit }}"
           fetch-depth: ${{ inputs.branch && '0' || '1' }}
@@ -126,8 +120,13 @@ jobs:
         timeout-minutes: 10
         uses: ./.github/actions/validate-host
         with:
-          shadow_host: ${{ inputs.enable_shadow_host && (inputs.shadow_host || '/etc/mtl-ci/shadow-host') || '' }}
+          variables: >-
+            MTL_LCORE_ARGUMENT EBU_IP EBU_USER EBU_PASSWORD
+            ${{ inputs.enable_shadow_host && 'SHADOW_IP SHADOW_USER' || '' }}
           build_outputs: ${{ toJSON(needs.build.outputs) }}
+      - name: Prepare the shadow host
+        if: inputs.enable_shadow_host
+        run: task ci:sync-shadow-host
       - name: Set up the acceptance suite
         uses: ./.github/actions/pytest-setup
         with:

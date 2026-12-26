@@ -39,7 +39,7 @@ A cold setup takes 7 to 10 minutes. Do not stop the first run. At the end, the s
 | `--base-only`, `--pytest-only` | Runs only one phase. `--check-only` probes the pytest phase and changes nothing (exit 2 when a stage must install) |
 | `--pf-bdf=BDF`, `--nfs-source=HOST:/EXPORT`, `--nfs-persist` | The PF of the test (a comma-separated list gives candidates), the NFS export of the media, and an `/etc/fstab` entry for it |
 | `--ffmpeg`, `--no-ffmpeg`, `--gstreamer`, `--no-gstreamer` | Builds a plugin or not. FFmpeg is on by default, GStreamer is off |
-| `--ebu-ip=IP`, `--ebu-user=USER`, `--capture-pci-device=BDF` | The EBU LIST server, and the second PF for the capture. Put the password in `EBU_PASSWORD`, not on the command-line |
+| `--ebu-ip=IP`, `--ebu-user=USER`, `--capture-pci-device=BDF` | The EBU LIST server, and the second PF for the capture. The run reads the password from `EBU_PASSWORD` |
 | `--nr-hugepages=N`, `--build-mode=MODE`, `--test-time=N`, `--yes` | The 2 MB hugepages (default 2048), `release`, `debug` or `debugonly`, `test_time` (default 30), and no last confirmation. `-h` lists all flags |
 
 ## Manual setup
@@ -63,34 +63,35 @@ The setup makes `configs/test_config.yaml` and `configs/topology_config.yaml`. E
 ### test_config.yaml
 
 ```yaml
-session_id: 0                 # Required, 0-255. Selects 192.168.<id>.x and 239.1.<id>.x. The redundant port uses 192.168.<id+1>.x
 mtl_path: /path/to/Media-Transport-Library   # Holds .local_install/ and script/mtl_nicctl.sh
 media_path: /mnt/media        # The media directory (default /mnt/media)
 test_time: 30                 # Seconds of traffic for each case (default 30). Some cases use more
 interface_type: VF            # VF (default), PF, KERNEL (kernel-socket backend), or <n>VFxPF (n VFs on each PF)
 delay_between_tests: 3        # The maximum wait in seconds for VFIO to become idle. 0 disables the wait
 ramdisk:
-  media: {mountpoint: /mnt/ramdisk/media, size_gib: 32}   # media_file copies each source file to this RAM disk
-  pcap_dir: /home/pcap_files  # The pcap RAM disk. prepare_ramdisk mounts it when capture_cfg.enable is true
-  tmpfs_size_gib: 768
+  media: {mountpoint: /dev/shm/mtl/media, size_gib: 32}   # media_file copies each source file to this RAM disk
+  pcap_dir: /dev/shm/mtl/pcap # The pcap RAM disk. prepare_ramdisk makes it when capture_cfg.enable is true
+  tmpfs_size_gib: 8
 capture_cfg:
   enable: false               # false turns off the capture and the compliance check. Absent or true: on
-  pcap_dir: /tmp              # The directory of the pcap files
+  pcap_dir: /dev/shm/mtl/pcap # The directory of the pcap files
   # capture_time: 5           # Seconds of capture. Default: the packets of 4 frames
   # frames_number: 4          # Frames to capture. The fixture changes it to a packet count
   # sniff_interface: enp24s0f0      # The capture NIC by OS name. First priority
   # sniff_interface_index: 1        # The capture NIC by index into network_interfaces
-  # sniff_pci_device: 8086:12d2     # The capture NIC by vendor:device ID. Last priority
+  # sniff_pci_device: 0000:18:00.1  # The capture NIC by PCI address or vendor:device ID. Last priority
   # phc_sync: true            # Disciplines the capture PHC to TAI (phc2sys). false when MTL paces from the PHC (enable_ptp)
   # silent: true              # Runs netsniff-ng without its packet output
-ebu_server: {ebu_ip: <ebu-list-address>, user: <user>, password: <password>, proxy: false}   # The EBU LIST server
+ebu_server: {ebu_ip: <ebu-list-address>, user: <user>, proxy: false}   # The EBU LIST server. The run reads the password from EBU_PASSWORD
 ```
 
+- The addresses come from the environment: `MTL_TEST_IP_RANGE` (default `192.168.0.0/25`) and `MTL_TEST_MCAST_RANGE` (default `239.1.0.0/25`). Two runs on one network need different ranges.
 - When `mtl_path` is absent, the suite uses `mtl_path` of the host in the topology, else the MTL tree that holds `conftest.py`.
 - With `capture_cfg.enable: false`, `pcap_capture` gives `NO_COMPLIANCE`: no capture and no EBU LIST upload. The test runs, and its other oracles give the result.
 - With the capture on, a test that uses `pcap_capture` fails when `ebu_server` is missing.
 - `compliance` does not change the run. `gen_config.py` writes `true` when it has an EBU LIST server and a capture NIC, and the setup scripts show the value.
-- The code does not read `build`, `ramdisk.pcap.mountpoint` or `ramdisk.pcap.size_gib`.
+- A RAM disk is a directory under `/dev/shm`, which the suite makes and removes. `gen_config.py` uses `/dev/shm/mtl-<username>`. The suite stops when `/dev/shm` or the available memory is smaller than the configured size.
+- The code does not read `build`.
 - The fixture names the pcap file after the test. It does not read the old keys `capture_cfg.test_name` and `capture_cfg.interface`. Install `netsniff-ng` on the capture host.
 
 ### topology_config.yaml
@@ -103,10 +104,9 @@ hosts:
     instantiate: true
     role: sut                 # sut, or client for the other host of a dual-host run
     network_interfaces:       # In order: 0 = TX (primary), 1 = RX (redundant), then other ports
-      - pci_device: 8086:1592 # vendor:device, not a PCI address
-        interface_index: 0    # The index among the ports of the host with this pci_device
-      - pci_device: 8086:1592
-        interface_index: 1
+      - pci_address: '0000:18:00.0'
+      - pci_device: 8086:1592 # Or vendor:device, with
+        interface_index: 1    # the index among the ports of the host with this pci_device
     connections:
       - ip_address: 127.0.0.1 # 127.0.0.1 for the local host
         connection_type: SSHConnection
@@ -121,18 +121,18 @@ hosts:
 
 To prepare the file by hand:
 
-1. Find the vendor:device ID of the NIC: `lspci -nn | grep Ethernet`. Use the ID in the last brackets, for example `[8086:1592]`.
+1. Find the PCI address of each NIC port: `lspci -D | grep Ethernet`.
 2. Make sure that the SSH key exists. To make a key, use `ssh-keygen -t rsa -b 4096`.
 3. Put the public key in `/root/.ssh/authorized_keys` of each host.
 4. Make sure that `<mtl_path>/.local_install/mtl/bin` and the media directory exist.
 
 ### gen_config.py
 
-`configs/gen_config.py` writes the two files into the current directory. It takes PCI addresses (BDFs) and changes each one to its vendor:device ID. For a dual-host run, give one value for each host: the last host is the `sut`, and each other host is a `client`.
+`configs/gen_config.py` writes the two files into the current directory. It takes the PCI addresses (BDFs) of the ports. For a dual-host run, give one value for each host: the last host is the `sut`, and each other host is a `client`.
 
 ```bash
 cd tests/acceptance/configs
-../venv/bin/python3 gen_config.py --session_id 0 \
+../venv/bin/python3 gen_config.py \
     --mtl_path /path/to/Media-Transport-Library \
     --pci_device 0000:18:00.0 \
     --ip_address 127.0.0.1 --username root \
@@ -141,10 +141,10 @@ cd tests/acceptance/configs
 
 | Argument | What it does |
 | --- | --- |
-| `--session_id`, `--mtl_path`, `--ip_address`, `--username` | Required. One `--mtl_path`, `--ip_address` and `--username` for each host |
+| `--mtl_path`, `--ip_address`, `--username` | Required. One `--mtl_path`, `--ip_address` and `--username` for each host |
 | `--pci_device` | Required. The PCI addresses of the NIC ports, one comma-separated list for each host. Without `--capture_pci_device`, the second address is the capture NIC |
 | `--password`, `--key_path` | The SSH password or the key, one for each host. Give one of them |
-| `--ebu_ip`, `--ebu_user` | The EBU LIST server. The password comes from `--ebu_password` or from `EBU_PASSWORD`, which keeps it out of the process list |
+| `--ebu_ip`, `--ebu_user` | The EBU LIST server and its account. The run reads the password from `EBU_PASSWORD` |
 | `--test_time`, `--media_path` | Default 60 and `/mnt/media` |
 | `--no_capture` | Writes `capture_cfg.enable: false`, so the second port is free for the ST 2022-7 tests |
 | `--interface_type` | `VF` (the default, SR-IOV cards), `PF` (cards without SR-IOV, for example a two-port i225 or i226), or `KERNEL` (the only backend that a single-port card can serve) |
@@ -177,11 +177,12 @@ cd tests/acceptance
 It prints the MD5 sum of each file and compresses the file to a `.tgz` file. To make MP4 files too, remove the comment marks of these lines in the script. It needs an FFmpeg with `--enable-libfreetype`, `--enable-libharfbuzz` and `--enable-libfontconfig`.
 `No such filter: 'drawtext'` means that the FFmpeg is too minimal (`sudo apt install ffmpeg`).
 
-The ST 2110-40 GStreamer suites keep their inputs and outputs on `ramdisk.media.mountpoint`. Mount and size that RAM disk, else the files go to `/tmp`.
+The ST 2110-40 GStreamer suites keep their inputs and outputs on `ramdisk.media.mountpoint`. Without it, the files go to `/tmp`.
 
 ## Run the tests
 
-Run pytest from `tests/acceptance/`, as root, with the interpreter of the virtual environment. The configuration paths, `pytest.ini`, `pytest.log` and `logs/` are relative to that directory. `sudo python3` uses the system interpreter, which does not have pytest or the `pytest-mfd-config` plugin that registers `--topology_config` and `--test_config`.
+Run pytest from `tests/acceptance/`, as root or as an account with [the permissions of the tests](ci_runner_setup.md#the-account-that-runs-the-tests), with the interpreter of the virtual environment.
+The configuration paths, `pytest.ini`, `pytest.log` and `logs/` are relative to that directory. `sudo python3` uses the system interpreter, which does not have pytest or the `pytest-mfd-config` plugin that registers `--topology_config` and `--test_config`.
 
 ### Select tests
 
@@ -198,7 +199,7 @@ $PY "tests/single/st20p/test_fps.py::test_st20p_fps[|fps = p60|-Penguin_1080p-|a
 $PY tests/single/st20p/ -m nightly --shard 2/4 --collect-only -q   # list one shard, run nothing
 ```
 
-Put quotes around a test ID that holds `[`, `]` or `|`. `--collect-only -q` shows the exact test IDs. Select the tests of the engine (`mtl_engine/tests/`) by path.
+Put quotes around a test ID that holds `[`, `]` or `|`. `--collect-only -q` shows the exact test IDs.
 
 ### Markers
 
@@ -212,7 +213,6 @@ Put quotes around a test ID that holds `[`, `]` or `|`. `--collect-only -q` show
 | `dual` | The dual-host suite |
 | `performance` | A capacity sweep |
 | `base_performance` | The baseline subset (1080p 59fps). pytest adds it at collection to each test ID that holds `1080p` and `59fps` |
-| `perf_compare` | Two builds side by side ([perf_compare.md](perf_compare.md)). pytest deselects it when `--perf_compare_slots` is not set |
 | `ptp` | The test uses the internal PTP of MTL. `phc2sys` is off |
 | `tx_side` | The test checks a TX-side property (pacing, packing, transport format, cadence on the wire). The compliance verdict has a meaning |
 | `rx_side` | The test checks only an RX-side property (RSS queue distribution, RX timing parser). Do not use the compliance verdict |
@@ -225,7 +225,7 @@ Put quotes around a test ID that holds `[`, `]` or `|`. `--collect-only -q` show
 | `refactored` | The test uses the `Application` adapters |
 | `verified` | The test is validated and expected to pass in CI: [Verified tests](../tests/acceptance.md#verified-tests) |
 
-The two performance markers select no test of `tests/single/`. Select the `tests/single/performance/` modules by path.
+The two performance markers select no test of `tests/single/`.
 
 ### Options
 
@@ -238,17 +238,14 @@ The two performance markers select no test of `tests/single/`. Select the `tests
 | `--num_sessions N`, `--sch_quota N` | Performance sweeps: a fixed session count in place of the search, and the session quota of a scheduler |
 | `--sut_app_args='ARGS'` | Performance sweeps: extra RxTxApp arguments for the measured application |
 | `--perf_compliance` | Performance sweeps: after each sweep without redundancy, EBU LIST judges the streams that TX sends at the maximum. In an RX sweep, that TX is the companion. Needs `ebu_server` |
-| `--perf_compare_*` | perf-compare: [perf_compare.md](perf_compare.md) |
+| `--compare_builds`, `--compare_names`, `--compare_rounds` | The performance cases compare two builds: [perf_compare.md](perf_compare.md) |
 
 `conftest.py` registers `--time`, `--media`, `--build` and `--nic`, but no code reads them. The runtime comes from `test_time` in `test_config.yaml` (default 30). Set the paths in `test_config.yaml` and the ports in `topology_config.yaml`.
 
 ### CPU isolation
 
-A test that is sensitive to CPU stalls runs RxTxApp in an exclusive CPU partition (`cpu_isolation="require"`). The `rx_timing/video/` tests, `st20p/test_pacing_way.py` and the dual-host performance sweep do this. The adapter runs `sudo -n timeout ... tests/tools/isolate/isolate.sh -- setpriv ...`, with the first interface as port P. The test fails when the host cannot give a partition.
-
-1. Make sure that the host meets the requirements of [isolate.sh](test_tools.md#cpu-isolation-isolatesh).
-2. Give the test account passwordless `sudo -n`.
-3. Give the interfaces of such a test as PCI addresses.
+The `rx_timing/video/` tests, and the TSC cases of `st20p/test_pacing_way.py` with a capture, are sensitive to CPU stalls.
+Isolate CPUs with the boot parameters `isolcpus=` and `nohz_full=`, and name them in `MTL_LCORE_ARGUMENT` of the test account. The suite and CI do not check this.
 
 ### Output
 
@@ -270,8 +267,6 @@ $PY -m smoke --template=html/index.html --report=report.html                    
 
 The performance report shows the sweep results, the platform configuration, the throughput and the CPU cores of each test. `--branch`, `--commit`, `--run-id`, `--run-url` and the `--history-*` options add the data of a CI run.
 
-> **Note:** The `test_config` fixture holds the EBU LIST password, and a long traceback prints the arguments of each function. Use `--tb=short` when you publish the log of a run with an `ebu_server` password. The CI performance runs do this when they ask for compliance.
-
 ## Integrity checks by hand
 
 Run the scripts from `tests/acceptance/common/integrity/`:
@@ -290,18 +285,6 @@ python video_integrity.py stream <source_file> <segment_prefix> <resolution> <fo
 | `--min_frames` | File mode | Audio 0, video 1 | Audio: fail a capture with fewer frames than a healthy run of that length (0 sets no limit). Video: the whole frames of a complete recording |
 | `--segment_duration`, `--workers` | Stream mode | 3, 5 | Seconds for each segment. Worker processes (video only) |
 
-## FFmpeg handler running guide
-
-The [FFmpeg handler](../tests/acceptance.md#ffmpeg-handler) needs `mcm.Engine` of the MCM test framework, which is not in this tree. To run a command with it:
-
-1. Make the input and the output: two `FFmpegIO` objects, or objects of child classes, for example `FFmpegMtlSt20pRx`.
-2. Make an `FFmpeg` object with the input and the output. As necessary, set `prefix_variables`, `ffmpeg_path` and `yes_overwrite`.
-3. Make an `FFmpegExecutor` with the host and the `FFmpeg` object, and optionally `log_path`.
-4. Call `start()`.
-5. Call `stop(wait)`.
-
-To run the assertion tests of the handler, go to the Engine folder of the test framework. Then run each test as a module: `python -m ffmpeg_handler.<module_name>`. For example, `python -m ffmpeg_handler.test_ffmpeg` runs `./ffmpeg_handler/test_ffmpeg.py`. This tree has no such test module.
-
 ## Troubleshooting
 
 Start with `./.github/scripts/acceptance_setup.sh status`. It checks the kernel, the hugepages, the governor, the ICE driver, the NIC PFs, the `.local_install` build, the NFS, the virtual environment and the configuration files in one read-only pass. It usually names the broken stage. Run `setup --base-only` or `setup --pytest-only` again to repair it.
@@ -316,7 +299,8 @@ Start with `./.github/scripts/acceptance_setup.sh status`. It checks the kernel,
 | `mount: bad option ... helper program` | `nfs-common` is not installed. Run the setup again |
 | `no element "mtl_st20p_tx"` | The GStreamer plugin is not in `.local_install`. Run the setup again with `--gstreamer` |
 | `RemoteProcessInvalidState: Process is finished` (FFmpeg) | The FFmpeg of `.local_install` is missing. Run the setup again with `--ffmpeg` |
-| `Incorrect format ... PCIDevice`, `sniff_pci_device ... not found` | A PCI address (BDF) is in a field that needs `vendor:device` |
+| `Incorrect format ... PCIDevice` | A PCI address (BDF) is in `pci_device`. Use `pci_address`, with no `interface_index` |
+| `sniff_pci_device ... not found` | No entry of `network_interfaces` is this port |
 | `SSHConnection.__init__() missing ... 'password'` | Add `password: ''` to the topology connection |
 | `TypeError: 'ExtraInfoModel' object is not subscriptable` | Remove `extra_info.custom_interface` from the topology |
 | `Permission denied (publickey)` for `root@127.0.0.1` | The public key is not in `/root/.ssh/authorized_keys` |

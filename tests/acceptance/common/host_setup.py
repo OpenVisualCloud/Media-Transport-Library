@@ -86,7 +86,7 @@ def check_cpu_isolation(host) -> None:
 
 
 def ensure_pf_up(host, pf_pci: str) -> None:
-    """Bring the PF interface UP if it is not already.
+    """Bring the PF interface UP if it is not already, or raise.
 
     VFs rely on the PF admin queue being functional.  If the PF was never
     brought UP (e.g. fresh boot), the VF probe fails with ENODEV (-19).
@@ -100,16 +100,22 @@ def ensure_pf_up(host, pf_pci: str) -> None:
         if not pf_if or pf_if == "*":
             return  # PF has no kernel interface (bound to vfio-pci itself)
         state_result = host.connection.execute_command(
-            f"cat /sys/class/net/{pf_if}/operstate 2>/dev/null",
+            f"cat /sys/class/net/{pf_if}/flags 2>/dev/null",
             shell=True,
         )
-        state = (state_result.stdout or "").strip()
-        if state != "up":
-            host.connection.execute_command(f"sudo ip link set {pf_if} up", shell=True)
-            time.sleep(2)
-            logger.info(
-                f"Host {host.name}: brought PF {pf_if} ({pf_pci}) UP"
-                f" (was '{state}')"
-            )
+        if int((state_result.stdout or "").strip(), 16) & 1:  # IFF_UP
+            return
+        # needs permission: CAP_NET_ADMIN
+        result = host.connection.execute_command(
+            f"ip link set {pf_if} up", shell=True, expected_return_codes=None
+        )
     except Exception as e:
         logger.warning(f"Host {host.name}: could not ensure PF UP for {pf_pci}: {e}")
+        return
+    if result.return_code != 0:
+        raise RuntimeError(
+            f"PF {pf_if} ({pf_pci}) of {host.name} is down, and the test account cannot "
+            f"set it up ({(result.stderr or '').strip()}): the host must set it up"
+        )
+    time.sleep(2)
+    logger.info(f"Host {host.name}: brought PF {pf_if} ({pf_pci}) UP")

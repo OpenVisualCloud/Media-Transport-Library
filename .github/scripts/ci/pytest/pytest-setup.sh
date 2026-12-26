@@ -10,68 +10,13 @@ acceptance_dir="${root_dir}/tests/acceptance"
 # shellcheck source-path=SCRIPTDIR source=../../lib/mtl_acceptance_venv.sh disable=SC1091
 . "${root_dir}/.github/scripts/lib/mtl_acceptance_venv.sh"
 stamp="${acceptance_venv}/.mtl-requirements-sha256"
-runner_env=/etc/mtl-ci/runner.env
+user=$(id -un)
+key=${HOME}/.ssh/id_ed25519
 
-load_runner_env() {
-	if [[ -r ${runner_env} ]]; then
-		echo "Loading runner configuration from ${runner_env}"
-		set -a
-		# shellcheck source=/dev/null
-		source "${runner_env}"
-		set +a
-		# EBU_PASSWORD comes from the runner, not from a GitHub secret, so GitHub does
-		# not mask it in the job log by itself.
-		[[ -z ${GITHUB_ACTIONS:-} || -z ${EBU_PASSWORD:-} ]] || echo "::add-mask::${EBU_PASSWORD}"
-	else
-		echo "No runner configuration at ${runner_env}, using defaults"
-	fi
-	user=${RUNNER_USERNAME:-$(id -un)}
-	home=$(getent passwd "${user}" | cut -d: -f6) || true
-	home=${home:-${HOME}}
-	key=${RUNNER_SSH_KEY:-${home}/.ssh/id_ed25519}
-}
-
-# Prints "<pci_device> <interface_type>"; two-port cards list the device twice.
-resolve_nic() {
-	local nic=$1 ids id ports=2 datapath=VF
-	case "${nic}" in
-	e810) ids="1592 1593 159b" ;;
-	e830) ids="12d2 12d3" ;;
-	e825) ids="579d 579e" ;;
-	e835) ids="1249 124a" ;;
-	i225) ids="15f2 15f3 15f8 0d9f 3100" ;;
-	i226) ids="125b 125c 125d 3102" ;;
-	*)
-		echo "Unsupported NIC: ${nic}" >&2
-		return 1
-		;;
-	esac
-	for id in ${ids}; do
-		ports=$(lspci -Dn -d "8086:${id}" | wc -l)
-		((ports == 0)) || break
-	done
-	if ((ports == 0)); then
-		echo "No ${nic} NIC on this host (8086:{${ids// /,}})" >&2
-		return 1
-	fi
-	# No SR-IOV on i225/i226: two PFs, or the kernel socket datapath on one port.
-	if [[ ${nic} == i22[56] ]]; then
-		datapath=KERNEL
-		((ports < 2)) || datapath=PF
-	elif ((ports < 2)); then
-		echo "Found only ${ports} port(s) of 8086:${id}; the ${datapath} datapath needs two." >&2
-		return 1
-	fi
-	echo "Resolved ${nic} to 8086:${id} (${ports} ports, ${datapath} datapath)" >&2
-	id=8086:${id}
-	((ports < 2)) || id+=",${id}"
-	echo "${id} ${datapath}"
-}
-
-# Expands a BDF or vendor:device to one entry per port, capped at $2, two for
-# ST2022-7 by default; perf-compare asks for four, both ports of two cards.
+# Expands a BDF or vendor:device to one entry per port, two at most, for
+# ST2022-7.
 perf_card_ports() {
-	local declared=$1 max=${2:-2} dev=$1 ports=0 list i
+	local declared=$1 dev=$1 ports=0 list
 	if [[ ${declared} == *,* ]]; then
 		echo "${declared}"
 		return 0
@@ -85,7 +30,7 @@ perf_card_ports() {
 	fi
 	echo "Resolved perf card ${dev} (${ports} ports)" >&2
 	list=${dev}
-	for ((i = 1; i < ports && i < max; i++)); do list+=",${dev}"; done
+	((ports < 2)) || list+=",${dev}"
 	echo "${list}"
 }
 
@@ -131,7 +76,6 @@ verify_self_login() {
 
 case "${1:-}" in
 connection)
-	load_runner_env
 	verify_self_login
 	;;
 ensure)
@@ -159,63 +103,48 @@ workspace)
 		exit 1
 	fi
 	;;
-session)
-	: "${RUNNER_NAME:?RUNNER_NAME is required}"
-	printf 'SESSION_ID=%s\n' "${RUNNER_NAME##*-}" >>"${GITHUB_ENV:?GITHUB_ENV is required}"
+pci-env)
+	# A separate assignment so set -e stops on a card the host does not have.
+	pci_device=$(perf_card_ports "${MTL_TEST_PORTS%%,*}")
+	printf 'PCI_DEVICE=%s\n' "${pci_device}" >>"${GITHUB_ENV:?GITHUB_ENV is required}"
 	;;
-pci)
-	read -r pci_device interface_type < <(resolve_nic "${NIC:?NIC is required}")
+config-single)
 	# Kernel socket RX asks SO_RCVBUF for 4 MiB, capped by rmem_max (doc/experimental/kernel_socket.md).
 	if (($(sysctl -n net.core.rmem_max) < 4194304)); then
 		echo "net.core.rmem_max is below 4194304, which the kernel socket datapath needs" >&2
 		exit 1
 	fi
-	printf 'PCI_DEVICE=%s\nINTERFACE_TYPE=%s\n' "${pci_device}" "${interface_type}" >>"${GITHUB_ENV:?GITHUB_ENV is required}"
-	;;
-pci-env)
-	load_runner_env
-	# A separate assignment so set -e stops on a card the host does not have.
-	pci_device=$(perf_card_ports "${PCI_DEVICE:-${PERF_PCI_DEVICE:-8086:12d2}}" "${PERF_PORTS:-2}")
-	printf 'PCI_DEVICE=%s\n' "${pci_device}" >>"${GITHUB_ENV:?GITHUB_ENV is required}"
-	;;
-config-single)
-	load_runner_env
+	IFS=, read -r port port_r _ <<<"${MTL_TEST_PORTS}"
+	datapath=VF
+	# No SR-IOV on i225/i226: two PFs, or the kernel socket datapath on one port.
+	[[ ${NIC} != i22* ]] || datapath=$([[ -n ${port_r} ]] && echo PF || echo KERNEL)
 	args=(
-		--session_id "${SESSION_ID:?SESSION_ID is required}"
-		--mtl_path "${MTL_PATH:-${root_dir}}"
-		--pci_device "${PCI_DEVICE:?PCI_DEVICE is required}"
+		--mtl_path "${root_dir}"
+		--pci_device "${port}${port_r:+,${port_r}}"
+		--interface_type "${datapath}"
 		--ip_address 127.0.0.1
 		--username "${user}"
 		--key_path "${key}"
 	)
 	[[ -z ${TEST_TIME:-} ]] || args+=(--test_time "${TEST_TIME}")
-	[[ -z ${INTERFACE_TYPE:-} ]] || args+=(--interface_type "${INTERFACE_TYPE}")
 	if [[ ${NO_CAPTURE:-0} == 1 ]]; then
 		args+=(--no_capture)
-	elif [[ -n ${EBU_IP:-} ]]; then
-		args+=(--ebu_ip "${EBU_IP}" --ebu_user "${EBU_USER:-}" --ebu_password "${EBU_PASSWORD:-}")
+	else
+		args+=(--ebu_ip "${EBU_IP}" --ebu_user "${EBU_USER}")
 	fi
 	cd "${acceptance_dir}/configs"
 	"${venv_python}" gen_config.py "${args[@]}"
 	;;
 config-perf)
-	load_runner_env
 	# The compliance pass uploads its own captures; --no_capture keeps pcap_capture off.
 	ebu=()
-	if [[ ${COMPLIANCE:-} == true ]]; then
-		# gen_config.py reads the password from the environment, which other users
-		# cannot read, unlike a command line.
-		: "${EBU_PASSWORD:?EBU_PASSWORD is required for the compliance pass}"
-		ebu=(--ebu_ip "${EBU_IP:?EBU_IP is required for the compliance pass}"
-			--ebu_user "${EBU_USER:?EBU_USER is required for the compliance pass}")
-	fi
+	[[ ${COMPLIANCE:-} != true ]] || ebu=(--ebu_ip "${EBU_IP}" --ebu_user "${EBU_USER}")
 	cd "${acceptance_dir}/configs"
 	"${venv_python}" gen_config.py \
-		--session_id "${SESSION_ID:?SESSION_ID is required}" \
 		--mtl_path "${root_dir}" "${root_dir}" \
 		--pci_device "${PCI_DEVICE:?PCI_DEVICE is required}" "${PCI_DEVICE}" \
-		--ip_address "${SHADOW_IP:?SHADOW_IP is required}" "${SUT_IP:?SUT_IP is required}" \
-		--username "${SHADOW_USER:?SHADOW_USER is required}" \
+		--ip_address "${SHADOW_IP}" 127.0.0.1 \
+		--username "${SHADOW_USER}" \
 		--key_path "${key}" \
 		--test_time "${TEST_TIME:-120}" --no_capture "${ebu[@]}"
 	;;

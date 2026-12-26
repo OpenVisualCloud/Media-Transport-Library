@@ -77,8 +77,9 @@ main() {
 
 	require_commands dmesg:util-linux lscpu:util-linux ip:iproute2 \
 		ethtool:ethtool lspci:pciutils tar:tar || exit 1
+	mtl_dpdk_tools_path
 	command_exists dpdk-devbind.py ||
-		log_warning "dpdk-devbind.py is not in PATH. The report has no dpdk-devbind status."
+		log_warning "No dpdk-devbind.py in PATH or in the MTL prefix. The report has no dpdk-devbind status."
 
 	REPORT_DIR="mtl_system_status_$(date +%Y%m%d%H%M%S)"
 	log_info "Create dir: $REPORT_DIR for the report"

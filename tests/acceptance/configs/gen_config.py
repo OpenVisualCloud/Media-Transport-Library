@@ -3,43 +3,16 @@
 # Copyright(c) 2026 Intel Corporation
 
 import argparse
-import os
-import subprocess  # nosec B404 # runs lspci via an argv list, no shell
 
 import yaml
 
 
-def _bdf_to_vendor_device(pci_id: str) -> str:
-    """Resolve a PCI BDF (e.g. '0000:c9:00.0') to 'vendor:device' (e.g.
-    '8086:1592') via lspci. The framework's PCIDevice parser matches on
-    vendor:device, not a bus address. Already-resolved vendor:device values
-    (no '.' — a BDF always has one, e.g. domain:bus:dev.func) and BDFs
-    lspci can't resolve (e.g. no real hardware present, used in tests) are
-    returned unchanged.
-    """
-    if "." not in pci_id:
-        return pci_id
-    try:
-        out = subprocess.run(
-            ["lspci", "-s", pci_id.removeprefix("0000:"), "-n"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=True,
-        ).stdout.strip()
-        vendor_device = out.split()[2] if out else None
-        return vendor_device or pci_id
-    except Exception:
-        return pci_id
-
-
 def gen_test_config(
-    session_id: int,
     mtl_path: str,
     pci_device: str,
+    username: str,
     ebu_ip: str = None,
     ebu_user: str = None,
-    ebu_password: str = None,
     media_path: str = "/mnt/media",
     test_time: int = 60,
     no_capture: bool = False,
@@ -48,8 +21,9 @@ def gen_test_config(
 ) -> str:
     pci_devices = [dev.strip() for dev in pci_device.split(",") if dev.strip()]
 
+    # Two accounts of one host each have their own directory.
+    ramdisk_dir = f"/dev/shm/mtl-{username}"  # nosec B108
     test_config = {
-        "session_id": session_id,
         "mtl_path": mtl_path,
         "media_path": media_path,
         "test_time": test_time,
@@ -59,7 +33,7 @@ def gen_test_config(
             # up to the 8 GiB rx_max_file_size cap in
             # mtl_engine/config/universal_params.py. 32 GiB is what the
             # framework's other configs already document.
-            "media": {"mountpoint": "/mnt/ramdisk/media", "size_gib": 32},
+            "media": {"mountpoint": f"{ramdisk_dir}/media", "size_gib": 32},
             "tmpfs_size_gib": 8,
         },
     }
@@ -71,7 +45,7 @@ def gen_test_config(
     if interface_type:
         test_config["interface_type"] = interface_type
 
-    has_ebu = all([ebu_ip, ebu_user, ebu_password])
+    has_ebu = all([ebu_ip, ebu_user])
     # capture_pci_device is the preferred, unambiguous way to designate the
     # sniff NIC: it is a dedicated BDF, separate from --pci_device's DUT PF
     # list, so --pci_device can hold 1+ DUT PF candidates (e.g. two PFs on a
@@ -86,11 +60,11 @@ def gen_test_config(
     test_config["compliance"] = has_ebu and has_sniff
 
     if has_sniff:
-        test_config["ramdisk"]["pcap_dir"] = "/mnt/ramdisk/pcap"
+        test_config["ramdisk"]["pcap_dir"] = f"{ramdisk_dir}/pcap"
         test_config["capture_cfg"] = {
             "enable": True,
-            "pcap_dir": "/mnt/ramdisk/pcap",
-            "sniff_pci_device": _bdf_to_vendor_device(sniff_pci_device),
+            "pcap_dir": f"{ramdisk_dir}/pcap",
+            "sniff_pci_device": sniff_pci_device,
         }
     elif no_capture:
         # An absent capture_cfg means "compliance is required and this host is
@@ -103,7 +77,6 @@ def gen_test_config(
         test_config["ebu_server"] = {
             "ebu_ip": ebu_ip,
             "user": ebu_user,
-            "password": ebu_password,
             "proxy": False,
         }
 
@@ -127,20 +100,14 @@ def _make_host(
     # smuggle it into the comma-separated DUT list at a fixed index.
     if capture_pci_device and capture_pci_device not in pci_devices:
         pci_devices = pci_devices + [capture_pci_device]
-    # interface_index is scoped PER pci_device (vendor:device) group, not a
-    # flat position in this list — the framework resolves each declared
-    # network_interfaces entry by filtering the real host's NICs down to
-    # those matching pci_device, then indexing into *that* filtered list.
-    # Two PFs of the same card model (e.g. both ports of one E830) must get
-    # indices 0 and 1 within their shared 'vendor:device' group, even if a
-    # differently-modeled capture NIC comes between them in this list.
-    group_counts: dict = {}
     network_interfaces = []
-    for pci_dev in pci_devices:
-        vendor_device = _bdf_to_vendor_device(pci_dev)
-        idx = group_counts.get(vendor_device, 0)
-        network_interfaces.append({"pci_device": vendor_device, "interface_index": idx})
-        group_counts[vendor_device] = idx + 1
+    for i, dev in enumerate(pci_devices):
+        if "." in dev:
+            network_interfaces.append({"pci_address": dev})
+        else:
+            # The index counts the ports of this vendor:device only.
+            index = pci_devices[:i].count(dev)
+            network_interfaces.append({"pci_device": dev, "interface_index": index})
     connection_options = {"port": 22, "username": username}
     connection_options["password"] = password if password else ""
     if key_path:
@@ -212,13 +179,6 @@ def main() -> None:
         description="Generate test and topology configs for the test framework."
     )
     parser.add_argument(
-        "--session_id",
-        type=int,
-        choices=range(0, 256),
-        required=True,
-        help="session ID (0-255)",
-    )
-    parser.add_argument(
         "--mtl_path",
         type=str,
         nargs="+",
@@ -230,7 +190,8 @@ def main() -> None:
         type=str,
         nargs="+",
         required=True,
-        help="PCI BDF(s) per host (comma-separated within each host)",
+        help="PCI addresses per host (comma-separated within each host). A "
+        "vendor:device names the first port of that device, its second use the next",
     )
     parser.add_argument(
         "--ip_address",
@@ -250,10 +211,11 @@ def main() -> None:
     parser.add_argument("--key_path", type=str, nargs="+", default=[None])
     # Optional EBU args
     parser.add_argument("--ebu_ip", type=str, default=None)
-    parser.add_argument("--ebu_user", type=str, default=None)
-    # The environment keeps the password off the command line, where ps shows it.
     parser.add_argument(
-        "--ebu_password", type=str, default=os.environ.get("EBU_PASSWORD")
+        "--ebu_user",
+        type=str,
+        default=None,
+        help="The suite reads its password from the environment variable EBU_PASSWORD",
     )
     # Optional test settings
     parser.add_argument("--test_time", type=int, default=60)
@@ -303,12 +265,11 @@ def main() -> None:
         parser.error("at least one of --password or --key_path is required")
 
     test_config_yaml = gen_test_config(
-        session_id=args.session_id,
         mtl_path=mtl_paths[-1],
         pci_device=pci_devices[-1],
+        username=usernames[-1],
         ebu_ip=args.ebu_ip,
         ebu_user=args.ebu_user,
-        ebu_password=args.ebu_password,
         media_path=args.media_path,
         test_time=args.test_time,
         no_capture=args.no_capture,

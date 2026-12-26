@@ -213,7 +213,9 @@ def test_st20p_tx_rx_conversion(
     app.create_command(
         session_type="st20p",
         nic_port_list=interfaces_list,
-        test_mode="multicast",
+        # Up to 37 Gb/s. A switch without IGMP snooping floods multicast to every
+        # host, and takes packets from the tests there.
+        test_mode="unicast",
         packing="GPM",
         width=media_file_info["width"],
         height=media_file_info["height"],
@@ -221,6 +223,9 @@ def test_st20p_tx_rx_conversion(
         pixel_format=format,
         transport_format=transport_format,
         input_file=media_file_path,
+        # The case tests the converter. A copy of the file into each 8K frame
+        # (up to 199 MB) takes the memory bandwidth that the converter needs.
+        tx_copy_once=True,
         test_time=test_time,
     )
 

@@ -139,65 +139,6 @@ PY
 
 test_jpegxs_helpers
 
-# The ICE version rule that mtl_build_drivers.sh, mtl_host_common.sh and
-# validate-ice.sh share: "<driver version> <ICE version> <accepted: yes or no>".
-test_ice_version_rule() {
-	local driver ver want got refusal
-	while read -r driver ver want; do
-		got=no
-		if bash -c '. script/mtl_common.sh; ice_driver_version_ok "$1" "$2"' _ "${driver}" "${ver}"; then
-			got=yes
-		fi
-		[ "${got}" = "${want}" ] ||
-			fail script/mtl_common.sh "ice_driver_version_ok '${driver}' '${ver}' is ${got}, not ${want}"
-	done <<'CASES'
-2.7.6 2.7.6 yes
-Kahawai_2.7.6 2.7.6 no
-2.10.1 2.10.1 yes
-Kahawai_2.6.7 2.6.7 yes
-Kahawai_1.13.7_20240220 1.13.7 yes
-2.6.7 2.6.7 no
-Kahawai_2.6.6 2.6.7 no
-Kahawai_2.6.8 2.6.8 yes
-2.6.8 2.6.8 no
-CASES
-	# The message, not any failure: a host without kernel headers fails as well.
-	refusal=$(bash script/mtl_build_drivers.sh --driver ice --build-only --ice-version 2.6.8 2>&1 || true)
-	grep -q 'No ICE patches for version 2.6.8' <<<"${refusal}" ||
-		fail script/mtl_build_drivers.sh "did not refuse ICE 2.6.8, which is before 2.7.6 and has no patch folder"
-}
-
-test_ice_version_rule
-
-# A fake /sys: the Secure Boot EFI variable (4 bytes of attributes, then the
-# state) and two ice interfaces, one of them in a bond (a master).
-test_ice_install_guards() {
-	local sys out var=firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c
-	local check='. script/mtl_build_drivers.sh && if secure_boot_on; then echo on; else echo off; fi'
-	sys=$(mktemp -d)
-	out=$(SYS_ROOT=${sys} bash -c "${check}" 2>&1) || true
-	[ "${out}" = off ] || fail script/mtl_build_drivers.sh "secure_boot_on with no EFI variable: ${out}"
-	mkdir -p "${sys}/${var%/*}"
-	printf '\x06\x00\x00\x00\x01' >"${sys}/${var}"
-	out=$(SYS_ROOT=${sys} bash -c "${check}" 2>&1) || true
-	[ "${out}" = on ] || fail script/mtl_build_drivers.sh "secure_boot_on with Secure Boot on: ${out}"
-	printf '\x06\x00\x00\x00\x00' >"${sys}/${var}"
-	out=$(SYS_ROOT=${sys} bash -c "${check}" 2>&1) || true
-	[ "${out}" = off ] || fail script/mtl_build_drivers.sh "secure_boot_on with Secure Boot off: ${out}"
-
-	mkdir -p "${sys}/bus/pci/drivers/ice" "${sys}/class/net/bond0" "${sys}/devices/a" "${sys}/devices/b" "${sys}/class/net/mtlfake0" "${sys}/class/net/mtlfake1"
-	ln -s "${sys}/bus/pci/drivers/ice" "${sys}/devices/a/driver"
-	ln -s "${sys}/bus/pci/drivers/ice" "${sys}/devices/b/driver"
-	ln -s "${sys}/devices/a" "${sys}/class/net/mtlfake0/device"
-	ln -s "${sys}/devices/b" "${sys}/class/net/mtlfake1/device"
-	ln -s "${sys}/class/net/bond0" "${sys}/class/net/mtlfake1/master"
-	out=$(SYS_ROOT=${sys} bash -c '. script/mtl_build_drivers.sh && ice_netdevs_in_use' 2>&1) || true
-	[ "${out}" = mtlfake1 ] || fail script/mtl_build_drivers.sh "ice_netdevs_in_use gives '${out}', not mtlfake1"
-	rm -rf "${sys}"
-}
-
-test_ice_install_guards
-
 # A fake /sys and host.conf: a kept plain port on vfio-pci, a kept E810 PF with
 # 4 VFs, and a kept igc port that the host now uses in a bond.
 test_host_setup_kept_ports() {
@@ -248,6 +189,28 @@ test_nicctl_dpdk_driver() {
 }
 
 test_nicctl_dpdk_driver
+
+# Root writes each file, so the file that the account cannot write is a missing one.
+# Three DSA devices of node 0 on vfio-pci; /dev/vfio/8 is of another account.
+test_dma_get() {
+	local sys group out
+	sys=$(mktemp -d)
+	mkdir -p "${sys}/vfio-pci"
+	for group in 7 8 9; do
+		mkdir -p "${sys}/pci/0000:0${group}:01.0" "${sys}/groups/${group}"
+		echo 0x8086 >"${sys}/pci/0000:0${group}:01.0/vendor"
+		echo 0x0b25 >"${sys}/pci/0000:0${group}:01.0/device"
+		echo 0 >"${sys}/pci/0000:0${group}:01.0/numa_node"
+		ln -s "${sys}/vfio-pci" "${sys}/pci/0000:0${group}:01.0/driver"
+		ln -s "${sys}/groups/${group}" "${sys}/pci/0000:0${group}:01.0/iommu_group"
+		[ "${group}" = 8 ] || touch "${sys}/${group}"
+	done
+	out=$(bash -c '. script/mtl_dma_setup.sh && SYSFS_PCI_DEVICES=$1/pci VFIO_DIR=$1 && main get 0000:07:01.0' _ "${sys}" 2>&1) || true
+	[ "${out}" = 0000:07:01.0,0000:09:01.0 ] || fail script/mtl_dma_setup.sh "get gives '${out}'"
+	rm -rf "${sys}"
+}
+
+test_dma_get
 
 # Prints the flags that hardening_flags of mtl_common.sh sets for CC $1, CFLAGS $2,
 # CPPFLAGS $3 and MTL_HARDENING $4 (default: 1, whatever the caller exports).

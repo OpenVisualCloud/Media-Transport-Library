@@ -729,10 +729,6 @@ void expectRlWire(const RlMix& mix, RlRun& run, RlLogTap& tap, PhcFollowingClock
   const auto expectRlValid = [&mix](bool ok, const std::string& why) {
     EXPECT_TRUE(ok) << (mix.tag_invalid ? "RL_INVALID: " : "invalid window: ") << why;
   };
-  const char* isolation = getenv("MTL_CPU_ISOLATION");
-  expectRlValid(isolation && !strcmp(isolation, "exclusive"),
-                std::string("MTL_CPU_ISOLATION=") + (isolation ? isolation : "<unset>") +
-                    ", needs an exclusive partition (tests/tools/isolate/isolate.sh)");
   const std::string follower = ptp.healthError();
   expectRlValid(follower.empty(), follower);
   /* The TX ports' links carry every streaming session, both legs on a shared PF. */

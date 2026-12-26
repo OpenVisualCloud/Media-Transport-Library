@@ -1502,7 +1502,7 @@ static void st40_rx_update_src_test(enum st40_type type, int tx_sessions) {
     src.udp_port[MTL_SESSION_PORT_P] = 30000 + 4;
     memcpy(src.ip_addr[MTL_SESSION_PORT_P], ctx->mcast_ip_addr[MTL_PORT_R],
            MTL_IP_ADDR_LEN);
-    __atomic_store_n(&raw_tx[2]->seq_id, rand(), __ATOMIC_RELAXED);
+    __atomic_store_n(&raw_tx[2]->seq_id, st_test_rand(), __ATOMIC_RELAXED);
     st40_verify_rx_switch_phase(rx_handles, raw_rx, expect_framerate, src, &ssrc_tracker,
                                 2, "mcast 2");
   }
@@ -1512,7 +1512,7 @@ static void st40_rx_update_src_test(enum st40_type type, int tx_sessions) {
   src.udp_port[MTL_SESSION_PORT_P] = 30000;
   memcpy(src.ip_addr[MTL_SESSION_PORT_P], ctx->para.sip_addr[MTL_PORT_P],
          MTL_IP_ADDR_LEN);
-  __atomic_store_n(&raw_tx[0]->seq_id, rand(), __ATOMIC_RELAXED);
+  __atomic_store_n(&raw_tx[0]->seq_id, st_test_rand(), __ATOMIC_RELAXED);
   if (tx_update_dst) {
     struct st_tx_dest_info dst;
     memset(&dst, 0, sizeof(dst));

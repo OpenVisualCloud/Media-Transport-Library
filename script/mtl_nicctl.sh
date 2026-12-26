@@ -16,8 +16,10 @@ show_help() {
 Usage: ${script_name} <command> <bb:dd:ff.x> [args]
 
 Bind a NIC port to the DPDK PMD or to the kernel driver, create and remove
-VFs, and list the NIC ports. The list commands write the data to stdout and
-need no root. The other commands need root. Status messages go to stderr.
+VFs, and list the NIC ports. The list commands write the data to stdout.
+Status messages go to stderr. The list commands need no rights. The other
+commands need CAP_NET_ADMIN and write access to the sysfs files of the port,
+or root: see doc/development/ci_runner_setup.md. Only root can load vfio-pci.
 
 REQUIRED PACKAGES (Debian/Ubuntu):
 	dpdk (dpdk-devbind.py, from script/mtl_build_dpdk.sh) pciutils iproute2 kmod
@@ -32,15 +34,13 @@ Commands:
 	create_kvf <bdf> [n]		Create VFs and bind to kernel driver
 	create_tvf <bdf> [n]		Create trusted VFs, bind to VFIO, and bring PF UP
 	disable_vf <bdf>		Disable VF
-	vf_rss_lut <bdf>		Give the idle VFs of a PF a 512-entry RSS LUT
 	list all			List all NIC devices and the brief
 	list up				List all NIC devices and the brief with UP status
 	list <bdf>			List VFs of the specified PF
 
 	The default VF count [n] is 6. On an ice PF, the create commands give each
 	VF a 512-entry RSS LUT (rss_lut_vf_attr), so it can have more than 16 queue
-	pairs. vf_rss_lut does so for VFs made another way that are on vfio-pci and
-	that no process holds open.
+	pairs.
 
 ENVIRONMENT:
 	MTL_INSTALL_PREFIX	The MTL prefix: find dpdk-devbind.py in its dpdk
@@ -49,8 +49,8 @@ ENVIRONMENT:
 
 EXAMPLES:
 	${script_name} list all
-	sudo ${script_name} create_vf 0000:af:00.0 4
-	sudo ${script_name} bind_pmd 0000:af:00.0
+	${script_name} create_vf 0000:af:00.0 4
+	${script_name} bind_pmd 0000:af:00.0
 EOF
 }
 
@@ -88,17 +88,32 @@ on_dpdk_driver() {
 	return 1
 }
 
+# Binds port $1 to vfio-pci. dpdk-devbind.py exits 0 also when the bind failed.
+bind_vfio() {
+	local dev="/sys/bus/pci/devices/$1"
+	# needs permission: write to driver_override, unbind and bind of the drivers
+	dpdk-devbind.py -b vfio-pci "$1" || true
+	[ "$(basename "$(readlink -f "$dev/driver")")" = vfio-pci ] && return 0
+	log_error "$1 is not on vfio-pci after dpdk-devbind.py -b. Look at dmesg."
+	return 1
+}
+
 bind_kernel() {
 	local kernel_drv
 	kernel_drv=$({ dpdk-devbind.py -s | grep "$bdf" | sed -e s/.*unused=//g | awk '{print $1;}'; } || true)
 	if [ -n "$kernel_drv" ]; then
 		dpdk-devbind.py -b "$kernel_drv" "$bdf"
+		if [ "$(devbind_field "$bdf" drv)" != "$kernel_drv" ]; then
+			log_error "$bdf is not on $kernel_drv after dpdk-devbind.py -b. Look at dmesg."
+			return 1
+		fi
 	else
 		log_warning "No kernel drv found for $bdf"
 	fi
 }
 
 disable_vf() {
+	# needs permission: write to sriov_numvfs, and CAP_NET_ADMIN for each ip link command
 	echo 0 >/sys/bus/pci/devices/"$bdf"/sriov_numvfs
 }
 
@@ -111,28 +126,9 @@ vf_rss_lut_small() {
 }
 
 set_vf_rss_lut() {
-	if vf_rss_lut_small "$1" && ! { echo 512 >"/sys/bus/pci/devices/$1/rss_lut_vf_attr"; } 2>/dev/null; then
+	vf_rss_lut_small "$1" || return 0
+	echo 512 >"/sys/bus/pci/devices/$1/rss_lut_vf_attr" ||
 		log_warning "$1 keeps its small RSS LUT and at most 16 queue pairs"
-	fi
-}
-
-# set_vf_rss_lut for each VF of the PF on vfio-pci that no process holds open,
-# as the LUT of a VF in use would change under its driver.
-vf_rss_lut() {
-	local vfpath vf group held
-	for vfpath in /sys/bus/pci/devices/"$bdf"/virtfn*; do
-		vf=$(basename "$(readlink -f "$vfpath")")
-		vf_rss_lut_small "$vf" || continue
-		group=$(basename "$(readlink -f "$vfpath/iommu_group")")
-		# find fails when a process exits under it, so only its output counts.
-		held=$(find /proc/[0-9]*/fd \( -lname "/dev/vfio/$group" -o -lname "/dev/vfio/noiommu-$group" \) \
-			-print -quit 2>/dev/null || true)
-		if [ "$(basename "$(readlink -f "$vfpath/driver")")" != vfio-pci ] || [ -n "$held" ]; then
-			log_warning "$vf is in use or not on vfio-pci; create the VFs again to give it a 512-entry RSS LUT"
-			continue
-		fi
-		set_vf_rss_lut "$vf"
-	done
 }
 
 create_vf() {
@@ -140,6 +136,8 @@ create_vf() {
 
 	# Enable VFs
 	echo "$numvfs" >/sys/bus/pci/devices/"$bdf"/sriov_numvfs
+	# udev gives the sysfs files of the new VFs to the account.
+	udevadm settle --timeout=10 || true
 	# wait VF driver
 	kernel_drv=$(devbind_field "$bdf" drv)
 	# check if mellanox driver is loaded, NVIDIA/Mellanox PMD uses bifurcated driver
@@ -161,9 +159,8 @@ create_vf() {
 			ip link set "$inf" vf $i trust on
 		fi
 		if [ $bifurcated_driver -eq 0 ]; then
-			if dpdk-devbind.py -b vfio-pci "$vfport"; then
-				log_success "Bind $vfport($vfif) to vfio-pci success"
-			fi
+			bind_vfio "$vfport" || exit 1
+			log_success "Bind $vfport($vfif) to vfio-pci success"
 			vfports+=("$vfport")
 		else
 			log_info "PMD uses bifurcated driver, No need to bind the $vfport($vfif) to vfio-pci"
@@ -181,6 +178,8 @@ create_vf() {
 	for vfport in "${vfports[@]}"; do
 		set_vf_rss_lut "$vfport"
 	done
+	# The same for /dev/vfio/<group>, which the bind made.
+	udevadm settle --timeout=10 || true
 }
 
 create_kvf() {
@@ -198,6 +197,7 @@ create_kvf() {
 	trap "echo '$autoprobe_was' >'$autoprobe'" EXIT
 	echo 0 >"$autoprobe"
 	echo "$numvfs" >/sys/bus/pci/devices/"$bdf"/sriov_numvfs
+	udevadm settle --timeout=10 || true
 	for vfpath in /sys/bus/pci/devices/"$bdf"/virtfn*; do
 		[ -e "$vfpath" ] || continue
 		vfports+=("$(basename "$(readlink -f "$vfpath")")")
@@ -238,8 +238,7 @@ list_vf() {
 	done
 }
 
-# Data on stdout: a table, read by .github/scripts/gtest.sh and
-# script/mtl_dma_setup.sh. Do not change the columns.
+# Data on stdout: a table for scripts. Do not change the columns.
 list() {
 	local filter="${1:-}" id_counter=0 status pci_bdf driver numa_node iommu_group interface_name
 	status=$(devbind_status) || return 1
@@ -304,7 +303,7 @@ main() {
 	fi
 
 	case "$cmd" in
-	bind_kernel | create_vf | create_kvf | create_tvf | disable_vf | bind_pmd | vf_rss_lut | list) ;;
+	bind_kernel | create_vf | create_kvf | create_tvf | disable_vf | bind_pmd | list) ;;
 	*)
 		log_error "Command $1 not found"
 		show_help >&2
@@ -327,10 +326,10 @@ main() {
 		fi
 	fi
 
-	require_root "${script_name} ${cmd}" || exit 1
 	require_commands dpdk-devbind.py:dpdk lspci:pciutils ip:iproute2 modprobe:kmod || exit 1
 
 	bdf=$2
+	[[ $bdf == *:*:* ]] || bdf=0000:$bdf
 	numvfs=0
 	case "$cmd" in
 	create_*) numvfs=$(vf_count "${3:-}") ;;
@@ -342,12 +341,6 @@ main() {
 		exit 1
 	fi
 	log_info "$bdf_stat"
-
-	if [ "$cmd" == "vf_rss_lut" ]; then
-		vf_rss_lut
-		log_success "RSS LUT of the VFs of $bdf done"
-		exit 0
-	fi
 
 	inf=$(devbind_field "$bdf" if)
 	if [ "$cmd" == "bind_kernel" ]; then
@@ -364,11 +357,11 @@ main() {
 	iommu_check
 
 	if [ "$cmd" == "bind_pmd" ]; then
-		modprobe vfio-pci
+		require_vfio_pci || exit 1
 		if [ -n "$inf" ]; then
 			ip link set "$inf" down
 		fi
-		dpdk-devbind.py -b vfio-pci "$bdf"
+		bind_vfio "$bdf" || exit 1
 		log_success "Bind bdf: $bdf to vfio-pci succ"
 		exit 0
 	fi
@@ -386,7 +379,7 @@ main() {
 	fi
 
 	if [ "$cmd" == "create_vf" ]; then
-		modprobe vfio-pci
+		require_vfio_pci || exit 1
 		disable_vf
 		create_vf "$numvfs"
 		# Ensure PF is UP so the VF admin queue works for DPDK init
@@ -397,7 +390,7 @@ main() {
 	fi
 
 	if [ "$cmd" == "create_tvf" ]; then
-		modprobe vfio-pci
+		require_vfio_pci || exit 1
 		disable_vf
 		create_vf "$numvfs" trusted
 		# Ensure PF is UP so the VF admin queue works for DPDK init

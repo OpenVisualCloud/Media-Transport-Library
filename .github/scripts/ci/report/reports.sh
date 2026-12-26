@@ -32,6 +32,15 @@ performance)
 		echo "::warning::No performance logs found; skipping report generation"
 		exit 0
 	fi
+	if [[ -n ${COMPARE_BUILDS:-} ]]; then
+		# A comparison finds no maximum, so it has no sweep report and no history.
+		tar -czf perf-logs.tar.gz logs/performance
+		# shellcheck disable=SC2154 # set by mtl_acceptance_venv.sh
+		"$venv_python" common/compare_report.py logs/performance/latest -o performance_report.html \
+			--run-url "${GITHUB_SERVER_URL:?}/${GITHUB_REPOSITORY:?}/actions/runs/${GITHUB_RUN_ID:?}" \
+			>>"${GITHUB_STEP_SUMMARY:?GITHUB_STEP_SUMMARY is required}"
+		exit 0
+	fi
 	report_args=(--branch "${MTL_BRANCH:-}")
 	if [[ -n ${GITHUB_RUN_ID:-} ]]; then
 		report_args+=(--run-id "$GITHUB_RUN_ID"
@@ -59,8 +68,9 @@ performance)
 				continue
 			fi
 			[[ ! -f $file ]] || report_args+=("--history-$kind" "$file")
-			# Main's only from main itself, as Actions compares strings case-insensitively.
-			if [[ $kind == branch || (${PERF_HISTORY_RECORD_MAIN:-} == true && ${MTL_BRANCH:-} == main) ]]; then
+			# Main's takes only main, tested by main's tests at the nightly's settings; a
+			# filter or a marker only picks cases.
+			if [[ $kind == branch || (${MTL_BRANCH:-} == main && ${GITHUB_REF:-} == refs/heads/main && $settings == test_time=120) ]]; then
 				report_args+=("--history-$kind-out" "perf_history_$kind.json")
 			fi
 		done
@@ -71,16 +81,6 @@ performance)
 		echo "::warning::Performance report generation failed"
 	# upload-artifact rejects the colons in the timestamped log directory names.
 	tar -czf perf-logs.tar.gz logs/performance || echo "::warning::Packing the performance logs failed"
-	;;
-perf-compare)
-	cd tests/acceptance
-	[[ ! -d logs/performance ]] || tar -czf perf-logs.tar.gz logs/performance || echo "::warning::Packing the performance logs failed"
-	report=logs/performance/latest/perf_compare.html
-	# pytest passes a skipped case, so without the report nothing was compared.
-	[[ -f $report ]] || { echo "::error::No perf-compare report found" >&2 && exit 1; }
-	cp "$report" perf_compare.html
-	# A summary renders HTML but no style; the case writes it with the report.
-	cat "${report%.html}_summary.html" >>"${GITHUB_STEP_SUMMARY:?GITHUB_STEP_SUMMARY is required}"
 	;;
 flatten-pytest) flatten_reports "${REPORT_DIR:-python-reports}" 'nightly-test-report-*' report.html html ;;
 list-system-info) ls -lah system-info-reports || echo "No system info reports found (this is optional)" ;;

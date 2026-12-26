@@ -90,7 +90,6 @@ jobs:
           HASH_DPDK: ${{ steps.sums.outputs.dpdk }}
           HASH_MTL: ${{ steps.sums.outputs.mtl }}
           HASH_JPEGXS: ${{ steps.sums.outputs.jpegxs }}
-          HASH_ICE: ${{ steps.sums.outputs.ice }}
           HASH_FFMPEG: ${{ steps.sums.outputs.ffmpeg }}
           HASH_GSTREAMER: ${{ steps.sums.outputs.gstreamer }}
           HASH_PLUGINS: ${{ steps.sums.outputs.plugins }}
@@ -282,7 +281,6 @@ jobs:
       mtl_commit: ${{ steps.build.outputs.mtl_commit }}
       mtl_hash: ${{ steps.build.outputs.mtl_hash }}
       jpegxs_hash: ${{ steps.build.outputs.jpegxs_hash }}
-      ice_hash: ${{ steps.build.outputs.ice_hash }}
       ffmpeg_hash: ${{ steps.build.outputs.ffmpeg_hash }}
       gstreamer_hash: ${{ steps.build.outputs.gstreamer_hash }}
       plugins_hash: ${{ steps.build.outputs.plugins_hash }}
@@ -294,7 +292,7 @@ jobs:
           egress-policy: audit
 
       - name: Checkout MTL
-        uses: OpenVisualCloud/Media-Transport-Library/.github/actions/checkout-clean@afc7aa1d43a5cecd26c382685ef89814147c3ef3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build the artifacts
         id: build
@@ -383,7 +381,7 @@ jobs:
           egress-policy: audit
 
       - name: Checkout MTL
-        uses: OpenVisualCloud/Media-Transport-Library/.github/actions/checkout-clean@afc7aa1d43a5cecd26c382685ef89814147c3ef3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.build.outputs.mtl_commit }}
 
@@ -415,7 +413,7 @@ jobs:
           egress-policy: audit
 
       - name: Checkout MTL
-        uses: OpenVisualCloud/Media-Transport-Library/.github/actions/checkout-clean@afc7aa1d43a5cecd26c382685ef89814147c3ef3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.build.outputs.mtl_commit }}
 
@@ -494,7 +492,7 @@ jobs:
           egress-policy: audit
 
       - name: 'preparation: Checkout MTL'
-        uses: OpenVisualCloud/Media-Transport-Library/.github/actions/checkout-clean@afc7aa1d43a5cecd26c382685ef89814147c3ef3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.build.outputs.mtl_commit }}
 
@@ -503,6 +501,7 @@ jobs:
         uses: ./.github/actions/validate-host
         with:
           nic: ${{ matrix.nic }}
+          variables: MTL_LCORE_ARGUMENT ${{ matrix.no_capture != '1' && 'EBU_IP EBU_USER EBU_PASSWORD' || '' }}
           build_outputs: ${{ toJSON(needs.build.outputs) }}
 
       - name: 'preparation: Set up the acceptance suite'

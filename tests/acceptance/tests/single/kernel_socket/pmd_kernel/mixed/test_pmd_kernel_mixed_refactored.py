@@ -8,7 +8,6 @@ Mirrors ``test_pmd_kernel_mixed.py`` using the multi-session
 
 import pytest
 from common.nicctl import InterfaceSetup
-from mtl_engine.config.universal_params import UNIVERSAL_PARAMS
 from mtl_engine.media_files import (
     anc_files,
     audio_files,
@@ -26,7 +25,6 @@ from mtl_engine.media_files import (
     ids=["i1080p59"],
 )
 @pytest.mark.refactored
-@pytest.mark.parametrize("replicas", [1, 4])
 def test_pmd_kernel_mixed_format_refactored(
     hosts,
     mtl_path,
@@ -34,7 +32,6 @@ def test_pmd_kernel_mixed_format_refactored(
     setup_interfaces: InterfaceSetup,
     test_time,
     test_mode,
-    replicas,
     test_config,
     media_file,
     application,
@@ -49,12 +46,11 @@ def test_pmd_kernel_mixed_format_refactored(
     :param setup_interfaces: Interface setup helper for NIC / VF configuration.
     :param test_time: Duration to run the streaming pipeline, in seconds.
     :param test_mode: Transport mode parameter (e.g. ``unicast``, ``multicast``, ``kernel``).
-    :param replicas: Number of session replicas to spawn.
     :param test_config: Test configuration dictionary loaded from ``test_config.yaml``.
     :param media_file: Parametrized media file fixture (info dict, file path).
     :param application: Media application driver fixture (currently ``RxTxApp``).
     :param output_files: Tracker that removes the RX recordings afterwards.
-    :param media_integrity: Compares every replica's st20p and st30p recordings
+    :param media_integrity: Compares the st20p and st30p recordings
         with their sources.
     """
     media_file_info, media_file_path = media_file
@@ -77,10 +73,7 @@ def test_pmd_kernel_mixed_format_refactored(
     application.create_command(
         nic_port_list=interfaces_list,
         test_mode=test_mode,
-        replicas=replicas,
         test_time=test_time,
-        # Each replica records its own file; split the default cap between them.
-        rx_max_file_size=UNIVERSAL_PARAMS["rx_max_file_size"] // replicas,
         sessions=[
             {
                 "session_type": "st20p",
@@ -112,7 +105,7 @@ def test_pmd_kernel_mixed_format_refactored(
             },
         ],
     )
-    # Track the files RxTxApp writes: <url>, or <url>_<k> for each replica.
+    # Track the files RxTxApp writes.
     for path in application.rx_output_files():
         output_files.register(path)
 

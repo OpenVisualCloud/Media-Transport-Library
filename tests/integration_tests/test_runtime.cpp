@@ -205,14 +205,6 @@ bool decide(std::vector<Decision>* out) {
   return true;
 }
 
-/* Why a selected case cannot run on this run's ports and host; "" if it can. */
-std::string missing_setup(const Decision& d,
-                          const std::map<std::string, std::vector<std::string>>& setups) {
-  if (!setups.count(d.setup)) return "the ports give no " + d.setup;
-  if (d.isolated && !getenv("MTL_ISOLATE_SH")) return "MTL_ISOLATE_SH is not set";
-  return "";
-}
-
 /* RUN_ALL_TESTS(), but 0 when each failed case is a MTL_KNOWN_BUG: an XFAIL. */
 int run_all_tests() {
   const int ret = RUN_ALL_TESTS();
@@ -335,10 +327,8 @@ void multi_phase_signal_handler(int sig) {
 
 /* One child process: the binary with the arguments of this run, but its own cases. */
 struct Child {
-  std::vector<std::string> ports;   /* replace the port options; empty: keep them */
-  std::string filter, output;       /* output: a --gtest_output value, or "" */
-  std::vector<std::string> wrapper; /* runs the binary, as isolate.sh -- */
-  std::map<std::string, std::string> env;
+  std::vector<std::string> ports; /* replace the port options; empty: keep them */
+  std::string filter, output;     /* output: a --gtest_output value, or "" */
   int timeout_s = 0;
 };
 
@@ -361,9 +351,7 @@ std::string self_path(const std::vector<std::string>& orig_argv) {
 /* The exit status of the child, 128 + the signal that ended it, or -1 on an error. */
 int spawn_child(const std::vector<std::string>& orig_argv, const Child& c,
                 const std::string& label) {
-  const std::string self = self_path(orig_argv);
-  std::vector<std::string> args(c.wrapper);
-  args.push_back(self);
+  std::vector<std::string> args = {self_path(orig_argv)};
   for (size_t i = 1; i < orig_argv.size(); ++i) {
     bool has_value = false;
     const std::string name = option_name(orig_argv[i], &has_value);
@@ -412,7 +400,6 @@ int spawn_child(const std::vector<std::string>& orig_argv, const Child& c,
     sigprocmask(SIG_SETMASK, &prev_set, nullptr);
     unsetenv("GTEST_FILTER");
     unsetenv("GTEST_OUTPUT");
-    for (const auto& kv : c.env) setenv(kv.first.c_str(), kv.second.c_str(), 1);
     execv(c_argv[0], c_argv.data());
     _exit(127);
   }
@@ -530,7 +517,7 @@ int run_processes(struct st_tests_context* ctx,
   struct Phase {
     std::string label, setup;
     std::vector<std::string> cases;
-    bool isolated = false, own = false;
+    bool own = false;
   };
   std::vector<Phase> phases;
   /* One process for each suite: a port has MT_MAX_RL_ITEMS (128) RL shapers in a
@@ -541,14 +528,13 @@ int run_processes(struct st_tests_context* ctx,
       if ((card ? d.setup : "given") != setup || d.suite == "NoCtxTest") continue;
       if (phases.empty() || phases.back().label != d.suite ||
           phases.back().setup != setup)
-        phases.push_back({d.suite, setup, {}, false, false});
+        phases.push_back({d.suite, setup, {}, false});
       phases.back().cases.push_back(d.name);
     }
   }
   for (const auto& d : plan)
     if (d.suite == "NoCtxTest")
-      phases.push_back(
-          {d.name, card ? d.setup : "given", {d.name}, card && d.isolated, true});
+      phases.push_back({d.name, card ? d.setup : "given", {d.name}, true});
 
   g_active_child_pid = 0;
   g_caught_signal = 0;
@@ -574,14 +560,10 @@ int run_processes(struct st_tests_context* ctx,
     if (g_caught_signal != 0) break;
     const std::string output =
         child_output(orig_argv, "." + std::to_string(++idx) + "." + ph.setup);
-    Decision d;
-    d.setup = ph.setup;
-    d.isolated = ph.isolated;
-    const std::string why = missing_setup(d, setups);
-    if (!why.empty()) {
-      write_failed_json(
-          output, ph.cases,
-          std::string(active_card()->name) + " must pass " + ph.setup + ": " + why);
+    if (!setups.count(ph.setup)) {
+      write_failed_json(output, ph.cases,
+                        std::string(active_card()->name) + " must pass " + ph.setup +
+                            ": the ports give no " + ph.setup);
       overall_rc = 1;
       continue;
     }
@@ -590,17 +572,8 @@ int run_processes(struct st_tests_context* ctx,
     for (const auto& name : ph.cases) c.filter += (c.filter.empty() ? "" : ":") + name;
     c.output = output;
     c.timeout_s = ph.own ? kOwnCaseTimeoutS : kSharedPhaseTimeoutS;
-    if (ph.isolated) {
-      c.wrapper = {getenv("MTL_ISOLATE_SH"), "--"};
-      c.env["MTL_ISOLATE"] = "require";
-      /* CPUs on the nodes of the TX ports; the RX ports are timed by their NIC. */
-      for (size_t i = 0; i < c.ports.size(); i++) {
-        std::string& v = c.env[i % 2 ? "MTL_ISOLATE_MEM_PORTS" : "MTL_ISOLATE_PORTS"];
-        v += (v.empty() ? "" : ",") + c.ports[i];
-      }
-    }
-    info("=== KahawaiTest phase %zu: %s on %s%s ===\n", idx, ph.label.c_str(),
-         ph.setup.c_str(), ph.isolated ? ", isolated" : "");
+    info("=== KahawaiTest phase %zu: %s on %s ===\n", idx, ph.label.c_str(),
+         ph.setup.c_str());
     const int rc = spawn_child(orig_argv, c, ph.label);
     if (rc != 0) overall_rc = 1;
     if (rc != 0 && !output.empty() &&
@@ -645,6 +618,10 @@ RunPlan build_run_plan() {
 
 int check_card_ports(const struct st_tests_context* ctx) {
   const Card* card = active_card();
+  if (on_pfs() && (!card || !*card->pf_features)) {
+    err("%s, --pf needs a --nic card that has PF cases\n", __func__);
+    return -EINVAL;
+  }
   for (int i = 0; card && i < ctx->para.num_ports; i++) {
     const std::string port = ctx->para.port[i];
     const std::string pf = pf_of(port);
@@ -689,11 +666,9 @@ void print_plan(const struct st_tests_context* ctx) {
   for (const auto& d : plan) {
     std::string what = d.why.empty() ? "run" : "left out: " + d.why;
     if (d.why.empty() && !active_card()) what = "run on the given ports";
-    if (d.why.empty() && active_card() && ctx->para.num_ports > 0) {
-      const std::string why = missing_setup(d, setups);
-      if (!why.empty()) what = "fail: " + why;
-    }
-    if (d.isolated && what == "run") what = "run in an isolated CPU partition";
+    if (d.why.empty() && active_card() && ctx->para.num_ports > 0 &&
+        !setups.count(d.setup))
+      what = "fail: the ports give no " + d.setup;
     const char* bug = find_test_bug(d.suite.c_str(), d.name.c_str() + d.suite.size() + 1);
     if (bug && d.why.empty()) what += ", known bug " + std::string(bug);
     const TestMark* m =

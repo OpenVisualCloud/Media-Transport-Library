@@ -27,9 +27,11 @@ class MtDevEalArgvTest : public testing::Test {
     ASSERT_NE(ctx_, nullptr);
     ut_dev_set_port(ctx_, MTL_PORT_P, "0000:c9:01.0", 0);
     ut_dev_set_log_level(ctx_, MTL_LOG_LEVEL_ERR);
+    unsetenv("MTL_LCORE_ARGUMENT");
   }
 
   void TearDown() override {
+    unsetenv("MTL_LCORE_ARGUMENT");
     ut_dev_destroy_ctx(ctx_);
     if (!tmp_.empty()) {
       std::string cmd = "rm -rf '" + tmp_ + "'";
@@ -224,4 +226,76 @@ TEST_F(MtDevEalArgvTest, CorelistOneByteTooLongIsRejected) {
 
   EXPECT_EQ(ut_dev_eal_init(ctx_), -EINVAL);
   EXPECT_EQ(ut_dev_eal_init_calls(ctx_), 0);
+}
+
+/* No CPU 0 in front, as for the lcores of the application: EAL takes the lowest lcore of
+ * the list as the main one, and CPU 0 can belong to another user. */
+TEST_F(MtDevEalArgvTest, EnvironmentGivesTheCorelistAndItsMainLcore) {
+  setenv("MTL_LCORE_ARGUMENT", "10-12,15", 1);
+
+  ut_dev_eal_init(ctx_);
+
+  EXPECT_EQ(ut_dev_eal_init_calls(ctx_), 1);
+  EXPECT_EQ(ValueAfter("-l"), "10-12,15");
+  EXPECT_FALSE(HasOption("--main-lcore"));
+}
+
+TEST_F(MtDevEalArgvTest, MainLcoreOfTheApplicationJoinsTheEnvironmentCorelist) {
+  setenv("MTL_LCORE_ARGUMENT", "10-12,15", 1);
+  ut_dev_set_lcores(ctx_, 3, nullptr);
+
+  ut_dev_eal_init(ctx_);
+
+  EXPECT_EQ(ValueAfter("-l"), "3,10-12,15");
+  EXPECT_EQ(ValueAfter("--main-lcore"), "3");
+}
+
+TEST_F(MtDevEalArgvTest, LcoresOfTheApplicationWinOverTheEnvironment) {
+  setenv("MTL_LCORE_ARGUMENT", "not a list", 1);
+  ut_dev_set_lcores(ctx_, 0, "52,53");
+
+  ut_dev_eal_init(ctx_);
+
+  EXPECT_EQ(ut_dev_eal_init_calls(ctx_), 1);
+  EXPECT_EQ(ValueAfter("-l"), "0,52,53");
+}
+
+/* The FFmpeg plugin compares the parameters of a second session with the ones that it
+ * gave to mtl_init(). */
+TEST_F(MtDevEalArgvTest, EnvironmentCorelistKeepsTheFlagsOfTheApplication) {
+  uint64_t flags = ut_dev_flags(ctx_);
+  setenv("MTL_LCORE_ARGUMENT", "10-12,15", 1);
+
+  ut_dev_eal_init(ctx_);
+
+  EXPECT_EQ(ut_dev_flags(ctx_), flags);
+}
+
+TEST_F(MtDevEalArgvTest, EmptyEnvironmentCorelistIsUnset) {
+  setenv("MTL_LCORE_ARGUMENT", "", 1);
+
+  ut_dev_eal_init(ctx_);
+
+  EXPECT_EQ(ut_dev_eal_init_calls(ctx_), 1);
+  EXPECT_FALSE(HasOption("-l"));
+}
+
+TEST_F(MtDevEalArgvTest, InvalidEnvironmentCorelistIsRejected) {
+  for (const char* lcores : {"ten", "10;11", "10 --no-huge", " ", "0x3"}) {
+    setenv("MTL_LCORE_ARGUMENT", lcores, 1);
+    EXPECT_EQ(ut_dev_eal_init(ctx_), -EINVAL) << lcores;
+  }
+  EXPECT_EQ(ut_dev_eal_init_calls(ctx_), 0);
+}
+
+TEST_F(MtDevEalArgvTest, EnvironmentCorelistOneByteTooLongIsRejected) {
+  std::string lcores(ut_dev_eal_lcores_max_len(), '7');
+  setenv("MTL_LCORE_ARGUMENT", lcores.c_str(), 1);
+  EXPECT_EQ(ut_dev_eal_init(ctx_), -EINVAL);
+  EXPECT_EQ(ut_dev_eal_init_calls(ctx_), 0);
+
+  lcores.pop_back();
+  setenv("MTL_LCORE_ARGUMENT", lcores.c_str(), 1);
+  ut_dev_eal_init(ctx_);
+  EXPECT_EQ(ValueAfter("-l"), lcores);
 }

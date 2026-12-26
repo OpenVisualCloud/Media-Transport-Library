@@ -34,12 +34,9 @@
 #   EBU_IP           EBU LIST server IP for PCAP compliance analysis.
 #                    OPTIONAL — only set this if the human explicitly asked
 #                    for compliance/EBU checking (agent must ASK, never
-#                    assume or guess an EBU server). Requires EBU_USER and
-#                    EBU_PASSWORD too; all three are required together.
-#   EBU_USER         EBU LIST server username (paired with EBU_IP).
-#   EBU_PASSWORD     EBU LIST server password (paired with EBU_IP). Never
-#                    placed on a command line — read from the environment
-#                    only, so it doesn't leak into `ps` output.
+#                    assume or guess an EBU server). Requires EBU_USER too.
+#   EBU_USER         EBU LIST server username (paired with EBU_IP). The suite
+#                    reads its password from EBU_PASSWORD when it runs.
 #   CAPTURE_PCI_DEVICE  dedicated NIC PF BDF (different physical PF/card than
 #                    PCI_DEVICE_BDF, e.g. 0000:15:00.1) used for netsniff-ng
 #                    packet capture. Passed to gen_config.py as its own
@@ -82,7 +79,6 @@ set -uo pipefail # NOTE: no -e; we manage errors per stage
 : "${CAPTURE_PCI_DEVICE:=}"
 : "${EBU_IP:=}"
 : "${EBU_USER:=}"
-: "${EBU_PASSWORD:=}"
 : "${SSH_KEY:=}"
 : "${VERBOSE:=0}"
 : "${CHECK_ONLY:=0}"
@@ -467,45 +463,27 @@ stage_venv() {
 		}
 }
 
-# Prints the vendor:device of PCI address $1, as gen_config.py writes it.
-pci_vendor_device() {
-	[[ "$1" == *.* ]] || {
-		echo "$1"
-		return
-	}
-	local out
-	out=$(lspci -s "${1#0000:}" -n 2>/dev/null | awk '{print $3}')
-	echo "${out:-$1}"
-}
-
 stage_configs() {
-	local detected_bdf detected_vendor_device cur_vd need_regen=0 cur_sniff want_sniff=""
+	local detected_bdf cur_bdf need_regen=0 cur_sniff
 	detected_bdf=$(lspci -nn | grep -Ei '8086:(1592|12d2|579d|1249)' | head -1 | awk '{print "0000:"$1}')
-	# The requested PF decides, not the first PF of lspci.
-	[[ -z "$PCI_DEVICE_BDF" ]] || detected_bdf="${PCI_DEVICE_BDF%%,*}"
-	if [[ -n "$detected_bdf" ]]; then
-		detected_vendor_device=$(pci_vendor_device "$detected_bdf")
-	fi
-	[[ -z "$CAPTURE_PCI_DEVICE" ]] || want_sniff=$(pci_vendor_device "$CAPTURE_PCI_DEVICE")
 
 	if [[ -f tests/acceptance/configs/topology_config.yaml &&
 		-f tests/acceptance/configs/test_config.yaml ]]; then
-		cur_vd=$(grep -m1 'pci_device:' tests/acceptance/configs/topology_config.yaml | tr -d "' " | cut -d: -f2-)
+		cur_bdf=$(grep -m1 'pci_address:' tests/acceptance/configs/topology_config.yaml | tr -d "' " | cut -d: -f2-)
 		local cur_compliance
 		cur_compliance=$(grep -m1 '^compliance:' tests/acceptance/configs/test_config.yaml | awk '{print $2}')
 		cur_sniff=$(grep -m1 'sniff_pci_device:' tests/acceptance/configs/test_config.yaml | tr -d "' " | cut -d: -f2-)
-		cur_sniff=$(pci_vendor_device "$cur_sniff")
-		if [[ -n "$detected_vendor_device" && "$cur_vd" != "$detected_vendor_device" ]]; then
-			warn "configs: stale pci_device '$cur_vd' != requested '$detected_vendor_device' — regenerating"
+		if [[ -n "$PCI_DEVICE_BDF" && "$cur_bdf" != "${PCI_DEVICE_BDF%%,*}" ]]; then
+			warn "configs: stale pci_address '$cur_bdf' != requested '${PCI_DEVICE_BDF%%,*}' — regenerating"
 			need_regen=1
 		elif [[ -n "$EBU_IP" && "$cur_compliance" != "true" ]]; then
 			warn "configs: EBU_IP provided but compliance not yet enabled in existing config — regenerating"
 			need_regen=1
-		elif [[ "$cur_sniff" != "$want_sniff" ]]; then
-			warn "configs: sniff_pci_device '${cur_sniff:-<none>}' != CAPTURE_PCI_DEVICE '${want_sniff:-<none>}' — regenerating"
+		elif [[ "$cur_sniff" != "$CAPTURE_PCI_DEVICE" ]]; then
+			warn "configs: sniff_pci_device '${cur_sniff:-<none>}' != CAPTURE_PCI_DEVICE '${CAPTURE_PCI_DEVICE:-<none>}' — regenerating"
 			need_regen=1
-		elif [[ -n "$detected_vendor_device" ]]; then
-			log "configs: kept (already present, NIC=$cur_vd)"
+		elif [[ -n "$cur_bdf" ]]; then
+			log "configs: kept (already present, NIC=$cur_bdf)"
 		else
 			log "configs: kept (already present)"
 		fi
@@ -540,19 +518,13 @@ stage_configs() {
 
 	local ebu_args=()
 	if [[ -n "$EBU_IP" ]]; then
-		# gen_config.py reads EBU_PASSWORD from the environment.
-		export EBU_PASSWORD
 		ebu_args=(--ebu_ip "$EBU_IP" --ebu_user "$EBU_USER")
 	fi
 
 	log "configs: gen_config.py PCI=$pci_device_arg CAPTURE_PCI=${CAPTURE_PCI_DEVICE:-<none>} KEY=$SSH_KEY TEST_TIME=$TEST_TIME$([[ -n "$EBU_IP" ]] && echo " EBU_IP=$EBU_IP")"
-	# gen_config.py resolves each BDF to 'vendor:device' (what the framework's
-	# PCIDevice parser wants, not a bus address) and assigns interface_index
-	# scoped per vendor:device group itself, so no post-hoc patching is
-	# needed here.
 	(cd tests/acceptance/configs &&
 		"../venv/bin/python3" gen_config.py \
-			--session_id 0 --mtl_path "$repo_root" \
+			--mtl_path "$repo_root" \
 			--pci_device "$pci_device_arg" --ip_address 127.0.0.1 \
 			--username root --key_path "$SSH_KEY" "${capture_args[@]}" \
 			--media_path /mnt/media --test_time "$TEST_TIME" "${ebu_args[@]}")

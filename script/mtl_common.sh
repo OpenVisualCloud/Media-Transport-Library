@@ -472,6 +472,12 @@ function require_root() {
 	return 1
 }
 
+# Loads vfio-pci when it is not loaded. Only root can.
+function require_vfio_pci() {
+	[ ! -d /sys/module/vfio_pci ] || return 0
+	require_root "vfio-pci is not loaded, and to load it" && modprobe vfio-pci
+}
+
 # From ICE_RELEASE_MIN_VER on, MTL runs on the ICE release unpatched. An earlier
 # version needs patches/ice_drv/<version>, whose last patch renames the driver
 # Kahawai_<version>, some with a date suffix.

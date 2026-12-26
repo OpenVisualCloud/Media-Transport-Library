@@ -11,7 +11,7 @@ The acceptance tests are the pytest suite in `tests/acceptance/`. They run the M
 - The FFmpeg and GStreamer plugins of MTL.
 - The DMA, kernel-socket, native AF_XDP and virtio-user backends.
 - MtlManager, the internal PTP of MTL, the RSS modes, and the RX timing parser.
-- Performance sweeps, and the comparison of two builds (perf-compare).
+- Performance sweeps, and the comparison of two builds.
 - The EBU LIST compliance verdict of the captured packets.
 
 Three applications send and receive the streams: RxTxApp, FFmpeg with the MTL plugin, and GStreamer with the MTL plugin. An adapter in `mtl_engine/` drives each application. A test does not call the library API.
@@ -46,7 +46,7 @@ Each host needs an Intel E810, E830 or E835 NIC. The suite connects to each host
 | Topology | One host, role `sut` | Two hosts, roles `sut` and `client` |
 | Traffic | TX on `network_interfaces[0]`, RX on `network_interfaces[1]` of the same host | TX on one host, RX on the other host, over the wire. The run validates the two applications |
 | Capture and compliance | Yes, on the receive-side PF | No. A request for compliance fails at once, and does not skip. The performance sweep has its own EBU LIST pass (`--perf_compliance`) |
-| CI | The PR smoke tests and the nightly | The performance and perf-compare workflows on a pair of performance hosts |
+| CI | The PR smoke tests and the nightly | The nightly and the performance workflow on a pair of performance hosts |
 
 ## Layout
 
@@ -56,9 +56,9 @@ Each host needs an Intel E810, E830 or E835 NIC. The suite connects to each host
 | `pytest.ini` | The markers, the log file `pytest.log`, and the pytest cache directory |
 | `requirements.txt` | The Python packages of the suite |
 | `tests/single/`, `tests/dual/` | The single-host and dual-host suites, one directory for each protocol or backend |
-| `tests/xfail.py` | Checks for known MTL issues. Each check marks the case `xfail` and records the issue for the report |
+| `tests/xfail.py` | Checks for known MTL issues. Each check marks the case `xfail` and records the issue for the report. |
 | `mtl_engine/` | The adapters, the media registry, the compliance and the integrity sessions: [Test engine](#test-engine) |
-| `common/` | Host control, the integrity tools, the FFmpeg handler, the reports: [Common helpers](#common-helpers) |
+| `common/` | Host control, the integrity tools, the reports: [Common helpers](#common-helpers) |
 | `configs/` | The two configuration files, their examples and their generator: [Configuration](#configuration) |
 | `compliance/` | The EBU LIST client (`compliance_client.py`, `upload_pcap.py`): it uploads a pcap file and reads the report |
 | `create_pcap_file/` | The packet capture: `netsniff.py` (`NetsniffRecorder`) and `tcpdump.py` |
@@ -81,7 +81,7 @@ Each directory of `tests/single/` tests one protocol or one backend. One source 
 | `performance/` | Capacity sweeps on 1 to 4 NICs, TX only and TX with RX |
 | `ptp/` | The internal PTP of MTL, with ST 2110-20 across interface profiles |
 | `rss_mode/` | The RSS modes, for audio and for video |
-| `rx_timing/` | The RX timing parser (ST 2110-21) for video formats and replicas, in an exclusive CPU partition |
+| `rx_timing/` | The RX timing parser (ST 2110-21) for video formats and replicas, on isolated CPUs |
 | `st20/` | ST 2110-20 RTP-level TX user pacing |
 | `st20p/` | ST 2110-20 pipeline: formats, format conversion, input formats, frame rates, resolutions, interlace, pacing, pacing way, packing, ST 2022-7 redundancy, multicast, many sessions, RSS, RGB24, integrity, drop when late, mono pool, transport format |
 | `st22p/` | ST 2110-22 compressed video: codec, format, frame rate, interlace, quality, ST 2022-7 redundancy, unicast |
@@ -100,12 +100,10 @@ Each test of `tests/dual/` sends from one host to the other host. All tests exce
 | --- | --- |
 | `ffmpeg/` | FFmpeg RX with FFmpeg TX or with RxTxApp TX, also RGB24 with one or many sessions |
 | `gstreamer/` | GStreamer: ancillary formats, audio formats, video formats, video resolutions |
-| `performance/` | `test_vf_perf_dualhost.py`: capacity sweeps. `test_perf_compare.py`: two builds side by side ([perf_compare.md](../development/perf_compare.md)) |
+| `performance/` | `test_vf_perf_dualhost.py`: capacity sweeps, or a comparison of two builds ([perf_compare.md](../development/perf_compare.md)) |
 | `st20p/` | ST 2110-20: frame rates, integrity, interlace, pacing, packing, resolutions, multicast |
 | `st30p/` | ST 2110-30: integrity, channels, formats, packet time, sampling, multicast |
 | `st40p/` | ST 2110-40: test modes |
-
-`mtl_engine/tests/` holds the tests of the engine itself: the oracles and the RxTxApp configuration.
 
 ## Configuration
 
@@ -113,14 +111,14 @@ Two YAML files in `configs/` describe a run. Each pytest command names them with
 
 | File | Tells | Holds |
 | --- | --- | --- |
-| `topology_config.yaml` | Which hardware the run uses | The hosts and their roles (`sut`, `client`), the NIC ports of each host (`pci_device` and `interface_index`), the SSH connections, and `extra_info` for each host (`mtl_path`, `media_path`) |
-| `test_config.yaml` | How the run behaves | `session_id`, `test_time`, `interface_type`, the RAM disks, `capture_cfg` (the capture and its NIC), `ebu_server` |
+| `topology_config.yaml` | Which hardware the run uses | The hosts and their roles (`sut`, `client`), the NIC ports of each host (`pci_address`, or `pci_device` and `interface_index`), the SSH connections, and `extra_info` for each host (`mtl_path`, `media_path`) |
+| `test_config.yaml` | How the run behaves | `test_time`, `interface_type`, the RAM disks, `capture_cfg` (the capture and its NIC), `ebu_server` |
 
-- `configs/gen_config.py` makes the two files from command-line arguments. It changes each PCI address (BDF) to its vendor:device ID. The setup script runs it.
+- `configs/gen_config.py` makes the two files from command-line arguments. The setup script runs it.
 - `configs/examples/` holds a minimal example of each file.
 - The framework reads only the two files that the options name.
 - The `test_config` fixture gives `test_config.yaml` to a test as a dictionary. A test reads it, and does not write to it.
-- `session_id` selects the addresses of the run (`192.168.<session_id>.x`, multicast `239.1.<session_id>.x`), so two runs can share one network.
+- `MTL_TEST_IP_RANGE` and `MTL_TEST_MCAST_RANGE` of the environment give the addresses of the run. Two runs on one network need different ranges.
 
 ## Test engine
 
@@ -151,17 +149,11 @@ An adapter that differs overrides a concrete method, and a comment tells why. `F
 
 `RxTxApp.py`, `ffmpeg_app.py` and `GstreamerApp.py` are procedural modules from before the adapters. The migration is not complete:
 
-- `RxTxApp.py` (`execute_test()`, `execute_perf_test()`, `execute_dual_test()` and the output checks): all of `tests/dual/st20p`, `st30p`, `st40p` and `tests/single/performance/` use it. Do not confuse it with `rxtxapp.py`, the adapter.
+- `RxTxApp.py` (`execute_dual_test()` and the output checks): all of `tests/dual/st20p`, `st30p` and `st40p` use it. Do not confuse it with `rxtxapp.py`, the adapter.
 - `ffmpeg_app.py`: `tests/dual/ffmpeg/` uses it, and `ffmpeg.py` still calls its command builders.
 - `GstreamerApp.py`: `tests/dual/gstreamer/` and `tests/single/gstreamer/anc_format/` use it. The shared st20p, st30p and st40p tests use `gstreamer.py`.
 
 Do not extend these modules, and do not add a test that imports `RxTxApp.py`. Use `Application`.
-
-### perf-compare
-
-`mtl_engine/perf_compare/` is the one engine that starts its processes itself. A round runs two builds at the same time on two hosts, each build with a TX and an RX instance.
-Each instance needs what `execute_test()` does not give: a systemd unit with the cpuset and the memory nodes of its slot, its own L3 ways (CAT) when the two builds share a socket, and bpftrace collectors for each measurement window.
-So it takes only the command and the configuration of `RxTxApp`, and `records.py` reads the stat dumps of libmtl window by window. Its test uses the `perf_compare` fixture and the steps of [What a test owns](#what-a-test-owns). [perf_compare.md](../development/perf_compare.md) gives the design.
 
 ### Modules
 
@@ -171,21 +163,21 @@ So it takes only the command and the configuration of `RxTxApp`, and `records.py
 | `config/universal_params.py`, `config/mappings.py` | The one vocabulary of the test parameters, and how each application translates it |
 | `rxtxapp_config.py` | The template of the RxTxApp JSON configuration |
 | `RxTxApp.py`, `ffmpeg_app.py`, `GstreamerApp.py` | The [legacy modules](#legacy-modules) |
-| `execute.py` | Process control: `RaisingThread` (a thread that gives its exception to the caller), `AsyncProcess`, `call()`, `calls()`, `run()`, `run_in_background()`, `wait()`, `waitall()`, `killproc()`, `kill_stale_processes()`, `read_remote_log()`, and `log_fail()`, `log_info()`, `log_warn()`, `log_result_note()` |
+| `execute.py` | Process control: `RaisingThread` (a thread that gives its exception to the caller), `AsyncProcess`, `call()`, `calls()`, `run()`, `wait()`, `killproc()`, `kill_stale_processes()`, `read_remote_log()`, and `log_fail()`, `log_info()`, `log_warn()`, `log_result_note()` |
 | `const.py` | The log directories (`logs`, `logs/performance`), the `TESTCMD` log level, `FRAMES_CAPTURE`, the NIC family of each device ID, the TxPP families, and the `.local_install` path of each binary and library |
 | `media_files.py` | The media registry: [Media](#media) |
 | `media_creator.py` | Makes media files: video (GStreamer), audio (SoX), text, and an RFC 8331 ancillary file |
-| `ramdisk.py` | `Ramdisk`: mounts, checks and unmounts a tmpfs RAM disk |
+| `ramdisk.py` | `Ramdisk`: makes a directory under `/dev/shm` and removes it |
 | `integrity.py` | Frame comparison by MD5 (`check_st20p_integrity()`, `check_st30p_integrity()`), frame and sample sizes, and the minimum frame count of a recording. A new validation method goes here, or into a new module |
 | `integrity_session.py`, `pcap_compliance.py` | `IntegritySession` ([Media integrity](#media-integrity)), and `CaptureIntent`, `ComplianceSession`, `NO_COMPLIANCE` ([Packet compliance](#packet-compliance)) |
-| `wire_compliance.py` | The EBU LIST pass of the performance sweep and of perf-compare, on the wire |
+| `wire_compliance.py` | The EBU LIST pass of the performance sweep, on the wire |
 | `performance_monitoring.py` | The performance oracle: frame rate, frames, throughput and cores |
 | `csv_report.py` | The CSV report: `csv_add_test()`, `csv_write_report()`, `update_compliance_result()`, `get_compliance_result()`. A new report format goes here |
 | `stash.py` | The data of the current test: the result media and their cleanup, the result log, the issue, the result note |
-| `ip_pools.py` | The IP address pools that `session_id` selects |
+| `ip_pools.py` | The IP address pools, from `MTL_TEST_IP_RANGE` and `MTL_TEST_MCAST_RANGE` |
 | `dma.py` | DMA devices: detection, NUMA check, setup (DSA, CBDMA and the other DMA engines that DPDK supports) |
 | `rtcp_nack.py` | Crafted RTCP NACK datagrams for the TX retransmit path |
-| `perf_compare/` | Two builds side by side: [perf-compare](#perf-compare) |
+| `perf_compare.py` | Two builds in turn at a fixed load: [perf_compare.md](../development/perf_compare.md) |
 
 ## Fixtures
 
@@ -195,7 +187,7 @@ The `pytest-mfd-config` plugin gives `topology`, `test_config` and `hosts`, the 
 flowchart TD
     A[topology / test_config / hosts<br/><i>pytest-mfd-config</i>] --> B[nic_port_list<br/>session VF pool -> host.vfs]
     A --> C[setup_interfaces<br/>InterfaceSetup, per test]
-    A --> D[media_ramdisk / prepare_ramdisk<br/>tmpfs for media and pcaps]
+    A --> D[media_ramdisk / prepare_ramdisk<br/>/dev/shm for media and pcaps]
     A --> E[mtl_manager<br/>MtlManager per host]
     A --> F[ptp_sync<br/>only for @pytest.mark.ptp]
     D --> G[media_file<br/>stage asset to ramdisk]
@@ -321,7 +313,6 @@ A normal compliance run uses no PTP daemon. The framework gives the capture time
 | `host_setup.py` | Host checks: hugepages, turbo boost, the CPU performance governor, CPU isolation, and a PF that is up |
 | `mtl_manager/mtlManager.py` | `MtlManager`: starts and stops the MtlManager process of a host (the `mtl_manager` fixture) |
 | `integrity/` | The video and audio integrity checks: [Integrity checks](#integrity-checks) |
-| `ffmpeg_handler/` | FFmpeg command classes: [FFmpeg handler](#ffmpeg-handler) |
 | `collect_platform_info.py` | Reads the software and hardware configuration of a host over SSH. The `collect_platform_config` fixture writes one JSON file for each host into the log directory |
 | `generate_report.py` | Makes an HTML performance report from the log directories |
 | `gen_frames.sh` | Makes YUV test frames with a frame number for the video integrity check |
@@ -343,68 +334,6 @@ A normal compliance run uses no PTP daemon. The framework gives the capture time
 A test usually uses the `media_integrity` fixture ([Media integrity](#media-integrity)). To use a runner directly, make it with the host, `test_repo_path`, `src_url`, `out_name` and the media arguments. Then call `setup()` and `run()`. `run()` gives `True` for a pass.
 
 `test_audio_integrity.sh` and `test_audio_runner.py` test the audio check on generated PCM files.
-
-## FFmpeg handler
-
-`common/ffmpeg_handler/` holds classes that build and run FFmpeg commands for the MTL plugin and for the Media Communications Mesh (MCM) plugin.
-
-> **Note:** No test of this tree imports `common/ffmpeg_handler/`. Its `ffmpeg.py` imports `mcm.Engine`, a module of the MCM test framework, which is not in this tree. The FFmpeg tests of this suite use the adapter `mtl_engine/ffmpeg.py`.
-
-| Module | What it holds |
-| --- | --- |
-| `ffmpeg_io.py`, `mtl_ffmpeg.py`, `mcm_ffmpeg.py` | `FFmpegIO`, `FFmpegVideoIO` and `FFmpegAudioIO`. The `FFmpegMtl*` classes: the input and output of the MTL plugin (st20p, st22p, st30p). The `FFmpegMcm*` classes: the input and output of the MCM plugin |
-| `ffmpeg.py` | `FFmpeg` (builds the command), `FFmpegExecutor` (starts and stops the process), and `no_proxy_to_prefix_variables()` |
-| `ffmpeg_enums.py` | The format enumerations (`FFmpegAudioFormat`, `FFmpegAudioRate`, `FFmpegVideoFormat`, `MtlPcmFmt`, `MtlFAudioFormat`, `McmFAudioFormat`, `PacketTime`, `McmConnectionType`, `McmTransport`, `McmTransportPixelFormat`) and their helpers |
-| `mtl_st30p.py` | No code: the license header only |
-
-### FFmpegIO class and subclasses
-
-The source of each class lists its attributes.
-
-```mermaid
-classDiagram
-    direction LR
-    FFmpegIO <|-- FFmpegVideoIO
-    FFmpegIO <|-- FFmpegAudioIO
-    FFmpegIO <|-- FFmpegMcmMemifAudioIO
-    FFmpegIO <|-- FFmpegMcmMemifVideoIO
-    FFmpegIO <|-- FFmpegMcmST2110CommonIO
-    FFmpegMcmST2110CommonIO <|-- FFmpegMcmST2110AudioIO
-    FFmpegMcmST2110AudioIO <|-- FFmpegMcmST2110AudioRx
-    FFmpegMcmST2110AudioIO <|-- FFmpegMcmST2110AudioTx
-    FFmpegMcmST2110CommonIO <|-- FFmpegMcmST2110VideoIO
-    FFmpegMcmST2110VideoIO <|-- FFmpegMcmST2110VideoRx
-    FFmpegMcmST2110VideoIO <|-- FFmpegMcmST2110VideoTx
-    FFmpegIO <|-- FFmpegMtlCommonIO
-    FFmpegMtlCommonIO <|-- FFmpegMtlCommonRx
-    FFmpegMtlCommonIO <|-- FFmpegMtlCommonTx
-    FFmpegMtlCommonRx <|-- FFmpegMtlSt20pRx
-    FFmpegMtlCommonTx <|-- FFmpegMtlSt20pTx
-    FFmpegMtlCommonRx <|-- FFmpegMtlSt22pRx
-    FFmpegMtlCommonTx <|-- FFmpegMtlSt22pTx
-    FFmpegMtlCommonRx <|-- FFmpegMtlSt30pRx
-    FFmpegMtlCommonTx <|-- FFmpegMtlSt30pTx
-```
-
-`mcm_ffmpeg.py` also has `FFmpegMcmMultipointGroupCommonIO` (a child of `FFmpegIO`) and its two children `FFmpegMcmMultipointGroupAudioIO` and `FFmpegMcmMultipointGroupVideoIO`. The diagram does not show them.
-
-### FFmpeg and FFmpegExecutor classes
-
-| Class | Attributes | Methods |
-| --- | --- | --- |
-| `FFmpeg` | `prefix_variables: dict`, `ffmpeg_path: str = "ffmpeg"` (the `ffmpeg` of `$PATH`), `ffmpeg_input: FFmpegIO = None`, `ffmpeg_output: FFmpegIO = None`, `yes_overwrite: bool = False` | `get_items()`. `get_command()`: each `key=value` of `prefix_variables` and a space, then `ffmpeg_path`, the input, the output, and `-y` when `yes_overwrite` is true |
-| `FFmpegExecutor` | `host`, `ff: FFmpeg`, `log_path = None`, `_processes = []` | `start()`: starts the command of `ff` on the host, and saves its output to a log file. `stop(wait=0.0)`: waits up to `wait` seconds for each process to end, then stops it, and kills it if it does not stop |
-
-One `FFmpeg` object takes one input and one output only. The handler has no filters for more inputs or outputs.
-
-### Audio format value matrix
-
-| PCM format | FFmpeg `-f` (`FFmpegAudioIO`) | MCM `-f` (`FFmpegMcmMemifAudioIO`, `FFmpegMcmMultipointGroupAudioIO`, `FFmpegMcmST2110AudioIO`) | MTL TX `-pcm_fmt` (`FFmpegMtlSt30pTx`) | MTL RX `-pcm_fmt` (`FFmpegMtlSt30pRx`) | MTL TX `-f` (`FFmpegMtlSt30pTx`) | MTL RX `-f` (`FFmpegMtlCommonRx`) |
-| --- | --- | --- | --- | --- | --- | --- |
-| PCM16 | `s16be` (`FFmpegAudioFormat.pcm16.value`) | `mcm_audio_pcm16` (`McmFAudioFormat.pcm16.value`) | None | `pcm16` (`MtlPcmFmt.pcm16.value`) | `mtl_st30p_pcm16` (`MtlFAudioFormat.pcm16.value`) | `mtl_st30p` (`"mtl_st30p"`) |
-| PCM24 | `s24be` (`FFmpegAudioFormat.pcm24.value`) | `mcm_audio_pcm24` (`McmFAudioFormat.pcm24.value`) | None | `pcm24` (`MtlPcmFmt.pcm24.value`) | `mtl_st30p` (`MtlFAudioFormat.pcm24.value`) | `mtl_st30p` (`"mtl_st30p"`) |
-
-"None" in the MTL TX `-pcm_fmt` column means: do not use this option for a transmission.
 
 ## Test strategy
 
@@ -506,12 +435,14 @@ Before the run, the `pytest-setup` action prepares the virtual environment, chec
 | Workflow and job | Starts | Runs on | pytest selection |
 | --- | --- | --- | --- |
 | `cicd-pr-check.yml`, `run-smoke-tests` | A PR that matches the `smoke_tests` filter of `.github/path_filters.yml` (for example `tests/acceptance/**`), and a manual run. Only in the upstream repository | `e810`, `e830`, `e835`: blocks the PR, 90 min. `i225`: does not block (`continue-on-error`), 45 min | `./tests -m smoke -x`. On `i225`: `./tests -m low_bandwidth`, 60 s of traffic for each case |
-| `nightly.yml`, `run-pytest` | A `workflow_dispatch` for `main`, and a manual run | `e810`, `e830`, `e835`, 720 min | `./tests/single/<dir> -m nightly` for `cross_app`, `st40p`, `gstreamer`, `kernel_socket`, `rss_mode`, `rx_timing`, `st20p`, `st22p`, `st30p`, `xdp` |
-| `performance.yml` | Each day at 22:00 UTC, and by hand | `[self-hosted, perf, sut]` | `./tests/dual/performance -k "1080p and 59fps"` by default, with `-m`, `--num_sessions`, `--sch_quota` and `--sut_app_args` from the inputs. The scheduled run, or a run that asks for it, adds `--perf_compliance` |
-| `perf-compare.yml` | By hand | The pair of performance hosts | `./tests/dual/performance/test_perf_compare.py` with the `--perf_compare_*` options |
+| `nightly.yml`, `run-pytest` | A `workflow_dispatch` for `main`, and a manual run | `e810`, `e830`, `e835`, 720 min | `./tests/single/<dir> -m nightly` for `cross_app`, `st40p`, `gstreamer`, `kernel_socket`, `rss_mode`, `rx_timing`, `st20p`, `st22p`, `st30p`, `xdp`. `kernel_socket` runs on `e810` only, `xdp` only on the runner with the label `xdp` |
+| `nightly.yml`, `run-performance` | With `run-pytest`. The input `performance` turns it off, and so does `gtest_filter`, `pytest_dir` or `pytest_filter` | `[self-hosted, perf, sut]`, 720 min | `./tests/dual/performance -k "1080p and 59fps" --perf_compliance`, 120 s of traffic for each run |
+| `performance.yml` | By hand | `[self-hosted, perf, sut]`, 720 min | The same by default. The inputs change `-m`, `-k`, `--num_sessions`, `--sch_quota`, `--sut_app_args` and the test time, and turn `--perf_compliance` off. `baseline` compares two versions |
 | `custom-pytest.yml` | By hand | `e810`, `e830`, `e825` or `e835` | `./<dir>` with `-m <marker>` and `-k <filter>` from the inputs |
 
 - `-x` stops a smoke leg at the first failure. The `i225` leg does not stop, so one failure does not hide the others. The card of the `i225` leg has no port for the capture.
+- Both performance jobs use the `run-performance` action, and the combined nightly report does not show them. Their report is `performance_report.html` in the artifact `perf-test-report-<runner>-<attempt>`. It compares each case with the last run and with the best run of main.
+- A run of main with the default settings goes into the performance history, from either workflow. A count more than 10 % below the second fewest of the last 10 runs of main gives a warning on the run page.
 - The smoke legs check the disk space, the media share and the EBU LIST server before the run. Each leg writes `report.html` and `report.json` at the repository root, uploads them as `smoke-test-report-<nic>`, and adds the result to the job summary.
 - The nightly `st20p` directory takes about 6 hours on one runner, so it runs as 4 shards (`--shard K/4`). A manual nightly run can set `pytest` (run the pytest legs or not), `pytest_dir` (one directory of `tests/single/`) and `pytest_filter` (a `-k` expression for each directory).
 - Each nightly leg uploads `nightly-test-report-<nic>-<dir>` (with `-<shard>` for a shard) and `system-info-<nic>-<dir>`. `aggregate-python-reports` combines them into `nightly-pytest-combined-report`. `combined-report` writes `combined_nightly_report.html`: [The nightly report](README.md#the-nightly-report).

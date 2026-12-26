@@ -16,6 +16,7 @@ script_folder="$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")"
 IOAT_IDS="6f20 6f21 6f22 6f23 6f24 6f25 6f26 6f27 6f2e 6f2f 2021 0b00"
 IDXD_IDS="0b25 11fb 1212"
 SYSFS_PCI_DEVICES="/sys/bus/pci/devices"
+VFIO_DIR="/dev/vfio"
 
 show_help() {
 	cat <<EOF
@@ -28,6 +29,10 @@ A port is a PCI address (0000:af:00.0, also a VF) or an interface name.
 
 REQUIRED PACKAGES (Debian/Ubuntu):
 	dpdk (dpdk-devbind.py, from script/mtl_build_dpdk.sh) kmod
+
+bind and reset need write access to the sysfs files of the DMA devices and of
+vfio-pci, or root: see doc/development/ci_runner_setup.md. Only root can load
+vfio-pci.
 
 OPTIONS:
 	-h, --help	Show this help message
@@ -49,9 +54,9 @@ ENVIRONMENT:
 				or the prefix of an installed mtl_dma_setup.sh)
 
 EXAMPLES:
-	sudo ${script_name} bind 0000:af:00.0
-	sudo ${script_name} bind
-	sudo ${script_name} reset
+	${script_name} bind 0000:af:00.0
+	${script_name} bind
+	${script_name} reset
 	RxTxApp --dma_dev \$(${script_name} get 0000:af:01.0) ...
 EOF
 }
@@ -87,6 +92,14 @@ node_devices() {
 	}' | sort -s -n -k1,1 | cut -d' ' -f2-
 }
 
+# Prints the devices of node_devices whose driver this account can change.
+own_devices() {
+	local bdf rest
+	while read -r bdf rest; do
+		[ ! -w "${SYSFS_PCI_DEVICES}/${bdf}/driver_override" ] || echo "${bdf} ${rest}"
+	done < <(node_devices "$1")
+}
+
 # Prints the NUMA node of port $1.
 port_numa() {
 	local dev="${SYSFS_PCI_DEVICES}/$1"
@@ -117,32 +130,24 @@ numa_nodes() {
 
 # vfio-pci does not bind Intel DSA while its denylist is on. The kernel reads
 # disable_denylist only when it loads the module (doc/features/dma.md).
-load_vfio_pci() {
-	local kind=$1 denylist=/sys/module/vfio_pci/parameters/disable_denylist
-	if [ -d /sys/module/vfio_pci ]; then
-		[ "${kind}" = idxd ] && [ "$(cat "${denylist}" 2>/dev/null)" = N ] || return 0
-		if compgen -G "/sys/bus/pci/drivers/vfio-pci/*:*:*.*" >/dev/null; then
-			log_error "vfio-pci has its denylist on, so it cannot bind Intel DSA."
-			log_error "A reload of vfio-pci turns the denylist off, but vfio-pci holds devices now."
-			log_error "Unbind these devices, or set the option and reboot:"
-			log_error "  echo 'options vfio-pci disable_denylist=1' | sudo tee /etc/modprobe.d/vfio-pci.conf"
-			return 1
-		fi
-		log_info "Reload vfio-pci with disable_denylist=1 for Intel DSA."
-		modprobe -r vfio-pci
-	fi
-	modprobe vfio-pci disable_denylist=1
+check_denylist() {
+	[ "$1" = idxd ] && [ "$(cat /sys/module/vfio_pci/parameters/disable_denylist 2>/dev/null)" = N ] || return 0
+	log_error "vfio-pci has its denylist on, so it cannot bind Intel DSA. As root, set the option and reboot:"
+	log_error "  echo 'options vfio-pci disable_denylist=1 disable_idle_d3=1' >/etc/modprobe.d/vfio-pci.conf"
+	return 1
 }
 
 # Binds DMA_CHANNELS DMA devices on NUMA node $1 to vfio-pci.
 bind_node() {
 	local numa=$1 bdf driver kind dev bound=()
+	# A host can give each account its own DMA devices.
 	while read -r bdf _ driver kind; do
 		if [ "${driver}" != vfio-pci ]; then
-			load_vfio_pci "${kind}"
+			check_denylist "${kind}" || return 1
+			dev="${SYSFS_PCI_DEVICES}/${bdf}"
+			# needs permission: write to driver_override, unbind and bind of the drivers
 			dpdk-devbind.py -b vfio-pci "${bdf}"
 			# dpdk-devbind.py exits 0 also when the kernel refuses the bind.
-			dev="${SYSFS_PCI_DEVICES}/${bdf}"
 			if [ "$(basename "$(readlink -f "${dev}/driver")")" != vfio-pci ]; then
 				[ "$(cat "${dev}/driver_override" 2>/dev/null)" != vfio-pci ] || echo >"${dev}/driver_override"
 				log_error "DMA ${bdf} is not on vfio-pci after dpdk-devbind.py -b. Look at dmesg."
@@ -150,7 +155,10 @@ bind_node() {
 			fi
 		fi
 		bound+=("${bdf}")
-	done < <(node_devices "${numa}" | head -n "${DMA_CHANNELS}")
+	done < <(own_devices "${numa}" | head -n "${DMA_CHANNELS}")
+
+	# udev gives /dev/vfio/<group>, which the bind made, to the account.
+	udevadm settle --timeout=10 || true
 
 	if [ "${#bound[@]}" -lt "${DMA_CHANNELS}" ]; then
 		log_warning "NUMA node ${numa} has ${#bound[@]} of ${DMA_CHANNELS} DMA devices."
@@ -160,11 +168,15 @@ bind_node() {
 	fi
 }
 
-# Returns 0 if a process holds the VFIO group of DMA device $1 open.
+# Prints the VFIO node of DMA device $1.
+vfio_node() {
+	echo "${VFIO_DIR}/$(basename "$(readlink -f "${SYSFS_PCI_DEVICES}/$1/iommu_group")")"
+}
+
+# Returns 0 if this account cannot open DMA device $1: the kernel lets only one
+# process open a VFIO group.
 dma_in_use() {
-	local group
-	group=$(basename "$(readlink -f "${SYSFS_PCI_DEVICES}/$1/iommu_group")")
-	{ find /proc/[0-9]*/fd -lname "/dev/vfio/${group}" -print -quit 2>/dev/null || true; } | grep -q .
+	! { : <>"$(vfio_node "$1")"; } 2>/dev/null
 }
 
 # Unbinds each DMA device on NUMA node $1 from vfio-pci, except a device in use
@@ -182,17 +194,20 @@ unbind_node() {
 			continue
 		fi
 		dpdk-devbind.py -u "${bdf}"
-	done < <(node_devices "${numa}")
+	done < <(own_devices "${numa}")
 }
 
-# Prints the DMA devices on vfio-pci on the NUMA nodes $@, separated by commas.
+# Prints the DMA devices on vfio-pci on the NUMA nodes $@ that this account can
+# use, separated by commas.
 get_devices() {
-	local numa list=()
+	local numa bdf driver list=()
 	for numa in "$@"; do
-		mapfile -t -O "${#list[@]}" list < <(node_devices "${numa}" | awk '$3 == "vfio-pci" {print $1}')
+		while read -r bdf _ driver _; do
+			[ "${driver}" != vfio-pci ] || [ ! -w "$(vfio_node "${bdf}")" ] || list+=("${bdf}")
+		done < <(node_devices "${numa}")
 	done
 	if [ "${#list[@]}" -eq 0 ]; then
-		log_error "No DMA device on vfio-pci on NUMA node $*. Run: sudo ${script_name} bind <port>"
+		log_error "No DMA device on vfio-pci on NUMA node $* that $(id -un) can use. Run: ${script_name} bind <port>"
 		return 1
 	fi
 	local IFS=,
@@ -227,7 +242,6 @@ main() {
 		return
 	fi
 
-	require_root "${script_name} ${cmd}" || return 1
 	mtl_dpdk_tools_path
 	require_commands dpdk-devbind.py:dpdk modprobe:kmod || return 1
 	: "${DMA_CHANNELS:=2}"
@@ -236,6 +250,11 @@ main() {
 		log_warning "This platform shows no Intel DMA device. Enable CBDMA or DSA in the BIOS."
 		return 0
 	fi
+	if [ -z "$(for numa in "${nodes[@]}"; do own_devices "${numa}"; done)" ]; then
+		log_error "$(id -un) cannot write driver_override of a DMA device on NUMA node ${nodes[*]}. Give the account this right (doc/development/ci_runner_setup.md), or run the script as root."
+		return 1
+	fi
+	require_vfio_pci || return 1
 	for numa in "${nodes[@]}"; do
 		[ "${cmd}" != reset ] || unbind_node "${numa}"
 		bind_node "${numa}"

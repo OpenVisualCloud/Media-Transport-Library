@@ -27,26 +27,13 @@ from datetime import datetime
 
 
 @dataclass
-class NicDmaInfo:
-    """NIC and DMA configuration parsed from RxTxApp logs."""
-
-    vf_addr: str = ""
-    pf_addr: str = ""
-    nic_numa: str = ""
-    dma_device: str = ""
-    dma_numa: str = ""
-    numa_match: str = ""  # "SAME" or "DIFFERENT"
-    pf_vf_pairs: list = field(default_factory=list)  # [(pf, vf), ...]
-
-
-@dataclass
 class HostInfo:
-    """Host info derived from runtime log data."""
+    """What the logs say about one host."""
 
-    name: str = ""
+    name: str
     role: str = ""  # "dut" / "companion"
-    vfs: list = field(default_factory=list)
-    nic_dma: NicDmaInfo = field(default_factory=NicDmaInfo)
+    ports: list = field(default_factory=list)  # [(PF, the VF that the sweeps use)]
+    dma: tuple | None = None  # (devices, their NUMA nodes, "SAME" or "MIXED")
 
 
 @dataclass
@@ -85,30 +72,32 @@ class SweepTest:
     # branch's when the branch under test is not main (None: no such history).
     main_hist: dict | None = None
     branch_hist: dict | None = None
+    # usual_fewest() of main's last runs, when this run is clearly below it.
+    usual: int = 0
+    link_limit: int = 0  # the sessions that fill the link, if the sweep started there
+
+    @property
+    def limited_by_link(self) -> bool:
+        return 0 < self.link_limit <= self.max_sessions
+
+    @property
+    def ports(self) -> int:
+        """The ports of a session: an ST 2022-7 session sends each packet on two."""
+        return 2 if self.redundant else 1
 
 
 # ── Regex patterns ────────────────────────────────────────────────────
 
 RE_HOST_ASSIGN = re.compile(
-    r"Host assignment.*?(?:SUT|DUT)=(\S+)\s.*?measured (TX|RX)\s*\|"
-    r"\s*TX=(\S+),\s*RX=(\S+)"
+    r"Host assignment.*?SUT=(\S+)\s.*?measured (TX|RX)\s*\|" r"\s*TX=(\S+),\s*RX=(\S+)"
 )
-RE_SWEEP_RESULT = re.compile(
-    r"Sweep: max (\d+) sessions"
-    r"(?: on (\d+) cores?)?"
-    r" for "
-    r"(REDUNDANT )?(TX|RX) (SC|MC)"
-    r"(?: with (?:DSA|DMA) \([^)]+\))?"
-    r" @ (\d+)fps / (\d+p)"
-)
+# "Sweep: max 28 sessions on 1 cores for RX SC @ 59fps / 1080p", or, with --num_sessions,
 # "Fixed run: 36 sessions for REDUNDANT TX MC @ 59fps / 1080p"
-RE_FIXED_RESULT = re.compile(
-    r"Fixed run: (\d+) sessions for "
-    r"(REDUNDANT )?(TX|RX) (SC|MC)"
-    r"(?: \+DMA)?"
-    r"(?: with (?:DSA|DMA) \([^)]+\))?"
-    r" @ (\d+)fps / (\d+p)"
+RE_RESULT = re.compile(
+    r"(Sweep: max|Fixed run:) (\d+) sessions(?: on (\d+) cores?)? for "
+    r"(REDUNDANT )?(TX|RX) (SC|MC)(?: with DMA \([^)]+\))? @ (\d+)fps / (\d+p)"
 )
+RE_LINK_LIMIT = re.compile(r"Link limit: (\d+) sessions")
 RE_STEP = re.compile(r"(\d+) sessions\s+(✓|✗)\s+(.+)")
 RE_COMPLIANCE = re.compile(r"Compliance \(EBU LIST, ST 2110-21\) of \d+ sessions: (.+)")
 RE_LIST_CAPTURE = re.compile(r"LIST capture (\S+): (\d+)/(\d+) narrow (https?://\S+)")
@@ -120,163 +109,72 @@ RE_CPU_CORES = re.compile(
     r"\[CPU_CORES\] cores_used=(\d+)\s+max_simultaneous=\d+\s+"
     r"samples=\d+\s+core_ids=([\d,]*)"
 )
-RE_TEST_CMD = re.compile(r"(?:Test command|COMMAND):\s+(.+)")
+RE_TEST_CMD = re.compile(r"COMMAND:\s+(.+)")
 RE_MEASURED_HDR = re.compile(r"---\s+Measured\s+\(")
 RE_COMPANION_HDR = re.compile(r"---\s+Companion\s+\(")
 RE_DEV_TX = re.compile(r"DEV TX:\s+([\d.]+)\s+Mb/s")
 RE_DEV_RX = re.compile(r"DEV RX:\s+([\d.]+)\s+Mb/s")
-RE_VFS = re.compile(r"Host (\S+): redundant port VFs: \[(.+?)\]")
-RE_DMA_ENABLED = re.compile(
-    r"(?:DSA|DMA) enabled\s*(?:\((\w+)\))?\s*:\s*(\S+)\s*\("
-    r"(.+?),\s*NUMA\s*(\d+)\)\s*"
-    r"for NIC\s*(\S+)\s*\(NUMA\s*(\d+)\)\s*"
-    r"on\s*(\S+)\s*.\s*NUMA\s*(\w+)"
+# nicctl.vf_pool_line(): the sweeps use the first VF of each pool.
+RE_VF_POOL = re.compile(
+    r"Host (\S+): (?:primary|redundant) port VF pool \(\d+\) of PF (\S+): "
+    r"\['([^']+)'"
 )
-# Multi-device variant produced by setup_host_dma_all():
-#   DMA enabled (RX): 2 device(s) [addr,...] (type, NUMA [N]) for NIC vf (NUMA N) on host — NUMA SAME
-RE_DMA_ENABLED_ALL = re.compile(
-    r"DMA enabled\s*(?:\((\w+)\))?\s*:\s*\d+\s+device\(s\)\s*\[([^\]]+)\]\s*\("
-    r"(.+?),\s*NUMA\s*\[([^\]]+)\]\)\s*"
-    r"for NIC\s*(\S+)\s*\(NUMA\s*(\d+)\)\s*"
-    r"on\s*(\S+)"
-    r"(?:\s*.\s*NUMA\s*(\w+))?"
+# "DMA enabled (RX): 2 device(s) [addr,addr] (type, NUMA [0]) for NIC vf (NUMA 0) on
+# host — NUMA SAME", of dma.setup_host_dma_all()
+RE_DMA = re.compile(
+    r"DMA enabled \(RX\): \d+ device\(s\) \[([^\]]+)\] \(.+, NUMA \[([^\]]+)\]\) "
+    r"for NIC \S+ \(NUMA \d+\) on (\S+) \S NUMA (\w+)"
 )
-RE_REDUNDANT_MODE = re.compile(
-    r"Redundant mode:\s*interfaces=\[(.+?)\],\s*direction=(\w+)"
-)
-RE_NICCTL_CMD = re.compile(
-    r"Executing\s+>(?:[\d.]+\.(\d+)|\S+)>\s+'[^']*nicctl\.sh\s+list\s+([\da-fA-F:.]+)'"
-)
-RE_PCI_LINE = re.compile(r"^([\da-fA-F]{4}:[\da-fA-F]{2}:[\da-fA-F]{2}\.\d+)\s*$")
 RE_LOG_PREFIX = re.compile(
     r"^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+\s+\S+\s+\S+\s*"
 )
 
-_RES_MAP = {"1080p": (1920, 1080), "2160p": (3840, 2160), "4320p": (7680, 4320)}
-
-
 # ── Parsing ───────────────────────────────────────────────────────────
 
 
-def _parse_log_file(log_path: str, dir_name: str = ""):
-    """Parse a single log file for VFs, NIC/DMA info, and sweep tests.
-
-    Returns (vf_map, nic_info, pf_vf_map, sweep_tests) where:
-    - vf_map: {hostname: [vf_addrs]} from "redundant port VFs" lines
-    - nic_info: {hostname: NicDmaInfo}
-    - pf_vf_map: {ip_suffix: {pf: [vfs]}} from nicctl output
-    - sweep_tests: list of SweepTest
-    """
-    vf_map: dict[str, list[str]] = {}
-    info: dict[str, NicDmaInfo] = {}
-    pf_vf_map: dict[str, dict[str, list[str]]] = {}
-
-    # nicctl state
-    nicctl_suffix: str | None = None
-    nicctl_pf: str | None = None
-    collecting_vfs = False
-
-    # Redundant mode state
-    vfs_by_direction: dict[str, list[str]] = {}
-    host_for_direction: dict[str, str] = {}
-
+def _parse_log_file(log_path: str, dir_name: str, hosts: dict[str, HostInfo]):
+    """Return the sweep tests of a log file, and put what it says about the hosts
+    into *hosts*, by name."""
     # Sweep parsing state
     tests: list[SweepTest] = []
     host_assign = cmd = cores = core_ids = ""
     m_tx = m_rx = c_tx = c_rx = 0.0
+    link_limit = 0
     passed_runs: dict[tuple[int, int], tuple] = {}  # (sessions, cores) → its values
     in_m = in_c = collecting_sweep = in_config = False
     steps: list[tuple[int, bool, str]] = []
     config_lines: list[str] = []
     rxtxapp_config: dict = {}
 
-    if not dir_name:
-        dir_name = os.path.basename(os.path.dirname(log_path))
-
     with open(log_path, "r", errors="replace") as f:
         for line in f:
-            # ── VF list ──
-            m = RE_VFS.search(line)
+            m = RE_VF_POOL.search(line)
             if m:
-                vfs = [v.strip().strip("'\"") for v in m.group(2).split(",")]
-                vf_map[m.group(1)] = vfs
+                host = hosts.setdefault(m[1], HostInfo(m[1]))
+                if (m[2], m[3]) not in host.ports:
+                    host.ports.append((m[2], m[3]))
                 continue
 
-            # ── DMA/DSA enabled (single device) ──
-            m = RE_DMA_ENABLED.search(line)
+            m = RE_DMA.search(line)
             if m:
-                _role, dma_dev, _dtype, dma_numa = m.group(1, 2, 3, 4)
-                nic_vf, nic_numa, hostname, numa_match = m.group(5, 6, 7, 8)
-                nd = info.setdefault(hostname, NicDmaInfo())
-                nd.vf_addr = nic_vf
-                nd.nic_numa = nic_numa
-                nd.dma_device = dma_dev
-                nd.dma_numa = dma_numa
-                nd.numa_match = numa_match
-                continue
-
-            # ── DMA enabled (multi-device from setup_host_dma_all) ──
-            m = RE_DMA_ENABLED_ALL.search(line)
-            if m:
-                dma_dev = m.group(2)  # comma-separated list
-                # groups 1 (role) and 3 (dtype) intentionally skipped
-                dma_numa_str = m.group(4).strip()  # e.g. "0" or "0, 1"
-                nic_vf, nic_numa, hostname = m.group(5, 6, 7)
-                numa_match = m.group(8)  # may be None for old logs
-                if not numa_match:
-                    # Compute from parsed NUMA nodes
-                    dma_numas = {n.strip() for n in dma_numa_str.split(",")}
-                    numa_match = "SAME" if dma_numas == {nic_numa} else "MIXED"
-                nd = info.setdefault(hostname, NicDmaInfo())
-                nd.vf_addr = nic_vf
-                nd.nic_numa = nic_numa
-                nd.dma_device = dma_dev
-                nd.dma_numa = dma_numa_str
-                nd.numa_match = numa_match
-                continue
-
-            # ── Redundant mode ──
-            m = RE_REDUNDANT_MODE.search(line)
-            if m:
-                direction = m.group(2).lower()
-                vfs_by_direction[direction] = [
-                    v.strip().strip("'\"") for v in m.group(1).split(",")
-                ]
+                hosts.setdefault(m[3], HostInfo(m[3])).dma = (m[1], m[2], m[4])
                 continue
 
             # ── Host assignment ──
             m = RE_HOST_ASSIGN.search(line)
             if m:
-                host_for_direction["tx"] = m.group(3)
-                host_for_direction["rx"] = m.group(4)
-                # Also reset sweep-block state
                 host_assign = RE_LOG_PREFIX.sub("", line).strip()
                 cmd = cores = core_ids = ""
                 m_tx = m_rx = c_tx = c_rx = 0.0
+                link_limit = 0
                 passed_runs = {}
                 in_m = in_c = collecting_sweep = in_config = False
                 steps, config_lines, rxtxapp_config = [], [], {}
                 continue
 
-            # ── nicctl PF→VF mapping ──
-            m = RE_NICCTL_CMD.search(line)
+            m = RE_LINK_LIMIT.search(line)
             if m:
-                nicctl_suffix = m.group(1)  # None when IP is masked (e.g. ***)
-                nicctl_pf = m.group(2) if nicctl_suffix else None
-                collecting_vfs = False
-                continue
-            if nicctl_pf and "stdout>>" in line:
-                collecting_vfs = True
-                pf_vf_map.setdefault(nicctl_suffix, {})[nicctl_pf] = []
-                continue
-            if collecting_vfs:
-                stripped = line.strip()
-                vm = RE_PCI_LINE.match(stripped)
-                if vm:
-                    pf_vf_map[nicctl_suffix][nicctl_pf].append(vm.group(1))
-                elif stripped:
-                    collecting_vfs = False
-                    nicctl_pf = None
+                link_limit = int(m[1])
                 continue
 
             # ── Test command ──
@@ -378,31 +276,10 @@ def _parse_log_file(log_path: str, dir_name: str = ""):
                     continue
 
             # ── Sweep result line → finalize test ──
-            ms = RE_SWEEP_RESULT.search(line)
-            mf = RE_FIXED_RESULT.search(line) if not ms else None
-            if ms or mf:
-                m = ms or mf
+            m = RE_RESULT.search(line)
+            if m:
                 ts_m = re.match(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})", line)
-                # Sweep groups: (1)=sessions, (2)=cores|None,
-                #   (3)=REDUNDANT|None, (4)=TX|RX, (5)=SC|MC, (6)=fps, (7)=res
-                # Fixed groups: (1)=sessions,
-                #   (2)=REDUNDANT|None, (3)=TX|RX, (4)=SC|MC, (5)=fps, (6)=res
-                if ms:
-                    sweep_cores = ms.group(2)
-                    n_sessions = int(ms.group(1))
-                    redundant = bool(ms.group(3))
-                    side = ms.group(4)
-                    mode = ms.group(5)
-                    fps_val = int(ms.group(6))
-                    res_val = ms.group(7)
-                else:
-                    sweep_cores = None
-                    n_sessions = int(mf.group(1))
-                    redundant = bool(mf.group(2))
-                    side = mf.group(3)
-                    mode = mf.group(4)
-                    fps_val = int(mf.group(5))
-                    res_val = mf.group(6)
+                kind, n_sessions, sweep_cores = m[1], int(m[2]), m[3]
                 # The values of the run the result names, not of the last run: a
                 # sweep ends on the count above the result, which failed.
                 run = passed_runs.get((n_sessions, int(sweep_cores or 0))) or next(
@@ -417,12 +294,12 @@ def _parse_log_file(log_path: str, dir_name: str = ""):
                     cmd, cores, core_ids, m_tx, m_rx, c_tx, c_rx = run
                 st = SweepTest(
                     max_sessions=n_sessions,
-                    tested_side=side,
-                    mode=mode,
-                    redundant=redundant,
-                    dma="DMA" in line or "DSA" in line,
-                    fps=fps_val,
-                    resolution=res_val,
+                    tested_side=m[5],
+                    mode=m[6],
+                    redundant=bool(m[4]),
+                    dma="DMA" in line,
+                    fps=int(m[7]),
+                    resolution=m[8],
                     log_dir=dir_name,
                     timestamp=ts_m.group(1) if ts_m else dir_name,
                     host_assignment=host_assign,
@@ -435,7 +312,8 @@ def _parse_log_file(log_path: str, dir_name: str = ""):
                     companion_dev_rx=c_rx,
                     steps=list(steps),
                     rxtxapp_config=dict(rxtxapp_config),
-                    fixed=bool(mf),
+                    fixed=kind == "Fixed run:",
+                    link_limit=link_limit,
                 )
                 rd = "REDUNDANT " if st.redundant else ""
                 ds = " +DMA" if st.dma else ""
@@ -444,69 +322,7 @@ def _parse_log_file(log_path: str, dir_name: str = ""):
                 collecting_sweep = False
                 continue
 
-    # Fill VF addresses from Redundant mode lines
-    for direction, vfs in vfs_by_direction.items():
-        hostname = host_for_direction.get(direction)
-        if hostname and vfs:
-            nd = info.setdefault(hostname, NicDmaInfo())
-            if not nd.vf_addr:
-                nd.vf_addr = vfs[0]
-
-    # Cross-reference: find PF for each host's VF using nicctl output,
-    # and resolve all redundant VFs to PF/VF pairs
-    for hostname, nd in info.items():
-        suffix_m = re.search(r"_(\d+)$", hostname)
-        if not suffix_m:
-            continue
-        host_pfs = pf_vf_map.get(suffix_m.group(1), {})
-        if nd.vf_addr and not nd.pf_addr:
-            for pf, vfs in host_pfs.items():
-                if nd.vf_addr in vfs:
-                    nd.pf_addr = pf
-                    break
-        # Resolve redundant VFs → PF/VF pairs
-        redundant_vfs = []
-        for d, h in host_for_direction.items():
-            if h == hostname:
-                redundant_vfs = vfs_by_direction.get(d, [])
-                break
-        if redundant_vfs and host_pfs:
-            pairs = []
-            for vf in redundant_vfs:
-                for pf, vf_list in host_pfs.items():
-                    if vf in vf_list:
-                        pairs.append((pf, vf))
-                        break
-            if pairs:
-                nd.pf_vf_pairs = pairs
-
-    return vf_map, info, pf_vf_map, tests
-
-
-def _merge_nic_info(target: NicDmaInfo, source: NicDmaInfo):
-    """Merge non-empty fields from *source* into *target*."""
-    for attr in (
-        "vf_addr",
-        "pf_addr",
-        "nic_numa",
-        "dma_device",
-        "dma_numa",
-        "numa_match",
-    ):
-        val = getattr(source, attr)
-        if val:
-            setattr(target, attr, val)
-    if source.pf_vf_pairs:
-        target.pf_vf_pairs = source.pf_vf_pairs
-
-
-def _load_platform(log_dir: str) -> dict | None:
-    p = os.path.join(log_dir, "platform_config.json")
-    try:
-        with open(p) as f:
-            return json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
-        return None
+    return tests
 
 
 def _load_per_host_platforms(directory: str) -> dict[str, dict]:
@@ -515,7 +331,7 @@ def _load_per_host_platforms(directory: str) -> dict[str, dict]:
     if not os.path.isdir(directory):
         return result
     for fn in os.listdir(directory):
-        if fn.endswith("_platform_config.json") and fn != "platform_config.json":
+        if fn.endswith("_platform_config.json"):
             hostname = fn.replace("_platform_config.json", "")
             try:
                 with open(os.path.join(directory, fn)) as f:
@@ -529,10 +345,7 @@ def scan_logs(log_root: str):
     """Scan log dirs → (tests, per_host_platforms, hosts)."""
     best: dict[str, SweepTest] = {}
     per_host: dict[str, dict] = {}
-    legacy_platform = None
-    vf_map: dict[str, list[str]] = {}
-    nic_dma_map: dict[str, NicDmaInfo] = {}
-    all_pf_vf: dict[str, dict[str, list[str]]] = {}
+    found: dict[str, HostInfo] = {}
 
     log_root = os.path.abspath(log_root)
     dirs = sorted(
@@ -548,9 +361,6 @@ def scan_logs(log_root: str):
         ph = _load_per_host_platforms(dp)
         if ph:
             per_host.update(ph)
-        pc = _load_platform(dp)
-        if pc:
-            legacy_platform = pc
 
         # Collect log files: per-test .log files preferred, pytest.log as fallback.
         # pytest.log is a superset of per-test logs but can be 100+ MB,
@@ -562,8 +372,7 @@ def scan_logs(log_root: str):
                 log_files.extend(
                     os.path.join(root, fn) for fn in files if fn.endswith(".log")
                 )
-        # Also parse pytest.log for fixture/setup data (nicctl PF→VF
-        # mapping, VF creation, DMA setup) that is NOT in per-test logs.
+        # Also parse pytest.log: only it has the VF pools of the session fixtures.
         # Sweep tests found here are harmless duplicates (overwritten by key).
         pytest_log = os.path.join(dp, "pytest.log")
         if os.path.exists(pytest_log):
@@ -572,155 +381,27 @@ def scan_logs(log_root: str):
             continue
 
         for lf in log_files:
-            vfs, nd, pf_vf, sweeps = _parse_log_file(lf, dir_name=dn)
-            vf_map.update(vfs)
-            # Accumulate nicctl PF→VF mapping
-            for suffix, pf_dict in pf_vf.items():
-                merged = all_pf_vf.setdefault(suffix, {})
-                for pf, vf_list in pf_dict.items():
-                    if vf_list:
-                        merged[pf] = vf_list
-            # Merge NIC/DMA info (don't overwrite non-empty fields)
-            for hostname, new_nd in nd.items():
-                existing = nic_dma_map.get(hostname)
-                if existing:
-                    _merge_nic_info(existing, new_nd)
-                else:
-                    nic_dma_map[hostname] = new_nd
-            for t in sweeps:
+            for t in _parse_log_file(lf, dn, found):
                 best[t.key] = t
 
     # Top-level per-host configs
     ph = _load_per_host_platforms(log_root)
     if ph:
         per_host.update(ph)
-    if not per_host and legacy_platform:
-        per_host["_legacy"] = legacy_platform
 
-    # Derive hosts from sweep results.
-    # Filter out TX+DMA entries — DMA only benefits RX (memory-copy offload),
-    # so TX+DMA results are identical to TX no-DMA and just add clutter.
-    all_tests = [t for t in best.values() if not (t.tested_side == "TX" and t.dma)]
-    hosts = _extract_hosts(all_tests, vf_map)
-
-    # Build a VF map from rxtxapp_config interfaces for DUT host.
-    # This is the most reliable source: the captured JSON config always
-    # contains the VF PCI address used by the measured (DUT) application.
-    config_vf_map: dict[str, str] = {}  # {hostname: vf_addr}
-    for t in all_tests:
-        cfg = t.rxtxapp_config
-        if not cfg:
-            continue
-        ifaces = cfg.get("interfaces", [])
-        if not ifaces:
-            continue
-        vf_from_cfg = ifaces[0].get("name", "")
-        if not vf_from_cfg:
-            continue
-        # Determine DUT hostname from host_assignment
-        ha = RE_HOST_ASSIGN.search(t.host_assignment or "")
-        if ha:
-            dut_name = ha.group(1)
-            config_vf_map.setdefault(dut_name, vf_from_cfg)
-
-    # Enrich hosts with NIC/DMA info
-    for h in hosts:
-        nd = nic_dma_map.get(h.name)
-        if nd:
-            h.nic_dma = nd
-        # Use "redundant port VFs" as authoritative VF source (all hosts)
-        host_vfs = vf_map.get(h.name, [])
-        if host_vfs and not h.nic_dma.vf_addr:
-            h.nic_dma.vf_addr = host_vfs[0]
-        # Fallback: use VF from rxtxapp_config interfaces
-        if not h.nic_dma.vf_addr:
-            cfg_vf = config_vf_map.get(h.name, "")
-            if cfg_vf:
-                h.nic_dma.vf_addr = cfg_vf
-        # Resolve PF from nicctl output
-        if h.nic_dma.vf_addr and not h.nic_dma.pf_addr:
-            suffix_m = re.search(r"_(\d+)$", h.name)
-            if suffix_m:
-                for pf, pf_vfs in all_pf_vf.get(suffix_m.group(1), {}).items():
-                    if h.nic_dma.vf_addr in pf_vfs:
-                        h.nic_dma.pf_addr = pf
-                        break
-        # Default single PF/VF pair
-        if not h.nic_dma.pf_vf_pairs and h.nic_dma.pf_addr and h.nic_dma.vf_addr:
-            h.nic_dma.pf_vf_pairs = [(h.nic_dma.pf_addr, h.nic_dma.vf_addr)]
-        # Fallback NUMA from platform_config.json
-        if not h.nic_dma.nic_numa:
-            plat = per_host.get(h.name, per_host.get("_legacy", {}))
-            h.nic_dma.nic_numa = (
-                plat.get("hw_configuration", {}).get("nic_numa", "") or ""
-            )
-
-    return all_tests, per_host, hosts
+    all_tests = list(best.values())
+    return all_tests, per_host, _test_hosts(all_tests, found)
 
 
-def _extract_hosts(
-    tests: list[SweepTest], vf_map: dict[str, list[str]]
-) -> list[HostInfo]:
-    """Derive host names and roles from sweep test host_assignment strings."""
-    dut_name = ""
-    all_hosts: set[str] = set()
+def _test_hosts(tests: list[SweepTest], found: dict[str, HostInfo]) -> list[HostInfo]:
+    """The hosts of *tests*, by name, each with its role."""
+    hosts: dict[str, HostInfo] = {}
     for t in tests:
-        if not t.host_assignment:
-            continue
         m = RE_HOST_ASSIGN.search(t.host_assignment)
-        if m:
-            dut_name = m.group(1)
-            all_hosts.add(m.group(3))
-            all_hosts.add(m.group(4))
-    return [
-        HostInfo(
-            name=n, role="dut" if n == dut_name else "companion", vfs=vf_map.get(n, [])
-        )
-        for n in sorted(all_hosts)
-    ]
-
-
-def _build_fallback_config(t: SweepTest) -> dict:
-    """Synthesize a config dict when no RXTXAPP_CONFIG was captured."""
-    w, h = _RES_MAP.get(t.resolution, (0, 0))
-    session_key = "tx_sessions" if t.tested_side == "TX" else "rx_sessions"
-    opposite_key = "rx_sessions" if t.tested_side == "TX" else "tx_sessions"
-    session = {
-        "replicas": t.max_sessions,
-        "start_port": 5004,
-        "payload_type": 96,
-        "width": w,
-        "height": h,
-        "fps": f"p{t.fps}",
-        "pacing": "narrow",
-        "packing": "GPM",
-        "transport_format": "YUV_422_10bit",
-    }
-    if t.tested_side == "TX":
-        session["input_format"] = "YUV422RFC4175PG2BE10"
-    cfg: dict = {
-        "interfaces": [],
-        session_key: [{"st20p": [session]}],
-        opposite_key: [],
-    }
-    if t.command:
-        for pat, key in [
-            (r"--dma_dev\s+(\S+)", "_cli_dma_dev"),
-            (r"--sch_session_quota\s+(\d+)", "_cli_sch_session_quota"),
-        ]:
-            m = re.search(pat, t.command)
-            if m:
-                val = m.group(1)
-                cfg[key] = int(val) if val.isdigit() else val
-        if "--disable_migrate" in t.command:
-            cfg["_cli_disable_migrate"] = True
-        tt = re.search(r"--test_time\s+(\d+)", t.command)
-        if tt:
-            cfg["_cli_test_time"] = int(tt.group(1))
-    if t.redundant:
-        cfg["_mode"] = "redundant (ST2022-7)"
-    cfg["_note"] = "reconstructed from sweep metadata (config not captured in log)"
-    return cfg
+        for name in m.group(3, 4) if m else ():
+            hosts[name] = found.get(name, HostInfo(name))
+            hosts[name].role = "dut" if name == m[1] else "companion"
+    return [hosts[name] for name in sorted(hosts)]
 
 
 # ── HTML ──────────────────────────────────────────────────────────────
@@ -779,6 +460,13 @@ def _tput(mbps: float) -> str:
 # the rule changes: a history of another version is not compared, and the next run
 # that records starts it over.
 HISTORY_METHOD = 1
+
+# A count more than 10 % below the second fewest of the case's last RECENT_RUNS runs of
+# main is not the usual spread, and one low run does not hide the next one. In 60 nightly
+# logs the widest case, TX SC redundant, gave 19 to 30.
+RECENT_RUNS = 10
+RECENT_RUNS_MIN = 5  # fewer do not show what is usual
+BELOW_USUAL = 0.9
 
 
 def _is_link(s: str) -> bool:
@@ -840,6 +528,29 @@ def update_history(prev: dict, tests, run: dict) -> dict:
     return cases
 
 
+def recent_counts(history: dict) -> dict:
+    """{key: the counts of its last runs}, or {} in a history without them."""
+    recent = history.get("recent")
+    if not isinstance(recent, dict) or not all(
+        isinstance(counts, list) and all(type(n) is int for n in counts)
+        for counts in recent.values()
+    ):
+        return {}
+    return recent
+
+
+def update_recent(recent: dict, tests) -> dict:
+    counts = {
+        t.key: [*recent.get(t.key, []), t.max_sessions] for t in tests if not t.fixed
+    }
+    return {**recent, **{key: c[-RECENT_RUNS:] for key, c in counts.items()}}
+
+
+def usual_fewest(counts: list) -> int:
+    """What all of the last runs but one reached, or 0 when there are too few runs."""
+    return sorted(counts)[1] if len(counts) >= RECENT_RUNS_MIN else 0
+
+
 def _history_cell(entry) -> str:
     """A session count of a history, linked to its run, with its date, commit and
     settings on hover."""
@@ -869,7 +580,8 @@ def _history_note(show_branch: bool) -> str:
     return (
         "<br><b>Main Last</b> = the sessions of the latest run of main on this host, "
         "with the nightly's settings, that swept the case. <b>Main Best</b> = the most "
-        f"sessions such a run reached; a red row has fewer. {branch}Hover a count for "
+        "sessions such a run reached; a red row has fewer. A \u26a0 marks a count more "
+        f"than 10 % below the second fewest of main's last {RECENT_RUNS} runs. {branch}Hover a count for "
         "its run's date, commit and settings."
     )
 
@@ -943,7 +655,7 @@ def _side_by_side(title_l, rows_l, title_r, rows_r) -> str:
 
 
 def platform_html(left_label: str, left: dict, right_label: str, right: dict) -> str:
-    """The SW and HW configuration of two hosts, from their platform_config.json."""
+    """The SW and HW configuration of two hosts, from their <host>_platform_config.json."""
     return "\n".join(
         _side_by_side(
             f"{kind} Configuration — {left_label}",
@@ -953,6 +665,13 @@ def platform_html(left_label: str, left: dict, right_label: str, right: dict) ->
         )
         for kind, keys in (("SW", _SW_KEYS), ("HW", _HW_KEYS))
     )
+
+
+def _workload(tests) -> str:
+    """The video of *tests*, e.g. "1080p at 59.94 fps, 2160p at 25 fps"."""
+    rates = {29: "29.97", 59: "59.94"}
+    videos = sorted({(int(t.resolution.rstrip("p")), t.fps) for t in tests})
+    return ", ".join(f"{h}p at {rates.get(fps, fps)} fps" for h, fps in videos)
 
 
 def _generate_html(tests, per_host, hosts, run_rows=()) -> str:
@@ -968,9 +687,7 @@ def _generate_html(tests, per_host, hosts, run_rows=()) -> str:
             comp = h
 
     def _plat(h):
-        if h and h.name in per_host:
-            return per_host[h.name]
-        return per_host.get("_legacy", {})
+        return per_host.get(h.name, {}) if h else {}
 
     dut_plat, comp_plat = _plat(dut), _plat(comp)
     dut_label = f"Host 1 ({_esc(dut.name)}) [DUT]" if dut else "Host 1 [DUT]"
@@ -1002,33 +719,18 @@ def _generate_html(tests, per_host, hosts, run_rows=()) -> str:
                 ("Standard", "SMPTE ST 2110-20 (Uncompressed Video)"),
                 ("Transport", "RTP over UDP/IPv4 (unicast)"),
                 ("Video Format", "YUV 4:2:2 10-bit (ST20_FMT_YUV_422_10BIT)"),
-                ("Resolution", "1920 × 1080 progressive"),
-                ("Frame Rate", "59.94 fps"),
+                ("Resolution and Frame Rate", _workload(tests)),
                 ("Packing Mode", "GPM (General Packing Mode)"),
-                (
-                    "RTP Payload / Packet",
-                    "~1,200–1,314 bytes (varies by scan-line packing)",
-                ),
-                ("Packets / Frame", "~3,945 (trained by HW pacer)"),
-                (
-                    "Ethernet Frame Size",
-                    "≤ 1,500 bytes (MTU); Eth 14 + IP 20 + UDP 8 + RTP 12 + RFC 4175 SRD 8 + payload",
-                ),
-                (
-                    "Bandwidth / Session",
-                    "~2,589 Mb/s (video payload + protocol overhead)",
-                ),
-                ("Frame Size (uncompressed)", "5,184,000 bytes (4.94 MB) per frame"),
                 (
                     "Pass Criteria",
                     "A run passes when every session averages at least 99 % of the "
-                    "frame rate: 59.34 fps at 59.94 fps. The worst 10 % of a session's "
+                    "frame rate. The worst 10 % of a session's "
                     "stat dumps (at least one) are left out of its average. A run does "
                     "not pass when MTL flags any frame of the sender against the "
                     "ST 2110-21 VRX model (“VRX may break” in a step). An RX session "
-                    "below 59.34 fps still passes when its sender was ramping up: it "
-                    "must reach 59.34 fps by the end and get at least 99 % of what was "
-                    "sent.",
+                    "below 99 % of the frame rate still passes when its sender was "
+                    "ramping up: it must reach 99 % by the end and get at least 99 % of "
+                    "what was sent.",
                 ),
                 (
                     "Measurement Window",
@@ -1047,65 +749,44 @@ def _generate_html(tests, per_host, hosts, run_rows=()) -> str:
     p.append(platform_html(dut_label, dut_plat, comp_label, comp_plat))
 
     # NIC Configuration
-    def _nic_rows(h, plat, show_all_pairs=True):
+    def _nic_rows(h, plat):
         if not h:
             return [("NIC", "N/A")]
         hw = plat.get("hw_configuration", {})
-        nd = h.nic_dma
         rows = [("Host", _esc(h.name)), ("NIC Interface Type", "VF")]
-        pairs = nd.pf_vf_pairs if show_all_pairs else []
-        if len(pairs) > 1:
-            for i, (pf, vf) in enumerate(pairs, 1):
-                rows += [
-                    (f"PCI Address (PF {i})", _esc(pf)),
-                    (f"PCI Address (VF {i})", _esc(vf)),
-                ]
-        else:
-            pf = pairs[0][0] if pairs else nd.pf_addr or "N/A"
-            vf = pairs[0][1] if pairs else nd.vf_addr or "N/A"
-            rows += [("PCI Address (PF)", _esc(pf)), ("PCI Address (VF)", _esc(vf))]
+        for i, (pf, vf) in enumerate(h.ports or [("N/A", "N/A")], 1):
+            rows += [
+                (f"PCI Address (PF {i})", _esc(pf)),
+                (f"PCI Address (VF {i})", _esc(vf)),
+            ]
         rows.append(("Firmware Version", _esc(hw.get("firmware_version", "") or "N/A")))
-        rows.append(
-            ("NUMA Node", _esc(str(nd.nic_numa or hw.get("nic_numa", "") or "N/A")))
-        )
+        rows.append(("NUMA Node", _esc(str(hw.get("nic_numa", "") or "N/A"))))
         return rows
 
     p.append(
         _side_by_side(
             f"NIC Configuration — {dut_label}",
-            _nic_rows(dut, dut_plat, show_all_pairs=False),
+            _nic_rows(dut, dut_plat),
             f"NIC Configuration — {comp_label}",
-            _nic_rows(comp, comp_plat, show_all_pairs=True),
+            _nic_rows(comp, comp_plat),
         )
     )
 
     # DMA Configuration
-    def _dma_rows(h, is_dut):
-        if not is_dut:
-            return [("DMA", "Not used (companion)")]
-        if not h or not h.nic_dma.dma_device:
-            dma_dev = ""
-            for t in tests:
-                if t.command:
-                    dm = re.search(r"--dma_dev\s+(\S+)", t.command)
-                    if dm:
-                        dma_dev = dm.group(1)
-                        break
-            return [("DMA Device", _esc(dma_dev))] if dma_dev else [("DMA", "Not used")]
-        nd = h.nic_dma
-        sym = "✓" if nd.numa_match == "SAME" else "✗"
-        return [
-            ("DMA Device", _esc(nd.dma_device)),
-            ("DMA NUMA Node", _esc(str(nd.dma_numa))),
-            ("NUMA Match", f"{sym} {nd.numa_match}"),
+    dma_rows = [("DMA", "Not used")]
+    if dut and dut.dma:
+        devices, numa, match = dut.dma
+        dma_rows = [
+            ("DMA Device", _esc(devices)),
+            ("DMA NUMA Node", _esc(numa)),
+            ("NUMA Match", f"{'✓' if match == 'SAME' else '✗'} {match}"),
         ]
-
     p.append(
         _side_by_side(
             f"DMA Configuration — {dut_label}",
-            _dma_rows(dut, True),
+            dma_rows,
             f"DMA Configuration — {comp_label}",
-            _dma_rows(comp, False),
+            [("DMA", "Not used (companion)")],
         )
     )
     p.append("</div>")
@@ -1165,62 +846,37 @@ def _generate_html(tests, per_host, hosts, run_rows=()) -> str:
         for fps in sorted({t.fps for t in group}):
             fps_group = [t for t in group if t.fps == fps]
             p.append(f"<h3>{fps} fps</h3>")
-            if redundant:
-                p.append(
-                    '<table class="mx"><thead><tr>'
-                    "<th>Tested Side</th><th>Resolution</th>"
-                    f"<th>Sessions</th>{hist_th}"
-                    "<th>Network Streams</th><th>Cores</th>"
-                    "<th>Throughput (per port)</th><th>NIC Total</th>"
-                    "<th>ST 2110-21</th><th>Run</th>"
-                    "</tr></thead><tbody>"
-                )
-            else:
-                p.append(
-                    '<table class="mx"><thead><tr>'
-                    "<th>Tested Side</th><th>Resolution</th>"
-                    f"<th>Max Sessions</th>{hist_th}"
-                    "<th>Network Streams</th><th>Cores</th>"
-                    "<th>Throughput (per port)</th><th>NIC Total</th>"
-                    "<th>ST 2110-21</th><th>Run</th>"
-                    "</tr></thead><tbody>"
-                )
+            p.append(
+                '<table class="mx"><thead><tr><th>Tested Side</th><th>Resolution</th>'
+                f"<th>{'Sessions' if redundant else 'Max Sessions'}</th>{hist_th}"
+                "<th>Network Streams</th><th>Cores</th>"
+                "<th>Throughput (per port)</th><th>NIC Total</th>"
+                "<th>ST 2110-21</th><th>Run</th></tr></thead><tbody>"
+            )
             for t in fps_group:
                 cl = "p" if t.max_sessions > 0 else "f"
                 best = (t.main_hist or {}).get("best")
                 if best and t.max_sessions < best["sessions"]:
                     cl += " regr"
                 hist = _history_cells(t.main_hist)
+                warn = f"\u26a0 {t.max_sessions}" if t.usual else t.max_sessions
+                if t.limited_by_link:
+                    warn = f"{warn}<br><small>limited by the link</small>"
                 if show_branch:
                     hist += _history_cells(t.branch_hist)
                 meas = t.measured_dev_rx if t.tested_side == "RX" else t.measured_dev_tx
                 side = f"{t.tested_side} +DMA" if t.dma else t.tested_side
-                if redundant:
-                    nflows = t.max_sessions * 2
-                    nic_total = meas * 2
-                    p.append(
-                        f'<tr class="{cl}"><td>{side}</td><td>{t.resolution}</td>'
-                        f'<td class="ms">{t.max_sessions}</td>'
-                        f"{hist}"
-                        f'<td class="n">{nflows}</td>'
-                        f'<td class="n">{t.cores_used}</td>'
-                        f"<td>{_tput(meas)}</td>"
-                        f"<td><b>{_tput(nic_total)}</b></td>"
-                        f"{_compliance_cell(t.compliance, _anchor(t))}"
-                        f"<td>{t.log_dir}</td></tr>"
-                    )
-                else:
-                    p.append(
-                        f'<tr class="{cl}"><td>{side}</td><td>{t.resolution}</td>'
-                        f'<td class="ms">{t.max_sessions}</td>'
-                        f"{hist}"
-                        f'<td class="n">{t.max_sessions}</td>'
-                        f'<td class="n">{t.cores_used}</td>'
-                        f"<td>{_tput(meas)}</td>"
-                        f"<td><b>{_tput(meas)}</b></td>"
-                        f"{_compliance_cell(t.compliance, _anchor(t))}"
-                        f"<td>{t.log_dir}</td></tr>"
-                    )
+                p.append(
+                    f'<tr class="{cl}"><td>{side}</td><td>{t.resolution}</td>'
+                    f'<td class="ms">{warn}</td>'
+                    f"{hist}"
+                    f'<td class="n">{t.max_sessions * t.ports}</td>'
+                    f'<td class="n">{t.cores_used}</td>'
+                    f"<td>{_tput(meas)}</td>"
+                    f"<td><b>{_tput(meas * t.ports)}</b></td>"
+                    f"{_compliance_cell(t.compliance, _anchor(t))}"
+                    f"<td>{t.log_dir}</td></tr>"
+                )
             p.append("</tbody></table>")
         p.append("</div>")
 
@@ -1234,19 +890,12 @@ def _generate_html(tests, per_host, hosts, run_rows=()) -> str:
         comp_tput = t.companion_dev_tx if t.tested_side == "RX" else t.companion_dev_rx
         other = "TX" if t.tested_side == "RX" else "RX"
 
-        if t.redundant:
-            nflows = t.max_sessions * 2
-            p.append(
-                f'<details id="{_anchor(t)}"><summary>{_esc(t.key)} — '
-                f"<b>{t.max_sessions} sessions ({nflows} network streams)"
-                f"</b></summary>" + '<div class="db">'
-            )
-        else:
-            p.append(
-                f'<details id="{_anchor(t)}"><summary>{_esc(t.key)} — '
-                f"<b>{t.max_sessions} sessions ({t.max_sessions} network streams)"
-                f'</b></summary><div class="db">'
-            )
+        streams = t.max_sessions * t.ports
+        p.append(
+            f'<details id="{_anchor(t)}"><summary>{_esc(t.key)} — '
+            f"<b>{t.max_sessions} sessions ({streams} network streams)"
+            f'</b></summary><div class="db">'
+        )
         p.append('<div class="ig">')
         p.append(f"<div><b>Host Assignment</b><br>{_esc(t.host_assignment)}</div>")
         p.append(
@@ -1254,6 +903,11 @@ def _generate_html(tests, per_host, hosts, run_rows=()) -> str:
             # MC runs MTL's own tasklets on an lcore of their own (dedicated_sys_lcore).
             f"{'<br>and the system lcore' if t.mode == 'MC' else ''}</div>"
         )
+        if t.limited_by_link:
+            p.append(
+                f"<div><b>Limited by the link</b><br>{t.link_limit} sessions fill it, so "
+                "MTL may carry more on a faster one</div>"
+            )
         if t.compliance:
             links = "".join(
                 f'<br><a href="{_attr(url)}" target="_blank">{_esc(g)}</a>: '
@@ -1279,42 +933,18 @@ def _generate_html(tests, per_host, hosts, run_rows=()) -> str:
             p.append(
                 f"<div><b>ST 2110-21 (EBU LIST)</b><br>{_esc(t.compliance)}{links}</div>"
             )
-        if t.redundant:
-            nflows = t.max_sessions * 2
+        logical = "logical sessions \u00d7 2 ports" if t.redundant else "sessions"
+        p.append(
+            f"<div><b>Sessions / Streams</b><br>{t.max_sessions} {logical} = "
+            f"{streams} network streams</div>"
+        )
+        for who, mbps in (
+            (f"Measured ({t.tested_side})", meas),
+            (f"Companion ({other})", comp_tput),
+        ):
             p.append(
-                f"<div><b>Sessions / Streams</b><br>"
-                f"{t.max_sessions} logical sessions \u00d7 2 ports = "
-                f"{nflows} network streams</div>"
-            )
-        else:
-            p.append(
-                f"<div><b>Sessions / Streams</b><br>"
-                f"{t.max_sessions} sessions = "
-                f"{t.max_sessions} network streams</div>"
-            )
-        if t.redundant:
-            nic_total = meas * 2
-            comp_nic_total = comp_tput * 2
-            p.append(
-                f"<div><b>Measured ({t.tested_side})</b><br>"
-                f"{_tput(meas)} per port<br>"
-                f"<b>{_tput(nic_total)} NIC total</b></div>"
-            )
-            p.append(
-                f"<div><b>Companion ({other})</b><br>"
-                f"{_tput(comp_tput)} per port<br>"
-                f"<b>{_tput(comp_nic_total)} NIC total</b></div>"
-            )
-        else:
-            p.append(
-                f"<div><b>Measured ({t.tested_side})</b><br>"
-                f"{_tput(meas)} per port<br>"
-                f"<b>{_tput(meas)} NIC total</b></div>"
-            )
-            p.append(
-                f"<div><b>Companion ({other})</b><br>"
-                f"{_tput(comp_tput)} per port<br>"
-                f"<b>{_tput(comp_tput)} NIC total</b></div>"
+                f"<div><b>{who}</b><br>{_tput(mbps)} per port<br>"
+                f"<b>{_tput(mbps * t.ports)} NIC total</b></div>"
             )
         p.append("</div>")
 
@@ -1325,43 +955,25 @@ def _generate_html(tests, per_host, hosts, run_rows=()) -> str:
                 f'<div class="cm"><b>Command:</b> <code>{_esc(short)}</code></div>'
             )
 
-        cfg = t.rxtxapp_config or _build_fallback_config(t)
-        if cfg:
+        if t.rxtxapp_config:
+            config = _esc(json.dumps(t.rxtxapp_config, indent=2))
             p.append(
                 f'<div class="cfg"><b>Test Configuration (JSON):</b>'
-                f"<pre><code>{_esc(json.dumps(cfg, indent=2))}</code></pre></div>"
+                f"<pre><code>{config}</code></pre></div>"
             )
 
         if t.steps:
-            if t.redundant:
+            p.append(
+                '<table class="st"><thead><tr>'
+                "<th>Sessions</th><th>Streams</th><th>Result</th><th>Detail</th>"
+                "</tr></thead><tbody>"
+            )
+            for sessions, passed, detail in t.steps:
                 p.append(
-                    '<table class="st"><thead><tr>'
-                    "<th>Sessions</th><th>Streams</th>"
-                    "<th>Result</th><th>Detail</th>"
-                    "</tr></thead><tbody>"
+                    f'<tr class="{"p" if passed else "f"}"><td class="n">{sessions}</td>'
+                    f'<td class="n">{sessions * t.ports}</td>'
+                    f"<td>{'✓' if passed else '✗'}</td><td>{_esc(detail)}</td></tr>"
                 )
-                for sessions, passed, detail in t.steps:
-                    ic = "\u2713" if passed else "\u2717"
-                    cl = "p" if passed else "f"
-                    p.append(
-                        f'<tr class="{cl}"><td class="n">{sessions}</td>'
-                        f'<td class="n">{sessions * 2}</td>'
-                        f"<td>{ic}</td><td>{_esc(detail)}</td></tr>"
-                    )
-            else:
-                p.append(
-                    '<table class="st"><thead><tr>'
-                    "<th>Sessions</th><th>Streams</th><th>Result</th><th>Detail</th>"
-                    "</tr></thead><tbody>"
-                )
-                for sessions, passed, detail in t.steps:
-                    ic = "\u2713" if passed else "\u2717"
-                    cl = "p" if passed else "f"
-                    p.append(
-                        f'<tr class="{cl}"><td class="n">{sessions}</td>'
-                        f'<td class="n">{sessions}</td>'
-                        f"<td>{ic}</td><td>{_esc(detail)}</td></tr>"
-                    )
             p.append("</tbody></table>")
 
         p.append("</div></details>")
@@ -1537,14 +1149,14 @@ def main():
     for kind in kinds:
         path = getattr(args, f"history_{kind}")
         out = None if fixed else getattr(args, f"history_{kind}_out")
-        prev, source, problem = {}, "none yet", ""
+        prev, recent, source, problem = {}, {}, "none yet", ""
         if kind in args.history_unavailable:
             # Not an empty history: recording now would drop every count before it.
             problem, out = "its lookup or download failed", None
         elif path:
             loaded, problem = load_history(path)
             if loaded:
-                prev = loaded["cases"]
+                prev, recent = loaded["cases"], recent_counts(loaded)
                 href = _attr(loaded["run_url"])
                 source = f'run <a href="{href}">{_esc(loaded["run_id"])}</a>'
         if problem:
@@ -1555,8 +1167,16 @@ def main():
             last = prev.get(t.key, {}).get("last")
             best = cases.get(t.key, {}).get("best")
             setattr(t, f"{kind}_hist", {} if t.fixed else {"last": last, "best": best})
+            usual = usual_fewest(recent.get(t.key, []))
+            comparable = kind == "main" and last and last["settings"] == args.settings
+            if comparable and not t.fixed and t.max_sessions < BELOW_USUAL * usual:
+                t.usual = usual
+                print(
+                    f"::warning title=Performance drop::{t.key}: {t.max_sessions} "
+                    f"sessions; main's last runs but one gave {usual} or more"
+                )
         if out:
-            written[out] = cases
+            written[out] = cases, update_recent(recent, tests)
         recorded = "this run is recorded in it" if out else "this run is not recorded"
         if fixed:
             recorded = "a fixed session count is not compared"
@@ -1565,7 +1185,7 @@ def main():
     html = _generate_html(tests, per_host, hosts, run_rows)
     with open(args.output, "w") as f:
         f.write(html)
-    for out, cases in written.items():
+    for out, (cases, recent) in written.items():
         # Whole or not at all: a torn file would start the history over next time.
         with open(f"{out}.tmp", "w") as f:
             json.dump(
@@ -1574,6 +1194,7 @@ def main():
                     "run_id": args.run_id or "",
                     "run_url": args.run_url or "",
                     "cases": cases,
+                    "recent": recent,
                 },
                 f,
                 indent=1,

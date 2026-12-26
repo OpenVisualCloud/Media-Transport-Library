@@ -268,7 +268,8 @@ popd
 # st22 avcodec plugins where their scripts install them, so that the registry
 # is complete in the MTL cache. Not the sample plugin: it claims JPEG XS and
 # H.264 too, so a session the real codec cannot serve would pass on it.
-# Absolute paths: the tree runs where it was built. Point KAHAWAI_CFG_PATH at it.
+# Absolute paths: ci:validate-dependencies corrects them in another checkout. Point
+# KAHAWAI_CFG_PATH at it.
 if [ -n "${MTL_INSTALL_PREFIX:-}" ] && [ "${OS:-}" != "Windows_NT" ]; then
 	(
 		# shellcheck disable=SC1091

@@ -6,19 +6,18 @@ description: >-
   artifact mtl-build.
 
 inputs:
-  shadow_host:
-    description: Path to a file defining IP and USER for the shadow host.
-    required: false
-    default: ''
   nic:
     description: >-
-      NIC label of the runner this job landed on, i.e. runs-on. It decides
-      whether the host needs the out-of-tree ICE driver: only the E8xx family is
-      served by ice, so an i225/i226 runner neither validates nor activates
-      the module. Empty means "assume it is needed", which is what an
-      unlabeled runner such as the performance rig gets.
+      NIC label of the runner, the runs-on of the job. An i225/i226 runner
+      gets no DMA setup.
     required: false
     default: ''
+  variables:
+    description: >-
+      The environment variables of the account that the job needs besides its
+      ports and ranges, each on the list in doc/development/ci_runner_setup.md.
+    required: false
+    default: MTL_LCORE_ARGUMENT
   build_outputs:
     description: >-
       toJSON(needs.build.outputs) of the build job that this job tests. When
@@ -28,14 +27,6 @@ inputs:
     required: false
     default: ''
 
-outputs:
-  shadow_host_ip:
-    description: IP address of the shadow host
-    value: ${{ steps.shadow-creds.outputs.ip }}
-  shadow_host_user:
-    description: Username for the shadow host
-    value: ${{ steps.shadow-creds.outputs.user }}
-
 runs:
   using: composite
   steps:
@@ -44,6 +35,13 @@ runs:
       uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3.0.0
       with:
         repo-token: ${{ github.token }}
+
+    # Before each step that can print the password.
+    - name: Check the environment of the account
+      shell: bash
+      env:
+        NEEDED: MTL_TEST_PORTS MTL_TEST_IP_RANGE MTL_TEST_MCAST_RANGE ${{ inputs.variables }}
+      run: task ci:check-env
 
     - name: Cleanup processes
       shell: bash
@@ -88,73 +86,11 @@ runs:
       shell: bash
       run: task ci:unpack-build
 
-    - name: 'ice: Decide whether this host needs the ICE driver'
-      id: ice
-      shell: bash
-      env:
-        NIC: ${{ inputs.nic }}
-      run: task ci:ice-required
-
     - name: Validate the downloaded dependencies
       shell: bash
-      env:
-        NIC: ${{ inputs.nic }}
       run: task ci:validate-dependencies
 
-    - name: Make the downloaded binaries executable
-      shell: bash
-      run: task ci:configure-host -- make-executable
-
-    - name: Refuse a stale DPDK driver link
-      shell: bash
-      run: task ci:configure-host -- dpdk-plugins
-
-    - name: Preserve Task path for privileged activation
-      shell: bash
-      run: echo "TASK_BIN=$(command -v task)" >> "$GITHUB_ENV"
-
-    # env -u BASH_XTRACEFD for the same reason as the run-gtest action: the
-    # descriptor the variable names does not exist in the privileged shell.
-    - name: Activate ICE if required
-      if: steps.ice.outputs.required == 'true'
-      shell: bash
-      run: sudo -E env -u BASH_XTRACEFD "$TASK_BIN" ci:activate-ice
-
     - name: Set up DMA
-      if: steps.ice.outputs.required == 'true'
+      if: ${{ !startsWith(inputs.nic, 'i22') }}
       shell: bash
-      run: sudo -E env -u BASH_XTRACEFD ./script/mtl_dma_setup.sh reset
-
-    - name: Refuse stray system copies of the install's libraries
-      shell: bash
-      run: task ci:configure-host -- stray-libraries
-
-    - name: Configure dependency environment
-      shell: bash
-      run: task ci:configure-host -- environment
-
-    - name: Read shadow host credentials
-      id: shadow-creds
-      if: inputs.shadow_host != ''
-      shell: bash
-      env:
-        SHADOW_HOST_FILE: ${{ inputs.shadow_host }}
-      run: task ci:configure-host -- shadow-credentials
-
-    - name: Sync caches to shadow host
-      if: steps.shadow-creds.outputs.ip != ''
-      shell: bash
-      env:
-        SHADOW_HOST_IP: ${{ steps.shadow-creds.outputs.ip }}
-        SHADOW_HOST_USER: ${{ steps.shadow-creds.outputs.user }}
-      run: task ci:configure-host -- shadow-sync
-
-    - name: Activate ICE and set up DMA on the shadow host
-      if: steps.shadow-creds.outputs.ip != '' && steps.ice.outputs.required == 'true'
-      shell: bash
-      env:
-        SHADOW_HOST_IP: ${{ steps.shadow-creds.outputs.ip }}
-        SHADOW_HOST_USER: ${{ steps.shadow-creds.outputs.user }}
-      run: |
-        task ci:configure-host -- shadow-activate-ice
-        task ci:configure-host -- shadow-reset-dma
+      run: ./script/mtl_dma_setup.sh reset

@@ -304,7 +304,8 @@ The smaller bound is in bold. At 1080p60 every frame start is rounded 4.63 µs l
 The numbers are for the default block packing (`ST20_PACKING_BPM`), from hardware-trained plans. Another packing changes the sawtooth and with it the budget bound: with `ST20_PACKING_GPM_SL` the unit tests give 2.2 µs at 1080p60.
 
 The launch share is 4 µs and not more because the send-ahead is not the sender's alone. A limit of 8 µs, which the send-ahead would allow without the wire path, let frames reach the receiver at VRX 0.
-MTL plans for packet 0 to reach the receiver 0 to 10 µs after its target, the **launch bound** that the integration tests check (`kNoCtxPacingLateMaxNs`). The launch share is the sender's part of it, and the rest is for the wire path.
+MTL plans for packet 0 to reach the receiver 0 to 10 µs after its target, the **launch bound** that the integration tests check on the average frame (`kNoCtxPacingLateAvgMaxNs`). The launch share is the sender's part of it, and the rest is for the wire path.
+One frame can be later: a burst of up to 2 µs is not a stall (chapter 14), so 720p59.94 can reach 5.1 + 5.5 = 10.6 µs. A held packet 0 can be later still (chapter 7). The tests check each frame against its drain slot plus the wire path (`noCtxPacingLateMaxNs()`).
 
 ### 16. Starting over
 
@@ -456,7 +457,7 @@ Either finding prints the `frames fall behind` line. Both checks report overload
 | Queue end, left-out in-frame pads | `video_trs_rl_queue_init()`, `video_trs_rl_queue_full()`, `video_trs_rl_queue_add()`, `video_trs_rl_behind()` in `st_video_transmitter.c` |
 | Check 1, check 2 | `video_trs_vrx_check()` in `st_video_transmitter.c`, `tv_stat_log()` in `st_tx_video_stats.c`; `tv_pacing_lead_visit()` in `st_tx_video_build.c`, `tv_behind_err()` in `st_tx_video_stats.c` |
 | Unit tests | `tests/unit/session/st20_tx/`: `rl_anchor_test.cpp`, `rl_stall_contract_test.cpp`, `rl_vrx_faults_test.cpp`, `rl_vrx_detect_test.cpp`, `rl_release_test.cpp`, `rl_idle_cost_test.cpp`, `rl_model_test.cpp`, `rl_pad_size_test.cpp`, `rl_drain_model_test.cpp`, `rl_bulk_test.cpp`, `bulk_test.cpp`, `pacing_test.cpp` |
-| Hardware tests | `tests/integration_tests/noctx/`: `kNoCtxPacingLateMaxNs` in `strategies/st20p_strategies.hpp`, `testcases/st20p_vrx_margin_tests.cpp` |
+| Hardware tests | `tests/integration_tests/noctx/`: `noCtxPacingLateMaxNs()` in `strategies/st20p_strategies.hpp`, `testcases/st20p_vrx_margin_tests.cpp` |
 
 Terms and the chapter that defines each: aim 4, anchor 6, batch 19, bucket 6 and 12, builder 3, catch-up 19, check 1 and check 2 9, delay 5, doorbell 5, drain end 12, drain slot 1, fine trim 13, gap 14, hold 7, kept 7, late entry 17, launch bound 15, launch share 7, lead 9, limit 7 and 15, packet 0 3,
 pad 4, pad burst 5, pad interval 9 and 13, pass 17, plan 8, pre-arm 4, queue end 20, reclaim 19, refill time 12, release scan 7 and 18, round and round budget 9, sawtooth 9, scheduler 3, send-ahead 1, shaper 2, shortfall 17, snap and snap loss 21, stall 5, start over 7 and 16,

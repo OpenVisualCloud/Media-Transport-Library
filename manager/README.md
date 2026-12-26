@@ -47,7 +47,9 @@ sudo MtlManager
 
 This command will start the MTL Manager with root privileges, which are necessary for the advanced eBPF and network configurations and management tasks it performs.
 
-The XDP program for udp port filtering will be loaded along with the libxdp's built-in xsk program when the AF_XDP socket is created. It utilizes the xdp-dispatcher program provided by libxdp which allows running of multiple XDP programs in chain on the same interface. You can check the loaded programs with xdp-loader:
+When an application registers an AF_XDP interface, the manager attaches its XDP program `mtl_dp_filter` to it. The program sends the packets of the registered UDP ports to the AF_XDP sockets of MTL, and all other packets to the kernel. The manager looks for the program (`mtl.xdp.o`) in `../lib/bpf` of its own directory, then where libxdp looks.
+
+As root, the manager attaches the program through the xdp-dispatcher of libxdp, which runs more than one XDP program on an interface. The DPDK AF_XDP driver needs this: it adds its own program `xsk_def_prog`. Check the loaded programs with xdp-loader:
 
 ```text
 sudo xdp-loader status
@@ -55,18 +57,19 @@ sudo xdp-loader status
 ```text
 Interface        Prio  Program name      Mode     ID   Tag               Chain actions
 --------------------------------------------------------------------------------------
-lo                     <No XDP program loaded!>
-ens787f0               <No XDP program loaded!>
-ens787f1               <No XDP program loaded!>
 ens785f0               xdp_dispatcher    native   23661 90f686eb86991928 
  =>              19     mtl_dp_filter             23670 02aea45cd16e8656  XDP_DROP
- =>              20     xsk_def_prog              23622 8f9c40757cb0a6a2  XDP_PASS
-ens785f1               xdp_dispatcher    native   23675 90f686eb86991928 
- =>              19     mtl_dp_filter             23678 02aea45cd16e8656  XDP_DROP
- =>              20     xsk_def_prog              23639 8f9c40757cb0a6a2  XDP_PASS
-virbr0                 <No XDP program loaded!>
-docker0                <No XDP program loaded!>
 ```
+
+### Run AF_XDP without root
+
+The native AF_XDP backend needs no root. These are enough:
+
+- `CAP_NET_ADMIN` and `CAP_BPF` for the manager.
+- `CAP_NET_RAW` and an unlimited `memlock` for the application. A kernel before 5.19 also needs `CAP_BPF`.
+- Write access to `/var/run/imtl` for the manager.
+
+Without `CAP_SYS_ADMIN`, libxdp cannot manage XDP programs. The manager then attaches its program with a BPF link: no other XDP program can be on the interface, and the kernel removes the program when the manager stops.
 
 ## Run in a Docker container
 

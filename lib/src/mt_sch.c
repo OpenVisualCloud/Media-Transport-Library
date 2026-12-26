@@ -12,6 +12,7 @@
 #include <unistd.h>
 #endif
 
+#include "dev/mt_dev.h"
 #include "mt_instance.h"
 #include "mt_log.h"
 #include "mt_stat.h"
@@ -917,7 +918,9 @@ again:
     sch_filelock_unlock(mgr);
   }
 
-  if (!skip_numa_check && mt_user_across_numa_core(impl)) {
+  /* a port such as kernel:lo can be on a NUMA node where MTL_LCORE_ARGUMENT has no CPU */
+  if (!skip_numa_check &&
+      (mt_user_across_numa_core(impl) || mt_dev_env_lcores(mt_get_user_params(impl)))) {
     warn("%s, can't find available lcore from socket %d, try with other numa cpu\n",
          __func__, socket);
     skip_numa_check = true;

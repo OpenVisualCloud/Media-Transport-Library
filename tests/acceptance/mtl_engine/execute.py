@@ -3,10 +3,10 @@
 
 import logging
 import os
+import shlex
 import subprocess  # nosec B404 # runs commands the test suite builds from its config
 import threading
 import time
-from queue import Queue
 from typing import Any, List
 
 import pytest
@@ -189,12 +189,6 @@ def wait(ap: AsyncProcess) -> str:
     return ap.output
 
 
-def waitall(aps=List[AsyncProcess]):
-    for ap in aps:
-        wait(ap)
-    return
-
-
 def is_process_running(process):
     logger.debug(f"Checking if process is running: {process}")
     if hasattr(process, "running") and callable(getattr(process, "running")):
@@ -235,33 +229,6 @@ def run(
     else:
         logger.debug("Process started in background mode.")
     return process
-
-
-def run_in_background(
-    command: str, cwd: str, env: dict, result_queue: Queue, timeout: int = 60
-) -> None:
-    logger.debug(command)
-
-    args = ["exec"]
-    args.extend(command.split())
-
-    proc = subprocess.Popen(
-        args=args,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        shell=True,
-        cwd=cwd,
-        env=env,
-        text=True,
-    )
-
-    time.sleep(timeout)
-    proc.send_signal(2)
-    stdout, _ = proc.communicate(timeout=5)
-
-    logger.info(f"rc: {proc.returncode}")
-
-    result_queue.put(stdout)
 
 
 def log_fail(msg: str):
@@ -340,7 +307,7 @@ def kill_stale_processes(*hosts, names: list[str] | None = None) -> None:
     kill_cmds = []
     for sig in ("INT", "TERM", "KILL"):
         for name in targets:
-            kill_cmds.append(f"sudo pkill -{sig} -x {name} 2>/dev/null")
+            kill_cmds.append(f"pkill -{sig} -x {name}")
         kill_cmds.append("sleep 1")
     cmd = "; ".join(kill_cmds) + "; true"
     for host in hosts:
@@ -357,3 +324,18 @@ def read_remote_log(host, log_path: str) -> list:
         return result.stdout.splitlines() if result.stdout else []
     except Exception:
         return []
+
+
+def sh(host, script: str, check: bool = True) -> str:
+    """Run *script* on *host* and return its output."""
+    res = host.connection.execute_command(
+        f"bash -c {shlex.quote(script)}",
+        shell=True,
+        stderr_to_stdout=True,
+        expected_return_codes=None,
+    )
+    if check and res.return_code != 0:
+        raise RuntimeError(
+            f"{host.name}: rc {res.return_code} from {script[:200]!r}: {res.stdout}"
+        )
+    return res.stdout or ""

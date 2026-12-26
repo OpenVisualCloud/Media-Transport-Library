@@ -83,12 +83,11 @@ component_paths_hash() {
 #   dpdk      = hash(dpdk_paths)
 #   mtl       = hash(mtl_paths + dpdk_checksum)
 #   jpegxs    = hash(jpegxs_paths + mtl_checksum)
-#   ice       = hash(ice_paths)
 #   ffmpeg    = hash(ffmpeg_paths + jpegxs_checksum)
 #   gstreamer = hash(gstreamer_paths + mtl_checksum)
 #   plugins   = hash(plugins_paths + ffmpeg_checksum)
 main() {
-	local opt output_env="" dpdk mtl jpegxs ice ffmpeg gstreamer plugins
+	local opt output_env="" dpdk mtl jpegxs ffmpeg gstreamer plugins
 
 	while getopts "ho:-:" opt; do
 		case $opt in
@@ -130,7 +129,6 @@ main() {
 	dpdk="$(hash_string "$(component_paths_hash dpdk)")"
 	mtl="$(hash_string "${dpdk} $(component_paths_hash mtl)")"
 	jpegxs="$(hash_string "${mtl} $(component_paths_hash jpegxs)")"
-	ice="$(hash_string "$(component_paths_hash ice)")"
 	ffmpeg="$(hash_string "${jpegxs} $(component_paths_hash ffmpeg)")"
 	gstreamer="$(hash_string "${mtl} $(component_paths_hash gstreamer)")"
 	plugins="$(hash_string "${ffmpeg} $(component_paths_hash plugins)")"
@@ -140,7 +138,6 @@ main() {
 			echo "dpdk=${dpdk}"
 			echo "mtl=${mtl}"
 			echo "jpegxs=${jpegxs}"
-			echo "ice=${ice}"
 			echo "ffmpeg=${ffmpeg}"
 			echo "gstreamer=${gstreamer}"
 			echo "plugins=${plugins}"
@@ -151,7 +148,6 @@ main() {
 		"dpdk:" "${dpdk}" \
 		"mtl:" "${mtl}" \
 		"jpegxs:" "${jpegxs}" \
-		"ice:" "${ice}" \
 		"ffmpeg:" "${ffmpeg}" \
 		"gstreamer:" "${gstreamer}" \
 		"plugins:" "${plugins}"

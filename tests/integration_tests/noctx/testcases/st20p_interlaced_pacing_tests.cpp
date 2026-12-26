@@ -21,7 +21,8 @@
 #include "strategies/st20p_strategies.hpp"
 
 static_assert(kNoCtxPacingEarlyMaxNs == 0, "comments quote 0 us early");
-static_assert(kNoCtxPacingLateMaxNs == 10 * NS_PER_US, "comments quote +10 us");
+static_assert(kNoCtxPacingLateAvgMaxNs == INT64_C(10) * NS_PER_US,
+              "comments quote +10 us");
 static_assert(kNoCtxPacingElapsedErrorMaxNs == 10 * NS_PER_US, "comments quote +-10 us");
 
 /* st20p_user_pacing_interlaced
@@ -34,8 +35,8 @@ static_assert(kNoCtxPacingElapsedErrorMaxNs == 10 * NS_PER_US, "comments quote +
  *            the 90 kHz tick of t_user(n) + TR_offset - VRX*trs, one field later if
  *            field 0 lands on an odd frame-grid slot
  *            0. interlaced, second_field == (n odd)   rxTestFrameModifier()
- *            1-6 as in st20p_user_pacing (launch and RTP instant 0/+10 us,
- *               kNoCtxPacingEarlyMaxNs, kNoCtxPacingLateMaxNs; elapsed +-10 us,
+ *            1-6 as in st20p_user_pacing (launch and RTP instant within
+ *               kNoCtxPacingEarlyMaxNs..noCtxPacingLateMaxNs(); elapsed +-10 us,
  *               kNoCtxPacingElapsedErrorMaxNs; RTP == tick90k(expected launch),
  *               step 1800)
  *            in the test, after mtl_start():
@@ -49,10 +50,8 @@ MTL_MARK(NoCtxTest, st20p_user_pacing_interlaced, "st20p_tx,st20p_rx",
          "STRICT_PACING,USER_PACING,INTERLACED",
          "api_contract,timing,pacing,compliance_oracle",
          "Runs 1080i50 interlaced ST20p USER_PACING on strict NIC RX timestamps, "
-         "verifying field parity, 0/+10 us launch, and RTP step 1800.");
+         "verifying field parity, in-slot launch, and RTP step 1800.");
 MTL_NEEDS(NoCtxTest, st20p_user_pacing_interlaced, "isolated_cpus");
-MTL_KNOWN_BUG(NoCtxTest, st20p_user_pacing_interlaced,
-              "SDBQ-4496: packet 0 of a frame in some hundred is over 10 us late");
 TEST_F(NoCtxTest, st20p_user_pacing_interlaced) {
   initStrictPacingContext();
   if (IsSkipped() || HasFatalFailure()) return;

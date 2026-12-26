@@ -545,7 +545,7 @@ class FFmpeg(Application):
             f"-f {ff_fmt} -ar {sample_rate} -ac {channels} "
             f"-i {input_file} "
             f"{tx_codec}"
-            f"-p_port {nic_port_list[1]} -p_sip {ip_pools.tx[0]} "
+            f"-p_port {nic_port_list[0]} -p_sip {ip_pools.tx[0]} "
             f"-p_tx_ip {ip_pools.rx_multicast[0]} "
             f"-udp_port {udp_port} -payload_type 111 "
             f"-ptime {ptime_str} "
@@ -554,7 +554,7 @@ class FFmpeg(Application):
 
         # RX: mtl_st30p demuxer → raw audio output
         rx_cmd = (
-            f"{FFMPEG_EXE} -p_port {nic_port_list[0]} "
+            f"{FFMPEG_EXE} -p_port {nic_port_list[1]} "
             f"-p_sip {ip_pools.rx[0]} "
             f"-p_rx_ip {ip_pools.rx_multicast[0]} -udp_port {udp_port} "
             f"-payload_type 111 -sample_rate {sample_rate} "

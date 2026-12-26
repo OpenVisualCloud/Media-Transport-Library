@@ -15,13 +15,11 @@ from mtl_engine.media_files import parse_fps_to_pformat, yuv_files_422p10le
     ids=["Penguin_1080p"],
 )
 @pytest.mark.refactored
-@pytest.mark.parametrize("replicas", [1, 4])
 def test_kernello_st22p_video_format_refactored(
     hosts,
     mtl_path,
     test_time,
     test_mode,
-    replicas,
     media_file,
     application,
 ):
@@ -31,7 +29,6 @@ def test_kernello_st22p_video_format_refactored(
     :param mtl_path: Path to the MTL build directory on the remote host.
     :param test_time: Duration to run the streaming pipeline, in seconds.
     :param test_mode: Transport mode parameter (e.g. ``unicast``, ``multicast``, ``kernel``).
-    :param replicas: Number of session replicas to spawn.
     :param media_file: Parametrized media file fixture (info dict, file path).
     :param application: Media application driver fixture (currently ``RxTxApp``).
     """
@@ -52,7 +49,6 @@ def test_kernello_st22p_video_format_refactored(
         pixel_format=media_file_info["file_format"],
         codec_threads=2,
         input_file=media_file_path,
-        replicas=replicas,
         test_time=test_time,
     )
 

@@ -1,0 +1,143 @@
+name: Run performance
+description: >-
+  Run the dual-host performance sweeps on a SUT that validate-host prepared, upload
+  the report and the session history, then stop the test processes. validate-host
+  must name SHADOW_IP and SHADOW_USER and, with compliance, EBU_IP, EBU_USER
+  and EBU_PASSWORD.
+
+inputs:
+  branch:
+    description: The MTL branch under test, which names its session history.
+    required: true
+  mtl_commit:
+    description: The mtl_commit output of the build job.
+    required: true
+  marker:
+    description: pytest -m expression (empty = all).
+    required: false
+    default: ''
+  test_filter:
+    description: pytest -k expression.
+    required: false
+    default: 1080p and 59fps
+  # Main's history takes only runs with the defaults of the next four (reports.sh).
+  num_sessions:
+    description: Run this count of sessions in place of a sweep (empty = sweep).
+    required: false
+    default: ''
+  sch_quota:
+    description: Scheduler session quota (empty = the quotas of the suite).
+    required: false
+    default: ''
+  sut_app_args:
+    description: Extra RxTxApp arguments for the measured app.
+    required: false
+    default: ''
+  test_time:
+    description: Seconds of traffic per run.
+    required: false
+    default: '120'
+  compliance:
+    description: Have EBU LIST judge the streams at the maximum of each non-redundant sweep.
+    required: false
+    default: 'true'
+  baseline:
+    description: >-
+      A branch, a tag or a SHA. When set, compare the build of this commit with the
+      build of the baseline at a fixed load, in place of the sweeps.
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: 'preparation: Prepare the shadow host'
+      shell: bash
+      run: task ci:sync-shadow-host
+
+    - name: 'preparation: Ensure the acceptance virtualenv'
+      shell: bash
+      run: task ci:pytest-setup -- ensure
+
+    - name: 'preparation: Set the ports'
+      shell: bash
+      run: task ci:pytest-setup -- pci-env
+
+    - name: 'preparation: Generate the configuration of both hosts'
+      shell: bash
+      env:
+        TEST_TIME: ${{ inputs.test_time }}
+        COMPLIANCE: ${{ inputs.compliance }}
+      run: task ci:pytest-setup -- config-perf
+
+    # A case whose source is absent skips, so a host that lost the share would give a
+    # green job with no traffic.
+    - name: 'preparation: Verify the media'
+      shell: bash
+      env:
+        MEDIA_ASSET_SET: perf
+      run: task ci:media-assets -- verify
+
+    - name: 'preparation: Build the two versions to compare'
+      if: inputs.baseline != ''
+      shell: bash
+      env:
+        BASELINE: ${{ inputs.baseline }}
+        MTL_BRANCH: ${{ inputs.branch }}
+      run: task ci:build-baseline
+
+    - name: 'execution: Run the performance tests'
+      shell: bash
+      env:
+        PYTEST_MARKER: ${{ inputs.marker }}
+        PYTEST_FILTER: ${{ inputs.test_filter }}
+        NUM_SESSIONS: ${{ inputs.num_sessions }}
+        SCH_QUOTA: ${{ inputs.sch_quota }}
+        SUT_APP_ARGS: ${{ inputs.sut_app_args }}
+        COMPLIANCE: ${{ inputs.compliance }}
+      run: task ci:pytest-run -- performance
+
+    - name: 'collect: Generate the performance report'
+      if: always()
+      id: report
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+        MTL_BRANCH: ${{ inputs.branch }}
+        MTL_COMMIT: ${{ inputs.mtl_commit }}
+        TEST_TIME: ${{ inputs.test_time }}
+        NUM_SESSIONS: ${{ inputs.num_sessions }}
+        SCH_QUOTA: ${{ inputs.sch_quota }}
+        SUT_APP_ARGS: ${{ inputs.sut_app_args }}
+      run: task ci:report -- performance
+
+    # The report writes a history only for a run that records into it.
+    - name: Upload main's session history
+      if: always() && steps.report.outputs.main_name != ''
+      continue-on-error: true
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ steps.report.outputs.main_name }}
+        path: ./tests/acceptance/perf_history_main.json
+        if-no-files-found: ignore
+        overwrite: true
+
+    - name: Upload the branch's session history
+      if: always() && steps.report.outputs.branch_name != ''
+      continue-on-error: true
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ steps.report.outputs.branch_name }}
+        path: ./tests/acceptance/perf_history_branch.json
+        if-no-files-found: ignore
+        overwrite: true
+
+    - name: 'collect: Report and cleanup'
+      if: always()
+      uses: ./.github/actions/pytest-collect
+      with:
+        report_name: perf-test-report-${{ runner.name }}-${{ github.run_attempt }}
+        report_path: |
+          ./tests/acceptance/report.html
+          ./tests/acceptance/performance_report.html
+          ./tests/acceptance/perf-logs.tar.gz

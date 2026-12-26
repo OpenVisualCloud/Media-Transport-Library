@@ -76,7 +76,7 @@ def test_rgb24_multiple(
     host = list(hosts.values())[0]
     interfaces_list = setup_interfaces.get_interfaces_list_single("2VFxPF", count=4)
 
-    media_path = test_config.get("media_path", "/mnt/ramdisk/media")
+    media_path = test_config.get("media_path", "/mnt/media")
     video_url_1 = str(host.connection.path(media_path) / media_1["filename"])
     video_url_2 = str(host.connection.path(media_path) / media_2["filename"])
 

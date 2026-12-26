@@ -28,8 +28,8 @@ flowchart TD
     CHECK_HASH_3([COMPUTES\nSOURCE SHA-256])
     DL_ART_1([DOWNLOADS\nARTIFACTS])
     DL_ART_2([DOWNLOADS\nARTIFACTS])
-    VALIDATE_1([VALIDATE HOST\n\nRESTORE AND VERIFY\nARTIFACTS\nACTIVATE ICE\nONLY IF CHANGED])
-    VALIDATE_2([VALIDATE HOST\n\nRESTORE AND VERIFY\nARTIFACTS\nACTIVATE ICE\nONLY IF CHANGED])
+    VALIDATE_1([VALIDATE HOST\n\nRESTORE AND VERIFY\nARTIFACTS])
+    VALIDATE_2([VALIDATE HOST\n\nRESTORE AND VERIFY\nARTIFACTS])
     SHADOW_HOST_1[[SHADOW HOST]]
     TESTS_1([TESTS])
     TESTS_2([TESTS])
@@ -41,8 +41,8 @@ flowchart TD
     CHECK_HASH_5([COMPUTES\nSOURCE SHA-256])
     DL_ART_3([DOWNLOADS\nARTIFACTS])
     DL_ART_4([DOWNLOADS\nARTIFACTS])
-    VALIDATE_3([VALIDATE HOST\n\nRESTORE AND VERIFY\nARTIFACTS\nACTIVATE ICE\nONLY IF CHANGED])
-    VALIDATE_4([VALIDATE HOST\n\nRESTORE AND VERIFY\nARTIFACTS\nACTIVATE ICE\nONLY IF CHANGED])
+    VALIDATE_3([VALIDATE HOST\n\nRESTORE AND VERIFY\nARTIFACTS])
+    VALIDATE_4([VALIDATE HOST\n\nRESTORE AND VERIFY\nARTIFACTS])
     SHADOW_HOST_2[[SHADOW HOST]]
     TESTS_3([TESTS])
     TESTS_4([TESTS])
@@ -206,15 +206,10 @@ checksum differs from the build's, it fails before it downloads the build.
 
 ## Proposed host dependency outputs
 
-ICE and JPEG XS should join the existing cache waterfall, but they have
-different compatibility boundaries.
+JPEG XS joins the existing cache waterfall.
 
 ```mermaid
 flowchart LR
-    ICE_SRC[ICE version and patches] --> H_ICE([hash: ICE source])
-    KERNEL[target kernel ABI and arch] --> H_ICE_ART([key: ICE module])
-    H_ICE --> H_ICE_ART
-
     SVT[SVT-JPEG-XS revision] --> H_JPEG([hash: JPEG XS bundle])
     H_MTL([hash: MTL]) --> H_JPEG
     H_JPEG --> H_FFMPEG([hash: FFmpeg with JPEG XS])
@@ -227,28 +222,8 @@ sources. Consumers update `PKG_CONFIG_PATH` to use that tree (the libraries find
 each other through their `$ORIGIN` rpaths), and point `KAHAWAI_CFG_PATH` at `.local_install/conf/kahawai.json`, which
 `build.sh` writes and the MTL cache carries; they do not install it into `/usr/local`.
 
-The ICE output contains the patched `ice.ko` plus metadata describing its
-source hash, target kernel release, architecture, compiler, and vermagic.
-Kernel release and architecture are part of the cache key. `validate-host`
-rejects incompatible modules before touching the NIC and uses SHA-256, not
-MD5, for identity.
-
-There is one ICE producer, the `build` job on the `dpdk` runner, whose kernel
-must be the kernel of the validation hosts. The dedicated `e810`, `e830`, and
-`e835` hardware validation hosts share that ABI, so all validation jobs use the
-same ICE bundle of the `mtl-build` artifact. NIC type is not part of the key and does
-not require separate producer jobs. A kernel mismatch indicates runner drift
-and fails validation instead of triggering a host-side build.
-
-Driver activation is separate from driver compilation. Activation asks one
-question — is the running driver already the cached module? — and does nothing
-if it is. The kernel exposes no hash of a loaded module, so the answer comes
-from the artifact being the file at the `updates/` path modprobe prefers, the
-loaded `srcversion` matching that file, and the reported Kahawai version. On a
-mismatch it stops NIC users, zeroes the VFs of the ice PFs, unloads dependent
-modules and ICE, installs the validated module, and confirms the running driver
-is that artifact. Gtest and pytest jobs never compile, install, or reload a
-driver.
+The host loads the driver at boot. Gtest and pytest jobs never compile, install,
+reload or check a driver.
 
 Host validation prepares each E8xx NIC before a test suite starts.
 `script/mtl_dma_setup.sh reset` binds two DMA channels on each NUMA node. Validation

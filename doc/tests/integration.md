@@ -14,15 +14,16 @@ run them. The other tiers are in the [test overview](README.md).
 
 The shared context (`test_ctx_init()` in `tests.cpp`) sets `MTL_FLAG_BIND_NUMA`,
 `MTL_FLAG_RANDOM_SRC_PORT`, `MTL_FLAG_CNI_TASKLET` and `MTL_FLAG_DEV_AUTO_START_STOP`, the log level
-`error`, a PTP time from `CLOCK_REALTIME`, and 16 TX and 16 RX queues on each port. The primary port
-gets a random address `197.x.y.1`, unless `--p_sip` gives one. The other ports get addresses in the
-same subnet.
+`error`, a PTP time from `CLOCK_REALTIME`, and 16 TX and 16 RX queues on each port. Port `i`
+gets address `i + 1` of `MTL_TEST_IP_RANGE`, and multicast group `i` is address `i + 1` of
+`MTL_TEST_MCAST_RANGE`. Two hosts on one network need different ranges. A case takes each address
+from `ctx->para.sip_addr` or `ctx->mcast_ip_addr`, never from a constant.
 
 ## The parts
 
 ```mermaid
 flowchart LR
-    ci["CI job"] --> sh["gtest.sh card"] --> main["KahawaiTest main()"] --> plan["Process planner"]
+    ci["CI job"] --> sh["gtest.sh card vf or pf"] --> main["KahawaiTest main()"] --> plan["Process planner"]
     plan --> shared["Shared child<br/>one suite, one setup"]
     plan --> own["NoCtx child<br/>one case"]
     shared --> json["GoogleTest JSON<br/>one file per process"]
@@ -32,8 +33,8 @@ flowchart LR
 
 | Part | Code | Owns |
 | --- | --- | --- |
-| CI job | `.github/actions/run-gtest/` | `--pr` for a pull request, all the cases for the nightly, the upload of `gtest-results/<tag>/`, the logs of a failed run on the lab share |
-| Hardware script | `.github/scripts/gtest.sh <card>` | The ports: it finds 2 PFs of the card, and makes VFs or binds the PFs to `vfio-pci`. It selects no case. |
+| CI job | `.github/actions/run-gtest/` | `--pr` for a pull request, all the cases for the nightly, the upload of `gtest-results/<card>-<setup>/`, the logs of a failed run on the lab share |
+| Hardware script | `.github/scripts/gtest.sh <card> <vf\|pf>` | The ports: it makes VFs on the 2 PFs of `MTL_TEST_PORTS`, or binds the PFs to `vfio-pci`. It selects no case. |
 | Main | `tests.cpp` | The options, the removed options, the shared context `st_test_ctx()`, the port check of `--nic` |
 | Support contract | `harness/cards.hpp` | Each card tag, its PCI IDs and features, `kPrCases`, `kKernelLoCases`, `kFeatureKeys`, `case_setup()` |
 | Process planner | `test_runtime.cpp` | The selection with `--nic` and `--pr`, the setup of each case, the child processes, `--list_plan` |
@@ -77,7 +78,7 @@ child first to check this.
 ## The support contract
 
 `harness/cards.hpp` holds the support contract: the features that the CI job of each card must
-pass. `KahawaiTest --nic=<tag>`:
+pass. `KahawaiTest --nic=<card>`:
 
 - Exits with 2 when a PCI port is not a function of the card.
 - Runs each case whose needs the card has.
@@ -91,12 +92,12 @@ pass. `KahawaiTest --nic=<tag>`:
 | --- | --- | --- | --- |
 | `e810` | `0x1591 0x1592 0x1593 0x1599 0x159a 0x159b` | `MTL_CI_FEATURES` | VFs |
 | `e830` | `0x12d1 0x12d2 0x12d3 0x12d5 0x12d8 0x12da 0x12dc 0x12dd 0x12de` | `MTL_CI_FEATURES` | VFs |
-| `e830_pf` | The IDs of `e830` | `pf_pair,launch_time` | The 2 PFs of the card, on `vfio-pci` |
+| `e830` with `--pf` | The IDs of `e830` | `pf_pair,launch_time` | The 2 PFs of the card, on `vfio-pci` |
 | `e835` | `0x1248 0x1249 0x124a 0x1261 0x1262 0x1263 0x1265 0x1266 0x1267` | `MTL_CI_FEATURES` | VFs |
 
 `MTL_CI_FEATURES` is `vf_pair,cross_pf_quad,kernel_lo,isolated_cpus,ports:4,dma,bw_mbps:100000`:
-each CI runner has 100 Gb/s links. A card tag runs on one hardware setup: the VFs, or for a `_pf`
-tag the PFs of the card. No tag has `iova_va`, `dpdk_pmd`, `hdr_split` or `avx512`, so `--nic`
+each CI runner has 100 Gb/s links. A run is on one hardware setup: the VFs of the card, or with
+`--pf` its PFs. No tag has `iova_va`, `dpdk_pmd`, `hdr_split` or `avx512`, so `--nic`
 leaves out each case that needs one of them.
 
 ### Setups
@@ -108,9 +109,9 @@ are on the same card when their PCI addresses differ only in the function number
 | --- | --- | --- | --- |
 | `vf_pair` | 2 VFs of one PF | 4 ports are given and ports 0 and 2 are VFs of one PF (A0, A1). Else ports 0 and 1 are VFs of one PF. | A shared case |
 | `cross_pf_quad` | `A0,B0,A1,B1`: 2 VFs of PF A and 2 VFs of PF B, on the same card | Exactly 4 ports are given, in this order | A NoCtx case: it gives NIC RX timestamps |
-| `pf_pair` | 2 PFs of one card on `vfio-pci` | Exactly 2 PCI ports are given, both PFs of the same card | No suite: the `*_pf_tsn_pacing` cases name it, and only `e830_pf` has it |
+| `pf_pair` | 2 PFs of one card on `vfio-pci` | Exactly 2 PCI ports are given, both PFs of the same card | No suite: the `*_pf_tsn_pacing` cases name it, and only `e830` with `--pf` has it |
 | `kernel_lo` | `kernel:lo,kernel:lo`: the kernel socket data path | Always | No suite: without `--pr`, each `vf_pair` case of `kKernelLoCases` (`St20p*`) runs again on it |
-| `isolated_cpus` | The ports of the other setup, in a CPU partition of `isolate.sh` | `MTL_ISOLATE_SH` names `isolate.sh` | No suite: 16 CPU-timed NoCtx cases name it |
+| `isolated_cpus` | The ports of the other setup, on the lcores of `MTL_LCORE_ARGUMENT` | Each of these CPUs is in `isolcpus` and in `nohz_full` | No suite: 16 CPU-timed NoCtx cases name it |
 
 ### Needs: `MTL_NEEDS`
 
@@ -171,10 +172,9 @@ setup. The columns are: the case, its setup, what the run does with it and why, 
 | Third column | Meaning |
 | --- | --- |
 | `run` | The case runs |
-| `run in an isolated CPU partition` | The case runs under `isolate.sh` |
 | `run on the given ports` | There is no `--nic`, so the case runs on the given ports |
 | `left out: <why>` | `--nic` or `--pr` left the case out, for example `e810 has no pf_pair` |
-| `fail: <why>` | With `--nic` and ports: the case fails with no process, for example `the ports give no cross_pf_quad` or `MTL_ISOLATE_SH is not set` |
+| `fail: <why>` | With `--nic` and ports: the case fails with no process, for example `the ports give no cross_pf_quad` |
 
 ## Class structure
 
@@ -326,11 +326,11 @@ its sessions to the ports by index. `TEST_PORT_1` to `TEST_PORT_4` are the ports
 | --- | --- | --- |
 | Strict: `st20p_default_timestamps*`, `st20p_user_pacing`, `st20p_user_pacing_offset_jitter`, `st20p_exact_user_pacing`, `st20p_user_pacing_interlaced`, `st30p_user_pacing`, the next row | TX and RX on **different physical ports**. An RX port **PHC** that reads to ±1 µs. A NIC RX timestamp on frame 0. | SKIP, FAIL with `NOCTX_REQUIRE_STRICT=1`. A software RX time after frame 0: FAIL. |
 | `st20p_redundant_1080p59_s8_equal_vrx_margin` | 4 ports. The strict topology on `TEST_PORT_1` -> `_2` (leg P) and `_3` -> `_4` (leg R). The RX ports on one PHC. NIC RX timestamps ([oracle](#equal-vrx-margin-oracle)). Links of ≥ 50 Gb/s (`bw_mbps:50000`): the TX PF link carries 16 streams, ~42.5 Gb/s. | Fewer than 4 ports: FAIL. Topology: as the strict row. A software RX time: FAIL. |
-| `st20p_rl_*` | As the strict row. A TX link that carries the load (the staged cell sizes its load to the link). An exclusive CPU partition. | Topology: as the strict row. Else FAIL `RL_INVALID` ([RL wire oracle](#rl-wire-oracle)). The staged cell keeps up with its whole ramp: SKIP. |
-| `st30p_user_pacing` | An exclusive CPU partition: the `cpuset.cpus.partition` of its own cgroup reads `isolated`. The case checks it after the strict topology, which can SKIP or FAIL the case first. | FAIL, never SKIP |
+| `st20p_rl_*` | As the strict row. A TX link that carries the load (the staged cell sizes its load to the link). Isolated lcores. | Topology: as the strict row. Else FAIL `RL_INVALID` ([RL wire oracle](#rl-wire-oracle)). The staged cell keeps up with its whole ramp: SKIP. |
+| `st30p_user_pacing` | Isolated lcores: `isolated_cpus` in [Setups](#setups) | Not checked: the case can fail its timing checks |
 | `st20p_redundant_latency_drops_even_odd`, `st30p_redundant_latency*` | 4 ports | SKIP, FAIL with `NOCTX_REQUIRE_STRICT=1` |
 | `st20p_redundant_latency_drops_even_odd` | A `MTL_SIMULATE_PACKET_DROPS` build: a build type other than release, for example `./build.sh debug` or `debugonly` | SKIP |
-| `*_pf_*` (TSN launch-time pacing) | The E830 PF ports (`gtest.sh e830_pf`). `MTL_NEEDS` `pf_pair,launch_time`. | Each tag except `e830_pf` leaves them out. On other PFs: FAIL. |
+| `*_pf_*` (TSN launch-time pacing) | The E830 PF ports (`gtest.sh e830 pf`). `MTL_NEEDS` `pf_pair,launch_time`. | A run with no `--pf` leaves them out. On other PFs: FAIL. |
 
 `strictPacingTopologyError()` finds the PF of both BDFs through the sysfs link `physfn`. A VF uses
 the PHC of its PF. The RX PF must stay on its kernel driver, so that `ETHTOOL_GET_TS_INFO` finds its
@@ -342,18 +342,16 @@ VFs of two cabled ports, `<PF0 VF0>,<PF1 VF0>,<PF0 VF1>,<PF1 VF1>`: the `cross_p
 
 A SKIP means that the host cannot measure wire timing. It never means that pacing passed, and its
 message gives the reason. `KahawaiTest --nic` sets `NOCTX_REQUIRE_STRICT=1`, so in CI a strict case
-fails and does not skip. No NoCtx case skips because of CPU isolation: an `isolated_cpus` case runs
-with `MTL_ISOLATE=require` and fails without an exclusive partition. The other strict cases run at
-each isolation level, and can fail their timing checks. The nightly runs the `st20p_rl_*` cells and
-the VRX margin case on each card. A pull request that changes the RL pacing paths runs them on an
-E810 runner (the `run-noctx-rl` job).
+fails and does not skip. KahawaiTest does not check the CPU isolation of an `isolated_cpus` case.
+The two IOVA PA cases skip with `needs root: <why>`. The strict cases run at each isolation level,
+and can fail their timing checks. The nightly runs the `st20p_rl_*` cells and the VRX margin case on each card. A pull request that changes the RL pacing paths runs them on an
+E810 runner (the `run-noctx-rl` job). That job fails when each case skipped.
 
 `initStrictPacingContext()` adds `MTL_FLAG_ENABLE_HW_TIMESTAMP`, because NIC RX timestamps are the
 pacing oracle. It clears `MTL_FLAG_CNI_TASKLET` and sets `MTL_FLAG_RX_SEPARATE_VIDEO_LCORE`: the TX
 tasklet launches each frame in software, so the CNI and RX video tasklets stay off its scheduler.
-The partition of [isolate.sh](../development/test_tools.md#cpu-isolation-isolatesh) gets CPUs on
-the NUMA nodes of the A (TX) ports. For RX, `initStrictPacingContext()` sets
-`MTL_FLAG_ALLOW_ACROSS_NUMA_CORE`.
+The isolated lcores can all be on the NUMA node of the A (TX) ports. For RX,
+`initStrictPacingContext()` sets `MTL_FLAG_ALLOW_ACROSS_NUMA_CORE`.
 
 ### Timing model
 
@@ -402,11 +400,18 @@ live values with `st20p_tx_get_pacing_params()`, and do not hardcode them. At 10
   cross-timestamp: `PTP_SYS_OFFSET_EXTENDED` reads it to ±u ≤ 1 µs, and the mapped time has the
   weighted ±u of the reads. Each check below must hold at both ends of ±u. A PHC that the test
   cannot read to ±1 µs fails. Each run prints `NoCtx RX PHC: rate …`.
-- **Strict ST20p: launch 0/+10 µs, RTP instant 0/+10 µs, elapsed from frame 0 ±10 µs.** The oracle
+- **Strict ST20p: launch and RTP instant never early and in the drain slot, launch +10 µs on
+  average, elapsed from frame 0 ±10 µs.** The oracle
   checks packet 0 of each frame `n` three times, at both ends of ±u, and prints the three error
   series (`NoCtx pacing: …`):
   - Launch: the RX time, mapped to the fake PTP clock, against the launch target:
-    `0 ≤ rx(n) − expected_tx(n) ≤ +10 µs`. 10 µs covers the path latency and the launch jitter.
+    `0 ≤ rx(n) − expected_tx(n) ≤ late_max`, and the average of the run is at most 10 µs, which covers
+    the path latency and the planned launch. `late_max` (`noCtxPacingLateMaxNs()`) is
+    `(VRX − 1.6)·trs − 5.56 µs + 5.5 µs`, and not less than 10 µs. ST 2110-21:2022 §6.6.2 (p11) requires
+    packet `j` to leave the sender no later than TPR<sub>j</sub>, `VRX·trs` after its target. The pads put a
+    packet up to 1.6 `trs` behind its place, and the 90 kHz snap takes up to 5.56 µs. The standard tests the
+    output of the sender, so the 5.5 µs of the wire path to the RX come on top. That is 22.3 µs at 1080p25,
+    25.1 µs at 720p50, 21.0 µs at 720p59.94 and 13.2 µs at 1080p59.94.
   - RTP: the same bounds against the instant that the RTP timestamp names, which is the launch
     target in the snapped modes. In exact mode the RTP is the tick nearest to `t_user`, so the bounds
     are wider by half a tick (`kNoCtxRtpHalfTickNs`, 5.56 µs) on each side.
@@ -521,8 +526,8 @@ The VRX margin case is the compliant load. It must raise no RL line, and pass ea
   session, named `rl_tx_<i>`) and the `frames fall behind` lines (for each scheduler). A compliant
   cell allows none of them in a stats period that started in the window. The window must hold a
   parsed dump for each second, except 2.
-- **`RL_INVALID`**: the window is invalid, and the case fails, when `MTL_CPU_ISOLATION` is not
-  `exclusive`, the PHC follower is not healthy, a frame has a software time, RX lost packets or
+- **`RL_INVALID`**: the window is invalid, and the case fails, when
+  the PHC follower is not healthy, a frame has a software time, RX lost packets or
   buffers, the TX app had no frame ready (`stat_user_busy`), the TX link is slower than the load or
   unknown (both legs count on one PF), or a failed TX session create cut the ramp short. The failed
   create also fails on its own, with no tag. The oracle does not also hold a leg that lost packets
@@ -596,5 +601,5 @@ packets, and the sessions on the busy TX scheduler failed the margin check. Leg 
 than 4 packets behind on 1799 of 1799 frames, because the redundant leg looked up the wrong trained
 rate. On shared CPUs (E830 VF TX and RX), the margin check passed 18 of 18 runs, with a spread of
 0.17–0.40 packets. But a shared CPU can underflow each session of one TX scheduler at the same time
-(up to 8 of 1799 frames seen). The case also runs the RL wire oracle on both legs, so it needs an
-exclusive partition.
+(up to 8 of 1799 frames seen). The case also runs the RL wire oracle on both legs, so it needs
+isolated CPUs.

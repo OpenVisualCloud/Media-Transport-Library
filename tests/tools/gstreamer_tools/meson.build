@@ -45,30 +45,12 @@ if get_option('rpath') != ''
   plugin_rpath += ':' + get_option('rpath')
 endif
 
-if run_command('test', '-d', '/usr/local/include/gstreamer-1.0', check: false).returncode() == 0
-    gstreamer_inc_dir  = '/usr/local/include/gstreamer-1.0'
-else
-    gstreamer_inc_dir  = '/usr/include/gstreamer-1.0'
-endif
-
-if run_command('test', '-d', '/usr/local/include/glib-2.0', check: false).returncode() == 0
-  glib_2_0_inc_dir  = '/usr/local/include/glib-2.0'
-else
-  glib_2_0_inc_dir  = '/usr/include/glib-2.0'
-endif
-
-inc_dirs = include_directories(
-  glib_2_0_inc_dir,
-  gstreamer_inc_dir
-)
-
 gst_mtl_anc_generator = library('ancgenerator',
   'gst_anc_generator.c',
   dependencies : [gst_dep, gstbase_dep, mtl_dep],
   install : true,
   install_dir : plugins_install_dir,
   install_rpath : plugin_rpath,
-  include_directories: inc_dirs,
   c_args: plugin_c_args
 )
 
@@ -78,6 +60,5 @@ gst_mtl_time_inserter = library('timeinserter',
   install : true,
   install_dir : plugins_install_dir,
   install_rpath : plugin_rpath,
-  include_directories: inc_dirs,
   c_args: plugin_c_args
 )

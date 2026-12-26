@@ -51,23 +51,6 @@ if get_option('rpath') != ''
   plugin_rpath += ':' + get_option('rpath')
 endif
 
-if run_command('test', '-d', '/usr/local/include/gstreamer-1.0', check: false).returncode() == 0
-    gstreamer_inc_dir  = '/usr/local/include/gstreamer-1.0'
-else
-    gstreamer_inc_dir  = '/usr/include/gstreamer-1.0'
-endif
-
-if run_command('test', '-d', '/usr/local/include/glib-2.0', check: false).returncode() == 0
-    glib_2_0_inc_dir  = '/usr/local/include/glib-2.0'
-else
-    glib_2_0_inc_dir  = '/usr/include/glib-2.0'
-endif
-
-inc_dirs = include_directories(
-    glib_2_0_inc_dir,
-    gstreamer_inc_dir
-)
-
 # mtl_common_library
 gst_mtl_common_sources = [
   'gst_mtl_common.c'
@@ -79,12 +62,10 @@ gst_mtl_common = library('gstmtl_common',
   install : true,
   install_dir : plugins_install_dir,
   install_rpath : plugin_rpath,
-  include_directories: inc_dirs,
   c_args: plugin_c_args
 )
 
 gst_mtl_common_dep = declare_dependency(
-  include_directories: inc_dirs,
   dependencies : [gst_dep, gstbase_dep, mtl_dep],
   link_with : gst_mtl_common,
   link_args : ['-Wl,--no-as-needed']
@@ -101,7 +82,6 @@ gst_mtl_st20p_tx = library('gstmtl_st20p_tx',
   install : true,
   install_dir : plugins_install_dir,
   install_rpath : plugin_rpath,
-  include_directories: inc_dirs,
   c_args: plugin_c_args
 )
 
@@ -116,7 +96,6 @@ gst_mtl_st20p_rx = library('gstmtl_st20p_rx',
   install : true,
   install_dir : plugins_install_dir,
   install_rpath : plugin_rpath,
-  include_directories: inc_dirs,
   c_args: plugin_c_args
 )
 
@@ -131,7 +110,6 @@ gst_mtl_st30p_rx = library('gstmtl_st30p_rx',
   install : true,
   install_dir : plugins_install_dir,
   install_rpath : plugin_rpath,
-  include_directories: inc_dirs,
   c_args: plugin_c_args
 )
 
@@ -146,7 +124,6 @@ gstmtl_st30p_tx = library('gstmtl_st30p_tx',
     install : true,
     install_dir : plugins_install_dir,
   install_rpath : plugin_rpath,
-    include_directories: inc_dirs,
     c_args: plugin_c_args
 )
 
@@ -161,7 +138,6 @@ gst_mtl_st40p_tx = library('gstmtl_st40p_tx',
   install : true,
   install_dir : plugins_install_dir,
   install_rpath : plugin_rpath,
-  include_directories: inc_dirs,
   c_args: plugin_c_args
 )
 
@@ -176,6 +152,5 @@ gst_mtl_st40p_rx = library('gstmtl_st40p_rx',
   install : true,
   install_dir : plugins_install_dir,
   install_rpath : plugin_rpath,
-  include_directories: inc_dirs,
   c_args: plugin_c_args
 )

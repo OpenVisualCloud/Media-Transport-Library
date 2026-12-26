@@ -37,6 +37,8 @@ for asset in sys.argv[1:]:
 			missing=1
 		fi
 	done <<<"${filenames}"
+	((missing == 0)) || mountpoint -q "${media_dir}" ||
+		echo "${media_dir} is not mounted: the host must mount the media share there" >&2
 	exit "${missing}"
 	;;
 *)

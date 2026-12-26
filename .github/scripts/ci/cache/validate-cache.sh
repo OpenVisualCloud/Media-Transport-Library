@@ -60,7 +60,6 @@ jpegxs)
 	}
 	find "$root" -name libst_plugin_st22_svt_jpeg_xs.so -type f -print -quit | grep -q .
 	;;
-ice) bash "${ci_dir}/validate-ice.sh" "${root}" ;;
 *)
 	echo "unknown cache component: ${component}" >&2
 	exit 2

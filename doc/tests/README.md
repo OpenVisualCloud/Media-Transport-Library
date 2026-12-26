@@ -29,12 +29,13 @@ each feature.
 | `unit-tests` | PR, nightly | GitHub-hosted VM | the unit suite and the FFmpeg plugin unit tests |
 | `unit-tests-simd` | nightly | self-hosted Xeon | the unit suite, and a check of the AVX-512 VBMI2 `Cvt` kernels |
 | `fuzz-tests` | PR (60 s), nightly (600 s) | GitHub-hosted VM | each fuzz target |
-| `run-gtest-tests` | PR | `e810`, `e830`, `e835` | `gtest.sh <card> --pr` |
+| `run-gtest-tests` | PR | `e810`, `e830`, `e835` | `gtest.sh <card> vf --pr` |
 | `run-noctx-rl` | PR, for a change of the RL pacing paths | `e810` | the 2 RL wire cases |
-| `run-gtest` | nightly | `e810`, `e830`, `e835` | `gtest.sh <card>`, and on e830 then `gtest.sh e830_pf` |
+| `run-gtest` | nightly | `e810`, `e830`, `e835` | `gtest.sh <card> vf`, and a second job on e830 with `gtest.sh e830 pf` |
 | `run-smoke-tests` | PR | each NIC | the pytest smoke set |
 | `run-pytest` | nightly | each NIC and suite directory | the acceptance suite |
-| `combined-report` | nightly | GitHub-hosted VM | one HTML report of all results |
+| `run-performance` | nightly, and `performance.yml` by hand | the performance rig | the session capacity sweeps, with a report of their own |
+| `combined-report` | nightly | GitHub-hosted VM | one HTML report of the gtest, pytest and unit results |
 
 The PR workflow is `.github/workflows/cicd-pr-check.yml`. The nightly workflow is
 `.github/workflows/nightly.yml`.
@@ -60,7 +61,6 @@ FAILED row, so a gap does not look like a pass.
 
 | Tool | Purpose |
 | --- | --- |
-| `isolate/isolate.sh` | Runs one command in an exclusive CPU partition (cgroup v2). The timing cases of KahawaiTest and pytest use it. |
 | `RxTxApp/` | The sample application of the acceptance tests, and its loop test scripts. |
 | `latency_measurement/` | Measures the end-to-end latency with FFmpeg and OCR. |
 | `gstreamer_tools/` | GStreamer elements for the acceptance tests: an ancillary data generator and a time inserter. |

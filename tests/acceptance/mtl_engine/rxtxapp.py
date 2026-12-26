@@ -15,13 +15,11 @@ from . import ip_pools
 from .application_base import Application, st22_codec_devices_ok
 from .config.mappings import APP_NAME_MAP, RXTXAPP_CMDLINE_PARAM_MAP
 from .config.universal_params import UNIVERSAL_PARAMS
-from .const import ISOLATE_SH
 from .execute import log_fail
 from .integrity_session import IntegrityIntent
 
 logger = logging.getLogger(__name__)
-
-PCI_BDF_RE = re.compile(r"[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]")
+RX_FILE_FB_CNT = 8  # ST20_FB_MAX_COUNT and ST22_FB_MAX_COUNT
 
 
 # ============================================================================
@@ -107,10 +105,6 @@ def add_interfaces(
     return config
 
 
-# The multicast group of session entry e's leg and its group g, of multicast_groups().
-MULTICAST_GROUP = "239.168.{}.{}"
-
-
 def entry_sessions(entry: dict) -> list:
     """The sessions of an RxTxApp session entry: its st22p ones, or its st20p ones."""
     return entry.get("st22p") or entry["st20p"]
@@ -139,14 +133,13 @@ def multicast_groups(config: dict, role: str, per_group: int) -> None:
     group of their own, so that a capture can take a group at a time: each leg of each
     session entry, a port's, has groups of its own."""
     key = "dip" if role == "tx" else "ip"
+    addresses = iter(ip_pools.rx_multicast)
     entries = []
-    for e, entry in enumerate(config[f"{role}_sessions"]):
+    for entry in config[f"{role}_sessions"]:
         n = entry_sessions(entry)[0]["replicas"]
-        for g, first in enumerate(range(0, n, per_group), 1):
+        for first in range(0, n, per_group):
             group = copy.deepcopy(entry)
-            group[key] = [
-                MULTICAST_GROUP.format(2 * e + leg, g) for leg in range(len(entry[key]))
-            ]
+            group[key] = [next(addresses) for _ in entry[key]]
             entry_sessions(group)[0]["replicas"] = min(per_group, n - first)
             entries.append(group)
     config[f"{role}_sessions"] = entries
@@ -597,8 +590,8 @@ class RxTxApp(Application):
         config_file_path = self.config_file_path or "tests/config.json"
 
         # Build command line
-        # No sudo: RxTxApp runs as the SSH account, which may be unprivileged
-        # (doc/development/ci_runner_setup.md). add_timeout adds sudo for cpu_isolation.
+        # Not as root: RxTxApp runs as the SSH account, which may be unprivileged
+        # (doc/development/ci_runner_setup.md).
         cmd_parts = [
             self.get_executable_path(),
             "--config_file",
@@ -608,6 +601,17 @@ class RxTxApp(Application):
         # Add command-line parameters from RXTXAPP_CMDLINE_PARAM_MAP
         # Parameters with default 0 that should be skipped when not explicitly set
         skip_if_zero = {"rx_max_file_size"}
+
+        # RxTxApp writes each received frame to the file before it returns the buffer.
+        # Its default of 3 buffers drops a frame when one write takes 2 frame times,
+        # and the integrity check needs every frame.
+        if (
+            self.params.get("output_file")
+            and self.params.get("session_type") in ("st20p", "st22p")
+            and not self.params.get("framebuffer_count")
+            and not self.params.get("rx_video_fb_cnt")
+        ):
+            cmd_parts.extend(["--rx_video_fb_cnt", str(RX_FILE_FB_CNT)])
 
         for universal_param, rxtx_param in RXTXAPP_CMDLINE_PARAM_MAP.items():
             # Skip test_time unless explicitly provided
@@ -627,52 +631,12 @@ class RxTxApp(Application):
 
         return " ".join(cmd_parts), self._create_rxtxapp_config_dict()
 
-    def add_timeout(self, command: str, test_time: int, grace: int = None) -> str:
-        """Wrap command with timeout, and in isolate.sh when ``cpu_isolation`` is set::
-
-            sudo -n timeout <T+grace> env MTL_ISOLATE=require MTL_ISOLATE_PORTS=<BDFs>
-            tests/tools/isolate/isolate.sh -- setpriv --reuid=$(id -u) ... <command>
-
-        setpriv runs RxTxApp as the SSH account again. The timeout is not raised:
-        past process_timeout_buffer, the Python wait would give up first.
-        """
-        isolation = self.params.get("cpu_isolation")
-        if isolation is None:
-            return super().add_timeout(command, test_time, grace)
-        if isolation != "require":
-            raise ValueError(f"cpu_isolation={isolation!r}, expected None or 'require'")
-        isolated = (
-            f"env MTL_ISOLATE=require MTL_ISOLATE_PORTS={self._isolate_ports()} "
-            f"{ISOLATE_SH} -- setpriv --reuid=$(id -u) --regid=$(id -g) "
-            f"--init-groups {command}"
-        )
-        return "sudo -n " + super().add_timeout(isolated, test_time, grace)
-
-    def _isolate_ports(self) -> str:
-        """The config's interface BDFs in order, port P first, without repeats."""
-        ports = list(dict.fromkeys(i["name"] for i in self.config["interfaces"]))
-        for name in ports:
-            if not PCI_BDF_RE.fullmatch(name):
-                raise ValueError(
-                    f"cpu_isolation needs PCI BDF interfaces, got {name!r}"
-                )
-        return ",".join(ports)
-
     @staticmethod
-    def _rc_failure(rc: int, output_lines: list) -> str:
-        """Message for a failing rc: isolate.sh's error, a timeout, then sudo's error."""
-
-        def line_with(marker):
-            return next(
-                (ln.strip() for ln in output_lines if ln.startswith(marker)), None
-            )
-
-        return (
-            line_with("isolate.sh: ERROR")
-            or ("timed out (rc 124)" if rc == 124 else None)
-            or line_with("sudo:")
-            or f"Process return code {rc} indicates failure"
-        )
+    def _rc_failure(rc: int) -> str:
+        """Message for a failing rc."""
+        if rc == 124:
+            return "timed out (rc 124)"
+        return f"Process return code {rc} indicates failure"
 
     # Sentinel for ``_p`` so callers can pass ``None`` as an explicit default.
     _PARAM_UNSET = object()
@@ -1041,8 +1005,7 @@ class RxTxApp(Application):
                 return session
 
             if session_type == "st40p":
-                # st40p (ancillary pipeline) — port/pt default to 40000/113;
-                # mirrors add_st40p_sessions() in legacy RxTxApp.py.
+                # st40p (ancillary pipeline) — port/pt default to 40000/113.
                 session = {
                     **_hdr(port_default=40000, pt_default=113),
                     # RX needs the fps too: it is the expected rate the C-side
@@ -1190,12 +1153,6 @@ class RxTxApp(Application):
             if not self.config:
                 _fail("RxTxApp validate_results called without config")
 
-            if self.params.get("cpu_isolation"):
-                for line in (self.last_output or "").split("\n"):
-                    if "isolate.sh: exclusive CPU isolation of" in line:
-                        logger.info(line.strip())
-                        break
-
             # Multi-session aware: when more than one session type is populated
             # (e.g. kernel_lo / xdp / rx_timing/mixed run st20p+st30p+ancillary
             # in a single RxTxApp invocation), validate every type sequentially.
@@ -1204,7 +1161,7 @@ class RxTxApp(Application):
                 output_lines = self.last_output.split("\n") if self.last_output else []
                 rc = self.last_return_code
                 if rc not in (0, None):
-                    _fail(self._rc_failure(rc, output_lines))
+                    _fail(self._rc_failure(rc))
                 for stype in all_types:
                     if not self._validate_single_session_type(stype, output_lines):
                         _fail(f"{stype} validation failed (multi-session)")
@@ -1218,7 +1175,7 @@ class RxTxApp(Application):
 
             # 1. Check return code (must be 0 or None for dual-host secondary)
             if rc not in (0, None):
-                _fail(self._rc_failure(rc, output_lines))
+                _fail(self._rc_failure(rc))
 
             # 2. Validate based on session type. Single- and multi-session
             #    paths share the same per-type dispatch via
