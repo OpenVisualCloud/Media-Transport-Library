@@ -1,5 +1,6 @@
 # Changelog
 
+* manager: the native AF_XDP backend runs without root: MtlManager needs only `CAP_NET_ADMIN` and `CAP_BPF`, see `manager/README.md`. It finds `mtl.xdp.o` in its own install prefix, and its fallback to skb mode works. A packet to a UDP port of MTL on a queue with no AF_XDP socket is dropped, no longer given to the kernel
 * dev: the environment variable `MTL_LCORE_ARGUMENT` gives the `lcores` of an application that sets none; its lowest lcore is the main lcore, and `mtl_init` fails on an invalid list
 * DPDK: 26.07 patch 0019: stopping a TSN-paced ice port that does not own the device's shared PHC timer, as a second PF beside a first on the kernel ice driver, no longer stops that timer for the other PFs and the kernel; rebuild DPDK (26.07.98_mtl_)
 * dev: only auto `pacing` falls back to tsc; an explicit way MTL cannot pace fails `mtl_init` or the session create: shared TX queues with a way but tsc, ptp with neither `MTL_FLAG_PTP_ENABLE` nor `ptp_get_time_fn` or with `MTL_FLAG_PTP_SOURCE_TSC`, tsn without HW timesync or a TX queue on any port, rl on st22 frames, after a failed queue rate or training (SD on a VF), audio rl at 2 ms or more

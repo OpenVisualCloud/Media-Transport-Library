@@ -20,6 +20,13 @@ struct {
 } udp4_dp_filter SEC(".maps");
 
 struct {
+  __uint(type, BPF_MAP_TYPE_XSKMAP);
+  __uint(max_entries, 1024); /* max 1024 queues */
+  __type(key, __u32);        /* rx queue */
+  __type(value, __u32);      /* AF_XDP socket */
+} xsks_map SEC(".maps");
+
+struct {
   __uint(priority, 19);
   __uint(XDP_PASS, 0);
   __uint(XDP_DROP, 1);
@@ -46,19 +53,16 @@ int mtl_dp_filter(struct xdp_md* ctx) {
   eth_type = parse_ethhdr(&nh, data_end, &eth);
   if (eth_type != bpf_htons(ETH_P_IP)) return XDP_PASS;
 
-  struct iphdr* iphdr;
-  int ip_type;
-  ip_type = parse_iphdr(&nh, data_end, &iphdr);
-  if (ip_type != IPPROTO_UDP) return XDP_PASS;
-
-  struct udphdr* udphdr;
-  int ret;
-  ret = parse_udphdr(&nh, data_end, &udphdr);
-  if (ret < 0) return XDP_PASS;
+  /* fixed size only: the verifier refuses a variable offset without CAP_PERFMON */
+  struct iphdr* iphdr = nh.pos;
+  struct udphdr* udphdr = (struct udphdr*)(iphdr + 1);
+  if ((void*)(udphdr + 1) > data_end) return XDP_PASS;
+  if (iphdr->ihl != 5 || iphdr->protocol != IPPROTO_UDP) return XDP_PASS;
 
   __u16 dst_port = bpf_ntohs(udphdr->dest);
   if (lookup_udp4_dp(dst_port) == 0) return XDP_PASS;
 
-  /* go to next program: xsk_def_prog */
-  return XDP_DROP;
+  /* no socket in the map: XDP_DROP goes to the next program, xsk_def_prog of a DPDK port
+   */
+  return bpf_redirect_map(&xsks_map, ctx->rx_queue_index, XDP_DROP);
 }

@@ -6,9 +6,10 @@
 #define _MTL_INTERFACE_HPP_
 
 #ifdef MTL_HAS_XDP_BACKEND
+#include <bpf/bpf.h>
 #include <bpf/libbpf.h>
+#include <linux/if_link.h>
 #include <xdp/libxdp.h>
-#include <xdp/xsk.h>
 #endif
 
 #include <linux/ethtool.h>
@@ -37,6 +38,7 @@ class mtl_interface {
   int xsks_map_fd;
   int udp4_dp_filter_fd;
   enum xdp_attach_mode xdp_mode;
+  int xdp_link_fd; /* holds the program when libxdp cannot, else -1 */
   std::unordered_map<uint16_t, int> udp4_dp_refcnt;
 #endif
   std::vector<bool> queues;
@@ -48,6 +50,7 @@ class mtl_interface {
   int clear_flow_rules();
   int parse_combined_info();
 #ifdef MTL_HAS_XDP_BACKEND
+  int attach_xdp(enum xdp_attach_mode mode);
   int load_xdp();
   void unload_xdp();
 #endif
@@ -79,6 +82,7 @@ mtl_interface::mtl_interface(unsigned int ifindex)
   xsks_map_fd = -1;
   udp4_dp_filter_fd = -1;
   xdp_mode = XDP_MODE_UNSPEC;
+  xdp_link_fd = -1;
   if (load_xdp() < 0) throw std::runtime_error("Failed to load XDP program.");
 #else
   throw std::runtime_error("No XDP support for this build");
@@ -412,6 +416,26 @@ int mtl_interface::del_flow(uint32_t flow_id) {
 
 #ifdef MTL_HAS_XDP_BACKEND
 
+int mtl_interface::attach_xdp(enum xdp_attach_mode mode) {
+  xdp_mode = mode;
+  /* libxdp finds and detaches programs by id, which needs CAP_SYS_ADMIN */
+  if (bpf_prog_get_fd_by_id(0) >= 0 || errno != EPERM)
+    return xdp_program__attach(xdp_prog, ifindex, mode, 0);
+
+  struct bpf_object* obj = xdp_program__bpf_obj(xdp_prog);
+  struct bpf_program* prog = bpf_object__find_program_by_name(obj, "mtl_dp_filter");
+  if (bpf_program__fd(prog) < 0) {
+    int ret = bpf_object__load(obj);
+    if (ret < 0) return ret;
+  }
+  /* the kernel detaches a link when its owner exits, also after a kill */
+  struct bpf_link_create_opts opts = {};
+  opts.sz = sizeof(opts);
+  opts.flags = mode == XDP_MODE_NATIVE ? XDP_FLAGS_DRV_MODE : XDP_FLAGS_SKB_MODE;
+  xdp_link_fd = bpf_link_create(bpf_program__fd(prog), ifindex, BPF_XDP, &opts);
+  return xdp_link_fd;
+}
+
 int mtl_interface::load_xdp() {
   /* libxdp searches only its own prefix, so look first in the install of this manager */
   std::error_code ec;
@@ -426,20 +450,23 @@ int mtl_interface::load_xdp() {
     return -1;
   }
 
-  xdp_mode = XDP_MODE_NATIVE;
-  if (xdp_program__attach(xdp_prog, ifindex, XDP_MODE_NATIVE, 0) < 0) {
-    log(log_level::WARNING,
-        "Failed to attach XDP program with native mode, try skb mode.");
-    if (xdp_program__attach(xdp_prog, ifindex, XDP_MODE_SKB, 0) < 0) {
-      log(log_level::ERROR, "Failed to attach XDP program.");
+  int ret = attach_xdp(XDP_MODE_NATIVE);
+  if (ret < 0) {
+    log(log_level::WARNING, "Failed to attach XDP program with native mode, " +
+                                std::string(strerror(-ret)) + ", try skb mode.");
+    ret = attach_xdp(XDP_MODE_SKB);
+    if (ret < 0) {
+      log(log_level::ERROR,
+          "Failed to attach XDP program: " + std::string(strerror(-ret)));
       xdp_program__close(xdp_prog);
       return -1;
     }
-    xdp_mode = XDP_MODE_SKB;
   }
 
-  if (xsk_setup_xdp_prog(ifindex, &xsks_map_fd) < 0 || xsks_map_fd < 0) {
-    log(log_level::ERROR, "Failed to setup AF_XDP socket.");
+  xsks_map_fd =
+      bpf_object__find_map_fd_by_name(xdp_program__bpf_obj(xdp_prog), "xsks_map");
+  if (xsks_map_fd < 0) {
+    log(log_level::ERROR, "Failed to get xsks_map fd.");
     unload_xdp();
     return -1;
   }
@@ -459,7 +486,10 @@ int mtl_interface::load_xdp() {
 }
 
 void mtl_interface::unload_xdp() {
-  xdp_program__detach(xdp_prog, ifindex, xdp_mode, 0);
+  if (xdp_link_fd >= 0)
+    close(xdp_link_fd);
+  else
+    xdp_program__detach(xdp_prog, ifindex, xdp_mode, 0);
   xdp_program__close(xdp_prog);
 
   log(log_level::INFO, "Unloaded xdp prog.");
