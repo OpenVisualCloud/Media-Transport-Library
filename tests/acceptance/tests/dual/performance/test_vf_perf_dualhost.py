@@ -1300,6 +1300,11 @@ def _run_session_sweep(
 
     if comparison:
         sessions = num_sessions or COMPARE_SESSIONS
+        sut = tx_host if is_tx else rx_host
+        # MTL before 26.09 does not read MTL_LCORE_ARGUMENT, so give the CPUs to both.
+        if lcores := sh(sut, "echo $MTL_LCORE_ARGUMENT").strip():
+            sut_app_args = f"--lcores {lcores} {sut_app_args or ''}".strip()
+            iter_kwargs["sut_app_args"] = sut_app_args
         plain_kwargs = dict(iter_kwargs)
 
         def judge(build: str) -> dict:
@@ -1314,7 +1319,7 @@ def _run_session_sweep(
         # MTL then also prints the time of each tasklet
         iter_kwargs["sut_app_args"] = f"--tasklet_time {sut_app_args or ''}".strip()
         problem = comparison.execute(
-            tx_host if is_tx else rx_host,
+            sut,
             build_tx if is_tx else build_rx,
             f"{direction}_{core_tag.lower()}{'_dma' if use_dma else ''}"
             f"{'_redundant' if redundant else ''}_{resolution}{fps}",
