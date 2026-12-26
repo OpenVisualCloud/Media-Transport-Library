@@ -38,6 +38,10 @@ runs:
       with:
         repo-token: ${{ github.token }}
 
+    - name: Mask the password of the account
+      shell: bash
+      run: task ci:check-env
+
     # The test jobs check out this commit, never the branch again, so that they
     # hash and restore the same sources that this job built.
     - name: Record the built commit

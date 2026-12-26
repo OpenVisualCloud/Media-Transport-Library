@@ -67,7 +67,7 @@ sudo -E .github/scripts/gtest.sh e830 pf                              # the *_pf
 4. It prints `Runner: <uname -a>` and `Card <card>: PF <a> and PF <b>, ports <ports>`, and runs `KahawaiTest --nic=<card> --port_list=<ports> "$@"`.
 5. It leaves the PFs and the VFs as they are. `task cleanup` runs before and after each CI job. It stops the test processes, and `stabilize-nics.sh` puts each port of `MTL_TEST_PORTS` on `vfio-pci` back on its kernel driver, removes its VFs, and gives a CORE reset to an ice card with a TX rate limit left, or with a PTM time more than 10 us off (SDBQ-4509). Each job makes the VFs that it needs.
 
-`gtest.sh` calls no `sudo`: run it as root, or as an account with [the permissions of the tests](ci_runner_setup.md#the-account-that-runs-the-tests). `vfio-pci` must be loaded. Each call of `mtl_nicctl.sh` has a limit of 180 s, because a wedged driver blocks it. `task ci:gtest-nightly -- <card> <vf|pf>` runs the same script.
+`gtest.sh` calls no `sudo`: run it as root, or as an account with [the permissions of the tests](ci_runner_setup.md#the-account-that-runs-the-tests). `vfio-pci` must be loaded. Each call of `mtl_nicctl.sh` has a limit of 180 s, because a wedged driver blocks it.
 
 | Exit status | Meaning |
 | --- | --- |

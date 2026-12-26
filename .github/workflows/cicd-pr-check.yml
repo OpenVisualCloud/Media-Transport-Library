@@ -501,9 +501,7 @@ jobs:
         uses: ./.github/actions/validate-host
         with:
           nic: ${{ matrix.nic }}
-          variables: >-
-            MTL_TEST_PORTS MTL_TEST_IP_RANGE MTL_TEST_MCAST_RANGE MTL_LCORE_ARGUMENT
-            ${{ matrix.no_capture != '1' && 'EBU_IP EBU_USER EBU_PASSWORD' || '' }}
+          variables: MTL_LCORE_ARGUMENT ${{ matrix.no_capture != '1' && 'EBU_IP EBU_USER EBU_PASSWORD' || '' }}
           build_outputs: ${{ toJSON(needs.build.outputs) }}
 
       - name: 'preparation: Set up the acceptance suite'

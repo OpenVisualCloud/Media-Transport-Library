@@ -14,10 +14,10 @@ inputs:
     default: ''
   variables:
     description: >-
-      The environment variables that the job needs from the account, each on
-      the list in doc/development/ci_runner_setup.md.
+      The environment variables of the account that the job needs besides its
+      ports and ranges, each on the list in doc/development/ci_runner_setup.md.
     required: false
-    default: MTL_TEST_PORTS MTL_TEST_IP_RANGE MTL_TEST_MCAST_RANGE MTL_LCORE_ARGUMENT
+    default: MTL_LCORE_ARGUMENT
   build_outputs:
     description: >-
       toJSON(needs.build.outputs) of the build job that this job tests. When
@@ -40,7 +40,7 @@ runs:
     - name: Check the environment of the account
       shell: bash
       env:
-        NEEDED: ${{ inputs.variables }}
+        NEEDED: MTL_TEST_PORTS MTL_TEST_IP_RANGE MTL_TEST_MCAST_RANGE ${{ inputs.variables }}
       run: task ci:check-env
 
     - name: Cleanup processes

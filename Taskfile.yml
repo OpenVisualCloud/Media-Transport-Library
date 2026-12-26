@@ -318,11 +318,6 @@ tasks:
       - cargo audit -f tests/tools/perf_debug_mcp/native/Cargo.lock
       - cargo audit -f rust/Cargo.lock
 
-  ci:gtest-nightly:
-    desc: 'Run the bare-metal gtest job of one card: task ci:gtest-nightly -- e810 vf'
-    cmds:
-      - '{{.TASKFILE_DIR}}/.github/scripts/gtest.sh {{.CLI_ARGS}}'
-
   ci:rust-no-std:
     desc: Build the Rust no_std example with the repository's pinned Cargo dependency
     dir: '{{.TASKFILE_DIR}}/rust/imtl-sys'
