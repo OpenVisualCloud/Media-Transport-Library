@@ -410,8 +410,6 @@ docker_build:
 # cicd-pr-check.yml, script-tests. test-scripts.sh checks the common structure
 # of each script, and runs the scripts that need no NIC and no root.
 scripts:
-  - Taskfile.yml
-  - 'tests/acceptance/**'
   - .github/path_filters.yml
   - .github/workflows/cicd-pr-check.yml
   - .github/scripts/ci/lint/test-scripts.sh
