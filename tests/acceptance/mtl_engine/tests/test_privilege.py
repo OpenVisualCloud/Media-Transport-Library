@@ -3,8 +3,10 @@
 """The suite runs each command as the account, with no sudo."""
 
 import os
+import queue
 import re
 import subprocess  # nosec B404 # runs the commands of the engine with stub programs
+import time
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -25,6 +27,7 @@ class _ShellHost:
 
     name = "host"
     manager_runs = True
+    manager_output = ()
 
     def __init__(self, tmp_path, stubs=None):
         self.log = tmp_path / "log"
@@ -56,7 +59,12 @@ class _ShellHost:
         return type(
             "Process",
             (),
-            {"running": self.manager_runs, "pid": 1, "stdout_text": "no socket"},
+            {
+                "running": self.manager_runs,
+                "pid": 1,
+                "stdout_text": "no socket",
+                "get_stdout_iter": lambda _: iter(self.manager_output),
+            },
         )()
 
 
@@ -76,6 +84,22 @@ def test_mtl_manager_that_exits_at_once_is_a_failure(tmp_path):
     assert manager.start()
     host.manager_runs = False
     assert not MtlManager(host, mtl_path="/mtl").start()
+
+
+def test_mtl_manager_gives_each_output_line_one_time(tmp_path):
+    host = _ShellHost(tmp_path)
+    lines = queue.Queue()
+    host.manager_output = iter(lines.get, None)
+    manager = MtlManager(host, mtl_path="/mtl")
+    assert manager.take_output() == ""
+    assert manager.start()
+    for line in ("one\n", "two\n"):
+        lines.put(line)
+        deadline = time.monotonic() + 5
+        while not (output := manager.take_output()) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert output == line
+    lines.put(None)
 
 
 def _nicctl(host):

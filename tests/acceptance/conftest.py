@@ -1475,7 +1475,7 @@ def media_integrity(request):
 
 
 @pytest.fixture(scope="function", autouse=True)
-def log_case(request, caplog: pytest.LogCaptureFixture):
+def log_case(request, caplog: pytest.LogCaptureFixture, mtl_manager):
     log_folder = os.environ.get("MTL_LOG_FOLDER", LOG_FOLDER)
     case_id = request.node.nodeid
     case_folder = os.path.dirname(case_id)
@@ -1492,10 +1492,14 @@ def log_case(request, caplog: pytest.LogCaptureFixture):
     logger.addHandler(fh)
     clear_result_log()
     clear_issue()
+    for manager in mtl_manager.values():
+        manager.take_output()
     yield
     report = request.node.stash[phase_report_key]
 
     def fail_test(stage):
+        for host_name, manager in mtl_manager.items():
+            logger.info(f"MtlManager output on {host_name}:\n{manager.take_output()}")
         logger.log(level=TEST_FAIL, msg=f"{stage} failed for {case_id}")
         return "Fail"
 

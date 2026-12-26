@@ -1,6 +1,8 @@
 import logging
 import os
+import threading
 import time
+from collections import deque
 
 from mfd_connect.exceptions import ConnectionCalledProcessError
 from mtl_engine.const import MTL_MANAGER_EXE
@@ -29,6 +31,11 @@ class MtlManager:
         else:
             self.exe = MTL_MANAGER_EXE
         self.mtl_manager_process = None
+        self._output = deque()
+
+    def take_output(self) -> str:
+        """Return what MtlManager printed since the last call."""
+        return "".join(self._output.popleft() for _ in range(len(self._output)))
 
     def start(self):
         """
@@ -48,6 +55,11 @@ class MtlManager:
                     err = self.mtl_manager_process.stdout_text
                     logger.error(f"MtlManager failed to start. Error output:\n{err}")
                     return False
+                threading.Thread(
+                    target=self._output.extend,
+                    args=(self.mtl_manager_process.get_stdout_iter(),),
+                    daemon=True,
+                ).start()
                 logger.info(
                     f"MtlManager started with PID {self.mtl_manager_process.pid}."
                 )
