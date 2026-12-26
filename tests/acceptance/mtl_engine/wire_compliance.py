@@ -19,11 +19,11 @@ import logging
 import math
 import os
 import re
-import shlex
 import time
 from dataclasses import dataclass
 
 from compliance.compliance_client import PcapComplianceClient, execute_with_password
+from mtl_engine.execute import sh
 
 logger = logging.getLogger(__name__)
 
@@ -146,21 +146,6 @@ print(json.dumps({
     "spans": spans,
 }))
 """
-
-
-def sh(host, script: str, check: bool = True) -> str:
-    """Run *script* as root on *host* and return its output."""
-    res = host.connection.execute_command(
-        f"sudo -n bash -c {shlex.quote(script)}",
-        shell=True,
-        stderr_to_stdout=True,
-        expected_return_codes=None,
-    )
-    if check and res.return_code != 0:
-        raise RuntimeError(
-            f"{host.name}: rc {res.return_code} from {script[:200]!r}: {res.stdout}"
-        )
-    return res.stdout or ""
 
 
 def frame_packets(width: int, height: int) -> int:

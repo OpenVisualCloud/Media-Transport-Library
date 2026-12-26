@@ -3,6 +3,7 @@
 
 import logging
 import os
+import shlex
 import subprocess  # nosec B404 # runs commands the test suite builds from its config
 import threading
 import time
@@ -327,3 +328,18 @@ def read_remote_log(host, log_path: str) -> list:
         return result.stdout.splitlines() if result.stdout else []
     except Exception:
         return []
+
+
+def sh(host, script: str, check: bool = True) -> str:
+    """Run *script* as root on *host* and return its output."""
+    res = host.connection.execute_command(
+        f"sudo -n bash -c {shlex.quote(script)}",
+        shell=True,
+        stderr_to_stdout=True,
+        expected_return_codes=None,
+    )
+    if check and res.return_code != 0:
+        raise RuntimeError(
+            f"{host.name}: rc {res.return_code} from {script[:200]!r}: {res.stdout}"
+        )
+    return res.stdout or ""

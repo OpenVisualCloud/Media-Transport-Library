@@ -15,6 +15,7 @@ import signal
 import time
 import traceback
 from fractions import Fraction
+from functools import partial
 
 import pytest
 from common.nicctl import ensure_vfio_bound, reset_vfio_bindings
@@ -28,6 +29,7 @@ from mtl_engine.execute import (
     kill_stale_processes,
     read_remote_log,
     run,
+    sh,
 )
 from mtl_engine.integrity import calculate_yuv_frame_size
 from mtl_engine.media_files import pformat_to_exact_fps, yuv_files_422rfc10
@@ -61,7 +63,6 @@ from mtl_engine.wire_compliance import (
     WireCapture,
     compliant,
     frame_packets,
-    sh,
     summary,
 )
 
@@ -267,29 +268,6 @@ def _wire_balance(tx_host, tx_vfs, rx_host, rx_vfs) -> list[int] | None:
 
     sent, received = counts
     return [s - r for s, r in zip(sent, received)]
-
-
-def _apply_side_kwargs(
-    kwargs,
-    side,
-    media_path,
-    tx_vf,
-    rx_vf,
-    tx_vf_r,
-    rx_vf_r,
-    redundant,
-    redundant_kwargs,
-):
-    """Set TX or RX-specific kwargs (NIC port, file, redundancy)."""
-    if side == "tx":
-        kwargs["input_file"] = media_path
-        vf, vf_r = tx_vf, tx_vf_r
-    else:
-        vf, vf_r = rx_vf, rx_vf_r
-    if redundant and vf_r:
-        kwargs.update(nic_port=vf, nic_port_r=vf_r, **redundant_kwargs)
-    else:
-        kwargs["nic_port"] = vf
 
 
 def _cpu_layout(host, port: str) -> tuple[str | None, str | None, str]:
@@ -668,15 +646,20 @@ def _run_iteration(
     if companion_lcores:
         companion_extra_kwargs["lcores"] = companion_lcores
 
-    redundant_kwargs = {}
-    if redundant:
-        redundant_kwargs = {
-            "redundant": True,
-            "source_ip": ip_pools.tx[0],
-            "destination_ip": ip_pools.rx[0],
-            "source_ip_r": ip_pools.tx_r[0],
-            "destination_ip_r": ip_pools.rx_r[0],
-        }
+    def side_kwargs(side: str) -> dict:
+        """The ports of the TX or the RX app, and the file that TX sends."""
+        vf, vf_r = (tx_vf, tx_vf_r) if side == "tx" else (rx_vf, rx_vf_r)
+        kwargs = {"direction": side, "nic_port": vf}
+        if side == "tx":
+            kwargs["input_file"] = media_file_path
+        if redundant:
+            kwargs |= {
+                "redundant": True,
+                "nic_port_r": vf_r,
+                "source_ip_r": ip_pools.tx_r[0],
+                "destination_ip_r": ip_pools.rx_r[0],
+            }
+        return kwargs
 
     # ── Companion app ──
     companion_app = RxTxApp(PERF_RXTXAPP_PATH)
@@ -686,39 +669,12 @@ def _run_iteration(
     companion_kwargs = {
         **base_kwargs,
         **companion_extra_kwargs,
-        "direction": companion_dir,
+        **side_kwargs(companion_dir),
         "test_time": test_time + 10 + rl_overhead,
     }
     # TX companion doesn't need many RX queues — free VF queue capacity.
     if companion_dir == "tx" and "rx_queues_cnt" in companion_kwargs:
         del companion_kwargs["rx_queues_cnt"]
-
-    if is_tx:
-        # Companion is RX
-        _apply_side_kwargs(
-            companion_kwargs,
-            "rx",
-            media_file_path,
-            tx_vf,
-            rx_vf,
-            tx_vf_r,
-            rx_vf_r,
-            redundant,
-            redundant_kwargs,
-        )
-    else:
-        # Companion is TX
-        _apply_side_kwargs(
-            companion_kwargs,
-            "tx",
-            media_file_path,
-            tx_vf,
-            rx_vf,
-            tx_vf_r,
-            rx_vf_r,
-            redundant,
-            redundant_kwargs,
-        )
 
     companion_app.create_command(**companion_kwargs)
     if multicast:
@@ -803,34 +759,9 @@ def _run_iteration(
         measured_kwargs = {
             **base_kwargs,
             **sut_extra_kwargs,  # SC or MC scheduler settings for SUT only
-            "direction": direction,
+            **side_kwargs(direction),
             "test_time": test_time,
         }
-
-        if is_tx:
-            _apply_side_kwargs(
-                measured_kwargs,
-                "tx",
-                media_file_path,
-                tx_vf,
-                rx_vf,
-                tx_vf_r,
-                rx_vf_r,
-                redundant,
-                redundant_kwargs,
-            )
-        else:
-            _apply_side_kwargs(
-                measured_kwargs,
-                "rx",
-                media_file_path,
-                tx_vf,
-                rx_vf,
-                tx_vf_r,
-                rx_vf_r,
-                redundant,
-                redundant_kwargs,
-            )
 
         # DMA offloads memory copies on the RX side only.
         if use_dma and dma_device and not is_tx:
@@ -1204,7 +1135,6 @@ def _run_session_sweep(
     hosts: dict,
     mtl_path: str,
     test_time: int,
-    test_config: dict = None,
     num_sessions: int | None = None,
     sch_quota: int | None = None,
     sut_app_args: str | None = None,
@@ -1328,15 +1258,15 @@ def _run_session_sweep(
     kill_stale_processes(tx_host, rx_host)
     time.sleep(2)
 
-    # Build VF list for pre-sweep FLR reset (DMA VFs always on RX side).
-    presweep_tx_vfs = [tx_vf] + ([tx_vf_r] if tx_vf_r else [])
-    presweep_rx_vfs = [rx_vf] + ([rx_vf_r] if rx_vf_r else [])
+    # What a reset takes: the ports of each side, and the DMA devices of RX.
+    tx_vfs = [tx_vf] + ([tx_vf_r] if tx_vf_r else [])
+    rx_vfs = [rx_vf] + ([rx_vf_r] if rx_vf_r else [])
     if dma_device:
-        presweep_rx_vfs.extend(dma_device.split(","))
+        rx_vfs.extend(dma_device.split(","))
 
     logger.info("Pre-sweep cleanup: FLR + rebind all VFs, clean hugepages")
-    reset_vfio_bindings(tx_host, tx_host.name, presweep_tx_vfs)
-    reset_vfio_bindings(rx_host, rx_host.name, presweep_rx_vfs)
+    reset_vfio_bindings(tx_host, tx_host.name, tx_vfs)
+    reset_vfio_bindings(rx_host, rx_host.name, rx_vfs)
     time.sleep(5)
 
     def _is_infra_failure(detail: str) -> bool:
@@ -1367,12 +1297,6 @@ def _run_session_sweep(
         # Always kill leftover processes first
         kill_stale_processes(tx_host, rx_host)
         time.sleep(2)
-
-        # Build VF lists (shared by both paths)
-        tx_vfs = [tx_vf] + ([tx_vf_r] if tx_vf_r else [])
-        rx_vfs = [rx_vf] + ([rx_vf_r] if rx_vf_r else [])
-        if dma_device:
-            rx_vfs.extend(dma_device.split(","))
 
         if _is_crash(prev["detail"]):
             # Full unbind/FLR/rebind after a DPDK crash + hugepage cleanup
@@ -1730,9 +1654,8 @@ _no_dma = pytest.mark.parametrize("use_dma", [False], ids=["no_dma"])
 _dma_or_not = pytest.mark.parametrize("use_dma", [False, True], ids=["no_dma", "dma"])
 
 
-@_no_dma
-@_apply_perf_marks
-def test_tx(
+@pytest.fixture
+def sweep(
     hosts,
     mtl_path,
     test_time,
@@ -1747,11 +1670,10 @@ def test_tx(
     sch_quota,
     sut_app_args,
     perf_compliance,
-) -> None:
-    """TX performance: auto-sweep sessions from start upward until failure."""
-    _run_session_sweep(
-        direction="tx",
-        redundant=False,
+):
+    """_run_session_sweep() of the case and the options of this run."""
+    return partial(
+        _run_session_sweep,
         single_core=single_core,
         fps=fps,
         media_file=media_file,
@@ -1759,46 +1681,6 @@ def test_tx(
         hosts=hosts,
         mtl_path=mtl_path,
         test_time=test_time,
-        test_config=test_config,
-        num_sessions=num_sessions,
-        sch_quota=sch_quota,
-        sut_app_args=sut_app_args,
-        compliance=(
-            EbuServer.of(test_config.get("ebu_server")) if perf_compliance else None
-        ),
-    )
-
-
-@_dma_or_not
-@_apply_perf_marks
-def test_rx(
-    hosts,
-    mtl_path,
-    test_time,
-    nic_port_list,
-    single_core,
-    fps,
-    media_file,
-    use_dma,
-    test_config,
-    prepare_ramdisk,
-    num_sessions,
-    sch_quota,
-    sut_app_args,
-    perf_compliance,
-) -> None:
-    """RX performance: auto-sweep sessions from start upward until failure."""
-    _run_session_sweep(
-        direction="rx",
-        redundant=False,
-        single_core=single_core,
-        fps=fps,
-        media_file=media_file,
-        use_dma=use_dma,
-        hosts=hosts,
-        mtl_path=mtl_path,
-        test_time=test_time,
-        test_config=test_config,
         num_sessions=num_sessions,
         sch_quota=sch_quota,
         sut_app_args=sut_app_args,
@@ -1810,69 +1692,27 @@ def test_rx(
 
 @_no_dma
 @_apply_perf_marks
-def test_tx_redundant(
-    hosts,
-    mtl_path,
-    test_time,
-    nic_port_list,
-    single_core,
-    fps,
-    media_file,
-    use_dma,
-    test_config,
-    prepare_ramdisk,
-    num_sessions,
-    sch_quota,
-    sut_app_args,
-) -> None:
-    """TX Redundant (ST2022-7): auto-sweep sessions until failure."""
-    _run_session_sweep(
-        direction="tx",
-        redundant=True,
-        single_core=single_core,
-        fps=fps,
-        media_file=media_file,
-        use_dma=use_dma,
-        hosts=hosts,
-        mtl_path=mtl_path,
-        test_time=test_time,
-        test_config=test_config,
-        num_sessions=num_sessions,
-        sch_quota=sch_quota,
-        sut_app_args=sut_app_args,
-    )
+def test_tx(sweep) -> None:
+    """The most TX sessions that the SUT carries."""
+    sweep("tx", redundant=False)
 
 
 @_dma_or_not
 @_apply_perf_marks
-def test_rx_redundant(
-    hosts,
-    mtl_path,
-    test_time,
-    nic_port_list,
-    single_core,
-    fps,
-    media_file,
-    use_dma,
-    test_config,
-    prepare_ramdisk,
-    num_sessions,
-    sch_quota,
-    sut_app_args,
-) -> None:
-    """RX Redundant (ST2022-7): auto-sweep sessions until failure."""
-    _run_session_sweep(
-        direction="rx",
-        redundant=True,
-        single_core=single_core,
-        fps=fps,
-        media_file=media_file,
-        use_dma=use_dma,
-        hosts=hosts,
-        mtl_path=mtl_path,
-        test_time=test_time,
-        test_config=test_config,
-        num_sessions=num_sessions,
-        sch_quota=sch_quota,
-        sut_app_args=sut_app_args,
-    )
+def test_rx(sweep) -> None:
+    """The most RX sessions that the SUT carries."""
+    sweep("rx", redundant=False)
+
+
+@_no_dma
+@_apply_perf_marks
+def test_tx_redundant(sweep) -> None:
+    """The most ST 2022-7 TX sessions that the SUT carries."""
+    sweep("tx", redundant=True)
+
+
+@_dma_or_not
+@_apply_perf_marks
+def test_rx_redundant(sweep) -> None:
+    """The most ST 2022-7 RX sessions that the SUT carries."""
+    sweep("rx", redundant=True)

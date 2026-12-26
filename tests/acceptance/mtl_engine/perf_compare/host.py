@@ -12,6 +12,7 @@ import shlex
 from dataclasses import dataclass, field, replace
 
 from mtl_engine.dma import bind_dma_to_vfio
+from mtl_engine.execute import sh
 from mtl_engine.performance_monitoring import parse_cpus
 
 logger = logging.getLogger(__name__)
@@ -38,21 +39,6 @@ PMU_EVENTS = "task-clock,cycles,instructions,cache-references,cache-misses"
 
 # A count of perf stat -x, "<count>,<unit>,<event>,..."; not an error or <not counted>.
 RE_PERF = re.compile(r"^([\d.]+),[^,]*,([^,]+)", re.M)
-
-
-def sh(host, script: str, check: bool = True) -> str:
-    """Run *script* as root on *host* and return its output."""
-    res = host.connection.execute_command(
-        f"sudo -n bash -c {shlex.quote(script)}",
-        shell=True,
-        stderr_to_stdout=True,
-        expected_return_codes=None,
-    )
-    if check and res.return_code != 0:
-        raise RuntimeError(
-            f"{host.name}: rc {res.return_code} from {script!r}: {res.stdout}"
-        )
-    return res.stdout or ""
 
 
 def stream(host, script: str) -> str:

@@ -16,6 +16,7 @@ from common.host_setup import ensure_pf_up
 from common.nicctl import Nicctl
 from mtl_engine import ip_pools
 from mtl_engine.const import LOG_FOLDER, RXTXAPP_PATH
+from mtl_engine.execute import sh
 from mtl_engine.pcap_compliance import UNPARSABLE_HEIGHT
 from mtl_engine.performance_monitoring import format_cpus
 from mtl_engine.rxtxapp import RxTxApp, add_port, multicast_groups
@@ -28,7 +29,7 @@ from mtl_engine.wire_compliance import (
     frame_packets,
 )
 
-from .host import Cat, Layout, Pmu, Side, Slot, sh
+from .host import Cat, Layout, Pmu, Side, Slot
 from .instance import Units
 from .load import Load
 from .records import DUMP_PERIOD_S

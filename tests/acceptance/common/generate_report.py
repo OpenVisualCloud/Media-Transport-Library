@@ -80,26 +80,22 @@ class SweepTest:
     def limited_by_link(self) -> bool:
         return 0 < self.link_limit <= self.max_sessions
 
+    @property
+    def ports(self) -> int:
+        """The ports of a session: an ST 2022-7 session sends each packet on two."""
+        return 2 if self.redundant else 1
+
 
 # ── Regex patterns ────────────────────────────────────────────────────
 
 RE_HOST_ASSIGN = re.compile(
     r"Host assignment.*?SUT=(\S+)\s.*?measured (TX|RX)\s*\|" r"\s*TX=(\S+),\s*RX=(\S+)"
 )
-RE_SWEEP_RESULT = re.compile(
-    r"Sweep: max (\d+) sessions"
-    r"(?: on (\d+) cores?)?"
-    r" for "
-    r"(REDUNDANT )?(TX|RX) (SC|MC)"
-    r"(?: with DMA \([^)]+\))?"
-    r" @ (\d+)fps / (\d+p)"
-)
+# "Sweep: max 28 sessions on 1 cores for RX SC @ 59fps / 1080p", or, with --num_sessions,
 # "Fixed run: 36 sessions for REDUNDANT TX MC @ 59fps / 1080p"
-RE_FIXED_RESULT = re.compile(
-    r"Fixed run: (\d+) sessions for "
-    r"(REDUNDANT )?(TX|RX) (SC|MC)"
-    r"(?: with DMA \([^)]+\))?"
-    r" @ (\d+)fps / (\d+p)"
+RE_RESULT = re.compile(
+    r"(Sweep: max|Fixed run:) (\d+) sessions(?: on (\d+) cores?)? for "
+    r"(REDUNDANT )?(TX|RX) (SC|MC)(?: with DMA \([^)]+\))? @ (\d+)fps / (\d+p)"
 )
 RE_LINK_LIMIT = re.compile(r"Link limit: (\d+) sessions")
 RE_STEP = re.compile(r"(\d+) sessions\s+(✓|✗)\s+(.+)")
@@ -280,31 +276,10 @@ def _parse_log_file(log_path: str, dir_name: str, hosts: dict[str, HostInfo]):
                     continue
 
             # ── Sweep result line → finalize test ──
-            ms = RE_SWEEP_RESULT.search(line)
-            mf = RE_FIXED_RESULT.search(line) if not ms else None
-            if ms or mf:
-                m = ms or mf
+            m = RE_RESULT.search(line)
+            if m:
                 ts_m = re.match(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})", line)
-                # Sweep groups: (1)=sessions, (2)=cores|None,
-                #   (3)=REDUNDANT|None, (4)=TX|RX, (5)=SC|MC, (6)=fps, (7)=res
-                # Fixed groups: (1)=sessions,
-                #   (2)=REDUNDANT|None, (3)=TX|RX, (4)=SC|MC, (5)=fps, (6)=res
-                if ms:
-                    sweep_cores = ms.group(2)
-                    n_sessions = int(ms.group(1))
-                    redundant = bool(ms.group(3))
-                    side = ms.group(4)
-                    mode = ms.group(5)
-                    fps_val = int(ms.group(6))
-                    res_val = ms.group(7)
-                else:
-                    sweep_cores = None
-                    n_sessions = int(mf.group(1))
-                    redundant = bool(mf.group(2))
-                    side = mf.group(3)
-                    mode = mf.group(4)
-                    fps_val = int(mf.group(5))
-                    res_val = mf.group(6)
+                kind, n_sessions, sweep_cores = m[1], int(m[2]), m[3]
                 # The values of the run the result names, not of the last run: a
                 # sweep ends on the count above the result, which failed.
                 run = passed_runs.get((n_sessions, int(sweep_cores or 0))) or next(
@@ -319,12 +294,12 @@ def _parse_log_file(log_path: str, dir_name: str, hosts: dict[str, HostInfo]):
                     cmd, cores, core_ids, m_tx, m_rx, c_tx, c_rx = run
                 st = SweepTest(
                     max_sessions=n_sessions,
-                    tested_side=side,
-                    mode=mode,
-                    redundant=redundant,
+                    tested_side=m[5],
+                    mode=m[6],
+                    redundant=bool(m[4]),
                     dma="DMA" in line,
-                    fps=fps_val,
-                    resolution=res_val,
+                    fps=int(m[7]),
+                    resolution=m[8],
                     log_dir=dir_name,
                     timestamp=ts_m.group(1) if ts_m else dir_name,
                     host_assignment=host_assign,
@@ -337,7 +312,7 @@ def _parse_log_file(log_path: str, dir_name: str, hosts: dict[str, HostInfo]):
                     companion_dev_rx=c_rx,
                     steps=list(steps),
                     rxtxapp_config=dict(rxtxapp_config),
-                    fixed=bool(mf),
+                    fixed=kind == "Fixed run:",
                     link_limit=link_limit,
                 )
                 rd = "REDUNDANT " if st.redundant else ""
@@ -871,26 +846,13 @@ def _generate_html(tests, per_host, hosts, run_rows=()) -> str:
         for fps in sorted({t.fps for t in group}):
             fps_group = [t for t in group if t.fps == fps]
             p.append(f"<h3>{fps} fps</h3>")
-            if redundant:
-                p.append(
-                    '<table class="mx"><thead><tr>'
-                    "<th>Tested Side</th><th>Resolution</th>"
-                    f"<th>Sessions</th>{hist_th}"
-                    "<th>Network Streams</th><th>Cores</th>"
-                    "<th>Throughput (per port)</th><th>NIC Total</th>"
-                    "<th>ST 2110-21</th><th>Run</th>"
-                    "</tr></thead><tbody>"
-                )
-            else:
-                p.append(
-                    '<table class="mx"><thead><tr>'
-                    "<th>Tested Side</th><th>Resolution</th>"
-                    f"<th>Max Sessions</th>{hist_th}"
-                    "<th>Network Streams</th><th>Cores</th>"
-                    "<th>Throughput (per port)</th><th>NIC Total</th>"
-                    "<th>ST 2110-21</th><th>Run</th>"
-                    "</tr></thead><tbody>"
-                )
+            p.append(
+                '<table class="mx"><thead><tr><th>Tested Side</th><th>Resolution</th>'
+                f"<th>{'Sessions' if redundant else 'Max Sessions'}</th>{hist_th}"
+                "<th>Network Streams</th><th>Cores</th>"
+                "<th>Throughput (per port)</th><th>NIC Total</th>"
+                "<th>ST 2110-21</th><th>Run</th></tr></thead><tbody>"
+            )
             for t in fps_group:
                 cl = "p" if t.max_sessions > 0 else "f"
                 best = (t.main_hist or {}).get("best")
@@ -904,32 +866,17 @@ def _generate_html(tests, per_host, hosts, run_rows=()) -> str:
                     hist += _history_cells(t.branch_hist)
                 meas = t.measured_dev_rx if t.tested_side == "RX" else t.measured_dev_tx
                 side = f"{t.tested_side} +DMA" if t.dma else t.tested_side
-                if redundant:
-                    nflows = t.max_sessions * 2
-                    nic_total = meas * 2
-                    p.append(
-                        f'<tr class="{cl}"><td>{side}</td><td>{t.resolution}</td>'
-                        f'<td class="ms">{warn}</td>'
-                        f"{hist}"
-                        f'<td class="n">{nflows}</td>'
-                        f'<td class="n">{t.cores_used}</td>'
-                        f"<td>{_tput(meas)}</td>"
-                        f"<td><b>{_tput(nic_total)}</b></td>"
-                        f"{_compliance_cell(t.compliance, _anchor(t))}"
-                        f"<td>{t.log_dir}</td></tr>"
-                    )
-                else:
-                    p.append(
-                        f'<tr class="{cl}"><td>{side}</td><td>{t.resolution}</td>'
-                        f'<td class="ms">{warn}</td>'
-                        f"{hist}"
-                        f'<td class="n">{t.max_sessions}</td>'
-                        f'<td class="n">{t.cores_used}</td>'
-                        f"<td>{_tput(meas)}</td>"
-                        f"<td><b>{_tput(meas)}</b></td>"
-                        f"{_compliance_cell(t.compliance, _anchor(t))}"
-                        f"<td>{t.log_dir}</td></tr>"
-                    )
+                p.append(
+                    f'<tr class="{cl}"><td>{side}</td><td>{t.resolution}</td>'
+                    f'<td class="ms">{warn}</td>'
+                    f"{hist}"
+                    f'<td class="n">{t.max_sessions * t.ports}</td>'
+                    f'<td class="n">{t.cores_used}</td>'
+                    f"<td>{_tput(meas)}</td>"
+                    f"<td><b>{_tput(meas * t.ports)}</b></td>"
+                    f"{_compliance_cell(t.compliance, _anchor(t))}"
+                    f"<td>{t.log_dir}</td></tr>"
+                )
             p.append("</tbody></table>")
         p.append("</div>")
 
@@ -943,19 +890,12 @@ def _generate_html(tests, per_host, hosts, run_rows=()) -> str:
         comp_tput = t.companion_dev_tx if t.tested_side == "RX" else t.companion_dev_rx
         other = "TX" if t.tested_side == "RX" else "RX"
 
-        if t.redundant:
-            nflows = t.max_sessions * 2
-            p.append(
-                f'<details id="{_anchor(t)}"><summary>{_esc(t.key)} — '
-                f"<b>{t.max_sessions} sessions ({nflows} network streams)"
-                f"</b></summary>" + '<div class="db">'
-            )
-        else:
-            p.append(
-                f'<details id="{_anchor(t)}"><summary>{_esc(t.key)} — '
-                f"<b>{t.max_sessions} sessions ({t.max_sessions} network streams)"
-                f'</b></summary><div class="db">'
-            )
+        streams = t.max_sessions * t.ports
+        p.append(
+            f'<details id="{_anchor(t)}"><summary>{_esc(t.key)} — '
+            f"<b>{t.max_sessions} sessions ({streams} network streams)"
+            f'</b></summary><div class="db">'
+        )
         p.append('<div class="ig">')
         p.append(f"<div><b>Host Assignment</b><br>{_esc(t.host_assignment)}</div>")
         p.append(
@@ -993,42 +933,18 @@ def _generate_html(tests, per_host, hosts, run_rows=()) -> str:
             p.append(
                 f"<div><b>ST 2110-21 (EBU LIST)</b><br>{_esc(t.compliance)}{links}</div>"
             )
-        if t.redundant:
-            nflows = t.max_sessions * 2
+        logical = "logical sessions \u00d7 2 ports" if t.redundant else "sessions"
+        p.append(
+            f"<div><b>Sessions / Streams</b><br>{t.max_sessions} {logical} = "
+            f"{streams} network streams</div>"
+        )
+        for who, mbps in (
+            (f"Measured ({t.tested_side})", meas),
+            (f"Companion ({other})", comp_tput),
+        ):
             p.append(
-                f"<div><b>Sessions / Streams</b><br>"
-                f"{t.max_sessions} logical sessions \u00d7 2 ports = "
-                f"{nflows} network streams</div>"
-            )
-        else:
-            p.append(
-                f"<div><b>Sessions / Streams</b><br>"
-                f"{t.max_sessions} sessions = "
-                f"{t.max_sessions} network streams</div>"
-            )
-        if t.redundant:
-            nic_total = meas * 2
-            comp_nic_total = comp_tput * 2
-            p.append(
-                f"<div><b>Measured ({t.tested_side})</b><br>"
-                f"{_tput(meas)} per port<br>"
-                f"<b>{_tput(nic_total)} NIC total</b></div>"
-            )
-            p.append(
-                f"<div><b>Companion ({other})</b><br>"
-                f"{_tput(comp_tput)} per port<br>"
-                f"<b>{_tput(comp_nic_total)} NIC total</b></div>"
-            )
-        else:
-            p.append(
-                f"<div><b>Measured ({t.tested_side})</b><br>"
-                f"{_tput(meas)} per port<br>"
-                f"<b>{_tput(meas)} NIC total</b></div>"
-            )
-            p.append(
-                f"<div><b>Companion ({other})</b><br>"
-                f"{_tput(comp_tput)} per port<br>"
-                f"<b>{_tput(comp_tput)} NIC total</b></div>"
+                f"<div><b>{who}</b><br>{_tput(mbps)} per port<br>"
+                f"<b>{_tput(mbps * t.ports)} NIC total</b></div>"
             )
         p.append("</div>")
 
@@ -1047,35 +963,17 @@ def _generate_html(tests, per_host, hosts, run_rows=()) -> str:
             )
 
         if t.steps:
-            if t.redundant:
+            p.append(
+                '<table class="st"><thead><tr>'
+                "<th>Sessions</th><th>Streams</th><th>Result</th><th>Detail</th>"
+                "</tr></thead><tbody>"
+            )
+            for sessions, passed, detail in t.steps:
                 p.append(
-                    '<table class="st"><thead><tr>'
-                    "<th>Sessions</th><th>Streams</th>"
-                    "<th>Result</th><th>Detail</th>"
-                    "</tr></thead><tbody>"
+                    f'<tr class="{"p" if passed else "f"}"><td class="n">{sessions}</td>'
+                    f'<td class="n">{sessions * t.ports}</td>'
+                    f"<td>{'✓' if passed else '✗'}</td><td>{_esc(detail)}</td></tr>"
                 )
-                for sessions, passed, detail in t.steps:
-                    ic = "\u2713" if passed else "\u2717"
-                    cl = "p" if passed else "f"
-                    p.append(
-                        f'<tr class="{cl}"><td class="n">{sessions}</td>'
-                        f'<td class="n">{sessions * 2}</td>'
-                        f"<td>{ic}</td><td>{_esc(detail)}</td></tr>"
-                    )
-            else:
-                p.append(
-                    '<table class="st"><thead><tr>'
-                    "<th>Sessions</th><th>Streams</th><th>Result</th><th>Detail</th>"
-                    "</tr></thead><tbody>"
-                )
-                for sessions, passed, detail in t.steps:
-                    ic = "\u2713" if passed else "\u2717"
-                    cl = "p" if passed else "f"
-                    p.append(
-                        f'<tr class="{cl}"><td class="n">{sessions}</td>'
-                        f'<td class="n">{sessions}</td>'
-                        f"<td>{ic}</td><td>{_esc(detail)}</td></tr>"
-                    )
             p.append("</tbody></table>")
 
         p.append("</div></details>")

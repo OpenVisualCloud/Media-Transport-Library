@@ -13,6 +13,7 @@ import secrets
 import time
 from fractions import Fraction
 
+from mtl_engine.execute import sh
 from mtl_engine.performance_monitoring import (
     FPS_TOLERANCE_PCT,
     HUGEPAGE_FALLBACK_MARKER,
@@ -21,7 +22,7 @@ from mtl_engine.performance_monitoring import (
 from mtl_engine.rxtxapp import entry_sessions, stream_groups
 from mtl_engine.wire_compliance import CAPTURE_WALL_S, PHC_WAIT_S, WireCapture
 
-from .host import RUN_DIR, Cat, runner_busy, sh, stream
+from .host import RUN_DIR, Cat, runner_busy, stream
 from .instance import (
     ARP_UNIT,
     LOG_SCRIPT,
