@@ -21,7 +21,6 @@ performance)
 	if [[ -n ${COMPARE_BUILDS:-} ]]; then
 		# A fixed load on one core, so that no other core hides a slower build.
 		filter="(${filter}) and single_core and not redundant"
-		COMPLIANCE=false
 	fi
 	args=(./tests/dual/performance -k "$filter")
 	[[ -z ${COMPARE_BUILDS:-} ]] ||

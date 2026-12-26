@@ -832,10 +832,15 @@ def _spare_cpus(host, port: str) -> str | None:
 
 
 def _compliance_pass(
-    iter_kwargs: dict, sessions: int, quota: int | None, ebu: EbuServer
-) -> str:
-    """EBU LIST's ST 2110-21 verdict on each stream that the TX sends at *sessions*, as
-    one line.
+    iter_kwargs: dict,
+    sessions: int,
+    quota: int | None,
+    ebu: EbuServer,
+    build: str = "",
+) -> dict:
+    """EBU LIST's ST 2110-21 verdict on each stream that the TX sends at *sessions*:
+    "text", one line, and when captures ran also "narrow" and "streams", their counts,
+    "judged", whether LIST judged each stream with no problem, and "links".
 
     In a TX sweep that TX is the measured app.  In an RX sweep it is the companion
     that feeds the measured RX, so the verdict is on the streams that the RX got.
@@ -843,19 +848,22 @@ def _compliance_pass(
     one.  The streams go multicast, as many to a group as a capture takes.  The PF
     of the TX host's port 1, which sends nothing in a non-redundant run, captures a
     group at a time while the sessions are steady.  *quota* is that of the result's
-    run.
+    run.  *build* names the build of a comparison in the captures.
     """
     is_tx = iter_kwargs["direction"] == "tx"
     tx_host, rx_host = iter_kwargs["tx_host"], iter_kwargs["rx_host"]
     peer = (rx_host, "RX") if is_tx else (tx_host, "TX")  # the companion app
     media = iter_kwargs["media_config"]
     if not getattr(tx_host, "vfs_r", None):
-        return "not judged: the TX host has no port 1 to capture on"
+        return {"text": "not judged: the TX host has no port 1 to capture on"}
     fps = float(Fraction(pformat_to_exact_fps(iter_kwargs["fps"])))
     pps = frame_packets(media["width"], media["height"]) * fps
     per_group = int(CAPTURE_PPS // pps)
     if not per_group:
-        return f"not judged: a stream sends {pps:.0f} packets/s, a capture takes {CAPTURE_PPS}"
+        return {
+            "text": f"not judged: a stream sends {pps:.0f} packets/s, a capture takes "
+            f"{CAPTURE_PPS}"
+        }
     groups = math.ceil(sessions / per_group)
     pf = sh(tx_host, f"ls /sys/bus/pci/devices/{tx_host.vfs_r[0]}/physfn/net").strip()
     mode = "sc" if iter_kwargs["single_core"] else "mc"
@@ -866,7 +874,7 @@ def _compliance_pass(
         "/tmp/mtl_perf_compliance",
         _spare_cpus(tx_host, iter_kwargs["tx_vf"]),
         f"perf_{iter_kwargs['direction']}_{mode}{dma}_{media['height']}p"
-        f"{iter_kwargs['fps']}_{sessions}s",
+        f"{iter_kwargs['fps']}_{sessions}s{build and f'_{build}'}",
     )
     # The TX starts its sessions over rl_overhead, 3 s each, and then settles.  The
     # run then needs FPS_MIN_STEADY_SAMPLES stat dumps of steady traffic for its FPS
@@ -962,9 +970,19 @@ def _compliance_pass(
                 )
     detail = (detail.splitlines() or [""])[0]  # a companion's exit carries its log
     if not verdicts:
-        return f"not judged: no capture ran, the TX run: {detail}"
+        return {"text": f"not judged: no capture ran, the TX run: {detail}"}
     line = summary(verdicts, capture.problems)
-    return line if passed else f"{line}; the run failed: {detail}"
+    if not passed:
+        line += f"; the run failed: {detail}"
+    return {
+        "text": line,
+        "narrow": sum(map(compliant, verdicts.values())),
+        "streams": len(verdicts),
+        "judged": passed
+        and not capture.problems
+        and not any("why" in v for v in verdicts.values()),
+        "links": list(capture.links.values()),
+    }
 
 
 def _run_session_sweep(
@@ -1282,6 +1300,16 @@ def _run_session_sweep(
 
     if comparison:
         sessions = num_sessions or COMPARE_SESSIONS
+        plain_kwargs = dict(iter_kwargs)
+
+        def judge(build: str) -> dict:
+            if not compliance:
+                return {"text": "not judged: test_config has no ebu_server"}
+            _recover(iteration_results[-1])
+            return _compliance_pass(
+                plain_kwargs, sessions, phase1_quota, compliance, build
+            )
+
         iter_kwargs["runner"] = comparison.runner
         # MTL then also prints the time of each tasklet
         iter_kwargs["sut_app_args"] = f"--tasklet_time {sut_app_args or ''}".strip()
@@ -1299,6 +1327,8 @@ def _run_session_sweep(
                 "test_time": test_time,
             },
             lambda phase: _run_one(sessions, phase, phase1_quota),
+            # In an RX case the companion sends, and its build does not change.
+            judge if is_tx and not redundant and compliance is not None else None,
         )
         if problem:
             pytest.fail(f"No comparison: {problem}")
@@ -1472,7 +1502,7 @@ def _run_session_sweep(
                     _recover(iteration_results[-1])
                     verdict = _compliance_pass(
                         iter_kwargs, max_passing, best_quota_val, compliance
-                    )
+                    )["text"]
                 except Exception as e:
                     verdict = f"not judged: {type(e).__name__}: {e}"
             # Clean: every stream judged and narrow, and no problem after a ";".

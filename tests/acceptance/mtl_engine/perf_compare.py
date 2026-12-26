@@ -102,6 +102,19 @@ def rows(runs: list[dict]) -> list[dict]:
     return result
 
 
+def compliance_result(compliance: dict) -> str:
+    """What B changes in the ST 2110-21 compliance: *compliance* has the verdict on each
+    build, or nothing."""
+    if not compliance:
+        return ""
+    if not all(c.get("judged") for c in compliance.values()):
+        return "not judged"
+    a, b = (compliance[x]["narrow"] == compliance[x]["streams"] for x in "AB")
+    if a == b:
+        return "same" if a else "both fail"
+    return "better" if b else "worse"
+
+
 @dataclass
 class Comparison:
     """Rounds of one run of build A and one of build B; each second round starts
@@ -144,11 +157,13 @@ class Comparison:
                 ),
             )
 
-    def execute(self, host, mtl_path, case, load, run_once) -> str:
+    def execute(self, host, mtl_path, case, load, run_once, judge=None) -> str:
         """Call *run_once(phase)* for each run and save the result of *case* for
         compare_report.py; *host* is the SUT. *load* has title, direction, fps and
-        sessions. Returns why there is no result, or ""."""
+        sessions. *judge(build)*, if given, returns the EBU LIST verdict on the streams
+        that a build sends. Returns why there is no result, or ""."""
         runs = []
+        compliance = {}
         try:
             for n in range(self.rounds):
                 for build in "AB" if n % 2 == 0 else "BA":
@@ -163,6 +178,12 @@ class Comparison:
                     runs.append(
                         dict(round=n + 1, build=build, passed=passed, metrics=values)
                     )
+            for build in "AB" if judge else "":
+                self._use(host, mtl_path, build)
+                try:
+                    compliance[build] = judge(build)
+                except Exception as e:
+                    compliance[build] = {"text": f"not judged: {type(e).__name__}: {e}"}
         finally:
             self._use(host, mtl_path, None)
             folder = os.path.join(
@@ -171,7 +192,14 @@ class Comparison:
             os.makedirs(folder, exist_ok=True)
             with open(f"{folder}/{case}.json", "w") as f:
                 json.dump(
-                    {**load, "names": self.names, "runs": runs, "rows": rows(runs)},
+                    {
+                        **load,
+                        "names": self.names,
+                        "runs": runs,
+                        "rows": rows(runs),
+                        "compliance": compliance,
+                        "compliance_result": compliance_result(compliance),
+                    },
                     f,
                     indent=1,
                 )

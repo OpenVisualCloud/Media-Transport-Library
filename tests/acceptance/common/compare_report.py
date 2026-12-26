@@ -31,9 +31,16 @@ def notes(case: dict) -> list[str]:
     lines = [f"A: {case['names']['A']}. B: {case['names']['B']}."]
     for build in "AB":
         if failed := sum(r["build"] == build and not r["passed"] for r in runs):
-            lines.append(f"Build {build} did not carry the load in {failed} runs.")
+            lines.append(
+                f"Build {build} did not carry the load in {failed} of "
+                f"{len(runs) // 2} runs."
+            )
     if not case["rows"]:
         lines.append("No result.")
+    if case["compliance"]:
+        lines.append(f"ST 2110-21 compliance: {case['compliance_result']}.")
+        for build, verdict in case["compliance"].items():
+            lines.append(f"Compliance of {build}: {verdict['text']}")
     return lines
 
 
@@ -95,6 +102,13 @@ def case_html(case: dict) -> str:
     ]
     body = [f"<h2>{_esc(case['title'])}</h2>"]
     body += [f"<p>{_esc(n)}</p>" for n in notes(case)]
+    for build, verdict in case["compliance"].items():
+        links = " ".join(
+            f'<a href="{_attr(link)}">{n}</a>'
+            for n, link in enumerate(verdict.get("links", []), 1)
+        )
+        if links:
+            body.append(f"<p>Captures of {build} on EBU LIST: {links}</p>")
     if names:
         body.append(table(HEADER, [map(colored, cells(r)) for r in case["rows"]]))
     header = ["Round", "Build", "Carried the load", *names]
@@ -114,10 +128,12 @@ def html(cases: list[dict], platforms: dict, run_url: str) -> str:
     for case in cases:
         count = Counter(row["result"] for row in case["rows"])
         overview.append(
-            [_esc(case["title"])] + [str(count[r]) for r in ("better", "worse", "same")]
+            [_esc(case["title"])]
+            + [str(count[r]) for r in ("better", "worse", "same")]
+            + [colored(case["compliance_result"] or "-")]
         )
     run = f'<p><a href="{_attr(run_url)}">CI run</a></p>' if run_url else ""
-    header = ("Case", "Better", "Worse", "Same")
+    header = ("Case", "Better", "Worse", "Same", "Compliance")
     page.append(
         f'<div class="sec"><h2>Metrics of B against A</h2>{run}{table(header, overview)}</div>'
     )

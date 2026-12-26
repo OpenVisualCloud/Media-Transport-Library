@@ -31,6 +31,10 @@ pytest tests/dual/performance -k "1080p and 59fps and single_core and not redund
   --compare_builds=/path/a,/path/b --compare_names=main,branch --compare_rounds=4
 ```
 
+4. EBU LIST judges the ST 2110-21 compliance of the streams that each version sends, one
+   time for each version, in the `test_tx` case only. In `test_rx` the other host sends,
+   and its build does not change. The input `compliance` turns this off.
+
 ## Read the result
 
 | Metric | Source |
@@ -43,6 +47,11 @@ pytest tests/dual/performance -k "1080p and 59fps and single_core and not redund
 Each value is the mean over the steady part of a run. "Change" is the mean change from A
 to B in a round, and "Noise" is its 95 % confidence interval. The result is "better" or
 "worse" only when the change is 2 % or more and larger than the noise. Else it is "same".
+
+The compliance is "worse" when LIST finds each stream of A narrow, but not each stream of
+B. When LIST did not judge a stream, or the clock of the capture had a problem, the
+result is "not judged". It is one capture of each stream, so do a second run to confirm.
+A result never fails the case.
 
 - A version that does not carry the load has no values for that run. The table gives the
   count of these runs. The case fails when fewer than two rounds have a result.
