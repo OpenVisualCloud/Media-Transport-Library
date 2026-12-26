@@ -242,11 +242,6 @@ def bind_dma_to_vfio(host, pci_address: str) -> bool:
                 f"IOMMU group for DMA {pci_address} on {host.name} has "
                 f"kernel-bound peers: {blockers} — device unusable by DPDK"
             )
-            # Unbind to avoid leaving an orphaned vfio-pci binding
-            host.connection.execute_command(
-                f"dpdk-devbind.py -u {pci_address} 2>/dev/null || true",
-                shell=True,
-            )
             return False
 
         logger.info(
