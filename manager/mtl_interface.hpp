@@ -426,6 +426,7 @@ int mtl_interface::load_xdp() {
     return -1;
   }
 
+  xdp_mode = XDP_MODE_NATIVE;
   if (xdp_program__attach(xdp_prog, ifindex, XDP_MODE_NATIVE, 0) < 0) {
     log(log_level::WARNING,
         "Failed to attach XDP program with native mode, try skb mode.");
@@ -436,7 +437,6 @@ int mtl_interface::load_xdp() {
     }
     xdp_mode = XDP_MODE_SKB;
   }
-  xdp_mode = XDP_MODE_NATIVE;
 
   if (xsk_setup_xdp_prog(ifindex, &xsks_map_fd) < 0 || xsks_map_fd < 0) {
     log(log_level::ERROR, "Failed to setup AF_XDP socket.");
