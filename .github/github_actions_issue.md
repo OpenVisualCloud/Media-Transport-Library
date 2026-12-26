@@ -25,8 +25,8 @@ content-addressed outputs:
 
 1. Build SVT-JPEG-XS and its MTL bridge plugin in the build job, installed under
   `.local_install/jpegxs` without writing to `/usr/local`.
-2. The host installs and loads the ICE driver of `versions.env`. Only the Base Build
-  workflow compiles it, as a check.
+2. The host installs and loads the ICE driver of `versions.env`. No workflow
+  compiles it.
 3. Store each successful output under a deterministic SHA-256 cache key.
 4. Make `validate-host` restore, validate, and, only when required, activate the
   outputs.

@@ -223,8 +223,7 @@ each other through their `$ORIGIN` rpaths), and point `KAHAWAI_CFG_PATH` at `.lo
 `build.sh` writes and the MTL cache carries; they do not install it into `/usr/local`.
 
 The host loads the driver at boot. Gtest and pytest jobs never compile, install,
-reload or check a driver. Only the Base Build workflow
-compiles it, as a check.
+reload or check a driver.
 
 Host validation prepares each E8xx NIC before a test suite starts.
 `script/mtl_dma_setup.sh reset` binds two DMA channels on each NUMA node. Validation

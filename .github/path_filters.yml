@@ -360,8 +360,6 @@ base_build:
   - *hash_mtl
   - *hash_ffmpeg
   - *hash_gstreamer
-  - script/mtl_build_drivers.sh
-  - 'patches/ice_drv/**'
   - script/mtl_build_ebpf_xdp.sh
   - 'tests/fuzz/**'
   - 'gpu_direct/**'
