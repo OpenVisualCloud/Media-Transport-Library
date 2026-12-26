@@ -42,6 +42,7 @@ pytest tests/dual/performance -k "1080p and 59fps and single_core and not redund
 | Scheduler loop | `avg loop` of each scheduler: the time of one pass over all its tasklets |
 | Session CPU busy | `cpu busy` of the video sessions |
 | Tasklet average | The time of one call of each tasklet (`--tasklet_time`) |
+| CPU memory bandwidth | The memory traffic that the CPUs make for the measured app, from the resctrl counters of the kernel. The traffic of the NIC and of the DMA devices is not in it |
 | Frame rate, worst session | The lowest mean frame rate of a session |
 
 Each value is the mean over the steady part of a run. "Change" is the mean change from A
@@ -55,6 +56,10 @@ A result never fails the case.
 
 - A version that does not carry the load has no values for that run. The table gives the
   count of these runs. The case fails when fewer than two rounds have a result.
+- With DMA, a version that moves a copy from the CPU to the DMA device has a lower CPU
+  memory bandwidth, but moves the same data.
+- With sub-NUMA clusters, a kernel can give a multiple of the real memory bandwidth. The
+  change between A and B is still correct.
 - Give the same version two times to see the noise of the hosts.
 - The size of a structure can change a result with no change of the code that you
   measure. The schedulers are in one array of `struct mtl_main_impl`, and each

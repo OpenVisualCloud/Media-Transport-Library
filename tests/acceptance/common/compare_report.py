@@ -37,6 +37,7 @@ def notes(case: dict) -> list[str]:
             )
     if not case["rows"]:
         lines.append("No result.")
+    lines += case["notes"]
     if case["compliance"]:
         lines.append(f"ST 2110-21 compliance: {case['compliance_result']}.")
         for build, verdict in case["compliance"].items():

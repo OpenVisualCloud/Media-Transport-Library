@@ -9,6 +9,7 @@ import os
 import re
 import statistics
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from .const import PERF_LOG_FOLDER
 from .execute import run, sh
@@ -29,14 +30,31 @@ _METRICS = (
         re.compile(r"SCH\(\d+,\d+\): tasklet ([^,]+), avg ([\d.]+)us"),
     ),
 )
+# A monitor group of the kernel (resctrl), which the host makes for the account of the
+# tests: it counts the memory traffic of the CPUs for the tasks in it.
+GROUP = "/sys/fs/resctrl/mon_groups/mtl_perf"
+COUNTERS = f"{GROUP}/mon_data/mon_L3_*/mbm_total_bytes"
+BANDWIDTH = "CPU memory bandwidth (MB/s)"
+SAMPLES = "/tmp/mtl_compare_bandwidth"
+SAMPLE_S = 5
+# Samples the counters while the shell $$ or the app that takes its place runs, then
+# puts that shell in the group. The sampler starts first, so it is not in the group.
+COUNT_BANDWIDTH = (
+    f"(while kill -0 $$; do echo $(date '+%F %T') $(cat {COUNTERS}); "
+    f"sleep {SAMPLE_S}; done) </dev/null >{SAMPLES} 2>/dev/null & "
+    f"echo $$ > {GROUP}/tasks; "
+)
 # A change below this, in percent, is no difference.
 MIN_CHANGE = 2.0
 # Student's t, 95 % two-sided, by the degrees of freedom.
 _T95 = (12.71, 4.30, 3.18, 2.78, 2.57, 2.45, 2.36)
 
 
-def metrics(lines: list[str], direction: str, fps: float, sessions: int) -> dict:
-    """{metric: mean} over the steady stat dumps of a run of the measured app."""
+def metrics(
+    lines: list[str], direction: str, fps: float, sessions: int, samples: str = ""
+) -> dict:
+    """{metric: mean} over the steady stat dumps of a run of the measured app, with the
+    memory bandwidth from *samples*."""
     monitor = monitor_tx_fps if direction == "tx" else monitor_rx_fps
     details = monitor(lines, fps, sessions)[2]
     values: dict[str, list[float]] = {}
@@ -50,7 +68,26 @@ def metrics(lines: list[str], direction: str, fps: float, sessions: int) -> dict
     result = {name: statistics.mean(v) for name, v in values.items()}
     if means := details["session_fps_mean"]:
         result["frame rate, worst session (fps)"] = min(means.values())
+    if details["window"] and (mbs := bandwidth(samples, details["window"])):
+        result[BANDWIDTH] = mbs
     return result
+
+
+def bandwidth(samples: str, window: list[str]) -> float | None:
+    """The MB/s that the group moved in the steady dumps *window*, from the lines "date
+    time bytes..." of COUNT_BANDWIDTH, or None."""
+    points = []
+    for line in samples.splitlines():
+        day, clock, *counts = line.split()
+        if counts and window[0] <= f"{day} {clock}" <= window[-1]:
+            if not all(c.isdigit() for c in counts):
+                return None  # "Unavailable" or "Error"
+            points.append((f"{day} {clock}", sum(map(int, counts))))
+    if len(points) < 2:
+        return None
+    start, end = (datetime.fromisoformat(points[i][0]) for i in (0, -1))
+    moved = points[-1][1] - points[0][1]
+    return moved / (end - start).total_seconds() / 1e6 or None
 
 
 def change(a: list[float], b: list[float]) -> tuple[float, float | None]:
@@ -124,6 +161,7 @@ class Comparison:
     names: dict[str, str]
     rounds: int
     lines: list[str] = field(default_factory=list)  # the output of the last run
+    counts_bandwidth: bool = False
 
     @classmethod
     def of(cls, config) -> "Comparison | None":
@@ -137,9 +175,12 @@ class Comparison:
             config.getoption("--compare_rounds"),
         )
 
-    def runner(self, *args, **kwargs):
-        """execute.run() that keeps the output, for metrics()."""
-        result = run(*args, **kwargs)
+    def runner(self, command, **kwargs):
+        """execute.run() that keeps the output and counts the bandwidth, for
+        metrics()."""
+        if self.counts_bandwidth:
+            command = COUNT_BANDWIDTH + command
+        result = run(command, **kwargs)
         self.lines = (result.stdout_text or "").splitlines()
         return result
 
@@ -164,6 +205,15 @@ class Comparison:
         that a build sends. Returns why there is no result, or ""."""
         runs = []
         compliance = {}
+        notes = []
+        self.counts_bandwidth = "ok" in sh(
+            host, f"[ -w {GROUP}/tasks ] && cat {COUNTERS} && echo ok", check=False
+        )
+        if not self.counts_bandwidth:
+            notes.append(
+                f"No memory bandwidth: the account of the tests cannot use {GROUP} "
+                f"on {host.name} (doc/development/ci_runner_setup.md)."
+            )
         try:
             for n in range(self.rounds):
                 for build in "AB" if n % 2 == 0 else "BA":
@@ -172,9 +222,21 @@ class Comparison:
                     passed = run_once(f"ROUND {n + 1} BUILD {build}")
                     values = {}
                     if passed:
+                        samples = ""
+                        if self.counts_bandwidth:
+                            samples = sh(host, f"cat {SAMPLES}", check=False)
                         values = metrics(
-                            self.lines, load["direction"], load["fps"], load["sessions"]
+                            self.lines,
+                            load["direction"],
+                            load["fps"],
+                            load["sessions"],
+                            samples,
                         )
+                        if self.counts_bandwidth and BANDWIDTH not in values:
+                            notes.append(
+                                f"Round {n + 1}, build {build}: the counters gave no "
+                                "memory bandwidth."
+                            )
                     runs.append(
                         dict(round=n + 1, build=build, passed=passed, metrics=values)
                     )
@@ -197,6 +259,7 @@ class Comparison:
                         "names": self.names,
                         "runs": runs,
                         "rows": rows(runs),
+                        "notes": notes,
                         "compliance": compliance,
                         "compliance_result": compliance_result(compliance),
                     },

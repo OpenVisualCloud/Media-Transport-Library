@@ -94,6 +94,7 @@ to 5 s for the rule.
 | `/dev/vfio/<group>` of the VFs, PFs and DMA devices, also read | RxTxApp, KahawaiTest, FFmpeg and GStreamer |
 | `/dev/ptp<N>` of the test ports, also read | `phc2sys` and the PTM check |
 | `/var/run/imtl`, which exists | the socket of MtlManager |
+| `/sys/fs/resctrl/mon_groups/mtl_perf/tasks`, only on the SUT of the performance tests, with resctrl mounted and the monitor group made | the CPU memory bandwidth of a [comparison](perf_compare.md). Without it the comparison has no such row |
 
 The account also needs an unlimited `memlock`, write access to `/dev/hugepages`, and
 `MTL_LCORE_ARGUMENT` with CPUs that the kernel isolates with both `isolcpus=` and
