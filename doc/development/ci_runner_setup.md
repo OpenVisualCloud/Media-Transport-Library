@@ -78,6 +78,7 @@ the account (the suite logs in to its own host over SSH):
 | `CAP_NET_RAW` | the packet sockets of `netsniff-ng` and `tcpdump` |
 | `CAP_SYS_NICE` | real-time priority and CPU affinity of the data-plane threads |
 | `CAP_SYSLOG` | `dmesg`: the ice driver prints its TX scheduler there |
+| `CAP_BPF` | only for the XDP tests, on the runner with the label `xdp`: loading the XDP program |
 
 Files. The kernel makes new files, owned by root, for each new VF and for each
 `/dev/vfio` group, so give them with a udev rule and not once at boot. A script waits up

@@ -203,8 +203,11 @@ jobs:
         exclude:
           - {nic: e830, suite: {dir: kernel_socket}}
           - {nic: e835, suite: {dir: kernel_socket}}
+          # xdp: the account needs CAP_BPF, which only the runner with that label gives.
+          - {nic: e830, suite: {dir: xdp}}
+          - {nic: e835, suite: {dir: xdp}}
       fail-fast: false
-    runs-on: ${{ matrix.nic }}
+    runs-on: ${{ matrix.suite.dir == 'xdp' && 'xdp' || matrix.nic }}
     timeout-minutes: 720
     env:
       # Names the artifacts: <dir>, or <dir>-<shard>, which the report parser

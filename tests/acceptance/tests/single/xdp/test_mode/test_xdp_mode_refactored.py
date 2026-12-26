@@ -6,6 +6,7 @@ Mirrors ``test_xdp_mode.py`` using the multi-session ``sessions=[...]`` API.
 """
 
 import pytest
+from common.nicctl import InterfaceSetup
 from mtl_engine.media_files import (
     anc_files,
     audio_files,
@@ -30,6 +31,7 @@ def test_xdp_mode_refactored(
     replicas,
     pcap_capture,
     application,
+    setup_interfaces: InterfaceSetup,
 ):
     """Refactored test for xdp mode.
 
@@ -42,12 +44,13 @@ def test_xdp_mode_refactored(
     :param replicas: Number of session replicas to spawn.
     :param application: Media application driver fixture (currently ``RxTxApp``).
     :param pcap_capture: Pcap capture fixture for EBU ST 2110-21 compliance check.
+    :param setup_interfaces: Finds the kernel interfaces of the test ports.
     """
     video_file = yuv_files[video_format]
     audio_file = audio_files["PCM24"]
     ancillary_file = anc_files["text_p50"]
     host = list(hosts.values())[0]
-    interfaces_list = ["native_af_xdp:eth2", "native_af_xdp:eth3"]
+    interfaces_list = setup_interfaces.get_native_af_xdp_interfaces()
     # native_af_xdp + multi-session init is slower than VF.
     test_time = max(test_time, 90)
 
