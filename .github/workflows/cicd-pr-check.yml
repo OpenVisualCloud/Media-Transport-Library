@@ -335,6 +335,14 @@ jobs:
       - name: Check and run the scripts
         run: bash .github/scripts/ci/lint/test-scripts.sh
 
+      - name: Install Task
+        uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3.0.0
+        with:
+          repo-token: ${{ github.token }}
+
+      - name: Run the host-free tests of the acceptance suite
+        run: task ci:acceptance-unit
+
   # ── Fuzz: a short run per target; the nightly workflow runs the long one ──
   fuzz-tests:
     needs: changes

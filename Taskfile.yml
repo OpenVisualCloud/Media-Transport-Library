@@ -217,6 +217,13 @@ tasks:
       - tar -xzf mtl-build.tar.gz
       - rm -f mtl-build.tar.gz
 
+  ci:acceptance-unit:
+    desc: Run the tests of the acceptance engine, which need no host and no topology
+    dir: tests/acceptance
+    cmds:
+      - python3 -m pip install -q -r requirements.txt
+      - python3 -m pytest --noconftest mtl_engine/tests
+
   ci:pytest-setup:
     desc: Prepare acceptance-test dependencies, session, NIC, or configuration
     cmds:
