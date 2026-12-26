@@ -105,8 +105,6 @@ Each test of `tests/dual/` sends from one host to the other host. All tests exce
 | `st30p/` | ST 2110-30: integrity, channels, formats, packet time, sampling, multicast |
 | `st40p/` | ST 2110-40: test modes |
 
-`mtl_engine/tests/` holds the tests of the engine itself: the oracles and the RxTxApp configuration.
-
 ## Configuration
 
 Two YAML files in `configs/` describe a run. Each pytest command names them with `--topology_config` and `--test_config`. [Configuration](../development/acceptance_quickstart.md#configuration) lists the keys and their defaults.

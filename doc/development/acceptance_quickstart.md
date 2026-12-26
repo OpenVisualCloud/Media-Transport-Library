@@ -199,7 +199,7 @@ $PY "tests/single/st20p/test_fps.py::test_st20p_fps[|fps = p60|-Penguin_1080p-|a
 $PY tests/single/st20p/ -m nightly --shard 2/4 --collect-only -q   # list one shard, run nothing
 ```
 
-Put quotes around a test ID that holds `[`, `]` or `|`. `--collect-only -q` shows the exact test IDs. Select the tests of the engine (`mtl_engine/tests/`) by path.
+Put quotes around a test ID that holds `[`, `]` or `|`. `--collect-only -q` shows the exact test IDs.
 
 ### Markers
 
