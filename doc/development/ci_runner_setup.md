@@ -11,7 +11,7 @@ The full table is in
 
 | Layer | When | Who does it | Examples |
 | --- | --- | --- | --- |
-| Host | Once, and again after each boot | Not CI: the fleet watchdog, or a person with `mtl_install.sh` and `acceptance_setup.sh` | packages, kernel command-line, hugepages, CPU governor, `vfio` access, `net.core.rmem_max`, `/mnt/media`, SSH self-login, [the environment](#the-environment-of-the-account) of the account |
+| Host | Once, and again after each boot | Not CI: the host owner, for example with `mtl_install.sh` and `acceptance_setup.sh` | packages, kernel command-line, hugepages, CPU governor, `vfio` access, `net.core.rmem_max`, `/mnt/media`, SSH self-login, [the environment](#the-environment-of-the-account) of the account |
 | Test cycle | Start of each CI job | the `validate-host` action and the `ci:pytest-setup` steps | stop stale processes, restore the builds, bind the DMA devices, the acceptance virtualenv |
 | Test | One test or suite, undone after it | `gtest.sh`, the pytest fixtures | VFs on a PF, PF driver, C-states, NoCtx CPU isolation |
 
@@ -43,12 +43,15 @@ and the account does not set, and the job stops. It checks no value. It also mas
 | `MTL_TEST_PORTS` | `0000:38:00.0,0000:38:00.1`: the PCI addresses of the ports of the account. The first two are the two ports of the card under test | each job. `gtest.sh` and `task cleanup` change no other port, and stop when the account cannot write `driver_override` of a port |
 | `MTL_TEST_IP_RANGE` | `192.168.11.0/25`: 128 addresses that no other account uses | the sender, the receiver and each unicast destination |
 | `MTL_TEST_MCAST_RANGE` | `239.1.11.0/25`: 128 multicast groups that no other account uses. Their low 23 bits must also be unique, because the multicast MAC holds only these | each multicast destination |
-| `MTL_LCORE_ARGUMENT` | a CPU list | a host with isolated CPUs |
+| `MTL_LCORE_ARGUMENT` | a list of isolated CPUs | each job, except the performance jobs |
 | `EBU_IP`, `EBU_USER`, `EBU_PASSWORD` | the address, the account and the password of the [analyser](#the-ebu-list-compliance-analyser) | a job that captures |
 | `SUT_IP`, `SHADOW_IP`, `SHADOW_USER` | the address of this host, and the address and the account of the other one | a job on a pair of hosts |
 
 The password goes on the standard input of a command, never on a command-line or in a
 file: other users can read the arguments of a process, and each report is public.
+
+A job can read all of these variables, also the job of a pull request from a fork. So the
+workflows of a fork run only after a person approves them: read the diff first.
 
 `task ci:sync-shadow-host` syncs the SUT's `.local_install`, `script/`, `tests/`
 and `versions.env` to the shadow host, at the same path, and then runs
@@ -93,8 +96,7 @@ to 5 s for the rule.
 
 The account also needs an unlimited `memlock`, write access to `/dev/hugepages`, and
 `MTL_LCORE_ARGUMENT` with CPUs that the kernel isolates with both `isolcpus=` and
-`nohz_full=`. CI does not check this.
-Without the variable, the host has no isolated CPUs, and the job runs.
+`nohz_full=`. CI checks only that the variable is set.
 
 A job loads no module, mounts nothing, and stops no service. A test fails when a
 port does not answer.
@@ -251,10 +253,6 @@ legs. The card has no third port to sniff with, so the leg sets `no_capture` and
 carries no EBU compliance verdict, and it is `continue-on-error` while the
 platform is being brought up.
 
-The label was served by nothing until `mtl-runner-12` came online on 2026-08-21,
-so the leg was queued-and-cancelled on every run before that and looked like a
-failure.
-
 Turning capture on for this leg takes more than dropping `no_capture`, and the
 failure mode if you only drop it is total: `gen_config.py` derives the sniff
 device from the *second* `--pci_device` entry, a single-port card has only one, so
@@ -311,8 +309,7 @@ and that a capture starts on the second port of `MTL_TEST_PORTS`, and that the i
 `EBU_IP` returns a token for `EBU_USER`. Like every other CI-facing check it installs
 nothing and fails with one line that names what is missing.
 
-EBU LIST is a Docker Compose stack. On the fleet, the watchdog writes and starts
-the stack on a host with `EBU_LIST_ROLE=server`. The stack publishes port 80
+EBU LIST is a Docker Compose stack, which the host owner starts. It publishes port 80
 through an nginx proxy, so a host running its own analyser sets
 `EBU_IP=127.0.0.1`.
 
@@ -322,8 +319,8 @@ either, and the API endpoint is `POST /user/register`, not the `/auth/register`
 that its sibling `/auth/login` suggests:
 
 ```bash
-curl --noproxy '*' -X POST -H 'Content-Type: application/json' \
-  -d '{"username": "gta", "password": "..."}' http://127.0.0.1/user/register
+jq -n '{username: env.EBU_USER, password: env.EBU_PASSWORD}' |
+  curl --noproxy '*' -H 'Content-Type: application/json' --data @- http://127.0.0.1/user/register
 ```
 
 Use `--noproxy` (or `no_proxy`) for anything aimed at the analyser: a lab host
@@ -340,12 +337,9 @@ passes it to `phc2sys -O`, instead of imposing an offset of its own. What
 matters is that sender and capture agree, not what the offset is: a host that
 reports 0 puts both on UTC.
 
-Do not set the kernel offset from a job. It is host-wide state, and the fleet
-watchdog cron re-asserts its own expected value every ten minutes; a job that
-disagrees loses the race mid-run, and every `CLOCK_TAI` reader on the host --
-including a session that is streaming -- sees the media clock jump by the
-leap-second offset. Change the watchdog's expected value if the fleet needs a
-different one.
+Do not set the kernel offset from a job. It is host-wide state that the host
+owner sets. After a change, every `CLOCK_TAI` reader on the host, including a session
+that is streaming, sees the media clock jump by the leap-second offset.
 
 A PF probed ahead of its shared-clock owner comes up without hardware RX
 timestamps or a PHC, until it is bound to `ice` again. The
