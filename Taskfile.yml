@@ -24,7 +24,7 @@ tasks:
     silent: true
 
   cleanup:
-    desc: Kill stale test processes, put the PFs on their kernel driver, remove the VFs, CORE reset an ice card with a left rate limit or a bad PTM time, remove the RAM disks of a killed run and undo perf-compare's units and L3 partitions on this host
+    desc: Kill stale test processes, put the ports of MTL_TEST_PORTS (none when it is not set) on their kernel driver, remove their VFs, CORE reset an ice card with a left rate limit or a bad PTM time, remove the RAM disks of a killed run and undo perf-compare's units and L3 partitions on this host
     cmds:
       - killall -SIGKILL gtest.sh KahawaiTest ffmpeg gst-launch-1.0 RxTxApp RxTxApp_main || true
       - killall -SIGINT pytest MtlManager phc2sys ptp4l netsniff-ng || true

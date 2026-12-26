@@ -111,7 +111,7 @@ another layer.
 | [Environment of the account](../../doc/development/ci_runner_setup.md#the-environment-of-the-account) | Host | watchdog |
 | TAI offset, PTP, EBU LIST server | Host | watchdog |
 | DSA or CBDMA enabled | Host | BIOS |
-| Stop the processes, bind the PFs on `vfio-pci` to their kernel driver, remove the VFs, CORE reset an ice card with a left rate limit or a bad PTM time, and release the CPUs that an earlier job left | Test cycle | `task cleanup` |
+| Stop the processes, bind the ports of `MTL_TEST_PORTS` to their kernel driver, remove their VFs, CORE reset an ice card with a left rate limit or a bad PTM time, and release the CPUs that an earlier job left | Test cycle | `task cleanup` |
 | perf-compare's `mtl-perf-*` units, its L3 CAT groups and the default group's saved schemata, its build trees beside the workspace; the resctrl mount it makes stays | Test | the case's teardown, `ci:perf-compare -- clean` on both hosts; after a killed run, `task cleanup` sweeps this host's units and groups, and the next perf-compare, as its case starts, the companion's |
 | Restore and check the DPDK, MTL, plugin and ICE builds of this commit | Test cycle | `validate-host` |
 | Out-of-tree ICE driver of `versions.env`, loaded at boot | Host | watchdog, `mtl_install.sh`; `ci:activate-ice` only checks it |

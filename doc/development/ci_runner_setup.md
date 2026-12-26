@@ -40,11 +40,11 @@ and the account does not set, and the job stops. It checks no value. It also mas
 
 | Variable | Value | Needed for |
 | --- | --- | --- |
+| `MTL_TEST_PORTS` | `0000:38:00.0,0000:38:00.1`: the PCI addresses of the ports of the account. The first two are the two ports of the card under test | each job. `gtest.sh` and `task cleanup` change no other port |
 | `MTL_TEST_IP_RANGE` | `192.168.11.0/25`: 128 addresses that no other account uses | the sender, the receiver and each unicast destination |
 | `MTL_TEST_MCAST_RANGE` | `239.1.11.0/25`: 128 multicast groups that no other account uses. Their low 23 bits must also be unique, because the multicast MAC holds only these | each multicast destination |
 | `MTL_LCORE_ARGUMENT` | a CPU list | a host with isolated CPUs |
 | `EBU_IP`, `EBU_USER`, `EBU_PASSWORD` | the address, the account and the password of the [analyser](#the-ebu-list-compliance-analyser) | a job that captures |
-| `PERF_PCI_DEVICE` | the first port of the card, or its `vendor:device` | `performance.yml`, `perf-compare.yml` |
 | `SUT_IP`, `SHADOW_IP`, `SHADOW_USER` | the address of this host, and the address and the account of the other one | a job on a pair of hosts |
 
 The password goes on the standard input of a command, never on a command-line or in a
@@ -82,7 +82,7 @@ to 5 s for the rule.
 
 | Write access to | For |
 | --- | --- |
-| `sriov_numvfs`, `sriov_drivers_autoprobe` and `driver_override` of each test PF | to create and remove VFs, to bind the PF. CI resets only a card whose `sriov_numvfs` the account can write, so two accounts can share a host with one card each |
+| `sriov_numvfs`, `sriov_drivers_autoprobe` and `driver_override` of each test PF | to create and remove VFs, to bind the PF. CI resets only a card of `MTL_TEST_PORTS`, so two accounts can share a host with one card each |
 | `driver_override`, `reset` and `rss_lut_vf_attr` (out-of-tree `ice` only) of each VF of these PFs | to bind the VF, to reset it after a crash, to give it more than 16 queue pairs |
 | `driver_override` of each DMA device of the account | `script/mtl_dma_setup.sh` |
 | `bind` and `unbind` of the drivers `vfio-pci`, `ice`, `iavf`, `igc`, `ioatdma` and `idxd` in `/sys/bus/pci/drivers`, and `/sys/bus/pci/drivers_probe` | each driver change. `driver/unbind` of a device is the `unbind` of its driver |
@@ -203,8 +203,8 @@ to a different port.
 #### The ST 2022-7 leg needs both ports cabled too
 
 The performance rig carries no NIC label, so `performance.yml` resolves its card
-from `PERF_PCI_DEVICE` (`task ci:pytest-setup -- pci-env`) rather
-than from a label. One entry there is enough: the step asks `lspci` how many
+from the first port of `MTL_TEST_PORTS` (`task ci:pytest-setup -- pci-env`) rather
+than from a label. One port is enough: the step asks `lspci` how many
 ports the named card has and declares two of them, because a redundant session
 needs a second interface to put its second leg on and `gen_config.py` numbers
 `interface_index` within a `vendor:device` group. Two is also the ceiling — index

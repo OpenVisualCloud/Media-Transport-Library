@@ -151,7 +151,7 @@ pci)
 	;;
 pci-env)
 	# A separate assignment so set -e stops on a card the host does not have.
-	pci_device=$(perf_card_ports "${PERF_PCI_DEVICE:?PERF_PCI_DEVICE is required}" "${PERF_PORTS:-2}")
+	pci_device=$(perf_card_ports "${MTL_TEST_PORTS%%,*}" "${PERF_PORTS:-2}")
 	printf 'PCI_DEVICE=%s\n' "${pci_device}" >>"${GITHUB_ENV:?GITHUB_ENV is required}"
 	;;
 config-single)

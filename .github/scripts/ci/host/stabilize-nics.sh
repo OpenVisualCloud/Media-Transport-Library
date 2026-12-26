@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright 2026 Intel Corporation
 #
-# Makes the NICs stable again after a test (task cleanup):
-# 1. each Ethernet PF on vfio-pci goes back to its kernel driver, link up;
-# 2. each ice PF loses its VFs (each job makes its own);
+# Makes the ports of MTL_TEST_PORTS stable again after a test (task cleanup):
+# 1. a port on vfio-pci goes back to its kernel driver, link up;
+# 2. each port loses its VFs (each job makes its own);
 # 3. an ice card with a TX rate limit left in its scheduler, or with a PTM
 #    cross timestamp more than 10 us off (SDBQ-4509), gets a CORE reset.
-# Exit 1 when a card stays bad. The card of the default route is not reset. A
-# port that the account cannot change is the card of another account: no step
-# touches it. doc/development/ci_runner_setup.md lists the permissions.
+# Exit 1 when a card stays bad. The card of the default route is not reset.
+# Without MTL_TEST_PORTS it touches no port.
+# doc/development/ci_runner_setup.md lists the permissions.
 
 set -uo pipefail
 
@@ -38,14 +38,13 @@ print(sorted(diffs)[2])
 '
 rc=0
 
-# needs permission: write to sriov_numvfs of the PF
-# Tested only: a read of sriov_numvfs can hang on a PF that a VF reset locked. A
-# port without SR-IOV has driver_override.
-own_port() {
-	local file="$1/sriov_numvfs"
-	[ -e "${file}" ] || file="$1/driver_override"
-	[ -w "${file}" ]
-}
+IFS=, read -ra ports <<<"${MTL_TEST_PORTS:-}"
+if [ "${#ports[@]}" -eq 0 ]; then
+	echo "MTL_TEST_PORTS is not set: no port is touched"
+	exit 0
+fi
+
+driver() { basename "$(readlink "/sys/bus/pci/devices/$1/driver")"; }
 
 # Prints the number of scheduler nodes of ice PF $1 with a CIR, EIR or SRL profile
 # other than the default 0. Fails when the driver prints no tree.
@@ -67,37 +66,34 @@ rate_limits() {
 		END { print limits + 0; exit !nodes }'
 }
 
-for dev in /sys/bus/pci/drivers/vfio-pci/0000:*; do
-	[ -e "${dev}/class" ] || continue
-	[ ! -e "${dev}/physfn" ] || continue            # a VF stays on vfio-pci
-	[[ $(<"${dev}/class") == 0x0200* ]] || continue # not a DMA device
-	own_port "${dev}" || continue
-	bdf=$(basename "${dev}")
-	echo "Binding ${bdf} to its kernel driver again"
-	# needs permission: write to vfio-pci/unbind, driver_override and drivers_probe
-	echo "${bdf}" >/sys/bus/pci/drivers/vfio-pci/unbind
-	echo >"/sys/bus/pci/devices/${bdf}/driver_override"
-	echo "${bdf}" >/sys/bus/pci/drivers_probe
-	for _ in {1..10}; do
-		[ ! -d "/sys/bus/pci/devices/${bdf}/net" ] || break
-		sleep 1
-	done
-	if [ ! -d "/sys/bus/pci/devices/${bdf}/net" ]; then
+for bdf in "${ports[@]}"; do
+	dev=/sys/bus/pci/devices/${bdf}
+	if [ "$(driver "${bdf}")" = vfio-pci ]; then
+		echo "Binding ${bdf} to its kernel driver again"
+		# needs permission: write to vfio-pci/unbind, driver_override and drivers_probe
+		echo "${bdf}" >/sys/bus/pci/drivers/vfio-pci/unbind
+		echo >"${dev}/driver_override"
+		echo "${bdf}" >/sys/bus/pci/drivers_probe
+		for _ in {1..10}; do
+			[ ! -d "${dev}/net" ] || break
+			sleep 1
+		done
+		for net in "${dev}"/net/*; do
+			[ -e "${net}" ] || continue
+			# needs permission: CAP_NET_ADMIN
+			ip link set "$(basename "${net}")" up || rc=1
+		done
+	fi
+	if [ ! -d "${dev}/net" ]; then
 		echo "Error: ${bdf} has no network interface on a kernel driver" >&2
 		rc=1
-		continue
 	fi
-	for net in "/sys/bus/pci/devices/${bdf}"/net/*; do
-		# needs permission: CAP_NET_ADMIN
-		ip link set "$(basename "${net}")" up || rc=1
-	done
-done
-
-for dev in /sys/bus/pci/drivers/ice/0000:*; do
-	[ -e "${dev}/virtfn0" ] || continue
-	own_port "${dev}" || continue
-	echo "Removing the VFs of $(basename "${dev}")"
-	echo 0 >"${dev}/sriov_numvfs" || rc=1
+	# Do not read sriov_numvfs: a read can hang on a PF that a VF reset locked.
+	if [ -e "${dev}/virtfn0" ]; then
+		echo "Removing the VFs of ${bdf}"
+		# needs permission: write to sriov_numvfs of the PF
+		echo 0 >"${dev}/sriov_numvfs" || rc=1
+	fi
 done
 
 # Pass 1 resets each bad card, pass 2 checks the reset cards again.
@@ -107,13 +103,10 @@ for pass in 1 2; do
 		[ "${#reset[@]}" -gt 0 ] || break
 		sleep 10 # the ice service task does the reset
 	fi
-	for dev in /sys/bus/pci/drivers/ice/0000:*; do
+	for bdf in "${ports[@]}"; do
+		dev=/sys/bus/pci/devices/${bdf}
+		[ "$(driver "${bdf}")" = ice ] || continue
 		[ -d "${dev}/net" ] || continue
-		bdf=$(basename "${dev}")
-		if ! own_port "${dev}"; then
-			[ "${pass}" = 2 ] || echo "${bdf}: not checked, $(id -un) cannot change it"
-			continue
-		fi
 		card=${bdf%.*}
 		[ "${pass}" = 1 ] || [ -n "${reset[${card}]:-}" ] || continue
 		nets=("${dev}"/net/*)
