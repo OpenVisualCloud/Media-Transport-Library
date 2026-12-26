@@ -443,7 +443,7 @@ Before the run, the `pytest-setup` action prepares the virtual environment, chec
 | Workflow and job | Starts | Runs on | pytest selection |
 | --- | --- | --- | --- |
 | `cicd-pr-check.yml`, `run-smoke-tests` | A PR that matches the `smoke_tests` filter of `.github/path_filters.yml` (for example `tests/acceptance/**`), and a manual run. Only in the upstream repository | `e810`, `e830`, `e835`: blocks the PR, 90 min. `i225`: does not block (`continue-on-error`), 45 min | `./tests -m smoke -x`. On `i225`: `./tests -m low_bandwidth`, 60 s of traffic for each case |
-| `nightly.yml`, `run-pytest` | A `workflow_dispatch` for `main`, and a manual run | `e810`, `e830`, `e835`, 720 min | `./tests/single/<dir> -m nightly` for `cross_app`, `st40p`, `gstreamer`, `kernel_socket`, `rss_mode`, `rx_timing`, `st20p`, `st22p`, `st30p`, `xdp` |
+| `nightly.yml`, `run-pytest` | A `workflow_dispatch` for `main`, and a manual run | `e810`, `e830`, `e835`, 720 min | `./tests/single/<dir> -m nightly` for `cross_app`, `st40p`, `gstreamer`, `kernel_socket`, `rss_mode`, `rx_timing`, `st20p`, `st22p`, `st30p`, `xdp`. `kernel_socket` runs on `e810` only |
 | `performance.yml` | Each day at 22:00 UTC, and by hand | `[self-hosted, perf, sut]` | `./tests/dual/performance -k "1080p and 59fps"` by default, with `-m`, `--num_sessions`, `--sch_quota` and `--sut_app_args` from the inputs. The scheduled run, or a run that asks for it, adds `--perf_compliance` |
 | `perf-compare.yml` | By hand | The pair of performance hosts | `./tests/dual/performance/test_perf_compare.py` with the `--perf_compare_*` options |
 | `custom-pytest.yml` | By hand | `e810`, `e830`, `e825` or `e835` | `./<dir>` with `-m <marker>` and `-k <filter>` from the inputs |

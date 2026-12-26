@@ -195,6 +195,10 @@ jobs:
           {"dir": "st20p", "shard": 3, "shards": 4},
           {"dir": "st20p", "shard": 4, "shards": 4},
           {"dir": "st22p"}, {"dir": "st30p"}, {"dir": "xdp"}]') }}
+        # kernel_socket: all but one of its cases use kernel:lo, and that one needs any card.
+        exclude:
+          - {nic: e830, suite: {dir: kernel_socket}}
+          - {nic: e835, suite: {dir: kernel_socket}}
       fail-fast: false
     runs-on: ${{ matrix.nic }}
     timeout-minutes: 720
