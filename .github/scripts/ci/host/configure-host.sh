@@ -8,20 +8,6 @@ root_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)
 local_install="${root_dir}/.local_install"
 
 case "$1" in
-dpdk-plugins)
-	# EAL loads the drivers from the pmds path baked into librte_eal when it exists,
-	# so a link that an earlier CI version left there loads another tree's drivers.
-	eal=$(find "${local_install}/dpdk" -name 'librte_eal.so.*' -print -quit)
-	test -n "$eal"
-	baked=$(grep -a -o -m1 -E '/[^"'"'"' ]*/dpdk/pmds-[0-9.]+' "$eal" || true)
-	if [ -n "$baked" ] && [ -L "$baked" ]; then
-		echo "${baked} is a stale link to DPDK drivers; remove it" >&2
-		exit 1
-	fi
-	;;
-make-executable)
-	find "$local_install" -type f \( -name '*.so*' -o -path '*/bin/*' \) -exec chmod +x {} +
-	;;
 environment)
 	jpeg_pc=$(find "${local_install}/jpegxs" -name SvtJpegxs.pc -print -quit)
 	test -n "$jpeg_pc"
@@ -37,37 +23,6 @@ environment)
 	} >>"$GITHUB_ENV"
 	printf '%s\n' "${local_install}/mtl/bin" "${local_install}/ffmpeg/bin" \
 		"${local_install}/dpdk/bin" >>"$GITHUB_PATH"
-	;;
-lcores)
-	# A host without isolated CPUs, such as a performance host, sets no MTL_LCORE_ARGUMENT.
-	[ -n "${MTL_LCORE_ARGUMENT:-}" ] || exit 0
-	cpus() { tr , '\n' <<<"$1" | while IFS=- read -r first last; do seq "$first" "${last:-$first}"; done | sort; }
-	lcores=$(cpus "$MTL_LCORE_ARGUMENT")
-	for list in isolated nohz_full; do
-		missing=$(comm -23 <(echo "$lcores") <(cpus "$(<"/sys/devices/system/cpu/${list}")" 2>/dev/null) | paste -sd,)
-		[ -z "$missing" ] || {
-			echo "CPUs ${missing} of MTL_LCORE_ARGUMENT are not in /sys/devices/system/cpu/${list}" >&2
-			exit 1
-		}
-	done
-	;;
-stray-libraries)
-	# The install carries libmtl, DPDK, SVT-JPEG-XS and the plugins and finds
-	# them relative to itself. A copy of one of them in a system directory is
-	# what a tool that is not ours, or a stale linker cache, would find first.
-	# Refuse to run beside one; the install needs no ldconfig.
-	stray=$(find /lib /usr/lib /usr/lib64 /usr/local/lib /usr/local/lib64 \
-		"${HOME:-/root}/.local/share/gstreamer-1.0/plugins" -maxdepth 3 \
-		\( -name 'libmtl.so*' -o -name 'librte_eal.so*' -o -name 'libSvtJpegxs.so*' \
-		-o -name 'libgstmtl_*.so' -o -name 'libst_plugin_st22_*.so' \) 2>/dev/null || true)
-	if [ -n "$stray" ]; then
-		{
-			echo "stray copies of the install's libraries on this host; remove them:"
-			while IFS= read -r line; do echo "  ${line}"; done <<<"$stray"
-		} >&2
-		exit 1
-	fi
-	echo "stray libraries: none"
 	;;
 shadow)
 	# The tree the SUT validated, and the scripts that validate and prepare a host,

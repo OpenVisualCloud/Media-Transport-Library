@@ -247,7 +247,7 @@ The two performance markers select no test of `tests/single/`. Select the `tests
 ### CPU isolation
 
 The `rx_timing/video/` tests, and the TSC cases of `st20p/test_pacing_way.py` with a capture, are sensitive to CPU stalls.
-Isolate CPUs with the boot parameters `isolcpus=` and `nohz_full=`, and name them in `MTL_LCORE_ARGUMENT` of the test account. The suite does not check this. CI does: `task ci:configure-host -- lcores`.
+Isolate CPUs with the boot parameters `isolcpus=` and `nohz_full=`, and name them in `MTL_LCORE_ARGUMENT` of the test account. The suite and CI do not check this.
 
 ### Output
 

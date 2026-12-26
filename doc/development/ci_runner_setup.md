@@ -93,7 +93,7 @@ to 5 s for the rule.
 
 The account also needs an unlimited `memlock`, write access to `/dev/hugepages`, and
 `MTL_LCORE_ARGUMENT` with CPUs that the kernel isolates with both `isolcpus=` and
-`nohz_full=`. The job stops when a CPU of `MTL_LCORE_ARGUMENT` is not isolated.
+`nohz_full=`. CI does not check this.
 Without the variable, the host has no isolated CPUs, and the job runs.
 
 A job loads no module, mounts nothing, and stops no service. A test fails when a
@@ -289,10 +289,7 @@ a plugin like every driver. So when the baked directory does not exist, MTL look
 for the same `dpdk/pmds-<abi>` beside the `librte_eal` it actually loaded and
 passes it to EAL with `-d` (`dev_eal_pmd_dir` in `lib/src/dev/mt_dev.c`). A tree
 restored or moved anywhere loads its own drivers, in CI jobs and in the acceptance
-tests over SSH alike. Earlier versions linked the baked path to the restored
-drivers instead. Such a leftover link keeps a runner on another tree's drivers, so
-`task ci:configure-host -- dpdk-plugins` fails the job when it finds one, and the
-host owner removes it.
+tests over SSH alike.
 
 The plugin registry has no such fallback. `build.sh` writes
 `.local_install/conf/kahawai.json` with the absolute plugin paths of the build

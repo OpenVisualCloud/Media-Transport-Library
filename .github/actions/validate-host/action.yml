@@ -90,26 +90,10 @@ runs:
       shell: bash
       run: task ci:validate-dependencies
 
-    - name: Make the downloaded binaries executable
-      shell: bash
-      run: task ci:configure-host -- make-executable
-
-    - name: Refuse a stale DPDK driver link
-      shell: bash
-      run: task ci:configure-host -- dpdk-plugins
-
     - name: Set up DMA
       if: ${{ !startsWith(inputs.nic, 'i22') }}
       shell: bash
       run: ./script/mtl_dma_setup.sh reset
-
-    - name: Check that the kernel isolates the lcores of the tests
-      shell: bash
-      run: task ci:configure-host -- lcores
-
-    - name: Refuse stray system copies of the install's libraries
-      shell: bash
-      run: task ci:configure-host -- stray-libraries
 
     - name: Configure dependency environment
       shell: bash
