@@ -213,7 +213,6 @@ Put quotes around a test ID that holds `[`, `]` or `|`. `--collect-only -q` show
 | `dual` | The dual-host suite |
 | `performance` | A capacity sweep |
 | `base_performance` | The baseline subset (1080p 59fps). pytest adds it at collection to each test ID that holds `1080p` and `59fps` |
-| `perf_compare` | Two builds side by side ([perf_compare.md](perf_compare.md)). pytest deselects it when `--perf_compare_slots` is not set |
 | `ptp` | The test uses the internal PTP of MTL. `phc2sys` is off |
 | `tx_side` | The test checks a TX-side property (pacing, packing, transport format, cadence on the wire). The compliance verdict has a meaning |
 | `rx_side` | The test checks only an RX-side property (RSS queue distribution, RX timing parser). Do not use the compliance verdict |
@@ -239,7 +238,7 @@ The two performance markers select no test of `tests/single/`.
 | `--num_sessions N`, `--sch_quota N` | Performance sweeps: a fixed session count in place of the search, and the session quota of a scheduler |
 | `--sut_app_args='ARGS'` | Performance sweeps: extra RxTxApp arguments for the measured application |
 | `--perf_compliance` | Performance sweeps: after each sweep without redundancy, EBU LIST judges the streams that TX sends at the maximum. In an RX sweep, that TX is the companion. Needs `ebu_server` |
-| `--perf_compare_*` | perf-compare: [perf_compare.md](perf_compare.md) |
+| `--compare_builds`, `--compare_names`, `--compare_rounds` | The performance cases compare two builds: [perf_compare.md](perf_compare.md) |
 
 `conftest.py` registers `--time`, `--media`, `--build` and `--nic`, but no code reads them. The runtime comes from `test_time` in `test_config.yaml` (default 30). Set the paths in `test_config.yaml` and the ports in `topology_config.yaml`.
 

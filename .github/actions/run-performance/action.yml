@@ -41,6 +41,12 @@ inputs:
     description: Have EBU LIST judge the streams at the maximum of each non-redundant sweep.
     required: false
     default: 'true'
+  baseline:
+    description: >-
+      A branch, a tag or a SHA. When set, compare the build of this commit with the
+      build of the baseline at a fixed load, in place of the sweeps.
+    required: false
+    default: ''
 
 runs:
   using: composite
@@ -71,6 +77,14 @@ runs:
       env:
         MEDIA_ASSET_SET: perf
       run: task ci:media-assets -- verify
+
+    - name: 'preparation: Build the two versions to compare'
+      if: inputs.baseline != ''
+      shell: bash
+      env:
+        BASELINE: ${{ inputs.baseline }}
+        MTL_BRANCH: ${{ inputs.branch }}
+      run: task ci:build-baseline
 
     - name: 'execution: Run the performance tests'
       shell: bash

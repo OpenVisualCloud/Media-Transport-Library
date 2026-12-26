@@ -17,7 +17,15 @@ custom)
 	[[ -n ${PYTEST_FILTER:-} ]] && args+=(-k "$PYTEST_FILTER")
 	;;
 performance)
-	args=(./tests/dual/performance -k "${PYTEST_FILTER:-1080p and 59fps}")
+	filter=${PYTEST_FILTER:-1080p and 59fps}
+	if [[ -n ${COMPARE_BUILDS:-} ]]; then
+		# A fixed load on one core, so that no other core hides a slower build.
+		filter="(${filter}) and single_core and not redundant"
+		COMPLIANCE=false
+	fi
+	args=(./tests/dual/performance -k "$filter")
+	[[ -z ${COMPARE_BUILDS:-} ]] ||
+		args+=("--compare_builds=$COMPARE_BUILDS" "--compare_names=${COMPARE_NAMES:?}")
 	[[ -n ${PYTEST_MARKER:-} ]] && args+=(-m "$PYTEST_MARKER")
 	[[ -n ${NUM_SESSIONS:-} ]] && args+=(--num_sessions "$NUM_SESSIONS")
 	[[ -n ${SCH_QUOTA:-} ]] && args+=(--sch_quota "$SCH_QUOTA")
@@ -25,22 +33,6 @@ performance)
 	# read as an option of its own.
 	[[ -n ${SUT_APP_ARGS:-} ]] && args+=("--sut_app_args=$SUT_APP_ARGS")
 	[[ ${COMPLIANCE:-} != true ]] || args+=(--perf_compliance)
-	;;
-perf-compare)
-	video=${VIDEO:-1080p59}
-	args=(./tests/dual/performance/test_perf_compare.py -k "${video%p*}p and ${video##*p}fps"
-		--perf_compare_slots="${PERF_COMPARE_SLOTS:?PERF_COMPARE_SLOTS is required}"
-		--perf_compare_labels="${PERF_COMPARE_LABELS:?PERF_COMPARE_LABELS is required}"
-		--perf_compare_args_a="${ARGS_A:-}" --perf_compare_args_b="${ARGS_B:-}"
-		--perf_compare_dma="${DMA:-none}" --perf_compare_nics="${NICS:-single}"
-		--perf_compare_pixel_format="${PIXEL_FORMAT:-none}"
-		--perf_compare_codec="${CODEC:-none}")
-	[[ -n ${SESSIONS:-} ]] && args+=(--perf_compare_sessions "$SESSIONS")
-	[[ -n ${ROUNDS:-} ]] && args+=(--perf_compare_rounds "$ROUNDS")
-	# booleans: "true" or "false", or empty in a run without inputs
-	[[ ${SINGLE_CORE_RX:-} == true ]] && args+=(--perf_compare_single_core_rx)
-	[[ ${SINGLE_CORE_TX:-} == true ]] && args+=(--perf_compare_single_core_tx)
-	[[ ${COMPLIANCE:-} == true ]] && args+=(--perf_compare_compliance)
 	;;
 nightly)
 	args=("./tests/single/${TEST_PATH:?TEST_PATH is required}" -m nightly)
@@ -55,7 +47,7 @@ smoke | smoke-low-bandwidth)
 	if [[ $1 == smoke ]]; then args+=(-m smoke -x); else args+=(-m low_bandwidth); fi
 	;;
 *)
-	echo "Usage: $0 {custom|performance|perf-compare|nightly|smoke|smoke-low-bandwidth}" >&2
+	echo "Usage: $0 {custom|performance|nightly|smoke|smoke-low-bandwidth}" >&2
 	exit 2
 	;;
 esac

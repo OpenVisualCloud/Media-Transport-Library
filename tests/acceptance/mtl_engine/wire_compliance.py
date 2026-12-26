@@ -212,7 +212,6 @@ def list_report(
     ebu: EbuServer,
     pcap: str,
     sdp: str | None = None,
-    sudo: str = "",
 ) -> tuple[dict | None, str, str]:
     """Upload *pcap* of *host* to EBU LIST *ebu*.  Returns LIST's report of it, or
     None and why, and the capture's id on LIST, or "".  With *sdp*, LIST analyses it
@@ -231,7 +230,7 @@ def list_report(
         return None, why, ""
     res = execute_with_password(
         host.connection,
-        f"{sudo}timeout 300 python3 {mtl_path}/tests/acceptance/compliance/"
+        f"timeout 300 python3 {mtl_path}/tests/acceptance/compliance/"
         f"upload_pcap.py --ip {ebu.ip} --user {ebu.user} "
         f"--pcap {pcap}",
         shell=True,
@@ -271,7 +270,7 @@ def tai_utc(host) -> int:
 class WireCapture:
     """The captures of a sender's multicast groups on *pf* of *host*, which sends
     nothing, run on *cpus*, away from the sender's, in *run_dir*.  They need
-    CAP_NET_ADMIN, CAP_NET_RAW and the PF's /dev/ptp, or *sudo* "sudo -n "."""
+    CAP_NET_ADMIN, CAP_NET_RAW and the PF's /dev/ptp."""
 
     def __init__(
         self,
@@ -280,9 +279,7 @@ class WireCapture:
         run_dir: str,
         cpus: str | None,
         label: str,
-        sudo: str = "",
     ):
-        self.sudo = sudo
         self.host, self.pf, self.run_dir, self.label = host, pf, run_dir, label
         self.pin = f"taskset -c {cpus} " if cpus else ""
         self.pcaps: dict[str, tuple[list[str], str]] = {}  # group → (streams, why)
@@ -296,7 +293,7 @@ class WireCapture:
         self.held_from = None  # the first phc2sys sample that must be locked
 
     def _sh(self, script: str, check: bool = True) -> str:
-        return sh(self.host, script, check, self.sudo)
+        return sh(self.host, script, check)
 
     def _samples(self) -> list[tuple[int, int]]:
         log = self._sh(f"cat {self.run_dir}/phc2sys.log", check=False)
@@ -469,7 +466,6 @@ class WireCapture:
                             ebu,
                             pcap,
                             self.sdps.get(address),
-                            self.sudo,
                         )
                         if why.startswith(("the upload failed", "the login to LIST")):
                             down = why

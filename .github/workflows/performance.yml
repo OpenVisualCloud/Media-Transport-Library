@@ -42,6 +42,10 @@ on:
         required: false
         type: boolean
         default: true
+      baseline:
+        description: 'Compare with this branch, tag or SHA, e.g. main: single-core cases with a fixed session count (24, or num_sessions), both builds in turn'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -145,3 +149,4 @@ jobs:
           sut_app_args: ${{ inputs.sut_app_args }}
           test_time: ${{ inputs.test_time }}
           compliance: ${{ inputs.compliance }}
+          baseline: ${{ inputs.baseline }}

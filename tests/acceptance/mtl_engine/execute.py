@@ -326,10 +326,10 @@ def read_remote_log(host, log_path: str) -> list:
         return []
 
 
-def sh(host, script: str, check: bool = True, sudo: str = "") -> str:
-    """Run *script* on *host* and return its output, as root with *sudo* "sudo -n "."""
+def sh(host, script: str, check: bool = True) -> str:
+    """Run *script* on *host* and return its output."""
     res = host.connection.execute_command(
-        f"{sudo}bash -c {shlex.quote(script)}",
+        f"bash -c {shlex.quote(script)}",
         shell=True,
         stderr_to_stdout=True,
         expected_return_codes=None,

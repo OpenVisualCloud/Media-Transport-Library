@@ -32,8 +32,7 @@ from mtl_engine.execute import (
 )
 from mtl_engine.integrity import calculate_yuv_frame_size
 from mtl_engine.media_files import pformat_to_exact_fps, yuv_files_422rfc10
-from mtl_engine.perf_compare.host import Layout
-from mtl_engine.perf_compare.load import Load
+from mtl_engine.perf_compare import Comparison
 from mtl_engine.performance_monitoring import (
     FPS_MIN_STEADY_SAMPLES,
     HUGEPAGE_FALLBACK_MARKER,
@@ -132,6 +131,10 @@ SCH_SESSION_QUOTA_PHASE1_MC = 12
 
 # The companion only has to keep up.
 COMPANION_SCH_QUOTA = 16
+
+# The load of a comparison of two builds: one core carries it in each direction, so a
+# slower build still keeps its rate and shows the time that it needs.
+COMPARE_SESSIONS = 24
 
 # The most sessions a sweep tries, on a link that carries more.
 MAX_SESSIONS = 64
@@ -292,6 +295,25 @@ def _quota_for_sessions(per_sch: int, media_config: dict, fps: int, ports: int) 
     return -(-per_sch * charge // _quota_mbs(1920, 1080, 59))
 
 
+def _link_speeds(host, pfs: list[str]) -> list[int]:
+    """The speed in Mb/s of each PF of *pfs*, 0 without a link, once it has a carrier
+    or 20 s on."""
+    out = sh(
+        host,
+        f"for pf in {' '.join(pfs)}; do i=$(ls /sys/bus/pci/devices/$pf/net); "
+        'for n in $(seq 20); do [ "$(cat /sys/class/net/$i/carrier)" = 1 ] && break; '
+        'sleep 1; done; echo "$(cat /sys/class/net/$i/speed)"; done 2>/dev/null',
+        check=False,
+    ).splitlines()
+    return [int(s) if s.isdigit() else 0 for s in out + [""] * (len(pfs) - len(out))]
+
+
+def _stream_bps(width: int, height: int, fps: float) -> float:
+    """The wire rate of a 4:2:2 10-bit stream: 20 bits a pixel, paced over 1125 of 1080
+    lines, in packets of 1320 bytes of pixels that take 1406 on the wire."""
+    return width * height * 20 * fps * 1125 / 1080 * 1406 / 1320
+
+
 def _link_sessions(hosts, redundant: bool, media_config: dict, fps: int) -> int:
     """The sessions that fill the slowest link of *hosts*, at most MAX_SESSIONS, or
     MAX_SESSIONS when a link gives no speed."""
@@ -299,14 +321,14 @@ def _link_sessions(hosts, redundant: bool, media_config: dict, fps: int) -> int:
     mbps = min(
         speed
         for host in hosts
-        for speed in Layout.speeds(
+        for speed in _link_speeds(
             host, [nic.pci_address.lspci for nic in host.network_interfaces[:ports]]
         )
     )
     if not mbps:
         logger.warning(f"No link speed: the sweep starts at {MAX_SESSIONS} sessions")
         return MAX_SESSIONS
-    bps = Load.stream_bps(
+    bps = _stream_bps(
         media_config["width"],
         media_config["height"],
         float(Fraction(pformat_to_exact_fps(fps))),
@@ -959,6 +981,7 @@ def _run_session_sweep(
     sch_quota: int | None = None,
     sut_app_args: str | None = None,
     compliance: EbuServer | None = None,
+    comparison: Comparison | None = None,
 ) -> None:
     """Find the most sessions that pass: those that fill the link, or else by a
     binary search below them.
@@ -976,6 +999,9 @@ def _run_session_sweep(
     With *compliance*, test_config's ebu_server, a non-redundant sweep also has EBU
     LIST judge each stream that its TX sends at the maximum, after its result
     (_compliance_pass).  In an RX sweep that TX is the companion.
+
+    With *comparison*, run its two builds in turn with *num_sessions*, or
+    COMPARE_SESSIONS, in place of the search.
     """
     media_config, media_file_path = media_file
     resolution = f"{media_config['height']}p"
@@ -1254,6 +1280,25 @@ def _run_session_sweep(
     if phase1_quota is None and not single_core:
         phase1_quota = SCH_SESSION_QUOTA_PHASE1_MC
 
+    if comparison:
+        sessions = num_sessions or COMPARE_SESSIONS
+        iter_kwargs["runner"] = comparison.runner
+        # MTL then also prints the time of each tasklet
+        iter_kwargs["sut_app_args"] = f"--tasklet_time {sut_app_args or ''}".strip()
+        problem = comparison.execute(
+            tx_host if is_tx else rx_host,
+            build_tx if is_tx else build_rx,
+            f"{mode_tag}{direction.upper()} {core_tag}{dma_tag}: {sessions} x "
+            f"{resolution} at {fps} fps",
+            direction,
+            float(Fraction(pformat_to_exact_fps(fps))),
+            sessions,
+            lambda phase: _run_one(sessions, phase, phase1_quota),
+        )
+        if problem:
+            pytest.fail(f"No comparison: {problem}")
+        return
+
     if fixed_mode:
         passed = _run_with_network_retry(
             num_sessions, phase="FIXED", quota_override=phase1_quota
@@ -1474,6 +1519,7 @@ _dma_or_not = pytest.mark.parametrize("use_dma", [False, True], ids=["no_dma", "
 
 @pytest.fixture
 def sweep(
+    request,
     hosts,
     mtl_path,
     test_time,
@@ -1505,6 +1551,7 @@ def sweep(
         compliance=(
             EbuServer.of(test_config.get("ebu_server")) if perf_compliance else None
         ),
+        comparison=Comparison.of(request.config),
     )
 
 

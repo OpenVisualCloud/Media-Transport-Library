@@ -225,10 +225,10 @@ tasks:
     cmds:
       - bash {{.CI_SCRIPTS}}/pytest/pytest-run.sh {{.CLI_ARGS}}
 
-  ci:perf-compare:
-    desc: Run a step of perf-compare.yml (refs, build, sync, sweep or clean)
+  ci:build-baseline:
+    desc: Build the version BASELINE and this one for a performance comparison
     cmds:
-      - bash {{.CI_SCRIPTS}}/pytest/perf-compare.sh {{.CLI_ARGS}}
+      - bash {{.CI_SCRIPTS}}/pytest/build-baseline.sh
 
   ci:media-assets:
     desc: Verify the test media a suite reads (MEDIA_ASSET_SET)

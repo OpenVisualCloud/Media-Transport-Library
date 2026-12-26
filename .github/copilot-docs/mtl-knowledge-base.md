@@ -139,7 +139,7 @@ NIC receives multicast packet (flow rule steers to session's RX queue)
 
 Max schedulers: `MT_MAX_SCH_NUM = 48` (in `mt_main.h`); at most 64, one bit each in `mt_sch_mask_t` (`RTE_BUILD_BUG_ON` in `mtl_init()`)
 
-Layout-sensitive (`doc/development/perf_compare.md` §4.5, "Layout effects"):
+Layout-sensitive (`doc/development/perf_compare.md` "Read the result"):
 - `struct mtl_sch_impl` is an array in `mtl_main_impl` (`sch_mgr.sch[]`), so a size change there moves the data of other schedulers, and one of `struct mt_sch_tasklet_impl`, allocated one by one, moves the DPDK heap; either can move one scheduler's perf with no code change
 - Prove a one-scheduler perf diff with a reference build padded to the candidate's struct sizes
 
@@ -1121,7 +1121,6 @@ Probes in `lib/src/mt_usdt_provider.d`, compiled when `MTL_HAS_USDT`. Attach wit
 
 Several probes are **attach-to-enable**: zero cost until tracing tool attaches.
 
-- `doc/development/perf_compare.md` measures through `log_msg`, `tasklet_time_measure`, `sessions_time_measure` and the `st22p` probes, and through `sys:tasklet_stat` in a build that has it (no release up to v26.09; it is detected per build).
 
 ---
 

@@ -10,8 +10,7 @@ logger = logging.getLogger(__name__)
 REPORT_WAIT_S = 60
 
 # How long to wait for LIST to analyse a PCAP again with an SDP: it re-ingests every
-# stream, which a shared LIST can take minutes for (doc/development/perf_compare.md
-# §4.6).
+# stream, which a shared LIST can take minutes for.
 SDP_ANALYSIS_WAIT_S = 180
 
 # How many seconds a re-analysis gets to publish a report distinct from the one

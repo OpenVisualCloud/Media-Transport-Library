@@ -47,7 +47,7 @@ def format_cpus(cpus) -> str:
 # ── FPS Monitoring ──────────────────────────────────────────────────────
 
 
-def _walk_dumps(log_lines):
+def walk_dumps(log_lines):
     """Yield (dump, line) for each line inside a stat dump.
 
     *dump* is the timestamp of the dump's start banner.  The line's own timestamp is
@@ -71,7 +71,7 @@ def _fps_dumps(log_lines, session_pattern):
     """Parse per-session FPS stat lines → {dump: {session_id: fps}}, in log order."""
     fps_re = re.compile(session_pattern)
     dumps = {}
-    for dump, line in _walk_dumps(log_lines):
+    for dump, line in walk_dumps(log_lines):
         m = fps_re.search(line)
         if m:
             dumps.setdefault(dump, {})[int(m.group(2))] = float(m.group(3))
@@ -335,7 +335,7 @@ def _collect_in_window(log_lines, data_pattern, window):
     """
     compiled = re.compile(data_pattern)
     window = set(window)
-    for dump, line in _walk_dumps(log_lines):
+    for dump, line in walk_dumps(log_lines):
         m = compiled.search(line) if dump in window else None
         if m:
             yield m

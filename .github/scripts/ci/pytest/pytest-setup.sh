@@ -13,10 +13,10 @@ stamp="${acceptance_venv}/.mtl-requirements-sha256"
 user=$(id -un)
 key=${HOME}/.ssh/id_ed25519
 
-# Expands a BDF or vendor:device to one entry per port, capped at $2, two for
-# ST2022-7 by default; perf-compare asks for four, both ports of two cards.
+# Expands a BDF or vendor:device to one entry per port, two at most, for
+# ST2022-7.
 perf_card_ports() {
-	local declared=$1 max=${2:-2} dev=$1 ports=0 list i
+	local declared=$1 dev=$1 ports=0 list
 	if [[ ${declared} == *,* ]]; then
 		echo "${declared}"
 		return 0
@@ -30,7 +30,7 @@ perf_card_ports() {
 	fi
 	echo "Resolved perf card ${dev} (${ports} ports)" >&2
 	list=${dev}
-	for ((i = 1; i < ports && i < max; i++)); do list+=",${dev}"; done
+	((ports < 2)) || list+=",${dev}"
 	echo "${list}"
 }
 
@@ -105,7 +105,7 @@ workspace)
 	;;
 pci-env)
 	# A separate assignment so set -e stops on a card the host does not have.
-	pci_device=$(perf_card_ports "${MTL_TEST_PORTS%%,*}" "${PERF_PORTS:-2}")
+	pci_device=$(perf_card_ports "${MTL_TEST_PORTS%%,*}")
 	printf 'PCI_DEVICE=%s\n' "${pci_device}" >>"${GITHUB_ENV:?GITHUB_ENV is required}"
 	;;
 config-single)

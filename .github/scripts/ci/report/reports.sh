@@ -32,6 +32,12 @@ performance)
 		echo "::warning::No performance logs found; skipping report generation"
 		exit 0
 	fi
+	if [[ -n ${COMPARE_BUILDS:-} ]]; then
+		# A comparison finds no maximum, so it has no sweep report and no history.
+		tar -czf perf-logs.tar.gz logs/performance
+		cat logs/performance/compare.md >>"${GITHUB_STEP_SUMMARY:?GITHUB_STEP_SUMMARY is required}"
+		exit 0
+	fi
 	report_args=(--branch "${MTL_BRANCH:-}")
 	if [[ -n ${GITHUB_RUN_ID:-} ]]; then
 		report_args+=(--run-id "$GITHUB_RUN_ID"
@@ -72,16 +78,6 @@ performance)
 		echo "::warning::Performance report generation failed"
 	# upload-artifact rejects the colons in the timestamped log directory names.
 	tar -czf perf-logs.tar.gz logs/performance || echo "::warning::Packing the performance logs failed"
-	;;
-perf-compare)
-	cd tests/acceptance
-	[[ ! -d logs/performance ]] || tar -czf perf-logs.tar.gz logs/performance || echo "::warning::Packing the performance logs failed"
-	report=logs/performance/latest/perf_compare.html
-	# pytest passes a skipped case, so without the report nothing was compared.
-	[[ -f $report ]] || { echo "::error::No perf-compare report found" >&2 && exit 1; }
-	cp "$report" perf_compare.html
-	# A summary renders HTML but no style; the case writes it with the report.
-	cat "${report%.html}_summary.html" >>"${GITHUB_STEP_SUMMARY:?GITHUB_STEP_SUMMARY is required}"
 	;;
 flatten-pytest) flatten_reports "${REPORT_DIR:-python-reports}" 'nightly-test-report-*' report.html html ;;
 list-system-info) ls -lah system-info-reports || echo "No system info reports found (this is optional)" ;;
