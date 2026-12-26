@@ -61,7 +61,7 @@ sudo -E .github/scripts/gtest.sh e830 pf                              # the *_pf
 
 `gtest.sh <card> <vf|pf> [KahawaiTest options]` prepares the first two ports of `MTL_TEST_PORTS`, then runs `KahawaiTest --nic=<card>`. It does these steps:
 
-1. It asks KahawaiTest if the two ports are PFs of the card. If not, it stops (exit 2) before it changes a port.
+1. It stops (exit 2) before it changes a port when the two ports are not one card, when the account cannot write their `driver_override`, or when KahawaiTest says that they are another card.
 2. For `vf`, it makes 2 new trusted VFs on each PF (`create_tvf`, which first removes the old VFs), and passes the VFs as `A0,B0,A1,B1`.
 3. For `pf`, it removes the VFs of the PFs, binds the PFs to `vfio-pci`, and passes them with `--pf`. It refuses this (exit 3) while `vfio_pci` has `disable_idle_d3=N`: an E830 with both PFs in D3hot loses its PTM time until a reboot (SDBQ-4509).
 4. It prints `Runner: <uname -a>` and `Card <card>: PF <a> and PF <b>, ports <ports>`, and runs `KahawaiTest --nic=<card> --port_list=<ports> "$@"`.

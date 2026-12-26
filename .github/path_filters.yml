@@ -152,6 +152,7 @@ bare_metal_ci: &bare_metal_ci
   - '.github/scripts/ci/cache/**'
   - '.github/scripts/ci/host/**'
   - '.github/scripts/ci/workflow/**'
+  - .github/scripts/lib/mtl_test_ports.sh
   - Taskfile.yml
   - script/mtl_common.sh
   - script/mtl_nicctl.sh

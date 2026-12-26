@@ -14,6 +14,9 @@
 
 set -uo pipefail
 
+# shellcheck source=../../lib/mtl_test_ports.sh disable=SC1091
+. "$(dirname "${BASH_SOURCE[0]}")/../../lib/mtl_test_ports.sh"
+
 # PTM cross timestamp (PTP_SYS_OFFSET_PRECISE) minus register read (PTP_SYS_OFFSET_EXTENDED)
 # of the PHC argv[1] in ns, median of 5, or "none" without PTM: the check of the
 # acceptance conftest. A good E83x gives about 50 ns.
@@ -44,11 +47,21 @@ if [ "${#ports[@]}" -eq 0 ]; then
 	echo "MTL_TEST_PORTS is not set: no port is touched"
 	exit 0
 fi
+require_own_ports "${ports[@]}" || exit 1
 # After an oops (TAINT_DIE), a driver can hold a lock for ever, and a write to its files hangs.
 if (($(</proc/sys/kernel/tainted) & 1 << 7)); then
 	echo "Error: the kernel had an oops since boot (bit 7 of /proc/sys/kernel/tainted). Read dmesg, then reboot the host." >&2
 	exit 1
 fi
+
+# The CORE reset stops each port of card $1, not only the bad one.
+has_default_route() {
+	local net
+	for net in /sys/bus/pci/devices/"$1".*/net/*; do
+		[ -z "$(ip route show default dev "${net##*/}" 2>/dev/null)" ] || return 0
+	done
+	return 1
+}
 
 driver() { basename "$(readlink "/sys/bus/pci/devices/$1/driver")"; }
 
@@ -143,8 +156,8 @@ for pass in 1 2; do
 			rc=1
 		elif [ -n "${reset[${card}]:-}" ]; then
 			echo "${bdf} (${ifname}): ${bad}"
-		elif ip route show default | grep -q " dev ${ifname} "; then
-			echo "Error: ${bdf} (${ifname}): ${bad}. It has the default route, so no CORE reset." >&2
+		elif has_default_route "${card}"; then
+			echo "Error: ${bdf} (${ifname}): ${bad}. Its card has the default route, so no CORE reset." >&2
 			rc=1
 		else
 			echo "${bdf} (${ifname}): ${bad}. CORE reset of card ${card}"

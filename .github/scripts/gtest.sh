@@ -20,6 +20,8 @@
 set -uo pipefail
 
 mtl_folder=$(realpath "$(dirname "${BASH_SOURCE[0]}")/../..")
+# shellcheck source=lib/mtl_test_ports.sh disable=SC1091
+. "${mtl_folder}/.github/scripts/lib/mtl_test_ports.sh"
 if [ -d "${mtl_folder}/.local_install" ]; then
 	export PATH="${mtl_folder}/.local_install/dpdk/bin:${mtl_folder}/.local_install/mtl/bin:${PATH}"
 	: "${KAHAWAI_TEST_BINARY:=${mtl_folder}/.local_install/mtl/bin/KahawaiTest}"
@@ -34,9 +36,18 @@ fi
 card=$1 setup=$2
 shift 2
 [ -x "${kahawai}" ] || { echo "Error: no KahawaiTest at ${kahawai}" && exit 2; }
-IFS=, read -r a b _ <<<"${MTL_TEST_PORTS}"
+IFS=, read -r a b _ <<<"${MTL_TEST_PORTS:-}"
+[[ -n ${b} && ${a%.*} == "${b%.*}" ]] || {
+	echo "Error: the first two ports of MTL_TEST_PORTS must be two ports of one card"
+	exit 2
+}
+require_own_ports "${a}" "${b}" || exit 2
 select=("--nic=${card}")
-[ "${setup}" = vf ] || select+=(--pf)
+if [ "${setup}" = pf ]; then
+	select+=(--pf)
+	# A nightly of an older branch: there the PFs are a card of their own.
+	grep -q -e '--pf ' <<<"$("${kahawai}" --help)" || select=("--nic=${card}_pf")
+fi
 
 # mtl_nicctl.sh asks the same driver as the tests do; a wedged driver blocks it.
 nicctl() {
