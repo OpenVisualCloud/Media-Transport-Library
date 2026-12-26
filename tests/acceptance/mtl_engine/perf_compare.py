@@ -37,13 +37,15 @@ COUNTERS = f"{GROUP}/mon_data/mon_L3_*/mbm_total_bytes"
 BANDWIDTH = "CPU memory bandwidth (MB/s)"
 SAMPLES = "/tmp/mtl_compare_bandwidth"
 SAMPLE_S = 5
-# Samples the counters while the shell $$ or the app that takes its place runs, then
-# puts that shell in the group. The sampler starts first, so it is not in the group.
-COUNT_BANDWIDTH = (
-    f"(while kill -0 $$; do echo $(date '+%F %T') $(cat {COUNTERS}); "
-    f"sleep {SAMPLE_S}; done) </dev/null >{SAMPLES} 2>/dev/null & "
-    f"echo $$ > {GROUP}/tasks; "
-)
+# Runs beside the app until the shell $$, or the app that takes its place, ends. Each
+# time it samples the counters, and it moves each thread that can run on more than one
+# CPU to {cpus}: MTL before 26.09 lets the threads of the application run on the CPU of
+# a scheduler. It starts before the shell joins the group, so it is not in the group.
+WATCH = """(while kill -0 $$; do
+echo $(date '+%F %T') $(cat {counters})
+for t in $(grep -l 'Cpus_allowed_list:.*[-,]' /proc/$(pgrep -nx 'RxTxApp.*')/task/*/status); do
+t=${{t%/status}}; taskset -pc {cpus} ${{t##*/}} >&2; done
+sleep {period}; done) </dev/null >{samples} 2>/dev/null & """
 # A change below this, in percent, is no difference.
 MIN_CHANGE = 2.0
 # Student's t, 95 % two-sided, by the degrees of freedom.
@@ -75,7 +77,7 @@ def metrics(
 
 def bandwidth(samples: str, window: list[str]) -> float | None:
     """The MB/s that the group moved in the steady dumps *window*, from the lines "date
-    time bytes..." of COUNT_BANDWIDTH, or None."""
+    time bytes..." of WATCH, or None."""
     points = []
     for line in samples.splitlines():
         day, clock, *counts = line.split()
@@ -161,7 +163,7 @@ class Comparison:
     names: dict[str, str]
     rounds: int
     lines: list[str] = field(default_factory=list)  # the output of the last run
-    counts_bandwidth: bool = False
+    prefix: str = ""  # what the shell of the app runs before the app
 
     @classmethod
     def of(cls, config) -> "Comparison | None":
@@ -178,9 +180,7 @@ class Comparison:
     def runner(self, command, **kwargs):
         """execute.run() that keeps the output and counts the bandwidth, for
         metrics()."""
-        if self.counts_bandwidth:
-            command = COUNT_BANDWIDTH + command
-        result = run(command, **kwargs)
+        result = run(self.prefix + command, **kwargs)
         self.lines = (result.stdout_text or "").splitlines()
         return result
 
@@ -200,16 +200,22 @@ class Comparison:
 
     def execute(self, host, mtl_path, case, load, run_once, judge=None) -> str:
         """Call *run_once(phase)* for each run and save the result of *case* for
-        compare_report.py; *host* is the SUT. *load* has title, direction, fps and
-        sessions. *judge(build)*, if given, returns the EBU LIST verdict on the streams
-        that a build sends. Returns why there is no result, or ""."""
+        compare_report.py; *host* is the SUT. *load* has title, direction, fps,
+        sessions and app_cpus, the CPUs for the threads of the application.
+        *judge(build)*, if given, returns the EBU LIST verdict on the streams that a
+        build sends. Returns why there is no result, or ""."""
         runs = []
         compliance = {}
         notes = []
-        self.counts_bandwidth = "ok" in sh(
+        self.prefix = WATCH.format(
+            counters=COUNTERS, cpus=load["app_cpus"], period=SAMPLE_S, samples=SAMPLES
+        )
+        counts_bandwidth = "ok" in sh(
             host, f"[ -w {GROUP}/tasks ] && cat {COUNTERS} && echo ok", check=False
         )
-        if not self.counts_bandwidth:
+        if counts_bandwidth:
+            self.prefix += f"echo $$ > {GROUP}/tasks; "
+        else:
             notes.append(
                 f"No memory bandwidth: the account of the tests cannot use {GROUP} "
                 f"on {host.name} (doc/development/ci_runner_setup.md)."
@@ -222,17 +228,14 @@ class Comparison:
                     passed = run_once(f"ROUND {n + 1} BUILD {build}")
                     values = {}
                     if passed:
-                        samples = ""
-                        if self.counts_bandwidth:
-                            samples = sh(host, f"cat {SAMPLES}", check=False)
                         values = metrics(
                             self.lines,
                             load["direction"],
                             load["fps"],
                             load["sessions"],
-                            samples,
+                            sh(host, f"cat {SAMPLES}", check=False),
                         )
-                        if self.counts_bandwidth and BANDWIDTH not in values:
+                        if counts_bandwidth and BANDWIDTH not in values:
                             notes.append(
                                 f"Round {n + 1}, build {build}: the counters gave no "
                                 "memory bandwidth."

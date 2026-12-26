@@ -18,6 +18,8 @@ hosts.
    same tools and options (`task ci:build-baseline`). The other host keeps the build of
    the job for the whole run, so only the SUT changes. Both versions get the CPUs of
    `MTL_LCORE_ARGUMENT` with `--lcores`, because an older version does not read it.
+   The other threads of the application run on the CPUs of the node that are not
+   isolated.
 2. The usual cases `test_tx` and `test_rx` run on one core, with and without DMA. In
    place of the search for the maximum, each run has a fixed load: 24 sessions, or
    `num_sessions`. Use a load that both versions carry.

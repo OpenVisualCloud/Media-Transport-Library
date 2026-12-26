@@ -814,8 +814,9 @@ def _run_iteration(
         companion_app.stop_process()
 
 
-def _spare_cpus(host, port: str) -> str | None:
-    """The CPUs of *host* that are neither isolated nor on *port*'s NUMA node."""
+def _spare_cpus(host, port: str, near: bool = False) -> str | None:
+    """The CPUs of *host* that are not isolated and not on *port*'s NUMA node, or with
+    *near* those on it."""
     try:
         out = host.connection.execute_command(
             f"n=$(cat /sys/bus/pci/devices/{port}/numa_node); [ $n -ge 0 ] || n=0; "
@@ -825,7 +826,8 @@ def _spare_cpus(host, port: str) -> str | None:
         ).stdout
         online, isolated, node = (out or "").split("\n")[:3]
         spare = set(parse_cpus(online)) - set(parse_cpus(isolated))
-        return format_cpus(spare - set(parse_cpus(node))) or None
+        node = set(parse_cpus(node))
+        return format_cpus(spare & node if near else spare - node) or None
     except Exception as e:
         logger.warning(f"Host {host.name}: could not read its CPUs: {e}")
     return None
@@ -837,6 +839,7 @@ def _compliance_pass(
     quota: int | None,
     ebu: EbuServer,
     build: str = "",
+    prefix: str = "",
 ) -> dict:
     """EBU LIST's ST 2110-21 verdict on each stream that the TX sends at *sessions*:
     "text", one line, and when captures ran also "narrow" and "streams", their counts,
@@ -848,7 +851,8 @@ def _compliance_pass(
     one.  The streams go multicast, as many to a group as a capture takes.  The PF
     of the TX host's port 1, which sends nothing in a non-redundant run, captures a
     group at a time while the sessions are steady.  *quota* is that of the result's
-    run.  *build* names the build of a comparison in the captures.
+    run.  *build* names the build of a comparison in the captures, and *prefix* goes
+    before the command of the TX.
     """
     is_tx = iter_kwargs["direction"] == "tx"
     tx_host, rx_host = iter_kwargs["tx_host"], iter_kwargs["rx_host"]
@@ -895,7 +899,9 @@ def _compliance_pass(
             config = {
                 "tx_sessions": [{**e, "dip": e["ip"]} for e in config["rx_sessions"]]
             }
-        process = run(command, cwd=cwd, testcmd=testcmd, host=host, background=True)
+        process = run(
+            prefix + command, cwd=cwd, testcmd=testcmd, host=host, background=True
+        )
         try:
             why = capture.start(timeout)  # phc2sys locks while the TX starts
             if not why:
@@ -1306,13 +1312,21 @@ def _run_session_sweep(
             sut_app_args = f"--lcores {lcores} {sut_app_args or ''}".strip()
             iter_kwargs["sut_app_args"] = sut_app_args
         plain_kwargs = dict(iter_kwargs)
+        app_cpus = _spare_cpus(sut, tx_vf if is_tx else rx_vf, near=True)
+        if not app_cpus:
+            pytest.fail(f"{sut.name}: no CPU for the threads of the application")
 
         def judge(build: str) -> dict:
             if not compliance:
                 return {"text": "not judged: test_config has no ebu_server"}
             _recover(iteration_results[-1])
             return _compliance_pass(
-                plain_kwargs, sessions, phase1_quota, compliance, build
+                plain_kwargs,
+                sessions,
+                phase1_quota,
+                compliance,
+                build,
+                comparison.prefix,
             )
 
         iter_kwargs["runner"] = comparison.runner
@@ -1330,6 +1344,7 @@ def _run_session_sweep(
                 "fps": float(Fraction(pformat_to_exact_fps(fps))),
                 "sessions": sessions,
                 "test_time": test_time,
+                "app_cpus": app_cpus,
             },
             lambda phase: _run_one(sessions, phase, phase1_quota),
             # In an RX case the companion sends, and its build does not change.
