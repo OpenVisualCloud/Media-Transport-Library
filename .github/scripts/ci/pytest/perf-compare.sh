@@ -7,7 +7,7 @@
 set -euo pipefail
 
 root_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)
-# Beside the workspace: checkout-clean empties it, and the companion's runner
+# Beside the workspace: the checkout empties it, and the companion's runner
 # empties its RUNNER_TEMP whenever it starts a job.
 slots=$(dirname "$root_dir")/perf-compare
 prefix="${root_dir}/.local_install"

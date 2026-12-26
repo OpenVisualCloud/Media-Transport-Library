@@ -233,7 +233,7 @@ then always reads CAT `no`.
 Each instance joins its group before `exec`, and the group counts its memory traffic
 (MBM) and LLC occupancy (CMT). MBA is not used, because its delay would change the
 latency it protects. The case restores the default mask, saved in
-`/run/mtl-perf-compare.schemata`, at its end. After an aborted job, `task cleanup`
+`/run/mtl-perf-compare.schemata`, at its end. After an aborted job, `task ci:perf-compare -- sweep`
 restores it on the SUT, and the next perf-compare on the companion, whose case removes
 any group it left and restores the mask before it partitions again.
 
@@ -532,7 +532,7 @@ CNI thread, make the Codec row of CPU by stage. The timed window adds the
 1. `refs`, on a hosted runner, checks out without persisting credentials, installs
    Task and runs `task ci:perf-compare -- refs`, which resolves both refs and refuses
    the inputs that cannot run (§2.4).
-2. `build`, after `refs`, is `performance.yml`'s build job: `checkout-clean`, then
+2. `build`, after `refs`, is `performance.yml`'s build job: a checkout, then
    `.github/actions/build-artifacts`, which restores or builds the workflow commit's
    cached install trees and uploads them as `mtl-build`. The framework runs on it.
 3. `compare` runs on `[self-hosted, perf, sut]` for up to 180 minutes; the pair has
