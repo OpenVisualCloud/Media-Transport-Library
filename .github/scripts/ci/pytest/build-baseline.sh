@@ -22,7 +22,7 @@ move_trees() {
 
 # Commit $1 into $2. It builds at .local_install, because DPDK keeps that path.
 build() {
-	local src=${work}/src pc=${prefix}/dpdk/${lib}/pkgconfig
+	local src=${work}/src pc=${prefix}/dpdk/${lib}/pkgconfig libs
 	rm -rf "$src" && mkdir -p "$src"
 	git archive "$1" | tar -x -C "$src"
 	# The build script of this checkout, so that an older version builds the same way.
@@ -33,10 +33,11 @@ build() {
 	PKG_CONFIG_PATH=$pc meson setup "${src}/build" "$src" \
 		--prefix="${prefix}/mtl" -Dbuildtype=release
 	ninja -C "${src}/build" install
-	LD_LIBRARY_PATH=${prefix}/mtl/${lib}:${prefix}/dpdk/${lib} \
-		PKG_CONFIG_PATH=${prefix}/mtl/${lib}/pkgconfig:$pc \
+	# The tools of the account can need its own LD_LIBRARY_PATH.
+	libs=${prefix}/mtl/${lib}:${prefix}/dpdk/${lib}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+	LD_LIBRARY_PATH=$libs PKG_CONFIG_PATH=${prefix}/mtl/${lib}/pkgconfig:$pc \
 		meson setup "${src}/build-rxtxapp" "${src}/tests/tools/RxTxApp" -Dbuildtype=release
-	LD_LIBRARY_PATH=${prefix}/mtl/${lib}:${prefix}/dpdk/${lib} ninja -C "${src}/build-rxtxapp"
+	LD_LIBRARY_PATH=$libs ninja -C "${src}/build-rxtxapp"
 	install -D "${src}/build-rxtxapp/RxTxApp" "${prefix}/mtl/bin/RxTxApp"
 	move_trees "$prefix" "$2"
 	rm -rf "$src"
