@@ -50,8 +50,8 @@ and the account does not set, and the job stops. It checks no value. It also mas
 The password goes on the standard input of a command, never on a command-line or in a
 file: other users can read the arguments of a process, and each report is public.
 
-`task ci:configure-host -- shadow` syncs the SUT's `.local_install`, `script/`, `tests/`
-and its cache and host scripts to the shadow host, at the same path, and then runs
+`task ci:sync-shadow-host` syncs the SUT's `.local_install`, `script/`, `tests/`
+and `versions.env` to the shadow host, at the same path, and then runs
 the DMA setup there. `performance.yml` and `perf-compare.yml` run it,
 and `custom-pytest.yml` with `enable_shadow_host`. `SHADOW_USER` needs the permissions of
 [the account that runs the tests](#the-account-that-runs-the-tests). The VFs need no kernel module: DPDK's iavf driver is part of the

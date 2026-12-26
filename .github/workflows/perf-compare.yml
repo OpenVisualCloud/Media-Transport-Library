@@ -248,7 +248,7 @@ jobs:
             ${{ inputs.compliance && 'EBU_IP EBU_USER EBU_PASSWORD' || '' }}
           build_outputs: ${{ toJSON(needs.build.outputs) }}
       - name: Prepare the companion
-        run: task ci:configure-host -- shadow
+        run: task ci:sync-shadow-host
       - name: Build A and B
         run: task ci:perf-compare -- build
       - name: Copy both builds to the companion

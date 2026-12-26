@@ -147,7 +147,7 @@ jobs:
             ${{ env.COMPLIANCE == 'true' && 'EBU_IP EBU_USER EBU_PASSWORD' || '' }}
           build_outputs: ${{ toJSON(needs.build.outputs) }}
       - name: Prepare the shadow host
-        run: task ci:configure-host -- shadow
+        run: task ci:sync-shadow-host
       - name: Ensure the acceptance virtualenv
         run: task ci:pytest-setup -- ensure
       - name: Set PCI device

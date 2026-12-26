@@ -414,10 +414,10 @@ tasks:
     cmds:
       - bash {{.CI_SCRIPTS}}/workflow/workflow-ops.sh {{.CLI_ARGS}}
 
-  ci:configure-host:
-    desc: Configure cached dependency paths and plugin registry on a test host
+  ci:sync-shadow-host:
+    desc: Copy the build and the scripts of this host to SHADOW_IP, and bind the DMA devices there
     cmds:
-      - bash {{.CI_SCRIPTS}}/host/configure-host.sh {{.CLI_ARGS}}
+      - bash {{.CI_SCRIPTS}}/host/sync-shadow-host.sh
 
   # Bandit's default --exclude lists ".git" and matches it as a substring, so
   # it drops everything under .github/, even files named on the command line.

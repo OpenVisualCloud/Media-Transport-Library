@@ -117,7 +117,7 @@ another layer.
 | Out-of-tree ICE driver of `versions.env`, loaded at boot | Host | watchdog, `mtl_install.sh` |
 | Bind the DMA devices to `vfio-pci`, because the DPDK under test can change | Test cycle | `script/mtl_dma_setup.sh reset` |
 | Acceptance virtualenv cache, free disk space, generated test configuration | Test cycle | `ci:pytest-setup` steps of the test job |
-| Same tree and DMA binding on the shadow host | Test cycle | `ci:configure-host -- shadow` |
+| Same tree and DMA binding on the shadow host | Test cycle | `ci:sync-shadow-host` |
 | Number of VFs on a PF, their bind to `vfio-pci`, and their 512-entry RSS LUT | Test | `gtest.sh` (`mtl_nicctl.sh create_tvf`), `Nicctl.create_vfs` |
 | A PF on `vfio-pci` for a PF test, or on its kernel driver for a kernel socket test | Test | pytest fixtures, `script/mtl_nicctl.sh` |
 | Permissions of the test account: capabilities, sysfs files, `/dev/vfio` nodes | Host | watchdog, udev; the list is in `doc/development/ci_runner_setup.md`. A job and a test call no `sudo` |
