@@ -317,7 +317,7 @@ jobs:
         timeout-minutes: 10
         uses: ./.github/actions/validate-host
         with:
-          variables: SHADOW_IP SHADOW_USER EBU_IP EBU_USER EBU_PASSWORD
+          variables: MTL_LCORE_ARGUMENT SHADOW_IP SHADOW_USER EBU_IP EBU_USER EBU_PASSWORD
           build_outputs: ${{ toJSON(needs.build.outputs) }}
 
       - name: 'execution: Run the performance tests'

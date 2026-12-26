@@ -10,7 +10,6 @@ import logging
 import math
 import os
 import re
-import shlex
 import signal
 import time
 import traceback
@@ -22,7 +21,7 @@ from common.nicctl import ensure_vfio_bound, reset_vfio_bindings
 from conftest import get_host_mtl_path, is_host_sut
 from mfd_common_libs.log_levels import TEST_PASS
 from mtl_engine import ip_pools
-from mtl_engine.const import PERF_LOG_FOLDER, PERF_RXTXAPP_PATH
+from mtl_engine.const import PERF_LOG_FOLDER, RXTXAPP_PATH
 from mtl_engine.dma import setup_host_dma_all
 from mtl_engine.execute import (
     MTL_APP_NAMES,
@@ -270,155 +269,6 @@ def _wire_balance(tx_host, tx_vfs, rx_host, rx_vfs) -> list[int] | None:
     return [s - r for s, r in zip(sent, received)]
 
 
-def _cpu_layout(host, port: str) -> tuple[str | None, str | None, str]:
-    """Return the CPUs of *port*'s NUMA node on *host* for (schedulers, application),
-    and why the application's threads cannot be pinned, or "".
-
-    The schedulers get the node's isolated CPUs, one per core, e.g. "4-20" of
-    isolated "4-20,68-84" for a port on node 0, so that no two share a core.  The
-    application's own threads, RxTxApp's frame threads and MTL's helper threads,
-    get the node's other CPUs except the second threads of the scheduler cores:
-    left to every CPU, the kernel also ran them on those, and on other nodes.
-    They are not isolated, so the kernel balances the threads over them.  Either
-    is None if there is none.  A host without isolated CPUs needs no pinning.
-    """
-    try:
-        result = host.connection.execute_command(
-            f"n=$(cat /sys/bus/pci/devices/{port}/numa_node); [ $n -ge 0 ] || n=0; "
-            "cat /sys/devices/system/cpu/isolated /sys/devices/system/node/node$n/cpulist "
-            "/sys/devices/system/cpu/cpu[0-9]*/topology/thread_siblings_list",
-            shell=True,
-        )
-        isolated, node, *siblings = (result.stdout or "").split("\n")
-        cores = [parse_cpus(line) for line in siblings if line.strip()]
-        isolated, node = set(parse_cpus(isolated)), set(parse_cpus(node))
-        schedulers = isolated & node & {min(core) for core in cores}
-        shared = {cpu for core in cores if min(core) in schedulers for cpu in core}
-        lcores = format_cpus(schedulers)
-        # Without isolated schedulers EAL takes its lcores from the same mask.
-        app_cpus = format_cpus(node - isolated - shared) if schedulers else ""
-        why = ""
-        if schedulers and not app_cpus:
-            why = f"no CPU of {port}'s node is left for the application's threads"
-            logger.warning(f"Host {host.name}: {why}, so they are not pinned")
-        logger.info(
-            f"Host {host.name}: CPUs of {port}'s node: schedulers {lcores or None}, "
-            f"application {app_cpus or None}"
-        )
-        return lcores or None, app_cpus or None, why
-    except Exception as e:
-        logger.warning(f"Host {host.name}: could not read the CPU layout: {e}")
-        return None, None, f"the CPU layout could not be read: {e}"
-
-
-# Moves each thread of the app $2 of config file $1 that may run on more than one
-# CPU onto CPUs $3, every 2 s, until the app exits or $4 s pass.  A taskset in front
-# of the command would not hold: mtl_init() binds the main thread to its NUMA node
-# (numa_bind()), and the threads it starts after inherit that.  EAL's threads, each
-# on one CPU, stay.  It prints each thread it moves.  After each look it prints how
-# many threads were on $3, how many on one CPU each and how many it could not move,
-# then the busy and the total time of CPUs $3 so far (/proc/stat), which counts
-# every program and interrupt on them.
-PIN_SCRIPT = r"""
-cfg=$1 exe=$2 cpus=$3 end=$((SECONDS + $4)) start=$((SECONDS + 60)) p='' want=' '
-IFS=, read -ra ranges <<<"$cpus"
-for r in "${ranges[@]}"; do
-  for ((c = ${r%-*}; c <= ${r#*-}; c++)); do want+="$c "; done
-done
-while [ -z "$p" ] && ((SECONDS < start)); do
-  for p in $(pgrep -f -- "$exe") ""; do
-    [[ $p && $(readlink "/proc/$p/exe") == */"$exe" ]] &&
-      grep -qzFx -- "$cfg" "/proc/$p/cmdline" 2>/dev/null && break
-  done
-  [ -n "$p" ] || sleep 0.2
-done
-while [ -n "$p" ] && kill -0 "$p" 2>/dev/null && ((SECONDS < end)); do
-  on=0 one=0 off=0
-  for t in /proc/"$p"/task/*; do
-    m=
-    while read -r k v; do [ "$k" != Cpus_allowed_list: ] || m=$v; done 2>/dev/null <"$t/status"
-    case $m in
-    "") ;;
-    "$cpus") on=$((on + 1)) ;;
-    *[,-]*)
-      if taskset -pc "$cpus" "${t##*/}" >/dev/null 2>&1; then
-        name='?' && read -r name 2>/dev/null <"$t/comm"
-        echo "moved ${t##*/} $name from $m"
-        on=$((on + 1))
-      else
-        off=$((off + 1))
-      fi ;;
-    *) one=$((one + 1)) ;;
-    esac
-  done
-  busy=0 total=0
-  while read -r name u n s i w q sq st _; do
-    [[ $name == cpu[0-9]* && $want == *" ${name#cpu} "* ]] || continue
-    busy=$((busy + u + n + s + q + sq + st)) total=$((total + u + n + s + i + w + q + sq + st))
-  done </proc/stat
-  echo "threads $on $one $off $busy $total"
-  sleep 2
-done
-"""
-# A share of the app CPUs past which they may hold the app back.
-APP_CPU_BUSY = 0.8
-
-
-def _pin_app_threads(host, app, cpus: str | None, seconds: int, role: str) -> str:
-    """Keep the threads of RxTxApp *app* on *cpus*, for at most *seconds*, with
-    PIN_SCRIPT, which runs on *cpus* too; return the log it writes, or ""."""
-    if not cpus:
-        return ""
-    log = f"/tmp/mtl_perf_pin_{role}.log"
-    args = (config_file(app.command), app.get_executable_name(), cpus, str(seconds))
-    script = (
-        f"rm -f {log}; taskset -c {cpus} bash -c {shlex.quote(PIN_SCRIPT)} pin "
-        f"{' '.join(map(shlex.quote, args))} > {log} 2>&1 &"
-    )
-    sh(host, script, check=False)
-    return log
-
-
-def _app_threads(host, log: str, cpus: str) -> tuple[bool, float]:
-    """Log what the PIN_SCRIPT of *log* did on *host*.
-
-    Returns whether it moved every thread that it had to, and the largest share of
-    *cpus* that was busy between two looks.  A log it cannot read counts as not
-    pinned.
-    """
-    try:
-        out = sh(host, f"cat {log}", check=False)
-    except Exception as e:
-        logger.warning(f"[APP_CPUS] {host.name}: could not read {log}: {e}")
-        return False, 0.0
-    lines = out.splitlines()
-    looks = [
-        tuple(map(int, f[1:]))
-        for f in map(str.split, lines)
-        if f[:1] == ["threads"] and len(f) == 6 and all(v.isdigit() for v in f[1:])
-    ]
-    if not looks:
-        logger.warning(f"[APP_CPUS] {host.name}: RxTxApp's threads not pinned: {out!r}")
-        return False, 0.0
-    on, one, _, _, _ = max(looks, key=lambda look: sum(look[:3]))
-    off = max(look[2] for look in looks)  # a move that failed in any look
-    moved = len({x.split()[1] for x in lines if x.startswith("moved ")})
-    busy = max(
-        (
-            (b[3] - a[3]) / (b[4] - a[4])
-            for a, b in zip(looks, looks[1:])
-            if b[4] > a[4] and b[3] >= a[3]
-        ),
-        default=0.0,
-    )
-    logger.info(
-        f"[APP_CPUS] {host.name}: {moved} threads of RxTxApp moved to CPUs {cpus}; "
-        f"at the look with the most threads, {on} on those, {one} on one CPU each; "
-        f"up to {off} not moved; those CPUs were up to {busy:.0%} busy"
-    )
-    return on > 0 and not off, busy
-
-
 def _quota_mbs(width: int, height: int, fps: int, ports: int = 1) -> int:
     """What one 4:2:2 10-bit session charges a scheduler, in Mb/s, as MTL works it
     out: st20_get_bandwidth_bps() in whole Mb/s, times its ports.  Integer
@@ -620,11 +470,6 @@ def _run_iteration(
         sut_extra_kwargs["dedicated_sys_lcore"] = True
         sut_extra_kwargs["sch_session_quota"] = sch_session_quota
 
-    # Pin DPDK lcores to isolated CPUs (shields from OS timer ticks/RCU).
-    lcores, app_cpus, unpinned = _cpu_layout(measured_host, tx_vf if is_tx else rx_vf)
-    if lcores:
-        sut_extra_kwargs["lcores"] = lcores
-
     # ── Companion scheduler settings ──
     # The companion just needs to keep up — it is not the measured side.
     companion_dir = "rx" if is_tx else "tx"
@@ -635,12 +480,6 @@ def _run_iteration(
     # core count mid-run, so the far end of the link is not the same load in
     # every iteration of the sweep.
     companion_extra_kwargs["disable_migrate"] = True
-
-    companion_lcores, companion_app_cpus, _ = _cpu_layout(
-        companion_host, rx_vf if is_tx else tx_vf
-    )
-    if companion_lcores:
-        companion_extra_kwargs["lcores"] = companion_lcores
 
     def side_kwargs(side: str) -> dict:
         """The ports of the TX or the RX app, and the file that TX sends."""
@@ -658,7 +497,7 @@ def _run_iteration(
         return kwargs
 
     # ── Companion app ──
-    companion_app = RxTxApp(PERF_RXTXAPP_PATH)
+    companion_app = RxTxApp(RXTXAPP_PATH)
     # E830 HW rate-limiter takes ~2 s per TX queue; with many sessions
     # the measured TX app runs much longer than test_time alone.
     rl_overhead = num_sessions * 3 if is_tx else 0
@@ -707,13 +546,6 @@ def _run_iteration(
     rx_vfs = [rx_vf] + ([rx_vf_r] if redundant else [])
     balance = None if is_tx else _wire_balance(tx_host, tx_vfs, rx_host, rx_vfs)
 
-    companion_pin = _pin_app_threads(
-        companion_host,
-        companion_app,
-        companion_app_cpus,
-        companion_kwargs["test_time"] + 60,
-        companion_dir,
-    )
     companion_process = companion_host.connection.start_process(
         f"mkdir -p $(dirname {companion_log}) && "
         f"{companion_app.command} > {companion_log} 2>&1",
@@ -751,7 +583,7 @@ def _run_iteration(
 
     try:
         # ── Build measured app ──
-        measured_app = RxTxApp(PERF_RXTXAPP_PATH)
+        measured_app = RxTxApp(RXTXAPP_PATH)
         measured_kwargs = {
             **base_kwargs,
             **sut_extra_kwargs,  # SC or MC scheduler settings for SUT only
@@ -771,13 +603,6 @@ def _run_iteration(
             measured_app.command += f" {sut_app_args}"
 
         # ── Run measured app ──
-        measured_pin = _pin_app_threads(
-            measured_host,
-            measured_app,
-            app_cpus,
-            test_time + 60 + rl_overhead,
-            direction,
-        )
         try:
             result = runner(
                 measured_app.command,
@@ -790,12 +615,6 @@ def _run_iteration(
             logger.error(f"Measured process failed: {e}")
             kill_stale_processes(tx_host, rx_host)
             return False, 0, f"process timeout: {e}", None, {}
-        # Not pinned when the pinner had no CPUs to pin to, or failed.
-        pinned, app_load = not unpinned, 0.0
-        if measured_pin:
-            pinned, app_load = _app_threads(measured_host, measured_pin, app_cpus)
-        if companion_pin:
-            _app_threads(companion_host, companion_pin, companion_app_cpus)
 
         # ── Log the measured app's output ──
         # Unfiltered on purpose: the port drop counters, DEV rate lines and
@@ -902,10 +721,6 @@ def _run_iteration(
         )
 
         detail = f"{count}/{num_sessions} sessions at {paced_fps:.2f} fps"
-        if not pinned:
-            detail += ", app threads not pinned"
-        elif app_load > APP_CPU_BUSY:
-            detail += f", app CPUs {app_load:.0%} busy"
         if fps_details["sender_ramp_sessions"]:
             detail += (
                 f", {len(fps_details['sender_ramp_sessions'])} kept up with a "

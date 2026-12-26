@@ -43,7 +43,7 @@ and the account does not set, and the job stops. It checks no value. It also mas
 | `MTL_TEST_PORTS` | `0000:38:00.0,0000:38:00.1`: the PCI addresses of the ports of the account. The first two are the two ports of the card under test | each job. `gtest.sh` and `task cleanup` change no other port, and stop when the account cannot write `driver_override` of a port |
 | `MTL_TEST_IP_RANGE` | `192.168.11.0/25`: 128 addresses that no other account uses | the sender, the receiver and each unicast destination |
 | `MTL_TEST_MCAST_RANGE` | `239.1.11.0/25`: 128 multicast groups that no other account uses. Their low 23 bits must also be unique, because the multicast MAC holds only these | each multicast destination |
-| `MTL_LCORE_ARGUMENT` | a list of isolated CPUs | each job, except the performance jobs |
+| `MTL_LCORE_ARGUMENT` | a list of isolated CPUs | each job. A pair of hosts needs it on both |
 | `EBU_IP`, `EBU_USER`, `EBU_PASSWORD` | the address, the account and the password of the [analyser](#the-ebu-list-compliance-analyser) | a job that captures |
 | `SHADOW_IP`, `SHADOW_USER` | the address and the account of the other host | a job on a pair of hosts |
 
