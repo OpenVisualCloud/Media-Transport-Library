@@ -13,7 +13,6 @@ import secrets
 import time
 from fractions import Fraction
 
-from mtl_engine.execute import sh
 from mtl_engine.performance_monitoring import (
     FPS_TOLERANCE_PCT,
     HUGEPAGE_FALLBACK_MARKER,
@@ -22,7 +21,7 @@ from mtl_engine.performance_monitoring import (
 from mtl_engine.rxtxapp import entry_sessions, stream_groups
 from mtl_engine.wire_compliance import CAPTURE_WALL_S, PHC_WAIT_S, WireCapture
 
-from .host import RUN_DIR, Cat, runner_busy, stream
+from .host import RUN_DIR, SUDO, Cat, runner_busy, sh, stream
 from .instance import (
     ARP_UNIT,
     LOG_SCRIPT,
@@ -484,6 +483,7 @@ class CompliancePass:
             COMPLIANCE_DIR,
             format_cpus(tx.slots[1].cpus),
             f"perf_compare_{label}_{sessions}s",
+            SUDO,
         )
         busy = runner_busy(tx.host)
         os.makedirs(out_dir, exist_ok=True)

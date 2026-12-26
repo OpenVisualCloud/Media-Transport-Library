@@ -26,15 +26,13 @@ class _ShellHost:
     name = "host"
     manager_runs = True
 
-    def __init__(self, tmp_path, root_runs="", stubs=None):
+    def __init__(self, tmp_path, stubs=None):
         self.log = tmp_path / "log"
         self.log.touch()
         self.cmds = []
         stubs = {
             "sudo": f'shift; echo "sudo $*" >>{self.log}',
             "pkill": f'echo "pkill $*" >>{self.log}',
-            # pgrep -u 0 -x NAME: the processes that root runs
-            "pgrep": f'[ "$4" = "{root_runs}" ]',
             "sleep": ":",
             **(stubs or {}),
         }
@@ -62,19 +60,13 @@ class _ShellHost:
         )()
 
 
-# RxTxApp of a performance test runs as root.
-@pytest.mark.parametrize("root_runs", ["", "RxTxApp"])
-def test_kill_stale_processes_uses_sudo_only_for_a_process_of_root(tmp_path, root_runs):
-    host = _ShellHost(tmp_path, root_runs)
+def test_kill_stale_processes_needs_no_sudo(tmp_path):
+    host = _ShellHost(tmp_path)
     kill_stale_processes(host, names=["RxTxApp", "gst-launch-1.0"])
-    log = host.log.read_text().splitlines()
-    assert [line for line in log if not line.startswith("sudo")] == [
+    assert host.log.read_text().splitlines() == [
         f"pkill -{sig} -x {name}"
         for sig in ("INT", "TERM", "KILL")
         for name in ("RxTxApp", "gst-launch-1.0")
-    ]
-    assert [line for line in log if line.startswith("sudo")] == [
-        f"sudo pkill -{sig} -x RxTxApp" for sig in ("INT", "TERM", "KILL") if root_runs
     ]
 
 
@@ -183,22 +175,21 @@ def test_software_details_need_no_sudo(tmp_path):
     assert "sudo" not in host.log.read_text()
 
 
-# The performance tests run their apps as root, and execute.py stops them.
-_PERF = (
+# perf_compare, a tool for a developer, needs root; the others take its prefix.
+_ROOT = (
     "mtl_engine/perf_compare/",
     "mtl_engine/wire_compliance.py",
-    "mtl_engine/RxTxApp.py",
     "mtl_engine/execute.py",
 )
 
 
-def test_only_the_performance_tests_name_sudo():
+def test_only_perf_compare_names_sudo():
     suite = Path(__file__).parents[2]
     files = [
         *suite.glob("conftest.py"),
         *(
             f
-            for d in ("common", "create_pcap_file", "mtl_engine", "tests/single")
+            for d in ("common", "create_pcap_file", "mtl_engine", "tests")
             for f in (suite / d).rglob("*.py")
         ),
     ]
@@ -206,6 +197,6 @@ def test_only_the_performance_tests_name_sudo():
     assert [
         name
         for name in (str(f.relative_to(suite)) for f in files)
-        if not name.startswith((*_PERF, "mtl_engine/tests/"))
+        if not name.startswith((*_ROOT, "mtl_engine/tests/"))
         and re.search(r"\bsudo\b", (suite / name).read_text())
     ] == []

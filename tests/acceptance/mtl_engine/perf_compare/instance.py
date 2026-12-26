@@ -11,7 +11,6 @@ import socket
 from dataclasses import dataclass
 
 from mtl_engine.const import LD_LIB_PATH_REL
-from mtl_engine.execute import sh
 from mtl_engine.performance_monitoring import format_cpus, parse_cpus
 
 from .host import (
@@ -21,6 +20,7 @@ from .host import (
     RUN_DIR,
     Pmu,
     Slot,
+    sh,
     stream,
     write_file,
 )

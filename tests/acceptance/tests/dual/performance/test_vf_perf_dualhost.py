@@ -375,9 +375,7 @@ def _pin_app_threads(host, app, cpus: str | None, seconds: int, role: str) -> st
         f"rm -f {log}; taskset -c {cpus} bash -c {shlex.quote(PIN_SCRIPT)} pin "
         f"{' '.join(map(shlex.quote, args))} > {log} 2>&1 &"
     )
-    host.connection.execute_command(
-        f"sudo -n bash -c {shlex.quote(script)}", shell=True, expected_return_codes=None
-    )
+    sh(host, script, check=False)
     return log
 
 
@@ -389,13 +387,11 @@ def _app_threads(host, log: str, cpus: str) -> tuple[bool, float]:
     pinned.
     """
     try:
-        out = host.connection.execute_command(
-            f"sudo -n cat {log}", shell=True, expected_return_codes=None
-        ).stdout
+        out = sh(host, f"cat {log}", check=False)
     except Exception as e:
         logger.warning(f"[APP_CPUS] {host.name}: could not read {log}: {e}")
         return False, 0.0
-    lines = (out or "").splitlines()
+    lines = out.splitlines()
     looks = [
         tuple(map(int, f[1:]))
         for f in map(str.split, lines)

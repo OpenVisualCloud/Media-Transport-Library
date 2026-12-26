@@ -307,11 +307,7 @@ def kill_stale_processes(*hosts, names: list[str] | None = None) -> None:
     kill_cmds = []
     for sig in ("INT", "TERM", "KILL"):
         for name in targets:
-            kill = f"pkill -{sig} -x {name}"
-            # Only the performance tests run an app as root, so sudo.
-            kill_cmds.append(
-                f"{kill}; ! pgrep -u 0 -x {name} >/dev/null || sudo -n {kill}"
-            )
+            kill_cmds.append(f"pkill -{sig} -x {name}")
         kill_cmds.append("sleep 1")
     cmd = "; ".join(kill_cmds) + "; true"
     for host in hosts:
@@ -330,10 +326,10 @@ def read_remote_log(host, log_path: str) -> list:
         return []
 
 
-def sh(host, script: str, check: bool = True) -> str:
-    """Run *script* as root on *host* and return its output."""
+def sh(host, script: str, check: bool = True, sudo: str = "") -> str:
+    """Run *script* on *host* and return its output, as root with *sudo* "sudo -n "."""
     res = host.connection.execute_command(
-        f"sudo -n bash -c {shlex.quote(script)}",
+        f"{sudo}bash -c {shlex.quote(script)}",
         shell=True,
         stderr_to_stdout=True,
         expected_return_codes=None,

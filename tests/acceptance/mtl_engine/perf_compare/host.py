@@ -6,18 +6,23 @@
 from __future__ import annotations
 
 import base64
+import functools
 import logging
 import re
 import shlex
 from dataclasses import dataclass, field, replace
 
+from mtl_engine import execute
 from mtl_engine.dma import bind_dma_to_vfio
-from mtl_engine.execute import sh
 from mtl_engine.performance_monitoring import parse_cpus
 
 logger = logging.getLogger(__name__)
 
 RUN_DIR = "/tmp/mtl-perf-compare"
+
+# The systemd units, bpftrace, perf stat and resctrl need root.
+SUDO = "sudo -n "
+sh = functools.partial(execute.sh, sudo=SUDO)
 
 RESCTRL = "/sys/fs/resctrl"
 RDT_PREFIX = "mtl_perf_"
@@ -48,7 +53,7 @@ def stream(host, script: str) -> str:
     command stalls once that output fills the SSH channel window.
     """
     proc = host.connection.start_process(
-        f"sudo -n bash -c {shlex.quote(script)}", shell=True
+        f"{SUDO}bash -c {shlex.quote(script)}", shell=True
     )
     return "".join(proc.get_stdout_iter())
 
