@@ -37,16 +37,20 @@ constexpr int64_t kNoCtxRtpHalfTickNs =
 /* How late, in trs, a packet behind packet 0 can be of its own place: the pad sawtooth,
  * (pi / 2 + 4 + pi) / (pi + 1) for a pad interval pi, under 1.6 from pi = 24 on. */
 constexpr double kNoCtxPadSawtoothTrs = 1.6;
-/* How late one packet 0 may arrive. ST 2110-21:2022 6.6.2: packet j is there by TPRj,
- * vrx trs after its target. The 90 kHz snap of the target and the pad sawtooth take
- * their share first. Where trs is short that is under the average bound, which holds. */
+/* From the shaper to the RX timestamp: the wire path of doc/performance/rl_pacing.md. */
+constexpr int64_t kNoCtxWirePathNs = 5500;
+/* How late one packet 0 may arrive. ST 2110-21:2022 6.6.2: packet j leaves the sender by
+ * TPRj, vrx trs after its target. The 90 kHz snap of the target and the pad sawtooth take
+ * their share first. The standard tests the output of the sender and the RX is behind the
+ * wire, so the wire path comes on top. */
 constexpr int64_t noCtxPacingLateMaxNs(double trs_ns, uint32_t vrx_pkts) {
   const int64_t slot_ns =
       static_cast<int64_t>((vrx_pkts - kNoCtxPadSawtoothTrs) * trs_ns);
-  return std::max(slot_ns - kNoCtxRtpHalfTickNs, kNoCtxPacingLateAvgMaxNs);
+  return std::max(slot_ns - kNoCtxRtpHalfTickNs + kNoCtxWirePathNs,
+                  kNoCtxPacingLateAvgMaxNs);
 }
-static_assert(noCtxPacingLateMaxNs(9331.7, 4) == 16840, "1080p25 with RL");
-static_assert(noCtxPacingLateMaxNs(3892.1, 5) == kNoCtxPacingLateAvgMaxNs, "1080p59.94");
+static_assert(noCtxPacingLateMaxNs(9331.7, 4) == 22340, "1080p25 with RL");
+static_assert(noCtxPacingLateMaxNs(3892.1, 5) == 13177, "1080p59.94");
 /* A PHC read without a NIC cross-timestamp (E810) must place it to +-this. */
 constexpr uint64_t kPhcReadMaxUncertaintyNs = 1 * NS_PER_US;
 /* A user-paced plan starts this far past PTP now, rounded up to a frame. */

@@ -407,10 +407,11 @@ live values with `st20p_tx_get_pacing_params()`, and do not hardcode them. At 10
   - Launch: the RX time, mapped to the fake PTP clock, against the launch target:
     `0 ≤ rx(n) − expected_tx(n) ≤ late_max`, and the average of the run is at most 10 µs, which covers
     the path latency and the planned launch. `late_max` (`noCtxPacingLateMaxNs()`) is
-    `(VRX − 1.6)·trs − 5.56 µs`, and not less than 10 µs. ST 2110-21:2022 §6.6.2 (p11) requires packet
-    `j` no later than TPR<sub>j</sub>, `VRX·trs` after its target. The pads put a packet up to
-    1.6 `trs` behind its place, and the 90 kHz snap takes up to 5.56 µs. That is 16.8 µs at 1080p25,
-    19.6 µs at 720p50, 15.5 µs at 720p59.94 and 10 µs at 1080p59.94.
+    `(VRX − 1.6)·trs − 5.56 µs + 5.5 µs`, and not less than 10 µs. ST 2110-21:2022 §6.6.2 (p11) requires
+    packet `j` to leave the sender no later than TPR<sub>j</sub>, `VRX·trs` after its target. The pads put a
+    packet up to 1.6 `trs` behind its place, and the 90 kHz snap takes up to 5.56 µs. The standard tests the
+    output of the sender, so the 5.5 µs of the wire path to the RX come on top. That is 22.3 µs at 1080p25,
+    25.1 µs at 720p50, 21.0 µs at 720p59.94 and 13.2 µs at 1080p59.94.
   - RTP: the same bounds against the instant that the RTP timestamp names, which is the launch
     target in the snapped modes. In exact mode the RTP is the tick nearest to `t_user`, so the bounds
     are wider by half a tick (`kNoCtxRtpHalfTickNs`, 5.56 µs) on each side.

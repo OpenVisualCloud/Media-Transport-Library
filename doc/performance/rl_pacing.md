@@ -305,7 +305,7 @@ The numbers are for the default block packing (`ST20_PACKING_BPM`), from hardwar
 
 The launch share is 4 µs and not more because the send-ahead is not the sender's alone. A limit of 8 µs, which the send-ahead would allow without the wire path, let frames reach the receiver at VRX 0.
 MTL plans for packet 0 to reach the receiver 0 to 10 µs after its target, the **launch bound** that the integration tests check on the average frame (`kNoCtxPacingLateAvgMaxNs`). The launch share is the sender's part of it, and the rest is for the wire path.
-One frame can be later: a burst of up to 2 µs is not a stall (chapter 14), so 720p59.94 can reach 5.1 + 5.5 = 10.6 µs. The tests check each frame against its drain slot (`noCtxPacingLateMaxNs()`).
+One frame can be later: a burst of up to 2 µs is not a stall (chapter 14), so 720p59.94 can reach 5.1 + 5.5 = 10.6 µs. A held packet 0 can be later still (chapter 7). The tests check each frame against its drain slot plus the wire path (`noCtxPacingLateMaxNs()`).
 
 ### 16. Starting over
 
