@@ -17,6 +17,7 @@
 #include <sys/ioctl.h>
 
 #include <bitset>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -412,8 +413,14 @@ int mtl_interface::del_flow(uint32_t flow_id) {
 #ifdef MTL_HAS_XDP_BACKEND
 
 int mtl_interface::load_xdp() {
-  /* load built-in xdp prog */
-  xdp_prog = xdp_program__find_file("mtl.xdp.o", NULL, NULL);
+  /* libxdp searches only its own prefix, so look first in the install of this manager */
+  std::error_code ec;
+  auto obj = std::filesystem::read_symlink("/proc/self/exe", ec).parent_path() /
+             "../lib/bpf/mtl.xdp.o";
+  if (std::filesystem::exists(obj, ec))
+    xdp_prog = xdp_program__open_file(obj.c_str(), NULL, NULL);
+  else
+    xdp_prog = xdp_program__find_file("mtl.xdp.o", NULL, NULL);
   if (libxdp_get_error(xdp_prog)) {
     log(log_level::ERROR, "Failed to load built-in xdp program.");
     return -1;
