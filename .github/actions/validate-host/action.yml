@@ -15,6 +15,12 @@ inputs:
       unlabeled runner such as the performance rig gets.
     required: false
     default: ''
+  variables:
+    description: >-
+      The environment variables that the job needs from the account, each on
+      the list in doc/development/ci_runner_setup.md.
+    required: false
+    default: MTL_TEST_PORTS MTL_TEST_IP_RANGE MTL_TEST_MCAST_RANGE MTL_LCORE_ARGUMENT
   build_outputs:
     description: >-
       toJSON(needs.build.outputs) of the build job that this job tests. When
@@ -32,6 +38,13 @@ runs:
       uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3.0.0
       with:
         repo-token: ${{ github.token }}
+
+    # Before each step that can print the password.
+    - name: Check the environment of the account
+      shell: bash
+      env:
+        NEEDED: ${{ inputs.variables }}
+      run: task ci:check-env
 
     - name: Cleanup processes
       shell: bash

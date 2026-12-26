@@ -23,11 +23,7 @@ rx_multicast: list[str] = []
 
 def _addresses(name: str) -> list[str]:
     """The addresses of the range *name*, without its first and its last one."""
-    value = os.environ.get(name)
-    if not value:
-        if os.environ.get("GITHUB_ACTIONS"):
-            raise ValueError(f"{name} is not set")
-        value = DEFAULTS[name]
+    value = os.environ.get(name) or DEFAULTS[name]
     net = ipaddress.IPv4Network(value)
     if net.prefixlen > 25:
         raise ValueError(f"{name}={value} has fewer than 128 addresses")

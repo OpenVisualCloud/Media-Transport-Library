@@ -33,8 +33,10 @@ present.
 ## The environment of the account
 
 The host gives these variables to the runner service and to a login shell of the account.
-The jobs read them from the environment and read no file of the host. A job stops with
-the name of a variable that it needs and does not have.
+The jobs read them from the environment and read no file of the host. `validate-host`
+starts with `task ci:check-env`: one message names each variable that the job needs
+and the account does not set, and the job stops. It checks no value. It also masks
+`EBU_PASSWORD` in the job log.
 
 | Variable | Value | Needed for |
 | --- | --- | --- |

@@ -40,10 +40,7 @@ environment)
 	;;
 lcores)
 	# A host without isolated CPUs, such as a performance host, sets no MTL_LCORE_ARGUMENT.
-	[ -n "${MTL_LCORE_ARGUMENT:-}" ] || {
-		echo "MTL_LCORE_ARGUMENT is not set: the tests use any CPU"
-		exit 0
-	}
+	[ -n "${MTL_LCORE_ARGUMENT:-}" ] || exit 0
 	cpus() { tr , '\n' <<<"$1" | while IFS=- read -r first last; do seq "$first" "${last:-$first}"; done | sort; }
 	lcores=$(cpus "$MTL_LCORE_ARGUMENT")
 	for list in isolated nohz_full; do
@@ -77,7 +74,7 @@ shadow)
 	# at the same path: the shadow host runs exactly what the SUT runs.
 	# script/mtl_common.sh reads versions.env and patches/ice_drv for the ICE version
 	# check of activate-ice.sh.
-	remote="${SHADOW_USER:?SHADOW_USER is required}@${SHADOW_IP:?SHADOW_IP is required}"
+	remote="${SHADOW_USER}@${SHADOW_IP}"
 	ssh_options=(-o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=30)
 	# shellcheck disable=SC2029
 	ssh "${ssh_options[@]}" "$remote" "mkdir -p '${root_dir}'"

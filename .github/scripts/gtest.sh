@@ -36,11 +36,6 @@ fi
 [ -n "${card}" ] || { echo "Usage: gtest.sh <e810|e830|e830_pf|e835> [KahawaiTest options]" && exit 2; }
 [ -x "${kahawai}" ] || { echo "Error: no KahawaiTest at ${kahawai}" && exit 2; }
 
-# The runners share one network, so each one needs its own addresses.
-for range in MTL_TEST_IP_RANGE MTL_TEST_MCAST_RANGE; do
-	[ -z "${GITHUB_ACTIONS:-}" ] || [ -n "${!range:-}" ] || { echo "Error: host fault: ${range} is not set" && exit 3; }
-done
-
 # mtl_nicctl.sh asks the same driver as the tests do; a wedged driver blocks it.
 nicctl() {
 	local rc=0

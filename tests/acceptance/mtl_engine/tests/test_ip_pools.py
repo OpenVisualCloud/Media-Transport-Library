@@ -32,12 +32,8 @@ def test_no_address_is_in_two_pools():
 
 
 @pytest.mark.parametrize("name", ["MTL_TEST_IP_RANGE", "MTL_TEST_MCAST_RANGE"])
-def test_a_missing_range_stops_ci_and_has_a_default_elsewhere(monkeypatch, name):
+def test_a_missing_range_has_a_default(monkeypatch, name):
     monkeypatch.delenv(name)
-    monkeypatch.setenv("GITHUB_ACTIONS", "true")
-    with pytest.raises(ValueError, match=name):
-        ip_pools.init()
-    monkeypatch.delenv("GITHUB_ACTIONS")
     ip_pools.init()
     assert "192.168.0.1" in ip_pools.rx or "239.1.0.1" in ip_pools.rx_multicast
 

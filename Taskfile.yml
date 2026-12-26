@@ -103,6 +103,21 @@ tasks:
     cmds:
       - bash {{.CI_SCRIPTS}}/cache/validate-cache.sh {{.COMPONENT}}
 
+  ci:check-env:
+    desc: Mask EBU_PASSWORD in the job log, and fail when the account does not set each variable of NEEDED
+    silent: true
+    cmds:
+      - |
+        [ -z "${GITHUB_ACTIONS:-}" ] || [ -z "${EBU_PASSWORD:-}" ] || echo "::add-mask::${EBU_PASSWORD//%/%25}"
+        missing=""
+        for name in $NEEDED; do
+          [ -n "${!name:-}" ] || missing="$missing $name"
+        done
+        [ -z "$missing" ] || {
+          echo "The account $(id -un) does not set:$missing. See doc/development/ci_runner_setup.md" >&2
+          exit 1
+        }
+
   ci:activate-ice:
     desc: Check that the loaded ICE driver is the out-of-tree release of versions.env
     cmds:

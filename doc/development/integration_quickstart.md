@@ -72,7 +72,7 @@ sudo -E .github/scripts/gtest.sh e830_pf                              # the *_pf
 | 0 | Each case passed, or failed as a known bug (XFAIL) |
 | 1 | A case failed |
 | 2 | Usage error, no binary, or no card of the tag with 2 ports up that the account can change. Or KahawaiTest refused an option, a port, an address range or a need. |
-| 3 | Host fault: `mtl_nicctl.sh` did not end in 180 s, or `bind_pmd` or `create_tvf` failed. Or, in GitHub Actions, `MTL_TEST_IP_RANGE` or `MTL_TEST_MCAST_RANGE` is not set. |
+| 3 | Host fault: `mtl_nicctl.sh` did not end in 180 s, or `bind_pmd` or `create_tvf` failed. |
 | 128 + N | A signal N stopped the run |
 
 ## Run by hand
