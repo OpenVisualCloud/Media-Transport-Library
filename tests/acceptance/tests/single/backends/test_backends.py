@@ -91,15 +91,17 @@ def test_backend_af_xdp(
     """AF_XDP has its own send path, so it is a separate transport to prove."""
     media_info, media_path = media_file
     host = list(hosts.values())[0]
-    ports = setup_interfaces.get_native_af_xdp_interfaces()
+    ports, addresses = setup_interfaces.get_native_af_xdp_interfaces()
     # XDP program load and ARP resolution are slower to settle than a VF.
     test_time = max(test_time, 90)
     app = app_factory("rxtxapp")
     config_params = dict(
         session_type=session_type,
         nic_port_list=ports,
-        source_ip=ip_pools.tx[0],
-        destination_ip=ip_pools.rx_multicast[0],
+        source_ip=addresses[0],
+        destination_ip=(
+            addresses[1] if test_mode == "unicast" else ip_pools.rx_multicast[0]
+        ),
         port=20000,
         test_mode=test_mode,
         input_file=media_path,
@@ -140,13 +142,13 @@ def test_backend_af_xdp_zero_copy(
     """Zero-copy changes who owns the buffer, so both settings must deliver."""
     media_info, media_path = media_file
     host = list(hosts.values())[0]
-    ports = setup_interfaces.get_native_af_xdp_interfaces()
+    ports, addresses = setup_interfaces.get_native_af_xdp_interfaces()
     test_time = max(test_time, 90)
     app = app_factory("rxtxapp")
     config_params = dict(
         session_type="st20p",
         nic_port_list=ports,
-        source_ip=ip_pools.tx[0],
+        source_ip=addresses[0],
         destination_ip=ip_pools.rx_multicast[0],
         port=20000,
         test_mode="multicast",
