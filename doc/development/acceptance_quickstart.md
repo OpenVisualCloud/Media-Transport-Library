@@ -39,7 +39,7 @@ A cold setup takes 7 to 10 minutes. Do not stop the first run. At the end, the s
 | `--base-only`, `--pytest-only` | Runs only one phase. `--check-only` probes the pytest phase and changes nothing (exit 2 when a stage must install) |
 | `--pf-bdf=BDF`, `--nfs-source=HOST:/EXPORT`, `--nfs-persist` | The PF of the test (a comma-separated list gives candidates), the NFS export of the media, and an `/etc/fstab` entry for it |
 | `--ffmpeg`, `--no-ffmpeg`, `--gstreamer`, `--no-gstreamer` | Builds a plugin or not. FFmpeg is on by default, GStreamer is off |
-| `--ebu-ip=IP`, `--ebu-user=USER`, `--capture-pci-device=BDF` | The EBU LIST server, and the second PF for the capture. Set `EBU_PASSWORD_FILE` to a file with only the password |
+| `--ebu-ip=IP`, `--ebu-user=USER`, `--capture-pci-device=BDF` | The EBU LIST server, and the second PF for the capture. The run reads the password from `EBU_PASSWORD` |
 | `--nr-hugepages=N`, `--build-mode=MODE`, `--test-time=N`, `--yes` | The 2 MB hugepages (default 2048), `release`, `debug` or `debugonly`, `test_time` (default 30), and no last confirmation. `-h` lists all flags |
 
 ## Manual setup
@@ -82,7 +82,7 @@ capture_cfg:
   # sniff_pci_device: 8086:12d2     # The capture NIC by vendor:device ID. Last priority
   # phc_sync: true            # Disciplines the capture PHC to TAI (phc2sys). false when MTL paces from the PHC (enable_ptp)
   # silent: true              # Runs netsniff-ng without its packet output
-ebu_server: {ebu_ip: <ebu-list-address>, user: <user>, password_file: <file with only the password>, proxy: false}   # The EBU LIST server
+ebu_server: {ebu_ip: <ebu-list-address>, user: <user>, proxy: false}   # The EBU LIST server. The run reads the password from EBU_PASSWORD
 ```
 
 - The addresses come from the environment: `MTL_TEST_IP_RANGE` (default `192.168.0.0/25`) and `MTL_TEST_MCAST_RANGE` (default `239.1.0.0/25`). Two runs on one network need different ranges.
@@ -145,7 +145,7 @@ cd tests/acceptance/configs
 | `--mtl_path`, `--ip_address`, `--username` | Required. One `--mtl_path`, `--ip_address` and `--username` for each host |
 | `--pci_device` | Required. The PCI addresses of the NIC ports, one comma-separated list for each host. Without `--capture_pci_device`, the second address is the capture NIC |
 | `--password`, `--key_path` | The SSH password or the key, one for each host. Give one of them |
-| `--ebu_ip`, `--ebu_user`, `--ebu_password_file` | The EBU LIST server, its account, and a file with only the password |
+| `--ebu_ip`, `--ebu_user` | The EBU LIST server and its account. The run reads the password from `EBU_PASSWORD` |
 | `--test_time`, `--media_path` | Default 60 and `/mnt/media` |
 | `--no_capture` | Writes `capture_cfg.enable: false`, so the second port is free for the ST 2022-7 tests |
 | `--interface_type` | `VF` (the default, SR-IOV cards), `PF` (cards without SR-IOV, for example a two-port i225 or i226), or `KERNEL` (the only backend that a single-port card can serve) |

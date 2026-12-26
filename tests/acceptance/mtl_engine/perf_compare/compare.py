@@ -373,7 +373,7 @@ class PerfCompare:
         video = f"{media_config['height']}p{fps}"
         ebu = EbuServer.of(self.test_config.get("ebu_server"))
         if opts["compliance"]:
-            if not (ebu and ebu.user and ebu.password_file):
+            if not (ebu and ebu.user):
                 pytest.fail("--perf_compare_compliance needs ebu_server in test_config")
             if media_config["height"] >= UNPARSABLE_HEIGHT:
                 pytest.fail(

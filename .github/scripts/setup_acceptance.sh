@@ -34,10 +34,9 @@
 #   EBU_IP           EBU LIST server IP for PCAP compliance analysis.
 #                    OPTIONAL — only set this if the human explicitly asked
 #                    for compliance/EBU checking (agent must ASK, never
-#                    assume or guess an EBU server). Requires EBU_USER and
-#                    EBU_PASSWORD_FILE too; all three are required together.
-#   EBU_USER         EBU LIST server username (paired with EBU_IP).
-#   EBU_PASSWORD_FILE  file with only the password of EBU_USER.
+#                    assume or guess an EBU server). Requires EBU_USER too.
+#   EBU_USER         EBU LIST server username (paired with EBU_IP). The suite
+#                    reads its password from EBU_PASSWORD when it runs.
 #   CAPTURE_PCI_DEVICE  dedicated NIC PF BDF (different physical PF/card than
 #                    PCI_DEVICE_BDF, e.g. 0000:15:00.1) used for netsniff-ng
 #                    packet capture. Passed to gen_config.py as its own
@@ -80,7 +79,6 @@ set -uo pipefail # NOTE: no -e; we manage errors per stage
 : "${CAPTURE_PCI_DEVICE:=}"
 : "${EBU_IP:=}"
 : "${EBU_USER:=}"
-: "${EBU_PASSWORD_FILE:=}"
 : "${SSH_KEY:=}"
 : "${VERBOSE:=0}"
 : "${CHECK_ONLY:=0}"
@@ -538,7 +536,7 @@ stage_configs() {
 
 	local ebu_args=()
 	if [[ -n "$EBU_IP" ]]; then
-		ebu_args=(--ebu_ip "$EBU_IP" --ebu_user "$EBU_USER" --ebu_password_file "$EBU_PASSWORD_FILE")
+		ebu_args=(--ebu_ip "$EBU_IP" --ebu_user "$EBU_USER")
 	fi
 
 	log "configs: gen_config.py PCI=$pci_device_arg CAPTURE_PCI=${CAPTURE_PCI_DEVICE:-<none>} KEY=$SSH_KEY TEST_TIME=$TEST_TIME$([[ -n "$EBU_IP" ]] && echo " EBU_IP=$EBU_IP")"

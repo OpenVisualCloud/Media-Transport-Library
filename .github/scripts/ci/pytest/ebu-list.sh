@@ -6,7 +6,6 @@ set -euo pipefail
 
 case "${1:-}" in
 verify)
-	: "${EBU_IP:?}" "${EBU_USER:?}" "${EBU_PASSWORD_FILE:?}" "${PCI_DEVICE:?}"
 	port=$(for bdf in $(lspci -Dn -d "${PCI_DEVICE##*,}" | cut -d' ' -f1); do
 		ls "/sys/bus/pci/devices/${bdf}/net" 2>/dev/null || true
 	done | sed -n 2p)
@@ -20,11 +19,11 @@ verify)
 		echo "netsniff-ng cannot capture on '${port}', the second kernel port of ${PCI_DEVICE}" >&2
 		exit 1
 	}
-	# --noproxy: the host's http_proxy cannot route to the lab analyser. The body goes on
-	# stdin, because another user can read the arguments of a process. A restart of the
+	# --noproxy: the host's http_proxy cannot route to the lab analyser. jq reads the
+	# environment and the body goes on stdin, because another user can read the arguments
+	# of a process. A restart of the
 	# analyser takes a few minutes, so curl tries again for 5 minutes.
-	jq -n --arg user "${EBU_USER}" --rawfile password "${EBU_PASSWORD_FILE}" \
-		'{username: $user, password: ($password | rtrimstr("\n"))}' |
+	jq -n '{username: env.EBU_USER, password: env.EBU_PASSWORD}' |
 		curl --silent --show-error --fail --noproxy '*' --max-time 15 \
 			--retry 10 --retry-delay 30 --retry-connrefused \
 			--header 'Content-Type: application/json' --data @- "http://${EBU_IP}/auth/login" |

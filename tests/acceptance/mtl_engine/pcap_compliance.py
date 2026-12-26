@@ -18,11 +18,14 @@ the same surface.
 import logging
 import time
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING, Optional, Protocol
 
 import requests
-from compliance.compliance_client import PcapComplianceClient, no_verdict_reason
+from compliance.compliance_client import (
+    PcapComplianceClient,
+    execute_with_password,
+    no_verdict_reason,
+)
 from mfd_connect.exceptions import ConnectionCalledProcessError
 
 from .csv_report import update_compliance_result
@@ -494,20 +497,16 @@ class ComplianceSession:
         capturer = self._recorder
         ebu_ip = self.ebu_server.get("ebu_ip", None)
         ebu_login = self.ebu_server.get("user", None)
-        ebu_passwd = Path(self.ebu_server["password_file"]).read_text().strip()
         ebu_proxy = self.ebu_server.get("proxy", None)
         proxy_cmd = f" --proxy {ebu_proxy}" if ebu_proxy else ""
         try:
-            # The password goes over stdin, not in the argument list: mfd_connect
-            # logs every command it runs at CMD level, and these logs are the
-            # pytest artifact of a public CI run.
-            compliance_upl = capturer.host.connection.execute_command(
+            compliance_upl = execute_with_password(
+                capturer.host.connection,
                 "python3 ./tests/acceptance/compliance/upload_pcap.py"
                 f" --ip {ebu_ip}"
                 f" --user {ebu_login}"
                 f" --pcap '{capturer.pcap_file}'{proxy_cmd}",
                 cwd=f"{str(self.mtl_path)}",
-                input_data=f"{ebu_passwd}\n",
             )
             if compliance_upl.return_code != 0:
                 self._fail(
@@ -526,7 +525,6 @@ class ComplianceSession:
             uploader = PcapComplianceClient(
                 ebu_ip=ebu_ip,
                 user=ebu_login,
-                password=ebu_passwd,
                 pcap_id=uuid,
                 proxies={"http": ebu_proxy, "https": ebu_proxy},
             )

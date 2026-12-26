@@ -94,12 +94,6 @@ provision_venv() {
 	echo "Provisioned ${acceptance_venv}"
 }
 
-# The EBU LIST options of gen_config.py. The suite reads the password when it logs in.
-ebu_args() {
-	ebu=(--ebu_ip "${EBU_IP:?EBU_IP is required}" --ebu_user "${EBU_USER:?EBU_USER is required}"
-		--ebu_password_file "${EBU_PASSWORD_FILE:?EBU_PASSWORD_FILE is required}")
-}
-
 # The suite reaches even this host over SSH; paramiko misreports a bad key as a refused password.
 verify_self_login() {
 	local output
@@ -173,8 +167,7 @@ config-single)
 	if [[ ${NO_CAPTURE:-0} == 1 ]]; then
 		args+=(--no_capture)
 	else
-		ebu_args
-		args+=("${ebu[@]}")
+		args+=(--ebu_ip "${EBU_IP}" --ebu_user "${EBU_USER}")
 	fi
 	cd "${acceptance_dir}/configs"
 	"${venv_python}" gen_config.py "${args[@]}"
@@ -182,13 +175,13 @@ config-single)
 config-perf)
 	# The compliance pass uploads its own captures; --no_capture keeps pcap_capture off.
 	ebu=()
-	[[ ${COMPLIANCE:-} != true ]] || ebu_args
+	[[ ${COMPLIANCE:-} != true ]] || ebu=(--ebu_ip "${EBU_IP}" --ebu_user "${EBU_USER}")
 	cd "${acceptance_dir}/configs"
 	"${venv_python}" gen_config.py \
 		--mtl_path "${root_dir}" "${root_dir}" \
 		--pci_device "${PCI_DEVICE:?PCI_DEVICE is required}" "${PCI_DEVICE}" \
-		--ip_address "${SHADOW_IP:?SHADOW_IP is required}" "${SUT_IP:?SUT_IP is required}" \
-		--username "${SHADOW_USER:?SHADOW_USER is required}" \
+		--ip_address "${SHADOW_IP}" "${SUT_IP}" \
+		--username "${SHADOW_USER}" \
 		--key_path "${key}" \
 		--test_time "${TEST_TIME:-120}" --no_capture "${ebu[@]}"
 	;;

@@ -22,9 +22,8 @@ import re
 import shlex
 import time
 from dataclasses import dataclass
-from pathlib import Path
 
-from compliance.compliance_client import PcapComplianceClient
+from compliance.compliance_client import PcapComplianceClient, execute_with_password
 
 logger = logging.getLogger(__name__)
 
@@ -53,16 +52,11 @@ class EbuServer:
 
     ip: str
     user: str
-    password_file: str
 
     @classmethod
     def of(cls, config: dict | None) -> "EbuServer":
         config = config or {}
-        return cls(
-            config.get("ebu_ip", ""),
-            config.get("user", ""),
-            config.get("password_file", ""),
-        )
+        return cls(config.get("ebu_ip", ""), config.get("user", ""))
 
     def __bool__(self) -> bool:
         return bool(self.ip)
@@ -237,24 +231,22 @@ def list_report(
 
     The capture stays on LIST, so that the report can link to it, as the captures of
     pcap_compliance.py do.  LIST's own cleanup deletes it after a few days.  The
-    client logs in first, so that a login that fails uploads nothing.  The password
-    goes over stdin, as mfd_connect logs every command line.  An empty report is
-    analysed twice more, as pcap_compliance.py does.
+    client logs in first, so that a login that fails uploads nothing.  An empty
+    report is analysed twice more, as pcap_compliance.py does.
     """
     try:
-        password = Path(ebu.password_file).read_text().strip()
-        client = PcapComplianceClient(ebu.ip, ebu.user, password)
+        client = PcapComplianceClient(ebu.ip, ebu.user)
     except Exception as e:
         why = f"the login to LIST failed: {(str(e) or repr(e)).splitlines()[0]}"
         return None, why, ""
-    res = host.connection.execute_command(
+    res = execute_with_password(
+        host.connection,
         f"sudo -n timeout 300 python3 {mtl_path}/tests/acceptance/compliance/"
         f"upload_pcap.py --ip {ebu.ip} --user {ebu.user} "
         f"--pcap {pcap}",
         shell=True,
         stderr_to_stdout=True,
         expected_return_codes=None,
-        input_data=f"{password}\n",
     )
     uuid = re.search(r">>>UUID: (\S+)", res.stdout or "")
     if not uuid:  # the last line of a traceback is its error

@@ -21,7 +21,6 @@ capture_cfg:
   # (no ACS isolation between ports) is detected on the host.
 ebu_server:
   ebu_ip: ebu_ip
-  user: user
-  password_file: path/to/file  # with only the password
+  user: user  # EBU_PASSWORD of the environment is the password
   proxy: false
 interface_type: VF

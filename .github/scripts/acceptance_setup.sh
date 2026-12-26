@@ -68,8 +68,7 @@ Flags for 'setup' (all optional; interactive mode prompts for anything unset):
   --test-time=N              test_config.yaml::test_time in seconds (default 30).
   --ebu-ip=IP                EBU LIST server IP, for PCAP compliance checking.
   --ebu-user=USER            EBU LIST server username (paired with --ebu-ip).
-                              Password: set EBU_PASSWORD_FILE to a file with
-                              only the password.
+                              Password: EBU_PASSWORD in the environment of pytest.
   --capture-pci-device=BDF   A second NIC PF (different from --pf-bdf) used for
                               netsniff-ng packet capture; required for compliance.
   --check-only               Probe-only for the pytest-specific stages; makes no
@@ -163,8 +162,6 @@ if [[ "$BASE_ONLY" == "1" && "$PYTEST_ONLY" == "1" ]]; then
 	err "--base-only and --pytest-only are mutually exclusive"
 	exit 1
 fi
-
-EBU_PASSWORD_FILE="${EBU_PASSWORD_FILE:-}"
 
 # ---------------------------------------------------------------------------
 # status mode
@@ -280,7 +277,6 @@ if [[ "$BASE_ONLY" != "1" ]]; then
 		if [[ "$want_ebu" == "1" ]]; then
 			ask EBU_IP "EBU LIST server IP" ""
 			ask EBU_USER "EBU LIST server username" ""
-			ask EBU_PASSWORD_FILE "File with only the EBU LIST server password" "$EBU_PASSWORD_FILE"
 			ask CAPTURE_PCI_DEVICE "Capture NIC PF BDF (2nd PF, different from $PF_BDF)" ""
 		fi
 	fi
@@ -326,7 +322,7 @@ if [[ "$BASE_ONLY" != "1" ]]; then
 	)
 	[[ -n "$NFS_SOURCE" ]] && env_args+=(NFS_SOURCE="$NFS_SOURCE")
 	[[ -n "$PF_BDF" ]] && env_args+=(PCI_DEVICE_BDF="$PF_BDF")
-	[[ -n "$EBU_IP" ]] && env_args+=(EBU_IP="$EBU_IP" EBU_USER="$EBU_USER" EBU_PASSWORD_FILE="$EBU_PASSWORD_FILE")
+	[[ -n "$EBU_IP" ]] && env_args+=(EBU_IP="$EBU_IP" EBU_USER="$EBU_USER")
 	[[ -n "$CAPTURE_PCI_DEVICE" ]] && env_args+=(CAPTURE_PCI_DEVICE="$CAPTURE_PCI_DEVICE")
 	env "${env_args[@]}" bash "$repo_root/.github/scripts/setup_acceptance.sh" || rc=$?
 	if [[ "$CHECK_ONLY" == "1" && "$rc" == "2" ]]; then

@@ -41,13 +41,12 @@ the name of a variable that it needs and does not have.
 | `MTL_TEST_IP_RANGE` | `192.168.11.0/25`: 128 addresses that no other account uses | the sender, the receiver and each unicast destination |
 | `MTL_TEST_MCAST_RANGE` | `239.1.11.0/25`: 128 multicast groups that no other account uses. Their low 23 bits must also be unique, because the multicast MAC holds only these | each multicast destination |
 | `MTL_LCORE_ARGUMENT` | a CPU list | a host with isolated CPUs |
-| `EBU_IP`, `EBU_USER` | the address and the account of the [analyser](#the-ebu-list-compliance-analyser) | a job that captures |
-| `EBU_PASSWORD_FILE` | the path of a file with only the password, mode 0600 | a job that captures |
+| `EBU_IP`, `EBU_USER`, `EBU_PASSWORD` | the address, the account and the password of the [analyser](#the-ebu-list-compliance-analyser) | a job that captures |
 | `PERF_PCI_DEVICE` | the first port of the card, or its `vendor:device` | `performance.yml`, `perf-compare.yml` |
 | `SUT_IP`, `SHADOW_IP`, `SHADOW_USER` | the address of this host, and the address and the account of the other one | a job on a pair of hosts |
 
-The password is in a file, because each step of a job can print its environment. Only the
-code that logs in to the analyser reads the file.
+The password goes on the standard input of a command, never on a command-line or in a
+file: other users can read the arguments of a process, and each report is public.
 
 `task ci:configure-host -- shadow` syncs the SUT's `.local_install`, `script/`, `tests/`
 and its cache and host scripts to the shadow host, at the same path, and then runs
@@ -375,7 +374,7 @@ sudo netsniff-ng --silent --in "${IFACE}" --out /tmp/replay.pcap -T 0xa1b23c4d \
   --num 10001 'udp and dst 239.0.0.1' &
 sudo tcpreplay --preload-pcap --intf1="${IFACE}" /tmp/st2110.pcap
 python3 tests/acceptance/compliance/upload_pcap.py --ip "${EBU_IP}" \
-  --user "${EBU_USER}" --pcap /tmp/replay.pcap <"${EBU_PASSWORD_FILE}"
+  --user "${EBU_USER}" --pcap /tmp/replay.pcap <<<"${EBU_PASSWORD}"
 ```
 
 A working chain reports `video_streams: 1` and a `media_specific` block carrying

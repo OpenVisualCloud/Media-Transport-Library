@@ -38,7 +38,6 @@ def gen_test_config(
     username: str,
     ebu_ip: str = None,
     ebu_user: str = None,
-    ebu_password_file: str = None,
     media_path: str = "/mnt/media",
     test_time: int = 60,
     no_capture: bool = False,
@@ -71,7 +70,7 @@ def gen_test_config(
     if interface_type:
         test_config["interface_type"] = interface_type
 
-    has_ebu = all([ebu_ip, ebu_user, ebu_password_file])
+    has_ebu = all([ebu_ip, ebu_user])
     # capture_pci_device is the preferred, unambiguous way to designate the
     # sniff NIC: it is a dedicated BDF, separate from --pci_device's DUT PF
     # list, so --pci_device can hold 1+ DUT PF candidates (e.g. two PFs on a
@@ -103,7 +102,6 @@ def gen_test_config(
         test_config["ebu_server"] = {
             "ebu_ip": ebu_ip,
             "user": ebu_user,
-            "password_file": ebu_password_file,
             "proxy": False,
         }
 
@@ -243,12 +241,11 @@ def main() -> None:
     parser.add_argument("--key_path", type=str, nargs="+", default=[None])
     # Optional EBU args
     parser.add_argument("--ebu_ip", type=str, default=None)
-    parser.add_argument("--ebu_user", type=str, default=None)
     parser.add_argument(
-        "--ebu_password_file",
+        "--ebu_user",
         type=str,
         default=None,
-        help="File with only the password of --ebu_user",
+        help="The suite reads its password from the environment variable EBU_PASSWORD",
     )
     # Optional test settings
     parser.add_argument("--test_time", type=int, default=60)
@@ -303,7 +300,6 @@ def main() -> None:
         username=usernames[-1],
         ebu_ip=args.ebu_ip,
         ebu_user=args.ebu_user,
-        ebu_password_file=args.ebu_password_file,
         media_path=args.media_path,
         test_time=args.test_time,
         no_capture=args.no_capture,

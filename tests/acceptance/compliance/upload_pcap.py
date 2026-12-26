@@ -37,10 +37,9 @@ def parse_args():
     return parser.parse_args()
 
 
-def upload_pcap(file_path, ip, login, password, proxies):
-    # Check for login and password
-    if not ip or not login or not password:
-        raise Exception("IP address, login and password are required.")
+def upload_pcap(file_path, ip, login, proxies):
+    if not ip or not login:
+        raise Exception("IP address and login are required.")
 
     # Check if the file exists before proceeding
     if not os.path.isfile(file_path):
@@ -48,7 +47,7 @@ def upload_pcap(file_path, ip, login, password, proxies):
 
     # Create the uploader object and upload the PCAP file
     uploader = PcapComplianceClient(
-        ebu_ip=ip, user=login, password=password, pcap_file=file_path, proxies=proxies
+        ebu_ip=ip, user=login, pcap_file=file_path, proxies=proxies
     )
     uuid = uploader.upload_pcap()  # Upload the PCAP file and get the UUID
     return uuid
@@ -60,8 +59,7 @@ if __name__ == "__main__":
     proxies = None
     if args.proxy is not None:
         proxies = {"http": args.proxy, "https": args.proxy, "ftp": args.proxy}
-    uuid = upload_pcap(
-        args.pcap, args.ip, args.user, sys.stdin.readline().rstrip("\n"), proxies
-    )
+    os.environ["EBU_PASSWORD"] = sys.stdin.readline().rstrip("\n")
+    uuid = upload_pcap(args.pcap, args.ip, args.user, proxies)
     # Print extractable UUID
     print(f">>>UUID: {uuid}")

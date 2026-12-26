@@ -49,22 +49,33 @@ def no_verdict_reason(report):
     return None
 
 
+def execute_with_password(connection, command, **kwargs):
+    """Run *command*, an upload_pcap.py call, on *connection* with EBU_PASSWORD on
+    its standard input: mfd_connect logs each command line, and a pytest log is a
+    public artifact."""
+    try:
+        return connection.execute_command(
+            command, input_data=f"{os.environ['EBU_PASSWORD']}\n", **kwargs
+        )
+    except Exception as e:
+        # pytest prints the arguments of a frame, and the frames below hold the password.
+        raise e.with_traceback(None) from None
+
+
 class PcapComplianceClient:
     def __init__(
         self,
         ebu_ip,
         user,
-        password,
         pcap_file=None,
         pcap_id=None,
         proxies={"http": "", "https": "", "ftp": ""},
     ):
         """
-        Initialize the client.
+        Initialize the client. EBU_PASSWORD of the environment is the password of *user*.
         """
         self.ebu_ip = ebu_ip
         self.user = user
-        self.password = password
         self.pcap_file = pcap_file
         self.proxies = proxies
         self.pcap_id = pcap_id
@@ -79,10 +90,14 @@ class PcapComplianceClient:
         """
         url = f"http://{self.ebu_ip}/auth/login"
         headers = {"Content-Type": "application/json"}
-        data = {"username": self.user, "password": self.password}
-        response = self.session.post(
-            url, headers=headers, json=data, verify=False, proxies=self.proxies
-        )
+        data = {"username": self.user, "password": os.environ["EBU_PASSWORD"]}
+        try:
+            response = self.session.post(
+                url, headers=headers, json=data, verify=False, proxies=self.proxies
+            )
+        except requests.RequestException as e:
+            # As in execute_with_password(): the frames of requests hold the body.
+            raise e.with_traceback(None) from None
         response.raise_for_status()
         self.token = response.json().get("content", {}).get("token")
         if not self.token:
