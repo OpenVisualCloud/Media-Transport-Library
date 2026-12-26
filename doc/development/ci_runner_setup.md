@@ -293,7 +293,7 @@ tests over SSH alike.
 
 The plugin registry has no such fallback. `build.sh` writes
 `.local_install/conf/kahawai.json` with the absolute plugin paths of the build
-job's workspace, the MTL cache carries it, and every job points
+job's workspace, the MTL cache carries it, and `gtest.sh` and the acceptance suite point
 `KAHAWAI_CFG_PATH` at it. So the build and test runners must keep the workspace
 at the same path. When they do not, `task ci:validate-dependencies` fails with
 `enables a plugin that is not installed`.

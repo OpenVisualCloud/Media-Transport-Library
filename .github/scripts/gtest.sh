@@ -25,6 +25,7 @@ mtl_folder=$(realpath "$(dirname "${BASH_SOURCE[0]}")/../..")
 if [ -d "${mtl_folder}/.local_install" ]; then
 	export PATH="${mtl_folder}/.local_install/dpdk/bin:${mtl_folder}/.local_install/mtl/bin:${PATH}"
 	: "${KAHAWAI_TEST_BINARY:=${mtl_folder}/.local_install/mtl/bin/KahawaiTest}"
+	export KAHAWAI_CFG_PATH="${KAHAWAI_CFG_PATH:-${mtl_folder}/.local_install/conf/kahawai.json}"
 fi
 : "${KAHAWAI_TEST_BINARY:=${mtl_folder}/build/tests/KahawaiTest}"
 kahawai=${KAHAWAI_TEST_BINARY}

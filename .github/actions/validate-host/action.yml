@@ -94,7 +94,3 @@ runs:
       if: ${{ !startsWith(inputs.nic, 'i22') }}
       shell: bash
       run: ./script/mtl_dma_setup.sh reset
-
-    - name: Configure dependency environment
-      shell: bash
-      run: task ci:configure-host -- environment

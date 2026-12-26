@@ -116,7 +116,6 @@ another layer.
 | Restore and check the DPDK, MTL and plugin builds of this commit | Test cycle | `validate-host` |
 | Out-of-tree ICE driver of `versions.env`, loaded at boot | Host | watchdog, `mtl_install.sh` |
 | Bind the DMA devices to `vfio-pci`, because the DPDK under test can change | Test cycle | `script/mtl_dma_setup.sh reset` |
-| Job environment: `PATH`, `PKG_CONFIG_PATH`, `GST_PLUGIN_PATH`, `KAHAWAI_CFG_PATH` | Test cycle | `ci:configure-host -- environment` |
 | Acceptance virtualenv cache, free disk space, generated test configuration | Test cycle | `ci:pytest-setup` steps of the test job |
 | Same tree and DMA binding on the shadow host | Test cycle | `ci:configure-host -- shadow` |
 | Number of VFs on a PF, their bind to `vfio-pci`, and their 512-entry RSS LUT | Test | `gtest.sh` (`mtl_nicctl.sh create_tvf`), `Nicctl.create_vfs` |
