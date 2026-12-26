@@ -7,6 +7,7 @@ import json
 import math
 import os
 import re
+import shlex
 import statistics
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -37,15 +38,16 @@ COUNTERS = f"{GROUP}/mon_data/mon_L3_*/mbm_total_bytes"
 BANDWIDTH = "CPU memory bandwidth (MB/s)"
 SAMPLES = "/tmp/mtl_compare_bandwidth"
 SAMPLE_S = 5
-# Runs beside the app until the shell $$, or the app that takes its place, ends. Each
-# time it samples the counters, and it moves each thread that can run on more than one
+PID = "/tmp/mtl_compare_watch.pid"
+# Samples the counters, and moves each thread of the app that can run on more than one
 # CPU to {cpus}: MTL before 26.09 lets the threads of the application run on the CPU of
-# a scheduler. It starts before the shell joins the group, so it is not in the group.
-WATCH = """(while kill -0 $$; do
+# a scheduler. A process of its own: mfd finds the app by its command line.
+WATCH = """while sleep {period}; do
 echo $(date '+%F %T') $(cat {counters})
 for t in $(grep -l 'Cpus_allowed_list:.*[-,]' /proc/$(pgrep -nx 'RxTxApp.*')/task/*/status); do
 t=${{t%/status}}; taskset -pc {cpus} ${{t##*/}} >&2; done
-sleep {period}; done) </dev/null >{samples} 2>/dev/null & """
+done"""
+STOP = f"[ ! -e {PID} ] || kill $(cat {PID}); rm -f {PID}"
 # A change below this, in percent, is no difference.
 MIN_CHANGE = 2.0
 # Student's t, 95 % two-sided, by the degrees of freedom.
@@ -207,14 +209,17 @@ class Comparison:
         runs = []
         compliance = {}
         notes = []
-        self.prefix = WATCH.format(
-            counters=COUNTERS, cpus=load["app_cpus"], period=SAMPLE_S, samples=SAMPLES
+        watch = WATCH.format(counters=COUNTERS, cpus=load["app_cpus"], period=SAMPLE_S)
+        sh(
+            host,
+            f"{STOP}; setsid timeout 5h bash -c {shlex.quote(watch)} "
+            f"</dev/null >{SAMPLES} 2>/dev/null & echo $! > {PID}",
         )
         counts_bandwidth = "ok" in sh(
             host, f"[ -w {GROUP}/tasks ] && cat {COUNTERS} && echo ok", check=False
         )
         if counts_bandwidth:
-            self.prefix += f"echo $$ > {GROUP}/tasks; "
+            self.prefix = f"echo $$ > {GROUP}/tasks; "
         else:
             notes.append(
                 f"No memory bandwidth: the account of the tests cannot use {GROUP} "
@@ -253,6 +258,7 @@ class Comparison:
                 except Exception as e:
                     compliance[build] = {"text": f"not judged: {type(e).__name__}: {e}"}
         finally:
+            sh(host, STOP, check=False)
             self._use(host, mtl_path, None)
             folder = os.path.join(
                 os.environ.get("MTL_LOG_FOLDER", PERF_LOG_FOLDER), "latest", "compare"
