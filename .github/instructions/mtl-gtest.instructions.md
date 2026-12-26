@@ -25,7 +25,8 @@ applyTo: "tests/integration_tests/**,.github/scripts/gtest.sh"
 --spr_tuning <mode>     auto (default: on for Sapphire/Emerald/Granite Rapids, Intel family 19+) | on | off
 --single_process        Disable automatic child-process dispatch for NoCtxTest
 --nb_rx_desc <n>        RX descriptor ring size of each queue (St20_rx.no_dma_frame_sessions_per_sch needs it)
---nic <card>            Run the CI job of a card tag (e810, e830, e830_pf, e835): check the ports, run the cases that it must pass
+--nic <card>            Run the CI job of a card tag (e810, e830, e835): check the ports, run the cases that it must pass
+--pf                    With --nic: the ports are PFs on vfio-pci, not VFs
 --pr                    Only the cases of a pull request (kPrCases in harness/cards.hpp), without the special setups
 --list_plan             Print one tab-separated line per case: case, setup, what this run does, needs, api, feature, checks, summary
 --gtest_filter=<pat>    Filter tests (supports wildcards)
@@ -73,7 +74,7 @@ markings. `MTL_NEEDS(Suite, Name, "a,b")` gives its needs, from
 `tests/integration_tests/harness/cards.hpp`. One need is its setup:
 - `vf_pair`: 2 VFs of one PF, the default of a shared case
 - `cross_pf_quad`: `A0,B0,A1,B1`, 2 VFs of PF A and 2 of PF B, the default of a NoCtxTest case
-- `pf_pair`: 2 PFs of one card on vfio-pci (the `*_pf_tsn_pacing` cases, tag `e830_pf`)
+- `pf_pair`: 2 PFs of one card on vfio-pci (the `*_pf_tsn_pacing` cases, `--nic=e830 --pf`)
 - `kernel_lo`: the kernel socket loopback
 
 `isolated_cpus` runs the case on the isolated lcores of `MTL_LCORE_ARGUMENT`. The other needs
@@ -112,12 +113,12 @@ sudo ./build/tests/KahawaiTest \
 
 ## CI Runner
 
-`.github/scripts/gtest.sh <card> [KahawaiTest options]` prepares the hardware only:
-- It finds two ice PFs of one card with link up, and asks `KahawaiTest --nic=<card> --list_plan` that they are that card
-- For a tag whose cases need `pf_pair` (`e830_pf`), it removes the VFs of the two PFs, binds the PFs to vfio-pci, passes them, and binds them to ice at the end
-- Else it gives each PF 2 new trusted VFs (`mtl_nicctl.sh create_tvf`)
+`.github/scripts/gtest.sh <card> <vf|pf> [KahawaiTest options]` prepares the hardware only:
+- It takes the first two ports of `MTL_TEST_PORTS`, and asks `KahawaiTest --nic=<card> --list_plan` that they are that card
+- `pf`: it removes the VFs of the two PFs, binds the PFs to vfio-pci, and passes them with `--pf`. `task cleanup` binds them to ice again
+- `vf`: it gives each PF 2 new trusted VFs (`mtl_nicctl.sh create_tvf`)
 - It runs `KahawaiTest --nic=<card> --port_list=A0,B0,A1,B1 "$@"`
-- Exit status: that of KahawaiTest, 2 when the host has no such card, 3 on a host fault (`mtl_nicctl.sh` did not end in 180 s)
+- Exit status: that of KahawaiTest, 2 when the ports are not the card, 3 on a host fault (`mtl_nicctl.sh` did not end in 180 s)
 
 `KahawaiTest --nic=<card>` runs the support contract of `harness/cards.hpp`: each card, its PCI IDs, and the features that its CI job must pass:
 - It exits with 2 when a port is not a function of the card
@@ -130,8 +131,8 @@ sudo ./build/tests/KahawaiTest \
 - `--gtest_output=json:<dir>/gtest.json` gives one file per process: `gtest.<n>.<setup>.json`
 
 `--gtest_filter` (or `GTEST_FILTER`) narrows the selection.
-- The PR job runs `gtest.sh <nic> --pr`: `--pr` leaves out the special setups (`cross_pf_quad`, `pf_pair`, `kernel_lo`, `isolated_cpus`). The `rl_pacing` PR job gives `--gtest_filter` the two `RL_WIRE` cases
-- The nightly runs each case: one job per card, and the e830 job runs `e830_pf` after the VF cases, on the same runner. Each tag uploads `gtest-results/<tag>/` (the JSON files and `gtest.log`)
+- The PR job runs `gtest.sh <nic> vf --pr`: `--pr` leaves out the special setups (`cross_pf_quad`, `pf_pair`, `kernel_lo`, `isolated_cpus`). The `rl_pacing` PR job gives `--gtest_filter` the two `RL_WIRE` cases
+- The nightly runs each case: one job per card and setup (`pf` only for e830). Each job uploads `gtest-results/<card>-<setup>/` (the JSON files and `gtest.log`)
 - CI does not retry a case.
 
 Without `--nic`, KahawaiTest runs all selected cases on the given ports, and `MTL_TEST_NA` skips.
@@ -145,8 +146,8 @@ process per case when multiple cases are selected.
 Run the NoCtx cases of a card, or the two `pf_pair` cases on the E830 PFs:
 
 ```bash
-sudo -E .github/scripts/gtest.sh e810 --gtest_filter='NoCtxTest.*'
-sudo -E .github/scripts/gtest.sh e830_pf
+sudo -E .github/scripts/gtest.sh e810 vf --gtest_filter='NoCtxTest.*'
+sudo -E .github/scripts/gtest.sh e830 pf
 ```
 
 The MCP tool `run_noctx_tests(gtest_filter=...)` also runs matching cases one process per test.

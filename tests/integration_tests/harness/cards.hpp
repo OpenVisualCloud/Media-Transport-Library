@@ -20,19 +20,20 @@ namespace mtl_test {
  *   vf_pair        2 VFs of one PF: the default of a shared case
  *   cross_pf_quad  A0,B0,A1,B1: 2 VFs of PF A, 2 of PF B of the same card;
  *                  the default of a NoCtxTest case (NIC RX timestamps)
- *   pf_pair        2 PFs of one card on vfio-pci: the card tags that end in _pf
+ *   pf_pair        2 PFs of one card on vfio-pci: the setup of --pf
  *   kernel_lo      the kernel socket datapath; kKernelLoCases run on it again
  *   isolated_cpus  each CPU of MTL_LCORE_ARGUMENT is in isolcpus and nohz_full;
  *                  the host setup gives it, and the case does not check it
  *
  * The other needs are what a run can lack: dma, bw_mbps:N (the link speed),
- * ports:N, iova_va, dpdk_pmd, hdr_split, avx512 and launch_time. A card tag
- * runs on one hardware setup: the VFs, or for a _pf tag the PFs of the card.
+ * ports:N, iova_va, dpdk_pmd, hdr_split, avx512 and launch_time. A run is on
+ * one hardware setup: the VFs of the card, or with --pf its PFs.
  */
 struct Card {
   const char* name;
-  const char* pci_ids; /* the PF device IDs, each between spaces */
-  const char* features;
+  const char* pci_ids;     /* the PF device IDs, each between spaces */
+  const char* features;    /* on its VFs */
+  const char* pf_features; /* on its PFs (--pf), "" if no case runs there */
 };
 
 /* bw_mbps: each CI runner has 100 Gb/s links. */
@@ -40,13 +41,11 @@ struct Card {
   "vf_pair,cross_pf_quad,kernel_lo,isolated_cpus,ports:4,dma,bw_mbps:100000"
 
 inline const Card kCards[] = {
-    {"e810", " 0x1591 0x1592 0x1593 0x1599 0x159a 0x159b ", MTL_CI_FEATURES},
+    {"e810", " 0x1591 0x1592 0x1593 0x1599 0x159a 0x159b ", MTL_CI_FEATURES, ""},
     {"e830", " 0x12d1 0x12d2 0x12d3 0x12d5 0x12d8 0x12da 0x12dc 0x12dd 0x12de ",
-     MTL_CI_FEATURES},
-    {"e830_pf", " 0x12d1 0x12d2 0x12d3 0x12d5 0x12d8 0x12da 0x12dc 0x12dd 0x12de ",
-     "pf_pair,launch_time"},
+     MTL_CI_FEATURES, "pf_pair,launch_time"},
     {"e835", " 0x1248 0x1249 0x124a 0x1261 0x1262 0x1263 0x1265 0x1266 0x1267 ",
-     MTL_CI_FEATURES},
+     MTL_CI_FEATURES, ""},
 };
 
 /* The cases of a pull request (--pr), a gtest filter; each on vf_pair, as --pr
@@ -89,8 +88,15 @@ inline bool& pr_only() {
   return pr;
 }
 
+/* --pf: the run is on the PFs of the card. */
+inline bool& on_pfs() {
+  static bool pf = false;
+  return pf;
+}
+
 inline bool card_has(const std::string& need) {
-  return active_card() && features_have(active_card()->features, need);
+  const Card* card = active_card();
+  return card && features_have(on_pfs() ? card->pf_features : card->features, need);
 }
 
 /* The setup of a case: the one that its needs name, else the default of its suite. */

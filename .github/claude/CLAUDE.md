@@ -139,7 +139,7 @@ sudo ./build/tests/KahawaiTest --p_port 0000:c9:01.0 --r_port 0000:c9:01.1 \
   --gtest_filter='St20p*'
 sudo ./build/tests/KahawaiTest --port_list=0000:c9:01.0,0000:c9:01.1 \
   --gtest_filter='NoCtxTest.init_mode_pacing_*'   # execution mode checks (TSC/RL/PA/RSS)
-sudo -E .github/scripts/gtest.sh e810 --pr      # the PR job: VFs on 2 PFs, then KahawaiTest --nic=e810
+sudo -E .github/scripts/gtest.sh e810 vf --pr   # the PR job: VFs on the PFs of MTL_TEST_PORTS, then KahawaiTest --nic=e810
 ```
 
 All compiled cases run by default (the legacy `--level`, `--pacing_way`, `--iova_mode`,

@@ -109,24 +109,22 @@ jobs:
         id: build
         uses: ./.github/actions/build-artifacts
 
-  # ── gtest on each NIC ──
+  # ── gtest on each NIC and each setup ──
   run-gtest:
     needs: build
     if: ${{ inputs.gtest }}
     concurrency:
-      group: gtest-${{ github.workflow }}-${{ github.ref }}-${{ matrix.nic }}
+      group: gtest-${{ github.workflow }}-${{ github.ref }}-${{ matrix.nic }}-${{ matrix.setup }}
       cancel-in-progress: true
     strategy:
       matrix:
-        nic:
-          - e810
-          - e830
-          - e835
-        # The PF setup phase of a card: the tag runs on the same runner after
-        # the VF cases, until it has runners of its own.
+        # pf: only a card with PF cases (pf_features in harness/cards.hpp). Each
+        # leg is also in EXPECTED_GTEST_SHARDS.
         include:
-          - nic: e830
-            pf_nic: e830_pf
+          - {nic: e810, setup: vf}
+          - {nic: e830, setup: vf}
+          - {nic: e830, setup: pf}
+          - {nic: e835, setup: vf}
       fail-fast: false
     runs-on: ${{ matrix.nic }}
     timeout-minutes: 300
@@ -167,20 +165,10 @@ jobs:
           build_outputs: ${{ toJSON(needs.build.outputs) }}
 
       - name: 'execution: Run the nightly gtest'
-        id: gtest
         uses: ./.github/actions/run-gtest
         with:
           nic: ${{ matrix.nic }}
-          nightly: 'true'
-          gtest_filter: ${{ inputs.gtest_filter }}
-          build_sha256: ${{ needs.build.outputs.mtl_build_sha256 }}
-
-      # Also after a failed case of the VF phase: each phase has its own report.
-      - name: 'execution: Run the nightly gtest on the PFs'
-        if: ${{ !cancelled() && matrix.pf_nic && steps.gtest.outcome != 'skipped' }}
-        uses: ./.github/actions/run-gtest
-        with:
-          nic: ${{ matrix.pf_nic }}
+          setup: ${{ matrix.setup }}
           nightly: 'true'
           gtest_filter: ${{ inputs.gtest_filter }}
           build_sha256: ${{ needs.build.outputs.mtl_build_sha256 }}
@@ -474,7 +462,7 @@ jobs:
           BASELINE_GTEST_RUN_NUMBER: ${{ steps.baseline-gtest-metadata.outputs.run_number }}
           BASELINE_GTEST_BRANCH: ${{ steps.baseline-gtest-metadata.outputs.branch }}
           BASELINE_GTEST_RUN_URL: ${{ steps.baseline-gtest-metadata.outputs.run_url }}
-          EXPECTED_GTEST_SHARDS: e810,e830,e830_pf,e835
+          EXPECTED_GTEST_SHARDS: e810-vf,e830-vf,e830-pf,e835-vf
           UNIT_EXPECTED: ${{ inputs.unit }}
         run: task ci:report -- combine-all
 

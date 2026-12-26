@@ -48,7 +48,7 @@ def parse_pytest_html(html_file):
 def parse_gtest_log(artifact):
     """Parse one gtest artifact directory: its GoogleTest JSON files, else its gtest.log."""
     path = Path(artifact)
-    match = re.match(r"nightly-gtest-report-([^-.]+)", path.name)
+    match = re.match(r"nightly-gtest-report-([a-z0-9]+)", path.name)
     nic = match.group(1).upper() if match else "UNKNOWN"
     log = path / "gtest.log" if path.is_dir() else path
     content = log.read_text(encoding="utf-8", errors="replace") if log.is_file() else ""

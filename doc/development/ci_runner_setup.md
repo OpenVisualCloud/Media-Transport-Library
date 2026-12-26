@@ -108,7 +108,7 @@ The host must also be ready. A message names what is missing:
 | The media share is mounted | The job stops |
 | `/dev/shm` has 32 GiB for the media and 8 GiB for a pcap file | The tests stop |
 | logind keeps the files of the account in `/dev/shm` when its last login ends: `RemoveIPC=no`, or `loginctl enable-linger` | The tests lose their media when the SSH connection drops |
-| `vfio-pci` is loaded with `disable_denylist=1 disable_idle_d3=1` | The DMA setup and the `e830_pf` cases stop |
+| `vfio-pci` is loaded with `disable_denylist=1 disable_idle_d3=1` | The DMA setup and the PF cases of gtest stop |
 | The out-of-tree `ice` of `ICE_VER` in `versions.env` is loaded (E8xx hosts) | The rate limit cases fail or crash |
 
 ## NIC labels

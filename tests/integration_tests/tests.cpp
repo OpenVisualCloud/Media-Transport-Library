@@ -30,6 +30,7 @@ enum test_args_cmd {
   TEST_ARG_NB_RX_DESC,
   TEST_ARG_NIC,
   TEST_ARG_PR,
+  TEST_ARG_PF,
   TEST_ARG_LIST_PLAN,
   TEST_ARG_COMPAT_ALIAS_NOARG,
   TEST_ARG_REMOVED_NOARG,
@@ -93,6 +94,7 @@ static struct option test_args_options[] = {
     {"nb_rx_desc", required_argument, nullptr, TEST_ARG_NB_RX_DESC},
     {"nic", required_argument, nullptr, TEST_ARG_NIC},
     {"pr", no_argument, nullptr, TEST_ARG_PR},
+    {"pf", no_argument, nullptr, TEST_ARG_PF},
     {"list_plan", no_argument, nullptr, TEST_ARG_LIST_PLAN},
     /* Compatibility aliases whose requested behavior is already always enabled. */
     {"auto_start_stop", no_argument, nullptr, TEST_ARG_COMPAT_ALIAS_NOARG},
@@ -241,12 +243,15 @@ static int test_parse_args(struct st_tests_context* ctx, struct mtl_init_params*
         for (const auto& card : mtl_test::kCards)
           if (!strcmp(optarg, card.name)) mtl_test::active_card() = &card;
         if (!mtl_test::active_card()) {
-          err("%s, unknown nic %s, use e810, e830, e830_pf or e835\n", __func__, optarg);
+          err("%s, unknown nic %s, use e810, e830 or e835\n", __func__, optarg);
           return -EINVAL;
         }
         break;
       case TEST_ARG_PR:
         mtl_test::pr_only() = true;
+        break;
+      case TEST_ARG_PF:
+        mtl_test::on_pfs() = true;
         break;
       case TEST_ARG_LIST_PLAN: /* main() reads it */
         break;
@@ -338,9 +343,10 @@ static void print_usage(const char* prog) {
       "  --afxdp_zc_disable         Disable AF_XDP zero-copy mode\n"
       "  --spr_tuning <auto|on|off> Override Sapphire/Emerald/Granite Rapids tuning\n"
       "  --nb_rx_desc <n>           RX descriptor ring size of each queue\n"
-      "  --nic <card>               The CI job of a card (e810, e830, e830_pf, e835):\n"
+      "  --nic <card>               The CI job of a card (e810, e830, e835):\n"
       "                             check the ports, run the cases that it must pass,\n"
       "                             each on its setup (harness/cards.hpp)\n"
+      "  --pf                       With --nic: the ports are PFs, not VFs\n"
       "  --pr                       Only the cases of a pull request\n"
       "  --list_plan                Print each case: setup, what this run does with it "
       "and why,\n"

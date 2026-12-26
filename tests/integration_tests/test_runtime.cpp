@@ -618,6 +618,10 @@ RunPlan build_run_plan() {
 
 int check_card_ports(const struct st_tests_context* ctx) {
   const Card* card = active_card();
+  if (on_pfs() && (!card || !*card->pf_features)) {
+    err("%s, --pf needs a --nic card that has PF cases\n", __func__);
+    return -EINVAL;
+  }
   for (int i = 0; card && i < ctx->para.num_ports; i++) {
     const std::string port = ctx->para.port[i];
     const std::string pf = pf_of(port);

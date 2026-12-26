@@ -23,7 +23,7 @@ from `ctx->para.sip_addr` or `ctx->mcast_ip_addr`, never from a constant.
 
 ```mermaid
 flowchart LR
-    ci["CI job"] --> sh["gtest.sh card"] --> main["KahawaiTest main()"] --> plan["Process planner"]
+    ci["CI job"] --> sh["gtest.sh card vf or pf"] --> main["KahawaiTest main()"] --> plan["Process planner"]
     plan --> shared["Shared child<br/>one suite, one setup"]
     plan --> own["NoCtx child<br/>one case"]
     shared --> json["GoogleTest JSON<br/>one file per process"]
@@ -33,8 +33,8 @@ flowchart LR
 
 | Part | Code | Owns |
 | --- | --- | --- |
-| CI job | `.github/actions/run-gtest/` | `--pr` for a pull request, all the cases for the nightly, the upload of `gtest-results/<tag>/`, the logs of a failed run on the lab share |
-| Hardware script | `.github/scripts/gtest.sh <card>` | The ports: it finds 2 PFs of the card, and makes VFs or binds the PFs to `vfio-pci`. It selects no case. |
+| CI job | `.github/actions/run-gtest/` | `--pr` for a pull request, all the cases for the nightly, the upload of `gtest-results/<card>-<setup>/`, the logs of a failed run on the lab share |
+| Hardware script | `.github/scripts/gtest.sh <card> <vf\|pf>` | The ports: it makes VFs on the 2 PFs of `MTL_TEST_PORTS`, or binds the PFs to `vfio-pci`. It selects no case. |
 | Main | `tests.cpp` | The options, the removed options, the shared context `st_test_ctx()`, the port check of `--nic` |
 | Support contract | `harness/cards.hpp` | Each card tag, its PCI IDs and features, `kPrCases`, `kKernelLoCases`, `kFeatureKeys`, `case_setup()` |
 | Process planner | `test_runtime.cpp` | The selection with `--nic` and `--pr`, the setup of each case, the child processes, `--list_plan` |
@@ -78,7 +78,7 @@ child first to check this.
 ## The support contract
 
 `harness/cards.hpp` holds the support contract: the features that the CI job of each card must
-pass. `KahawaiTest --nic=<tag>`:
+pass. `KahawaiTest --nic=<card>`:
 
 - Exits with 2 when a PCI port is not a function of the card.
 - Runs each case whose needs the card has.
@@ -92,12 +92,12 @@ pass. `KahawaiTest --nic=<tag>`:
 | --- | --- | --- | --- |
 | `e810` | `0x1591 0x1592 0x1593 0x1599 0x159a 0x159b` | `MTL_CI_FEATURES` | VFs |
 | `e830` | `0x12d1 0x12d2 0x12d3 0x12d5 0x12d8 0x12da 0x12dc 0x12dd 0x12de` | `MTL_CI_FEATURES` | VFs |
-| `e830_pf` | The IDs of `e830` | `pf_pair,launch_time` | The 2 PFs of the card, on `vfio-pci` |
+| `e830` with `--pf` | The IDs of `e830` | `pf_pair,launch_time` | The 2 PFs of the card, on `vfio-pci` |
 | `e835` | `0x1248 0x1249 0x124a 0x1261 0x1262 0x1263 0x1265 0x1266 0x1267` | `MTL_CI_FEATURES` | VFs |
 
 `MTL_CI_FEATURES` is `vf_pair,cross_pf_quad,kernel_lo,isolated_cpus,ports:4,dma,bw_mbps:100000`:
-each CI runner has 100 Gb/s links. A card tag runs on one hardware setup: the VFs, or for a `_pf`
-tag the PFs of the card. No tag has `iova_va`, `dpdk_pmd`, `hdr_split` or `avx512`, so `--nic`
+each CI runner has 100 Gb/s links. A run is on one hardware setup: the VFs of the card, or with
+`--pf` its PFs. No tag has `iova_va`, `dpdk_pmd`, `hdr_split` or `avx512`, so `--nic`
 leaves out each case that needs one of them.
 
 ### Setups
@@ -109,7 +109,7 @@ are on the same card when their PCI addresses differ only in the function number
 | --- | --- | --- | --- |
 | `vf_pair` | 2 VFs of one PF | 4 ports are given and ports 0 and 2 are VFs of one PF (A0, A1). Else ports 0 and 1 are VFs of one PF. | A shared case |
 | `cross_pf_quad` | `A0,B0,A1,B1`: 2 VFs of PF A and 2 VFs of PF B, on the same card | Exactly 4 ports are given, in this order | A NoCtx case: it gives NIC RX timestamps |
-| `pf_pair` | 2 PFs of one card on `vfio-pci` | Exactly 2 PCI ports are given, both PFs of the same card | No suite: the `*_pf_tsn_pacing` cases name it, and only `e830_pf` has it |
+| `pf_pair` | 2 PFs of one card on `vfio-pci` | Exactly 2 PCI ports are given, both PFs of the same card | No suite: the `*_pf_tsn_pacing` cases name it, and only `e830` with `--pf` has it |
 | `kernel_lo` | `kernel:lo,kernel:lo`: the kernel socket data path | Always | No suite: without `--pr`, each `vf_pair` case of `kKernelLoCases` (`St20p*`) runs again on it |
 | `isolated_cpus` | The ports of the other setup, on the lcores of `MTL_LCORE_ARGUMENT` | Each of these CPUs is in `isolcpus` and in `nohz_full` | No suite: 16 CPU-timed NoCtx cases name it |
 
@@ -330,7 +330,7 @@ its sessions to the ports by index. `TEST_PORT_1` to `TEST_PORT_4` are the ports
 | `st30p_user_pacing` | Isolated lcores: `isolated_cpus` in [Setups](#setups) | Not checked: the case can fail its timing checks |
 | `st20p_redundant_latency_drops_even_odd`, `st30p_redundant_latency*` | 4 ports | SKIP, FAIL with `NOCTX_REQUIRE_STRICT=1` |
 | `st20p_redundant_latency_drops_even_odd` | A `MTL_SIMULATE_PACKET_DROPS` build: a build type other than release, for example `./build.sh debug` or `debugonly` | SKIP |
-| `*_pf_*` (TSN launch-time pacing) | The E830 PF ports (`gtest.sh e830_pf`). `MTL_NEEDS` `pf_pair,launch_time`. | Each tag except `e830_pf` leaves them out. On other PFs: FAIL. |
+| `*_pf_*` (TSN launch-time pacing) | The E830 PF ports (`gtest.sh e830 pf`). `MTL_NEEDS` `pf_pair,launch_time`. | A run with no `--pf` leaves them out. On other PFs: FAIL. |
 
 `strictPacingTopologyError()` finds the PF of both BDFs through the sysfs link `physfn`. A VF uses
 the PHC of its PF. The RX PF must stay on its kernel driver, so that `ETHTOOL_GET_TS_INFO` finds its

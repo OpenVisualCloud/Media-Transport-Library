@@ -238,8 +238,7 @@ list_vf() {
 	done
 }
 
-# Data on stdout: a table, read by .github/scripts/gtest.sh and
-# script/mtl_dma_setup.sh. Do not change the columns.
+# Data on stdout: a table for scripts. Do not change the columns.
 list() {
 	local filter="${1:-}" id_counter=0 status pci_bdf driver numa_node iommu_group interface_name
 	status=$(devbind_status) || return 1

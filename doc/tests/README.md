@@ -29,9 +29,9 @@ each feature.
 | `unit-tests` | PR, nightly | GitHub-hosted VM | the unit suite and the FFmpeg plugin unit tests |
 | `unit-tests-simd` | nightly | self-hosted Xeon | the unit suite, and a check of the AVX-512 VBMI2 `Cvt` kernels |
 | `fuzz-tests` | PR (60 s), nightly (600 s) | GitHub-hosted VM | each fuzz target |
-| `run-gtest-tests` | PR | `e810`, `e830`, `e835` | `gtest.sh <card> --pr` |
+| `run-gtest-tests` | PR | `e810`, `e830`, `e835` | `gtest.sh <card> vf --pr` |
 | `run-noctx-rl` | PR, for a change of the RL pacing paths | `e810` | the 2 RL wire cases |
-| `run-gtest` | nightly | `e810`, `e830`, `e835` | `gtest.sh <card>`, and on e830 then `gtest.sh e830_pf` |
+| `run-gtest` | nightly | `e810`, `e830`, `e835` | `gtest.sh <card> vf`, and a second job on e830 with `gtest.sh e830 pf` |
 | `run-smoke-tests` | PR | each NIC | the pytest smoke set |
 | `run-pytest` | nightly | each NIC and suite directory | the acceptance suite |
 | `combined-report` | nightly | GitHub-hosted VM | one HTML report of all results |

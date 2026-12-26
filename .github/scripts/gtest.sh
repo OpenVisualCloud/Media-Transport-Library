@@ -2,21 +2,19 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright 2026 Intel Corporation
 #
-# Prepares the hardware of one card, then runs KahawaiTest on it:
+# Prepares the first two ports of MTL_TEST_PORTS, the PFs of one card, then runs
+# KahawaiTest on them:
 #
-#   gtest.sh <card> [KahawaiTest options, such as --pr or --gtest_output]
+#   gtest.sh <card> <vf|pf> [KahawaiTest options, such as --pr or --gtest_output]
 #
-# It finds two ice PFs of one card with link up and asks KahawaiTest that they
-# are that card. For a card tag whose cases run on PFs (e830_pf), it binds the
-# two PFs to vfio-pci and passes them. Else it gives each PF 2 new VFs with
-# mtl_nicctl.sh, and passes the VFs as A0,B0,A1,B1. KahawaiTest
-# --nic selects the cases, gives each case its setup, and runs it
-# (tests/integration_tests/harness/cards.hpp). It leaves the PFs and the VFs as
-# they are: task cleanup, before and after each CI job, binds the PFs to ice
-# again. MTL_NIC_LABEL can give the card. The account needs the permissions of
+# vf: 2 new VFs on each PF, for most cases. pf: the PFs themselves on vfio-pci,
+# for the cases of KahawaiTest --pf. KahawaiTest --nic selects the cases, gives
+# each case its setup, and runs it (tests/integration_tests/harness/cards.hpp).
+# The PFs and the VFs stay as they are: task cleanup, before and after each CI
+# job, binds the PFs to ice again. The account needs the permissions of
 # doc/development/ci_runner_setup.md, or root.
 #
-# Exit status: that of KahawaiTest; 2 when the account has no such card, 3 on a
+# Exit status: that of KahawaiTest; 2 when the ports are not the card, 3 on a
 # host fault.
 
 set -uo pipefail
@@ -29,13 +27,16 @@ if [ -d "${mtl_folder}/.local_install" ]; then
 fi
 : "${KAHAWAI_TEST_BINARY:=${mtl_folder}/build/tests/KahawaiTest}"
 kahawai=${KAHAWAI_TEST_BINARY}
-card=${MTL_NIC_LABEL:-}
-if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then
-	card=$1
-	shift
+if [[ ${2:-} != [vp]f ]]; then
+	echo "Usage: gtest.sh <e810|e830|e835> <vf|pf> [KahawaiTest options]"
+	exit 2
 fi
-[ -n "${card}" ] || { echo "Usage: gtest.sh <e810|e830|e830_pf|e835> [KahawaiTest options]" && exit 2; }
+card=$1 setup=$2
+shift 2
 [ -x "${kahawai}" ] || { echo "Error: no KahawaiTest at ${kahawai}" && exit 2; }
+IFS=, read -r a b _ <<<"${MTL_TEST_PORTS}"
+select=("--nic=${card}")
+[ "${setup}" = vf ] || select+=(--pf)
 
 # mtl_nicctl.sh asks the same driver as the tests do; a wedged driver blocks it.
 nicctl() {
@@ -48,35 +49,23 @@ nicctl() {
 	return "${rc}"
 }
 
-vfs_of() { # the vfio-pci VFs of a PF
-	local vf
-	for vf in "/sys/bus/pci/devices/$1"/virtfn*; do
-		[ -e "${vf}" ] || continue
-		vf=$(basename "$(readlink -f "${vf}")")
-		[ "$(basename "$(readlink -f "/sys/bus/pci/devices/${vf}/driver")")" != vfio-pci ] || echo "${vf}"
+# 2 VFs of each PF, as A0,B0,A1,B1. create_tvf first removes the VFs that a PF has.
+prepare_vfs() {
+	local pf n
+	for pf in "${a}" "${b}"; do
+		echo "Creating 2 trusted VFs on ${pf}"
+		nicctl create_tvf "${pf}" 2 >/dev/null || { echo "Error: create_tvf ${pf} failed" && exit 3; }
+	done
+	ports=""
+	for n in 0 1; do
+		for pf in "${a}" "${b}"; do
+			ports+=${ports:+,}$(basename "$(readlink "/sys/bus/pci/devices/${pf}/virtfn${n}")")
+		done
 	done
 }
 
-# Two ice PFs of one card with link up, that KahawaiTest says are the card. A PF
-# that the account cannot change is the card of another account.
-mapfile -t up < <(nicctl list up | awk '$3 == "ice" {print $2}')
-pairs=()
-for a in "${up[@]}"; do
-	for b in "${up[@]}"; do
-		if [[ ${a} < ${b} && ${a%.*} == "${b%.*}" && -w /sys/bus/pci/devices/${a}/sriov_numvfs ]] &&
-			"${kahawai}" --nic="${card}" --port_list="${a},${b}" --list_plan --gtest_filter=-* >/dev/null; then
-			pairs+=("${a} ${b}")
-		fi
-	done
-done
-[ "${#pairs[@]}" -gt 0 ] || { echo "Error: $(id -un) has no ${card} with 2 ports up" && exit 2; }
-read -r a b <<<"${pairs[0]}"
-
-# The PFs, for a card tag whose cases need pf_pair; their VFs go first.
-ports=""
-plan=$("${kahawai}" --nic="${card}" --list_plan)
-# "run" or "run, known bug ..." (MTL_KNOWN_BUG).
-if grep -q -E $'\tpf_pair\trun[\t,]' <<<"${plan}"; then
+prepare_pfs() {
+	local pf
 	# Both E830 PFs in D3hot stop its PTM time until a reboot (SDBQ-4509). vfio-pci
 	# keeps a bound, unused PF in D0 only with disable_idle_d3=Y.
 	if [ "$(cat /sys/module/vfio_pci/parameters/disable_idle_d3)" != Y ]; then
@@ -89,19 +78,12 @@ if grep -q -E $'\tpf_pair\trun[\t,]' <<<"${plan}"; then
 		nicctl bind_pmd "${pf}" >/dev/null || { echo "Error: bind_pmd ${pf} failed" && exit 3; }
 	done
 	ports=${a},${b}
-fi
+}
 
-# Else 2 new VFs on each PF. create_tvf first removes the VFs that a PF has.
-if [ -z "${ports}" ]; then
-	for pf in "${a}" "${b}"; do
-		echo "Creating 2 trusted VFs on ${pf}"
-		nicctl create_tvf "${pf}" 2 >/dev/null || { echo "Error: create_tvf ${pf} failed" && exit 3; }
-	done
-	mapfile -t va < <(vfs_of "${a}")
-	mapfile -t vb < <(vfs_of "${b}")
-	ports=${va[0]:-},${vb[0]:-},${va[1]:-},${vb[1]:-}
-fi
+# Before a change of the ports: KahawaiTest refuses a port of another card.
+"${kahawai}" "${select[@]}" --port_list="${a},${b}" --list_plan --gtest_filter=-* || exit 2
+"prepare_${setup}s"
 
 echo "Runner: $(uname -a)"
 echo "Card ${card}: PF ${a} and PF ${b}, ports ${ports}"
-exec "${kahawai}" --nic="${card}" --port_list="${ports}" "$@"
+exec "${kahawai}" "${select[@]}" --port_list="${ports}" "$@"
