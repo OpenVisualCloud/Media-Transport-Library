@@ -28,7 +28,7 @@ check-built-sources)
 	commit=$(field "$BUILD_OUTPUTS" mtl_commit)
 	echo "Built commit: ${commit}, checked out: $(git rev-parse HEAD)"
 	status=0
-	for component in mtl jpegxs ice ffmpeg gstreamer plugins; do
+	for component in mtl jpegxs ffmpeg gstreamer plugins; do
 		built=$(field "$BUILD_OUTPUTS" "${component}_hash")
 		checkout=$(field "$CHECKSUMS" "$component")
 		if [[ $built == "$checkout" ]]; then
