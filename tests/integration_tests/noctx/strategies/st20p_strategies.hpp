@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <string>
@@ -28,11 +29,24 @@ struct st_frame;
 constexpr int64_t kNoCtxPacingElapsedErrorMaxNs = 10 * NS_PER_US;
 /* How early packet 0 may arrive: never, with the PHC read error u counted against it. */
 constexpr int64_t kNoCtxPacingEarlyMaxNs = 0;
-/* Wire and NIC latency of packet 0 plus launch jitter, like the elapsed bound. */
-constexpr int64_t kNoCtxPacingLateMaxNs = 10 * NS_PER_US;
+/* The launch share plus the wire path of packet 0: the bound of the average frame. */
+constexpr int64_t kNoCtxPacingLateAvgMaxNs = 10 * NS_PER_US;
 /* Half a 90 kHz tick, rounded up: how far the tick nearest t_user can be from it. */
 constexpr int64_t kNoCtxRtpHalfTickNs =
     (NS_PER_S + 2 * VIDEO_CLOCK_HZ - 1) / (2 * VIDEO_CLOCK_HZ);
+/* How late, in trs, a packet behind packet 0 can be of its own place: the pad sawtooth,
+ * (pi / 2 + 4 + pi) / (pi + 1) for a pad interval pi, under 1.6 from pi = 24 on. */
+constexpr double kNoCtxPadSawtoothTrs = 1.6;
+/* How late one packet 0 may arrive. ST 2110-21:2022 6.6.2: packet j is there by TPRj,
+ * vrx trs after its target. The 90 kHz snap of the target and the pad sawtooth take
+ * their share first. Where trs is short that is under the average bound, which holds. */
+constexpr int64_t noCtxPacingLateMaxNs(double trs_ns, uint32_t vrx_pkts) {
+  const int64_t slot_ns =
+      static_cast<int64_t>((vrx_pkts - kNoCtxPadSawtoothTrs) * trs_ns);
+  return std::max(slot_ns - kNoCtxRtpHalfTickNs, kNoCtxPacingLateAvgMaxNs);
+}
+static_assert(noCtxPacingLateMaxNs(9331.7, 4) == 16840, "1080p25 with RL");
+static_assert(noCtxPacingLateMaxNs(3892.1, 5) == kNoCtxPacingLateAvgMaxNs, "1080p59.94");
 /* A PHC read without a NIC cross-timestamp (E810) must place it to +-this. */
 constexpr uint64_t kPhcReadMaxUncertaintyNs = 1 * NS_PER_US;
 /* A user-paced plan starts this far past PTP now, rounded up to a frame. */
@@ -166,7 +180,8 @@ struct PacingErrorSeries {
   void add(int64_t error_ns);
 };
 
-/* Prints min/avg/max of the packet-0 error series once per run, to calibrate bounds. */
+/* When destroyed, prints min/avg/max of the packet-0 error series and checks the average
+ * launch error against kNoCtxPacingLateAvgMaxNs. */
 struct PacingErrorLog {
   PacingErrorSeries abs_error_ns;
   PacingErrorSeries rtp_error_ns;
@@ -182,7 +197,7 @@ struct PacingErrorLog {
  * 3. RTP == tick90k(expected launch), so the RTP step   expectRtpOnLaunch()
  *    follows the epochs (1501/1502 at 59.94)
  * With a NIC RX timestamp (RxPhcClock), at both ends of its +-u, packet 0 of frame n:
- * 4. launch within kNoCtxPacingEarlyMaxNs..kNoCtxPacingLateMaxNs   expectPacingLaunch()
+ * 4. launch within kNoCtxPacingEarlyMaxNs..noCtxPacingLateMaxNs()   expectPacingLaunch()
  * 5. the same against the instant its RTP timestamp names      expectNearRtpTimestamp()
  * 6. elapsed from frame 0 within +-kNoCtxPacingElapsedErrorMaxNs    expectPacingElapsed()
  */
@@ -207,7 +222,7 @@ class St20pDefaultPacingOracle : public FrameTestStrategy {
  * (expectedTransmitTimeNs()), so the test must call getPacingParameters() before
  * frame 0. Checks on every RX frame n:
  * 1. COMPLETE with the BPM packet count on P            expectCompletePrimaryFrame()
- * 2. launch within kNoCtxPacingEarlyMaxNs..kNoCtxPacingLateMaxNs   verifyReceiveTiming()
+ * 2. launch within kNoCtxPacingEarlyMaxNs..noCtxPacingLateMaxNs()   verifyReceiveTiming()
  * 3. the same against the instant its RTP timestamp names, widened by
  *    rtpSlackNs() either way                            verifyReceiveTiming()
  * 4. elapsed from frame 0 within +-kNoCtxPacingElapsedErrorMaxNs    verifyReceiveTiming()

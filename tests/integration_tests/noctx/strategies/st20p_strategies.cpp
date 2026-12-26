@@ -229,7 +229,8 @@ void skipOrFailWithoutNicRxTimestamps(const char* port, uint64_t receive_timesta
 }
 
 void expectPacingLaunch(uint64_t frame_idx, uint64_t receive_ptp_ns,
-                        uint64_t expected_launch_ns, int64_t u, PacingErrorLog* log) {
+                        uint64_t expected_launch_ns, int64_t late_max_ns, int64_t u,
+                        PacingErrorLog* log) {
   const int64_t abs_error_ns = static_cast<int64_t>(receive_ptp_ns - expected_launch_ns);
   log->abs_error_ns.add(abs_error_ns);
 
@@ -237,7 +238,7 @@ void expectPacingLaunch(uint64_t frame_idx, uint64_t receive_ptp_ns,
       << "frame " << frame_idx << ": packet 0 abs_error=" << abs_error_ns << "+-" << u
       << "ns measured=" << receive_ptp_ns << "ns expected launch=" << expected_launch_ns
       << "ns";
-  EXPECT_LE(abs_error_ns + u, kNoCtxPacingLateMaxNs)
+  EXPECT_LE(abs_error_ns + u, late_max_ns)
       << "frame " << frame_idx << ": packet 0 abs_error=" << abs_error_ns << "+-" << u
       << "ns measured=" << receive_ptp_ns << "ns expected launch=" << expected_launch_ns
       << "ns";
@@ -267,7 +268,8 @@ void expectPacingElapsed(uint64_t frame_idx, const RxTime& rx, const PacingAncho
 
 /* Packet 0 against the instant its RTP timestamp names, the launch bounds +-slack_ns. */
 void expectNearRtpTimestamp(uint64_t frame_idx, uint64_t receive_ptp_ns, uint32_t rtp,
-                            int64_t slack_ns, int64_t u, PacingErrorLog* log) {
+                            int64_t late_max_ns, int64_t slack_ns, int64_t u,
+                            PacingErrorLog* log) {
   const uint64_t rtp_ns = st10_media_clk_to_tai(receive_ptp_ns, rtp, VIDEO_CLOCK_HZ);
   const int64_t rtp_error_ns = static_cast<int64_t>(receive_ptp_ns - rtp_ns);
   log->rtp_error_ns.add(rtp_error_ns);
@@ -276,7 +278,7 @@ void expectNearRtpTimestamp(uint64_t frame_idx, uint64_t receive_ptp_ns, uint32_
       << "frame " << frame_idx << ": packet 0 rtp_error=" << rtp_error_ns << "+-" << u
       << "ns measured=" << receive_ptp_ns << "ns RTP " << rtp << " names " << rtp_ns
       << "ns";
-  EXPECT_LE(rtp_error_ns + u, kNoCtxPacingLateMaxNs + slack_ns)
+  EXPECT_LE(rtp_error_ns + u, late_max_ns + slack_ns)
       << "frame " << frame_idx << ": packet 0 rtp_error=" << rtp_error_ns << "+-" << u
       << "ns measured=" << receive_ptp_ns << "ns RTP " << rtp << " names " << rtp_ns
       << "ns";
@@ -284,11 +286,12 @@ void expectNearRtpTimestamp(uint64_t frame_idx, uint64_t receive_ptp_ns, uint32_
 
 /* Packet-0 launch, RTP and elapsed checks; the first frame checked becomes the anchor. */
 void expectPacing(uint64_t frame_idx, mtl_handle mt, const RxTime& rx,
-                  uint64_t expected_ns, uint32_t rtp, int64_t rtp_slack_ns,
-                  PacingAnchor* anchor, PacingErrorLog* log) {
+                  uint64_t expected_ns, int64_t late_max_ns, uint32_t rtp,
+                  int64_t rtp_slack_ns, PacingAnchor* anchor, PacingErrorLog* log) {
   const RxTime ptp = monotonicRawToPtp(mt, rx);
-  expectPacingLaunch(frame_idx, ptp.ns, expected_ns, ptp.u_ns, log);
-  expectNearRtpTimestamp(frame_idx, ptp.ns, rtp, rtp_slack_ns, ptp.u_ns, log);
+  expectPacingLaunch(frame_idx, ptp.ns, expected_ns, late_max_ns, ptp.u_ns, log);
+  expectNearRtpTimestamp(frame_idx, ptp.ns, rtp, late_max_ns, rtp_slack_ns, ptp.u_ns,
+                         log);
   if (!anchor->rx.ns) {
     *anchor = {rx, expected_ns};
     return;
@@ -484,6 +487,8 @@ PacingErrorLog::~PacingErrorLog() {
           (long long)(e.count ? e.min : 0),
           (long long)(e.count ? e.sum / (int64_t)e.count : 0),
           (long long)(e.count ? e.max : 0));
+  EXPECT_LE(a.sum / static_cast<int64_t>(a.count), kNoCtxPacingLateAvgMaxNs)
+      << "packet 0 is late on average";
 }
 
 RxPhcClock::~RxPhcClock() {
@@ -603,8 +608,9 @@ void St20pDefaultPacingOracle::rxTestFrameModifier(void* frame, size_t /*frame_s
           idx_rx, f->receive_timestamp,
           st20pParent->sessionsOpsRx.port.port[MTL_SESSION_PORT_P],
           st20pParent->ctx->handle, &rx))
-    expectPacing(idx_rx, st20pParent->ctx->handle, rx, launch_ns, f->rtp_timestamp, 0,
-                 &anchor, &pacingLog);
+    expectPacing(idx_rx, st20pParent->ctx->handle, rx, launch_ns,
+                 noCtxPacingLateMaxNs(trsNs, vrxPkts), f->rtp_timestamp, 0, &anchor,
+                 &pacingLog);
 
   idx_rx++;
 }
@@ -690,6 +696,7 @@ void St20pUserPacingOracle::verifyReceiveTiming(uint64_t frame_idx, const st_fra
                                     handler->sessionsOpsRx.port.port[MTL_SESSION_PORT_P],
                                     handler->ctx->handle, &rx))
     expectPacing(frame_idx, handler->ctx->handle, rx, expected_transmit_time_ns,
+                 noCtxPacingLateMaxNs(pacing_trs_ns, pacing_vrx_pkts),
                  frame->rtp_timestamp, rtpSlackNs(), &anchor, &pacingLog);
 }
 

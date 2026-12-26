@@ -400,11 +400,17 @@ live values with `st20p_tx_get_pacing_params()`, and do not hardcode them. At 10
   cross-timestamp: `PTP_SYS_OFFSET_EXTENDED` reads it to ±u ≤ 1 µs, and the mapped time has the
   weighted ±u of the reads. Each check below must hold at both ends of ±u. A PHC that the test
   cannot read to ±1 µs fails. Each run prints `NoCtx RX PHC: rate …`.
-- **Strict ST20p: launch 0/+10 µs, RTP instant 0/+10 µs, elapsed from frame 0 ±10 µs.** The oracle
+- **Strict ST20p: launch and RTP instant never early and in the drain slot, launch +10 µs on
+  average, elapsed from frame 0 ±10 µs.** The oracle
   checks packet 0 of each frame `n` three times, at both ends of ±u, and prints the three error
   series (`NoCtx pacing: …`):
   - Launch: the RX time, mapped to the fake PTP clock, against the launch target:
-    `0 ≤ rx(n) − expected_tx(n) ≤ +10 µs`. 10 µs covers the path latency and the launch jitter.
+    `0 ≤ rx(n) − expected_tx(n) ≤ late_max`, and the average of the run is at most 10 µs, which covers
+    the path latency and the planned launch. `late_max` (`noCtxPacingLateMaxNs()`) is
+    `(VRX − 1.6)·trs − 5.56 µs`, and not less than 10 µs. ST 2110-21:2022 §6.6.2 (p11) requires packet
+    `j` no later than TPR<sub>j</sub>, `VRX·trs` after its target. The pads put a packet up to
+    1.6 `trs` behind its place, and the 90 kHz snap takes up to 5.56 µs. That is 16.8 µs at 1080p25,
+    19.6 µs at 720p50, 15.5 µs at 720p59.94 and 10 µs at 1080p59.94.
   - RTP: the same bounds against the instant that the RTP timestamp names, which is the launch
     target in the snapped modes. In exact mode the RTP is the tick nearest to `t_user`, so the bounds
     are wider by half a tick (`kNoCtxRtpHalfTickNs`, 5.56 µs) on each side.
