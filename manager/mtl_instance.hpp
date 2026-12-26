@@ -191,7 +191,8 @@ void mtl_instance::handle_message_put_lcore(mtl_lcore_message_t* lcore_msg) {
 void mtl_instance::handle_message_register(mtl_register_message_t* register_msg) {
   pid = ntohl(register_msg->pid);
   uid = ntohl(register_msg->uid);
-  hostname = std::string(register_msg->hostname, 64);
+  hostname = std::string(register_msg->hostname,
+                         strnlen(register_msg->hostname, sizeof(register_msg->hostname)));
   uint16_t num_if = ntohs(register_msg->num_if);
   for (int i = 0; i < num_if; i++) {
     unsigned int ifindex = ntohl(register_msg->ifindex[i]);
