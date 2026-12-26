@@ -13,7 +13,9 @@ import re
 from pathlib import Path
 
 import pytest
-from common.generate_report import scan_logs
+from common import generate_report
+from common.generate_report import SweepTest, scan_logs
+from common.nicctl import vf_pool_line
 from mtl_engine import performance_monitoring as monitoring
 
 DATA = Path(__file__).parent / "data" / "perf"
@@ -90,3 +92,43 @@ def test_the_report_reads_the_same_result(sample, tmp_path):
 @pytest.mark.parametrize("sample", EXPECTED)
 def test_the_same_fps_give_the_same_verdict(sample):
     assert list(_probes(sample)) == EXPECTED[sample]["probes"]
+
+
+def test_the_report_names_the_ports_and_the_dma_of_each_host(tmp_path):
+    logs = tmp_path / "2026-12-23T02-00-58"
+    logs.mkdir()
+    pools = "".join(
+        f"2026-12-23 02:01:30.009 nic_port_list INFO "
+        f"{vf_pool_line(host, port, pf, vfs)}\n"
+        for host, port, pf, vfs in (
+            ("sut", "primary", "0000:15:00.0", ["0000:15:01.0", "0000:15:01.1"]),
+            ("sut", "redundant", "0000:15:00.1", ["0000:15:11.0"]),
+            ("companion", "primary", "0000:16:00.0", ["0000:16:01.0"]),
+        )
+    )
+    (logs / "pytest.log").write_text(pools + (DATA / "redundant.txt").read_text())
+
+    _, _, hosts = scan_logs(str(tmp_path))
+
+    assert [(h.name, h.role, h.ports) for h in hosts] == [
+        ("companion", "companion", [("0000:16:00.0", "0000:16:01.0")]),
+        (
+            "sut",
+            "dut",
+            [("0000:15:00.0", "0000:15:01.0"), ("0000:15:00.1", "0000:15:11.0")],
+        ),
+    ]
+    assert [h.dma for h in hosts] == [
+        None,
+        ("0000:00:01.0,0000:05:01.0", "0", "SAME"),
+    ]
+
+
+def test_the_report_names_the_video_of_the_tests_that_ran():
+    tests = [
+        SweepTest(tested_side="RX", mode="SC", resolution=resolution, fps=fps)
+        for resolution, fps in (("2160p", 25), ("1080p", 59), ("1080p", 59))
+    ]
+    page = generate_report._generate_html(tests, {}, [])
+    assert "<td>1080p at 59.94 fps, 2160p at 25 fps</td>" in page
+    assert "1920" not in page and "59.34" not in page

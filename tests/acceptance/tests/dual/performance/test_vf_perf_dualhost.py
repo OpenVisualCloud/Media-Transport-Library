@@ -93,8 +93,11 @@ SUT_DROP_MARKERS = (
 # ("missed" up to v26.01).
 MISSED_PKTS = re.compile(r"(?:unrecovered|missed): [1-9]")
 
-# Exit codes that mean the app died rather than finished.
-CRASH_EXIT_CODES = (134, 137, 139, 244, 251)  # SIGABRT, SIGKILL, SIGSEGV, DPDK, DPDK
+# Exit codes that mean the app died, or did not start, rather than finished.  RxTxApp
+# exits with the error that it got, modulo 256: 244 is -ENOMEM, which it returns when
+# mtl_init() fails, also on a link that is down, and 251 is -EIO, of a session that it
+# cannot create or of mtl_start().
+CRASH_EXIT_CODES = (134, 137, 139, 244, 251)  # SIGABRT, SIGKILL, SIGSEGV, ENOMEM, EIO
 
 # ── Scheduler session quotas ──
 # Controls how many sessions the library places on each scheduler (lcore).
@@ -460,8 +463,7 @@ def _quota_for_sessions(per_sch: int, media_config: dict, fps: int, ports: int) 
 def _is_crash_code(return_code: int) -> bool:
     """Return True if *return_code* means the app died rather than exited.
 
-    A negative code is a signal reported by the process runner; the rest are
-    the ones RxTxApp and DPDK are seen to abort with.
+    A negative code is a signal reported by the process runner.
     """
     return return_code < 0 or return_code in CRASH_EXIT_CODES
 

@@ -17,7 +17,7 @@ import pytest
 from common.collect_platform_info import collect_platform_info
 from common.host_setup import check_hugepages, ensure_pf_up
 from common.mtl_manager.mtlManager import MtlManager
-from common.nicctl import InterfaceSetup, Nicctl
+from common.nicctl import InterfaceSetup, Nicctl, vf_pool_line
 from create_pcap_file.netsniff import (
     DROP_AFTER_TAP_PREF,
     NetsniffRecorder,
@@ -840,8 +840,9 @@ def nic_port_list(hosts: dict, mtl_path, test_config, host_dma_devices) -> None:
         vfs = nicctl.vfio_list(host.network_interfaces[0].pci_address.lspci)
         # Store VFs on the host object for later use
         host.vfs = vfs
-        logger.info(f"Host {host.name}: primary port VF pool ({len(vfs)}): {vfs}")
-        ensure_pf_up(host, host.network_interfaces[0].pci_address.lspci)
+        pf = host.network_interfaces[0].pci_address.lspci
+        logger.info(vf_pool_line(host.name, "primary", pf, vfs))
+        ensure_pf_up(host, pf)
 
         # Redundant port (interface_index 1) - optional, for redundant mode.
         # In multi-host setups with capture enabled, the 2nd PF may be
@@ -864,10 +865,9 @@ def nic_port_list(hosts: dict, mtl_path, test_config, host_dma_devices) -> None:
                     )
                 vfs_r = nicctl.vfio_list(host.network_interfaces[1].pci_address.lspci)
                 host.vfs_r = vfs_r
-                ensure_pf_up(host, host.network_interfaces[1].pci_address.lspci)
-                logger.info(
-                    f"Host {host.name}: redundant port VF pool ({len(vfs_r)}): {vfs_r}"
-                )
+                pf = host.network_interfaces[1].pci_address.lspci
+                ensure_pf_up(host, pf)
+                logger.info(vf_pool_line(host.name, "redundant", pf, vfs_r))
             except Exception as e:
                 logger.warning(
                     f"Host {host.name}: could not setup redundant port VFs: {e}"

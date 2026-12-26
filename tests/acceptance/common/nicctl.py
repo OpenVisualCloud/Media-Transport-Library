@@ -21,6 +21,11 @@ _NICCTL_LONG_TIMEOUT = 60  # create_vf binds N VFs, allow more headroom
 _VFIO_IDLE_TIMEOUT = 20  # how long to wait for VFIO group to be released
 
 
+def vf_pool_line(host_name: str, port: str, pf: str, vfs: list) -> str:
+    """The log line of a port's VFs, which generate_report.py reads."""
+    return f"Host {host_name}: {port} port VF pool ({len(vfs)}) of PF {pf}: {vfs}"
+
+
 class Nicctl:
     """Wrapper of mtl_nicctl.sh script from Media-Transport-Library."""
 

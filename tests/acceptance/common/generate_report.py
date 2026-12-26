@@ -27,26 +27,13 @@ from datetime import datetime
 
 
 @dataclass
-class NicDmaInfo:
-    """NIC and DMA configuration parsed from RxTxApp logs."""
-
-    vf_addr: str = ""
-    pf_addr: str = ""
-    nic_numa: str = ""
-    dma_device: str = ""
-    dma_numa: str = ""
-    numa_match: str = ""  # "SAME" or "DIFFERENT"
-    pf_vf_pairs: list = field(default_factory=list)  # [(pf, vf), ...]
-
-
-@dataclass
 class HostInfo:
-    """Host info derived from runtime log data."""
+    """What the logs say about one host."""
 
-    name: str = ""
+    name: str
     role: str = ""  # "dut" / "companion"
-    vfs: list = field(default_factory=list)
-    nic_dma: NicDmaInfo = field(default_factory=NicDmaInfo)
+    ports: list = field(default_factory=list)  # [(PF, the VF that the sweeps use)]
+    dma: tuple | None = None  # (devices, their NUMA nodes, "SAME" or "MIXED")
 
 
 @dataclass
@@ -123,25 +110,17 @@ RE_MEASURED_HDR = re.compile(r"---\s+Measured\s+\(")
 RE_COMPANION_HDR = re.compile(r"---\s+Companion\s+\(")
 RE_DEV_TX = re.compile(r"DEV TX:\s+([\d.]+)\s+Mb/s")
 RE_DEV_RX = re.compile(r"DEV RX:\s+([\d.]+)\s+Mb/s")
-RE_VFS = re.compile(r"Host (\S+): redundant port VFs: \[(.+?)\]")
-RE_DMA_ENABLED = re.compile(
-    r"DMA enabled\s*(?:\((\w+)\))?\s*:\s*(\S+)\s*\("
-    r"(.+?),\s*NUMA\s*(\d+)\)\s*"
-    r"for NIC\s*(\S+)\s*\(NUMA\s*(\d+)\)\s*"
-    r"on\s*(\S+)\s*.\s*NUMA\s*(\w+)"
+# nicctl.vf_pool_line(): the sweeps use the first VF of each pool.
+RE_VF_POOL = re.compile(
+    r"Host (\S+): (?:primary|redundant) port VF pool \(\d+\) of PF (\S+): "
+    r"\['([^']+)'"
 )
-# Multi-device variant produced by setup_host_dma_all():
-#   DMA enabled (RX): 2 device(s) [addr,...] (type, NUMA [N]) for NIC vf (NUMA N) on host — NUMA SAME
-RE_DMA_ENABLED_ALL = re.compile(
-    r"DMA enabled\s*(?:\((\w+)\))?\s*:\s*\d+\s+device\(s\)\s*\[([^\]]+)\]\s*\("
-    r"(.+?),\s*NUMA\s*\[([^\]]+)\]\)\s*"
-    r"for NIC\s*(\S+)\s*\(NUMA\s*(\d+)\)\s*"
-    r"on\s*(\S+)\s*.\s*NUMA\s*(\w+)"
+# "DMA enabled (RX): 2 device(s) [addr,addr] (type, NUMA [0]) for NIC vf (NUMA 0) on
+# host — NUMA SAME", of dma.setup_host_dma_all()
+RE_DMA = re.compile(
+    r"DMA enabled \(RX\): \d+ device\(s\) \[([^\]]+)\] \(.+, NUMA \[([^\]]+)\]\) "
+    r"for NIC \S+ \(NUMA \d+\) on (\S+) \S NUMA (\w+)"
 )
-RE_NICCTL_CMD = re.compile(
-    r"Executing\s+>(?:[\d.]+\.(\d+)|\S+)>\s+'[^']*nicctl\.sh\s+list\s+([\da-fA-F:.]+)'"
-)
-RE_PCI_LINE = re.compile(r"^([\da-fA-F]{4}:[\da-fA-F]{2}:[\da-fA-F]{2}\.\d+)\s*$")
 RE_LOG_PREFIX = re.compile(
     r"^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+\s+\S+\s+\S+\s*"
 )
@@ -149,24 +128,9 @@ RE_LOG_PREFIX = re.compile(
 # ── Parsing ───────────────────────────────────────────────────────────
 
 
-def _parse_log_file(log_path: str, dir_name: str = ""):
-    """Parse a single log file for VFs, NIC/DMA info, and sweep tests.
-
-    Returns (vf_map, nic_info, pf_vf_map, sweep_tests) where:
-    - vf_map: {hostname: [vf_addrs]} from "redundant port VFs" lines
-    - nic_info: {hostname: NicDmaInfo}
-    - pf_vf_map: {ip_suffix: {pf: [vfs]}} from nicctl output
-    - sweep_tests: list of SweepTest
-    """
-    vf_map: dict[str, list[str]] = {}
-    info: dict[str, NicDmaInfo] = {}
-    pf_vf_map: dict[str, dict[str, list[str]]] = {}
-
-    # nicctl state
-    nicctl_suffix: str | None = None
-    nicctl_pf: str | None = None
-    collecting_vfs = False
-
+def _parse_log_file(log_path: str, dir_name: str, hosts: dict[str, HostInfo]):
+    """Return the sweep tests of a log file, and put what it says about the hosts
+    into *hosts*, by name."""
     # Sweep parsing state
     tests: list[SweepTest] = []
     host_assign = cmd = cores = core_ids = ""
@@ -177,44 +141,18 @@ def _parse_log_file(log_path: str, dir_name: str = ""):
     config_lines: list[str] = []
     rxtxapp_config: dict = {}
 
-    if not dir_name:
-        dir_name = os.path.basename(os.path.dirname(log_path))
-
     with open(log_path, "r", errors="replace") as f:
         for line in f:
-            # ── VF list ──
-            m = RE_VFS.search(line)
+            m = RE_VF_POOL.search(line)
             if m:
-                vfs = [v.strip().strip("'\"") for v in m.group(2).split(",")]
-                vf_map[m.group(1)] = vfs
+                host = hosts.setdefault(m[1], HostInfo(m[1]))
+                if (m[2], m[3]) not in host.ports:
+                    host.ports.append((m[2], m[3]))
                 continue
 
-            # ── DMA enabled (single device) ──
-            m = RE_DMA_ENABLED.search(line)
+            m = RE_DMA.search(line)
             if m:
-                _role, dma_dev, _dtype, dma_numa = m.group(1, 2, 3, 4)
-                nic_vf, nic_numa, hostname, numa_match = m.group(5, 6, 7, 8)
-                nd = info.setdefault(hostname, NicDmaInfo())
-                nd.vf_addr = nic_vf
-                nd.nic_numa = nic_numa
-                nd.dma_device = dma_dev
-                nd.dma_numa = dma_numa
-                nd.numa_match = numa_match
-                continue
-
-            # ── DMA enabled (multi-device from setup_host_dma_all) ──
-            m = RE_DMA_ENABLED_ALL.search(line)
-            if m:
-                dma_dev = m.group(2)  # comma-separated list
-                # groups 1 (role) and 3 (dtype) intentionally skipped
-                dma_numa_str = m.group(4).strip()  # e.g. "0" or "0, 1"
-                nic_vf, nic_numa, hostname, numa_match = m.group(5, 6, 7, 8)
-                nd = info.setdefault(hostname, NicDmaInfo())
-                nd.vf_addr = nic_vf
-                nd.nic_numa = nic_numa
-                nd.dma_device = dma_dev
-                nd.dma_numa = dma_numa_str
-                nd.numa_match = numa_match
+                hosts.setdefault(m[3], HostInfo(m[3])).dma = (m[1], m[2], m[4])
                 continue
 
             # ── Host assignment ──
@@ -226,27 +164,6 @@ def _parse_log_file(log_path: str, dir_name: str = ""):
                 passed_runs = {}
                 in_m = in_c = collecting_sweep = in_config = False
                 steps, config_lines, rxtxapp_config = [], [], {}
-                continue
-
-            # ── nicctl PF→VF mapping ──
-            m = RE_NICCTL_CMD.search(line)
-            if m:
-                nicctl_suffix = m.group(1)  # None when IP is masked (e.g. ***)
-                nicctl_pf = m.group(2) if nicctl_suffix else None
-                collecting_vfs = False
-                continue
-            if nicctl_pf and "stdout>>" in line:
-                collecting_vfs = True
-                pf_vf_map.setdefault(nicctl_suffix, {})[nicctl_pf] = []
-                continue
-            if collecting_vfs:
-                stripped = line.strip()
-                vm = RE_PCI_LINE.match(stripped)
-                if vm:
-                    pf_vf_map[nicctl_suffix][nicctl_pf].append(vm.group(1))
-                elif stripped:
-                    collecting_vfs = False
-                    nicctl_pf = None
                 continue
 
             # ── Test command ──
@@ -414,36 +331,7 @@ def _parse_log_file(log_path: str, dir_name: str = ""):
                 collecting_sweep = False
                 continue
 
-    # Cross-reference: find PF for each host's VF using nicctl output,
-    # and resolve all redundant VFs to PF/VF pairs
-    for hostname, nd in info.items():
-        suffix_m = re.search(r"_(\d+)$", hostname)
-        if not suffix_m:
-            continue
-        host_pfs = pf_vf_map.get(suffix_m.group(1), {})
-        if nd.vf_addr and not nd.pf_addr:
-            for pf, vfs in host_pfs.items():
-                if nd.vf_addr in vfs:
-                    nd.pf_addr = pf
-                    break
-    return vf_map, info, pf_vf_map, tests
-
-
-def _merge_nic_info(target: NicDmaInfo, source: NicDmaInfo):
-    """Merge non-empty fields from *source* into *target*."""
-    for attr in (
-        "vf_addr",
-        "pf_addr",
-        "nic_numa",
-        "dma_device",
-        "dma_numa",
-        "numa_match",
-    ):
-        val = getattr(source, attr)
-        if val:
-            setattr(target, attr, val)
-    if source.pf_vf_pairs:
-        target.pf_vf_pairs = source.pf_vf_pairs
+    return tests
 
 
 def _load_per_host_platforms(directory: str) -> dict[str, dict]:
@@ -466,9 +354,7 @@ def scan_logs(log_root: str):
     """Scan log dirs → (tests, per_host_platforms, hosts)."""
     best: dict[str, SweepTest] = {}
     per_host: dict[str, dict] = {}
-    vf_map: dict[str, list[str]] = {}
-    nic_dma_map: dict[str, NicDmaInfo] = {}
-    all_pf_vf: dict[str, dict[str, list[str]]] = {}
+    found: dict[str, HostInfo] = {}
 
     log_root = os.path.abspath(log_root)
     dirs = sorted(
@@ -495,8 +381,7 @@ def scan_logs(log_root: str):
                 log_files.extend(
                     os.path.join(root, fn) for fn in files if fn.endswith(".log")
                 )
-        # Also parse pytest.log for fixture/setup data (nicctl PF→VF
-        # mapping, VF creation, DMA setup) that is NOT in per-test logs.
+        # Also parse pytest.log: only it has the VF pools of the session fixtures.
         # Sweep tests found here are harmless duplicates (overwritten by key).
         pytest_log = os.path.join(dp, "pytest.log")
         if os.path.exists(pytest_log):
@@ -505,22 +390,7 @@ def scan_logs(log_root: str):
             continue
 
         for lf in log_files:
-            vfs, nd, pf_vf, sweeps = _parse_log_file(lf, dir_name=dn)
-            vf_map.update(vfs)
-            # Accumulate nicctl PF→VF mapping
-            for suffix, pf_dict in pf_vf.items():
-                merged = all_pf_vf.setdefault(suffix, {})
-                for pf, vf_list in pf_dict.items():
-                    if vf_list:
-                        merged[pf] = vf_list
-            # Merge NIC/DMA info (don't overwrite non-empty fields)
-            for hostname, new_nd in nd.items():
-                existing = nic_dma_map.get(hostname)
-                if existing:
-                    _merge_nic_info(existing, new_nd)
-                else:
-                    nic_dma_map[hostname] = new_nd
-            for t in sweeps:
+            for t in _parse_log_file(lf, dn, found):
                 best[t.key] = t
 
     # Top-level per-host configs
@@ -529,83 +399,18 @@ def scan_logs(log_root: str):
         per_host.update(ph)
 
     all_tests = list(best.values())
-    hosts = _extract_hosts(all_tests, vf_map)
-
-    # Build a VF map from rxtxapp_config interfaces for DUT host.
-    # This is the most reliable source: the captured JSON config always
-    # contains the VF PCI address used by the measured (DUT) application.
-    config_vf_map: dict[str, str] = {}  # {hostname: vf_addr}
-    for t in all_tests:
-        cfg = t.rxtxapp_config
-        if not cfg:
-            continue
-        ifaces = cfg.get("interfaces", [])
-        if not ifaces:
-            continue
-        vf_from_cfg = ifaces[0].get("name", "")
-        if not vf_from_cfg:
-            continue
-        # Determine DUT hostname from host_assignment
-        ha = RE_HOST_ASSIGN.search(t.host_assignment or "")
-        if ha:
-            dut_name = ha.group(1)
-            config_vf_map.setdefault(dut_name, vf_from_cfg)
-
-    # Enrich hosts with NIC/DMA info
-    for h in hosts:
-        nd = nic_dma_map.get(h.name)
-        if nd:
-            h.nic_dma = nd
-        # Use "redundant port VFs" as authoritative VF source (all hosts)
-        host_vfs = vf_map.get(h.name, [])
-        if host_vfs and not h.nic_dma.vf_addr:
-            h.nic_dma.vf_addr = host_vfs[0]
-        # Fallback: use VF from rxtxapp_config interfaces
-        if not h.nic_dma.vf_addr:
-            cfg_vf = config_vf_map.get(h.name, "")
-            if cfg_vf:
-                h.nic_dma.vf_addr = cfg_vf
-        # Resolve PF from nicctl output
-        if h.nic_dma.vf_addr and not h.nic_dma.pf_addr:
-            suffix_m = re.search(r"_(\d+)$", h.name)
-            if suffix_m:
-                for pf, pf_vfs in all_pf_vf.get(suffix_m.group(1), {}).items():
-                    if h.nic_dma.vf_addr in pf_vfs:
-                        h.nic_dma.pf_addr = pf
-                        break
-        # Default single PF/VF pair
-        if not h.nic_dma.pf_vf_pairs and h.nic_dma.pf_addr and h.nic_dma.vf_addr:
-            h.nic_dma.pf_vf_pairs = [(h.nic_dma.pf_addr, h.nic_dma.vf_addr)]
-        # Fallback NUMA from platform_config.json
-        if not h.nic_dma.nic_numa:
-            plat = per_host.get(h.name, {})
-            h.nic_dma.nic_numa = (
-                plat.get("hw_configuration", {}).get("nic_numa", "") or ""
-            )
-
-    return all_tests, per_host, hosts
+    return all_tests, per_host, _test_hosts(all_tests, found)
 
 
-def _extract_hosts(
-    tests: list[SweepTest], vf_map: dict[str, list[str]]
-) -> list[HostInfo]:
-    """Derive host names and roles from sweep test host_assignment strings."""
-    dut_name = ""
-    all_hosts: set[str] = set()
+def _test_hosts(tests: list[SweepTest], found: dict[str, HostInfo]) -> list[HostInfo]:
+    """The hosts of *tests*, by name, each with its role."""
+    hosts: dict[str, HostInfo] = {}
     for t in tests:
-        if not t.host_assignment:
-            continue
         m = RE_HOST_ASSIGN.search(t.host_assignment)
-        if m:
-            dut_name = m.group(1)
-            all_hosts.add(m.group(3))
-            all_hosts.add(m.group(4))
-    return [
-        HostInfo(
-            name=n, role="dut" if n == dut_name else "companion", vfs=vf_map.get(n, [])
-        )
-        for n in sorted(all_hosts)
-    ]
+        for name in m.group(3, 4) if m else ():
+            hosts[name] = found.get(name, HostInfo(name))
+            hosts[name].role = "dut" if name == m[1] else "companion"
+    return [hosts[name] for name in sorted(hosts)]
 
 
 # ── HTML ──────────────────────────────────────────────────────────────
@@ -840,6 +645,13 @@ def platform_html(left_label: str, left: dict, right_label: str, right: dict) ->
     )
 
 
+def _workload(tests) -> str:
+    """The video of *tests*, e.g. "1080p at 59.94 fps, 2160p at 25 fps"."""
+    rates = {29: "29.97", 59: "59.94"}
+    videos = sorted({(int(t.resolution.rstrip("p")), t.fps) for t in tests})
+    return ", ".join(f"{h}p at {rates.get(fps, fps)} fps" for h, fps in videos)
+
+
 def _generate_html(tests, per_host, hosts, run_rows=()) -> str:
     now = datetime.now().strftime("%Y-%m-%d %H:%M")
     p = [html_head("MTL ST2110 VF Performance Report", now)]
@@ -885,33 +697,18 @@ def _generate_html(tests, per_host, hosts, run_rows=()) -> str:
                 ("Standard", "SMPTE ST 2110-20 (Uncompressed Video)"),
                 ("Transport", "RTP over UDP/IPv4 (unicast)"),
                 ("Video Format", "YUV 4:2:2 10-bit (ST20_FMT_YUV_422_10BIT)"),
-                ("Resolution", "1920 × 1080 progressive"),
-                ("Frame Rate", "59.94 fps"),
+                ("Resolution and Frame Rate", _workload(tests)),
                 ("Packing Mode", "GPM (General Packing Mode)"),
-                (
-                    "RTP Payload / Packet",
-                    "~1,200–1,314 bytes (varies by scan-line packing)",
-                ),
-                ("Packets / Frame", "~3,945 (trained by HW pacer)"),
-                (
-                    "Ethernet Frame Size",
-                    "≤ 1,500 bytes (MTU); Eth 14 + IP 20 + UDP 8 + RTP 12 + RFC 4175 SRD 8 + payload",
-                ),
-                (
-                    "Bandwidth / Session",
-                    "~2,589 Mb/s (video payload + protocol overhead)",
-                ),
-                ("Frame Size (uncompressed)", "5,184,000 bytes (4.94 MB) per frame"),
                 (
                     "Pass Criteria",
                     "A run passes when every session averages at least 99 % of the "
-                    "frame rate: 59.34 fps at 59.94 fps. The worst 10 % of a session's "
+                    "frame rate. The worst 10 % of a session's "
                     "stat dumps (at least one) are left out of its average. A run does "
                     "not pass when MTL flags any frame of the sender against the "
                     "ST 2110-21 VRX model (“VRX may break” in a step). An RX session "
-                    "below 59.34 fps still passes when its sender was ramping up: it "
-                    "must reach 59.34 fps by the end and get at least 99 % of what was "
-                    "sent.",
+                    "below 99 % of the frame rate still passes when its sender was "
+                    "ramping up: it must reach 99 % by the end and get at least 99 % of "
+                    "what was sent.",
                 ),
                 (
                     "Measurement Window",
@@ -930,65 +727,44 @@ def _generate_html(tests, per_host, hosts, run_rows=()) -> str:
     p.append(platform_html(dut_label, dut_plat, comp_label, comp_plat))
 
     # NIC Configuration
-    def _nic_rows(h, plat, show_all_pairs=True):
+    def _nic_rows(h, plat):
         if not h:
             return [("NIC", "N/A")]
         hw = plat.get("hw_configuration", {})
-        nd = h.nic_dma
         rows = [("Host", _esc(h.name)), ("NIC Interface Type", "VF")]
-        pairs = nd.pf_vf_pairs if show_all_pairs else []
-        if len(pairs) > 1:
-            for i, (pf, vf) in enumerate(pairs, 1):
-                rows += [
-                    (f"PCI Address (PF {i})", _esc(pf)),
-                    (f"PCI Address (VF {i})", _esc(vf)),
-                ]
-        else:
-            pf = pairs[0][0] if pairs else nd.pf_addr or "N/A"
-            vf = pairs[0][1] if pairs else nd.vf_addr or "N/A"
-            rows += [("PCI Address (PF)", _esc(pf)), ("PCI Address (VF)", _esc(vf))]
+        for i, (pf, vf) in enumerate(h.ports or [("N/A", "N/A")], 1):
+            rows += [
+                (f"PCI Address (PF {i})", _esc(pf)),
+                (f"PCI Address (VF {i})", _esc(vf)),
+            ]
         rows.append(("Firmware Version", _esc(hw.get("firmware_version", "") or "N/A")))
-        rows.append(
-            ("NUMA Node", _esc(str(nd.nic_numa or hw.get("nic_numa", "") or "N/A")))
-        )
+        rows.append(("NUMA Node", _esc(str(hw.get("nic_numa", "") or "N/A"))))
         return rows
 
     p.append(
         _side_by_side(
             f"NIC Configuration — {dut_label}",
-            _nic_rows(dut, dut_plat, show_all_pairs=False),
+            _nic_rows(dut, dut_plat),
             f"NIC Configuration — {comp_label}",
-            _nic_rows(comp, comp_plat, show_all_pairs=True),
+            _nic_rows(comp, comp_plat),
         )
     )
 
     # DMA Configuration
-    def _dma_rows(h, is_dut):
-        if not is_dut:
-            return [("DMA", "Not used (companion)")]
-        if not h or not h.nic_dma.dma_device:
-            dma_dev = ""
-            for t in tests:
-                if t.command:
-                    dm = re.search(r"--dma_dev\s+(\S+)", t.command)
-                    if dm:
-                        dma_dev = dm.group(1)
-                        break
-            return [("DMA Device", _esc(dma_dev))] if dma_dev else [("DMA", "Not used")]
-        nd = h.nic_dma
-        sym = "✓" if nd.numa_match == "SAME" else "✗"
-        return [
-            ("DMA Device", _esc(nd.dma_device)),
-            ("DMA NUMA Node", _esc(str(nd.dma_numa))),
-            ("NUMA Match", f"{sym} {nd.numa_match}"),
+    dma_rows = [("DMA", "Not used")]
+    if dut and dut.dma:
+        devices, numa, match = dut.dma
+        dma_rows = [
+            ("DMA Device", _esc(devices)),
+            ("DMA NUMA Node", _esc(numa)),
+            ("NUMA Match", f"{'✓' if match == 'SAME' else '✗'} {match}"),
         ]
-
     p.append(
         _side_by_side(
             f"DMA Configuration — {dut_label}",
-            _dma_rows(dut, True),
+            dma_rows,
             f"DMA Configuration — {comp_label}",
-            _dma_rows(comp, False),
+            [("DMA", "Not used (companion)")],
         )
     )
     p.append("</div>")
