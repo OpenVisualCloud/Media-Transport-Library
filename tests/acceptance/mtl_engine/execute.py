@@ -6,7 +6,6 @@ import os
 import subprocess  # nosec B404 # runs commands the test suite builds from its config
 import threading
 import time
-from queue import Queue
 from typing import Any, List
 
 import pytest
@@ -189,12 +188,6 @@ def wait(ap: AsyncProcess) -> str:
     return ap.output
 
 
-def waitall(aps=List[AsyncProcess]):
-    for ap in aps:
-        wait(ap)
-    return
-
-
 def is_process_running(process):
     logger.debug(f"Checking if process is running: {process}")
     if hasattr(process, "running") and callable(getattr(process, "running")):
@@ -235,33 +228,6 @@ def run(
     else:
         logger.debug("Process started in background mode.")
     return process
-
-
-def run_in_background(
-    command: str, cwd: str, env: dict, result_queue: Queue, timeout: int = 60
-) -> None:
-    logger.debug(command)
-
-    args = ["exec"]
-    args.extend(command.split())
-
-    proc = subprocess.Popen(
-        args=args,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        shell=True,
-        cwd=cwd,
-        env=env,
-        text=True,
-    )
-
-    time.sleep(timeout)
-    proc.send_signal(2)
-    stdout, _ = proc.communicate(timeout=5)
-
-    logger.info(f"rc: {proc.returncode}")
-
-    result_queue.put(stdout)
 
 
 def log_fail(msg: str):

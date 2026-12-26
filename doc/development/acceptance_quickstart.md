@@ -226,7 +226,7 @@ Put quotes around a test ID that holds `[`, `]` or `|`. `--collect-only -q` show
 | `refactored` | The test uses the `Application` adapters |
 | `verified` | The test is validated and expected to pass in CI: [Verified tests](../tests/acceptance.md#verified-tests) |
 
-The two performance markers select no test of `tests/single/`. Select the `tests/single/performance/` modules by path.
+The two performance markers select no test of `tests/single/`.
 
 ### Options
 

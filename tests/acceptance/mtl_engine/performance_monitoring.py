@@ -306,7 +306,7 @@ def _extract_max_frames(log_lines, *patterns):
     return result
 
 
-def monitor_tx_frames(log_lines, num_sessions=0):
+def monitor_tx_frames(log_lines):
     """Extract TX frame counts per session → {session_id: max_frames}."""
     return _extract_max_frames(
         log_lines,
@@ -314,7 +314,7 @@ def monitor_tx_frames(log_lines, num_sessions=0):
     )
 
 
-def monitor_rx_frames_simple(log_lines, num_sessions=0):
+def monitor_rx_frames_simple(log_lines):
     """Extract RX frame counts per session → {session_id: max_frames}."""
     return _extract_max_frames(
         log_lines,

@@ -90,23 +90,21 @@ class SweepTest:
 # ── Regex patterns ────────────────────────────────────────────────────
 
 RE_HOST_ASSIGN = re.compile(
-    r"Host assignment.*?(?:SUT|DUT)=(\S+)\s.*?measured (TX|RX)\s*\|"
-    r"\s*TX=(\S+),\s*RX=(\S+)"
+    r"Host assignment.*?SUT=(\S+)\s.*?measured (TX|RX)\s*\|" r"\s*TX=(\S+),\s*RX=(\S+)"
 )
 RE_SWEEP_RESULT = re.compile(
     r"Sweep: max (\d+) sessions"
     r"(?: on (\d+) cores?)?"
     r" for "
     r"(REDUNDANT )?(TX|RX) (SC|MC)"
-    r"(?: with (?:DSA|DMA) \([^)]+\))?"
+    r"(?: with DMA \([^)]+\))?"
     r" @ (\d+)fps / (\d+p)"
 )
 # "Fixed run: 36 sessions for REDUNDANT TX MC @ 59fps / 1080p"
 RE_FIXED_RESULT = re.compile(
     r"Fixed run: (\d+) sessions for "
     r"(REDUNDANT )?(TX|RX) (SC|MC)"
-    r"(?: \+DMA)?"
-    r"(?: with (?:DSA|DMA) \([^)]+\))?"
+    r"(?: with DMA \([^)]+\))?"
     r" @ (\d+)fps / (\d+p)"
 )
 RE_STEP = re.compile(r"(\d+) sessions\s+(✓|✗)\s+(.+)")
@@ -120,14 +118,14 @@ RE_CPU_CORES = re.compile(
     r"\[CPU_CORES\] cores_used=(\d+)\s+max_simultaneous=\d+\s+"
     r"samples=\d+\s+core_ids=([\d,]*)"
 )
-RE_TEST_CMD = re.compile(r"(?:Test command|COMMAND):\s+(.+)")
+RE_TEST_CMD = re.compile(r"COMMAND:\s+(.+)")
 RE_MEASURED_HDR = re.compile(r"---\s+Measured\s+\(")
 RE_COMPANION_HDR = re.compile(r"---\s+Companion\s+\(")
 RE_DEV_TX = re.compile(r"DEV TX:\s+([\d.]+)\s+Mb/s")
 RE_DEV_RX = re.compile(r"DEV RX:\s+([\d.]+)\s+Mb/s")
 RE_VFS = re.compile(r"Host (\S+): redundant port VFs: \[(.+?)\]")
 RE_DMA_ENABLED = re.compile(
-    r"(?:DSA|DMA) enabled\s*(?:\((\w+)\))?\s*:\s*(\S+)\s*\("
+    r"DMA enabled\s*(?:\((\w+)\))?\s*:\s*(\S+)\s*\("
     r"(.+?),\s*NUMA\s*(\d+)\)\s*"
     r"for NIC\s*(\S+)\s*\(NUMA\s*(\d+)\)\s*"
     r"on\s*(\S+)\s*.\s*NUMA\s*(\w+)"
@@ -138,11 +136,7 @@ RE_DMA_ENABLED_ALL = re.compile(
     r"DMA enabled\s*(?:\((\w+)\))?\s*:\s*\d+\s+device\(s\)\s*\[([^\]]+)\]\s*\("
     r"(.+?),\s*NUMA\s*\[([^\]]+)\]\)\s*"
     r"for NIC\s*(\S+)\s*\(NUMA\s*(\d+)\)\s*"
-    r"on\s*(\S+)"
-    r"(?:\s*.\s*NUMA\s*(\w+))?"
-)
-RE_REDUNDANT_MODE = re.compile(
-    r"Redundant mode:\s*interfaces=\[(.+?)\],\s*direction=(\w+)"
+    r"on\s*(\S+)\s*.\s*NUMA\s*(\w+)"
 )
 RE_NICCTL_CMD = re.compile(
     r"Executing\s+>(?:[\d.]+\.(\d+)|\S+)>\s+'[^']*nicctl\.sh\s+list\s+([\da-fA-F:.]+)'"
@@ -151,9 +145,6 @@ RE_PCI_LINE = re.compile(r"^([\da-fA-F]{4}:[\da-fA-F]{2}:[\da-fA-F]{2}\.\d+)\s*$
 RE_LOG_PREFIX = re.compile(
     r"^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+\s+\S+\s+\S+\s*"
 )
-
-_RES_MAP = {"1080p": (1920, 1080), "2160p": (3840, 2160), "4320p": (7680, 4320)}
-
 
 # ── Parsing ───────────────────────────────────────────────────────────
 
@@ -175,10 +166,6 @@ def _parse_log_file(log_path: str, dir_name: str = ""):
     nicctl_suffix: str | None = None
     nicctl_pf: str | None = None
     collecting_vfs = False
-
-    # Redundant mode state
-    vfs_by_direction: dict[str, list[str]] = {}
-    host_for_direction: dict[str, str] = {}
 
     # Sweep parsing state
     tests: list[SweepTest] = []
@@ -202,7 +189,7 @@ def _parse_log_file(log_path: str, dir_name: str = ""):
                 vf_map[m.group(1)] = vfs
                 continue
 
-            # ── DMA/DSA enabled (single device) ──
+            # ── DMA enabled (single device) ──
             m = RE_DMA_ENABLED.search(line)
             if m:
                 _role, dma_dev, _dtype, dma_numa = m.group(1, 2, 3, 4)
@@ -221,12 +208,7 @@ def _parse_log_file(log_path: str, dir_name: str = ""):
                 dma_dev = m.group(2)  # comma-separated list
                 # groups 1 (role) and 3 (dtype) intentionally skipped
                 dma_numa_str = m.group(4).strip()  # e.g. "0" or "0, 1"
-                nic_vf, nic_numa, hostname = m.group(5, 6, 7)
-                numa_match = m.group(8)  # may be None for old logs
-                if not numa_match:
-                    # Compute from parsed NUMA nodes
-                    dma_numas = {n.strip() for n in dma_numa_str.split(",")}
-                    numa_match = "SAME" if dma_numas == {nic_numa} else "MIXED"
+                nic_vf, nic_numa, hostname, numa_match = m.group(5, 6, 7, 8)
                 nd = info.setdefault(hostname, NicDmaInfo())
                 nd.vf_addr = nic_vf
                 nd.nic_numa = nic_numa
@@ -235,21 +217,9 @@ def _parse_log_file(log_path: str, dir_name: str = ""):
                 nd.numa_match = numa_match
                 continue
 
-            # ── Redundant mode ──
-            m = RE_REDUNDANT_MODE.search(line)
-            if m:
-                direction = m.group(2).lower()
-                vfs_by_direction[direction] = [
-                    v.strip().strip("'\"") for v in m.group(1).split(",")
-                ]
-                continue
-
             # ── Host assignment ──
             m = RE_HOST_ASSIGN.search(line)
             if m:
-                host_for_direction["tx"] = m.group(3)
-                host_for_direction["rx"] = m.group(4)
-                # Also reset sweep-block state
                 host_assign = RE_LOG_PREFIX.sub("", line).strip()
                 cmd = cores = core_ids = ""
                 m_tx = m_rx = c_tx = c_rx = 0.0
@@ -420,7 +390,7 @@ def _parse_log_file(log_path: str, dir_name: str = ""):
                     tested_side=side,
                     mode=mode,
                     redundant=redundant,
-                    dma="DMA" in line or "DSA" in line,
+                    dma="DMA" in line,
                     fps=fps_val,
                     resolution=res_val,
                     log_dir=dir_name,
@@ -444,14 +414,6 @@ def _parse_log_file(log_path: str, dir_name: str = ""):
                 collecting_sweep = False
                 continue
 
-    # Fill VF addresses from Redundant mode lines
-    for direction, vfs in vfs_by_direction.items():
-        hostname = host_for_direction.get(direction)
-        if hostname and vfs:
-            nd = info.setdefault(hostname, NicDmaInfo())
-            if not nd.vf_addr:
-                nd.vf_addr = vfs[0]
-
     # Cross-reference: find PF for each host's VF using nicctl output,
     # and resolve all redundant VFs to PF/VF pairs
     for hostname, nd in info.items():
@@ -464,22 +426,6 @@ def _parse_log_file(log_path: str, dir_name: str = ""):
                 if nd.vf_addr in vfs:
                     nd.pf_addr = pf
                     break
-        # Resolve redundant VFs → PF/VF pairs
-        redundant_vfs = []
-        for d, h in host_for_direction.items():
-            if h == hostname:
-                redundant_vfs = vfs_by_direction.get(d, [])
-                break
-        if redundant_vfs and host_pfs:
-            pairs = []
-            for vf in redundant_vfs:
-                for pf, vf_list in host_pfs.items():
-                    if vf in vf_list:
-                        pairs.append((pf, vf))
-                        break
-            if pairs:
-                nd.pf_vf_pairs = pairs
-
     return vf_map, info, pf_vf_map, tests
 
 
@@ -500,22 +446,13 @@ def _merge_nic_info(target: NicDmaInfo, source: NicDmaInfo):
         target.pf_vf_pairs = source.pf_vf_pairs
 
 
-def _load_platform(log_dir: str) -> dict | None:
-    p = os.path.join(log_dir, "platform_config.json")
-    try:
-        with open(p) as f:
-            return json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
-        return None
-
-
 def _load_per_host_platforms(directory: str) -> dict[str, dict]:
     """Load ``<hostname>_platform_config.json`` files from *directory*."""
     result: dict[str, dict] = {}
     if not os.path.isdir(directory):
         return result
     for fn in os.listdir(directory):
-        if fn.endswith("_platform_config.json") and fn != "platform_config.json":
+        if fn.endswith("_platform_config.json"):
             hostname = fn.replace("_platform_config.json", "")
             try:
                 with open(os.path.join(directory, fn)) as f:
@@ -529,7 +466,6 @@ def scan_logs(log_root: str):
     """Scan log dirs → (tests, per_host_platforms, hosts)."""
     best: dict[str, SweepTest] = {}
     per_host: dict[str, dict] = {}
-    legacy_platform = None
     vf_map: dict[str, list[str]] = {}
     nic_dma_map: dict[str, NicDmaInfo] = {}
     all_pf_vf: dict[str, dict[str, list[str]]] = {}
@@ -548,9 +484,6 @@ def scan_logs(log_root: str):
         ph = _load_per_host_platforms(dp)
         if ph:
             per_host.update(ph)
-        pc = _load_platform(dp)
-        if pc:
-            legacy_platform = pc
 
         # Collect log files: per-test .log files preferred, pytest.log as fallback.
         # pytest.log is a superset of per-test logs but can be 100+ MB,
@@ -594,8 +527,6 @@ def scan_logs(log_root: str):
     ph = _load_per_host_platforms(log_root)
     if ph:
         per_host.update(ph)
-    if not per_host and legacy_platform:
-        per_host["_legacy"] = legacy_platform
 
     # Derive hosts from sweep results.
     # Filter out TX+DMA entries — DMA only benefits RX (memory-copy offload),
@@ -650,7 +581,7 @@ def scan_logs(log_root: str):
             h.nic_dma.pf_vf_pairs = [(h.nic_dma.pf_addr, h.nic_dma.vf_addr)]
         # Fallback NUMA from platform_config.json
         if not h.nic_dma.nic_numa:
-            plat = per_host.get(h.name, per_host.get("_legacy", {}))
+            plat = per_host.get(h.name, {})
             h.nic_dma.nic_numa = (
                 plat.get("hw_configuration", {}).get("nic_numa", "") or ""
             )
@@ -678,49 +609,6 @@ def _extract_hosts(
         )
         for n in sorted(all_hosts)
     ]
-
-
-def _build_fallback_config(t: SweepTest) -> dict:
-    """Synthesize a config dict when no RXTXAPP_CONFIG was captured."""
-    w, h = _RES_MAP.get(t.resolution, (0, 0))
-    session_key = "tx_sessions" if t.tested_side == "TX" else "rx_sessions"
-    opposite_key = "rx_sessions" if t.tested_side == "TX" else "tx_sessions"
-    session = {
-        "replicas": t.max_sessions,
-        "start_port": 5004,
-        "payload_type": 96,
-        "width": w,
-        "height": h,
-        "fps": f"p{t.fps}",
-        "pacing": "narrow",
-        "packing": "GPM",
-        "transport_format": "YUV_422_10bit",
-    }
-    if t.tested_side == "TX":
-        session["input_format"] = "YUV422RFC4175PG2BE10"
-    cfg: dict = {
-        "interfaces": [],
-        session_key: [{"st20p": [session]}],
-        opposite_key: [],
-    }
-    if t.command:
-        for pat, key in [
-            (r"--dma_dev\s+(\S+)", "_cli_dma_dev"),
-            (r"--sch_session_quota\s+(\d+)", "_cli_sch_session_quota"),
-        ]:
-            m = re.search(pat, t.command)
-            if m:
-                val = m.group(1)
-                cfg[key] = int(val) if val.isdigit() else val
-        if "--disable_migrate" in t.command:
-            cfg["_cli_disable_migrate"] = True
-        tt = re.search(r"--test_time\s+(\d+)", t.command)
-        if tt:
-            cfg["_cli_test_time"] = int(tt.group(1))
-    if t.redundant:
-        cfg["_mode"] = "redundant (ST2022-7)"
-    cfg["_note"] = "reconstructed from sweep metadata (config not captured in log)"
-    return cfg
 
 
 # ── HTML ──────────────────────────────────────────────────────────────
@@ -943,7 +831,7 @@ def _side_by_side(title_l, rows_l, title_r, rows_r) -> str:
 
 
 def platform_html(left_label: str, left: dict, right_label: str, right: dict) -> str:
-    """The SW and HW configuration of two hosts, from their platform_config.json."""
+    """The SW and HW configuration of two hosts, from their <host>_platform_config.json."""
     return "\n".join(
         _side_by_side(
             f"{kind} Configuration — {left_label}",
@@ -968,9 +856,7 @@ def _generate_html(tests, per_host, hosts, run_rows=()) -> str:
             comp = h
 
     def _plat(h):
-        if h and h.name in per_host:
-            return per_host[h.name]
-        return per_host.get("_legacy", {})
+        return per_host.get(h.name, {}) if h else {}
 
     dut_plat, comp_plat = _plat(dut), _plat(comp)
     dut_label = f"Host 1 ({_esc(dut.name)}) [DUT]" if dut else "Host 1 [DUT]"
@@ -1325,11 +1211,11 @@ def _generate_html(tests, per_host, hosts, run_rows=()) -> str:
                 f'<div class="cm"><b>Command:</b> <code>{_esc(short)}</code></div>'
             )
 
-        cfg = t.rxtxapp_config or _build_fallback_config(t)
-        if cfg:
+        if t.rxtxapp_config:
+            config = _esc(json.dumps(t.rxtxapp_config, indent=2))
             p.append(
                 f'<div class="cfg"><b>Test Configuration (JSON):</b>'
-                f"<pre><code>{_esc(json.dumps(cfg, indent=2))}</code></pre></div>"
+                f"<pre><code>{config}</code></pre></div>"
             )
 
         if t.steps:

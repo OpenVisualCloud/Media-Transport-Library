@@ -117,36 +117,19 @@ RX_PKT_LCORE_MBS = 40_000
 
 # Phase 1 binary search (multi-core) must find the session ceiling of the *NIC*,
 # so it packs thinly enough that no core is the limit -- 12 units, the library's
-# own ST_QUOTA_TX1080P_PER_SCH.  Leaving this to the per-mode quota below let
+# own ST_QUOTA_TX1080P_PER_SCH.  A denser quota let
 # packing density cap the sweep: at quota 18 the +DMA sweep put 36 sessions on
 # 2 schedulers, failed, and settled at 33, while no-DMA spread the same 36 over
 # 3 schedulers at quota 16 and passed.  Phase 2 then searches the fewest cores
-# that still carry that count.  CLI --sch_quota overrides both phases.
+# that still carry that count.  CLI --sch_quota overrides both
+# phases.  A fixed run (--num_sessions) packs as phase 1 does.
 SCH_SESSION_QUOTA_PHASE1_MC = 12
 
-# A multi-core fixed run (--num_sessions) packs at these per-mode quotas.
-# Multi-core no-DMA: RX ~21/core max, TX ~28/core max (TX has no memcpy).
-SCH_SESSION_QUOTA_MULTI_CORE = 16  # RX no-DMA (~76% of SC max)
-SCH_SESSION_QUOTA_MULTI_CORE_TX = 24  # TX no-DMA
+# The companion only has to keep up.
+COMPANION_SCH_QUOTA = 16
 
-# Redundant mode creates 2 internal sessions per logical session.
-SCH_SESSION_QUOTA_MULTI_CORE_TX_REDUNDANT = 36  # TX redundant
-SCH_SESSION_QUOTA_MULTI_CORE_RX_REDUNDANT = 21  # RX redundant
-
-# DMA offloads memcpy but scheduler overhead remains significant.
-# With quota=32 and 36 sessions, one scheduler hit 121% CPU busy and
-# dropped frames mid-run.  quota=18 gives 2 balanced schedulers at ~68%
-# CPU each (36 sessions), leaving enough headroom for transients.
-SCH_SESSION_QUOTA_DMA = 18  # RX DMA
-SCH_SESSION_QUOTA_DMA_RX_REDUNDANT = 18  # RX DMA redundant
-
-
-MAX_SESSIONS = {
-    ("tx", False): 64,
-    ("tx", True): 64,
-    ("rx", False): 64,
-    ("rx", True): 64,
-}
+# The most sessions a sweep tries.
+MAX_SESSIONS = 64
 
 # RxTxApp gives every TX session its own hugepage copy of the source file, and
 # falls back to a plain mmap() of it -- a different memory path -- for whichever
@@ -457,25 +440,6 @@ def _app_threads(host, log: str, cpus: str) -> tuple[bool, float]:
     return on > 0 and not off, busy
 
 
-def _select_mc_quota(
-    is_tx: bool,
-    use_dma: bool,
-    redundant: bool,
-) -> int:
-    """Return the multi-core scheduler quota of a fixed run in the given mode."""
-    if use_dma and redundant:
-        return SCH_SESSION_QUOTA_DMA_RX_REDUNDANT
-    if use_dma:
-        return SCH_SESSION_QUOTA_DMA
-    if redundant and is_tx:
-        return SCH_SESSION_QUOTA_MULTI_CORE_TX_REDUNDANT
-    if redundant and not is_tx:
-        return SCH_SESSION_QUOTA_MULTI_CORE_RX_REDUNDANT
-    if is_tx:
-        return SCH_SESSION_QUOTA_MULTI_CORE_TX
-    return SCH_SESSION_QUOTA_MULTI_CORE
-
-
 def _quota_mbs(width: int, height: int, fps: int, ports: int = 1) -> int:
     """What one 4:2:2 10-bit session charges a scheduler, in Mb/s, as MTL works it
     out: st20_get_bandwidth_bps() in whole Mb/s, times its ports.  Integer
@@ -599,9 +563,7 @@ def _run_iteration(
     """Run one iteration: start companion, run measured app, validate FPS.
 
     Args:
-        sch_session_quota: If set, overrides the default SUT scheduler
-            session quota for this iteration (used by core-minimization
-            phase to test different quotas).
+        sch_session_quota: The scheduler session quota of a multi-core SUT.
         sut_app_args: Extra RxTxApp arguments for the measured app.
         multicast: If set, both apps send or receive multicast, this many
             sessions to a group (rxtxapp.multicast_groups()).
@@ -651,14 +613,7 @@ def _run_iteration(
         # Multi-core: dedicate a lcore to CNI/PTP system tasks so sch0
         # data sessions are not starved by admin-thread tasklets.
         sut_extra_kwargs["dedicated_sys_lcore"] = True
-        # Override the library's conservative defaults with per-mode quotas
-        # derived from single-core capacity tests.
-        if sch_session_quota is not None:
-            sut_extra_kwargs["sch_session_quota"] = sch_session_quota
-        else:
-            sut_extra_kwargs["sch_session_quota"] = _select_mc_quota(
-                is_tx, use_dma, redundant
-            )
+        sut_extra_kwargs["sch_session_quota"] = sch_session_quota
 
     # Pin DPDK lcores to isolated CPUs (shields from OS timer ticks/RCU).
     lcores, app_cpus, unpinned = _cpu_layout(measured_host, tx_vf if is_tx else rx_vf)
@@ -669,7 +624,7 @@ def _run_iteration(
     # The companion just needs to keep up — it is not the measured side.
     companion_dir = "rx" if is_tx else "tx"
     companion_extra_kwargs: dict = {}
-    companion_extra_kwargs["sch_session_quota"] = SCH_SESSION_QUOTA_MULTI_CORE
+    companion_extra_kwargs["sch_session_quota"] = COMPANION_SCH_QUOTA
     companion_extra_kwargs["dedicated_sys_lcore"] = True
     # Same reason as the measured side: a migrating companion changes its own
     # core count mid-run, so the far end of the link is not the same load in
@@ -944,8 +899,8 @@ def _run_iteration(
         # Frame counts & throughput (TX/RX line assignment)
         tx_lines = stdout_lines if is_tx else companion_lines
         rx_lines = companion_lines if is_tx else stdout_lines
-        tx_frames = monitor_tx_frames(tx_lines, num_sessions)
-        rx_frames = monitor_rx_frames_simple(rx_lines, num_sessions)
+        tx_frames = monitor_tx_frames(tx_lines)
+        rx_frames = monitor_rx_frames_simple(rx_lines)
         m_tp_fn = monitor_tx_throughput if is_tx else monitor_rx_throughput
         c_tp_fn = monitor_rx_throughput if is_tx else monitor_tx_throughput
         # The rates come from steady traffic only: for the measured app, the same
@@ -1296,8 +1251,6 @@ def _run_session_sweep(
     build_tx = get_host_mtl_path(tx_host, default=mtl_path)
     build_rx = get_host_mtl_path(rx_host, default=mtl_path)
 
-    max_sess = MAX_SESSIONS.get((direction, redundant), 48)
-
     # ── Shared kwargs for every _run_iteration call ──
     iter_kwargs = dict(
         direction=direction,
@@ -1338,7 +1291,7 @@ def _run_session_sweep(
         f"\n{'═' * 70}\n"
         f"  {sweep_desc}: {mode_tag}{direction.upper()} "
         f"{core_tag}{dma_tag} | {fps}fps | {resolution} | "
-        f"{'sessions=' + str(num_sessions) if fixed_mode else 'range=[1, ' + str(max_sess) + ']'} "
+        f"{'sessions=' + str(num_sessions) if fixed_mode else 'range=[1, ' + str(MAX_SESSIONS) + ']'} "
         f"test_time={test_time}s\n"
         f"{'═' * 70}"
     )
@@ -1528,9 +1481,13 @@ def _run_session_sweep(
         f"the hosts, not at the SUT's NIC or frame buffers"
     )
 
+    phase1_quota = sch_quota
+    if phase1_quota is None and not single_core:
+        phase1_quota = SCH_SESSION_QUOTA_PHASE1_MC
+
     if fixed_mode:
         passed = _run_with_network_retry(
-            num_sessions, phase="FIXED", quota_override=sch_quota
+            num_sessions, phase="FIXED", quota_override=phase1_quota
         )
 
         logger.info(
@@ -1563,14 +1520,9 @@ def _run_session_sweep(
         )
     else:
         # ── Phase 1: binary search max sessions ──
-        # CLI --sch_quota overrides the per-mode default.
-        phase1_quota: int | None = sch_quota
-        if phase1_quota is None and not single_core:
-            phase1_quota = SCH_SESSION_QUOTA_PHASE1_MC
-
         undecided = None  # The count whose every attempt the network decided
         infra = False
-        lo, hi = 1, max_sess
+        lo, hi = 1, MAX_SESSIONS
         while lo <= hi:
             mid = (lo + hi) // 2
             passed = _run_with_network_retry(

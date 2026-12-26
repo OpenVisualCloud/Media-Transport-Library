@@ -1294,8 +1294,7 @@ def collect_platform_config(hosts, log_session):
 
     Runs SSH commands on each host to gather OS, kernel, CPU, memory, NIC,
     driver versions, etc. and saves per-host files as
-    ``<hostname>_platform_config.json`` in the log folder.  Also writes a
-    legacy ``platform_config.json`` (from the SUT) for backward compat.
+    ``<hostname>_platform_config.json`` in the log folder.
     The performance report generator picks these files up automatically.
     """
     log_folder = os.environ.get("MTL_LOG_FOLDER")
@@ -1320,10 +1319,6 @@ def collect_platform_config(hosts, log_session):
                 )
                 with open(per_host_path, "w") as f:
                     json.dump(config, f, indent=4)
-                if is_host_sut(host):
-                    legacy_path = os.path.join(save_dir, "platform_config.json")
-                    with open(legacy_path, "w") as f:
-                        json.dump(config, f, indent=4)
         except Exception as e:
             logger.warning(f"Failed to collect platform info from {host.name}: {e}")
 

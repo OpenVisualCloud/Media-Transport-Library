@@ -151,7 +151,7 @@ An adapter that differs overrides a concrete method, and a comment tells why. `F
 
 `RxTxApp.py`, `ffmpeg_app.py` and `GstreamerApp.py` are procedural modules from before the adapters. The migration is not complete:
 
-- `RxTxApp.py` (`execute_test()`, `execute_perf_test()`, `execute_dual_test()` and the output checks): all of `tests/dual/st20p`, `st30p`, `st40p` and `tests/single/performance/` use it. Do not confuse it with `rxtxapp.py`, the adapter.
+- `RxTxApp.py` (`execute_dual_test()` and the output checks): all of `tests/dual/st20p`, `st30p` and `st40p` use it. Do not confuse it with `rxtxapp.py`, the adapter.
 - `ffmpeg_app.py`: `tests/dual/ffmpeg/` uses it, and `ffmpeg.py` still calls its command builders.
 - `GstreamerApp.py`: `tests/dual/gstreamer/` and `tests/single/gstreamer/anc_format/` use it. The shared st20p, st30p and st40p tests use `gstreamer.py`.
 
@@ -171,7 +171,7 @@ So it takes only the command and the configuration of `RxTxApp`, and `records.py
 | `config/universal_params.py`, `config/mappings.py` | The one vocabulary of the test parameters, and how each application translates it |
 | `rxtxapp_config.py` | The template of the RxTxApp JSON configuration |
 | `RxTxApp.py`, `ffmpeg_app.py`, `GstreamerApp.py` | The [legacy modules](#legacy-modules) |
-| `execute.py` | Process control: `RaisingThread` (a thread that gives its exception to the caller), `AsyncProcess`, `call()`, `calls()`, `run()`, `run_in_background()`, `wait()`, `waitall()`, `killproc()`, `kill_stale_processes()`, `read_remote_log()`, and `log_fail()`, `log_info()`, `log_warn()`, `log_result_note()` |
+| `execute.py` | Process control: `RaisingThread` (a thread that gives its exception to the caller), `AsyncProcess`, `call()`, `calls()`, `run()`, `wait()`, `killproc()`, `kill_stale_processes()`, `read_remote_log()`, and `log_fail()`, `log_info()`, `log_warn()`, `log_result_note()` |
 | `const.py` | The log directories (`logs`, `logs/performance`), the `TESTCMD` log level, `FRAMES_CAPTURE`, the NIC family of each device ID, the TxPP families, and the `.local_install` path of each binary and library |
 | `media_files.py` | The media registry: [Media](#media) |
 | `media_creator.py` | Makes media files: video (GStreamer), audio (SoX), text, and an RFC 8331 ancillary file |

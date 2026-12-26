@@ -1005,8 +1005,7 @@ class RxTxApp(Application):
                 return session
 
             if session_type == "st40p":
-                # st40p (ancillary pipeline) — port/pt default to 40000/113;
-                # mirrors add_st40p_sessions() in legacy RxTxApp.py.
+                # st40p (ancillary pipeline) — port/pt default to 40000/113.
                 session = {
                     **_hdr(port_default=40000, pt_default=113),
                     # RX needs the fps too: it is the expected rate the C-side

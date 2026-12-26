@@ -63,9 +63,8 @@ A new adapter subclasses `Application` and implements exactly four methods:
 
 ## Legacy modules — do not extend
 
-`RxTxApp.py` (procedural, still the backend for `tests/dual/st20p|st30p|st40/`
-and `tests/single/performance/`), `ffmpeg_app.py` (command builders called by
-`ffmpeg.py`), and `GstreamerApp.py` (still the backend for
+`RxTxApp.py` (procedural, still the backend for `tests/dual/st20p|st30p|st40p/`),
+`ffmpeg_app.py` (command builders called by `ffmpeg.py`), and `GstreamerApp.py` (still the backend for
 `tests/dual/gstreamer/` and `tests/single/gstreamer/anc_format/`) predate the
 adapter model. Add new functionality to `Application`, not to these. Note
 the capitalisation trap: `RxTxApp.py` is legacy, `rxtxapp.py` is modern.
