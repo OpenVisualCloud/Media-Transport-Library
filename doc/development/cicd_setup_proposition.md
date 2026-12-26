@@ -28,8 +28,8 @@ flowchart TD
     CHECK_HASH_3([COMPUTES\nSOURCE SHA-256])
     DL_ART_1([DOWNLOADS\nARTIFACTS])
     DL_ART_2([DOWNLOADS\nARTIFACTS])
-    VALIDATE_1([VALIDATE HOST\n\nRESTORE AND VERIFY\nARTIFACTS\nACTIVATE ICE\nONLY IF CHANGED])
-    VALIDATE_2([VALIDATE HOST\n\nRESTORE AND VERIFY\nARTIFACTS\nACTIVATE ICE\nONLY IF CHANGED])
+    VALIDATE_1([VALIDATE HOST\n\nRESTORE AND VERIFY\nARTIFACTS])
+    VALIDATE_2([VALIDATE HOST\n\nRESTORE AND VERIFY\nARTIFACTS])
     SHADOW_HOST_1[[SHADOW HOST]]
     TESTS_1([TESTS])
     TESTS_2([TESTS])
@@ -41,8 +41,8 @@ flowchart TD
     CHECK_HASH_5([COMPUTES\nSOURCE SHA-256])
     DL_ART_3([DOWNLOADS\nARTIFACTS])
     DL_ART_4([DOWNLOADS\nARTIFACTS])
-    VALIDATE_3([VALIDATE HOST\n\nRESTORE AND VERIFY\nARTIFACTS\nACTIVATE ICE\nONLY IF CHANGED])
-    VALIDATE_4([VALIDATE HOST\n\nRESTORE AND VERIFY\nARTIFACTS\nACTIVATE ICE\nONLY IF CHANGED])
+    VALIDATE_3([VALIDATE HOST\n\nRESTORE AND VERIFY\nARTIFACTS])
+    VALIDATE_4([VALIDATE HOST\n\nRESTORE AND VERIFY\nARTIFACTS])
     SHADOW_HOST_2[[SHADOW HOST]]
     TESTS_3([TESTS])
     TESTS_4([TESTS])
@@ -222,9 +222,8 @@ sources. Consumers update `PKG_CONFIG_PATH` to use that tree (the libraries find
 each other through their `$ORIGIN` rpaths), and point `KAHAWAI_CFG_PATH` at `.local_install/conf/kahawai.json`, which
 `build.sh` writes and the MTL cache carries; they do not install it into `/usr/local`.
 
-The host loads the driver at boot. `ci:activate-ice` compares its version with
-`ICE_VER` of `versions.env`, and the job fails when they differ. Gtest and pytest
-jobs never compile, install, or reload a driver. Only the Base Build workflow
+The host loads the driver at boot. Gtest and pytest jobs never compile, install,
+reload or check a driver. Only the Base Build workflow
 compiles it, as a check.
 
 Host validation prepares each E8xx NIC before a test suite starts.

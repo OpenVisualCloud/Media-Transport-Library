@@ -72,8 +72,6 @@ stray-libraries)
 shadow)
 	# The tree the SUT validated, and the scripts that validate and prepare a host,
 	# at the same path: the shadow host runs exactly what the SUT runs.
-	# script/mtl_common.sh reads versions.env and patches/ice_drv for the ICE version
-	# check of activate-ice.sh.
 	remote="${SHADOW_USER}@${SHADOW_IP}"
 	ssh_options=(-o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=30)
 	# shellcheck disable=SC2029
@@ -81,14 +79,12 @@ shadow)
 	rsync -azR --delete -e "ssh ${ssh_options[*]}" \
 		"${root_dir}/./.local_install" \
 		"${root_dir}/./script" \
-		"${root_dir}/./patches/ice_drv" \
 		"${root_dir}/./tests" \
 		"${root_dir}/./.github/scripts/ci/cache" \
 		"${root_dir}/./.github/scripts/ci/host" \
 		"${root_dir}/./versions.env" "${remote}:${root_dir}/"
 	# shellcheck disable=SC2029
-	ssh "${ssh_options[@]}" "$remote" "cd '${root_dir}' &&
-		bash .github/scripts/ci/host/activate-ice.sh && bash script/mtl_dma_setup.sh reset"
+	ssh "${ssh_options[@]}" "$remote" "bash '${root_dir}/script/mtl_dma_setup.sh' reset"
 	;;
 *)
 	echo "unknown configure-host mode: $1" >&2

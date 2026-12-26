@@ -25,8 +25,8 @@ content-addressed outputs:
 
 1. Build SVT-JPEG-XS and its MTL bridge plugin in the build job, installed under
   `.local_install/jpegxs` without writing to `/usr/local`.
-2. Check in each job that the host loaded the ICE driver of `versions.env`. The
-  host installs it, and only the Base Build workflow compiles it, as a check.
+2. The host installs and loads the ICE driver of `versions.env`. Only the Base Build
+  workflow compiles it, as a check.
 3. Store each successful output under a deterministic SHA-256 cache key.
 4. Make `validate-host` restore, validate, and, only when required, activate the
   outputs.
@@ -52,9 +52,7 @@ back to compiling or installing JPEG XS on the test host.
 
 ### ICE driver
 
-The host loads the ICE driver, and a job changes no module. `ci:activate-ice`
-compares the version of the loaded driver with `ICE_VER` of `versions.env`, and the
-job fails when they differ: it must not continue with an unknown driver.
+The host loads the ICE driver and checks its version. A job changes no module.
 
 ## Workflow authoring rules
 
@@ -65,11 +63,8 @@ human-runnable script when shell logic is required. The same command must work
 locally and in CI, for example:
 
 ```sh
-task ci:activate-ice
 task ci:validate-cache COMPONENT=jpegxs
 ```
-
-`ci:activate-ice` checks the loaded ICE driver and changes nothing.
 
 This keeps logs grouped by operation, makes failures reproducible without a
 runner, and avoids maintaining separate local and CI implementations.

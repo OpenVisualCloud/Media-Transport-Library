@@ -118,20 +118,6 @@ tasks:
           exit 1
         }
 
-  ci:activate-ice:
-    desc: Check that the loaded ICE driver is the out-of-tree release of versions.env
-    cmds:
-      - bash {{.CI_SCRIPTS}}/host/activate-ice.sh
-
-  ci:ice-required:
-    desc: Report whether this job's NIC needs the out-of-tree ICE driver
-    cmds:
-      - |
-        nic="{{.CLI_ARGS}}"
-        case "${nic:-${NIC:-}}" in i225 | i226) required=false ;; *) required=true ;; esac
-        echo "$required"
-        [ -z "${GITHUB_OUTPUT:-}" ] || echo "required=$required" >>"$GITHUB_OUTPUT"
-
   ci:build-dependencies:
     desc: Build dependency cache misses selected by CI_BUILD_ variables
     cmds:

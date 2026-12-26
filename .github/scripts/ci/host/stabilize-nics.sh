@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright 2026 Intel Corporation
 #
-# Makes the ports of MTL_TEST_PORTS stable again after a test (task cleanup):
+# Makes the ports of MTL_TEST_PORTS stable again after a test (task cleanup). It
+# stops when the kernel had an oops. Else:
 # 1. a port on vfio-pci goes back to its kernel driver, link up;
 # 2. each port loses its VFs (each job makes its own);
 # 3. an ice card with a TX rate limit left in its scheduler, or with a PTM
@@ -42,6 +43,11 @@ IFS=, read -ra ports <<<"${MTL_TEST_PORTS:-}"
 if [ "${#ports[@]}" -eq 0 ]; then
 	echo "MTL_TEST_PORTS is not set: no port is touched"
 	exit 0
+fi
+# After an oops (TAINT_DIE), a driver can hold a lock for ever, and a write to its files hangs.
+if (($(</proc/sys/kernel/tainted) & 1 << 7)); then
+	echo "Error: the kernel had an oops since boot (bit 7 of /proc/sys/kernel/tainted). Read dmesg, then reboot the host." >&2
+	exit 1
 fi
 
 driver() { basename "$(readlink "/sys/bus/pci/devices/$1/driver")"; }
@@ -85,7 +91,7 @@ for bdf in "${ports[@]}"; do
 		done
 	fi
 	if [ ! -d "${dev}/net" ]; then
-		echo "Error: ${bdf} has no network interface on a kernel driver" >&2
+		echo "Error: ${bdf} has no network interface on a kernel driver; see dmesg" >&2
 		rc=1
 	fi
 	# Do not read sriov_numvfs: a read can hang on a PF that a VF reset locked.

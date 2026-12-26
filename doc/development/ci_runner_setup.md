@@ -12,7 +12,7 @@ The full table is in
 | Layer | When | Who does it | Examples |
 | --- | --- | --- | --- |
 | Host | Once, and again after each boot | Not CI: the fleet watchdog, or a person with `mtl_install.sh` and `acceptance_setup.sh` | packages, kernel command-line, hugepages, CPU governor, `vfio` access, `net.core.rmem_max`, `/mnt/media`, SSH self-login, [the environment](#the-environment-of-the-account) of the account |
-| Test cycle | Start of each CI job | the `validate-host` action and the `ci:pytest-setup` steps | stop stale processes, restore the builds, check the loaded ICE driver, bind the DMA devices, the acceptance virtualenv |
+| Test cycle | Start of each CI job | the `validate-host` action and the `ci:pytest-setup` steps | stop stale processes, restore the builds, bind the DMA devices, the acceptance virtualenv |
 | Test | One test or suite, undone after it | `gtest.sh`, the pytest fixtures | VFs on a PF, PF driver, C-states, NoCtx CPU isolation |
 
 A CI job never installs packages and never changes a host setting. A missing
@@ -52,7 +52,7 @@ file: other users can read the arguments of a process, and each report is public
 
 `task ci:configure-host -- shadow` syncs the SUT's `.local_install`, `script/`, `tests/`
 and its cache and host scripts to the shadow host, at the same path, and then runs
-the SUT's ICE check and DMA setup there. `performance.yml` and `perf-compare.yml` run it,
+the DMA setup there. `performance.yml` and `perf-compare.yml` run it,
 and `custom-pytest.yml` with `enable_shadow_host`. `SHADOW_USER` needs the permissions of
 [the account that runs the tests](#the-account-that-runs-the-tests). The VFs need no kernel module: DPDK's iavf driver is part of the
 synced `.local_install`.
@@ -109,7 +109,7 @@ The host must also be ready. A message names what is missing:
 | `/dev/shm` has 32 GiB for the media and 8 GiB for a pcap file | The tests stop |
 | logind keeps the files of the account in `/dev/shm` when its last login ends: `RemoveIPC=no`, or `loginctl enable-linger` | The tests lose their media when the SSH connection drops |
 | `vfio-pci` is loaded with `disable_denylist=1 disable_idle_d3=1` | The DMA setup and the `e830_pf` cases stop |
-| The out-of-tree `ice` of `ICE_VER` in `versions.env` is loaded (E8xx hosts) | The job stops |
+| The out-of-tree `ice` of `ICE_VER` in `versions.env` is loaded (E8xx hosts) | The rate limit cases fail or crash |
 
 ## NIC labels
 
@@ -144,13 +144,9 @@ are two sockets on the one interface. It is slower than DPDK, so it is never
 chosen for a card with two ports. The resolved value is exported as
 `INTERFACE_TYPE` and reaches the framework through `test_config.yaml`.
 
-### The label also decides whether ICE is needed
+### The label also decides the DMA setup
 
-Only the E8xx family is served by the out-of-tree ICE driver. `task ci:ice-required`
-answers for the label in `NIC`, and `.github/actions/validate-host` skips both
-the ICE check and the DMA setup when the answer is `false`. An unlabeled
-runner (the performance rig) is assumed to need it, which is what every job did
-before this existed.
+`.github/actions/validate-host` skips the DMA setup on an `i225` or `i226` runner.
 
 #### On an E8xx host the out-of-tree ICE driver is not optional
 
@@ -167,13 +163,14 @@ nothing tying it to the driver. `rte_tm_capabilities_get` is no help as a
 pre-check: the iavf implementation reads the same pointer in its first
 instructions.
 
-The host loads the driver at boot. A job changes no module: the validation action
-runs `ci:activate-ice` on the test host and on a configured shadow host, and it
-fails when the loaded `ice` is not the release of `ICE_VER` in `versions.env`.
+The host loads the driver at boot, and the owner of the host checks its version. A job
+changes no module and checks no version.
 
-`ci:activate-ice` also stops when the kernel had an oops since boot: bit 7 (`D`) of `/proc/sys/kernel/tainted` is set. After an oops, a
+`task cleanup`, the first step of `validate-host` that uses the NIC, stops when the kernel
+had an oops since boot: bit 7 (`D`) of `/proc/sys/kernel/tainted` is set. After an oops, a
 driver can hold a lock for ever, and a write to `sriov_numvfs` then blocks the
-job until its timeout. Read the oops in the kernel log, then reboot the host.
+job until its timeout. Read the oops in the kernel log, then reboot the host. It also
+fails when a port of `MTL_TEST_PORTS` has no network interface.
 
 After a change of the driver, verify that each expected PF has a kernel netdev and
 that the capture PF exposes a PHC and hardware RX timestamping (`ethtool -T`).

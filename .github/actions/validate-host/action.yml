@@ -8,11 +8,8 @@ description: >-
 inputs:
   nic:
     description: >-
-      NIC label of the runner this job landed on, i.e. runs-on. It decides
-      whether the host needs the out-of-tree ICE driver: only the E8xx family is
-      served by ice, so an i225/i226 runner neither validates nor checks
-      the module. Empty means "assume it is needed", which is what an
-      unlabeled runner such as the performance rig gets.
+      NIC label of the runner, the runs-on of the job. An i225/i226 runner
+      gets no DMA setup.
     required: false
     default: ''
   variables:
@@ -89,13 +86,6 @@ runs:
       shell: bash
       run: task ci:unpack-build
 
-    - name: 'ice: Decide whether this host needs the ICE driver'
-      id: ice
-      shell: bash
-      env:
-        NIC: ${{ inputs.nic }}
-      run: task ci:ice-required
-
     - name: Validate the downloaded dependencies
       shell: bash
       run: task ci:validate-dependencies
@@ -108,13 +98,8 @@ runs:
       shell: bash
       run: task ci:configure-host -- dpdk-plugins
 
-    - name: Check the loaded ICE driver if required
-      if: steps.ice.outputs.required == 'true'
-      shell: bash
-      run: task ci:activate-ice
-
     - name: Set up DMA
-      if: steps.ice.outputs.required == 'true'
+      if: ${{ !startsWith(inputs.nic, 'i22') }}
       shell: bash
       run: ./script/mtl_dma_setup.sh reset
 
