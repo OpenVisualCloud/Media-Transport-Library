@@ -45,7 +45,7 @@ and the account does not set, and the job stops. It checks no value. It also mas
 | `MTL_TEST_MCAST_RANGE` | `239.1.11.0/25`: 128 multicast groups that no other account uses. Their low 23 bits must also be unique, because the multicast MAC holds only these | each multicast destination |
 | `MTL_LCORE_ARGUMENT` | a list of isolated CPUs | each job, except the performance jobs |
 | `EBU_IP`, `EBU_USER`, `EBU_PASSWORD` | the address, the account and the password of the [analyser](#the-ebu-list-compliance-analyser) | a job that captures |
-| `SUT_IP`, `SHADOW_IP`, `SHADOW_USER` | the address of this host, and the address and the account of the other one | a job on a pair of hosts |
+| `SHADOW_IP`, `SHADOW_USER` | the address and the account of the other host | a job on a pair of hosts |
 
 The password goes on the standard input of a command, never on a command-line or in a
 file: other users can read the arguments of a process, and each report is public.

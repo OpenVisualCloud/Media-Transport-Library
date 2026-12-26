@@ -130,7 +130,7 @@ jobs:
         uses: ./.github/actions/validate-host
         with:
           variables: >-
-            SUT_IP SHADOW_IP SHADOW_USER
+            SHADOW_IP SHADOW_USER
             ${{ inputs.compliance && 'EBU_IP EBU_USER EBU_PASSWORD' || '' }}
           build_outputs: ${{ toJSON(needs.build.outputs) }}
       - name: 'execution: Run the performance tests'

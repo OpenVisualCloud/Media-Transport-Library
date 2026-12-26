@@ -2,7 +2,7 @@ name: Run performance
 description: >-
   Run the dual-host performance sweeps on a SUT that validate-host prepared, upload
   the report and the session history, then stop the test processes. validate-host
-  must name SUT_IP, SHADOW_IP and SHADOW_USER and, with compliance, EBU_IP, EBU_USER
+  must name SHADOW_IP and SHADOW_USER and, with compliance, EBU_IP, EBU_USER
   and EBU_PASSWORD.
 
 inputs:

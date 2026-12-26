@@ -143,7 +143,7 @@ config-perf)
 	"${venv_python}" gen_config.py \
 		--mtl_path "${root_dir}" "${root_dir}" \
 		--pci_device "${PCI_DEVICE:?PCI_DEVICE is required}" "${PCI_DEVICE}" \
-		--ip_address "${SHADOW_IP}" "${SUT_IP}" \
+		--ip_address "${SHADOW_IP}" 127.0.0.1 \
 		--username "${SHADOW_USER}" \
 		--key_path "${key}" \
 		--test_time "${TEST_TIME:-120}" --no_capture "${ebu[@]}"
