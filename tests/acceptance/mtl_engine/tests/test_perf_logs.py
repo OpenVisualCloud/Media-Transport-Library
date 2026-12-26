@@ -22,6 +22,7 @@ DATA = Path(__file__).parent / "data" / "perf"
 EXPECTED = json.loads((DATA / "expected.json").read_text())
 PACED_FPS = 60000 / 1001
 SESSIONS = 2
+CASE = "RX SC @ 59fps / 1080p"  # of good_night
 
 
 def _report(sample, tmp_path):
@@ -132,3 +133,62 @@ def test_the_report_names_the_video_of_the_tests_that_ran():
     page = generate_report._generate_html(tests, {}, [])
     assert "<td>1080p at 59.94 fps, 2160p at 25 fps</td>" in page
     assert "1920" not in page and "59.34" not in page
+
+
+@pytest.fixture
+def night(tmp_path, monkeypatch, capsys):
+    """Report on a night whose case CASE gave *sessions*; the history of main takes it.
+    Return whether the report warns, in the output and in its page."""
+    log = (DATA / "good_night.txt").read_text()
+    case = tmp_path / "logs" / "2026-12-23T02-00-58" / "tests" / "case.log"
+    case.parent.mkdir(parents=True)
+
+    def run(sessions, *args):
+        case.write_text(log.replace("Sweep: max 28 ", f"Sweep: max {sessions} "))
+        page = tmp_path / "report.html"
+        history = str(tmp_path / "main.json")
+        argv = ["report", str(tmp_path / "logs"), "-o", str(page)]
+        argv += ["--history-main", history, "--history-main-out", history, *args]
+        monkeypatch.setattr("sys.argv", argv)
+        generate_report.main()
+        warns = "::warning title=Performance drop::" in capsys.readouterr().out
+        assert (f"\u26a0 {sessions}" in page.read_text()) is warns
+        return warns
+
+    entry = {"sessions": 36, "date": "", "url": "", "commit": "", "settings": ""}
+    history = {"method": 1, "run_id": "1", "run_url": ""}
+    history["cases"] = {CASE: {"last": entry, "best": entry}}
+    run.history = tmp_path / "main.json"
+    run.history.write_text(json.dumps(history))
+    return run
+
+
+@pytest.mark.parametrize(
+    "nights, warnings",
+    [
+        # One low night hides nothing; the second one makes the level the usual one.
+        ([28, 28, 28], [True, True, False]),
+        ([4, 36, 30, 20, 10], [True, False, True, True, True]),
+        ([35, 34, 33, 36], [False, False, False, False]),
+    ],
+)
+def test_a_count_far_below_the_usual_ones_gives_a_warning(night, nights, warnings):
+    assert not any(night(36) for _ in range(10))
+    assert [night(sessions) for sessions in nights] == warnings
+
+
+def test_no_warning_before_five_runs_show_what_is_usual(night):
+    assert [night(n) for n in (36, 36, 36, 36, 20, 20)] == [False] * 5 + [True]
+
+
+def test_no_warning_for_a_run_with_other_settings_than_those_of_main(night):
+    for _ in range(10):
+        night(36, "--settings", "test_time=120")
+    assert not night(20, "--settings", "test_time=60")
+
+
+def test_a_history_keeps_the_last_ten_counts(night):
+    for sessions in range(25, 37):
+        night(sessions)
+    recent = json.loads(night.history.read_text())["recent"]
+    assert recent == {CASE: [*range(27, 37)]}

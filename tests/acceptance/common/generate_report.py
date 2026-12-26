@@ -72,6 +72,8 @@ class SweepTest:
     # branch's when the branch under test is not main (None: no such history).
     main_hist: dict | None = None
     branch_hist: dict | None = None
+    # usual_fewest() of main's last runs, when this run is clearly below it.
+    usual: int = 0
 
 
 # ── Regex patterns ────────────────────────────────────────────────────
@@ -470,6 +472,13 @@ def _tput(mbps: float) -> str:
 # that records starts it over.
 HISTORY_METHOD = 1
 
+# A count more than 10 % below the second fewest of the case's last RECENT_RUNS runs of
+# main is not the usual spread, and one low run does not hide the next one. In 60 nightly
+# logs the widest case, TX SC redundant, gave 19 to 30.
+RECENT_RUNS = 10
+RECENT_RUNS_MIN = 5  # fewer do not show what is usual
+BELOW_USUAL = 0.9
+
 
 def _is_link(s: str) -> bool:
     return s == "" or s.startswith("https://")
@@ -530,6 +539,29 @@ def update_history(prev: dict, tests, run: dict) -> dict:
     return cases
 
 
+def recent_counts(history: dict) -> dict:
+    """{key: the counts of its last runs}, or {} in a history without them."""
+    recent = history.get("recent")
+    if not isinstance(recent, dict) or not all(
+        isinstance(counts, list) and all(type(n) is int for n in counts)
+        for counts in recent.values()
+    ):
+        return {}
+    return recent
+
+
+def update_recent(recent: dict, tests) -> dict:
+    counts = {
+        t.key: [*recent.get(t.key, []), t.max_sessions] for t in tests if not t.fixed
+    }
+    return {**recent, **{key: c[-RECENT_RUNS:] for key, c in counts.items()}}
+
+
+def usual_fewest(counts: list) -> int:
+    """What all of the last runs but one reached, or 0 when there are too few runs."""
+    return sorted(counts)[1] if len(counts) >= RECENT_RUNS_MIN else 0
+
+
 def _history_cell(entry) -> str:
     """A session count of a history, linked to its run, with its date, commit and
     settings on hover."""
@@ -559,7 +591,8 @@ def _history_note(show_branch: bool) -> str:
     return (
         "<br><b>Main Last</b> = the sessions of the latest run of main on this host, "
         "with the nightly's settings, that swept the case. <b>Main Best</b> = the most "
-        f"sessions such a run reached; a red row has fewer. {branch}Hover a count for "
+        "sessions such a run reached; a red row has fewer. A \u26a0 marks a count more "
+        f"than 10 % below the second fewest of main's last {RECENT_RUNS} runs. {branch}Hover a count for "
         "its run's date, commit and settings."
     )
 
@@ -850,6 +883,7 @@ def _generate_html(tests, per_host, hosts, run_rows=()) -> str:
                 if best and t.max_sessions < best["sessions"]:
                     cl += " regr"
                 hist = _history_cells(t.main_hist)
+                warn = f"\u26a0 {t.max_sessions}" if t.usual else t.max_sessions
                 if show_branch:
                     hist += _history_cells(t.branch_hist)
                 meas = t.measured_dev_rx if t.tested_side == "RX" else t.measured_dev_tx
@@ -859,7 +893,7 @@ def _generate_html(tests, per_host, hosts, run_rows=()) -> str:
                     nic_total = meas * 2
                     p.append(
                         f'<tr class="{cl}"><td>{side}</td><td>{t.resolution}</td>'
-                        f'<td class="ms">{t.max_sessions}</td>'
+                        f'<td class="ms">{warn}</td>'
                         f"{hist}"
                         f'<td class="n">{nflows}</td>'
                         f'<td class="n">{t.cores_used}</td>'
@@ -871,7 +905,7 @@ def _generate_html(tests, per_host, hosts, run_rows=()) -> str:
                 else:
                     p.append(
                         f'<tr class="{cl}"><td>{side}</td><td>{t.resolution}</td>'
-                        f'<td class="ms">{t.max_sessions}</td>'
+                        f'<td class="ms">{warn}</td>'
                         f"{hist}"
                         f'<td class="n">{t.max_sessions}</td>'
                         f'<td class="n">{t.cores_used}</td>'
@@ -1196,14 +1230,14 @@ def main():
     for kind in kinds:
         path = getattr(args, f"history_{kind}")
         out = None if fixed else getattr(args, f"history_{kind}_out")
-        prev, source, problem = {}, "none yet", ""
+        prev, recent, source, problem = {}, {}, "none yet", ""
         if kind in args.history_unavailable:
             # Not an empty history: recording now would drop every count before it.
             problem, out = "its lookup or download failed", None
         elif path:
             loaded, problem = load_history(path)
             if loaded:
-                prev = loaded["cases"]
+                prev, recent = loaded["cases"], recent_counts(loaded)
                 href = _attr(loaded["run_url"])
                 source = f'run <a href="{href}">{_esc(loaded["run_id"])}</a>'
         if problem:
@@ -1214,8 +1248,16 @@ def main():
             last = prev.get(t.key, {}).get("last")
             best = cases.get(t.key, {}).get("best")
             setattr(t, f"{kind}_hist", {} if t.fixed else {"last": last, "best": best})
+            usual = usual_fewest(recent.get(t.key, []))
+            comparable = kind == "main" and last and last["settings"] == args.settings
+            if comparable and not t.fixed and t.max_sessions < BELOW_USUAL * usual:
+                t.usual = usual
+                print(
+                    f"::warning title=Performance drop::{t.key}: {t.max_sessions} "
+                    f"sessions; main's last runs but one gave {usual} or more"
+                )
         if out:
-            written[out] = cases
+            written[out] = cases, update_recent(recent, tests)
         recorded = "this run is recorded in it" if out else "this run is not recorded"
         if fixed:
             recorded = "a fixed session count is not compared"
@@ -1224,7 +1266,7 @@ def main():
     html = _generate_html(tests, per_host, hosts, run_rows)
     with open(args.output, "w") as f:
         f.write(html)
-    for out, cases in written.items():
+    for out, (cases, recent) in written.items():
         # Whole or not at all: a torn file would start the history over next time.
         with open(f"{out}.tmp", "w") as f:
             json.dump(
@@ -1233,6 +1275,7 @@ def main():
                     "run_id": args.run_id or "",
                     "run_url": args.run_url or "",
                     "cases": cases,
+                    "recent": recent,
                 },
                 f,
                 indent=1,
