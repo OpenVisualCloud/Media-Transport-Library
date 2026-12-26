@@ -1,0 +1,757 @@
+2026-12-23 03:02:38.619 _get_tx_rx_hosts INFO          Host assignment: SUT=sut → measured RX | TX=companion, RX=sut
+2026-12-23 03:03:27.401 _run_one INFO            [BSEARCH] 32 session(s)  (max_passing=0)
+2026-12-23 03:05:59.824 _run_iteration INFO          COMMAND: .local_install/mtl/bin/RxTxApp --config_file /mtl/tests/config.json --lcores 4-31 --test_time 120 --rx_max_file_size 8589934592 --sch_session_quota 99 --disable_migrate
+2026-12-23 03:05:59.827 log_data_cores INFO          [CPU_CORES] cores_used=0 max_simultaneous=0 samples=0 core_ids=
+2026-12-23 03:05:59.829 _log_throughput INFO            --- Measured (RX) throughput [informational] ---
+2026-12-23 03:05:59.829 _log_throughput INFO              DEV TX: 0.00 Mb/s (0 samples)
+2026-12-23 03:05:59.829 _log_throughput INFO              DEV RX: 0.00 Mb/s (0 samples)
+2026-12-23 03:05:59.829 _log_throughput INFO            --- Companion (TX) throughput [informational] ---
+2026-12-23 03:05:59.830 _log_throughput INFO              DEV TX: 83336.05 Mb/s (9 samples)
+2026-12-23 03:05:59.830 _log_throughput INFO              DEV RX: 0.00 Mb/s (9 samples)
+2026-12-23 03:06:23.253 _run_one INFO            ✗ 32 sessions FAILED  (0/32 sessions at 59.94 fps, exit code 64)
+2026-12-23 03:06:23.253 _run_one INFO            [BSEARCH] 16 session(s)  (max_passing=0)
+2026-12-23 03:09:14.918 _run_iteration INFO          COMMAND: .local_install/mtl/bin/RxTxApp --config_file /mtl/tests/config.json --lcores 4-31 --test_time 120 --rx_max_file_size 8589934592 --sch_session_quota 99 --disable_migrate
+2026-12-23 03:09:14.921 log_data_cores INFO          [CPU_CORES] cores_used=1 max_simultaneous=1 samples=9 core_ids=4
+2026-12-23 03:09:14.923 _log_throughput INFO            --- Measured (RX) throughput [informational] ---
+2026-12-23 03:09:14.923 _log_throughput INFO              DEV TX: 0.00 Mb/s (9 samples)
+2026-12-23 03:09:14.923 _log_throughput INFO              DEV RX: 41671.07 Mb/s (9 samples)
+2026-12-23 03:09:14.923 _log_throughput INFO            --- Companion (TX) throughput [informational] ---
+2026-12-23 03:09:14.924 _log_throughput INFO              DEV TX: 41670.57 Mb/s (9 samples)
+2026-12-23 03:09:14.924 _log_throughput INFO              DEV RX: 0.00 Mb/s (9 samples)
+2026-12-23 03:09:38.031 _run_one INFO            ✓ 16 sessions PASSED  cores=1  (16/16 sessions at 59.94 fps)
+2026-12-23 03:09:38.031 _run_one INFO            [BSEARCH] 24 session(s)  (max_passing=16)
+2026-12-23 03:12:29.857 _run_iteration INFO          COMMAND: .local_install/mtl/bin/RxTxApp --config_file /mtl/tests/config.json --lcores 4-31 --test_time 120 --rx_max_file_size 8589934592 --sch_session_quota 99 --disable_migrate
+2026-12-23 03:12:29.859 log_data_cores INFO          [CPU_CORES] cores_used=1 max_simultaneous=1 samples=9 core_ids=4
+2026-12-23 03:12:29.861 _log_throughput INFO            --- Measured (RX) throughput [informational] ---
+2026-12-23 03:12:29.861 _log_throughput INFO              DEV TX: 0.00 Mb/s (9 samples)
+2026-12-23 03:12:29.861 _log_throughput INFO              DEV RX: 62506.35 Mb/s (9 samples)
+2026-12-23 03:12:29.862 _log_throughput INFO            --- Companion (TX) throughput [informational] ---
+2026-12-23 03:12:29.862 _log_throughput INFO              DEV TX: 62504.78 Mb/s (9 samples)
+2026-12-23 03:12:29.862 _log_throughput INFO              DEV RX: 0.00 Mb/s (9 samples)
+2026-12-23 03:12:53.060 _run_one INFO            ✓ 24 sessions PASSED  cores=1  (24/24 sessions at 59.94 fps)
+2026-12-23 03:12:53.061 _run_one INFO            [BSEARCH] 28 session(s)  (max_passing=24)
+RX: MTL: 2026-12-23 03:13:36, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:13:36, DEV(0): Avr rate, tx: 0.000048 Mb/s, rx: 42022.105229 Mb/s, pkts, tx: 1, rx: 37973143
+RX: MTL: 2026-12-23 03:13:36, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:13:36, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 35.467888 frames 344
+RX: MTL: 2026-12-23 03:13:36, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 35.513845 frames 344
+RX: MTL: 2026-12-23 03:13:36, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:13:46, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:13:46, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 72907.482925 Mb/s, pkts, tx: 0, rx: 65884022
+RX: MTL: 2026-12-23 03:13:46, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:13:46, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 59.912903 frames 599
+RX: MTL: 2026-12-23 03:13:46, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 59.912949 frames 599
+RX: MTL: 2026-12-23 03:13:46, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:13:56, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:13:56, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 72926.129778 Mb/s, pkts, tx: 0, rx: 65900900
+RX: MTL: 2026-12-23 03:13:56, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:13:56, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 60.000223 frames 600
+RX: MTL: 2026-12-23 03:13:56, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 60.000227 frames 600
+RX: MTL: 2026-12-23 03:13:56, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:14:06, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:14:06, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 72924.515621 Mb/s, pkts, tx: 0, rx: 65899410
+RX: MTL: 2026-12-23 03:14:06, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:14:06, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 59.899841 frames 599
+RX: MTL: 2026-12-23 03:14:06, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 59.899845 frames 599
+RX: MTL: 2026-12-23 03:14:06, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:14:16, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:14:16, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 72923.021146 Mb/s, pkts, tx: 0, rx: 65898075
+RX: MTL: 2026-12-23 03:14:16, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:14:16, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 59.999903 frames 600
+RX: MTL: 2026-12-23 03:14:16, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 59.999892 frames 600
+RX: MTL: 2026-12-23 03:14:16, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:14:26, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:14:26, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 72931.627922 Mb/s, pkts, tx: 0, rx: 65905843
+RX: MTL: 2026-12-23 03:14:26, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:14:26, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 59.900062 frames 599
+RX: MTL: 2026-12-23 03:14:26, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 59.900074 frames 599
+RX: MTL: 2026-12-23 03:14:26, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:14:36, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:14:36, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 72923.123160 Mb/s, pkts, tx: 0, rx: 65898153
+RX: MTL: 2026-12-23 03:14:36, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:14:36, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 59.899781 frames 599
+RX: MTL: 2026-12-23 03:14:36, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 59.899761 frames 599
+RX: MTL: 2026-12-23 03:14:36, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:14:46, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:14:46, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 72917.720278 Mb/s, pkts, tx: 0, rx: 65893304
+RX: MTL: 2026-12-23 03:14:46, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:14:46, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 60.000133 frames 600
+RX: MTL: 2026-12-23 03:14:46, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 60.000151 frames 600
+RX: MTL: 2026-12-23 03:14:46, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:14:56, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:14:56, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 72931.011294 Mb/s, pkts, tx: 0, rx: 65905285
+RX: MTL: 2026-12-23 03:14:56, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:14:56, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 59.899976 frames 599
+RX: MTL: 2026-12-23 03:14:56, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 59.899979 frames 599
+RX: MTL: 2026-12-23 03:14:56, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:15:06, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:15:06, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 72920.917869 Mb/s, pkts, tx: 0, rx: 65896186
+RX: MTL: 2026-12-23 03:15:06, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:15:06, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 59.999978 frames 600
+RX: MTL: 2026-12-23 03:15:06, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 59.999978 frames 600
+RX: MTL: 2026-12-23 03:15:06, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:15:16, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:15:16, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 72922.836397 Mb/s, pkts, tx: 0, rx: 65897913
+RX: MTL: 2026-12-23 03:15:16, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:15:16, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 59.899996 frames 599
+RX: MTL: 2026-12-23 03:15:16, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 59.899993 frames 599
+RX: MTL: 2026-12-23 03:15:16, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:15:26, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:15:26, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 72931.034702 Mb/s, pkts, tx: 0, rx: 65905308
+RX: MTL: 2026-12-23 03:15:26, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:15:26, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 59.999968 frames 600
+RX: MTL: 2026-12-23 03:15:26, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 59.999971 frames 600
+RX: MTL: 2026-12-23 03:15:26, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:15:29, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 59.512324 frames 138
+RX: MTL: 2026-12-23 03:15:29, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 59.421694 frames 138
+companion TX: MTL: 2026-12-23 04:13:25, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:13:25, DEV(0): Avr rate, tx: 0.000960 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 20, rx: 0
+companion TX: MTL: 2026-12-23 04:13:25, SCH(0:sch_0): tasklets 0, lcore 0
+companion TX: MTL: 2026-12-23 04:13:25, SCH(1:sch_1): tasklets 2, lcore 0
+companion TX: MTL: 2026-12-23 04:13:25, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:13:35, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:13:35, DEV(0): Avr rate, tx: 35059.489958 Mb/s, rx: 0.000048 Mb/s, pkts, tx: 31682082, rx: 1
+companion TX: MTL: 2026-12-23 04:13:35, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:13:35, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:13:35, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:13:35, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 47.334249 frames 288
+companion TX: MTL: 2026-12-23 04:13:35, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 47.784303 frames 288
+companion TX: MTL: 2026-12-23 04:13:35, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:13:45, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:13:45, DEV(0): Avr rate, tx: 72928.764512 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 65903252, rx: 0
+companion TX: MTL: 2026-12-23 04:13:45, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:13:45, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:13:45, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:13:45, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 60.001543 frames 600
+companion TX: MTL: 2026-12-23 04:13:45, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 60.001550 frames 600
+companion TX: MTL: 2026-12-23 04:13:45, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:13:55, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:13:55, DEV(0): Avr rate, tx: 72922.889829 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 65897949, rx: 0
+companion TX: MTL: 2026-12-23 04:13:55, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:13:55, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:13:55, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:13:55, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 59.880879 frames 599
+companion TX: MTL: 2026-12-23 04:13:55, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 59.880892 frames 599
+companion TX: MTL: 2026-12-23 04:13:55, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:14:05, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:14:05, DEV(0): Avr rate, tx: 72898.639862 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 65876019, rx: 0
+companion TX: MTL: 2026-12-23 04:14:05, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:14:05, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:14:05, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:14:05, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 59.919060 frames 599
+companion TX: MTL: 2026-12-23 04:14:05, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 59.919067 frames 599
+companion TX: MTL: 2026-12-23 04:14:05, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:14:15, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:14:15, DEV(0): Avr rate, tx: 72930.762155 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 65905058, rx: 0
+companion TX: MTL: 2026-12-23 04:14:15, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:14:15, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:14:15, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:14:15, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 59.999930 frames 600
+companion TX: MTL: 2026-12-23 04:14:15, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 59.999935 frames 600
+companion TX: MTL: 2026-12-23 04:14:15, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:14:25, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:14:25, DEV(0): Avr rate, tx: 72923.865210 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 65898860, rx: 0
+companion TX: MTL: 2026-12-23 04:14:25, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:14:25, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:14:25, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:14:25, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 59.894906 frames 599
+companion TX: MTL: 2026-12-23 04:14:25, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 59.894899 frames 599
+companion TX: MTL: 2026-12-23 04:14:25, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:14:35, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:14:35, DEV(0): Avr rate, tx: 72922.560115 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 65897634, rx: 0
+companion TX: MTL: 2026-12-23 04:14:35, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:14:35, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:14:35, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:14:35, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 60.000294 frames 600
+companion TX: MTL: 2026-12-23 04:14:35, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 60.000211 frames 600
+companion TX: MTL: 2026-12-23 04:14:35, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:14:45, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:14:45, DEV(0): Avr rate, tx: 72950.062106 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 65922521, rx: 0
+companion TX: MTL: 2026-12-23 04:14:45, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:14:45, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:14:45, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:14:45, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 59.880811 frames 599
+companion TX: MTL: 2026-12-23 04:14:45, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 59.880904 frames 599
+companion TX: MTL: 2026-12-23 04:14:45, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:14:55, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:14:55, DEV(0): Avr rate, tx: 72922.773630 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 65897828, rx: 0
+companion TX: MTL: 2026-12-23 04:14:55, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:14:55, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:14:55, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:14:55, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 59.999949 frames 600
+companion TX: MTL: 2026-12-23 04:14:55, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 59.999940 frames 600
+companion TX: MTL: 2026-12-23 04:14:55, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:15:05, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:15:05, DEV(0): Avr rate, tx: 72934.087643 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 65908080, rx: 0
+companion TX: MTL: 2026-12-23 04:15:05, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:15:05, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:15:05, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:15:05, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 59.887057 frames 599
+companion TX: MTL: 2026-12-23 04:15:05, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 59.887062 frames 599
+companion TX: MTL: 2026-12-23 04:15:05, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:15:15, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:15:15, DEV(0): Avr rate, tx: 72930.393750 Mb/s, rx: 0.000048 Mb/s, pkts, tx: 65904734, rx: 1
+companion TX: MTL: 2026-12-23 04:15:15, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:15:15, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:15:15, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:15:15, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 60.000471 frames 600
+companion TX: MTL: 2026-12-23 04:15:15, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 60.000464 frames 600
+companion TX: MTL: 2026-12-23 04:15:15, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:15:25, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:15:25, DEV(0): Avr rate, tx: 72923.049122 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 65898083, rx: 0
+companion TX: MTL: 2026-12-23 04:15:25, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:15:25, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:15:25, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:15:25, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 59.876730 frames 599
+companion TX: MTL: 2026-12-23 04:15:25, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 59.876732 frames 599
+companion TX: MTL: 2026-12-23 04:15:25, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:15:30, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 59.814637 frames 296
+companion TX: MTL: 2026-12-23 04:15:30, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 59.675132 frames 296
+2026-12-23 03:15:45.037 _run_iteration INFO          COMMAND: .local_install/mtl/bin/RxTxApp --config_file /mtl/tests/config.json --lcores 4-31 --test_time 120 --rx_max_file_size 8589934592 --sch_session_quota 99 --disable_migrate
+2026-12-23 03:15:45.040 log_data_cores INFO          [CPU_CORES] cores_used=1 max_simultaneous=1 samples=9 core_ids=4
+2026-12-23 03:15:45.041 _log_throughput INFO            --- Measured (RX) throughput [informational] ---
+2026-12-23 03:15:45.041 _log_throughput INFO              DEV TX: 0.00 Mb/s (9 samples)
+2026-12-23 03:15:45.041 _log_throughput INFO              DEV RX: 72924.54 Mb/s (9 samples)
+2026-12-23 03:15:45.043 _log_throughput INFO            --- Companion (TX) throughput [informational] ---
+2026-12-23 03:15:45.043 _log_throughput INFO              DEV TX: 72926.23 Mb/s (9 samples)
+2026-12-23 03:15:45.043 _log_throughput INFO              DEV RX: 0.00 Mb/s (9 samples)
+2026-12-23 03:16:08.242 _run_one INFO            ✓ 28 sessions PASSED  cores=1  (28/28 sessions at 59.94 fps)
+2026-12-23 03:16:08.242 _run_one INFO            [BSEARCH] 30 session(s)  (max_passing=28)
+2026-12-23 03:19:00.816 _run_iteration INFO          COMMAND: .local_install/mtl/bin/RxTxApp --config_file /mtl/tests/config.json --lcores 4-31 --test_time 120 --rx_max_file_size 8589934592 --sch_session_quota 99 --disable_migrate
+2026-12-23 03:19:00.819 log_data_cores INFO          [CPU_CORES] cores_used=0 max_simultaneous=0 samples=0 core_ids=
+2026-12-23 03:19:00.821 _log_throughput INFO            --- Measured (RX) throughput [informational] ---
+2026-12-23 03:19:00.821 _log_throughput INFO              DEV TX: 0.00 Mb/s (0 samples)
+2026-12-23 03:19:00.821 _log_throughput INFO              DEV RX: 0.00 Mb/s (0 samples)
+2026-12-23 03:19:00.821 _log_throughput INFO            --- Companion (TX) throughput [informational] ---
+2026-12-23 03:19:00.821 _log_throughput INFO              DEV TX: 78137.08 Mb/s (9 samples)
+2026-12-23 03:19:00.821 _log_throughput INFO              DEV RX: 0.00 Mb/s (9 samples)
+2026-12-23 03:19:24.124 _run_one INFO            ✗ 30 sessions FAILED  (0/30 sessions at 59.94 fps)
+2026-12-23 03:19:24.124 _run_one INFO            [BSEARCH] 29 session(s)  (max_passing=28)
+RX: MTL: 2026-12-23 03:20:07, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:20:07, DEV(0): Avr rate, tx: 0.000048 Mb/s, rx: 43383.965717 Mb/s, pkts, tx: 1, rx: 37992826
+RX: MTL: 2026-12-23 03:20:07, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:20:07, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 13.110986 frames 127
+RX: MTL: 2026-12-23 03:20:07, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 13.126585 frames 127
+RX: MTL: 2026-12-23 03:20:07, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:20:17, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:20:17, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 75527.086637 Mb/s, pkts, tx: 0, rx: 64701477
+RX: MTL: 2026-12-23 03:20:17, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:20:17, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 0.000000 frames 0
+RX: MTL: 2026-12-23 03:20:17, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 0.000000 frames 0
+RX: MTL: 2026-12-23 03:20:17, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:20:27, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:20:27, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 75525.385920 Mb/s, pkts, tx: 0, rx: 64690299
+RX: MTL: 2026-12-23 03:20:27, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:20:27, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 0.000000 frames 0
+RX: MTL: 2026-12-23 03:20:27, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 0.000000 frames 0
+RX: MTL: 2026-12-23 03:20:27, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:20:37, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:20:37, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 75527.476398 Mb/s, pkts, tx: 0, rx: 64696867
+RX: MTL: 2026-12-23 03:20:37, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:20:37, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 0.000000 frames 0
+RX: MTL: 2026-12-23 03:20:37, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 0.000000 frames 0
+RX: MTL: 2026-12-23 03:20:37, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:20:47, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:20:47, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 75526.272630 Mb/s, pkts, tx: 0, rx: 64688095
+RX: MTL: 2026-12-23 03:20:47, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:20:47, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 0.000000 frames 0
+RX: MTL: 2026-12-23 03:20:47, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:20:57, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:20:57, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 75530.113115 Mb/s, pkts, tx: 0, rx: 64706113
+RX: MTL: 2026-12-23 03:20:57, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:20:57, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 0.000000 frames 0
+RX: MTL: 2026-12-23 03:20:57, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 0.000000 frames 0
+RX: MTL: 2026-12-23 03:20:57, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:21:07, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:21:07, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 75524.402274 Mb/s, pkts, tx: 0, rx: 64689065
+RX: MTL: 2026-12-23 03:21:07, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:21:07, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 0.000000 frames 0
+RX: MTL: 2026-12-23 03:21:07, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 0.000000 frames 0
+RX: MTL: 2026-12-23 03:21:07, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:21:17, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:21:17, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 75516.696944 Mb/s, pkts, tx: 0, rx: 64691369
+RX: MTL: 2026-12-23 03:21:17, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:21:17, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 0.000000 frames 0
+RX: MTL: 2026-12-23 03:21:17, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:21:27, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:21:27, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 75531.930155 Mb/s, pkts, tx: 0, rx: 64704037
+RX: MTL: 2026-12-23 03:21:27, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:21:27, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 0.000000 frames 0
+RX: MTL: 2026-12-23 03:21:27, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 0.000000 frames 0
+RX: MTL: 2026-12-23 03:21:27, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:21:37, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:21:37, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 75522.077581 Mb/s, pkts, tx: 0, rx: 64686732
+RX: MTL: 2026-12-23 03:21:37, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:21:37, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 0.000000 frames 0
+RX: MTL: 2026-12-23 03:21:37, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 0.000000 frames 0
+RX: MTL: 2026-12-23 03:21:37, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:21:47, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:21:47, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 75522.122933 Mb/s, pkts, tx: 0, rx: 64702776
+RX: MTL: 2026-12-23 03:21:47, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:21:47, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 0.000000 frames 0
+RX: MTL: 2026-12-23 03:21:47, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 0.000000 frames 0
+RX: MTL: 2026-12-23 03:21:47, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:21:57, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:21:57, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 75530.257571 Mb/s, pkts, tx: 0, rx: 64705375
+RX: MTL: 2026-12-23 03:21:57, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:21:57, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 0.000000 frames 0
+RX: MTL: 2026-12-23 03:21:57, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 0.000000 frames 0
+RX: MTL: 2026-12-23 03:21:57, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:22:00, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 0.000000 frames 0
+RX: MTL: 2026-12-23 03:22:00, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 0.000000 frames 0
+companion TX: MTL: 2026-12-23 04:19:56, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:19:56, DEV(0): Avr rate, tx: 0.000960 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 20, rx: 0
+companion TX: MTL: 2026-12-23 04:19:56, SCH(0:sch_0): tasklets 0, lcore 0
+companion TX: MTL: 2026-12-23 04:19:56, SCH(1:sch_1): tasklets 2, lcore 0
+companion TX: MTL: 2026-12-23 04:19:56, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:20:06, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:20:06, DEV(0): Avr rate, tx: 36140.673629 Mb/s, rx: 0.000048 Mb/s, pkts, tx: 32659109, rx: 1
+companion TX: MTL: 2026-12-23 04:20:06, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:20:06, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:20:06, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:20:06, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 47.204481 frames 287
+companion TX: MTL: 2026-12-23 04:20:06, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 47.679257 frames 287
+companion TX: MTL: 2026-12-23 04:20:06, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:20:16, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:20:16, DEV(0): Avr rate, tx: 75530.788818 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 68254636, rx: 0
+companion TX: MTL: 2026-12-23 04:20:16, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:20:16, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:20:16, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:20:16, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 59.899570 frames 599
+companion TX: MTL: 2026-12-23 04:20:16, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 59.899597 frames 599
+companion TX: MTL: 2026-12-23 04:20:16, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:20:26, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:20:26, DEV(0): Avr rate, tx: 75526.969400 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 68251161, rx: 0
+companion TX: MTL: 2026-12-23 04:20:26, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:20:26, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:20:26, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:20:26, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 60.000076 frames 600
+companion TX: MTL: 2026-12-23 04:20:26, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 60.000043 frames 600
+companion TX: MTL: 2026-12-23 04:20:26, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:20:36, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:20:36, DEV(0): Avr rate, tx: 75527.257394 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 68251440, rx: 0
+companion TX: MTL: 2026-12-23 04:20:36, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:20:36, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:20:36, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:20:36, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 59.882835 frames 599
+companion TX: MTL: 2026-12-23 04:20:36, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 59.882858 frames 599
+companion TX: MTL: 2026-12-23 04:20:36, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:20:46, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:20:46, DEV(0): Avr rate, tx: 75512.950678 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 68238507, rx: 0
+companion TX: MTL: 2026-12-23 04:20:46, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:20:46, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:20:46, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:20:46, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 59.917043 frames 599
+companion TX: MTL: 2026-12-23 04:20:46, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 59.917050 frames 599
+companion TX: MTL: 2026-12-23 04:20:46, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:20:56, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:20:56, DEV(0): Avr rate, tx: 75527.043533 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 68251232, rx: 0
+companion TX: MTL: 2026-12-23 04:20:56, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:20:56, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:20:56, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:20:56, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 59.999922 frames 600
+companion TX: MTL: 2026-12-23 04:20:56, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 59.999922 frames 600
+companion TX: MTL: 2026-12-23 04:20:56, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:21:06, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:21:06, DEV(0): Avr rate, tx: 75529.373157 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 68253362, rx: 0
+companion TX: MTL: 2026-12-23 04:21:06, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:21:06, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:21:06, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:21:06, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 59.894299 frames 599
+companion TX: MTL: 2026-12-23 04:21:06, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 59.894288 frames 599
+companion TX: MTL: 2026-12-23 04:21:06, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:21:16, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:21:16, DEV(0): Avr rate, tx: 75535.062437 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 68258484, rx: 0
+companion TX: MTL: 2026-12-23 04:21:16, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:21:16, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:21:16, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:21:16, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 60.000323 frames 600
+companion TX: MTL: 2026-12-23 04:21:16, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 60.000332 frames 600
+companion TX: MTL: 2026-12-23 04:21:16, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:21:26, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:21:26, DEV(0): Avr rate, tx: 75543.038966 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 68265707, rx: 0
+companion TX: MTL: 2026-12-23 04:21:26, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:21:26, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:21:26, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:21:26, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 59.884189 frames 599
+companion TX: MTL: 2026-12-23 04:21:26, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 59.884198 frames 599
+companion TX: MTL: 2026-12-23 04:21:26, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:21:36, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:21:36, DEV(0): Avr rate, tx: 75518.370648 Mb/s, rx: 0.000048 Mb/s, pkts, tx: 68243401, rx: 1
+companion TX: MTL: 2026-12-23 04:21:36, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:21:36, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:21:36, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:21:36, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 60.006639 frames 600
+companion TX: MTL: 2026-12-23 04:21:36, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 60.006633 frames 600
+companion TX: MTL: 2026-12-23 04:21:36, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:21:46, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:21:46, DEV(0): Avr rate, tx: 75535.408979 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 68258803, rx: 0
+companion TX: MTL: 2026-12-23 04:21:46, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:21:46, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:21:46, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:21:46, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 59.881339 frames 599
+companion TX: MTL: 2026-12-23 04:21:46, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 59.881336 frames 599
+companion TX: MTL: 2026-12-23 04:21:46, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:21:56, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:21:56, DEV(0): Avr rate, tx: 75502.576754 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 68229135, rx: 0
+companion TX: MTL: 2026-12-23 04:21:56, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:21:56, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:21:56, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:21:56, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 59.918583 frames 599
+companion TX: MTL: 2026-12-23 04:21:56, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 59.918583 frames 599
+companion TX: MTL: 2026-12-23 04:21:56, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:22:02, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 59.847230 frames 314
+companion TX: MTL: 2026-12-23 04:22:02, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 59.715299 frames 314
+2026-12-23 03:22:16.591 _run_iteration INFO          COMMAND: .local_install/mtl/bin/RxTxApp --config_file /mtl/tests/config.json --lcores 4-31 --test_time 120 --rx_max_file_size 8589934592 --sch_session_quota 99 --disable_migrate
+2026-12-23 03:22:16.594 log_data_cores INFO          [CPU_CORES] cores_used=0 max_simultaneous=0 samples=0 core_ids=
+2026-12-23 03:22:16.596 _log_throughput INFO            --- Measured (RX) throughput [informational] ---
+2026-12-23 03:22:16.596 _log_throughput INFO              DEV TX: 0.00 Mb/s (0 samples)
+2026-12-23 03:22:16.596 _log_throughput INFO              DEV RX: 0.00 Mb/s (0 samples)
+2026-12-23 03:22:16.596 _log_throughput INFO            --- Companion (TX) throughput [informational] ---
+2026-12-23 03:22:16.596 _log_throughput INFO              DEV TX: 75528.39 Mb/s (9 samples)
+2026-12-23 03:22:16.596 _log_throughput INFO              DEV RX: 0.00 Mb/s (9 samples)
+2026-12-23 03:22:39.799 _run_one INFO            ✗ 29 sessions FAILED  (0/29 sessions at 59.94 fps)
+SWEEP SUMMARY: RX SC
+2026-12-23 03:22:39.799 _log_iteration_tab INFO             32 sessions  ✗  0/32 sessions at 59.94 fps, exit code 64
+2026-12-23 03:22:39.799 _log_iteration_tab INFO             16 sessions  ✓  cores=1  16/16 sessions at 59.94 fps
+2026-12-23 03:22:39.800 _log_iteration_tab INFO             24 sessions  ✓  cores=1  24/24 sessions at 59.94 fps
+2026-12-23 03:22:39.800 _log_iteration_tab INFO             28 sessions  ✓  cores=1  28/28 sessions at 59.94 fps
+2026-12-23 03:22:39.800 _log_iteration_tab INFO             30 sessions  ✗  0/30 sessions at 59.94 fps
+2026-12-23 03:22:39.800 _log_iteration_tab INFO             29 sessions  ✗  0/29 sessions at 59.94 fps
+2026-12-23 03:22:39.800 _log_iteration_tab INFO          RXTXAPP_CONFIG_BEGIN
+{
+2026-12-23 03:22:39.800 _log_iteration_tab INFO            "tx_no_chain": false,
+2026-12-23 03:22:39.800 _log_iteration_tab INFO            "interfaces": [
+2026-12-23 03:22:39.800 _log_iteration_tab INFO              {
+2026-12-23 03:22:39.800 _log_iteration_tab INFO                "name": "0000:15:01.0",
+2026-12-23 03:22:39.800 _log_iteration_tab INFO                "ip": "192.168.7.1",
+2026-12-23 03:22:39.800 _log_iteration_tab INFO                "rx_queues_cnt": 64
+2026-12-23 03:22:39.800 _log_iteration_tab INFO              }
+2026-12-23 03:22:39.800 _log_iteration_tab INFO            ],
+2026-12-23 03:22:39.800 _log_iteration_tab INFO            "tx_sessions": [],
+2026-12-23 03:22:39.800 _log_iteration_tab INFO            "rx_sessions": [
+2026-12-23 03:22:39.800 _log_iteration_tab INFO              {
+2026-12-23 03:22:39.800 _log_iteration_tab INFO                "ip": [
+2026-12-23 03:22:39.801 _log_iteration_tab INFO                  "192.168.7.8"
+2026-12-23 03:22:39.801 _log_iteration_tab INFO                ],
+2026-12-23 03:22:39.801 _log_iteration_tab INFO                "interface": [
+2026-12-23 03:22:39.801 _log_iteration_tab INFO                  0
+2026-12-23 03:22:39.801 _log_iteration_tab INFO                ],
+2026-12-23 03:22:39.801 _log_iteration_tab INFO                "st20p": [
+2026-12-23 03:22:39.801 _log_iteration_tab INFO                  {
+2026-12-23 03:22:39.801 _log_iteration_tab INFO                    "replicas": 29,
+2026-12-23 03:22:39.801 _log_iteration_tab INFO                    "start_port": 5004,
+2026-12-23 03:22:39.801 _log_iteration_tab INFO                    "payload_type": 96,
+2026-12-23 03:22:39.801 _log_iteration_tab INFO                    "width": 1920,
+2026-12-23 03:22:39.801 _log_iteration_tab INFO                    "height": 1080,
+2026-12-23 03:22:39.801 _log_iteration_tab INFO                    "fps": "p59",
+2026-12-23 03:22:39.801 _log_iteration_tab INFO                    "interlaced": false,
+2026-12-23 03:22:39.801 _log_iteration_tab INFO                    "device": "AUTO",
+2026-12-23 03:22:39.801 _log_iteration_tab INFO                    "pacing": "narrow",
+2026-12-23 03:22:39.801 _log_iteration_tab INFO                    "packing": "GPM",
+2026-12-23 03:22:39.801 _log_iteration_tab INFO                    "transport_format": "YUV_422_10bit",
+2026-12-23 03:22:39.801 _log_iteration_tab INFO                    "display": false,
+2026-12-23 03:22:39.801 _log_iteration_tab INFO                    "enable_rtcp": false,
+2026-12-23 03:22:39.801 _log_iteration_tab INFO                    "output_format": "YUV422RFC4175PG2BE10",
+2026-12-23 03:22:39.802 _log_iteration_tab INFO                    "measure_latency": false,
+2026-12-23 03:22:39.802 _log_iteration_tab INFO                    "st20p_url": null
+2026-12-23 03:22:39.802 _log_iteration_tab INFO                  }
+2026-12-23 03:22:39.802 _log_iteration_tab INFO                ]
+2026-12-23 03:22:39.802 _log_iteration_tab INFO              }
+2026-12-23 03:22:39.802 _log_iteration_tab INFO            ]
+}
+2026-12-23 03:22:39.802 _log_iteration_tab INFO          RXTXAPP_CONFIG_END
+2026-12-23 03:22:39.802 _run_session_sweep TEST_PASS     Sweep: max 28 sessions on 1 cores for RX SC @ 59fps / 1080p
+RX: MTL: 2026-12-23 03:23:23, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:23:23, DEV(0): Avr rate, tx: 0.000672 Mb/s, rx: 69642.646896 Mb/s, pkts, tx: 14, rx: 57260760
+RX: MTL: 2026-12-23 03:23:23, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:23:23, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 53.544088 frames 519
+RX: MTL: 2026-12-23 03:23:23, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 53.631560 frames 519
+RX: MTL: 2026-12-23 03:23:23, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:23:33, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:23:33, DEV(0): Avr rate, tx: 0.000078 Mb/s, rx: 72906.834605 Mb/s, pkts, tx: 1, rx: 65883450
+RX: MTL: 2026-12-23 03:23:33, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:23:33, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 59.912886 frames 599
+RX: MTL: 2026-12-23 03:23:33, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 59.912963 frames 599
+RX: MTL: 2026-12-23 03:23:33, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:23:43, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:23:43, DEV(0): Avr rate, tx: 0.000157 Mb/s, rx: 72931.340162 Mb/s, pkts, tx: 2, rx: 65905586
+RX: MTL: 2026-12-23 03:23:43, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:23:43, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 59.999643 frames 600
+RX: MTL: 2026-12-23 03:23:43, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 59.999614 frames 600
+RX: MTL: 2026-12-23 03:23:43, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:23:53, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:23:53, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 72917.834368 Mb/s, pkts, tx: 0, rx: 65893387
+RX: MTL: 2026-12-23 03:23:53, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:23:53, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 59.900035 frames 599
+RX: MTL: 2026-12-23 03:23:53, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 59.900065 frames 599
+RX: MTL: 2026-12-23 03:23:53, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:24:03, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:24:03, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 72922.887245 Mb/s, pkts, tx: 0, rx: 65897943
+RX: MTL: 2026-12-23 03:24:03, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:24:03, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 59.899971 frames 599
+RX: MTL: 2026-12-23 03:24:03, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 59.899967 frames 599
+RX: MTL: 2026-12-23 03:24:03, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:24:13, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:24:13, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 72925.869699 Mb/s, pkts, tx: 0, rx: 65900660
+RX: MTL: 2026-12-23 03:24:13, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:24:13, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 59.999981 frames 600
+RX: MTL: 2026-12-23 03:24:13, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 59.999984 frames 600
+RX: MTL: 2026-12-23 03:24:13, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:24:23, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:24:23, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 72923.344576 Mb/s, pkts, tx: 0, rx: 65898367
+RX: MTL: 2026-12-23 03:24:23, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:24:23, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 59.899968 frames 599
+RX: MTL: 2026-12-23 03:24:23, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 59.899967 frames 599
+RX: MTL: 2026-12-23 03:24:23, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:24:33, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:24:33, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 72922.885360 Mb/s, pkts, tx: 0, rx: 65897944
+RX: MTL: 2026-12-23 03:24:33, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:24:33, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 59.999973 frames 600
+RX: MTL: 2026-12-23 03:24:33, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 59.999971 frames 600
+RX: MTL: 2026-12-23 03:24:33, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:24:43, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:24:43, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 72928.951509 Mb/s, pkts, tx: 0, rx: 65903431
+RX: MTL: 2026-12-23 03:24:43, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:24:43, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 59.899899 frames 599
+RX: MTL: 2026-12-23 03:24:43, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 59.899875 frames 599
+RX: MTL: 2026-12-23 03:24:43, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:24:53, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:24:53, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 72922.928387 Mb/s, pkts, tx: 0, rx: 65897995
+RX: MTL: 2026-12-23 03:24:53, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:24:53, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 59.900027 frames 599
+RX: MTL: 2026-12-23 03:24:53, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 59.900048 frames 599
+RX: MTL: 2026-12-23 03:24:53, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:25:03, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:25:03, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 72917.847509 Mb/s, pkts, tx: 0, rx: 65893419
+RX: MTL: 2026-12-23 03:25:03, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:25:03, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 59.999986 frames 600
+RX: MTL: 2026-12-23 03:25:03, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 59.999982 frames 600
+RX: MTL: 2026-12-23 03:25:03, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:25:13, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:25:13, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 72931.065504 Mb/s, pkts, tx: 0, rx: 65905332
+RX: MTL: 2026-12-23 03:25:13, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:25:13, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 59.899937 frames 599
+RX: MTL: 2026-12-23 03:25:13, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 59.899947 frames 599
+RX: MTL: 2026-12-23 03:25:13, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:25:23, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:25:23, DEV(0): Avr rate, tx: 0.000470 Mb/s, rx: 72922.844530 Mb/s, pkts, tx: 6, rx: 65897922
+RX: MTL: 2026-12-23 03:25:23, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:25:23, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 60.000252 frames 600
+RX: MTL: 2026-12-23 03:25:23, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 60.000252 frames 600
+RX: MTL: 2026-12-23 03:25:23, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:25:33, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:25:33, DEV(0): Avr rate, tx: 0.000392 Mb/s, rx: 72923.243506 Mb/s, pkts, tx: 5, rx: 65898131
+RX: MTL: 2026-12-23 03:25:33, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:25:33, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 59.787021 frames 598
+RX: MTL: 2026-12-23 03:25:33, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 59.787000 frames 598
+RX: MTL: 2026-12-23 03:25:33, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:25:43, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:25:43, DEV(0): Avr rate, tx: 0.000392 Mb/s, rx: 72917.914576 Mb/s, pkts, tx: 5, rx: 64901829
+RX: MTL: 2026-12-23 03:25:43, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:25:43, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 14.399989 frames 144
+RX: MTL: 2026-12-23 03:25:43, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 14.299985 frames 143
+RX: MTL: 2026-12-23 03:25:43, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:25:53, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:25:53, DEV(0): Avr rate, tx: 0.000392 Mb/s, rx: 72905.869630 Mb/s, pkts, tx: 5, rx: 64557298
+RX: MTL: 2026-12-23 03:25:53, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:25:53, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 0.000000 frames 0
+RX: MTL: 2026-12-23 03:25:53, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 0.000000 frames 0
+RX: MTL: 2026-12-23 03:25:53, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:26:03, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:26:03, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 72911.128536 Mb/s, pkts, tx: 0, rx: 64554036
+RX: MTL: 2026-12-23 03:26:03, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:26:03, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 0.000000 frames 0
+RX: MTL: 2026-12-23 03:26:03, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 0.000000 frames 0
+RX: MTL: 2026-12-23 03:26:03, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:26:13, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:26:13, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 72919.016218 Mb/s, pkts, tx: 0, rx: 64573395
+RX: MTL: 2026-12-23 03:26:13, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:26:13, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 0.000000 frames 0
+RX: MTL: 2026-12-23 03:26:13, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 0.000000 frames 0
+RX: MTL: 2026-12-23 03:26:13, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:26:23, * *    M T    D E V   S T A T E   * *
+RX: MTL: 2026-12-23 03:26:23, DEV(0): Avr rate, tx: 0.000000 Mb/s, rx: 72910.985350 Mb/s, pkts, tx: 0, rx: 64567139
+RX: MTL: 2026-12-23 03:26:23, SCH(0:sch_0): tasklets 1, lcore 4
+RX: MTL: 2026-12-23 03:26:23, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 0.000000 frames 0
+RX: MTL: 2026-12-23 03:26:23, * *    E N D    S T A T E   * *
+RX: MTL: 2026-12-23 03:26:24, RX_VIDEO_SESSION(0,0:app_rx_st20p_0): fps 0.000000 frames 0
+RX: MTL: 2026-12-23 03:26:24, RX_VIDEO_SESSION(0,1:app_rx_st20p_1): fps 0.000000 frames 0
+companion TX: MTL: 2026-12-23 04:23:12, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:23:12, DEV(0): Avr rate, tx: 39164.278859 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 35391432, rx: 0
+companion TX: MTL: 2026-12-23 04:23:12, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:23:12, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:23:12, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:23:12, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 48.772424 frames 322
+companion TX: MTL: 2026-12-23 04:23:12, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 49.157918 frames 322
+companion TX: MTL: 2026-12-23 04:23:12, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:23:22, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:23:22, DEV(0): Avr rate, tx: 72917.796845 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 65893355, rx: 0
+companion TX: MTL: 2026-12-23 04:23:22, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:23:22, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:23:22, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:23:22, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 59.911537 frames 599
+companion TX: MTL: 2026-12-23 04:23:22, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 59.911651 frames 599
+companion TX: MTL: 2026-12-23 04:23:22, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:23:32, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:23:32, DEV(0): Avr rate, tx: 72930.756714 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 65905071, rx: 0
+companion TX: MTL: 2026-12-23 04:23:32, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:23:32, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:23:32, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:23:32, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 60.000302 frames 600
+companion TX: MTL: 2026-12-23 04:23:32, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 60.000227 frames 600
+companion TX: MTL: 2026-12-23 04:23:32, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:23:42, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:23:42, DEV(0): Avr rate, tx: 72937.836477 Mb/s, rx: 0.000048 Mb/s, pkts, tx: 65911455, rx: 1
+companion TX: MTL: 2026-12-23 04:23:42, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:23:42, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:23:42, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:23:42, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 59.883820 frames 599
+companion TX: MTL: 2026-12-23 04:23:42, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 59.883900 frames 599
+companion TX: MTL: 2026-12-23 04:23:42, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:23:52, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:23:52, DEV(0): Avr rate, tx: 72904.543402 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 65881376, rx: 0
+companion TX: MTL: 2026-12-23 04:23:52, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:23:52, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:23:52, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:23:52, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 60.014287 frames 600
+companion TX: MTL: 2026-12-23 04:23:52, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 60.014281 frames 600
+companion TX: MTL: 2026-12-23 04:23:52, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:24:02, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:24:02, DEV(0): Avr rate, tx: 72930.855376 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 65905140, rx: 0
+companion TX: MTL: 2026-12-23 04:24:02, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:24:02, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:24:02, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:24:02, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 59.885331 frames 599
+companion TX: MTL: 2026-12-23 04:24:02, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 59.885284 frames 599
+companion TX: MTL: 2026-12-23 04:24:02, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:24:12, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:24:12, DEV(0): Avr rate, tx: 72906.216638 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 65882877, rx: 0
+companion TX: MTL: 2026-12-23 04:24:12, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:24:12, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:24:12, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:24:12, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 59.914445 frames 599
+companion TX: MTL: 2026-12-23 04:24:12, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 59.914492 frames 599
+companion TX: MTL: 2026-12-23 04:24:12, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:24:22, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:24:22, DEV(0): Avr rate, tx: 72922.990558 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 65898048, rx: 0
+companion TX: MTL: 2026-12-23 04:24:22, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:24:22, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:24:22, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:24:22, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 59.999913 frames 600
+companion TX: MTL: 2026-12-23 04:24:22, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 59.999902 frames 600
+companion TX: MTL: 2026-12-23 04:24:22, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:24:32, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:24:32, DEV(0): Avr rate, tx: 72947.627006 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 65920322, rx: 0
+companion TX: MTL: 2026-12-23 04:24:32, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:24:32, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:24:32, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:24:32, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 59.882557 frames 599
+companion TX: MTL: 2026-12-23 04:24:32, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 59.882582 frames 599
+companion TX: MTL: 2026-12-23 04:24:32, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:24:42, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:24:42, DEV(0): Avr rate, tx: 72922.592110 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 65897674, rx: 0
+companion TX: MTL: 2026-12-23 04:24:42, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:24:42, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:24:42, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:24:42, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 60.000175 frames 600
+companion TX: MTL: 2026-12-23 04:24:42, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 60.000090 frames 600
+companion TX: MTL: 2026-12-23 04:24:42, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:24:52, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:24:52, DEV(0): Avr rate, tx: 72934.616605 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 65908576, rx: 0
+companion TX: MTL: 2026-12-23 04:24:52, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:24:52, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:24:52, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:24:52, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 59.886635 frames 599
+companion TX: MTL: 2026-12-23 04:24:52, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 59.886706 frames 599
+companion TX: MTL: 2026-12-23 04:24:52, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:25:02, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:25:02, DEV(0): Avr rate, tx: 72930.421592 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 65904767, rx: 0
+companion TX: MTL: 2026-12-23 04:25:02, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:25:02, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:25:02, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:25:02, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 60.000392 frames 600
+companion TX: MTL: 2026-12-23 04:25:02, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 60.000392 frames 600
+companion TX: MTL: 2026-12-23 04:25:02, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:25:12, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:25:12, DEV(0): Avr rate, tx: 72933.365986 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 65907437, rx: 0
+companion TX: MTL: 2026-12-23 04:25:12, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:25:12, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:25:12, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:25:12, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 59.887471 frames 599
+companion TX: MTL: 2026-12-23 04:25:12, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 59.887467 frames 599
+companion TX: MTL: 2026-12-23 04:25:12, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:25:22, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:25:22, DEV(0): Avr rate, tx: 72922.588688 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 65897682, rx: 0
+companion TX: MTL: 2026-12-23 04:25:22, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:25:22, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:25:22, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:25:22, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 60.000015 frames 600
+companion TX: MTL: 2026-12-23 04:25:22, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 60.000007 frames 600
+companion TX: MTL: 2026-12-23 04:25:22, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:25:32, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:25:32, DEV(0): Avr rate, tx: 72930.679264 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 65905005, rx: 0
+companion TX: MTL: 2026-12-23 04:25:32, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:25:32, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:25:32, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:25:32, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 59.880914 frames 599
+companion TX: MTL: 2026-12-23 04:25:32, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 59.880925 frames 599
+companion TX: MTL: 2026-12-23 04:25:32, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:25:42, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:25:42, DEV(0): Avr rate, tx: 72898.599830 Mb/s, rx: 0.000048 Mb/s, pkts, tx: 65875973, rx: 1
+companion TX: MTL: 2026-12-23 04:25:42, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:25:42, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:25:42, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:25:42, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 59.918848 frames 599
+companion TX: MTL: 2026-12-23 04:25:42, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 59.918749 frames 599
+companion TX: MTL: 2026-12-23 04:25:42, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:25:52, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:25:52, DEV(0): Avr rate, tx: 72922.689418 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 65897775, rx: 0
+companion TX: MTL: 2026-12-23 04:25:52, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:25:52, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:25:52, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:25:52, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 60.000145 frames 600
+companion TX: MTL: 2026-12-23 04:25:52, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 60.000168 frames 600
+companion TX: MTL: 2026-12-23 04:25:52, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:26:02, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:26:02, DEV(0): Avr rate, tx: 72931.795526 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 65906012, rx: 0
+companion TX: MTL: 2026-12-23 04:26:02, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:26:02, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:26:02, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:26:02, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 59.894983 frames 599
+companion TX: MTL: 2026-12-23 04:26:02, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 59.895061 frames 599
+companion TX: MTL: 2026-12-23 04:26:02, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:26:12, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:26:12, DEV(0): Avr rate, tx: 72916.589654 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 65892271, rx: 0
+companion TX: MTL: 2026-12-23 04:26:12, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:26:12, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:26:12, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:26:12, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 60.004886 frames 600
+companion TX: MTL: 2026-12-23 04:26:12, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 60.004895 frames 600
+companion TX: MTL: 2026-12-23 04:26:12, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:26:22, * *    M T    D E V   S T A T E   * *
+companion TX: MTL: 2026-12-23 04:26:22, DEV(0): Avr rate, tx: 72922.813298 Mb/s, rx: 0.000000 Mb/s, pkts, tx: 65897914, rx: 0
+companion TX: MTL: 2026-12-23 04:26:22, SCH(0:sch_0): tasklets 0, lcore 4
+companion TX: MTL: 2026-12-23 04:26:22, SCH(1:sch_1): tasklets 2, lcore 5
+companion TX: MTL: 2026-12-23 04:26:22, SCH(2:sch_2): tasklets 2, lcore 6
+companion TX: MTL: 2026-12-23 04:26:22, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 59.889407 frames 599
+companion TX: MTL: 2026-12-23 04:26:22, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 59.889348 frames 599
+companion TX: MTL: 2026-12-23 04:26:22, * *    E N D    S T A T E   * *
+companion TX: MTL: 2026-12-23 04:26:25, TX_VIDEO_SESSION(1,0:app_tx_st20p_0): fps 59.550956 frames 199
+companion TX: MTL: 2026-12-23 04:26:25, TX_VIDEO_SESSION(1,1:app_tx_st20p_1): fps 59.305171 frames 199
+2026-12-23 03:26:40.551 _run_iteration INFO          COMMAND: .local_install/mtl/bin/RxTxApp --config_file /mtl/tests/config.json --lcores 4-31 --test_time 454 --rx_max_file_size 8589934592 --sch_session_quota 99 --disable_migrate
+2026-12-23 03:26:40.562 log_data_cores INFO          [CPU_CORES] cores_used=1 max_simultaneous=1 samples=15 core_ids=4
+2026-12-23 03:26:40.564 _log_throughput INFO            --- Measured (RX) throughput [informational] ---
+2026-12-23 03:26:40.564 _log_throughput INFO              DEV TX: 0.00 Mb/s (15 samples)
+2026-12-23 03:26:40.564 _log_throughput INFO              DEV RX: 72921.73 Mb/s (15 samples)
+2026-12-23 03:26:40.566 _log_throughput INFO            --- Companion (TX) throughput [informational] ---
+2026-12-23 03:26:40.566 _log_throughput INFO              DEV TX: 72924.99 Mb/s (17 samples)
+2026-12-23 03:26:40.566 _log_throughput INFO              DEV RX: 0.00 Mb/s (17 samples)
+2026-12-23 03:30:11.196 _compliance_pass INFO          LIST capture 239.168.0.1: 4/4 narrow https://list.example/pcaps/47560f0e-dba0-4a90-97bb-14c5fae3f5f3/streams/
+2026-12-23 03:30:11.196 _compliance_pass INFO          LIST capture 239.168.0.2: 4/4 narrow https://list.example/pcaps/1c82bf34-aa6b-4490-9bee-a9a342228fc7/streams/
+2026-12-23 03:30:11.196 _compliance_pass INFO          LIST capture 239.168.0.3: 4/4 narrow https://list.example/pcaps/10e1951d-d678-412c-b157-fe011c260f64/streams/
+2026-12-23 03:30:11.196 _compliance_pass INFO          LIST capture 239.168.0.4: 4/4 narrow https://list.example/pcaps/2ef509bb-1a46-437a-8fb7-f4c84178fa8d/streams/
+2026-12-23 03:30:11.197 _compliance_pass INFO          LIST capture 239.168.0.5: 4/4 narrow https://list.example/pcaps/0cd36d5a-e297-4b44-9fda-93297fd8a1cb/streams/
+2026-12-23 03:30:11.197 _compliance_pass INFO          LIST capture 239.168.0.6: 4/4 narrow https://list.example/pcaps/1c8f97f9-fed7-45d8-8638-41eed5e0c474/streams/
+2026-12-23 03:30:11.197 _compliance_pass INFO          LIST capture 239.168.0.7: 4/4 narrow https://list.example/pcaps/a1acea86-e629-405e-b63e-66e1e0472ce9/streams/
+2026-12-23 03:30:11.197 _run_session_sweep WARNING       Compliance (EBU LIST, ST 2110-21) of 28 sessions: 28/28 streams narrow in captures of 1 s, VRX 1 to 5, Cinst up to 2; the run failed: 0/28 sessions at 59.94 fps
