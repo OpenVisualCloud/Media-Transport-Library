@@ -269,6 +269,12 @@ def _wire_balance(tx_host, tx_vfs, rx_host, rx_vfs) -> list[int] | None:
     return [s - r for s, r in zip(sent, received)]
 
 
+def _no_dma_channel(lines: list[str], sessions: int) -> bool:
+    """Whether none of the *sessions* of the RX app of *lines* got a DMA channel: MTL
+    then copies with the CPU, and the run is no result with DMA."""
+    return sum("can not request dma dev" in line for line in lines) >= sessions
+
+
 def _quota_mbs(width: int, height: int, fps: int, ports: int = 1) -> int:
     """What one 4:2:2 10-bit session charges a scheduler, in Mb/s, as MTL works it
     out: st20_get_bandwidth_bps() in whole Mb/s, times its ports.  Integer
@@ -749,6 +755,9 @@ def _run_iteration(
             # will settle on stay clean.
             detail += ", hugepage source fallback"
             success, vetoed = False, True
+        if use_dma and not is_tx and _no_dma_channel(stdout_lines, num_sessions):
+            detail += ", no session got a DMA channel"
+            success, vetoed = False, True
         if result.return_code != 0:
             # Keep the code in the detail so _is_crash still schedules a VF FLR
             # before the next iteration.
@@ -1069,11 +1078,9 @@ def _run_session_sweep(
     kill_stale_processes(tx_host, rx_host)
     time.sleep(2)
 
-    # What a reset takes: the ports of each side, and the DMA devices of RX.
+    # What a reset takes. vfio-pci resets a DMA device itself when RxTxApp opens it.
     tx_vfs = [tx_vf] + ([tx_vf_r] if tx_vf_r else [])
     rx_vfs = [rx_vf] + ([rx_vf_r] if rx_vf_r else [])
-    if dma_device:
-        rx_vfs.extend(dma_device.split(","))
 
     logger.info("Pre-sweep cleanup: FLR + rebind all VFs, clean hugepages")
     reset_vfio_bindings(tx_host, tx_host.name, tx_vfs)

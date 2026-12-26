@@ -134,3 +134,12 @@ def test_a_fixed_run_packs_as_the_first_run_of_a_sweep(sweep):
     assert sweep.quota == perf.SCH_SESSION_QUOTA_PHASE1_MC
     sweep(most=36, num_sessions=20, single_core=False, sch_quota=18)
     assert sweep.quota == 18
+
+
+def test_a_dma_run_with_no_dma_channel_is_no_result():
+    refused = [
+        f"MTL: rv_init_dma({i}), fail, can not request dma dev" for i in range(4)
+    ]
+    assert perf._no_dma_channel(refused, 4)
+    assert not perf._no_dma_channel(refused, 5)  # one session has a channel
+    assert not perf._no_dma_channel([], 4)
