@@ -13,6 +13,9 @@ root=$PWD
 prefix=${root}/.local_install
 work=${root}/.compare
 lib=lib/x86_64-linux-gnu
+# As build.sh: a program finds the libraries of its own tree, also after the move.
+# The first two paths are for bin/, the last one is for the libraries.
+rpath="-Wl,--disable-new-dtags,-rpath,\$ORIGIN/../${lib}:\$ORIGIN/../../dpdk/${lib}:\$ORIGIN/../../../dpdk/${lib}"
 
 move_trees() {
 	mkdir -p "$2"
@@ -30,12 +33,12 @@ build() {
 	# An older versions.env has no DPDK_MTL_MINOR_VER.
 	DPDK_MTL_MINOR_VER='' MTL_INSTALL_PREFIX=${prefix}/mtl \
 		bash "${src}/script/mtl_build_dpdk.sh" -f
-	PKG_CONFIG_PATH=$pc meson setup "${src}/build" "$src" \
+	LDFLAGS=$rpath PKG_CONFIG_PATH=$pc meson setup "${src}/build" "$src" \
 		--prefix="${prefix}/mtl" -Dbuildtype=release
 	ninja -C "${src}/build" install
 	# The tools of the account can need its own LD_LIBRARY_PATH.
 	libs=${prefix}/mtl/${lib}:${prefix}/dpdk/${lib}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
-	LD_LIBRARY_PATH=$libs PKG_CONFIG_PATH=${prefix}/mtl/${lib}/pkgconfig:$pc \
+	LDFLAGS=$rpath LD_LIBRARY_PATH=$libs PKG_CONFIG_PATH=${prefix}/mtl/${lib}/pkgconfig:$pc \
 		meson setup "${src}/build-rxtxapp" "${src}/tests/tools/RxTxApp" -Dbuildtype=release
 	LD_LIBRARY_PATH=$libs ninja -C "${src}/build-rxtxapp"
 	install -D "${src}/build-rxtxapp/RxTxApp" "${prefix}/mtl/bin/RxTxApp"

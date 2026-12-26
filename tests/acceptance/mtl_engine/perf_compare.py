@@ -240,6 +240,9 @@ class Comparison:
                     runs.append(
                         dict(round=n + 1, build=build, passed=passed, metrics=values)
                     )
+                if not any(r["passed"] for r in runs):
+                    judge = None
+                    break  # neither build works, so the next rounds do not either
             for build in "AB" if judge else "":
                 self._use(host, mtl_path, build)
                 try:
