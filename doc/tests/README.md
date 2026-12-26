@@ -34,7 +34,8 @@ each feature.
 | `run-gtest` | nightly | `e810`, `e830`, `e835` | `gtest.sh <card> vf`, and a second job on e830 with `gtest.sh e830 pf` |
 | `run-smoke-tests` | PR | each NIC | the pytest smoke set |
 | `run-pytest` | nightly | each NIC and suite directory | the acceptance suite |
-| `combined-report` | nightly | GitHub-hosted VM | one HTML report of all results |
+| `run-performance` | nightly, and `performance.yml` by hand | the performance rig | the session capacity sweeps, with a report of their own |
+| `combined-report` | nightly | GitHub-hosted VM | one HTML report of the gtest, pytest and unit results |
 
 The PR workflow is `.github/workflows/cicd-pr-check.yml`. The nightly workflow is
 `.github/workflows/nightly.yml`.

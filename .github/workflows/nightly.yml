@@ -1,9 +1,9 @@
 name: nightly
 
 # Every nightly test of MTL in one workflow: one build of the cached artifacts,
-# then gtest and pytest on each NIC of the fleet, the long fuzz run, the unit
-# suite and the Clang Static Analyzer of main, then the combined report. Each
-# job waits for the jobs it depends on through needs; no job polls for another
+# then gtest and pytest on each NIC of the fleet, the performance sweeps, the long
+# fuzz run, the unit suite and the Clang Static Analyzer of main, then the combined
+# report. Each job waits for the jobs it depends on through needs; no job polls for another
 # workflow.
 #
 # A dispatch starts the nightly of main, since a cron run starts hours late. Only
@@ -11,7 +11,7 @@ name: nightly
 
 run-name: >-
   ${{ (inputs.branch == '' && inputs.gtest && inputs.pytest && inputs.fuzz &&
-  inputs.unit && inputs.code_scan && inputs.gtest_filter == '' &&
+  inputs.performance && inputs.unit && inputs.code_scan && inputs.gtest_filter == '' &&
   inputs.pytest_dir == '' && inputs.pytest_filter == '') &&
   format('nightly {0}', github.ref_name) ||
   format('nightly {0} (custom inputs)', inputs.branch || github.ref_name) }}
@@ -43,6 +43,10 @@ on:
         description: 'pytest -k expression for each directory (empty = all nightly tests)'
         required: false
         type: string
+      performance:
+        description: 'Run the performance sweeps on the perf rig (never with a gtest or pytest filter)'
+        type: boolean
+        default: true
       fuzz:
         description: 'Run each fuzz target for 600 seconds'
         type: boolean
@@ -60,9 +64,9 @@ permissions:
   contents: read
 
 jobs:
-  # ── One build of the artifacts that the gtest and pytest legs restore ──
+  # ── One build of the artifacts that the gtest, pytest and performance jobs restore ──
   build:
-    if: ${{ inputs.gtest || inputs.pytest || (inputs.code_scan && inputs.branch == '') }}
+    if: ${{ inputs.gtest || inputs.pytest || inputs.performance || (inputs.code_scan && inputs.branch == '') }}
     runs-on: dpdk
     timeout-minutes: 60
     outputs:
@@ -263,6 +267,61 @@ jobs:
           report_name: nightly-test-report-${{ matrix.nic }}-${{ env.SUITE }}
           report_path: ./tests/acceptance/report.html
           status_name: system-info-${{ matrix.nic }}-${{ env.SUITE }}
+
+  # ── The performance sweeps on the perf rig ──
+  # No job needs this one, so the combined report neither waits for it nor shows it:
+  # the report is the artifact perf-test-report-<runner>-<attempt>.
+  run-performance:
+    needs: build
+    if: >-
+      ${{ inputs.performance && inputs.gtest_filter == '' && inputs.pytest_dir == '' &&
+      inputs.pytest_filter == '' }}
+    runs-on: [self-hosted, perf, sut]
+    timeout-minutes: 720
+    permissions:
+      contents: read
+      actions: read # the session history of earlier runs
+    steps:
+      - name: 'preparation: Harden Runner'
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: 'preparation: Clean workspace and checkout MTL'
+        uses: OpenVisualCloud/Media-Transport-Library/.github/actions/checkout-clean@afc7aa1d43a5cecd26c382685ef89814147c3ef3
+        with:
+          ref: ${{ needs.build.outputs.mtl_commit }}
+          fetch-depth: ${{ inputs.branch && '0' || '1' }}
+
+      - name: 'preparation: Install Task'
+        if: inputs.branch != ''
+        uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3.0.0
+        with:
+          repo-token: ${{ github.token }}
+
+      # Twice: the branch's own overlay-tests may be older than the workflow
+      # commit's. The first run checks out the workflow commit's copy, the
+      # second runs it.
+      - name: 'preparation: Overlay CI and tests from the workflow commit'
+        if: inputs.branch != ''
+        env:
+          MTL_SOURCE: ${{ inputs.branch }}
+          TEST_SHA: ${{ github.sha }}
+          TEST_REF: ${{ github.ref_name }}
+        run: task ci:workflow -- overlay-tests && task ci:workflow -- overlay-tests
+
+      - name: 'preparation: Validate host and download artifacts'
+        timeout-minutes: 10
+        uses: ./.github/actions/validate-host
+        with:
+          variables: SUT_IP SHADOW_IP SHADOW_USER EBU_IP EBU_USER EBU_PASSWORD
+          build_outputs: ${{ toJSON(needs.build.outputs) }}
+
+      - name: 'execution: Run the performance tests'
+        uses: ./.github/actions/run-performance
+        with:
+          branch: ${{ inputs.branch || github.ref_name }}
+          mtl_commit: ${{ needs.build.outputs.mtl_commit }}
 
   aggregate-python-reports:
     needs: run-pytest

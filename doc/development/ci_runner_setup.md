@@ -55,7 +55,7 @@ workflows of a fork run only after a person approves them: read the diff first.
 
 `task ci:sync-shadow-host` syncs the SUT's `.local_install`, `script/`, `tests/`
 and `versions.env` to the shadow host, at the same path, and then runs
-the DMA setup there. `performance.yml` and `perf-compare.yml` run it,
+the DMA setup there. The `run-performance` action and `perf-compare.yml` run it,
 and `custom-pytest.yml` with `enable_shadow_host`. `SHADOW_USER` needs the permissions of
 [the account that runs the tests](#the-account-that-runs-the-tests). The VFs need no kernel module: DPDK's iavf driver is part of the
 synced `.local_install`.
@@ -201,7 +201,7 @@ to a different port.
 
 #### The ST 2022-7 leg needs both ports cabled too
 
-The performance rig carries no NIC label, so `performance.yml` resolves its card
+The performance rig carries no NIC label, so the `run-performance` action resolves its card
 from the first port of `MTL_TEST_PORTS` (`task ci:pytest-setup -- pci-env`) rather
 than from a label. One port is enough: the step asks `lspci` how many
 ports the named card has and declares two of them, because a redundant session

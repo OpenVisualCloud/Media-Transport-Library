@@ -1,8 +1,8 @@
 name: performance
 
-# The performance tests of MTL: one build of the cached artifacts, then the
-# dual-host performance suite on the perf rig, which restores them. The perf
-# job waits for the build through needs; it does not poll for another workflow.
+# The performance tests of MTL by hand: one build of the cached artifacts, then the
+# dual-host performance suite on the perf rig, which restores them. nightly.yml runs
+# the same suite of main, through the same action.
 
 on:
   workflow_dispatch:
@@ -21,7 +21,7 @@ on:
         type: string
         default: '1080p and 59fps'
       num_sessions:
-        description: Fixed session count (skip binary search)
+        description: Fixed session count (no sweep)
         required: false
         type: string
       sch_quota:
@@ -42,8 +42,6 @@ on:
         required: false
         type: boolean
         default: true
-  schedule:
-    - cron: '0 22 * * *'
 
 permissions:
   contents: read
@@ -103,22 +101,11 @@ jobs:
     permissions:
       contents: read
       actions: read
-    env:
-      COMPLIANCE: ${{ github.event_name == 'schedule' || inputs.compliance }}
-      MTL_BRANCH: ${{ inputs.branch || github.ref_name }}
-      # Main's history takes only main's own tests with the nightly's settings; a filter
-      # or marker only picks cases. A branch's workflow brings the branch's tests.
-      PERF_HISTORY_RECORD_MAIN: >-
-        ${{ github.ref == 'refs/heads/main' && (inputs.branch == '' || inputs.branch == 'main') &&
-        inputs.num_sessions == '' && inputs.sch_quota == '' && inputs.sut_app_args == '' &&
-        (inputs.test_time == '' || inputs.test_time == '120') }}
     steps:
       - name: Harden-Runner
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
-      - name: Set current date
-        run: echo "CURRENT_DATE=$(date '+%y%m%d-%H%M%S')" >> "$GITHUB_ENV"
       - name: 'preparation: Clean workspace and checkout MTL'
         uses: OpenVisualCloud/Media-Transport-Library/.github/actions/checkout-clean@afc7aa1d43a5cecd26c382685ef89814147c3ef3
         with:
@@ -144,74 +131,17 @@ jobs:
         with:
           variables: >-
             SUT_IP SHADOW_IP SHADOW_USER
-            ${{ env.COMPLIANCE == 'true' && 'EBU_IP EBU_USER EBU_PASSWORD' || '' }}
+            ${{ inputs.compliance && 'EBU_IP EBU_USER EBU_PASSWORD' || '' }}
           build_outputs: ${{ toJSON(needs.build.outputs) }}
-      - name: Prepare the shadow host
-        run: task ci:sync-shadow-host
-      - name: Ensure the acceptance virtualenv
-        run: task ci:pytest-setup -- ensure
-      - name: Set PCI device
-        run: task ci:pytest-setup -- pci-env
-      - name: Generate pytest configuration files
-        env:
-          TEST_TIME: ${{ inputs.test_time || '120' }}
-        run: task ci:pytest-setup -- config-perf
-      - name: Verify the perf media assets
-        # A case whose source is absent skips, so without this a host that lost
-        # the share -- or never got the 24-frame prefixes -- reports a green perf
-        # leg having transmitted nothing.
-        env:
-          MEDIA_ASSET_SET: perf
-        run: task ci:media-assets -- verify
-      - name: Export workflow tag for PCAP naming
-        run: echo "MTL_GITHUB_WORKFLOW=${{ github.workflow }}" >> "$GITHUB_ENV"
-      - name: Run performance tests
-        env:
-          PYTEST_MARKER: ${{ inputs.marker }}
-          PYTEST_FILTER: ${{ inputs.test_filter || '1080p and 59fps' }}
-          NUM_SESSIONS: ${{ inputs.num_sessions }}
-          SCH_QUOTA: ${{ inputs.sch_quota }}
-          SUT_APP_ARGS: ${{ inputs.sut_app_args }}
-        run: task ci:pytest-run -- performance
-      - name: Generate performance report
-        id: report
-        if: always()
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          MTL_COMMIT: ${{ needs.build.outputs.mtl_commit }}
-          TEST_TIME: ${{ inputs.test_time || '120' }}
-          NUM_SESSIONS: ${{ inputs.num_sessions }}
-          SCH_QUOTA: ${{ inputs.sch_quota }}
-          SUT_APP_ARGS: ${{ inputs.sut_app_args }}
-        run: task ci:report -- performance
-      - name: Upload report
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: 'execution: Run the performance tests'
+        uses: ./.github/actions/run-performance
         with:
-          name: "perf-test-report-${{ runner.name }}-${{ env.CURRENT_DATE }}"
-          path: |
-            ./tests/acceptance/report.html
-            ./tests/acceptance/performance_report.html
-            ./tests/acceptance/perf-logs.tar.gz
-      # The report writes a history only for a run that records into it.
-      - name: Upload main's session history
-        if: always() && steps.report.outputs.main_name != ''
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ steps.report.outputs.main_name }}
-          path: ./tests/acceptance/perf_history_main.json
-          if-no-files-found: ignore
-          overwrite: true
-      - name: Upload the branch's session history
-        if: always() && steps.report.outputs.branch_name != ''
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ steps.report.outputs.branch_name }}
-          path: ./tests/acceptance/perf_history_branch.json
-          if-no-files-found: ignore
-          overwrite: true
-      - name: Clean up
-        if: always()
-        run: task cleanup
+          branch: ${{ inputs.branch || github.ref_name }}
+          mtl_commit: ${{ needs.build.outputs.mtl_commit }}
+          marker: ${{ inputs.marker }}
+          test_filter: ${{ inputs.test_filter }}
+          num_sessions: ${{ inputs.num_sessions }}
+          sch_quota: ${{ inputs.sch_quota }}
+          sut_app_args: ${{ inputs.sut_app_args }}
+          test_time: ${{ inputs.test_time }}
+          compliance: ${{ inputs.compliance }}

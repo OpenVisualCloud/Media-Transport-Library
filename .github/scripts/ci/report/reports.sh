@@ -59,8 +59,9 @@ performance)
 				continue
 			fi
 			[[ ! -f $file ]] || report_args+=("--history-$kind" "$file")
-			# Main's only from main itself, as Actions compares strings case-insensitively.
-			if [[ $kind == branch || (${PERF_HISTORY_RECORD_MAIN:-} == true && ${MTL_BRANCH:-} == main) ]]; then
+			# Main's takes only main, tested by main's tests at the nightly's settings; a
+			# filter or a marker only picks cases.
+			if [[ $kind == branch || (${MTL_BRANCH:-} == main && ${GITHUB_REF:-} == refs/heads/main && $settings == test_time=120) ]]; then
 				report_args+=("--history-$kind-out" "perf_history_$kind.json")
 			fi
 		done
