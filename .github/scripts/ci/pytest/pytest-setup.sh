@@ -13,43 +13,6 @@ stamp="${acceptance_venv}/.mtl-requirements-sha256"
 user=$(id -un)
 key=${HOME}/.ssh/id_ed25519
 
-# Prints "<pci_device> <interface_type>"; two-port cards list the device twice.
-resolve_nic() {
-	local nic=$1 ids id ports=2 datapath=VF
-	case "${nic}" in
-	e810) ids="1592 1593 159b" ;;
-	e830) ids="12d2 12d3" ;;
-	e825) ids="579d 579e" ;;
-	e835) ids="1249 124a" ;;
-	i225) ids="15f2 15f3 15f8 0d9f 3100" ;;
-	i226) ids="125b 125c 125d 3102" ;;
-	*)
-		echo "Unsupported NIC: ${nic}" >&2
-		return 1
-		;;
-	esac
-	for id in ${ids}; do
-		ports=$(lspci -Dn -d "8086:${id}" | wc -l)
-		((ports == 0)) || break
-	done
-	if ((ports == 0)); then
-		echo "No ${nic} NIC on this host (8086:{${ids// /,}})" >&2
-		return 1
-	fi
-	# No SR-IOV on i225/i226: two PFs, or the kernel socket datapath on one port.
-	if [[ ${nic} == i22[56] ]]; then
-		datapath=KERNEL
-		((ports < 2)) || datapath=PF
-	elif ((ports < 2)); then
-		echo "Found only ${ports} port(s) of 8086:${id}; the ${datapath} datapath needs two." >&2
-		return 1
-	fi
-	echo "Resolved ${nic} to 8086:${id} (${ports} ports, ${datapath} datapath)" >&2
-	id=8086:${id}
-	((ports < 2)) || id+=",${id}"
-	echo "${id} ${datapath}"
-}
-
 # Expands a BDF or vendor:device to one entry per port, capped at $2, two for
 # ST2022-7 by default; perf-compare asks for four, both ports of two cards.
 perf_card_ports() {
@@ -140,30 +103,30 @@ workspace)
 		exit 1
 	fi
 	;;
-pci)
-	read -r pci_device interface_type < <(resolve_nic "${NIC:?NIC is required}")
-	# Kernel socket RX asks SO_RCVBUF for 4 MiB, capped by rmem_max (doc/experimental/kernel_socket.md).
-	if (($(sysctl -n net.core.rmem_max) < 4194304)); then
-		echo "net.core.rmem_max is below 4194304, which the kernel socket datapath needs" >&2
-		exit 1
-	fi
-	printf 'PCI_DEVICE=%s\nINTERFACE_TYPE=%s\n' "${pci_device}" "${interface_type}" >>"${GITHUB_ENV:?GITHUB_ENV is required}"
-	;;
 pci-env)
 	# A separate assignment so set -e stops on a card the host does not have.
 	pci_device=$(perf_card_ports "${MTL_TEST_PORTS%%,*}" "${PERF_PORTS:-2}")
 	printf 'PCI_DEVICE=%s\n' "${pci_device}" >>"${GITHUB_ENV:?GITHUB_ENV is required}"
 	;;
 config-single)
+	# Kernel socket RX asks SO_RCVBUF for 4 MiB, capped by rmem_max (doc/experimental/kernel_socket.md).
+	if (($(sysctl -n net.core.rmem_max) < 4194304)); then
+		echo "net.core.rmem_max is below 4194304, which the kernel socket datapath needs" >&2
+		exit 1
+	fi
+	IFS=, read -r port port_r _ <<<"${MTL_TEST_PORTS}"
+	datapath=VF
+	# No SR-IOV on i225/i226: two PFs, or the kernel socket datapath on one port.
+	[[ ${NIC} != i22* ]] || datapath=$([[ -n ${port_r} ]] && echo PF || echo KERNEL)
 	args=(
 		--mtl_path "${root_dir}"
-		--pci_device "${PCI_DEVICE:?PCI_DEVICE is required}"
+		--pci_device "${port}${port_r:+,${port_r}}"
+		--interface_type "${datapath}"
 		--ip_address 127.0.0.1
 		--username "${user}"
 		--key_path "${key}"
 	)
 	[[ -z ${TEST_TIME:-} ]] || args+=(--test_time "${TEST_TIME}")
-	[[ -z ${INTERFACE_TYPE:-} ]] || args+=(--interface_type "${INTERFACE_TYPE}")
 	if [[ ${NO_CAPTURE:-0} == 1 ]]; then
 		args+=(--no_capture)
 	else

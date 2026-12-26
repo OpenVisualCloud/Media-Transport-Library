@@ -113,9 +113,9 @@ The host must also be ready. A message names what is missing:
 
 ## NIC labels
 
-A runner label is a claim about hardware, so it is verified rather than trusted:
-`task ci:pytest-setup -- pci` resolves the label against `lspci` and fails with
-the list of Intel network devices actually present when the card is not there.
+The jobs use the ports of `MTL_TEST_PORTS`, by PCI address. So two accounts of one
+host can each have a card of the same model. The label only selects the runner, and
+the ports must be this card. `gtest.sh` checks it, and the acceptance suite does not:
 
 | Label  | Device IDs (8086:)        | Notes                                     |
 | ------ | ------------------------- | ----------------------------------------- |
@@ -130,10 +130,10 @@ the list of Intel network devices actually present when the card is not there.
 
 A DPDK port belongs to one process, so a test that transmits and receives needs
 two of them. The i225/i226 cards have no virtual functions to hand out, so
-`task ci:pytest-setup -- pci` resolves the datapath from the ports it actually
-finds instead of the job declaring one:
+`task ci:pytest-setup -- config-single` takes the datapath from the label and the
+number of ports in `MTL_TEST_PORTS`:
 
-| Ports found        | Datapath | How the tests attach                     |
+| Ports              | Datapath | How the tests attach                     |
 | ------------------ | -------- | ---------------------------------------- |
 | SR-IOV card        | `VF`     | two VFs of one PF                        |
 | two ports, no VFs  | `PF`     | the two PFs                              |
@@ -141,8 +141,8 @@ finds instead of the job declaring one:
 
 `KERNEL` is the only datapath a single-port card has: transmitter and receiver
 are two sockets on the one interface. It is slower than DPDK, so it is never
-chosen for a card with two ports. The resolved value is exported as
-`INTERFACE_TYPE` and reaches the framework through `test_config.yaml`.
+chosen for a card with two ports. The value is `interface_type`
+in `test_config.yaml`.
 
 ### The label also decides the DMA setup
 
@@ -307,7 +307,7 @@ EBU LIST instance, and reads the verdict out of the returned report
 analyser therefore produces no verdict, and says so late, inside a test.
 
 `task ci:ebu-list -- verify` checks it up front: that `netsniff-ng` is installed
-and that a capture starts on the second port of `PCI_DEVICE`, and that the instance in
+and that a capture starts on the second port of `MTL_TEST_PORTS`, and that the instance in
 `EBU_IP` returns a token for `EBU_USER`. Like every other CI-facing check it installs
 nothing and fails with one line that names what is missing.
 

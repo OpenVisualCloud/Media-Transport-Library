@@ -3,33 +3,8 @@
 # Copyright(c) 2026 Intel Corporation
 
 import argparse
-import subprocess  # nosec B404 # runs lspci via an argv list, no shell
 
 import yaml
-
-
-def _bdf_to_vendor_device(pci_id: str) -> str:
-    """Resolve a PCI BDF (e.g. '0000:c9:00.0') to 'vendor:device' (e.g.
-    '8086:1592') via lspci. The framework's PCIDevice parser matches on
-    vendor:device, not a bus address. Already-resolved vendor:device values
-    (no '.' — a BDF always has one, e.g. domain:bus:dev.func) and BDFs
-    lspci can't resolve (e.g. no real hardware present, used in tests) are
-    returned unchanged.
-    """
-    if "." not in pci_id:
-        return pci_id
-    try:
-        out = subprocess.run(
-            ["lspci", "-s", pci_id.removeprefix("0000:"), "-n"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=True,
-        ).stdout.strip()
-        vendor_device = out.split()[2] if out else None
-        return vendor_device or pci_id
-    except Exception:
-        return pci_id
 
 
 def gen_test_config(
@@ -89,7 +64,7 @@ def gen_test_config(
         test_config["capture_cfg"] = {
             "enable": True,
             "pcap_dir": f"{ramdisk_dir}/pcap",
-            "sniff_pci_device": _bdf_to_vendor_device(sniff_pci_device),
+            "sniff_pci_device": sniff_pci_device,
         }
     elif no_capture:
         # An absent capture_cfg means "compliance is required and this host is
@@ -125,20 +100,14 @@ def _make_host(
     # smuggle it into the comma-separated DUT list at a fixed index.
     if capture_pci_device and capture_pci_device not in pci_devices:
         pci_devices = pci_devices + [capture_pci_device]
-    # interface_index is scoped PER pci_device (vendor:device) group, not a
-    # flat position in this list — the framework resolves each declared
-    # network_interfaces entry by filtering the real host's NICs down to
-    # those matching pci_device, then indexing into *that* filtered list.
-    # Two PFs of the same card model (e.g. both ports of one E830) must get
-    # indices 0 and 1 within their shared 'vendor:device' group, even if a
-    # differently-modeled capture NIC comes between them in this list.
-    group_counts: dict = {}
     network_interfaces = []
-    for pci_dev in pci_devices:
-        vendor_device = _bdf_to_vendor_device(pci_dev)
-        idx = group_counts.get(vendor_device, 0)
-        network_interfaces.append({"pci_device": vendor_device, "interface_index": idx})
-        group_counts[vendor_device] = idx + 1
+    for i, dev in enumerate(pci_devices):
+        if "." in dev:
+            network_interfaces.append({"pci_address": dev})
+        else:
+            # The index counts the ports of this vendor:device only.
+            index = pci_devices[:i].count(dev)
+            network_interfaces.append({"pci_device": dev, "interface_index": index})
     connection_options = {"port": 22, "username": username}
     connection_options["password"] = password if password else ""
     if key_path:
@@ -221,7 +190,8 @@ def main() -> None:
         type=str,
         nargs="+",
         required=True,
-        help="PCI BDF(s) per host (comma-separated within each host)",
+        help="PCI addresses per host (comma-separated within each host). A "
+        "vendor:device names the first port of that device, its second use the next",
     )
     parser.add_argument(
         "--ip_address",

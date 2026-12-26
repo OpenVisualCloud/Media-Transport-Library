@@ -6,9 +6,8 @@ set -euo pipefail
 
 case "${1:-}" in
 verify)
-	port=$(for bdf in $(lspci -Dn -d "${PCI_DEVICE##*,}" | cut -d' ' -f1); do
-		ls "/sys/bus/pci/devices/${bdf}/net" 2>/dev/null || true
-	done | sed -n 2p)
+	IFS=, read -r _ bdf _ <<<"${MTL_TEST_PORTS}"
+	port=$(ls "/sys/bus/pci/devices/${bdf}/net" 2>/dev/null || true)
 	pcap=$(mktemp -u).pcap
 	rc=0
 	# needs permission: CAP_NET_RAW, CAP_NET_ADMIN
@@ -16,7 +15,7 @@ verify)
 	rm -f "${pcap}"
 	# 124: the capture ran until the timeout. Without its rights, netsniff-ng ends at once.
 	((rc == 124)) || {
-		echo "netsniff-ng cannot capture on '${port}', the second kernel port of ${PCI_DEVICE}" >&2
+		echo "netsniff-ng cannot capture on '${port}', the second port of MTL_TEST_PORTS (${MTL_TEST_PORTS})" >&2
 		exit 1
 	}
 	# --noproxy: the host's http_proxy cannot route to the lab analyser. jq reads the

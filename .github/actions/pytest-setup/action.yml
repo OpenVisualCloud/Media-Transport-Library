@@ -1,7 +1,7 @@
 name: Pytest Setup
 description: >-
   Prepare the single-host acceptance suite on a host that validate-host
-  prepared: the virtualenv, the login of the suite, the PCI device
+  prepared: the virtualenv, the login of the suite
   and the test configuration. The smoke mode also checks the disk space, the
   media and the compliance analyser.
 
@@ -36,15 +36,10 @@ runs:
       shell: bash
       run: task ci:pytest-setup -- connection
 
-    - name: Set PCI device env variable
-      shell: bash
-      env:
-        NIC: ${{ inputs.nic }}
-      run: task ci:pytest-setup -- pci
-
     - name: Generate test framework config files
       shell: bash
       env:
+        NIC: ${{ inputs.nic }}
         NO_CAPTURE: ${{ inputs.no_capture }}
         TEST_TIME: ${{ inputs.test_time }}
       run: task ci:pytest-setup -- config-single

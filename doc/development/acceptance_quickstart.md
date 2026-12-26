@@ -79,7 +79,7 @@ capture_cfg:
   # frames_number: 4          # Frames to capture. The fixture changes it to a packet count
   # sniff_interface: enp24s0f0      # The capture NIC by OS name. First priority
   # sniff_interface_index: 1        # The capture NIC by index into network_interfaces
-  # sniff_pci_device: 8086:12d2     # The capture NIC by vendor:device ID. Last priority
+  # sniff_pci_device: 0000:18:00.1  # The capture NIC by PCI address or vendor:device ID. Last priority
   # phc_sync: true            # Disciplines the capture PHC to TAI (phc2sys). false when MTL paces from the PHC (enable_ptp)
   # silent: true              # Runs netsniff-ng without its packet output
 ebu_server: {ebu_ip: <ebu-list-address>, user: <user>, proxy: false}   # The EBU LIST server. The run reads the password from EBU_PASSWORD
@@ -104,10 +104,9 @@ hosts:
     instantiate: true
     role: sut                 # sut, or client for the other host of a dual-host run
     network_interfaces:       # In order: 0 = TX (primary), 1 = RX (redundant), then other ports
-      - pci_device: 8086:1592 # vendor:device, not a PCI address
-        interface_index: 0    # The index among the ports of the host with this pci_device
-      - pci_device: 8086:1592
-        interface_index: 1
+      - pci_address: '0000:18:00.0'
+      - pci_device: 8086:1592 # Or vendor:device, with
+        interface_index: 1    # the index among the ports of the host with this pci_device
     connections:
       - ip_address: 127.0.0.1 # 127.0.0.1 for the local host
         connection_type: SSHConnection
@@ -122,14 +121,14 @@ hosts:
 
 To prepare the file by hand:
 
-1. Find the vendor:device ID of the NIC: `lspci -nn | grep Ethernet`. Use the ID in the last brackets, for example `[8086:1592]`.
+1. Find the PCI address of each NIC port: `lspci -D | grep Ethernet`.
 2. Make sure that the SSH key exists. To make a key, use `ssh-keygen -t rsa -b 4096`.
 3. Put the public key in `/root/.ssh/authorized_keys` of each host.
 4. Make sure that `<mtl_path>/.local_install/mtl/bin` and the media directory exist.
 
 ### gen_config.py
 
-`configs/gen_config.py` writes the two files into the current directory. It takes PCI addresses (BDFs) and changes each one to its vendor:device ID. For a dual-host run, give one value for each host: the last host is the `sut`, and each other host is a `client`.
+`configs/gen_config.py` writes the two files into the current directory. It takes the PCI addresses (BDFs) of the ports. For a dual-host run, give one value for each host: the last host is the `sut`, and each other host is a `client`.
 
 ```bash
 cd tests/acceptance/configs
@@ -301,7 +300,8 @@ Start with `./.github/scripts/acceptance_setup.sh status`. It checks the kernel,
 | `mount: bad option ... helper program` | `nfs-common` is not installed. Run the setup again |
 | `no element "mtl_st20p_tx"` | The GStreamer plugin is not in `.local_install`. Run the setup again with `--gstreamer` |
 | `RemoteProcessInvalidState: Process is finished` (FFmpeg) | The FFmpeg of `.local_install` is missing. Run the setup again with `--ffmpeg` |
-| `Incorrect format ... PCIDevice`, `sniff_pci_device ... not found` | A PCI address (BDF) is in a field that needs `vendor:device` |
+| `Incorrect format ... PCIDevice` | A PCI address (BDF) is in `pci_device`. Use `pci_address`, with no `interface_index` |
+| `sniff_pci_device ... not found` | No entry of `network_interfaces` is this port |
 | `SSHConnection.__init__() missing ... 'password'` | Add `password: ''` to the topology connection |
 | `TypeError: 'ExtraInfoModel' object is not subscriptable` | Remove `extra_info.custom_interface` from the topology |
 | `Permission denied (publickey)` for `root@127.0.0.1` | The public key is not in `/root/.ssh/authorized_keys` |

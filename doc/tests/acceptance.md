@@ -113,10 +113,10 @@ Two YAML files in `configs/` describe a run. Each pytest command names them with
 
 | File | Tells | Holds |
 | --- | --- | --- |
-| `topology_config.yaml` | Which hardware the run uses | The hosts and their roles (`sut`, `client`), the NIC ports of each host (`pci_device` and `interface_index`), the SSH connections, and `extra_info` for each host (`mtl_path`, `media_path`) |
+| `topology_config.yaml` | Which hardware the run uses | The hosts and their roles (`sut`, `client`), the NIC ports of each host (`pci_address`, or `pci_device` and `interface_index`), the SSH connections, and `extra_info` for each host (`mtl_path`, `media_path`) |
 | `test_config.yaml` | How the run behaves | `test_time`, `interface_type`, the RAM disks, `capture_cfg` (the capture and its NIC), `ebu_server` |
 
-- `configs/gen_config.py` makes the two files from command-line arguments. It changes each PCI address (BDF) to its vendor:device ID. The setup script runs it.
+- `configs/gen_config.py` makes the two files from command-line arguments. The setup script runs it.
 - `configs/examples/` holds a minimal example of each file.
 - The framework reads only the two files that the options name.
 - The `test_config` fixture gives `test_config.yaml` to a test as a dictionary. A test reads it, and does not write to it.

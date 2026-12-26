@@ -256,7 +256,8 @@ def _select_sniff_interface(host, capture_cfg: dict, *, single_host: bool = True
     Selection priority:
 
     1. **Explicit config** — ``sniff_interface``, ``sniff_interface_index``,
-       or ``sniff_pci_device`` in *capture_cfg*.  Useful when the operator
+       or ``sniff_pci_device`` (a PCI address or a vendor:device) in
+       *capture_cfg*.  Useful when the operator
        knows the exact interface to use.
     2. **Auto-select** — topology-aware heuristic:
 
@@ -306,7 +307,9 @@ def _select_sniff_interface(host, capture_cfg: dict, *, single_host: bool = True
         target = str(sniff_pci_device).lower()
 
         direct_matches = [
-            nic for nic in host.network_interfaces if target == _pci_device_id(nic)
+            nic
+            for nic in host.network_interfaces
+            if target == _pci_device_id(nic) or nic.pci_address.lspci.endswith(target)
         ]
         if direct_matches:
             if len(direct_matches) == 1:
