@@ -1211,9 +1211,6 @@ def _run_session_sweep(
 
     is_tx = direction == "tx"
 
-    # DMA only offloads RX memcpy; TX+DMA is identical to TX no-DMA.
-    if use_dma and is_tx:
-        pytest.skip("DMA only benefits RX; TX+DMA is identical to TX no-DMA")
     if (
         single_core
         and not is_tx
@@ -1230,7 +1227,7 @@ def _run_session_sweep(
     tx_vf_r = tx_host.vfs_r[0] if redundant else None
     rx_vf_r = rx_host.vfs_r[0] if redundant else None
 
-    # ── DMA setup (RX SUT only — TX tests are skipped above) ──
+    # ── DMA setup (RX SUT only) ──
     dma_device = None
     if use_dma:
         dma_device = setup_host_dma_all(
@@ -1344,7 +1341,6 @@ def _run_session_sweep(
         tx_vfs = [tx_vf] + ([tx_vf_r] if tx_vf_r else [])
         rx_vfs = [rx_vf] + ([rx_vf_r] if rx_vf_r else [])
         if dma_device:
-            # DMA only on RX SUT (TX+DMA tests are skipped)
             rx_vfs.extend(dma_device.split(","))
 
         if _is_crash(prev["detail"]):
@@ -1667,7 +1663,6 @@ def _run_session_sweep(
 
 _PERF_MARKS = [
     pytest.mark.performance,
-    pytest.mark.parametrize("use_dma", [False, True], ids=["no_dma", "dma"]),
     pytest.mark.parametrize(
         "media_file",
         [
@@ -1698,6 +1693,12 @@ def _apply_perf_marks(func):
     return func
 
 
+# DMA takes over the copy of the packets into the frame, which only RX has.
+_no_dma = pytest.mark.parametrize("use_dma", [False], ids=["no_dma"])
+_dma_or_not = pytest.mark.parametrize("use_dma", [False, True], ids=["no_dma", "dma"])
+
+
+@_no_dma
 @_apply_perf_marks
 def test_tx(
     hosts,
@@ -1736,6 +1737,7 @@ def test_tx(
     )
 
 
+@_dma_or_not
 @_apply_perf_marks
 def test_rx(
     hosts,
@@ -1774,6 +1776,7 @@ def test_rx(
     )
 
 
+@_no_dma
 @_apply_perf_marks
 def test_tx_redundant(
     hosts,
@@ -1808,6 +1811,7 @@ def test_tx_redundant(
     )
 
 
+@_dma_or_not
 @_apply_perf_marks
 def test_rx_redundant(
     hosts,

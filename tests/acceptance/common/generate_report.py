@@ -528,10 +528,7 @@ def scan_logs(log_root: str):
     if ph:
         per_host.update(ph)
 
-    # Derive hosts from sweep results.
-    # Filter out TX+DMA entries — DMA only benefits RX (memory-copy offload),
-    # so TX+DMA results are identical to TX no-DMA and just add clutter.
-    all_tests = [t for t in best.values() if not (t.tested_side == "TX" and t.dma)]
+    all_tests = list(best.values())
     hosts = _extract_hosts(all_tests, vf_map)
 
     # Build a VF map from rxtxapp_config interfaces for DUT host.
