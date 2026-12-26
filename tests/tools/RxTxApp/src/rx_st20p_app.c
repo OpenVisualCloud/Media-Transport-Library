@@ -4,6 +4,23 @@
 
 #include "rx_st20p_app.h"
 
+/* A new file on tmpfs gets its pages during the write, and that is too slow for the
+ * rate of 2160p119 or 4320p. Take the pages before the stream starts. */
+static void app_rx_st20p_reserve_file(struct st_app_rx_st20p_session* s) {
+#ifdef FALLOC_FL_KEEP_SIZE /* Linux only */
+  uint64_t size = s->ctx->rx_max_file_size;
+  uint64_t frames = s->ctx->test_time_s * s->expect_fps;
+
+  if (!s->st20p_destination_file || !size || !frames) return;
+  if (size > frames * s->st20p_frame_size) size = frames * s->st20p_frame_size;
+  if (fallocate(fileno(s->st20p_destination_file), FALLOC_FL_KEEP_SIZE, 0, size) < 0)
+    warn("%s(%d), no space reserved for %s: %s\n", __func__, s->idx,
+         s->st20p_destination_url, strerror(errno));
+#else
+  MTL_MAY_UNUSED(s);
+#endif
+}
+
 static void app_rx_st20p_consume_frame(struct st_app_rx_st20p_session* s,
                                        struct st_frame* frame) {
   struct st_display* d = s->display;
@@ -180,6 +197,10 @@ static int app_rx_st20p_uinit(struct st_app_rx_st20p_session* s) {
   }
 
   if (s->st20p_destination_file) {
+    fflush(s->st20p_destination_file);
+    /* give the reserved space that has no frame back */
+    if (ftruncate(fileno(s->st20p_destination_file), s->rx_file_bytes_written) < 0)
+      warn("%s(%d), ftruncate fail: %s\n", __func__, idx, strerror(errno));
     fclose(s->st20p_destination_file);
     s->st20p_destination_file = NULL;
   }
@@ -324,6 +345,7 @@ static int app_rx_st20p_init(struct st_app_context* ctx,
   s->handle = handle;
 
   s->st20p_frame_size = st20p_rx_frame_size(handle);
+  app_rx_st20p_reserve_file(s);
 
   ret = app_rx_st20p_init_frame_thread(s);
   if (ret < 0) {
