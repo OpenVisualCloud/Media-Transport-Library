@@ -74,6 +74,11 @@ class SweepTest:
     branch_hist: dict | None = None
     # usual_fewest() of main's last runs, when this run is clearly below it.
     usual: int = 0
+    link_limit: int = 0  # the sessions that fill the link, if the sweep started there
+
+    @property
+    def limited_by_link(self) -> bool:
+        return 0 < self.link_limit <= self.max_sessions
 
 
 # ── Regex patterns ────────────────────────────────────────────────────
@@ -96,6 +101,7 @@ RE_FIXED_RESULT = re.compile(
     r"(?: with DMA \([^)]+\))?"
     r" @ (\d+)fps / (\d+p)"
 )
+RE_LINK_LIMIT = re.compile(r"Link limit: (\d+) sessions")
 RE_STEP = re.compile(r"(\d+) sessions\s+(✓|✗)\s+(.+)")
 RE_COMPLIANCE = re.compile(r"Compliance \(EBU LIST, ST 2110-21\) of \d+ sessions: (.+)")
 RE_LIST_CAPTURE = re.compile(r"LIST capture (\S+): (\d+)/(\d+) narrow (https?://\S+)")
@@ -137,6 +143,7 @@ def _parse_log_file(log_path: str, dir_name: str, hosts: dict[str, HostInfo]):
     tests: list[SweepTest] = []
     host_assign = cmd = cores = core_ids = ""
     m_tx = m_rx = c_tx = c_rx = 0.0
+    link_limit = 0
     passed_runs: dict[tuple[int, int], tuple] = {}  # (sessions, cores) → its values
     in_m = in_c = collecting_sweep = in_config = False
     steps: list[tuple[int, bool, str]] = []
@@ -163,9 +170,15 @@ def _parse_log_file(log_path: str, dir_name: str, hosts: dict[str, HostInfo]):
                 host_assign = RE_LOG_PREFIX.sub("", line).strip()
                 cmd = cores = core_ids = ""
                 m_tx = m_rx = c_tx = c_rx = 0.0
+                link_limit = 0
                 passed_runs = {}
                 in_m = in_c = collecting_sweep = in_config = False
                 steps, config_lines, rxtxapp_config = [], [], {}
+                continue
+
+            m = RE_LINK_LIMIT.search(line)
+            if m:
+                link_limit = int(m[1])
                 continue
 
             # ── Test command ──
@@ -325,6 +338,7 @@ def _parse_log_file(log_path: str, dir_name: str, hosts: dict[str, HostInfo]):
                     steps=list(steps),
                     rxtxapp_config=dict(rxtxapp_config),
                     fixed=bool(mf),
+                    link_limit=link_limit,
                 )
                 rd = "REDUNDANT " if st.redundant else ""
                 ds = " +DMA" if st.dma else ""
@@ -884,6 +898,8 @@ def _generate_html(tests, per_host, hosts, run_rows=()) -> str:
                     cl += " regr"
                 hist = _history_cells(t.main_hist)
                 warn = f"\u26a0 {t.max_sessions}" if t.usual else t.max_sessions
+                if t.limited_by_link:
+                    warn = f"{warn}<br><small>limited by the link</small>"
                 if show_branch:
                     hist += _history_cells(t.branch_hist)
                 meas = t.measured_dev_rx if t.tested_side == "RX" else t.measured_dev_tx
@@ -947,6 +963,11 @@ def _generate_html(tests, per_host, hosts, run_rows=()) -> str:
             # MC runs MTL's own tasklets on an lcore of their own (dedicated_sys_lcore).
             f"{'<br>and the system lcore' if t.mode == 'MC' else ''}</div>"
         )
+        if t.limited_by_link:
+            p.append(
+                f"<div><b>Limited by the link</b><br>{t.link_limit} sessions fill it, so "
+                "MTL may carry more on a faster one</div>"
+            )
         if t.compliance:
             links = "".join(
                 f'<br><a href="{_attr(url)}" target="_blank">{_esc(g)}</a>: '

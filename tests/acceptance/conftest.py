@@ -908,7 +908,7 @@ def test_time(test_config: dict) -> int:
 
 @pytest.fixture(scope="session")
 def num_sessions(request) -> int | None:
-    """Return the --num_sessions value (fixed session count) or None for binary search."""
+    """Return the --num_sessions value (fixed session count) or None for a sweep."""
     return request.config.getoption("--num_sessions", default=None)
 
 
@@ -1221,7 +1221,7 @@ def pytest_addoption(parser):
         type=int,
         default=None,
         help="Run a single iteration with exactly this many sessions "
-        "(skip binary search). Example: --num_sessions 24",
+        "(no sweep). Example: --num_sessions 24",
     )
     parser.addoption(
         "--sch_quota",

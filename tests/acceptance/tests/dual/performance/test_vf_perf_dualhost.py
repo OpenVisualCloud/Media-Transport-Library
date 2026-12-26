@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright(c) 2026 Intel Corporation
 
-"""VF dual-host performance tests — session capacity sweep via binary search."""
+"""VF dual-host performance tests — session capacity sweep."""
 
 from __future__ import annotations
 
@@ -31,6 +31,8 @@ from mtl_engine.execute import (
 )
 from mtl_engine.integrity import calculate_yuv_frame_size
 from mtl_engine.media_files import pformat_to_exact_fps, yuv_files_422rfc10
+from mtl_engine.perf_compare.host import Layout
+from mtl_engine.perf_compare.load import Load
 from mtl_engine.performance_monitoring import (
     FPS_MIN_STEADY_SAMPLES,
     HUGEPAGE_FALLBACK_MARKER,
@@ -118,7 +120,7 @@ SCH_SESSION_QUOTA_MAX = 99
 # (ST_RX_VIDEO_PKT_LCORE_MBPS, lib/src/st2110/st_header.h).
 RX_PKT_LCORE_MBS = 40_000
 
-# Phase 1 binary search (multi-core) must find the session ceiling of the *NIC*,
+# Phase 1 (multi-core) must find the session ceiling of the *NIC*,
 # so it packs thinly enough that no core is the limit -- 12 units, the library's
 # own ST_QUOTA_TX1080P_PER_SCH.  A denser quota let
 # packing density cap the sweep: at quota 18 the +DMA sweep put 36 sessions on
@@ -131,7 +133,7 @@ SCH_SESSION_QUOTA_PHASE1_MC = 12
 # The companion only has to keep up.
 COMPANION_SCH_QUOTA = 16
 
-# The most sessions a sweep tries.
+# The most sessions a sweep tries, on a link that carries more.
 MAX_SESSIONS = 64
 
 # RxTxApp gives every TX session its own hugepage copy of the source file, and
@@ -458,6 +460,33 @@ def _quota_for_sessions(per_sch: int, media_config: dict, fps: int, ports: int) 
     """The scheduler quota that admits *per_sch* sessions of *media_config* each."""
     charge = _quota_mbs(media_config["width"], media_config["height"], fps, ports)
     return -(-per_sch * charge // _quota_mbs(1920, 1080, 59))
+
+
+def _link_sessions(hosts, redundant: bool, media_config: dict, fps: int) -> int:
+    """The sessions that fill the slowest link of *hosts*, at most MAX_SESSIONS, or
+    MAX_SESSIONS when a link gives no speed."""
+    ports = 2 if redundant else 1
+    mbps = min(
+        speed
+        for host in hosts
+        for speed in Layout.speeds(
+            host, [nic.pci_address.lspci for nic in host.network_interfaces[:ports]]
+        )
+    )
+    if not mbps:
+        logger.warning(f"No link speed: the sweep starts at {MAX_SESSIONS} sessions")
+        return MAX_SESSIONS
+    bps = Load.stream_bps(
+        media_config["width"],
+        media_config["height"],
+        float(Fraction(pformat_to_exact_fps(fps))),
+    )
+    sessions = max(1, int(mbps * 10**6 // bps))
+    if sessions > MAX_SESSIONS:
+        return MAX_SESSIONS
+    # The report reads it: a case that reaches it does not show the limit of MTL.
+    logger.info(f"Link limit: {sessions} sessions fill {mbps / 1000:g} Gb/s")
+    return sessions
 
 
 def _is_crash_code(return_code: int) -> bool:
@@ -1181,11 +1210,12 @@ def _run_session_sweep(
     sut_app_args: str | None = None,
     compliance: EbuServer | None = None,
 ) -> None:
-    """Auto-sweep session count using binary search to find max passing.
+    """Find the most sessions that pass: those that fill the link, or else by a
+    binary search below them.
 
     If *num_sessions* is set (via ``--num_sessions`` CLI option), run a
     single iteration with exactly that many sessions and report pass/fail
-    instead of performing a binary search.
+    instead of a search.
 
     If *sch_quota* is set (via ``--sch_quota`` CLI option), override the
     scheduler session quota for every multi-core iteration.  Higher quota =
@@ -1285,12 +1315,11 @@ def _run_session_sweep(
     if fixed_mode:
         sweep_desc = f"FIXED RUN ({num_sessions} sessions)"
     else:
-        sweep_desc = "SESSION SWEEP (binary search)"
+        sweep_desc = "SESSION SWEEP"
     logger.info(
         f"\n{'═' * 70}\n"
         f"  {sweep_desc}: {mode_tag}{direction.upper()} "
         f"{core_tag}{dma_tag} | {fps}fps | {resolution} | "
-        f"{'sessions=' + str(num_sessions) if fixed_mode else 'range=[1, ' + str(MAX_SESSIONS) + ']'} "
         f"test_time={test_time}s\n"
         f"{'═' * 70}"
     )
@@ -1314,7 +1343,7 @@ def _run_session_sweep(
         """Return True if the failure is infrastructure-related (not capacity).
 
         Infrastructure failures affect ALL session counts, so continuing
-        the binary search would be pointless.
+        the search would be pointless.
         """
         infra_markers = ("open fail", "process timeout")
         return any(m in detail for m in infra_markers)
@@ -1517,12 +1546,12 @@ def _run_session_sweep(
             f"@ {fps}fps / {resolution}",
         )
     else:
-        # ── Phase 1: binary search max sessions ──
+        # ── Phase 1: a full link, then a binary search below it ──
         undecided = None  # The count whose every attempt the network decided
         infra = False
-        lo, hi = 1, MAX_SESSIONS
+        lo, hi = 1, _link_sessions(hosts.values(), redundant, media_config, fps)
+        mid = hi  # most cases fill the link, so the search is only for the others
         while lo <= hi:
-            mid = (lo + hi) // 2
             passed = _run_with_network_retry(
                 mid, phase="BSEARCH", quota_override=phase1_quota
             )
@@ -1538,6 +1567,7 @@ def _run_session_sweep(
                     infra = True
                     break
                 hi = mid - 1
+            mid = (lo + hi) // 2
 
         # ── Phase 2 (MC only): the fewest cores that carry max_passing ──
         # Phase 1 spread the sessions so that no core was the limit; pack the same

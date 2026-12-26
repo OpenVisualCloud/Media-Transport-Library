@@ -182,13 +182,14 @@ class Layout:
     def speeds(host, pfs: list[str]) -> list[int]:
         """The speed in Mb/s of each PF of *pfs*, 0 without a link, once it has a
         carrier or 20 s on."""
-        out = sh(
-            host,
+        result = host.connection.execute_command(
             f"for pf in {' '.join(pfs)}; do i=$(ls /sys/bus/pci/devices/$pf/net); "
             'for n in $(seq 20); do [ "$(cat /sys/class/net/$i/carrier)" = 1 ] && break; '
             'sleep 1; done; echo "$(cat /sys/class/net/$i/speed)"; done 2>/dev/null',
-            check=False,
-        ).splitlines()
+            shell=True,
+            expected_return_codes=None,
+        )
+        out = (result.stdout or "").splitlines()
         return [
             int(s) if s.isdigit() else 0 for s in out + [""] * (len(pfs) - len(out))
         ]
