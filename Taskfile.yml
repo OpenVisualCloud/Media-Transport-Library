@@ -126,6 +126,8 @@ tasks:
   ci:validate-dependencies:
     desc: Validate every dependency -- host prerequisites and all install trees
     cmds:
+      # The build or its cache can come from the checkout of another account.
+      - sed -i "s|\"/[^\"]*/\.local_install/|\"$PWD/.local_install/|" .local_install/conf/kahawai.json
       - bash {{.EBPF_SCRIPT}} --check build
       - for: [dpdk, mtl, jpegxs, ffmpeg, gstreamer, plugins, conf]
         task: ci:validate-cache

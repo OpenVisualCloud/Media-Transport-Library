@@ -294,9 +294,9 @@ tests over SSH alike.
 The plugin registry has no such fallback. `build.sh` writes
 `.local_install/conf/kahawai.json` with the absolute plugin paths of the build
 job's workspace, the MTL cache carries it, and `gtest.sh` and the acceptance suite point
-`KAHAWAI_CFG_PATH` at it. So the build and test runners must keep the workspace
-at the same path. When they do not, `task ci:validate-dependencies` fails with
-`enables a plugin that is not installed`.
+`KAHAWAI_CFG_PATH` at it. The build and the cache can come from another account, so
+`task ci:validate-dependencies` first writes the path of this checkout into it, and then
+fails with `enables a plugin that is not installed` when a plugin is missing.
 
 ## The EBU LIST compliance analyser
 
