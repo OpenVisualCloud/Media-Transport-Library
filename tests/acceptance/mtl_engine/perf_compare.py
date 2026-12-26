@@ -3,20 +3,19 @@
 
 """Two MTL builds, A and B, in turn on the SUT with the same load, and what B changes."""
 
-import logging
+import json
 import math
+import os
 import re
 import statistics
 from dataclasses import dataclass, field
 
+from .const import PERF_LOG_FOLDER
 from .execute import run, sh
 from .performance_monitoring import monitor_rx_fps, monitor_tx_fps, walk_dumps
 
-logger = logging.getLogger(__name__)
-
 # What a build has in its directory and in .local_install.
 PARTS = ("dpdk", "mtl")
-REPORT = "logs/performance/compare.md"
 
 # Each value of a stat dump, and the metric that it counts for.
 _METRICS = (
@@ -54,17 +53,53 @@ def metrics(lines: list[str], direction: str, fps: float, sessions: int) -> dict
     return result
 
 
-def change(a: list[float], b: list[float]) -> tuple[float, float]:
+def change(a: list[float], b: list[float]) -> tuple[float, float | None]:
     """The mean change from *a* to *b* over their pairs, and its 95 % noise, both in
-    percent of *a*."""
+    percent of *a*. One pair has no noise."""
     pairs = [100 * (y - x) / x for x, y in zip(a, b)]
     if len(pairs) < 2:
-        return pairs[0], math.inf
+        return pairs[0], None
     t = _T95[min(len(pairs) - 1, len(_T95)) - 1]
     return (
         statistics.mean(pairs),
         t * statistics.stdev(pairs) / math.sqrt(len(pairs)),
     )
+
+
+def whole_rounds(runs: list[dict]) -> list[tuple[dict, dict]]:
+    """The metrics (of A, of B) of each round in which both builds carried the load."""
+    passed = {(r["round"], r["build"]): r["metrics"] for r in runs if r["passed"]}
+    return [
+        (values, passed[n, "B"])
+        for (n, build), values in sorted(passed.items())
+        if build == "A" and (n, "B") in passed
+    ]
+
+
+def rows(runs: list[dict]) -> list[dict]:
+    """The result of each metric that every run of the whole rounds has."""
+    pairs = whole_rounds(runs)
+    result = []
+    for name in pairs[0][0] if pairs else ():
+        if not all(a.get(name) and b.get(name) for a, b in pairs):
+            continue  # one build does not print it, or 0
+        a, b = ([pair[i][name] for pair in pairs] for i in (0, 1))
+        diff, noise = change(a, b)
+        verdict = "same"
+        if abs(diff) >= MIN_CHANGE and noise is not None and abs(diff) > noise:
+            higher_is_better = name.startswith("frame rate")
+            verdict = "better" if (diff > 0) == higher_is_better else "worse"
+        result.append(
+            dict(
+                metric=name,
+                a=statistics.mean(a),
+                b=statistics.mean(b),
+                change=diff,
+                noise=noise,
+                result=verdict,
+            )
+        )
+    return result
 
 
 @dataclass
@@ -109,62 +144,38 @@ class Comparison:
                 ),
             )
 
-    def execute(self, host, mtl_path, title, direction, fps, sessions, run_once):
-        """Call *run_once(phase)* for each run and report; *host* is the SUT. Returns
-        why there is no result, or ""."""
-        kept: dict[str, list[dict]] = {"A": [], "B": []}
-        failed = []
+    def execute(self, host, mtl_path, case, load, run_once) -> str:
+        """Call *run_once(phase)* for each run and save the result of *case* for
+        compare_report.py; *host* is the SUT. *load* has title, direction, fps and
+        sessions. Returns why there is no result, or ""."""
+        runs = []
         try:
             for n in range(self.rounds):
-                pair = {}
                 for build in "AB" if n % 2 == 0 else "BA":
                     self._use(host, mtl_path, build)
                     self.lines = []
-                    if run_once(f"ROUND {n + 1} BUILD {build}"):
-                        pair[build] = metrics(self.lines, direction, fps, sessions)
-                    else:
-                        failed.append(build)
-                if len(pair) == 2:
-                    for build, values in pair.items():
-                        kept[build].append(values)
+                    passed = run_once(f"ROUND {n + 1} BUILD {build}")
+                    values = {}
+                    if passed:
+                        values = metrics(
+                            self.lines, load["direction"], load["fps"], load["sessions"]
+                        )
+                    runs.append(
+                        dict(round=n + 1, build=build, passed=passed, metrics=values)
+                    )
         finally:
             self._use(host, mtl_path, None)
-        table = self.table(title, kept, failed)
-        logger.info(f"\n{table}")
-        with open(REPORT, "a") as f:
-            f.write(table + "\n")
-        if len(kept["A"]) < 2:
-            return f"only {len(kept['A'])} of {self.rounds} rounds have a result"
-        return ""
-
-    def table(self, title: str, kept: dict, failed: list[str]) -> str:
-        """The Markdown table of a case."""
-        rows = [
-            f"### {title}",
-            "",
-            f"A: {self.names['A']}, B: {self.names['B']}. "
-            f"{len(kept['A'])} of {self.rounds} rounds have a result.",
-            *(
-                f"Build {x} did not carry the load in {failed.count(x)} runs."
-                for x in "AB"
-                if x in failed
-            ),
-            "",
-            "| Metric | A | B | Change | Noise | Result |",
-            "| --- | ---: | ---: | ---: | ---: | --- |",
-        ]
-        runs = kept["A"] + kept["B"]
-        for name in runs[0] if runs else ():
-            if not all(r.get(name) for r in runs):
-                continue  # a metric that one build does not print, or 0
-            a, b = ([r[name] for r in kept[x]] for x in "AB")
-            diff, noise = change(a, b)
-            better = diff > 0 if "frame rate" in name else diff < 0
-            result = "same"
-            if abs(diff) >= MIN_CHANGE and abs(diff) > noise:
-                result = "**better**" if better else "**worse**"
-            rows.append(
-                f"| {name} | {statistics.mean(a):.2f} | {statistics.mean(b):.2f} | "
-                f"{diff:+.1f} % | ± {noise:.1f} % | {result} |"
+            folder = os.path.join(
+                os.environ.get("MTL_LOG_FOLDER", PERF_LOG_FOLDER), "latest", "compare"
             )
-        return "\n".join(rows) + "\n"
+            os.makedirs(folder, exist_ok=True)
+            with open(f"{folder}/{case}.json", "w") as f:
+                json.dump(
+                    {**load, "names": self.names, "runs": runs, "rows": rows(runs)},
+                    f,
+                    indent=1,
+                )
+        kept = len(whole_rounds(runs))
+        if kept < 2:
+            return f"only {kept} of {self.rounds} rounds have a result"
+        return ""

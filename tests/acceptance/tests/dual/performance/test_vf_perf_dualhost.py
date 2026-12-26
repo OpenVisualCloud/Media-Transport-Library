@@ -1288,11 +1288,16 @@ def _run_session_sweep(
         problem = comparison.execute(
             tx_host if is_tx else rx_host,
             build_tx if is_tx else build_rx,
-            f"{mode_tag}{direction.upper()} {core_tag}{dma_tag}: {sessions} x "
-            f"{resolution} at {fps} fps",
-            direction,
-            float(Fraction(pformat_to_exact_fps(fps))),
-            sessions,
+            f"{direction}_{core_tag.lower()}{'_dma' if use_dma else ''}"
+            f"{'_redundant' if redundant else ''}_{resolution}{fps}",
+            {
+                "title": f"{mode_tag}{direction.upper()} {core_tag}{dma_tag}: "
+                f"{sessions} x {resolution}{fps}",
+                "direction": direction,
+                "fps": float(Fraction(pformat_to_exact_fps(fps))),
+                "sessions": sessions,
+                "test_time": test_time,
+            },
             lambda phase: _run_one(sessions, phase, phase1_quota),
         )
         if problem:

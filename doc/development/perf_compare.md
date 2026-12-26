@@ -8,7 +8,9 @@ gh workflow run performance.yml -f branch=<your branch> -f baseline=main
 ```
 
 `baseline` is a branch, a tag or a SHA. The result is a table for each case in the
-summary of the run.
+summary of the run. The artifact `perf-test-report-*` holds the same as an HTML page,
+`performance_report.html`, with the values of each round and the configuration of both
+hosts.
 
 ## What the run does
 

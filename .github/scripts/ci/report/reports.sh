@@ -35,7 +35,10 @@ performance)
 	if [[ -n ${COMPARE_BUILDS:-} ]]; then
 		# A comparison finds no maximum, so it has no sweep report and no history.
 		tar -czf perf-logs.tar.gz logs/performance
-		cat logs/performance/compare.md >>"${GITHUB_STEP_SUMMARY:?GITHUB_STEP_SUMMARY is required}"
+		# shellcheck disable=SC2154 # set by mtl_acceptance_venv.sh
+		"$venv_python" common/compare_report.py logs/performance/latest -o performance_report.html \
+			--run-url "${GITHUB_SERVER_URL:?}/${GITHUB_REPOSITORY:?}/actions/runs/${GITHUB_RUN_ID:?}" \
+			>>"${GITHUB_STEP_SUMMARY:?GITHUB_STEP_SUMMARY is required}"
 		exit 0
 	fi
 	report_args=(--branch "${MTL_BRANCH:-}")

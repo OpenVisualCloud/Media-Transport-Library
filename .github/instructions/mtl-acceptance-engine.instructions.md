@@ -24,7 +24,7 @@ Architecture: [doc/tests/acceptance.md](../../doc/tests/acceptance.md): [Test en
 | `integrity.py` | Frame/sample comparison + size math | Test policy about *when* to run it |
 | `execute.py` | `run()`, `log_fail()`, stale-process cleanup | Anything app-specific |
 | `csv_report.py`, `stash.py` | Result recording | Pass/fail decisions |
-| `perf_compare.py` | Two builds in turn at a fixed load: the switch of the builds, the metrics of a run, the table | The load and the command of a run (the performance case) |
+| `perf_compare.py` | Two builds in turn at a fixed load: the switch of the builds, the metrics of a run, the result of a case as JSON, which `common/compare_report.py` renders | The load and the command of a run (the performance case) |
 
 ## The adapter contract
 
