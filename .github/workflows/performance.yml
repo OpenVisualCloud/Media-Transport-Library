@@ -21,11 +21,7 @@ on:
         type: string
         default: '1080p and 59fps'
       num_sessions:
-        description: Fixed session count (no sweep)
-        required: false
-        type: string
-      sch_quota:
-        description: Scheduler session quota override
+        description: 'Loads to run in place of the goals, sessions/cores, e.g. 28 28 36/2 (cores: 1 if not given)'
         required: false
         type: string
       sut_app_args:
@@ -33,17 +29,17 @@ on:
         required: false
         type: string
       test_time:
-        description: Test duration in seconds
+        description: Seconds of traffic for each run (the goals are for 120)
         required: false
         type: string
         default: '120'
       compliance:
-        description: After each non-redundant sweep, have EBU LIST judge the ST 2110-21 compliance of the streams sent at its maximum (about 7 min a case)
+        description: After each non-redundant case that carried its goal, have EBU LIST judge the ST 2110-21 compliance of its streams (about 7 min a case)
         required: false
         type: boolean
         default: true
       baseline:
-        description: 'Compare with this branch, tag or SHA, e.g. main: single-core cases with a fixed session count (24, or num_sessions), both builds in turn'
+        description: 'Compare with this branch, tag or SHA, e.g. main: single-core cases with a fixed load (24 sessions, or num_sessions), both builds in turn'
         required: false
         type: string
 
@@ -102,9 +98,6 @@ jobs:
     needs: build
     runs-on: [self-hosted, perf, sut]
     timeout-minutes: 720
-    permissions:
-      contents: read
-      actions: read
     steps:
       - name: Harden-Runner
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -145,7 +138,6 @@ jobs:
           marker: ${{ inputs.marker }}
           test_filter: ${{ inputs.test_filter }}
           num_sessions: ${{ inputs.num_sessions }}
-          sch_quota: ${{ inputs.sch_quota }}
           sut_app_args: ${{ inputs.sut_app_args }}
           test_time: ${{ inputs.test_time }}
           compliance: ${{ inputs.compliance }}

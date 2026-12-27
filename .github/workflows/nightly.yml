@@ -1,7 +1,7 @@
 name: nightly
 
 # Every nightly test of MTL in one workflow: one build of the cached artifacts,
-# then gtest and pytest on each NIC of the fleet, the performance sweeps, the long
+# then gtest and pytest on each NIC of the fleet, the performance tests, the long
 # fuzz run, the unit suite and the Clang Static Analyzer of main, then the combined
 # report. Each job waits for the jobs it depends on through needs; no job polls for another
 # workflow.
@@ -44,7 +44,7 @@ on:
         required: false
         type: string
       performance:
-        description: 'Run the performance sweeps on the perf rig (never with a gtest or pytest filter)'
+        description: 'Run the performance tests on the perf rig (never with a gtest or pytest filter)'
         type: boolean
         default: true
       fuzz:
@@ -274,7 +274,7 @@ jobs:
           report_path: ./tests/acceptance/report.html
           status_name: system-info-${{ matrix.nic }}-${{ env.SUITE }}
 
-  # ── The performance sweeps on the perf rig ──
+  # ── The performance tests on the perf rig ──
   # No job needs this one, so the combined report neither waits for it nor shows it:
   # the report is the artifact perf-test-report-<runner>-<attempt>.
   run-performance:
@@ -284,9 +284,6 @@ jobs:
       inputs.pytest_filter == '' }}
     runs-on: [self-hosted, perf, sut]
     timeout-minutes: 720
-    permissions:
-      contents: read
-      actions: read # the session history of earlier runs
     steps:
       - name: 'preparation: Harden Runner'
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0

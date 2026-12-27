@@ -24,12 +24,6 @@ status)
 		break
 	done
 	;;
-perf-history)
-	# Where the sweeps start. A failure costs only runs, so it does not stop the job.
-	cd tests/acceptance
-	python3 ../../.github/scripts/ci/report/fetch-perf-history.py "perf-history-${RUNNER_NAME:?}-main" \
-		perf-history/perf_history_main.json main || true
-	;;
 performance)
 	# shellcheck source=../../lib/mtl_acceptance_venv.sh disable=SC1091
 	. .github/scripts/lib/mtl_acceptance_venv.sh
@@ -39,7 +33,6 @@ performance)
 		exit 0
 	fi
 	if [[ -n ${COMPARE_BUILDS:-} ]]; then
-		# A comparison finds no maximum, so it has no sweep report and no history.
 		tar -czf perf-logs.tar.gz logs/performance
 		# shellcheck disable=SC2154 # set by mtl_acceptance_venv.sh
 		"$venv_python" common/compare_report.py logs/performance/latest -o performance_report.html \
@@ -47,43 +40,11 @@ performance)
 			>>"${GITHUB_STEP_SUMMARY:?GITHUB_STEP_SUMMARY is required}"
 		exit 0
 	fi
-	report_args=(--branch "${MTL_BRANCH:-}")
-	if [[ -n ${GITHUB_RUN_ID:-} ]]; then
-		report_args+=(--run-id "$GITHUB_RUN_ID"
-			--run-url "${GITHUB_SERVER_URL:?}/${GITHUB_REPOSITORY:?}/actions/runs/${GITHUB_RUN_ID}")
-		settings="test_time=${TEST_TIME:-120}"
-		for var in NUM_SESSIONS SCH_QUOTA SUT_APP_ARGS; do
-			[[ -z ${!var:-} ]] || settings+=" ${var,,}=${!var}"
-		done
-		report_args+=(--commit "${MTL_COMMIT:-}" --settings "$settings")
-		kinds=(main)
-		[[ ${MTL_BRANCH:-main} == main ]] || kinds+=(branch)
-		for kind in "${kinds[@]}"; do
-			branch=main
-			[[ $kind == main ]] || branch=$MTL_BRANCH
-			# upload-artifact refuses these in a name, and CR and LF, which no git ref holds.
-			name=perf-history-${RUNNER_NAME:?}-${branch//[\"\/:<>|*?\\]/-}
-			# The digest keeps apart two branches that the line above makes alike, as a/b and a-b.
-			[[ $kind == main ]] || name+=-$(printf %s "$branch" | sha256sum | cut -c1-8)
-			echo "${kind}_name=$name" >>"${GITHUB_OUTPUT:?}"
-			file=perf-history/perf_history_$kind.json
-			# shellcheck disable=SC2154 # set by mtl_acceptance_venv.sh
-			if ! "$venv_python" ../../.github/scripts/ci/report/fetch-perf-history.py "$name" "$file" "$kind"; then
-				# A failed lookup or download: compare with nothing, record nothing.
-				report_args+=(--history-unavailable "$kind")
-				continue
-			fi
-			[[ ! -f $file ]] || report_args+=("--history-$kind" "$file")
-			# Main's takes only main, tested by main's tests at the nightly's settings; a
-			# filter or a marker only picks cases.
-			if [[ $kind == branch || (${MTL_BRANCH:-} == main && ${GITHUB_REF:-} == refs/heads/main && $settings == test_time=120) ]]; then
-				report_args+=("--history-$kind-out" "perf_history_$kind.json")
-			fi
-		done
-	fi
 	# shellcheck disable=SC2154 # set by mtl_acceptance_venv.sh
-	"$venv_python" common/generate_report.py logs/performance -o performance_report.html \
-		"${report_args[@]}" ||
+	"$venv_python" common/generate_report.py logs/performance/latest -o performance_report.html \
+		--json performance_results.json --branch "${MTL_BRANCH:-}" --commit "${MTL_COMMIT:-}" \
+		--run-id "${GITHUB_RUN_ID:?}" \
+		--run-url "${GITHUB_SERVER_URL:?}/${GITHUB_REPOSITORY:?}/actions/runs/${GITHUB_RUN_ID}" ||
 		echo "::warning::Performance report generation failed"
 	# upload-artifact rejects the colons in the timestamped log directory names.
 	tar -czf perf-logs.tar.gz logs/performance || echo "::warning::Packing the performance logs failed"
