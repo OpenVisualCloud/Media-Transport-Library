@@ -20,8 +20,8 @@ verify)
 	}
 	# --noproxy: the host's http_proxy cannot route to the lab analyser. jq reads the
 	# environment and the body goes on stdin, because another user can read the arguments
-	# of a process. A restart of the
-	# analyser takes a few minutes, so curl tries again for 5 minutes.
+	# of a process. A restart of the analyser takes a few minutes, so curl tries again
+	# for 5 minutes.
 	jq -n '{username: env.EBU_USER, password: env.EBU_PASSWORD}' |
 		curl --silent --show-error --fail --noproxy '*' --max-time 15 \
 			--retry 10 --retry-delay 30 --retry-connrefused \
