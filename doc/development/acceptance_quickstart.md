@@ -229,7 +229,7 @@ Put quotes around a test ID that holds `[`, `]` or `|`. `--collect-only -q` show
 | `low_bandwidth` | The session stays under 2 Gbps on the wire, so it also fits a 2.5 GbE NIC (i225, i226) |
 | `nightly` | The bulk of the single-host coverage |
 | `dual` | The dual-host suite |
-| `performance` | A capacity sweep |
+| `performance` | A case with a goal: the sessions that MTL must carry |
 | `base_performance` | The baseline subset (1080p 59fps). pytest adds it at collection to each test ID that holds `1080p` and `59fps` |
 | `ptp` | The test uses the internal PTP of MTL. `phc2sys` is off |
 | `tx_side` | The test checks a TX-side property (pacing, packing, transport format, cadence on the wire). The compliance verdict has a meaning |
@@ -249,10 +249,9 @@ The two performance markers select no test of `tests/single/`.
 | Option | What it does |
 | --- | --- |
 | `--shard K/N` | Runs only shard K of N of the selected tests. The N shards together run each test one time |
-| `--num_sessions N`, `--sch_quota N` | Performance sweeps: a fixed session count in place of the search, and the session quota of a scheduler |
-| `--sut_app_args='ARGS'` | Performance sweeps: extra RxTxApp arguments for the measured application |
-| `--perf_history FILE` | Performance sweeps: the search starts at the last result of the case in `FILE`, a session history that `generate_report.py` wrote with `--history-main-out`, and looks at the counts next to it first. The result is the same as without it: a count that passes, and the next one fails or the link is full. In CI, this is the history of `main` on the same runner |
-| `--perf_compliance` | Performance sweeps: after each sweep without redundancy, EBU LIST judges the streams that TX sends at the maximum. In an RX sweep, that TX is the companion. Needs `ebu_server` |
+| `--num_sessions 'LOADS'` | Performance cases: the loads to run in place of the goal, for example `'28 28 36/2'` ([performance_goals.md](performance_goals.md)) |
+| `--sut_app_args='ARGS'` | Performance cases: extra RxTxApp arguments for the measured application |
+| `--perf_compliance` | Performance cases without redundancy: after a case carried its goal, EBU LIST judges the streams that TX sends. In an RX case, that TX is the companion. Needs `ebu_server` |
 | `--compare_builds`, `--compare_names`, `--compare_rounds` | The performance cases compare two builds: [perf_compare.md](perf_compare.md) |
 
 The runtime comes from `test_time` in `test_config.yaml` (default 30). Set the paths in `test_config.yaml` and the ports in `topology_config.yaml`.
@@ -277,10 +276,10 @@ Isolate CPUs with the boot parameters `isolcpus=` and `nohz_full=`, and name the
 ```bash
 grep -E "EAL|hugepage|VF|RxTxApp|Traceback|err:" logs/latest/*.log | head -40   # search the logs
 $PY -m smoke --template=html/index.html --report=report.html                       # an HTML run report
-./venv/bin/python3 common/generate_report.py logs/ -o performance_report.html      # an HTML performance report
+./venv/bin/python3 common/generate_report.py logs/performance/latest -o performance_report.html   # an HTML performance report
 ```
 
-The performance report shows the sweep results, the platform configuration, the throughput and the CPU cores of each test. `--branch`, `--commit`, `--run-id`, `--run-url` and the `--history-*` options add the data of a CI run.
+The performance report shows each case next to its goal, and the configuration of both hosts. `--branch`, `--commit`, `--run-id` and `--run-url` add the data of a CI run. `--json FILE` writes the results for other programs.
 
 ## Integrity checks by hand
 

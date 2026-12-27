@@ -20,7 +20,7 @@ Architecture: [doc/tests/acceptance.md](../../doc/tests/acceptance.md): [Test en
 | `rxtxapp_config.py` | Empty JSON config templates | Logic (it is data) |
 | `media_files.py` | Asset registry + `parse_fps_to_pformat` | File I/O |
 | `pcap_compliance.py` | `CaptureIntent`, `ComplianceSession`, `NO_COMPLIANCE`, mismatch detectors | Netsniff process control (that is `create_pcap_file/netsniff.py`) |
-| `wire_compliance.py` | The EBU LIST pass of the perf sweep: phc2sys, tcpdump captures of multicast groups, LIST verdicts, with an SDP for ST 2110-22 | RxTxApp's JSON config (that is `rxtxapp.py`'s `multicast_groups()`) |
+| `wire_compliance.py` | The EBU LIST pass of the performance cases: phc2sys, tcpdump captures of multicast groups, LIST verdicts, with an SDP for ST 2110-22 | RxTxApp's JSON config (that is `rxtxapp.py`'s `multicast_groups()`) |
 | `integrity.py` | Frame/sample comparison + size math | Test policy about *when* to run it |
 | `execute.py` | `run()`, `log_fail()`, stale-process cleanup | Anything app-specific |
 | `csv_report.py`, `stash.py` | Result recording | Pass/fail decisions |

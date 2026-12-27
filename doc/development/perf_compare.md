@@ -21,12 +21,13 @@ hosts.
    The other threads of the application run on the CPUs of the node that are not
    isolated.
 2. The usual cases `test_tx` and `test_rx` run on one core, with and without DMA. In
-   place of the search for the maximum, each run has a fixed load: 24 sessions, or
+   place of its goal, each case has a fixed load: 24 sessions, or the first load of
    `num_sessions`. Use a load that both versions carry.
    Keep `test_time` at 80 s or more: a shorter run has too few statistics to judge.
 3. Four rounds run each version one time: A B, B A, A B, B A. So a slow drift of the
    host has the same effect on both.
-   A run that loses packets only in the network starts again, at most three times in all.
+   A run that the network, the sender or a host decided starts again, at most three
+   times in all.
 4. EBU LIST judges the ST 2110-21 compliance of the streams that each version sends, one
    time for each version, in the `test_tx` case only. In `test_rx` the other host sends,
    and its build does not change. The input `compliance` turns this off.

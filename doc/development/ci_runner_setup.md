@@ -365,11 +365,10 @@ keep skipping, honestly, instead of failing against a port the host does not hav
 A receive case near the session ceiling fills the SUT's 100G port. A switch that
 floods multicast across its VLAN puts every other runner's ST 2110 tests on that
 port as well, and once the two together exceed it the switch drops packets on the
-way to the SUT: the iteration reads `0/N` while the SUT dropped nothing, and the
-night's maximum drops by up to half. The sweep compares the MAC counters of the two
-ports and re-runs an RX iteration that failed only because packets were lost
-between them, failing the case after three such attempts, so a shared link costs
-time and failed runs rather than wrong numbers. Only a link of its own gives a
+way to the SUT: the run reads `0/N` while the SUT dropped nothing. The case compares
+the MAC counters of the two ports and repeats an RX run that failed only because
+packets were lost between them. After three such runs the case fails with the result
+"not decided", so a shared link costs time and red nights. Only a link of its own gives a
 result every night: put the four perf ports in a VLAN of their own, or cable the
 two hosts back to back. To check, run this twice on the SUT, for the netdev of
 its perf port, while other runners are busy; it must advance by no more than the
@@ -628,7 +627,7 @@ These prerequisites are easy to miss:
   mount the share. The test
   jobs run it, because a case whose file is absent skips, and a host that lost
   the share would otherwise report a green leg that transmitted nothing.
-  `MEDIA_ASSET_SET=perf` selects the sources of the performance sweep.
+  `MEDIA_ASSET_SET=perf` selects the sources of the performance cases.
 - `meson`, `ninja` and a C compiler on the SUT, only for a run of `performance.yml` with
   a `baseline`, which builds both versions there ([perf_compare.md](perf_compare.md)).
 

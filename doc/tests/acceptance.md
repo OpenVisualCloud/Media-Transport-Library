@@ -11,7 +11,7 @@ The acceptance tests are the pytest suite in `tests/acceptance/`. They run the M
 - The FFmpeg and GStreamer plugins of MTL.
 - The DMA, kernel-socket, native AF_XDP and virtio-user backends.
 - MtlManager, the internal PTP of MTL, the RSS modes, and the RX timing parser.
-- Performance sweeps, and the comparison of two builds.
+- Performance cases with a goal, and the comparison of two builds.
 - The EBU LIST compliance verdict of the captured packets.
 
 Three applications send and receive the streams: RxTxApp, FFmpeg with the MTL plugin, and GStreamer with the MTL plugin. An adapter in `mtl_engine/` drives each application. A test does not call the library API.
@@ -45,7 +45,7 @@ Each host needs an Intel E810, E830 or E835 NIC. The suite connects to each host
 | Tests | `tests/single/` | `tests/dual/` |
 | Topology | One host, role `sut` | Two hosts, roles `sut` and `client` |
 | Traffic | TX on `network_interfaces[0]`, RX on `network_interfaces[1]` of the same host | TX on one host, RX on the other host, over the wire. The run validates the two applications |
-| Capture and compliance | Yes, on the receive-side PF | No. A request for compliance fails at once, and does not skip. The performance sweep has its own EBU LIST pass (`--perf_compliance`) |
+| Capture and compliance | Yes, on the receive-side PF | No. A request for compliance fails at once, and does not skip. The performance cases have their own EBU LIST pass (`--perf_compliance`) |
 | CI | The PR smoke tests and the nightly | The nightly and the performance workflow on a pair of performance hosts |
 
 ## Layout
@@ -92,13 +92,13 @@ There is no `single/ffmpeg/`, `single/udp/` or `invalid/` directory. The single-
 
 ### Dual-host suites
 
-Each test of `tests/dual/` sends from one host to the other host. All tests except the performance sweep have the `dual` marker.
+Each test of `tests/dual/` sends from one host to the other host. All tests except the performance cases have the `dual` marker.
 
 | Directory | What it tests |
 | --- | --- |
 | `ffmpeg/` | FFmpeg RX with FFmpeg TX or with RxTxApp TX, also RGB24 with one or many sessions |
 | `gstreamer/` | GStreamer: ancillary formats, audio formats, video formats, video resolutions |
-| `performance/` | `test_vf_perf_dualhost.py`: capacity sweeps, or a comparison of two builds ([perf_compare.md](../development/perf_compare.md)) |
+| `performance/` | `test_vf_perf_dualhost.py`: the load of each goal in `goals.yaml` ([performance_goals.md](../development/performance_goals.md)), or a comparison of two builds ([perf_compare.md](../development/perf_compare.md)) |
 | `st20p/` | ST 2110-20: frame rates, integrity, interlace, pacing, packing, resolutions, multicast |
 | `st30p/` | ST 2110-30: integrity, channels, formats, packet time, sampling, multicast |
 | `st40p/` | ST 2110-40: test modes |
@@ -168,7 +168,7 @@ Do not extend these modules, and do not add a test that imports `RxTxApp.py`. Us
 | `ramdisk.py` | `Ramdisk`: makes a directory under `/dev/shm` and removes it |
 | `integrity.py` | Frame comparison by MD5 (`check_st20p_integrity()`, `check_st30p_integrity()`), frame and sample sizes, and the minimum frame count of a recording. A new validation method goes here, or into a new module |
 | `integrity_session.py`, `pcap_compliance.py` | `IntegritySession` ([Media integrity](#media-integrity)), and `CaptureIntent`, `ComplianceSession`, `NO_COMPLIANCE` ([Packet compliance](#packet-compliance)) |
-| `wire_compliance.py` | The EBU LIST pass of the performance sweep, on the wire |
+| `wire_compliance.py` | The EBU LIST pass of the performance cases, on the wire |
 | `performance_monitoring.py` | The performance oracle: frame rate, frames, throughput and cores |
 | `csv_report.py` | The CSV report: `csv_add_test()`, `csv_write_report()`, `update_compliance_result()`, `get_compliance_result()`. A new report format goes here |
 | `stash.py` | The data of the current test: the result media and their cleanup, the result log, the issue, the result note |
@@ -436,12 +436,12 @@ Before the run, the `pytest-setup` action prepares the virtual environment, chec
 | `cicd-pr-check.yml`, `run-smoke-tests` | A PR that matches the `smoke_tests` filter of `.github/path_filters.yml` (for example `tests/acceptance/**`), and a manual run. Only in the upstream repository | `e810`, `e830`, `e835`: blocks the PR, 90 min. `i225`: does not block (`continue-on-error`), 45 min | `./tests -m smoke -x`. On `i225`: `./tests -m low_bandwidth`, 60 s of traffic for each case |
 | `nightly.yml`, `run-pytest` | A `workflow_dispatch` for `main`, and a manual run | `e810`, `e830`, `e835`, 720 min | `./tests/single/<dir> -m nightly` for `cross_app`, `st40p`, `gstreamer`, `kernel_socket`, `rss_mode`, `rx_timing`, `st20p`, `st22p`, `st30p`, `xdp`. `kernel_socket` runs on `e810` only, `xdp` only on the runner with the label `xdp` |
 | `nightly.yml`, `run-performance` | With `run-pytest`. The input `performance` turns it off, and so does `gtest_filter`, `pytest_dir` or `pytest_filter` | `[self-hosted, perf, sut]`, 720 min | `./tests/dual/performance -k "1080p and 59fps" --perf_compliance`, 120 s of traffic for each run |
-| `performance.yml` | By hand | `[self-hosted, perf, sut]`, 720 min | The same by default. The inputs change `-m`, `-k`, `--num_sessions`, `--sch_quota`, `--sut_app_args` and the test time, and turn `--perf_compliance` off. `baseline` compares two versions |
+| `performance.yml` | By hand | `[self-hosted, perf, sut]`, 720 min | The same by default. The inputs change `-m`, `-k`, `--num_sessions`, `--sut_app_args` and the test time, and turn `--perf_compliance` off. `baseline` compares two versions |
 | `custom-pytest.yml` | By hand | `e810`, `e830`, `e825`, `e835` or `xdp` | `./<dir>` with `-m <marker>` and `-k <filter>` from the inputs |
 
 - `-x` stops a smoke leg at the first failure. The `i225` leg does not stop, so one failure does not hide the others. The card of the `i225` leg has no port for the capture.
-- Both performance jobs use the `run-performance` action, and the combined nightly report does not show them. Their report is `performance_report.html` in the artifact `perf-test-report-<runner>-<attempt>`. It compares each case with the last run and with the best run of main.
-- A run of main with the default settings goes into the performance history, from either workflow. A count more than 10 % below the second fewest of the last 10 runs of main gives a warning on the run page.
+- Both performance jobs use the `run-performance` action, and the combined nightly report does not show them. Their report is `performance_report.html` in the artifact `perf-test-report-<runner>-<attempt>`. `performance_results.json` holds the same for other programs. A case that does not carry its goal makes the job red.
+- A case that needed a second run gives a warning on the run page. [performance_goals.md](../development/performance_goals.md) tells what to do with a red case.
 - The smoke and nightly legs check the disk space, the media share and the EBU LIST server before the run. A nightly leg of a directory with no capture does not check the server. Each smoke leg writes `report.html` and `report.json` at the repository root, uploads them as `smoke-test-report-<nic>`, and adds the result to the job summary.
 - The nightly `st20p` directory takes about 6 hours on one runner, so it runs as 4 shards (`--shard K/4`). A manual nightly run can set `pytest` (run the pytest legs or not), `pytest_dir` (one directory of `tests/single/`) and `pytest_filter` (a `-k` expression for each directory).
 - Each nightly leg uploads `nightly-test-report-<nic>-<dir>` (with `-<shard>` for a shard) and `system-info-<nic>-<dir>`. `aggregate-python-reports` combines them into `nightly-pytest-combined-report`. `combined-report` writes `combined_nightly_report.html`: [The nightly report](README.md#the-nightly-report).
