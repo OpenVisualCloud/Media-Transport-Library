@@ -1,7 +1,9 @@
 # Changelog
 
 * manager: the native AF_XDP backend runs without root: MtlManager needs only `CAP_NET_ADMIN` and `CAP_BPF`, see `manager/README.md`. It finds `mtl.xdp.o` in its own install prefix, and its fallback to skb mode works. A packet to a UDP port of MTL on a queue with no AF_XDP socket is dropped, no longer given to the kernel
-* dev: the environment variable `MTL_LCORE_ARGUMENT` gives the `lcores` of an application that sets none; its lowest lcore is the main lcore, and `mtl_init` fails on an invalid list
+* dev: the environment variable `MTL_LCORE_ARGUMENT` gives the `lcores` of an application that sets none; its lowest lcore is the main lcore. MTL stops with an error on an invalid list, and when the list has no free lcore on the NUMA node of a DPDK port
+* convert: AVX-512 VBMI2 converters between 4:4:4 RFC 4175 and `yuv444p10le`, `gbrp10le`, `yuv444p12le` and `gbrp12le`, about 2 times as fast as the scalar code on an 8K frame
+* script: `tests/tools/isolate/isolate.sh` is removed: set `isolcpus=` and `nohz_full=` on the kernel command-line, and `MTL_LCORE_ARGUMENT`
 * DPDK: 26.07 patch 0019: stopping a TSN-paced ice port that does not own the device's shared PHC timer, as a second PF beside a first on the kernel ice driver, no longer stops that timer for the other PFs and the kernel; rebuild DPDK (26.07.98_mtl_)
 * dev: only auto `pacing` falls back to tsc; an explicit way MTL cannot pace fails `mtl_init` or the session create: shared TX queues with a way but tsc, ptp with neither `MTL_FLAG_PTP_ENABLE` nor `ptp_get_time_fn` or with `MTL_FLAG_PTP_SOURCE_TSC`, tsn without HW timesync or a TX queue on any port, rl on st22 frames, after a failed queue rate or training (SD on a VF), audio rl at 2 ms or more
 * dev: with TSN pacing, a port with no `tx_queues_cnt`, in an instance without the deprecated `tx_sessions_cnt_max`, paces with tsc from the start, so it arms no launch time, needs no PTP and gets a tsc port's TX ring; an RX-only VF, which failed `mtl_init` with -EINVAL, can sit beside a TSN TX PF; a video TX session on such a port, as on a padded iavf queue, fails to create instead of pacing tsc

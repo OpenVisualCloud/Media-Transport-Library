@@ -116,7 +116,7 @@ When the application gives no `lcores`, MTL takes the list from the environment 
 
 - An `lcores` of the application has priority, and an empty variable is the same as no variable. The log line `dev_eal_corelist` gives the source.
 - `mtl_init()` fails when the value is not a valid list, is too long, or names a CPU that the host does not have. MTL does not fall back to other CPUs.
-- MTL first takes the CPUs of the list on the NUMA node of the port. When none is free there, it takes the other CPUs of the list and logs a warning.
+- MTL first takes the CPUs of the list on the NUMA node of the port. When none is free there, a DPDK port stops with an error, and a kernel port such as `kernel:lo` takes another CPU of the list, with a warning.
 - The lowest lcore of the list is the DPDK main lcore, and no scheduler runs there. So 6 CPUs give 5 schedulers. For `lcores` of the application, the main lcore is CPU 0 or `main_lcore`.
 - Processes that get the same list share it: MtlManager, or the shared memory map without it, gives each lcore to one process at a time. When no lcore is free, the creation of the scheduler or the session fails with `no available lcore`. Processes never share an lcore for schedulers.
 - The variable does not limit the threads that are not lcores, such as the threads of the application and the schedulers of `MTL_FLAG_TASKLET_THREAD`. Set the CPU affinity of the process for them.

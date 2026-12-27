@@ -114,7 +114,7 @@ So you can run them on a host that has MTL but not its source tree.
 | --- | --- | --- |
 | `mtl_nicctl.sh` | Binds a NIC port to the DPDK PMD or to the kernel driver, creates and removes VFs, and lists the NIC ports. The main tool to prepare a NIC for MTL. | for each change, or [these permissions](../doc/development/ci_runner_setup.md#the-account-that-runs-the-tests) |
 | `mtl_dma_setup.sh` | Binds the Intel DMA devices (CBDMA, DSA) to `vfio-pci`, and finds the DMA devices on the NUMA node of a NIC port. | for `bind` and `reset`, or the same permissions |
-| `mtl_status_report.sh` | Collects the kernel log and the system facts of the host into one `.tar` file, to attach to an issue report. | `sudo` for some commands |
+| `mtl_status_report.sh` | Collects the kernel log and the system facts of the host into one `.tar` file, to attach to an issue report. | no. With `sudo`, the report also has the PCI capabilities, and the kernel log when `kernel.dmesg_restrict` is 1 |
 | `mtl_isolation_report.sh` | Audits the isolated CPU cores with `bpftrace` and reports each task on them as EXPECTED, ALLOWED or INTRUDER. `isolation_expected.env` and `isolation_allowed.env` hold the patterns. | `sudo` for `bpftrace` |
 | `mtl_isolation_monitor.sh` | Runs `mtl_isolation_report.sh` in a loop, keeps each report, and shows when the worst violations occurred. | `sudo` for `bpftrace` |
 | `mtl_lcore_stat_dump.sh` | Records the scheduler switch and IRQ trace events of one CPU with ftrace. | yes |
