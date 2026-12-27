@@ -2,7 +2,7 @@ name: Fuzz Tests
 description: >-
   Build DPDK and the libFuzzer targets with clang, ASan and UBSan, then run each
   target for fuzz_time seconds from the corpus of the last run. The fuzz targets
-  need no NIC and no hugepages: run this on a GitHub-hosted ubuntu-22.04 runner.
+  need no NIC and no hugepages: run this on an ubuntu-22.04 build runner.
   Clang 14 of Ubuntu 22.04 builds them; clang 18 of Ubuntu 24.04 does not (T-115).
 
 inputs:

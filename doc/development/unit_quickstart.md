@@ -90,8 +90,8 @@ Each job runs `.github/actions/unit-tests`: `script/mtl_install.sh` builds DPDK 
 
 | Job | Workflow | Runs on | When |
 | --- | --- | --- | --- |
-| `unit-tests` | `cicd-pr-check.yml` | GitHub-hosted `ubuntu-22.04` | A pull request or a push to `main` or `maint-*` that changes a path of the `unit_tests` filter of `.github/path_filters.yml`, and each manual run. `ci-result` fails when this job does not pass |
-| `unit-tests` | `nightly.yml` | GitHub-hosted `ubuntu-22.04` | Each nightly run with the input `unit` (default `true`). The artifact `nightly-unit-report`, also of a failed run, goes into [the nightly report](../tests/README.md#the-nightly-report) |
+| `unit-tests` | `cicd-pr-check.yml` | [build runner](../tests/README.md#ci), Ubuntu 22.04 | A pull request or a push to `main` or `maint-*` that changes a path of the `unit_tests` filter of `.github/path_filters.yml`, and each manual run. `ci-result` fails when this job does not pass |
+| `unit-tests` | `nightly.yml` | [build runner](../tests/README.md#ci), Ubuntu 22.04 | Each nightly run with the input `unit` (default `true`). The artifact `nightly-unit-report`, also of a failed run, goes into [the nightly report](../tests/README.md#the-nightly-report) |
 | `unit-tests-simd` | `nightly.yml` | A self-hosted Xeon runner | Each nightly run with the input `unit`. It runs `--gtest_filter='Cvt.*'` again, and fails when the output has no `CPU SIMD level: avx512_vbmi` line |
 
 ## Troubleshooting

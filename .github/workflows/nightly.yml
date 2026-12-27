@@ -540,7 +540,7 @@ jobs:
   # ── No NIC, no build artifacts ──
   fuzz-tests:
     if: ${{ inputs.fuzz }}
-    runs-on: ubuntu-22.04
+    runs-on: ${{ vars.BUILD_RUNNER || 'ubuntu-22.04' }}
     timeout-minutes: 120
     steps:
       - name: Harden Runner
@@ -578,7 +578,7 @@ jobs:
 
   unit-tests:
     if: ${{ inputs.unit }}
-    runs-on: ubuntu-22.04
+    runs-on: ${{ vars.BUILD_RUNNER || 'ubuntu-22.04' }}
     timeout-minutes: 60
     steps:
       - name: Harden Runner
