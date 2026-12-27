@@ -338,7 +338,7 @@ fi
 echo >&2
 ok "Acceptance tests host setup complete"
 log "Run e.g.:"
-log "  cd tests/acceptance && sudo -E ./venv/bin/python3 -m pytest \\"
+log "  cd tests/acceptance && ./venv/bin/python3 -m pytest \\"
 log "    --topology_config=configs/topology_config.yaml \\"
 log "    --test_config=configs/test_config.yaml \\"
 log "    tests/single/st20p/test_input_formats.py --tb=short -v"

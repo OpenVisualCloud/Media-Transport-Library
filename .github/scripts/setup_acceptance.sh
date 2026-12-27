@@ -578,7 +578,7 @@ if [[ "$CHECK_ONLY" == "1" && " ${STAGE_RESULT[*]} " == *" would-install "* ]]; 
 fi
 
 log ""
-log "Next: cd tests/acceptance && sudo -E ./venv/bin/python3 -m pytest \\"
+log "Next: cd tests/acceptance && ./venv/bin/python3 -m pytest \\"
 log "        --topology_config=configs/topology_config.yaml \\"
 log "        --test_config=configs/test_config.yaml \\"
 log "        \"tests/single/st20p/test_fps.py::test_st20p_fps[|fps = p60|-Penguin_1080p-|application = rxtxapp|]\" \\"

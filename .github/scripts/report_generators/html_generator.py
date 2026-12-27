@@ -775,8 +775,8 @@ def _detail_section(d, detail_id, col_count, title_prefix=""):
     if not test_cases:
         return ""
 
-    # Keep 3-column order (Test Name, Result, Duration) so lab-portal's TOKEN
-    # regex parses every gtest row; embed [profile] in the Test Name cell.
+    # Keep the 3-column order (Test Name, Result, Duration): tools parse these rows.
+    # So [profile] is in the Test Name cell.
     html = (
         f'<tr><td colspan="{col_count}">'
         f'<div id="{detail_id}" class="details">'
