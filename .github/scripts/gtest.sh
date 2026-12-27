@@ -43,11 +43,7 @@ IFS=, read -r a b _ <<<"${MTL_TEST_PORTS:-}"
 }
 require_own_ports "${a}" "${b}" || exit 2
 select=("--nic=${card}")
-if [ "${setup}" = pf ]; then
-	select+=(--pf)
-	# A nightly of an older branch: there the PFs are a card of their own.
-	grep -q -e '--pf ' <<<"$("${kahawai}" --help)" || select=("--nic=${card}_pf")
-fi
+[ "${setup}" = vf ] || select+=(--pf)
 
 # mtl_nicctl.sh asks the same driver as the tests do; a wedged driver blocks it.
 nicctl() {
