@@ -436,7 +436,7 @@ Before the run, the `pytest-setup` action prepares the virtual environment, chec
 | `nightly.yml`, `run-pytest` | A `workflow_dispatch` for `main`, and a manual run | `e810`, `e830`, `e835`, 720 min | `./tests/single/<dir> -m nightly` for `cross_app`, `st40p`, `gstreamer`, `kernel_socket`, `rss_mode`, `rx_timing`, `st20p`, `st22p`, `st30p`, `xdp`. `kernel_socket` runs on `e810` only, `xdp` only on the runner with the label `xdp` |
 | `nightly.yml`, `run-performance` | With `run-pytest`. The input `performance` turns it off, and so does `gtest_filter`, `pytest_dir` or `pytest_filter` | `[self-hosted, perf, sut]`, 720 min | `./tests/dual/performance -k "1080p and 59fps" --perf_compliance`, 120 s of traffic for each run |
 | `performance.yml` | By hand | `[self-hosted, perf, sut]`, 720 min | The same by default. The inputs change `-m`, `-k`, `--num_sessions`, `--sch_quota`, `--sut_app_args` and the test time, and turn `--perf_compliance` off. `baseline` compares two versions |
-| `custom-pytest.yml` | By hand | `e810`, `e830`, `e825` or `e835` | `./<dir>` with `-m <marker>` and `-k <filter>` from the inputs |
+| `custom-pytest.yml` | By hand | `e810`, `e830`, `e825`, `e835` or `xdp` | `./<dir>` with `-m <marker>` and `-k <filter>` from the inputs |
 
 - `-x` stops a smoke leg at the first failure. The `i225` leg does not stop, so one failure does not hide the others. The card of the `i225` leg has no port for the capture.
 - Both performance jobs use the `run-performance` action, and the combined nightly report does not show them. Their report is `performance_report.html` in the artifact `perf-test-report-<runner>-<attempt>`. It compares each case with the last run and with the best run of main.

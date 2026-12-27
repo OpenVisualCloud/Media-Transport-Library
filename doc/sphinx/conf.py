@@ -43,7 +43,6 @@ redirects = {
     "doc/build": "getting_started/build.html",
     "doc/build_WIN": "platforms/build_WIN.html",
     "doc/ci_runner_setup": "development/ci_runner_setup.html",
-    "doc/cicd_setup_proposition": "development/cicd_setup_proposition.html",
     "doc/coding_standard": "development/coding_standard.html",
     "doc/compliance": "performance/compliance.html",
     "doc/configuration_guide": "getting_started/configuration_guide.html",
