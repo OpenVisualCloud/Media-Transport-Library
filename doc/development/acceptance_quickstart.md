@@ -13,23 +13,46 @@ RxTxApp and MtlManager are in `.local_install/mtl/bin/`, FFmpeg and ffprobe in `
 | Requirement | Note |
 | --- | --- |
 | Python 3.10 to 3.13 | pytest 9 and `pytest-mfd-config` need it, and the integrity scripts use `match`. The setup makes the virtual environment |
-| Root access | The suite logs in as `root@` over SSH, also on a single host. The NIC, VFIO, capture, clock and hugepage setup need it. There is no unprivileged mode, and no check before the run |
+| Permissions | The account of the run has [the permissions of the tests](ci_runner_setup.md#the-account-that-runs-the-tests), or is root. No check runs before the tests. The suite logs in over SSH, also on a single host |
 | An Intel E810, E830 or E835 NIC | The suite makes the VFs. Do not make them by hand. VF mode needs SR-IOV |
 | The build in `.local_install` | [The `.local_install` rule](#the-local_install-rule) |
 | Test media | On NFS, or generated locally: [Test media](#test-media). A missing file skips the test |
 | A second NIC port on its kernel driver | Only for the capture. In PF mode, it must be in another IOMMU group than the PF of the test, else the test fails |
 | FFmpeg, GStreamer, an EBU LIST server, a PTP grandmaster | Only for their tests, for the compliance verdict, and for a real network PTP claim. The setup builds FFmpeg and GStreamer into `.local_install`. The suite does not use the system packages |
 
-The suite runs its own MtlManager from `.local_install`. On a host that the [Quick Start](../getting_started/build.md#quick-start-one-command) or `mtl_host_setup` prepared, it stops `mtl-manager.service` for the run and starts it again at the end. Two MtlManager processes cannot share the socket `/var/run/imtl/mtl_manager.sock`.
+The suite runs its own MtlManager from `.local_install`. On a host that the [Quick Start](../getting_started/build.md#quick-start-one-command) or `mtl_host_setup` prepared, first stop the service: `sudo systemctl disable --now mtl-manager.service`. The suite refuses to start while an MtlManager of root runs, because the new one takes the socket `/var/run/imtl/mtl_manager.sock` away from it.
 
-## Automated setup
+## Setup for a run with no root
 
-`.github/scripts/acceptance_setup.sh` prepares a host in two phases. `acceptance_setup_base.sh` installs the packages, the ICE driver, DPDK, MTL and the plugins into `.local_install`, and sets the hugepages and the CPU governor. `setup_acceptance.sh` mounts the NFS media, and sets up the root SSH login to the local host, the virtual environment and the configuration files.
+1. As a user with `sudo`, build MTL, DPDK and the plugins into `.local_install` of a tree that the account can write. This step uses `sudo` for the packages, the ICE driver, the hugepages and the CPU governor:
+
+   ```bash
+   ./.github/scripts/acceptance_setup.sh setup --base-only
+   ```
+
+2. Give the account its permissions: [the example](ci_runner_setup.md#example-prepare-a-host).
+3. Mount the media: `sudo mkdir -p /mnt/media && sudo mount -t nfs -o ro,vers=3,nolock <nfs-server>:<export> /mnt/media`, or use [generated files](#test-media).
+4. As the account, make the virtual environment: [Manual setup](#manual-setup).
+5. As the account, let it log in to its own host with a key, and accept the host key:
+
+   ```bash
+   ssh-keygen -t ed25519 -N '' -f ~/.ssh/id_ed25519
+   cat ~/.ssh/id_ed25519.pub >> ~/.ssh/authorized_keys
+   chmod 600 ~/.ssh/authorized_keys
+   ssh -o StrictHostKeyChecking=accept-new 127.0.0.1 true
+   ```
+
+6. Write the configuration files with [gen_config.py](#gen_configpy), then [run the tests](#run-the-tests).
+
+## Automated setup for a run as root
+
+`.github/scripts/acceptance_setup.sh` prepares a host in two phases. `acceptance_setup_base.sh` installs the packages, the ICE driver, DPDK, MTL and the plugins into `.local_install`, and sets the hugepages and the CPU governor.
+`setup_acceptance.sh` mounts the NFS media, and sets up the virtual environment, the configuration files and an SSH login as root: it adds the key of the user to `/root/.ssh/authorized_keys`. Do not use the second phase on a CI runner.
 
 ```bash
 ./.github/scripts/acceptance_setup.sh status   # read-only probe, changes nothing
 ./.github/scripts/acceptance_setup.sh setup    # interactive: asks for the PF, the NFS source and the EBU LIST server
-./.github/scripts/acceptance_setup.sh setup --auto --pf-bdf=<pf-bdf> --nfs-source=<nfs-server>:<export>   # no prompts, for CI
+./.github/scripts/acceptance_setup.sh setup --auto --pf-bdf=<pf-bdf> --nfs-source=<nfs-server>:<export>   # no prompts
 ```
 
 A cold setup takes 7 to 10 minutes. Do not stop the first run. At the end, the script prints the pytest command to run. The two phases are idempotent, so a second run on a prepared host is safe and takes seconds.
@@ -44,7 +67,7 @@ A cold setup takes 7 to 10 minutes. Do not stop the first run. At the end, the s
 
 ## Manual setup
 
-The script does all these steps. Do them by hand only to debug or change one stage.
+`setup_acceptance.sh` does the same.
 
 ```bash
 cd tests/acceptance
@@ -112,19 +135,14 @@ hosts:
         connection_type: SSHConnection
         connection_options:
           port: 22
-          username: root
+          username: <user>    # The account of the run, or root
           password: ''        # Required. '' for a key login
-          key_path: /root/.ssh/id_rsa
+          key_path: /home/<user>/.ssh/id_ed25519
 ```
 
 `hosts[].extra_info` can set `mtl_path` and `media_path` for each host, and `nicctl_path` when `mtl_nicctl.sh` is not in `<mtl_path>/script`. Do not set `extra_info.custom_interface`: `common/nicctl.py` reads it with a subscript, and the test fails with `TypeError: 'ExtraInfoModel' object is not subscriptable`.
 
-To prepare the file by hand:
-
-1. Find the PCI address of each NIC port: `lspci -D | grep Ethernet`.
-2. Make sure that the SSH key exists. To make a key, use `ssh-keygen -t rsa -b 4096`.
-3. Put the public key in `/root/.ssh/authorized_keys` of each host.
-4. Make sure that `<mtl_path>/.local_install/mtl/bin` and the media directory exist.
+To find the PCI address of each NIC port, run `lspci -D | grep Ethernet`.
 
 ### gen_config.py
 
@@ -135,8 +153,8 @@ cd tests/acceptance/configs
 ../venv/bin/python3 gen_config.py \
     --mtl_path /path/to/Media-Transport-Library \
     --pci_device 0000:18:00.0 \
-    --ip_address 127.0.0.1 --username root \
-    --key_path /root/.ssh/id_rsa --no_capture
+    --ip_address 127.0.0.1 --username "$USER" \
+    --key_path ~/.ssh/id_ed25519 --no_capture
 ```
 
 | Argument | What it does |
@@ -181,14 +199,14 @@ The ST 2110-40 GStreamer suites keep their inputs and outputs on `ramdisk.media.
 
 ## Run the tests
 
-Run pytest from `tests/acceptance/`, as root or as an account with [the permissions of the tests](ci_runner_setup.md#the-account-that-runs-the-tests), with the interpreter of the virtual environment.
-The configuration paths, `pytest.ini`, `pytest.log` and `logs/` are relative to that directory. `sudo python3` uses the system interpreter, which does not have pytest or the `pytest-mfd-config` plugin that registers `--topology_config` and `--test_config`.
+Run pytest from `tests/acceptance/` with the interpreter of the virtual environment. When the topology has `username: root`, run it as root too: put `sudo -E` before the command.
+The configuration paths, `pytest.ini`, `pytest.log` and `logs/` are relative to that directory. The system interpreter does not have pytest or the `pytest-mfd-config` plugin that registers `--topology_config` and `--test_config`.
 
 ### Select tests
 
 ```bash
 cd tests/acceptance
-PY="sudo -E ./venv/bin/python3 -m pytest --topology_config=configs/topology_config.yaml --test_config=configs/test_config.yaml"
+PY="./venv/bin/python3 -m pytest --topology_config=configs/topology_config.yaml --test_config=configs/test_config.yaml"
 
 $PY -m smoke -v                            # the smoke tests
 $PY tests/single/ -v                       # all single-host tests
@@ -220,7 +238,6 @@ Put quotes around a test ID that holds `[`, `]` or `|`. `--collect-only -q` show
 | `allow_wide_compliance` | ST 2110-21 "wide" video VRX and Cinst pass the EBU LIST check, in place of a failure |
 | `sniff_interface_index(n)` | Captures on `host.network_interfaces[n]`, before the `capture_cfg` `sniff_*` keys |
 | `requires_txpp` | Needs the TxPP launch-time engine (E830 and E835 only). Skips on another NIC |
-| `requires_dsa` | Needs a DSA or DMA device (`--dma`). Skips without `--dma` |
 | `requires_nic_family(...)` | Needs one of the named NIC families, for example `requires_nic_family("e830", "e835")`. Skips on another family |
 | `refactored` | The test uses the `Application` adapters |
 | `verified` | The test is validated and expected to pass in CI: [Verified tests](../tests/acceptance.md#verified-tests) |
@@ -231,9 +248,6 @@ The two performance markers select no test of `tests/single/`.
 
 | Option | What it does |
 | --- | --- |
-| `--keep all\|failed\|none` | The result media files that stay. Default `none` |
-| `--dmesg clear\|keep` | `clear` clears the kernel ring buffer before each test. Default `keep` |
-| `--dma <list>` | The PCI addresses of the DMA devices |
 | `--shard K/N` | Runs only shard K of N of the selected tests. The N shards together run each test one time |
 | `--num_sessions N`, `--sch_quota N` | Performance sweeps: a fixed session count in place of the search, and the session quota of a scheduler |
 | `--sut_app_args='ARGS'` | Performance sweeps: extra RxTxApp arguments for the measured application |
@@ -241,7 +255,7 @@ The two performance markers select no test of `tests/single/`.
 | `--perf_compliance` | Performance sweeps: after each sweep without redundancy, EBU LIST judges the streams that TX sends at the maximum. In an RX sweep, that TX is the companion. Needs `ebu_server` |
 | `--compare_builds`, `--compare_names`, `--compare_rounds` | The performance cases compare two builds: [perf_compare.md](perf_compare.md) |
 
-`conftest.py` registers `--time`, `--media`, `--build` and `--nic`, but no code reads them. The runtime comes from `test_time` in `test_config.yaml` (default 30). Set the paths in `test_config.yaml` and the ports in `topology_config.yaml`.
+The runtime comes from `test_time` in `test_config.yaml` (default 30). Set the paths in `test_config.yaml` and the ports in `topology_config.yaml`.
 
 ### CPU isolation
 
@@ -252,7 +266,7 @@ Isolate CPUs with the boot parameters `isolcpus=` and `nohz_full=`, and name the
 
 | File | What it holds |
 | --- | --- |
-| `logs/<date>T<time>/` | One directory for each pytest session (root-owned): a log file for each test, the MtlManager and application output, and the JSON configurations. A session of only performance tests writes to `logs/performance/` |
+| `logs/<date>T<time>/` | One directory for each pytest session: a log file for each test, the MtlManager and application output, and the JSON configurations. A session of only performance tests writes to `logs/performance/` |
 | `logs/latest` | A symbolic link to the directory of the last session |
 | `pytest.log` | The pytest log. The suite copies it into `logs/latest/` at the end of the session |
 | `logs/latest/report.csv` | One row for each test: `ID`, `Test case`, `Commands`, `Status`, `Result`, `Compliance`, `Issue`, `Result note` |
@@ -261,7 +275,7 @@ Isolate CPUs with the boot parameters `isolcpus=` and `nohz_full=`, and name the
 | `report.json` | The JSON report of the smoke run in CI (`--json-report`) |
 
 ```bash
-sudo grep -E "EAL|hugepage|VF|RxTxApp|Traceback|err:" logs/latest/*.log | head -40   # search the logs
+grep -E "EAL|hugepage|VF|RxTxApp|Traceback|err:" logs/latest/*.log | head -40   # search the logs
 $PY -m smoke --template=html/index.html --report=report.html                       # an HTML run report
 ./venv/bin/python3 common/generate_report.py logs/ -o performance_report.html      # an HTML performance report
 ```
@@ -292,7 +306,7 @@ Start with `./.github/scripts/acceptance_setup.sh status`. It checks the kernel,
 
 | Symptom | Cause and repair |
 | --- | --- |
-| `No module named pytest`, or `unrecognized arguments: --topology_config` | The interpreter is not the one of the virtual environment, so pytest or `pytest-mfd-config` is missing. Use `sudo -E ./venv/bin/python3` |
+| `No module named pytest`, or `unrecognized arguments: --topology_config` | The interpreter is not the one of the virtual environment, so pytest or `pytest-mfd-config` is missing. Use `./venv/bin/python3` |
 | `Failed to start MtlManager on host` | `.local_install` is missing. Run the setup again. A `build/` install does not count |
 | `RxTxApp: command not found` | The same cause: build into `.local_install`, not into `tests/tools/RxTxApp/build/` |
 | `error while loading shared libraries: librte_*.so` | The linker cache is old. Run `sudo ldconfig`, then check `ldd .local_install/mtl/bin/RxTxApp` |
@@ -304,11 +318,11 @@ Start with `./.github/scripts/acceptance_setup.sh status`. It checks the kernel,
 | `sniff_pci_device ... not found` | No entry of `network_interfaces` is this port |
 | `SSHConnection.__init__() missing ... 'password'` | Add `password: ''` to the topology connection |
 | `TypeError: 'ExtraInfoModel' object is not subscriptable` | Remove `extra_info.custom_interface` from the topology |
-| `Permission denied (publickey)` for `root@127.0.0.1` | The public key is not in `/root/.ssh/authorized_keys` |
-| `ValueError: q must be exactly 160, 224, or 256 bits long` | A DSA key. Run `ssh-keygen -t rsa -b 2048 -f ~/.ssh/id_rsa && ssh-copy-id root@localhost` |
+| `Permission denied (publickey)` for `<user>@127.0.0.1` | The public key is not in `~/.ssh/authorized_keys` of the `username` in the topology |
+| `ValueError: q must be exactly 160, 224, or 256 bits long` | A DSA key. Use the ed25519 key of [the setup](#setup-for-a-run-with-no-root) |
 | `netsniff-ng: command not found` | Run `sudo apt install -y netsniff-ng` |
 | `Compliance check required ... but ebu_server is not configured` | The capture is on and `ebu_server` is missing. Set `ebu_server`, or set `capture_cfg.enable: false` |
-| The test does not stop 30 s after `test_time` | An old process. Run `sudo pkill -9 RxTxApp MtlManager ffmpeg gst-launch-1.0` |
+| The test does not stop 30 s after `test_time` | An old process. Run `killall -9 RxTxApp MtlManager ffmpeg gst-launch-1.0` |
 | EAL hugepage or VF bind errors | No free hugepages, or the VFs are not bound to `vfio-pci`. Run the setup again |
 | `RxTxApp` segfault in `iavf_tm_node_add` | The in-tree `ice` driver is loaded, not the out-of-tree build. Run the setup again |
 | `is missing N frame(s) of audio within its first 5 while joining`, and the test passes | No fault. The receiver joins a stream in flight, and the audio check accepts up to 2 lost whole frames in the first 5 |

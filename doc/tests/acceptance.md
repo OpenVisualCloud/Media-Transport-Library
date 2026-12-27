@@ -26,7 +26,7 @@ Each host needs an Intel E810, E830 or E835 NIC. The suite connects to each host
 
 | Requirement | Rule |
 | --- | --- |
-| Root access to each host | The NIC, VFIO, capture, clock and hugepage setup need it. No check runs before the tests |
+| An account with [the permissions of the tests](../development/ci_runner_setup.md#the-account-that-runs-the-tests) on each host, or root | The NIC, VFIO, capture and clock setup need them. No check runs before the tests |
 | The build in `.local_install/` | Each application path is in it, not in `build/` (`mtl_engine/const.py`) |
 | Hugepages, a supported NIC | The host fixtures prepare them |
 | SR-IOV | VF mode needs it |
@@ -38,7 +38,7 @@ Each host needs an Intel E810, E830 or E835 NIC. The suite connects to each host
 | FFmpeg and GStreamer builds | Only their tests need them |
 | A PTP grandmaster | Only a real network PTP claim needs it |
 
-`.github/scripts/acceptance_setup.sh status` checks these requirements, and `setup` prepares them: [Automated setup](../development/acceptance_quickstart.md#automated-setup).
+`.github/scripts/acceptance_setup.sh status` checks these requirements, and `setup` prepares them: [the setup](../development/acceptance_quickstart.md#setup-for-a-run-with-no-root).
 
 | | Single host | Dual host |
 | --- | --- | --- |

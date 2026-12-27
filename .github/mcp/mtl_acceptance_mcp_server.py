@@ -60,8 +60,8 @@ mcp = FastMCP(
         • EBU LIST pcap compliance checking (optional, ask the human first):
           pass ebu_ip/ebu_user + capture_pci_device (a 2nd NIC
           PF) to setup_acceptance_tests_full / setup_acceptance_tests_pytest. Without
-          these, test_config.yaml's `compliance` stays false and the
-          `pcap_capture` fixture only skips (no capture, no EBU upload).
+          these, the setup writes `capture_cfg.enable: false` to
+          test_config.yaml: no capture and no compliance verdict.
         """),
 )
 

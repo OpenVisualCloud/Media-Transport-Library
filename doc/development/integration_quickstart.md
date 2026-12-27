@@ -52,22 +52,22 @@ KahawaiTest also takes `--gtest_filter <pattern>` and `--gtest_output <spec>` wi
 ## Run as CI does: gtest.sh
 
 ```bash
-export MTL_TEST_PORTS=0000:38:00.0,0000:38:00.1                         # the two PFs of the card
-sudo -E .github/scripts/gtest.sh e810 vf                              # the nightly job of a card
-sudo -E .github/scripts/gtest.sh e810 vf --pr                         # the pull request job
-sudo -E .github/scripts/gtest.sh e810 vf --gtest_filter='NoCtxTest.*' # the NoCtx cases of a card
-sudo -E .github/scripts/gtest.sh e830 pf                              # the *_pf_* cases: it binds the 2 PFs to vfio-pci
+export MTL_TEST_PORTS=0000:38:00.0,0000:38:00.1       # the two PFs of the card
+.github/scripts/gtest.sh e810 vf                              # the nightly job of a card
+.github/scripts/gtest.sh e810 vf --pr                         # the pull request job
+.github/scripts/gtest.sh e810 vf --gtest_filter='NoCtxTest.*' # the NoCtx cases of a card
+.github/scripts/gtest.sh e830 pf                              # the *_pf_* cases: it binds the 2 PFs to vfio-pci
 ```
 
 `gtest.sh <card> <vf|pf> [KahawaiTest options]` prepares the first two ports of `MTL_TEST_PORTS`, then runs `KahawaiTest --nic=<card>`. It does these steps:
 
 1. It stops (exit 2) before it changes a port when the two ports are not one card, when the account cannot write their `driver_override`, or when KahawaiTest says that they are another card.
 2. For `vf`, it makes 2 new trusted VFs on each PF (`create_tvf`, which first removes the old VFs), and passes the VFs as `A0,B0,A1,B1`.
-3. For `pf`, it removes the VFs of the PFs, binds the PFs to `vfio-pci`, and passes them with `--pf`. It refuses this (exit 3) while `vfio_pci` has `disable_idle_d3=N`: an E830 with both PFs in D3hot loses its PTM time until a reboot (SDBQ-4509).
+3. For `pf`, it removes the VFs of the PFs, binds the PFs to `vfio-pci`, and passes them with `--pf`. It refuses this (exit 3) while `vfio_pci` has `disable_idle_d3=N`: an E830 with both PFs in D3hot loses its PTM time until a reboot.
 4. It prints `Runner: <uname -a>` and `Card <card>: PF <a> and PF <b>, ports <ports>`, and runs `KahawaiTest --nic=<card> --port_list=<ports> "$@"`.
-5. It leaves the PFs and the VFs as they are. `task cleanup` runs before and after each CI job. It stops the test processes, and `stabilize-nics.sh` puts each port of `MTL_TEST_PORTS` on `vfio-pci` back on its kernel driver, removes its VFs, and gives a CORE reset to an ice card with a TX rate limit left, or with a PTM time more than 10 us off (SDBQ-4509). Each job makes the VFs that it needs.
+5. It leaves the PFs and the VFs as they are. `task cleanup` runs before and after each CI job. It stops the test processes, and `stabilize-nics.sh` puts each port of `MTL_TEST_PORTS` on `vfio-pci` back on its kernel driver, removes its VFs, and gives a CORE reset to an ice card with a TX rate limit left, or with a PTM time more than 10 us off. Each job makes the VFs that it needs.
 
-`gtest.sh` calls no `sudo`: run it as root, or as an account with [the permissions of the tests](ci_runner_setup.md#the-account-that-runs-the-tests). `vfio-pci` must be loaded. Each call of `mtl_nicctl.sh` has a limit of 180 s, because a wedged driver blocks it.
+Run it as an account with [the permissions of the tests](ci_runner_setup.md#example-prepare-a-host), or with `sudo -E`. `vfio-pci` must be loaded. Each call of `mtl_nicctl.sh` has a limit of 180 s, because a wedged driver blocks it.
 
 | Exit status | Meaning |
 | --- | --- |
@@ -81,12 +81,12 @@ sudo -E .github/scripts/gtest.sh e830 pf                              # the *_pf
 
 ```bash
 # The shared cases of one suite, on 2 VFs of one PF, in one process
-sudo ./build/tests/KahawaiTest --port_list=0000:xx:01.0,0000:xx:01.1 --gtest_filter='St30p.*'
+./build/tests/KahawaiTest --port_list=0000:xx:01.0,0000:xx:01.1 --gtest_filter='St30p.*'
 # One NoCtx case in this process, for 60 s. An unsuitable topology fails, and does not skip.
-sudo NOCTX_TEST_DURATION=60 NOCTX_REQUIRE_STRICT=1 ./build/tests/KahawaiTest \
+NOCTX_TEST_DURATION=60 NOCTX_REQUIRE_STRICT=1 ./build/tests/KahawaiTest \
   --port_list=0000:xx:xx.x,0000:yy:yy.y --gtest_filter=NoCtxTest.st20p_user_pacing
 # The contract of a card on your own ports, on isolated CPUs
-sudo MTL_LCORE_ARGUMENT=<CPUs> ./build/tests/KahawaiTest \
+MTL_LCORE_ARGUMENT=<CPUs> ./build/tests/KahawaiTest \
   --nic=e810 --port_list=<A0>,<B0>,<A1>,<B1> --gtest_filter='NoCtxTest.st30p_*'
 ```
 
@@ -103,7 +103,7 @@ The nightly has one job for each card and setup, each with its own report. To ad
 A case that needs `isolated_cpus` measures timing on the CPUs of `MTL_LCORE_ARGUMENT`. Each of them must be in `/sys/devices/system/cpu/isolated` and in `/sys/devices/system/cpu/nohz_full`: the boot parameters `isolcpus=` and `nohz_full=` put it there. KahawaiTest does not check this. On other CPUs, the case can fail its timing checks.
 [CPU isolation](../performance/isolation.md) gives the background.
 
-`sudo` drops the variable. Use `sudo -E`, or give it on the command line: `sudo MTL_LCORE_ARGUMENT=<CPUs> ...`.
+`sudo` drops the variable: a run as root needs `sudo -E`.
 
 ## Print the plan
 

@@ -105,8 +105,8 @@ XPASS. Remove the mark with the fix.
 run_gtest(gtest_filter="St20p*")
 run_gtest(gtest_filter="St30*")
 
-# Via terminal:
-sudo ./build/tests/KahawaiTest \
+# Via terminal, as root or as an account with the permissions of doc/development/ci_runner_setup.md:
+./build/tests/KahawaiTest \
   --p_port 0000:c9:01.0 --r_port 0000:c9:01.1 \
   --gtest_filter="St20p*"
 ```
@@ -146,8 +146,8 @@ process per case when multiple cases are selected.
 Run the NoCtx cases of a card, or the two `pf_pair` cases on the E830 PFs:
 
 ```bash
-sudo -E .github/scripts/gtest.sh e810 vf --gtest_filter='NoCtxTest.*'
-sudo -E .github/scripts/gtest.sh e830 pf
+.github/scripts/gtest.sh e810 vf --gtest_filter='NoCtxTest.*'
+.github/scripts/gtest.sh e830 pf
 ```
 
 The MCP tool `run_noctx_tests(gtest_filter=...)` also runs matching cases one process per test.
