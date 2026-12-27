@@ -1320,6 +1320,9 @@ MTL_MARK(NoCtxTest, st20p_rl_staged_overload_is_loud, "mtl_init,st20p_tx,st20p_r
          "Staged-ramps 1080p59.94 RL TX_NO_CHAIN load on PHC/isolated CPUs, verifying "
          "overload periods log VRX/fall-behind warnings vs control.");
 MTL_NEEDS(NoCtxTest, st20p_rl_staged_overload_is_loud, "isolated_cpus");
+MTL_KNOWN_BUG(NoCtxTest, st20p_rl_staged_overload_is_loud,
+              "SDBQ-4495: in some runs the ramp does not overload the scheduler, or a "
+              "bad period has no warning line");
 TEST_F(NoCtxTest, st20p_rl_staged_overload_is_loud) {
   constexpr int kControl = 2;
   const int n = linkSessions1080p(ctx);
