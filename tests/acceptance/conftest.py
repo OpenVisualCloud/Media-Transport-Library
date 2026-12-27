@@ -865,13 +865,14 @@ def nic_port_list(hosts: dict, mtl_path, test_config, host_dma_devices) -> None:
                     )
                 vfs_r = nicctl.vfio_list(host.network_interfaces[1].pci_address.lspci)
                 host.vfs_r = vfs_r
-                pf = host.network_interfaces[1].pci_address.lspci
-                ensure_pf_up(host, pf)
-                logger.info(vf_pool_line(host.name, "redundant", pf, vfs_r))
             except Exception as e:
                 logger.warning(
                     f"Host {host.name}: could not setup redundant port VFs: {e}"
                 )
+            if host.vfs_r:
+                pf = host.network_interfaces[1].pci_address.lspci
+                ensure_pf_up(host, pf)
+                logger.info(vf_pool_line(host.name, "redundant", pf, host.vfs_r))
 
 
 @pytest.fixture(scope="function")
