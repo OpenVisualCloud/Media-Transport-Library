@@ -74,7 +74,7 @@ class SweepTest:
     branch_hist: dict | None = None
     # usual_fewest() of main's last runs, when this run is clearly below it.
     usual: int = 0
-    link_limit: int = 0  # the sessions that fill the link, if the sweep started there
+    link_limit: int = 0  # the sessions that fill the link
 
     @property
     def limited_by_link(self) -> bool:
@@ -520,7 +520,12 @@ def update_history(prev: dict, tests, run: dict) -> dict:
     for t in tests:
         if t.fixed:
             continue
-        entry = {"sessions": t.max_sessions, "date": t.timestamp, **run}
+        entry = {
+            "sessions": t.max_sessions,
+            "cores": t.cores_used,
+            "date": t.timestamp,
+            **run,
+        }
         best = prev.get(t.key, {}).get("best")
         if not best or t.max_sessions > best["sessions"]:
             best = entry

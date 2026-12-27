@@ -86,6 +86,13 @@ runs:
         MTL_BRANCH: ${{ inputs.branch }}
       run: task ci:build-baseline
 
+    - name: 'preparation: Fetch the last results of main'
+      if: inputs.num_sessions == '' && inputs.baseline == ''
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      run: task ci:report -- perf-history
+
     - name: 'execution: Run the performance tests'
       shell: bash
       env:

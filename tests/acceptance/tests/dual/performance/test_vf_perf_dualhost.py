@@ -341,6 +341,22 @@ def _link_sessions(hosts, redundant: bool, media_config: dict, fps: int) -> int:
     return sessions
 
 
+def _last_result(history: str | None, case: str) -> tuple[int, int]:
+    """The sessions and the cores of the last sweep of *case* in the file *history*, or
+    0 for what it does not hold. The search only starts there, so any count will do."""
+    if not history:
+        return 0, 0
+    try:
+        with open(history) as f:
+            last = json.load(f)["cases"][case]["last"]
+        return max(0, int(last["sessions"])), max(0, int(last.get("cores", 0)))
+    except Exception as e:
+        logger.warning(
+            f"No last result of {case} in {history}: {type(e).__name__}: {e}"
+        )
+        return 0, 0
+
+
 def _is_crash_code(return_code: int) -> bool:
     """Return True if *return_code* means the app died rather than exited.
 
@@ -1006,9 +1022,13 @@ def _run_session_sweep(
     sut_app_args: str | None = None,
     compliance: EbuServer | None = None,
     comparison: Comparison | None = None,
+    history: str | None = None,
 ) -> None:
     """Find the most sessions that pass: those that fill the link, or else by a
     binary search below them.
+
+    With *history*, a session history of generate_report.py, the search starts at the
+    last result of the case and looks at the counts next to it first.
 
     If *num_sessions* is set (via ``--num_sessions`` CLI option), run a
     single iteration with exactly that many sessions and report pass/fail
@@ -1388,11 +1408,20 @@ def _run_session_sweep(
             f"@ {fps}fps / {resolution}",
         )
     else:
-        # ── Phase 1: a full link, then a binary search below it ──
+        # ── Phase 1: the last result and the counts next to it, or a full link, then
+        # a binary search between a count that passed and one that failed ──
         undecided = None  # The count whose every attempt the network decided
         infra = False
         lo, hi = 1, _link_sessions(hosts.values(), redundant, media_config, fps)
-        mid = hi  # most cases fill the link, so the search is only for the others
+        last_sessions, last_cores = _last_result(
+            history,
+            f"{mode_tag}{direction.upper()} {core_tag}{dma_tag} @ {fps}fps / {resolution}",
+        )
+        if last_sessions:
+            logger.info(f"The search starts at the last result: {last_sessions}")
+        link = hi
+        # Without a last result, a full link: most cases carry it.
+        mid, step = min(last_sessions or link, link), 1
         while lo <= hi:
             passed = _run_with_network_retry(
                 mid, phase="BSEARCH", quota_override=phase1_quota
@@ -1409,7 +1438,12 @@ def _run_session_sweep(
                     infra = True
                     break
                 hi = mid - 1
-            mid = (lo + hi) // 2
+            if last_sessions and (lo == 1 or hi == link):
+                # All passed, or all failed. The steps grow, for a large change.
+                mid = min(mid + step, hi) if passed else max(mid - step, lo)
+                step *= 2
+            else:
+                mid = (lo + hi) // 2
 
         # ── Phase 2 (MC only): the fewest cores that carry max_passing ──
         # Phase 1 spread the sessions so that no core was the limit; pack the same
@@ -1424,7 +1458,8 @@ def _run_session_sweep(
             spread = _fewest_cores_result(iteration_results, max_passing)
             lo, hi = 1, (spread["schedulers"] if spread else 1) - 1
             while lo <= hi:
-                cores = (lo + hi) // 2
+                cores = min(last_cores, hi) or (lo + hi) // 2
+                last_cores = 0
                 quota = _quota_for_sessions(
                     math.ceil(max_passing / cores),
                     media_config,
@@ -1607,6 +1642,7 @@ def sweep(
             EbuServer.of(test_config.get("ebu_server")) if perf_compliance else None
         ),
         comparison=Comparison.of(request.config),
+        history=request.config.getoption("--perf_history"),
     )
 
 

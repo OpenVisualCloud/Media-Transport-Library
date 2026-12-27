@@ -24,6 +24,12 @@ status)
 		break
 	done
 	;;
+perf-history)
+	# Where the sweeps start. A failure costs only runs, so it does not stop the job.
+	cd tests/acceptance
+	python3 ../../.github/scripts/ci/report/fetch-perf-history.py "perf-history-${RUNNER_NAME:?}-main" \
+		perf-history/perf_history_main.json main || true
+	;;
 performance)
 	# shellcheck source=../../lib/mtl_acceptance_venv.sh disable=SC1091
 	. .github/scripts/lib/mtl_acceptance_venv.sh

@@ -237,6 +237,7 @@ The two performance markers select no test of `tests/single/`.
 | `--shard K/N` | Runs only shard K of N of the selected tests. The N shards together run each test one time |
 | `--num_sessions N`, `--sch_quota N` | Performance sweeps: a fixed session count in place of the search, and the session quota of a scheduler |
 | `--sut_app_args='ARGS'` | Performance sweeps: extra RxTxApp arguments for the measured application |
+| `--perf_history FILE` | Performance sweeps: the search starts at the last result of the case in `FILE`, a session history that `generate_report.py` wrote with `--history-main-out`, and looks at the counts next to it first. The result is the same as without it: a count that passes, and the next one fails or the link is full. In CI, this is the history of `main` on the same runner |
 | `--perf_compliance` | Performance sweeps: after each sweep without redundancy, EBU LIST judges the streams that TX sends at the maximum. In an RX sweep, that TX is the companion. Needs `ebu_server` |
 | `--compare_builds`, `--compare_names`, `--compare_rounds` | The performance cases compare two builds: [perf_compare.md](perf_compare.md) |
 

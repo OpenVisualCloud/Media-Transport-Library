@@ -1205,6 +1205,11 @@ def pytest_addoption(parser):
         "Use 60 for minimal cores. Example: --sch_quota 60",
     )
     parser.addoption(
+        "--perf_history",
+        help="A session history of common/generate_report.py: each performance sweep "
+        "starts at the last result of its case",
+    )
+    parser.addoption(
         "--perf_compliance",
         action="store_true",
         help="After a non-redundant performance sweep, have EBU LIST "
