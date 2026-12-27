@@ -589,11 +589,16 @@ int ut_sch_qs_pass_end_publishes(bool* published) {
   return ret;
 }
 
-int ut_sch_get_lcore_of_node(mtl_handle mt, int node) {
+int ut_sch_get_lcore_of_port(mtl_handle mt, const char* port, int node) {
   struct mtl_main_impl* impl = (struct mtl_main_impl*)mt;
+  struct mtl_init_params* p = &impl->user_para;
   unsigned int lcore;
 
-  impl->user_para.flags &= ~MTL_FLAG_NOT_BIND_NUMA;
+  p->flags &= ~MTL_FLAG_NOT_BIND_NUMA;
+  p->num_ports = 1;
+  p->pmd[MTL_PORT_P] = mtl_pmd_by_port_name(port);
+  (void)snprintf(p->port[MTL_PORT_P], sizeof(p->port[MTL_PORT_P]), "%s", port);
+  impl->inf[MTL_PORT_P].socket_id = node;
   return mt_sch_get_lcore(impl, &lcore, MT_LCORE_TYPE_SCH, node);
 }
 

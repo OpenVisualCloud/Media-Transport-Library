@@ -838,6 +838,30 @@ static void lcore_shm_check_and_clean(struct mt_lcore_shm_entry* shm_entry,
 #endif
 }
 
+/* Only a kernel port gets a CPU of MTL_LCORE_ARGUMENT on another NUMA node: kernel:lo has
+ * no node and counts as node 0. */
+static bool sch_env_lcores_across_numa(struct mtl_main_impl* impl, int socket) {
+  struct mtl_init_params* p = mt_get_user_params(impl);
+  bool kernel_port = false;
+
+  if (!mt_dev_env_lcores(p)) return false;
+  for (int i = 0; i < mt_num_ports(impl); i++) {
+    if (mt_socket_id(impl, i) != socket) continue;
+    kernel_port = true;
+    if (!mt_pmd_is_dpdk_user(impl, i)) continue;
+
+    unsigned int cpu = rte_get_next_lcore(0, 1, 0);
+    while (cpu < RTE_MAX_LCORE && mt_socket_match(rte_lcore_to_socket_id(cpu), socket))
+      cpu = rte_get_next_lcore(cpu, 1, 0);
+    if (cpu < RTE_MAX_LCORE)
+      err("%s, MTL_LCORE_ARGUMENT has no free CPU on NUMA node %d of port %s, CPU %u is "
+          "on node %u\n",
+          __func__, socket, p->port[i], cpu, rte_lcore_to_socket_id(cpu));
+    return false;
+  }
+  return kernel_port;
+}
+
 static int sch_get_lcore(struct mtl_main_impl* impl, unsigned int* lcore,
                          enum mt_lcore_type type, int socket) {
   unsigned int cur_lcore;
@@ -918,9 +942,8 @@ again:
     sch_filelock_unlock(mgr);
   }
 
-  /* a port such as kernel:lo can be on a NUMA node where MTL_LCORE_ARGUMENT has no CPU */
   if (!skip_numa_check &&
-      (mt_user_across_numa_core(impl) || mt_dev_env_lcores(mt_get_user_params(impl)))) {
+      (mt_user_across_numa_core(impl) || sch_env_lcores_across_numa(impl, socket))) {
     warn("%s, can't find available lcore from socket %d, try with other numa cpu\n",
          __func__, socket);
     skip_numa_check = true;
