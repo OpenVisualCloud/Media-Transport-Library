@@ -48,6 +48,7 @@ for t in $(grep -l 'Cpus_allowed_list:.*[-,]' /proc/$(pgrep -nx 'RxTxApp.*')/tas
 t=${{t%/status}}; taskset -pc {cpus} ${{t##*/}} >&2; done
 done"""
 STOP = f"[ ! -e {PID} ] || kill $(cat {PID}); rm -f {PID}"
+LOAD = "rounds that carried the load"
 # A change below this, in percent, is no difference.
 MIN_CHANGE = 2.0
 # Nor is one between two bandwidths below this, in MB/s: with DMA the CPUs move nothing.
@@ -119,20 +120,47 @@ def whole_rounds(runs: list[dict]) -> list[tuple[dict, dict]]:
     ]
 
 
+def load_row(runs: list[dict]) -> dict:
+    """The rounds in which each build carried the load, without those that the network
+    decided. A count has no noise."""
+    lost = {r["round"] for r in runs if r["passed"] is None}
+    judged = [r for r in runs if r["round"] not in lost]
+    a, b = (sum(r["passed"] for r in judged if r["build"] == x) for x in "AB")
+    if not judged:
+        verdict = "not judged"
+    elif a != b:
+        verdict = "better" if b > a else "worse"
+    else:
+        verdict = "same" if a + b == len(judged) else "not clear"
+    return dict(
+        metric=LOAD,
+        a=a,
+        b=b,
+        change=100 * (b - a) / a if a else None,
+        noise=None,
+        result=verdict,
+    )
+
+
 def rows(runs: list[dict]) -> list[dict]:
-    """The result of each metric that every run of the whole rounds has."""
+    """The result of the load, and of each metric that every run of the whole rounds
+    has."""
     pairs = whole_rounds(runs)
-    result = []
+    result = [load_row(runs)]
     for name in pairs[0][0] if pairs else ():
         if not all(a.get(name) and b.get(name) for a, b in pairs):
             continue  # one build does not print it, or 0
         a, b = ([pair[i][name] for pair in pairs] for i in (0, 1))
         diff, noise = change(a, b)
-        verdict = "same" if noise is not None else "not judged"
-        idle = name == BANDWIDTH and max(a + b) < MIN_BANDWIDTH
-        if not idle and noise is not None and abs(diff) > max(noise, MIN_CHANGE):
+        if noise is None:
+            verdict = "not judged"
+        elif name == BANDWIDTH and max(a + b) < MIN_BANDWIDTH:
+            verdict = "same"
+        elif abs(diff) > max(noise, MIN_CHANGE):
             higher_is_better = name.startswith("frame rate")
             verdict = "better" if (diff > 0) == higher_is_better else "worse"
+        else:
+            verdict = "same" if noise <= MIN_CHANGE else "not clear"
         result.append(
             dict(
                 metric=name,
@@ -288,6 +316,6 @@ class Comparison:
                     indent=1,
                 )
         kept = len(whole_rounds(runs))
-        if kept < 2:
+        if kept < 2 and load_row(runs)["result"] not in ("better", "worse"):
             return f"only {kept} of {self.rounds} rounds have a result"
         return ""

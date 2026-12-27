@@ -37,8 +37,9 @@ def notes(case: dict) -> list[str]:
                 f"Build {build} did not carry the load in {failed} of "
                 f"{len(runs) // 2} runs."
             )
-    if not case["rows"]:
-        lines.append("No result.")
+    measured = {name for r in runs for name in r["metrics"]}
+    if missing := measured - {row["metric"] for row in case["rows"]}:
+        lines.append(f"Not compared, a run has no value: {', '.join(sorted(missing))}.")
     lines += case["notes"]
     if case["compliance"]:
         lines.append(f"ST 2110-21 compliance: {case['compliance_result']}.")
@@ -49,12 +50,15 @@ def notes(case: dict) -> list[str]:
 
 def cells(row: dict) -> list[str]:
     """The cells of *row*, in the order of HEADER."""
-    noise = "-" if row["noise"] is None else f"± {row['noise']:.1f} %"
+    if row["noise"] is not None:
+        noise = f"± {row['noise']:.1f} %"
+    else:  # one round, or a count
+        noise = "-" if row["result"] == "not judged" else "n/a"
     return [
         row["metric"],
         f"{row['a']:.2f}",
         f"{row['b']:.2f}",
-        f"{row['change']:+.1f} %",
+        "-" if row["change"] is None else f"{row['change']:+.1f} %",
         noise,
         row["result"],
     ]
@@ -65,17 +69,16 @@ def markdown(cases: list[dict]) -> str:
     out = []
     for case in cases:
         out += [f"### {case['title']}", "", *(f"- {n}" for n in notes(case)), ""]
-        if case["rows"]:
-            out += [
-                f"| {' | '.join(HEADER)} |",
-                "| --- | ---: | ---: | ---: | ---: | --- |",
-            ]
-            for row in case["rows"]:
-                *values, result = cells(row)
-                if result != "same":
-                    result = f"**{result}**"
-                out.append(f"| {' | '.join([*values, result])} |")
-            out.append("")
+        out += [
+            f"| {' | '.join(HEADER)} |",
+            "| --- | ---: | ---: | ---: | ---: | --- |",
+        ]
+        for row in case["rows"]:
+            *values, result = cells(row)
+            if result != "same":
+                result = f"**{result}**"
+            out.append(f"| {' | '.join([*values, result])} |")
+        out.append("")
     return "\n".join(out)
 
 
@@ -97,7 +100,7 @@ def colored(cell: str) -> str:
 
 def case_html(case: dict) -> str:
     """The card of *case*: its result, and the values of each run folded."""
-    names = [row["metric"] for row in case["rows"]]
+    names = list(dict.fromkeys(name for r in case["runs"] for name in r["metrics"]))
     values = [
         [str(r["round"]), r["build"], CARRIED[r["passed"]]]
         + [f"{r['metrics'][n]:.2f}" if n in r["metrics"] else "-" for n in names]
@@ -112,8 +115,7 @@ def case_html(case: dict) -> str:
         )
         if links:
             body.append(f"<p>Captures of {build} on EBU LIST: {links}</p>")
-    if names:
-        body.append(table(HEADER, [map(colored, cells(r)) for r in case["rows"]]))
+    body.append(table(HEADER, [map(colored, cells(r)) for r in case["rows"]]))
     header = ["Round", "Build", "Carried the load", *names]
     body.append(
         "<details><summary>The values of each run</summary><div class='db'>"
@@ -132,11 +134,11 @@ def html(cases: list[dict], platforms: dict, run_url: str) -> str:
         count = Counter(row["result"] for row in case["rows"])
         overview.append(
             [_esc(case["title"])]
-            + [str(count[r]) for r in ("better", "worse", "same")]
+            + [str(count[r]) for r in ("better", "worse", "same", "not clear")]
             + [colored(case["compliance_result"] or "-")]
         )
     run = f'<p><a href="{_attr(run_url)}">CI run</a></p>' if run_url else ""
-    header = ("Case", "Better", "Worse", "Same", "Compliance")
+    header = ("Case", "Better", "Worse", "Same", "Not clear", "Compliance")
     page.append(
         f'<div class="sec"><h2>Metrics of B against A</h2>{run}{table(header, overview)}</div>'
     )

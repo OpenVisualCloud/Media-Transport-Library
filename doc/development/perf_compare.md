@@ -43,6 +43,7 @@ pytest tests/dual/performance -k "1080p and 59fps and single_core and not redund
 
 | Metric | Source |
 | --- | --- |
+| Rounds that carried the load | The count of rounds in which the build kept each session at its rate |
 | Scheduler loop | `avg loop` of each scheduler: the time of one pass over all its tasklets |
 | Session CPU busy | `cpu busy` of the video sessions. For RX it is a score of MTL that can be more than 100, not a share of the CPU |
 | Tasklet average | The time of one call of each tasklet (`--tasklet_time`) |
@@ -51,16 +52,23 @@ pytest tests/dual/performance -k "1080p and 59fps and single_core and not redund
 
 Each value is the mean over the steady part of a run. "Change" is the mean change from A
 to B in a round, and "Noise" is its 95 % confidence interval. The result is "better" or
-"worse" only when the change is 2 % or more and larger than the noise. Else it is "same".
+"worse" only when the change is more than 2 % and larger than the noise. Else it is "same"
+when the noise is 2 % or less, and "not clear" when it is more: the run then cannot exclude
+a change that matters, so do it again.
 When only one round has a result, there is no noise, and the result is "not judged".
+
+The rounds that carried the load are a count, with no noise. One round less in B is
+"worse". When both builds lost the same count of rounds, the result is "not clear".
+Then use a smaller load.
 
 The compliance is "worse" when LIST finds each stream of A narrow, but not each stream of
 B. When LIST did not judge a stream, or the clock of the capture had a problem, the
 result is "not judged". It is one capture of each stream, so do a second run to confirm.
 A result never fails the case.
 
-- A version that does not carry the load has no values for that run. The table gives the
-  count of these runs. The case fails when fewer than two rounds have a result.
+- A version that does not carry the load has no values for that run. The other rows then
+  use only the rounds in which both versions carried it. The case fails when fewer than two
+  such rounds are left and the count of rounds does not tell which version is better.
 - With DMA, a version that moves a copy from the CPU to the DMA device has a lower CPU
   memory bandwidth, but moves the same data.
 - With sub-NUMA clusters, a kernel can give a multiple of the real memory bandwidth. The
