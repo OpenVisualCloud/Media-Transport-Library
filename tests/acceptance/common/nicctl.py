@@ -531,7 +531,7 @@ class InterfaceSetup:
                 usable.append(f"native_af_xdp:{interface.name}")
                 addresses.append(address[1])
         if len(usable) < count:
-            pytest.skip(
+            pytest.fail(
                 f"native AF_XDP needs {count} configured kernel interfaces; "
                 f"found {usable or 'none'}"
             )
