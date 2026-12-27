@@ -5,28 +5,27 @@ How to use the tools of `tests/tools/`. The list of tools is in
 
 ## RxTxApp test scripts
 
-`tests/tools/RxTxApp/script/` runs RxTxApp loop tests with JSON configurations.
+`tests/tools/RxTxApp/script/` holds JSON configurations of RxTxApp, one folder for each kind of test,
+for example `loop_json/`, `redundant_json/` and `native_af_xdp_json/`.
 
-1. Copy the test files to the script folder: `test.yuv` (1080p),
+1. Copy the media files that the JSON uses to the script folder: `test.yuv` (1080p),
    `test_720p.yuv`, `test_4k.yuv`, `test_8k.yuv`, `test.pcm` (audio), `test.txt`
    (ancillary), `test.pcap` (RTP pcap), `test_st22.pcap` (ST 2110-22 pcap).
-2. For the loop test, go to `loop_json/`. Set the port in `change_port.sh` and
-   run it.
-3. Run `./loop_test.sh`. For the software timing parser, run `./loop_TP_test.sh`.
-4. For the AF_XDP loop test, go to `afxdp_json/`. Set `setup.sh` and the JSON
-   files for your setup. Run `./setup.sh`, then `./afxdp_test.sh`.
-5. For the dual core redundant test, run `./redundant_test.sh`.
-6. For the header split test (PF PMD mode only), bind the PFs as root, then run
-   the test:
+2. Put the PCI addresses of your two ports in the JSON file, in place of `0000:af:01.0` and
+   `0000:af:01.1`. `mtl_nicctl.sh create_vf` prints the addresses of new VFs.
+3. Run RxTxApp from the script folder:
 
    ```bash
-   export PATH=$PATH:/usr/local/bin/
-   ../../script/mtl_nicctl.sh bind_pmd 0000:af:00.0
-   ../../script/mtl_nicctl.sh bind_pmd 0000:af:00.1
-   ./hdr_split_test.sh
+   cd tests/tools/RxTxApp/script
+   ../build/RxTxApp --config_file loop_json/1080p59_1v.json --test_time 60
    ```
 
-7. For the sample test, set `sample_test.sh` for your setup and run it.
+   For the software timing parser, add `--rx_timing_parser`. For the header split test, use
+   `hdr_split_json/` with `--hdr_split`. This test needs PFs: bind each one with
+   `../../../../script/mtl_nicctl.sh bind_pmd <pf-bdf>`.
+
+`loop_test.sh`, `multi_port_test.sh` and `hdr_split_test.sh` run each JSON file of their folder. First
+set `RXTXAPP=../build/RxTxApp` in the script, because the path in it is old.
 
 ## End-to-end latency measurement
 

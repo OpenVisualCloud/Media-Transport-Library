@@ -26,6 +26,9 @@ hosts.
    Keep `test_time` at 80 s or more: a shorter run has too few statistics to judge.
 3. Four rounds run each version one time: A B, B A, A B, B A. So a slow drift of the
    host has the same effect on both.
+4. EBU LIST judges the ST 2110-21 compliance of the streams that each version sends, one
+   time for each version, in the `test_tx` case only. In `test_rx` the other host sends,
+   and its build does not change. The input `compliance` turns this off.
 
 On two hosts that you prepared yourself, give pytest the directories of two builds, each
 with a `dpdk` and an `mtl` install tree that was built at `.local_install`:
@@ -34,10 +37,6 @@ with a `dpdk` and an `mtl` install tree that was built at `.local_install`:
 pytest tests/dual/performance -k "1080p and 59fps and single_core and not redundant" \
   --compare_builds=/path/a,/path/b --compare_names=main,branch --compare_rounds=4
 ```
-
-4. EBU LIST judges the ST 2110-21 compliance of the streams that each version sends, one
-   time for each version, in the `test_tx` case only. In `test_rx` the other host sends,
-   and its build does not change. The input `compliance` turns this off.
 
 ## Read the result
 
