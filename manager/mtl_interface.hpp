@@ -77,6 +77,9 @@ class mtl_interface {
 mtl_interface::mtl_interface(unsigned int ifindex)
     : ifindex(ifindex), max_combined(0), combined_count(0) {
   clear_flow_rules();
+  /* before load_xdp(): a throw runs no destructor to detach the program */
+  if (parse_combined_info() < 0)
+    throw std::runtime_error("Failed to parse combined info.");
 #ifdef MTL_HAS_XDP_BACKEND
   xdp_prog = nullptr;
   xsks_map_fd = -1;
@@ -87,8 +90,6 @@ mtl_interface::mtl_interface(unsigned int ifindex)
 #else
   throw std::runtime_error("No XDP support for this build");
 #endif
-  if (parse_combined_info() < 0)
-    throw std::runtime_error("Failed to parse combined info.");
   queues.resize(combined_count, false);
   queues[0] = true; /* Reserve queue 0 for system. */
 
