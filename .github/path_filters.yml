@@ -27,7 +27,7 @@
 
 # ---------------------------------------------------------------- Artifacts
 # script/mtl_hash_sources.sh chains the hashes: dpdk -> mtl -> jpegxs -> ffmpeg,
-# and mtl -> gstreamer, mtl -> plugins. ice stands alone.
+# and mtl -> gstreamer, mtl -> plugins.
 
 hash_dpdk: &hash_dpdk
   - script/mtl_install.sh
@@ -162,11 +162,10 @@ bare_metal_ci: &bare_metal_ci
 # ------------------------------------------------------------ Filters (jobs)
 
 # cicd-pr-check.yml, run-gtest-tests. KahawaiTest loads the sample, JPEG XS and
-# st22 avcodec plugins through the plugin registry, and the host loads the
-# cached ICE module. It does not use MtlManager, RxTxApp, ld_preload or the
-# GStreamer plugin. The st22 avcodec plugin links the FFmpeg cache, but gtest.sh
-# does not put .local_install/ffmpeg on the library path of KahawaiTest, so a
-# change to FFmpeg does not reach it.
+# st22 avcodec plugins through the plugin registry. It does not use MtlManager,
+# RxTxApp, ld_preload or the GStreamer plugin. The st22 avcodec plugin links the
+# FFmpeg cache, but gtest.sh does not put .local_install/ffmpeg on the library path
+# of KahawaiTest, so a change to FFmpeg does not reach it.
 gtest: &gtest
   - *hash_dpdk
   - *libmtl
@@ -187,9 +186,9 @@ gtest: &gtest
   - '.github/actions/run-gtest/**'
   - .github/scripts/gtest.sh
 
-# cicd-pr-check.yml, run-noctx-rl: the RL pacing paths, the DPDK and ice driver they run
-# on, the NoCtx RL wire cells (the RL_WIRE cases) with what they include, and the
-# run-gtest action that runs them.
+# cicd-pr-check.yml, run-noctx-rl: the RL pacing paths, the DPDK they run on, the
+# NoCtx RL wire cells (the RL_WIRE cases) with what they include, and the run-gtest
+# action that runs them.
 rl_pacing: &rl_pacing
   - *hash_dpdk
   - versions.env
