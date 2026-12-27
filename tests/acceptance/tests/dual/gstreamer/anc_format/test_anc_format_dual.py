@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright(c) 2024-2025 Intel Corporation
 
+import getpass
 import os
 
 import mtl_engine.media_creator as media_create
@@ -8,8 +9,9 @@ import pytest
 from common.nicctl import InterfaceSetup
 from mtl_engine import GstreamerApp
 
-TMP_INPUT_FILE = "/tmp/test_anc.txt"
-TMP_OUTPUT_FILE = "/tmp/output_anc_dual.txt"
+# Another account can run the suite on the same host.
+TMP_INPUT_FILE = f"/tmp/test_anc_{getpass.getuser()}.txt"
+TMP_OUTPUT_FILE = f"/tmp/output_anc_dual_{getpass.getuser()}.txt"
 
 
 @pytest.mark.dual
