@@ -49,8 +49,8 @@ ENVIRONMENT:
 
 EXAMPLES:
 	${script_name} list all
-	${script_name} create_vf 0000:af:00.0 4
-	${script_name} bind_pmd 0000:af:00.0
+	sudo ${script_name} create_vf 0000:af:00.0 4
+	sudo ${script_name} bind_pmd 0000:af:00.0
 EOF
 }
 
@@ -341,6 +341,10 @@ main() {
 		exit 1
 	fi
 	log_info "$bdf_stat"
+	if [ ! -w "/sys/bus/pci/devices/$bdf/driver_override" ]; then
+		log_error "$(id -un) cannot change $bdf. Give the account this right (doc/development/ci_runner_setup.md), or run the script as root."
+		exit 1
+	fi
 
 	inf=$(devbind_field "$bdf" if)
 	if [ "$cmd" == "bind_kernel" ]; then
