@@ -4,7 +4,7 @@
 #
 # Makes the ports of MTL_TEST_PORTS stable again after a test (task cleanup). It
 # stops when the kernel had an oops. Else:
-# 1. a port on vfio-pci goes back to its kernel driver, link up;
+# 1. a port on vfio-pci or with no driver goes back to its kernel driver, link up;
 # 2. each port loses its VFs (each job makes its own);
 # 3. an ice card with a TX rate limit left in its scheduler, or with a PTM
 #    cross timestamp more than 10 us off (SDBQ-4509), gets a CORE reset.
@@ -87,10 +87,11 @@ rate_limits() {
 
 for bdf in "${ports[@]}"; do
 	dev=/sys/bus/pci/devices/${bdf}
-	if [ "$(driver "${bdf}")" = vfio-pci ]; then
+	drv=$(driver "${bdf}")
+	if [ -z "${drv}" ] || [ "${drv}" = vfio-pci ]; then
 		echo "Binding ${bdf} to its kernel driver again"
 		# needs permission: write to vfio-pci/unbind, driver_override and drivers_probe
-		echo "${bdf}" >/sys/bus/pci/drivers/vfio-pci/unbind
+		[ -z "${drv}" ] || echo "${bdf}" >/sys/bus/pci/drivers/vfio-pci/unbind
 		echo >"${dev}/driver_override"
 		echo "${bdf}" >/sys/bus/pci/drivers_probe
 		for _ in {1..10}; do
@@ -133,7 +134,7 @@ for pass in 1 2; do
 
 		bad=""
 		if ! limits=$(rate_limits "${bdf}"); then
-			echo "Error: ${bdf} (${ifname}): cannot read its TX scheduler; the account needs the debugfs command file of the PF and CAP_SYSLOG" >&2
+			echo "Error: ${bdf} (${ifname}): cannot read its TX scheduler; the account needs the debugfs command file of the PF and CAP_SYSLOG, and the loaded ice must not be the in-tree one" >&2
 			rc=1
 			limits=0
 		fi
