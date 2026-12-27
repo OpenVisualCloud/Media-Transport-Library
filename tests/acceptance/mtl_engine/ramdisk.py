@@ -8,7 +8,7 @@ class Ramdisk:
 
     def __init__(self, host, path: str, size_gib: int):
         # The whole directory is deleted, so it must be one below /dev/shm.
-        if not re.fullmatch(rf"{SHM}(/[A-Za-z0-9_-]+)+", path):
+        if not re.fullmatch(rf"{SHM}(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+", path):
             raise ValueError(f"a RAM disk must be a directory under {SHM}, not {path}")
         self._host = host
         self._path = path
@@ -29,7 +29,8 @@ class Ramdisk:
             raise RuntimeError(
                 f"{self._path} on {self._host.name} needs {self._size_gib} GiB, "
                 f"but {SHM} has {shm_gib} GiB free and the host has {memory_gib} GiB of "
-                f"available memory: free memory, or let root make {SHM} larger"
+                f"available memory: free memory, let root make {SHM} larger, or set a "
+                "smaller size in ramdisk of test_config.yaml"
             )
 
     def remove(self):
