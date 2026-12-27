@@ -182,8 +182,12 @@ def compliance_result(compliance: dict) -> str:
     if not all(c.get("judged") for c in compliance.values()):
         return "not judged"
     a, b = (compliance[x]["narrow"] == compliance[x]["streams"] for x in "AB")
+    if not a and not b:
+        return "both fail ({}/{} and {}/{} streams narrow)".format(
+            *(compliance[x][key] for x in "AB" for key in ("narrow", "streams"))
+        )
     if a == b:
-        return "same" if a else "both fail"
+        return "same"
     return "better" if b else "worse"
 
 

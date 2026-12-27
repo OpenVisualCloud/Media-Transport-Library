@@ -62,7 +62,7 @@ The rounds that carried the load are a count, with no noise. One round less in B
 Then use a smaller load.
 
 The compliance is "worse" when LIST finds each stream of A narrow, but not each stream of
-B. When LIST did not judge a stream, or the clock of the capture had a problem, the
+B. When both have a stream that is not narrow, the result is "both fail", with the counts. When LIST did not judge a stream, or the clock of the capture had a problem, the
 result is "not judged". It is one capture of each stream, so do a second run to confirm.
 A result never fails the case.
 
