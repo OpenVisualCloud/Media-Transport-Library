@@ -11,6 +11,7 @@ on:
           - e830
           - e825
           - e835
+          - xdp # the only runner that can run tests/single/xdp
       marker:
         description: Marker
         required: false
