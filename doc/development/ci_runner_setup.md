@@ -11,9 +11,9 @@ The full table is in
 
 | Layer | When | Who does it | Examples |
 | --- | --- | --- | --- |
-| Host | Once, and again after each boot | Not CI: the host owner, for example with `mtl_install.sh` and `acceptance_setup.sh` | packages, kernel command-line, hugepages, CPU governor, `vfio` access, `net.core.rmem_max`, `/mnt/media`, SSH self-login, [the environment](#the-environment-of-the-account) of the account |
+| Host | Once, and again after each boot | Not CI: the host owner, for example with `mtl_install.sh` and `mtl_host_setup.sh` | packages, kernel command-line, hugepages, CPU governor, `vfio` access, `net.core.rmem_max`, `/mnt/media`, SSH self-login, [the environment](#the-environment-of-the-account) of the account |
 | Test cycle | Start of each CI job | the `validate-host` action and the `ci:pytest-setup` steps | stop stale processes, restore the builds, bind the DMA devices, the acceptance virtualenv |
-| Test | One test or suite, undone after it | `gtest.sh`, the pytest fixtures | VFs on a PF, PF driver, C-states, NoCtx CPU isolation |
+| Test | One test or suite, undone after it | `gtest.sh`, the pytest fixtures | VFs on a PF, PF driver |
 
 A CI job never installs packages and never changes a host setting. A missing
 host setting fails the job, and the host owner fixes the host. A host that
@@ -43,19 +43,19 @@ and the account does not set, and the job stops. It checks no value. It also mas
 | `MTL_TEST_PORTS` | `0000:38:00.0,0000:38:00.1`: the PCI addresses of the ports of the account. The first two are the two ports of the card under test | each job. `gtest.sh` and `task cleanup` change no other port, and stop when the account cannot write `driver_override` of a port |
 | `MTL_TEST_IP_RANGE` | `192.168.11.0/25`: 128 addresses that no other account uses | the sender, the receiver and each unicast destination |
 | `MTL_TEST_MCAST_RANGE` | `239.1.11.0/25`: 128 multicast groups that no other account uses. Their low 23 bits must also be unique, because the multicast MAC holds only these | each multicast destination |
-| `MTL_LCORE_ARGUMENT` | a list of isolated CPUs | each job. A pair of hosts needs it on both |
+| `MTL_LCORE_ARGUMENT` | a list of isolated CPUs on the NUMA node of the ports. The lowest one runs no scheduler. MTL stops with an error when the node of a DPDK port has no free CPU in the list | each job. A pair of hosts needs it on both |
 | `EBU_IP`, `EBU_USER`, `EBU_PASSWORD` | the address, the account and the password of the [analyser](#the-ebu-list-compliance-analyser) | a job that captures |
 | `SHADOW_IP`, `SHADOW_USER` | the address and the account of the other host | a job on a pair of hosts |
 
-The password goes on the standard input of a command, never on a command-line or in a
-file: other users can read the arguments of a process, and each report is public.
+The password goes on the standard input of a command, never on a command-line or in a file
+that others can read: other users can read the arguments of a process, and each report is public.
 
 A job can read all of these variables, also the job of a pull request from a fork. So the
 workflows of a fork run only after a person approves them: read the diff first.
 
-`task ci:sync-shadow-host` syncs the SUT's `.local_install`, `script/`, `tests/`
-and `versions.env` to the shadow host, at the same path, and then runs
-the DMA setup there. The `run-performance` action runs it,
+`task ci:sync-shadow-host` syncs the SUT's `.local_install`, `script/`, `.github/scripts/`,
+`tests/` and `versions.env` to the shadow host, at the same path. There it stops a leftover
+RxTxApp, makes the ports of `MTL_TEST_PORTS` stable, and runs the DMA setup. The `run-performance` action runs it,
 and `custom-pytest.yml` with `enable_shadow_host`. `SHADOW_USER` needs the permissions of
 [the account that runs the tests](#the-account-that-runs-the-tests). The VFs need no kernel module: DPDK's iavf driver is part of the
 synced `.local_install`.
@@ -66,8 +66,13 @@ Only credentials for genuinely external services remain repository secrets:
 ## The account that runs the tests
 
 The jobs and the tests run each command as one account, with no `sudo`. Root has all of
-these permissions. Another account needs them from the host. In the code, a comment
+these permissions. Another account needs them from the host: see
+[the example](#example-prepare-a-host). In the code, a comment
 `needs permission:` marks the first command of a file that uses one.
+
+The account of a runner must have no root: no `sudo` rule, and its key must not be in
+`/root/.ssh/authorized_keys`. `acceptance_setup.sh` adds that key, except with `--base-only`:
+do not use it on a runner without this flag.
 
 Capabilities, as ambient capabilities of the runner service and of the SSH sessions of
 the account (the suite logs in to its own host over SSH):
@@ -82,7 +87,7 @@ the account (the suite logs in to its own host over SSH):
 
 Files. The kernel makes new files, owned by root, for each new VF and for each
 `/dev/vfio` group, so give them with a udev rule and not once at boot. A script waits up
-to 5 s for the rule.
+to 10 s for the rule.
 
 | Write access to | For |
 | --- | --- |
@@ -91,12 +96,15 @@ to 5 s for the rule.
 | `driver_override` of each DMA device of the account | `script/mtl_dma_setup.sh` |
 | `bind` and `unbind` of the drivers `vfio-pci`, `ice`, `iavf`, `igc`, `ioatdma` and `idxd` in `/sys/bus/pci/drivers`, and `/sys/bus/pci/drivers_probe` | each driver change. `driver/unbind` of a device is the `unbind` of its driver |
 | `/sys/kernel/debug/ice/<PF>/command`, and search on the directories above it | to read the TX scheduler of the card after a job |
-| `/dev/vfio/<group>` of the VFs, PFs and DMA devices, also read | RxTxApp, KahawaiTest, FFmpeg and GStreamer |
+| `/dev/vfio/<group>` of the VFs, PFs and DMA devices, also read | RxTxApp, KahawaiTest, FFmpeg and GStreamer. Without it, EAL stops with `Cannot open /dev/vfio/<group>: Permission denied` |
 | `/dev/ptp<N>` of the test ports, also read | `phc2sys` and the PTM check |
-| `/var/run/imtl`, which exists | the socket of MtlManager |
+| `/var/run/imtl`, which exists | the socket of MtlManager, `mtl_manager.sock`. The path is fixed, so two accounts of one host share it, and the last MtlManager to start has it. An MtlManager gives each CPU to one process: give each account its own `MTL_LCORE_ARGUMENT` |
 | `/sys/fs/resctrl/mon_groups/mtl_perf/tasks`, only on the SUT of the performance tests, with resctrl mounted and the monitor group made | the CPU memory bandwidth of a [comparison](perf_compare.md). Without it the comparison has no such row |
 
-The account also needs an unlimited `memlock`, write access to `/dev/hugepages`, and
+These rights reach the network of the whole host, so an approved job can take the host off the
+network. The checks of `MTL_TEST_PORTS` stop mistakes only, not hostile code.
+
+The account also needs an unlimited `memlock`, and
 `MTL_LCORE_ARGUMENT` with CPUs that the kernel isolates with both `isolcpus=` and
 `nohz_full=`. CI checks only that the variable is set.
 
@@ -108,12 +116,142 @@ The host must also be ready. A message names what is missing:
 | State of the host | Without it |
 | --- | --- |
 | Each PF is up | The tests stop |
-| `mtl-manager.service` does not run | The tests stop |
+| No MtlManager of root runs: `mtl-manager.service` is off | The acceptance suite refuses to start: it runs its own |
 | The media share is mounted | The job stops |
+| `net.core.rmem_max` is 4194304 or more | The job stops |
+| [Hugepages](#test-hosts-need-hugepages) are reserved | The job stops |
 | `/dev/shm` has 32 GiB for the media and 8 GiB for a pcap file | The tests stop |
 | logind keeps the files of the account in `/dev/shm` when its last login ends: `RemoveIPC=no`, or `loginctl enable-linger` | The tests lose their media when the SSH connection drops |
 | `vfio-pci` is loaded with `disable_denylist=1 disable_idle_d3=1` | The DMA setup and the PF cases of gtest stop |
 | The out-of-tree `ice` of `ICE_VER` in `versions.env` is loaded (E8xx hosts) | The rate limit cases fail or crash |
+
+### Example: prepare a host
+
+This example is for Ubuntu 24.04, one account `ci`, and an E8xx card on `0000:38:00.0` and
+`0000:38:00.1`. A developer can use their own account. Do it one time, as a user with `sudo`, in
+an MTL tree.
+
+1. Turn on the IOMMU, make the group `vfio`, give it the `/dev/vfio` nodes and the locked memory,
+   and keep the hugepages. Then add the account, and stop the MtlManager service if there is one:
+
+   ```bash
+   ./script/mtl_host_setup.sh
+   sudo usermod -aG vfio ci
+   sudo loginctl enable-linger ci
+   sudo systemctl disable --now mtl-manager.service
+   ```
+
+2. Install the packages that give and use the rights, and set the options of the kernel:
+
+   ```bash
+   sudo apt install -y libpam-cap libcap2-bin netsniff-ng linuxptp ethtool psmisc
+   echo 'options vfio-pci disable_denylist=1 disable_idle_d3=1' | sudo tee /etc/modprobe.d/vfio-pci.conf
+   echo vfio-pci | sudo tee /etc/modules-load.d/vfio-pci.conf
+   echo 'net.core.rmem_max=4194304' | sudo tee /etc/sysctl.d/90-mtl-test.conf
+   echo 'd /run/imtl 2775 root vfio -' | sudo tee /etc/tmpfiles.d/90-mtl-test.conf
+   ```
+
+3. Write [the environment of the account](#the-environment-of-the-account) to
+   `/etc/mtl-test.env`. The login, the runner service and the next step read this one file:
+
+   ```bash
+   sudo install -m 0640 -g vfio /dev/stdin /etc/mtl-test.env <<'EOF'
+   MTL_TEST_PORTS=0000:38:00.0,0000:38:00.1
+   MTL_TEST_IP_RANGE=192.168.11.0/25
+   MTL_TEST_MCAST_RANGE=239.1.11.0/25
+   MTL_LCORE_ARGUMENT=10-15
+   EOF
+   ```
+
+4. Give the sysfs files to the group. udev runs this script for each new network port, DMA device
+   and PCI driver. The debugfs file is only for `task cleanup`:
+
+   ```bash
+   sudo install -m 0755 /dev/stdin /usr/local/sbin/mtl-test-grants <<'EOF'
+   #!/bin/bash
+   . /etc/mtl-test.env
+   dma="" # the PCI addresses of the DMA devices of the account, with spaces
+   give() {
+     local file
+     for file in "$@"; do
+       [ ! -e "$file" ] || { chgrp vfio "$file" && chmod g+w "$file"; }
+     done
+   }
+   cd /sys/bus/pci || exit 1
+   give drivers_probe drivers/{vfio-pci,ice,iavf,igc,ioatdma,idxd}/{bind,unbind}
+   chgrp vfio /sys/kernel/debug && chmod 0710 /sys/kernel/debug
+   for bdf in ${MTL_TEST_PORTS//,/ } $dma; do
+     give "devices/$bdf"/{sriov_numvfs,sriov_drivers_autoprobe,driver_override}
+     give "/sys/kernel/debug/ice/$bdf/command"
+     for vf in "devices/$bdf"/virtfn*; do
+       # The out-of-tree ice makes rss_lut_vf_attr after udev sees the VF.
+       for _ in {1..50}; do
+         [ -e "$vf" ] && [ -e /sys/module/ice/version ] && [ ! -e "$vf/rss_lut_vf_attr" ] || break
+         sleep 0.1
+       done
+       give "$vf"/{reset,rss_lut_vf_attr,driver_override}
+     done
+   done
+   EOF
+   sudo tee /etc/udev/rules.d/90-mtl-test.rules <<'EOF'
+   SUBSYSTEM=="ptp", GROUP="vfio", MODE="0660"
+   ACTION=="add|bind", SUBSYSTEM=="pci", ATTR{class}=="0x02*|0x0880*", RUN+="/usr/local/sbin/mtl-test-grants"
+   ACTION=="add", SUBSYSTEM=="drivers", DEVPATH=="/bus/pci/drivers/*", RUN+="/usr/local/sbin/mtl-test-grants"
+   EOF
+   sudo install -D -m 0644 /dev/stdin /etc/systemd/system/systemd-udev-trigger.service.d/mtl-test.conf <<'EOF'
+   [Unit]
+   After=sys-kernel-debug.mount
+   EOF
+   ```
+
+5. Give the capabilities to each login of the account. sshd clears the ambient capabilities and
+   keeps the inheritable ones, which `pam_cap` gives. So the login shell makes them ambient again,
+   with a copy of `setpriv` that gives nothing to other users:
+
+   ```bash
+   caps=cap_net_admin,cap_net_raw,cap_sys_nice,cap_syslog
+   sudo sed -i "1i $caps ci" /etc/security/capability.conf
+   sudo install -m 0755 /usr/bin/setpriv /usr/local/sbin/mtl-test-setpriv
+   sudo setcap "$caps=ei" /usr/local/sbin/mtl-test-setpriv
+   sudo install -m 0755 /dev/stdin /usr/local/bin/mtl-test-shell <<'EOF'
+   #!/bin/sh
+   set -a; . /etc/mtl-test.env; set +a
+   export SHELL=/bin/bash
+   raise="/usr/local/sbin/mtl-test-setpriv --ambient-caps +net_admin,+net_raw,+sys_nice,+syslog --"
+   $raise true || raise=
+   exec $raise /bin/bash -l "$@"
+   EOF
+   sudo usermod --shell /usr/local/bin/mtl-test-shell ci
+   ```
+
+6. Only for a CI runner: give the same to the runner service. `<unit>` is in the file `.service`
+   of the runner directory:
+
+   ```bash
+   sudo install -D -m 0644 /dev/stdin "/etc/systemd/system/<unit>.d/mtl-test.conf" <<'EOF'
+   [Service]
+   AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_SYS_NICE CAP_SYSLOG
+   LimitMEMLOCK=infinity
+   EnvironmentFile=/etc/mtl-test.env
+   EOF
+   ```
+
+7. For the timing cases, isolate the CPUs of `MTL_LCORE_ARGUMENT` with `isolcpus=`, `nohz_full=` and
+   `rcu_nocbs=` on the kernel command-line: see [CPU isolation](../performance/isolation.md).
+   Reboot.
+
+8. As the account, make [the SSH login to its own host](#host-image-prerequisites-the-jobs-check-but-cannot-fix)
+   and check the result:
+
+   ```bash
+   ssh 127.0.0.1 'grep CapAmb /proc/self/status; ulimit -l; echo "$MTL_TEST_PORTS"
+     ls -l /sys/bus/pci/devices/0000:38:00.0/driver_override'
+   ```
+
+   It prints `0000000400803000`, `unlimited`, the ports, and a file that the group `vfio` can write.
+
+For the XDP tests, add `CAP_BPF` to each list of capabilities. With two accounts on one host, use a
+group for each account, and give it only the files and the nodes of its own ports.
 
 ## NIC labels
 
@@ -166,9 +304,6 @@ right after `dev_if_init_pacing(0), try rl as drv support TM` in the log, with
 nothing tying it to the driver. `rte_tm_capabilities_get` is no help as a
 pre-check: the iavf implementation reads the same pointer in its first
 instructions.
-
-The host loads the driver at boot, and the owner of the host checks its version. A job
-changes no module and checks no version.
 
 `task cleanup`, the first step of `validate-host` that uses the NIC, stops when the kernel
 had an oops since boot: bit 7 (`D`) of `/proc/sys/kernel/tainted` is set. After an oops, a
@@ -246,7 +381,7 @@ ethtool -S <perf-port-netdev> | grep rx_multicast.nic
 
 2.5 Gbps of link means only the `low_bandwidth` subset fits: ST 2110-22, ST
 2110-20 at up to 1080p29, ST 2110-30 and ST 2110-40. That subset is the `i225`
-leg of the `smoke-tests-bare-metal` matrix, running concurrently with the E8xx
+leg of the `run-smoke-tests` matrix, running concurrently with the E8xx
 legs. The card has no third port to sniff with, so the leg sets `no_capture` and
 carries no EBU compliance verdict, and it is `continue-on-error` while the
 platform is being brought up.
@@ -423,12 +558,7 @@ a limit of 16 for exactly this reason, and now runs the leg without DMA offload
 instead.
 
 A platform that lists no DMA device at all needs its DSA or CBDMA engines
-enabled in the BIOS first. The options of `vfio-pci`, which need a reboot when
-the module is loaded:
-
-```bash
-echo 'options vfio-pci disable_denylist=1 disable_idle_d3=1' | sudo tee /etc/modprobe.d/vfio-pci.conf
-```
+enabled in the BIOS first.
 
 ## Test hosts need hugepages
 
@@ -441,31 +571,7 @@ node, and a global count is split evenly across nodes, so 2048 pages on a
 two-node host leave 2 GiB beside the NIC. `NoCtxTest.init_128_queues` needs about
 2.8 GiB there and fails `mtl_init` with ENOMEM on less.
 
-Hugepages are a host setting. The host reserves them; `gtest.sh` and the pytest
-session only check that free pages exist, and fail when there are none.
-
-## The VFIO group nodes are handed to the test account by the suite
-
-A VF is bound to `vfio-pci` by root, and the `/dev/vfio/<group>` node the kernel
-creates with it is `0600 root:root` unless the host carries the udev rule from
-[`run.md` section 3](../getting_started/run.md#3-give-your-user-access-to-vfio).
-The acceptance suite reaches the DUT over SSH as an unprivileged account, so on a
-host without that rule every case dies in EAL with
-
-```text
-EAL: Cannot open /dev/vfio/468: Permission denied
-PCI_BUS: Requested device 0000:38:01.0 cannot be used
-```
-
-which reads as a binding problem and is a file mode. Three E8xx hosts of the
-fleet lost a whole smoke leg to it in one round while a fourth, which happens to
-carry the rule, passed.
-
-`Nicctl.grant_vfio_access` now hands those nodes to the account the suite
-connects as, in the same session that created the VFs. The udev rule is still
-worth having — it is the general answer for anyone running MTL by hand — but it
-is no longer a prerequisite for a CI host, and it could not be a complete one
-anyway: the node is recreated with root ownership every time the VFs are.
+A job only checks that the host reserves pages, and the pytest session that free pages exist.
 
 ## Host image prerequisites the jobs check but cannot fix
 
@@ -483,7 +589,7 @@ build consumes: the `libelf` and `zlib` that `libdpdk.pc` names in
 DPDK, MTL and the plugins and never builds xdp-tools — held to the full set it
 failed on `cap-ng.h`, a header nothing it compiles includes.
 
-Three prerequisites are easy to miss:
+These prerequisites are easy to miss:
 
 - `libelf-dev`. `.local_install/dpdk`'s `libdpdk.pc` lists `libelf` in
   `Requires.private`, so `pkg-config --exists libdpdk` — and therefore every
@@ -498,7 +604,7 @@ Three prerequisites are easy to miss:
 - `python3-venv`. Debian and Ubuntu keep the venv module out of `python3`, and
   `python3 -m venv` stops on "ensurepip is not available". The job builds the
   acceptance virtualenv with `python3 -m venv` only.
-- **an SSH login to itself.** The framework talks to the DUT over SSH even when
+- An SSH login to itself. The framework talks to the DUT over SSH even when
   the DUT is the runner: `gen_config.py` writes `ip_address: 127.0.0.1` with
   `connection_type: SSHConnection`, and mfd_connect opens a paramiko session
   before the first case. So the test account needs its own public key in its own

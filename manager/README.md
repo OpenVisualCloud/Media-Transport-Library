@@ -69,6 +69,8 @@ The native AF_XDP backend needs no root. These are enough:
 - `CAP_NET_RAW` and an unlimited `memlock` for the application. A kernel before 5.19 also needs `CAP_BPF`.
 - Write access to `/var/run/imtl` for the manager.
 
+[This example](../doc/development/ci_runner_setup.md#example-prepare-a-host) gives an account these permissions.
+
 Without `CAP_SYS_ADMIN`, libxdp cannot manage XDP programs. The manager then attaches its program with a BPF link: no other XDP program can be on the interface, and the kernel removes the program when the manager stops.
 
 ## Run in a Docker container
