@@ -6,7 +6,6 @@ import re
 import time
 
 import pytest
-from mfd_network_adapter import NetworkInterface
 from mtl_engine.dma import DSA_DEVICE_ID, setup_host_dma
 
 logger = logging.getLogger(__name__)
@@ -230,19 +229,6 @@ class Nicctl:
                 "bind_dma %s failed (%s: %s)", nic_pci_id, type(e).__name__, e
             )
             return None
-
-    def prepare_vfs_for_test(self, nic: NetworkInterface) -> list:
-        """Prepare VFs for test."""
-        if hasattr(self.host, "vfs") and self.host.vfs:
-            if hasattr(self.host, "st2110_dev"):
-                return [vf for vf in self.host.vfs if vf != self.host.st2110_dev]
-        else:
-            nic_pci = str(nic.pci_address)
-            self.host.vfs = self.vfio_list(nic_pci)
-            if not self.host.vfs:
-                self.create_vfs(nic_pci)
-                self.host.vfs = self.vfio_list(nic_pci)
-        return self.host.vfs
 
 
 class InterfaceSetup:
