@@ -9,11 +9,11 @@ case "${1:-}" in
 overlay-tests)
 	echo "MTL source: ${MTL_SOURCE}"
 	echo "Test framework: ${TEST_SHA} (${TEST_REF})"
-	# The overlaid CI calls script/mtl_*.sh, and the tests call interfaces of the
-	# same time, such as MTL_FLAG_DMA_AUTO. A ref from before the rename has only
-	# the old names: stop here, not later on a hardware runner.
-	[ -f script/mtl_common.sh ] || {
-		echo "::error::${MTL_SOURCE} is older than the mtl_ script names (PR #1939): rebase it on main" >&2
+	# The CI has no root and gives the CPUs in MTL_LCORE_ARGUMENT. The scripts of an
+	# older ref need root, and its library does not read the variable: stop here, in
+	# the build job, and not on each hardware runner.
+	git grep -q MTL_LCORE_ARGUMENT -- lib || {
+		echo "::error::${MTL_SOURCE} is older than the CI with no root (PR #2067), so this CI cannot test it. Rebase it on main" >&2
 		exit 1
 	}
 	git checkout "$TEST_SHA" -- tests/acceptance/ .github/ Taskfile.yml script/mtl_hash_sources.sh 'script/hash_sources_*.env'
