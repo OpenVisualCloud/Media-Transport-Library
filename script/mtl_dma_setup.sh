@@ -128,10 +128,14 @@ numa_nodes() {
 	done | sort -un
 }
 
-# vfio-pci does not bind Intel DSA while its denylist is on. The kernel reads
-# disable_denylist only when it loads the module (doc/features/dma.md).
+# True when vfio-pci refuses a device of kind $1: Intel DSA is on its denylist. The
+# kernel reads disable_denylist only when it loads the module (doc/features/dma.md).
+denylisted() {
+	[ "$1" = idxd ] && [ "$(cat /sys/module/vfio_pci/parameters/disable_denylist 2>/dev/null)" = N ]
+}
+
 check_denylist() {
-	[ "$1" = idxd ] && [ "$(cat /sys/module/vfio_pci/parameters/disable_denylist 2>/dev/null)" = N ] || return 0
+	denylisted "$1" || return 0
 	log_error "vfio-pci has its denylist on, so it cannot bind Intel DSA. As root, set the option and reboot:"
 	log_error "  echo 'options vfio-pci disable_denylist=1 disable_idle_d3=1' >/etc/modprobe.d/vfio-pci.conf"
 	return 1
@@ -139,7 +143,7 @@ check_denylist() {
 
 # Binds DMA_CHANNELS DMA devices on NUMA node $1 to vfio-pci.
 bind_node() {
-	local numa=$1 bdf driver kind dev bound=()
+	local numa=$1 bdf driver kind dev node bound=()
 	# A host can give each account its own DMA devices.
 	while read -r bdf _ driver kind; do
 		if [ "${driver}" != vfio-pci ]; then
@@ -159,6 +163,13 @@ bind_node() {
 
 	# udev gives /dev/vfio/<group>, which the bind made, to the account.
 	udevadm settle --timeout=10 || true
+	for bdf in "${bound[@]}"; do
+		node=$(vfio_node "${bdf}")
+		if [ -e "${node}" ] && [ ! -w "${node}" ]; then
+			log_error "DMA ${bdf} is on vfio-pci, but $(id -un) cannot open ${node}. Give the account this right (doc/development/ci_runner_setup.md)."
+			return 1
+		fi
+	done
 
 	if [ "${#bound[@]}" -lt "${DMA_CHANNELS}" ]; then
 		log_warning "NUMA node ${numa} has ${#bound[@]} of ${DMA_CHANNELS} DMA devices."
@@ -174,9 +185,11 @@ vfio_node() {
 }
 
 # Returns 0 if this account cannot open DMA device $1: the kernel lets only one
-# process open a VFIO group.
+# process open a VFIO group. An open of a node that is not there would make a file.
 dma_in_use() {
-	! { : <>"$(vfio_node "$1")"; } 2>/dev/null
+	local node
+	node=$(vfio_node "$1")
+	[ -e "${node}" ] && ! { : <>"${node}"; } 2>/dev/null
 }
 
 # Unbinds each DMA device on NUMA node $1 from vfio-pci, except a device in use
@@ -186,10 +199,10 @@ unbind_node() {
 	while read -r bdf _ driver kind; do
 		[ "${driver}" = vfio-pci ] || continue
 		if dma_in_use "${bdf}"; then
-			log_warning "DMA ${bdf} is in use by a process. It stays on vfio-pci."
+			log_warning "DMA ${bdf} is in use, or $(id -un) cannot open it. It stays on vfio-pci."
 			continue
 		fi
-		if [ "${kind}" = idxd ] && [ "$(cat /sys/module/vfio_pci/parameters/disable_denylist 2>/dev/null)" = N ]; then
+		if denylisted "${kind}"; then
 			log_warning "DMA ${bdf} stays on vfio-pci: the denylist of vfio-pci would stop a new bind."
 			continue
 		fi
@@ -200,14 +213,20 @@ unbind_node() {
 # Prints the DMA devices on vfio-pci on the NUMA nodes $@ that this account can
 # use, separated by commas.
 get_devices() {
-	local numa bdf driver list=()
+	local numa bdf driver node list=() refused=()
 	for numa in "$@"; do
 		while read -r bdf _ driver _; do
-			[ "${driver}" != vfio-pci ] || [ ! -w "$(vfio_node "${bdf}")" ] || list+=("${bdf}")
+			[ "${driver}" = vfio-pci ] || continue
+			node=$(vfio_node "${bdf}")
+			if [ -w "${node}" ]; then list+=("${bdf}"); else refused+=("${node}"); fi
 		done < <(node_devices "${numa}")
 	done
+	if [ "${#list[@]}" -eq 0 ] && [ "${#refused[@]}" -gt 0 ]; then
+		log_error "$(id -un) cannot open ${refused[*]}. Give the account this right (doc/development/ci_runner_setup.md), or run this command and the application as root."
+		return 1
+	fi
 	if [ "${#list[@]}" -eq 0 ]; then
-		log_error "No DMA device on vfio-pci on NUMA node $* that $(id -un) can use. Run: ${script_name} bind <port>"
+		log_error "No DMA device is on vfio-pci on NUMA node $*. Run: ${script_name} bind <port>"
 		return 1
 	fi
 	local IFS=,
