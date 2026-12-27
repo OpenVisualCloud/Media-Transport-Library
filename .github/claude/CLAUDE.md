@@ -130,16 +130,17 @@ anywhere:
 ./build_unit/tests/unit/UnitTest --gtest_filter='St40*'   # single test/suite after a build
 ```
 
-**Integration (`tests/integration_tests/`, real VFs, root)** — `KahawaiTest`, one binary
+**Integration (`tests/integration_tests/`, real VFs)** as root or with the permissions of
+`doc/development/ci_runner_setup.md` — `KahawaiTest`, one binary
 that runs shared-context suites and dispatches `NoCtxTest.*` cases into clean per-case
 processes automatically:
 
 ```bash
-sudo ./build/tests/KahawaiTest --p_port 0000:c9:01.0 --r_port 0000:c9:01.1 \
+./build/tests/KahawaiTest --p_port 0000:c9:01.0 --r_port 0000:c9:01.1 \
   --gtest_filter='St20p*'
-sudo ./build/tests/KahawaiTest --port_list=0000:c9:01.0,0000:c9:01.1 \
+./build/tests/KahawaiTest --port_list=0000:c9:01.0,0000:c9:01.1 \
   --gtest_filter='NoCtxTest.init_mode_pacing_*'   # execution mode checks (TSC/RL/PA/RSS)
-sudo -E .github/scripts/gtest.sh e810 vf --pr   # the PR job: VFs on the PFs of MTL_TEST_PORTS, then KahawaiTest --nic=e810
+.github/scripts/gtest.sh e810 vf --pr   # the PR job: VFs on the PFs of MTL_TEST_PORTS, then KahawaiTest --nic=e810
 ```
 
 All compiled cases run by default (the legacy `--level`, `--pacing_way`, `--iova_mode`,
@@ -147,17 +148,17 @@ and `--rss_mode` CLI flags were removed and replaced by self-contained `NoCtxTes
 cases). `KahawaiTest --nic=<card>` runs the cases that the card must pass, each on its
 setup (`tests/integration_tests/harness/cards.hpp`). `--list_plan` shows the plan.
 
-**Acceptance (`tests/acceptance/`, pytest, root, SSH-to-localhost)** — E2E through RxTxApp /
+**Acceptance (`tests/acceptance/`, pytest, SSH-to-localhost, the same permissions)** — E2E through RxTxApp /
 FFmpeg / GStreamer; does not call the C API:
 
 ```bash
 cd tests/acceptance
-sudo -E ./venv/bin/python3 -m pytest \
+./venv/bin/python3 -m pytest \
   --topology_config=configs/topology_config.yaml --test_config=configs/test_config.yaml \
   -m smoke -v
 ```
 
-Always the venv python (`sudo python3` lacks `pytest_mfd_config`), always both config flags.
+Always the venv python (the system python3 lacks `pytest_mfd_config`), always both config flags.
 Host prep: `.github/scripts/acceptance_setup.sh` (interactive, or `--auto`). Most cases need
 `/mnt/media` mounted over NFS. Never edit `conftest.py`, `common/`, or `mtl_engine/` to make a
 test pass — fix the environment or config.

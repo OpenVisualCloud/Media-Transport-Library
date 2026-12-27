@@ -344,7 +344,7 @@ def setup_acceptance_tests_full(
     )
     results.append(
         "## Ready\n"
-        "Run e.g.:\n```\ncd tests/acceptance && sudo -E ./venv/bin/python3 -m pytest "
+        "Run e.g.:\n```\ncd tests/acceptance && ./venv/bin/python3 -m pytest "
         "--topology_config=configs/topology_config.yaml "
         "--test_config=configs/test_config.yaml "
         "tests/single/st20p/test_input_formats.py --tb=short -v\n```"

@@ -43,7 +43,7 @@ and the account does not set, and the job stops. It checks no value. It also mas
 | `MTL_TEST_PORTS` | `0000:38:00.0,0000:38:00.1`: the PCI addresses of the ports of the account. The first two are the two ports of the card under test | each job. `gtest.sh` and `task cleanup` change no other port, and stop when the account cannot write `driver_override` of a port |
 | `MTL_TEST_IP_RANGE` | `192.168.11.0/25`: 128 addresses that no other account uses | the sender, the receiver and each unicast destination |
 | `MTL_TEST_MCAST_RANGE` | `239.1.11.0/25`: 128 multicast groups that no other account uses. Their low 23 bits must also be unique, because the multicast MAC holds only these | each multicast destination |
-| `MTL_LCORE_ARGUMENT` | a list of isolated CPUs on the NUMA node of the ports. The lowest one runs no scheduler. MTL stops with an error when the node of a DPDK port has no free CPU in the list | each job. A pair of hosts needs it on both |
+| `MTL_LCORE_ARGUMENT` | a list of isolated CPUs on the NUMA node of the ports. The lowest one runs no scheduler. Without a free CPU of the list on that node, a session on a DPDK port fails | each job. A pair of hosts needs it on both |
 | `EBU_IP`, `EBU_USER`, `EBU_PASSWORD` | the address, the account and the password of the [analyser](#the-ebu-list-compliance-analyser) | a job that captures |
 | `SHADOW_IP`, `SHADOW_USER` | the address and the account of the other host | a job on a pair of hosts |
 
@@ -55,9 +55,10 @@ workflows of a fork run only after a person approves them: read the diff first.
 
 `task ci:sync-shadow-host` syncs the SUT's `.local_install`, `script/`, `.github/scripts/`,
 `tests/` and `versions.env` to the shadow host, at the same path. There it stops a leftover
-RxTxApp, makes the ports of `MTL_TEST_PORTS` stable, and runs the DMA setup. The `run-performance` action runs it,
-and `custom-pytest.yml` with `enable_shadow_host`. `SHADOW_USER` needs the permissions of
-[the account that runs the tests](#the-account-that-runs-the-tests). The VFs need no kernel module: DPDK's iavf driver is part of the
+RxTxApp, does the port steps of `task cleanup`, and runs the DMA setup. The `run-performance`
+action runs it, and `custom-pytest.yml` with `enable_shadow_host`. `SHADOW_USER` needs the permissions of
+[the account that runs the tests](#the-account-that-runs-the-tests), and its login shell must set
+`MTL_TEST_PORTS` of that host. The VFs need no kernel module: DPDK's iavf driver is part of the
 synced `.local_install`.
 
 Only credentials for genuinely external services remain repository secrets:
@@ -119,7 +120,8 @@ The host must also be ready. A message names what is missing:
 | No MtlManager of root runs: `mtl-manager.service` is off | The acceptance suite refuses to start: it runs its own |
 | The media share is mounted | The job stops |
 | `net.core.rmem_max` is 4194304 or more | The job stops |
-| [Hugepages](#test-hosts-need-hugepages) are reserved | The job stops |
+| [Hugepages](#test-hosts-need-hugepages) are reserved | The job stops in `task ci:check-hugepages` |
+| Only for the XDP tests: the first two ports have an IPv4 address each, in one subnet. MTL takes the address of an AF_XDP port from the kernel | The tests fail |
 | `/dev/shm` has 32 GiB for the media and 8 GiB for a pcap file | The tests stop |
 | logind keeps the files of the account in `/dev/shm` when its last login ends: `RemoveIPC=no`, or `loginctl enable-linger` | The tests lose their media when the SSH connection drops |
 | `vfio-pci` is loaded with `disable_denylist=1 disable_idle_d3=1` | The DMA setup and the PF cases of gtest stop |
@@ -571,7 +573,7 @@ node, and a global count is split evenly across nodes, so 2048 pages on a
 two-node host leave 2 GiB beside the NIC. `NoCtxTest.init_128_queues` needs about
 2.8 GiB there and fails `mtl_init` with ENOMEM on less.
 
-A job only checks that the host reserves pages, and the pytest session that free pages exist.
+A job stops in `task ci:check-hugepages` when the host reserves no pages, and the pytest session stops when none is free. Neither checks the number.
 
 ## Host image prerequisites the jobs check but cannot fix
 

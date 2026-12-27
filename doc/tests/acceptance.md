@@ -161,7 +161,7 @@ Do not extend these modules, and do not add a test that imports `RxTxApp.py`. Us
 | `config/universal_params.py`, `config/mappings.py` | The one vocabulary of the test parameters, and how each application translates it |
 | `rxtxapp_config.py` | The template of the RxTxApp JSON configuration |
 | `RxTxApp.py`, `ffmpeg_app.py`, `GstreamerApp.py` | The [legacy modules](#legacy-modules) |
-| `execute.py` | Process control: `RaisingThread` (a thread that gives its exception to the caller), `AsyncProcess`, `call()`, `calls()`, `run()`, `wait()`, `killproc()`, `kill_stale_processes()`, `read_remote_log()`, and `log_fail()`, `log_info()`, `log_warn()`, `log_result_note()` |
+| `execute.py` | Commands on a host (`run()`, `sh()`), `is_process_running()`, `kill_stale_processes()`, `read_remote_log()`, and `log_fail()`, `log_info()`, `log_warn()`, `log_result_note()` |
 | `const.py` | The log directories (`logs`, `logs/performance`), the `TESTCMD` log level, `FRAMES_CAPTURE`, the NIC family of each device ID, the TxPP families, and the `.local_install` path of each binary and library |
 | `media_files.py` | The media registry: [Media](#media) |
 | `media_creator.py` | Makes media files: video (GStreamer), audio (SoX), text, and an RFC 8331 ancillary file |
@@ -246,6 +246,7 @@ The check proves the operation, not the payload or the compliance. GStreamer st4
 
 - The capture uses `netsniff-ng` on a NIC that stays on its kernel driver. It writes nanosecond pcap files with the hardware RX timestamps, so the packet spacing shows the wire and not the interrupts.
 - The capture holds the packets of 4 frames (`FRAMES_CAPTURE`) by default. `capture_cfg.frames_number` or `capture_cfg.capture_time` changes it.
+- When the capture NIC drops packets, the result note gives the count. Only a capture shorter than 5 s is repeated, one time. The first pcap stays unless the second is complete and has fewer drops.
 - `evaluate()` uploads the pcap file to EBU LIST. It fails the test when the report does not agree with the `CaptureIntent`: the ST 2110-21 schedule (narrow or narrow linear, also wide with the `allow_wide_compliance` marker), the packing mode, the resolution and the frame rate. It does not check the sampling and the bit depth, because EBU LIST reports YCbCr-4:2:2 10-bit for each video stream.
 - A failed upload, a response that cannot be parsed, or a missing pcap file fails the test. The check never passes silently.
 - A test that requests `pcap_capture` needs a verdict. It fails when `ebu_server` is not set. Only `capture_cfg.enable: false` turns the check off for the run. `pcap_capture.skip(reason)` turns it off for one test and records the reason.
@@ -441,7 +442,7 @@ Before the run, the `pytest-setup` action prepares the virtual environment, chec
 - `-x` stops a smoke leg at the first failure. The `i225` leg does not stop, so one failure does not hide the others. The card of the `i225` leg has no port for the capture.
 - Both performance jobs use the `run-performance` action, and the combined nightly report does not show them. Their report is `performance_report.html` in the artifact `perf-test-report-<runner>-<attempt>`. It compares each case with the last run and with the best run of main.
 - A run of main with the default settings goes into the performance history, from either workflow. A count more than 10 % below the second fewest of the last 10 runs of main gives a warning on the run page.
-- The smoke legs check the disk space, the media share and the EBU LIST server before the run. Each leg writes `report.html` and `report.json` at the repository root, uploads them as `smoke-test-report-<nic>`, and adds the result to the job summary.
+- The smoke and nightly legs check the disk space, the media share and the EBU LIST server before the run. A nightly leg of a directory with no capture does not check the server. Each smoke leg writes `report.html` and `report.json` at the repository root, uploads them as `smoke-test-report-<nic>`, and adds the result to the job summary.
 - The nightly `st20p` directory takes about 6 hours on one runner, so it runs as 4 shards (`--shard K/4`). A manual nightly run can set `pytest` (run the pytest legs or not), `pytest_dir` (one directory of `tests/single/`) and `pytest_filter` (a `-k` expression for each directory).
 - Each nightly leg uploads `nightly-test-report-<nic>-<dir>` (with `-<shard>` for a shard) and `system-info-<nic>-<dir>`. `aggregate-python-reports` combines them into `nightly-pytest-combined-report`. `combined-report` writes `combined_nightly_report.html`: [The nightly report](README.md#the-nightly-report).
 - The nightly does not run `backends`, `dma`, `ptp`, `st20` and `virtio_user` of `tests/single/`, or `tests/dual/`. The PR smoke run includes the `smoke` cases of all directories.

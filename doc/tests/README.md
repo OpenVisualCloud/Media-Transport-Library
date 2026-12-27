@@ -42,8 +42,9 @@ The PR workflow is `.github/workflows/cicd-pr-check.yml`. The nightly workflow i
 
 The `branch` input of `nightly.yml`, `custom-pytest.yml` and `performance.yml` selects the version to
 build and test: a branch, a tag or a full 40-character SHA. The workflows and the test scripts stay
-those of the branch that starts the run. The build job refuses a version from before the tests ran with
-no root: rebase it on `main`. Only a run of `main` saves the build caches.
+those of the branch that starts the run. The build job accepts only a version whose library reads
+`MTL_LCORE_ARGUMENT`. An older one needs root: rebase it on `main`. The `baseline` input of `performance.yml`
+can be older. Only a run of `main` saves the build caches.
 
 ## The nightly report
 

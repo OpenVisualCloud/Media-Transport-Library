@@ -64,7 +64,7 @@ export MTL_TEST_PORTS=0000:38:00.0,0000:38:00.1       # the two PFs of the card
 1. It stops (exit 2) before it changes a port when the two ports are not one card, when the account cannot write their `driver_override`, or when KahawaiTest says that they are another card.
 2. For `vf`, it makes 2 new trusted VFs on each PF (`create_tvf`, which first removes the old VFs), and passes the VFs as `A0,B0,A1,B1`.
 3. For `pf`, it removes the VFs of the PFs, binds the PFs to `vfio-pci`, and passes them with `--pf`. It refuses this (exit 3) while `vfio_pci` has `disable_idle_d3=N`: an E830 with both PFs in D3hot loses its PTM time until a reboot.
-4. It prints `Runner: <uname -a>` and `Card <card>: PF <a> and PF <b>, ports <ports>`, and runs `KahawaiTest --nic=<card> --port_list=<ports> "$@"`.
+4. It prints `Runner: <uname -a>`, the CPUs of `MTL_LCORE_ARGUMENT` beside those that the kernel isolates, and `Card <card>: PF <a> and PF <b>, ports <ports>`, and runs `KahawaiTest --nic=<card> --port_list=<ports> "$@"`.
 5. It leaves the PFs and the VFs as they are. `task cleanup` runs before and after each CI job. It stops the test processes, and `stabilize-nics.sh` puts each port of `MTL_TEST_PORTS` on `vfio-pci` back on its kernel driver, removes its VFs, and gives a CORE reset to an ice card with a TX rate limit left, or with a PTM time more than 10 us off. Each job makes the VFs that it needs.
 
 Run it as an account with [the permissions of the tests](ci_runner_setup.md#example-prepare-a-host), or with `sudo -E`. `vfio-pci` must be loaded. Each call of `mtl_nicctl.sh` has a limit of 180 s, because a wedged driver blocks it.
@@ -147,6 +147,7 @@ KahawaiTest refuses each removed mode option with `option --<name> was removed: 
 | `Phase '<label>' did not end in <900 or 2100> s; stopping it` | A shared suite ran past 900 s, or a NoCtx case past 2100 s |
 | `main, --gtest_repeat and GTEST_REPEAT are not supported: run KahawaiTest again` | `--gtest_repeat` or `GTEST_REPEAT` is set. Exit status 2. |
 | `<variable>=<value> is not a <kind> range a.b.c.d/len of 16 addresses or more` | `MTL_TEST_IP_RANGE` or `MTL_TEST_MCAST_RANGE` is not valid. `a.b.c.d` must be the first address of the range. Exit status 2. |
+| `select_cases, no case matches the filter <filter>` | The filter has an error, or the case has another name. Exit status 2. |
 | `Phase '<label>' terminated by signal <n>` | A signal ended the child |
 | `check_card_ports, port <port> is the device <id>, not an <card>` | `--nic` names another card than the ports. Exit status 2. |
 

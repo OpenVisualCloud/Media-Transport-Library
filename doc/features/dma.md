@@ -95,15 +95,18 @@ it has to be given at load time:
 
 ```bash
 sudo modprobe -r vfio-pci
-sudo modprobe vfio-pci disable_denylist=1
+sudo modprobe vfio-pci disable_denylist=1 disable_idle_d3=1
 cat /sys/module/vfio_pci/parameters/disable_denylist   # Y
 ```
+
+The scripts of MTL load the module with these options when it is not loaded. `disable_idle_d3=1` keeps an unused
+port out of D3hot: without it, an E830 with both PFs on `vfio-pci` loses its PTM time.
 
 The reload releases each device on `vfio-pci`, so do it only when no application
 uses one. To keep the option after a reboot:
 
 ```bash
-echo 'options vfio-pci disable_denylist=1' | sudo tee /etc/modprobe.d/vfio-pci.conf
+echo 'options vfio-pci disable_denylist=1 disable_idle_d3=1' | sudo tee /etc/modprobe.d/vfio-pci.conf
 ```
 
 A device that comes up on the kernel's `idxd` driver does not have to be released

@@ -38,7 +38,7 @@ Some failure rows below assume `gdb` is installed (`sudo apt install -y gdb`).
 
 ## Hard rules
 
-- Invoke as `./venv/bin/python3 -m pytest …` from `tests/acceptance/`. Put `sudo -E` before it only when the topology has `username: root`. System python lacks `pytest_mfd_config` etc.
+- Invoke as `./venv/bin/python3 -m pytest …` from `tests/acceptance/`. No `sudo`: the suite gets its rights from the `username` of the topology. System python lacks `pytest_mfd_config` etc.
 - Always pass `--topology_config=configs/topology_config.yaml --test_config=configs/test_config.yaml`.
 - Tests run over **SSH-to-localhost** even on a single host, as the `username` of the topology: an account with [the permissions of the tests](../../doc/development/ci_runner_setup.md#the-account-that-runs-the-tests), or root.
 - `setup --pytest-only` prepares the root login only, and adds a key to `/root/.ssh/authorized_keys`. For a run with no root, follow [these steps](../../doc/development/acceptance_quickstart.md#setup-for-a-run-with-no-root).

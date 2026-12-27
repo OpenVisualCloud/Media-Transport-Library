@@ -199,7 +199,7 @@ The ST 2110-40 GStreamer suites keep their inputs and outputs on `ramdisk.media.
 
 ## Run the tests
 
-Run pytest from `tests/acceptance/` with the interpreter of the virtual environment. When the topology has `username: root`, run it as root too: put `sudo -E` before the command.
+Run pytest from `tests/acceptance/` with the interpreter of the virtual environment. This is the same when the topology has `username: root`: only the commands on the host then run as root.
 The configuration paths, `pytest.ini`, `pytest.log` and `logs/` are relative to that directory. The system interpreter does not have pytest or the `pytest-mfd-config` plugin that registers `--topology_config` and `--test_config`.
 
 ### Select tests
