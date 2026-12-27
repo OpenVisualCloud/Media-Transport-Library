@@ -7,6 +7,7 @@ mtl_engine/perf_compare.py saved, print Markdown and write an HTML page."""
 
 import argparse
 import json
+import sys
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
@@ -152,6 +153,18 @@ def html(cases: list[dict], platforms: dict, run_url: str) -> str:
     return "\n".join([*page, "</div></body></html>"])
 
 
+def warnings(case: dict) -> list[str]:
+    """What is worse in *case*, as annotations of the CI run."""
+    worse = [
+        f"{metric} {diff}"
+        for metric, _, _, diff, _, result in map(cells, case["rows"])
+        if result == "worse"
+    ]
+    if case["compliance_result"] == "worse":
+        worse.append("ST 2110-21 compliance")
+    return [f"::warning title=Build B is worse::{case['title']}: {w}" for w in worse]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("logs", type=Path, help="the log directory of the pytest run")
@@ -166,6 +179,9 @@ def main():
     page = html(cases, _load_per_host_platforms(str(args.logs)), args.run_url)
     Path(args.output).write_text(page)
     print(markdown(cases))
+    # stdout goes to the summary, where the runner finds no annotation.
+    for warning in (w for case in cases for w in warnings(case)):
+        print(warning, file=sys.stderr)
 
 
 if __name__ == "__main__":
