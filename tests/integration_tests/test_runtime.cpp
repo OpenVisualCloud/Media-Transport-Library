@@ -643,6 +643,11 @@ int check_card_ports(const struct st_tests_context* ctx) {
 int select_cases(struct st_tests_context* ctx) {
   std::vector<Decision> plan;
   if (!decide(&plan)) return -EINVAL;
+  if (plan.empty()) {
+    err("%s, no case matches the filter %s\n", __func__,
+        testing::GTEST_FLAG(filter).c_str());
+    return -EINVAL;
+  }
   std::string selected;
   std::map<std::string, int> left_out;
   for (const auto& d : plan) {
