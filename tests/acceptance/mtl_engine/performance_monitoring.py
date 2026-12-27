@@ -5,6 +5,7 @@
 
 import logging
 import re
+import statistics
 
 logger = logging.getLogger(__name__)
 
@@ -491,8 +492,6 @@ def _log_throughput(label, direction, tp_details, dev_rate, num_sessions):
     if dev_rate:
         for key, name in [("tx_rate_history", "TX"), ("rx_rate_history", "RX")]:
             vals = dev_rate.get(key, [])
-            # Log a rate of 0 when there are no samples.  Otherwise
-            # generate_report.py shows the rate of an earlier run.
             avg = sum(vals) / len(vals) if vals else 0.0
             logger.info(f"    DEV {name}: {avg:.2f} Mb/s ({len(vals)} samples)")
     if tp_details:
@@ -534,10 +533,12 @@ def data_cores(log_lines, window, system_sch=None):
     return cores
 
 
-def log_data_cores(cores, window):
-    """Log :func:`data_cores` in the [CPU_CORES] line the HTML report parses: all
-    the schedulers poll at once, and *window* holds the dumps they were read in."""
-    logger.info(
-        f"[CPU_CORES] cores_used={len(cores)} max_simultaneous={len(cores)} "
-        f"samples={len(window)} core_ids={','.join(map(str, sorted(cores.values())))}"
-    )
+def loop_time(log_lines, window, system_sch=None):
+    """The time in ns that the busiest scheduler needed for one pass over its tasklets:
+    its median over the stat dumps of *window*, 0 without one.  The more work a session
+    is, the longer it takes.  *system_sch* as for data_cores()."""
+    loops = {}
+    for m in _collect_in_window(log_lines, r"SCH\((\d+):.*avg loop (\d+) ns", window):
+        if int(m.group(1)) != system_sch:
+            loops.setdefault(m.group(1), []).append(int(m.group(2)))
+    return round(max(map(statistics.median, loops.values()), default=0))

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright(c) 2026 Intel Corporation
 
-"""VF dual-host performance tests — session capacity sweep."""
+"""VF dual-host performance tests: does MTL carry the load of its goal (goals.yaml)?"""
 
 from __future__ import annotations
 
@@ -11,12 +11,15 @@ import math
 import os
 import re
 import signal
+import statistics
 import time
 import traceback
 from fractions import Fraction
 from functools import partial
+from pathlib import Path
 
 import pytest
+import yaml
 from common.nicctl import ensure_vfio_bound, reset_vfio_bindings
 from conftest import get_host_mtl_path, is_host_sut
 from mfd_common_libs.log_levels import TEST_PASS
@@ -40,7 +43,7 @@ from mtl_engine.performance_monitoring import (
     data_cores,
     display_session_results,
     format_cpus,
-    log_data_cores,
+    loop_time,
     monitor_dev_rate,
     monitor_rx_fps,
     monitor_rx_frames_simple,
@@ -74,13 +77,13 @@ MAX_DROP_PCT = 0.10  # Trimmed mean: drop worst 10% of FPS samples per session
 # MTL's stat dump period (MT_STAT_INTERVAL_S_DEFAULT).
 STAT_DUMP_S = 10
 
-# An RX failure the network explains alone (see _run_iteration) says nothing
-# about the SUT: on a shared switch, other runners' traffic fills the SUT's port
-# (doc/development/ci_runner_setup.md).  It is re-run, and a case whose every attempt the
-# network decided fails as such instead of reporting a count.
-NETWORK_LOSS_ATTEMPTS = 3
-NETWORK_LOSS_WAIT = 60  # Seconds between attempts
-NETWORK_LOSS_MARKER = "lost between the hosts"
+GOALS = yaml.safe_load(Path(__file__).with_name("goals.yaml").read_text())
+
+# The most runs of one load.  Not every failure says something about the SUT: on a shared
+# switch, other runners' traffic fills its port (doc/development/ci_runner_setup.md).  Such
+# a run is repeated.
+MAX_RUNS = 3
+NETWORK_LOSS_WAIT = 60  # Seconds before a run that repeats a loss in the network
 
 # What MTL logs when the SUT itself dropped: the NIC (DEV status, printed in
 # any stat period with a non-zero error counter), the frame buffer pool, and the
@@ -110,24 +113,14 @@ CRASH_EXIT_CODES = (134, 137, 139, 244, 251)  # SIGABRT, SIGKILL, SIGSEGV, ENOME
 #
 # Single core: must exceed the whole run's charge, or the library opens a second
 # scheduler and the result is no longer a single-core measurement.  At 60 a
-# redundant sweep split in two above 30 sessions; 99 covers 49 of them, and
-# _single_core_violation() fails the iteration if a split happens anyway.
+# redundant case split in two above 30 sessions; 99 covers 49 of them, and a run
+# that splits anyway fails.
 SCH_SESSION_QUOTA_SINGLE_CORE = 99
 # The highest quota RxTxApp takes (args.c).
 SCH_SESSION_QUOTA_MAX = 99
 # Above this, an RX session without DMA polls a packet lcore besides its scheduler
 # (ST_RX_VIDEO_PKT_LCORE_MBPS, lib/src/st2110/st_header.h).
 RX_PKT_LCORE_MBS = 40_000
-
-# Phase 1 (multi-core) must find the session ceiling of the *NIC*,
-# so it packs thinly enough that no core is the limit -- 12 units, the library's
-# own ST_QUOTA_TX1080P_PER_SCH.  A denser quota let
-# packing density cap the sweep: at quota 18 the +DMA sweep put 36 sessions on
-# 2 schedulers, failed, and settled at 33, while no-DMA spread the same 36 over
-# 3 schedulers at quota 16 and passed.  Phase 2 then searches the fewest cores
-# that still carry that count.  CLI --sch_quota overrides both
-# phases.  A fixed run (--num_sessions) packs as phase 1 does.
-SCH_SESSION_QUOTA_PHASE1_MC = 12
 
 # The companion only has to keep up.
 COMPANION_SCH_QUOTA = 16
@@ -136,28 +129,23 @@ COMPANION_SCH_QUOTA = 16
 # slower build still keeps its rate and shows the time that it needs.
 COMPARE_SESSIONS = 24
 
-# The most sessions a sweep tries, on a link that carries more.
-MAX_SESSIONS = 64
-
 # RxTxApp gives every TX session its own hugepage copy of the source file, and
 # falls back to a plain mmap() of it -- a different memory path -- for whichever
 # sessions no longer fit.  It says so once, via warn(), and runs anyway, so a
-# sweep on a full-length asset silently measures two populations at once.  The
+# run on a full-length asset silently measures two populations at once.  The
 # perf cases therefore use 24-frame prefixes of the assets the rest of the suite
 # uses, named "<asset>_24frames.yuv".
 #
 # 24 is one number for all three resolutions, not a coincidence: at the
 # bandwidth ceiling the session count is inversely proportional to frame size,
-# so worst-case demand is frames * line_rate / (8 * lowest_fps_in_the_sweep) =
+# so worst-case demand is frames * line_rate / (8 * lowest_fps_of_the_cases) =
 # frames * 500 MB at 100 Gbps, independent of resolution.  Against the ~15 GiB a
 # runner has left for sources after MTL's own arena, that leaves every
 # resolution's memory ceiling above its capacity ceiling -- 132 sessions against
-# the 64 MAX_SESSIONS allows at 1080p, 33 against 24 at 2160p, 8 against 6 at
-# 4320p -- which is what makes a *passing* iteration wholly hugepage-backed.
-# Probes above the ceiling can still exhaust the pool, so the fallback is also
-# checked for directly, in _has_hugepage_source_fallback().  Revisit if the line
-# rate rises above 100 Gbps, 25 fps stops being the cheapest case, or hugepages
-# shrink.
+# 36 on a 100 Gbps link at 1080p59 -- which is what makes a *passing* run wholly
+# hugepage-backed.  _has_hugepage_source_fallback() also checks for the fallback
+# directly.  Revisit if the line rate rises above 100 Gbps, 25 fps stops being the
+# cheapest case, or hugepages shrink.
 PERF_SOURCE_FRAMES = 24
 
 CRASH_RECOVERY_WAIT = 30  # Seconds to wait after VF reset for link recovery
@@ -219,7 +207,7 @@ def _check_perf_source_size(tx_host, media_file_path: str, media_config: dict) -
     if staged != PERF_SOURCE_FRAMES * frame_bytes:
         pytest.fail(
             f"{media_file_path} holds {staged / frame_bytes:.1f} frames "
-            f"({staged} B); the sweep needs {PERF_SOURCE_FRAMES} "
+            f"({staged} B); the case needs {PERF_SOURCE_FRAMES} "
             f"({PERF_SOURCE_FRAMES * frame_bytes} B)"
         )
 
@@ -295,68 +283,6 @@ def _quota_for_sessions(per_sch: int, media_config: dict, fps: int, ports: int) 
     return -(-per_sch * charge // _quota_mbs(1920, 1080, 59))
 
 
-def _link_speeds(host, pfs: list[str]) -> list[int]:
-    """The speed in Mb/s of each PF of *pfs*, 0 without a link, once it has a carrier
-    or 20 s on."""
-    out = sh(
-        host,
-        f"for pf in {' '.join(pfs)}; do i=$(ls /sys/bus/pci/devices/$pf/net); "
-        'for n in $(seq 20); do [ "$(cat /sys/class/net/$i/carrier)" = 1 ] && break; '
-        'sleep 1; done; echo "$(cat /sys/class/net/$i/speed)"; done 2>/dev/null',
-        check=False,
-    ).splitlines()
-    return [int(s) if s.isdigit() else 0 for s in out + [""] * (len(pfs) - len(out))]
-
-
-def _stream_bps(width: int, height: int, fps: float) -> float:
-    """The wire rate of a 4:2:2 10-bit stream: 20 bits a pixel, paced over 1125 of 1080
-    lines, in packets of 1320 bytes of pixels that take 1406 on the wire."""
-    return width * height * 20 * fps * 1125 / 1080 * 1406 / 1320
-
-
-def _link_sessions(hosts, redundant: bool, media_config: dict, fps: int) -> int:
-    """The sessions that fill the slowest link of *hosts*, at most MAX_SESSIONS, or
-    MAX_SESSIONS when a link gives no speed."""
-    ports = 2 if redundant else 1
-    mbps = min(
-        speed
-        for host in hosts
-        for speed in _link_speeds(
-            host, [nic.pci_address.lspci for nic in host.network_interfaces[:ports]]
-        )
-    )
-    if not mbps:
-        logger.warning(f"No link speed: the sweep starts at {MAX_SESSIONS} sessions")
-        return MAX_SESSIONS
-    bps = _stream_bps(
-        media_config["width"],
-        media_config["height"],
-        float(Fraction(pformat_to_exact_fps(fps))),
-    )
-    sessions = max(1, int(mbps * 10**6 // bps))
-    if sessions > MAX_SESSIONS:
-        return MAX_SESSIONS
-    # The report reads it: a case that reaches it does not show the limit of MTL.
-    logger.info(f"Link limit: {sessions} sessions fill {mbps / 1000:g} Gb/s")
-    return sessions
-
-
-def _last_result(history: str | None, case: str) -> tuple[int, int]:
-    """The sessions and the cores of the last sweep of *case* in the file *history*, or
-    0 for what it does not hold. The search only starts there, so any count will do."""
-    if not history:
-        return 0, 0
-    try:
-        with open(history) as f:
-            last = json.load(f)["cases"][case]["last"]
-        return max(0, int(last["sessions"])), max(0, int(last.get("cores", 0)))
-    except Exception as e:
-        logger.warning(
-            f"No last result of {case} in {history}: {type(e).__name__}: {e}"
-        )
-        return 0, 0
-
-
 def _is_crash_code(return_code: int) -> bool:
     """Return True if *return_code* means the app died rather than exited.
 
@@ -373,65 +299,6 @@ def _is_crash(detail: str) -> bool:
         "exited early",
     )
     return any(marker in detail for marker in crash_markers)
-
-
-def _single_core_violation(single_core: bool, cores_used: int) -> str | None:
-    """Return a reason if a single-core iteration did not stay on one core.
-
-    The sessions then had more CPU than the mode claims, so the count is not a
-    single-core capacity result.  *cores_used* is 0 when unmeasured, which is a
-    monitoring gap and not a violation.
-    """
-    if single_core and cores_used > 1:
-        return f"single-core run spread over {cores_used} cores"
-
-    return None
-
-
-def _fewest_cores_result(
-    iteration_results: list[dict], num_sessions: int
-) -> dict | None:
-    """Return the passing iteration at *num_sessions* that used the fewest cores.
-
-    Multi-core sweeps run the winning session count more than once -- thinly
-    packed in phase 1, then denser in phase 2 -- so report the cheapest placement
-    that actually passed, not the last one attempted.  None if none did.
-    """
-    candidates = [
-        it
-        for it in iteration_results
-        if it["num_sessions"] == num_sessions and it["passed"] and it["cores_used"]
-    ]
-    if not candidates:
-        return None
-
-    return min(candidates, key=lambda it: it["cores_used"])
-
-
-def _log_iteration_table(
-    iteration_results: list[dict],
-    last_config: dict | None,
-    *,
-    show_quota: bool = False,
-) -> None:
-    """Log the per-iteration result table and (optionally) the RxTxApp config.
-
-    Args:
-        iteration_results: List of dicts with keys num_sessions, passed,
-            cores_used, detail, and optionally quota.
-        last_config: Latest RxTxApp JSON config dict, or None.
-        show_quota: If True, append the quota value to each result line.
-    """
-    for it in iteration_results:
-        ok = "✓" if it["passed"] else "✗"
-        c = f"  cores={it['cores_used']}" if it.get("cores_used") else ""
-        q = f"  q={it['quota']}" if show_quota and it.get("quota") is not None else ""
-        logger.info(f"  {it['num_sessions']:>3} sessions  {ok}{c}{q}  {it['detail']}")
-    if last_config:
-        logger.info("RXTXAPP_CONFIG_BEGIN")
-        for cfg_line in json.dumps(last_config, indent=2).splitlines():
-            logger.info(cfg_line)
-        logger.info("RXTXAPP_CONFIG_END")
 
 
 def _run_iteration(
@@ -454,23 +321,25 @@ def _run_iteration(
     dma_device: str | None,
     dma_label: str,
     test_time: int,
-    sch_session_quota: int | None = None,
+    cores: int = 1,
     sut_app_args: str | None = None,
     multicast: int = 0,
     runner=run,
-) -> tuple[bool, int, str, dict | None, dict]:
+) -> dict:
     """Run one iteration: start companion, run measured app, validate FPS.
 
     Args:
-        sch_session_quota: The scheduler session quota of a multi-core SUT.
+        cores: The most schedulers that the sessions of the SUT may use.
         sut_app_args: Extra RxTxApp arguments for the measured app.
         multicast: If set, both apps send or receive multicast, this many
             sessions to a group (rxtxapp.multicast_groups()).
         runner: Runs the measured app as execute.run() does, by default with it.
 
     Returns:
-        (passed, successful_count, detail_string, config_dict, cores), *cores*
-        being data_cores() of the run, or {} if it did not run.
+        "passed", "detail" and, for a failure, "decided_by": "MTL", or who else decided
+        it, so that the run says nothing about the SUT. A run that got to its end also
+        has "cores_used", "loop_ns" (loop_time()), "mbps" (the rate of a port of the
+        SUT), "command" and "config".
     """
     is_tx = direction == "tx"
     measured_host = tx_host if is_tx else rx_host
@@ -512,7 +381,15 @@ def _run_iteration(
         # Multi-core: dedicate a lcore to CNI/PTP system tasks so sch0
         # data sessions are not starved by admin-thread tasklets.
         sut_extra_kwargs["dedicated_sys_lcore"] = True
-        sut_extra_kwargs["sch_session_quota"] = sch_session_quota
+        sut_extra_kwargs["sch_session_quota"] = min(
+            SCH_SESSION_QUOTA_MAX,
+            _quota_for_sessions(
+                math.ceil(num_sessions / cores),
+                media_config,
+                fps,
+                2 if redundant else 1,
+            ),
+        )
 
     # ── Companion scheduler settings ──
     # The companion just needs to keep up — it is not the measured side.
@@ -522,7 +399,7 @@ def _run_iteration(
     companion_extra_kwargs["dedicated_sys_lcore"] = True
     # Same reason as the measured side: a migrating companion changes its own
     # core count mid-run, so the far end of the link is not the same load in
-    # every iteration of the sweep.
+    # every run.
     companion_extra_kwargs["disable_migrate"] = True
 
     def side_kwargs(side: str) -> dict:
@@ -621,9 +498,14 @@ def _run_iteration(
 
     if not companion_alive:
         log_snippet = read_remote_log(companion_host, companion_log)
-        tail = "\n".join(log_snippet[-20:]) if log_snippet else "(empty)"
+        for line in log_snippet[-20:]:
+            logger.error(f"companion {companion_dir.upper()}: {line}")
         companion_app.stop_process()
-        return False, 0, f"companion {companion_dir} exited early:\n{tail}", None, {}
+        return {
+            "passed": False,
+            "decided_by": "companion",
+            "detail": f"companion {companion_dir} exited early",
+        }
 
     try:
         # ── Build measured app ──
@@ -658,7 +540,11 @@ def _run_iteration(
         except Exception as e:
             logger.error(f"Measured process failed: {e}")
             kill_stale_processes(tx_host, rx_host)
-            return False, 0, f"process timeout: {e}", None, {}
+            return {
+                "passed": False,
+                "decided_by": "MTL",
+                "detail": f"process timeout: {' '.join(str(e).split())}",
+            }
 
         # ── Log the measured app's output ──
         # Unfiltered on purpose: the port drop counters, DEV rate lines and
@@ -675,7 +561,6 @@ def _run_iteration(
         # Not every non-zero exit invalidates the run: the app also exits
         # non-zero on a late teardown error, after a whole good measurement.
         # Keep the data and classify the code below -- a crash is vetoed there.
-        # Discarding it here cost three probes of run 35233378303 their data.
         if result.return_code != 0:
             logger.warning(f"Measured app exited with code {result.return_code}")
 
@@ -743,11 +628,12 @@ def _run_iteration(
                 logger.info(cfg_line)
             logger.info("=" * 70)
         logger.info("=" * 70)
-        cores = data_cores(
-            stdout_lines, fps_details["window"], None if single_core else 0
-        )
-        log_data_cores(cores, fps_details["window"])
-        if success and not cores:
+        system_sch = None if single_core else 0
+        lcores = data_cores(stdout_lines, m_window, system_sch)
+        logger.info(f"Data lcores: {sorted(lcores.values())}")
+        # Packet lcores come on top of the schedulers that the quota limits.
+        schedulers = sum(isinstance(sch, int) for sch in lcores)
+        if success and not lcores:
             logger.warning("No scheduler line in the dumps judged: cores not counted")
 
         display_session_results(
@@ -774,9 +660,8 @@ def _run_iteration(
         # than ST 2110-21 allows (the VRX model, section 6.6.2).  A run with a
         # flagged frame is not a valid result:
         # - a TX run fails;
-        # - an RX run is vetoed: its sender, not the receiver, broke the model, so
-        #   the run says nothing about the receiver.
-        vetoed = False
+        # - an RX run says nothing about the receiver: its sender broke the model.
+        decided_by = "" if success else "MTL"
         frames, late, flagged, worst = tx_vrx(tx_lines, vrx_window)
         if frames or late:
             detail += (
@@ -784,18 +669,18 @@ def _run_iteration(
                 f"{' over 2 ports' if redundant else ''} in {flagged} sessions, up to "
                 f"{worst:.0f} us past the target, {late} started late"
             )
-            success, vetoed = False, not is_tx
+            success, decided_by = False, "MTL" if is_tx else "sender"
+        if success and schedulers > cores:
+            success, decided_by = False, "MTL"
+            detail += f", spread over {schedulers} cores in place of {cores}"
         if _has_hugepage_source_fallback(tx_lines):
             # Part of this iteration's TX read its source through mmap() instead
-            # of hugepages, so the number would average two memory paths.  Veto
-            # rather than fail the case: the pool is shared with MTL's arena, so
-            # a probe above the ceiling can exhaust it while the counts the sweep
-            # will settle on stay clean.
+            # of hugepages, so the number would average two memory paths.
             detail += ", hugepage source fallback"
-            success, vetoed = False, True
+            success, decided_by = False, "host"
         if use_dma and not is_tx and _no_dma_channel(stdout_lines, num_sessions):
             detail += ", no session got a DMA channel"
-            success, vetoed = False, True
+            success, decided_by = False, "host"
         if result.return_code != 0:
             # Keep the code in the detail so _is_crash still schedules a VF FLR
             # before the next iteration.
@@ -803,28 +688,40 @@ def _run_iteration(
             if _is_crash_code(result.return_code):
                 # The dumps stop wherever the process did, so the steady window
                 # closes at the crash and can still read as full rate.  A run
-                # that died is not a capacity result at any session count, and
-                # passing it here would feed the sweep false headroom.
-                success, vetoed = False, True
+                # that died did not carry the load.
+                success, decided_by = False, "MTL"
         # The network alone caused the failure when all of these are true:
         # - every leg lost packets, and the SUT's frames missed some (ST 2022-7
         #   recovers a packet that only one leg lost);
-        # - the companion ramped every session up to the bar (a full link keeps it
-        #   below: that is the sweep's ceiling, not a network fault);
+        # - the companion ramped every session up to the bar;
         # - the SUT logged no drop at its NIC or in its frame buffers;
-        # - nothing above vetoed the run.
-        if (
-            losses
-            and not success
-            and not vetoed
-            and all(lost > 0 for lost in losses)
-            and any(MISSED_PKTS.search(line) for line in stdout_lines)
-            and len(sent) == num_sessions
-            and not any(m in line for line in stdout_lines for m in SUT_DROP_MARKERS)
-        ):
-            detail += f", {sum(losses)} pkts {NETWORK_LOSS_MARKER}"
-        app_config = measured_app.config if hasattr(measured_app, "config") else None
-        return success, count, detail, app_config, cores
+        # - nothing above decided the run.
+        if not is_tx and decided_by == "MTL" and result.return_code == 0:
+            if len(sent) < num_sessions:
+                # A full link also keeps the sender below the bar.
+                detail += f", the sender kept only {len(sent)} sessions at the rate"
+                decided_by = "sender"
+            elif (
+                losses
+                and all(lost > 0 for lost in losses)
+                and any(MISSED_PKTS.search(line) for line in stdout_lines)
+                and not any(
+                    m in line for line in stdout_lines for m in SUT_DROP_MARKERS
+                )
+            ):
+                detail += f", {sum(losses)} pkts lost between the hosts"
+                decided_by = "network"
+        rates = m_dev_rate[f"{direction}_rate_history"]
+        return {
+            "passed": success,
+            "decided_by": decided_by,
+            "detail": detail,
+            "cores_used": len(lcores),
+            "loop_ns": loop_time(stdout_lines, m_window, system_sch),
+            "mbps": round(statistics.mean(rates)) if rates else 0,
+            "command": measured_app.command,
+            "config": measured_app.config,
+        }
 
     finally:
         companion_app.stop_process()
@@ -852,23 +749,23 @@ def _spare_cpus(host, port: str, near: bool = False) -> str | None:
 def _compliance_pass(
     iter_kwargs: dict,
     sessions: int,
-    quota: int | None,
+    cores: int,
     ebu: EbuServer,
     build: str = "",
     prefix: str = "",
 ) -> dict:
     """EBU LIST's ST 2110-21 verdict on each stream that the TX sends at *sessions*:
     "text", one line, and when captures ran also "narrow" and "streams", their counts,
-    "judged", whether LIST judged each stream with no problem, and "links".
+    "judged", whether LIST judged each stream with no problem, "groups", a dict for each
+    capture, and "failed", one for each stream that is not narrow.
 
-    In a TX sweep that TX is the measured app.  In an RX sweep it is the companion
+    In a TX case that TX is the measured app.  In an RX case it is the companion
     that feeds the measured RX, so the verdict is on the streams that the RX got.
-    The pass is a run of its own, after the sweep's result, so that it cannot change
+    The pass is a run of its own, after the result of the case, so that it cannot change
     one.  The streams go multicast, as many to a group as a capture takes.  The PF
     of the TX host's port 1, which sends nothing in a non-redundant run, captures a
-    group at a time while the sessions are steady.  *quota* is that of the result's
-    run.  *build* names the build of a comparison in the captures, and *prefix* goes
-    before the command of the TX.
+    group at a time while the sessions are steady.  *build* names the build of a
+    comparison in the captures, and *prefix* goes before the command of the TX.
     """
     is_tx = iter_kwargs["direction"] == "tx"
     tx_host, rx_host = iter_kwargs["tx_host"], iter_kwargs["rx_host"]
@@ -953,12 +850,12 @@ def _compliance_pass(
         return process
 
     logger.info(f"\n  ── Compliance: {sessions} sessions in {groups} groups ──")
-    passed, detail = False, "it did not start"
+    result = {"passed": False, "detail": "it did not start"}
     try:
-        passed, _, detail, _, _ = _run_iteration(
+        result = _run_iteration(
             **{**iter_kwargs, "test_time": test_time},
             num_sessions=sessions,
-            sch_session_quota=quota,
+            cores=cores,
             multicast=per_group,
             runner=runner,
         )
@@ -975,39 +872,98 @@ def _compliance_pass(
             kill_stale_processes(tx_host, rx_host)
     for stream, verdict in sorted(verdicts.items()):
         logger.info(f"    {stream}: {verdict}")
-    # The captures and the streams that are not narrow, with their pages in LIST's
-    # UI, for the report (generate_report.py).
+    groups, failed = [], []
     for address, link in capture.links.items():
         streams = [s for s in capture.pcaps[address][0] if "why" not in verdicts[s]]
-        narrow = sum(compliant(verdicts[s]) for s in streams)
-        logger.info(f"LIST capture {address}: {narrow}/{len(streams)} narrow {link}")
-        if capture.saved.get(address):
-            logger.info(f"LIST report {address}: saved as {capture.saved[address]}")
-        for s in streams:
-            if not compliant(verdicts[s]) and verdicts[s]["link"]:
-                failed = ", ".join(verdicts[s]["failed"]) or "none"
-                logger.info(
-                    f"LIST stream {s}: {verdicts[s]['class']}, failed {failed} "
-                    f"{verdicts[s]['link']}"
-                )
-    detail = (detail.splitlines() or [""])[0]  # a companion's exit carries its log
+        groups.append(
+            {
+                "group": address,
+                "narrow": sum(compliant(verdicts[s]) for s in streams),
+                "streams": len(streams),
+                "url": link,
+                "saved": os.path.basename(capture.saved.get(address) or ""),
+            }
+        )
+        failed += [
+            {
+                "stream": s,
+                "found": f"{verdicts[s]['class']}, failed "
+                f"{', '.join(verdicts[s]['failed']) or 'none'}",
+                "url": verdicts[s]["link"],
+            }
+            for s in streams
+            if not compliant(verdicts[s]) and verdicts[s]["link"]
+        ]
     if not verdicts:
-        return {"text": f"not judged: no capture ran, the TX run: {detail}"}
+        return {"text": f"not judged: no capture ran, the TX run: {result['detail']}"}
     line = summary(verdicts, capture.problems)
-    if not passed:
-        line += f"; the run failed: {detail}"
+    if not result["passed"]:
+        line += f"; the run failed: {result['detail']}"
     return {
         "text": line,
         "narrow": sum(map(compliant, verdicts.values())),
         "streams": len(verdicts),
-        "judged": passed
+        "judged": result["passed"]
         and not capture.problems
         and not any("why" in v for v in verdicts.values()),
-        "links": list(capture.links.values()),
+        "groups": groups,
+        "failed": failed,
     }
 
 
-def _run_session_sweep(
+def _results_dir() -> Path:
+    """Where the results of this session go: generate_report.py reads them."""
+    return Path(os.environ.get("MTL_LOG_FOLDER", PERF_LOG_FOLDER), "latest")
+
+
+def _host_facts(host) -> str:
+    """What of *host* can change a result, from the file of collect_platform_config."""
+    try:
+        config = json.loads(
+            (_results_dir() / f"{host.name}_platform_config.json").read_text()
+        )
+        software, hardware = config["sw_configuration"], config["hw_configuration"]
+        return (
+            f"{host.name}: {hardware['cpu']}, {hardware['nic']}, "
+            f"kernel {software['kernel']}, microcode {software['microcode']}"
+        )
+    except Exception as e:
+        return f"{host.name}: no platform configuration ({type(e).__name__})"
+
+
+def _missed(result: dict, sut, companion) -> str:
+    """What a person needs to know about a case that did not carry its goal."""
+    sessions, cores, _ = result["goal"]
+    runs = result["runs"]
+    lines = [
+        f"{result['case']} did not carry its goal, {sessions} sessions on {cores} "
+        f"core(s), in {len(runs)} runs:",
+        *(f"  {n}. {run['detail']}" for n, run in enumerate(runs, 1)),
+        f"The goal is of: {GOALS['host']}",
+        f"SUT {_host_facts(sut)}",
+        f"Companion {_host_facts(companion)}",
+    ]
+    if result["settings"]:
+        lines.append(
+            f"This run had other settings than the goal ({result['settings']}), so it "
+            "judges them and not MTL."
+        )
+    elif result["result"] == "not decided":
+        others = {r["decided_by"] for r in runs} - {"MTL"}
+        lines.append(
+            f"This does not blame MTL: the {' and the '.join(sorted(others))} decided "
+            "most of the runs. Repair that, and run the case again."
+        )
+    else:
+        lines.append(
+            "Next: run the last green commit again. If it is red too, the host or the "
+            "network changed. If it is green, MTL has a regression: compare the two "
+            "versions (doc/development/performance_goals.md)."
+        )
+    return "\n".join(lines)
+
+
+def _run_case(
     direction: str,
     redundant: bool,
     single_core: bool,
@@ -1017,41 +973,45 @@ def _run_session_sweep(
     hosts: dict,
     mtl_path: str,
     test_time: int,
-    num_sessions: int | None = None,
-    sch_quota: int | None = None,
+    loads: list[tuple[int, int]] | None = None,
     sut_app_args: str | None = None,
     compliance: EbuServer | None = None,
     comparison: Comparison | None = None,
-    history: str | None = None,
 ) -> None:
-    """Find the most sessions that pass: those that fill the link, or else by a
-    binary search below them.
+    """Carry the goal of the case (goals.yaml): one run, and one more if MTL fails it.
 
-    With *history*, a session history of generate_report.py, the search starts at the
-    last result of the case and looks at the counts next to it first.
+    With *loads* (``--num_sessions``), run each of these (sessions, cores) in place of
+    the goal.  A single-core case takes those with one core.
 
-    If *num_sessions* is set (via ``--num_sessions`` CLI option), run a
-    single iteration with exactly that many sessions and report pass/fail
-    instead of a search.
+    With *compliance*, test_config's ebu_server, a non-redundant case also has EBU
+    LIST judge each stream that its TX sends at the goal, after its result
+    (_compliance_pass).  In an RX case that TX is the companion.
 
-    If *sch_quota* is set (via ``--sch_quota`` CLI option), override the
-    scheduler session quota for every multi-core iteration.  Higher quota =
-    fewer cores (sessions packed into fewer schedulers).  Single-core runs
-    ignore it: they always use SCH_SESSION_QUOTA_SINGLE_CORE, which has to
-    stay high enough that the run cannot spill onto a second scheduler.
-
-    With *compliance*, test_config's ebu_server, a non-redundant sweep also has EBU
-    LIST judge each stream that its TX sends at the maximum, after its result
-    (_compliance_pass).  In an RX sweep that TX is the companion.
-
-    With *comparison*, run its two builds in turn with *num_sessions*, or
-    COMPARE_SESSIONS, in place of the search.
+    With *comparison*, run its two builds in turn with the first of *loads*, or
+    COMPARE_SESSIONS.
     """
     media_config, media_file_path = media_file
     resolution = f"{media_config['height']}p"
+    is_tx = direction == "tx"
+    mode_tag = "REDUNDANT " if redundant else ""
+    core_tag = "SC" if single_core else "MC"
+    dma_tag = " +DMA" if use_dma else ""
+    case = (
+        f"{mode_tag}{direction.upper()} {core_tag}{dma_tag} @ {fps}fps / {resolution}"
+    )
+    if single_core and loads:
+        loads = [load for load in loads if load[1] == 1]
+        if not loads:
+            pytest.skip("--num_sessions gives no load for one core")
+    if not (loads or comparison or case in GOALS["cases"]):
+        pytest.fail(
+            f"{case} has no goal in goals.yaml. Give the loads to run, for example "
+            "--num_sessions '24/1 36/2': 24 sessions on 1 core, then 36 on 2"
+        )
 
     # ── Host assignment ──
     tx_host, rx_host = _get_tx_rx_hosts(hosts, direction)
+    sut, companion = (tx_host, rx_host) if is_tx else (rx_host, tx_host)
 
     for label, host in [("TX", tx_host), ("RX", rx_host)]:
         if not hasattr(host, "vfs") or len(host.vfs) < 1:
@@ -1060,8 +1020,6 @@ def _run_session_sweep(
         for label, host in [("TX", tx_host), ("RX", rx_host)]:
             if not hasattr(host, "vfs_r") or len(host.vfs_r) < 1:
                 pytest.skip(f"Redundant requires VFs on {label} port 1 ({host.name})")
-
-    is_tx = direction == "tx"
 
     if (
         single_core
@@ -1123,70 +1081,29 @@ def _run_session_sweep(
         sut_app_args=sut_app_args,
     )
 
-    # ── Sweep state ──
-    iteration_results: list[dict] = []
-    max_passing = 0
-    last_config = None  # latest RxTxApp JSON config from iterations
-
-    mode_tag = "REDUNDANT " if redundant else ""
-    core_tag = "SC" if single_core else "MC"
-    dma_tag = " +DMA" if use_dma else ""
-    fixed_mode = num_sessions is not None
-    if fixed_mode:
-        sweep_desc = f"FIXED RUN ({num_sessions} sessions)"
-    else:
-        sweep_desc = "SESSION SWEEP"
-    logger.info(
-        f"\n{'═' * 70}\n"
-        f"  {sweep_desc}: {mode_tag}{direction.upper()} "
-        f"{core_tag}{dma_tag} | {fps}fps | {resolution} | "
-        f"test_time={test_time}s\n"
-        f"{'═' * 70}"
-    )
-
-    # ── Pre-sweep: kill leftover processes, FLR all VFs, clean hugepages ──
-    kill_stale_processes(tx_host, rx_host)
-    time.sleep(2)
-
     # What a reset takes. vfio-pci resets a DMA device itself when RxTxApp opens it.
     tx_vfs = [tx_vf] + ([tx_vf_r] if tx_vf_r else [])
     rx_vfs = [rx_vf] + ([rx_vf_r] if rx_vf_r else [])
 
-    logger.info("Pre-sweep cleanup: FLR + rebind all VFs, clean hugepages")
+    logger.info(f"\n{'═' * 70}\n  {case} | test_time={test_time}s\n{'═' * 70}")
+
+    # ── Kill leftover processes, FLR all VFs, clean hugepages ──
+    kill_stale_processes(tx_host, rx_host)
+    time.sleep(2)
+    logger.info("Cleanup before the case: FLR + rebind all VFs, clean hugepages")
     reset_vfio_bindings(tx_host, tx_host.name, tx_vfs)
     reset_vfio_bindings(rx_host, rx_host.name, rx_vfs)
     time.sleep(5)
 
-    def _is_infra_failure(detail: str) -> bool:
-        """Return True if the failure is infrastructure-related (not capacity).
+    last_detail = ""  # of the last run, for the clean-up before the next one
 
-        Infrastructure failures affect ALL session counts, so continuing
-        the search would be pointless.
-        """
-        infra_markers = ("open fail", "process timeout")
-        return any(m in detail for m in infra_markers)
-
-    def _measured_nothing(detail: str) -> bool:
-        """Return True if a run says nothing about the cores it had.
-
-        That is a run that never ran (infrastructure, an exception), one that died,
-        one whose source fell back to mmap(), and an RX run whose sender broke VRX.
-        """
-        return (
-            _is_infra_failure(detail)
-            or detail.startswith("exception:")
-            or _is_crash(detail)
-            or "hugepage source fallback" in detail
-            or "sender VRX may break" in detail
-        )
-
-    def _recover(prev: dict) -> None:
-        """Clean up after the run *prev*, so that the next run starts clean."""
+    def _recover() -> None:
+        """Clean up after the last run, so that the next run starts clean."""
         # Always kill leftover processes first
         kill_stale_processes(tx_host, rx_host)
         time.sleep(2)
 
-        if _is_crash(prev["detail"]):
+        if _is_crash(last_detail):
             # Full unbind/FLR/rebind after a DPDK crash + hugepage cleanup
             logger.info("  VFIO cleanup (previous iteration crashed)…")
             reset_vfio_bindings(tx_host, tx_host.name, tx_vfs)
@@ -1214,119 +1131,53 @@ def _run_session_sweep(
             else:
                 time.sleep(3)
 
-    def _run_one(
-        n: int,
-        phase: str,
-        quota_override: int | None = None,
-    ) -> bool:
-        """Run one sweep iteration.  Returns True if passed."""
-        nonlocal max_passing
-
-        quota_info = f"  quota={quota_override}" if quota_override is not None else ""
-        logger.info(f"\n{'━' * 70}")
+    def _run_one(sessions: int, cores: int, label: str) -> dict:
+        """One run of a load, as the "runs" of a result hold it."""
+        nonlocal last_detail
         logger.info(
-            f"  [{phase}] {n} session(s){quota_info}  " f"(max_passing={max_passing})"
+            f"\n{'━' * 70}\n  [{label}] {sessions} session(s) on {cores} core(s)\n"
+            f"{'━' * 70}"
         )
-        logger.info(f"{'━' * 70}")
-
-        # ── Inter-iteration cleanup ──
-        if iteration_results:
-            _recover(iteration_results[-1])
-        else:
-            # First iteration — small grace period
-            time.sleep(2)
-
-        # ── Execute ──
-        passed, count, detail = False, 0, "unknown error"
-        iter_config, cores = None, {}
+        _recover()
+        run = {"sessions": sessions, "cores": cores}
         try:
-            passed, count, detail, iter_config, cores = _run_iteration(
-                num_sessions=n,
-                sch_session_quota=quota_override,
-                **iter_kwargs,
-            )
+            run |= _run_iteration(num_sessions=sessions, cores=cores, **iter_kwargs)
         except Exception as e:
-            logger.error(f"  Iteration {n} raised: {type(e).__name__}: {e}")
             logger.error(traceback.format_exc())
-            detail = f"exception: {type(e).__name__}: {e}"
+            why = " ".join(f"exception: {type(e).__name__}: {e}".split())
+            run |= {"passed": False, "decided_by": "host", "detail": why}
         finally:
             kill_stale_processes(tx_host, rx_host)
-
-        # Keep the latest RxTxApp config for the sweep summary
-        if iter_config is not None:
-            nonlocal last_config
-            last_config = iter_config
-
-        # The lcores the run used, and of those its schedulers: phase 2 sets how
-        # many schedulers a run gets, and packet lcores come on top.
-        cores_used = len(cores)
-        schedulers = sum(isinstance(sch, int) for sch in cores)
-        violation = _single_core_violation(single_core, cores_used)
-        if passed and violation:
-            passed = False
-            detail = f"{detail}; {violation}"
-
-        iteration_results.append(
-            {
-                "num_sessions": n,
-                "passed": passed,
-                "successful_count": count,
-                "detail": detail,
-                "cores_used": cores_used,
-                "schedulers": schedulers,
-                "quota": quota_override,
-            }
+        last_detail = run["detail"]
+        logger.info(
+            f"  {'✓' if run['passed'] else '✗'} {sessions} sessions "
+            f"{'PASSED' if run['passed'] else 'FAILED'}  ({run['detail']})"
         )
+        return run
 
-        cores_str = f"  cores={cores_used}" if cores_used else ""
-        if passed:
-            max_passing = max(max_passing, n)
-            logger.info(f"  ✓ {n} sessions PASSED{cores_str}  ({detail})")
-        else:
-            logger.info(f"  ✗ {n} sessions FAILED{cores_str}  ({detail})")
-
-        return passed
-
-    def _last_detail() -> str:
-        """Return the detail string from the most recent iteration."""
-        return iteration_results[-1]["detail"] if iteration_results else ""
-
-    def _run_with_network_retry(
-        n: int,
-        phase: str,
-        quota_override: int | None = None,
-    ) -> bool | None:
-        """Run *n* sessions, re-running a failure the network alone explains.
-
-        Returns whether they passed, or None if the network decided every attempt.
-        """
-        for attempt in range(1, NETWORK_LOSS_ATTEMPTS + 1):
-            if _run_one(n, phase, quota_override):
-                return True
-            if NETWORK_LOSS_MARKER not in _last_detail():
-                return False
-            if attempt < NETWORK_LOSS_ATTEMPTS:
-                logger.warning(
-                    f"  {n} sessions lost packets between the hosts, not at the "
-                    f"SUT's NIC or frame buffers; attempt {attempt + 1}/"
-                    f"{NETWORK_LOSS_ATTEMPTS} in {NETWORK_LOSS_WAIT}s"
+    def _carry(
+        sessions: int, cores: int, label: str, tries: int = 1, runs: list | None = None
+    ) -> dict:
+        """Run a load until it passes or MTL fails it *tries* times, at most MAX_RUNS
+        times. Adds each run to *runs*, saves them, and returns the last one."""
+        blamed = 0
+        for n in range(1, MAX_RUNS + 1):
+            run = _run_one(sessions, cores, f"{label}, RUN {n}")
+            if runs is not None:
+                result.update(
+                    {k: run.pop(k) for k in ("command", "config") if k in run}
                 )
+                runs.append(run)
+                save()
+            blamed += run["decided_by"] == "MTL"
+            if run["passed"] or blamed == tries or n == MAX_RUNS:
+                break
+            if run["decided_by"] == "network":
                 time.sleep(NETWORK_LOSS_WAIT)
-
-        return None
-
-    network_failure = (
-        f"every one of {NETWORK_LOSS_ATTEMPTS} attempts lost packets between "
-        f"the hosts, not at the SUT's NIC or frame buffers"
-    )
-
-    phase1_quota = sch_quota
-    if phase1_quota is None and not single_core:
-        phase1_quota = SCH_SESSION_QUOTA_PHASE1_MC
+        return run
 
     if comparison:
-        sessions = num_sessions or COMPARE_SESSIONS
-        sut = tx_host if is_tx else rx_host
+        sessions, cores = loads[0] if loads else (COMPARE_SESSIONS, 1)
         # MTL before 26.09 does not read MTL_LCORE_ARGUMENT, so give the CPUs to both.
         if lcores := sh(sut, "echo $MTL_LCORE_ARGUMENT").strip():
             sut_app_args = f"--lcores {lcores} {sut_app_args or ''}".strip()
@@ -1336,14 +1187,18 @@ def _run_session_sweep(
         if not app_cpus:
             pytest.fail(f"{sut.name}: no CPU for the threads of the application")
 
+        def run_once(phase: str) -> bool | None:
+            run = _carry(sessions, cores, phase)
+            return run["passed"] if run["decided_by"] in ("", "MTL") else None
+
         def judge(build: str) -> dict:
             if not compliance:
                 return {"text": "not judged: test_config has no ebu_server"}
-            _recover(iteration_results[-1])
+            _recover()
             return _compliance_pass(
                 plain_kwargs,
                 sessions,
-                phase1_quota,
+                cores,
                 compliance,
                 build,
                 comparison.prefix,
@@ -1366,7 +1221,7 @@ def _run_session_sweep(
                 "test_time": test_time,
                 "app_cpus": app_cpus,
             },
-            lambda phase: _run_with_network_retry(sessions, phase, phase1_quota),
+            run_once,
             # In an RX case the companion sends, and its build does not change.
             judge if is_tx and not redundant and compliance is not None else None,
         )
@@ -1374,198 +1229,65 @@ def _run_session_sweep(
             pytest.fail(f"No comparison: {problem}")
         return
 
-    if fixed_mode:
-        passed = _run_with_network_retry(
-            num_sessions, phase="FIXED", quota_override=phase1_quota
-        )
+    settings = [] if test_time == GOALS["test_time"] else [f"test_time={test_time}"]
+    result = {
+        "case": case,
+        "goal": None if loads else GOALS["cases"][case],
+        "result": "not finished",
+        "settings": " ".join(settings + ([sut_app_args] if sut_app_args else [])),
+        "sut": {"name": sut.name, "vfs": tx_vfs if is_tx else rx_vfs},
+        "companion": {"name": companion.name, "vfs": rx_vfs if is_tx else tx_vfs},
+        "dma": dma_device or "",
+        "runs": [],
+        "compliance": None,
+    }
+    runs = result["runs"]
 
-        logger.info(
-            f"\n{'═' * 70}\n"
-            f"  FIXED RUN RESULT: {mode_tag}{direction.upper()} "
-            f"{'SC' if single_core else 'MC'}{dma_label}\n"
-            f"  FPS: {fps}  |  Resolution: {resolution}  |  "
-            f"Sessions: {num_sessions}  |  "
-            f"{'PASSED' if passed else 'FAILED'}\n"
-            f"{'═' * 70}"
-        )
-        _log_iteration_table(iteration_results, last_config)
-        logger.info(f"{'═' * 70}\n")
+    def save() -> None:
+        """Save *result*, also when the case is not finished: a job can be cancelled."""
+        name = re.sub(r"[^a-z0-9]+", "-", case.lower())
+        folder = _results_dir() / "results"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{name}.json").write_text(json.dumps(result, indent=1))
 
-        if not passed:
-            pytest.fail(
-                f"Fixed run FAILED: {num_sessions} sessions for "
-                f"{mode_tag}{direction.upper()} "
-                f"{'SC' if single_core else 'MC'}{dma_label} "
-                f"@ {fps}fps / {resolution}"
-                + (f": {network_failure}" if passed is None else "")
-            )
+    save()
+    if loads:
+        failed = [
+            f"{sessions}/{cores}"
+            for sessions, cores in loads
+            if not _carry(sessions, cores, "BY HAND", runs=runs)["passed"]
+        ]
+        result["result"] = "by hand"
+        save()
+        if failed:
+            pytest.fail(f"{case} did not carry these loads: {' '.join(failed)}")
+        return
 
-        logger.log(
-            TEST_PASS,
-            f"Fixed run: {num_sessions} sessions for "
-            f"{mode_tag}{direction.upper()} "
-            f"{'SC' if single_core else 'MC'}{dma_label} "
-            f"@ {fps}fps / {resolution}",
-        )
+    sessions, cores, _ = result["goal"]
+    last = _carry(sessions, cores, "GOAL", tries=2, runs=runs)
+    if last["passed"]:
+        result["result"] = "carried"
+    elif sum(run["decided_by"] == "MTL" for run in runs) == 2:
+        result["result"] = "missed"
     else:
-        # ── Phase 1: the last result and the counts next to it, or a full link, then
-        # a binary search between a count that passed and one that failed ──
-        undecided = None  # The count whose every attempt the network decided
-        infra = False
-        lo, hi = 1, _link_sessions(hosts.values(), redundant, media_config, fps)
-        last_sessions, last_cores = _last_result(
-            history,
-            f"{mode_tag}{direction.upper()} {core_tag}{dma_tag} @ {fps}fps / {resolution}",
-        )
-        if last_sessions:
-            logger.info(f"The search starts at the last result: {last_sessions}")
-        link = hi
-        # Without a last result, a full link: most cases carry it.
-        mid, step = min(last_sessions or link, link), 1
-        while lo <= hi:
-            passed = _run_with_network_retry(
-                mid, phase="BSEARCH", quota_override=phase1_quota
-            )
-            if passed is None:
-                undecided = mid
-                logger.error(f"  ⚠ {mid} sessions: {network_failure} — aborting sweep")
-                break
-            if passed:
-                lo = mid + 1
-            else:
-                if _is_infra_failure(_last_detail()):
-                    logger.error("  ⚠ Infrastructure failure detected — aborting sweep")
-                    infra = True
-                    break
-                hi = mid - 1
-            if last_sessions and (lo == 1 or hi == link):
-                # All passed, or all failed. The steps grow, for a large change.
-                mid = min(mid + step, hi) if passed else max(mid - step, lo)
-                step *= 2
-            else:
-                mid = (lo + hi) // 2
+        result["result"] = "not decided"
+    save()
+    if not last["passed"]:
+        pytest.fail(_missed(result, sut, companion))
+    logger.log(TEST_PASS, f"{case}: {sessions} sessions on {cores} core(s)")
 
-        # ── Phase 2 (MC only): the fewest cores that carry max_passing ──
-        # Phase 1 spread the sessions so that no core was the limit; pack the same
-        # sessions onto fewer schedulers, and keep the fewest that still pass.
-        if (
-            max_passing > 0
-            and not single_core
-            and undecided is None
-            and not infra
-            and sch_quota is None
-        ):
-            spread = _fewest_cores_result(iteration_results, max_passing)
-            lo, hi = 1, (spread["schedulers"] if spread else 1) - 1
-            while lo <= hi:
-                cores = min(last_cores, hi) or (lo + hi) // 2
-                last_cores = 0
-                quota = _quota_for_sessions(
-                    math.ceil(max_passing / cores),
-                    media_config,
-                    fps,
-                    2 if redundant else 1,
-                )
-                if quota > SCH_SESSION_QUOTA_MAX:
-                    lo = cores + 1
-                    continue
-                logger.info(
-                    f"\n  ── Phase 2: {max_passing} sessions on at most {cores} "
-                    f"scheduler{'s' if cores > 1 else ''} (quota={quota}) ──"
-                )
-                passed = _run_with_network_retry(
-                    max_passing, phase="CORES", quota_override=quota
-                )
-                if passed is False and _measured_nothing(_last_detail()):
-                    logger.warning(
-                        f"  ⚠ {max_passing} sessions at quota {quota} not measured "
-                        "— once more"
-                    )
-                    passed = _run_with_network_retry(
-                        max_passing, phase="CORES", quota_override=quota
-                    )
-                if passed is None or (
-                    passed is False and _measured_nothing(_last_detail())
-                ):
-                    why = (_last_detail().splitlines() or [""])[0]
-                    logger.warning(
-                        f"  ⚠ {max_passing} sessions at quota {quota} not measured "
-                        f"({why}) — the cores are those of the runs that passed"
-                    )
-                    break
-                if passed:
-                    hi = min(cores, iteration_results[-1]["schedulers"] or cores) - 1
-                else:
-                    lo = cores + 1
-
-        # ── Compute best (minimum) cores from sweep ──
-        best_cores = 0
-        best_quota_val = phase1_quota
-        best = _fewest_cores_result(iteration_results, max_passing)
-        if best:
-            best_cores = best["cores_used"]
-            best_quota_val = best["quota"]
-
-        # ── Summary ──
-        cores_line = ""
-        if best_cores:
-            cores_line = f"  CORES: {best_cores} (quota={best_quota_val})\n"
-
-        logger.info(
-            f"\n{'═' * 70}\n"
-            f"  SWEEP SUMMARY: {mode_tag}{direction.upper()} "
-            f"{'SC' if single_core else 'MC'}{dma_label}\n"
-            f"  FPS: {fps}  |  Resolution: {resolution}  |  "
-            f"MAX PASSING: {max_passing}\n"
-            f"{cores_line}"
-            f"{'═' * 70}"
-        )
-        _log_iteration_table(iteration_results, last_config, show_quota=True)
-        logger.info(f"{'═' * 70}\n")
-
-        if undecided is not None:
-            pytest.fail(
-                f"Sweep FAILED at {undecided} sessions for "
-                f"{mode_tag}{direction.upper()} "
-                f"{'SC' if single_core else 'MC'}{dma_label} "
-                f"@ {fps}fps / {resolution}: {network_failure}"
-            )
-
-        if max_passing == 0:
-            pytest.fail(
-                f"Sweep FAILED: no sessions passed for "
-                f"{mode_tag}{direction.upper()} "
-                f"{'SC' if single_core else 'MC'}{dma_label} "
-                f"@ {fps}fps / {resolution}"
-            )
-
-        logger.log(
-            TEST_PASS,
-            f"Sweep: max {max_passing} sessions"
-            f"{f' on {best_cores} cores' if best_cores else ''} for "
-            f"{mode_tag}{direction.upper()} "
-            f"{'SC' if single_core else 'MC'}{dma_label} "
-            f"@ {fps}fps / {resolution}",
-        )
-
-        # Logged after the result line, so that a pass that fails or is cancelled
-        # cannot lose the result.
-        if compliance is not None and not redundant:
-            verdict = "not judged: test_config has no ebu_server"
-            if compliance:
-                try:
-                    _recover(iteration_results[-1])
-                    verdict = _compliance_pass(
-                        iter_kwargs, max_passing, best_quota_val, compliance
-                    )["text"]
-                except Exception as e:
-                    verdict = f"not judged: {type(e).__name__}: {e}"
-            # Clean: every stream judged and narrow, and no problem after a ";".
-            clean = re.fullmatch(r"(\d+)/\1 streams narrow[^;]*", verdict)
-            logger.log(
-                logging.INFO if clean else logging.WARNING,
-                f"Compliance (EBU LIST, ST 2110-21) of {max_passing} sessions: {verdict}",
-            )
+    # After the result, so that a pass that fails or is cancelled cannot lose it.
+    if compliance is not None and not redundant:
+        verdict = {"text": "not judged: test_config has no ebu_server"}
+        if compliance:
+            try:
+                _recover()
+                verdict = _compliance_pass(iter_kwargs, sessions, cores, compliance)
+            except Exception as e:
+                verdict = {"text": f"not judged: {type(e).__name__}: {e}"}
+        result["compliance"] = verdict
+        save()
+        logger.info(f"Compliance (EBU LIST, ST 2110-21): {verdict['text']}")
 
 
 # ── Common parametrize decorators (shared across all 4 test functions) ──
@@ -1608,7 +1330,7 @@ _dma_or_not = pytest.mark.parametrize("use_dma", [False, True], ids=["no_dma", "
 
 
 @pytest.fixture
-def sweep(
+def run_case(
     request,
     hosts,
     mtl_path,
@@ -1621,13 +1343,12 @@ def sweep(
     test_config,
     prepare_ramdisk,
     num_sessions,
-    sch_quota,
     sut_app_args,
     perf_compliance,
 ):
-    """_run_session_sweep() of the case and the options of this run."""
+    """_run_case() of the case and the options of this run."""
     return partial(
-        _run_session_sweep,
+        _run_case,
         single_core=single_core,
         fps=fps,
         media_file=media_file,
@@ -1635,40 +1356,38 @@ def sweep(
         hosts=hosts,
         mtl_path=mtl_path,
         test_time=test_time,
-        num_sessions=num_sessions,
-        sch_quota=sch_quota,
+        loads=num_sessions,
         sut_app_args=sut_app_args,
         compliance=(
             EbuServer.of(test_config.get("ebu_server")) if perf_compliance else None
         ),
         comparison=Comparison.of(request.config),
-        history=request.config.getoption("--perf_history"),
     )
 
 
 @_no_dma
 @_apply_perf_marks
-def test_tx(sweep) -> None:
-    """The most TX sessions that the SUT carries."""
-    sweep("tx", redundant=False)
+def test_tx(run_case) -> None:
+    """The SUT carries the TX sessions of its goal."""
+    run_case("tx", redundant=False)
 
 
 @_dma_or_not
 @_apply_perf_marks
-def test_rx(sweep) -> None:
-    """The most RX sessions that the SUT carries."""
-    sweep("rx", redundant=False)
+def test_rx(run_case) -> None:
+    """The SUT carries the RX sessions of its goal."""
+    run_case("rx", redundant=False)
 
 
 @_no_dma
 @_apply_perf_marks
-def test_tx_redundant(sweep) -> None:
-    """The most ST 2022-7 TX sessions that the SUT carries."""
-    sweep("tx", redundant=True)
+def test_tx_redundant(run_case) -> None:
+    """The SUT carries the ST 2022-7 TX sessions of its goal."""
+    run_case("tx", redundant=True)
 
 
 @_dma_or_not
 @_apply_perf_marks
-def test_rx_redundant(sweep) -> None:
-    """The most ST 2022-7 RX sessions that the SUT carries."""
-    sweep("rx", redundant=True)
+def test_rx_redundant(run_case) -> None:
+    """The SUT carries the ST 2022-7 RX sessions of its goal."""
+    run_case("rx", redundant=True)

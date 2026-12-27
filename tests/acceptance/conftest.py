@@ -16,7 +16,7 @@ import pytest
 from common.collect_platform_info import collect_platform_info
 from common.host_setup import check_hugepages, ensure_pf_up
 from common.mtl_manager.mtlManager import MtlManager
-from common.nicctl import InterfaceSetup, Nicctl, vf_pool_line
+from common.nicctl import InterfaceSetup, Nicctl
 from create_pcap_file.netsniff import (
     DROP_AFTER_TAP_PREF,
     NetsniffRecorder,
@@ -691,7 +691,7 @@ def nic_port_list(hosts: dict, mtl_path, test_config, host_dma_devices) -> None:
         # Store VFs on the host object for later use
         host.vfs = vfs
         pf = host.network_interfaces[0].pci_address.lspci
-        logger.info(vf_pool_line(host.name, "primary", pf, vfs))
+        logger.info(f"Host {host.name}: VFs of PF {pf}: {vfs}")
         ensure_pf_up(host, pf)
 
         # Redundant port (interface_index 1) - optional, for redundant mode.
@@ -722,7 +722,7 @@ def nic_port_list(hosts: dict, mtl_path, test_config, host_dma_devices) -> None:
             if host.vfs_r:
                 pf = host.network_interfaces[1].pci_address.lspci
                 ensure_pf_up(host, pf)
-                logger.info(vf_pool_line(host.name, "redundant", pf, host.vfs_r))
+                logger.info(f"Host {host.name}: VFs of PF {pf}: {host.vfs_r}")
 
 
 @pytest.fixture(scope="function")
@@ -758,21 +758,15 @@ def test_time(test_config: dict) -> int:
 
 
 @pytest.fixture(scope="session")
-def num_sessions(request) -> int | None:
-    """Return the --num_sessions value (fixed session count) or None for a sweep."""
+def num_sessions(request) -> list[tuple[int, int]] | None:
+    """Return the (sessions, cores) loads of --num_sessions, or None for the goals."""
     return request.config.getoption("--num_sessions", default=None)
 
 
 @pytest.fixture(scope="session")
-def sch_quota(request) -> int | None:
-    """Return the --sch_quota value (scheduler session quota override) or None."""
-    return request.config.getoption("--sch_quota", default=None)
-
-
-@pytest.fixture(scope="session")
 def perf_compliance(request) -> bool:
-    """Return whether --perf_compliance asks a non-redundant sweep for EBU LIST's
-    verdict."""
+    """Return whether --perf_compliance asks a non-redundant performance case for EBU
+    LIST's verdict."""
     return request.config.getoption("--perf_compliance")
 
 
@@ -1015,6 +1009,14 @@ def _shard(value):
     return index, total
 
 
+def _loads(value):
+    """Parse "24 36/2" into the loads [(24 sessions, 1 core), (36 sessions, 2 cores)]."""
+    loads = [tuple(map(int, f"{load}/1".split("/")[:2])) for load in value.split()]
+    if not loads or min(map(min, loads)) < 1:
+        raise ValueError(value)
+    return loads
+
+
 def pytest_addoption(parser):
     parser.addoption(
         "--compare_builds",
@@ -1029,30 +1031,16 @@ def pytest_addoption(parser):
     )
     parser.addoption(
         "--num_sessions",
-        type=int,
-        default=None,
-        help="Run a single iteration with exactly this many sessions "
-        "(no sweep). Example: --num_sessions 24",
-    )
-    parser.addoption(
-        "--sch_quota",
-        type=int,
-        default=None,
-        help="Override the scheduler session quota (sessions per scheduler). "
-        "Lower quota = more cores; higher quota = fewer cores. "
-        "Use 60 for minimal cores. Example: --sch_quota 60",
-    )
-    parser.addoption(
-        "--perf_history",
-        help="A session history of common/generate_report.py: each performance sweep "
-        "starts at the last result of its case",
+        type=_loads,
+        help="Run each of these loads, sessions/cores, in a performance case, in place "
+        "of its goal. Without cores: 1. Example: --num_sessions '28 28 36/2'",
     )
     parser.addoption(
         "--perf_compliance",
         action="store_true",
-        help="After a non-redundant performance sweep, have EBU LIST "
-        "(test_config's ebu_server) judge the ST 2110-21 compliance of each stream "
-        "that its TX sends at the maximum; in an RX sweep, that TX is the companion.",
+        help="After a non-redundant performance case that carried its goal, have EBU "
+        "LIST (test_config's ebu_server) judge the ST 2110-21 compliance of each stream "
+        "that its TX sends; in an RX case, that TX is the companion.",
     )
     parser.addoption(
         "--sut_app_args",
@@ -1060,7 +1048,7 @@ def pytest_addoption(parser):
         # Quoted per token: the arguments reach a remote shell.
         type=lambda args: shlex.join(shlex.split(args)),
         help="Extra RxTxApp arguments for the measured app of a performance "
-        "sweep. Example: --sut_app_args='--nb_rx_desc 1024 --rx_pool_data_size 1300'",
+        "case. Example: --sut_app_args='--nb_rx_desc 1024 --rx_pool_data_size 1300'",
     )
     parser.addoption(
         "--shard",

@@ -27,9 +27,6 @@ performance)
 		args+=("--compare_builds=$COMPARE_BUILDS" "--compare_names=${COMPARE_NAMES:?}")
 	[[ -n ${PYTEST_MARKER:-} ]] && args+=(-m "$PYTEST_MARKER")
 	[[ -n ${NUM_SESSIONS:-} ]] && args+=(--num_sessions "$NUM_SESSIONS")
-	[[ ! -f perf-history/perf_history_main.json ]] ||
-		args+=(--perf_history perf-history/perf_history_main.json)
-	[[ -n ${SCH_QUOTA:-} ]] && args+=(--sch_quota "$SCH_QUOTA")
 	# Joined with '=': the value starts with '--', which pytest would otherwise
 	# read as an option of its own.
 	[[ -n ${SUT_APP_ARGS:-} ]] && args+=("--sut_app_args=$SUT_APP_ARGS")

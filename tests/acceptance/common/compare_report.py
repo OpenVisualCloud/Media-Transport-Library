@@ -23,8 +23,8 @@ from generate_report import (
 CSS = """
 .better{color:var(--green);font-weight:700}.worse{color:var(--red);font-weight:700}
 .sec p{margin:8px 0}"""
-# None: only the network lost packets.
-CARRIED = {True: "yes", False: "no", None: "network"}
+# None: the network or a host decided the run.
+CARRIED = {True: "yes", False: "no", None: "not judged"}
 HEADER = ("Metric", "A", "B", "Change", "Noise", "Result")
 
 
@@ -111,8 +111,8 @@ def case_html(case: dict) -> str:
     body += [f"<p>{_esc(n)}</p>" for n in notes(case)]
     for build, verdict in case["compliance"].items():
         links = " ".join(
-            f'<a href="{_attr(link)}">{n}</a>'
-            for n, link in enumerate(verdict.get("links", []), 1)
+            f'<a href="{_attr(group["url"])}">{n}</a>'
+            for n, group in enumerate(verdict.get("groups", []), 1)
         )
         if links:
             body.append(f"<p>Captures of {build} on EBU LIST: {links}</p>")
