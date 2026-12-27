@@ -51,8 +51,9 @@ TEST_F(MtBindNumaTest, OtherwiseTheThreadGetsTheWholeNode) {
   struct bitmask* node_cpus = numa_allocate_cpumask();
 
   numa_node_to_cpus(node_, node_cpus);
-  if (numa_bitmask_weight(node_cpus) < 2) GTEST_SKIP() << "one CPU on the node";
+  unsigned int cpus = numa_bitmask_weight(node_cpus);
   numa_free_cpumask(node_cpus);
+  if (cpus < 2) GTEST_SKIP() << "one CPU on the node";
   EXPECT_GT(Bind(node_, lcores), 1);
   unsetenv("MTL_LCORE_ARGUMENT");
   EXPECT_GT(Bind(node_), 1);
