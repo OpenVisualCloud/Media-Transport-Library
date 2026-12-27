@@ -21,6 +21,7 @@ TRAFFIC_SETTLE_SEC = 2  # Wait after a first packet that came late
 _REAP_GRACE_SEC = 0.3  # Grace period between SIGTERM and SIGKILL for the capture
 
 _PCAP_HEADER_BYTES = 24  # written when netsniff-ng opens the file, before any packet
+_CAPTURE_ATTEMPTS = 3
 DROP_AFTER_TAP_PREF = 2110  # tc filter preference of the capture's drop rules
 _DST_IP_RE = re.compile(r"\bdst (\d+)\.(\d+)\.(\d+)\.(\d+)\b")
 
@@ -267,7 +268,35 @@ class NetsniffRecorder:
                 self._undo_drop_after_tap()
                 return False
 
+    def _nic_drops(self) -> int:
+        """The packets that the kernel queues of the capture interface dropped so far."""
+        res = self.host.connection.execute_command(
+            f"ethtool -S {self.interface} | awk '$1 == \"rx_dropped:\" {{print $2}}'",
+            shell=True,
+            expected_return_codes=None,
+        )
+        return int((res.stdout or "").strip() or 0)
+
     def capture(self, capture_time=None):
+        """
+        Capture, and again when the capture interface dropped packets meanwhile: such a
+        pcap has gaps that the stream does not have, and EBU LIST fails it for them.
+        """
+        for attempt in range(1, _CAPTURE_ATTEMPTS + 1):
+            before = self._nic_drops()
+            self._capture(capture_time)
+            drops = self._nic_drops() - before
+            if drops <= 0 or not self.pcap_file:
+                return
+            logger.warning(
+                f"{self.interface} dropped {drops} packets during capture {attempt} "
+                f"of {_CAPTURE_ATTEMPTS}"
+            )
+            if attempt < _CAPTURE_ATTEMPTS:
+                self.stop()
+                self.host.connection.execute_command(f"rm -f '{self.pcap_file}'")
+
+    def _capture(self, capture_time=None):
         """
         Starts netsniff-ng, captures packets count set in packets_capture or capture_time in seconds, then stops.
         :param capture_time: Fallback capture time in seconds if self.capture_time is not set (e.g. test_time)
