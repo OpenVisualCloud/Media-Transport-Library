@@ -472,10 +472,12 @@ function require_root() {
 	return 1
 }
 
-# Loads vfio-pci when it is not loaded. Only root can.
+# Loads vfio-pci when it is not loaded. Only root can. The module reads its options
+# only here: without disable_denylist it cannot bind Intel DSA (doc/features/dma.md).
 function require_vfio_pci() {
 	[ ! -d /sys/module/vfio_pci ] || return 0
-	require_root "vfio-pci is not loaded, and to load it" && modprobe vfio-pci
+	require_root "vfio-pci is not loaded, and to load it" &&
+		modprobe vfio-pci disable_denylist=1 disable_idle_d3=1
 }
 
 # From ICE_RELEASE_MIN_VER on, MTL runs on the ICE release unpatched. An earlier
