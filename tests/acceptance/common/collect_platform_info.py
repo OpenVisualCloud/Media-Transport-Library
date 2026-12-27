@@ -45,7 +45,7 @@ def _collect_sw_configuration(host) -> Dict[str, str]:
     # Kernel
     sw["kernel"] = _remote_cmd(host, "uname -r")
 
-    # MTL version — try pkg-config, then dpkg/rpm package info, then VERSION file
+    # MTL version — try pkg-config, then dpkg/rpm package info
     mtl_ver = _remote_cmd(host, "pkg-config --modversion mtl 2>/dev/null || echo ''")
     if not mtl_ver:
         mtl_ver = _remote_cmd(
@@ -54,10 +54,6 @@ def _collect_sw_configuration(host) -> Dict[str, str]:
             " || rpm -q --qf '%{VERSION}' mtl 2>/dev/null"
             " || echo ''",
         )
-    if not mtl_ver:
-        build_path = getattr(host, "build_path", "")
-        if build_path:
-            mtl_ver = _remote_cmd(host, f"cat {build_path}/VERSION 2>/dev/null")
     sw["mtl_version"] = mtl_ver or "N/A"
 
     # DPDK version
@@ -475,7 +471,6 @@ if __name__ == "__main__":
 
     class _LocalHost:
         name = "localhost"
-        build_path = ""
         network_interfaces = []
 
         class connection:

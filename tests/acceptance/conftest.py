@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright(c) 2026 Intel Corporation
 
-import copy
 import datetime
 import json
 import logging
@@ -11,7 +10,7 @@ import shlex
 import shutil
 import time
 import zlib
-from typing import Any, Dict
+from typing import Dict
 
 import pytest
 from common.collect_platform_info import collect_platform_info
@@ -49,16 +48,7 @@ from mtl_engine.pcap_compliance import (
 )
 from mtl_engine.ramdisk import Ramdisk
 from mtl_engine.rxtxapp import RxTxApp
-from mtl_engine.stash import (
-    clear_issue,
-    clear_result_log,
-    clear_result_media,
-    clear_result_note,
-    get_issue,
-    get_result_note,
-    remove_result_media,
-)
-from pytest_mfd_config.models.topology import TopologyModel
+from mtl_engine.stash import clear_issue, clear_result_note, get_issue, get_result_note
 from pytest_mfd_logging.amber_log_formatter import AmberLogFormatter
 
 logger = logging.getLogger(__name__)
@@ -91,67 +81,6 @@ logging.getLogger("mfd_connect.process.ss").addFilter(_SshPollingFilter())
 
 phase_report_key = pytest.StashKey[Dict[str, pytest.CollectReport]]()
 
-# Store extra host config fields that aren't in the TopologyModel schema
-# Key: host name, Value: dict of extra fields (e.g., build_path)
-_host_extra_config: Dict[str, Dict[str, Any]] = {}
-
-
-# Known extra fields that we allow in host config but TopologyModel doesn't support
-HOST_EXTRA_FIELDS = ["build_path"]
-
-
-def _extract_extra_fields(config: dict) -> dict:
-    """
-    Extract extra fields from topology config that aren't supported by TopologyModel.
-
-    This allows us to add custom fields like build_path to host configs without
-    breaking the pydantic validation.
-
-    Returns a cleaned config dict suitable for TopologyModel.
-    """
-    _host_extra_config.clear()
-
-    cleaned = copy.deepcopy(config)
-
-    # List of top-level fields to strip (not validated by TopologyModel)
-    TOP_LEVEL_EXTRA_FIELDS = ["host_mtl_paths"]
-
-    # Remove top-level extra fields that TopologyModel doesn't understand
-    for field in TOP_LEVEL_EXTRA_FIELDS:
-        if field in cleaned:
-            # Store in special key for retrieval
-            _host_extra_config[f"__toplevel__{field}"] = cleaned.pop(field)
-            logger.debug(f"Extracted top-level config: {field}")
-
-    # Extract extra fields from hosts
-    for host_cfg in cleaned.get("hosts", []):
-        host_name = host_cfg.get("name")
-        if host_name:
-            extras = {}
-            for field in HOST_EXTRA_FIELDS:
-                if field in host_cfg:
-                    extras[field] = host_cfg.pop(field)
-            if extras:
-                _host_extra_config[host_name] = extras
-                logger.debug(f"Extracted extra config for {host_name}: {extras}")
-
-    return cleaned
-
-
-def get_host_extra_config(host_name: str) -> Dict[str, Any]:
-    """Get extra configuration fields for a host (e.g., build_path)."""
-    return _host_extra_config.get(host_name, {})
-
-
-def get_toplevel_extra_config(field_name: str) -> Any:
-    """Get top-level extra config field (e.g., host_mtl_paths)."""
-    return _host_extra_config.get(f"__toplevel__{field_name}")
-
-
-def get_host_mtl_paths() -> Dict[str, str]:
-    """Get the host_mtl_paths config dictionary."""
-    return get_toplevel_extra_config("host_mtl_paths") or {}
-
 
 def is_host_sut(host) -> bool:
     """Return True if *host* has role ``sut`` (System Under Test / DUT).
@@ -174,10 +103,8 @@ def is_host_sut(host) -> bool:
 def get_host_mtl_path(host, default: str = "") -> str:
     """Return the MTL build path for a specific host.
 
-    Checks (in order): host.topology.extra_info.mtl_path,
-    host_mtl_paths dict, build_path extra config, *default*.
+    Checks host.topology.extra_info.mtl_path, falls back to *default*.
     """
-    # 1) extra_info on the topology model
     topology_model = getattr(host, "topology", host)
     extra_info = getattr(topology_model, "extra_info", None)
     if extra_info is not None:
@@ -188,17 +115,6 @@ def get_host_mtl_path(host, default: str = "") -> str:
             path = getattr(extra_info, "mtl_path", None)
         if path:
             return path
-
-    # 2) host_mtl_paths top-level config
-    host_name = getattr(host, "name", "")
-    paths = get_host_mtl_paths()
-    if host_name and host_name in paths:
-        return paths[host_name]
-
-    # 3) build_path in extra config
-    extra = get_host_extra_config(host_name)
-    if "build_path" in extra:
-        return extra["build_path"]
 
     return default
 
@@ -219,19 +135,6 @@ def get_host_media_path(host, default: str = "/mnt/media") -> str:
         if path:
             return path
     return default
-
-
-@pytest.fixture(scope="session")
-def topology(topology_config: dict) -> TopologyModel:
-    """
-    Create topology model from config file data.
-
-    This overrides the default pytest_mfd_config topology fixture to allow
-    extra fields like build_path in host configurations.
-    """
-    logger.debug("Creating Topology model with extra field support.")
-    cleaned_config = _extract_extra_fields(topology_config)
-    return TopologyModel(**cleaned_config)
 
 
 def _get_active_vf_pf_indices(host) -> set:
@@ -697,62 +600,11 @@ def media(test_config: dict) -> str:
 def mtl_path(test_config: dict) -> str:
     mtl_path = test_config.get("mtl_path")
     if not mtl_path:
-        # Fall back to per-host topology paths or workspace default.
-        # Many tests now use get_host_mtl_path() per-host instead of this
-        # global fixture.  Provide a sensible default so fixtures that
-        # depend on mtl_path (e.g. nic_port_list) still work.
-        host_paths = get_host_mtl_paths()
-        if host_paths:
-            mtl_path = next(iter(host_paths.values()))
-        else:
-            # conftest.py is at <mtl_root>/tests/acceptance/conftest.py
-            mtl_path = os.path.dirname(
-                os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-            )  # …/Media-Transport-Library
+        # conftest.py is at <mtl_root>/tests/acceptance/conftest.py
+        mtl_path = os.path.dirname(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        )
     return mtl_path
-
-
-@pytest.fixture(scope="session", autouse=True)
-def keep(request):
-    keep = request.config.getoption("--keep", None)
-    if keep is None:
-        keep = "none"
-    if keep.lower() not in ["all", "failed", "none"]:
-        raise RuntimeError(f"Wrong option --keep={keep}")
-    os.environ["keep"] = keep.lower()
-    return keep.lower()
-
-
-@pytest.fixture(scope="session", autouse=True)
-def dmesg(request):
-    dmesg = request.config.getoption("--dmesg", None)
-    if dmesg is None:
-        dmesg = "keep"
-    if dmesg.lower() not in ["clear", "keep"]:
-        raise RuntimeError(f"Wrong option --dmesg={dmesg}")
-    os.environ["dmesg"] = dmesg.lower()
-    return dmesg.lower()
-
-
-@pytest.fixture(scope="function", autouse=True)
-def fixture_remove_result_media(request):
-    clear_result_media()
-    yield
-
-    if os.environ["keep"] == "all":
-        return
-    if os.environ["keep"] == "failed":
-        report = request.node.stash[phase_report_key]
-        if "call" in report and report["call"].failed:
-            return
-    remove_result_media()
-
-
-@pytest.fixture(scope="session")
-def dma_port_list(request):
-    dma = request.config.getoption("--dma")
-    assert dma is not None, "--dma parameter not provided"
-    return dma.split(",")
 
 
 @pytest.fixture(scope="session")
@@ -777,10 +629,6 @@ def _capability_gate(request, nic_family):
     marker = request.node.get_closest_marker("requires_nic_family")
     if marker and nic_family not in marker.args:
         pytest.skip(f"needs NIC family {'/'.join(marker.args)}, DUT is {nic_family}")
-
-    if request.node.get_closest_marker("requires_dsa"):
-        if not request.config.getoption("--dma"):
-            pytest.skip("needs a DSA device; --dma not provided")
 
 
 @pytest.fixture(scope="session")
@@ -1169,19 +1017,6 @@ def _shard(value):
 
 def pytest_addoption(parser):
     parser.addoption(
-        "--keep", help="keep result media files: all, failed, none (default)"
-    )
-    parser.addoption(
-        "--dmesg", help="method of dmesg gathering: clear (dmesg -C), keep (default)"
-    )
-    parser.addoption("--media", help="path to media asset (default /mnt/media)")
-    parser.addoption(
-        "--build", help="path to build (default ../Media-Transport-Library)"
-    )
-    parser.addoption("--nic", help="list of PCI IDs of network devices")
-    parser.addoption("--dma", help="list of PCI IDs of DMA devices")
-    parser.addoption("--time", help="seconds to run every test (default=15)")
-    parser.addoption(
         "--compare_builds",
         help="the directories of build A and build B on the SUT, comma-separated: "
         "the performance cases then compare them (doc/development/perf_compare.md)",
@@ -1255,7 +1090,7 @@ def log_session(request):
     os.makedirs(path, exist_ok=True)
     os.symlink(folder, path_symlink)
 
-    # Export the active log folder so log_case and readproc can use it
+    # Export the active log folder so log_case can use it
     os.environ["MTL_LOG_FOLDER"] = log_folder
 
     yield
@@ -1471,7 +1306,6 @@ def log_case(request, caplog: pytest.LogCaptureFixture, mtl_manager):
     fh.setLevel(logging.DEBUG)
     logger = logging.getLogger()
     logger.addHandler(fh)
-    clear_result_log()
     clear_issue()
     for manager in mtl_manager.values():
         manager.take_output()
