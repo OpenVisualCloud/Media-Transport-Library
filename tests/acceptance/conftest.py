@@ -536,7 +536,9 @@ def _start_capture_phc_sync(host, iface: str):
         )
     # Clear any straggler before starting a fresh one.
     _reap_ptp_daemons(host, patterns=("phc2sys",))
-    log_path = f"/tmp/phc2sys-{iface}.log"
+    # Another account cannot write this file.
+    user = host.connection.execute_command("id -un").stdout.strip()
+    log_path = f"/tmp/phc2sys-{iface}-{user}.log"
     # phc2sys ``-O`` drives the slave (PHC) to ``master + O``.
     tai_utc_offset = _host_tai_utc_offset(host)
     # ``-S 0.001`` steps the (free-running) PHC straight onto TAI when the
