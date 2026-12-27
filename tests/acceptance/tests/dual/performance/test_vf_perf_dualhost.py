@@ -1366,7 +1366,7 @@ def _run_session_sweep(
                 "test_time": test_time,
                 "app_cpus": app_cpus,
             },
-            lambda phase: _run_one(sessions, phase, phase1_quota),
+            lambda phase: _run_with_network_retry(sessions, phase, phase1_quota),
             # In an RX case the companion sends, and its build does not change.
             judge if is_tx and not redundant and compliance is not None else None,
         )

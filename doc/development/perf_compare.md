@@ -26,6 +26,7 @@ hosts.
    Keep `test_time` at 80 s or more: a shorter run has too few statistics to judge.
 3. Four rounds run each version one time: A B, B A, A B, B A. So a slow drift of the
    host has the same effect on both.
+   A run that loses packets only in the network starts again, at most three times in all.
 4. EBU LIST judges the ST 2110-21 compliance of the streams that each version sends, one
    time for each version, in the `test_tx` case only. In `test_rx` the other host sends,
    and its build does not change. The input `compliance` turns this off.

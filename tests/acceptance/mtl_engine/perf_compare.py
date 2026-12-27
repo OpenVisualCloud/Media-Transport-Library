@@ -205,7 +205,8 @@ class Comparison:
 
     def execute(self, host, mtl_path, case, load, run_once, judge=None) -> str:
         """Call *run_once(phase)* for each run and save the result of *case* for
-        compare_report.py; *host* is the SUT. *load* has title, direction, fps,
+        compare_report.py. It returns whether the run carried the load, or None when
+        only the network lost packets. *host* is the SUT. *load* has title, direction, fps,
         sessions and app_cpus, the CPUs for the threads of the application.
         *judge(build)*, if given, returns the EBU LIST verdict on the streams that a
         build sends. Returns why there is no result, or ""."""
@@ -248,10 +249,15 @@ class Comparison:
                                 f"Round {n + 1}, build {build}: the counters gave no "
                                 "memory bandwidth."
                             )
+                    if passed is None:
+                        notes.append(
+                            f"Round {n + 1}, build {build}: the network lost packets "
+                            "in each attempt, so the round does not count."
+                        )
                     runs.append(
                         dict(round=n + 1, build=build, passed=passed, metrics=values)
                     )
-                if not any(r["passed"] for r in runs):
+                if all(r["passed"] is False for r in runs):
                     judge = None
                     break  # neither build works, so the next rounds do not either
             for build in "AB" if judge else "":

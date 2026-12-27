@@ -22,6 +22,8 @@ from generate_report import (
 CSS = """
 .better{color:var(--green);font-weight:700}.worse{color:var(--red);font-weight:700}
 .sec p{margin:8px 0}"""
+# None: only the network lost packets.
+CARRIED = {True: "yes", False: "no", None: "network"}
 HEADER = ("Metric", "A", "B", "Change", "Noise", "Result")
 
 
@@ -30,7 +32,7 @@ def notes(case: dict) -> list[str]:
     runs = case["runs"]
     lines = [f"A: {case['names']['A']}. B: {case['names']['B']}."]
     for build in "AB":
-        if failed := sum(r["build"] == build and not r["passed"] for r in runs):
+        if failed := sum(r["build"] == build and r["passed"] is False for r in runs):
             lines.append(
                 f"Build {build} did not carry the load in {failed} of "
                 f"{len(runs) // 2} runs."
@@ -97,7 +99,7 @@ def case_html(case: dict) -> str:
     """The card of *case*: its result, and the values of each run folded."""
     names = [row["metric"] for row in case["rows"]]
     values = [
-        [str(r["round"]), r["build"], "yes" if r["passed"] else "no"]
+        [str(r["round"]), r["build"], CARRIED[r["passed"]]]
         + [f"{r['metrics'][n]:.2f}" if n in r["metrics"] else "-" for n in names]
         for r in case["runs"]
     ]
