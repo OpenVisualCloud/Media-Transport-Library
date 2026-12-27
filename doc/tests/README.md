@@ -26,9 +26,9 @@ each feature.
 
 | Job | Workflow | Runs on | Runs |
 | --- | --- | --- | --- |
-| `unit-tests` | PR, nightly | GitHub-hosted VM | the unit suite and the FFmpeg plugin unit tests |
+| `unit-tests` | PR, nightly | build runner | the unit suite and the FFmpeg plugin unit tests |
 | `unit-tests-simd` | nightly | self-hosted Xeon | the unit suite, and a check of the AVX-512 VBMI2 `Cvt` kernels |
-| `fuzz-tests` | PR (60 s), nightly (600 s) | GitHub-hosted VM | each fuzz target |
+| `fuzz-tests` | PR (60 s), nightly (600 s) | build runner | each fuzz target |
 | `run-gtest-tests` | PR | `e810`, `e830`, `e835` | `gtest.sh <card> vf --pr` |
 | `run-noctx-rl` | PR, for a change of the RL pacing paths | `e810` | the 2 RL wire cases |
 | `run-gtest` | nightly | `e810`, `e830`, `e835` | `gtest.sh <card> vf`, and a second job on e830 with `gtest.sh e830 pf` |
@@ -36,6 +36,12 @@ each feature.
 | `run-pytest` | nightly | each NIC and suite directory | the acceptance suite |
 | `run-performance` | nightly, and `performance.yml` by hand | the performance rig | the performance cases against their goals, with a report of their own |
 | `combined-report` | nightly | GitHub-hosted VM | one HTML report of the gtest, pytest and unit results |
+
+A build runner is the label in the repository variable `BUILD_RUNNER`, or a
+GitHub-hosted `ubuntu-22.04` VM when the variable is not set. The three build
+jobs of `base_build.yml` use it too. GitHub gives no variable to a pull request
+from a fork, so its jobs use the GitHub-hosted VM. When the build runners are
+down, delete the variable, then cancel and run again the jobs that wait.
 
 The PR workflow is `.github/workflows/cicd-pr-check.yml`. The nightly workflow is
 `.github/workflows/nightly.yml`.

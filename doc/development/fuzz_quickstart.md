@@ -69,7 +69,7 @@ The output goes to `tests/acceptance/logs/latest/pytest.log`. No CI job runs thi
 
 ## CI
 
-`.github/actions/fuzz-tests` runs on a GitHub-hosted `ubuntu-22.04` VM. It installs DPDK, runs `sudo ldconfig` and restores the corpus. Then it runs `task ci:fuzz -- build` and `task ci:fuzz -- run`, with `FUZZ_TIME` from its input `fuzz_time`. It saves the corpus only after a passed run on `main`. It uploads `fuzz-report/` as the artifact `fuzz-report`, also when a target failed.
+`.github/actions/fuzz-tests` runs on a [build runner](../tests/README.md#ci). It installs DPDK, runs `sudo ldconfig` and restores the corpus. Then it runs `task ci:fuzz -- build` and `task ci:fuzz -- run`, with `FUZZ_TIME` from its input `fuzz_time`. It saves the corpus only after a passed run on `main`. It uploads `fuzz-report/` as the artifact `fuzz-report`, also when a target failed.
 
 | Workflow | Job | When | Time for each target | Job timeout |
 | --- | --- | --- | --- | --- |
