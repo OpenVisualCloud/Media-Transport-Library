@@ -64,7 +64,7 @@ jobs:
   ubuntu-build:
     needs: changes
     if: ${{ needs.changes.outputs.base_build == 'true' }}
-    runs-on: ubuntu-22.04
+    runs-on: ${{ vars.BUILD_RUNNER || 'ubuntu-22.04' }}
     timeout-minutes: 60
     steps:
       - name: Harden Runner
@@ -108,7 +108,7 @@ jobs:
   ubuntu-ebpf-xdp-build:
     needs: changes
     if: ${{ needs.changes.outputs.base_build == 'true' }}
-    runs-on: ubuntu-22.04
+    runs-on: ${{ vars.BUILD_RUNNER || 'ubuntu-22.04' }}
     timeout-minutes: 60
     steps:
       - name: Harden Runner
@@ -135,7 +135,7 @@ jobs:
   ubuntu-debug:
     needs: changes
     if: ${{ needs.changes.outputs.base_build == 'true' }}
-    runs-on: ubuntu-22.04
+    runs-on: ${{ vars.BUILD_RUNNER || 'ubuntu-22.04' }}
     timeout-minutes: 60
     steps:
       - name: Harden Runner
