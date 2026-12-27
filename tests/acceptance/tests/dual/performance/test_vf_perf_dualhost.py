@@ -891,7 +891,7 @@ def _compliance_pass(
     capture = WireCapture(
         tx_host,
         pf,
-        "/tmp/mtl_perf_compliance",
+        f"/tmp/mtl_perf_compliance_{sh(tx_host, 'id -un').strip()}",
         _spare_cpus(tx_host, iter_kwargs["tx_vf"]),
         f"perf_{iter_kwargs['direction']}_{mode}{dma}_{media['height']}p"
         f"{iter_kwargs['fps']}_{sessions}s{build and f'_{build}'}",

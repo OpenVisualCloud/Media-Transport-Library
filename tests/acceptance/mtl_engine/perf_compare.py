@@ -36,9 +36,10 @@ _METRICS = (
 GROUP = "/sys/fs/resctrl/mon_groups/mtl_perf"
 COUNTERS = f"{GROUP}/mon_data/mon_L3_*/mbm_total_bytes"
 BANDWIDTH = "CPU memory bandwidth (MB/s)"
-SAMPLES = "/tmp/mtl_compare_bandwidth"
+# One for each account: the shell of the host expands them.
+SAMPLES = "/tmp/mtl_compare_bandwidth_$(id -un)"
 SAMPLE_S = 5
-PID = "/tmp/mtl_compare_watch.pid"
+PID = "/tmp/mtl_compare_watch_$(id -un).pid"
 # Samples the counters, and moves each thread of the app that can run on more than one
 # CPU to {cpus}: MTL before 26.09 lets the threads of the application run on the CPU of
 # a scheduler. A process of its own: mfd finds the app by its command line.
@@ -47,7 +48,7 @@ echo $(date '+%F %T') $(cat {counters})
 for t in $(grep -l 'Cpus_allowed_list:.*[-,]' /proc/$(pgrep -nx 'RxTxApp.*')/task/*/status); do
 t=${{t%/status}}; taskset -pc {cpus} ${{t##*/}} >&2; done
 done"""
-STOP = f"[ ! -e {PID} ] || kill $(cat {PID}); rm -f {PID}"
+STOP = f"[ ! -O {PID} ] || kill $(cat {PID}); rm -f {PID}"
 LOAD = "rounds that carried the load"
 # A change below this, in percent, is no difference.
 MIN_CHANGE = 2.0
