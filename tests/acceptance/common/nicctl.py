@@ -596,7 +596,8 @@ def _cleanup_hugepages(host, host_name: str) -> None:
     # Clean stale System V shared memory segments left by crashed MTL processes
     try:
         result = host.connection.execute_command(
-            "ipcs -m 2>/dev/null | awk 'NR>3 && $6==0 {print $2}'",
+            "ipcs -m 2>/dev/null | "
+            "awk -v user=$(id -un) 'NR>3 && $3==user && $6==0 {print $2}'",
             shell=True,
             timeout=10,
         )
