@@ -44,6 +44,16 @@ class MtlManager:
         """
         if not self.mtl_manager_process or not self.mtl_manager_process.running:
             connection = self.host.connection
+            # A new MtlManager takes the socket away from the one that runs.
+            pid = connection.execute_command(
+                "pgrep -x -u root MtlManager", expected_return_codes=None
+            ).stdout.split()
+            if pid:
+                raise RuntimeError(
+                    f"MtlManager of root runs already on {self.host.name} (PID {pid[0]}). "
+                    "Stop it first: sudo systemctl stop mtl-manager.service, or "
+                    "sudo pkill -x MtlManager"
+                )
             try:
                 cmd = self.exe
                 logger.info(f"Running command on host {self.host.name}: {cmd}")
