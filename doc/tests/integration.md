@@ -111,7 +111,7 @@ are on the same card when their PCI addresses differ only in the function number
 | `cross_pf_quad` | `A0,B0,A1,B1`: 2 VFs of PF A and 2 VFs of PF B, on the same card | Exactly 4 ports are given, in this order | A NoCtx case: it gives NIC RX timestamps |
 | `pf_pair` | 2 PFs of one card on `vfio-pci` | Exactly 2 PCI ports are given, both PFs of the same card | No suite: the `*_pf_tsn_pacing` cases name it, and only `e830` with `--pf` has it |
 | `kernel_lo` | `kernel:lo,kernel:lo`: the kernel socket data path | Always | No suite: without `--pr`, each `vf_pair` case of `kKernelLoCases` (`St20p*`) runs again on it |
-| `isolated_cpus` | The ports of the other setup, on the lcores of `MTL_LCORE_ARGUMENT` | Each of these CPUs is in `isolcpus` and in `nohz_full` | No suite: 16 CPU-timed NoCtx cases name it |
+| `isolated_cpus` | The ports of the other setup, on the lcores of `MTL_LCORE_ARGUMENT` | Not checked. The host must have each of these CPUs in `isolcpus` and in `nohz_full` | No suite: 16 CPU-timed NoCtx cases name it |
 
 ### Needs: `MTL_NEEDS`
 
@@ -345,7 +345,7 @@ message gives the reason. `KahawaiTest --nic` sets `NOCTX_REQUIRE_STRICT=1`, so 
 fails and does not skip. KahawaiTest does not check the CPU isolation of an `isolated_cpus` case.
 The two IOVA PA cases skip with `needs root: <why>`. The strict cases run at each isolation level,
 and can fail their timing checks. The nightly runs the `st20p_rl_*` cells and the VRX margin case on each card. A pull request that changes the RL pacing paths runs them on an
-E810 runner (the `run-noctx-rl` job). That job fails when each case skipped.
+E810 runner (the `run-noctx-rl` job).
 
 `initStrictPacingContext()` adds `MTL_FLAG_ENABLE_HW_TIMESTAMP`, because NIC RX timestamps are the
 pacing oracle. It clears `MTL_FLAG_CNI_TASKLET` and sets `MTL_FLAG_RX_SEPARATE_VIDEO_LCORE`: the TX

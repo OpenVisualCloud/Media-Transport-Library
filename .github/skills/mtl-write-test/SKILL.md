@@ -58,7 +58,7 @@ Trap: a library bug whose easiest reproducer is RxTxApp still belongs in a **gte
 - **No `time.sleep` in tests.** Run duration is owned by the `test_time` fixture and the app harness. Framework code may sleep for synchronisation; test bodies may not.
 - **Parametrize via `@pytest.mark.parametrize` and fixtures, not Python loops.** Use `indirect=["media_file"]` and supply `ids=` for readable case names. *Why:* a Python loop produces one opaque pass/fail; parametrize produces one rerunnable case per ID.
 - **Source media from `tests/acceptance/mtl_engine/media_files.py`** (`yuv_files`, `yuv_files_422rfc10`, `audio_files`, `anc_files`, …) via the `media_file` fixture. Never hard-code an NFS or developer-home path; mount points are per-host in `topology_config.yaml` / `test_config.yaml`.
-- **Do not edit the top-level `tests/acceptance/conftest.py`, `common/`, or `mtl_engine/`** — those are framework. A **per-category `conftest.py` next to your tests is fine** (examples: `tests/single/xdp/conftest.py`, `tests/dual/performance/conftest.py`).
+- **Do not edit the top-level `tests/acceptance/conftest.py`, `common/`, or `mtl_engine/`** — those are framework. A **per-category `conftest.py` next to your tests is fine** (example: `tests/dual/performance/conftest.py`).
 - **Check SSH return codes.** All commands run over SSH-to-localhost even on a single host; pass `expected_return_codes=None` and `pytest.skip(...)` on a missing optional resource.
 - **No build registration.** pytest auto-discovers `test_*.py`; if you are editing a meson file for a pytest, you are in the wrong file.
 

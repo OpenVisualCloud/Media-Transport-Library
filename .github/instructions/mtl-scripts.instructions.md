@@ -90,38 +90,38 @@ another layer.
 
 | Layer | When | Who does it |
 | --- | --- | --- |
-| **Host** | Once, and again after each boot | Not CI. On the fleet: the runner watchdog. By hand: `script/mtl_install.sh`, `script/mtl_host_setup.sh` (it keeps its parts for each boot), `.github/scripts/acceptance_setup.sh`, the `mtl-system-setup` MCP server. |
+| **Host** | Once, and again after each boot | Not CI: the host owner, with `script/mtl_install.sh`, `script/mtl_host_setup.sh` (it keeps its parts for each boot), `.github/scripts/acceptance_setup.sh`, the `mtl-system-setup` MCP server. |
 | **Test cycle** | At the start of each CI job, before the first test | CI: the `validate-host` action, and the `ci:` tasks that each test job runs before its tests. |
 | **Test** | Before one test or suite, undone after it | The test harness: `.github/scripts/gtest.sh` (the VFs of a job) and `KahawaiTest --nic` (the process of each NoCtx case), the pytest fixtures. |
 
 | Setting | Layer | Where |
 | --- | --- | --- |
-| Packages, build tools, `python3-venv` | Host | watchdog, `mtl_install.sh`, `script/mtl_install_dependencies.sh` |
-| Kernel release and headers | Host | watchdog |
-| Kernel command line: `intel_iommu=on iommu=pt`, hugepage size | Host | watchdog, GRUB, `mtl_host_setup.sh` (IOMMU only) |
+| Packages, build tools, `python3-venv` | Host | `mtl_install.sh`, `script/mtl_install_dependencies.sh` |
+| Kernel release and headers | Host | the host owner |
+| Kernel command line: `intel_iommu=on iommu=pt`, hugepage size | Host | GRUB, `mtl_host_setup.sh` (IOMMU only) |
 | CPU isolation on the command-line (`isolcpus`, `nohz_full`, `rcu_nocbs`), when a host needs it | Host | GRUB |
-| Hugepage reservation per NUMA node, the `/dev/hugepages` mount | Host | watchdog, `acceptance_setup.sh`, `hugepages_set` MCP tool, `mtl_host_setup.sh` (2 MiB pages, kept for each boot) |
-| CPU governor `performance` | Host | watchdog, `acceptance_setup.sh` |
+| Hugepage reservation per NUMA node, the `/dev/hugepages` mount | Host | `acceptance_setup.sh`, `hugepages_set` MCP tool, `mtl_host_setup.sh` (2 MiB pages, kept for each boot) |
+| CPU governor `performance` | Host | `acceptance_setup.sh` |
 | Turbo | Host | BIOS; the performance fixture warns when it is off |
-| `vfio` and `vfio-pci` loaded at boot, `/dev/vfio` udev rule, memlock limit | Host | watchdog, `mtl_host_setup.sh` |
-| NIC ports of a user host on `vfio-pci` at each boot, `mtl-manager.service` | Host | `mtl_host_setup.sh` (`mtl-ports.service`). Not on the fleet: there the Test layer binds the ports |
-| `net.core.rmem_max` for the kernel socket datapath | Host | watchdog, `acceptance_setup.sh` |
-| NFS media at `/mnt/media` | Host | watchdog, `acceptance_setup.sh` |
-| SSH key and the login of the suite to the host itself | Host | watchdog, `acceptance_setup.sh` |
-| [Environment of the account](../../doc/development/ci_runner_setup.md#the-environment-of-the-account) | Host | watchdog |
-| TAI offset, PTP, EBU LIST server | Host | watchdog |
+| `vfio` and `vfio-pci` loaded at boot, `/dev/vfio` udev rule, memlock limit | Host | `mtl_host_setup.sh` |
+| NIC ports of a user host on `vfio-pci` at each boot, `mtl-manager.service` | Host | `mtl_host_setup.sh` (`mtl-ports.service`). Not on a CI host: there the Test layer binds the ports |
+| `net.core.rmem_max` for the kernel socket datapath | Host | `acceptance_setup.sh` |
+| NFS media at `/mnt/media` | Host | `acceptance_setup.sh` |
+| SSH key and the login of the suite to the host itself | Host | the host owner; `acceptance_setup.sh` for the root login only |
+| [Environment of the account](../../doc/development/ci_runner_setup.md#the-environment-of-the-account) | Host | the host owner |
+| TAI offset, PTP, EBU LIST server | Host | the host owner |
 | DSA or CBDMA enabled | Host | BIOS |
 | Stop the processes, bind the ports of `MTL_TEST_PORTS` to their kernel driver, remove their VFs, CORE reset an ice card with a left rate limit or a bad PTM time, and release the CPUs that an earlier job left | Test cycle | `task cleanup` |
 | Restore and check the DPDK, MTL and plugin builds of this commit | Test cycle | `validate-host` |
-| Out-of-tree ICE driver of `versions.env`, loaded at boot | Host | watchdog, `mtl_install.sh` |
+| Out-of-tree ICE driver of `versions.env`, loaded at boot | Host | `mtl_install.sh` |
 | Bind the DMA devices to `vfio-pci`, because the DPDK under test can change | Test cycle | `script/mtl_dma_setup.sh reset` |
 | Acceptance virtualenv cache, free disk space, generated test configuration | Test cycle | `ci:pytest-setup` steps of the test job |
 | Same tree and DMA binding on the shadow host | Test cycle | `ci:sync-shadow-host` |
 | Number of VFs on a PF, their bind to `vfio-pci`, and their 512-entry RSS LUT | Test | `gtest.sh` (`mtl_nicctl.sh create_tvf`), `Nicctl.create_vfs` |
 | A PF on `vfio-pci` for a PF test, or on its kernel driver for a kernel socket test | Test | pytest fixtures, `script/mtl_nicctl.sh` |
-| Permissions of the test account: capabilities, sysfs files, `/dev/vfio` nodes | Host | watchdog, udev; the list is in `doc/development/ci_runner_setup.md`. A job and a test call no `sudo` |
+| Permissions of the test account: capabilities, sysfs files, `/dev/vfio` nodes | Host | udev and the login of the account; the list and an example are in `doc/development/ci_runner_setup.md`. A job and a test call no `sudo` |
 | C-state limit (`/dev/cpu_dma_latency`), for a test that needs it | Test | the fixture of that test (no test needs it yet) |
-| MtlManager, `ptp4l`/`phc2sys`, interface addresses, packet capture | Test | pytest fixtures. When `mtl-manager.service` runs, the MtlManager fixture fails |
+| MtlManager, `ptp4l`/`phc2sys`, interface addresses, packet capture | Test | pytest fixtures. The suite refuses to start while an MtlManager of root runs, as `mtl-manager.service` does |
 
 Rules that follow from the table:
 

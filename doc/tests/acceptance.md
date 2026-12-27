@@ -77,8 +77,6 @@ Each directory of `tests/single/` tests one protocol or one backend. One source 
 | `dma/` | DMA (DSA) offload: with `--dma_auto`, the st20p RX copies with a DMA device of its NUMA node. Also `mtl_dma_setup.sh get` |
 | `gstreamer/` | `anc_format/`: the ST 2110-40 GStreamer elements: frame rates, sizes, and redundant progressive streams |
 | `kernel_socket/` | The kernel-socket backend: kernel loopback with mixed media, with st20p and with st22p, RTCP NACK on st20p, and PMD and kernel-socket ports in one run |
-| `manager/` | MtlManager runtime files: the modes of the directory and the socket, and no socket after a stop |
-| `performance/` | Capacity sweeps on 1 to 4 NICs, TX only and TX with RX |
 | `ptp/` | The internal PTP of MTL, with ST 2110-20 across interface profiles |
 | `rss_mode/` | The RSS modes, for audio and for video |
 | `rx_timing/` | The RX timing parser (ST 2110-21) for video formats and replicas, on isolated CPUs |
@@ -200,8 +198,8 @@ The fixtures hold these rules, so a test does not:
 
 - **Session VF pool.** `nic_port_list` makes up to six VFs on each PF of the run one time, and keeps them in `host.vfs` and `host.vfs_r`. A repeated SR-IOV teardown is slow, and can hang on a VFIO group that a process holds.
 - **Ports for each test.** `setup_interfaces` gives an `InterfaceSetup`. A test asks for `"VF"`, `"PF"`, `"KERNEL"`, `"<n>VFxPF"`, mixed TX and RX types, a PMD and kernel-socket pair, or native AF_XDP ports. Its `cleanup()` releases only the ports that the test made, and binds the PFs to the kernel driver again.
-- **Clean start.** Before the first test, the fixtures stop stray `ptp4l` and `phc2sys` daemons, kill old DPDK processes that hold `/dev/vfio/*`, remove the hugepage mappings, and register the libraries with `ldconfig`.
-- **Cleanup.** A test calls `output_files.register(path)` to have a file removed. `--keep all|failed|none` selects the files that stay.
+- **Clean start.** Before the first test, the fixtures stop stray `ptp4l` and `phc2sys` daemons, kill old DPDK processes that hold `/dev/vfio/*`, and remove the hugepage mappings.
+- **Cleanup.** A test calls `output_files.register(path)` to have a file removed.
 - **Media staging.** The media is on a shared mount, usually NFS at `/mnt/media`, that `media_path` or `extra_info.media_path` of a hostnames. A local host and a remote host use the same path.
   The `media_file` fixture copies the file to the tmpfs RAM disk, so disk I/O does not limit a test, and gives `(info_dict, staged_path)`. A missing source file skips the test, because it is a gap of the environment, not a product defect. A failed copy fails the test.
 
@@ -317,7 +315,7 @@ A normal compliance run uses no PTP daemon. The framework gives the capture time
 | `generate_report.py` | Makes an HTML performance report from the log directories |
 | `gen_frames.sh` | Makes YUV test frames with a frame number for the video integrity check |
 
-`Nicctl` wraps `script/mtl_nicctl.sh` of the MTL tree. It makes and removes VFs, and binds a port to the DPDK PMD (`vfio-pci`) or to the kernel driver. It also gives the test account access to VFIO, reads the IOMMU group of a port, and binds a DMA device. `InterfaceSetup` gives each test its ports ([Fixtures](#fixtures)).
+`Nicctl` wraps `script/mtl_nicctl.sh` of the MTL tree. It makes and removes VFs, and binds a port to the DPDK PMD (`vfio-pci`) or to the kernel driver. It also reads the IOMMU group of a port, and binds a DMA device. `InterfaceSetup` gives each test its ports ([Fixtures](#fixtures)).
 
 ## Integrity checks
 
@@ -390,7 +388,7 @@ Before you merge a change of the matrix, make sure that:
 3. An unsupported application combination has a precise, collected skip at a representative input. A supported combination stays executable.
 4. Each case has a meaningful oracle. A path selector also asserts the resolved path.
 5. The collection succeeds, and the change of the matrix size is intentional.
-6. Representative hardware cases pass on each required NIC family, or have a precise capability marker (`requires_txpp`, `requires_dsa`, `requires_nic_family`).
+6. Representative hardware cases pass on each required NIC family, or have a precise capability marker (`requires_txpp`, `requires_nic_family`).
 
 ## Add a test
 
@@ -413,7 +411,7 @@ The fixtures and the adapter own all other work: the VFs, the hugepages, the IP 
 1. Make the test file in the directory of its protocol or backend: `tests/single/<suite>/` or `tests/dual/<suite>/`.
 2. Request the fixtures for the setup and the cleanup.
 3. Add a suite marker (`smoke`, `nightly`, `dual`, ...) and a side marker (`tx_side`, `rx_side`, `tx_and_rx`).
-4. If the test needs hardware that some hosts do not have, add a capability marker (`requires_txpp`, `requires_dsa`, `requires_nic_family(...)`).
+4. If the test needs hardware that some hosts do not have, add a capability marker (`requires_txpp`, `requires_nic_family(...)`).
 5. Write the purpose and the expected result of the test in its docstring.
 6. Apply the [test strategy](#test-strategy) and its [review checklist](#review-checklist).
 
@@ -430,7 +428,7 @@ A test can have `@pytest.mark.verified` only when these three conditions are tru
 ## CI
 
 Each CI job runs `task ci:pytest-run -- <mode>`, which is `.github/scripts/ci/pytest/pytest-run.sh`. The script adds `--test_config`, `--topology_config` and an HTML report (`--template=html/index.html --report=<file>`).
-Before the run, the `pytest-setup` action prepares the virtual environment, checks the SSH login, makes the session ID and generates the configuration files. After the run, the `pytest-collect` action uploads the reports and kills the test processes. [CI](README.md#ci) lists the jobs of all tiers.
+Before the run, the `pytest-setup` action prepares the virtual environment, checks the SSH login and generates the configuration files. After the run, the `pytest-collect` action uploads the reports and kills the test processes. [CI](README.md#ci) lists the jobs of all tiers.
 
 | Workflow and job | Starts | Runs on | pytest selection |
 | --- | --- | --- | --- |
@@ -446,4 +444,4 @@ Before the run, the `pytest-setup` action prepares the virtual environment, chec
 - The smoke legs check the disk space, the media share and the EBU LIST server before the run. Each leg writes `report.html` and `report.json` at the repository root, uploads them as `smoke-test-report-<nic>`, and adds the result to the job summary.
 - The nightly `st20p` directory takes about 6 hours on one runner, so it runs as 4 shards (`--shard K/4`). A manual nightly run can set `pytest` (run the pytest legs or not), `pytest_dir` (one directory of `tests/single/`) and `pytest_filter` (a `-k` expression for each directory).
 - Each nightly leg uploads `nightly-test-report-<nic>-<dir>` (with `-<shard>` for a shard) and `system-info-<nic>-<dir>`. `aggregate-python-reports` combines them into `nightly-pytest-combined-report`. `combined-report` writes `combined_nightly_report.html`: [The nightly report](README.md#the-nightly-report).
-- The nightly does not run `backends`, `dma`, `manager`, `performance`, `ptp`, `st20` and `virtio_user` of `tests/single/`, or `tests/dual/`. The PR smoke run includes the `smoke` cases of all directories.
+- The nightly does not run `backends`, `dma`, `ptp`, `st20` and `virtio_user` of `tests/single/`, or `tests/dual/`. The PR smoke run includes the `smoke` cases of all directories.
