@@ -52,6 +52,7 @@ pytest tests/dual/performance -k "1080p and 59fps and single_core and not redund
 Each value is the mean over the steady part of a run. "Change" is the mean change from A
 to B in a round, and "Noise" is its 95 % confidence interval. The result is "better" or
 "worse" only when the change is 2 % or more and larger than the noise. Else it is "same".
+When only one round has a result, there is no noise, and the result is "not judged".
 
 The compliance is "worse" when LIST finds each stream of A narrow, but not each stream of
 B. When LIST did not judge a stream, or the clock of the capture had a problem, the

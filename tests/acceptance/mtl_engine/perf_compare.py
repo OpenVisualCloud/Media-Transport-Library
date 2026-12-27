@@ -128,7 +128,7 @@ def rows(runs: list[dict]) -> list[dict]:
             continue  # one build does not print it, or 0
         a, b = ([pair[i][name] for pair in pairs] for i in (0, 1))
         diff, noise = change(a, b)
-        verdict = "same"
+        verdict = "same" if noise is not None else "not judged"
         idle = name == BANDWIDTH and max(a + b) < MIN_BANDWIDTH
         if not idle and noise is not None and abs(diff) > max(noise, MIN_CHANGE):
             higher_is_better = name.startswith("frame rate")
