@@ -44,9 +44,9 @@ pytest tests/dual/performance -k "1080p and 59fps and single_core and not redund
 | Metric | Source |
 | --- | --- |
 | Scheduler loop | `avg loop` of each scheduler: the time of one pass over all its tasklets |
-| Session CPU busy | `cpu busy` of the video sessions |
+| Session CPU busy | `cpu busy` of the video sessions. For RX it is a score of MTL that can be more than 100, not a share of the CPU |
 | Tasklet average | The time of one call of each tasklet (`--tasklet_time`) |
-| CPU memory bandwidth | The memory traffic that the CPUs make for the measured app, from the resctrl counters of the kernel. The traffic of the NIC and of the DMA devices is not in it |
+| CPU memory bandwidth | The memory traffic that the CPUs make for the measured app, from the resctrl counters of the kernel. The traffic of the NIC and of the DMA devices is not in it. Two values below 100 MB/s are the same |
 | Frame rate, worst session | The lowest mean frame rate of a session |
 
 Each value is the mean over the steady part of a run. "Change" is the mean change from A

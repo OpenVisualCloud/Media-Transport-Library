@@ -23,7 +23,7 @@ PARTS = ("dpdk", "mtl")
 _METRICS = (
     ("scheduler {} loop (ns)", re.compile(r"SCH\((\d+):.*avg loop (\d+) ns")),
     (
-        "session CPU busy (%)",
+        "session CPU busy (MTL score)",
         re.compile(r"_VIDEO_SESSION\(.*throughput .*cpu busy ([\d.]+)"),
     ),
     (
@@ -50,6 +50,8 @@ done"""
 STOP = f"[ ! -e {PID} ] || kill $(cat {PID}); rm -f {PID}"
 # A change below this, in percent, is no difference.
 MIN_CHANGE = 2.0
+# Nor is one between two bandwidths below this, in MB/s: with DMA the CPUs move nothing.
+MIN_BANDWIDTH = 100.0
 # Student's t, 95 % two-sided, by the degrees of freedom.
 _T95 = (12.71, 4.30, 3.18, 2.78, 2.57, 2.45, 2.36)
 
@@ -127,7 +129,8 @@ def rows(runs: list[dict]) -> list[dict]:
         a, b = ([pair[i][name] for pair in pairs] for i in (0, 1))
         diff, noise = change(a, b)
         verdict = "same"
-        if abs(diff) >= MIN_CHANGE and noise is not None and abs(diff) > noise:
+        idle = name == BANDWIDTH and max(a + b) < MIN_BANDWIDTH
+        if not idle and noise is not None and abs(diff) > max(noise, MIN_CHANGE):
             higher_is_better = name.startswith("frame rate")
             verdict = "better" if (diff > 0) == higher_is_better else "worse"
         result.append(
