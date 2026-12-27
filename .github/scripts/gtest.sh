@@ -96,5 +96,7 @@ prepare_pfs() {
 "prepare_${setup}s"
 
 echo "Runner: $(uname -a)"
+echo "CPUs: ${MTL_LCORE_ARGUMENT:-not set}, isolated $(</sys/devices/system/cpu/isolated)," \
+	"nohz_full $(</sys/devices/system/cpu/nohz_full)"
 echo "Card ${card}: PF ${a} and PF ${b}, ports ${ports}"
 exec "${kahawai}" "${select[@]}" --port_list="${ports}" "$@"
