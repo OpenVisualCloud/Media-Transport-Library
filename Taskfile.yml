@@ -116,6 +116,16 @@ tasks:
           exit 1
         }
 
+  ci:check-hugepages:
+    desc: Fail when the host reserves no hugepages
+    silent: true
+    cmds:
+      - |
+        grep -qv '^0$' /sys/kernel/mm/hugepages/*/nr_hugepages || {
+          echo "The host reserves no hugepages. See doc/development/ci_runner_setup.md" >&2
+          exit 1
+        }
+
   ci:build-dependencies:
     desc: Build dependency cache misses selected by CI_BUILD_ variables
     cmds:
