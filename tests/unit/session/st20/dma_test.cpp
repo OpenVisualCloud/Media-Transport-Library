@@ -159,3 +159,15 @@ TEST_F(St20RxDmaRedundantTest, StalledEngineSkewedPortsFlushOncePerNewerFrame) {
   feed(0, 4000, MTL_SESSION_PORT_P);
   EXPECT_EQ(frames_received(), 1) << "frame 1000 completes once its copies do";
 }
+
+/* The call returns a bool: an error code would read as true. */
+TEST(St20RxDmaEnabledTest, FalseOnAHandleBeingFreed) {
+  ASSERT_EQ(ut20_init(), 0);
+  ut20_cb_ctx* ctx = ut20_cb_create();
+  ASSERT_NE(ctx, nullptr);
+  ut20_cb_force_destroying(ctx);
+
+  EXPECT_FALSE(st20_rx_dma_enabled(ut20_cb_handle(ctx)));
+
+  ut20_cb_destroy(ctx);
+}

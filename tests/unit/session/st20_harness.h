@@ -449,6 +449,8 @@ void ut20_cb_destroy(ut20_cb_ctx* ctx);
 bool ut20_cb_wedged(const ut20_cb_ctx* ctx);
 st20_rx_handle ut20_cb_handle(ut20_cb_ctx* ctx);
 st22_rx_handle ut20_cb_handle22(ut20_cb_ctx* ctx);
+/* The st20 handle as a free that has begun leaves it. */
+void ut20_cb_force_destroying(ut20_cb_ctx* ctx);
 struct st20rc_rx_ctx* ut20_cb_st20rc_handle(ut20_cb_ctx* ctx);
 /* Whether the combined session is still ready and holds its transport. */
 bool ut20_cb_st20rc_kept(const ut20_cb_ctx* ctx);
