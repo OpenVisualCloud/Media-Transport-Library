@@ -45,8 +45,7 @@ TEST(St40PipelineTxBlocking, BlockedGetFrameWakesPromptlyOnGenuineFree) {
     std::this_thread::sleep_for(std::chrono::milliseconds(80));
     /* Real transport release path: IN_USER -> READY -> IN_TRANSMITTING ->
      * FREE. tx_st40p_frame_done() is what calls
-     * tx_st40p_notify_frame_available(), the only source of a genuine wake --
-     * ut40p_tx_put_frame_abort() skips it entirely. */
+     * tx_st40p_notify_frame_available(), the wake of a frame the transport sent. */
     release_ret[0] = ut40p_tx_put_frame(ctx, held);
     uint16_t idx;
     release_ret[1] = ut40p_tx_next_frame(ctx, &idx);
@@ -291,5 +290,39 @@ TEST(St40PipelineTxBlocking, DestroyEndsEveryBlockedGet) {
         << "destroy did not end the wait of getter " << i;
   }
 
+  ut40p_tx_ctx_destroy(ctx);
+}
+
+/* An app that gives a frame back unsent (put_frame_abort) must wake a get_frame()
+ * blocked for a frame; it must not sleep until its timeout with the frame free. */
+TEST(St40PipelineTxBlocking, PutFrameAbortWakesABlockedGet) {
+  ASSERT_EQ(ut40p_tx_init(), 0) << "EAL init failed";
+
+  constexpr uint64_t kBlockTimeoutNs = 2ULL * 1000 * 1000 * 1000; /* 2 s */
+
+  ut40p_tx_ctx* ctx = ut40p_tx_ctx_create(1);
+  ASSERT_NE(ctx, nullptr);
+  ut40p_tx_ctx_enable_blocking(ctx, kBlockTimeoutNs);
+
+  struct st40_frame_info* held = ut40p_tx_get_frame(ctx);
+  ASSERT_NE(held, nullptr);
+
+  struct st40_frame_info* frame = nullptr;
+  std::chrono::steady_clock::time_point got_at;
+  std::thread getter([&]() {
+    frame = ut40p_tx_get_frame(ctx);
+    got_at = std::chrono::steady_clock::now();
+  });
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+  const auto t0 = std::chrono::steady_clock::now();
+  ASSERT_EQ(ut40p_tx_put_frame_abort(ctx, held), 0);
+  getter.join();
+
+  ASSERT_NE(frame, nullptr) << "the aborted frame was never claimed";
+  EXPECT_LT(got_at - t0, std::chrono::nanoseconds(kBlockTimeoutNs) / 2)
+      << "get_frame slept until its timeout with the aborted frame free";
+
+  ASSERT_EQ(ut40p_tx_put_frame_abort(ctx, frame), 0);
   ut40p_tx_ctx_destroy(ctx);
 }

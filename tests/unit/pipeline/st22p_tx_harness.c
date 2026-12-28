@@ -202,6 +202,10 @@ int ut22p_tx_put_frame(ut22p_tx_ctx* ctx, struct st_frame* frame) {
   return st22p_tx_put_frame(&ctx->pipeline, frame);
 }
 
+int ut22p_tx_put_frame_abort(ut22p_tx_ctx* ctx, struct st_frame* frame) {
+  return st22p_tx_put_frame_abort(&ctx->pipeline, frame);
+}
+
 int ut22p_tx_next_frame(ut22p_tx_ctx* ctx, uint16_t* idx) {
   struct st22_tx_frame_meta meta;
   memset(&meta, 0, sizeof(meta));

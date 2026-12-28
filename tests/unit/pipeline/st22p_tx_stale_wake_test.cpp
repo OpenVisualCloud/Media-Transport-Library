@@ -147,3 +147,37 @@ TEST(St22PipelineTxBlocking, TwoFrameDonesWakeTwoWaiters) {
 
   ut22p_tx_ctx_destroy(ctx);
 }
+
+/* An app that gives a frame back unsent (put_frame_abort) must wake a get_frame()
+ * blocked for a frame; it must not sleep until its timeout with the frame free. */
+TEST(St22PipelineTxBlocking, PutFrameAbortWakesABlockedGet) {
+  ASSERT_EQ(ut22p_tx_init(), 0) << "EAL init failed";
+
+  constexpr uint64_t kBlockTimeoutNs = 2ULL * 1000 * 1000 * 1000; /* 2 s */
+
+  ut22p_tx_ctx* ctx = ut22p_tx_ctx_create(1);
+  ASSERT_NE(ctx, nullptr);
+  ut22p_tx_ctx_enable_blocking(ctx, kBlockTimeoutNs);
+
+  struct st_frame* held = ut22p_tx_get_frame(ctx);
+  ASSERT_NE(held, nullptr);
+
+  struct st_frame* frame = nullptr;
+  std::chrono::steady_clock::time_point got_at;
+  std::thread getter([&]() {
+    frame = ut22p_tx_get_frame(ctx);
+    got_at = std::chrono::steady_clock::now();
+  });
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+  const auto t0 = std::chrono::steady_clock::now();
+  ASSERT_EQ(ut22p_tx_put_frame_abort(ctx, held), 0);
+  getter.join();
+
+  ASSERT_NE(frame, nullptr) << "the aborted frame was never claimed";
+  EXPECT_LT(got_at - t0, std::chrono::nanoseconds(kBlockTimeoutNs) / 2)
+      << "get_frame slept until its timeout with the aborted frame free";
+
+  ASSERT_EQ(ut22p_tx_put_frame_abort(ctx, frame), 0);
+  ut22p_tx_ctx_destroy(ctx);
+}

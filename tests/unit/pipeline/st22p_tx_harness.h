@@ -102,6 +102,9 @@ void ut22p_tx_set_notify_frame_late(ut22p_tx_ctx* ctx,
 struct st_frame* ut22p_tx_get_frame(ut22p_tx_ctx* ctx);
 int ut22p_tx_put_frame(ut22p_tx_ctx* ctx, struct st_frame* frame);
 
+/* Cancel a got frame: IN_USER -> FREE (wraps st22p_tx_put_frame_abort). */
+int ut22p_tx_put_frame_abort(ut22p_tx_ctx* ctx, struct st_frame* frame);
+
 /* consumer (transport) side: returns 0 and sets *idx on success, -EBUSY when
  * no ENCODED frame is pending. */
 int ut22p_tx_next_frame(ut22p_tx_ctx* ctx, uint16_t* idx);

@@ -911,6 +911,7 @@ int st20p_tx_put_frame(st20p_tx_handle handle, struct st_frame* frame) {
       err("%s(%d), frame %u user meta size %" PRId64 " too large\n", __func__, idx,
           producer_idx, frame->user_meta_size);
       atomic_store_explicit(&framebuff->stat, ST20P_TX_FRAME_FREE, memory_order_release);
+      tx_st20p_notify_frame_available(ctx);
       ret = -EIO;
       goto out;
     }
@@ -980,6 +981,7 @@ int st20p_tx_put_frame_abort(st20p_tx_handle handle, struct st_frame* frame) {
   atomic_store_explicit(&framebuff->stat, ST20P_TX_FRAME_FREE, memory_order_release);
   ctx->stat_drop_frame++;
   atomic_fetch_add_explicit(&ctx->stat_frames_dropped, 1, memory_order_relaxed);
+  tx_st20p_notify_frame_available(ctx);
   dbg("%s(%d), frame %u aborted\n", __func__, idx, producer_idx);
   ret = 0;
 out:

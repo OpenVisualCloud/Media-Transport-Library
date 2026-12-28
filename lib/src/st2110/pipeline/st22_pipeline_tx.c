@@ -910,6 +910,7 @@ int st22p_tx_put_frame_abort(st22p_tx_handle handle, struct st_frame* frame) {
 
   framebuff->stat = ST22P_TX_FRAME_FREE;
   ctx->stat_drop_frame++;
+  tx_st22p_notify_frame_available(ctx);
   dbg("%s(%d), frame %u aborted\n", __func__, idx, producer_idx);
   ret = 0;
 out:
