@@ -473,6 +473,11 @@ int ut20_cb_call_in_poll(ut20_cb_ctx* ctx, enum ut20_cb_api call, int idx);
  * *returned_during_poll whether it returned before that poll did. */
 int ut20_cb_call_during_poll(ut20_cb_ctx* ctx, enum ut20_cb_api call,
                              bool* returned_during_poll);
+/* The call on session 0, which the admin moves to scheduler 1 after the call read its
+ * slot and before it locked it. reused: a create put session 1 in the slot meanwhile,
+ * else it is empty. *other_kept: session 1 has the source it had. */
+int ut20_cb_call_racing_migration(ut20_cb_ctx* ctx, enum ut20_cb_api call, bool reused,
+                                  bool* other_kept);
 
 /* A port as the no-DMA packing reads it: mt_if_nb_rx_desc(), mt_if_rx_l3_fit() and
  * mt_if_rx_l3_desc(). */

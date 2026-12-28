@@ -34,6 +34,7 @@ using St20RxSessionLockOwnCallbackTest = St20RxSessionLockTest;
 using St20RxSessionLockPeerStatsTest = St20RxSessionLockTest;
 using St20RxSessionLockPeerControlTest = St20RxSessionLockTest;
 using St20RxSessionLockOtherThreadTest = St20RxSessionLockTest;
+using St20RxSessionLockRacingTest = St20RxSessionLockTest;
 
 /* Its scheduler would spin on the lock it holds itself. */
 TEST_P(St20RxSessionLockOwnCallbackTest, LeavesTheSessionWorking) {
@@ -64,6 +65,23 @@ TEST_P(St20RxSessionLockOtherThreadTest, WaitsForThePollThenTakesEffect) {
   EXPECT_EQ(0, ut20_cb_call_during_poll(ctx_, GetParam(), &returned_during_poll));
   EXPECT_FALSE(returned_during_poll);
   EXPECT_TRUE(ut20_cb_took_effect(ctx_, GetParam()));
+}
+
+/* A migration moves the session before it frees the old slot, so a retry finds it. */
+TEST_P(St20RxSessionLockRacingTest, FindsASessionThatMigratedWhileItWaited) {
+  bool other_kept = false;
+
+  EXPECT_EQ(0, ut20_cb_call_racing_migration(ctx_, GetParam(), false, &other_kept));
+  EXPECT_TRUE(ut20_cb_took_effect(ctx_, GetParam()));
+  EXPECT_TRUE(other_kept);
+}
+
+TEST_P(St20RxSessionLockRacingTest, LeavesTheSessionThatGotTheOldSlot) {
+  bool other_kept = false;
+
+  EXPECT_EQ(0, ut20_cb_call_racing_migration(ctx_, GetParam(), true, &other_kept));
+  EXPECT_TRUE(ut20_cb_took_effect(ctx_, GetParam()));
+  EXPECT_TRUE(other_kept);
 }
 
 std::string CallName(const ::testing::TestParamInfo<ut20_cb_api>& info) {
@@ -98,5 +116,8 @@ INSTANTIATE_TEST_SUITE_P(Calls, St20RxSessionLockPeerControlTest,
                          CallName);
 INSTANTIATE_TEST_SUITE_P(Calls, St20RxSessionLockOtherThreadTest,
                          ::testing::Values(UT20_CB_STATS_GET, UT20_CB_FREE), CallName);
+INSTANTIATE_TEST_SUITE_P(Calls, St20RxSessionLockRacingTest,
+                         ::testing::Values(UT20_CB_UPDATE_SRC, UT20_CB_ST22_UPDATE_SRC),
+                         CallName);
 
 }  // namespace

@@ -174,22 +174,40 @@ int rv_mgr_update(struct st_rx_video_sessions_mgr* mgr) {
   return 0;
 }
 
-static int rv_mgr_update_src(struct st_rx_video_sessions_mgr* mgr,
-                             struct st_rx_video_session_impl* s,
+/* 0 with the lock of s held and its slot in *mgr / *idx; -EIO if neither try found s in
+ * the slot it read, i.e. migrations raced both. */
+static int rv_api_lock(struct st_rx_video_session_impl* s,
+                       struct st_rx_video_sessions_mgr** mgr, int* idx) {
+  /* a migration moves s before it releases the old slot, so one retry finds it */
+  for (int tries = 0; tries < 2; tries++) {
+    struct st_rx_video_sessions_mgr* m = s->parent;
+    int i = s->idx;
+
+    if (!rx_video_session_get(m, i)) continue;
+    if (m->sessions[i] == s) {
+      *mgr = m;
+      *idx = i;
+      return 0;
+    }
+    rx_video_session_put(m, i);
+  }
+  return -EIO;
+}
+
+static int rv_mgr_update_src(struct st_rx_video_session_impl* s,
                              struct st_rx_source_info* src) {
-  int ret = -EIO, midx = mgr->idx, idx = s->idx;
+  struct st_rx_video_sessions_mgr* mgr = s->parent;
+  int idx;
 
   /* in a callback the scheduler may hold the lock, and the flow setup would stall it */
   if (mt_sch_on_own_thread(mt_sch_instance(mgr->parent, mgr->idx))) return -EBUSY;
-  s = rx_video_session_get(mgr, idx); /* get the lock */
-  if (!s) {
-    err("%s(%d,%d), get session fail\n", __func__, midx, idx);
-    return -EIO;
-  }
+  int ret = rv_api_lock(s, &mgr, &idx);
+  if (ret < 0) return ret;
+
   ret = rv_update_src(mgr, s, src);
   rx_video_session_put(mgr, idx);
   if (ret < 0) {
-    err("%s(%d,%d), fail %d\n", __func__, midx, idx, ret);
+    err("%s(%d,%d), fail %d\n", __func__, mgr->idx, idx, ret);
     return ret;
   }
 
@@ -508,8 +526,7 @@ static int rv_quota_mbs_wo_dma(struct mtl_main_impl* impl, struct st20_rx_ops* o
   return quota_mbs * ST_QUOTA_TX1080P_PER_SCH / per_sch;
 }
 
-static int rv_api_update_source(struct mtl_sch_impl* sch,
-                                struct st_rx_video_session_impl* s,
+static int rv_api_update_source(struct st_rx_video_session_impl* s,
                                 struct st_rx_source_info* src) {
   int idx = s->idx;
   int ret;
@@ -517,7 +534,7 @@ static int rv_api_update_source(struct mtl_sch_impl* sch,
   ret = st_rx_source_info_check(src, s->ops.num_port);
   if (ret < 0) return ret;
 
-  ret = rv_mgr_update_src(&sch->rx_video_mgr, s, src);
+  ret = rv_mgr_update_src(s, src);
   if (ret == -EBUSY) {
     warn("%s(%d), not from a callback of its scheduler\n", __func__, idx);
     return ret;
@@ -800,7 +817,7 @@ int st20_rx_update_source(st20_rx_handle handle, struct st_rx_source_info* src) 
   int ret;
 
   MT_HANDLE_GUARD(s_impl, MT_HANDLE_RX_VIDEO, -EIO);
-  ret = rv_api_update_source(s_impl->sch, s_impl->impl, src);
+  ret = rv_api_update_source(s_impl->impl, src);
   MT_HANDLE_RELEASE(s_impl);
   return ret;
 }
@@ -1103,7 +1120,7 @@ int st22_rx_update_source(st22_rx_handle handle, struct st_rx_source_info* src) 
   int ret;
 
   MT_HANDLE_GUARD(s_impl, MT_ST22_HANDLE_RX_VIDEO, -EIO);
-  ret = rv_api_update_source(s_impl->sch, s_impl->impl, src);
+  ret = rv_api_update_source(s_impl->impl, src);
   MT_HANDLE_RELEASE(s_impl);
   return ret;
 }
