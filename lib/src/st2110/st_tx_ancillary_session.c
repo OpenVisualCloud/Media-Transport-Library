@@ -878,15 +878,8 @@ static int tx_ancillary_session_build_packet_chain(struct mtl_main_impl* impl,
         s->st40_anc_idx = 0;
         s->port_user_stats.common.port[s_port].frames++;
         s->st40_rtp_time = rtp->base.tmstamp;
-        bool second_field = false;
-        bool rfc8331_interlaced = ops->interlaced && !tx_ancillary_session_is_fmd(s);
-        if (rfc8331_interlaced) {
-          struct st40_rfc8331_rtp_hdr* rfc8331 = (struct st40_rfc8331_rtp_hdr*)&udp[1];
-          second_field = (rfc8331->first_hdr_chunk.f == 0b11) ? true : false;
-          st40_rfc8331_rtp_hdr_bswap(rfc8331);
-        }
-        if (rfc8331_interlaced) {
-          if (second_field) {
+        if (ops->interlaced && !tx_ancillary_session_is_fmd(s)) {
+          if (rtp->first_hdr_chunk.f == 0b11) {
             s->port_user_stats.stat_interlace_second_field++;
           } else {
             s->port_user_stats.stat_interlace_first_field++;
