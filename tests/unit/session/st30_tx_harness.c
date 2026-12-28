@@ -522,6 +522,18 @@ int ut_txa30_rtp_put_and_visit(ut_txa30_ctx* ctx) {
   return 0;
 }
 
+void ut_txa30_set_trans_ring_thresh(ut_txa30_ctx* ctx, uint16_t pkts) {
+  ctx->session.trans_ring_thresh = pkts;
+}
+
+int ut_txa30_stat_build_ret_code(const ut_txa30_ctx* ctx) {
+  return ctx->session.stat_build_ret_code;
+}
+
+int ut_txa30_err_rtp_ring_full(void) {
+  return -STI_RTP_RING_FULL;
+}
+
 uint64_t ut_txa30_stat_build(const ut_txa30_ctx* ctx, int leg) {
   return ctx->session.port_user_stats.common.port[leg].build;
 }

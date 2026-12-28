@@ -961,7 +961,7 @@ static int tx_audio_session_tasklet_rtp(struct mtl_main_impl* impl,
     return MTL_TASKLET_ALL_DONE;
   }
   if (mt_u64_fifo_count(ring_p) >= s->trans_ring_thresh) {
-    s->stat_build_ret_code = -STI_FRAME_RING_FULL;
+    s->stat_build_ret_code = -STI_RTP_RING_FULL;
     return MTL_TASKLET_ALL_DONE;
   }
 

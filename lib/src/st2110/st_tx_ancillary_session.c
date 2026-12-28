@@ -1278,7 +1278,7 @@ static int tx_ancillary_session_tasklet_rtp(struct mtl_main_impl* impl,
     if (ret == 0) {
       s->inflight[MTL_SESSION_PORT_R] = NULL;
     } else {
-      s->stat_build_ret_code = -STI_RTP_INFLIGHT_ENQUEUE_FAIL;
+      s->stat_build_ret_code = -STI_RTP_INFLIGHT_R_ENQUEUE_FAIL;
       return MTL_TASKLET_ALL_DONE;
     }
   }

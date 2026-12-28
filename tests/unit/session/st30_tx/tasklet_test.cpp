@@ -84,4 +84,14 @@ TEST_F(St30TxTaskletTest, AnRlPktCountsOnce) {
   EXPECT_EQ(ut_txa30_pipe_teardown(ctx_), 0);
 }
 
+TEST_F(St30TxTaskletTest, AFullRtpLevelRingShowsTheRtpCode) {
+  ASSERT_EQ(ut_txa30_rtp_setup(ctx_, 1), 0);
+  ut_txa30_set_trans_ring_thresh(ctx_, 1);
+  ASSERT_EQ(ut_txa30_rtp_put_and_visit(ctx_), 0);
+  ASSERT_EQ(ut_txa30_rtp_put_and_visit(ctx_), 0);
+
+  EXPECT_EQ(ut_txa30_stat_build_ret_code(ctx_), ut_txa30_err_rtp_ring_full());
+  ut_txa30_rtp_teardown(ctx_);
+}
+
 }  // namespace

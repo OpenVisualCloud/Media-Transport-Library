@@ -40,6 +40,13 @@ class St40TxTaskletTest : public ::testing::Test {
     ASSERT_EQ(ut_txa_prepare_frame_tasklet(ctx_, ST10_TIMESTAMP_FMT_TAI, 0, 1), 0);
     ut_txa_set_frame_count(ctx_, frames);
   }
+  /* an app RTP pkt of one frame, then a visit at its time */
+  void SendRtp() {
+    uint8_t pkt[20] = {0x80, 113, 0, 0, 0, 0, 0, 1};
+    ASSERT_EQ(ut_txa_put_app_rtp(ctx_, pkt, sizeof(pkt)), 0);
+    SetTime(ut_txa_tsc_time_cursor(ctx_));
+    ut_txa_step_frame_tasklet(ctx_);
+  }
   ut_txa_ctx* ctx_ = nullptr;
 };
 
@@ -118,6 +125,17 @@ TEST_F(St40TxTaskletTest, ANewDestinationKeepsTheRandomSourcePort) {
 
   ASSERT_EQ(ut_txa_update_dst_no_port(ctx_), 0);
   EXPECT_EQ(ut_txa_src_port(ctx_), created);
+}
+
+TEST_F(St40TxTaskletTest, ARefusedRedundantRtpPktShowsItsOwnCode) {
+  ASSERT_EQ(ut_txa_prepare_rtp_tasklet(ctx_), 0);
+  ASSERT_EQ(ut_txa_add_rtp_r_leg(ctx_, 4), 0);
+  ASSERT_NO_FATAL_FAILURE(SendRtp());
+  ASSERT_NO_FATAL_FAILURE(SendRtp()); /* the R ring is full: inflight */
+  ut_txa_step_frame_tasklet(ctx_);
+
+  EXPECT_EQ(ut_txa_stat_build_ret_code(ctx_), ut_txa_err_rtp_inflight_r());
+  ut_txa_remove_r_leg(ctx_);
 }
 
 }  // namespace

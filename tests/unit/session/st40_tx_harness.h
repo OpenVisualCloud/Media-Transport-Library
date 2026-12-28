@@ -43,6 +43,10 @@ int ut_txa_prepare_frame_tasklet(ut_txa_ctx* ctx, enum st10_timestamp_fmt tfmt,
                                  uint64_t timestamp, unsigned int packets);
 /* prepare_frame_tasklet(), then RTP level with an app packet ring, as without chain. */
 int ut_txa_prepare_rtp_tasklet(ut_txa_ctx* ctx);
+/* After prepare_rtp_tasklet(): a second leg with r_mbufs mbufs and a ring of one pkt. */
+int ut_txa_add_rtp_r_leg(ut_txa_ctx* ctx, unsigned int r_mbufs);
+void ut_txa_remove_r_leg(ut_txa_ctx* ctx);
+int ut_txa_err_rtp_inflight_r(void);
 /* Queue an app RTP packet as st40_tx_put_mbuf() does without chain. */
 int ut_txa_put_app_rtp(ut_txa_ctx* ctx, const uint8_t* rtp, uint16_t len);
 /* After prepare_frame_tasklet(): chained, two ports, R header alloc fails. */

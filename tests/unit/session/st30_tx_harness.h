@@ -86,6 +86,10 @@ int ut_txa30_rtp_setup(ut_txa30_ctx* ctx, int num_port);
 void ut_txa30_rtp_teardown(ut_txa30_ctx* ctx);
 /* the app puts one pkt, then one visit of tx_audio_session_tasklet_rtp() */
 int ut_txa30_rtp_put_and_visit(ut_txa30_ctx* ctx);
+/* the builder stops at pkts pkts in the trans ring */
+void ut_txa30_set_trans_ring_thresh(ut_txa30_ctx* ctx, uint16_t pkts);
+int ut_txa30_stat_build_ret_code(const ut_txa30_ctx* ctx);
+int ut_txa30_err_rtp_ring_full(void);
 uint64_t ut_txa30_stat_build(const ut_txa30_ctx* ctx, int leg);
 uint64_t ut_txa30_stat_packets(const ut_txa30_ctx* ctx, int leg);
 uint64_t ut_txa30_stat_bytes(const ut_txa30_ctx* ctx, int leg);
