@@ -81,6 +81,15 @@ int ut_txa30_update_dst_no_port(ut_txa30_ctx* ctx);
 uint16_t ut_txa30_dst_port(const ut_txa30_ctx* ctx);
 uint16_t ut_txa30_src_port(const ut_txa30_ctx* ctx);
 
+/* An RTP level session without chain on num_port legs whose R pool holds one mbuf */
+int ut_txa30_rtp_setup(ut_txa30_ctx* ctx, int num_port);
+void ut_txa30_rtp_teardown(ut_txa30_ctx* ctx);
+/* the app puts one pkt, then one visit of tx_audio_session_tasklet_rtp() */
+int ut_txa30_rtp_put_and_visit(ut_txa30_ctx* ctx);
+uint64_t ut_txa30_stat_build(const ut_txa30_ctx* ctx, int leg);
+uint64_t ut_txa30_stat_packets(const ut_txa30_ctx* ctx, int leg);
+uint64_t ut_txa30_stat_bytes(const ut_txa30_ctx* ctx, int leg);
+
 /* ── accessors ─────────────────────────────────────────────────────────── */
 uint64_t ut_txa30_cur_epochs(const ut_txa30_ctx* ctx);
 uint64_t ut_txa30_ptp_time_cursor(const ut_txa30_ctx* ctx);

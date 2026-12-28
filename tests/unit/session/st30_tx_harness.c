@@ -118,6 +118,11 @@ static int ut_txa30_notify_frame_done(void* priv, uint16_t frame_idx,
   return 0;
 }
 
+static int ut_txa30_notify_rtp_done(void* priv) {
+  (void)priv;
+  return 0;
+}
+
 static struct ut_txa30_ctx* ut_txa30_active_ctx;
 
 static long double ut_txa30_rl_queued_desc(struct ut_txa30_ctx* ctx) {
@@ -468,6 +473,65 @@ uint16_t ut_txa30_dst_port(const ut_txa30_ctx* ctx) {
 
 uint16_t ut_txa30_src_port(const ut_txa30_ctx* ctx) {
   return ctx->session.st30_src_port[MTL_SESSION_PORT_P];
+}
+
+int ut_txa30_rtp_setup(ut_txa30_ctx* ctx, int num_port) {
+  static unsigned int test_idx;
+  struct st_tx_audio_session_impl* s = &ctx->session;
+  char name[RTE_RING_NAMESIZE];
+
+  (void)snprintf(name, sizeof(name), "ut_txa30_rtp_%u", test_idx++);
+  s->ops.type = ST30_TYPE_RTP_LEVEL;
+  s->ops.num_port = num_port;
+  s->ops.notify_rtp_done = ut_txa30_notify_rtp_done;
+  s->tx_no_chain = true;
+  s->trans_ring_thresh = 32;
+  s->packet_ring = ut_ring_create(name, 32);
+  s->mbuf_mempool_hdr[MTL_SESSION_PORT_R] =
+      rte_pktmbuf_pool_create(name, 1, 0, sizeof(struct mt_muf_priv_data),
+                              RTE_MBUF_DEFAULT_BUF_SIZE, (int)rte_socket_id());
+  for (int i = 0; i < num_port; i++) {
+    s->trans_ring[i] = mt_u64_fifo_init(32, (int)rte_socket_id());
+    if (!s->trans_ring[i]) return -ENOMEM;
+  }
+  return s->packet_ring && s->mbuf_mempool_hdr[MTL_SESSION_PORT_R] ? 0 : -ENOMEM;
+}
+
+void ut_txa30_rtp_teardown(ut_txa30_ctx* ctx) {
+  struct st_tx_audio_session_impl* s = &ctx->session;
+
+  tx_audio_session_uinit_trans_ring(s);
+  if (s->packet_ring) ut_ring_drain(s->packet_ring);
+  rte_ring_free(s->packet_ring);
+  s->packet_ring = NULL;
+  rte_mempool_free(s->mbuf_mempool_hdr[MTL_SESSION_PORT_R]);
+  s->mbuf_mempool_hdr[MTL_SESSION_PORT_R] = NULL;
+}
+
+int ut_txa30_rtp_put_and_visit(ut_txa30_ctx* ctx) {
+  struct rte_mbuf* m = rte_pktmbuf_alloc(ut_pool());
+
+  if (!m) return -ENOMEM;
+  m->data_len = m->pkt_len = sizeof(struct st_rfc3550_audio_hdr) + 1;
+  memset(rte_pktmbuf_mtod(m, void*), 0, m->data_len);
+  if (rte_ring_sp_enqueue(ctx->session.packet_ring, m) < 0) {
+    rte_pktmbuf_free(m);
+    return -ENOSPC;
+  }
+  tx_audio_session_tasklet_rtp(&ctx->impl, &ctx->session);
+  return 0;
+}
+
+uint64_t ut_txa30_stat_build(const ut_txa30_ctx* ctx, int leg) {
+  return ctx->session.port_user_stats.common.port[leg].build;
+}
+
+uint64_t ut_txa30_stat_packets(const ut_txa30_ctx* ctx, int leg) {
+  return ctx->session.port_user_stats.common.port[leg].packets;
+}
+
+uint64_t ut_txa30_stat_bytes(const ut_txa30_ctx* ctx, int leg) {
+  return ctx->session.port_user_stats.common.port[leg].bytes;
 }
 
 /* ── accessors ─────────────────────────────────────────────────────────── */
