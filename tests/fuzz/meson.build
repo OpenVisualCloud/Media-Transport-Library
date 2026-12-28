@@ -77,7 +77,7 @@ foreach target : fuzz_targets
   deps = [mtl_internal_dep, dpdk_dep, libm_dep, stdcpp_dep] + fuzzer_deps + fuzz_extra_deps
   executable(
     exe_name,
-    src,
+    [src, 'fuzz_eal.c'],
     include_directories : fuzz_include_dirs,
     c_args : fuzz_c_args,
     link_args : fuzz_link_args,

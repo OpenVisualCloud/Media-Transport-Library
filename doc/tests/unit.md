@@ -99,7 +99,7 @@ For ASan over the library code, use the [integration tests](integration.md). [Ad
 
 | File in `common/` | What it gives |
 | --- | --- |
-| `ut_common.h`, `ut_common.c` | `ut_eal_init()`: the EAL, once for each process (`--no-huge --no-shconf -c1 -n1 --no-pci`). `ut_pool()`, `ut_ring_create()`, `ut_ring_drain()`. The HW RX timestamp field. `ut_guarded_copy()`: a copy that ends at a `PROT_NONE` page, so a read past it faults. `ut_rte_alloc_count()`. A fake TSC (`ut_clock_*`) for the `mt_get_tsc()` seams |
+| `ut_common.h`, `ut_common.c` | `ut_eal_init()`: the EAL, once for each process, on the first allowed CPU. `ut_pin_worker()`: a thread on another one. `ut_pool()`, `ut_ring_create()`, `ut_ring_drain()`. The HW RX timestamp field. `ut_guarded_copy()`: a copy that ends at a `PROT_NONE` page, so a read past it faults. `ut_rte_alloc_count()`. A fake TSC (`ut_clock_*`) for the `mt_get_tsc()` seams |
 | `ut_fault.h`, `ut_fault.c` | Fault injection for the attach tests: when armed, the N-th call that can fail at a seam fails. It also counts each resource that a seam gives or takes back |
 | `ut_tx_ring.h`, `ut_tx_ring.c` | A model of the TX ring of the DPDK Intel drivers, ported from DPDK 26.07 |
 | `ut_known_bug.h` | `UT_KNOWN_BUG(reason)`: see [Add a test](#add-a-test) |
