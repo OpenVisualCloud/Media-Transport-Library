@@ -69,6 +69,19 @@ comm -12 own dso                     # shadowed: no instrumentation
 comm -12 undef dso | comm -23 - own  # resolved from libmtl.so: instrumented
 ```
 
+## ThreadSanitizer
+
+`StFramePoolTest` tests the locks and atomics that all the pipelines share. Its two stress cases take less than 2 s in the normal suite. ThreadSanitizer also finds a wrong memory order in them, which a pass on x86 does not show:
+
+```bash
+meson setup build_tsan -Denable_unit_tests=true -Db_sanitize=thread -Db_lundef=false \
+  -Dc_args='-Wno-tsan -Wno-stringop-truncation'
+ninja -C build_tsan tests/unit/UnitTest
+setarch -R ./build_tsan/tests/unit/UnitTest --gtest_filter='StFramePoolTest.*'
+```
+
+`setarch -R` turns address randomization off. Without it, some kernels stop the program with `unexpected memory mapping`.
+
 ## Cases with a time budget
 
 These cases start threads and have a wall-clock budget. On a busy host, a case can overrun its budget and fail. A failure that also occurs on an idle host is a defect.
@@ -76,7 +89,7 @@ These cases start threads and have a wall-clock budget. On a busy host, a case c
 <details>
 <summary>The suites and cases with a budget</summary>
 
-- All the cases of these suites: `St20PipelineRxConcurrency`, `St20PipelineTxConcurrency`, `St20PipelineConcurrency`, `St20PipelineConcurrencyStress`, `St22PipelineConcurrency`,
+- All the cases of these suites: `StFramePoolTest`, `St20PipelineRxConcurrency`, `St20PipelineTxConcurrency`, `St20PipelineConcurrency`, `St20PipelineConcurrencyStress`, `St22PipelineConcurrency`,
   `St22PipelineConcurrencyStress`, `St30PipelineConcurrency`, `St40PipelineConcurrency`, `St20PipelineTxBlocking`, `WaitSites/St20PipelineRxBlocking`, `St20PipelineRxBlockingConvert`,
   `PipelineTxWakeBlock`, `Calls/St20TxSessionStatsCallTest`, `MtSchQuiescentTest`, `Ends/MtSchQuiescentPassTest`, each `St20RxSessionLock*` suite and each `*RxVideoCallbackTest` suite.
 - In `St22PipelineRxBlocking`, `St22PipelineTxBlocking`, `St22PipelineTxEncodeBlocking`, `St30PipelineRxBlocking`, `St30PipelineTxBlocking`, `St40PipelineRxBlocking` and `St40PipelineTxBlocking`: the 3 `*WakePostedBeforeWaitIsNotLost` cases, the 5 `*FrameReadyWakesABlockedGet` cases, the 2 `*FirstFrameEndsANotReadyWait` cases and the 8 `*DestroyEndsEveryBlockedGet` cases.

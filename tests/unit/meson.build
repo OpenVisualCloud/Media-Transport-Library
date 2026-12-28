@@ -238,6 +238,8 @@ unit_sources = [
   'session/rtcp/nack_attack_test.cpp',
   'session/rtcp/copy_pool_test.cpp',
   'session/rtcp/buffer_reset_test.cpp',
+  'pipeline/st_frame_pool_harness.c',
+  'pipeline/st_frame_pool_test.cpp',
   'pipeline/st20p_harness.c',
   'pipeline/st20p_test.cpp',
   'pipeline/st20p_rx_concurrency_test.cpp',

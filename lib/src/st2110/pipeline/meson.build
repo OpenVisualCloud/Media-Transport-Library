@@ -2,6 +2,7 @@
 # Copyright 2022 Intel Corporation
 
 sources += files(
+	'st_frame_pool.c',
 	'st_plugin.c',
 	'st22_pipeline_tx.c',
 	'st22_pipeline_rx.c',
