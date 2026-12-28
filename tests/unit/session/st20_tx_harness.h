@@ -1204,6 +1204,22 @@ struct ut_admin_replaced {
 };
 int ut_admin_video_migrate_replaced(bool rx, enum ut_admin_replace how,
                                     struct ut_admin_replaced* r);
+/* A free of a session on scheduler 0 that has read the scheduler from the handle and
+ * waits for its manager mutex while the admin moves the session to scheduler 1. */
+enum ut_admin_free {
+  UT_ADMIN_FREE_ST20_TX,
+  UT_ADMIN_FREE_ST22_TX,
+  UT_ADMIN_FREE_ST20_RX,
+  UT_ADMIN_FREE_ST22_RX,
+};
+struct ut_admin_freed {
+  int ret;       /* of the free */
+  bool attached; /* scheduler 1 still holds the session after it */
+  int from_puts; /* references the free gave back to scheduler 0 */
+  int to_puts;   /* and to scheduler 1 */
+};
+/* Returns < 0 if the free did not get to the mutex or the move failed. */
+int ut_admin_video_free_migrated(enum ut_admin_free kind, struct ut_admin_freed* r);
 /* The admin thread of a new instance, started after its wake signal came: the link polls
  * it ran by timeout_ms. */
 int ut_admin_polls_after_early_wake(int timeout_ms);

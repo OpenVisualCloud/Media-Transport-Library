@@ -531,17 +531,26 @@ static int rv_api_update_source(struct mtl_sch_impl* sch,
   return 0;
 }
 
-/* detaches the session and gives its quota back to the scheduler */
-static void rv_api_free(struct mtl_sch_impl* sch, struct st_rx_video_session_impl* s,
-                        int quota_mbs) {
-  int sch_idx = sch->idx, idx = s->idx;
+/* detaches the session and gives its quota back to its scheduler, *handle_sch */
+static int rv_api_free(struct mtl_sch_impl** handle_sch,
+                       struct st_rx_video_session_impl* s, int quota_mbs) {
+  struct mtl_sch_impl* sch = *handle_sch;
   int ret;
 
   mt_pthread_mutex_lock(&sch->rx_video_mgr_mutex);
+  /* a migration, which holds the mutex of both schedulers, may have moved it since */
+  while (sch != *handle_sch) {
+    mt_pthread_mutex_unlock(&sch->rx_video_mgr_mutex);
+    sch = *handle_sch;
+    mt_pthread_mutex_lock(&sch->rx_video_mgr_mutex);
+  }
+  int sch_idx = sch->idx, idx = s->idx;
   ret = rv_mgr_detach(&sch->rx_video_mgr, s);
   mt_pthread_mutex_unlock(&sch->rx_video_mgr_mutex);
-  if (ret < 0)
+  if (ret < 0) {
     err("%s(%d,%d), st_rx_video_sessions_mgr_detach fail\n", __func__, sch_idx, idx);
+    return ret;
+  }
 
   ret = mt_sch_put(sch, quota_mbs);
   if (ret < 0) err("%s(%d,%d), mt_sch_put fail\n", __func__, sch_idx, idx);
@@ -550,6 +559,7 @@ static void rv_api_free(struct mtl_sch_impl* sch, struct st_rx_video_session_imp
   mt_pthread_mutex_lock(&sch->rx_video_mgr_mutex);
   rv_mgr_update(&sch->rx_video_mgr);
   mt_pthread_mutex_unlock(&sch->rx_video_mgr_mutex);
+  return 0;
 }
 
 static int rv_api_put_framebuff(struct st_rx_video_session_impl* s, void* framebuff) {
@@ -981,11 +991,12 @@ int rv_st20_free(st20_rx_handle handle) {
   mt_handle_drain(&s_impl->lc_refcnt);
 
   struct mtl_main_impl* impl = s_impl->parent;
-  struct mtl_sch_impl* sch = s_impl->sch;
-  int sch_idx = sch->idx, idx = s_impl->impl->idx;
+  int sch_idx = s_impl->sch->idx, idx = s_impl->impl->idx;
+  int ret;
 
   notice("%s(%d,%d), start\n", __func__, sch_idx, idx);
-  rv_api_free(sch, s_impl->impl, s_impl->quota_mbs);
+  ret = rv_api_free(&s_impl->sch, s_impl->impl, s_impl->quota_mbs);
+  if (ret < 0) return ret;
   mt_rte_free(s_impl);
   rte_atomic32_dec(&impl->st20_rx_sessions_cnt);
   notice("%s, succ on sch %d session %d\n", __func__, sch_idx, idx);
@@ -1197,10 +1208,11 @@ int rv_st22_free(st22_rx_handle handle) {
   mt_handle_drain(&s_impl->lc_refcnt);
 
   struct mtl_main_impl* impl = s_impl->parent;
-  struct mtl_sch_impl* sch = s_impl->sch;
-  int sch_idx = sch->idx, idx = s_impl->impl->idx;
+  int sch_idx = s_impl->sch->idx, idx = s_impl->impl->idx;
+  int ret;
 
-  rv_api_free(sch, s_impl->impl, s_impl->quota_mbs);
+  ret = rv_api_free(&s_impl->sch, s_impl->impl, s_impl->quota_mbs);
+  if (ret < 0) return ret;
   mt_rte_free(s_impl);
   rte_atomic32_dec(&impl->st22_rx_sessions_cnt);
   info("%s, succ on sch %d session %d\n", __func__, sch_idx, idx);

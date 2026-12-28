@@ -6168,6 +6168,137 @@ int ut_admin_video_migrate_replaced(bool rx, enum ut_admin_replace how,
   return 0;
 }
 
+struct ut_admin_freer {
+  enum ut_admin_free kind;
+  void* handle;
+  int ret;
+};
+
+static void* ut_admin_free_thread(void* arg) {
+  struct ut_admin_freer* f = arg;
+
+  switch (f->kind) {
+    case UT_ADMIN_FREE_ST20_TX:
+      f->ret = st20_tx_free(f->handle);
+      break;
+    case UT_ADMIN_FREE_ST22_TX:
+      f->ret = st22_tx_free(f->handle);
+      break;
+    case UT_ADMIN_FREE_ST20_RX:
+      f->ret = st20_rx_free(f->handle);
+      break;
+    case UT_ADMIN_FREE_ST22_RX:
+      f->ret = st22_rx_free(f->handle);
+      break;
+  }
+  return NULL;
+}
+
+/* glibc sets the lock word of a mutex to 2 once a thread sleeps on it */
+static bool ut_admin_mutex_waited(pthread_mutex_t* mutex) {
+  for (int ms = 0; ms < 5000; ms++) {
+    if (__atomic_load_n(&mutex->__data.__lock, __ATOMIC_RELAXED) == 2) return true;
+    mt_sleep_ms(1);
+  }
+  return false;
+}
+
+int ut_admin_video_free_migrated(enum ut_admin_free kind, struct ut_admin_freed* r) {
+  const bool rx = kind == UT_ADMIN_FREE_ST20_RX || kind == UT_ADMIN_FREE_ST22_RX;
+  const int refs = 5, q = 1;
+  ut_txv_ctx* ctx = ut_txv_create();
+  struct st_tx_video_session_impl* s = mt_rte_zmalloc_socket(sizeof(*s), 0);
+  struct st_rx_video_session_impl* rs = mt_rte_zmalloc_socket(sizeof(*rs), 0);
+  struct ut_admin_freer f = {.kind = kind};
+  pthread_mutexattr_t attr;
+  pthread_t thread;
+  int ret = -ETIMEDOUT;
+
+  if (!ctx || !s || !rs) {
+    mt_rte_free(rs);
+    mt_rte_free(s);
+    ut_txv_destroy(ctx);
+    return -ENOMEM;
+  }
+  struct mtl_main_impl* impl = &ctx->impl;
+  struct mtl_sch_impl* from = mt_sch_instance(impl, 0);
+  struct mtl_sch_impl* to = mt_sch_instance(impl, 1);
+  pthread_mutex_t* mutex = rx ? &from->rx_video_mgr_mutex : &from->tx_video_mgr_mutex;
+
+  ut_txv_schs_init(impl, false);
+  for (int i = 0; i < 2; i++) {
+    struct mtl_sch_impl* sch = mt_sch_instance(impl, i);
+    sch->rx_video_mgr.parent = impl;
+    sch->rx_video_mgr.idx = i;
+    sch->data_quota_mbs_total = refs * q;
+    rte_atomic32_set(&sch->active, 1);
+    rte_atomic32_set(&sch->ref_cnt, refs);
+  }
+  /* this thread holds the mutex the move takes again */
+  pthread_mutexattr_init(&attr);
+  pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+  pthread_mutex_init(mutex, &attr);
+  pthread_mutexattr_destroy(&attr);
+
+  s->impl = impl;
+  s->mgr = &from->tx_video_mgr;
+  rs->impl = impl;
+  rs->parent = &from->rx_video_mgr;
+  from->tx_video_mgr.sessions[0] = rx ? NULL : s;
+  from->rx_video_mgr.sessions[0] = rx ? rs : NULL;
+
+#define UT_ADMIN_HANDLE(handle_impl, handle_type, session, session_handle) \
+  do {                                                                     \
+    struct handle_impl* h = mt_rte_zmalloc_socket(sizeof(*h), 0);          \
+    h->parent = impl;                                                      \
+    h->type = handle_type;                                                 \
+    h->sch = from;                                                         \
+    h->quota_mbs = q;                                                      \
+    h->impl = session;                                                     \
+    (session)->session_handle = h;                                         \
+    f.handle = h;                                                          \
+  } while (0)
+  switch (kind) {
+    case UT_ADMIN_FREE_ST20_TX:
+      UT_ADMIN_HANDLE(st_tx_video_session_handle_impl, MT_HANDLE_TX_VIDEO, s,
+                      st20_handle);
+      break;
+    case UT_ADMIN_FREE_ST22_TX:
+      UT_ADMIN_HANDLE(st22_tx_video_session_handle_impl, MT_ST22_HANDLE_TX_VIDEO, s,
+                      st22_handle);
+      break;
+    case UT_ADMIN_FREE_ST20_RX:
+      UT_ADMIN_HANDLE(st_rx_video_session_handle_impl, MT_HANDLE_RX_VIDEO, rs,
+                      st20_handle);
+      break;
+    case UT_ADMIN_FREE_ST22_RX:
+      UT_ADMIN_HANDLE(st22_rx_video_session_handle_impl, MT_ST22_HANDLE_RX_VIDEO, rs,
+                      st22_handle);
+      break;
+  }
+#undef UT_ADMIN_HANDLE
+
+  pthread_mutex_lock(mutex);
+  pthread_create(&thread, NULL, ut_admin_free_thread, &f);
+  if (ut_admin_mutex_waited(mutex))
+    ret = rx ? rx_video_migrate_to(impl, rs, 0, q, from, to)
+             : tx_video_migrate_to(s, 0, q, from, to);
+  pthread_mutex_unlock(mutex);
+  pthread_join(thread, NULL);
+
+  r->ret = f.ret;
+  r->attached = to->tx_video_mgr.sessions[0] || to->rx_video_mgr.sessions[0];
+  r->from_puts = refs - rte_atomic32_read(&from->ref_cnt);
+  r->to_puts = refs - rte_atomic32_read(&to->ref_cnt);
+
+  /* the free frees the session it detaches */
+  if (rx || r->attached) mt_rte_free(s);
+  if (!rx || r->attached) mt_rte_free(rs);
+  pthread_mutex_destroy(mutex);
+  ut_txv_destroy(ctx);
+  return ret;
+}
+
 void ut_txv_control_stats(const ut_txv_ctx* ctx, struct st20_tx_user_stats* stats) {
   *stats = ctx->control_stats;
 }
