@@ -920,6 +920,8 @@ static struct mtl_sch_impl* ut_admin_sch_get_by_socket(struct mtl_main_impl* imp
     case UT_ADMIN_REPLACE_NO_MIGRATE:
       if (rx_s) rx_s->ops.flags |= ST20_RX_FLAG_DISABLE_MIGRATE;
       break;
+    case UT_ADMIN_REPLACE_NONE:
+      break;
   }
   ut_admin_to_sch->data_quota_mbs_total += quota_mbs;
   rte_atomic32_inc(&ut_admin_to_sch->ref_cnt);
@@ -6139,10 +6141,13 @@ int ut_admin_video_migrate_replaced(bool rx, enum ut_admin_replace how,
     from->rx_video_mgr.sessions[0] = &rs[0];
     from->rx_video_mgr.max_idx = 1;
     ut_admin_rx_swap = &rs[1];
+    struct st_rx_video_session_impl* full = how == UT_ADMIN_REPLACE_NONE ? &rs[1] : NULL;
+    for (int i = 0; i < ST_SCH_MAX_RX_VIDEO_SESSIONS; i++)
+      to->rx_video_mgr.sessions[i] = full;
     r->ret = admin_rx_video_migrate(impl, &r->migrated);
     r->slot_kept = from->rx_video_mgr.sessions[0] ==
                    (how == UT_ADMIN_REPLACE_OTHER ? &rs[1] : &rs[0]);
-    r->moved = to->rx_video_mgr.sessions[0] != NULL;
+    r->moved = to->rx_video_mgr.sessions[0] != full;
   } else {
     s->cpu_busy_score = 100.0;
     s->st20_handle = &ctx->handle;

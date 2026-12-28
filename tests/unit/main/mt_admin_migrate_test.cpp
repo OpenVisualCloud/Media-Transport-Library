@@ -10,6 +10,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cerrno>
 #include <string>
 #include <tuple>
 
@@ -94,6 +95,20 @@ INSTANTIATE_TEST_SUITE_P(Sessions, MtAdminMigrateReplacedTest,
 INSTANTIATE_TEST_SUITE_P(RxOptOut, MtAdminMigrateReplacedTest,
                          testing::Values(ReplacedCase{true, UT_ADMIN_REPLACE_NO_MIGRATE}),
                          ReplacedCaseName);
+
+/* as on TX, a target with no free slot gets its quota back */
+TEST(MtAdminMigrateNoSlotTest, AnRxSessionWithNoFreeSlotToMoveToKeepsItsScheduler) {
+  ASSERT_EQ(ut_txv_init(), 0);
+  ut_admin_replaced r = {};
+
+  ASSERT_EQ(0, ut_admin_video_migrate_replaced(true, UT_ADMIN_REPLACE_NONE, &r));
+
+  EXPECT_EQ(-ENOSPC, r.ret);
+  EXPECT_FALSE(r.migrated);
+  EXPECT_TRUE(r.slot_kept);
+  EXPECT_FALSE(r.moved);
+  EXPECT_EQ(0, r.to_quota_mbs);
+}
 
 /* the move may come between the free's read of the scheduler and its lock: the free then
  * takes the session off the scheduler it is on now, which gets its quota back */

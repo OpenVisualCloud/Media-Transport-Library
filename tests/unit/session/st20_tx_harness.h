@@ -1188,17 +1188,19 @@ int ut_admin_video_migrate_busy(bool rx, enum ut_admin_handle handle, bool* pick
 /* The same of a session holding 1 of a scheduler 0 total of 2, which a free and a create
  * replace in its slot while the admin picks scheduler 1 to move it to: by another
  * session, or by one at the same address without its handle yet, of another quota, or,
- * RX only, with ST20_RX_FLAG_DISABLE_MIGRATE. */
+ * RX only, with ST20_RX_FLAG_DISABLE_MIGRATE. UT_ADMIN_REPLACE_NONE keeps the session,
+ * and scheduler 1 has no free slot, RX only. */
 enum ut_admin_replace {
   UT_ADMIN_REPLACE_OTHER,
   UT_ADMIN_REPLACE_NO_HANDLE,
   UT_ADMIN_REPLACE_OTHER_QUOTA,
   UT_ADMIN_REPLACE_NO_MIGRATE,
+  UT_ADMIN_REPLACE_NONE,
 };
 struct ut_admin_replaced {
   int ret;
   bool migrated;
-  bool slot_kept; /* scheduler 0's slot still holds the new session */
+  bool slot_kept; /* scheduler 0's slot still holds the session it had at the move */
   bool moved;     /* scheduler 1 got a session */
   int to_quota_mbs;
 };
