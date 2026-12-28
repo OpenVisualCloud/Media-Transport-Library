@@ -168,6 +168,24 @@ uint64_t ut_txa30_pipe_min_gap_ns(const ut_txa30_ctx* ctx, int leg);
 /* the descriptors the leg's ring still held when its link came up */
 uint16_t ut_txa30_pipe_stale_at_up(const ut_txa30_ctx* ctx, int leg);
 
+/* ── hang recovery of the manager's shared queue ──────────────────────── */
+/* who holds a pkt of the session's pool when the queue hangs */
+enum ut_txa30_holder {
+  UT_TXA30_HELD_BY_TRS, /* the transmitter, whose refused burst takes the recovery */
+  UT_TXA30_HELD_BY_BUILDER,
+  UT_TXA30_HELD_BY_PACING,
+};
+/* the manager's ring and a queue that refuses each burst, and one session's own pool */
+int ut_txa30_shared_setup(ut_txa30_ctx* ctx);
+void ut_txa30_shared_teardown(ut_txa30_ctx* ctx);
+/* The transmitter finds the queue hung and recovers it; mt_txq_get() then gives a new
+ * queue or fails. Reports whether the old pool is gone. */
+int ut_txa30_shared_hang(ut_txa30_ctx* ctx, enum ut_txa30_holder holder, bool new_queue,
+                         bool* pool_freed);
+/* tx_audio_sessions_mgr_init_hw(), as the attach of another session calls it; kept is
+ * true if the ring the running sessions put to is still the manager's */
+int ut_txa30_shared_attach(ut_txa30_ctx* ctx, bool* kept);
+
 /* Runs tx_audio_session_init_rl() without a port, so it sets only the per-session RL
  * values, then sends one packet through tx_audio_session_rl_tx_pkt() on a queue that
  * takes everything. Returns the pads sent after the packet, or a negative errno, and

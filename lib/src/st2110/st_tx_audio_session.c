@@ -2792,6 +2792,10 @@ int st_audio_queue_fatal_error(struct mtl_main_impl* impl,
     if (s->packet_ring) mt_ring_dequeue_clean(s->packet_ring);
     for (uint8_t i = 0; i < s->ops.num_port; i++) {
       if (s->trans_ring[i]) mt_fifo_mbuf_clean(s->trans_ring[i]);
+      rte_pktmbuf_free(s->inflight[i]);
+      s->inflight[i] = NULL;
+      rte_pktmbuf_free(s->trans_ring_inflight[i]);
+      s->trans_ring_inflight[i] = NULL;
     }
 
     s->recovery_idx++;
