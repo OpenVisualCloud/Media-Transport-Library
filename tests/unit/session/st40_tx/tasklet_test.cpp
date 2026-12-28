@@ -112,4 +112,12 @@ TEST_F(St40TxTaskletTest, ADestinationWithoutAPortKeepsTheDefaultOfTheCreate) {
   EXPECT_EQ(ut_txa_src_port(ctx_), created);
 }
 
+TEST_F(St40TxTaskletTest, ANewDestinationKeepsTheRandomSourcePort) {
+  ASSERT_EQ(ut_txa_attach_ports(ctx_, true), 0);
+  uint16_t created = ut_txa_src_port(ctx_);
+
+  ASSERT_EQ(ut_txa_update_dst_no_port(ctx_), 0);
+  EXPECT_EQ(ut_txa_src_port(ctx_), created);
+}
+
 }  // namespace

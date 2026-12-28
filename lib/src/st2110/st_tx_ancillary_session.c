@@ -1966,8 +1966,9 @@ static int tx_ancillary_session_update_dst(struct mtl_main_impl* impl,
     memcpy(ops->dip_addr[i], dest->dip_addr[i], MTL_IP_ADDR_LEN);
     ops->udp_port[i] = dest->udp_port[i];
     s->st40_dst_port[i] = (ops->udp_port[i]) ? (ops->udp_port[i]) : (10200 + idx * 2);
-    s->st40_src_port[i] =
-        (ops->udp_src_port[i]) ? (ops->udp_src_port[i]) : s->st40_dst_port[i];
+    if (!mt_user_random_src_port(impl))
+      s->st40_src_port[i] =
+          (ops->udp_src_port[i]) ? (ops->udp_src_port[i]) : s->st40_dst_port[i];
 
     /* update hdr */
     ret = tx_ancillary_session_init_hdr(impl, mgr, s, i);
