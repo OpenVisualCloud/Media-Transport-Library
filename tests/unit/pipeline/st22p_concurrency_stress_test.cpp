@@ -4,8 +4,8 @@
  * Adversarial ST22p (compressed video) TX pipeline concurrency test.
  *
  * TxConcurrentConsumersNoDoubleClaim drives tx_st22p_next_frame from many
- * threads at once. The claim ENCODED -> IN_TRANSMITTING was a scan
- * (newest_available) followed by a plain atomic store -- NOT a CAS -- so two
+ * threads at once. The claim ENCODED -> IN_TRANSMITTING was a scan for the
+ * frame followed by a plain atomic store -- NOT a CAS -- so two
  * consumers could both observe the same ENCODED slot and both claim it. FAILS
  * before the claim is a CAS, PASSES after. Direct mirror of the st20p stress
  * test that first exposed this class of bug.

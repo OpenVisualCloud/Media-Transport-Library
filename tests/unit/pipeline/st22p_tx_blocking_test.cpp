@@ -4,8 +4,8 @@
  * ST22p (compressed video) TX pipeline encoder-plugin blocking-wait wake-token
  * regression tests for the wait in tx_st22p_encode_get_frame(), which
  * st22_encoder_get_frame() takes under ST22_ENCODER_RESP_FLAG_BLOCK_GET. It is
- * woken by a put_frame signal, and by tx_st22p_encode_block_wake() from the
- * encoder's wake_block callback and from the destroy hook.
+ * woken by a put_frame signal, by the encoder's wake_block callback and by
+ * destroy.
  *
  * The app thread that readies frames is not the encoder plugin thread, so a
  * wake can be signalled in the window after the plugin's claim fails but
@@ -15,9 +15,9 @@
  * give up early.
  *
  * A frame cannot fall in that window: the plugin claims under the wake mutex
- * on every wake, up to one deadline. The encoder's wake_block and destroy
- * record the wake in a sticky encode_block_wake_pending flag, which the
- * predicate loop re-checks and clears on the way out. Both halves need pinning
+ * on every wake, up to one deadline. The encoder's wake_block records
+ * the wake in the sticky encode_waiter.wake_pending flag, which the predicate
+ * loop re-checks and clears on the way out. Both halves need pinning
  * and neither case pins both: WakePostedBeforeWaitIsNotLost only fails if the
  * waker stops recording the token (flag = true), OneWakeSatisfiesOnlyOneWait
  * only fails if the waiter stops spending it (flag = false).

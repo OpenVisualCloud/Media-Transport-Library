@@ -16,37 +16,6 @@ static const char* rx_st22p_stat_name(enum st22p_rx_frame_status stat) {
   return st22p_rx_frame_stat_name[stat];
 }
 
-static uint16_t rx_st22p_next_idx(struct st22p_rx_ctx* ctx, uint16_t idx) {
-  /* point to next */
-  uint16_t next_idx = idx;
-  next_idx++;
-  if (next_idx >= ctx->framebuff_cnt) next_idx = 0;
-  return next_idx;
-}
-
-static void rx_st22p_block_wake(struct st22p_rx_ctx* ctx) {
-  /* notify block */
-  mt_pthread_mutex_lock(&ctx->block_wake_mutex);
-  ctx->block_wake_pending = true;
-  mt_pthread_cond_broadcast(&ctx->block_wake_cond);
-  mt_pthread_mutex_unlock(&ctx->block_wake_mutex);
-}
-
-static void rx_st22p_decode_block_wake(struct st22p_rx_ctx* ctx) {
-  /* notify block */
-  mt_pthread_mutex_lock(&ctx->decode_block_wake_mutex);
-  ctx->decode_block_wake_pending = true;
-  mt_pthread_cond_broadcast(&ctx->decode_block_wake_cond);
-  mt_pthread_mutex_unlock(&ctx->decode_block_wake_mutex);
-}
-
-/* wake_on_destroy hook: signal both public and plugin-internal block conds so
- * any thread sleeping under our guard observes destroying=1 and bails. */
-static void rx_st22p_block_wake_all(struct st22p_rx_ctx* ctx) {
-  rx_st22p_block_wake(ctx);
-  rx_st22p_decode_block_wake(ctx);
-}
-
 static void rx_st22p_decode_notify_frame_ready(struct st22p_rx_ctx* ctx) {
   if (ctx->derive) return; /* no decoder for derive mode */
 
@@ -57,12 +26,7 @@ static void rx_st22p_decode_notify_frame_ready(struct st22p_rx_ctx* ctx) {
 
   if (dev->notify_frame_available) dev->notify_frame_available(session);
 
-  if (ctx->decode_block_get) {
-    /* signal only, the waiter claims the frame itself */
-    mt_pthread_mutex_lock(&ctx->decode_block_wake_mutex);
-    mt_pthread_cond_signal(&ctx->decode_block_wake_cond);
-    mt_pthread_mutex_unlock(&ctx->decode_block_wake_mutex);
-  }
+  st_frame_waiter_notify(&ctx->decode_waiter);
 }
 
 static void rx_st22p_notify_frame_available(struct st22p_rx_ctx* ctx) {
@@ -70,56 +34,27 @@ static void rx_st22p_notify_frame_available(struct st22p_rx_ctx* ctx) {
     ctx->ops.notify_frame_available(ctx->ops.priv);
   }
 
-  if (ctx->block_get) {
-    /* signal only, the waiter claims the frame itself */
-    mt_pthread_mutex_lock(&ctx->block_wake_mutex);
-    mt_pthread_cond_signal(&ctx->block_wake_cond);
-    mt_pthread_mutex_unlock(&ctx->block_wake_mutex);
-  }
+  st_frame_waiter_notify(&ctx->waiter);
 }
 
-static struct st22p_rx_frame* rx_st22p_next_available(
+/* The pool with the types of this pipeline: the state of another one does not compile. */
+static inline void rx_st22p_set_stat(struct st22p_rx_frame* framebuff,
+                                     enum st22p_rx_frame_status stat) {
+  atomic_store(&framebuff->slot.stat,
+               stat); /* seq_cst, stronger than st_frame_slot_set() */
+}
+
+static inline struct st22p_rx_frame* rx_st22p_next_available(
     struct st22p_rx_ctx* ctx, uint16_t idx_start, enum st22p_rx_frame_status desired) {
-  uint16_t idx = idx_start;
-  struct st22p_rx_frame* framebuff;
-
-  /* check ready frame from idx_start */
-  while (1) {
-    framebuff = &ctx->framebuffs[idx];
-    if (desired == framebuff->stat) {
-      /* find one desired */
-      return framebuff;
-    }
-    idx = rx_st22p_next_idx(ctx, idx);
-    if (idx == idx_start) {
-      /* loop all frames end */
-      break;
-    }
-  }
-
-  /* no any desired frame */
-  return NULL;
+  return st_frame_pool_find(&ctx->pool, idx_start, desired);
 }
 
-/* Scan from idx_start for a framebuff in state `desired` and atomically claim
- * it by transitioning it to `claimed`. A concurrent thread can win the race on
- * the scanned candidate between the scan and the claim; on a lost race this
- * keeps scanning instead of giving up, so the caller only sees NULL once every
- * slot has genuinely been checked and found unavailable. */
-static struct st22p_rx_frame* rx_st22p_claim_available(
-    struct st22p_rx_ctx* ctx, uint16_t idx_start, enum st22p_rx_frame_status desired,
-    enum st22p_rx_frame_status claimed) {
-  struct st22p_rx_frame* framebuff;
-
-  while ((framebuff = rx_st22p_next_available(ctx, idx_start, desired))) {
-    uint32_t expected = desired;
-    if (atomic_compare_exchange_strong_explicit(&framebuff->stat, &expected, claimed,
-                                                memory_order_acq_rel,
-                                                memory_order_relaxed))
-      return framebuff;
-  }
-
-  return NULL;
+static inline struct st22p_rx_frame* rx_st22p_claim_wait(
+    struct st22p_rx_ctx* ctx, struct st_frame_waiter* waiter, const uint16_t* cursor,
+    enum st22p_rx_frame_status desired, enum st22p_rx_frame_status claimed,
+    enum st_frame_wait_end end) {
+  return st_frame_pool_claim_wait(&ctx->pool, waiter, &ctx->lc_destroying, cursor,
+                                  desired, claimed, end);
 }
 
 static int rx_st22p_frame_ready(void* priv, void* frame,
@@ -138,8 +73,8 @@ static int rx_st22p_frame_ready(void* priv, void* frame,
     return -EBUSY;
   }
 
-  MT_USDT_ST22P_RX_FRAME_AVAILABLE(ctx->idx, framebuff->idx, frame, meta->rtp_timestamp,
-                                   meta->frame_total_size);
+  MT_USDT_ST22P_RX_FRAME_AVAILABLE(ctx->idx, framebuff->slot.idx, frame,
+                                   meta->rtp_timestamp, meta->frame_total_size);
 
   if (ctx->ext_frame) {
     struct st_ext_frame ext_frame;
@@ -147,7 +82,7 @@ static int rx_st22p_frame_ready(void* priv, void* frame,
     ret = ctx->ops.query_ext_frame(ctx->ops.priv, &ext_frame, meta);
     if (ret < 0) {
       err("%s(%d), query_ext_frame for frame %u fail %d\n", __func__, ctx->idx,
-          framebuff->idx, ret);
+          framebuff->slot.idx, ret);
       return ret;
     }
 
@@ -163,7 +98,7 @@ static int rx_st22p_frame_ready(void* priv, void* frame,
     ret = st_frame_sanity_check(&framebuff->dst);
     if (ret < 0) {
       err("%s(%d), ext_frame check frame %u fail %d\n", __func__, ctx->idx,
-          framebuff->idx, ret);
+          framebuff->slot.idx, ret);
       return ret;
     }
   }
@@ -191,17 +126,17 @@ static int rx_st22p_frame_ready(void* priv, void* frame,
   /* ask app to consume src frame directly for derive mode */
   if (ctx->derive) {
     framebuff->dst = framebuff->src;
-    framebuff->stat = ST22P_RX_FRAME_DECODED;
+    rx_st22p_set_stat(framebuff, ST22P_RX_FRAME_DECODED);
     /* point to next */
-    ctx->framebuff_producer_idx = rx_st22p_next_idx(ctx, framebuff->idx);
+    ctx->framebuff_producer_idx = st_frame_pool_next_idx(&ctx->pool, framebuff->slot.idx);
     rx_st22p_notify_frame_available(ctx);
     return 0;
   }
-  framebuff->stat = ST22P_RX_FRAME_READY;
+  rx_st22p_set_stat(framebuff, ST22P_RX_FRAME_READY);
   /* point to next */
-  ctx->framebuff_producer_idx = rx_st22p_next_idx(ctx, framebuff->idx);
+  ctx->framebuff_producer_idx = st_frame_pool_next_idx(&ctx->pool, framebuff->slot.idx);
 
-  dbg("%s(%d), frame %u succ\n", __func__, ctx->idx, framebuff->idx);
+  dbg("%s(%d), frame %u succ\n", __func__, ctx->idx, framebuff->slot.idx);
   rx_st22p_decode_notify_frame_ready(ctx);
 
   return 0;
@@ -217,31 +152,16 @@ static int rx_st22p_notify_event(void* priv, enum st_event event, void* args) {
   return 0;
 }
 
-static int rx_st22p_decode_get_block_wait(struct st22p_rx_ctx* ctx) {
-  /* wait on the block cond */
-  mt_pthread_mutex_lock(&ctx->decode_block_wake_mutex);
-  while (!ctx->decode_block_wake_pending && !ctx->ready &&
-         !atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) {
-    int _ret = mt_pthread_cond_timedwait_ns(&ctx->decode_block_wake_cond,
-                                            &ctx->decode_block_wake_mutex,
-                                            ctx->decode_block_timeout_ns);
-    if (_ret) break;
-  }
-  ctx->decode_block_wake_pending = false;
-  mt_pthread_mutex_unlock(&ctx->decode_block_wake_mutex);
-  return 0;
-}
-
 static int rx_st22p_decode_wake_block(void* priv) {
   struct st22p_rx_ctx* ctx = priv;
 
-  rx_st22p_decode_block_wake(ctx);
+  st_frame_waiter_wake_block(&ctx->decode_waiter);
   return 0;
 }
 
 static int rx_st22p_decode_set_timeout(void* priv, uint64_t timedwait_ns) {
   struct st22p_rx_ctx* ctx = priv;
-  ctx->decode_block_timeout_ns = timedwait_ns;
+  ctx->decode_waiter.timeout_ns = timedwait_ns;
   return 0;
 }
 
@@ -255,59 +175,28 @@ static struct st22_decode_frame_meta* rx_st22p_decode_get_frame(void* priv) {
 
   if (!ctx->ready) {
     dbg("%s(%d), not ready %d\n", __func__, idx, ctx->type);
-    if (ctx->decode_block_get) {
-      rx_st22p_decode_get_block_wait(ctx);
-      if (!ctx->ready) goto out;
-    }
+    st_frame_waiter_wait_ready(&ctx->decode_waiter, &ctx->lc_destroying, &ctx->ready);
     goto out; /* not ready */
   }
 
   ctx->stat_decode_get_frame_try++;
 
-  /* Claim READY -> IN_DECODING. rx_st22p_claim_available() retries across the
-   * ring on a lost CAS race, so it only returns NULL once every slot has
-   * actually been checked -- unlike a scan-then-single-CAS-attempt, which could
-   * give up even while other READY frames remain. */
-  framebuff = rx_st22p_claim_available(ctx, ctx->framebuff_decode_idx,
-                                       ST22P_RX_FRAME_READY, ST22P_RX_FRAME_IN_DECODING);
-  if (!framebuff && ctx->decode_block_get) { /* wait here for block mode */
-    struct timespec deadline;
-    clock_gettime(MT_THREAD_TIMEDWAIT_CLOCK_ID, &deadline);
-    timespec_add_ns(&deadline, ctx->decode_block_timeout_ns);
-    mt_pthread_mutex_lock(&ctx->decode_block_wake_mutex);
-    while (!ctx->decode_block_wake_pending &&
-           !atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) {
-      framebuff =
-          rx_st22p_claim_available(ctx, ctx->framebuff_decode_idx, ST22P_RX_FRAME_READY,
-                                   ST22P_RX_FRAME_IN_DECODING);
-      if (framebuff) break;
-      int _ret = mt_pthread_cond_timedwait(&ctx->decode_block_wake_cond,
-                                           &ctx->decode_block_wake_mutex, &deadline);
-      if (_ret) break;
-    }
-    ctx->decode_block_wake_pending = false;
-    mt_pthread_mutex_unlock(&ctx->decode_block_wake_mutex);
-    if (!framebuff) {
-      if (atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) goto out;
-      /* get again */
-      framebuff =
-          rx_st22p_claim_available(ctx, ctx->framebuff_decode_idx, ST22P_RX_FRAME_READY,
-                                   ST22P_RX_FRAME_IN_DECODING);
-    }
-  }
+  framebuff = rx_st22p_claim_wait(ctx, &ctx->decode_waiter, &ctx->framebuff_decode_idx,
+                                  ST22P_RX_FRAME_READY, ST22P_RX_FRAME_IN_DECODING,
+                                  ST_FRAME_WAIT_END_CLAIM_AGAIN);
   /* not any ready frame */
   if (!framebuff) {
     dbg("%s(%d), no ready frame\n", __func__, idx);
     goto out;
   }
   /* point to next */
-  ctx->framebuff_decode_idx = rx_st22p_next_idx(ctx, framebuff->idx);
+  ctx->framebuff_decode_idx = st_frame_pool_next_idx(&ctx->pool, framebuff->slot.idx);
 
   ctx->stat_decode_get_frame_succ++;
   ret_frame = &framebuff->decode_frame;
-  MT_USDT_ST22P_RX_DECODE_GET(idx, framebuff->idx, ret_frame->src->addr[0],
+  MT_USDT_ST22P_RX_DECODE_GET(idx, framebuff->slot.idx, ret_frame->src->addr[0],
                               ret_frame->dst->addr[0], ret_frame->src->data_size);
-  dbg("%s(%d), frame %u succ\n", __func__, idx, framebuff->idx);
+  dbg("%s(%d), frame %u succ\n", __func__, idx, framebuff->slot.idx);
 out:
   MT_HANDLE_RELEASE(ctx);
   return ret_frame;
@@ -318,14 +207,14 @@ static int rx_st22p_decode_put_frame(void* priv, struct st22_decode_frame_meta* 
   struct st22p_rx_ctx* ctx = priv;
   int idx = ctx->idx;
   struct st22p_rx_frame* framebuff = frame->priv;
-  uint16_t decode_idx = framebuff->idx;
+  uint16_t decode_idx = framebuff->slot.idx;
   int ret;
 
   MT_HANDLE_GUARD(ctx, MT_ST22_HANDLE_PIPELINE_RX, -EIO);
 
-  if (ST22P_RX_FRAME_IN_DECODING != framebuff->stat) {
+  if (ST22P_RX_FRAME_IN_DECODING != framebuff->slot.stat) {
     err("%s(%d), frame %u not in decoding %d\n", __func__, idx, decode_idx,
-        framebuff->stat);
+        framebuff->slot.stat);
     ret = -EIO;
     goto out;
   }
@@ -335,14 +224,14 @@ static int rx_st22p_decode_put_frame(void* priv, struct st22_decode_frame_meta* 
   if (result < 0) {
     /* free the frame */
     st22_rx_put_framebuff(ctx->transport, framebuff->src.addr[0]);
-    framebuff->stat = ST22P_RX_FRAME_FREE;
+    rx_st22p_set_stat(framebuff, ST22P_RX_FRAME_FREE);
     rte_atomic32_inc(&ctx->stat_decode_fail);
   } else {
-    framebuff->stat = ST22P_RX_FRAME_DECODED;
+    rx_st22p_set_stat(framebuff, ST22P_RX_FRAME_DECODED);
     rx_st22p_notify_frame_available(ctx);
   }
 
-  MT_USDT_ST22P_RX_DECODE_PUT(idx, framebuff->idx, frame->src->addr[0],
+  MT_USDT_ST22P_RX_DECODE_PUT(idx, framebuff->slot.idx, frame->src->addr[0],
                               frame->dst->addr[0], result);
   ret = 0;
 out:
@@ -360,9 +249,9 @@ static int rx_st22p_decode_dump(void* priv) {
   uint16_t decode_idx = ctx->framebuff_decode_idx;
   uint16_t consumer_idx = ctx->framebuff_consumer_idx;
   notice("RX_ST22P(%s), p(%d:%s) d(%d:%s) c(%d:%s)\n", ctx->ops_name, producer_idx,
-         rx_st22p_stat_name(framebuff[producer_idx].stat), decode_idx,
-         rx_st22p_stat_name(framebuff[decode_idx].stat), consumer_idx,
-         rx_st22p_stat_name(framebuff[consumer_idx].stat));
+         rx_st22p_stat_name(framebuff[producer_idx].slot.stat), decode_idx,
+         rx_st22p_stat_name(framebuff[decode_idx].slot.stat), consumer_idx,
+         rx_st22p_stat_name(framebuff[consumer_idx].slot.stat));
 
   int decode_fail = rte_atomic32_read(&ctx->stat_decode_fail);
   rte_atomic32_set(&ctx->stat_decode_fail, 0);
@@ -447,7 +336,7 @@ static int rx_st22p_create_transport(struct mtl_main_impl* impl, struct st22p_rx
   ctx->transport = transport;
 
   struct st22p_rx_frame* frames = ctx->framebuffs;
-  for (uint16_t i = 0; i < ctx->framebuff_cnt; i++) {
+  for (uint16_t i = 0; i < ctx->pool.cnt; i++) {
     frames[i].src.fmt = ctx->codestream_fmt;
     frames[i].src.buffer_size = ops_rx.framebuff_max_size;
     frames[i].src.data_size = ops_rx.framebuff_max_size;
@@ -467,13 +356,14 @@ static int rx_st22p_create_transport(struct mtl_main_impl* impl, struct st22p_rx
 static int rx_st22p_uinit_dst_fbs(struct st22p_rx_ctx* ctx) {
   if (ctx->framebuffs) {
     if (!ctx->derive && !ctx->ext_frame) {
-      for (uint16_t i = 0; i < ctx->framebuff_cnt; i++) {
+      for (uint16_t i = 0; i < ctx->pool.cnt; i++) {
         if (ctx->framebuffs[i].dst.addr[0]) {
           mt_rte_free(ctx->framebuffs[i].dst.addr[0]);
           ctx->framebuffs[i].dst.addr[0] = NULL;
         }
       }
     }
+    st_frame_pool_uinit(&ctx->pool);
     mt_rte_free(ctx->framebuffs);
     ctx->framebuffs = NULL;
   }
@@ -488,17 +378,15 @@ static int rx_st22p_init_dst_fbs(struct st22p_rx_ctx* ctx, struct st22p_rx_ops* 
   void* dst;
   size_t dst_size = ctx->dst_size;
 
-  ctx->framebuff_cnt = ops->framebuff_cnt;
-  frames = mt_rte_zmalloc_socket(sizeof(*frames) * ctx->framebuff_cnt, soc_id);
+  frames = mt_rte_zmalloc_socket(sizeof(*frames) * ops->framebuff_cnt, soc_id);
   if (!frames) {
     err("%s(%d), frames malloc fail\n", __func__, idx);
     return -ENOMEM;
   }
   ctx->framebuffs = frames;
+  st_frame_pool_init(&ctx->pool, frames, sizeof(*frames), ops->framebuff_cnt);
 
-  for (uint16_t i = 0; i < ctx->framebuff_cnt; i++) {
-    frames[i].stat = ST22P_RX_FRAME_FREE;
-    frames[i].idx = i;
+  for (uint16_t i = 0; i < ctx->pool.cnt; i++) {
     frames[i].dst.fmt = ops->output_fmt;
     frames[i].dst.interlaced = ops->interlaced;
     frames[i].dst.buffer_size = dst_size;
@@ -537,7 +425,7 @@ static int rx_st22p_init_dst_fbs(struct st22p_rx_ctx* ctx, struct st22p_rx_ops* 
   }
 
   info("%s(%d), size %" PRIu64 " fmt %d with %u frames\n", __func__, idx, dst_size,
-       ops->output_fmt, ctx->framebuff_cnt);
+       ops->output_fmt, ctx->pool.cnt);
   return 0;
 }
 
@@ -572,15 +460,13 @@ static int rx_st22p_get_decoder(struct mtl_main_impl* impl, struct st22p_rx_ctx*
   ctx->decode_impl = decode_impl;
 
   if (decode_impl->req.req.resp_flag & ST22_DECODER_RESP_FLAG_BLOCK_GET) {
-    ctx->decode_block_get = true;
+    ctx->decode_waiter.block = true;
     info("%s(%d), decoder use block get mode\n", __func__, idx);
   }
 
   dbg("%s(%d), succ\n", __func__, idx);
   return 0;
 }
-
-/* rx_st22p_get_block_wait inlined into st22p_rx_get_frame; see mt_handle_guard.h */
 
 static int rx_st22p_usdt_dump_frame(struct st22p_rx_ctx* ctx, struct st_frame* frame) {
   int idx = ctx->idx;
@@ -625,48 +511,20 @@ struct st_frame* st22p_rx_get_frame(st22p_rx_handle handle) {
 
   ctx->stat_get_frame_try++;
 
-  /* Claim DECODED->IN_USER. rx_st22p_claim_available() retries across the ring
-   * on a lost CAS race, so it only returns NULL once every slot has actually
-   * been checked -- unlike a scan-then-single-CAS-attempt, which could give up
-   * even while other DECODED frames remain (spurious failure under contention). */
-  framebuff = rx_st22p_claim_available(ctx, ctx->framebuff_consumer_idx,
-                                       ST22P_RX_FRAME_DECODED, ST22P_RX_FRAME_IN_USER);
-  if (!framebuff && ctx->block_get) {
-    struct timespec deadline;
-    clock_gettime(MT_THREAD_TIMEDWAIT_CLOCK_ID, &deadline);
-    timespec_add_ns(&deadline, ctx->block_timeout_ns);
-    mt_pthread_mutex_lock(&ctx->block_wake_mutex);
-    while (!ctx->block_wake_pending &&
-           !atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) {
-      framebuff =
-          rx_st22p_claim_available(ctx, ctx->framebuff_consumer_idx,
-                                   ST22P_RX_FRAME_DECODED, ST22P_RX_FRAME_IN_USER);
-      if (framebuff) break;
-      int _ret = mt_pthread_cond_timedwait(&ctx->block_wake_cond, &ctx->block_wake_mutex,
-                                           &deadline);
-      if (_ret) break;
-    }
-    ctx->block_wake_pending = false;
-    mt_pthread_mutex_unlock(&ctx->block_wake_mutex);
-    if (!framebuff) {
-      if (atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) goto out;
-      /* get again */
-      framebuff =
-          rx_st22p_claim_available(ctx, ctx->framebuff_consumer_idx,
-                                   ST22P_RX_FRAME_DECODED, ST22P_RX_FRAME_IN_USER);
-    }
-  }
+  framebuff = rx_st22p_claim_wait(ctx, &ctx->waiter, &ctx->framebuff_consumer_idx,
+                                  ST22P_RX_FRAME_DECODED, ST22P_RX_FRAME_IN_USER,
+                                  ST_FRAME_WAIT_END_CLAIM_AGAIN);
   /* not any decoded frame */
   if (!framebuff) {
     goto out;
   }
   /* point to next (best-effort hint; the CAS above is the real guard) */
-  ctx->framebuff_consumer_idx = rx_st22p_next_idx(ctx, framebuff->idx);
+  ctx->framebuff_consumer_idx = st_frame_pool_next_idx(&ctx->pool, framebuff->slot.idx);
 
-  dbg("%s(%d), frame %u succ\n", __func__, idx, framebuff->idx);
+  dbg("%s(%d), frame %u succ\n", __func__, idx, framebuff->slot.idx);
   ctx->stat_get_frame_succ++;
   frame = &framebuff->dst;
-  MT_USDT_ST22P_RX_FRAME_GET(idx, framebuff->idx, frame->addr[0], frame->data_size);
+  MT_USDT_ST22P_RX_FRAME_GET(idx, framebuff->slot.idx, frame->addr[0], frame->data_size);
   /* check if dump USDT enabled */
   if (!ctx->derive && MT_USDT_ST22P_RX_FRAME_DUMP_ENABLED()) {
     int period = st_frame_rate(ctx->ops.fps) * 5; /* dump every 5s now */
@@ -686,24 +544,24 @@ int st22p_rx_put_frame(st22p_rx_handle handle, struct st_frame* frame) {
   struct st22p_rx_ctx* ctx = handle;
   int idx = ctx->idx;
   struct st22p_rx_frame* framebuff = frame->priv;
-  uint16_t consumer_idx = framebuff->idx;
+  uint16_t consumer_idx = framebuff->slot.idx;
   int ret;
 
   MT_HANDLE_GUARD(ctx, MT_ST22_HANDLE_PIPELINE_RX, -EIO);
 
-  if (ST22P_RX_FRAME_IN_USER != framebuff->stat) {
+  if (ST22P_RX_FRAME_IN_USER != framebuff->slot.stat) {
     err("%s(%d), frame %u not in free %d\n", __func__, idx, consumer_idx,
-        framebuff->stat);
+        framebuff->slot.stat);
     ret = -EIO;
     goto out;
   }
 
   /* free the frame */
   st22_rx_put_framebuff(ctx->transport, framebuff->src.addr[0]);
-  framebuff->stat = ST22P_RX_FRAME_FREE;
+  rx_st22p_set_stat(framebuff, ST22P_RX_FRAME_FREE);
   ctx->stat_put_frame++;
   dbg("%s(%d), frame %u succ\n", __func__, idx, consumer_idx);
-  MT_USDT_ST22P_RX_FRAME_PUT(idx, framebuff->idx, frame->addr[0]);
+  MT_USDT_ST22P_RX_FRAME_PUT(idx, framebuff->slot.idx, frame->addr[0]);
 
   ret = 0;
 out:
@@ -715,21 +573,21 @@ int st22p_rx_put_frame_abort(st22p_rx_handle handle, struct st_frame* frame) {
   struct st22p_rx_ctx* ctx = handle;
   int idx = ctx->idx;
   struct st22p_rx_frame* framebuff = frame->priv;
-  uint16_t consumer_idx = framebuff->idx;
+  uint16_t consumer_idx = framebuff->slot.idx;
   int ret;
 
   MT_HANDLE_GUARD(ctx, MT_ST22_HANDLE_PIPELINE_RX, -EIO);
 
-  if (ST22P_RX_FRAME_IN_USER != framebuff->stat) {
+  if (ST22P_RX_FRAME_IN_USER != framebuff->slot.stat) {
     err("%s(%d), frame %u not in user %d\n", __func__, idx, consumer_idx,
-        framebuff->stat);
+        framebuff->slot.stat);
     ret = -EIO;
     goto out;
   }
 
   /* free the frame without processing */
   st22_rx_put_framebuff(ctx->transport, framebuff->src.addr[0]);
-  framebuff->stat = ST22P_RX_FRAME_FREE;
+  rx_st22p_set_stat(framebuff, ST22P_RX_FRAME_FREE);
   dbg("%s(%d), frame %u aborted\n", __func__, idx, consumer_idx);
   ret = 0;
 out:
@@ -810,7 +668,6 @@ st22p_rx_handle st22p_rx_create(mtl_handle mt, struct st22p_rx_ops* ops) {
   ctx->codestream_fmt = codestream_fmt;
   ctx->impl = impl;
   ctx->type = MT_ST22_HANDLE_PIPELINE_RX;
-  ctx->wake_on_destroy = (void (*)(void*))rx_st22p_block_wake_all;
   ctx->dst_size = dst_size;
   /* use the possible max size */
   ctx->max_codestream_size = ops->max_codestream_size;
@@ -823,14 +680,11 @@ st22p_rx_handle st22p_rx_create(mtl_handle mt, struct st22p_rx_ops* ops) {
   rte_atomic32_set(&ctx->stat_decode_fail, 0);
   rte_atomic32_set(&ctx->stat_busy, 0);
 
-  mt_pthread_mutex_init(&ctx->decode_block_wake_mutex, NULL);
-  mt_pthread_cond_wait_init(&ctx->decode_block_wake_cond);
-  ctx->decode_block_timeout_ns = NS_PER_S;
+  /* decode_waiter.block is set when the codec asks for it */
+  st_frame_waiter_init(&ctx->decode_waiter, false, ST_FRAME_WAKE_KEPT);
 
-  mt_pthread_mutex_init(&ctx->block_wake_mutex, NULL);
-  mt_pthread_cond_wait_init(&ctx->block_wake_cond);
-  ctx->block_timeout_ns = NS_PER_S;
-  if (ops->flags & ST22P_RX_FLAG_BLOCK_GET) ctx->block_get = true;
+  st_frame_waiter_init(&ctx->waiter, ops->flags & ST22P_RX_FLAG_BLOCK_GET,
+                       ST_FRAME_WAKE_KEPT);
 
   /* copy ops */
   if (ops->name) {
@@ -873,7 +727,7 @@ st22p_rx_handle st22p_rx_create(mtl_handle mt, struct st22p_rx_ops* ops) {
          ops->flags);
   st22p_rx_idx++;
 
-  if (!ctx->block_get) rx_st22p_notify_frame_available(ctx);
+  if (!ctx->waiter.block) rx_st22p_notify_frame_available(ctx);
 
   return ctx;
 }
@@ -896,7 +750,8 @@ int st22p_rx_free(st22p_rx_handle handle) {
     if (_gd == -EIO) err("%s(%d), invalid type %d\n", __func__, ctx->idx, ctx->type);
     return _gd;
   }
-  if (ctx->wake_on_destroy) ctx->wake_on_destroy(ctx);
+  st_frame_waiter_wake_destroy(&ctx->waiter);
+  st_frame_waiter_wake_destroy(&ctx->decode_waiter);
   mt_handle_drain(&ctx->lc_refcnt);
 
   if (ctx->decode_impl) {
@@ -910,10 +765,8 @@ int st22p_rx_free(st22p_rx_handle handle) {
   }
   rx_st22p_uinit_dst_fbs(ctx);
 
-  mt_pthread_mutex_destroy(&ctx->block_wake_mutex);
-  mt_pthread_cond_destroy(&ctx->block_wake_cond);
-  mt_pthread_mutex_destroy(&ctx->decode_block_wake_mutex);
-  mt_pthread_cond_destroy(&ctx->decode_block_wake_cond);
+  st_frame_waiter_uinit(&ctx->waiter);
+  st_frame_waiter_uinit(&ctx->decode_waiter);
   mt_rte_free(ctx);
 
   return 0;
@@ -926,9 +779,9 @@ void* st22p_rx_get_fb_addr(st22p_rx_handle handle, uint16_t idx) {
 
   MT_HANDLE_GUARD(ctx, MT_ST22_HANDLE_PIPELINE_RX, NULL);
 
-  if (idx >= ctx->framebuff_cnt) {
+  if (idx >= ctx->pool.cnt) {
     err("%s, invalid idx %d, should be in range [0, %d]\n", __func__, cidx,
-        ctx->framebuff_cnt);
+        ctx->pool.cnt);
     goto out;
   }
 
@@ -996,7 +849,7 @@ int st22p_rx_wake_block(st22p_rx_handle handle) {
 
   MT_HANDLE_GUARD(ctx, MT_ST22_HANDLE_PIPELINE_RX, -EIO);
 
-  if (ctx->block_get) rx_st22p_block_wake(ctx);
+  if (ctx->waiter.block) st_frame_waiter_wake_block(&ctx->waiter);
 
   MT_HANDLE_RELEASE(ctx);
   return 0;
@@ -1007,7 +860,7 @@ int st22p_rx_set_block_timeout(st22p_rx_handle handle, uint64_t timedwait_ns) {
 
   MT_HANDLE_GUARD(ctx, MT_ST22_HANDLE_PIPELINE_RX, -EIO);
 
-  ctx->block_timeout_ns = timedwait_ns;
+  ctx->waiter.timeout_ns = timedwait_ns;
   MT_HANDLE_RELEASE(ctx);
   return 0;
 }

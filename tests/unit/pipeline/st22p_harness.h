@@ -47,7 +47,7 @@ void ut22p_ctx_enable_blocking(ut22p_ctx* ctx, uint64_t timeout_ns);
 /** Wake a blocking get_frame sleeper (wraps st22p_rx_wake_block). */
 void ut22p_wake_block(ut22p_ctx* ctx);
 
-/** Hold block_wake_mutex from the test so a woken waiter cannot read the token
+/** Hold waiter.mutex from the test so a woken waiter cannot read the token
  *  until unlock; post_wake_locked runs the st22p_rx_wake_block() body (token +
  *  broadcast) while the caller holds it. */
 void ut22p_lock_block_mutex(ut22p_ctx* ctx);
@@ -75,7 +75,7 @@ void ut22p_set_ready(ut22p_ctx* ctx, bool ready);
  * device is registered with (wraps rx_st22p_decode_wake_block). */
 void ut22p_decode_wake_block(ut22p_ctx* ctx);
 
-/** The first two steps of st22p_rx_free(): begin_destroy, then wake_on_destroy.
+/** The first two steps of st22p_rx_free(): begin_destroy, then wake every waiter.
  *  That wakes both block conds, so enable both blockings first. */
 void ut22p_begin_destroy(ut22p_ctx* ctx);
 

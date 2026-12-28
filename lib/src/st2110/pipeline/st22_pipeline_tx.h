@@ -6,6 +6,7 @@
 #define _ST_LIB_PIPELINE_ST22_TX_HEAD_H_
 
 #include "../st_main.h"
+#include "st_frame_pool.h"
 #include "st_plugin.h"
 
 enum st22p_tx_frame_status {
@@ -20,14 +21,14 @@ enum st22p_tx_frame_status {
 };
 
 struct st22p_tx_frame {
-  _Atomic uint32_t stat;
-  struct st_frame src; /* before encoding */
-  struct st_frame dst; /* encoded */
+  struct st_frame_slot slot; /* must be first */
+  struct st_frame src;       /* before encoding */
+  struct st_frame dst;       /* encoded */
   struct st22_encode_frame_meta encode_frame;
-  uint16_t idx;
-  uint32_t seq_number;
   bool frame_done_cb_called; /* frame done callback called */
 };
+_Static_assert(offsetof(struct st22p_tx_frame, slot) == 0,
+               "slot must be the first member");
 
 /* See st20p_rx_ctx note re: ->transport lifetime; access via MT_HANDLE_GUARD. */
 struct st22p_tx_ctx {
@@ -37,32 +38,19 @@ struct st22p_tx_ctx {
   enum mt_handle_type type; /* for sanity check */
   _Atomic uint32_t lc_destroying;
   _Atomic uint32_t lc_refcnt;
-  void (*wake_on_destroy)(void* self);
   enum st_frame_fmt codestream_fmt;
 
   char ops_name[ST_MAX_NAME_LEN];
   struct st22p_tx_ops ops;
 
   st22_tx_handle transport;
-  uint16_t framebuff_cnt;
-  _Atomic uint32_t framebuff_sequence_number;
+  struct st_frame_pool pool; /* the slots of framebuffs */
   struct st22p_tx_frame* framebuffs;
 
-  /* for ST22P_TX_FLAG_BLOCK_GET */
-  bool block_get;
-  pthread_cond_t block_wake_cond;
-  pthread_mutex_t block_wake_mutex;
-  uint64_t block_timeout_ns;
-  uint32_t wake_block_cnt;
+  struct st_frame_waiter waiter; /* ST22P_TX_FLAG_BLOCK_GET */
 
   struct st22_encode_session_impl* encode_impl;
-  /* for ST22_ENCODER_RESP_FLAG_BLOCK_GET */
-  bool encode_block_get;
-  pthread_cond_t encode_block_wake_cond;
-  pthread_mutex_t encode_block_wake_mutex;
-  uint64_t encode_block_timeout_ns;
-  /* set by the encoder's wake_block and destroy to end a blocked get */
-  bool encode_block_wake_pending;
+  struct st_frame_waiter encode_waiter; /* ST22_ENCODER_RESP_FLAG_BLOCK_GET */
 
   bool ready;
   bool derive; /* input_fmt == transport_fmt */

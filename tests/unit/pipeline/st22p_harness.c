@@ -68,8 +68,6 @@ ut22p_ctx* ut22p_ctx_create(int framebuff_cnt) {
     return NULL;
   }
   for (int i = 0; i < framebuff_cnt; i++) {
-    ctx->framebuffs[i].stat = ST22P_RX_FRAME_FREE;
-    ctx->framebuffs[i].idx = i;
     /* derive frame_ready() copies dst = src, so the user frame (&dst) inherits
      * src.priv; seed src.priv so put_frame() recovers the framebuf. */
     ctx->framebuffs[i].src.priv = &ctx->framebuffs[i];
@@ -81,13 +79,12 @@ ut22p_ctx* ut22p_ctx_create(int framebuff_cnt) {
   p->idx = 0;
   p->socket_id = rte_socket_id();
   p->type = MT_ST22_HANDLE_PIPELINE_RX;
-  p->framebuff_cnt = framebuff_cnt;
   p->framebuffs = ctx->framebuffs;
+  st_frame_pool_init(&p->pool, ctx->framebuffs, sizeof(*ctx->framebuffs), framebuff_cnt);
   p->ready = true;
   p->derive = true; /* output_fmt == transport_fmt: frame_ready -> DECODED */
   p->ext_frame = false;
   p->transport = (st22_rx_handle)(uintptr_t)0x1;
-  p->block_get = false;
 
   return ctx;
 }
@@ -95,12 +92,10 @@ ut22p_ctx* ut22p_ctx_create(int framebuff_cnt) {
 void ut22p_ctx_destroy(ut22p_ctx* ctx) {
   if (!ctx) return;
   if (ctx->blocking) {
-    mt_pthread_mutex_destroy(&ctx->pipeline.block_wake_mutex);
-    mt_pthread_cond_destroy(&ctx->pipeline.block_wake_cond);
+    st_frame_waiter_uinit(&ctx->pipeline.waiter);
   }
   if (ctx->decode_blocking) {
-    mt_pthread_mutex_destroy(&ctx->pipeline.decode_block_wake_mutex);
-    mt_pthread_cond_destroy(&ctx->pipeline.decode_block_wake_cond);
+    st_frame_waiter_uinit(&ctx->pipeline.decode_waiter);
   }
   free(ctx->framebuffs);
   free(ctx);
@@ -108,10 +103,8 @@ void ut22p_ctx_destroy(ut22p_ctx* ctx) {
 
 void ut22p_ctx_enable_blocking(ut22p_ctx* ctx, uint64_t timeout_ns) {
   struct st22p_rx_ctx* p = &ctx->pipeline;
-  mt_pthread_mutex_init(&p->block_wake_mutex, NULL);
-  mt_pthread_cond_wait_init(&p->block_wake_cond);
-  p->block_timeout_ns = timeout_ns;
-  p->block_get = true;
+  st_frame_waiter_init(&p->waiter, true, ST_FRAME_WAKE_KEPT);
+  p->waiter.timeout_ns = timeout_ns;
   ctx->blocking = true;
 }
 
@@ -120,29 +113,27 @@ void ut22p_wake_block(ut22p_ctx* ctx) {
 }
 
 void ut22p_lock_block_mutex(ut22p_ctx* ctx) {
-  mt_pthread_mutex_lock(&ctx->pipeline.block_wake_mutex);
+  mt_pthread_mutex_lock(&ctx->pipeline.waiter.mutex);
 }
 
 void ut22p_post_wake_locked(ut22p_ctx* ctx) {
-  ctx->pipeline.block_wake_pending = true;
-  mt_pthread_cond_broadcast(&ctx->pipeline.block_wake_cond);
+  ctx->pipeline.waiter.wake_pending = true;
+  mt_pthread_cond_broadcast(&ctx->pipeline.waiter.cond);
 }
 
 void ut22p_unlock_block_mutex(ut22p_ctx* ctx) {
-  mt_pthread_mutex_unlock(&ctx->pipeline.block_wake_mutex);
+  mt_pthread_mutex_unlock(&ctx->pipeline.waiter.mutex);
 }
 
 void ut22p_set_frame_decoded(ut22p_ctx* ctx, int idx) {
-  atomic_store_explicit(&ctx->framebuffs[idx].stat, ST22P_RX_FRAME_DECODED,
+  atomic_store_explicit(&ctx->framebuffs[idx].slot.stat, ST22P_RX_FRAME_DECODED,
                         memory_order_release);
 }
 
 void ut22p_ctx_enable_decode_blocking(ut22p_ctx* ctx, uint64_t timeout_ns) {
   struct st22p_rx_ctx* p = &ctx->pipeline;
-  mt_pthread_mutex_init(&p->decode_block_wake_mutex, NULL);
-  mt_pthread_cond_wait_init(&p->decode_block_wake_cond);
-  p->decode_block_timeout_ns = timeout_ns;
-  p->decode_block_get = true;
+  st_frame_waiter_init(&p->decode_waiter, true, ST_FRAME_WAKE_KEPT);
+  p->decode_waiter.timeout_ns = timeout_ns;
   ctx->decode_blocking = true;
 }
 
@@ -164,7 +155,8 @@ void ut22p_decode_wake_block(ut22p_ctx* ctx) {
 void ut22p_begin_destroy(ut22p_ctx* ctx) {
   struct st22p_rx_ctx* p = &ctx->pipeline;
   mt_handle_begin_destroy(&p->lc_destroying, &p->type, MT_ST22_HANDLE_PIPELINE_RX);
-  rx_st22p_block_wake_all(p);
+  st_frame_waiter_wake_destroy(&p->waiter);
+  st_frame_waiter_wake_destroy(&p->decode_waiter);
 }
 
 int ut22p_decode_get_frame(ut22p_ctx* ctx) {
@@ -197,11 +189,11 @@ int ut22p_put_frame(ut22p_ctx* ctx, struct st_frame* frame) {
 
 int ut22p_frame_idx(const struct st_frame* frame) {
   const struct st22p_rx_frame* framebuff = frame->priv;
-  return framebuff->idx;
+  return framebuff->slot.idx;
 }
 
 int ut22p_frame_stat(const ut22p_ctx* ctx, int i) {
-  return (int)ctx->framebuffs[i].stat;
+  return (int)ctx->framebuffs[i].slot.stat;
 }
 
 st22p_rx_handle ut22p_handle(ut22p_ctx* ctx) {
