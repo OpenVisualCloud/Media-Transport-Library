@@ -2777,12 +2777,13 @@ static int ut_txv_migration_get_next_frame(void* priv, uint16_t* next_frame_idx,
 /* Off the caller's CPU, which the EAL pinned every thread to: on it the callback could
  * not run while the migration spins, holding the source slot. */
 static void ut_txv_migration_leave_cpu(int cpu) {
-  long cpus = sysconf(_SC_NPROCESSORS_ONLN);
+  int cpus[CPU_SETSIZE];
+  int n = ut_cpus_allowed(cpus, CPU_SETSIZE);
   cpu_set_t set;
 
   CPU_ZERO(&set);
-  for (long c = 0; c < cpus && c < CPU_SETSIZE; c++)
-    if (c != cpu) CPU_SET(c, &set);
+  for (int i = 0; i < n; i++)
+    if (cpus[i] != cpu) CPU_SET(cpus[i], &set);
   if (CPU_COUNT(&set)) pthread_setaffinity_np(pthread_self(), sizeof(set), &set);
 }
 
