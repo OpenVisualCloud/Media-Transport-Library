@@ -224,7 +224,8 @@ def sent_at_rate(details):
 
 
 _TX_FPS_RE = r"TX_VIDEO_SESSION\(\d+,(\d+):app_tx_st20p_(\d+)\):\s+fps\s+([\d.]+)"
-_RX_FPS_RE = r"RX_VIDEO_SESSION\(\d+,(\d+):app_rx_st20p_(\d+)\):\s+fps\s+([\d.]+)"
+# Video, audio and ancillary sessions.
+_RX_FPS_RE = r"RX_\w+_SESSION\((?:\d+,)?(\d+):app_rx_st\d0p_(\d+)\):\s+fps\s+([\d.]+)"
 
 
 def monitor_tx_fps(

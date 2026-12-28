@@ -10,7 +10,7 @@ root_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)
 media_dir=${2:-/mnt/media}
 
 case "${MEDIA_ASSET_SET:-smoke}" in
-smoke) assets="yuv_files_422p10le:Penguin_1080p audio_files:PCM24 anc_files:text_p59" ;;
+smoke) assets="yuv_files_422p10le:Penguin_1080p yuv_files_422rfc10:ParkJoy_4K_24frames audio_files:PCM24 anc_files:text_p59" ;;
 perf) assets="yuv_files_422rfc10:ParkJoy_1080p_24frames yuv_files_422rfc10:ParkJoy_4K_24frames yuv_files_422rfc10:Penguin_8K_24frames" ;;
 *)
 	echo "MEDIA_ASSET_SET is ${MEDIA_ASSET_SET}; expected smoke or perf." >&2

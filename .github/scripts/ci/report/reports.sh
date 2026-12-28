@@ -97,6 +97,9 @@ smoke-summary)
 			"**Total Tests:** \(.total)\n",
 			if .failed > 0 or .error > 0 then "**Some tests failed.** Please check the detailed report." else "**All tests passed.**" end,
 			""' report.json
+		# test_quick_perf records loop_ns.
+		jq -r '.tests[]? | .nodeid as $test | .user_properties[]?.loop_ns // empty |
+			"`\($test)`: scheduler loop \(.) ns\n"' report.json
 		if [[ -n ${ARTIFACT_ID:-} ]]; then
 			echo "[Download Full HTML Report](https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts/$ARTIFACT_ID)"
 		fi
