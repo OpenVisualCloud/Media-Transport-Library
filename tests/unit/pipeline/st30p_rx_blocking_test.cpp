@@ -45,8 +45,8 @@ class St30PipelineRxBlocking : public ::testing::Test {
 
 /* The stale frame wake, fixed here as for st20p.
  *
- * Every frame-ready notify called rx_st30p_block_wake(), which set
- * block_wake_pending even when no get waited. A get that claimed its frame at
+ * Every frame-ready notify once set the flag of a pending wake_block() even
+ * when no get waited. A get that claimed its frame at
  * once never reached the wait and never cleared the flag. The next get that
  * found no frame saw the flag, skipped the wait and returned NULL at once
  * instead of blocking for block_timeout_ns. That happened as soon as the app
@@ -121,11 +121,11 @@ TEST_F(St30PipelineRxBlocking, DestroyEndsEveryBlockedGet) {
 
 /* Two RX consumers. B blocks in get_frame. The app calls wake_block() to end
  * B's wait. Before B runs again, consumer C gets a frame on the fast path in
- * its own thread. A fast path that clears block_wake_pending spends the token
+ * its own thread. A fast path that clears waiter.wake_pending spends the token
  * that was posted for B, and B sleeps on to its full block timeout. Without
  * the fault B returns promptly.
  *
- * The test holds block_wake_mutex from its own thread and sees C's claim
+ * The test holds waiter.mutex from its own thread and sees C's claim
  * before it unlocks, so the hand-off order after the unlock is irrelevant. */
 TEST_F(St30PipelineRxBlocking, WakeBlockForABlockedGetIsNotSpentByAnotherFastPathGet) {
   ut30p_ctx_enable_blocking(ctx_, kLongTimeoutNs);
@@ -166,7 +166,7 @@ TEST_F(St30PipelineRxBlocking, WakeBlockForABlockedGetIsNotSpentByAnotherFastPat
     EXPECT_EQ(ut30p_put_frame(ctx_, b_frame), 0);
     GTEST_SKIP() << "B took the frame itself; the order the test needs did not form";
   }
-  /* A skip on every unloaded run means the fast path now takes block_wake_mutex. */
+  /* A skip on every unloaded run means the fast path now takes waiter.mutex. */
   if (!c_claimed) { /* C was not scheduled within the bound */
     if (c_frame) {
       EXPECT_EQ(ut30p_put_frame(ctx_, c_frame), 0);

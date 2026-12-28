@@ -7,6 +7,7 @@
 
 #include "../st_main.h"
 #include "st30_pipeline_api.h"
+#include "st_frame_pool.h"
 
 enum st30p_rx_frame_status {
   ST30P_RX_FRAME_FREE = 0,
@@ -16,10 +17,11 @@ enum st30p_rx_frame_status {
 };
 
 struct st30p_rx_frame {
-  _Atomic uint32_t stat;
+  struct st_frame_slot slot; /* must be first */
   struct st30_frame frame;
-  uint16_t idx;
 };
+_Static_assert(offsetof(struct st30p_rx_frame, slot) == 0,
+               "slot must be the first member");
 
 /* See st20p_rx_ctx note re: ->transport lifetime; access via MT_HANDLE_GUARD. */
 struct st30p_rx_ctx {
@@ -29,13 +31,12 @@ struct st30p_rx_ctx {
   enum mt_handle_type type; /* for sanity check */
   _Atomic uint32_t lc_destroying;
   _Atomic uint32_t lc_refcnt;
-  void (*wake_on_destroy)(void* self);
 
   char ops_name[ST_MAX_NAME_LEN];
   struct st30p_rx_ops ops;
 
   st30_rx_handle transport;
-  uint16_t framebuff_cnt;
+  struct st_frame_pool pool; /* the slots of framebuffs */
   uint16_t framebuff_producer_idx;
   uint16_t framebuff_consumer_idx;
   struct st30p_rx_frame* framebuffs;
@@ -47,13 +48,7 @@ struct st30p_rx_ctx {
   int usdt_dumped_frames;
   int frames_per_sec;
 
-  /* for ST30P_RX_FLAG_BLOCK_GET */
-  bool block_get;
-  pthread_cond_t block_wake_cond;
-  pthread_mutex_t block_wake_mutex;
-  uint64_t block_timeout_ns;
-  /* set by st30p_rx_wake_block() and destroy to end a blocked get */
-  bool block_wake_pending;
+  struct st_frame_waiter waiter; /* ST30P_RX_FLAG_BLOCK_GET */
 
   /* get frame stat */
   uint32_t stat_get_frame_try;
