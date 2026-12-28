@@ -13,6 +13,10 @@
 
 namespace {
 
+constexpr uint64_t kFrameNs = UINT64_C(1000) * 1000; /* the period of ut_txa_create() */
+constexpr uint64_t kFirstEpoch = 10;
+constexpr uint32_t kTicksPerFrame = ST10_VIDEO_SAMPLING_RATE_90K / 1000;
+
 class St40TxTaskletTest : public ::testing::Test {
  protected:
   void SetUp() override {
@@ -23,6 +27,17 @@ class St40TxTaskletTest : public ::testing::Test {
   void TearDown() override {
     ut_txa_destroy(ctx_);
   }
+  void SetTime(uint64_t ns) {
+    ut_txa_set_mock_ptp_time(ctx_, ns);
+    ut_txa_set_mock_tsc_time(ctx_, ns);
+  }
+  /* a frame level session a quarter frame before kFirstEpoch */
+  void StartFrames(int frames) {
+    ut_txa_set_cur_epochs(ctx_, kFirstEpoch - 1);
+    SetTime(kFirstEpoch * kFrameNs - kFrameNs / 4);
+    ASSERT_EQ(ut_txa_prepare_frame_tasklet(ctx_, ST10_TIMESTAMP_FMT_TAI, 0, 1), 0);
+    ut_txa_set_frame_count(ctx_, frames);
+  }
   ut_txa_ctx* ctx_ = nullptr;
 };
 
@@ -31,6 +46,27 @@ TEST_F(St40TxTaskletTest, PutMbufOnADyingHandleFreesTheMbuf) {
 
   EXPECT_EQ(ut_txa_put_mbuf_dying(&leaked), -EIO);
   EXPECT_EQ(leaked, 0u);
+}
+
+TEST_F(St40TxTaskletTest, TheFrameAfterAnAbortedOneIsPaced) {
+  ASSERT_NO_FATAL_FAILURE(StartFrames(2));
+  ut_txa_set_anc_meta(ctx_, 256, 1); /* over the 255 words of an ANC pkt */
+  ut_txa_step_frame_tasklet(ctx_);
+  SetTime(kFirstEpoch * kFrameNs);
+  ut_txa_step_frame_tasklet(ctx_);
+  ASSERT_EQ(ut_txa_notify_frame_done_calls(ctx_), 1);
+  uint32_t aborted_rtp = ut_txa_notify_frame_done_rtp_timestamp(ctx_);
+
+  ut_txa_set_anc_meta(ctx_, 0, 0);
+  ut_txa_step_frame_tasklet(ctx_);
+  EXPECT_EQ(ut_txa_queued_packets(ctx_), 0u) << "sent before its epoch";
+  SetTime((kFirstEpoch + 1) * kFrameNs);
+  ut_txa_step_frame_tasklet(ctx_);
+
+  uint64_t tsc = 0;
+  ASSERT_EQ(ut_txa_pop_packet_tsc(ctx_, &tsc), 0);
+  EXPECT_EQ(tsc, (kFirstEpoch + 1) * kFrameNs);
+  EXPECT_EQ(ut_txa_notify_frame_done_rtp_timestamp(ctx_), aborted_rtp + kTicksPerFrame);
 }
 
 }  // namespace
