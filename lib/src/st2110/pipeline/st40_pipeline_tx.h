@@ -7,6 +7,7 @@
 
 #include "../st_main.h"
 #include "st40_pipeline_api.h"
+#include "st_frame_pool.h"
 
 /* Maximum number of late frames that can be dropped in a single next_frame call. */
 #ifndef ST_TX_ST40P_DROP_MAX_BATCH
@@ -34,26 +35,19 @@ struct st40p_tx_ctx {
   enum mt_handle_type type; /* for sanity check */
   _Atomic uint32_t lc_destroying;
   _Atomic uint32_t lc_refcnt;
-  void (*wake_on_destroy)(void* self);
 
   char ops_name[ST_MAX_NAME_LEN];
   struct st40p_tx_ops ops;
 
   st40_tx_handle transport;
-  uint16_t framebuff_cnt;
-  _Atomic uint32_t framebuff_seq_number;
+  struct st_frame_pool pool; /* the slots of framebuffs */
   struct st40p_tx_frame* framebuffs;
   bool ready;
 
   int frames_per_sec;
   uint64_t frame_period_ns; /* derived from ops.fps at create, non-zero */
 
-  /* for ST40P_TX_FLAG_BLOCK_GET */
-  bool block_get;
-  pthread_cond_t block_wake_cond;
-  pthread_mutex_t block_wake_mutex;
-  uint64_t block_timeout_ns;
-  uint32_t wake_block_cnt;
+  struct st_frame_waiter waiter; /* ST40P_TX_FLAG_BLOCK_GET */
 
   /* get frame stat */
   uint32_t stat_get_frame_try;
@@ -69,14 +63,14 @@ struct st40p_tx_ctx {
 };
 
 struct st40p_tx_frame {
-  _Atomic uint32_t stat;
+  struct st_frame_slot slot; /* must be first */
   struct st40_frame_info frame_info;
-  uint16_t idx;
   /** Pointer to the main ancillary frame buffer */
   struct st40_frame* anc_frame;
-  uint32_t seq_number;
   bool frame_done_cb_called; /* frame done callback called */
 };
+_Static_assert(offsetof(struct st40p_tx_frame, slot) == 0,
+               "slot must be the first member");
 
 #if defined(__cplusplus)
 }

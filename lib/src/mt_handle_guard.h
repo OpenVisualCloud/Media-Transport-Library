@@ -12,8 +12,7 @@
  *   - Each public-API wrapper struct carries:
  *       _Atomic uint32_t lc_destroying;   (0 alive, 1 tearing down)
  *       _Atomic uint32_t lc_refcnt;       (in-flight public-API callers)
- *     plus, for the 8 blocking-capable pipeline ctx types:
- *       void (*wake_on_destroy)(void* self);
+ *     plus, in the pipelines, a struct st_frame_waiter for each blocking get.
  *
  *   - Public APIs use MT_HANDLE_GUARD / MT_HANDLE_GUARD_VOID at entry to
  *     acquire one ref, and MT_HANDLE_RELEASE on every exit path. The
@@ -36,14 +35,13 @@
  *     hangs *_free() forever in mt_handle_drain.
  *
  *   - *_free() calls mt_handle_begin_destroy() (CAS 0->1; one winner; loser
- *     gets -EBUSY), wakes any blocking sleeper via wake_on_destroy, drains
- *     in-flight callers via mt_handle_drain(), then runs the existing
+ *     gets -EBUSY), wakes any blocking sleeper (st_frame_waiter_wake_destroy()),
+ *     drains in-flight callers via mt_handle_drain(), then runs the existing
  *     teardown and finally mt_rte_free()s the wrapper. Safe because drain
  *     guarantees no thread holds a bare pointer to the wrapper — sleepers
  *     in the blocking get_frame/put_frame paths keep their ref held across
- *     pthread_cond_timedwait, and the wake_on_destroy hook (cond_broadcast
- *     under block_wake_mutex) wakes them within microseconds so drain
- *     returns promptly.
+ *     pthread_cond_timedwait, and the wake (cond_broadcast under the waiter's
+ *     mutex) ends the sleep within microseconds so drain returns promptly.
  *
  * Memory ordering (Dekker store-buffer pattern):
  *   Reader (mt_handle_acquire):  fetch_add(refcnt) SEQ_CST; load(destroying) SEQ_CST.

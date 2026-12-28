@@ -46,8 +46,8 @@ class St40PipelineRxBlocking : public ::testing::Test {
 
 /* The stale frame wake, fixed here as for st20p.
  *
- * Every frame-ready notify called rx_st40p_block_wake(), which set
- * block_wake_pending even when no get waited. A get that claimed its frame at
+ * Every frame-ready notify once set the flag of a pending wake_block() even
+ * when no get waited. A get that claimed its frame at
  * once never reached the wait and never cleared the flag. The next get that
  * found no frame saw the flag, skipped the wait and returned NULL at once
  * instead of blocking for block_timeout_ns. That happened as soon as the app
@@ -127,7 +127,7 @@ TEST_F(St40PipelineRxBlocking, DestroyEndsEveryBlockedGet) {
  * sleeps to its full block timeout. Without the fault the fast path does not
  * touch the token, so the wait ends.
  *
- * The test holds block_wake_mutex from its own thread to force that order. */
+ * The test holds waiter.mutex from its own thread to force that order. */
 TEST_F(St40PipelineRxBlocking, FastPathGetDoesNotStealTheWakeOfABlockedGet) {
   ut40p_ctx_enable_blocking(ctx_, kLongTimeoutNs);
 
@@ -164,7 +164,7 @@ TEST_F(St40PipelineRxBlocking, FastPathGetDoesNotStealTheWakeOfABlockedGet) {
     EXPECT_EQ(ut40p_put_frame(ctx_, blocked_frame), 0);
     GTEST_SKIP() << "B took the frame itself; the order the test needs did not form";
   }
-  /* A skip on every unloaded run means the fast path now takes block_wake_mutex. */
+  /* A skip on every unloaded run means the fast path now takes waiter.mutex. */
   if (!fast_claimed) { /* the second consumer was not scheduled within the bound */
     if (fast) {
       EXPECT_EQ(ut40p_put_frame(ctx_, fast), 0);

@@ -86,8 +86,6 @@ ut40p_ctx* ut40p_ctx_create(int framebuff_cnt) {
     return NULL;
   }
   for (int i = 0; i < framebuff_cnt; i++) {
-    ctx->framebuffs[i].stat = ST40P_RX_FRAME_FREE;
-    ctx->framebuffs[i].idx = i;
     ctx->framebuffs[i].frame_info.priv = &ctx->framebuffs[i];
     ctx->framebuffs[i].frame_info.meta = ctx->framebuffs[i].meta;
   }
@@ -97,8 +95,8 @@ ut40p_ctx* ut40p_ctx_create(int framebuff_cnt) {
   p->idx = 0;
   p->socket_id = rte_socket_id();
   p->type = MT_ST40_HANDLE_PIPELINE_RX;
-  p->framebuff_cnt = framebuff_cnt;
   p->framebuffs = ctx->framebuffs;
+  st_frame_pool_init(&p->pool, ctx->framebuffs, sizeof(*ctx->framebuffs), framebuff_cnt);
   p->ready = true;
   p->transport = (st40_rx_handle)(uintptr_t)0x1;
 
@@ -110,8 +108,7 @@ ut40p_ctx* ut40p_ctx_create(int framebuff_cnt) {
 void ut40p_ctx_destroy(ut40p_ctx* ctx) {
   if (!ctx) return;
   if (ctx->blocking) {
-    mt_pthread_mutex_destroy(&ctx->pipeline.block_wake_mutex);
-    mt_pthread_cond_destroy(&ctx->pipeline.block_wake_cond);
+    st_frame_waiter_uinit(&ctx->pipeline.waiter);
   }
   free(ctx->framebuffs);
   free(ctx);
@@ -119,36 +116,34 @@ void ut40p_ctx_destroy(ut40p_ctx* ctx) {
 
 void ut40p_ctx_enable_blocking(ut40p_ctx* ctx, uint64_t timeout_ns) {
   struct st40p_rx_ctx* p = &ctx->pipeline;
-  mt_pthread_mutex_init(&p->block_wake_mutex, NULL);
-  mt_pthread_cond_wait_init(&p->block_wake_cond);
-  p->block_timeout_ns = timeout_ns;
-  p->block_get = true;
+  st_frame_waiter_init(&p->waiter, true, ST_FRAME_WAKE_KEPT);
+  p->waiter.timeout_ns = timeout_ns;
   ctx->blocking = true;
 }
 
 void ut40p_begin_destroy(ut40p_ctx* ctx) {
   struct st40p_rx_ctx* p = &ctx->pipeline;
   mt_handle_begin_destroy(&p->lc_destroying, &p->type, MT_ST40_HANDLE_PIPELINE_RX);
-  rx_st40p_block_wake(p);
+  st_frame_waiter_wake_destroy(&p->waiter);
 }
 
 void ut40p_set_ready_no_notify(ut40p_ctx* ctx, int i, void* udw_addr) {
   struct st40p_rx_frame* fb = &ctx->framebuffs[i];
   fb->frame_info.udw_buff_addr = (uint8_t*)udw_addr;
-  atomic_store_explicit(&fb->stat, ST40P_RX_FRAME_READY, memory_order_release);
+  atomic_store_explicit(&fb->slot.stat, ST40P_RX_FRAME_READY, memory_order_release);
 }
 
 void ut40p_lock_block_mutex(ut40p_ctx* ctx) {
-  mt_pthread_mutex_lock(&ctx->pipeline.block_wake_mutex);
+  mt_pthread_mutex_lock(&ctx->pipeline.waiter.mutex);
 }
 
 void ut40p_post_wake_locked(ut40p_ctx* ctx) {
-  ctx->pipeline.block_wake_pending = true;
-  mt_pthread_cond_broadcast(&ctx->pipeline.block_wake_cond);
+  ctx->pipeline.waiter.wake_pending = true;
+  mt_pthread_cond_broadcast(&ctx->pipeline.waiter.cond);
 }
 
 void ut40p_unlock_block_mutex(ut40p_ctx* ctx) {
-  mt_pthread_mutex_unlock(&ctx->pipeline.block_wake_mutex);
+  mt_pthread_mutex_unlock(&ctx->pipeline.waiter.mutex);
 }
 
 int ut40p_inject_frame(ut40p_ctx* ctx, void* udw_addr, enum st_frame_status status,
@@ -179,7 +174,7 @@ int ut40p_put_frame_abort(ut40p_ctx* ctx, struct st40_frame_info* frame) {
 
 int ut40p_frame_idx(const struct st40_frame_info* frame) {
   const struct st40p_rx_frame* framebuff = frame->priv;
-  return framebuff->idx;
+  return framebuff->slot.idx;
 }
 
 int ut40p_framebuff_cnt(const ut40p_ctx* ctx) {
@@ -187,7 +182,7 @@ int ut40p_framebuff_cnt(const ut40p_ctx* ctx) {
 }
 
 int ut40p_frame_stat(const ut40p_ctx* ctx, int i) {
-  return (int)ctx->framebuffs[i].stat;
+  return (int)ctx->framebuffs[i].slot.stat;
 }
 
 uint32_t ut40p_stat_drop_frame(const ut40p_ctx* ctx) {

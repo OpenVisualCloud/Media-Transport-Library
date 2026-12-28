@@ -1549,12 +1549,22 @@ Actual sequence in `rv_uinit()`:
 
 ### Frame State Machines
 
+All pipelines keep their frames in one shape, `lib/src/st2110/pipeline/st_frame_pool.h`:
+- `struct st_frame_slot` (state, index, sequence number) is the first member `slot` of each `stXXp_*_frame`. `struct st_frame_pool` scans the slots and claims one with a CAS. A state that only the session's tasklet takes slots from needs none (RX: FREE; TX: the drop of a late frame).
+- Each pipeline keeps its own state enum, the pool knows only that 0 is free; it calls the pool through small typed functions, so the state of another pipeline does not compile.
+- `struct st_frame_waiter` is one place where threads wait for a slot: the app's `get_frame`, and in st22p also the codec's (`encode_waiter`, `decode_waiter`). `st_frame_pool_claim_wait()` is the whole blocking get.
+- To make a slot available: `st_frame_slot_set()` first, then `st_frame_waiter_notify()`. In the other order a wake is lost.
+- The pipelines differ in how a blocking get ends, and each says so where it uses the pool:
+  - `enum st_frame_wake`, at `st_frame_waiter_init()`: a `wake_block()` with no thread waiting does nothing in app TX, and ends the next wait in RX and for a codec.
+  - `enum st_frame_wait_end`, at each `get_frame`: at the timeout st20p, st30p and st40p TX return NULL, the others look for a frame once more; when destroy starts after the wait claimed a frame those three give it back, the others return it.
+- Not in the pool, as the pipelines differ: the drop of a late frame, the flush at free, the st20p `hold` bits and parked frames, and the PKT_CONVERT lookup by timestamp.
+
 **TX Pipeline** (`st20p_tx_frame_status`):
 ```text
 FREE → IN_USER (app fills) → READY → IN_CONVERTING (optional) → CONVERTED → IN_TRANSMITTING → FREE
 ```
-If no conversion needed: READY → IN_TRANSMITTING directly.
-Late frame handling: if IN_USER when epoch arrives → skip. If older READY exists alongside newer READY → drop older (newest-first).
+If no conversion needed: IN_USER → CONVERTED directly.
+The transport takes the oldest CONVERTED frame (lowest sequence number). With `ST20P_TX_FLAG_DROP_WHEN_LATE` a frame that is late by more than a frame period goes to DROPPED, then FREE, and the next one is taken.
 
 **RX Pipeline** (`st20p_rx_frame_status`):
 ```text
