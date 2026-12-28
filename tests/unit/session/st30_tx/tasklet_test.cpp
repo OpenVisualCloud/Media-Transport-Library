@@ -108,4 +108,19 @@ TEST_F(St30TxTaskletTest, ABadFrameSizeIsLoggedAsTheFrameSize) {
   EXPECT_NE(log.find("framebuff_size 300 not multiple pkt_len 288"), std::string::npos);
 }
 
+/* the R pool holds one mbuf, so the second pkt goes out on no port */
+TEST_F(St30TxTaskletTest, AnRtpPktDroppedForNoRedundantMbufCountsNowhere) {
+  ASSERT_EQ(ut_txa30_rtp_setup(ctx_, 2), 0);
+  ASSERT_EQ(ut_txa30_rtp_put_and_visit(ctx_), 0);
+  uint64_t bytes = ut_txa30_stat_bytes(ctx_, 0);
+  ASSERT_EQ(ut_txa30_rtp_put_and_visit(ctx_), 0);
+
+  for (int leg = 0; leg < 2; leg++) {
+    EXPECT_EQ(ut_txa30_stat_build(ctx_, leg), 1u);
+    EXPECT_EQ(ut_txa30_stat_packets(ctx_, leg), 1u);
+    EXPECT_EQ(ut_txa30_stat_bytes(ctx_, leg), bytes);
+  }
+  ut_txa30_rtp_teardown(ctx_);
+}
+
 }  // namespace

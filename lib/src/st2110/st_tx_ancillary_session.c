@@ -1339,9 +1339,6 @@ static int tx_ancillary_session_tasklet_rtp(struct mtl_main_impl* impl,
   }
   st_tx_mbuf_set_idx(pkt, s->st40_pkt_idx);
   st_tx_mbuf_set_tsc(pkt, pacing->tsc_time_cursor);
-  s->port_user_stats.common.port[MTL_SESSION_PORT_P].build++;
-  s->port_user_stats.common.port[MTL_SESSION_PORT_P].packets++;
-  s->port_user_stats.common.port[MTL_SESSION_PORT_P].bytes += pkt->pkt_len;
 
   if (send_r) {
     if (s->tx_no_chain) {
@@ -1363,6 +1360,9 @@ static int tx_ancillary_session_tasklet_rtp(struct mtl_main_impl* impl,
     s->port_user_stats.common.port[MTL_SESSION_PORT_R].packets++;
     s->port_user_stats.common.port[MTL_SESSION_PORT_R].bytes += pkt_r->pkt_len;
   }
+  s->port_user_stats.common.port[MTL_SESSION_PORT_P].build++;
+  s->port_user_stats.common.port[MTL_SESSION_PORT_P].packets++;
+  s->port_user_stats.common.port[MTL_SESSION_PORT_P].bytes += pkt->pkt_len;
 
   bool done = true;
   ret = tx_ancillary_session_send_pkt(mgr, s, MTL_SESSION_PORT_P, pkt);

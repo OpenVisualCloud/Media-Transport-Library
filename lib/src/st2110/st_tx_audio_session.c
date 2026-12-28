@@ -1052,9 +1052,6 @@ static int tx_audio_session_tasklet_rtp(struct mtl_main_impl* impl,
     tx_audio_session_build_packet_chain(s, pkt, pkt_rtp, MTL_SESSION_PORT_P);
   }
   st_tx_mbuf_set_tsc(pkt, pacing->tsc_time_cursor);
-  s->port_user_stats.common.port[MTL_SESSION_PORT_P].build++;
-  s->port_user_stats.common.port[MTL_SESSION_PORT_P].packets++;
-  s->port_user_stats.common.port[MTL_SESSION_PORT_P].bytes += pkt->pkt_len;
 
   if (send_r) {
     if (s->tx_no_chain) {
@@ -1074,6 +1071,9 @@ static int tx_audio_session_tasklet_rtp(struct mtl_main_impl* impl,
     s->port_user_stats.common.port[MTL_SESSION_PORT_R].packets++;
     s->port_user_stats.common.port[MTL_SESSION_PORT_R].bytes += pkt_r->pkt_len;
   }
+  s->port_user_stats.common.port[MTL_SESSION_PORT_P].build++;
+  s->port_user_stats.common.port[MTL_SESSION_PORT_P].packets++;
+  s->port_user_stats.common.port[MTL_SESSION_PORT_P].bytes += pkt->pkt_len;
   pacing->tsc_time_cursor = 0;
 
   bool done = true;

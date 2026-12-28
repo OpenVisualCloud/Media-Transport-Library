@@ -151,4 +151,19 @@ TEST_F(St40TxTaskletTest, ABuildTimeoutIsLoggedAsAnAncillaryOne) {
   EXPECT_NE(log.find("TX_ANC_SESSION(0): build timeout frames 1"), std::string::npos);
 }
 
+/* the R pool holds one mbuf, so the second pkt goes out on no port */
+TEST_F(St40TxTaskletTest, AnRtpPktDroppedForNoRedundantMbufCountsNowhere) {
+  ASSERT_EQ(ut_txa_prepare_rtp_tasklet(ctx_), 0);
+  ASSERT_EQ(ut_txa_add_rtp_r_leg(ctx_, 1), 0);
+  ASSERT_NO_FATAL_FAILURE(SendRtp());
+  uint64_t bytes = ut_txa_stat_port_bytes(ctx_);
+  ASSERT_NO_FATAL_FAILURE(SendRtp());
+
+  EXPECT_EQ(ut_txa_queued_packets(ctx_), 1u);
+  EXPECT_EQ(ut_txa_stat_port_build(ctx_), 1u);
+  EXPECT_EQ(ut_txa_stat_port_packets(ctx_), 1u);
+  EXPECT_EQ(ut_txa_stat_port_bytes(ctx_), bytes);
+  ut_txa_remove_r_leg(ctx_);
+}
+
 }  // namespace
