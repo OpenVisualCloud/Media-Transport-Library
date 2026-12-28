@@ -11,6 +11,7 @@
 #ifndef _UT_COMMON_H_
 #define _UT_COMMON_H_
 
+#include <pthread.h>
 #include <rte_eal.h>
 #include <rte_mbuf.h>
 #include <rte_mempool.h>
@@ -32,6 +33,11 @@ int ut_eal_init(void);
 /** The first max CPUs the process may run on, as before ut_eal_init() pinned the caller
  * to its main lcore, in cpus. Returns how many it wrote. */
 int ut_cpus_allowed(int* cpus, int max);
+
+/** Pin a busy-spin thread to an allowed CPU of its own: every thread starts on the one
+ * CPU of the EAL main lcore, where spinning threads starve each other. Best-effort:
+ * threads share CPUs when slot exceeds the spare ones. */
+void ut_pin_worker(pthread_t thread, int slot);
 
 /** Return the shared mempool (created on first call after ut_eal_init). */
 struct rte_mempool* ut_pool(void);

@@ -27,6 +27,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../fuzz_eal.h"
 #include "st20_api.h"
 #include "st2110/st_fmt.h"
 #include "st2110/st_pkt.h"
@@ -135,7 +136,7 @@ static void st22_fuzz_init_eal(void) {
     static char arg0[] = "st22_rx_fuzz";
     static char arg1[] = "--no-huge";
     static char arg2[] = "--no-shconf";
-    static char arg3[] = "-c1";
+    char* arg3 = fuzz_eal_lcores();
     static char arg4[] = "-n1";
     static char arg5[] = "--no-pci";
     static char arg6[] = "--vdev=net_null0";

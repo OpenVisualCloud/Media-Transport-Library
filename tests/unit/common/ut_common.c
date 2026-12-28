@@ -4,12 +4,14 @@
  * Shared infrastructure for unit test harnesses.
  */
 
-#define _GNU_SOURCE /* sched_getaffinity() */
+#define _GNU_SOURCE /* sched_getaffinity(), pthread_setaffinity_np() */
 #include "ut_common.h"
 
+#include <pthread.h>
 #include <rte_malloc.h>
 #include <rte_mbuf_dyn.h>
 #include <sched.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -30,12 +32,15 @@ int ut_eal_init(void) {
     static char a0[] = "unit_test";
     static char a1[] = "--no-huge";
     static char a2[] = "--no-shconf";
-    static char a3[] = "-c1";
+    static char a3[32];
     static char a4[] = "-n1";
     static char a5[] = "--no-pci";
     static char* args[] = {a0, a1, a2, a3, a4, a5};
     if (sched_getaffinity(0, sizeof(g_cpus_allowed), &g_cpus_allowed))
       CPU_ZERO(&g_cpus_allowed);
+    int cpu = 0;
+    ut_cpus_allowed(&cpu, 1);
+    snprintf(a3, sizeof(a3), "--lcores=0@%d", cpu);
     if (rte_eal_init(RTE_DIM(args), args) < 0) return -1;
     g_eal_ready = true;
   }
@@ -55,6 +60,17 @@ int ut_cpus_allowed(int* cpus, int max) {
   for (int cpu = 0; cpu < CPU_SETSIZE && n < max; cpu++)
     if (CPU_ISSET(cpu, &g_cpus_allowed)) cpus[n++] = cpu;
   return n;
+}
+
+void ut_pin_worker(pthread_t thread, int slot) {
+  int cpus[CPU_SETSIZE];
+  int n = ut_cpus_allowed(cpus, CPU_SETSIZE);
+  cpu_set_t one;
+
+  if (n <= 1) return;
+  CPU_ZERO(&one);
+  CPU_SET(cpus[1 + slot % (n - 1)], &one); /* cpus[0] is the EAL main lcore */
+  pthread_setaffinity_np(thread, sizeof(one), &one);
 }
 
 /* ── pool accessor ────────────────────────────────────────────────────── */

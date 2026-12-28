@@ -17,7 +17,7 @@ namespace {
 
 constexpr uint16_t kQueues = 17;
 constexpr unsigned int kCacheSlack = 192; /* 1.5 x MT_MBUF_CACHE_SIZE */
-constexpr unsigned int kEalLcores = 1;    /* the unit EAL's -c1, < MT_MAX_SCH_NUM */
+constexpr unsigned int kEalLcores = 1;    /* of ut_eal_init(), < MT_MAX_SCH_NUM */
 
 class MtDevTxPoolTest : public testing::Test {
  protected:

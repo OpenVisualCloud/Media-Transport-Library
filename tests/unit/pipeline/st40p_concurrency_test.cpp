@@ -14,15 +14,13 @@
  */
 
 #include <gtest/gtest.h>
-#include <pthread.h>
-#include <sched.h>
-#include <unistd.h>
 
 #include <atomic>
 #include <chrono>
 #include <thread>
 #include <vector>
 
+#include "common/ut_common.h"
 #include "pipeline/st40p_harness.h"    /* RX role: ut40p_* */
 #include "pipeline/st40p_tx_harness.h" /* TX role: ut40p_tx_* */
 
@@ -38,25 +36,6 @@ constexpr auto kRunBudget = std::chrono::seconds(45);
 inline void dwell() {
   for (volatile int i = 0; i < 64; i++) {
   }
-}
-
-/* Pin a worker to its own core so the lock-free ring is exercised, not the
- * scheduler. An unpinned busy-spin loop on a multi-socket NUMA host is migrated
- * and co-located by the scheduler, collapsing throughput by ~600x and tripping
- * the deadlock budget on a design that is in fact lock-free.
- *
- * Core 0 is skipped on purpose: ut_eal_init() starts DPDK with "-c1", which
- * pins the calling (main) thread to core 0 -- so the process affinity mask is
- * {0} after init and must NOT be used as the candidate set. We spread workers
- * across cores [1, nproc) by slot instead. Best-effort: failure leaves the
- * thread unpinned. */
-inline void pin_worker(std::thread& t, int slot) {
-  long nproc = sysconf(_SC_NPROCESSORS_ONLN);
-  if (nproc <= 1) return;
-  cpu_set_t one;
-  CPU_ZERO(&one);
-  CPU_SET(1 + (slot % (int)(nproc - 1)), &one);
-  pthread_setaffinity_np(t.native_handle(), sizeof(one), &one);
 }
 
 }  // namespace
@@ -116,7 +95,8 @@ TEST(St40PipelineConcurrency, TxMultiProducerSingleConsumerNoDeadlock) {
   std::vector<std::thread> threads;
   threads.emplace_back(consumer);
   for (int p = 1; p <= kProducers; p++) threads.emplace_back(producer, p);
-  for (size_t i = 0; i < threads.size(); i++) pin_worker(threads[i], (int)i);
+  for (size_t i = 0; i < threads.size(); i++)
+    ut_pin_worker(threads[i].native_handle(), (int)i);
 
   const auto start = std::chrono::steady_clock::now();
   bool timed_out = false;
@@ -200,7 +180,8 @@ TEST(St40PipelineConcurrency, RxSingleProducerMultiConsumerNoDeadlock) {
   std::vector<std::thread> threads;
   threads.emplace_back(producer);
   for (int c = 1; c <= kConsumers; c++) threads.emplace_back(consumer, c);
-  for (size_t i = 0; i < threads.size(); i++) pin_worker(threads[i], (int)i);
+  for (size_t i = 0; i < threads.size(); i++)
+    ut_pin_worker(threads[i].native_handle(), (int)i);
 
   const auto start = std::chrono::steady_clock::now();
   bool timed_out = false;
@@ -283,7 +264,8 @@ TEST(St40PipelineConcurrency, TxConcurrentTransportNoDoubleClaim) {
   std::vector<std::thread> threads;
   threads.emplace_back(refiller);
   for (int t = 1; t <= kTransports; t++) threads.emplace_back(transport, t);
-  for (size_t i = 0; i < threads.size(); i++) pin_worker(threads[i], (int)i);
+  for (size_t i = 0; i < threads.size(); i++)
+    ut_pin_worker(threads[i].native_handle(), (int)i);
 
   const auto start = std::chrono::steady_clock::now();
   bool timed_out = false;
