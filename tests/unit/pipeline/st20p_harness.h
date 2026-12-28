@@ -51,7 +51,7 @@ void ut20p_wake_block(ut20p_ctx* ctx);
 /** Wraps rx_st20p_notify_frame_available(): signals a blocked get, readies no frame. */
 void ut20p_notify_frame_available(ut20p_ctx* ctx);
 
-/** The first two steps of st20p_rx_free(): begin_destroy, then wake_on_destroy. */
+/** The first two steps of st20p_rx_free(): begin_destroy, then wake every waiter. */
 void ut20p_begin_destroy(ut20p_ctx* ctx);
 
 /**
@@ -85,7 +85,7 @@ struct st_frame* ut20p_wire_frame(ut20p_ctx* ctx, int idx);
  *  get_frame claimed the frame and before it returns. NULL clears. */
 void ut20p_set_convert_hook(void (*hook)(void* arg), void* arg);
 
-/** Hold block_wake_mutex from the test so a woken waiter cannot read the token
+/** Hold waiter.mutex from the test so a woken waiter cannot read the token
  *  until unlock; post_wake_locked runs the st20p_rx_wake_block() body (token +
  *  broadcast) while the caller holds it. */
 void ut20p_lock_block_mutex(ut20p_ctx* ctx);

@@ -6,6 +6,7 @@
 #define _ST_LIB_PIPELINE_ST20_TX_HEAD_H_
 
 #include "../st_main.h"
+#include "st_frame_pool.h"
 #include "st_plugin.h"
 
 enum st20p_tx_frame_status {
@@ -26,18 +27,18 @@ enum st20p_tx_frame_hold {
 };
 
 struct st20p_tx_frame {
-  _Atomic uint32_t stat;
-  struct st_frame src; /* before converting */
-  struct st_frame dst; /* converted */
+  struct st_frame_slot slot; /* must be first */
+  struct st_frame src;       /* before converting */
+  struct st_frame dst;       /* converted */
   struct st20_convert_frame_meta convert_frame;
-  uint16_t idx;
-  uint32_t seq_number;
   void* user_meta; /* the meta data from user */
   size_t user_meta_buffer_size;
   size_t user_meta_data_size;
   bool frame_done_cb_called; /* frame done callback called */
   _Atomic uint32_t hold;     /* enum st20p_tx_frame_hold bits, converter only */
 };
+_Static_assert(offsetof(struct st20p_tx_frame, slot) == 0,
+               "slot must be the first member");
 
 /* See st20p_rx_ctx note re: ->transport lifetime; access via MT_HANDLE_GUARD. */
 struct st20p_tx_ctx {
@@ -47,14 +48,12 @@ struct st20p_tx_ctx {
   enum mt_handle_type type; /* for sanity check */
   _Atomic uint32_t lc_destroying;
   _Atomic uint32_t lc_refcnt;
-  void (*wake_on_destroy)(void* self);
 
   char ops_name[ST_MAX_NAME_LEN];
   struct st20p_tx_ops ops;
 
   st20_tx_handle transport;
-  uint16_t framebuff_cnt;
-  _Atomic uint32_t framebuff_sequence_number;
+  struct st_frame_pool pool; /* the slots of framebuffs */
   struct st20p_tx_frame* framebuffs;
   int usdt_frame_cnt;
 
@@ -70,12 +69,7 @@ struct st20p_tx_ctx {
 
   bool second_field;
 
-  /* for ST20P_TX_FLAG_BLOCK_GET */
-  bool block_get;
-  pthread_cond_t block_wake_cond;
-  pthread_mutex_t block_wake_mutex;
-  uint64_t block_timeout_ns;
-  uint32_t wake_block_cnt;
+  struct st_frame_waiter waiter; /* ST20P_TX_FLAG_BLOCK_GET */
 
   rte_atomic32_t stat_convert_fail;
   rte_atomic32_t stat_busy;

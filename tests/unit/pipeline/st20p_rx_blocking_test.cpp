@@ -184,13 +184,12 @@ TEST_P(St20PipelineRxBlocking, DestroyEndsTheWaitWithoutAFrame) {
 
 /* Destroy must end every blocked get, not just one.
  *
- * st20p_rx_free() sets lc_destroying, calls wake_on_destroy() once, then
- * mt_handle_drain() waits until every in-flight get_frame has returned.
- * wake_on_destroy is rx_st20p_block_wake(). A pthread_cond_signal there would
- * wake one waiter. With two threads blocked in get_frame, the woken one sees
- * the flag and returns; the other sleeps on and only re-checks lc_destroying
- * when its own block_timeout_ns runs out. free() stalls for that whole time:
- * 1 s by default, longer after st20p_rx_set_block_timeout().
+ * st20p_rx_free() sets lc_destroying, calls st_frame_waiter_wake_destroy()
+ * once, then mt_handle_drain() waits until every in-flight get_frame has
+ * returned. A pthread_cond_signal in the wake would wake one waiter. With two threads
+ * blocked in get_frame, the woken one sees the flag and returns; the other sleeps on and
+ * only re-checks lc_destroying when its own block_timeout_ns runs out. free() stalls for
+ * that whole time: 1 s by default, longer after st20p_rx_set_block_timeout().
  *
  * With a signal, getter 0 returns in about kWakeDelay and getter 1 at kLongTimeoutNs.
  * A pthread_cond_broadcast on destroy ends both waits; every waiter re-checks
@@ -242,11 +241,11 @@ TEST_P(St20PipelineRxBlocking, UnsignalledFrameIsClaimedAtTimeout) {
 
 /* Getter B blocks in st20p_rx_get_frame(). The app calls st20p_rx_wake_block()
  * to end that wait. A second consumer thread A then takes a frame on the fast
- * path. The fast-path "spend the token" store clears block_wake_pending outside
- * block_wake_mutex before B re-acquires the mutex, so B sees no wake and sleeps
+ * path. A fast path that clears waiter.wake_pending outside waiter.mutex does
+ * so before B re-acquires the mutex, so B sees no wake and sleeps
  * on until block_timeout_ns. Without the fault B returns at once.
  *
- * To force that order, the test holds block_wake_mutex while it posts the wake
+ * To force that order, the test holds waiter.mutex while it posts the wake
  * and while A runs its fast-path get, so B can read the flag only after A. */
 TEST_P(St20PipelineRxBlocking, FastPathGetDoesNotStealTheWakeOfABlockedGet) {
   ut20p_ctx_enable_blocking(ctx_, kLongTimeoutNs);
@@ -272,7 +271,7 @@ TEST_P(St20PipelineRxBlocking, FastPathGetDoesNotStealTheWakeOfABlockedGet) {
   struct st_frame* a_frame = nullptr;
   std::atomic<bool> a_done{false};
   std::thread a([&]() {
-    a_frame = ut20p_get_frame(ctx_); /* fast path: no block_wake_mutex */
+    a_frame = ut20p_get_frame(ctx_); /* fast path: no waiter.mutex */
     a_done.store(true);
   });
   /* B's budget kLongTimeoutNs / 2 = 1 s > kWakeDelay 80 ms + this 300 ms spin bound */
@@ -289,7 +288,7 @@ TEST_P(St20PipelineRxBlocking, FastPathGetDoesNotStealTheWakeOfABlockedGet) {
     EXPECT_EQ(ut20p_put_frame(ctx_, b_frame), 0);
     GTEST_SKIP() << "B took the frame itself; the order the test needs did not form";
   }
-  /* A skip on every unloaded run means the fast path now takes block_wake_mutex. */
+  /* A skip on every unloaded run means the fast path now takes waiter.mutex. */
   if (!a_done_locked) { /* A was not scheduled within the bound */
     if (a_frame) {
       EXPECT_EQ(ut20p_put_frame(ctx_, a_frame), 0);
@@ -315,7 +314,7 @@ INSTANTIATE_TEST_SUITE_P(WaitSites, St20PipelineRxBlocking, ::testing::Bool(),
  * wake inside convert_func, which is exactly that moment). That get returns the
  * frame. The wake was posted after the frame was claimed, and a wake_block()
  * ends the next get that waits, so the NEXT get must end without
- * waiting. A get that clears block_wake_pending after convert_func
+ * waiting. A get that clears waiter.wake_pending after convert_func
  * spends the wake, and the next empty get blocks for the full
  * block_timeout_ns. Without the fault the next get returns at once. */
 class St20PipelineRxBlockingConvert : public ::testing::Test {

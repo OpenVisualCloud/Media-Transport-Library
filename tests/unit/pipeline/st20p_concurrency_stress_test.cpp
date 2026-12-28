@@ -7,7 +7,7 @@
  *
  *   TxConcurrentConsumersNoDoubleClaim
  *     Runs next_frame from MANY threads at once. The claim
- *     CONVERTED -> IN_TRANSMITTING was a scan (newest_available) followed by a
+ *     CONVERTED -> IN_TRANSMITTING was a scan for the frame followed by a
  *     plain store -- NOT atomic. Two consumers can both observe the same
  *     CONVERTED slot and both claim it. FAILS before the claim is a CAS,
  *     PASSES after. Mirrors the Tx/RxConcurrentConverters CAS tests.

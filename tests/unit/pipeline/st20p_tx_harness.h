@@ -36,8 +36,8 @@ ut20p_tx_ctx* ut20p_tx_ctx_create(int framebuff_cnt);
 void ut20p_tx_ctx_destroy(ut20p_tx_ctx* ctx);
 
 /**
- * Turn on ST20P_TX_FLAG_BLOCK_GET behaviour: init the block cond/mutex, arm the
- * wake_on_destroy hook, and set the blocking get_frame timeout. Call before any
+ * Turn on ST20P_TX_FLAG_BLOCK_GET behaviour: init the waiter and
+ * set the blocking get_frame timeout. Call before any
  * blocking get_frame. Mirrors the block setup st20p_tx_create() performs.
  *
  * timeout_ns is how long a blocking get_frame() should wait for a free frame
@@ -61,7 +61,7 @@ void ut20p_tx_frame_free_wake(ut20p_tx_ctx* ctx);
  */
 void ut20p_tx_force_destroying(ut20p_tx_ctx* ctx);
 
-/** The first two steps of st20p_tx_free(): begin_destroy, then wake_on_destroy. */
+/** The first two steps of st20p_tx_free(): begin_destroy, then wake every waiter. */
 void ut20p_tx_begin_destroy(ut20p_tx_ctx* ctx);
 
 int ut20p_tx_framebuff_cnt(const ut20p_tx_ctx* ctx);
