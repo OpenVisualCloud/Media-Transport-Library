@@ -12,15 +12,13 @@
  */
 
 #include <gtest/gtest.h>
-#include <pthread.h>
-#include <sched.h>
-#include <unistd.h>
 
 #include <atomic>
 #include <chrono>
 #include <thread>
 #include <vector>
 
+#include "common/ut_common.h"
 #include "pipeline/st22p_tx_harness.h"
 
 namespace {
@@ -30,15 +28,6 @@ constexpr auto kRunBudget = std::chrono::seconds(45);
 inline void dwell() {
   for (volatile int i = 0; i < 64; i++) {
   }
-}
-
-inline void pin_worker(std::thread& t, int slot) {
-  long nproc = sysconf(_SC_NPROCESSORS_ONLN);
-  if (nproc <= 1) return;
-  cpu_set_t one;
-  CPU_ZERO(&one);
-  CPU_SET(1 + (slot % (int)(nproc - 1)), &one);
-  pthread_setaffinity_np(t.native_handle(), sizeof(one), &one);
 }
 
 }  // namespace
@@ -98,7 +87,8 @@ TEST(St22PipelineConcurrencyStress, TxConcurrentConsumersNoDoubleClaim) {
   std::vector<std::thread> threads;
   for (int c = 0; c < kConsumers; c++) threads.emplace_back(consumer);
   for (int p = 1; p <= kProducers; p++) threads.emplace_back(producer, p);
-  for (size_t i = 0; i < threads.size(); i++) pin_worker(threads[i], (int)i);
+  for (size_t i = 0; i < threads.size(); i++)
+    ut_pin_worker(threads[i].native_handle(), (int)i);
 
   const auto start = std::chrono::steady_clock::now();
   bool timed_out = false;

@@ -4,9 +4,6 @@
 
 #include <gtest/gtest.h>
 #include <mtl_api.h>
-#include <pthread.h>
-#include <sched.h>
-#include <unistd.h>
 
 #include <array>
 #include <atomic>
@@ -17,22 +14,13 @@
 #include <thread>
 #include <vector>
 
+#include "common/ut_common.h"
 #include "sch/mt_sch_harness.h"
 
 namespace {
 
 constexpr unsigned int kThreads = 4;
 constexpr int kRounds = 2000;
-
-/* ut_eal_init() pins the process to core 0, where the workers would barely interleave. */
-void pin_worker(std::thread& t, unsigned int slot) {
-  long nproc = sysconf(_SC_NPROCESSORS_ONLN);
-  if (nproc <= 1) return;
-  cpu_set_t one;
-  CPU_ZERO(&one);
-  CPU_SET(1 + (slot % (nproc - 1)), &one);
-  pthread_setaffinity_np(t.native_handle(), sizeof(one), &one);
-}
 
 constexpr int kNodeWithNoLcore = 1000;
 std::string g_errors;
@@ -102,7 +90,7 @@ TEST(MtSchLcoreTest, ConcurrentGetPutHandsEachLcoreToOneThread) {
         }
       }
     });
-    pin_worker(workers.back(), t);
+    ut_pin_worker(workers.back().native_handle(), (int)t);
   }
   for (auto& w : workers) w.join();
 

@@ -14,9 +14,7 @@
  */
 
 #include <gtest/gtest.h>
-#include <pthread.h>
 #include <sched.h>
-#include <unistd.h>
 
 #include <atomic>
 #include <chrono>
@@ -26,6 +24,7 @@
 #include <thread>
 #include <vector>
 
+#include "common/ut_common.h"
 #include "pipeline/st20p_tx_harness.h"
 
 namespace {
@@ -35,16 +34,6 @@ constexpr int kTarget = 50000;
 constexpr auto kRunBudget = std::chrono::seconds(30);
 
 thread_local bool tl_is_producer = false;
-
-/* Skip core 0, which EAL init pins the main thread to. */
-inline void pin_worker(std::thread& t, int slot) {
-  long nproc = sysconf(_SC_NPROCESSORS_ONLN);
-  if (nproc <= 1) return;
-  cpu_set_t one;
-  CPU_ZERO(&one);
-  CPU_SET(1 + (slot % (int)(nproc - 1)), &one);
-  pthread_setaffinity_np(t.native_handle(), sizeof(one), &one);
-}
 
 struct RaceCtx {
   ut20p_tx_ctx* tx_ctx = nullptr;
@@ -134,8 +123,8 @@ void RunRace(ut20p_tx_ctx* ctx,
 
   std::thread tp(producer);
   std::thread tt(tasklet);
-  pin_worker(tp, 0);
-  pin_worker(tt, 1);
+  ut_pin_worker(tp.native_handle(), 0);
+  ut_pin_worker(tt.native_handle(), 1);
   tp.join();
   const auto drain_start = std::chrono::steady_clock::now();
   while (!ut20p_tx_all_free(ctx) &&

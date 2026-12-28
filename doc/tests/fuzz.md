@@ -17,7 +17,7 @@ The fuzz tier sends random input to the parsers of the library, and finds the in
 | `st40_ancillary_helpers_fuzz` | The public helpers `st40_set_udw()`, `st40_get_udw()`, `st40_calc_checksum()`, `st40_add_parity_bits()` and `st40_check_parity_bits()` | No EAL | The first 512 bytes go to a scratch buffer. The input also gives the word index, the word value and the word count |
 | `mt_rtcp_tx_parse_fuzz` | `mt_rtcp_tx_parse_rtcp_packet()`, the NACK parser of the TX side | No EAL. The retransmit ring is empty, so the parser touches no mempool | The input goes to a fixed 2048-byte buffer, and the parser gets the length of the input. A NACK walk past the received data overflows this buffer, and ASan reports it |
 
-The four RX targets start the EAL once for each process, with `--no-huge --no-shconf -c1 -n1 --no-pci --vdev=net_null0`. Before each input, they reset the session to the same state. Because of `-c1`, each of them runs on CPU 0.
+The four RX targets start the EAL once for each process, with `--no-huge --no-shconf --lcores=0@<cpu> -n1 --no-pci --vdev=net_null0`. Before each input, they reset the session to the same state. `<cpu>` is the first CPU that the process may run on, usually CPU 0, so all of them run on the same CPU.
 
 ## Symbol preemption
 
