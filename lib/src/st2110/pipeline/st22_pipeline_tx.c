@@ -27,7 +27,6 @@ static inline struct st_frame* tx_st22p_user_frame(struct st22p_tx_ctx* ctx,
 static void tx_st22p_block_wake(struct st22p_tx_ctx* ctx) {
   /* notify block */
   mt_pthread_mutex_lock(&ctx->block_wake_mutex);
-  ctx->block_wake_pending = true;
   mt_pthread_cond_broadcast(&ctx->block_wake_cond);
   mt_pthread_mutex_unlock(&ctx->block_wake_mutex);
 }
@@ -38,9 +37,8 @@ static void tx_st22p_notify_frame_available(struct st22p_tx_ctx* ctx) {
   }
 
   if (ctx->block_get) {
-    /* notify block */
+    /* signal only, the waiter claims the frame itself */
     mt_pthread_mutex_lock(&ctx->block_wake_mutex);
-    ctx->block_wake_pending = true;
     mt_pthread_cond_signal(&ctx->block_wake_cond);
     mt_pthread_mutex_unlock(&ctx->block_wake_mutex);
   }
@@ -796,16 +794,11 @@ struct st_frame* st22p_tx_get_frame(st22p_tx_handle handle) {
     timespec_add_ns(&deadline, ctx->block_timeout_ns);
     mt_pthread_mutex_lock(&ctx->block_wake_mutex);
     uint32_t wake_block_cnt = ctx->wake_block_cnt;
+    /* Claim again on every wake; only a wake_block() or destroy ends the wait early. */
     while (!atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) {
-      if (ctx->block_wake_pending) {
-        /* A frame done sets the wake also when no thread waits, so the wake can
-         * be stale. Use it only when the claim finds a free frame. */
-        ctx->block_wake_pending = false;
-        framebuff =
-            tx_st22p_claim_available(ctx, ST22P_TX_FRAME_FREE, ST22P_TX_FRAME_IN_USER);
-        if (framebuff) break;
-        continue;
-      }
+      framebuff =
+          tx_st22p_claim_available(ctx, ST22P_TX_FRAME_FREE, ST22P_TX_FRAME_IN_USER);
+      if (framebuff) break;
       if (ctx->wake_block_cnt != wake_block_cnt) break;
       int _ret = mt_pthread_cond_timedwait(&ctx->block_wake_cond, &ctx->block_wake_mutex,
                                            &deadline);
