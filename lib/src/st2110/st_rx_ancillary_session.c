@@ -1762,12 +1762,13 @@ void st40_rx_put_mbuf(st40_rx_handle handle, void* mbuf) {
   struct rte_mbuf* pkt = (struct rte_mbuf*)mbuf;
   struct st_rx_ancillary_session_impl* s;
 
+  if (pkt) rte_pktmbuf_free(pkt);
+
   MT_HANDLE_GUARD_VOID(s_impl, MT_HANDLE_RX_ANC);
 
   s = s_impl->impl;
   MTL_MAY_UNUSED(s);
 
-  if (pkt) rte_pktmbuf_free(pkt);
   MT_USDT_ST40_RX_MBUF_PUT(s->mgr->idx, s->idx, mbuf);
   MT_HANDLE_RELEASE(s_impl);
 }

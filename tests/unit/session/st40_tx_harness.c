@@ -372,6 +372,19 @@ int ut_txa_set_chain_r_dry(ut_txa_ctx* ctx) {
   return 0;
 }
 
+int ut_txa_put_mbuf_dying(unsigned int* leaked) {
+  struct st_tx_ancillary_session_handle_impl handle = {.type = MT_HANDLE_TX_ANC,
+                                                       .lc_destroying = 1};
+  unsigned int in_use = rte_mempool_in_use_count(ut_pool());
+  struct rte_mbuf* m = rte_pktmbuf_alloc(ut_pool());
+
+  if (!m) return -ENOMEM;
+  int ret = st40_tx_put_mbuf(&handle, m, 100);
+  *leaked = rte_mempool_in_use_count(ut_pool()) - in_use;
+  if (*leaked) rte_pktmbuf_free(m);
+  return ret;
+}
+
 unsigned int ut_txa_chain_pool_in_use(const ut_txa_ctx* ctx) {
   return rte_mempool_in_use_count(ctx->session.mbuf_mempool_chain);
 }

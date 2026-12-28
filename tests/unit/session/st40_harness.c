@@ -306,6 +306,19 @@ int ut40_ring_dequeue_rtp(ut_test_ctx* ctx, uint8_t* out, uint16_t cap) {
   return ret;
 }
 
+unsigned int ut40_put_mbuf_dying_leak(void) {
+  struct st_rx_ancillary_session_handle_impl handle = {.type = MT_HANDLE_RX_ANC,
+                                                       .lc_destroying = 1};
+  unsigned int in_use = rte_mempool_in_use_count(ut_pool());
+  struct rte_mbuf* m = rte_pktmbuf_alloc(ut_pool());
+
+  if (!m) return UINT_MAX;
+  st40_rx_put_mbuf(&handle, m);
+  unsigned int leaked = rte_mempool_in_use_count(ut_pool()) - in_use;
+  if (leaked) rte_pktmbuf_free(m);
+  return leaked;
+}
+
 void ut40_ctx_enable_hw_timestamp(ut_test_ctx* ctx, enum mtl_session_port port) {
   enum mtl_port phy = mt_port_logic2phy(ctx->session.port_maps, port);
   ctx->impl.dynfield_offset = ut_register_hw_rx_timestamp();
