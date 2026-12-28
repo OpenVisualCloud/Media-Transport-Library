@@ -9,6 +9,12 @@ A second failure makes the case and the job red. Some runs say nothing about MTL
 were lost between the hosts, the sender did not keep its rate, or a host had no free
 hugepages. Such a run is repeated, with at most three runs in all.
 
+After a case carried its goal, it tries one session more, and then one more, at most two
+steps. It stops at the first step that does not pass, and at 36 sessions of 1080p59, which
+fill the link. These runs never make a case red. The report then says, for example, "carried
+28 too": one pass is a hint, so check it with five runs before you
+[change the goal](#change-a-goal). A run with other settings than the goals takes no step.
+
 ## Read the report
 
 The report is `performance_report.html` in the artifact `perf-test-report-*` of the run.
@@ -25,6 +31,7 @@ to the value of the goal. It goes up when a session needs more CPU time, also wh
 still carries its goal. It fails nothing.
 
 `performance_results.json` in the same artifact has the same results for other programs.
+There, `above_goal` of a case lists the steps above the goal, in the form of `runs`.
 
 ## When a case is red
 

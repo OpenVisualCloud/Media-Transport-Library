@@ -174,11 +174,17 @@ _NOTE = (
     "A case carries its goal when a run with the sessions of the goal passes on its cores. "
     "MTL can fail one run; the second failure is red. <b>Not decided</b>: the network, the "
     "sender or a host decided the runs, so they do not show a fault of MTL. "
+    "<b>Carried N too</b>: one run above the goal passed, a hint to raise the goal. "
     "<b>Loop</b>: what the busiest scheduler needed for one pass, in ns, next to the value "
     "of the goal; it fails nothing. <b>Rate</b>: the mean on one port of the measured host. "
     "<b>ST 2110-21</b>: the streams that EBU LIST judged narrow, of those captured in a run "
     "after the result; in RX, its sender's. Redundant cases are not judged."
 )
+
+
+def _carried_too(case: dict) -> int:
+    """The most sessions that *case* carried above its goal, or 0."""
+    return max((r["sessions"] for r in case["above_goal"] if r["passed"]), default=0)
 
 
 def _row(case: dict) -> str:
@@ -192,6 +198,8 @@ def _row(case: dict) -> str:
         change = f" / {goal[2]} ({100 * (loop - goal[2]) / goal[2]:+.0f} %)"
     if goal:
         load, result, tries = _load(*goal[:2]), case["result"], str(len(runs))
+        if more := _carried_too(case):
+            result += f"<br>carried {more} too"
     else:
         load, tries = "none", str(len(runs))
         result = "<br>".join(
@@ -220,7 +228,7 @@ def _card(case: dict) -> str:
         '<table class="st"><thead><tr><th>Run</th><th>Result</th><th>Load</th>'
         "<th>Cores</th><th>Loop (ns)</th><th>Decided by</th><th>Detail</th></tr></thead>"
     ]
-    for n, run in enumerate(case["runs"], 1):
+    for n, run in enumerate(case["runs"] + case["above_goal"], 1):
         p.append(
             f'<tr class="{"p" if run["passed"] else "f"}"><td>{n}</td>'
             f"<td>{'✓' if run['passed'] else '✗'}</td>"
@@ -484,6 +492,11 @@ def main():
     for case in cases:
         if line := _annotation(case):
             print(line)
+        if more := _carried_too(case):
+            print(
+                f"::notice title=Above the goal::{case['case']}: carried {more} too, "
+                f"the goal is {case['goal'][0]}: consider to raise it"
+            )
     print(f"Report: {args.output}  ({len(cases)} cases)")
 
 

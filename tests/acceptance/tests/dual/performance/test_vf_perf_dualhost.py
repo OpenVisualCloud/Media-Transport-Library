@@ -85,6 +85,12 @@ GOALS = yaml.safe_load(Path(__file__).with_name("goals.yaml").read_text())
 MAX_RUNS = 3
 NETWORK_LOSS_WAIT = 60  # Seconds before a run that repeats a loss in the network
 
+# A case that carried its goal tries this many loads above it, each one session larger,
+# while they pass and fit the link: 36 sessions of 1080p59 fill 100 Gb/s with their
+# packet headers and the narrow pacing. The unit is that of _quota_mbs().
+STEPS_ABOVE_GOAL = 2
+LINK_MBS = 94_000
+
 # What MTL logs when the SUT itself dropped: the NIC (DEV status, printed in
 # any stat period with a non-zero error counter), the frame buffer pool, and the
 # pipeline.  Not its OFO-window drops: with DMA, runs that pass log them too.
@@ -979,6 +985,7 @@ def _run_case(
     comparison: Comparison | None = None,
 ) -> None:
     """Carry the goal of the case (goals.yaml): one run, and one more if MTL fails it.
+    Then try the loads above it (STEPS_ABOVE_GOAL), which cannot fail the case.
 
     With *loads* (``--num_sessions``), run each of these (sessions, cores) in place of
     the goal.  A single-core case takes those with one core.
@@ -1239,6 +1246,7 @@ def _run_case(
         "companion": {"name": companion.name, "vfs": rx_vfs if is_tx else tx_vfs},
         "dma": dma_device or "",
         "runs": [],
+        "above_goal": [],
         "compliance": None,
     }
     runs = result["runs"]
@@ -1288,6 +1296,25 @@ def _run_case(
         result["compliance"] = verdict
         save()
         logger.info(f"Compliance (EBU LIST, ST 2110-21): {verdict['text']}")
+
+    if result["settings"]:  # they say nothing about the goal
+        return
+    charge = _quota_mbs(media_config["width"], media_config["height"], fps)
+    for more in range(sessions + 1, sessions + 1 + STEPS_ABOVE_GOAL):
+        if more * charge > LINK_MBS:
+            break
+        try:
+            run = _carry(more, cores, "ABOVE THE GOAL")
+        except Exception as e:  # the clean-up before a run
+            logger.warning(f"No run above the goal: {type(e).__name__}: {e}")
+            break
+        # The command and the config of the report are those of the goal.
+        result["above_goal"].append(
+            {k: v for k, v in run.items() if k not in ("command", "config")}
+        )
+        save()
+        if not run["passed"]:
+            break
 
 
 # ── Common parametrize decorators (shared across all 4 test functions) ──
