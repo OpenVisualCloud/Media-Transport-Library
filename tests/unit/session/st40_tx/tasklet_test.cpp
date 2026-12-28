@@ -9,6 +9,8 @@
 
 #include <gtest/gtest.h>
 
+#include <vector>
+
 #include "session/st40_tx_harness.h"
 
 namespace {
@@ -67,6 +69,21 @@ TEST_F(St40TxTaskletTest, TheFrameAfterAnAbortedOneIsPaced) {
   ASSERT_EQ(ut_txa_pop_packet_tsc(ctx_, &tsc), 0);
   EXPECT_EQ(tsc, (kFirstEpoch + 1) * kFrameNs);
   EXPECT_EQ(ut_txa_notify_frame_done_rtp_timestamp(ctx_), aborted_rtp + kTicksPerFrame);
+}
+
+TEST_F(St40TxTaskletTest, AFrameOverOnePktWithoutSplitIsHandedBackUnsent) {
+  std::vector<uint8_t> udw(255, 0x5a);
+  ASSERT_NO_FATAL_FAILURE(StartFrames(1));
+  ut_txa_set_frame_payload(ctx_, udw.data(), static_cast<uint32_t>(udw.size()));
+  ut_txa_set_anc_meta(ctx_, 255, 5); /* 1593 bytes of UDW, the pkt takes 1200 */
+  ut_txa_step_frame_tasklet(ctx_);
+
+  EXPECT_EQ(ut_txa_notify_frame_done_calls(ctx_), 1);
+  EXPECT_TRUE(ut_txa_session_waiting_frame(ctx_));
+  SetTime(kFirstEpoch * kFrameNs);
+  ut_txa_step_frame_tasklet(ctx_);
+  EXPECT_EQ(ut_txa_queued_packets(ctx_), 0u);
+  EXPECT_EQ(ut_txa_stat_port_frames(ctx_), 0u);
 }
 
 }  // namespace

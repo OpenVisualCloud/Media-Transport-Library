@@ -1052,6 +1052,7 @@ static int tx_ancillary_session_tasklet_frame(struct mtl_main_impl* impl,
         err("%s(%d), frame %u invalid st40_total_pkts %d\n", __func__, idx,
             next_frame_idx, s->st40_total_pkts);
         s->stat_build_ret_code = -STI_FRAME_APP_ERR_TX_FRAME;
+        tx_ancillary_session_abort_frame(impl, s);
         return MTL_TASKLET_ALL_DONE;
       }
     }
