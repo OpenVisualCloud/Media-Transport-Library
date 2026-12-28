@@ -534,6 +534,11 @@ uint64_t ut_txa30_stat_bytes(const ut_txa30_ctx* ctx, int leg) {
   return ctx->session.port_user_stats.common.port[leg].bytes;
 }
 
+uint64_t ut_txa30_rl_pads(const ut_txa30_ctx* ctx, int leg) {
+  const struct st_tx_audio_session_rl_port* rl_port = &ctx->session.rl.port_info[leg];
+  return (uint64_t)rl_port->stat_pad_pkts_burst + rl_port->stat_warmup_pkts_burst;
+}
+
 /* ── accessors ─────────────────────────────────────────────────────────── */
 
 uint64_t ut_txa30_stat_error_user_timestamp(const ut_txa30_ctx* ctx) {

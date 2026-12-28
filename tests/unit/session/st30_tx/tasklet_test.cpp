@@ -70,4 +70,18 @@ TEST_F(St30TxTaskletTest, EachPortCountsTheRtpLevelPktsItBuilds) {
   ut_txa30_rtp_teardown(ctx_);
 }
 
+/* the pads of the harness have no bytes */
+TEST_F(St30TxTaskletTest, AnRlPktCountsOnce) {
+  constexpr uint64_t kPktBytes = 54 + 48 * 2 * 3;
+  ASSERT_NO_FATAL_FAILURE(RunPipe(UT_TXA30_PIPE_RL));
+
+  for (int leg = 0; leg < 2; leg++) {
+    ASSERT_GT(ut_txa30_rl_pads(ctx_, leg), 0u);
+    EXPECT_EQ(ut_txa30_stat_packets(ctx_, leg),
+              ut_txa30_stat_build(ctx_, leg) + ut_txa30_rl_pads(ctx_, leg));
+    EXPECT_EQ(ut_txa30_stat_bytes(ctx_, leg), ut_txa30_stat_build(ctx_, leg) * kPktBytes);
+  }
+  EXPECT_EQ(ut_txa30_pipe_teardown(ctx_), 0);
+}
+
 }  // namespace

@@ -1436,9 +1436,7 @@ static uint16_t tx_audio_session_rl_tx_pkt(struct st_tx_audio_session_impl* s, i
     dbg("%s(%d,%d), sending pkt fail\n", __func__, s->idx, s_port);
     return 0;
   }
-  rl_port->stat_pkts_burst += burst_size;
-  s->port_user_stats.common.port[s_port].packets += burst_size;
-  s->port_user_stats.common.port[s_port].bytes += pkt->pkt_len;
+  rl_port->stat_pkts_burst += burst_size; /* the builder counted packets and bytes */
   s->port_user_stats.stat_pkts_burst += burst_size;
 
   /* insert the pads */

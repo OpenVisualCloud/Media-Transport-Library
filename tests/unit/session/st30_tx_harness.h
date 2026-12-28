@@ -89,6 +89,8 @@ int ut_txa30_rtp_put_and_visit(ut_txa30_ctx* ctx);
 uint64_t ut_txa30_stat_build(const ut_txa30_ctx* ctx, int leg);
 uint64_t ut_txa30_stat_packets(const ut_txa30_ctx* ctx, int leg);
 uint64_t ut_txa30_stat_bytes(const ut_txa30_ctx* ctx, int leg);
+/* the pads and warm-up pkts of the leg's RL queues */
+uint64_t ut_txa30_rl_pads(const ut_txa30_ctx* ctx, int leg);
 
 /* ── accessors ─────────────────────────────────────────────────────────── */
 uint64_t ut_txa30_cur_epochs(const ut_txa30_ctx* ctx);
