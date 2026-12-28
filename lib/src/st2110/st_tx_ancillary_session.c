@@ -1224,12 +1224,12 @@ static int tx_ancillary_session_tasklet_frame(struct mtl_main_impl* impl,
     }
     rte_atomic32_dec(&frame->refcnt);
     s->st40_frame_stat = ST40_TX_STAT_WAIT_FRAME;
+    s->check_frame_done_time = true;
     s->st40_pkt_idx = 0;
     s->st40_anc_idx = 0;
     TX_ANC_TEST_FRAME_DONE(s);
     s->port_user_stats.common.port[MTL_SESSION_PORT_P].frames++;
     if (send_r) s->port_user_stats.common.port[MTL_SESSION_PORT_R].frames++;
-    pacing->tsc_time_cursor = 0;
 
     MT_USDT_ST40_TX_FRAME_DONE(s->mgr->idx, s->idx, s->st40_frame_idx,
                                tc_meta->rtp_timestamp);

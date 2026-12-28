@@ -86,4 +86,21 @@ TEST_F(St40TxTaskletTest, AFrameOverOnePktWithoutSplitIsHandedBackUnsent) {
   EXPECT_EQ(ut_txa_stat_port_frames(ctx_), 0u);
 }
 
+/* seen at the visit after the frame, as for audio */
+TEST_F(St40TxTaskletTest, OnlyAFrameThatEndsAfterItsPeriodExceedsItsTime) {
+  ASSERT_NO_FATAL_FAILURE(StartFrames(2));
+  ut_txa_step_frame_tasklet(ctx_);
+  SetTime(kFirstEpoch * kFrameNs);
+  ut_txa_step_frame_tasklet(ctx_);
+  ut_txa_step_frame_tasklet(ctx_);
+  ASSERT_EQ(ut_txa_get_next_frame_calls(ctx_), 2);
+  EXPECT_EQ(ut_txa_stat_exceed_frame_time(ctx_), 0u);
+
+  SetTime((kFirstEpoch + 2) * kFrameNs + 1);
+  ut_txa_step_frame_tasklet(ctx_);
+  ut_txa_step_frame_tasklet(ctx_);
+  EXPECT_EQ(ut_txa_queued_packets(ctx_), 2u);
+  EXPECT_EQ(ut_txa_stat_exceed_frame_time(ctx_), 1u);
+}
+
 }  // namespace
