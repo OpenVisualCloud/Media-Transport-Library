@@ -2569,6 +2569,15 @@ static struct st_tx_audio_session_impl* tx_audio_sessions_mgr_attach(
   return NULL;
 }
 
+/* under the session's lock */
+static void tx_audio_sessions_mgr_free_session(struct st_tx_audio_sessions_mgr* mgr,
+                                               struct st_tx_audio_session_impl* s,
+                                               int idx) {
+  tx_audio_session_detach(mgr, s);
+  mgr->sessions[idx] = NULL;
+  mt_rte_free(s);
+}
+
 static int tx_audio_sessions_mgr_detach(struct st_tx_audio_sessions_mgr* mgr,
                                         struct st_tx_audio_session_impl* s) {
   int midx = mgr->idx;
@@ -2580,9 +2589,7 @@ static int tx_audio_sessions_mgr_detach(struct st_tx_audio_sessions_mgr* mgr,
     return -EIO;
   }
 
-  tx_audio_session_detach(mgr, s);
-  mgr->sessions[idx] = NULL;
-  mt_rte_free(s);
+  tx_audio_sessions_mgr_free_session(mgr, s, idx);
 
   tx_audio_session_put(mgr, idx);
 
@@ -2617,7 +2624,7 @@ static int tx_audio_sessions_mgr_uinit(struct st_tx_audio_sessions_mgr* mgr) {
     if (!s) continue;
 
     warn("%s(%d), session %d still attached\n", __func__, m_idx, i);
-    tx_audio_sessions_mgr_detach(mgr, s);
+    tx_audio_sessions_mgr_free_session(mgr, s, i);
     tx_audio_session_put(mgr, i);
   }
 
