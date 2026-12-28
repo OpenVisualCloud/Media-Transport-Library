@@ -1705,6 +1705,9 @@ static int tx_audio_sessions_mgr_init_hw(struct mtl_main_impl* impl,
   if (!mgr->queue[port]) {
     return -EIO;
   }
+  mgr->last_burst_succ_time_tsc[port] = mt_get_tsc(impl);
+  /* a recovery that got no new queue left the ring, which running sessions put to */
+  if (mgr->ring[port]) return 0;
 
   snprintf(ring_name, 32, "%sM%dP%d", ST_TX_AUDIO_PREFIX, mgr_idx, port);
   flags = RING_F_MP_HTS_ENQ | RING_F_SC_DEQ; /* multi-producer and single-consumer */
@@ -1718,7 +1721,6 @@ static int tx_audio_sessions_mgr_init_hw(struct mtl_main_impl* impl,
   mgr->ring[port] = ring;
   info("%s(%d,%d), succ, queue %d\n", __func__, mgr_idx, port,
        mt_txq_queue_id(mgr->queue[port]));
-  mgr->last_burst_succ_time_tsc[port] = mt_get_tsc(impl);
 
   return 0;
 }

@@ -2,7 +2,8 @@
  * Copyright(c) 2026 Intel Corporation
  *
  * The recovery of the audio manager's shared queue after a hang: each session gets a new
- * pool, and the old one goes away only if no pkt of it is held in software.
+ * pool, and the old one goes away only if no pkt of it is held in software. When no new
+ * queue comes, the next attach gets it.
  *
  * Run: ./build_unit/tests/unit/UnitTest --gtest_filter='*St30TxHangRecovery*'
  */
@@ -51,5 +52,14 @@ INSTANTIATE_TEST_SUITE_P(Holders, St30TxHangRecoveryTest,
                                return "Pacing";
                            }
                          });
+
+/* the running sessions put to the ring, so the attach must not free it */
+TEST_F(St30TxHangRecoveryQueueTest, AnAttachAfterAFailedNewQueueKeepsTheRing) {
+  bool pool_freed = false, kept = false;
+  ASSERT_EQ(ut_txa30_shared_hang(ctx_, UT_TXA30_HELD_BY_TRS, false, &pool_freed), 0);
+
+  EXPECT_EQ(ut_txa30_shared_attach(ctx_, &kept), 0);
+  EXPECT_TRUE(kept);
+}
 
 }  // namespace
