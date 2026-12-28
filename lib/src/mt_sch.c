@@ -851,7 +851,8 @@ static bool sch_env_lcores_across_numa(struct mtl_main_impl* impl, int socket) {
     if (!mt_pmd_is_dpdk_user(impl, i)) continue;
 
     unsigned int cpu = rte_get_next_lcore(0, 1, 0);
-    while (cpu < RTE_MAX_LCORE && mt_socket_match(rte_lcore_to_socket_id(cpu), socket))
+    while (cpu < RTE_MAX_LCORE &&
+           mt_socket_match((int)rte_lcore_to_socket_id(cpu), socket))
       cpu = rte_get_next_lcore(cpu, 1, 0);
     if (cpu < RTE_MAX_LCORE)
       err("%s, MTL_LCORE_ARGUMENT has no free CPU on NUMA node %d of port %s, CPU %u is "
