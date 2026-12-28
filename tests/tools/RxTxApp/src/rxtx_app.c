@@ -359,6 +359,9 @@ int main(int argc, char** argv) {
   int run_time_s = 0;
   int test_time_s;
 
+  /* else a line of MTL on stderr can split a line of the app in a pipe */
+  setvbuf(stdout, NULL, _IOLBF, BUFSIZ);
+
   ctx = st_app_zmalloc(sizeof(*ctx));
   if (!ctx) {
     err("%s, ctx alloc fail\n", __func__);
