@@ -74,6 +74,13 @@ int ut_txa30_sync_pacing(ut_txa30_ctx* ctx, uint64_t required_tai);
  * reporting the mbufs its pool still has in use. Returns 0 on success. */
 int ut_txa30_build_chain_r_dry(ut_txa30_ctx* ctx, unsigned int* pool_in_use);
 
+/* The UDP ports tx_audio_session_attach() gives a session whose ops set none, then the
+ * ones of a tx_audio_session_update_dst() to a destination without a port. */
+int ut_txa30_attach_ports(ut_txa30_ctx* ctx, bool random_src_port);
+int ut_txa30_update_dst_no_port(ut_txa30_ctx* ctx);
+uint16_t ut_txa30_dst_port(const ut_txa30_ctx* ctx);
+uint16_t ut_txa30_src_port(const ut_txa30_ctx* ctx);
+
 /* ── accessors ─────────────────────────────────────────────────────────── */
 uint64_t ut_txa30_cur_epochs(const ut_txa30_ctx* ctx);
 uint64_t ut_txa30_ptp_time_cursor(const ut_txa30_ctx* ctx);

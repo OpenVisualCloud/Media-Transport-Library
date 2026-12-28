@@ -103,4 +103,13 @@ TEST_F(St40TxTaskletTest, OnlyAFrameThatEndsAfterItsPeriodExceedsItsTime) {
   EXPECT_EQ(ut_txa_stat_exceed_frame_time(ctx_), 1u);
 }
 
+TEST_F(St40TxTaskletTest, ADestinationWithoutAPortKeepsTheDefaultOfTheCreate) {
+  ASSERT_EQ(ut_txa_attach_ports(ctx_, false), 0);
+  uint16_t created = ut_txa_dst_port(ctx_);
+
+  ASSERT_EQ(ut_txa_update_dst_no_port(ctx_), 0);
+  EXPECT_EQ(ut_txa_dst_port(ctx_), created);
+  EXPECT_EQ(ut_txa_src_port(ctx_), created);
+}
+
 }  // namespace

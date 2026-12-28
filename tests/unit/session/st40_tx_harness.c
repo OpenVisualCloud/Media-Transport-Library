@@ -586,6 +586,38 @@ int ut_txa_build_rtp_packet(ut_txa_ctx* ctx, struct rte_mbuf* pkt) {
                                                ctx->session.st40_anc_idx);
 }
 
+int ut_txa_attach_ports(ut_txa_ctx* ctx, bool random_src_port) {
+  struct st40_tx_ops ops;
+
+  memset(&ops, 0, sizeof(ops));
+  ctx->impl.user_para.num_ports = 1;
+  if (random_src_port) ctx->impl.user_para.flags |= MTL_FLAG_RANDOM_SRC_PORT;
+  (void)snprintf(ctx->impl.user_para.port[MTL_PORT_P], MTL_PORT_MAX_LEN, "ut_txa_p0");
+  ops.num_port = 1;
+  (void)snprintf(ops.port[MTL_SESSION_PORT_P], MTL_PORT_MAX_LEN, "ut_txa_p0");
+  /* the attach stops at the value below, past the ports and before any resource */
+  ops.flags = ST40_TX_FLAG_DEDICATE_QUEUE | ST40_TX_FLAG_USER_P_MAC;
+  ops.fps = ST_FPS_MAX;
+  return tx_ancillary_session_attach(&ctx->impl, &ctx->mgr, &ctx->session, &ops) < 0
+             ? 0
+             : -EIO;
+}
+
+int ut_txa_update_dst_no_port(ut_txa_ctx* ctx) {
+  struct st_tx_dest_info dst = {.dip_addr = {{239, 1, 1, 2}}};
+
+  ctx->impl.inf[MTL_PORT_P].drv_info.flags |= MT_DRV_F_NOT_DPDK_PMD;
+  return tx_ancillary_session_update_dst(&ctx->impl, &ctx->mgr, &ctx->session, &dst);
+}
+
+uint16_t ut_txa_dst_port(const ut_txa_ctx* ctx) {
+  return ctx->session.st40_dst_port[MTL_SESSION_PORT_P];
+}
+
+uint16_t ut_txa_src_port(const ut_txa_ctx* ctx) {
+  return ctx->session.st40_src_port[MTL_SESSION_PORT_P];
+}
+
 uint8_t* ut_txa_pkt_data(struct rte_mbuf* pkt) {
   return rte_pktmbuf_mtod(pkt, uint8_t*);
 }
