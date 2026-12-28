@@ -78,6 +78,10 @@ int ut_txa30_build_chain_r_dry(ut_txa30_ctx* ctx, unsigned int* pool_in_use);
  * ones of a tx_audio_session_update_dst() to a destination without a port. */
 int ut_txa30_attach_ports(ut_txa30_ctx* ctx, bool random_src_port);
 int ut_txa30_update_dst_no_port(ut_txa30_ctx* ctx);
+const char* ut_txa30_ops_name(const ut_txa30_ctx* ctx);
+/* the attach of a PCM24 stereo 48 kHz 1 ms session, 288 bytes a pkt, whose frame holds
+ * no whole pkts */
+int ut_txa30_attach_frame_size(ut_txa30_ctx* ctx, uint32_t framebuff_size);
 uint16_t ut_txa30_dst_port(const ut_txa30_ctx* ctx);
 uint16_t ut_txa30_src_port(const ut_txa30_ctx* ctx);
 

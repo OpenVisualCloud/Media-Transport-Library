@@ -1016,7 +1016,7 @@ static int rx_ancillary_session_attach(struct mtl_main_impl* impl,
 
   ret = rx_ancillary_session_init_hw(impl, s);
   if (ret < 0) {
-    err("%s(%d), rx_audio_session_init_hw fail %d\n", __func__, idx, ret);
+    err("%s(%d), rx_ancillary_session_init_hw fail %d\n", __func__, idx, ret);
     rx_ancillary_session_uinit(impl, s);
     return ret;
   }

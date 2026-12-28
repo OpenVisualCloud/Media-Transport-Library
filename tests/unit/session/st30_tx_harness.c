@@ -460,6 +460,27 @@ int ut_txa30_attach_ports(ut_txa30_ctx* ctx, bool random_src_port) {
                                                                                  : -EIO;
 }
 
+const char* ut_txa30_ops_name(const ut_txa30_ctx* ctx) {
+  return ctx->session.ops_name;
+}
+
+int ut_txa30_attach_frame_size(ut_txa30_ctx* ctx, uint32_t framebuff_size) {
+  struct st30_tx_ops ops;
+
+  memset(&ops, 0, sizeof(ops));
+  ctx->impl.user_para.num_ports = 1;
+  (void)snprintf(ctx->impl.user_para.port[MTL_PORT_P], MTL_PORT_MAX_LEN, "ut_txa30_p0");
+  ops.num_port = 1;
+  (void)snprintf(ops.port[MTL_SESSION_PORT_P], MTL_PORT_MAX_LEN, "ut_txa30_p0");
+  ops.flags = ST30_TX_FLAG_DEDICATE_QUEUE;
+  ops.fmt = ST30_FMT_PCM24;
+  ops.channel = 2;
+  ops.sampling = ST30_SAMPLING_48K;
+  ops.ptime = ST30_PTIME_1MS;
+  ops.framebuff_size = framebuff_size;
+  return tx_audio_session_attach(&ctx->impl, &ctx->mgr, &ctx->session, &ops);
+}
+
 int ut_txa30_update_dst_no_port(ut_txa30_ctx* ctx) {
   struct st_tx_dest_info dst = {.dip_addr = {{239, 1, 1, 2}}};
 

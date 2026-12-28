@@ -1907,7 +1907,7 @@ static void tx_ancillary_session_stat(struct st_tx_ancillary_session_impl* s) {
   }
   d = us->common.stat_exceed_frame_time - snap->common.stat_exceed_frame_time;
   if (d) {
-    notice("TX_AUDIO_SESSION(%d): build timeout frames %" PRIu64 "\n", idx, d);
+    notice("TX_ANC_SESSION(%d): build timeout frames %" PRIu64 "\n", idx, d);
   }
   if (frames_p == 0) {
     warn("TX_ANC_SESSION(%d): build ret %d\n", idx, s->stat_build_ret_code);

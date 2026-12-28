@@ -73,6 +73,8 @@ uint64_t ut_txa_stat_epoch_onward(const ut_txa_ctx* ctx);
 uint64_t ut_txa_stat_epoch_drop(const ut_txa_ctx* ctx);
 uint64_t ut_txa_stat_error_user_timestamp(const ut_txa_ctx* ctx);
 uint64_t ut_txa_stat_epoch_mismatch(const ut_txa_ctx* ctx);
+/* tx_ancillary_session_stat(), the periodic log */
+void ut_txa_log_stat(ut_txa_ctx* ctx);
 uint64_t ut_txa_stat_exceed_frame_time(const ut_txa_ctx* ctx);
 int ut_txa_notify_late_calls(const ut_txa_ctx* ctx);
 uint64_t ut_txa_notify_late_last_delta(const ut_txa_ctx* ctx);

@@ -2152,7 +2152,7 @@ static int tx_audio_session_attach(struct mtl_main_impl* impl,
   if (ops->name) {
     snprintf(s->ops_name, sizeof(s->ops_name), "%s", ops->name);
   } else {
-    snprintf(s->ops_name, sizeof(s->ops_name), "RX_AUDIO_M%dS%d", mgr->idx, idx);
+    snprintf(s->ops_name, sizeof(s->ops_name), "TX_AUDIO_M%dS%d", mgr->idx, idx);
   }
   s->ops = *ops;
 
@@ -2209,8 +2209,8 @@ static int tx_audio_session_attach(struct mtl_main_impl* impl,
   s->st30_total_pkts = ops->framebuff_size / s->pkt_len;
   if (ops->framebuff_size % s->pkt_len) {
     /* todo: add the support? */
-    err("%s(%d), framebuff_size %d not multiple pkt_len %d\n", __func__, idx, s->pkt_len,
-        ops->framebuff_size);
+    err("%s(%d), framebuff_size %d not multiple pkt_len %d\n", __func__, idx,
+        ops->framebuff_size, s->pkt_len);
     return -EIO;
   }
   s->st30_pkt_idx = 0;
