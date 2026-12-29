@@ -39,7 +39,7 @@ on:
         type: boolean
         default: true
       baseline:
-        description: 'Compare with this branch, tag or SHA, e.g. main: single-core cases with a fixed load (24 sessions, or num_sessions), both builds in turn'
+        description: 'Compare with this branch, tag or SHA, e.g. main: each case with a fixed load (90 % of its goal, or num_sessions), both builds in turn, then the most sessions of each'
         required: false
         type: string
 

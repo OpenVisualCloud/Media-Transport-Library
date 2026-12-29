@@ -39,7 +39,8 @@ inputs:
   baseline:
     description: >-
       A branch, a tag or a SHA. When set, compare the build of this commit with the
-      build of the baseline at a fixed load, in place of the goals.
+      build of the baseline at a fixed load, and the most sessions that each carries, in
+      place of the goals.
     required: false
     default: ''
 

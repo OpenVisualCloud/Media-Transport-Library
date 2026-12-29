@@ -20,9 +20,11 @@ hosts.
    `MTL_LCORE_ARGUMENT` with `--lcores`, because an older version does not read it.
    The other threads of the application run on the CPUs of the node that are not
    isolated.
-2. The usual cases `test_tx` and `test_rx` run on one core, with and without DMA. In
-   place of its goal, each case has a fixed load: 24 sessions, or the first load of
-   `num_sessions`. Use a load that both versions carry.
+2. Each case of `goals.yaml` runs, also the multi-core and the redundant ones. In place of
+   its goal, each case has a fixed load: 90 % of the sessions of the goal, on the cores of
+   the goal, or the first load of `num_sessions`. Use a load that both versions carry.
+   All 12 cases take about 9 hours. `test_filter` selects some of them, for example
+   `test_rx and single_core and 1080p and 59fps`.
    Keep `test_time` at 80 s or more: a shorter run has too few statistics to judge.
 3. A runs one time first, and this run does not count: without DMA, the first RX run of
    a case can be about 10 % faster than all later ones. The cause is not known.
@@ -33,12 +35,15 @@ hosts.
 4. EBU LIST judges the ST 2110-21 compliance of the streams that each version sends, one
    time for each version, in the `test_tx` case only. In `test_rx` the other host sends,
    and its build does not change. The input `compliance` turns this off.
+5. Each version runs one more time, and gets more and more sessions until it does not carry
+   them ([the most sessions](performance_goals.md#the-most-sessions)). A version whose
+   RxTxApp does not know `standby_replicas` has no result here.
 
 On two hosts that you prepared yourself, give pytest the directories of two builds, each
 with a `dpdk` and an `mtl` install tree that was built at `.local_install`:
 
 ```bash
-pytest tests/dual/performance -k "1080p and 59fps and single_core and not redundant" \
+pytest tests/dual/performance -k "1080p and 59fps" \
   --compare_builds=/path/a,/path/b --compare_names=main,branch --compare_rounds=4
 ```
 
@@ -52,6 +57,7 @@ pytest tests/dual/performance -k "1080p and 59fps and single_core and not redund
 | Tasklet average | The time of one call of each tasklet (`--tasklet_time`) |
 | CPU memory bandwidth | The memory traffic that the CPUs make for the measured app, from the resctrl counters of the kernel. The traffic of the NIC and of the DMA devices is not in it. Two values below 100 MB/s are the same |
 | Frame rate, worst session | The lowest mean frame rate of a session |
+| Most sessions in flight | The most sessions that the build carried. A difference of one session is "same". A larger one is measured again, and is "not clear" when the second pair does not agree. "Not judged" when MTL did not stop the build with fewer sessions, because it can carry more |
 
 Each value is the mean over the steady part of a run. "Change" is the mean change from A
 to B in a round, and "Noise" is its 95 % confidence interval. The result is "better" or

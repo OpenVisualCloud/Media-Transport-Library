@@ -175,6 +175,7 @@ Do not extend these modules, and do not add a test that imports `RxTxApp.py`. Us
 | `ip_pools.py` | The IP address pools, from `MTL_TEST_IP_RANGE` and `MTL_TEST_MCAST_RANGE` |
 | `dma.py` | DMA devices: detection, NUMA check, setup (DSA, CBDMA and the other DMA engines that DPDK supports) |
 | `rtcp_nack.py` | Crafted RTCP NACK datagrams for the TX retransmit path |
+| `perf_ramp.py` | More and more sessions in a running RxTxApp: [the most sessions](../development/performance_goals.md#the-most-sessions) |
 | `perf_compare.py` | Two builds in turn at a fixed load: [perf_compare.md](../development/perf_compare.md) |
 
 ## Fixtures

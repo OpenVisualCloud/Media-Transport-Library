@@ -205,6 +205,11 @@ def _monitor_fps_generic(
     return len(ok_sessions) == num_sessions, len(ok_sessions), details
 
 
+def dump_fps(log_lines, direction):
+    """The rate of each session in each stat dump → {dump: {session_id: fps}}."""
+    return _fps_dumps(log_lines, _TX_FPS_RE if direction == "tx" else _RX_FPS_RE)
+
+
 def sent_at_rate(details):
     """The sender sessions that ramped up to the bar → {sid: mean fps}.
 
@@ -378,6 +383,51 @@ def monitor_dev_rate(log_lines, window):
         tx_hist.append(float(m.group(1)))
         rx_hist.append(float(m.group(2)))
     return {"tx_rate_history": tx_hist, "rx_rate_history": rx_hist}
+
+
+def port_rates(log_lines, window, direction):
+    """The mean TX or RX rate of each port in the dumps of *window*, in Mb/s."""
+    ports = {}
+    for m in _collect_in_window(
+        log_lines,
+        r"DEV\((\d+)\):\s+Avr rate,\s+tx:\s+([\d.]+)\s+Mb/s,\s+rx:\s+([\d.]+)\s+Mb/s",
+        window,
+    ):
+        rate = float(m.group(2 if direction == "tx" else 3))
+        ports.setdefault(int(m.group(1)), []).append(rate)
+    return [statistics.mean(rates) for _, rates in sorted(ports.items())]
+
+
+# The part of the sent packets that can be missing at the receiver before the network is the
+# cause. When MTL is too slow, its NIC drops them, and received + dropped is what was sent.
+NETWORK_LOSS = 0.02
+
+
+def network_losses(tx_lines, tx_window, rx_lines, rx_window):
+    """For each port, the part of the packets sent that did not come to the NIC of the
+    receiver, in the dumps of the windows. The dumps of the two hosts are not at the same
+    time, so this compares the means."""
+
+    def packets(lines, window, group):
+        ports = {}
+        for m in _collect_in_window(
+            lines, r"DEV\((\d+)\): Avr rate.* pkts, tx: (\d+), rx: (\d+)", window
+        ):
+            ports.setdefault(int(m.group(1)), []).append(int(m.group(group)))
+        return ports
+
+    sent, received = packets(tx_lines, tx_window, 2), packets(rx_lines, rx_window, 3)
+    dropped = {}
+    for m in _collect_in_window(
+        rx_lines, r"DEV\((\d+)\): Status: rx_hw_dropped_packets (\d+)", rx_window
+    ):
+        port = int(m.group(1))
+        dropped[port] = dropped.get(port, 0) + int(m.group(2))
+    return [
+        1 - (sum(got) + dropped.get(port, 0)) / len(got) / statistics.mean(sent[port])
+        for port, got in sorted(received.items())
+        if any(sent.get(port, []))
+    ]
 
 
 # ── VRX ─────────────────────────────────────────────────────────────────
