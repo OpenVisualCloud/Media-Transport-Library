@@ -1003,6 +1003,8 @@ static void video_trs_rl_send_bulk(struct mtl_main_impl* impl,
                                    enum mtl_session_port s_port, struct rte_mbuf** pkts,
                                    int bulk, bool use_two) {
   struct st_tx_video_pacing* pacing = &s->pacing;
+  /* read before the NIC owns the pkts */
+  int pkt_idx = (int)st_tx_mbuf_get_idx(pkts[0]);
   bool slices = s->bulk > ST_SESSION_MAX_BULK && !use_two;
   bool new_slice = true;
   int tx = slices ? (int)video_trs_rl_slices(impl, s, s_port, pkts, (unsigned int)bulk,
@@ -1025,7 +1027,6 @@ static void video_trs_rl_send_bulk(struct mtl_main_impl* impl,
   }
   if (slices) return;
 
-  int pkt_idx = (int)st_tx_mbuf_get_idx(pkts[0]);
   if (video_trs_rl_pad_due(pkt_idx, pacing->pad_interval, bulk)) {
     if (unlikely(video_trs_rl_behind(s, s_port, pkt_idx + bulk))) {
       s->stat_rl.pads_left_out++;
@@ -1543,7 +1544,8 @@ static __rte_always_inline int video_trs_pace(struct mtl_main_impl* impl,
     return video_trs_ret(s, s_port, -STI_TSCTRS_DEQUEUE_FAIL, MTL_TASKLET_ALL_DONE);
   int n = (int)video_trs_valid_bulk(s, s_port, &pkts, bulk);
   bool begins = video_trs_starts_frame(pkts, n);
-  bool paced = way->clock && (!way->pkt0_only || begins);
+  /* no pkt of a bulk of dummies, all freed, has a target */
+  bool paced = way->clock && n > 0 && (!way->pkt0_only || begins);
   uint64_t now = paced ? way->clock(impl) : 0;
   /* "|| begins" changes no result, but without it GCC spills more in the BE burst */
   uint64_t target = paced || begins ? way->target_of(pkts[0]) : 0;
