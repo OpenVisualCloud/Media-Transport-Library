@@ -144,9 +144,12 @@ class App:
     log: str
     pid: str = ""
     lines: list[str] = field(default_factory=list)
+    before: list[str] = field(default_factory=list)  # the log of the starts before
     _dumps: int = 0
 
     def start(self) -> None:
+        self.before += self.lines
+        self.lines, self._dumps, self.pid = [], 0, ""
         # The PID is that of RxTxApp also when the command has a prefix with a ";".
         self.host.connection.start_process(
             f"mkdir -p $(dirname {self.log}); rm -f {self.log} {self.log}.pid; "
@@ -362,6 +365,14 @@ def run_ramp(
                 return why
         return ""
 
+    def start(sessions: int) -> str:
+        """Start both apps with *sessions*. Returns why it did not work, or ""."""
+        for app in (rx, tx):
+            app.start()
+            if why := app.launched(60 + first * SESSION_START_S):
+                return why
+        return change(sessions - first) if sessions > first else ""
+
     def judged(sessions: int) -> dict:
         begin = [app.dumps() + SKIPPED_DUMPS for app in (tx, rx)]
         # A second look at a failure: the start of a session disturbs the others. And a
@@ -396,6 +407,16 @@ def run_ramp(
             if step["passed"] or (tries and step["decided_by"] == "MTL"):
                 break
             begin = need
+            if step["decided_by"] == UNKNOWN and tries < 2:
+                # A receiver of unicast sends nothing, so a switch can forget its address
+                # after some minutes, and then limits the traffic. A new start repairs it.
+                logger.info(f"  {step['detail']}: start both apps again")
+                for app in (tx, rx):
+                    app.stop()
+                if why := start(sessions):
+                    step["detail"] += f", and no new start: {why}"
+                    break
+                begin = [app.dumps() + SKIPPED_DUMPS for app in (tx, rx)]
         if any(HUGEPAGE_FALLBACK_MARKER in line for line in tx.lines):
             step |= {"passed": False, "decided_by": "host"}
             step["detail"] += ", hugepage source fallback"
@@ -410,10 +431,8 @@ def run_ramp(
         return step
 
     try:
-        for app in (rx, tx):
-            app.start()
-            if why := app.launched(60 + first * SESSION_START_S):
-                return {"sessions": 0, "limit": why, "steps": []}
+        if why := start(first):
+            return {"sessions": 0, "limit": why, "steps": []}
         return climb(
             first,
             most,
