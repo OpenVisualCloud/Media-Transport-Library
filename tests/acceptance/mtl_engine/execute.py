@@ -140,11 +140,26 @@ def kill_stale_processes(*hosts, names: list[str] | None = None) -> None:
             pass
 
 
-def read_remote_log(host, log_path: str) -> list:
-    """Read a log file from a remote host and return its lines."""
+LOG_PART = 1 << 20  # bytes of a log in one SSH command
+
+
+def read_remote_log(host, log_path: str, **kwargs) -> list:
+    """Read a log file from a remote host and return its lines.
+
+    In parts: mfd_connect reads the output of a command only after its end, and a command
+    with more output than the SSH window, 2 MiB, waits for that forever."""
+
+    def run(command: str) -> str:
+        result = host.connection.execute_command(command, shell=True, **kwargs)
+        return result.stdout or ""
+
     try:
-        result = host.connection.execute_command(f"cat {log_path}", shell=True)
-        return result.stdout.splitlines() if result.stdout else []
+        size = int(run(f"wc -c < {log_path}"))
+        parts = [
+            run(f"tail -c +{start + 1} {log_path} | head -c {LOG_PART}")
+            for start in range(0, size, LOG_PART)
+        ]
+        return "".join(parts).splitlines()
     except Exception:
         return []
 

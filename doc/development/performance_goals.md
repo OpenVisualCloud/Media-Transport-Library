@@ -9,11 +9,45 @@ A second failure makes the case and the job red. Some runs say nothing about MTL
 were lost between the hosts, the sender did not keep its rate, or a host had no free
 hugepages. Such a run is repeated, with at most three runs in all.
 
-After a case carried its goal, it tries one session more, and then one more, at most two
-steps. It stops at the first step that does not pass, and at 36 sessions of 1080p59, which
-fill the link. These runs never make a case red. The report then says, for example, "carried
-28 too": one pass is a hint, so check it with five runs before you
-[change the goal](#change-a-goal). A run with other settings than the goals takes no step.
+## The most sessions
+
+After a case carried its goal, it measures how much more MTL carries. This part never makes a
+case red.
+
+1. The sender and the receiver start one time, with the sessions of the goal. The other
+   sessions are in their configuration as `standby_replicas`, and do not run.
+2. The test sends `SIGUSR1` to both apps. Each signal starts one more session, and the
+   sessions before it keep running. The test adds one at a time.
+3. It lets two statistics dumps pass, and judges the next three (30 s). When they do not pass,
+   it judges three more. When the network lost packets, or packets were missing and MTL logged no
+   drop, it first starts both apps again with the same load.
+4. The first load that does not pass ends the search. The result is the load before it.
+
+A port takes sessions up to 100 Gb/s, the limit of a switch port, also when the link of the
+card is faster. That is 36 sessions of 1080p59, and the next session goes to the second port. The
+ports of one card share its limit, 100 Gb/s for an E810 and 200 Gb/s for an E830 or E835. The test
+reads the speed of each link, and stops when all ports are full. A redundant session needs both
+ports, so a redundant case ends at 36 on an E830, and at 18 when both ports are of one E810.
+
+A single-core case stays on its core, and one scheduler takes 60 sessions at most. In a multi-core
+case each core takes as many sessions as at the goal, and the sessions above the goal get more
+cores.
+
+"Most sessions" in the report has the sessions, the rate of each port, and the limit:
+
+| Limit | Meaning |
+| --- | --- |
+| MTL | MTL did not keep the rate of one session more |
+| MTL, at the goal in flight | The goal passed, but its sessions did not when the test measured them again |
+| line rate | The ports are full. MTL can carry more |
+| sender, receiver, host | The other app or a host stopped it, so MTL can carry more |
+| network | More than 2 % of the packets sent did not come to the NIC of the receiver |
+| not known | Packets were missing, and no log says if MTL or the network lost them |
+| time | The search took 45 minutes |
+| another text | A session did not start, and why |
+
+When it is above the goal, [raise the goal](#change-a-goal).
+A run with other settings than the goals does not measure it.
 
 ## Read the report
 
@@ -31,7 +65,8 @@ to the value of the goal. It goes up when a session needs more CPU time, also wh
 still carries its goal. It fails nothing.
 
 `performance_results.json` in the same artifact has the same results for other programs.
-There, `above_goal` of a case lists the steps above the goal, in the form of `runs`.
+There, `achieved` of a case has the most sessions, and `above_goal` lists each load that the
+test tried in flight, in the form of `runs`. The logs of both apps are in `ramp/` of the logs.
 
 ## When a case is red
 
@@ -52,16 +87,17 @@ There, `above_goal` of a case lists the steps above the goal, in the form of `ru
 ## Change a goal
 
 Give the loads to run in `num_sessions`: each is `sessions/cores`, and one core when it has
-no cores. This runs 28 sessions five times:
+no cores. This runs 28 and then 29 sessions:
 
 ```bash
-gh workflow run performance.yml -f test_filter='<case>' -f num_sessions='28 28 28 28 28'
+gh workflow run performance.yml -f test_filter='<case>' -f num_sessions='28 29'
 ```
 
 A single-core case runs only the loads with one core. For a new host, or a case with no
 goal, try some loads first, for example `36/1 36/2 36/3`.
 
-A goal is the largest load that passed five of five runs. Change `goals.yaml` in a commit
-that has the link of the runs, with the median of their loop times. A run with another
-`test_time` or with `sut_app_args` still runs the goals, but the report says that it judges
-those settings and not MTL.
+A load above the limit of one port uses the second port too, as in flight. A goal is a
+load that MTL carries in each run: when a load passes in one run and fails in another, take a
+smaller one. Change `goals.yaml` in a commit that has the link of the run, with its loop
+time. A run with another `test_time` or with `sut_app_args` still runs the goals, but the
+report says that it judges those settings and not MTL.

@@ -23,8 +23,8 @@ import yaml
 from common.nicctl import ensure_vfio_bound, reset_vfio_bindings
 from conftest import get_host_mtl_path, is_host_sut
 from mfd_common_libs.log_levels import TEST_PASS
-from mtl_engine import ip_pools
-from mtl_engine.const import PERF_LOG_FOLDER, RXTXAPP_PATH
+from mtl_engine import ip_pools, perf_ramp
+from mtl_engine.const import PERF_LOG_FOLDER, RXTXAPP_EXE, RXTXAPP_PATH
 from mtl_engine.dma import setup_host_dma_all
 from mtl_engine.execute import (
     MTL_APP_NAMES,
@@ -39,6 +39,7 @@ from mtl_engine.perf_compare import Comparison
 from mtl_engine.performance_monitoring import (
     FPS_MIN_STEADY_SAMPLES,
     HUGEPAGE_FALLBACK_MARKER,
+    NETWORK_LOSS,
     companion_window,
     data_cores,
     display_session_results,
@@ -51,6 +52,7 @@ from mtl_engine.performance_monitoring import (
     monitor_tx_fps,
     monitor_tx_frames,
     monitor_tx_throughput,
+    network_losses,
     parse_cpus,
     sent_at_rate,
     tx_vrx,
@@ -85,12 +87,6 @@ GOALS = yaml.safe_load(Path(__file__).with_name("goals.yaml").read_text())
 MAX_RUNS = 3
 NETWORK_LOSS_WAIT = 60  # Seconds before a run that repeats a loss in the network
 
-# A case that carried its goal tries this many loads above it, each one session larger,
-# while they pass and fit the link: 36 sessions of 1080p59 fill 100 Gb/s with their
-# packet headers and the narrow pacing. The unit is that of _quota_mbs().
-STEPS_ABOVE_GOAL = 2
-LINK_MBS = 94_000
-
 # What MTL logs when the SUT itself dropped: the NIC (DEV status, printed in
 # any stat period with a non-zero error counter), the frame buffer pool, and the
 # pipeline.  Not its OFO-window drops: with DMA, runs that pass log them too.
@@ -124,6 +120,8 @@ CRASH_EXIT_CODES = (134, 137, 139, 244, 251)  # SIGABRT, SIGKILL, SIGSEGV, ENOME
 SCH_SESSION_QUOTA_SINGLE_CORE = 99
 # The highest quota RxTxApp takes (args.c).
 SCH_SESSION_QUOTA_MAX = 99
+# The sessions that one scheduler takes (ST_SCH_MAX_TX_VIDEO_SESSIONS, st_header.h).
+SCH_SESSIONS_MAX = 60
 # Above this, an RX session without DMA polls a packet lcore besides its scheduler
 # (ST_RX_VIDEO_PKT_LCORE_MBPS, lib/src/st2110/st_header.h).
 RX_PKT_LCORE_MBS = 40_000
@@ -131,9 +129,9 @@ RX_PKT_LCORE_MBS = 40_000
 # The companion only has to keep up.
 COMPANION_SCH_QUOTA = 16
 
-# The load of a comparison of two builds: one core carries it in each direction, so a
-# slower build still keeps its rate and shows the time that it needs.
-COMPARE_SESSIONS = 24
+# The load of a comparison of two builds, as a part of the goal of the case. Below the goal,
+# so that a slower build still keeps its rate and shows the time that it needs.
+COMPARE_SHARE = 0.9
 
 # RxTxApp gives every TX session its own hugepage copy of the source file, and
 # falls back to a plain mmap() of it -- a different memory path -- for whichever
@@ -150,7 +148,8 @@ COMPARE_SESSIONS = 24
 # resolution's memory ceiling above its capacity ceiling -- 132 sessions against
 # 36 on a 100 Gbps link at 1080p59 -- which is what makes a *passing* run wholly
 # hugepage-backed.  _has_hugepage_source_fallback() also checks for the fallback
-# directly.  Revisit if the line rate rises above 100 Gbps, 25 fps stops being the
+# directly.  The ramp also fills a second port: 72 sessions at 1080p59, and it
+# ends at the fallback.  Revisit if a port goes above 100 Gbps, 25 fps stops being the
 # cheapest case, or hugepages shrink.
 PERF_SOURCE_FRAMES = 24
 
@@ -307,52 +306,20 @@ def _is_crash(detail: str) -> bool:
     return any(marker in detail for marker in crash_markers)
 
 
-def _run_iteration(
+def _app_kwargs(
     direction: str,
     num_sessions: int,
+    cores: int,
     fps: int,
     media_config: dict,
     media_file_path: str,
-    tx_host,
-    rx_host,
-    build_tx: str,
-    build_rx: str,
-    tx_vf: str,
-    rx_vf: str,
-    tx_vf_r: str | None,
-    rx_vf_r: str | None,
+    tx_ports: tuple[str, str | None],
+    rx_ports: tuple[str, str | None],
     redundant: bool,
     single_core: bool,
-    use_dma: bool,
-    dma_device: str | None,
-    dma_label: str,
-    test_time: int,
-    cores: int = 1,
-    sut_app_args: str | None = None,
-    multicast: int = 0,
-    runner=run,
-) -> dict:
-    """Run one iteration: start companion, run measured app, validate FPS.
-
-    Args:
-        cores: The most schedulers that the sessions of the SUT may use.
-        sut_app_args: Extra RxTxApp arguments for the measured app.
-        multicast: If set, both apps send or receive multicast, this many
-            sessions to a group (rxtxapp.multicast_groups()).
-        runner: Runs the measured app as execute.run() does, by default with it.
-
-    Returns:
-        "passed", "detail" and, for a failure, "decided_by": "MTL", or who else decided
-        it, so that the run says nothing about the SUT. A run that got to its end also
-        has "cores_used", "loop_ns" (loop_time()), "mbps" (the rate of a port of the
-        SUT), "command" and "config".
-    """
-    is_tx = direction == "tx"
-    measured_host = tx_host if is_tx else rx_host
-    companion_host = rx_host if is_tx else tx_host
-    build_measured = build_tx if is_tx else build_rx
-    build_companion = build_rx if is_tx else build_tx
-
+) -> tuple[dict, dict]:
+    """The parameters of the measured app and of its companion, without their time and
+    their DMA. *tx_ports* and *rx_ports*: the VF on port 0, and on port 1."""
     # ── Session parameters ──
     base_kwargs = {
         "session_type": "st20p",
@@ -399,7 +366,6 @@ def _run_iteration(
 
     # ── Companion scheduler settings ──
     # The companion just needs to keep up — it is not the measured side.
-    companion_dir = "rx" if is_tx else "tx"
     companion_extra_kwargs: dict = {}
     companion_extra_kwargs["sch_session_quota"] = COMPANION_SCH_QUOTA
     companion_extra_kwargs["dedicated_sys_lcore"] = True
@@ -410,7 +376,7 @@ def _run_iteration(
 
     def side_kwargs(side: str) -> dict:
         """The ports of the TX or the RX app, and the file that TX sends."""
-        vf, vf_r = (tx_vf, tx_vf_r) if side == "tx" else (rx_vf, rx_vf_r)
+        vf, vf_r = tx_ports if side == "tx" else rx_ports
         kwargs = {"direction": side, "nic_port": vf}
         if side == "tx":
             kwargs["input_file"] = media_file_path
@@ -423,22 +389,154 @@ def _run_iteration(
             }
         return kwargs
 
+    companion = {
+        **base_kwargs,
+        **companion_extra_kwargs,
+        **side_kwargs("rx" if direction == "tx" else "tx"),
+    }
+    # TX companion doesn't need many RX queues — free VF queue capacity.
+    if companion["direction"] == "tx":
+        del companion["rx_queues_cnt"]
+    return {**base_kwargs, **sut_extra_kwargs, **side_kwargs(direction)}, companion
+
+
+def _port_plan(hosts: dict, media: dict, fps: int, redundant: bool):
+    """The VFs of each side of *hosts* on the first two ports, and how many sessions each
+    port takes on both sides: one number when the first port fills the card, and for a
+    redundant session, which needs both ports."""
+    vfs = {
+        side: [host.vfs[0], *(getattr(host, "vfs_r", None) or [])[:1]]
+        for side, host in hosts.items()
+    }
+    count = min(map(len, vfs.values()))
+    charge = _quota_mbs(media["width"], media["height"], fps)
+    ports = [
+        min(both)
+        for both in zip(
+            *(
+                perf_ramp.capacity(
+                    perf_ramp.read_ports(hosts[side], vfs[side][:count]),
+                    charge,
+                    redundant,
+                )
+                for side in ("tx", "rx")
+            )
+        )
+    ]
+    if len(ports) > 1 and not ports[1]:
+        ports = ports[:1]
+    return vfs, ports
+
+
+def _use_ports(
+    config: dict, side: str, sessions: int, ports: list[int], vfs: list[str]
+) -> None:
+    """Spread the *sessions* of *config* over *ports*: perf_ramp.spread()."""
+    second = {}
+    if len(ports) > 1:
+        own, peer = (
+            (ip_pools.tx_r, ip_pools.rx_r)
+            if side == "tx"
+            else (ip_pools.rx_r, ip_pools.tx_r)
+        )
+        second = {
+            **config["interfaces"][0],
+            "name": vfs[1],
+            "ip": own[0],
+            "peer": peer[0],
+        }
+    perf_ramp.spread(config, side, sessions, ports, second)
+
+
+def _run_iteration(
+    direction: str,
+    num_sessions: int,
+    fps: int,
+    media_config: dict,
+    media_file_path: str,
+    tx_host,
+    rx_host,
+    build_tx: str,
+    build_rx: str,
+    tx_vf: str,
+    rx_vf: str,
+    tx_vf_r: str | None,
+    rx_vf_r: str | None,
+    redundant: bool,
+    single_core: bool,
+    use_dma: bool,
+    dma_device: str | None,
+    dma_label: str,
+    test_time: int,
+    cores: int = 1,
+    sut_app_args: str | None = None,
+    multicast: int = 0,
+    runner=run,
+) -> dict:
+    """Run one iteration: start companion, run measured app, validate FPS.
+
+    Args:
+        cores: The most schedulers that the sessions of the SUT may use.
+        sut_app_args: Extra RxTxApp arguments for the measured app.
+        multicast: If set, both apps send or receive multicast, this many
+            sessions to a group (rxtxapp.multicast_groups()).
+        runner: Runs the measured app as execute.run() does, by default with it.
+
+    Returns:
+        "passed", "detail" and, for a failure, "decided_by": "MTL", or who else decided
+        it, so that the run says nothing about the SUT. A run that got to its end also
+        has "cores_used", "loop_ns" (loop_time()), "mbps" (the rate of a port of the
+        SUT), "command" and "config".
+    """
+    is_tx = direction == "tx"
+    measured_host = tx_host if is_tx else rx_host
+    companion_host = rx_host if is_tx else tx_host
+    build_measured = build_tx if is_tx else build_rx
+    build_companion = build_rx if is_tx else build_tx
+
+    sut_kwargs, companion_kwargs = _app_kwargs(
+        direction,
+        num_sessions,
+        cores,
+        fps,
+        media_config,
+        media_file_path,
+        (tx_vf, tx_vf_r),
+        (rx_vf, rx_vf_r),
+        redundant,
+        single_core,
+    )
+    companion_dir = companion_kwargs["direction"]
+
+    # A load above the line rate of the first port also uses the second one.
+    vfs, ports = {}, []
+    try:
+        vfs, ports = _port_plan(
+            {"tx": tx_host, "rx": rx_host}, media_config, fps, redundant
+        )
+    except Exception as e:
+        logger.warning(f"The line rate of the ports is not known: {e}")
+    if ports and num_sessions > sum(ports):
+        return {
+            "passed": False,
+            "decided_by": "host",
+            "detail": f"the ports take only {sum(ports)} sessions",
+        }
+    two_ports = len(ports) > 1 and num_sessions > ports[0]
+
+    def use_ports(config: dict, side: str) -> None:
+        if two_ports:
+            load = [ports[0], num_sessions - ports[0]]
+            _use_ports(config, side, num_sessions, load, vfs[side])
+
     # ── Companion app ──
     companion_app = RxTxApp(RXTXAPP_PATH)
     # E830 HW rate-limiter takes ~2 s per TX queue; with many sessions
     # the measured TX app runs much longer than test_time alone.
     rl_overhead = num_sessions * 3 if is_tx else 0
-    companion_kwargs = {
-        **base_kwargs,
-        **companion_extra_kwargs,
-        **side_kwargs(companion_dir),
-        "test_time": test_time + 10 + rl_overhead,
-    }
-    # TX companion doesn't need many RX queues — free VF queue capacity.
-    if companion_dir == "tx" and "rx_queues_cnt" in companion_kwargs:
-        del companion_kwargs["rx_queues_cnt"]
-
+    companion_kwargs["test_time"] = test_time + 10 + rl_overhead
     companion_app.create_command(**companion_kwargs)
+    use_ports(companion_app.config, companion_dir)
     if multicast:
         multicast_groups(companion_app.config, companion_dir, multicast)
     companion_app.prepare_execution(build=build_companion, host=companion_host)
@@ -471,6 +569,8 @@ def _run_iteration(
     # A TX verdict is taken at the sender, so only RX depends on delivery.
     tx_vfs = [tx_vf] + ([tx_vf_r] if redundant else [])
     rx_vfs = [rx_vf] + ([rx_vf_r] if redundant else [])
+    if two_ports:
+        tx_vfs, rx_vfs = vfs["tx"], vfs["rx"]
     balance = None if is_tx else _wire_balance(tx_host, tx_vfs, rx_host, rx_vfs)
 
     companion_process = companion_host.connection.start_process(
@@ -516,18 +616,14 @@ def _run_iteration(
     try:
         # ── Build measured app ──
         measured_app = RxTxApp(RXTXAPP_PATH)
-        measured_kwargs = {
-            **base_kwargs,
-            **sut_extra_kwargs,  # SC or MC scheduler settings for SUT only
-            **side_kwargs(direction),
-            "test_time": test_time,
-        }
+        measured_kwargs = {**sut_kwargs, "test_time": test_time}
 
         # DMA offloads memory copies on the RX side only.
         if use_dma and dma_device and not is_tx:
             measured_kwargs["dma_dev"] = dma_device
 
         measured_app.create_command(**measured_kwargs)
+        use_ports(measured_app.config, direction)
         if multicast:
             multicast_groups(measured_app.config, direction, multicast)
         measured_app.prepare_execution(build=build_measured, host=measured_host)
@@ -698,21 +794,27 @@ def _run_iteration(
                 success, decided_by = False, "MTL"
         # The network alone caused the failure when all of these are true:
         # - every leg lost packets, and the SUT's frames missed some (ST 2022-7
-        #   recovers a packet that only one leg lost);
+        #   recovers a packet that only one leg lost); when each port has sessions of
+        #   its own, one port is enough;
         # - the companion ramped every session up to the bar;
-        # - the SUT logged no drop at its NIC or in its frame buffers;
+        # - the SUT logged no drop at its NIC or in its frame buffers, or more packets than
+        #   that never came to its NIC;
         # - nothing above decided the run.
         if not is_tx and decided_by == "MTL" and result.return_code == 0:
+            shares = network_losses(tx_lines, vrx_window, stdout_lines, m_window)
             if len(sent) < num_sessions:
                 # A full link also keeps the sender below the bar.
                 detail += f", the sender kept only {len(sent)} sessions at the rate"
                 decided_by = "sender"
             elif (
                 losses
-                and all(lost > 0 for lost in losses)
+                and (any if two_ports else all)(lost > 0 for lost in losses)
                 and any(MISSED_PKTS.search(line) for line in stdout_lines)
-                and not any(
-                    m in line for line in stdout_lines for m in SUT_DROP_MARKERS
+                and (
+                    (shares and (min if redundant else max)(shares) > NETWORK_LOSS)
+                    or not any(
+                        m in line for line in stdout_lines for m in SUT_DROP_MARKERS
+                    )
                 )
             ):
                 detail += f", {sum(losses)} pkts lost between the hosts"
@@ -917,6 +1019,130 @@ def _compliance_pass(
     }
 
 
+def _ramp(
+    iter_kwargs: dict, sessions: int, cores: int, save=lambda step: None, build=""
+) -> dict:
+    """The most sessions that the SUT carries, from *sessions* up: perf_ramp.run_ramp().
+
+    A port takes sessions up to its line rate, and then the next one gets them. A redundant
+    session needs both ports at once. A single-core case stays on its core. In a multi-core
+    case each core takes as many sessions as at the goal, and the sessions above it get
+    more cores. *build* names the build of a comparison in the logs."""
+    k = iter_kwargs
+    redundant = k["redundant"]
+    hosts = {"tx": k["tx_host"], "rx": k["rx_host"]}
+    builds = {"tx": k["build_tx"], "rx": k["build_rx"]}
+    sut = k["direction"]
+    if not perf_ramp.supported(hosts[sut], f"{builds[sut]}/{RXTXAPP_EXE}"):
+        return {
+            "sessions": 0,
+            "limit": "the RxTxApp of this build has no signal",
+            "steps": [],
+        }
+    media = k["media_config"]
+    vfs, ports = _port_plan(hosts, media, k["fps"], redundant)
+    most = sum(ports)
+    if k["single_core"]:
+        most = min(most, SCH_SESSIONS_MAX)
+    if most < sessions:
+        return {
+            "sessions": 0,
+            "limit": f"the ports take only {most} sessions",
+            "steps": [],
+        }
+
+    sut_kwargs, companion_kwargs = _app_kwargs(
+        sut,
+        sessions,
+        cores,
+        k["fps"],
+        media,
+        k["media_file_path"],
+        (k["tx_vf"], k["tx_vf_r"]),
+        (k["rx_vf"], k["rx_vf_r"]),
+        redundant,
+        k["single_core"],
+    )
+    if k["use_dma"]:
+        sut_kwargs["dma_dev"] = k["dma_device"]
+    apps = {}
+    for kwargs in (sut_kwargs, companion_kwargs):
+        side = kwargs["direction"]
+        # The ramp ends both apps. This is only the end of apps that nobody stops.
+        app = RxTxApp(RXTXAPP_PATH)
+        app.create_command(**kwargs, test_time=2 * perf_ramp.BUDGET_S)
+        _use_ports(app.config, side, sessions, ports, vfs[side])
+        for interface in app.config["interfaces"]:
+            if "rx_queues_cnt" in interface:
+                interface["rx_queues_cnt"] = max(interface["rx_queues_cnt"], max(ports))
+        app.prepare_execution(build=builds[side], host=hosts[side])
+        command = app.command
+        if side == sut and k["sut_app_args"]:
+            command += f" {k['sut_app_args']}"
+        name = "_".join(
+            [
+                "ramp",
+                sut,
+                "sc" if k["single_core"] else "mc",
+                *(["dma"] if k["use_dma"] else []),
+                *(["redundant"] if redundant else []),
+                *([build] if build else []),
+                f"{media['height']}p{k['fps']}",
+                side,
+            ]
+        )
+        apps[side] = perf_ramp.App(
+            hosts[side],
+            side,
+            command,
+            builds[side],
+            f"{builds[side]}/tests/acceptance/logs/performance/{name}.log",
+        )
+    logger.info(
+        f"\n{'━' * 70}\n  [IN FLIGHT] from {sessions} up to {most} sessions, "
+        f"{' + '.join(map(str, ports))} on the port(s)\n{'━' * 70}"
+    )
+    try:
+        # The case resets the VFs that it uses, and the second port can be one more.
+        if any([ensure_vfio_bound(hosts[s], hosts[s].name, vfs[s]) for s in hosts]):
+            time.sleep(10)
+        result = perf_ramp.run_ramp(
+            apps["tx"],
+            apps["rx"],
+            first=sessions,
+            most=most,
+            save=save,
+            sut=sut,
+            fps=float(Fraction(pformat_to_exact_fps(k["fps"]))),
+            max_cores=1 if k["single_core"] else None,
+            system_sch=None if k["single_core"] else 0,
+            redundant=redundant,
+            drop_markers=SUT_DROP_MARKERS,
+            missed=MISSED_PKTS,
+            no_dma=(_no_dma_channel if k["use_dma"] else lambda lines, sessions: False),
+        )
+    finally:
+        kill_stale_processes(hosts["tx"], hosts["rx"])
+        # The log of the companion is on the other host, which no artifact collects.
+        folder = _results_dir() / "ramp"
+        folder.mkdir(parents=True, exist_ok=True)
+        for app in apps.values():
+            (folder / Path(app.log).name).write_text("\n".join(app.before + app.read()))
+    if result["limit"] == perf_ramp.LINE_RATE and most < sum(ports):
+        result["limit"] = f"{most} sessions, the most of one scheduler"
+    best = next(
+        (s for s in reversed(result["steps"]) if s["sessions"] == result["sessions"]),
+        {},
+    )
+    result |= {
+        "cores": best.get("cores_used", 0),
+        "ports_mbps": best.get("ports_mbps", []),
+        "most": most,
+    }
+    logger.info(f"In flight: {result['sessions']} sessions, limit: {result['limit']}")
+    return result
+
+
 def _results_dir() -> Path:
     """Where the results of this session go: generate_report.py reads them."""
     return Path(os.environ.get("MTL_LOG_FOLDER", PERF_LOG_FOLDER), "latest")
@@ -985,7 +1211,8 @@ def _run_case(
     comparison: Comparison | None = None,
 ) -> None:
     """Carry the goal of the case (goals.yaml): one run, and one more if MTL fails it.
-    Then try the loads above it (STEPS_ABOVE_GOAL), which cannot fail the case.
+    Then add sessions in flight until MTL or the line rate stops it (_ramp()), which
+    cannot fail the case.
 
     With *loads* (``--num_sessions``), run each of these (sessions, cores) in place of
     the goal.  A single-core case takes those with one core.
@@ -995,7 +1222,7 @@ def _run_case(
     (_compliance_pass).  In an RX case that TX is the companion.
 
     With *comparison*, run its two builds in turn with the first of *loads*, or
-    COMPARE_SESSIONS.
+    COMPARE_SHARE of the goal, and then each one time in flight.
     """
     media_config, media_file_path = media_file
     resolution = f"{media_config['height']}p"
@@ -1010,7 +1237,7 @@ def _run_case(
         loads = [load for load in loads if load[1] == 1]
         if not loads:
             pytest.skip("--num_sessions gives no load for one core")
-    if not (loads or comparison or case in GOALS["cases"]):
+    if not (loads or case in GOALS["cases"]):
         pytest.fail(
             f"{case} has no goal in goals.yaml. Give the loads to run, for example "
             "--num_sessions '24/1 36/2': 24 sessions on 1 core, then 36 on 2"
@@ -1089,8 +1316,9 @@ def _run_case(
     )
 
     # What a reset takes. vfio-pci resets a DMA device itself when RxTxApp opens it.
-    tx_vfs = [tx_vf] + ([tx_vf_r] if tx_vf_r else [])
-    rx_vfs = [rx_vf] + ([rx_vf_r] if rx_vf_r else [])
+    # The second port too: a load above the line rate of the first one uses it.
+    tx_vfs = [tx_vf, *(getattr(tx_host, "vfs_r", None) or [])[:1]]
+    rx_vfs = [rx_vf, *(getattr(rx_host, "vfs_r", None) or [])[:1]]
 
     logger.info(f"\n{'═' * 70}\n  {case} | test_time={test_time}s\n{'═' * 70}")
 
@@ -1131,8 +1359,7 @@ def _run_case(
             )
             if rebound:
                 logger.info(
-                    "  VFs rebound after previous run, "
-                    "waiting 10s for link recovery…"
+                    "  VFs rebound after previous run, waiting 10s for link recovery…"
                 )
                 time.sleep(10)
             else:
@@ -1184,7 +1411,11 @@ def _run_case(
         return run
 
     if comparison:
-        sessions, cores = loads[0] if loads else (COMPARE_SESSIONS, 1)
+        if loads:
+            sessions, cores = loads[0]
+        else:
+            goal, cores, _ = GOALS["cases"][case]
+            sessions = int(goal * COMPARE_SHARE)
         # MTL before 26.09 does not read MTL_LCORE_ARGUMENT, so give the CPUs to both.
         if lcores := sh(sut, "echo $MTL_LCORE_ARGUMENT").strip():
             sut_app_args = f"--lcores {lcores} {sut_app_args or ''}".strip()
@@ -1211,6 +1442,15 @@ def _run_case(
                 comparison.prefix,
             )
 
+        def ramp(build: str) -> dict:
+            nonlocal last_detail
+            _recover()
+            result = _ramp(plain_kwargs, sessions, cores, build=build)
+            # The next build needs a reset of the VFs after a crash.
+            if any(perf_ramp.ENDED in step["detail"] for step in result["steps"]):
+                last_detail = "companion or SUT exited early"
+            return result
+
         iter_kwargs["runner"] = comparison.runner
         # MTL then also prints the time of each tasklet
         iter_kwargs["sut_app_args"] = f"--tasklet_time {sut_app_args or ''}".strip()
@@ -1231,6 +1471,7 @@ def _run_case(
             run_once,
             # In an RX case the companion sends, and its build does not change.
             judge if is_tx and not redundant and compliance is not None else None,
+            ramp,
         )
         if problem:
             pytest.fail(f"No comparison: {problem}")
@@ -1247,6 +1488,7 @@ def _run_case(
         "dma": dma_device or "",
         "runs": [],
         "above_goal": [],
+        "achieved": None,
         "compliance": None,
     }
     runs = result["runs"]
@@ -1299,22 +1541,38 @@ def _run_case(
 
     if result["settings"]:  # they say nothing about the goal
         return
-    charge = _quota_mbs(media_config["width"], media_config["height"], fps)
-    for more in range(sessions + 1, sessions + 1 + STEPS_ABOVE_GOAL):
-        if more * charge > LINK_MBS:
-            break
-        try:
-            run = _carry(more, cores, "ABOVE THE GOAL")
-        except Exception as e:  # the clean-up before a run
-            logger.warning(f"No run above the goal: {type(e).__name__}: {e}")
-            break
-        # The command and the config of the report are those of the goal.
-        result["above_goal"].append(
-            {k: v for k, v in run.items() if k not in ("command", "config")}
-        )
+
+    def save_step(step: dict) -> None:
+        result["above_goal"].append(step)
+        # A cancelled job keeps the best load.
+        if step["passed"]:
+            result["achieved"] = {
+                "sessions": step["sessions"],
+                "cores": step["cores_used"],
+                "limit": "not finished",
+                "ports_mbps": step["ports_mbps"],
+            }
         save()
-        if not run["passed"]:
-            break
+
+    try:
+        _recover()
+        achieved = _ramp(iter_kwargs, sessions, cores, save_step)
+    except Exception as e:  # it says nothing about the goal
+        logger.warning(traceback.format_exc())
+        achieved = result["achieved"] or {"sessions": 0}
+        achieved["limit"] = f"{type(e).__name__}: {e}"
+    achieved.pop("steps", None)  # above_goal has them
+    # The run of the goal carried it, whatever the first step in flight did.
+    if achieved["sessions"] < sessions:
+        if achieved["limit"] == "MTL":
+            achieved["limit"] = "MTL, at the goal in flight"
+        achieved |= {
+            "sessions": sessions,
+            "cores": last["cores_used"],
+            "ports_mbps": [last["mbps"]],
+        }
+    result["achieved"] = achieved
+    save()
 
 
 # ── Common parametrize decorators (shared across all 4 test functions) ──
