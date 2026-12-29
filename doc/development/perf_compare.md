@@ -57,7 +57,7 @@ pytest tests/dual/performance -k "1080p and 59fps" \
 | Tasklet average | The time of one call of each tasklet (`--tasklet_time`) |
 | CPU memory bandwidth | The memory traffic that the CPUs make for the measured app, from the resctrl counters of the kernel. The traffic of the NIC and of the DMA devices is not in it. Two values below 100 MB/s are the same |
 | Frame rate, worst session | The lowest mean frame rate of a session |
-| Most sessions in flight | The most sessions that the build carried. One measurement of each build, so a difference of one session is "same". "Not judged" when something other than MTL or the line rate stopped a build |
+| Most sessions in flight | The most sessions that the build carried. A difference of one session is "same". A larger one is measured again, and is "not clear" when the second pair does not agree. "Not judged" when MTL did not stop the build with fewer sessions, because it can carry more |
 
 Each value is the mean over the steady part of a run. "Change" is the mean change from A
 to B in a round, and "Noise" is its 95 % confidence interval. The result is "better" or

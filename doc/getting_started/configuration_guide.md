@@ -256,6 +256,10 @@ Items in each element of the "ancillary" array
 
  **standby_replicas (int):** in an element of an "st20p" array: more copies of the session, after its `replicas`, which RxTxApp prepares but does not start, (optional). SIGUSR1 starts the next one while the others run, and SIGUSR2 stops the newest one. Wait for the line `app_serve_session_requests` after each signal, because signals that wait merge into one.
 
+A negative number after `session` in that line is an error. SIGUSR2 stops only standby copies, and none when `log_file` is set.
+
+A standby copy has its queue and its UDP port from the start: copy n uses `start_port` + 2 * n. When `rx_queues_cnt` or `tx_queues_cnt` is set, it must include the standby copies. Not on Windows, which has no such signals.
+
  **shared_tx_queues (bool):** If enable the shared tx queues or not, (optional). The queue number is limited for NIC, to support sessions more than queue number, enable this option to share queue resource between sessions.
 
  **shared_rx_queues (bool):** If enable the shared rx queues or not, (optional). The queue number is limited for NIC, to support sessions more than queue number, enable this option to share queue resource between sessions.

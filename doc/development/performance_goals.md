@@ -26,9 +26,10 @@ case red.
 A port takes sessions up to its line rate: 36 of 1080p59 on 100 Gb/s. The next session goes to
 the second port. The ports of one card share its limit, 100 Gb/s for an E810 and 200 Gb/s for
 an E830 or E835. The test reads the speed of each link, and stops when all ports are full. A
-redundant session needs both ports, so a redundant case ends at 36.
+redundant session needs both ports, so a redundant case ends at 36 on an E830, and at 18 when
+both ports are of one E810.
 
-A single-core case stays on its core. In a multi-core case each core takes as many sessions as
+A single-core case stays on its core, and one scheduler takes 60 sessions at most. In a multi-core case each core takes as many sessions as
 at the goal, and the sessions above the goal get more cores.
 
 "Most sessions" in the report has the sessions, the rate of each port, and the limit:
@@ -36,8 +37,10 @@ at the goal, and the sessions above the goal get more cores.
 | Limit | Meaning |
 | --- | --- |
 | MTL | MTL did not keep the rate of one session more |
+| MTL, at the goal in flight | The goal passed, but its sessions did not when the test measured them again |
 | line rate | The ports are full. MTL can carry more |
-| sender, network, host | They stopped it, so MTL can carry more |
+| sender, receiver, host | The other app or a host stopped it, so MTL can carry more |
+| not known | Packets were missing, and no log says if MTL or the network lost them |
 | time | The search took 30 minutes |
 | another text | A session did not start, and why |
 
@@ -91,7 +94,8 @@ gh workflow run performance.yml -f test_filter='<case>' -f num_sessions='28 28 2
 A single-core case runs only the loads with one core. For a new host, or a case with no
 goal, try some loads first, for example `36/1 36/2 36/3`.
 
-A goal is the largest load that passed five of five runs. Change `goals.yaml` in a commit
+A load above the line rate of one port uses the second port too, as in flight. A goal is the
+largest load that passed five of five runs. Change `goals.yaml` in a commit
 that has the link of the runs, with the median of their loop times. A run with another
 `test_time` or with `sut_app_args` still runs the goals, but the report says that it judges
 those settings and not MTL.

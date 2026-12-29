@@ -140,10 +140,12 @@ def kill_stale_processes(*hosts, names: list[str] | None = None) -> None:
             pass
 
 
-def read_remote_log(host, log_path: str) -> list:
+def read_remote_log(host, log_path: str, **kwargs) -> list:
     """Read a log file from a remote host and return its lines."""
     try:
-        result = host.connection.execute_command(f"cat {log_path}", shell=True)
+        result = host.connection.execute_command(
+            f"cat {log_path}", shell=True, **kwargs
+        )
         return result.stdout.splitlines() if result.stdout else []
     except Exception:
         return []

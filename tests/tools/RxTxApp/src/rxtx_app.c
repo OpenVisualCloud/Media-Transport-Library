@@ -31,7 +31,7 @@
 
 static struct st_app_context* g_app_ctx; /* only for st_app_sig_handler */
 static enum mtl_log_level app_log_level;
-/* SIGUSR1 and SIGUSR2 that the main loop has not served yet */
+/* all SIGUSR1 and SIGUSR2 since the start, the main loop serves them */
 static volatile sig_atomic_t g_start_requests, g_stop_requests;
 
 static int app_dump_io_stat(struct st_app_context* ctx) {
@@ -355,6 +355,7 @@ static void st_app_sig_handler(int signo) {
   return;
 }
 
+#ifndef WINDOWSENV /* no SIGUSR1 and SIGUSR2 there */
 /* SIGUSR1: start the next standby session. SIGUSR2: stop the newest one. Only counts, as
  * creating a session is not safe in a handler. Pending signals of one number merge, so a
  * sender waits for the line of app_serve_session_requests() before it sends another one.
@@ -365,6 +366,7 @@ static void app_session_sig_handler(int signo) {
   else
     g_stop_requests++;
 }
+#endif
 
 static int app_st20p_running(struct st_app_context* ctx) {
   int cnt = 0;
@@ -500,12 +502,14 @@ int main(int argc, char** argv) {
     return -EIO;
   }
 
+#ifndef WINDOWSENV
   if (signal(SIGUSR1, app_session_sig_handler) == SIG_ERR ||
       signal(SIGUSR2, app_session_sig_handler) == SIG_ERR) {
     err("%s, cat SIGUSR1 or SIGUSR2 fail\n", __func__);
     st_app_ctx_free(ctx);
     return -EIO;
   }
+#endif
 
   if ((ctx->json_ctx && ctx->json_ctx->has_display) || ctx->tx_display ||
       ctx->rx_display) {
