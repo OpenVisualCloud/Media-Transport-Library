@@ -245,12 +245,15 @@ of the two counters per port. Frames that never complete on either port bump
 > Investigate R: `mtl_get_port_stats(R).rx_hw_dropped_packets`, switch port
 > stats, MTU, SFP/cable.
 
-### `err_packets` — not data loss
+### `err_packets` — refused packets
 
 `port[i].err_packets` = packets that arrived but the session refused (wrong PT, wrong
 SSRC, length mismatch, etc.). Does **not** reduce `stat_pkts_received` or cause
 `stat_pkts_unrecovered`. Most common benign cause: another stream on the same multicast
 group leaks in — confirm via `stat_pkts_wrong_pt_dropped` / `stat_pkts_wrong_ssrc_dropped`.
+
+**Video: data loss when `stat_slot_get_frame_fail` rises too.** The app holds all frame
+buffers, so a new frame is lost, and all its packets count here and in `stat_pkts_no_slot`.
 
 ## TX packet processing pipeline
 
