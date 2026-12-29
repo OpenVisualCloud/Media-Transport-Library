@@ -473,6 +473,22 @@ struct st40_tx_ops {
   int (*notify_frame_done)(void* priv, uint16_t frame_idx,
                            struct st40_tx_frame_meta* meta);
 
+  /**
+   * Optional. Callback triggered when a frame epoch is omitted/skipped in the lib.
+   * This occurs when the transmission timing falls behind schedule and an epoch
+   * must be skipped to maintain synchronization. (or in the user pacing mode
+   * when the epoch of the user time is already past: the frame is not dropped for this
+   * and goes out at once, but can still be refused for another reason, such as too much
+   * ANC data for one packet. epoch_skipped is the number of epochs from the user time to
+   * the current one; not with ST40_TX_FLAG_EXACT_USER_PACING, which falls back to the
+   * default pacing).
+   *
+   * Like the other callbacks, it runs in the lcore tasklet with the lock of the
+   * session held: it must not block, call st40_tx_create(), st40_tx_free(),
+   * st40_tx_update_destination() or mtl_stop(), or take a lock that the app holds around
+   * one of these calls, as they can wait for each other forever. The statistics
+   * functions of the session work.
+   */
   int (*notify_frame_late)(void* priv, uint64_t epoch_skipped);
 
   /** Optional. UDP source port number, leave as 0 to use same port as dst */

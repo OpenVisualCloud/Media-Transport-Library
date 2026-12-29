@@ -279,6 +279,8 @@ group leaks in — confirm via `stat_pkts_wrong_pt_dropped` / `stat_pkts_wrong_s
  │                                                                             │
  │     timestamp invalid     ──► stat_error_user_timestamp++                   │
  │                               (the frame is still scheduled)                │
+ │     USER_PACING without EXACT, epoch in the past (video/anc)                │
+ │                           ──► notify_frame_late() (if app registered)       │
  └──────┬───────────────────────────────────────────────────────────────────────┘
         │
         ▼

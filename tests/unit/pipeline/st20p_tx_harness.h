@@ -102,6 +102,9 @@ void ut20p_tx_ctx_set_manual_release(ut20p_tx_ctx* ctx);
 void ut20p_tx_ctx_set_drop_when_late(ut20p_tx_ctx* ctx, uint64_t frame_period_ns,
                                      uint64_t ptp_ns);
 
+/** Turn on ST20P_TX_FLAG_USER_PACING alone. */
+void ut20p_tx_ctx_set_user_pacing(ut20p_tx_ctx* ctx);
+
 /**
  * Switch the ctx to the internal-converter path (ctx->derive = false, a stub
  * converter installed): put_ext_frame then converts synchronously and fires
@@ -165,6 +168,9 @@ void ut20p_tx_set_notify_frame_late(ut20p_tx_ctx* ctx,
  * callback's return, or -ENOENT when no late callback was registered.
  */
 int ut20p_tx_transport_report_late(ut20p_tx_ctx* ctx, uint64_t epoch_skipped);
+
+/** Run create_transport against a stub transport create; returns the ops it passed. */
+const struct st20_tx_ops* ut20p_tx_transport_ops_of(ut20p_tx_ctx* ctx);
 
 /**
  * Set up the ctx as st20p_tx_create() does for ops: input_fmt, transport_fmt, width,

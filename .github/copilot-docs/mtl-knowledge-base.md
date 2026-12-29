@@ -949,7 +949,11 @@ Frame transmission aligned to PTP epoch boundaries. For 59.94fps: frame period â
   breaks ST 2110-10 7.6.1.
 - USER_PACING range: `tv_pacing_sync()` refuses a non-EXACT start more than 1 s ahead (after
   parity bump and snap, the only place the real start is known), as the transmitters do not
-  wait over 1 s; `tv_frame_count_since_epoch()` judges only a past epoch without EXACT.
+  wait over 1 s; `tv_frame_count_since_epoch()` judges only a past epoch without EXACT: it
+  counts and calls `notify_frame_late`, and the frame goes out at once unless the parity
+  bump puts it on the current epoch. ST40 the same, without a parity bump. It comes
+  before the build, so a late ST40 frame that is too large for one packet can be reported, then refused; one over
+  `max_pkt_len` is refused before the pacing, without a late report.
   After an EXACT frame, `pacing->exact_start_tai` steps the next default-paced epoch so it
   starts at least one frame time later. `pacing->user_start_tai`, the start of the last
   user-paced frame, blocks the out-of-onward-range resync while it is ahead by at most 1 s:

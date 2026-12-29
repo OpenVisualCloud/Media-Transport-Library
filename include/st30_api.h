@@ -429,6 +429,11 @@ struct st30_tx_ops {
    * This occurs when the transmission timing falls behind schedule and an epoch
    * must be skipped to maintain synchronization. (or in the user pacing mode
    * when the user time is behind the lib sending time).
+   * Like the other callbacks, it runs in the lcore tasklet with the lock of the
+   * session held: it must not block, call st30_tx_create(), st30_tx_free(),
+   * st30_tx_update_destination() or mtl_stop(), or take a lock that the app holds around
+   * one of these calls, as they can wait for each other forever. The statistics
+   * functions of the session work.
    */
   int (*notify_frame_late)(void* priv, uint64_t epoch_skipped);
 

@@ -28,9 +28,15 @@ struct ut40p_tx_ctx {
   struct st40_frame* anc_frames; /* put_frame writes anc_frame->meta_num/data_size */
   int framebuff_cnt;
   bool blocking;
+  uint64_t ptp_ns;
 };
 
 #include "pipeline/st40p_tx_harness.h"
+
+static uint64_t ut40p_tx_ptp_time(struct mtl_main_impl* impl, enum mtl_port port) {
+  MTL_MAY_UNUSED(port);
+  return ((struct ut40p_tx_ctx*)impl)->ptp_ns; /* impl is the first member */
+}
 
 int ut40p_tx_init(void) {
   return ut_eal_init();
@@ -194,11 +200,28 @@ void ut40p_tx_set_notify_frame_late(ut40p_tx_ctx* ctx,
   ctx->pipeline.ops.priv = priv;
 }
 
-int ut40p_tx_transport_report_late(ut40p_tx_ctx* ctx, uint64_t epoch_skipped) {
+void ut40p_tx_ctx_set_user_pacing(ut40p_tx_ctx* ctx) {
+  ctx->pipeline.ops.flags |= ST40P_TX_FLAG_USER_PACING;
+}
+
+void ut40p_tx_ctx_set_drop_when_late(ut40p_tx_ctx* ctx, uint64_t frame_period_ns,
+                                     uint64_t ptp_ns) {
+  ctx->pipeline.ops.flags |= ST40P_TX_FLAG_DROP_WHEN_LATE | ST40P_TX_FLAG_USER_PACING;
+  ctx->pipeline.frame_period_ns = frame_period_ns;
+  ctx->impl.inf[MTL_PORT_P].ptp_get_time_fn = ut40p_tx_ptp_time;
+  ctx->ptp_ns = ptp_ns;
+}
+
+const struct st40_tx_ops* ut40p_tx_transport_ops_of(ut40p_tx_ctx* ctx) {
   memset(&ut40p_tx_transport_ops, 0, sizeof(ut40p_tx_transport_ops));
   st40_tx_handle transport = ctx->pipeline.transport;
   tx_st40p_create_transport(&ctx->impl, &ctx->pipeline, &ctx->pipeline.ops);
   ctx->pipeline.transport = transport;
+  return &ut40p_tx_transport_ops;
+}
+
+int ut40p_tx_transport_report_late(ut40p_tx_ctx* ctx, uint64_t epoch_skipped) {
+  ut40p_tx_transport_ops_of(ctx);
   if (!ut40p_tx_transport_ops.notify_frame_late) return -ENOENT;
   return ut40p_tx_transport_ops.notify_frame_late(ut40p_tx_transport_ops.priv,
                                                   epoch_skipped);

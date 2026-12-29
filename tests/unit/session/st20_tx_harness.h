@@ -106,6 +106,8 @@ uint64_t ut_txv_calc_frame_count_since_epoch(ut_txv_ctx* ctx, uint64_t cur_tai,
 int ut_txv_sync_pacing(ut_txv_ctx* ctx, uint64_t required_tai);
 uint64_t ut_txv_pacing_required_tai(ut_txv_ctx* ctx, enum st10_timestamp_fmt tfmt,
                                     uint64_t timestamp);
+/* The session calls the app callbacks of ops, with its priv and flags. */
+void ut_txv_set_app_ops(ut_txv_ctx* ctx, const struct st20_tx_ops* ops);
 int ut_txv_run_frame_tasklet(ut_txv_ctx* ctx, enum st10_timestamp_fmt tfmt,
                              uint64_t timestamp, uint64_t* packet_tsc,
                              uint64_t* packet_ptp);

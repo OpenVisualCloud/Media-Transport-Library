@@ -371,6 +371,9 @@ static inline uint64_t tx_ancillary_calc_epoch(struct st_tx_ancillary_session_im
     } else {
       tx_ancillary_validate_user_timestamp(s, epoch, current_epoch,
                                            NS_PER_S / pacing->frame_time);
+      /* a time that rounds to epoch 0 is invalid, not late */
+      if (epoch && epoch < current_epoch && s->ops.notify_frame_late)
+        s->ops.notify_frame_late(s->ops.priv, current_epoch - epoch);
     }
     /* epoch 0 collides with the "unset" sentinel used elsewhere; fall back to
      * real time rather than honor a rounded-to-zero required_tai */

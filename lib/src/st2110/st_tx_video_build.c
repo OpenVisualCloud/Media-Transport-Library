@@ -390,8 +390,12 @@ static inline uint64_t tv_frame_count_since_epoch(struct st_tx_video_session_imp
       /* Without EXACT only an epoch already in the past is counted here. Whether a
        * start is too far ahead depends on the interlace parity bump and the 90 kHz
        * rounding tv_pacing_sync() applies later, so tv_pacing_sync() checks 1 s. */
-      if (frame_count < frame_count_tai)
+      if (frame_count < frame_count_tai) {
         s->port_user_stats.common.stat_error_user_timestamp++;
+        /* a time that rounds to epoch 0 is invalid, not late */
+        if (frame_count && s->ops.notify_frame_late)
+          s->ops.notify_frame_late(s->ops.priv, frame_count_tai - frame_count);
+      }
     }
     /* frame_count 0 collides with the "unset" sentinel used elsewhere; fall back to
      * real time rather than honor a rounded-to-zero required_tai */

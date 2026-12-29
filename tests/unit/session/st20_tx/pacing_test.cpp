@@ -483,6 +483,26 @@ TEST_F(St20TxSyncPacingTest, St22FrameStepUserTimestampReportsRtpConsistentTai) 
             st10_tai_to_media_clk(frame_timestamp, ST10_VIDEO_SAMPLING_RATE_90K));
 }
 
+TEST_F(St20TxSyncPacingTest, St22FrameStepReportsAPastTimestampLateOnce) {
+  constexpr uint64_t past_epoch = kCurrentEpoch - 5;
+  ut_txv_set_user_pacing(ctx_, true);
+  ut_txv_set_cur_epochs(ctx_, kInitialEpoch);
+  ut_txv_set_mock_ptp_time(ctx_, kCurrentTai);
+  ut_txv_set_mock_tsc_time(ctx_, kCurrentTsc);
+  uint64_t frame_timestamp = 0;
+  uint32_t frame_rtp_timestamp = 0;
+
+  ASSERT_EQ(ut_txv_run_st22_next_frame_step(ctx_, ST10_TIMESTAMP_FMT_TAI,
+                                            past_epoch * kFramePeriodNs, &frame_timestamp,
+                                            &frame_rtp_timestamp),
+            0);
+
+  EXPECT_EQ(ut_txv_cur_epochs(ctx_), past_epoch);
+  EXPECT_EQ(ut_txv_stat_error_user_timestamp(ctx_), 1u);
+  EXPECT_EQ(ut_txv_notify_late_calls(ctx_), 1);
+  EXPECT_EQ(ut_txv_notify_late_last_delta(ctx_), kCurrentEpoch - past_epoch);
+}
+
 TEST_F(St20TxSyncPacingTest, FrameTaskletExactUserPacingUsesFirstPacketTargetVerbatim) {
   ut_txv_set_user_pacing(ctx_, true);
   ut_txv_set_exact_user_pacing(ctx_, true);
@@ -572,7 +592,9 @@ TEST_F(St20TxSyncPacingTest, FrameTaskletInvalidTimestampStillBuildsFrame) {
   EXPECT_EQ(ut_txv_stat_epoch_onward(ctx_), 0u);
   EXPECT_EQ(ut_txv_stat_epoch_drop(ctx_), 0u);
   EXPECT_EQ(ut_txv_stat_epoch_mismatch(ctx_), 0u);
-  EXPECT_EQ(ut_txv_notify_late_calls(ctx_), 0);
+  EXPECT_EQ(ut_txv_notify_late_calls(ctx_), 1);
+  EXPECT_EQ(ut_txv_notify_late_last_delta(ctx_),
+            kCurrentEpoch - invalid_past_tai / kFramePeriodNs);
   EXPECT_EQ(ut_txv_notify_frame_done_calls(ctx_), 1);
   EXPECT_TRUE(ut_txv_frame_is_waiting(ctx_));
   EXPECT_EQ(ut_txv_stat_port_build(ctx_), 1u);

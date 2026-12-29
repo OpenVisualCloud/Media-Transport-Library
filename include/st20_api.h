@@ -1204,7 +1204,13 @@ struct st20_tx_ops {
    * Optional. Callback triggered when a frame epoch is omitted/skipped in the lib.
    * This occurs when the transmission timing falls behind schedule and an epoch
    * must be skipped to maintain synchronization. (or in the user pacing mode
-   * when the user time is behind the lib sending time).
+   * when the epoch of the user time is already past: the frame is not dropped for this.
+   * It goes out at once or, for an interlaced field that moves to the current epoch to
+   * keep its parity, at the normal start of that epoch. epoch_skipped is the number of
+   * epochs from the user time to the current one; not with
+   * ST20_TX_FLAG_EXACT_USER_PACING, which falls back to the default pacing).
+   * Only non-block method can be used in this callback as it run from lcore tasklet
+   * routine.
    */
   int (*notify_frame_late)(void* priv, uint64_t epoch_skipped);
   /**
@@ -1366,7 +1372,12 @@ struct st22_tx_ops {
    * Optional. Callback triggered when a frame epoch is omitted/skipped in the lib.
    * This occurs when the transmission timing falls behind schedule and an epoch
    * must be skipped to maintain synchronization. (or in the user pacing mode
-   * when the user time is behind the lib sending time).
+   * when the epoch of the user time is already past: the frame is not dropped for this.
+   * It goes out at once or, for an interlaced field that moves to the current epoch to
+   * keep its parity, at the normal start of that epoch. epoch_skipped is the number of
+   * epochs from the user time to the current one).
+   * Only non-block method can be used in this callback as it run from lcore tasklet
+   * routine.
    */
   int (*notify_frame_late)(void* priv, uint64_t epoch_skipped);
 

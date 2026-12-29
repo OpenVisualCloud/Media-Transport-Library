@@ -179,8 +179,8 @@ TEST_F(St20TxRtpUserPacingTest, ExactTaiOutsideToleranceFallsBackToDefaultPacing
   }
 }
 
-/* Without EXACT a past TAI is only counted: the frame keeps the epoch nearest to it and
- * goes out at once, as at frame level. */
+/* Without EXACT a past TAI is counted and reported late: the frame keeps the epoch
+ * nearest to it and goes out at once, as at frame level. */
 TEST_F(St20TxRtpUserPacingTest, NonExactTaiInThePastKeepsItsNearestEpoch) {
   constexpr uint64_t kPastEpoch = kNowEpoch - 5;
   for (bool tx_no_chain : {true, false}) {
@@ -194,6 +194,8 @@ TEST_F(St20TxRtpUserPacingTest, NonExactTaiInThePastKeepsItsNearestEpoch) {
     EXPECT_EQ(sent_[0].ptp, DefaultStart(kPastEpoch));
     EXPECT_EQ(sent_[0].tsc, kNowTsc);
     EXPECT_EQ(ut_txv_stat_error_user_timestamp(ctx_), 1u);
+    EXPECT_EQ(ut_txv_notify_late_calls(ctx_), 1);
+    EXPECT_EQ(ut_txv_notify_late_last_delta(ctx_), kNowEpoch - kPastEpoch);
   }
 }
 

@@ -152,10 +152,15 @@ struct st30p_tx_ops {
   int (*notify_frame_done)(void* priv, struct st30_frame* frame);
   /**
    * Optional. Callback when frame timing issues occur.
-   * If ST30P_TX_FLAG_DROP_WHEN_LATE is enabled: triggered when a frame is dropped
-   * from the pipeline due to late transmission.
-   * If ST30P_TX_FLAG_DROP_WHEN_LATE is disabled: triggered when the transport
-   * layer reports late frame delivery.
+   * Triggered when the transport layer reports late frame delivery.
+   * If ST30P_TX_FLAG_DROP_WHEN_LATE is enabled: also triggered, with epoch_skipped 0,
+   * when a frame is dropped from the pipeline due to late transmission. The transport
+   * does not report a dropped frame again.
+   * Like the other callbacks, it runs in the lcore tasklet with the lock of the
+   * session held: it must not block, call st30p_tx_create(), st30p_tx_free(),
+   * st30p_tx_update_destination() or mtl_stop(), or take a lock that the app holds around
+   * one of these calls, as they can wait for each other forever. The statistics
+   * functions of the session work.
    */
   int (*notify_frame_late)(void* priv, uint64_t epoch_skipped);
 
