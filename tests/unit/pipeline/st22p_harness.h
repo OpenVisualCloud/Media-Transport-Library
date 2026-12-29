@@ -24,6 +24,7 @@
 #include <stdint.h>
 
 #include "mtl_api.h"
+#include "pipeline/rx_free_hooks.h"
 #include "st_pipeline_api.h"
 
 #ifdef __cplusplus
@@ -119,6 +120,12 @@ void ut22p_set_transport(ut22p_ctx* ctx, st22_rx_handle transport);
  * transport or decoder is needed.
  */
 st22p_rx_handle ut22p_rx_create(struct st22p_rx_ops* ops);
+
+/** A session with a fake decoder plugin that calls hooks, for st22p_rx_free(). Its
+ *  transport is a stub: the test delivers the frames. */
+st22p_rx_handle ut22p_plugin_session(const struct ut_rx_free_hooks* hooks);
+/** Deliver a complete frame, as the tasklet of the transport does. */
+int ut22p_session_frame_ready(st22p_rx_handle handle);
 
 #ifdef __cplusplus
 }

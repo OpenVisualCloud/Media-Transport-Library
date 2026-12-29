@@ -56,6 +56,14 @@ static void rx_st20p_notify_frame_available(struct st20p_rx_ctx* ctx) {
   }
 }
 
+static void rx_st20p_convert_notify_frame_ready(struct st20p_rx_ctx* ctx) {
+  /* st20p_rx_free() waits for this ref, then puts the converter while frames still come
+   */
+  MT_HANDLE_GUARD_VOID(ctx, MT_ST20_HANDLE_PIPELINE_RX);
+  st20_convert_notify_frame_ready(ctx->convert_impl);
+  MT_HANDLE_RELEASE(ctx);
+}
+
 static struct st20p_rx_frame* rx_st20p_next_available(
     struct st20p_rx_ctx* ctx, uint16_t idx_start, enum st20p_rx_frame_status desired) {
   uint16_t idx = idx_start;
@@ -427,7 +435,7 @@ static int rx_st20p_frame_ready(void* priv, void* frame,
   dbg("%s(%d), frame %u succ\n", __func__, ctx->idx, framebuff->idx);
 
   /* ask convert plugin to consume */
-  if (ctx->convert_impl) st20_convert_notify_frame_ready(ctx->convert_impl);
+  if (ctx->convert_impl) rx_st20p_convert_notify_frame_ready(ctx);
 
   /* or ask app to consume with internal converter */
   if (ctx->internal_converter) {

@@ -25,6 +25,7 @@
 #include <stdint.h>
 
 #include "mtl_api.h"
+#include "pipeline/rx_free_hooks.h"
 #include "st_pipeline_api.h"
 
 #ifdef __cplusplus
@@ -195,6 +196,12 @@ bool ut20p_destroying(const ut20p_ctx* ctx);
 void ut20p_set_transport(ut20p_ctx* ctx, st20_rx_handle transport);
 /** The result of the stubbed st20_rx_get/reset_session_stats(), 0 by default. */
 void ut20p_set_transport_stats_ret(int ret);
+
+/** A session with a fake converter plugin that calls hooks, for st20p_rx_free(). Its
+ *  transport is a stub: the test delivers the frames. */
+st20p_rx_handle ut20p_plugin_session(const struct ut_rx_free_hooks* hooks);
+/** Deliver a complete frame, as the tasklet of the transport does. */
+int ut20p_session_frame_ready(st20p_rx_handle handle);
 
 #ifdef __cplusplus
 }
