@@ -10,6 +10,7 @@
  * Needs no NIC; SO_BINDTODEVICE needs no root on Linux 5.7 and later.
  */
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -24,6 +25,13 @@ extern "C" {
  * the host refuses the loopback sockets, another negative errno on other setup
  * failures. */
 int ut_dps_gso_burst(int pkt_count, int* flow_port_datagrams, int* hdr_port_datagrams);
+
+/* Queues pkt_count packets on a TX socket entry with a send thread and frees it at once
+ * with mt_tx_socket_put(). The kernel refuses every packet when refused; else the thread
+ * runs in this one, told to stop, before the free. Sets *datagrams
+ * to what the receiver got and *put_ms to the time of the free. Returns 0, -ENODEV if the
+ * host refuses the loopback sockets, another negative errno on other setup failures. */
+int ut_dps_put_with_pkts(int pkt_count, bool refused, int* datagrams, uint64_t* put_ms);
 
 /* Sends one datagram from 127.0.0.1:<port S> to an RX socket entry on loopback and
  * takes it through rx_socket_recv_mbuf(). Sets *sender_port to S, and *src_port and

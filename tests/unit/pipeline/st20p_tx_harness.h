@@ -205,6 +205,15 @@ st20p_tx_handle ut20p_tx_handle(ut20p_tx_ctx* ctx);
  */
 int ut20p_tx_free_in_callback(ut20p_tx_ctx* ctx, bool* destroying);
 
+/** st20p_tx_free() of a session with frame_cnt frames put and a converter plugin that has
+ *  not seen them yet. Returns how many of them the transport took. */
+int ut20p_tx_free_with_plugin(int frame_cnt);
+
+/** The same with 3 frames, for the app's callbacks on the plugin's thread that read the
+ *  handle: how many ran during the free, and in how many the read failed. fails: the
+ *  plugin fails each frame. */
+int ut20p_tx_free_plugin_reads(bool fails, int* bad_reads);
+
 #ifdef __cplusplus
 }
 #endif

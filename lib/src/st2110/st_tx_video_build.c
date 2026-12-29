@@ -75,6 +75,7 @@ static void tv_notify_meta_done(struct st_tx_video_session_impl* s, uint16_t fra
   struct mtl_main_impl* impl = s->impl;
   bool time_measure = mt_sessions_time_measure(impl);
   if (time_measure) tsc_start = mt_get_tsc(impl);
+  mt_callbacks_begin(); /* any thread that frees the last pkt of the frame */
   if (tv_is_st22_frame(s)) {
     if (s->st22_info->notify_frame_done)
       s->st22_info->notify_frame_done(s->ops.priv, frame_idx, tx_st22_meta);
@@ -85,6 +86,7 @@ static void tv_notify_meta_done(struct st_tx_video_session_impl* s, uint16_t fra
       s->ops.notify_frame_done(s->ops.priv, frame_idx, tv_meta);
     MT_USDT_ST20_TX_FRAME_DONE(s->mgr->idx, s->idx, frame_idx, tv_meta->rtp_timestamp);
   }
+  mt_callbacks_end();
   if (time_measure) tv_stat_app_time(impl, tsc_start, &s->stat_max_notify_frame_us);
 }
 
@@ -2071,6 +2073,51 @@ void tv_select_build_burst(struct st_tx_video_session_impl* s) {
     s->build_burst = tv_build_st20_burst;
   else
     s->build_burst = tv_build_rtp_burst;
+}
+
+static int tv_st20_no_next_frame(void* priv, uint16_t* next_frame_idx,
+                                 struct st20_tx_frame_meta* meta) {
+  MTL_MAY_UNUSED(priv);
+  MTL_MAY_UNUSED(meta);
+  *next_frame_idx = 0;
+  return -EBUSY;
+}
+
+static int tv_st22_no_next_frame(void* priv, uint16_t* next_frame_idx,
+                                 struct st22_tx_frame_meta* meta) {
+  MTL_MAY_UNUSED(priv);
+  MTL_MAY_UNUSED(meta);
+  *next_frame_idx = 0;
+  return -EBUSY;
+}
+
+/* whether the builder can build no pkt more, but of a new frame or of new app pkts */
+static bool tv_build_idle(const struct st_tx_video_session_impl* s) {
+  if (tv_is_rtp(s)) {
+    unsigned int have = rte_ring_count(s->packet_ring) + (s->rtp_pending_pkt ? 1 : 0);
+    return have < tv_rtp_pkts_bulk(s, s->bulk);
+  }
+  /* a slice frame may wait for lines that the app never gives */
+  return s->st20_frame_stat == ST21_TX_STAT_WAIT_FRAME ||
+         s->stat_build_ret_code == -STI_FRAME_APP_SLICE_NOT_READY;
+}
+
+/* st_tx_drain(), under the session's lock */
+bool tv_drained(struct st_tx_video_session_impl* s) {
+  if (!s->active) return true;
+  if (s->ops.get_next_frame != tv_st20_no_next_frame) {
+    s->ops.get_next_frame = tv_st20_no_next_frame;
+    /* only a visit from now on tells whether the app's last lines are built */
+    s->stat_build_ret_code = 0;
+  }
+  if (s->st22_info) s->st22_info->get_next_frame = tv_st22_no_next_frame;
+  if (!tv_build_idle(s)) return false;
+  for (int i = 0; i < s->ops.num_port; i++) {
+    if (s->inflight[i][0] || s->trs_inflight_num[i] || s->trs_inflight_num2[i] ||
+        !rte_ring_empty(s->ring[i]))
+      return false;
+  }
+  return true;
 }
 
 /* receives each leg's rtcp pkts; the rtcp tx resends the pkts their nacks ask for */

@@ -310,7 +310,7 @@ static int tx_st22p_encode_get_block_wait(struct st22p_tx_ctx* ctx) {
   /* wait on the block cond */
   mt_pthread_mutex_lock(&ctx->encode_block_wake_mutex);
   while (!ctx->encode_block_wake_pending && !ctx->ready &&
-         !atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) {
+         !atomic_load_explicit(&ctx->lc_encode_destroying, memory_order_acquire)) {
     int _ret = mt_pthread_cond_timedwait_ns(&ctx->encode_block_wake_cond,
                                             &ctx->encode_block_wake_mutex,
                                             ctx->encode_block_timeout_ns);
@@ -334,13 +334,18 @@ static int tx_st22p_encode_set_timeout(void* priv, uint64_t timedwait_ns) {
   return 0;
 }
 
+static inline int tx_st22p_encode_enter(struct st22p_tx_ctx* ctx) {
+  return mt_handle_acquire(&ctx->lc_encode_destroying, &ctx->lc_encode_refcnt, &ctx->type,
+                           MT_ST22_HANDLE_PIPELINE_TX);
+}
+
 static struct st22_encode_frame_meta* tx_st22p_encode_get_frame(void* priv) {
   struct st22p_tx_ctx* ctx = priv;
   int idx = ctx->idx;
   struct st22p_tx_frame* framebuff;
   struct st22_encode_frame_meta* ret_frame = NULL;
 
-  MT_HANDLE_GUARD(ctx, MT_ST22_HANDLE_PIPELINE_TX, NULL);
+  if (tx_st22p_encode_enter(ctx) < 0) return NULL;
 
   if (!ctx->ready) {
     dbg("%s(%d), not ready %d\n", __func__, idx, ctx->type);
@@ -365,7 +370,7 @@ static struct st22_encode_frame_meta* tx_st22p_encode_get_frame(void* priv) {
     timespec_add_ns(&deadline, ctx->encode_block_timeout_ns);
     mt_pthread_mutex_lock(&ctx->encode_block_wake_mutex);
     while (!ctx->encode_block_wake_pending &&
-           !atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) {
+           !atomic_load_explicit(&ctx->lc_encode_destroying, memory_order_acquire)) {
       framebuff =
           tx_st22p_claim_available(ctx, ST22P_TX_FRAME_READY, ST22P_TX_FRAME_IN_ENCODING);
       if (framebuff) break;
@@ -376,7 +381,8 @@ static struct st22_encode_frame_meta* tx_st22p_encode_get_frame(void* priv) {
     ctx->encode_block_wake_pending = false;
     mt_pthread_mutex_unlock(&ctx->encode_block_wake_mutex);
     if (!framebuff) {
-      if (atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) goto out;
+      if (atomic_load_explicit(&ctx->lc_encode_destroying, memory_order_acquire))
+        goto out;
       /* get again */
       framebuff =
           tx_st22p_claim_available(ctx, ST22P_TX_FRAME_READY, ST22P_TX_FRAME_IN_ENCODING);
@@ -394,7 +400,7 @@ static struct st22_encode_frame_meta* tx_st22p_encode_get_frame(void* priv) {
   MT_USDT_ST22P_TX_ENCODE_GET(idx, framebuff->idx, ret_frame->src->addr[0],
                               ret_frame->dst->addr[0]);
 out:
-  MT_HANDLE_RELEASE(ctx);
+  mt_handle_release(&ctx->lc_encode_refcnt);
   return ret_frame;
 }
 
@@ -411,7 +417,8 @@ static int tx_st22p_encode_put_frame(void* priv, struct st22_encode_frame_meta* 
   size_t max_size = ctx->encode_impl->codestream_max_size;
   int ret;
 
-  MT_HANDLE_GUARD(ctx, MT_ST22_HANDLE_PIPELINE_TX, -EIO);
+  if (tx_st22p_encode_enter(ctx) < 0) return -EIO;
+  mt_callbacks_begin();
 
   if (ST22P_TX_FRAME_IN_ENCODING != framebuff->stat) {
     err("%s(%d), frame %u not in encoding %d\n", __func__, idx, encode_idx,
@@ -439,7 +446,8 @@ static int tx_st22p_encode_put_frame(void* priv, struct st22_encode_frame_meta* 
                               frame->dst->addr[0], result, data_size);
   ret = 0;
 out:
-  MT_HANDLE_RELEASE(ctx);
+  mt_callbacks_end();
+  mt_handle_release(&ctx->lc_encode_refcnt);
   return ret;
 }
 
@@ -749,14 +757,8 @@ static void tx_st22p_framebuffs_flush(struct st22p_tx_ctx* ctx) {
 
     while (1) {
       if (framebuff->stat == ST22P_TX_FRAME_FREE) break;
-      if (framebuff->stat == ST22P_TX_FRAME_IN_TRANSMITTING) {
-        /*
-         * make sure to wait when the frame is in transmit
-         * without we will stop before encoder takes the frame
-         * WA to use sleep here, todo: add a transport API to query the stat
-         */
-        mt_sleep_ms(50);
-      }
+      /* st22_tx_free() sends it */
+      if (framebuff->stat == ST22P_TX_FRAME_IN_TRANSMITTING) break;
 
       dbg("%s(%d), frame %u are still in %s, retry %d\n", __func__, ctx->idx, i,
           tx_st22p_stat_name(framebuff->stat), retry);
@@ -899,7 +901,7 @@ int st22p_tx_put_frame_abort(st22p_tx_handle handle, struct st_frame* frame) {
   uint16_t producer_idx = framebuff->idx;
   int ret;
 
-  MT_HANDLE_GUARD(ctx, MT_ST22_HANDLE_PIPELINE_TX, -EIO);
+  MT_HANDLE_GUARD_CLOSING(ctx, MT_ST22_HANDLE_PIPELINE_TX, -EIO);
 
   if (ST22P_TX_FRAME_IN_USER != framebuff->stat) {
     err("%s(%d), frame %u not in user %d\n", __func__, idx, producer_idx,
@@ -1143,6 +1145,10 @@ int st22p_tx_free(st22p_tx_handle handle) {
   if (ctx->framebuffs && mt_started(impl)) {
     tx_st22p_framebuffs_flush(ctx);
   }
+  mt_handle_begin_destroy(&ctx->lc_encode_destroying, &ctx->type,
+                          MT_ST22_HANDLE_PIPELINE_TX);
+  tx_st22p_encode_block_wake(ctx);
+  mt_handle_drain(&ctx->lc_encode_refcnt);
 
   if (ctx->encode_impl) {
     st22_put_encoder(impl, ctx->encode_impl);
@@ -1153,6 +1159,7 @@ int st22p_tx_free(st22p_tx_handle handle) {
     st22_tx_free(ctx->transport);
     ctx->transport = NULL;
   }
+  mt_handle_end(&ctx->lc_destroying, &ctx->lc_refcnt);
   tx_st22p_uinit_src_fbs(ctx);
 
   mt_pthread_mutex_destroy(&ctx->block_wake_mutex);
@@ -1170,7 +1177,7 @@ void* st22p_tx_get_fb_addr(st22p_tx_handle handle, uint16_t idx) {
   int cidx = ctx->idx;
   void* ret_addr = NULL;
 
-  MT_HANDLE_GUARD(ctx, MT_ST22_HANDLE_PIPELINE_TX, NULL);
+  MT_HANDLE_GUARD_CLOSING(ctx, MT_ST22_HANDLE_PIPELINE_TX, NULL);
 
   if (idx >= ctx->framebuff_cnt) {
     err("%s, invalid idx %d, should be in range [0, %d]\n", __func__, cidx,
@@ -1193,7 +1200,7 @@ size_t st22p_tx_frame_size(st22p_tx_handle handle) {
   struct st22p_tx_ctx* ctx = handle;
   size_t ret;
 
-  MT_HANDLE_GUARD(ctx, MT_ST22_HANDLE_PIPELINE_TX, 0);
+  MT_HANDLE_GUARD_CLOSING(ctx, MT_ST22_HANDLE_PIPELINE_TX, 0);
 
   ret = ctx->src_size;
   MT_HANDLE_RELEASE(ctx);

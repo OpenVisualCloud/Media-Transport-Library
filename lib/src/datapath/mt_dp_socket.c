@@ -16,6 +16,9 @@
 /* largest receive buffer rx_socket_init_fd asks the kernel for */
 #define MT_RX_DP_SOCKET_RCVBUF_MAX (4 * 1024 * 1024)
 
+/* how long a TX socket that is freed may still try to send the pkts of its ring */
+#define TX_SOCKET_STOP_TIMEOUT_NS ((uint64_t)(100 * NS_PER_MS))
+
 #ifndef UDP_SEGMENT
 /* fix for centos build */
 #define UDP_SEGMENT 103 /* Set GSO segmentation size */
@@ -188,6 +191,12 @@ static uint16_t tx_socket_send_mbuf_gso(struct mt_tx_socket_thread* t,
   return tx;
 }
 
+static bool tx_socket_stop_now(struct mt_tx_socket_thread* t) {
+  return rte_atomic32_read(&t->stop_thread) &&
+         mt_get_monotonic_time() >
+             atomic_load_explicit(&t->parent->stop_deadline_ns, memory_order_acquire);
+}
+
 static void* tx_socket_thread_loop(void* arg) {
   struct mt_tx_socket_thread* t = arg;
   struct mt_tx_socket_entry* entry = t->parent;
@@ -196,12 +205,15 @@ static void* tx_socket_thread_loop(void* arg) {
   int ret;
 
   info("%s(%d,%d), start\n", __func__, port, t->fd);
-  while (rte_atomic32_read(&t->stop_thread) == 0) {
+  while (!tx_socket_stop_now(t)) {
     ret = rte_ring_mc_dequeue(entry->ring, (void**)&m);
-    if (ret < 0) continue;
+    if (ret < 0) {
+      if (rte_atomic32_read(&t->stop_thread)) break;
+      continue;
+    }
     do {
       ret = tx_socket_send_mbuf(t, m);
-    } while ((ret < 0) && (rte_atomic32_read(&t->stop_thread) == 0));
+    } while ((ret < 0) && !tx_socket_stop_now(t));
     rte_pktmbuf_free(m);
   }
   info("%s(%d,%d), stop\n", __func__, port, t->fd);
@@ -391,7 +403,10 @@ int mt_tx_socket_put(struct mt_tx_socket_entry* entry) {
     entry->stat_registered = false;
   }
 
-  /* stop threads */
+  /* stop threads, after they sent the pkts of the ring */
+  atomic_store_explicit(&entry->stop_deadline_ns,
+                        mt_get_monotonic_time() + TX_SOCKET_STOP_TIMEOUT_NS,
+                        memory_order_release);
   for (int i = 0; i < MT_DP_SOCKET_THREADS_MAX; i++) {
     struct mt_tx_socket_thread* t = &entry->threads_data[i];
 

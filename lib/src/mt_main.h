@@ -1126,6 +1126,7 @@ struct mt_tx_socket_entry {
   uint16_t gso_sz;
   int threads;
   struct rte_ring* ring;
+  _Atomic uint64_t stop_deadline_ns; /* set before stop_thread: drop the pkts left then */
   struct mt_tx_socket_thread threads_data[MT_DP_SOCKET_THREADS_MAX];
   bool stat_registered;
 };

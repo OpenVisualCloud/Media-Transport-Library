@@ -1501,6 +1501,36 @@ from the `st_tx_*` copy and finish steps; keep its own per-packet stats.
 ### TX Destroy Order (Load-Bearing)
 Dependency chain: `NIC TX descriptors → hold mbufs → hold extbuf refs → point to frame buffers`
 
+`st20_tx_free()`, `st22_tx_free()`, `st30_tx_free()` and `st40_tx_free()` first run
+`st_tx_drain()` (`st_tx_drain.h`): the tasklets still run and send the frames that the session took,
+up to 1 s ahead of their time, while `get_next_frame` is replaced so that no new frame starts. It
+polls under the session's lock each ms, for at most 1.1 s plus a frame time, and stops when
+`mtl_stop()` runs. The lock waits for a running callback without a limit, so an app that holds a
+lock which its callback takes hangs. The flush of the shared audio and ancillary queue
+(`*_flush()`) ends at the same deadline, but has at least 100 ms for each port from its own start: a
+pool that still has pkts out after it is leaked. It runs under the manager mutex, so sessions of one
+scheduler flush one after another, and a create on that scheduler waits too. On a port that takes no packets each free may cost its full limit; frees in
+parallel threads wait at the same time. With the link down video and audio drop
+their pkts at their time, so only ancillary runs into the deadline. The pipeline frees flush
+before it: up to 1 s for each frame that the transport did not take yet, with the codec plugin
+still working (`lc_encode_destroying` / `lc_convert_destroying` close after the flush).
+A kernel socket with send threads then has 100 ms to empty its ring (`mt_tx_socket_put()`).
+
+The callbacks of the app run during all of this, so the handle has two steps (`mt_handle_guard.h`).
+`mt_handle_begin_destroy()` refuses each call with `MT_HANDLE_GUARD`. In a callback a call with
+`MT_HANDLE_GUARD_CLOSING` works until `mt_handle_end()`, after the last callback and before the frames
+are freed. Each other thread is refused at once: one that polls until a call fails must stop long before
+the handle is freed. This includes a thread that gives a frame back; the flush then waits 1 s for that
+frame. A callback that can run during a free runs between `mt_callbacks_begin()` and
+`mt_callbacks_end()`: a scheduler has the pair around its loop, for all tasklets, and code that other
+threads may run has it around the callback (`tv_notify_meta_done()`, the `put_frame` of the plugins). New
+code that runs callbacks outside a tasklet needs the pair. The mark covers the whole scheduler thread, so
+a tasklet of the app is not refused while closing. Use CLOSING if the call gives no new work,
+does not take the session's lock (the tasklet holds it in a callback) and does not use a pipeline's
+transport. If in doubt, use `MT_HANDLE_GUARD`.
+For video `mt_handle_end()` is inside `tv_uinit()`: a pkt that step 2 gives back can still call
+`notify_frame_done`.
+
 Actual sequence in `tv_uinit()`:
 0. direct chain only: `tv_frames_hold()` refs every frame in flight (see below)
 1. `st_tx_video_transmitter_state_cleanup()` — free software-held mbufs: `inflight[]`,
@@ -1509,6 +1539,7 @@ Actual sequence in `tv_uinit()`:
    (`mt_txq_flush()` pushes pad packets to force all session mbufs out of the NIC),
    release queue (`mt_txq_put()`), then free the pad mbufs
    - direct chain only: `tv_frames_release()` drops those refs if the chain pool has no mbuf out
+   - `mt_handle_end()` refuses the last calls on the handle
 3. `tv_uinit_sw()` — free packet ring, chain + header pools (`tv_mempool_free()`),
    then frame buffers (`tv_frames_free()` → `rte_free(frame->addr)`)
 

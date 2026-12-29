@@ -693,6 +693,22 @@ st40_tx_handle st40_tx_create(mtl_handle mt, struct st40_tx_ops* ops);
 /**
  * Free the tx st2110-40(ancillary) session.
  *
+ * Frames that the session took with get_next_frame are sent first, each at its time. No
+ * new frame is taken. This takes at most about 1.1 s plus the time of a frame, as a frame
+ * starts at most 1 s ahead; pkts that the port did not take by then are dropped. With a
+ * shared queue the free then waits at most 0.1 s more for each port to give the last pkts
+ * back; sessions that share the queue do this one after another, also in parallel frees.
+ * On a port that takes no packets each free may take this long, one after another; free
+ * the sessions in parallel, each in its own thread, if that matters.
+ *
+ * The callbacks of the session still run during the free. Do not hold a lock that a
+ * callback takes, or the free never returns; callbacks must not block, and what they use
+ * must stay valid until the free returns.
+ * During the free only the session's callbacks may still use the handle; stop all other
+ * threads and your own tasklets first.
+ * In a callback st40_tx_get_framebuffer works until the free returns. The other calls,
+ * such as st40_tx_get_mbuf and st40_tx_put_mbuf, fail from the start of the free.
+ *
  * @param handle
  *   The handle to the tx st2110-40(ancillary) session.
  * @return

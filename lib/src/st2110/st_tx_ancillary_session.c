@@ -13,6 +13,7 @@
 #include "st_ancillary_transmitter.h"
 #include "st_err.h"
 #include "st_tx_ancillary_test.h"
+#include "st_tx_drain.h"
 
 /* call tx_ancillary_session_put always if get successfully */
 static inline struct st_tx_ancillary_session_impl* tx_ancillary_session_get(
@@ -1466,7 +1467,7 @@ static int tx_ancillary_sessions_mgr_init_hw(struct mtl_main_impl* impl,
 }
 
 static int tx_ancillary_session_sq_flush_port(struct st_tx_ancillary_sessions_mgr* mgr,
-                                              enum mtl_port port) {
+                                              enum mtl_port port, uint64_t deadline) {
   struct mtl_main_impl* impl = mgr->parent;
   int ret;
   int burst_pkts = mt_if_nb_tx_desc(impl, port);
@@ -1474,13 +1475,11 @@ static int tx_ancillary_session_sq_flush_port(struct st_tx_ancillary_sessions_mg
 
   for (int i = 0; i < burst_pkts; i++) {
     rte_mbuf_refcnt_update(pad, 1);
-    int retry = 0;
     do {
       ret = rte_ring_mp_enqueue(mgr->ring[port], (void*)pad);
       if (ret != 0) {
         dbg("%s(%d), timeout at %d, ret %d\n", __func__, mgr->idx, i, ret);
-        retry++;
-        if (retry > 100) {
+        if (mt_get_monotonic_time() > deadline) {
           err("%s(%d), timeout at %d\n", __func__, mgr->idx, i);
           return -EIO;
         }
@@ -1498,22 +1497,27 @@ static int tx_ancillary_session_flush(struct st_tx_ancillary_sessions_mgr* mgr,
   int mgr_idx = mgr->idx, s_idx = s->idx;
 
   if (!s->shared_queue) return 0; /* skip as not shared queue */
+  /* the transmitter cannot run */
+  if (mt_sch_on_own_thread(mt_sch_instance(mgr->parent, mgr_idx))) return 0;
 
   for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) {
     struct rte_mempool* pool = s->mbuf_mempool_hdr[i];
     if (pool && rte_mempool_in_use_count(pool) &&
         rte_atomic32_read(&mgr->transmitter_started)) {
-      info("%s(%d,%d), start to flush port %d\n", __func__, mgr_idx, s_idx, i);
-      tx_ancillary_session_sq_flush_port(mgr, mt_port_logic2phy(s->port_maps, i));
-      info("%s(%d,%d), flush port %d end\n", __func__, mgr_idx, s_idx, i);
+      enum mtl_port port = mt_port_logic2phy(s->port_maps, i);
+      uint64_t deadline = st_tx_flush_deadline(s->free_deadline_ns);
 
-      int retry = 100; /* max 1000ms */
-      while (retry > 0) {
-        retry--;
-        if (!rte_mempool_in_use_count(pool)) break;
-        mt_sleep_ms(10);
+      /* a kernel socket keeps no pkt, and a pad, which it cannot send, would block it */
+      if (!mt_pmd_is_kernel_socket(mgr->parent, port)) {
+        info("%s(%d,%d), start to flush port %d\n", __func__, mgr_idx, s_idx, i);
+        tx_ancillary_session_sq_flush_port(mgr, port, deadline);
+        info("%s(%d,%d), flush port %d end\n", __func__, mgr_idx, s_idx, i);
       }
-      info("%s(%d,%d), check in_use retry %d\n", __func__, mgr_idx, s_idx, retry);
+
+      while (rte_mempool_in_use_count(pool) && mt_get_monotonic_time() < deadline)
+        mt_sleep_ms(10);
+      info("%s(%d,%d), in_use %u\n", __func__, mgr_idx, s_idx,
+           rte_mempool_in_use_count(pool));
     }
   }
 
@@ -2119,8 +2123,10 @@ static void tx_ancillary_sessions_mgr_free_session(
   mt_rte_free(s);
 }
 
-static int tx_ancillary_sessions_mgr_detach(struct st_tx_ancillary_sessions_mgr* mgr,
-                                            struct st_tx_ancillary_session_impl* s) {
+static int tx_ancillary_sessions_mgr_detach(
+    struct st_tx_ancillary_sessions_mgr* mgr,
+    struct st_tx_ancillary_session_handle_impl* s_impl) {
+  struct st_tx_ancillary_session_impl* s = s_impl->impl;
   int midx = mgr->idx;
   int idx = s->idx;
 
@@ -2130,6 +2136,8 @@ static int tx_ancillary_sessions_mgr_detach(struct st_tx_ancillary_sessions_mgr*
     return -EIO;
   }
 
+  /* we hold the session's lock, so the last callback has returned */
+  mt_handle_end(&s_impl->lc_destroying, &s_impl->lc_refcnt);
   tx_ancillary_sessions_mgr_free_session(mgr, s, idx);
 
   tx_ancillary_session_put(mgr, idx);
@@ -2535,6 +2543,31 @@ out:
   return ret;
 }
 
+static int tx_ancillary_session_no_next_frame(void* priv, uint16_t* next_frame_idx,
+                                              struct st40_tx_frame_meta* meta) {
+  MTL_MAY_UNUSED(priv);
+  MTL_MAY_UNUSED(meta);
+  *next_frame_idx = 0;
+  return -EBUSY;
+}
+
+/* st_tx_drain() */
+static bool tx_ancillary_session_drained(void* session) {
+  struct st_tx_ancillary_session_impl* s = session;
+  struct st_tx_ancillary_sessions_mgr* mgr = s->mgr;
+  int idx = s->idx;
+
+  if (!tx_ancillary_session_get(mgr, idx)) return true;
+  s->ops.get_next_frame = tx_ancillary_session_no_next_frame;
+  bool drained = s->st40_frame_stat == ST40_TX_STAT_WAIT_FRAME;
+  if (s->packet_ring && !rte_ring_empty(s->packet_ring)) drained = false;
+  for (int i = 0; i < s->ops.num_port; i++) {
+    if (s->inflight[i]) drained = false;
+  }
+  tx_ancillary_session_put(mgr, idx);
+  return drained;
+}
+
 int st40_tx_free(st40_tx_handle handle) {
   struct st_tx_ancillary_session_handle_impl* s_impl = handle;
   struct st_tx_ancillary_session_impl* s;
@@ -2553,13 +2586,15 @@ int st40_tx_free(st40_tx_handle handle) {
 
   impl = s_impl->parent;
   s = s_impl->impl;
+  s->free_deadline_ns = st_tx_drain(impl, s_impl->sch, (uint64_t)s->pacing.frame_time,
+                                    tx_ancillary_session_drained, s);
   idx = s->idx;
   sch = s_impl->sch;
   sch_idx = sch->idx;
   notice("%s(%d,%d), start\n", __func__, sch_idx, idx);
 
   mt_pthread_mutex_lock(&sch->tx_anc_mgr_mutex);
-  ret = tx_ancillary_sessions_mgr_detach(&sch->tx_anc_mgr, s);
+  ret = tx_ancillary_sessions_mgr_detach(&sch->tx_anc_mgr, s_impl);
   mt_pthread_mutex_unlock(&sch->tx_anc_mgr_mutex);
   if (ret < 0) err("%s(%d), tx_ancillary_sessions_mgr_detach fail\n", __func__, idx);
 
@@ -2583,7 +2618,7 @@ void* st40_tx_get_framebuffer(st40_tx_handle handle, uint16_t idx) {
   struct st_tx_ancillary_session_impl* s;
   void* ret_addr = NULL;
 
-  MT_HANDLE_GUARD(s_impl, MT_HANDLE_TX_ANC, NULL);
+  MT_HANDLE_GUARD_CLOSING(s_impl, MT_HANDLE_TX_ANC, NULL);
 
   s = s_impl->impl;
   if (idx >= s->st40_frames_cnt) {
@@ -2611,6 +2646,7 @@ int st40_tx_get_session_stats(st40_tx_handle handle, struct st40_tx_user_stats* 
     return -EINVAL;
   }
 
+  /* takes the session's lock: not while closing */
   MT_HANDLE_GUARD(s_impl, MT_HANDLE_TX_ANC, -EINVAL);
   struct st_tx_ancillary_session_impl* s = s_impl->impl;
 
@@ -2629,6 +2665,7 @@ int st40_tx_reset_session_stats(st40_tx_handle handle) {
     return -EINVAL;
   }
 
+  /* takes the session's lock: not while closing */
   MT_HANDLE_GUARD(s_impl, MT_HANDLE_TX_ANC, -EINVAL);
   struct st_tx_ancillary_session_impl* s = s_impl->impl;
 
