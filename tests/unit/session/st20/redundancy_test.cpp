@@ -201,9 +201,8 @@ TEST_F(St20RxRedundancyTest, LateRDuplicateOfCompletedFrameIsRedundant) {
 
 /* Single-port traffic into a redundant session. P delivers a full frame, R
  * sends nothing. Pins the somewhat surprising semantic that an idle R port
- * still bumps `frames_partial[R]` for every frame: completion logic is
- * unconditional on num_port. Also pins that an idle wire produces no
- * cross-port duplicates and no post-redundancy loss. */
+ * still bumps `frames_partial[R]` for every frame. Also pins that an idle wire produces
+ * no cross-port duplicates and no post-redundancy loss. */
 TEST_F(St20RxRedundancyTest, PerPortFramesPrimaryOnly) {
   feed_full(1000, MTL_SESSION_PORT_P);
 
@@ -495,4 +494,18 @@ TEST_F(St20RxRedundancyTest, SilentLinkUpPortChargedLoss) {
   EXPECT_EQ(port_lost(MTL_SESSION_PORT_P), 0u);
   EXPECT_GT(port_lost(MTL_SESSION_PORT_R), 0u)
       << "an up wire that delivered nothing missed every packet of the frame";
+}
+
+/* A one-port session has no R port that could miss a packet of a frame. */
+TEST(St20RxOnePortTest, NoFrameIsPartialOnR) {
+  ASSERT_EQ(ut20_init(), 0);
+  ut20_test_ctx* ctx = ut20_ctx_create_geom(1, 2);
+  ASSERT_NE(ctx, nullptr);
+
+  ut20_feed_full_frame(ctx, 1000, MTL_SESSION_PORT_P);
+
+  EXPECT_EQ(ut20_frames_received(ctx), 1);
+  EXPECT_EQ(ut20_stat_frames_partial(ctx, MTL_SESSION_PORT_P), 0u);
+  EXPECT_EQ(ut20_stat_frames_partial(ctx, MTL_SESSION_PORT_R), 0u);
+  ut20_ctx_destroy(ctx);
 }
