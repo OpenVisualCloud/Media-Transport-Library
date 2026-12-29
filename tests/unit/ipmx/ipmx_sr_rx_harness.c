@@ -13,7 +13,6 @@
 #include <string.h>
 
 /* libmtl exports the real ipmx_sr_rx_*(), give the copies compiled here private names */
-#define ipmx_sr_rx_parse ut_srrx_lib_parse
 #define ipmx_sr_rx_init ut_srrx_lib_init
 #define ipmx_sr_rx_uinit ut_srrx_lib_uinit
 #define ipmx_sr_rx_queue_get ut_srrx_lib_queue_get
@@ -162,7 +161,7 @@ int ut_srrx_init(void) {
 
 int ut_srrx_parse(const uint8_t* rtcp, size_t len, uint16_t video_mib,
                   struct ipmx_rx_sr_info* sr) {
-  return ut_srrx_lib_parse(rtcp, len, video_mib, sr);
+  return ipmx_rtcp_parse(rtcp, len, video_mib, sr);
 }
 
 int ut_srrx_burst_size(void) {
@@ -351,35 +350,35 @@ int ut_srrx_get(ut_srrx_ctx* ctx, int s_port, struct ipmx_rx_sr_info* info) {
 }
 
 int ut_srrx_api_get(ut_srrx_ctx* ctx, int s_port, struct ipmx_rx_sr_info* info,
-                    bool valid_handle) {
+                    size_t size, bool valid_handle) {
   ctx->handle.type = valid_handle ? MT_HANDLE_RX_VIDEO : MT_HANDLE_TX_VIDEO;
-  int ret = ipmx_st20_rx_get_sr_info(&ctx->handle, s_port, info);
+  int ret = ipmx_st20_rx_get_sr_info(&ctx->handle, s_port, info, size);
   ctx->handle.type = MT_HANDLE_RX_VIDEO;
   return ret;
 }
 
 int ut_srrx_api_get_pipeline(ut_srrx_ctx* ctx, int s_port, struct ipmx_rx_sr_info* info,
-                             bool valid_handle) {
+                             size_t size, bool valid_handle) {
   ctx->pipeline.type =
       valid_handle ? MT_ST20_HANDLE_PIPELINE_RX : MT_ST20_HANDLE_PIPELINE_TX;
-  int ret = ipmx_st20p_rx_get_sr_info(&ctx->pipeline, s_port, info);
+  int ret = ipmx_st20p_rx_get_sr_info(&ctx->pipeline, s_port, info, size);
   ctx->pipeline.type = MT_ST20_HANDLE_PIPELINE_RX;
   return ret;
 }
 
 int ut_srrx_api_get_st22(ut_srrx_ctx* ctx, int s_port, struct ipmx_rx_sr_info* info,
-                         bool valid_handle) {
+                         size_t size, bool valid_handle) {
   ctx->st22_handle.type = valid_handle ? MT_ST22_HANDLE_RX_VIDEO : MT_HANDLE_RX_VIDEO;
-  int ret = ipmx_st22_rx_get_sr_info(&ctx->st22_handle, s_port, info);
+  int ret = ipmx_st22_rx_get_sr_info(&ctx->st22_handle, s_port, info, size);
   ctx->st22_handle.type = MT_ST22_HANDLE_RX_VIDEO;
   return ret;
 }
 
 int ut_srrx_api_get_st22p(ut_srrx_ctx* ctx, int s_port, struct ipmx_rx_sr_info* info,
-                          bool valid_handle) {
+                          size_t size, bool valid_handle) {
   ctx->st22_pipeline.type =
       valid_handle ? MT_ST22_HANDLE_PIPELINE_RX : MT_ST20_HANDLE_PIPELINE_RX;
-  int ret = ipmx_st22p_rx_get_sr_info(&ctx->st22_pipeline, s_port, info);
+  int ret = ipmx_st22p_rx_get_sr_info(&ctx->st22_pipeline, s_port, info, size);
   ctx->st22_pipeline.type = MT_ST22_HANDLE_PIPELINE_RX;
   return ret;
 }

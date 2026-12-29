@@ -126,7 +126,7 @@ int st_tx_video_session_api_lock(struct st_tx_video_session_impl* s,
     }
     tx_video_session_put(m, i);
   }
-  return -EIO;
+  return -EBUSY;
 }
 
 static int tv_mgr_update_dst(struct st_tx_video_session_impl* s,

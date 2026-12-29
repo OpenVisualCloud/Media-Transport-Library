@@ -102,7 +102,7 @@ TEST_F(IpmxRxTpTest, FlagOffHasNoIpmxResult) {
   EnableTimingParser(false);
   FeedFrame(0);
   struct ipmx_rx_tp_stat stat;
-  EXPECT_EQ(ut20_ipmx_tp_stat(ctx_, MTL_SESSION_PORT_P, &stat), -EIO);
+  EXPECT_EQ(ut20_ipmx_tp_stat(ctx_, MTL_SESSION_PORT_P, &stat), -ENOTSUP);
 }
 
 TEST_F(IpmxRxTpTest, UnusedPortRejected) {
@@ -114,7 +114,7 @@ TEST_F(IpmxRxTpTest, UnusedPortRejected) {
 TEST_F(IpmxRxTpTest, TimingParserOffHasNoIpmxResult) {
   ut20_ctx_add_flags(ctx_, ST20_RX_FLAG_IPMX);
   struct ipmx_rx_tp_stat stat;
-  EXPECT_EQ(ut20_ipmx_tp_stat(ctx_, MTL_SESSION_PORT_P, &stat), -EIO);
+  EXPECT_EQ(ut20_ipmx_tp_stat(ctx_, MTL_SESSION_PORT_P, &stat), -ENOTSUP);
 }
 
 }  // namespace

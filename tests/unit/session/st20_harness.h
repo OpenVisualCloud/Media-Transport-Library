@@ -699,6 +699,9 @@ uint16_t ut20_dst_port(const ut20_test_ctx* ctx, enum mtl_session_port port);
 struct ipmx_rx_tp_stat;
 int ut20_ipmx_tp_stat(ut20_test_ctx* ctx, enum mtl_session_port port,
                       struct ipmx_rx_tp_stat* stat);
+/* the public ipmx_st20_rx_get_tp_stat(), or the st20p one */
+int ut20_ipmx_api_tp_stat(ut20_test_ctx* ctx, bool pipeline, enum mtl_session_port port,
+                          struct ipmx_rx_tp_stat* stat, size_t size);
 /* rv_tp_init() with IPMX for a stream of pkt_per_frame packets at fps, its IPMX limits */
 struct ipmx_vrx_limit;
 int ut20_ipmx_tp_limit(ut20_test_ctx* ctx, int pkt_per_frame, enum st_fps fps,

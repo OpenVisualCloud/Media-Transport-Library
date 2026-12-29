@@ -526,7 +526,7 @@ access (`tx_video_session_get()`, `_get_timeout()`, `_get_empty()`, and
 `mt_sch_quiescent_wait()` on the manager's scheduler (`mt_sch_instance(mgr->parent, mgr->idx)`).
 `st_tx_video_session_migrate()` re-points `s->mgr` / `s->idx` before the old slot is released,
 so `st_tx_video_session_api_lock()` that finds the old slot no longer holding `s` retries once at the new one;
--EIO only if neither try found `s` where it read it (migrations racing both, e.g. across a
+-EBUSY only if neither try found `s` where it read it (migrations racing both, e.g. across a
 stall of one admin period):
 - Writer: `t = fetch_add(qs_token) + 1`, a seq_cst fence, then poll until `qs_seen >= t`: `MT_SPIN_POLLS_BEFORE_SLEEP` (1000) `rte_pause()` polls, then 1 µs sleeps, since an unpinned `MTL_FLAG_TASKLET_THREAD` scheduler may need the writer's CPU; `mt_spinlock_lock_timeout()` backs off the same way. Returns at once on the scheduler's own thread
 - A pass still running after those polls may be blocked on the writer (a callback on an app mutex it holds, an internal `tx_video_session_get()` from a callback path on a session it holds, `tx_mutex` of a shared queue).
@@ -715,19 +715,20 @@ At target − `warm_pkts`·`trs` the RL transmitter warms the NIC shaper with pa
       A timeslot passes those tokens at the true rate, which drains at least S per `pad_ns`, so this holds whatever the NIC clock (`St20TxRlModelTest.TokensCoverEveryIceTimeslot` checks it against a copy of ice's encode on all four psm_clks).
 - With a plan, `video_trs_rl_pre_arm()` queues pads that a shaper with a `bucket_ns` bucket would finish at the target; the real one, an aim smaller, finishes them at target + aim. Packet 0 follows them to the NIC in the same pass, so the shaper, not the tasklet, sets its launch.
   With `ST20_TX_FLAG_IPMX` the frame's RTCP Sender Report sits between the pads and packet 0 on the same queue, and the pre-arm target leads by the SR's shaper time (`ipmx_sr_tx_rl_lead_ns()`).
-  `video_trs_rl_xmit_tail()` puts the SR in its one burst after the pads, and `video_trs_rl_xmit()` sends it alone through `video_trs_xmit_pads()` first (`video_trs_rl_sr_xmit()`). Both count its bytes in `trs_rl_pads_end`, and a refused SR stays pending ahead of packet 0.
+  `video_trs_rl_xmit_tail()` puts the SR in its one burst after the pads, and `video_trs_rl_xmit()` sends it alone through `video_trs_xmit_pads()` first. Both count its bytes in `trs_rl_pads_end`, and a refused SR stays pending ahead of packet 0.
   Every drain end the pre-arm counts, its idle clamp included, is the shaper's less the aim (`St20TxRlFastClockTest.FluidShaperLaunchesOneAimPastTheTarget`).
-- IPMX Sender Report, its RX and the SDP (`lib/src/ipmx/`). The TX SR is 204 B of RTCP (SR 28 + IPMX Info Block 176, built at create by `lib/src/ipmx/ipmx_info.c`, ts-refclk and block version refreshed per frame, one block shared by both 2022-7 legs) plus the SDES CNAME, about 270 B on the wire.
+- IPMX Sender Report, its RX and the SDP (`lib/src/ipmx/`). The TX SR is 204 B of RTCP (SR 28 + IPMX Info Block 176, built at create by `ipmx_info_block_build()`, held in `struct ipmx_desc` (`ipmx_desc.c`), ts-refclk and block version refreshed per frame, one block shared by both 2022-7 legs) plus the SDES CNAME, about 270 B on the wire.
   Its packet and octet counts are the leg's `port_user_stats.common.port[]` `packets` and `bytes` less 54 B of Ethernet, IPv4, UDP and RTP header a packet, mod 2^32, written when the SR is handed to the queue (`ipmx_sr_tx_pending_get()`), so an RL tail retried after packet 0's dequeue is in them.
   An st22 (JPEG XS) SR has a 188 B Info Block (MIB 0x0003 then 0x0008); st22 uses TSC, never RL (`tv_init_pacing_ways()` maps RL to TSC for st22), so the SR is burst right before packet 0 once packet 0's target is reached;
   the PTP path does the same and with TSN the SR takes packet 0's launch time. The st22 builder releases packet 0 only at its target, so the per-leg SR `late` stat counts every st22 frame (`late == sent`), by design.
+  Layers, each knows only those below: the session (when), `ipmx_sr.c` / `ipmx_sr_rx.c` (the life of a report), `ipmx_desc.c` (what the TX stream says about itself), and `ipmx_rtcp.c`, `ipmx_info.c`, `ipmx_sdp.c`, `ipmx_jxs.c` (octets and text, no session and no mbuf).
   RX side (`lib/src/ipmx/ipmx_sr_rx.c`): with `ST20_RX_FLAG_IPMX` (st22 maps `ST22_RX_FLAG_IPMX` to it) each port has an rxq on the media flow with UDP port + 1, taken in `rv_init_hw()` and polled by the RX video tasklet; read with `ipmx_st20[p]_rx_get_sr_info()` / `ipmx_st22[p]_rx_get_sr_info()` (seqcount snapshot).
   The parser takes the session's video MIB type (`struct ipmx_sr_rx.video_mib`): st20 decodes 0x0001, st22 0x0003 plus the JPEG XS 0x0008 into `jxs`; the other types count in `unknown_mib`.
   It is a CNI ring when the media flow is (`MTL_FLAG_RX_USE_CNI`) or the port has CNI running as a tasklet, else a dedicated NIC queue: the first csq sets the CNI thread sleep to 0 for good, so a ring in CNI thread mode would busy-poll a core.
   The poll burst must be ≥ 8: iavf/ice AVX2 vector RX floors `nb_pkts` to 8 descriptors, so `rte_eth_rx_burst(…, 4)` on a dedicated queue always returns 0 (`IPMX_SR_RX_BURST` is 32).
   SDP (`lib/src/ipmx/ipmx_sdp.c`): `ipmx_st20[p]_tx_get_sdp()` (video/raw) and `ipmx_st22[p]_tx_get_sdp()`
-  (video/jxsv: `b=AS` and the T/K/Ppih/Plev fmtp from `jxs` / `jxsv_kbps` in `struct ipmx_sr_tx`, the same copy the MIB 0x0008 is built from)
-  build it from the `ipmx_sr_tx_get_info()` snapshot and the `s_hdr[]` addressing, both read under `st_tx_video_session_api_lock()` (so a higher sess-version never carries older content; -EBUSY from the session's own callback while a writer holds it), and SDP and SR cannot disagree; `ipmx_sdp_build()` is pure (unit-tested without a NIC).
+  (video/jxsv: `b=AS` and the T/K/Ppih/Plev fmtp from `jxs` / `jxsv_kbps` in `struct ipmx_desc`, the same copy the MIB 0x0008 is built from)
+  build it in `ipmx_sr_tx_get_sdp()` from what `ipmx_desc_sdp_media()` gives, the info snapshot and the `s_hdr[]` addressing, both read under `st_tx_video_session_api_lock()` (so a higher sess-version never carries older content; -EBUSY from the session's own callback while a writer holds it), and SDP and SR cannot disagree; `ipmx_sdp_build()` is pure (unit-tested without a NIC).
 - The pads cover `(target − now) + bucket_ns`: `ceil()` pre-arm
   pads, the last burst holding the ≤ S/64 + 8 pads that take the surplus as cuts of 64 or 8 bytes
   (cut rounded down). `st_tx_video_rl_next_burst()` in `st_tx_video_rl.h` plans each burst, pure
@@ -1231,7 +1232,7 @@ over its packets (`tv_pacing_lead_visit()`); packets sent ahead of packet 0 are 
 | Level | TX builder | RX | Transmitter |
 |---|---|---|---|
 | Manager tasklet | `tvs_tasklet_handler()` | `rvs_tasklet_handler()`, which times each visit | `video_trs_tasklet_handler()`: a release scan before each visit and after the last (`video_trs_rl_release_due()`), then the catch-up |
-| Session visit | `tv_session_visit()`: `tv_visit_link()`, `tv_visit_features()`, the code reset, `s->build_burst()` | `rv_session_visit()`: `rv_dma_poll()`; per port `mt_rxq_burst()`, `rv_burst_stats()`, `rv_burst()`; `rv_dma_submit()`, `rv_visit_features()` | `video_trs_session_visit()`: per port a pending recovery or `s->pacing_burst[port]()`; `video_trs_rl_visited()` |
+| Session visit | `tv_session_visit()`: `tv_visit_link()`, `tv_visit_features()`, the code reset, `s->build_burst()` | `rv_session_visit()`: `rv_dma_poll()`; per port `mt_rxq_burst()`, `rv_burst_stats()`, `rv_burst()`; `rv_dma_submit()`, `rv_visit_features()`, `rv_ipmx_sr_poll()` | `video_trs_session_visit()`: per port a pending recovery or `s->pacing_burst[port]()`; `video_trs_rl_visited()` |
 | Variant pointer | `build_burst` | `handle_burst` | `pacing_burst[port]` |
 | Selector, re-chosen when | `tv_select_build_burst()` from `tv_is_st22_frame()` and `ops.type`; at attach only | `rv_select_handle_burst()` from type, detect status and features; at attach and in `rv_detect_change_status()` | `st_video_trs_select_pacing_burst()` from `pacing_way[port]`, called per port by `tv_select_pacing_bursts()` after `tv_init_pacing()` at attach; `-EIO` for an unknown way |
 | Variants | `tv_build_st20_burst`, `tv_build_st22_burst`, `tv_build_rtp_burst`: each calls its level | the seven `rv_handle_*_burst` instances of `rv_handle_burst()` (RX table below) | `video_trs_rl_burst`, `video_trs_tsc_burst` (TSC, TSC_NARROW), `video_trs_be_burst`, `video_trs_ptp_burst`, `video_trs_tsn_burst`: each calls its level |
@@ -1276,8 +1277,8 @@ app, writes a stat, hands an mbuf to DMA, sends packets) or an invariant.
 The visit-feature order is the code's order from before the renames, kept so behaviour is
 identical. TX runs `tv_visit_features()` first: the retransmits the received NACKs ask for go
 out (`tv_visit_rtcp()`) and the app gets its vsync event before the burst builds new packets
-and asks for the next frame. RX runs `rv_visit_features()` last: the NACKs it sends cover the
-losses the bursts just fed to `rtcp_rx[]`, and the vsync poll follows the frames they
+and asks for the next frame. RX runs `rv_visit_features()` after the bursts: the NACKs it sends cover the
+losses they just fed to `rtcp_rx[]`, and the vsync poll follows the frames they
 delivered.
 
 #### Hook points
@@ -1285,14 +1286,15 @@ delivered.
 | Hook point | Where | Runs | How "on" is tested today |
 |---|---|---|---|
 | TX visit features | `tv_visit_features()`, in `tv_session_visit()` before the burst | once a visit | `ops.flags`: `ST20_TX_FLAG_ENABLE_RTCP` (`tv_visit_rtcp()`), `ST20_TX_FLAG_ENABLE_VSYNC` (`tv_poll_vsync()`) |
-| RX visit features | `rv_visit_features()`, last in `rv_session_visit()`; true when an IPMX SR came | once a visit | `ops.flags`: `ST20_RX_FLAG_ENABLE_VSYNC` (`rv_poll_vsync()`), `ST20_RX_FLAG_ENABLE_RTCP` (`rv_send_nack()`); `s->ipmx_sr` (`rv_ipmx_sr_poll()`, the IPMX SRs, after the media bursts that give their SSRC) |
+| RX visit features | `rv_visit_features()`, then `rv_ipmx_sr_poll()`, last in `rv_session_visit()` | once a visit | `ops.flags`: `ST20_RX_FLAG_ENABLE_VSYNC` (`rv_poll_vsync()`), `ST20_RX_FLAG_ENABLE_RTCP` (`rv_send_nack()`); `s->ipmx_sr` (the IPMX SRs, after the media bursts that give their SSRC) |
 | TX frame begin | the checks in `tv_st20_frame_begin()` / `tv_st22_frame_begin()`, each returning its negated `STI_*` code | once a frame | any test: `meta.user_meta`, `ops->interlaced`, `MT_USDT_*_DUMP_ENABLED()`, `ST20_TX_FLAG_IPMX` (`tv_st22_frame_check_ipmx()`, the JPEG XS header) |
 
 The rule by frequency: once a visit or a frame any test is fine; once a burst or a packet only
 a pointer set at attach (NULL when off: RX `rtcp_rx[]`, `dma_dev`, transmitter `rtcp_tx[]`),
 the variant, a constant option of the variant (`enum rv_burst_opt`, `warm_payload`), or a NULL member of an ops table.
-IPMX keeps it with pointers: `s->ipmx_sr` on TX (transmitter) and RX (`ipmx_sr_rx_media()` per
-burst), and `tp->ipmx_vrx` per packet in the timing parser.
+IPMX keeps it with pointers: `s->ipmx_sr_pending[]` (per xmit) and `s->ipmx_sr` (per bulk, in
+`video_trs_pace()`) on TX, `s->ipmx_sr` on RX
+(`ipmx_sr_rx_media()` per burst), and `tp->ipmx_vrx` per packet in the timing parser.
 Older tests that break it: `ops.flags & ST20_RX_FLAG_SIMULATE_PKT_LOSS` per packet in
 `rv_burst_loss_rtcp()`, `enable_timing_parser` per packet in `rv_st20_pkt_time()`, `ops.type`
 per burst in `tv_st20_bulk_wait()`.
@@ -1303,12 +1305,13 @@ On RL the packet goes inside the tail's one xmit, between the pads and the packe
 (`video_trs_rl_xmit_tail()` fills `tx_pkts` with the pads, the SR, then the inflight packets),
 so the shaper times it as it times the pads, and the pre-arm target leads by its shaper time;
 an RL packet 0 without a tail sends it alone first in `video_trs_rl_xmit()`
-(`video_trs_rl_sr_xmit()`, through `video_trs_xmit_pads()`), a refusal holding packet 0. On
+(through `video_trs_xmit_pads()`), a refusal holding packet 0. On
 TSC, BE, PTP and TSN it goes before the xmit that carries packet 0, in `video_trs_xmit_up()`, a
-refusal counting as an xmit fail (`video_trs_xmit_fail()`) with packet 0 kept back.
+refusal counting as an xmit fail (`video_trs_xmit_fail()`) with packet 0 kept back. All three
+xmits ask for it with `ipmx_sr_tx_pending_get()` and report with `ipmx_sr_tx_pending_done()`.
 
-Planned, not in the code: per hook point an array of the enabled features' functions, built at
-attach from each feature's ops struct, so a hook with no feature costs one count test.
+A pointer per feature, not an array of functions per hook point: the hooks have different
+signatures and their order matters (the SR poll must follow the media bursts).
 
 #### How to add something
 

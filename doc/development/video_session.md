@@ -3,7 +3,7 @@
 This lesson follows one video frame through the Media Transport Library (MTL): from the application that sends it, over the wire as packets, to the application that receives it. It is for a C programmer who is new to MTL.
 It assumes that you know what a packet, a NIC and a ring buffer are. Everything else is introduced where it is first needed, and each chapter uses only what the chapters before it gave.
 
-Part 1 says what a session must do and where its code runs. Part 2 follows the sending side, Part 3 the receiving side. Part 4 covers the life of a session, where its code is, and how to make typical changes.
+Part 1 says what a session must do and where its code runs. Part 2 follows the sending side, Part 3 the receiving side. Part 4 covers the life of a session, where its code is, how to make typical changes, and one optional feature from end to end.
 
 Every number is for 1080p59.94, 4:2:2 10-bit, with the default block packing, unless a format is named. The [RL pacing guide](../performance/rl_pacing.md) explains in depth how the NIC's rate limiter times the packets; this lesson only shows where that fits.
 The reference tables for the code are in the knowledge base, [Session Hot Path Shape](../../.github/copilot-docs/mtl-knowledge-base.md#session-hot-path-shape).
@@ -136,7 +136,7 @@ The steps of a run function run at different rates. **Frame begin** and **frame 
 
 ### 7. One TX visit
 
-A builder visit is `tv_session_visit()`. It first deals with a link change, if one happened (chapter 12), and runs the optional features of a visit (`tv_visit_features()`): RTCP retransmits, which resend the packets a receiver reports lost, and the vsync event, a callback at each frame start of the PTP grid. Then it calls `s->build_burst`.
+A builder visit is `tv_session_visit()`. It first deals with a link change, if one happened (chapter 12), and runs the optional features of a visit (`tv_visit_features()`): the resending of packets that a receiver reports lost (RTCP, chapter 15), and the vsync event, a callback at each frame start of the PTP grid. Then it calls `s->build_burst`.
 For an st20 session that is `tv_build_st20_burst()`, which through the level `tv_st20_run()` runs `tv_session_run()` with the table `tv_st20_ops`.
 
 Any step can end the visit. It then records why in `s->stat_build_ret_code`: an `STI_*` code from `lib/src/st2110/st_err.h`, which the statistics show. The next visit starts again from the top.
@@ -193,6 +193,7 @@ The CPU just has to keep the NIC queue from running empty: easy in the middle of
 The [RL pacing guide](../performance/rl_pacing.md) explains all of it, from [chapter 3](../performance/rl_pacing.md#3-why-the-first-packet-of-a-frame-is-the-hard-one) on.
 
 When a frame's packet 0 goes out, the transmitter calls back into the builder's code, `tv_frame_tx_start()`, which sends the frame's user meta packet if it has one.
+An IPMX session also sends a report right before packet 0 (chapter 15).
 
 ## Part 3: Receiving
 
@@ -222,7 +223,7 @@ The jobs, in order:
 - `place` copies the payload into the frame buffer (`rv_frame_memcpy()`).
 - `account` adds the payload's bytes, and says whether the frame is full; if it is, `frame_end` delivers it.
 
-After the bursts the visit starts the DMA copies it queued, if the session copies by DMA ([RX DMA offload](../design.md#441-rx-dma-offload)), and runs the optional features of a visit (`rv_visit_features()`): the vsync event, and the RTCP requests that ask the sender to resend lost packets.
+After the bursts the visit starts the DMA copies it queued, if the session copies by DMA ([RX DMA offload](../design.md#441-rx-dma-offload)), and runs the optional features of a visit (`rv_visit_features()`): the vsync event, and the RTCP requests that ask the sender to resend lost packets. An IPMX session then reads the sender's reports (chapter 15).
 
 ### 10. Slots: a frame put back together
 
@@ -332,6 +333,7 @@ The split keeps three rules:
 | an RX frame delivered | `rv_st20_frame_end()`, `rv_st20_frame_deliver()` |
 | the variant choice | `tv_select_build_burst()`, `rv_select_handle_burst()`, `st_video_trs_select_pacing_burst()` |
 | attach, detach and events | `tv_attach()`, `tv_detach()` in `st_tx_video_session.c`; `tv_init_pacing()`, `tv_pacing_train()`, `tv_select_pacing_bursts()` in `st_tx_video_pacing.c`; `rv_attach()`, `rv_detach()` in `st_rx_video_session.c` |
+| IPMX (chapter 15) | `lib/src/ipmx/`; the names of the calls to it hold `ipmx_` |
 | statistics | `tv_stat_collect()`, `tv_stat_log()` in `st_tx_video_stats.c`; `rv_stat()` in `st_rx_video_stats.c` |
 | the public functions | `st20_tx_*()` and `st22_tx_*()` in `st_tx_video_api.c`; `st20_rx_*()` and `st22_rx_*()` in `st_rx_video_api.c` |
 | the session structs, the stop codes | `st_header.h`; `enum sti_ret_code` in `st_err.h` |
@@ -356,7 +358,7 @@ Never put a per-frame check into a packet job, where it would run 4115 times a f
 
 **Add a per-packet step.** Make it a job: a member of the table, NULL for the kinds that do not need it, tested in the run function (`if (kind->x)`), where the compiler drops the test for a NULL member.
 If a feature turns it on, keep the feature's state behind a pointer that attach sets, NULL when the feature is off, and test that pointer. An RX feature that the packet loop must test also adds a term to the plain predicate of `rv_select_handle_burst()`, so that its sessions leave `rv_handle_plain_st20_burst()`; `st20/rx_burst_select_test.cpp` fails until it does.
-See [How to add something](../../.github/copilot-docs/mtl-knowledge-base.md#how-to-add-something).
+See [How to add something](../../.github/copilot-docs/mtl-knowledge-base.md#how-to-add-something), and chapter 15 for a feature that does this.
 
 **Add a stat.**
 
@@ -368,5 +370,49 @@ See [How to add something](../../.github/copilot-docs/mtl-knowledge-base.md#how-
 **Add a format or a pacing way.** Write its jobs, a const table, a one-line level that passes the table to the run function, and a variant that calls the level. Add a case to the selector: `tv_select_build_burst()`, `rv_select_handle_burst()` or `st_video_trs_select_pacing_burst()`.
 Set up what its jobs need at attach, in the session file, and add its public functions in the API file. Copy the st20 pattern and make it simpler; do not invent a new shape. Audio and ancillary do not have this shape yet, and the knowledge base says what giving it to them would take ([Audio and ancillary today](../../.github/copilot-docs/mtl-knowledge-base.md#audio-and-ancillary-today)).
 
-Terms and the chapter that defines each: active time 3, bitmap 10, builder 5, bulk 5, burst 9, control plane 4, data path 4, data-path file 13, DPDK 4, dummy 5, epoch 3, format 6, frame 1, frame begin and frame end 6, frame buffer 1, header template 2, inflight 5, job 6, kind 6, level 6, manager 4, mbuf 4, mempool 4, ops 1,
-ops table 6, packet 0 2, packet index 2, pacing 3, pacing way 6 and 8, pipeline API 1, primary and redundant port 11, PTP 3, quota 12, RL pacing 8, RTP 2, run function 6, RX session 1, scheduler 4, selector 6, slot 10, target 3, tasklet 4, transmitter 5, TRoffset 3, Trs 3, TSC 3, TX session 1, variant 6, video session 1, visit 4.
+### 15. An optional feature from end to end: IPMX
+
+**IPMX** is a set of rules on top of ST 2110, made for professional AV (VSF TR-10). An application turns it on with `ST20_TX_FLAG_IPMX` and `ST20_RX_FLAG_IPMX`. This chapter shows where such a feature meets the session, and what it costs a session that does not use it.
+What IPMX offers an application is in the [IPMX guide](../IPMX/IPMX.md).
+
+For the session code IPMX is mainly one thing: a **Sender Report**. **RTCP** is the control protocol that goes with RTP (RFC 3550), and a Sender Report is one of its packets. It says which RTP timestamp belongs to which PTP time, how many packets were sent, and what the video format is.
+The sender sends one before each frame, on each port, to the UDP port after the video's. A frame that finds no free mbuf for its report goes without one.
+
+![The transmitter takes packet 0 out of the ring, builds the report and sends it right before packet 0, on RL behind the pads; the receiver reads the reports from a queue of their own](../png/video_session/ipmx.svg)
+
+**The layers.** Each layer knows only the ones below it. To follow the flow, read the session and the names it calls. Go one layer down only for the part you need.
+
+![Four layers: the session says when, ipmx_sr keeps the life of a report, ipmx_desc says what the stream says about itself, and the lowest files know only octets and text](../png/video_session/ipmx_layers.svg)
+
+- `ipmx_sr_tx_frame_start()` reads as its own summary: drop a report still waiting, refresh the description if this is the first port to start the frame, build the new report.
+- The lowest files take plain values and return octets or text. So their tests need no session, and another kind of media can use them.
+- The receiving side has no description to keep: `ipmx_sr_rx.c` calls `ipmx_rtcp_parse()` itself.
+
+**Sending the report.** The report must leave between two frames and say how many packets have left by then. The builder works up to 2 ms ahead, so it does not know. The transmitter does:
+
+1. When it takes a frame's packet 0 out of the ring, `ipmx_sr_tx_frame_start()` builds the report and leaves it in `s->ipmx_sr_pending[port]`. A report still there belongs to a frame whose packet 0 never left, because the link went down or the queue failed: it is freed and counted as dropped.
+2. Each xmit of video packets first asks `ipmx_sr_tx_pending_get()` for a report that goes before them. It gets one only when a report waits and the first packet is packet 0 of that frame. Only now are the counts written, from the port's statistics. With TSN the report also takes packet 0's launch time.
+3. `ipmx_sr_tx_pending_done()` is told whether the NIC took the report. If it did, the pointer is cleared. If not, the report stays, and packet 0 waits behind it for the next visit.
+
+On an RL port the NIC times the report as it times the pads. So the pads end earlier by the time the report takes (`ipmx_sr_tx_rl_lead_ns()`), and packet 0 keeps its target. Without planned pads packet 0 can leave late by that time.
+
+**Reading the reports.** Attach gives each RX port a second receive queue, for the UDP port after the video's (`ipmx_sr_rx_queue_get()`). `rv_ipmx_sr_poll()` reads it at the end of each visit. A report that is malformed, or that names another stream than the video, is only counted. The last good one of each port is kept for the application, `ipmx_st20_rx_get_sr_info()`.
+A session with `ST20_RX_FLAG_DATA_PATH_ONLY`, whose application steers the packets itself, reads no reports.
+The video never waits for a report, and a stream without reports is received as usual.
+
+**The other places.** Create, and a change of the destination or the source, refuse what IPMX does not allow (`ipmx_validate.c`). Attach marks the video packets for IPMX in their IP header. For st22, the compressed format JPEG XS, it also describes the stream (`ipmx_jxs_boxes_fill()`), and the frame begin checks each frame's header (`tv_st22_frame_check_ipmx()`).
+The timing parser, if it is on, also judges the packets by the IPMX limits (`ipmx_vrx.c`). The statistics log the reports.
+
+**What a session without IPMX pays.** The more often a place runs, the cheaper its test must be:
+
+| Runs | Test |
+|---|---|
+| at create, once a frame, once a statistics period | any test, such as `ops.flags & ST20_TX_FLAG_IPMX` |
+| every visit, burst or packet | one pointer that is NULL without IPMX: `s->ipmx_sr_pending[port]`, `s->ipmx_sr`, and `tp->ipmx_vrx` in the timing parser |
+
+**What to copy, and what not.** An optional feature of a video session can follow the same steps: its code in files of its own, its state behind a pointer that attach sets and uninit frees, and one call at each place where it acts.
+Sending a packet of its own is the expensive part. IPMX has to do it in all three xmits that can carry packet 0: `video_trs_xmit_up()`, `video_trs_rl_xmit()` and `video_trs_rl_xmit_tail()`.
+A new kind of media is not an optional feature: it is a session of its own. Audio and ancillary send one packet at a time and in order, so a report there needs no waiting pointer. What they can share with video is the lowest layer, `ipmx_rtcp.c` above all, not the way the report is sent.
+
+Terms and the chapter that defines each: active time 3, bitmap 10, builder 5, bulk 5, burst 9, control plane 4, data path 4, data-path file 13, DPDK 4, dummy 5, epoch 3, format 6, frame 1, frame begin and frame end 6, frame buffer 1, header template 2, inflight 5, IPMX 15, job 6, kind 6, level 6, manager 4, mbuf 4, mempool 4, ops 1,
+ops table 6, packet 0 2, packet index 2, pacing 3, pacing way 6 and 8, pipeline API 1, primary and redundant port 11, PTP 3, quota 12, RL pacing 8, RTCP 15, RTP 2, run function 6, RX session 1, scheduler 4, selector 6, Sender Report 15, slot 10, target 3, tasklet 4, transmitter 5, TRoffset 3, Trs 3, TSC 3, TX session 1, variant 6, video session 1, visit 4.

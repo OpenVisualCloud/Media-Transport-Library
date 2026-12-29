@@ -29,7 +29,7 @@ struct ut_srrx_flow {
 };
 
 int ut_srrx_init(void);
-/* ipmx_sr_rx_parse() with the session's video Media Info Block type (0x0001 st20,
+/* ipmx_rtcp_parse() with the session's video Media Info Block type (0x0001 st20,
  * 0x0003 st22) and the poll burst size of lib/src/ipmx/ipmx_sr_rx.c */
 int ut_srrx_parse(const uint8_t* rtcp, size_t len, uint16_t video_mib,
                   struct ipmx_rx_sr_info* sr);
@@ -79,14 +79,14 @@ unsigned int ut_srrx_mbufs_in_use(const ut_srrx_ctx* ctx);
 int ut_srrx_get(ut_srrx_ctx* ctx, int s_port, struct ipmx_rx_sr_info* info);
 /* the public getters, of a handle of the right or a wrong type */
 int ut_srrx_api_get(ut_srrx_ctx* ctx, int s_port, struct ipmx_rx_sr_info* info,
-                    bool valid_handle);
+                    size_t size, bool valid_handle);
 int ut_srrx_api_get_pipeline(ut_srrx_ctx* ctx, int s_port, struct ipmx_rx_sr_info* info,
-                             bool valid_handle);
+                             size_t size, bool valid_handle);
 /* the public st22 / st22p getters, of a handle of the right or a wrong type */
 int ut_srrx_api_get_st22(ut_srrx_ctx* ctx, int s_port, struct ipmx_rx_sr_info* info,
-                         bool valid_handle);
+                         size_t size, bool valid_handle);
 int ut_srrx_api_get_st22p(ut_srrx_ctx* ctx, int s_port, struct ipmx_rx_sr_info* info,
-                          bool valid_handle);
+                          size_t size, bool valid_handle);
 
 #ifdef __cplusplus
 }

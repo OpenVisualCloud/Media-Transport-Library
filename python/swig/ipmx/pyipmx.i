@@ -25,4 +25,14 @@
   free($1);
 }
 
+// get_info(handle, info) and the like: Python passes the struct, the wrapper adds its size.
+%typemap(in) (struct ipmx_tx_info* info, size_t size) (void* p = NULL),
+             (struct ipmx_rx_sr_info* info, size_t size) (void* p = NULL),
+             (struct ipmx_rx_tp_stat* stat, size_t size) (void* p = NULL) {
+  int res = SWIG_ConvertPtr($input, &p, $1_descriptor, 0);
+  if (!SWIG_IsOK(res)) SWIG_exception_fail(SWIG_ArgError(res), "in $symname, not a $1_type");
+  $1 = p;
+  $2 = sizeof(*$1);
+}
+
 %include <mtl/ipmx/ipmx_api.h>

@@ -98,7 +98,8 @@ static int32_t ipmx_tp_expect_cmax;
 static void ipmx_st20p_check_tp(st20p_rx_handle handle) {
   struct ipmx_rx_tp_stat stat;
 
-  ASSERT_EQ(ipmx_st20p_rx_get_tp_stat(handle, MTL_SESSION_PORT_P, &stat), 0);
+  ASSERT_EQ(ipmx_st20p_rx_get_tp_stat(handle, MTL_SESSION_PORT_P, &stat, sizeof(stat)),
+            0);
   uint32_t measured = stat.frames_compliant + stat.frames_failed;
   info(
       "%s, compliant %u failed %u unmeasured %u cinst max %d cmax %d vrx min %d max %d "
@@ -283,16 +284,17 @@ static void ipmx_st20p_check_rx_after_update(st20p_rx_handle handle) {
 
 /* API plumbing only, rgb8_digest_1080p60_sr_block_version reads the version back on RX */
 static void ipmx_st20p_set_block_version(st20p_tx_handle handle) {
-  struct ipmx_video_info info;
+  struct ipmx_tx_info info;
 
   ASSERT_EQ(ipmx_st20p_tx_set_block_version(handle, IPMX_TEST_BLOCK_VERSION), 0);
-  ASSERT_EQ(ipmx_st20p_tx_get_info(handle, &info), 0);
-  EXPECT_EQ(info.version, IPMX_TEST_BLOCK_VERSION);
-  EXPECT_STREQ(info.sampling, "RGB");
-  EXPECT_EQ(info.depth, 8);
-  EXPECT_EQ(info.width, 1920);
-  EXPECT_EQ(info.height, 1080);
-  EXPECT_EQ(ipmx_st20p_tx_get_info(handle, nullptr), -EINVAL);
+  ASSERT_EQ(ipmx_st20p_tx_get_info(handle, &info, sizeof(info)), 0);
+  EXPECT_EQ(info.stream.version, IPMX_TEST_BLOCK_VERSION);
+  EXPECT_STREQ(info.video.sampling, "RGB");
+  EXPECT_EQ(info.video.depth, 8);
+  EXPECT_EQ(info.video.width, 1920);
+  EXPECT_EQ(info.video.height, 1080);
+  EXPECT_EQ(ipmx_st20p_tx_get_info(handle, nullptr, sizeof(struct ipmx_tx_info)),
+            -EINVAL);
 }
 
 TEST(Ipmx_st20p, rgb8_digest_1080p60_block_version) {
@@ -304,10 +306,10 @@ TEST(Ipmx_st20p, rgb8_digest_1080p60_block_version) {
 }
 
 static void ipmx_st20p_no_block_version(st20p_tx_handle handle) {
-  struct ipmx_video_info info;
+  struct ipmx_tx_info info;
 
-  EXPECT_EQ(ipmx_st20p_tx_set_block_version(handle, IPMX_TEST_BLOCK_VERSION), -EIO);
-  EXPECT_EQ(ipmx_st20p_tx_get_info(handle, &info), -EIO);
+  EXPECT_EQ(ipmx_st20p_tx_set_block_version(handle, IPMX_TEST_BLOCK_VERSION), -ENOTSUP);
+  EXPECT_EQ(ipmx_st20p_tx_get_info(handle, &info, sizeof(info)), -ENOTSUP);
 }
 
 TEST(Ipmx_st20p, noipmx_rgb8_digest_1080p60_block_version) {
@@ -330,11 +332,11 @@ static void ipmx_st20p_set_ts_refclk(st20p_tx_handle handle) {
 
 static void ipmx_st20p_expect_ts_refclk(st20p_tx_handle handle, const char* ts_refclk,
                                         uint8_t version) {
-  struct ipmx_video_info info;
+  struct ipmx_tx_info info;
 
-  ASSERT_EQ(ipmx_st20p_tx_get_info(handle, &info), 0);
-  EXPECT_STREQ(info.ts_refclk, ts_refclk);
-  EXPECT_EQ(info.version, version);
+  ASSERT_EQ(ipmx_st20p_tx_get_info(handle, &info, sizeof(info)), 0);
+  EXPECT_STREQ(info.stream.ts_refclk, ts_refclk);
+  EXPECT_EQ(info.stream.version, version);
 }
 
 /* the first SR took the string set before the first frame without a bump; a new one
@@ -363,12 +365,13 @@ TEST(Ipmx_st20p, rgb8_digest_1080p59_94_ts_refclk) {
 
 /* ---- the RX side of the Sender Report, ipmx_st20p_rx_get_sr_info() ---- */
 
-static struct ipmx_video_info ipmx_sr_tx_info;
+static struct ipmx_tx_info ipmx_sr_tx_info;
 static bool ipmx_sr_tx_info_valid;
 static uint8_t ipmx_sr_expect_version_changes;
 
 static void ipmx_st20p_sr_save_tx_info(st20p_tx_handle handle) {
-  ipmx_sr_tx_info_valid = ipmx_st20p_tx_get_info(handle, &ipmx_sr_tx_info) == 0;
+  ipmx_sr_tx_info_valid =
+      ipmx_st20p_tx_get_info(handle, &ipmx_sr_tx_info, sizeof(ipmx_sr_tx_info)) == 0;
   EXPECT_TRUE(ipmx_sr_tx_info_valid);
 }
 
@@ -379,14 +382,14 @@ static void ipmx_st20p_sr_check_port(st20p_rx_handle handle, enum mtl_session_po
   struct ipmx_rx_sr_info sr;
   struct st20_rx_user_stats stats;
 
-  ASSERT_EQ(ipmx_st20p_rx_get_sr_info(handle, port, &sr), 0) << port;
+  ASSERT_EQ(ipmx_st20p_rx_get_sr_info(handle, port, &sr, sizeof(sr)), 0) << port;
   ASSERT_EQ(st20p_rx_get_session_stats(handle, &stats), 0);
   info("%s(%d), received %" PRIu64 " malformed %" PRIu64 " no info %" PRIu64
        " ssrc mismatch %" PRIu64 " version changes %" PRIu64 " frames %" PRIu64
        ", ssrc %u rtp %u ptp %u.%09u cname %s version %u\n",
        __func__, port, sr.received, sr.malformed, sr.no_info_block, sr.ssrc_mismatch,
        sr.version_changes, stats.common.stat_frames_received, sr.ssrc, sr.rtp_timestamp,
-       sr.ptp_sec, sr.ptp_ns, sr.cname, sr.info.version);
+       sr.ptp_sec, sr.ptp_ns, sr.cname, sr.stream.version);
   EXPECT_GT(sr.received * frames_per_sr_max, stats.common.stat_frames_received);
   EXPECT_EQ(sr.malformed, 0u);
   EXPECT_EQ(sr.info_malformed, 0u);
@@ -404,24 +407,27 @@ static void ipmx_st20p_sr_check_port(st20p_rx_handle handle, enum mtl_session_po
   ASSERT_TRUE(sr.has_info);
   ASSERT_TRUE(sr.has_video_mib);
   ASSERT_TRUE(ipmx_sr_tx_info_valid);
-  const struct ipmx_video_info* tx = &ipmx_sr_tx_info;
-  EXPECT_EQ(sr.info.version, tx->version);
-  EXPECT_EQ(0, memcmp(sr.info.ts_refclk, tx->ts_refclk, sizeof(tx->ts_refclk)));
-  EXPECT_EQ(0, memcmp(sr.info.mediaclk, tx->mediaclk, sizeof(tx->mediaclk)));
-  EXPECT_EQ(0, memcmp(sr.info.sampling, tx->sampling, sizeof(tx->sampling)));
-  EXPECT_EQ(sr.info.depth, tx->depth);
-  EXPECT_EQ(sr.info.gpm, tx->gpm);
-  EXPECT_EQ(sr.info.interlaced, tx->interlaced);
-  EXPECT_EQ(0, memcmp(sr.info.range, tx->range, sizeof(tx->range)));
-  EXPECT_EQ(0, memcmp(sr.info.colorimetry, tx->colorimetry, sizeof(tx->colorimetry)));
-  EXPECT_EQ(0, memcmp(sr.info.tcs, tx->tcs, sizeof(tx->tcs)));
-  EXPECT_EQ(sr.info.width, tx->width);
-  EXPECT_EQ(sr.info.height, tx->height);
-  EXPECT_EQ(sr.info.rate_num, tx->rate_num);
-  EXPECT_EQ(sr.info.rate_den, tx->rate_den);
-  EXPECT_EQ(sr.info.pixclk, tx->pixclk);
-  EXPECT_EQ(sr.info.htotal, tx->htotal);
-  EXPECT_EQ(sr.info.vtotal, tx->vtotal);
+  const struct ipmx_tx_info* tx = &ipmx_sr_tx_info;
+  EXPECT_EQ(sr.stream.version, tx->stream.version);
+  EXPECT_EQ(
+      0, memcmp(sr.stream.ts_refclk, tx->stream.ts_refclk, sizeof(tx->stream.ts_refclk)));
+  EXPECT_EQ(0,
+            memcmp(sr.stream.mediaclk, tx->stream.mediaclk, sizeof(tx->stream.mediaclk)));
+  EXPECT_EQ(0, memcmp(sr.video.sampling, tx->video.sampling, sizeof(tx->video.sampling)));
+  EXPECT_EQ(sr.video.depth, tx->video.depth);
+  EXPECT_EQ(sr.video.gpm, tx->video.gpm);
+  EXPECT_EQ(sr.video.interlaced, tx->video.interlaced);
+  EXPECT_EQ(0, memcmp(sr.video.range, tx->video.range, sizeof(tx->video.range)));
+  EXPECT_EQ(0, memcmp(sr.video.colorimetry, tx->video.colorimetry,
+                      sizeof(tx->video.colorimetry)));
+  EXPECT_EQ(0, memcmp(sr.video.tcs, tx->video.tcs, sizeof(tx->video.tcs)));
+  EXPECT_EQ(sr.video.width, tx->video.width);
+  EXPECT_EQ(sr.video.height, tx->video.height);
+  EXPECT_EQ(sr.video.rate_num, tx->video.rate_num);
+  EXPECT_EQ(sr.video.rate_den, tx->video.rate_den);
+  EXPECT_EQ(sr.video.pixclk, tx->video.pixclk);
+  EXPECT_EQ(sr.video.htotal, tx->video.htotal);
+  EXPECT_EQ(sr.video.vtotal, tx->video.vtotal);
 }
 
 static void ipmx_st20p_sr_check(st20p_rx_handle handle) {
@@ -490,7 +496,8 @@ static void ipmx_st20p_sr_none(st20p_rx_handle handle) {
 
   memset(&sr, 0xee, sizeof(sr));
 
-  EXPECT_EQ(ipmx_st20p_rx_get_sr_info(handle, MTL_SESSION_PORT_P, &sr), -EBUSY);
+  EXPECT_EQ(ipmx_st20p_rx_get_sr_info(handle, MTL_SESSION_PORT_P, &sr, sizeof(sr)),
+            -EBUSY);
   EXPECT_EQ(sr.received, 0u);
   EXPECT_EQ(sr.malformed, 0u);
 }
@@ -561,10 +568,10 @@ static void ipmx_st20p_sdp_check(st20p_rx_handle handle) {
   struct ipmx_rx_sr_info sr;
 
   ipmx_st20p_sr_check(handle);
-  ASSERT_EQ(ipmx_st20p_rx_get_sr_info(handle, MTL_SESSION_PORT_P, &sr), 0);
+  ASSERT_EQ(ipmx_st20p_rx_get_sr_info(handle, MTL_SESSION_PORT_P, &sr, sizeof(sr)), 0);
   ASSERT_TRUE(sr.has_video_mib);
   ASSERT_FALSE(ipmx_sdp_tx.empty());
-  const struct ipmx_video_info* in = &sr.info;
+  const struct ipmx_video_info* in = &sr.video;
   auto fmtp = ipmx_sdp_fmtp();
   std::string rate = in->rate_den == 1 ? std::to_string(in->rate_num)
                                        : std::to_string(in->rate_num) + "/" +
@@ -584,9 +591,9 @@ static void ipmx_st20p_sdp_check(st20p_rx_handle handle) {
   EXPECT_EQ(fmtp["htotal"], std::to_string(in->htotal));
   EXPECT_EQ(fmtp.count("IPMX"), 1u);
   EXPECT_EQ(ipmx_sdp_value("a=ts-refclk:"),
-            ipmx_sdp_str(in->ts_refclk, sizeof(in->ts_refclk)));
+            ipmx_sdp_str(sr.stream.ts_refclk, sizeof(sr.stream.ts_refclk)));
   EXPECT_EQ(ipmx_sdp_value("a=mediaclk:"),
-            ipmx_sdp_str(in->mediaclk, sizeof(in->mediaclk)));
+            ipmx_sdp_str(sr.stream.mediaclk, sizeof(sr.stream.mediaclk)));
 }
 
 /* the TX SDP says what the RX read in the Sender Reports of the stream */
@@ -647,11 +654,11 @@ static void ipmx_sdp_expect_change(const std::string& before, const std::string&
 
 /* wait for the next Sender Report to carry ts_refclk, at most 1 s */
 static void ipmx_st20p_wait_ts_refclk(st20p_tx_handle handle, const char* ts_refclk) {
-  struct ipmx_video_info info;
+  struct ipmx_tx_info info;
 
   for (int i = 0; i < 100; i++) {
-    ASSERT_EQ(ipmx_st20p_tx_get_info(handle, &info), 0);
-    if (!strcmp(info.ts_refclk, ts_refclk)) return;
+    ASSERT_EQ(ipmx_st20p_tx_get_info(handle, &info, sizeof(info)), 0);
+    if (!strcmp(info.stream.ts_refclk, ts_refclk)) return;
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
   ADD_FAILURE() << "ts-refclk " << ts_refclk << " not on the wire";

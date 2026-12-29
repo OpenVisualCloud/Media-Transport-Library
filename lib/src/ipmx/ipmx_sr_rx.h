@@ -41,17 +41,6 @@ struct ipmx_sr_rx {
   struct ipmx_sr_rx_port port[MTL_SESSION_PORT_MAX];
 };
 
-/**
- * Parse one compound RTCP packet of len bytes, never reading past it. On 0 sr holds the
- * first Sender Report, its Info Block and CNAME, unknown_mib the Media Info Blocks of
- * unknown type in it and info_malformed 1 for an Info Block defect; the other counters
- * are 0. video_mib is the session's video Media Info Block type; with
- * IPMX_MEDIA_INFO_CBR_VIDEO the JPEG XS one is decoded too, else it is unknown.
- * -ENOENT: no Sender Report, -EINVAL: malformed.
- */
-int ipmx_sr_rx_parse(const uint8_t* rtcp, size_t len, uint16_t video_mib,
-                     struct ipmx_rx_sr_info* sr);
-
 struct st_rx_video_session_impl;
 /** Create s->ipmx_sr with ST20_RX_FLAG_IPMX, unless DATA_PATH_ONLY. */
 int ipmx_sr_rx_init(struct mtl_main_impl* impl, struct st_rx_video_session_impl* s);
@@ -66,7 +55,7 @@ int ipmx_sr_rx_queue_get(struct st_rx_video_session_impl* s, enum mtl_session_po
 void ipmx_sr_rx_queue_put(struct st_rx_video_session_impl* s);
 /** Read the s_port Sender Reports, tasklet safe; returns the packets read. */
 int ipmx_sr_rx_poll(struct st_rx_video_session_impl* s, enum mtl_session_port s_port);
-/** -EIO without ST20_RX_FLAG_IPMX, see ipmx_st20_rx_get_sr_info() for the others. */
+/** See ipmx_st20_rx_get_sr_info(). */
 int ipmx_sr_rx_get_info(struct st_rx_video_session_impl* s, enum mtl_session_port port,
                         struct ipmx_rx_sr_info* info);
 /** Log the counters of each port, under the session lock. */

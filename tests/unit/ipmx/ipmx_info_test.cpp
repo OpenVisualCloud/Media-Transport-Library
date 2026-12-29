@@ -27,25 +27,26 @@ namespace {
 constexpr uint8_t kSip[4] = {192, 168, 1, 10};
 
 TEST(IpmxInfoBlockTest, Tr10_2ExampleGolden) {
-  struct ipmx_video_info info = {};
-  info.version = 1;
-  (void)snprintf(info.ts_refclk, sizeof(info.ts_refclk), "localmac=00-20-FC-32-2F-40");
-  (void)snprintf(info.mediaclk, sizeof(info.mediaclk), "sender");
-  (void)snprintf(info.sampling, sizeof(info.sampling), "YCbCr-4:2:2");
-  info.depth = 10;
-  info.gpm = true;
-  info.par_w = 1;
-  info.par_h = 1;
-  (void)snprintf(info.range, sizeof(info.range), "NARROW");
-  (void)snprintf(info.colorimetry, sizeof(info.colorimetry), "BT709");
-  (void)snprintf(info.tcs, sizeof(info.tcs), "SDR");
-  info.width = 1920;
-  info.height = 1080;
-  info.rate_num = 60000;
-  info.rate_den = 1001;
-  info.pixclk = 148550104;
-  info.htotal = 2200;
-  info.vtotal = 1125;
+  struct ipmx_tx_info info = {};
+  info.stream.version = 1;
+  (void)snprintf(info.stream.ts_refclk, sizeof(info.stream.ts_refclk),
+                 "localmac=00-20-FC-32-2F-40");
+  (void)snprintf(info.stream.mediaclk, sizeof(info.stream.mediaclk), "sender");
+  (void)snprintf(info.video.sampling, sizeof(info.video.sampling), "YCbCr-4:2:2");
+  info.video.depth = 10;
+  info.video.gpm = true;
+  info.video.par_w = 1;
+  info.video.par_h = 1;
+  (void)snprintf(info.video.range, sizeof(info.video.range), "NARROW");
+  (void)snprintf(info.video.colorimetry, sizeof(info.video.colorimetry), "BT709");
+  (void)snprintf(info.video.tcs, sizeof(info.video.tcs), "SDR");
+  info.video.width = 1920;
+  info.video.height = 1080;
+  info.video.rate_num = 60000;
+  info.video.rate_den = 1001;
+  info.video.pixclk = 148550104;
+  info.video.htotal = 2200;
+  info.video.vtotal = 1125;
 
   uint8_t block[IPMX_INFO_BLOCK_LEN + 4];
   memset(block, 0xee, sizeof(block));
@@ -56,12 +57,12 @@ TEST(IpmxInfoBlockTest, Tr10_2ExampleGolden) {
 }
 
 TEST(IpmxInfoBlockTest, FlagBitsAndDepthMasks) {
-  struct ipmx_video_info info = {};
-  info.floating = true;
-  info.depth = 0x7f;
-  info.gpm = true;
-  info.interlaced = true;
-  info.segmented = true;
+  struct ipmx_tx_info info = {};
+  info.video.floating = true;
+  info.video.depth = 0x7f;
+  info.video.gpm = true;
+  info.video.interlaced = true;
+  info.video.segmented = true;
 
   uint8_t block[IPMX_INFO_BLOCK_LEN];
   ASSERT_EQ(ipmx_info_block_build(&info, block), IPMX_INFO_BLOCK_LEN);
@@ -80,8 +81,8 @@ class IpmxInfoSessionTest : public ::testing::Test {
   void TearDown() override {
     ut_sr_destroy(ctx_);
   }
-  struct ipmx_video_info Info() {
-    struct ipmx_video_info info;
+  struct ipmx_tx_info Info() {
+    struct ipmx_tx_info info;
     memset(&info, 0xee, sizeof(info));
     EXPECT_EQ(ut_sr_video_info(ctx_, &info), 0);
     return info;
@@ -90,56 +91,56 @@ class IpmxInfoSessionTest : public ::testing::Test {
 };
 
 TEST_F(IpmxInfoSessionTest, FixedFieldsOfTheMvp) {
-  struct ipmx_video_info info = Info();
-  EXPECT_EQ(info.version, 0);
-  EXPECT_STREQ(info.mediaclk, "direct=0");
-  EXPECT_STREQ(info.range, "NARROW");
-  EXPECT_STREQ(info.colorimetry, "BT709");
-  EXPECT_STREQ(info.tcs, "SDR");
-  EXPECT_EQ(info.par_w, 1);
-  EXPECT_EQ(info.par_h, 1);
-  EXPECT_FALSE(info.floating);
-  EXPECT_FALSE(info.interlaced);
-  EXPECT_FALSE(info.segmented);
+  struct ipmx_tx_info info = Info();
+  EXPECT_EQ(info.stream.version, 0);
+  EXPECT_STREQ(info.stream.mediaclk, "direct=0");
+  EXPECT_STREQ(info.video.range, "NARROW");
+  EXPECT_STREQ(info.video.colorimetry, "BT709");
+  EXPECT_STREQ(info.video.tcs, "SDR");
+  EXPECT_EQ(info.video.par_w, 1);
+  EXPECT_EQ(info.video.par_h, 1);
+  EXPECT_FALSE(info.video.floating);
+  EXPECT_FALSE(info.video.interlaced);
+  EXPECT_FALSE(info.video.segmented);
 }
 
 TEST_F(IpmxInfoSessionTest, StringsZeroPaddedToTheirField) {
-  struct ipmx_video_info info = Info();
-  for (size_t i = strlen(info.mediaclk); i < sizeof(info.mediaclk); i++)
-    EXPECT_EQ(info.mediaclk[i], 0) << "mediaclk " << i;
-  for (size_t i = strlen(info.ts_refclk); i < sizeof(info.ts_refclk); i++)
-    EXPECT_EQ(info.ts_refclk[i], 0) << "ts-refclk " << i;
-  for (size_t i = strlen(info.colorimetry); i < sizeof(info.colorimetry); i++)
-    EXPECT_EQ(info.colorimetry[i], 0) << "colorimetry " << i;
+  struct ipmx_tx_info info = Info();
+  for (size_t i = strlen(info.stream.mediaclk); i < sizeof(info.stream.mediaclk); i++)
+    EXPECT_EQ(info.stream.mediaclk[i], 0) << "mediaclk " << i;
+  for (size_t i = strlen(info.stream.ts_refclk); i < sizeof(info.stream.ts_refclk); i++)
+    EXPECT_EQ(info.stream.ts_refclk[i], 0) << "ts-refclk " << i;
+  for (size_t i = strlen(info.video.colorimetry); i < sizeof(info.video.colorimetry); i++)
+    EXPECT_EQ(info.video.colorimetry[i], 0) << "colorimetry " << i;
 }
 
 TEST_F(IpmxInfoSessionTest, TsRefclkIsLocalmacOfThePrimaryPort) {
-  EXPECT_STREQ(Info().ts_refclk, "localmac=02-00-00-00-00-01");
+  EXPECT_STREQ(Info().stream.ts_refclk, "localmac=02-00-00-00-00-01");
   const uint8_t mac[6] = {0x00, 0x20, 0xfc, 0x32, 0x2f, 0x40};
   ut_sr_set_mac(ctx_, mac);
-  EXPECT_STREQ(Info().ts_refclk, "localmac=00-20-FC-32-2F-40");
+  EXPECT_STREQ(Info().stream.ts_refclk, "localmac=00-20-FC-32-2F-40");
   const uint8_t hex[6] = {0xab, 0xcd, 0xef, 0x09, 0xa0, 0xff};
   ut_sr_set_mac(ctx_, hex);
-  EXPECT_STREQ(Info().ts_refclk, "localmac=AB-CD-EF-09-A0-FF");
+  EXPECT_STREQ(Info().stream.ts_refclk, "localmac=AB-CD-EF-09-A0-FF");
 }
 
 TEST_F(IpmxInfoSessionTest, PackingModeBitIsGeneralPacking) {
   ASSERT_EQ(ut_sr_set_video(ctx_, ST20_FMT_YUV_422_10BIT, 1920, 1080, ST20_PACKING_BPM,
                             ST_FPS_P59_94),
             0);
-  EXPECT_FALSE(Info().gpm);
+  EXPECT_FALSE(Info().video.gpm);
   ASSERT_EQ(ut_sr_set_video(ctx_, ST20_FMT_YUV_422_10BIT, 1920, 1080, ST20_PACKING_GPM,
                             ST_FPS_P59_94),
             0);
-  EXPECT_TRUE(Info().gpm);
+  EXPECT_TRUE(Info().video.gpm);
   ASSERT_EQ(ut_sr_set_video(ctx_, ST20_FMT_YUV_422_10BIT, 1920, 1080, ST20_PACKING_GPM_SL,
                             ST_FPS_P59_94),
             0);
-  EXPECT_TRUE(Info().gpm);
+  EXPECT_TRUE(Info().video.gpm);
 }
 
 TEST_F(IpmxInfoSessionTest, NonRfc4175FormatsRejected) {
-  struct ipmx_video_info info;
+  struct ipmx_tx_info info;
   for (enum st20_fmt fmt : {ST20_FMT_V210, ST20_FMT_YUV_422_PLANAR10LE}) {
     ut_sr_set_video(ctx_, fmt, 1920, 1080, ST20_PACKING_BPM, ST_FPS_P59_94);
     EXPECT_EQ(ut_sr_video_info(ctx_, &info), -ENOTSUP) << fmt;
@@ -150,7 +151,7 @@ TEST_F(IpmxInfoSessionTest, NonRfc4175FormatsRejected) {
 
 TEST_F(IpmxInfoSessionTest, BlockOfTheSessionMatchesItsInfo) {
   ut_sr_set_video(ctx_, ST20_FMT_RGB_10BIT, 3840, 2160, ST20_PACKING_GPM, ST_FPS_P60);
-  struct ipmx_video_info info = Info();
+  struct ipmx_tx_info info = Info();
   uint8_t block[IPMX_INFO_BLOCK_LEN];
   ASSERT_EQ(ipmx_info_block_build(&info, block), IPMX_INFO_BLOCK_LEN);
   const uint8_t mib[] = {
@@ -180,9 +181,9 @@ class IpmxInfoSamplingTest : public IpmxInfoSessionTest,
 TEST_P(IpmxInfoSamplingTest, SamplingAndDepthOfTheFormat) {
   const SamplingCase& c = GetParam();
   ASSERT_EQ(ut_sr_set_video(ctx_, c.fmt, 1920, 1080, ST20_PACKING_BPM, ST_FPS_P59_94), 0);
-  struct ipmx_video_info info = Info();
-  EXPECT_STREQ(info.sampling, c.sampling);
-  EXPECT_EQ(info.depth, c.depth);
+  struct ipmx_tx_info info = Info();
+  EXPECT_STREQ(info.video.sampling, c.sampling);
+  EXPECT_EQ(info.video.depth, c.depth);
 }
 
 /* ST 2110-20 section 7.4.1 sampling names */
@@ -224,69 +225,62 @@ class IpmxInfoD6Test : public IpmxInfoSessionTest,
 TEST_P(IpmxInfoD6Test, RasterRateAndPixelClock) {
   const D6Case& c = GetParam();
   ASSERT_EQ(ut_sr_set_video(ctx_, c.fmt, c.width, c.height, ST20_PACKING_BPM, c.fps), 0);
-  struct ipmx_video_info info = Info();
-  EXPECT_STREQ(info.sampling, c.sampling);
-  EXPECT_EQ(info.depth, c.depth);
-  EXPECT_EQ(info.width, c.width);
-  EXPECT_EQ(info.height, c.height);
-  EXPECT_EQ(info.rate_num, c.rate_num);
-  EXPECT_EQ(info.rate_den, c.rate_den);
-  EXPECT_EQ(info.pixclk, c.pixclk);
-  EXPECT_EQ(info.htotal, c.width);
-  EXPECT_EQ(info.vtotal, c.height);
+  struct ipmx_tx_info info = Info();
+  EXPECT_STREQ(info.video.sampling, c.sampling);
+  EXPECT_EQ(info.video.depth, c.depth);
+  EXPECT_EQ(info.video.width, c.width);
+  EXPECT_EQ(info.video.height, c.height);
+  EXPECT_EQ(info.video.rate_num, c.rate_num);
+  EXPECT_EQ(info.video.rate_den, c.rate_den);
+  EXPECT_EQ(info.video.pixclk, c.pixclk);
+  EXPECT_EQ(info.video.htotal, c.width);
+  EXPECT_EQ(info.video.vtotal, c.height);
 }
 
-#define UT_D6(fmt_name, fmt, sampling, depth) \
-  D6Case{fmt_name "_1080p50",                 \
-         fmt,                                 \
-         1920,                                \
-         1080,                                \
-         ST_FPS_P50,                          \
-         sampling,                            \
-         depth,                               \
-         50,                                  \
-         1,                                   \
-         103680000},                          \
-      D6Case{fmt_name "_1080p5994",           \
-             fmt,                             \
-             1920,                            \
-             1080,                            \
-             ST_FPS_P59_94,                   \
-             sampling,                        \
-             depth,                           \
-             60000,                           \
-             1001,                            \
-             124291708},                      \
-      D6Case{fmt_name "_1080p60",             \
-             fmt,                             \
-             1920,                            \
-             1080,                            \
-             ST_FPS_P60,                      \
-             sampling,                        \
-             depth,                           \
-             60,                              \
-             1,                               \
-             124416000},                      \
-      D6Case{fmt_name "_2160p5994",           \
-             fmt,                             \
-             3840,                            \
-             2160,                            \
-             ST_FPS_P59_94,                   \
-             sampling,                        \
-             depth,                           \
-             60000,                           \
-             1001,                            \
-             497166833},                      \
-      D6Case{fmt_name "_2160p60",             \
-             fmt,                             \
-             3840,                            \
-             2160,                            \
-             ST_FPS_P60,                      \
-             sampling,                        \
-             depth,                           \
-             60,                              \
-             1,                               \
-             497664000}
+#define UT_D6(fmt_name, fmt, sampling, depth)                                           \
+  D6Case{fmt_name "_1080p50",                                                           \
+         fmt,                                                                           \
+         1920,                                                                          \
+         1080,                                                                          \
+         ST_FPS_P50,                                                                    \
+         sampling,                                                                      \
+         depth,                                                                         \
+         50,                                                                            \
+         1,                                                                             \
+         103680000},                                                                    \
+      D6Case{fmt_name "_1080p5994",                                                     \
+             fmt,                                                                       \
+             1920,                                                                      \
+             1080,                                                                      \
+             ST_FPS_P59_94,                                                             \
+             sampling,                                                                  \
+             depth,                                                                     \
+             60000,                                                                     \
+             1001,                                                                      \
+             124291708},                                                                \
+      D6Case{fmt_name "_1080p60",                                                       \
+             fmt,                                                                       \
+             1920,                                                                      \
+             1080,                                                                      \
+             ST_FPS_P60,                                                                \
+             sampling,                                                                  \
+             depth,                                                                     \
+             60,                                                                        \
+             1,                                                                         \
+             124416000},                                                                \
+      D6Case{fmt_name "_2160p5994",                                                     \
+             fmt,                                                                       \
+             3840,                                                                      \
+             2160,                                                                      \
+             ST_FPS_P59_94,                                                             \
+             sampling,                                                                  \
+             depth,                                                                     \
+             60000,                                                                     \
+             1001,                                                                      \
+             497166833},                                                                \
+      D6Case {                                                                          \
+    fmt_name "_2160p60", fmt, 3840, 2160, ST_FPS_P60, sampling, depth, 60, 1, 497664000 \
+  }
 
 INSTANTIATE_TEST_SUITE_P(Rates, IpmxInfoD6Test,
                          ::testing::Values(UT_D6("Yuv422p10", ST20_FMT_YUV_422_10BIT,

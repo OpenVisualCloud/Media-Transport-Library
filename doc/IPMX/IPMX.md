@@ -795,7 +795,7 @@ static void* rx_frame_thread(void* arg) {
 /* Read the Sender Reports of one port; print the Info Block when it is new or changed. */
 static void check_sr(st22p_rx_handle rx, uint64_t* last_changes, bool* seen) {
   struct ipmx_rx_sr_info sr;
-  int ret = ipmx_st22p_rx_get_sr_info(rx, MTL_SESSION_PORT_P, &sr);
+  int ret = ipmx_st22p_rx_get_sr_info(rx, MTL_SESSION_PORT_P, &sr, sizeof(sr));
   if (ret == -EBUSY) {
     printf("no Sender Report yet\n");
     return;
@@ -813,14 +813,14 @@ static void check_sr(st22p_rx_handle rx, uint64_t* last_changes, bool* seen) {
 
   *seen = true;
   *last_changes = sr.version_changes;
-  const struct ipmx_video_info* in = &sr.info;
+  const struct ipmx_video_info* in = &sr.video;
   /* the strings are zero padded, not always NUL terminated: bound them */
-  printf("Info Block version %u: %ux%u %u/%u fps, %.*s %u-bit, %.*s\n", in->version,
+  printf("Info Block version %u: %ux%u %u/%u fps, %.*s %u-bit, %.*s\n", sr.stream.version,
          in->width, in->height, in->rate_num, in->rate_den,
          (int)strnlen(in->sampling, sizeof(in->sampling)), in->sampling, in->depth,
          (int)strnlen(in->colorimetry, sizeof(in->colorimetry)), in->colorimetry);
   printf("  ts-refclk %.*s, cname %s\n",
-         (int)strnlen(in->ts_refclk, sizeof(in->ts_refclk)), in->ts_refclk, sr.cname);
+         (int)strnlen(sr.stream.ts_refclk, sizeof(sr.stream.ts_refclk)), sr.stream.ts_refclk, sr.cname);
   if (sr.has_jxs_mib)
     printf("  JPEG XS Ppih 0x%04x Plev 0x%04x, %s packetization, %s order\n", sr.jxs.ppih,
            sr.jxs.plev, sr.jxs.packetmode ? "slice" : "codestream",
@@ -979,11 +979,11 @@ When a session is freed and created again with parameters that change the Info B
 resolution, rate), read the old block version and set the new one before the first frame:
 
 ```c
-struct ipmx_video_info info;
-int ret = ipmx_st20p_tx_get_info(old_tx, &info);
+struct ipmx_tx_info info;
+int ret = ipmx_st20p_tx_get_info(old_tx, &info, sizeof(info));
 st20p_tx_free(old_tx);
 st20p_tx_handle tx = st20p_tx_create(mtl, &new_ops);
-if (ret == 0) ipmx_st20p_tx_set_block_version(tx, (uint8_t)(info.version + 1));
+if (ret == 0) ipmx_st20p_tx_set_block_version(tx, (uint8_t)(info.stream.version + 1));
 ```
 
 ### 6.9 Python and Rust
@@ -1080,6 +1080,7 @@ rerun on 2026-11-16 and the JPEG XS RGB 10-bit points added on 2026-11-17:
 * VSF TR-10-1 (system timing and definitions), TR-10-2 (uncompressed video), TR-10-9
   (synchronization), TR-10-11 (constant bit rate compressed video), TR-10-15 Part 1 (JPEG XS),
   TR-08 (JPEG XS in ST 2110-22), TR-10 TP-1 (test plan).
+* [How a Video Session Works](../development/video_session.md), chapter 15: IPMX inside the library.
 * SMPTE ST 2110-10, -20, -21, -22; ST 2022-7; RFC 3550; RFC 9134; ISO/IEC 21122-2.
 * [build.md](../getting_started/build.md), [run.md](../getting_started/run.md), [configuration_guide.md](../getting_started/configuration_guide.md),
   [isolation.md](../performance/isolation.md), [plugin.md](../features/plugin.md), `include/ipmx/ipmx_api.h`.

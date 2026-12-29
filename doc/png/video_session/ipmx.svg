@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 524" width="960" height="524">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f1f1f"/></marker></defs>
+<rect width="960" height="524" fill="#ffffff"/>
+<text x="20" y="28" font-size="20" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">One Sender Report ahead of each frame</text>
+<text x="20" y="49" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">One session port. The report follows the packets of the frame before, and goes out right before packet 0.</text>
+<text x="20" y="86" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">Sending: the transmitter</text>
+<rect x="20" y="100" width="200" height="64" rx="6" fill="#dff0d8" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="120" y="124" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">takes packet 0</text>
+<text x="120" y="144" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">out of the ring</text>
+<line x1="220" y1="132" x2="266" y2="132" stroke="#1f1f1f" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="270" y="100" width="250" height="64" rx="6" fill="#fff1d6" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="395" y="124" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">ipmx_sr_tx_frame_start()</text>
+<text x="395" y="144" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">builds ipmx_sr_pending[port]</text>
+<line x1="520" y1="132" x2="566" y2="132" stroke="#1f1f1f" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="570" y="100" width="250" height="64" rx="6" fill="#fff1d6" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="695" y="124" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">ipmx_sr_tx_pending_get()</text>
+<text x="695" y="144" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">NULL unless this xmit starts the frame</text>
+<line x1="590" y1="164" x2="590" y2="244" stroke="#1f1f1f" stroke-width="1.5" marker-end="url(#arr)"/>
+<text x="20" y="232" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">On the wire</text>
+<text x="20" y="268" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">TSC, BE, PTP, TSN</text>
+<rect x="200" y="248" width="40" height="30" rx="0" fill="#dff0d8" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="220.0" y="268" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">n-2</text>
+<rect x="244" y="248" width="40" height="30" rx="0" fill="#dff0d8" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="264.0" y="268" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">n-1</text>
+<text x="330" y="268" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#8a8a8a" text-anchor="middle">pause</text>
+<rect x="570" y="248" width="40" height="30" rx="0" fill="#fff1d6" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="590.0" y="268" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">SR</text>
+<rect x="614" y="248" width="40" height="30" rx="0" fill="#dff0d8" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="634.0" y="268" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">0</text>
+<rect x="658" y="248" width="40" height="30" rx="0" fill="#dff0d8" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="678.0" y="268" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">1</text>
+<rect x="702" y="248" width="40" height="30" rx="0" fill="#dff0d8" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="722.0" y="268" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">2</text>
+<rect x="746" y="248" width="40" height="30" rx="0" fill="#dff0d8" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="766.0" y="268" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">3</text>
+<text x="20" y="314" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">RL</text>
+<rect x="200" y="294" width="40" height="30" rx="0" fill="#dff0d8" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="220.0" y="314" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">n-2</text>
+<rect x="244" y="294" width="40" height="30" rx="0" fill="#dff0d8" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="264.0" y="314" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">n-1</text>
+<text x="330" y="314" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#8a8a8a" text-anchor="middle">pause</text>
+<rect x="394" y="294" width="40" height="30" rx="0" fill="#f2f2f2" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="414.0" y="314" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">pad</text>
+<rect x="438" y="294" width="40" height="30" rx="0" fill="#f2f2f2" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="458.0" y="314" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">pad</text>
+<rect x="482" y="294" width="40" height="30" rx="0" fill="#f2f2f2" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="502.0" y="314" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">pad</text>
+<rect x="526" y="294" width="40" height="30" rx="0" fill="#f2f2f2" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="546.0" y="314" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">pad</text>
+<rect x="570" y="294" width="40" height="30" rx="0" fill="#fff1d6" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="590.0" y="314" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">SR</text>
+<rect x="614" y="294" width="40" height="30" rx="0" fill="#dff0d8" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="634.0" y="314" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">0</text>
+<rect x="658" y="294" width="40" height="30" rx="0" fill="#dff0d8" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="678.0" y="314" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">1</text>
+<rect x="702" y="294" width="40" height="30" rx="0" fill="#dff0d8" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="722.0" y="314" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">2</text>
+<rect x="746" y="294" width="40" height="30" rx="0" fill="#dff0d8" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="766.0" y="314" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">3</text>
+<text x="200" y="344" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">frame N-1</text>
+<text x="614" y="344" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">frame N, packet 0 at its target</text>
+<text x="20" y="390" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">Receiving: the RX visit</text>
+<rect x="20" y="404" width="250" height="44" rx="6" fill="#dff0d8" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="145" y="431" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">video queue: UDP port 20000</text>
+<line x1="270" y1="426" x2="326" y2="426" stroke="#1f1f1f" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="330" y="404" width="230" height="44" rx="6" fill="#dff0d8" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="445" y="431" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">rv_burst(), the packet jobs</text>
+<rect x="20" y="460" width="250" height="44" rx="6" fill="#fff1d6" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="145" y="487" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">report queue: UDP port 20001</text>
+<line x1="270" y1="482" x2="326" y2="482" stroke="#1f1f1f" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="330" y="460" width="230" height="44" rx="6" fill="#fff1d6" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="445" y="487" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">rv_ipmx_sr_poll()</text>
+<line x1="560" y1="482" x2="616" y2="482" stroke="#1f1f1f" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="620" y="460" width="310" height="44" rx="6" fill="#ffffff" stroke="#1f1f1f" stroke-width="1.2"/>
+<text x="775" y="487" font-size="12.5" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">kept per port: ipmx_st20_rx_get_sr_info()</text>
+</svg>

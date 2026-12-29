@@ -13,9 +13,9 @@
  * constant size compressed video 0x0003 (TR-10-11 section 12) and the JPEG XS 0x0008
  * after it (TR-10-15 Part 1 section 9); each counts the other types as unknown.
  *
- * - IpmxSrRxParseTest: ipmx_sr_rx_parse() of an st20 session over golden, compound and
+ * - IpmxSrRxParseTest: ipmx_rtcp_parse() of an st20 session over golden, compound and
  *   malformed packets.
- * - IpmxSrRxSt22ParseTest: ipmx_sr_rx_parse() of an st22 session: VSF and TR-10-15
+ * - IpmxSrRxSt22ParseTest: ipmx_rtcp_parse() of an st22 session: VSF and TR-10-15
  *   golden bytes, the MTL TX builder, 0x0008 limits and the expected type swaps.
  * - IpmxSrRxSessionTest: the per-port queue, the poll from the RX tasklet, the SSRC
  *   check, the counters and the getter return codes, on fake rxqs, st20 and st22.
@@ -46,7 +46,7 @@ namespace {
 using Bytes = std::vector<uint8_t>;
 
 /* every byte of info, its padding too, is zero */
-bool AllZero(const struct ipmx_video_info& info) {
+bool AllZero(const struct ipmx_tx_info& info) {
   const uint8_t* b = reinterpret_cast<const uint8_t*>(&info);
   return std::all_of(b, b + sizeof(info), [](uint8_t v) { return v == 0; });
 }
@@ -139,34 +139,35 @@ Bytes Cat(std::initializer_list<Bytes> parts) {
   return b;
 }
 
-struct ipmx_video_info VideoInfo() {
-  struct ipmx_video_info info;
+struct ipmx_tx_info VideoInfo() {
+  struct ipmx_tx_info info;
   memset(&info, 0, sizeof(info));
-  info.version = 7;
-  (void)snprintf(info.ts_refclk, sizeof(info.ts_refclk), "localmac=02-00-00-00-00-01");
-  (void)snprintf(info.mediaclk, sizeof(info.mediaclk), "direct=0");
-  (void)snprintf(info.sampling, sizeof(info.sampling), "RGB");
-  info.floating = true;
-  info.depth = 0x7f;
-  info.gpm = true;
-  info.interlaced = true;
-  info.segmented = true;
-  info.par_w = 12;
-  info.par_h = 11;
-  (void)snprintf(info.range, sizeof(info.range), "FULL");
-  (void)snprintf(info.colorimetry, sizeof(info.colorimetry), "BT2020");
-  (void)snprintf(info.tcs, sizeof(info.tcs), "PQ");
-  info.width = 3840;
-  info.height = 2160;
-  info.rate_num = 0x3fffff;
-  info.rate_den = 0x3ff;
-  info.pixclk = 0x123456789abcull;
-  info.htotal = 4400;
-  info.vtotal = 2250;
+  info.stream.version = 7;
+  (void)snprintf(info.stream.ts_refclk, sizeof(info.stream.ts_refclk),
+                 "localmac=02-00-00-00-00-01");
+  (void)snprintf(info.stream.mediaclk, sizeof(info.stream.mediaclk), "direct=0");
+  (void)snprintf(info.video.sampling, sizeof(info.video.sampling), "RGB");
+  info.video.floating = true;
+  info.video.depth = 0x7f;
+  info.video.gpm = true;
+  info.video.interlaced = true;
+  info.video.segmented = true;
+  info.video.par_w = 12;
+  info.video.par_h = 11;
+  (void)snprintf(info.video.range, sizeof(info.video.range), "FULL");
+  (void)snprintf(info.video.colorimetry, sizeof(info.video.colorimetry), "BT2020");
+  (void)snprintf(info.video.tcs, sizeof(info.video.tcs), "PQ");
+  info.video.width = 3840;
+  info.video.height = 2160;
+  info.video.rate_num = 0x3fffff;
+  info.video.rate_den = 0x3ff;
+  info.video.pixclk = 0x123456789abcull;
+  info.video.htotal = 4400;
+  info.video.vtotal = 2250;
   return info;
 }
 
-Bytes InfoBlock(const struct ipmx_video_info& info) {
+Bytes InfoBlock(const struct ipmx_tx_info& info) {
   Bytes b(IPMX_INFO_BLOCK_LEN);
   ipmx_info_block_build(&info, b.data());
   return b;
@@ -196,28 +197,39 @@ Bytes UnknownMib(uint16_t type, int words) {
   return b;
 }
 
-void ExpectInfoEq(const struct ipmx_video_info& a, const struct ipmx_video_info& b) {
-  EXPECT_EQ(a.version, b.version);
-  EXPECT_EQ(0, memcmp(a.ts_refclk, b.ts_refclk, sizeof(a.ts_refclk)));
-  EXPECT_EQ(0, memcmp(a.mediaclk, b.mediaclk, sizeof(a.mediaclk)));
-  EXPECT_EQ(0, memcmp(a.sampling, b.sampling, sizeof(a.sampling)));
-  EXPECT_EQ(a.floating, b.floating);
-  EXPECT_EQ(a.depth, b.depth);
-  EXPECT_EQ(a.gpm, b.gpm);
-  EXPECT_EQ(a.interlaced, b.interlaced);
-  EXPECT_EQ(a.segmented, b.segmented);
-  EXPECT_EQ(a.par_w, b.par_w);
-  EXPECT_EQ(a.par_h, b.par_h);
-  EXPECT_EQ(0, memcmp(a.range, b.range, sizeof(a.range)));
-  EXPECT_EQ(0, memcmp(a.colorimetry, b.colorimetry, sizeof(a.colorimetry)));
-  EXPECT_EQ(0, memcmp(a.tcs, b.tcs, sizeof(a.tcs)));
-  EXPECT_EQ(a.width, b.width);
-  EXPECT_EQ(a.height, b.height);
-  EXPECT_EQ(a.rate_num, b.rate_num);
-  EXPECT_EQ(a.rate_den, b.rate_den);
-  EXPECT_EQ(a.pixclk, b.pixclk);
-  EXPECT_EQ(a.htotal, b.htotal);
-  EXPECT_EQ(a.vtotal, b.vtotal);
+void ExpectInfoEq(const struct ipmx_tx_info& a, const struct ipmx_tx_info& b) {
+  EXPECT_EQ(a.stream.version, b.stream.version);
+  EXPECT_EQ(0,
+            memcmp(a.stream.ts_refclk, b.stream.ts_refclk, sizeof(a.stream.ts_refclk)));
+  EXPECT_EQ(0, memcmp(a.stream.mediaclk, b.stream.mediaclk, sizeof(a.stream.mediaclk)));
+  EXPECT_EQ(0, memcmp(a.video.sampling, b.video.sampling, sizeof(a.video.sampling)));
+  EXPECT_EQ(a.video.floating, b.video.floating);
+  EXPECT_EQ(a.video.depth, b.video.depth);
+  EXPECT_EQ(a.video.gpm, b.video.gpm);
+  EXPECT_EQ(a.video.interlaced, b.video.interlaced);
+  EXPECT_EQ(a.video.segmented, b.video.segmented);
+  EXPECT_EQ(a.video.par_w, b.video.par_w);
+  EXPECT_EQ(a.video.par_h, b.video.par_h);
+  EXPECT_EQ(0, memcmp(a.video.range, b.video.range, sizeof(a.video.range)));
+  EXPECT_EQ(
+      0, memcmp(a.video.colorimetry, b.video.colorimetry, sizeof(a.video.colorimetry)));
+  EXPECT_EQ(0, memcmp(a.video.tcs, b.video.tcs, sizeof(a.video.tcs)));
+  EXPECT_EQ(a.video.width, b.video.width);
+  EXPECT_EQ(a.video.height, b.video.height);
+  EXPECT_EQ(a.video.rate_num, b.video.rate_num);
+  EXPECT_EQ(a.video.rate_den, b.video.rate_den);
+  EXPECT_EQ(a.video.pixclk, b.video.pixclk);
+  EXPECT_EQ(a.video.htotal, b.video.htotal);
+  EXPECT_EQ(a.video.vtotal, b.video.vtotal);
+}
+
+/* the Info Block content that sr holds, in the form the TX getter gives it */
+struct ipmx_tx_info TxInfoOf(const struct ipmx_rx_sr_info& sr) {
+  struct ipmx_tx_info info;
+  memset(&info, 0, sizeof(info));
+  memcpy(&info.stream, &sr.stream, sizeof(info.stream));
+  memcpy(&info.video, &sr.video, sizeof(info.video));
+  return info;
 }
 
 /* a fixed-size, zero padded Info Block string, which a full field leaves unterminated */
@@ -234,11 +246,11 @@ int Parse(const Bytes& pkt, struct ipmx_rx_sr_info* sr,
 
 /* a well formed IPMX SR + SDES CNAME, as an IPMX sender sends it */
 Bytes IpmxSr(uint32_t ssrc = kSsrc, uint32_t rtp_ts = 1000,
-             const struct ipmx_video_info& info = VideoInfo()) {
+             const struct ipmx_tx_info& info = VideoInfo()) {
   return Cat({Sr(ssrc, rtp_ts, InfoBlock(info)), Sdes(ssrc, "192.168.1.10")});
 }
 
-/* ---- ipmx_sr_rx_parse(): golden packets ---- */
+/* ---- ipmx_rtcp_parse(): golden packets ---- */
 
 class IpmxSrRxParseTest : public ::testing::Test {};
 
@@ -259,27 +271,27 @@ TEST_F(IpmxSrRxParseTest, Tr10_2ExampleParses) {
   EXPECT_STREQ(sr.cname, "");
   ASSERT_TRUE(sr.has_info);
   ASSERT_TRUE(sr.has_video_mib);
-  EXPECT_EQ(sr.info.version, 1);
-  EXPECT_EQ(Str(sr.info.ts_refclk), "localmac=00-20-FC-32-2F-40");
-  EXPECT_EQ(Str(sr.info.mediaclk), "sender");
-  EXPECT_EQ(Str(sr.info.sampling), "YCbCr-4:2:2");
-  EXPECT_FALSE(sr.info.floating);
-  EXPECT_EQ(sr.info.depth, 10);
-  EXPECT_TRUE(sr.info.gpm);
-  EXPECT_FALSE(sr.info.interlaced);
-  EXPECT_FALSE(sr.info.segmented);
-  EXPECT_EQ(sr.info.par_w, 1);
-  EXPECT_EQ(sr.info.par_h, 1);
-  EXPECT_EQ(Str(sr.info.range), "NARROW");
-  EXPECT_EQ(Str(sr.info.colorimetry), "BT709");
-  EXPECT_EQ(Str(sr.info.tcs), "SDR");
-  EXPECT_EQ(sr.info.width, 1920);
-  EXPECT_EQ(sr.info.height, 1080);
-  EXPECT_EQ(sr.info.rate_num, 60000u);
-  EXPECT_EQ(sr.info.rate_den, 1001u);
-  EXPECT_EQ(sr.info.pixclk, 148550104u);
-  EXPECT_EQ(sr.info.htotal, 2200);
-  EXPECT_EQ(sr.info.vtotal, 1125);
+  EXPECT_EQ(sr.stream.version, 1);
+  EXPECT_EQ(Str(sr.stream.ts_refclk), "localmac=00-20-FC-32-2F-40");
+  EXPECT_EQ(Str(sr.stream.mediaclk), "sender");
+  EXPECT_EQ(Str(sr.video.sampling), "YCbCr-4:2:2");
+  EXPECT_FALSE(sr.video.floating);
+  EXPECT_EQ(sr.video.depth, 10);
+  EXPECT_TRUE(sr.video.gpm);
+  EXPECT_FALSE(sr.video.interlaced);
+  EXPECT_FALSE(sr.video.segmented);
+  EXPECT_EQ(sr.video.par_w, 1);
+  EXPECT_EQ(sr.video.par_h, 1);
+  EXPECT_EQ(Str(sr.video.range), "NARROW");
+  EXPECT_EQ(Str(sr.video.colorimetry), "BT709");
+  EXPECT_EQ(Str(sr.video.tcs), "SDR");
+  EXPECT_EQ(sr.video.width, 1920);
+  EXPECT_EQ(sr.video.height, 1080);
+  EXPECT_EQ(sr.video.rate_num, 60000u);
+  EXPECT_EQ(sr.video.rate_den, 1001u);
+  EXPECT_EQ(sr.video.pixclk, 148550104u);
+  EXPECT_EQ(sr.video.htotal, 2200);
+  EXPECT_EQ(sr.video.vtotal, 1125);
 }
 
 /* the SR + SDES the MTL transmitter builds reads back as the session's own values */
@@ -292,7 +304,7 @@ TEST_F(IpmxSrRxParseTest, TxBuiltSrRoundTrips) {
   ASSERT_EQ(ut_sr_attach(tx), 0);
   uint8_t rtcp[UT_SR_PKT_MAX];
   uint16_t len = ut_sr_build(tx, rtcp, kTaiNs, 0xa1b2c3d4);
-  struct ipmx_video_info info;
+  struct ipmx_tx_info info;
   ASSERT_EQ(ut_sr_get_info(tx, &info), 0);
   ut_sr_destroy(tx);
 
@@ -305,7 +317,7 @@ TEST_F(IpmxSrRxParseTest, TxBuiltSrRoundTrips) {
   EXPECT_STREQ(sr.cname, "192.168.1.10");
   ASSERT_TRUE(sr.has_info);
   EXPECT_TRUE(sr.has_video_mib);
-  ExpectInfoEq(sr.info, info);
+  ExpectInfoEq(TxInfoOf(sr), info);
 }
 
 /* every Info Block field, the flag bits and the field limits survive build then parse */
@@ -313,7 +325,7 @@ TEST_F(IpmxSrRxParseTest, EveryInfoFieldRoundTrips) {
   struct ipmx_rx_sr_info sr;
   ASSERT_EQ(Parse(IpmxSr(), &sr), 0);
   ASSERT_TRUE(sr.has_info);
-  ExpectInfoEq(sr.info, VideoInfo());
+  ExpectInfoEq(TxInfoOf(sr), VideoInfo());
   EXPECT_EQ(sr.pkt_count, 1001u);
   EXPECT_EQ(sr.octet_count, 1002u);
 }
@@ -343,7 +355,7 @@ TEST_F(IpmxSrRxParseTest, ReportBlocksSkipped) {
   struct ipmx_rx_sr_info sr;
   ASSERT_EQ(Parse(Sr(kSsrc, 1, InfoBlock(VideoInfo()), 3), &sr), 0);
   ASSERT_TRUE(sr.has_info);
-  ExpectInfoEq(sr.info, VideoInfo());
+  ExpectInfoEq(TxInfoOf(sr), VideoInfo());
 }
 
 /* the padding octets of the last packet are not read as packet content */
@@ -364,7 +376,7 @@ TEST_F(IpmxSrRxParseTest, UnknownMibSkipped) {
   ASSERT_EQ(Parse(Sr(kSsrc, 1, block), &sr), 0);
   EXPECT_EQ(sr.unknown_mib, 2u);
   ASSERT_TRUE(sr.has_info);
-  EXPECT_EQ(sr.info.width, 3840);
+  EXPECT_EQ(sr.video.width, 3840);
 }
 
 /* an Info Block with no video Media Info Block still gives its version, ts-refclk and
@@ -375,11 +387,11 @@ TEST_F(IpmxSrRxParseTest, InfoBlockWithoutVideoMibKeepsBlockFields) {
   EXPECT_EQ(sr.unknown_mib, 1u);
   ASSERT_TRUE(sr.has_info);
   EXPECT_FALSE(sr.has_video_mib);
-  EXPECT_EQ(sr.info.version, 6);
-  EXPECT_EQ(Str(sr.info.ts_refclk), "localmac=02-00-00-00-00-01");
-  EXPECT_EQ(Str(sr.info.mediaclk), "direct=0");
-  EXPECT_EQ(Str(sr.info.sampling), "");
-  EXPECT_EQ(sr.info.width, 0);
+  EXPECT_EQ(sr.stream.version, 6);
+  EXPECT_EQ(Str(sr.stream.ts_refclk), "localmac=02-00-00-00-00-01");
+  EXPECT_EQ(Str(sr.stream.mediaclk), "direct=0");
+  EXPECT_EQ(Str(sr.video.sampling), "");
+  EXPECT_EQ(sr.video.width, 0);
 }
 
 /* an Info Block of the header alone, no Media Info Block at all */
@@ -388,7 +400,7 @@ TEST_F(IpmxSrRxParseTest, InfoBlockHeaderOnly) {
   ASSERT_EQ(Parse(Sr(kSsrc, 1, InfoBlockWith({}, 2)), &sr), 0);
   EXPECT_TRUE(sr.has_info);
   EXPECT_FALSE(sr.has_video_mib);
-  EXPECT_EQ(sr.info.version, 2);
+  EXPECT_EQ(sr.stream.version, 2);
 }
 
 /* a plain RFC 3550 SR, and one with another profile extension, are SRs without info */
@@ -398,7 +410,7 @@ TEST_F(IpmxSrRxParseTest, SrWithoutInfoBlock) {
   EXPECT_EQ(sr.rtp_timestamp, 77u);
   EXPECT_FALSE(sr.has_info);
   EXPECT_FALSE(sr.has_video_mib);
-  EXPECT_TRUE(AllZero(sr.info));
+  EXPECT_TRUE(AllZero(TxInfoOf(sr)));
   Bytes other = UnknownMib(0x1234, 4);
   ASSERT_EQ(Parse(Sr(kSsrc, 77, other), &sr), 0);
   EXPECT_FALSE(sr.has_info);
@@ -535,11 +547,11 @@ TEST_P(IpmxSrRxInfoDefectTest, SrKept) {
   EXPECT_EQ(sr.has_info, c.has_info);
   EXPECT_EQ(sr.has_video_mib, c.has_video_mib);
   if (c.has_info) {
-    EXPECT_EQ(Str(sr.info.ts_refclk), "localmac=02-00-00-00-00-01");
+    EXPECT_EQ(Str(sr.stream.ts_refclk), "localmac=02-00-00-00-00-01");
   } else {
-    EXPECT_TRUE(AllZero(sr.info));
+    EXPECT_TRUE(AllZero(TxInfoOf(sr)));
   }
-  EXPECT_EQ(sr.info.width, c.has_video_mib ? 3840 : 0);
+  EXPECT_EQ(sr.video.width, c.has_video_mib ? 3840 : 0);
 }
 
 INSTANTIATE_TEST_SUITE_P(Cases, IpmxSrRxInfoDefectTest,
@@ -548,7 +560,7 @@ INSTANTIATE_TEST_SUITE_P(Cases, IpmxSrRxInfoDefectTest,
                            return std::string(info.param.name);
                          });
 
-/* ---- ipmx_sr_rx_parse() of an st22 session: 0x0003 then 0x0008 ---- */
+/* ---- ipmx_rtcp_parse() of an st22 session: 0x0003 then 0x0008 ---- */
 
 constexpr uint16_t kSt22Mib = IPMX_MEDIA_INFO_CBR_VIDEO;
 
@@ -577,7 +589,7 @@ Bytes JxsMib(uint32_t word1, uint32_t word2, int words = 3) {
   return b;
 }
 
-Bytes JxsInfoBlock(const struct ipmx_video_info& info, const struct ipmx_jxs_info& jxs) {
+Bytes JxsInfoBlock(const struct ipmx_tx_info& info, const struct ipmx_jxs_info& jxs) {
   Bytes b(IPMX_INFO_BLOCK_JXS_LEN);
   EXPECT_EQ(ipmx_info_block_jxs_build(&info, &jxs, b.data()), IPMX_INFO_BLOCK_JXS_LEN);
   return b;
@@ -611,12 +623,12 @@ TEST_F(IpmxSrRxSt22ParseTest, VsfJxsvGolden) {
   EXPECT_EQ(sr.rtp_timestamp, 610164507u);
   EXPECT_EQ(sr.info_malformed, 0u);
   ASSERT_TRUE(sr.has_info);
-  EXPECT_EQ(sr.info.version, 1);
-  EXPECT_EQ(Str(sr.info.ts_refclk), "localmac=00-20-FC-32-2F-40");
-  EXPECT_EQ(Str(sr.info.mediaclk), "sender");
+  EXPECT_EQ(sr.stream.version, 1);
+  EXPECT_EQ(Str(sr.stream.ts_refclk), "localmac=00-20-FC-32-2F-40");
+  EXPECT_EQ(Str(sr.stream.mediaclk), "sender");
   EXPECT_FALSE(sr.has_video_mib);
   EXPECT_EQ(sr.unknown_mib, 1u);
-  EXPECT_EQ(sr.info.width, 0);
+  EXPECT_EQ(sr.video.width, 0);
   ASSERT_TRUE(sr.has_jxs_mib);
   ExpectJxs(sr.jxs, true, false, 0x1500, 0x2040);
 }
@@ -630,22 +642,22 @@ TEST_F(IpmxSrRxSt22ParseTest, VsfJxsvCbrGolden) {
   EXPECT_EQ(sr.unknown_mib, 0u);
   ASSERT_TRUE(sr.has_info);
   ASSERT_TRUE(sr.has_video_mib);
-  EXPECT_EQ(Str(sr.info.sampling), "YCbCr-4:2:2");
-  EXPECT_FALSE(sr.info.floating);
-  EXPECT_EQ(sr.info.depth, 10);
-  EXPECT_TRUE(sr.info.gpm);
-  EXPECT_EQ(sr.info.par_w, 1);
-  EXPECT_EQ(sr.info.par_h, 1);
-  EXPECT_EQ(Str(sr.info.range), "NARROW");
-  EXPECT_EQ(Str(sr.info.colorimetry), "BT709");
-  EXPECT_EQ(Str(sr.info.tcs), "SDR");
-  EXPECT_EQ(sr.info.width, 1920);
-  EXPECT_EQ(sr.info.height, 1080);
-  EXPECT_EQ(sr.info.rate_num, 60000u);
-  EXPECT_EQ(sr.info.rate_den, 1001u);
-  EXPECT_EQ(sr.info.pixclk, 148550104u);
-  EXPECT_EQ(sr.info.htotal, 2200);
-  EXPECT_EQ(sr.info.vtotal, 1125);
+  EXPECT_EQ(Str(sr.video.sampling), "YCbCr-4:2:2");
+  EXPECT_FALSE(sr.video.floating);
+  EXPECT_EQ(sr.video.depth, 10);
+  EXPECT_TRUE(sr.video.gpm);
+  EXPECT_EQ(sr.video.par_w, 1);
+  EXPECT_EQ(sr.video.par_h, 1);
+  EXPECT_EQ(Str(sr.video.range), "NARROW");
+  EXPECT_EQ(Str(sr.video.colorimetry), "BT709");
+  EXPECT_EQ(Str(sr.video.tcs), "SDR");
+  EXPECT_EQ(sr.video.width, 1920);
+  EXPECT_EQ(sr.video.height, 1080);
+  EXPECT_EQ(sr.video.rate_num, 60000u);
+  EXPECT_EQ(sr.video.rate_den, 1001u);
+  EXPECT_EQ(sr.video.pixclk, 148550104u);
+  EXPECT_EQ(sr.video.htotal, 2200);
+  EXPECT_EQ(sr.video.vtotal, 1125);
   ASSERT_TRUE(sr.has_jxs_mib);
   ExpectJxs(sr.jxs, true, false, 0x1500, 0x2040);
 }
@@ -677,7 +689,7 @@ TEST_F(IpmxSrRxSt22ParseTest, TxJxsBuilderRoundTrips) {
     EXPECT_STREQ(sr.cname, "j");
     ASSERT_TRUE(sr.has_info);
     ASSERT_TRUE(sr.has_video_mib);
-    ExpectInfoEq(sr.info, VideoInfo());
+    ExpectInfoEq(TxInfoOf(sr), VideoInfo());
     ASSERT_TRUE(sr.has_jxs_mib);
     ExpectJxs(sr.jxs, jxs.transmode, jxs.packetmode, jxs.ppih, jxs.plev);
   }
@@ -715,9 +727,9 @@ TEST_F(IpmxSrRxSt22ParseTest, ShortJxsMibMalformed) {
     ASSERT_EQ(Parse(Sr(kSsrc, 1, block), &sr, kSt22Mib), 0) << words;
     EXPECT_EQ(sr.info_malformed, 1u) << words;
     EXPECT_TRUE(sr.has_info) << words;
-    EXPECT_EQ(sr.info.version, 4) << words;
+    EXPECT_EQ(sr.stream.version, 4) << words;
     EXPECT_TRUE(sr.has_video_mib) << words;
-    EXPECT_EQ(sr.info.width, 3840) << words;
+    EXPECT_EQ(sr.video.width, 3840) << words;
     EXPECT_FALSE(sr.has_jxs_mib) << words;
     EXPECT_EQ(sr.unknown_mib, 0u) << words;
     ExpectJxsZero(sr.jxs);
@@ -758,7 +770,7 @@ TEST_F(IpmxSrRxSt22ParseTest, UncompressedMibUnknown) {
   EXPECT_FALSE(sr.has_video_mib);
   EXPECT_FALSE(sr.has_jxs_mib);
   EXPECT_EQ(sr.unknown_mib, 1u);
-  EXPECT_EQ(sr.info.width, 0);
+  EXPECT_EQ(sr.video.width, 0);
 }
 
 /* an st20 session is unchanged: the st22 0x0003 and 0x0008 both count unknown and jxs
@@ -871,7 +883,7 @@ TEST_F(IpmxSrRxSessionTest, FlagOffCreatesNothing) {
   EXPECT_FALSE(ut_srrx_has_state(ctx_));
   EXPECT_EQ(ut_srrx_rxq_gets(ctx_), 0);
   struct ipmx_rx_sr_info info;
-  EXPECT_EQ(ut_srrx_get(ctx_, kPortP, &info), -EIO);
+  EXPECT_EQ(ut_srrx_get(ctx_, kPortP, &info), -ENOTSUP);
 }
 
 /* st22_rx_create() maps ST22_RX_FLAG_IPMX to ST20_RX_FLAG_IPMX: the session takes the
@@ -891,7 +903,7 @@ TEST_F(IpmxSrRxSessionTest, St22SessionReadsJxsSr) {
   EXPECT_EQ(info.received, 1u);
   EXPECT_EQ(info.unknown_mib, 0u);
   EXPECT_TRUE(info.has_video_mib);
-  EXPECT_EQ(info.info.width, 1920);
+  EXPECT_EQ(info.video.width, 1920);
   ASSERT_TRUE(info.has_jxs_mib);
   ExpectJxs(info.jxs, true, false, 0x1500, 0x2040);
   Receive(IpmxSr()); /* an uncompressed video MIB is not the st22 one */
@@ -919,43 +931,66 @@ TEST_F(IpmxSrRxSessionTest, St22DataPathOnlyHasNoQueue) {
   EXPECT_FALSE(ut_srrx_has_state(ctx_));
   EXPECT_EQ(ut_srrx_rxq_gets(ctx_), 0);
   struct ipmx_rx_sr_info info;
-  EXPECT_EQ(ut_srrx_api_get_st22(ctx_, kPortP, &info, true), -ENOTSUP);
-  EXPECT_EQ(ut_srrx_api_get_st22p(ctx_, kPortP, &info, true), -ENOTSUP);
+  EXPECT_EQ(
+      ut_srrx_api_get_st22(ctx_, kPortP, &info, sizeof(struct ipmx_rx_sr_info), true),
+      -ENOTSUP);
+  EXPECT_EQ(
+      ut_srrx_api_get_st22p(ctx_, kPortP, &info, sizeof(struct ipmx_rx_sr_info), true),
+      -ENOTSUP);
 }
 
 /* the public st22 / st22p getters: the st22 handle types only, then the st20 return
- * codes (-EBUSY before an SR, -EINVAL for a bad port or NULL, -EIO without IPMX) */
+ * codes (-EBUSY before an SR, -EINVAL for a bad port or NULL) */
 TEST_F(IpmxSrRxSessionTest, St22PublicGetters) {
   ASSERT_NO_FATAL_FAILURE(Create());
   ut_srrx_set_st22_flags(ctx_, ST22_RX_FLAG_IPMX);
   ASSERT_EQ(ut_srrx_attach(ctx_), 0);
   struct ipmx_rx_sr_info info;
-  EXPECT_EQ(ut_srrx_api_get_st22(ctx_, kPortP, &info, false), -EIO);
-  EXPECT_EQ(ut_srrx_api_get_st22p(ctx_, kPortP, &info, false), -EIO);
-  EXPECT_EQ(ut_srrx_api_get_st22(ctx_, kPortP, &info, true), -EBUSY);
-  EXPECT_EQ(ut_srrx_api_get_st22p(ctx_, kPortP, &info, true), -EBUSY);
-  EXPECT_EQ(ut_srrx_api_get_st22(ctx_, kPortR, &info, true), -EINVAL);
-  EXPECT_EQ(ut_srrx_api_get_st22p(ctx_, kPortP, nullptr, true), -EINVAL);
+  EXPECT_EQ(
+      ut_srrx_api_get_st22(ctx_, kPortP, &info, sizeof(struct ipmx_rx_sr_info), false),
+      -EIO);
+  EXPECT_EQ(
+      ut_srrx_api_get_st22p(ctx_, kPortP, &info, sizeof(struct ipmx_rx_sr_info), false),
+      -EIO);
+  EXPECT_EQ(
+      ut_srrx_api_get_st22(ctx_, kPortP, &info, sizeof(struct ipmx_rx_sr_info), true),
+      -EBUSY);
+  EXPECT_EQ(
+      ut_srrx_api_get_st22p(ctx_, kPortP, &info, sizeof(struct ipmx_rx_sr_info), true),
+      -EBUSY);
+  EXPECT_EQ(
+      ut_srrx_api_get_st22(ctx_, kPortR, &info, sizeof(struct ipmx_rx_sr_info), true),
+      -EINVAL);
+  EXPECT_EQ(
+      ut_srrx_api_get_st22p(ctx_, kPortP, nullptr, sizeof(struct ipmx_rx_sr_info), true),
+      -EINVAL);
   Receive(VsfJxsv(true));
   memset(&info, 0, sizeof(info));
-  EXPECT_EQ(ut_srrx_api_get_st22(ctx_, kPortP, &info, true), 0);
+  EXPECT_EQ(
+      ut_srrx_api_get_st22(ctx_, kPortP, &info, sizeof(struct ipmx_rx_sr_info), true), 0);
   EXPECT_TRUE(info.has_jxs_mib);
   memset(&info, 0, sizeof(info));
-  EXPECT_EQ(ut_srrx_api_get_st22p(ctx_, kPortP, &info, true), 0);
+  EXPECT_EQ(
+      ut_srrx_api_get_st22p(ctx_, kPortP, &info, sizeof(struct ipmx_rx_sr_info), true),
+      0);
   EXPECT_TRUE(info.has_jxs_mib);
   EXPECT_EQ(info.jxs.ppih, 0x1500);
 }
 
-/* an st22 session without the IPMX flag has no SR state, the st22 getter says -EIO */
-TEST_F(IpmxSrRxSessionTest, St22FlagOffIsEio) {
+/* an st22 session without the IPMX flag has no SR state, the st22 getter says -ENOTSUP */
+TEST_F(IpmxSrRxSessionTest, St22FlagOffIsNotSupported) {
   ASSERT_NO_FATAL_FAILURE(Create(1, 0));
   ut_srrx_set_st22_flags(ctx_, 0);
   ASSERT_EQ(ut_srrx_attach(ctx_), 0);
   EXPECT_FALSE(ut_srrx_has_state(ctx_));
   EXPECT_EQ(ut_srrx_rxq_gets(ctx_), 0);
   struct ipmx_rx_sr_info info;
-  EXPECT_EQ(ut_srrx_api_get_st22(ctx_, kPortP, &info, true), -EIO);
-  EXPECT_EQ(ut_srrx_api_get_st22p(ctx_, kPortP, &info, true), -EIO);
+  EXPECT_EQ(
+      ut_srrx_api_get_st22(ctx_, kPortP, &info, sizeof(struct ipmx_rx_sr_info), true),
+      -ENOTSUP);
+  EXPECT_EQ(
+      ut_srrx_api_get_st22p(ctx_, kPortP, &info, sizeof(struct ipmx_rx_sr_info), true),
+      -ENOTSUP);
 }
 
 /* st22_rx_update_source() puts and gets the queues as st20 does: the port starts over
@@ -1005,23 +1040,29 @@ TEST_F(IpmxSrRxSessionTest, BusyBeforeFirstSr) {
 }
 
 /* the getter rejects a port the session does not use and a NULL info */
-TEST_F(IpmxSrRxSessionTest, InvalidArgsRejected) {
+TEST_F(IpmxSrRxSessionTest, UnusedPortRejected) {
   ASSERT_NO_FATAL_FAILURE(Attach());
   struct ipmx_rx_sr_info info;
   EXPECT_EQ(ut_srrx_get(ctx_, kPortR, &info), -EINVAL);
-  EXPECT_EQ(ut_srrx_get(ctx_, kPortP, nullptr), -EINVAL);
 }
 
 /* the public getters check the handle type; st20p reaches the transport session */
 TEST_F(IpmxSrRxSessionTest, PublicGetters) {
   ASSERT_NO_FATAL_FAILURE(Attach());
   struct ipmx_rx_sr_info info;
-  EXPECT_EQ(ut_srrx_api_get(ctx_, kPortP, &info, false), -EIO);
-  EXPECT_EQ(ut_srrx_api_get_pipeline(ctx_, kPortP, &info, false), -EIO);
-  EXPECT_EQ(ut_srrx_api_get(ctx_, kPortP, &info, true), -EBUSY);
+  EXPECT_EQ(ut_srrx_api_get(ctx_, kPortP, &info, sizeof(struct ipmx_rx_sr_info), false),
+            -EIO);
+  EXPECT_EQ(ut_srrx_api_get_pipeline(ctx_, kPortP, &info, sizeof(struct ipmx_rx_sr_info),
+                                     false),
+            -EIO);
+  EXPECT_EQ(ut_srrx_api_get(ctx_, kPortP, &info, sizeof(struct ipmx_rx_sr_info), true),
+            -EBUSY);
   Receive(IpmxSr());
-  EXPECT_EQ(ut_srrx_api_get(ctx_, kPortP, &info, true), 0);
-  EXPECT_EQ(ut_srrx_api_get_pipeline(ctx_, kPortP, &info, true), 0);
+  EXPECT_EQ(ut_srrx_api_get(ctx_, kPortP, &info, sizeof(struct ipmx_rx_sr_info), true),
+            0);
+  EXPECT_EQ(
+      ut_srrx_api_get_pipeline(ctx_, kPortP, &info, sizeof(struct ipmx_rx_sr_info), true),
+      0);
   EXPECT_EQ(info.received, 1u);
 }
 
@@ -1042,7 +1083,7 @@ TEST_F(IpmxSrRxSessionTest, SrPublished) {
   EXPECT_STREQ(info.cname, "192.168.1.10");
   ASSERT_TRUE(info.has_info);
   EXPECT_TRUE(info.has_video_mib);
-  ExpectInfoEq(info.info, VideoInfo());
+  ExpectInfoEq(TxInfoOf(info), VideoInfo());
   EXPECT_EQ(ut_srrx_mbufs_in_use(ctx_), 0u);
 }
 
@@ -1128,7 +1169,7 @@ TEST_F(IpmxSrRxSessionTest, NoInfoBlockCounted) {
   EXPECT_EQ(info.received, 2u);
   EXPECT_EQ(info.no_info_block, 1u);
   EXPECT_FALSE(info.has_info);
-  EXPECT_EQ(info.info.width, 0);
+  EXPECT_EQ(info.video.width, 0);
   EXPECT_STREQ(info.cname, "x");
 }
 
@@ -1267,19 +1308,19 @@ TEST_F(IpmxSrRxSessionTest, RxUseCniInThreadModeUsesCniQueue) {
  * between them does not reset it */
 TEST_F(IpmxSrRxSessionTest, VersionChangesCounted) {
   ASSERT_NO_FATAL_FAILURE(Attach());
-  struct ipmx_video_info v = VideoInfo();
-  v.version = 3;
+  struct ipmx_tx_info v = VideoInfo();
+  v.stream.version = 3;
   Receive(IpmxSr(kSsrc, 1, v));
   Receive(IpmxSr(kSsrc, 2, v));
   EXPECT_EQ(Get().version_changes, 0u);
   Receive(Sr(kSsrc, 3, {}));
   Receive(IpmxSr(kSsrc, 4, v));
   EXPECT_EQ(Get().version_changes, 0u);
-  v.version = 4;
+  v.stream.version = 4;
   Receive(IpmxSr(kSsrc, 5, v));
   struct ipmx_rx_sr_info info = Get();
   EXPECT_EQ(info.version_changes, 1u);
-  EXPECT_EQ(info.info.version, 4);
+  EXPECT_EQ(info.stream.version, 4);
 }
 
 /* ST 2022-7: each leg is its own RTP stream, so it keeps its own SRs and SSRC */
@@ -1333,14 +1374,14 @@ TEST_F(IpmxSrRxSessionTest, SnapshotIsConsistent) {
       /* SrBody(): pkt_count = rtp + 1, octets = rtp + 2, width tracks it too */
       if (info.pkt_count != info.rtp_timestamp + 1 ||
           info.octet_count != info.rtp_timestamp + 2 ||
-          info.info.width != (uint16_t)(info.rtp_timestamp & 0xffff) ||
+          info.video.width != (uint16_t)(info.rtp_timestamp & 0xffff) ||
           info.received != info.rtp_timestamp + 1)
         torn++;
     }
   });
-  struct ipmx_video_info v = VideoInfo();
+  struct ipmx_tx_info v = VideoInfo();
   for (uint32_t ts = 0; ts < 100000; ts++) {
-    v.width = ts & 0xffff;
+    v.video.width = ts & 0xffff;
     Bytes pkt = Sr(kSsrc, ts, InfoBlock(v));
     int pushed = ut_srrx_push(ctx_, kPortP, pkt.data(), pkt.size());
     EXPECT_EQ(pushed, 0);

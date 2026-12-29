@@ -21,19 +21,31 @@ extern "C" {
 #endif
 
 /**
- * The IPMX Info Block content of an st20 stream, TR-10-1 section 8.7 and TR-10-2 section
- * 10, or the Media Info Block 0x0003 of an st22 stream (TR-10-11 section 12). The strings
- * are fixed size and zero padded as on the wire: a string that fills its field has no
- * terminating NUL, so read them with strnlen() or the field size. From an RX they are
- * what the sender sent.
+ * What the IPMX Info Block says about a stream of any kind of media, TR-10-1 section 8.7.
+ * The strings of the IPMX structs are fixed size and zero padded as on the wire: a string
+ * that fills its field has no terminating NUL, so read them with strnlen() or the field
+ * size. From an RX they are what the sender sent.
+ *
+ * This struct, struct ipmx_video_info and struct ipmx_jxs_info each hold a header or a
+ * block of fixed length, so they never grow. A new Media Info Block gets a struct of its
+ * own. The structs a function fills, struct ipmx_tx_info, struct ipmx_rx_sr_info and
+ * struct ipmx_rx_tp_stat, can grow, at the end only: the application passes the size it
+ * was built with, and the library writes no more and zeroes what it does not know.
  */
-struct ipmx_video_info {
+struct ipmx_stream_info {
   /** block version, see ipmx_st20_tx_set_block_version() */
   uint8_t version;
   /** ts-refclk, the SDP ts-refclk attribute value, TR-10-1 section 10.4; can change */
   char ts_refclk[64];
   /** mediaclk, the SDP mediaclk attribute value, TR-10-1 section 10.5 */
   char mediaclk[12];
+};
+
+/**
+ * The video Media Info Block of the IPMX Info Block: 0x0001 of an st20 stream (TR-10-2
+ * section 10), or 0x0003 of an st22 stream (TR-10-11 section 12).
+ */
+struct ipmx_video_info {
   /** sampling, as the SDP sampling parameter */
   char sampling[16];
   /** floating point samples */
@@ -70,6 +82,14 @@ struct ipmx_video_info {
   uint16_t htotal;
   /** total height, height for a non-baseband sender */
   uint16_t vtotal;
+};
+
+/** What the Sender Reports of a TX session say, see ipmx_st20_tx_get_info(). */
+struct ipmx_tx_info {
+  /** the content of the IPMX Info Block header */
+  struct ipmx_stream_info stream;
+  /** the content of the video Media Info Block */
+  struct ipmx_video_info video;
 };
 
 /**
@@ -122,21 +142,24 @@ struct ipmx_rx_tp_stat {
  *   The session port.
  * @param stat
  *   The pointer to save the result.
+ * @param size
+ *   sizeof(*stat) in the application.
  * @return
  *   - 0: Success.
- *   - -EIO: invalid handle, or IPMX or the timing parser not enabled on the session.
+ *   - -EIO: invalid handle.
+ *   - -ENOTSUP: IPMX or the timing parser not enabled on the session.
  *   - -EBUSY: the timing parser not started yet, it waits for the stream detection.
- *   - -EINVAL: port not used by the session.
+ *   - -EINVAL: port not used by the session, NULL stat or zero size.
  */
 int ipmx_st20_rx_get_tp_stat(st20_rx_handle handle, enum mtl_session_port port,
-                             struct ipmx_rx_tp_stat* stat);
+                             struct ipmx_rx_tp_stat* stat, size_t size);
 
 /**
  * ipmx_st20_rx_get_tp_stat() of the transport session of an st20p RX pipeline created
  * with ST20P_RX_FLAG_IPMX and ST20P_RX_FLAG_TIMING_PARSER_STAT or _META.
  */
 int ipmx_st20p_rx_get_tp_stat(st20p_rx_handle handle, enum mtl_session_port port,
-                              struct ipmx_rx_tp_stat* stat);
+                              struct ipmx_rx_tp_stat* stat, size_t size);
 
 /**
  * The JPEG XS Media Info Block 0x0008 of an st22 stream, TR-10-15 Part 1 section 9: the
@@ -203,20 +226,21 @@ struct ipmx_rx_sr_info {
   bool arrival_hw;
   /** the SDES CNAME of the same SSRC in the same RTCP packet, empty if none */
   char cname[IPMX_RX_SR_CNAME_MAX + 1];
-  /** the last Sender Report carries an IPMX Info Block with a valid header: info has
-   * the block version, ts_refclk and mediaclk */
+  /** the last Sender Report carries an IPMX Info Block with a valid header: stream is
+   * set */
   bool has_info;
   /** the Info Block holds the session's video Media Info Block (0x0001 on st20, 0x0003
-   * on st22, the first one if several): the other info fields are set. A defect counted
+   * on st22, the first one if several): video is set. A defect counted
    * in info_malformed stops the Media Info Block walk, so false can also mean a broken
    * one */
   bool has_video_mib;
   /** st22 only: the Info Block holds a JPEG XS Media Info Block 0x0008, the first one if
    * several, jxs is set; the same info_malformed rule as has_video_mib */
   bool has_jxs_mib;
-  /** the Info Block content; all zero without has_info, the Media Info Block fields
-   * zero without has_video_mib */
-  struct ipmx_video_info info;
+  /** the content of the Info Block header, all zero without has_info */
+  struct ipmx_stream_info stream;
+  /** the content of the video Media Info Block, all zero without has_video_mib */
+  struct ipmx_video_info video;
   /** the 0x0008 fields with their reserved bits dropped, all zero without has_jxs_mib */
   struct ipmx_jxs_info jxs;
 };
@@ -239,22 +263,25 @@ struct ipmx_rx_sr_info {
  *   The session port, each ST 2022-7 leg has its own Sender Reports.
  * @param info
  *   The pointer to save the info.
+ * @param size
+ *   sizeof(*info) in the application.
  * @return
  *   - 0: Success.
  *   - -EBUSY: no Sender Report accepted yet, only the counters in info are set.
- *   - -EIO: invalid handle, or IPMX not enabled on the session.
- *   - -EINVAL: port not used by the session, or NULL info.
- *   - -ENOTSUP: the session has ST20_RX_FLAG_DATA_PATH_ONLY, it gets no Sender Report.
+ *   - -EIO: invalid handle.
+ *   - -EINVAL: port not used by the session, NULL info or zero size.
+ *   - -ENOTSUP: IPMX not enabled on the session, or the session has
+ *     ST20_RX_FLAG_DATA_PATH_ONLY, it gets no Sender Report.
  */
 int ipmx_st20_rx_get_sr_info(st20_rx_handle handle, enum mtl_session_port port,
-                             struct ipmx_rx_sr_info* info);
+                             struct ipmx_rx_sr_info* info, size_t size);
 
 /**
  * ipmx_st20_rx_get_sr_info() of the transport session of an st20p RX pipeline created
  * with ST20P_RX_FLAG_IPMX.
  */
 int ipmx_st20p_rx_get_sr_info(st20p_rx_handle handle, enum mtl_session_port port,
-                              struct ipmx_rx_sr_info* info);
+                              struct ipmx_rx_sr_info* info, size_t size);
 
 /**
  * ipmx_st20_rx_get_sr_info() of an st22 RX session created with ST22_RX_FLAG_IPMX: the
@@ -268,22 +295,25 @@ int ipmx_st20p_rx_get_sr_info(st20p_rx_handle handle, enum mtl_session_port port
  *   The session port, each ST 2022-7 leg has its own Sender Reports.
  * @param info
  *   The pointer to save the info.
+ * @param size
+ *   sizeof(*info) in the application.
  * @return
  *   - 0: Success.
  *   - -EBUSY: no Sender Report accepted yet, only the counters in info are set.
- *   - -EIO: invalid handle, or IPMX not enabled on the session.
- *   - -EINVAL: port not used by the session, or NULL info.
- *   - -ENOTSUP: the session has ST22_RX_FLAG_DATA_PATH_ONLY, it gets no Sender Report.
+ *   - -EIO: invalid handle.
+ *   - -EINVAL: port not used by the session, NULL info or zero size.
+ *   - -ENOTSUP: IPMX not enabled on the session, or the session has
+ *     ST22_RX_FLAG_DATA_PATH_ONLY, it gets no Sender Report.
  */
 int ipmx_st22_rx_get_sr_info(st22_rx_handle handle, enum mtl_session_port port,
-                             struct ipmx_rx_sr_info* info);
+                             struct ipmx_rx_sr_info* info, size_t size);
 
 /**
  * ipmx_st22_rx_get_sr_info() of the transport session of an st22p RX pipeline created
  * with ST22P_RX_FLAG_IPMX.
  */
 int ipmx_st22p_rx_get_sr_info(st22p_rx_handle handle, enum mtl_session_port port,
-                              struct ipmx_rx_sr_info* info);
+                              struct ipmx_rx_sr_info* info, size_t size);
 
 /**
  * Set the IPMX Info Block block version of an st20 TX session created with
@@ -307,7 +337,8 @@ int ipmx_st22p_rx_get_sr_info(st22p_rx_handle handle, enum mtl_session_port port
  *   The block version.
  * @return
  *   - 0: Success.
- *   - -EIO: invalid handle, or IPMX not enabled on the session.
+ *   - -EIO: invalid handle.
+ *   - -ENOTSUP: IPMX not enabled on the session.
  */
 int ipmx_st20_tx_set_block_version(st20_tx_handle handle, uint8_t version);
 
@@ -339,7 +370,8 @@ int ipmx_st20p_tx_set_block_version(st20p_tx_handle handle, uint8_t version);
  *   most 63 chars. NULL goes back to the string the library derives.
  * @return
  *   - 0: Success.
- *   - -EIO: invalid handle, or IPMX not enabled on the session.
+ *   - -EIO: invalid handle.
+ *   - -ENOTSUP: IPMX not enabled on the session.
  *   - -EINVAL: malformed ts_refclk.
  */
 int ipmx_st20_tx_set_ts_refclk(st20_tx_handle handle, const char* ts_refclk);
@@ -373,18 +405,22 @@ int ipmx_st20p_tx_set_ts_refclk(st20p_tx_handle handle, const char* ts_refclk);
  *   The handle to the tx st2110-20(video) session.
  * @param info
  *   The pointer to save the info.
+ * @param size
+ *   sizeof(*info) in the application.
  * @return
  *   - 0: Success.
- *   - -EIO: invalid handle, or IPMX not enabled on the session.
- *   - -EINVAL: NULL info.
+ *   - -EIO: invalid handle.
+ *   - -ENOTSUP: IPMX not enabled on the session.
+ *   - -EINVAL: NULL info or zero size.
  */
-int ipmx_st20_tx_get_info(st20_tx_handle handle, struct ipmx_video_info* info);
+int ipmx_st20_tx_get_info(st20_tx_handle handle, struct ipmx_tx_info* info, size_t size);
 
 /**
  * ipmx_st20_tx_get_info() of the transport session of an st20p TX pipeline created with
  * ST20P_TX_FLAG_IPMX.
  */
-int ipmx_st20p_tx_get_info(st20p_tx_handle handle, struct ipmx_video_info* info);
+int ipmx_st20p_tx_get_info(st20p_tx_handle handle, struct ipmx_tx_info* info,
+                           size_t size);
 
 /**
  * ipmx_st20_tx_set_block_version() of an st22 TX session created with ST22_TX_FLAG_IPMX.
@@ -395,7 +431,8 @@ int ipmx_st20p_tx_get_info(st20p_tx_handle handle, struct ipmx_video_info* info)
  *   The block version.
  * @return
  *   - 0: Success.
- *   - -EIO: invalid handle, or IPMX not enabled on the session.
+ *   - -EIO: invalid handle.
+ *   - -ENOTSUP: IPMX not enabled on the session.
  */
 int ipmx_st22_tx_set_block_version(st22_tx_handle handle, uint8_t version);
 
@@ -416,7 +453,8 @@ int ipmx_st22p_tx_set_block_version(st22p_tx_handle handle, uint8_t version);
  *   As ipmx_st20_tx_set_ts_refclk(); NULL goes back to the string the library derives.
  * @return
  *   - 0: Success.
- *   - -EIO: invalid handle, or IPMX not enabled on the session.
+ *   - -EIO: invalid handle.
+ *   - -ENOTSUP: IPMX not enabled on the session.
  *   - -EINVAL: malformed ts_refclk.
  */
 int ipmx_st22_tx_set_ts_refclk(st22_tx_handle handle, const char* ts_refclk);
@@ -439,18 +477,22 @@ int ipmx_st22p_tx_set_ts_refclk(st22p_tx_handle handle, const char* ts_refclk);
  *   The handle to the tx st2110-22(compressed video) session.
  * @param info
  *   The pointer to save the info.
+ * @param size
+ *   sizeof(*info) in the application.
  * @return
  *   - 0: Success.
- *   - -EIO: invalid handle, or IPMX not enabled on the session.
- *   - -EINVAL: NULL info.
+ *   - -EIO: invalid handle.
+ *   - -ENOTSUP: IPMX not enabled on the session.
+ *   - -EINVAL: NULL info or zero size.
  */
-int ipmx_st22_tx_get_info(st22_tx_handle handle, struct ipmx_video_info* info);
+int ipmx_st22_tx_get_info(st22_tx_handle handle, struct ipmx_tx_info* info, size_t size);
 
 /**
  * ipmx_st22_tx_get_info() of the transport session of an st22p TX pipeline created with
  * ST22P_TX_FLAG_IPMX.
  */
-int ipmx_st22p_tx_get_info(st22p_tx_handle handle, struct ipmx_video_info* info);
+int ipmx_st22p_tx_get_info(st22p_tx_handle handle, struct ipmx_tx_info* info,
+                           size_t size);
 
 /** A buffer of this size holds any SDP ipmx_st20_tx_get_sdp() or ipmx_st22_tx_get_sdp()
  * builds, NUL included */
@@ -480,13 +522,13 @@ int ipmx_st22p_tx_get_info(st22p_tx_handle handle, struct ipmx_video_info* info)
  * @return
  *   - >0: the SDP length, without the NUL.
  *   - -ENOSPC: buf too short, it holds an empty string.
- *   - -EIO: invalid handle, IPMX not enabled on the session, or the session moved by
- *     two migrations racing the call.
+ *   - -EIO: invalid handle.
  *   - -EINVAL: NULL buf or zero len.
  *   - -EBUSY: called from the session's own callback while a control call holds the
- *     session; retry outside the callback or on a later one.
- *   - -ENOTSUP: interlaced, segmented or non-square PAR, which no session takes today;
- *     buf is left untouched.
+ *     session, retry outside the callback or on a later one; or the session moved by two
+ *     migrations racing the call, retry.
+ *   - -ENOTSUP: IPMX not enabled on the session, or interlaced, segmented or non-square
+ *     PAR, which no session takes today; buf is left untouched.
  */
 int ipmx_st20_tx_get_sdp(st20_tx_handle handle, char* buf, size_t len);
 
@@ -520,12 +562,12 @@ int ipmx_st20p_tx_get_sdp(st20p_tx_handle handle, char* buf, size_t len);
  * @return
  *   - >0: the SDP length, without the NUL.
  *   - -ENOSPC: buf too short, it holds an empty string.
- *   - -EIO: invalid handle, or IPMX not enabled on the session.
+ *   - -EIO: invalid handle.
  *   - -EINVAL: NULL buf or zero len.
  *   - -EBUSY: as ipmx_st20_tx_get_sdp().
- *   - -ENOTSUP: interlaced, segmented or non-square PAR, or a profile, level or
- *     sublevel without an SDP name, which no IPMX session takes today; buf is left
- *     untouched.
+ *   - -ENOTSUP: IPMX not enabled on the session, or interlaced, segmented or non-square
+ *     PAR, or a profile, level or sublevel without an SDP name, which no IPMX session
+ *     takes today; buf is left untouched.
  */
 int ipmx_st22_tx_get_sdp(st22_tx_handle handle, char* buf, size_t len);
 

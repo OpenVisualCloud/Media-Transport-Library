@@ -334,6 +334,7 @@ unit_sources += [
   'ipmx/ipmx_sr_rx_test.cpp',
   'ipmx/ipmx_sdp_test.cpp',
   'ipmx/ipmx_sdp_jxsv_test.cpp',
+  'ipmx/ipmx_api_size_test.cpp',
 ]
 
 # One copy per distinct plugin a test needs, as a test may leave its copy loaded. They

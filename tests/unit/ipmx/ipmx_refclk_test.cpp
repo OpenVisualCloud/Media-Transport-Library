@@ -266,8 +266,8 @@ class IpmxRefclkSessionTest : public ::testing::Test {
     return true;
   }
   /* what ipmx_st20_tx_get_info() returns now */
-  struct ipmx_video_info Info() {
-    struct ipmx_video_info info;
+  struct ipmx_tx_info Info() {
+    struct ipmx_tx_info info;
     EXPECT_EQ(ut_sr_get_info(ctx_, &info), 0);
     return info;
   }
@@ -289,9 +289,9 @@ TEST_F(IpmxRefclkSessionTest, PtpAtCreateIsPtpFormAtVersionZero) {
   struct ut_sr_ptp ptp = GoodPtp();
   ut_sr_set_ptp(ctx_, &ptp);
   ASSERT_EQ(ut_sr_attach(ctx_), 0);
-  struct ipmx_video_info info = Info();
-  EXPECT_STREQ(info.ts_refclk, kGmRefclk);
-  EXPECT_EQ(info.version, 0);
+  struct ipmx_tx_info info = Info();
+  EXPECT_STREQ(info.stream.ts_refclk, kGmRefclk);
+  EXPECT_EQ(info.stream.version, 0);
   std::vector<uint8_t> block = NextInfoBlock();
   EXPECT_EQ(Refclk(block), kGmRefclk);
   EXPECT_TRUE(RefclkZeroPadded(block));
@@ -368,16 +368,16 @@ TEST_F(IpmxRefclkSessionTest, PtpAfterCreateBumpsTheVersionInTheSameSr) {
   after[kVersion] = before[kVersion];
   EXPECT_EQ(after, before);
 
-  struct ipmx_video_info info = Info();
-  EXPECT_STREQ(info.ts_refclk, kGmRefclk);
-  EXPECT_EQ(info.version, 1);
+  struct ipmx_tx_info info = Info();
+  EXPECT_STREQ(info.stream.ts_refclk, kGmRefclk);
+  EXPECT_EQ(info.stream.version, 1);
 }
 
 /* A change before any SR went out is not a change a receiver saw: no bump, the first SR
  * already has the new string at version 0. */
 TEST_F(IpmxRefclkSessionTest, PtpBetweenCreateAndTheFirstSrIsNoBump) {
   ASSERT_EQ(ut_sr_attach(ctx_), 0);
-  EXPECT_STREQ(Info().ts_refclk, kLocalmac);
+  EXPECT_STREQ(Info().stream.ts_refclk, kLocalmac);
   struct ut_sr_ptp ptp = GoodPtp();
   ut_sr_set_ptp(ctx_, &ptp);
   std::vector<uint8_t> block = NextInfoBlock();
@@ -453,7 +453,7 @@ TEST_F(IpmxRefclkSessionTest, BumpAddsOneToTheAppVersion) {
   struct ut_sr_ptp ptp = GoodPtp();
   ut_sr_set_ptp(ctx_, &ptp);
   EXPECT_EQ(NextInfoBlock()[kVersion], 8);
-  EXPECT_EQ(Info().version, 8);
+  EXPECT_EQ(Info().stream.version, 8);
 }
 
 /* The 8-bit version wraps from 255 to 0. */
@@ -480,11 +480,11 @@ TEST_F(IpmxRefclkSessionTest, GetterMatchesTheSrAfterEachChange) {
     ptp.connected = i % 2;
     ut_sr_set_ptp(ctx_, &ptp);
     std::vector<uint8_t> block = NextInfoBlock();
-    struct ipmx_video_info info = Info();
-    EXPECT_EQ(Refclk(block), std::string(info.ts_refclk));
-    EXPECT_EQ(block[kVersion], info.version);
-    EXPECT_EQ(0,
-              memcmp(&block[IPMX_TS_REFCLK_OFFSET], info.ts_refclk, IPMX_TS_REFCLK_LEN));
+    struct ipmx_tx_info info = Info();
+    EXPECT_EQ(Refclk(block), std::string(info.stream.ts_refclk));
+    EXPECT_EQ(block[kVersion], info.stream.version);
+    EXPECT_EQ(0, memcmp(&block[IPMX_TS_REFCLK_OFFSET], info.stream.ts_refclk,
+                        IPMX_TS_REFCLK_LEN));
   }
 }
 
@@ -504,15 +504,16 @@ TEST_F(IpmxRefclkSessionTest, GetterNeverMixesTwoStates) {
   std::atomic<int> reads{0};
   std::thread reader([&]() {
     while (!done.load()) {
-      struct ipmx_video_info info;
+      struct ipmx_tx_info info;
       if (ut_sr_get_info(ctx_, &info) < 0) {
         torn++;
         continue;
       }
       char expect[IPMX_TS_REFCLK_LEN];
       (void)snprintf(expect, sizeof(expect),
-                     "ptp=IEEE1588-2008:00-00-00-00-00-00-00-%02X:127", info.version);
-      if (strncmp(info.ts_refclk, expect, sizeof(expect))) torn++;
+                     "ptp=IEEE1588-2008:00-00-00-00-00-00-00-%02X:127",
+                     info.stream.version);
+      if (strncmp(info.stream.ts_refclk, expect, sizeof(expect))) torn++;
       reads++;
     }
   });
@@ -527,7 +528,7 @@ TEST_F(IpmxRefclkSessionTest, GetterNeverMixesTwoStates) {
   reader.join();
   EXPECT_GT(reads.load(), 0);
   EXPECT_EQ(torn.load(), 0);
-  EXPECT_EQ(Info().version, kChanges);
+  EXPECT_EQ(Info().stream.version, kChanges);
 }
 
 /* The PTP thread is mid-way through storing an Announce (seqcount odd) at packet 0: the
@@ -562,9 +563,9 @@ TEST_F(IpmxRefclkSessionTest, AppSetBeforeTheFirstSrIsNoBump) {
   EXPECT_EQ(Refclk(block), kAppRefclk);
   EXPECT_TRUE(RefclkZeroPadded(block));
   EXPECT_EQ(block[kVersion], 0);
-  struct ipmx_video_info info = Info();
-  EXPECT_STREQ(info.ts_refclk, kAppRefclk);
-  EXPECT_EQ(info.version, 0);
+  struct ipmx_tx_info info = Info();
+  EXPECT_STREQ(info.stream.ts_refclk, kAppRefclk);
+  EXPECT_EQ(info.stream.version, 0);
 }
 
 /* Set while streaming: the next SR carries it with version + 1. */
@@ -575,9 +576,9 @@ TEST_F(IpmxRefclkSessionTest, AppSetChangeBumpsInTheNextSr) {
   std::vector<uint8_t> block = NextInfoBlock();
   EXPECT_EQ(Refclk(block), kAppRefclk);
   EXPECT_EQ(block[kVersion], 1);
-  struct ipmx_video_info info = Info();
-  EXPECT_STREQ(info.ts_refclk, kAppRefclk);
-  EXPECT_EQ(info.version, 1);
+  struct ipmx_tx_info info = Info();
+  EXPECT_STREQ(info.stream.ts_refclk, kAppRefclk);
+  EXPECT_EQ(info.stream.version, 1);
 }
 
 /* The app may also set a localmac form, e.g. when pmc reports gmPresent false. */
@@ -640,7 +641,7 @@ TEST_F(IpmxRefclkSessionTest, AppSetNullRestoresTheAutomaticString) {
   std::vector<uint8_t> block = NextInfoBlock();
   EXPECT_EQ(Refclk(block), "ptp=IEEE1588-2008:EC-46-70-FF-FE-10-FF-B0:1");
   EXPECT_EQ(block[kVersion], 2);
-  EXPECT_STREQ(Info().ts_refclk, "ptp=IEEE1588-2008:EC-46-70-FF-FE-10-FF-B0:1");
+  EXPECT_STREQ(Info().stream.ts_refclk, "ptp=IEEE1588-2008:EC-46-70-FF-FE-10-FF-B0:1");
 }
 
 /* Dropping an override equal to the automatic string changes nothing on the wire. */
@@ -705,10 +706,11 @@ TEST_F(IpmxRefclkSessionTest, AppSetInvalidRejectedAndWireUnchanged) {
   EXPECT_EQ(block[kVersion], 0);
 }
 
-/* A session that was never attached with IPMX has no SR state: -EIO, also for NULL. */
+/* A session that was never attached with IPMX has no SR state: -ENOTSUP, also for NULL.
+ */
 TEST_F(IpmxRefclkSessionTest, AppSetIpmxOffSessionRejected) {
-  EXPECT_EQ(ut_sr_set_ts_refclk(ctx_, kAppRefclk), -EIO);
-  EXPECT_EQ(ut_sr_set_ts_refclk(ctx_, nullptr), -EIO);
+  EXPECT_EQ(ut_sr_set_ts_refclk(ctx_, kAppRefclk), -ENOTSUP);
+  EXPECT_EQ(ut_sr_set_ts_refclk(ctx_, nullptr), -ENOTSUP);
 }
 
 /* The setter is mid-way through writing (seqcount odd) at packet 0: the transmitter keeps

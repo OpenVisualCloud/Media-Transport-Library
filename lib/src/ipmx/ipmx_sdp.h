@@ -32,7 +32,7 @@ struct ipmx_sdp_media {
   bool wide; /* ST 2110-21 type W, else type N */
   uint8_t num_port;
   struct ipmx_sdp_leg leg[MTL_SESSION_PORT_MAX];
-  struct ipmx_video_info info;
+  struct ipmx_tx_info info;
   bool jxsv; /* st22: the jxs and bitrate_kbps fields are set */
   struct ipmx_jxs_info jxs;
   uint32_t bitrate_kbps;
@@ -53,10 +53,6 @@ int ipmx_sdp_build(const struct ipmx_sdp_media* m, uint64_t sess_id,
  */
 uint32_t ipmx_sdp_jxsv_kbps(uint64_t frame_max, uint32_t pkt_len, uint32_t rate_num,
                             uint32_t rate_den);
-
-struct st_tx_video_session_impl;
-/** The SDP of s, see ipmx_st20_tx_get_sdp(). */
-int ipmx_sdp_tx_get(struct st_tx_video_session_impl* s, char* buf, size_t len);
 
 #ifdef __cplusplus
 }

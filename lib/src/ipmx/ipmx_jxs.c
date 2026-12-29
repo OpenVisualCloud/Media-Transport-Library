@@ -29,17 +29,24 @@
 
 /* ISO/IEC 21122-2 Table A.8, only the levels TR-08 section 8.1.1 allows */
 static const struct ipmx_jxs_level {
-  uint8_t plev;
+  const char* name; /* as the VSF ipmx_jxsv_validate_pcap.py names it */
+  uint8_t plev;     /* the high byte of Plev */
   uint32_t w_max;
   uint32_t h_max;
   uint64_t l_max;
   uint64_t rs_max; /* samples per second */
 } ipmx_jxs_levels[] = {
-    {IPMX_JXS_LEVEL_1K_1, 1280, 5120, 2621440, 83558400},        /* 1k-1 */
-    {IPMX_JXS_LEVEL_2K_1, 2048, 8192, 4194304, 133693440},       /* 2k-1 */
-    {IPMX_JXS_LEVEL_4K_2, 4096, 16384, 16777216, 534773760},     /* 4k-2 */
-    {IPMX_JXS_LEVEL_8K_2, 8192, 32768, 67108864, 2139095040ULL}, /* 8k-2 */
+    {"1k-1", 0x04, 1280, 5120, 2621440, 83558400},
+    {"2k-1", 0x10, 2048, 8192, 4194304, 133693440},
+    {"4k-2", 0x24, 4096, 16384, 16777216, 534773760},
+    {"8k-2", 0x34, 8192, 32768, 67108864, 2139095040ULL},
 };
+
+const char* ipmx_jxs_level_name(uint16_t plev) {
+  for (size_t i = 0; i < MTL_ARRAY_SIZE(ipmx_jxs_levels); i++)
+    if (ipmx_jxs_levels[i].plev == plev >> 8) return ipmx_jxs_levels[i].name;
+  return NULL;
+}
 
 int ipmx_jxs_plev(uint32_t width, uint32_t height, enum st_fps fps, size_t codestream_max,
                   uint16_t* plev) {
@@ -134,15 +141,33 @@ static int ipmx_jxs_cdt_check(const uint8_t* p, uint16_t len, uint8_t depth) {
   return 0;
 }
 
-/* the marker segment at off: its marker, and its length that counts itself */
+/* the marker segment at off: its marker, 0 if cut, and its length that counts itself */
 static int ipmx_jxs_segment(const uint8_t* cs, size_t size, size_t off, uint16_t* marker,
                             uint16_t* len) {
+  *marker = size - off < 2 ? 0 : ipmx_jxs_u16(cs + off);
   if (size - off < 4) return -IPMX_JXS_PIH_TRUNCATED;
-  *marker = ipmx_jxs_u16(cs + off);
   *len = ipmx_jxs_u16(cs + off + 2);
   if ((*marker >> 8) != 0xff || *len < 2) return -IPMX_JXS_PIH_BAD_SEGMENT;
   if (size - off - 2 < *len) return -IPMX_JXS_PIH_TRUNCATED;
   return 0;
+}
+
+/* ISO/IEC 21122-1 A.4.5: from off, after the PIH, the CDT precedes the first slice, other
+ * segments may come before it */
+static int ipmx_jxs_cdt_find(const uint8_t* cs, size_t size, size_t off, uint8_t depth) {
+  uint16_t marker, len;
+
+  while (true) {
+    int ret = ipmx_jxs_segment(cs, size, off, &marker, &len);
+
+    /* these have no length, or none that matters here */
+    if (marker == IPMX_JXS_SLH || marker == IPMX_JXS_EOC) return -IPMX_JXS_PIH_NO_CDT;
+    if (marker == IPMX_JXS_SOC) return -IPMX_JXS_PIH_REPEATED;
+    if (ret < 0) return ret;
+    if (marker == IPMX_JXS_CAP || marker == IPMX_JXS_PIH) return -IPMX_JXS_PIH_REPEATED;
+    if (marker == IPMX_JXS_CDT) return ipmx_jxs_cdt_check(cs + off + 4, len, depth);
+    off += 2 + len;
+  }
 }
 
 int ipmx_jxs_pih_check(const uint8_t* cs, size_t size, uint32_t width, uint32_t height,
@@ -165,21 +190,7 @@ int ipmx_jxs_pih_check(const uint8_t* cs, size_t size, uint32_t width, uint32_t 
   if (len != IPMX_JXS_PIH_LEN) return -IPMX_JXS_PIH_LPIH;
   ret = ipmx_jxs_pih_body_check(cs + off + 4, size, width, height, plev);
   if (ret < 0) return ret;
-  off += 2 + len;
-
-  /* A.4.5: the CDT precedes the first slice, other segments may come before it */
-  while (true) {
-    if (size - off >= 2) {
-      marker = ipmx_jxs_u16(cs + off);
-      if (marker == IPMX_JXS_SLH || marker == IPMX_JXS_EOC) return -IPMX_JXS_PIH_NO_CDT;
-      if (marker == IPMX_JXS_SOC) return -IPMX_JXS_PIH_REPEATED;
-    }
-    ret = ipmx_jxs_segment(cs, size, off, &marker, &len);
-    if (ret < 0) return ret;
-    if (marker == IPMX_JXS_CAP || marker == IPMX_JXS_PIH) return -IPMX_JXS_PIH_REPEATED;
-    if (marker == IPMX_JXS_CDT) return ipmx_jxs_cdt_check(cs + off + 4, len, depth);
-    off += 2 + len;
-  }
+  return ipmx_jxs_cdt_find(cs, size, off + 2 + len, depth);
 }
 
 static const char* const ipmx_jxs_pih_err_names[] = {

@@ -41,6 +41,7 @@ static struct mtl_dma_lender_dev* ut20_dma_request_dev(struct mtl_main_impl* imp
 /* rv_attach()'s rx queues are fakes, so a session attaches without a NIC. */
 #define mt_rxq_get ut20_rxq_get
 #define mt_rxq_put ut20_rxq_put
+#include "st2110/pipeline/st20_pipeline_rx.h"
 #include "st2110/st_rx_video_session.h"
 #undef ST_RX_VIDEO_DMA_MIN_SIZE
 #define ST_RX_VIDEO_DMA_MIN_SIZE 0
@@ -163,6 +164,7 @@ struct ut20_fake_dma {
 
 #define UT20_FRAME_COUNT 2
 
+#include "ipmx/ipmx_api.h"
 #include "session/st20_harness.h"
 
 /* ── opaque context ───────────────────────────────────────────────────── */
@@ -2455,6 +2457,21 @@ uint16_t ut20_dst_port(const ut20_test_ctx* ctx, enum mtl_session_port port) {
 int ut20_ipmx_tp_stat(ut20_test_ctx* ctx, enum mtl_session_port port,
                       struct ipmx_rx_tp_stat* stat) {
   return ipmx_vrx_stat_get(&ctx->session, port, stat);
+}
+
+int ut20_ipmx_api_tp_stat(ut20_test_ctx* ctx, bool pipeline, enum mtl_session_port port,
+                          struct ipmx_rx_tp_stat* stat, size_t size) {
+  struct st_rx_video_session_handle_impl handle = {
+      .type = MT_HANDLE_RX_VIDEO,
+      .impl = &ctx->session,
+  };
+  struct st20p_rx_ctx pipeline_ctx = {
+      .type = MT_ST20_HANDLE_PIPELINE_RX,
+      .transport = &handle,
+  };
+
+  return pipeline ? ipmx_st20p_rx_get_tp_stat(&pipeline_ctx, port, stat, size)
+                  : ipmx_st20_rx_get_tp_stat(&handle, port, stat, size);
 }
 
 int ut20_ipmx_tp_limit(ut20_test_ctx* ctx, int pkt_per_frame, enum st_fps fps,

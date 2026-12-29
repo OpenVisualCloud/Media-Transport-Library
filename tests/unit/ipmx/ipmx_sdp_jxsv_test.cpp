@@ -8,7 +8,7 @@
  * the RFC 9134 parameters TR-08 section 7 lists. The st20 SDP of ipmx_sdp_test.cpp
  * stays byte for byte; on st22 ipmx_sdp_build() changes the rtpmap to jxsv/90000, adds
  * b=AS after c= in each media section and writes the jxsv fmtp. Its values come from
- * the same ipmx_video_info (MIB 0x0003) and struct ipmx_jxs_info (MIB 0x0008) the
+ * the same ipmx_tx_info (MIB 0x0003) and struct ipmx_jxs_info (MIB 0x0008) the
  * Sender Report carries, kept once in struct ipmx_sr_tx at create.
  *
  * b=AS is the ceiling in kbit/s of the maximum IP-layer rate: max packets per frame
@@ -17,7 +17,7 @@
  * default UDP size (MTL_PKT_MAX_RTP_BYTES 1352 less the 16 octet RTP + RFC 9134 header,
  * rounded down to 128).
  *
- * The session cases drive lib/src/ipmx/ipmx_sdp.c and ipmx_sr.c through
+ * The session cases drive lib/src/ipmx/ipmx_desc.c and ipmx_sr.c through
  * ipmx_sr_harness.c. The goldens were checked offline with the VSF
  * sdp_validation_script.py (standards and config pass, no FAIL, no Warning).
  *
@@ -152,7 +152,7 @@ TEST(IpmxSdpJxsvKbpsTest, ClampedToUint32Max) {
 
 struct ipmx_sdp_media JxsvMedia() {
   struct ipmx_sdp_media m = {};
-  struct ipmx_video_info* info = &m.info;
+  struct ipmx_tx_info* info = &m.info;
 
   (void)snprintf(m.name, sizeof(m.name), "jxs1");
   m.payload_type = kPt;
@@ -167,22 +167,23 @@ struct ipmx_sdp_media JxsvMedia() {
   m.jxs.ppih = 0x4a40;
   m.jxs.plev = 0x1004;
   m.bitrate_kbps = 386011;
-  (void)snprintf(info->ts_refclk, sizeof(info->ts_refclk), "localmac=02-00-00-00-00-01");
-  (void)snprintf(info->mediaclk, sizeof(info->mediaclk), "direct=0");
-  (void)snprintf(info->sampling, sizeof(info->sampling), "RGB");
-  info->depth = 8;
-  info->par_w = 1;
-  info->par_h = 1;
-  (void)snprintf(info->range, sizeof(info->range), "NARROW");
-  (void)snprintf(info->colorimetry, sizeof(info->colorimetry), "BT709");
-  (void)snprintf(info->tcs, sizeof(info->tcs), "SDR");
-  info->width = 1920;
-  info->height = 1080;
-  info->rate_num = 60000;
-  info->rate_den = 1001;
-  info->pixclk = 124291708;
-  info->htotal = 1920;
-  info->vtotal = 1080;
+  (void)snprintf(info->stream.ts_refclk, sizeof(info->stream.ts_refclk),
+                 "localmac=02-00-00-00-00-01");
+  (void)snprintf(info->stream.mediaclk, sizeof(info->stream.mediaclk), "direct=0");
+  (void)snprintf(info->video.sampling, sizeof(info->video.sampling), "RGB");
+  info->video.depth = 8;
+  info->video.par_w = 1;
+  info->video.par_h = 1;
+  (void)snprintf(info->video.range, sizeof(info->video.range), "NARROW");
+  (void)snprintf(info->video.colorimetry, sizeof(info->video.colorimetry), "BT709");
+  (void)snprintf(info->video.tcs, sizeof(info->video.tcs), "SDR");
+  info->video.width = 1920;
+  info->video.height = 1080;
+  info->video.rate_num = 60000;
+  info->video.rate_den = 1001;
+  info->video.pixclk = 124291708;
+  info->video.htotal = 1920;
+  info->video.vtotal = 1080;
   return m;
 }
 
@@ -276,14 +277,14 @@ TEST(IpmxSdpJxsvBuildTest, TpAlwaysWide) {
 TEST(IpmxSdpJxsvBuildTest, InterlacedSegmentedOrParRefused) {
   char buf[IPMX_SDP_MAX];
   struct ipmx_sdp_media m = JxsvMedia();
-  m.info.interlaced = true;
+  m.info.video.interlaced = true;
   EXPECT_EQ(ipmx_sdp_build(&m, kTaiNs, 1, buf, sizeof(buf)), -ENOTSUP);
   m = JxsvMedia();
-  m.info.segmented = true;
+  m.info.video.segmented = true;
   EXPECT_EQ(ipmx_sdp_build(&m, kTaiNs, 1, buf, sizeof(buf)), -ENOTSUP);
   m = JxsvMedia();
-  m.info.par_w = 4;
-  m.info.par_h = 3;
+  m.info.video.par_w = 4;
+  m.info.video.par_h = 3;
   EXPECT_EQ(ipmx_sdp_build(&m, kTaiNs, 1, buf, sizeof(buf)), -ENOTSUP);
 }
 
@@ -302,7 +303,7 @@ TEST(IpmxSdpJxsvBuildTest, ShortBufferIsEnospcAndEmpty) {
  * promises for st22 too */
 TEST(IpmxSdpJxsvBuildTest, LargestFitsIpmxSdpMax) {
   struct ipmx_sdp_media m = JxsvMedia();
-  struct ipmx_video_info* info = &m.info;
+  struct ipmx_tx_info* info = &m.info;
 
   memset(m.name, 'n', sizeof(m.name) - 1);
   m.payload_type = 127;
@@ -315,20 +316,20 @@ TEST(IpmxSdpJxsvBuildTest, LargestFitsIpmxSdpMax) {
   m.jxs.packetmode = true;
   m.jxs.plev = 0x3406;
   m.bitrate_kbps = UINT32_MAX;
-  memset(info->ts_refclk, 'r', sizeof(info->ts_refclk));
-  memset(info->mediaclk, 'm', sizeof(info->mediaclk));
-  memset(info->sampling, 's', sizeof(info->sampling));
-  memset(info->range, 'g', sizeof(info->range));
-  memset(info->colorimetry, 'c', sizeof(info->colorimetry));
-  memset(info->tcs, 't', sizeof(info->tcs));
-  info->depth = 255;
-  info->width = 65535;
-  info->height = 65535;
-  info->rate_num = UINT32_MAX;
-  info->rate_den = UINT32_MAX;
-  info->pixclk = UINT64_MAX;
-  info->htotal = 65535;
-  info->vtotal = 65535;
+  memset(info->stream.ts_refclk, 'r', sizeof(info->stream.ts_refclk));
+  memset(info->stream.mediaclk, 'm', sizeof(info->stream.mediaclk));
+  memset(info->video.sampling, 's', sizeof(info->video.sampling));
+  memset(info->video.range, 'g', sizeof(info->video.range));
+  memset(info->video.colorimetry, 'c', sizeof(info->video.colorimetry));
+  memset(info->video.tcs, 't', sizeof(info->video.tcs));
+  info->video.depth = 255;
+  info->video.width = 65535;
+  info->video.height = 65535;
+  info->video.rate_num = UINT32_MAX;
+  info->video.rate_den = UINT32_MAX;
+  info->video.pixclk = UINT64_MAX;
+  info->video.htotal = 65535;
+  info->video.vtotal = 65535;
 
   char buf[IPMX_SDP_MAX];
   int len = ipmx_sdp_build(&m, UINT64_MAX, UINT64_MAX, buf, sizeof(buf));
@@ -495,7 +496,7 @@ TEST_F(IpmxSdpJxsvSessionTest, FmtpMatchesTheSenderReport) {
   ASSERT_NO_FATAL_FAILURE(Create1080p3bpp());
   ut_sr_set_st22_tk(ctx_, true, false);
   ASSERT_EQ(ut_sr_attach(ctx_), 0);
-  struct ipmx_video_info info;
+  struct ipmx_tx_info info;
   ASSERT_EQ(ut_sr_get_info(ctx_, &info), 0);
   uint8_t rtcp[UT_SR_PKT_MAX];
   ut_sr_build(ctx_, rtcp, kTaiNs, 1000);
@@ -521,16 +522,16 @@ TEST_F(IpmxSdpJxsvSessionTest, FmtpMatchesTheSenderReport) {
   EXPECT_EQ(Be16(mib + 8), 0x1004);
   EXPECT_EQ(fmtp["level"], "2k-1");
   EXPECT_EQ(fmtp["sublevel"], "Sublev3bpp");
-  EXPECT_EQ(fmtp["sampling"], info.sampling);
-  EXPECT_EQ(fmtp["depth"], std::to_string(info.depth));
-  EXPECT_EQ(fmtp["width"], std::to_string(info.width));
-  EXPECT_EQ(fmtp["height"], std::to_string(info.height));
-  EXPECT_EQ(fmtp["colorimetry"], info.colorimetry);
-  EXPECT_EQ(fmtp["TCS"], info.tcs);
-  EXPECT_EQ(fmtp["RANGE"], info.range);
-  EXPECT_EQ(fmtp["measuredpixclk"], std::to_string(info.pixclk));
-  EXPECT_EQ(fmtp["vtotal"], std::to_string(info.vtotal));
-  EXPECT_EQ(fmtp["htotal"], std::to_string(info.htotal));
+  EXPECT_EQ(fmtp["sampling"], info.video.sampling);
+  EXPECT_EQ(fmtp["depth"], std::to_string(info.video.depth));
+  EXPECT_EQ(fmtp["width"], std::to_string(info.video.width));
+  EXPECT_EQ(fmtp["height"], std::to_string(info.video.height));
+  EXPECT_EQ(fmtp["colorimetry"], info.video.colorimetry);
+  EXPECT_EQ(fmtp["TCS"], info.video.tcs);
+  EXPECT_EQ(fmtp["RANGE"], info.video.range);
+  EXPECT_EQ(fmtp["measuredpixclk"], std::to_string(info.video.pixclk));
+  EXPECT_EQ(fmtp["vtotal"], std::to_string(info.video.vtotal));
+  EXPECT_EQ(fmtp["htotal"], std::to_string(info.video.htotal));
   EXPECT_EQ(fmtp.count("PM"), 0u);
   EXPECT_EQ(fmtp.count("fbblevel"), 0u);
 }
@@ -601,13 +602,13 @@ TEST_F(IpmxSdpJxsvSessionTest, VersionUpOnDestinationUpdate) {
   EXPECT_EQ(SessVersion(), "2");
 }
 
-/* ipmx_st22[p]_tx_get_sdp(): the session SDP through both handle kinds; -EIO without the
- * IPMX flag or on a handle of another type, -EINVAL without a buffer */
+/* ipmx_st22[p]_tx_get_sdp(): the session SDP through both handle kinds; -ENOTSUP without
+ * the IPMX flag or on a handle of another type, -EINVAL without a buffer */
 TEST_F(IpmxSdpJxsvSessionTest, PublicGetters) {
   char buf[IPMX_SDP_MAX];
   ASSERT_NO_FATAL_FAILURE(Create1080p3bpp());
   for (bool pipeline : {false, true})
-    EXPECT_EQ(ut_sr_api_st22_get_sdp(ctx_, pipeline, true, buf, sizeof(buf)), -EIO);
+    EXPECT_EQ(ut_sr_api_st22_get_sdp(ctx_, pipeline, true, buf, sizeof(buf)), -ENOTSUP);
   ASSERT_EQ(ut_sr_attach(ctx_), 0);
   const std::string sdp = Sdp();
   for (bool pipeline : {false, true}) {

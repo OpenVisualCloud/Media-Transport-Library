@@ -85,7 +85,7 @@ void runIpmxTp(NoCtxTest* test, st_tests_context* ctx, enum st_frame_fmt frame_f
 
   struct ipmx_rx_tp_stat stat;
   ASSERT_EQ(ipmx_st20p_rx_get_tp_stat(bundle.handler->sessionsHandleRx,
-                                      MTL_SESSION_PORT_P, &stat),
+                                      MTL_SESSION_PORT_P, &stat, sizeof(stat)),
             0);
   const uint32_t measured = stat.frames_compliant + stat.frames_failed;
   (void)fprintf(
