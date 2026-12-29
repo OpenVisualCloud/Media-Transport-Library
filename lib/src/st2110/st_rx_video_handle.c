@@ -2521,6 +2521,7 @@ int rvs_tasklet_handler(void* priv) {
   for (sidx = 0; sidx < mgr->max_idx; sidx++) {
     s = rx_video_session_try_get(mgr, sidx);
     if (!s) continue;
+    mgr->polled = s;
     if (time_measure) tsc_s = mt_get_tsc(impl);
 
     pending += rv_session_visit(impl, s);
@@ -2530,6 +2531,7 @@ int rvs_tasklet_handler(void* priv) {
       mt_stat_u64_update(&s->stat_time, delta_ns);
     }
 
+    mgr->polled = NULL;
     rx_video_session_put(mgr, sidx);
   }
 

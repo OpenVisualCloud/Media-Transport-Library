@@ -30,13 +30,24 @@ class St20RxSessionLockTest : public ::testing::TestWithParam<ut20_cb_api> {
   ut20_cb_ctx* ctx_ = nullptr;
 };
 
-using St20RxSessionLockOwnCallbackTest = St20RxSessionLockTest;
+using St20RxSessionLockOwnStatsTest = St20RxSessionLockTest;
+using St20RxSessionLockOwnControlTest = St20RxSessionLockTest;
 using St20RxSessionLockPeerStatsTest = St20RxSessionLockTest;
 using St20RxSessionLockPeerControlTest = St20RxSessionLockTest;
 using St20RxSessionLockOtherThreadTest = St20RxSessionLockTest;
+using St20RxSessionLockMigrateTest = St20RxSessionLockTest;
 
-/* Its scheduler would spin on the lock it holds itself. */
-TEST_P(St20RxSessionLockOwnCallbackTest, LeavesTheSessionWorking) {
+/* The scheduler thread already holds the lock there, and keeps it for the rest of the
+ * poll. */
+TEST_P(St20RxSessionLockOwnStatsTest, WorkFromTheSessionsOwnCallback) {
+  EXPECT_EQ(0, ut20_cb_call_in_poll(ctx_, GetParam(), 0));
+  EXPECT_TRUE(ut20_cb_took_effect(ctx_, GetParam()));
+  EXPECT_TRUE(ut20_cb_poll_kept_lock(ctx_));
+  EXPECT_FALSE(ut20_cb_polling(ctx_)); /* later callers on that thread lock again */
+}
+
+/* The tasklet still uses the session after the callback returns. */
+TEST_P(St20RxSessionLockOwnControlTest, LeavesTheSessionWorking) {
   ASSERT_EQ(-EBUSY, ut20_cb_call_in_poll(ctx_, GetParam(), 0));
   EXPECT_FALSE(ut20_cb_took_effect(ctx_, GetParam()));
 
@@ -50,6 +61,17 @@ TEST_P(St20RxSessionLockOwnCallbackTest, LeavesTheSessionWorking) {
 TEST_P(St20RxSessionLockPeerStatsTest, WorkFromAnotherSessionsCallback) {
   EXPECT_EQ(0, ut20_cb_call_in_poll(ctx_, GetParam(), 1));
   EXPECT_TRUE(ut20_cb_took_effect(ctx_, GetParam()));
+  EXPECT_TRUE(ut20_cb_poll_kept_lock(ctx_));
+}
+
+/* Waiting would stall the scheduler for as long as the other thread holds it. */
+TEST_P(St20RxSessionLockPeerStatsTest, ReturnBusyWhileAnotherThreadHoldsTheLock) {
+  bool returned_while_held = false;
+
+  EXPECT_EQ(-EBUSY,
+            ut20_cb_call_in_poll_while_held(ctx_, GetParam(), 1, &returned_while_held));
+  EXPECT_TRUE(returned_while_held);
+  EXPECT_FALSE(ut20_cb_took_effect(ctx_, GetParam()));
 }
 
 /* Refused by thread, not by lock state, which other threads change. */
@@ -63,6 +85,17 @@ TEST_P(St20RxSessionLockOtherThreadTest, WaitsForThePollThenTakesEffect) {
 
   EXPECT_EQ(0, ut20_cb_call_during_poll(ctx_, GetParam(), &returned_during_poll));
   EXPECT_FALSE(returned_during_poll);
+  EXPECT_TRUE(ut20_cb_took_effect(ctx_, GetParam()));
+}
+
+/* A call that waited out the move releases the old slot and works under the new one. */
+TEST_P(St20RxSessionLockMigrateTest, TakesTheSlotTheSessionMovedTo) {
+  bool old_slot_free = false, waited_for_new_slot = false;
+
+  EXPECT_EQ(0, ut20_cb_call_during_migrate(ctx_, GetParam(), &old_slot_free,
+                                           &waited_for_new_slot));
+  EXPECT_TRUE(old_slot_free);
+  EXPECT_TRUE(waited_for_new_slot);
   EXPECT_TRUE(ut20_cb_took_effect(ctx_, GetParam()));
 }
 
@@ -84,9 +117,11 @@ std::string CallName(const ::testing::TestParamInfo<ut20_cb_api>& info) {
   return std::to_string(info.param);
 }
 
-INSTANTIATE_TEST_SUITE_P(Calls, St20RxSessionLockOwnCallbackTest,
-                         ::testing::Values(UT20_CB_STATS_GET, UT20_CB_STATS_RESET,
-                                           UT20_CB_UPDATE_SRC, UT20_CB_FREE,
+INSTANTIATE_TEST_SUITE_P(Calls, St20RxSessionLockOwnStatsTest,
+                         ::testing::Values(UT20_CB_STATS_GET, UT20_CB_STATS_RESET),
+                         CallName);
+INSTANTIATE_TEST_SUITE_P(Calls, St20RxSessionLockOwnControlTest,
+                         ::testing::Values(UT20_CB_UPDATE_SRC, UT20_CB_FREE,
                                            UT20_CB_ST22_UPDATE_SRC, UT20_CB_ST22_FREE),
                          CallName);
 INSTANTIATE_TEST_SUITE_P(Calls, St20RxSessionLockPeerStatsTest,
@@ -98,5 +133,8 @@ INSTANTIATE_TEST_SUITE_P(Calls, St20RxSessionLockPeerControlTest,
                          CallName);
 INSTANTIATE_TEST_SUITE_P(Calls, St20RxSessionLockOtherThreadTest,
                          ::testing::Values(UT20_CB_STATS_GET, UT20_CB_FREE), CallName);
+INSTANTIATE_TEST_SUITE_P(Calls, St20RxSessionLockMigrateTest,
+                         ::testing::Values(UT20_CB_STATS_GET, UT20_CB_STATS_RESET),
+                         CallName);
 
 }  // namespace

@@ -259,6 +259,9 @@ static int rx_video_migrate_to(struct mtl_main_impl* impl,
   int i;
   /* find one empty slot in the new sch */
   for (i = 0; i < ST_SCH_MAX_RX_VIDEO_SESSIONS; i++) {
+    /* rx_video_mgr_mutex keeps sessions[] still; a taken slot's lock may be held by a
+     * callback that waits for the lock of s */
+    if (to_rx_mgr->sessions[i]) continue;
     if (!rx_video_session_get_empty(to_rx_mgr, i)) continue;
     /* remove from old sch */
     from_rx_mgr->sessions[from_idx] = NULL;

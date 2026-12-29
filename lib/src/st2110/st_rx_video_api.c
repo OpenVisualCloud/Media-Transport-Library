@@ -598,13 +598,33 @@ static void rv_api_get_queue_meta(struct st_rx_video_session_impl* s,
   }
 }
 
-/* its scheduler thread holds the lock in the session's callbacks: try it only there */
-static int rv_stats_lock(struct st_rx_video_sessions_mgr* mgr, int idx) {
-  if (!mt_sch_on_own_thread(mt_sch_instance(mgr->parent, mgr->idx))) {
-    rte_spinlock_lock(&mgr->mutex[idx]);
-    return 0;
+/* 0 with the lock of s held and its slot in *mgr / *idx, or with *held in the callbacks
+ * of s, which its tasklet runs under that lock. Elsewhere on that scheduler thread it
+ * only tries the lock, as waiting would stall the scheduler for as long as another
+ * thread holds it: -EBUSY. -EIO if neither try found s in the slot it read, as
+ * migrations moved it. */
+static int rv_stats_lock(struct st_rx_video_session_impl* s,
+                         struct st_rx_video_sessions_mgr** mgr, int* idx, bool* held) {
+  /* a migration moves s before it releases the old slot, so one retry finds it */
+  for (int tries = 0; tries < 2; tries++) {
+    struct st_rx_video_sessions_mgr* m = s->parent;
+    int i = s->idx;
+
+    *mgr = m;
+    *idx = i;
+    *held = false;
+    if (!mt_sch_on_own_thread(mt_sch_instance(m->parent, m->idx))) {
+      rte_spinlock_lock(&m->mutex[i]);
+    } else if (m->polled == s) {
+      *held = true;
+      return 0;
+    } else if (!rte_spinlock_trylock(&m->mutex[i])) {
+      return -EBUSY;
+    }
+    if (m->sessions[i] == s) return 0;
+    rte_spinlock_unlock(&m->mutex[i]);
   }
-  return rte_spinlock_trylock(&mgr->mutex[idx]) ? 0 : -EBUSY;
+  return -EIO;
 }
 
 /* gets a scheduler with the quota and attaches the session to it */
@@ -829,13 +849,14 @@ int st20_rx_get_session_stats(st20_rx_handle handle, struct st20_rx_user_stats* 
 
   MT_HANDLE_GUARD(s_impl, MT_HANDLE_RX_VIDEO, -EINVAL);
   struct st_rx_video_session_impl* s = s_impl->impl;
-  struct st_rx_video_sessions_mgr* mgr = s->parent;
-  int idx = s->idx;
-  int ret = rv_stats_lock(mgr, idx);
+  struct st_rx_video_sessions_mgr* mgr;
+  int idx;
+  bool held;
+  int ret = rv_stats_lock(s, &mgr, &idx, &held);
 
   if (!ret) {
     memcpy(stats, &s->port_user_stats, sizeof(*stats));
-    rx_video_session_put(mgr, idx);
+    if (!held) rx_video_session_put(mgr, idx);
   }
   MT_HANDLE_RELEASE(s_impl);
   return ret;
@@ -851,15 +872,16 @@ int st20_rx_reset_session_stats(st20_rx_handle handle) {
 
   MT_HANDLE_GUARD(s_impl, MT_HANDLE_RX_VIDEO, -EINVAL);
   struct st_rx_video_session_impl* s = s_impl->impl;
-  struct st_rx_video_sessions_mgr* mgr = s->parent;
-  int idx = s->idx;
-  int ret = rv_stats_lock(mgr, idx);
+  struct st_rx_video_sessions_mgr* mgr;
+  int idx;
+  bool held;
+  int ret = rv_stats_lock(s, &mgr, &idx, &held);
 
   if (!ret) {
     memset(&s->port_user_stats, 0, sizeof(s->port_user_stats));
     memset(&s->stat_snapshot, 0, sizeof(s->stat_snapshot));
     rte_atomic32_set(&s->stat_frames_received, 0);
-    rx_video_session_put(mgr, idx);
+    if (!held) rx_video_session_put(mgr, idx);
   }
   MT_HANDLE_RELEASE(s_impl);
   return ret;

@@ -216,6 +216,10 @@ bool ut22p_destroying(const ut22p_ctx* ctx) {
   return atomic_load(&ctx->pipeline.lc_destroying);
 }
 
+uint32_t ut22p_refs(const ut22p_ctx* ctx) {
+  return atomic_load(&ctx->pipeline.lc_refcnt);
+}
+
 void ut22p_set_transport(ut22p_ctx* ctx, st22_rx_handle transport) {
   ctx->pipeline.transport = transport;
 }
