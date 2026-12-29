@@ -22,7 +22,11 @@ PARTS = ("dpdk", "mtl")
 
 # Each value of a stat dump, and the metric that it counts for.
 _METRICS = (
-    ("scheduler {} loop (ns)", re.compile(r"SCH\((\d+):.*avg loop (\d+) ns")),
+    # Not the system scheduler of a multi-core case, which is empty.
+    (
+        "scheduler {} loop (ns)",
+        re.compile(r"SCH\((\d+):.*tasklets [1-9]\d*, .*avg loop (\d+) ns"),
+    ),
     (
         "session CPU busy (MTL score)",
         re.compile(r"_VIDEO_SESSION\(.*throughput .*cpu busy ([\d.]+)"),
@@ -181,15 +185,19 @@ def rows(runs: list[dict]) -> list[dict]:
 
 def most_row(most: dict) -> list[dict]:
     """The row of the most sessions that each build carried, or no row. *most* has the
-    result of perf_ramp.run_ramp() of each build. Only MTL or the line rate is a limit
-    that says something about a build."""
+    result of perf_ramp.run_ramp() of each build. A build that something else than MTL
+    stopped carries at least its sessions, so the build with fewer sessions decides."""
     if not most:
         return []
     a, b = (most[x]["sessions"] for x in "AB")
-    if not (a and b and all(r["limit"] in ("MTL", LINE_RATE) for r in most.values())):
+    low, high = sorted(most.values(), key=lambda r: r["sessions"])
+    if not high["sessions"]:
         verdict = "not judged"
     elif abs(b - a) <= MOST_NOISE:
-        verdict = "same"
+        known = all(r["limit"] in ("MTL", LINE_RATE) for r in most.values())
+        verdict = "same" if known else "not judged"
+    elif low["limit"] != "MTL":
+        verdict = "not judged"
     else:
         verdict = "better" if b > a else "worse"
     return [
@@ -276,7 +284,7 @@ class Comparison:
         streams that a build sends. *ramp(build)*, if given, returns the most sessions
         that it carries. Returns why there is no result, or ""."""
         runs = []
-        most = {}
+        most, first_pair, most_rows = {}, {}, []
         compliance = {}
         notes = []
         watch = WATCH.format(counters=COUNTERS, cpus=load["app_cpus"], period=SAMPLE_S)
@@ -335,7 +343,12 @@ class Comparison:
                     compliance[build] = judge(build)
                 except Exception as e:
                     compliance[build] = {"text": f"not judged: {type(e).__name__}: {e}"}
-            for build in "AB" if ramp else "":
+            # One measurement can be wrong: a difference needs a second pair that agrees.
+            for build in "ABBA" if ramp else "":
+                if len(most) == 2 and not first_pair:
+                    first_pair = dict(most)
+                    if most_row(most)[0]["result"] not in ("better", "worse"):
+                        break
                 self._use(host, mtl_path, build)
                 try:
                     most[build] = ramp(build)
@@ -345,6 +358,10 @@ class Comparison:
                     f"Build {build} in flight: {most[build]['sessions'] or 'no'} "
                     f"sessions, limit: {most[build]['limit']}."
                 )
+            most_rows = most_row(most) if len(most) == 2 else []
+            if most_rows and first_pair:
+                if most_rows[0]["result"] != most_row(first_pair)[0]["result"]:
+                    most_rows[0]["result"] = "not clear"
         finally:
             sh(host, STOP, check=False)
             self._use(host, mtl_path, None)
@@ -358,7 +375,7 @@ class Comparison:
                         **load,
                         "names": self.names,
                         "runs": runs,
-                        "rows": rows(runs) + (most_row(most) if len(most) == 2 else []),
+                        "rows": rows(runs) + most_rows,
                         "most": most,
                         "notes": notes,
                         "compliance": compliance,

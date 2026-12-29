@@ -323,9 +323,10 @@ static int app_tx_st20p_start_source(struct st_app_tx_st20p_session* s) {
   int idx = s->idx;
 
   ret = pthread_create(&s->st20p_app_thread, NULL, app_tx_st20p_frame_thread, s);
-  if (ret < 0) {
+  if (ret) { /* a positive errno */
     err("%s(%d), thread create fail err = %d\n", __func__, idx, ret);
-    return ret;
+    s->st20p_app_thread = 0;
+    return -ret;
   }
   s->st20p_app_thread_stop = false;
 

@@ -162,8 +162,9 @@ static int app_rx_st20p_init_frame_thread(struct st_app_rx_st20p_session* s) {
   int ret, idx = s->idx;
 
   ret = pthread_create(&s->st20p_app_thread, NULL, app_rx_st20p_frame_thread, s);
-  if (ret < 0) {
-    err("%s(%d), st20p_app_thread create fail %d\n", __func__, ret, idx);
+  if (ret) { /* a positive errno */
+    err("%s(%d), st20p_app_thread create fail %d\n", __func__, idx, ret);
+    s->st20p_app_thread = 0;
     return -EIO;
   }
 
@@ -177,18 +178,19 @@ static int app_rx_st20p_init_frame_thread(struct st_app_rx_st20p_session* s) {
 static int app_rx_st20p_uinit(struct st_app_rx_st20p_session* s) {
   int ret, idx = s->idx;
 
-  st_app_uinit_display(s->display);
-  if (s->display) {
-    st_app_free(s->display);
-    s->display = NULL;
-  }
-
   s->st20p_app_thread_stop = true;
   if (s->st20p_app_thread_stop) {
     /* wake up the thread */
     info("%s(%d), wait app thread stop\n", __func__, idx);
     if (s->handle) st20p_rx_wake_block(s->handle);
     if (s->st20p_app_thread) pthread_join(s->st20p_app_thread, NULL);
+  }
+
+  /* after the thread, which writes to it */
+  st_app_uinit_display(s->display);
+  if (s->display) {
+    st_app_free(s->display);
+    s->display = NULL;
   }
 
   if (s->handle) {
