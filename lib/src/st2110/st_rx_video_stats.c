@@ -97,7 +97,7 @@ static void rv_stat_log_rate(struct st_rx_video_session_impl* s, int m_idx,
 
 /* incomplete frames and the packets dropped for their index, offset or slot */
 static void rv_stat_log_drops(struct st_rx_video_session_impl* s, int m_idx,
-                              bool backpressure) {
+                              int frames_received, bool backpressure) {
   int idx = s->idx;
   struct st20_rx_user_stats* us = &s->port_user_stats;
   struct st20_rx_user_stats* snap = &s->stat_snapshot;
@@ -120,6 +120,17 @@ static void rv_stat_log_drops(struct st_rx_video_session_impl* s, int m_idx,
            m_idx, idx, d, pkts_idx_dropped, pkts_offset_dropped, pkts_idx_oo_bitmap,
            pkts_unrecovered);
   }
+  /* at least 3 frames, and more than half of the incomplete ones (d), show another
+   * format: a damaged packet now and then is none */
+  if (!frames_received && s->stat_frames_other_format > RTE_MAX(d / 2, 2u)) {
+    warn(
+        "RX_VIDEO_SESSION(%d,%d): no complete frame: the sender does not send %ux%u%s "
+        "%s, "
+        "check its size, scan and pixel format\n",
+        m_idx, idx, s->ops.width, s->ops.height, s->ops.interlaced ? "i" : "p",
+        st20_fmt_name(s->ops.fmt));
+  }
+  s->stat_frames_other_format = 0;
   d = us->stat_pkts_rtp_ring_full - snap->stat_pkts_rtp_ring_full;
   if (d) {
     notice("RX_VIDEO_SESSION(%d,%d): rtp dropped pkts %" PRIu64 " as ring full\n", m_idx,
@@ -437,7 +448,7 @@ void rv_stat(struct st_rx_video_sessions_mgr* mgr, struct st_rx_video_session_im
       us->stat_slot_get_frame_fail - snap->stat_slot_get_frame_fail;
   uint64_t d_pool_empty = s->stat_pkts_pool_empty - s->stat_pkts_pool_empty_snap;
   bool backpressure = (d_pool_empty > 0);
-  rv_stat_log_drops(s, m_idx, backpressure);
+  rv_stat_log_drops(s, m_idx, frames_received, backpressure);
   rv_stat_log_ports(s, m_idx);
   rv_stat_log_hdr_drops(s, m_idx);
   rv_stat_log_dma(s, m_idx);

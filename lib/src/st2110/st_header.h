@@ -637,6 +637,9 @@ struct st_rx_video_slot_impl {
   uint16_t seq_id_base;     /* seq id for the first packet */
   uint32_t seq_id_base_u32; /* seq id for the first packet with u32 */
   bool seq_id_got;
+  bool marker_got;   /* the st20 packet with the rtp marker, the last of a frame, is in */
+  bool pkt_refused;  /* an st20 packet of the frame was outside the picture */
+  bool other_format; /* the frame is in stat_frames_other_format */
   struct st_frame_trans* frame; /* only for frame type */
   uint8_t* frame_bitmap;
   size_t frame_recv_size;           /* for frame type */
@@ -838,6 +841,7 @@ struct st_rx_video_session_impl {
 
   /* slice info */
   uint32_t slice_lines;
+  bool st20_no_marker; /* the sender ends frames without an rtp marker */
   size_t slice_size;
   struct st20_rx_slice_meta slice_meta;
 
@@ -890,6 +894,9 @@ struct st_rx_video_session_impl {
   rte_atomic32_t stat_frames_received; /* session-total atomic for cross-thread */
   uint64_t stat_last_time;
   uint32_t stat_max_notify_frame_us;
+  /* frames that show another format since the last stat: a packet outside the picture, or
+   * a marker packet that does not end it */
+  uint32_t stat_frames_other_format;
   double stat_cpu_busy_score;
   /* Pool-empty drops in rv_frames_get() NULL path. Snap kept alongside for
    * rv_stat delta — segregated from the wider stat_pkts_no_slot which is

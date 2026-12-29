@@ -60,19 +60,19 @@ TEST_F(St20RxFirstPktIdxTest, FirstPktWithLostLeadingPktsAccepted) {
 /* The bound sits after both arms of the derivation, and the cases above all take
  * the quotient arm. A row_length that does not divide the offset selects the
  * GPM_SL arm, which indexes from line1_number and line1_offset instead. Both
- * feeds carry line1_offset 64, so both derive offset 160 and differ only in the
- * row_length that picks the arm: 160 % 3 != 0 -> GPM_SL, index 64 / 16 = 4, in
+ * feeds carry line1_number 4, so both derive offset 160 and differ only in the
+ * row_length that picks the arm: 160 % 3 != 0 -> GPM_SL, index 4 * 1 = 4, in
  * range, accepted -- the quotient of the same offset, 160 / 5 = 32, is one past
  * the 32 bit bitmap and refused. So the first feed passes only if the guarded
  * value came from the GPM_SL arm. */
 TEST_F(St20RxFirstPktIdxTest, GpmSlFirstPktIdxAccepted) {
-  EXPECT_EQ(ut20_feed_pkt(ctx_, 100, 1000, 0, 64, 3, MTL_SESSION_PORT_P), 0);
+  EXPECT_EQ(ut20_feed_pkt(ctx_, 100, 1000, 4, 0, 3, MTL_SESSION_PORT_P), 0);
   EXPECT_EQ(received(), 1u);
   EXPECT_EQ(idx_oo_bitmap(), 0u);
   EXPECT_EQ(offset_dropped(), 0u);
   EXPECT_EQ(wrong_len(), 0u);
 
-  EXPECT_LT(ut20_feed_pkt(ctx_, 200, 2000, 0, 64, 5, MTL_SESSION_PORT_P), 0);
+  EXPECT_LT(ut20_feed_pkt(ctx_, 200, 2000, 4, 0, 5, MTL_SESSION_PORT_P), 0);
   EXPECT_EQ(idx_oo_bitmap(), 1u);
   EXPECT_EQ(received(), 1u);
 }

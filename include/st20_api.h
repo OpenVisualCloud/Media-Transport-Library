@@ -570,8 +570,9 @@ struct st20_rx_frame_meta {
   /** Second field type indicate, for interlaced mode */
   bool second_field;
   /**
-   * The actual received size for current frame, user can inspect frame_recv_size
-   * against frame_total_size to check the signal integrity for incomplete frame.
+   * The actual received size for current frame. Only status tells if the frame is
+   * complete: a frame that is not can also have frame_total_size bytes, for example from
+   * a sender with another picture size.
    */
   size_t frame_recv_size;
   /** Private data for user, get from query_ext_frame callback */
@@ -1614,6 +1615,8 @@ struct st20_rx_ops {
    * the callback when lib received one more full slice info for a frame.
    * And only non-block method can be used in this callback as it run from lcore tasklet
    * routine.
+   * It comes before the end of the frame is known: a sender with more lines or another
+   * scan than the session also gives slices, but no complete frame.
    */
   int (*notify_slice_ready)(void* priv, void* frame, struct st20_rx_slice_meta* meta);
 
@@ -1767,6 +1770,10 @@ struct st20_rx_user_stats {
   uint64_t stat_bytes_received;
   uint64_t stat_slices_received;
   uint64_t stat_pkts_idx_dropped;
+  /**
+   * Packets that start right of the picture or do not fit in the frame, mostly from a
+   * sender with a bigger picture or another pixel format. Its frames are not complete.
+   */
   uint64_t stat_pkts_offset_dropped;
   uint64_t stat_pkts_idx_oo_bitmap;
   uint64_t stat_pkts_rtp_ring_full;

@@ -9,7 +9,10 @@
 
 #include <gtest/gtest.h>
 
+#include <string>
+
 #include "session/st20_harness.h"
+#include "session/stderr_capture.h"
 
 namespace {
 
@@ -99,6 +102,7 @@ TEST_F(St20RxHdrSplitTest, FrameInPlaceIsDeliveredComplete) {
   EXPECT_EQ(us.common.port[MTL_SESSION_PORT_P].reordered_packets, 0u);
   EXPECT_EQ(us.stat_pkts_copy_hdr_split, 0u);
   EXPECT_EQ(us.stat_mismatch_hdr_split_frame, 0u);
+  EXPECT_EQ(ut20_stat_frames_other_format(ctx_), 0u);
 }
 
 TEST_F(St20RxHdrSplitTest, PacketOfADeliveredFrameIsRedundant) {
@@ -194,6 +198,92 @@ TEST_F(St20RxHdrSplitTest, PayloadBeyondTheFrameDrops) {
   EXPECT_EQ(us.stat_pkts_offset_dropped, 1u);
   EXPECT_EQ(us.common.stat_pkts_received, 1u);
   EXPECT_EQ(us.common.port[MTL_SESSION_PORT_P].err_packets, 1u);
+}
+
+/* A stream of twice the width: the second half of its line is not the next line. */
+TEST_F(St20RxHdrSplitTest, WiderPictureIsNeverComplete) {
+  ASSERT_NO_FATAL_FAILURE(Create(4));
+  ut20_ctx_set_hdr_split_lines(ctx_, 2);
+  for (int i = 0; i < 8; i++) {
+    ut20_pkt p = Pkt(i % 4, 8);
+    p.seq = (uint32_t)i;
+    p.row_number = (uint16_t)(i / 4);
+    p.marker = i == 7 ? UT20_MARKER_ON : UT20_MARKER_OFF;
+    EXPECT_EQ(Feed(p, i), i % 4 < 2 ? 0 : -EIO) << "pkt " << i;
+  }
+  ut20_pkt next = Pkt(0, 8);
+  next.seq = 8;
+  next.ts += 3600;
+  EXPECT_EQ(Feed(next, 8), 0);
+
+  EXPECT_EQ(ut20_delivery_count(ctx_), 0);
+  struct st20_rx_user_stats us = Stats();
+  EXPECT_EQ(us.stat_pkts_offset_dropped, 4u);
+  EXPECT_EQ(us.stat_frames_incomplete, 1u);
+  EXPECT_EQ(us.common.stat_pkts_unrecovered, 0u);
+}
+
+/* A sender without markers loses the frame that shows it. Its last packet is full, as
+ * only a marker packet may be short here. */
+TEST_F(St20RxHdrSplitTest, NoMarkerCostsTheFirstFrame) {
+  ASSERT_NO_FATAL_FAILURE(Create(4));
+  for (int frame = 0; frame < 4; frame++) {
+    for (int i = 0; i < 4; i++) {
+      ut20_pkt p = Pkt(i, 4);
+      p.seq = (uint32_t)(frame * 4 + i);
+      p.ts += (uint32_t)frame * 3600;
+      p.marker = UT20_MARKER_OFF;
+      EXPECT_EQ(Feed(p, i), 0);
+    }
+    EXPECT_EQ(ut20_delivery_count(ctx_), frame);
+  }
+}
+
+/* The marker shows a smaller picture here too: 3 packets, or a line end too early. */
+TEST_F(St20RxHdrSplitTest, StatsNameASmallerPicture) {
+  for (int pkts : {3, 4}) {
+    ut20_ctx_destroy(ctx_);
+    ctx_ = nullptr;
+    ASSERT_NO_FATAL_FAILURE(Create(4));
+    for (int frame = 0; frame < 4; frame++) {
+      for (int i = 0; i < pkts; i++) {
+        ut20_pkt p = Pkt(i, pkts);
+        p.seq = (uint32_t)(frame * pkts + i);
+        p.ts += (uint32_t)frame * 3600;
+        p.marker = i == pkts - 1 ? UT20_MARKER_ON : UT20_MARKER_OFF;
+        if (i == 3) p.row_length = kBpm / 2;
+        EXPECT_EQ(Feed(p, i), 0);
+      }
+    }
+    std::string log = ut_session::capture_stderr([this] { ut20_invoke_rv_stat(ctx_); });
+    EXPECT_NE(log.find("no complete frame"), std::string::npos) << pkts;
+  }
+}
+
+/* A packet dropped for its row is not marked as received, so its good copy is taken. */
+TEST_F(St20RxHdrSplitTest, GoodCopyAfterARowBelowThePictureCompletes) {
+  for (bool interlaced : {false, true}) {
+    SCOPED_TRACE(interlaced ? "second field" : "progressive");
+    ut20_ctx_destroy(ctx_);
+    ctx_ = nullptr;
+    ASSERT_NO_FATAL_FAILURE(Create(4));
+    ut20_ctx_set_hdr_split_lines(ctx_, 2);
+    ut20_ctx_set_interlaced(ctx_, interlaced);
+    const uint16_t field = interlaced ? 0x8000 : 0;
+    for (int i = 0; i < 4; i++) {
+      ut20_pkt p = Pkt(i, 4);
+      p.row_offset = (uint16_t)(i % 2 * kPgPerPkt);
+      if (i == 2) {
+        p.row_number = 2 | field;
+        EXPECT_EQ(Feed(p, i), -EIO);
+      }
+      p.row_number = (uint16_t)(i / 2) | field;
+      EXPECT_EQ(Feed(p, i), 0) << "pkt " << i;
+    }
+
+    ExpectOneCompleteFrame(4, 4);
+    EXPECT_EQ(Stats().stat_pkts_offset_dropped, 1u);
+  }
 }
 
 TEST_F(St20RxHdrSplitTest, ShortPacketBeforeTheMarkerDrops) {

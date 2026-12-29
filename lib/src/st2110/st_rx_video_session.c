@@ -1149,6 +1149,8 @@ static void rv_session_reset(struct st_rx_video_session_impl* s,
   s->st22_expect_frame_size = 0;
   s->st22_expect_size_per_frame = 0;
   s->st20_frame_pkts = 0;
+  s->st20_no_marker = false;
+  s->stat_frames_other_format = 0;
   s->usdt_frame_cnt = 0;
   s->burst_loss_cnt = 0;
   s->stat_last_time = init_stat_time_now ? mt_get_monotonic_time() : 0;
@@ -1535,6 +1537,7 @@ int rv_update_src(struct st_rx_video_sessions_mgr* mgr,
     s->st20_dst_port[i] =
         (ops->udp_port[i]) ? (ops->udp_port[i]) : (ST20_DEFAULT_UDP_PORT + idx * 2);
   }
+  s->st20_no_marker = false;
 
   ret = rv_init_hw(impl, s);
   if (ret < 0) {

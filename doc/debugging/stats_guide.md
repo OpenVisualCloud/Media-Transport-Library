@@ -411,7 +411,25 @@ RX_<TYPE>_SESSION(idx): unrecovered pkts <U>                  (single-port form,
 | `port[].reordered_packets > 0` | Upstream switch / path | ECMP/QoS reorder; for ST20 limited to intra-frame reorders |
 | `stat_pkts_redundant` is 0 on 2-port session | `port[1].packets` | Redundant port not receiving data |
 | `stat_pkts_redundant ≈ stat_pkts_received` on 2-port session | — | Normal — each packet arrives on both ports, one copy filtered |
+| ST20 RX log: `no complete frame: the sender does not send ...` | `stat_pkts_offset_dropped` (bigger picture), `stat_pkts_unrecovered` (smaller picture, no real loss) | The sender has another picture size, scan or pixel format than the session, see [below](#st20-stream-of-another-format) |
 | Video `stat_frames_dropped` increasing | `stat_pkts_unrecovered`, `stat_pkts_no_slot` | Incomplete frames due to packet loss or frame buffers exhausted |
 | TX `stat_epoch_drop` increasing | `stat_epoch_onward` | Application providing frames too late; callback blocking |
 | `stat_slot_get_frame_fail` / `stat_pkts_enqueue_fail` increasing | — | Receiver too slow: return frame buffers faster or increase ring size |
 | RX log: `back-pressure: ... dropped N ... [(sustained Kx)]` | video: `stat_pkts_pool_empty`; audio: `stat_slot_get_frame_fail`; anc: `stat_pkts_enqueue_fail` | Back-pressure summary. Raise `framebuff_cnt` or drain via `st{20,30}_rx_put_framebuff`; for anc raise `rtp_ring_size`. `(sustained Kx)` after 3+ starved intervals |
+
+### ST20 stream of another format
+
+Most streams of another picture size, scan or pixel format give no complete frame. A format with the same number of
+bytes per frame can still give complete ones, with a wrong picture. The warning comes with the
+periodic stats if no frame was complete since the last ones, and at least 3 frames, and more than half of the
+incomplete ones, show another format. A frame shows it with a packet outside the session's picture, or with a
+marker packet that does not end at the last byte of the picture. No warning comes if the frame has many more packets
+than the session's. The application sees this:
+
+| Application | Result |
+|---|---|
+| Session API, st20p | No frames, or only `ST_FRAME_STATUS_CORRUPTED` ones with the flag for incomplete frames |
+| RxTxApp | No frames |
+| FFmpeg | The read ends with `EIO` after 5 s at the start, or 1 s later on (`init_retry`, `timeout_s`) |
+| GStreamer | The source ends with EOS after 10 s (`retry`) |
+| OBS | No new picture; the default log level `ERROR` hides the warning |

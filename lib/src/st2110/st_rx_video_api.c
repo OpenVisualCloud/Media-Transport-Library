@@ -885,6 +885,7 @@ int st20_rx_reset_session_stats(st20_rx_handle handle) {
   if (!ret) {
     memset(&s->port_user_stats, 0, sizeof(s->port_user_stats));
     memset(&s->stat_snapshot, 0, sizeof(s->stat_snapshot));
+    s->stat_frames_other_format = 0;
     rte_atomic32_set(&s->stat_frames_received, 0);
     rx_video_session_put(mgr, idx);
   }
