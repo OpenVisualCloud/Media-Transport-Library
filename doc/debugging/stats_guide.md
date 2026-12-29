@@ -358,7 +358,10 @@ loss `stat_frames_corrupted` is a lower bound on frame-integrity impact.
 > `st40_rx_frame_meta`) are computed in the RX session from a per-frame
 > 64-bit **session-merged** sequence bitmap. Each accepted packet (after
 > the per-port redundancy filter) flips its bit; at marker time
-> `seq_lost = (max_offset + 1) - popcount(bitmap)`. Packets that arrive on
+> `seq_lost = (max_offset + 1) - popcount(bitmap)`, plus the packets that are
+> missing before the first one of the frame, if the frame starts one frame
+> distance after the one before. If the end of a frame is missing, `seq_discont`
+> is true, and `seq_lost` does not count it. Packets that arrive on
 > the redundant port and fill a gap left by the primary port flip the same
 > bit, so cross-port redundancy is reflected directly in the count — there
 > is no false positive `seq_discont` from cross-port reorder. The

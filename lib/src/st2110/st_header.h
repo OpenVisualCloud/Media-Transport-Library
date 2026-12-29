@@ -1407,6 +1407,14 @@ struct st_rx_ancillary_session_impl {
   /* inflight/pending dance for cross-port redundancy assembly. */
   struct st_rx_anc_frame_slot* anc_inflight_slot;
   struct st_rx_anc_frame_slot* anc_pending_slot;
+  /* to find the lost start of a frame: the marker of the last frame, the shortest
+   * distance of two frames without a gap between them, and the packets without a slot */
+  bool anc_end_valid;
+  uint16_t anc_end_seq;
+  uint32_t anc_end_tmstamp;
+  uint32_t anc_frame_ticks; /* 0: not known yet */
+  uint32_t anc_no_slot_tmstamp;
+  uint32_t anc_no_slot_pkts;         /* of this tmstamp */
   uint64_t stat_assemble_dispatched; /* count of pkts routed to FRAME_LEVEL */
   uint64_t stat_anc_frames_ready;    /* frames handed to notify_frame_ready */
   uint64_t stat_anc_frames_dropped;  /* frame slot pool exhausted */

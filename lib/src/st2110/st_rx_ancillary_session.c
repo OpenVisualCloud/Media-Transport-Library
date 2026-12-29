@@ -255,6 +255,52 @@ static bool rx_anc_slot_tail_lost(const struct st_rx_anc_frame_slot* slot) {
   return true;
 }
 
+/* The packets of the frame that are missing before its first one. A gap behind the frame
+ * before can also be whole frames that are lost. So it counts only if the frame starts
+ * one frame distance after that one: then no other frame has room between them. */
+static uint32_t rx_anc_slot_head_lost(struct st_rx_ancillary_session_impl* s,
+                                      const struct st_rx_anc_frame_slot* slot) {
+  uint32_t lost = 0;
+
+  if (s->anc_no_slot_pkts && s->anc_no_slot_tmstamp == slot->rtp_timestamp) {
+    lost = s->anc_no_slot_pkts;
+    s->anc_no_slot_pkts = 0;
+  }
+  if (!s->anc_end_valid || !slot->seq_base_valid) return lost;
+
+  int32_t ticks = mt_seq32_diff(slot->rtp_timestamp, s->anc_end_tmstamp);
+  int16_t gap = (int16_t)(slot->seq_base - s->anc_end_seq - 1);
+  /* no frame has so many packets: this is another sender */
+  if (ticks <= 0 || gap < 0 || (size_t)gap >= ST_RX_ANC_BITMAP_BITS) return lost;
+  /* One distance that is too short, of a sender that is not exact, ends the search for
+   * lost starts until the stream begins again: rather no answer than a wrong one. */
+  if (!gap) {
+    if (!s->anc_frame_ticks || (uint32_t)ticks < s->anc_frame_ticks)
+      s->anc_frame_ticks = ticks;
+    return lost;
+  }
+  uint32_t off = (uint32_t)abs(ticks - (int32_t)s->anc_frame_ticks);
+  if (s->anc_frame_ticks && off <= s->anc_frame_ticks / 8)
+    lost = RTE_MAX(lost, (uint32_t)gap);
+  return lost;
+}
+
+/* the next frame starts behind the marker of this one */
+static void rx_anc_slot_note_end(struct st_rx_ancillary_session_impl* s,
+                                 const struct st_rx_anc_frame_slot* slot) {
+  /* a pending frame can end after the next one */
+  if (s->anc_end_valid && !mt_seq32_greater(slot->rtp_timestamp, s->anc_end_tmstamp))
+    return;
+  s->anc_end_valid = slot->rtp_marker;
+  s->anc_end_tmstamp = slot->rtp_timestamp;
+  s->anc_end_seq = slot->seq_base;
+  for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) {
+    int32_t last = slot->port_last_seq[i];
+    if (last >= 0 && mt_seq16_greater((uint16_t)last, s->anc_end_seq))
+      s->anc_end_seq = (uint16_t)last;
+  }
+}
+
 static void rx_anc_slot_deliver(struct mtl_main_impl* impl,
                                 struct st_rx_ancillary_session_impl* s,
                                 struct st_rx_anc_frame_slot* slot) {
@@ -284,16 +330,18 @@ static void rx_anc_slot_deliver(struct mtl_main_impl* impl,
   } else {
     meta->seq_lost = 0;
   }
-  meta->seq_discont = meta->seq_lost > 0;
+  meta->seq_lost += rx_anc_slot_head_lost(s, slot);
+  rx_anc_slot_note_end(s, slot);
+  /* how many are missing behind the frame is not known: whole frames can be lost too */
+  meta->seq_discont = meta->seq_lost > 0 || rx_anc_slot_tail_lost(slot);
   for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) {
     meta->port_seq_lost[i] = slot->port_seq_lost[i];
     meta->port_seq_discont[i] = slot->port_seq_discont[i];
     meta->pkts_recv[i] = slot->pkts_recv[i];
   }
   meta->pkts_total = slot->pkts_total;
-  meta->status = (meta->seq_discont || slot->anc_refused || rx_anc_slot_tail_lost(slot))
-                     ? ST_FRAME_STATUS_CORRUPTED
-                     : ST_FRAME_STATUS_COMPLETE;
+  meta->status = (meta->seq_discont || slot->anc_refused) ? ST_FRAME_STATUS_CORRUPTED
+                                                          : ST_FRAME_STATUS_COMPLETE;
 
   s->stat_anc_frames_ready++;
   /* stat_frames_received is bumped once per unique wire timestamp in
@@ -376,6 +424,9 @@ static struct st_rx_anc_frame_slot* rx_anc_select_slot(
     }
     if (!slot) {
       s->stat_anc_frames_dropped++;
+      if (s->anc_no_slot_tmstamp != tmstamp) s->anc_no_slot_pkts = 0;
+      s->anc_no_slot_tmstamp = tmstamp;
+      s->anc_no_slot_pkts++;
       dbg("%s(%d), frame slot pool exhausted, drop tmstamp %u\n", __func__, s->idx,
           tmstamp);
       return NULL;
@@ -626,6 +677,8 @@ static int rx_ancillary_session_handle_pkt(struct mtl_main_impl* impl,
      * so the packet is only counted as received, not both */
     s->port_user_stats.common.stat_pkts_redundant--;
     threshold_bypass = true;
+    s->anc_end_valid = false;
+    s->anc_frame_ticks = 0;
     warn(
         "%s(%d), redundant error threshold reached, accept packet seq %u (old seq_id "
         "%d), timestamp %u (old timestamp %ld)\n",
@@ -737,6 +790,9 @@ static void rx_ancillary_session_reset(struct st_rx_ancillary_session_impl* s,
   s->prev_tmstamp = -1;
   memset(&s->anc_window_cur, 0, sizeof(s->anc_window_cur));
   memset(&s->anc_window_prev, 0, sizeof(s->anc_window_prev));
+  s->anc_end_valid = false;
+  s->anc_frame_ticks = 0;
+  s->anc_no_slot_pkts = 0;
   s->stat_last_time = init_stat_time_now ? mt_get_monotonic_time() : 0;
   s->stat_max_notify_us = 0;
   s->stat_consecutive_busy_intervals = 0;
@@ -1264,6 +1320,8 @@ static int rx_ancillary_session_update_src(struct mtl_main_impl* impl,
   s->latest_seq_id[MTL_SESSION_PORT_P] = -1;
   s->latest_seq_id[MTL_SESSION_PORT_R] = -1;
   s->tmstamp = -1;
+  s->anc_end_valid = false;
+  s->anc_frame_ticks = 0;
   if (s->interlace_auto) {
     s->interlace_detected = false;
     s->interlace_interlaced = s->ops.interlaced;

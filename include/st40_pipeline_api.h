@@ -52,9 +52,11 @@ struct st40_frame_info {
 
   /** Whether a marker bit was seen on any RTP packet in this frame. */
   bool rtp_marker;
-  /** True if a sequence number discontinuity was observed within this frame. */
+  /** True if a sequence number discontinuity was observed within this frame, before its
+   * first packet or behind its last one. */
   bool seq_discont;
-  /** Number of missing RTP sequence numbers observed while assembling this frame. */
+  /** Number of missing RTP sequence numbers within this frame and before its first
+   * packet. 0 with seq_discont: the end is missing, and it is not known how many. */
   uint32_t seq_lost;
 
   /** TAI timestamp measured right after the RTP packet for this frame was received */

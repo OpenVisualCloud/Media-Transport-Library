@@ -20,7 +20,7 @@
 #include "common/ut_common.h"
 #include "datapath/mt_queue.h"
 
-/* ut40_attach_no_queue(): the port has no RX queue left */
+/* ut40_attach_no_queue(), ut40_update_source(): the port has no RX queue left */
 static bool ut40_no_rxq;
 static struct mt_rxq_entry* ut40_rxq_get(struct mtl_main_impl* impl, enum mtl_port port,
                                          struct mt_rxq_flow* flow) {
@@ -541,6 +541,17 @@ int ut40_captured_count(void) {
 }
 void ut40_captured_reset(void) {
   g_captured_count = 0;
+}
+void ut40_update_source(ut_test_ctx* ctx) {
+  struct st_rx_source_info src = {0};
+  rx_ancillary_session_update_src(&ctx->impl, &ctx->session, &src);
+}
+
+void ut40_release_frames(ut_test_ctx* ctx) {
+  for (uint16_t i = 0; i < ctx->session.frame_slots_cnt; i++) {
+    struct st_rx_anc_frame_slot* slot = &ctx->session.frame_slots[i];
+    if (slot->state == ST_RX_ANC_SLOT_IN_USER) slot->state = ST_RX_ANC_SLOT_FREE;
+  }
 }
 void* ut40_captured_addr(int i) {
   return (i >= 0 && i < g_captured_count) ? g_captured[i].addr : NULL;

@@ -528,9 +528,11 @@ struct st40_rx_frame_meta {
   /** Per-session-port intra-frame seq discontinuity flag */
   bool port_seq_discont[MTL_SESSION_PORT_MAX];
 
-  /** Session-level intra-frame seq gaps after redundancy bitmap correction */
+  /** Session-level seq gaps in the frame and before its first packet, see status, after
+   * redundancy bitmap correction */
   uint32_t seq_lost;
-  /** Session-level intra-frame seq discontinuity flag */
+  /** Session-level seq discontinuity flag. True with seq_lost 0: the end of the frame is
+   * missing, and it is not known how many packets */
   bool seq_discont;
 
   /** True when an RTP marker bit was observed on any packet in this frame */
@@ -552,8 +554,10 @@ struct st40_rx_frame_meta {
    * packet, or an ANC packet with a parity or checksum error, cut short, beyond
    * ST40_MAX_META or beyond framebuff_size. Without a marker the last RTP packets count
    * as missing only if the next frame does not start at the next RTP sequence number.
-   * A lost first RTP packet is not detected: the frame stays COMPLETE. Without a marker
-   * it counts for the frame before, which becomes CORRUPTED.
+   * The first RTP packets count as missing only if the frame starts one frame distance
+   * after the one before, or if they found no free frame. Else they can be whole lost
+   * frames, and the frame stays COMPLETE. If the frame before has no marker, they count
+   * for that one.
    */
   enum st_frame_status status;
 };

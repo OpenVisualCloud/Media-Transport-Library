@@ -994,3 +994,248 @@ TEST_F(St40RxFrameStatusTest, NoMarkerAndNextFrameStartsOnTheOtherPortIsComplete
   ASSERT_EQ(ut40_captured_count(), 1);
   EXPECT_EQ(ut40_captured_status(0), ST_FRAME_STATUS_COMPLETE);
 }
+
+/* One buffer: what was wrong in a frame is not told of the next one in it. */
+TEST_F(St40RxFrameStatusTest, AGoodFrameInTheBufferOfADamagedOne) {
+  ut40_teardown_frame_pool(ctx_);
+  ut40_setup_frame_pool(ctx_, 1, kSlotSize);
+  FeedAnc(0, 1, /*corrupt_parity=*/2, false);
+  ASSERT_EQ(ut40_captured_count(), 1);
+  EXPECT_EQ(ut40_captured_status(0), ST_FRAME_STATUS_CORRUPTED);
+  ut40_release_frames(ctx_);
+  Feed(1, 2000, 1);
+  ASSERT_EQ(ut40_captured_count(), 2);
+  EXPECT_EQ(ut40_captured_status(1), ST_FRAME_STATUS_COMPLETE);
+}
+
+/* ── the first packets of a frame ──────────────────────────────────── */
+
+/* Frames of three packets, 1800 ticks from start to start. */
+class St40RxFrameStartTest : public St40RxFrameStatusTest {
+ protected:
+  static constexpr uint32_t kTicks = 1800;
+  uint16_t seq_ = 65530; /* wraps in the test */
+  uint32_t ts_ = 0xffffe000;
+
+  /* `lost` first packets do not come, on either port */
+  void Frame(int lost = 0, int pkts = 3) {
+    for (int i = 0; i < pkts; i++, seq_++)
+      if (i >= lost) Feed(seq_, ts_, i == pkts - 1);
+    ts_ += kTicks;
+  }
+  void Lose(int frames, int pkts = 3) {
+    seq_ += frames * pkts;
+    ts_ += frames * kTicks;
+  }
+  /* lost packets of the last frame that came */
+  uint32_t Last() {
+    int i = ut40_captured_count() - 1;
+    uint32_t lost = ut40_captured_seq_lost(i);
+    EXPECT_EQ(ut40_captured_seq_discont(i), lost > 0);
+    EXPECT_EQ(ut40_captured_status(i),
+              lost ? ST_FRAME_STATUS_CORRUPTED : ST_FRAME_STATUS_COMPLETE);
+    ut40_release_frames(ctx_);
+    return lost;
+  }
+};
+
+TEST_F(St40RxFrameStartTest, LostFirstPacketsAreFound) {
+  for (int ports : {1, 2}) {
+    SCOPED_TRACE(ports);
+    ASSERT_NO_FATAL_FAILURE(UsePorts(ports));
+    for (int i = 0; i < 3; i++) {
+      Frame();
+      EXPECT_EQ(Last(), 0u);
+    }
+    for (int lost : {1, 2, 0, 1}) {
+      Frame(lost);
+      EXPECT_EQ(Last(), static_cast<uint32_t>(lost));
+    }
+    EXPECT_EQ(ut40_captured_count(), 7);
+  }
+}
+
+/* 59.94: the distance is 1501 or 1502 ticks. */
+TEST_F(St40RxFrameStartTest, DistanceThatIsNoWholeNumberOfTicks) {
+  for (int i = 0; i < 12; i++) {
+    int lost = i >= 6 && i % 2;
+    for (int k = 0; k < 3; k++, seq_++)
+      if (k >= lost) Feed(seq_, static_cast<uint32_t>(i * 1501.5), k == 2);
+    EXPECT_EQ(Last(), static_cast<uint32_t>(lost)) << i;
+  }
+}
+
+/* Each of these has a gap before the frame, but the frame itself is complete, or nobody
+ * can know. No false alarm. */
+TEST_F(St40RxFrameStartTest, AGapBetweenFramesIsNoLostStart) {
+  Frame(1); /* the first of the stream: nothing to compare with */
+  EXPECT_EQ(Last(), 0u);
+  Frame(1); /* and the distance of the frames is not known yet */
+  EXPECT_EQ(Last(), 0u);
+  for (int i = 0; i < 3; i++) {
+    Frame();
+    EXPECT_EQ(Last(), 0u);
+  }
+  for (int lost : {1, 2, 50}) { /* whole frames */
+    Lose(lost);
+    Frame();
+    EXPECT_EQ(Last(), 0u) << lost;
+    Frame();
+    EXPECT_EQ(Last(), 0u) << lost;
+  }
+  ts_ += 100 * kTicks; /* the sender made a pause */
+  Frame();
+  EXPECT_EQ(Last(), 0u);
+  seq_ += 12345; /* it started again, a while later */
+  ts_ += 7654321;
+  Frame();
+  EXPECT_EQ(Last(), 0u);
+  Frame(1);
+  EXPECT_EQ(Last(), 1u) << "and goes on as before";
+}
+
+/* Another sender takes over in the next frame, with its own numbers. */
+TEST_F(St40RxFrameStartTest, AnotherSenderIsNoLostStart) {
+  ASSERT_NO_FATAL_FAILURE(UsePorts(1));
+  for (int jump : {64, 1000, 20000, 32000}) {
+    for (int i = 0; i < 3; i++) {
+      Frame();
+      EXPECT_EQ(Last(), 0u);
+    }
+    seq_ += jump;
+    Frame();
+    EXPECT_EQ(Last(), 0u) << jump;
+  }
+}
+
+/* The same after a change of the source: nothing is compared with the old one. */
+TEST_F(St40RxFrameStartTest, AfterAChangeOfTheSource) {
+  ASSERT_NO_FATAL_FAILURE(UsePorts(1));
+  for (int i = 0; i < 3; i++) Frame();
+  ut40_release_frames(ctx_);
+  ut40_update_source(ctx_);
+  seq_ += 5;
+  Frame();
+  EXPECT_EQ(Last(), 0u);
+}
+
+/* The packets without a free frame count once, also if a sender repeats its times. */
+TEST_F(St40RxFrameStartTest, ATimeThatComesAgainAfterASlowProgram) {
+  ASSERT_NO_FATAL_FAILURE(UsePorts(1));
+  for (int i = 0; i < kSlots; i++) Frame();
+  const uint32_t cut = ts_;
+  Feed(seq_, ts_, 0);
+  ut40_release_frames(ctx_);
+  Feed(seq_ + 1, ts_, 0);
+  Feed(seq_ + 2, ts_, 1);
+  EXPECT_EQ(Last(), 1u);
+  ut40_update_source(ctx_);
+  seq_ = 7;
+  ts_ = cut;
+  Frame();
+  EXPECT_EQ(Last(), 0u);
+}
+
+/* Mostly there is one packet in a frame, and none in some frames. */
+TEST_F(St40RxFrameStartTest, FramesOfOnePacketThatAreLostAreNoLostStart) {
+  for (int i = 0; i < 40; i++) {
+    if (i % 5 == 3) ts_ += kTicks;       /* nothing to send */
+    if (i > 2 && i % 7 == 6) Lose(1, 1); /* and one is lost */
+    Frame(0, 1);
+    EXPECT_EQ(Last(), 0u) << i;
+  }
+}
+
+/* The sender starts again with older times. The session accepts it after some packets. */
+TEST_F(St40RxFrameStartTest, RestartWithOlderTimes) {
+  ASSERT_NO_FATAL_FAILURE(UsePorts(1));
+  for (int i = 0; i < 3; i++) Frame();
+  ut40_release_frames(ctx_);
+  seq_ = 7;
+  ts_ -= 1000 * kTicks;
+  int before = ut40_captured_count();
+  for (int i = 0; i < 40 && ut40_captured_count() < before + 4; i++) {
+    Frame();
+    ut40_release_frames(ctx_);
+  }
+  ASSERT_GE(ut40_captured_count(), before + 4);
+  EXPECT_EQ(Last(), 0u);
+  Frame(1);
+  EXPECT_EQ(Last(), 1u);
+}
+
+/* The gap belongs to the frame that has lost its marker, not to the next one. */
+TEST_F(St40RxFrameStartTest, ALostEndIsNoLostStart) {
+  ASSERT_NO_FATAL_FAILURE(UsePorts(1));
+  for (int i = 0; i < 3; i++) Frame();
+  ut40_release_frames(ctx_);
+  Feed(seq_, ts_, 0);
+  Feed(seq_ + 1, ts_, 0);
+  seq_ += 3;
+  ts_ += kTicks;
+  int before = ut40_captured_count();
+  for (int i = 0; i < 3; i++) {
+    Frame();
+    ut40_release_frames(ctx_);
+  }
+  ASSERT_EQ(ut40_captured_count(), before + 4);
+  EXPECT_FALSE(ut40_captured_marker(before));
+  EXPECT_TRUE(ut40_captured_seq_discont(before)) << "numbers are missing behind it";
+  for (int i = before + 1; i < before + 4; i++) {
+    EXPECT_EQ(ut40_captured_seq_lost(i), 0u) << i;
+    EXPECT_EQ(ut40_captured_status(i), ST_FRAME_STATUS_COMPLETE) << i;
+  }
+}
+
+/* The late marker of an older frame comes over the other port. It changes nothing for the
+ * frame after the newest one. */
+TEST_F(St40RxFrameStartTest, AnOlderFrameThatEndsLate) {
+  for (int i = 0; i < 3; i++) {
+    Frame();
+    ut40_release_frames(ctx_);
+  }
+  const uint16_t marker = seq_ + 2;
+  const uint32_t older = ts_;
+  Feed(seq_, ts_, 0);
+  Feed(seq_ + 1, ts_, 0);
+  seq_ += 3;
+  ts_ += kTicks;
+  Frame();
+  Feed(marker, older, 1, MTL_SESSION_PORT_R);
+  EXPECT_EQ(ut40_captured_rtp_ts(ut40_captured_count() - 1), older);
+  ut40_release_frames(ctx_);
+  Frame(1);
+  EXPECT_EQ(Last(), 1u);
+}
+
+/* The other port brings the first packet before the marker comes. */
+TEST_F(St40RxFrameStartTest, TheOtherPortHasTheStart) {
+  for (int i = 0; i < 3; i++) Frame();
+  ut40_release_frames(ctx_);
+  Feed(seq_ + 1, ts_, 0);
+  Feed(seq_, ts_, 0, MTL_SESSION_PORT_R);
+  Feed(seq_ + 2, ts_, 1);
+  EXPECT_EQ(Last(), 0u);
+}
+
+/* The program holds all frames, and gives them back in the middle of the next one. */
+TEST_F(St40RxFrameStartTest, AFrameCutByASlowProgram) {
+  for (int whole : {0, 1, 3}) { /* frames before it that find no room at all */
+    SCOPED_TRACE(whole);
+    ASSERT_NO_FATAL_FAILURE(UsePorts(1));
+    for (int i = 0; i < kSlots; i++) Frame();
+    int before = ut40_captured_count();
+    for (int i = 0; i < whole; i++) Frame();
+    Feed(seq_, ts_, 0);
+    Feed(seq_ + 1, ts_, 0);
+    ASSERT_EQ(ut40_captured_count(), before);
+    ut40_release_frames(ctx_);
+    Feed(seq_ + 2, ts_, 1);
+    ASSERT_EQ(ut40_captured_count(), before + 1);
+    EXPECT_EQ(Last(), 2u);
+    seq_ += 3;
+    ts_ += kTicks;
+    Frame();
+    EXPECT_EQ(Last(), 0u);
+  }
+}

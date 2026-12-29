@@ -235,6 +235,10 @@ void ut40_teardown_frame_pool(ut_test_ctx* ctx);
 
 int ut40_captured_count(void);
 void ut40_captured_reset(void);
+/* The program gives all frames back that it holds. */
+void ut40_release_frames(ut_test_ctx* ctx);
+/* The program changes to another sender, up to the RX queue request, which fails. */
+void ut40_update_source(ut_test_ctx* ctx);
 void* ut40_captured_addr(int i);
 uint16_t ut40_captured_meta_num(int i);
 uint32_t ut40_captured_udw_fill(int i);
