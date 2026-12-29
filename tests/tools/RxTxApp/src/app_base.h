@@ -532,6 +532,7 @@ struct st_app_tx_st20p_session {
 
   int idx;
   st20p_tx_handle handle;
+  bool standby; /* not created, or stopped again: nothing in it is valid */
   mtl_handle st;
   int framebuff_cnt;
   int st20p_frame_size;
@@ -573,6 +574,7 @@ struct st_app_rx_st20p_session {
   struct st_app_context* ctx;
   int idx;
   st20p_rx_handle handle;
+  bool standby; /* not created, or stopped again: nothing in it is valid */
   mtl_handle st;
   int framebuff_cnt;
   int st20p_frame_size;

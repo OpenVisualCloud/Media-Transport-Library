@@ -271,6 +271,7 @@ typedef struct st_json_st20p_session {
   bool user_timestamp;
   bool drop_when_late;
   bool fused;
+  bool standby; /* one of standby_replicas: created at a SIGUSR1 only */
   uint64_t user_time_offset;
 } st_json_st20p_session_t;
 
