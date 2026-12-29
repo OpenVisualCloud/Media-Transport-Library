@@ -218,12 +218,14 @@ enum ut_txv_begin_app {
   UT_TXV_BEGIN_BUSY,     /* get_next_frame() fails */
   UT_TXV_BEGIN_IN_USE,   /* frame 0 is still referenced */
   UT_TXV_BEGIN_BAD_META, /* st20 user meta or st22 codestream larger than allowed */
+  UT_TXV_BEGIN_BAD_IDX,  /* a frame index the session does not have */
 };
 struct ut_txv_begin_out {
-  int visit_ret; /* the builder tasklet's return at the last visit */
-  int ret_code;  /* stat_build_ret_code */
-  bool sending;  /* the session builds the frame */
-  int refcnt;    /* of frame 0 */
+  int visit_ret;   /* the builder tasklet's return at the last visit */
+  int ret_code;    /* stat_build_ret_code */
+  bool sending;    /* the session builds the frame */
+  int refcnt;      /* of frame 0 */
+  int past_refcnt; /* of the free frame past the session's frames */
   int next_calls;
   int done_calls;
   uint16_t done_idx;
@@ -699,6 +701,7 @@ uint32_t ut_txv_notify_frame_done_rtp_timestamp(const ut_txv_ctx* ctx);
 bool ut_txv_frame_is_waiting(const ut_txv_ctx* ctx);
 int ut_txv_frame_refcnt(const ut_txv_ctx* ctx);
 uint64_t ut_txv_stat_port_build(const ut_txv_ctx* ctx);
+uint64_t ut_txv_stat_port_r_build(const ut_txv_ctx* ctx);
 uint64_t ut_txv_stat_port_frames(const ut_txv_ctx* ctx);
 uint64_t ut_txv_stat_exceed_frame_time(const ut_txv_ctx* ctx);
 /* Result of the last ut_txv_update_rtp_time_stamp() call. */
@@ -1185,22 +1188,40 @@ int ut_admin_video_migrate_busy(bool rx, enum ut_admin_handle handle, bool* pick
 /* The same of a session holding 1 of a scheduler 0 total of 2, which a free and a create
  * replace in its slot while the admin picks scheduler 1 to move it to: by another
  * session, or by one at the same address without its handle yet, of another quota, or,
- * RX only, with ST20_RX_FLAG_DISABLE_MIGRATE. */
+ * RX only, with ST20_RX_FLAG_DISABLE_MIGRATE. UT_ADMIN_REPLACE_NONE keeps the session,
+ * and scheduler 1 has no free slot, RX only. */
 enum ut_admin_replace {
   UT_ADMIN_REPLACE_OTHER,
   UT_ADMIN_REPLACE_NO_HANDLE,
   UT_ADMIN_REPLACE_OTHER_QUOTA,
   UT_ADMIN_REPLACE_NO_MIGRATE,
+  UT_ADMIN_REPLACE_NONE,
 };
 struct ut_admin_replaced {
   int ret;
   bool migrated;
-  bool slot_kept; /* scheduler 0's slot still holds the new session */
+  bool slot_kept; /* scheduler 0's slot still holds the session it had at the move */
   bool moved;     /* scheduler 1 got a session */
   int to_quota_mbs;
 };
 int ut_admin_video_migrate_replaced(bool rx, enum ut_admin_replace how,
                                     struct ut_admin_replaced* r);
+/* A free of a session on scheduler 0 that has read the scheduler from the handle and
+ * waits for its manager mutex while the admin moves the session to scheduler 1. */
+enum ut_admin_free {
+  UT_ADMIN_FREE_ST20_TX,
+  UT_ADMIN_FREE_ST22_TX,
+  UT_ADMIN_FREE_ST20_RX,
+  UT_ADMIN_FREE_ST22_RX,
+};
+struct ut_admin_freed {
+  int ret;       /* of the free */
+  bool attached; /* scheduler 1 still holds the session after it */
+  int from_puts; /* references the free gave back to scheduler 0 */
+  int to_puts;   /* and to scheduler 1 */
+};
+/* Returns < 0 if the free did not get to the mutex or the move failed. */
+int ut_admin_video_free_migrated(enum ut_admin_free kind, struct ut_admin_freed* r);
 /* The admin thread of a new instance, started after its wake signal came: the link polls
  * it ran by timeout_ms. */
 int ut_admin_polls_after_early_wake(int timeout_ms);
@@ -1255,6 +1276,7 @@ struct ut_txv_oracle_out {
   struct ut_txv_oracle_pkt* pkt[2];
   uint8_t hdr[2][UT_TXV_ORACLE_HDR_LEN]; /* s_hdr of the legs */
   uint64_t state; /* FNV-1a of the builder stats, next seq and pkt idx, frame refcounts */
+  unsigned int mbufs_out; /* of the run's pools, not back after it */
 };
 
 enum { UT_TXV_REFUSE_PKTS_MAX = 64 };
@@ -1275,9 +1297,32 @@ struct ut_txv_refuse_out {
 int ut_txv_run_enqueue_refusals(ut_txv_ctx* ctx, int total_pkts, unsigned int bulk,
                                 const uint8_t* refuse, int nb_refuse,
                                 struct ut_txv_refuse_out* out);
+/* Where the mbufs of a run went. */
+struct ut_txv_pool_out {
+  int ret_code; /* stat_build_ret_code */
+  int pkt_idx;  /* s->st20_pkt_idx after the run */
+  unsigned int app_total, app_free_before, app_free_after;
+  unsigned int r_total, r_free_after;
+  unsigned int unset_frees; /* bulk free entries neither NULL nor of a run pool */
+};
+/* One visit of a copy-mode redundant RTP session with a bulk of app pkts queued, its R
+ * header pool r_mbufs big, so the R pkt of app pkt r_mbufs fails to allocate. Every leg's
+ * ring is drained after. Returns < 0 on setup failure. */
+int ut_txv_run_rtp_r_alloc_fail(ut_txv_ctx* ctx, unsigned int r_mbufs,
+                                struct ut_txv_pool_out* out);
 int ut_txv_oracle_run(ut_txv_ctx* ctx, const struct ut_txv_oracle_cfg* cfg,
                       struct ut_txv_oracle_out* out);
 void ut_txv_oracle_release(struct ut_txv_oracle_out* out);
+/* The copy chain pool of the next ut_txv_oracle_run() holds n mbufs (0: as many as the
+ * others). The run holds every pkt it collects, so a small pool runs out. */
+void ut_txv_set_oracle_copy_mbufs(ut_txv_ctx* ctx, unsigned int n);
+/* The next ut_txv_oracle_run() gives back the pkts it holds after each visit that ended
+ * with STI_FRAME_PKT_ALLOC_COPY_FAIL, so the copy chain pool has room again at the next;
+ * ut_txv_oracle_copy_refills() counts those visits. */
+void ut_txv_set_oracle_copy_refill(ut_txv_ctx* ctx, bool refill);
+int ut_txv_oracle_copy_refills(const ut_txv_ctx* ctx);
+/* stat_build_ret_code, the negated STI_* code the last visit ended with, 0 if none */
+int ut_txv_build_ret_code(const ut_txv_ctx* ctx);
 
 #ifdef __cplusplus
 }

@@ -83,8 +83,6 @@ ut20p_tx_ctx* ut20p_tx_ctx_create(int framebuff_cnt) {
     return NULL;
   }
   for (int i = 0; i < framebuff_cnt; i++) {
-    ctx->framebuffs[i].stat = ST20P_TX_FRAME_FREE;
-    ctx->framebuffs[i].idx = i;
     /* derive path: tx_st20p_user_frame() returns &dst, so put_frame() recovers
      * the framebuf via dst.priv. */
     ctx->framebuffs[i].dst.priv = &ctx->framebuffs[i];
@@ -100,14 +98,13 @@ ut20p_tx_ctx* ut20p_tx_ctx_create(int framebuff_cnt) {
   p->idx = 0;
   p->socket_id = rte_socket_id();
   p->type = MT_ST20_HANDLE_PIPELINE_TX;
-  p->framebuff_cnt = framebuff_cnt;
   p->framebuffs = ctx->framebuffs;
+  st_frame_pool_init(&p->pool, ctx->framebuffs, sizeof(*ctx->framebuffs), framebuff_cnt);
   p->ready = true;
   p->derive = true; /* input_fmt == transport_fmt: put_frame -> CONVERTED directly */
   p->internal_converter = NULL;
   p->convert_impl = NULL;
   p->transport = (st20_tx_handle)(uintptr_t)0x1;
-  p->block_get = false;
   /* ops.flags left 0: no DROP_WHEN_LATE / USER_PACING, so tx_st20p_if_frame_late
    * returns immediately and next_frame never touches the (absent) transport. */
 
@@ -118,8 +115,7 @@ void ut20p_tx_ctx_destroy(ut20p_tx_ctx* ctx) {
   if (!ctx) return;
   ut20p_tx_nt_scratch_fail = false;
   if (ctx->blocking) {
-    mt_pthread_mutex_destroy(&ctx->pipeline.block_wake_mutex);
-    mt_pthread_cond_destroy(&ctx->pipeline.block_wake_cond);
+    st_frame_waiter_uinit(&ctx->pipeline.waiter);
   }
   st_frame_nt_scratch_uinit(&ctx->pipeline.nt_scratch);
   free(ctx->transport_frames);
@@ -131,11 +127,8 @@ void ut20p_tx_ctx_destroy(ut20p_tx_ctx* ctx) {
 
 void ut20p_tx_ctx_enable_blocking(ut20p_tx_ctx* ctx, uint64_t timeout_ns) {
   struct st20p_tx_ctx* p = &ctx->pipeline;
-  mt_pthread_mutex_init(&p->block_wake_mutex, NULL);
-  mt_pthread_cond_wait_init(&p->block_wake_cond);
-  p->block_timeout_ns = timeout_ns;
-  p->wake_on_destroy = (void (*)(void*))tx_st20p_block_wake;
-  p->block_get = true;
+  st_frame_waiter_init(&p->waiter, true, ST_FRAME_WAKE_WAITING_ONLY);
+  p->waiter.timeout_ns = timeout_ns;
   ctx->blocking = true;
 }
 
@@ -154,7 +147,7 @@ void ut20p_tx_force_destroying(ut20p_tx_ctx* ctx) {
 void ut20p_tx_begin_destroy(ut20p_tx_ctx* ctx) {
   struct st20p_tx_ctx* p = &ctx->pipeline;
   mt_handle_begin_destroy(&p->lc_destroying, &p->type, MT_ST20_HANDLE_PIPELINE_TX);
-  tx_st20p_block_wake(p);
+  st_frame_waiter_wake_destroy(&p->waiter);
 }
 
 int ut20p_tx_framebuff_cnt(const ut20p_tx_ctx* ctx) {
@@ -249,7 +242,7 @@ void ut20p_tx_set_notify_frame_done(ut20p_tx_ctx* ctx,
 }
 
 void ut20p_tx_set_frame_ready(ut20p_tx_ctx* ctx, int idx) {
-  atomic_store_explicit(&ctx->framebuffs[idx].stat, ST20P_TX_FRAME_READY,
+  atomic_store_explicit(&ctx->framebuffs[idx].slot.stat, ST20P_TX_FRAME_READY,
                         memory_order_release);
 }
 
@@ -264,23 +257,23 @@ int ut20p_tx_convert_put_frame(ut20p_tx_ctx* ctx, struct st20_convert_frame_meta
 
 int ut20p_tx_convert_frame_idx(const struct st20_convert_frame_meta* meta) {
   const struct st20p_tx_frame* framebuff = meta->priv;
-  return framebuff->idx;
+  return framebuff->slot.idx;
 }
 
 int ut20p_tx_frame_idx(const struct st_frame* frame) {
   const struct st20p_tx_frame* framebuff = frame->priv;
-  return framebuff->idx;
+  return framebuff->slot.idx;
 }
 
 int ut20p_tx_all_free(const ut20p_tx_ctx* ctx) {
   for (int i = 0; i < ctx->framebuff_cnt; i++) {
-    if (ctx->framebuffs[i].stat != ST20P_TX_FRAME_FREE) return 0;
+    if (ctx->framebuffs[i].slot.stat != ST20P_TX_FRAME_FREE) return 0;
   }
   return 1;
 }
 
 int ut20p_tx_frame_stat(const ut20p_tx_ctx* ctx, int i) {
-  return (int)ctx->framebuffs[i].stat;
+  return (int)ctx->framebuffs[i].slot.stat;
 }
 
 uint64_t ut20p_tx_stat_frames_sent(const ut20p_tx_ctx* ctx) {

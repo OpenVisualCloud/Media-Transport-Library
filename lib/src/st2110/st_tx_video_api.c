@@ -199,7 +199,7 @@ static int tv_mgr_uinit(struct st_tx_video_sessions_mgr* mgr) {
     if (!s) continue;
 
     warn("%s(%d), session %d still attached\n", __func__, m_idx, i);
-    tv_mgr_detach(mgr, s);
+    tv_mgr_free_session(mgr, s);
     tx_video_session_put(mgr, i);
   }
 
@@ -588,16 +588,26 @@ static struct st_tx_video_session_impl* tv_api_create(struct mtl_main_impl* impl
   return s;
 }
 
-/* detaches the session and gives its quota back to the scheduler */
-static void tv_api_free(struct mtl_sch_impl* sch, struct st_tx_video_session_impl* s,
-                        int quota_mbs) {
-  int sch_idx = sch->idx, idx = s->idx;
+/* detaches the session and gives its quota back to its scheduler, *handle_sch */
+static int tv_api_free(struct mtl_sch_impl** handle_sch,
+                       struct st_tx_video_session_impl* s, int quota_mbs) {
+  struct mtl_sch_impl* sch = *handle_sch;
   int ret;
 
   mt_pthread_mutex_lock(&sch->tx_video_mgr_mutex);
+  /* a migration, which holds the mutex of both schedulers, may have moved it since */
+  while (sch != *handle_sch) {
+    mt_pthread_mutex_unlock(&sch->tx_video_mgr_mutex);
+    sch = *handle_sch;
+    mt_pthread_mutex_lock(&sch->tx_video_mgr_mutex);
+  }
+  int sch_idx = sch->idx, idx = s->idx;
   ret = tv_mgr_detach(&sch->tx_video_mgr, s);
   mt_pthread_mutex_unlock(&sch->tx_video_mgr_mutex);
-  if (ret < 0) err("%s(%d,%d), st_tx_sessions_mgr_detach fail\n", __func__, sch_idx, idx);
+  if (ret < 0) {
+    err("%s(%d,%d), st_tx_sessions_mgr_detach fail\n", __func__, sch_idx, idx);
+    return ret;
+  }
 
   ret = mt_sch_put(sch, quota_mbs);
   if (ret < 0) err("%s(%d, %d), mt_sch_put fail\n", __func__, sch_idx, idx);
@@ -606,6 +616,7 @@ static void tv_api_free(struct mtl_sch_impl* sch, struct st_tx_video_session_imp
   mt_pthread_mutex_lock(&sch->tx_video_mgr_mutex);
   tv_mgr_update(&sch->tx_video_mgr);
   mt_pthread_mutex_unlock(&sch->tx_video_mgr_mutex);
+  return 0;
 }
 
 static int tv_api_update_destination(struct mtl_sch_impl* sch,
@@ -1024,8 +1035,7 @@ int st20_tx_reset_session_stats(st20_tx_handle handle) {
 int st20_tx_free(st20_tx_handle handle) {
   struct st_tx_video_session_handle_impl* s_impl = handle;
   struct mtl_main_impl* impl;
-  struct mtl_sch_impl* sch;
-  int sch_idx, idx;
+  int sch_idx, idx, ret;
 
   /* in a callback on its scheduler the calling tasklet may still use the session */
   if (s_impl->type == MT_HANDLE_TX_VIDEO && mt_sch_on_own_thread(s_impl->sch)) {
@@ -1042,12 +1052,12 @@ int st20_tx_free(st20_tx_handle handle) {
   mt_handle_drain(&s_impl->lc_refcnt);
 
   impl = s_impl->parent;
-  sch = s_impl->sch;
   idx = s_impl->impl->idx;
-  sch_idx = sch->idx;
+  sch_idx = s_impl->sch->idx;
   notice("%s(%d,%d), start\n", __func__, sch_idx, idx);
 
-  tv_api_free(sch, s_impl->impl, s_impl->quota_mbs);
+  ret = tv_api_free(&s_impl->sch, s_impl->impl, s_impl->quota_mbs);
+  if (ret < 0) return ret;
   mt_rte_free(s_impl);
   rte_atomic32_dec(&impl->st20_tx_sessions_cnt);
   notice("%s(%d,%d), succ\n", __func__, sch_idx, idx);
@@ -1211,8 +1221,7 @@ st22_tx_handle st22_tx_create(mtl_handle mt, struct st22_tx_ops* ops) {
 int st22_tx_free(st22_tx_handle handle) {
   struct st22_tx_video_session_handle_impl* s_impl = handle;
   struct mtl_main_impl* impl;
-  struct mtl_sch_impl* sch;
-  int sch_idx, idx;
+  int sch_idx, idx, ret;
 
   /* in a callback on its scheduler the calling tasklet may still use the session */
   if (s_impl->type == MT_ST22_HANDLE_TX_VIDEO && mt_sch_on_own_thread(s_impl->sch)) {
@@ -1229,12 +1238,12 @@ int st22_tx_free(st22_tx_handle handle) {
   mt_handle_drain(&s_impl->lc_refcnt);
 
   impl = s_impl->parent;
-  sch = s_impl->sch;
   idx = s_impl->impl->idx;
-  sch_idx = sch->idx;
+  sch_idx = s_impl->sch->idx;
   notice("%s(%d,%d), start\n", __func__, sch_idx, idx);
 
-  tv_api_free(sch, s_impl->impl, s_impl->quota_mbs);
+  ret = tv_api_free(&s_impl->sch, s_impl->impl, s_impl->quota_mbs);
+  if (ret < 0) return ret;
   mt_rte_free(s_impl);
   rte_atomic32_dec(&impl->st22_tx_sessions_cnt);
   notice("%s(%d,%d), succ\n", __func__, sch_idx, idx);

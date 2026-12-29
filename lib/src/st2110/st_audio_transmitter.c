@@ -51,7 +51,7 @@ static int st_audio_trs_tasklet_stop(void* priv) {
 
 static uint16_t st_audio_trs_burst_fail(struct mtl_main_impl* impl,
                                         struct st_tx_audio_sessions_mgr* mgr,
-                                        enum mtl_port port) {
+                                        enum mtl_port port, struct rte_mbuf* pkt) {
   uint64_t cur_tsc = mt_get_tsc(impl);
 
   /* a queue of a port with no link is not hung: the hang time starts at the link up */
@@ -63,6 +63,7 @@ static uint16_t st_audio_trs_burst_fail(struct mtl_main_impl* impl,
   if (fail_duration > mgr->tx_hang_detect_time_thresh) {
     err("%s(%d,%d), hang duration %" PRIu64 " ms\n", __func__, mgr->idx, port,
         fail_duration / NS_PER_MS);
+    rte_pktmbuf_free(pkt); /* before the recovery frees its mempool */
     st_audio_queue_fatal_error(impl, mgr, port);
     mgr->last_burst_succ_time_tsc[port] = cur_tsc;
     return 1; /* skip current pkts */
@@ -84,7 +85,7 @@ static uint16_t st_audio_trs_burst(struct mtl_main_impl* impl,
     return 1;
   }
   uint16_t tx = mt_txq_burst(mgr->queue[port], &pkt, 1);
-  if (!tx) return st_audio_trs_burst_fail(impl, mgr, port);
+  if (!tx) return st_audio_trs_burst_fail(impl, mgr, port, pkt);
   mgr->stat_pkts_burst += tx;
   mgr->last_burst_succ_time_tsc[port] = mt_get_tsc(impl);
   return tx;

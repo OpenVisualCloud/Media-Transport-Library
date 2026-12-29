@@ -60,8 +60,6 @@ ut22p_tx_ctx* ut22p_tx_ctx_create(int framebuff_cnt) {
     return NULL;
   }
   for (int i = 0; i < framebuff_cnt; i++) {
-    ctx->framebuffs[i].stat = ST22P_TX_FRAME_FREE;
-    ctx->framebuffs[i].idx = i;
     /* derive path: tx_st22p_user_frame() returns &dst, so put_frame() recovers
      * the framebuf via dst.priv. */
     ctx->framebuffs[i].dst.priv = &ctx->framebuffs[i];
@@ -72,15 +70,13 @@ ut22p_tx_ctx* ut22p_tx_ctx_create(int framebuff_cnt) {
   p->idx = 0;
   p->socket_id = rte_socket_id();
   p->type = MT_ST22_HANDLE_PIPELINE_TX;
-  p->framebuff_cnt = framebuff_cnt;
   p->framebuffs = ctx->framebuffs;
+  st_frame_pool_init(&p->pool, ctx->framebuffs, sizeof(*ctx->framebuffs), framebuff_cnt);
   p->ready = true;
   p->derive = true; /* input_fmt == transport_fmt: put_frame -> ENCODED directly */
   p->ext_frame = false;
   p->encode_impl = NULL; /* derive skips the encoder notify path */
   p->transport = (st22_tx_handle)(uintptr_t)0x1;
-  p->block_get = false;
-  p->encode_block_get = false;
   /* ops.fps 0 is ST_FPS_P59_94, so cache the period create would cache for it */
   ut22p_tx_set_fps(ctx, ST_FPS_P59_94);
   /* ops.flags left 0: no DROP_WHEN_LATE / USER_PACING, so tx_st22p_if_frame_late
@@ -92,12 +88,10 @@ ut22p_tx_ctx* ut22p_tx_ctx_create(int framebuff_cnt) {
 void ut22p_tx_ctx_destroy(ut22p_tx_ctx* ctx) {
   if (!ctx) return;
   if (ctx->blocking) {
-    mt_pthread_mutex_destroy(&ctx->pipeline.block_wake_mutex);
-    mt_pthread_cond_destroy(&ctx->pipeline.block_wake_cond);
+    st_frame_waiter_uinit(&ctx->pipeline.waiter);
   }
   if (ctx->encode_blocking) {
-    mt_pthread_mutex_destroy(&ctx->pipeline.encode_block_wake_mutex);
-    mt_pthread_cond_destroy(&ctx->pipeline.encode_block_wake_cond);
+    st_frame_waiter_uinit(&ctx->pipeline.encode_waiter);
   }
   free(ctx->framebuffs);
   free(ctx);
@@ -105,19 +99,15 @@ void ut22p_tx_ctx_destroy(ut22p_tx_ctx* ctx) {
 
 void ut22p_tx_ctx_enable_blocking(ut22p_tx_ctx* ctx, uint64_t timeout_ns) {
   struct st22p_tx_ctx* p = &ctx->pipeline;
-  mt_pthread_mutex_init(&p->block_wake_mutex, NULL);
-  mt_pthread_cond_wait_init(&p->block_wake_cond);
-  p->block_timeout_ns = timeout_ns;
-  p->block_get = true;
+  st_frame_waiter_init(&p->waiter, true, ST_FRAME_WAKE_WAITING_ONLY);
+  p->waiter.timeout_ns = timeout_ns;
   ctx->blocking = true;
 }
 
 void ut22p_tx_ctx_enable_encode_blocking(ut22p_tx_ctx* ctx, uint64_t timeout_ns) {
   struct st22p_tx_ctx* p = &ctx->pipeline;
-  mt_pthread_mutex_init(&p->encode_block_wake_mutex, NULL);
-  mt_pthread_cond_wait_init(&p->encode_block_wake_cond);
-  p->encode_block_timeout_ns = timeout_ns;
-  p->encode_block_get = true;
+  st_frame_waiter_init(&p->encode_waiter, true, ST_FRAME_WAKE_KEPT);
+  p->encode_waiter.timeout_ns = timeout_ns;
   ctx->encode_blocking = true;
 }
 
@@ -145,7 +135,8 @@ void ut22p_tx_encode_wake_block(ut22p_tx_ctx* ctx) {
 void ut22p_tx_begin_destroy(ut22p_tx_ctx* ctx) {
   struct st22p_tx_ctx* p = &ctx->pipeline;
   mt_handle_begin_destroy(&p->lc_destroying, &p->type, MT_ST22_HANDLE_PIPELINE_TX);
-  tx_st22p_block_wake_all(p);
+  st_frame_waiter_wake_destroy(&p->waiter);
+  st_frame_waiter_wake_destroy(&p->encode_waiter);
 }
 
 int ut22p_tx_encode_get_frame(ut22p_tx_ctx* ctx) {
@@ -202,6 +193,10 @@ int ut22p_tx_put_frame(ut22p_tx_ctx* ctx, struct st_frame* frame) {
   return st22p_tx_put_frame(&ctx->pipeline, frame);
 }
 
+int ut22p_tx_put_frame_abort(ut22p_tx_ctx* ctx, struct st_frame* frame) {
+  return st22p_tx_put_frame_abort(&ctx->pipeline, frame);
+}
+
 int ut22p_tx_next_frame(ut22p_tx_ctx* ctx, uint16_t* idx) {
   struct st22_tx_frame_meta meta;
   memset(&meta, 0, sizeof(meta));
@@ -216,18 +211,18 @@ int ut22p_tx_frame_done(ut22p_tx_ctx* ctx, uint16_t idx) {
 
 int ut22p_tx_frame_idx(const struct st_frame* frame) {
   const struct st22p_tx_frame* framebuff = frame->priv;
-  return framebuff->idx;
+  return framebuff->slot.idx;
 }
 
 int ut22p_tx_all_free(const ut22p_tx_ctx* ctx) {
   for (int i = 0; i < ctx->framebuff_cnt; i++) {
-    if (ctx->framebuffs[i].stat != ST22P_TX_FRAME_FREE) return 0;
+    if (ctx->framebuffs[i].slot.stat != ST22P_TX_FRAME_FREE) return 0;
   }
   return 1;
 }
 
 int ut22p_tx_frame_stat(const ut22p_tx_ctx* ctx, int i) {
-  return (int)ctx->framebuffs[i].stat;
+  return (int)ctx->framebuffs[i].slot.stat;
 }
 
 static struct st22_tx_ops ut22p_tx_transport_ops;

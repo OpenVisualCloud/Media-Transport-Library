@@ -24,41 +24,12 @@ static inline struct st_frame* tx_st22p_user_frame(struct st22p_tx_ctx* ctx,
   return ctx->derive ? &framebuff->dst : &framebuff->src;
 }
 
-static void tx_st22p_block_wake(struct st22p_tx_ctx* ctx) {
-  /* notify block */
-  mt_pthread_mutex_lock(&ctx->block_wake_mutex);
-  ctx->block_wake_pending = true;
-  mt_pthread_cond_broadcast(&ctx->block_wake_cond);
-  mt_pthread_mutex_unlock(&ctx->block_wake_mutex);
-}
-
 static void tx_st22p_notify_frame_available(struct st22p_tx_ctx* ctx) {
   if (ctx->ops.notify_frame_available) { /* notify app */
     ctx->ops.notify_frame_available(ctx->ops.priv);
   }
 
-  if (ctx->block_get) {
-    /* notify block */
-    mt_pthread_mutex_lock(&ctx->block_wake_mutex);
-    ctx->block_wake_pending = true;
-    mt_pthread_cond_signal(&ctx->block_wake_cond);
-    mt_pthread_mutex_unlock(&ctx->block_wake_mutex);
-  }
-}
-
-static void tx_st22p_encode_block_wake(struct st22p_tx_ctx* ctx) {
-  /* notify block */
-  mt_pthread_mutex_lock(&ctx->encode_block_wake_mutex);
-  ctx->encode_block_wake_pending = true;
-  mt_pthread_cond_broadcast(&ctx->encode_block_wake_cond);
-  mt_pthread_mutex_unlock(&ctx->encode_block_wake_mutex);
-}
-
-/* wake_on_destroy hook: signal both public and plugin-internal block conds so
- * any thread sleeping under our guard observes destroying=1 and bails. */
-static void tx_st22p_block_wake_all(struct st22p_tx_ctx* ctx) {
-  tx_st22p_block_wake(ctx);
-  tx_st22p_encode_block_wake(ctx);
+  st_frame_waiter_notify(&ctx->waiter);
 }
 
 static void tx_st22p_encode_notify_frame_ready(struct st22p_tx_ctx* ctx) {
@@ -71,77 +42,44 @@ static void tx_st22p_encode_notify_frame_ready(struct st22p_tx_ctx* ctx) {
 
   if (dev->notify_frame_available) dev->notify_frame_available(session);
 
-  if (ctx->encode_block_get) {
-    /* signal only, the waiter claims the frame itself */
-    mt_pthread_mutex_lock(&ctx->encode_block_wake_mutex);
-    mt_pthread_cond_signal(&ctx->encode_block_wake_cond);
-    mt_pthread_mutex_unlock(&ctx->encode_block_wake_mutex);
-  }
+  st_frame_waiter_notify(&ctx->encode_waiter);
 }
 
-static struct st22p_tx_frame* tx_st22p_next_available(
+/* The pool with the types of this pipeline: the state of another one does not compile. */
+static inline void tx_st22p_set_stat(struct st22p_tx_frame* framebuff,
+                                     enum st22p_tx_frame_status stat) {
+  atomic_store(&framebuff->slot.stat,
+               stat); /* seq_cst, stronger than st_frame_slot_set() */
+}
+
+static inline bool tx_st22p_claim(struct st22p_tx_frame* framebuff,
+                                  enum st22p_tx_frame_status desired,
+                                  enum st22p_tx_frame_status claimed) {
+  return st_frame_slot_claim(&framebuff->slot, desired, claimed);
+}
+
+static inline struct st22p_tx_frame* tx_st22p_next_available(
     struct st22p_tx_ctx* ctx, enum st22p_tx_frame_status desired) {
-  struct st22p_tx_frame* framebuff;
-
-  /* check ready frame from start */
-  for (int idx = 0; idx < ctx->framebuff_cnt; idx++) {
-    framebuff = &ctx->framebuffs[idx];
-    if (desired == framebuff->stat) {
-      return framebuff;
-    }
-  }
-
-  /* no any desired frame */
-  return NULL;
+  return st_frame_pool_find(&ctx->pool, 0, desired);
 }
 
-static struct st22p_tx_frame* tx_st22p_newest_available(
+static inline struct st22p_tx_frame* tx_st22p_oldest_available(
     struct st22p_tx_ctx* ctx, enum st22p_tx_frame_status desired) {
-  struct st22p_tx_frame* framebuff = NULL;
-  struct st22p_tx_frame* framebuff_newest = NULL;
-
-  for (uint16_t idx = 0; idx < ctx->framebuff_cnt; idx++) {
-    framebuff = &ctx->framebuffs[idx];
-    if ((desired == framebuff->stat &&
-         (!framebuff_newest ||
-          !mt_seq32_greater(framebuff->seq_number, framebuff_newest->seq_number)))) {
-      framebuff_newest = framebuff;
-    }
-  }
-
-  return framebuff_newest;
+  return st_frame_pool_find_oldest(&ctx->pool, desired);
 }
 
-/* Scan for a framebuff in state `desired` and atomically claim it by
- * transitioning it to `claimed`. A concurrent thread can win the race on the
- * scanned candidate between the scan and the claim; on a lost race this keeps
- * scanning instead of giving up, so the caller only sees NULL once every slot
- * has genuinely been checked and found unavailable. */
-static struct st22p_tx_frame* tx_st22p_claim_available(
-    struct st22p_tx_ctx* ctx, enum st22p_tx_frame_status desired,
-    enum st22p_tx_frame_status claimed) {
-  struct st22p_tx_frame* framebuff;
-
-  while ((framebuff = tx_st22p_next_available(ctx, desired))) {
-    uint32_t expected = desired;
-    if (atomic_compare_exchange_strong_explicit(&framebuff->stat, &expected, claimed,
-                                                memory_order_acq_rel,
-                                                memory_order_relaxed))
-      return framebuff;
-  }
-
-  return NULL;
+static inline struct st22p_tx_frame* tx_st22p_claim_wait(
+    struct st22p_tx_ctx* ctx, struct st_frame_waiter* waiter,
+    enum st22p_tx_frame_status desired, enum st22p_tx_frame_status claimed,
+    enum st_frame_wait_end end) {
+  return st_frame_pool_claim_wait(&ctx->pool, waiter, &ctx->lc_destroying, NULL, desired,
+                                  claimed, end);
 }
 
-/* Check if the newest ENCODED frame has missed its transmission window.
+/* Check if the oldest ENCODED frame has missed its transmission window.
  * Drops the frame (ENCODED -> DROPPED -> FREE) if cur_tai > frame_tai + frame_period.
- *
- * Locking contract (mirrors st20p):
- *   1. Caller holds ctx->lock.
- *   2. This function drops the lock to fire app callbacks outside it.
- *   3. Returns with ctx->lock held.
- *   4. Returns true if the frame was dropped (caller should retry).
- */
+ * Only next_frame takes ENCODED frames, so the drop needs no CAS. True if the frame was
+ * dropped (caller should retry). */
 static bool tx_st22p_if_frame_late(struct st22p_tx_ctx* ctx,
                                    struct st22p_tx_frame* framebuff) {
   struct st_frame* frame = tx_st22p_user_frame(ctx, framebuff);
@@ -163,16 +101,16 @@ static bool tx_st22p_if_frame_late(struct st22p_tx_ctx* ctx,
     return false; /* within acceptable TX window */
 
   dbg("%s(%d), frame %u late by %" PRId64 "ns (> period %" PRIu64 "ns)\n", __func__,
-      ctx->idx, framebuff->idx, (int64_t)(cur_tai - frame_tai), frame_period_ns);
+      ctx->idx, framebuff->slot.idx, (int64_t)(cur_tai - frame_tai), frame_period_ns);
 
   ctx->stat_drop_frame++;
   rtp_ts = frame->rtp_timestamp;
-  framebuff->stat = ST22P_TX_FRAME_DROPPED;
+  tx_st22p_set_stat(framebuff, ST22P_TX_FRAME_DROPPED);
 
   notice("%s(%d), frame %u drop late by %" PRIu64 "ns (> period %" PRIu64
          "ns), cur %" PRIu64 " frame %" PRIu64 "\n",
-         __func__, ctx->idx, framebuff->seq_number, cur_tai - frame_tai, frame_period_ns,
-         cur_tai, frame_tai);
+         __func__, ctx->idx, framebuff->slot.seq_number, cur_tai - frame_tai,
+         frame_period_ns, cur_tai, frame_tai);
 
   if (ctx->ops.notify_frame_done && !framebuff->frame_done_cb_called) {
     frame->status = ST_FRAME_STATUS_DROPPED;
@@ -181,9 +119,9 @@ static bool tx_st22p_if_frame_late(struct st22p_tx_ctx* ctx,
   }
 
   if (ctx->ops.notify_frame_late) ctx->ops.notify_frame_late(ctx->ops.priv, 0);
-  MT_USDT_ST22P_TX_FRAME_DROP(ctx->idx, framebuff->idx, rtp_ts);
+  MT_USDT_ST22P_TX_FRAME_DROP(ctx->idx, framebuff->slot.idx, rtp_ts);
 
-  framebuff->stat = ST22P_TX_FRAME_FREE;
+  tx_st22p_set_stat(framebuff, ST22P_TX_FRAME_FREE);
 
   tx_st22p_notify_frame_available(ctx);
 
@@ -199,7 +137,7 @@ static int tx_st22p_next_frame(void* priv, uint16_t* next_frame_idx,
   if (!ctx->ready) return -EBUSY; /* not ready */
 
   while (1) {
-    framebuff = tx_st22p_newest_available(ctx, ST22P_TX_FRAME_ENCODED);
+    framebuff = tx_st22p_oldest_available(ctx, ST22P_TX_FRAME_ENCODED);
     if (!framebuff) break; /* no encoded frame available */
 
     if (tx_st22p_if_frame_late(ctx, framebuff)) {
@@ -213,14 +151,11 @@ static int tx_st22p_next_frame(void* priv, uint16_t* next_frame_idx,
       continue;
     }
 
-    /* Claim ENCODED -> IN_TRANSMITTING atomically. newest_available() is a
+    /* Claim ENCODED -> IN_TRANSMITTING atomically. oldest_available() is a
      * lock-free scan, so the slot may have been taken by a late-drop or
      * (defensively) another consumer between the scan and here; on a lost race
      * the CAS fails and we rescan. Mirrors the FREE->IN_USER claim. */
-    uint32_t expected = ST22P_TX_FRAME_ENCODED;
-    if (atomic_compare_exchange_strong_explicit(
-            &framebuff->stat, &expected, ST22P_TX_FRAME_IN_TRANSMITTING,
-            memory_order_acq_rel, memory_order_relaxed))
+    if (tx_st22p_claim(framebuff, ST22P_TX_FRAME_ENCODED, ST22P_TX_FRAME_IN_TRANSMITTING))
       break; /* claimed */
   }
 
@@ -235,7 +170,7 @@ static int tx_st22p_next_frame(void* priv, uint16_t* next_frame_idx,
     return -EBUSY;
   }
 
-  *next_frame_idx = framebuff->idx;
+  *next_frame_idx = framebuff->slot.idx;
 
   struct st_frame* frame = tx_st22p_user_frame(ctx, framebuff);
   meta->second_field = frame->second_field;
@@ -243,12 +178,12 @@ static int tx_st22p_next_frame(void* priv, uint16_t* next_frame_idx,
     meta->tfmt = frame->tfmt;
     meta->timestamp = frame->timestamp;
     dbg("%s(%d), frame %u succ timestamp %" PRIu64 "\n", __func__, ctx->idx,
-        framebuff->idx, meta->timestamp);
+        framebuff->slot.idx, meta->timestamp);
   }
   meta->codestream_size = framebuff->dst.data_size;
-  dbg("%s(%d), frame %u succ, frame_idx: %u\n", __func__, ctx->idx, framebuff->idx,
-      framebuff->idx);
-  MT_USDT_ST22P_TX_FRAME_NEXT(ctx->idx, framebuff->idx);
+  dbg("%s(%d), frame %u succ, frame_idx: %u\n", __func__, ctx->idx, framebuff->slot.idx,
+      framebuff->slot.idx);
+  MT_USDT_ST22P_TX_FRAME_NEXT(ctx->idx, framebuff->slot.idx);
 
   return 0;
 }
@@ -273,13 +208,13 @@ static int tx_st22p_frame_done(void* priv, uint16_t frame_idx,
     frame->status = ST_FRAME_STATUS_COMPLETE;
   }
 
-  if (ST22P_TX_FRAME_IN_TRANSMITTING == framebuff->stat) {
+  if (ST22P_TX_FRAME_IN_TRANSMITTING == framebuff->slot.stat) {
     ret = 0;
-    framebuff->stat = ST22P_TX_FRAME_FREE;
+    tx_st22p_set_stat(framebuff, ST22P_TX_FRAME_FREE);
     dbg("%s(%d), done_idx %u\n", __func__, ctx->idx, frame_idx);
   } else {
     ret = -EIO;
-    err("%s(%d), err status %d for frame %u\n", __func__, ctx->idx, framebuff->stat,
+    err("%s(%d), err status %d for frame %u\n", __func__, ctx->idx, framebuff->slot.stat,
         frame_idx);
   }
 
@@ -308,31 +243,16 @@ static int tx_st22p_notify_event(void* priv, enum st_event event, void* args) {
   return 0;
 }
 
-static int tx_st22p_encode_get_block_wait(struct st22p_tx_ctx* ctx) {
-  /* wait on the block cond */
-  mt_pthread_mutex_lock(&ctx->encode_block_wake_mutex);
-  while (!ctx->encode_block_wake_pending && !ctx->ready &&
-         !atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) {
-    int _ret = mt_pthread_cond_timedwait_ns(&ctx->encode_block_wake_cond,
-                                            &ctx->encode_block_wake_mutex,
-                                            ctx->encode_block_timeout_ns);
-    if (_ret) break;
-  }
-  ctx->encode_block_wake_pending = false;
-  mt_pthread_mutex_unlock(&ctx->encode_block_wake_mutex);
-  return 0;
-}
-
 static int tx_st22p_encode_wake_block(void* priv) {
   struct st22p_tx_ctx* ctx = priv;
 
-  tx_st22p_encode_block_wake(ctx);
+  st_frame_waiter_wake_block(&ctx->encode_waiter);
   return 0;
 }
 
 static int tx_st22p_encode_set_timeout(void* priv, uint64_t timedwait_ns) {
   struct st22p_tx_ctx* ctx = priv;
-  ctx->encode_block_timeout_ns = timedwait_ns;
+  ctx->encode_waiter.timeout_ns = timedwait_ns;
   return 0;
 }
 
@@ -346,44 +266,15 @@ static struct st22_encode_frame_meta* tx_st22p_encode_get_frame(void* priv) {
 
   if (!ctx->ready) {
     dbg("%s(%d), not ready %d\n", __func__, idx, ctx->type);
-    if (ctx->encode_block_get) {
-      tx_st22p_encode_get_block_wait(ctx);
-      if (!ctx->ready) goto out;
-    }
+    st_frame_waiter_wait_ready(&ctx->encode_waiter, &ctx->lc_destroying, &ctx->ready);
     goto out; /* not ready */
   }
 
   ctx->stat_encode_get_frame_try++;
 
-  /* Claim READY->IN_ENCODING. tx_st22p_claim_available() retries across the
-   * ring on a lost CAS race, so it only returns NULL once every slot has
-   * actually been checked -- unlike a scan-then-single-CAS-attempt, which
-   * could give up even while other READY frames remain. */
   framebuff =
-      tx_st22p_claim_available(ctx, ST22P_TX_FRAME_READY, ST22P_TX_FRAME_IN_ENCODING);
-  if (!framebuff && ctx->encode_block_get) { /* wait here for block mode */
-    struct timespec deadline;
-    clock_gettime(MT_THREAD_TIMEDWAIT_CLOCK_ID, &deadline);
-    timespec_add_ns(&deadline, ctx->encode_block_timeout_ns);
-    mt_pthread_mutex_lock(&ctx->encode_block_wake_mutex);
-    while (!ctx->encode_block_wake_pending &&
-           !atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) {
-      framebuff =
-          tx_st22p_claim_available(ctx, ST22P_TX_FRAME_READY, ST22P_TX_FRAME_IN_ENCODING);
-      if (framebuff) break;
-      int _ret = mt_pthread_cond_timedwait(&ctx->encode_block_wake_cond,
-                                           &ctx->encode_block_wake_mutex, &deadline);
-      if (_ret) break;
-    }
-    ctx->encode_block_wake_pending = false;
-    mt_pthread_mutex_unlock(&ctx->encode_block_wake_mutex);
-    if (!framebuff) {
-      if (atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) goto out;
-      /* get again */
-      framebuff =
-          tx_st22p_claim_available(ctx, ST22P_TX_FRAME_READY, ST22P_TX_FRAME_IN_ENCODING);
-    }
-  }
+      tx_st22p_claim_wait(ctx, &ctx->encode_waiter, ST22P_TX_FRAME_READY,
+                          ST22P_TX_FRAME_IN_ENCODING, ST_FRAME_WAIT_END_CLAIM_AGAIN);
   /* not any free frame */
   if (!framebuff) {
     dbg("%s(%d), no ready frame\n", __func__, idx);
@@ -391,9 +282,9 @@ static struct st22_encode_frame_meta* tx_st22p_encode_get_frame(void* priv) {
   }
 
   ctx->stat_encode_get_frame_succ++;
-  dbg("%s(%d), frame %u succ\n", __func__, idx, framebuff->idx);
+  dbg("%s(%d), frame %u succ\n", __func__, idx, framebuff->slot.idx);
   ret_frame = &framebuff->encode_frame;
-  MT_USDT_ST22P_TX_ENCODE_GET(idx, framebuff->idx, ret_frame->src->addr[0],
+  MT_USDT_ST22P_TX_ENCODE_GET(idx, framebuff->slot.idx, ret_frame->src->addr[0],
                               ret_frame->dst->addr[0]);
 out:
   MT_HANDLE_RELEASE(ctx);
@@ -408,16 +299,16 @@ static int tx_st22p_encode_put_frame(void* priv, struct st22_encode_frame_meta* 
   struct st22p_tx_ctx* ctx = priv;
   int idx = ctx->idx;
   struct st22p_tx_frame* framebuff = frame->priv;
-  uint16_t encode_idx = framebuff->idx;
+  uint16_t encode_idx = framebuff->slot.idx;
   size_t data_size = frame->dst->data_size;
   size_t max_size = ctx->encode_impl->codestream_max_size;
   int ret;
 
   MT_HANDLE_GUARD(ctx, MT_ST22_HANDLE_PIPELINE_TX, -EIO);
 
-  if (ST22P_TX_FRAME_IN_ENCODING != framebuff->stat) {
+  if (ST22P_TX_FRAME_IN_ENCODING != framebuff->slot.stat) {
     err("%s(%d), frame %u not in encoding %d\n", __func__, idx, encode_idx,
-        framebuff->stat);
+        framebuff->slot.stat);
     ret = -EIO;
     goto out;
   }
@@ -430,14 +321,14 @@ static int tx_st22p_encode_put_frame(void* priv, struct st22_encode_frame_meta* 
          ", allowed min %u max %" PRIu64 "\n",
          __func__, idx, encode_idx, result, data_size, ST22_ENCODE_MIN_FRAME_SZ,
          max_size);
-    framebuff->stat = ST22P_TX_FRAME_FREE;
+    tx_st22p_set_stat(framebuff, ST22P_TX_FRAME_FREE);
     tx_st22p_notify_frame_available(ctx);
     rte_atomic32_inc(&ctx->stat_encode_fail);
   } else {
-    framebuff->stat = ST22P_TX_FRAME_ENCODED;
+    tx_st22p_set_stat(framebuff, ST22P_TX_FRAME_ENCODED);
   }
 
-  MT_USDT_ST22P_TX_ENCODE_PUT(idx, framebuff->idx, frame->src->addr[0],
+  MT_USDT_ST22P_TX_ENCODE_PUT(idx, framebuff->slot.idx, frame->src->addr[0],
                               frame->dst->addr[0], result, data_size);
   ret = 0;
 out:
@@ -447,8 +338,6 @@ out:
 
 static int tx_st22p_encode_dump(void* priv) {
   struct st22p_tx_ctx* ctx = priv;
-  struct st22p_tx_frame* framebuff = ctx->framebuffs;
-  uint16_t status_counts[ST22P_TX_FRAME_STATUS_MAX] = {0};
 
   if (!ctx->ready) return -EBUSY; /* not ready */
 
@@ -458,21 +347,9 @@ static int tx_st22p_encode_dump(void* priv) {
     notice("TX_ST22P(%s), encode fail %d\n", ctx->ops_name, encode_fail);
   }
 
-  for (uint16_t j = 0; j < ctx->framebuff_cnt; j++) {
-    enum st22p_tx_frame_status stat = framebuff[j].stat;
-    if (stat < ST22P_TX_FRAME_STATUS_MAX) {
-      status_counts[stat]++;
-    }
-  }
-
   char status_str[256];
-  int offset = 0;
-  for (uint16_t i = 0; i < ST22P_TX_FRAME_STATUS_MAX; i++) {
-    if (status_counts[i] > 0) {
-      offset += snprintf(status_str + offset, sizeof(status_str) - offset, "%s:%u ",
-                         st22p_tx_frame_stat_name_short[i], status_counts[i]);
-    }
-  }
+  st_frame_pool_stat_str(&ctx->pool, st22p_tx_frame_stat_name_short,
+                         ST22P_TX_FRAME_STATUS_MAX, status_str, sizeof(status_str));
   dbg("TX_st22p(%d,%s), framebuffer queue: %s\n", ctx->idx, ctx->ops_name, status_str);
 
   notice("TX_ST22P(%s), frame get try %d succ %d, put %d\n", ctx->ops_name,
@@ -562,7 +439,7 @@ static int tx_st22p_create_transport(struct mtl_main_impl* impl, struct st22p_tx
   ctx->transport = transport;
 
   struct st22p_tx_frame* frames = ctx->framebuffs;
-  for (uint16_t i = 0; i < ctx->framebuff_cnt; i++) {
+  for (uint16_t i = 0; i < ctx->pool.cnt; i++) {
     frames[i].dst.addr[0] = st22_tx_get_fb_addr(transport, i);
     frames[i].dst.fmt = ctx->codestream_fmt;
     frames[i].dst.interlaced = ops->interlaced;
@@ -583,19 +460,20 @@ static int tx_st22p_create_transport(struct mtl_main_impl* impl, struct st22p_tx
 static int tx_st22p_uinit_src_fbs(struct st22p_tx_ctx* ctx) {
   if (ctx->framebuffs) {
     if (!ctx->ext_frame) {
-      for (uint16_t i = 0; i < ctx->framebuff_cnt; i++) {
+      for (uint16_t i = 0; i < ctx->pool.cnt; i++) {
         if (ctx->framebuffs[i].src.addr[0]) {
           mt_rte_free(ctx->framebuffs[i].src.addr[0]);
           ctx->framebuffs[i].src.addr[0] = NULL;
         }
       }
     }
-    for (uint16_t i = 0; i < ctx->framebuff_cnt; i++) {
-      if (ctx->framebuffs[i].stat != ST22P_TX_FRAME_FREE) {
+    for (uint16_t i = 0; i < ctx->pool.cnt; i++) {
+      if (ctx->framebuffs[i].slot.stat != ST22P_TX_FRAME_FREE) {
         warn("%s(%d), frame %u are still in %s\n", __func__, ctx->idx, i,
-             tx_st22p_stat_name(ctx->framebuffs[i].stat));
+             tx_st22p_stat_name(ctx->framebuffs[i].slot.stat));
       }
     }
+    st_frame_pool_uinit(&ctx->pool);
     mt_rte_free(ctx->framebuffs);
     ctx->framebuffs = NULL;
   }
@@ -610,17 +488,15 @@ static int tx_st22p_init_src_fbs(struct st22p_tx_ctx* ctx, struct st22p_tx_ops* 
   void* src;
   size_t src_size = ctx->src_size;
 
-  ctx->framebuff_cnt = ops->framebuff_cnt;
-  frames = mt_rte_zmalloc_socket(sizeof(*frames) * ctx->framebuff_cnt, soc_id);
+  frames = mt_rte_zmalloc_socket(sizeof(*frames) * ops->framebuff_cnt, soc_id);
   if (!frames) {
     err("%s(%d), frames malloc fail\n", __func__, idx);
     return -ENOMEM;
   }
   ctx->framebuffs = frames;
+  st_frame_pool_init(&ctx->pool, frames, sizeof(*frames), ops->framebuff_cnt);
 
-  for (uint16_t i = 0; i < ctx->framebuff_cnt; i++) {
-    frames[i].stat = ST22P_TX_FRAME_FREE;
-    frames[i].idx = i;
+  for (uint16_t i = 0; i < ctx->pool.cnt; i++) {
     frames[i].src.fmt = ops->input_fmt;
     frames[i].src.interlaced = ops->interlaced;
     frames[i].src.buffer_size = src_size;
@@ -659,7 +535,7 @@ static int tx_st22p_init_src_fbs(struct st22p_tx_ctx* ctx, struct st22p_tx_ops* 
   }
 
   info("%s(%d), size %" PRIu64 " fmt %d with %u frames\n", __func__, idx, src_size,
-       ops->input_fmt, ctx->framebuff_cnt);
+       ops->input_fmt, ctx->pool.cnt);
   return 0;
 }
 
@@ -702,15 +578,13 @@ static int tx_st22p_get_encoder(struct mtl_main_impl* impl, struct st22p_tx_ctx*
   }
 
   if (encode_impl->req.req.resp_flag & ST22_ENCODER_RESP_FLAG_BLOCK_GET) {
-    ctx->encode_block_get = true;
+    ctx->encode_waiter.block = true;
     info("%s(%d), encoder use block get mode\n", __func__, idx);
   }
 
   dbg("%s(%d), succ\n", __func__, idx);
   return 0;
 }
-
-/* tx_st22p_get_block_wait inlined into st22p_tx_get_frame; see mt_handle_guard.h */
 
 static int tx_st22p_usdt_dump_frame(struct st22p_tx_ctx* ctx, struct st_frame* frame) {
   int idx = ctx->idx;
@@ -745,13 +619,13 @@ static int tx_st22p_usdt_dump_frame(struct st22p_tx_ctx* ctx, struct st_frame* f
 
 static void tx_st22p_framebuffs_flush(struct st22p_tx_ctx* ctx) {
   /* wait all frame are in free or in transmitting(flushed by transport) */
-  for (uint16_t i = 0; i < ctx->framebuff_cnt; i++) {
+  for (uint16_t i = 0; i < ctx->pool.cnt; i++) {
     struct st22p_tx_frame* framebuff = &ctx->framebuffs[i];
     int retry = 0;
 
     while (1) {
-      if (framebuff->stat == ST22P_TX_FRAME_FREE) break;
-      if (framebuff->stat == ST22P_TX_FRAME_IN_TRANSMITTING) {
+      if (framebuff->slot.stat == ST22P_TX_FRAME_FREE) break;
+      if (framebuff->slot.stat == ST22P_TX_FRAME_IN_TRANSMITTING) {
         /*
          * make sure to wait when the frame is in transmit
          * without we will stop before encoder takes the frame
@@ -761,11 +635,11 @@ static void tx_st22p_framebuffs_flush(struct st22p_tx_ctx* ctx) {
       }
 
       dbg("%s(%d), frame %u are still in %s, retry %d\n", __func__, ctx->idx, i,
-          tx_st22p_stat_name(framebuff->stat), retry);
+          tx_st22p_stat_name(framebuff->slot.stat), retry);
       retry++;
       if (retry > 100) {
         info("%s(%d), frame %u are still in %s, retry %d\n", __func__, ctx->idx, i,
-             tx_st22p_stat_name(framebuff->stat), retry);
+             tx_st22p_stat_name(framebuff->slot.stat), retry);
         break;
       }
       mt_sleep_ms(10);
@@ -785,58 +659,25 @@ struct st_frame* st22p_tx_get_frame(st22p_tx_handle handle) {
 
   ctx->stat_get_frame_try++;
 
-  /* Claim FREE->IN_USER. tx_st22p_claim_available() retries across the ring
-   * on a lost CAS race, so it only returns NULL once every slot has actually
-   * been checked -- unlike a scan-then-single-CAS-attempt, which could give up
-   * even while other FREE frames remain (spurious failure under contention). */
-  framebuff = tx_st22p_claim_available(ctx, ST22P_TX_FRAME_FREE, ST22P_TX_FRAME_IN_USER);
-  if (!framebuff && ctx->block_get) {
-    struct timespec deadline;
-    clock_gettime(MT_THREAD_TIMEDWAIT_CLOCK_ID, &deadline);
-    timespec_add_ns(&deadline, ctx->block_timeout_ns);
-    mt_pthread_mutex_lock(&ctx->block_wake_mutex);
-    uint32_t wake_block_cnt = ctx->wake_block_cnt;
-    while (!atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) {
-      if (ctx->block_wake_pending) {
-        /* A frame done sets the wake also when no thread waits, so the wake can
-         * be stale. Use it only when the claim finds a free frame. */
-        ctx->block_wake_pending = false;
-        framebuff =
-            tx_st22p_claim_available(ctx, ST22P_TX_FRAME_FREE, ST22P_TX_FRAME_IN_USER);
-        if (framebuff) break;
-        continue;
-      }
-      if (ctx->wake_block_cnt != wake_block_cnt) break;
-      int _ret = mt_pthread_cond_timedwait(&ctx->block_wake_cond, &ctx->block_wake_mutex,
-                                           &deadline);
-      if (_ret) break;
-    }
-    mt_pthread_mutex_unlock(&ctx->block_wake_mutex);
-    if (!framebuff) {
-      if (atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) goto out;
-      /* get again */
-      framebuff =
-          tx_st22p_claim_available(ctx, ST22P_TX_FRAME_FREE, ST22P_TX_FRAME_IN_USER);
-    }
-  }
+  framebuff = tx_st22p_claim_wait(ctx, &ctx->waiter, ST22P_TX_FRAME_FREE,
+                                  ST22P_TX_FRAME_IN_USER, ST_FRAME_WAIT_END_CLAIM_AGAIN);
   /* not any free frame */
   if (!framebuff) {
     goto out;
   }
 
   framebuff->frame_done_cb_called = false;
-  framebuff->seq_number =
-      atomic_fetch_add_explicit(&ctx->framebuff_sequence_number, 1, memory_order_relaxed);
+  st_frame_pool_number(&ctx->pool, &framebuff->slot);
 
-  dbg("%s(%d), frame %u succ\n", __func__, idx, framebuff->idx);
+  dbg("%s(%d), frame %u succ\n", __func__, idx, framebuff->slot.idx);
   if (ctx->ops.interlaced) { /* init second_field but user still can customize */
     framebuff->dst.second_field = framebuff->src.second_field = ctx->second_field;
     ctx->second_field = ctx->second_field ? false : true;
   }
   ctx->stat_get_frame_succ++;
   frame = tx_st22p_user_frame(ctx, framebuff);
-  dbg("%s(%d), frame %u addr %p\n", __func__, idx, framebuff->idx, frame->addr[0]);
-  MT_USDT_ST22P_TX_FRAME_GET(idx, framebuff->idx, frame->addr[0]);
+  dbg("%s(%d), frame %u addr %p\n", __func__, idx, framebuff->slot.idx, frame->addr[0]);
+  MT_USDT_ST22P_TX_FRAME_GET(idx, framebuff->slot.idx, frame->addr[0]);
 out:
   MT_HANDLE_RELEASE(ctx);
   return frame;
@@ -846,14 +687,14 @@ int st22p_tx_put_frame(st22p_tx_handle handle, struct st_frame* frame) {
   struct st22p_tx_ctx* ctx = handle;
   int idx = ctx->idx;
   struct st22p_tx_frame* framebuff = frame->priv;
-  uint16_t producer_idx = framebuff->idx;
+  uint16_t producer_idx = framebuff->slot.idx;
   int ret;
 
   MT_HANDLE_GUARD(ctx, MT_ST22_HANDLE_PIPELINE_TX, -EIO);
 
-  if (ST22P_TX_FRAME_IN_USER != framebuff->stat) {
+  if (ST22P_TX_FRAME_IN_USER != framebuff->slot.stat) {
     err("%s(%d), frame %u not in user %d\n", __func__, idx, producer_idx,
-        framebuff->stat);
+        framebuff->slot.stat);
     ret = -EIO;
     goto out;
   }
@@ -869,17 +710,17 @@ int st22p_tx_put_frame(st22p_tx_handle handle, struct st_frame* frame) {
   }
 
   if (ctx->derive) {
-    framebuff->stat = ST22P_TX_FRAME_ENCODED;
+    tx_st22p_set_stat(framebuff, ST22P_TX_FRAME_ENCODED);
   } else {
-    framebuff->stat = ST22P_TX_FRAME_READY;
+    tx_st22p_set_stat(framebuff, ST22P_TX_FRAME_READY);
     tx_st22p_encode_notify_frame_ready(ctx);
   }
   ctx->stat_put_frame++;
 
   /* The USDT argument macros do arithmetic on what they are handed, which clang
    * refuses on an _Atomic operand, so read the state out first. */
-  uint32_t usdt_stat = atomic_load_explicit(&framebuff->stat, memory_order_relaxed);
-  MT_USDT_ST22P_TX_FRAME_PUT(idx, framebuff->idx, frame->addr[0], usdt_stat,
+  uint32_t usdt_stat = st_frame_slot_get(&framebuff->slot);
+  MT_USDT_ST22P_TX_FRAME_PUT(idx, framebuff->slot.idx, frame->addr[0], usdt_stat,
                              frame->data_size);
   /* check if dump USDT enabled */
   if (!ctx->derive && MT_USDT_ST22P_TX_FRAME_DUMP_ENABLED()) {
@@ -903,20 +744,21 @@ int st22p_tx_put_frame_abort(st22p_tx_handle handle, struct st_frame* frame) {
   struct st22p_tx_ctx* ctx = handle;
   int idx = ctx->idx;
   struct st22p_tx_frame* framebuff = frame->priv;
-  uint16_t producer_idx = framebuff->idx;
+  uint16_t producer_idx = framebuff->slot.idx;
   int ret;
 
   MT_HANDLE_GUARD(ctx, MT_ST22_HANDLE_PIPELINE_TX, -EIO);
 
-  if (ST22P_TX_FRAME_IN_USER != framebuff->stat) {
+  if (ST22P_TX_FRAME_IN_USER != framebuff->slot.stat) {
     err("%s(%d), frame %u not in user %d\n", __func__, idx, producer_idx,
-        framebuff->stat);
+        framebuff->slot.stat);
     ret = -EIO;
     goto out;
   }
 
-  framebuff->stat = ST22P_TX_FRAME_FREE;
+  tx_st22p_set_stat(framebuff, ST22P_TX_FRAME_FREE);
   ctx->stat_drop_frame++;
+  tx_st22p_notify_frame_available(ctx);
   dbg("%s(%d), frame %u aborted\n", __func__, idx, producer_idx);
   ret = 0;
 out:
@@ -929,7 +771,7 @@ int st22p_tx_put_ext_frame(st22p_tx_handle handle, struct st_frame* frame,
   struct st22p_tx_ctx* ctx = handle;
   int idx = ctx->idx;
   struct st22p_tx_frame* framebuff = frame->priv;
-  uint16_t producer_idx = framebuff->idx;
+  uint16_t producer_idx = framebuff->slot.idx;
   int ret = 0;
 
   MT_HANDLE_GUARD(ctx, MT_ST22_HANDLE_PIPELINE_TX, -EIO);
@@ -946,9 +788,9 @@ int st22p_tx_put_ext_frame(st22p_tx_handle handle, struct st_frame* frame,
     goto out;
   }
 
-  if (ST22P_TX_FRAME_IN_USER != framebuff->stat) {
+  if (ST22P_TX_FRAME_IN_USER != framebuff->slot.stat) {
     err("%s(%d), frame %u not in user %d\n", __func__, idx, producer_idx,
-        framebuff->stat);
+        framebuff->slot.stat);
     ret = -EIO;
     goto out;
   }
@@ -974,7 +816,7 @@ int st22p_tx_put_ext_frame(st22p_tx_handle handle, struct st_frame* frame,
     framebuff->dst.second_field = framebuff->src.second_field = frame->second_field;
   }
 
-  framebuff->stat = ST22P_TX_FRAME_READY;
+  tx_st22p_set_stat(framebuff, ST22P_TX_FRAME_READY);
   tx_st22p_encode_notify_frame_ready(ctx);
   ctx->stat_put_frame++;
   dbg("%s(%d), frame %u succ\n", __func__, idx, producer_idx);
@@ -1063,19 +905,15 @@ st22p_tx_handle st22p_tx_create(mtl_handle mt, struct st22p_tx_ops* ops) {
   ctx->ext_frame = (ops->flags & ST22P_TX_FLAG_EXT_FRAME) ? true : false;
   ctx->impl = impl;
   ctx->type = MT_ST22_HANDLE_PIPELINE_TX;
-  ctx->wake_on_destroy = (void (*)(void*))tx_st22p_block_wake_all;
   ctx->src_size = src_size;
   ctx->frame_period_ns = frame_period_ns;
   rte_atomic32_set(&ctx->stat_encode_fail, 0);
 
-  mt_pthread_mutex_init(&ctx->encode_block_wake_mutex, NULL);
-  mt_pthread_cond_wait_init(&ctx->encode_block_wake_cond);
-  ctx->encode_block_timeout_ns = NS_PER_S; /* default to 1s */
+  /* encode_waiter.block is set when the codec asks for it */
+  st_frame_waiter_init(&ctx->encode_waiter, false, ST_FRAME_WAKE_KEPT);
 
-  mt_pthread_mutex_init(&ctx->block_wake_mutex, NULL);
-  mt_pthread_cond_wait_init(&ctx->block_wake_cond);
-  ctx->block_timeout_ns = NS_PER_S; /* default to 1s */
-  if (ops->flags & ST22P_TX_FLAG_BLOCK_GET) ctx->block_get = true;
+  st_frame_waiter_init(&ctx->waiter, ops->flags & ST22P_TX_FLAG_BLOCK_GET,
+                       ST_FRAME_WAKE_WAITING_ONLY);
 
   /* copy ops */
   if (ops->name) {
@@ -1118,7 +956,7 @@ st22p_tx_handle st22p_tx_create(mtl_handle mt, struct st22p_tx_ops* ops) {
          ops->flags);
   st22p_tx_idx++;
 
-  if (!ctx->block_get) tx_st22p_notify_frame_available(ctx);
+  if (!ctx->waiter.block) tx_st22p_notify_frame_available(ctx);
 
   return ctx;
 }
@@ -1143,7 +981,8 @@ int st22p_tx_free(st22p_tx_handle handle) {
     if (_gd == -EIO) err("%s(%d), invalid type %d\n", __func__, ctx->idx, ctx->type);
     return _gd;
   }
-  if (ctx->wake_on_destroy) ctx->wake_on_destroy(ctx);
+  st_frame_waiter_wake_destroy(&ctx->waiter);
+  st_frame_waiter_wake_destroy(&ctx->encode_waiter);
   mt_handle_drain(&ctx->lc_refcnt);
 
   if (ctx->framebuffs && mt_started(impl)) {
@@ -1161,10 +1000,8 @@ int st22p_tx_free(st22p_tx_handle handle) {
   }
   tx_st22p_uinit_src_fbs(ctx);
 
-  mt_pthread_mutex_destroy(&ctx->block_wake_mutex);
-  mt_pthread_cond_destroy(&ctx->block_wake_cond);
-  mt_pthread_mutex_destroy(&ctx->encode_block_wake_mutex);
-  mt_pthread_cond_destroy(&ctx->encode_block_wake_cond);
+  st_frame_waiter_uinit(&ctx->waiter);
+  st_frame_waiter_uinit(&ctx->encode_waiter);
   notice("%s(%d), succ\n", __func__, ctx->idx);
   mt_rte_free(ctx);
 
@@ -1178,9 +1015,9 @@ void* st22p_tx_get_fb_addr(st22p_tx_handle handle, uint16_t idx) {
 
   MT_HANDLE_GUARD(ctx, MT_ST22_HANDLE_PIPELINE_TX, NULL);
 
-  if (idx >= ctx->framebuff_cnt) {
+  if (idx >= ctx->pool.cnt) {
     err("%s, invalid idx %d, should be in range [0, %d]\n", __func__, cidx,
-        ctx->framebuff_cnt);
+        ctx->pool.cnt);
     goto out;
   }
 
@@ -1222,12 +1059,7 @@ int st22p_tx_wake_block(st22p_tx_handle handle) {
 
   MT_HANDLE_GUARD(ctx, MT_ST22_HANDLE_PIPELINE_TX, -EIO);
 
-  if (ctx->block_get) {
-    mt_pthread_mutex_lock(&ctx->block_wake_mutex);
-    ctx->wake_block_cnt++;
-    mt_pthread_cond_signal(&ctx->block_wake_cond);
-    mt_pthread_mutex_unlock(&ctx->block_wake_mutex);
-  }
+  if (ctx->waiter.block) st_frame_waiter_wake_block(&ctx->waiter);
 
   MT_HANDLE_RELEASE(ctx);
   return 0;
@@ -1238,7 +1070,7 @@ int st22p_tx_set_block_timeout(st22p_tx_handle handle, uint64_t timedwait_ns) {
 
   MT_HANDLE_GUARD(ctx, MT_ST22_HANDLE_PIPELINE_TX, -EIO);
 
-  ctx->block_timeout_ns = timedwait_ns;
+  ctx->waiter.timeout_ns = timedwait_ns;
   MT_HANDLE_RELEASE(ctx);
   return 0;
 }

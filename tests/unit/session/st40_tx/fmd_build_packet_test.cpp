@@ -778,6 +778,18 @@ TEST_F(St40TxRtpLevelTest, Rfc8331ChainSwapsChunk) {
   EXPECT_EQ(be32_at(got + 16), host_word_at(sent.data() + 16));
 }
 
+TEST_F(St40TxRtpLevelTest, Rfc8331ChainCountsTheFieldOfTheAppHeader) {
+  ut_txa_set_rtp_level(ctx_, true);
+  auto sent = app_rfc8331_packet(0x3);
+
+  const uint8_t* got = update_chain(sent);
+  ASSERT_NE(got, nullptr);
+
+  EXPECT_EQ(be32_at(got + 16), host_word_at(sent.data() + 16));
+  EXPECT_EQ(ut_txa_stat_interlace_first(ctx_), 0u);
+  EXPECT_EQ(ut_txa_stat_interlace_second(ctx_), 1u);
+}
+
 TEST_F(St40TxFmdTest, OpsCheckRejectsFmdWithSplitAnc) {
   EXPECT_EQ(ut_txa_ops_check(ST40_TX_FLAG_FAST_METADATA | ST40_TX_FLAG_SPLIT_ANC_BY_PKT,
                              0, 0, 0),

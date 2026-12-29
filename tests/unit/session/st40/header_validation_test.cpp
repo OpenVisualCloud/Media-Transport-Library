@@ -91,3 +91,8 @@ TEST_F(St40RxHeaderValidationTest, ZeroPTDisablesCheck) {
   EXPECT_EQ(wrong_pt(), 0u);
   EXPECT_EQ(received(), 2u);
 }
+
+/* An mbuf the app gives back while another thread frees the session. */
+TEST_F(St40RxHeaderValidationTest, PutMbufOnADyingHandleFreesTheMbuf) {
+  EXPECT_EQ(ut40_put_mbuf_dying_leak(), 0u);
+}

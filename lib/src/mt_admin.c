@@ -274,6 +274,12 @@ static int rx_video_migrate_to(struct mtl_main_impl* impl,
   rx_video_session_put(from_rx_mgr, from_idx);
   mt_pthread_mutex_unlock(&from_sch->rx_video_mgr_mutex);
   mt_pthread_mutex_unlock(&to_sch->rx_video_mgr_mutex);
+  /* the session stays where it is */
+  if (i == ST_SCH_MAX_RX_VIDEO_SESSIONS) {
+    info("%s, no free slot on (%d) for session(%d,%d)\n", __func__, to_midx, from_midx,
+         from_idx);
+    return -ENOSPC;
+  }
 
   info("%s, session(%d,%d,%f) move to (%d,%d)\n", __func__, from_midx, from_idx, busy,
        to_midx, i);

@@ -4,9 +4,10 @@
  * ST22p (compressed video) RX pipeline blocking-wait wake-token regression
  * tests, for both blocking waits in st22_pipeline_rx.c:
  *   - st22p_rx_get_frame() under ST22P_RX_FLAG_BLOCK_GET (app-facing), woken
- *     by rx_st22p_block_wake() via st22p_rx_wake_block / destroy, or by frame_ready.
+ *     by st22p_rx_wake_block(), destroy or a decoded frame.
  *   - rx_st22p_decode_get_frame() under ST22_DECODER_RESP_FLAG_BLOCK_GET
- *     (decoder-plugin-facing), woken by rx_st22p_decode_block_wake() or by frame_ready.
+ *     (decoder-plugin-facing), woken by the decoder's wake_block, destroy or
+ *     frame_ready.
  *
  * The producer of claimable frames runs on a different thread than the waiter,
  * so a wake can be signalled in the window after the waiter's claim fails but
@@ -16,8 +17,8 @@
  * give up early.
  *
  * A frame cannot fall in that window: the waiter claims under the wake mutex
- * on every wake, up to one deadline. wake_block() and destroy record the wake
- * in a sticky *_wake_pending flag, which the predicate loop re-checks and
+ * on every wake, up to one deadline. wake_block() records the wake in the
+ * sticky waiter.wake_pending flag, which the predicate loop re-checks and
  * clears on the way out. Both halves need pinning and neither case pins both:
  * WakePostedBeforeWaitIsNotLost only fails if the waker stops recording the
  * token (flag = true), OneWakeSatisfiesOnlyOneWait only fails if the waiter
@@ -144,8 +145,8 @@ TEST(St22PipelineRxBlocking, DecodeOneWakeSatisfiesOnlyOneWait) {
 
 /* The stale frame wake, fixed here as for st20p.
  *
- * Every frame-ready notify called rx_st22p_block_wake(), which set
- * block_wake_pending even when no get waited. A get that claimed its frame at
+ * Every frame-ready notify once set the flag of a pending wake_block() even
+ * when no get waited. A get that claimed its frame at
  * once never reached the wait and never cleared the flag. The next get that
  * found no frame saw the flag, skipped the wait and returned NULL at once
  * instead of blocking for block_timeout_ns. That happened as soon as the app
@@ -181,8 +182,8 @@ TEST(St22PipelineRxBlocking, StaleFrameWakeDoesNotSkipTheWait) {
 
 /* The same stale wake on the decoder-plugin side of st22p RX.
  *
- * Every frame handed to the decoder called rx_st22p_decode_block_wake(), which
- * set decode_block_wake_pending even when the decoder was not waiting. A
+ * Every frame handed to the decoder once set the flag of a pending wake_block()
+ * even when the decoder was not waiting. A
  * decoder get that claimed its frame at once never cleared it, so the
  * decoder's next empty get returned -EBUSY at once instead of blocking for the
  * decode timeout. Plugins that retry only lost time; one that treats -EBUSY
@@ -373,7 +374,7 @@ TEST(St22PipelineRxBlocking, DecodeDestroyEndsEveryBlockedGet) {
  * token meant for the get blocked on thread B; B then sleeps its full
  * block timeout. Without the fault the fast path does not touch the token.
  *
- * To force that order, the test holds block_wake_mutex while it posts the wake
+ * To force that order, the test holds waiter.mutex while it posts the wake
  * and while A runs its fast-path get, so B can read the flag only after A. */
 TEST(St22PipelineRxBlocking, WakeBlockEndsTheBlockedGetDespiteAFastPathGet) {
   ASSERT_EQ(ut22p_init(), 0) << "EAL init failed";
@@ -401,7 +402,7 @@ TEST(St22PipelineRxBlocking, WakeBlockEndsTheBlockedGetDespiteAFastPathGet) {
   struct st_frame* a_frame = nullptr;
   std::atomic<bool> a_done{false};
   std::thread a([&]() {
-    a_frame = ut22p_get_frame(ctx); /* fast path: no block_wake_mutex */
+    a_frame = ut22p_get_frame(ctx); /* fast path: no waiter.mutex */
     a_done.store(true);
   });
   /* B's budget kLostWakeTimeoutNs / 2 = 1 s > kWakeDelay 80 ms + this 300 ms bound */
@@ -419,7 +420,7 @@ TEST(St22PipelineRxBlocking, WakeBlockEndsTheBlockedGetDespiteAFastPathGet) {
     ut22p_ctx_destroy(ctx);
     GTEST_SKIP() << "B took the frame itself; the order the test needs did not form";
   }
-  /* A skip on every unloaded run means the fast path now takes block_wake_mutex. */
+  /* A skip on every unloaded run means the fast path now takes waiter.mutex. */
   if (!a_done_locked) { /* A was not scheduled within the bound */
     if (a_frame) {
       EXPECT_EQ(ut22p_put_frame(ctx, a_frame), 0);

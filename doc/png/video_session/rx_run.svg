@@ -65,7 +65,7 @@
 <text x="184.0" y="401.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">where the payload goes; drops it if outside</text>
 <circle cx="680.0" cy="389.0" r="6" fill="#3a9a2e" stroke="none" stroke-width="1"/>
 <text x="756.0" y="393.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#9a9a9a" text-anchor="middle">none</text>
-<text x="832.0" y="393.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#9a9a9a" text-anchor="middle">none</text>
+<circle cx="832.0" cy="389.0" r="6" fill="#3a9a2e" stroke="none" stroke-width="1"/>
 <text x="908.0" y="393.0" font-size="11" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#9a9a9a" text-anchor="middle">none</text>
 <rect x="40.0" y="412.0" width="560.0" height="36.0" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
 <text x="50.0" y="427.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">find_idx</text>

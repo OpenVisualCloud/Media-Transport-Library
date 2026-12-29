@@ -1016,7 +1016,7 @@ static int rx_ancillary_session_attach(struct mtl_main_impl* impl,
 
   ret = rx_ancillary_session_init_hw(impl, s);
   if (ret < 0) {
-    err("%s(%d), rx_audio_session_init_hw fail %d\n", __func__, idx, ret);
+    err("%s(%d), rx_ancillary_session_init_hw fail %d\n", __func__, idx, ret);
     rx_ancillary_session_uinit(impl, s);
     return ret;
   }
@@ -1374,6 +1374,15 @@ static struct st_rx_ancillary_session_impl* rx_ancillary_sessions_mgr_attach(
   return NULL;
 }
 
+/* under the session's lock */
+static void rx_ancillary_sessions_mgr_free_session(
+    struct st_rx_ancillary_sessions_mgr* mgr, struct st_rx_ancillary_session_impl* s,
+    int idx) {
+  rx_ancillary_session_detach(mgr->parent, s);
+  mgr->sessions[idx] = NULL;
+  mt_rte_free(s);
+}
+
 static int rx_ancillary_sessions_mgr_detach(struct st_rx_ancillary_sessions_mgr* mgr,
                                             struct st_rx_ancillary_session_impl* s) {
   int midx = mgr->idx;
@@ -1385,9 +1394,7 @@ static int rx_ancillary_sessions_mgr_detach(struct st_rx_ancillary_sessions_mgr*
     return -EIO;
   }
 
-  rx_ancillary_session_detach(mgr->parent, s);
-  mgr->sessions[idx] = NULL;
-  mt_rte_free(s);
+  rx_ancillary_sessions_mgr_free_session(mgr, s, idx);
 
   rx_ancillary_session_put(mgr, idx);
 
@@ -1421,7 +1428,7 @@ static int rx_ancillary_sessions_mgr_uinit(struct st_rx_ancillary_sessions_mgr* 
     if (!s) continue;
 
     warn("%s(%d), session %d still attached\n", __func__, m_idx, i);
-    rx_ancillary_sessions_mgr_detach(mgr, s);
+    rx_ancillary_sessions_mgr_free_session(mgr, s, i);
     rx_ancillary_session_put(mgr, i);
   }
 
@@ -1755,12 +1762,13 @@ void st40_rx_put_mbuf(st40_rx_handle handle, void* mbuf) {
   struct rte_mbuf* pkt = (struct rte_mbuf*)mbuf;
   struct st_rx_ancillary_session_impl* s;
 
+  if (pkt) rte_pktmbuf_free(pkt);
+
   MT_HANDLE_GUARD_VOID(s_impl, MT_HANDLE_RX_ANC);
 
   s = s_impl->impl;
   MTL_MAY_UNUSED(s);
 
-  if (pkt) rte_pktmbuf_free(pkt);
   MT_USDT_ST40_RX_MBUF_PUT(s->mgr->idx, s->idx, mbuf);
   MT_HANDLE_RELEASE(s_impl);
 }

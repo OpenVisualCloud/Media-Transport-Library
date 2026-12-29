@@ -272,6 +272,38 @@ int ut_txa_prepare_rtp_tasklet(ut_txa_ctx* ctx) {
   return 0;
 }
 
+int ut_txa_add_rtp_r_leg(ut_txa_ctx* ctx, unsigned int r_mbufs) {
+  static unsigned int test_idx;
+  struct st_tx_ancillary_session_impl* s = &ctx->session;
+  char name[RTE_RING_NAMESIZE];
+
+  (void)snprintf(name, sizeof(name), "ut_txa_rtp_r_%u", test_idx++);
+  s->ops.num_port = 2;
+  s->port_maps[MTL_SESSION_PORT_R] = MTL_PORT_R;
+  ctx->mgr.ring[MTL_PORT_R] = ut_ring_create(name, 2); /* a ring of 2 holds 1 */
+  s->mbuf_mempool_hdr[MTL_SESSION_PORT_R] =
+      rte_pktmbuf_pool_create(name, r_mbufs, 0, sizeof(struct mt_muf_priv_data),
+                              RTE_MBUF_DEFAULT_BUF_SIZE, (int)rte_socket_id());
+  return ctx->mgr.ring[MTL_PORT_R] && s->mbuf_mempool_hdr[MTL_SESSION_PORT_R] ? 0
+                                                                              : -ENOMEM;
+}
+
+void ut_txa_remove_r_leg(ut_txa_ctx* ctx) {
+  struct st_tx_ancillary_session_impl* s = &ctx->session;
+
+  if (ctx->mgr.ring[MTL_PORT_R]) ut_ring_drain(ctx->mgr.ring[MTL_PORT_R]);
+  rte_ring_free(ctx->mgr.ring[MTL_PORT_R]);
+  ctx->mgr.ring[MTL_PORT_R] = NULL;
+  rte_pktmbuf_free(s->inflight[MTL_SESSION_PORT_R]);
+  s->inflight[MTL_SESSION_PORT_R] = NULL;
+  rte_mempool_free(s->mbuf_mempool_hdr[MTL_SESSION_PORT_R]);
+  s->mbuf_mempool_hdr[MTL_SESSION_PORT_R] = NULL;
+}
+
+int ut_txa_err_rtp_inflight_r(void) {
+  return -STI_RTP_INFLIGHT_R_ENQUEUE_FAIL;
+}
+
 int ut_txa_put_app_rtp(ut_txa_ctx* ctx, const uint8_t* rtp, uint16_t len) {
   struct rte_mbuf* m = rte_pktmbuf_alloc(ut_pool());
 
@@ -372,6 +404,19 @@ int ut_txa_set_chain_r_dry(ut_txa_ctx* ctx) {
   return 0;
 }
 
+int ut_txa_put_mbuf_dying(unsigned int* leaked) {
+  struct st_tx_ancillary_session_handle_impl handle = {.type = MT_HANDLE_TX_ANC,
+                                                       .lc_destroying = 1};
+  unsigned int in_use = rte_mempool_in_use_count(ut_pool());
+  struct rte_mbuf* m = rte_pktmbuf_alloc(ut_pool());
+
+  if (!m) return -ENOMEM;
+  int ret = st40_tx_put_mbuf(&handle, m, 100);
+  *leaked = rte_mempool_in_use_count(ut_pool()) - in_use;
+  if (*leaked) rte_pktmbuf_free(m);
+  return ret;
+}
+
 unsigned int ut_txa_chain_pool_in_use(const ut_txa_ctx* ctx) {
   return rte_mempool_in_use_count(ctx->session.mbuf_mempool_chain);
 }
@@ -418,6 +463,14 @@ uint64_t ut_txa_stat_error_user_timestamp(const ut_txa_ctx* ctx) {
 
 uint64_t ut_txa_stat_epoch_mismatch(const ut_txa_ctx* ctx) {
   return ctx->session.port_user_stats.common.stat_epoch_mismatch;
+}
+
+void ut_txa_log_stat(ut_txa_ctx* ctx) {
+  tx_ancillary_session_stat(&ctx->session);
+}
+
+uint64_t ut_txa_stat_exceed_frame_time(const ut_txa_ctx* ctx) {
+  return ctx->session.port_user_stats.common.stat_exceed_frame_time;
 }
 
 int ut_txa_notify_late_calls(const ut_txa_ctx* ctx) {
@@ -567,6 +620,38 @@ int ut_txa_build_packet(ut_txa_ctx* ctx, struct rte_mbuf* pkt) {
 int ut_txa_build_rtp_packet(ut_txa_ctx* ctx, struct rte_mbuf* pkt) {
   return tx_ancillary_session_build_rtp_packet(&ctx->session, pkt,
                                                ctx->session.st40_anc_idx);
+}
+
+int ut_txa_attach_ports(ut_txa_ctx* ctx, bool random_src_port) {
+  struct st40_tx_ops ops;
+
+  memset(&ops, 0, sizeof(ops));
+  ctx->impl.user_para.num_ports = 1;
+  if (random_src_port) ctx->impl.user_para.flags |= MTL_FLAG_RANDOM_SRC_PORT;
+  (void)snprintf(ctx->impl.user_para.port[MTL_PORT_P], MTL_PORT_MAX_LEN, "ut_txa_p0");
+  ops.num_port = 1;
+  (void)snprintf(ops.port[MTL_SESSION_PORT_P], MTL_PORT_MAX_LEN, "ut_txa_p0");
+  /* the attach stops at the value below, past the ports and before any resource */
+  ops.flags = ST40_TX_FLAG_DEDICATE_QUEUE | ST40_TX_FLAG_USER_P_MAC;
+  ops.fps = ST_FPS_MAX;
+  return tx_ancillary_session_attach(&ctx->impl, &ctx->mgr, &ctx->session, &ops) < 0
+             ? 0
+             : -EIO;
+}
+
+int ut_txa_update_dst_no_port(ut_txa_ctx* ctx) {
+  struct st_tx_dest_info dst = {.dip_addr = {{239, 1, 1, 2}}};
+
+  ctx->impl.inf[MTL_PORT_P].drv_info.flags |= MT_DRV_F_NOT_DPDK_PMD;
+  return tx_ancillary_session_update_dst(&ctx->impl, &ctx->mgr, &ctx->session, &dst);
+}
+
+uint16_t ut_txa_dst_port(const ut_txa_ctx* ctx) {
+  return ctx->session.st40_dst_port[MTL_SESSION_PORT_P];
+}
+
+uint16_t ut_txa_src_port(const ut_txa_ctx* ctx) {
+  return ctx->session.st40_src_port[MTL_SESSION_PORT_P];
 }
 
 uint8_t* ut_txa_pkt_data(struct rte_mbuf* pkt) {

@@ -310,8 +310,14 @@ static bool tv_frames_out(struct mtl_main_impl* impl,
   return false;
 }
 
-/* false for a frame the app gives back while a pkt or the builder still counts on it */
+/* false for a frame the session does not have, or one a pkt or the builder still counts
+ * on */
 static bool tv_frames_check_free(struct st_tx_video_session_impl* s, uint16_t frame_idx) {
+  if (frame_idx >= s->st20_frames_cnt) {
+    err("%s(%d), frame %u past the %u frames\n", __func__, s->idx, frame_idx,
+        s->st20_frames_cnt);
+    return false;
+  }
   int refcnt = rte_atomic32_read(&s->st20_frames[frame_idx].refcnt);
 
   if (!refcnt) return true;
@@ -1484,8 +1490,27 @@ static __rte_always_inline void tv_st20_frame_end(struct mtl_main_impl* impl,
   tv_frame_end(impl, s, send_r);
 }
 
+/* gives back the bulk whose pkt at failed found no copy chain mbuf, and steps the session
+ * back to the bulk's first pkt, which the next visit builds again */
+static __rte_noinline int tv_st20_bulk_drop(struct st_tx_video_session_impl* s,
+                                            struct tv_bulk* b, struct rte_mbuf** failed) {
+  unsigned int bulk = b->n;
+  unsigned int i = (unsigned int)(failed - b->pkts);
+
+  rte_pktmbuf_free_bulk(b->pkts, bulk);
+  rte_pktmbuf_free_bulk(&b->pkts_chain[i + 1], bulk - i - 1);
+  if (b->send_r) {
+    rte_pktmbuf_free_bulk(b->pkts_r, bulk);
+    s->port_user_stats.common.port[MTL_SESSION_PORT_R].build -= i;
+  }
+  s->port_user_stats.common.port[MTL_SESSION_PORT_P].build -= i;
+  s->st20_pkt_idx -= (int)i;
+  s->st20_seq_id -= i + 1;
+  return -STI_FRAME_PKT_ALLOC_COPY_FAIL;
+}
+
 /* builds, stamps and counts the bulk's st20 pkts on each leg (stats); past the frame,
- * dummies */
+ * dummies. 0, or -STI_FRAME_PKT_ALLOC_COPY_FAIL with the bulk given back */
 static __rte_always_inline int tv_st20_build_pkts(struct mtl_main_impl* impl,
                                                   struct st_tx_video_session_impl* s,
                                                   struct tv_bulk* b) {
@@ -1512,8 +1537,8 @@ static __rte_always_inline int tv_st20_build_pkts(struct mtl_main_impl* impl,
     } else {
       if (s->tx_no_chain)
         tv_build_st20(s, pkts[i]);
-      else
-        tv_build_st20_chain(s, pkts[i], pkts_chain[i]);
+      else if (unlikely(tv_build_st20_chain(s, pkts[i], pkts_chain[i]) < 0))
+        return tv_st20_bulk_drop(s, b, &pkts[i]);
       st_tx_mbuf_set_idx(pkts[i], s->st20_pkt_idx);
       s->port_user_stats.common.port[MTL_SESSION_PORT_P].build++;
     }
@@ -1628,7 +1653,8 @@ static __rte_always_inline int tv_rtp_take(struct st_tx_video_session_impl* s,
 }
 
 /* takes the app pkts, then the headers they are built in. Copy mode (tx_no_chain)
- * allocates headers for the dummies only; frees the app pkts on failure */
+ * builds P in the app pkts, so takes P headers for the dummies only; frees the app pkts
+ * on failure */
 static __rte_always_inline int tv_rtp_alloc_bulk(struct st_tx_video_session_impl* s,
                                                  struct tv_bulk* b) {
   struct rte_mbuf** pkts = b->pkts;
@@ -1651,9 +1677,8 @@ static __rte_always_inline int tv_rtp_alloc_bulk(struct st_tx_video_session_impl
     rte_pktmbuf_free_bulk(pkts_rtp, pkts_bulk);
     return -STI_RTP_PKT_ALLOC_FAIL;
   }
-  if (send_r && alloc_bulk) {
-    ret = rte_pktmbuf_alloc_bulk(s->mbuf_mempool_hdr[MTL_SESSION_PORT_R],
-                                 &pkts_r[alloc_begin], alloc_bulk);
+  if (send_r) {
+    ret = rte_pktmbuf_alloc_bulk(s->mbuf_mempool_hdr[MTL_SESSION_PORT_R], pkts_r, bulk);
     if (ret < 0) {
       dbg("%s(%d), pkts_r alloc fail %d\n", __func__, s->idx, ret);
       rte_pktmbuf_free_bulk(&pkts[alloc_begin], alloc_bulk);
@@ -1665,7 +1690,7 @@ static __rte_always_inline int tv_rtp_alloc_bulk(struct st_tx_video_session_impl
 }
 
 /* builds, stamps and counts a pkt on each leg from each app pkt (stats), then fills the
- * bulk with dummies; 0 or -STI_RTP_PKT_ALLOC_FAIL */
+ * bulk with dummies */
 static __rte_always_inline int tv_rtp_build_pkts(struct mtl_main_impl* impl,
                                                  struct st_tx_video_session_impl* s,
                                                  struct tv_bulk* b) {
@@ -1689,17 +1714,9 @@ static __rte_always_inline int tv_rtp_build_pkts(struct mtl_main_impl* impl,
     s->port_user_stats.common.port[MTL_SESSION_PORT_P].build++;
 
     if (send_r) {
-      if (s->tx_no_chain) {
-        pkts_r[i] = rte_pktmbuf_alloc(s->mbuf_mempool_hdr[MTL_SESSION_PORT_R]);
-        if (pkts_r[i] == NULL) {
-          dbg("%s(%d), pkts_r alloc fail\n", __func__, s->idx);
-          rte_pktmbuf_free_bulk(pkts, bulk);
-          rte_pktmbuf_free_bulk(pkts_r, bulk);
-          s->st20_pkt_idx = (int)(s->st20_pkt_idx - i); /* todo: revert all status */
-          return -STI_RTP_PKT_ALLOC_FAIL;
-        }
+      if (s->tx_no_chain)
         tv_build_st20_redundant(s, pkts_r[i], pkts[i]);
-      } else
+      else
         tv_build_rtp_redundant_chain(s, pkts_r[i], pkts[i]);
       st_tx_mbuf_set_idx(pkts_r[i], s->st20_pkt_idx);
       tv_pacing_stamp(pkts_r[i], pacing);

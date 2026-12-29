@@ -6,6 +6,7 @@
 #define _ST_LIB_PIPELINE_ST20_RX_HEAD_H_
 
 #include "../st_main.h"
+#include "st_frame_pool.h"
 #include "st_plugin.h"
 
 enum st20p_rx_frame_status {
@@ -18,16 +19,17 @@ enum st20p_rx_frame_status {
 };
 
 struct st20p_rx_frame {
-  _Atomic uint32_t stat;
-  struct st_frame src; /* before converting */
-  struct st_frame dst; /* converted */
+  struct st_frame_slot slot; /* must be first */
+  struct st_frame src;       /* before converting */
+  struct st_frame dst;       /* converted */
   struct st20_convert_frame_meta convert_frame;
-  uint16_t idx;
   void* user_meta; /* the user meta data */
   size_t user_meta_buffer_size;
   size_t user_meta_data_size;
   struct st20_rx_tp_meta tp[MTL_SESSION_PORT_MAX];
 };
+_Static_assert(offsetof(struct st20p_rx_frame, slot) == 0,
+               "slot must be the first member");
 
 /* IMPORTANT: After st20p_rx_free() returns, this->transport (and other
  * inner pointers) are dangling. Access through MT_HANDLE_GUARD only,
@@ -40,16 +42,12 @@ struct st20p_rx_ctx {
   /* Lifecycle gate (mt_handle_guard.h). Wrapper is intentionally never freed. */
   _Atomic uint32_t lc_destroying;
   _Atomic uint32_t lc_refcnt;
-  /* Set in *_create for blocking-capable handles; called from *_free under
-   * the destroying gate to wake any pthread_cond_timedwait sleeper.
-   * NOT used for plugin-internal sync (e.g. encode_block_wake). */
-  void (*wake_on_destroy)(void* self);
 
   char ops_name[ST_MAX_NAME_LEN];
   struct st20p_rx_ops ops;
 
   st20_rx_handle transport;
-  uint16_t framebuff_cnt;
+  struct st_frame_pool pool; /* the slots of framebuffs */
   uint16_t framebuff_producer_idx;
   uint16_t framebuff_convert_idx;
   uint16_t framebuff_consumer_idx;
@@ -64,13 +62,7 @@ struct st20p_rx_ctx {
   _Atomic(void*)* parked_frames;
   bool parked_frames_flushed;
 
-  /* for ST20P_RX_FLAG_BLOCK_GET */
-  bool block_get;
-  pthread_cond_t block_wake_cond;
-  pthread_mutex_t block_wake_mutex;
-  uint64_t block_timeout_ns;
-  /* set by st20p_rx_wake_block() and destroy to end a blocked get */
-  bool block_wake_pending;
+  struct st_frame_waiter waiter; /* ST20P_RX_FLAG_BLOCK_GET */
 
   struct st20_convert_session_impl* convert_impl;
   struct st_frame_converter* internal_converter;

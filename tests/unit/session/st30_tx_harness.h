@@ -74,6 +74,32 @@ int ut_txa30_sync_pacing(ut_txa30_ctx* ctx, uint64_t required_tai);
  * reporting the mbufs its pool still has in use. Returns 0 on success. */
 int ut_txa30_build_chain_r_dry(ut_txa30_ctx* ctx, unsigned int* pool_in_use);
 
+/* The UDP ports tx_audio_session_attach() gives a session whose ops set none, then the
+ * ones of a tx_audio_session_update_dst() to a destination without a port. */
+int ut_txa30_attach_ports(ut_txa30_ctx* ctx, bool random_src_port);
+int ut_txa30_update_dst_no_port(ut_txa30_ctx* ctx);
+const char* ut_txa30_ops_name(const ut_txa30_ctx* ctx);
+/* the attach of a PCM24 stereo 48 kHz 1 ms session, 288 bytes a pkt, whose frame holds
+ * no whole pkts */
+int ut_txa30_attach_frame_size(ut_txa30_ctx* ctx, uint32_t framebuff_size);
+uint16_t ut_txa30_dst_port(const ut_txa30_ctx* ctx);
+uint16_t ut_txa30_src_port(const ut_txa30_ctx* ctx);
+
+/* An RTP level session without chain on num_port legs whose R pool holds one mbuf */
+int ut_txa30_rtp_setup(ut_txa30_ctx* ctx, int num_port);
+void ut_txa30_rtp_teardown(ut_txa30_ctx* ctx);
+/* the app puts one pkt, then one visit of tx_audio_session_tasklet_rtp() */
+int ut_txa30_rtp_put_and_visit(ut_txa30_ctx* ctx);
+/* the builder stops at pkts pkts in the trans ring */
+void ut_txa30_set_trans_ring_thresh(ut_txa30_ctx* ctx, uint16_t pkts);
+int ut_txa30_stat_build_ret_code(const ut_txa30_ctx* ctx);
+int ut_txa30_err_rtp_ring_full(void);
+uint64_t ut_txa30_stat_build(const ut_txa30_ctx* ctx, int leg);
+uint64_t ut_txa30_stat_packets(const ut_txa30_ctx* ctx, int leg);
+uint64_t ut_txa30_stat_bytes(const ut_txa30_ctx* ctx, int leg);
+/* the pads and warm-up pkts of the leg's RL queues */
+uint64_t ut_txa30_rl_pads(const ut_txa30_ctx* ctx, int leg);
+
 /* ── accessors ─────────────────────────────────────────────────────────── */
 uint64_t ut_txa30_cur_epochs(const ut_txa30_ctx* ctx);
 uint64_t ut_txa30_ptp_time_cursor(const ut_txa30_ctx* ctx);
@@ -167,6 +193,24 @@ int64_t ut_txa30_pipe_max_late_ns(const ut_txa30_ctx* ctx, int leg);
 uint64_t ut_txa30_pipe_min_gap_ns(const ut_txa30_ctx* ctx, int leg);
 /* the descriptors the leg's ring still held when its link came up */
 uint16_t ut_txa30_pipe_stale_at_up(const ut_txa30_ctx* ctx, int leg);
+
+/* ── hang recovery of the manager's shared queue ──────────────────────── */
+/* who holds a pkt of the session's pool when the queue hangs */
+enum ut_txa30_holder {
+  UT_TXA30_HELD_BY_TRS, /* the transmitter, whose refused burst takes the recovery */
+  UT_TXA30_HELD_BY_BUILDER,
+  UT_TXA30_HELD_BY_PACING,
+};
+/* the manager's ring and a queue that refuses each burst, and one session's own pool */
+int ut_txa30_shared_setup(ut_txa30_ctx* ctx);
+void ut_txa30_shared_teardown(ut_txa30_ctx* ctx);
+/* The transmitter finds the queue hung and recovers it; mt_txq_get() then gives a new
+ * queue or fails. Reports whether the old pool is gone. */
+int ut_txa30_shared_hang(ut_txa30_ctx* ctx, enum ut_txa30_holder holder, bool new_queue,
+                         bool* pool_freed);
+/* tx_audio_sessions_mgr_init_hw(), as the attach of another session calls it; kept is
+ * true if the ring the running sessions put to is still the manager's */
+int ut_txa30_shared_attach(ut_txa30_ctx* ctx, bool* kept);
 
 /* Runs tx_audio_session_init_rl() without a port, so it sets only the per-session RL
  * values, then sends one packet through tx_audio_session_rl_tx_pkt() on a queue that

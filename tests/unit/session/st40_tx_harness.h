@@ -43,10 +43,17 @@ int ut_txa_prepare_frame_tasklet(ut_txa_ctx* ctx, enum st10_timestamp_fmt tfmt,
                                  uint64_t timestamp, unsigned int packets);
 /* prepare_frame_tasklet(), then RTP level with an app packet ring, as without chain. */
 int ut_txa_prepare_rtp_tasklet(ut_txa_ctx* ctx);
+/* After prepare_rtp_tasklet(): a second leg with r_mbufs mbufs and a ring of one pkt. */
+int ut_txa_add_rtp_r_leg(ut_txa_ctx* ctx, unsigned int r_mbufs);
+void ut_txa_remove_r_leg(ut_txa_ctx* ctx);
+int ut_txa_err_rtp_inflight_r(void);
 /* Queue an app RTP packet as st40_tx_put_mbuf() does without chain. */
 int ut_txa_put_app_rtp(ut_txa_ctx* ctx, const uint8_t* rtp, uint16_t len);
 /* After prepare_frame_tasklet(): chained, two ports, R header alloc fails. */
 int ut_txa_set_chain_r_dry(ut_txa_ctx* ctx);
+/* st40_tx_put_mbuf() on a handle st40_tx_free() has begun to destroy; leaked counts the
+ * mbufs that do not come back. */
+int ut_txa_put_mbuf_dying(unsigned int* leaked);
 unsigned int ut_txa_chain_pool_in_use(const ut_txa_ctx* ctx);
 int ut_txa_step_frame_tasklet(ut_txa_ctx* ctx);
 unsigned int ut_txa_queued_packets(const ut_txa_ctx* ctx);
@@ -66,6 +73,9 @@ uint64_t ut_txa_stat_epoch_onward(const ut_txa_ctx* ctx);
 uint64_t ut_txa_stat_epoch_drop(const ut_txa_ctx* ctx);
 uint64_t ut_txa_stat_error_user_timestamp(const ut_txa_ctx* ctx);
 uint64_t ut_txa_stat_epoch_mismatch(const ut_txa_ctx* ctx);
+/* tx_ancillary_session_stat(), the periodic log */
+void ut_txa_log_stat(ut_txa_ctx* ctx);
+uint64_t ut_txa_stat_exceed_frame_time(const ut_txa_ctx* ctx);
 int ut_txa_notify_late_calls(const ut_txa_ctx* ctx);
 uint64_t ut_txa_notify_late_last_delta(const ut_txa_ctx* ctx);
 int ut_txa_get_next_frame_calls(const ut_txa_ctx* ctx);
@@ -104,6 +114,13 @@ void ut_txa_free_mbuf(struct rte_mbuf* m);
 int ut_txa_build_packet(ut_txa_ctx* ctx, struct rte_mbuf* pkt);
 /* tx_ancillary_session_build_rtp_packet(): RTP only (chain payload path). */
 int ut_txa_build_rtp_packet(ut_txa_ctx* ctx, struct rte_mbuf* pkt);
+/* The UDP ports tx_ancillary_session_attach() gives a session whose ops set none, then
+ * the ones of a tx_ancillary_session_update_dst() to a destination without a port. */
+int ut_txa_attach_ports(ut_txa_ctx* ctx, bool random_src_port);
+int ut_txa_update_dst_no_port(ut_txa_ctx* ctx);
+uint16_t ut_txa_dst_port(const ut_txa_ctx* ctx);
+uint16_t ut_txa_src_port(const ut_txa_ctx* ctx);
+
 uint8_t* ut_txa_pkt_data(struct rte_mbuf* pkt);
 uint32_t ut_txa_pkt_data_len(const struct rte_mbuf* pkt);
 uint32_t ut_txa_pkt_pkt_len(const struct rte_mbuf* pkt);

@@ -7,6 +7,7 @@
 
 #include "../st_main.h"
 #include "st40_pipeline_api.h"
+#include "st_frame_pool.h"
 
 #if defined(__cplusplus)
 extern "C" {
@@ -27,7 +28,6 @@ struct st40p_rx_ctx {
   enum mt_handle_type type; /* for sanity check */
   _Atomic uint32_t lc_destroying;
   _Atomic uint32_t lc_refcnt;
-  void (*wake_on_destroy)(void* self);
 
   char ops_name[ST_MAX_NAME_LEN];
   struct st40p_rx_ops ops;
@@ -37,19 +37,13 @@ struct st40p_rx_ctx {
   uint16_t port_id[MTL_SESSION_PORT_MAX];
 
   st40_rx_handle transport;
-  uint16_t framebuff_cnt;
+  struct st_frame_pool pool; /* the slots of framebuffs */
   uint16_t framebuff_producer_idx;
   uint16_t framebuff_consumer_idx;
   struct st40p_rx_frame* framebuffs;
   bool ready;
 
-  /* for ST40P_RX_FLAG_BLOCK_GET */
-  bool block_get;
-  pthread_cond_t block_wake_cond;
-  pthread_mutex_t block_wake_mutex;
-  uint64_t block_timeout_ns;
-  /* set by st40p_rx_wake_block() and destroy to end a blocked get */
-  bool block_wake_pending;
+  struct st_frame_waiter waiter; /* ST40P_RX_FLAG_BLOCK_GET */
 
   /* usdt dump */
   uint32_t usdt_dump_frame_cnt;
@@ -70,11 +64,12 @@ struct st40p_rx_ctx {
 };
 
 struct st40p_rx_frame {
-  _Atomic uint32_t stat;
+  struct st_frame_slot slot; /* must be first */
   struct st40_frame_info frame_info;
   struct st40_meta meta[ST40_MAX_META];
-  uint16_t idx;
 };
+_Static_assert(offsetof(struct st40p_rx_frame, slot) == 0,
+               "slot must be the first member");
 
 #if defined(__cplusplus)
 }

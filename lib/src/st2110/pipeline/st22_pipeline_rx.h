@@ -6,6 +6,7 @@
 #define _ST_LIB_PIPELINE_ST22_RX_HEAD_H_
 
 #include "../st_main.h"
+#include "st_frame_pool.h"
 #include "st_plugin.h"
 
 enum st22p_rx_frame_status {
@@ -18,12 +19,13 @@ enum st22p_rx_frame_status {
 };
 
 struct st22p_rx_frame {
-  _Atomic uint32_t stat;
-  struct st_frame src; /* before decoding */
-  struct st_frame dst; /* decoded */
+  struct st_frame_slot slot; /* must be first */
+  struct st_frame src;       /* before decoding */
+  struct st_frame dst;       /* decoded */
   struct st22_decode_frame_meta decode_frame;
-  uint16_t idx;
 };
+_Static_assert(offsetof(struct st22p_rx_frame, slot) == 0,
+               "slot must be the first member");
 
 /* See st20p_rx_ctx note re: ->transport lifetime; access via MT_HANDLE_GUARD. */
 struct st22p_rx_ctx {
@@ -33,35 +35,22 @@ struct st22p_rx_ctx {
   enum mt_handle_type type; /* for sanity check */
   _Atomic uint32_t lc_destroying;
   _Atomic uint32_t lc_refcnt;
-  void (*wake_on_destroy)(void* self);
   enum st_frame_fmt codestream_fmt;
 
   char ops_name[ST_MAX_NAME_LEN];
   struct st22p_rx_ops ops;
 
   st22_rx_handle transport;
-  uint16_t framebuff_cnt;
+  struct st_frame_pool pool; /* the slots of framebuffs */
   uint16_t framebuff_producer_idx;
   uint16_t framebuff_decode_idx;
   uint16_t framebuff_consumer_idx;
   struct st22p_rx_frame* framebuffs;
 
-  /* for ST22P_RX_FLAG_BLOCK_GET */
-  bool block_get;
-  pthread_cond_t block_wake_cond;
-  pthread_mutex_t block_wake_mutex;
-  uint64_t block_timeout_ns;
-  /* set by st22p_rx_wake_block() and destroy to end a blocked get */
-  bool block_wake_pending;
+  struct st_frame_waiter waiter; /* ST22P_RX_FLAG_BLOCK_GET */
 
   struct st22_decode_session_impl* decode_impl;
-  /* for ST22_DECODER_RESP_FLAG_BLOCK_GET */
-  bool decode_block_get;
-  pthread_cond_t decode_block_wake_cond;
-  pthread_mutex_t decode_block_wake_mutex;
-  uint64_t decode_block_timeout_ns;
-  /* set by the decoder's wake_block and destroy to end a blocked get */
-  bool decode_block_wake_pending;
+  struct st_frame_waiter decode_waiter; /* ST22_DECODER_RESP_FLAG_BLOCK_GET */
 
   bool ready;
   bool derive; /* output_fmt == transport_fmt */

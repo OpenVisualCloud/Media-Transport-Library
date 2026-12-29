@@ -116,7 +116,7 @@ static void tx_ancillary_session_abort_frame(struct mtl_main_impl* impl,
   s->st40_frame_stat = ST40_TX_STAT_WAIT_FRAME;
   s->st40_pkt_idx = 0;
   s->st40_anc_idx = 0;
-  s->calculate_time_cursor = false;
+  s->calculate_time_cursor = true;
   TX_ANC_TEST_RESET_STATE(s);
   s->check_frame_done_time = false;
   s->pacing.tsc_time_cursor = 0;
@@ -878,15 +878,8 @@ static int tx_ancillary_session_build_packet_chain(struct mtl_main_impl* impl,
         s->st40_anc_idx = 0;
         s->port_user_stats.common.port[s_port].frames++;
         s->st40_rtp_time = rtp->base.tmstamp;
-        bool second_field = false;
-        bool rfc8331_interlaced = ops->interlaced && !tx_ancillary_session_is_fmd(s);
-        if (rfc8331_interlaced) {
-          struct st40_rfc8331_rtp_hdr* rfc8331 = (struct st40_rfc8331_rtp_hdr*)&udp[1];
-          second_field = (rfc8331->first_hdr_chunk.f == 0b11) ? true : false;
-          st40_rfc8331_rtp_hdr_bswap(rfc8331);
-        }
-        if (rfc8331_interlaced) {
-          if (second_field) {
+        if (ops->interlaced && !tx_ancillary_session_is_fmd(s)) {
+          if (rtp->first_hdr_chunk.f == 0b11) {
             s->port_user_stats.stat_interlace_second_field++;
           } else {
             s->port_user_stats.stat_interlace_first_field++;
@@ -1059,6 +1052,7 @@ static int tx_ancillary_session_tasklet_frame(struct mtl_main_impl* impl,
         err("%s(%d), frame %u invalid st40_total_pkts %d\n", __func__, idx,
             next_frame_idx, s->st40_total_pkts);
         s->stat_build_ret_code = -STI_FRAME_APP_ERR_TX_FRAME;
+        tx_ancillary_session_abort_frame(impl, s);
         return MTL_TASKLET_ALL_DONE;
       }
     }
@@ -1230,12 +1224,12 @@ static int tx_ancillary_session_tasklet_frame(struct mtl_main_impl* impl,
     }
     rte_atomic32_dec(&frame->refcnt);
     s->st40_frame_stat = ST40_TX_STAT_WAIT_FRAME;
+    s->check_frame_done_time = true;
     s->st40_pkt_idx = 0;
     s->st40_anc_idx = 0;
     TX_ANC_TEST_FRAME_DONE(s);
     s->port_user_stats.common.port[MTL_SESSION_PORT_P].frames++;
     if (send_r) s->port_user_stats.common.port[MTL_SESSION_PORT_R].frames++;
-    pacing->tsc_time_cursor = 0;
 
     MT_USDT_ST40_TX_FRAME_DONE(s->mgr->idx, s->idx, s->st40_frame_idx,
                                tc_meta->rtp_timestamp);
@@ -1284,7 +1278,7 @@ static int tx_ancillary_session_tasklet_rtp(struct mtl_main_impl* impl,
     if (ret == 0) {
       s->inflight[MTL_SESSION_PORT_R] = NULL;
     } else {
-      s->stat_build_ret_code = -STI_RTP_INFLIGHT_ENQUEUE_FAIL;
+      s->stat_build_ret_code = -STI_RTP_INFLIGHT_R_ENQUEUE_FAIL;
       return MTL_TASKLET_ALL_DONE;
     }
   }
@@ -1345,9 +1339,6 @@ static int tx_ancillary_session_tasklet_rtp(struct mtl_main_impl* impl,
   }
   st_tx_mbuf_set_idx(pkt, s->st40_pkt_idx);
   st_tx_mbuf_set_tsc(pkt, pacing->tsc_time_cursor);
-  s->port_user_stats.common.port[MTL_SESSION_PORT_P].build++;
-  s->port_user_stats.common.port[MTL_SESSION_PORT_P].packets++;
-  s->port_user_stats.common.port[MTL_SESSION_PORT_P].bytes += pkt->pkt_len;
 
   if (send_r) {
     if (s->tx_no_chain) {
@@ -1369,6 +1360,9 @@ static int tx_ancillary_session_tasklet_rtp(struct mtl_main_impl* impl,
     s->port_user_stats.common.port[MTL_SESSION_PORT_R].packets++;
     s->port_user_stats.common.port[MTL_SESSION_PORT_R].bytes += pkt_r->pkt_len;
   }
+  s->port_user_stats.common.port[MTL_SESSION_PORT_P].build++;
+  s->port_user_stats.common.port[MTL_SESSION_PORT_P].packets++;
+  s->port_user_stats.common.port[MTL_SESSION_PORT_P].bytes += pkt->pkt_len;
 
   bool done = true;
   ret = tx_ancillary_session_send_pkt(mgr, s, MTL_SESSION_PORT_P, pkt);
@@ -1913,7 +1907,7 @@ static void tx_ancillary_session_stat(struct st_tx_ancillary_session_impl* s) {
   }
   d = us->common.stat_exceed_frame_time - snap->common.stat_exceed_frame_time;
   if (d) {
-    notice("TX_AUDIO_SESSION(%d): build timeout frames %" PRIu64 "\n", idx, d);
+    notice("TX_ANC_SESSION(%d): build timeout frames %" PRIu64 "\n", idx, d);
   }
   if (frames_p == 0) {
     warn("TX_ANC_SESSION(%d): build ret %d\n", idx, s->stat_build_ret_code);
@@ -1971,9 +1965,10 @@ static int tx_ancillary_session_update_dst(struct mtl_main_impl* impl,
   for (int i = 0; i < num_port; i++) {
     memcpy(ops->dip_addr[i], dest->dip_addr[i], MTL_IP_ADDR_LEN);
     ops->udp_port[i] = dest->udp_port[i];
-    s->st40_dst_port[i] = (ops->udp_port[i]) ? (ops->udp_port[i]) : (30000 + idx * 2);
-    s->st40_src_port[i] =
-        (ops->udp_src_port[i]) ? (ops->udp_src_port[i]) : s->st40_dst_port[i];
+    s->st40_dst_port[i] = (ops->udp_port[i]) ? (ops->udp_port[i]) : (10200 + idx * 2);
+    if (!mt_user_random_src_port(impl))
+      s->st40_src_port[i] =
+          (ops->udp_src_port[i]) ? (ops->udp_src_port[i]) : s->st40_dst_port[i];
 
     /* update hdr */
     ret = tx_ancillary_session_init_hdr(impl, mgr, s, i);
@@ -2113,6 +2108,15 @@ static struct st_tx_ancillary_session_impl* tx_ancillary_sessions_mgr_attach(
   return NULL;
 }
 
+/* under the session's lock */
+static void tx_ancillary_sessions_mgr_free_session(
+    struct st_tx_ancillary_sessions_mgr* mgr, struct st_tx_ancillary_session_impl* s,
+    int idx) {
+  tx_ancillary_session_detach(mgr, s);
+  mgr->sessions[idx] = NULL;
+  mt_rte_free(s);
+}
+
 static int tx_ancillary_sessions_mgr_detach(struct st_tx_ancillary_sessions_mgr* mgr,
                                             struct st_tx_ancillary_session_impl* s) {
   int midx = mgr->idx;
@@ -2124,9 +2128,7 @@ static int tx_ancillary_sessions_mgr_detach(struct st_tx_ancillary_sessions_mgr*
     return -EIO;
   }
 
-  tx_ancillary_session_detach(mgr, s);
-  mgr->sessions[idx] = NULL;
-  mt_rte_free(s);
+  tx_ancillary_sessions_mgr_free_session(mgr, s, idx);
 
   tx_ancillary_session_put(mgr, idx);
 
@@ -2161,7 +2163,7 @@ static int tx_ancillary_sessions_mgr_uinit(struct st_tx_ancillary_sessions_mgr* 
     if (!s) continue;
 
     warn("%s(%d), session %d still attached\n", __func__, m_idx, i);
-    tx_ancillary_sessions_mgr_detach(mgr, s);
+    tx_ancillary_sessions_mgr_free_session(mgr, s, i);
     tx_ancillary_session_put(mgr, i);
   }
 
@@ -2461,7 +2463,12 @@ int st40_tx_put_mbuf(st40_tx_handle handle, void* mbuf, uint16_t len) {
   struct rte_ring* packet_ring;
   int idx, ret;
 
-  MT_HANDLE_GUARD(s_impl, MT_HANDLE_TX_ANC, -EIO);
+  /* Acquire ref; on failure free the caller's mbuf and return -EIO. */
+  if (mt_handle_acquire(&s_impl->lc_destroying, &s_impl->lc_refcnt, &s_impl->type,
+                        MT_HANDLE_TX_ANC) < 0) {
+    rte_pktmbuf_free(mbuf);
+    return -EIO;
+  }
 
   if (!mt_rtp_len_valid(len)) {
     if (len) err("%s, invalid len %d\n", __func__, len);

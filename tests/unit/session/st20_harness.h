@@ -449,6 +449,8 @@ void ut20_cb_destroy(ut20_cb_ctx* ctx);
 bool ut20_cb_wedged(const ut20_cb_ctx* ctx);
 st20_rx_handle ut20_cb_handle(ut20_cb_ctx* ctx);
 st22_rx_handle ut20_cb_handle22(ut20_cb_ctx* ctx);
+/* The st20 handle as a free that has begun leaves it. */
+void ut20_cb_force_destroying(ut20_cb_ctx* ctx);
 struct st20rc_rx_ctx* ut20_cb_st20rc_handle(ut20_cb_ctx* ctx);
 /* Whether the combined session is still ready and holds its transport. */
 bool ut20_cb_st20rc_kept(const ut20_cb_ctx* ctx);
@@ -471,6 +473,11 @@ int ut20_cb_call_in_poll(ut20_cb_ctx* ctx, enum ut20_cb_api call, int idx);
  * *returned_during_poll whether it returned before that poll did. */
 int ut20_cb_call_during_poll(ut20_cb_ctx* ctx, enum ut20_cb_api call,
                              bool* returned_during_poll);
+/* The call on session 0, which the admin moves to scheduler 1 after the call read its
+ * slot and before it locked it. reused: a create put session 1 in the slot meanwhile,
+ * else it is empty. *other_kept: session 1 has the source it had. */
+int ut20_cb_call_racing_migration(ut20_cb_ctx* ctx, enum ut20_cb_api call, bool reused,
+                                  bool* other_kept);
 
 /* A port as the no-DMA packing reads it: mt_if_nb_rx_desc(), mt_if_rx_l3_fit() and
  * mt_if_rx_l3_desc(). */
@@ -623,7 +630,7 @@ const char* ut20_reselect_hdr_split(ut20_test_ctx* ctx);
  * not ready. */
 int ut20_ctx_enable_hdr_split(ut20_test_ctx* ctx, int pkts_per_frame, bool pool_ready);
 /* Feed one header split packet through rv_burst(): its header in the first
- * segment, its payload (data_len or row_length bytes of fill + j) in a second one at
+ * segment, its payload (data_len or the declared bytes of fill + j) in a second one at
  * payload place `place` of the buffer. Returns rv_burst()'s result. */
 int ut20_feed_hdr_split_pkt(ut20_test_ctx* ctx, const struct ut20_pkt* p, int place);
 /* The payload at place `place` of the header split buffer, where a frame that starts at

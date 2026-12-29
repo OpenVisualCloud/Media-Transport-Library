@@ -86,8 +86,6 @@ ut30p_ctx* ut30p_ctx_create(int framebuff_cnt) {
     return NULL;
   }
   for (int i = 0; i < framebuff_cnt; i++) {
-    ctx->framebuffs[i].stat = ST30P_RX_FRAME_FREE;
-    ctx->framebuffs[i].idx = i;
     /* mirrors production init: put_frame() recovers framebuf via frame->priv,
      * and both sizes start at framebuff_size */
     ctx->framebuffs[i].frame.priv = &ctx->framebuffs[i];
@@ -100,8 +98,8 @@ ut30p_ctx* ut30p_ctx_create(int framebuff_cnt) {
   p->idx = 0;
   p->socket_id = rte_socket_id();
   p->type = MT_ST30_HANDLE_PIPELINE_RX;
-  p->framebuff_cnt = framebuff_cnt;
   p->framebuffs = ctx->framebuffs;
+  st_frame_pool_init(&p->pool, ctx->framebuffs, sizeof(*ctx->framebuffs), framebuff_cnt);
   p->ops.framebuff_size = UT30P_FRAMEBUFF_SIZE;
   p->usdt_dump_fd = -1;
   p->ready = true;
@@ -113,8 +111,7 @@ ut30p_ctx* ut30p_ctx_create(int framebuff_cnt) {
 void ut30p_ctx_destroy(ut30p_ctx* ctx) {
   if (!ctx) return;
   if (ctx->blocking) {
-    mt_pthread_mutex_destroy(&ctx->pipeline.block_wake_mutex);
-    mt_pthread_cond_destroy(&ctx->pipeline.block_wake_cond);
+    st_frame_waiter_uinit(&ctx->pipeline.waiter);
   }
   free(ctx->framebuffs);
   free(ctx);
@@ -122,17 +119,15 @@ void ut30p_ctx_destroy(ut30p_ctx* ctx) {
 
 void ut30p_ctx_enable_blocking(ut30p_ctx* ctx, uint64_t timeout_ns) {
   struct st30p_rx_ctx* p = &ctx->pipeline;
-  mt_pthread_mutex_init(&p->block_wake_mutex, NULL);
-  mt_pthread_cond_wait_init(&p->block_wake_cond);
-  p->block_timeout_ns = timeout_ns;
-  p->block_get = true;
+  st_frame_waiter_init(&p->waiter, true, ST_FRAME_WAKE_KEPT);
+  p->waiter.timeout_ns = timeout_ns;
   ctx->blocking = true;
 }
 
 void ut30p_begin_destroy(ut30p_ctx* ctx) {
   struct st30p_rx_ctx* p = &ctx->pipeline;
   mt_handle_begin_destroy(&p->lc_destroying, &p->type, MT_ST30_HANDLE_PIPELINE_RX);
-  rx_st30p_block_wake(p);
+  st_frame_waiter_wake_destroy(&p->waiter);
 }
 
 int ut30p_inject_frame(ut30p_ctx* ctx, enum st_frame_status status, uint32_t timestamp) {
@@ -157,7 +152,7 @@ int ut30p_put_frame(ut30p_ctx* ctx, struct st30_frame* frame) {
 
 int ut30p_frame_idx(const struct st30_frame* frame) {
   const struct st30p_rx_frame* framebuff = frame->priv;
-  return framebuff->idx;
+  return framebuff->slot.idx;
 }
 
 int ut30p_framebuff_cnt(const ut30p_ctx* ctx) {
@@ -165,7 +160,7 @@ int ut30p_framebuff_cnt(const ut30p_ctx* ctx) {
 }
 
 int ut30p_frame_stat(const ut30p_ctx* ctx, int i) {
-  return (int)ctx->framebuffs[i].stat;
+  return (int)ctx->framebuffs[i].slot.stat;
 }
 
 uint64_t ut30p_stat_frames_received(const ut30p_ctx* ctx) {
@@ -205,19 +200,19 @@ int ut30p_get_queue_meta(ut30p_ctx* ctx, struct st_queue_meta* meta) {
 }
 
 void ut30p_lock_block_mutex(ut30p_ctx* ctx) {
-  mt_pthread_mutex_lock(&ctx->pipeline.block_wake_mutex);
+  mt_pthread_mutex_lock(&ctx->pipeline.waiter.mutex);
 }
 
 void ut30p_post_wake_locked(ut30p_ctx* ctx) {
-  ctx->pipeline.block_wake_pending = true;
-  mt_pthread_cond_broadcast(&ctx->pipeline.block_wake_cond);
+  ctx->pipeline.waiter.wake_pending = true;
+  mt_pthread_cond_broadcast(&ctx->pipeline.waiter.cond);
 }
 
 void ut30p_unlock_block_mutex(ut30p_ctx* ctx) {
-  mt_pthread_mutex_unlock(&ctx->pipeline.block_wake_mutex);
+  mt_pthread_mutex_unlock(&ctx->pipeline.waiter.mutex);
 }
 
 void ut30p_set_ready_no_notify(ut30p_ctx* ctx, int idx) {
-  atomic_store_explicit(&ctx->framebuffs[idx].stat, ST30P_RX_FRAME_READY,
+  atomic_store_explicit(&ctx->framebuffs[idx].slot.stat, ST30P_RX_FRAME_READY,
                         memory_order_release);
 }

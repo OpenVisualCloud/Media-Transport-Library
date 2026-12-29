@@ -41,7 +41,7 @@ void ut30p_ctx_destroy(ut30p_ctx* ctx);
  */
 void ut30p_ctx_enable_blocking(ut30p_ctx* ctx, uint64_t timeout_ns);
 
-/** The first two steps of st30p_rx_free(): begin_destroy, then wake_on_destroy. */
+/** The first two steps of st30p_rx_free(): begin_destroy, then wake every waiter. */
 void ut30p_begin_destroy(ut30p_ctx* ctx);
 
 /** Inject one synthetic audio frame as if the transport just completed it.
@@ -77,7 +77,7 @@ void ut30p_force_destroying(ut30p_ctx* ctx);
 /** Wraps st30p_rx_get_queue_meta(), which no public header declares. */
 int ut30p_get_queue_meta(ut30p_ctx* ctx, struct st_queue_meta* meta);
 
-/** Hold block_wake_mutex from the test so a woken waiter cannot read the token
+/** Hold waiter.mutex from the test so a woken waiter cannot read the token
  *  until unlock; post_wake_locked runs the st30p_rx_wake_block() body (token +
  *  broadcast) while the caller holds it. */
 void ut30p_lock_block_mutex(ut30p_ctx* ctx);

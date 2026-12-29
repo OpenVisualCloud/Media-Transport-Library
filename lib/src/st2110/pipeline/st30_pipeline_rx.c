@@ -18,77 +18,30 @@ static const char* rx_st30p_stat_name(enum st30p_rx_frame_status stat) {
   return st30p_rx_frame_stat_name[stat];
 }
 
-static uint16_t rx_st30p_next_idx(struct st30p_rx_ctx* ctx, uint16_t idx) {
-  /* point to next */
-  uint16_t next_idx = idx;
-  next_idx++;
-  if (next_idx >= ctx->framebuff_cnt) next_idx = 0;
-  return next_idx;
-}
-
-static void rx_st30p_block_wake(struct st30p_rx_ctx* ctx) {
-  /* notify block */
-  mt_pthread_mutex_lock(&ctx->block_wake_mutex);
-  ctx->block_wake_pending = true;
-  mt_pthread_cond_broadcast(&ctx->block_wake_cond);
-  mt_pthread_mutex_unlock(&ctx->block_wake_mutex);
-}
-
 static void rx_st30p_notify_frame_available(struct st30p_rx_ctx* ctx) {
   if (ctx->ops.notify_frame_available) { /* notify app */
     ctx->ops.notify_frame_available(ctx->ops.priv);
   }
 
-  if (ctx->block_get) {
-    /* signal only, the waiter claims the frame itself */
-    mt_pthread_mutex_lock(&ctx->block_wake_mutex);
-    mt_pthread_cond_signal(&ctx->block_wake_cond);
-    mt_pthread_mutex_unlock(&ctx->block_wake_mutex);
-  }
+  st_frame_waiter_notify(&ctx->waiter);
 }
 
-static struct st30p_rx_frame* rx_st30p_next_available(
+/* The pool with the types of this pipeline: the state of another one does not compile. */
+static inline void rx_st30p_set_stat(struct st30p_rx_frame* framebuff,
+                                     enum st30p_rx_frame_status stat) {
+  st_frame_slot_set(&framebuff->slot, stat);
+}
+
+static inline struct st30p_rx_frame* rx_st30p_next_available(
     struct st30p_rx_ctx* ctx, uint16_t idx_start, enum st30p_rx_frame_status desired) {
-  uint16_t idx = idx_start;
-  struct st30p_rx_frame* framebuff;
-
-  /* check ready frame from idx_start */
-  while (1) {
-    framebuff = &ctx->framebuffs[idx];
-    if (desired == atomic_load_explicit(&framebuff->stat, memory_order_acquire)) {
-      /* find one desired */
-      return framebuff;
-    }
-    idx = rx_st30p_next_idx(ctx, idx);
-    if (idx == idx_start) {
-      /* loop all frames end */
-      break;
-    }
-  }
-
-  /* no any desired frame */
-  return NULL;
+  return st_frame_pool_find(&ctx->pool, idx_start, desired);
 }
 
-/* Scan from idx_start for a framebuff in state `desired` and atomically claim
- * it by transitioning it to `claimed`. A concurrent thread can win the race on
- * the scanned candidate between the scan and the claim; on a lost race this
- * keeps scanning instead of giving up, so the caller only sees NULL once every
- * slot has genuinely been checked and found unavailable. */
-static struct st30p_rx_frame* rx_st30p_claim_available(
-    struct st30p_rx_ctx* ctx, uint16_t idx_start, enum st30p_rx_frame_status desired,
-    enum st30p_rx_frame_status claimed) {
-  struct st30p_rx_frame* framebuff;
-
-  while ((framebuff = rx_st30p_next_available(ctx, idx_start, desired))) {
-    uint32_t expected = desired;
-    if (atomic_compare_exchange_strong_explicit(&framebuff->stat, &expected, claimed,
-                                                memory_order_acq_rel,
-                                                memory_order_relaxed))
-      return framebuff;
-  }
-
-  return NULL;
+static inline struct st30p_rx_frame* rx_st30p_claim_wait(
+    struct st30p_rx_ctx* ctx, enum st30p_rx_frame_status desired,
+    enum st30p_rx_frame_status claimed, enum st_frame_wait_end end) {
+  return st_frame_pool_claim_wait(&ctx->pool, &ctx->waiter, &ctx->lc_destroying,
+                                  &ctx->framebuff_consumer_idx, desired, claimed, end);
 }
 
 static int rx_st30p_frame_ready(void* priv, void* addr, struct st30_rx_frame_meta* meta) {
@@ -118,15 +71,16 @@ static int rx_st30p_frame_ready(void* priv, void* addr, struct st30_rx_frame_met
   frame->receive_timestamp = meta->timestamp_first_pkt;
   frame->rtp_timestamp = meta->rtp_timestamp;
   frame->status = meta->status;
-  atomic_store_explicit(&framebuff->stat, ST30P_RX_FRAME_READY, memory_order_release);
+  rx_st30p_set_stat(framebuff, ST30P_RX_FRAME_READY);
   /* point to next */
-  ctx->framebuff_producer_idx = rx_st30p_next_idx(ctx, framebuff->idx);
+  ctx->framebuff_producer_idx = st_frame_pool_next_idx(&ctx->pool, framebuff->slot.idx);
 
-  dbg("%s(%d), frame %u(%p) succ\n", __func__, ctx->idx, framebuff->idx, frame->addr);
+  dbg("%s(%d), frame %u(%p) succ\n", __func__, ctx->idx, framebuff->slot.idx,
+      frame->addr);
   /* notify app to a ready frame */
   rx_st30p_notify_frame_available(ctx);
 
-  MT_USDT_ST30P_RX_FRAME_AVAILABLE(ctx->idx, framebuff->idx, frame->addr,
+  MT_USDT_ST30P_RX_FRAME_AVAILABLE(ctx->idx, framebuff->slot.idx, frame->addr,
                                    meta->rtp_timestamp, meta->frame_recv_size);
   return 0;
 }
@@ -183,6 +137,7 @@ static int rx_st30p_create_transport(struct mtl_main_impl* impl, struct st30p_rx
 
 static int rx_st30p_uinit_fbs(struct st30p_rx_ctx* ctx) {
   if (ctx->framebuffs) {
+    st_frame_pool_uinit(&ctx->pool);
     mt_rte_free(ctx->framebuffs);
     ctx->framebuffs = NULL;
   }
@@ -195,19 +150,17 @@ static int rx_st30p_init_fbs(struct st30p_rx_ctx* ctx, struct st30p_rx_ops* ops)
   int soc_id = ctx->socket_id;
   struct st30p_rx_frame* frames;
 
-  frames = mt_rte_zmalloc_socket(sizeof(*frames) * ctx->framebuff_cnt, soc_id);
+  frames = mt_rte_zmalloc_socket(sizeof(*frames) * ops->framebuff_cnt, soc_id);
   if (!frames) {
     err("%s(%d), frames malloc fail\n", __func__, idx);
     return -ENOMEM;
   }
   ctx->framebuffs = frames;
+  st_frame_pool_init(&ctx->pool, frames, sizeof(*frames), ops->framebuff_cnt);
 
-  for (uint16_t i = 0; i < ctx->framebuff_cnt; i++) {
+  for (uint16_t i = 0; i < ctx->pool.cnt; i++) {
     struct st30p_rx_frame* framebuff = &frames[i];
     struct st30_frame* frame = &framebuff->frame;
-
-    atomic_store_explicit(&framebuff->stat, ST30P_RX_FRAME_FREE, memory_order_relaxed);
-    framebuff->idx = i;
 
     /* addr will be resolved later in rx_st30p_frame_ready */
     frame->priv = framebuff;
@@ -236,8 +189,8 @@ static int rx_st30p_stat(void* priv) {
 
   producer_idx = ctx->framebuff_producer_idx;
   consumer_idx = ctx->framebuff_consumer_idx;
-  producer_stat = framebuff[producer_idx].stat;
-  consumer_stat = framebuff[consumer_idx].stat;
+  producer_stat = framebuff[producer_idx].slot.stat;
+  consumer_stat = framebuff[consumer_idx].slot.stat;
 
   notice("RX_st30p(%d,%s), p(%d:%s) c(%d:%s)\n", ctx->idx, ctx->ops_name, producer_idx,
          rx_st30p_stat_name(producer_stat), consumer_idx,
@@ -256,8 +209,6 @@ static int rx_st30p_stat(void* priv) {
 
   return 0;
 }
-
-/* rx_st30p_get_block_wait inlined into st30p_rx_get_frame; see mt_handle_guard.h */
 
 static int rx_st30p_usdt_dump_close(struct st30p_rx_ctx* ctx) {
   int idx = ctx->idx;
@@ -318,49 +269,22 @@ struct st30_frame* st30p_rx_get_frame(st30p_rx_handle handle) {
 
   ctx->stat_get_frame_try++;
 
-  /* Claim READY->IN_USER. rx_st30p_claim_available() retries across the ring
-   * on a lost CAS race, so it only returns NULL once every slot has actually
-   * been checked -- unlike a scan-then-single-CAS-attempt, which could give up
-   * even while other READY frames remain (spurious failure under contention). */
-  framebuff = rx_st30p_claim_available(ctx, ctx->framebuff_consumer_idx,
-                                       ST30P_RX_FRAME_READY, ST30P_RX_FRAME_IN_USER);
-  if (!framebuff && ctx->block_get) { /* wait here */
-    struct timespec deadline;
-    clock_gettime(MT_THREAD_TIMEDWAIT_CLOCK_ID, &deadline);
-    timespec_add_ns(&deadline, ctx->block_timeout_ns);
-    mt_pthread_mutex_lock(&ctx->block_wake_mutex);
-    while (!ctx->block_wake_pending &&
-           !atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) {
-      framebuff = rx_st30p_claim_available(ctx, ctx->framebuff_consumer_idx,
-                                           ST30P_RX_FRAME_READY, ST30P_RX_FRAME_IN_USER);
-      if (framebuff) break;
-      int _ret = mt_pthread_cond_timedwait(&ctx->block_wake_cond, &ctx->block_wake_mutex,
-                                           &deadline);
-      if (_ret) break;
-    }
-    ctx->block_wake_pending = false;
-    mt_pthread_mutex_unlock(&ctx->block_wake_mutex);
-    if (!framebuff) {
-      if (atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) goto out;
-      /* get again */
-      framebuff = rx_st30p_claim_available(ctx, ctx->framebuff_consumer_idx,
-                                           ST30P_RX_FRAME_READY, ST30P_RX_FRAME_IN_USER);
-    }
-  }
+  framebuff = rx_st30p_claim_wait(ctx, ST30P_RX_FRAME_READY, ST30P_RX_FRAME_IN_USER,
+                                  ST_FRAME_WAIT_END_CLAIM_AGAIN);
   /* not any converted frame */
   if (!framebuff) {
     goto out;
   }
   /* point to next (best-effort hint; the CAS above is the real guard) */
-  ctx->framebuff_consumer_idx = rx_st30p_next_idx(ctx, framebuff->idx);
+  ctx->framebuff_consumer_idx = st_frame_pool_next_idx(&ctx->pool, framebuff->slot.idx);
 
   frame = &framebuff->frame;
   ctx->stat_get_frame_succ++;
   atomic_fetch_add_explicit(&ctx->stat_frames_received, 1, memory_order_relaxed);
   if (frame->status == ST_FRAME_STATUS_CORRUPTED)
     atomic_fetch_add_explicit(&ctx->stat_frames_corrupted, 1, memory_order_relaxed);
-  MT_USDT_ST30P_RX_FRAME_GET(idx, framebuff->idx, frame->addr);
-  dbg("%s(%d), frame %u(%p) succ\n", __func__, idx, framebuff->idx, frame->addr);
+  MT_USDT_ST30P_RX_FRAME_GET(idx, framebuff->slot.idx, frame->addr);
+  dbg("%s(%d), frame %u(%p) succ\n", __func__, idx, framebuff->slot.idx, frame->addr);
   /* check if dump USDT enabled */
   if (MT_USDT_ST30P_RX_FRAME_DUMP_ENABLED()) {
     rx_st30p_usdt_dump_frame(ctx, frame);
@@ -376,25 +300,24 @@ int st30p_rx_put_frame(st30p_rx_handle handle, struct st30_frame* frame) {
   struct st30p_rx_ctx* ctx = handle;
   int idx = ctx->idx;
   struct st30p_rx_frame* framebuff = frame->priv;
-  uint16_t consumer_idx = framebuff->idx;
+  uint16_t consumer_idx = framebuff->slot.idx;
   int ret;
 
   MT_HANDLE_GUARD(ctx, MT_ST30_HANDLE_PIPELINE_RX, -EIO);
 
-  if (ST30P_RX_FRAME_IN_USER !=
-      atomic_load_explicit(&framebuff->stat, memory_order_acquire)) {
+  if (ST30P_RX_FRAME_IN_USER != st_frame_slot_get(&framebuff->slot)) {
     err("%s(%d), frame %u not in user %d\n", __func__, idx, consumer_idx,
-        (int)atomic_load_explicit(&framebuff->stat, memory_order_relaxed));
+        (int)st_frame_slot_get(&framebuff->slot));
     ret = -EIO;
     goto out;
   }
 
   /* free the frame */
   st30_rx_put_framebuff(ctx->transport, frame->addr);
-  atomic_store_explicit(&framebuff->stat, ST30P_RX_FRAME_FREE, memory_order_release);
+  rx_st30p_set_stat(framebuff, ST30P_RX_FRAME_FREE);
   ctx->stat_put_frame++;
 
-  MT_USDT_ST30P_RX_FRAME_PUT(idx, framebuff->idx, frame->addr);
+  MT_USDT_ST30P_RX_FRAME_PUT(idx, framebuff->slot.idx, frame->addr);
   dbg("%s(%d), frame %u(%p) succ\n", __func__, idx, consumer_idx, frame->addr);
   ret = 0;
 out:
@@ -406,22 +329,21 @@ int st30p_rx_put_frame_abort(st30p_rx_handle handle, struct st30_frame* frame) {
   struct st30p_rx_ctx* ctx = handle;
   int idx = ctx->idx;
   struct st30p_rx_frame* framebuff = frame->priv;
-  uint16_t consumer_idx = framebuff->idx;
+  uint16_t consumer_idx = framebuff->slot.idx;
   int ret;
 
   MT_HANDLE_GUARD(ctx, MT_ST30_HANDLE_PIPELINE_RX, -EIO);
 
-  if (ST30P_RX_FRAME_IN_USER !=
-      atomic_load_explicit(&framebuff->stat, memory_order_acquire)) {
+  if (ST30P_RX_FRAME_IN_USER != st_frame_slot_get(&framebuff->slot)) {
     err("%s(%d), frame %u not in user %d\n", __func__, idx, consumer_idx,
-        (int)atomic_load_explicit(&framebuff->stat, memory_order_relaxed));
+        (int)st_frame_slot_get(&framebuff->slot));
     ret = -EIO;
     goto out;
   }
 
   /* free the frame without processing */
   st30_rx_put_framebuff(ctx->transport, frame->addr);
-  atomic_store_explicit(&framebuff->stat, ST30P_RX_FRAME_FREE, memory_order_release);
+  rx_st30p_set_stat(framebuff, ST30P_RX_FRAME_FREE);
   dbg("%s(%d), frame %u aborted\n", __func__, idx, consumer_idx);
   ret = 0;
 out:
@@ -444,7 +366,7 @@ int st30p_rx_free(st30p_rx_handle handle) {
     if (_gd == -EIO) err("%s(%d), invalid type %d\n", __func__, ctx->idx, ctx->type);
     return _gd;
   }
-  if (ctx->wake_on_destroy) ctx->wake_on_destroy(ctx);
+  st_frame_waiter_wake_destroy(&ctx->waiter);
   mt_handle_drain(&ctx->lc_refcnt);
 
   impl = ctx->impl;
@@ -462,8 +384,7 @@ int st30p_rx_free(st30p_rx_handle handle) {
   rx_st30p_uinit_fbs(ctx);
   rx_st30p_usdt_dump_close(ctx);
 
-  mt_pthread_mutex_destroy(&ctx->block_wake_mutex);
-  mt_pthread_cond_destroy(&ctx->block_wake_cond);
+  st_frame_waiter_uinit(&ctx->waiter);
   notice("%s(%d), succ\n", __func__, ctx->idx);
   mt_rte_free(ctx);
 
@@ -510,14 +431,10 @@ st30p_rx_handle st30p_rx_create(mtl_handle mt, struct st30p_rx_ops* ops) {
   ctx->ready = false;
   ctx->impl = impl;
   ctx->type = MT_ST30_HANDLE_PIPELINE_RX;
-  ctx->wake_on_destroy = (void (*)(void*))rx_st30p_block_wake;
   ctx->usdt_dump_fd = -1;
 
-  mt_pthread_mutex_init(&ctx->block_wake_mutex, NULL);
-  mt_pthread_cond_wait_init(&ctx->block_wake_cond);
-  ctx->block_timeout_ns = NS_PER_S;
-  ctx->block_wake_pending = false;
-  if (ops->flags & ST30P_RX_FLAG_BLOCK_GET) ctx->block_get = true;
+  st_frame_waiter_init(&ctx->waiter, ops->flags & ST30P_RX_FLAG_BLOCK_GET,
+                       ST_FRAME_WAKE_KEPT);
 
   /* copy ops */
   if (ops->name) {
@@ -527,7 +444,6 @@ st30p_rx_handle st30p_rx_create(mtl_handle mt, struct st30p_rx_ops* ops) {
   }
   ctx->ops = *ops;
 
-  ctx->framebuff_cnt = ops->framebuff_cnt;
   /* init fbs */
   ret = rx_st30p_init_fbs(ctx, ops);
   if (ret < 0) {
@@ -549,7 +465,7 @@ st30p_rx_handle st30p_rx_create(mtl_handle mt, struct st30p_rx_ops* ops) {
   notice("%s(%d), flags 0x%x\n", __func__, idx, ops->flags);
   st30p_rx_idx++;
 
-  if (!ctx->block_get) rx_st30p_notify_frame_available(ctx);
+  if (!ctx->waiter.block) rx_st30p_notify_frame_available(ctx);
 
   mt_stat_register(impl, rx_st30p_stat, ctx, ctx->ops_name);
 
@@ -639,7 +555,7 @@ int st30p_rx_wake_block(st30p_rx_handle handle) {
 
   MT_HANDLE_GUARD(ctx, MT_ST30_HANDLE_PIPELINE_RX, -EIO);
 
-  if (ctx->block_get) rx_st30p_block_wake(ctx);
+  if (ctx->waiter.block) st_frame_waiter_wake_block(&ctx->waiter);
 
   MT_HANDLE_RELEASE(ctx);
   return 0;
@@ -650,7 +566,7 @@ int st30p_rx_set_block_timeout(st30p_rx_handle handle, uint64_t timedwait_ns) {
 
   MT_HANDLE_GUARD(ctx, MT_ST30_HANDLE_PIPELINE_RX, -EIO);
 
-  ctx->block_timeout_ns = timedwait_ns;
+  ctx->waiter.timeout_ns = timedwait_ns;
   MT_HANDLE_RELEASE(ctx);
   return 0;
 }

@@ -162,7 +162,7 @@ Sessions assigned to schedulers by weight in "1080p-equivalents":
 3. As sessions freed, quota returned
 
 `tv_sch_get()`, which `st20_tx_create()` and `st22_tx_create()` use, also needs a free TX video slot (`ST_SCH_MAX_TX_VIDEO_SESSIONS`): a scheduler whose slots are taken gives the quota back and the next is tried, so small formats spill instead of failing their create (`St20TxSchSlotTest`, `St22TxSchSlotTest`).
-An admin migration whose target has no free slot refunds that target and tries the next; when none is left the session keeps its scheduler and quota (`St20TxAdminMigrateTest`).
+An admin TX migration whose target has no free slot refunds that target and tries the next; when none is left the session keeps its scheduler and quota (`St20TxAdminMigrateTest`). An RX one refunds the target and gives up for this admin period (`MtAdminMigrateNoSlotTest`).
 
 Without a user `data_quota_mbs_per_sch`, a scheduler holds `ST_QUOTA_TX1080P_PER_SCH` (12) 1080p59 TX sessions' bandwidth (`dev_sch_init()`), and ST20 RX is scaled by `ST_QUOTA_TX1080P_PER_SCH` / its own constant (`st_header.h`):
 a scheduler packs 12 RX with DMA or RTP and 8 RX without DMA, but 11 frame-level RX without DMA when every port of the session (`rv_ops_rx_ring_dense()`) fits its RX ring to the L3 (`mt_if_rx_l3_fit()`, set in `dev_config_port()`: ice/iavf with dedicated RX queues and cpus, on a known L3 that holds the NUMA node's cpus (an SNC node counts its share), not in a VM),
@@ -588,6 +588,9 @@ counters under the lock, `put`, then log the copy (TX video: `tv_stat_collect()`
 - Create vs admin migrate: a video create publishes the session in `sessions[]` before it stores its `st20_handle`/`st22_handle`, which holds the quota a move needs. The create stores it under the session spinlock, and the admin scan, under the same lock, skips a session without one (`MtAdminMigrateTest`)
 - Free vs admin migrate: a free may follow the admin scan before the move. The scan reads the session's quota and slot under the slot lock, and the move gives up unless that slot still holds the session, with a handle, that quota and, for RX, migration allowed.
   A free and a create can still put a session passing all of that at the same address in the same slot; the move then takes it, with a matching charge (`MtAdminMigrateReplacedTest`)
+  A move may also come between the free's read of the handle's `sch` and its manager mutex: `tv_api_free()` / `rv_api_free()` re-check `sch` under the mutex and retry on the new scheduler (`MtAdminMigrateFreeTest`).
+  After a failed detach they neither put the quota nor free the handle.
+- RX update source vs admin migrate: `rv_api_lock()` works as `tv_api_lock()`: it checks that the slot it locked still holds the session, and retries once at the new one (`St20RxSessionLockRacingTest`)
 - Port reset during active sessions: drain queues first
 - Stats read during session teardown: get/put pattern protects
 
@@ -1414,7 +1417,7 @@ order, ending the packet when a job returns <= 0 (a NULL job is skipped):
 |---|---|
 | `rv_st20_ops` | `check_mbuf`, `place_user_meta`, `check_payload`, `time` (`rv_tp_pkt_handle()` with the timing parser), `frame_end` = `rv_st20_frame_end()` |
 | `rv_st22_ops` | `frame_end` = `rv_st22_frame_end()`; `parse` drops a packet shorter than the header; `find_idx` boxes on the first packet |
-| `rv_hdr_split_ops` | `check_hdr` also checks the mbuf pool is ready; `frame_end` = `rv_st20_frame_end()`; the payload is in `mbuf->next` |
+| `rv_hdr_split_ops` | `check_payload` drops a packet whose length is not the declared one (wrong_len); `check_hdr` also checks the mbuf pool is ready; `frame_end` = `rv_st20_frame_end()`; the payload is in `mbuf->next` |
 | `rv_rtp_ops` | none; `find_slot` is `rv_rtp_pkt_find_slot`, `find_idx` counts the loss, `place` fills the rtp ring, `account` = `rv_rtp_pkt_notify` (calls the app) |
 
 `rv_handle_detect_pkt` is not a table kind: main port only, `rv_pkt_check_rtp`,
@@ -1545,12 +1548,22 @@ Actual sequence in `rv_uinit()`:
 
 ### Frame State Machines
 
+All pipelines keep their frames in one shape, `lib/src/st2110/pipeline/st_frame_pool.h`:
+- `struct st_frame_slot` (state, index, sequence number) is the first member `slot` of each `stXXp_*_frame`. `struct st_frame_pool` scans the slots and claims one with a CAS. A state that only the session's tasklet takes slots from needs none (RX: FREE; TX: the drop of a late frame).
+- Each pipeline keeps its own state enum, the pool knows only that 0 is free; it calls the pool through small typed functions, so the state of another pipeline does not compile.
+- `struct st_frame_waiter` is one place where threads wait for a slot: the app's `get_frame`, and in st22p also the codec's (`encode_waiter`, `decode_waiter`). `st_frame_pool_claim_wait()` is the whole blocking get.
+- To make a slot available: `st_frame_slot_set()` first, then `st_frame_waiter_notify()`. In the other order a wake is lost.
+- The pipelines differ in how a blocking get ends, and each says so where it uses the pool:
+  - `enum st_frame_wake`, at `st_frame_waiter_init()`: a `wake_block()` with no thread waiting does nothing in app TX, and ends the next wait in RX and for a codec.
+  - `enum st_frame_wait_end`, at each `get_frame`: at the timeout st20p, st30p and st40p TX return NULL, the others look for a frame once more; when destroy starts after the wait claimed a frame those three give it back, the others return it.
+- Not in the pool, as the pipelines differ: the drop of a late frame, the flush at free, the st20p `hold` bits and parked frames, and the PKT_CONVERT lookup by timestamp.
+
 **TX Pipeline** (`st20p_tx_frame_status`):
 ```text
 FREE → IN_USER (app fills) → READY → IN_CONVERTING (optional) → CONVERTED → IN_TRANSMITTING → FREE
 ```
-If no conversion needed: READY → IN_TRANSMITTING directly.
-Late frame handling: if IN_USER when epoch arrives → skip. If older READY exists alongside newer READY → drop older (newest-first).
+If no conversion needed: IN_USER → CONVERTED directly.
+The transport takes the oldest CONVERTED frame (lowest sequence number). With `ST20P_TX_FLAG_DROP_WHEN_LATE` a frame that is late by more than a frame period goes to DROPPED, then FREE, and the next one is taken.
 
 **RX Pipeline** (`st20p_rx_frame_status`):
 ```text

@@ -66,7 +66,7 @@ void ut22p_tx_wake_block(ut22p_tx_ctx* ctx);
  * device is registered with (wraps tx_st22p_encode_wake_block). */
 void ut22p_tx_encode_wake_block(ut22p_tx_ctx* ctx);
 
-/** The first two steps of st22p_tx_free(): begin_destroy, then wake_on_destroy.
+/** The first two steps of st22p_tx_free(): begin_destroy, then wake every waiter.
  *  That wakes both block conds, so enable both blockings first. */
 void ut22p_tx_begin_destroy(ut22p_tx_ctx* ctx);
 
@@ -101,6 +101,9 @@ void ut22p_tx_set_notify_frame_late(ut22p_tx_ctx* ctx,
 /* producer (app) side */
 struct st_frame* ut22p_tx_get_frame(ut22p_tx_ctx* ctx);
 int ut22p_tx_put_frame(ut22p_tx_ctx* ctx, struct st_frame* frame);
+
+/* Cancel a got frame: IN_USER -> FREE (wraps st22p_tx_put_frame_abort). */
+int ut22p_tx_put_frame_abort(ut22p_tx_ctx* ctx, struct st_frame* frame);
 
 /* consumer (transport) side: returns 0 and sets *idx on success, -EBUSY when
  * no ENCODED frame is pending. */

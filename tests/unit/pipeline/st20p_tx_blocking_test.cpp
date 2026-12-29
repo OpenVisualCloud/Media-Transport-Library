@@ -26,6 +26,7 @@
 #include <atomic>
 #include <chrono>
 #include <thread>
+#include <vector>
 
 #include "pipeline/st20p_tx_harness.h"
 
@@ -51,10 +52,7 @@ TEST(St20PipelineTxBlocking, BlockedGetFrameWakesPromptlyOnGenuineFree) {
     std::this_thread::sleep_for(std::chrono::milliseconds(80));
     /* Real transport release path: IN_USER -> CONVERTED -> IN_TRANSMITTING ->
      * FREE. tx_st20p_frame_done() is what calls
-     * tx_st20p_notify_frame_available(), the only source of a genuine wake --
-     * ut20p_tx_put_frame_abort() skips it entirely and would let this test
-     * pass by luck of a later poll or the timeout, not because a wake was
-     * received. */
+     * tx_st20p_notify_frame_available(), the wake of a frame the transport sent. */
     release_ret[0] = ut20p_tx_put_frame(ctx, held);
     uint16_t idx;
     release_ret[1] = ut20p_tx_next_frame(ctx, &idx);
@@ -315,5 +313,76 @@ TEST(St20PipelineTxBlocking, DestroyEndsEveryBlockedGet) {
         << "destroy did not end the wait of getter " << i;
   }
 
+  ut20p_tx_ctx_destroy(ctx);
+}
+
+/* An app that gives a frame back unsent (put_frame_abort) must wake a get_frame()
+ * blocked for a frame; it must not sleep until its timeout with the frame free. */
+TEST(St20PipelineTxBlocking, PutFrameAbortWakesABlockedGet) {
+  ASSERT_EQ(ut20p_tx_init(), 0) << "EAL init failed";
+
+  constexpr uint64_t kBlockTimeoutNs = 2ULL * 1000 * 1000 * 1000; /* 2 s */
+
+  ut20p_tx_ctx* ctx = ut20p_tx_ctx_create(1);
+  ASSERT_NE(ctx, nullptr);
+  ut20p_tx_ctx_enable_blocking(ctx, kBlockTimeoutNs);
+
+  struct st_frame* held = ut20p_tx_get_frame(ctx);
+  ASSERT_NE(held, nullptr);
+
+  struct st_frame* frame = nullptr;
+  std::chrono::steady_clock::time_point got_at;
+  std::thread getter([&]() {
+    frame = ut20p_tx_get_frame(ctx);
+    got_at = std::chrono::steady_clock::now();
+  });
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+  const auto t0 = std::chrono::steady_clock::now();
+  ASSERT_EQ(ut20p_tx_put_frame_abort(ctx, held), 0);
+  getter.join();
+
+  ASSERT_NE(frame, nullptr) << "the aborted frame was never claimed";
+  EXPECT_LT(got_at - t0, std::chrono::nanoseconds(kBlockTimeoutNs) / 2)
+      << "get_frame slept until its timeout with the aborted frame free";
+
+  ASSERT_EQ(ut20p_tx_put_frame_abort(ctx, frame), 0);
+  ut20p_tx_ctx_destroy(ctx);
+}
+
+/* A put_frame() refused for user metadata too large for the frame gives the frame
+ * back, so it must wake a get_frame() blocked for a frame. */
+TEST(St20PipelineTxBlocking, RefusedPutFrameWakesABlockedGet) {
+  ASSERT_EQ(ut20p_tx_init(), 0) << "EAL init failed";
+
+  constexpr uint64_t kBlockTimeoutNs = 2ULL * 1000 * 1000 * 1000; /* 2 s */
+
+  ut20p_tx_ctx* ctx = ut20p_tx_ctx_create(1);
+  ASSERT_NE(ctx, nullptr);
+  ut20p_tx_ctx_enable_blocking(ctx, kBlockTimeoutNs);
+
+  struct st_frame* held = ut20p_tx_get_frame(ctx);
+  ASSERT_NE(held, nullptr);
+  std::vector<uint8_t> meta(size_t{64} * 1024);
+  held->user_meta = meta.data();
+  held->user_meta_size = meta.size();
+
+  struct st_frame* frame = nullptr;
+  std::chrono::steady_clock::time_point got_at;
+  std::thread getter([&]() {
+    frame = ut20p_tx_get_frame(ctx);
+    got_at = std::chrono::steady_clock::now();
+  });
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+  const auto t0 = std::chrono::steady_clock::now();
+  ASSERT_NE(ut20p_tx_put_frame(ctx, held), 0) << "the metadata is too large for a frame";
+  getter.join();
+
+  ASSERT_NE(frame, nullptr) << "the refused frame was never claimed";
+  EXPECT_LT(got_at - t0, std::chrono::nanoseconds(kBlockTimeoutNs) / 2)
+      << "get_frame slept until its timeout with the refused frame free";
+
+  ASSERT_EQ(ut20p_tx_put_frame_abort(ctx, frame), 0);
   ut20p_tx_ctx_destroy(ctx);
 }
