@@ -134,6 +134,26 @@ void ut22p_tx_set_ready(ut22p_tx_ctx* ctx, bool ready) {
   ctx->pipeline.ready = ready;
 }
 
+void ut22p_tx_ctx_allow_frames_done_at_once(ut22p_tx_ctx* ctx) {
+  pthread_mutexattr_t attr;
+
+  mt_pthread_mutex_destroy(&ctx->pipeline.block_wake_mutex);
+  pthread_mutexattr_init(&attr);
+  pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+  mt_pthread_mutex_init(&ctx->pipeline.block_wake_mutex, &attr);
+  pthread_mutexattr_destroy(&attr);
+}
+
+bool ut22p_tx_wait_blocked(ut22p_tx_ctx* ctx, unsigned int n) {
+  return ut_cond_wait_blocked(&ctx->pipeline.block_wake_cond, n);
+}
+
+void ut22p_tx_set_notify_frame_available(ut22p_tx_ctx* ctx, int (*notify)(void* priv),
+                                         void* priv) {
+  ctx->pipeline.ops.notify_frame_available = notify;
+  ctx->pipeline.ops.priv = priv;
+}
+
 void ut22p_tx_wake_block(ut22p_tx_ctx* ctx) {
   st22p_tx_wake_block(&ctx->pipeline);
 }
@@ -202,6 +222,10 @@ int ut22p_tx_put_frame(ut22p_tx_ctx* ctx, struct st_frame* frame) {
   return st22p_tx_put_frame(&ctx->pipeline, frame);
 }
 
+int ut22p_tx_put_frame_abort(ut22p_tx_ctx* ctx, struct st_frame* frame) {
+  return st22p_tx_put_frame_abort(&ctx->pipeline, frame);
+}
+
 int ut22p_tx_next_frame(ut22p_tx_ctx* ctx, uint16_t* idx) {
   struct st22_tx_frame_meta meta;
   memset(&meta, 0, sizeof(meta));
@@ -212,6 +236,15 @@ int ut22p_tx_frame_done(ut22p_tx_ctx* ctx, uint16_t idx) {
   struct st22_tx_frame_meta meta;
   memset(&meta, 0, sizeof(meta));
   return tx_st22p_frame_done(&ctx->pipeline, idx, &meta);
+}
+
+int ut22p_tx_frames_done_at_once(ut22p_tx_ctx* ctx, const uint16_t* idx, int n) {
+  int ret = 0;
+
+  mt_pthread_mutex_lock(&ctx->pipeline.block_wake_mutex);
+  for (int i = 0; i < n && ret >= 0; i++) ret = ut22p_tx_frame_done(ctx, idx[i]);
+  mt_pthread_mutex_unlock(&ctx->pipeline.block_wake_mutex);
+  return ret;
 }
 
 int ut22p_tx_frame_idx(const struct st_frame* frame) {

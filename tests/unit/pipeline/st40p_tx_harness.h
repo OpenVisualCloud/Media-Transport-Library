@@ -46,6 +46,13 @@ void ut40p_tx_ctx_destroy(ut40p_tx_ctx* ctx);
  */
 void ut40p_tx_ctx_enable_blocking(ut40p_tx_ctx* ctx, uint64_t timeout_ns);
 
+/** Wait until n threads are blocked in get_frame(); false after 10 s. */
+bool ut40p_tx_wait_blocked(ut40p_tx_ctx* ctx, unsigned int n);
+
+/** The app's ops.notify_frame_available, called with priv. */
+void ut40p_tx_set_notify_frame_available(ut40p_tx_ctx* ctx, int (*notify)(void* priv),
+                                         void* priv);
+
 /**
  * App wake (wraps st40p_tx_wake_block()). Ends a get_frame() blocked at the
  * time of the call; a wake with no thread blocked is a no-op.

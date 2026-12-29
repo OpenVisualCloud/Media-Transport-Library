@@ -955,7 +955,8 @@ struct st20p_tx_ops {
   /**
    * Optional.Callback when frame available in the lib.
    * And only non-block method can be used within this callback as it run from lcore
-   * tasklet routine.
+   * tasklet routine. It may also be called from the thread that creates the session,
+   * gives a frame back or runs the converter.
    */
   int (*notify_frame_available)(void* priv);
   /**
@@ -1158,7 +1159,8 @@ struct st22p_tx_ops {
   /**
    * Optional. Callback when frame available in the lib.
    * And only non-block method can be used within this callback as it run from lcore
-   * tasklet routine.
+   * tasklet routine. It may also be called from the thread that creates the session,
+   * gives a frame back or runs the encoder.
    */
   int (*notify_frame_available)(void* priv);
   /**

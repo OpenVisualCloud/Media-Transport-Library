@@ -98,6 +98,16 @@ void ut40p_tx_ctx_enable_blocking(ut40p_tx_ctx* ctx, uint64_t timeout_ns) {
   ctx->blocking = true;
 }
 
+bool ut40p_tx_wait_blocked(ut40p_tx_ctx* ctx, unsigned int n) {
+  return ut_cond_wait_blocked(&ctx->pipeline.block_wake_cond, n);
+}
+
+void ut40p_tx_set_notify_frame_available(ut40p_tx_ctx* ctx, int (*notify)(void* priv),
+                                         void* priv) {
+  ctx->pipeline.ops.notify_frame_available = notify;
+  ctx->pipeline.ops.priv = priv;
+}
+
 void ut40p_tx_wake_block(ut40p_tx_ctx* ctx) {
   st40p_tx_wake_block(&ctx->pipeline);
 }

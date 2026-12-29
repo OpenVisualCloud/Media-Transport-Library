@@ -609,6 +609,7 @@ int st40p_tx_put_frame_abort(st40p_tx_handle handle, struct st40_frame_info* fra
   atomic_store_explicit(&framebuff->stat, ST40P_TX_FRAME_FREE, memory_order_release);
   ctx->stat_drop_frame++;
   atomic_fetch_add_explicit(&ctx->stat_frames_dropped, 1, memory_order_relaxed);
+  tx_st40p_notify_frame_available(ctx);
   dbg("%s(%d), frame %u aborted\n", __func__, idx, producer_idx);
   ret = 0;
 out:

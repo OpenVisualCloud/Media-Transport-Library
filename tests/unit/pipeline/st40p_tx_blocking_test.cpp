@@ -45,8 +45,7 @@ TEST(St40PipelineTxBlocking, BlockedGetFrameWakesPromptlyOnGenuineFree) {
     std::this_thread::sleep_for(std::chrono::milliseconds(80));
     /* Real transport release path: IN_USER -> READY -> IN_TRANSMITTING ->
      * FREE. tx_st40p_frame_done() is what calls
-     * tx_st40p_notify_frame_available(), the only source of a genuine wake --
-     * ut40p_tx_put_frame_abort() skips it entirely. */
+     * tx_st40p_notify_frame_available(), the wake of a frame the transport sent. */
     release_ret[0] = ut40p_tx_put_frame(ctx, held);
     uint16_t idx;
     release_ret[1] = ut40p_tx_next_frame(ctx, &idx);

@@ -53,7 +53,6 @@ struct st22p_tx_ctx {
   pthread_cond_t block_wake_cond;
   pthread_mutex_t block_wake_mutex;
   uint64_t block_timeout_ns;
-  bool block_wake_pending;
   uint32_t wake_block_cnt;
 
   struct st22_encode_session_impl* encode_impl;

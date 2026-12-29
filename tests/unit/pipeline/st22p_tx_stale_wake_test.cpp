@@ -3,9 +3,9 @@
  *
  * ST22p TX pipeline blocking get_frame() stale-wake and destroy regression tests.
  *
- * With ST22P_TX_FLAG_BLOCK_GET, each frame done sets block_wake_pending, also
- * when no thread waits. A later get_frame() that finds no free frame sees the
- * old flag, skips the wait, and returns NULL at once, while the transport is
+ * With ST22P_TX_FLAG_BLOCK_GET, each frame done once set a wake flag, also
+ * when no thread waits. A later get_frame() that found no free frame saw the
+ * old flag, skipped the wait, and returned NULL at once, while the transport was
  * about to free a frame. The FFmpeg mtl_st22p muxer (3 frame buffers) stopped
  * after 4 frames with "st22p_tx_get_frame timeout" and EIO.
  */
@@ -106,6 +106,45 @@ TEST(St22PipelineTxBlocking, DestroyEndsEveryBlockedGet) {
     EXPECT_LT(elapsed_ns[i], kBlockTimeoutNs / 2)
         << "destroy did not end the wait of getter " << i;
   }
+
+  ut22p_tx_ctx_destroy(ctx);
+}
+
+/* Two frames done before either of two blocked gets runs: each takes one. */
+TEST(St22PipelineTxBlocking, TwoFrameDonesWakeTwoWaiters) {
+  ASSERT_EQ(ut22p_tx_init(), 0) << "EAL init failed";
+
+  constexpr uint64_t kBlockTimeoutNs = 5ULL * 1000 * 1000 * 1000; /* 5 s */
+
+  ut22p_tx_ctx* ctx = ut22p_tx_ctx_create(2);
+  ASSERT_NE(ctx, nullptr);
+  ut22p_tx_ctx_enable_blocking(ctx, kBlockTimeoutNs);
+  ut22p_tx_ctx_allow_frames_done_at_once(ctx);
+
+  uint16_t idx[2];
+  for (int i = 0; i < 2; i++) {
+    struct st_frame* frame = ut22p_tx_get_frame(ctx);
+    ASSERT_NE(frame, nullptr) << "frame " << i;
+    ASSERT_EQ(ut22p_tx_put_frame(ctx, frame), 0);
+    ASSERT_EQ(ut22p_tx_next_frame(ctx, &idx[i]), 0);
+  }
+
+  struct st_frame* got[2] = {nullptr, nullptr};
+  std::thread waiters[2];
+  for (int i = 0; i < 2; i++)
+    waiters[i] = std::thread([&, i]() { got[i] = ut22p_tx_get_frame(ctx); });
+  const bool blocked = ut22p_tx_wait_blocked(ctx, 2);
+
+  const auto t0 = std::chrono::steady_clock::now();
+  EXPECT_EQ(ut22p_tx_frames_done_at_once(ctx, idx, 2), 0);
+  for (auto& waiter : waiters) waiter.join();
+  const auto elapsed = std::chrono::steady_clock::now() - t0;
+
+  EXPECT_TRUE(blocked);
+  EXPECT_NE(got[0], nullptr);
+  EXPECT_NE(got[1], nullptr);
+  EXPECT_LT(elapsed, std::chrono::nanoseconds(kBlockTimeoutNs) / 2)
+      << "one waiter slept until its timeout with a free frame in the pipeline";
 
   ut22p_tx_ctx_destroy(ctx);
 }
