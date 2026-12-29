@@ -2160,7 +2160,8 @@ static int tx_audio_session_attach(struct mtl_main_impl* impl,
   if (ops->flags & ST30_TX_FLAG_DEDICATE_QUEUE) s->shared_queue = false;
 
   for (int i = 0; i < num_port; i++) {
-    s->st30_dst_port[i] = (ops->udp_port[i]) ? (ops->udp_port[i]) : (10100 + idx * 2);
+    s->st30_dst_port[i] =
+        (ops->udp_port[i]) ? (ops->udp_port[i]) : (ST30_TX_DEFAULT_UDP_PORT + idx * 2);
     if (mt_user_random_src_port(impl))
       s->st30_src_port[i] = mt_random_port(s->st30_dst_port[i]);
     else
@@ -2295,7 +2296,8 @@ static int tx_audio_session_update_dst(struct mtl_main_impl* impl,
   for (int i = 0; i < num_port; i++) {
     memcpy(ops->dip_addr[i], dst->dip_addr[i], MTL_IP_ADDR_LEN);
     ops->udp_port[i] = dst->udp_port[i];
-    s->st30_dst_port[i] = (ops->udp_port[i]) ? (ops->udp_port[i]) : (20000 + idx * 2);
+    s->st30_dst_port[i] =
+        (ops->udp_port[i]) ? (ops->udp_port[i]) : (ST30_RX_DEFAULT_UDP_PORT + idx * 2);
     s->st30_src_port[i] =
         (ops->udp_src_port[i]) ? (ops->udp_src_port[i]) : s->st30_dst_port[i];
 

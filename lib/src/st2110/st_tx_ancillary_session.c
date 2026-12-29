@@ -1795,7 +1795,8 @@ static int tx_ancillary_session_attach(struct mtl_main_impl* impl,
   if (ops->flags & ST40_TX_FLAG_DEDICATE_QUEUE) s->shared_queue = false;
 
   for (int i = 0; i < num_port; i++) {
-    s->st40_dst_port[i] = (ops->udp_port[i]) ? (ops->udp_port[i]) : (10200 + idx * 2);
+    s->st40_dst_port[i] =
+        (ops->udp_port[i]) ? (ops->udp_port[i]) : (ST40_TX_DEFAULT_UDP_PORT + idx * 2);
     if (mt_user_random_src_port(impl))
       s->st40_src_port[i] = mt_random_port(s->st40_dst_port[i]);
     else
@@ -1972,7 +1973,8 @@ static int tx_ancillary_session_update_dst(struct mtl_main_impl* impl,
   for (int i = 0; i < num_port; i++) {
     memcpy(ops->dip_addr[i], dest->dip_addr[i], MTL_IP_ADDR_LEN);
     ops->udp_port[i] = dest->udp_port[i];
-    s->st40_dst_port[i] = (ops->udp_port[i]) ? (ops->udp_port[i]) : (30000 + idx * 2);
+    s->st40_dst_port[i] =
+        (ops->udp_port[i]) ? (ops->udp_port[i]) : (ST40_RX_DEFAULT_UDP_PORT + idx * 2);
     s->st40_src_port[i] =
         (ops->udp_src_port[i]) ? (ops->udp_src_port[i]) : s->st40_dst_port[i];
 
