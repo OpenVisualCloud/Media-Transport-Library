@@ -18,7 +18,17 @@
  */
 #undef MTL_HAS_USDT
 #include "common/ut_common.h"
+#include "datapath/mt_queue.h"
+
+/* ut40_attach_no_queue(): the port has no RX queue left */
+static bool ut40_no_rxq;
+static struct mt_rxq_entry* ut40_rxq_get(struct mtl_main_impl* impl, enum mtl_port port,
+                                         struct mt_rxq_flow* flow) {
+  return ut40_no_rxq ? NULL : mt_rxq_get(impl, port, flow);
+}
+#define mt_rxq_get ut40_rxq_get
 #include "st2110/st_rx_ancillary_session.c"
+#undef mt_rxq_get
 
 _Static_assert(
     __builtin_types_compatible_p(typeof(((struct st_rx_anc_frame_slot*)0)->state),
@@ -815,4 +825,19 @@ int ut40_ops_check_source(const struct st_rx_source_info* src) {
   ops.num_port = 2;
   memcpy(ops.ip_addr, src->ip_addr, sizeof(ops.ip_addr));
   return rx_ancillary_ops_check(&ops);
+}
+
+int ut40_attach_no_queue(ut_test_ctx* ctx) {
+  struct st40_rx_ops ops;
+
+  ut40_rx_ops_with_rtp_callback(&ops);
+  snprintf(ops.port[MTL_SESSION_PORT_P], MTL_PORT_MAX_LEN, "ut40");
+  snprintf(ctx->impl.user_para.port[MTL_PORT_P], MTL_PORT_MAX_LEN, "ut40");
+  ctx->impl.user_para.num_ports = 1;
+  ctx->session.packet_ring =
+      NULL; /* the shared one, which the failed attach would free */
+  ut40_no_rxq = true;
+  int ret = rx_ancillary_session_attach(&ctx->impl, &ctx->mgr, &ctx->session, &ops);
+  ut40_no_rxq = false;
+  return ret;
 }

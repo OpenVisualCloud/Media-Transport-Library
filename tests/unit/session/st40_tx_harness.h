@@ -46,6 +46,7 @@ int ut_txa_prepare_rtp_tasklet(ut_txa_ctx* ctx);
 /* After prepare_rtp_tasklet(): a second leg with r_mbufs mbufs and a ring of one pkt. */
 int ut_txa_add_rtp_r_leg(ut_txa_ctx* ctx, unsigned int r_mbufs);
 void ut_txa_remove_r_leg(ut_txa_ctx* ctx);
+int ut_txa_err_rtp_inflight_r(void);
 /* Queue an app RTP packet as st40_tx_put_mbuf() does without chain. */
 int ut_txa_put_app_rtp(ut_txa_ctx* ctx, const uint8_t* rtp, uint16_t len);
 /* After prepare_frame_tasklet(): chained, two ports, R header alloc fails. */
@@ -72,6 +73,8 @@ uint64_t ut_txa_stat_epoch_onward(const ut_txa_ctx* ctx);
 uint64_t ut_txa_stat_epoch_drop(const ut_txa_ctx* ctx);
 uint64_t ut_txa_stat_error_user_timestamp(const ut_txa_ctx* ctx);
 uint64_t ut_txa_stat_epoch_mismatch(const ut_txa_ctx* ctx);
+/* tx_ancillary_session_stat(), the periodic log */
+void ut_txa_log_stat(ut_txa_ctx* ctx);
 uint64_t ut_txa_stat_exceed_frame_time(const ut_txa_ctx* ctx);
 int ut_txa_notify_late_calls(const ut_txa_ctx* ctx);
 uint64_t ut_txa_notify_late_last_delta(const ut_txa_ctx* ctx);

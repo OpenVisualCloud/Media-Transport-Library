@@ -11,6 +11,7 @@
 
 #include "common/ut_tx_ring.h"
 #include "session/st30_tx_harness.h"
+#include "session/stderr_capture.h"
 
 namespace {
 
@@ -82,6 +83,29 @@ TEST_F(St30TxTaskletTest, AnRlPktCountsOnce) {
     EXPECT_EQ(ut_txa30_stat_bytes(ctx_, leg), ut_txa30_stat_build(ctx_, leg) * kPktBytes);
   }
   EXPECT_EQ(ut_txa30_pipe_teardown(ctx_), 0);
+}
+
+TEST_F(St30TxTaskletTest, AFullRtpLevelRingShowsTheRtpCode) {
+  ASSERT_EQ(ut_txa30_rtp_setup(ctx_, 1), 0);
+  ut_txa30_set_trans_ring_thresh(ctx_, 1);
+  ASSERT_EQ(ut_txa30_rtp_put_and_visit(ctx_), 0);
+  ASSERT_EQ(ut_txa30_rtp_put_and_visit(ctx_), 0);
+
+  EXPECT_EQ(ut_txa30_stat_build_ret_code(ctx_), ut_txa30_err_rtp_ring_full());
+  ut_txa30_rtp_teardown(ctx_);
+}
+
+TEST_F(St30TxTaskletTest, ASessionWithoutANameIsATxOne) {
+  ASSERT_EQ(ut_txa30_attach_ports(ctx_, false), 0);
+
+  EXPECT_STREQ(ut_txa30_ops_name(ctx_), "TX_AUDIO_M0S0");
+}
+
+TEST_F(St30TxTaskletTest, ABadFrameSizeIsLoggedAsTheFrameSize) {
+  std::string log = ut_session::capture_stderr(
+      [this] { EXPECT_EQ(ut_txa30_attach_frame_size(ctx_, 300), -EIO); });
+
+  EXPECT_NE(log.find("framebuff_size 300 not multiple pkt_len 288"), std::string::npos);
 }
 
 /* the R pool holds one mbuf, so the second pkt goes out on no port */

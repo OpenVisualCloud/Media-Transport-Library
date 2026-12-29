@@ -11,7 +11,11 @@
 
 #include <gtest/gtest.h>
 
+#include <cerrno>
+#include <string>
+
 #include "session/st40/st40_rx_test_base.h"
+#include "session/stderr_capture.h"
 
 class St40RxHeaderValidationTest : public St40RxBaseTest {};
 
@@ -95,4 +99,14 @@ TEST_F(St40RxHeaderValidationTest, ZeroPTDisablesCheck) {
 /* An mbuf the app gives back while another thread frees the session. */
 TEST_F(St40RxHeaderValidationTest, PutMbufOnADyingHandleFreesTheMbuf) {
   EXPECT_EQ(ut40_put_mbuf_dying_leak(), 0u);
+}
+
+TEST_F(St40RxHeaderValidationTest, AnAttachWithoutAQueueNamesTheAncillaryFunction) {
+  ut_test_ctx* ctx = ut40_ctx_create(1);
+  ASSERT_NE(ctx, nullptr);
+  std::string log =
+      ut_session::capture_stderr([&] { EXPECT_EQ(ut40_attach_no_queue(ctx), -EIO); });
+
+  EXPECT_NE(log.find("rx_ancillary_session_init_hw fail"), std::string::npos);
+  ut40_ctx_destroy(ctx);
 }
