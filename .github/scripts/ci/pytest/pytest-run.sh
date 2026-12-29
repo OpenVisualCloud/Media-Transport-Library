@@ -18,10 +18,6 @@ custom)
 	;;
 performance)
 	filter=${PYTEST_FILTER:-1080p and 59fps}
-	if [[ -n ${COMPARE_BUILDS:-} ]]; then
-		# A fixed load on one core, so that no other core hides a slower build.
-		filter="(${filter}) and single_core and not redundant"
-	fi
 	args=(./tests/dual/performance -k "$filter")
 	[[ -z ${COMPARE_BUILDS:-} ]] ||
 		args+=("--compare_builds=$COMPARE_BUILDS" "--compare_names=${COMPARE_NAMES:?}")

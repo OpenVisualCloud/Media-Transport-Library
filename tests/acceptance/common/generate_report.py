@@ -174,7 +174,9 @@ _NOTE = (
     "A case carries its goal when a run with the sessions of the goal passes on its cores. "
     "MTL can fail one run; the second failure is red. <b>Not decided</b>: the network, the "
     "sender or a host decided the runs, so they do not show a fault of MTL. "
-    "<b>Carried N too</b>: one run above the goal passed, a hint to raise the goal. "
+    "<b>Most sessions</b>: what MTL carried when sessions were added to a running stream, "
+    "with the rate of each port and what stopped it. <b>Line rate</b>: the ports were full, so "
+    "MTL can carry more. It fails nothing. "
     "<b>Loop</b>: what the busiest scheduler needed for one pass, in ns, next to the value "
     "of the goal; it fails nothing. <b>Rate</b>: the mean on one port of the measured host. "
     "<b>ST 2110-21</b>: the streams that EBU LIST judged narrow, of those captured in a run "
@@ -182,9 +184,15 @@ _NOTE = (
 )
 
 
-def _carried_too(case: dict) -> int:
-    """The most sessions that *case* carried above its goal, or 0."""
-    return max((r["sessions"] for r in case["above_goal"] if r["passed"]), default=0)
+def _most(case: dict) -> str:
+    """The most sessions that *case* carried in flight, and what stopped it."""
+    if not (achieved := case.get("achieved")):
+        return "—"
+    gbps = " + ".join(f"{rate / 1000:.1f}" for rate in achieved["ports_mbps"])
+    return (
+        f"<b>{_load(achieved['sessions'], achieved['cores'])}</b><br>"
+        f"{gbps} Gb/s<br><small>limit: {_esc(achieved['limit'])}</small>"
+    )
 
 
 def _row(case: dict) -> str:
@@ -198,8 +206,6 @@ def _row(case: dict) -> str:
         change = f" / {goal[2]} ({100 * (loop - goal[2]) / goal[2]:+.0f} %)"
     if goal:
         load, result, tries = _load(*goal[:2]), case["result"], str(len(runs))
-        if more := _carried_too(case):
-            result += f"<br>carried {more} too"
     else:
         load, tries = "none", str(len(runs))
         result = "<br>".join(
@@ -213,6 +219,7 @@ def _row(case: dict) -> str:
         f'<tr class="{"p" if ok else "f"}">'
         f'<td><a href="#{anchor}">{_esc(case["case"])}</a></td>'
         f'<td class="n">{load}</td><td class="ms">{result}</td>'
+        f'<td class="n">{_most(case)}</td>'
         f'<td class="n">{tries}</td><td class="n">{last.get("cores_used", "—")}</td>'
         f'<td class="n">{loop or "—"}{change}</td>'
         f'<td class="n">{_tput(last.get("mbps", 0))}</td>'
@@ -289,7 +296,7 @@ def _generate_html(cases: list[dict], per_host: dict, run_rows: list) -> str:
         )
     p.append(
         '<table class="mx"><thead><tr><th>Case</th><th>Goal</th><th>Result</th>'
-        "<th>Runs</th><th>Cores</th><th>Loop / goal</th><th>Rate</th>"
+        "<th>Most sessions</th><th>Runs</th><th>Cores</th><th>Loop / goal</th><th>Rate</th>"
         "<th>ST 2110-21</th></tr></thead><tbody>"
     )
     p += map(_row, cases)
@@ -492,10 +499,12 @@ def main():
     for case in cases:
         if line := _annotation(case):
             print(line)
-        if more := _carried_too(case):
+        achieved = case.get("achieved")
+        if achieved and achieved["sessions"] > case["goal"][0]:
             print(
-                f"::notice title=Above the goal::{case['case']}: carried {more} too, "
-                f"the goal is {case['goal'][0]}: consider to raise it"
+                f"::notice title=Above the goal::{case['case']}: carried "
+                f"{_load(achieved['sessions'], achieved['cores'])} in flight, limit: "
+                f"{achieved['limit']}"
             )
     print(f"Report: {args.output}  ({len(cases)} cases)")
 

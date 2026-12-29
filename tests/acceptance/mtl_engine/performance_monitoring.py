@@ -205,6 +205,11 @@ def _monitor_fps_generic(
     return len(ok_sessions) == num_sessions, len(ok_sessions), details
 
 
+def dump_fps(log_lines, direction):
+    """The rate of each session in each stat dump → {dump: {session_id: fps}}."""
+    return _fps_dumps(log_lines, _TX_FPS_RE if direction == "tx" else _RX_FPS_RE)
+
+
 def sent_at_rate(details):
     """The sender sessions that ramped up to the bar → {sid: mean fps}.
 
@@ -378,6 +383,19 @@ def monitor_dev_rate(log_lines, window):
         tx_hist.append(float(m.group(1)))
         rx_hist.append(float(m.group(2)))
     return {"tx_rate_history": tx_hist, "rx_rate_history": rx_hist}
+
+
+def port_rates(log_lines, window, direction):
+    """The mean TX or RX rate of each port in the dumps of *window*, in Mb/s."""
+    ports = {}
+    for m in _collect_in_window(
+        log_lines,
+        r"DEV\((\d+)\):\s+Avr rate,\s+tx:\s+([\d.]+)\s+Mb/s,\s+rx:\s+([\d.]+)\s+Mb/s",
+        window,
+    ):
+        rate = float(m.group(2 if direction == "tx" else 3))
+        ports.setdefault(int(m.group(1)), []).append(rate)
+    return [statistics.mean(rates) for _, rates in sorted(ports.items())]
 
 
 # ── VRX ─────────────────────────────────────────────────────────────────
