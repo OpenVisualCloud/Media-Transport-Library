@@ -2297,7 +2297,7 @@ static int tx_audio_session_update_dst(struct mtl_main_impl* impl,
     memcpy(ops->dip_addr[i], dst->dip_addr[i], MTL_IP_ADDR_LEN);
     ops->udp_port[i] = dst->udp_port[i];
     s->st30_dst_port[i] =
-        (ops->udp_port[i]) ? (ops->udp_port[i]) : (ST30_RX_DEFAULT_UDP_PORT + idx * 2);
+        (ops->udp_port[i]) ? (ops->udp_port[i]) : (ST30_TX_DEFAULT_UDP_PORT + idx * 2);
     s->st30_src_port[i] =
         (ops->udp_src_port[i]) ? (ops->udp_src_port[i]) : s->st30_dst_port[i];
 

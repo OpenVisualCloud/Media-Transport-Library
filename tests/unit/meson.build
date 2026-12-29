@@ -130,6 +130,7 @@ unit_sources = [
   'session/st30_tx/tx_link_down_test.cpp',
   'session/st30_tx/link_down_pipe_test.cpp',
   'session/st30_tx/hang_recovery_test.cpp',
+  'session/st30_tx/tasklet_test.cpp',
   'session/st20_harness.c',
   'session/st20/slot_test.cpp',
   'session/st20/redundancy_test.cpp',
