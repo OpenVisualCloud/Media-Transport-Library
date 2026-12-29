@@ -16,6 +16,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "common/ut_tx_ring.h"
 #include "st20_api.h"
 #include "st_api.h"
 
@@ -934,6 +935,14 @@ void ut_txv_pipe_set_flag_delay(ut_txv_ctx* ctx, uint64_t ns);
 void ut_txv_pipe_mark(ut_txv_ctx* ctx);
 uint64_t ut_txv_pipe_accepted(const ut_txv_ctx* ctx, int leg);
 int64_t ut_txv_pipe_max_late_ns(const ut_txv_ctx* ctx, int leg);
+/* the leg's ring takes ns for each descriptor posted from now on */
+void ut_txv_pipe_set_wire_ns(ut_txv_ctx* ctx, int leg, uint64_t ns);
+/* From now, before the first frame, the run asks tv_drained() after each visit of the
+ * builder and of the transmitter, and goes on past refused bursts. */
+void ut_txv_pipe_watch_drained(ut_txv_ctx* ctx);
+struct ut_tx_drain_watch ut_txv_pipe_drain_watch(const ut_txv_ctx* ctx);
+/* the ptp clock of port reads offset_ns more than the mock ptp time */
+void ut_txv_set_ptp_offset(ut_txv_ctx* ctx, int port, int64_t offset_ns);
 /* tv_frames_free(), as a session free does with its rings still there: true when it
  * freed the frames array */
 bool ut_txv_pipe_free_frames(ut_txv_ctx* ctx);

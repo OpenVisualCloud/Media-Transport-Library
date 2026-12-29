@@ -669,6 +669,7 @@ static void ut_trs_free_bulk_mock(struct rte_mbuf** mbufs, unsigned int count) {
 #undef st_video_trs_select_pacing_burst
 #undef st_video_transmitter_init
 #undef st_video_transmitter_uinit
+#include "st2110/st_tx_video_priv.h" /* behind the seams: it has inline readers of the clock */
 
 int ut_trs_init(void) {
   return ut_eal_init();
@@ -1849,6 +1850,8 @@ static const char* ut_trs_fuzz_check(struct ut_trs_ctx* ctx) {
   if (held < ctx->stream_pool->size) return "a stream mbuf leaked";
   if (held > ctx->stream_pool->size)
     return "a stream mbuf was freed twice or is held twice";
+  if (rte_mempool_avail_count(ctx->stream_pool) < ctx->stream_pool->size && tv_drained(s))
+    return "a free of the session would not wait for a pkt the transmitter holds";
   struct rte_mbuf* pads[] = {s->pad[p][ST20_PKT_TYPE_NORMAL], s->pre_arm_pad[p]};
   if (s->trs_pad_inflight_num[p] && s->trs_pad_inflight[p] != pads[0] &&
       s->trs_pad_inflight[p] != pads[1])
@@ -1883,6 +1886,9 @@ int ut_trs_fuzz(ut_trs_ctx* ctx, int way, uint64_t seed, uint32_t steps,
   *what = NULL;
   s->pacing_way[p] = (enum st21_tx_pacing_way)way;
   if (ut_trs_select_pacing_burst(s, p) < 0) return -EIO;
+  s->ops.num_port = 1;
+  s->st20_frame_stat = ST21_TX_STAT_WAIT_FRAME; /* tv_drained(): no pkt to build */
+  ctx->impl.inf[MTL_PORT_P].ptp_get_time_fn = ut_trs_ptp_time_fn;
   ctx->stream_idx = 0;
   ctx->fuzz_accept = -1;
   ctx->fuzz_last_seq = 0;
@@ -1923,7 +1929,9 @@ int ut_trs_fuzz(ut_trs_ctx* ctx, int way, uint64_t seed, uint32_t steps,
       ctx->last_tsc += r % (uint64_t)(3 * s->bulk * trs + 1);
     } else {
       if (down_steps) ut_trs_set_link_down(ctx, (down_steps = 0));
-      ctx->fuzz_accept = -1;
+      /* first the NIC still refuses some, as the last pkts then wait on their own */
+      ctx->fuzz_accept =
+          step > steps + 1000 || r % 4 ? -1 : (int)(r / 4 % (ST_SESSION_MAX_BULK + 3));
       ctx->last_tsc += (uint64_t)(s->bulk * trs) + 1;
       if (step == steps + 1) frame_tsc = ctx->last_tsc; /* the rest is due */
     }

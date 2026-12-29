@@ -467,12 +467,8 @@ static void tx_st40p_framebuffs_flush(struct st40p_tx_ctx* ctx) {
 
     while (retry < 100) {
       if (framebuff->stat == ST40P_TX_FRAME_FREE) break;
-      if (framebuff->stat == ST40P_TX_FRAME_IN_TRANSMITTING) {
-        /* make sure transport to finish the transmit */
-        /* WA to use sleep here, todo: add a transport API to query the stat */
-        mt_sleep_ms(50);
-        break;
-      }
+      /* st40_tx_free() sends it */
+      if (framebuff->stat == ST40P_TX_FRAME_IN_TRANSMITTING) break;
       dbg("%s(%d), frame %u are still in %s, retry %d\n", __func__, ctx->idx, i,
           tx_st40p_stat_name(framebuff->stat), retry);
 
@@ -596,7 +592,7 @@ int st40p_tx_put_frame_abort(st40p_tx_handle handle, struct st40_frame_info* fra
   uint16_t producer_idx = framebuff->idx;
   int ret;
 
-  MT_HANDLE_GUARD(ctx, MT_ST40_HANDLE_PIPELINE_TX, -EIO);
+  MT_HANDLE_GUARD_CLOSING(ctx, MT_ST40_HANDLE_PIPELINE_TX, -EIO);
 
   if (ST40P_TX_FRAME_IN_USER !=
       atomic_load_explicit(&framebuff->stat, memory_order_acquire)) {
@@ -620,6 +616,14 @@ out:
 int st40p_tx_free(st40p_tx_handle handle) {
   struct st40p_tx_ctx* ctx = handle;
   struct mtl_main_impl* impl = ctx->impl;
+  struct st_tx_ancillary_session_handle_impl* transport = ctx->transport;
+
+  /* the transport would refuse and stay attached to the ctx freed below */
+  if (ctx->type == MT_ST40_HANDLE_PIPELINE_TX && transport &&
+      mt_sch_on_own_thread(transport->sch)) {
+    warn("%s(%d), not from a callback of its scheduler\n", __func__, ctx->idx);
+    return -EBUSY;
+  }
 
   int _gd = mt_handle_begin_destroy(&ctx->lc_destroying, &ctx->type,
                                     MT_ST40_HANDLE_PIPELINE_TX);
@@ -644,6 +648,7 @@ int st40p_tx_free(st40p_tx_handle handle) {
     st40_tx_free(ctx->transport);
     ctx->transport = NULL;
   }
+  mt_handle_end(&ctx->lc_destroying, &ctx->lc_refcnt);
   tx_st40p_uinit_fbs(ctx);
 
   mt_pthread_mutex_destroy(&ctx->block_wake_mutex);
@@ -790,7 +795,7 @@ size_t st40p_tx_max_udw_buff_size(st40p_tx_handle handle) {
   struct st40p_tx_ctx* ctx = handle;
   size_t ret;
 
-  MT_HANDLE_GUARD(ctx, MT_ST40_HANDLE_PIPELINE_TX, 0);
+  MT_HANDLE_GUARD_CLOSING(ctx, MT_ST40_HANDLE_PIPELINE_TX, 0);
 
   ret = ctx->ops.max_udw_buff_size;
   MT_HANDLE_RELEASE(ctx);
@@ -802,7 +807,7 @@ void* st40p_tx_get_udw_buff_addr(st40p_tx_handle handle, uint16_t idx) {
   int cidx = ctx->idx;
   void* ret_addr = NULL;
 
-  MT_HANDLE_GUARD(ctx, MT_ST40_HANDLE_PIPELINE_TX, NULL);
+  MT_HANDLE_GUARD_CLOSING(ctx, MT_ST40_HANDLE_PIPELINE_TX, NULL);
 
   if (idx >= ctx->framebuff_cnt) {
     err("%s, invalid idx %d, should be in range [0, %u]\n", __func__, cidx,
@@ -821,7 +826,7 @@ void* st40p_tx_get_fb_addr(st40p_tx_handle handle, uint16_t idx) {
   int cidx = ctx->idx;
   void* ret_addr = NULL;
 
-  MT_HANDLE_GUARD(ctx, MT_ST40_HANDLE_PIPELINE_TX, NULL);
+  MT_HANDLE_GUARD_CLOSING(ctx, MT_ST40_HANDLE_PIPELINE_TX, NULL);
 
   if (idx >= ctx->framebuff_cnt) {
     err("%s, invalid idx %d, should be in range [0, %u]\n", __func__, cidx,

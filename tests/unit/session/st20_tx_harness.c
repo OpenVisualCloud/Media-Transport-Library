@@ -179,6 +179,10 @@ struct ut_txv_ctx {
   bool pipe_flag_down[MTL_SESSION_PORT_MAX];
   uint64_t pipe_accepted[MTL_SESSION_PORT_MAX];
   int64_t pipe_max_late_ns[MTL_SESSION_PORT_MAX];
+  uint64_t pipe_last_ptp[MTL_SESSION_PORT_MAX]; /* of the last pkt the ring took */
+  bool pipe_drain_on;                           /* ut_txv_pipe_watch_drained() */
+  struct ut_tx_drain_watch pipe_drain;
+  int64_t mock_ptp_offset_ns[MTL_PORT_MAX];
   uint16_t pipe_stale_at_up[MTL_SESSION_PORT_MAX];
   int pipe_done_while_held;
   int pipe_done_while_unsent;
@@ -232,9 +236,8 @@ struct ut_txv_ctx {
 /* ── mocked time sources ──────────────────────────────────────────────── */
 
 static uint64_t ut_txv_ptp_time_fn(struct mtl_main_impl* impl, enum mtl_port port) {
-  (void)port;
   struct ut_txv_ctx* ctx = (struct ut_txv_ctx*)impl; /* impl is ctx's first member */
-  return ctx->mock_ptp_ns;
+  return ctx->mock_ptp_ns + ctx->mock_ptp_offset_ns[port];
 }
 
 static uint64_t ut_txv_tsc_time_fn(struct mtl_main_impl* impl) {
@@ -849,6 +852,7 @@ static uint16_t ut_txv_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf** t
     if (tx < nb_pkts && !ctx->pipe_first_burst_fail)
       ctx->pipe_first_burst_fail = ctx->pipe_step;
     for (uint16_t i = 0; i < tx; i++) {
+      ctx->pipe_last_ptp[leg] = st_tx_mbuf_get_ptp(tx_pkts[i]);
       if (st_tx_mbuf_get_idx(tx_pkts[i]) == 0) {
         struct st_rfc4175_video_hdr* hdr =
             rte_pktmbuf_mtod(tx_pkts[i], struct st_rfc4175_video_hdr*);
@@ -4744,6 +4748,40 @@ static void ut_txv_pipe_frame_start(struct ut_txv_ctx* ctx) {
   if (pacing->tsc_time_frame_start <= ctx->mock_tsc_ns) ctx->pipe_late_starts++;
 }
 
+/* what a free would find now; it holds the session's lock, so between two visits */
+static void ut_txv_pipe_check_drained(struct ut_txv_ctx* ctx) {
+  struct st_tx_video_session_impl* s = &ctx->session;
+  uint64_t want = ctx->pipe_frames_asked * s->st20_total_pkts;
+
+  if (!ctx->pipe_drain_on) return;
+  bool drained = tv_drained(s);
+  s->ops.get_next_frame = ut_txv_get_next_frame; /* the session goes on */
+  if (!drained) return;
+  ctx->pipe_drain.drained++;
+  for (int i = 0; i < s->ops.num_port; i++) {
+    if (ctx->pipe_accepted[i] < want) ctx->pipe_drain.pkts_left++;
+    if (ctx->pipe_case.tsn &&
+        ut_txv_ptp_time_fn(&ctx->impl, s->port_maps[i]) < ctx->pipe_last_ptp[i])
+      ctx->pipe_drain.before_launch++;
+  }
+}
+
+void ut_txv_pipe_set_wire_ns(ut_txv_ctx* ctx, int leg, uint64_t ns) {
+  ut_txr_set_drain_ns(ctx->pipe_ring[leg], ns);
+}
+
+void ut_txv_pipe_watch_drained(ut_txv_ctx* ctx) {
+  ctx->pipe_drain_on = ctx->pipe_link_mode = true;
+}
+
+struct ut_tx_drain_watch ut_txv_pipe_drain_watch(const ut_txv_ctx* ctx) {
+  return ctx->pipe_drain;
+}
+
+void ut_txv_set_ptp_offset(ut_txv_ctx* ctx, int port, int64_t offset_ns) {
+  ctx->mock_ptp_offset_ns[port] = offset_ns;
+}
+
 void ut_txv_pipe_run(ut_txv_ctx* ctx, uint64_t duration_ns, uint64_t step_ns) {
   struct st_tx_video_session_impl* s = &ctx->session;
   uint64_t end = ctx->mock_tsc_ns + duration_ns;
@@ -4762,6 +4800,7 @@ void ut_txv_pipe_run(ut_txv_ctx* ctx, uint64_t duration_ns, uint64_t step_ns) {
     ut_txv_tasklet_handler(&ctx->mgr);
     if (ctx->pipe_frames_asked != asked) ut_txv_pipe_frame_start(ctx);
     ut_txv_pipe_note(ctx);
+    ut_txv_pipe_check_drained(ctx);
     if (s->stat_build_ret_code == -STI_FRAME_APP_ERR_TX_FRAME) {
       ctx->pipe_first_frame_busy = ctx->pipe_step;
       break; /* the builder errs on each later try */
@@ -4774,6 +4813,7 @@ void ut_txv_pipe_run(ut_txv_ctx* ctx, uint64_t duration_ns, uint64_t step_ns) {
         continue;
       }
       s->pacing_burst[i](&ctx->impl, s, (enum mtl_session_port)i);
+      ut_txv_pipe_check_drained(ctx);
     }
     ut_txv_advance(ctx, step_ns);
   }

@@ -241,6 +241,23 @@ int ut_sch_lcore_entry_mempolicy(int* mode, int* exit_mode) {
   return ret;
 }
 
+static int ut_sch_record_calls_back(void* priv) {
+  *(int*)priv = RTE_PER_LCORE(mt_callback_depth);
+  return 0;
+}
+
+int ut_sch_calls_back(int* in_tasklet, int* after) {
+  struct ut_sch_mempolicy_ctx* ctx = ut_sch_mempolicy_ctx_create(in_tasklet);
+  if (!ctx) return -ENOMEM;
+
+  ctx->tasklet.ops.start = ut_sch_record_calls_back;
+  rte_atomic32_set(&ctx->sch.request_stop, 1);
+  sch_tasklet_lcore(&ctx->sch);
+  ut_sch_record_calls_back(after);
+  ut_sch_mempolicy_ctx_destroy(ctx);
+  return 0;
+}
+
 struct ut_sch_loop_avg {
   struct mtl_sch_impl* sch;
   uint64_t loop_ns;

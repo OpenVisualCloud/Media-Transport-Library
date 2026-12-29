@@ -54,6 +54,14 @@ class MtSchMempolicyTest : public testing::Test {
   int local_mode_ = MPOL_DEFAULT;
 };
 
+TEST(MtSchCallsBackTest, OnlyWhileTheSchedulerRuns) {
+  int in_tasklet = -1, after = -1;
+  ASSERT_EQ(ut_sch_init(), 0);
+  std::thread([&] { EXPECT_EQ(ut_sch_calls_back(&in_tasklet, &after), 0); }).join();
+  EXPECT_EQ(in_tasklet, 1);
+  EXPECT_EQ(after, 0);
+}
+
 TEST_F(MtSchMempolicyTest, TaskletThreadSchedulerRunsWithLocalPolicy) {
   RunOnDefaultPolicyThread([&] {
     int mode = -1;
