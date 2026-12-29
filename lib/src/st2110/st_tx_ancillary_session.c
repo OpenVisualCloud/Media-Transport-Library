@@ -2113,6 +2113,15 @@ static struct st_tx_ancillary_session_impl* tx_ancillary_sessions_mgr_attach(
   return NULL;
 }
 
+/* under the session's lock */
+static void tx_ancillary_sessions_mgr_free_session(
+    struct st_tx_ancillary_sessions_mgr* mgr, struct st_tx_ancillary_session_impl* s,
+    int idx) {
+  tx_ancillary_session_detach(mgr, s);
+  mgr->sessions[idx] = NULL;
+  mt_rte_free(s);
+}
+
 static int tx_ancillary_sessions_mgr_detach(struct st_tx_ancillary_sessions_mgr* mgr,
                                             struct st_tx_ancillary_session_impl* s) {
   int midx = mgr->idx;
@@ -2124,9 +2133,7 @@ static int tx_ancillary_sessions_mgr_detach(struct st_tx_ancillary_sessions_mgr*
     return -EIO;
   }
 
-  tx_ancillary_session_detach(mgr, s);
-  mgr->sessions[idx] = NULL;
-  mt_rte_free(s);
+  tx_ancillary_sessions_mgr_free_session(mgr, s, idx);
 
   tx_ancillary_session_put(mgr, idx);
 
@@ -2161,7 +2168,7 @@ static int tx_ancillary_sessions_mgr_uinit(struct st_tx_ancillary_sessions_mgr* 
     if (!s) continue;
 
     warn("%s(%d), session %d still attached\n", __func__, m_idx, i);
-    tx_ancillary_sessions_mgr_detach(mgr, s);
+    tx_ancillary_sessions_mgr_free_session(mgr, s, i);
     tx_ancillary_session_put(mgr, i);
   }
 

@@ -199,7 +199,7 @@ static int tv_mgr_uinit(struct st_tx_video_sessions_mgr* mgr) {
     if (!s) continue;
 
     warn("%s(%d), session %d still attached\n", __func__, m_idx, i);
-    tv_mgr_detach(mgr, s);
+    tv_mgr_free_session(mgr, s);
     tx_video_session_put(mgr, i);
   }
 
