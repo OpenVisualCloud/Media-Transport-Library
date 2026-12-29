@@ -111,6 +111,29 @@ INSTANTIATE_TEST_SUITE_P(Cases, St20RxDetectEndTest, ::testing::ValuesIn(kDetect
                            return std::string(info.param.name);
                          });
 
+/* create refuses a uframe_size without a uframe_pg_callback, and so does detection: the
+ * pkt after it would call through the NULL callback. */
+TEST(St20RxDetectReplyTest, AUframeSizeWithoutItsCallbackFailsDetection) {
+  ASSERT_EQ(ut20_init(), 0);
+  ut20_test_ctx* ctx = ut20_ctx_create(1);
+  ASSERT_NE(ctx, nullptr);
+  ASSERT_EQ(ut20_ctx_attach_st20(ctx, true, 1920, 1080, ST_FPS_P59_94), 0);
+  ut20_ctx_set_notify_detected(ctx, 0, 0, 4096);
+  std::vector<ut20_pkt> pkts = DetectThenOnePacket();
+
+  ut20_feed_burst(ctx, pkts.data(), (int)pkts.size() - 1, 128);
+  EXPECT_STREQ(ut20_handle_burst(ctx), "detect_err");
+  EXPECT_EQ(ut20_uframe_size(ctx), 0u);
+
+  if (!HasFailure()) {
+    ut20_feed_burst(ctx, &pkts.back(), 1, 1);
+    struct st20_rx_user_stats us;
+    ut20_user_stats(ctx, &us);
+    EXPECT_EQ(us.common.stat_pkts_received, 7u) << "the pkt after detection drops";
+  }
+  ut20_ctx_destroy(ctx);
+}
+
 constexpr int kH = 4;          /* packets (lines) of a frame */
 constexpr int kLine = 40;      /* bytes of one line */
 constexpr uint16_t kBurst = 4; /* the visit's rx burst: one frame */

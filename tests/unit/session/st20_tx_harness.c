@@ -61,7 +61,7 @@ struct ut_txv_ctx {
   bool lock_probe_locked;
   int lock_probe_slot;
   int notify_frame_done_calls;
-  uint16_t app_frame_idx;     /* the frame ut_txv_get_next_frame() hands over */
+  uint16_t app_frame_idx;     /* the frame both get_next_frame() mocks hand over */
   size_t app_user_meta_size;  /* > 0: the user meta ut_txv_get_next_frame() hands over */
   size_t app_codestream_size; /* > 0: the size ut_txv_st22_get_next_frame() reports */
   uint64_t app_next_frame_ns; /* the mock clock time a get_next_frame() call takes */
@@ -359,7 +359,7 @@ static int ut_txv_st22_get_next_frame(void* priv, uint16_t* next_frame_idx,
   ctx->get_next_frame_calls++;
   ctx->mock_tsc_ns += ctx->app_next_frame_ns;
   if (ctx->app_busy) return -EBUSY;
-  *next_frame_idx = 0;
+  *next_frame_idx = ctx->app_frame_idx;
   meta->tfmt = ctx->app_tfmt;
   meta->timestamp = ctx->app_timestamp;
   if (ctx->app_codestream_size) meta->codestream_size = ctx->app_codestream_size;
@@ -1803,35 +1803,41 @@ out:
 int ut_txv_run_frame_begin(ut_txv_ctx* ctx, bool st22, enum ut_txv_begin_app app,
                            int visits, struct ut_txv_begin_out* out) {
   struct st_tx_video_session_impl* s = &ctx->session;
-  struct st_frame_trans frame = {0};
+  struct st_frame_trans frames[2] = {0};
+  struct st_frame_trans* frame = &frames[0];
   uint8_t frame_data[UT_TXV_FRAME_SIZE] = {0};
   uint8_t user_meta[8];
   int ret = -1;
 
   memset(out, 0, sizeof(*out));
   if (st22) {
-    if (ut_txv_st22_frame_setup(ctx, &frame, ST10_TIMESTAMP_FMT_TAI, 0) < 0) goto out;
+    if (ut_txv_st22_frame_setup(ctx, frame, ST10_TIMESTAMP_FMT_TAI, 0) < 0) goto out;
     ctx->st22_info.notify_frame_done = ut_txv_st22_notify_frame_done;
     if (app == UT_TXV_BEGIN_BAD_META)
       ctx->app_codestream_size = s->st22_codestream_size + 1;
   } else {
     if (ut_txv_tx_path_init(ctx) < 0) goto out;
-    ut_txv_frame_setup(ctx, &frame, frame_data, 1);
-    frame.user_meta = user_meta;
-    frame.user_meta_buffer_size = sizeof(user_meta);
+    ut_txv_frame_setup(ctx, frame, frame_data, 1);
+    frame->user_meta = user_meta;
+    frame->user_meta_buffer_size = sizeof(user_meta);
     ctx->app_user_meta_size = app == UT_TXV_BEGIN_BAD_META ? sizeof(user_meta) + 1 : 4;
   }
+  /* a free frame past the session's frames, which a missing bound check would take */
+  frames[1] = frames[0];
+  frames[1].idx = 1;
   s->ops.interlaced = true;
   s->stat_user_busy_first = true; /* as tv_attach() sets it */
   ctx->app_busy = app == UT_TXV_BEGIN_BUSY;
-  if (app == UT_TXV_BEGIN_IN_USE) rte_atomic32_set(&frame.refcnt, 1);
+  if (app == UT_TXV_BEGIN_IN_USE) rte_atomic32_set(&frame->refcnt, 1);
+  if (app == UT_TXV_BEGIN_BAD_IDX) ctx->app_frame_idx = s->st20_frames_cnt;
   ctx->get_next_frame_calls = 0;
   ctx->notify_frame_done_calls = 0;
 
   for (int v = 0; v < visits; v++) out->visit_ret = ut_txv_tasklet_handler(&ctx->mgr);
   out->ret_code = s->stat_build_ret_code;
   out->sending = s->st20_frame_stat == ST21_TX_STAT_SENDING_PKTS;
-  out->refcnt = rte_atomic32_read(&frame.refcnt);
+  out->refcnt = rte_atomic32_read(&frame->refcnt);
+  out->past_refcnt = rte_atomic32_read(&frames[1].refcnt);
   out->next_calls = ctx->get_next_frame_calls;
   out->done_calls = ctx->notify_frame_done_calls;
   out->done_idx = ctx->notify_frame_done_idx;
@@ -1844,6 +1850,7 @@ int ut_txv_run_frame_begin(ut_txv_ctx* ctx, bool st22, enum ut_txv_begin_app app
 
 out:
   ctx->app_busy = false;
+  ctx->app_frame_idx = 0;
   ctx->app_user_meta_size = 0;
   ctx->app_codestream_size = 0;
   s->ops.interlaced = false;
