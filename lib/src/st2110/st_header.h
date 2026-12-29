@@ -1378,6 +1378,8 @@ struct st_rx_anc_frame_slot {
   int32_t port_last_seq[MTL_SESSION_PORT_MAX];  /* -1 = none seen yet */
   uint32_t port_seq_lost[MTL_SESSION_PORT_MAX]; /* per-port intra-frame gaps */
   bool port_seq_discont[MTL_SESSION_PORT_MAX];  /* per-port discont flag */
+  int32_t next_frame_seq; /* first seq of the frame after, -1 when not seen */
+  bool anc_refused;       /* an ANC packet was damaged or found no room */
 };
 
 struct st_rx_ancillary_session_impl {

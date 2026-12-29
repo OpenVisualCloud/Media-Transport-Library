@@ -547,7 +547,14 @@ struct st40_rx_frame_meta {
   /** Bytes written into the UDW buffer */
   size_t udw_buffer_fill;
 
-  /** Frame status (complete / corrupted) */
+  /**
+   * Frame status. CORRUPTED when something the sender put in the frame is missing: an RTP
+   * packet, or an ANC packet with a parity or checksum error, cut short, beyond
+   * ST40_MAX_META or beyond framebuff_size. Without a marker the last RTP packets count
+   * as missing only if the next frame does not start at the next RTP sequence number.
+   * A lost first RTP packet is not detected: the frame stays COMPLETE. Without a marker
+   * it counts for the frame before, which becomes CORRUPTED.
+   */
   enum st_frame_status status;
 };
 

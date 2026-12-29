@@ -865,3 +865,132 @@ TEST_F(St40RxBitmapSeqStatsTest, BackwardLateRecoveryFlipsBit) {
   EXPECT_EQ(ut40_captured_seq_lost(0), 1u);
   EXPECT_TRUE(ut40_captured_seq_discont(0));
 }
+
+/* ── frame status ──────────────────────────────────────────────────── */
+
+/* A frame is COMPLETE only when nothing the sender put in it is missing. */
+class St40RxFrameStatusTest : public St40RxBitmapSeqStatsTest {
+ protected:
+  void UsePorts(int num_port) {
+    ut40_teardown_frame_pool(ctx_);
+    ut40_ctx_destroy(ctx_);
+    ctx_ = ut40_ctx_create(num_port);
+    ASSERT_NE(ctx_, nullptr);
+    ut40_setup_frame_pool(ctx_, kSlots, kSlotSize);
+    ut40_captured_reset();
+  }
+  void Feed(uint16_t seq, uint32_t ts, int marker,
+            enum mtl_session_port port = MTL_SESSION_PORT_P) {
+    ut40_feed_pkt_anc0(ctx_, seq, ts, marker, port);
+  }
+  void FeedAnc(uint16_t seq, int marker, int corrupt_parity, bool corrupt_checksum) {
+    const uint8_t udw[4] = {0x11, 0x22, 0x33, 0x44};
+    ASSERT_EQ(ut40_feed_anc_pkt(ctx_, seq, 1000, marker, MTL_SESSION_PORT_P, 0x41, 0x05,
+                                udw, sizeof(udw), corrupt_parity, corrupt_checksum),
+              0);
+  }
+};
+
+TEST_F(St40RxFrameStatusTest, ParityErrorIsCorrupted) {
+  FeedAnc(0, 0, -1, false);
+  FeedAnc(1, 1, /*corrupt_parity=*/2, false);
+  ASSERT_EQ(ut40_captured_count(), 1);
+  EXPECT_EQ(ut40_captured_meta_num(0), 1) << "the good ANC packet is still delivered";
+  EXPECT_EQ(ut40_captured_seq_lost(0), 0u) << "no RTP packet is missing";
+  EXPECT_EQ(ut40_captured_status(0), ST_FRAME_STATUS_CORRUPTED);
+}
+
+TEST_F(St40RxFrameStatusTest, ChecksumErrorIsCorruptedForItsFrameOnly) {
+  FeedAnc(0, 1, -1, /*corrupt_checksum=*/true);
+  Feed(1, 2000, 1);
+  ASSERT_EQ(ut40_captured_count(), 2);
+  EXPECT_EQ(ut40_captured_status(0), ST_FRAME_STATUS_CORRUPTED);
+  EXPECT_EQ(ut40_captured_status(1), ST_FRAME_STATUS_COMPLETE);
+}
+
+TEST_F(St40RxFrameStatusTest, MoreAncPacketsThanTheTableHoldsIsCorrupted) {
+  for (int i = 0; i < ST40_MAX_META; i++) Feed(i, 1000, i == ST40_MAX_META - 1);
+  for (int i = 0; i <= ST40_MAX_META; i++)
+    Feed(ST40_MAX_META + i, 2000, i == ST40_MAX_META);
+  ASSERT_EQ(ut40_captured_count(), 2);
+  EXPECT_EQ(ut40_captured_meta_num(0), ST40_MAX_META);
+  EXPECT_EQ(ut40_captured_status(0), ST_FRAME_STATUS_COMPLETE) << "a full table";
+  EXPECT_EQ(ut40_captured_meta_num(1), ST40_MAX_META);
+  EXPECT_EQ(ut40_captured_status(1), ST_FRAME_STATUS_CORRUPTED);
+}
+
+/* A sender without ANC data for a frame, or that learns late that it has no more, sends a
+ * packet with ANC_Count 0. */
+TEST_F(St40RxFrameStatusTest, PacketWithoutAncDataIsComplete) {
+  ut40_feed_pkt_no_anc(ctx_, 0, 1000, 1, MTL_SESSION_PORT_P);
+  Feed(1, 2000, 0);
+  ut40_feed_pkt_no_anc(ctx_, 2, 2000, 1, MTL_SESSION_PORT_P);
+  ASSERT_EQ(ut40_captured_count(), 2);
+  EXPECT_EQ(ut40_captured_meta_num(0), 0);
+  EXPECT_EQ(ut40_captured_status(0), ST_FRAME_STATUS_COMPLETE);
+  EXPECT_EQ(ut40_captured_meta_num(1), 1);
+  EXPECT_EQ(ut40_captured_status(1), ST_FRAME_STATUS_COMPLETE);
+}
+
+/* The packet with the marker is lost: the next frame does not start at the next seq. */
+TEST_F(St40RxFrameStatusTest, LostLastPacketIsCorrupted) {
+  ASSERT_NO_FATAL_FAILURE(UsePorts(1));
+  Feed(0, 1000, 0);
+  Feed(2, 2000, 1); /* seq 1 had the marker of ts 1000 */
+  ASSERT_EQ(ut40_captured_count(), 2);
+  EXPECT_FALSE(ut40_captured_marker(0));
+  EXPECT_EQ(ut40_captured_status(0), ST_FRAME_STATUS_CORRUPTED);
+  EXPECT_EQ(ut40_captured_status(1), ST_FRAME_STATUS_COMPLETE);
+}
+
+TEST_F(St40RxFrameStatusTest, LastPacketLostOnBothPortsIsCorrupted) {
+  Feed(0, 1000, 0);
+  Feed(2, 2000, 0);
+  Feed(3, 3000, 0); /* ends the frame at 1000 */
+  ASSERT_EQ(ut40_captured_count(), 1);
+  EXPECT_EQ(ut40_captured_status(0), ST_FRAME_STATUS_CORRUPTED);
+}
+
+TEST_F(St40RxFrameStatusTest, LastPacketFromTheOtherPortIsComplete) {
+  Feed(0, 1000, 0);
+  Feed(2, 2000, 0);
+  Feed(1, 1000, 1, MTL_SESSION_PORT_R);
+  ASSERT_EQ(ut40_captured_count(), 1);
+  EXPECT_EQ(ut40_captured_status(0), ST_FRAME_STATUS_COMPLETE);
+}
+
+/* A sender that never sets the marker loses nothing, also with more packets than the seq
+ * bitmap holds and over the seq wrap. */
+TEST_F(St40RxFrameStatusTest, NoMarkerButNoGapIsComplete) {
+  ASSERT_NO_FATAL_FAILURE(UsePorts(1));
+  uint16_t seq = 65500;
+  Feed(seq++, 1000, 0);
+  for (int i = 0; i < 70; i++)
+    ut40_feed_pkt_no_anc(ctx_, seq++, 2000, 0, MTL_SESSION_PORT_P);
+  Feed(seq++, 3000, 0);
+  ASSERT_EQ(ut40_captured_count(), 2);
+  EXPECT_EQ(ut40_captured_status(0), ST_FRAME_STATUS_COMPLETE);
+  EXPECT_EQ(ut40_captured_pkts_total(1), 70u);
+  EXPECT_EQ(ut40_captured_status(1), ST_FRAME_STATUS_COMPLETE);
+}
+
+/* The frame after the next one says nothing about the end of a pending frame. */
+TEST_F(St40RxFrameStatusTest, NoMarkerWithACompleteFrameAfterItIsComplete) {
+  Feed(0, 1000, 0);
+  Feed(1, 2000, 1);
+  Feed(2, 3000, 0);
+  Feed(3, 4000, 0); /* ends the frame at 1000 */
+  ASSERT_EQ(ut40_captured_count(), 2);
+  EXPECT_EQ(ut40_captured_rtp_ts(1), 1000u);
+  EXPECT_EQ(ut40_captured_status(1), ST_FRAME_STATUS_COMPLETE);
+}
+
+/* Without markers, the first packet of the next frame may come from the other port. */
+TEST_F(St40RxFrameStatusTest, NoMarkerAndNextFrameStartsOnTheOtherPortIsComplete) {
+  Feed(0, 1000, 0);
+  Feed(2, 2000, 0);
+  Feed(1, 2000, 0, MTL_SESSION_PORT_R);
+  Feed(3, 3000, 0); /* ends the frame at 1000 */
+  ASSERT_EQ(ut40_captured_count(), 1);
+  EXPECT_EQ(ut40_captured_status(0), ST_FRAME_STATUS_COMPLETE);
+}

@@ -179,7 +179,7 @@ frames did the app receive / drop / send".
 |---|---|---|
 | `stat_frames_received`  | RX | Frames delivered to the app via the get-frame / notify path |
 | `stat_frames_dropped`   | RX | Frames the pipeline could not deliver (no free user slot) |
-| `stat_frames_corrupted` | RX | Frames delivered with `ST_FRAME_STATUS_CORRUPTED` (unrecovered intra-frame loss). ST40p hands such a frame up unconditionally; ST20p and ST30p only when `RECEIVE_INCOMPLETE_FRAME` is set |
+| `stat_frames_corrupted` | RX | Frames delivered with `ST_FRAME_STATUS_CORRUPTED` (unrecovered intra-frame loss; ST40p also for an ANC packet with a parity or checksum error, or without room). ST40p hands such a frame up unconditionally; ST20p and ST30p only when `RECEIVE_INCOMPLETE_FRAME` is set |
 | `stat_frames_sent`      | TX | Frames whose final packet was committed to the wire (`notify_frame_done(COMPLETE)`) |
 | `stat_frames_dropped`   | TX | Frames the pipeline dropped because the app handed them too late (`notify_frame_done(DROPPED)`); also bumped on `put_frame_abort` |
 
@@ -344,7 +344,8 @@ Cross-frame reorders are not tracked. Watch
 `stat_frames_incomplete`. ST40 adds
 `stat_pkts_wrong_interlace_dropped`, `stat_pkts_enqueue_fail`. ST20p,
 ST30p and ST40p RX mark frames whose constituent packets had unrecovered
-(post-redundancy) gaps as `ST_FRAME_STATUS_CORRUPTED` and count them in
+(post-redundancy) gaps as `ST_FRAME_STATUS_CORRUPTED`, ST40p also for refused
+ANC data or a lost end of the frame, and count them in
 `stat_frames_corrupted` (the app should consult `frame->status`; for whether
 such a frame is delivered at all see [Frame-level
 counters](#frame-level-counters)). For count-based assembly (ST30 audio /
