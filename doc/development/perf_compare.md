@@ -24,7 +24,9 @@ hosts.
    place of its goal, each case has a fixed load: 24 sessions, or the first load of
    `num_sessions`. Use a load that both versions carry.
    Keep `test_time` at 80 s or more: a shorter run has too few statistics to judge.
-3. Four rounds run each version one time: A B, B A, A B, B A. So a slow drift of the
+3. A runs one time first, and this run does not count: without DMA, the first RX run of
+   a case can be about 10 % faster than all later ones. The cause is not known.
+   Then four rounds run each version one time: A B, B A, A B, B A. So a slow drift of the
    host has the same effect on both.
    A run that the network, the sender or a host decided starts again, at most three
    times in all.

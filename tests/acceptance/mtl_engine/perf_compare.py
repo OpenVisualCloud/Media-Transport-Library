@@ -263,6 +263,9 @@ class Comparison:
                 f"on {host.name} (doc/development/ci_runner_setup.md)."
             )
         try:
+            # The first run of a case can be about 10 % faster than all later ones.
+            self._use(host, mtl_path, "A")
+            run_once("NOT COUNTED, BUILD A")
             for n in range(self.rounds):
                 for build in "AB" if n % 2 == 0 else "BA":
                     self._use(host, mtl_path, build)
