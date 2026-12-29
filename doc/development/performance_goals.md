@@ -19,7 +19,8 @@ case red.
 2. The test sends `SIGUSR1` to both apps. Each signal starts one more session, and the
    sessions before it keep running. The test adds 4 at a time.
 3. It lets two statistics dumps pass, and judges the next three (30 s). When they do not pass,
-   it judges three more.
+   it judges three more. When packets were missing and MTL logged no drop, it first starts both apps
+   again with the same load.
 4. When a load does not pass, `SIGUSR2` stops the newest session, one at a time, until the
    load passes.
 

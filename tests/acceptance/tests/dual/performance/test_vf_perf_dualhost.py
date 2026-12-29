@@ -1119,7 +1119,7 @@ def _ramp(
         folder = _results_dir() / "ramp"
         folder.mkdir(parents=True, exist_ok=True)
         for app in apps.values():
-            (folder / Path(app.log).name).write_text("\n".join(app.read()))
+            (folder / Path(app.log).name).write_text("\n".join(app.before + app.read()))
     if result["limit"] == perf_ramp.LINE_RATE and most < sum(ports):
         result["limit"] = f"{most} sessions, the most of one scheduler"
     best = next(
