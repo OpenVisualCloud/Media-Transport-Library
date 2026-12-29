@@ -157,3 +157,12 @@ uint64_t ut_clock_tick(void) {
 uint64_t ut_clock_ns(void) {
   return g_clock_ns;
 }
+
+bool ut_cond_wait_blocked(pthread_cond_t* cond, unsigned int n) {
+  for (int ms = 0; ms < 10000; ms++) {
+    /* glibc counts the waiters of a condition variable in the bits above its flags */
+    if (__atomic_load_n(&cond->__data.__wrefs, __ATOMIC_ACQUIRE) >> 3 >= n) return true;
+    rte_delay_us_sleep(1000);
+  }
+  return false;
+}

@@ -138,7 +138,8 @@ struct st30p_tx_ops {
   /**
    * Optional. Callback when frame available.
    * And only non-block method can be used within this callback as it run from lcore
-   * tasklet routine.
+   * tasklet routine. It may also be called from the thread that creates the session or
+   * gives a frame back.
    */
   int (*notify_frame_available)(void* priv);
   /**

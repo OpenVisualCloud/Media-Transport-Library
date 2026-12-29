@@ -243,6 +243,7 @@ unit_sources = [
   'pipeline/st20p_tx_harness.c',
   'pipeline/st20p_tx_concurrency_test.cpp',
   'pipeline/st20p_tx_blocking_test.cpp',
+  'pipeline/tx_give_back_test.cpp',
   'pipeline/st20p_tx_ext_frame_release_test.cpp',
   'pipeline/st20p_tx_ext_frame_converter_race_test.cpp',
   'pipeline/st20p_tx_callback_free_test.cpp',

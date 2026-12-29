@@ -11,6 +11,7 @@
 #ifndef _UT_COMMON_H_
 #define _UT_COMMON_H_
 
+#include <pthread.h>
 #include <rte_eal.h>
 #include <rte_mbuf.h>
 #include <rte_mempool.h>
@@ -58,6 +59,10 @@ void ut_mbuf_set_hw_timestamp(struct rte_mbuf* mbuf, int dynfield_offset,
  *  with ut_guarded_free(). */
 uint8_t* ut_guarded_copy(const void* bytes, size_t len);
 void ut_guarded_free(uint8_t* copy, size_t len);
+
+/** Wait until n threads are blocked on cond. A test that signals before the thread it
+ *  wakes waits proves nothing, and a sleep cannot tell. False after 10 s. */
+bool ut_cond_wait_blocked(pthread_cond_t* cond, unsigned int n);
 
 /** Number of live rte_malloc allocations, summed over all sockets. */
 uint64_t ut_rte_alloc_count(void);

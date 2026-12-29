@@ -45,6 +45,18 @@ int ut22p_tx_framebuff_cnt(const ut22p_tx_ctx* ctx);
  */
 void ut22p_tx_ctx_enable_blocking(ut22p_tx_ctx* ctx, uint64_t timeout_ns);
 
+/** Wait until n threads are blocked in get_frame(); false after 10 s. */
+bool ut22p_tx_wait_blocked(ut22p_tx_ctx* ctx, unsigned int n);
+
+/** Frame done of n frames under the wake lock, so no waiter runs before the last. Each
+ *  takes that lock too, so it must be recursive: allow it before any thread waits. */
+void ut22p_tx_ctx_allow_frames_done_at_once(ut22p_tx_ctx* ctx);
+int ut22p_tx_frames_done_at_once(ut22p_tx_ctx* ctx, const uint16_t* idx, int n);
+
+/** The app's ops.notify_frame_available, called with priv. */
+void ut22p_tx_set_notify_frame_available(ut22p_tx_ctx* ctx, int (*notify)(void* priv),
+                                         void* priv);
+
 /**
  * Turn on ST22_ENCODER_RESP_FLAG_BLOCK_GET behaviour for the encoder-plugin
  * side: init the encode block cond/mutex and set its wait timeout. Call before
@@ -101,6 +113,9 @@ void ut22p_tx_set_notify_frame_late(ut22p_tx_ctx* ctx,
 /* producer (app) side */
 struct st_frame* ut22p_tx_get_frame(ut22p_tx_ctx* ctx);
 int ut22p_tx_put_frame(ut22p_tx_ctx* ctx, struct st_frame* frame);
+
+/* Cancel a got frame: IN_USER -> FREE (wraps st22p_tx_put_frame_abort). */
+int ut22p_tx_put_frame_abort(ut22p_tx_ctx* ctx, struct st_frame* frame);
 
 /* consumer (transport) side: returns 0 and sets *idx on success, -EBUSY when
  * no ENCODED frame is pending. */

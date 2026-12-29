@@ -609,6 +609,7 @@ int st30p_tx_put_frame_abort(st30p_tx_handle handle, struct st30_frame* frame) {
   atomic_store_explicit(&framebuff->stat, ST30P_TX_FRAME_FREE, memory_order_release);
   ctx->stat_drop_frame++;
   atomic_fetch_add_explicit(&ctx->stat_frames_dropped, 1, memory_order_relaxed);
+  tx_st30p_notify_frame_available(ctx);
   dbg("%s(%d), frame %u aborted\n", __func__, idx, producer_idx);
   ret = 0;
 out:

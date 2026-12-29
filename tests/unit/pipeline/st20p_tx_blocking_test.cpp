@@ -51,10 +51,7 @@ TEST(St20PipelineTxBlocking, BlockedGetFrameWakesPromptlyOnGenuineFree) {
     std::this_thread::sleep_for(std::chrono::milliseconds(80));
     /* Real transport release path: IN_USER -> CONVERTED -> IN_TRANSMITTING ->
      * FREE. tx_st20p_frame_done() is what calls
-     * tx_st20p_notify_frame_available(), the only source of a genuine wake --
-     * ut20p_tx_put_frame_abort() skips it entirely and would let this test
-     * pass by luck of a later poll or the timeout, not because a wake was
-     * received. */
+     * tx_st20p_notify_frame_available(), the wake of a frame the transport sent. */
     release_ret[0] = ut20p_tx_put_frame(ctx, held);
     uint16_t idx;
     release_ret[1] = ut20p_tx_next_frame(ctx, &idx);
