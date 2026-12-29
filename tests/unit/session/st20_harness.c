@@ -99,7 +99,20 @@ static int ut20_dma_free_dev(struct mtl_main_impl* impl, struct mtl_dma_lender_d
 static uint16_t ut20_rxq_burst(struct mt_rxq_entry* entry, struct rte_mbuf** rx_pkts,
                                const uint16_t nb_pkts);
 #define mt_rxq_burst ut20_rxq_burst
+/* ut20_cb_call_racing_migration(): session 0 moves before the next blocking get */
+static struct ut20_cb_ctx* ut20_cb_migrating;
+static void ut20_cb_migrate(struct ut20_cb_ctx* ctx);
+static struct st_rx_video_session_impl* ut20_session_get(
+    struct st_rx_video_sessions_mgr* mgr, int idx) {
+  struct ut20_cb_ctx* ctx = ut20_cb_migrating;
+
+  ut20_cb_migrating = NULL;
+  if (ctx) ut20_cb_migrate(ctx);
+  return rx_video_session_get(mgr, idx);
+}
+#define rx_video_session_get ut20_session_get
 #include "st2110/st_rx_video_api.c"
+#undef rx_video_session_get
 #include "st2110/st_rx_video_handle.c"
 #include "st2110/st_rx_video_session.c"
 #include "st2110/st_rx_video_stats.c"
@@ -1477,6 +1490,8 @@ struct ut20_cb_ctx {
   int hook_ret;
   bool hook_blocks; /* until release */
   enum ut20_cb_api hook_call;
+  bool slot_reused;     /* ut20_cb_migrate() puts session 1 in the slot of session 0 */
+  bool own_slot_locked; /* session 0's, when it took the queue of its new source */
   int caller_ret;
   atomic_bool entered;
   atomic_bool release;
@@ -1519,7 +1534,12 @@ struct mt_rxq_entry* ut20_rxq_get(struct mtl_main_impl* impl, enum mtl_port port
   (void)flow;
   if (ut_fault_hit()) return NULL;
   /* only session 0 updates its source */
-  if (ut20_cb_live && impl == &ut20_cb_live->impl) return &ut20_cb_live->queues[0].entry;
+  if (ut20_cb_live && impl == &ut20_cb_live->impl) {
+    struct st_rx_video_session_impl* s = ut20_cb_live->sessions[0];
+    if (s)
+      ut20_cb_live->own_slot_locked = rte_spinlock_is_locked(&s->parent->mutex[s->idx]);
+    return &ut20_cb_live->queues[0].entry;
+  }
   ut_res_take(UT_RES_RXQ, &empty.entry);
   return &empty.entry;
 }
@@ -1789,6 +1809,38 @@ int ut20_cb_call_during_poll(ut20_cb_ctx* ctx, enum ut20_cb_api call,
   atomic_store(&ctx->release, true);
   if (!ut20_cb_join(ctx, sch_thread, &ctx->sch_done)) return -ETIMEDOUT;
   ut20_cb_hook_reset(ctx);
+  return ret;
+}
+
+/* What rx_video_migrate_to() does to session 0, onto slot 3 of scheduler 1. */
+static void ut20_cb_migrate(struct ut20_cb_ctx* ctx) {
+  struct st_rx_video_session_impl* s = ctx->sessions[0];
+  struct mtl_sch_impl* to = mt_sch_instance(&ctx->impl, 1);
+
+  to->idx = 1;
+  to->parent = &ctx->impl;
+  to->rx_video_mgr.idx = 1;
+  to->rx_video_mgr.parent = &ctx->impl;
+  ut20_cb_mgr(ctx)->sessions[0] = ctx->slot_reused ? ctx->sessions[1] : NULL;
+  st_rx_video_session_migrate(&ctx->impl, &to->rx_video_mgr, s, 3);
+  to->rx_video_mgr.sessions[3] = s;
+  to->rx_video_mgr.max_idx = 4;
+  ctx->handle->sch = to;
+  ctx->handle22->sch = to;
+}
+
+bool ut20_cb_own_slot_locked(const ut20_cb_ctx* ctx) {
+  return ctx->own_slot_locked;
+}
+
+int ut20_cb_call_racing_migration(ut20_cb_ctx* ctx, enum ut20_cb_api call, bool reused,
+                                  bool* other_kept) {
+  ctx->slot_reused = reused;
+  ut20_cb_migrating = ctx;
+  int ret = ut20_cb_call(ctx, call);
+  if (ut20_cb_migrating) ret = -ECANCELED; /* the call took no slot lock */
+  ut20_cb_migrating = NULL;
+  *other_kept = ctx->sessions[1]->ops.udp_port[MTL_SESSION_PORT_P] == UT20_CB_UDP_PORT;
   return ret;
 }
 

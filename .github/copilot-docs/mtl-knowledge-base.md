@@ -162,7 +162,7 @@ Sessions assigned to schedulers by weight in "1080p-equivalents":
 3. As sessions freed, quota returned
 
 `tv_sch_get()`, which `st20_tx_create()` and `st22_tx_create()` use, also needs a free TX video slot (`ST_SCH_MAX_TX_VIDEO_SESSIONS`): a scheduler whose slots are taken gives the quota back and the next is tried, so small formats spill instead of failing their create (`St20TxSchSlotTest`, `St22TxSchSlotTest`).
-An admin migration whose target has no free slot refunds that target and tries the next; when none is left the session keeps its scheduler and quota (`St20TxAdminMigrateTest`).
+An admin TX migration whose target has no free slot refunds that target and tries the next; when none is left the session keeps its scheduler and quota (`St20TxAdminMigrateTest`). An RX one refunds the target and gives up for this admin period (`MtAdminMigrateNoSlotTest`).
 
 Without a user `data_quota_mbs_per_sch`, a scheduler holds `ST_QUOTA_TX1080P_PER_SCH` (12) 1080p59 TX sessions' bandwidth (`dev_sch_init()`), and ST20 RX is scaled by `ST_QUOTA_TX1080P_PER_SCH` / its own constant (`st_header.h`):
 a scheduler packs 12 RX with DMA or RTP and 8 RX without DMA, but 11 frame-level RX without DMA when every port of the session (`rv_ops_rx_ring_dense()`) fits its RX ring to the L3 (`mt_if_rx_l3_fit()`, set in `dev_config_port()`: ice/iavf with dedicated RX queues and cpus, on a known L3 that holds the NUMA node's cpus (an SNC node counts its share), not in a VM),
@@ -588,6 +588,9 @@ counters under the lock, `put`, then log the copy (TX video: `tv_stat_collect()`
 - Create vs admin migrate: a video create publishes the session in `sessions[]` before it stores its `st20_handle`/`st22_handle`, which holds the quota a move needs. The create stores it under the session spinlock, and the admin scan, under the same lock, skips a session without one (`MtAdminMigrateTest`)
 - Free vs admin migrate: a free may follow the admin scan before the move. The scan reads the session's quota and slot under the slot lock, and the move gives up unless that slot still holds the session, with a handle, that quota and, for RX, migration allowed.
   A free and a create can still put a session passing all of that at the same address in the same slot; the move then takes it, with a matching charge (`MtAdminMigrateReplacedTest`)
+  A move may also come between the free's read of the handle's `sch` and its manager mutex: `tv_api_free()` / `rv_api_free()` re-check `sch` under the mutex and retry on the new scheduler (`MtAdminMigrateFreeTest`).
+  After a failed detach they neither put the quota nor free the handle.
+- RX update source vs admin migrate: `rv_api_lock()` works as `tv_api_lock()`: it checks that the slot it locked still holds the session, and retries once at the new one (`St20RxSessionLockRacingTest`)
 - Port reset during active sessions: drain queues first
 - Stats read during session teardown: get/put pattern protects
 
