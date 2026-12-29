@@ -2,8 +2,8 @@
  * Copyright(c) 2026 Intel Corporation
  *
  * Pins the frame begin of the st20 and st22 frame-level builders: what a builder visit
- * reports and counts when the app has no frame, hands over one still in use or one whose
- * meta is too large, and when it hands over a good one.
+ * reports and counts when the app has no frame, hands over one still in use, one past
+ * the session's frames or one whose meta is too large, and when it hands over a good one.
  *
  * Run: ./build_unit/tests/unit/UnitTest --gtest_filter='*St20TxFrameBegin*'
  */
@@ -110,6 +110,17 @@ TEST_P(St20TxFrameBeginTest, MeasuredAppCallKeepsItsDuration) {
 TEST_P(St20TxFrameBeginTest, UnmeasuredAppCallIsNotTimed) {
   ut_txv_set_time_measure(ctx_, false, 7000);
   EXPECT_EQ(0u, run(UT_TXV_BEGIN_OK, 1).max_next_frame_us);
+}
+
+/* An app frame index past the session's frames is refused like a frame in use, and the
+ * free frame the harness puts past them is not taken: ASan cannot see that read. */
+TEST_P(St20TxFrameBeginTest, FrameIndexOutOfRangeIsRefused) {
+  ut_txv_begin_out out = run(UT_TXV_BEGIN_BAD_IDX, 1);
+  EXPECT_EQ(MTL_TASKLET_ALL_DONE, out.visit_ret);
+  EXPECT_EQ(-GetParam().in_use, out.ret_code);
+  EXPECT_EQ(0, out.past_refcnt);
+  EXPECT_FALSE(out.sending);
+  EXPECT_EQ(0, out.done_calls);
 }
 
 INSTANTIATE_TEST_SUITE_P(Formats, St20TxFrameBeginTest, ::testing::ValuesIn(kFormats),

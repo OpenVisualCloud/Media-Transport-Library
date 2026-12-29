@@ -218,12 +218,14 @@ enum ut_txv_begin_app {
   UT_TXV_BEGIN_BUSY,     /* get_next_frame() fails */
   UT_TXV_BEGIN_IN_USE,   /* frame 0 is still referenced */
   UT_TXV_BEGIN_BAD_META, /* st20 user meta or st22 codestream larger than allowed */
+  UT_TXV_BEGIN_BAD_IDX,  /* a frame index the session does not have */
 };
 struct ut_txv_begin_out {
-  int visit_ret; /* the builder tasklet's return at the last visit */
-  int ret_code;  /* stat_build_ret_code */
-  bool sending;  /* the session builds the frame */
-  int refcnt;    /* of frame 0 */
+  int visit_ret;   /* the builder tasklet's return at the last visit */
+  int ret_code;    /* stat_build_ret_code */
+  bool sending;    /* the session builds the frame */
+  int refcnt;      /* of frame 0 */
+  int past_refcnt; /* of the free frame past the session's frames */
   int next_calls;
   int done_calls;
   uint16_t done_idx;

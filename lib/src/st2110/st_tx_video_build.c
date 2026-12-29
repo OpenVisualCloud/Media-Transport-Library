@@ -310,8 +310,14 @@ static bool tv_frames_out(struct mtl_main_impl* impl,
   return false;
 }
 
-/* false for a frame the app gives back while a pkt or the builder still counts on it */
+/* false for a frame the session does not have, or one a pkt or the builder still counts
+ * on */
 static bool tv_frames_check_free(struct st_tx_video_session_impl* s, uint16_t frame_idx) {
+  if (frame_idx >= s->st20_frames_cnt) {
+    err("%s(%d), frame %u past the %u frames\n", __func__, s->idx, frame_idx,
+        s->st20_frames_cnt);
+    return false;
+  }
   int refcnt = rte_atomic32_read(&s->st20_frames[frame_idx].refcnt);
 
   if (!refcnt) return true;
