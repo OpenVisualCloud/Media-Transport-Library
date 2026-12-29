@@ -4,90 +4,11 @@
 
 #include "ipmx_info.h"
 
-#include "../mt_log.h"
-#include "../mt_util.h"
-#include "../st2110/st_tx_video_session.h"
-#include "ipmx_jxs.h"
-
-struct ipmx_info_sampling {
-  const char* sampling;
-  uint8_t depth;
-};
-
-/* ST 2110-20 section 7.4.1; V210 and planar 10-bit LE have no RFC 4175 pgroup */
-static const struct ipmx_info_sampling ipmx_info_samplings[] = {
-    [ST20_FMT_YUV_422_10BIT] = {"YCbCr-4:2:2", 10},
-    [ST20_FMT_YUV_422_8BIT] = {"YCbCr-4:2:2", 8},
-    [ST20_FMT_YUV_422_12BIT] = {"YCbCr-4:2:2", 12},
-    [ST20_FMT_YUV_422_16BIT] = {"YCbCr-4:2:2", 16},
-    [ST20_FMT_YUV_420_8BIT] = {"YCbCr-4:2:0", 8},
-    [ST20_FMT_YUV_420_10BIT] = {"YCbCr-4:2:0", 10},
-    [ST20_FMT_YUV_420_12BIT] = {"YCbCr-4:2:0", 12},
-    [ST20_FMT_YUV_420_16BIT] = {"YCbCr-4:2:0", 16},
-    [ST20_FMT_RGB_8BIT] = {"RGB", 8},
-    [ST20_FMT_RGB_10BIT] = {"RGB", 10},
-    [ST20_FMT_RGB_12BIT] = {"RGB", 12},
-    [ST20_FMT_RGB_16BIT] = {"RGB", 16},
-    [ST20_FMT_YUV_444_8BIT] = {"YCbCr-4:4:4", 8},
-    [ST20_FMT_YUV_444_10BIT] = {"YCbCr-4:4:4", 10},
-    [ST20_FMT_YUV_444_12BIT] = {"YCbCr-4:4:4", 12},
-    [ST20_FMT_YUV_444_16BIT] = {"YCbCr-4:4:4", 16},
-};
-
-int ipmx_video_info_from_session(struct mtl_main_impl* impl,
-                                 struct st_tx_video_session_impl* s,
-                                 struct ipmx_video_info* info) {
-  enum mtl_port port = mt_port_logic2phy(s->port_maps, MTL_SESSION_PORT_P);
-  const struct st20_tx_ops* ops = &s->ops;
-  const struct st_fps_timing* fps = &s->fps_tm;
-  struct rte_ether_addr mac;
-  const uint8_t* m = mac.addr_bytes;
-  int ret;
-
-  if (ops->fmt >= RTE_DIM(ipmx_info_samplings)) {
-    err("%s(%d), fmt %d has no ST 2110-20 section 7.4.1 sampling\n", __func__, s->idx,
-        ops->fmt);
-    return -ENOTSUP;
-  }
-  ret = mt_macaddr_get(impl, port, &mac);
-  if (ret < 0) {
-    err("%s(%d), mac get fail %d\n", __func__, s->idx, ret);
-    return ret;
-  }
-
-  memset(info, 0, sizeof(*info));
-  /* TR-10-1 section 10.4 localmac form, the SR switches to PTP when it applies */
-  snprintf(info->ts_refclk, sizeof(info->ts_refclk),
-           "localmac=%02X-%02X-%02X-%02X-%02X-%02X", m[0], m[1], m[2], m[3], m[4], m[5]);
-  /* TR-10-1 section 10.5: the RTP clock derives from the Internal Clock */
-  snprintf(info->mediaclk, sizeof(info->mediaclk), "direct=0");
-  if (s->st22_info) {
-    /* the depth of the jpvi schar; s->ops.fmt is a placeholder, M is ST 2110-20 only */
-    snprintf(info->sampling, sizeof(info->sampling), "RGB");
-    info->depth = ipmx_jxs_schar_depth(ntohs(s->st22_info->st22_boxes.jpvs.jpvi.schar));
-  } else {
-    snprintf(info->sampling, sizeof(info->sampling), "%s",
-             ipmx_info_samplings[ops->fmt].sampling);
-    info->depth = ipmx_info_samplings[ops->fmt].depth;
-    info->gpm = ops->packing != ST20_PACKING_BPM;
-  }
-  /* TR-10-2 section 10 and TR-10-9 section 20 defaults, no ops to signal others */
-  info->par_w = 1;
-  info->par_h = 1;
-  snprintf(info->range, sizeof(info->range), "NARROW");
-  snprintf(info->colorimetry, sizeof(info->colorimetry), "BT709");
-  snprintf(info->tcs, sizeof(info->tcs), "SDR");
-  info->width = ops->width;
-  info->height = ops->height;
-  info->rate_num = fps->mul;
-  info->rate_den = fps->den;
-  /* TR-10-9 section 10, a non-baseband sender */
-  info->pixclk =
-      ((uint64_t)ops->width * ops->height * fps->mul + fps->den / 2) / fps->den;
-  info->htotal = ops->width;
-  info->vtotal = ops->height;
-  return 0;
-}
+#include <rte_byteorder.h>
+#include <rte_common.h>
+#include <rte_cycles.h>
+#include <stdio.h>
+#include <string.h>
 
 uint16_t ipmx_info_block_build(const struct ipmx_video_info* info, uint8_t* buf) {
   uint8_t* mib = buf + IPMX_INFO_HDR_LEN;

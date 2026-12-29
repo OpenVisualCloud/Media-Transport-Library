@@ -17,7 +17,7 @@
  * default UDP size (MTL_PKT_MAX_RTP_BYTES 1352 less the 16 octet RTP + RFC 9134 header,
  * rounded down to 128).
  *
- * The session cases drive lib/src/ipmx/ipmx_sdp.c and ipmx_sr.c through
+ * The session cases drive lib/src/ipmx/ipmx_desc.c and ipmx_sr.c through
  * ipmx_sr_harness.c. The goldens were checked offline with the VSF
  * sdp_validation_script.py (standards and config pass, no FAIL, no Warning).
  *

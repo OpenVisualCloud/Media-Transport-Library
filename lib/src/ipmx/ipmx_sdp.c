@@ -6,11 +6,8 @@
 
 #include <stdarg.h>
 
-#include "../mt_log.h"
 #include "../mt_util.h"
-#include "../st2110/st_tx_video_session.h"
 #include "ipmx_jxs.h"
-#include "ipmx_sr.h"
 
 /* the IPv4 TTL tv_init_hdr() sends with, ipv4->time_to_live in st_tx_video_session.c */
 #define IPMX_SDP_TTL (64)
@@ -171,62 +168,4 @@ uint32_t ipmx_sdp_jxsv_kbps(uint64_t frame_max, uint32_t pkt_len, uint32_t rate_
   const __uint128_t kbps = (bits + div - 1) / div;
 
   return kbps > UINT32_MAX ? UINT32_MAX : (uint32_t)kbps;
-}
-
-/* the wire state of s, under the session lock that serializes destination updates */
-static void ipmx_sdp_media_of(struct st_tx_video_session_impl* s,
-                              struct ipmx_sdp_media* m) {
-  RTE_BUILD_BUG_ON(IPMX_SDP_NAME_MAX != ST_MAX_NAME_LEN);
-  m->payload_type = s->s_hdr[MTL_SESSION_PORT_P].rtp.base.payload_type;
-  m->wide = s->ops.pacing == ST21_PACING_WIDE;
-  m->num_port = s->ipmx_sr->num_port;
-  snprintf(m->name, sizeof(m->name), "%s", s->ops_name);
-  if (s->st22_info) {
-    m->jxsv = true;
-    m->jxs = s->ipmx_sr->jxs;
-    m->bitrate_kbps = s->ipmx_sr->jxsv_kbps;
-  }
-  for (int i = 0; i < m->num_port; i++) {
-    const struct st_rfc4175_video_hdr* hdr = &s->s_hdr[i];
-
-    memcpy(m->leg[i].sip, &hdr->ipv4.src_addr, MTL_IP_ADDR_LEN);
-    memcpy(m->leg[i].dip, &hdr->ipv4.dst_addr, MTL_IP_ADDR_LEN);
-    m->leg[i].udp_port = ntohs(hdr->udp.dst_port);
-  }
-}
-
-int ipmx_sdp_tx_get(struct st_tx_video_session_impl* s, char* buf, size_t len) {
-  struct ipmx_sr_tx* sr = s->ipmx_sr;
-  struct st_tx_video_sessions_mgr* mgr;
-  struct ipmx_sdp_media m;
-  uint64_t version;
-  int idx, ret;
-
-  if (!sr) {
-    err("%s(%d), IPMX not enabled\n", __func__, s->idx);
-    return -EIO;
-  }
-  if (!buf || !len) {
-    err("%s(%d), NULL buf or zero len\n", __func__, s->idx);
-    return -EINVAL;
-  }
-
-  memset(&m, 0, sizeof(m));
-  /* snapshot and version under one lock, so a later version never has older content */
-  ret = st_tx_video_session_api_lock(s, &mgr, &idx);
-  if (ret < 0) return ret;
-  ret = ipmx_sr_tx_get_info(s, &m.info);
-  if (ret < 0) {
-    tx_video_session_put(mgr, idx);
-    return ret;
-  }
-  ipmx_sdp_media_of(s, &m);
-  /* m is zeroed before it is filled, so its padding compares equal */
-  /* NOLINTNEXTLINE(bugprone-suspicious-memory-comparison) */
-  if (memcmp(&m, &sr->sdp_last, sizeof(m))) sr->sdp_sess_version++;
-  memcpy(&sr->sdp_last, &m, sizeof(m));
-  version = sr->sdp_sess_version;
-  tx_video_session_put(mgr, idx);
-
-  return ipmx_sdp_build(&m, sr->sdp_sess_id, version, buf, len);
 }

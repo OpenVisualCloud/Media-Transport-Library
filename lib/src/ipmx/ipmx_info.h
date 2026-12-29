@@ -31,12 +31,6 @@ extern "C" {
 #define IPMX_MEDIA_INFO_JXS (0x0008)
 #define IPMX_MEDIA_INFO_JXS_LEN (12)
 
-/* RFC 3550 sections 6.4.1 and 6.5: the RTCP packets around the Info Block */
-#define IPMX_RTCP_PT_SR (200)
-#define IPMX_RTCP_PT_SDES (202)
-#define IPMX_RTCP_SR_LEN (28)
-#define IPMX_RTCP_SDES_CNAME (1)
-
 /* every RTCP packet, Info Block and Media Info Block starts with type and length */
 #define IPMX_ITEM_HDR_LEN (4)
 
@@ -68,12 +62,6 @@ static inline size_t ipmx_item_len(const uint8_t* p, size_t left) {
   return len <= left ? len : 0;
 }
 
-struct mtl_main_impl;
-struct st_tx_video_session_impl;
-/** Fill info from the session ops and its primary port MAC, 0 or negative errno. */
-int ipmx_video_info_from_session(struct mtl_main_impl* impl,
-                                 struct st_tx_video_session_impl* s,
-                                 struct ipmx_video_info* info);
 /** Write the IPMX Info Block of info to buf, returns IPMX_INFO_BLOCK_LEN. */
 uint16_t ipmx_info_block_build(const struct ipmx_video_info* info, uint8_t* buf);
 /** Write the st22 Info Block, 0x0003 of info then 0x0008 of jxs; its length. */

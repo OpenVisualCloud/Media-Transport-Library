@@ -5,21 +5,16 @@
 #ifndef _IPMX_SR_H_
 #define _IPMX_SR_H_
 
-#include <rte_seqcount.h>
-#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 
 #include "../mt_main.h"
-#include "ipmx_info.h"
-#include "ipmx_sdp.h"
+#include "ipmx_desc.h"
+#include "ipmx_rtcp.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/* "255.255.255.255" and its terminating null */
-#define IPMX_SR_CNAME_MAX (16)
 
 struct ipmx_sr_stat {
   uint64_t sent;
@@ -39,7 +34,7 @@ struct ipmx_sr_leg {
   const struct st_rfc4175_video_hdr* media_hdr;
   bool ipv4_cksum_offload;
   struct rte_mempool* pool;
-  char cname[IPMX_SR_CNAME_MAX];
+  char cname[IPMX_RTCP_CNAME_MAX];
   /* the session's port counters, the SR packet and octet counts at its send */
   const struct st_tx_port_stats* stats;
   uint32_t pending_rtp_ts; /* of s->ipmx_sr_pending[], matched against packet 0's */
@@ -48,32 +43,13 @@ struct ipmx_sr_leg {
 
 /* The TR-10-1 section 8.8.2 Sender Report of one video TX session, a leg per port */
 struct ipmx_sr_tx {
-  struct mtl_main_impl* impl;
+  struct ipmx_desc desc; /* what the reports say about the stream */
   uint32_t sampling_rate;
-  /* version unused: block_version is the one on the wire; ts_refclk under info_seq */
-  struct ipmx_video_info info;
-  _Atomic uint8_t block_version;
-  rte_seqcount_t info_seq; /* the transmitter writes ts_refclk and the version under it */
-  char localmac[IPMX_TS_REFCLK_LEN];
-  /* of ipmx_sr_tx_set_ts_refclk(), empty for none; written under app_seq */
-  char app_refclk[IPMX_TS_REFCLK_LEN];
-  rte_seqcount_t app_seq;
-  /* transmitter only */
-  bool sr_built;
-  /* info_block refreshes once a frame, at the RTP timestamp of that frame */
-  uint32_t info_rtp_ts;
-  uint8_t info_unsent; /* a bit per leg that has not sent the info_block yet */
-  uint8_t info_block[IPMX_INFO_BLOCK_JXS_LEN];
-  uint16_t info_block_len;
-  /* st22: the Media Info Block 0x0008 and the SDP read these, fixed at create */
-  struct ipmx_jxs_info jxs;
-  uint32_t jxsv_kbps;
+  /* transmitter only: which leg refreshes desc, once a frame */
+  uint32_t frame_rtp_ts;
+  uint8_t legs_unsent; /* a bit per leg that has not sent the desc of this frame yet */
   uint8_t num_port;
   struct ipmx_sr_leg leg[MTL_SESSION_PORT_MAX];
-  /* ipmx_sdp_tx_get() only, under the session lock */
-  uint64_t sdp_sess_id;
-  uint64_t sdp_sess_version; /* 1 at the first SDP, whose media differ from none */
-  struct ipmx_sdp_media sdp_last;
 };
 
 /* the per-leg stats of one session dump */
@@ -135,6 +111,8 @@ int ipmx_sr_tx_set_block_version(struct st_tx_video_session_impl* s, uint8_t ver
 int ipmx_sr_tx_set_ts_refclk(struct st_tx_video_session_impl* s, const char* ts_refclk);
 /** -EIO without s->ipmx_sr, -EINVAL on NULL info. */
 int ipmx_sr_tx_get_info(struct st_tx_video_session_impl* s, struct ipmx_video_info* info);
+/** See ipmx_st20_tx_get_sdp(). */
+int ipmx_sr_tx_get_sdp(struct st_tx_video_session_impl* s, char* buf, size_t len);
 /** Copy and reset the per-leg stats under tx_video_session_get_timeout(), which waits out
  * the transmitter; it skips a locked session (tx_video_session_dp_get()). */
 void ipmx_sr_stat_take(struct ipmx_sr_tx* sr, struct ipmx_sr_stats* stats);

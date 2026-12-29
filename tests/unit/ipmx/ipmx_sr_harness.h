@@ -97,7 +97,7 @@ int ut_sr_set_video(ut_sr_ctx* ctx, enum st20_fmt fmt, uint32_t width, uint32_t 
 /* the port P MAC, 02-00-00-00-00-01 by default */
 void ut_sr_set_mac(ut_sr_ctx* ctx, const uint8_t mac[6]);
 struct ipmx_video_info;
-/* ipmx_video_info_from_session() of the session, 0 or its negative errno */
+/* ipmx_desc_video_info() of the session, 0 or its negative errno */
 int ut_sr_video_info(ut_sr_ctx* ctx, struct ipmx_video_info* info);
 /* ipmx_sr_tx_set_block_version() of the session */
 int ut_sr_set_block_version(ut_sr_ctx* ctx, uint8_t version);
@@ -108,7 +108,7 @@ void ut_sr_set_ts_refclk_begin(ut_sr_ctx* ctx, const char* ts_refclk);
 void ut_sr_set_ts_refclk_end(ut_sr_ctx* ctx);
 /* ipmx_sr_tx_get_info() of the session */
 int ut_sr_get_info(ut_sr_ctx* ctx, struct ipmx_video_info* info);
-/* ipmx_sdp_tx_get() of the session */
+/* ipmx_sr_tx_get_sdp() of the session */
 int ut_sr_get_sdp(ut_sr_ctx* ctx, char* buf, size_t len);
 /* The same from the session's own callback, on its scheduler thread, while (held) a
  * writer holds the session lock and waits for that callback to return; *still_held, if
@@ -145,7 +145,7 @@ void ut_sr_set_ptp_source(ut_sr_ctx* ctx, bool tsc, bool user_fn);
 int ut_sr_attach(ut_sr_ctx* ctx);
 void ut_sr_detach(ut_sr_ctx* ctx);
 bool ut_sr_attached(const ut_sr_ctx* ctx);
-/* the static ipmx_sr_tx_build() of the attached session */
+/* ipmx_rtcp_build() of the attached session */
 uint16_t ut_sr_build(ut_sr_ctx* ctx, uint8_t* rtcp, uint64_t tai_ns, uint32_t rtp_ts);
 /* What the transmitter does with packet 0 of a frame: ipmx_sr_tx_frame_start() on
  * dequeue, then ipmx_sr_tx_pending_get() and its burst on the s_port queue. */

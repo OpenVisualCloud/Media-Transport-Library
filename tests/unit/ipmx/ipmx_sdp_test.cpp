@@ -4,7 +4,7 @@
 
 /*
  * The IPMX SDP of an st20 TX session (VSF TR-10-1 section 10, TR-10-2 section 7):
- * ipmx_sdp_build() turns the session values into the SDP text, ipmx_sdp_tx_get() takes
+ * ipmx_sdp_build() turns the session values into the SDP text, ipmx_sr_tx_get_sdp() takes
  * them from the session, from the same ipmx_video_info the Sender Reports carry, and
  * keeps the o= session version. In the VSF sdp_validation_script.py the IPMX-specific
  * checks are the standards pass relaxing mediaclk when IPMX is declared, and the config
@@ -280,7 +280,7 @@ TEST(IpmxSdpBuildTest, LargestFitsIpmxSdpMax) {
   EXPECT_EQ(First(lines, "s="), std::string(31, 'n'));
 }
 
-/* ---- ipmx_sdp_tx_get(): the SDP of a session ---- */
+/* ---- ipmx_sr_tx_get_sdp(): the SDP of a session ---- */
 
 class IpmxSdpSessionTest : public ::testing::Test {
  protected:

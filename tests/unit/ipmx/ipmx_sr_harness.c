@@ -18,9 +18,13 @@
 #define ipmx_sr_tx_set_block_version ut_sr_tx_set_block_version
 #define ipmx_sr_tx_get_info ut_sr_tx_get_info
 #define ipmx_sr_tx_set_ts_refclk ut_sr_tx_set_ts_refclk
-#define ipmx_sdp_build ut_sdp_build
-#define ipmx_sdp_tx_get ut_sdp_tx_get
-#define ipmx_sdp_jxsv_kbps ut_sdp_jxsv_kbps
+#define ipmx_sr_tx_get_sdp ut_sr_tx_get_sdp
+#define ipmx_desc_init ut_desc_init
+#define ipmx_desc_refresh ut_desc_refresh
+#define ipmx_desc_set_version ut_desc_set_version
+#define ipmx_desc_set_app_clock ut_desc_set_app_clock
+#define ipmx_desc_get_info ut_desc_get_info
+#define ipmx_desc_sdp_media ut_desc_sdp_media
 
 #undef MTL_HAS_USDT
 #include "common/ut_common.h"
@@ -143,7 +147,7 @@ static uint64_t ut_sr_ptp(struct mtl_main_impl* impl, enum mtl_port port) {
 #define mt_txq_burst ut_sr_txq_burst
 #define mt_get_tsc ut_sr_tsc
 #define mt_get_ptp_time ut_sr_ptp
-#include "ipmx/ipmx_sdp.c"
+#include "ipmx/ipmx_desc.c"
 #include "ipmx/ipmx_sr.c"
 #include "st2110/st_video_transmitter.c"
 #undef mt_get_ptp_time
@@ -435,7 +439,8 @@ void ut_sr_set_mac(ut_sr_ctx* ctx, const uint8_t mac[6]) {
 }
 
 int ut_sr_video_info(ut_sr_ctx* ctx, struct ipmx_video_info* info) {
-  return ipmx_video_info_from_session(&ctx->impl, &ctx->session, info);
+  return ipmx_desc_video_info(info, &ctx->impl,
+                              ctx->session.port_maps[MTL_SESSION_PORT_P], &ctx->session);
 }
 
 int ut_sr_set_block_version(ut_sr_ctx* ctx, uint8_t version) {
@@ -447,15 +452,15 @@ int ut_sr_set_ts_refclk(ut_sr_ctx* ctx, const char* ts_refclk) {
 }
 
 void ut_sr_set_ts_refclk_begin(ut_sr_ctx* ctx, const char* ts_refclk) {
-  struct ipmx_sr_tx* sr = ctx->session.ipmx_sr;
+  struct ipmx_desc* desc = &ctx->session.ipmx_sr->desc;
 
-  rte_seqcount_write_begin(&sr->app_seq);
-  memset(sr->app_refclk, 0, sizeof(sr->app_refclk));
-  memcpy(sr->app_refclk, ts_refclk, strlen(ts_refclk));
+  rte_seqcount_write_begin(&desc->app_seq);
+  memset(desc->app_refclk, 0, sizeof(desc->app_refclk));
+  memcpy(desc->app_refclk, ts_refclk, strlen(ts_refclk));
 }
 
 void ut_sr_set_ts_refclk_end(ut_sr_ctx* ctx) {
-  rte_seqcount_write_end(&ctx->session.ipmx_sr->app_seq);
+  rte_seqcount_write_end(&ctx->session.ipmx_sr->desc.app_seq);
 }
 
 int ut_sr_get_info(ut_sr_ctx* ctx, struct ipmx_video_info* info) {
@@ -463,7 +468,7 @@ int ut_sr_get_info(ut_sr_ctx* ctx, struct ipmx_video_info* info) {
 }
 
 int ut_sr_get_sdp(ut_sr_ctx* ctx, char* buf, size_t len) {
-  return ut_sdp_tx_get(&ctx->session, buf, len);
+  return ut_sr_tx_get_sdp(&ctx->session, buf, len);
 }
 
 struct ut_sr_watchdog {
@@ -493,7 +498,7 @@ int ut_sr_get_sdp_in_callback(ut_sr_ctx* ctx, bool held, char* buf, size_t len,
   if (held) rte_spinlock_lock(w.lock); /* a writer waiting for this pass */
   ret = -pthread_create(&watchdog, NULL, ut_sr_watchdog_thread, &w);
   if (!ret) {
-    ret = ut_sdp_tx_get(&ctx->session, buf, len);
+    ret = ut_sr_tx_get_sdp(&ctx->session, buf, len);
     if (still_held) *still_held = rte_spinlock_is_locked(w.lock);
     atomic_store(&w.done, true);
     pthread_join(watchdog, NULL);
@@ -584,7 +589,7 @@ void ut_sr_set_ptp_source(ut_sr_ctx* ctx, bool tsc, bool user_fn) {
 int ut_sr_attach(ut_sr_ctx* ctx) {
   int ret = ut_sr_tx_init(&ctx->impl, &ctx->session);
   if (ret || !ctx->session.ipmx_sr) return ret;
-  for (int i = 0; i < ctx->session.ops.num_port; i++)
+  for (int i = 0; i < MTL_SESSION_PORT_MAX && i < ctx->session.ops.num_port; i++)
     snprintf(ctx->pool_name[i], sizeof(ctx->pool_name[i]), "%s",
              ut_sr_leg_pool(ctx->session.ipmx_sr, i)->name);
   return 0;
@@ -599,9 +604,18 @@ bool ut_sr_attached(const ut_sr_ctx* ctx) {
 }
 
 uint16_t ut_sr_build(ut_sr_ctx* ctx, uint8_t* rtcp, uint64_t tai_ns, uint32_t rtp_ts) {
-  struct ipmx_sr_tx* sr = ctx->session.ipmx_sr;
+  const struct ipmx_sr_tx* sr = ctx->session.ipmx_sr;
+  const struct ipmx_sr_leg* leg = &sr->leg[MTL_SESSION_PORT_P];
+  const struct ipmx_rtcp_report report = {
+      .ssrc = ntohl(leg->media_hdr->rtp.base.ssrc),
+      .tai_ns = tai_ns,
+      .rtp_ts = rtp_ts,
+      .info_block = sr->desc.info_block,
+      .info_block_len = sr->desc.info_block_len,
+      .cname = leg->cname,
+  };
 
-  return ipmx_sr_tx_build(sr, &sr->leg[MTL_SESSION_PORT_P], rtcp, tai_ns, rtp_ts);
+  return ipmx_rtcp_build(&report, rtcp);
 }
 
 static struct rte_mbuf* ut_sr_pkt(ut_sr_ctx* ctx, int s_port, uint32_t pkt_idx,

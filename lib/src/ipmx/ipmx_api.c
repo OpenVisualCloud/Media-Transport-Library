@@ -224,7 +224,7 @@ int ipmx_st20_tx_get_sdp(st20_tx_handle handle, char* buf, size_t len) {
   int ret;
 
   MT_HANDLE_GUARD(s_impl, MT_HANDLE_TX_VIDEO, -EIO);
-  ret = ipmx_sdp_tx_get(s_impl->impl, buf, len);
+  ret = ipmx_sr_tx_get_sdp(s_impl->impl, buf, len);
   MT_HANDLE_RELEASE(s_impl);
   return ret;
 }
@@ -244,7 +244,7 @@ int ipmx_st22_tx_get_sdp(st22_tx_handle handle, char* buf, size_t len) {
   int ret;
 
   MT_HANDLE_GUARD(s_impl, MT_ST22_HANDLE_TX_VIDEO, -EIO);
-  ret = ipmx_sdp_tx_get(s_impl->impl, buf, len);
+  ret = ipmx_sr_tx_get_sdp(s_impl->impl, buf, len);
   MT_HANDLE_RELEASE(s_impl);
   return ret;
 }

@@ -3,6 +3,7 @@
 
 sources += files(
   'ipmx_api.c',
+  'ipmx_desc.c',
   'ipmx_info.c',
   'ipmx_jxs.c',
   'ipmx_rtcp.c',
