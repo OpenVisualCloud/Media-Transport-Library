@@ -4663,6 +4663,7 @@ int ut_txv_pipe_setup(ut_txv_ctx* ctx, const struct ut_txv_pipe_case* c) {
   if (c->ext) ops->flags |= ST20_TX_FLAG_EXT_FRAME;
   if (c->rtcp_ring) ops->flags |= ST20_TX_FLAG_ENABLE_RTCP;
   ops->rtcp.buffer_size = c->rtcp_ring;
+  if (c->disable_bulk) ops->flags |= ST20_TX_FLAG_DISABLE_BULK;
   if (c->mono_pool) {
     ctx->impl.user_para.flags |= MTL_FLAG_TX_MONO_POOL;
     ctx->impl.inf[MTL_PORT_P].tx_mbuf_pool = c->mono_pool;
@@ -4680,10 +4681,21 @@ int ut_txv_pipe_setup(ut_txv_ctx* ctx, const struct ut_txv_pipe_case* c) {
   s->st20_frames_cnt = c->frames_cnt;
   if (tv_init_pkt(&ctx->impl, s, ops, NULL) < 0) return -EINVAL;
   s->st21_vrx_narrow = 8;
-  s->bulk = RTE_MIN(4, ST_SESSION_MAX_BULK);
   s->st20_frame_stat = ST21_TX_STAT_WAIT_FRAME;
-  s->ring_count = ST_TX_VIDEO_SESSIONS_RING_SIZE;
-  while (s->ring_count > (unsigned int)s->st20_total_pkts) s->ring_count /= 2;
+  ctx->impl.user_para.num_ports = c->num_port;
+  for (int i = 0; i < c->num_port; i++) {
+    (void)snprintf(ctx->impl.user_para.port[i], MTL_PORT_MAX_LEN, "ut_txv_port%d", i);
+    (void)snprintf(ops->port[i], MTL_PORT_MAX_LEN, "ut_txv_port%d", i);
+  }
+  if (tv_init_ports(&ctx->impl, s) < 0) return -EINVAL;
+  for (int i = 0; i < c->num_port; i++) {
+    ut_txv_set_way(s, i,
+                   c->tsn          ? ST21_TX_PACING_WAY_TSN
+                   : c->ptp        ? ST21_TX_PACING_WAY_PTP
+                   : c->tsc_narrow ? ST21_TX_PACING_WAY_TSC_NARROW
+                                   : ST21_TX_PACING_WAY_TSC);
+  }
+  tv_init_bulk(&ctx->impl, s);
   s->tx_no_chain = c->copy;
   s->socket_id = (int)rte_socket_id();
   s->tx_hang_detect_time_thresh = UINT64_MAX;
@@ -4699,12 +4711,7 @@ int ut_txv_pipe_setup(ut_txv_ctx* ctx, const struct ut_txv_pipe_case* c) {
         c->zero_rs_thresh ? 0 : UT_TXV_PIPE_RS_THRESH;
     inf->ptp_get_time_fn = ut_txv_ptp_time_fn;
     s->port_maps[i] = (enum mtl_port)i;
-    if (c->tsn) {
-      ut_txv_set_way(s, i, ST21_TX_PACING_WAY_TSN);
-      inf->tx_dynfield_offset = offsetof(struct rte_mbuf, dynfield1);
-    } else {
-      ut_txv_set_way(s, i, c->ptp ? ST21_TX_PACING_WAY_PTP : ST21_TX_PACING_WAY_TSC);
-    }
+    if (c->tsn) inf->tx_dynfield_offset = offsetof(struct rte_mbuf, dynfield1);
     ctx->pipe_ring[i] = ut_txr_create((enum ut_txr_mode)c->ring_mode, c->nb_tx_desc[i],
                                       UT_TXV_PIPE_RS_THRESH, c->free_thresh,
                                       c->hung[i] ? UT_TXR_HUNG : ctx->pipe_case.wire_ns);
@@ -5676,7 +5683,7 @@ unsigned int ut_txv_attach_bulk(ut_txv_ctx* ctx, const struct ut_txv_bulk_case* 
                               : ST20_TYPE_FRAME_LEVEL;
   ops.fmt = ST20_FMT_YUV_422_10BIT;
   ops.packing = ST20_PACKING_BPM;
-  ops.width = 1920;
+  ops.width = c->width ? c->width : 1920;
   ops.height = c->height ? c->height : 1080;
   ops.fps = ST_FPS_P59_94;
   ops.framebuff_cnt = 3;
@@ -5693,6 +5700,10 @@ unsigned int ut_txv_attach_bulk(ut_txv_ctx* ctx, const struct ut_txv_bulk_case* 
                   c->st22 ? MT_ST22_HANDLE_TX_VIDEO : MT_HANDLE_TX_VIDEO,
                   c->st22 ? &st22_ops : NULL);
   return s->bulk;
+}
+
+unsigned int ut_txv_builder_ring_room(const ut_txv_ctx* ctx) {
+  return ctx->session.ring_count - 1;
 }
 
 unsigned int ut_txv_first_pool_n(const ut_txv_ctx* ctx) {

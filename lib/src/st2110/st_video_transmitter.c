@@ -1291,6 +1291,17 @@ static __rte_always_inline int video_trs_rl_valid_bulk(
   return valid_bulk;
 }
 
+/* frees the dummies in the bulk of packet 0, which a frame shorter than the bulk has;
+ * returns the pkts left */
+static __rte_always_inline unsigned int video_trs_rl_pkt0_bulk(
+    struct st_tx_video_session_impl* s, struct rte_mbuf** pkts, unsigned int bulk) {
+  unsigned int n = bulk;
+
+  while (st_tx_mbuf_get_idx(pkts[n - 1]) == ST_TX_DUMMY_PKT_IDX) n--;
+  if (unlikely(n < bulk)) video_trs_drop_dummy(s, &pkts[n], bulk - n);
+  return n;
+}
+
 /* sends the n pkts of a frame's last bulk ahead of its dummies, and frees the dummies */
 static __rte_always_inline int video_trs_rl_last_bulk(struct mtl_main_impl* impl,
                                                       struct st_tx_video_session_impl* s,
@@ -1342,9 +1353,11 @@ static int video_trs_rl_pace(struct mtl_main_impl* impl,
   int n = video_trs_rl_valid_bulk(s, &pkts, bulk, &stop_idx);
   if (unlikely(stop_idx == ST_TX_DUMMY_PKT_IDX))
     return video_trs_rl_last_bulk(impl, s, s_port, pkts, n, bulk);
-  if (unlikely(!stop_idx) &&
-      video_trs_rl_pkt0_wait(impl, s, s_port, pkts, n, bulk, &tasklet_ret))
-    return tasklet_ret;
+  if (unlikely(!stop_idx)) {
+    bulk = video_trs_rl_pkt0_bulk(s, pkts, bulk);
+    if (video_trs_rl_pkt0_wait(impl, s, s_port, pkts, n, bulk, &tasklet_ret))
+      return tasklet_ret;
+  }
   /* past the pkts ahead of packet 0, which video_trs_rl_pkt0_wait() sent */
   int pos = ((unsigned int)n == bulk) ? 0 : n;
   video_trs_rl_send_bulk(impl, s, s_port, &pkts[pos], (int)(bulk - pos), false);

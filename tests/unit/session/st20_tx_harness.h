@@ -911,6 +911,8 @@ struct ut_txv_pipe_case {
   bool shared_txq;     /* MTL_FLAG_SHARED_TX_QUEUE enabled on the instance */
   bool zero_rs_thresh; /* dev_info.default_txconf.tx_rs_thresh left at 0 */
   uint16_t rtcp_ring;  /* RTCP on, with a retransmit ring of this size; 0: off */
+  bool disable_bulk;   /* ST20_TX_FLAG_DISABLE_BULK */
+  bool tsc_narrow;     /* the TSC narrow pacing way */
   /* MTL_FLAG_TX_MONO_POOL, with this pool of ut_txv_mono_pool_create() on the port */
   struct rte_mempool* mono_pool;
 };
@@ -1115,8 +1117,11 @@ struct ut_txv_bulk_case {
   bool disable_bulk;
   bool deep;       /* MT_DEV_TX_DESC_DEEP ports */
   uint32_t height; /* 1080 when 0 */
+  uint32_t width;  /* 1920 when 0 */
 };
 unsigned int ut_txv_attach_bulk(ut_txv_ctx* ctx, const struct ut_txv_bulk_case* c);
+/* the pkts the builder ring attach sized takes */
+unsigned int ut_txv_builder_ring_room(const ut_txv_ctx* ctx);
 /* the n of the first pool tv_mempool_init() asked for: port P's header pool */
 unsigned int ut_txv_first_pool_n(const ut_txv_ctx* ctx);
 /* ut_txv_init_rl_pacing() of a one-port 1080p59.94 frame-level session, pre-trained, or

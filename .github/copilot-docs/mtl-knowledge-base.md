@@ -625,11 +625,13 @@ Only AUTO falls back. An explicit `mtl_init_params.pacing` is never replaced by 
 - Pinned by `MtDevPacingTest.*`, `MtlInitParams.Tsn*`, `MtlInitParams.OnlyTsnNeedsATxQueue`, `St20TxSessionVisitTest.*`, `Ways/St20TxSessionVisitExplicitWayTest.*` (each explicit way on each session kind), `St20TxRlTrainingTest.*`, `St20TxAttachFails.ExplicitRl*`, `St20TxQueueRecoveryTest.NoNewQueueEndsTheSession`, `St30TxPacingTest.ExplicitRl*` and `St30TxPacingTest.AutoWithFourMsPtimePacesTsc`.
 
 ### Bulk Size: 4, or 16 on RL
-`s->bulk` is the pkts a builder visit builds and enqueues and an RL/TSC transmitter dequeues and bursts. `tv_bulk()` (`st_tx_video_pacing.c`) sets it in `tv_attach()` after `tv_init_pacing_ways()` and before `tv_init_sw()`, as `tv_mempool_n()` (two transmitter bulks on RL) needs it (`St20TxBulkAttachTest`, `St20TxBulkTest`):
-- `ST_TX_VIDEO_RL_BULK` 16 only with the Sapphire Rapids tuning (`mt_spr_tuning()`, by default on SPR and later): an ST20 frame-level session (`MT_HANDLE_TX_VIDEO`, `ST20_TYPE_FRAME_LEVEL`) whose every port is RL and whose builder ring takes a bulk (`ring_count` > 16, so frames of ≥ 32 pkts).
+`s->bulk` is the pkts a builder visit builds and enqueues and an RL/TSC transmitter dequeues and bursts. `tv_bulk()` (`st_tx_video_pacing.c`) sets it in `tv_attach()` after `tv_init_pacing_ways()` and before `tv_init_sw()`, as `tv_mempool_n()` (two transmitter bulks on RL) needs it (`St20TxBulkAttachTest`, `St20TxBulkTest`).
+`tv_init_bulk()` sizes the builder ring with it: at least 2 bulks, past that no larger than a frame, as it holds later frames.
+
+- `ST_TX_VIDEO_RL_BULK` 16 only with the Sapphire Rapids tuning (`mt_spr_tuning()`, by default on SPR and later): an ST20 frame-level session (`MT_HANDLE_TX_VIDEO`, `ST20_TYPE_FRAME_LEVEL`) whose every port is RL and whose frames have ≥ 32 pkts, so the builder ring takes a bulk.
   The per-visit cost (tasklet dispatch, ring ops, the `mt_txq_burst()` layers, the PMD prologue, the doorbell) then covers 16 pkts.
 - `ST_SESSION_MAX_BULK` 4 (which `ST22_ENCODE_MIN_FRAME_SZ` also uses) otherwise, and always with the tuning off: slice level (a bulk waits for the lines of all its pkts), RTP level, ST22, any TSC/PTP/TSN port.
-- 1 with `ST20_TX_FLAG_DISABLE_BULK`, and `tv_init_pacing()` forces 1 on TSC Narrow.
+- 1 with `ST20_TX_FLAG_DISABLE_BULK` or on TSC Narrow.
 - `tv_init_pacing()` re-runs `tv_bulk()` after an RL training fails to TSC and keeps the smaller: TSC needs 4, and the pools stay sized for 16.
 - `ST_TX_VIDEO_MAX_BULK` sizes `inflight`, `trs_inflight`, `trs_inflight2`, the builder's `struct tv_bulk` (`St20TxFrameStampTest.AllRlBulkOf16BuildsItsPktsInOneVisit`) and the RL transmitter's local `pkts[]`; the TSC, TSN and PTP transmitters never see 16 and keep 4.
 
@@ -1141,7 +1143,7 @@ Several probes are **attach-to-enable**: zero cost until tracing tool attaches.
 
 Cheap checks first, then scarce resources (scheduler, queue), then expensive (memory).
 The attach itself is `tv_attach()` (`st_tx_video_session.c`),
-a list of named steps: `tv_init_format()`, `tv_transmitter_state_init()`, `tv_init_pkt()`, `tv_init_vrx()`, `tv_init_builder()`, `tv_init_ports()`, `tv_init_chain()`, `tv_init_pacing_ways()`, `tv_init_sw()`, `tv_select_build_burst()`, `tv_init_hw()`, `tv_init_hdr()`, `tv_init_rtcp()`, `tv_init_pacing()`, `tv_select_pacing_bursts()`, `tv_init_visit()`, `tv_init_stats()`, `tv_reset_pacing_epoch()`.
+a list of named steps: `tv_init_format()`, `tv_transmitter_state_init()`, `tv_init_pkt()`, `tv_init_vrx()`, `tv_init_builder()`, `tv_init_ports()`, `tv_init_pacing_ways()`, `tv_init_bulk()`, `tv_init_chain()`, `tv_init_sw()`, `tv_select_build_burst()`, `tv_init_hw()`, `tv_init_hdr()`, `tv_init_rtcp()`, `tv_init_pacing()`, `tv_select_pacing_bursts()`, `tv_init_visit()`, `tv_init_stats()`, `tv_reset_pacing_epoch()`.
 A step never cleans up after itself: on a failure `tv_attach()` jumps to its one `fail:`, which calls `tv_uinit()`; `rv_attach()` does the same with `rv_uinit()`.
 
 ### Session Creation Order (RX Video)
@@ -1454,8 +1456,9 @@ when the first wrote a code > 0 (it sent), so the NIC gets two bulks on the crit
    inflight packets alone (`video_trs_rl_xmit()`).
 7. The bulk from the ring: `video_trs_rl_ring_idle()` when empty; `video_trs_rl_last_bulk()`
    when it holds dummies (the packets ahead go, the dummies are freed by
-   `video_trs_drop_dummy()`); packet 0 goes to `video_trs_rl_pkt0_wait()` (a hold to its
-   window, or past its target a warm-up and send); else
+   `video_trs_drop_dummy()`); for packet 0 `video_trs_rl_pkt0_bulk()` first frees the
+   dummies in its bulk, then `video_trs_rl_pkt0_wait()` takes it (a hold to its window, or
+   past its target a warm-up and send); else
    `video_trs_rl_send_bulk()`, with an in-frame pad when `video_trs_rl_pad_due()`.
 
 The pre-arm, tail, hold, release scans and catch-up are in §5 "Warm-Up Padding" and

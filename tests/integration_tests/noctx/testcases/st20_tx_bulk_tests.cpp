@@ -103,16 +103,14 @@ void tinyRlFallbackCase(st_tests_context* ctx, enum st20_fmt fmt) {
  *            TEST_PORT_1: 64x32 YUV 4:2:2 10-bit, BPM, 30 fps, the default bulk, so
  *            each frame has 5 packets.
  * Expect:    kFrames frames done within 2 s.
- * Bug:       SDBQ-4507: the TX ring of a frame of fewer than 8 packets holds 3 packets,
- *            and a bulk of 4 packets never fits in it. A NoCtx case, so that its
+ * Guards:    SDBQ-4507: the TX ring of a frame of fewer than 8 packets held 3 packets or
+ *            fewer, and a bulk of 4 packets never fit in it. A NoCtx case, so that a
  *            stalled session runs in a process of its own: in a shared process, the
  *            sessions after it got no frames.
  */
 MTL_MARK(NoCtxTest, st20_tx_tiny_frame_default_bulk, "mtl_init,st20_tx",
          "ST20_BASE,FRAME_LEVEL", "api_contract,lifecycle",
          "Send 5-packet frames with the default bulk and expect each frame done.");
-MTL_KNOWN_BUG(NoCtxTest, st20_tx_tiny_frame_default_bulk,
-              "SDBQ-4507: a 4-packet bulk does not fit the ring of a tiny frame");
 TEST_F(NoCtxTest, st20_tx_tiny_frame_default_bulk) {
   ctx->para.pacing = ST21_TX_PACING_WAY_TSC;
   initDefaultContext();
@@ -128,7 +126,7 @@ TEST_F(NoCtxTest, st20_tx_tiny_frame_default_bulk) {
 /* st20_tx_tiny_frame_rl_fallback_8bit, st20_tx_tiny_frame_rl_fallback_10bit
  * Config:    initDefaultContext() (auto pacing: RL on a VF). One st20 frame-level TX
  *            session on TEST_PORT_1: 64x32 YUV 4:2:2 8-bit (4 packets each frame) or
- *            10-bit (5 packets), BPM, 30 fps, DISABLE_BULK (no SDBQ-4507).
+ *            10-bit (5 packets), BPM, 30 fps, DISABLE_BULK.
  * Expect:    the port sends kMinTxPackets in 2 s after the frames start.
  * Bug:       SDBQ-4508: RL training fails for such a frame, and the TSC fallback sends
  *            no frame. NoCtx cases, so that the queue state of the fallback stays in

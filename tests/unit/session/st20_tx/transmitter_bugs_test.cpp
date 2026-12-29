@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include "session/st20_tx_harness.h"
 #include "session/st_video_transmitter_harness.h"
 
 namespace {
@@ -215,6 +216,33 @@ TEST_F(St20TxTransmitterBugsTest, ShortBurstCountsOnlyTheSentPkts) {
   EXPECT_EQ(0u, ut_trs_inflight_num(ctx_));
   EXPECT_EQ(4u, ut_trs_port_packets(ctx_));
   EXPECT_EQ(4u * kLen, ut_trs_port_bytes(ctx_));
+}
+
+/* A frame of 1 to 3 pkts is one bulk that dummies fill up: mbufs of 0 bytes. Early, late
+ * or behind the frame before, the NIC gets the pkts and none of the dummies. */
+TEST_F(St20TxTransmitterBugsTest, TheDummiesOfAFrameShorterThanABulkStayOffTheNic) {
+  constexpr uint32_t kDummy = 0xFFFFFFFF; /* ST_TX_DUMMY_PKT_IDX */
+  ASSERT_EQ(0, ut_trs_setup_stream(ctx_, 1000, 64, 1));
+  uint64_t sent = 0, dummies = 0;
+
+  for (uint32_t pkts = 1; pkts <= 3; pkts++) {
+    for (int64_t ahead : {100000, 0, -100000}) {
+      SCOPED_TRACE(testing::Message() << pkts << " pkts, " << ahead << " ns ahead");
+      uint32_t idx[4];
+      for (uint32_t i = 0; i < 4; i++) idx[i] = i < pkts ? i : kDummy;
+      ASSERT_EQ(0,
+                ut_trs_enqueue_stream_bulk(ctx_, idx, 4, ut_trs_last_tsc(ctx_) + ahead));
+      for (int visit = 0; visit < 200; visit++) {
+        ut_trs_call_way_burst(ctx_, ST21_TX_PACING_WAY_RL);
+        ut_trs_advance_mock_tsc(ctx_, 1000);
+      }
+      sent += pkts;
+      dummies += 4 - pkts;
+      EXPECT_EQ(sent, ut_trs_port_packets(ctx_));
+      EXPECT_EQ(dummies, ut_trs_stat_pkts_burst_dummy(ctx_));
+      EXPECT_EQ(0u, ut_trs_inflight_num(ctx_));
+    }
+  }
 }
 
 }  // namespace

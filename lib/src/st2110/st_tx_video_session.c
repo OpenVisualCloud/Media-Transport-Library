@@ -1445,12 +1445,19 @@ static int tv_init_ports(struct mtl_main_impl* impl, struct st_tx_video_session_
   s->tx_mono_pool =
       mt_user_tx_mono_pool(impl) && !(ops->flags & ST20_TX_FLAG_ENABLE_RTCP);
   s->multi_src_port = mt_user_multi_src_port(impl);
+  return 0;
+}
+
+/* the bulk of the pacing ways and the builder ring: no larger than the total pkts, as the
+ * builder fills it with later frames, but a ring of n takes n - 1: always room for a
+ * bulk. The chain mode and the pools need both */
+static void tv_init_bulk(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s) {
+  s->bulk = tv_bulk(impl, s);
   s->ring_count = ST_TX_VIDEO_SESSIONS_RING_SIZE;
-  /* make sure the ring is smaller than total pkts */
-  while (s->ring_count > (unsigned int)s->st20_total_pkts) {
+  while (s->ring_count > (unsigned int)s->st20_total_pkts &&
+         s->ring_count > 2 * s->bulk) {
     s->ring_count /= 2;
   }
-  return 0;
 }
 
 /* zero copy or not, direct or not; no chain for st22, whose frames may be small */
@@ -1550,11 +1557,10 @@ int tv_attach(struct mtl_main_impl* impl, struct st_tx_video_sessions_mgr* mgr,
   tv_init_builder(mgr, s, ops);
   ret = tv_init_ports(impl, s);
   if (ret < 0) return ret;
-  tv_init_chain(impl, s, st22_frame);
   ret = tv_init_pacing_ways(impl, s, st22_frame);
   if (ret < 0) return ret;
-  /* the pools and tv_init_pacing() need it */
-  s->bulk = tv_bulk(impl, s);
+  tv_init_bulk(impl, s);
+  tv_init_chain(impl, s, st22_frame);
 
   ret = tv_init_sw(impl, mgr, s, st22_frame_ops);
   if (ret < 0) {
