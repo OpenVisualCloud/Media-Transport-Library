@@ -1188,22 +1188,43 @@ int ut_admin_video_migrate_busy(bool rx, enum ut_admin_handle handle, bool* pick
 /* The same of a session holding 1 of a scheduler 0 total of 2, which a free and a create
  * replace in its slot while the admin picks scheduler 1 to move it to: by another
  * session, or by one at the same address without its handle yet, of another quota, or,
- * RX only, with ST20_RX_FLAG_DISABLE_MIGRATE. */
+ * RX only, with ST20_RX_FLAG_DISABLE_MIGRATE. UT_ADMIN_REPLACE_NONE keeps the session,
+ * and scheduler 1 has no free slot, RX only. */
 enum ut_admin_replace {
   UT_ADMIN_REPLACE_OTHER,
   UT_ADMIN_REPLACE_NO_HANDLE,
   UT_ADMIN_REPLACE_OTHER_QUOTA,
   UT_ADMIN_REPLACE_NO_MIGRATE,
+  UT_ADMIN_REPLACE_NONE,
 };
 struct ut_admin_replaced {
   int ret;
   bool migrated;
-  bool slot_kept; /* scheduler 0's slot still holds the new session */
+  bool slot_kept; /* scheduler 0's slot still holds the session it had at the move */
   bool moved;     /* scheduler 1 got a session */
   int to_quota_mbs;
 };
 int ut_admin_video_migrate_replaced(bool rx, enum ut_admin_replace how,
                                     struct ut_admin_replaced* r);
+/* A free of a session on scheduler 0 that has read the scheduler from the handle and
+ * waits for its manager mutex while the admin moves the session to scheduler 1. */
+enum ut_admin_free {
+  UT_ADMIN_FREE_ST20_TX,
+  UT_ADMIN_FREE_ST22_TX,
+  UT_ADMIN_FREE_ST20_RX,
+  UT_ADMIN_FREE_ST22_RX,
+};
+struct ut_admin_freed {
+  int ret;       /* of the free */
+  bool attached; /* scheduler 1 still holds the session after it */
+  int from_puts; /* references the free gave back to scheduler 0 */
+  int to_puts;   /* and to scheduler 1 */
+  bool handle_kept;
+};
+/* Frees a session a migration moves to scheduler 1 while the free waits for the mutex, or
+ * with gone one that is on no scheduler. Returns < 0 if the free did not get to the mutex
+ * or the move failed. */
+int ut_admin_video_free(enum ut_admin_free kind, bool gone, struct ut_admin_freed* r);
 /* The admin thread of a new instance, started after its wake signal came: the link polls
  * it ran by timeout_ms. */
 int ut_admin_polls_after_early_wake(int timeout_ms);
