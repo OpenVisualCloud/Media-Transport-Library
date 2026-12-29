@@ -225,6 +225,8 @@ unit_sources = [
   'session/st20_tx/rtp_user_pacing_test.cpp',
   'session/st20_tx/session_lock_starvation_test.cpp',
   'session/st20_tx/session_stats_test.cpp',
+  'session/mgr_uinit_harness.c',
+  'session/mgr_uinit_test.cpp',
   'session/multi_essence_sync_test.cpp',
   'session/rx_redundant_ip_test.cpp',
   'session/rtcp_tx_harness.c',
