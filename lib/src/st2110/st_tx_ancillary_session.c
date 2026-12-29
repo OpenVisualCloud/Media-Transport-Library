@@ -116,7 +116,7 @@ static void tx_ancillary_session_abort_frame(struct mtl_main_impl* impl,
   s->st40_frame_stat = ST40_TX_STAT_WAIT_FRAME;
   s->st40_pkt_idx = 0;
   s->st40_anc_idx = 0;
-  s->calculate_time_cursor = false;
+  s->calculate_time_cursor = true;
   TX_ANC_TEST_RESET_STATE(s);
   s->check_frame_done_time = false;
   s->pacing.tsc_time_cursor = 0;
@@ -1059,6 +1059,7 @@ static int tx_ancillary_session_tasklet_frame(struct mtl_main_impl* impl,
         err("%s(%d), frame %u invalid st40_total_pkts %d\n", __func__, idx,
             next_frame_idx, s->st40_total_pkts);
         s->stat_build_ret_code = -STI_FRAME_APP_ERR_TX_FRAME;
+        tx_ancillary_session_abort_frame(impl, s);
         return MTL_TASKLET_ALL_DONE;
       }
     }
@@ -1230,12 +1231,12 @@ static int tx_ancillary_session_tasklet_frame(struct mtl_main_impl* impl,
     }
     rte_atomic32_dec(&frame->refcnt);
     s->st40_frame_stat = ST40_TX_STAT_WAIT_FRAME;
+    s->check_frame_done_time = true;
     s->st40_pkt_idx = 0;
     s->st40_anc_idx = 0;
     TX_ANC_TEST_FRAME_DONE(s);
     s->port_user_stats.common.port[MTL_SESSION_PORT_P].frames++;
     if (send_r) s->port_user_stats.common.port[MTL_SESSION_PORT_R].frames++;
-    pacing->tsc_time_cursor = 0;
 
     MT_USDT_ST40_TX_FRAME_DONE(s->mgr->idx, s->idx, s->st40_frame_idx,
                                tc_meta->rtp_timestamp);

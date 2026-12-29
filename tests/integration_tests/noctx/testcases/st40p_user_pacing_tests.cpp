@@ -69,6 +69,55 @@ void runSt40pPacingCase(NoCtxTest* test, st_tests_context* ctx, const char* name
   EXPECT_EQ(strategy->idx_tx, strategy->idx_rx) << name << " strategy TX/RX mismatch";
 }
 
+/* Every fourth TX frame is 6 ANCs of 255 bytes, 1912 bytes on the wire: over one packet,
+ * which TX refuses without ST40P_TX_FLAG_SPLIT_ANC_BY_PKT. Checks on every RX frame: it
+ * is the next one-packet frame (its first UDW, populateFrame()), then the checks 1 and 2
+ * of St40pUserPacingOracle for that frame's own request.
+ */
+class RefusedFrameOracle : public St40pUserPacingOracle {
+ public:
+  static constexpr uint32_t kPeriod = 4;
+  static constexpr uint16_t kAncs = 6;
+  static constexpr uint16_t kUdwPerAnc = 255;
+
+  using St40pUserPacingOracle::St40pUserPacingOracle;
+
+  static bool refused(uint32_t idx) {
+    return idx % kPeriod == kPeriod - 1;
+  }
+
+  void txTestFrameModifier(void* frame, size_t frame_size) override {
+    auto* info = static_cast<st40_frame_info*>(frame);
+    if (refused(idx_tx)) {
+      ASSERT_GE(info->udw_buffer_size, static_cast<size_t>(kAncs * kUdwPerAnc));
+      for (uint16_t i = 1; i < kAncs; i++) {
+        info->meta[i] = info->meta[0];
+        info->meta[i].udw_offset = i * kUdwPerAnc;
+      }
+      info->meta_num = kAncs;
+      info->udw_buffer_fill = kAncs * kUdwPerAnc;
+    } else {
+      accepted++;
+    }
+    St40pUserPacingOracle::txTestFrameModifier(frame, frame_size);
+  }
+
+  void rxTestFrameModifier(void* frame, size_t frame_size) override {
+    auto* info = static_cast<st40_frame_info*>(frame);
+    if (refused(idx_rx)) idx_rx++; /* never on the wire */
+    EXPECT_EQ(info->meta_num, 1u) << "a refused frame was sent, before frame " << idx_rx;
+    EXPECT_EQ(info->udw_buff_addr[0], idx_rx & 0xff);
+    St40pUserPacingOracle::rxTestFrameModifier(frame, frame_size);
+  }
+
+  uint32_t accepted = 0;
+
+ protected:
+  /* A step over a refused frame is two periods; check 2 already has each RTP. */
+  void verifyTimestampStep(uint64_t /*frame_idx*/, uint64_t /*ts*/) override {
+  }
+};
+
 }  // namespace
 
 /* st40p_user_pacing: on-epoch requests at 60p (RTP step 1500). */
@@ -108,4 +157,38 @@ MTL_MARK(NoCtxTest, st40p_exact_user_pacing, "st40p_tx,st40p_rx", "EXACT_USER_PA
 TEST_F(NoCtxTest, st40p_exact_user_pacing) {
   runSt40pPacingCase(this, ctx, "st40p_exact_user_pacing", ST_FPS_P60, /*exact=*/true,
                      {0.2, 0.7, -0.1, 0.8, -0.05, 0.33, -0.25, 0.51});
+}
+
+/* st40p_user_pacing_refused_frame: a frame that needs more than one packet goes back to
+ * the app unsent, and the frame after it still leaves at its own time. 4 buffers: a
+ * refused frame that is not handed back stops TX within 16 frames.
+ * 2 s: 70 frames of lead, then 50 frames, 12 of them refused. */
+MTL_MARK(NoCtxTest, st40p_user_pacing_refused_frame, "st40p_tx,st40p_rx", "USER_PACING",
+         "timing,pacing,negative,compliance_oracle",
+         "Runs 60p ST40p USER_PACING where every fourth frame needs more than one packet "
+         "and verifies that only the others arrive, each at its own 0/+1 ms RX time and "
+         "exact 90 kHz RTP tick.");
+TEST_F(NoCtxTest, st40p_user_pacing_refused_frame) {
+  initDefaultContext();
+  if (HasFatalFailure()) return;
+
+  auto bundle = createSt40pHandlerBundle(
+      /*createTx=*/true, /*createRx=*/true,
+      [](St40pHandler* handler) { return new RefusedFrameOracle(handler); },
+      [](St40pHandler* handler) {
+        handler->sessionsOpsTx.flags |= ST40P_TX_FLAG_USER_PACING;
+        handler->sessionsOpsTx.max_udw_buff_size =
+            RefusedFrameOracle::kAncs * RefusedFrameOracle::kUdwPerAnc;
+      });
+  auto* handler = bundle.handler;
+  auto* oracle = static_cast<RefusedFrameOracle*>(bundle.strategy);
+
+  StartFakePtpClock();
+  handler->startSession();
+  ASSERT_EQ(mtl_start(ctx->handle), 0);
+  sleepUntilFailure(2);
+  handler->stopSession();
+
+  EXPECT_GE(handler->txFrames(), 40u);
+  EXPECT_EQ(handler->rxFrames(), oracle->accepted);
 }

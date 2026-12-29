@@ -433,6 +433,10 @@ uint64_t ut_txa_stat_epoch_mismatch(const ut_txa_ctx* ctx) {
   return ctx->session.port_user_stats.common.stat_epoch_mismatch;
 }
 
+uint64_t ut_txa_stat_exceed_frame_time(const ut_txa_ctx* ctx) {
+  return ctx->session.port_user_stats.common.stat_exceed_frame_time;
+}
+
 int ut_txa_notify_late_calls(const ut_txa_ctx* ctx) {
   return ctx->notify_late_calls;
 }
