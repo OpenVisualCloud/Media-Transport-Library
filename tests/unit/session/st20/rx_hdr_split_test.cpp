@@ -205,6 +205,71 @@ TEST_F(St20RxHdrSplitTest, ShortPacketBeforeTheMarkerDrops) {
   EXPECT_EQ(Stats().stat_pkts_not_bpm, 1u);
 }
 
+/* a pkt whose payload is not as long as its header declares; it would complete the frame
+ * with bytes the nic never wrote */
+struct WrongLen {
+  const char* name;
+  bool continuation; /* two rows of half the payload each */
+  int off;           /* bytes the payload is longer than declared */
+};
+class St20RxHdrSplitLenTest : public St20RxHdrSplitTest,
+                              public ::testing::WithParamInterface<WrongLen> {};
+
+TEST_P(St20RxHdrSplitLenTest, OnlyAPayloadOfTheDeclaredLengthCompletesTheFrame) {
+  ASSERT_NO_FATAL_FAILURE(Create(2));
+  EXPECT_EQ(Feed(Pkt(0, 2), 0), 0);
+  ut20_pkt p = Pkt(1, 2);
+  if (GetParam().continuation) {
+    p.row_offset |= 0x8000; /* the continuation bit */
+    p.row_length = kBpm / 2;
+    p.row2_length = kBpm / 2;
+  }
+
+  p.data_len = (uint16_t)(kBpm + GetParam().off);
+  EXPECT_EQ(Feed(p, 1), -EIO);
+  EXPECT_EQ(Stats().stat_pkts_wrong_len_dropped, 1u);
+  EXPECT_EQ(ut20_delivery_count(ctx_), 0);
+
+  /* the dropped pkt took no index: a good copy of it completes the frame */
+  p.data_len = kBpm;
+  EXPECT_EQ(Feed(p, 1), 0);
+  EXPECT_EQ(Stats().stat_pkts_wrong_len_dropped, 1u);
+  ASSERT_NO_FATAL_FAILURE(ExpectOneCompleteFrame(2, 2));
+  ExpectFrameBytes(2);
+}
+
+INSTANTIATE_TEST_SUITE_P(Lengths, St20RxHdrSplitLenTest,
+                         ::testing::Values(WrongLen{"Short", false, -100},
+                                           WrongLen{"Long", false, 1},
+                                           WrongLen{"ShortContinuation", true, -100},
+                                           WrongLen{"LongContinuation", true, 1}),
+                         [](const ::testing::TestParamInfo<WrongLen>& info) {
+                           return info.param.name;
+                         });
+
+/* header split does not strip the flags of a row length, so they count as length */
+TEST_F(St20RxHdrSplitTest, ARowLengthWithAFlagIsAWrongLength) {
+  constexpr uint16_t kRetransmit = 0x1 << 14, kUserMeta = 0x1 << 15;
+  ASSERT_NO_FATAL_FAILURE(Create(2));
+  EXPECT_EQ(Feed(Pkt(0, 2), 0), 0);
+  uint64_t dropped = 0;
+  for (uint16_t flag : {kRetransmit, kUserMeta}) {
+    for (bool second_row : {false, true}) {
+      ut20_pkt p = Pkt(1, 2);
+      p.data_len = kBpm;
+      if (second_row) {
+        p.row_offset |= 0x8000; /* the continuation bit */
+        p.row_length = kBpm / 2;
+        p.row2_length = kBpm / 2;
+      }
+      (second_row ? p.row2_length : p.row_length) |= flag;
+
+      EXPECT_EQ(Feed(p, 1), -EIO) << "flag " << flag << " second row " << second_row;
+      EXPECT_EQ(Stats().stat_pkts_wrong_len_dropped, ++dropped);
+    }
+  }
+}
+
 TEST_F(St20RxHdrSplitTest, MisplacedMarkerPacketIsCopied) {
   ASSERT_NO_FATAL_FAILURE(Create(2));
   EXPECT_EQ(Feed(Pkt(0, 2), 0), 0);
