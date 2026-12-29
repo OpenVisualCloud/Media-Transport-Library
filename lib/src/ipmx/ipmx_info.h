@@ -6,6 +6,7 @@
 #define _IPMX_INFO_H_
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "ipmx/ipmx_api.h"
@@ -36,6 +37,9 @@ extern "C" {
 #define IPMX_RTCP_SR_LEN (28)
 #define IPMX_RTCP_SDES_CNAME (1)
 
+/* every RTCP packet, Info Block and Media Info Block starts with type and length */
+#define IPMX_ITEM_HDR_LEN (4)
+
 static inline void ipmx_put_be16(uint8_t* p, uint16_t v) {
   p[0] = v >> 8;
   p[1] = v & 0xff;
@@ -44,6 +48,24 @@ static inline void ipmx_put_be16(uint8_t* p, uint16_t v) {
 static inline void ipmx_put_be32(uint8_t* p, uint32_t v) {
   ipmx_put_be16(p, v >> 16);
   ipmx_put_be16(p + 2, v & 0xffff);
+}
+
+static inline uint16_t ipmx_get_be16(const uint8_t* p) {
+  return (uint16_t)(p[0] << 8 | p[1]);
+}
+
+static inline uint32_t ipmx_get_be32(const uint8_t* p) {
+  return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+
+/* The octets of the RTCP packet, Info Block or Media Info Block at p: they all have their
+ * length in octets 2 and 3, in 32-bit words less one. 0 if it does not fit in left. */
+static inline size_t ipmx_item_len(const uint8_t* p, size_t left) {
+  size_t len;
+
+  if (left < IPMX_ITEM_HDR_LEN) return 0;
+  len = ((size_t)ipmx_get_be16(&p[2]) + 1) * 4;
+  return len <= left ? len : 0;
 }
 
 struct mtl_main_impl;
@@ -57,6 +79,14 @@ uint16_t ipmx_info_block_build(const struct ipmx_video_info* info, uint8_t* buf)
 /** Write the st22 Info Block, 0x0003 of info then 0x0008 of jxs; its length. */
 uint16_t ipmx_info_block_jxs_build(const struct ipmx_video_info* info,
                                    const struct ipmx_jxs_info* jxs, uint8_t* buf);
+/**
+ * Read the len octets after an SR (TR-10-1 section 8.7) into sr, if they are an IPMX Info
+ * Block. A defect keeps the SR: in the block header it drops the block, in a Media Info
+ * Block it ends the walk with the header and the MIBs before it kept; both set
+ * info_malformed. video_mib as for ipmx_rtcp_parse().
+ */
+void ipmx_info_block_parse(const uint8_t* ext, size_t len, uint16_t video_mib,
+                           struct ipmx_rx_sr_info* sr);
 
 /* The built-in PTP state of one port, as the ts-refclk decision reads it */
 struct ipmx_ptp_snap {

@@ -137,6 +137,84 @@ uint16_t ipmx_info_block_jxs_build(const struct ipmx_video_info* info,
   return IPMX_INFO_BLOCK_JXS_LEN;
 }
 
+/* the inverse of ipmx_info_block_build() for one IPMX_MEDIA_INFO_VIDEO_LEN block */
+static void ipmx_info_parse_video(const uint8_t* mib, struct ipmx_video_info* info) {
+  uint32_t rate = ipmx_get_be32(&mib[76]);
+
+  memcpy(info->sampling, &mib[4], sizeof(info->sampling));
+  info->floating = mib[20] >> 7;
+  info->depth = mib[20] & 0x7f;
+  info->gpm = (mib[21] >> 7) & 1;
+  info->interlaced = (mib[21] >> 6) & 1;
+  info->segmented = (mib[21] >> 5) & 1;
+  info->par_w = mib[22];
+  info->par_h = mib[23];
+  memcpy(info->range, &mib[24], sizeof(info->range));
+  memcpy(info->colorimetry, &mib[36], sizeof(info->colorimetry));
+  memcpy(info->tcs, &mib[56], sizeof(info->tcs));
+  info->width = ipmx_get_be16(&mib[72]);
+  info->height = ipmx_get_be16(&mib[74]);
+  info->rate_num = rate >> 10;
+  info->rate_den = rate & 0x3ff;
+  info->pixclk = (uint64_t)ipmx_get_be32(&mib[80]) << 32 | ipmx_get_be32(&mib[84]);
+  info->htotal = ipmx_get_be16(&mib[88]);
+  info->vtotal = ipmx_get_be16(&mib[90]);
+}
+
+/* TR-10-15 Part 1 section 9, the reserved bits dropped */
+static void ipmx_info_parse_jxs(const uint8_t* mib, struct ipmx_jxs_info* jxs) {
+  uint32_t word1 = ipmx_get_be32(&mib[4]);
+
+  jxs->transmode = word1 >> 31;
+  jxs->packetmode = (word1 >> 30) & 1;
+  jxs->ppih = word1 & 0xffff;
+  jxs->plev = ipmx_get_be16(&mib[8]);
+}
+
+/* one whole Media Info Block of len octets, the first of a type kept; false if it is too
+ * short for its type */
+static bool ipmx_info_parse_mib(const uint8_t* mib, size_t len, uint16_t video_mib,
+                                struct ipmx_rx_sr_info* sr) {
+  uint16_t type = ipmx_get_be16(mib);
+
+  if (type == video_mib) {
+    if (len < IPMX_MEDIA_INFO_VIDEO_LEN) return false;
+    if (!sr->has_video_mib) ipmx_info_parse_video(mib, &sr->info);
+    sr->has_video_mib = true;
+  } else if (type == IPMX_MEDIA_INFO_JXS && video_mib == IPMX_MEDIA_INFO_CBR_VIDEO) {
+    if (len < IPMX_MEDIA_INFO_JXS_LEN) return false;
+    if (!sr->has_jxs_mib) ipmx_info_parse_jxs(mib, &sr->jxs);
+    sr->has_jxs_mib = true;
+  } else {
+    sr->unknown_mib++;
+  }
+  return true;
+}
+
+void ipmx_info_block_parse(const uint8_t* ext, size_t len, uint16_t video_mib,
+                           struct ipmx_rx_sr_info* sr) {
+  size_t block_len = ipmx_item_len(ext, len);
+  size_t mib_len;
+
+  if (len < IPMX_ITEM_HDR_LEN || ipmx_get_be16(ext) != IPMX_INFO_TAG) return;
+  if (block_len < IPMX_INFO_HDR_LEN) {
+    sr->info_malformed = 1;
+    return;
+  }
+
+  sr->has_info = true;
+  sr->info.version = ext[IPMX_INFO_BLOCK_VERSION_OFFSET];
+  memcpy(sr->info.ts_refclk, &ext[IPMX_TS_REFCLK_OFFSET], sizeof(sr->info.ts_refclk));
+  memcpy(sr->info.mediaclk, &ext[IPMX_MEDIACLK_OFFSET], sizeof(sr->info.mediaclk));
+  for (size_t off = IPMX_INFO_HDR_LEN; off < block_len; off += mib_len) {
+    mib_len = ipmx_item_len(&ext[off], block_len - off);
+    if (!mib_len || !ipmx_info_parse_mib(&ext[off], mib_len, video_mib, sr)) {
+      sr->info_malformed = 1;
+      return;
+    }
+  }
+}
+
 struct ipmx_refclk ipmx_refclk_from_ptp(const struct ipmx_ptp_snap* snap,
                                         uint64_t now_ns) {
   struct ipmx_refclk clk = {0};

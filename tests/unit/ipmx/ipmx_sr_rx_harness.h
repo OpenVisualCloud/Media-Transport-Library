@@ -29,7 +29,7 @@ struct ut_srrx_flow {
 };
 
 int ut_srrx_init(void);
-/* ipmx_sr_rx_parse() with the session's video Media Info Block type (0x0001 st20,
+/* ipmx_rtcp_parse() with the session's video Media Info Block type (0x0001 st20,
  * 0x0003 st22) and the poll burst size of lib/src/ipmx/ipmx_sr_rx.c */
 int ut_srrx_parse(const uint8_t* rtcp, size_t len, uint16_t video_mib,
                   struct ipmx_rx_sr_info* sr);

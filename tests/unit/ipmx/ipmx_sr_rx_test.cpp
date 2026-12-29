@@ -13,9 +13,9 @@
  * constant size compressed video 0x0003 (TR-10-11 section 12) and the JPEG XS 0x0008
  * after it (TR-10-15 Part 1 section 9); each counts the other types as unknown.
  *
- * - IpmxSrRxParseTest: ipmx_sr_rx_parse() of an st20 session over golden, compound and
+ * - IpmxSrRxParseTest: ipmx_rtcp_parse() of an st20 session over golden, compound and
  *   malformed packets.
- * - IpmxSrRxSt22ParseTest: ipmx_sr_rx_parse() of an st22 session: VSF and TR-10-15
+ * - IpmxSrRxSt22ParseTest: ipmx_rtcp_parse() of an st22 session: VSF and TR-10-15
  *   golden bytes, the MTL TX builder, 0x0008 limits and the expected type swaps.
  * - IpmxSrRxSessionTest: the per-port queue, the poll from the RX tasklet, the SSRC
  *   check, the counters and the getter return codes, on fake rxqs, st20 and st22.
@@ -238,7 +238,7 @@ Bytes IpmxSr(uint32_t ssrc = kSsrc, uint32_t rtp_ts = 1000,
   return Cat({Sr(ssrc, rtp_ts, InfoBlock(info)), Sdes(ssrc, "192.168.1.10")});
 }
 
-/* ---- ipmx_sr_rx_parse(): golden packets ---- */
+/* ---- ipmx_rtcp_parse(): golden packets ---- */
 
 class IpmxSrRxParseTest : public ::testing::Test {};
 
@@ -548,7 +548,7 @@ INSTANTIATE_TEST_SUITE_P(Cases, IpmxSrRxInfoDefectTest,
                            return std::string(info.param.name);
                          });
 
-/* ---- ipmx_sr_rx_parse() of an st22 session: 0x0003 then 0x0008 ---- */
+/* ---- ipmx_rtcp_parse() of an st22 session: 0x0003 then 0x0008 ---- */
 
 constexpr uint16_t kSt22Mib = IPMX_MEDIA_INFO_CBR_VIDEO;
 

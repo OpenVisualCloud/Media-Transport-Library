@@ -5,7 +5,7 @@
 /**
  * @file ipmx_sr_parse_fuzz.c
  *
- * Sends each input as one RTCP compound packet to ipmx_sr_rx_parse(), the IPMX Sender
+ * Sends each input as one RTCP compound packet to ipmx_rtcp_parse(), the IPMX Sender
  * Report parser of the st20 and st22 RX sessions. The low bit of the first input byte
  * picks the session's video Media Info Block, 0 the st20 0x0001, 1 the st22 0x0003 (with
  * the JPEG XS 0x0008); the rest is the packet.
@@ -21,7 +21,9 @@
 #include <string.h>
 
 #undef MTL_HAS_USDT
-#include "ipmx/ipmx_sr_rx.c"
+#include "ipmx/ipmx_info.c"
+#include "ipmx/ipmx_rtcp.c"
+#include "mt_log.h"
 
 int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
   static bool logging_quiet;
@@ -42,7 +44,7 @@ int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
   buf = malloc(size ? size : 1);
   if (!buf) return 0;
   if (size) memcpy(buf, data, size);
-  ipmx_sr_rx_parse(buf, size, video_mib, &sr);
+  ipmx_rtcp_parse(buf, size, video_mib, &sr);
   free(buf);
   return 0;
 }

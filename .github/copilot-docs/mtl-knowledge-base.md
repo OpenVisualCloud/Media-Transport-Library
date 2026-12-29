@@ -1276,8 +1276,8 @@ app, writes a stat, hands an mbuf to DMA, sends packets) or an invariant.
 The visit-feature order is the code's order from before the renames, kept so behaviour is
 identical. TX runs `tv_visit_features()` first: the retransmits the received NACKs ask for go
 out (`tv_visit_rtcp()`) and the app gets its vsync event before the burst builds new packets
-and asks for the next frame. RX runs `rv_visit_features()` last: the NACKs it sends cover the
-losses the bursts just fed to `rtcp_rx[]`, and the vsync poll follows the frames they
+and asks for the next frame. RX runs `rv_visit_features()` after the bursts: the NACKs it sends cover the
+losses they just fed to `rtcp_rx[]`, and the vsync poll follows the frames they
 delivered.
 
 #### Hook points
@@ -1285,14 +1285,14 @@ delivered.
 | Hook point | Where | Runs | How "on" is tested today |
 |---|---|---|---|
 | TX visit features | `tv_visit_features()`, in `tv_session_visit()` before the burst | once a visit | `ops.flags`: `ST20_TX_FLAG_ENABLE_RTCP` (`tv_visit_rtcp()`), `ST20_TX_FLAG_ENABLE_VSYNC` (`tv_poll_vsync()`) |
-| RX visit features | `rv_visit_features()`, last in `rv_session_visit()`; true when an IPMX SR came | once a visit | `ops.flags`: `ST20_RX_FLAG_ENABLE_VSYNC` (`rv_poll_vsync()`), `ST20_RX_FLAG_ENABLE_RTCP` (`rv_send_nack()`); `s->ipmx_sr` (`rv_ipmx_sr_poll()`, the IPMX SRs, after the media bursts that give their SSRC) |
+| RX visit features | `rv_visit_features()`, then `rv_ipmx_sr_poll()`, last in `rv_session_visit()` | once a visit | `ops.flags`: `ST20_RX_FLAG_ENABLE_VSYNC` (`rv_poll_vsync()`), `ST20_RX_FLAG_ENABLE_RTCP` (`rv_send_nack()`); `s->ipmx_sr` (the IPMX SRs, after the media bursts that give their SSRC) |
 | TX frame begin | the checks in `tv_st20_frame_begin()` / `tv_st22_frame_begin()`, each returning its negated `STI_*` code | once a frame | any test: `meta.user_meta`, `ops->interlaced`, `MT_USDT_*_DUMP_ENABLED()`, `ST20_TX_FLAG_IPMX` (`tv_st22_frame_check_ipmx()`, the JPEG XS header) |
 
 The rule by frequency: once a visit or a frame any test is fine; once a burst or a packet only
 a pointer set at attach (NULL when off: RX `rtcp_rx[]`, `dma_dev`, transmitter `rtcp_tx[]`),
 the variant, a constant option of the variant (`enum rv_burst_opt`, `warm_payload`), or a NULL member of an ops table.
-IPMX keeps it with pointers: `s->ipmx_sr` on TX (transmitter) and RX (`ipmx_sr_rx_media()` per
-burst), and `tp->ipmx_vrx` per packet in the timing parser.
+IPMX keeps it with pointers: `s->ipmx_sr_pending[]` on TX (transmitter) and `s->ipmx_sr` on RX
+(`ipmx_sr_rx_media()` per burst), and `tp->ipmx_vrx` per packet in the timing parser.
 Older tests that break it: `ops.flags & ST20_RX_FLAG_SIMULATE_PKT_LOSS` per packet in
 `rv_burst_loss_rtcp()`, `enable_timing_parser` per packet in `rv_st20_pkt_time()`, `ops.type`
 per burst in `tv_st20_bulk_wait()`.

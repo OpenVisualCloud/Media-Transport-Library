@@ -13,7 +13,6 @@
 #include <string.h>
 
 /* libmtl exports the real ipmx_sr_rx_*(), give the copies compiled here private names */
-#define ipmx_sr_rx_parse ut_srrx_lib_parse
 #define ipmx_sr_rx_init ut_srrx_lib_init
 #define ipmx_sr_rx_uinit ut_srrx_lib_uinit
 #define ipmx_sr_rx_queue_get ut_srrx_lib_queue_get
@@ -162,7 +161,7 @@ int ut_srrx_init(void) {
 
 int ut_srrx_parse(const uint8_t* rtcp, size_t len, uint16_t video_mib,
                   struct ipmx_rx_sr_info* sr) {
-  return ut_srrx_lib_parse(rtcp, len, video_mib, sr);
+  return ipmx_rtcp_parse(rtcp, len, video_mib, sr);
 }
 
 int ut_srrx_burst_size(void) {
