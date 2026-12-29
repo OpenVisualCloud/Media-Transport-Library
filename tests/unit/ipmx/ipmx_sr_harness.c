@@ -11,10 +11,8 @@
 #define ipmx_sr_tx_init ut_sr_tx_init
 #define ipmx_sr_tx_uinit ut_sr_tx_uinit
 #define ipmx_sr_tx_frame_start ut_sr_tx_frame_start
-#define ipmx_sr_tx_send_pending ut_sr_tx_send_pending
-#define ipmx_sr_tx_pending_get ut_sr_tx_pending_get
+#define ipmx_sr_tx_pending_prepare ut_sr_tx_pending_prepare
 #define ipmx_sr_tx_pending_done ut_sr_tx_pending_done
-#define ipmx_sr_tx_rl_lead_ns ut_sr_tx_rl_lead_ns
 #define ipmx_sr_stat_log ut_sr_stat_log
 #define ipmx_sr_stat_take ut_sr_stat_take
 #define ipmx_sr_tx_set_block_version ut_sr_tx_set_block_version
@@ -452,7 +450,6 @@ void ut_sr_set_ts_refclk_begin(ut_sr_ctx* ctx, const char* ts_refclk) {
   struct ipmx_sr_tx* sr = ctx->session.ipmx_sr;
 
   rte_seqcount_write_begin(&sr->app_seq);
-  sr->app_on = true;
   memset(sr->app_refclk, 0, sizeof(sr->app_refclk));
   memcpy(sr->app_refclk, ts_refclk, strlen(ts_refclk));
 }
@@ -634,7 +631,7 @@ void ut_sr_dequeue(ut_sr_ctx* ctx, int s_port, uint64_t ptp_ns, uint32_t rtp_ts,
                    bool late) {
   struct rte_mbuf* pkt0 = ut_sr_pkt(ctx, s_port, 0, rtp_ts, ptp_ns);
   if (!pkt0) return;
-  ut_sr_tx_frame_start(ctx->session.ipmx_sr, s_port, pkt0, late);
+  ut_sr_tx_frame_start(&ctx->session, s_port, pkt0, late);
   rte_pktmbuf_free(pkt0);
 }
 
@@ -742,7 +739,7 @@ uint64_t ut_sr_rl_lead_ns(ut_sr_ctx* ctx, int s_port, uint64_t pad_ns,
   memset(&plan, 0, sizeof(plan));
   plan.pad_ns = pad_ns;
   plan.pad_size = pad_size;
-  return ut_sr_tx_rl_lead_ns(ctx->session.ipmx_sr, s_port, &plan);
+  return ipmx_sr_tx_rl_lead_ns(&ctx->session, s_port, &plan);
 }
 
 void ut_sr_trs_setup(ut_sr_ctx* ctx, unsigned int bulk, long double trs_ns,
@@ -818,6 +815,19 @@ int ut_sr_call_rl(ut_sr_ctx* ctx) {
 
 int ut_sr_call_tsc(ut_sr_ctx* ctx) {
   return ut_sr_call(ctx, video_trs_tsc_burst);
+}
+
+int ut_sr_call_be(ut_sr_ctx* ctx) {
+  return ut_sr_call(ctx, video_trs_be_burst);
+}
+
+void ut_sr_recover(ut_sr_ctx* ctx) {
+  ut_ring_drain(ctx->session.ring[MTL_SESSION_PORT_P]);
+  st_tx_video_transmitter_state_cleanup(&ctx->session);
+}
+
+void ut_sr_set_link_down(ut_sr_ctx* ctx, bool down) {
+  rte_atomic32_set(&ctx->impl.inf[MTL_PORT_P].link_down, down);
 }
 
 int ut_sr_call_ptp(ut_sr_ctx* ctx) {

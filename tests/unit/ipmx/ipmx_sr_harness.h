@@ -148,7 +148,7 @@ bool ut_sr_attached(const ut_sr_ctx* ctx);
 /* the static ipmx_sr_tx_build() of the attached session */
 uint16_t ut_sr_build(ut_sr_ctx* ctx, uint8_t* rtcp, uint64_t tai_ns, uint32_t rtp_ts);
 /* What the transmitter does with packet 0 of a frame: ipmx_sr_tx_frame_start() on
- * dequeue, then ipmx_sr_tx_before_burst() and its burst on the s_port queue. */
+ * dequeue, then ipmx_sr_tx_pending_get() and its burst on the s_port queue. */
 void ut_sr_frame(ut_sr_ctx* ctx, int s_port, uint64_t ptp_ns, uint32_t rtp_ts, bool late);
 /* the two halves of ut_sr_frame() */
 void ut_sr_dequeue(ut_sr_ctx* ctx, int s_port, uint64_t ptp_ns, uint32_t rtp_ts,
@@ -200,7 +200,11 @@ long double ut_sr_trs_pads_end(const ut_sr_ctx* ctx, int s_port);
 int ut_sr_trs_enqueue(ut_sr_ctx* ctx, uint32_t pkt_idx, uint32_t rtp_ts, uint64_t target);
 int ut_sr_call_rl(ut_sr_ctx* ctx);
 int ut_sr_call_tsc(ut_sr_ctx* ctx);
+int ut_sr_call_be(ut_sr_ctx* ctx);
 int ut_sr_call_ptp(ut_sr_ctx* ctx);
+/* drops the pkts in software as a queue recovery does */
+void ut_sr_recover(ut_sr_ctx* ctx);
+void ut_sr_set_link_down(ut_sr_ctx* ctx, bool down);
 /* give the s_port interface a launch-time flag; its packets then carry their target */
 int ut_sr_set_launch_time(ut_sr_ctx* ctx, int s_port);
 int ut_sr_call_launch_time(ut_sr_ctx* ctx);

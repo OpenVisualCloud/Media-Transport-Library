@@ -522,6 +522,11 @@ struct st_tx_video_session_impl {
   struct mt_rtcp_tx* rtcp_tx[MTL_SESSION_PORT_MAX];
   struct mt_rxq_entry* rtcp_q[MTL_SESSION_PORT_MAX];
   struct ipmx_sr_tx* ipmx_sr; /* NULL without ST20_TX_FLAG_IPMX */
+  /* The SR that waits for its packet 0, NULL for none and without ipmx_sr. Set by
+   * ipmx_sr_tx_frame_start(). The queue owns it once it took it,
+   * ipmx_sr_tx_pending_done(). Else the next frame start frees it, also after a recovery
+   * or a link down, or ipmx_sr_tx_uinit(). */
+  struct rte_mbuf* ipmx_sr_pending[MTL_SESSION_PORT_MAX];
 
   /* API counters, loaded lock-free by stats get, a formal C11 race that aligned 64-bit
    * counters on 64-bit targets survive: after tv_attach() only ++ / += by the session's

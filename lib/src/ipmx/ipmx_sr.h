@@ -29,7 +29,7 @@ struct ipmx_sr_stat {
   uint64_t alloc_fail;
   uint64_t
       burst_fail;   /* refused attempts, each retried ahead of packet 0, not lost SRs */
-  uint64_t dropped; /* freed as their packet 0 never went out, a queue recovery */
+  uint64_t dropped; /* freed as their packet 0 never went out: recovery, link down */
 };
 
 /* One ST 2022-7 leg's SR, to that leg's destination on that leg's queue */
@@ -40,13 +40,9 @@ struct ipmx_sr_leg {
   bool ipv4_cksum_offload;
   struct rte_mempool* pool;
   char cname[IPMX_SR_CNAME_MAX];
-  uint8_t cname_len;
-  uint32_t info_gen; /* the info_block generation this leg sent last */
   /* the session's port counters, the SR packet and octet counts at its send */
   const struct st_tx_port_stats* stats;
-  uint32_t last_rtp_ts; /* of the pending SR, matched against the burst's packet 0 */
-  /* built when packet 0 is dequeued, sent on its queue right before it */
-  struct rte_mbuf* pending;
+  uint32_t pending_rtp_ts; /* of s->ipmx_sr_pending[], matched against packet 0's */
   struct ipmx_sr_stat stat;
 };
 
@@ -59,19 +55,14 @@ struct ipmx_sr_tx {
   _Atomic uint8_t block_version;
   rte_seqcount_t info_seq; /* the transmitter writes ts_refclk and the version under it */
   char localmac[IPMX_TS_REFCLK_LEN];
-  /* ipmx_sr_tx_set_ts_refclk() stages these, the transmitter takes them at packet 0 */
-  rte_seqcount_t app_seq;
-  bool app_on;
+  /* of ipmx_sr_tx_set_ts_refclk(), empty for none; written under app_seq */
   char app_refclk[IPMX_TS_REFCLK_LEN];
+  rte_seqcount_t app_seq;
   /* transmitter only */
-  uint32_t app_seq_seen;
-  bool app_active;
-  struct ipmx_refclk refclk;
-  bool refclk_known; /* false: refclk is not the one on the wire */
   bool sr_built;
   /* info_block refreshes once a frame, at the RTP timestamp of that frame */
-  uint32_t info_gen;
   uint32_t info_rtp_ts;
+  uint8_t info_unsent; /* a bit per leg that has not sent the info_block yet */
   uint8_t info_block[IPMX_INFO_BLOCK_JXS_LEN];
   uint16_t info_block_len;
   /* st22: the Media Info Block 0x0008 and the SDP read these, fixed at create */
@@ -81,8 +72,7 @@ struct ipmx_sr_tx {
   struct ipmx_sr_leg leg[MTL_SESSION_PORT_MAX];
   /* ipmx_sdp_tx_get() only, under the session lock */
   uint64_t sdp_sess_id;
-  uint64_t sdp_sess_version;
-  bool sdp_taken;
+  uint64_t sdp_sess_version; /* 1 at the first SDP, whose media differ from none */
   struct ipmx_sdp_media sdp_last;
 };
 
@@ -99,48 +89,46 @@ int ipmx_sr_tx_init(struct mtl_main_impl* impl, struct st_tx_video_session_impl*
 void ipmx_sr_tx_uinit(struct st_tx_video_session_impl* s);
 /**
  * Build the s_port SR + SDES CNAME compound of the frame pkt0 starts; late is true when
- * pkt0 is already due. Tasklet safe.
+ * pkt0 is already due. Tasklet safe, nothing without s->ipmx_sr.
  */
-void ipmx_sr_tx_frame_start(struct ipmx_sr_tx* sr, enum mtl_session_port s_port,
-                            struct rte_mbuf* pkt0, bool late);
-/** Whether s_port holds an SR for its next packet 0. */
-static inline bool ipmx_sr_tx_has_pending(const struct ipmx_sr_tx* sr,
-                                          enum mtl_session_port s_port) {
-  return sr->leg[s_port].pending;
+void ipmx_sr_tx_frame_start(struct st_tx_video_session_impl* s,
+                            enum mtl_session_port s_port, struct rte_mbuf* pkt0,
+                            bool late);
+/** The rest of ipmx_sr_tx_pending_get(), with an SR pending. */
+struct rte_mbuf* ipmx_sr_tx_pending_prepare(struct st_tx_video_session_impl* s,
+                                            enum mtl_session_port s_port,
+                                            struct rte_mbuf** pkts, uint16_t nb_pkts);
+/**
+ * The SR to burst right ahead of pkts: with the launch time of their first and the leg's
+ * packet and octet counts as of now. NULL, as for most bursts, when no SR waits or pkts
+ * do not start its frame.
+ */
+static inline struct rte_mbuf* ipmx_sr_tx_pending_get(struct st_tx_video_session_impl* s,
+                                                      enum mtl_session_port s_port,
+                                                      struct rte_mbuf** pkts,
+                                                      uint16_t nb_pkts) {
+  if (!s->ipmx_sr_pending[s_port]) return NULL;
+  return ipmx_sr_tx_pending_prepare(s, s_port, pkts, nb_pkts);
 }
 /**
- * The pending SR of pkt0's frame, with pkt0's launch time and the leg's packet and octet
- * counts as of now, for a caller that bursts it right ahead of pkt0; NULL when pkt0 has
- * none. It stays pending until
- * ipmx_sr_tx_pending_done() reports the queue took it.
+ * Tell whether the queue took the SR of ipmx_sr_tx_pending_get(). If not, the SR stays
+ * pending and packet 0 must wait, to be retried behind it.
  */
-struct rte_mbuf* ipmx_sr_tx_pending_get(struct ipmx_sr_tx* sr,
-                                        enum mtl_session_port s_port,
-                                        struct rte_mbuf* pkt0);
-/** Whether the queue took the SR of ipmx_sr_tx_pending_get(); it owns it if sent. */
-void ipmx_sr_tx_pending_done(struct ipmx_sr_tx* sr, enum mtl_session_port s_port,
-                             bool sent);
-bool ipmx_sr_tx_send_pending(struct ipmx_sr_tx* sr, enum mtl_session_port s_port,
-                             struct mt_txq_entry* queue, struct rte_mbuf* pkt0);
-/**
- * Burst the SR of pkt0's frame on queue, the queue pkt0 is about to be burst on, with
- * pkt0's launch time. False when the queue refused the SR: pkt0 must not be burst now,
- * the SR goes ahead of it on its retry.
- */
-static inline bool ipmx_sr_tx_before_burst(struct ipmx_sr_tx* sr,
-                                           enum mtl_session_port s_port,
-                                           struct mt_txq_entry* queue,
-                                           struct rte_mbuf* pkt0) {
-  if (likely(!ipmx_sr_tx_has_pending(sr, s_port))) return true;
-  return ipmx_sr_tx_send_pending(sr, s_port, queue, pkt0);
-}
+void ipmx_sr_tx_pending_done(struct st_tx_video_session_impl* s,
+                             enum mtl_session_port s_port, bool sent);
 /**
  * The shaper time the pending SR takes ahead of packet 0, by an armed RL pad plan. An
  * unarmed warm-up counts whole trs pads and packet 0 waits in software for its target,
  * so there packet 0 leaves up to one SR shaper time late.
  */
-uint64_t ipmx_sr_tx_rl_lead_ns(const struct ipmx_sr_tx* sr, enum mtl_session_port s_port,
-                               const struct st_tx_video_rl_plan* plan);
+static inline uint64_t ipmx_sr_tx_rl_lead_ns(const struct st_tx_video_session_impl* s,
+                                             enum mtl_session_port s_port,
+                                             const struct st_tx_video_rl_plan* plan) {
+  const struct rte_mbuf* pending = s->ipmx_sr_pending[s_port];
+
+  if (!pending || !plan->pad_size) return 0;
+  return (uint64_t)(plan->pad_ns * pending->pkt_len / plan->pad_size);
+}
 /** -EIO without s->ipmx_sr; never blocks the transmitter. */
 int ipmx_sr_tx_set_block_version(struct st_tx_video_session_impl* s, uint8_t version);
 /** -EIO without s->ipmx_sr, -EINVAL on a malformed ts_refclk; NULL drops the override. */

@@ -339,6 +339,38 @@ TEST_F(IpmxSrTrsTest, PtpOverduePacket0CountsLate) {
   EXPECT_EQ(Late(), 1u);
 }
 
+/* packet 0 is held with its SR pending; what drops packet 0 leaves the SR for the next
+ * frame start to free, so the next frame gets its own SR and only that */
+TEST_F(IpmxSrTrsTest, RecoveryDropsThePendingSrAtTheNextFrame) {
+  ASSERT_EQ(ut_sr_trs_enqueue(ctx_, 0, kRtpTs, kTarget), 0);
+  ut_sr_set_now(ctx_, kEarly);
+  ut_sr_call_tsc(ctx_);
+  ut_sr_recover(ctx_);
+  ASSERT_EQ(ut_sr_trs_enqueue(ctx_, 0, kRtpTs + 1501, kTarget), 0);
+  ut_sr_set_now(ctx_, kTarget);
+  ut_sr_call_tsc(ctx_);
+  EXPECT_EQ(Wire(), (Codes{"S", "P0"}));
+  struct ut_sr_counts c;
+  ut_sr_counts(ctx_, kPortP, &c);
+  EXPECT_EQ(c.sent, 1u);
+  EXPECT_EQ(c.dropped, 1u);
+}
+
+TEST_F(IpmxSrTrsTest, LinkDownDropsThePendingSrAtTheNextFrame) {
+  ut_sr_set_now(ctx_, kLate);
+  ut_sr_set_link_down(ctx_, true);
+  for (uint32_t i : {0u, 1u}) {
+    ASSERT_EQ(ut_sr_trs_enqueue(ctx_, 0, kRtpTs + i * 1501, kTarget), 0);
+    ut_sr_call_tsc(ctx_);
+  }
+  EXPECT_EQ(Wire(), Codes{});
+  struct ut_sr_counts c;
+  ut_sr_counts(ctx_, kPortP, &c);
+  EXPECT_EQ(c.sent, 0u);
+  EXPECT_EQ(c.dropped, 1u);
+  EXPECT_EQ(ut_sr_pool_in_use(ctx_, kPortP), 1u);
+}
+
 TEST_F(IpmxSrTrsTest, LaunchTimeSrTakesPacket0LaunchTime) {
   ASSERT_EQ(ut_sr_trs_enqueue(ctx_, 0, kRtpTs, kTarget), 0);
   ut_sr_set_now(ctx_, kEarly);

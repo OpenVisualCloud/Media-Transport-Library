@@ -380,6 +380,7 @@ TEST_P(IpmxSt22SrPacingTest, SrRightBeforePacket0AndPadsNotCounted) {
 
 const PacingCase kPacingCases[] = {
     {"Tsc", ut_sr_call_tsc, true},
+    {"Be", ut_sr_call_be, true},
     {"Ptp", ut_sr_call_ptp, true},
     {"LaunchTime", ut_sr_call_launch_time, false},
 };

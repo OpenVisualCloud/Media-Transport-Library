@@ -1065,7 +1065,8 @@ static void tv_frames_release(struct st_tx_video_session_impl* s) {
   }
 }
 
-/* Releases every mbuf reference this port still holds in software. Must run before
+/* Releases every mbuf reference this port still holds in software, but ipmx_sr_pending[],
+ * which its next frame start or ipmx_sr_tx_uinit() frees. Must run before
  * tv_uinit_hw(), which frees and clears s->pad[] and s->pre_arm_pad[]: the pad references
  * retained by failed bursts can only be given back while those pointers are still live.
  *

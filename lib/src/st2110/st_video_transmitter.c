@@ -264,6 +264,34 @@ static inline void video_trs_pkts_sent(struct mtl_main_impl* impl,
   video_trs_sent_stats(s, s_port, p->queued_bytes, pkts, nb_pkts, tx);
 }
 
+typedef uint16_t (*video_trs_xmit_fn)(struct mtl_main_impl* impl,
+                                      struct st_tx_video_session_impl* s,
+                                      enum mtl_session_port s_port,
+                                      struct rte_mbuf** tx_pkts, uint16_t nb_pkts);
+
+/* bursts the IPMX SR that waits ahead of pkts; false if refused, pkts wait behind it */
+static __rte_always_inline bool video_trs_sr_xmit(struct mtl_main_impl* impl,
+                                                  struct st_tx_video_session_impl* s,
+                                                  enum mtl_session_port s_port,
+                                                  struct rte_mbuf** pkts,
+                                                  uint16_t nb_pkts,
+                                                  video_trs_xmit_fn burst) {
+  struct rte_mbuf* sr = ipmx_sr_tx_pending_get(s, s_port, pkts, nb_pkts);
+  if (!sr) return true;
+
+  bool sent = burst(impl, s, s_port, &sr, 1);
+  ipmx_sr_tx_pending_done(s, s_port, sent);
+  return sent;
+}
+
+static uint16_t video_trs_queue_burst(struct mtl_main_impl* impl,
+                                      struct st_tx_video_session_impl* s,
+                                      enum mtl_session_port s_port,
+                                      struct rte_mbuf** tx_pkts, uint16_t nb_pkts) {
+  MTL_MAY_UNUSED(impl);
+  return mt_txq_burst(s->queue[s_port], tx_pkts, nb_pkts);
+}
+
 /* video_trs_xmit() of a port whose link is up: one copy, which each caller calls after
  * its inline link check */
 static __rte_noinline uint16_t video_trs_xmit_up(struct mtl_main_impl* impl,
@@ -271,8 +299,7 @@ static __rte_noinline uint16_t video_trs_xmit_up(struct mtl_main_impl* impl,
                                                  enum mtl_session_port s_port,
                                                  struct rte_mbuf** tx_pkts,
                                                  uint16_t nb_pkts) {
-  if (s->ipmx_sr &&
-      !ipmx_sr_tx_before_burst(s->ipmx_sr, s_port, s->queue[s_port], tx_pkts[0]))
+  if (!video_trs_sr_xmit(impl, s, s_port, tx_pkts, nb_pkts, video_trs_queue_burst))
     return video_trs_xmit_fail(s, s_port, mt_get_tsc(impl));
   uint32_t pkt_idx = st_tx_mbuf_get_idx(tx_pkts[0]);
   struct st_frame_trans* frame = (0 == pkt_idx) ? st_tx_mbuf_get_priv(tx_pkts[0]) : NULL;
@@ -501,19 +528,6 @@ static uint16_t video_trs_xmit_pads(struct mtl_main_impl* impl,
   return tx;
 }
 
-/* The SR of packet 0's frame ahead of it on an RL port, timed as a pad. False when the
- * NIC refused it: packet 0 waits, the SR retries ahead of it. */
-static bool video_trs_rl_sr_xmit(struct mtl_main_impl* impl,
-                                 struct st_tx_video_session_impl* s,
-                                 enum mtl_session_port s_port, struct rte_mbuf* pkt0) {
-  if (likely(!ipmx_sr_tx_has_pending(s->ipmx_sr, s_port))) return true;
-  struct rte_mbuf* sr = ipmx_sr_tx_pending_get(s->ipmx_sr, s_port, pkt0);
-  if (!sr) return true;
-  uint16_t tx = video_trs_xmit_pads(impl, s, s_port, &sr, 1);
-  ipmx_sr_tx_pending_done(s->ipmx_sr, s_port, tx);
-  return tx;
-}
-
 /* video_trs_xmit() of an RL port, which reads the pkts before the NIC owns them and
  * keeps the wire end */
 static uint16_t video_trs_rl_xmit(struct mtl_main_impl* impl,
@@ -524,7 +538,8 @@ static uint16_t video_trs_rl_xmit(struct mtl_main_impl* impl,
 
   if (unlikely(video_trs_link_down(impl, s, s_port, NULL)))
     return video_trs_link_down_drop(s, tx_pkts, nb_pkts);
-  if (s->ipmx_sr && nb_pkts && !video_trs_rl_sr_xmit(impl, s, s_port, tx_pkts[0]))
+  /* the SR is timed as a pad */
+  if (!video_trs_sr_xmit(impl, s, s_port, tx_pkts, nb_pkts, video_trs_xmit_pads))
     return 0;
   video_trs_pkts_prepare(s, s_port, tx_pkts, nb_pkts, &p);
   uint16_t tx = video_trs_rl_txq_xmit(impl, s, s_port, tx_pkts, nb_pkts, true);
@@ -709,7 +724,7 @@ static __rte_noinline bool video_trs_rl_pre_arm(struct mtl_main_impl* impl,
     return false;
   }
   /* an armed plan ends the pads the SR's shaper time early, packet 0 keeps its launch */
-  if (s->ipmx_sr) target_tsc -= ipmx_sr_tx_rl_lead_ns(s->ipmx_sr, s_port, plan);
+  target_tsc -= ipmx_sr_tx_rl_lead_ns(s, s_port, plan);
 
   gap = (int64_t)(target_tsc - mt_get_tsc(impl));
   /* the lower bound is video_trs_rl_warm_up()'s pkts_needed < 0 */
@@ -853,7 +868,6 @@ static __rte_noinline uint16_t video_trs_rl_xmit_tail(struct mtl_main_impl* impl
                                                       uint16_t* pads_tx) {
   const struct st_tx_video_rl_plan* plan = &s->rl_plan[s_port];
   struct rte_mbuf* tx_pkts[ST_TX_VIDEO_RL_MAX_PADS_PER_BURST + 1 + ST_TX_VIDEO_MAX_BULK];
-  struct rte_mbuf* sr = NULL;
   struct rte_mbuf** pkts = &s->trs_inflight[s_port][s->trs_inflight_idx[s_port]];
   uint16_t nb_pkts = s->trs_inflight_num[s_port];
   struct st_tx_video_rl_burst b = {0};
@@ -870,7 +884,7 @@ static __rte_noinline uint16_t video_trs_rl_xmit_tail(struct mtl_main_impl* impl
   if (unlikely(video_trs_link_down(impl, s, s_port, NULL)))
     return video_trs_link_down_drop(s, pkts, nb_pkts);
   /* the pads end the SR's shaper time early, as video_trs_rl_pre_arm() planned them */
-  if (s->ipmx_sr) target_tsc -= ipmx_sr_tx_rl_lead_ns(s->ipmx_sr, s_port, plan);
+  target_tsc -= ipmx_sr_tx_rl_lead_ns(s, s_port, plan);
   uint64_t now = mt_get_tsc(impl);
   long double drained = RTE_MAX(s->trs_rl_drained[s_port], now - plan->bucket_ns);
 
@@ -891,13 +905,13 @@ static __rte_noinline uint16_t video_trs_rl_xmit_tail(struct mtl_main_impl* impl
   video_trs_rl_pads_ref(s, s_port, (int16_t)b.coarse, (int16_t)b.fine,
                         (int16_t)(b.n - b.coarse - b.fine));
   uint16_t head = b.n;
-  if (s->ipmx_sr) sr = ipmx_sr_tx_pending_get(s->ipmx_sr, s_port, pkts[0]);
+  struct rte_mbuf* sr = ipmx_sr_tx_pending_get(s, s_port, pkts, nb_pkts);
   if (sr) tx_pkts[head++] = sr;
   for (uint16_t i = 0; i < nb_pkts; i++) tx_pkts[head + i] = pkts[i];
   video_trs_pkts_prepare(s, s_port, pkts, nb_pkts, &p);
 
   uint16_t tx = video_trs_rl_txq_xmit(impl, s, s_port, tx_pkts, head + nb_pkts, false);
-  if (sr) ipmx_sr_tx_pending_done(s->ipmx_sr, s_port, tx > b.n);
+  if (sr) ipmx_sr_tx_pending_done(s, s_port, tx > b.n);
   *pads_tx = RTE_MIN(tx, b.n);
   uint16_t pkts_tx = tx > head ? tx - head : 0;
   if (*pads_tx < b.coarse + b.fine) {
@@ -1259,8 +1273,7 @@ static __rte_always_inline bool video_trs_rl_pkt0_wait(struct mtl_main_impl* imp
   uint64_t cur_tsc = mt_get_tsc(impl);
   if (pos) video_trs_rl_send_bulk(impl, s, s_port, pkts, pos, true);
   uint64_t target_tsc = st_tx_mbuf_get_tsc(pkts[pos]);
-  if (s->ipmx_sr)
-    ipmx_sr_tx_frame_start(s->ipmx_sr, s_port, pkts[pos], cur_tsc >= target_tsc);
+  ipmx_sr_tx_frame_start(s, s_port, pkts[pos], cur_tsc >= target_tsc);
   dbg("%s(%d), first pkt, ts cur %" PRIu64 " target %" PRIu64 "\n", __func__, s->idx,
       cur_tsc, target_tsc);
   /* before its pads: this frame start may end the drop after a link up */
@@ -1412,11 +1425,6 @@ static inline uint16_t video_trs_tsn_xmit(struct mtl_main_impl* impl,
     s->trs_wire_tsc[s_port] = last_tsc;
   return tx;
 }
-
-typedef uint16_t (*video_trs_xmit_fn)(struct mtl_main_impl* impl,
-                                      struct st_tx_video_session_impl* s,
-                                      enum mtl_session_port s_port,
-                                      struct rte_mbuf** tx_pkts, uint16_t nb_pkts);
 
 typedef uint64_t (*video_trs_clock_fn)(struct mtl_main_impl* impl);
 
@@ -1581,7 +1589,7 @@ static __rte_always_inline int video_trs_pace(struct mtl_main_impl* impl,
   uint64_t target = paced || begins ? way->target_of(pkts[0]) : 0;
   /* TSN reads no clock to pace: its packet 0 is late on the PTP time it launches on */
   if (s->ipmx_sr && begins)
-    ipmx_sr_tx_frame_start(s->ipmx_sr, s_port, pkts[0],
+    ipmx_sr_tx_frame_start(s, s_port, pkts[0],
                            (paced ? now : video_trs_ptp_now(impl)) >= target);
   if (paced && video_trs_hold(impl, s, s_port, pkts, n, now, target, &tasklet_ret))
     return tasklet_ret;

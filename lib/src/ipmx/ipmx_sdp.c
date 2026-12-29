@@ -237,9 +237,8 @@ int ipmx_sdp_tx_get(struct st_tx_video_session_impl* s, char* buf, size_t len) {
   ipmx_sdp_media_of(s, &m);
   /* m is zeroed before it is filled, so its padding compares equal */
   /* NOLINTNEXTLINE(bugprone-suspicious-memory-comparison) */
-  if (sr->sdp_taken && memcmp(&m, &sr->sdp_last, sizeof(m))) sr->sdp_sess_version++;
+  if (memcmp(&m, &sr->sdp_last, sizeof(m))) sr->sdp_sess_version++;
   memcpy(&sr->sdp_last, &m, sizeof(m));
-  sr->sdp_taken = true;
   version = sr->sdp_sess_version;
   tx_video_session_put(mgr, idx);
 

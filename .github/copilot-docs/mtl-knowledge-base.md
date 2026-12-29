@@ -715,7 +715,7 @@ At target − `warm_pkts`·`trs` the RL transmitter warms the NIC shaper with pa
       A timeslot passes those tokens at the true rate, which drains at least S per `pad_ns`, so this holds whatever the NIC clock (`St20TxRlModelTest.TokensCoverEveryIceTimeslot` checks it against a copy of ice's encode on all four psm_clks).
 - With a plan, `video_trs_rl_pre_arm()` queues pads that a shaper with a `bucket_ns` bucket would finish at the target; the real one, an aim smaller, finishes them at target + aim. Packet 0 follows them to the NIC in the same pass, so the shaper, not the tasklet, sets its launch.
   With `ST20_TX_FLAG_IPMX` the frame's RTCP Sender Report sits between the pads and packet 0 on the same queue, and the pre-arm target leads by the SR's shaper time (`ipmx_sr_tx_rl_lead_ns()`).
-  `video_trs_rl_xmit_tail()` puts the SR in its one burst after the pads, and `video_trs_rl_xmit()` sends it alone through `video_trs_xmit_pads()` first (`video_trs_rl_sr_xmit()`). Both count its bytes in `trs_rl_pads_end`, and a refused SR stays pending ahead of packet 0.
+  `video_trs_rl_xmit_tail()` puts the SR in its one burst after the pads, and `video_trs_rl_xmit()` sends it alone through `video_trs_xmit_pads()` first. Both count its bytes in `trs_rl_pads_end`, and a refused SR stays pending ahead of packet 0.
   Every drain end the pre-arm counts, its idle clamp included, is the shaper's less the aim (`St20TxRlFastClockTest.FluidShaperLaunchesOneAimPastTheTarget`).
 - IPMX Sender Report, its RX and the SDP (`lib/src/ipmx/`). The TX SR is 204 B of RTCP (SR 28 + IPMX Info Block 176, built at create by `lib/src/ipmx/ipmx_info.c`, ts-refclk and block version refreshed per frame, one block shared by both 2022-7 legs) plus the SDES CNAME, about 270 B on the wire.
   Its packet and octet counts are the leg's `port_user_stats.common.port[]` `packets` and `bytes` less 54 B of Ethernet, IPv4, UDP and RTP header a packet, mod 2^32, written when the SR is handed to the queue (`ipmx_sr_tx_pending_get()`), so an RL tail retried after packet 0's dequeue is in them.
@@ -1303,9 +1303,10 @@ On RL the packet goes inside the tail's one xmit, between the pads and the packe
 (`video_trs_rl_xmit_tail()` fills `tx_pkts` with the pads, the SR, then the inflight packets),
 so the shaper times it as it times the pads, and the pre-arm target leads by its shaper time;
 an RL packet 0 without a tail sends it alone first in `video_trs_rl_xmit()`
-(`video_trs_rl_sr_xmit()`, through `video_trs_xmit_pads()`), a refusal holding packet 0. On
+(through `video_trs_xmit_pads()`), a refusal holding packet 0. On
 TSC, BE, PTP and TSN it goes before the xmit that carries packet 0, in `video_trs_xmit_up()`, a
-refusal counting as an xmit fail (`video_trs_xmit_fail()`) with packet 0 kept back.
+refusal counting as an xmit fail (`video_trs_xmit_fail()`) with packet 0 kept back. All three
+xmits ask for it with `ipmx_sr_tx_pending_get()` and report with `ipmx_sr_tx_pending_done()`.
 
 Planned, not in the code: per hook point an array of the enabled features' functions, built at
 attach from each feature's ops struct, so a hook with no feature costs one count test.
