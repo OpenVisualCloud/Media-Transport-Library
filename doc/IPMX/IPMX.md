@@ -1080,6 +1080,7 @@ rerun on 2026-11-16 and the JPEG XS RGB 10-bit points added on 2026-11-17:
 * VSF TR-10-1 (system timing and definitions), TR-10-2 (uncompressed video), TR-10-9
   (synchronization), TR-10-11 (constant bit rate compressed video), TR-10-15 Part 1 (JPEG XS),
   TR-08 (JPEG XS in ST 2110-22), TR-10 TP-1 (test plan).
+* [How a Video Session Works](../development/video_session.md), chapter 15: IPMX inside the library.
 * SMPTE ST 2110-10, -20, -21, -22; ST 2022-7; RFC 3550; RFC 9134; ISO/IEC 21122-2.
 * [build.md](../getting_started/build.md), [run.md](../getting_started/run.md), [configuration_guide.md](../getting_started/configuration_guide.md),
   [isolation.md](../performance/isolation.md), [plugin.md](../features/plugin.md), `include/ipmx/ipmx_api.h`.

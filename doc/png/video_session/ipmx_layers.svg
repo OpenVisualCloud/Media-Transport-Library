@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 500" font-family="Arial, Helvetica, sans-serif">
+<rect width="860" height="500" fill="#ffffff"/>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#475569"/></marker></defs>
+<rect x="30" y="20" width="800" height="78" rx="8" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+<text x="50" y="52" font-size="18" font-weight="bold" fill="#0f172a">Session</text><text x="50" y="78" font-size="14" fill="#334155">when: a frame starts, packets go out, a visit ends</text>
+<text x="810" y="52" font-size="13" text-anchor="end" font-family="monospace" fill="#0f172a">st_video_transmitter.c   st_rx_video_handle.c</text>
+<line x1="60" y1="98" x2="60" y2="142" stroke="#475569" stroke-width="1.8" marker-end="url(#a)"/><text x="80" y="125" font-size="12.5" font-family="monospace" fill="#475569">ipmx_sr_tx_frame_start()  ipmx_sr_tx_pending_get()  ipmx_sr_rx_poll()</text>
+<rect x="30" y="144" width="800" height="78" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+<text x="50" y="176" font-size="18" font-weight="bold" fill="#0f172a">The life of a report</text><text x="50" y="202" font-size="14" fill="#334155">built, waiting, sent, dropped; received, kept, counted</text>
+<text x="810" y="176" font-size="13" text-anchor="end" font-family="monospace" fill="#0f172a">ipmx_sr.c   ipmx_sr_rx.c</text>
+<line x1="60" y1="222" x2="60" y2="266" stroke="#475569" stroke-width="1.8" marker-end="url(#a)"/><text x="80" y="249" font-size="12.5" font-family="monospace" fill="#475569">ipmx_desc_refresh()</text>
+<rect x="30" y="268" width="800" height="78" rx="8" fill="#fef9c3" stroke="#ca8a04" stroke-width="1.5"/>
+<text x="50" y="300" font-size="18" font-weight="bold" fill="#0f172a">What the stream says about itself</text><text x="50" y="326" font-size="14" fill="#334155">format, clock, version, SDP values</text>
+<text x="810" y="300" font-size="13" text-anchor="end" font-family="monospace" fill="#0f172a">ipmx_desc.c</text>
+<line x1="60" y1="346" x2="60" y2="390" stroke="#475569" stroke-width="1.8" marker-end="url(#a)"/><text x="80" y="373" font-size="12.5" font-family="monospace" fill="#475569">ipmx_rtcp_build()  ipmx_rtcp_parse()  ipmx_info_block_build()  ipmx_sdp_build()</text>
+<rect x="30" y="392" width="800" height="78" rx="8" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.5"/>
+<text x="50" y="424" font-size="18" font-weight="bold" fill="#0f172a">Octets and text</text><text x="50" y="450" font-size="14" fill="#334155">how it looks on the wire: no session, no mbuf</text>
+<text x="810" y="424" font-size="13" text-anchor="end" font-family="monospace" fill="#0f172a">ipmx_rtcp.c   ipmx_info.c   ipmx_sdp.c   ipmx_jxs.c</text>
+</svg>
