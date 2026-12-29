@@ -40,6 +40,13 @@ class St40TxTaskletTest : public ::testing::Test {
     ASSERT_EQ(ut_txa_prepare_frame_tasklet(ctx_, ST10_TIMESTAMP_FMT_TAI, 0, 1), 0);
     ut_txa_set_frame_count(ctx_, frames);
   }
+  /* an app RTP pkt of one frame, then a visit at its time */
+  void SendRtp() {
+    uint8_t pkt[20] = {0x80, 113, 0, 0, 0, 0, 0, 1};
+    ASSERT_EQ(ut_txa_put_app_rtp(ctx_, pkt, sizeof(pkt)), 0);
+    SetTime(ut_txa_tsc_time_cursor(ctx_));
+    ut_txa_step_frame_tasklet(ctx_);
+  }
   ut_txa_ctx* ctx_ = nullptr;
 };
 
@@ -118,6 +125,21 @@ TEST_F(St40TxTaskletTest, ANewDestinationKeepsTheRandomSourcePort) {
 
   ASSERT_EQ(ut_txa_update_dst_no_port(ctx_), 0);
   EXPECT_EQ(ut_txa_src_port(ctx_), created);
+}
+
+/* the R pool holds one mbuf, so the second pkt goes out on no port */
+TEST_F(St40TxTaskletTest, AnRtpPktDroppedForNoRedundantMbufCountsNowhere) {
+  ASSERT_EQ(ut_txa_prepare_rtp_tasklet(ctx_), 0);
+  ASSERT_EQ(ut_txa_add_rtp_r_leg(ctx_, 1), 0);
+  ASSERT_NO_FATAL_FAILURE(SendRtp());
+  uint64_t bytes = ut_txa_stat_port_bytes(ctx_);
+  ASSERT_NO_FATAL_FAILURE(SendRtp());
+
+  EXPECT_EQ(ut_txa_queued_packets(ctx_), 1u);
+  EXPECT_EQ(ut_txa_stat_port_build(ctx_), 1u);
+  EXPECT_EQ(ut_txa_stat_port_packets(ctx_), 1u);
+  EXPECT_EQ(ut_txa_stat_port_bytes(ctx_), bytes);
+  ut_txa_remove_r_leg(ctx_);
 }
 
 }  // namespace
