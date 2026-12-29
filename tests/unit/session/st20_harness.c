@@ -1643,6 +1643,10 @@ st22_rx_handle ut20_cb_handle22(ut20_cb_ctx* ctx) {
   return ctx->handle22;
 }
 
+void ut20_cb_force_destroying(ut20_cb_ctx* ctx) {
+  atomic_store(&ctx->handle->lc_destroying, 1);
+}
+
 struct st20rc_rx_ctx* ut20_cb_st20rc_handle(ut20_cb_ctx* ctx) {
   return &ctx->rc;
 }

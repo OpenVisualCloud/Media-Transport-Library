@@ -117,6 +117,9 @@ int ut40_feed_rtp_bytes_padded(ut_test_ctx* ctx, const uint8_t* rtp, uint16_t le
 /* Dequeue one packet through st40_rx_get_mbuf() and copy the `len` bytes it reports
  * into `out`. Returns that length, or < 0 if the ring is empty or `cap` is too small. */
 int ut40_ring_dequeue_rtp(ut_test_ctx* ctx, uint8_t* out, uint16_t cap);
+/* The mbufs st40_rx_put_mbuf() does not give back on a handle st40_rx_free() has begun
+ * to destroy. */
+unsigned int ut40_put_mbuf_dying_leak(void);
 
 /* rx_ancillary_ops_check() on single-port ops of `type` with every callback set. */
 int ut40_ops_check(enum st40_type type, uint32_t flags);

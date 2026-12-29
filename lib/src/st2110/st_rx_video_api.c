@@ -953,7 +953,7 @@ bool st20_rx_dma_enabled(st20_rx_handle handle) {
   struct st_rx_video_session_impl* s;
   bool ret;
 
-  MT_HANDLE_GUARD(s_impl, MT_HANDLE_RX_VIDEO, -EIO);
+  MT_HANDLE_GUARD(s_impl, MT_HANDLE_RX_VIDEO, false);
 
   s = s_impl->impl;
   ret = s->dma_dev ? true : false;
