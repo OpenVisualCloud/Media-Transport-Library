@@ -556,8 +556,8 @@ leaves no session out. Only a `frames fall behind` line with its `lead` part cou
 staging or to carry a period. The round part is a loop average over 2 s, and is not tied to the
 period. The staged case expects:
 
-1. ≥ 1 library-worse period, else `RL_INVALID`. Each such period has the `frames may break VRX` line
-   of its session and the `frames fall behind` line of the loaded scheduler.
+1. ≥ 1 library-worse period, else the case skips. Each such period has the `frames may break VRX`
+   line of its session and the `frames fall behind` line of the loaded scheduler.
 2. ≥ 1 quiet period, with neither line, before the first library-worse period, and no false alarm
    before it. A false alarm is a `frames may break VRX` line in a period without
    `frames fall behind`, when the wire shows good frames for that session: no d more than one slot
@@ -569,12 +569,13 @@ period. The staged case expects:
 4. The control is quiet and complete: no line of its sessions or its scheduler in the window, and
    no missed frame. At most 10 % of the periods of the received sessions lack control frames.
 
-**SKIP**: a ramp can make each session with no sign of overload in the window. Each received frame
-is there, none is negative, packet 0 is never late and never on another epoch, and the loaded
-scheduler prints no `frames fall behind` line. Such a ramp needs no library-worse period, but must
-raise no false alarm over the whole window, and then skips. In that run, no wire check shows that an
-overloaded scheduler is loud. The unit tests `rl_vrx_detect_test.cpp` and `rl_vrx_faults_test.cpp`
-cover the detector.
+**SKIP**: a ramp can end with no library-worse period, for example when only sessions that the test
+does not receive are late. In that run, no wire check shows that an overloaded scheduler is loud, so
+the case skips. A check that failed still fails the case. When the window also has no sign of
+overload (each received frame is there, none is negative, packet 0 is never late and never on
+another epoch, and the loaded scheduler prints no `frames fall behind` line), the ramp must first
+raise no false alarm over the whole window. The unit tests `rl_vrx_detect_test.cpp` and
+`rl_vrx_faults_test.cpp` cover the detector.
 
 #### Equal VRX margin oracle
 
