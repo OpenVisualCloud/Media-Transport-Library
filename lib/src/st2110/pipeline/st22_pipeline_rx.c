@@ -49,6 +49,8 @@ static void rx_st22p_block_wake_all(struct st22p_rx_ctx* ctx) {
 
 static void rx_st22p_decode_notify_frame_ready(struct st22p_rx_ctx* ctx) {
   if (ctx->derive) return; /* no decoder for derive mode */
+  /* st22p_rx_free() waits for this ref, then puts the plugin while frames still come */
+  MT_HANDLE_GUARD_VOID(ctx, MT_ST22_HANDLE_PIPELINE_RX);
 
   struct st22_decode_session_impl* decoder = ctx->decode_impl;
   struct st22_decode_dev_impl* dev_impl = decoder->parent;
@@ -63,6 +65,7 @@ static void rx_st22p_decode_notify_frame_ready(struct st22p_rx_ctx* ctx) {
     mt_pthread_cond_signal(&ctx->decode_block_wake_cond);
     mt_pthread_mutex_unlock(&ctx->decode_block_wake_mutex);
   }
+  MT_HANDLE_RELEASE(ctx);
 }
 
 static void rx_st22p_notify_frame_available(struct st22p_rx_ctx* ctx) {
