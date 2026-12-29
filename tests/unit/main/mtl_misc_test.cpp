@@ -1,15 +1,21 @@
 /* SPDX-License-Identifier: BSD-3-Clause
  * Copyright(c) 2022 Intel Corporation
  *
- * Pure-CPU version, memcpy, and ST 2110-10 media-clock conversion unit tests.
+ * Version, memcpy, mtl_hp_virt2iova(), and ST 2110-10 media-clock conversion unit tests.
  */
 
 #include <gtest/gtest.h>
 #include <mtl_api.h>
+#include <rte_malloc.h>
+#include <rte_memory.h>
 #include <st_api.h>
+#include <sys/mman.h>
 
 #include <cstdint>
+#include <cstring>
 #include <vector>
+
+#include "common/ut_common.h"
 
 TEST(Misc, version) {
   const char* version_display = mtl_version();
@@ -42,6 +48,91 @@ TEST(Misc, memcpy) {
   mtl_memcpy_test(1);
   mtl_memcpy_test(4096);
   mtl_memcpy_test(4096 + 100);
+}
+
+namespace {
+
+constexpr size_t kPage = 4096;
+constexpr size_t kPages = 3;
+
+class HpVirt2IovaTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    ASSERT_EQ(ut_eal_init(), 0);
+    ASSERT_EQ(rte_eal_iova_mode(), RTE_IOVA_VA);
+    void* map = mmap(nullptr, kPages * kPage, PROT_READ | PROT_WRITE,
+                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    ASSERT_NE(map, MAP_FAILED);
+    foreign_ = static_cast<uint8_t*>(map);
+  }
+  void TearDown() override {
+    if (registered_) rte_extmem_unregister(foreign_, kPages * kPage);
+    if (foreign_) munmap(foreign_, kPages * kPage);
+  }
+  void register_foreign(rte_iova_t* iovas) {
+    ASSERT_EQ(
+        rte_extmem_register(foreign_, kPages * kPage, iovas, iovas ? kPages : 0, kPage),
+        0);
+    registered_ = true;
+  }
+  uint8_t* foreign_ = nullptr;
+  bool registered_ = false;
+};
+
+}  // namespace
+
+TEST_F(HpVirt2IovaTest, AnAddressInsideABlockGivesTheBlockIovaPlusItsOffset) {
+  constexpr size_t kSize = 4 * kPage;
+  auto* block = static_cast<uint8_t*>(rte_malloc(nullptr, kSize, 0));
+  ASSERT_NE(block, nullptr);
+  const mtl_iova_t iova = rte_malloc_virt2iova(block);
+
+  for (int fill : {0x00, 0x55, 0xff}) {
+    memset(block, fill, kSize);
+    for (size_t off : {size_t(0), size_t(1), size_t(64), kPage, 2 * kPage, kSize - 1})
+      EXPECT_EQ(mtl_hp_virt2iova(nullptr, block + off), iova + off)
+          << "fill " << fill << " offset " << off;
+  }
+  rte_free(block);
+}
+
+TEST_F(HpVirt2IovaTest, ForeignMemoryHasNoIova) {
+  int on_stack = 0;
+  EXPECT_EQ(mtl_hp_virt2iova(nullptr, nullptr), MTL_BAD_IOVA);
+  EXPECT_EQ(mtl_hp_virt2iova(nullptr, &on_stack), MTL_BAD_IOVA);
+  EXPECT_EQ(mtl_hp_virt2iova(nullptr, foreign_), MTL_BAD_IOVA);
+  EXPECT_EQ(mtl_hp_virt2iova(nullptr, foreign_ + kPage), MTL_BAD_IOVA);
+  EXPECT_EQ(mtl_hp_virt2iova(nullptr, reinterpret_cast<void*>(0xdeadbeef000)),
+            MTL_BAD_IOVA);
+}
+
+/* mtl_dma_map() registers its memory without an IOVA */
+TEST_F(HpVirt2IovaTest, MemoryRegisteredWithoutAnIovaHasNone) {
+  ASSERT_NO_FATAL_FAILURE(register_foreign(nullptr));
+  EXPECT_EQ(mtl_hp_virt2iova(nullptr, foreign_), MTL_BAD_IOVA);
+  EXPECT_EQ(mtl_hp_virt2iova(nullptr, foreign_ + kPage + 64), MTL_BAD_IOVA);
+}
+
+/* pages with IOVAs out of order, as the hugepages of a block with IOVA as PA */
+TEST_F(HpVirt2IovaTest, EachPageGivesItsOwnIova) {
+  rte_iova_t iovas[kPages] = {0x900000, 0x100000, 0x500000};
+  ASSERT_NO_FATAL_FAILURE(register_foreign(iovas));
+  for (size_t i = 0; i < kPages; i++) {
+    EXPECT_EQ(mtl_hp_virt2iova(nullptr, foreign_ + i * kPage), iovas[i]);
+    EXPECT_EQ(mtl_hp_virt2iova(nullptr, foreign_ + (i + 1) * kPage - 1),
+              iovas[i] + kPage - 1);
+  }
+}
+
+/* DPDK reserves addresses for hugepages it may map later: their memsegs are zeroed */
+TEST_F(HpVirt2IovaTest, AReservedPageWithoutMemoryHasNoIova) {
+  rte_iova_t iovas[kPages] = {0x900000, 0x100000, 0x500000};
+  ASSERT_NO_FATAL_FAILURE(register_foreign(iovas));
+  struct rte_memseg* ms = rte_mem_virt2memseg(foreign_ + kPage, nullptr);
+  ASSERT_NE(ms, nullptr);
+  memset(ms, 0, sizeof(*ms));
+  EXPECT_EQ(mtl_hp_virt2iova(nullptr, foreign_ + kPage + 64), MTL_BAD_IOVA);
+  EXPECT_EQ(mtl_hp_virt2iova(nullptr, foreign_ + 2 * kPage), iovas[2]);
 }
 
 namespace {

@@ -1299,14 +1299,20 @@ void* mtl_hp_zmalloc(mtl_handle mt, size_t size, enum mtl_port port);
 void mtl_hp_free(mtl_handle mt, void* ptr);
 
 /**
- * Return the IO address of a virtual address from mtl_hp_malloc/mtl_hp_zmalloc
+ * Return the IO address of a virtual address from mtl_hp_malloc/mtl_hp_zmalloc.
+ * If mtl_iova_mode_get() returns MTL_IOVA_MODE_VA, a block has contiguous IO addresses.
+ * If it returns MTL_IOVA_MODE_PA, they are contiguous only inside one page: call this for
+ * each page(mtl_page_size).
+ * Memory of mtl_dma_map() gives MTL_BAD_IOVA: use the address mtl_dma_map() returned.
  *
  * @param mt
  *   The handle to the MTL transport device context.
  * @param vaddr
- *   Virtual address obtained from previous mtl_hp_malloc/mtl_hp_zmalloc call
+ *   Any virtual address inside a block from mtl_hp_malloc/mtl_hp_zmalloc, or inside a
+ *   frame buffer that the library allocated in hugepage memory. A freed block is not
+ *   detected.
  * @return
- *   MTL_BAD_IOVA on error
+ *   MTL_BAD_IOVA if vaddr is not in hugepage memory of the library
  *   otherwise return an address suitable for IO
  */
 mtl_iova_t mtl_hp_virt2iova(mtl_handle mt, const void* vaddr);
