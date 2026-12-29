@@ -77,6 +77,11 @@ struct ut_txa30_ctx {
   uint64_t pipe_last_accept_ns[MTL_SESSION_PORT_MAX];
   uint64_t pipe_min_gap_ns[MTL_SESSION_PORT_MAX];
 
+  /* ut_txa30_shared_*(): mt_txq_get() gives a queue that refuses each burst, or NULL */
+  bool shared_on;
+  bool shared_no_queue;
+  struct rte_ring* shared_ring;
+
   bool attach_probe;
   int attach_txq_calls;
 };
@@ -176,10 +181,26 @@ static struct mt_txq_entry* ut_txa30_txq_get(struct mtl_main_impl* impl,
 #undef mt_txq_get
 #undef mt_get_tsc
 
+static uint16_t ut_txa30_refuse_burst(struct mt_txq_entry* entry,
+                                      struct rte_mbuf** tx_pkts, uint16_t nb_pkts) {
+  (void)entry;
+  (void)tx_pkts;
+  (void)nb_pkts;
+  return 0;
+}
+
 static struct mt_txq_entry* ut_txa30_txq_get(struct mtl_main_impl* impl,
                                              enum mtl_port port,
                                              struct mt_txq_flow* flow) {
   struct ut_txa30_ctx* ctx = ut_txa30_active_ctx;
+
+  if (ctx && ctx->shared_on) {
+    if (ctx->shared_no_queue) return NULL;
+    struct mt_txq_entry* entry =
+        mt_rte_zmalloc_socket(sizeof(*entry), (int)rte_socket_id());
+    if (entry) entry->burst = ut_txa30_refuse_burst;
+    return entry;
+  }
 
   if (ctx && ctx->attach_probe) {
     ctx->attach_txq_calls++;
@@ -780,7 +801,8 @@ void ut_txa30_set_link_down(ut_txa30_ctx* ctx, bool down) {
 uint16_t ut_txa30_trs_burst_fail(ut_txa30_ctx* ctx, int port, uint64_t thresh_ns) {
   ctx->mgr.tx_hang_detect_time_thresh = thresh_ns;
   ut_txa30_active_ctx = ctx;
-  uint16_t ret = st_audio_trs_burst_fail(&ctx->impl, &ctx->mgr, (enum mtl_port)port);
+  uint16_t ret =
+      st_audio_trs_burst_fail(&ctx->impl, &ctx->mgr, (enum mtl_port)port, NULL);
   ut_txa30_active_ctx = NULL;
   return ret;
 }
@@ -851,6 +873,69 @@ unsigned int ut_txa30_pipe_pool_size(const ut_txa30_ctx* ctx, int pool) {
 unsigned int ut_txa30_pipe_mempool_n(ut_txa30_ctx* ctx, int leg) {
   struct st_tx_audio_session_impl* s = &ctx->session;
   return tx_audio_session_mempool_n(&ctx->impl, s, mt_port_logic2phy(s->port_maps, leg));
+}
+
+int ut_txa30_shared_setup(ut_txa30_ctx* ctx) {
+  struct st_tx_audio_session_impl* s = &ctx->session;
+
+  ctx->impl.user_para.num_ports = 1;
+  ctx->impl.inf[MTL_PORT_P].nb_tx_desc = 64;
+  s->socket_id = (int)rte_socket_id();
+  s->shared_queue = true;
+  s->tx_no_chain = true;
+  s->pkt_len = 1;
+  s->ops.num_port = 1;
+  s->ops.type = ST30_TYPE_FRAME_LEVEL;
+  ctx->shared_on = true;
+  ut_txa30_active_ctx = ctx;
+  int ret = tx_audio_sessions_mgr_init_hw(&ctx->impl, &ctx->mgr, MTL_PORT_P);
+  if (ret < 0) return ret;
+  ctx->shared_ring = ctx->mgr.ring[MTL_PORT_P];
+  return tx_audio_session_mempool_init(&ctx->impl, &ctx->mgr, s);
+}
+
+void ut_txa30_shared_teardown(ut_txa30_ctx* ctx) {
+  tx_audio_session_mempool_free(&ctx->session);
+  tx_audio_sessions_mgr_uinit_hw(&ctx->mgr, MTL_PORT_P);
+  ctx->shared_on = false;
+  ut_txa30_active_ctx = NULL;
+}
+
+int ut_txa30_shared_hang(ut_txa30_ctx* ctx, enum ut_txa30_holder holder, bool new_queue,
+                         bool* pool_freed) {
+  struct st_tx_audio_session_impl* s = &ctx->session;
+  struct st_audio_transmitter_impl trs = {.parent = &ctx->impl, .mgr = &ctx->mgr};
+  struct rte_mempool* pool = s->mbuf_mempool_hdr[MTL_SESSION_PORT_P];
+  char name[RTE_MEMPOOL_NAMESIZE];
+
+  (void)snprintf(name, sizeof(name), "%s", pool->name);
+  trs.inflight[MTL_PORT_P] =
+      rte_pktmbuf_alloc(holder == UT_TXA30_HELD_BY_TRS ? pool : ut_pool());
+  if (!trs.inflight[MTL_PORT_P]) return -ENOMEM;
+  if (holder == UT_TXA30_HELD_BY_BUILDER)
+    s->inflight[MTL_SESSION_PORT_P] = rte_pktmbuf_alloc(pool);
+  if (holder == UT_TXA30_HELD_BY_PACING)
+    s->trans_ring_inflight[MTL_SESSION_PORT_P] = rte_pktmbuf_alloc(pool);
+
+  ctx->shared_no_queue = !new_queue;
+  ctx->mgr.tx_hang_detect_time_thresh = NS_PER_S;
+  ctx->mock_tsc_ns += 2ull * NS_PER_S;
+  st_audio_trs_session_tasklet(&ctx->impl, &trs, &ctx->mgr, MTL_PORT_P);
+
+  pool = rte_mempool_lookup(name);
+  *pool_freed = pool == NULL;
+  /* a leaked pool would fail the pools of the tests that follow by its name */
+  rte_mempool_free(pool);
+  s->inflight[MTL_SESSION_PORT_P] = NULL;
+  s->trans_ring_inflight[MTL_SESSION_PORT_P] = NULL;
+  return trs.inflight[MTL_PORT_P] ? -EIO : 0;
+}
+
+int ut_txa30_shared_attach(ut_txa30_ctx* ctx, bool* kept) {
+  ctx->shared_no_queue = false;
+  int ret = tx_audio_sessions_mgr_init_hw(&ctx->impl, &ctx->mgr, MTL_PORT_P);
+  *kept = ctx->mgr.ring[MTL_PORT_P] == ctx->shared_ring;
+  return ret;
 }
 
 static uint16_t ut_txa30_rl_last_burst;
