@@ -87,6 +87,13 @@
 
 #define ST_SESSION_REDUNDANT_ERROR_THRESHOLD (20)
 
+/* udp port of the session 0 of a manager if the app gives none, two more for each next */
+#define ST20_DEFAULT_UDP_PORT (10000)
+#define ST30_TX_DEFAULT_UDP_PORT (10100)
+#define ST40_TX_DEFAULT_UDP_PORT (10200)
+#define ST30_RX_DEFAULT_UDP_PORT (20000)
+#define ST40_RX_DEFAULT_UDP_PORT (30000)
+
 enum st21_tx_frame_status {
   ST21_TX_STAT_UNKNOWN = 0,
   ST21_TX_STAT_WAIT_FRAME,

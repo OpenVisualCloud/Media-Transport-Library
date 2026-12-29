@@ -1009,7 +1009,8 @@ static int rx_ancillary_session_attach(struct mtl_main_impl* impl,
   s->interlace_detected = !s->interlace_auto;
   s->interlace_interlaced = ops->interlaced;
   for (int i = 0; i < num_port; i++) {
-    s->st40_dst_port[i] = (ops->udp_port[i]) ? (ops->udp_port[i]) : (30000 + idx * 2);
+    s->st40_dst_port[i] =
+        (ops->udp_port[i]) ? (ops->udp_port[i]) : (ST40_RX_DEFAULT_UDP_PORT + idx * 2);
   }
 
   rx_ancillary_session_reset(s, true);
@@ -1230,7 +1231,8 @@ static int rx_ancillary_session_update_src(struct mtl_main_impl* impl,
     memcpy(ops->ip_addr[i], src->ip_addr[i], MTL_IP_ADDR_LEN);
     memcpy(ops->mcast_sip_addr[i], src->mcast_sip_addr[i], MTL_IP_ADDR_LEN);
     ops->udp_port[i] = src->udp_port[i];
-    s->st40_dst_port[i] = (ops->udp_port[i]) ? (ops->udp_port[i]) : (30000 + idx * 2);
+    s->st40_dst_port[i] =
+        (ops->udp_port[i]) ? (ops->udp_port[i]) : (ST40_RX_DEFAULT_UDP_PORT + idx * 2);
   }
   /* reset seq id */
 
