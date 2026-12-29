@@ -2468,7 +2468,12 @@ int st40_tx_put_mbuf(st40_tx_handle handle, void* mbuf, uint16_t len) {
   struct rte_ring* packet_ring;
   int idx, ret;
 
-  MT_HANDLE_GUARD(s_impl, MT_HANDLE_TX_ANC, -EIO);
+  /* Acquire ref; on failure free the caller's mbuf and return -EIO. */
+  if (mt_handle_acquire(&s_impl->lc_destroying, &s_impl->lc_refcnt, &s_impl->type,
+                        MT_HANDLE_TX_ANC) < 0) {
+    rte_pktmbuf_free(mbuf);
+    return -EIO;
+  }
 
   if (!mt_rtp_len_valid(len)) {
     if (len) err("%s, invalid len %d\n", __func__, len);
