@@ -474,19 +474,15 @@ static void rv_st22_frame_meta(struct st_rx_video_slot_impl* slot,
   }
 }
 
-/* estimated from the expected codestream size, zero until a marker gave one */
+/* estimated from the expected codestream size, zero until a marker gave one, and the mean
+ * size of the packets that arrived */
 static int rv_st22_frame_miss_pkts(struct st_rx_video_session_impl* s,
                                    struct st_rx_video_slot_impl* slot) {
-  size_t frame_total_size = slot->st22_meta.frame_total_size;
-  float bytes_per_pkt = (float)s->st22_expect_size_per_frame / (float)slot->pkts_received;
-  int miss_pkts = 0;
+  uint64_t recv = slot->st22_meta.frame_total_size;
+  uint64_t expect = s->st22_expect_size_per_frame;
 
-  /* no expected size yet or a bigger frame: the quotient does not fit an int */
-  if (s->st22_expect_size_per_frame > frame_total_size)
-    miss_pkts =
-        (int)((float)(s->st22_expect_size_per_frame - frame_total_size) / bytes_per_pkt);
-  if (miss_pkts < 0) miss_pkts = 0;
-  return miss_pkts;
+  if (!recv || expect <= recv) return 0;
+  return (int)(((expect - recv) * slot->pkts_received + recv / 2) / recv);
 }
 
 /* ends the slot's frame: the app gets it complete, or incomplete if it asked */

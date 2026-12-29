@@ -1,6 +1,7 @@
 # Changelog
 
 * st20/st22/st30/st40 TX: `*_tx_free()` first sends the frames that the session took, each at its time, at most about 1.1 s plus a frame time; before, the last packets were lost. Its callbacks run meanwhile: hold no lock that they take during the free, or it never returns. The pipeline frees also let a converter or encoder plugin finish the frames put
+* st22 RX: `stat_pkts_unrecovered` and `lost_packets` count the missing packets of an incomplete frame by the size of those that arrived; before, too few were counted
 * manager: the native AF_XDP backend runs without root: MtlManager needs only `CAP_NET_ADMIN` and `CAP_BPF`, see `manager/README.md`. It finds `mtl.xdp.o` in its own install prefix, and its fallback to skb mode works. A packet to a UDP port of MTL on a queue with no AF_XDP socket is dropped, no longer given to the kernel
 * dev: the environment variable `MTL_LCORE_ARGUMENT` gives the `lcores` of an application that sets none; its lowest lcore is the main lcore, and `mtl_init` fails on an invalid list. Without a free lcore of the list on the NUMA node of a DPDK port, the creation of the scheduler or the session fails; only a kernel port can use another node
 * convert: AVX-512 VBMI2 converters between 4:4:4 RFC 4175 and `yuv444p10le`, `gbrp10le`, `yuv444p12le` and `gbrp12le`, about 2 times as fast as the scalar code on an 8K frame

@@ -79,3 +79,68 @@ TEST_F(St20RxLossEstimateTest, PacketSizesDoNotSkewTheCount) {
   EXPECT_EQ(frames_incomplete(), 1u);
   EXPECT_EQ(pkts_unrecovered(), (uint64_t)pkts_per_frame() - 2);
 }
+
+/* The packets of a codestream are counted by their number of bytes: what is missing up to
+ * the marker, over the mean size of those that arrived. */
+class St22RxLossEstimateTest : public St20RxBaseTest {
+ protected:
+  static constexpr int kPkts = 20;
+  static constexpr int kBytes = 64;
+
+  int num_port() const override {
+    return 1;
+  }
+  int pkts_per_frame() const override {
+    return 32; /* 1280 bytes: 20 packets of 64 */
+  }
+  void SetUp() override {
+    St20RxBaseTest::SetUp();
+    ut20_ctx_enable_st22(ctx_);
+  }
+  /* last_bytes 0: the last packet is lost */
+  void Frame(int number, int lost, int last_bytes = kBytes) {
+    const uint8_t payload[kBytes] = {};
+    for (int i = 0; i < kPkts; i++) {
+      if (i >= 5 && i < 5 + lost) continue;
+      if (i == kPkts - 1 && !last_bytes) continue;
+      ASSERT_EQ(ut20_feed_st22_pkt(
+                    ctx_, number * kPkts + i, 1000 + number * 1500, i, i == kPkts - 1,
+                    payload, i == kPkts - 1 ? last_bytes : kBytes, MTL_SESSION_PORT_P),
+                0);
+    }
+  }
+};
+
+TEST_F(St22RxLossEstimateTest, CountsWhatIsMissing) {
+  uint64_t expected = 0;
+  int number = 0;
+  Frame(number++, 0);
+  for (int lost : {1, 2, 5, 10, 14}) {
+    SCOPED_TRACE(lost);
+    Frame(number++, lost);
+    Frame(number++, 0); /* ends the frame before */
+    expected += lost;
+    EXPECT_EQ(pkts_unrecovered(), expected);
+    EXPECT_EQ(port_lost(MTL_SESSION_PORT_P), expected);
+  }
+}
+
+/* The last packet is mostly smaller than the others. If it is lost, it is still one. */
+TEST_F(St22RxLossEstimateTest, ALostLastPacketThatIsSmall) {
+  Frame(0, 0, 40);
+  Frame(1, 0, 0);
+  Frame(2, 0);
+  EXPECT_EQ(pkts_unrecovered(), 1u);
+}
+
+TEST_F(St22RxLossEstimateTest, AFrameWithoutAPacketDividesByNothing) {
+  Frame(0, 0);
+  const uint8_t payload[2] = {};
+  std::feclearexcept(FE_ALL_EXCEPT);
+  ut20_feed_st22_pkt(ctx_, 100, 5000, 1u << 20, false, payload, sizeof(payload),
+                     MTL_SESSION_PORT_P); /* opens the frame, and is out of it */
+  Frame(6, 0);
+  EXPECT_FALSE(std::fetestexcept(FE_DIVBYZERO | FE_INVALID));
+  EXPECT_EQ(frames_incomplete(), 1u);
+  EXPECT_EQ(pkts_unrecovered(), 0u);
+}
