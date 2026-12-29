@@ -2143,6 +2143,17 @@ static int st_json_parse_rx_st20p(int idx, json_object* st20p_obj,
   return ST_JSON_SUCCESS;
 }
 
+/* The sessions of an st20p entry that wait for a SIGUSR1, after its "replicas". */
+static int parse_standby_replicas(json_object* session) {
+  int standby =
+      json_object_get_int(st_json_object_object_get(session, "standby_replicas"));
+  if (standby < 0) {
+    err("%s, invalid standby_replicas number: %d\n", __func__, standby);
+    return -ST_JSON_NOT_VALID;
+  }
+  return standby;
+}
+
 static int parse_session_num(json_object* group, const char* name) {
   int num = 0;
   json_object* session_array = st_json_object_object_get(group, name);
@@ -2155,6 +2166,13 @@ static int parse_session_num(json_object* group, const char* name) {
         return -ST_JSON_NOT_VALID;
       }
       num += replicas;
+      int standby = parse_standby_replicas(session);
+      if (standby < 0) return standby;
+      if (standby && strcmp(name, "st20p") != 0) {
+        err("%s, standby_replicas is for st20p only, not for %s\n", __func__, name);
+        return -ST_JSON_NOT_VALID;
+      }
+      num += standby;
     }
   }
   return num;
@@ -2705,7 +2723,12 @@ int st_app_parse_json(st_json_context_t* ctx, const char* filename) {
             ret = -ST_JSON_NOT_VALID;
             goto error;
           }
-          for (int k = 0; k < replicas; ++k) {
+          int standby = parse_standby_replicas(st20p_session);
+          if (standby < 0) {
+            ret = standby;
+            goto error;
+          }
+          for (int k = 0; k < replicas + standby; ++k) {
             parse_session_ip(json_object_get_string(dip_p),
                              &ctx->tx_st20p_sessions[num_st20p].base, MTL_SESSION_PORT_P);
             ctx->tx_st20p_sessions[num_st20p].base.inf[0] = &ctx->interfaces[inf_p];
@@ -2721,6 +2744,7 @@ int st_app_parse_json(st_json_context_t* ctx, const char* filename) {
             ret = st_json_parse_tx_st20p(k, st20p_session,
                                          &ctx->tx_st20p_sessions[num_st20p]);
             if (ret) goto error;
+            ctx->tx_st20p_sessions[num_st20p].standby = k >= replicas;
             if (ctx->tx_st20p_sessions[num_st20p].display) ctx->has_display = true;
             num_st20p++;
           }
@@ -3107,7 +3131,12 @@ int st_app_parse_json(st_json_context_t* ctx, const char* filename) {
             ret = -ST_JSON_NOT_VALID;
             goto error;
           }
-          for (int k = 0; k < replicas; ++k) {
+          int standby = parse_standby_replicas(st20p_session);
+          if (standby < 0) {
+            ret = standby;
+            goto error;
+          }
+          for (int k = 0; k < replicas + standby; ++k) {
             parse_session_ip(json_object_get_string(ip_p),
                              &ctx->rx_st20p_sessions[num_st20p].base, MTL_SESSION_PORT_P);
             if (mcast_src_ip_p)
@@ -3131,7 +3160,8 @@ int st_app_parse_json(st_json_context_t* ctx, const char* filename) {
             ret = st_json_parse_rx_st20p(k, st20p_session,
                                          &ctx->rx_st20p_sessions[num_st20p]);
             if (ret) goto error;
-            if (replicas > 1) {
+            ctx->rx_st20p_sessions[num_st20p].standby = k >= replicas;
+            if (replicas + standby > 1) {
               ret =
                   parse_replica_url(ctx->rx_st20p_sessions[num_st20p].info.st20p_url, k);
               if (ret) goto error;
