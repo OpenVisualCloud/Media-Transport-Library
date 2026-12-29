@@ -706,10 +706,11 @@ TEST_F(IpmxRefclkSessionTest, AppSetInvalidRejectedAndWireUnchanged) {
   EXPECT_EQ(block[kVersion], 0);
 }
 
-/* A session that was never attached with IPMX has no SR state: -EIO, also for NULL. */
+/* A session that was never attached with IPMX has no SR state: -ENOTSUP, also for NULL.
+ */
 TEST_F(IpmxRefclkSessionTest, AppSetIpmxOffSessionRejected) {
-  EXPECT_EQ(ut_sr_set_ts_refclk(ctx_, kAppRefclk), -EIO);
-  EXPECT_EQ(ut_sr_set_ts_refclk(ctx_, nullptr), -EIO);
+  EXPECT_EQ(ut_sr_set_ts_refclk(ctx_, kAppRefclk), -ENOTSUP);
+  EXPECT_EQ(ut_sr_set_ts_refclk(ctx_, nullptr), -ENOTSUP);
 }
 
 /* The setter is mid-way through writing (seqcount odd) at packet 0: the transmitter keeps

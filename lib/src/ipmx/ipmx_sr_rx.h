@@ -55,7 +55,7 @@ int ipmx_sr_rx_queue_get(struct st_rx_video_session_impl* s, enum mtl_session_po
 void ipmx_sr_rx_queue_put(struct st_rx_video_session_impl* s);
 /** Read the s_port Sender Reports, tasklet safe; returns the packets read. */
 int ipmx_sr_rx_poll(struct st_rx_video_session_impl* s, enum mtl_session_port s_port);
-/** -EIO without ST20_RX_FLAG_IPMX, see ipmx_st20_rx_get_sr_info() for the others. */
+/** See ipmx_st20_rx_get_sr_info(). */
 int ipmx_sr_rx_get_info(struct st_rx_video_session_impl* s, enum mtl_session_port port,
                         struct ipmx_rx_sr_info* info);
 /** Log the counters of each port, under the session lock. */

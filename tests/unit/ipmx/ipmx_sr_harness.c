@@ -510,6 +510,10 @@ int ut_sr_get_sdp_in_callback(ut_sr_ctx* ctx, bool held, char* buf, size_t len,
   return ret;
 }
 
+void ut_sr_leave_slot(ut_sr_ctx* ctx) {
+  ctx->mgr.sessions[0] = NULL;
+}
+
 int ut_sr_api_get_sdp(ut_sr_ctx* ctx, bool pipeline, bool valid_handle, char* buf,
                       size_t len) {
   int ret;

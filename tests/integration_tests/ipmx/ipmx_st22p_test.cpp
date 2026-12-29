@@ -52,7 +52,7 @@
  *                       sess-version 1, 2, 3, 4, only the changed lines differ, none
  *                       for the block version (RFC 8866 section 5.2)
  *   rx_get_sr_info_errors  the getter return codes of an RX with no sender: -EBUSY,
- *                       -EINVAL, and -EIO without the IPMX flag
+ *                       -EINVAL, and -ENOTSUP without the IPMX flag
  *   noipmx_tx_1080p_sr_none  a plain ST 2110-22 TX into an IPMX RX: frames as usual,
  *                       no SR (TP-1 section 14.3.3)
  *
@@ -124,7 +124,7 @@ static void ipmx_st22p_rx_ops(struct st_tests_context* ctx, struct st22p_rx_ops*
 }
 
 /* the RX getter of an IPMX session no sender feeds: -EBUSY, the counters zero, and the
- * argument checks; a session without the IPMX flag has no SR state, -EIO */
+ * argument checks; a session without the IPMX flag has no SR state, -ENOTSUP */
 TEST(Ipmx_st22p, rx_get_sr_info_errors) {
   auto ctx = (struct st_tests_context*)st_test_ctx();
   struct st22p_rx_ops ops;
@@ -144,7 +144,7 @@ TEST(Ipmx_st22p, rx_get_sr_info_errors) {
   ops.flags = 0;
   handle = st22p_rx_create(ctx->handle, &ops);
   ASSERT_NE(handle, nullptr);
-  EXPECT_EQ(ipmx_st22p_rx_get_sr_info(handle, MTL_SESSION_PORT_P, &sr), -EIO);
+  EXPECT_EQ(ipmx_st22p_rx_get_sr_info(handle, MTL_SESSION_PORT_P, &sr), -ENOTSUP);
   st22p_rx_free(handle);
 }
 

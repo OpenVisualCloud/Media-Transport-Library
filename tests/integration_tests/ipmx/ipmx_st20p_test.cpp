@@ -306,8 +306,8 @@ TEST(Ipmx_st20p, rgb8_digest_1080p60_block_version) {
 static void ipmx_st20p_no_block_version(st20p_tx_handle handle) {
   struct ipmx_tx_info info;
 
-  EXPECT_EQ(ipmx_st20p_tx_set_block_version(handle, IPMX_TEST_BLOCK_VERSION), -EIO);
-  EXPECT_EQ(ipmx_st20p_tx_get_info(handle, &info), -EIO);
+  EXPECT_EQ(ipmx_st20p_tx_set_block_version(handle, IPMX_TEST_BLOCK_VERSION), -ENOTSUP);
+  EXPECT_EQ(ipmx_st20p_tx_get_info(handle, &info), -ENOTSUP);
 }
 
 TEST(Ipmx_st20p, noipmx_rgb8_digest_1080p60_block_version) {

@@ -110,6 +110,8 @@ void ut_sr_set_ts_refclk_end(ut_sr_ctx* ctx);
 int ut_sr_get_info(ut_sr_ctx* ctx, struct ipmx_tx_info* info);
 /* ipmx_sr_tx_get_sdp() of the session */
 int ut_sr_get_sdp(ut_sr_ctx* ctx, char* buf, size_t len);
+/* takes the session out of its manager's slot, as one a migration moved meanwhile */
+void ut_sr_leave_slot(ut_sr_ctx* ctx);
 /* The same from the session's own callback, on its scheduler thread, while (held) a
  * writer holds the session lock and waits for that callback to return; *still_held, if
  * not NULL, whether that lock was held when the call returned. */

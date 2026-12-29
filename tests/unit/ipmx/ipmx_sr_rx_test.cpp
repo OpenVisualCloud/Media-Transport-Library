@@ -883,7 +883,7 @@ TEST_F(IpmxSrRxSessionTest, FlagOffCreatesNothing) {
   EXPECT_FALSE(ut_srrx_has_state(ctx_));
   EXPECT_EQ(ut_srrx_rxq_gets(ctx_), 0);
   struct ipmx_rx_sr_info info;
-  EXPECT_EQ(ut_srrx_get(ctx_, kPortP, &info), -EIO);
+  EXPECT_EQ(ut_srrx_get(ctx_, kPortP, &info), -ENOTSUP);
 }
 
 /* st22_rx_create() maps ST22_RX_FLAG_IPMX to ST20_RX_FLAG_IPMX: the session takes the
@@ -936,7 +936,7 @@ TEST_F(IpmxSrRxSessionTest, St22DataPathOnlyHasNoQueue) {
 }
 
 /* the public st22 / st22p getters: the st22 handle types only, then the st20 return
- * codes (-EBUSY before an SR, -EINVAL for a bad port or NULL, -EIO without IPMX) */
+ * codes (-EBUSY before an SR, -EINVAL for a bad port or NULL) */
 TEST_F(IpmxSrRxSessionTest, St22PublicGetters) {
   ASSERT_NO_FATAL_FAILURE(Create());
   ut_srrx_set_st22_flags(ctx_, ST22_RX_FLAG_IPMX);
@@ -958,16 +958,16 @@ TEST_F(IpmxSrRxSessionTest, St22PublicGetters) {
   EXPECT_EQ(info.jxs.ppih, 0x1500);
 }
 
-/* an st22 session without the IPMX flag has no SR state, the st22 getter says -EIO */
-TEST_F(IpmxSrRxSessionTest, St22FlagOffIsEio) {
+/* an st22 session without the IPMX flag has no SR state, the st22 getter says -ENOTSUP */
+TEST_F(IpmxSrRxSessionTest, St22FlagOffIsNotSupported) {
   ASSERT_NO_FATAL_FAILURE(Create(1, 0));
   ut_srrx_set_st22_flags(ctx_, 0);
   ASSERT_EQ(ut_srrx_attach(ctx_), 0);
   EXPECT_FALSE(ut_srrx_has_state(ctx_));
   EXPECT_EQ(ut_srrx_rxq_gets(ctx_), 0);
   struct ipmx_rx_sr_info info;
-  EXPECT_EQ(ut_srrx_api_get_st22(ctx_, kPortP, &info, true), -EIO);
-  EXPECT_EQ(ut_srrx_api_get_st22p(ctx_, kPortP, &info, true), -EIO);
+  EXPECT_EQ(ut_srrx_api_get_st22(ctx_, kPortP, &info, true), -ENOTSUP);
+  EXPECT_EQ(ut_srrx_api_get_st22p(ctx_, kPortP, &info, true), -ENOTSUP);
 }
 
 /* st22_rx_update_source() puts and gets the queues as st20 does: the port starts over

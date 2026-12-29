@@ -624,10 +624,10 @@ TEST_F(IpmxSdpSessionTest, ShortBufferEnospc) {
   EXPECT_EQ(SessVersion(), "1");
 }
 
-/* -EIO without IPMX on the session, -EINVAL for no buffer */
+/* -ENOTSUP without IPMX on the session, -EINVAL for no buffer */
 TEST_F(IpmxSdpSessionTest, InvalidArgs) {
   char buf[IPMX_SDP_MAX];
-  EXPECT_EQ(ut_sr_get_sdp(ctx_, buf, sizeof(buf)), -EIO);
+  EXPECT_EQ(ut_sr_get_sdp(ctx_, buf, sizeof(buf)), -ENOTSUP);
   ASSERT_EQ(ut_sr_attach(ctx_), 0);
   EXPECT_EQ(ut_sr_get_sdp(ctx_, nullptr, sizeof(buf)), -EINVAL);
   EXPECT_EQ(ut_sr_get_sdp(ctx_, buf, 0), -EINVAL);
@@ -644,6 +644,14 @@ TEST_F(IpmxSdpSessionTest, OwnCallbackBusyOnAWaitingHolder) {
   EXPECT_TRUE(still_held);
 }
 
+/* -EBUSY, so the application calls again, when the session is not in the slot it names */
+TEST_F(IpmxSdpSessionTest, BusyWhileMigrationsRaceTheCall) {
+  char buf[IPMX_SDP_MAX];
+  ASSERT_EQ(ut_sr_attach(ctx_), 0);
+  ut_sr_leave_slot(ctx_);
+  EXPECT_EQ(ut_sr_get_sdp(ctx_, buf, sizeof(buf)), -EBUSY);
+}
+
 /* With the lock free the callback gets the same SDP as any other thread. */
 TEST_F(IpmxSdpSessionTest, OwnCallbackGetsTheSdp) {
   char buf[IPMX_SDP_MAX];
@@ -657,7 +665,7 @@ TEST_F(IpmxSdpSessionTest, OwnCallbackGetsTheSdp) {
 /* the public getters check the handle type; st20p reaches the transport session */
 TEST_F(IpmxSdpSessionTest, PublicGetters) {
   char buf[IPMX_SDP_MAX];
-  EXPECT_EQ(ut_sr_api_get_sdp(ctx_, false, true, buf, sizeof(buf)), -EIO);
+  EXPECT_EQ(ut_sr_api_get_sdp(ctx_, false, true, buf, sizeof(buf)), -ENOTSUP);
   ASSERT_EQ(ut_sr_attach(ctx_), 0);
   const std::string sdp = Sdp();
   EXPECT_EQ(ut_sr_api_get_sdp(ctx_, false, true, buf, sizeof(buf)), (int)sdp.size());

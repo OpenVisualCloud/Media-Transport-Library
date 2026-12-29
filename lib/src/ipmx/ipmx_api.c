@@ -18,7 +18,7 @@ int ipmx_vrx_stat_get(struct st_rx_video_session_impl* s, enum mtl_session_port 
 
   if (!s->enable_timing_parser || !(s->ops.flags & ST20_RX_FLAG_IPMX)) {
     err("%s(%d), IPMX timing parser not enabled\n", __func__, s->idx);
-    return -EIO;
+    return -ENOTSUP;
   }
   if (port >= s->ops.num_port) {
     err("%s(%d), invalid port %d\n", __func__, s->idx, port);

@@ -236,13 +236,13 @@ static bool ipmx_sr_tx_on(const struct st_tx_video_session_impl* s, const char* 
 }
 
 int ipmx_sr_tx_set_block_version(struct st_tx_video_session_impl* s, uint8_t version) {
-  if (!ipmx_sr_tx_on(s, __func__)) return -EIO;
+  if (!ipmx_sr_tx_on(s, __func__)) return -ENOTSUP;
   ipmx_desc_set_version(&s->ipmx_sr->desc, version);
   return 0;
 }
 
 int ipmx_sr_tx_set_ts_refclk(struct st_tx_video_session_impl* s, const char* ts_refclk) {
-  if (!ipmx_sr_tx_on(s, __func__)) return -EIO;
+  if (!ipmx_sr_tx_on(s, __func__)) return -ENOTSUP;
   if (ipmx_desc_set_app_clock(&s->ipmx_sr->desc, ts_refclk) < 0) {
     err("%s(%d), invalid ts-refclk\n", __func__, s->idx);
     return -EINVAL;
@@ -252,7 +252,7 @@ int ipmx_sr_tx_set_ts_refclk(struct st_tx_video_session_impl* s, const char* ts_
 }
 
 int ipmx_sr_tx_get_info(struct st_tx_video_session_impl* s, struct ipmx_tx_info* info) {
-  if (!ipmx_sr_tx_on(s, __func__)) return -EIO;
+  if (!ipmx_sr_tx_on(s, __func__)) return -ENOTSUP;
   if (!info) {
     err("%s(%d), NULL info\n", __func__, s->idx);
     return -EINVAL;
@@ -267,7 +267,7 @@ int ipmx_sr_tx_get_sdp(struct st_tx_video_session_impl* s, char* buf, size_t len
   uint64_t version;
   int idx, ret;
 
-  if (!ipmx_sr_tx_on(s, __func__)) return -EIO;
+  if (!ipmx_sr_tx_on(s, __func__)) return -ENOTSUP;
   if (!buf || !len) {
     err("%s(%d), NULL buf or zero len\n", __func__, s->idx);
     return -EINVAL;

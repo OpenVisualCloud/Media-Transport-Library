@@ -481,14 +481,14 @@ TEST_F(IpmxSt22SrApiTest, GetInfoReturnsTheMib0003Values) {
   }
 }
 
-/* -EIO, as the st20 ones: a session without the IPMX flag has no SR state, and a handle
- * of another type is refused by the handle guard */
-TEST_F(IpmxSt22SrApiTest, EioWithoutIpmxOrOnAWrongHandle) {
+/* as the st20 ones: -ENOTSUP on a session without the IPMX flag, -EIO on a handle of
+ * another type */
+TEST_F(IpmxSt22SrApiTest, WithoutIpmxOrOnAWrongHandle) {
   struct ipmx_tx_info info;
   for (bool pipeline : {false, true}) {
-    EXPECT_EQ(ut_sr_api_st22_set_block_version(ctx_, pipeline, true, 1), -EIO);
-    EXPECT_EQ(ut_sr_api_st22_set_ts_refclk(ctx_, pipeline, true, nullptr), -EIO);
-    EXPECT_EQ(ut_sr_api_st22_get_info(ctx_, pipeline, true, &info), -EIO);
+    EXPECT_EQ(ut_sr_api_st22_set_block_version(ctx_, pipeline, true, 1), -ENOTSUP);
+    EXPECT_EQ(ut_sr_api_st22_set_ts_refclk(ctx_, pipeline, true, nullptr), -ENOTSUP);
+    EXPECT_EQ(ut_sr_api_st22_get_info(ctx_, pipeline, true, &info), -ENOTSUP);
   }
   ASSERT_NO_FATAL_FAILURE(Attach());
   for (bool pipeline : {false, true}) {

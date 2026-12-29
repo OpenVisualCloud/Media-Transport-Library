@@ -142,7 +142,8 @@ struct ipmx_rx_tp_stat {
  *   The pointer to save the result.
  * @return
  *   - 0: Success.
- *   - -EIO: invalid handle, or IPMX or the timing parser not enabled on the session.
+ *   - -EIO: invalid handle.
+ *   - -ENOTSUP: IPMX or the timing parser not enabled on the session.
  *   - -EBUSY: the timing parser not started yet, it waits for the stream detection.
  *   - -EINVAL: port not used by the session.
  */
@@ -261,9 +262,10 @@ struct ipmx_rx_sr_info {
  * @return
  *   - 0: Success.
  *   - -EBUSY: no Sender Report accepted yet, only the counters in info are set.
- *   - -EIO: invalid handle, or IPMX not enabled on the session.
+ *   - -EIO: invalid handle.
  *   - -EINVAL: port not used by the session, or NULL info.
- *   - -ENOTSUP: the session has ST20_RX_FLAG_DATA_PATH_ONLY, it gets no Sender Report.
+ *   - -ENOTSUP: IPMX not enabled on the session, or the session has
+ *     ST20_RX_FLAG_DATA_PATH_ONLY, it gets no Sender Report.
  */
 int ipmx_st20_rx_get_sr_info(st20_rx_handle handle, enum mtl_session_port port,
                              struct ipmx_rx_sr_info* info);
@@ -290,9 +292,10 @@ int ipmx_st20p_rx_get_sr_info(st20p_rx_handle handle, enum mtl_session_port port
  * @return
  *   - 0: Success.
  *   - -EBUSY: no Sender Report accepted yet, only the counters in info are set.
- *   - -EIO: invalid handle, or IPMX not enabled on the session.
+ *   - -EIO: invalid handle.
  *   - -EINVAL: port not used by the session, or NULL info.
- *   - -ENOTSUP: the session has ST22_RX_FLAG_DATA_PATH_ONLY, it gets no Sender Report.
+ *   - -ENOTSUP: IPMX not enabled on the session, or the session has
+ *     ST22_RX_FLAG_DATA_PATH_ONLY, it gets no Sender Report.
  */
 int ipmx_st22_rx_get_sr_info(st22_rx_handle handle, enum mtl_session_port port,
                              struct ipmx_rx_sr_info* info);
@@ -326,7 +329,8 @@ int ipmx_st22p_rx_get_sr_info(st22p_rx_handle handle, enum mtl_session_port port
  *   The block version.
  * @return
  *   - 0: Success.
- *   - -EIO: invalid handle, or IPMX not enabled on the session.
+ *   - -EIO: invalid handle.
+ *   - -ENOTSUP: IPMX not enabled on the session.
  */
 int ipmx_st20_tx_set_block_version(st20_tx_handle handle, uint8_t version);
 
@@ -358,7 +362,8 @@ int ipmx_st20p_tx_set_block_version(st20p_tx_handle handle, uint8_t version);
  *   most 63 chars. NULL goes back to the string the library derives.
  * @return
  *   - 0: Success.
- *   - -EIO: invalid handle, or IPMX not enabled on the session.
+ *   - -EIO: invalid handle.
+ *   - -ENOTSUP: IPMX not enabled on the session.
  *   - -EINVAL: malformed ts_refclk.
  */
 int ipmx_st20_tx_set_ts_refclk(st20_tx_handle handle, const char* ts_refclk);
@@ -394,7 +399,8 @@ int ipmx_st20p_tx_set_ts_refclk(st20p_tx_handle handle, const char* ts_refclk);
  *   The pointer to save the info.
  * @return
  *   - 0: Success.
- *   - -EIO: invalid handle, or IPMX not enabled on the session.
+ *   - -EIO: invalid handle.
+ *   - -ENOTSUP: IPMX not enabled on the session.
  *   - -EINVAL: NULL info.
  */
 int ipmx_st20_tx_get_info(st20_tx_handle handle, struct ipmx_tx_info* info);
@@ -414,7 +420,8 @@ int ipmx_st20p_tx_get_info(st20p_tx_handle handle, struct ipmx_tx_info* info);
  *   The block version.
  * @return
  *   - 0: Success.
- *   - -EIO: invalid handle, or IPMX not enabled on the session.
+ *   - -EIO: invalid handle.
+ *   - -ENOTSUP: IPMX not enabled on the session.
  */
 int ipmx_st22_tx_set_block_version(st22_tx_handle handle, uint8_t version);
 
@@ -435,7 +442,8 @@ int ipmx_st22p_tx_set_block_version(st22p_tx_handle handle, uint8_t version);
  *   As ipmx_st20_tx_set_ts_refclk(); NULL goes back to the string the library derives.
  * @return
  *   - 0: Success.
- *   - -EIO: invalid handle, or IPMX not enabled on the session.
+ *   - -EIO: invalid handle.
+ *   - -ENOTSUP: IPMX not enabled on the session.
  *   - -EINVAL: malformed ts_refclk.
  */
 int ipmx_st22_tx_set_ts_refclk(st22_tx_handle handle, const char* ts_refclk);
@@ -460,7 +468,8 @@ int ipmx_st22p_tx_set_ts_refclk(st22p_tx_handle handle, const char* ts_refclk);
  *   The pointer to save the info.
  * @return
  *   - 0: Success.
- *   - -EIO: invalid handle, or IPMX not enabled on the session.
+ *   - -EIO: invalid handle.
+ *   - -ENOTSUP: IPMX not enabled on the session.
  *   - -EINVAL: NULL info.
  */
 int ipmx_st22_tx_get_info(st22_tx_handle handle, struct ipmx_tx_info* info);
@@ -499,13 +508,13 @@ int ipmx_st22p_tx_get_info(st22p_tx_handle handle, struct ipmx_tx_info* info);
  * @return
  *   - >0: the SDP length, without the NUL.
  *   - -ENOSPC: buf too short, it holds an empty string.
- *   - -EIO: invalid handle, IPMX not enabled on the session, or the session moved by
- *     two migrations racing the call.
+ *   - -EIO: invalid handle.
  *   - -EINVAL: NULL buf or zero len.
  *   - -EBUSY: called from the session's own callback while a control call holds the
- *     session; retry outside the callback or on a later one.
- *   - -ENOTSUP: interlaced, segmented or non-square PAR, which no session takes today;
- *     buf is left untouched.
+ *     session, retry outside the callback or on a later one; or the session moved by two
+ *     migrations racing the call, retry.
+ *   - -ENOTSUP: IPMX not enabled on the session, or interlaced, segmented or non-square
+ *     PAR, which no session takes today; buf is left untouched.
  */
 int ipmx_st20_tx_get_sdp(st20_tx_handle handle, char* buf, size_t len);
 
@@ -539,12 +548,12 @@ int ipmx_st20p_tx_get_sdp(st20p_tx_handle handle, char* buf, size_t len);
  * @return
  *   - >0: the SDP length, without the NUL.
  *   - -ENOSPC: buf too short, it holds an empty string.
- *   - -EIO: invalid handle, or IPMX not enabled on the session.
+ *   - -EIO: invalid handle.
  *   - -EINVAL: NULL buf or zero len.
  *   - -EBUSY: as ipmx_st20_tx_get_sdp().
- *   - -ENOTSUP: interlaced, segmented or non-square PAR, or a profile, level or
- *     sublevel without an SDP name, which no IPMX session takes today; buf is left
- *     untouched.
+ *   - -ENOTSUP: IPMX not enabled on the session, or interlaced, segmented or non-square
+ *     PAR, or a profile, level or sublevel without an SDP name, which no IPMX session
+ *     takes today; buf is left untouched.
  */
 int ipmx_st22_tx_get_sdp(st22_tx_handle handle, char* buf, size_t len);
 

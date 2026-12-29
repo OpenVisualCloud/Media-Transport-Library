@@ -171,7 +171,7 @@ int ipmx_sr_rx_get_info(struct st_rx_video_session_impl* s, enum mtl_session_por
 
   if (!(s->ops.flags & ST20_RX_FLAG_IPMX)) {
     dbg("%s(%d), IPMX not enabled\n", __func__, s->idx);
-    return -EIO;
+    return -ENOTSUP;
   }
   if (!info || port >= s->ops.num_port) {
     err("%s(%d), invalid port %d or info %p\n", __func__, s->idx, port, info);

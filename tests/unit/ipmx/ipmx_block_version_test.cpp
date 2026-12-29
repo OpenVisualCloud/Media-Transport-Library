@@ -110,8 +110,8 @@ TEST_F(IpmxBlockVersionTest, GetterVersionMatchesTheWire) {
 
 TEST_F(IpmxBlockVersionTest, IpmxOffSessionRejected) {
   struct ipmx_tx_info info;
-  EXPECT_EQ(ut_sr_set_block_version(ctx_, 1), -EIO);
-  EXPECT_EQ(ut_sr_get_info(ctx_, &info), -EIO);
+  EXPECT_EQ(ut_sr_set_block_version(ctx_, 1), -ENOTSUP);
+  EXPECT_EQ(ut_sr_get_info(ctx_, &info), -ENOTSUP);
 }
 
 TEST_F(IpmxBlockVersionTest, NullInfoRejected) {

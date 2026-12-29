@@ -602,13 +602,13 @@ TEST_F(IpmxSdpJxsvSessionTest, VersionUpOnDestinationUpdate) {
   EXPECT_EQ(SessVersion(), "2");
 }
 
-/* ipmx_st22[p]_tx_get_sdp(): the session SDP through both handle kinds; -EIO without the
- * IPMX flag or on a handle of another type, -EINVAL without a buffer */
+/* ipmx_st22[p]_tx_get_sdp(): the session SDP through both handle kinds; -ENOTSUP without
+ * the IPMX flag or on a handle of another type, -EINVAL without a buffer */
 TEST_F(IpmxSdpJxsvSessionTest, PublicGetters) {
   char buf[IPMX_SDP_MAX];
   ASSERT_NO_FATAL_FAILURE(Create1080p3bpp());
   for (bool pipeline : {false, true})
-    EXPECT_EQ(ut_sr_api_st22_get_sdp(ctx_, pipeline, true, buf, sizeof(buf)), -EIO);
+    EXPECT_EQ(ut_sr_api_st22_get_sdp(ctx_, pipeline, true, buf, sizeof(buf)), -ENOTSUP);
   ASSERT_EQ(ut_sr_attach(ctx_), 0);
   const std::string sdp = Sdp();
   for (bool pipeline : {false, true}) {
