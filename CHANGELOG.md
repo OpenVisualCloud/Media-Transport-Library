@@ -1,5 +1,6 @@
 # Changelog
 
+* st20/st22 TX: with RTCP and `rtcp.buffer_size` 0, frames of fewer than 512 packets no longer stop the sender for good. At 512 descriptors a port of a session can take 3.62 MiB more. Frames are copied when the spare buffers hold fewer packets than the RTCP ring. With `MTL_FLAG_TX_MONO_POOL`, a session with RTCP has own pools, which can take 14.5 MiB a port, as the mono pool could run dry
 * manager: the native AF_XDP backend runs without root: MtlManager needs only `CAP_NET_ADMIN` and `CAP_BPF`, see `manager/README.md`. It finds `mtl.xdp.o` in its own install prefix, and its fallback to skb mode works. A packet to a UDP port of MTL on a queue with no AF_XDP socket is dropped, no longer given to the kernel
 * dev: the environment variable `MTL_LCORE_ARGUMENT` gives the `lcores` of an application that sets none; its lowest lcore is the main lcore, and `mtl_init` fails on an invalid list. Without a free lcore of the list on the NUMA node of a DPDK port, the creation of the scheduler or the session fails; only a kernel port can use another node
 * convert: AVX-512 VBMI2 converters between 4:4:4 RFC 4175 and `yuv444p10le`, `gbrp10le`, `yuv444p12le` and `gbrp12le`, about 2 times as fast as the scalar code on an 8K frame

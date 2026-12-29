@@ -41,10 +41,10 @@
 
 /* ── opaque context ───────────────────────────────────────────────────── */
 
-#define UT_TXV_PIPE_EXT_MAX (4)
+#define UT_TXV_PIPE_EXT_MAX UT_TXV_PIPE_FRAMES_MAX
 #define UT_TXV_PIPE_DEAD_MAX (8)
 #define UT_TXV_RECOVERY_HOLD_MAX (64)
-#define UT_TXV_PIPE_FRAMES_MAX (8)
+#define UT_TXV_PIPE_FRAMES_MAX (12)
 
 struct ut_txv_ctx {
   struct mtl_main_impl impl;
@@ -184,6 +184,7 @@ struct ut_txv_ctx {
   int pipe_done_while_unsent;
   int pipe_done_while_up_unsent;
   int rtcp_resets[MTL_SESSION_PORT_MAX];
+  struct mt_rtcp_tx pipe_rtcp[MTL_SESSION_PORT_MAX];
   /* ut_txv_recovery_own_pools() */
   bool recovery_owned_pools;
   char recovery_first_pool[RTE_MEMPOOL_NAMESIZE];
@@ -587,9 +588,11 @@ static void ut_txv_rtcp_tx_free(struct mt_rtcp_tx* tx) {
   ut_res_give(UT_RES_RTCP, tx);
 }
 
-/* ut_txv_set_rtcp_legs(): a leg's fake rtcp_tx is its counter of resets */
+/* ut_txv_set_rtcp_legs(): a leg's fake rtcp_tx is its counter of resets; the pipe's are
+ * real */
 static int* ut_txv_rtcp_reset_counts;
 static void ut_txv_rtcp_tx_buffer_reset(struct mt_rtcp_tx* tx) {
+  if (!ut_txv_rtcp_reset_counts) mt_rtcp_tx_buffer_reset(tx);
   for (int i = 0; ut_txv_rtcp_reset_counts && i < MTL_SESSION_PORT_MAX; i++)
     if (tx == (struct mt_rtcp_tx*)&ut_txv_rtcp_reset_counts[i])
       ut_txv_rtcp_reset_counts[i]++;
@@ -4634,6 +4637,14 @@ static int ut_txv_pipe_pools(struct ut_txv_ctx* ctx, const struct ut_txv_pipe_ca
   return 0;
 }
 
+struct rte_mempool* ut_txv_mono_pool_create(ut_txv_ctx* ctx, unsigned int elements) {
+  return mt_mempool_create_common(&ctx->impl, MTL_PORT_P, "ut_txv_mono", elements);
+}
+
+void ut_txv_mono_pool_free(struct rte_mempool* pool) {
+  mt_mempool_free(pool);
+}
+
 int ut_txv_pipe_setup(ut_txv_ctx* ctx, const struct ut_txv_pipe_case* c) {
   static unsigned int ring_idx;
   struct st_tx_video_session_impl* s = &ctx->session;
@@ -4650,6 +4661,12 @@ int ut_txv_pipe_setup(ut_txv_ctx* ctx, const struct ut_txv_pipe_case* c) {
   ops->framebuff_cnt = c->frames_cnt;
   ops->notify_event = ut_txv_notify_event;
   if (c->ext) ops->flags |= ST20_TX_FLAG_EXT_FRAME;
+  if (c->rtcp_ring) ops->flags |= ST20_TX_FLAG_ENABLE_RTCP;
+  ops->rtcp.buffer_size = c->rtcp_ring;
+  if (c->mono_pool) {
+    ctx->impl.user_para.flags |= MTL_FLAG_TX_MONO_POOL;
+    ctx->impl.inf[MTL_PORT_P].tx_mbuf_pool = c->mono_pool;
+  }
   if (c->frames_cnt > UT_TXV_PIPE_FRAMES_MAX) return -EINVAL;
   ctx->pipe_case = *c;
   if (!ctx->pipe_case.wire_ns) ctx->pipe_case.wire_ns = 1;
@@ -4703,6 +4720,14 @@ int ut_txv_pipe_setup(ut_txv_ctx* ctx, const struct ut_txv_pipe_case* c) {
   tv_init_pacing(&ctx->impl, s);
   if (tv_select_pacing_bursts(s) < 0) return -EINVAL;
   if (ut_txv_pipe_pools(ctx, c) < 0) return -ENOMEM;
+  for (int i = 0; c->rtcp_ring && i < c->num_port; i++) {
+    struct mt_rtcp_tx* tx = &ctx->pipe_rtcp[i];
+    tx->mbuf_ring = mt_u64_fifo_init(tv_rtcp_buffer_size(&ctx->impl, s, s->port_maps[i]),
+                                     s->socket_id);
+    if (!tx->mbuf_ring) return -ENOMEM;
+    tx->active = true;
+    s->rtcp_tx[i] = tx;
+  }
   /* the pad a TX queue recovery flushes the other legs with */
   ctx->pipe_pad_pool = ut_txv_pipe_pool(c->num_port, 0, 0);
   if (!ctx->pipe_pad_pool) return -ENOMEM;
@@ -4825,6 +4850,12 @@ int ut_txv_pipe_teardown(ut_txv_ctx* ctx) {
     for (unsigned int j = 0; j < s->trs_inflight_num[i]; j++)
       rte_pktmbuf_free(s->trs_inflight[i][s->trs_inflight_idx[i] + j]);
     s->trs_inflight_num[i] = 0;
+    if (ctx->pipe_rtcp[i].mbuf_ring) {
+      mt_rtcp_tx_buffer_reset(&ctx->pipe_rtcp[i]);
+      mt_u64_fifo_uinit(ctx->pipe_rtcp[i].mbuf_ring);
+      ctx->pipe_rtcp[i].mbuf_ring = NULL;
+      s->rtcp_tx[i] = NULL;
+    }
     ut_txr_destroy(ctx->pipe_ring[i]);
     ctx->pipe_ring[i] = NULL;
     s->queue[i] = NULL;

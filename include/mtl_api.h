@@ -469,7 +469,8 @@ enum mtl_init_flag {
    */
   MTL_FLAG_AF_XDP_ZC_DISABLE = (MTL_BIT64(39)),
   /**
-   * Mono memory pool for all tx queue(session)
+   * Mono memory pool for all tx queue(session). An st20 or st22 session with RTCP has
+   * pools of its own, as its retransmit ring keeps packets.
    */
   MTL_FLAG_TX_MONO_POOL = (MTL_BIT64(40)),
   /**

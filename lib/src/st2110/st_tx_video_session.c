@@ -697,6 +697,9 @@ static bool tv_pkts_capable_chain(struct mtl_main_impl* impl,
       continue;
     }
     uint16_t max_buffer_nb = mt_if_nb_tx_desc(impl, s_port);
+    /* the RTCP ring keeps the last pkts sent until newer ones come */
+    if (s->ops.flags & ST20_TX_FLAG_ENABLE_RTCP)
+      max_buffer_nb = tv_rtcp_buffer_size(impl, s, s_port);
     // max_buffer_nb += s->ring_count;
     /* at least two swap buffer */
     if ((s->st20_total_pkts * (s->st20_frames_cnt - 1)) < max_buffer_nb) {
@@ -737,7 +740,8 @@ static bool tv_tx_direct_chain(struct mtl_main_impl* impl,
 }
 
 /* mbufs a pool needs for session port i: a descriptor each and the builder ring; deep,
- * what the session holds and the ring share. The RTCP and RTP rings come on top. */
+ * what the session holds and the ring share. The RTCP and RTP rings come on top: with one
+ * link down its queue and the RTCP ring of the other leg hold different pkts. */
 static unsigned int tv_mempool_n(struct mtl_main_impl* impl,
                                  struct st_tx_video_session_impl* s, int i) {
   enum mtl_port port = mt_port_logic2phy(s->port_maps, i);
@@ -751,8 +755,7 @@ static unsigned int tv_mempool_n(struct mtl_main_impl* impl,
     /* a migrated session leaves mbufs in the cache of a second lcore */
     n = mt_user_tx_video_migrate(impl) ? RTE_MAX(n, held + MT_MBUF_CACHE_SLACK) : held;
   }
-  if (s->ops.flags & ST20_TX_FLAG_ENABLE_RTCP)
-    n += deep ? tv_rtcp_buffer_size(impl, s, port) : s->ops.rtcp.buffer_size;
+  if (s->ops.flags & ST20_TX_FLAG_ENABLE_RTCP) n += tv_rtcp_buffer_size(impl, s, port);
   if (tv_is_rtp(s)) n += s->ops.rtp_ring_size;
   return n;
 }
@@ -1438,7 +1441,9 @@ static int tv_init_ports(struct mtl_main_impl* impl, struct st_tx_video_session_
     s->mbuf_mempool_reuse_rx[i] =
         mt_pmd_is_dpdk_af_xdp(impl, port) && mt_user_af_xdp_zc(impl);
   }
-  s->tx_mono_pool = mt_user_tx_mono_pool(impl);
+  /* the mono pool counts the TX queues, not what the RTCP rings keep: own pools there */
+  s->tx_mono_pool =
+      mt_user_tx_mono_pool(impl) && !(ops->flags & ST20_TX_FLAG_ENABLE_RTCP);
   s->multi_src_port = mt_user_multi_src_port(impl);
   s->ring_count = ST_TX_VIDEO_SESSIONS_RING_SIZE;
   /* make sure the ring is smaller than total pkts */

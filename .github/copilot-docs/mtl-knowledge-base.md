@@ -306,7 +306,8 @@ All DPDK allocations take `socket_id` from `mt_socket_id(impl, port)`. Socket mi
 Pool sizing formula: the smallest `2^q - 1` above the count, so a count of exactly `2^q - 1` doubles (2047 → 4095). Implemented in `mt_util.c`.
 
 On a port that is not deep (Key Constants: Default descriptors) every TX pool is main's: a descriptor each and the ring, the chain pool the primary port's, a padded frame's copy pool that over `st20_total_pkts` / extra pkts. At 512 1080p video, 1 ms audio and anc get 2047.
-The RTCP ring counts as `ops.rtcp.buffer_size`, which `tv_init_rtcp()` sets to `ST_TX_VIDEO_RTCP_RING_SIZE` where the app left it 0, so a recovery counts it.
+The RTCP ring counts as the one the session gets (`tv_rtcp_buffer_size()`): `ST_TX_VIDEO_RTCP_RING_SIZE` where the app left `ops.rtcp.buffer_size` 0, and at least `nb_tx_desc`. It is added to the descriptors, though on one leg both hold the same pkts: with one link down, that queue and the other leg's RTCP ring hold different ones of the shared chain pool (`RedundantRtcpLegGoesOnWhileTheOtherLinkIsDown`).
+A video session with RTCP never takes the mono pool, whose size `mtl_init()` sets before any session exists (`St20TxRtcpMonoPoolTest`).
 
 A deep port's TX session pools cover what the session holds while its queue drains, plus the ring share `mt_if_tx_pool_ring_share()`: what its queues can keep, ⌈`nb_tx_desc` / descriptors a mbuf⌉ each (2 chained, 1 copy, RL audio 3 pads more on its 2 queues), and 192 mbufs another lcore's cache keeps (DPDK flushes past 1.5 × `MT_MBUF_CACHE_SIZE`).
 - So a stalled queue refuses a burst before the pool runs dry; with every mbuf in the ring nothing would burst and the hang would go unseen. `St20TxPoolStallTest`, `St30TxPoolStallTest` and `St40TxPoolStallTest` run the production tasklets into a hung ring with pools of exactly that count; one mbuf less fails the alloc first (but on RL audio, whose warm-up pads keep descriptors too).
@@ -410,8 +411,8 @@ The pipeline layer (`st20p_rx_frame_status`) adds richer states on top of this.
       (`rte_lcore_count()`, every CPU unless `lcores` is set), at most `MT_MAX_SCH_NUM`, as its
       queues free into the cache of the scheduler that bursts them (`dev_tx_sys_pool_elements()`,
       `MtDevTxPoolTest`): 131071 at 17 queues of 2048, 32767 at 512; at 6 queues of 2048 32767 up
-      to 26 lcores and 65535 from 27, where main's 18 slacks give 32767. RTCP rings, RTP rings,
-      audio and anc sessions on top of that are not counted, as on main.
+      to 26 lcores and 65535 from 27, where main's 18 slacks give 32767. RTP rings, audio and
+      anc sessions on top of that are not counted, as on main; a session with RTCP has own pools.
       - The port's TX queue count is no bound: a scheduler's cache keeps the pool's mbufs after
         its sessions migrate or end, and a session create on the `mtl_init()` thread, the EAL main
         lcore, builds its pads from the pool.
@@ -490,10 +491,10 @@ The pipeline layer (`st20p_rx_frame_status`) adds richer states on top of this.
       `tv_st20_frame_begin()` refuses a frame still referenced ("refcnt not zero"). At 2048 with
       RTCP and 2 buffers 720p and 1080i copy: a user decision, the workaround is `nb_tx_desc` 512
       or 3 buffers. Every other port keeps main's bound (`nb_tx_desc` pkts, no builder ring),
-      which zero-copies 480p BPM (686 pkts) on 2 buffers at 512 and meets its frames still
-      referenced where the PMD frees lazily, and a 576p RTCP session too: known bugs
-      (`St20TxZeroCopyLazyTest` P480Fb2Desc512, `NotDeepRtcpRingSpanningEverySpareBufferCopies`,
-      skipped).
+      with RTCP the retransmit ring (1024 by default), so 576p on 2 buffers and 640x360 on 3
+      copy there. That bound zero-copies 480p BPM (686 pkts) on 2 buffers at 512 and meets its
+      frames still referenced where the PMD frees lazily: a known bug (`St20TxZeroCopyLazyTest`
+      P480Fb2Desc512, skipped).
     - Time: the RL training pad trains fill the ring, and the training waits for it to drain (video ~7.5 ms at 1080p59.94, audio ~170 ms at 0.33 ms ptime), and the stop-time flush waits for each queue to drain (TX Pad Flush; on a lazy port 2 × `nb_tx_desc` pads at the queue's rate, ~0.2 s per audio RL queue at 0.33 ms ptime).
     - Recovery: `tv_queue_fatal_error()` flushes the other redundant leg inside the tasklet, its ring's drain if it is healthy (~4 ms at 1080p59.94, ~8 ms with 2048 descriptors queued), so the scheduler's other sessions miss that much once, after a TX hang that is already fatal (a hung one: see Zero copy, Hang).
       - On a deep port, without a sys TX mbuf for the mark it skips that flush (`mt_txq_recovery_flush()`, -ENOMEM) rather than run the lazy loop, and the session ends unrecoverable (see Zero copy, Hang).

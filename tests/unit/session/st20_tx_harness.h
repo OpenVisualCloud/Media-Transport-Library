@@ -910,8 +910,14 @@ struct ut_txv_pipe_case {
   bool tsn;            /* the TSN launch-time transmitter */
   bool shared_txq;     /* MTL_FLAG_SHARED_TX_QUEUE enabled on the instance */
   bool zero_rs_thresh; /* dev_info.default_txconf.tx_rs_thresh left at 0 */
+  uint16_t rtcp_ring;  /* RTCP on, with a retransmit ring of this size; 0: off */
+  /* MTL_FLAG_TX_MONO_POOL, with this pool of ut_txv_mono_pool_create() on the port */
+  struct rte_mempool* mono_pool;
 };
 int ut_txv_pipe_setup(ut_txv_ctx* ctx, const struct ut_txv_pipe_case* c);
+/* a port's mono pool of elements mbufs, rounded up as the library does */
+struct rte_mempool* ut_txv_mono_pool_create(ut_txv_ctx* ctx, unsigned int elements);
+void ut_txv_mono_pool_free(struct rte_mempool* pool);
 /* the leg's ring completes no descriptor posted from now on */
 void ut_txv_pipe_hang(ut_txv_ctx* ctx, int leg);
 /* Stops at the first frame still referenced, failed pkt alloc or refused burst. The
