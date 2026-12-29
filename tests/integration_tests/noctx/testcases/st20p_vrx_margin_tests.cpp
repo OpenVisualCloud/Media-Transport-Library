@@ -428,6 +428,9 @@ struct RlRun {
    * no overload: every received frame, none negative, none with packet 0 late or on
    * another epoch, and no "frames fall behind" line of the loaded scheduler. */
   bool no_overload = false;
+  /* Set by expectRlWire() on a loud mix without a library-worse period: the ramp made no
+   * received session late, so nothing shows that an overloaded scheduler is loud. */
+  bool none_worse = false;
 };
 
 /* The dump period runRlMix() sets, which the RL lines are counted in. */
@@ -475,8 +478,7 @@ St20pHandler* createRlVideo(NoCtxTest* test, const RlMix& mix, int i, bool rx) {
  * behind" line with its lead part counts for the loaded scheduler: the round part is a 2
  * s loop average, not tied to the period. Returns the library-worse periods. */
 size_t expectLoud(const RlRun& run, const RlLog& log, int legs, uint64_t from,
-                  uint64_t to,
-                  const std::function<void(bool, const std::string&)>& expectRlValid) {
+                  uint64_t to) {
   const std::vector<uint64_t>& dumps = log.dumps;
   const auto judged = [&](size_t d) {
     return d >= 1 && d < dumps.size() && dumps[d - 1] >= from && dumps[d - 1] <= to;
@@ -636,10 +638,6 @@ size_t expectLoud(const RlRun& run, const RlLog& log, int legs, uint64_t from,
         << "break VRX\" line and the scheduler's \"frames fall behind\" line with a lead "
         << "in their stats period";
   }
-  if (!run.no_overload)
-    expectRlValid(worse_periods > 0,
-                  "no library-worse period: the load is too light to show that an "
-                  "overloaded scheduler is loud");
   /* The wire shows session i's frames of period d were fine: none with d or packet 0's
    * margin more than a Trs below the control's lowest of the period, none with
    * vrx_min < 0. */
@@ -1002,7 +1000,8 @@ void expectRlWire(const RlMix& mix, RlRun& run, const RlLog& log, PhcFollowingCl
         std::none_of(log.round.begin(), log.round.end(), [&](const RlLog::Line& l) {
           return l.sch == run.loaded_sch && in_window(l);
         });
-    worse_periods = expectLoud(run, log, legs, from, to, expectRlValid);
+    worse_periods = expectLoud(run, log, legs, from, to);
+    run.none_worse = !worse_periods;
   }
 
   std::map<int, int> per_sch;
@@ -1321,7 +1320,7 @@ static int linkSessions1080p(st_tests_context* ctx) {
  *            control's of the period (B1's tail test), or one has packet 0 past
  *            TR_offset or is on another epoch; "frames fall behind" counts only with
  *            its lead part:
- *            1. >= 1 library-worse period
+ *            1. >= 1 library-worse period, else SKIP
  *            2. each with its session's "frames may break VRX" line and the loaded
  *               scheduler's "frames fall behind" line
  *            3. >= 1 stats period of the window before the first library-worse one
@@ -1333,9 +1332,9 @@ static int linkSessions1080p(st_tests_context* ctx) {
  *            5. no line of the control sessions or their scheduler in the window, and
  *               every frame of the window of the control legs
  *            6. <= 10 % of the received sessions' periods without control frames
- * Skip:      a ramp that created every session with no sign of overload in the window
- *            (RlRun::no_overload) judges no 1, and 3 over the whole window; then SKIP. A
- *            scheduler that keeps up with the whole ramp leaves the loud half unjudged.
+ * Skip:      a ramp with no library-worse period (RlRun::none_worse) leaves the loud half
+ *            unjudged. With no sign of overload at all in the window (no_overload), 3 is
+ *            judged over the whole window first. A failed check stays FAILED.
  */
 MTL_MARK(NoCtxTest, st20p_rl_staged_overload_is_loud, "mtl_init,st20p_tx,st20p_rx",
          "RL_OVERLOAD,RL_WIRE,TX_NO_CHAIN,STRICT_PACING,CPU_ISOLATION",
@@ -1343,9 +1342,6 @@ MTL_MARK(NoCtxTest, st20p_rl_staged_overload_is_loud, "mtl_init,st20p_tx,st20p_r
          "Staged-ramps 1080p59.94 RL TX_NO_CHAIN load on PHC/isolated CPUs, verifying "
          "overload periods log VRX/fall-behind warnings vs control.");
 MTL_NEEDS(NoCtxTest, st20p_rl_staged_overload_is_loud, "isolated_cpus");
-MTL_KNOWN_BUG(NoCtxTest, st20p_rl_staged_overload_is_loud,
-              "SDBQ-4495: in some runs the ramp does not overload the scheduler, or a "
-              "bad period has no warning line");
 TEST_F(NoCtxTest, st20p_rl_staged_overload_is_loud) {
   constexpr int kControl = 2;
   const int n = linkSessions1080p(ctx);
@@ -1380,7 +1376,7 @@ TEST_F(NoCtxTest, st20p_rl_staged_overload_is_loud) {
         << "TX scheduler of the up-front and control sessions:" << packing
         << "; the check needs the control on its own scheduler";
   });
-  if (run.no_overload)
-    GTEST_SKIP() << "one scheduler kept up with all " << n
-                 << " sessions of the ramp: no overload to judge";
+  if (run.none_worse)
+    GTEST_SKIP() << "the ramp of up to " << n
+                 << " sessions made no received session late: no overload to judge";
 }
