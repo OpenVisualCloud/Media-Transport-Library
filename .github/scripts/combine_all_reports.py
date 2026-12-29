@@ -50,6 +50,8 @@ def _merge_gtest_suites(suite_list):
             }
             continue
         dst = merged[key]
+        if s["runner"] not in dst["runner"].split(", "):
+            dst["runner"] += f", {s['runner']}"
         for field in (
             "passed",
             "failed",
@@ -98,7 +100,7 @@ def _missing_shard_suite(shard_label, reason):
 
 
 def collect_gtest_reports(gtest_dir, expected_shards=None):
-    """Collect and parse each gtest artifact directory, nightly-gtest-report-<nic>.
+    """Collect and parse each gtest artifact directory, nightly-gtest-report-<nic>-<setup>.
 
     Fails closed by recording synthetic FAILED shard entries when any discovered
     artifact is empty or when an expected shard artifact is missing.

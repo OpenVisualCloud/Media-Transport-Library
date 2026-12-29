@@ -156,3 +156,35 @@ bool ut_mtl_spr_tuning(uint64_t flags) {
   free(impl);
   return spr_tuning;
 }
+
+struct ut_bind {
+  int cpu;
+  int node;
+  struct mtl_init_params p;
+  bool still;
+  int cpus;
+};
+
+static void* ut_bind_thread(void* arg) {
+  struct ut_bind* b = arg;
+  cpu_set_t set;
+
+  CPU_ZERO(&set);
+  CPU_SET(b->cpu, &set);
+  pthread_setaffinity_np(pthread_self(), sizeof(set), &set);
+  main_bind_numa(&b->p, b->node, numa_max_node() + 1);
+  pthread_getaffinity_np(pthread_self(), sizeof(set), &set);
+  b->cpus = CPU_COUNT(&set);
+  b->still = CPU_ISSET(b->cpu, &set);
+  return NULL;
+}
+
+int ut_mtl_bind_numa(int cpu, int node, char* lcores, bool* still) {
+  struct ut_bind b = {.cpu = cpu, .node = node, .p.lcores = lcores};
+  pthread_t thread;
+
+  if (pthread_create(&thread, NULL, ut_bind_thread, &b)) return -1;
+  pthread_join(thread, NULL);
+  *still = b.still;
+  return b.cpus;
+}

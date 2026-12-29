@@ -5,6 +5,8 @@ import pytest
 from common.nicctl import InterfaceSetup
 from mtl_engine import ip_pools
 from mtl_engine.media_files import yuv_files_422rfc10
+from mtl_engine.pcap_compliance import TimingNonCompliance
+from mtl_engine.stash import set_issue
 
 pytestmark = pytest.mark.verified
 
@@ -54,6 +56,8 @@ def test_st20p_packing(
     output_files,
     media_integrity,
     media_file,
+    nic_family,
+    request,
 ):
     """Test each packetizer across representative frame geometry."""
     media_file_info, media_file_path = media_file
@@ -89,10 +93,19 @@ def test_st20p_packing(
 
     app = app_factory(application)
     app.create_command(**config_params)
-    app.execute_test(
-        build=mtl_path,
-        test_time=actual_test_time,
-        host=host,
-        compliance=pcap_capture,
-        integrity=media_integrity,
-    )
+    try:
+        app.execute_test(
+            build=mtl_path,
+            test_time=actual_test_time,
+            host=host,
+            compliance=pcap_capture,
+            integrity=media_integrity,
+        )
+    except TimingNonCompliance:  # lost packets or bad content raise AssertionError
+        # These cards send the short packets of this stream in pairs.
+        if nic_family in ("e830", "e835") and packing == "GPM_SL" and height == 720:
+            reason = "SDBQ-4622 - VRX is over the narrow limit"
+            set_issue(f"XFAIL: {reason}")
+            # Not before the run: pytest-check applies the mark to each failure.
+            request.node.add_marker(pytest.mark.xfail(reason=reason))
+        raise

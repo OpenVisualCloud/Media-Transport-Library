@@ -1,6 +1,6 @@
 name: Run gtest
 description: >-
-  Run the bare-metal gtest job of one card on a host that validate-host
+  Run the bare-metal gtest job of one card and one setup on a host that validate-host
   prepared, then stop the test processes. KahawaiTest --nic selects the cases.
   The pull request mode runs the cases of a pull request. The nightly mode runs
   all cases and uploads the GoogleTest JSON results, gtest.log and the system
@@ -9,9 +9,13 @@ description: >-
 inputs:
   nic:
     description: >-
-      Card tag of harness/cards.hpp: the NIC label of the runner (the runs-on of
-      the job), or e830_pf for the PF setup phase of an e830 runner.
+      Card of harness/cards.hpp: the NIC label of the runner, the runs-on of
+      the job.
     required: true
+  setup:
+    description: The ports of the cases, vf (2 VFs of each PF) or pf (the PFs).
+    required: false
+    default: vf
   nightly:
     description: Run all cases and upload the reports.
     required: false
@@ -34,6 +38,7 @@ runs:
       shell: bash
       env:
         NIC: ${{ inputs.nic }}
+        SETUP: ${{ inputs.setup }}
         NIGHTLY: ${{ inputs.nightly }}
         FILTER: ${{ inputs.gtest_filter }}
       run: task ci:gtest
@@ -47,31 +52,32 @@ runs:
       if: always() && (inputs.nightly == 'true' || failure() || cancelled())
       shell: bash
       env:
-        STATUS_NAME: system-info-${{ inputs.nic }}
+        STATUS_NAME: system-info-${{ inputs.nic }}-${{ inputs.setup }}
       run: task ci:report -- status
 
     - name: Upload the gtest report
       if: always() && inputs.nightly == 'true'
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: nightly-gtest-report-${{ inputs.nic }}
-        path: gtest-results/${{ inputs.nic }}/
+        name: nightly-gtest-report-${{ inputs.nic }}-${{ inputs.setup }}
+        path: gtest-results/${{ inputs.nic }}-${{ inputs.setup }}/
         if-no-files-found: error
 
     - name: Upload the system info
       if: always() && inputs.nightly == 'true'
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: system-info-${{ inputs.nic }}
-        path: system-info-${{ inputs.nic }}/
+        name: system-info-${{ inputs.nic }}-${{ inputs.setup }}
+        path: system-info-${{ inputs.nic }}-${{ inputs.setup }}/
 
     # The evidence of a failed run, beside the build that it tested:
-    # <share>/<repository>/<run>/mtl-build-<sha256 of the build>-gtest-logs-<job>-<nic>-<attempt>.tar.gz
+    # <share>/<repository>/<run>/mtl-build-<sha256 of the build>-gtest-logs-<job>-<nic>-<setup>-<attempt>.tar.gz
     - name: 'collect: Pack the logs of a failed run'
       if: (failure() || cancelled()) && inputs.build_sha256 != ''
       shell: bash
       env:
         NIC: ${{ inputs.nic }}
+        SETUP: ${{ inputs.setup }}
       run: task ci:gtest-logs-pack
 
     - name: 'collect: Put the logs of a failed run on the lab share'
@@ -81,4 +87,4 @@ runs:
         mode: put
         name: mtl-build
         sha256: ${{ inputs.build_sha256 }}
-        path: gtest-logs-${{ github.job }}-${{ inputs.nic }}-${{ github.run_attempt }}.tar.gz
+        path: gtest-logs-${{ github.job }}-${{ inputs.nic }}-${{ inputs.setup }}-${{ github.run_attempt }}.tar.gz

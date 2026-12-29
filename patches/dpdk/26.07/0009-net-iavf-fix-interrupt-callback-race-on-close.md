@@ -252,7 +252,7 @@ testpmd> quit
 
 - **Without 0009:** the process segfaults during close, or panics at exit with `Error adding fd N epoll_ctl, Bad file descriptor`, on almost every run.
 - **With 0009:** close waits about 5 ms for the callback, and the process exits cleanly.
-- **Without the debug patch:** confine all non-worker threads to one CPU, for example with `tests/tools/isolate/isolate.sh`; expect about 1 failure in 9 runs.
+- **Without the debug patch:** confine all non-worker threads to one CPU, for example with `taskset`; expect about 1 failure in 9 runs.
 
 ## Upstream status and ticket
 

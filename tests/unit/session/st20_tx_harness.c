@@ -636,6 +636,9 @@ static struct rte_mempool* ut_txv_mempool_create_by_socket(
     for (int i = 0; i < s->ops.num_port; i++)
       if (!s->mbuf_mempool_hdr[i]) ctx->recovery_null_pools++;
     if (ctx->recovery_create_fail && !--ctx->recovery_create_fail) return NULL;
+    /* a test holds one mbuf of each pool and can have 18 pools */
+    n = 3;
+    cache_size = 0;
   }
   if (ut_fault_hit()) return NULL;
   struct rte_mempool* mp = mt_mempool_create_by_socket(
@@ -4311,9 +4314,10 @@ int ut_txv_recovery_own_pools(ut_txv_ctx* ctx) {
   s->tx_mono_pool = false;
   s->socket_id = (int)rte_socket_id();
   for (int p = 0; p < s->ops.num_port; p++) ctx->impl.inf[p].nb_tx_desc = 256;
+  ctx->recovery_owned_pools = true;
   int ret = tv_mempool_init(&ctx->impl, &ctx->mgr, s, false);
   if (ret < 0) return ret;
-  ctx->recovery_owned_pools = true;
+  ctx->recovery_null_pools = 0; /* only a recovery counts */
   snprintf(ctx->recovery_first_pool, sizeof(ctx->recovery_first_pool), "%s",
            s->mbuf_mempool_hdr[MTL_SESSION_PORT_P]->name);
   return 0;

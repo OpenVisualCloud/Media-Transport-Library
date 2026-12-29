@@ -97,7 +97,7 @@ class RegressionSectionTest(unittest.TestCase):
         self.assertIn("[p1] st2110_20.&lt;process&gt;", detail_html)
         self.assertIn("[p2] st2110_20.&lt;process&gt;", detail_html)
         self.assertNotIn("<process>", detail_html)
-        # Keep 3-column order (Test Name, Result, Duration) for lab-portal parsing.
+        # Keep 3-column order (Test Name, Result, Duration): tools parse these rows.
         self.assertNotIn("<th>Profile</th>", detail_html)
         self.assertRegex(
             detail_html,

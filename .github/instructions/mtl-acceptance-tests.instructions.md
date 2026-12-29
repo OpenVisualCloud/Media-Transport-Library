@@ -38,22 +38,24 @@ Some failure rows below assume `gdb` is installed (`sudo apt install -y gdb`).
 
 ## Hard rules
 
-- Invoke as `sudo -E ./venv/bin/python3 -m pytest …` from `tests/acceptance/`. System python lacks `pytest_mfd_config` etc.
+- Invoke as `./venv/bin/python3 -m pytest …` from `tests/acceptance/`. No `sudo`: the suite gets its rights from the `username` of the topology. System python lacks `pytest_mfd_config` etc.
 - Always pass `--topology_config=configs/topology_config.yaml --test_config=configs/test_config.yaml`.
-- Tests run as **root over SSH-to-localhost** even on a single host.
+- Tests run over **SSH-to-localhost** even on a single host, as the `username` of the topology: an account with [the permissions of the tests](../../doc/development/ci_runner_setup.md#the-account-that-runs-the-tests), or root.
+- `setup --pytest-only` prepares the root login only, and adds a key to `/root/.ssh/authorized_keys`. For a run with no root, follow [these steps](../../doc/development/acceptance_quickstart.md#setup-for-a-run-with-no-root).
+- The suite refuses to start while an MtlManager of root runs: stop `mtl-manager.service` first.
 - Never edit `conftest.py`, `common/`, or `mtl_engine/` to "fix" a test — fix the env/config.
 
 ## Selectors
 
 ```bash
 cd tests/acceptance
-PY="sudo -E ./venv/bin/python3 -m pytest --topology_config=configs/topology_config.yaml --test_config=configs/test_config.yaml"
+PY="./venv/bin/python3 -m pytest --topology_config=configs/topology_config.yaml --test_config=configs/test_config.yaml"
 
 $PY -m smoke -v                                              # marker
-$PY tests/single/st20p/fps/test_fps.py -m smoke --tb=short -v # proven first pass: p29/ParkJoy_1080p
+$PY tests/single/st20p/test_fps.py -m smoke --tb=short -v    # one file
 $PY tests/single/st20p -v                                    # folder
 $PY tests/single/st40p -k multicast -v                       # substring
-$PY "tests/single/st20p/fps/test_fps.py::test_fps[|fps = p60|-ParkJoy_1080p]" -v   # exact (quote brackets)
+$PY "tests/single/st20p/test_fps.py::test_st20p_fps[|fps = p60|-Penguin_1080p-|application = rxtxapp|]" -v   # exact (quote brackets)
 $PY <selector> --collect-only -q                             # dry run
 ```
 
@@ -65,18 +67,17 @@ hardware-bound). The full marker set is in
 
 | Category | Backend | Build artifact |
 |---|---|---|
-| `st20p`/`st22p`/`st30p`/`st40`/`st40p`/`dma`/`ptp`/`rss_mode`/`rx_timing`/`udp`/`virtio_user`/`xdp`/`kernel_socket` | RxTxApp | `.local_install/mtl/bin/RxTxApp` |
-| `ffmpeg/` | in-repo FFmpeg + MTL muxer | `.local_install/ffmpeg/bin/ffmpeg`, built by `script/mtl_build_ffmpeg_plugin.sh` (system ffmpeg unused) |
+| `st20`/`st20p`/`st22p`/`st30p`/`st40p`/`dma`/`ptp`/`rss_mode`/`rx_timing`/`virtio_user`/`xdp`/`kernel_socket` | RxTxApp | `.local_install/mtl/bin/RxTxApp` |
+| `application = ffmpeg` in a test ID | in-repo FFmpeg + MTL muxer | `.local_install/ffmpeg/bin/ffmpeg`, built by `script/mtl_build_ffmpeg_plugin.sh` (system ffmpeg unused) |
 | `gstreamer/` | in-repo GStreamer plugin | `.local_install/gstreamer/gstreamer-1.0/libgstmtl_*.so`, built by `script/mtl_build_gstreamer_plugin.sh` |
-| `performance/` | RxTxApp capacity sweep | RxTxApp; very long |
 
 ## Logs
 
-`tests/acceptance/logs/<UTC>/` (root-owned), with `logs/latest` symlink. Per-test `.log` files plus
+`tests/acceptance/logs/<UTC>/`, with `logs/latest` symlink. Per-test `.log` files plus
 MtlManager + RxTxApp/ffmpeg/gst output and rendered JSON configs.
 
 ```bash
-sudo grep -E "EAL|hugepage|VF|RxTxApp|RemoteProcess|Traceback|err:" \
+grep -E "EAL|hugepage|VF|RxTxApp|RemoteProcess|Traceback|err:" \
   tests/acceptance/logs/latest/*.log | head -40
 ```
 
@@ -84,12 +85,12 @@ sudo grep -E "EAL|hugepage|VF|RxTxApp|RemoteProcess|Traceback|err:" \
 
 | Symptom | Fix |
 |---|---|
-| `No module named pytest` / `pytest_mfd_config` | You used `sudo python3`. Re-run with `sudo -E ./venv/bin/python3`. |
+| `No module named pytest` / `pytest_mfd_config` | You used the system python3. Re-run with `./venv/bin/python3`. |
 | `unrecognized arguments: --topology_config` | Run from `tests/acceptance/` (local `conftest.py` registers the plugin). |
-| Test hung > test_time + ~30 s | Stale process. `sudo pkill -9 RxTxApp MtlManager ffmpeg gst-launch-1.0` and retry. |
+| Test hung > test_time + ~30 s | Stale process. `killall -9 RxTxApp MtlManager ffmpeg gst-launch-1.0` and retry. |
 | Test hung for hours, no output, idle `audio_integrity.py`, pytest in `futex_wait_queue` | The checker printed past the ~2 MiB paramiko channel window, which `mfd_connect` drains only at command exit. `audio_integrity.py` caps per-frame reports (`MAX_BAD_FRAME_REPORTS`); `video_integrity.py` reports per frame, far under. `integrity_runner.py` bounds file-mode checks at `_INTEGRITY_TIMEOUT`. |
 | `is missing N frame(s) of audio within its first 5` (st30p, still PASSED) | Expected: the RX joins a stream in flight, so MTL suppresses its first short frames (`JOIN_FRAMES`/`MAX_JOIN_GAP_FRAMES` in `audio_integrity.py`). A wider gap, or one in a later segment, fails. |
-| `EBU server configuration not found` (test still PASSED) | Data path passed; compliance verdict was skipped. Re-run setup with `--ebu-ip=`/`--ebu-user=`/`--ebu-password=`/`--capture-pci-device=` (ask the user first) so `ebu_server`/`capture_cfg` get populated in `test_config.yaml`. |
+| `Compliance check required ... but ebu_server is not configured` (the test FAILS) | The capture is on, but there is no EBU LIST server. Set `capture_cfg.enable: false` for a run with no verdict, or re-run setup with `--ebu-ip=`/`--ebu-user=`/`--capture-pci-device=` (ask the user first) so `ebu_server`/`capture_cfg` get populated in `test_config.yaml`, and run pytest with `EBU_PASSWORD`. |
 | `netsniff-ng: command not found` | `sudo apt install -y netsniff-ng`. |
 | `mtl_build_dpdk.sh: line ...: unzip: command not found` | **(setup)** Fixed: `unzip` now in base apt deps. Re-run setup. |
 | `no element "mtl_st20p_tx"` (gstreamer) | **(setup)** Plugin not built. |
@@ -100,21 +101,21 @@ sudo grep -E "EAL|hugepage|VF|RxTxApp|RemoteProcess|Traceback|err:" \
 | `cp: cannot stat /mnt/media/...` | **(setup)** Same — NFS not populated. |
 | `mount: bad option ... mount.<type> helper` | **(setup)** `nfs-common` missing. |
 | `SSHConnection.__init__() missing … 'password'` | **(setup)** Topology needs `password: ''`. |
-| `Incorrect format … PCIDevice` / `not found on host` | **(setup)** `pci_device` must be `vendor:device`, not BDF. |
+| `Incorrect format … PCIDevice` / `not found on host` | **(setup)** A BDF goes in `pci_address` with no `interface_index`, a `vendor:device` in `pci_device`. |
 | `TypeError: 'ExtraInfoModel' object is not subscriptable` | **(setup)** Stale `extra_info.custom_interface`. |
-| `capture_cfg.sniff_pci_device=<BDF> not found` | **(setup)** Same — vendor:device not BDF. Config generation patches this automatically; if it's still a raw BDF the config predates that fix, so regenerate it with `acceptance_setup.sh setup --pytest-only`. |
+| `capture_cfg.sniff_pci_device=<BDF> not found` | **(setup)** The capture port is not in `network_interfaces` of the topology. Regenerate the config with `acceptance_setup.sh setup --pytest-only`. |
 | EAL hugepage / VF binding error in logs | **(setup)** Hugepages exhausted or VFs not on `vfio-pci`. |
 | RxTxApp `Segmentation fault` inside `iavf_tm_node_add` (after `dev_if_init_pacing(0), try rl as drv support TM`) | **(setup)** In-tree ice loaded instead of the out-of-tree ice of `versions.env::ICE_VER`. Re-run setup — the ice stage version-checks and reloads automatically. |
 | RxTxApp `Segmentation fault` anywhere else | **NOT setup.** Capture `gdb -batch -ex 'bt full' .local_install/mtl/bin/RxTxApp /tmp/core.*` (or `coredumpctl gdb RxTxApp`) and report upstream as a real MTL/DPDK bug. Do **not** add a workaround. |
 | RX timing parser `FPT AVG` several ms above the expected start on every case, drifting between runs | **NOT setup.** `get_interfaces_list_single("VF")` spreads the VFs over the PFs, so RX reads FPT on the other PF's clock. A case that checks absolute FPT takes both VFs on one PF: `get_interfaces_list_single("2VFxPF", count=2)`. |
 | `rv_tp_init(0), can not get total packets number` (legacy `video` RX with `rx_timing_parser`) | The RX timing parser does not run on an RTP-level RX session. Keep TX RTP and set `rx_type_mode="frame"`. |
-| `Permission denied (publickey)` to `root@127.0.0.1` | **(setup)** Pubkey not in `/root/.ssh/authorized_keys`. |
+| `Permission denied (publickey)` to `<user>@127.0.0.1` | Pubkey not in `~/.ssh/authorized_keys` of the `username` in the topology. |
 
 **(setup)** = re-run `.github/scripts/acceptance_setup.sh setup` — `--base-only` for
 build/driver/hugepage problems, `--pytest-only` for NFS/SSH/venv/config problems. Both are
 idempotent and safe to re-run on an already-prepared host.
 
-If you hit something not in this table: read `logs/latest/*.log` (sudo), match against `mtl_engine/` source, fix the env, **add a row here**.
+If you hit something not in this table: read `logs/latest/*.log`, match against `mtl_engine/` source, fix the env, **add a row here**.
 
 ## Reporting
 

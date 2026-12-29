@@ -139,7 +139,7 @@ NIC receives multicast packet (flow rule steers to session's RX queue)
 
 Max schedulers: `MT_MAX_SCH_NUM = 48` (in `mt_main.h`); at most 64, one bit each in `mt_sch_mask_t` (`RTE_BUILD_BUG_ON` in `mtl_init()`)
 
-Layout-sensitive (`doc/development/perf_compare.md` §4.5, "Layout effects"):
+Layout-sensitive (`doc/development/perf_compare.md` "Read the result"):
 - `struct mtl_sch_impl` is an array in `mtl_main_impl` (`sch_mgr.sch[]`), so a size change there moves the data of other schedulers, and one of `struct mt_sch_tasklet_impl`, allocated one by one, moves the DPDK heap; either can move one scheduler's perf with no code change
 - Prove a one-scheduler perf diff with a reference build padded to the candidate's struct sizes
 
@@ -898,7 +898,7 @@ Progressive, height ≥ 1080; T = frame time. Interlaced, 720p and SD use their 
 
   All runs were compliant narrow, with 0 VRX failures. A 4× longer train moved packet 0 by less than one pad, so shaper drift over the train is not what limits `warm_pkts`.
 - **Concurrent sessions.** Each planned session's packet 0 is set by its own queue's shaper, as long as the scheduler loop reaches its pre-arm inside the window. Every other tasklet on that scheduler adds its pass time. A pre-arm pass costs the anchor and ⌈(n − anchor)/32⌉ more `tx_burst` calls: one more than ⌈n/32⌉ where the plan had no short burst (720p: 3 calls for 2).
-- **Non-isolated cores.** The tolerances above are the whole margin. A preemption, softirq or SMT sibling on a shared core can exceed them, so this is best effort (`doc/performance/isolation.md`, `tests/tools/isolate/isolate.sh`). A larger `nb_tx_desc` raises only the frame-body row, unless the cap is ring-derived.
+- **Non-isolated cores.** The tolerances above are the whole margin. A preemption, softirq or SMT sibling on a shared core can exceed them, so this is best effort (`doc/performance/isolation.md`). A larger `nb_tx_desc` raises only the frame-body row, unless the cap is ring-derived.
 - **No plan, so the #1622 behavior.** `tv_rl_plan_init()` warns once a port at session create. This happens with:
   - a user `ops.pad_interval` or the static pad table;
   - a DPDK ice PF without the `rl_burst_size` devarg, or with one that cannot refill in the idle gap before the window;
@@ -1121,7 +1121,6 @@ Probes in `lib/src/mt_usdt_provider.d`, compiled when `MTL_HAS_USDT`. Attach wit
 
 Several probes are **attach-to-enable**: zero cost until tracing tool attaches.
 
-- `doc/development/perf_compare.md` measures through `log_msg`, `tasklet_time_measure`, `sessions_time_measure` and the `st22p` probes, and through `sys:tasklet_stat` in a build that has it (no release up to v26.09; it is detected per build).
 
 ---
 
@@ -1862,7 +1861,7 @@ Only with `MTL_FLAG_ENABLE_HW_TIMESTAMP` on iavf VFs.
 - **Fix**: `dev_if_clear_iavf_queue_rate()` commits every TX queue without a shaper, which the PF applies as no limit, for every non-RL way, the shared TX queue included. After an AUTO RL init that failed past the TM root, `dev_rl_drop_hierarchy()` first deletes the nodes it left. Best effort: a failure only warns.
   - Nothing resets the rates at uninit, so after an RL run a non-MTL user of the VF, or an MTL run built against DPDK older than 26.07.91, inherits the caps.
   - Needs DPDK 26.07.91 (`MT_DEV_HAS_IAVF_TM_QOS_CHECK`): patch 0010 sends each unshaped queue's own ID, and 0011 makes the TM ops return `-ENOTSUP` on a VF without PF-granted QoS, where `rte_tm_capabilities_get()` probes first.
-- **Verify**: `UnitTest --gtest_filter='MtDevPacingTest.*'`; on hardware `.github/scripts/gtest.sh <card> --gtest_filter=NoCtxTest.st20p_tsc_pacing_after_rl_process_full_fps`.
+- **Verify**: `UnitTest --gtest_filter='MtDevPacingTest.*'`; on hardware `.github/scripts/gtest.sh <card> vf --gtest_filter=NoCtxTest.st20p_tsc_pacing_after_rl_process_full_fps`.
 - **RL training fallback**: on an ICX E810-C host with ice 2.4.5 the PF applied a VF queue rate only at the next queue enable, so `tv_pacing_train()` measured the queue unshaped, retrained it ~30x slower and failed. The rate then reached the next process on the VF: training ~35 s a session, TSC capped at ~2 fps, runs alternating fast and slow.
   - `tv_pacing_train_ports()`'s TSC fallback under AUTO takes the queue off its shaper (`mt_txq_set_tx_bps()` with 0: a node without a shaper, as above; on iavf only from DPDK 26.07.91), and a TX queue recovery of a queue without a rate gets one without either.
     A TSC leg whose queue has a rate keeps it across a recovery: an ST22 frame leg, which `tv_init_hw()` programs at `tv_rl_bps()` untrained, or the 2022-7 partner of a fallback.
@@ -1924,7 +1923,7 @@ One binary:
 
 Architecture: one `mtl_init()` for each process. KahawaiTest runs the shared cases of each suite and setup in one process (`st_test_ctx()`), and each NoCtxTest case in a process of its own. Sessions are ephemeral per test.
 
-Key CLI flags: `--p_port`, `--r_port`, `--port_list`, `--p_sip`, `--lcores`, `--dma_dev`, `--log_level`, `--spr_tuning`, `--nb_rx_desc`, `--nic`, `--pr`, `--list_plan`. `--nic=<card>` runs the cases of the CI job of the card (`harness/cards.hpp`). Execution modes (`pacing_way`, `iova_mode`, `rss_mode`, etc.) are tested via self-contained `NoCtxTest.init_mode_*` cases.
+Key CLI flags: `--p_port`, `--r_port`, `--port_list`, `--lcores`, `--dma_dev`, `--log_level`, `--spr_tuning`, `--nb_rx_desc`, `--nic`, `--pr`, `--list_plan`. `--nic=<card>` runs the cases of the CI job of the card (`harness/cards.hpp`). Execution modes (`pacing_way`, `iova_mode`, `rss_mode`, etc.) are tested via self-contained `NoCtxTest.init_mode_*` cases.
 
 #### Test Suites
 
@@ -1990,7 +1989,7 @@ The harnesses link `libmtl`, so the filter holds all of `lib/**` and `include/**
 ### Acceptance Tests (`tests/acceptance/`)
 E2E framework launching real MTL apps over SSH. Tests do NOT call MTL C API.
 
-Config: `topology_config.yaml` (hosts, PCI BDFs) + `test_config.yaml` (session_id, paths)
+Config: `topology_config.yaml` (hosts, PCI BDFs) + `test_config.yaml` (test time, paths). The addresses come from `MTL_TEST_IP_RANGE` and `MTL_TEST_MCAST_RANGE`
 
 Setup: `.github/scripts/setup_acceptance.sh` stage functions must run in the parent shell; `stage_ssh` exports `SSH_KEY` for `stage_configs`.
 

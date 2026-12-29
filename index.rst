@@ -146,9 +146,8 @@ Development and Testing
    doc/development/fuzz_quickstart.md
    doc/development/test_tools.md
    doc/development/ci_runner_setup.md
+   doc/development/performance_goals.md
    doc/development/perf_compare.md
-   doc/development/perf_compare_metrics.md
-   doc/development/cicd_setup_proposition.md
 
 Tests
 -----

@@ -45,7 +45,7 @@ def _collect_sw_configuration(host) -> Dict[str, str]:
     # Kernel
     sw["kernel"] = _remote_cmd(host, "uname -r")
 
-    # MTL version — try pkg-config, then dpkg/rpm package info, then VERSION file
+    # MTL version — try pkg-config, then dpkg/rpm package info
     mtl_ver = _remote_cmd(host, "pkg-config --modversion mtl 2>/dev/null || echo ''")
     if not mtl_ver:
         mtl_ver = _remote_cmd(
@@ -54,10 +54,6 @@ def _collect_sw_configuration(host) -> Dict[str, str]:
             " || rpm -q --qf '%{VERSION}' mtl 2>/dev/null"
             " || echo ''",
         )
-    if not mtl_ver:
-        build_path = getattr(host, "build_path", "")
-        if build_path:
-            mtl_ver = _remote_cmd(host, f"cat {build_path}/VERSION 2>/dev/null")
     sw["mtl_version"] = mtl_ver or "N/A"
 
     # DPDK version
@@ -143,11 +139,7 @@ def _collect_sw_configuration(host) -> Dict[str, str]:
     sw["cpu_cores"] = governor if governor and governor != "N/A" else "N/A"
 
     # BIOS version
-    bios_ver = _remote_cmd(
-        host,
-        "sudo dmidecode -t bios 2>/dev/null"
-        " | grep 'Version:' | head -1 | cut -d: -f2",
-    )
+    bios_ver = _remote_cmd(host, "cat /sys/class/dmi/id/bios_version 2>/dev/null")
     sw["bios_version"] = bios_ver.strip() if bios_ver else "N/A"
 
     # CPU Microcode revision
@@ -212,13 +204,8 @@ def _collect_hw_configuration(host, topo_pci_addrs: list = None) -> Dict[str, st
     hw = {}
 
     # Server model
-    server = _remote_cmd(
-        host, "sudo dmidecode -t system 2>/dev/null | grep 'Product Name' | head -1"
-    )
-    if ":" in server:
-        hw["server"] = server.split(":", 1)[1].strip()
-    else:
-        hw["server"] = server or "N/A"
+    server = _remote_cmd(host, "cat /sys/class/dmi/id/product_name 2>/dev/null")
+    hw["server"] = server.strip() if server else "N/A"
 
     # CPU info
     cpu_model = _remote_cmd(
@@ -253,18 +240,11 @@ def _collect_hw_configuration(host, topo_pci_addrs: list = None) -> Dict[str, st
         hw["hyper_threading"] = "N/A"
 
     # TDP (Thermal Design Power)
+    # lscpu gives it on some platforms.
     tdp = _remote_cmd(
         host,
-        "sudo turbostat --quiet --show PkgWatt --num_iterations 1 2>/dev/null"
-        " | tail -1 | awk '{print $1}'",
+        "lscpu 2>/dev/null | grep -i 'TDP' | head -1 | awk -F: '{print $2}'",
     )
-    if not tdp or not tdp.replace(".", "").isdigit():
-        # Fallback: lscpu TDP field (available on some platforms)
-        tdp = _remote_cmd(
-            host,
-            "lscpu 2>/dev/null | grep -i 'TDP' | head -1 | awk -F: '{print $2}'",
-        )
-        tdp = tdp.strip() if tdp else ""
     if tdp and tdp.replace(".", "").isdigit():
         hw["tdp"] = f"{tdp} W"
     elif tdp:
@@ -317,34 +297,9 @@ def _collect_hw_configuration(host, topo_pci_addrs: list = None) -> Dict[str, st
     hw["storage"] = storage.replace("\n", "; ") if storage else "N/A"
 
     # Memory
-    mem_type = _remote_cmd(
-        host,
-        "sudo dmidecode -t memory 2>/dev/null"
-        " | grep 'Type:' | grep -v 'Error\\|Detail\\|Unknown'"
-        " | head -1 | awk '{print $2}'",
-    )
-    mem_speed = _remote_cmd(
-        host,
-        "sudo dmidecode -t memory 2>/dev/null"
-        " | grep 'Speed:' | grep -v 'Unknown\\|Configured'"
-        " | head -1 | awk '{print $2, $3}'",
-    )
+    # The type, speed and count of the DIMMs need dmidecode, so root.
     mem_total = _remote_cmd(host, "free -h | awk '/^Mem:/ {print $2}'")
-    mem_dimm_size = _remote_cmd(
-        host,
-        "sudo dmidecode -t memory 2>/dev/null"
-        " | grep 'Size:' | grep -v 'No Module\\|Maximum'"
-        " | head -1 | awk '{print $2, $3}'",
-    )
-    mem_dimm_count = _remote_cmd(
-        host,
-        "sudo dmidecode -t memory 2>/dev/null | grep 'Size:' | grep -v 'No Module\\|Maximum' | wc -l",
-    )
-    parts = []
-    if mem_type:
-        parts.append(mem_type)
-    if mem_speed:
-        parts.append(mem_speed)
+    parts = ["DIMMs N/A"]
     if mem_total:
         total_str = mem_total.rstrip("GiMBT")
         try:
@@ -352,9 +307,7 @@ def _collect_hw_configuration(host, topo_pci_addrs: list = None) -> Dict[str, st
             parts.append(f"{total_gb}GB")
         except (ValueError, TypeError):
             parts.append(mem_total)
-    if mem_dimm_count and mem_dimm_size:
-        parts.append(f"({mem_dimm_count}x{mem_dimm_size})")
-    hw["memory"] = ", ".join(parts) if parts else "N/A"
+    hw["memory"] = ", ".join(parts)
 
     # ── Identify the test NIC via topology PCI address ──
     # Derive PF BDF from the first topology PCI address (strip domain,
@@ -518,7 +471,6 @@ if __name__ == "__main__":
 
     class _LocalHost:
         name = "localhost"
-        build_path = ""
         network_interfaces = []
 
         class connection:

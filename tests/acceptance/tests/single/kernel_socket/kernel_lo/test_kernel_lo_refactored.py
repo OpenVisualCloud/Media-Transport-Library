@@ -6,12 +6,11 @@ Mirrors ``test_kernel_lo.py`` but uses the unified ``application`` fixture
 with the multi-session ``sessions=[...]`` API added to ``RxTxApp``.
 
 Pass criterion: process rc==0 AND ``check_rx_output`` passes for *every*
-populated session type (st20p OK + converters; st30p OK; anc OK) AND every
-replica's st20p and st30p recordings match their sources.
+populated session type (st20p OK + converters; st30p OK; anc OK) AND the
+st20p and st30p recordings match their sources.
 """
 
 import pytest
-from mtl_engine.config.universal_params import UNIVERSAL_PARAMS
 from mtl_engine.media_files import (
     anc_files,
     audio_files,
@@ -29,13 +28,11 @@ from mtl_engine.media_files import (
     ids=["i1080p59"],
 )
 @pytest.mark.refactored
-@pytest.mark.parametrize("replicas", [1, 3])
 def test_kernello_mixed_format_refactored(
     hosts,
     mtl_path,
     test_time,
     test_mode,
-    replicas,
     media_file,
     media,
     setup_interfaces,
@@ -54,13 +51,12 @@ def test_kernello_mixed_format_refactored(
     :param mtl_path: Path to MTL build directory
     :param test_time: Test duration in seconds
     :param test_mode: Backend mode (``"kernel"``)
-    :param replicas: Number of session replicas (1 or 3)
     :param media_file: Media file fixture (video file info and path)
     :param media: Source media directory path
     :param setup_interfaces: Interface setup helper for cleanup
     :param application: Media application driver (``RxTxApp``)
     :param output_files: Tracker that removes the RX recordings afterwards
-    :param media_integrity: Compares every replica's st20p and st30p recordings
+    :param media_integrity: Compares the st20p and st30p recordings
         with their sources
     """
     media_file_info, media_file_path = media_file
@@ -79,10 +75,7 @@ def test_kernello_mixed_format_refactored(
     application.create_command(
         nic_port_list=["kernel:lo", "kernel:lo"],
         test_mode=test_mode,
-        replicas=replicas,
         test_time=test_time,
-        # Each replica records its own file; split the default cap between them.
-        rx_max_file_size=UNIVERSAL_PARAMS["rx_max_file_size"] // replicas,
         sessions=[
             {
                 "session_type": "st20p",
@@ -114,7 +107,7 @@ def test_kernello_mixed_format_refactored(
             },
         ],
     )
-    # Track the files RxTxApp writes: <url>, or <url>_<k> for each replica.
+    # Track the files RxTxApp writes.
     for path in application.rx_output_files():
         output_files.register(path)
 

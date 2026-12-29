@@ -4,6 +4,10 @@
 
 #pragma once
 
+#ifndef WINDOWSENV
+#include <unistd.h>
+#endif
+
 #include <cstdint>
 #include <cstdlib>
 #include <string>
@@ -39,6 +43,16 @@ inline std::string na_reason(const std::string& cap, const std::string& detail) 
              << (detail);                                                     \
     GTEST_SKIP() << ::mtl_test::na_reason(na_cap_, (detail));                 \
   } while (0)
+
+/* A skip for a run with no root, also with --nic: root is not a feature of the card. */
+#ifndef WINDOWSENV
+#define MTL_TEST_REQUIRE_ROOT(why)                               \
+  do {                                                           \
+    if (geteuid() != 0) GTEST_SKIP() << "needs root: " << (why); \
+  } while (0)
+#else
+#define MTL_TEST_REQUIRE_ROOT(why) (void)0
+#endif
 
 /* Precondition guards: report honest GTEST_SKIP() instead of silent return. */
 #define MTL_TEST_REQUIRE_PORTS(ctx, n)                               \

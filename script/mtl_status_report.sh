@@ -18,8 +18,8 @@ Usage: ${script_name} [OPTIONS]
 Collect the system status of this host for a setup issue report. The script
 makes the directory mtl_system_status_<YYYYmmddHHMMSS> in the current
 directory, writes kernel_log.txt and system_info.txt into it, and packs it
-into mtl_system_status_<YYYYmmddHHMMSS>.tar. Some commands need root, so the
-script uses sudo for them.
+into mtl_system_status_<YYYYmmddHHMMSS>.tar. Run it with sudo to get the PCI
+capabilities too, and the kernel log when kernel.dmesg_restrict is 1.
 
 REQUIRED PACKAGES (Debian/Ubuntu):
 	ethtool iproute2 pciutils tar util-linux
@@ -77,15 +77,16 @@ main() {
 
 	require_commands dmesg:util-linux lscpu:util-linux ip:iproute2 \
 		ethtool:ethtool lspci:pciutils tar:tar || exit 1
+	mtl_dpdk_tools_path
 	command_exists dpdk-devbind.py ||
-		log_warning "dpdk-devbind.py is not in PATH. The report has no dpdk-devbind status."
+		log_warning "No dpdk-devbind.py in PATH or in the MTL prefix. The report has no dpdk-devbind status."
 
 	REPORT_DIR="mtl_system_status_$(date +%Y%m%d%H%M%S)"
 	log_info "Create dir: $REPORT_DIR for the report"
 	mkdir "$REPORT_DIR"
 
 	log_info "Collect dmesg:"
-	as_root dmesg | tee "$REPORT_DIR"/kernel_log.txt >/dev/null ||
+	dmesg | tee "$REPORT_DIR"/kernel_log.txt >/dev/null ||
 		log_warning "Command failed: dmesg"
 
 	SYS_INFO_OUT=$REPORT_DIR/system_info.txt
@@ -96,7 +97,7 @@ main() {
 	blank_line
 
 	section "Collect kernel cmdline:"
-	collect as_root cat /proc/cmdline
+	collect cat /proc/cmdline
 	blank_line
 
 	section "Collect HugePages info:"
@@ -124,7 +125,7 @@ main() {
 		fi
 
 		section "Collect ethtool info for $iface"
-		collect as_root ethtool "$iface"
+		collect ethtool "$iface"
 		collect ethtool -i "$iface"
 		blank_line
 	done
@@ -133,7 +134,7 @@ main() {
 	ethernet_lines=$({ lspci | grep -i ethernet; } || true)
 	for pci_address in $(echo "$ethernet_lines" | awk '{print $1}'); do
 		section "Collect lspci info for $pci_address"
-		collect as_root lspci -vv -s "$pci_address"
+		collect lspci -vv -s "$pci_address"
 		blank_line
 	done
 

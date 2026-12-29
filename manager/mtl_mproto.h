@@ -13,7 +13,9 @@
 extern "C" {
 #endif
 
+#ifndef MTL_MANAGER_SOCK_PATH /* the unit test sets its own */
 #define MTL_MANAGER_SOCK_PATH "/var/run/imtl/mtl_manager.sock"
+#endif
 
 #define MTL_MANAGER_MAGIC (0x494D544C) /* ASCII representation of "IMTL" */
 

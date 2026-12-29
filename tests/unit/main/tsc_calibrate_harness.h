@@ -37,6 +37,10 @@ int ut_mtl_params_check_pacing(int num_ports, int pacing, const uint16_t* tx_que
  * deprecated tx_sessions_cnt_max. Returns 0 or the error. */
 int ut_mtl_params_check_tsn_sessions_max(uint16_t tx_sessions_cnt_max);
 
+/* Limit a new thread to cpu, bind it to a NUMA node as mtl_init() does with lcores (or
+ * NULL), and return how many CPUs it can use after it. *still gets whether cpu is one. */
+int ut_mtl_bind_numa(int cpu, int node, char* lcores, bool* still);
+
 /* Whether mtl_init() turns the Sapphire Rapids tuning on for flags on this host. */
 bool ut_mtl_spr_tuning(uint64_t flags);
 

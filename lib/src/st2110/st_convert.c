@@ -2703,9 +2703,21 @@ int st20_444p10le_to_rfc4175_444be10_simd(uint16_t* y_g, uint16_t* b_r, uint16_t
                                           struct st20_rfc4175_444_10_pg4_be* pg,
                                           uint32_t w, uint32_t h,
                                           enum mtl_simd_level level) {
+  uint32_t done = 0;
+
   MTL_MAY_UNUSED(level);
-  /* the only option */
-  return st20_444p10le_to_rfc4175_444be10_scalar(y_g, b_r, r_b, pg, w, h);
+
+#ifdef MTL_HAS_AVX512_VBMI2
+  if ((level >= MTL_SIMD_LEVEL_AVX512_VBMI2) &&
+      (mtl_get_simd_level() >= MTL_SIMD_LEVEL_AVX512_VBMI2)) {
+    dbg("%s, avx512_vbmi ways\n", __func__);
+    done = st20_444p10le_to_rfc4175_444be10_avx512_vbmi(y_g, b_r, r_b, pg, w * h);
+  }
+#endif
+
+  /* the pixels after the last full vector, or all of them */
+  return st20_444p10le_to_rfc4175_444be10_scalar(y_g + done, b_r + done, r_b + done,
+                                                 pg + done / 4, w * h - done, 1);
 }
 
 static int st20_rfc4175_444be10_to_444p10le_scalar(struct st20_rfc4175_444_10_pg4_be* pg,
@@ -2751,9 +2763,21 @@ int st20_rfc4175_444be10_to_444p10le_simd(struct st20_rfc4175_444_10_pg4_be* pg,
                                           uint16_t* y_g, uint16_t* b_r, uint16_t* r_b,
                                           uint32_t w, uint32_t h,
                                           enum mtl_simd_level level) {
+  uint32_t done = 0;
+
   MTL_MAY_UNUSED(level);
-  /* the only option */
-  return st20_rfc4175_444be10_to_444p10le_scalar(pg, y_g, b_r, r_b, w, h);
+
+#ifdef MTL_HAS_AVX512_VBMI2
+  if ((level >= MTL_SIMD_LEVEL_AVX512_VBMI2) &&
+      (mtl_get_simd_level() >= MTL_SIMD_LEVEL_AVX512_VBMI2)) {
+    dbg("%s, avx512_vbmi ways\n", __func__);
+    done = st20_rfc4175_444be10_to_444p10le_avx512_vbmi(pg, y_g, b_r, r_b, w * h);
+  }
+#endif
+
+  /* the pixels after the last full vector, or all of them */
+  return st20_rfc4175_444be10_to_444p10le_scalar(pg + done / 4, y_g + done, b_r + done,
+                                                 r_b + done, w * h - done, 1);
 }
 
 int st20_444p10le_to_rfc4175_444le10(uint16_t* y_g, uint16_t* b_r, uint16_t* r_b,
@@ -3005,9 +3029,21 @@ int st20_444p12le_to_rfc4175_444be12_simd(uint16_t* y_g, uint16_t* b_r, uint16_t
                                           struct st20_rfc4175_444_12_pg2_be* pg,
                                           uint32_t w, uint32_t h,
                                           enum mtl_simd_level level) {
+  uint32_t done = 0;
+
   MTL_MAY_UNUSED(level);
-  /* the only option */
-  return st20_444p12le_to_rfc4175_444be12_scalar(y_g, b_r, r_b, pg, w, h);
+
+#ifdef MTL_HAS_AVX512_VBMI2
+  if ((level >= MTL_SIMD_LEVEL_AVX512_VBMI2) &&
+      (mtl_get_simd_level() >= MTL_SIMD_LEVEL_AVX512_VBMI2)) {
+    dbg("%s, avx512_vbmi ways\n", __func__);
+    done = st20_444p12le_to_rfc4175_444be12_avx512_vbmi(y_g, b_r, r_b, pg, w * h);
+  }
+#endif
+
+  /* the pixels after the last full vector, or all of them */
+  return st20_444p12le_to_rfc4175_444be12_scalar(y_g + done, b_r + done, r_b + done,
+                                                 pg + done / 2, w * h - done, 1);
 }
 
 static int st20_rfc4175_444be12_to_444p12le_scalar(struct st20_rfc4175_444_12_pg2_be* pg,
@@ -3041,9 +3077,21 @@ int st20_rfc4175_444be12_to_444p12le_simd(struct st20_rfc4175_444_12_pg2_be* pg,
                                           uint16_t* y_g, uint16_t* b_r, uint16_t* r_b,
                                           uint32_t w, uint32_t h,
                                           enum mtl_simd_level level) {
+  uint32_t done = 0;
+
   MTL_MAY_UNUSED(level);
-  /* the only option */
-  return st20_rfc4175_444be12_to_444p12le_scalar(pg, y_g, b_r, r_b, w, h);
+
+#ifdef MTL_HAS_AVX512_VBMI2
+  if ((level >= MTL_SIMD_LEVEL_AVX512_VBMI2) &&
+      (mtl_get_simd_level() >= MTL_SIMD_LEVEL_AVX512_VBMI2)) {
+    dbg("%s, avx512_vbmi ways\n", __func__);
+    done = st20_rfc4175_444be12_to_444p12le_avx512_vbmi(pg, y_g, b_r, r_b, w * h);
+  }
+#endif
+
+  /* the pixels after the last full vector, or all of them */
+  return st20_rfc4175_444be12_to_444p12le_scalar(pg + done / 2, y_g + done, b_r + done,
+                                                 r_b + done, w * h - done, 1);
 }
 
 int st20_444p12le_to_rfc4175_444le12(uint16_t* y_g, uint16_t* b_r, uint16_t* r_b,

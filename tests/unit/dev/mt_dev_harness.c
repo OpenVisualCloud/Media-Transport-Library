@@ -887,6 +887,10 @@ void ut_dev_set_lcores(ut_dev_ctx* ctx, uint32_t main_lcore, const char* lcores)
   p->lcores = ctx->lcores;
 }
 
+uint64_t ut_dev_flags(ut_dev_ctx* ctx) {
+  return ctx->impl.user_para.flags;
+}
+
 void ut_dev_set_cpus(ut_dev_ctx* ctx, long cpus) {
   ctx->cpus = cpus;
 }

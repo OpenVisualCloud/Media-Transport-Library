@@ -4,7 +4,6 @@
 
 #include "tests.hpp"
 
-#include <arpa/inet.h>
 #include <getopt.h>
 #include <json-c/json.h>
 
@@ -20,7 +19,6 @@ enum test_args_cmd {
   TEST_ARG_UNKNOWN = 0,
   TEST_ARG_P_PORT = 0x100, /* start from end of ascii */
   TEST_ARG_R_PORT,
-  TEST_ARG_P_SIP,
   TEST_ARG_PORT_LIST,
   TEST_ARG_LCORES,
   TEST_ARG_LOG_LEVEL,
@@ -32,6 +30,7 @@ enum test_args_cmd {
   TEST_ARG_NB_RX_DESC,
   TEST_ARG_NIC,
   TEST_ARG_PR,
+  TEST_ARG_PF,
   TEST_ARG_LIST_PLAN,
   TEST_ARG_COMPAT_ALIAS_NOARG,
   TEST_ARG_REMOVED_NOARG,
@@ -84,7 +83,6 @@ static const char* removed_flag_replacement(const char* name) {
 static struct option test_args_options[] = {
     {"p_port", required_argument, nullptr, TEST_ARG_P_PORT},
     {"r_port", required_argument, nullptr, TEST_ARG_R_PORT},
-    {"p_sip", required_argument, nullptr, TEST_ARG_P_SIP},
     {"port_list", required_argument, nullptr, TEST_ARG_PORT_LIST},
     {"lcores", required_argument, nullptr, TEST_ARG_LCORES},
     {"log_level", required_argument, nullptr, TEST_ARG_LOG_LEVEL},
@@ -96,6 +94,7 @@ static struct option test_args_options[] = {
     {"nb_rx_desc", required_argument, nullptr, TEST_ARG_NB_RX_DESC},
     {"nic", required_argument, nullptr, TEST_ARG_NIC},
     {"pr", no_argument, nullptr, TEST_ARG_PR},
+    {"pf", no_argument, nullptr, TEST_ARG_PF},
     {"list_plan", no_argument, nullptr, TEST_ARG_LIST_PLAN},
     /* Compatibility aliases whose requested behavior is already always enabled. */
     {"auto_start_stop", no_argument, nullptr, TEST_ARG_COMPAT_ALIAS_NOARG},
@@ -185,13 +184,6 @@ static int test_parse_args(struct st_tests_context* ctx, struct mtl_init_params*
         snprintf(p->port[MTL_PORT_R], sizeof(p->port[MTL_PORT_R]), "%s", optarg);
         if (p->num_ports < MTL_PORT_R + 1) p->num_ports = MTL_PORT_R + 1;
         break;
-      case TEST_ARG_P_SIP:
-        if (inet_pton(AF_INET, optarg, mtl_p_sip_addr(p)) != 1) {
-          err("%s, invalid --p_sip IPv4 address '%s'\n", __func__, optarg);
-          return -EINVAL;
-        }
-        ctx->user_p_sip = true;
-        break;
       case TEST_ARG_PORT_LIST:
         test_parse_port_list(p, optarg);
         break;
@@ -251,12 +243,15 @@ static int test_parse_args(struct st_tests_context* ctx, struct mtl_init_params*
         for (const auto& card : mtl_test::kCards)
           if (!strcmp(optarg, card.name)) mtl_test::active_card() = &card;
         if (!mtl_test::active_card()) {
-          err("%s, unknown nic %s, use e810, e830, e830_pf or e835\n", __func__, optarg);
+          err("%s, unknown nic %s, use e810, e830 or e835\n", __func__, optarg);
           return -EINVAL;
         }
         break;
       case TEST_ARG_PR:
         mtl_test::pr_only() = true;
+        break;
+      case TEST_ARG_PF:
+        mtl_test::on_pfs() = true;
         break;
       case TEST_ARG_LIST_PLAN: /* main() reads it */
         break;
@@ -285,47 +280,18 @@ static int test_parse_args(struct st_tests_context* ctx, struct mtl_init_params*
   return 0;
 }
 
-static void test_random_ip(struct st_tests_context* ctx) {
-  struct mtl_init_params* p = &ctx->para;
-  uint8_t* p_ip = mtl_p_sip_addr(p);
-
-  srand(static_cast<unsigned int>(st_test_get_monotonic_time()));
-
-  /* Only generate random IP if user didn't specify one */
-  if (!ctx->user_p_sip) {
-    p_ip[0] = 197;
-    p_ip[1] = rand() % 0xFF;
-    p_ip[2] = rand() % 0xFF;
-    p_ip[3] = 1;
+/* Entry i gets address i + 1 of the range in the environment variable, or in def. */
+static bool test_ips_from_env(const char* name, const char* def, bool multicast,
+                              uint8_t (*ips)[MTL_IP_ADDR_LEN]) {
+  const char* env = getenv(name);
+  for (int i = 0; i < MTL_PORT_MAX; i++) {
+    if (!st_test_range_ip(env ? env : def, multicast, i + 1, ips[i])) {
+      err("%s=%s is not a %s range a.b.c.d/len of 16 addresses or more\n", name, env,
+          multicast ? "multicast" : "unicast");
+      return false;
+    }
   }
-
-  /* Give each port after the primary one address in the primary subnet. The
-     host octet counts up from the primary one, and stays in 1..254 so no port
-     takes the network or the broadcast address. It must come from the primary
-     host octet, not from p_ip[0]: with a --p_sip the first octet is the user's
-     network, so p_ip[0] + i collides with the primary address as soon as the
-     two happen to be equal, and mt_user_params_check rejects the run with
-     "same ip ... for port 1 and 0". */
-  for (int i = MTL_PORT_R; i < p->num_ports && i < MTL_PORT_MAX && p->port[i][0] != '\0';
-       i++) {
-    p->sip_addr[i][0] = p_ip[0];
-    p->sip_addr[i][1] = p_ip[1];
-    p->sip_addr[i][2] = p_ip[2];
-    p->sip_addr[i][3] = (uint8_t)((p_ip[3] - 1 + i) % 254 + 1);
-  }
-
-  uint8_t* p_ip_multicast = ctx->mcast_ip_addr[MTL_PORT_P];
-  uint8_t* r_ip_multicast = ctx->mcast_ip_addr[MTL_PORT_R];
-
-  p_ip_multicast[0] = 239;
-  p_ip_multicast[1] = p->sip_addr[MTL_PORT_P][1];
-  p_ip_multicast[2] = p->sip_addr[MTL_PORT_P][2];
-  p_ip_multicast[3] = p->sip_addr[MTL_PORT_P][3];
-  const uint8_t base = p_ip_multicast[3];
-  r_ip_multicast[0] = p_ip_multicast[0];
-  r_ip_multicast[1] = p_ip_multicast[1];
-  r_ip_multicast[2] = p_ip_multicast[2];
-  r_ip_multicast[3] = static_cast<uint8_t>(((base + 253 + 1) % 254) + 1);
+  return true;
 }
 
 static uint64_t test_ptp_from_real_time(void* priv) {
@@ -369,7 +335,6 @@ static void print_usage(const char* prog) {
       "  --p_port <bdf|kernel:lo>   Primary port (default TX / port 0)\n"
       "  --r_port <bdf|kernel:lo>   Secondary port (default RX / port 1)\n"
       "  --port_list <p0,p1,...>    Comma-separated port list\n"
-      "  --p_sip <ip>               Primary port source IPv4 address\n"
       "  --dma_dev <bdf,...>        Explicit DMA device BDF(s) (auto-probed when "
       "needed)\n"
       "  --lcores <list>            Explicit CPU lcore list\n"
@@ -378,9 +343,10 @@ static void print_usage(const char* prog) {
       "  --afxdp_zc_disable         Disable AF_XDP zero-copy mode\n"
       "  --spr_tuning <auto|on|off> Override Sapphire/Emerald/Granite Rapids tuning\n"
       "  --nb_rx_desc <n>           RX descriptor ring size of each queue\n"
-      "  --nic <card>               The CI job of a card (e810, e830, e830_pf, e835):\n"
+      "  --nic <card>               The CI job of a card (e810, e830, e835):\n"
       "                             check the ports, run the cases that it must pass,\n"
       "                             each on its setup (harness/cards.hpp)\n"
+      "  --pf                       With --nic: the ports are PFs, not VFs\n"
       "  --pr                       Only the cases of a pull request\n"
       "  --list_plan                Print each case: setup, what this run does with it "
       "and why,\n"
@@ -494,8 +460,14 @@ GTEST_API_ int main(int argc, char** argv) {
     test_ctx_uinit(ctx);
     return RUN_ALL_TESTS();
   }
+  if (!test_ips_from_env("MTL_TEST_IP_RANGE", "192.168.0.0/25", false,
+                         ctx->para.sip_addr) ||
+      !test_ips_from_env("MTL_TEST_MCAST_RANGE", "239.1.0.0/25", true,
+                         ctx->mcast_ip_addr)) {
+    test_ctx_uinit(ctx);
+    return 2;
+  }
   testing::UnitTest::GetInstance()->listeners().Append(new mtl_test::TestMarkListener());
-  test_random_ip(ctx);
   g_test_ctx = ctx;
 
   const int ret = mtl_test::run_unified_tests(ctx, norm_args);

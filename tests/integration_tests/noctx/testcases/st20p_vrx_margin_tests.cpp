@@ -729,10 +729,6 @@ void expectRlWire(const RlMix& mix, RlRun& run, RlLogTap& tap, PhcFollowingClock
   const auto expectRlValid = [&mix](bool ok, const std::string& why) {
     EXPECT_TRUE(ok) << (mix.tag_invalid ? "RL_INVALID: " : "invalid window: ") << why;
   };
-  const char* isolation = getenv("MTL_CPU_ISOLATION");
-  expectRlValid(isolation && !strcmp(isolation, "exclusive"),
-                std::string("MTL_CPU_ISOLATION=") + (isolation ? isolation : "<unset>") +
-                    ", needs an exclusive partition (tests/tools/isolate/isolate.sh)");
   const std::string follower = ptp.healthError();
   expectRlValid(follower.empty(), follower);
   /* The TX ports' links carry every streaming session, both legs on a shared PF. */
@@ -1247,8 +1243,6 @@ MTL_MARK(NoCtxTest, st20p_redundant_1080p59_s8_equal_vrx_margin,
          "B1/C1 wire pacing and equal VRX margin within 1 packet.");
 MTL_NEEDS(NoCtxTest, st20p_redundant_1080p59_s8_equal_vrx_margin,
           "isolated_cpus,bw_mbps:50000");
-MTL_KNOWN_BUG(NoCtxTest, st20p_redundant_1080p59_s8_equal_vrx_margin,
-              "SDBQ-4495: the RX loses packets in the measure window");
 TEST_F(NoCtxTest, st20p_redundant_1080p59_s8_equal_vrx_margin) {
   RlMix mix{"st20p_redundant_1080p59_s8_equal_vrx_margin", kSessions, 1920, 1080,
             ST_FPS_P59_94};
@@ -1327,7 +1321,8 @@ MTL_MARK(NoCtxTest, st20p_rl_staged_overload_is_loud, "mtl_init,st20p_tx,st20p_r
          "overload periods log VRX/fall-behind warnings vs control.");
 MTL_NEEDS(NoCtxTest, st20p_rl_staged_overload_is_loud, "isolated_cpus");
 MTL_KNOWN_BUG(NoCtxTest, st20p_rl_staged_overload_is_loud,
-              "SDBQ-4495: the RX loses packets in the measure window");
+              "SDBQ-4495: in some runs the ramp does not overload the scheduler, or a "
+              "bad period has no warning line");
 TEST_F(NoCtxTest, st20p_rl_staged_overload_is_loud) {
   constexpr int kControl = 2;
   const int n = linkSessions1080p(ctx);

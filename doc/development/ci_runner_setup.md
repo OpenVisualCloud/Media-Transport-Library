@@ -11,9 +11,9 @@ The full table is in
 
 | Layer | When | Who does it | Examples |
 | --- | --- | --- | --- |
-| Host | Once, and again after each boot | Not CI: the fleet watchdog, or a person with `mtl_install.sh` and `acceptance_setup.sh` | packages, kernel command-line, hugepages, CPU governor, `vfio` access, `net.core.rmem_max`, `/mnt/media`, SSH self-login, `/etc/mtl-ci/runner.env` |
-| Test cycle | Start of each CI job | the `validate-host` action and the `ci:pytest-setup` steps | stop stale processes, restore the builds, load the ICE module under test, bind the DMA devices, the acceptance virtualenv |
-| Test | One test or suite, undone after it | `gtest.sh`, the pytest fixtures | VFs on a PF, PF driver, `/dev/vfio` owner, C-states, NoCtx CPU isolation |
+| Host | Once, and again after each boot | Not CI: the host owner, for example with `mtl_install.sh` and `mtl_host_setup.sh` | packages, kernel command-line, hugepages, CPU governor, `vfio` access, `net.core.rmem_max`, `/mnt/media`, SSH self-login, [the environment](#the-environment-of-the-account) of the account |
+| Test cycle | Start of each CI job | the `validate-host` action and the `ci:pytest-setup` steps | stop stale processes, restore the builds, bind the DMA devices, the acceptance virtualenv |
+| Test | One test or suite, undone after it | `gtest.sh`, the pytest fixtures | VFs on a PF, PF driver |
 
 A CI job never installs packages and never changes a host setting. A missing
 host setting fails the job, and the host owner fixes the host. A host that
@@ -30,31 +30,236 @@ takes an `flock`. It lives outside the workspace (`~/.cache/mtl-ci`, or
 `tests/acceptance/venv` that `setup_acceptance.sh` writes is used when it is
 present.
 
-## Host configuration instead of repository secrets
+## The environment of the account
 
-Lab facts live on the runner, in `/etc/mtl-ci/runner.env`, not in GitHub
-secrets.
+The host gives these variables to the runner service and to a login shell of the account.
+The jobs read them from the environment and read no file of the host. `validate-host`
+starts with `task ci:check-env`: one message names each variable that the job needs
+and the account does not set, and the job stops. It checks no value. It also masks
+`EBU_PASSWORD` in the job log.
 
-The shadow/SUT host pair used by `performance.yml` and the optional shadow sync
-in `custom-pytest.yml` reads `/etc/mtl-ci/shadow-host`, a file defining `IP` and
-`USER`.
+| Variable | Value | Needed for |
+| --- | --- | --- |
+| `MTL_TEST_PORTS` | `0000:38:00.0,0000:38:00.1`: the PCI addresses of the ports of the account. The first two are the two ports of the card under test | each job. `gtest.sh` and `task cleanup` change no other port, and stop when the account cannot write `driver_override` of a port |
+| `MTL_TEST_IP_RANGE` | `192.168.11.0/25`: 128 addresses that no other account uses | the sender, the receiver and each unicast destination |
+| `MTL_TEST_MCAST_RANGE` | `239.1.11.0/25`: 128 multicast groups that no other account uses. Their low 23 bits must also be unique, because the multicast MAC holds only these | each multicast destination |
+| `MTL_LCORE_ARGUMENT` | a list of isolated CPUs on the NUMA node of the ports. The lowest one runs no scheduler. Without a free CPU of the list on that node, a session on a DPDK port fails | each job. A pair of hosts needs it on both |
+| `EBU_IP`, `EBU_USER`, `EBU_PASSWORD` | the address, the account and the password of the [analyser](#the-ebu-list-compliance-analyser) | a job that captures |
+| `SHADOW_IP`, `SHADOW_USER` | the address and the account of the other host | a job on a pair of hosts |
 
-The validate-host action syncs the SUT's `.local_install`, `script/`, `tests/`
-and its cache and host scripts to the shadow, at the same path, and then runs
-the SUT's ICE activation there: the shadow loads the same out-of-tree ice module.
-The shadow therefore runs the SUT's kernel release, and `SHADOW_USER` has
-passwordless sudo; with another kernel the bundle has no module for it, and
-the step fails. The VFs need no kernel module: DPDK's iavf driver is part of the
+The password goes on the standard input of a command, never on a command-line or in a file
+that others can read: other users can read the arguments of a process, and each report is public.
+
+A job can read all of these variables, also the job of a pull request from a fork. So the
+workflows of a fork run only after a person approves them: read the diff first.
+
+`task ci:sync-shadow-host` syncs the SUT's `.local_install`, `script/`, `.github/scripts/`,
+`tests/` and `versions.env` to the shadow host, at the same path. There it stops a leftover
+RxTxApp, does the port steps of `task cleanup`, and runs the DMA setup. The `run-performance`
+action runs it, and `custom-pytest.yml` with `enable_shadow_host`. `SHADOW_USER` needs the permissions of
+[the account that runs the tests](#the-account-that-runs-the-tests), and its login shell must set
+`MTL_TEST_PORTS` of that host. The VFs need no kernel module: DPDK's iavf driver is part of the
 synced `.local_install`.
 
 Only credentials for genuinely external services remain repository secrets:
 `COVERITY_EMAIL`, `COVERITY_TOKEN`, and the built-in `GITHUB_TOKEN`.
 
+## The account that runs the tests
+
+The jobs and the tests run each command as one account, with no `sudo`. Root has all of
+these permissions. Another account needs them from the host: see
+[the example](#example-prepare-a-host). In the code, a comment
+`needs permission:` marks the first command of a file that uses one.
+
+The account of a runner must have no root: no `sudo` rule, and its key must not be in
+`/root/.ssh/authorized_keys`. `acceptance_setup.sh` adds that key, except with `--base-only`:
+do not use it on a runner without this flag.
+
+Capabilities, as ambient capabilities of the runner service and of the SSH sessions of
+the account (the suite logs in to its own host over SSH):
+
+| Capability | For |
+| --- | --- |
+| `CAP_NET_ADMIN` | link state, addresses, VF trust, `tc` rules, promiscuous mode, `ethtool --reset`, the flow rules of the kernel datapath |
+| `CAP_NET_RAW` | the packet sockets of `netsniff-ng` and `tcpdump` |
+| `CAP_SYS_NICE` | real-time priority and CPU affinity of the data-plane threads |
+| `CAP_SYSLOG` | `dmesg`: the ice driver prints its TX scheduler there |
+| `CAP_BPF` | only for the XDP tests, on the runner with the label `xdp`: loading the XDP program |
+
+Files. The kernel makes new files, owned by root, for each new VF and for each
+`/dev/vfio` group, so give them with a udev rule and not once at boot. A script waits up
+to 10 s for the rule.
+
+| Write access to | For |
+| --- | --- |
+| `sriov_numvfs`, `sriov_drivers_autoprobe` and `driver_override` of each test PF | to create and remove VFs, to bind the PF. CI resets only a card of `MTL_TEST_PORTS`, so two accounts can share a host with one card each |
+| `driver_override`, `reset` and `rss_lut_vf_attr` (out-of-tree `ice` only) of each VF of these PFs | to bind the VF, to reset it after a crash, to give it more than 16 queue pairs |
+| `driver_override` of each DMA device of the account | `script/mtl_dma_setup.sh` |
+| `bind` and `unbind` of the drivers `vfio-pci`, `ice`, `iavf`, `igc`, `ioatdma` and `idxd` in `/sys/bus/pci/drivers`, and `/sys/bus/pci/drivers_probe` | each driver change. `driver/unbind` of a device is the `unbind` of its driver |
+| `/sys/kernel/debug/ice/<PF>/command`, and search on the directories above it | to read the TX scheduler of the card after a job |
+| `/dev/vfio/<group>` of the VFs, PFs and DMA devices, also read | RxTxApp, KahawaiTest, FFmpeg and GStreamer. Without it, EAL stops with `Cannot open /dev/vfio/<group>: Permission denied` |
+| `/dev/ptp<N>` of the test ports, also read | `phc2sys` and the PTM check |
+| `/var/run/imtl`, which exists | the socket of MtlManager, `mtl_manager.sock`. The path is fixed, so two accounts of one host share it, and the last MtlManager to start has it. An MtlManager gives each CPU to one process: give each account its own `MTL_LCORE_ARGUMENT` |
+| `/sys/fs/resctrl/mon_groups/mtl_perf/tasks`, only on the SUT of the performance tests, with resctrl mounted and the monitor group made | the CPU memory bandwidth of a [comparison](perf_compare.md). Without it the comparison has no such row |
+
+These rights reach the network of the whole host, so an approved job can take the host off the
+network. The checks of `MTL_TEST_PORTS` stop mistakes only, not hostile code.
+
+The account also needs an unlimited `memlock`, and
+`MTL_LCORE_ARGUMENT` with CPUs that the kernel isolates with both `isolcpus=` and
+`nohz_full=`. CI checks only that the variable is set.
+
+A job loads no module, mounts nothing, and stops no service. A test fails when a
+port does not answer.
+
+The host must also be ready. A message names what is missing:
+
+| State of the host | Without it |
+| --- | --- |
+| Each PF is up | The tests stop |
+| No MtlManager of root runs: `mtl-manager.service` is off | The acceptance suite refuses to start: it runs its own |
+| The media share is mounted | The job stops |
+| `net.core.rmem_max` is 4194304 or more | The job stops |
+| [Hugepages](#test-hosts-need-hugepages) are reserved | The job stops in `task ci:check-hugepages` |
+| Only for the XDP tests: the first two ports have an IPv4 address each, in one subnet. MTL takes the address of an AF_XDP port from the kernel | The tests fail |
+| `/dev/shm` has 32 GiB for the media and 8 GiB for a pcap file | The tests stop |
+| logind keeps the files of the account in `/dev/shm` when its last login ends: `RemoveIPC=no`, or `loginctl enable-linger` | The tests lose their media when the SSH connection drops |
+| `vfio-pci` is loaded with `disable_denylist=1 disable_idle_d3=1` | The DMA setup and the PF cases of gtest stop |
+| The out-of-tree `ice` of `ICE_VER` in `versions.env` is loaded (E8xx hosts) | The rate limit cases fail or crash |
+
+### Example: prepare a host
+
+This example is for Ubuntu 24.04, one account `ci`, and an E8xx card on `0000:38:00.0` and
+`0000:38:00.1`. A developer can use their own account. Do it one time, as a user with `sudo`, in
+an MTL tree.
+
+1. Turn on the IOMMU, make the group `vfio`, give it the `/dev/vfio` nodes and the locked memory,
+   and keep the hugepages. Then add the account, and stop the MtlManager service if there is one:
+
+   ```bash
+   ./script/mtl_host_setup.sh
+   sudo usermod -aG vfio ci
+   sudo loginctl enable-linger ci
+   sudo systemctl disable --now mtl-manager.service
+   ```
+
+2. Install the packages that give and use the rights, and set the options of the kernel:
+
+   ```bash
+   sudo apt install -y libpam-cap libcap2-bin netsniff-ng linuxptp ethtool psmisc
+   echo 'options vfio-pci disable_denylist=1 disable_idle_d3=1' | sudo tee /etc/modprobe.d/vfio-pci.conf
+   echo vfio-pci | sudo tee /etc/modules-load.d/vfio-pci.conf
+   echo 'net.core.rmem_max=4194304' | sudo tee /etc/sysctl.d/90-mtl-test.conf
+   echo 'd /run/imtl 2775 root vfio -' | sudo tee /etc/tmpfiles.d/90-mtl-test.conf
+   ```
+
+3. Write [the environment of the account](#the-environment-of-the-account) to
+   `/etc/mtl-test.env`. The login, the runner service and the next step read this one file:
+
+   ```bash
+   sudo install -m 0640 -g vfio /dev/stdin /etc/mtl-test.env <<'EOF'
+   MTL_TEST_PORTS=0000:38:00.0,0000:38:00.1
+   MTL_TEST_IP_RANGE=192.168.11.0/25
+   MTL_TEST_MCAST_RANGE=239.1.11.0/25
+   MTL_LCORE_ARGUMENT=10-15
+   EOF
+   ```
+
+4. Give the sysfs files to the group. udev runs this script for each new network port, DMA device
+   and PCI driver. The debugfs file is only for `task cleanup`:
+
+   ```bash
+   sudo install -m 0755 /dev/stdin /usr/local/sbin/mtl-test-grants <<'EOF'
+   #!/bin/bash
+   . /etc/mtl-test.env
+   dma="" # the PCI addresses of the DMA devices of the account, with spaces
+   give() {
+     local file
+     for file in "$@"; do
+       [ ! -e "$file" ] || { chgrp vfio "$file" && chmod g+w "$file"; }
+     done
+   }
+   cd /sys/bus/pci || exit 1
+   give drivers_probe drivers/{vfio-pci,ice,iavf,igc,ioatdma,idxd}/{bind,unbind}
+   chgrp vfio /sys/kernel/debug && chmod 0710 /sys/kernel/debug
+   for bdf in ${MTL_TEST_PORTS//,/ } $dma; do
+     give "devices/$bdf"/{sriov_numvfs,sriov_drivers_autoprobe,driver_override}
+     give "/sys/kernel/debug/ice/$bdf/command"
+     for vf in "devices/$bdf"/virtfn*; do
+       # The out-of-tree ice makes rss_lut_vf_attr after udev sees the VF.
+       for _ in {1..50}; do
+         [ -e "$vf" ] && [ -e /sys/module/ice/version ] && [ ! -e "$vf/rss_lut_vf_attr" ] || break
+         sleep 0.1
+       done
+       give "$vf"/{reset,rss_lut_vf_attr,driver_override}
+     done
+   done
+   EOF
+   sudo tee /etc/udev/rules.d/90-mtl-test.rules <<'EOF'
+   SUBSYSTEM=="ptp", GROUP="vfio", MODE="0660"
+   ACTION=="add|bind", SUBSYSTEM=="pci", ATTR{class}=="0x02*|0x0880*", RUN+="/usr/local/sbin/mtl-test-grants"
+   ACTION=="add", SUBSYSTEM=="drivers", DEVPATH=="/bus/pci/drivers/*", RUN+="/usr/local/sbin/mtl-test-grants"
+   EOF
+   sudo install -D -m 0644 /dev/stdin /etc/systemd/system/systemd-udev-trigger.service.d/mtl-test.conf <<'EOF'
+   [Unit]
+   After=sys-kernel-debug.mount
+   EOF
+   ```
+
+5. Give the capabilities to each login of the account. sshd clears the ambient capabilities and
+   keeps the inheritable ones, which `pam_cap` gives. So the login shell makes them ambient again,
+   with a copy of `setpriv` that gives nothing to other users:
+
+   ```bash
+   caps=cap_net_admin,cap_net_raw,cap_sys_nice,cap_syslog
+   sudo sed -i "1i $caps ci" /etc/security/capability.conf
+   sudo install -m 0755 /usr/bin/setpriv /usr/local/sbin/mtl-test-setpriv
+   sudo setcap "$caps=ei" /usr/local/sbin/mtl-test-setpriv
+   sudo install -m 0755 /dev/stdin /usr/local/bin/mtl-test-shell <<'EOF'
+   #!/bin/sh
+   set -a; . /etc/mtl-test.env; set +a
+   export SHELL=/bin/bash
+   raise="/usr/local/sbin/mtl-test-setpriv --ambient-caps +net_admin,+net_raw,+sys_nice,+syslog --"
+   $raise true || raise=
+   exec $raise /bin/bash -l "$@"
+   EOF
+   sudo usermod --shell /usr/local/bin/mtl-test-shell ci
+   ```
+
+6. Only for a CI runner: give the same to the runner service. `<unit>` is in the file `.service`
+   of the runner directory:
+
+   ```bash
+   sudo install -D -m 0644 /dev/stdin "/etc/systemd/system/<unit>.d/mtl-test.conf" <<'EOF'
+   [Service]
+   AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_SYS_NICE CAP_SYSLOG
+   LimitMEMLOCK=infinity
+   EnvironmentFile=/etc/mtl-test.env
+   EOF
+   ```
+
+7. For the timing cases, isolate the CPUs of `MTL_LCORE_ARGUMENT` with `isolcpus=`, `nohz_full=` and
+   `rcu_nocbs=` on the kernel command-line: see [CPU isolation](../performance/isolation.md).
+   Reboot.
+
+8. As the account, make [the SSH login to its own host](#host-image-prerequisites-the-jobs-check-but-cannot-fix)
+   and check the result:
+
+   ```bash
+   ssh 127.0.0.1 'grep CapAmb /proc/self/status; ulimit -l; echo "$MTL_TEST_PORTS"
+     ls -l /sys/bus/pci/devices/0000:38:00.0/driver_override'
+   ```
+
+   It prints `0000000400803000`, `unlimited`, the ports, and a file that the group `vfio` can write.
+
+For the XDP tests, add `CAP_BPF` to each list of capabilities. With two accounts on one host, use a
+group for each account, and give it only the files and the nodes of its own ports.
+
 ## NIC labels
 
-A runner label is a claim about hardware, so it is verified rather than trusted:
-`task ci:pytest-setup -- pci` resolves the label against `lspci` and fails with
-the list of Intel network devices actually present when the card is not there.
+The jobs use the ports of `MTL_TEST_PORTS`, by PCI address. So two accounts of one
+host can each have a card of the same model. The label only selects the runner, and
+the ports must be this card. `gtest.sh` checks it, and the acceptance suite does not:
 
 | Label  | Device IDs (8086:)        | Notes                                     |
 | ------ | ------------------------- | ----------------------------------------- |
@@ -69,10 +274,10 @@ the list of Intel network devices actually present when the card is not there.
 
 A DPDK port belongs to one process, so a test that transmits and receives needs
 two of them. The i225/i226 cards have no virtual functions to hand out, so
-`task ci:pytest-setup -- pci` resolves the datapath from the ports it actually
-finds instead of the job declaring one:
+`task ci:pytest-setup -- config-single` takes the datapath from the label and the
+number of ports in `MTL_TEST_PORTS`:
 
-| Ports found        | Datapath | How the tests attach                     |
+| Ports              | Datapath | How the tests attach                     |
 | ------------------ | -------- | ---------------------------------------- |
 | SR-IOV card        | `VF`     | two VFs of one PF                        |
 | two ports, no VFs  | `PF`     | the two PFs                              |
@@ -80,18 +285,12 @@ finds instead of the job declaring one:
 
 `KERNEL` is the only datapath a single-port card has: transmitter and receiver
 are two sockets on the one interface. It is slower than DPDK, so it is never
-chosen for a card with two ports. The resolved value is exported as
-`INTERFACE_TYPE` and reaches the framework through `test_config.yaml`.
+chosen for a card with two ports. The value is `interface_type`
+in `test_config.yaml`.
 
-### The label also decides whether ICE is needed
+### The label also decides the DMA setup
 
-Only the E8xx family is served by the out-of-tree ICE driver. `task ci:ice-required`
-answers for the label in `NIC`, and `.github/actions/validate-host` skips both
-the ICE validation and the driver alignment when the answer is `false` — an
-i225 runner neither needs a kernel module built for a card it does not have, nor
-should fail because that artifact was built for a different kernel. An unlabeled
-runner (the performance rig) is assumed to need it, which is what every job did
-before this existed.
+`.github/actions/validate-host` skips the DMA setup on an `i225` or `i226` runner.
 
 #### On an E8xx host the out-of-tree ICE driver is not optional
 
@@ -108,15 +307,13 @@ nothing tying it to the driver. `rte_tm_capabilities_get` is no help as a
 pre-check: the iavf implementation reads the same pointer in its first
 instructions.
 
-The validation action aligns the driver on the fleet. It runs `ci:activate-ice`
-on the test host and on a configured shadow host.
-
-`ci:activate-ice` stops before it changes the host when the kernel had an oops
-since boot: bit 7 (`D`) of `/proc/sys/kernel/tainted` is set. After an oops, a
+`task cleanup`, the first step of `validate-host` that uses the NIC, stops when the kernel
+had an oops since boot: bit 7 (`D`) of `/proc/sys/kernel/tainted` is set. After an oops, a
 driver can hold a lock for ever, and a write to `sriov_numvfs` then blocks the
-job until its timeout. Read the oops in the kernel log, then reboot the host.
+job until its timeout. Read the oops in the kernel log, then reboot the host. It also
+fails when a port of `MTL_TEST_PORTS` has no network interface.
 
-After driver activation, verify that each expected PF has a kernel netdev and
+After a change of the driver, verify that each expected PF has a kernel netdev and
 that the capture PF exposes a PHC and hardware RX timestamping (`ethtool -T`).
 A loaded module alone does not establish capture readiness.
 
@@ -143,18 +340,14 @@ to a different port.
 
 #### The ST 2022-7 leg needs both ports cabled too
 
-The performance rig carries no NIC label, so `performance.yml` resolves its card
-from `PERF_PCI_DEVICE` in the lab file (`task ci:pytest-setup -- pci-env`) rather
-than from a label. One entry there is enough: the step asks `lspci` how many
+The performance rig carries no NIC label, so the `run-performance` action resolves its card
+from the first port of `MTL_TEST_PORTS` (`task ci:pytest-setup -- pci-env`) rather
+than from a label. One port is enough: the step asks `lspci` how many
 ports the named card has and declares two of them, because a redundant session
 needs a second interface to put its second leg on and `gen_config.py` numbers
 `interface_index` within a `vendor:device` group. Two is also the ceiling — index
 0 becomes `host.vfs` and index 1 `host.vfs_r`, and nothing reads a third, so a
-card with more ports still declares two. The exception is perf-compare with
-`nics` other than `single`, which asks for four (`PERF_PORTS=4`): both ports of the
-second card, so both perf hosts need that card cabled port to port like the first,
-with its node's cores isolated alike
-([perf_compare.md](perf_compare.md#34-two-nics)). Naming a single port instead
+card with more ports still declares two. Naming a single port instead
 leaves `conftest.py` no port to build `host.vfs_r` on, and every `*_redundant`
 case skips with `Redundant requires VFs on TX port 1` inside a run that reports
 success.
@@ -172,11 +365,10 @@ keep skipping, honestly, instead of failing against a port the host does not hav
 A receive case near the session ceiling fills the SUT's 100G port. A switch that
 floods multicast across its VLAN puts every other runner's ST 2110 tests on that
 port as well, and once the two together exceed it the switch drops packets on the
-way to the SUT: the iteration reads `0/N` while the SUT dropped nothing, and the
-night's maximum drops by up to half. The sweep compares the MAC counters of the two
-ports and re-runs an RX iteration that failed only because packets were lost
-between them, failing the case after three such attempts, so a shared link costs
-time and failed runs rather than wrong numbers. Only a link of its own gives a
+way to the SUT: the run reads `0/N` while the SUT dropped nothing. The case compares
+the MAC counters of the two ports and repeats an RX run that failed only because
+packets were lost between them. After three such runs the case fails with the result
+"not decided", so a shared link costs time and red nights. Only a link of its own gives a
 result every night: put the four perf ports in a VLAN of their own, or cable the
 two hosts back to back. To check, run this twice on the SUT, for the netdev of
 its perf port, while other runners are busy; it must advance by no more than the
@@ -190,14 +382,10 @@ ethtool -S <perf-port-netdev> | grep rx_multicast.nic
 
 2.5 Gbps of link means only the `low_bandwidth` subset fits: ST 2110-22, ST
 2110-20 at up to 1080p29, ST 2110-30 and ST 2110-40. That subset is the `i225`
-leg of the `smoke-tests-bare-metal` matrix, running concurrently with the E8xx
+leg of the `run-smoke-tests` matrix, running concurrently with the E8xx
 legs. The card has no third port to sniff with, so the leg sets `no_capture` and
 carries no EBU compliance verdict, and it is `continue-on-error` while the
 platform is being brought up.
-
-The label was served by nothing until `mtl-runner-12` came online on 2026-08-21,
-so the leg was queued-and-cancelled on every run before that and looked like a
-failure.
 
 Turning capture on for this leg takes more than dropping `no_capture`, and the
 failure mode if you only drop it is total: `gen_config.py` derives the sniff
@@ -233,17 +421,14 @@ a plugin like every driver. So when the baked directory does not exist, MTL look
 for the same `dpdk/pmds-<abi>` beside the `librte_eal` it actually loaded and
 passes it to EAL with `-d` (`dev_eal_pmd_dir` in `lib/src/dev/mt_dev.c`). A tree
 restored or moved anywhere loads its own drivers, in CI jobs and in the acceptance
-tests over SSH alike. Earlier versions linked the baked path to the restored
-drivers instead. Such a leftover link keeps a runner on another tree's drivers, so
-`task ci:configure-host -- dpdk-plugins` fails the job when it finds one, and the
-host owner removes it.
+tests over SSH alike.
 
 The plugin registry has no such fallback. `build.sh` writes
 `.local_install/conf/kahawai.json` with the absolute plugin paths of the build
-job's workspace, the MTL cache carries it, and every job points
-`KAHAWAI_CFG_PATH` at it. So the build and test runners must keep the workspace
-at the same path. When they do not, `task ci:validate-dependencies` fails with
-`enables a plugin that is not installed`.
+job's workspace, the MTL cache carries it, and `gtest.sh` and the acceptance suite point
+`KAHAWAI_CFG_PATH` at it. The build and the cache can come from another account, so
+`task ci:validate-dependencies` first writes the path of this checkout into it, and then
+fails with `enables a plugin that is not installed` when a plugin is missing.
 
 ## The EBU LIST compliance analyser
 
@@ -254,27 +439,11 @@ EBU LIST instance, and reads the verdict out of the returned report
 analyser therefore produces no verdict, and says so late, inside a test.
 
 `task ci:ebu-list -- verify` checks it up front: that `netsniff-ng` is installed
-and can be run under passwordless sudo, and that the instance in `EBU_IP` returns
-a token for `EBU_USER`/`EBU_PASSWORD`. Like every other CI-facing check it installs
+and that a capture starts on the second port of `MTL_TEST_PORTS`, and that the instance in
+`EBU_IP` returns a token for `EBU_USER`. Like every other CI-facing check it installs
 nothing and fails with one line that names what is missing.
 
-It separates absence from misconfiguration, because only one of the two is the
-leg's problem. With `EBU_IP` unset there is nothing to configure wrongly:
-`pytest-setup.sh` leaves the `ebu_server` block out of the generated
-configuration and the suite runs without a compliance verdict, still
-transmitting, receiving and comparing every frame. The check says so on the run's
-summary and lets the leg proceed — a check added to stop a late failure inside a
-test must not become an earlier failure of its own. With `EBU_IP` set but the
-credentials missing, or the instance not answering, the analyser would reject
-every upload minutes into the run, and that fails the leg.
-
-Set `MTL_CI_REQUIRE_COMPLIANCE=1` in `runner.env` on a host whose analyser is
-deployed. Absence then fails the leg on that host, so a stack that stops
-answering is a red leg rather than a run that silently stopped judging
-compliance.
-
-EBU LIST is a Docker Compose stack. On the fleet, the watchdog writes and starts
-the stack on a host with `EBU_LIST_ROLE=server`. The stack publishes port 80
+EBU LIST is a Docker Compose stack, which the host owner starts. It publishes port 80
 through an nginx proxy, so a host running its own analyser sets
 `EBU_IP=127.0.0.1`.
 
@@ -284,8 +453,8 @@ either, and the API endpoint is `POST /user/register`, not the `/auth/register`
 that its sibling `/auth/login` suggests:
 
 ```bash
-curl --noproxy '*' -X POST -H 'Content-Type: application/json' \
-  -d '{"username": "gta", "password": "..."}' http://127.0.0.1/user/register
+jq -n '{username: env.EBU_USER, password: env.EBU_PASSWORD}' |
+  curl --noproxy '*' -H 'Content-Type: application/json' --data @- http://127.0.0.1/user/register
 ```
 
 Use `--noproxy` (or `no_proxy`) for anything aimed at the analyser: a lab host
@@ -302,18 +471,13 @@ passes it to `phc2sys -O`, instead of imposing an offset of its own. What
 matters is that sender and capture agree, not what the offset is: a host that
 reports 0 puts both on UTC.
 
-Do not set the kernel offset from a job. It is host-wide state, and the fleet
-watchdog cron re-asserts its own expected value every ten minutes; a job that
-disagrees loses the race mid-run, and every `CLOCK_TAI` reader on the host --
-including a session that is streaming -- sees the media clock jump by the
-leap-second offset. Change the watchdog's expected value if the fleet needs a
-different one.
+Do not set the kernel offset from a job. It is host-wide state that the host
+owner sets. After a change, every `CLOCK_TAI` reader on the host, including a session
+that is streaming, sees the media clock jump by the leap-second offset.
 
-CI activation retries a PF that reports no hardware RX timestamps or PHC once,
-after every PF has probed and before VFs are created, because a PF probed ahead
-of its shared-clock owner comes up without one. A PF still without one is
-reported and not failed: only the sniff PF's timestamps reach a verdict, and the
-acceptance suite gates that interface itself — a capture clock that will not
+A PF probed ahead of its shared-clock owner comes up without hardware RX
+timestamps or a PHC, until it is bound to `ice` again. The
+acceptance suite checks the capture port: a capture clock that will not
 synchronise blocks the test. PTP tests and hosts using `capture_cfg.phc_sync:
 false` need their configured clock arrangement verified rather than an additional
 competing `phc2sys` process.
@@ -334,7 +498,7 @@ sudo netsniff-ng --silent --in "${IFACE}" --out /tmp/replay.pcap -T 0xa1b23c4d \
   --num 10001 'udp and dst 239.0.0.1' &
 sudo tcpreplay --preload-pcap --intf1="${IFACE}" /tmp/st2110.pcap
 python3 tests/acceptance/compliance/upload_pcap.py --ip "${EBU_IP}" \
-  --user "${EBU_USER}" --password "${EBU_PASSWORD}" --pcap /tmp/replay.pcap
+  --user "${EBU_USER}" --pcap /tmp/replay.pcap <<<"${EBU_PASSWORD}"
 ```
 
 A working chain reports `video_streams: 1` and a `media_specific` block carrying
@@ -346,23 +510,9 @@ timing checks legitimately fail. `media_type: video` plus a correct
 
 ### Capture needs privilege, and it fails quietly without it
 
-`netsniff-ng` opens a `PF_PACKET` socket and raises
-`/proc/sys/net/core/{r,w}mem_max`, so unprivileged it prints `Permission denied`
-and `Creation of PF socket failed` — and then **exits 0**, which made an SSH
-session running as the ordinary lab user look like it had captured. It runs under
-`sudo`, so the account the tests run as needs passwordless sudo.
-
-File capabilities are not an alternative: `setcap cap_net_raw,cap_net_admin+ep`
-gets past the socket, but netsniff-ng then fails on `ioprio_set` for a realtime
-I/O class, which wants `CAP_SYS_ADMIN`. Granting that to a binary is no better
-than running it as root.
-
-Two consequences of capturing as root are handled in the framework, and are worth
-knowing when reading it: the pcap belongs to root, so it is removed with
-`sudo rm` (the default `pcap_dir` is sticky `/tmp`, where the test account cannot
-unlink a root-owned file); and because `sudo` does not pass signals to its child,
-the capture is reaped with `sudo pkill` on the argv rather than through the
-process handle, the same way `conftest._reap_ptp_daemons` reaps ptp4l.
+`netsniff-ng` opens a `PF_PACKET` socket and sets promiscuous mode, so it needs
+`CAP_NET_RAW` and `CAP_NET_ADMIN`. Without them it prints `Creation of PF socket
+failed`, and some versions then **exit 0**. The verify step starts a capture for 3 seconds and fails when it does not keep running.
 
 ## The DMA channels that host validation serves
 
@@ -378,15 +528,13 @@ device comes up on `idxd`, so a step that refused to touch those refused every
 host in the fleet — and it refused the leg, not just the DMA cases, which cost
 three gtest legs a round for nothing.
 
-Two facts make the runtime version work, and neither needs a reboot:
+Two facts make this work:
 
 - `vfio-pci` carries a denylist that includes Intel DSA (`8086:0b25`), and a bind
   against a denylisted device ends in `Cannot bind to driver vfio-pci: [Errno
   22]` with `exists in vfio-pci device denylist, driver probing disallowed` in
   `dmesg`. `disable_denylist=1` turns it off, and the parameter is `0444` once
-  the module is loaded — so the job *reloads* the module, which is allowed:
-  nothing holds `vfio_pci` open between jobs, and the ports and channels this
-  step binds are all bound after the reload.
+  the module is loaded. So the host sets it at boot, and the step fails without it.
 - `idxd` releases a DSA device on request. On the EMR host this was proven on
   (kernel 6.8) `dpdk-devbind.py -b vfio-pci` moved one over with `dmesg` reading
   `device denylist disabled - allowing device 8086:0b25`, and all 17 `Dma` gtest
@@ -411,12 +559,7 @@ a limit of 16 for exactly this reason, and now runs the leg without DMA offload
 instead.
 
 A platform that lists no DMA device at all needs its DSA or CBDMA engines
-enabled in the BIOS first. A host where something else keeps `vfio_pci` loaded,
-so the reload cannot happen, is the one case left for the boot-time version:
-
-```bash
-echo 'options vfio-pci disable_denylist=1' | sudo tee /etc/modprobe.d/vfio-pci.conf
-```
+enabled in the BIOS first.
 
 ## Test hosts need hugepages
 
@@ -429,31 +572,7 @@ node, and a global count is split evenly across nodes, so 2048 pages on a
 two-node host leave 2 GiB beside the NIC. `NoCtxTest.init_128_queues` needs about
 2.8 GiB there and fails `mtl_init` with ENOMEM on less.
 
-Hugepages are a host setting. The host reserves them; `gtest.sh` and the pytest
-session only check that free pages exist, and fail when there are none.
-
-## The VFIO group nodes are handed to the test account by the suite
-
-A VF is bound to `vfio-pci` by root, and the `/dev/vfio/<group>` node the kernel
-creates with it is `0600 root:root` unless the host carries the udev rule from
-[`run.md` section 3](../getting_started/run.md#3-give-your-user-access-to-vfio).
-The acceptance suite reaches the DUT over SSH as an unprivileged account, so on a
-host without that rule every case dies in EAL with
-
-```text
-EAL: Cannot open /dev/vfio/468: Permission denied
-PCI_BUS: Requested device 0000:38:01.0 cannot be used
-```
-
-which reads as a binding problem and is a file mode. Three E8xx hosts of the
-fleet lost a whole smoke leg to it in one round while a fourth, which happens to
-carry the rule, passed.
-
-`Nicctl.grant_vfio_access` now hands those nodes to the account the suite
-connects as, in the same session that created the VFs. The udev rule is still
-worth having — it is the general answer for anyone running MTL by hand — but it
-is no longer a prerequisite for a CI host, and it could not be a complete one
-anyway: the node is recreated with root ownership every time the VFs are.
+A job stops in `task ci:check-hugepages` when the host reserves no pages, and the pytest session stops when none is free. Neither checks the number.
 
 ## Host image prerequisites the jobs check but cannot fix
 
@@ -471,7 +590,7 @@ build consumes: the `libelf` and `zlib` that `libdpdk.pc` names in
 DPDK, MTL and the plugins and never builds xdp-tools — held to the full set it
 failed on `cap-ng.h`, a header nothing it compiles includes.
 
-Three prerequisites are easy to miss:
+These prerequisites are easy to miss:
 
 - `libelf-dev`. `.local_install/dpdk`'s `libdpdk.pc` lists `libelf` in
   `Requires.private`, so `pkg-config --exists libdpdk` — and therefore every
@@ -486,7 +605,7 @@ Three prerequisites are easy to miss:
 - `python3-venv`. Debian and Ubuntu keep the venv module out of `python3`, and
   `python3 -m venv` stops on "ensurepip is not available". The job builds the
   acceptance virtualenv with `python3 -m venv` only.
-- **an SSH login to itself.** The framework talks to the DUT over SSH even when
+- An SSH login to itself. The framework talks to the DUT over SSH even when
   the DUT is the runner: `gen_config.py` writes `ip_address: 127.0.0.1` with
   `connection_type: SSHConnection`, and mfd_connect opens a paramiko session
   before the first case. So the test account needs its own public key in its own
@@ -495,8 +614,7 @@ Three prerequisites are easy to miss:
   700 and the file at 600 — sshd's `StrictModes` ignores a key that anyone else
   in the group could have written). Not `ssh-copy-id`: it authenticates before
   it copies, and a fleet host that offers publickey only cannot let it in to do
-  the work, which is the very failure being fixed. A host that keeps
-  its key elsewhere sets `RUNNER_SSH_KEY`. Worth checking deliberately, because
+  the work, which is the very failure being fixed. Worth checking deliberately, because
   the failure names the wrong thing: paramiko is handed the key *and* the empty
   password `gen_config.py` always writes, and it tries the password last, so a key
   it cannot use is reported two minutes in as
@@ -505,17 +623,13 @@ Three prerequisites are easy to miss:
   `ssh` instead, in its own step, and prints what `ssh` said.
 - the media assets. The tests read ST 2110 source files from `media_path`
   (`/mnt/media` by default), normally the lab's NFS share. `task ci:media-assets
-  -- verify` lists each file a suite reads and fails when one is missing. The test
+  -- verify` lists each file a suite reads and fails when one is missing. It does not
+  mount the share. The test
   jobs run it, because a case whose file is absent skips, and a host that lost
   the share would otherwise report a green leg that transmitted nothing.
-  `MEDIA_ASSET_SET=perf` selects the sources of the performance sweep.
-- `bpftrace` on both perf hosts. `perf-compare.yml` measures its two builds through
-  USDT, and the job fails when it copies the builds to the companion if a host lacks
-  it. Optionally a `linux-tools-<version>` package on both, for the `perf stat` rows:
-  the case takes the first perf that counts every event, `/usr/bin/perf` or else the
-  newest installed `linux-tools` one, which may be another kernel's, and measures a
-  host without one without those rows. Design and isolation:
-  [perf_compare.md](perf_compare.md).
+  `MEDIA_ASSET_SET=perf` selects the sources of the performance cases.
+- `meson`, `ninja` and a C compiler on the SUT, only for a run of `performance.yml` with
+  a `baseline`, which builds both versions there ([perf_compare.md](perf_compare.md)).
 
 ## A test leg that waits for the fleet
 

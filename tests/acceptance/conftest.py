@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright(c) 2026 Intel Corporation
 
-import copy
 import datetime
 import json
 import logging
@@ -11,7 +10,7 @@ import shlex
 import shutil
 import time
 import zlib
-from typing import Any, Dict
+from typing import Dict
 
 import pytest
 from common.collect_platform_info import collect_platform_info
@@ -30,7 +29,6 @@ from mtl_engine import ip_pools
 from mtl_engine.const import (
     FFMPEG_PATH,
     FRAMES_CAPTURE,
-    ISOLATE_SH,
     LOG_FOLDER,
     NIC_FAMILY_BY_DEVICE_ID,
     PERF_LOG_FOLDER,
@@ -50,16 +48,7 @@ from mtl_engine.pcap_compliance import (
 )
 from mtl_engine.ramdisk import Ramdisk
 from mtl_engine.rxtxapp import RxTxApp
-from mtl_engine.stash import (
-    clear_issue,
-    clear_result_log,
-    clear_result_media,
-    clear_result_note,
-    get_issue,
-    get_result_note,
-    remove_result_media,
-)
-from pytest_mfd_config.models.topology import TopologyModel
+from mtl_engine.stash import clear_issue, clear_result_note, get_issue, get_result_note
 from pytest_mfd_logging.amber_log_formatter import AmberLogFormatter
 
 logger = logging.getLogger(__name__)
@@ -92,67 +81,6 @@ logging.getLogger("mfd_connect.process.ss").addFilter(_SshPollingFilter())
 
 phase_report_key = pytest.StashKey[Dict[str, pytest.CollectReport]]()
 
-# Store extra host config fields that aren't in the TopologyModel schema
-# Key: host name, Value: dict of extra fields (e.g., build_path)
-_host_extra_config: Dict[str, Dict[str, Any]] = {}
-
-
-# Known extra fields that we allow in host config but TopologyModel doesn't support
-HOST_EXTRA_FIELDS = ["build_path"]
-
-
-def _extract_extra_fields(config: dict) -> dict:
-    """
-    Extract extra fields from topology config that aren't supported by TopologyModel.
-
-    This allows us to add custom fields like build_path to host configs without
-    breaking the pydantic validation.
-
-    Returns a cleaned config dict suitable for TopologyModel.
-    """
-    _host_extra_config.clear()
-
-    cleaned = copy.deepcopy(config)
-
-    # List of top-level fields to strip (not validated by TopologyModel)
-    TOP_LEVEL_EXTRA_FIELDS = ["host_mtl_paths"]
-
-    # Remove top-level extra fields that TopologyModel doesn't understand
-    for field in TOP_LEVEL_EXTRA_FIELDS:
-        if field in cleaned:
-            # Store in special key for retrieval
-            _host_extra_config[f"__toplevel__{field}"] = cleaned.pop(field)
-            logger.debug(f"Extracted top-level config: {field}")
-
-    # Extract extra fields from hosts
-    for host_cfg in cleaned.get("hosts", []):
-        host_name = host_cfg.get("name")
-        if host_name:
-            extras = {}
-            for field in HOST_EXTRA_FIELDS:
-                if field in host_cfg:
-                    extras[field] = host_cfg.pop(field)
-            if extras:
-                _host_extra_config[host_name] = extras
-                logger.debug(f"Extracted extra config for {host_name}: {extras}")
-
-    return cleaned
-
-
-def get_host_extra_config(host_name: str) -> Dict[str, Any]:
-    """Get extra configuration fields for a host (e.g., build_path)."""
-    return _host_extra_config.get(host_name, {})
-
-
-def get_toplevel_extra_config(field_name: str) -> Any:
-    """Get top-level extra config field (e.g., host_mtl_paths)."""
-    return _host_extra_config.get(f"__toplevel__{field_name}")
-
-
-def get_host_mtl_paths() -> Dict[str, str]:
-    """Get the host_mtl_paths config dictionary."""
-    return get_toplevel_extra_config("host_mtl_paths") or {}
-
 
 def is_host_sut(host) -> bool:
     """Return True if *host* has role ``sut`` (System Under Test / DUT).
@@ -175,10 +103,8 @@ def is_host_sut(host) -> bool:
 def get_host_mtl_path(host, default: str = "") -> str:
     """Return the MTL build path for a specific host.
 
-    Checks (in order): host.topology.extra_info.mtl_path,
-    host_mtl_paths dict, build_path extra config, *default*.
+    Checks host.topology.extra_info.mtl_path, falls back to *default*.
     """
-    # 1) extra_info on the topology model
     topology_model = getattr(host, "topology", host)
     extra_info = getattr(topology_model, "extra_info", None)
     if extra_info is not None:
@@ -189,17 +115,6 @@ def get_host_mtl_path(host, default: str = "") -> str:
             path = getattr(extra_info, "mtl_path", None)
         if path:
             return path
-
-    # 2) host_mtl_paths top-level config
-    host_name = getattr(host, "name", "")
-    paths = get_host_mtl_paths()
-    if host_name and host_name in paths:
-        return paths[host_name]
-
-    # 3) build_path in extra config
-    extra = get_host_extra_config(host_name)
-    if "build_path" in extra:
-        return extra["build_path"]
 
     return default
 
@@ -220,19 +135,6 @@ def get_host_media_path(host, default: str = "/mnt/media") -> str:
         if path:
             return path
     return default
-
-
-@pytest.fixture(scope="session")
-def topology(topology_config: dict) -> TopologyModel:
-    """
-    Create topology model from config file data.
-
-    This overrides the default pytest_mfd_config topology fixture to allow
-    extra fields like build_path in host configurations.
-    """
-    logger.debug("Creating Topology model with extra field support.")
-    cleaned_config = _extract_extra_fields(topology_config)
-    return TopologyModel(**cleaned_config)
 
 
 def _get_active_vf_pf_indices(host) -> set:
@@ -257,7 +159,8 @@ def _select_sniff_interface(host, capture_cfg: dict, *, single_host: bool = True
     Selection priority:
 
     1. **Explicit config** — ``sniff_interface``, ``sniff_interface_index``,
-       or ``sniff_pci_device`` in *capture_cfg*.  Useful when the operator
+       or ``sniff_pci_device`` (a PCI address or a vendor:device) in
+       *capture_cfg*.  Useful when the operator
        knows the exact interface to use.
     2. **Auto-select** — topology-aware heuristic:
 
@@ -307,7 +210,9 @@ def _select_sniff_interface(host, capture_cfg: dict, *, single_host: bool = True
         target = str(sniff_pci_device).lower()
 
         direct_matches = [
-            nic for nic in host.network_interfaces if target == _pci_device_id(nic)
+            nic
+            for nic in host.network_interfaces
+            if target == _pci_device_id(nic) or nic.pci_address.lspci.endswith(target)
         ]
         if direct_matches:
             if len(direct_matches) == 1:
@@ -397,9 +302,7 @@ _PHC_SYNC_TIMEOUT_SEC = 30  # Max wait for phc2sys to converge before capturing
 def _reap_ptp_daemons(host, *, patterns=("phc2sys", "ptp4l")) -> None:
     """Forcefully kill any ptp4l/phc2sys daemons.
 
-    Required because the pid of ``host.connection.start_process('sudo <tool> ...')``
-    is the root ``sudo``: when the SSH user is not root, ``process.kill()`` fails
-    with EPERM and raises, and the daemon persists. Leaked daemons hold
+    ``process.kill()`` can leave the daemon behind. Leaked daemons hold
     stale ``struct ptp_clock *`` across SR-IOV VF cycling and have been seen to
     trigger ``ice``-driver use-after-free in ``ptp_clock_index()``, hanging the
     host. Always cleanup via ``pkill`` on the argv, not via the process handle.
@@ -407,7 +310,7 @@ def _reap_ptp_daemons(host, *, patterns=("phc2sys", "ptp4l")) -> None:
     for name in patterns:
         try:
             host.connection.execute_command(
-                f"sudo pkill -TERM -x {name} || true", expected_return_codes=None
+                f"pkill -TERM -x {name}", expected_return_codes=None
             )
         except Exception as e:
             logger.debug("pkill -TERM %s: %s", name, e)
@@ -415,7 +318,7 @@ def _reap_ptp_daemons(host, *, patterns=("phc2sys", "ptp4l")) -> None:
     for name in patterns:
         try:
             host.connection.execute_command(
-                f"sudo pkill -KILL -x {name} || true", expected_return_codes=None
+                f"pkill -KILL -x {name}", expected_return_codes=None
             )
         except Exception as e:
             logger.debug("pkill -KILL %s: %s", name, e)
@@ -483,17 +386,22 @@ print(sorted(diffs)[2])
 """
 
 
+def _phc_dev(iface: str) -> str:
+    """Return the /dev/ptpN path of ``iface`` as a shell expression."""
+    return (
+        f"/dev/ptp$(ethtool -T {shlex.quote(iface)} | "
+        "awk '/PTP Hardware Clock/{print $NF}')"
+    )
+
+
 def _ptm_crosststamp_error_ns(host, iface: str):
     """Return PRECISE minus EXTENDED PHC offset of ``iface`` in ns, or None.
 
     None means the check cannot run (no PHC, no PRECISE support, an error):
     the capture then goes on as before.
     """
-    cmd = (
-        f"phc=$(ethtool -T {shlex.quote(iface)} | "
-        "awk '/PTP Hardware Clock/{print $NF}') && "
-        f'sudo python3 -I -c {shlex.quote(_PTM_CHECK_PY)} "/dev/ptp$phc"'
-    )
+    # needs permission: read of the PTP clock
+    cmd = f"python3 -I -c {shlex.quote(_PTM_CHECK_PY)} {_phc_dev(iface)}"
     try:
         out = host.connection.execute_command(cmd, expected_return_codes=None).stdout
         return int((out or "").strip().splitlines()[-1])
@@ -519,7 +427,7 @@ def _start_capture_phc_sync(host, iface: str):
     makes ST 2110-21 VRX fail even with flawless on-wire pacing.
 
     Returns the process handle or raises if synchronization fails. Always reap
-    via :func:`_reap_ptp_daemons`, never via the handle (its pid is the root sudo).
+    via :func:`_reap_ptp_daemons`.
     """
     ptm_error_ns = _ptm_crosststamp_error_ns(host, iface)
     if ptm_error_ns is not None and abs(ptm_error_ns) > _PTM_CHECK_LIMIT_NS:
@@ -531,16 +439,16 @@ def _start_capture_phc_sync(host, iface: str):
         )
     # Clear any straggler before starting a fresh one.
     _reap_ptp_daemons(host, patterns=("phc2sys",))
-    log_path = f"/tmp/phc2sys-{iface}.log"
+    # Another account cannot write this file.
+    user = host.connection.execute_command("id -un").stdout.strip()
+    log_path = f"/tmp/phc2sys-{iface}-{user}.log"
     # phc2sys ``-O`` drives the slave (PHC) to ``master + O``.
     tai_utc_offset = _host_tai_utc_offset(host)
     # ``-S 0.001`` steps the (free-running) PHC straight onto TAI when the
     # initial offset exceeds 1ms instead of slewing for tens of seconds;
     # once synced the offset stays sub-microsecond so no further steps occur.
-    cmd = (
-        f"sudo phc2sys -s CLOCK_REALTIME -c '{iface}' "
-        f"-O {tai_utc_offset} -S 0.001 -m"
-    )
+    # needs permission: write to the PTP clock
+    cmd = f"phc2sys -s CLOCK_REALTIME -c '{iface}' -O {tai_utc_offset} -S 0.001 -m"
     logger.info(f"Starting phc2sys to sync capture PHC to TAI: {cmd}")
     try:
         proc = host.connection.start_process(
@@ -611,7 +519,7 @@ def ptp_sync(request, test_config: dict, hosts):
     """Keep every external PTP daemon off the PHC for ``@pytest.mark.ptp`` tests.
 
     Historical design ran phc2sys for every pcap-capturing test, which
-    multiplied the sudo+kill leak (see _reap_ptp_daemons) into 8+ daemons in
+    multiplied the root+kill leak (see _reap_ptp_daemons) into 8+ daemons in
     seconds and disciplined CLOCK_REALTIME backward by hundreds of ms against
     a free-running PHC (no grandmaster on the test fabric) -- enough to
     corrupt systemd-journald. We now:
@@ -626,7 +534,7 @@ def ptp_sync(request, test_config: dict, hosts):
       RTP with, which is what ``packet_ts_vs_rtp_ts`` then reports. Leaving the
       PHC to MTL puts the pcap and the RTP timestamps on one clock by
       construction -- see also the phc2sys skip in :func:`pcap_capture`;
-    * cleanup via ``sudo pkill`` on the argv, never via the process handle.
+    * cleanup via ``pkill`` on the argv, never via the process handle.
     """
     if not request.node.get_closest_marker("ptp"):
         yield
@@ -692,62 +600,11 @@ def media(test_config: dict) -> str:
 def mtl_path(test_config: dict) -> str:
     mtl_path = test_config.get("mtl_path")
     if not mtl_path:
-        # Fall back to per-host topology paths or workspace default.
-        # Many tests now use get_host_mtl_path() per-host instead of this
-        # global fixture.  Provide a sensible default so fixtures that
-        # depend on mtl_path (e.g. nic_port_list) still work.
-        host_paths = get_host_mtl_paths()
-        if host_paths:
-            mtl_path = next(iter(host_paths.values()))
-        else:
-            # conftest.py is at <mtl_root>/tests/acceptance/conftest.py
-            mtl_path = os.path.dirname(
-                os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-            )  # …/Media-Transport-Library
+        # conftest.py is at <mtl_root>/tests/acceptance/conftest.py
+        mtl_path = os.path.dirname(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        )
     return mtl_path
-
-
-@pytest.fixture(scope="session", autouse=True)
-def keep(request):
-    keep = request.config.getoption("--keep", None)
-    if keep is None:
-        keep = "none"
-    if keep.lower() not in ["all", "failed", "none"]:
-        raise RuntimeError(f"Wrong option --keep={keep}")
-    os.environ["keep"] = keep.lower()
-    return keep.lower()
-
-
-@pytest.fixture(scope="session", autouse=True)
-def dmesg(request):
-    dmesg = request.config.getoption("--dmesg", None)
-    if dmesg is None:
-        dmesg = "keep"
-    if dmesg.lower() not in ["clear", "keep"]:
-        raise RuntimeError(f"Wrong option --dmesg={dmesg}")
-    os.environ["dmesg"] = dmesg.lower()
-    return dmesg.lower()
-
-
-@pytest.fixture(scope="function", autouse=True)
-def fixture_remove_result_media(request):
-    clear_result_media()
-    yield
-
-    if os.environ["keep"] == "all":
-        return
-    if os.environ["keep"] == "failed":
-        report = request.node.stash[phase_report_key]
-        if "call" in report and report["call"].failed:
-            return
-    remove_result_media()
-
-
-@pytest.fixture(scope="session")
-def dma_port_list(request):
-    dma = request.config.getoption("--dma")
-    assert dma is not None, "--dma parameter not provided"
-    return dma.split(",")
 
 
 @pytest.fixture(scope="session")
@@ -773,10 +630,6 @@ def _capability_gate(request, nic_family):
     if marker and nic_family not in marker.args:
         pytest.skip(f"needs NIC family {'/'.join(marker.args)}, DUT is {nic_family}")
 
-    if request.node.get_closest_marker("requires_dsa"):
-        if not request.config.getoption("--dma"):
-            pytest.skip("needs a DSA device; --dma not provided")
-
 
 @pytest.fixture(scope="session")
 def host_dma_devices(hosts: dict, mtl_path) -> None:
@@ -786,9 +639,7 @@ def host_dma_devices(hosts: dict, mtl_path) -> None:
 
     Session scope so pytest runs it before any function-scoped
     setup_interfaces binds a VF or PF to vfio-pci, and nic_port_list
-    depends on it for the same reason: on a host's first call,
-    Nicctl.bind_dma()'s one-time vfio_pci reload (to lift Intel DSA's
-    denylist) detaches every device already bound to it, DSA or not.
+    depends on it for the same reason.
 
     Kept apart from nic_port_list so tests that never use a session VF pool
     (single-host setup_interfaces tests, NICs without SR-IOV such as i225)
@@ -839,8 +690,9 @@ def nic_port_list(hosts: dict, mtl_path, test_config, host_dma_devices) -> None:
         vfs = nicctl.vfio_list(host.network_interfaces[0].pci_address.lspci)
         # Store VFs on the host object for later use
         host.vfs = vfs
-        logger.info(f"Host {host.name}: primary port VF pool ({len(vfs)}): {vfs}")
-        ensure_pf_up(host, host.network_interfaces[0].pci_address.lspci)
+        pf = host.network_interfaces[0].pci_address.lspci
+        logger.info(f"Host {host.name}: VFs of PF {pf}: {vfs}")
+        ensure_pf_up(host, pf)
 
         # Redundant port (interface_index 1) - optional, for redundant mode.
         # In multi-host setups with capture enabled, the 2nd PF may be
@@ -863,14 +715,14 @@ def nic_port_list(hosts: dict, mtl_path, test_config, host_dma_devices) -> None:
                     )
                 vfs_r = nicctl.vfio_list(host.network_interfaces[1].pci_address.lspci)
                 host.vfs_r = vfs_r
-                ensure_pf_up(host, host.network_interfaces[1].pci_address.lspci)
-                logger.info(
-                    f"Host {host.name}: redundant port VF pool ({len(vfs_r)}): {vfs_r}"
-                )
             except Exception as e:
                 logger.warning(
                     f"Host {host.name}: could not setup redundant port VFs: {e}"
                 )
+            if host.vfs_r:
+                pf = host.network_interfaces[1].pci_address.lspci
+                ensure_pf_up(host, pf)
+                logger.info(f"Host {host.name}: VFs of PF {pf}: {host.vfs_r}")
 
 
 @pytest.fixture(scope="function")
@@ -906,21 +758,15 @@ def test_time(test_config: dict) -> int:
 
 
 @pytest.fixture(scope="session")
-def num_sessions(request) -> int | None:
-    """Return the --num_sessions value (fixed session count) or None for binary search."""
+def num_sessions(request) -> list[tuple[int, int]] | None:
+    """Return the (sessions, cores) loads of --num_sessions, or None for the goals."""
     return request.config.getoption("--num_sessions", default=None)
 
 
 @pytest.fixture(scope="session")
-def sch_quota(request) -> int | None:
-    """Return the --sch_quota value (scheduler session quota override) or None."""
-    return request.config.getoption("--sch_quota", default=None)
-
-
-@pytest.fixture(scope="session")
 def perf_compliance(request) -> bool:
-    """Return whether --perf_compliance asks a non-redundant sweep for EBU LIST's
-    verdict."""
+    """Return whether --perf_compliance asks a non-redundant performance case for EBU
+    LIST's verdict."""
     return request.config.getoption("--perf_compliance")
 
 
@@ -955,7 +801,7 @@ def delay_between_tests(test_config: dict, hosts):
                 res = host.connection.execute_command(
                     "ls /dev/vfio/ 2>/dev/null "
                     "| grep -E '^[0-9]+$' "
-                    "| xargs -I{} sudo fuser /dev/vfio/{} 2>/dev/null "
+                    "| xargs -I{} fuser /dev/vfio/{} 2>/dev/null "
                     "| tr -d ' \\n' | wc -c",
                     shell=True,
                     timeout=2,
@@ -979,8 +825,8 @@ def delay_between_tests(test_config: dict, hosts):
     for host in hosts.values():
         try:
             host.connection.execute_command(
-                "ip link show virtio_user0 &>/dev/null && sudo ip link delete virtio_user0; "
-                "ip link show virtio_user1 &>/dev/null && sudo ip link delete virtio_user1; "
+                "ip link show virtio_user0 &>/dev/null && ip link delete virtio_user0; "
+                "ip link show virtio_user1 &>/dev/null && ip link delete virtio_user1; "
                 "true",
                 shell=True,
                 timeout=5,
@@ -995,36 +841,36 @@ def delay_between_tests(test_config: dict, hosts):
 def prepare_ramdisk(hosts, test_config):
     ramdisk_cfg = test_config.get("ramdisk", {})
     capture_cfg = test_config.get("capture_cfg", {})
-    pcap_dir = ramdisk_cfg.get("pcap_dir", "/home/pcap_files")
-    tmpfs_size_gib = ramdisk_cfg.get("tmpfs_size_gib", "768")
+    pcap_dir = ramdisk_cfg.get("pcap_dir", "/dev/shm/mtl/pcap")
+    tmpfs_size_gib = ramdisk_cfg.get("tmpfs_size_gib", 8)
 
     ramdisks = []
     if capture_cfg.get("enable", False):
         ramdisks = [
-            Ramdisk(host=host, mount_point=pcap_dir, size_gib=tmpfs_size_gib)
+            Ramdisk(host=host, path=pcap_dir, size_gib=tmpfs_size_gib)
             for host in hosts.values()
         ]
         for ramdisk in ramdisks:
-            ramdisk.mount()
+            ramdisk.create()
     yield
     for ramdisk in ramdisks:
-        ramdisk.unmount()
+        ramdisk.remove()
 
 
 @pytest.fixture(scope="session")
 def media_ramdisk(hosts, test_config):
     ramdisk_config = test_config.get("ramdisk", {}).get("media", {})
-    ramdisk_mountpoint = ramdisk_config.get("mountpoint", "/mnt/ramdisk/media")
+    ramdisk_mountpoint = ramdisk_config.get("mountpoint", "/dev/shm/mtl/media")
     ramdisk_size_gib = ramdisk_config.get("size_gib", 32)
     ramdisks = [
-        Ramdisk(host=host, mount_point=ramdisk_mountpoint, size_gib=ramdisk_size_gib)
+        Ramdisk(host=host, path=ramdisk_mountpoint, size_gib=ramdisk_size_gib)
         for host in hosts.values()
     ]
     for ramdisk in ramdisks:
-        ramdisk.mount()
+        ramdisk.create()
     yield
     for ramdisk in ramdisks:
-        ramdisk.unmount()
+        ramdisk.remove()
 
 
 """Fixture that copies requested media files into the media ramdisk for each test host.
@@ -1065,7 +911,7 @@ class OutputFileTracker:
         """Remove all registered output files from all hosts."""
         for file_path in self._files:
             for host in self._hosts.values():
-                cmd = f"sudo rm -f {file_path}"
+                cmd = f"rm -f {file_path}"
                 try:
                     host.connection.execute_command(cmd)
                 except ConnectionCalledProcessError as e:
@@ -1096,7 +942,7 @@ def media_file(media_ramdisk, request, hosts, test_config, output_files):
     media_file_info = getattr(request, "param", None)
 
     ramdisk_config = test_config.get("ramdisk", {}).get("media", {})
-    ramdisk_mountpoint = ramdisk_config.get("mountpoint", "/mnt/ramdisk/media")
+    ramdisk_mountpoint = ramdisk_config.get("mountpoint", "/dev/shm/mtl/media")
     # Global fallback — only used when topology extra_info has no media_path
     default_media_path = test_config.get("media_path", "/mnt/media")
 
@@ -1123,7 +969,7 @@ def media_file(media_ramdisk, request, hosts, test_config, output_files):
                 f"Media file not present on {host}: {src_media_file_path}",
                 pytrace=False,
             )
-        cmd = f"sudo cp {src_media_file_path} {ramdisk_media_file_path}"
+        cmd = f"cp {src_media_file_path} {ramdisk_media_file_path}"
         try:
             host.connection.execute_command(cmd)
         except ConnectionCalledProcessError as e:
@@ -1163,79 +1009,38 @@ def _shard(value):
     return index, total
 
 
+def _loads(value):
+    """Parse "24 36/2" into the loads [(24 sessions, 1 core), (36 sessions, 2 cores)]."""
+    loads = [tuple(map(int, f"{load}/1".split("/")[:2])) for load in value.split()]
+    if not loads or min(map(min, loads)) < 1:
+        raise ValueError(value)
+    return loads
+
+
 def pytest_addoption(parser):
     parser.addoption(
-        "--keep", help="keep result media files: all, failed, none (default)"
+        "--compare_builds",
+        help="the directories of build A and build B on the SUT, comma-separated: "
+        "the performance cases then compare them (doc/development/perf_compare.md)",
     )
     parser.addoption(
-        "--dmesg", help="method of dmesg gathering: clear (dmesg -C), keep (default)"
+        "--compare_names", default="A,B", help="the names of both builds in the report"
     )
-    parser.addoption("--media", help="path to media asset (default /mnt/media)")
     parser.addoption(
-        "--build", help="path to build (default ../Media-Transport-Library)"
-    )
-    parser.addoption("--nic", help="list of PCI IDs of network devices")
-    parser.addoption("--dma", help="list of PCI IDs of DMA devices")
-    parser.addoption("--time", help="seconds to run every test (default=15)")
-    # tests/dual/performance/test_perf_compare.py, mtl_engine/perf_compare/compare.py,
-    # doc/development/perf_compare.md
-    for name, kind, default, text in (
-        ("slots", str, None, "build trees of instance A and B, comma-separated"),
-        ("labels", str, "A,B", "names of instance A and B in the report"),
-        ("args_a", str, "", "extra RxTxApp arguments of instance A"),
-        ("args_b", str, "", "extra RxTxApp arguments of instance B"),
-        ("sessions", int, 36, "sessions per instance"),
-        ("rounds", int, 4, "rounds; A and B swap slots every round"),
-        (
-            "pixel_format",
-            str,
-            "none",
-            "none, yuv422p10le, v210 or y210: the applications' frames, converted by MTL",
-        ),
-        ("dma", str, "none", "none, A, B or both: the builds whose RX uses a DSA"),
-        ("codec", str, "none", "none (st20p) or jpegxs (st22p with JPEG XS)"),
-        (
-            "nics",
-            str,
-            "single",
-            "single, split, redundant or whole: how they use the NICs",
-        ),
-    ):
-        parser.addoption(
-            f"--perf_compare_{name}", type=kind, default=default, help=text
-        )
-    for role in ("rx", "tx"):
-        parser.addoption(
-            f"--perf_compare_single_core_{role}",
-            action="store_true",
-            help=f"run the {role.upper()} instances on one scheduler each",
-        )
-    parser.addoption(
-        "--perf_compare_compliance",
-        action="store_true",
-        help="after the rounds, have EBU LIST judge every stream of each build",
+        "--compare_rounds", type=int, default=4, help="one run of each build a round"
     )
     parser.addoption(
         "--num_sessions",
-        type=int,
-        default=None,
-        help="Run a single iteration with exactly this many sessions "
-        "(skip binary search). Example: --num_sessions 24",
-    )
-    parser.addoption(
-        "--sch_quota",
-        type=int,
-        default=None,
-        help="Override the scheduler session quota (sessions per scheduler). "
-        "Lower quota = more cores; higher quota = fewer cores. "
-        "Use 60 for minimal cores. Example: --sch_quota 60",
+        type=_loads,
+        help="Run each of these loads, sessions/cores, in a performance case, in place "
+        "of its goal. Without cores: 1. Example: --num_sessions '28 28 36/2'",
     )
     parser.addoption(
         "--perf_compliance",
         action="store_true",
-        help="After a non-redundant performance sweep, have EBU LIST "
-        "(test_config's ebu_server) judge the ST 2110-21 compliance of each stream "
-        "that its TX sends at the maximum; in an RX sweep, that TX is the companion.",
+        help="After a non-redundant performance case that carried its goal, have EBU "
+        "LIST (test_config's ebu_server) judge the ST 2110-21 compliance of each stream "
+        "that its TX sends; in an RX case, that TX is the companion.",
     )
     parser.addoption(
         "--sut_app_args",
@@ -1243,7 +1048,7 @@ def pytest_addoption(parser):
         # Quoted per token: the arguments reach a remote shell.
         type=lambda args: shlex.join(shlex.split(args)),
         help="Extra RxTxApp arguments for the measured app of a performance "
-        "sweep. Example: --sut_app_args='--nb_rx_desc 1024 --rx_pool_data_size 1300'",
+        "case. Example: --sut_app_args='--nb_rx_desc 1024 --rx_pool_data_size 1300'",
     )
     parser.addoption(
         "--shard",
@@ -1273,7 +1078,7 @@ def log_session(request):
     os.makedirs(path, exist_ok=True)
     os.symlink(folder, path_symlink)
 
-    # Export the active log folder so log_case and readproc can use it
+    # Export the active log folder so log_case can use it
     os.environ["MTL_LOG_FOLDER"] = log_folder
 
     yield
@@ -1293,8 +1098,7 @@ def collect_platform_config(hosts, log_session):
 
     Runs SSH commands on each host to gather OS, kernel, CPU, memory, NIC,
     driver versions, etc. and saves per-host files as
-    ``<hostname>_platform_config.json`` in the log folder.  Also writes a
-    legacy ``platform_config.json`` (from the SUT) for backward compat.
+    ``<hostname>_platform_config.json`` in the log folder.
     The performance report generator picks these files up automatically.
     """
     log_folder = os.environ.get("MTL_LOG_FOLDER")
@@ -1319,10 +1123,6 @@ def collect_platform_config(hosts, log_session):
                 )
                 with open(per_host_path, "w") as f:
                     json.dump(config, f, indent=4)
-                if is_host_sut(host):
-                    legacy_path = os.path.join(save_dir, "platform_config.json")
-                    with open(legacy_path, "w") as f:
-                        json.dump(config, f, indent=4)
         except Exception as e:
             logger.warning(f"Failed to collect platform info from {host.name}: {e}")
 
@@ -1479,7 +1279,7 @@ def media_integrity(request):
 
 
 @pytest.fixture(scope="function", autouse=True)
-def log_case(request, caplog: pytest.LogCaptureFixture):
+def log_case(request, caplog: pytest.LogCaptureFixture, mtl_manager):
     log_folder = os.environ.get("MTL_LOG_FOLDER", LOG_FOLDER)
     case_id = request.node.nodeid
     case_folder = os.path.dirname(case_id)
@@ -1494,12 +1294,15 @@ def log_case(request, caplog: pytest.LogCaptureFixture):
     fh.setLevel(logging.DEBUG)
     logger = logging.getLogger()
     logger.addHandler(fh)
-    clear_result_log()
     clear_issue()
+    for manager in mtl_manager.values():
+        manager.take_output()
     yield
     report = request.node.stash[phase_report_key]
 
     def fail_test(stage):
+        for host_name, manager in mtl_manager.items():
+            logger.info(f"MtlManager output on {host_name}:\n{manager.take_output()}")
         logger.log(level=TEST_FAIL, msg=f"{stage} failed for {case_id}")
         return "Fail"
 
@@ -1539,9 +1342,11 @@ def log_case(request, caplog: pytest.LogCaptureFixture):
 
 
 @pytest.fixture(scope="session", autouse=True)
-def init_ip_address_pools(test_config: dict[Any, Any]) -> None:
-    session_id = int(test_config["session_id"])
-    ip_pools.init(session_id=session_id)
+def init_ip_address_pools() -> None:
+    try:
+        ip_pools.init()
+    except ValueError as e:
+        pytest.exit(str(e), returncode=1)
 
 
 @pytest.fixture(params=["rxtxapp"])
@@ -1588,47 +1393,29 @@ def pytest_collection_modifyitems(config, items):
                 deselected.append(item)
         config.hook.pytest_deselected(items=deselected)
         items[:] = kept
-    # perf-compare runs only on the builds it is given, and is no skip in other runs
-    if not config.getoption("--perf_compare_slots"):
-        off = [item for item in items if item.get_closest_marker("perf_compare")]
-        config.hook.pytest_deselected(items=off)
-        items[:] = [item for item in items if item not in off]
-
-
-def pytest_collection_finish(session):
-    """Refuse more than one perf-compare case left after -k and -m.
-
-    Each writes the run's one report. pytest_collection_modifyitems runs before -k.
-    """
-    if sum(1 for item in session.items if item.get_closest_marker("perf_compare")) > 1:
-        raise pytest.UsageError("one perf-compare case per run: select it with -k")
 
 
 # ---------------------------------------------------------------------------
 # Session-level hardware state guardrails
 # ---------------------------------------------------------------------------
-# Rationale: even with graceful stop_process + nicctl timeouts + PCI reset
-# escape hatch, a previous pytest session that died abnormally (CI runner
-# killed, kernel panic, operator Ctrl-C) can leave leftover RxTxApp processes
-# holding VFIO fds and/or stale hugepage mappings. A new session that inherits
-# that state will hang on its very first setup. This fixture wipes known
-# leftovers before any test runs and again after the last test, keeping runs
-# hermetic without killing any test on timeout.
+# Rationale: even with graceful stop_process + nicctl timeouts, a previous
+# pytest session that died abnormally (CI runner killed, kernel panic, operator
+# Ctrl-C) can leave leftover RxTxApp processes holding VFIO fds and/or stale
+# hugepage mappings. A new session that inherits that state will hang on its
+# very first setup. This fixture wipes known leftovers before any test runs and
+# again after the last test, keeping runs hermetic without killing any test on
+# timeout.
 
 
-def _reset_host_state(host, mtl_path: str) -> None:
-    """Best-effort cleanup of MTL leftovers on a single host.
-
-    Raises when isolate.sh --sweep cannot run or fails, unless sudo itself
-    refuses: a CPU partition left behind would skew every later test.
-    """
+def _reset_host_state(host) -> None:
+    """Best-effort cleanup of MTL leftovers on a single host."""
     try:
         kill_stale_processes(host)
     except Exception as e:  # pragma: no cover — best-effort
         logger.debug("kill_stale_processes failed: %s", e)
     try:
         host.connection.execute_command(
-            "sudo rm -f /dev/hugepages/rtemap_* 2>/dev/null; true",
+            "rm -f /dev/hugepages/rtemap_* 2>/dev/null; true",
             shell=True,
             timeout=10,
             expected_return_codes=None,
@@ -1638,7 +1425,7 @@ def _reset_host_state(host, mtl_path: str) -> None:
     # Capture drop rules a killed session left (NetsniffRecorder._drop_after_tap).
     try:
         sweep_drops = [
-            f"sudo tc filter del dev {nic.name} ingress pref {DROP_AFTER_TAP_PREF} 2>/dev/null"
+            f"tc filter del dev {nic.name} ingress pref {DROP_AFTER_TAP_PREF} 2>/dev/null"
             for nic in host.network_interfaces
         ]
         host.connection.execute_command(
@@ -1649,27 +1436,10 @@ def _reset_host_state(host, mtl_path: str) -> None:
         )
     except Exception as e:  # pragma: no cover
         logger.debug("capture drop rule cleanup failed: %s", e)
-    res = host.connection.execute_command(
-        f"sudo -n {mtl_path}/{ISOLATE_SH} --sweep",
-        shell=True,
-        timeout=30,
-        stderr_to_stdout=True,
-        expected_return_codes=None,
-    )
-    output = (res.stdout or "").strip()
-    if res.return_code == 0:
-        if output:
-            logger.info("isolate.sh --sweep on %s:\n%s", host.name, output)
-    elif "isolate.sh: ERROR" not in output and output.startswith("sudo:"):
-        logger.warning("isolate.sh --sweep not run on %s: %s", host.name, output)
-    else:
-        raise RuntimeError(
-            f"isolate.sh --sweep failed on {host.name} (rc {res.return_code}): {output}"
-        )
 
 
 @pytest.fixture(scope="session", autouse=True)
-def _ensure_clean_hw_state(hosts, mtl_path):
+def _ensure_clean_hw_state(hosts):
     """Guarantee a clean hardware state at session start and end.
 
     Runs before any test: kills stray RxTxApp/gtest processes that may
@@ -1677,10 +1447,10 @@ def _ensure_clean_hw_state(hosts, mtl_path):
     wipes stale DPDK hugepage mappings. The next session's start hook will
     repeat the work, so we deliberately do **not** run it again at session
     teardown — that just adds wall-clock for no observable benefit. Errors
-    are logged but never propagated, except a failing isolate.sh sweep.
+    are logged but never propagated.
     """
     for host in hosts.values():
-        _reset_host_state(host, get_host_mtl_path(host, default=mtl_path))
+        _reset_host_state(host)
     yield
 
 

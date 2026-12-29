@@ -28,8 +28,8 @@ constexpr uint64_t kBusyWindowNs = 10 * NS_PER_MS;
 /* Ring full, packet 0 not due: no tasklet on the scheduler has work. */
 constexpr uint64_t kIdleWindowStartNs = 20 * NS_PER_MS;
 constexpr uint64_t kIdleWindowEndNs = 60 * NS_PER_MS;
-/* Ring prefill is ~127 bulks; a sleep after each would allow ~11 in the busy window. */
-constexpr uint64_t kBusyWindowMinIterations = 64;
+/* ~31 RL bulks of 16 fill the ring; a sleep after each would allow ~11 in the window. */
+constexpr uint64_t kBusyWindowMinIterations = 16;
 /* 40 ms idle window / 4000 us forced sleep = ~10 iterations; allow up to 20. */
 constexpr uint64_t kIdleWindowMaxIterations = 20;
 
@@ -152,7 +152,7 @@ MTL_MARK(NoCtxTest, st20_tx_tasklet_sleep_idle_peer, "mtl_init,st20_tx,st20p_rx"
          "Configures 4000 us tasklet sleep with busy and idle st20_tx peers, verifying "
          "no sleep during ring fill and forced sleep when idle.");
 MTL_KNOWN_BUG(NoCtxTest, st20_tx_tasklet_sleep_idle_peer,
-              "SDBQ-4497: the RX got 6 of the 8 frames once");
+              "SDBQ-4497: the RX loses packets in about 1 of 5 runs");
 TEST_F(NoCtxTest, st20_tx_tasklet_sleep_idle_peer) {
   ctx->para.flags |= MTL_FLAG_TASKLET_SLEEP | MTL_FLAG_RX_SEPARATE_VIDEO_LCORE;
   ctx->para.flags &= ~MTL_FLAG_CNI_TASKLET;

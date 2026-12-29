@@ -993,12 +993,13 @@ TEST(St30_rx, data_path_only_skips_multicast) {
   const enum mtl_log_level old_level = mtl_get_log_level(ctx->handle);
   ASSERT_EQ(mtl_set_log_level(ctx->handle, MTL_LOG_LEVEL_INFO), 0);
   St30LogCapture logs;
-  logs.group = "239.77.30.1";
+  const uint8_t* group = ctx->mcast_ip_addr[MTL_PORT_P];
+  char group_str[INET_ADDRSTRLEN];
+  logs.group = inet_ntop(AF_INET, group, group_str, sizeof(group_str));
   auto rx_ctx = mtl_test::make_context(ctx, 0, 3);
   struct st30_rx_ops ops;
   st30_rx_ops_init(rx_ctx.get(), &ops, {}, /*loopback=*/true, ST30_TEST_UDP_PORT + 88, 0,
                    "st30_data_path_only");
-  const uint8_t group[MTL_IP_ADDR_LEN] = {239, 77, 30, 1};
   memcpy(ops.ip_addr[MTL_SESSION_PORT_P], group, MTL_IP_ADDR_LEN);
   ops.flags |= ST30_RX_FLAG_DATA_PATH_ONLY;
 
@@ -1630,7 +1631,7 @@ static void st30_update_src_and_dst_test(enum st30_type type) {
                   /*expected_tx_idx=*/0);
 
   /* Phase 3: TX0 and RX return to initial unicast. */
-  __atomic_store_n(&raw_tx[0]->seq_id, rand(), __ATOMIC_RELAXED);
+  __atomic_store_n(&raw_tx[0]->seq_id, st_test_rand(), __ATOMIC_RELAXED);
   memset(&dst, 0, sizeof(dst));
   dst.udp_port[MTL_SESSION_PORT_P] = ST30_TEST_UDP_PORT;
   memcpy(dst.dip_addr[MTL_SESSION_PORT_P], ctx->para.sip_addr[MTL_PORT_R],

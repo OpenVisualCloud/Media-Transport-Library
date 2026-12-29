@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright(c) 2026 Intel Corporation
+
+# What MTL must carry in each performance case: [sessions, cores, loop time in ns].
+# A case that does not carry its sessions on its cores fails. The loop time is what the
+# busiest scheduler needed for one pass: the report shows it next to the measured one, and
+# it fails nothing. To change a goal: doc/development/performance_goals.md.
+host: Xeon 6767P, E830 2x100G, kernel 6.8.0-163, microcode 0x1000380
+test_time: 120
+cases:
+  TX SC @ 59fps / 1080p: [36, 1, 3560]
+  TX MC @ 59fps / 1080p: [36, 1, 3460]
+  RX SC @ 59fps / 1080p: [27, 1, 11770]
+  RX SC +DMA @ 59fps / 1080p: [36, 1, 12470]
+  RX MC @ 59fps / 1080p: [36, 2, 4320]
+  RX MC +DMA @ 59fps / 1080p: [36, 1, 12130]
+  REDUNDANT TX SC @ 59fps / 1080p: [29, 1, 11800]
+  REDUNDANT TX MC @ 59fps / 1080p: [36, 2, 2770]
+  REDUNDANT RX SC @ 59fps / 1080p: [22, 1, 11090]
+  REDUNDANT RX SC +DMA @ 59fps / 1080p: [33, 1, 20840]
+  REDUNDANT RX MC @ 59fps / 1080p: [36, 2, 6720]
+  REDUNDANT RX MC +DMA @ 59fps / 1080p: [36, 2, 6630]

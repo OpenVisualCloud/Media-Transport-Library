@@ -10,6 +10,10 @@
 
 #include <array>
 #include <atomic>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -29,6 +33,40 @@ void pin_worker(std::thread& t, unsigned int slot) {
   CPU_SET(1 + (slot % (nproc - 1)), &one);
   pthread_setaffinity_np(t.native_handle(), sizeof(one), &one);
 }
+
+constexpr int kNodeWithNoLcore = 1000;
+std::string g_errors;
+
+void KeepErrors(enum mtl_log_level level, const char* format, ...) {
+  char line[256];
+  va_list args;
+
+  if (level != MTL_LOG_LEVEL_ERR) return;
+  va_start(args, format);
+  (void)vsnprintf(line, sizeof(line), format, args);
+  va_end(args);
+  g_errors += line;
+}
+
+class MtSchLcoreNodeTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    unsetenv("MTL_LCORE_ARGUMENT");
+    ASSERT_EQ(ut_sch_init(), 0);
+    mt_ = ut_sch_create_lcore_main(1);
+    ASSERT_NE(mt_, nullptr);
+    g_errors.clear();
+    mtl_set_log_printer(KeepErrors);
+  }
+
+  void TearDown() override {
+    mtl_set_log_printer(nullptr);
+    unsetenv("MTL_LCORE_ARGUMENT");
+    ut_sch_destroy_lcore_main(mt_);
+  }
+
+  mtl_handle mt_ = nullptr;
+};
 
 }  // namespace
 
@@ -73,4 +111,20 @@ TEST(MtSchLcoreTest, ConcurrentGetPutHandsEachLcoreToOneThread) {
   EXPECT_EQ(ut_sch_lcore_shm_used(mt), 0);
   EXPECT_EQ(ut_sch_lcore_cnt(mt), 0);
   ut_sch_destroy_lcore_main(mt);
+}
+
+/* kernel:lo has no NUMA node and counts as node 0, where the list can have no CPU. */
+TEST_F(MtSchLcoreNodeTest, TheEnvironmentCorelistGivesAKernelPortAnLcoreOfAnotherNode) {
+  EXPECT_LT(ut_sch_get_lcore_of_port(mt_, "kernel:lo", kNodeWithNoLcore), 0);
+  setenv("MTL_LCORE_ARGUMENT", "1", 1);
+  EXPECT_EQ(ut_sch_get_lcore_of_port(mt_, "kernel:lo", kNodeWithNoLcore), 0);
+}
+
+TEST_F(MtSchLcoreNodeTest, ADpdkPortRefusesTheEnvironmentCorelistOfAnotherNode) {
+  setenv("MTL_LCORE_ARGUMENT", "1", 1);
+  EXPECT_LT(ut_sch_get_lcore_of_port(mt_, "0000:c9:01.0", kNodeWithNoLcore), 0);
+  EXPECT_NE(g_errors.find("MTL_LCORE_ARGUMENT has no free CPU on NUMA node 1000 of port "
+                          "0000:c9:01.0, CPU 1 is on node 0"),
+            std::string::npos)
+      << g_errors;
 }

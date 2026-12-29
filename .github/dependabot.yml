@@ -13,10 +13,6 @@ updates:
     groups:
       actions:
         patterns: ["*"]
-    # The workflows pin this action to a commit of main, so each push to main
-    # outdates the pin. Bump it by hand when the action changes.
-    ignore:
-      - dependency-name: OpenVisualCloud/Media-Transport-Library/.github/actions/checkout-clean
 
   - package-ecosystem: pip
     directory: /tests

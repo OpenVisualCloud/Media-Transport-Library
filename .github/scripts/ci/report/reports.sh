@@ -32,55 +32,22 @@ performance)
 		echo "::warning::No performance logs found; skipping report generation"
 		exit 0
 	fi
-	report_args=(--branch "${MTL_BRANCH:-}")
-	if [[ -n ${GITHUB_RUN_ID:-} ]]; then
-		report_args+=(--run-id "$GITHUB_RUN_ID"
-			--run-url "${GITHUB_SERVER_URL:?}/${GITHUB_REPOSITORY:?}/actions/runs/${GITHUB_RUN_ID}")
-		settings="test_time=${TEST_TIME:-120}"
-		for var in NUM_SESSIONS SCH_QUOTA SUT_APP_ARGS; do
-			[[ -z ${!var:-} ]] || settings+=" ${var,,}=${!var}"
-		done
-		report_args+=(--commit "${MTL_COMMIT:-}" --settings "$settings")
-		kinds=(main)
-		[[ ${MTL_BRANCH:-main} == main ]] || kinds+=(branch)
-		for kind in "${kinds[@]}"; do
-			branch=main
-			[[ $kind == main ]] || branch=$MTL_BRANCH
-			# upload-artifact refuses these in a name, and CR and LF, which no git ref holds.
-			name=perf-history-${RUNNER_NAME:?}-${branch//[\"\/:<>|*?\\]/-}
-			# The digest keeps apart two branches that the line above makes alike, as a/b and a-b.
-			[[ $kind == main ]] || name+=-$(printf %s "$branch" | sha256sum | cut -c1-8)
-			echo "${kind}_name=$name" >>"${GITHUB_OUTPUT:?}"
-			file=perf-history/perf_history_$kind.json
-			# shellcheck disable=SC2154 # set by mtl_acceptance_venv.sh
-			if ! "$venv_python" ../../.github/scripts/ci/report/fetch-perf-history.py "$name" "$file" "$kind"; then
-				# A failed lookup or download: compare with nothing, record nothing.
-				report_args+=(--history-unavailable "$kind")
-				continue
-			fi
-			[[ ! -f $file ]] || report_args+=("--history-$kind" "$file")
-			# Main's only from main itself, as Actions compares strings case-insensitively.
-			if [[ $kind == branch || (${PERF_HISTORY_RECORD_MAIN:-} == true && ${MTL_BRANCH:-} == main) ]]; then
-				report_args+=("--history-$kind-out" "perf_history_$kind.json")
-			fi
-		done
+	if [[ -n ${COMPARE_BUILDS:-} ]]; then
+		tar -czf perf-logs.tar.gz logs/performance
+		# shellcheck disable=SC2154 # set by mtl_acceptance_venv.sh
+		"$venv_python" common/compare_report.py logs/performance/latest -o performance_report.html \
+			--run-url "${GITHUB_SERVER_URL:?}/${GITHUB_REPOSITORY:?}/actions/runs/${GITHUB_RUN_ID:?}" \
+			>>"${GITHUB_STEP_SUMMARY:?GITHUB_STEP_SUMMARY is required}"
+		exit 0
 	fi
 	# shellcheck disable=SC2154 # set by mtl_acceptance_venv.sh
-	"$venv_python" common/generate_report.py logs/performance -o performance_report.html \
-		"${report_args[@]}" ||
+	"$venv_python" common/generate_report.py logs/performance/latest -o performance_report.html \
+		--json performance_results.json --branch "${MTL_BRANCH:-}" --commit "${MTL_COMMIT:-}" \
+		--run-id "${GITHUB_RUN_ID:?}" \
+		--run-url "${GITHUB_SERVER_URL:?}/${GITHUB_REPOSITORY:?}/actions/runs/${GITHUB_RUN_ID}" ||
 		echo "::warning::Performance report generation failed"
 	# upload-artifact rejects the colons in the timestamped log directory names.
 	tar -czf perf-logs.tar.gz logs/performance || echo "::warning::Packing the performance logs failed"
-	;;
-perf-compare)
-	cd tests/acceptance
-	[[ ! -d logs/performance ]] || tar -czf perf-logs.tar.gz logs/performance || echo "::warning::Packing the performance logs failed"
-	report=logs/performance/latest/perf_compare.html
-	# pytest passes a skipped case, so without the report nothing was compared.
-	[[ -f $report ]] || { echo "::error::No perf-compare report found" >&2 && exit 1; }
-	cp "$report" perf_compare.html
-	# A summary renders HTML but no style; the case writes it with the report.
-	cat "${report%.html}_summary.html" >>"${GITHUB_STEP_SUMMARY:?GITHUB_STEP_SUMMARY is required}"
 	;;
 flatten-pytest) flatten_reports "${REPORT_DIR:-python-reports}" 'nightly-test-report-*' report.html html ;;
 list-system-info) ls -lah system-info-reports || echo "No system info reports found (this is optional)" ;;
@@ -130,6 +97,9 @@ smoke-summary)
 			"**Total Tests:** \(.total)\n",
 			if .failed > 0 or .error > 0 then "**Some tests failed.** Please check the detailed report." else "**All tests passed.**" end,
 			""' report.json
+		# test_quick_perf records loop_ns.
+		jq -r '.tests[]? | .nodeid as $test | .user_properties[]?.loop_ns // empty |
+			"`\($test)`: scheduler loop \(.) ns\n"' report.json
 		if [[ -n ${ARTIFACT_ID:-} ]]; then
 			echo "[Download Full HTML Report](https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts/$ARTIFACT_ID)"
 		fi

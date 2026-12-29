@@ -343,9 +343,9 @@ int tx_video_build_ooo_mapping(tests_context* s) {
     ooo_mapping[i] = i;
   }
 
-  int ooo_pkts = rand() % 4;
+  int ooo_pkts = st_test_rand() % 4;
   if (ooo_pkts <= 0) ooo_pkts = 4;
-  int ooo_start = rand() % 10;
+  int ooo_start = st_test_rand() % 10;
   if (ooo_start <= 0) ooo_start = 10;
   int ooo_end = ooo_start + ooo_pkts;
   int ooo_step = total_pkts / 40;

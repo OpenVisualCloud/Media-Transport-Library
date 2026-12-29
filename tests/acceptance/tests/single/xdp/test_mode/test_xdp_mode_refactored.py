@@ -6,6 +6,7 @@ Mirrors ``test_xdp_mode.py`` using the multi-session ``sessions=[...]`` API.
 """
 
 import pytest
+from common.nicctl import InterfaceSetup
 from mtl_engine.media_files import (
     anc_files,
     audio_files,
@@ -16,7 +17,6 @@ from mtl_engine.media_files import (
 
 @pytest.mark.nightly
 @pytest.mark.refactored
-@pytest.mark.tx_side
 @pytest.mark.parametrize("test_mode", ["multicast", "unicast"])
 @pytest.mark.parametrize("video_format", ["i1080p59"])
 @pytest.mark.parametrize("replicas", [1, 4])
@@ -28,10 +28,13 @@ def test_xdp_mode_refactored(
     test_mode,
     video_format,
     replicas,
-    pcap_capture,
     application,
+    setup_interfaces: InterfaceSetup,
 ):
     """Refactored test for xdp mode.
+
+    No EBU LIST compliance: the XDP program takes the packets before a capture of the
+    receive port sees them.
 
     :param hosts: Mapping of host objects from the topology configuration.
     :param mtl_path: Path to the MTL build directory on the remote host.
@@ -41,18 +44,20 @@ def test_xdp_mode_refactored(
     :param video_format: Test fixture / parametrized value.
     :param replicas: Number of session replicas to spawn.
     :param application: Media application driver fixture (currently ``RxTxApp``).
-    :param pcap_capture: Pcap capture fixture for EBU ST 2110-21 compliance check.
+    :param setup_interfaces: Finds the kernel interfaces of the test ports.
     """
     video_file = yuv_files[video_format]
     audio_file = audio_files["PCM24"]
     ancillary_file = anc_files["text_p50"]
     host = list(hosts.values())[0]
-    interfaces_list = ["native_af_xdp:eth2", "native_af_xdp:eth3"]
+    ports, addresses = setup_interfaces.get_native_af_xdp_interfaces()
     # native_af_xdp + multi-session init is slower than VF.
     test_time = max(test_time, 90)
 
     application.create_command(
-        nic_port_list=interfaces_list,
+        nic_port_list=ports,
+        source_ip=addresses[0] if test_mode == "unicast" else None,
+        destination_ip=addresses[1] if test_mode == "unicast" else None,
         test_mode=test_mode,
         replicas=replicas,
         test_time=test_time,
@@ -88,12 +93,8 @@ def test_xdp_mode_refactored(
         ],
     )
 
-    if test_mode != "multicast":
-        pcap_capture.skip("unicast xdp mode does not exercise compliance")
-
     application.execute_test(
         build=mtl_path,
         test_time=test_time,
         host=host,
-        compliance=pcap_capture,
     )

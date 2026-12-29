@@ -237,6 +237,39 @@ class AnalyzeRegressionsTest(unittest.TestCase):
         self.assertEqual(rep["lost_coverage"][0]["current_result"], "MISSING")
         self.assertEqual(rep["coverage"]["only_in_baseline"], 2)
 
+    def test_the_vf_and_the_pf_leg_of_a_card_are_one_nic(self):
+        import importlib.util
+        import tempfile
+        from pathlib import Path
+
+        from report_generators.test_html_generator import write_gtest_json
+
+        mod_path = Path(__file__).resolve().parents[1] / "combine_all_reports.py"
+        spec = importlib.util.spec_from_file_location("combine_all_reports", mod_path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        # e830_pf: the name of the PF leg in the older runs, which are the baseline.
+        for pf_leg in ("e830-pf", "e830_pf"):
+            with self.subTest(pf_leg=pf_leg), tempfile.TemporaryDirectory() as td:
+                for leg, host, case in (
+                    ("e830-vf", "host-a", "NoCtxTest.vf_case"),
+                    (pf_leg, "host-b", "NoCtxTest.pf_case"),
+                ):
+                    art = Path(td) / f"nightly-gtest-report-{leg}"
+                    rows = [(case, "passed", "", {})]
+                    write_gtest_json(art / "gtest.1.setup.json", rows)
+                    (art / "gtest.log").write_text(f"Runner: Linux {host} 6.8\n")
+                suites, errs = mod.collect_gtest_reports(td, ["e830-vf", pf_leg])
+                self.assertEqual(errs, [])
+                self.assertEqual(
+                    [
+                        (s["nic"], s["passed"], set(s["runner"].split(", ")))
+                        for s in suites
+                    ],
+                    [("E830", 2, {"host-a", "host-b"})],
+                )
+
     def test_combine_all_reports_fails_closed_on_missing_or_empty_shard(self):
         import importlib.util
         import tempfile

@@ -91,7 +91,7 @@ mtl_nicctl list all
 `mtl_nicctl` is in `/usr/local/bin` after the [Build Guide](build.md). In the source tree, it is `./script/mtl_nicctl.sh`.
 On RHEL, Rocky Linux and CentOS Stream, `sudo` does not search `/usr/local/bin` (its `secure_path`): give the full path, `sudo /usr/local/bin/mtl_nicctl`, or add `/usr/local/bin` to `secure_path` as [Advanced Build Guide 3.6](build_advanced.md#36-secure_path-for-the-root-user) shows.
 
-`create_vf` makes 6 VFs; give a count as a last argument for another number. It gives each VF a 512-entry RSS LUT: with the default 64-entry LUT, a VF gets at most 16 queue pairs, and its 16th video session fails with `fail to find free tx queue`. For VFs made another way, run `sudo mtl_nicctl vf_rss_lut <PF BDF>`.
+`create_vf` makes 6 VFs; give a count as a last argument for another number. It gives each VF a 512-entry RSS LUT: with the default 64-entry LUT, a VF gets at most 16 queue pairs, and its 16th video session fails with `fail to find free tx queue`. Create VFs made another way again with this script.
 
 For the E610, use the DPDK of the [Build Guide](build.md): its patches make the PHY and the PTP of the E610 work, see the [PTP Guide](../features/ptp.md).
 If DPDK has no PMD for your NIC, MTL can send and receive through the kernel instead. This backend is experimental, and its pacing is less accurate. See the [Kernel Socket Guide](../experimental/kernel_socket.md).

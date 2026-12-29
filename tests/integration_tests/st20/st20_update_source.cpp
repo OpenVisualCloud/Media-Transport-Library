@@ -248,10 +248,10 @@ void st20_rx_update_src_test(enum st20_type type, int tx_sessions) {
                     "mcast 1");
   if (tx_sessions > 2) {
     switch_and_verify(2, ctx->mcast_ip_addr[MTL_PORT_R], ctx->mcast_ip_addr[MTL_PORT_R],
-                      rand(), "mcast 2");
+                      st_test_rand(), "mcast 2");
   }
   switch_and_verify(0, ctx->para.sip_addr[MTL_PORT_R], ctx->para.sip_addr[MTL_PORT_P],
-                    rand(), "unicast 0");
+                    st_test_rand(), "unicast 0");
 
   guard.release_sessions();
 }

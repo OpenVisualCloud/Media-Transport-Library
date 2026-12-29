@@ -996,6 +996,7 @@ MTL_MARK(NoCtxTest, init_mode_iova_pa_dma_reject_and_st20p,
          "Runs IOVA PA with AUTO pacing and L3/L4 RSS, verifying DMA API rejection, "
          "valid hugepage IOVA, ST20p SHA256, multi-stream, and RTCP.");
 TEST_F(NoCtxTest, init_mode_iova_pa_dma_reject_and_st20p) {
+  MTL_TEST_REQUIRE_ROOT("IOVA PA reads physical addresses");
   MTL_TEST_REQUIRE_PORTS(ctx, 2);
   MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_P);
 
@@ -1396,6 +1397,7 @@ MTL_MARK(NoCtxTest, init_mode_pacing_tsc_iova_pa_st20p_timeout,
          "Runs TSC pacing with IOVA PA and L3/L4 RSS under periodic converter timeouts, "
          "verifying 24+ ST20p SHA256 frames and TSC log state.");
 TEST_F(NoCtxTest, init_mode_pacing_tsc_iova_pa_st20p_timeout) {
+  MTL_TEST_REQUIRE_ROOT("IOVA PA reads physical addresses");
   MTL_TEST_REQUIRE_PORTS(ctx, 2);
   MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_P);
 

@@ -35,7 +35,7 @@ The NIC driver, upon receiving packets from the network, fills the populated des
 
 With AF_XDP, MTL can send and receive packets directly with the network driver, bypassing the kernel stack. This makes deployment more efficient and convenient for cloud and edge environments compared to the DPDK backend.
 
-MTL also uses an XDP program to filter data path packets. This XDP program is built with our MTL Manager and is loaded along with the libxdp built-in xsk XDP program that is for AF_XDP. Thanks to libxdp's xdp-dispatcher, we can run multiple XDP programs on the same network interface. For the XDP code, please see [mtl.xdp.c](../../manager/mtl.xdp.c).
+MTL also uses an XDP program to filter data path packets. This XDP program is built with our MTL Manager, which loads it and gives its socket map to MTL. As root, the manager uses libxdp's xdp-dispatcher, so other XDP programs can run on the same network interface. It also runs [without root](../../manager/README.md#run-af_xdp-without-root). For the XDP code, please see [mtl.xdp.c](../../manager/mtl.xdp.c).
 
 ## Building Guide
 

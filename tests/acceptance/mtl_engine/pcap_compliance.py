@@ -21,7 +21,11 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Optional, Protocol
 
 import requests
-from compliance.compliance_client import PcapComplianceClient, no_verdict_reason
+from compliance.compliance_client import (
+    PcapComplianceClient,
+    execute_with_password,
+    no_verdict_reason,
+)
 from mfd_connect.exceptions import ConnectionCalledProcessError
 
 from .csv_report import update_compliance_result
@@ -45,6 +49,10 @@ CAPTURE_SETTLE_TIME = 12
 # Re-analysing the capture already on the analyser recovers it -- observed to fix
 # every dropped ingest seen so far -- so retry that before failing the test.
 _ANALYSIS_ATTEMPTS = 3
+
+
+class TimingNonCompliance(AssertionError):
+    """EBU LIST judged a stream wide where the test requires narrow."""
 
 
 def _video_streams(report: dict) -> list[dict]:
@@ -431,13 +439,13 @@ class ComplianceSession:
                 "or pcap_capture.skip(...)."
             )
 
-    def _fail(self, msg: str, fail_on_error: bool) -> None:
+    def _fail(self, msg: str, fail_on_error: bool, error=AssertionError) -> None:
         update_compliance_result(self.node_id, "Fail")
         if fail_on_error:
             log_fail(msg)
         else:
             logger.info("Compliance soft-fail (fail_on_error=False): %s", msg)
-        raise AssertionError(msg)
+        raise error(msg)
 
     def _verdict(
         self, intent: CaptureIntent, *, allow_wide: bool, fail_on_error: bool
@@ -489,21 +497,16 @@ class ComplianceSession:
         capturer = self._recorder
         ebu_ip = self.ebu_server.get("ebu_ip", None)
         ebu_login = self.ebu_server.get("user", None)
-        ebu_passwd = self.ebu_server.get("password", None)
         ebu_proxy = self.ebu_server.get("proxy", None)
         proxy_cmd = f" --proxy {ebu_proxy}" if ebu_proxy else ""
         try:
-            # The password goes over stdin, not in the argument list: mfd_connect
-            # logs every command it runs at CMD level, and these logs are the
-            # pytest artifact of a public CI run.
-            compliance_upl = capturer.host.connection.execute_command(
+            compliance_upl = execute_with_password(
+                capturer.host.connection,
                 "python3 ./tests/acceptance/compliance/upload_pcap.py"
                 f" --ip {ebu_ip}"
                 f" --user {ebu_login}"
-                " --password-stdin"
                 f" --pcap '{capturer.pcap_file}'{proxy_cmd}",
                 cwd=f"{str(self.mtl_path)}",
-                input_data=f"{ebu_passwd}\n",
             )
             if compliance_upl.return_code != 0:
                 self._fail(
@@ -522,7 +525,6 @@ class ComplianceSession:
             uploader = PcapComplianceClient(
                 ebu_ip=ebu_ip,
                 user=ebu_login,
-                password=ebu_passwd,
                 pcap_id=uuid,
                 proxies={"http": ebu_proxy, "https": ebu_proxy},
             )
@@ -569,13 +571,8 @@ class ComplianceSession:
             return report
         finally:
             try:
-                # netsniff-ng captures under sudo, so the pcap belongs to root.
-                # The default pcap_dir is /tmp, which is sticky, and there the
-                # unprivileged test account cannot unlink a root-owned file --
-                # every run would leave its capture behind and eventually fill
-                # the filesystem with multi-gigabyte pcaps.
                 capturer.host.connection.execute_command(
-                    f"sudo rm -f '{capturer.pcap_file}'"
+                    f"rm -f '{capturer.pcap_file}'"
                 )
                 logger.debug(f"Removed pcap file: {capturer.pcap_file}")
             except ConnectionCalledProcessError as e:
@@ -608,6 +605,7 @@ class ComplianceSession:
             )
         wide_streams = _wide_video_streams(report)
         if wide_streams and not allow_wide:
+            logger.info(f"Compliance report: {report}")
             msg = (
                 f"PCAP compliance check failed: {len(wide_streams)} video "
                 "stream(s) are only ST 2110-21 'wide' compliant (not "
@@ -618,7 +616,7 @@ class ComplianceSession:
                 "this test but wide compliance is still expected/acceptable, "
                 "mark it with @pytest.mark.allow_wide_compliance."
             )
-            self._fail(msg, fail_on_error)
+            self._fail(msg, fail_on_error, TimingNonCompliance)
 
         packing_mismatch = _packing_mismatch_streams(report, intent.packing)
         if packing_mismatch:

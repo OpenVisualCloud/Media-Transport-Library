@@ -617,8 +617,8 @@ yuv_files_422rfc10 = dict(
         "width": 7680,
         "height": 4320,
     },
-    # 24-frame prefix of Penguin_8K, for the capacity sweep. See PERF_SOURCE_FRAMES
-    # in tests/dual/performance/test_vf_perf_dualhost.py for why the sweep needs it.
+    # 24-frame prefix of Penguin_8K, for the performance cases. See PERF_SOURCE_FRAMES
+    # in tests/dual/performance/test_vf_perf_dualhost.py for why they need it.
     Penguin_8K_24frames={
         "filename": "HDR_BBC_v4_008_Penguin1_7680x4320_10bit_25Hz_P422_To_yuv422rfc4175be10_24frames.yuv",
         "file_format": "YUV422RFC4175PG2BE10",

@@ -4,6 +4,7 @@
 import pytest
 from common.nicctl import InterfaceSetup
 from mtl_engine import ip_pools
+from mtl_engine.config.universal_params import UNIVERSAL_PARAMS
 from mtl_engine.media_files import yuv_files_422p10le
 from mtl_engine.pcap_compliance import unparsable_reason
 
@@ -80,6 +81,10 @@ def test_st20p_fps(
         "output_file": rx_output,
         "test_time": test_time,
     }
+    if fps in ["p100", "p119", "p120"]:
+        # FFmpeg and GStreamer stop to receive at this size, and a switch with IGMP
+        # snooping then stops the stream: 8 GiB ended before the capture started.
+        config_params["rx_max_file_size"] = 2 * UNIVERSAL_PARAMS["rx_max_file_size"]
 
     app = app_factory(application)
     app.create_command(**config_params)

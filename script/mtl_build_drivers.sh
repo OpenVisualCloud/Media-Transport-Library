@@ -66,7 +66,7 @@ check_ice_version() {
 # unsigned module ("Key was rejected by service"). The EFI variable needs no
 # root and no package: 4 bytes of attributes, then the state.
 secure_boot_on() {
-	local var=${SYS_ROOT:-/sys}/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c
+	local var=/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c
 	[ -r "${var}" ] && [ "$(od -An -t u1 -j 4 -N 1 "${var}" | tr -d ' ')" = 1 ]
 }
 
@@ -75,7 +75,7 @@ secure_boot_on() {
 # netplan address does not come back after it.
 ice_netdevs_in_use() {
 	local net driver
-	for net in "${SYS_ROOT:-/sys}"/class/net/*; do
+	for net in /sys/class/net/*; do
 		driver=$(readlink -f "${net}/device/driver" 2>/dev/null) || continue
 		[ "${driver##*/}" = ice ] || continue
 		if netdev_in_use "${net##*/}"; then
