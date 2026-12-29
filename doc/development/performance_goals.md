@@ -9,11 +9,40 @@ A second failure makes the case and the job red. Some runs say nothing about MTL
 were lost between the hosts, the sender did not keep its rate, or a host had no free
 hugepages. Such a run is repeated, with at most three runs in all.
 
-After a case carried its goal, it tries one session more, and then one more, at most two
-steps. It stops at the first step that does not pass, and at 36 sessions of 1080p59, which
-fill the link. These runs never make a case red. The report then says, for example, "carried
-28 too": one pass is a hint, so check it with five runs before you
-[change the goal](#change-a-goal). A run with other settings than the goals takes no step.
+## The most sessions
+
+After a case carried its goal, it measures how much more MTL carries. This part never makes a
+case red.
+
+1. The sender and the receiver start one time, with the sessions of the goal. The other
+   sessions are in their configuration as `standby_replicas`, and do not run.
+2. The test sends `SIGUSR1` to both apps. Each signal starts one more session, and the
+   sessions before it keep running. The test adds 4 at a time.
+3. It lets two statistics dumps pass, and judges the next three (30 s). When they do not pass,
+   it judges three more.
+4. When a load does not pass, `SIGUSR2` stops the newest session, one at a time, until the
+   load passes.
+
+A port takes sessions up to its line rate: 36 of 1080p59 on 100 Gb/s. The next session goes to
+the second port. The ports of one card share its limit, 100 Gb/s for an E810 and 200 Gb/s for
+an E830 or E835. The test reads the speed of each link, and stops when all ports are full. A
+redundant session needs both ports, so a redundant case ends at 36.
+
+A single-core case stays on its core. In a multi-core case each core takes as many sessions as
+at the goal, and the sessions above the goal get more cores.
+
+"Most sessions" in the report has the sessions, the rate of each port, and the limit:
+
+| Limit | Meaning |
+| --- | --- |
+| MTL | MTL did not keep the rate of one session more |
+| line rate | The ports are full. MTL can carry more |
+| sender, network, host | They stopped it, so MTL can carry more |
+| time | The search took 30 minutes |
+| another text | A session did not start, and why |
+
+It is one measurement. To [change the goal](#change-a-goal), run the load five times.
+A run with other settings than the goals does not measure it.
 
 ## Read the report
 
@@ -31,7 +60,8 @@ to the value of the goal. It goes up when a session needs more CPU time, also wh
 still carries its goal. It fails nothing.
 
 `performance_results.json` in the same artifact has the same results for other programs.
-There, `above_goal` of a case lists the steps above the goal, in the form of `runs`.
+There, `achieved` of a case has the most sessions, and `above_goal` lists each load that the
+test tried in flight, in the form of `runs`. The logs of both apps are in `ramp/` of the logs.
 
 ## When a case is red
 
