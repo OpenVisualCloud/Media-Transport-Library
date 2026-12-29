@@ -30,6 +30,44 @@ gboolean gst_mtl_common_parse_input_finfo(const GstVideoFormatInfo* finfo,
   return TRUE;
 }
 
+gint gst_mtl_common_line_size(const GstVideoInfo* info, guint plane) {
+  if (GST_VIDEO_INFO_FORMAT(info) == GST_VIDEO_FORMAT_v210)
+    return (gint)((GST_MTL_V210_LINE_SAMPLES(GST_VIDEO_INFO_WIDTH(info)) + 2) / 3 * 4);
+
+  return GST_VIDEO_INFO_COMP_WIDTH(info, plane) * 2; /* I422_10LE */
+}
+
+static void copy_v210_sample(guint32* dst, gsize dst_pos, const guint32* src,
+                             gsize src_pos) {
+  guint shift = dst_pos % 3 * 10;
+  guint32 sample = (src[src_pos / 3] >> (src_pos % 3 * 10)) & 0x3ff;
+
+  dst[dst_pos / 3] = (dst[dst_pos / 3] & ~(0x3ffu << shift)) | (sample << shift);
+}
+
+/* Copy 10-bit samples between any two sample positions of v210 data. */
+void gst_mtl_common_copy_v210_samples(guint32* dst, gsize dst_pos, const guint32* src,
+                                      gsize src_pos, gsize count) {
+  for (; count && dst_pos % 3; count--) copy_v210_sample(dst, dst_pos++, src, src_pos++);
+
+  guint32* dst_word = dst + dst_pos / 3;
+  const guint32* src_word = src + src_pos / 3;
+  gsize words = count / 3;
+  guint shift = src_pos % 3 * 10;
+
+  if (shift) {
+    for (gsize i = 0; i < words; i++)
+      dst_word[i] =
+          ((src_word[i] & 0x3fffffff) >> shift | src_word[i + 1] << (30 - shift)) &
+          0x3fffffff;
+  } else {
+    memcpy(dst_word, src_word, words * sizeof(*dst_word));
+  }
+
+  for (gsize i = words * 3; i < count; i++)
+    copy_v210_sample(dst, dst_pos + i, src, src_pos + i);
+}
+
 /* includes all formats supported by the library for future support */
 gboolean gst_mtl_common_parse_pixel_format(const char* format, enum st_frame_fmt* fmt) {
   if (!fmt || !format) {
