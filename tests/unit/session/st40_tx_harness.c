@@ -300,6 +300,10 @@ void ut_txa_remove_r_leg(ut_txa_ctx* ctx) {
   s->mbuf_mempool_hdr[MTL_SESSION_PORT_R] = NULL;
 }
 
+int ut_txa_err_rtp_inflight_r(void) {
+  return -STI_RTP_INFLIGHT_R_ENQUEUE_FAIL;
+}
+
 int ut_txa_put_app_rtp(ut_txa_ctx* ctx, const uint8_t* rtp, uint16_t len) {
   struct rte_mbuf* m = rte_pktmbuf_alloc(ut_pool());
 
@@ -459,6 +463,10 @@ uint64_t ut_txa_stat_error_user_timestamp(const ut_txa_ctx* ctx) {
 
 uint64_t ut_txa_stat_epoch_mismatch(const ut_txa_ctx* ctx) {
   return ctx->session.port_user_stats.common.stat_epoch_mismatch;
+}
+
+void ut_txa_log_stat(ut_txa_ctx* ctx) {
+  tx_ancillary_session_stat(&ctx->session);
 }
 
 uint64_t ut_txa_stat_exceed_frame_time(const ut_txa_ctx* ctx) {

@@ -120,6 +120,8 @@ int ut40_ring_dequeue_rtp(ut_test_ctx* ctx, uint8_t* out, uint16_t cap);
 /* The mbufs st40_rx_put_mbuf() does not give back on a handle st40_rx_free() has begun
  * to destroy. */
 unsigned int ut40_put_mbuf_dying_leak(void);
+/* Attaches the session to a port that has no RX queue left; returns the attach's. */
+int ut40_attach_no_queue(ut_test_ctx* ctx);
 
 /* rx_ancillary_ops_check() on single-port ops of `type` with every callback set. */
 int ut40_ops_check(enum st40_type type, uint32_t flags);

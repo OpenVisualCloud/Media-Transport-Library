@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "session/st40_tx_harness.h"
+#include "session/stderr_capture.h"
 
 namespace {
 
@@ -125,6 +126,29 @@ TEST_F(St40TxTaskletTest, ANewDestinationKeepsTheRandomSourcePort) {
 
   ASSERT_EQ(ut_txa_update_dst_no_port(ctx_), 0);
   EXPECT_EQ(ut_txa_src_port(ctx_), created);
+}
+
+TEST_F(St40TxTaskletTest, ARefusedRedundantRtpPktShowsItsOwnCode) {
+  ASSERT_EQ(ut_txa_prepare_rtp_tasklet(ctx_), 0);
+  ASSERT_EQ(ut_txa_add_rtp_r_leg(ctx_, 4), 0);
+  ASSERT_NO_FATAL_FAILURE(SendRtp());
+  ASSERT_NO_FATAL_FAILURE(SendRtp()); /* the R ring is full: inflight */
+  ut_txa_step_frame_tasklet(ctx_);
+
+  EXPECT_EQ(ut_txa_stat_build_ret_code(ctx_), ut_txa_err_rtp_inflight_r());
+  ut_txa_remove_r_leg(ctx_);
+}
+
+TEST_F(St40TxTaskletTest, ABuildTimeoutIsLoggedAsAnAncillaryOne) {
+  ASSERT_NO_FATAL_FAILURE(StartFrames(1));
+  SetTime(kFirstEpoch * kFrameNs);
+  ut_txa_step_frame_tasklet(ctx_);
+  SetTime((kFirstEpoch + 1) * kFrameNs + 1);
+  ut_txa_step_frame_tasklet(ctx_);
+  ASSERT_EQ(ut_txa_stat_exceed_frame_time(ctx_), 1u);
+
+  std::string log = ut_session::capture_stderr([this] { ut_txa_log_stat(ctx_); });
+  EXPECT_NE(log.find("TX_ANC_SESSION(0): build timeout frames 1"), std::string::npos);
 }
 
 /* the R pool holds one mbuf, so the second pkt goes out on no port */
