@@ -465,6 +465,10 @@ int st_app_rx_st20p_sessions_init(struct st_app_context* ctx) {
     s->idx = i;
     s->st = ctx->st;
     s->framebuff_cnt = fb_cnt;
+    if (ctx->json_ctx && ctx->json_ctx->rx_st20p_sessions[i].standby) {
+      s->standby = true;
+      continue;
+    }
 
     ret = app_rx_st20p_init(
         ctx, ctx->json_ctx ? &ctx->json_ctx->rx_st20p_sessions[i] : NULL, s);
@@ -483,6 +487,7 @@ int st_app_rx_st20p_sessions_uinit(struct st_app_context* ctx) {
   if (!ctx->rx_st20p_sessions) return 0;
   for (i = 0; i < ctx->rx_st20p_session_cnt; i++) {
     s = &ctx->rx_st20p_sessions[i];
+    if (s->standby) continue;
     app_rx_st20p_uinit(s);
   }
   st_app_free(ctx->rx_st20p_sessions);
@@ -497,6 +502,7 @@ int st_app_rx_st20p_sessions_stat(struct st_app_context* ctx) {
 
   for (i = 0; i < ctx->rx_st20p_session_cnt; i++) {
     s = &ctx->rx_st20p_sessions[i];
+    if (s->standby) continue;
     app_rx_st20p_stat(s);
   }
 
@@ -511,6 +517,7 @@ int st_app_rx_st20p_sessions_result(struct st_app_context* ctx) {
 
   for (i = 0; i < ctx->rx_st20p_session_cnt; i++) {
     s = &ctx->rx_st20p_sessions[i];
+    if (s->standby) continue;
     ret += app_rx_st20p_result(s);
   }
 
@@ -525,6 +532,7 @@ int st_app_rx_st20p_sessions_pcap(struct st_app_context* ctx) {
 
   for (i = 0; i < ctx->rx_st20p_session_cnt; i++) {
     s = &ctx->rx_st20p_sessions[i];
+    if (s->standby) continue;
     app_rx_st20p_pcap(s);
   }
 
@@ -538,6 +546,7 @@ int st_app_rx_st20p_io_stat(struct st_app_context* ctx) {
 
   for (i = 0; i < ctx->rx_st20p_session_cnt; i++) {
     s = &ctx->rx_st20p_sessions[i];
+    if (s->standby) continue;
     ret += app_rx_st20p_io_stat(s);
   }
 
@@ -550,7 +559,41 @@ bool st_app_rx_st20p_sessions_all_timeout(struct st_app_context* ctx) {
 
   for (int i = 0; i < ctx->rx_st20p_session_cnt; i++) {
     s = &ctx->rx_st20p_sessions[i];
+    if (s->standby) continue;
     if (!s->rx_timeout_after_start) return false;
   }
   return true;
+}
+
+int st_app_rx_st20p_session_start(struct st_app_context* ctx) {
+  struct st_app_rx_st20p_session* s = NULL;
+  int i, ret;
+
+  for (i = 0; i < ctx->rx_st20p_session_cnt; i++) {
+    s = &ctx->rx_st20p_sessions[i];
+    if (s->standby) break;
+  }
+  if (i >= ctx->rx_st20p_session_cnt) return -ENOENT;
+
+  int fb_cnt = s->framebuff_cnt;
+  memset(s, 0, sizeof(*s)); /* a stopped session leaves its counters */
+  s->standby = true;        /* for the stat thread, until the session is complete */
+  s->idx = i;
+  s->st = ctx->st;
+  s->framebuff_cnt = fb_cnt;
+  ret = app_rx_st20p_init(ctx, &ctx->json_ctx->rx_st20p_sessions[i], s);
+  if (ret < 0) return ret;
+  s->standby = false;
+  return i;
+}
+
+int st_app_rx_st20p_session_stop(struct st_app_context* ctx) {
+  for (int i = ctx->rx_st20p_session_cnt - 1; i >= 0; i--) {
+    struct st_app_rx_st20p_session* s = &ctx->rx_st20p_sessions[i];
+    if (s->standby || !ctx->json_ctx->rx_st20p_sessions[i].standby) continue;
+    s->standby = true;
+    app_rx_st20p_uinit(s);
+    return i;
+  }
+  return -ENOENT;
 }
