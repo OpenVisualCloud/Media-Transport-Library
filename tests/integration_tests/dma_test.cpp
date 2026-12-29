@@ -704,8 +704,9 @@ TEST(Dma, hp_virt2iova_and_page_size) {
   EXPECT_NE(iova2, MTL_BAD_IOVA);
   EXPECT_NE(iova2, iova);
 
-  /* Only NULL is safe as an invalid pointer to rte_malloc_virt2iova. */
+  EXPECT_EQ(mtl_hp_virt2iova(st, hp_zero.bytes() + 64), iova + 64);
   EXPECT_EQ(mtl_hp_virt2iova(st, nullptr), MTL_BAD_IOVA);
+  EXPECT_EQ(mtl_hp_virt2iova(st, &iova), MTL_BAD_IOVA);
 
   /* Out-of-range port must be rejected by hugepage allocators. */
   const auto bad_port = static_cast<enum mtl_port>(MTL_PORT_MAX);

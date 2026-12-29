@@ -852,7 +852,11 @@ void mtl_hp_free(mtl_handle mt, void* ptr) {
 
 mtl_iova_t mtl_hp_virt2iova(mtl_handle mt, const void* vaddr) {
   MTL_MAY_UNUSED(mt);
-  return rte_malloc_virt2iova(vaddr);
+  const struct rte_memseg* ms = rte_mem_virt2memseg(vaddr, NULL);
+
+  /* the memseg of a reserved page with no memory behind it is zeroed */
+  if (!ms || !ms->addr || ms->iova == RTE_BAD_IOVA) return MTL_BAD_IOVA;
+  return ms->iova + RTE_PTR_DIFF(vaddr, ms->addr);
 }
 
 size_t mtl_page_size(mtl_handle mt) {
