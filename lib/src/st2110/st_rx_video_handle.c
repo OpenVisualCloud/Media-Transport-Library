@@ -434,8 +434,7 @@ static void rv_st20_frame_deliver(struct st_rx_video_session_impl* s,
   if (meta->frame_recv_size >= s->st20_frame_size) {
     meta->status = rv_st20_frame_status(s, slot);
     rte_atomic32_inc(&s->stat_frames_received);
-    /* both ports whatever num_port is, so a one-port session counts R partial */
-    rv_frame_ready(s, slot, MTL_SESSION_PORT_MAX);
+    rv_frame_ready(s, slot, s->ops.num_port);
     int ret = rv_st20_notify_frame_ready(s, frame->addr, meta);
     if (ret < 0) {
       err("%s(%d), notify_frame_ready fail %d\n", __func__, s->idx, ret);
@@ -747,6 +746,8 @@ static void rv_slot_reset(struct st_rx_video_session_impl* s,
   slot->pkts_received = 0;
   slot->pkts_recv_per_port[MTL_SESSION_PORT_P] = 0;
   slot->pkts_recv_per_port[MTL_SESSION_PORT_R] = 0;
+  slot->last_pkt_idx[MTL_SESSION_PORT_P] = -1;
+  slot->last_pkt_idx[MTL_SESSION_PORT_R] = -1;
 
   if (s->enable_timing_parser) {
     for (int s_port = 0; s_port < s->ops.num_port; s_port++) {
@@ -876,6 +877,8 @@ static struct st_rx_video_slot_impl* rv_rtp_slots_open(struct st_rx_video_sessio
 
   slot->tmstamp = tmstamp;
   slot->seq_id_got = false;
+  slot->last_pkt_idx[MTL_SESSION_PORT_P] = -1;
+  slot->last_pkt_idx[MTL_SESSION_PORT_R] = -1;
   s->slot_idx = slot_idx;
   memset(slot->frame_bitmap, 0x0, s->st20_frame_bitmap_size);
   dbg("%s: assign slot %d for tmstamp %u\n", __func__, slot_idx, tmstamp);

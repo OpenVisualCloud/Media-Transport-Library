@@ -170,3 +170,57 @@ TEST_F(St20RxReorderWideTest, OwnPortReorderCountedOnThatPortOnly) {
       << "R received pkt_idx 1 after pkt_idx 2 on its own wire";
   EXPECT_EQ(port_reordered(MTL_SESSION_PORT_P), 0u);
 }
+
+/* A one-port session has one slot, which each frame reuses: the index the last frame
+ * reached must not count against the pkts of the next. */
+class St20RxSlotReuseTest : public ::testing::Test {
+ protected:
+  static constexpr int kPkts = 4;
+
+  void SetUp() override {
+    ASSERT_EQ(ut20_init(), 0);
+    ctx_ = ut20_ctx_create_geom(1, kPkts);
+    ASSERT_NE(ctx_, nullptr);
+  }
+  void TearDown() override {
+    ut20_ctx_destroy(ctx_);
+  }
+  ut20_test_ctx* ctx_ = nullptr;
+};
+
+TEST_F(St20RxSlotReuseTest, InOrderFramesAreNotReordered) {
+  for (uint32_t f = 0; f < 2; f++)
+    for (int i = 0; i < kPkts; i++)
+      ut20_feed_frame_pkt(ctx_, i, 1000 + f, MTL_SESSION_PORT_P);
+
+  ASSERT_EQ(ut20_frames_received(ctx_), 2);
+  EXPECT_EQ(ut20_stat_port_reordered(ctx_, MTL_SESSION_PORT_P), 0u);
+}
+
+/* an rtp level session has two slots, so its third frame is the first to reuse one */
+class St20RxRtpSlotReuseTest : public ::testing::TestWithParam<enum mtl_session_port> {};
+
+TEST_P(St20RxRtpSlotReuseTest, AGapIsLost) {
+  constexpr int kPkts = 4;
+  ASSERT_EQ(ut20_init(), 0);
+  ut20_test_ctx* ctx = ut20_ctx_create_geom(2, kPkts);
+  ASSERT_NE(ctx, nullptr);
+  ut20_ctx_enable_rtp(ctx);
+  uint32_t seq = 0;
+  for (uint32_t f = 0; f < 2; f++)
+    for (int i = 0; i < kPkts; i++)
+      ut20_feed_rtp_pkt(ctx, i, seq++, 1000 + f, GetParam());
+  EXPECT_EQ(ut20_stat_port_lost(ctx, GetParam()), 0u);
+
+  for (int i : {0, 1, 3}) ut20_feed_rtp_pkt(ctx, i, seq + i, 1002, GetParam());
+
+  EXPECT_EQ(ut20_stat_port_lost(ctx, GetParam()), 1u);
+  EXPECT_EQ(ut20_stat_port_reordered(ctx, GetParam()), 0u);
+  ut20_ctx_destroy(ctx);
+}
+
+INSTANTIATE_TEST_SUITE_P(Ports, St20RxRtpSlotReuseTest,
+                         ::testing::Values(MTL_SESSION_PORT_P, MTL_SESSION_PORT_R),
+                         [](const ::testing::TestParamInfo<enum mtl_session_port>& info) {
+                           return info.param == MTL_SESSION_PORT_P ? "P" : "R";
+                         });
