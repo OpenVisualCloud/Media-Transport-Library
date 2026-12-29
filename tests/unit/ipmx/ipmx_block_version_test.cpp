@@ -65,9 +65,9 @@ class IpmxBlockVersionTest : public ::testing::Test {
 TEST_F(IpmxBlockVersionTest, DefaultIsZero) {
   ASSERT_EQ(ut_sr_attach(ctx_), 0);
   EXPECT_EQ(NextInfoBlock()[kVersion], 0);
-  struct ipmx_video_info info;
+  struct ipmx_tx_info info;
   ASSERT_EQ(ut_sr_get_info(ctx_, &info), 0);
-  EXPECT_EQ(info.version, 0);
+  EXPECT_EQ(info.stream.version, 0);
 }
 
 TEST_F(IpmxBlockVersionTest, SetAppliesToTheNextSrsWithNothingElseChanged) {
@@ -102,14 +102,14 @@ TEST_F(IpmxBlockVersionTest, FullRangeAndAppWrapToZero) {
 TEST_F(IpmxBlockVersionTest, GetterVersionMatchesTheWire) {
   ASSERT_EQ(ut_sr_attach(ctx_), 0);
   ASSERT_EQ(ut_sr_set_block_version(ctx_, 42), 0);
-  struct ipmx_video_info info;
+  struct ipmx_tx_info info;
   ASSERT_EQ(ut_sr_get_info(ctx_, &info), 0);
-  EXPECT_EQ(info.version, 42);
-  EXPECT_EQ(NextInfoBlock()[kVersion], info.version);
+  EXPECT_EQ(info.stream.version, 42);
+  EXPECT_EQ(NextInfoBlock()[kVersion], info.stream.version);
 }
 
 TEST_F(IpmxBlockVersionTest, IpmxOffSessionRejected) {
-  struct ipmx_video_info info;
+  struct ipmx_tx_info info;
   EXPECT_EQ(ut_sr_set_block_version(ctx_, 1), -EIO);
   EXPECT_EQ(ut_sr_get_info(ctx_, &info), -EIO);
 }
@@ -135,22 +135,22 @@ TEST_P(IpmxBlockVersionGetterTest, InfoIsWhatTheSrCarries) {
   ASSERT_EQ(ut_sr_attach(ctx_), 0);
   ASSERT_EQ(ut_sr_set_block_version(ctx_, 3), 0);
 
-  struct ipmx_video_info info;
+  struct ipmx_tx_info info;
   memset(&info, 0xee, sizeof(info));
   ASSERT_EQ(ut_sr_get_info(ctx_, &info), 0);
-  EXPECT_EQ(info.version, 3);
-  EXPECT_STREQ(info.ts_refclk, "localmac=02-00-00-00-00-01");
-  EXPECT_STREQ(info.mediaclk, "direct=0");
-  EXPECT_STREQ(info.sampling, c.sampling);
-  EXPECT_EQ(info.depth, c.depth);
-  EXPECT_FALSE(info.gpm);
-  EXPECT_EQ(info.width, 1920);
-  EXPECT_EQ(info.height, 1080);
-  EXPECT_EQ(info.rate_num, 60000u);
-  EXPECT_EQ(info.rate_den, 1001u);
-  EXPECT_EQ(info.pixclk, 124291708u);
-  EXPECT_EQ(info.htotal, 1920);
-  EXPECT_EQ(info.vtotal, 1080);
+  EXPECT_EQ(info.stream.version, 3);
+  EXPECT_STREQ(info.stream.ts_refclk, "localmac=02-00-00-00-00-01");
+  EXPECT_STREQ(info.stream.mediaclk, "direct=0");
+  EXPECT_STREQ(info.video.sampling, c.sampling);
+  EXPECT_EQ(info.video.depth, c.depth);
+  EXPECT_FALSE(info.video.gpm);
+  EXPECT_EQ(info.video.width, 1920);
+  EXPECT_EQ(info.video.height, 1080);
+  EXPECT_EQ(info.video.rate_num, 60000u);
+  EXPECT_EQ(info.video.rate_den, 1001u);
+  EXPECT_EQ(info.video.pixclk, 124291708u);
+  EXPECT_EQ(info.video.htotal, 1920);
+  EXPECT_EQ(info.video.vtotal, 1080);
 
   uint8_t block[IPMX_INFO_BLOCK_LEN];
   ASSERT_EQ(ipmx_info_block_build(&info, block), IPMX_INFO_BLOCK_LEN);

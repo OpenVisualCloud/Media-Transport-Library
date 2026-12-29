@@ -111,7 +111,7 @@ TEST_F(IpmxSrTest, BuildsSrThenInfoBlockThenSdesCnameGolden) {
       0x01, 0x0c, '1',  '9',  '2', '.',  '1',  '6', '8', /* CNAME, 12 octets */
       '.',  '1',  '.',  '1',  '0', 0x00, 0x00,           /* two nulls to the word end */
   };
-  struct ipmx_video_info info;
+  struct ipmx_tx_info info;
   ASSERT_EQ(ut_sr_video_info(ctx_, &info), 0);
   uint8_t block[IPMX_INFO_BLOCK_LEN];
   ipmx_info_block_build(&info, block);

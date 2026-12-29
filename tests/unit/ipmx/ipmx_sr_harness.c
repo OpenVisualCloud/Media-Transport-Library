@@ -378,7 +378,7 @@ int ut_sr_api_st22_set_ts_refclk(ut_sr_ctx* ctx, bool pipeline, bool valid_handl
 }
 
 int ut_sr_api_st22_get_info(ut_sr_ctx* ctx, bool pipeline, bool valid_handle,
-                            struct ipmx_video_info* info) {
+                            struct ipmx_tx_info* info) {
   int ret;
 
   ut_sr_st22_handle_types(ctx, pipeline, valid_handle);
@@ -438,9 +438,10 @@ void ut_sr_set_mac(ut_sr_ctx* ctx, const uint8_t mac[6]) {
   memcpy(ctx->impl.inf[MTL_PORT_P].k_mac_addr.addr_bytes, mac, RTE_ETHER_ADDR_LEN);
 }
 
-int ut_sr_video_info(ut_sr_ctx* ctx, struct ipmx_video_info* info) {
-  return ipmx_desc_video_info(info, &ctx->impl,
-                              ctx->session.port_maps[MTL_SESSION_PORT_P], &ctx->session);
+int ut_sr_video_info(ut_sr_ctx* ctx, struct ipmx_tx_info* info) {
+  memset(info, 0, sizeof(*info));
+  return ipmx_desc_tx_info(info, &ctx->impl, ctx->session.port_maps[MTL_SESSION_PORT_P],
+                           &ctx->session);
 }
 
 int ut_sr_set_block_version(ut_sr_ctx* ctx, uint8_t version) {
@@ -463,7 +464,7 @@ void ut_sr_set_ts_refclk_end(ut_sr_ctx* ctx) {
   rte_seqcount_write_end(&ctx->session.ipmx_sr->desc.app_seq);
 }
 
-int ut_sr_get_info(ut_sr_ctx* ctx, struct ipmx_video_info* info) {
+int ut_sr_get_info(ut_sr_ctx* ctx, struct ipmx_tx_info* info) {
   return ut_sr_tx_get_info(&ctx->session, info);
 }
 

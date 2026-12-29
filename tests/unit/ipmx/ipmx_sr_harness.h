@@ -22,7 +22,7 @@ extern "C" {
  * IPv4 checksum offload.
  */
 typedef struct ut_sr_ctx ut_sr_ctx;
-struct ipmx_video_info;
+struct ipmx_tx_info;
 
 #define UT_SR_PKT_MAX (320)
 #define UT_SR_PAD_SIZE (1262)  /* bytes of the NORMAL pad and of an armed plan pad */
@@ -81,7 +81,7 @@ int ut_sr_api_st22_set_block_version(ut_sr_ctx* ctx, bool pipeline, bool valid_h
 int ut_sr_api_st22_set_ts_refclk(ut_sr_ctx* ctx, bool pipeline, bool valid_handle,
                                  const char* ts_refclk);
 int ut_sr_api_st22_get_info(ut_sr_ctx* ctx, bool pipeline, bool valid_handle,
-                            struct ipmx_video_info* info);
+                            struct ipmx_tx_info* info);
 int ut_sr_api_st22_get_sdp(ut_sr_ctx* ctx, bool pipeline, bool valid_handle, char* buf,
                            size_t len);
 /* the session's recovery_idx, read by ipmx_sr_tx_init() */
@@ -96,9 +96,9 @@ int ut_sr_set_video(ut_sr_ctx* ctx, enum st20_fmt fmt, uint32_t width, uint32_t 
                     enum st20_packing packing, enum st_fps fps);
 /* the port P MAC, 02-00-00-00-00-01 by default */
 void ut_sr_set_mac(ut_sr_ctx* ctx, const uint8_t mac[6]);
-struct ipmx_video_info;
-/* ipmx_desc_video_info() of the session, 0 or its negative errno */
-int ut_sr_video_info(ut_sr_ctx* ctx, struct ipmx_video_info* info);
+struct ipmx_tx_info;
+/* ipmx_desc_tx_info() of the session, 0 or its negative errno */
+int ut_sr_video_info(ut_sr_ctx* ctx, struct ipmx_tx_info* info);
 /* ipmx_sr_tx_set_block_version() of the session */
 int ut_sr_set_block_version(ut_sr_ctx* ctx, uint8_t version);
 /* ipmx_sr_tx_set_ts_refclk() of the session */
@@ -107,7 +107,7 @@ int ut_sr_set_ts_refclk(ut_sr_ctx* ctx, const char* ts_refclk);
 void ut_sr_set_ts_refclk_begin(ut_sr_ctx* ctx, const char* ts_refclk);
 void ut_sr_set_ts_refclk_end(ut_sr_ctx* ctx);
 /* ipmx_sr_tx_get_info() of the session */
-int ut_sr_get_info(ut_sr_ctx* ctx, struct ipmx_video_info* info);
+int ut_sr_get_info(ut_sr_ctx* ctx, struct ipmx_tx_info* info);
 /* ipmx_sr_tx_get_sdp() of the session */
 int ut_sr_get_sdp(ut_sr_ctx* ctx, char* buf, size_t len);
 /* The same from the session's own callback, on its scheduler thread, while (held) a

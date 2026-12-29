@@ -210,11 +210,11 @@ ret, sdp = pyipmx.ipmx_st20p_tx_get_sdp(st20p_tx)  # poll it, republish when it 
 When the application re-creates a session with stream parameters that change the Info Block content, it sets the block version of the new session to that of the old one + 1, before the first `st20p_tx_put_frame()`:
 
 ```python
-info = pyipmx.ipmx_video_info()
+info = pyipmx.ipmx_tx_info()
 ret = pyipmx.ipmx_st20p_tx_get_info(old_st20p_tx, info)
 # ... free old_st20p_tx, create st20p_tx ...
 if ret == 0:
-    pyipmx.ipmx_st20p_tx_set_block_version(st20p_tx, (info.version + 1) % 256)
+    pyipmx.ipmx_st20p_tx_set_block_version(st20p_tx, (info.stream.version + 1) % 256)
 ```
 
 As in C, a `None` handle crashes the process: check the handle a create returns before you pass it on.

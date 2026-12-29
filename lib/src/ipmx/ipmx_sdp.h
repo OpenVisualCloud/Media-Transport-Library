@@ -32,7 +32,7 @@ struct ipmx_sdp_media {
   bool wide; /* ST 2110-21 type W, else type N */
   uint8_t num_port;
   struct ipmx_sdp_leg leg[MTL_SESSION_PORT_MAX];
-  struct ipmx_video_info info;
+  struct ipmx_tx_info info;
   bool jxsv; /* st22: the jxs and bitrate_kbps fields are set */
   struct ipmx_jxs_info jxs;
   uint32_t bitrate_kbps;

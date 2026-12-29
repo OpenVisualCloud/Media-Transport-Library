@@ -200,26 +200,26 @@ TEST_F(IpmxSt22SrTest, TAndPFollowTheRtpHeader) {
  * M 0, which TR-10-2 section 10 defines only for ST 2110-20 */
 TEST_F(IpmxSt22SrTest, InfoIsRgb8NotTheSt20Placeholder) {
   ASSERT_NO_FATAL_FAILURE(Attach());
-  struct ipmx_video_info info;
+  struct ipmx_tx_info info;
   ASSERT_EQ(ut_sr_get_info(ctx_, &info), 0);
-  EXPECT_STREQ(info.sampling, "RGB");
-  EXPECT_EQ(info.depth, 8);
-  EXPECT_FALSE(info.floating);
-  EXPECT_FALSE(info.gpm);
-  EXPECT_FALSE(info.interlaced);
-  EXPECT_FALSE(info.segmented);
-  EXPECT_EQ(info.par_w, 1);
-  EXPECT_EQ(info.par_h, 1);
-  EXPECT_STREQ(info.range, "NARROW");
-  EXPECT_STREQ(info.colorimetry, "BT709");
-  EXPECT_STREQ(info.tcs, "SDR");
-  EXPECT_EQ(info.width, 1920);
-  EXPECT_EQ(info.height, 1080);
-  EXPECT_EQ(info.rate_num, 60000u);
-  EXPECT_EQ(info.rate_den, 1001u);
-  EXPECT_EQ(info.pixclk, 124291708u);
-  EXPECT_EQ(info.htotal, 1920);
-  EXPECT_EQ(info.vtotal, 1080);
+  EXPECT_STREQ(info.video.sampling, "RGB");
+  EXPECT_EQ(info.video.depth, 8);
+  EXPECT_FALSE(info.video.floating);
+  EXPECT_FALSE(info.video.gpm);
+  EXPECT_FALSE(info.video.interlaced);
+  EXPECT_FALSE(info.video.segmented);
+  EXPECT_EQ(info.video.par_w, 1);
+  EXPECT_EQ(info.video.par_h, 1);
+  EXPECT_STREQ(info.video.range, "NARROW");
+  EXPECT_STREQ(info.video.colorimetry, "BT709");
+  EXPECT_STREQ(info.video.tcs, "SDR");
+  EXPECT_EQ(info.video.width, 1920);
+  EXPECT_EQ(info.video.height, 1080);
+  EXPECT_EQ(info.video.rate_num, 60000u);
+  EXPECT_EQ(info.video.rate_den, 1001u);
+  EXPECT_EQ(info.video.pixclk, 124291708u);
+  EXPECT_EQ(info.video.htotal, 1920);
+  EXPECT_EQ(info.video.vtotal, 1080);
 }
 
 /* an RGB 10-bit session, st22_tx_ops fmt ST20_FMT_RGB_10BIT (TR-10-15 Part 1 section 8
@@ -249,10 +249,10 @@ TEST_F(IpmxSt22SrRgb10Test, InfoBlockIsTheGoldenWithDepthTen) {
 TEST_F(IpmxSt22SrRgb10Test, GetInfoIsRgbDepthTen) {
   ASSERT_NO_FATAL_FAILURE(Attach());
   for (bool pipeline : {false, true}) {
-    struct ipmx_video_info info;
+    struct ipmx_tx_info info;
     ASSERT_EQ(ut_sr_api_st22_get_info(ctx_, pipeline, true, &info), 0);
-    EXPECT_STREQ(info.sampling, "RGB");
-    EXPECT_EQ(info.depth, 10);
+    EXPECT_STREQ(info.video.sampling, "RGB");
+    EXPECT_EQ(info.video.depth, 10);
   }
 }
 
@@ -455,13 +455,13 @@ TEST_F(IpmxSt22SrApiTest, SetTsRefclkAppliesAndBumpsTheVersion) {
   EXPECT_EQ(SrVersion(), 0);
   ASSERT_EQ(ut_sr_api_st22_set_ts_refclk(ctx_, false, true, gm.c_str()), 0);
   EXPECT_EQ(SrRefclk(), gm);
-  struct ipmx_video_info info;
+  struct ipmx_tx_info info;
   ASSERT_EQ(ut_sr_api_st22_get_info(ctx_, false, true, &info), 0);
-  EXPECT_EQ(info.version, 1);
+  EXPECT_EQ(info.stream.version, 1);
   ASSERT_EQ(ut_sr_api_st22_set_ts_refclk(ctx_, true, true, nullptr), 0);
   EXPECT_EQ(SrRefclk(), "localmac=02-00-00-00-00-01");
   ASSERT_EQ(ut_sr_api_st22_get_info(ctx_, true, true, &info), 0);
-  EXPECT_EQ(info.version, 2);
+  EXPECT_EQ(info.stream.version, 2);
   EXPECT_EQ(ut_sr_api_st22_set_ts_refclk(ctx_, false, true, "sender"), -EINVAL);
 }
 
@@ -469,14 +469,14 @@ TEST_F(IpmxSt22SrApiTest, SetTsRefclkAppliesAndBumpsTheVersion) {
 TEST_F(IpmxSt22SrApiTest, GetInfoReturnsTheMib0003Values) {
   ASSERT_NO_FATAL_FAILURE(Attach());
   for (bool pipeline : {false, true}) {
-    struct ipmx_video_info info;
+    struct ipmx_tx_info info;
     memset(&info, 0xa5, sizeof(info));
     ASSERT_EQ(ut_sr_api_st22_get_info(ctx_, pipeline, true, &info), 0);
-    EXPECT_STREQ(info.sampling, "RGB");
-    EXPECT_EQ(info.depth, 8);
-    EXPECT_FALSE(info.gpm);
-    EXPECT_EQ(info.width, 1920);
-    EXPECT_STREQ(info.ts_refclk, "localmac=02-00-00-00-00-01");
+    EXPECT_STREQ(info.video.sampling, "RGB");
+    EXPECT_EQ(info.video.depth, 8);
+    EXPECT_FALSE(info.video.gpm);
+    EXPECT_EQ(info.video.width, 1920);
+    EXPECT_STREQ(info.stream.ts_refclk, "localmac=02-00-00-00-00-01");
     EXPECT_EQ(ut_sr_api_st22_get_info(ctx_, pipeline, true, nullptr), -EINVAL);
   }
 }
@@ -484,7 +484,7 @@ TEST_F(IpmxSt22SrApiTest, GetInfoReturnsTheMib0003Values) {
 /* -EIO, as the st20 ones: a session without the IPMX flag has no SR state, and a handle
  * of another type is refused by the handle guard */
 TEST_F(IpmxSt22SrApiTest, EioWithoutIpmxOrOnAWrongHandle) {
-  struct ipmx_video_info info;
+  struct ipmx_tx_info info;
   for (bool pipeline : {false, true}) {
     EXPECT_EQ(ut_sr_api_st22_set_block_version(ctx_, pipeline, true, 1), -EIO);
     EXPECT_EQ(ut_sr_api_st22_set_ts_refclk(ctx_, pipeline, true, nullptr), -EIO);

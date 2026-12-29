@@ -211,8 +211,8 @@ static void app_ipmx_rx_sr_line(const char* tag, int idx, int port,
         " info_malformed %" PRIu64 " no_info_block %" PRIu64 " version_changes %" PRIu64
         ", version %u, ts_refclk %.*s, cname %s, %s\n",
         tag, idx, port, sr->received, sr->malformed, sr->info_malformed,
-        sr->no_info_block, sr->version_changes, sr->info.version,
-        (int)sizeof(sr->info.ts_refclk), sr->info.ts_refclk, sr->cname,
+        sr->no_info_block, sr->version_changes, sr->stream.version,
+        (int)sizeof(sr->stream.ts_refclk), sr->stream.ts_refclk, sr->cname,
         ok ? "OK" : "FAILED");
 }
 

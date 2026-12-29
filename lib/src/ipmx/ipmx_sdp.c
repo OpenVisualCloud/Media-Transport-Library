@@ -43,22 +43,24 @@ static void ipmx_sdp_add(struct ipmx_sdp_out* o, const char* fmt, ...) {
 
 /* ST 2110-20 section 7, TR-10-1 sections 10.1 and 10.2 */
 static void ipmx_sdp_add_fmtp(struct ipmx_sdp_out* o, const struct ipmx_sdp_media* m) {
-  const struct ipmx_video_info* info = &m->info;
+  const struct ipmx_video_info* video = &m->info.video;
 
   ipmx_sdp_add(o, "a=fmtp:%u sampling=%.*s; width=%u; height=%u; ", m->payload_type,
-               (int)sizeof(info->sampling), info->sampling, info->width, info->height);
-  if (info->rate_den == 1)
-    ipmx_sdp_add(o, "exactframerate=%u; ", info->rate_num);
+               (int)sizeof(video->sampling), video->sampling, video->width,
+               video->height);
+  if (video->rate_den == 1)
+    ipmx_sdp_add(o, "exactframerate=%u; ", video->rate_num);
   else
-    ipmx_sdp_add(o, "exactframerate=%u/%u; ", info->rate_num, info->rate_den);
+    ipmx_sdp_add(o, "exactframerate=%u/%u; ", video->rate_num, video->rate_den);
   ipmx_sdp_add(o,
                "depth=%u; TCS=%.*s; colorimetry=%.*s; RANGE=%.*s; PM=%s; "
                "SSN=ST2110-20:2017; TP=%s; IPMX; measuredpixclk=%" PRIu64
                "; vtotal=%u; htotal=%u\r\n",
-               info->depth, (int)sizeof(info->tcs), info->tcs,
-               (int)sizeof(info->colorimetry), info->colorimetry,
-               (int)sizeof(info->range), info->range, info->gpm ? "2110GPM" : "2110BPM",
-               m->wide ? "2110TPW" : "2110TPN", info->pixclk, info->vtotal, info->htotal);
+               video->depth, (int)sizeof(video->tcs), video->tcs,
+               (int)sizeof(video->colorimetry), video->colorimetry,
+               (int)sizeof(video->range), video->range,
+               video->gpm ? "2110GPM" : "2110BPM", m->wide ? "2110TPW" : "2110TPN",
+               video->pixclk, video->vtotal, video->htotal);
 }
 
 /* as the VSF ipmx_jxsv_validate_pcap.py tables name the ones ipmx_jxs_plev() picks,
@@ -76,26 +78,26 @@ static const char* ipmx_sdp_jxsv_sublevel(uint16_t plev) {
 /* ST 2110-22 section 7, RFC 9134 section 7, TR-10-1 sections 10.1 and 10.2 */
 static void ipmx_sdp_add_jxsv_fmtp(struct ipmx_sdp_out* o,
                                    const struct ipmx_sdp_media* m) {
-  const struct ipmx_video_info* info = &m->info;
+  const struct ipmx_video_info* video = &m->info.video;
 
   ipmx_sdp_add(o,
                "a=fmtp:%u packetmode=%u; transmode=%u; profile=High444.12; level=%s; "
                "sublevel=%s; sampling=%.*s; depth=%u; width=%u; height=%u; ",
                m->payload_type, m->jxs.packetmode, m->jxs.transmode,
                ipmx_jxs_level_name(m->jxs.plev), ipmx_sdp_jxsv_sublevel(m->jxs.plev),
-               (int)sizeof(info->sampling), info->sampling, info->depth, info->width,
-               info->height);
-  if (info->rate_den == 1)
-    ipmx_sdp_add(o, "exactframerate=%u; ", info->rate_num);
+               (int)sizeof(video->sampling), video->sampling, video->depth, video->width,
+               video->height);
+  if (video->rate_den == 1)
+    ipmx_sdp_add(o, "exactframerate=%u; ", video->rate_num);
   else
-    ipmx_sdp_add(o, "exactframerate=%u/%u; ", info->rate_num, info->rate_den);
+    ipmx_sdp_add(o, "exactframerate=%u/%u; ", video->rate_num, video->rate_den);
   /* TR-08 section 9 Table 4: IPMX senders are type W */
   ipmx_sdp_add(o,
                "colorimetry=%.*s; TCS=%.*s; RANGE=%.*s; SSN=ST2110-22:2022; TP=2110TPW; "
                "IPMX; measuredpixclk=%" PRIu64 "; vtotal=%u; htotal=%u\r\n",
-               (int)sizeof(info->colorimetry), info->colorimetry, (int)sizeof(info->tcs),
-               info->tcs, (int)sizeof(info->range), info->range, info->pixclk,
-               info->vtotal, info->htotal);
+               (int)sizeof(video->colorimetry), video->colorimetry,
+               (int)sizeof(video->tcs), video->tcs, (int)sizeof(video->range),
+               video->range, video->pixclk, video->vtotal, video->htotal);
 }
 
 static void ipmx_sdp_add_leg(struct ipmx_sdp_out* o, const struct ipmx_sdp_media* m,
@@ -121,8 +123,8 @@ static void ipmx_sdp_add_leg(struct ipmx_sdp_out* o, const struct ipmx_sdp_media
   else
     ipmx_sdp_add_fmtp(o, m);
   ipmx_sdp_add(o, "a=ts-refclk:%.*s\r\na=mediaclk:%.*s\r\n",
-               (int)sizeof(m->info.ts_refclk), m->info.ts_refclk,
-               (int)sizeof(m->info.mediaclk), m->info.mediaclk);
+               (int)sizeof(m->info.stream.ts_refclk), m->info.stream.ts_refclk,
+               (int)sizeof(m->info.stream.mediaclk), m->info.stream.mediaclk);
   if (m->num_port > 1) ipmx_sdp_add(o, "a=mid:%s\r\n", mid[i]);
 }
 
@@ -133,7 +135,8 @@ int ipmx_sdp_build(const struct ipmx_sdp_media* m, uint64_t sess_id,
   char name[IPMX_SDP_NAME_MAX];
 
   /* the fmtp has no interlace, segmented or PAR parameter yet */
-  if (m->info.interlaced || m->info.segmented || m->info.par_w != m->info.par_h)
+  if (m->info.video.interlaced || m->info.video.segmented ||
+      m->info.video.par_w != m->info.video.par_h)
     return -ENOTSUP;
   if (m->jxsv && (m->jxs.ppih != IPMX_JXS_PPIH || !ipmx_jxs_level_name(m->jxs.plev) ||
                   !ipmx_sdp_jxsv_sublevel(m->jxs.plev)))

@@ -211,7 +211,7 @@ int ipmx_sr_tx_init(struct mtl_main_impl* impl, struct st_tx_video_session_impl*
     return ret;
   }
 
-  info("%s(%d), %s\n", __func__, s->idx, sr->desc.info.ts_refclk);
+  info("%s(%d), %s\n", __func__, s->idx, sr->desc.info.stream.ts_refclk);
   return 0;
 }
 
@@ -251,8 +251,7 @@ int ipmx_sr_tx_set_ts_refclk(struct st_tx_video_session_impl* s, const char* ts_
   return 0;
 }
 
-int ipmx_sr_tx_get_info(struct st_tx_video_session_impl* s,
-                        struct ipmx_video_info* info) {
+int ipmx_sr_tx_get_info(struct st_tx_video_session_impl* s, struct ipmx_tx_info* info) {
   if (!ipmx_sr_tx_on(s, __func__)) return -EIO;
   if (!info) {
     err("%s(%d), NULL info\n", __func__, s->idx);

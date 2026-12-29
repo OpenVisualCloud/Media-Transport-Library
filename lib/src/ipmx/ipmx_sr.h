@@ -110,7 +110,7 @@ int ipmx_sr_tx_set_block_version(struct st_tx_video_session_impl* s, uint8_t ver
 /** -EIO without s->ipmx_sr, -EINVAL on a malformed ts_refclk; NULL drops the override. */
 int ipmx_sr_tx_set_ts_refclk(struct st_tx_video_session_impl* s, const char* ts_refclk);
 /** -EIO without s->ipmx_sr, -EINVAL on NULL info. */
-int ipmx_sr_tx_get_info(struct st_tx_video_session_impl* s, struct ipmx_video_info* info);
+int ipmx_sr_tx_get_info(struct st_tx_video_session_impl* s, struct ipmx_tx_info* info);
 /** See ipmx_st20_tx_get_sdp(). */
 int ipmx_sr_tx_get_sdp(struct st_tx_video_session_impl* s, char* buf, size_t len);
 /** Copy and reset the per-leg stats under tx_video_session_get_timeout(), which waits out

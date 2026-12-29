@@ -35,58 +35,71 @@ static const struct ipmx_desc_sampling ipmx_desc_samplings[] = {
     [ST20_FMT_YUV_444_16BIT] = {"YCbCr-4:4:4", 16},
 };
 
-/* fills info, but its version, from the session ops and the MAC of port */
-static int ipmx_desc_video_info(struct ipmx_video_info* info, struct mtl_main_impl* impl,
-                                enum mtl_port port, struct st_tx_video_session_impl* s) {
-  const struct st20_tx_ops* ops = &s->ops;
-  const struct st_fps_timing* fps = &s->fps_tm;
+/* fills stream, but its version */
+static int ipmx_desc_stream_info(struct ipmx_stream_info* stream,
+                                 struct mtl_main_impl* impl, enum mtl_port port) {
   struct rte_ether_addr mac;
   const uint8_t* m = mac.addr_bytes;
-  int ret;
+  int ret = mt_macaddr_get(impl, port, &mac);
+
+  if (ret < 0) {
+    err("%s, port %d mac get fail %d\n", __func__, port, ret);
+    return ret;
+  }
+  /* TR-10-1 section 10.4 localmac form, the SR switches to PTP when it applies */
+  snprintf(stream->ts_refclk, sizeof(stream->ts_refclk),
+           "localmac=%02X-%02X-%02X-%02X-%02X-%02X", m[0], m[1], m[2], m[3], m[4], m[5]);
+  /* TR-10-1 section 10.5: the RTP clock derives from the Internal Clock */
+  snprintf(stream->mediaclk, sizeof(stream->mediaclk), "direct=0");
+  return 0;
+}
+
+static int ipmx_desc_video_info(struct ipmx_video_info* video,
+                                const struct st_tx_video_session_impl* s) {
+  const struct st20_tx_ops* ops = &s->ops;
+  const struct st_fps_timing* fps = &s->fps_tm;
 
   if (ops->fmt >= RTE_DIM(ipmx_desc_samplings)) {
     err("%s(%d), fmt %d has no ST 2110-20 section 7.4.1 sampling\n", __func__, s->idx,
         ops->fmt);
     return -ENOTSUP;
   }
-  ret = mt_macaddr_get(impl, port, &mac);
-  if (ret < 0) {
-    err("%s(%d), mac get fail %d\n", __func__, s->idx, ret);
-    return ret;
-  }
-
-  memset(info, 0, sizeof(*info));
-  /* TR-10-1 section 10.4 localmac form, the SR switches to PTP when it applies */
-  snprintf(info->ts_refclk, sizeof(info->ts_refclk),
-           "localmac=%02X-%02X-%02X-%02X-%02X-%02X", m[0], m[1], m[2], m[3], m[4], m[5]);
-  /* TR-10-1 section 10.5: the RTP clock derives from the Internal Clock */
-  snprintf(info->mediaclk, sizeof(info->mediaclk), "direct=0");
   if (s->st22_info) {
     /* the depth of the jpvi schar; s->ops.fmt is a placeholder, M is ST 2110-20 only */
-    snprintf(info->sampling, sizeof(info->sampling), "RGB");
-    info->depth = ipmx_jxs_schar_depth(ntohs(s->st22_info->st22_boxes.jpvs.jpvi.schar));
+    snprintf(video->sampling, sizeof(video->sampling), "RGB");
+    video->depth = ipmx_jxs_schar_depth(ntohs(s->st22_info->st22_boxes.jpvs.jpvi.schar));
   } else {
-    snprintf(info->sampling, sizeof(info->sampling), "%s",
+    snprintf(video->sampling, sizeof(video->sampling), "%s",
              ipmx_desc_samplings[ops->fmt].sampling);
-    info->depth = ipmx_desc_samplings[ops->fmt].depth;
-    info->gpm = ops->packing != ST20_PACKING_BPM;
+    video->depth = ipmx_desc_samplings[ops->fmt].depth;
+    video->gpm = ops->packing != ST20_PACKING_BPM;
   }
   /* TR-10-2 section 10 and TR-10-9 section 20 defaults, no ops to signal others */
-  info->par_w = 1;
-  info->par_h = 1;
-  snprintf(info->range, sizeof(info->range), "NARROW");
-  snprintf(info->colorimetry, sizeof(info->colorimetry), "BT709");
-  snprintf(info->tcs, sizeof(info->tcs), "SDR");
-  info->width = ops->width;
-  info->height = ops->height;
-  info->rate_num = fps->mul;
-  info->rate_den = fps->den;
+  video->par_w = 1;
+  video->par_h = 1;
+  snprintf(video->range, sizeof(video->range), "NARROW");
+  snprintf(video->colorimetry, sizeof(video->colorimetry), "BT709");
+  snprintf(video->tcs, sizeof(video->tcs), "SDR");
+  video->width = ops->width;
+  video->height = ops->height;
+  video->rate_num = fps->mul;
+  video->rate_den = fps->den;
   /* TR-10-9 section 10, a non-baseband sender */
-  info->pixclk =
+  video->pixclk =
       ((uint64_t)ops->width * ops->height * fps->mul + fps->den / 2) / fps->den;
-  info->htotal = ops->width;
-  info->vtotal = ops->height;
+  video->htotal = ops->width;
+  video->vtotal = ops->height;
   return 0;
+}
+
+/* info is zero */
+static int ipmx_desc_tx_info(struct ipmx_tx_info* info, struct mtl_main_impl* impl,
+                             enum mtl_port port,
+                             const struct st_tx_video_session_impl* s) {
+  int ret = ipmx_desc_video_info(&info->video, s);
+
+  if (ret < 0) return ret;
+  return ipmx_desc_stream_info(&info->stream, impl, port);
 }
 
 /* false while an Announce is being stored */
@@ -132,10 +145,10 @@ static bool ipmx_desc_clock_now(const struct ipmx_desc* desc, char* ts_refclk) {
 /* TR-10-1 section 8.7 and TR-10-9 section 12: a new ts-refclk is a new block version,
  * except before the first SR, which no receiver saw */
 static void ipmx_desc_put_clock(struct ipmx_desc* desc, const char* ts_refclk) {
-  if (!memcmp(ts_refclk, desc->info.ts_refclk, IPMX_TS_REFCLK_LEN)) return;
+  if (!memcmp(ts_refclk, desc->info.stream.ts_refclk, IPMX_TS_REFCLK_LEN)) return;
 
   rte_seqcount_write_begin(&desc->info_seq);
-  memcpy(desc->info.ts_refclk, ts_refclk, IPMX_TS_REFCLK_LEN);
+  memcpy(desc->info.stream.ts_refclk, ts_refclk, IPMX_TS_REFCLK_LEN);
   memcpy(&desc->info_block[IPMX_TS_REFCLK_OFFSET], ts_refclk, IPMX_TS_REFCLK_LEN);
   if (desc->sent)
     atomic_fetch_add_explicit(&desc->block_version, 1, memory_order_relaxed);
@@ -156,7 +169,7 @@ static void ipmx_desc_init_clock(struct ipmx_desc* desc) {
 
   rte_seqcount_init(&desc->info_seq);
   rte_seqcount_init(&desc->app_seq);
-  memcpy(desc->localmac, desc->info.ts_refclk, sizeof(desc->localmac));
+  memcpy(desc->localmac, desc->info.stream.ts_refclk, sizeof(desc->localmac));
   while (!ipmx_desc_clock_now(desc, ts_refclk)) rte_pause();
   ipmx_desc_put_clock(desc, ts_refclk);
 }
@@ -171,9 +184,9 @@ static void ipmx_desc_init_jxs(struct ipmx_desc* desc,
   desc->jxs.packetmode = rtp->kmode;
   desc->jxs.ppih = ntohs(jxpl->ppih);
   desc->jxs.plev = ntohs(jxpl->plev);
-  desc->jxsv_kbps =
-      ipmx_sdp_jxsv_kbps((uint64_t)s->st22_box_hdr_length + s->st22_codestream_size,
-                         s->st20_pkt_len, desc->info.rate_num, desc->info.rate_den);
+  desc->jxsv_kbps = ipmx_sdp_jxsv_kbps(
+      (uint64_t)s->st22_box_hdr_length + s->st22_codestream_size, s->st20_pkt_len,
+      desc->info.video.rate_num, desc->info.video.rate_den);
 }
 
 int ipmx_desc_init(struct ipmx_desc* desc, struct mtl_main_impl* impl,
@@ -182,7 +195,7 @@ int ipmx_desc_init(struct ipmx_desc* desc, struct mtl_main_impl* impl,
 
   desc->impl = impl;
   desc->port = mt_port_logic2phy(s->port_maps, MTL_SESSION_PORT_P);
-  ret = ipmx_desc_video_info(&desc->info, impl, desc->port, s);
+  ret = ipmx_desc_tx_info(&desc->info, impl, desc->port, s);
   if (ret < 0) return ret;
   ipmx_desc_init_clock(desc);
   if (s->st22_info) {
@@ -225,13 +238,14 @@ int ipmx_desc_set_app_clock(struct ipmx_desc* desc, const char* ts_refclk) {
   return 0;
 }
 
-void ipmx_desc_get_info(struct ipmx_desc* desc, struct ipmx_video_info* info) {
+void ipmx_desc_get_info(struct ipmx_desc* desc, struct ipmx_tx_info* info) {
   uint32_t sn;
 
   do {
     sn = rte_seqcount_read_begin(&desc->info_seq);
     mt_memcpy(info, &desc->info, sizeof(*info));
-    info->version = atomic_load_explicit(&desc->block_version, memory_order_relaxed);
+    info->stream.version =
+        atomic_load_explicit(&desc->block_version, memory_order_relaxed);
   } while (rte_seqcount_read_retry(&desc->info_seq, sn));
 }
 

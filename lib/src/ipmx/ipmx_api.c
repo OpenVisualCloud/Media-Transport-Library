@@ -139,7 +139,7 @@ int ipmx_st20p_tx_set_ts_refclk(st20p_tx_handle handle, const char* ts_refclk) {
   return ret;
 }
 
-int ipmx_st20_tx_get_info(st20_tx_handle handle, struct ipmx_video_info* info) {
+int ipmx_st20_tx_get_info(st20_tx_handle handle, struct ipmx_tx_info* info) {
   struct st_tx_video_session_handle_impl* s_impl = handle;
   int ret;
 
@@ -149,7 +149,7 @@ int ipmx_st20_tx_get_info(st20_tx_handle handle, struct ipmx_video_info* info) {
   return ret;
 }
 
-int ipmx_st20p_tx_get_info(st20p_tx_handle handle, struct ipmx_video_info* info) {
+int ipmx_st20p_tx_get_info(st20p_tx_handle handle, struct ipmx_tx_info* info) {
   struct st20p_tx_ctx* ctx = handle;
   int ret;
 
@@ -199,7 +199,7 @@ int ipmx_st22p_tx_set_ts_refclk(st22p_tx_handle handle, const char* ts_refclk) {
   return ret;
 }
 
-int ipmx_st22_tx_get_info(st22_tx_handle handle, struct ipmx_video_info* info) {
+int ipmx_st22_tx_get_info(st22_tx_handle handle, struct ipmx_tx_info* info) {
   struct st22_tx_video_session_handle_impl* s_impl = handle;
   int ret;
 
@@ -209,7 +209,7 @@ int ipmx_st22_tx_get_info(st22_tx_handle handle, struct ipmx_video_info* info) {
   return ret;
 }
 
-int ipmx_st22p_tx_get_info(st22p_tx_handle handle, struct ipmx_video_info* info) {
+int ipmx_st22p_tx_get_info(st22p_tx_handle handle, struct ipmx_tx_info* info) {
   struct st22p_tx_ctx* ctx = handle;
   int ret;
 

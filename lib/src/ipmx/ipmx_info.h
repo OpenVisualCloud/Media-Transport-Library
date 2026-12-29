@@ -63,9 +63,9 @@ static inline size_t ipmx_item_len(const uint8_t* p, size_t left) {
 }
 
 /** Write the IPMX Info Block of info to buf, returns IPMX_INFO_BLOCK_LEN. */
-uint16_t ipmx_info_block_build(const struct ipmx_video_info* info, uint8_t* buf);
+uint16_t ipmx_info_block_build(const struct ipmx_tx_info* info, uint8_t* buf);
 /** Write the st22 Info Block, 0x0003 of info then 0x0008 of jxs; its length. */
-uint16_t ipmx_info_block_jxs_build(const struct ipmx_video_info* info,
+uint16_t ipmx_info_block_jxs_build(const struct ipmx_tx_info* info,
                                    const struct ipmx_jxs_info* jxs, uint8_t* buf);
 /**
  * Read the len octets after an SR (TR-10-1 section 8.7) into sr, if they are an IPMX Info

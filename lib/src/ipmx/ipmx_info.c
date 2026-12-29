@@ -10,45 +10,54 @@
 #include <stdio.h>
 #include <string.h>
 
-uint16_t ipmx_info_block_build(const struct ipmx_video_info* info, uint8_t* buf) {
-  uint8_t* mib = buf + IPMX_INFO_HDR_LEN;
-  uint64_t pixclk = info->pixclk;
-
-  RTE_BUILD_BUG_ON(IPMX_INFO_HDR_LEN + IPMX_MEDIA_INFO_VIDEO_LEN != IPMX_INFO_BLOCK_LEN);
+/* the header of an Info Block of block_len octets, TR-10-1 section 8.7 */
+static void ipmx_info_build_stream(const struct ipmx_stream_info* stream,
+                                   uint16_t block_len, uint8_t* buf) {
   ipmx_put_be16(&buf[0], IPMX_INFO_TAG);
-  ipmx_put_be16(&buf[2], IPMX_INFO_BLOCK_LEN / 4 - 1);
-  buf[IPMX_INFO_BLOCK_VERSION_OFFSET] = info->version;
+  ipmx_put_be16(&buf[2], block_len / 4 - 1);
+  buf[IPMX_INFO_BLOCK_VERSION_OFFSET] = stream->version;
   memset(&buf[IPMX_INFO_BLOCK_VERSION_OFFSET + 1], 0, 3);
-  memcpy(&buf[IPMX_TS_REFCLK_OFFSET], info->ts_refclk, sizeof(info->ts_refclk));
-  memcpy(&buf[IPMX_MEDIACLK_OFFSET], info->mediaclk, sizeof(info->mediaclk));
+  memcpy(&buf[IPMX_TS_REFCLK_OFFSET], stream->ts_refclk, sizeof(stream->ts_refclk));
+  memcpy(&buf[IPMX_MEDIACLK_OFFSET], stream->mediaclk, sizeof(stream->mediaclk));
+}
 
-  ipmx_put_be16(&mib[0], IPMX_MEDIA_INFO_VIDEO);
+/* the video Media Info Block, of type 0x0001 or 0x0003 */
+static void ipmx_info_build_video(const struct ipmx_video_info* video, uint16_t type,
+                                  uint8_t* mib) {
+  uint64_t pixclk = video->pixclk;
+
+  ipmx_put_be16(&mib[0], type);
   ipmx_put_be16(&mib[2], IPMX_MEDIA_INFO_VIDEO_LEN / 4 - 1);
-  memcpy(&mib[4], info->sampling, sizeof(info->sampling));
-  mib[20] = (info->floating << 7) | (info->depth & 0x7f);
-  mib[21] = (info->gpm << 7) | (info->interlaced << 6) | (info->segmented << 5);
-  mib[22] = info->par_w;
-  mib[23] = info->par_h;
-  memcpy(&mib[24], info->range, sizeof(info->range));
-  memcpy(&mib[36], info->colorimetry, sizeof(info->colorimetry));
-  memcpy(&mib[56], info->tcs, sizeof(info->tcs));
-  ipmx_put_be16(&mib[72], info->width);
-  ipmx_put_be16(&mib[74], info->height);
-  ipmx_put_be32(&mib[76], (info->rate_num & 0x3fffff) << 10 | (info->rate_den & 0x3ff));
+  memcpy(&mib[4], video->sampling, sizeof(video->sampling));
+  mib[20] = (video->floating << 7) | (video->depth & 0x7f);
+  mib[21] = (video->gpm << 7) | (video->interlaced << 6) | (video->segmented << 5);
+  mib[22] = video->par_w;
+  mib[23] = video->par_h;
+  memcpy(&mib[24], video->range, sizeof(video->range));
+  memcpy(&mib[36], video->colorimetry, sizeof(video->colorimetry));
+  memcpy(&mib[56], video->tcs, sizeof(video->tcs));
+  ipmx_put_be16(&mib[72], video->width);
+  ipmx_put_be16(&mib[74], video->height);
+  ipmx_put_be32(&mib[76], (video->rate_num & 0x3fffff) << 10 | (video->rate_den & 0x3ff));
   ipmx_put_be32(&mib[80], (uint32_t)(pixclk >> 32));
   ipmx_put_be32(&mib[84], (uint32_t)pixclk);
-  ipmx_put_be16(&mib[88], info->htotal);
-  ipmx_put_be16(&mib[90], info->vtotal);
+  ipmx_put_be16(&mib[88], video->htotal);
+  ipmx_put_be16(&mib[90], video->vtotal);
+}
+
+uint16_t ipmx_info_block_build(const struct ipmx_tx_info* info, uint8_t* buf) {
+  RTE_BUILD_BUG_ON(IPMX_INFO_HDR_LEN + IPMX_MEDIA_INFO_VIDEO_LEN != IPMX_INFO_BLOCK_LEN);
+  ipmx_info_build_stream(&info->stream, IPMX_INFO_BLOCK_LEN, buf);
+  ipmx_info_build_video(&info->video, IPMX_MEDIA_INFO_VIDEO, buf + IPMX_INFO_HDR_LEN);
   return IPMX_INFO_BLOCK_LEN;
 }
 
-uint16_t ipmx_info_block_jxs_build(const struct ipmx_video_info* info,
+uint16_t ipmx_info_block_jxs_build(const struct ipmx_tx_info* info,
                                    const struct ipmx_jxs_info* jxs, uint8_t* buf) {
   uint8_t* mib = buf + IPMX_INFO_BLOCK_LEN;
 
-  ipmx_info_block_build(info, buf);
-  ipmx_put_be16(&buf[2], IPMX_INFO_BLOCK_JXS_LEN / 4 - 1);
-  ipmx_put_be16(&buf[IPMX_INFO_HDR_LEN], IPMX_MEDIA_INFO_CBR_VIDEO);
+  ipmx_info_build_stream(&info->stream, IPMX_INFO_BLOCK_JXS_LEN, buf);
+  ipmx_info_build_video(&info->video, IPMX_MEDIA_INFO_CBR_VIDEO, buf + IPMX_INFO_HDR_LEN);
 
   ipmx_put_be16(&mib[0], IPMX_MEDIA_INFO_JXS);
   ipmx_put_be16(&mib[2], IPMX_MEDIA_INFO_JXS_LEN / 4 - 1);
@@ -59,27 +68,27 @@ uint16_t ipmx_info_block_jxs_build(const struct ipmx_video_info* info,
 }
 
 /* the inverse of ipmx_info_block_build() for one IPMX_MEDIA_INFO_VIDEO_LEN block */
-static void ipmx_info_parse_video(const uint8_t* mib, struct ipmx_video_info* info) {
+static void ipmx_info_parse_video(const uint8_t* mib, struct ipmx_video_info* video) {
   uint32_t rate = ipmx_get_be32(&mib[76]);
 
-  memcpy(info->sampling, &mib[4], sizeof(info->sampling));
-  info->floating = mib[20] >> 7;
-  info->depth = mib[20] & 0x7f;
-  info->gpm = (mib[21] >> 7) & 1;
-  info->interlaced = (mib[21] >> 6) & 1;
-  info->segmented = (mib[21] >> 5) & 1;
-  info->par_w = mib[22];
-  info->par_h = mib[23];
-  memcpy(info->range, &mib[24], sizeof(info->range));
-  memcpy(info->colorimetry, &mib[36], sizeof(info->colorimetry));
-  memcpy(info->tcs, &mib[56], sizeof(info->tcs));
-  info->width = ipmx_get_be16(&mib[72]);
-  info->height = ipmx_get_be16(&mib[74]);
-  info->rate_num = rate >> 10;
-  info->rate_den = rate & 0x3ff;
-  info->pixclk = (uint64_t)ipmx_get_be32(&mib[80]) << 32 | ipmx_get_be32(&mib[84]);
-  info->htotal = ipmx_get_be16(&mib[88]);
-  info->vtotal = ipmx_get_be16(&mib[90]);
+  memcpy(video->sampling, &mib[4], sizeof(video->sampling));
+  video->floating = mib[20] >> 7;
+  video->depth = mib[20] & 0x7f;
+  video->gpm = (mib[21] >> 7) & 1;
+  video->interlaced = (mib[21] >> 6) & 1;
+  video->segmented = (mib[21] >> 5) & 1;
+  video->par_w = mib[22];
+  video->par_h = mib[23];
+  memcpy(video->range, &mib[24], sizeof(video->range));
+  memcpy(video->colorimetry, &mib[36], sizeof(video->colorimetry));
+  memcpy(video->tcs, &mib[56], sizeof(video->tcs));
+  video->width = ipmx_get_be16(&mib[72]);
+  video->height = ipmx_get_be16(&mib[74]);
+  video->rate_num = rate >> 10;
+  video->rate_den = rate & 0x3ff;
+  video->pixclk = (uint64_t)ipmx_get_be32(&mib[80]) << 32 | ipmx_get_be32(&mib[84]);
+  video->htotal = ipmx_get_be16(&mib[88]);
+  video->vtotal = ipmx_get_be16(&mib[90]);
 }
 
 /* TR-10-15 Part 1 section 9, the reserved bits dropped */
@@ -100,7 +109,7 @@ static bool ipmx_info_parse_mib(const uint8_t* mib, size_t len, uint16_t video_m
 
   if (type == video_mib) {
     if (len < IPMX_MEDIA_INFO_VIDEO_LEN) return false;
-    if (!sr->has_video_mib) ipmx_info_parse_video(mib, &sr->info);
+    if (!sr->has_video_mib) ipmx_info_parse_video(mib, &sr->video);
     sr->has_video_mib = true;
   } else if (type == IPMX_MEDIA_INFO_JXS && video_mib == IPMX_MEDIA_INFO_CBR_VIDEO) {
     if (len < IPMX_MEDIA_INFO_JXS_LEN) return false;
@@ -124,9 +133,9 @@ void ipmx_info_block_parse(const uint8_t* ext, size_t len, uint16_t video_mib,
   }
 
   sr->has_info = true;
-  sr->info.version = ext[IPMX_INFO_BLOCK_VERSION_OFFSET];
-  memcpy(sr->info.ts_refclk, &ext[IPMX_TS_REFCLK_OFFSET], sizeof(sr->info.ts_refclk));
-  memcpy(sr->info.mediaclk, &ext[IPMX_MEDIACLK_OFFSET], sizeof(sr->info.mediaclk));
+  sr->stream.version = ext[IPMX_INFO_BLOCK_VERSION_OFFSET];
+  memcpy(sr->stream.ts_refclk, &ext[IPMX_TS_REFCLK_OFFSET], sizeof(sr->stream.ts_refclk));
+  memcpy(sr->stream.mediaclk, &ext[IPMX_MEDIACLK_OFFSET], sizeof(sr->stream.mediaclk));
   for (size_t off = IPMX_INFO_HDR_LEN; off < block_len; off += mib_len) {
     mib_len = ipmx_item_len(&ext[off], block_len - off);
     if (!mib_len || !ipmx_info_parse_mib(&ext[off], mib_len, video_mib, sr)) {

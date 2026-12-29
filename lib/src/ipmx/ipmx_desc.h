@@ -24,7 +24,7 @@ struct ipmx_desc {
   struct mtl_main_impl* impl;
   enum mtl_port port; /* the P port, whose PTP clock and MAC name the clock */
   /* version unused: block_version is the one on the wire; ts_refclk under info_seq */
-  struct ipmx_video_info info;
+  struct ipmx_tx_info info;
   _Atomic uint8_t block_version;
   rte_seqcount_t info_seq; /* the transmitter writes ts_refclk and the version under it */
   char localmac[IPMX_TS_REFCLK_LEN];
@@ -55,7 +55,7 @@ void ipmx_desc_refresh(struct ipmx_desc* desc);
 void ipmx_desc_set_version(struct ipmx_desc* desc, uint8_t version);
 /** -EINVAL on a malformed ts_refclk; NULL goes back to the automatic clock. */
 int ipmx_desc_set_app_clock(struct ipmx_desc* desc, const char* ts_refclk);
-void ipmx_desc_get_info(struct ipmx_desc* desc, struct ipmx_video_info* info);
+void ipmx_desc_get_info(struct ipmx_desc* desc, struct ipmx_tx_info* info);
 /** Fill m for the SDP of s and return its version, new if m changed; session lock. */
 uint64_t ipmx_desc_sdp_media(struct ipmx_desc* desc, struct st_tx_video_session_impl* s,
                              struct ipmx_sdp_media* m);

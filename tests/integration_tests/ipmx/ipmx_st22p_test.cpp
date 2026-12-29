@@ -174,7 +174,7 @@ TEST(Ipmx_st22p, create_reject_rx_disable_boxes) {
 /* ---- streaming ---- */
 
 /* what the streaming cases expect of the RX Sender Reports */
-static struct ipmx_video_info ipmx_st22p_sr_tx_info;
+static struct ipmx_tx_info ipmx_st22p_sr_tx_info;
 static bool ipmx_st22p_sr_tx_info_valid;
 static int ipmx_st22p_sr_ports;
 static uint16_t ipmx_st22p_sr_plev;
@@ -281,7 +281,7 @@ static void ipmx_st22p_sdp_check_port(const struct ipmx_rx_sr_info* sr, int port
   auto fmtps = ipmx_st22p_sdp_values(sdp, "a=fmtp:");
   ASSERT_EQ(fmtps.size(), (size_t)ipmx_st22p_sr_ports);
   auto fmtp = ipmx_st22p_fmtp(fmtps[port]);
-  const struct ipmx_video_info* in = &sr->info;
+  const struct ipmx_video_info* in = &sr->video;
   std::string rate = in->rate_den == 1 ? std::to_string(in->rate_num)
                                        : std::to_string(in->rate_num) + "/" +
                                              std::to_string(in->rate_den);
@@ -313,8 +313,10 @@ static void ipmx_st22p_sdp_check_port(const struct ipmx_rx_sr_info* sr, int port
   auto mediaclk = ipmx_st22p_sdp_values(sdp, "a=mediaclk:");
   ASSERT_EQ(refclk.size(), (size_t)ipmx_st22p_sr_ports);
   ASSERT_EQ(mediaclk.size(), (size_t)ipmx_st22p_sr_ports);
-  EXPECT_EQ(refclk[port], ipmx_st22p_str(in->ts_refclk, sizeof(in->ts_refclk)));
-  EXPECT_EQ(mediaclk[port], ipmx_st22p_str(in->mediaclk, sizeof(in->mediaclk)));
+  EXPECT_EQ(refclk[port],
+            ipmx_st22p_str(sr->stream.ts_refclk, sizeof(sr->stream.ts_refclk)));
+  EXPECT_EQ(mediaclk[port],
+            ipmx_st22p_str(sr->stream.mediaclk, sizeof(sr->stream.mediaclk)));
 
   /* the max frame, 60 B of boxes and the codestream maximum, in packets of the default
    * st22 payload (MTL_PKT_MAX_RTP_BYTES less the RTP + RFC 9134 header, down to 128),
@@ -361,7 +363,7 @@ static void ipmx_st22p_sr_check_port(st22p_rx_handle handle, enum mtl_session_po
        ", ssrc %u rtp %u cname %s version %u ppih 0x%04x plev 0x%04x\n",
        __func__, port, sr.received, sr.malformed, sr.info_malformed, sr.no_info_block,
        sr.ssrc_mismatch, sr.unknown_mib, sr.ssrc, sr.rtp_timestamp, sr.cname,
-       sr.info.version, sr.jxs.ppih, sr.jxs.plev);
+       sr.stream.version, sr.jxs.ppih, sr.jxs.plev);
   /* one SR a frame over at least the 2 s rate window at 50 fps or more; st22p has no
    * RX frame count to compare */
   EXPECT_GT(sr.received, 90u);
@@ -377,31 +379,34 @@ static void ipmx_st22p_sr_check_port(st22p_rx_handle handle, enum mtl_session_po
 
   ASSERT_TRUE(sr.has_info);
   ASSERT_TRUE(sr.has_video_mib);
-  EXPECT_EQ(ipmx_st22p_str(sr.info.sampling, sizeof(sr.info.sampling)), "RGB");
-  EXPECT_EQ(sr.info.depth, ipmx_st22p_sr_depth);
+  EXPECT_EQ(ipmx_st22p_str(sr.video.sampling, sizeof(sr.video.sampling)), "RGB");
+  EXPECT_EQ(sr.video.depth, ipmx_st22p_sr_depth);
   ASSERT_TRUE(ipmx_st22p_sr_tx_info_valid);
-  const struct ipmx_video_info* tx = &ipmx_st22p_sr_tx_info;
-  EXPECT_EQ(sr.info.version, tx->version);
-  EXPECT_EQ(0, memcmp(sr.info.ts_refclk, tx->ts_refclk, sizeof(tx->ts_refclk)));
-  EXPECT_EQ(0, memcmp(sr.info.mediaclk, tx->mediaclk, sizeof(tx->mediaclk)));
-  EXPECT_EQ(0, memcmp(sr.info.sampling, tx->sampling, sizeof(tx->sampling)));
-  EXPECT_EQ(sr.info.floating, tx->floating);
-  EXPECT_EQ(sr.info.depth, tx->depth);
-  EXPECT_EQ(sr.info.gpm, tx->gpm);
-  EXPECT_EQ(sr.info.interlaced, tx->interlaced);
-  EXPECT_EQ(sr.info.segmented, tx->segmented);
-  EXPECT_EQ(sr.info.par_w, tx->par_w);
-  EXPECT_EQ(sr.info.par_h, tx->par_h);
-  EXPECT_EQ(0, memcmp(sr.info.range, tx->range, sizeof(tx->range)));
-  EXPECT_EQ(0, memcmp(sr.info.colorimetry, tx->colorimetry, sizeof(tx->colorimetry)));
-  EXPECT_EQ(0, memcmp(sr.info.tcs, tx->tcs, sizeof(tx->tcs)));
-  EXPECT_EQ(sr.info.width, tx->width);
-  EXPECT_EQ(sr.info.height, tx->height);
-  EXPECT_EQ(sr.info.rate_num, tx->rate_num);
-  EXPECT_EQ(sr.info.rate_den, tx->rate_den);
-  EXPECT_EQ(sr.info.pixclk, tx->pixclk);
-  EXPECT_EQ(sr.info.htotal, tx->htotal);
-  EXPECT_EQ(sr.info.vtotal, tx->vtotal);
+  const struct ipmx_tx_info* tx = &ipmx_st22p_sr_tx_info;
+  EXPECT_EQ(sr.stream.version, tx->stream.version);
+  EXPECT_EQ(
+      0, memcmp(sr.stream.ts_refclk, tx->stream.ts_refclk, sizeof(tx->stream.ts_refclk)));
+  EXPECT_EQ(0,
+            memcmp(sr.stream.mediaclk, tx->stream.mediaclk, sizeof(tx->stream.mediaclk)));
+  EXPECT_EQ(0, memcmp(sr.video.sampling, tx->video.sampling, sizeof(tx->video.sampling)));
+  EXPECT_EQ(sr.video.floating, tx->video.floating);
+  EXPECT_EQ(sr.video.depth, tx->video.depth);
+  EXPECT_EQ(sr.video.gpm, tx->video.gpm);
+  EXPECT_EQ(sr.video.interlaced, tx->video.interlaced);
+  EXPECT_EQ(sr.video.segmented, tx->video.segmented);
+  EXPECT_EQ(sr.video.par_w, tx->video.par_w);
+  EXPECT_EQ(sr.video.par_h, tx->video.par_h);
+  EXPECT_EQ(0, memcmp(sr.video.range, tx->video.range, sizeof(tx->video.range)));
+  EXPECT_EQ(0, memcmp(sr.video.colorimetry, tx->video.colorimetry,
+                      sizeof(tx->video.colorimetry)));
+  EXPECT_EQ(0, memcmp(sr.video.tcs, tx->video.tcs, sizeof(tx->video.tcs)));
+  EXPECT_EQ(sr.video.width, tx->video.width);
+  EXPECT_EQ(sr.video.height, tx->video.height);
+  EXPECT_EQ(sr.video.rate_num, tx->video.rate_num);
+  EXPECT_EQ(sr.video.rate_den, tx->video.rate_den);
+  EXPECT_EQ(sr.video.pixclk, tx->video.pixclk);
+  EXPECT_EQ(sr.video.htotal, tx->video.htotal);
+  EXPECT_EQ(sr.video.vtotal, tx->video.vtotal);
 
   ASSERT_TRUE(sr.has_jxs_mib);
   EXPECT_TRUE(sr.jxs.transmode);
@@ -542,7 +547,7 @@ static std::string ipmx_st22p_sdp_version;
  * must not copy this */
 static void ipmx_st22p_sdp_change_mid_stream(st22p_tx_handle* tx, st22p_rx_handle* rx,
                                              int) {
-  struct ipmx_video_info info;
+  struct ipmx_tx_info info;
   struct ipmx_rx_sr_info sr = {};
 
   ipmx_st22p_sdp_before = ipmx_st22p_sdp(tx[0]);
@@ -550,24 +555,24 @@ static void ipmx_st22p_sdp_change_mid_stream(st22p_tx_handle* tx, st22p_rx_handl
   ASSERT_EQ(ipmx_st22p_tx_set_ts_refclk(tx[0], ipmx_st22p_ts_refclk), 0);
   for (int i = 0; i < 100; i++) {
     ASSERT_EQ(ipmx_st22p_tx_get_info(tx[0], &info), 0);
-    if (!strcmp(info.ts_refclk, ipmx_st22p_ts_refclk)) break;
+    if (!strcmp(info.stream.ts_refclk, ipmx_st22p_ts_refclk)) break;
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
-  ASSERT_STREQ(info.ts_refclk, ipmx_st22p_ts_refclk);
+  ASSERT_STREQ(info.stream.ts_refclk, ipmx_st22p_ts_refclk);
   ipmx_st22p_sdp_refclk = ipmx_st22p_sdp(tx[0]);
   ipmx_st22p_sdp_expect_change(ipmx_st22p_sdp_before, ipmx_st22p_sdp_refclk, 2,
                                {"a=ts-refclk:"});
 
   ASSERT_EQ(ipmx_st22p_tx_get_info(tx[0], &info), 0);
-  EXPECT_EQ(info.version, 1);
-  ASSERT_EQ(ipmx_st22p_tx_set_block_version(tx[0], info.version + 1), 0);
+  EXPECT_EQ(info.stream.version, 1);
+  ASSERT_EQ(ipmx_st22p_tx_set_block_version(tx[0], info.stream.version + 1), 0);
   for (int i = 0; i < 100; i++) {
     if (ipmx_st22p_rx_get_sr_info(rx[0], MTL_SESSION_PORT_P, &sr) == 0 &&
-        sr.info.version == info.version + 1)
+        sr.stream.version == info.stream.version + 1)
       break;
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
-  ASSERT_EQ(sr.info.version, info.version + 1);
+  ASSERT_EQ(sr.stream.version, info.stream.version + 1);
   ipmx_st22p_sdp_version = ipmx_st22p_sdp(tx[0]);
   ipmx_st22p_sdp_expect_change(ipmx_st22p_sdp_refclk, ipmx_st22p_sdp_version, 3, {});
 }

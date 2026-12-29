@@ -813,14 +813,14 @@ static void check_sr(st22p_rx_handle rx, uint64_t* last_changes, bool* seen) {
 
   *seen = true;
   *last_changes = sr.version_changes;
-  const struct ipmx_video_info* in = &sr.info;
+  const struct ipmx_video_info* in = &sr.video;
   /* the strings are zero padded, not always NUL terminated: bound them */
-  printf("Info Block version %u: %ux%u %u/%u fps, %.*s %u-bit, %.*s\n", in->version,
+  printf("Info Block version %u: %ux%u %u/%u fps, %.*s %u-bit, %.*s\n", sr.stream.version,
          in->width, in->height, in->rate_num, in->rate_den,
          (int)strnlen(in->sampling, sizeof(in->sampling)), in->sampling, in->depth,
          (int)strnlen(in->colorimetry, sizeof(in->colorimetry)), in->colorimetry);
   printf("  ts-refclk %.*s, cname %s\n",
-         (int)strnlen(in->ts_refclk, sizeof(in->ts_refclk)), in->ts_refclk, sr.cname);
+         (int)strnlen(sr.stream.ts_refclk, sizeof(sr.stream.ts_refclk)), sr.stream.ts_refclk, sr.cname);
   if (sr.has_jxs_mib)
     printf("  JPEG XS Ppih 0x%04x Plev 0x%04x, %s packetization, %s order\n", sr.jxs.ppih,
            sr.jxs.plev, sr.jxs.packetmode ? "slice" : "codestream",
@@ -979,11 +979,11 @@ When a session is freed and created again with parameters that change the Info B
 resolution, rate), read the old block version and set the new one before the first frame:
 
 ```c
-struct ipmx_video_info info;
+struct ipmx_tx_info info;
 int ret = ipmx_st20p_tx_get_info(old_tx, &info);
 st20p_tx_free(old_tx);
 st20p_tx_handle tx = st20p_tx_create(mtl, &new_ops);
-if (ret == 0) ipmx_st20p_tx_set_block_version(tx, (uint8_t)(info.version + 1));
+if (ret == 0) ipmx_st20p_tx_set_block_version(tx, (uint8_t)(info.stream.version + 1));
 ```
 
 ### 6.9 Python and Rust

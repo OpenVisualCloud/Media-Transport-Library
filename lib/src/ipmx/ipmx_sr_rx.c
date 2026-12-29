@@ -117,9 +117,9 @@ static void ipmx_sr_rx_keep(struct ipmx_sr_rx_port* p, struct ipmx_rx_sr_info* r
 
   rep->version_changes = last->version_changes;
   if (rep->has_info) {
-    rep->version_changes += p->version_seen && rep->info.version != p->version;
+    rep->version_changes += p->version_seen && rep->stream.version != p->version;
     p->version_seen = true;
-    p->version = rep->info.version;
+    p->version = rep->stream.version;
   }
   rep->received = last->received + 1;
   rep->malformed = last->malformed;
