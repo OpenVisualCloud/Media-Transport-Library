@@ -4,6 +4,7 @@
 
 #include "ipmx_vrx.h"
 
+#include <rte_common.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -36,6 +37,8 @@ void ipmx_vrx_init(struct ipmx_vrx* vrx, int npackets, double frame_time_ns,
  * timing parser's frame anchored Cinst has no empty floor and misses bursts after idle */
 static int32_t ipmx_vrx_cinst(const struct ipmx_vrx_limit* limit,
                               struct ipmx_vrx_cinst* c, uint64_t pkt_ns) {
+  uint64_t drained;
+
   /* re-anchor on a clock stepped back, keeping the level; forward as the VSF tool */
   if (!c->started || pkt_ns < c->last) {
     c->started = true;
@@ -43,16 +46,10 @@ static int32_t ipmx_vrx_cinst(const struct ipmx_vrx_limit* limit,
     c->drained = 0;
   }
   c->last = pkt_ns;
-  if (pkt_ns > c->t0) {
-    uint64_t drained = (uint64_t)((double)(pkt_ns - c->t0) * limit->cinst_drain_per_ns);
-
-    if (drained > c->drained) {
-      uint64_t n = drained - c->drained;
-
-      c->level = n >= (uint64_t)c->level ? 0 : c->level - (int32_t)n;
-      c->drained = drained;
-    }
-  }
+  /* never less than before, as pkt_ns is not below last */
+  drained = (uint64_t)((double)(pkt_ns - c->t0) * limit->cinst_drain_per_ns);
+  c->level -= (int32_t)RTE_MIN(drained - c->drained, (uint64_t)c->level);
+  c->drained = drained;
   return ++c->level;
 }
 

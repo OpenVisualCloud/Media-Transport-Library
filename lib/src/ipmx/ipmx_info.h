@@ -30,6 +30,22 @@ extern "C" {
 #define IPMX_MEDIA_INFO_JXS (0x0008)
 #define IPMX_MEDIA_INFO_JXS_LEN (12)
 
+/* RFC 3550 sections 6.4.1 and 6.5: the RTCP packets around the Info Block */
+#define IPMX_RTCP_PT_SR (200)
+#define IPMX_RTCP_PT_SDES (202)
+#define IPMX_RTCP_SR_LEN (28)
+#define IPMX_RTCP_SDES_CNAME (1)
+
+static inline void ipmx_put_be16(uint8_t* p, uint16_t v) {
+  p[0] = v >> 8;
+  p[1] = v & 0xff;
+}
+
+static inline void ipmx_put_be32(uint8_t* p, uint32_t v) {
+  ipmx_put_be16(p, v >> 16);
+  ipmx_put_be16(p + 2, v & 0xffff);
+}
+
 struct mtl_main_impl;
 struct st_tx_video_session_impl;
 /** Fill info from the session ops and its primary port MAC, 0 or negative errno. */

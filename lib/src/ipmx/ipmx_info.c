@@ -34,16 +34,6 @@ static const struct ipmx_info_sampling ipmx_info_samplings[] = {
     [ST20_FMT_YUV_444_16BIT] = {"YCbCr-4:4:4", 16},
 };
 
-static inline void ipmx_info_put_be16(uint8_t* p, uint16_t v) {
-  v = htons(v);
-  memcpy(p, &v, sizeof(v));
-}
-
-static inline void ipmx_info_put_be32(uint8_t* p, uint32_t v) {
-  v = htonl(v);
-  memcpy(p, &v, sizeof(v));
-}
-
 int ipmx_video_info_from_session(struct mtl_main_impl* impl,
                                  struct st_tx_video_session_impl* s,
                                  struct ipmx_video_info* info) {
@@ -104,15 +94,15 @@ uint16_t ipmx_info_block_build(const struct ipmx_video_info* info, uint8_t* buf)
   uint64_t pixclk = info->pixclk;
 
   RTE_BUILD_BUG_ON(IPMX_INFO_HDR_LEN + IPMX_MEDIA_INFO_VIDEO_LEN != IPMX_INFO_BLOCK_LEN);
-  ipmx_info_put_be16(&buf[0], IPMX_INFO_TAG);
-  ipmx_info_put_be16(&buf[2], IPMX_INFO_BLOCK_LEN / 4 - 1);
+  ipmx_put_be16(&buf[0], IPMX_INFO_TAG);
+  ipmx_put_be16(&buf[2], IPMX_INFO_BLOCK_LEN / 4 - 1);
   buf[IPMX_INFO_BLOCK_VERSION_OFFSET] = info->version;
   memset(&buf[IPMX_INFO_BLOCK_VERSION_OFFSET + 1], 0, 3);
   memcpy(&buf[IPMX_TS_REFCLK_OFFSET], info->ts_refclk, sizeof(info->ts_refclk));
   memcpy(&buf[IPMX_MEDIACLK_OFFSET], info->mediaclk, sizeof(info->mediaclk));
 
-  ipmx_info_put_be16(&mib[0], IPMX_MEDIA_INFO_VIDEO);
-  ipmx_info_put_be16(&mib[2], IPMX_MEDIA_INFO_VIDEO_LEN / 4 - 1);
+  ipmx_put_be16(&mib[0], IPMX_MEDIA_INFO_VIDEO);
+  ipmx_put_be16(&mib[2], IPMX_MEDIA_INFO_VIDEO_LEN / 4 - 1);
   memcpy(&mib[4], info->sampling, sizeof(info->sampling));
   mib[20] = (info->floating << 7) | (info->depth & 0x7f);
   mib[21] = (info->gpm << 7) | (info->interlaced << 6) | (info->segmented << 5);
@@ -121,14 +111,13 @@ uint16_t ipmx_info_block_build(const struct ipmx_video_info* info, uint8_t* buf)
   memcpy(&mib[24], info->range, sizeof(info->range));
   memcpy(&mib[36], info->colorimetry, sizeof(info->colorimetry));
   memcpy(&mib[56], info->tcs, sizeof(info->tcs));
-  ipmx_info_put_be16(&mib[72], info->width);
-  ipmx_info_put_be16(&mib[74], info->height);
-  ipmx_info_put_be32(&mib[76],
-                     (info->rate_num & 0x3fffff) << 10 | (info->rate_den & 0x3ff));
-  ipmx_info_put_be32(&mib[80], (uint32_t)(pixclk >> 32));
-  ipmx_info_put_be32(&mib[84], (uint32_t)pixclk);
-  ipmx_info_put_be16(&mib[88], info->htotal);
-  ipmx_info_put_be16(&mib[90], info->vtotal);
+  ipmx_put_be16(&mib[72], info->width);
+  ipmx_put_be16(&mib[74], info->height);
+  ipmx_put_be32(&mib[76], (info->rate_num & 0x3fffff) << 10 | (info->rate_den & 0x3ff));
+  ipmx_put_be32(&mib[80], (uint32_t)(pixclk >> 32));
+  ipmx_put_be32(&mib[84], (uint32_t)pixclk);
+  ipmx_put_be16(&mib[88], info->htotal);
+  ipmx_put_be16(&mib[90], info->vtotal);
   return IPMX_INFO_BLOCK_LEN;
 }
 
@@ -137,14 +126,14 @@ uint16_t ipmx_info_block_jxs_build(const struct ipmx_video_info* info,
   uint8_t* mib = buf + IPMX_INFO_BLOCK_LEN;
 
   ipmx_info_block_build(info, buf);
-  ipmx_info_put_be16(&buf[2], IPMX_INFO_BLOCK_JXS_LEN / 4 - 1);
-  ipmx_info_put_be16(&buf[IPMX_INFO_HDR_LEN], IPMX_MEDIA_INFO_CBR_VIDEO);
+  ipmx_put_be16(&buf[2], IPMX_INFO_BLOCK_JXS_LEN / 4 - 1);
+  ipmx_put_be16(&buf[IPMX_INFO_HDR_LEN], IPMX_MEDIA_INFO_CBR_VIDEO);
 
-  ipmx_info_put_be16(&mib[0], IPMX_MEDIA_INFO_JXS);
-  ipmx_info_put_be16(&mib[2], IPMX_MEDIA_INFO_JXS_LEN / 4 - 1);
-  ipmx_info_put_be32(&mib[4], (uint32_t)jxs->transmode << 31 |
-                                  (uint32_t)jxs->packetmode << 30 | jxs->ppih);
-  ipmx_info_put_be32(&mib[8], (uint32_t)jxs->plev << 16);
+  ipmx_put_be16(&mib[0], IPMX_MEDIA_INFO_JXS);
+  ipmx_put_be16(&mib[2], IPMX_MEDIA_INFO_JXS_LEN / 4 - 1);
+  ipmx_put_be32(&mib[4], (uint32_t)jxs->transmode << 31 |
+                             (uint32_t)jxs->packetmode << 30 | jxs->ppih);
+  ipmx_put_be32(&mib[8], (uint32_t)jxs->plev << 16);
   return IPMX_INFO_BLOCK_JXS_LEN;
 }
 
@@ -172,7 +161,8 @@ struct ipmx_refclk ipmx_refclk_from_ptp(const struct ipmx_ptp_snap* snap,
 
 void ipmx_refclk_print(const struct ipmx_refclk* clk, const char* localmac,
                        char* ts_refclk) {
-  const uint64_t id = clk->gm_id;
+  const uint64_t gm_id = rte_cpu_to_be_64(clk->gm_id);
+  const uint8_t* id = (const uint8_t*)&gm_id;
 
   if (!clk->ptp) {
     memcpy(ts_refclk, localmac, IPMX_TS_REFCLK_LEN);
@@ -181,9 +171,6 @@ void ipmx_refclk_print(const struct ipmx_refclk* clk, const char* localmac,
   memset(ts_refclk, 0, IPMX_TS_REFCLK_LEN);
   /* ST 2110-10 section 8.2 */
   snprintf(ts_refclk, IPMX_TS_REFCLK_LEN,
-           "ptp=IEEE1588-2008:%02X-%02X-%02X-%02X-%02X-%02X-%02X-%02X:%u",
-           (unsigned int)(id >> 56) & 0xff, (unsigned int)(id >> 48) & 0xff,
-           (unsigned int)(id >> 40) & 0xff, (unsigned int)(id >> 32) & 0xff,
-           (unsigned int)(id >> 24) & 0xff, (unsigned int)(id >> 16) & 0xff,
-           (unsigned int)(id >> 8) & 0xff, (unsigned int)id & 0xff, clk->domain);
+           "ptp=IEEE1588-2008:%02X-%02X-%02X-%02X-%02X-%02X-%02X-%02X:%u", id[0], id[1],
+           id[2], id[3], id[4], id[5], id[6], id[7], clk->domain);
 }

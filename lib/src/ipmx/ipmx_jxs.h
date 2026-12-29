@@ -16,11 +16,6 @@ extern "C" {
 
 /* TR-08 section 8.1.1 Table 1: High444.12 for RGB 4:4:4 */
 #define IPMX_JXS_PPIH (0x4a40)
-/* ISO/IEC 21122-2 Plev high byte of the levels TR-08 section 8.1.1 allows */
-#define IPMX_JXS_LEVEL_1K_1 (0x04)
-#define IPMX_JXS_LEVEL_2K_1 (0x10)
-#define IPMX_JXS_LEVEL_4K_2 (0x24)
-#define IPMX_JXS_LEVEL_8K_2 (0x34)
 /* TR-08 section 8.1.1 Sublev3bpp / Sublev4bpp; 0x06 is reserved in ISO/IEC
  * 21122-2:2022 Table A.16, the code is the VSF ipmx_jxsv_validate_pcap.py
  * SDP_SUBLEVEL_TO_PLEV_LO one */
@@ -65,6 +60,8 @@ static inline uint8_t ipmx_jxs_schar_depth(uint16_t schar) {
  */
 int ipmx_jxs_plev(uint32_t width, uint32_t height, enum st_fps fps, size_t codestream_max,
                   uint16_t* plev);
+/** The SDP name of the level of plev, NULL if TR-08 section 8.1.1 does not allow it. */
+const char* ipmx_jxs_level_name(uint16_t plev);
 
 /**
  * Check a JPEG XS codestream of size bytes against the session: SOC, CAP, then a PIH

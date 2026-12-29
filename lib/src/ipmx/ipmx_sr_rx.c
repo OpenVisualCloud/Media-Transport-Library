@@ -13,13 +13,9 @@
 #define IPMX_RTCP_VERSION (2)
 #define IPMX_RTCP_PADDING (0x20)
 #define IPMX_RTCP_COUNT_MASK (0x1f)
-#define IPMX_RTCP_PT_SR (200)
-#define IPMX_RTCP_PT_SDES (202)
 #define IPMX_RTCP_HDR_LEN (4)
-#define IPMX_RTCP_SR_LEN (28)
 #define IPMX_RTCP_REPORT_BLOCK_LEN (24)
 #define IPMX_RTCP_SDES_END (0)
-#define IPMX_RTCP_SDES_CNAME (1)
 
 static inline uint16_t ipmx_get_be16(const uint8_t* p) {
   return (uint16_t)(p[0] << 8 | p[1]);

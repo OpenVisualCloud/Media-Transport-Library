@@ -11,23 +11,9 @@
 #include "../st2110/st_tx_video_session.h"
 
 #define IPMX_SR_POOL_DATA_SIZE (320)
-#define IPMX_RTCP_PT_SR (200)
-#define IPMX_RTCP_PT_SDES (202)
-#define IPMX_RTCP_SDES_CNAME (1)
-#define IPMX_RTCP_SR_LEN (28)
 #define IPMX_RTCP_SR_IPMX_MAX_LEN (IPMX_RTCP_SR_LEN + IPMX_INFO_BLOCK_JXS_LEN)
 #define IPMX_RTCP_SDES_MAX_LEN (8 + RTE_ALIGN_CEIL(2 + IPMX_SR_CNAME_MAX, 4))
 #define IPMX_RTP_HDR_LEN (12)
-
-static inline void ipmx_put_be16(uint8_t* p, uint16_t v) {
-  v = htons(v);
-  memcpy(p, &v, sizeof(v));
-}
-
-static inline void ipmx_put_be32(uint8_t* p, uint32_t v) {
-  v = htonl(v);
-  memcpy(p, &v, sizeof(v));
-}
 
 /* RFC 3550 section 6.4.1: RTP payload octets, both counts mod 2^32 */
 static void ipmx_sr_put_counts(const struct ipmx_sr_leg* leg, uint8_t* rtcp) {

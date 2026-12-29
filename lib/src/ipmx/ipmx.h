@@ -16,20 +16,14 @@
 
 struct st22_boxes;
 
-/** Validate st20 TX ops against the IPMX rules, 0 if compliant else negative errno. */
+/** Validate the ops against the IPMX rules, 0 if compliant else negative errno. */
 int ipmx_tx_ops_check(const struct st20_tx_ops* ops);
-/** Validate st20 RX ops against the IPMX rules, 0 if compliant else negative errno. */
 int ipmx_rx_ops_check(const struct st20_rx_ops* ops);
-/** Validate st22 TX ops against the IPMX rules, 0 if compliant else negative errno. */
 int ipmx_st22_tx_ops_check(const struct st22_tx_ops* ops);
-/** Validate st22 RX ops against the IPMX rules, 0 if compliant else negative errno. */
 int ipmx_st22_rx_ops_check(const struct st22_rx_ops* ops);
 /** Check an st22p codec against the IPMX rules, 0 for JPEG XS else -ENOTSUP. */
 int ipmx_st22p_codec_check(const char* name, enum st22_codec codec);
-/**
- * Check st22p TX ops against the IPMX rules: JPEG XS of GBRPLANAR8 or GBRPLANAR10LE, 0
- * else -ENOTSUP.
- */
+/** The codec check, and input_fmt GBRPLANAR8 or GBRPLANAR10LE; 0 else -ENOTSUP. */
 int ipmx_st22p_tx_ops_check(const struct st22p_tx_ops* ops);
 /**
  * Write the TR-08 IPMX values of a session of fmt ST20_FMT_RGB_8BIT or

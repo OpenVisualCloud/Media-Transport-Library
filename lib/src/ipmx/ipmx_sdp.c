@@ -64,22 +64,8 @@ static void ipmx_sdp_add_fmtp(struct ipmx_sdp_out* o, const struct ipmx_sdp_medi
                m->wide ? "2110TPW" : "2110TPN", info->pixclk, info->vtotal, info->htotal);
 }
 
-/* the Plev bytes as the VSF ipmx_jxsv_validate_pcap.py tables name them, only the
- * levels and sublevels ipmx_jxs_plev() picks, fbblevel Unrestricted */
-static const char* ipmx_sdp_jxsv_level(uint16_t plev) {
-  switch (plev >> 8) {
-    case IPMX_JXS_LEVEL_1K_1:
-      return "1k-1";
-    case IPMX_JXS_LEVEL_2K_1:
-      return "2k-1";
-    case IPMX_JXS_LEVEL_4K_2:
-      return "4k-2";
-    case IPMX_JXS_LEVEL_8K_2:
-      return "8k-2";
-  }
-  return NULL;
-}
-
+/* as the VSF ipmx_jxsv_validate_pcap.py tables name the ones ipmx_jxs_plev() picks,
+ * fbblevel Unrestricted */
 static const char* ipmx_sdp_jxsv_sublevel(uint16_t plev) {
   switch (plev & 0xff) {
     case IPMX_JXS_SUBLEV_3BPP:
@@ -99,7 +85,7 @@ static void ipmx_sdp_add_jxsv_fmtp(struct ipmx_sdp_out* o,
                "a=fmtp:%u packetmode=%u; transmode=%u; profile=High444.12; level=%s; "
                "sublevel=%s; sampling=%.*s; depth=%u; width=%u; height=%u; ",
                m->payload_type, m->jxs.packetmode, m->jxs.transmode,
-               ipmx_sdp_jxsv_level(m->jxs.plev), ipmx_sdp_jxsv_sublevel(m->jxs.plev),
+               ipmx_jxs_level_name(m->jxs.plev), ipmx_sdp_jxsv_sublevel(m->jxs.plev),
                (int)sizeof(info->sampling), info->sampling, info->depth, info->width,
                info->height);
   if (info->rate_den == 1)
@@ -152,7 +138,7 @@ int ipmx_sdp_build(const struct ipmx_sdp_media* m, uint64_t sess_id,
   /* the fmtp has no interlace, segmented or PAR parameter yet */
   if (m->info.interlaced || m->info.segmented || m->info.par_w != m->info.par_h)
     return -ENOTSUP;
-  if (m->jxsv && (m->jxs.ppih != IPMX_JXS_PPIH || !ipmx_sdp_jxsv_level(m->jxs.plev) ||
+  if (m->jxsv && (m->jxs.ppih != IPMX_JXS_PPIH || !ipmx_jxs_level_name(m->jxs.plev) ||
                   !ipmx_sdp_jxsv_sublevel(m->jxs.plev)))
     return -ENOTSUP;
 
