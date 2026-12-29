@@ -204,6 +204,18 @@ int ut40_feed_pkt(ut_test_ctx* ctx, uint16_t seq, uint32_t ts, int marker,
   return rc;
 }
 
+int ut40_feed_pkt_no_anc(ut_test_ctx* ctx, uint16_t seq, uint32_t ts, int marker,
+                         enum mtl_session_port port) {
+  struct rte_mbuf* m = make_anc_mbuf(seq, ts, marker);
+  if (!m) return -1;
+  size_t hdr_offset = sizeof(struct st_rfc3550_hdr) - sizeof(struct st_rfc3550_rtp_hdr);
+  rte_pktmbuf_mtod_offset(m, struct st40_rfc8331_rtp_hdr*, hdr_offset)
+      ->swapped_first_hdr_chunk = 0;
+  int rc = rx_ancillary_session_handle_pkt(&ctx->impl, &ctx->session, m, port);
+  rte_pktmbuf_free(m);
+  return rc;
+}
+
 void ut40_feed_burst(ut_test_ctx* ctx, uint16_t seq_start, int count, uint32_t ts,
                      int last_marker, enum mtl_session_port port) {
   for (int i = 0; i < count; i++) {

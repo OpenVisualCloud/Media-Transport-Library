@@ -59,6 +59,10 @@ void ut40_drain_ring(void);
 int ut40_feed_pkt(ut_test_ctx* ctx, uint16_t seq, uint32_t ts, int marker,
                   enum mtl_session_port port);
 
+/* As ut40_feed_pkt() with ANC_Count 0: a packet that carries no ANC data. */
+int ut40_feed_pkt_no_anc(ut_test_ctx* ctx, uint16_t seq, uint32_t ts, int marker,
+                         enum mtl_session_port port);
+
 /* Convenience: feed `count` consecutive packets starting at `seq_start`,
  * all with the same `ts`. The marker bit is set only on the last packet
  * if `last_marker` is non-zero. */

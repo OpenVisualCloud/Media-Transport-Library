@@ -131,7 +131,6 @@ static void rx_anc_slot_init_frame(struct st_rx_anc_frame_slot* slot, uint32_t t
   slot->second_field = second_field;
   slot->rtp_marker = false;
   /* seq trackers */
-  slot->seq_bitmap = 0;
   slot->seq_base = 0;
   slot->seq_max_offset = 0;
   slot->seq_base_valid = false;
@@ -140,38 +139,26 @@ static void rx_anc_slot_init_frame(struct st_rx_anc_frame_slot* slot, uint32_t t
     slot->port_seq_lost[i] = 0;
     slot->port_seq_discont[i] = false;
   }
+  slot->next_frame_seq = -1;
+  slot->anc_refused = false;
 }
 
 /* record one accepted packet's seq into the slot's per-frame trackers.
- * - Updates the session-merged bitmap (handles backward arrivals via rebase).
- * - Updates per-port last_seq + per-port lost gaps.
- * Backward seqs that don't fit (frame too large for 64-bit bitmap) silently
- * do not contribute to the bitmap; they still update per-port. */
+ * - Updates the session-merged range of seqs, also for a backward arrival.
+ * - Updates per-port last_seq + per-port lost gaps. */
 static void rx_anc_slot_record_seq(struct st_rx_anc_frame_slot* slot, uint16_t seq_id,
                                    enum mtl_session_port s_port) {
   if (!slot->seq_base_valid) {
     slot->seq_base = seq_id;
     slot->seq_base_valid = true;
-    slot->seq_bitmap = 1; /* offset 0 set */
     slot->seq_max_offset = 0;
   } else {
     int32_t delta = (int16_t)(seq_id - slot->seq_base);
     if (delta < 0) {
-      /* Late backward arrival: rebase if shift fits the bitmap. */
-      uint32_t shift = (uint32_t)(-delta);
-      if (shift < ST_RX_ANC_BITMAP_BITS) {
-        slot->seq_bitmap <<= shift;
-        slot->seq_bitmap |= 1ULL; /* new offset 0 = the late seq */
-        slot->seq_base = seq_id;
-        slot->seq_max_offset += shift;
-      }
-      /* else: too far back to track; bitmap unchanged. */
-    } else {
-      uint32_t off = (uint32_t)delta;
-      if (off < ST_RX_ANC_BITMAP_BITS) {
-        slot->seq_bitmap |= ((uint64_t)1 << off);
-        if (off > slot->seq_max_offset) slot->seq_max_offset = (uint16_t)off;
-      }
+      slot->seq_base = seq_id;
+      slot->seq_max_offset += (uint16_t)(-delta);
+    } else if (delta > slot->seq_max_offset) {
+      slot->seq_max_offset = (uint16_t)delta;
     }
   }
 
@@ -200,8 +187,9 @@ static void rx_anc_slot_parse_pkt(struct st_rx_ancillary_session_impl* s,
   uint8_t* payload = (uint8_t*)(hdr + 1);
   uint32_t payload_room = (len > sizeof(*hdr)) ? (len - sizeof(*hdr)) : 0;
   uint32_t payload_offset = 0;
+  uint32_t anc_idx;
 
-  for (uint32_t anc_idx = 0; anc_idx < anc_count; anc_idx++) {
+  for (anc_idx = 0; anc_idx < anc_count; anc_idx++) {
     if (slot->meta_num >= ST40_MAX_META) {
       warn("%s(%d), meta slots exhausted at %u\n", __func__, s->idx, slot->meta_num);
       break;
@@ -237,6 +225,19 @@ static void rx_anc_slot_parse_pkt(struct st_rx_ancillary_session_impl* s,
     slot->meta_num++;
     payload_offset += consumed;
   }
+  if (anc_idx < anc_count) slot->anc_refused = true;
+}
+
+/* True when the frame ended without its marker and the next one does not start right
+ * after its last packet. A missing marker alone is no loss: the sender may not set it. */
+static bool rx_anc_slot_tail_lost(const struct st_rx_anc_frame_slot* slot) {
+  if (slot->rtp_marker || slot->next_frame_seq < 0) return false;
+  for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) {
+    if (slot->port_last_seq[i] >= 0 &&
+        (uint16_t)(slot->port_last_seq[i] + 1) == slot->next_frame_seq)
+      return false;
+  }
+  return true;
 }
 
 static void rx_anc_slot_deliver(struct mtl_main_impl* impl,
@@ -256,14 +257,12 @@ static void rx_anc_slot_deliver(struct mtl_main_impl* impl,
   meta->second_field = slot->second_field;
   meta->rtp_marker = slot->rtp_marker;
   meta->timestamp_first_pkt = slot->receive_timestamp;
-  /* derive seq_lost / seq_discont from this slot's own per-frame bitmap.
-   * expected = max_offset + 1 (slots with at least one packet).
-   * seen     = popcount(bitmap).
-   * Cross-port redundancy is naturally accounted for: late R packets that
-   * fill in P gaps flip the corresponding bit, so they don't show as loss. */
+  /* derive seq_lost / seq_discont from this slot's own range of seqs. The session
+   * gives each seq once, from the port that brings it first, so what is not in
+   * pkts_total was lost on all ports. */
   if (slot->seq_base_valid) {
     uint32_t expected = (uint32_t)slot->seq_max_offset + 1;
-    uint32_t seen = (uint32_t)__builtin_popcountll(slot->seq_bitmap);
+    uint32_t seen = slot->pkts_total;
     meta->seq_lost = expected > seen ? (expected - seen) : 0;
   } else {
     meta->seq_lost = 0;
@@ -275,7 +274,9 @@ static void rx_anc_slot_deliver(struct mtl_main_impl* impl,
     meta->pkts_recv[i] = slot->pkts_recv[i];
   }
   meta->pkts_total = slot->pkts_total;
-  meta->status = meta->seq_discont ? ST_FRAME_STATUS_CORRUPTED : ST_FRAME_STATUS_COMPLETE;
+  meta->status = (meta->seq_discont || slot->anc_refused || rx_anc_slot_tail_lost(slot))
+                     ? ST_FRAME_STATUS_CORRUPTED
+                     : ST_FRAME_STATUS_COMPLETE;
 
   s->stat_anc_frames_ready++;
   /* stat_frames_received is bumped once per unique wire timestamp in
@@ -313,8 +314,8 @@ static void rx_anc_force_deliver_pending(struct mtl_main_impl* impl,
  * pending/inflight/eviction state machine. Returns NULL if the frame slot
  * pool is exhausted and the packet must be dropped. */
 static struct st_rx_anc_frame_slot* rx_anc_select_slot(
-    struct mtl_main_impl* impl, struct st_rx_ancillary_session_impl* s, uint32_t tmstamp,
-    bool interlaced, bool second_field, uint64_t recv_ts) {
+    struct mtl_main_impl* impl, struct st_rx_ancillary_session_impl* s, uint16_t seq_id,
+    uint32_t tmstamp, bool interlaced, bool second_field, uint64_t recv_ts) {
   struct st_rx_anc_frame_slot* slot = NULL;
   /* Snapshot to distinguish a pending slot that predates this call (safe to
    * force-deliver on pool exhaustion) from one created by a rollover below in
@@ -331,6 +332,7 @@ static struct st_rx_anc_frame_slot* rx_anc_select_slot(
       /* Timestamp moved on. Roll inflight to PENDING (multi-port) or READY (single). */
       struct st_rx_anc_frame_slot* old = s->anc_inflight_slot;
       s->anc_inflight_slot = NULL;
+      old->next_frame_seq = seq_id;
       if (s->ops.num_port > 1) {
         /* Force-deliver existing pending — no late marker arrived. */
         if (s->anc_pending_slot) rx_anc_force_deliver_pending(impl, s);
@@ -397,13 +399,18 @@ static int rx_ancillary_session_assemble_pkt(struct mtl_main_impl* impl,
   enum mtl_port port = mt_port_logic2phy(s->port_maps, s_port);
   uint64_t recv_ts = mt_mbuf_time_stamp(impl, mbuf, port);
 
-  struct st_rx_anc_frame_slot* slot =
-      rx_anc_select_slot(impl, s, tmstamp, pkt_interlaced, pkt_second_field, recv_ts);
+  struct st_rx_anc_frame_slot* slot = rx_anc_select_slot(
+      impl, s, seq_id, tmstamp, pkt_interlaced, pkt_second_field, recv_ts);
   if (!slot) return -EBUSY;
 
   slot->pkts_total++;
   if (s_port < MTL_SESSION_PORT_MAX) slot->pkts_recv[s_port]++;
   rx_anc_slot_record_seq(slot, seq_id, s_port);
+  /* the other port may bring an earlier packet of the frame after the pending one */
+  struct st_rx_anc_frame_slot* pending = s->anc_pending_slot;
+  if (pending && slot != pending &&
+      mt_seq16_greater((uint16_t)pending->next_frame_seq, slot->seq_base))
+    pending->next_frame_seq = slot->seq_base;
 
   /* Parse ANC payload into slot. Errors are recorded; assembly continues
    * because partial frames are still useful (mirrors pipeline behavior). */
