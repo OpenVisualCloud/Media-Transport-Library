@@ -22,6 +22,11 @@ int st_app_tx_st20p_sessions_stop(struct st_app_context* ctx);
 
 int st_app_tx_st20p_sessions_uinit(struct st_app_context* ctx);
 
+/* Create the first standby session, or free the last one that was created so. Both return
+ * its index, or -ENOENT when there is none. */
+int st_app_tx_st20p_session_start(struct st_app_context* ctx);
+int st_app_tx_st20p_session_stop(struct st_app_context* ctx);
+
 int st_app_tx_st20p_io_stat(struct st_app_context* ctx);
 
 bool st_app_tx_st20p_sessions_all_complete(struct st_app_context* ctx);

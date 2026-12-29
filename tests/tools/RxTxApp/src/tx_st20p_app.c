@@ -625,6 +625,10 @@ int st_app_tx_st20p_sessions_init(struct st_app_context* ctx) {
   for (i = 0; i < ctx->tx_st20p_session_cnt; i++) {
     s = &ctx->tx_st20p_sessions[i];
     s->idx = i;
+    if (ctx->json_ctx && ctx->json_ctx->tx_st20p_sessions[i].standby) {
+      s->standby = true;
+      continue;
+    }
     ret = app_tx_st20p_init(
         ctx, ctx->json_ctx ? &ctx->json_ctx->tx_st20p_sessions[i] : NULL, s);
     if (ret < 0) {
@@ -641,6 +645,7 @@ int st_app_tx_st20p_sessions_stop(struct st_app_context* ctx) {
   if (!ctx->tx_st20p_sessions) return 0;
   for (int i = 0; i < ctx->tx_st20p_session_cnt; i++) {
     s = &ctx->tx_st20p_sessions[i];
+    if (s->standby) continue;
     app_tx_st20p_stop_source(s);
   }
 
@@ -653,6 +658,7 @@ int st_app_tx_st20p_sessions_uinit(struct st_app_context* ctx) {
   if (!ctx->tx_st20p_sessions) return 0;
   for (i = 0; i < ctx->tx_st20p_session_cnt; i++) {
     s = &ctx->tx_st20p_sessions[i];
+    if (s->standby) continue;
     app_tx_st20p_uinit(s);
   }
   st_app_free(ctx->tx_st20p_sessions);
@@ -667,6 +673,7 @@ int st_app_tx_st20p_io_stat(struct st_app_context* ctx) {
 
   for (i = 0; i < ctx->tx_st20p_session_cnt; i++) {
     s = &ctx->tx_st20p_sessions[i];
+    if (s->standby) continue;
     ret += app_tx_st20p_io_stat(s);
   }
 
@@ -679,7 +686,38 @@ bool st_app_tx_st20p_sessions_all_complete(struct st_app_context* ctx) {
 
   for (int i = 0; i < ctx->tx_st20p_session_cnt; i++) {
     s = &ctx->tx_st20p_sessions[i];
+    if (s->standby) continue;
     if (!s->tx_file_complete) return false;
   }
   return true;
+}
+
+int st_app_tx_st20p_session_start(struct st_app_context* ctx) {
+  struct st_app_tx_st20p_session* s = NULL;
+  int i, ret;
+
+  for (i = 0; i < ctx->tx_st20p_session_cnt; i++) {
+    s = &ctx->tx_st20p_sessions[i];
+    if (s->standby) break;
+  }
+  if (i >= ctx->tx_st20p_session_cnt) return -ENOENT;
+
+  memset(s, 0, sizeof(*s)); /* a stopped session leaves its counters */
+  s->standby = true;        /* for the stat thread, until the session is complete */
+  s->idx = i;
+  ret = app_tx_st20p_init(ctx, &ctx->json_ctx->tx_st20p_sessions[i], s);
+  if (ret < 0) return ret;
+  s->standby = false;
+  return i;
+}
+
+int st_app_tx_st20p_session_stop(struct st_app_context* ctx) {
+  for (int i = ctx->tx_st20p_session_cnt - 1; i >= 0; i--) {
+    struct st_app_tx_st20p_session* s = &ctx->tx_st20p_sessions[i];
+    if (s->standby || !ctx->json_ctx->tx_st20p_sessions[i].standby) continue;
+    s->standby = true;
+    app_tx_st20p_uinit(s);
+    return i;
+  }
+  return -ENOENT;
 }

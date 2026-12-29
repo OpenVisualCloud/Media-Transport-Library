@@ -254,6 +254,8 @@ Items in each element of the "ancillary" array
 
 ### Others
 
+ **standby_replicas (int):** in an element of an "st20p" array: more copies of the session, after its `replicas`, which RxTxApp prepares but does not start, (optional). SIGUSR1 starts the next one while the others run, and SIGUSR2 stops the newest one. Wait for the line `app_serve_session_requests` after each signal, because signals that wait merge into one.
+
  **shared_tx_queues (bool):** If enable the shared tx queues or not, (optional). The queue number is limited for NIC, to support sessions more than queue number, enable this option to share queue resource between sessions.
 
  **shared_rx_queues (bool):** If enable the shared rx queues or not, (optional). The queue number is limited for NIC, to support sessions more than queue number, enable this option to share queue resource between sessions.

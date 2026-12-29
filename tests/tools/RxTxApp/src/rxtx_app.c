@@ -31,6 +31,8 @@
 
 static struct st_app_context* g_app_ctx; /* only for st_app_sig_handler */
 static enum mtl_log_level app_log_level;
+/* SIGUSR1 and SIGUSR2 that the main loop has not served yet */
+static volatile sig_atomic_t g_start_requests, g_stop_requests;
 
 static int app_dump_io_stat(struct st_app_context* ctx) {
   struct mtl_fix_info fix;
@@ -353,6 +355,50 @@ static void st_app_sig_handler(int signo) {
   return;
 }
 
+/* SIGUSR1: start the next standby session. SIGUSR2: stop the newest one. Only counts, as
+ * creating a session is not safe in a handler. Pending signals of one number merge, so a
+ * sender waits for the line of app_serve_session_requests() before it sends another one.
+ */
+static void app_session_sig_handler(int signo) {
+  if (signo == SIGUSR1)
+    g_start_requests++;
+  else
+    g_stop_requests++;
+}
+
+static int app_st20p_running(struct st_app_context* ctx) {
+  int cnt = 0;
+  for (int i = 0; i < ctx->tx_st20p_session_cnt; i++)
+    if (!ctx->tx_st20p_sessions[i].standby) cnt++;
+  for (int i = 0; i < ctx->rx_st20p_session_cnt; i++)
+    if (!ctx->rx_st20p_sessions[i].standby) cnt++;
+  return cnt;
+}
+
+/* The perf tests parse these lines (mtl_engine/perf_ramp.py), keep them. */
+static void app_serve_session_requests(struct st_app_context* ctx) {
+  static int started, stopped;
+
+  while (started != g_start_requests && !ctx->stop) {
+    started++;
+    int ret = st_app_tx_st20p_session_start(ctx);
+    if (ret == -ENOENT) ret = st_app_rx_st20p_session_start(ctx);
+    info("%s, start %d: session %d, running %d\n", __func__, started, ret,
+         app_st20p_running(ctx));
+  }
+  while (stopped != g_stop_requests && !ctx->stop) {
+    int ret = -EBUSY;
+    stopped++;
+    /* with a log file, the stat thread reads the handle of each session */
+    if (!ctx->mtl_log_stream) {
+      ret = st_app_rx_st20p_session_stop(ctx);
+      if (ret == -ENOENT) ret = st_app_tx_st20p_session_stop(ctx);
+    }
+    info("%s, stop %d: session %d, running %d\n", __func__, stopped, ret,
+         app_st20p_running(ctx));
+  }
+}
+
 int main(int argc, char** argv) {
   int ret;
   struct st_app_context* ctx;
@@ -450,6 +496,13 @@ int main(int argc, char** argv) {
 
   if (signal(SIGINT, st_app_sig_handler) == SIG_ERR) {
     err("%s, cat SIGINT fail\n", __func__);
+    st_app_ctx_free(ctx);
+    return -EIO;
+  }
+
+  if (signal(SIGUSR1, app_session_sig_handler) == SIG_ERR ||
+      signal(SIGUSR2, app_session_sig_handler) == SIG_ERR) {
+    err("%s, cat SIGUSR1 or SIGUSR2 fail\n", __func__);
     st_app_ctx_free(ctx);
     return -EIO;
   }
@@ -612,6 +665,7 @@ int main(int argc, char** argv) {
   while (!ctx->stop) {
     sleep(1);
     run_time_s++;
+    app_serve_session_requests(ctx);
     if (test_time_s && (run_time_s > test_time_s)) break;
     if (ctx->pcapng_max_pkts && (run_time_s == 10)) { /* trigger pcap dump if */
       st_app_pcap(ctx);
