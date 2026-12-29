@@ -178,7 +178,7 @@ frames did the app receive / drop / send".
 | Counter | Side | Meaning |
 |---|---|---|
 | `stat_frames_received`  | RX | Frames delivered to the app via the get-frame / notify path |
-| `stat_frames_dropped`   | RX | Frames the pipeline could not deliver (no free user slot) |
+| `stat_frames_dropped`   | RX | Frames the pipeline could not deliver (no free user slot). ST20p adds `stat_slot_get_frame_fail`, the frames for which the transport had no free buffer |
 | `stat_frames_corrupted` | RX | Frames delivered with `ST_FRAME_STATUS_CORRUPTED` (unrecovered intra-frame loss). ST40p hands such a frame up unconditionally; ST20p and ST30p only when `RECEIVE_INCOMPLETE_FRAME` is set |
 | `stat_frames_sent`      | TX | Frames whose final packet was committed to the wire (`notify_frame_done(COMPLETE)`) |
 | `stat_frames_dropped`   | TX | Frames the pipeline dropped because the app handed them too late (`notify_frame_done(DROPPED)`); also bumped on `put_frame_abort` |
@@ -254,6 +254,7 @@ group leaks in — confirm via `stat_pkts_wrong_pt_dropped` / `stat_pkts_wrong_s
 
 **Video: data loss when `stat_slot_get_frame_fail` rises too.** The app holds all frame
 buffers, so a new frame is lost, and all its packets count here and in `stat_pkts_no_slot`.
+ST20p counts the frame in `stat_frames_dropped`.
 
 ## TX packet processing pipeline
 

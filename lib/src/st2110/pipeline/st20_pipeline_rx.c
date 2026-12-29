@@ -1469,8 +1469,11 @@ int st20p_rx_get_session_stats(st20p_rx_handle handle, struct st20_rx_user_stats
   /* Overlay pipeline-tracked frame-level counters; transport never sets these. */
   stats->common.stat_frames_received =
       atomic_load_explicit(&ctx->stat_frames_received, memory_order_relaxed);
+  /* the session has no more frames than the pipeline, so with an app that holds them all
+   * a new frame is lost there */
   stats->common.stat_frames_dropped =
-      atomic_load_explicit(&ctx->stat_frames_dropped, memory_order_relaxed);
+      atomic_load_explicit(&ctx->stat_frames_dropped, memory_order_relaxed) +
+      stats->stat_slot_get_frame_fail;
   stats->common.stat_frames_corrupted =
       atomic_load_explicit(&ctx->stat_frames_corrupted, memory_order_relaxed);
   ret = 0;

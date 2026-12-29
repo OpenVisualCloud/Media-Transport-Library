@@ -445,6 +445,11 @@ struct st_rx_user_stats {
    * The frame's pre-staged data is discarded; the application never sees
    * a notify-frame-available for it. Populated by pipeline RX session
    * types only.
+   * ST20p includes the frames for which the transport had no free buffer
+   * (st20_rx_user_stats::stat_slot_get_frame_fail), the usual case when the
+   * application holds all frames. ST30p and ST40p do not include them; for
+   * ST30p see st30_rx_user_stats::stat_slot_get_frame_fail, which counts
+   * packets.
    */
   uint64_t stat_frames_dropped;
   /**
