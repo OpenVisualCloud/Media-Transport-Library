@@ -660,9 +660,16 @@ class St40TxRtpLevelTest : public St40TxFmdTest {
     }
     memcpy(ut_txa_pkt_data(rtp), sent.data(), sent.size());
     ut_txa_set_pkt_len(rtp, sent.size());
+    /* a pattern that a byte swap changes, in the room behind the headers */
+    uint8_t* behind = ut_txa_pkt_data(hdr) + ut_txa_udp_hdr_len();
+    for (int i = 0; i < kBehind; i++) behind[i] = static_cast<uint8_t>(i);
     ut_txa_build_packet_chain(ctx_, hdr, rtp);
+    chain_hdr_ = ut_txa_pkt_data(hdr);
     return ut_txa_pkt_data(rtp);
   }
+
+  static constexpr int kBehind = 20;
+  const uint8_t* chain_hdr_ = nullptr; /* the header mbuf of update_chain() */
 };
 
 TEST_F(St40TxRtpLevelTest, FmdNoChainLeavesPacketUntouched) {
@@ -776,6 +783,28 @@ TEST_F(St40TxRtpLevelTest, Rfc8331ChainSwapsChunk) {
   ASSERT_NE(got, nullptr);
 
   EXPECT_EQ(be32_at(got + 16), host_word_at(sent.data() + 16));
+}
+
+TEST_F(St40TxRtpLevelTest, Rfc8331ChainCountsTheFieldOfTheAppHeader) {
+  ut_txa_set_rtp_level(ctx_, true);
+  auto sent = app_rfc8331_packet(0x3);
+
+  const uint8_t* got = update_chain(sent);
+  ASSERT_NE(got, nullptr);
+
+  EXPECT_EQ(be32_at(got + 16), host_word_at(sent.data() + 16));
+  EXPECT_EQ(ut_txa_stat_interlace_first(ctx_), 0u);
+  EXPECT_EQ(ut_txa_stat_interlace_second(ctx_), 1u);
+}
+
+/* the RTP header is in the app's mbuf: the header mbuf ends with the udp one */
+TEST_F(St40TxRtpLevelTest, Rfc8331ChainWritesNothingBehindTheHeaders) {
+  ut_txa_set_rtp_level(ctx_, true);
+
+  ASSERT_NE(update_chain(app_rfc8331_packet(0x3)), nullptr);
+
+  for (int i = 0; i < kBehind; i++)
+    EXPECT_EQ(chain_hdr_[ut_txa_udp_hdr_len() + i], i) << "byte " << i;
 }
 
 TEST_F(St40TxFmdTest, OpsCheckRejectsFmdWithSplitAnc) {

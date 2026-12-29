@@ -878,15 +878,8 @@ static int tx_ancillary_session_build_packet_chain(struct mtl_main_impl* impl,
         s->st40_anc_idx = 0;
         s->port_user_stats.common.port[s_port].frames++;
         s->st40_rtp_time = rtp->base.tmstamp;
-        bool second_field = false;
-        bool rfc8331_interlaced = ops->interlaced && !tx_ancillary_session_is_fmd(s);
-        if (rfc8331_interlaced) {
-          struct st40_rfc8331_rtp_hdr* rfc8331 = (struct st40_rfc8331_rtp_hdr*)&udp[1];
-          second_field = (rfc8331->first_hdr_chunk.f == 0b11) ? true : false;
-          st40_rfc8331_rtp_hdr_bswap(rfc8331);
-        }
-        if (rfc8331_interlaced) {
-          if (second_field) {
+        if (ops->interlaced && !tx_ancillary_session_is_fmd(s)) {
+          if (rtp->first_hdr_chunk.f == 0b11) {
             s->port_user_stats.stat_interlace_second_field++;
           } else {
             s->port_user_stats.stat_interlace_first_field++;
@@ -1346,9 +1339,6 @@ static int tx_ancillary_session_tasklet_rtp(struct mtl_main_impl* impl,
   }
   st_tx_mbuf_set_idx(pkt, s->st40_pkt_idx);
   st_tx_mbuf_set_tsc(pkt, pacing->tsc_time_cursor);
-  s->port_user_stats.common.port[MTL_SESSION_PORT_P].build++;
-  s->port_user_stats.common.port[MTL_SESSION_PORT_P].packets++;
-  s->port_user_stats.common.port[MTL_SESSION_PORT_P].bytes += pkt->pkt_len;
 
   if (send_r) {
     if (s->tx_no_chain) {
@@ -1370,6 +1360,9 @@ static int tx_ancillary_session_tasklet_rtp(struct mtl_main_impl* impl,
     s->port_user_stats.common.port[MTL_SESSION_PORT_R].packets++;
     s->port_user_stats.common.port[MTL_SESSION_PORT_R].bytes += pkt_r->pkt_len;
   }
+  s->port_user_stats.common.port[MTL_SESSION_PORT_P].build++;
+  s->port_user_stats.common.port[MTL_SESSION_PORT_P].packets++;
+  s->port_user_stats.common.port[MTL_SESSION_PORT_P].bytes += pkt->pkt_len;
 
   bool done = true;
   ret = tx_ancillary_session_send_pkt(mgr, s, MTL_SESSION_PORT_P, pkt);

@@ -272,6 +272,34 @@ int ut_txa_prepare_rtp_tasklet(ut_txa_ctx* ctx) {
   return 0;
 }
 
+int ut_txa_add_rtp_r_leg(ut_txa_ctx* ctx, unsigned int r_mbufs) {
+  static unsigned int test_idx;
+  struct st_tx_ancillary_session_impl* s = &ctx->session;
+  char name[RTE_RING_NAMESIZE];
+
+  (void)snprintf(name, sizeof(name), "ut_txa_rtp_r_%u", test_idx++);
+  s->ops.num_port = 2;
+  s->port_maps[MTL_SESSION_PORT_R] = MTL_PORT_R;
+  ctx->mgr.ring[MTL_PORT_R] = ut_ring_create(name, 2); /* a ring of 2 holds 1 */
+  s->mbuf_mempool_hdr[MTL_SESSION_PORT_R] =
+      rte_pktmbuf_pool_create(name, r_mbufs, 0, sizeof(struct mt_muf_priv_data),
+                              RTE_MBUF_DEFAULT_BUF_SIZE, (int)rte_socket_id());
+  return ctx->mgr.ring[MTL_PORT_R] && s->mbuf_mempool_hdr[MTL_SESSION_PORT_R] ? 0
+                                                                              : -ENOMEM;
+}
+
+void ut_txa_remove_r_leg(ut_txa_ctx* ctx) {
+  struct st_tx_ancillary_session_impl* s = &ctx->session;
+
+  if (ctx->mgr.ring[MTL_PORT_R]) ut_ring_drain(ctx->mgr.ring[MTL_PORT_R]);
+  rte_ring_free(ctx->mgr.ring[MTL_PORT_R]);
+  ctx->mgr.ring[MTL_PORT_R] = NULL;
+  rte_pktmbuf_free(s->inflight[MTL_SESSION_PORT_R]);
+  s->inflight[MTL_SESSION_PORT_R] = NULL;
+  rte_mempool_free(s->mbuf_mempool_hdr[MTL_SESSION_PORT_R]);
+  s->mbuf_mempool_hdr[MTL_SESSION_PORT_R] = NULL;
+}
+
 int ut_txa_put_app_rtp(ut_txa_ctx* ctx, const uint8_t* rtp, uint16_t len) {
   struct rte_mbuf* m = rte_pktmbuf_alloc(ut_pool());
 
