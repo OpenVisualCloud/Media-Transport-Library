@@ -28,7 +28,9 @@ extern "C" {
  *
  * This struct, struct ipmx_video_info and struct ipmx_jxs_info each hold a header or a
  * block of fixed length, so they never grow. A new Media Info Block gets a struct of its
- * own, at the end of struct ipmx_tx_info and struct ipmx_rx_sr_info.
+ * own. The structs a function fills, struct ipmx_tx_info, struct ipmx_rx_sr_info and
+ * struct ipmx_rx_tp_stat, can grow, at the end only: the application passes the size it
+ * was built with, and the library writes no more and zeroes what it does not know.
  */
 struct ipmx_stream_info {
   /** block version, see ipmx_st20_tx_set_block_version() */
@@ -140,22 +142,24 @@ struct ipmx_rx_tp_stat {
  *   The session port.
  * @param stat
  *   The pointer to save the result.
+ * @param size
+ *   sizeof(*stat) in the application.
  * @return
  *   - 0: Success.
  *   - -EIO: invalid handle.
  *   - -ENOTSUP: IPMX or the timing parser not enabled on the session.
  *   - -EBUSY: the timing parser not started yet, it waits for the stream detection.
- *   - -EINVAL: port not used by the session.
+ *   - -EINVAL: port not used by the session, NULL stat or zero size.
  */
 int ipmx_st20_rx_get_tp_stat(st20_rx_handle handle, enum mtl_session_port port,
-                             struct ipmx_rx_tp_stat* stat);
+                             struct ipmx_rx_tp_stat* stat, size_t size);
 
 /**
  * ipmx_st20_rx_get_tp_stat() of the transport session of an st20p RX pipeline created
  * with ST20P_RX_FLAG_IPMX and ST20P_RX_FLAG_TIMING_PARSER_STAT or _META.
  */
 int ipmx_st20p_rx_get_tp_stat(st20p_rx_handle handle, enum mtl_session_port port,
-                              struct ipmx_rx_tp_stat* stat);
+                              struct ipmx_rx_tp_stat* stat, size_t size);
 
 /**
  * The JPEG XS Media Info Block 0x0008 of an st22 stream, TR-10-15 Part 1 section 9: the
@@ -259,23 +263,25 @@ struct ipmx_rx_sr_info {
  *   The session port, each ST 2022-7 leg has its own Sender Reports.
  * @param info
  *   The pointer to save the info.
+ * @param size
+ *   sizeof(*info) in the application.
  * @return
  *   - 0: Success.
  *   - -EBUSY: no Sender Report accepted yet, only the counters in info are set.
  *   - -EIO: invalid handle.
- *   - -EINVAL: port not used by the session, or NULL info.
+ *   - -EINVAL: port not used by the session, NULL info or zero size.
  *   - -ENOTSUP: IPMX not enabled on the session, or the session has
  *     ST20_RX_FLAG_DATA_PATH_ONLY, it gets no Sender Report.
  */
 int ipmx_st20_rx_get_sr_info(st20_rx_handle handle, enum mtl_session_port port,
-                             struct ipmx_rx_sr_info* info);
+                             struct ipmx_rx_sr_info* info, size_t size);
 
 /**
  * ipmx_st20_rx_get_sr_info() of the transport session of an st20p RX pipeline created
  * with ST20P_RX_FLAG_IPMX.
  */
 int ipmx_st20p_rx_get_sr_info(st20p_rx_handle handle, enum mtl_session_port port,
-                              struct ipmx_rx_sr_info* info);
+                              struct ipmx_rx_sr_info* info, size_t size);
 
 /**
  * ipmx_st20_rx_get_sr_info() of an st22 RX session created with ST22_RX_FLAG_IPMX: the
@@ -289,23 +295,25 @@ int ipmx_st20p_rx_get_sr_info(st20p_rx_handle handle, enum mtl_session_port port
  *   The session port, each ST 2022-7 leg has its own Sender Reports.
  * @param info
  *   The pointer to save the info.
+ * @param size
+ *   sizeof(*info) in the application.
  * @return
  *   - 0: Success.
  *   - -EBUSY: no Sender Report accepted yet, only the counters in info are set.
  *   - -EIO: invalid handle.
- *   - -EINVAL: port not used by the session, or NULL info.
+ *   - -EINVAL: port not used by the session, NULL info or zero size.
  *   - -ENOTSUP: IPMX not enabled on the session, or the session has
  *     ST22_RX_FLAG_DATA_PATH_ONLY, it gets no Sender Report.
  */
 int ipmx_st22_rx_get_sr_info(st22_rx_handle handle, enum mtl_session_port port,
-                             struct ipmx_rx_sr_info* info);
+                             struct ipmx_rx_sr_info* info, size_t size);
 
 /**
  * ipmx_st22_rx_get_sr_info() of the transport session of an st22p RX pipeline created
  * with ST22P_RX_FLAG_IPMX.
  */
 int ipmx_st22p_rx_get_sr_info(st22p_rx_handle handle, enum mtl_session_port port,
-                              struct ipmx_rx_sr_info* info);
+                              struct ipmx_rx_sr_info* info, size_t size);
 
 /**
  * Set the IPMX Info Block block version of an st20 TX session created with
@@ -397,19 +405,22 @@ int ipmx_st20p_tx_set_ts_refclk(st20p_tx_handle handle, const char* ts_refclk);
  *   The handle to the tx st2110-20(video) session.
  * @param info
  *   The pointer to save the info.
+ * @param size
+ *   sizeof(*info) in the application.
  * @return
  *   - 0: Success.
  *   - -EIO: invalid handle.
  *   - -ENOTSUP: IPMX not enabled on the session.
- *   - -EINVAL: NULL info.
+ *   - -EINVAL: NULL info or zero size.
  */
-int ipmx_st20_tx_get_info(st20_tx_handle handle, struct ipmx_tx_info* info);
+int ipmx_st20_tx_get_info(st20_tx_handle handle, struct ipmx_tx_info* info, size_t size);
 
 /**
  * ipmx_st20_tx_get_info() of the transport session of an st20p TX pipeline created with
  * ST20P_TX_FLAG_IPMX.
  */
-int ipmx_st20p_tx_get_info(st20p_tx_handle handle, struct ipmx_tx_info* info);
+int ipmx_st20p_tx_get_info(st20p_tx_handle handle, struct ipmx_tx_info* info,
+                           size_t size);
 
 /**
  * ipmx_st20_tx_set_block_version() of an st22 TX session created with ST22_TX_FLAG_IPMX.
@@ -466,19 +477,22 @@ int ipmx_st22p_tx_set_ts_refclk(st22p_tx_handle handle, const char* ts_refclk);
  *   The handle to the tx st2110-22(compressed video) session.
  * @param info
  *   The pointer to save the info.
+ * @param size
+ *   sizeof(*info) in the application.
  * @return
  *   - 0: Success.
  *   - -EIO: invalid handle.
  *   - -ENOTSUP: IPMX not enabled on the session.
- *   - -EINVAL: NULL info.
+ *   - -EINVAL: NULL info or zero size.
  */
-int ipmx_st22_tx_get_info(st22_tx_handle handle, struct ipmx_tx_info* info);
+int ipmx_st22_tx_get_info(st22_tx_handle handle, struct ipmx_tx_info* info, size_t size);
 
 /**
  * ipmx_st22_tx_get_info() of the transport session of an st22p TX pipeline created with
  * ST22P_TX_FLAG_IPMX.
  */
-int ipmx_st22p_tx_get_info(st22p_tx_handle handle, struct ipmx_tx_info* info);
+int ipmx_st22p_tx_get_info(st22p_tx_handle handle, struct ipmx_tx_info* info,
+                           size_t size);
 
 /** A buffer of this size holds any SDP ipmx_st20_tx_get_sdp() or ipmx_st22_tx_get_sdp()
  * builds, NUL included */

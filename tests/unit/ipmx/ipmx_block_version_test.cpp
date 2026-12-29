@@ -114,11 +114,6 @@ TEST_F(IpmxBlockVersionTest, IpmxOffSessionRejected) {
   EXPECT_EQ(ut_sr_get_info(ctx_, &info), -ENOTSUP);
 }
 
-TEST_F(IpmxBlockVersionTest, NullInfoRejected) {
-  ASSERT_EQ(ut_sr_attach(ctx_), 0);
-  EXPECT_EQ(ut_sr_get_info(ctx_, nullptr), -EINVAL);
-}
-
 struct GetterCase {
   const char* name;
   enum st20_fmt fmt;

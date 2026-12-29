@@ -253,10 +253,6 @@ int ipmx_sr_tx_set_ts_refclk(struct st_tx_video_session_impl* s, const char* ts_
 
 int ipmx_sr_tx_get_info(struct st_tx_video_session_impl* s, struct ipmx_tx_info* info) {
   if (!ipmx_sr_tx_on(s, __func__)) return -ENOTSUP;
-  if (!info) {
-    err("%s(%d), NULL info\n", __func__, s->idx);
-    return -EINVAL;
-  }
   ipmx_desc_get_info(&s->ipmx_sr->desc, info);
   return 0;
 }

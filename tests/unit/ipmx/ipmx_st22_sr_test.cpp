@@ -250,7 +250,9 @@ TEST_F(IpmxSt22SrRgb10Test, GetInfoIsRgbDepthTen) {
   ASSERT_NO_FATAL_FAILURE(Attach());
   for (bool pipeline : {false, true}) {
     struct ipmx_tx_info info;
-    ASSERT_EQ(ut_sr_api_st22_get_info(ctx_, pipeline, true, &info), 0);
+    ASSERT_EQ(
+        ut_sr_api_st22_get_info(ctx_, pipeline, true, &info, sizeof(struct ipmx_tx_info)),
+        0);
     EXPECT_STREQ(info.video.sampling, "RGB");
     EXPECT_EQ(info.video.depth, 10);
   }
@@ -456,11 +458,13 @@ TEST_F(IpmxSt22SrApiTest, SetTsRefclkAppliesAndBumpsTheVersion) {
   ASSERT_EQ(ut_sr_api_st22_set_ts_refclk(ctx_, false, true, gm.c_str()), 0);
   EXPECT_EQ(SrRefclk(), gm);
   struct ipmx_tx_info info;
-  ASSERT_EQ(ut_sr_api_st22_get_info(ctx_, false, true, &info), 0);
+  ASSERT_EQ(
+      ut_sr_api_st22_get_info(ctx_, false, true, &info, sizeof(struct ipmx_tx_info)), 0);
   EXPECT_EQ(info.stream.version, 1);
   ASSERT_EQ(ut_sr_api_st22_set_ts_refclk(ctx_, true, true, nullptr), 0);
   EXPECT_EQ(SrRefclk(), "localmac=02-00-00-00-00-01");
-  ASSERT_EQ(ut_sr_api_st22_get_info(ctx_, true, true, &info), 0);
+  ASSERT_EQ(ut_sr_api_st22_get_info(ctx_, true, true, &info, sizeof(struct ipmx_tx_info)),
+            0);
   EXPECT_EQ(info.stream.version, 2);
   EXPECT_EQ(ut_sr_api_st22_set_ts_refclk(ctx_, false, true, "sender"), -EINVAL);
 }
@@ -471,13 +475,17 @@ TEST_F(IpmxSt22SrApiTest, GetInfoReturnsTheMib0003Values) {
   for (bool pipeline : {false, true}) {
     struct ipmx_tx_info info;
     memset(&info, 0xa5, sizeof(info));
-    ASSERT_EQ(ut_sr_api_st22_get_info(ctx_, pipeline, true, &info), 0);
+    ASSERT_EQ(
+        ut_sr_api_st22_get_info(ctx_, pipeline, true, &info, sizeof(struct ipmx_tx_info)),
+        0);
     EXPECT_STREQ(info.video.sampling, "RGB");
     EXPECT_EQ(info.video.depth, 8);
     EXPECT_FALSE(info.video.gpm);
     EXPECT_EQ(info.video.width, 1920);
     EXPECT_STREQ(info.stream.ts_refclk, "localmac=02-00-00-00-00-01");
-    EXPECT_EQ(ut_sr_api_st22_get_info(ctx_, pipeline, true, nullptr), -EINVAL);
+    EXPECT_EQ(ut_sr_api_st22_get_info(ctx_, pipeline, true, nullptr,
+                                      sizeof(struct ipmx_tx_info)),
+              -EINVAL);
   }
 }
 
@@ -488,13 +496,17 @@ TEST_F(IpmxSt22SrApiTest, WithoutIpmxOrOnAWrongHandle) {
   for (bool pipeline : {false, true}) {
     EXPECT_EQ(ut_sr_api_st22_set_block_version(ctx_, pipeline, true, 1), -ENOTSUP);
     EXPECT_EQ(ut_sr_api_st22_set_ts_refclk(ctx_, pipeline, true, nullptr), -ENOTSUP);
-    EXPECT_EQ(ut_sr_api_st22_get_info(ctx_, pipeline, true, &info), -ENOTSUP);
+    EXPECT_EQ(
+        ut_sr_api_st22_get_info(ctx_, pipeline, true, &info, sizeof(struct ipmx_tx_info)),
+        -ENOTSUP);
   }
   ASSERT_NO_FATAL_FAILURE(Attach());
   for (bool pipeline : {false, true}) {
     EXPECT_EQ(ut_sr_api_st22_set_block_version(ctx_, pipeline, false, 1), -EIO);
     EXPECT_EQ(ut_sr_api_st22_set_ts_refclk(ctx_, pipeline, false, nullptr), -EIO);
-    EXPECT_EQ(ut_sr_api_st22_get_info(ctx_, pipeline, false, &info), -EIO);
+    EXPECT_EQ(ut_sr_api_st22_get_info(ctx_, pipeline, false, &info,
+                                      sizeof(struct ipmx_tx_info)),
+              -EIO);
   }
 }
 

@@ -795,7 +795,7 @@ static void* rx_frame_thread(void* arg) {
 /* Read the Sender Reports of one port; print the Info Block when it is new or changed. */
 static void check_sr(st22p_rx_handle rx, uint64_t* last_changes, bool* seen) {
   struct ipmx_rx_sr_info sr;
-  int ret = ipmx_st22p_rx_get_sr_info(rx, MTL_SESSION_PORT_P, &sr);
+  int ret = ipmx_st22p_rx_get_sr_info(rx, MTL_SESSION_PORT_P, &sr, sizeof(sr));
   if (ret == -EBUSY) {
     printf("no Sender Report yet\n");
     return;
@@ -980,7 +980,7 @@ resolution, rate), read the old block version and set the new one before the fir
 
 ```c
 struct ipmx_tx_info info;
-int ret = ipmx_st20p_tx_get_info(old_tx, &info);
+int ret = ipmx_st20p_tx_get_info(old_tx, &info, sizeof(info));
 st20p_tx_free(old_tx);
 st20p_tx_handle tx = st20p_tx_create(mtl, &new_ops);
 if (ret == 0) ipmx_st20p_tx_set_block_version(tx, (uint8_t)(info.stream.version + 1));

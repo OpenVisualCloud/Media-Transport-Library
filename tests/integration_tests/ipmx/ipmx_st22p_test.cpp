@@ -134,17 +134,22 @@ TEST(Ipmx_st22p, rx_get_sr_info_errors) {
   st22p_rx_handle handle = st22p_rx_create(ctx->handle, &ops);
   ASSERT_NE(handle, nullptr);
   memset(&sr, 0xee, sizeof(sr));
-  EXPECT_EQ(ipmx_st22p_rx_get_sr_info(handle, MTL_SESSION_PORT_P, &sr), -EBUSY);
+  EXPECT_EQ(ipmx_st22p_rx_get_sr_info(handle, MTL_SESSION_PORT_P, &sr, sizeof(sr)),
+            -EBUSY);
   EXPECT_EQ(sr.received, 0u);
   EXPECT_EQ(sr.malformed, 0u);
-  EXPECT_EQ(ipmx_st22p_rx_get_sr_info(handle, MTL_SESSION_PORT_R, &sr), -EINVAL);
-  EXPECT_EQ(ipmx_st22p_rx_get_sr_info(handle, MTL_SESSION_PORT_P, nullptr), -EINVAL);
+  EXPECT_EQ(ipmx_st22p_rx_get_sr_info(handle, MTL_SESSION_PORT_R, &sr, sizeof(sr)),
+            -EINVAL);
+  EXPECT_EQ(ipmx_st22p_rx_get_sr_info(handle, MTL_SESSION_PORT_P, nullptr,
+                                      sizeof(struct ipmx_rx_sr_info)),
+            -EINVAL);
   st22p_rx_free(handle);
 
   ops.flags = 0;
   handle = st22p_rx_create(ctx->handle, &ops);
   ASSERT_NE(handle, nullptr);
-  EXPECT_EQ(ipmx_st22p_rx_get_sr_info(handle, MTL_SESSION_PORT_P, &sr), -ENOTSUP);
+  EXPECT_EQ(ipmx_st22p_rx_get_sr_info(handle, MTL_SESSION_PORT_P, &sr, sizeof(sr)),
+            -ENOTSUP);
   st22p_rx_free(handle);
 }
 
@@ -207,7 +212,8 @@ static void ipmx_st22p_sdp_dump(const std::string& sdp, const std::string& tag) 
 /* the TX info and SDP after the stream, so they reflect every Sender Report sent */
 static void ipmx_st22p_sr_save_tx_info(st22p_tx_handle handle) {
   ipmx_st22p_sr_tx_info_valid =
-      ipmx_st22p_tx_get_info(handle, &ipmx_st22p_sr_tx_info) == 0;
+      ipmx_st22p_tx_get_info(handle, &ipmx_st22p_sr_tx_info,
+                             sizeof(ipmx_st22p_sr_tx_info)) == 0;
   EXPECT_TRUE(ipmx_st22p_sr_tx_info_valid);
   ipmx_st22p_sdp_tx = ipmx_st22p_sdp(handle);
   info("%s, sdp:\n%s", __func__, ipmx_st22p_sdp_tx.c_str());
@@ -357,7 +363,7 @@ static void ipmx_st22p_sdp_check_media() {
 static void ipmx_st22p_sr_check_port(st22p_rx_handle handle, enum mtl_session_port port) {
   struct ipmx_rx_sr_info sr;
 
-  ASSERT_EQ(ipmx_st22p_rx_get_sr_info(handle, port, &sr), 0) << port;
+  ASSERT_EQ(ipmx_st22p_rx_get_sr_info(handle, port, &sr, sizeof(sr)), 0) << port;
   info("%s(%d), received %" PRIu64 " malformed %" PRIu64 " info malformed %" PRIu64
        " no info %" PRIu64 " ssrc mismatch %" PRIu64 " unknown mib %" PRIu64
        ", ssrc %u rtp %u cname %s version %u ppih 0x%04x plev 0x%04x\n",
@@ -554,7 +560,7 @@ static void ipmx_st22p_sdp_change_mid_stream(st22p_tx_handle* tx, st22p_rx_handl
   EXPECT_EQ(ipmx_st22p_sdp_sess_version(ipmx_st22p_sdp_before), 1u);
   ASSERT_EQ(ipmx_st22p_tx_set_ts_refclk(tx[0], ipmx_st22p_ts_refclk), 0);
   for (int i = 0; i < 100; i++) {
-    ASSERT_EQ(ipmx_st22p_tx_get_info(tx[0], &info), 0);
+    ASSERT_EQ(ipmx_st22p_tx_get_info(tx[0], &info, sizeof(info)), 0);
     if (!strcmp(info.stream.ts_refclk, ipmx_st22p_ts_refclk)) break;
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
@@ -563,11 +569,11 @@ static void ipmx_st22p_sdp_change_mid_stream(st22p_tx_handle* tx, st22p_rx_handl
   ipmx_st22p_sdp_expect_change(ipmx_st22p_sdp_before, ipmx_st22p_sdp_refclk, 2,
                                {"a=ts-refclk:"});
 
-  ASSERT_EQ(ipmx_st22p_tx_get_info(tx[0], &info), 0);
+  ASSERT_EQ(ipmx_st22p_tx_get_info(tx[0], &info, sizeof(info)), 0);
   EXPECT_EQ(info.stream.version, 1);
   ASSERT_EQ(ipmx_st22p_tx_set_block_version(tx[0], info.stream.version + 1), 0);
   for (int i = 0; i < 100; i++) {
-    if (ipmx_st22p_rx_get_sr_info(rx[0], MTL_SESSION_PORT_P, &sr) == 0 &&
+    if (ipmx_st22p_rx_get_sr_info(rx[0], MTL_SESSION_PORT_P, &sr, sizeof(sr)) == 0 &&
         sr.stream.version == info.stream.version + 1)
       break;
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -673,7 +679,8 @@ static void ipmx_st22p_sr_none(st22p_rx_handle handle) {
   struct ipmx_rx_sr_info sr;
 
   memset(&sr, 0xee, sizeof(sr));
-  EXPECT_EQ(ipmx_st22p_rx_get_sr_info(handle, MTL_SESSION_PORT_P, &sr), -EBUSY);
+  EXPECT_EQ(ipmx_st22p_rx_get_sr_info(handle, MTL_SESSION_PORT_P, &sr, sizeof(sr)),
+            -EBUSY);
   EXPECT_EQ(sr.received, 0u);
   EXPECT_EQ(sr.malformed, 0u);
   EXPECT_EQ(sr.ssrc_mismatch, 0u);

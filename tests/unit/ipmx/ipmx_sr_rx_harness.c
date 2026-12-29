@@ -350,35 +350,35 @@ int ut_srrx_get(ut_srrx_ctx* ctx, int s_port, struct ipmx_rx_sr_info* info) {
 }
 
 int ut_srrx_api_get(ut_srrx_ctx* ctx, int s_port, struct ipmx_rx_sr_info* info,
-                    bool valid_handle) {
+                    size_t size, bool valid_handle) {
   ctx->handle.type = valid_handle ? MT_HANDLE_RX_VIDEO : MT_HANDLE_TX_VIDEO;
-  int ret = ipmx_st20_rx_get_sr_info(&ctx->handle, s_port, info);
+  int ret = ipmx_st20_rx_get_sr_info(&ctx->handle, s_port, info, size);
   ctx->handle.type = MT_HANDLE_RX_VIDEO;
   return ret;
 }
 
 int ut_srrx_api_get_pipeline(ut_srrx_ctx* ctx, int s_port, struct ipmx_rx_sr_info* info,
-                             bool valid_handle) {
+                             size_t size, bool valid_handle) {
   ctx->pipeline.type =
       valid_handle ? MT_ST20_HANDLE_PIPELINE_RX : MT_ST20_HANDLE_PIPELINE_TX;
-  int ret = ipmx_st20p_rx_get_sr_info(&ctx->pipeline, s_port, info);
+  int ret = ipmx_st20p_rx_get_sr_info(&ctx->pipeline, s_port, info, size);
   ctx->pipeline.type = MT_ST20_HANDLE_PIPELINE_RX;
   return ret;
 }
 
 int ut_srrx_api_get_st22(ut_srrx_ctx* ctx, int s_port, struct ipmx_rx_sr_info* info,
-                         bool valid_handle) {
+                         size_t size, bool valid_handle) {
   ctx->st22_handle.type = valid_handle ? MT_ST22_HANDLE_RX_VIDEO : MT_HANDLE_RX_VIDEO;
-  int ret = ipmx_st22_rx_get_sr_info(&ctx->st22_handle, s_port, info);
+  int ret = ipmx_st22_rx_get_sr_info(&ctx->st22_handle, s_port, info, size);
   ctx->st22_handle.type = MT_ST22_HANDLE_RX_VIDEO;
   return ret;
 }
 
 int ut_srrx_api_get_st22p(ut_srrx_ctx* ctx, int s_port, struct ipmx_rx_sr_info* info,
-                          bool valid_handle) {
+                          size_t size, bool valid_handle) {
   ctx->st22_pipeline.type =
       valid_handle ? MT_ST22_HANDLE_PIPELINE_RX : MT_ST20_HANDLE_PIPELINE_RX;
-  int ret = ipmx_st22p_rx_get_sr_info(&ctx->st22_pipeline, s_port, info);
+  int ret = ipmx_st22p_rx_get_sr_info(&ctx->st22_pipeline, s_port, info, size);
   ctx->st22_pipeline.type = MT_ST22_HANDLE_PIPELINE_RX;
   return ret;
 }

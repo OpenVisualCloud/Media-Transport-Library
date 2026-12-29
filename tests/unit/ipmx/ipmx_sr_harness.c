@@ -378,12 +378,12 @@ int ut_sr_api_st22_set_ts_refclk(ut_sr_ctx* ctx, bool pipeline, bool valid_handl
 }
 
 int ut_sr_api_st22_get_info(ut_sr_ctx* ctx, bool pipeline, bool valid_handle,
-                            struct ipmx_tx_info* info) {
+                            struct ipmx_tx_info* info, size_t size) {
   int ret;
 
   ut_sr_st22_handle_types(ctx, pipeline, valid_handle);
-  ret = pipeline ? ipmx_st22p_tx_get_info(&ctx->st22p, info)
-                 : ipmx_st22_tx_get_info(&ctx->st22_handle, info);
+  ret = pipeline ? ipmx_st22p_tx_get_info(&ctx->st22p, info, size)
+                 : ipmx_st22_tx_get_info(&ctx->st22_handle, info, size);
   ut_sr_st22_handle_types(ctx, pipeline, true);
   return ret;
 }
@@ -508,6 +508,12 @@ int ut_sr_get_sdp_in_callback(ut_sr_ctx* ctx, bool held, char* buf, size_t len,
   atomic_store(&ctx->mgr.dp_slot.idx, -1);
   sch->t_pid = 0;
   return ret;
+}
+
+int ut_sr_api_get_info(ut_sr_ctx* ctx, bool pipeline, struct ipmx_tx_info* info,
+                       size_t size) {
+  return pipeline ? ipmx_st20p_tx_get_info(&ctx->pipeline, info, size)
+                  : ipmx_st20_tx_get_info(&ctx->handle, info, size);
 }
 
 void ut_sr_leave_slot(ut_sr_ctx* ctx) {

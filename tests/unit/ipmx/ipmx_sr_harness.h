@@ -81,7 +81,7 @@ int ut_sr_api_st22_set_block_version(ut_sr_ctx* ctx, bool pipeline, bool valid_h
 int ut_sr_api_st22_set_ts_refclk(ut_sr_ctx* ctx, bool pipeline, bool valid_handle,
                                  const char* ts_refclk);
 int ut_sr_api_st22_get_info(ut_sr_ctx* ctx, bool pipeline, bool valid_handle,
-                            struct ipmx_tx_info* info);
+                            struct ipmx_tx_info* info, size_t size);
 int ut_sr_api_st22_get_sdp(ut_sr_ctx* ctx, bool pipeline, bool valid_handle, char* buf,
                            size_t len);
 /* the session's recovery_idx, read by ipmx_sr_tx_init() */
@@ -108,6 +108,9 @@ void ut_sr_set_ts_refclk_begin(ut_sr_ctx* ctx, const char* ts_refclk);
 void ut_sr_set_ts_refclk_end(ut_sr_ctx* ctx);
 /* ipmx_sr_tx_get_info() of the session */
 int ut_sr_get_info(ut_sr_ctx* ctx, struct ipmx_tx_info* info);
+/* the public ipmx_st20[p]_tx_get_info() */
+int ut_sr_api_get_info(ut_sr_ctx* ctx, bool pipeline, struct ipmx_tx_info* info,
+                       size_t size);
 /* ipmx_sr_tx_get_sdp() of the session */
 int ut_sr_get_sdp(ut_sr_ctx* ctx, char* buf, size_t len);
 /* takes the session out of its manager's slot, as one a migration moved meanwhile */

@@ -173,8 +173,8 @@ int ipmx_sr_rx_get_info(struct st_rx_video_session_impl* s, enum mtl_session_por
     dbg("%s(%d), IPMX not enabled\n", __func__, s->idx);
     return -ENOTSUP;
   }
-  if (!info || port >= s->ops.num_port) {
-    err("%s(%d), invalid port %d or info %p\n", __func__, s->idx, port, info);
+  if (port >= s->ops.num_port) {
+    err("%s(%d), invalid port %d\n", __func__, s->idx, port);
     return -EINVAL;
   }
   if (!s->ipmx_sr) {

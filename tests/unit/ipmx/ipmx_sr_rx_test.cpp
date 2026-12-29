@@ -931,8 +931,12 @@ TEST_F(IpmxSrRxSessionTest, St22DataPathOnlyHasNoQueue) {
   EXPECT_FALSE(ut_srrx_has_state(ctx_));
   EXPECT_EQ(ut_srrx_rxq_gets(ctx_), 0);
   struct ipmx_rx_sr_info info;
-  EXPECT_EQ(ut_srrx_api_get_st22(ctx_, kPortP, &info, true), -ENOTSUP);
-  EXPECT_EQ(ut_srrx_api_get_st22p(ctx_, kPortP, &info, true), -ENOTSUP);
+  EXPECT_EQ(
+      ut_srrx_api_get_st22(ctx_, kPortP, &info, sizeof(struct ipmx_rx_sr_info), true),
+      -ENOTSUP);
+  EXPECT_EQ(
+      ut_srrx_api_get_st22p(ctx_, kPortP, &info, sizeof(struct ipmx_rx_sr_info), true),
+      -ENOTSUP);
 }
 
 /* the public st22 / st22p getters: the st22 handle types only, then the st20 return
@@ -942,18 +946,33 @@ TEST_F(IpmxSrRxSessionTest, St22PublicGetters) {
   ut_srrx_set_st22_flags(ctx_, ST22_RX_FLAG_IPMX);
   ASSERT_EQ(ut_srrx_attach(ctx_), 0);
   struct ipmx_rx_sr_info info;
-  EXPECT_EQ(ut_srrx_api_get_st22(ctx_, kPortP, &info, false), -EIO);
-  EXPECT_EQ(ut_srrx_api_get_st22p(ctx_, kPortP, &info, false), -EIO);
-  EXPECT_EQ(ut_srrx_api_get_st22(ctx_, kPortP, &info, true), -EBUSY);
-  EXPECT_EQ(ut_srrx_api_get_st22p(ctx_, kPortP, &info, true), -EBUSY);
-  EXPECT_EQ(ut_srrx_api_get_st22(ctx_, kPortR, &info, true), -EINVAL);
-  EXPECT_EQ(ut_srrx_api_get_st22p(ctx_, kPortP, nullptr, true), -EINVAL);
+  EXPECT_EQ(
+      ut_srrx_api_get_st22(ctx_, kPortP, &info, sizeof(struct ipmx_rx_sr_info), false),
+      -EIO);
+  EXPECT_EQ(
+      ut_srrx_api_get_st22p(ctx_, kPortP, &info, sizeof(struct ipmx_rx_sr_info), false),
+      -EIO);
+  EXPECT_EQ(
+      ut_srrx_api_get_st22(ctx_, kPortP, &info, sizeof(struct ipmx_rx_sr_info), true),
+      -EBUSY);
+  EXPECT_EQ(
+      ut_srrx_api_get_st22p(ctx_, kPortP, &info, sizeof(struct ipmx_rx_sr_info), true),
+      -EBUSY);
+  EXPECT_EQ(
+      ut_srrx_api_get_st22(ctx_, kPortR, &info, sizeof(struct ipmx_rx_sr_info), true),
+      -EINVAL);
+  EXPECT_EQ(
+      ut_srrx_api_get_st22p(ctx_, kPortP, nullptr, sizeof(struct ipmx_rx_sr_info), true),
+      -EINVAL);
   Receive(VsfJxsv(true));
   memset(&info, 0, sizeof(info));
-  EXPECT_EQ(ut_srrx_api_get_st22(ctx_, kPortP, &info, true), 0);
+  EXPECT_EQ(
+      ut_srrx_api_get_st22(ctx_, kPortP, &info, sizeof(struct ipmx_rx_sr_info), true), 0);
   EXPECT_TRUE(info.has_jxs_mib);
   memset(&info, 0, sizeof(info));
-  EXPECT_EQ(ut_srrx_api_get_st22p(ctx_, kPortP, &info, true), 0);
+  EXPECT_EQ(
+      ut_srrx_api_get_st22p(ctx_, kPortP, &info, sizeof(struct ipmx_rx_sr_info), true),
+      0);
   EXPECT_TRUE(info.has_jxs_mib);
   EXPECT_EQ(info.jxs.ppih, 0x1500);
 }
@@ -966,8 +985,12 @@ TEST_F(IpmxSrRxSessionTest, St22FlagOffIsNotSupported) {
   EXPECT_FALSE(ut_srrx_has_state(ctx_));
   EXPECT_EQ(ut_srrx_rxq_gets(ctx_), 0);
   struct ipmx_rx_sr_info info;
-  EXPECT_EQ(ut_srrx_api_get_st22(ctx_, kPortP, &info, true), -ENOTSUP);
-  EXPECT_EQ(ut_srrx_api_get_st22p(ctx_, kPortP, &info, true), -ENOTSUP);
+  EXPECT_EQ(
+      ut_srrx_api_get_st22(ctx_, kPortP, &info, sizeof(struct ipmx_rx_sr_info), true),
+      -ENOTSUP);
+  EXPECT_EQ(
+      ut_srrx_api_get_st22p(ctx_, kPortP, &info, sizeof(struct ipmx_rx_sr_info), true),
+      -ENOTSUP);
 }
 
 /* st22_rx_update_source() puts and gets the queues as st20 does: the port starts over
@@ -1017,23 +1040,29 @@ TEST_F(IpmxSrRxSessionTest, BusyBeforeFirstSr) {
 }
 
 /* the getter rejects a port the session does not use and a NULL info */
-TEST_F(IpmxSrRxSessionTest, InvalidArgsRejected) {
+TEST_F(IpmxSrRxSessionTest, UnusedPortRejected) {
   ASSERT_NO_FATAL_FAILURE(Attach());
   struct ipmx_rx_sr_info info;
   EXPECT_EQ(ut_srrx_get(ctx_, kPortR, &info), -EINVAL);
-  EXPECT_EQ(ut_srrx_get(ctx_, kPortP, nullptr), -EINVAL);
 }
 
 /* the public getters check the handle type; st20p reaches the transport session */
 TEST_F(IpmxSrRxSessionTest, PublicGetters) {
   ASSERT_NO_FATAL_FAILURE(Attach());
   struct ipmx_rx_sr_info info;
-  EXPECT_EQ(ut_srrx_api_get(ctx_, kPortP, &info, false), -EIO);
-  EXPECT_EQ(ut_srrx_api_get_pipeline(ctx_, kPortP, &info, false), -EIO);
-  EXPECT_EQ(ut_srrx_api_get(ctx_, kPortP, &info, true), -EBUSY);
+  EXPECT_EQ(ut_srrx_api_get(ctx_, kPortP, &info, sizeof(struct ipmx_rx_sr_info), false),
+            -EIO);
+  EXPECT_EQ(ut_srrx_api_get_pipeline(ctx_, kPortP, &info, sizeof(struct ipmx_rx_sr_info),
+                                     false),
+            -EIO);
+  EXPECT_EQ(ut_srrx_api_get(ctx_, kPortP, &info, sizeof(struct ipmx_rx_sr_info), true),
+            -EBUSY);
   Receive(IpmxSr());
-  EXPECT_EQ(ut_srrx_api_get(ctx_, kPortP, &info, true), 0);
-  EXPECT_EQ(ut_srrx_api_get_pipeline(ctx_, kPortP, &info, true), 0);
+  EXPECT_EQ(ut_srrx_api_get(ctx_, kPortP, &info, sizeof(struct ipmx_rx_sr_info), true),
+            0);
+  EXPECT_EQ(
+      ut_srrx_api_get_pipeline(ctx_, kPortP, &info, sizeof(struct ipmx_rx_sr_info), true),
+      0);
   EXPECT_EQ(info.received, 1u);
 }
 
