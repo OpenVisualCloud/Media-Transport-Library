@@ -40,7 +40,7 @@ Each directory holds the harnesses and the cases of one part of `lib/src/`. The 
 | `datapath/` | `mt_dp_socket.c`: the kernel socket TX and RX paths over loopback. `mt_queue.c`: RX queue selection without a flow | 3 | 4 |
 | `dma/` | The IOVA map table (`mt_map_add()`, `mt_map_remove()`). The `MTL_FLAG_DMA_AUTO` probe of `mt_dma.c` and `mt_dma_auto.c`, over a fake PCI device tree. The DMA converters, through the software `dma_skeleton` dmadev of DPDK: the CPU fallback of le10-to-be10 over a fake DMA device, and the be12-to-yuv422p12le VBMI converter | 5 | 40 |
 | `fmt/` | The color format conversions (`Cvt`: each SIMD level against the scalar code), the format, frame and frame rate API, `st_frame_period_ns()` | 13 | 55 |
-| `main/` | `mt_main.c`: TSC calibration, the `mtl_init()` parameter checks, the Sapphire Rapids tuning, the version, memcpy and media clock API, the IPC send to MtlManager, the admin thread (session migration, wake) | 12 | 64 |
+| `main/` | `mt_main.c`: TSC calibration, the `mtl_init()` parameter checks, the Sapphire Rapids tuning, the DMA calls in IOVA PA and VA mode, the version, memcpy and media clock API, the IPC send to MtlManager, the admin thread (session migration, wake) | 13 | 66 |
 | `cni/` | `mt_cni.c`, `mt_dhcp.c`: the bounds of the CNI RX dispatch of control frames | 7 | 34 |
 | `ptp/` | `mt_ptp.c`: the servo, the delta adjustment, user sync, the delta calculation, T3, the parse bounds | 9 | 39 |
 | `sch/` | `mt_sch.c`: the scheduler API, the memory policy, the loop average, the file lock, the lcore allocation (also in shared memory), the quiescent state | 9 | 21 |

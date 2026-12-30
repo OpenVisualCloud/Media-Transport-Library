@@ -309,6 +309,7 @@ unit_sources = [
   'main/mtl_init_params_test.cpp',
   'main/mt_spr_tuning_test.cpp',
   'main/mtl_misc_test.cpp',
+  'main/mtl_dma_iova_pa_test.cpp',
   'main/mt_instance_harness.c',
   'main/mt_instance_test.cpp',
   'main/mt_admin_migrate_test.cpp',
