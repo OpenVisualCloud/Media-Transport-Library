@@ -52,10 +52,12 @@ TEST_P(St20TxTrsFuzz, HoldsEveryMbufOnceAndSendsItInOrderAndOnTime) {
       ut_trs_set_drain(ctx, 0, 3700);
       ut_trs_set_credit(ctx, 0, 20000);
     }
+    /* each fourth stream has frames of 1 to 6 pkts, so also shorter than a bulk */
+    const uint32_t frame_pkts = seed % 4 ? 30 : seed / 4;
     const char* what = nullptr;
     int step = -1;
     ut_session::capture_stderr(
-        [&] { step = ut_trs_fuzz(ctx, w.way, seed, 3000, 30, &what); });
+        [&] { step = ut_trs_fuzz(ctx, w.way, seed, 3000, frame_pkts, &what); });
     EXPECT_EQ(0, step) << "seed " << seed << ": " << (what ? what : "");
     ut_trs_destroy(ctx);
     if (step) break;

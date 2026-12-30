@@ -626,7 +626,6 @@ static int tx_ancillary_session_build_packet(struct st_tx_ancillary_session_impl
   mt_memcpy(rtp, &s->hdr[MTL_SESSION_PORT_P].rtp, sizeof(*rtp));
 
   /* update rtp */
-  tx_ancillary_set_rtp_seq(s, rtp);
   rtp->base.tmstamp = htonl(s->pacing.rtp_time_stamp);
 
   bool test_no_marker = TX_ANC_TEST_NO_MARKER(s);
@@ -640,25 +639,15 @@ static int tx_ancillary_session_build_packet(struct st_tx_ancillary_session_impl
   TX_ANC_TEST_CLAMP_ANC_IDX(s, anc_idx, anc_count);
   int idx = 0;
   for (idx = anc_idx; idx < anc_count; idx++) {
-    uint16_t udw_size = src->meta[idx].udw_size;
     uint32_t used = (uint32_t)(payload - (uint8_t*)&rtp[1]);
-    if (!s->split_payload &&
-        (used + st40_rfc8331_payload_bytes(udw_size)) > s->max_pkt_len)
-      break;
-
-    if (used >= s->max_pkt_len) {
-      err("%s(%d), ANC packet too large for MTU (used=%u max=%u)\n", __func__, s->idx,
-          used, s->max_pkt_len);
-      s->stat_build_ret_code = -STI_FRAME_ANC_TOO_LARGE;
-      return -STI_FRAME_ANC_TOO_LARGE;
-    }
     uint32_t room = s->max_pkt_len - used;
     uint32_t written = 0;
     int ret = st40_rfc8331_encode_packet(payload, room, &src->meta[idx],
                                          &src->data[src->meta[idx].udw_offset], &written);
     if (ret == -ENOSPC) {
-      err("%s(%d), ANC packet too large for MTU (size=%u max=%u)\n", __func__, s->idx,
-          st40_rfc8331_payload_bytes(udw_size), s->max_pkt_len);
+      err("%s(%d), frame %u not sent, its %d ANC need more than the %u bytes of a pkt: "
+          "see ST40_TX_FLAG_SPLIT_ANC_BY_PKT\n",
+          __func__, s->idx, s->st40_frame_idx, anc_count, s->max_pkt_len);
       s->stat_build_ret_code = -STI_FRAME_ANC_TOO_LARGE;
       return -STI_FRAME_ANC_TOO_LARGE;
     } else if (ret < 0) {
@@ -666,7 +655,7 @@ static int tx_ancillary_session_build_packet(struct st_tx_ancillary_session_impl
       s->stat_build_ret_code = ret;
       return ret;
     }
-    TX_ANC_TEST_CORRUPT_PARITY(s, payload, udw_size);
+    TX_ANC_TEST_CORRUPT_PARITY(s, payload, src->meta[idx].udw_size);
     payload += written;
 
     if (s->split_payload) {
@@ -674,6 +663,7 @@ static int tx_ancillary_session_build_packet(struct st_tx_ancillary_session_impl
       break;
     }
   }
+  tx_ancillary_set_rtp_seq(s, rtp); /* a refused frame takes no seq */
   int payload_size = payload - (uint8_t*)&rtp[1];
   pkt->data_len += payload_size + sizeof(struct st40_rfc8331_rtp_hdr);
   pkt->pkt_len = pkt->data_len;
@@ -715,7 +705,6 @@ static int tx_ancillary_session_build_rtp_packet(struct st_tx_ancillary_session_
   mt_memcpy(rtp, &s->hdr[MTL_SESSION_PORT_P].rtp, sizeof(*rtp));
 
   /* update rtp */
-  tx_ancillary_set_rtp_seq(s, rtp);
   rtp->base.tmstamp = htonl(s->pacing.rtp_time_stamp);
 
   bool test_no_marker = TX_ANC_TEST_NO_MARKER(s);
@@ -728,25 +717,15 @@ static int tx_ancillary_session_build_rtp_packet(struct st_tx_ancillary_session_
   TX_ANC_TEST_CLAMP_ANC_IDX(s, anc_idx, anc_count);
   int idx = 0;
   for (idx = anc_idx; idx < anc_count; idx++) {
-    uint16_t udw_size = src->meta[idx].udw_size;
     uint32_t used = (uint32_t)(payload - (uint8_t*)&rtp[1]);
-    if (!s->split_payload &&
-        (used + st40_rfc8331_payload_bytes(udw_size)) > s->max_pkt_len)
-      break;
-
-    if (used >= s->max_pkt_len) {
-      err("%s(%d), ANC packet too large for MTU (used=%u max=%u)\n", __func__, s->idx,
-          used, s->max_pkt_len);
-      s->stat_build_ret_code = -STI_FRAME_ANC_TOO_LARGE;
-      return -STI_FRAME_ANC_TOO_LARGE;
-    }
     uint32_t room = s->max_pkt_len - used;
     uint32_t written = 0;
     int ret = st40_rfc8331_encode_packet(payload, room, &src->meta[idx],
                                          &src->data[src->meta[idx].udw_offset], &written);
     if (ret == -ENOSPC) {
-      err("%s(%d), ANC packet too large for MTU (size=%u max=%u)\n", __func__, s->idx,
-          st40_rfc8331_payload_bytes(udw_size), s->max_pkt_len);
+      err("%s(%d), frame %u not sent, its %d ANC need more than the %u bytes of a pkt: "
+          "see ST40_TX_FLAG_SPLIT_ANC_BY_PKT\n",
+          __func__, s->idx, s->st40_frame_idx, anc_count, s->max_pkt_len);
       s->stat_build_ret_code = -STI_FRAME_ANC_TOO_LARGE;
       return -STI_FRAME_ANC_TOO_LARGE;
     } else if (ret < 0) {
@@ -754,7 +733,7 @@ static int tx_ancillary_session_build_rtp_packet(struct st_tx_ancillary_session_
       s->stat_build_ret_code = ret;
       return ret;
     }
-    TX_ANC_TEST_CORRUPT_PARITY(s, payload, udw_size);
+    TX_ANC_TEST_CORRUPT_PARITY(s, payload, src->meta[idx].udw_size);
     payload += written;
 
     if (s->split_payload) {
@@ -762,6 +741,7 @@ static int tx_ancillary_session_build_rtp_packet(struct st_tx_ancillary_session_
       break;
     }
   }
+  tx_ancillary_set_rtp_seq(s, rtp); /* a refused frame takes no seq */
   int payload_size = payload - (uint8_t*)&rtp[1];
   pkt->data_len = payload_size + sizeof(struct st40_rfc8331_rtp_hdr);
   pkt->pkt_len = pkt->data_len;
@@ -1035,27 +1015,12 @@ static int tx_ancillary_session_tasklet_frame(struct mtl_main_impl* impl,
       for (int i = 0; (uint32_t)i < src->meta_num; i++)
         total_udw += src->meta[i].udw_size;
     }
-    int total_size = total_udw * 10 / 8;
     s->st40_pkt_idx = 0;
     s->st40_anc_idx = 0;
-    if (fmd) {
-      s->st40_total_pkts = 1;
-    } else if (s->split_payload) {
-      s->st40_total_pkts = src->meta_num ? src->meta_num : 1;
-    } else {
-      s->st40_total_pkts = total_size / s->max_pkt_len;
-      if (total_size % s->max_pkt_len) s->st40_total_pkts++;
-      if (!s->st40_total_pkts) s->st40_total_pkts = 1;
-      dbg("%s(%d), st40_total_pkts %d total_udw %d meta_num %u src %p\n", __func__, idx,
-          s->st40_total_pkts, total_udw, src->meta_num, src);
-      if (s->st40_total_pkts > 1) {
-        err("%s(%d), frame %u invalid st40_total_pkts %d\n", __func__, idx,
-            next_frame_idx, s->st40_total_pkts);
-        s->stat_build_ret_code = -STI_FRAME_APP_ERR_TX_FRAME;
-        tx_ancillary_session_abort_frame(impl, s);
-        return MTL_TASKLET_ALL_DONE;
-      }
-    }
+    /* without split the build refuses a frame that needs more; a test pattern forces
+     * split on fmd too */
+    s->st40_total_pkts =
+        (!fmd && s->split_payload && src->meta_num) ? (int)src->meta_num : 1;
 
     TX_ANC_TEST_ACTIVATE_FRAME(s);
     TX_ANC_TEST_SEQ_GAP_PLAN(s);

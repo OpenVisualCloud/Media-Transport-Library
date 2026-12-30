@@ -77,6 +77,9 @@ typedef struct st_rx_ancillary_session_handle_impl* st40_rx_handle;
  * Flag bit in flags of struct st40_tx_ops.
  * Force each RTP packet to carry exactly one ANC packet and allow splitting large
  * ancillary payloads across multiple RTP packets in a frame.
+ * Without it a frame is one RTP packet: the st40_rfc8331_payload_bytes() of its ANC
+ * packets must add up to at most 1432 bytes. A larger frame is not sent; it is handed
+ * back through notify_frame_done.
  */
 #define ST40_TX_FLAG_SPLIT_ANC_BY_PKT (MTL_BIT32(8))
 /**

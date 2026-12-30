@@ -910,8 +910,16 @@ struct ut_txv_pipe_case {
   bool tsn;            /* the TSN launch-time transmitter */
   bool shared_txq;     /* MTL_FLAG_SHARED_TX_QUEUE enabled on the instance */
   bool zero_rs_thresh; /* dev_info.default_txconf.tx_rs_thresh left at 0 */
+  uint16_t rtcp_ring;  /* RTCP on, with a retransmit ring of this size; 0: off */
+  bool disable_bulk;   /* ST20_TX_FLAG_DISABLE_BULK */
+  bool tsc_narrow;     /* the TSC narrow pacing way */
+  /* MTL_FLAG_TX_MONO_POOL, with this pool of ut_txv_mono_pool_create() on the port */
+  struct rte_mempool* mono_pool;
 };
 int ut_txv_pipe_setup(ut_txv_ctx* ctx, const struct ut_txv_pipe_case* c);
+/* a port's mono pool of elements mbufs, rounded up as the library does */
+struct rte_mempool* ut_txv_mono_pool_create(ut_txv_ctx* ctx, unsigned int elements);
+void ut_txv_mono_pool_free(struct rte_mempool* pool);
 /* the leg's ring completes no descriptor posted from now on */
 void ut_txv_pipe_hang(ut_txv_ctx* ctx, int leg);
 /* Stops at the first frame still referenced, failed pkt alloc or refused burst. The
@@ -1109,8 +1117,11 @@ struct ut_txv_bulk_case {
   bool disable_bulk;
   bool deep;       /* MT_DEV_TX_DESC_DEEP ports */
   uint32_t height; /* 1080 when 0 */
+  uint32_t width;  /* 1920 when 0 */
 };
 unsigned int ut_txv_attach_bulk(ut_txv_ctx* ctx, const struct ut_txv_bulk_case* c);
+/* the pkts the builder ring attach sized takes */
+unsigned int ut_txv_builder_ring_room(const ut_txv_ctx* ctx);
 /* the n of the first pool tv_mempool_init() asked for: port P's header pool */
 unsigned int ut_txv_first_pool_n(const ut_txv_ctx* ctx);
 /* ut_txv_init_rl_pacing() of a one-port 1080p59.94 frame-level session, pre-trained, or

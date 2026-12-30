@@ -308,14 +308,13 @@ TEST_F(St20TxPoolSizeTest, AMigratingCopySessionOnADeepPortGetsASecondSlack) {
   }
 }
 
-/* main's RTCP term: the buffer_size of the ops, still 0 when the app leaves it to the
- * library, then the ST_TX_VIDEO_RTCP_RING_SIZE tv_init_rtcp() writes back for recovery */
-TEST_F(St20TxPoolSizeTest, ARtcpSessionAt512RecoversWithMainsPools) {
+/* the default ST_TX_VIDEO_RTCP_RING_SIZE counts from the first pools on */
+TEST_F(St20TxPoolSizeTest, ARtcpSessionAt512RecoversWithTheSamePools) {
   unsigned int hdr = 0, recovery_hdr = 0;
   uint16_t ring = 0;
   ASSERT_EQ(0,
             ut_txv_rtcp_recovery_mempool_sizes(ctx_, 512, 0, &hdr, &ring, &recovery_hdr));
-  EXPECT_EQ(hdr, 2047u);
+  EXPECT_EQ(hdr, 4095u);
   EXPECT_EQ(ring, 1024);
   EXPECT_EQ(recovery_hdr, 4095u);
 }

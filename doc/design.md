@@ -234,7 +234,7 @@ During the packet construction process, only the RTP header is regenerated to re
 
 A zero-copy frame stays in use until the NIC has sent the last packet that points into it.
 On a port with the 2048-descriptor default queue (see [4.3.2](#432-st2110-21-pacing)), every TX burst frees the packets the NIC has sent, and a session asks the application for a new frame only once its earlier frames are back, so two frame buffers keep zero copy.
-Elsewhere (other ports, RTCP retransmission, or fewer than 32 packets a frame) a packet is freed only about one TX queue later, and a session whose other frame buffers do not cover the queue copies its frames instead.
+Elsewhere (other ports, RTCP retransmission, or fewer than 32 packets a frame) a packet is freed only about one TX queue later, and a session whose other frame buffers do not cover the queue, or with RTCP the larger retransmit ring (1024 packets by default), copies its frames instead.
 With RTCP on that port the retransmit ring keeps the last 2048 packets, so on 2 frame buffers 720p and 1080i copy; set `nb_tx_desc` to 512, or use 3 frame buffers, to keep them zero copy.
 More frame buffers (`framebuff_cnt`) keep it zero copy.
 

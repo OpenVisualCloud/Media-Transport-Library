@@ -549,16 +549,18 @@ static int tv_pacing_train_ports(struct mtl_main_impl* impl,
   return 0;
 }
 
-/* The RL bulk for an all-RL frame-level session whose ring (ring_count - 1 deep) takes
- * it, where the Sapphire Rapids tuning is on, by default on Sapphire Rapids and later
- * Xeons (mt_cpu_spr_or_newer()): TSC spends bulk - 1 of the vrx, and a slice-level bulk
- * waits for its lines. */
+/* 1 for TSC narrow, for its accuracy. The RL bulk for an all-RL frame-level session whose
+ * frames have two of them or more, where the Sapphire Rapids tuning is on, by default on
+ * Sapphire Rapids and later Xeons (mt_cpu_spr_or_newer()): TSC spends bulk - 1 of the
+ * vrx, and a slice-level bulk waits for its lines. */
 unsigned int tv_bulk(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s) {
   RTE_BUILD_BUG_ON(ST_TX_VIDEO_MAX_BULK % ST_SESSION_MAX_BULK);
   RTE_BUILD_BUG_ON(ST_TX_VIDEO_RL_BULK > ST_TX_VIDEO_MAX_BULK);
   if (s->ops.flags & ST20_TX_FLAG_DISABLE_BULK) return 1;
+  if (s->pacing_way[MTL_SESSION_PORT_P] == ST21_TX_PACING_WAY_TSC_NARROW) return 1;
   if (!mt_spr_tuning(impl) || s->s_type != MT_HANDLE_TX_VIDEO ||
-      s->ops.type != ST20_TYPE_FRAME_LEVEL || s->ring_count <= ST_TX_VIDEO_RL_BULK)
+      s->ops.type != ST20_TYPE_FRAME_LEVEL ||
+      s->st20_total_pkts < 2 * ST_TX_VIDEO_RL_BULK)
     return ST_SESSION_MAX_BULK;
   for (int i = 0; i < s->ops.num_port; i++)
     if (s->pacing_way[i] != ST21_TX_PACING_WAY_RL) return ST_SESSION_MAX_BULK;
@@ -601,9 +603,6 @@ static void tv_init_pacing_pkts(struct st_tx_video_session_impl* s) {
       pacing->warm_pkts = 8; /* fix me */
       pacing->vrx = s->st21_vrx_narrow;
     }
-  } else if (way == ST21_TX_PACING_WAY_TSC_NARROW) {
-    /* tsc narrow use single bulk for better accuracy */
-    s->bulk = 1;
   } else {
     pacing->vrx -= (s->bulk - 1); /* compensate for bulk */
   }

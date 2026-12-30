@@ -167,6 +167,25 @@ TEST_F(St20TxLinkDownPipeTest, RedundantLegKeepsItsTimeWhileTheOtherLinkIsDown) 
   EXPECT_GE(ut_txv_pipe_accepted(ctx_, kR), Pkts(kDownNs - kFindNs) - Pkts(kFrameNs));
 }
 
+/* 640x360 with RTCP: over the down the NIC ring of P keeps 511 pkts and the retransmit
+ * ring of R 1700 others, all of one payload pool. A pool of the larger of the two and the
+ * builder ring, 2047 mbufs, would run dry and stop R with P. */
+TEST_F(St20TxLinkDownPipeTest, RedundantRtcpLegGoesOnWhileTheOtherLinkIsDown) {
+  ut_txv_pipe_case c = Case(2, 12);
+  c.width = 640;
+  c.height = 360;
+  c.rtcp_ring = 1700;
+  for (uint16_t& desc : c.nb_tx_desc) desc = 1024;
+  Start(c);
+  ut_txv_pipe_mark(ctx_);
+  ut_txv_pipe_set_link(ctx_, kP, false);
+
+  ut_txv_pipe_run(ctx_, kDownNs, kStepNs);
+
+  EXPECT_EQ(ut_txv_pipe_first_alloc_fail(ctx_), 0u);
+  EXPECT_GE(ut_txv_pipe_accepted(ctx_, kR), Pkts(kDownNs - kFindNs) - Pkts(kFrameNs));
+}
+
 TEST_F(St20TxLinkDownPipeTest, BothLegsGoOnOnTimeAfterTheLinkIsBack) {
   Start(2);
   ut_txv_pipe_set_link(ctx_, kP, false);

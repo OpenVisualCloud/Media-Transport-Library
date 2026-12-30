@@ -8,14 +8,13 @@
  * segment, 2 descriptors, so nb_tx_desc / 2. The RTCP retransmit ring holds the last
  * tv_rtcp_buffer_size() pkts sent until newer ones come, so a ring spanning every
  * buffer never frees one: a deadlock. That is on a deep port (2048 here); every other
- * port keeps main's bound.
+ * port keeps main's bound, nb_tx_desc, or the RTCP ring with RTCP on.
  *
  * Run: ./build_unit/tests/unit/UnitTest --gtest_filter='St20TxZeroCopyTest.*'
  */
 
 #include <gtest/gtest.h>
 
-#include "common/ut_known_bug.h"
 #include "session/st20_tx_harness.h"
 
 namespace {
@@ -66,12 +65,21 @@ TEST_F(St20TxZeroCopyTest, NotDeepPortZeroCopiesFromNbTxDescSparePkts) {
   EXPECT_FALSE(ut_txv_pkts_capable_chain(ctx_, 512, 511, 2, false));
 }
 
-/* at nb_tx_desc 512 the default 1024 ring is longer than the queue: 576p BPM */
+/* at nb_tx_desc 512 the default 1024 ring is longer than the queue: 576p BPM with 2
+ * buffers and 640x360 with 3 */
 TEST_F(St20TxZeroCopyTest, NotDeepRtcpRingSpanningEverySpareBufferCopies) {
-  UT_KNOWN_BUG(
-      "main's bound counts neither the RTCP ring nor the builder ring, so their "
-      "frames never come back");
   EXPECT_FALSE(ut_txv_pkts_capable_chain(ctx_, 512, 823, 2, true));
+  EXPECT_FALSE(ut_txv_pkts_capable_chain(ctx_, 512, 458, 3, true));
+  EXPECT_FALSE(ut_txv_pkts_capable_chain(ctx_, 512, 1023, 2, true));
+}
+
+/* one buffer past the ring always comes back: 640x360 with 4, 720p and 1080p BPM with 2
+ */
+TEST_F(St20TxZeroCopyTest, NotDeepRtcpRingInTheSpareBuffersKeepsZeroCopy) {
+  EXPECT_TRUE(ut_txv_pkts_capable_chain(ctx_, 512, 1024, 2, true));
+  EXPECT_TRUE(ut_txv_pkts_capable_chain(ctx_, 512, 458, 4, true));
+  EXPECT_TRUE(ut_txv_pkts_capable_chain(ctx_, 512, 1829, 2, true));
+  EXPECT_TRUE(ut_txv_pkts_capable_chain(ctx_, 512, 4115, 2, true));
 }
 
 /* the builder reclaims the session's own queues: not shared ones, other schedulers burst
