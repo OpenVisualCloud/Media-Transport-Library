@@ -2429,6 +2429,10 @@ static int ut20_notify_detected(void* priv, const struct st20_detect_meta* meta,
   return ctx->notify_detected_ret;
 }
 
+int ut20_detected_pkts_per_frame(const ut20_test_ctx* ctx) {
+  return ctx->session.detector.pkt_per_frame;
+}
+
 void ut20_ctx_set_notify_detected(ut20_test_ctx* ctx, int ret, uint32_t slice_lines,
                                   size_t uframe_size) {
   ctx->notify_detected_ret = ret;

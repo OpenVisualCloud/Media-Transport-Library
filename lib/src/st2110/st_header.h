@@ -672,7 +672,7 @@ struct st_rx_video_detector {
   enum st20_detect_status status;
   bool bpm;
   uint32_t rtp_tm[3];
-  int pkt_num[3];
+  uint32_t marker_seq[3]; /* RTP seq of the last packet of each frame */
   int frame_num;
   bool single_line;
   int pkt_per_frame;
