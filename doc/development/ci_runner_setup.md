@@ -101,7 +101,7 @@ to 10 s for the rule.
 | `/dev/vfio/<group>` of the VFs, PFs and DMA devices, also read | RxTxApp, KahawaiTest, FFmpeg and GStreamer. Without it, EAL stops with `Cannot open /dev/vfio/<group>: Permission denied` |
 | `/dev/ptp<N>` of the test ports, also read | `phc2sys` and the PTM check |
 | `/var/run/imtl`, which exists | the socket of MtlManager, `mtl_manager.sock`. The path is fixed, so two accounts of one host share it, and the last MtlManager to start has it. An MtlManager gives each CPU to one process: give each account its own `MTL_LCORE_ARGUMENT` |
-| `/sys/fs/resctrl/mon_groups/mtl_perf/tasks`, only on the SUT of the performance tests, with resctrl mounted and the monitor group made | the CPU memory bandwidth of a [comparison](perf_compare.md). Without it the comparison has no such row |
+| `/sys/fs/resctrl/mon_groups/mtl_perf/tasks`, only on the SUT of the performance tests, with resctrl mounted and the monitor group made | the CPU memory bandwidth of the performance tests and of a [comparison](perf_compare.md). Without it they have no such value |
 
 These rights reach the network of the whole host, so an approved job can take the host off the
 network. The checks of `MTL_TEST_PORTS` stop mistakes only, not hostile code.

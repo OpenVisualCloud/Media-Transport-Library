@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from common.generate_report import _load_per_host_platforms, host_facts
 from common.nicctl import ensure_vfio_bound, reset_vfio_bindings
 from conftest import get_host_mtl_path, is_host_sut
 from mfd_common_libs.log_levels import TEST_PASS
@@ -35,7 +36,7 @@ from mtl_engine.execute import (
 )
 from mtl_engine.integrity import calculate_yuv_frame_size
 from mtl_engine.media_files import pformat_to_exact_fps, yuv_files_422rfc10
-from mtl_engine.perf_compare import Comparison
+from mtl_engine.perf_compare import Bandwidth, Comparison
 from mtl_engine.performance_monitoring import (
     FPS_MIN_STEADY_SAMPLES,
     HUGEPAGE_FALLBACK_MARKER,
@@ -52,6 +53,7 @@ from mtl_engine.performance_monitoring import (
     monitor_tx_frames,
     monitor_tx_throughput,
     parse_cpus,
+    run_metrics,
     sent_at_rate,
     tx_vrx,
 )
@@ -130,6 +132,12 @@ COMPANION_SCH_QUOTA = 16
 # The load of a comparison of two builds, as a part of the goal of the case. Below the goal,
 # so that a slower build still keeps its rate and shows the time that it needs.
 COMPARE_SHARE = 0.9
+
+# The option that makes MTL print the time of each tasklet, which makes each pass longer.
+TASKLET_TIME = "--tasklet_time"
+# Seconds of the run with it: the least that gives FPS_MIN_STEADY_SAMPLES steady dumps.
+# A run loses about 40 s to its start and its end.
+TASKLET_TEST_TIME = 80
 
 # RxTxApp gives every TX session its own hugepage copy of the source file, and
 # falls back to a plain mmap() of it -- a different memory path -- for whichever
@@ -470,6 +478,7 @@ def _run_iteration(
     sut_app_args: str | None = None,
     multicast: int = 0,
     runner=run,
+    bandwidth: Bandwidth | None = None,
 ) -> dict:
     """Run one iteration: start companion, run measured app, validate FPS.
 
@@ -479,12 +488,13 @@ def _run_iteration(
         multicast: If set, both apps send or receive multicast, this many
             sessions to a group (rxtxapp.multicast_groups()).
         runner: Runs the measured app as execute.run() does, by default with it.
+        bandwidth: If set, counts the memory traffic of the measured app.
 
     Returns:
         "passed", "detail" and, for a failure, "decided_by": "MTL", or who else decided
         it, so that the run says nothing about the SUT. A run that got to its end also
         has "cores_used", "loop_ns" (loop_time()), "mbps" (the rate of a port of the
-        SUT), "command" and "config".
+        SUT), "metrics" (run_metrics()), "command" and "config".
     """
     is_tx = direction == "tx"
     measured_host = tx_host if is_tx else rx_host
@@ -631,7 +641,7 @@ def _run_iteration(
         # ── Run measured app ──
         try:
             result = runner(
-                measured_app.command,
+                (bandwidth.prefix if bandwidth else "") + measured_app.command,
                 cwd=build_measured,
                 timeout=test_time + 60 + rl_overhead,
                 testcmd=True,
@@ -820,6 +830,13 @@ def _run_iteration(
             "cores_used": len(lcores),
             "loop_ns": loop_time(stdout_lines, m_window, system_sch),
             "mbps": round(statistics.mean(rates)) if rates else 0,
+            "metrics": run_metrics(
+                stdout_lines,
+                m_window,
+                direction,
+                system_sch,
+                bandwidth and bandwidth.mbps(m_window),
+            ),
             "command": measured_app.command,
             "config": measured_app.config,
         }
@@ -853,7 +870,6 @@ def _compliance_pass(
     cores: int,
     ebu: EbuServer,
     build: str = "",
-    prefix: str = "",
 ) -> dict:
     """EBU LIST's ST 2110-21 verdict on each stream that the TX sends at *sessions*:
     "text", one line, and when captures ran also "narrow" and "streams", their counts,
@@ -866,7 +882,7 @@ def _compliance_pass(
     one.  The streams go multicast, as many to a group as a capture takes.  The PF
     of the TX host's port 1, which sends nothing in a non-redundant run, captures a
     group at a time while the sessions are steady.  *build* names the build of a
-    comparison in the captures, and *prefix* goes before the command of the TX.
+    comparison in the captures.
     """
     is_tx = iter_kwargs["direction"] == "tx"
     tx_host, rx_host = iter_kwargs["tx_host"], iter_kwargs["rx_host"]
@@ -913,9 +929,7 @@ def _compliance_pass(
             config = {
                 "tx_sessions": [{**e, "dip": e["ip"]} for e in config["rx_sessions"]]
             }
-        process = run(
-            prefix + command, cwd=cwd, testcmd=testcmd, host=host, background=True
-        )
+        process = run(command, cwd=cwd, testcmd=testcmd, host=host, background=True)
         try:
             why = capture.start(timeout)  # phc2sys locks while the TX starts
             if not why:
@@ -1076,6 +1090,8 @@ def _ramp(
         command = app.command
         if side == sut and k["sut_app_args"]:
             command += f" {k['sut_app_args']}"
+        if side == sut:
+            command = k["bandwidth"].prefix + command
         name = "_".join(
             [
                 "ramp",
@@ -1115,6 +1131,7 @@ def _ramp(
             system_sch=None if k["single_core"] else 0,
             drop_markers=SUT_DROP_MARKERS,
             missed=MISSED_PKTS,
+            bandwidth=k["bandwidth"],
             no_dma=(_no_dma_channel if k["use_dma"] else lambda lines, sessions: False),
         )
     finally:
@@ -1146,17 +1163,9 @@ def _results_dir() -> Path:
 
 def _host_facts(host) -> str:
     """What of *host* can change a result, from the file of collect_platform_config."""
-    try:
-        config = json.loads(
-            (_results_dir() / f"{host.name}_platform_config.json").read_text()
-        )
-        software, hardware = config["sw_configuration"], config["hw_configuration"]
-        return (
-            f"{host.name}: {hardware['cpu']}, {hardware['nic']}, "
-            f"kernel {software['kernel']}, microcode {software['microcode']}"
-        )
-    except Exception as e:
-        return f"{host.name}: no platform configuration ({type(e).__name__})"
+    platform = _load_per_host_platforms(str(_results_dir())).get(host.name, {})
+    facts = ", ".join(f"{k} {v}" for k, v in host_facts(platform).items())
+    return f"{host.name}: {facts or 'no platform configuration'}"
 
 
 def _missed(result: dict, sut, companion) -> str:
@@ -1205,6 +1214,8 @@ def _run_case(
     sut_app_args: str | None = None,
     compliance: EbuServer | None = None,
     comparison: Comparison | None = None,
+    *,
+    bandwidth: Bandwidth,
 ) -> None:
     """Carry the goal of the case (goals.yaml): one run, and one more if MTL fails it.
     Then add sessions in flight until MTL or the line rate stops it (_ramp()), which
@@ -1219,6 +1230,8 @@ def _run_case(
 
     With *comparison*, run its two builds in turn with the first of *loads*, or
     COMPARE_SHARE of the goal, and then each one time in flight.
+
+    *bandwidth* counts the memory traffic of the measured app, and the caller stops it.
     """
     media_config, media_file_path = media_file
     resolution = f"{media_config['height']}p"
@@ -1309,6 +1322,7 @@ def _run_case(
         dma_label=dma_label,
         test_time=test_time,
         sut_app_args=sut_app_args,
+        bandwidth=bandwidth,
     )
 
     # What a reset takes. vfio-pci resets a DMA device itself when RxTxApp opens it.
@@ -1361,8 +1375,9 @@ def _run_case(
             else:
                 time.sleep(3)
 
-    def _run_one(sessions: int, cores: int, label: str) -> dict:
-        """One run of a load, as the "runs" of a result hold it."""
+    def _run_one(sessions: int, cores: int, label: str, **changed) -> dict:
+        """One run of a load, as the "runs" of a result hold it. *changed* replaces
+        arguments of _run_iteration()."""
         nonlocal last_detail
         logger.info(
             f"\n{'━' * 70}\n  [{label}] {sessions} session(s) on {cores} core(s)\n"
@@ -1371,7 +1386,9 @@ def _run_case(
         _recover()
         run = {"sessions": sessions, "cores": cores}
         try:
-            run |= _run_iteration(num_sessions=sessions, cores=cores, **iter_kwargs)
+            run |= _run_iteration(
+                num_sessions=sessions, cores=cores, **iter_kwargs | changed
+            )
         except Exception as e:
             logger.error(traceback.format_exc())
             why = " ".join(f"exception: {type(e).__name__}: {e}".split())
@@ -1421,22 +1438,16 @@ def _run_case(
         if not app_cpus:
             pytest.fail(f"{sut.name}: no CPU for the threads of the application")
 
-        def run_once(phase: str) -> bool | None:
+        def run_once(phase: str) -> tuple[bool | None, dict]:
             run = _carry(sessions, cores, phase)
-            return run["passed"] if run["decided_by"] in ("", "MTL") else None
+            passed = run["passed"] if run["decided_by"] in ("", "MTL") else None
+            return passed, run.get("metrics", {})
 
         def judge(build: str) -> dict:
             if not compliance:
                 return {"text": "not judged: test_config has no ebu_server"}
             _recover()
-            return _compliance_pass(
-                plain_kwargs,
-                sessions,
-                cores,
-                compliance,
-                build,
-                comparison.prefix,
-            )
+            return _compliance_pass(plain_kwargs, sessions, cores, compliance, build)
 
         def ramp(build: str) -> dict:
             nonlocal last_detail
@@ -1447,9 +1458,9 @@ def _run_case(
                 last_detail = "companion or SUT exited early"
             return result
 
-        iter_kwargs["runner"] = comparison.runner
+        bandwidth.start(sut, app_cpus)
         # MTL then also prints the time of each tasklet
-        iter_kwargs["sut_app_args"] = f"--tasklet_time {sut_app_args or ''}".strip()
+        iter_kwargs["sut_app_args"] = f"{TASKLET_TIME} {sut_app_args or ''}".strip()
         problem = comparison.execute(
             sut,
             build_tx if is_tx else build_rx,
@@ -1462,9 +1473,9 @@ def _run_case(
                 "fps": float(Fraction(pformat_to_exact_fps(fps))),
                 "sessions": sessions,
                 "test_time": test_time,
-                "app_cpus": app_cpus,
             },
             run_once,
+            bandwidth,
             # In an RX case the companion sends, and its build does not change.
             judge if is_tx and not redundant and compliance is not None else None,
             ramp,
@@ -1473,6 +1484,7 @@ def _run_case(
             pytest.fail(f"No comparison: {problem}")
         return
 
+    bandwidth.start(sut)
     settings = [] if test_time == GOALS["test_time"] else [f"test_time={test_time}"]
     result = {
         "case": case,
@@ -1521,6 +1533,24 @@ def _run_case(
     if not last["passed"]:
         pytest.fail(_missed(result, sut, companion))
     logger.log(TEST_PASS, f"{case}: {sessions} sessions on {cores} core(s)")
+
+    # A run of its own, only for the times of the tasklets: it cannot change the result.
+    if TASKLET_TIME not in (sut_app_args or ""):
+        try:
+            run = _run_one(
+                sessions,
+                cores,
+                "TASKLET TIMES",
+                test_time=TASKLET_TEST_TIME,
+                sut_app_args=f"{TASKLET_TIME} {sut_app_args or ''}".strip(),
+                bandwidth=None,
+            )
+            if not run["passed"]:
+                raise RuntimeError(run["detail"])
+            last["metrics"]["tasklets"] = run["metrics"]["tasklets"]
+            save()
+        except Exception as e:
+            logger.warning(f"No tasklet times: {e!r}")
 
     # After the result, so that a pass that fails or is cancelled cannot lose it.
     if compliance is not None and not redundant:
@@ -1628,7 +1658,8 @@ def run_case(
     perf_compliance,
 ):
     """_run_case() of the case and the options of this run."""
-    return partial(
+    bandwidth = Bandwidth()
+    yield partial(
         _run_case,
         single_core=single_core,
         fps=fps,
@@ -1643,7 +1674,9 @@ def run_case(
             EbuServer.of(test_config.get("ebu_server")) if perf_compliance else None
         ),
         comparison=Comparison.of(request.config),
+        bandwidth=bandwidth,
     )
+    bandwidth.stop()
 
 
 @_no_dma

@@ -17,7 +17,7 @@ import json
 import os
 import re
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -268,6 +268,32 @@ def _card(case: dict) -> str:
     return "\n".join(p)
 
 
+def host_facts(platform: dict) -> dict:
+    """What of a host can change a result, for "hosts" of the JSON file. A value that is
+    not known has no key."""
+    sw = platform.get("sw_configuration", {})
+    hw = platform.get("hw_configuration", {})
+    facts = {
+        "cpu": hw.get("cpu"),
+        "kernel": sw.get("kernel"),
+        "microcode": sw.get("microcode"),
+        "bios": sw.get("bios_version"),
+        "nic": hw.get("nic"),
+        "driver": sw.get("ice_version"),
+        "firmware": hw.get("firmware_version"),
+    }
+    return {k: v for k, v in facts.items() if v and v != "N/A"}
+
+
+def _started_at(logs: Path) -> str:
+    """The start of the session in UTC, from the name of its log directory, or ""."""
+    try:
+        start = datetime.fromisoformat(logs.resolve().name)
+    except ValueError:
+        return ""
+    return start.astimezone(timezone.utc).isoformat()
+
+
 def _nic_rows(host: dict, platform: dict) -> list[tuple[str, str]]:
     """The NIC of *host*, "sut" or "companion" of a case."""
     hw = platform.get("hw_configuration", {})
@@ -487,14 +513,26 @@ def main():
         ("MTL Commit", _esc(args.commit)),
         ("CI Run ID", run_id),
     ]
-    html = _generate_html(cases, _load_per_host_platforms(str(args.logs)), rows)
+    platforms = _load_per_host_platforms(str(args.logs))
+    html = _generate_html(cases, platforms, rows)
     Path(args.output).write_text(html)
     if args.json:
         keep = [
             {k: v for k, v in c.items() if k not in ("command", "config")}
             for c in cases
         ]
-        run = {"branch": args.branch, "commit": args.commit, "run_url": args.run_url}
+        run = {
+            "schema": 2,
+            "branch": args.branch,
+            "commit": args.commit,
+            "run_url": args.run_url,
+            "started_at": _started_at(args.logs),
+            "hosts": {
+                role: {"name": name, **host_facts(platforms.get(name, {}))}
+                for role in ("sut", "companion")
+                for name in [cases[0][role]["name"]]
+            },
+        }
         Path(args.json).write_text(json.dumps({**run, "cases": keep}, indent=1))
     for case in cases:
         if line := _annotation(case):

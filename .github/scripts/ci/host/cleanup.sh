@@ -21,7 +21,8 @@ cleanup_local() {
 	killall -SIGINT pytest MtlManager phc2sys ptp4l netsniff-ng
 	# The suite runs as "python -m pytest"; [-] keeps pkill off its own command line.
 	pkill -INT -f '[-]m pytest'
-	# The process that a cancelled comparison left: it moves the threads of each RxTxApp.
+	# The process that a cancelled performance run left: it counts the memory traffic, and
+	# in a comparison of two builds it also moves the threads of each RxTxApp.
 	if [ -O "$watch" ]; then
 		kill "$(cat "$watch")"
 		rm -f "$watch"

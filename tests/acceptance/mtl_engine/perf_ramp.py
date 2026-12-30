@@ -26,6 +26,7 @@ from .performance_monitoring import (
     dump_fps,
     loop_time,
     port_rates,
+    run_metrics,
     tx_vrx,
 )
 
@@ -234,9 +235,11 @@ def judge(
     system_sch: int | None,
     drop_markers: tuple[str, ...],
     missed,
+    bandwidth=None,
 ) -> dict:
     """The result of one load, as a run of the performance results holds it, from the
-    lines of the judged dumps. *sut* is the role of the measured app."""
+    lines of the judged dumps. *sut* is the role of the measured app, and
+    *bandwidth* counts its memory traffic."""
     lines = tx_lines if sut == "tx" else rx_lines
     bar = fps * FPS_TOLERANCE_PCT
 
@@ -285,6 +288,9 @@ def judge(
         "loop_ns": loop_time(lines, window, system_sch),
         "mbps": round(statistics.mean(rates)) if rates else 0,
         "ports_mbps": [round(rate) for rate in rates],
+        "metrics": run_metrics(
+            lines, window, sut, system_sch, bandwidth and bandwidth.mbps(window)
+        ),
     }
 
 

@@ -561,3 +561,50 @@ def loop_time(log_lines, window, system_sch=None):
         if int(m.group(1)) != system_sch:
             loops.setdefault(m.group(1), []).append(int(m.group(2)))
     return round(max(map(statistics.median, loops.values()), default=0))
+
+
+# ── The metrics of a run ────────────────────────────────────────────────
+
+
+# Not a scheduler with no tasklet: the system scheduler of a multi-core case is empty.
+_SCH_LOOP_RE = r"SCH\((\d+):.*tasklets [1-9]\d*, .*avg loop (\d+) ns"
+_SCH_SESSION_RE = r"[TR]X_VIDEO_SESSION\((\d+),(\d+):"
+_CPU_BUSY_RE = r"_VIDEO_SESSION\(.*throughput .*cpu busy ([\d.]+)"
+# Only with the option --tasklet_time of RxTxApp, which makes each pass longer: MTL then
+# reads the clock around each tasklet and each session.
+_TASKLET_RE = r"SCH\(\d+,\d+\): tasklet ([^,]+), avg ([\d.]+)us"
+
+
+def run_metrics(log_lines, window, direction, system_sch=None, mem_mbps=None):
+    """What the measured app needed in the dumps of *window*, as "metrics" of a run in
+    performance_results.json has it. A value that was not measured has no key.
+    *system_sch* as for data_cores()."""
+    loops, sessions, tasklets, fps = {}, {}, {}, {}
+    for m in _collect_in_window(log_lines, _SCH_LOOP_RE, window):
+        if int(m[1]) != system_sch:
+            loops.setdefault(int(m[1]), []).append(int(m[2]))
+    for m in _collect_in_window(log_lines, _SCH_SESSION_RE, window):
+        sessions.setdefault(int(m[1]), set()).add(int(m[2]))
+    for m in _collect_in_window(log_lines, _TASKLET_RE, window):
+        tasklets.setdefault(m[1], []).append(1000 * float(m[2]))
+    busy = [float(m[1]) for m in _collect_in_window(log_lines, _CPU_BUSY_RE, window)]
+    rates = dump_fps(log_lines, direction)
+    for dump in filter(rates.get, window):
+        for session, rate in rates[dump].items():
+            fps.setdefault(session, []).append(rate)
+    metrics = {
+        "loop_ns": loop_time(log_lines, window, system_sch) or None,
+        "cpu_busy": statistics.mean(busy) if busy else None,
+        "mem_mbps": mem_mbps,
+        "fps_min": min(map(statistics.mean, fps.values()), default=None),
+        "tasklets": {name: statistics.mean(v) for name, v in tasklets.items()},
+        "schedulers": [
+            {
+                "id": sch,
+                "loop_ns": statistics.mean(v),
+                "sessions": len(sessions.get(sch, ())),
+            }
+            for sch, v in sorted(loops.items())
+        ],
+    }
+    return {name: v for name, v in metrics.items() if v not in (None, {}, [])}

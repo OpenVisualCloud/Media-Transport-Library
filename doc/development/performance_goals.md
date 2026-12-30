@@ -65,6 +65,26 @@ still carries its goal. It fails nothing.
 `performance_results.json` in the same artifact has the same results for other programs.
 There, `achieved` of a case has the most sessions, and `above_goal` lists each load that the
 test tried in flight, in the form of `runs`. The logs of both apps are in `ramp/` of the logs.
+A run in both lists that got to its end has `metrics`, for the measured app in its steady
+traffic. A value that was not measured has no key:
+
+| Key | Value |
+| --- | --- |
+| `loop_ns` | The median time of one pass of the busiest scheduler |
+| `cpu_busy` | The mean `cpu busy` of the sessions. For RX it is a score that can be more than 100 |
+| `mem_mbps` | The memory traffic that the CPUs make for the app, in MB/s. It needs the [monitor group](ci_runner_setup.md) of the SUT |
+| `fps_min` | The mean frame rate of the worst session |
+| `tasklets` | The mean time in ns of one call of each tasklet, by its name. Only in the run that carried the goal |
+| `schedulers` | A list with the `id`, the mean `loop_ns` and the count of `sessions` of each scheduler that has tasklets |
+
+The times of the tasklets come from one more run of 80 s, after the case carried its goal. MTL
+then reads the clock around each tasklet and each session (`--tasklet_time`), which makes each
+pass longer. So nothing else of that run is in the results. When it does not carry the load, the
+case only has no `tasklets`. A run with `num_sessions` has them only with
+`sut_app_args=--tasklet_time`.
+
+The file also has `schema`, `started_at` (UTC), and `hosts` with the CPU, the kernel, the
+microcode, the BIOS, the NIC, its driver and its firmware of the `sut` and the `companion`.
 
 ## When a case is red
 
