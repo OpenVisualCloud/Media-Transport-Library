@@ -903,6 +903,12 @@ struct st_rx_video_session_impl {
    * "(sustained Nx)" suffix. Reset on any clean interval. */
   uint32_t stat_consecutive_busy_intervals;
   struct mt_stat_u64 stat_time;
+
+  /* sender restart, see rv_slots_restart(); last, to keep the layout the pkts use */
+  uint32_t restart_tmstamp[MTL_SESSION_PORT_MAX];   /* the port's kept far pkt */
+  uint64_t restart_slot_pkts[MTL_SESSION_PORT_MAX]; /* slot pkts then, UINT64_MAX: none */
+  uint32_t restart_end;   /* the newest frame before the last restart */
+  int64_t restart_newest; /* the restart pkt, then newer complete frames; -1: none */
 };
 
 struct st_rx_video_sessions_mgr {

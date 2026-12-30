@@ -87,7 +87,8 @@ deadlocks. TX video stats work from any callback.
  ┌──────────────────────────────────────────────────────────────────────────────┐
  │  7. ENQUEUE to slot / RTP ring  (transport)                                 │
  │                                                                             │
- │     no free slot          ──► stat_pkts_no_slot++          (video)          │
+ │     no free slot,         ──► stat_pkts_no_slot++          (video)          │
+ │     or timestamp older than the slots                                       │
  │     ring full             ──► stat_pkts_rtp_ring_full++    (video RTP)      │
  │     anc enqueue fail      ──► stat_pkts_enqueue_fail++     (anc/fmd)        │
  │     no free framebuff     ──► stat_slot_get_frame_fail++   (video/audio)    │
