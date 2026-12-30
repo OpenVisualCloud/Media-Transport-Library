@@ -49,39 +49,22 @@ static int st_audio_trs_tasklet_stop(void* priv) {
   return 0;
 }
 
-static uint16_t st_audio_trs_burst_fail(struct mtl_main_impl* impl,
-                                        struct st_tx_audio_sessions_mgr* mgr,
-                                        enum mtl_port port, struct rte_mbuf* pkt) {
-  uint64_t cur_tsc = mt_get_tsc(impl);
-
-  /* a queue of a port with no link is not hung: the hang time starts at the link up */
-  if (mt_dev_link_down(impl, port)) {
-    mgr->tx_link[port].succ_tsc = cur_tsc;
-    return 0;
-  }
-  uint64_t fail_duration = cur_tsc - mgr->tx_link[port].succ_tsc;
-  if (fail_duration > mgr->tx_hang_detect_time_thresh) {
-    err("%s(%d,%d), hang duration %" PRIu64 " ms\n", __func__, mgr->idx, port,
-        fail_duration / NS_PER_MS);
-    rte_pktmbuf_free(pkt); /* before the recovery frees its mempool */
-    st_audio_queue_fatal_error(impl, mgr, port);
-    mgr->tx_link[port].succ_tsc = cur_tsc;
-    return 1; /* skip current pkts */
-  }
-
-  return 0;
-}
-
 static uint16_t st_audio_trs_burst(struct mtl_main_impl* impl,
                                    struct st_tx_audio_sessions_mgr* mgr,
                                    enum mtl_port port, struct rte_mbuf* pkt) {
-  if (!mgr->queue[port]) return 0;
   struct st_tx_link* link = &mgr->tx_link[port];
-  uint16_t tx =
-      st_tx_link_burst(impl, port, mgr->queue[port], link, pkt, __func__, mgr->idx, port);
-  if (!tx) return st_audio_trs_burst_fail(impl, mgr, port, pkt);
-  if (likely(!link->down)) mgr->stat_pkts_burst += tx;
-  return tx;
+  enum st_tx_link_burst_ret ret =
+      st_tx_link_burst(impl, port, mgr->queue[port], link, pkt,
+                       mgr->tx_hang_detect_time_thresh, __func__, mgr->idx, port);
+
+  if (unlikely(ret == ST_TX_LINK_KEEP)) return 0;
+  if (unlikely(ret == ST_TX_LINK_HANG)) {
+    st_audio_queue_fatal_error(impl, mgr, port);
+    return 1; /* skip current pkts */
+  }
+  if (unlikely(ret == ST_TX_LINK_BACK)) st_audio_queue_back(mgr, port);
+  if (likely(!link->down && !link->hung)) mgr->stat_pkts_burst++;
+  return 1;
 }
 
 /* pacing handled by session itself */

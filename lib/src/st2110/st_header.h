@@ -374,13 +374,20 @@ struct st_tx_video_rl_queue {
   uint32_t byte_q16; /* a byte's shaper time in ns << 16, rounded down */
 };
 
+/* a TX queue that refuses each burst for so long is hung */
+#define ST_TX_HANG_DETECT_NS ((uint64_t)NS_PER_S)
+
 /* the TX view of a port link flag; tsc: the time of the last change */
 struct st_tx_link {
   bool down;
   uint64_t tsc;
   /* audio and ancillary, see st_tx_link_burst() */
-  uint64_t succ_tsc; /* the last time the NIC took a pkt */
-  int stat_drop;     /* the pkts dropped with no link */
+  uint64_t refused_tsc; /* the first refused burst since the queue took a pkt, 0: none */
+  bool hung;            /* refused for the hang time, and no new queue came */
+  bool renew;           /* an attach asks for one more try to get a new queue */
+  uint32_t hang_id;     /* counts the hangs: each session is told once of each */
+  uint32_t unproven; /* pkts a new queue must take yet to show that it completes some */
+  int stat_drop;     /* the pkts dropped with no link or queue */
 };
 
 struct st_tx_video_session_impl {
@@ -1004,6 +1011,8 @@ struct st_tx_audio_session_impl {
   /* dedicated queue tx mode */
   struct mt_txq_entry* queue[MTL_SESSION_PORT_MAX];
   struct st_tx_link tx_link[MTL_SESSION_PORT_MAX]; /* of its own queues */
+  uint32_t tx_hang_told[MTL_SESSION_PORT_MAX];     /* the hang_id it was told of */
+  bool tx_fatal; /* told ST_EVENT_FATAL_ERROR, may come back */
   bool shared_queue;
 
   enum st30_tx_pacing_way tx_pacing_way;

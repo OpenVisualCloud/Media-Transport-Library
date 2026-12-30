@@ -1664,6 +1664,14 @@ When TX queue hangs (`tv_queue_fatal_error`):
 3. Reset state → notify app (`ST_EVENT_RECOVERY_ERROR`)
 4. If recovery fails → `s->active = false` → `ST_EVENT_FATAL_ERROR`
 
+st30 does the same for the manager's queue (`st_audio_queue_fatal_error()`) and for a session's own queues, RL ones at the trained rate (`tx_audio_session_refused()`):
+
+- `st_tx_link_burst()` starts the hang time at the first refused burst and clears it at each pkt taken, so idle time and time with no link do not count
+- `st_tx_link_renew_queue()` gives a queue up only with a new one in hand, then `tx_audio_session_recover()` renews each session on it
+- With no new one the leg is `tx_link[].hung`: each pkt still tries the old queue at its time and is dropped if refused, so the session comes back by itself. All legs hung is `ST_EVENT_FATAL_ERROR`, told once for each `hang_id`; coming back is `ST_EVENT_RECOVERY_ERROR`. `s->active` goes false only when the new pools fail
+- A new queue that hangs before it completed a pkt (`unproven`) is kept: the port stands, and swaps would use up its queues, as a fatal queue is never given again
+- An attach on a hung manager queue sets `renew`: the transmitter tries once more to get a queue
+
 ### RTCP Retransmission
 Custom format (RTCP type 204, name "IMTL"):
 - RX detects bitmap gaps → NACK with (start_seq, follow_count) ranges

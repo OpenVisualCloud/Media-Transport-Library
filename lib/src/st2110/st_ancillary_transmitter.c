@@ -52,8 +52,8 @@ static uint16_t st_ancillary_trs_burst(struct mtl_main_impl* impl,
                                        struct st_tx_ancillary_sessions_mgr* mgr,
                                        enum mtl_port port, struct rte_mbuf* pkt) {
   struct st_tx_link* link = &mgr->tx_link[port];
-  uint16_t tx =
-      st_tx_link_burst(impl, port, mgr->queue[port], link, pkt, __func__, mgr->idx, port);
+  uint16_t tx = st_tx_link_burst(impl, port, mgr->queue[port], link, pkt, UINT64_MAX,
+                                 __func__, mgr->idx, port);
   if (likely(!link->down)) mgr->stat_pkts_burst += tx;
   return tx;
 }

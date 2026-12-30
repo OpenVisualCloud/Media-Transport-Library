@@ -247,6 +247,23 @@ void ut30p_tx_set_notify_frame_late(ut30p_tx_ctx* ctx,
   ctx->pipeline.ops.priv = priv;
 }
 
+int ut30p_tx_transport_event(ut30p_tx_ctx* ctx, bool flag,
+                             int (*cb)(void* priv, enum st_event event, void* args),
+                             void* priv, enum st_event event) {
+  ctx->pipeline.ops.notify_event = cb;
+  if (flag)
+    ctx->pipeline.ops.flags |= ST30P_TX_FLAG_NOTIFY_EVENT;
+  else
+    ctx->pipeline.ops.flags &= ~ST30P_TX_FLAG_NOTIFY_EVENT;
+  ctx->pipeline.ops.priv = priv;
+  memset(&ut30p_tx_transport_ops, 0, sizeof(ut30p_tx_transport_ops));
+  tx_st30p_create_transport(&ctx->impl, &ctx->pipeline, &ctx->pipeline.ops);
+  if (!(ut30p_tx_transport_ops.flags & ST30_TX_FLAG_NOTIFY_EVENT) ||
+      !ut30p_tx_transport_ops.notify_event)
+    return -ENOENT;
+  return ut30p_tx_transport_ops.notify_event(ut30p_tx_transport_ops.priv, event, NULL);
+}
+
 int ut30p_tx_transport_report_late(ut30p_tx_ctx* ctx, uint64_t epoch_skipped) {
   memset(&ut30p_tx_transport_ops, 0, sizeof(ut30p_tx_transport_ops));
   tx_st30p_create_transport(&ctx->impl, &ctx->pipeline, &ctx->pipeline.ops);

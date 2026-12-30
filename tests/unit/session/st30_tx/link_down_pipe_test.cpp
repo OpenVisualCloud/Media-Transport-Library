@@ -168,7 +168,7 @@ TEST_F(St30TxLinkDownPipeTest, RlLegStartsWithItsWarmupOnceTheLinkIsBack) {
   ut_txa30_pipe_run(ctx_, kAfterNs, kStepNs);
 
   ASSERT_GT(ut_txa30_pipe_accepted(ctx_, kP), 0u);
-  EXPECT_TRUE(ut_txa30_pipe_pad_first(ctx_, kP));
+  EXPECT_GE(ut_txa30_pipe_lead_pads(ctx_, kP), 4);
 }
 
 INSTANTIATE_TEST_SUITE_P(Queues, St30TxLinkDownToldTest,

@@ -120,6 +120,11 @@ void ut30p_tx_set_notify_frame_late(ut30p_tx_ctx* ctx,
                                     int (*cb)(void* priv, uint64_t epoch_skipped),
                                     void* priv);
 
+/* creates the transport with the app's event callback cb, its flag set or not, and lets
+ * it raise event */
+int ut30p_tx_transport_event(ut30p_tx_ctx* ctx, bool flag,
+                             int (*cb)(void* priv, enum st_event event, void* args),
+                             void* priv, enum st_event event);
 /**
  * Run create_transport against a stub transport create, then fire the late
  * callback it registered the way the transport session does. Returns the

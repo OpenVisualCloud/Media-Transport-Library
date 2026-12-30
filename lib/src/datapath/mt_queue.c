@@ -222,6 +222,12 @@ int mt_txq_fatal_error(struct mt_txq_entry* entry) {
   return 0;
 }
 
+int mt_txq_fatal_clear(struct mt_txq_entry* entry) {
+  if (entry->txq) entry->txq->fatal_error = false; /* read only once it is inactive */
+  if (entry->tsq) mt_tsq_fatal_clear(entry->tsq);
+  return 0;
+}
+
 int mt_txq_done_cleanup(struct mt_txq_entry* entry) {
   if (entry->txq) return mt_dev_tx_done_cleanup(entry->parent, entry->txq);
   if (entry->tsq) return mt_tsq_done_cleanup(entry->tsq);

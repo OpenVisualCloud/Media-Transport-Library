@@ -62,6 +62,11 @@ enum st30p_tx_flag {
    * ST_FRAME_STATUS_DROPPED, then notify_frame_late with epoch_skipped 0.
    */
   ST30P_TX_FLAG_DROP_WHEN_LATE = (MTL_BIT32(16)),
+  /**
+   * If set, the library reads notify_event of struct st30p_tx_ops. An application built
+   * before that field does not set it.
+   */
+  ST30P_TX_FLAG_NOTIFY_EVENT = (MTL_BIT32(17)),
 };
 
 /** The structure info for st30 frame meta. */
@@ -185,6 +190,17 @@ struct st30p_tx_ops {
   int32_t rl_offset_ns;
   /**  Use this socket if ST30P_TX_FLAG_FORCE_NUMA is on, default use the NIC numa */
   int socket_id;
+  /**
+   * Optional, read only with ST30P_TX_FLAG_NOTIFY_EVENT. Event callback, args: NULL. It
+   * runs in the lcore tasklet with the lock of the session held: it must not block, or
+   * call st30p_tx_create(), st30p_tx_free(), st30p_tx_update_destination() or mtl_stop().
+   * To free the session after an event, do it from another thread.
+   * ST_EVENT_RECOVERY_ERROR: a TX queue hung, and the session sends again or still, with
+   * a new queue, on its other port, or as the queue came back. What it held may be lost.
+   * ST_EVENT_FATAL_ERROR: see enum st_event. Frames still come back while the session has
+   * its TX queue, as ST_FRAME_STATUS_DROPPED.
+   */
+  int (*notify_event)(void* priv, enum st_event event, void* args);
 };
 
 /**

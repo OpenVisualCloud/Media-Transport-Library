@@ -216,7 +216,9 @@ enum st_event {
   ST_EVENT_VSYNC = 0,
   /** the error occurred and session recovery successfully */
   ST_EVENT_RECOVERY_ERROR,
-  /** fatal error and session can't recovery, app should free the session then */
+  /** the session sends nothing: free it and create it again. With st30 and st40 the app
+   * can also wait: the session goes on by itself, with ST_EVENT_RECOVERY_ERROR, when its
+   * TX queue takes packets again */
   ST_EVENT_FATAL_ERROR,
   /** max value of this enum */
   ST_EVENT_MAX,

@@ -917,11 +917,18 @@ static int tx_ancillary_session_build_packet_chain(struct mtl_main_impl* impl,
   return 0;
 }
 
+static struct st_tx_link* tx_ancillary_session_link(
+    struct st_tx_ancillary_session_impl* s, int s_port) {
+  if (!s->shared_queue) return &s->tx_link[s_port];
+  return &s->mgr->tx_link[mt_port_logic2phy(s->port_maps, s_port)];
+}
+
 static void tx_ancillary_session_count_pkt(struct mtl_main_impl* impl,
                                            struct st_tx_ancillary_session_impl* s,
                                            int s_port, struct st_frame_trans* frame,
                                            const struct rte_mbuf* pkt) {
   st_tx_link_count_pkt(impl, mt_port_logic2phy(s->port_maps, s_port),
+                       tx_ancillary_session_link(s, s_port),
                        &s->port_user_stats.common.port[s_port], frame, s_port, pkt);
 }
 
@@ -936,10 +943,10 @@ static inline int tx_ancillary_session_send_pkt(struct st_tx_ancillary_sessions_
   if (TX_ANC_TEST_DROP_PKT(s, s_port, pkt)) return 0;
 
   if (s->queue[s_port]) {
-    uint16_t tx =
-        st_tx_link_burst(mgr->parent, port, s->queue[s_port], &s->tx_link[s_port], pkt,
-                         "TX_ANC_SESSION", s->idx, s_port);
-    ret = tx ? 0 : -EIO;
+    ret = st_tx_link_burst(mgr->parent, port, s->queue[s_port], &s->tx_link[s_port], pkt,
+                           UINT64_MAX, "TX_ANC_SESSION", s->idx, s_port)
+              ? 0
+              : -EIO;
   } else {
     ret = rte_ring_mp_enqueue(ring, (void*)pkt);
   }

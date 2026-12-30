@@ -258,6 +258,12 @@ static int tx_st30p_notify_frame_late(void* priv, uint64_t epoch_skipped) {
   return ctx->ops.notify_frame_late(ctx->ops.priv, epoch_skipped);
 }
 
+static int tx_st30p_notify_event(void* priv, enum st_event event, void* args) {
+  struct st30p_tx_ctx* ctx = priv;
+
+  return ctx->ops.notify_event(ctx->ops.priv, event, args);
+}
+
 static int tx_st30p_create_transport(struct mtl_main_impl* impl, struct st30p_tx_ctx* ctx,
                                      struct st30p_tx_ops* ops) {
   int idx = ctx->idx;
@@ -294,6 +300,10 @@ static int tx_st30p_create_transport(struct mtl_main_impl* impl, struct st30p_tx
   }
   if (ops->flags & ST30P_TX_FLAG_USER_PACING) ops_tx.flags |= ST30_TX_FLAG_USER_PACING;
   if (ops->notify_frame_late) ops_tx.notify_frame_late = tx_st30p_notify_frame_late;
+  if ((ops->flags & ST30P_TX_FLAG_NOTIFY_EVENT) && ops->notify_event) {
+    ops_tx.notify_event = tx_st30p_notify_event;
+    ops_tx.flags |= ST30_TX_FLAG_NOTIFY_EVENT;
+  }
   ops_tx.pacing_way = ops->pacing_way;
   ops_tx.rtp_timestamp_delta_us = ops->rtp_timestamp_delta_us;
 

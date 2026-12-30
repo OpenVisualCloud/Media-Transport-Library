@@ -109,3 +109,26 @@ TEST(PipelineTxFrameStatus, St40pTellsAndCountsAnUnsentFrameAsDropped) {
   EXPECT_EQ(dropped, 2u);
   ut40p_tx_ctx_destroy(ctx);
 }
+
+static int OnEvent(void* priv, enum st_event event, void* args) {
+  (void)args;
+  static_cast<std::vector<enum st_event>*>(priv)->push_back(event);
+  return 0;
+}
+
+TEST(PipelineTxEvent, St30pForwardsTheTransportEvent) {
+  ASSERT_EQ(ut30p_tx_init(), 0) << "EAL init failed";
+  ut30p_tx_ctx* ctx = ut30p_tx_ctx_create(2);
+  ASSERT_NE(ctx, nullptr);
+  std::vector<enum st_event> events;
+
+  EXPECT_EQ(ut30p_tx_transport_event(ctx, true, OnEvent, &events, ST_EVENT_FATAL_ERROR),
+            0);
+  EXPECT_EQ(events, std::vector<enum st_event>{ST_EVENT_FATAL_ERROR});
+  EXPECT_EQ(ut30p_tx_transport_event(ctx, true, nullptr, nullptr, ST_EVENT_FATAL_ERROR),
+            -ENOENT);
+  /* an app built before the field: what the library finds there is no callback */
+  EXPECT_EQ(ut30p_tx_transport_event(ctx, false, OnEvent, &events, ST_EVENT_FATAL_ERROR),
+            -ENOENT);
+  ut30p_tx_ctx_destroy(ctx);
+}

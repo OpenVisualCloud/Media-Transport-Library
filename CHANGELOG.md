@@ -1,5 +1,6 @@
 # Changelog
 
+* st30 TX: a hung TX queue is noticed on each kind of queue, and one lost queue no longer stops the other port. With the new flag `ST30_TX_FLAG_NOTIFY_EVENT` or `ST30P_TX_FLAG_NOTIFY_EVENT` the new last field `notify_event` of the ops tells `ST_EVENT_RECOVERY_ERROR` or `ST_EVENT_FATAL_ERROR`
 * st30/st40 TX: with no link on a port its packets are dropped at their time on each kind of TX queue: the other port goes on, and nothing leaves in a late burst. A frame that no port sent is told as `ST_FRAME_STATUS_DROPPED`, in the new last field `status` of the TX frame meta, and st30p and st40p count it in `stat_frames_dropped`: `stat_frames_sent` stands still in an outage
 * st20/st22 TX: `notify_frame_done` gets `ST_FRAME_STATUS_DROPPED` for a frame that no session port sent whole, as with no link on any port, also in the new last field `status` of the st20 and st22 TX frame meta. st20p counts it in `stat_frames_dropped`: `stat_frames_sent` stands still in an outage. A frame that left on one of two ports is sent
 * manager: the native AF_XDP backend runs without root: MtlManager needs only `CAP_NET_ADMIN` and `CAP_BPF`, see `manager/README.md`. It finds `mtl.xdp.o` in its own install prefix, and its fallback to skb mode works. A packet to a UDP port of MTL on a queue with no AF_XDP socket is dropped, no longer given to the kernel

@@ -1549,7 +1549,7 @@ int tv_attach(struct mtl_main_impl* impl, struct st_tx_video_sessions_mgr* mgr,
     s->tx_hang_detect_time_thresh =
         (uint64_t)ops->tx_hang_detect_ms * (uint64_t)NS_PER_MS;
   else
-    s->tx_hang_detect_time_thresh = NS_PER_S;
+    s->tx_hang_detect_time_thresh = ST_TX_HANG_DETECT_NS;
 
   ret = tv_init_pkt(impl, s, ops, st22_frame_ops);
   if (ret < 0) {
