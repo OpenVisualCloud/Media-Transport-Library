@@ -12,6 +12,9 @@
 
 #define ARP_REQ_PERIOD_MS (500)
 #define ARP_REQ_PERIOD_US (ARP_REQ_PERIOD_MS * 1000)
+/* poll step of a wait for a reply, under one frame time at 60 fps */
+#define ARP_POLL_INTERVAL_MS (10)
+#define ARP_WAIT_LOG_PERIOD_MS (5 * MS_PER_S)
 
 static int arp_start_arp_timer(struct mt_arp_impl* arp_impl);
 
@@ -173,9 +176,8 @@ static int arp_get_result(struct mt_arp_impl* arp_impl, struct mt_arp_entry* ent
   enum mtl_port port = arp_impl->port;
   int retry = 0;
   int max_retry = 0;
-  int sleep_interval_ms = 500;
 
-  if (timeout_ms) max_retry = (timeout_ms / sleep_interval_ms) + 1;
+  if (timeout_ms) max_retry = (timeout_ms / ARP_POLL_INTERVAL_MS) + 1;
 
   /* wait the arp result */
   while (!rte_atomic32_read(&entry->mac_ready)) {
@@ -188,9 +190,9 @@ static int arp_get_result(struct mt_arp_impl* arp_impl, struct mt_arp_entry* ent
         err("%s(%d), cache fail as timeout to %d ms\n", __func__, port, timeout_ms);
       return -EIO;
     }
-    mt_sleep_ms(sleep_interval_ms);
+    mt_sleep_ms(ARP_POLL_INTERVAL_MS);
     retry++;
-    if (0 == (retry % 10)) {
+    if (0 == (retry % (ARP_WAIT_LOG_PERIOD_MS / ARP_POLL_INTERVAL_MS))) {
       uint8_t ip[MTL_IP_ADDR_LEN];
       mt_u32_to_ip(entry->ip, ip);
       info("%s(%d), cache waiting arp from %d.%d.%d.%d\n", __func__, port, ip[0], ip[1],

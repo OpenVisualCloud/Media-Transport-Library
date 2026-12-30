@@ -262,6 +262,8 @@ struct St30pLoopback {
   mtl_test::ScopedMtlStart mtl;
   mtl_test::ScopedWorker tx_worker;
   mtl_test::ScopedWorker rx_worker;
+  /* A redundant pair sends and receives both legs on the group of port P. */
+  bool same_group = false;
 
   explicit St30pLoopback(struct st_tests_context* ctx)
       : tx_ctx(mtl_test::make_context(ctx, 0, 3)),
@@ -276,6 +278,9 @@ struct St30pLoopback {
     struct st30p_tx_ops ops_tx;
     init_st30p_tx_ops(&ops_tx, tx_ctx.get(), spec, tag, udp_port, ST30P_TEST_PAYLOAD_TYPE,
                       0, /*block_get=*/true, redundant);
+    if (redundant && same_group)
+      memcpy(ops_tx.port.dip_addr[MTL_SESSION_PORT_R],
+             ops_tx.port.dip_addr[MTL_SESSION_PORT_P], MTL_IP_ADDR_LEN);
     tx.reset(st30p_tx_create(ctx->handle, &ops_tx));
     ASSERT_TRUE(static_cast<bool>(tx));
     EXPECT_EQ(st30p_tx_set_block_timeout(tx.get(), NS_PER_S), 0);
@@ -285,6 +290,9 @@ struct St30pLoopback {
     init_st30p_rx_ops(&ops_rx, rx_ctx.get(), spec, tag, udp_port, ST30P_TEST_PAYLOAD_TYPE,
                       0, /*block_get=*/true, redundant);
     ops_rx.flags |= rx_extra_flags;
+    if (redundant && same_group)
+      memcpy(ops_rx.port.ip_addr[MTL_SESSION_PORT_R],
+             ops_rx.port.ip_addr[MTL_SESSION_PORT_P], MTL_IP_ADDR_LEN);
     rx.reset(st30p_rx_create(ctx->handle, &ops_rx));
     ASSERT_TRUE(static_cast<bool>(rx));
     EXPECT_EQ(st30p_rx_set_block_timeout(rx.get(), NS_PER_S), 0);
@@ -629,16 +637,12 @@ TEST(St30p, frame_is_late) {
 }
 
 /* Regression test for issue #1305: redundant TX/RX port stats (requires 4 ports). */
-MTL_MARK(St30p, redundant_stats, "st30p_tx,st30p_rx", "ST30P_BASE,REDUNDANT",
-         "stats,wire_counters",
-         "Loop back a redundant 4-port st30p PCM24 48k 2ch session and verify balanced "
-         "P/R port stats with zero corrupted frames.");
-MTL_NEEDS(St30p, redundant_stats, "cross_pf_quad");
-TEST(St30p, redundant_stats) {
+static void st30p_redundant_stats_test(bool same_group) {
   auto ctx = st_test_ctx();
   MTL_TEST_REQUIRE_PORTS(ctx, 4);
 
   St30pLoopback lb(ctx);
+  lb.same_group = same_group;
   ASSERT_NO_FATAL_FAILURE(lb.create(ctx, ST30P_TEST_UDP_PORT + 100, "st30p_redundant",
                                     /*redundant=*/true));
 
@@ -669,6 +673,24 @@ TEST(St30p, redundant_stats) {
   mtl_test::expect_redundant_port_stats(tx_stats, rx_stats, /*check_tx_packets=*/true);
   EXPECT_GT(mtl_test::rx_frames(lb.rx_ctx.get()), 0);
   EXPECT_EQ(rx_stats.common.stat_frames_corrupted, 0u);
+}
+
+MTL_MARK(St30p, redundant_stats, "st30p_tx,st30p_rx", "ST30P_BASE,REDUNDANT",
+         "stats,wire_counters",
+         "Loop back a redundant 4-port st30p PCM24 48k 2ch session and verify balanced "
+         "P/R port stats with zero corrupted frames.");
+MTL_NEEDS(St30p, redundant_stats, "cross_pf_quad");
+TEST(St30p, redundant_stats) {
+  st30p_redundant_stats_test(false);
+}
+
+MTL_MARK(St30p, redundant_stats_same_group, "st30p_tx,st30p_rx", "ST30P_BASE,REDUNDANT",
+         "stats,wire_counters",
+         "Loop back a redundant 4-port st30p session with both legs on one multicast "
+         "group and verify balanced P/R port stats with zero corrupted frames.");
+MTL_NEEDS(St30p, redundant_stats_same_group, "cross_pf_quad");
+TEST(St30p, redundant_stats_same_group) {
+  st30p_redundant_stats_test(true);
 }
 
 MTL_MARK(St30p, rx_simulate_pkt_loss, "st30p_tx,st30p_rx", "ST30P_BASE,SIMULATE_PKT_LOSS",

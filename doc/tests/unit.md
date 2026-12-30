@@ -36,15 +36,15 @@ Each directory holds the harnesses and the cases of one part of `lib/src/`. The 
 | Directory | What it tests | Suites | Cases |
 | --- | --- | --- | --- |
 | `common/` | The [shared helpers](#shared-helpers), `mt_bitmap`, the mempool helpers of `mt_util.c`, and the TX ring model of `ut_tx_ring.c` against the DPDK iavf code that it ports | 3 | 19 |
-| `dev/` | `mt_dev.c`: RX and TX descriptors, TX pools, reclaim, flush, done cleanup, RSS RETA, devargs, the EAL arguments and driver directory, link poll, port stats and their lock, the rate limit (`mt_dev_pacing_test.cpp`, `mt_dev_set_tx_bps_test.cpp`), igc and ixgbe timesync. `mt_flow.c`: retry and the iavf VF reset. The MTL patches of the DPDK iavf driver | 35 | 247 |
+| `dev/` | `mt_dev.c`: RX and TX descriptors, TX pools, reclaim, flush, done cleanup, RSS RETA, devargs, the EAL arguments and driver directory, link poll, port stats and their lock, the rate limit (`mt_dev_pacing_test.cpp`, `mt_dev_set_tx_bps_test.cpp`), igc and ixgbe timesync. `mt_flow.c`: retry and the iavf VF reset. The MTL patches of the DPDK iavf driver. `mtl_port_mac_addr()` | 36 | 256 |
 | `datapath/` | `mt_dp_socket.c`: the kernel socket TX and RX paths over loopback. `mt_queue.c`: RX queue selection without a flow | 3 | 4 |
 | `dma/` | The IOVA map table (`mt_map_add()`, `mt_map_remove()`). The `MTL_FLAG_DMA_AUTO` probe of `mt_dma.c` and `mt_dma_auto.c`, over a fake PCI device tree. The DMA converters, through the software `dma_skeleton` dmadev of DPDK: the CPU fallback of le10-to-be10 over a fake DMA device, and the be12-to-yuv422p12le VBMI converter | 5 | 40 |
 | `fmt/` | The color format conversions (`Cvt`: each SIMD level against the scalar code), the format, frame and frame rate API, `st_frame_period_ns()` | 13 | 55 |
-| `main/` | `mt_main.c`: TSC calibration, the `mtl_init()` parameter checks, the Sapphire Rapids tuning, the version, memcpy and media clock API, the IPC send to MtlManager, the admin thread (session migration, wake) | 12 | 64 |
+| `main/` | `mt_main.c`: TSC calibration, the `mtl_init()` parameter checks, the Sapphire Rapids tuning, the version, memcpy and media clock API, the IPC send to MtlManager, the admin thread (session migration, wake). `mt_arp.c`: the wait for an ARP reply | 13 | 69 |
 | `cni/` | `mt_cni.c`, `mt_dhcp.c`: the bounds of the CNI RX dispatch of control frames | 7 | 34 |
 | `ptp/` | `mt_ptp.c`: the servo, the delta adjustment, user sync, the delta calculation, T3, the parse bounds | 9 | 39 |
 | `sch/` | `mt_sch.c`: the scheduler API, the memory policy, the loop average, the file lock, the lcore allocation (also in shared memory), the quiescent state | 9 | 21 |
-| `session/` | The cases of more than one media type: the same `USER_TIMESTAMP` on ST 2110-20, -30 and -40 TX, the IP rules of a redundant RX session | 2 | 27 |
+| `session/` | The cases of more than one media type: the same `USER_TIMESTAMP` on ST 2110-20, -30 and -40 TX, the IP rules of a redundant RX and TX session | 4 | 54 |
 | `session/st20/` | ST 2110-20 and ST 2110-22 RX: slots, redundancy, bitmap, header validation, reorder, stats, the timing parser (`tp_*`), pcap dump, DMA offload, the external frame API, the session lock, header split | 59 | 342 |
 | `session/st20_tx/` | ST 2110-20 TX and the video transmitter: epoch, pacing, RL pacing (`rl_*`), TSC and PTP pacing (`trs_*`), frame completion, the destination update, the rate limit lookup, zero copy, packet builders, link down, the RTP timestamp, stats | 123 | 1372 |
 | `session/st30/` | ST 2110-30 RX: redundancy, timestamps, header validation, stats, reorder, corruption, bitmap bounds | 10 | 78 |
@@ -53,7 +53,7 @@ Each directory holds the harnesses and the cases of one part of `lib/src/`. The 
 | `session/st40_tx/` | ST 2110-40 TX: pacing, the packet builders (also in the fast metadata mode), the redundant allocation | 17 | 149 |
 | `session/rtcp/` | `mt_rtcp.c`: the NACK parse bounds, a NACK attack, the copy pool, the buffer reset | 5 | 41 |
 | `pipeline/` | `st20p`, `st22p`, `st30p` and `st40p`, RX and TX: blocking get, concurrency, packet convert, external frame release, callbacks, the plugin session of `st_plugin.c` | 58 | 295 |
-| Total | | 398 | 3078 |
+| Total | | 402 | 3119 |
 
 `FfmpegPluginUnitTest` has 54 cases in one suite, `FfmpegMtlCommonTest`, at the time of writing. They test the device and session options, the port and IP checks, the pacing and quality maps, the software clock, and the shared MTL handle of the devices.
 
