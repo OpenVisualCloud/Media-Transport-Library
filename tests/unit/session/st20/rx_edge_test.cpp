@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -132,6 +133,80 @@ TEST(St20RxDetectReplyTest, AUframeSizeWithoutItsCallbackFailsDetection) {
     EXPECT_EQ(us.common.stat_pkts_received, 7u) << "the pkt after detection drops";
   }
   ut20_ctx_destroy(ctx);
+}
+
+/* The timing parser needs the number of packets of a frame. Detection must find it, also
+ * when packets of the first frames are lost, or the session gets no frame for good. */
+class St20RxDetectLossTest : public ::testing::Test {
+ protected:
+  static constexpr int kPkts = 6; /* of a frame */
+  ut20_test_ctx* ctx_ = nullptr;
+  uint32_t seq_ = 0;
+  int frame_ = 0;
+
+  void SetUp() override {
+    ASSERT_EQ(ut20_init(), 0);
+    ctx_ = ut20_ctx_create(1);
+    ASSERT_NE(ctx_, nullptr);
+    ASSERT_EQ(ut20_ctx_attach_st20_frame(ctx_, ST20_RX_FLAG_TIMING_PARSER_META, 1920,
+                                         1080, ST_FPS_P59_94),
+              0);
+  }
+  void TearDown() override {
+    ut20_ctx_destroy(ctx_);
+  }
+
+  void Frame(std::vector<int> lost = {}) {
+    for (int i = 0; i < kPkts; i++, seq_++) {
+      ut20_pkt p = {};
+      p.seq = seq_;
+      p.ts = 1000 + frame_ * 1501;
+      p.row_number = i == kPkts - 1 ? 1079 : i;
+      p.row_length = kDetectLen;
+      p.marker = i == kPkts - 1;
+      if (std::count(lost.begin(), lost.end(), i)) continue;
+      ut20_feed_burst(ctx_, &p, 1, 1);
+    }
+    frame_++;
+  }
+};
+
+TEST_F(St20RxDetectLossTest, LostPacketsDoNotDelayIt) {
+  Frame();
+  Frame({2});
+  Frame();
+  Frame({1, 3});
+  EXPECT_STREQ(ut20_handle_burst(ctx_), "st20");
+  EXPECT_EQ(ut20_detected_pkts_per_frame(ctx_), kPkts);
+}
+
+TEST_F(St20RxDetectLossTest, TheSameLossInEachFrameGivesTheRightNumber) {
+  for (int i = 0; i < 4; i++) Frame({2});
+  EXPECT_STREQ(ut20_handle_burst(ctx_), "st20");
+  EXPECT_EQ(ut20_detected_pkts_per_frame(ctx_), kPkts);
+}
+
+TEST_F(St20RxDetectLossTest, ALostMarkerTakesFourMoreFrames) {
+  Frame();
+  Frame({kPkts - 1});
+  for (int i = 0; i < 3; i++) Frame();
+  EXPECT_STREQ(ut20_handle_burst(ctx_), "detect");
+  for (int i = 0; i < 4; i++) Frame();
+  EXPECT_STREQ(ut20_handle_burst(ctx_), "st20");
+  EXPECT_EQ(ut20_detected_pkts_per_frame(ctx_), kPkts);
+}
+
+/* a sender that starts again in the middle: the numbers do not fit, so count again */
+TEST_F(St20RxDetectLossTest, OtherPacketNumbersTakeFourMoreFrames) {
+  Frame();
+  Frame();
+  seq_ += 5000;
+  Frame();
+  Frame();
+  EXPECT_STREQ(ut20_handle_burst(ctx_), "detect");
+  for (int i = 0; i < 4; i++) Frame();
+  EXPECT_STREQ(ut20_handle_burst(ctx_), "st20");
+  EXPECT_EQ(ut20_detected_pkts_per_frame(ctx_), kPkts);
 }
 
 constexpr int kH = 4;          /* packets (lines) of a frame */

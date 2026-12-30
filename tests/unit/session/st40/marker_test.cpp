@@ -2,7 +2,7 @@
  * Copyright(c) 2025 Intel Corporation
  *
  * RTP marker bit preservation across the redundancy filter:
- * single port, mid-frame switchover, cross-port reorder, threshold bypass
+ * single port, mid-frame switchover, cross-port reorder, sender restart
  * and the bitmap late-arrival path.
  *
  * Build: meson setup build_unit -Denable_unit_tests=true && ninja -C build_unit
@@ -11,6 +11,7 @@
 
 #include <gtest/gtest.h>
 
+#include "common/ut_common.h"
 #include "session/st40/st40_rx_test_base.h"
 
 class St40RxMarkerTest : public St40RxBaseTest {};
@@ -182,38 +183,25 @@ TEST_F(St40RxMarkerTest, MarkerDuplicateFromBothPorts) {
   EXPECT_TRUE(has_marker) << "Marker from P's accepted packet must survive";
 }
 
-/* Marker on a packet accepted via the threshold bypass path.
- * After 20+ consecutive redundant rejections on ALL ports, the filter
- * force-accepts the next packet.  The marker must survive this path. */
-TEST_F(St40RxMarkerTest, MarkerSurvivesThresholdBypass) {
-  constexpr uint32_t ts_new = 6000;
-  constexpr uint32_t ts_old = 5000;
-
-  /* Establish state with newer timestamp */
-  feed_burst(0, 4, ts_new, true, MTL_SESSION_PORT_P);
-  feed_burst(0, 4, ts_new, true, MTL_SESSION_PORT_R);
+/* The marker of the packet that shows a sender restart reaches the ring. */
+TEST_F(St40RxMarkerTest, MarkerSurvivesARestart) {
+  feed_burst(0, 4, 20000, true, MTL_SESSION_PORT_P);
+  feed_burst(0, 4, 20000, true, MTL_SESSION_PORT_R);
   ut40_drain_ring();
   ut40_drain_paused _drain_guard;
 
-  /* Send 20 old-ts packets on BOTH ports (below threshold, all rejected) */
-  for (int i = 0; i < 20; i++) {
-    feed(50 + i, ts_old, false, MTL_SESSION_PORT_P);
-    feed(50 + i, ts_old, false, MTL_SESSION_PORT_R);
-  }
-
-  /* 21st pair: R goes first so its marker-bearing packet triggers the bypass.
-   * The bypass resets R's error counter, so P's packet will be rejected
-   * (P's counter is still >= threshold, but R's is now 0 < threshold).
-   * Only R's marker packet gets accepted. */
-  feed(70, ts_old, true, MTL_SESSION_PORT_R); /* marker — triggers bypass */
-  feed(70, ts_old, false, MTL_SESSION_PORT_P);
+  ut_clock_start(1000000000ull, 0);
+  for (auto port : {MTL_SESSION_PORT_P, MTL_SESSION_PORT_R}) feed(50, 5000, false, port);
+  ut_clock_start(1050000000ull, 0);
+  feed(51, 5000 + 4500, false, MTL_SESSION_PORT_P);
+  feed(51, 5000 + 4500, true, MTL_SESSION_PORT_R);
+  ut_clock_stop();
 
   int count = 0;
   bool has_marker = false;
   ASSERT_EQ(ut40_ring_dequeue_markers(&count, &has_marker), 0);
-  EXPECT_GT(count, 0) << "At least one packet must be accepted via threshold bypass";
-  EXPECT_TRUE(has_marker)
-      << "Marker on threshold-bypass-accepted packet must survive into ring";
+  EXPECT_EQ(count, 1);
+  EXPECT_TRUE(has_marker);
 }
 
 /* Frame consisting of only a single marker packet (degenerate but

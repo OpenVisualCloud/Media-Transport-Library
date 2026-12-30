@@ -84,8 +84,8 @@ MT_PRIVATE int rv_attach(struct mtl_main_impl* impl, struct st_rx_video_sessions
 MT_PRIVATE int rv_detach(struct mtl_main_impl* impl, struct st_rx_video_sessions_mgr* mgr,
                          struct st_rx_video_session_impl* s);
 MT_PRIVATE int rv_detect_frame(struct st_rx_video_session_impl* s,
-                               enum mtl_session_port s_port, uint32_t tmstamp,
-                               uint16_t line1_number);
+                               enum mtl_session_port s_port, uint32_t seq_id,
+                               uint32_t tmstamp, uint16_t line1_number);
 MT_PRIVATE int rv_update_src(struct st_rx_video_sessions_mgr* mgr,
                              struct st_rx_video_session_impl* s,
                              struct st_rx_source_info* src);

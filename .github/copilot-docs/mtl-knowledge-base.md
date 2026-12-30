@@ -1678,8 +1678,14 @@ Custom format (RTCP type 204, name "IMTL"):
 **Audio/Ancillary RX** — Timestamp-based dedup:
 - Reject packets where RTP timestamp ≤ current (`mt_seq32_greater`)
 - Ancillary also checks `seq_id` via `mt_seq16_greater`
-- Safety valve: after `ST_SESSION_REDUNDANT_ERROR_THRESHOLD = 20` consecutive rejects, bypass filter
-- "redundant error threshold reached" in logs → investigate source
+- Sender restart (`st_rx_sender_restarted()`, `st_rx_restart.h`): when a port sends only old
+  packets for `ST_RX_RESTART_NS` (45 ms) and no port a new one meanwhile, the session joins that
+  stream as with its first packet. This must be so on each port, or the packets more than
+  `ST_RX_RESTART_LATE_MS` (500 ms) old: with a dead port, the other may only have the longer path.
+  With one port audio waits only 20 packet times, and ANC one frame when just the packet numbers
+  went back. With two ports, a gap in arrival that the timestamps do not have (a tasklet stall) does
+  not count
+- "the sender started again" in logs → investigate source
 
 **TX Redundancy**: Clone packet with different headers for second port. Clone shares same chain payload mbuf (refcnt incremented). Frame not free until BOTH ports complete DMA.
 

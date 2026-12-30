@@ -3,7 +3,7 @@
  *
  * Timestamp-only redundancy filter:
  * normal redundancy, single-port baseline, same-vs-new timestamp acceptance,
- * burst switchover, threshold bypass and same-port duplicates.
+ * burst switchover, sender restart and same-port duplicates.
  *
  * Build: meson setup build_unit -Denable_unit_tests=true && ninja -C build_unit
  * Run:   ./build_unit/tests/unit/UnitTest --gtest_filter='St30RxRedundancyTest.*'
@@ -11,6 +11,7 @@
 
 #include <gtest/gtest.h>
 
+#include "common/ut_common.h"
 #include "session/st30/st30_rx_test_base.h"
 
 class St30RxRedundancyTest : public St30RxBaseTest {};
@@ -106,26 +107,21 @@ TEST_F(St30RxRedundancyTest, SameTimestampFiltered) {
   EXPECT_EQ(received(), 1u);
 }
 
-/* Redundancy error threshold bypass: 21 old-timestamp packets on both
- * ports should force-accept once both exceed threshold=20. */
-TEST_F(St30RxRedundancyTest, ThresholdBypass) {
-  /* establish state with a newer timestamp */
+/* Around a sender restart each packet is counted as EITHER received OR redundant. */
+TEST_F(St30RxRedundancyTest, CountersAroundARestart) {
   feed_burst(0, 4, 5000, MTL_SESSION_PORT_P);
-  /* also init port 1 with same timestamps so its error counter resets */
-  feed_burst(0, 4, 5004, MTL_SESSION_PORT_R);
+  feed_burst(0, 4, 5000, MTL_SESSION_PORT_R);
+  ASSERT_EQ(received(), 4u);
 
-  uint64_t recv_before = received();
-
-  /* send 21 old-timestamp packets on BOTH ports, alternating */
   for (int i = 0; i < 21; i++) {
-    feed(50 + i, 1000 + i, MTL_SESSION_PORT_P);
-    feed(50 + i, 1000 + i, MTL_SESSION_PORT_R);
+    ut_clock_start(1000000000ull + i * 5000000ull, 0);
+    feed(50 + i, 1000 + i * spp(), MTL_SESSION_PORT_P);
+    feed(50 + i, 1000 + i * spp(), MTL_SESSION_PORT_R);
   }
+  ut_clock_stop();
 
-  /* After both ports exceed threshold (20), the 21st pair should be accepted.
-   * Requires redundant_error_cnt to be incremented in the ST30 handler. */
-  EXPECT_GT(received(), recv_before)
-      << "After exceeding threshold on both ports, packets should be accepted";
+  EXPECT_GT(received(), 4u);
+  EXPECT_EQ(received() + redundant(), 50u);
 }
 
 /* Interleaved ports with strictly newer timestamps spaced by one slot each.

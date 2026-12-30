@@ -2,7 +2,7 @@
  * Copyright(c) 2025 Intel Corporation
  *
  * Core RX redundancy/dispatch:
- * normal redundancy, port switchover, threshold bypass, frame assembly,
+ * normal redundancy, port switchover, sender restart, frame assembly,
  * sequence/timestamp wrap, hitless-merge loss patterns, intra-frame reorder.
  *
  * Build: meson setup build_unit -Denable_unit_tests=true && ninja -C build_unit
@@ -11,6 +11,7 @@
 
 #include <gtest/gtest.h>
 
+#include "common/ut_common.h"
 #include "session/st40/st40_rx_test_base.h"
 
 class St40RxRedundancyTest : public St40RxBaseTest {};
@@ -179,60 +180,58 @@ TEST_F(St40RxRedundancyTest, DuplicatePacketCrossPort) {
   EXPECT_EQ(unrecovered(), 0u);
 }
 
-/* Redundancy error threshold bypass: after 20+ consecutive redundant
- * rejections on ALL ports (ST_SESSION_REDUNDANT_ERROR_THRESHOLD = 20),
- * the filter force-accepts the next packet.
- * Also verifies the invariant: each packet must be counted as EITHER
- * received OR redundant, never both. */
-TEST_F(St40RxRedundancyTest, ThresholdBypass) {
-  constexpr uint32_t ts_new = 2000;
-  constexpr uint32_t ts_old = 1000;
+/* Around a sender restart each packet is counted as EITHER received OR redundant. */
+TEST_F(St40RxRedundancyTest, CountersAroundARestart) {
+  feed_burst(0, 4, 2000, true, MTL_SESSION_PORT_P);
+  feed_burst(0, 4, 2000, true, MTL_SESSION_PORT_R);
 
-  /* establish state with newer timestamp */
-  feed_burst(0, 4, ts_new, true, MTL_SESSION_PORT_P);
-  /* also feed port 1 to reset its error counter */
-  feed_burst(0, 4, ts_new, true, MTL_SESSION_PORT_R);
-
-  /* now send 21 packets with old timestamp on BOTH ports to exceed threshold */
   for (int i = 0; i < 21; i++) {
-    feed(50 + i, ts_old, false, MTL_SESSION_PORT_P);
-    feed(50 + i, ts_old, false, MTL_SESSION_PORT_R);
+    ut_clock_start(1000000000ull + i * 5000000ull, 0);
+    feed(50 + i, 1000 + i, false, MTL_SESSION_PORT_P);
+    feed(50 + i, 1000 + i, false, MTL_SESSION_PORT_R);
   }
+  ut_clock_stop();
 
-  /* the 21st pair should have been accepted (threshold = 20 per port) */
-  uint64_t recv_after = received();
-  EXPECT_GT(recv_after, 4u)
-      << "After exceeding threshold on both ports, packets should be force-accepted";
-
-  /* A bypass-accepted packet must be counted as EITHER received OR redundant.
-   * 8 setup pkts + 42 old-ts pkts = 50 total valid pkts. */
-  EXPECT_EQ(received() + redundant(), 50u)
-      << "Each packet must be counted as EITHER received OR redundant, never both";
+  EXPECT_GT(received(), 4u);
+  EXPECT_EQ(received() + redundant(), 50u);
 }
 
-/* Partial threshold: only P exceeds the redundancy error threshold while
- * R remains below it. The filter must NOT bypass until ALL ports exceed
- * the threshold. Expects no extra packets accepted. */
-TEST_F(St40RxRedundancyTest, ThresholdBypassPerPort) {
-  constexpr uint32_t ts_new = 2000;
-  constexpr uint32_t ts_old = 1000;
+/* The sender starts again onto the timestamp of the previous frame. The packets of the
+ * new frame do not fall into the window of the old one, so one that is out of order is
+ * taken. */
+TEST_F(St40RxRedundancyTest, RestartOntoTheTimestampOfAnOldFrame) {
+  for (uint32_t ts : {10000u, 11500u}) { /* the previous and the newest frame */
+    ut40_ctx_destroy(ctx_);
+    ctx_ = ut40_ctx_create(1);
+    ASSERT_NE(ctx_, nullptr);
+    feed_burst(40000, 3, 10000, true, MTL_SESSION_PORT_P);
+    feed_burst(40003, 3, 11500, true, MTL_SESSION_PORT_P);
+    if (ts == 11500) feed(40006, 13000, true, MTL_SESSION_PORT_P);
 
-  /* establish state */
-  feed_burst(0, 4, ts_new, true, MTL_SESSION_PORT_P);
-  /* feed port 1 — these 4 pkts are filtered as redundant (session_seq already 3),
-   * so port R's redundant_error_cnt reaches 4, which is still below threshold=20. */
-  feed_burst(0, 4, ts_new, true, MTL_SESSION_PORT_R);
-
-  /* send 25 old-ts packets on port 0 ONLY */
-  for (int i = 0; i < 25; i++) {
-    int rc = feed(50 + i, ts_old, false, MTL_SESSION_PORT_P);
-    /* all should be rejected: port R counter is 4, still below threshold */
-    EXPECT_LT(rc, 0)
-        << "Should not bypass threshold when port R only has 4 errors (< 20)";
+    ut_clock_start(1000000000ull, 0);
+    EXPECT_LT(feed(500, ts - 4500, true, MTL_SESSION_PORT_P), 0);
+    ut_clock_start(1050000000ull, 0);
+    EXPECT_EQ(feed(501, ts, false, MTL_SESSION_PORT_P), 0);
+    EXPECT_EQ(feed(503, ts, true, MTL_SESSION_PORT_P), 0);
+    EXPECT_EQ(feed(502, ts, false, MTL_SESSION_PORT_P), 0) << ts;
+    EXPECT_EQ(unrecovered(), 0u);
+    ut_clock_stop();
   }
+}
 
-  /* nothing extra should have been received */
-  EXPECT_EQ(received(), 4u);
+/* Old packets on P only, not older than a late path can be, and R sent one packet of the
+ * stream after P's last new one: P may just be late. */
+TEST_F(St40RxRedundancyTest, OldPacketsOfOnePortAreNoRestart) {
+  feed_burst(0, 4, 2000, true, MTL_SESSION_PORT_P);
+  feed_burst(4, 4, 3000, true, MTL_SESSION_PORT_R);
+
+  for (int i = 0; i < 25; i++) {
+    ut_clock_start(1000000000ull + i * 5000000ull, 0);
+    EXPECT_LT(feed(50 + i, 1000 + i, false, MTL_SESSION_PORT_P), 0);
+  }
+  ut_clock_stop();
+
+  EXPECT_EQ(received(), 8u);
 }
 
 /* Interleaved ports: P sends even seqs, R sends odd seqs, all with the

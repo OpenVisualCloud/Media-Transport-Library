@@ -674,6 +674,8 @@ void ut20_ctx_enable_vsync(ut20_test_ctx* ctx);
 /* the app callbacks in call order: 'F' notify_frame_ready, 'V' vsync */
 const char* ut20_event_order(const ut20_test_ctx* ctx);
 void ut20_ctx_set_attached(ut20_test_ctx* ctx, bool attached);
+/* the packets of a frame format detection found, 0 before that */
+int ut20_detected_pkts_per_frame(const ut20_test_ctx* ctx);
 /* notify_detected replies slice_lines and uframe_size, and returns ret */
 void ut20_ctx_set_notify_detected(ut20_test_ctx* ctx, int ret, uint32_t slice_lines,
                                   size_t uframe_size);
