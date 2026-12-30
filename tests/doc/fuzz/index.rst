@@ -4,7 +4,9 @@ Fuzz Tests
 
 The ``tests/fuzz`` directory holds libFuzzer harnesses. Each harness sends each
 input to one parser of the library: the ST 2110-20, -22, -30 and -40 RX packet
-paths, the ST 2110-40 helper functions, and the RTCP NACK parser of the TX side.
+paths, the ST 2110-40 helper functions, and the RTCP NACK parser of the TX side. An
+input of an RX harness holds several packets, see ``tests/fuzz/fuzz_packets.h``, so
+that a frame can end.
 
 Build Requirements
 ==================

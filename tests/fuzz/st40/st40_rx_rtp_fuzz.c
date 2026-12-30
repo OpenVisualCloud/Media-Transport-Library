@@ -3,13 +3,13 @@
 /**
  * @file st40_rx_rtp_fuzz.c
  *
- * Sends each input as one packet to rx_ancillary_session_handle_pkt(), the RX path of
+ * Sends the packets of each input to rx_ancillary_session_handle_pkt(), the RX path of
  * an ST 2110-40 session of the type ST40_TYPE_RTP_LEVEL.
  *
- * The input is a full packet that starts with the Ethernet header. The harness ignores
- * an input shorter than struct st_rfc8331_anc_hdr (62 bytes) and uses only the first
- * 2048 bytes. The notify callback empties the RTP ring after each packet, so the
- * harness releases each mbuf.
+ * fuzz_packets.h says how an input holds its packets. Each is a full packet that starts
+ * with the Ethernet header. The harness ignores a packet shorter than struct
+ * st_rfc8331_anc_hdr (62 bytes). The notify callback empties the RTP ring after each
+ * packet, so the harness releases each mbuf.
  */
 
 #include <rte_eal.h>
@@ -30,6 +30,7 @@
 #include <string.h>
 
 #include "../fuzz_eal.h"
+#include "../fuzz_packets.h"
 #include "st20_api.h"
 #include "st2110/st_pkt.h"
 /*
@@ -55,7 +56,6 @@ static void st40_fuzz_log_printer(enum mtl_log_level level, const char* format, 
 #define ST40_FUZZ_POOL_SIZE 2048
 #define ST40_FUZZ_RING_NAME "st40_rx_fuzz_ring"
 #define ST40_FUZZ_POOL_NAME "st40_rx_fuzz_pool"
-#define ST40_FUZZ_MAX_PKT_SIZE 2048
 #define ST40_FUZZ_MIN_PKT_SIZE (sizeof(struct st_rfc8331_anc_hdr))
 
 static struct mtl_main_impl g_impl;
@@ -159,27 +159,15 @@ static void st40_fuzz_reset_context(void) {
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-  if (size < ST40_FUZZ_MIN_PKT_SIZE || !data) return 0;
-  size_t pkt_size = size;
-  if (pkt_size > ST40_FUZZ_MAX_PKT_SIZE) pkt_size = ST40_FUZZ_MAX_PKT_SIZE;
+  if (!data) return 0;
 
   st40_fuzz_init_impl();
   st40_fuzz_reset_context();
 
-  struct rte_mbuf* mbuf = rte_pktmbuf_alloc(g_pool);
-  if (!mbuf) return 0;
-
-  if (rte_pktmbuf_tailroom(mbuf) < pkt_size) {
+  struct rte_mbuf* mbuf;
+  while ((mbuf = fuzz_next_pkt(g_pool, &data, &size, ST40_FUZZ_MIN_PKT_SIZE))) {
+    rx_ancillary_session_handle_pkt(&g_impl, &g_session, mbuf, MTL_SESSION_PORT_P);
     rte_pktmbuf_free(mbuf);
-    return 0;
   }
-
-  uint8_t* dst = rte_pktmbuf_mtod(mbuf, uint8_t*);
-  memcpy(dst, data, pkt_size);
-  mbuf->data_len = pkt_size;
-  mbuf->pkt_len = pkt_size;
-
-  rx_ancillary_session_handle_pkt(&g_impl, &g_session, mbuf, MTL_SESSION_PORT_P);
-  rte_pktmbuf_free(mbuf);
   return 0;
 }

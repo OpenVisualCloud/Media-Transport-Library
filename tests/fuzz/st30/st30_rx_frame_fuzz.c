@@ -3,14 +3,14 @@
 /**
  * @file st30_rx_frame_fuzz.c
  *
- * Sends each input as one packet to rx_audio_session_handle_frame_pkt(), the RX path
+ * Sends the packets of each input to rx_audio_session_handle_frame_pkt(), the RX path
  * of an ST 2110-30 session of the type ST30_TYPE_FRAME_LEVEL (PCM16, 2 channels,
  * 48 kHz, 1 ms).
  *
- * The input is a full packet that starts with the Ethernet header. The harness ignores
- * an input shorter than struct st_rfc3550_audio_hdr (54 bytes) and uses only the first
- * 2048 bytes. The payload length of the input sets the packet size and the frame size
- * of the session.
+ * fuzz_packets.h says how an input holds its packets. Each is a full packet that starts
+ * with the Ethernet header. The harness ignores a packet shorter than struct
+ * st_rfc3550_audio_hdr (54 bytes). The payload length of the first packet sets the packet
+ * size of the session; a frame has at most 4 packets, so that one input can fill it.
  */
 
 #include <rte_atomic.h>
@@ -31,6 +31,7 @@
 #include <string.h>
 
 #include "../fuzz_eal.h"
+#include "../fuzz_packets.h"
 #include "st20_api.h"
 #include "st2110/st_pkt.h"
 /*
@@ -55,10 +56,10 @@ static void st30_fuzz_log_printer(enum mtl_log_level level, const char* format, 
 
 #define ST30_FUZZ_POOL_SIZE 2048
 #define ST30_FUZZ_POOL_NAME "st30_rx_fuzz_pool"
-#define ST30_FUZZ_MAX_PKT_SIZE 2048
 #define ST30_FUZZ_MIN_PKT_SIZE (sizeof(struct st_rfc3550_audio_hdr))
 #define ST30_FUZZ_FRAME_COUNT 2
 #define ST30_FUZZ_FRAME_CAPACITY 8192
+#define ST30_FUZZ_FRAME_MAX_PKTS 4
 
 static struct mtl_main_impl g_impl;
 static struct st_rx_audio_sessions_mgr g_mgr;
@@ -67,9 +68,8 @@ static struct rte_mempool* g_pool;
 static bool g_eal_ready;
 
 static struct st_frame_trans g_frames[ST30_FUZZ_FRAME_COUNT];
-static uint8_t g_frame_storage[ST30_FUZZ_FRAME_COUNT][ST30_FUZZ_FRAME_CAPACITY];
-/* one bit per packet; a 1-byte payload gives the most packets per frame */
-static uint8_t g_frame_bitmap[(ST30_FUZZ_FRAME_CAPACITY + 7) / 8];
+/* one bit per packet */
+static uint8_t g_frame_bitmap[(ST30_FUZZ_FRAME_MAX_PKTS + 7) / 8];
 
 static void st30_fuzz_enable_logging(void) {
   static bool logging_ready;
@@ -108,11 +108,12 @@ static int st30_fuzz_notify_frame_ready(void* priv, void* frame,
   return 0;
 }
 
-static void st30_fuzz_prepare_frames(void) {
+static void st30_fuzz_prepare_frames(size_t frame_bytes) {
   for (int i = 0; i < ST30_FUZZ_FRAME_COUNT; i++) {
+    free(g_frames[i].addr);
     memset(&g_frames[i], 0, sizeof(g_frames[i]));
     g_frames[i].idx = i;
-    g_frames[i].addr = g_frame_storage[i];
+    g_frames[i].addr = fuzz_buf(frame_bytes);
     rte_atomic32_set(&g_frames[i].refcnt, 0);
   }
   g_session.st30_frames = g_frames;
@@ -179,10 +180,9 @@ static void st30_fuzz_reset_context(size_t payload_len) {
   g_session.ops.priv = &g_session;
   g_session.ops.name = "st30_rx_fuzz";
 
-  st30_fuzz_prepare_frames();
-
   size_t payload = payload_len ? payload_len : 1;
-  size_t pkt_multiple = ST30_FUZZ_FRAME_CAPACITY / payload;
+  size_t pkt_multiple =
+      RTE_MIN(ST30_FUZZ_FRAME_CAPACITY / payload, (size_t)ST30_FUZZ_FRAME_MAX_PKTS);
   if (!pkt_multiple) pkt_multiple = 1;
   size_t frame_bytes = pkt_multiple * payload;
   if (!frame_bytes) {
@@ -190,6 +190,7 @@ static void st30_fuzz_reset_context(size_t payload_len) {
     pkt_multiple = 1;
   }
 
+  st30_fuzz_prepare_frames(frame_bytes);
   g_session.pkt_len = (uint32_t)payload;
   g_session.st30_total_pkts = (int)pkt_multiple;
   g_session.st30_frame_size = frame_bytes;
@@ -208,27 +209,13 @@ int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
 
   st30_fuzz_init_impl();
 
-  size_t pkt_size = size;
-  if (pkt_size > ST30_FUZZ_MAX_PKT_SIZE) pkt_size = ST30_FUZZ_MAX_PKT_SIZE;
-  if (pkt_size < ST30_FUZZ_MIN_PKT_SIZE) return 0;
-
-  struct rte_mbuf* mbuf = rte_pktmbuf_alloc(g_pool);
+  struct rte_mbuf* mbuf = fuzz_next_pkt(g_pool, &data, &size, ST30_FUZZ_MIN_PKT_SIZE);
   if (!mbuf) return 0;
+  st30_fuzz_reset_context(mbuf->pkt_len - sizeof(struct st_rfc3550_audio_hdr));
 
-  if (rte_pktmbuf_tailroom(mbuf) < pkt_size) {
+  do {
+    rx_audio_session_handle_frame_pkt(&g_impl, &g_session, mbuf, MTL_SESSION_PORT_P);
     rte_pktmbuf_free(mbuf);
-    return 0;
-  }
-
-  uint8_t* dst = rte_pktmbuf_mtod(mbuf, uint8_t*);
-  memcpy(dst, data, pkt_size);
-  mbuf->data_len = pkt_size;
-  mbuf->pkt_len = pkt_size;
-
-  size_t payload = pkt_size - sizeof(struct st_rfc3550_audio_hdr);
-  st30_fuzz_reset_context(payload);
-
-  rx_audio_session_handle_frame_pkt(&g_impl, &g_session, mbuf, MTL_SESSION_PORT_P);
-  rte_pktmbuf_free(mbuf);
+  } while ((mbuf = fuzz_next_pkt(g_pool, &data, &size, ST30_FUZZ_MIN_PKT_SIZE)));
   return 0;
 }
