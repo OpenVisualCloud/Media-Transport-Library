@@ -23,6 +23,7 @@ The [integration tests](integration.md) and the [acceptance tests](acceptance.md
 
 Some cases skip when the host does not have what they need:
 
+- The suite needs 4 or more allowed CPUs. With fewer, the concurrency cases reach their time limit.
 - A case that needs a CPU instruction set, such as AVX-512 VBMI2, skips on a CPU without it.
 - A case that needs a DPDK driver, such as `dma_skeleton`, skips on a DPDK built without it.
 - `DpdkIavfPatch` skips on a DPDK that is not an MTL-patched DPDK 26.07 or later, and when EAL loads no iavf driver. When it runs, it checks that the iavf driver has the MTL patches of `patches/dpdk/`.

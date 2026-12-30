@@ -65,9 +65,10 @@ directory::
     ./build_fuzz/tests/fuzz/st30_rx_frame_fuzz -max_total_time=60 corpus/st30_rx_frame_fuzz
 
 The RX harnesses start the EAL with
-``--no-huge --no-shconf -c1 -n1 --no-pci --vdev=net_null0``. Because of ``-c1``,
-each of them runs on CPU 0, so two harnesses that run at the same time share
-one CPU. Run them one after the other.
+``--no-huge --no-shconf --lcores=0@<cpu> -n1 --no-pci --vdev=net_null0``.
+``<cpu>`` is the first CPU that the process may run on, usually CPU 0, so two
+harnesses that run at the same time share one CPU. Run them one after the
+other.
 
 When a target finds a fault, it writes the input to a ``crash-``, ``leak-`` or
 ``timeout-`` file. To run the target again on that input only, give the file as

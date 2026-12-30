@@ -48,12 +48,12 @@ TEST_F(MtBindNumaTest, KeepsTheCpusOfTheThreadThatAreAllOnAnotherNode) {
 
 TEST_F(MtBindNumaTest, OtherwiseTheThreadGetsTheWholeNode) {
   char lcores[] = "1";
-  struct bitmask* node_cpus = numa_allocate_cpumask();
+  int cpus[1024];
+  int on_node = 0;
 
-  numa_node_to_cpus(node_, node_cpus);
-  unsigned int cpus = numa_bitmask_weight(node_cpus);
-  numa_free_cpumask(node_cpus);
-  if (cpus < 2) GTEST_SKIP() << "one CPU on the node";
+  for (int i = ut_cpus_allowed(cpus, 1024) - 1; i >= 0; i--)
+    if (numa_node_of_cpu(cpus[i]) == node_) on_node++;
+  if (on_node < 2) GTEST_SKIP() << "one allowed CPU on the node";
   EXPECT_GT(Bind(node_, lcores), 1);
   unsetenv("MTL_LCORE_ARGUMENT");
   EXPECT_GT(Bind(node_), 1);
