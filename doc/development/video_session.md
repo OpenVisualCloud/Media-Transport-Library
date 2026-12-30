@@ -304,7 +304,8 @@ A step never cleans up after itself. When one fails, `tv_attach()` or `rv_attach
 - The application changes the destination (`st20_tx_update_destination()`) or the source (`st20_rx_update_source()`): its own thread rewrites the header template or the flow rule, under the session's lock.
 - An RX session with format detection (`ST20_RX_FLAG_AUTO_DETECT`) learns the format from the first frames. Then it allocates the frames, and selects the variant again (`rv_detect_apply()`).
 
-**Free.** `st20_tx_free()` detaches the session from its manager under the session's lock, so that no visit runs while it does. It logs the final statistics, frees everything in the reverse order of create (`tv_detach()`), and gives the quota back to the scheduler.
+**Free.** `st20_tx_free()` first lets the data path send the frames that the session took, and the callbacks run meanwhile. Only they may still use the handle (`mt_handle_guard.h`).
+Then it detaches the session from its manager under the session's lock, so that no visit runs while it does. It logs the final statistics, frees everything in the reverse order of create (`tv_detach()`), and gives the quota back to the scheduler.
 
 ### 13. Where the code is
 

@@ -102,6 +102,8 @@ static void* cleanup_thread(void* arg) {
 }
 ```
 
+Before `st20p_tx_free()`, wait until this thread has released every frame, then stop it. During the free only a callback may use the handle: in another thread `st20p_tx_notify_ext_frame_free` returns `-EIO`, and the free waits up to 1 s for each frame that is not released.
+
 For simple cases where cleanup is trivial (e.g. decrementing a refcount), calling directly from the callback is acceptable:
 
 ```c
