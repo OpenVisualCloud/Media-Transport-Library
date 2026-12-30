@@ -30,6 +30,7 @@ tree, as your own user, after MTL is installed:
 ```bash
 ./script/mtl_install_dependencies.sh gstreamer   # the build packages, Ubuntu only
 ./script/mtl_build_gstreamer_plugin.sh           # add debug for the test-only properties
+./script/mtl_build_gstreamer_plugin.sh unit      # only build and run the tests in tests/, with no NIC
 ./script/mtl_build_gstreamer_plugin.sh -h        # all options
 ```
 
@@ -136,6 +137,10 @@ This flag is useful for redundant-path setups where one leg may be absent at sta
 > Generally, the `log-level`, `dev-port`, `dev-ip`, `tx-queues`, and `rx-queues` are used to initialize the MTLlibrary. As the MTL library handle is shared between MTL
 > GStreamer plugins of the same pipeline, you only need to pass them once when specifying the arguments for the firstly initialized pipeline. Nothing happens when you specify them elsewhere;
 > they will just be ignored after the initialization of MTL has already happened.
+>
+> MTL starts only once in a process. When the last element is gone it stops, and a later pipeline of the
+> same process starts it again with the ports and queues of the first one.
+> The ports and huge pages stay in use until the process ends.
 
 ### 2.3. General capabilities
 
@@ -215,8 +220,13 @@ The `mtl_st20p_tx` plugin supports the following pad capabilities:
 - **Framerate Range**: `2398/100`, `24`, `25`, `2997/100`, `30`, `50`, `5994/100`, `60`, `100`,
 `11988/100`, `120`
 
-\* Resolution width for v210 format has to be divisible by 3, so the plugin does not support 720p and 1440p.
-To be fixed in the future.
+\* The width has to be even: an odd width gives a wrong picture without an error.
+The width times the height of a `v210` picture has to be divisible by 3.
+
+A buffer with a `GstVideoMeta` has the strides of the meta.
+A buffer with no meta has the line padding of GStreamer if it has exactly the size of GStreamer for the picture.
+With any other size it is a picture without padding, and extra bytes at its end are not sent.
+If the video is interlaced, a buffer with no meta can also hold one field, with or without padding.
 
 [More information about GStreamer capabilities (GstCaps)](https://gstreamer.freedesktop.org/documentation/gstreamer/gstcaps.html)
 
@@ -273,6 +283,8 @@ The `mtl_st20p_rx` plugin supports the following pad capabilities:
 - **Height Range**: 64 to 8704
 - **Framerate Range**: `2398/100`, `24`, `25`, `2997/100`, `30`, `50`, `5994/100`, `60`, `100`,
 `11988/100`, `120`
+
+A buffer has the line padding of GStreamer, for example 128 bytes for `v210`, so at 1280x720 it is larger than the picture.
 
 **Arguments**
 

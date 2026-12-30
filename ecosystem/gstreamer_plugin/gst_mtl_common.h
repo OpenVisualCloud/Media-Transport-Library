@@ -85,6 +85,17 @@ gboolean gst_mtl_common_parse_input_finfo(const GstVideoFormatInfo* finfo,
                                           enum st_frame_fmt* fmt);
 gboolean gst_mtl_common_parse_pixel_format(const char* format, enum st_frame_fmt* fmt);
 
+/* v210 has 3 samples in a word and 6 pixels in 4 words. MTL lets the next line continue
+ * in the last group of a line, so a width that is not a multiple of 6 has no linesize. */
+#define GST_MTL_V210_LINE_SAMPLES(width) ((gsize)2 * (width))
+#define GST_MTL_V210_LINES_SHARE_GROUPS(fmt, width) \
+  ((fmt) == ST_FRAME_FMT_V210 && (width) % 6)
+
+/* The bytes of a line of a plane without its padding. */
+gint gst_mtl_common_line_size(const GstVideoInfo* info, guint plane);
+void gst_mtl_common_copy_v210_samples(guint32* dst, gsize dst_pos, const guint32* src,
+                                      gsize src_pos, gsize count);
+
 gboolean gst_mtl_common_parse_audio_format(const char* format, enum st30_fmt* audio);
 gboolean gst_mtl_common_parse_ptime(const char* ptime_str, enum st30_ptime* ptime);
 gboolean gst_mtl_common_gst_to_st_sampling(gint sampling,

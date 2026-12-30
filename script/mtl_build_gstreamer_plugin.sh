@@ -12,7 +12,7 @@ script_folder="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 show_help() {
 	cat <<EOF
-Usage: ${script_name} [OPTIONS] [BUILD_TYPE]
+Usage: ${script_name} [OPTIONS] [BUILD_TYPE | unit]
 
 Build the MTL GStreamer plugins of ecosystem/gstreamer_plugin with meson and
 ninja, and install them. The build directory is script/build/gstreamer_plugin.
@@ -24,9 +24,13 @@ BUILD_TYPE is one of:
 	debug		Debug build, with the test-only packet mutation properties
 	release		Release build (default)
 
+With unit, the script only builds and runs the tests of
+ecosystem/gstreamer_plugin/tests, against the same MTL and GStreamer.
+
 REQUIRED PACKAGES (Debian/Ubuntu):
 	gcc meson ninja-build pkg-config libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
 	or ./mtl_install_dependencies.sh gstreamer
+	unit also needs g++ and libgtest-dev.
 	MTL and DPDK development files must already be installed.
 
 OPTIONS:
@@ -64,7 +68,8 @@ build_plugins() {
 }
 
 main() {
-	local buildtype=release jobs="${NPROC}" prefix="" test_tools=0 option
+	local buildtype=release jobs="${NPROC}" prefix="" test_tools=0 unit=0 option
+	local unit_dir="${script_folder}/build/gstreamer_plugin_unit"
 	local local_base="" mtl_pc dpdk_pc plugin_dir libdirs=() link_args plugin
 	local -a prefix_args
 	local system_install
@@ -94,6 +99,7 @@ main() {
 			exit 0
 			;;
 		debug | release) buildtype=${option} ;;
+		unit) unit=1 ;;
 		*)
 			log_error "Unknown option: ${option}"
 			show_help
@@ -126,6 +132,15 @@ main() {
 	require_pkg_config "mtl:MTL (build and install it with build.sh)" "libdpdk:DPDK (mtl_build_dpdk.sh)" \
 		gstreamer-1.0:libgstreamer1.0-dev gstreamer-base-1.0:libgstreamer1.0-dev \
 		gstreamer-video-1.0:libgstreamer-plugins-base1.0-dev gstreamer-audio-1.0:libgstreamer-plugins-base1.0-dev || exit 1
+
+	if [ "${unit}" -eq 1 ]; then
+		require_commands c++:g++ || exit 1
+		rm -rf "${unit_dir}"
+		meson setup "${unit_dir}" "${REPO_DIR}/ecosystem/gstreamer_plugin/tests"
+		ninja -C "${unit_dir}" -j "${jobs}"
+		"${unit_dir}/GstreamerPluginUnitTest"
+		return 0
+	fi
 
 	# A plugin is found by GST_PLUGIN_PATH, so a chosen prefix gets the flat
 	# layout DIR/gstreamer-1.0 that the tests and CI point that variable at. The

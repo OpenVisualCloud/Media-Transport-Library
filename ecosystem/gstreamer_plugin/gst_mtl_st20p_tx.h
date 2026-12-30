@@ -59,6 +59,9 @@ struct _Gst_Mtl_St20p_Tx {
   mtl_handle mtl_lib_handle;
   st20p_tx_handle tx_handle;
   guint frame_size;
+  GstVideoInfo info;       /* of the caps */
+  GstVideoInfo field_info; /* of what the session takes: one field if interlaced */
+  gboolean size_warned;
   gboolean zero_copy;
 
   gboolean session_ready;

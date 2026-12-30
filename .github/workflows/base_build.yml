@@ -96,6 +96,10 @@ jobs:
       - name: Run the st22 avcodec plugin tests
         run: sudo -E script/mtl_build_st22_avcodec_plugin.sh unit
 
+      # Against the MTL that Build Release installed.
+      - name: Run the GStreamer plugin tests
+        run: sudo -E script/mtl_build_gstreamer_plugin.sh unit
+
       - name: Build the Rust no_std example
         run: task ci:rust-no-std
 

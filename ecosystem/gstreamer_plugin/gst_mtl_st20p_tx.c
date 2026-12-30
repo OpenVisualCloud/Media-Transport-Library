@@ -367,7 +367,16 @@ static gboolean gst_mtl_st20p_tx_session_create(Gst_Mtl_St20p_Tx* sink, GstCaps*
     return FALSE;
   }
 
-  sink->zero_copy = (ops_tx.transport_fmt != st_frame_fmt_to_transport(ops_tx.input_fmt));
+  sink->info = *info;
+  if (!gst_video_info_set_format(
+          &sink->field_info, GST_VIDEO_INFO_FORMAT(info), GST_VIDEO_INFO_WIDTH(info),
+          GST_VIDEO_INFO_HEIGHT(info) / (ops_tx.interlaced ? 2 : 1))) {
+    GST_ERROR("Invalid resolution");
+    return FALSE;
+  }
+  sink->zero_copy =
+      (ops_tx.transport_fmt != st_frame_fmt_to_transport(ops_tx.input_fmt)) &&
+      !GST_MTL_V210_LINES_SHARE_GROUPS(ops_tx.input_fmt, ops_tx.width);
   if (sink->zero_copy) {
     ops_tx.flags |= ST20P_TX_FLAG_EXT_FRAME;
     ops_tx.flags |= ST20P_TX_FLAG_EXT_FRAME_MANUAL_RELEASE;
@@ -411,13 +420,14 @@ static gboolean gst_mtl_st20p_tx_session_create(Gst_Mtl_St20p_Tx* sink, GstCaps*
     return FALSE;
   }
 
+  sink->frame_size = st20p_tx_frame_size(sink->tx_handle);
+
   if (sink->async_session_create) {
     pthread_mutex_lock(&sink->session_mutex);
     sink->session_ready = TRUE;
     pthread_mutex_unlock(&sink->session_mutex);
   }
 
-  sink->frame_size = st20p_tx_frame_size(sink->tx_handle);
   return TRUE;
 }
 
@@ -545,6 +555,22 @@ GST_PLUGIN_DEFINE(GST_VERSION_MAJOR, GST_VERSION_MINOR, mtl_st20p_tx,
                   plugin_init, PACKAGE_VERSION, GST_LICENSE, GST_PACKAGE_NAME,
                   GST_PACKAGE_ORIGIN)
 
+/* Count memory blocks as done. The last one releases the buffer. */
+static void gst_mtl_st20p_tx_parent_release(GstSt20pTxExternalDataParent* parent,
+                                            uint32_t blocks) {
+  uint32_t left;
+
+  pthread_mutex_lock(&parent->parent_mutex);
+  parent->child_count -= blocks;
+  left = parent->child_count;
+  pthread_mutex_unlock(&parent->parent_mutex);
+  if (left) return;
+
+  gst_buffer_unref(parent->buf);
+  pthread_mutex_destroy(&parent->parent_mutex);
+  free(parent);
+}
+
 static int gst_mtl_st20p_tx_frame_done(void* priv, struct st_frame* frame) {
   Gst_Mtl_St20p_Tx* sink = (Gst_Mtl_St20p_Tx*)priv;
   GstSt20pTxExternalDataChild* child = frame->opaque;
@@ -577,24 +603,76 @@ static int gst_mtl_st20p_tx_frame_done(void* priv, struct st_frame* frame) {
 
   free(child);
 
-  pthread_mutex_lock(&parent->parent_mutex);
-  parent->child_count--;
-  if (parent->child_count > 0) {
-    pthread_mutex_unlock(&parent->parent_mutex);
-    /* Not the last child - release this frame slot but keep the GstBuffer alive */
-    st20p_tx_notify_ext_frame_free(sink->tx_handle, frame);
-    return 0;
-  }
-
-  pthread_mutex_unlock(&parent->parent_mutex);
-  gst_buffer_unref(parent->buf);
-  pthread_mutex_destroy(&parent->parent_mutex);
-  free(parent);
-
-  /* Last child done - release the frame slot */
+  gst_mtl_st20p_tx_parent_release(parent, 1);
+  /* Release the frame slot */
   st20p_tx_notify_ext_frame_free(sink->tx_handle, frame);
 
   return 0;
+}
+
+/* GStreamer's layout of a buffer with no meta: of a frame, or of one field with the
+ * padding of GStreamer, as mtl_st20p_rx gives it. NULL: the buffer has another size, so
+ * it is a picture without padding, which can have more bytes behind it. */
+static const GstVideoInfo* gst_mtl_st20p_tx_default_layout(Gst_Mtl_St20p_Tx* sink,
+                                                           gsize size) {
+  if (size == GST_VIDEO_INFO_SIZE(&sink->info)) return &sink->info;
+  if (size == GST_VIDEO_INFO_SIZE(&sink->field_info)) return &sink->field_info;
+
+  if (!sink->size_warned && size != sink->frame_size &&
+      size != (gsize)sink->frame_size * 2 &&
+      GST_VIDEO_INFO_SIZE(&sink->field_info) != sink->frame_size) {
+    GST_WARNING_OBJECT(sink,
+                       "A buffer of %" G_GSIZE_FORMAT
+                       " bytes has no GstVideoMeta: its lines are taken as not padded",
+                       size);
+    sink->size_warned = TRUE;
+  }
+  return NULL;
+}
+
+/* Find the planes in the mapped memory. Returns FALSE if it does not hold them. */
+static gboolean gst_mtl_st20p_tx_get_planes(Gst_Mtl_St20p_Tx* sink, GstBuffer* buf,
+                                            const GstMapInfo* map_info,
+                                            struct st_ext_frame* ext_frame) {
+  const GstVideoInfo* info = &sink->info;
+  const GstVideoMeta* meta = gst_buffer_get_video_meta(buf);
+  const GstVideoInfo* layout =
+      meta ? NULL : gst_mtl_st20p_tx_default_layout(sink, map_info->size);
+  guint lines = GST_VIDEO_INFO_HEIGHT(&sink->field_info);
+  guint packed_lines = lines;
+  gsize packed_offset = 0;
+
+  if (map_info->size >= (gsize)sink->frame_size * 2)
+    packed_lines = GST_VIDEO_INFO_HEIGHT(info);
+
+  for (guint plane = 0; plane < GST_VIDEO_INFO_N_PLANES(info); plane++) {
+    gint line_size = gst_mtl_common_line_size(info, plane);
+    gsize offset = packed_offset;
+    gint stride = line_size;
+
+    if (meta) {
+      offset = meta->offset[plane];
+      stride = meta->stride[plane];
+    } else if (layout) {
+      offset = GST_VIDEO_INFO_PLANE_OFFSET(layout, plane);
+      stride = GST_VIDEO_INFO_PLANE_STRIDE(layout, plane);
+    }
+    packed_offset += (gsize)line_size * packed_lines;
+
+    if (stride < line_size || offset > map_info->size ||
+        (gsize)stride * (lines - 1) + line_size > map_info->size - offset) {
+      GST_ERROR("Plane %u with offset %" G_GSIZE_FORMAT
+                " and stride %d does not fit in %" G_GSIZE_FORMAT " bytes",
+                plane, offset, stride, map_info->size);
+      return FALSE;
+    }
+
+    ext_frame->addr[plane] = map_info->data + offset;
+    ext_frame->linesize[plane] = stride;
+    ext_frame->iova[plane] = 0;
+  }
+
+  return TRUE;
 }
 
 static GstFlowReturn gst_mtl_st20p_tx_zero_copy(Gst_Mtl_St20p_Tx* sink, GstBuffer* buf) {
@@ -602,12 +680,12 @@ static GstFlowReturn gst_mtl_st20p_tx_zero_copy(Gst_Mtl_St20p_Tx* sink, GstBuffe
   GstSt20pTxExternalDataParent* parent;
   struct st_frame* frame;
   struct st_ext_frame ext_frame;
-  GstVideoMeta* video_meta = NULL;
   gint buffer_n = gst_buffer_n_memory(buf);
 
   parent = malloc(sizeof(GstSt20pTxExternalDataParent));
   if (!parent) {
     GST_ERROR("Failed to allocate memory for parent structure");
+    gst_buffer_unref(buf);
     return GST_FLOW_ERROR;
   }
   parent->buf = buf;
@@ -618,7 +696,8 @@ static GstFlowReturn gst_mtl_st20p_tx_zero_copy(Gst_Mtl_St20p_Tx* sink, GstBuffe
     child = malloc(sizeof(GstSt20pTxExternalDataChild));
     if (!child) {
       GST_ERROR("Failed to allocate memory for child structure");
-      free(parent);
+      gst_mtl_st20p_tx_parent_release(parent, buffer_n - i);
+      return GST_FLOW_ERROR;
     }
     memset(child, 0, sizeof(GstSt20pTxExternalDataChild));
     child->parent = parent;
@@ -627,53 +706,29 @@ static GstFlowReturn gst_mtl_st20p_tx_zero_copy(Gst_Mtl_St20p_Tx* sink, GstBuffe
     if (!gst_memory_map(child->gst_buffer_memory, &child->map_info, GST_MAP_READ)) {
       GST_ERROR("Failed to map memory");
       free(child);
-      free(parent);
+      gst_mtl_st20p_tx_parent_release(parent, buffer_n - i);
       return GST_FLOW_ERROR;
     }
 
     if (child->map_info.size < sink->frame_size) {
       GST_ERROR("Buffer size %lu is smaller than frame size %d", child->map_info.size,
                 sink->frame_size);
-      gst_memory_unmap(child->gst_buffer_memory, &child->map_info);
-      free(child);
-      free(parent);
-      return GST_FLOW_ERROR;
+      goto refuse;
     }
+
+    if (!gst_mtl_st20p_tx_get_planes(sink, buf, &child->map_info, &ext_frame))
+      goto refuse;
 
     frame = st20p_tx_get_frame(sink->tx_handle);
     if (!frame) {
       GST_ERROR("Failed to get frame");
-      return GST_FLOW_ERROR;
+      goto refuse;
     }
 
     // By default, timestamping is handled by MTL.
     if (sink->use_pts_for_pacing) {
       frame->timestamp = GST_BUFFER_PTS(buf) += sink->pts_for_pacing_offset;
       frame->tfmt = ST10_TIMESTAMP_FMT_TAI;
-    }
-
-    video_meta = gst_buffer_get_video_meta(buf);
-    if (video_meta) {
-      for (guint i = 0; i < video_meta->n_planes; i++) {
-        ext_frame.addr[i] = child->map_info.data + video_meta->offset[i];
-        ext_frame.linesize[i] = video_meta->stride[i];
-        ext_frame.iova[i] = 0;
-      }
-
-    } else {
-      ext_frame.addr[0] = child->map_info.data;
-      ext_frame.iova[0] = 0;
-      ext_frame.linesize[0] = st_frame_least_linesize(frame->fmt, frame->width, 0);
-      guint8 planes = st_frame_fmt_planes(frame->fmt);
-
-      /* Assume video planes are stored contiguously in memory */
-      for (gint plane = 1; plane < planes; plane++) {
-        ext_frame.linesize[plane] =
-            st_frame_least_linesize(frame->fmt, frame->width, plane);
-        ext_frame.addr[plane] = (guint8*)ext_frame.addr[plane - 1] +
-                                ext_frame.linesize[plane - 1] * frame->height;
-        ext_frame.iova[plane] = 0;
-      }
     }
 
     ext_frame.size = child->map_info.size;
@@ -681,37 +736,54 @@ static GstFlowReturn gst_mtl_st20p_tx_zero_copy(Gst_Mtl_St20p_Tx* sink, GstBuffe
     frame->opaque = NULL;
 
     st20p_tx_put_ext_frame(sink->tx_handle, frame, &ext_frame);
+    continue;
+
+  refuse:
+    /* The blocks before this one can still be in use: only the others are done. */
+    gst_memory_unmap(child->gst_buffer_memory, &child->map_info);
+    free(child);
+    gst_mtl_st20p_tx_parent_release(parent, buffer_n - i);
+    return GST_FLOW_ERROR;
   }
 
   return GST_FLOW_OK;
 }
 
+/* The only format that comes here is v210 whose lines share pixel groups. */
 static GstFlowReturn gst_mtl_st20p_tx_mem_copy(Gst_Mtl_St20p_Tx* sink, GstBuffer* buf) {
   gint buffer_size, buffer_n = gst_buffer_n_memory(buf);
   struct st_frame* frame = NULL;
   gint frame_size = sink->frame_size;
   GstMemory* gst_buffer_memory;
   GstMapInfo map_info;
+  struct st_ext_frame planes;
+  gsize line_samples = GST_MTL_V210_LINE_SAMPLES(GST_VIDEO_INFO_WIDTH(&sink->info));
+  gboolean packed;
 
   for (int i = 0; i < buffer_n; i++) {
     gst_buffer_memory = gst_buffer_peek_memory(buf, i);
 
     if (!gst_memory_map(gst_buffer_memory, &map_info, GST_MAP_READ)) {
       GST_ERROR("Failed to map memory");
+      gst_buffer_unref(buf);
       return GST_FLOW_ERROR;
     }
     buffer_size = map_info.size;
 
     if (buffer_size < frame_size) {
       GST_ERROR("Buffer size %d is smaller than frame size %d", buffer_size, frame_size);
-      gst_memory_unmap(gst_buffer_memory, &map_info);
-      return GST_FLOW_ERROR;
+      goto refuse;
     }
+
+    packed = !gst_buffer_get_video_meta(buf) &&
+             !gst_mtl_st20p_tx_default_layout(sink, map_info.size);
+    if (!packed && !gst_mtl_st20p_tx_get_planes(sink, buf, &map_info, &planes))
+      goto refuse;
 
     frame = st20p_tx_get_frame(sink->tx_handle);
     if (!frame) {
       GST_ERROR("Failed to get frame");
-      return GST_FLOW_ERROR;
+      goto refuse;
     }
 
     // By default, timestamping is handled by MTL.
@@ -720,11 +792,24 @@ static GstFlowReturn gst_mtl_st20p_tx_mem_copy(Gst_Mtl_St20p_Tx* sink, GstBuffer
       frame->tfmt = ST10_TIMESTAMP_FMT_TAI;
     }
 
-    memcpy(frame->addr[0], map_info.data, buffer_size);
+    if (packed) {
+      memcpy(frame->addr[0], map_info.data, frame_size);
+    } else {
+      for (guint line = 0; line < (guint)GST_VIDEO_INFO_HEIGHT(&sink->field_info); line++)
+        gst_mtl_common_copy_v210_samples(
+            frame->addr[0], line * line_samples,
+            (const guint32*)((guint8*)planes.addr[0] + line * planes.linesize[0]), 0,
+            line_samples);
+    }
     gst_memory_unmap(gst_buffer_memory, &map_info);
     st20p_tx_put_frame(sink->tx_handle, frame);
   }
 
   gst_buffer_unref(buf);
   return GST_FLOW_OK;
+
+refuse:
+  gst_memory_unmap(gst_buffer_memory, &map_info);
+  gst_buffer_unref(buf);
+  return GST_FLOW_ERROR;
 }

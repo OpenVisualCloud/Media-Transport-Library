@@ -68,6 +68,7 @@ struct _Gst_Mtl_St20p_Rx {
   guint frame_size;
   gboolean zero_copy;
   GstVideoFormat format;
+  GstVideoInfo info; /* of a buffer: one field if the video is interlaced */
 
   GeneralArgs generalArgs;  /* imtl initialization arguments */
   SessionPortArgs portArgs; /* imtl session device */
