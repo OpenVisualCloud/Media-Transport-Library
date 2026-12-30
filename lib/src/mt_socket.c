@@ -322,10 +322,11 @@ int mt_socket_get_mac(struct mtl_main_impl* impl, const char* if_name,
   int retry = 0;
   while (socket_arp_get(sock, addr.sin_addr.s_addr, ea, if_name) < 0) {
     memset(dummy_buf, 0, sizeof(dummy_buf));
-    /* tx one dummy pkt to send arp request */
+    /* tx one dummy pkt to send arp request, it fails as long as there is no route */
+    int send_err = 0;
     if (sendto(sock, dummy_buf, 0, 0, (struct sockaddr*)&addr,
                sizeof(struct sockaddr_in)) < 0)
-      continue;
+      send_err = errno;
 
     if (mt_aborted(impl)) {
       err("%s, fail as user aborted\n", __func__);
@@ -334,7 +335,9 @@ int mt_socket_get_mac(struct mtl_main_impl* impl, const char* if_name,
     }
     if (retry >= max_retry) {
       if (max_retry) /* log only if not zero timeout */
-        err("%s, fail as timeout to %d ms\n", __func__, timeout_ms);
+        err("%s, no ARP answer from %d.%d.%d.%d on %s in %d ms%s%s\n", __func__, dip[0],
+            dip[1], dip[2], dip[3], if_name, timeout_ms, send_err ? ": " : "",
+            send_err ? strerror(send_err) : "");
       close(sock);
       return -EIO;
     }

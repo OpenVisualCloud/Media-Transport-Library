@@ -1,5 +1,6 @@
 # Changelog
 
+* session create, kernel port: ends after `arp_timeout_s` (default 60 s) also when the ARP request can not be sent, as with no route or a broadcast address; before, it never returned. `mtl_abort()` ends it too. The log names the address and the reason
 * st20/st22/st30/st40 TX: `*_tx_free()` first sends the frames that the session took, each at its time, at most about 1.1 s plus a frame time; before, the last packets were lost. Its callbacks run meanwhile: hold no lock that they take during the free, or it never returns. The pipeline frees also let a converter or encoder plugin finish the frames put
 * st30/st40 TX: `*_tx_free()` and the pipeline frees return `-EBUSY` in any callback on the session's scheduler, as st20 and st22 do. Before, a free in its own callback hung the scheduler; a free in another session's callback worked and must now move to another thread
 * manager: the native AF_XDP backend runs without root: MtlManager needs only `CAP_NET_ADMIN` and `CAP_BPF`, see `manager/README.md`. It finds `mtl.xdp.o` in its own install prefix, and its fallback to skb mode works. A packet to a UDP port of MTL on a queue with no AF_XDP socket is dropped, no longer given to the kernel

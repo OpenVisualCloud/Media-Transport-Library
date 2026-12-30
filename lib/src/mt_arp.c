@@ -174,8 +174,10 @@ static int arp_get_result(struct mt_arp_impl* arp_impl, struct mt_arp_entry* ent
   int retry = 0;
   int max_retry = 0;
   int sleep_interval_ms = 500;
+  uint8_t ip[MTL_IP_ADDR_LEN];
 
   if (timeout_ms) max_retry = (timeout_ms / sleep_interval_ms) + 1;
+  mt_u32_to_ip(entry->ip, ip);
 
   /* wait the arp result */
   while (!rte_atomic32_read(&entry->mac_ready)) {
@@ -185,14 +187,13 @@ static int arp_get_result(struct mt_arp_impl* arp_impl, struct mt_arp_entry* ent
     }
     if (retry >= max_retry) {
       if (max_retry) /* log only if not zero timeout */
-        err("%s(%d), cache fail as timeout to %d ms\n", __func__, port, timeout_ms);
+        err("%s(%d), no ARP answer from %d.%d.%d.%d in %d ms\n", __func__, port, ip[0],
+            ip[1], ip[2], ip[3], timeout_ms);
       return -EIO;
     }
     mt_sleep_ms(sleep_interval_ms);
     retry++;
     if (0 == (retry % 10)) {
-      uint8_t ip[MTL_IP_ADDR_LEN];
-      mt_u32_to_ip(entry->ip, ip);
       info("%s(%d), cache waiting arp from %d.%d.%d.%d\n", __func__, port, ip[0], ip[1],
            ip[2], ip[3]);
     }

@@ -763,6 +763,10 @@ struct mtl_init_params {
   /** Optional.
    * Set the ARP timeout value in seconds for ST2110 sessions when using a unicast
    * address. Leave to zero to use the system's default timeout of 60 seconds.
+   * The create of a session, and a change of its address, waits at most this long for
+   * the MAC of each unicast address, also when the request can not be sent, and then
+   * fails. mtl_abort() ends the wait. Creates one after another each wait for their own
+   * absent receiver: create in parallel threads, or set a shorter time.
    */
   uint16_t arp_timeout_s;
 

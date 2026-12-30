@@ -316,6 +316,8 @@ unit_sources = [
   'main/mtl_misc_test.cpp',
   'main/mt_instance_harness.c',
   'main/mt_instance_test.cpp',
+  'main/mt_socket_mac_harness.c',
+  'main/mt_socket_mac_test.cpp',
   'main/mt_admin_migrate_test.cpp',
   'main/mt_admin_wake_test.cpp',
   'cni/mt_cni_harness.c',
