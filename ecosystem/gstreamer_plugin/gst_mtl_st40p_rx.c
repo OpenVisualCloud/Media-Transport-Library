@@ -655,10 +655,10 @@ static GstFlowReturn gst_mtl_st40p_rx_create(GstBaseSrc* basesrc, guint64 offset
   }
   g_free(serialized_data);
 
-  if (frame_info->timestamp > 0) {
-    GST_BUFFER_PTS(*buffer) = frame_info->timestamp;
-    GST_BUFFER_DTS(*buffer) = frame_info->timestamp;
-  }
+  GST_BUFFER_PTS(*buffer) =
+      gst_mtl_common_rx_pts(frame_info->tfmt, frame_info->timestamp,
+                            frame_info->receive_timestamp, ST10_VIDEO_SAMPLING_RATE_90K);
+  GST_BUFFER_DTS(*buffer) = GST_BUFFER_PTS(*buffer);
 
   st40p_rx_put_frame(src->rx_handle, frame_info);
   return ret;

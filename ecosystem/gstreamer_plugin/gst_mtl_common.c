@@ -189,6 +189,14 @@ gboolean gst_mtl_common_st_to_gst_sampling(enum st30_sampling st_sampling,
   }
 }
 
+/* The PTS of a received frame in MTL time, in ns: a media clock timestamp is unwrapped
+ * to the instant nearest the frame's receive time. */
+GstClockTime gst_mtl_common_rx_pts(enum st10_timestamp_fmt tfmt, guint64 timestamp,
+                                   guint64 receive_timestamp, guint32 sampling_rate) {
+  if (tfmt == ST10_TIMESTAMP_FMT_TAI) return timestamp;
+  return st10_media_clk_to_tai(receive_timestamp, (guint32)timestamp, sampling_rate);
+}
+
 void gst_mtl_common_init_general_arguments(GObjectClass* gobject_class) {
   g_object_class_install_property(
       gobject_class, PROP_GENERAL_LOG_LEVEL,
