@@ -1,5 +1,7 @@
 # Build Guide
 
+> You have no network card for MTL, or want to try it first? [Your first stream](../guide/first_stream.md) builds MTL inside one directory, and needs no setup of the host.
+
 This guide builds and installs the Media Transport Library (MTL) on Linux, and sets up the host to run it. On Ubuntu, one command does it: see the [Quick Start](#quick-start-one-command). On another distribution, or to do each step yourself, see [Step by Step](#step-by-step). For Windows, see the [Windows Build Guide](../platforms/build_WIN.md).
 
 ## Quick Start: One Command
@@ -41,11 +43,11 @@ The [Run Guide](run.md#1-the-host-setup) tells what the setup did, and how to ad
 The samples need no input file. With two of the ports that `mtl_host_setup --check` shows, for example two VFs:
 
 ```bash
-./build/app/RxSt20PipelineSample --p_port 0000:af:01.1 --p_sip 192.168.85.80 --p_rx_ip 239.168.85.20 &
-./build/app/TxSt20PipelineSample --p_port 0000:af:01.0 --p_sip 192.168.85.60 --p_tx_ip 239.168.85.20
+./build/app/RxVideoSessionSample "0000:af:01.1=192.168.85.80/24" &
+./build/app/TxVideoSessionSample "0000:af:01.0=192.168.85.60/24"
 ```
 
-Stop them with Ctrl+C. The receiver prints `received frames <N>`. Then see [Run the Sample Application](run.md#7-run-the-sample-application).
+The receiver prints a line each second, for example `51 complete, 0 damaged`. Stop the sender with Ctrl+C, then type `fg` and stop the receiver. [Recipes](../guide/recipes.md) has more programs. To send with many options, see [Run the Sample Application](run.md#7-run-the-sample-application).
 
 ### Common Options
 

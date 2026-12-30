@@ -1,5 +1,7 @@
 # USDT
 
+> The probes work for all programs, also those of the [session API](../guide/README.md): it runs on the code of the pipelines, so look at `st20p`, `st22p`, `st30p` and `st40p`. The calls `st20p_*`, `st20_*` and the like are the old API, which will be deprecated in the next release. [How to move](../guide/from_old_api.md).
+
 In eBPF, User Statically-Defined Tracing (USDT) probes bring the flexibility of kernel trace points to user-space applications. MTL provide USDT support by the SystemTap's API and the collection of DTRACE_PROBE() macros to help troubleshoot your applications in production with minimal runtime overhead.
 
 ## 1. Build
@@ -741,7 +743,7 @@ sudo bpftrace -e 'usdt::st40:rx_mbuf_enqueue_fail { printf("%s m%d,s%d: mbuf %p 
 
 #### 2.5.6. st40p pipeline tracing
 
-The ST40 pipeline helpers (used by `RxSt40PipelineSample`, `TxSt40PipelineSample`, or any app built on `st40_pipeline_api.h`) expose their own provider to focus on frame-level callbacks across both TX and RX paths:
+The ST40 pipeline helpers (used by an ANC session of the session API, for example in `LiveTxSessionSample` and `LiveRxSessionSample`, and by any app built on `st40_pipeline_api.h`) expose their own provider to focus on frame-level callbacks across both TX and RX paths:
 
 ```c
 provider st40p {
@@ -763,7 +765,7 @@ provider st40p {
 To watch for ancillary frames that arrive too late to flush, hook the TX drop probe (customize the process name for your setup):
 
 ```bash
-sudo bpftrace -e 'usdt::st40p:tx_frame_drop { printf("%s s%d: drop frame %d(timestamp:%u)\n", strftime("%H:%M:%S", nsecs), arg0, arg1, arg2); }' -p $(pidof TxSt40PipelineSample)
+sudo bpftrace -e 'usdt::st40p:tx_frame_drop { printf("%s s%d: drop frame %d(timestamp:%u)\n", strftime("%H:%M:%S", nsecs), arg0, arg1, arg2); }' -p $(pidof LiveTxSessionSample)
 ```
 
 Example output like below:
@@ -793,7 +795,7 @@ usdt::st40p:rx_frame_dump {
   printf("%s rx%u: dump meta=%u bytes=%u -> %s\n",
          strftime("%H:%M:%S", nsecs), arg0, arg2, arg3, str(arg1));
 }
-' -p $(pidof RxSt40PipelineSample)
+' -p $(pidof LiveRxSessionSample)
 ```
 
 `rx_frame_dump` fires only while you are attached; `arg2` is the metadata entry count and

@@ -1,5 +1,7 @@
 # Run Guide
 
+> To run a first stream without a network card, see [Your first stream](../guide/first_stream.md). To write a program, see the [guide to the session API](../guide/README.md).
+
 The [Quick Start](build.md#quick-start-one-command) of the Build Guide sets up the host in the same command: with `MTL_PORTS`, it gives MTL the NIC ports and the setup below, and each boot does it again. This guide tells what that setup is, how to check and change it, how to do it by hand, and how to run the sample applications.
 
 For an error message, see [Troubleshooting and FAQ](troubleshooting.md#3-run-problems).
@@ -15,7 +17,7 @@ access-control policies.
 
 ## 1. The Host Setup
 
-The DPDK PMD of MTL needs the IOMMU, access to the VFIO devices, hugepages and the NIC ports on `vfio-pci`. More than one MTL process on a host also needs the MtlManager. `mtl_host_setup` does each part one time, and makes it come back after each boot:
+The DPDK PMD of MTL needs the IOMMU, access to the VFIO devices, hugepages and the NIC ports on `vfio-pci`. For more than one MTL process on a host the MtlManager is recommended. A VF is a part of a card that works as a card of its own. `mtl_host_setup` does each part one time, and makes it come back after each boot:
 
 | Part | What `mtl_host_setup` does | By hand |
 | --- | --- | --- |
@@ -115,24 +117,25 @@ echo 2048 | sudo tee /sys/kernel/mm/hugepages/hugepages-2048kB/nr_hugepages
 sudo MtlManager
 ```
 
-Without it, all MTL processes take the same CPU cores. This gives a large performance drop and can make the host unstable.
+It gives each MTL process its CPU cores. It is the recommended way when several programs run.
+Without it, the processes of one user share a table of the cores that are in use, and each takes a free one.
+This can go wrong on a host with more CPUs than the DPDK build allows: then MTL warns `processes can share lcores`, and two processes on one core lose packets, or the second one stops with `no available lcore`. `taskset` does not help then: build DPDK again with `./script/mtl_build_dpdk.sh -f`, then MTL with `./build.sh`.
 For the details, see the [MtlManager guide](../../manager/README.md).
 
 ## 7. Run the Sample Application
 
 ### 7.0. A First Stream
 
-The pipeline samples need no input file: with none, they send empty frames. With two MTL ports, for example two VFs that `mtl_host_setup --check` shows, receive on one and send on the other:
+The samples of the [session API](../guide/README.md) need no input file. With two MTL ports, for example two VFs that `mtl_host_setup --check` shows, receive on one and send on the other:
 
 ```bash
-./build/app/RxSt20PipelineSample --p_port 0000:af:01.1 --p_sip 192.168.85.80 --p_rx_ip 239.168.85.20 &
-./build/app/TxSt20PipelineSample --p_port 0000:af:01.0 --p_sip 192.168.85.60 --p_tx_ip 239.168.85.20
+./build/app/RxVideoSessionSample "0000:af:01.1=192.168.85.80/24" &
+./build/app/TxVideoSessionSample "0000:af:01.0=192.168.85.60/24"
 ```
 
-Each one prints a status line every 10 seconds: the TX side about 59.94 fps. Stop both with Ctrl+C (`fg`, then Ctrl+C, for the receiver); the receiver then prints `received frames <N>`. The two ports must be on the same network, as two VFs of one PF. The [sample README](../../app/sample/README.md) gives the other samples.
+The receiver prints a line each second, for example `51 complete, 0 damaged`. Stop the sender with Ctrl+C, then type `fg` and stop the receiver. The two ports must be on the same network, as two VFs of one PF. [Recipes](../guide/recipes.md) has more programs: a file player, a recorder, audio and ANC.
 
-To send a file, prepare it as below.
-
+RxTxApp, below, is a test application with many options. It uses the old API, which will be deprecated in the next release. It reads its files as follows.
 
 ### 7.1. Prepare Source Files
 
