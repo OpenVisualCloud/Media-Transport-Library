@@ -9,6 +9,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "common/ut_tx_ring.h"
 #include "st_api.h"
 
 #ifdef __cplusplus
@@ -174,6 +175,12 @@ int ut_txa_pipe_setup(ut_txa_ctx* ctx, const struct ut_txa_pipe_case* c);
 void ut_txa_pipe_hang(ut_txa_ctx* ctx, int leg);
 /* stops at the first failed pkt alloc or refused burst */
 void ut_txa_pipe_run(ut_txa_ctx* ctx, uint64_t duration_ns, uint64_t step_ns);
+/* the leg's ring takes ns for each descriptor posted from now on */
+void ut_txa_pipe_set_wire_ns(ut_txa_ctx* ctx, int leg, uint64_t ns);
+/* From now, before the first frame, the app has frames frames, and the run asks
+ * tx_ancillary_session_drained() after each visit and goes on past refused bursts. */
+void ut_txa_pipe_watch_drained(ut_txa_ctx* ctx, int frames);
+struct ut_tx_drain_watch ut_txa_pipe_drain_watch(const ut_txa_ctx* ctx);
 /* -EBUSY if a pool still had mbufs out once the rings and inflights were freed */
 int ut_txa_pipe_teardown(ut_txa_ctx* ctx);
 /* the run step a pkt alloc first failed and a NIC ring first refused a pkt; 0 for none */

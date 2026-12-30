@@ -223,7 +223,38 @@ int st30p_tx_put_frame(st30p_tx_handle handle, struct st30_frame* frame);
 /** Abort and release a frame obtained by st30p_tx_get_frame. Returns frame to free pool
  * immediately. */
 int st30p_tx_put_frame_abort(st30p_tx_handle handle, struct st30_frame* frame);
-/** Free the tx st2110-30 pipeline session. */
+/**
+ * Free the tx st2110-30 pipeline session.
+ *
+ * Frames given with st30p_tx_put_frame are sent first, each at its time. The free waits
+ * at most 1 s for each frame that the session did not start yet and then about 1.1 s plus
+ * the time of a frame for the last pkts; what the port did not take by then is dropped.
+ * With a shared queue it then waits at most 0.1 s more for each port to give the last
+ * pkts back; sessions that share the queue do this one after another, also in parallel
+ * frees.
+ * On a port that takes no packets each free may take this long, one after another; free
+ * the sessions in parallel, each in its own thread, if that matters.
+ *
+ * The callbacks of the session still run during the free. Do not hold a lock that a
+ * callback takes, or the free never returns; callbacks must not block, and what they use
+ * must stay valid until the free returns.
+ * During the free only the session's callbacks may still use the handle; stop all other
+ * threads and your own tasklets first. Give back each frame you hold before the free, or
+ * in a callback; the free waits up to 1 s for each one.
+ * In a callback st30p_tx_get_fb_addr, st30p_tx_frame_size and st30p_tx_put_frame_abort
+ * work until the free returns. The other calls, such as st30p_tx_get_frame, fail from the
+ * start of the free.
+ *
+ * @note Do not call it from any callback, also not from one of another session: in all
+ * callbacks on the session's scheduler it returns -EBUSY. Call it from another thread.
+ * @param handle
+ *   The handle to the tx st2110-30 pipeline session.
+ * @return
+ *   - 0: Success, tx st2110-30 pipeline session freed.
+ *   - -EBUSY: Called on the session's scheduler thread (in a callback of any session),
+ *     or another free of this handle is in progress; the session is not freed.
+ *   - <0: Error code of the tx st2110-30 pipeline session free.
+ */
 int st30p_tx_free(st30p_tx_handle handle);
 /** Create one tx st2110-30 pipeline session */
 st30p_tx_handle st30p_tx_create(mtl_handle mt, struct st30p_tx_ops* ops);

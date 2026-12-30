@@ -44,6 +44,9 @@ struct ut_txa_ctx {
   uint64_t pipe_step;
   uint64_t pipe_first_alloc_fail;
   uint64_t pipe_first_burst_fail;
+  uint64_t pipe_accepted[MTL_SESSION_PORT_MAX];
+  bool pipe_drain_on; /* ut_txa_pipe_watch_drained() */
+  struct ut_tx_drain_watch pipe_drain;
 };
 
 static uint64_t ut_txa_ptp_time_fn(struct mtl_main_impl* impl, enum mtl_port port) {
@@ -115,6 +118,7 @@ static uint16_t ut_txa_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf** t
   uint16_t tx = ut_txr_xmit(ctx->pipe_ring[leg], tx_pkts, nb_pkts, ctx->mock_tsc_ns);
   if (tx < nb_pkts && !ctx->pipe_first_burst_fail)
     ctx->pipe_first_burst_fail = ctx->pipe_step;
+  ctx->pipe_accepted[leg] += tx;
   return tx;
 }
 
@@ -843,15 +847,47 @@ static void ut_txa_pipe_note(struct ut_txa_ctx* ctx) {
     ctx->pipe_first_alloc_fail = ctx->pipe_step;
 }
 
+/* What a free would find now. The flush of a shared queue sends what the transmitter
+ * has. */
+static void ut_txa_pipe_check_drained(struct ut_txa_ctx* ctx) {
+  struct st_tx_ancillary_session_impl* s = &ctx->session;
+
+  if (!ctx->pipe_drain_on) return;
+  bool drained = tx_ancillary_session_drained(s);
+  s->ops.get_next_frame = ut_txa_get_next_frame; /* the session goes on */
+  if (!drained) return;
+  ctx->pipe_drain.drained++;
+  for (int i = 0; i < s->ops.num_port; i++) {
+    uint64_t sent = ctx->pipe_accepted[i];
+    if (s->shared_queue)
+      sent += rte_ring_count(ctx->mgr.ring[i]) + (ctx->pipe_trs.inflight[i] ? 1 : 0);
+    if (sent < (uint64_t)ctx->get_next_frame_calls) ctx->pipe_drain.pkts_left++;
+  }
+}
+
+void ut_txa_pipe_set_wire_ns(ut_txa_ctx* ctx, int leg, uint64_t ns) {
+  ut_txr_set_drain_ns(ctx->pipe_ring[leg], ns);
+}
+
+void ut_txa_pipe_watch_drained(ut_txa_ctx* ctx, int frames) {
+  ctx->pipe_drain_on = true;
+  ctx->frame_count = frames;
+}
+
+struct ut_tx_drain_watch ut_txa_pipe_drain_watch(const ut_txa_ctx* ctx) {
+  return ctx->pipe_drain;
+}
+
 void ut_txa_pipe_run(ut_txa_ctx* ctx, uint64_t duration_ns, uint64_t step_ns) {
   uint64_t end = ctx->mock_tsc_ns + duration_ns;
 
   ut_txa_active_ctx = ctx;
   while (ctx->mock_tsc_ns < end && !ctx->pipe_first_alloc_fail &&
-         !ctx->pipe_first_burst_fail) {
+         (!ctx->pipe_first_burst_fail || ctx->pipe_drain_on)) {
     ctx->pipe_step++;
     tx_ancillary_sessions_tasklet_handler(&ctx->mgr);
     ut_txa_pipe_note(ctx);
+    ut_txa_pipe_check_drained(ctx);
     if (ctx->session.shared_queue) st_ancillary_trs_tasklet_handler(&ctx->pipe_trs);
     ctx->mock_tsc_ns += step_ns;
     ctx->mock_ptp_ns += step_ns;

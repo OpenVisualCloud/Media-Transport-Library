@@ -145,6 +145,19 @@ int ut22p_tx_transport_report_late(ut22p_tx_ctx* ctx, uint64_t epoch_skipped);
  */
 st22p_tx_handle ut22p_tx_create(struct st22p_tx_ops* ops);
 
+/** st22p_tx_free() of a session with frame_cnt frames put and an encoder plugin that has
+ *  not seen them yet. Returns how many of them the transport took. */
+int ut22p_tx_free_with_plugin(int frame_cnt);
+
+/** The same with 3 frames, for the app's callbacks on the plugin's thread that read the
+ *  handle: how many ran during the free, and in how many the read failed. fails: the
+ *  plugin fails each frame. */
+int ut22p_tx_free_plugin_reads(bool fails, int* bad_reads);
+/** The same with no frame and a worker that waits up to 10 s in get_frame of the plugin.
+ *  Returns the ms that it took; *calls_left: the calls of the worker that still run when
+ *  the plugin is given back. */
+int ut22p_tx_free_with_blocked_encoder(uint32_t* calls_left);
+
 #ifdef __cplusplus
 }
 #endif

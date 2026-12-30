@@ -55,6 +55,10 @@ int ut_sch_thread_mode_mempolicy(int* mode);
  * thread's mode once the entry returns. */
 int ut_sch_lcore_entry_mempolicy(int* mode, int* exit_mode);
 
+/* Runs a scheduler on this thread: whether the thread is marked as one that runs the
+ * callbacks of the app, in a tasklet and after the scheduler. 0, or -ENOMEM. */
+int ut_sch_calls_back(int* in_tasklet, int* after);
+
 /* Runs a tasklet-thread scheduler on a clock only its one tasklet advances, loop_ns a
  * call, until it measured a loop avg, *avg_ns; restarted, *restart_avg_ns is the avg at
  * its first tasklet call. Returns 0 on success. */

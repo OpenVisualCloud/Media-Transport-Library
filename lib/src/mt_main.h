@@ -1104,7 +1104,6 @@ struct mt_tx_socket_thread {
   int idx;
   int fd;
   pthread_t tid;
-  rte_atomic32_t stop_thread;
 
 #ifndef WINDOWSENV
   struct sockaddr_in send_addr;
@@ -1126,6 +1125,7 @@ struct mt_tx_socket_entry {
   uint16_t gso_sz;
   int threads;
   struct rte_ring* ring;
+  _Atomic uint64_t stop_deadline_ns; /* not 0: stop; drop the pkts left then */
   struct mt_tx_socket_thread threads_data[MT_DP_SOCKET_THREADS_MAX];
   bool stat_registered;
 };

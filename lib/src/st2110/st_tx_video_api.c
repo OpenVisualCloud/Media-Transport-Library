@@ -588,6 +588,22 @@ static struct st_tx_video_session_impl* tv_api_create(struct mtl_main_impl* impl
   return s;
 }
 
+static bool tv_api_drained(void* session) {
+  struct st_tx_video_session_impl* s = session;
+  struct st_tx_video_sessions_mgr* mgr;
+  int idx;
+
+  if (tv_api_lock(s, &mgr, &idx) < 0) return false;
+  bool drained = tv_drained(s);
+  tx_video_session_put(mgr, idx);
+  return drained;
+}
+
+static void tv_api_drain(struct mtl_main_impl* impl, struct mtl_sch_impl* sch,
+                         struct st_tx_video_session_impl* s) {
+  st_tx_drain(impl, sch, (uint64_t)s->pacing.frame_time, tv_api_drained, s);
+}
+
 /* detaches the session and gives its quota back to its scheduler, *handle_sch */
 static int tv_api_free(struct mtl_sch_impl** handle_sch,
                        struct st_tx_video_session_impl* s, int quota_mbs) {
@@ -796,7 +812,7 @@ int st20_tx_set_ext_frame(st20_tx_handle handle, uint16_t idx,
   int s_idx;
   int ret;
 
-  MT_HANDLE_GUARD(s_impl, MT_HANDLE_TX_VIDEO, -EINVAL);
+  MT_HANDLE_GUARD_CLOSING(s_impl, MT_HANDLE_TX_VIDEO, -EINVAL);
 
   if (!ext_frame) {
     err("%s, NULL ext frame\n", __func__);
@@ -869,7 +885,7 @@ void* st20_tx_get_framebuffer(st20_tx_handle handle, uint16_t idx) {
   struct st_tx_video_session_impl* s;
   void* ret_addr = NULL;
 
-  MT_HANDLE_GUARD(s_impl, MT_HANDLE_TX_VIDEO, NULL);
+  MT_HANDLE_GUARD_CLOSING(s_impl, MT_HANDLE_TX_VIDEO, NULL);
 
   s = s_impl->impl;
 
@@ -897,7 +913,7 @@ size_t st20_tx_get_framebuffer_size(st20_tx_handle handle) {
   struct st_tx_video_session_impl* s;
   size_t ret;
 
-  MT_HANDLE_GUARD(s_impl, MT_HANDLE_TX_VIDEO, 0);
+  MT_HANDLE_GUARD_CLOSING(s_impl, MT_HANDLE_TX_VIDEO, 0);
 
   s = s_impl->impl;
   ret = s->st20_fb_size;
@@ -910,7 +926,7 @@ int st20_tx_get_framebuffer_count(st20_tx_handle handle) {
   struct st_tx_video_session_impl* s;
   int ret;
 
-  MT_HANDLE_GUARD(s_impl, MT_HANDLE_TX_VIDEO, -EINVAL);
+  MT_HANDLE_GUARD_CLOSING(s_impl, MT_HANDLE_TX_VIDEO, -EINVAL);
 
   s = s_impl->impl;
   ret = s->st20_frames_cnt;
@@ -957,7 +973,7 @@ int st20_tx_get_sch_idx(st20_tx_handle handle) {
   struct st_tx_video_session_handle_impl* s_impl = handle;
   int ret;
 
-  MT_HANDLE_GUARD(s_impl, MT_HANDLE_TX_VIDEO, -EINVAL);
+  MT_HANDLE_GUARD_CLOSING(s_impl, MT_HANDLE_TX_VIDEO, -EINVAL);
 
   ret = s_impl->sch->idx;
   MT_HANDLE_RELEASE(s_impl);
@@ -973,7 +989,7 @@ int st20_tx_get_pacing_params(st20_tx_handle handle, double* tr_offset_ns, doubl
     return -EINVAL;
   }
 
-  MT_HANDLE_GUARD(s_impl, MT_HANDLE_TX_VIDEO, -EINVAL);
+  MT_HANDLE_GUARD_CLOSING(s_impl, MT_HANDLE_TX_VIDEO, -EINVAL);
 
   struct st_tx_video_session_impl* s = s_impl->impl;
   if (tr_offset_ns) *tr_offset_ns = (double)s->pacing.tr_offset;
@@ -993,7 +1009,7 @@ int st20_tx_get_session_stats(st20_tx_handle handle, struct st20_tx_user_stats* 
     return -EINVAL;
   }
 
-  MT_HANDLE_GUARD(s_impl, MT_HANDLE_TX_VIDEO, -EINVAL);
+  MT_HANDLE_GUARD_CLOSING(s_impl, MT_HANDLE_TX_VIDEO, -EINVAL);
   struct st_tx_video_session_impl* s = s_impl->impl;
   const uint64_t* cur = (const uint64_t*)&s->port_user_stats;
   const uint64_t* base = (const uint64_t*)&s->stat_api_base;
@@ -1018,7 +1034,7 @@ int st20_tx_reset_session_stats(st20_tx_handle handle) {
     return -EINVAL;
   }
 
-  MT_HANDLE_GUARD(s_impl, MT_HANDLE_TX_VIDEO, -EINVAL);
+  MT_HANDLE_GUARD_CLOSING(s_impl, MT_HANDLE_TX_VIDEO, -EINVAL);
   struct st_tx_video_session_impl* s = s_impl->impl;
   const uint64_t* cur = (const uint64_t*)&s->port_user_stats;
   uint64_t* base = (uint64_t*)&s->stat_api_base;
@@ -1050,6 +1066,7 @@ int st20_tx_free(st20_tx_handle handle) {
     return _gd;
   }
   mt_handle_drain(&s_impl->lc_refcnt);
+  tv_api_drain(s_impl->parent, s_impl->sch, s_impl->impl);
 
   impl = s_impl->parent;
   idx = s_impl->impl->idx;
@@ -1236,6 +1253,7 @@ int st22_tx_free(st22_tx_handle handle) {
     return _gd;
   }
   mt_handle_drain(&s_impl->lc_refcnt);
+  tv_api_drain(s_impl->parent, s_impl->sch, s_impl->impl);
 
   impl = s_impl->parent;
   idx = s_impl->impl->idx;
@@ -1299,7 +1317,7 @@ int st22_tx_get_sch_idx(st22_tx_handle handle) {
   struct st22_tx_video_session_handle_impl* s_impl = handle;
   int ret;
 
-  MT_HANDLE_GUARD(s_impl, MT_ST22_HANDLE_TX_VIDEO, -EINVAL);
+  MT_HANDLE_GUARD_CLOSING(s_impl, MT_ST22_HANDLE_TX_VIDEO, -EINVAL);
 
   ret = s_impl->sch->idx;
   MT_HANDLE_RELEASE(s_impl);
@@ -1311,7 +1329,7 @@ void* st22_tx_get_fb_addr(st22_tx_handle handle, uint16_t idx) {
   struct st_tx_video_session_impl* s;
   void* ret_addr = NULL;
 
-  MT_HANDLE_GUARD(s_impl, MT_ST22_HANDLE_TX_VIDEO, NULL);
+  MT_HANDLE_GUARD_CLOSING(s_impl, MT_ST22_HANDLE_TX_VIDEO, NULL);
 
   s = s_impl->impl;
 

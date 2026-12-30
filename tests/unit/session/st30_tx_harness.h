@@ -17,6 +17,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "common/ut_tx_ring.h"
 #include "st30_api.h"
 
 #ifdef __cplusplus
@@ -189,6 +190,12 @@ void ut_txa30_pipe_set_link(ut_txa30_ctx* ctx, int leg, bool up);
 void ut_txa30_pipe_mark(ut_txa30_ctx* ctx);
 uint64_t ut_txa30_pipe_accepted(const ut_txa30_ctx* ctx, int leg);
 int64_t ut_txa30_pipe_max_late_ns(const ut_txa30_ctx* ctx, int leg);
+/* the leg's ring takes ns for each descriptor posted from now on */
+void ut_txa30_pipe_set_wire_ns(ut_txa30_ctx* ctx, int leg, uint64_t ns);
+/* From now, before the first frame, the app has frames frames, and the run asks
+ * tx_audio_session_drained() after each visit and goes on past refused bursts. */
+void ut_txa30_pipe_watch_drained(ut_txa30_ctx* ctx, int frames);
+struct ut_tx_drain_watch ut_txa30_pipe_drain_watch(const ut_txa30_ctx* ctx);
 /* the least time between two pkts the leg's ring took, a burst shows as a small one */
 uint64_t ut_txa30_pipe_min_gap_ns(const ut_txa30_ctx* ctx, int leg);
 /* the descriptors the leg's ring still held when its link came up */

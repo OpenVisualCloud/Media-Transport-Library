@@ -975,6 +975,7 @@ struct st_tx_audio_session_rl_info {
 struct st_tx_audio_session_impl {
   int idx; /* index for current session */
   int socket_id;
+  uint64_t free_deadline_ns; /* st_tx_drain() of the free, 0 before it */
   struct st30_tx_ops ops;
   char ops_name[ST_MAX_NAME_LEN];
   int recovery_idx;
@@ -1245,6 +1246,7 @@ struct st_tx_ancillary_session_pacing {
 struct st_tx_ancillary_session_impl {
   int idx; /* index for current session */
   int socket_id;
+  uint64_t free_deadline_ns; /* st_tx_drain() of the free, 0 before it */
   struct st_tx_ancillary_sessions_mgr* mgr;
   struct st40_tx_ops ops;
   char ops_name[ST_MAX_NAME_LEN];
