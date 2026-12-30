@@ -170,6 +170,15 @@ int ut30_frame_log_count(const ut30_test_ctx* ctx);
 uint64_t ut30_frame_log_ts(const ut30_test_ctx* ctx, int i);
 int ut30_frame_log_status(const ut30_test_ctx* ctx, int i);
 const void* ut30_frame_log_addr(const ut30_test_ctx* ctx, int i);
+/* st30_rx_frame_meta::timestamp_first_pkt of entry i: the PTP time of the packet
+ * that opened the frame, which the harness clock advances at every read. */
+uint64_t ut30_frame_log_first_pkt_ts(const ut30_test_ctx* ctx, int i);
+
+/* Replace the harness frames and bitmaps with ones the session allocates, as at
+ * attach; ut30_free_session_frames() frees them as at detach and puts the harness
+ * ones back. */
+int ut30_alloc_session_frames(ut30_test_ctx* ctx);
+void ut30_free_session_frames(ut30_test_ctx* ctx);
 
 /* Frames not fully assembled from the wire, delivered or not. */
 uint64_t ut30_stat_frames_incomplete(const ut30_test_ctx* ctx);

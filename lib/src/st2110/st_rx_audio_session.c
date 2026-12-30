@@ -98,6 +98,10 @@ static int rx_audio_session_free_frames(struct st_rx_audio_session_impl* s) {
       rx_audio_session_put_frame(s, s->st30_cur_frame);
       s->st30_cur_frame = NULL;
     }
+    if (s->st30_held_frame) {
+      rx_audio_session_put_frame(s, s->st30_held_frame);
+      s->st30_held_frame = NULL;
+    }
     struct st_frame_trans* frame;
     for (int i = 0; i < s->st30_frames_cnt; i++) {
       frame = &s->st30_frames[i];
@@ -111,6 +115,10 @@ static int rx_audio_session_free_frames(struct st_rx_audio_session_impl* s) {
     mt_rte_free(s->frame_bitmap);
     s->frame_bitmap = NULL;
     s->frame_bitmap_size = 0;
+  }
+  if (s->held_frame_bitmap) {
+    mt_rte_free(s->held_frame_bitmap);
+    s->held_frame_bitmap = NULL;
   }
 
   dbg("%s(%d), succ\n", __func__, s->idx);
@@ -153,7 +161,8 @@ static int rx_audio_session_alloc_frames(struct st_rx_audio_session_impl* s) {
 
   size_t bitmap_size = ((size_t)s->st30_total_pkts + 7) / 8;
   s->frame_bitmap = mt_rte_zmalloc_socket(bitmap_size, soc_id);
-  if (!s->frame_bitmap) {
+  s->held_frame_bitmap = mt_rte_zmalloc_socket(bitmap_size, soc_id);
+  if (!s->frame_bitmap || !s->held_frame_bitmap) {
     err("%s(%d), frame_bitmap alloc fail\n", __func__, idx);
     rx_audio_session_free_frames(s);
     return -ENOMEM;
@@ -267,7 +276,8 @@ static int rx_audio_session_usdt_dump_frame(struct st_rx_audio_session_impl* s,
 static int rx_audio_session_open_frame(struct st_rx_audio_session_impl* s,
                                        enum mtl_session_port s_port, uint32_t tmstamp,
                                        uint64_t ptp_ts) {
-  s->st30_cur_frame = rx_audio_session_get_frame(s);
+  /* the frame the caller got already, else a free one */
+  if (!s->st30_cur_frame) s->st30_cur_frame = rx_audio_session_get_frame(s);
   if (!s->st30_cur_frame) {
     s->port_user_stats.stat_slot_get_frame_fail++;
     return -EIO;
@@ -368,6 +378,35 @@ static void rx_audio_session_frame_notify(struct mtl_main_impl* impl,
 
   s->tmstamp = (int64_t)(uint32_t)(s->first_pkt_rtp_ts + s->rtp_ticks_per_frame - 1);
   s->st30_cur_frame = NULL;
+}
+
+static void rx_audio_session_swap_held(struct st_rx_audio_session_impl* s) {
+  struct st_frame_trans* frame = s->st30_cur_frame;
+  uint32_t rtp_ts = s->first_pkt_rtp_ts;
+  uint64_t ptp_ts = s->first_pkt_ptp_ts;
+  size_t recv_size = s->frame_recv_size;
+  uint8_t* bitmap = s->frame_bitmap;
+
+  s->st30_cur_frame = s->st30_held_frame;
+  s->first_pkt_rtp_ts = s->held_first_pkt_rtp_ts;
+  s->first_pkt_ptp_ts = s->held_first_pkt_ptp_ts;
+  s->frame_recv_size = s->held_frame_recv_size;
+  s->frame_bitmap = s->held_frame_bitmap;
+  s->st30_held_frame = frame;
+  s->held_first_pkt_rtp_ts = rtp_ts;
+  s->held_first_pkt_ptp_ts = ptp_ts;
+  s->held_frame_recv_size = recv_size;
+  s->held_frame_bitmap = bitmap;
+}
+
+/* Close the held frame, which is the one before the open frame, so the floor moves
+ * to the open frame's base. */
+static void rx_audio_session_close_held(struct mtl_main_impl* impl,
+                                        struct st_rx_audio_session_impl* s) {
+  if (!s->st30_held_frame) return;
+  rx_audio_session_swap_held(s);
+  rx_audio_session_frame_notify(impl, s);
+  rx_audio_session_swap_held(s);
 }
 
 static int rx_audio_session_handle_frame_pkt(struct mtl_main_impl* impl,
@@ -487,36 +526,63 @@ static int rx_audio_session_handle_frame_pkt(struct mtl_main_impl* impl,
 
   uint32_t spp = s->samples_per_pkt ? s->samples_per_pkt : 1;
   uint32_t idx = (tmstamp - s->first_pkt_rtp_ts) / spp;
+  bool held = false; /* a copy of the late leg for the held frame */
 
-  if (idx >= (uint32_t)s->st30_total_pkts) {
-    /* not the open frame: ahead of it, or (unsigned underflow) behind it */
-    rx_audio_session_frame_notify(impl, s);
+  if (s->st30_held_frame) {
+    uint32_t held_idx = (tmstamp - s->held_first_pkt_rtp_ts) / spp;
+    held = held_idx < (uint32_t)s->st30_total_pkts;
+    if (held) idx = held_idx;
+  }
+
+  if (!held && idx >= (uint32_t)s->st30_total_pkts) {
+    /* not an open frame: ahead of them, or (unsigned underflow) behind them */
+    rx_audio_session_close_held(impl, s);
+    /* ST 2022-7: the next frame starts on one leg, so hold this one for the copies of
+     * the other, if a frame is free for the next one */
+    struct st_frame_trans* next = NULL;
+    if (s->ops.num_port > 1 &&
+        (uint32_t)(tmstamp - s->first_pkt_rtp_ts - s->rtp_ticks_per_frame) <
+            s->rtp_ticks_per_frame)
+      next = rx_audio_session_get_frame(s);
+    if (next) {
+      rx_audio_session_swap_held(s);
+      s->st30_cur_frame = next;
+    } else {
+      rx_audio_session_frame_notify(impl, s);
+    }
     if (rx_audio_session_open_frame(s, s_port, tmstamp,
                                     mt_mbuf_time_stamp(impl, mbuf, port)) < 0) {
       dbg("%s(%d,%d), seq %d drop as frame run out\n", __func__, s->idx, s_port, seq_id);
       MT_USDT_ST30_RX_NO_FRAMEBUFFER(s->mgr->idx, s->idx, tmstamp);
       return -EIO;
     }
+    /* the floor stays below the held frame */
+    if (next) s->tmstamp = (int64_t)(uint32_t)(s->held_first_pkt_rtp_ts - 1);
     idx = (tmstamp - s->first_pkt_rtp_ts) / spp;
   }
 
-  if (mt_bitmap_test_and_set(s->frame_bitmap, s->frame_bitmap_size, (int)idx)) {
+  uint8_t* bitmap = held ? s->held_frame_bitmap : s->frame_bitmap;
+  if (mt_bitmap_test_and_set(bitmap, s->frame_bitmap_size, (int)idx)) {
     dbg("%s(%d,%d), seq %d idx %u already received\n", __func__, s->idx, s_port, seq_id,
         idx);
     s->port_user_stats.common.stat_pkts_redundant++;
     return 0;
   }
 
-  mt_memcpy(s->st30_cur_frame->addr + (size_t)idx * s->pkt_len, payload, s->pkt_len);
-  s->frame_recv_size += s->pkt_len;
+  struct st_frame_trans* frame = held ? s->st30_held_frame : s->st30_cur_frame;
+  size_t* recv_size = held ? &s->held_frame_recv_size : &s->frame_recv_size;
+  mt_memcpy(frame->addr + (size_t)idx * s->pkt_len, payload, s->pkt_len);
+  *recv_size += s->pkt_len;
   s->port_user_stats.common.stat_pkts_received++;
 
   if (s->enable_timing_parser) {
     ra_tp_on_packet(s, s_port, tmstamp, mt_mbuf_time_stamp(impl, mbuf, port));
   }
 
-  if (s->frame_recv_size >= s->st30_frame_size) {
-    rx_audio_session_frame_notify(impl, s);
+  if (*recv_size >= s->st30_frame_size) {
+    /* the held frame first, complete or not */
+    rx_audio_session_close_held(impl, s);
+    if (!held) rx_audio_session_frame_notify(impl, s);
   }
 
   return 0;
