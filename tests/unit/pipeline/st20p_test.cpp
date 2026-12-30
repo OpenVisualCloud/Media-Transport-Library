@@ -211,6 +211,21 @@ TEST_F(St20PipelineRxTest, GetSessionStatsOverlay) {
   EXPECT_EQ(api.common.stat_frames_dropped, frames_dropped());
 }
 
+/* A frame is lost in the pipeline or, with no buffer left there, already in the
+ * transport; the app gets the sum. */
+TEST_F(St20PipelineRxTest, FramesWithoutTransportBufferCountAsDropped) {
+  for (uint32_t ts = 1000; ts <= 3000; ts += 1000) ASSERT_EQ(inject_complete(ts), 0);
+  EXPECT_EQ(inject_complete(4000), -EBUSY);
+  struct st20_rx_user_stats transport{};
+  transport.stat_slot_get_frame_fail = 2;
+  ut20p_set_transport_stats(&transport);
+
+  struct st20_rx_user_stats api{};
+  EXPECT_EQ(ut20p_get_session_stats(ctx_, &api), 0);
+  ut20p_set_transport_stats(nullptr);
+  EXPECT_EQ(api.common.stat_frames_dropped, 3u);
+}
+
 /* Invariant: stat_busy and stat_frames_dropped move in lockstep — every
  * back-pressure event bumps both, never one without the other. */
 TEST_F(St20PipelineRxTest, BusyEqualsDroppedInvariant) {

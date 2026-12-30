@@ -178,8 +178,8 @@ frames did the app receive / drop / send".
 | Counter | Side | Meaning |
 |---|---|---|
 | `stat_frames_received`  | RX | Frames delivered to the app via the get-frame / notify path |
-| `stat_frames_dropped`   | RX | Frames the pipeline could not deliver (no free user slot) |
-| `stat_frames_corrupted` | RX | Frames delivered with `ST_FRAME_STATUS_CORRUPTED` (unrecovered intra-frame loss). ST40p hands such a frame up unconditionally; ST20p and ST30p only when `RECEIVE_INCOMPLETE_FRAME` is set |
+| `stat_frames_dropped`   | RX | Frames the pipeline could not deliver (no free user slot). ST20p adds `stat_slot_get_frame_fail`, the frames for which the transport had no free buffer |
+| `stat_frames_corrupted` | RX | Frames delivered with `ST_FRAME_STATUS_CORRUPTED` (unrecovered intra-frame loss; ST40p also for an ANC packet with a parity or checksum error, or without room). ST40p hands such a frame up unconditionally; ST20p and ST30p only when `RECEIVE_INCOMPLETE_FRAME` is set |
 | `stat_frames_sent`      | TX | Frames whose final packet was committed to the wire (`notify_frame_done(COMPLETE)`) |
 | `stat_frames_dropped`   | TX | Frames the pipeline dropped because the app handed them too late (`notify_frame_done(DROPPED)`); also bumped on `put_frame_abort` |
 
@@ -245,12 +245,16 @@ of the two counters per port. Frames that never complete on either port bump
 > Investigate R: `mtl_get_port_stats(R).rx_hw_dropped_packets`, switch port
 > stats, MTU, SFP/cable.
 
-### `err_packets` — not data loss
+### `err_packets` — refused packets
 
 `port[i].err_packets` = packets that arrived but the session refused (wrong PT, wrong
 SSRC, length mismatch, etc.). Does **not** reduce `stat_pkts_received` or cause
 `stat_pkts_unrecovered`. Most common benign cause: another stream on the same multicast
 group leaks in — confirm via `stat_pkts_wrong_pt_dropped` / `stat_pkts_wrong_ssrc_dropped`.
+
+**Video: data loss when `stat_slot_get_frame_fail` rises too.** The app holds all frame
+buffers, so a new frame is lost, and all its packets count here and in `stat_pkts_no_slot`.
+ST20p counts the frame in `stat_frames_dropped`.
 
 ## TX packet processing pipeline
 
@@ -344,7 +348,8 @@ Cross-frame reorders are not tracked. Watch
 `stat_frames_incomplete`. ST40 adds
 `stat_pkts_wrong_interlace_dropped`, `stat_pkts_enqueue_fail`. ST20p,
 ST30p and ST40p RX mark frames whose constituent packets had unrecovered
-(post-redundancy) gaps as `ST_FRAME_STATUS_CORRUPTED` and count them in
+(post-redundancy) gaps as `ST_FRAME_STATUS_CORRUPTED`, ST40p also for refused
+ANC data or a lost end of the frame, and count them in
 `stat_frames_corrupted` (the app should consult `frame->status`; for whether
 such a frame is delivered at all see [Frame-level
 counters](#frame-level-counters)). For count-based assembly (ST30 audio /
@@ -352,15 +357,15 @@ ST40 anc) a fully-lost frame is absorbed — the delivered frame count drops
 rather than emitting an extra incomplete frame — so under heavy contiguous
 loss `stat_frames_corrupted` is a lower bound on frame-integrity impact.
 
-> **ST40p RX seq stats are bitmap-derived (transport-side).** The
+> **ST40p RX seq stats come from the transport.** The
 > `seq_lost` / `seq_discont` fields on `st40_frame_info` (and the underlying
-> `st40_rx_frame_meta`) are computed in the RX session from a per-frame
-> 64-bit **session-merged** sequence bitmap. Each accepted packet (after
-> the per-port redundancy filter) flips its bit; at marker time
-> `seq_lost = (max_offset + 1) - popcount(bitmap)`. Packets that arrive on
-> the redundant port and fill a gap left by the primary port flip the same
-> bit, so cross-port redundancy is reflected directly in the count — there
-> is no false positive `seq_discont` from cross-port reorder. The
+> `st40_rx_frame_meta`) are computed in the RX session, after the redundancy
+> filter: `seq_lost` = the sequence numbers from the first to the last packet
+> of the frame, less the packets accepted from any port. With two ports, a
+> frame that lacks a packet at its marker waits for the other port, until the
+> next frame starts or for 50 ms at most, so a packet that the other port
+> brings in time is not lost. A whole frame can wait too, when the packets
+> just before it are missing. The
 > `port_seq_lost[]` / `port_seq_discont[]` arrays still report the per-port
 > intra-frame view for observability.
 

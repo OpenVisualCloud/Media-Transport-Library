@@ -1806,7 +1806,8 @@ struct st20_rx_user_stats {
    *     ST20_RX_FLAG_RECEIVE_INCOMPLETE_FRAME is set). For ST22 the
    *     pipeline always delivers, so the two should match.
    *   - common.stat_frames_dropped: pipeline back-pressure (no free user
-   *     slot). Independent of this counter.
+   *     slot; ST20p adds stat_slot_get_frame_fail). Independent of this
+   *     counter.
    *
    * Use stat_frames_incomplete for wire-loss diagnostics; use
    * common.stat_frames_corrupted for app-visible delivery quality.

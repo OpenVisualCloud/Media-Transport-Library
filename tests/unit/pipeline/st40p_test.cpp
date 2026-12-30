@@ -92,6 +92,14 @@ TEST_F(St40PipelineRxTest, SeqDiscontFrameBumpsCorruptedStat) {
   EXPECT_EQ(put_frame(f), 0);
 }
 
+/* A frame can be corrupted without a gap in the seq, as with a parity error. */
+TEST_F(St40PipelineRxTest, CorruptedFrameWithoutSeqGapBumpsCorruptedStat) {
+  static uint8_t slot0;
+
+  ASSERT_EQ(ut40p_inject_frame(ctx_, &slot0, ST_FRAME_STATUS_CORRUPTED, false, 1000), 0);
+  EXPECT_EQ(frames_corrupted(), 1u);
+}
+
 /* When all framebufs are full, every further frame_ready bumps
  * stat_frames_dropped and stat_busy 1:1, and returns -EBUSY so the
  * transport reclaims its slot. */
