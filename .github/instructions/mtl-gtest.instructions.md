@@ -62,6 +62,7 @@ Legacy mode flags are rejected with an error instead of being silently ignored:
 | `St22*` | ST2110-22 compressed video | ~1 min |
 | `St30*` | ST2110-30 audio | ~1 min |
 | `St40*` | ST2110-40 ancillary, incl. the ST2110-41 fast metadata opt-in | ~30s |
+| `Session*` | `mtl_session.h`, all media (`tests/integration_tests/session_api/README.md`) | ~3 min |
 | `Misc*` | Miscellaneous / utility | ~30s |
 | `Sch*` | Scheduler tests | ~1 min |
 | `Dma*` | DMA engine tests (need --dma_dev) | ~1 min |
@@ -126,7 +127,7 @@ run_gtest(gtest_filter="St30*")
 - It runs the shared cases of each suite and setup in one process (a port has 128 RL shapers in a process), then each NoCtxTest case in a new process (2100 s limit), in series, each on the ports of its setup. A new process resets EAL, not the NIC configuration
 - A case whose setup the ports do not give fails with no process (`e810 must pass cross_pf_quad: the ports give no cross_pf_quad`)
 - KahawaiTest does not check the isolation that an `isolated_cpus` case needs
-- Without `--pr`, each St20p `vf_pair` case runs again on `kernel:lo` (`kKernelLoCases`)
+- Without `--pr`, each `St20p*` and `Session*` `vf_pair` case runs again on `kernel:lo` (`kKernelLoCases`)
 - It sets `NOCTX_REQUIRE_STRICT=1`, and `MTL_TEST_LINK_MBPS` from the PF link speed, when they are not set
 - `--gtest_output=json:<dir>/gtest.json` gives one file per process: `gtest.<n>.<setup>.json`
 

@@ -27,7 +27,7 @@ each feature.
 | Job | Workflow | Runs on | Runs |
 | --- | --- | --- | --- |
 | `unit-tests` | PR, nightly | GitHub-hosted VM | the unit suite and the FFmpeg plugin unit tests |
-| `unit-tests-simd` | nightly | self-hosted Xeon | the unit suite, and a check of the AVX-512 VBMI2 `Cvt` kernels |
+| `unit-tests-simd` | nightly | self-hosted Xeon | the same, the loopback tests of the session API, and a check of the AVX-512 VBMI2 `Cvt` kernels |
 | `fuzz-tests` | PR (60 s), nightly (600 s) | GitHub-hosted VM | each fuzz target |
 | `run-gtest-tests` | PR | `e810`, `e830`, `e835` | `gtest.sh <card> vf --pr` |
 | `run-noctx-rl` | PR, for a change of the RL pacing paths | `e810` | the 2 RL wire cases |

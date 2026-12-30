@@ -110,7 +110,7 @@ are on the same card when their PCI addresses differ only in the function number
 | `vf_pair` | 2 VFs of one PF | 4 ports are given and ports 0 and 2 are VFs of one PF (A0, A1). Else ports 0 and 1 are VFs of one PF. | A shared case |
 | `cross_pf_quad` | `A0,B0,A1,B1`: 2 VFs of PF A and 2 VFs of PF B, on the same card | Exactly 4 ports are given, in this order | A NoCtx case: it gives NIC RX timestamps |
 | `pf_pair` | 2 PFs of one card on `vfio-pci` | Exactly 2 PCI ports are given, both PFs of the same card | No suite: the `*_pf_tsn_pacing` cases name it, and only `e830` with `--pf` has it |
-| `kernel_lo` | `kernel:lo,kernel:lo`: the kernel socket data path | Always | No suite: without `--pr`, each `vf_pair` case of `kKernelLoCases` (`St20p*`) runs again on it |
+| `kernel_lo` | `kernel:lo,kernel:lo`: the kernel socket data path | Always | No suite: without `--pr`, each `vf_pair` case of `kKernelLoCases` (`St20p*:Session*`) runs again on it |
 | `isolated_cpus` | The ports of the other setup, on the lcores of `MTL_LCORE_ARGUMENT` | Not checked. The host must have each of these CPUs in `isolcpus` and in `nohz_full` | No suite: 16 CPU-timed NoCtx cases name it |
 
 ### Needs: `MTL_NEEDS`
@@ -157,7 +157,8 @@ the card has `cap`: `<card> has <cap>: <detail>`.
 ### Pull request cases: `--pr`
 
 `--pr` keeps a case only when it matches `kPrCases`
-(`St20_rx*:St20_tx*:St20p*:St22*:St3*:St4*:NoCtxTest.tx_queue_cnt_24`), its setup is `vf_pair`, and
+(`St20_rx*:St20_tx*:St20p*:St22*:St3*:St4*:Session*:NoCtxTest.tx_queue_cnt_24`, without the long
+`Session*.digest_each_*` cases of formats and frame rates), its setup is `vf_pair`, and
 it does not need `isolated_cpus`. So `--pr` leaves out `cross_pf_quad`, `pf_pair`, `kernel_lo` and
 `isolated_cpus`. Of the NoCtx cases, only `tx_queue_cnt_24` runs, on `vf_pair`. The reason of each
 other case is `not a pull request case`. The nightly runs all the cases.
@@ -182,6 +183,7 @@ setup. The columns are: the case, its setup, what the run does with it and why, 
 | --- | --- |
 | `*_test.cpp` | The shared suites: `St20p`, `St22_tx`, `St22_rx`, `St22p`, `St30_tx`, `St30_rx`, `St30p`, `St40_tx`, `St40_rx`, `St40p`, `Dma`, `Cvt`, `Sch`, `Main`, `Misc`, `TxUserTimestampSync` |
 | `st20/` | The raw ST 20 suites `St20_tx` and `St20_rx`, one file for each topic |
+| `session_api/` | The suites `SessionVideo`, `SessionCompressed`, `SessionAudio` and `SessionAnc` of `mtl_session.h`, with a harness of their own. [Its README](../../tests/integration_tests/session_api/README.md) says which case of a pipeline suite each case takes the place of. |
 | `test_harness.hpp` | `MTL_TEST_NA()`, `MTL_TEST_REQUIRE_*`, `wait_until()`, `wait_for_all()`, `measure_rate_window()`, `measure_pipeline_window()`. It includes the `harness/` headers. |
 | `harness/test_marks.hpp` | `MTL_MARK()`, `MTL_NEEDS()`, `MTL_KNOWN_BUG()`, `TestMarkListener` |
 | `harness/lifecycle.hpp` | Common session checks: `verify_create_free()`, `verify_create_free_max()`, `verify_invalid_ports()`, `verify_get_framebuffer()`, `verify_rtp_pkt_size()` and others |
