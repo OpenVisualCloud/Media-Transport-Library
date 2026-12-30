@@ -33,8 +33,9 @@ CAPTURE_PPS = 950_000
 CAPTURE_S = 1
 # A capture's wall time at most: tcpdump's timeout, the join before it, the trim.
 CAPTURE_WALL_S = 40
-# What LIST calls a stream within the type N model, which MTL signals.
-COMPLIANT = ("narrow", "narrow_linear")
+# What LIST calls a stream within the type N model, which MTL signals. "narrow_linear" is
+# type NL (ST 2110-21, 7.1.3), whose packets do not leave the gap of type N.
+COMPLIANT = ("narrow",)
 PHC_LOCK_NS = 2000  # the capture fixture's (conftest.py)
 PHC_WAIT_S = 30
 RE_PHC = re.compile(r" sys offset +(-?\d+) s(\d) ")  # its servo locked at s2

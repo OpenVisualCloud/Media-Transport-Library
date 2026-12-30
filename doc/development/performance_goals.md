@@ -54,7 +54,7 @@ cores.
 | time | The search took 45 minutes |
 | another text | A session did not start, and why |
 
-When it is above the goal, [raise the goal](#change-a-goal).
+When each run is above the goal on the same cores, [raise the goal](#change-a-goal).
 A run with other settings than the goals does not measure it.
 
 ## Read the report
