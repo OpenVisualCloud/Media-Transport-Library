@@ -3,8 +3,7 @@
 # Copyright 2026 Intel Corporation
 #
 # Copies the build and the scripts of this host to the shadow host, at the same
-# path, stops the application that a cancelled job left there, makes its ports
-# stable again, as task cleanup does on this host, and binds its DMA devices.
+# path, and binds its DMA devices. task cleanup stops the applications there.
 
 set -euo pipefail
 
@@ -21,6 +20,4 @@ rsync -azR --delete -e "ssh ${ssh_options[*]}" \
 	"${root_dir}/./tests" \
 	"${root_dir}/./versions.env" "${remote}:${root_dir}/"
 # shellcheck disable=SC2029
-ssh "${ssh_options[@]}" "$remote" "killall -q -KILL RxTxApp RxTxApp_main
-	bash -lc \"'${root_dir}/.github/scripts/ci/host/stabilize-nics.sh'\" &&
-	bash '${root_dir}/script/mtl_dma_setup.sh' reset"
+ssh "${ssh_options[@]}" "$remote" "bash '${root_dir}/script/mtl_dma_setup.sh' reset"
