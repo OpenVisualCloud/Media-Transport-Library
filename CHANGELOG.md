@@ -1,5 +1,6 @@
 # Changelog
 
+* st30/st40 TX: on a kernel socket port each session has its own socket, so a destination that the kernel refuses, as with a firewall rule, no longer stops the other sessions. This is one more file descriptor for each session and port: raise `ulimit -n` for hundreds of sessions
 * st20/st22/st30/st40 TX: a kernel port whose interface is down or has no carrier counts as no link: its packets are dropped at their time, the other port goes on, and it sends again by itself. One that takes no packets for another reason, as with a firewall rule, gives `ST_EVENT_RECOVERY_ERROR`, no longer `ST_EVENT_FATAL_ERROR`
 * st40 TX: a frame that the packet builder refuses, as with ANC data over one packet, is told as `ST_FRAME_STATUS_DROPPED`, and st40p counts it in `stat_frames_dropped`, not in `stat_frames_sent`
 * st30/st40 TX: a hung TX queue is noticed on each kind of queue, and one lost queue no longer stops the other port. With a hung queue `get_frame` no longer times out: watch for `ST_FRAME_STATUS_DROPPED`, `stat_frames_dropped`, or the new last field `notify_event` of the ops, read with the new flag `NOTIFY_EVENT` of `ST30_TX`, `ST30P_TX`, `ST40_TX` or `ST40P_TX`

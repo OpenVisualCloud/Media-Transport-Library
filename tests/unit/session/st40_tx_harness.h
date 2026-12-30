@@ -114,6 +114,8 @@ void ut_txa_free_mbuf(struct rte_mbuf* m);
 int ut_txa_build_packet(ut_txa_ctx* ctx, struct rte_mbuf* pkt);
 /* tx_ancillary_session_build_rtp_packet(): RTP only (chain payload path). */
 int ut_txa_build_rtp_packet(ut_txa_ctx* ctx, struct rte_mbuf* pkt);
+/* which of its two ports a session puts on the manager's queue */
+int ut_txa_attach_shares(ut_txa_ctx* ctx, const enum mtl_pmd_type pmd[2], bool shares[2]);
 /* The UDP ports tx_ancillary_session_attach() gives a session whose ops set none, then
  * the ones of a tx_ancillary_session_update_dst() to a destination without a port. */
 int ut_txa_attach_ports(ut_txa_ctx* ctx, bool random_src_port);
@@ -157,7 +159,8 @@ enum { UT_TXA_PIPE_HOLD_MAX = 1024, UT_TXA_PIPE_DEAD_MAX = 8, UT_TXA_PIPE_CHAIN 
 struct ut_txa_pipe_case {
   int num_port;
   bool copy;
-  bool shared; /* the manager ring and ancillary transmitter, the default */
+  bool shared;       /* the manager ring and ancillary transmitter, the default */
+  bool own_queue[2]; /* not the manager's, as a kernel socket port beside a NIC's */
   uint16_t nb_tx_desc[2];
   int ring_mode; /* enum ut_txr_mode */
   uint16_t free_thresh;

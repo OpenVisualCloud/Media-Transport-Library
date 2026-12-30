@@ -918,9 +918,13 @@ static int tx_ancillary_session_build_packet_chain(struct mtl_main_impl* impl,
   return 0;
 }
 
+static bool tx_ancillary_session_shares(const struct st_tx_ancillary_session_impl* s) {
+  return s->shared_queue[MTL_SESSION_PORT_P] || s->shared_queue[MTL_SESSION_PORT_R];
+}
+
 static struct st_tx_link* tx_ancillary_session_link(
     struct st_tx_ancillary_session_impl* s, int s_port) {
-  if (!s->shared_queue) return &s->tx_link[s_port];
+  if (!s->shared_queue[s_port]) return &s->tx_link[s_port];
   return &s->mgr->tx_link[mt_port_logic2phy(s->port_maps, s_port)];
 }
 
@@ -1046,7 +1050,7 @@ static inline int tx_ancillary_session_send_pkt(struct st_tx_ancillary_sessions_
 
   if (TX_ANC_TEST_DROP_PKT(s, s_port, pkt)) return 0;
 
-  if (s->shared_queue) return rte_ring_mp_enqueue(mgr->ring[port], (void*)pkt);
+  if (s->shared_queue[s_port]) return rte_ring_mp_enqueue(mgr->ring[port], (void*)pkt);
   enum st_tx_link_burst_ret ret =
       st_tx_link_burst(mgr->parent, port, s->queue[s_port], &s->tx_link[s_port], pkt,
                        mgr->tx_hang_detect_time_thresh, "TX_ANC_SESSION", s->idx, s_port);
@@ -1615,10 +1619,10 @@ static int tx_ancillary_session_flush(struct st_tx_ancillary_sessions_mgr* mgr,
                                       struct st_tx_ancillary_session_impl* s) {
   int mgr_idx = mgr->idx, s_idx = s->idx;
 
-  if (!s->shared_queue) return 0; /* skip as not shared queue */
-
   for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) {
     struct rte_mempool* pool = s->mbuf_mempool_hdr[i];
+
+    if (!s->shared_queue[i]) continue;
     if (pool && rte_mempool_in_use_count(pool) &&
         rte_atomic32_read(&mgr->transmitter_started)) {
       info("%s(%d,%d), start to flush port %d\n", __func__, mgr_idx, s_idx, i);
@@ -1848,6 +1852,7 @@ static int tx_ancillary_session_init_queue(struct mtl_main_impl* impl,
   uint16_t queue_id;
 
   for (int i = 0; i < s->ops.num_port; i++) {
+    if (s->shared_queue[i]) continue;
     port = mt_port_logic2phy(s->port_maps, i);
 
     struct mt_txq_flow flow;
@@ -1894,8 +1899,8 @@ static int tx_ancillary_session_attach(struct mtl_main_impl* impl,
   TX_ANC_TEST_INIT(s, ops);
 
   /* if disable shared queue */
-  s->shared_queue = true;
-  if (ops->flags & ST40_TX_FLAG_DEDICATE_QUEUE) s->shared_queue = false;
+  bool shared_queue = true;
+  if (ops->flags & ST40_TX_FLAG_DEDICATE_QUEUE) shared_queue = false;
 
   for (int i = 0; i < num_port; i++) {
     s->st40_dst_port[i] =
@@ -1909,7 +1914,9 @@ static int tx_ancillary_session_attach(struct mtl_main_impl* impl,
     s->eth_ipv4_cksum_offload[i] = mt_if_has_offload_ipv4_cksum(impl, port);
     s->eth_has_chain[i] = mt_if_has_multi_seg(impl, port);
 
-    if (s->shared_queue) {
+    /* on one socket a refused destination, as with a firewall rule, stops them all */
+    s->shared_queue[i] = shared_queue && !mt_pmd_is_kernel_socket(impl, port);
+    if (s->shared_queue[i]) {
       ret = tx_ancillary_sessions_mgr_init_hw(impl, mgr, port);
       if (ret < 0) {
         err("%s(%d), mgr init hw fail for port %d\n", __func__, idx, port);
@@ -1967,16 +1974,13 @@ static int tx_ancillary_session_attach(struct mtl_main_impl* impl,
     return ret;
   }
 
-  if (!s->shared_queue) {
-    ret = tx_ancillary_session_init_queue(impl, s);
-    if (ret < 0) {
-      err("%s(%d), init dedicated queue fail %d\n", __func__, idx, ret);
-      tx_ancillary_session_uinit(mgr, s);
-      return ret;
-    }
-  } else {
-    rte_atomic32_inc(&mgr->transmitter_clients);
+  ret = tx_ancillary_session_init_queue(impl, s);
+  if (ret < 0) {
+    err("%s(%d), init dedicated queue fail %d\n", __func__, idx, ret);
+    tx_ancillary_session_uinit(mgr, s);
+    return ret;
   }
+  if (tx_ancillary_session_shares(s)) rte_atomic32_inc(&mgr->transmitter_clients);
   s->active = true;
 
   info("%s(%d), type %d flags 0x%x pt %u, %s\n", __func__, idx, ops->type, ops->flags,
@@ -2071,7 +2075,7 @@ static int tx_ancillary_session_detach(struct st_tx_ancillary_sessions_mgr* mgr,
                                        struct st_tx_ancillary_session_impl* s) {
   tx_ancillary_session_stat(s);
   tx_ancillary_session_uinit(mgr, s);
-  if (s->shared_queue) {
+  if (tx_ancillary_session_shares(s)) {
     rte_atomic32_dec(&mgr->transmitter_clients);
   }
   return 0;
@@ -2478,8 +2482,8 @@ int st_ancillary_queue_fatal_error(struct mtl_main_impl* impl,
   for (int sidx = 0; sidx < mgr->max_idx; sidx++) {
     s = tx_ancillary_session_get(mgr, sidx);
     if (!s) continue;
-    for (int i = 0; s->shared_queue && i < s->ops.num_port; i++)
-      if (mt_port_logic2phy(s->port_maps, i) == port)
+    for (int i = 0; i < s->ops.num_port; i++)
+      if (s->shared_queue[i] && mt_port_logic2phy(s->port_maps, i) == port)
         tx_ancillary_session_queue_hung(impl, mgr, s, i, renewed, later);
     tx_ancillary_session_put(mgr, sidx);
   }
@@ -2494,8 +2498,9 @@ void st_ancillary_queue_back(struct st_tx_ancillary_sessions_mgr* mgr,
   for (int sidx = 0; sidx < mgr->max_idx; sidx++) {
     s = tx_ancillary_session_get(mgr, sidx);
     if (!s) continue;
-    for (int i = 0; s->shared_queue && i < s->ops.num_port; i++)
-      if (mt_port_logic2phy(s->port_maps, i) == port) tx_ancillary_session_queue_back(s);
+    for (int i = 0; i < s->ops.num_port; i++)
+      if (s->shared_queue[i] && mt_port_logic2phy(s->port_maps, i) == port)
+        tx_ancillary_session_queue_back(s);
     tx_ancillary_session_put(mgr, sidx);
   }
 }

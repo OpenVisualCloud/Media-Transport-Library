@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include <string>
 #include <vector>
 
 #include "session/st40_tx_harness.h"
@@ -117,6 +118,22 @@ TEST_F(St40TxTaskletTest, OnlyAFrameThatEndsAfterItsPeriodExceedsItsTime) {
   ut_txa_step_frame_tasklet(ctx_);
   EXPECT_EQ(ut_txa_queued_packets(ctx_), 2u);
   EXPECT_EQ(ut_txa_stat_exceed_frame_time(ctx_), 1u);
+}
+
+/* On one socket a refused destination, as with a firewall rule, stops each session. A
+ * queue of a NIC is scarce, so a port of another kind keeps to the manager's. */
+TEST_F(St40TxTaskletTest, AKernelSocketPortIsNotShared) {
+  const enum mtl_pmd_type kinds[] = {MTL_PMD_DPDK_USER, MTL_PMD_KERNEL_SOCKET,
+                                     MTL_PMD_NATIVE_AF_XDP};
+  for (enum mtl_pmd_type p : kinds)
+    for (enum mtl_pmd_type r : kinds) {
+      SCOPED_TRACE(std::to_string(p) + " " + std::to_string(r));
+      const enum mtl_pmd_type pmd[2] = {p, r};
+      bool shares[2] = {};
+      ASSERT_EQ(ut_txa_attach_shares(ctx_, pmd, shares), 0);
+      EXPECT_EQ(shares[0], p != MTL_PMD_KERNEL_SOCKET);
+      EXPECT_EQ(shares[1], r != MTL_PMD_KERNEL_SOCKET);
+    }
 }
 
 TEST_F(St40TxTaskletTest, ADestinationWithoutAPortKeepsTheDefaultOfTheCreate) {

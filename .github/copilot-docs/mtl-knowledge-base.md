@@ -1675,6 +1675,8 @@ st30 and st40 do the same for the manager's queue (`st_audio_queue_fatal_error()
 A kernel port has no other queue that would help. `mt_dev_link_poll()` sets its `link_down` from the interface's `IFF_RUNNING`. One that refuses each burst with the link up, as with a firewall rule, is `tx_link[].hung` for video too: the leg drops what the socket refuses until it takes a pkt. That tells `ST_EVENT_RECOVERY_ERROR`, never `ST_EVENT_FATAL_ERROR`.
 st30 and st40 keep the socket then, but for one new one after a link up (`renew`): an interface made again has a new index
 
+Each st30 or st40 session has its own socket on a kernel socket port: `shared_queue[]` is per session port and false there. On one socket a destination the kernel refuses, as with a firewall rule, blocks every session of the scheduler. A NIC or AF_XDP port of the same session stays on the manager's queue, as its queues are few
+
 ### RTCP Retransmission
 Custom format (RTCP type 204, name "IMTL"):
 - RX detects bitmap gaps → NACK with (start_seq, follow_count) ranges

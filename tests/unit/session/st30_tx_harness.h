@@ -74,6 +74,9 @@ int ut_txa30_sync_pacing(ut_txa30_ctx* ctx, uint64_t required_tai);
  * reporting the mbufs its pool still has in use. Returns 0 on success. */
 int ut_txa30_build_chain_r_dry(ut_txa30_ctx* ctx, unsigned int* pool_in_use);
 
+/* which of its two ports a session puts on the manager's queue */
+int ut_txa30_attach_shares(ut_txa30_ctx* ctx, const enum mtl_pmd_type pmd[2],
+                           bool shares[2]);
 /* The UDP ports tx_audio_session_attach() gives a session whose ops set none, then the
  * ones of a tx_audio_session_update_dst() to a destination without a port. */
 int ut_txa30_attach_ports(ut_txa30_ctx* ctx, bool random_src_port);
@@ -144,6 +147,7 @@ struct ut_txa30_pipe_case {
   enum ut_txa30_pipe_pacing pacing;
   int num_port;
   bool copy;
+  bool own_queue[2]; /* not the manager's, as a kernel socket port beside a NIC's */
   uint16_t nb_tx_desc[2];
   int ring_mode; /* enum ut_txr_mode */
   uint16_t free_thresh;

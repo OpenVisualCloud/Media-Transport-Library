@@ -580,6 +580,34 @@ int ut_txa30_build_chain_r_dry(ut_txa30_ctx* ctx, unsigned int* pool_in_use) {
   return ret;
 }
 
+int ut_txa30_attach_shares(ut_txa30_ctx* ctx, const enum mtl_pmd_type pmd[2],
+                           bool shares[2]) {
+  struct st30_tx_ops ops;
+  struct mt_txq_entry queue;
+
+  memset(&ops, 0, sizeof(ops));
+  memset(&queue, 0, sizeof(queue));
+  ctx->impl.user_para.num_ports = 2;
+  ops.num_port = 2;
+  for (int i = 0; i < 2; i++) {
+    (void)snprintf(ctx->impl.user_para.port[i], MTL_PORT_MAX_LEN, "ut_txa30_p%d", i);
+    (void)snprintf(ops.port[i], MTL_PORT_MAX_LEN, "ut_txa30_p%d", i);
+    ctx->impl.user_para.pmd[i] = pmd[i];
+    /* an attach that takes the manager's queue asks for a new one, as it is hung */
+    ctx->mgr.queue[i] = &queue;
+    ctx->mgr.tx_link[i].hung = true;
+  }
+  /* stops the attach past the ports and before any resource */
+  ops.fmt = ST30_FMT_MAX;
+  int ret = tx_audio_session_attach(&ctx->impl, &ctx->mgr, &ctx->session, &ops);
+  for (int i = 0; i < 2; i++) {
+    shares[i] = ctx->mgr.tx_link[i].renew;
+    ctx->mgr.queue[i] = NULL;
+    memset(&ctx->mgr.tx_link[i], 0, sizeof(ctx->mgr.tx_link[i]));
+  }
+  return ret < 0 ? 0 : -EIO;
+}
+
 int ut_txa30_attach_ports(ut_txa30_ctx* ctx, bool random_src_port) {
   struct st30_tx_ops ops;
 
@@ -872,7 +900,8 @@ int ut_txa30_pipe_setup(ut_txa30_ctx* ctx, const struct ut_txa30_pipe_case* c) {
   ops->flags = ST30_TX_FLAG_NOTIFY_EVENT;
   s->tx_pacing_way =
       c->pacing == UT_TXA30_PIPE_RL ? ST30_TX_PACING_WAY_RL : ST30_TX_PACING_WAY_TSC;
-  s->shared_queue = c->pacing == UT_TXA30_PIPE_TSC_SHARED;
+  for (int i = 0; i < c->num_port; i++)
+    s->shared_queue[i] = c->pacing == UT_TXA30_PIPE_TSC_SHARED && !c->own_queue[i];
   s->tx_no_chain = c->copy;
   s->socket_id = (int)rte_socket_id();
   s->sample_size = st30_get_sample_size(ops->fmt);
@@ -913,7 +942,7 @@ int ut_txa30_pipe_setup(ut_txa30_ctx* ctx, const struct ut_txa30_pipe_case* c) {
     }
     if (c->pacing == UT_TXA30_PIPE_RL) {
       if (ut_txa30_pipe_rl(ctx, i) < 0) return -ENOMEM;
-    } else if (s->shared_queue) {
+    } else if (s->shared_queue[i]) {
       (void)snprintf(name, sizeof(name), "ut_txa30_pipe_%u", ring_idx++);
       mgr->ring[i] = rte_ring_create(
           name, c->mgr_ring ? c->mgr_ring : ST_TX_AUDIO_SESSIONS_RING_SIZE, s->socket_id,
@@ -967,7 +996,7 @@ void ut_txa30_pipe_run(ut_txa30_ctx* ctx, uint64_t duration_ns, uint64_t step_ns
     }
     tx_audio_sessions_tasklet(&ctx->mgr);
     ut_txa30_pipe_note(ctx);
-    if (s->shared_queue) st_audio_trs_tasklet_handler(&ctx->pipe_trs);
+    if (tx_audio_session_shares(s)) st_audio_trs_tasklet_handler(&ctx->pipe_trs);
     ctx->mock_tsc_ns += step_ns;
     ctx->mock_ptp_ns += step_ns;
   }
@@ -1320,7 +1349,7 @@ int ut_txa30_shared_setup(ut_txa30_ctx* ctx) {
   ctx->impl.user_para.num_ports = 1;
   ctx->impl.inf[MTL_PORT_P].nb_tx_desc = 64;
   s->socket_id = (int)rte_socket_id();
-  s->shared_queue = true;
+  s->shared_queue[MTL_SESSION_PORT_P] = true;
   s->tx_no_chain = true;
   s->pkt_len = 1;
   s->ops.num_port = 1;

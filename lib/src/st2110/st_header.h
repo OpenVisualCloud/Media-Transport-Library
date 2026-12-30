@@ -1012,8 +1012,8 @@ struct st_tx_audio_session_impl {
   struct mt_txq_entry* queue[MTL_SESSION_PORT_MAX];
   struct st_tx_link tx_link[MTL_SESSION_PORT_MAX]; /* of its own queues */
   uint32_t tx_hang_told[MTL_SESSION_PORT_MAX];     /* the hang_id it was told of */
-  bool tx_fatal; /* told ST_EVENT_FATAL_ERROR, may come back */
-  bool shared_queue;
+  bool tx_fatal;                           /* told ST_EVENT_FATAL_ERROR, may come back */
+  bool shared_queue[MTL_SESSION_PORT_MAX]; /* on the queue of the manager */
 
   enum st30_tx_pacing_way tx_pacing_way;
   /* for rl based pacing */
@@ -1280,8 +1280,8 @@ struct st_tx_ancillary_session_impl {
   struct mt_txq_entry* queue[MTL_SESSION_PORT_MAX];
   struct st_tx_link tx_link[MTL_SESSION_PORT_MAX]; /* of its own queues */
   uint32_t tx_hang_told[MTL_SESSION_PORT_MAX];     /* the hang_id it was told of */
-  bool tx_fatal; /* told ST_EVENT_FATAL_ERROR, may come back */
-  bool shared_queue;
+  bool tx_fatal;                           /* told ST_EVENT_FATAL_ERROR, may come back */
+  bool shared_queue[MTL_SESSION_PORT_MAX]; /* on the queue of the manager */
 
   uint32_t max_pkt_len; /* max data len(byte) for each pkt */
 

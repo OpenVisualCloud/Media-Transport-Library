@@ -696,9 +696,13 @@ static int tx_audio_session_usdt_dump_frame(struct st_tx_audio_session_impl* s,
   return 0;
 }
 
+static bool tx_audio_session_shares(const struct st_tx_audio_session_impl* s) {
+  return s->shared_queue[MTL_SESSION_PORT_P] || s->shared_queue[MTL_SESSION_PORT_R];
+}
+
 static struct st_tx_link* tx_audio_session_link(struct st_tx_audio_session_impl* s,
                                                 int s_port) {
-  if (!s->shared_queue) return &s->tx_link[s_port];
+  if (!s->shared_queue[s_port]) return &s->tx_link[s_port];
   return &s->mgr->tx_link[mt_port_logic2phy(s->port_maps, s_port)];
 }
 
@@ -1246,7 +1250,7 @@ static bool tx_audio_session_send_pkt(struct mtl_main_impl* impl,
   enum mtl_port port = mt_port_logic2phy(s->port_maps, s_port);
   bool rl = s->tx_pacing_way == ST30_TX_PACING_WAY_RL;
 
-  if (s->shared_queue) return rte_ring_mp_enqueue(mgr->ring[port], pkt) == 0;
+  if (s->shared_queue[s_port]) return rte_ring_mp_enqueue(mgr->ring[port], pkt) == 0;
   /* RL is here only with no link or a hung queue */
   struct st_tx_audio_session_rl_port* rl_port = &s->rl.port_info[s_port];
   struct mt_txq_entry* queue = rl ? rl_port->queue[rl_port->cur_queue] : s->queue[s_port];
@@ -1283,8 +1287,9 @@ static int tx_audio_session_tasklet_transmit(struct mtl_main_impl* impl,
       return MTL_TASKLET_ALL_DONE;
     }
     if (!tx_audio_session_send_pkt(impl, mgr, s, s_port, pkt)) {
-      s->stat_transmit_ret_code = s->shared_queue ? -STI_TSCTRS_INFLIGHT_ENQUEUE_FAIL
-                                                  : -STI_TSCTRS_BURST_INFLIGHT_FAIL;
+      s->stat_transmit_ret_code = s->shared_queue[s_port]
+                                      ? -STI_TSCTRS_INFLIGHT_ENQUEUE_FAIL
+                                      : -STI_TSCTRS_BURST_INFLIGHT_FAIL;
       return MTL_TASKLET_ALL_DONE;
     }
     s->trans_ring_inflight[s_port] = NULL;
@@ -1322,7 +1327,7 @@ static int tx_audio_session_tasklet_transmit(struct mtl_main_impl* impl,
 
   if (!tx_audio_session_send_pkt(impl, mgr, s, s_port, pkt)) {
     s->stat_transmit_ret_code =
-        s->shared_queue ? -STI_TSCTRS_PKT_ENQUEUE_FAIL : -STI_TSCTRS_BURST_FAIL;
+        s->shared_queue[s_port] ? -STI_TSCTRS_PKT_ENQUEUE_FAIL : -STI_TSCTRS_BURST_FAIL;
     s->trans_ring_inflight[s_port] = pkt; /* save to inflight */
     return MTL_TASKLET_ALL_DONE;
   }
@@ -1909,11 +1914,10 @@ static int tx_audio_session_sq_flush(struct st_tx_audio_sessions_mgr* mgr,
                                      struct st_tx_audio_session_impl* s) {
   int mgr_idx = mgr->idx, s_idx = s->idx;
 
-  if (!s->shared_queue) return 0; /* skip as not shared queue */
-
   for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) {
     struct rte_mempool* pool = s->mbuf_mempool_hdr[i];
 
+    if (!s->shared_queue[i]) continue;
     if (pool && rte_mempool_in_use_count(pool) &&
         rte_atomic32_read(&mgr->transmitter_started)) {
       info("%s(%d,%d), start to flush port %d\n", __func__, mgr_idx, s_idx, i);
@@ -2141,6 +2145,7 @@ static int tx_audio_session_init_queue(struct mtl_main_impl* impl,
   uint16_t queue_id;
 
   for (int i = 0; i < s->ops.num_port; i++) {
+    if (s->shared_queue[i]) continue;
     port = mt_port_logic2phy(s->port_maps, i);
 
     struct mt_txq_flow flow;
@@ -2298,9 +2303,9 @@ static int tx_audio_session_attach(struct mtl_main_impl* impl,
   s->ops = *ops;
 
   /* if disable shared queue */
-  s->shared_queue = true;
-  if (s->tx_pacing_way == ST30_TX_PACING_WAY_RL) s->shared_queue = false;
-  if (ops->flags & ST30_TX_FLAG_DEDICATE_QUEUE) s->shared_queue = false;
+  bool shared_queue = true;
+  if (s->tx_pacing_way == ST30_TX_PACING_WAY_RL) shared_queue = false;
+  if (ops->flags & ST30_TX_FLAG_DEDICATE_QUEUE) shared_queue = false;
 
   for (int i = 0; i < num_port; i++) {
     s->st30_dst_port[i] =
@@ -2314,7 +2319,9 @@ static int tx_audio_session_attach(struct mtl_main_impl* impl,
     s->eth_ipv4_cksum_offload[i] = mt_if_has_offload_ipv4_cksum(impl, port);
     s->eth_has_chain[i] = mt_if_has_multi_seg(impl, port);
 
-    if (s->shared_queue) {
+    /* on one socket a refused destination, as with a firewall rule, stops them all */
+    s->shared_queue[i] = shared_queue && !mt_pmd_is_kernel_socket(impl, port);
+    if (s->shared_queue[i]) {
       ret = tx_audio_sessions_mgr_init_hw(impl, mgr, port);
       if (ret < 0) {
         err("%s(%d), mgr init hw fail for port %d\n", __func__, idx, port);
@@ -2404,16 +2411,15 @@ static int tx_audio_session_attach(struct mtl_main_impl* impl,
       tx_audio_session_uinit(mgr, s);
       return ret;
     }
-  } else if (!s->shared_queue) {
+  } else {
     ret = tx_audio_session_init_queue(impl, s);
     if (ret < 0) {
       err("%s(%d), init dedicated queue fail %d\n", __func__, idx, ret);
       tx_audio_session_uinit(mgr, s);
       return ret;
     }
-  } else {
-    rte_atomic32_inc(&mgr->transmitter_clients);
   }
+  if (tx_audio_session_shares(s)) rte_atomic32_inc(&mgr->transmitter_clients);
 
   s->frames_per_sec = (double)NS_PER_S / s->pacing.trs / s->st30_total_pkts;
   s->active = true;
@@ -2593,7 +2599,7 @@ static int tx_audio_session_detach(struct st_tx_audio_sessions_mgr* mgr,
                                    struct st_tx_audio_session_impl* s) {
   tx_audio_session_stat(mgr, s);
   tx_audio_session_uinit(mgr, s);
-  if (s->shared_queue) {
+  if (tx_audio_session_shares(s)) {
     rte_atomic32_dec(&mgr->transmitter_clients);
   }
   return 0;
@@ -2932,8 +2938,8 @@ int st_audio_queue_fatal_error(struct mtl_main_impl* impl,
   for (int sidx = 0; sidx < mgr->max_idx; sidx++) {
     s = tx_audio_session_get(mgr, sidx);
     if (!s) continue;
-    for (int i = 0; s->shared_queue && i < s->ops.num_port; i++)
-      if (mt_port_logic2phy(s->port_maps, i) == port)
+    for (int i = 0; i < s->ops.num_port; i++)
+      if (s->shared_queue[i] && mt_port_logic2phy(s->port_maps, i) == port)
         tx_audio_session_queue_hung(impl, mgr, s, i, renewed, later);
     tx_audio_session_put(mgr, sidx);
   }
@@ -2947,8 +2953,9 @@ void st_audio_queue_back(struct st_tx_audio_sessions_mgr* mgr, enum mtl_port por
   for (int sidx = 0; sidx < mgr->max_idx; sidx++) {
     s = tx_audio_session_get(mgr, sidx);
     if (!s) continue;
-    for (int i = 0; s->shared_queue && i < s->ops.num_port; i++)
-      if (mt_port_logic2phy(s->port_maps, i) == port) tx_audio_session_queue_back(s);
+    for (int i = 0; i < s->ops.num_port; i++)
+      if (s->shared_queue[i] && mt_port_logic2phy(s->port_maps, i) == port)
+        tx_audio_session_queue_back(s);
     tx_audio_session_put(mgr, sidx);
   }
 }

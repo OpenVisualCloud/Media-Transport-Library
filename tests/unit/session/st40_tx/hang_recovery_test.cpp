@@ -37,6 +37,7 @@ class St40TxQueueLostTest : public ::testing::TestWithParam<bool> {
   void Start(int num_port) {
     ut_txa_pipe_case c = {};
     c.num_port = num_port;
+    c.own_queue[kP] = own_p_;
     c.shared = GetParam();
     c.ring_mode = UT_TXR_FREE_ON_CLEANUP;
     c.free_thresh = 32;
@@ -58,6 +59,7 @@ class St40TxQueueLostTest : public ::testing::TestWithParam<bool> {
     EXPECT_EQ(dropped_, 0);
     EXPECT_NEAR(ut_txa_pipe_take_accepted(ctx_, leg), kUpNs / kFrameNs, 1);
   }
+  bool own_p_ = false;
   ut_txa_ctx* ctx_ = nullptr;
   int complete_ = 0, dropped_ = 0, recovery_ = 0, fatal_ = 0;
 };
@@ -204,6 +206,26 @@ TEST_P(St40TxQueueLostTest, AKernelSocketThatOutlivesALinkUpIsKept) {
   Run(kLostNs);
   EXPECT_EQ(recovery_, 1);
   EXPECT_EQ(ut_txa_pipe_queues_lost(ctx_), 0);
+}
+
+/* a kernel socket port of its own beside a NIC port on the manager's queue */
+TEST_P(St40TxQueueLostTest, EachPortOfTwoKindsHangsAndComesBackAlone) {
+  if (!GetParam()) GTEST_SKIP() << "no shared queue";
+  own_p_ = true;
+  Start(2);
+  ExpectSending(kP);
+  ExpectSending(kR);
+  for (int leg : {kP, kR}) {
+    SCOPED_TRACE(leg);
+    ut_txa_pipe_lose_queue(ctx_, leg, false);
+    Run(kLostNs);
+    EXPECT_EQ(recovery_, 1);
+    EXPECT_EQ(fatal_, 0);
+    ExpectSending(leg == kP ? kR : kP);
+    ut_txa_pipe_end_stall(ctx_, leg);
+    Run(2 * kFrameNs);
+    ExpectSending(leg);
+  }
 }
 
 /* an RTP level app that waits for notify_rtp_done must not wait for ever */

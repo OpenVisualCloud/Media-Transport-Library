@@ -92,6 +92,7 @@ class St30TxQueueLostTest : public ::testing::TestWithParam<ut_txa30_pipe_pacing
     c.ptime = ST30_PTIME_1MS;
     c.pacing = GetParam();
     c.num_port = num_port;
+    c.own_queue[kP] = own_p_;
     c.ring_mode = UT_TXR_FREE_ON_CLEANUP;
     c.free_thresh = 32;
     for (int i = 0; i < num_port; i++) c.nb_tx_desc[i] = 64;
@@ -113,6 +114,7 @@ class St30TxQueueLostTest : public ::testing::TestWithParam<ut_txa30_pipe_pacing
     EXPECT_EQ(dropped_, 0);
     EXPECT_GE(ut_txa30_pipe_accepted(ctx_, leg), kAfterNs / 1000000 - 1);
   }
+  bool own_p_ = false;
   ut_txa30_ctx* ctx_ = nullptr;
   int complete_ = 0, dropped_ = 0, recovery_ = 0, fatal_ = 0;
 };
@@ -299,6 +301,26 @@ TEST_P(St30TxQueueLostTest, AKernelSocketThatOutlivesALinkUpIsKept) {
   Run(kLostNs);
   EXPECT_EQ(recovery_, 1);
   EXPECT_EQ(ut_txa30_pipe_queues_lost(ctx_), 0);
+}
+
+/* a kernel socket port of its own beside a NIC port on the manager's queue */
+TEST_P(St30TxQueueLostTest, EachPortOfTwoKindsHangsAndComesBackAlone) {
+  if (GetParam() != UT_TXA30_PIPE_TSC_SHARED) GTEST_SKIP() << "no shared queue";
+  own_p_ = true;
+  Start(2);
+  ExpectSending(kP);
+  ExpectSending(kR);
+  for (int leg : {kP, kR}) {
+    SCOPED_TRACE(leg);
+    ut_txa30_pipe_lose_queue(ctx_, leg, false);
+    Run(kLostNs);
+    EXPECT_EQ(recovery_, 1);
+    EXPECT_EQ(fatal_, 0);
+    ExpectSending(leg == kP ? kR : kP);
+    ut_txa30_pipe_end_stall(ctx_, leg);
+    Run(2 * kFrameNs);
+    ExpectSending(leg);
+  }
 }
 
 /* an RTP level app that waits for notify_rtp_done must not wait for ever */

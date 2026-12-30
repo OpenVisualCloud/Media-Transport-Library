@@ -241,7 +241,7 @@ ut_txa_ctx* ut_txa_create(void) {
   rte_spinlock_init(&ctx->mgr.mutex[0]);
   ctx->session.mgr = &ctx->mgr;
   ctx->session.active = true;
-  ctx->session.shared_queue = true;
+  for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) ctx->session.shared_queue[i] = true;
   ctx->mgr.tx_hang_detect_time_thresh = NS_PER_S;
   ut_txa_set_frame_time(ctx, NS_PER_MS);
   ctx->session.pacing.max_onward_epochs = 3;
@@ -734,6 +734,34 @@ int ut_txa_build_rtp_packet(ut_txa_ctx* ctx, struct rte_mbuf* pkt) {
                                                ctx->session.st40_anc_idx);
 }
 
+int ut_txa_attach_shares(ut_txa_ctx* ctx, const enum mtl_pmd_type pmd[2],
+                         bool shares[2]) {
+  struct st40_tx_ops ops;
+  struct mt_txq_entry queue;
+
+  memset(&ops, 0, sizeof(ops));
+  memset(&queue, 0, sizeof(queue));
+  ctx->impl.user_para.num_ports = 2;
+  ops.num_port = 2;
+  for (int i = 0; i < 2; i++) {
+    (void)snprintf(ctx->impl.user_para.port[i], MTL_PORT_MAX_LEN, "ut_txa_p%d", i);
+    (void)snprintf(ops.port[i], MTL_PORT_MAX_LEN, "ut_txa_p%d", i);
+    ctx->impl.user_para.pmd[i] = pmd[i];
+    /* an attach that takes the manager's queue asks for a new one, as it is hung */
+    ctx->mgr.queue[i] = &queue;
+    ctx->mgr.tx_link[i].hung = true;
+  }
+  /* stops the attach past the ports and before any resource */
+  ops.fps = ST_FPS_MAX;
+  int ret = tx_ancillary_session_attach(&ctx->impl, &ctx->mgr, &ctx->session, &ops);
+  for (int i = 0; i < 2; i++) {
+    shares[i] = ctx->mgr.tx_link[i].renew;
+    ctx->mgr.queue[i] = NULL;
+    memset(&ctx->mgr.tx_link[i], 0, sizeof(ctx->mgr.tx_link[i]));
+  }
+  return ret < 0 ? 0 : -EIO;
+}
+
 int ut_txa_attach_ports(ut_txa_ctx* ctx, bool random_src_port) {
   struct st40_tx_ops ops;
 
@@ -906,7 +934,8 @@ int ut_txa_pipe_setup(ut_txa_ctx* ctx, const struct ut_txa_pipe_case* c) {
   s->st40_frame_stat = ST40_TX_STAT_WAIT_FRAME;
   s->calculate_time_cursor = true;
   s->tx_no_chain = c->copy;
-  s->shared_queue = c->shared;
+  for (int i = 0; i < MTL_SESSION_PORT_MAX; i++)
+    s->shared_queue[i] = c->shared && !c->own_queue[i];
   s->socket_id = (int)rte_socket_id();
   s->ops.num_port = c->num_port;
   s->ops.type = ST40_TYPE_FRAME_LEVEL;
@@ -926,7 +955,7 @@ int ut_txa_pipe_setup(ut_txa_ctx* ctx, const struct ut_txa_pipe_case* c) {
     ctx->pipe_ring[i] = ut_txr_create((enum ut_txr_mode)c->ring_mode, c->nb_tx_desc[i],
                                       32, c->free_thresh, c->hung[i] ? UT_TXR_HUNG : 1);
     if (!ctx->pipe_ring[i]) return -ENOMEM;
-    if (s->shared_queue) {
+    if (s->shared_queue[i]) {
       (void)snprintf(name, sizeof(name), "ut_txa_pipe_%u", ring_idx++);
       mgr->ring[i] = rte_ring_create(name, ST_TX_ANC_SESSIONS_RING_SIZE, s->socket_id,
                                      RING_F_MP_HTS_ENQ | RING_F_SC_DEQ);
@@ -1094,7 +1123,8 @@ void ut_txa_pipe_run(ut_txa_ctx* ctx, uint64_t duration_ns, uint64_t step_ns) {
     }
     tx_ancillary_sessions_tasklet_handler(&ctx->mgr);
     ut_txa_pipe_note(ctx);
-    if (ctx->session.shared_queue) st_ancillary_trs_tasklet_handler(&ctx->pipe_trs);
+    if (tx_ancillary_session_shares(&ctx->session))
+      st_ancillary_trs_tasklet_handler(&ctx->pipe_trs);
     ctx->mock_tsc_ns += step_ns;
     ctx->mock_ptp_ns += step_ns;
   }
