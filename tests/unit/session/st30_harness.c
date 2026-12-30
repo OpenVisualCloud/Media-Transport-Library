@@ -10,7 +10,15 @@
 
 #undef MTL_HAS_USDT
 #include "common/ut_common.h"
+#include "mt_main.h"
+
+/* the clock of ut_clock_start(), when a test runs one */
+static uint64_t ut30_tsc_time_fn(struct mtl_main_impl* impl) {
+  return ut_clock_on() ? ut_clock_tick() : mt_get_tsc(impl);
+}
+#define mt_get_tsc ut30_tsc_time_fn
 #include "st2110/st_rx_audio_session.c"
+#undef mt_get_tsc
 
 /* ── tuning constants ─────────────────────────────────────────────────── */
 
@@ -392,6 +400,14 @@ int ut30_last_frame_status(const ut30_test_ctx* ctx) {
 
 void ut30_reset(ut30_test_ctx* ctx) {
   rx_audio_session_reset(&ctx->session, false);
+}
+
+int ut30_reset_stats(ut30_test_ctx* ctx) {
+  struct st_rx_audio_session_handle_impl handle = {
+      .type = MT_HANDLE_RX_AUDIO,
+      .impl = &ctx->session,
+  };
+  return st30_rx_reset_session_stats(&handle);
 }
 
 int ut30_pkts_per_frame(const ut30_test_ctx* ctx) {

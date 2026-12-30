@@ -1136,6 +1136,15 @@ struct st_rx_audio_tp {
   uint64_t last_parse_time;
 };
 
+/* the old packets of an audio or ANC stream since its last new one, see
+ * st_rx_sender_restarted() */
+struct st_rx_restart {
+  uint64_t live_pkts[MTL_SESSION_PORT_MAX]; /* new packets of all ports until then */
+  uint32_t tmstamp[MTL_SESSION_PORT_MAX];   /* the port's last old packet */
+  uint64_t last_ns[MTL_SESSION_PORT_MAX];   /* when it came */
+  int64_t old_ns[MTL_SESSION_PORT_MAX];     /* for how long only old ones came */
+};
+
 struct st_rx_audio_session_impl {
   int idx; /* index for current session */
   struct st_rx_audio_sessions_mgr* mgr;
@@ -1413,11 +1422,7 @@ struct st_rx_ancillary_session_impl {
   int session_seq_id; /* global session seq id to track continuity across redundant */
   int latest_seq_id[MTL_SESSION_PORT_MAX]; /* latest seq id */
 
-  /* Redundant packet threshold guard: Accept packets after error threshold
-   * to prevent deadlock when streams reset or have large timestamp or seq_id jumps.
-   * Handles edge case of 2^31 timestamp wraparound (highly unlikely)
-   * and 2^15 seq_id wraparound (unlikely). */
-  int redundant_error_cnt[MTL_SESSION_PORT_MAX];
+  struct st_rx_restart restart;
 
   /* Lightweight per-frame bitmap for cross-port late arrival detection.
    * Ancillary frames are small (typically 1-10 pkts), so a uint64_t covers

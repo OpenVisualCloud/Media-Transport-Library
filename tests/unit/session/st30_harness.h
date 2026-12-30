@@ -139,6 +139,9 @@ int ut30_last_frame_status(const ut30_test_ctx* ctx);
  * and sequence watermarks. Test-side frame-status tallies are preserved. */
 void ut30_reset(ut30_test_ctx* ctx);
 
+/* st30_rx_reset_session_stats() */
+int ut30_reset_stats(ut30_test_ctx* ctx);
+
 /* Number of audio packets that constitute one frame in this harness's
  * synthetic configuration. Tests use it to derive expected counts. */
 int ut30_pkts_per_frame(const ut30_test_ctx* ctx);
