@@ -105,6 +105,7 @@ unit_sources = [
   'session/st40/tx_corrupt_parity_test.cpp',
   'session/st40/fmd_test.cpp',
   'session/st40_tx_harness.c',
+  'session/st40_tx/link_down_pipe_test.cpp',
   'session/st40_tx/pacing_test.cpp',
   'session/st40_tx/pool_stall_test.cpp',
   'session/st40_tx/rtp_gate_snap_test.cpp',

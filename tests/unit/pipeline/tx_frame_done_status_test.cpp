@@ -11,6 +11,8 @@
 
 #include "pipeline/st20p_tx_harness.h"
 #include "pipeline/st22p_tx_harness.h"
+#include "pipeline/st30p_tx_harness.h"
+#include "pipeline/st40p_tx_harness.h"
 
 namespace {
 
@@ -70,4 +72,40 @@ TEST(PipelineTxFrameStatus, St22pTellsAnUnsentFrameAsDropped) {
 
   EXPECT_EQ(told, kSentThenDropped);
   ut22p_tx_ctx_destroy(ctx);
+}
+
+TEST(PipelineTxFrameStatus, St30pTellsAndCountsAnUnsentFrameAsDropped) {
+  ASSERT_EQ(ut30p_tx_init(), 0) << "EAL init failed";
+  ut30p_tx_ctx* ctx = ut30p_tx_ctx_create(2);
+  ASSERT_NE(ctx, nullptr);
+  Statuses told;
+  ut30p_tx_set_notify_frame_done(ctx, OnFrameDone<struct st30_frame>, &told);
+
+  PutAndEnd(ctx, ut30p_tx_get_frame, ut30p_tx_put_frame, ut30p_tx_next_frame,
+            ut30p_tx_frame_done_status);
+
+  EXPECT_EQ(told, kSentThenDropped);
+  uint64_t sent, dropped;
+  ut30p_tx_frames_counted(ctx, &sent, &dropped);
+  EXPECT_EQ(sent, 1u);
+  EXPECT_EQ(dropped, 2u);
+  ut30p_tx_ctx_destroy(ctx);
+}
+
+TEST(PipelineTxFrameStatus, St40pTellsAndCountsAnUnsentFrameAsDropped) {
+  ASSERT_EQ(ut40p_tx_init(), 0) << "EAL init failed";
+  ut40p_tx_ctx* ctx = ut40p_tx_ctx_create(2);
+  ASSERT_NE(ctx, nullptr);
+  Statuses told;
+  ut40p_tx_set_notify_frame_done(ctx, OnFrameDone<struct st40_frame_info>, &told);
+
+  PutAndEnd(ctx, ut40p_tx_get_frame, ut40p_tx_put_frame, ut40p_tx_next_frame,
+            ut40p_tx_frame_done_status);
+
+  EXPECT_EQ(told, kSentThenDropped);
+  uint64_t sent, dropped;
+  ut40p_tx_frames_counted(ctx, &sent, &dropped);
+  EXPECT_EQ(sent, 1u);
+  EXPECT_EQ(dropped, 2u);
+  ut40p_tx_ctx_destroy(ctx);
 }

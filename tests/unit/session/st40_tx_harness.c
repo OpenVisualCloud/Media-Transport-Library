@@ -9,6 +9,7 @@
 #include "common/ut_tx_ring.h"
 #include "datapath/mt_queue.h"
 #include "dev/mt_dev.h"
+#include "mt_admin.h"
 #include "mt_main.h"
 #include "session/st40_tx_harness.h"
 #include "st2110/st_tx_ancillary_session.h"
@@ -44,6 +45,12 @@ struct ut_txa_ctx {
   uint64_t pipe_step;
   uint64_t pipe_first_alloc_fail;
   uint64_t pipe_first_burst_fail;
+  /* ut_txa_pipe_set_link(): bursts may fail; the pkts each leg's ring took */
+  bool pipe_link_mode;
+  uint64_t pipe_flag_at[MTL_SESSION_PORT_MAX]; /* the poll sets link_down then, 0: none */
+  bool pipe_flag_down[MTL_SESSION_PORT_MAX];
+  uint64_t pipe_accepted[MTL_SESSION_PORT_MAX];
+  int told[ST_FRAME_STATUS_MAX]; /* frame dones by status */
 };
 
 static uint64_t ut_txa_ptp_time_fn(struct mtl_main_impl* impl, enum mtl_port port) {
@@ -81,6 +88,7 @@ static int ut_txa_notify_frame_done(void* priv, uint16_t frame_idx,
   ctx->notify_frame_done_calls++;
   ctx->notify_frame_done_idx = frame_idx;
   ctx->notify_frame_done_meta = *meta;
+  if (meta->status < ST_FRAME_STATUS_MAX) ctx->told[meta->status]++;
   return 0;
 }
 
@@ -115,6 +123,7 @@ static uint16_t ut_txa_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf** t
   uint16_t tx = ut_txr_xmit(ctx->pipe_ring[leg], tx_pkts, nb_pkts, ctx->mock_tsc_ns);
   if (tx < nb_pkts && !ctx->pipe_first_burst_fail)
     ctx->pipe_first_burst_fail = ctx->pipe_step;
+  ctx->pipe_accepted[leg] += tx;
   return tx;
 }
 
@@ -832,6 +841,36 @@ void ut_txa_pipe_hang(ut_txa_ctx* ctx, int leg) {
   ut_txr_set_drain_ns(ctx->pipe_ring[leg], UT_TXR_HUNG);
 }
 
+void ut_txa_pipe_set_link(ut_txa_ctx* ctx, int leg, bool up) {
+  ctx->pipe_link_mode = true;
+  ctx->pipe_flag_down[leg] = !up;
+  ctx->pipe_flag_at[leg] = ctx->mock_tsc_ns + (uint64_t)MT_ADMIN_LINK_POLL_US * NS_PER_US;
+  if (up)
+    ut_txr_resume(ctx->pipe_ring[leg], 1, ctx->mock_tsc_ns);
+  else
+    ut_txr_set_drain_ns(ctx->pipe_ring[leg], UT_TXR_HUNG);
+}
+
+void ut_txa_pipe_get_told(ut_txa_ctx* ctx, int* complete, int* dropped) {
+  *complete = ctx->told[ST_FRAME_STATUS_COMPLETE];
+  *dropped = ctx->told[ST_FRAME_STATUS_DROPPED];
+  memset(ctx->told, 0, sizeof(ctx->told));
+}
+
+uint64_t ut_txa_pipe_take_accepted(ut_txa_ctx* ctx, int leg) {
+  uint64_t n = ctx->pipe_accepted[leg];
+  ctx->pipe_accepted[leg] = 0;
+  return n;
+}
+
+uint64_t ut_txa_pipe_frames(const ut_txa_ctx* ctx, int leg) {
+  return ctx->session.port_user_stats.common.port[leg].frames;
+}
+
+uint64_t ut_txa_pipe_packets(const ut_txa_ctx* ctx, int leg) {
+  return ctx->session.port_user_stats.common.port[leg].packets;
+}
+
 static struct rte_mempool* ut_txa_pipe_mempool(const struct ut_txa_ctx* ctx, int pool) {
   const struct st_tx_ancillary_session_impl* s = &ctx->session;
   return pool < UT_TXA_PIPE_CHAIN ? s->mbuf_mempool_hdr[pool] : s->mbuf_mempool_chain;
@@ -848,8 +887,13 @@ void ut_txa_pipe_run(ut_txa_ctx* ctx, uint64_t duration_ns, uint64_t step_ns) {
 
   ut_txa_active_ctx = ctx;
   while (ctx->mock_tsc_ns < end && !ctx->pipe_first_alloc_fail &&
-         !ctx->pipe_first_burst_fail) {
+         (!ctx->pipe_first_burst_fail || ctx->pipe_link_mode)) {
     ctx->pipe_step++;
+    for (int i = 0; i < ctx->session.ops.num_port; i++) {
+      if (!ctx->pipe_flag_at[i] || ctx->mock_tsc_ns < ctx->pipe_flag_at[i]) continue;
+      ctx->pipe_flag_at[i] = 0;
+      rte_atomic32_set(&ctx->impl.inf[i].link_down, ctx->pipe_flag_down[i]);
+    }
     tx_ancillary_sessions_tasklet_handler(&ctx->mgr);
     ut_txa_pipe_note(ctx);
     if (ctx->session.shared_queue) st_ancillary_trs_tasklet_handler(&ctx->pipe_trs);

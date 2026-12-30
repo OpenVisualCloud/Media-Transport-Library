@@ -378,6 +378,9 @@ struct st_tx_video_rl_queue {
 struct st_tx_link {
   bool down;
   uint64_t tsc;
+  /* audio and ancillary, see st_tx_link_burst() */
+  uint64_t succ_tsc; /* the last time the NIC took a pkt */
+  int stat_drop;     /* the pkts dropped with no link */
 };
 
 struct st_tx_video_session_impl {
@@ -1000,6 +1003,7 @@ struct st_tx_audio_session_impl {
   bool pacing_in_build; /* if control pacing in the build stage */
   /* dedicated queue tx mode */
   struct mt_txq_entry* queue[MTL_SESSION_PORT_MAX];
+  struct st_tx_link tx_link[MTL_SESSION_PORT_MAX]; /* of its own queues */
   bool shared_queue;
 
   enum st30_tx_pacing_way tx_pacing_way;
@@ -1062,8 +1066,6 @@ struct st_tx_audio_sessions_mgr {
   /* all audio sessions share same ring/queue */
   struct rte_ring* ring[MTL_PORT_MAX];
   struct mt_txq_entry* queue[MTL_PORT_MAX];
-  /* the last burst succ time(tsc) */
-  uint64_t last_burst_succ_time_tsc[MTL_PORT_MAX];
   struct st_tx_link tx_link[MTL_PORT_MAX];
   uint64_t tx_hang_detect_time_thresh;
 
@@ -1076,7 +1078,6 @@ struct st_tx_audio_sessions_mgr {
 
   /* status */
   int stat_pkts_burst;
-  int stat_pkts_link_down_drop;
   int stat_trs_ret_code[MTL_PORT_MAX];
   uint32_t stat_unrecoverable_error;
   uint32_t stat_recoverable_error;
@@ -1266,6 +1267,7 @@ struct st_tx_ancillary_session_impl {
 
   /* dedicated queue tx mode */
   struct mt_txq_entry* queue[MTL_SESSION_PORT_MAX];
+  struct st_tx_link tx_link[MTL_SESSION_PORT_MAX]; /* of its own queues */
   bool shared_queue;
 
   uint32_t max_pkt_len; /* max data len(byte) for each pkt */
@@ -1329,6 +1331,7 @@ struct st_tx_ancillary_sessions_mgr {
   /* all anc sessions share same ring/queue */
   struct rte_ring* ring[MTL_PORT_MAX];
   struct mt_txq_entry* queue[MTL_PORT_MAX];
+  struct st_tx_link tx_link[MTL_PORT_MAX];
 
   struct st_tx_ancillary_session_impl* sessions[ST_MAX_TX_ANC_SESSIONS];
   /* protect session, spin(fast) lock as it call from tasklet aslo */

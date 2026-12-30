@@ -172,6 +172,17 @@ struct ut_txa_pipe_case {
 int ut_txa_pipe_setup(ut_txa_ctx* ctx, const struct ut_txa_pipe_case* c);
 /* the leg's ring completes no descriptor posted from now on */
 void ut_txa_pipe_hang(ut_txa_ctx* ctx, int leg);
+/* The link of leg goes down: its ring completes nothing posted from now on, and the run
+ * goes on past refused bursts. Up: the ring sends what it holds from the mock time. The
+ * link flag follows a poll period, MT_ADMIN_LINK_POLL_US, later. */
+void ut_txa_pipe_set_link(ut_txa_ctx* ctx, int leg, bool up);
+/* the frame dones by status since the last call */
+void ut_txa_pipe_get_told(ut_txa_ctx* ctx, int* complete, int* dropped);
+/* the pkts the leg's ring took since the last call */
+uint64_t ut_txa_pipe_take_accepted(ut_txa_ctx* ctx, int leg);
+/* what the session counts as sent on leg */
+uint64_t ut_txa_pipe_frames(const ut_txa_ctx* ctx, int leg);
+uint64_t ut_txa_pipe_packets(const ut_txa_ctx* ctx, int leg);
 /* stops at the first failed pkt alloc or refused burst */
 void ut_txa_pipe_run(ut_txa_ctx* ctx, uint64_t duration_ns, uint64_t step_ns);
 /* -EBUSY if a pool still had mbufs out once the rings and inflights were freed */

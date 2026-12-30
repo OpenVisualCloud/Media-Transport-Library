@@ -298,6 +298,13 @@ struct st30_tx_frame_meta {
   uint64_t epoch;
   /** Timestamp value in the rtp header */
   uint32_t rtp_timestamp;
+  /**
+   * Set by lib for notify_frame_done: ST_FRAME_STATUS_COMPLETE when at least one session
+   * port gave the whole frame to its TX queue, else ST_FRAME_STATUS_DROPPED. A frame
+   * comes back when its pkts are built: those still queued when a link or TX queue fails
+   * are told as COMPLETE.
+   */
+  enum st_frame_status status;
 };
 
 /**
@@ -416,7 +423,8 @@ struct st30_tx_ops {
                         struct st30_tx_frame_meta* meta);
   /**
    * Optional for ST30_TYPE_FRAME_LEVEL. The callback when lib finish sending a frame.
-   * frame_idx indicate the frame which finish the transmit.
+   * frame_idx indicate the frame which finish the transmit, meta->status tells if it was
+   * sent.
    * It implicit means the frame ownership is transferred to app.
    * And only non-block method can be used in this callback as it run from lcore tasklet
    * routine.

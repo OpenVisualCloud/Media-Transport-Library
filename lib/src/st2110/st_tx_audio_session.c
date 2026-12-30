@@ -10,6 +10,7 @@
 #include "../mt_stat.h"
 #include "st_audio_transmitter.h"
 #include "st_err.h"
+#include "st_tx_link.h"
 
 /* call tx_audio_session_put always if get successfully */
 static inline struct st_tx_audio_session_impl* tx_audio_session_get(
@@ -695,6 +696,14 @@ static int tx_audio_session_usdt_dump_frame(struct st_tx_audio_session_impl* s,
   return 0;
 }
 
+static void tx_audio_session_count_pkt(struct mtl_main_impl* impl,
+                                       struct st_tx_audio_session_impl* s, int s_port,
+                                       struct st_frame_trans* frame,
+                                       const struct rte_mbuf* pkt) {
+  st_tx_link_count_pkt(impl, mt_port_logic2phy(s->port_maps, s_port),
+                       &s->port_user_stats.common.port[s_port], frame, s_port, pkt);
+}
+
 static int tx_audio_session_tasklet_frame(struct mtl_main_impl* impl,
                                           struct st_tx_audio_session_impl* s) {
   int idx = s->idx;
@@ -786,6 +795,7 @@ static int tx_audio_session_tasklet_frame(struct mtl_main_impl* impl,
       }
       rte_atomic32_inc(&frame->refcnt);
       frame->ta_meta = meta;
+      frame->tx_unsent = 0;
       s->st30_frame_idx = next_frame_idx;
       dbg("%s(%d), next_frame_idx %d start\n", __func__, idx, next_frame_idx);
       s->st30_frame_stat = ST30_TX_STAT_SENDING_PKTS;
@@ -885,17 +895,14 @@ static int tx_audio_session_tasklet_frame(struct mtl_main_impl* impl,
     }
   }
 
+  struct st_frame_trans* frame = &s->st30_frames[s->st30_frame_idx];
   st_tx_mbuf_set_idx(pkt, s->st30_pkt_idx);
   st_tx_mbuf_set_tsc(pkt, pacing->tsc_time_cursor);
-  s->port_user_stats.common.port[MTL_SESSION_PORT_P].build++;
-  s->port_user_stats.common.port[MTL_SESSION_PORT_P].packets++;
-  s->port_user_stats.common.port[MTL_SESSION_PORT_P].bytes += pkt->pkt_len;
+  tx_audio_session_count_pkt(impl, s, MTL_SESSION_PORT_P, frame, pkt);
   if (send_r) {
     st_tx_mbuf_set_idx(pkt_r, s->st30_pkt_idx);
     st_tx_mbuf_set_tsc(pkt_r, pacing->tsc_time_cursor);
-    s->port_user_stats.common.port[MTL_SESSION_PORT_R].build++;
-    s->port_user_stats.common.port[MTL_SESSION_PORT_R].packets++;
-    s->port_user_stats.common.port[MTL_SESSION_PORT_R].bytes += pkt_r->pkt_len;
+    tx_audio_session_count_pkt(impl, s, MTL_SESSION_PORT_R, frame, pkt_r);
   }
 
   s->st30_pkt_idx++;
@@ -919,8 +926,8 @@ static int tx_audio_session_tasklet_frame(struct mtl_main_impl* impl,
 
   if (s->st30_pkt_idx >= s->st30_total_pkts) {
     dbg("%s(%d), frame %d done\n", __func__, idx, s->st30_frame_idx);
-    struct st_frame_trans* frame = &s->st30_frames[s->st30_frame_idx];
     struct st30_tx_frame_meta* ta_meta = &frame->ta_meta;
+    ta_meta->status = st_tx_frame_status(frame, ops->num_port);
     uint64_t tsc_start = 0;
     bool time_measure = mt_sessions_time_measure(impl);
     if (time_measure) tsc_start = mt_get_tsc(impl);
@@ -936,8 +943,7 @@ static int tx_audio_session_tasklet_frame(struct mtl_main_impl* impl,
     s->st30_frame_stat = ST30_TX_STAT_WAIT_FRAME;
     s->check_frame_done_time = true;
     s->st30_pkt_idx = 0;
-    s->port_user_stats.common.port[MTL_SESSION_PORT_P].frames++;
-    if (send_r) s->port_user_stats.common.port[MTL_SESSION_PORT_R].frames++;
+    st_tx_frame_count(frame, s->port_user_stats.common.port, ops->num_port);
     MT_USDT_ST30_TX_FRAME_DONE(s->mgr->idx, s->idx, s->st30_frame_idx,
                                ta_meta->rtp_timestamp);
   }
@@ -1067,13 +1073,9 @@ static int tx_audio_session_tasklet_rtp(struct mtl_main_impl* impl,
       tx_audio_session_build_packet_chain(s, pkt_r, pkt_rtp, MTL_SESSION_PORT_R);
     }
     st_tx_mbuf_set_tsc(pkt_r, pacing->tsc_time_cursor);
-    s->port_user_stats.common.port[MTL_SESSION_PORT_R].build++;
-    s->port_user_stats.common.port[MTL_SESSION_PORT_R].packets++;
-    s->port_user_stats.common.port[MTL_SESSION_PORT_R].bytes += pkt_r->pkt_len;
+    tx_audio_session_count_pkt(impl, s, MTL_SESSION_PORT_R, NULL, pkt_r);
   }
-  s->port_user_stats.common.port[MTL_SESSION_PORT_P].build++;
-  s->port_user_stats.common.port[MTL_SESSION_PORT_P].packets++;
-  s->port_user_stats.common.port[MTL_SESSION_PORT_P].bytes += pkt->pkt_len;
+  tx_audio_session_count_pkt(impl, s, MTL_SESSION_PORT_P, NULL, pkt);
   pacing->tsc_time_cursor = 0;
 
   bool done = true;
@@ -1092,14 +1094,28 @@ static int tx_audio_session_tasklet_rtp(struct mtl_main_impl* impl,
   return done ? MTL_TASKLET_ALL_DONE : MTL_TASKLET_HAS_PENDING;
 }
 
+/* true when the pkt is done with: sent, on its way to the transmitter, or dropped */
+static bool tx_audio_session_send_pkt(struct mtl_main_impl* impl,
+                                      struct st_tx_audio_sessions_mgr* mgr,
+                                      struct st_tx_audio_session_impl* s, int s_port,
+                                      struct rte_mbuf* pkt) {
+  enum mtl_port port = mt_port_logic2phy(s->port_maps, s_port);
+
+  if (s->shared_queue) return rte_ring_mp_enqueue(mgr->ring[port], pkt) == 0;
+  if (s->tx_pacing_way == ST30_TX_PACING_WAY_RL) { /* only while the link is down */
+    st_tx_link_drop(&s->tx_link[s_port], pkt);
+    return true;
+  }
+  return st_tx_link_burst(impl, port, s->queue[s_port], &s->tx_link[s_port], pkt,
+                          "TX_AUDIO_SESSION", s->idx, s_port);
+}
+
 static int tx_audio_session_tasklet_transmit(struct mtl_main_impl* impl,
                                              struct st_tx_audio_sessions_mgr* mgr,
                                              struct st_tx_audio_session_impl* s,
                                              int s_port) {
   int idx = s->idx, ret;
   struct rte_mbuf* pkt;
-  enum mtl_port t_port = mt_port_logic2phy(s->port_maps, s_port);
-  struct rte_ring* trs_ring = mgr->ring[t_port];
   uint64_t cur_tsc;
   uint64_t target_tsc;
 
@@ -1112,18 +1128,10 @@ static int tx_audio_session_tasklet_transmit(struct mtl_main_impl* impl,
       s->stat_transmit_ret_code = -STI_TSCTRS_INFLIGHT_TSC_NOT_REACH;
       return MTL_TASKLET_ALL_DONE;
     }
-    if (s->queue[s_port]) {
-      uint16_t tx = mt_txq_burst(s->queue[s_port], &pkt, 1);
-      if (tx < 1) {
-        s->stat_transmit_ret_code = -STI_TSCTRS_BURST_INFLIGHT_FAIL;
-        return MTL_TASKLET_ALL_DONE;
-      }
-    } else {
-      ret = rte_ring_mp_enqueue(trs_ring, pkt);
-      if (ret < 0) {
-        s->stat_transmit_ret_code = -STI_TSCTRS_INFLIGHT_ENQUEUE_FAIL;
-        return MTL_TASKLET_ALL_DONE;
-      }
+    if (!tx_audio_session_send_pkt(impl, mgr, s, s_port, pkt)) {
+      s->stat_transmit_ret_code = s->shared_queue ? -STI_TSCTRS_INFLIGHT_ENQUEUE_FAIL
+                                                  : -STI_TSCTRS_BURST_INFLIGHT_FAIL;
+      return MTL_TASKLET_ALL_DONE;
     }
     s->trans_ring_inflight[s_port] = NULL;
 
@@ -1158,20 +1166,11 @@ static int tx_audio_session_tasklet_transmit(struct mtl_main_impl* impl,
     }
   }
 
-  if (s->queue[s_port]) {
-    uint16_t tx = mt_txq_burst(s->queue[s_port], &pkt, 1);
-    if (tx < 1) {
-      s->stat_transmit_ret_code = -STI_TSCTRS_BURST_FAIL;
-      s->trans_ring_inflight[s_port] = pkt;
-      return MTL_TASKLET_ALL_DONE;
-    }
-  } else {
-    ret = rte_ring_mp_enqueue(trs_ring, pkt);
-    if (ret < 0) { /* save to inflight */
-      s->stat_transmit_ret_code = -STI_TSCTRS_PKT_ENQUEUE_FAIL;
-      s->trans_ring_inflight[s_port] = pkt;
-      return MTL_TASKLET_ALL_DONE;
-    }
+  if (!tx_audio_session_send_pkt(impl, mgr, s, s_port, pkt)) {
+    s->stat_transmit_ret_code =
+        s->shared_queue ? -STI_TSCTRS_PKT_ENQUEUE_FAIL : -STI_TSCTRS_BURST_FAIL;
+    s->trans_ring_inflight[s_port] = pkt; /* save to inflight */
+    return MTL_TASKLET_ALL_DONE;
   }
 
   bool time_measure = mt_sessions_time_measure(impl);
@@ -1571,14 +1570,35 @@ static uint16_t tx_audio_session_rl_first_pkt(struct mtl_main_impl* impl,
   return tx_audio_session_rl_tx_pkt(s, s_port, pkt);
 }
 
+/* the next pkt starts a new sync: the queue lost its rhythm */
+static void tx_audio_session_rl_resync(struct st_tx_audio_session_impl* s, int s_port) {
+  struct st_tx_audio_session_rl_port* rl_port = &s->rl.port_info[s_port];
+  struct rte_mbuf* pkt = s->trans_ring_inflight[s_port];
+
+  for (; rl_port->trs_pad_inflight_num; rl_port->trs_pad_inflight_num--)
+    rte_pktmbuf_free(rl_port->pad);
+  rl_port->cur_pkt_idx = 0;
+  rl_port->trs_target_tsc = pkt ? st_tx_mbuf_get_tsc(pkt) : 0;
+  rl_port->force_sync_first_tsc = false;
+}
+
 static int tx_audio_session_tasklet_rl_transmit(struct mtl_main_impl* impl,
+                                                struct st_tx_audio_sessions_mgr* mgr,
                                                 struct st_tx_audio_session_impl* s,
                                                 int s_port) {
   int ret;
   struct rte_mbuf* pkt;
   struct st_tx_audio_session_rl_info* rl = &s->rl;
   struct st_tx_audio_session_rl_port* rl_port = &rl->port_info[s_port];
+  struct st_tx_link* link = &s->tx_link[s_port];
   uint16_t tx;
+
+  if (unlikely(st_tx_link_changed(impl, mt_port_logic2phy(s->port_maps, s_port), link,
+                                  "TX_AUDIO_SESSION", s->idx, s_port)))
+    tx_audio_session_rl_resync(s, s_port);
+  /* drops each pkt at its time */
+  if (unlikely(link->down))
+    return tx_audio_session_tasklet_transmit(impl, mgr, s, s_port);
 
   /* check if any pending pkt */
   pkt = s->trans_ring_inflight[s_port];
@@ -1657,7 +1677,7 @@ static int tx_audio_sessions_tasklet(void* priv) {
 
     for (int port = 0; port < s->ops.num_port; port++) {
       if (s->tx_pacing_way == ST30_TX_PACING_WAY_RL)
-        pending += tx_audio_session_tasklet_rl_transmit(impl, s, port);
+        pending += tx_audio_session_tasklet_rl_transmit(impl, mgr, s, port);
       else
         pending += tx_audio_session_tasklet_transmit(impl, mgr, s, port);
     }
@@ -1707,7 +1727,7 @@ static int tx_audio_sessions_mgr_init_hw(struct mtl_main_impl* impl,
   if (!mgr->queue[port]) {
     return -EIO;
   }
-  mgr->last_burst_succ_time_tsc[port] = mt_get_tsc(impl);
+  mgr->tx_link[port].succ_tsc = mt_get_tsc(impl);
   /* a recovery that got no new queue left the ring, which running sessions put to */
   if (mgr->ring[port]) return 0;
 
@@ -2419,6 +2439,9 @@ static void tx_audio_session_stat(struct st_tx_audio_sessions_mgr* mgr,
     }
   }
 
+  for (int i = 0; i < s->ops.num_port; i++)
+    st_tx_link_stat(&s->tx_link[i], "TX_AUDIO_SESSION", idx, i);
+
   struct mt_stat_u64* stat_time = &s->stat_time;
   if (stat_time->cnt) {
     uint64_t avg_ns = stat_time->sum / stat_time->cnt;
@@ -2477,11 +2500,8 @@ static int st_tx_audio_sessions_stat(void* priv) {
       }
     }
   }
-  if (mgr->stat_pkts_link_down_drop) {
-    notice("TX_AUDIO_MGR(%d): pkts link down drop %d\n", m_idx,
-           mgr->stat_pkts_link_down_drop);
-    mgr->stat_pkts_link_down_drop = 0;
-  }
+  for (int i = 0; i < mt_num_ports(mgr->parent); i++)
+    st_tx_link_stat(&mgr->tx_link[i], "TX_AUDIO_MGR", m_idx, i);
   if (mgr->stat_recoverable_error) {
     notice("TX_AUDIO_MGR(%d): recoverable_error %u \n", m_idx,
            mgr->stat_recoverable_error);

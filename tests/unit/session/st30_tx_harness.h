@@ -176,7 +176,7 @@ void ut_txa30_set_link_down(ut_txa30_ctx* ctx, bool down);
  * recovery stops at its start; 1 when it took the recovery. */
 uint16_t ut_txa30_trs_burst_fail(ut_txa30_ctx* ctx, int port, uint64_t thresh_ns);
 /* Runs st_audio_trs_session_tasklet() with one packet while port 0 link is down,
- * reporting mgr->stat_pkts_burst and mgr->stat_pkts_link_down_drop. */
+ * reporting mgr->stat_pkts_burst and its tx_link[].stat_drop. */
 int ut_txa30_trs_link_down_drop_stats(ut_txa30_ctx* ctx, int* bursts, int* drops);
 uint64_t ut_txa30_last_burst_succ_tsc(const ut_txa30_ctx* ctx, int port);
 /* tx_hang_detect_time_thresh of the manager, UINT64_MAX in a pipe */
@@ -185,8 +185,13 @@ void ut_txa30_set_hang_ns(ut_txa30_ctx* ctx, uint64_t hang_ns);
  * goes on past refused bursts. Up: the ring sends what it holds from the mock time, a
  * descriptor a ns. The link flag follows a poll period, MT_ADMIN_LINK_POLL_US, later. */
 void ut_txa30_pipe_set_link(ut_txa30_ctx* ctx, int leg, bool up);
+/* the frame dones by status since the last call, and the frames counted as sent on leg */
+void ut_txa30_pipe_get_told(ut_txa30_ctx* ctx, int* complete, int* dropped);
+uint64_t ut_txa30_stat_frames(const ut_txa30_ctx* ctx, int leg);
 /* what each leg's ring took from now: the pkts, and the most a pkt came after its tsc */
 void ut_txa30_pipe_mark(ut_txa30_ctx* ctx);
+/* RL: the first of them was a pad */
+bool ut_txa30_pipe_pad_first(const ut_txa30_ctx* ctx, int leg);
 uint64_t ut_txa30_pipe_accepted(const ut_txa30_ctx* ctx, int leg);
 int64_t ut_txa30_pipe_max_late_ns(const ut_txa30_ctx* ctx, int leg);
 /* the least time between two pkts the leg's ring took, a burst shows as a small one */

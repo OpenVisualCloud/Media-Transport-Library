@@ -85,6 +85,11 @@ int ut40p_tx_put_frame_abort(ut40p_tx_ctx* ctx, struct st40_frame_info* frame);
  * no READY frame is pending. */
 int ut40p_tx_next_frame(ut40p_tx_ctx* ctx, uint16_t* idx);
 int ut40p_tx_frame_done(ut40p_tx_ctx* ctx, uint16_t idx);
+/* the same with the status the transport tells */
+int ut40p_tx_frame_done_status(ut40p_tx_ctx* ctx, uint16_t idx,
+                               enum st_frame_status status);
+/* stat_frames_sent and stat_frames_dropped */
+void ut40p_tx_frames_counted(ut40p_tx_ctx* ctx, uint64_t* sent, uint64_t* dropped);
 
 /**
  * Set framebuffer i directly to READY state so concurrent-transport tests

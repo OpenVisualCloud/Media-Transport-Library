@@ -171,8 +171,19 @@ int ut30p_tx_next_frame(ut30p_tx_ctx* ctx, uint16_t* idx) {
 }
 
 int ut30p_tx_frame_done(ut30p_tx_ctx* ctx, uint16_t idx) {
+  return ut30p_tx_frame_done_status(ctx, idx, ST_FRAME_STATUS_COMPLETE);
+}
+
+void ut30p_tx_frames_counted(ut30p_tx_ctx* ctx, uint64_t* sent, uint64_t* dropped) {
+  *sent = atomic_load(&ctx->pipeline.stat_frames_sent);
+  *dropped = atomic_load(&ctx->pipeline.stat_frames_dropped);
+}
+
+int ut30p_tx_frame_done_status(ut30p_tx_ctx* ctx, uint16_t idx,
+                               enum st_frame_status status) {
   struct st30_tx_frame_meta meta;
   memset(&meta, 0, sizeof(meta));
+  meta.status = status;
   return tx_st30p_frame_done(&ctx->pipeline, idx, &meta);
 }
 

@@ -13,6 +13,7 @@
 #include "st_ancillary_transmitter.h"
 #include "st_err.h"
 #include "st_tx_ancillary_test.h"
+#include "st_tx_link.h"
 
 /* call tx_ancillary_session_put always if get successfully */
 static inline struct st_tx_ancillary_session_impl* tx_ancillary_session_get(
@@ -916,6 +917,14 @@ static int tx_ancillary_session_build_packet_chain(struct mtl_main_impl* impl,
   return 0;
 }
 
+static void tx_ancillary_session_count_pkt(struct mtl_main_impl* impl,
+                                           struct st_tx_ancillary_session_impl* s,
+                                           int s_port, struct st_frame_trans* frame,
+                                           const struct rte_mbuf* pkt) {
+  st_tx_link_count_pkt(impl, mt_port_logic2phy(s->port_maps, s_port),
+                       &s->port_user_stats.common.port[s_port], frame, s_port, pkt);
+}
+
 static inline int tx_ancillary_session_send_pkt(struct st_tx_ancillary_sessions_mgr* mgr,
                                                 struct st_tx_ancillary_session_impl* s,
                                                 enum mtl_session_port s_port,
@@ -927,11 +936,10 @@ static inline int tx_ancillary_session_send_pkt(struct st_tx_ancillary_sessions_
   if (TX_ANC_TEST_DROP_PKT(s, s_port, pkt)) return 0;
 
   if (s->queue[s_port]) {
-    uint16_t tx = mt_txq_burst(s->queue[s_port], &pkt, 1);
-    if (tx < 1)
-      ret = -EIO;
-    else
-      ret = 0;
+    uint16_t tx =
+        st_tx_link_burst(mgr->parent, port, s->queue[s_port], &s->tx_link[s_port], pkt,
+                         "TX_ANC_SESSION", s->idx, s_port);
+    ret = tx ? 0 : -EIO;
   } else {
     ret = rte_ring_mp_enqueue(ring, (void*)pkt);
   }
@@ -1026,6 +1034,7 @@ static int tx_ancillary_session_tasklet_frame(struct mtl_main_impl* impl,
     }
     rte_atomic32_inc(&frame->refcnt);
     frame->tc_meta = meta;
+    frame->tx_unsent = 0;
     s->st40_frame_idx = next_frame_idx;
     dbg("%s(%d), next_frame_idx %d start\n", __func__, idx, next_frame_idx);
     s->st40_frame_stat = ST40_TX_STAT_SENDING_PKTS;
@@ -1169,17 +1178,14 @@ static int tx_ancillary_session_tasklet_frame(struct mtl_main_impl* impl,
     s->st40_anc_idx = next_anc_idx;
   }
 
+  struct st_frame_trans* frame = &s->st40_frames[s->st40_frame_idx];
   st_tx_mbuf_set_idx(pkt, s->st40_pkt_idx);
   st_tx_mbuf_set_tsc(pkt, pacing->tsc_time_cursor);
-  s->port_user_stats.common.port[MTL_SESSION_PORT_P].build++;
-  s->port_user_stats.common.port[MTL_SESSION_PORT_P].packets++;
-  s->port_user_stats.common.port[MTL_SESSION_PORT_P].bytes += pkt->pkt_len;
+  tx_ancillary_session_count_pkt(impl, s, MTL_SESSION_PORT_P, frame, pkt);
   if (send_r) {
     st_tx_mbuf_set_idx(pkt_r, s->st40_pkt_idx);
     st_tx_mbuf_set_tsc(pkt_r, pacing->tsc_time_cursor);
-    s->port_user_stats.common.port[MTL_SESSION_PORT_R].build++;
-    s->port_user_stats.common.port[MTL_SESSION_PORT_R].packets++;
-    s->port_user_stats.common.port[MTL_SESSION_PORT_R].bytes += pkt_r->pkt_len;
+    tx_ancillary_session_count_pkt(impl, s, MTL_SESSION_PORT_R, frame, pkt_r);
   }
 
   s->st40_pkt_idx++;
@@ -1210,8 +1216,8 @@ static int tx_ancillary_session_tasklet_frame(struct mtl_main_impl* impl,
 
   if (s->st40_pkt_idx >= s->st40_total_pkts) {
     dbg("%s(%d), frame %d done\n", __func__, idx, s->st40_frame_idx);
-    struct st_frame_trans* frame = &s->st40_frames[s->st40_frame_idx];
     struct st40_tx_frame_meta* tc_meta = &frame->tc_meta;
+    tc_meta->status = st_tx_frame_status(frame, ops->num_port);
     uint64_t tsc_start = 0;
     bool time_measure = mt_sessions_time_measure(impl);
     if (time_measure) tsc_start = mt_get_tsc(impl);
@@ -1228,8 +1234,7 @@ static int tx_ancillary_session_tasklet_frame(struct mtl_main_impl* impl,
     s->st40_pkt_idx = 0;
     s->st40_anc_idx = 0;
     TX_ANC_TEST_FRAME_DONE(s);
-    s->port_user_stats.common.port[MTL_SESSION_PORT_P].frames++;
-    if (send_r) s->port_user_stats.common.port[MTL_SESSION_PORT_R].frames++;
+    st_tx_frame_count(frame, s->port_user_stats.common.port, ops->num_port);
 
     MT_USDT_ST40_TX_FRAME_DONE(s->mgr->idx, s->idx, s->st40_frame_idx,
                                tc_meta->rtp_timestamp);
@@ -1356,13 +1361,9 @@ static int tx_ancillary_session_tasklet_rtp(struct mtl_main_impl* impl,
     }
     st_tx_mbuf_set_idx(pkt_r, s->st40_pkt_idx);
     st_tx_mbuf_set_tsc(pkt_r, pacing->tsc_time_cursor);
-    s->port_user_stats.common.port[MTL_SESSION_PORT_R].build++;
-    s->port_user_stats.common.port[MTL_SESSION_PORT_R].packets++;
-    s->port_user_stats.common.port[MTL_SESSION_PORT_R].bytes += pkt_r->pkt_len;
+    tx_ancillary_session_count_pkt(impl, s, MTL_SESSION_PORT_R, NULL, pkt_r);
   }
-  s->port_user_stats.common.port[MTL_SESSION_PORT_P].build++;
-  s->port_user_stats.common.port[MTL_SESSION_PORT_P].packets++;
-  s->port_user_stats.common.port[MTL_SESSION_PORT_P].bytes += pkt->pkt_len;
+  tx_ancillary_session_count_pkt(impl, s, MTL_SESSION_PORT_P, NULL, pkt);
 
   bool done = true;
   ret = tx_ancillary_session_send_pkt(mgr, s, MTL_SESSION_PORT_P, pkt);
@@ -1928,6 +1929,9 @@ static void tx_ancillary_session_stat(struct st_tx_ancillary_session_impl* s) {
 
   memcpy(snap, us, sizeof(*snap));
 
+  for (int i = 0; i < s->ops.num_port; i++)
+    st_tx_link_stat(&s->tx_link[i], "TX_ANC_SESSION", idx, i);
+
   struct mt_stat_u64* stat_time = &s->stat_time;
   if (stat_time->cnt) {
     uint64_t avg_ns = stat_time->sum / stat_time->cnt;
@@ -2025,6 +2029,8 @@ static int st_tx_ancillary_sessions_stat(void* priv) {
       }
     }
   }
+  for (int i = 0; i < mt_num_ports(mgr->parent); i++)
+    st_tx_link_stat(&mgr->tx_link[i], "TX_ANC_MGR", mgr->idx, i);
 
   return 0;
 }

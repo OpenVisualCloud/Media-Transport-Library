@@ -172,8 +172,7 @@ static void tv_frame_end(struct mtl_main_impl* impl, struct st_tx_video_session_
   s->st20_frame_stat = ST21_TX_STAT_WAIT_FRAME;
   s->st20_pkt_idx = 0;
   struct st_frame_trans* frame = &s->st20_frames[s->st20_frame_idx];
-  for (int p = 0; p < s->ops.num_port; p++)
-    if (!(frame->tx_unsent & (1 << p))) s->port_user_stats.common.port[p].frames++;
+  st_tx_frame_count(frame, s->port_user_stats.common.port, s->ops.num_port);
   tv_frames_build_put(s, frame);
 
   uint64_t frame_end_time = mt_get_tsc(impl);

@@ -45,6 +45,7 @@ struct ut_txa30_ctx {
   int get_next_frame_calls;
   int notify_frame_done_calls;
   struct st30_tx_frame_meta notify_frame_done_meta;
+  int told[ST_FRAME_STATUS_MAX];
   uint32_t wire_rtp_timestamps[64];
   int wire_rtp_count;
 
@@ -72,6 +73,7 @@ struct ut_txa30_ctx {
   uint64_t pipe_flag_at[MTL_SESSION_PORT_MAX]; /* the poll sets link_down then, 0: none */
   bool pipe_flag_down[MTL_SESSION_PORT_MAX];
   uint64_t pipe_accepted[MTL_SESSION_PORT_MAX];
+  bool pipe_pad_first[MTL_SESSION_PORT_MAX];
   int64_t pipe_max_late_ns[MTL_SESSION_PORT_MAX];
   uint16_t pipe_stale_at_up[MTL_SESSION_PORT_MAX];
   uint64_t pipe_last_accept_ns[MTL_SESSION_PORT_MAX];
@@ -115,6 +117,7 @@ static int ut_txa30_notify_frame_done(void* priv, uint16_t frame_idx,
   (void)frame_idx;
   ctx->notify_frame_done_calls++;
   ctx->notify_frame_done_meta = *meta;
+  if (meta->status < ST_FRAME_STATUS_MAX) ctx->told[meta->status]++;
   return 0;
 }
 
@@ -235,6 +238,8 @@ static uint16_t ut_txa30_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf**
           ctx->pipe_min_gap_ns[leg], ctx->mock_tsc_ns - ctx->pipe_last_accept_ns[leg]);
     ctx->pipe_last_accept_ns[leg] = ctx->mock_tsc_ns;
   }
+  if (tx && !ctx->pipe_accepted[leg])
+    ctx->pipe_pad_first[leg] = tx_pkts[0] == ctx->session.rl.port_info[leg].pad;
   ctx->pipe_accepted[leg] += tx;
   return tx;
 }
@@ -888,16 +893,17 @@ void ut_txa30_set_hang_ns(ut_txa30_ctx* ctx, uint64_t hang_ns) {
 }
 
 void ut_txa30_pipe_set_link(ut_txa30_ctx* ctx, int leg, bool up) {
-  struct ut_txr* r = ctx->pipe_ring[leg][0];
-
   ctx->pipe_link_mode = true;
   ctx->pipe_flag_down[leg] = !up;
   ctx->pipe_flag_at[leg] = ctx->mock_tsc_ns + (uint64_t)MT_ADMIN_LINK_POLL_US * NS_PER_US;
-  if (up) {
-    ctx->pipe_stale_at_up[leg] = ut_txr_in_use(r);
-    ut_txr_resume(r, 1, ctx->mock_tsc_ns);
-  } else {
-    ut_txr_set_drain_ns(r, UT_TXR_HUNG);
+  if (up) ctx->pipe_stale_at_up[leg] = ut_txr_in_use(ctx->pipe_ring[leg][0]);
+  for (int j = 0; j < ST30_TX_RL_QUEUES_USED; j++) {
+    struct ut_txr* r = ctx->pipe_ring[leg][j];
+    if (!r) continue;
+    if (up)
+      ut_txr_resume(r, 1, ctx->mock_tsc_ns);
+    else
+      ut_txr_set_drain_ns(r, UT_TXR_HUNG);
   }
 }
 
@@ -910,8 +916,22 @@ void ut_txa30_pipe_mark(ut_txa30_ctx* ctx) {
   }
 }
 
+void ut_txa30_pipe_get_told(ut_txa30_ctx* ctx, int* complete, int* dropped) {
+  *complete = ctx->told[ST_FRAME_STATUS_COMPLETE];
+  *dropped = ctx->told[ST_FRAME_STATUS_DROPPED];
+  memset(ctx->told, 0, sizeof(ctx->told));
+}
+
+uint64_t ut_txa30_stat_frames(const ut_txa30_ctx* ctx, int leg) {
+  return ctx->session.port_user_stats.common.port[leg].frames;
+}
+
 uint64_t ut_txa30_pipe_min_gap_ns(const ut_txa30_ctx* ctx, int leg) {
   return ctx->pipe_min_gap_ns[leg];
+}
+
+bool ut_txa30_pipe_pad_first(const ut_txa30_ctx* ctx, int leg) {
+  return ctx->pipe_pad_first[leg];
 }
 
 uint64_t ut_txa30_pipe_accepted(const ut_txa30_ctx* ctx, int leg) {
@@ -967,7 +987,7 @@ int ut_txa30_trs_link_down_drop_stats(ut_txa30_ctx* ctx, int* bursts, int* drops
   ctx->mgr.ring[MTL_PORT_P] = ring;
   ctx->mgr.queue[MTL_PORT_P] = &dummy_q;
   ctx->mgr.stat_pkts_burst = 0;
-  ctx->mgr.stat_pkts_link_down_drop = 0;
+  ctx->mgr.tx_link[MTL_PORT_P].stat_drop = 0;
   ut_txa30_set_link_down(ctx, true);
 
   ut_txa30_active_ctx = ctx;
@@ -975,7 +995,7 @@ int ut_txa30_trs_link_down_drop_stats(ut_txa30_ctx* ctx, int* bursts, int* drops
   ut_txa30_active_ctx = NULL;
 
   *bursts = ctx->mgr.stat_pkts_burst;
-  *drops = ctx->mgr.stat_pkts_link_down_drop;
+  *drops = ctx->mgr.tx_link[MTL_PORT_P].stat_drop;
   ctx->mgr.ring[MTL_PORT_P] = NULL;
   ctx->mgr.queue[MTL_PORT_P] = NULL;
   ut_ring_drain(ring);
@@ -985,7 +1005,7 @@ int ut_txa30_trs_link_down_drop_stats(ut_txa30_ctx* ctx, int* bursts, int* drops
 }
 
 uint64_t ut_txa30_last_burst_succ_tsc(const ut_txa30_ctx* ctx, int port) {
-  return ctx->mgr.last_burst_succ_time_tsc[port];
+  return ctx->mgr.tx_link[port].succ_tsc;
 }
 
 uint64_t ut_txa30_pipe_first_alloc_fail(const ut_txa30_ctx* ctx) {

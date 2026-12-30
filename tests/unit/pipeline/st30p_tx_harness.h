@@ -85,6 +85,11 @@ int ut30p_tx_put_frame_abort(ut30p_tx_ctx* ctx, struct st30_frame* frame);
  * no READY frame is pending. */
 int ut30p_tx_next_frame(ut30p_tx_ctx* ctx, uint16_t* idx);
 int ut30p_tx_frame_done(ut30p_tx_ctx* ctx, uint16_t idx);
+/* the same with the status the transport tells */
+int ut30p_tx_frame_done_status(ut30p_tx_ctx* ctx, uint16_t idx,
+                               enum st_frame_status status);
+/* stat_frames_sent and stat_frames_dropped */
+void ut30p_tx_frames_counted(ut30p_tx_ctx* ctx, uint64_t* sent, uint64_t* dropped);
 
 /**
  * Set framebuffer i directly to READY state so concurrent-transport tests
