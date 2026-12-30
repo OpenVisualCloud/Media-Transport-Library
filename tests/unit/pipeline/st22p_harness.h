@@ -69,7 +69,7 @@ void ut22p_ctx_enable_decode_blocking(ut22p_ctx* ctx, uint64_t timeout_ns);
  *  the frame READY for ut22p_decode_get_frame(). */
 void ut22p_ctx_set_decoder(ut22p_ctx* ctx);
 
-/** Set ctx->ready, as st22p_rx_create() does once the session is built. */
+/** Set ctx->ready the way st22p_rx_create() does once the session is built. */
 void ut22p_set_ready(ut22p_ctx* ctx, bool ready);
 
 /** Wake a blocking decode_get_frame sleeper, via the callback the decoder
@@ -111,6 +111,12 @@ st22p_rx_handle ut22p_handle(ut22p_ctx* ctx);
 void ut22p_force_destroying(ut22p_ctx* ctx);
 /** Whether a *_free() began to destroy ctx. */
 bool ut22p_destroying(const ut22p_ctx* ctx);
+/** Park an incomplete frame, as the callback does before create set ready. */
+void ut22p_park_frame(ut22p_ctx* ctx);
+/** The app's ops.query_ext_frame; NULL turns the ext frames off. */
+void ut22p_set_query_ext_frame(ut22p_ctx* ctx,
+                               int (*query)(void* priv, struct st_ext_frame* ext_frame,
+                                            struct st22_rx_frame_meta* meta));
 /** Point the pipeline at transport instead of its stub. */
 void ut22p_set_transport(ut22p_ctx* ctx, st22_rx_handle transport);
 

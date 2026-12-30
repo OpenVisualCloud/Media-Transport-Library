@@ -31,8 +31,8 @@
 static uint64_t ut22p_stub_calls;
 
 int ut22p_stub_put_framebuff(st22_rx_handle handle, void* frame) {
-  (void)handle;
   (void)frame;
+  if (!handle) return -EIO; /* the real one would crash */
   __atomic_fetch_add(&ut22p_stub_calls, 1, __ATOMIC_RELAXED);
   return 0;
 }
@@ -156,7 +156,10 @@ void ut22p_ctx_set_decoder(ut22p_ctx* ctx) {
 }
 
 void ut22p_set_ready(ut22p_ctx* ctx, bool ready) {
-  ctx->pipeline.ready = ready;
+  if (ready)
+    rx_st22p_set_ready(&ctx->pipeline);
+  else
+    ctx->pipeline.ready = false;
 }
 
 void ut22p_decode_wake_block(ut22p_ctx* ctx) {
@@ -216,6 +219,18 @@ void ut22p_force_destroying(ut22p_ctx* ctx) {
 
 bool ut22p_destroying(const ut22p_ctx* ctx) {
   return atomic_load(&ctx->pipeline.lc_destroying);
+}
+
+void ut22p_park_frame(ut22p_ctx* ctx) {
+  static uint8_t frame;
+  rx_st22p_park_frame(&ctx->pipeline, &frame);
+}
+
+void ut22p_set_query_ext_frame(ut22p_ctx* ctx,
+                               int (*query)(void* priv, struct st_ext_frame* ext_frame,
+                                            struct st22_rx_frame_meta* meta)) {
+  ctx->pipeline.ext_frame = query != NULL;
+  ctx->pipeline.ops.query_ext_frame = query;
 }
 
 void ut22p_set_transport(ut22p_ctx* ctx, st22_rx_handle transport) {

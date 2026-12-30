@@ -1546,6 +1546,9 @@ struct st20_rx_ops {
    *   - 0: if app consume the frame successful. App should call st20_rx_put_framebuff
    * to return the frame when it finish the handling
    *   < 0: the error code if app can't handle, lib will call st20_rx_put_framebuff then.
+   * But an incomplete frame (ST20_RX_FLAG_RECEIVE_INCOMPLETE_FRAME) stays with the app:
+   * it always has to call st20_rx_put_framebuff itself. If the create has not returned
+   * yet, keep the frame and put it back after.
    * And only non-block method can be used in this callback as it run from lcore tasklet
    * routine.
    */
@@ -1707,6 +1710,9 @@ struct st22_rx_ops {
    *   - 0: if app consume the frame successful. App should call st22_rx_put_framebuff
    * to return the frame when it finish the handling
    *   < 0: the error code if app can't handle, lib will free the frame then.
+   * But an incomplete frame (ST22_RX_FLAG_RECEIVE_INCOMPLETE_FRAME) stays with the app:
+   * it always has to call st22_rx_put_framebuff itself. If the create has not returned
+   * yet, keep the frame and put it back after.
    * Only for ST22_TYPE_FRAME_LEVEL.
    * And only non-block method can be used in this callback as it run from lcore tasklet
    * routine.
