@@ -44,6 +44,10 @@ struct ut_tx_free_case {
   bool dead;             /* the queue of the session is lost, not ST40 */
   bool own_thread;       /* the free is first called on the scheduler's thread */
   bool pipeline;         /* the app has a pipeline session on top of the session */
+  int waiting;           /* frames of the pipeline that the session did not take yet */
+  int taken_each_ms;     /* the session takes one of them each time, or 0 for never */
+  bool aborts;           /* stop_after_ms is for mtl_abort() */
+  bool drops_all;        /* the limit of the session is already over */
   /* the next four give the session a frame, and a callback reads the handle: */
   bool app_calls_back; /* each ms until the session is gone */
   bool app_polls;      /* after a thread of the app polled until a call failed */
@@ -64,6 +68,7 @@ struct ut_tx_free_result {
   int own_thread_ret; /* of the free on the scheduler's thread; after a 0 no other runs */
   int ret;
   uint64_t free_ms;
+  int not_taken; /* of the waiting frames */
   bool sent;     /* the tasklet sent what was left before the free took the session */
   int app_calls; /* get_next_frame calls of the app after the free started */
 };

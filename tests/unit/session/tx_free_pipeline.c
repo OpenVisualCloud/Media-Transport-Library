@@ -84,13 +84,30 @@ static int ut_st40p_free(void* ctx) {
   return st40p_tx_free(ctx);
 }
 
+#define UT_TX_PIPELINE_TAKE(n)                                        \
+  static bool ut_st##n##p_take(void* ctx) {                           \
+    struct st##n##p_tx_ctx* p = ctx;                                  \
+    for (int i = 0; i < p->framebuff_cnt; i++) {                      \
+      if (p->framebuffs[i].stat != ST##n##P_TX_FRAME_READY) continue; \
+      p->framebuffs[i].stat = ST##n##P_TX_FRAME_FREE;                 \
+      return true;                                                    \
+    }                                                                 \
+    return false;                                                     \
+  }
+
+UT_TX_PIPELINE_TAKE(20)
+UT_TX_PIPELINE_TAKE(22)
+UT_TX_PIPELINE_TAKE(30)
+UT_TX_PIPELINE_TAKE(40)
+
 /* the contexts of the media have the same members; ctx and its frames are freed by free
  */
 #define UT_TX_PIPELINE_CREATE(n, handle_type, set_up)                                 \
   do {                                                                                \
     struct st##n##p_tx_ctx* p = mt_rte_zmalloc_socket(sizeof(*p), SOCKET_ID_ANY);     \
     if (!p) return -ENOMEM;                                                           \
-    p->framebuffs = mt_rte_zmalloc_socket(2 * sizeof(*p->framebuffs), SOCKET_ID_ANY); \
+    p->framebuffs =                                                                   \
+        mt_rte_zmalloc_socket((2 + waiting) * sizeof(*p->framebuffs), SOCKET_ID_ANY); \
     if (!p->framebuffs) return -ENOMEM;                                               \
     p->framebuff_cnt = 1;                                                             \
     p->impl = impl;                                                                   \
@@ -99,6 +116,12 @@ static int ut_st40p_free(void* ctx) {
     mt_pthread_mutex_init(&p->block_wake_mutex, NULL);                                \
     mt_pthread_cond_wait_init(&p->block_wake_cond);                                   \
     set_up;                                                                           \
+    for (int i = 0; waiting && i < p->framebuff_cnt; i++)                             \
+      p->framebuffs[i].stat = ST##n##P_TX_FRAME_FREE;                                 \
+    for (int i = 0; i < waiting; i++) {                                               \
+      p->framebuffs[p->framebuff_cnt].idx = p->framebuff_cnt;                         \
+      p->framebuffs[p->framebuff_cnt++].stat = ST##n##P_TX_FRAME_READY;               \
+    }                                                                                 \
     out->ctx = p;                                                                     \
     out->frames = (void**)&p->framebuffs;                                             \
     out->destroying = &p->lc_destroying;                                              \
@@ -106,10 +129,11 @@ static int ut_st40p_free(void* ctx) {
     out->free = ut_st##n##p_free;                                                     \
     out->read = ut_st##n##p_read;                                                     \
     out->give_back = ut_st##n##p_give_back;                                           \
+    out->take = ut_st##n##p_take;                                                     \
   } while (0)
 
 int ut_tx_pipeline_create(struct ut_tx_pipeline* out, int media,
-                          struct mtl_main_impl* impl, void* transport) {
+                          struct mtl_main_impl* impl, void* transport, int waiting) {
   if (media == 20)
     UT_TX_PIPELINE_CREATE(20, MT_ST20_HANDLE_PIPELINE_TX, {
       p->derive = true;

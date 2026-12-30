@@ -1506,7 +1506,7 @@ Dependency chain: `NIC TX descriptors → hold mbufs → hold extbuf refs → po
 `st_tx_drain()` (`st_tx_drain.h`): the tasklets still run and send the frames that the session took,
 up to 1 s ahead of their time, while `get_next_frame` is replaced so that no new frame starts. It
 polls under the session's lock each ms, for at most 1.1 s plus a frame time, and stops when
-`mtl_stop()` runs. A TSN port has its pkts in the NIC long before their time, so `tv_drained()` also
+`mtl_stop()` or `mtl_abort()` runs. A TSN port has its pkts in the NIC long before their time, so `tv_drained()` also
 waits until the PTP clock of the port passed `pacing.ptp_time_cursor`: the clock the NIC launches by,
 so it holds for a second port and after a PTP step, which a TSC time does not. The lock waits for a running callback without a limit, so an app that holds a
 lock which its callback takes hangs. The flush of the shared audio and ancillary queue
@@ -1515,8 +1515,12 @@ pool that still has pkts out after it is leaked. It runs under the manager mutex
 scheduler flush one after another, and a create on that scheduler waits too. On a port that takes no packets each free may cost its full limit; frees in
 parallel threads wait at the same time. With the link down video and audio drop
 their pkts at their time, so only ancillary runs into the deadline. The pipeline frees flush
-before it: up to 1 s for each frame that the transport did not take yet, with the codec plugin
-still working (`lc_encode_destroying` / `lc_convert_destroying` close after the flush).
+before it (`st_tx_wait_taken()`), with the codec plugin still working (`lc_encode_destroying` /
+`lc_convert_destroying` close after the flush). Flush and drain have one limit together, the
+`free_deadline_ns` of the session: it starts again with each frame that the transport takes, so a port
+that works sends all frames, and a dead one costs 1.1 s plus a frame time, not that for each frame.
+`st_tx_drop_at_free()` before the free drops the waiting frames at once and gives the last pkts 0.1 s.
+`mtl_abort()` ends both.
 A kernel socket with send threads then has 100 ms to empty its ring (`mt_tx_socket_put()`).
 Each of these frees returns -EBUSY on the session's own scheduler thread (in a callback of any
 session): the tasklets that send the last pkts cannot run there, and in the session's own callback the
@@ -1531,8 +1535,8 @@ The callbacks of the app run during all of this, so the handle has two steps (`m
 `mt_handle_begin_destroy()` refuses each call with `MT_HANDLE_GUARD`. In a callback a call with
 `MT_HANDLE_GUARD_CLOSING` works until `mt_handle_end()`, after the last callback and before the frames
 are freed. Each other thread is refused at once: one that polls until a call fails must stop long before
-the handle is freed. This includes a thread that gives a frame back; the flush then waits 1 s for that
-frame. A callback that can run during a free runs between `mt_callbacks_begin()` and
+the handle is freed. This includes a thread that gives a frame back; the flush then waits for that
+frame until its limit. A callback that can run during a free runs between `mt_callbacks_begin()` and
 `mt_callbacks_end()`: a scheduler has the pair around its loop, for all tasklets, and code that other
 threads may run has it around the callback (`tv_notify_meta_done()`, the `put_frame` of the plugins). New
 code that runs callbacks outside a tasklet needs the pair. The mark covers the whole scheduler thread, so

@@ -1043,6 +1043,7 @@ int mtl_start(mtl_handle mt);
 
 /**
  * Stop the MTL transport device context.
+ * With MTL_FLAG_DEV_AUTO_START_STOP it does nothing: mtl_uninit() stops the device.
  *
  * @param mt
  *   The handle to the MTL transport device context.
@@ -1054,7 +1055,9 @@ int mtl_stop(mtl_handle mt);
 
 /**
  * Abort the MTL transport device context.
- * Usually called in the exception case, e.g CTRL-C.
+ * Usually called in the exception case, e.g CTRL-C. It ends each wait of a session create
+ * or address change for ARP, which then fails, and each wait of a TX session free for its
+ * last frames, which are dropped. It is final: from then on each such wait ends at once.
  *
  * @param mt
  *   The handle to the MTL transport device context.

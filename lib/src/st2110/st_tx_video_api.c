@@ -616,7 +616,8 @@ static bool tv_api_drained(void* session) {
 
 static void tv_api_drain(struct mtl_main_impl* impl, struct mtl_sch_impl* sch,
                          struct st_tx_video_session_impl* s) {
-  st_tx_drain(impl, sch, (uint64_t)s->pacing.frame_time, tv_api_drained, s);
+  st_tx_drain(impl, sch, (uint64_t)s->pacing.frame_time, tv_api_drained, s,
+              &s->free_deadline_ns);
 }
 
 /* detaches the session and gives its quota back to its scheduler, *handle_sch */

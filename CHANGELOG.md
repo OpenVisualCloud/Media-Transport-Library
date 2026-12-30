@@ -1,5 +1,6 @@
 # Changelog
 
+* st20p/st22p/st30p/st40p TX: the free of a session on a port that sends nothing ends after about 1.1 s plus a frame time; before, it took 1 s for each frame that waited. As long as frames go out, it still waits for all of them. `mtl_abort()` ends the wait of all TX frees at once, and the frames left are dropped
 * ARP: with more than 60 unicast addresses on a port, a session could get the MAC of another host and send to it; an address that a session waits for now keeps its place in the table, which has 256 entries. An address without an answer is no longer asked for after the wait
 * session create and `*_update_destination()` / `*_update_source()`: a wait for ARP no longer blocks the create and free of other sessions, nor stops the session that is updated; after an update without an ARP answer the session goes on with its old address
 * session create, kernel port: ends after `arp_timeout_s` (default 60 s) also when the ARP request can not be sent, as with no route or a broadcast address; before, it never returned. `mtl_abort()` ends it too. The log names the address and the reason

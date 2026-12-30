@@ -8,8 +8,11 @@
  */
 
 #include <gtest/gtest.h>
+#include <mtl_api.h>
 
 #include <cerrno>
+#include <cstdarg>
+#include <cstdio>
 #include <string>
 #include <tuple>
 
@@ -98,6 +101,13 @@ TEST_P(TxFreeMediumTest, EndsWhenThePortTakesNoPkt) {
   EXPECT_LT(r.free_ms, 2000U);
 }
 
+TEST_P(TxFreeMediumTest, EndsWhenMtlIsAborted) {
+  ut_tx_free_case c = Case(GetParam(), UT_TX_LEFT_BUILD);
+  c.stop_after_ms = kSentAfterMs;
+  c.aborts = true;
+  EXPECT_LT(Free(c).free_ms, kShortMs);
+}
+
 TEST_P(TxFreeMediumTest, SendsEverythingAfterASessionWithADeadLeg) {
   const ut_tx_free_case c = Case(GetParam(), UT_TX_LEFT_BUILD, 500);
   ut_tx_free_result r = {};
@@ -120,6 +130,117 @@ TEST_P(TxFreeMediumTest, RefusesThePktsOfAnRtpAppThatGoesOn) {
 }
 
 INSTANTIATE_TEST_SUITE_P(, TxFreeMediumTest,
+                         ::testing::Values(UT_TX_ST20, UT_TX_ST22, UT_TX_ST30,
+                                           UT_TX_ST40),
+                         [](const auto& info) { return MediumName(info.param); });
+
+/* what the library logs while it is alive */
+class TxFreeLog {
+ public:
+  TxFreeLog() {
+    text_.clear();
+    mtl_set_log_printer(Keep);
+  }
+  ~TxFreeLog() {
+    mtl_set_log_printer(nullptr);
+  }
+  const std::string& text() const {
+    return text_;
+  }
+
+ private:
+  static void Keep(enum mtl_log_level level, const char* format, ...) {
+    char line[256];
+    va_list args;
+
+    (void)level;
+    va_start(args, format);
+    (void)vsnprintf(line, sizeof(line), format, args);
+    va_end(args);
+    text_ += line;
+  }
+
+  static std::string text_;
+};
+
+std::string TxFreeLog::text_;
+
+/* the frames of a pipeline session that its transport did not take when the free starts
+ */
+class TxFreeWaitingTest : public ::testing::TestWithParam<ut_tx_medium> {
+ protected:
+  void SetUp() override {
+    c_ = Case(GetParam(), UT_TX_LEFT_NONE);
+    c_.pipeline = true;
+    c_.waiting = 8;
+  }
+
+  ut_tx_free_case c_ = {};
+};
+
+TEST_P(TxFreeWaitingTest, HaveOneLimitOnADeadPort) {
+  c_.left = UT_TX_LEFT_INFLIGHT;
+  const ut_tx_free_result r = Free(c_);
+  EXPECT_GE(r.free_ms, 1000U) << "a frame may start 1 s ahead";
+  EXPECT_LT(r.free_ms, 1500U) << "one limit for the frames and for the last pkts";
+}
+
+TEST_P(TxFreeWaitingTest, AreAllTakenWhenThatIsLongerThanTheLimit) {
+  c_.taken_each_ms = 300;
+  const ut_tx_free_result r = Free(c_);
+  EXPECT_EQ(0, r.not_taken);
+  EXPECT_LT(r.free_ms, 3000U) << "it ends with the last one";
+}
+
+TEST_P(TxFreeWaitingTest, MayBeAFrameTimeAndASecondApart) {
+  c_.waiting = 2;
+  c_.frame_ms = 500;
+  c_.taken_each_ms = 1300;
+  EXPECT_EQ(0, Free(c_).not_taken);
+}
+
+TEST_P(TxFreeWaitingTest, GiveTheLastOneAWholeLimitToBeSent) {
+  c_.left = UT_TX_LEFT_INFLIGHT;
+  c_.waiting = 1;
+  c_.taken_each_ms = 900;
+  c_.sent_after_ms = 1700;
+  const ut_tx_free_result r = Free(c_);
+  EXPECT_EQ(0, r.not_taken);
+  EXPECT_TRUE(r.sent);
+}
+
+TEST_P(TxFreeWaitingTest, AreDroppedAtAnAbort) {
+  c_.left = UT_TX_LEFT_INFLIGHT;
+  c_.stop_after_ms = kSentAfterMs;
+  c_.aborts = true;
+  TxFreeLog log;
+  EXPECT_LT(Free(c_).free_ms, kShortMs);
+  EXPECT_NE(log.text().find("8 frames are dropped"), std::string::npos) << log.text();
+  EXPECT_EQ(log.text().find("timeout"), std::string::npos) << log.text();
+}
+
+/* the last pkts of the frame that is leaving still have a moment */
+TEST_P(TxFreeWaitingTest, AreDroppedAtOnceWhenTheCallerWantsIt) {
+  c_.left = UT_TX_LEFT_INFLIGHT;
+  c_.drops_all = true;
+  c_.sent_after_ms = kSentAfterMs;
+  TxFreeLog log;
+  const ut_tx_free_result r = Free(c_);
+  EXPECT_LT(r.free_ms, kShortMs);
+  EXPECT_TRUE(r.sent);
+  EXPECT_NE(log.text().find("8 frames are dropped"), std::string::npos) << log.text();
+  EXPECT_EQ(log.text().find("timeout"), std::string::npos) << log.text();
+}
+
+TEST_P(TxFreeWaitingTest, AreDroppedAtOnceOnADeadPortWhenTheCallerWantsIt) {
+  c_.left = UT_TX_LEFT_INFLIGHT;
+  c_.drops_all = true;
+  TxFreeLog log;
+  EXPECT_LT(Free(c_).free_ms, kShortMs);
+  EXPECT_EQ(log.text().find("timeout"), std::string::npos) << log.text();
+}
+
+INSTANTIATE_TEST_SUITE_P(, TxFreeWaitingTest,
                          ::testing::Values(UT_TX_ST20, UT_TX_ST22, UT_TX_ST30,
                                            UT_TX_ST40),
                          [](const auto& info) { return MediumName(info.param); });

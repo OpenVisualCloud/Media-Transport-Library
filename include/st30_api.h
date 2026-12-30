@@ -682,6 +682,7 @@ st30_tx_handle st30_tx_create(mtl_handle mt, struct st30_tx_ops* ops);
  * starts at most 1 s ahead; pkts that the port did not take by then are dropped. With a
  * shared queue the free then waits at most 0.1 s more for each port to give the last pkts
  * back; sessions that share the queue do this one after another, also in parallel frees.
+ * mtl_abort() ends the wait for the frames at once.
  * On a port that takes no packets each free may take this long, one after another; free
  * the sessions in parallel, each in its own thread, if that matters.
  *

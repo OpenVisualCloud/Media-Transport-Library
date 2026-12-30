@@ -583,6 +583,8 @@ struct st_tx_video_session_impl {
   uint64_t trs_rl_trs_q16;
   /* packet 0's target of the last frame counted in pre_arm_behind */
   uint64_t trs_rl_behind_tsc[MTL_SESSION_PORT_MAX];
+
+  uint64_t free_deadline_ns; /* see st_tx_drain.h */
 };
 
 struct st_tx_video_sessions_mgr {
@@ -975,7 +977,7 @@ struct st_tx_audio_session_rl_info {
 struct st_tx_audio_session_impl {
   int idx; /* index for current session */
   int socket_id;
-  uint64_t free_deadline_ns; /* st_tx_drain() of the free, 0 before it */
+  uint64_t free_deadline_ns; /* see st_tx_drain.h */
   struct st30_tx_ops ops;
   char ops_name[ST_MAX_NAME_LEN];
   int recovery_idx;
@@ -1246,7 +1248,7 @@ struct st_tx_ancillary_session_pacing {
 struct st_tx_ancillary_session_impl {
   int idx; /* index for current session */
   int socket_id;
-  uint64_t free_deadline_ns; /* st_tx_drain() of the free, 0 before it */
+  uint64_t free_deadline_ns; /* see st_tx_drain.h */
   struct st_tx_ancillary_sessions_mgr* mgr;
   struct st40_tx_ops ops;
   char ops_name[ST_MAX_NAME_LEN];

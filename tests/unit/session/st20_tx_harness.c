@@ -241,6 +241,8 @@ static uint64_t ut_txv_ptp_time_fn(struct mtl_main_impl* impl, enum mtl_port por
 }
 
 static uint64_t ut_txv_tsc_time_fn(struct mtl_main_impl* impl) {
+  /* the instance of another harness, as of the TxFree tests, is no ut_txv_ctx */
+  if (impl->user_para.priv != impl) return mt_get_monotonic_time();
   struct ut_txv_ctx* ctx = (struct ut_txv_ctx*)impl;
   return ctx->mock_tsc_ns;
 }
@@ -982,6 +984,7 @@ ut_txv_ctx* ut_txv_create(void) {
   ut_txv_ptp_wait_ret = 0;
   ctx->visit_slice_lines = -1;
   ctx->impl.type = MT_HANDLE_MAIN;
+  ctx->impl.user_para.priv = &ctx->impl; /* see ut_txv_tsc_time_fn() */
   ctx->impl.tsc_hz = rte_get_tsc_hz();
   ctx->impl.inf[MTL_PORT_P].ptp_get_time_fn = ut_txv_ptp_time_fn;
   struct mtl_sch_impl* sch = mt_sch_instance(&ctx->impl, 0); /* the gets wait on it */

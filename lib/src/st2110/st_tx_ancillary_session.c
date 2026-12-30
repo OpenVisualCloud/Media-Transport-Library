@@ -2599,8 +2599,8 @@ int st40_tx_free(st40_tx_handle handle) {
 
   impl = s_impl->parent;
   s = s_impl->impl;
-  s->free_deadline_ns = st_tx_drain(impl, s_impl->sch, (uint64_t)s->pacing.frame_time,
-                                    tx_ancillary_session_drained, s);
+  st_tx_drain(impl, s_impl->sch, (uint64_t)s->pacing.frame_time,
+              tx_ancillary_session_drained, s, &s->free_deadline_ns);
   idx = s->idx;
   sch = s_impl->sch;
   sch_idx = sch->idx;

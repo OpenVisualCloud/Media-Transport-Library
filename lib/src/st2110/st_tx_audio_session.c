@@ -3020,9 +3020,8 @@ int st30_tx_free(st30_tx_handle handle) {
 
   impl = s_impl->parent;
   s = s_impl->impl;
-  s->free_deadline_ns =
-      st_tx_drain(impl, s_impl->sch, (uint64_t)(s->pacing.trs * s->st30_total_pkts),
-                  tx_audio_session_drained, s);
+  st_tx_drain(impl, s_impl->sch, st_tx_audio_frame_time_ns(s), tx_audio_session_drained,
+              s, &s->free_deadline_ns);
   idx = s->idx;
   sch = s_impl->sch;
   sch_idx = sch->idx;

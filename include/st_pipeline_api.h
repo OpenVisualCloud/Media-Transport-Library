@@ -1539,18 +1539,19 @@ st22p_tx_handle st22p_tx_create(mtl_handle mt, struct st22p_tx_ops* ops);
 /**
  * Free the tx st2110-22 pipeline session.
  *
- * Frames given with st22p_tx_put_frame are sent first, each at its time. The free waits
- * at most 1 s for each frame that the session did not start yet and then about 1.1 s plus
- * the time of a frame for the last pkts; what the port did not take by then is dropped.
- * On a port that takes no packets each free may take this long, one after another; free
- * the sessions in parallel, each in its own thread, if that matters.
+ * Frames given with st22p_tx_put_frame are sent first, each at its time, so with N frames
+ * waiting the free takes about the time of N frames. When no more of them started for
+ * about 1.1 s plus the time of a frame, as on a port that takes no packets, the free
+ * drops all that is left. mtl_abort() ends the wait at once. On a port that
+ * takes no packets each free may take this long, one after another; free the sessions in
+ * parallel, each in its own thread, if that matters.
  *
  * The callbacks of the session still run during the free. Do not hold a lock that a
  * callback takes, or the free never returns; callbacks must not block, and what they use
  * must stay valid until the free returns.
  * During the free only the session's callbacks may still use the handle; stop all other
  * threads and your own tasklets first. Give back each frame you hold before the free, or
- * in a callback; the free waits up to 1 s for each one.
+ * in a callback; else the free waits for them until the same limit.
  * In a callback st22p_tx_get_fb_addr, st22p_tx_frame_size and st22p_tx_put_frame_abort
  * work until the free returns. The other calls, such as st22p_tx_get_frame, fail from the
  * start of the free.
@@ -1874,18 +1875,19 @@ st20p_tx_handle st20p_tx_create(mtl_handle mt, struct st20p_tx_ops* ops);
 /**
  * Free the tx st2110-20 pipeline session.
  *
- * Frames given with st20p_tx_put_frame are sent first, each at its time. The free waits
- * at most 1 s for each frame that the session did not start yet and then about 1.1 s plus
- * the time of a frame for the last pkts; what the port did not take by then is dropped.
- * On a port that takes no packets each free may take this long, one after another; free
- * the sessions in parallel, each in its own thread, if that matters.
+ * Frames given with st20p_tx_put_frame are sent first, each at its time, so with N frames
+ * waiting the free takes about the time of N frames. When no more of them started for
+ * about 1.1 s plus the time of a frame, as on a port that takes no packets, the free
+ * drops all that is left. mtl_abort() ends the wait at once. On a port that
+ * takes no packets each free may take this long, one after another; free the sessions in
+ * parallel, each in its own thread, if that matters.
  *
  * The callbacks of the session still run during the free. Do not hold a lock that a
  * callback takes, or the free never returns; callbacks must not block, and what they use
  * must stay valid until the free returns.
  * During the free only the session's callbacks may still use the handle; stop all other
  * threads and your own tasklets first. Give back each frame you hold before the free, or
- * in a callback; the free waits up to 1 s for each one.
+ * in a callback; else the free waits for them until the same limit.
  * In a callback st20p_tx_get_fb_addr, st20p_tx_frame_size, st20p_tx_put_frame_abort and
  * st20p_tx_notify_ext_frame_free work until the free returns. The other calls, such as
  * st20p_tx_get_frame, fail from the start of the free.
