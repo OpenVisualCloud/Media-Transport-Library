@@ -100,7 +100,7 @@ static int tv_frames_alloc(struct mtl_main_impl* impl,
 static int tv_frames_free(struct st_tx_video_session_impl* s) {
   if (s->st20_frames) {
     struct st_frame_trans* frame;
-    bool held = false;
+    bool held = s->tx_frames_held;
     for (int i = 0; i < s->st20_frames_cnt; i++) {
       frame = &s->st20_frames[i];
       for (int j = 0; j < ST_FT_SH_INFO_MAX; j++) {
@@ -413,6 +413,25 @@ static bool tv_uinit_should_mark_fatal(struct st_tx_video_session_impl* s, int i
   return true;
 }
 
+/* On a shared queue that could not be flushed, a burst of another session frees the last
+ * pkts of this one, at any time: they must no longer call the app, and the sh_info they
+ * count on must stay. */
+static void tv_frames_leave_shared_queues(struct st_tx_video_session_impl* s) {
+  int num_port = s->ops.num_port;
+
+  for (int i = 0; i < s->st20_frames_cnt; i++) {
+    for (int j = 0; j < ST_FT_SH_INFO_MAX; j++) {
+      struct rte_mbuf_ext_shared_info* sh = &s->st20_frames[i].sh_info[j];
+      sh->free_cb = tv_frame_retired_free_cb;
+      if (rte_mbuf_ext_refcnt_read(sh)) s->tx_frames_held = true;
+    }
+  }
+  /* after the last count is gone the burst still reads the sh_info and runs a callback;
+   * a queue that a recovery left can still have pkts, so it is each queue of the port */
+  for (int i = 0; i < num_port; i++)
+    mt_txq_sync(s->impl, mt_port_logic2phy(s->port_maps, i));
+}
+
 static int tv_uinit_hw(struct st_tx_video_session_impl* s) {
   int num_port = s->ops.num_port;
 
@@ -428,6 +447,15 @@ static int tv_uinit_hw(struct st_tx_video_session_impl* s) {
       /* flush all the pkts in the tx ring desc; mask a ring that did not drain */
       if (pad && mt_txq_flush(s->queue[i], pad) < 0 && tv_uinit_should_mark_fatal(s, i))
         mt_txq_fatal_error(s->queue[i]);
+    }
+  }
+
+  if (s->st20_frames && s->impl &&
+      mt_user_shared_txq(s->impl, mt_port_logic2phy(s->port_maps, 0)))
+    tv_frames_leave_shared_queues(s);
+
+  for (int i = 0; i < num_port; i++) {
+    if (s->queue[i]) {
       mt_txq_put(s->queue[i]);
       s->queue[i] = NULL;
     }
@@ -1722,25 +1750,12 @@ static void tv_link_release_held(struct st_tx_video_session_impl* s) {
   tv_link_release_held_frames(s, 0);
 }
 
-/* DPDK 26.07 ci_tx_done_cleanup() double-frees mbufs already freed by
- * ci_tx_xmit_cleanup() on iavf, ice and i40e: never call it in the link drain. */
-static bool tv_link_done_cleanup_unsafe(struct mtl_main_impl* impl, enum mtl_port port) {
-#if RTE_VERSION >= RTE_VERSION_NUM(26, 7, 0, 0)
-  enum mt_driver_type drv = mt_if(impl, port)->drv_info.drv_type;
-  return drv == MT_DRV_IAVF || drv == MT_DRV_ICE || drv == MT_DRV_I40E;
-#else
-  MTL_MAY_UNUSED(impl);
-  MTL_MAY_UNUSED(port);
-  return false;
-#endif
-}
-
 /* the pkts the NIC of leg p freed; a deep port and a path with no count tell 1 */
 static int tv_link_free_done(struct mtl_main_impl* impl,
                              struct st_tx_video_session_impl* s, int p) {
   enum mtl_port port = mt_port_logic2phy(s->port_maps, p);
 
-  if (!mt_if_tx_deep(impl, port) && !tv_link_done_cleanup_unsafe(impl, port)) {
+  if (!mt_if_tx_deep(impl, port) && !mt_dev_tx_done_cleanup_unsafe(impl, port)) {
     int freed = mt_txq_done_cleanup(s->queue[p]);
     if (freed >= 0) return freed;
   }

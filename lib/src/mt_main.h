@@ -1026,7 +1026,7 @@ struct mt_tsq_queue {
   /* List of rsq entry */
   struct mt_tsq_entrys_list head;
   pthread_mutex_t mutex;
-  rte_spinlock_t tx_mutex;
+  rte_spinlock_t tx_mutex; /* the TX ring: all that sends or frees its mbufs */
   rte_atomic32_t entry_cnt;
   bool fatal_error;
   /* stat */

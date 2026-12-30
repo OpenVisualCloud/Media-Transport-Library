@@ -234,6 +234,8 @@ unit_sources = [
   'session/tx_free_pipeline.c',
   'session/tx_free_test.cpp',
   'session/tx_drained_test.cpp',
+  'session/tx_shared_queue_harness.c',
+  'session/tx_shared_queue_test.cpp',
   'session/arp_wait_harness.c',
   'session/arp_wait_test.cpp',
   'session/multi_essence_sync_test.cpp',

@@ -3,10 +3,10 @@
  *
  * TX hang recovery frees the done mbufs of the failed queue before it replaces the
  * session pools. Since DPDK 26.07 the iavf, ice and i40e xmit cleanup frees a done batch
- * and leaves it in the sw_ring, and their rte_eth_tx_done_cleanup() frees it again: on a
- * deep port mt_dev_tx_done_cleanup() never calls it, and runs the bounded flush instead
- * where the PMD frees a batch each burst, never the lazy pad loop. Every other port calls
- * it.
+ * and leaves it in the sw_ring, and their rte_eth_tx_done_cleanup() frees it again:
+ * mt_dev_tx_done_cleanup() never calls it there. On a deep port it runs the bounded flush
+ * instead where the PMD frees a batch each burst, never the lazy pad loop. Every other
+ * port calls it.
  *
  * Run: ./build_unit/tests/unit/UnitTest --gtest_filter='*MtDevTxDoneCleanup*'
  */
@@ -17,7 +17,6 @@
 #include <vector>
 
 #include "common/ut_common.h"
-#include "common/ut_known_bug.h"
 #include "common/ut_tx_ring.h"
 #include "dev/mt_dev_harness.h"
 
@@ -143,23 +142,12 @@ class MtDevTxDoneCleanupNotDeepTest : public MtDevTxDoneCleanupTest,
                                       public ::testing::WithParamInterface<const char*> {
 };
 
-TEST_P(MtDevTxDoneCleanupNotDeepTest, CallsThePmdCleanup) {
-  StartPort(GetParam(), true, 512, ST21_TX_PACING_WAY_TSC);
-  ASSERT_FALSE(ut_dev_tx_deep(ctx_));
-
-  ut_dev_tx_done_cleanup(ctx_, 0);
-
-  EXPECT_EQ(ut_eth_tx_done_cleanup_calls(), 1);
-}
-
 TEST_P(MtDevTxDoneCleanupNotDeepTest, FreesNoMbufTwice) {
-  UT_KNOWN_BUG(
-      "the 26.07 iavf, ice and i40e done cleanup frees the batches their xmit "
-      "cleanup freed again");
   StartPort(GetParam(), true, 512, ST21_TX_PACING_WAY_TSC);
 
   ut_dev_tx_done_cleanup(ctx_, 0);
 
+  EXPECT_EQ(ut_eth_tx_done_cleanup_calls(), 0);
   EXPECT_EQ(ut_txr_double_frees(ring_), 0u);
 }
 

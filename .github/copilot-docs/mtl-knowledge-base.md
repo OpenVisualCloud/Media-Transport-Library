@@ -471,7 +471,8 @@ The pipeline layer (`st20p_rx_frame_status`) adds richer states on top of this.
     - `rte_eth_tx_done_cleanup()`: in DPDK 26.07 iavf, ice and i40e walk the `nb_tx_free` entries
       from `tx_tail` and each batch their own cleanup frees, freeing again the mbufs
       `ci_tx_xmit_cleanup()` freed and left in the sw_ring: up to the free part of the ring, ~1984
-      at `tx_free_thresh` = 2048 − 64. On a deep port `mt_dev_tx_done_cleanup()` never calls it.
+      at `tx_free_thresh` = 2048 − 64. `mt_dev_tx_done_cleanup()` and `mt_tsq_done_cleanup()` never
+      call it there (`mt_dev_tx_done_cleanup_unsafe()`); without a deep port they return -ENOTSUP.
       It runs only on TX hang recovery (`mt_txq_done_cleanup()`): video
       `tv_queue_fatal_error()`, audio `st_audio_queue_fatal_error()`. There a deep port
       flushes the failed queue instead with the bounded flush alone (TX Pad Flush), so its done
@@ -1847,6 +1848,11 @@ Well-known group `224.0.0.1` always joined for IGMP query reception (unless kern
 | **Shared RX Queue (RSQ)** | Flow director unavailable | Dispatcher distributes mbufs to per-session rings |
 | **Shared TX Queue (TSQ)** | Low-bandwidth sessions | Spinlock-protected, multiple sessions enqueue |
 | **RSS** | Fallback | Hash-based distribution, no per-flow control |
+
+A burst of one session on a shared TX queue frees mbufs of the others and runs their `notify_frame_done`.
+`tx_mutex` covers all that sends or frees mbufs of the ring. A free that could not flush, as with the link
+down, first turns the free callbacks of its frames off, reads their counts, and then calls `mt_txq_sync()`:
+after it no other session is in a callback of this one (`tv_frames_leave_shared_queues()`).
 
 ### TX Pad Flush
 `mt_txq_flush()` → `mt_dpdk_flush_tx_queue()` / `mt_tsq_flush()` frees every mbuf queued before it:

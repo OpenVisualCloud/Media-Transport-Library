@@ -584,6 +584,7 @@ struct st_tx_video_session_impl {
   /* packet 0's target of the last frame counted in pre_arm_behind */
   uint64_t trs_rl_behind_tsc[MTL_SESSION_PORT_MAX];
 
+  bool tx_frames_held;       /* mbufs in a shared TX queue still count on the frames */
   uint64_t free_deadline_ns; /* see st_tx_drain.h */
 };
 

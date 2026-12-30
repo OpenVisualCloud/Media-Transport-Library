@@ -39,5 +39,7 @@ int mt_tsq_flush(struct mtl_main_impl* impl, struct mt_tsq_entry* entry,
 int mt_tsq_put(struct mt_tsq_entry* entry);
 int mt_tsq_fatal_error(struct mt_tsq_entry* entry);
 int mt_tsq_done_cleanup(struct mt_tsq_entry* entry);
+/* see mt_txq_sync() */
+void mt_tsq_sync(struct mtl_main_impl* impl, enum mtl_port port);
 
 #endif
