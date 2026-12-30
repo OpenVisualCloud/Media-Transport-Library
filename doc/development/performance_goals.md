@@ -9,6 +9,14 @@ A second failure makes the case and the job red. Some runs say nothing about MTL
 were lost between the hosts, the sender did not keep its rate, or a host had no free
 hugepages. Such a run is repeated, with at most three runs in all.
 
+## ST 2110-21 compliance
+
+After a case without redundancy carried its goal, EBU LIST judges each stream that the TX sends.
+In a TX case that TX is the measured app: when a stream is not narrow, the test measures one more
+time. When that run does not find each stream narrow, the case and the job are red. In an RX case
+the verdict is only in the report, because the other host sends. When the first capture fails,
+there is no verdict, and the case is not red. A load that uses both ports is judged with the 36 sessions of the first one.
+
 ## The most sessions
 
 After a case carried its goal, it measures how much more MTL carries. This part never makes a
@@ -57,6 +65,7 @@ The report is `performance_report.html` in the artifact `perf-test-report-*` of 
 | --- | --- |
 | carried | The case carried its goal. When it needed more than one run, the page of the run has a warning with the reason |
 | missed | MTL failed two runs. The case is red |
+| carried, and the case is red | EBU LIST found a stream of the TX that is not narrow |
 | not decided | The network, the sender or a host decided the runs. The case is red, but this does not blame MTL |
 | not finished | The job stopped before the result |
 

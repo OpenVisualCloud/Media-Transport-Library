@@ -864,16 +864,18 @@ def _compliance_pass(
 ) -> dict:
     """EBU LIST's ST 2110-21 verdict on each stream that the TX sends at *sessions*:
     "text", one line, and when captures ran also "narrow" and "streams", their counts,
-    "judged", whether LIST judged each stream with no problem, "groups", a dict for each
-    capture, and "failed", one for each stream that is not narrow.
+    "judged", whether LIST judged each stream with no problem, "bad", whether a stream is
+    not narrow in a capture with no problem, "groups", a dict for each capture, and
+    "failed", one for each stream that is not narrow.
 
     In a TX case that TX is the measured app.  In an RX case it is the companion
     that feeds the measured RX, so the verdict is on the streams that the RX got.
     The pass is a run of its own, after the result of the case, so that it cannot change
     one.  The streams go multicast, as many to a group as a capture takes.  The PF
-    of the TX host's port 1, which sends nothing in a non-redundant run, captures a
-    group at a time while the sessions are steady.  *build* names the build of a
-    comparison in the captures, and *prefix* goes before the command of the TX.
+    of the TX host's port 1 captures a group at a time while the sessions are steady.  It
+    cannot capture what it sends, so a load that uses both ports is judged with the
+    sessions that port 0 takes.  *build* names the build of a comparison in the
+    captures, and *prefix* goes before the command of the TX.
     """
     is_tx = iter_kwargs["direction"] == "tx"
     tx_host, rx_host = iter_kwargs["tx_host"], iter_kwargs["rx_host"]
@@ -881,6 +883,10 @@ def _compliance_pass(
     media = iter_kwargs["media_config"]
     if not getattr(tx_host, "vfs_r", None):
         return {"text": "not judged: the TX host has no port 1 to capture on"}
+    _, ports = _port_plan(
+        {"tx": tx_host, "rx": rx_host}, media, iter_kwargs["fps"], redundant=False
+    )
+    load, sessions = sessions, min(sessions, ports[0])
     fps = float(Fraction(pformat_to_exact_fps(iter_kwargs["fps"])))
     pps = frame_packets(media["width"], media["height"]) * fps
     per_group = int(CAPTURE_PPS // pps)
@@ -1005,6 +1011,8 @@ def _compliance_pass(
     if not verdicts:
         return {"text": f"not judged: no capture ran, the TX run: {result['detail']}"}
     line = summary(verdicts, capture.problems)
+    if sessions < load:
+        line += f"; judged with {sessions} of {load} sessions, which fill one port"
     if not result["passed"]:
         line += f"; the run failed: {result['detail']}"
     return {
@@ -1014,6 +1022,8 @@ def _compliance_pass(
         "judged": result["passed"]
         and not capture.problems
         and not any("why" in v for v in verdicts.values()),
+        # A fault of the capture can make a good stream look bad.
+        "bad": bool(failed) and not capture.problems,
         "groups": groups,
         "failed": failed,
     }
@@ -1223,7 +1233,8 @@ def _run_case(
 
     With *compliance*, test_config's ebu_server, a non-redundant case also has EBU
     LIST judge each stream that its TX sends at the goal, after its result
-    (_compliance_pass).  In an RX case that TX is the companion.
+    (_compliance_pass).  In an RX case that TX is the companion.  A TX case fails when
+    a stream is not narrow and a second pass does not find each stream narrow.
 
     With *comparison*, run its two builds in turn with the first of *loads*, or
     COMPARE_SHARE of the goal, and then each one time in flight.
@@ -1533,17 +1544,36 @@ def _run_case(
     # After the result, so that a pass that fails or is cancelled cannot lose it.
     if compliance is not None and not redundant:
         verdict = {"text": "not judged: test_config has no ebu_server"}
-        if compliance:
+        for _ in range(2 if compliance else 0):
             try:
                 _recover()
-                verdict = _compliance_pass(iter_kwargs, sessions, cores, compliance)
+                found = _compliance_pass(iter_kwargs, sessions, cores, compliance)
             except Exception as e:
-                verdict = {"text": f"not judged: {type(e).__name__}: {e}"}
+                found = {"text": f"not judged: {type(e).__name__}: {e}"}
+            logger.info(f"Compliance (EBU LIST, ST 2110-21): {found['text']}")
+            # Only another verdict takes back a bad one.
+            if not verdict.get("bad") or found.get("bad") or found.get("judged"):
+                verdict = found
+            if not (is_tx and verdict.get("bad")):
+                break
         result["compliance"] = verdict
         save()
-        logger.info(f"Compliance (EBU LIST, ST 2110-21): {verdict['text']}")
+
+    def check_compliance() -> None:
+        """Last, so that a bad verdict does not lose the most sessions."""
+        verdict = result["compliance"] or {}
+        if is_tx and verdict.get("bad"):
+            pytest.fail(
+                f"{case}: EBU LIST found streams that are not narrow (ST 2110-21): "
+                f"{verdict['text']}\n"
+                + "\n".join(
+                    f"  {bad['stream']}: {bad['found']}, {bad['url']}"
+                    for bad in verdict["failed"]
+                )
+            )
 
     if result["settings"]:  # they say nothing about the goal
+        check_compliance()
         return
 
     def save_step(step: dict) -> None:
@@ -1577,6 +1607,7 @@ def _run_case(
         }
     result["achieved"] = achieved
     save()
+    check_compliance()
 
 
 # ── Common parametrize decorators (shared across all 4 test functions) ──
