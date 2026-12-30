@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 300" width="960" height="300">
+<rect width="960" height="300" fill="#ffffff"/>
+<text x="20" y="28" font-size="20" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">Who has the codec: your program, or a plugin of MTL</text>
+<text x="20" y="50" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">Blue: your program. Green: MTL, and its frames. Purple: a codec plugin. The field frame_fmt decides.</text>
+<text x="20" y="84" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">Your program has it</text>
+<text x="230" y="84" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">frame_fmt: ST_FRAME_FMT_JPEGXS_CODESTREAM</text>
+<rect x="20" y="98" width="190" height="48" rx="3" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="115" y="126.9" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">picture</text>
+<line x1="210" y1="122" x2="242.8" y2="122" stroke="#2e7d24" stroke-width="1.6"/>
+<polygon points="250.0,122.0 241.8,118.3 241.8,125.7" fill="#2e7d24"/>
+<rect x="250" y="98" width="190" height="48" rx="3" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="345" y="126.9" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">your codec</text>
+<line x1="440" y1="122" x2="472.8" y2="122" stroke="#2e7d24" stroke-width="1.6"/>
+<polygon points="480.0,122.0 471.8,118.3 471.8,125.7" fill="#2e7d24"/>
+<rect x="480" y="98" width="190" height="48" rx="3" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="575" y="126.9" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">frame: compressed</text>
+<line x1="670" y1="122" x2="702.8" y2="122" stroke="#2e7d24" stroke-width="1.6"/>
+<polygon points="710.0,122.0 701.8,118.3 701.8,125.7" fill="#2e7d24"/>
+<rect x="710" y="98" width="230" height="48" rx="3" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="825" y="126.9" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">network: ST 2110-22</text>
+<text x="20" y="194" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">A plugin has it</text>
+<text x="230" y="194" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">frame_fmt: a format of pixels, for example YUV422PLANAR10LE</text>
+<rect x="20" y="208" width="190" height="48" rx="3" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="115" y="236.9" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">frame: picture</text>
+<line x1="210" y1="232" x2="242.8" y2="232" stroke="#2e7d24" stroke-width="1.6"/>
+<polygon points="250.0,232.0 241.8,228.3 241.8,235.7" fill="#2e7d24"/>
+<rect x="250" y="208" width="190" height="48" rx="3" fill="#e6dcf5" stroke="#7a4fb5" stroke-width="1.3"/>
+<text x="345" y="236.9" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">codec plugin</text>
+<line x1="440" y1="232" x2="472.8" y2="232" stroke="#2e7d24" stroke-width="1.6"/>
+<polygon points="480.0,232.0 471.8,228.3 471.8,235.7" fill="#2e7d24"/>
+<rect x="480" y="208" width="190" height="48" rx="3" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="575" y="236.9" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">compressed</text>
+<line x1="670" y1="232" x2="702.8" y2="232" stroke="#2e7d24" stroke-width="1.6"/>
+<polygon points="710.0,232.0 701.8,228.3 701.8,235.7" fill="#2e7d24"/>
+<rect x="710" y="208" width="230" height="48" rx="3" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="825" y="236.9" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">network: ST 2110-22</text>
+</svg>

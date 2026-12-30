@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 384" width="960" height="384">
+<rect width="960" height="384" fill="#ffffff"/>
+<text x="20" y="28" font-size="20" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">No picture? Four questions, from the top</text>
+<text x="20" y="50" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">Each answer is in the return value of a call or in mtl_session_get_status().</text>
+<rect x="20" y="78" width="250" height="52" rx="3" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="145" y="108.9" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">A call failed?</text>
+<rect x="330" y="78" width="250" height="52" rx="3" fill="#fff1d6" stroke="#d99a2b" stroke-width="1.3"/>
+<text x="455" y="108.55" font-size="13" font-family="DejaVu Sans Mono, Consolas, Menlo, monospace" fill="#1f1f1f" text-anchor="middle">ret &lt; 0</text>
+<text x="612" y="109" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">read mtl_last_error(): it names the field</text>
+<line x1="270" y1="104" x2="320.8" y2="104" stroke="#a86c00" stroke-width="1.6"/>
+<polygon points="328.0,104.0 319.8,100.3 319.8,107.7" fill="#a86c00"/>
+<line x1="580" y1="104" x2="598.8" y2="104" stroke="#a86c00" stroke-width="1.6"/>
+<polygon points="606.0,104.0 597.8,100.3 597.8,107.7" fill="#a86c00"/>
+<line x1="145" y1="130" x2="145" y2="150.8" stroke="#2e7d24" stroke-width="1.6"/>
+<polygon points="145.0,158.0 148.7,149.8 141.3,149.8" fill="#2e7d24"/>
+<text x="156" y="149" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#2e7d24" text-anchor="start" font-weight="bold">no</text>
+<rect x="20" y="158" width="250" height="52" rx="3" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="145" y="188.9" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">Nothing arrives?</text>
+<rect x="330" y="158" width="250" height="52" rx="3" fill="#fff1d6" stroke="#d99a2b" stroke-width="1.3"/>
+<text x="455" y="188.55" font-size="13" font-family="DejaVu Sans Mono, Consolas, Menlo, monospace" fill="#1f1f1f" text-anchor="middle">leg[0].pkts does not grow</text>
+<text x="612" y="189" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">sender off; wrong address, port, payload type</text>
+<line x1="270" y1="184" x2="320.8" y2="184" stroke="#a86c00" stroke-width="1.6"/>
+<polygon points="328.0,184.0 319.8,180.3 319.8,187.7" fill="#a86c00"/>
+<line x1="580" y1="184" x2="598.8" y2="184" stroke="#a86c00" stroke-width="1.6"/>
+<polygon points="606.0,184.0 597.8,180.3 597.8,187.7" fill="#a86c00"/>
+<line x1="145" y1="210" x2="145" y2="230.8" stroke="#2e7d24" stroke-width="1.6"/>
+<polygon points="145.0,238.0 148.7,229.8 141.3,229.8" fill="#2e7d24"/>
+<text x="156" y="229" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#2e7d24" text-anchor="start" font-weight="bold">no</text>
+<rect x="20" y="238" width="250" height="52" rx="3" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="145" y="268.9" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">You hold all frames?</text>
+<rect x="330" y="238" width="250" height="52" rx="3" fill="#fff1d6" stroke="#d99a2b" stroke-width="1.3"/>
+<text x="455" y="268.55" font-size="13" font-family="DejaVu Sans Mono, Consolas, Menlo, monospace" fill="#1f1f1f" text-anchor="middle">frames_yours = frame_count</text>
+<text x="612" y="269" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">release each frame, or have more frames</text>
+<line x1="270" y1="264" x2="320.8" y2="264" stroke="#a86c00" stroke-width="1.6"/>
+<polygon points="328.0,264.0 319.8,260.3 319.8,267.7" fill="#a86c00"/>
+<line x1="580" y1="264" x2="598.8" y2="264" stroke="#a86c00" stroke-width="1.6"/>
+<polygon points="606.0,264.0 597.8,260.3 597.8,267.7" fill="#a86c00"/>
+<line x1="145" y1="290" x2="145" y2="310.8" stroke="#2e7d24" stroke-width="1.6"/>
+<polygon points="145.0,318.0 148.7,309.8 141.3,309.8" fill="#2e7d24"/>
+<text x="156" y="309" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#2e7d24" text-anchor="start" font-weight="bold">no</text>
+<rect x="20" y="318" width="250" height="52" rx="3" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="145" y="348.9" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">No frame is complete?</text>
+<rect x="330" y="318" width="250" height="52" rx="3" fill="#fff1d6" stroke="#d99a2b" stroke-width="1.3"/>
+<text x="455" y="348.55" font-size="13" font-family="DejaVu Sans Mono, Consolas, Menlo, monospace" fill="#1f1f1f" text-anchor="middle">frames_ok does not grow</text>
+<text x="612" y="349" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">wrong size or format, or packets are lost</text>
+<line x1="270" y1="344" x2="320.8" y2="344" stroke="#a86c00" stroke-width="1.6"/>
+<polygon points="328.0,344.0 319.8,340.3 319.8,347.7" fill="#a86c00"/>
+<line x1="580" y1="344" x2="598.8" y2="344" stroke="#a86c00" stroke-width="1.6"/>
+<polygon points="606.0,344.0 597.8,340.3 597.8,347.7" fill="#a86c00"/>
+</svg>

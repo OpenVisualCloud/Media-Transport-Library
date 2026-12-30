@@ -1,6 +1,6 @@
 # Changelog
 
-* experimental: `mtl_session.h`: `mtl_open()` starts MTL from one line of text such as `kernel:lo`, and one session type sends and receives video, compressed video, audio and ancillary data (`mtl_session_create()`, `mtl_frame_acquire()`, `mtl_frame_submit()`, `mtl_frame_release()`); samples `TxVideoSessionSample` and `RxVideoSessionSample`
+* experimental: `mtl_session.h`: `mtl_open()` starts MTL from one line of text such as `kernel:lo`, and one session type sends and receives video, compressed video, audio and ancillary data (`mtl_session_create()`, `mtl_frame_acquire()`, `mtl_frame_submit()`, `mtl_frame_release()`); samples in `app/sample/session/`, and a guide in `doc/guide/`
 * experimental: `mtl_session.h`: a frame has a media time, and MTL sends it `delay_ns` later or says that it was too late, and refuses it more than about 1 s before (`-ERANGE`); `mtl_session_get_status()` counts frames and packets; `mtl_time.h` calculates frame and sample times
 * experimental: `mtl_open()` runs on `CLOCK_TAI`, not on the UTC system clock
 * FFmpeg: experimental devices `mtl_session_video`, `mtl_session_compressed` and `mtl_session_audio` with `mtl_session.h`, only for FFmpeg 7.0, beside the old devices and with their options; `ecosystem/ffmpeg_plugin/README.md` section 6 lists what differs. With an MTL that has no `mtl_session.h`, or an old one, FFmpeg gets only the old devices

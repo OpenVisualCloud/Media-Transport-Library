@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 300" width="960" height="300">
+<rect width="960" height="300" fill="#ffffff"/>
+<text x="20" y="28" font-size="20" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">An ANC frame: a list of packets, and their data in one block</text>
+<text x="20" y="50" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">Blue: what you write. This frame has two packets, for example captions and a time code.</text>
+<text x="20" y="88" font-size="14" font-family="DejaVu Sans Mono, Consolas, Menlo, monospace" fill="#1f1f1f" text-anchor="start" font-weight="bold">anc_meta</text>
+<text x="20" y="206" font-size="14" font-family="DejaVu Sans Mono, Consolas, Menlo, monospace" fill="#1f1f1f" text-anchor="start" font-weight="bold">addr[0]</text>
+<rect x="130" y="78" width="300" height="58" rx="3" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="145" y="102" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">line 9, DID 0x61, SDID 0x01</text>
+<text x="145" y="122" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#2f5f95" text-anchor="start" font-weight="bold">offset 0, size 90</text>
+<rect x="450" y="78" width="300" height="58" rx="3" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="465" y="102" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">line 10, DID 0x60, SDID 0x60</text>
+<text x="465" y="122" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#2f5f95" text-anchor="start" font-weight="bold">offset 90, size 16</text>
+<rect x="130" y="184" width="400" height="40" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="330" y="208.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">90 bytes</text>
+<rect x="530" y="184" width="90" height="40" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="575" y="208.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">16 bytes</text>
+<rect x="620" y="184" width="310" height="40" rx="0" fill="#e8e8e8" stroke="#888888" stroke-width="1.3"/>
+<text x="775" y="208.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">free, up to max_size</text>
+<line x1="280" y1="136" x2="280" y2="174.8" stroke="#2f5f95" stroke-width="1.6"/>
+<polygon points="280.0,182.0 283.7,173.8 276.3,173.8" fill="#2f5f95"/>
+<line x1="575" y1="136" x2="575" y2="174.8" stroke="#2f5f95" stroke-width="1.6"/>
+<polygon points="575.0,182.0 578.7,173.8 571.3,173.8" fill="#2f5f95"/>
+<line x1="130" y1="242" x2="620" y2="242" stroke="#2f5f95" stroke-width="1.8"/>
+<line x1="130" y1="237" x2="130" y2="247" stroke="#2f5f95" stroke-width="1.8"/>
+<line x1="620" y1="237" x2="620" y2="247" stroke="#2f5f95" stroke-width="1.8"/>
+<text x="375" y="264" font-size="13" font-family="DejaVu Sans Mono, Consolas, Menlo, monospace" fill="#2f5f95" text-anchor="middle">data_size = 106</text>
+<text x="780" y="112" font-size="13" font-family="DejaVu Sans Mono, Consolas, Menlo, monospace" fill="#2f5f95" text-anchor="start">anc_meta_num = 2</text>
+</svg>

@@ -242,6 +242,14 @@ repos:
         entry: python .github/scripts/ci/lint/check-path-filters.py
         always_run: true
         pass_filenames: false
+      # The code in the pages of doc/guide/ is copied from the samples. GitHub cannot
+      # include a file, so this checks that page and sample are the same.
+      - id: check-doc-excerpts
+        name: check-doc-excerpts (code in doc/guide)
+        language: python
+        entry: python .github/scripts/ci/lint/check-doc-excerpts.py
+        files: ^(doc/guide|app/sample/session)/
+        pass_filenames: false
       # The nightly report's unit tests, on a change to its generators.
       - id: report-generator-tests
         name: report-generator-tests (nightly report unit tests)

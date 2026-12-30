@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 210" width="960" height="210">
+<rect width="960" height="210" fill="#ffffff"/>
+<text x="20" y="28" font-size="20" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">The end, in this order</text>
+<text x="20" y="50" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">Blue: your program. Green: MTL.</text>
+<rect x="20" y="84" width="206" height="50" rx="3" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="123" y="113.9" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">stop your threads</text>
+<text x="123" y="158" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">no call may run</text>
+<line x1="226" y1="109" x2="248.8" y2="109" stroke="#2f5f95" stroke-width="1.6"/>
+<polygon points="256.0,109.0 247.8,105.3 247.8,112.7" fill="#2f5f95"/>
+<rect x="256" y="84" width="206" height="50" rx="3" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="359" y="113.9" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">release all frames</text>
+<text x="359" y="158" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">else free gives -EBUSY</text>
+<line x1="462" y1="109" x2="484.8" y2="109" stroke="#2f5f95" stroke-width="1.6"/>
+<polygon points="492.0,109.0 483.8,105.3 483.8,112.7" fill="#2f5f95"/>
+<rect x="492" y="84" width="206" height="50" rx="3" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="595" y="113.9" font-size="14" font-family="DejaVu Sans Mono, Consolas, Menlo, monospace" fill="#1f1f1f" text-anchor="middle" font-weight="bold">mtl_session_free</text>
+<text x="595" y="158" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">sends what waits</text>
+<line x1="698" y1="109" x2="720.8" y2="109" stroke="#2f5f95" stroke-width="1.6"/>
+<polygon points="728.0,109.0 719.8,105.3 719.8,112.7" fill="#2f5f95"/>
+<rect x="728" y="84" width="206" height="50" rx="3" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="831" y="113.9" font-size="14" font-family="DejaVu Sans Mono, Consolas, Menlo, monospace" fill="#1f1f1f" text-anchor="middle" font-weight="bold">mtl_close</text>
+<text x="831" y="158" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">after the last session</text>
+</svg>

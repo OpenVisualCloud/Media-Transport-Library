@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 310" width="960" height="310">
+<rect width="960" height="310" fill="#ffffff"/>
+<text x="20" y="28" font-size="20" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">Audio in memory: sample by sample, and the channels side by side</text>
+<text x="20" y="50" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">Two channels, 24 bit, 48 kHz, 1 ms in a packet, 10 ms in a frame. L and R: the two channels.</text>
+<rect x="30" y="84" width="56" height="36" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="58" y="106.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">L 0</text>
+<rect x="86" y="84" width="56" height="36" rx="0" fill="#fff1d6" stroke="#d99a2b" stroke-width="1.3"/>
+<text x="114" y="106.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">R 0</text>
+<rect x="142" y="84" width="56" height="36" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="170" y="106.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">L 1</text>
+<rect x="198" y="84" width="56" height="36" rx="0" fill="#fff1d6" stroke="#d99a2b" stroke-width="1.3"/>
+<text x="226" y="106.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">R 1</text>
+<rect x="254" y="84" width="56" height="36" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="282" y="106.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">L 2</text>
+<rect x="310" y="84" width="56" height="36" rx="0" fill="#fff1d6" stroke="#d99a2b" stroke-width="1.3"/>
+<text x="338" y="106.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">R 2</text>
+<rect x="366" y="84" width="56" height="36" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="394" y="106.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">L 3</text>
+<rect x="422" y="84" width="56" height="36" rx="0" fill="#fff1d6" stroke="#d99a2b" stroke-width="1.3"/>
+<text x="450" y="106.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">R 3</text>
+<rect x="478" y="84" width="56" height="36" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="506" y="106.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">L 4</text>
+<rect x="534" y="84" width="56" height="36" rx="0" fill="#fff1d6" stroke="#d99a2b" stroke-width="1.3"/>
+<text x="562" y="106.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">R 4</text>
+<rect x="590" y="84" width="56" height="36" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="618" y="106.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">L 5</text>
+<rect x="646" y="84" width="56" height="36" rx="0" fill="#fff1d6" stroke="#d99a2b" stroke-width="1.3"/>
+<text x="674" y="106.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">R 5</text>
+<rect x="702" y="84" width="56" height="36" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="730" y="106.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">L 6</text>
+<rect x="758" y="84" width="56" height="36" rx="0" fill="#fff1d6" stroke="#d99a2b" stroke-width="1.3"/>
+<text x="786" y="106.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">R 6</text>
+<rect x="814" y="84" width="56" height="36" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="842" y="106.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">L 7</text>
+<rect x="870" y="84" width="56" height="36" rx="0" fill="#fff1d6" stroke="#d99a2b" stroke-width="1.3"/>
+<text x="898" y="106.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">R 7</text>
+<text x="30" y="140" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">3 bytes each, high byte first</text>
+<rect x="30" y="170" width="86" height="40" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="73" y="194.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">0</text>
+<rect x="120" y="170" width="86" height="40" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="163" y="194.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">48</text>
+<rect x="210" y="170" width="86" height="40" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="253" y="194.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">96</text>
+<rect x="300" y="170" width="86" height="40" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="343" y="194.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">144</text>
+<rect x="390" y="170" width="86" height="40" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="433" y="194.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">192</text>
+<rect x="480" y="170" width="86" height="40" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="523" y="194.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">240</text>
+<rect x="570" y="170" width="86" height="40" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="613" y="194.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">288</text>
+<rect x="660" y="170" width="86" height="40" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="703" y="194.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">336</text>
+<rect x="750" y="170" width="86" height="40" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="793" y="194.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">384</text>
+<rect x="840" y="170" width="86" height="40" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="883" y="194.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">432</text>
+<text x="30" y="230" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">10 packets of 48 samples. The number is that of the first sample.</text>
+<rect x="30" y="248" width="896" height="34" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="478" y="269.9" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">one frame: frame_samples = 480, buffer_size = 480 × 2 × 3 = 2880 bytes</text>
+</svg>

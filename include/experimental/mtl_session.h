@@ -23,7 +23,7 @@
  *    mtl_session_free() must be the last call of its session. MTL never calls your code.
  * 7. All times are in ns of TAI since 1970. Read the clock with mtl_ptp_read_time(), and
  *    calculate with mtl_time.h. Start ptp4l or phc2sys before the program: if the clock
- *    jumps, calculate the frame number again. See doc/experimental/session_api.md.
+ *    jumps, calculate the frame number again. See doc/guide/time.md.
  */
 
 #ifndef _MTL_SESSION_H_

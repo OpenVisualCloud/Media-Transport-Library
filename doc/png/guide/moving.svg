@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 300" width="960" height="300">
+<rect width="960" height="300" fill="#ffffff"/>
+<text x="20" y="28" font-size="20" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">What changes from the old API: put becomes submit and release</text>
+<text x="20" y="50" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">Blue: calls of your program. Purple: new.</text>
+<text x="30" y="84" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">Old API (pipeline)</text>
+<text x="500" y="84" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">Session API</text>
+<rect x="30" y="98" width="300" height="40" rx="3" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="180" y="122.55" font-size="13" font-family="DejaVu Sans Mono, Consolas, Menlo, monospace" fill="#1f1f1f" text-anchor="middle">st20p_tx_get_frame</text>
+<line x1="180" y1="138" x2="180" y2="150.8" stroke="#2f5f95" stroke-width="1.6"/>
+<polygon points="180.0,158.0 183.7,149.8 176.3,149.8" fill="#2f5f95"/>
+<rect x="30" y="160" width="300" height="40" rx="3" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="180" y="184.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">fill the frame</text>
+<line x1="180" y1="200" x2="180" y2="212.8" stroke="#2f5f95" stroke-width="1.6"/>
+<polygon points="180.0,220.0 183.7,211.8 176.3,211.8" fill="#2f5f95"/>
+<rect x="30" y="222" width="300" height="40" rx="3" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="180" y="246.55" font-size="13" font-family="DejaVu Sans Mono, Consolas, Menlo, monospace" fill="#1f1f1f" text-anchor="middle">st20p_tx_put_frame</text>
+<rect x="500" y="98" width="430" height="40" rx="3" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="715" y="122.55" font-size="13" font-family="DejaVu Sans Mono, Consolas, Menlo, monospace" fill="#1f1f1f" text-anchor="middle">mtl_frame_acquire</text>
+<line x1="715" y1="138" x2="715" y2="150.8" stroke="#2f5f95" stroke-width="1.6"/>
+<polygon points="715.0,158.0 718.7,149.8 711.3,149.8" fill="#2f5f95"/>
+<rect x="500" y="160" width="430" height="40" rx="3" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="715" y="184.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">fill the frame</text>
+<line x1="715" y1="200" x2="715" y2="212.8" stroke="#2f5f95" stroke-width="1.6"/>
+<polygon points="715.0,220.0 718.7,211.8 711.3,211.8" fill="#2f5f95"/>
+<rect x="500" y="222" width="205" height="40" rx="3" fill="#e6dcf5" stroke="#7a4fb5" stroke-width="1.3"/>
+<text x="602.5" y="246.55" font-size="13" font-family="DejaVu Sans Mono, Consolas, Menlo, monospace" fill="#1f1f1f" text-anchor="middle">mtl_frame_submit</text>
+<rect x="725" y="222" width="205" height="40" rx="3" fill="#e6dcf5" stroke="#7a4fb5" stroke-width="1.3"/>
+<text x="827.5" y="246.55" font-size="13" font-family="DejaVu Sans Mono, Consolas, Menlo, monospace" fill="#1f1f1f" text-anchor="middle">mtl_frame_release</text>
+<line x1="705" y1="242" x2="716.8" y2="242" stroke="#2f5f95" stroke-width="1.6"/>
+<polygon points="724.0,242.0 715.8,238.3 715.8,245.7" fill="#2f5f95"/>
+<line x1="334" y1="242" x2="488.8" y2="242" stroke="#5f3a96" stroke-width="1.6"/>
+<polygon points="496.0,242.0 487.8,238.3 487.8,245.7" fill="#5f3a96"/>
+<text x="415" y="236" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#5f3a96" text-anchor="middle" font-weight="bold">two calls</text>
+<text x="500" y="284" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">One set of calls for video, compressed video, audio and ANC.</text>
+</svg>
