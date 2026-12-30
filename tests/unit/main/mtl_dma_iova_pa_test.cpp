@@ -7,9 +7,10 @@
  * Run: ./build_unit/tests/unit/UnitTest --gtest_filter='MtlDmaIovaModeTest.*'
  */
 
-#include <errno.h>
 #include <gtest/gtest.h>
 #include <mtl_api.h>
+
+#include <cerrno>
 
 #include "main/tsc_calibrate_harness.h"
 
