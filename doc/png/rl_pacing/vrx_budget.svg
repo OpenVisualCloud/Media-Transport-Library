@@ -1,55 +1,101 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 318" width="960" height="318">
-<rect width="960" height="318" fill="#ffffff"/>
-<text x="20.0" y="28.0" font-size="20" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">Where the send-ahead goes, and when check 1 reports</text>
-<text x="20.0" y="49.0" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">1080p59.94: a packet is sent 19.46 µs ahead of its drain slot. Three things use most of that; the rest is the VRX budget.</text>
-<text x="20.0" y="82.0" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">The send-ahead</text>
-<rect x="88.1" y="92.0" width="147.9" height="30" fill="#eeeeee" stroke="#999999" stroke-width="1.2"/>
-<text x="162.0" y="112.0" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">rounding 4.0 µs</text>
-<text x="162.0" y="138.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">of the frame start</text>
-<rect x="236.0" y="92.0" width="150.5" height="30" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
-<text x="311.3" y="112.0" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">VRX budget 4.1 µs</text>
-<text x="311.3" y="138.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">left for the sender</text>
-<rect x="386.5" y="92.0" width="202.9" height="30" fill="#eeeeee" stroke="#999999" stroke-width="1.2"/>
-<text x="488.0" y="112.0" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">wire path 5.5 µs</text>
-<text x="488.0" y="138.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">the NIC and the wire</text>
-<rect x="589.4" y="92.0" width="216.5" height="30" fill="#eeeeee" stroke="#999999" stroke-width="1.2"/>
-<text x="697.7" y="112.0" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">sawtooth 5.9 µs</text>
-<text x="697.7" y="138.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">the packets behind run later</text>
-<text x="20.0" y="186.0" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">Check 1</text>
-<rect x="236.0" y="196.0" width="150.5" height="30" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
-<text x="311.3" y="216.0" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">not reported</text>
-<rect x="386.5" y="196.0" width="419.4" height="30" fill="#ffffff" stroke="#1f1f1f" stroke-width="1.2"/>
-<text x="596.2" y="216.0" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">reported: a packet of the frame may miss its drain slot</text>
-<rect x="805.9" y="196.0" width="94.1" height="30" fill="#f6d3d8" stroke="#b8202f" stroke-width="1.2"/>
-<text x="853.0" y="216.0" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#b8202f" text-anchor="middle" font-weight="bold">misses it</text>
-<line x1="236.0" y1="84.0" x2="236.0" y2="246.0" stroke="#1f1f1f" stroke-width="1.5" stroke-dasharray="6 4"/>
-<text x="236.0" y="80.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">its target</text>
-<line x1="805.9" y1="84.0" x2="805.9" y2="246.0" stroke="#1f1f1f" stroke-width="2"/>
-<text x="805.9" y="80.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">its drain slot</text>
-<line x1="70.0" y1="250.0" x2="900.0" y2="250.0" stroke="#1f1f1f" stroke-width="1.2"/>
-<line x1="88.4" y1="250.0" x2="88.4" y2="255.0" stroke="#1f1f1f" stroke-width="1.2"/>
-<text x="88.4" y="269.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">−4</text>
-<line x1="162.2" y1="250.0" x2="162.2" y2="255.0" stroke="#1f1f1f" stroke-width="1.2"/>
-<text x="162.2" y="269.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">−2</text>
-<line x1="236.0" y1="250.0" x2="236.0" y2="255.0" stroke="#1f1f1f" stroke-width="1.2"/>
-<text x="236.0" y="269.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">0</text>
-<line x1="309.8" y1="250.0" x2="309.8" y2="255.0" stroke="#1f1f1f" stroke-width="1.2"/>
-<text x="309.8" y="269.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">+2</text>
-<line x1="383.6" y1="250.0" x2="383.6" y2="255.0" stroke="#1f1f1f" stroke-width="1.2"/>
-<text x="383.6" y="269.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">+4</text>
-<line x1="457.3" y1="250.0" x2="457.3" y2="255.0" stroke="#1f1f1f" stroke-width="1.2"/>
-<text x="457.3" y="269.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">+6</text>
-<line x1="531.1" y1="250.0" x2="531.1" y2="255.0" stroke="#1f1f1f" stroke-width="1.2"/>
-<text x="531.1" y="269.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">+8</text>
-<line x1="604.9" y1="250.0" x2="604.9" y2="255.0" stroke="#1f1f1f" stroke-width="1.2"/>
-<text x="604.9" y="269.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">+10</text>
-<line x1="678.7" y1="250.0" x2="678.7" y2="255.0" stroke="#1f1f1f" stroke-width="1.2"/>
-<text x="678.7" y="269.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">+12</text>
-<line x1="752.4" y1="250.0" x2="752.4" y2="255.0" stroke="#1f1f1f" stroke-width="1.2"/>
-<text x="752.4" y="269.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">+14</text>
-<line x1="826.2" y1="250.0" x2="826.2" y2="255.0" stroke="#1f1f1f" stroke-width="1.2"/>
-<text x="826.2" y="269.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">+16</text>
-<line x1="900.0" y1="250.0" x2="900.0" y2="255.0" stroke="#1f1f1f" stroke-width="1.2"/>
-<text x="900.0" y="269.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">+18</text>
-<text x="485.0" y="290.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">how late the packet left: µs from its target, at the latest rounding</text>
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1012" height="508" viewBox="0 0 1012 508" role="img" aria-labelledby="t d">
+<title id="t">Where the send-ahead goes, and when check 1 reports</title>
+<desc id="d">The send-ahead of 19.46 µs is used by the rounding, the wire path and the sawtooth; the 4.1 µs left are the VRX budget, and check 1 reports a packet that leaves later than that.</desc>
+<defs>
+<linearGradient id="msBg" x1="0" y1="0" x2="1" y2="1">
+  <stop offset="0" stop-color="#030814"/><stop offset="1" stop-color="#03102C"/></linearGradient>
+<pattern id="msDots" width="22" height="22" patternUnits="userSpaceOnUse">
+  <circle cx="2" cy="2" r="1.1" fill="#FFFFFF" fill-opacity="0.055"/></pattern>
+<linearGradient id="msEdge" x1="0" y1="0" x2="1" y2="0">
+  <stop offset="0" stop-color="#22D3FF"/><stop offset="1" stop-color="#3F8CFF"/></linearGradient>
+<linearGradient id="msHero" x1="0" y1="0" x2="0" y2="1">
+  <stop offset="0" stop-color="#0B3A78"/><stop offset="1" stop-color="#082656"/></linearGradient>
+<linearGradient id="msWarm" x1="0" y1="0" x2="1" y2="0">
+  <stop offset="0" stop-color="#FF8A3D"/><stop offset="1" stop-color="#FFB070"/></linearGradient>
+<filter id="msShadow" x="-10%" y="-15%" width="120%" height="140%">
+  <feDropShadow dx="0" dy="5" stdDeviation="8" flood-color="#000000" flood-opacity="0.5"/></filter>
+<filter id="msGlow" x="-30%" y="-30%" width="160%" height="160%">
+  <feGaussianBlur stdDeviation="3.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<filter id="msSoft"><feGaussianBlur stdDeviation="6"/></filter>
+<marker id="msArrowWarm" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#FF8A3D"/></marker>
+<marker id="msArrowIce" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#9FD8FF"/></marker>
+<marker id="msArrowCyan" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#22D3FF"/></marker>
+<marker id="msArrowGood" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#34E39A"/></marker>
+<marker id="msArrowRed" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#FF5A5F"/></marker>
+
+<pattern id="rlCpu" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+  <rect width="8" height="8" fill="#2B1709"/><line x1="0" y1="0" x2="0" y2="8" stroke="#FF8A3D" stroke-opacity="0.5" stroke-width="4"/></pattern>
+<pattern id="rlIdle" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)">
+  <rect width="8" height="8" fill="#0F1830"/><line x1="0" y1="0" x2="0" y2="8" stroke="#8E9BC4" stroke-opacity="0.42" stroke-width="3.2"/></pattern>
+<pattern id="rlIdleFine" width="6.5" height="6.5" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)">
+  <rect width="6.5" height="6.5" fill="#0F1830"/><line x1="0" y1="0" x2="0" y2="6.5" stroke="#8E9BC4" stroke-opacity="0.5" stroke-width="1.8"/></pattern>
+<marker id="rlArrowInk" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#C7D5F0"/></marker>
+</defs>
+<g font-family="'Intel Clear', 'Segoe UI', 'Helvetica Neue', Arial, 'Liberation Sans', sans-serif">
+<rect width="1012" height="508" rx="22" fill="url(#msBg)"/><rect width="1012" height="508" rx="22" fill="url(#msDots)"/><rect x="0.75" y="0.75" width="1010.5" height="506.5" rx="22" fill="none" stroke="#2E5297" stroke-opacity="0.55" stroke-width="1.5"/>
+<rect x="46" y="28" width="60" height="5" rx="2.5" fill="url(#msEdge)"/><text x="46.0" y="68.0" font-size="24" fill="#FFFFFF" text-anchor="start" font-weight="700" >Where the send-ahead goes, and when check 1 reports</text><text x="46.0" y="96.0" font-size="16" fill="#8E9BC4" text-anchor="start" >1080p59.94: a packet is sent 19.46 µs ahead of its drain slot. Three things use most of that; the rest is the VRX budget.</text>
+<g id="rl-data">
+<rect x="114.1" y="159.6" width="147.9" height="48" rx="3" fill="#17213D" stroke="#8E9BC4" stroke-width="1.5"/>
+<rect x="262" y="159.6" width="150.5" height="48" rx="3" fill="#34E39A" fill-opacity="0.2" stroke="#34E39A" stroke-width="1.5"/>
+<rect x="412.5" y="159.6" width="202.9" height="48" rx="3" fill="#17213D" stroke="#8E9BC4" stroke-width="1.5"/>
+<rect x="615.4" y="159.6" width="216.5" height="48" rx="3" fill="#17213D" stroke="#8E9BC4" stroke-width="1.5"/>
+<rect x="262" y="326" width="150.5" height="48" rx="3" fill="#34E39A" fill-opacity="0.2" stroke="#34E39A" stroke-width="1.5"/>
+<rect x="412.5" y="326" width="419.4" height="48" rx="3" fill="#0A1A33" fill-opacity="0.9" stroke="#C7D5F0" stroke-width="1.5"/>
+<rect x="831.9" y="326" width="94.1" height="48" rx="3" fill="#FF5A5F" fill-opacity="0.2" stroke="#FF5A5F" stroke-width="1.5"/>
+<line x1="262" y1="146.8" x2="262" y2="406" stroke="#C7D5F0" stroke-width="1.88" stroke-dasharray="7.5 5" stroke-linecap="butt"/>
+<line x1="831.9" y1="146.8" x2="831.9" y2="406" stroke="#C7D5F0" stroke-width="2.5" stroke-linecap="butt"/>
+<line x1="96" y1="412.4" x2="926" y2="412.4" stroke="#C7D5F0" stroke-width="1.5" stroke-linecap="butt"/>
+<line x1="114.4" y1="412.4" x2="114.4" y2="420.4" stroke="#C7D5F0" stroke-width="1.5" stroke-linecap="butt"/>
+<line x1="188.2" y1="412.4" x2="188.2" y2="420.4" stroke="#C7D5F0" stroke-width="1.5" stroke-linecap="butt"/>
+<line x1="262" y1="412.4" x2="262" y2="420.4" stroke="#C7D5F0" stroke-width="1.5" stroke-linecap="butt"/>
+<line x1="335.8" y1="412.4" x2="335.8" y2="420.4" stroke="#C7D5F0" stroke-width="1.5" stroke-linecap="butt"/>
+<line x1="409.6" y1="412.4" x2="409.6" y2="420.4" stroke="#C7D5F0" stroke-width="1.5" stroke-linecap="butt"/>
+<line x1="483.3" y1="412.4" x2="483.3" y2="420.4" stroke="#C7D5F0" stroke-width="1.5" stroke-linecap="butt"/>
+<line x1="557.1" y1="412.4" x2="557.1" y2="420.4" stroke="#C7D5F0" stroke-width="1.5" stroke-linecap="butt"/>
+<line x1="630.9" y1="412.4" x2="630.9" y2="420.4" stroke="#C7D5F0" stroke-width="1.5" stroke-linecap="butt"/>
+<line x1="704.7" y1="412.4" x2="704.7" y2="420.4" stroke="#C7D5F0" stroke-width="1.5" stroke-linecap="butt"/>
+<line x1="778.4" y1="412.4" x2="778.4" y2="420.4" stroke="#C7D5F0" stroke-width="1.5" stroke-linecap="butt"/>
+<line x1="852.2" y1="412.4" x2="852.2" y2="420.4" stroke="#C7D5F0" stroke-width="1.5" stroke-linecap="butt"/>
+<line x1="926" y1="412.4" x2="926" y2="420.4" stroke="#C7D5F0" stroke-width="1.5" stroke-linecap="butt"/>
+</g>
+<g id="rl-labels">
+<text x="46.0" y="143.6" font-size="18" fill="#FFFFFF" text-anchor="start" font-weight="700" >The send-ahead</text>
+<text x="188.0" y="191.6" font-size="17" fill="#C7D5F0" text-anchor="middle" >rounding 4.0 µs</text>
+<text x="188.0" y="233.2" font-size="16" fill="#8E9BC4" text-anchor="middle" >of the frame start</text>
+<text x="337.3" y="180.2" font-size="17" fill="#FFFFFF" text-anchor="middle" font-weight="700" >VRX budget</text>
+<text x="337.3" y="199.2" font-size="17" fill="#FFFFFF" text-anchor="middle" font-weight="700" >4.1 µs</text>
+<text x="337.3" y="233.2" font-size="16" fill="#8E9BC4" text-anchor="middle" >left for the sender</text>
+<text x="514.0" y="191.6" font-size="17" fill="#C7D5F0" text-anchor="middle" >wire path 5.5 µs</text>
+<text x="514.0" y="233.2" font-size="16" fill="#8E9BC4" text-anchor="middle" >the NIC and the wire</text>
+<text x="723.7" y="191.6" font-size="17" fill="#C7D5F0" text-anchor="middle" >sawtooth 5.9 µs</text>
+<text x="723.7" y="233.2" font-size="16" fill="#8E9BC4" text-anchor="middle" >the packets behind run later</text>
+<text x="46.0" y="310.0" font-size="18" fill="#FFFFFF" text-anchor="start" font-weight="700" >Check 1</text>
+<text x="337.3" y="358.0" font-size="17" fill="#FFFFFF" text-anchor="middle" font-weight="700" >not reported</text>
+<text x="622.2" y="346.6" font-size="17" fill="#FFFFFF" text-anchor="middle" font-weight="700" >reported: a packet of the frame</text>
+<text x="622.2" y="365.6" font-size="17" fill="#FFFFFF" text-anchor="middle" font-weight="700" >may miss its drain slot</text>
+<text x="879.0" y="358.0" font-size="17" fill="#FF5A5F" text-anchor="middle" font-weight="700" >misses it</text>
+<text x="262.0" y="140.4" font-size="16" fill="#FFFFFF" text-anchor="middle" font-weight="700" >its target</text>
+<text x="831.9" y="140.4" font-size="16" fill="#FFFFFF" text-anchor="middle" font-weight="700" >its drain slot</text>
+<text x="114.4" y="442.8" font-size="16" fill="#C7D5F0" text-anchor="middle" >−4</text>
+<text x="188.2" y="442.8" font-size="16" fill="#C7D5F0" text-anchor="middle" >−2</text>
+<text x="262.0" y="442.8" font-size="16" fill="#C7D5F0" text-anchor="middle" >0</text>
+<text x="335.8" y="442.8" font-size="16" fill="#C7D5F0" text-anchor="middle" >+2</text>
+<text x="409.6" y="442.8" font-size="16" fill="#C7D5F0" text-anchor="middle" >+4</text>
+<text x="483.3" y="442.8" font-size="16" fill="#C7D5F0" text-anchor="middle" >+6</text>
+<text x="557.1" y="442.8" font-size="16" fill="#C7D5F0" text-anchor="middle" >+8</text>
+<text x="630.9" y="442.8" font-size="16" fill="#C7D5F0" text-anchor="middle" >+10</text>
+<text x="704.7" y="442.8" font-size="16" fill="#C7D5F0" text-anchor="middle" >+12</text>
+<text x="778.4" y="442.8" font-size="16" fill="#C7D5F0" text-anchor="middle" >+14</text>
+<text x="852.2" y="442.8" font-size="16" fill="#C7D5F0" text-anchor="middle" >+16</text>
+<text x="926.0" y="442.8" font-size="16" fill="#C7D5F0" text-anchor="middle" >+18</text>
+<text x="511.0" y="476.4" font-size="16" fill="#8E9BC4" text-anchor="middle" >how late the packet left: µs from its target, at the latest rounding</text>
+</g>
+</g>
 </svg>

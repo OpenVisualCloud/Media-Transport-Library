@@ -1,47 +1,90 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 336" width="960" height="336">
-<defs><pattern id="or" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="7" height="7" fill="#fff1d6"/><line x1="0" y1="0" x2="0" y2="7" stroke="#f5c26b" stroke-width="4"/></pattern><pattern id="gr" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)"><rect width="7" height="7" fill="#f2f2f2"/><line x1="0" y1="0" x2="0" y2="7" stroke="#aaaaaa" stroke-width="3"/></pattern></defs>
-<rect width="960" height="336" fill="#ffffff"/>
-<text x="20.0" y="28.0" font-size="20" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">One stalled call, two ends for its pads</text>
-<text x="20.0" y="49.0" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">1080p59.94: the anchor's 5 pads, in a call that returns 9 µs after its clock read. Both ends are computed, not measured.</text>
-<text x="20.0" y="80.0" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">The call</text>
-<text x="170.0" y="83.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="end">CPU</text>
-<rect x="180.0" y="68.0" width="153.5" height="22" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.2"/>
-<rect x="185.1" y="68.0" width="143.3" height="22" fill="url(#or)" stroke="#d99a2b" stroke-width="1"/>
-<text x="341.5" y="84.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">MTL knows the clock read (0) and the return (9 µs), not the doorbell</text>
-<text x="20.0" y="126.0" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">Earliest end: the doorbell rang at the clock read</text>
-<text x="170.0" y="153.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="end">NIC</text>
-<rect x="180.0" y="136.0" width="218.7" height="24" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
-<text x="186.0" y="153.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">5 pads</text>
-<line x1="398.7" y1="130.0" x2="398.7" y2="166.0" stroke="#1f1f1f" stroke-width="2"/>
-<text x="406.7" y="153.0" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">drain end, 12.8 µs</text>
-<text x="406.7" y="178.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">MTL sizes the next pads from this end, so packet 0 is never early.</text>
-<text x="20.0" y="218.0" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">Latest end: the doorbell rang at the return</text>
-<text x="170.0" y="245.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="end">NIC</text>
-<rect x="180.0" y="228.0" width="153.5" height="24" fill="url(#gr)" stroke="#999999" stroke-width="1"/>
-<text x="256.8" y="245.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">idle</text>
-<rect x="333.5" y="228.0" width="231.6" height="24" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.2"/>
-<text x="339.5" y="245.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">5 pads</text>
-<rect x="565.1" y="228.0" width="119.9" height="24" fill="url(#gr)" stroke="#999999" stroke-width="1"/>
-<text x="625.1" y="245.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">bucket refills</text>
-<line x1="565.1" y1="222.0" x2="565.1" y2="258.0" stroke="#1f1f1f" stroke-width="2"/>
-<text x="565.1" y="272.0" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">trs_rl_pads_end, 22.6 µs</text>
-<line x1="685.0" y1="222.0" x2="685.0" y2="258.0" stroke="#1f1f1f" stroke-width="2"/>
-<text x="693.0" y="241.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">29.6 µs: certainly idle,</text>
-<text x="693.0" y="256.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">the pre-arm may start over</text>
-<line x1="180.0" y1="290.0" x2="760.0" y2="290.0" stroke="#1f1f1f" stroke-width="1.2"/>
-<line x1="180.0" y1="290.0" x2="180.0" y2="295.0" stroke="#1f1f1f" stroke-width="1.2"/>
-<text x="180.0" y="309.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">0</text>
-<line x1="265.3" y1="290.0" x2="265.3" y2="295.0" stroke="#1f1f1f" stroke-width="1.2"/>
-<text x="265.3" y="309.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">5</text>
-<line x1="350.6" y1="290.0" x2="350.6" y2="295.0" stroke="#1f1f1f" stroke-width="1.2"/>
-<text x="350.6" y="309.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">10</text>
-<line x1="435.9" y1="290.0" x2="435.9" y2="295.0" stroke="#1f1f1f" stroke-width="1.2"/>
-<text x="435.9" y="309.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">15</text>
-<line x1="521.2" y1="290.0" x2="521.2" y2="295.0" stroke="#1f1f1f" stroke-width="1.2"/>
-<text x="521.2" y="309.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">20</text>
-<line x1="606.5" y1="290.0" x2="606.5" y2="295.0" stroke="#1f1f1f" stroke-width="1.2"/>
-<text x="606.5" y="309.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">25</text>
-<line x1="691.8" y1="290.0" x2="691.8" y2="295.0" stroke="#1f1f1f" stroke-width="1.2"/>
-<text x="691.8" y="309.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">30</text>
-<text x="470.0" y="328.0" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">µs from the call's clock read</text>
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1012" height="504" viewBox="0 0 1012 504" role="img" aria-labelledby="t d">
+<title id="t">One stalled call, two ends for its pads</title>
+<desc id="d">One stalled call gives two ends for its pads: MTL sizes pads from the earliest, and starts over only a full bucket after the latest.</desc>
+<defs>
+<linearGradient id="msBg" x1="0" y1="0" x2="1" y2="1">
+  <stop offset="0" stop-color="#030814"/><stop offset="1" stop-color="#03102C"/></linearGradient>
+<pattern id="msDots" width="22" height="22" patternUnits="userSpaceOnUse">
+  <circle cx="2" cy="2" r="1.1" fill="#FFFFFF" fill-opacity="0.055"/></pattern>
+<linearGradient id="msEdge" x1="0" y1="0" x2="1" y2="0">
+  <stop offset="0" stop-color="#22D3FF"/><stop offset="1" stop-color="#3F8CFF"/></linearGradient>
+<linearGradient id="msHero" x1="0" y1="0" x2="0" y2="1">
+  <stop offset="0" stop-color="#0B3A78"/><stop offset="1" stop-color="#082656"/></linearGradient>
+<linearGradient id="msWarm" x1="0" y1="0" x2="1" y2="0">
+  <stop offset="0" stop-color="#FF8A3D"/><stop offset="1" stop-color="#FFB070"/></linearGradient>
+<filter id="msShadow" x="-10%" y="-15%" width="120%" height="140%">
+  <feDropShadow dx="0" dy="5" stdDeviation="8" flood-color="#000000" flood-opacity="0.5"/></filter>
+<filter id="msGlow" x="-30%" y="-30%" width="160%" height="160%">
+  <feGaussianBlur stdDeviation="3.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<filter id="msSoft"><feGaussianBlur stdDeviation="6"/></filter>
+<marker id="msArrowWarm" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#FF8A3D"/></marker>
+<marker id="msArrowIce" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#9FD8FF"/></marker>
+<marker id="msArrowCyan" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#22D3FF"/></marker>
+<marker id="msArrowGood" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#34E39A"/></marker>
+<marker id="msArrowRed" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#FF5A5F"/></marker>
+
+<pattern id="rlCpu" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+  <rect width="8" height="8" fill="#2B1709"/><line x1="0" y1="0" x2="0" y2="8" stroke="#FF8A3D" stroke-opacity="0.5" stroke-width="4"/></pattern>
+<pattern id="rlIdle" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)">
+  <rect width="8" height="8" fill="#0F1830"/><line x1="0" y1="0" x2="0" y2="8" stroke="#8E9BC4" stroke-opacity="0.42" stroke-width="3.2"/></pattern>
+<pattern id="rlIdleFine" width="6.5" height="6.5" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)">
+  <rect width="6.5" height="6.5" fill="#0F1830"/><line x1="0" y1="0" x2="0" y2="6.5" stroke="#8E9BC4" stroke-opacity="0.5" stroke-width="1.8"/></pattern>
+<marker id="rlArrowInk" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#C7D5F0"/></marker>
+</defs>
+<g font-family="'Intel Clear', 'Segoe UI', 'Helvetica Neue', Arial, 'Liberation Sans', sans-serif">
+<rect width="1012" height="504" rx="22" fill="url(#msBg)"/><rect width="1012" height="504" rx="22" fill="url(#msDots)"/><rect x="0.75" y="0.75" width="1010.5" height="502.5" rx="22" fill="none" stroke="#2E5297" stroke-opacity="0.55" stroke-width="1.5"/>
+<rect x="46" y="28" width="60" height="5" rx="2.5" fill="url(#msEdge)"/><text x="46.0" y="68.0" font-size="24" fill="#FFFFFF" text-anchor="start" font-weight="700" >One stalled call, two ends for its pads</text><text x="46.0" y="96.0" font-size="16" fill="#8E9BC4" text-anchor="start" >1080p59.94: the anchor's 5 pads, in a call that returns 9 µs after its clock read. Both ends are computed, not measured.</text>
+<g id="rl-data">
+<rect x="206" y="126" width="153.5" height="29.33" rx="3" fill="#3F8CFF" fill-opacity="0.3" stroke="#3F8CFF" stroke-width="1.5"/>
+<rect x="211.1" y="126" width="143.3" height="29.33" rx="3" fill="url(#rlCpu)" stroke="#FF8A3D" stroke-width="1.25"/>
+<rect x="206" y="216.67" width="218.7" height="32" rx="3" fill="#34E39A" fill-opacity="0.2" stroke="#34E39A" stroke-width="1.5"/>
+<line x1="424.7" y1="208.67" x2="424.7" y2="256.67" stroke="#C7D5F0" stroke-width="2.5" stroke-linecap="butt"/>
+<rect x="206" y="339.33" width="153.5" height="32" rx="3" fill="url(#rlIdle)" stroke="#8E9BC4" stroke-width="1.25"/>
+<rect x="359.5" y="339.33" width="231.6" height="32" rx="3" fill="#34E39A" fill-opacity="0.2" stroke="#34E39A" stroke-width="1.5"/>
+<rect x="591.1" y="339.33" width="119.9" height="32" rx="3" fill="url(#rlIdle)" stroke="#8E9BC4" stroke-width="1.25"/>
+<line x1="591.1" y1="331.33" x2="591.1" y2="379.33" stroke="#C7D5F0" stroke-width="2.5" stroke-linecap="butt"/>
+<line x1="711" y1="331.33" x2="711" y2="379.33" stroke="#C7D5F0" stroke-width="2.5" stroke-linecap="butt"/>
+<line x1="206" y1="422" x2="786" y2="422" stroke="#C7D5F0" stroke-width="1.5" stroke-linecap="butt"/>
+<line x1="206" y1="422" x2="206" y2="428.67" stroke="#C7D5F0" stroke-width="1.5" stroke-linecap="butt"/>
+<line x1="291.3" y1="422" x2="291.3" y2="428.67" stroke="#C7D5F0" stroke-width="1.5" stroke-linecap="butt"/>
+<line x1="376.6" y1="422" x2="376.6" y2="428.67" stroke="#C7D5F0" stroke-width="1.5" stroke-linecap="butt"/>
+<line x1="461.9" y1="422" x2="461.9" y2="428.67" stroke="#C7D5F0" stroke-width="1.5" stroke-linecap="butt"/>
+<line x1="547.2" y1="422" x2="547.2" y2="428.67" stroke="#C7D5F0" stroke-width="1.5" stroke-linecap="butt"/>
+<line x1="632.5" y1="422" x2="632.5" y2="428.67" stroke="#C7D5F0" stroke-width="1.5" stroke-linecap="butt"/>
+<line x1="717.8" y1="422" x2="717.8" y2="428.67" stroke="#C7D5F0" stroke-width="1.5" stroke-linecap="butt"/>
+</g>
+<g id="rl-labels">
+<text x="46.0" y="142.0" font-size="18" fill="#FFFFFF" text-anchor="start" font-weight="700" >The call</text>
+<text x="196.0" y="146.0" font-size="16" fill="#8E9BC4" text-anchor="end" >CPU</text>
+<text x="367.5" y="147.3" font-size="16" fill="#C7D5F0" text-anchor="start" >MTL knows the clock read (0) and the return (9 µs), not the doorbell</text>
+<text x="46.0" y="203.3" font-size="18" fill="#FFFFFF" text-anchor="start" font-weight="700" >Earliest end: the doorbell rang at the clock read</text>
+<text x="196.0" y="239.3" font-size="16" fill="#8E9BC4" text-anchor="end" >NIC</text>
+<text x="212.0" y="239.3" font-size="16" fill="#C7D5F0" text-anchor="start" >5 pads</text>
+<text x="432.7" y="239.3" font-size="17" fill="#FFFFFF" text-anchor="start" font-weight="700" >drain end, 12.8 µs</text>
+<text x="432.7" y="272.7" font-size="16" fill="#8E9BC4" text-anchor="start" >MTL sizes the next pads from this end, so packet 0 is never early.</text>
+<text x="46.0" y="326.0" font-size="18" fill="#FFFFFF" text-anchor="start" font-weight="700" >Latest end: the doorbell rang at the return</text>
+<text x="196.0" y="362.0" font-size="16" fill="#8E9BC4" text-anchor="end" >NIC</text>
+<text x="282.8" y="362.0" font-size="16" fill="#C7D5F0" text-anchor="middle" stroke="#060E24" stroke-width="5.5" stroke-linejoin="round" paint-order="stroke">idle</text>
+<text x="365.5" y="362.0" font-size="16" fill="#C7D5F0" text-anchor="start" >5 pads</text>
+<text x="651.1" y="362.0" font-size="16" fill="#C7D5F0" text-anchor="middle" stroke="#060E24" stroke-width="5.5" stroke-linejoin="round" paint-order="stroke">bucket refills</text>
+<text x="591.1" y="398.0" font-size="17" fill="#FFFFFF" text-anchor="middle" font-weight="700" ><tspan font-family="'JetBrains Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace">trs_rl_pads_end</tspan>, 22.6 µs</text>
+<text x="719.0" y="356.7" font-size="16" fill="#C7D5F0" text-anchor="start" >29.6 µs: certainly idle,</text>
+<text x="719.0" y="376.7" font-size="16" fill="#C7D5F0" text-anchor="start" >the pre-arm may start over</text>
+<text x="206.0" y="447.3" font-size="16" fill="#C7D5F0" text-anchor="middle" >0</text>
+<text x="291.3" y="447.3" font-size="16" fill="#C7D5F0" text-anchor="middle" >5</text>
+<text x="376.6" y="447.3" font-size="16" fill="#C7D5F0" text-anchor="middle" >10</text>
+<text x="461.9" y="447.3" font-size="16" fill="#C7D5F0" text-anchor="middle" >15</text>
+<text x="547.2" y="447.3" font-size="16" fill="#C7D5F0" text-anchor="middle" >20</text>
+<text x="632.5" y="447.3" font-size="16" fill="#C7D5F0" text-anchor="middle" >25</text>
+<text x="717.8" y="447.3" font-size="16" fill="#C7D5F0" text-anchor="middle" >30</text>
+<text x="496.0" y="472.7" font-size="16" fill="#8E9BC4" text-anchor="middle" >µs from the call's clock read</text>
+</g>
+</g>
 </svg>

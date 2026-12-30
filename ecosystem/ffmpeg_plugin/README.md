@@ -214,7 +214,7 @@ The MTL ST22 plugin constructs the codec stream and transmits it as ST 2110-22 R
 
 > **Note:** The default `payload_type` value for Media Transport Library compressed video is 112. Below, it is changed to 98 - a commonly used number for compressed video transmissions.
 
-![Tasklet](ffmpeg_st22_flow.png)
+![FFmpeg ST 2110-22 flow](ffmpeg_st22_flow.svg)
 
 ### 3.1. St22 output
 

@@ -1,119 +1,75 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="858" viewBox="0 0 1400 858" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="914" viewBox="0 0 1400 914" role="img" aria-labelledby="t d">
 <title id="t">TX packet pacing</title>
-<desc id="d">A frame goes into the packet builder, which builds packets with a timestamp. The packets go to one of three pacing ways: TSC pacing, RL pacing, or TSN pacing. The paced packets then go to the NIC.</desc>
-<g font-family="'Intel Clear', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
-<rect width="1400" height="858" fill="#ffffff"/>
-<text x="30.0" y="60.0" font-size="34" font-weight="700" fill="#1F271B" text-anchor="start">TX packet pacing</text>
-<rect x="30" y="90" width="660" height="226" rx="8" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
-<path d="M30 140 V98 Q30 90 38 90 H682 Q690 90 690 98 V140 Z" fill="#145C9E" stroke="#1F271B" stroke-width="3"/>
-<text x="48.0" y="124.0" font-size="24" font-weight="700" fill="#ffffff" text-anchor="start">RL pacing: queue rate limit of the NIC</text>
-<circle cx="52" cy="169.4" r="5" fill="#1F271B"/>
-<text x="68.0" y="176.0" font-size="20" fill="#1F271B" text-anchor="start">Many modern NICs support it.</text>
-<circle cx="52" cy="201.4" r="5" fill="#1F271B"/>
-<text x="68.0" y="208.0" font-size="20" fill="#1F271B" text-anchor="start">A padding-based runtime profile improves</text>
-<text x="68.0" y="234.0" font-size="20" fill="#1F271B" text-anchor="start">the precision and granularity for VRX.</text>
-<circle cx="52" cy="259.4" r="5" fill="#1F271B"/>
-<text x="68.0" y="266.0" font-size="20" fill="#1F271B" text-anchor="start">A warmup before the first packet meets</text>
-<text x="68.0" y="292.0" font-size="20" fill="#1F271B" text-anchor="start">the critical TR_OFFSET.</text>
-<rect x="30" y="338" width="660" height="168" rx="8" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
-<path d="M30 388 V346 Q30 338 38 338 H682 Q690 338 690 346 V388 Z" fill="#0B4F6C" stroke="#1F271B" stroke-width="3"/>
-<text x="48.0" y="372.0" font-size="24" font-weight="700" fill="#ffffff" text-anchor="start">TSN pacing: NIC TX timestamp</text>
-<circle cx="52" cy="417.4" r="5" fill="#1F271B"/>
-<text x="68.0" y="424.0" font-size="20" fill="#1F271B" text-anchor="start">Full hardware solution.</text>
-<circle cx="52" cy="449.4" r="5" fill="#1F271B"/>
-<text x="68.0" y="456.0" font-size="20" fill="#1F271B" text-anchor="start">Needs an Intel E830 NIC, a PF port,</text>
-<text x="68.0" y="482.0" font-size="20" fill="#1F271B" text-anchor="start">and the built-in PTP. E810: no support.</text>
-<rect x="30" y="528" width="660" height="232" rx="8" fill="#ffffff" stroke="#1F271B" stroke-width="3"/>
-<path d="M30 578 V536 Q30 528 38 528 H682 Q690 528 690 536 V578 Z" fill="#CBB9A8" stroke="#1F271B" stroke-width="3"/>
-<text x="48.0" y="562.0" font-size="24" font-weight="700" fill="#1F271B" text-anchor="start">TSC pacing (fallback): CPU rdtsc</text>
-<circle cx="52" cy="607.4" r="5" fill="#1F271B"/>
-<text x="68.0" y="614.0" font-size="20" fill="#1F271B" text-anchor="start">Does not depend on a NIC feature.</text>
-<circle cx="52" cy="639.4" r="5" fill="#1F271B"/>
-<text x="68.0" y="646.0" font-size="20" fill="#1F271B" text-anchor="start">The TSC frequency is about 3 GHz.</text>
-<circle cx="52" cy="671.4" r="5" fill="#1F271B"/>
-<text x="68.0" y="678.0" font-size="20" fill="#1F271B" text-anchor="start">Modern x86 CPUs have constant_tsc.</text>
-<circle cx="52" cy="703.4" r="5" fill="#1F271B"/>
-<text x="68.0" y="710.0" font-size="20" fill="#1F271B" text-anchor="start">VRX and TR_OFFSET fail if the</text>
-<text x="68.0" y="736.0" font-size="20" fill="#1F271B" text-anchor="start">tasklet is scheduled out.</text>
-<line x1="720" y1="30" x2="720" y2="828" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="760" y1="30" x2="760" y2="828" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="800" y1="30" x2="800" y2="828" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="840" y1="30" x2="840" y2="828" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="880" y1="30" x2="880" y2="828" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="920" y1="30" x2="920" y2="828" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="960" y1="30" x2="960" y2="828" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="1000" y1="30" x2="1000" y2="828" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="1040" y1="30" x2="1040" y2="828" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="1080" y1="30" x2="1080" y2="828" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="1120" y1="30" x2="1120" y2="828" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="1160" y1="30" x2="1160" y2="828" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="1200" y1="30" x2="1200" y2="828" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="1240" y1="30" x2="1240" y2="828" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="1280" y1="30" x2="1280" y2="828" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="1320" y1="30" x2="1320" y2="828" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="1360" y1="30" x2="1360" y2="828" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="720" y1="30" x2="1370" y2="30" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="720" y1="70" x2="1370" y2="70" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="720" y1="110" x2="1370" y2="110" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="720" y1="150" x2="1370" y2="150" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="720" y1="190" x2="1370" y2="190" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="720" y1="230" x2="1370" y2="230" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="720" y1="270" x2="1370" y2="270" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="720" y1="310" x2="1370" y2="310" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="720" y1="350" x2="1370" y2="350" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="720" y1="390" x2="1370" y2="390" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="720" y1="430" x2="1370" y2="430" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="720" y1="470" x2="1370" y2="470" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="720" y1="510" x2="1370" y2="510" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="720" y1="550" x2="1370" y2="550" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="720" y1="590" x2="1370" y2="590" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="720" y1="630" x2="1370" y2="630" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="720" y1="670" x2="1370" y2="670" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="720" y1="710" x2="1370" y2="710" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="720" y1="750" x2="1370" y2="750" stroke="#DCC7BE" stroke-width="1.5"/>
-<line x1="720" y1="790" x2="1370" y2="790" stroke="#DCC7BE" stroke-width="1.5"/>
-<path d="M985.0 70.0 L1105.0 70.0 L1105.0 162.0 L1121.0 162.0 L1045.0 190.0 L969.0 162.0 L985.0 162.0 Z" fill="#ffffff" stroke="#1F271B" stroke-width="3" stroke-linejoin="round"/>
-<text x="1045.0" y="126.0" font-size="24" font-weight="700" fill="#1F271B" text-anchor="middle">Frame</text>
-<rect x="895.0" y="190" width="300" height="110" rx="16" fill="#1F271B" stroke="#1F271B" stroke-width="3"/>
-<text x="1045.0" y="236.6" font-size="24" font-weight="700" fill="#ffffff" text-anchor="middle">Build packets</text>
-<text x="1045.0" y="267.8" font-size="22" font-weight="700" fill="#ffffff" text-anchor="middle">with timestamp</text>
-<path d="M967.0 300.0 L967.0 390.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
-<path d="M967.0 406.0 L957.1 388.0 L976.9 388.0 Z" fill="#1F271B"/>
-<path d="M993.0 300.0 L993.0 390.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
-<path d="M993.0 406.0 L983.1 388.0 L1002.9 388.0 Z" fill="#1F271B"/>
-<path d="M1019.0 300.0 L1019.0 390.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
-<path d="M1019.0 406.0 L1009.1 388.0 L1028.9 388.0 Z" fill="#1F271B"/>
-<path d="M1045.0 300.0 L1045.0 390.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
-<path d="M1045.0 406.0 L1035.1 388.0 L1054.9 388.0 Z" fill="#1F271B"/>
-<path d="M1071.0 300.0 L1071.0 390.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
-<path d="M1071.0 406.0 L1061.1 388.0 L1080.9 388.0 Z" fill="#1F271B"/>
-<path d="M1097.0 300.0 L1097.0 390.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
-<path d="M1097.0 406.0 L1087.1 388.0 L1106.9 388.0 Z" fill="#1F271B"/>
-<path d="M1123.0 300.0 L1123.0 390.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
-<path d="M1123.0 406.0 L1113.1 388.0 L1132.9 388.0 Z" fill="#1F271B"/>
-<line x1="715.0" y1="420" x2="1375.0" y2="420" stroke="#1F271B" stroke-width="6" stroke-linecap="round" stroke-dasharray="0.1 18"/>
-<rect x="725.0" y="454" width="200" height="110" rx="16" fill="#CBB9A8" stroke="#1F271B" stroke-width="3"/>
-<text x="825.0" y="514.4" font-size="22" font-weight="700" fill="#1F271B" text-anchor="middle">TSC pacing</text>
-<rect x="945.0" y="454" width="200" height="110" rx="16" fill="#145C9E" stroke="#1F271B" stroke-width="3"/>
-<text x="1045.0" y="514.4" font-size="22" font-weight="700" fill="#ffffff" text-anchor="middle">RL pacing</text>
-<rect x="1165.0" y="454" width="200" height="110" rx="16" fill="#0B4F6C" stroke="#1F271B" stroke-width="3"/>
-<text x="1265.0" y="514.4" font-size="22" font-weight="700" fill="#ffffff" text-anchor="middle">TSN pacing</text>
-<line x1="715.0" y1="598" x2="1375.0" y2="598" stroke="#1F271B" stroke-width="6" stroke-linecap="round" stroke-dasharray="0.1 18"/>
-<path d="M985.0 564.0 L985.0 702.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
-<path d="M985.0 718.0 L975.1 700.0 L994.9 700.0 Z" fill="#1F271B"/>
-<path d="M1009.0 564.0 L1009.0 702.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
-<path d="M1009.0 718.0 L999.1 700.0 L1018.9 700.0 Z" fill="#1F271B"/>
-<path d="M1033.0 564.0 L1033.0 702.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
-<path d="M1033.0 718.0 L1023.1 700.0 L1042.9 700.0 Z" fill="#1F271B"/>
-<path d="M1057.0 564.0 L1057.0 702.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
-<path d="M1057.0 718.0 L1047.1 700.0 L1066.9 700.0 Z" fill="#1F271B"/>
-<path d="M1081.0 564.0 L1081.0 702.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
-<path d="M1081.0 718.0 L1071.1 700.0 L1090.9 700.0 Z" fill="#1F271B"/>
-<path d="M1105.0 564.0 L1105.0 702.0" fill="none" stroke="#1F271B" stroke-width="4" stroke-linejoin="round"/>
-<path d="M1105.0 718.0 L1095.1 700.0 L1114.9 700.0 Z" fill="#1F271B"/>
-<text x="1130.0" y="663.0" font-size="24" font-weight="700" fill="#1F271B" text-anchor="start">Paced</text>
-<rect x="905" y="718" width="280" height="100" rx="16" fill="#1F271B" stroke="#1F271B" stroke-width="3"/>
-<text x="1045.0" y="774.4" font-size="26" font-weight="700" fill="#ffffff" text-anchor="middle">NIC</text>
+<desc id="d">A frame goes into the packet builder, which builds packets with a timestamp. The packets go to one of three pacing ways: TSC pacing, RL pacing, or TSN pacing. The paced packets then go to the NIC. RL pacing uses the queue rate limit of the NIC; TSN pacing uses the NIC TX timestamp and needs an Intel E830 NIC, a PF port and the built-in PTP; TSC pacing is the CPU rdtsc fallback.</desc>
+<defs>
+<linearGradient id="msBg" x1="0" y1="0" x2="1" y2="1">
+  <stop offset="0" stop-color="#030814"/><stop offset="1" stop-color="#03102C"/></linearGradient>
+<pattern id="msDots" width="22" height="22" patternUnits="userSpaceOnUse">
+  <circle cx="2" cy="2" r="1.1" fill="#FFFFFF" fill-opacity="0.055"/></pattern>
+<linearGradient id="msEdge" x1="0" y1="0" x2="1" y2="0">
+  <stop offset="0" stop-color="#22D3FF"/><stop offset="1" stop-color="#3F8CFF"/></linearGradient>
+<linearGradient id="msHero" x1="0" y1="0" x2="0" y2="1">
+  <stop offset="0" stop-color="#0B3A78"/><stop offset="1" stop-color="#082656"/></linearGradient>
+<linearGradient id="msWarm" x1="0" y1="0" x2="1" y2="0">
+  <stop offset="0" stop-color="#FF8A3D"/><stop offset="1" stop-color="#FFB070"/></linearGradient>
+<filter id="msShadow" x="-10%" y="-15%" width="120%" height="140%">
+  <feDropShadow dx="0" dy="5" stdDeviation="8" flood-color="#000000" flood-opacity="0.5"/></filter>
+<filter id="msGlow" x="-30%" y="-30%" width="160%" height="160%">
+  <feGaussianBlur stdDeviation="3.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<filter id="msSoft"><feGaussianBlur stdDeviation="6"/></filter>
+<marker id="msArrowWarm" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#FF8A3D"/></marker>
+<marker id="msArrowIce" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#9FD8FF"/></marker>
+<marker id="msArrowCyan" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#22D3FF"/></marker>
+<marker id="msArrowGood" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#34E39A"/></marker>
+<marker id="msArrowRed" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#FF5A5F"/></marker>
+<radialGradient id="txpFade" cx="0.5" cy="0.5" r="0.6"><stop offset="0.55" stop-color="#FFFFFF"/><stop offset="1" stop-color="#000000"/></radialGradient><mask id="txpMask" maskUnits="userSpaceOnUse" x="690" y="150" width="680" height="720"><rect x="690" y="150" width="680" height="720" fill="url(#txpFade)"/></mask></defs>
+<g font-family="'Intel Clear', 'Segoe UI', 'Helvetica Neue', Arial, 'Liberation Sans', sans-serif">
+<rect width="1400" height="914" rx="22" fill="url(#msBg)"/><rect width="1400" height="914" rx="22" fill="url(#msDots)"/><rect x="0.75" y="0.75" width="1398.5" height="912.5" rx="22" fill="none" stroke="#2E5297" stroke-opacity="0.55" stroke-width="1.5"/>
+<rect x="40" y="36" width="60" height="5" rx="2.5" fill="url(#msEdge)"/><text x="40.0" y="85.0" font-size="33" fill="#FFFFFF" text-anchor="start" font-weight="700" >TX packet pacing</text><text x="40.0" y="120.0" font-size="23" fill="#8E9BC4" text-anchor="start" >Each packet gets a timestamp; one of three pacing ways sends it to the NIC</text>
+<g stroke="#2E5297" stroke-opacity="0.3" stroke-width="1" mask="url(#txpMask)"><line x1="690" y1="150" x2="690" y2="870"/><line x1="730" y1="150" x2="730" y2="870"/><line x1="770" y1="150" x2="770" y2="870"/><line x1="810" y1="150" x2="810" y2="870"/><line x1="850" y1="150" x2="850" y2="870"/><line x1="890" y1="150" x2="890" y2="870"/><line x1="930" y1="150" x2="930" y2="870"/><line x1="970" y1="150" x2="970" y2="870"/><line x1="1010" y1="150" x2="1010" y2="870"/><line x1="1050" y1="150" x2="1050" y2="870"/><line x1="1090" y1="150" x2="1090" y2="870"/><line x1="1130" y1="150" x2="1130" y2="870"/><line x1="1170" y1="150" x2="1170" y2="870"/><line x1="1210" y1="150" x2="1210" y2="870"/><line x1="1250" y1="150" x2="1250" y2="870"/><line x1="1290" y1="150" x2="1290" y2="870"/><line x1="1330" y1="150" x2="1330" y2="870"/><line x1="1370" y1="150" x2="1370" y2="870"/><line x1="690" y1="150" x2="1370" y2="150"/><line x1="690" y1="190" x2="1370" y2="190"/><line x1="690" y1="230" x2="1370" y2="230"/><line x1="690" y1="270" x2="1370" y2="270"/><line x1="690" y1="310" x2="1370" y2="310"/><line x1="690" y1="350" x2="1370" y2="350"/><line x1="690" y1="390" x2="1370" y2="390"/><line x1="690" y1="430" x2="1370" y2="430"/><line x1="690" y1="470" x2="1370" y2="470"/><line x1="690" y1="510" x2="1370" y2="510"/><line x1="690" y1="550" x2="1370" y2="550"/><line x1="690" y1="590" x2="1370" y2="590"/><line x1="690" y1="630" x2="1370" y2="630"/><line x1="690" y1="670" x2="1370" y2="670"/><line x1="690" y1="710" x2="1370" y2="710"/><line x1="690" y1="750" x2="1370" y2="750"/><line x1="690" y1="790" x2="1370" y2="790"/><line x1="690" y1="830" x2="1370" y2="830"/><line x1="690" y1="870" x2="1370" y2="870"/></g>
+<polygon points="955.0,150.0 1105.0,150.0 1105.0,234.0 1127.0,234.0 1030.0,266.0 933.0,234.0 955.0,234.0" fill="#FF8A3D" fill-opacity="0.2" filter="url(#msSoft)"/>
+<polygon points="955.0,150.0 1105.0,150.0 1105.0,234.0 1127.0,234.0 1030.0,266.0 933.0,234.0 955.0,234.0" fill="#0A1A33" stroke="#FF8A3D" stroke-width="2.2" stroke-linejoin="round"/>
+<text x="1030.0" y="202.0" font-size="28" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Frame</text>
+<rect x="860.0" y="272" width="340" height="110" rx="16" fill="url(#msHero)" fill-opacity="0.9" stroke="url(#msEdge)" stroke-opacity="0.95" stroke-width="2.5" filter="url(#msShadow)"/><rect x="860.0" y="272" width="340" height="110" rx="16" fill="none" stroke="#22D3FF" stroke-width="2" filter="url(#msGlow)" opacity="0.8"/>
+<text x="1030.0" y="321.2" font-size="28" fill="#FFFFFF" text-anchor="middle" font-weight="700" >Build packets</text><text x="1030.0" y="352.9" font-size="26" fill="#FFFFFF" text-anchor="middle" font-weight="700" >with timestamp</text>
+<rect x="710.0" y="520" width="200" height="110" rx="16" fill="#0A1A33" fill-opacity="0.95" stroke="#8E9BC4" stroke-opacity="0.95" stroke-width="2" filter="url(#msShadow)"/>
+<rect x="710.0" y="520" width="200" height="110" rx="16" fill="#8E9BC4" fill-opacity="0.14"/>
+<rect x="792.0" y="534" width="36" height="4" rx="2" fill="#8E9BC4"/>
+<text x="810.0" y="589.0" font-size="26" fill="#FFFFFF" text-anchor="middle" font-weight="700" >TSC pacing</text>
+<rect x="930.0" y="520" width="200" height="110" rx="16" fill="#0A1A33" fill-opacity="0.95" stroke="#22D3FF" stroke-opacity="0.95" stroke-width="2" filter="url(#msShadow)"/>
+<rect x="930.0" y="520" width="200" height="110" rx="16" fill="#22D3FF" fill-opacity="0.14"/>
+<rect x="1012.0" y="534" width="36" height="4" rx="2" fill="#22D3FF"/>
+<text x="1030.0" y="589.0" font-size="26" fill="#FFFFFF" text-anchor="middle" font-weight="700" >RL pacing</text>
+<rect x="1150.0" y="520" width="200" height="110" rx="16" fill="#0A1A33" fill-opacity="0.95" stroke="#3F8CFF" stroke-opacity="0.95" stroke-width="2" filter="url(#msShadow)"/>
+<rect x="1150.0" y="520" width="200" height="110" rx="16" fill="#3F8CFF" fill-opacity="0.14"/>
+<rect x="1232.0" y="534" width="36" height="4" rx="2" fill="#3F8CFF"/>
+<text x="1250.0" y="589.0" font-size="26" fill="#FFFFFF" text-anchor="middle" font-weight="700" >TSN pacing</text>
+<line x1="696" y1="500" x2="1364" y2="500" stroke="#9FD8FF" stroke-opacity="0.7" stroke-width="5" stroke-linecap="round" stroke-dasharray="0 18"/>
+<line x1="696" y1="650" x2="1364" y2="650" stroke="#9FD8FF" stroke-opacity="0.7" stroke-width="5" stroke-linecap="round" stroke-dasharray="0 18"/>
+<rect x="880.0" y="778" width="300" height="100" rx="16" fill="#0D2250" stroke="#3F8CFF" stroke-opacity="0.8" stroke-width="2" filter="url(#msShadow)"/>
+<text x="1030.0" y="839.0" font-size="32" fill="#FFFFFF" text-anchor="middle" font-weight="700" >NIC</text>
+<polyline points="952.0,388.0 952.0,484.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="9.6" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="952.0,388.0 952.0,484.0" fill="none" stroke="#FF8A3D" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<polyline points="978.0,388.0 978.0,484.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="9.6" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="978.0,388.0 978.0,484.0" fill="none" stroke="#FF8A3D" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<polyline points="1004.0,388.0 1004.0,484.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="9.6" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="1004.0,388.0 1004.0,484.0" fill="none" stroke="#FF8A3D" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<polyline points="1030.0,388.0 1030.0,484.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="9.6" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="1030.0,388.0 1030.0,484.0" fill="none" stroke="#FF8A3D" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<polyline points="1056.0,388.0 1056.0,484.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="9.6" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="1056.0,388.0 1056.0,484.0" fill="none" stroke="#FF8A3D" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<polyline points="1082.0,388.0 1082.0,484.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="9.6" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="1082.0,388.0 1082.0,484.0" fill="none" stroke="#FF8A3D" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<polyline points="1108.0,388.0 1108.0,484.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="9.6" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="1108.0,388.0 1108.0,484.0" fill="none" stroke="#FF8A3D" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<polyline points="970.0,636.0 970.0,770.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="9.6" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="970.0,636.0 970.0,770.0" fill="none" stroke="#FF8A3D" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<polyline points="994.0,636.0 994.0,770.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="9.6" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="994.0,636.0 994.0,770.0" fill="none" stroke="#FF8A3D" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<polyline points="1018.0,636.0 1018.0,770.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="9.6" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="1018.0,636.0 1018.0,770.0" fill="none" stroke="#FF8A3D" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<polyline points="1042.0,636.0 1042.0,770.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="9.6" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="1042.0,636.0 1042.0,770.0" fill="none" stroke="#FF8A3D" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<polyline points="1066.0,636.0 1066.0,770.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="9.6" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="1066.0,636.0 1066.0,770.0" fill="none" stroke="#FF8A3D" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<polyline points="1090.0,636.0 1090.0,770.0" fill="none" stroke="#FF8A3D" stroke-opacity="0.25" stroke-width="9.6" stroke-linecap="round" filter="url(#msSoft)"/><polyline points="1090.0,636.0 1090.0,770.0" fill="none" stroke="#FF8A3D" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowWarm)"/>
+<text x="1118.0" y="732.0" font-size="27" fill="#FFE0BD" text-anchor="start" font-weight="700" >Paced</text>
+<rect x="40" y="150" width="610" height="250" rx="16" fill="#0A1A33" fill-opacity="0.9" stroke="#22D3FF" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/><rect x="58" y="164" width="30" height="4" rx="2" fill="#22D3FF"/><text x="58.0" y="199.0" font-size="27" fill="#FFFFFF" font-weight="700" xml:space="preserve">RL pacing: queue rate limit of the NIC</text><circle cx="67" cy="233.8" r="4.5" fill="#22D3FF"/><text x="84.0" y="242.0" font-size="24" fill="#C7D5F0" xml:space="preserve">Many modern NICs support it.</text><circle cx="67" cy="266.8" r="4.5" fill="#22D3FF"/><text x="84.0" y="275.0" font-size="24" fill="#C7D5F0" xml:space="preserve">A padding-based runtime profile improves</text><text x="84.0" y="308.0" font-size="24" fill="#C7D5F0" xml:space="preserve">the precision and granularity for VRX.</text><circle cx="67" cy="332.8" r="4.5" fill="#22D3FF"/><text x="84.0" y="341.0" font-size="24" fill="#C7D5F0" xml:space="preserve">A warmup before the first packet meets</text><text x="84.0" y="374.0" font-size="24" fill="#C7D5F0" xml:space="preserve">the critical TR_OFFSET.</text>
+<rect x="40" y="422" width="610" height="184" rx="16" fill="#0A1A33" fill-opacity="0.9" stroke="#3F8CFF" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/><rect x="58" y="436" width="30" height="4" rx="2" fill="#3F8CFF"/><text x="58.0" y="471.0" font-size="27" fill="#FFFFFF" font-weight="700" xml:space="preserve">TSN pacing: NIC TX timestamp</text><circle cx="67" cy="505.8" r="4.5" fill="#3F8CFF"/><text x="84.0" y="514.0" font-size="24" fill="#C7D5F0" xml:space="preserve">Full hardware solution.</text><circle cx="67" cy="538.8" r="4.5" fill="#3F8CFF"/><text x="84.0" y="547.0" font-size="24" fill="#C7D5F0" xml:space="preserve">Needs an Intel E830 NIC, a PF port,</text><text x="84.0" y="580.0" font-size="24" fill="#C7D5F0" xml:space="preserve">and the built-in PTP. E810: no support.</text>
+<rect x="40" y="628" width="610" height="250" rx="16" fill="#0A1A33" fill-opacity="0.9" stroke="#8E9BC4" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/><rect x="58" y="642" width="30" height="4" rx="2" fill="#8E9BC4"/><text x="58.0" y="677.0" font-size="27" fill="#FFFFFF" font-weight="700" xml:space="preserve">TSC pacing (fallback): CPU <tspan font-family="'JetBrains Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace">rdtsc</tspan></text><circle cx="67" cy="711.8" r="4.5" fill="#8E9BC4"/><text x="84.0" y="720.0" font-size="24" fill="#C7D5F0" xml:space="preserve">Does not depend on a NIC feature.</text><circle cx="67" cy="744.8" r="4.5" fill="#8E9BC4"/><text x="84.0" y="753.0" font-size="24" fill="#C7D5F0" xml:space="preserve">The TSC frequency is about 3 GHz.</text><circle cx="67" cy="777.8" r="4.5" fill="#8E9BC4"/><text x="84.0" y="786.0" font-size="24" fill="#C7D5F0" xml:space="preserve">Modern x86 CPUs have <tspan font-family="'JetBrains Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace">constant_tsc</tspan>.</text><circle cx="67" cy="810.8" r="4.5" fill="#8E9BC4"/><text x="84.0" y="819.0" font-size="24" fill="#C7D5F0" xml:space="preserve">VRX and TR_OFFSET fail if the</text><text x="84.0" y="852.0" font-size="24" fill="#C7D5F0" xml:space="preserve">tasklet is scheduled out.</text>
 </g>
 </svg>

@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="1000" viewBox="0 0 1320 1000" role="img" aria-labelledby="t d">
+<title id="t">Deployment Model</title>
+<desc id="d">An application process (an OS process) holds the ST producer or consumer application, the ST 2110 library API and the ST 2110 library instance. The process is pinned to CPU 0. Below the CPU is PCI root complex 0x00 with NIC 0 and NIC 1. The library instance connects to port 0 (BDF 0000:18:00.0) and port 1 (0000:18:00.1) of NIC 0, and to port 2 (0000:19:00.0) and port 3 (0000:19:00.1) of NIC 1. BDF are examples. Legend: Intel ST 2110 library SW, ST application SW (customer owned), Intel HW, OS process.</desc>
+<defs>
+<linearGradient id="msBg" x1="0" y1="0" x2="1" y2="1">
+  <stop offset="0" stop-color="#030814"/><stop offset="1" stop-color="#03102C"/></linearGradient>
+<pattern id="msDots" width="22" height="22" patternUnits="userSpaceOnUse">
+  <circle cx="2" cy="2" r="1.1" fill="#FFFFFF" fill-opacity="0.055"/></pattern>
+<linearGradient id="msEdge" x1="0" y1="0" x2="1" y2="0">
+  <stop offset="0" stop-color="#22D3FF"/><stop offset="1" stop-color="#3F8CFF"/></linearGradient>
+<linearGradient id="msHero" x1="0" y1="0" x2="0" y2="1">
+  <stop offset="0" stop-color="#0B3A78"/><stop offset="1" stop-color="#082656"/></linearGradient>
+<linearGradient id="msWarm" x1="0" y1="0" x2="1" y2="0">
+  <stop offset="0" stop-color="#FF8A3D"/><stop offset="1" stop-color="#FFB070"/></linearGradient>
+<filter id="msShadow" x="-10%" y="-15%" width="120%" height="140%">
+  <feDropShadow dx="0" dy="5" stdDeviation="8" flood-color="#000000" flood-opacity="0.5"/></filter>
+<filter id="msGlow" x="-30%" y="-30%" width="160%" height="160%">
+  <feGaussianBlur stdDeviation="3.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<filter id="msSoft"><feGaussianBlur stdDeviation="6"/></filter>
+<marker id="msArrowWarm" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#FF8A3D"/></marker>
+<marker id="msArrowIce" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#9FD8FF"/></marker>
+<marker id="msArrowCyan" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#22D3FF"/></marker>
+<marker id="msArrowGood" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#34E39A"/></marker>
+<marker id="msArrowRed" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+  <path d="M0,0 L10,5 L0,10 z" fill="#FF5A5F"/></marker>
+</defs>
+<g font-family="'Intel Clear', 'Segoe UI', 'Helvetica Neue', Arial, 'Liberation Sans', sans-serif">
+<rect width="1320" height="1000" rx="22" fill="url(#msBg)"/><rect width="1320" height="1000" rx="22" fill="url(#msDots)"/><rect x="0.75" y="0.75" width="1318.5" height="998.5" rx="22" fill="none" stroke="#2E5297" stroke-opacity="0.55" stroke-width="1.5"/>
+<rect x="48" y="34" width="60" height="5" rx="2.5" fill="url(#msEdge)"/><text x="48.0" y="81.0" font-size="31" fill="#FFFFFF" text-anchor="start" font-weight="700" >Deployment Model</text><text x="48.0" y="114.0" font-size="21" fill="#8E9BC4" text-anchor="start" >Application process, CPU, PCI root complex and NIC ports</text>
+<rect x="150.0" y="156.0" width="740.0" height="324.0" rx="48" fill="#03102C" fill-opacity="0.35" stroke="#9FD8FF" stroke-opacity="0.75" stroke-width="2" stroke-dasharray="10 7" />
+<rect x="210" y="180" width="620" height="70" rx="16" fill="#0A1A33" fill-opacity="0.9" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/>
+<text x="520.0" y="223.3" font-size="23" fill="#FFFFFF" text-anchor="middle" font-weight="700" >ST Producer or Consumer Application</text>
+<text x="520.0" y="292.0" font-size="21" fill="#9FD8FF" text-anchor="middle" font-weight="700" >Application process</text>
+<rect x="210" y="352" width="620" height="94" rx="16" fill="url(#msHero)" fill-opacity="0.9" stroke="url(#msEdge)" stroke-opacity="0.95" stroke-width="2.5" filter="url(#msShadow)"/><rect x="210" y="352" width="620" height="94" rx="16" fill="none" stroke="#22D3FF" stroke-width="2" filter="url(#msGlow)" opacity="0.8"/>
+<text x="520.0" y="418.3" font-size="23" fill="#FFFFFF" text-anchor="middle" font-weight="700" >ST 2110 library instance</text>
+<rect x="405.9" y="332.0" width="228.2" height="42.0" rx="12" fill="#0B3A78" fill-opacity="1.0" stroke="#22D3FF" stroke-opacity="1.0" stroke-width="1.8" />
+<text x="520.0" y="360.6" font-size="21" fill="#FFFFFF" text-anchor="middle" font-weight="700" >ST 2110 library API</text>
+<rect x="380" y="560" width="280" height="100" rx="14" fill="#0D2250" fill-opacity="0.9" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/>
+<text x="520.0" y="618.3" font-size="23" fill="#FFFFFF" text-anchor="middle" font-weight="700" >CPU 0</text>
+<circle cx="520" cy="480" r="6" fill="#9FD8FF"/>
+<polyline points="520.0,488.0 520.0,552.0" fill="none" stroke="#9FD8FF" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="7 6" marker-end="url(#msArrowIce)"/>
+<text x="536.0" y="527.6" font-size="21" fill="#9FD8FF" text-anchor="start" font-weight="700" >Pinned</text>
+<polygon points="70,719.0 110,682 110,694 930,694 930,682 970,719.0 930,756 930,744 110,744 110,756" fill="#0D2250" fill-opacity="0.7" stroke="#9FD8FF" stroke-opacity="0.8" stroke-width="1.8" stroke-linejoin="round"/>
+<text x="520.0" y="726.6" font-size="21" fill="#9FD8FF" text-anchor="middle" font-weight="700" >PCI root complex 0x00</text>
+<rect x="90" y="778" width="410" height="92" rx="14" fill="#0D2250" fill-opacity="0.9" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/>
+<text x="110.0" y="816.0" font-size="23" fill="#FFFFFF" text-anchor="start" font-weight="700" >NIC 0</text>
+<rect x="175.0" y="837.0" width="50.0" height="50.0" rx="6" fill="#030814" fill-opacity="1.0" stroke="#9FD8FF" stroke-opacity="1.0" stroke-width="2" />
+<rect x="184.0" y="845.0" width="32.0" height="12.0" rx="2" fill="#9FD8FF" fill-opacity="0.35" stroke="#9FD8FF" stroke-opacity="0.6" stroke-width="1" />
+<text x="200.0" y="922.0" font-size="21" fill="#C7D5F0" text-anchor="middle" >Port 0: BDF:</text>
+<text x="200.0" y="951.0" font-size="21" fill="#FFFFFF" text-anchor="middle" font-family="'JetBrains Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" >0000:18:00.0*</text>
+<rect x="365.0" y="837.0" width="50.0" height="50.0" rx="6" fill="#030814" fill-opacity="1.0" stroke="#9FD8FF" stroke-opacity="1.0" stroke-width="2" />
+<rect x="374.0" y="845.0" width="32.0" height="12.0" rx="2" fill="#9FD8FF" fill-opacity="0.35" stroke="#9FD8FF" stroke-opacity="0.6" stroke-width="1" />
+<text x="390.0" y="922.0" font-size="21" fill="#C7D5F0" text-anchor="middle" >Port 1: BDF:</text>
+<text x="390.0" y="951.0" font-size="21" fill="#FFFFFF" text-anchor="middle" font-family="'JetBrains Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" >0000:18:00.1</text>
+<polyline points="295.0,862.0 295.0,452.0" fill="none" stroke="#22D3FF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowCyan)"/>
+<polyline points="229.0,862.0 361.0,862.0" fill="none" stroke="#22D3FF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-start="url(#msArrowCyan)" marker-end="url(#msArrowCyan)"/>
+<circle cx="295.0" cy="862" r="5" fill="#22D3FF"/>
+<rect x="540" y="778" width="410" height="92" rx="14" fill="#0D2250" fill-opacity="0.9" stroke="url(#msEdge)" stroke-opacity="0.75" stroke-width="1.6" filter="url(#msShadow)"/>
+<text x="560.0" y="816.0" font-size="23" fill="#FFFFFF" text-anchor="start" font-weight="700" >NIC 1</text>
+<rect x="625.0" y="837.0" width="50.0" height="50.0" rx="6" fill="#030814" fill-opacity="1.0" stroke="#9FD8FF" stroke-opacity="1.0" stroke-width="2" />
+<rect x="634.0" y="845.0" width="32.0" height="12.0" rx="2" fill="#9FD8FF" fill-opacity="0.35" stroke="#9FD8FF" stroke-opacity="0.6" stroke-width="1" />
+<text x="650.0" y="922.0" font-size="21" fill="#C7D5F0" text-anchor="middle" >Port 2: BDF:</text>
+<text x="650.0" y="951.0" font-size="21" fill="#FFFFFF" text-anchor="middle" font-family="'JetBrains Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" >0000:19:00.0</text>
+<rect x="815.0" y="837.0" width="50.0" height="50.0" rx="6" fill="#030814" fill-opacity="1.0" stroke="#9FD8FF" stroke-opacity="1.0" stroke-width="2" />
+<rect x="824.0" y="845.0" width="32.0" height="12.0" rx="2" fill="#9FD8FF" fill-opacity="0.35" stroke="#9FD8FF" stroke-opacity="0.6" stroke-width="1" />
+<text x="840.0" y="922.0" font-size="21" fill="#C7D5F0" text-anchor="middle" >Port 3: BDF:</text>
+<text x="840.0" y="951.0" font-size="21" fill="#FFFFFF" text-anchor="middle" font-family="'JetBrains Mono', Consolas, Menlo, 'DejaVu Sans Mono', monospace" >0000:19:00.1</text>
+<polyline points="745.0,862.0 745.0,452.0" fill="none" stroke="#22D3FF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#msArrowCyan)"/>
+<polyline points="679.0,862.0 811.0,862.0" fill="none" stroke="#22D3FF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" marker-start="url(#msArrowCyan)" marker-end="url(#msArrowCyan)"/>
+<circle cx="745.0" cy="862" r="5" fill="#22D3FF"/>
+<rect x="1030" y="300" width="64" height="42" rx="8" fill="url(#msHero)" stroke="#22D3FF" stroke-width="2"/>
+<text x="1110.0" y="328.6" font-size="21" fill="#C7D5F0" text-anchor="start" >Intel ST 2110</text>
+<text x="1110.0" y="355.6" font-size="21" fill="#C7D5F0" text-anchor="start" >library SW</text>
+<rect x="1030.0" y="395.0" width="64.0" height="42.0" rx="8" fill="#0A1A33" fill-opacity="0.9" stroke="url(#msEdge)" stroke-opacity="1.0" stroke-width="1.6" />
+<text x="1110.0" y="423.6" font-size="21" fill="#C7D5F0" text-anchor="start" >ST application SW</text>
+<text x="1110.0" y="450.6" font-size="21" fill="#C7D5F0" text-anchor="start" >(customer owned)</text>
+<rect x="1030.0" y="490.0" width="64.0" height="42.0" rx="8" fill="#0D2250" fill-opacity="0.9" stroke="url(#msEdge)" stroke-opacity="1.0" stroke-width="1.6" />
+<text x="1110.0" y="518.6" font-size="21" fill="#C7D5F0" text-anchor="start" >Intel HW</text>
+<rect x="1030.0" y="558.0" width="64.0" height="42.0" rx="16" fill="#03102C" fill-opacity="0.35" stroke="#9FD8FF" stroke-opacity="0.75" stroke-width="1.8" stroke-dasharray="6 5" />
+<text x="1110.0" y="586.6" font-size="21" fill="#C7D5F0" text-anchor="start" >OS process</text>
+<text x="1030.0" y="656.0" font-size="21" fill="#8E9BC4" text-anchor="start" >(*BDF are examples)</text>
+</g>
+</svg>
