@@ -214,7 +214,9 @@ enum st_event {
    * args point to struct st10_vsync_meta.
    */
   ST_EVENT_VSYNC = 0,
-  /** the error occurred and session recovery successfully */
+  /** the error occurred and session recovery successfully. On a kernel port also: it
+   * takes no packets, as with a firewall rule; the session drops them and goes on by
+   * itself */
   ST_EVENT_RECOVERY_ERROR,
   /** the session sends nothing: free it and create it again. With st30 and st40 the app
    * can also wait: the session goes on by itself, with ST_EVENT_RECOVERY_ERROR, when its

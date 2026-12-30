@@ -176,6 +176,7 @@ struct ut_txv_ctx {
   uint8_t recovery_data[UT_TXV_FRAME_SIZE];
   /* ut_txv_pipe_set_link(): bursts may fail; what each leg's ring took since the mark */
   bool pipe_link_mode;
+  bool pipe_refuse[MTL_SESSION_PORT_MAX];      /* ut_txv_pipe_set_socket() */
   uint64_t pipe_flag_at[MTL_SESSION_PORT_MAX]; /* the poll sets link_down then, 0: none */
   bool pipe_flag_down[MTL_SESSION_PORT_MAX];
   uint64_t pipe_accepted[MTL_SESSION_PORT_MAX];
@@ -872,6 +873,10 @@ static uint16_t ut_txv_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf** t
   if (ctx->pipe_on) {
     int leg = entry == &ctx->pipe_queue[MTL_SESSION_PORT_R] ? MTL_SESSION_PORT_R
                                                             : MTL_SESSION_PORT_P;
+    if (ctx->pipe_refuse[leg]) { /* a socket holds nothing of what it took */
+      ut_txr_done_cleanup(ctx->pipe_ring[leg], 0, ctx->mock_tsc_ns);
+      return 0;
+    }
     uint64_t done[ST_SESSION_MAX_BULK];
     uint64_t grid_tsc = ctx->mock_tsc_ns - ctx->mock_ptp_ns;
     uint16_t tx = ut_txr_xmit_done(ctx->pipe_ring[leg], tx_pkts,
@@ -4925,6 +4930,18 @@ static void ut_txv_pipe_flag(struct ut_txv_ctx* ctx, int leg, bool up) {
   ctx->pipe_flag_down[leg] = !up;
   ctx->pipe_flag_at[leg] = ctx->mock_tsc_ns + ctx->pipe_flag_delay_ns;
   if (up) ctx->pipe_stale_at_up[leg] = ut_txr_in_use(ctx->pipe_ring[leg]);
+}
+
+void ut_txv_pipe_set_socket(ut_txv_ctx* ctx, int leg, bool refuse) {
+  enum mtl_port port = mt_port_logic2phy(ctx->session.port_maps, leg);
+
+  ctx->impl.user_para.pmd[port] = MTL_PMD_KERNEL_SOCKET;
+  ctx->pipe_link_mode = true;
+  ctx->pipe_refuse[leg] = refuse;
+}
+
+int ut_txv_pipe_recovery_events(const ut_txv_ctx* ctx) {
+  return ctx->recovery_events;
 }
 
 void ut_txv_pipe_set_link(ut_txv_ctx* ctx, int leg, bool up) {

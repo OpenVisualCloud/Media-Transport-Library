@@ -2379,10 +2379,14 @@ void mt_dev_link_poll(struct mtl_main_impl* impl) {
     enum mtl_port port = i;
     struct mt_interface* inf = mt_if(impl, port);
 
-    if (!mt_pmd_is_dpdk_user(impl, port)) continue;
-    memset(&link, 0, sizeof(link));
-    if (rte_eth_link_get_nowait(inf->port_id, &link) < 0) continue;
-    int down = link.link_status == RTE_ETH_LINK_DOWN;
+    int down;
+    if (mt_pmd_is_kernel_based(impl, port)) {
+      down = !mt_socket_if_running(mt_kernel_if_name(impl, port));
+    } else {
+      memset(&link, 0, sizeof(link));
+      if (rte_eth_link_get_nowait(inf->port_id, &link) < 0) continue;
+      down = link.link_status == RTE_ETH_LINK_DOWN;
+    }
     if (down == rte_atomic32_read(&inf->link_down)) continue;
     rte_atomic32_set(&inf->link_down, down);
     if (down)

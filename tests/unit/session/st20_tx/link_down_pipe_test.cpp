@@ -1456,4 +1456,78 @@ TEST_F(St20TxLinkDownPipeTest, LegWithNoDoneCleanupIsNotTakenAsDead) {
   EXPECT_GE(ut_txv_pipe_accepted(ctx_, kP), Pkts(kAfterNs) - 2 * Pkts(kFrameNs));
 }
 
+/* A leg on a kernel socket. Its send fails while the link reads up, as with a firewall
+ * rule, or for a moment as the socket is full. There is no other queue to take: the leg
+ * drops what the socket refuses, and goes on when it takes pkts again. */
+class St20TxSocketLegTest : public St20TxLinkDownPipeTest {
+ protected:
+  void StartSockets(int num_port) {
+    Start(num_port);
+    for (int i = 0; i < num_port; i++) ut_txv_pipe_set_socket(ctx_, i, false);
+  }
+  void Refuse(uint64_t ns) {
+    ut_txv_pipe_set_socket(ctx_, kP, true);
+    ut_txv_pipe_run(ctx_, ns, kStepNs);
+  }
+  void ExpectSending(int leg) {
+    ut_txv_pipe_mark(ctx_);
+    ut_txv_pipe_run(ctx_, kAfterNs, kStepNs);
+    EXPECT_GE(ut_txv_pipe_accepted(ctx_, leg), Pkts(kAfterNs) - 2 * Pkts(kFrameNs));
+    EXPECT_LT(ut_txv_pipe_max_late_ns(ctx_, leg), kOnTimeNs);
+  }
+};
+
+TEST_F(St20TxSocketLegTest, ADeadLegDoesNotStopTheOther) {
+  StartSockets(2);
+  Refuse(kHangNs + kAfterNs);
+  ExpectSending(kR);
+  EXPECT_EQ(ut_txv_pipe_fatal_events(ctx_), 0);
+  EXPECT_EQ(ut_txv_pipe_recovery_events(ctx_), 1);
+
+  ut_txv_pipe_set_socket(ctx_, kP, false);
+  ut_txv_pipe_run(ctx_, 2 * kFrameNs, kStepNs);
+  ExpectSending(kP);
+  EXPECT_EQ(ut_txv_pipe_fatal_events(ctx_) + ut_txv_pipe_recovery_events(ctx_), 1);
+}
+
+TEST_F(St20TxSocketLegTest, TheOnlyLegComesBack) {
+  StartSockets(1);
+  Refuse(kHangNs + kAfterNs);
+  ut_txv_pipe_told told;
+  ut_txv_pipe_get_told(ctx_, &told);
+  Refuse(3 * kHangNs);
+  ut_txv_pipe_get_told(ctx_, &told);
+  EXPECT_NEAR(told.dropped, 3 * kHangNs / kFrameNs, 2);
+  EXPECT_EQ(told.complete, 0);
+
+  ut_txv_pipe_set_socket(ctx_, kP, false);
+  ut_txv_pipe_run(ctx_, 2 * kFrameNs, kStepNs);
+  ut_txv_pipe_get_told(ctx_, &told);
+  ExpectSending(kP);
+  ut_txv_pipe_get_told(ctx_, &told);
+  EXPECT_NEAR(told.complete, kAfterNs / kFrameNs, 2);
+  EXPECT_EQ(ut_txv_pipe_fatal_events(ctx_), 0);
+  EXPECT_EQ(ut_txv_pipe_recovery_events(ctx_), 1);
+
+  Refuse(2 * kHangNs);
+  EXPECT_EQ(ut_txv_pipe_recovery_events(ctx_), 2) << "the next outage is told too";
+}
+
+TEST_F(St20TxSocketLegTest, AFullSocketIsNoDeadPort) {
+  StartSockets(2);
+  ut_txv_pipe_told told;
+  ut_txv_pipe_get_told(ctx_, &told);
+  for (int i = 0; i < 20; i++) {
+    Refuse(kFrameNs / 4);
+    ut_txv_pipe_set_socket(ctx_, kP, false);
+    ut_txv_pipe_run(ctx_, kFrameNs * 4, kStepNs);
+  }
+  ut_txv_pipe_get_told(ctx_, &told);
+  EXPECT_EQ(told.dropped, 0);
+  EXPECT_EQ(ut_txv_pipe_fatal_events(ctx_) + ut_txv_pipe_recovery_events(ctx_), 0);
+  ut_txv_pipe_run(ctx_, 2 * kFrameNs, kStepNs);
+  ExpectSending(kP);
+  ExpectSending(kR);
+}
+
 }  // namespace

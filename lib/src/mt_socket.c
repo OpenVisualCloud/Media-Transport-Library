@@ -44,6 +44,19 @@ int mt_socket_get_if_ip(const char* if_name, uint8_t ip[MTL_IP_ADDR_LEN],
   return 0;
 }
 
+bool mt_socket_if_running(const char* if_name) {
+  struct ifreq ifr;
+  int sock = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+
+  if (sock < 0) return true; /* not known */
+  memset(&ifr, 0x0, sizeof(ifr));
+  snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", if_name);
+  int ret = ioctl(sock, SIOCGIFFLAGS, &ifr);
+  bool gone = ret < 0 && errno == ENODEV;
+  close(sock);
+  return ret < 0 ? !gone : (ifr.ifr_flags & IFF_RUNNING) != 0;
+}
+
 int mt_socket_set_if_ip(const char* if_name, uint8_t ip[MTL_IP_ADDR_LEN],
                         uint8_t netmask[MTL_IP_ADDR_LEN]) {
   struct ifreq ifr;
@@ -472,6 +485,11 @@ int mt_socket_get_multicast_fd(struct mtl_main_impl* impl, enum mtl_port port,
 }
 
 #else
+bool mt_socket_if_running(const char* if_name) {
+  MTL_MAY_UNUSED(if_name);
+  return true;
+}
+
 int mt_socket_get_if_ip(const char* if_name, uint8_t ip[MTL_IP_ADDR_LEN],
                         uint8_t netmask[MTL_IP_ADDR_LEN]) {
   MTL_MAY_UNUSED(if_name);

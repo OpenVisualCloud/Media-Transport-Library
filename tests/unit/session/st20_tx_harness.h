@@ -949,6 +949,9 @@ int ut_txv_pipe_uinit_ring_holds_freed(ut_txv_ctx* ctx, int leg, bool* kept,
 /* the TX queue recoveries the transmitter ran, and the ST_EVENT_FATAL_ERROR events */
 int ut_txv_pipe_recoveries(const ut_txv_ctx* ctx);
 int ut_txv_pipe_fatal_events(const ut_txv_ctx* ctx);
+int ut_txv_pipe_recovery_events(const ut_txv_ctx* ctx);
+/* the leg is a kernel socket, whose send fails from now on or not; the link stays up */
+void ut_txv_pipe_set_socket(ut_txv_ctx* ctx, int leg, bool refuse);
 /* mt_txq_done_cleanup() calls on leg during the pipe run */
 int ut_txv_pipe_done_cleanups(const ut_txv_ctx* ctx, int leg);
 /* tx_link_release_tsc and mock time of the pipe session */

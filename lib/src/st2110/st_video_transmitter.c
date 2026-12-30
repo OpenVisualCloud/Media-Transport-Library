@@ -285,9 +285,12 @@ static __rte_noinline uint16_t video_trs_xmit_up(struct mtl_main_impl* impl,
   uint16_t tx = mt_txq_burst(s->queue[s_port], tx_pkts, nb_pkts);
   if (!tx) {
     if (s->rtcp_tx[s_port]) rte_pktmbuf_free_bulk(tx_pkts, nb_pkts);
+    if (s->tx_link[s_port].hung)
+      return video_trs_link_down_drop(s, s_port, tx_pkts, nb_pkts);
     return video_trs_xmit_fail(s, s_port, mt_get_tsc(impl));
   }
   video_trs_xmit_succ(impl, s, s_port, tx);
+  s->tx_link[s_port].hung = false;
 
   if (s->rtcp_tx[s_port]) {
     mt_rtcp_tx_buffer_rtp_packets(s->rtcp_tx[s_port], tx_pkts, tx);

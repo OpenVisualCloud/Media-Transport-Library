@@ -200,6 +200,8 @@ void ut_txa30_pipe_set_free_queues(ut_txa30_ctx* ctx, int nb, bool hung);
 void ut_txa30_pipe_end_stall(ut_txa30_ctx* ctx, int leg);
 /* the next bursts are refused, whatever the ring has free */
 void ut_txa30_pipe_refuse(ut_txa30_ctx* ctx, int bursts);
+/* the ports are kernel sockets */
+void ut_txa30_pipe_set_kernel(ut_txa30_ctx* ctx);
 /* the app has no frame */
 void ut_txa30_pipe_stop_frames(ut_txa30_ctx* ctx, bool stop);
 /* as an app built before notify_event: what is found there is no callback */

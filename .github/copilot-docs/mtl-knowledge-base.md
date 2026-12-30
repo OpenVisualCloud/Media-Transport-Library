@@ -1672,6 +1672,9 @@ st30 and st40 do the same for the manager's queue (`st_audio_queue_fatal_error()
 - A new queue that hangs before it completed a pkt (`unproven`) is kept: the port stands, and swaps would use up its queues, as a fatal queue is never given again
 - An attach on a hung manager queue sets `renew`: the transmitter tries once more to get a queue
 
+A kernel port has no other queue that would help. `mt_dev_link_poll()` sets its `link_down` from the interface's `IFF_RUNNING`. One that refuses each burst with the link up, as with a firewall rule, is `tx_link[].hung` for video too: the leg drops what the socket refuses until it takes a pkt. That tells `ST_EVENT_RECOVERY_ERROR`, never `ST_EVENT_FATAL_ERROR`.
+st30 and st40 keep the socket then, but for one new one after a link up (`renew`): an interface made again has a new index
+
 ### RTCP Retransmission
 Custom format (RTCP type 204, name "IMTL"):
 - RX detects bitmap gaps → NACK with (start_seq, follow_count) ranges

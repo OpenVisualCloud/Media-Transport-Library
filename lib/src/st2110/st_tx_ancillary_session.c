@@ -1001,7 +1001,9 @@ static void tx_ancillary_session_queue_hung(struct mtl_main_impl* impl,
   if (s->st40_frames) s->st40_frames[s->st40_frame_idx].tx_unsent |= 1 << s_port;
   s->tx_fatal = true;
   for (int i = 0; i < s->ops.num_port; i++)
-    if (!tx_ancillary_session_link(s, i)->hung) s->tx_fatal = false;
+    if (!tx_ancillary_session_link(s, i)->hung ||
+        mt_pmd_is_kernel_based(impl, mt_port_logic2phy(s->port_maps, i)))
+      s->tx_fatal = false; /* a new session has no better kernel port */
   tx_ancillary_session_event(
       s, s->tx_fatal ? ST_EVENT_FATAL_ERROR : ST_EVENT_RECOVERY_ERROR);
 }

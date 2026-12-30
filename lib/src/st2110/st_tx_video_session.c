@@ -2159,8 +2159,10 @@ int tv_queue_fatal_error(struct mtl_main_impl* impl, struct st_tx_video_session_
   int ret;
 
   if (!mt_pmd_is_dpdk_user(impl, port)) {
-    err("%s(%d,%d), not dpdk user pmd, nothing to do\n", __func__, s_port, idx);
-    if (s->ops.notify_event) s->ops.notify_event(s->ops.priv, ST_EVENT_FATAL_ERROR, NULL);
+    /* no other queue to take: drop what this one refuses until it takes pkts again */
+    err("%s(%d,%d), the kernel port takes no pkts\n", __func__, s_port, idx);
+    s->tx_link[s_port].hung = true;
+    tv_recovery_end(s);
     return 0;
   }
   if (!s->queue[s_port]) {

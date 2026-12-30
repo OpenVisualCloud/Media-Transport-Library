@@ -381,7 +381,7 @@ struct st_tx_video_rl_queue {
 struct st_tx_link {
   bool down;
   uint64_t tsc;
-  /* audio and ancillary, see st_tx_link_burst() */
+  /* audio and ancillary, see st_tx_link_burst(); video: hung, on a kernel port */
   uint64_t refused_tsc; /* the first refused burst since the queue took a pkt, 0: none */
   bool hung;            /* refused for the hang time, and no new queue came */
   bool renew;           /* an attach asks for one more try to get a new queue */

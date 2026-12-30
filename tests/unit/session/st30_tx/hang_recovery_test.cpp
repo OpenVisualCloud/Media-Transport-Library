@@ -210,6 +210,97 @@ TEST_P(St30TxQueueLostTest, WithoutTheFlagNoCallbackIsRead) {
   EXPECT_GT(dropped_, 0);
 }
 
+/* A kernel port whose send fails, as with a firewall rule: a new session would not help,
+ * so the app hears of no fatal error, which ends the FFmpeg and GStreamer sinks. */
+TEST_P(St30TxQueueLostTest, AKernelPortThatRefusesIsNotFatal) {
+  if (GetParam() == UT_TXA30_PIPE_RL) GTEST_SKIP() << "no RL on a socket";
+  Start(1);
+  ut_txa30_pipe_set_kernel(ctx_);
+  ut_txa30_pipe_lose_queue(ctx_, kP, false);
+  Run(kLostNs);
+  EXPECT_EQ(fatal_, 0);
+  EXPECT_EQ(recovery_, 1);
+  Run(3 * kHangNs);
+  EXPECT_EQ(fatal_ + recovery_, 0) << "told again";
+  EXPECT_NEAR(dropped_, 3 * kHangNs / kFrameNs, 2);
+  EXPECT_EQ(complete_, 0);
+
+  ut_txa30_pipe_end_stall(ctx_, kP);
+  Run(2 * kFrameNs);
+  EXPECT_EQ(fatal_, 0);
+  ExpectSending(kP);
+}
+
+TEST_P(St30TxQueueLostTest, TwoKernelPortsThatRefuseAreNotFatal) {
+  if (GetParam() == UT_TXA30_PIPE_RL) GTEST_SKIP() << "no RL on a socket";
+  Start(2);
+  ut_txa30_pipe_set_kernel(ctx_);
+  ut_txa30_pipe_lose_queue(ctx_, kP, false);
+  ut_txa30_pipe_lose_queue(ctx_, kR, false);
+  Run(kLostNs);
+  EXPECT_EQ(fatal_, 0);
+  EXPECT_EQ(recovery_, 2);
+  Run(3 * kHangNs);
+  EXPECT_EQ(fatal_ + recovery_, 0) << "told again";
+  EXPECT_NEAR(dropped_, 3 * kHangNs / kFrameNs, 2);
+  EXPECT_EQ(complete_, 0);
+
+  ut_txa30_pipe_end_stall(ctx_, kP);
+  ut_txa30_pipe_end_stall(ctx_, kR);
+  Run(2 * kFrameNs);
+  EXPECT_EQ(fatal_, 0);
+  ExpectSending(kP);
+  ExpectSending(kR);
+}
+
+/* a new socket to the same port helps nothing: it would only take one more hang time,
+ * with its frames told as sent, and one more event */
+TEST_P(St30TxQueueLostTest, AKernelPortThatRefusesKeepsItsSocket) {
+  if (GetParam() == UT_TXA30_PIPE_RL) GTEST_SKIP() << "no RL on a socket";
+  Start(1);
+  ut_txa30_pipe_set_kernel(ctx_);
+  ut_txa30_pipe_lose_queue(ctx_, kP, true);
+  ut_txa30_pipe_set_free_queues(ctx_, 4, true);
+  Run(kLostNs);
+  EXPECT_EQ(recovery_, 1);
+  Run(3 * kHangNs);
+  EXPECT_EQ(fatal_ + recovery_, 0);
+  EXPECT_EQ(complete_, 0);
+  EXPECT_EQ(ut_txa30_pipe_queues_lost(ctx_), 0);
+}
+
+/* An interface made again has a new index, and a socket is bound to the old one. */
+TEST_P(St30TxQueueLostTest, AKernelPortGetsANewSocketAfterALinkUp) {
+  if (GetParam() == UT_TXA30_PIPE_RL) GTEST_SKIP() << "no RL on a socket";
+  Start(1);
+  ut_txa30_pipe_set_kernel(ctx_);
+  ut_txa30_pipe_lose_queue(ctx_, kP, true);
+  Run(kHangNs / 2); /* fills the ring, which then refuses as a socket does */
+  ut_txa30_pipe_set_flag(ctx_, kP, false);
+  Run(kAfterNs);
+  ut_txa30_pipe_set_flag(ctx_, kP, true);
+  Run(kLostNs);
+  EXPECT_EQ(recovery_, 1);
+  EXPECT_EQ(fatal_, 0);
+  EXPECT_EQ(ut_txa30_pipe_queues_lost(ctx_), 1);
+  ExpectSending(kP);
+}
+
+/* the old socket took a pkt after the link up, so it is good */
+TEST_P(St30TxQueueLostTest, AKernelSocketThatOutlivesALinkUpIsKept) {
+  if (GetParam() == UT_TXA30_PIPE_RL) GTEST_SKIP() << "no RL on a socket";
+  Start(1);
+  ut_txa30_pipe_set_kernel(ctx_);
+  ut_txa30_pipe_set_flag(ctx_, kP, false);
+  Run(kAfterNs);
+  ut_txa30_pipe_set_flag(ctx_, kP, true);
+  Run(kAfterNs);
+  ut_txa30_pipe_lose_queue(ctx_, kP, true);
+  Run(kLostNs);
+  EXPECT_EQ(recovery_, 1);
+  EXPECT_EQ(ut_txa30_pipe_queues_lost(ctx_), 0);
+}
+
 /* an RTP level app that waits for notify_rtp_done must not wait for ever */
 TEST_P(St30TxQueueLostTest, RecoveryTellsAnRtpAppThatItsRingIsEmpty) {
   Start(1);

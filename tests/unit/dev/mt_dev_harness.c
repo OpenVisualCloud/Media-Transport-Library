@@ -1247,6 +1247,11 @@ void ut_dev_set_pmd(ut_dev_ctx* ctx, enum mtl_pmd_type pmd) {
   ctx->impl.user_para.pmd[MTL_PORT_P] = pmd;
 }
 
+void ut_dev_set_kernel_if(ut_dev_ctx* ctx, const char* name) {
+  snprintf(ctx->impl.kport_info.kernel_if[MTL_PORT_P],
+           sizeof(ctx->impl.kport_info.kernel_if[MTL_PORT_P]), "%s", name);
+}
+
 void ut_dev_link_poll(ut_dev_ctx* ctx) {
   ut_active_ctx = ctx;
   mt_dev_link_poll(&ctx->impl);

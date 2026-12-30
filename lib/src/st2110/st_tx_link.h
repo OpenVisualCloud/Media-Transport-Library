@@ -30,6 +30,8 @@ static inline bool st_tx_link_changed(struct mtl_main_impl* impl, enum mtl_port 
   link->down = down;
   link->tsc = now;
   link->refused_tsc = 0; /* a queue of a port with no link is not hung */
+  /* an interface made again needs a new socket */
+  link->renew = !down && mt_pmd_is_kernel_based(impl, port);
   return true;
 }
 
@@ -47,6 +49,7 @@ enum st_tx_link_burst_ret {
 
 static inline void st_tx_link_taken(struct st_tx_link* link) {
   link->refused_tsc = 0;
+  link->renew = false;
   if (unlikely(link->unproven)) link->unproven--;
 }
 
@@ -79,7 +82,6 @@ static inline enum st_tx_link_burst_ret st_tx_link_burst(
     st_tx_link_taken(link);
     if (likely(!link->hung)) return ST_TX_LINK_DONE;
     link->hung = false;
-    link->renew = false;
     notice("%s(%d,%d), the TX queue takes pkts again\n", tag, idx, s_port);
     return ST_TX_LINK_BACK;
   }
@@ -117,7 +119,9 @@ static inline bool st_tx_link_renew_queue(struct mtl_main_impl* impl, enum mtl_p
                                           struct mt_txq_flow* flow, const char* tag,
                                           int idx, int s_port) {
   struct mt_txq_entry* fresh[ST30_TX_RL_QUEUES_USED] = {NULL};
-  bool try_new = link->renew || (!link->hung && !link->unproven);
+  /* a new socket to the same kernel port helps nothing */
+  bool try_new = link->renew ||
+                 (!link->hung && !link->unproven && !mt_pmd_is_kernel_based(impl, port));
   uint64_t now = mt_get_tsc(impl);
 
   if (!link->hung) {

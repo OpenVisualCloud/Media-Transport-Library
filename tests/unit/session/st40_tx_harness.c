@@ -974,6 +974,11 @@ void ut_txa_pipe_end_stall(ut_txa_ctx* ctx, int leg) {
   ut_txr_resume(ctx->pipe_ring[leg], 1, ctx->mock_tsc_ns);
 }
 
+void ut_txa_pipe_set_kernel(ut_txa_ctx* ctx) {
+  for (int i = 0; i < MTL_PORT_MAX; i++)
+    ctx->impl.user_para.pmd[i] = MTL_PMD_KERNEL_SOCKET;
+}
+
 void ut_txa_pipe_refuse(ut_txa_ctx* ctx, int bursts) {
   ctx->pipe_link_mode = true;
   ctx->pipe_refuse = bursts;
