@@ -44,6 +44,18 @@ int ut_mtl_bind_numa(int cpu, int node, char* lcores, bool* still);
 /* Whether mtl_init() turns the Sapphire Rapids tuning on for flags on this host. */
 bool ut_mtl_spr_tuning(uint64_t flags);
 
+/* What the DMA calls of the application return for one page. */
+struct ut_dma_api {
+  uint64_t map_iova;
+  int unmap;
+  bool mem_alloc;
+  bool udma_create;
+};
+
+/* Make the DMA calls on a kernel socket port, with a DMA device free, in IOVA PA or VA
+ * mode. Returns false when the setup fails. */
+bool ut_mtl_dma_api(bool iova_pa, struct ut_dma_api* result);
+
 #ifdef __cplusplus
 }
 #endif
