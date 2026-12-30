@@ -17,12 +17,11 @@ case red.
 1. The sender and the receiver start one time, with the sessions of the goal. The other
    sessions are in their configuration as `standby_replicas`, and do not run.
 2. The test sends `SIGUSR1` to both apps. Each signal starts one more session, and the
-   sessions before it keep running. The test adds 4 at a time.
+   sessions before it keep running. The test adds one at a time.
 3. It lets two statistics dumps pass, and judges the next three (30 s). When they do not pass,
    it judges three more. When packets were missing and MTL logged no drop, it first starts both apps
    again with the same load.
-4. When a load does not pass, `SIGUSR2` stops the newest session, one at a time, until the
-   load passes.
+4. The first load that does not pass ends the search. The result is the load before it.
 
 A port takes sessions up to its line rate: 36 of 1080p59 on 100 Gb/s. The next session goes to
 the second port. The ports of one card share its limit, 100 Gb/s for an E810 and 200 Gb/s for
@@ -42,7 +41,7 @@ at the goal, and the sessions above the goal get more cores.
 | line rate | The ports are full. MTL can carry more |
 | sender, receiver, host | The other app or a host stopped it, so MTL can carry more |
 | not known | Packets were missing, and no log says if MTL or the network lost them |
-| time | The search took 30 minutes |
+| time | The search took 45 minutes |
 | another text | A session did not start, and why |
 
 It is one measurement. To [change the goal](#change-a-goal), run the load five times.

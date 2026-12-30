@@ -38,14 +38,13 @@ CARD_MBS = {"e810": 100_000, "e830": 200_000, "e835": 200_000}
 # packet headers: 36 sessions of 1080p59 fill 100 Gb/s.
 LINE_SHARE = 0.937
 
-STEP = 4  # sessions to add at a time; after a failure they go one by one
 # MTL dumps its statistics each 10 s. The dump in which the sessions change and the one
 # after it do not count, and the next ones give the result.
 SKIPPED_DUMPS = 2
 JUDGED_DUMPS = 3
 DUMP_S = 10
 SESSION_START_S = 10  # the most that one session needs: an E830 sets a rate in 2 to 3 s
-BUDGET_S = 1800  # of the ramp of one case
+BUDGET_S = 2700  # of the ramp of one case: 36 loads of 50 s, and a margin
 SERVED = "app_serve_session_requests, "
 RUNNING = re.compile(SERVED + r"\w+ \d+: session (-?\d+), running (\d+)")
 LAUNCHED = "app lunch succ"
@@ -289,50 +288,27 @@ def judge(
     }
 
 
-def climb(first: int, most: int, change, judged, out_of_time=lambda: False) -> dict:
-    """Search the most sessions from *first* up to *most*. *change(count)* adds sessions,
-    or removes them when it is negative, and returns why that failed, or "".
-    *judged(sessions)* returns the result of a load.
+def climb(first: int, most: int, add, judged, out_of_time=lambda: False) -> dict:
+    """Search the most sessions from *first* up to *most*, one more at a time. *add(count)*
+    starts sessions, and returns why that failed, or "". *judged(sessions)* returns the
+    result of a load.
 
     Returns "sessions", 0 when not even *first* passed, "limit", what stopped it, and
     "steps", each result."""
-    steps = []
-
-    def passes(sessions: int) -> bool:
-        steps.append(judged(sessions))
-        return steps[-1]["passed"]
-
-    def end(sessions: int, limit: str) -> dict:
-        return {"sessions": sessions, "limit": limit, "steps": steps}
-
-    if not passes(first):
-        return end(0, steps[-1]["decided_by"])
-    best = now = first
-    while now < most:
-        if out_of_time():
-            return end(best, "time")
-        why = ""
-        for _ in range(min(STEP, most - now)):
-            if why := change(1):
-                break
-            now += 1
-        if now == best:
-            return end(best, why)
-        if passes(now):
-            best = now
-            if why:
-                return end(best, why)
-            continue
-        limit = steps[-1]["decided_by"]
-        while now - 1 > best:
-            if change(-1):
-                return end(best, limit)
-            now -= 1
-            if passes(now):
-                return end(now, limit)
+    steps = [judged(first)]
+    best = first if steps[0]["passed"] else 0
+    limit = steps[0]["decided_by"]
+    while not limit:
+        if best >= most:
+            limit = LINE_RATE
+        elif out_of_time():
+            limit = "time"
+        elif not (limit := add(1)):
+            steps.append(judged(best + 1))
+            if steps[-1]["passed"]:
+                best += 1
             limit = steps[-1]["decided_by"]
-        return end(best, limit)
-    return end(best, LINE_RATE)
+    return {"sessions": best, "limit": limit, "steps": steps}
 
 
 def run_ramp(
@@ -351,16 +327,13 @@ def run_ramp(
     started = time.monotonic()
     sut, other = (tx, rx) if rules["sut"] == "tx" else (rx, tx)
 
-    def change(count: int) -> str:
-        # A receiver exists as long as its sender sends.
-        order = (rx, tx) if count > 0 else (tx, rx)
-        signal = "USR1" if count > 0 else "USR2"
-        for app in order:
-            if why := app.change(abs(count), signal):
+    def add(count: int) -> str:
+        for app in (rx, tx):  # a receiver exists before its sender sends
+            if why := app.change(count, "USR1"):
                 logger.warning(f"in flight: {why}")
                 if not sut.alive():
                     return "MTL"
-                if app is tx and count > 0:
+                if app is tx:
                     rx.change(count, "USR2")  # its sessions have no sender
                 return why
         return ""
@@ -371,7 +344,7 @@ def run_ramp(
             app.start()
             if why := app.launched(60 + first * SESSION_START_S):
                 return why
-        return change(sessions - first) if sessions > first else ""
+        return add(sessions - first) if sessions > first else ""
 
     def judged(sessions: int) -> dict:
         begin = [app.dumps() + SKIPPED_DUMPS for app in (tx, rx)]
@@ -436,7 +409,7 @@ def run_ramp(
         return climb(
             first,
             most,
-            change,
+            add,
             judged,
             lambda: time.monotonic() - started > BUDGET_S,
         )
