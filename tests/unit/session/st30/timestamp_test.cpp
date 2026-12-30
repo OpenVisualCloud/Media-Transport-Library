@@ -11,6 +11,7 @@
 
 #include <gtest/gtest.h>
 
+#include "common/ut_common.h"
 #include "session/st30/st30_rx_test_base.h"
 #include "st_api.h"
 
@@ -67,44 +68,40 @@ TEST_F(St30RxTimestampTest, FrameGridSurvivesGapEndingMidFrame) {
          " packet that got through";
 }
 
-/* A long burst from behind the floor makes the redundancy filter give up and
- * accept one (ST_SESSION_REDUNDANT_ERROR_THRESHOLD), opening a frame from a
- * timestamp the stream moved past. It must land a whole number of frames back
- * on the same grid, or every later frame is spliced mid-frame. */
-TEST_F(St30RxTimestampTest, FrameGridSurvivesPacketAcceptedFromBehindTheFloor) {
-  ut30_ctx_destroy(ctx_);
-  ctx_ = ut30_ctx_create(1);
-  ASSERT_NE(ctx_, nullptr);
-
+/* A whole old frame at once is a replay, not a restart: none of it is accepted, and the
+ * frames after it are where they were. */
+TEST_F(St30RxTimestampTest, FrameGridSurvivesAReplay) {
   const int total_pkts = ppf();
   const uint32_t ticks = (uint32_t)total_pkts * spp();
-  const uint32_t first = 1000;
 
-  uint16_t seq = 0;
-  for (int f = 0; f < 2; f++)
-    for (int i = 0; i < total_pkts; i++)
-      feed(seq++, first + (uint32_t)f * ticks + (uint32_t)i * spp(), MTL_SESSION_PORT_P);
-  ASSERT_EQ(ut30_frame_log_count(ctx_), 2);
-
-  /* the second frame arrives all over again, long after the stream moved on */
-  uint64_t recv_before = received();
-  for (int i = 0; i < total_pkts; i++)
-    feed(seq++, first + ticks + (uint32_t)i * spp(), MTL_SESSION_PORT_P);
-  ASSERT_GT(received(), recv_before)
-      << "the filter must give up on a burst this long, or this case never opens"
-         " a frame from behind the floor";
-  ASSERT_EQ(ut30_frame_log_count(ctx_), 2)
-      << "the re-opened frame is partial and must not be handed up";
-
-  /* the stream continues where it left off */
-  for (int i = 0; i < total_pkts; i++)
-    feed(seq++, first + 3 * ticks + (uint32_t)i * spp(), MTL_SESSION_PORT_P);
+  ut30_feed_full_frame(ctx_, 0, 1000, MTL_SESSION_PORT_P);
+  ut30_feed_full_frame(ctx_, total_pkts, 1000 + ticks, MTL_SESSION_PORT_P);
+  const uint64_t before = received();
+  ut30_feed_full_frame(ctx_, 2 * total_pkts, 1000 + ticks, MTL_SESSION_PORT_P);
+  EXPECT_EQ(received(), before);
+  ut30_feed_full_frame(ctx_, 3 * total_pkts, 1000 + 2 * ticks, MTL_SESSION_PORT_P);
 
   ASSERT_EQ(ut30_frame_log_count(ctx_), 3);
   EXPECT_EQ(ut30_frame_log_status(ctx_, 2), ST_FRAME_STATUS_COMPLETE);
-  EXPECT_EQ(ut30_frame_log_ts(ctx_, 2), first + 3 * ticks)
-      << "a frame opened from behind the floor must snap to a whole frame back,"
-         " leaving the grid the stream joined on unchanged";
+  EXPECT_EQ(ut30_frame_log_ts(ctx_, 2), 1000 + 2 * ticks);
+}
+
+/* After a restart the first frame starts at the first packet, so it is complete and has
+ * the timestamp the sender gave it, also when that is on no grid of the old stream. */
+TEST_F(St30RxTimestampTest, FirstFrameAfterARestartIsComplete) {
+  const uint32_t first = 1000000 + 17;
+  feed_burst(0, 5, 9000000, MTL_SESSION_PORT_P); /* leaves a frame open */
+
+  ut_clock_start(1000000000ull, 0);
+  feed(5000, first - 50 * 48, MTL_SESSION_PORT_P);
+  ut_clock_start(1050000000ull, 0);
+  ut30_feed_full_frame(ctx_, 5001, first, MTL_SESSION_PORT_P);
+  ut_clock_stop();
+
+  EXPECT_EQ(ut30_stat_frames_incomplete(ctx_), 1u) << "the open frame of the old stream";
+  ASSERT_EQ(ut30_frame_log_count(ctx_), 1);
+  EXPECT_EQ(ut30_frame_log_status(ctx_, 0), ST_FRAME_STATUS_COMPLETE);
+  EXPECT_EQ(ut30_frame_log_ts(ctx_, 0), first);
 }
 
 /* 32-bit timestamp wraparound from near UINT32_MAX past zero. Positional

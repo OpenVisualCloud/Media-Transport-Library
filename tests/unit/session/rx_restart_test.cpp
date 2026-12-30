@@ -512,7 +512,8 @@ TEST_P(RxRestartTest, CountersAfterARestart) {
 }
 
 INSTANTIATE_TEST_SUITE_P(Media, RxRestartTest,
-                         ::testing::Values(Media{"anc_60", false, 90000, 1500},
+                         ::testing::Values(Media{"audio_1ms", true, 48000, 48},
+                                           Media{"anc_60", false, 90000, 1500},
                                            Media{"anc_50", false, 90000, 1800},
                                            Media{"anc_24", false, 90000, 3750}),
                          [](const auto& info) { return std::string(info.param.name); });

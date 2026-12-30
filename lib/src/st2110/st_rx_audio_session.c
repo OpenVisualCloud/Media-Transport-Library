@@ -13,6 +13,7 @@
 #include "../mt_pcap.h"
 #include "../mt_stat.h"
 #include "st_rx_common.h"
+#include "st_rx_restart.h"
 #include "st_rx_timing_parser.h"
 
 static inline uint16_t rx_audio_queue_id(struct st_rx_audio_session_impl* s,
@@ -273,8 +274,7 @@ static int rx_audio_session_open_frame(struct st_rx_audio_session_impl* s,
     return -EIO;
   }
 
-  /* Floor onto the grid s->tmstamp carries so frame boundaries never move. Signed:
-   * the redundancy filter can force-accept a packet from behind the floor. */
+  /* Floor onto the grid s->tmstamp carries so frame boundaries never move. */
   int64_t ticks = s->rtp_ticks_per_frame ? s->rtp_ticks_per_frame : 1;
   uint32_t grid_base = (uint32_t)(s->tmstamp + 1);
   int32_t delta = mt_seq32_diff(tmstamp, grid_base);
@@ -370,6 +370,51 @@ static void rx_audio_session_frame_notify(struct mtl_main_impl* impl,
   s->st30_cur_frame = NULL;
 }
 
+/* the next packet starts a new stream */
+static void rx_audio_session_forget_stream(struct st_rx_audio_session_impl* s) {
+  for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) s->latest_seq_id[i] = -1;
+  s->session_seq_id = -1;
+  s->tmstamp = -1;
+  st_rx_restart_init(&s->restart);
+}
+
+/* the first packet of a stream, on its port and in the session, is the next after the one
+ * before it */
+static inline void rx_audio_session_join(struct st_rx_audio_session_impl* s,
+                                         enum mtl_session_port s_port, uint16_t seq_id,
+                                         uint32_t tmstamp) {
+  if (unlikely(s->latest_seq_id[s_port] == -1)) s->latest_seq_id[s_port] = seq_id - 1;
+  if (unlikely(s->session_seq_id == -1)) s->session_seq_id = seq_id - 1;
+  if (unlikely(s->tmstamp == -1)) s->tmstamp = tmstamp - 1;
+}
+
+/* For an old packet: false unless its sender started again. Then the session joins that
+ * stream, as it does with its first packet. */
+static bool rx_audio_session_follow_restart(struct mtl_main_impl* impl,
+                                            struct st_rx_audio_session_impl* s,
+                                            enum mtl_session_port s_port, uint16_t seq_id,
+                                            uint32_t tmstamp) {
+  int64_t hold_ns = ST_RX_RESTART_NS;
+
+  /* with one port no packet can be a late copy, so 20 packets are enough */
+  if (s->ops.num_port == 1) hold_ns = (int64_t)(20 * st30_get_packet_time(s->ops.ptime));
+
+  if (!st_rx_sender_restarted(impl, &s->restart, &s->port_user_stats.common,
+                              s->ops.num_port, s_port, tmstamp, s->tmstamp,
+                              st30_get_sample_rate(s->ops.sampling), hold_ns))
+    return false;
+
+  warn("%s(%d,%d), the sender started again: seq_id %u after %d, timestamp %u after %u\n",
+       __func__, s->idx, s_port, seq_id, s->session_seq_id, tmstamp,
+       (uint32_t)s->tmstamp);
+  s->port_user_stats.common.stat_pkts_redundant--;
+  if (s->st30_cur_frame) rx_audio_session_frame_notify(impl, s);
+  rx_audio_session_forget_stream(s);
+  rx_audio_session_join(s, s_port, seq_id, tmstamp);
+  s->latest_seq_id[s_port] = seq_id; /* it is counted already */
+  return true;
+}
+
 static int rx_audio_session_handle_frame_pkt(struct mtl_main_impl* impl,
                                              struct st_rx_audio_session_impl* s,
                                              struct rte_mbuf* mbuf,
@@ -414,9 +459,7 @@ static int rx_audio_session_handle_frame_pkt(struct mtl_main_impl* impl,
 
   enum mtl_port port = mt_port_logic2phy(s->port_maps, s_port);
 
-  if (unlikely(s->latest_seq_id[s_port] == -1)) s->latest_seq_id[s_port] = seq_id - 1;
-  if (unlikely(s->session_seq_id == -1)) s->session_seq_id = seq_id - 1;
-  if (unlikely(s->tmstamp == -1)) s->tmstamp = tmstamp - 1;
+  rx_audio_session_join(s, s_port, seq_id, tmstamp);
 
   /* redundant stream seq_id out of order is not a big deal as long as stream is continous
    */
@@ -446,20 +489,10 @@ static int rx_audio_session_handle_frame_pkt(struct mtl_main_impl* impl,
   if (!mt_seq32_greater(tmstamp, s->tmstamp)) {
     dbg("%s(%d,%d), drop as pkt seq_id %u (%u) or tmstamp %u (%ld) is old\n", __func__,
         s->idx, s_port, seq_id, s->latest_seq_id[s_port], tmstamp, s->tmstamp);
-    s->redundant_error_cnt[s_port]++;
     s->port_user_stats.common.stat_pkts_redundant++;
-    for (int i = 0; i < s->ops.num_port; i++) {
-      if (s->redundant_error_cnt[i] < ST_SESSION_REDUNDANT_ERROR_THRESHOLD) {
-        return -EAGAIN; /* filtered redundant, not an error */
-      }
-    }
-    /* threshold exceeded on all ports — accept the packet and undo the redundant count
-     * so the packet is only counted as received, not both */
-    s->port_user_stats.common.stat_pkts_redundant--;
-    warn("%s(%d), redundant error threshold reached, accept packet tmstamp (%d) %ld\n",
-         __func__, s->idx, tmstamp, s->tmstamp);
+    if (!rx_audio_session_follow_restart(impl, s, s_port, seq_id, tmstamp))
+      return -EAGAIN; /* filtered redundant, not an error */
   }
-  s->redundant_error_cnt[s_port] = 0;
 
   /* hole in seq id packets going into the session check if the seq_id of the session is
    * consistent */
@@ -531,8 +564,6 @@ static int rx_audio_session_handle_rtp_pkt(struct mtl_main_impl* impl,
       sizeof(struct st_rfc3550_audio_hdr) - sizeof(struct st_rfc3550_rtp_hdr);
   struct st_rfc3550_rtp_hdr* rtp =
       rte_pktmbuf_mtod_offset(mbuf, struct st_rfc3550_rtp_hdr*, hdr_offset);
-  MTL_MAY_UNUSED(impl);
-  MTL_MAY_UNUSED(s_port);
 
   uint16_t seq_id = ntohs(rtp->seq_number);
   uint8_t payload_type = rtp->payload_type;
@@ -554,9 +585,7 @@ static int rx_audio_session_handle_rtp_pkt(struct mtl_main_impl* impl,
     }
   }
 
-  if (unlikely(s->latest_seq_id[s_port] == -1)) s->latest_seq_id[s_port] = seq_id - 1;
-  if (unlikely(s->session_seq_id == -1)) s->session_seq_id = seq_id - 1;
-  if (unlikely(s->tmstamp == -1)) s->tmstamp = tmstamp - 1;
+  rx_audio_session_join(s, s_port, seq_id, tmstamp);
 
   /* redundant stream seq_id out of order is not a big deal as long as stream is continous
    */
@@ -585,21 +614,10 @@ static int rx_audio_session_handle_rtp_pkt(struct mtl_main_impl* impl,
   if (!mt_seq32_greater(tmstamp, s->tmstamp)) {
     dbg("%s(%d,%d), drop as pkt seq_id %u (%u) or tmstamp %u (%ld) is old\n", __func__,
         s->idx, s_port, seq_id, s->latest_seq_id[s_port], tmstamp, s->tmstamp);
-    s->redundant_error_cnt[s_port]++;
     s->port_user_stats.common.stat_pkts_redundant++;
-    for (int i = 0; i < s->ops.num_port; i++) {
-      if (s->redundant_error_cnt[i] < ST_SESSION_REDUNDANT_ERROR_THRESHOLD) {
-        return -EAGAIN; /* filtered redundant, not an error */
-      }
-    }
-
-    /* threshold exceeded on all ports — accept the packet and undo the redundant count
-     * so the packet is only counted as received, not both */
-    s->port_user_stats.common.stat_pkts_redundant--;
-    warn("%s(%d), redundant error threshold reached, accept packet tmstamp (%d) %ld\n",
-         __func__, s->idx, tmstamp, s->tmstamp);
+    if (!rx_audio_session_follow_restart(impl, s, s_port, seq_id, tmstamp))
+      return -EAGAIN; /* filtered redundant, not an error */
   }
-  s->redundant_error_cnt[s_port] = 0;
   s->tmstamp = tmstamp;
 
   /* hole in seq id packets going into the session check if the seq_id of the session is
@@ -635,10 +653,7 @@ static void rx_audio_session_reset(struct st_rx_audio_session_impl* s,
                                    bool init_stat_time_now) {
   if (!s) return;
 
-  s->session_seq_id = -1;
-  s->latest_seq_id[MTL_SESSION_PORT_P] = -1;
-  s->latest_seq_id[MTL_SESSION_PORT_R] = -1;
-  s->tmstamp = -1;
+  rx_audio_session_forget_stream(s);
   s->frame_recv_size = 0;
   s->burst_loss_cnt = 0;
   s->st30_cur_frame = NULL;
@@ -650,9 +665,6 @@ static void rx_audio_session_reset(struct st_rx_audio_session_impl* s,
   mt_stat_u64_init(&s->stat_time);
   memset(&s->port_user_stats, 0, sizeof(s->port_user_stats));
   memset(&s->stat_snapshot, 0, sizeof(s->stat_snapshot));
-  for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) {
-    s->redundant_error_cnt[i] = 0;
-  }
 
   if (init_stat_time_now) s->usdt_dump_fd = -1;
 }
@@ -1280,12 +1292,7 @@ static int rx_audio_session_update_src(struct mtl_main_impl* impl,
     s->st30_dst_port[i] =
         (ops->udp_port[i]) ? (ops->udp_port[i]) : (ST30_RX_DEFAULT_UDP_PORT + idx * 2);
   }
-  /* reset seq id */
-
-  s->session_seq_id = -1;
-  s->latest_seq_id[MTL_SESSION_PORT_P] = -1;
-  s->latest_seq_id[MTL_SESSION_PORT_R] = -1;
-  s->tmstamp = -1;
+  rx_audio_session_forget_stream(s);
 
   ret = rx_audio_session_init_hw(impl, s);
   if (ret < 0) {
@@ -1886,6 +1893,7 @@ int st30_rx_reset_session_stats(st30_rx_handle handle) {
   memset(&s->port_user_stats, 0, sizeof(s->port_user_stats));
   memset(&s->stat_snapshot, 0, sizeof(s->stat_snapshot));
   rte_atomic32_set(&s->stat_frames_received, 0);
+  st_rx_restart_init(&s->restart); /* it counts with them */
   rte_spinlock_unlock(&s->mgr->mutex[s->idx]);
   MT_HANDLE_RELEASE(s_impl);
   return 0;

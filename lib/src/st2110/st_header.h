@@ -1186,10 +1186,7 @@ struct st_rx_audio_session_impl {
   int session_seq_id;     /* global session seq id to track continuity across redundant */
   int latest_seq_id[MTL_SESSION_PORT_MAX]; /* latest seq id */
 
-  /* Redundant packet threshold guard: Accept packets after error threshold
-   * to prevent deadlock when streams reset or have large timestamp jumps.
-   * Handles edge case of 2^31 timestamp wraparound (highly unlikely). */
-  int redundant_error_cnt[MTL_SESSION_PORT_MAX];
+  struct st_rx_restart restart;
 
   uint32_t first_pkt_rtp_ts; /* rtp time stamp for the first pkt */
   uint64_t first_pkt_ptp_ts; /* PTP time stamp for the first pkt */
