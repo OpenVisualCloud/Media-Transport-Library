@@ -685,6 +685,7 @@ static GstFlowReturn gst_mtl_st20p_tx_zero_copy(Gst_Mtl_St20p_Tx* sink, GstBuffe
   parent = malloc(sizeof(GstSt20pTxExternalDataParent));
   if (!parent) {
     GST_ERROR("Failed to allocate memory for parent structure");
+    gst_buffer_unref(buf);
     return GST_FLOW_ERROR;
   }
   parent->buf = buf;
@@ -695,7 +696,8 @@ static GstFlowReturn gst_mtl_st20p_tx_zero_copy(Gst_Mtl_St20p_Tx* sink, GstBuffe
     child = malloc(sizeof(GstSt20pTxExternalDataChild));
     if (!child) {
       GST_ERROR("Failed to allocate memory for child structure");
-      free(parent);
+      gst_mtl_st20p_tx_parent_release(parent, buffer_n - i);
+      return GST_FLOW_ERROR;
     }
     memset(child, 0, sizeof(GstSt20pTxExternalDataChild));
     child->parent = parent;

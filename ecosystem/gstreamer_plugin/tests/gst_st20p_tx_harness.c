@@ -11,7 +11,10 @@
 #define st20p_tx_put_frame ut_st20p_tx_put_frame
 #define st20p_tx_put_ext_frame ut_st20p_tx_put_ext_frame
 #define st20p_tx_notify_ext_frame_free ut_st20p_tx_notify_ext_frame_free
+#define malloc ut_malloc
+static void* ut_malloc(size_t size) __attribute__((noinline));
 #include "../gst_mtl_st20p_tx.c"
+#undef malloc
 
 static struct st20p_tx_ops ops;
 static struct st_frame* frame;
@@ -23,6 +26,19 @@ static int no_frame;
 static int late_done;
 static struct st_frame sent[4];
 static int sent_waiting;
+static int malloc_fails;
+
+static void* ut_malloc(size_t size) {
+  if (malloc_fails && !--malloc_fails) return NULL;
+  return malloc(size);
+}
+
+int ut_gst_st20p_tx_fail_malloc(int call) {
+  int left = malloc_fails;
+
+  malloc_fails = call;
+  return left != 0;
+}
 
 st20p_tx_handle ut_st20p_tx_create(mtl_handle mt, struct st20p_tx_ops* tx_ops) {
   (void)mt;

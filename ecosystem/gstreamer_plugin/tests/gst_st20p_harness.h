@@ -9,6 +9,7 @@
 #define _GST_ST20P_HARNESS_H_
 
 #include <gst/video/video.h>
+#include <mtl/mtl_api.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -27,6 +28,10 @@ void ut_gst_st20p_tx_set_no_frame(int no_frame);
  * buffer. */
 void ut_gst_st20p_tx_set_late_done(int late);
 
+/* The call'th malloc() of the next element fails, 0: none. Returns whether the one asked
+ * for before did not come. */
+int ut_gst_st20p_tx_fail_malloc(int call);
+
 /* Whether the last call told the streaming thread that the session is ready before it had
  * the frame size. */
 int ut_gst_st20p_tx_ready_before_size(void);
@@ -40,6 +45,13 @@ int ut_gst_st20p_rx_live_buffers(void);
 /* Receive one picture with an mtl_st20p_rx. Returns NULL on failure. */
 GstBuffer* ut_gst_st20p_rx(const char* pixel_format, int width, int height,
                            int interlaced, uint8_t* wire);
+
+/* The handle that the elements share, with a stubbed MTL that starts once as DPDK does.
+ */
+mtl_handle ut_gst_common_init(void);
+int ut_gst_common_deinit(mtl_handle handle);
+/* MTL is started and not freed. */
+int ut_gst_common_runs(void);
 
 #ifdef __cplusplus
 }

@@ -6,16 +6,20 @@
 #include <config.h>
 #endif
 
+#include <unistd.h>
+
 #include "gst_mtl_common.h"
 
 /* Shared handle for the MTL library used across plugins in the pipeline */
 struct gst_common_handle {
   mtl_handle mtl_handle;
   int mtl_handle_reference_count;
+  pid_t pid;
+  struct mtl_init_params params;
   pthread_mutex_t mutex;
 };
 
-static struct gst_common_handle common_handle = {0, 0, PTHREAD_MUTEX_INITIALIZER};
+static struct gst_common_handle common_handle = {.mutex = PTHREAD_MUTEX_INITIALIZER};
 
 gboolean gst_mtl_common_parse_input_finfo(const GstVideoFormatInfo* finfo,
                                           enum st_frame_fmt* fmt) {
@@ -707,6 +711,29 @@ gboolean gst_mtl_common_parse_general_arguments(struct mtl_init_params* mtl_init
   return ret;
 }
 
+/* DPDK starts only once in a process. So MTL is only stopped when no element uses it, for
+ * the next pipeline, and freed here. Not in a child of fork(), whose parent still runs.
+ */
+static void uninit_shared_handle(void) {
+  if (common_handle.pid == getpid() && !common_handle.mtl_handle_reference_count)
+    mtl_uninit(common_handle.mtl_handle);
+}
+
+/* An element that names no port takes those that MTL has. */
+static gboolean asks_for_other_ports(GeneralArgs* general_args) {
+  const struct mtl_init_params* has = &common_handle.params;
+  struct mtl_init_params asks = {0};
+
+  if (!general_args) return FALSE;
+  gst_mtl_common_parse_general_arguments(&asks, general_args);
+  return asks.num_ports &&
+         (asks.num_ports != has->num_ports ||
+          memcmp(asks.port, has->port, sizeof(asks.port)) ||
+          memcmp(asks.sip_addr, has->sip_addr, sizeof(asks.sip_addr)) ||
+          memcmp(asks.tx_queues_cnt, has->tx_queues_cnt, sizeof(asks.tx_queues_cnt)) ||
+          memcmp(asks.rx_queues_cnt, has->rx_queues_cnt, sizeof(asks.rx_queues_cnt)));
+}
+
 /**
  * Initializes the device with the given parameters.
  *
@@ -729,9 +756,27 @@ mtl_handle gst_mtl_common_init_handle(GeneralArgs* general_args,
 
   pthread_mutex_lock(&common_handle.mutex);
 
+  if (common_handle.pid && common_handle.pid != getpid()) {
+    GST_ERROR("MTL runs in the parent of this process, and does not work after fork()");
+    pthread_mutex_unlock(&common_handle.mutex);
+    return NULL;
+  }
+
   if (!force_to_initialize_new_instance && common_handle.mtl_handle) {
     GST_INFO("Mtl is already initialized with shared handle %p",
              common_handle.mtl_handle);
+    /* the last user stopped it */
+    if (!common_handle.mtl_handle_reference_count) {
+      if (asks_for_other_ports(general_args))
+        GST_WARNING(
+            "MTL starts again with the ports, addresses and queues of the first "
+            "pipeline");
+      if (mtl_start(common_handle.mtl_handle)) {
+        GST_ERROR("Failed to start MTL library again");
+        pthread_mutex_unlock(&common_handle.mutex);
+        return NULL;
+      }
+    }
     common_handle.mtl_handle_reference_count++;
 
     pthread_mutex_unlock(&common_handle.mutex);
@@ -751,6 +796,7 @@ mtl_handle gst_mtl_common_init_handle(GeneralArgs* general_args,
     return NULL;
   }
 
+  if (!force_to_initialize_new_instance) common_handle.params = mtl_init_params;
   handle = mtl_init(&mtl_init_params);
   if (!handle) {
     GST_ERROR("Failed to initialize MTL library");
@@ -775,6 +821,8 @@ mtl_handle gst_mtl_common_init_handle(GeneralArgs* general_args,
   GST_INFO("MTL shared handle reference count incremented to: %d",
            common_handle.mtl_handle_reference_count);
   common_handle.mtl_handle = handle;
+  common_handle.pid = getpid();
+  if (atexit(uninit_shared_handle)) GST_WARNING("MTL will not be freed at the exit");
   pthread_mutex_unlock(&common_handle.mutex);
   return common_handle.mtl_handle;
 }
@@ -782,7 +830,7 @@ mtl_handle gst_mtl_common_init_handle(GeneralArgs* general_args,
 /**
  * Deinitialize the MTL handle.
  * If the handle is the shared handle, the reference count is decremented.
- * If the reference count reaches zero, the handle is deinitialized.
+ * If the reference count reaches zero, MTL is stopped, and freed when the process ends.
  * If the handle is not the shared handle, it is deinitialized immediately.
  */
 gint gst_mtl_common_deinit_handle(mtl_handle* handle) {
@@ -809,7 +857,12 @@ gint gst_mtl_common_deinit_handle(mtl_handle* handle) {
       return -EINVAL;
     }
 
-    GST_INFO("Deinitializing shared handle");
+    GST_INFO("Stopping the shared handle");
+    ret = mtl_stop(*handle);
+    if (ret) GST_ERROR("Failed to stop MTL library");
+    *handle = NULL;
+    pthread_mutex_unlock(&common_handle.mutex);
+    return ret;
   }
 
   ret = mtl_stop(*handle);

@@ -3,6 +3,8 @@
  */
 
 #include <gtest/gtest.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include <cstdint>
 #include <cstring>
@@ -294,6 +296,22 @@ TEST_P(GstSt20pTx, ReleasesTheBufferWithoutAFrame) {
   gst_buffer_unref(buf);
 }
 
+TEST_P(GstSt20pTx, ReleasesTheBufferWithoutHeapMemory) {
+  const Picture& p = GetParam();
+
+  for (int call : {1, 2}) {
+    GstBuffer* buf = packedBuffer(p, p.height);
+    gst_buffer_ref(buf);
+    ut_gst_st20p_tx_fail_malloc(call);
+    int ret = send(p, buf, wire_);
+    /* the copy path of v210 allocates nothing */
+    bool copies = ut_gst_st20p_tx_fail_malloc(0);
+    EXPECT_EQ(ret, copies ? 1 : -1) << "call " << call;
+    EXPECT_EQ(GST_MINI_OBJECT_REFCOUNT_VALUE(buf), 1) << "call " << call;
+    gst_buffer_unref(buf);
+  }
+}
+
 class GstSt20pRx : public GstSt20p {};
 
 TEST_P(GstSt20pRx, FillsTheDefaultLayout) {
@@ -369,4 +387,37 @@ TEST_F(GstSt20p, TxHasTheFrameSizeBeforeTheSessionIsReady) {
 
   ASSERT_EQ(send(p, packedBuffer(p, p.height), wire_), 1);
   EXPECT_FALSE(ut_gst_st20p_tx_ready_before_size());
+}
+
+/* DPDK starts only once in a process, so MTL has to outlive a pipeline. */
+TEST(GstMtlCommon, ASecondPipelineGetsARunningMtl) {
+  mtl_handle first = ut_gst_common_init();
+  mtl_handle both = ut_gst_common_init();
+
+  ASSERT_NE(first, nullptr);
+  EXPECT_EQ(both, first);
+  EXPECT_EQ(ut_gst_common_deinit(both), 0);
+  EXPECT_TRUE(ut_gst_common_runs());
+  EXPECT_EQ(ut_gst_common_deinit(first), 0);
+  EXPECT_FALSE(ut_gst_common_runs());
+
+  mtl_handle second = ut_gst_common_init();
+  ASSERT_NE(second, nullptr);
+  EXPECT_TRUE(ut_gst_common_runs());
+  EXPECT_EQ(ut_gst_common_deinit(second), 0);
+  EXPECT_FALSE(ut_gst_common_runs());
+}
+
+/* The child has the memory of MTL but not its threads. */
+TEST(GstMtlCommon, AChildOfForkGetsNoMtl) {
+  mtl_handle handle = ut_gst_common_init();
+  ASSERT_NE(handle, nullptr);
+
+  pid_t child = fork();
+  ASSERT_GE(child, 0);
+  if (!child) _exit(ut_gst_common_init() ? 1 : 0);
+  int status = -1;
+  ASSERT_EQ(waitpid(child, &status, 0), child);
+  EXPECT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+  EXPECT_EQ(ut_gst_common_deinit(handle), 0);
 }

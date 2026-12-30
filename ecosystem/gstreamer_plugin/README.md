@@ -137,6 +137,10 @@ This flag is useful for redundant-path setups where one leg may be absent at sta
 > Generally, the `log-level`, `dev-port`, `dev-ip`, `tx-queues`, and `rx-queues` are used to initialize the MTLlibrary. As the MTL library handle is shared between MTL
 > GStreamer plugins of the same pipeline, you only need to pass them once when specifying the arguments for the firstly initialized pipeline. Nothing happens when you specify them elsewhere;
 > they will just be ignored after the initialization of MTL has already happened.
+>
+> MTL starts only once in a process. When the last element is gone it stops, and a later pipeline of the
+> same process starts it again with the ports and queues of the first one.
+> The ports and huge pages stay in use until the process ends.
 
 ### 2.3. General capabilities
 

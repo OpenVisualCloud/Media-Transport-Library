@@ -24,7 +24,7 @@ gst_deps = [dependency('gstreamer-1.0', version : '>=1.19', required : true),
 gtest_dep = dependency('gtest', main : true, required : true)
 threads_dep = dependency('threads', required : true)
 
-executable('GstreamerPluginUnitTest', '../gst_mtl_common.c', 'gst_st20p_tx_harness.c', 'gst_st20p_rx_harness.c',
+executable('GstreamerPluginUnitTest', 'gst_common_harness.c', 'gst_st20p_tx_harness.c', 'gst_st20p_rx_harness.c',
   'gst_st20p_test.cpp',
   # As in the plugin build.
   c_args : ['-Wall', '-Werror', '-Wno-discarded-qualifiers', '-Wno-stringop-truncation'],
