@@ -473,6 +473,22 @@ struct st40_tx_ops {
   int (*notify_frame_done)(void* priv, uint16_t frame_idx,
                            struct st40_tx_frame_meta* meta);
 
+  /**
+   * Optional. Callback triggered when a frame epoch is omitted/skipped in the lib.
+   * This occurs when the transmission timing falls behind schedule and an epoch
+   * must be skipped to maintain synchronization. (or in the user pacing mode
+   * when the epoch of the user time is already past: the frame is not dropped for this
+   * and goes out at once, but can still be refused for another reason, such as too much
+   * ANC data for one packet. epoch_skipped is the number of epochs from the user time to
+   * the current one; not with ST40_TX_FLAG_EXACT_USER_PACING, which falls back to the
+   * default pacing).
+   *
+   * Like the other callbacks, it runs in the lcore tasklet with the lock of the
+   * session held: it must not block, call st40_tx_create(), st40_tx_free(),
+   * st40_tx_update_destination() or mtl_stop(), or take a lock that the app holds around
+   * one of these calls, as they can wait for each other forever. The statistics
+   * functions of the session work.
+   */
   int (*notify_frame_late)(void* priv, uint64_t epoch_skipped);
 
   /** Optional. UDP source port number, leave as 0 to use same port as dst */
@@ -651,8 +667,9 @@ struct st40_rx_user_stats {
 /**
  * Retrieve the general statistics(I/O) for one tx st2110-40(ancillary) session.
  *
- * @note Thread-safe. Briefly acquires the per-session spinlock. Do not call it from
- * this session's callbacks: they may run with that spinlock held, so it deadlocks.
+ * @note Thread-safe and callable from any callback, this session's own included: it takes
+ * no session lock and does not wait for the tasklets. The counters are read one by one
+ * while the tasklets run, so the fields are not one instant.
  * @param handle
  *   The handle to the tx st2110-40(ancillary) session.
  * @param stats
@@ -666,8 +683,9 @@ int st40_tx_get_session_stats(st40_tx_handle handle, struct st40_tx_user_stats* 
 /**
  * Reset the general statistics(I/O) for one tx st2110-40(ancillary) session.
  *
- * @note Thread-safe. Briefly acquires the per-session spinlock. Do not call it from
- * this session's callbacks: they may run with that spinlock held, so it deadlocks.
+ * @note Thread-safe and callable from any callback, this session's own included. It does
+ * not clear the counters the tasklets update; it records their current values as the
+ * baseline st40_tx_get_session_stats() counts from.
  * @param handle
  *   The handle to the tx st2110-40(ancillary) session.
  * @return

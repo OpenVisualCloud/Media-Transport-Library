@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <vector>
 
 #include "session/st40_tx_harness.h"
 
@@ -143,6 +144,13 @@ TEST_F(St40TxPacingTest, RequiredTaiRoundingToZeroFallsBackToCurrentEpoch) {
   EXPECT_EQ(ut_txa_notify_late_calls(ctx_), 0);
 }
 
+TEST_F(St40TxPacingTest, RequiredTaiInTheCurrentEpochIsNotLate) {
+  ut_txa_set_cur_epochs(ctx_, kInitialEpoch);
+  EXPECT_EQ(ut_txa_calc_epoch(ctx_, kCurrentTai + kFramePeriodNs - 1, kCurrentTai),
+            kCurrentEpoch);
+  ExpectNoPacingStats();
+}
+
 TEST_F(St40TxPacingTest, FutureValidationBoundaryIsInclusive) {
   constexpr uint64_t future_boundary_tai = kCurrentTai + kNanosecondsPerSecond;
   ut_txa_set_cur_epochs(ctx_, kInitialEpoch);
@@ -178,7 +186,9 @@ TEST_F(St40TxPacingTest, RepeatedInvalidTimestampsAccumulateWithoutEpochRecovery
   EXPECT_EQ(ut_txa_stat_epoch_onward(ctx_), 0u);
   EXPECT_EQ(ut_txa_stat_epoch_drop(ctx_), 0u);
   EXPECT_EQ(ut_txa_stat_epoch_mismatch(ctx_), 0u);
-  EXPECT_EQ(ut_txa_notify_late_calls(ctx_), 0);
+  EXPECT_EQ(ut_txa_notify_late_calls(ctx_), 1);
+  EXPECT_EQ(ut_txa_notify_late_last_delta(ctx_),
+            kCurrentEpoch - invalid_past_tai / kFramePeriodNs);
 }
 
 TEST_F(St40TxPacingTest, CurEpochWrapResyncsWithoutRecoveryStats) {
@@ -311,12 +321,36 @@ TEST_F(St40TxPacingTest, FrameTaskletInvalidTimestampStillBuildsFrame) {
   EXPECT_EQ(ut_txa_stat_epoch_onward(ctx_), 0u);
   EXPECT_EQ(ut_txa_stat_epoch_drop(ctx_), 0u);
   EXPECT_EQ(ut_txa_stat_epoch_mismatch(ctx_), 1u);
-  EXPECT_EQ(ut_txa_notify_late_calls(ctx_), 0);
+  EXPECT_EQ(ut_txa_notify_late_calls(ctx_), 1);
+  EXPECT_EQ(ut_txa_notify_late_last_delta(ctx_),
+            kCurrentEpoch - invalid_past_tai / kFramePeriodNs);
   EXPECT_EQ(ut_txa_notify_frame_done_calls(ctx_), 1);
   EXPECT_TRUE(ut_txa_frame_is_waiting(ctx_));
   EXPECT_EQ(ut_txa_stat_port_build(ctx_), 1u);
   EXPECT_EQ(ut_txa_stat_port_packets(ctx_), 1u);
   EXPECT_EQ(ut_txa_stat_port_frames(ctx_), 1u);
+}
+
+/* the report comes before the build, which refuses an ANC of over 255 words */
+TEST_F(St40TxPacingTest, FrameTaskletReportsALateFrameThatItThenRefuses) {
+  ut_txa_set_user_pacing(ctx_, true);
+  ut_txa_set_cur_epochs(ctx_, kInitialEpoch);
+  ut_txa_set_mock_ptp_time(ctx_, kCurrentTai);
+  ut_txa_set_mock_tsc_time(ctx_, kCurrentTsc);
+  ASSERT_EQ(ut_txa_prepare_frame_tasklet(ctx_, ST10_TIMESTAMP_FMT_TAI,
+                                         kCurrentTai - 2 * kFramePeriodNs, 1),
+            0);
+  std::vector<uint8_t> data(256);
+  ut_txa_set_frame_payload(ctx_, data.data(), data.size());
+  ut_txa_set_anc_meta(ctx_, data.size(), 1);
+
+  ut_txa_step_frame_tasklet(ctx_);
+  ut_txa_step_frame_tasklet(ctx_);
+
+  EXPECT_EQ(ut_txa_notify_late_calls(ctx_), 1);
+  EXPECT_EQ(ut_txa_notify_late_last_delta(ctx_), 2u);
+  EXPECT_EQ(ut_txa_notify_frame_done_calls(ctx_), 1);
+  EXPECT_EQ(ut_txa_queued_packets(ctx_), 0u);
 }
 
 TEST_F(St40TxPacingTest, ExactUserPacingUsesTimestampVerbatim) {
@@ -347,6 +381,15 @@ TEST_F(St40TxPacingTest, ExactPastHalfFrameTimestampCountsErrorAndMismatch) {
   EXPECT_EQ(ut_txa_stat_error_user_timestamp(ctx_), 1u);
   EXPECT_EQ(ut_txa_stat_epoch_onward(ctx_), 0u);
   EXPECT_EQ(ut_txa_stat_epoch_drop(ctx_), 0u);
+  EXPECT_EQ(ut_txa_notify_late_calls(ctx_), 0);
+}
+
+TEST_F(St40TxPacingTest, ExactRequiredTaiInThePastIsNotReportedLate) {
+  ut_txa_set_user_pacing(ctx_, true);
+  ut_txa_set_exact_user_pacing(ctx_, true);
+  ut_txa_set_cur_epochs(ctx_, kInitialEpoch);
+  ut_txa_calc_epoch(ctx_, kCurrentTai, kCurrentTai - 5 * kFramePeriodNs);
+  EXPECT_EQ(ut_txa_stat_error_user_timestamp(ctx_), 1u);
   EXPECT_EQ(ut_txa_notify_late_calls(ctx_), 0);
 }
 

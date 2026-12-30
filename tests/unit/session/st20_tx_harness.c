@@ -1216,6 +1216,16 @@ static void ut_txv_frame_setup(struct ut_txv_ctx* ctx, struct st_frame_trans* fr
   s->ops.height = 1;
 }
 
+void ut_txv_set_app_ops(ut_txv_ctx* ctx, const struct st20_tx_ops* ops) {
+  struct st20_tx_ops* s_ops = &ctx->session.ops;
+
+  s_ops->priv = ops->priv;
+  s_ops->flags = ops->flags;
+  s_ops->get_next_frame = ops->get_next_frame;
+  s_ops->notify_frame_done = ops->notify_frame_done;
+  s_ops->notify_frame_late = ops->notify_frame_late;
+}
+
 int ut_txv_run_frame_tasklet(ut_txv_ctx* ctx, enum st10_timestamp_fmt tfmt,
                              uint64_t timestamp, uint64_t* packet_tsc,
                              uint64_t* packet_ptp) {

@@ -11,17 +11,17 @@ st<NN>_<rx|tx>_reset_session_stats(handle);
 ```
 
 `<NN>` ∈ `20` video, `30` audio, `40` ancillary (fast metadata included).
-All counters are `uint64_t` and monotonic until reset. `get_session_stats` copies the
-transport counters under the per-session spinlock, which the session tasklet holds while
-updating them. Exceptions, whose snapshot is not consistent across fields: the frame
-counters a pipeline overlays (`stat_frames_sent`, `stat_frames_dropped`, ...) are relaxed
-atomics read outside that lock; RX video with a dedicated packet lcore updates its counters
-without the lock; and TX video (`st20_tx_*`, `st20p_tx_*`) takes no session lock at all:
-its get reads each counter while the tasklets run, and its reset records the current
+All counters are `uint64_t` and monotonic until reset. The RX sessions copy the transport
+counters under the per-session spinlock, which the session tasklet holds while updating them.
+Exceptions, whose snapshot is not consistent across fields: the frame counters a pipeline
+overlays (`stat_frames_sent`, `stat_frames_dropped`, ...) are relaxed atomics read outside
+that lock; and RX video with a dedicated packet lcore updates its counters without the lock.
+The TX sessions take no session lock at all, so their snapshot is not consistent across fields
+either: the get reads each counter while the tasklets run, and the reset records the current
 values as the baseline the get subtracts.
-Callbacks of the other session types may run with that spinlock held, so do not call
-`get_session_stats` or `reset_session_stats` from a callback of the same session: it
-deadlocks. TX video stats work from any callback.
+TX stats work from any callback. RX callbacks may run with that spinlock held, so do not call
+`get_session_stats` or `reset_session_stats` of an RX session from a callback of the same
+session: RX video returns `-EBUSY`, audio and ancillary deadlock.
 
 ## RX packet processing pipeline
 
@@ -279,6 +279,8 @@ group leaks in — confirm via `stat_pkts_wrong_pt_dropped` / `stat_pkts_wrong_s
  │                                                                             │
  │     timestamp invalid     ──► stat_error_user_timestamp++                   │
  │                               (the frame is still scheduled)                │
+ │     USER_PACING without EXACT, epoch in the past (video/anc)                │
+ │                           ──► notify_frame_late() (if app registered)       │
  └──────┬───────────────────────────────────────────────────────────────────────┘
         │
         ▼

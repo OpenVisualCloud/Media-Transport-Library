@@ -180,10 +180,19 @@ struct st40p_tx_ops {
 
   /**
    * Optional. Callback when frame timing issues occur.
-   * If ST40P_TX_FLAG_DROP_WHEN_LATE is enabled: triggered when a frame is dropped
-   * from the pipeline due to late transmission.
-   * If ST40P_TX_FLAG_DROP_WHEN_LATE is disabled: triggered when the transport
-   * layer reports late frame delivery.
+   * Triggered when the transport layer reports late frame delivery, with
+   * ST40P_TX_FLAG_USER_PACING also for a frame whose timestamp names a past epoch (not
+   * with ST40P_TX_FLAG_EXACT_USER_PACING, which falls back to the default pacing). The
+   * transport does not drop the frame for this, but can still refuse it for another
+   * reason, such as too much ANC data for one packet.
+   * If ST40P_TX_FLAG_DROP_WHEN_LATE is enabled: also triggered, with epoch_skipped 0,
+   * when a frame is dropped from the pipeline due to late transmission. The transport
+   * does not report a dropped frame again.
+   * Like the other callbacks, it runs in the lcore tasklet with the lock of the
+   * session held: it must not block, call st40p_tx_create(), st40p_tx_free(),
+   * st40p_tx_update_destination() or mtl_stop(), or take a lock that the app holds around
+   * one of these calls, as they can wait for each other forever. The statistics
+   * functions of the session work.
    */
   int (*notify_frame_late)(void* priv, uint64_t epoch_skipped);
 
@@ -258,8 +267,9 @@ struct st40p_rx_ops {
 /**
  * Retrieve the general statistics(I/O) for one tx st2110-40(pipeline) session.
  *
- * @note Thread-safe. Briefly acquires the per-session spinlock. Do not call it from
- * this session's callbacks: they may run with that spinlock held, so it deadlocks.
+ * @note Thread-safe and callable from any callback, this session's own included: it takes
+ * no session lock and does not wait for the tasklets. The counters are read one by one
+ * while the tasklets run, so the fields are not one instant.
  * @param handle
  *   The handle to the tx st2110-40(pipeline) session.
  * @param stats
@@ -273,8 +283,9 @@ int st40p_tx_get_session_stats(st40p_tx_handle handle, struct st40_tx_user_stats
 /**
  * Reset the general statistics(I/O) for one tx st2110-40(pipeline) session.
  *
- * @note Thread-safe. Briefly acquires the per-session spinlock. Do not call it from
- * this session's callbacks: they may run with that spinlock held, so it deadlocks.
+ * @note Thread-safe and callable from any callback, this session's own included. It does
+ * not clear the counters the tasklets update; it records their current values as the
+ * baseline st40p_tx_get_session_stats() counts from.
  * @param handle
  *   The handle to the tx st2110-40(pipeline) session.
  * @return

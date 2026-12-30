@@ -207,6 +207,10 @@ void ut20p_tx_ctx_set_drop_when_late(ut20p_tx_ctx* ctx, uint64_t frame_period_ns
   ctx->ptp_ns = ptp_ns;
 }
 
+void ut20p_tx_ctx_set_user_pacing(ut20p_tx_ctx* ctx) {
+  ctx->pipeline.ops.flags |= ST20P_TX_FLAG_USER_PACING;
+}
+
 static int ut20p_tx_stub_convert(struct st_frame* src, struct st_frame* dst) {
   MTL_MAY_UNUSED(src);
   MTL_MAY_UNUSED(dst);
@@ -312,9 +316,14 @@ void ut20p_tx_set_notify_frame_late(ut20p_tx_ctx* ctx,
   ctx->pipeline.ops.priv = priv;
 }
 
-int ut20p_tx_transport_report_late(ut20p_tx_ctx* ctx, uint64_t epoch_skipped) {
+const struct st20_tx_ops* ut20p_tx_transport_ops_of(ut20p_tx_ctx* ctx) {
   memset(&ut20p_tx_transport_ops, 0, sizeof(ut20p_tx_transport_ops));
   tx_st20p_create_transport(&ctx->impl, &ctx->pipeline, &ctx->pipeline.ops);
+  return &ut20p_tx_transport_ops;
+}
+
+int ut20p_tx_transport_report_late(ut20p_tx_ctx* ctx, uint64_t epoch_skipped) {
+  ut20p_tx_transport_ops_of(ctx);
   if (!ut20p_tx_transport_ops.notify_frame_late) return -ENOENT;
   return ut20p_tx_transport_ops.notify_frame_late(ut20p_tx_transport_ops.priv,
                                                   epoch_skipped);

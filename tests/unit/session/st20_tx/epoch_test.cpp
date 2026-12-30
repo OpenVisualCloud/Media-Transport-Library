@@ -169,6 +169,17 @@ TEST_F(St20TxEpochTest, RequiredTaiInThePastFlagsStat) {
   EXPECT_EQ(ut_txv_stat_error_user_timestamp(ctx_), 1u);
   EXPECT_EQ(ut_txv_stat_epoch_onward(ctx_), 0u);
   EXPECT_EQ(ut_txv_stat_epoch_drop(ctx_), 0u);
+  EXPECT_EQ(ut_txv_notify_late_calls(ctx_), 1);
+  EXPECT_EQ(ut_txv_notify_late_last_delta(ctx_),
+            kCurrentEpoch - kPastTai / kFramePeriodNs);
+}
+
+TEST_F(St20TxEpochTest, ExactRequiredTaiInThePastIsNotReportedLate) {
+  ut_txv_set_user_pacing(ctx_, true);
+  ut_txv_set_exact_user_pacing(ctx_, true);
+  ut_txv_set_cur_epochs(ctx_, kInitialEpoch);
+  ut_txv_calc_frame_count_since_epoch(ctx_, kCurrentTai, kPastTai);
+  EXPECT_EQ(ut_txv_stat_error_user_timestamp(ctx_), 1u);
   EXPECT_EQ(ut_txv_notify_late_calls(ctx_), 0);
 }
 
@@ -198,6 +209,7 @@ TEST_F(St20TxEpochTest, RequiredTaiExactlyAtInThePastBoundaryDoesNotFlag) {
   ut_txv_calc_frame_count_since_epoch(ctx_, kCurrentTai,
                                       kCurrentTai); /* required frame count == 10 */
   EXPECT_EQ(ut_txv_stat_error_user_timestamp(ctx_), 0u);
+  EXPECT_EQ(ut_txv_notify_late_calls(ctx_), 0);
 }
 
 /* tv_frame_count_since_epoch() counts the past TAI; the far one is left to
@@ -213,7 +225,9 @@ TEST_F(St20TxEpochTest, RepeatedInvalidTimestampsAccumulateWithoutEpochRecovery)
   EXPECT_EQ(ut_txv_stat_error_user_timestamp(ctx_), 1u);
   EXPECT_EQ(ut_txv_stat_epoch_onward(ctx_), 0u);
   EXPECT_EQ(ut_txv_stat_epoch_drop(ctx_), 0u);
-  EXPECT_EQ(ut_txv_notify_late_calls(ctx_), 0);
+  EXPECT_EQ(ut_txv_notify_late_calls(ctx_), 1);
+  EXPECT_EQ(ut_txv_notify_late_last_delta(ctx_),
+            kCurrentEpoch - kPastTai / kFramePeriodNs);
 }
 
 TEST_F(St20TxEpochTest, CurEpochsWraparoundResyncsWithoutRecoveryStats) {

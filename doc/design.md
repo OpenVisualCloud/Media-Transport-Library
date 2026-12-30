@@ -624,7 +624,7 @@ An RTP-level video session (ST20_TYPE_RTP_LEVEL, ST22_TYPE_RTP_LEVEL) has no fra
 The TAI is an argument of its own, so it stays independent of ST20_TX_FLAG_USER_TIMESTAMP, which keeps the RTP timestamp the application wrote.
 A frame starts where the RTP timestamp changes: a first frame with RTP timestamp 0xFFFFFFFF, or a frame with the same RTP timestamp as the one before, is not seen as a new frame and its TAI is not read.
 The range checks are those of a frame-level timestamp.
-Without EXACT the frame goes on the nearest epoch, and an epoch in the past is only counted in `stat_error_user_timestamp` and goes out at once; a start more than 1 s ahead, which the transmitter does not wait for, falls back to the default pacing and is counted the same way.
+Without EXACT the frame goes on the nearest epoch, and an epoch in the past is counted in `stat_error_user_timestamp`, reported by `notify_frame_late` and goes out at once, or at the start of the current epoch if an interlaced field moves there to keep its parity; a start more than 1 s ahead, which the transmitter does not wait for, falls back to the default pacing and is counted the same way.
 With ST20_TX_FLAG_EXACT_USER_PACING the first packet leaves at the TAI, and a TAI in the past, more than 1 s ahead or inside the warm-up lead falls back to the default pacing and is counted the same way.
 Unlike frame level, where a frame with no timestamp silently gets the default pacing, a first packet with no TAI (`st20_tx_put_mbuf()`, or a tai of 0) is counted in `stat_error_user_timestamp` with or without EXACT, which the session's stat dump reports, then falls back to the default pacing.
 

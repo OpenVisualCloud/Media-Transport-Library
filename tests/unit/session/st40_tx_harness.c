@@ -17,6 +17,7 @@ struct ut_txa_ctx {
   struct mtl_main_impl impl;
   struct st_tx_ancillary_sessions_mgr mgr;
   struct st_tx_ancillary_session_impl session;
+  struct st_tx_ancillary_session_handle_impl handle;
   struct st_frame_trans frame;
   struct st40_frame frame_data;
   uint64_t mock_ptp_ns;
@@ -419,6 +420,26 @@ int ut_txa_put_mbuf_dying(unsigned int* leaked) {
 
 unsigned int ut_txa_chain_pool_in_use(const ut_txa_ctx* ctx) {
   return rte_mempool_in_use_count(ctx->session.mbuf_mempool_chain);
+}
+
+void ut_txa_set_app_ops(ut_txa_ctx* ctx, const struct st40_tx_ops* ops) {
+  struct st40_tx_ops* s_ops = &ctx->session.ops;
+
+  s_ops->priv = ops->priv;
+  s_ops->flags = ops->flags;
+  s_ops->get_next_frame = ops->get_next_frame;
+  s_ops->notify_frame_done = ops->notify_frame_done;
+  s_ops->notify_frame_late = ops->notify_frame_late;
+}
+
+st40_tx_handle ut_txa_handle(ut_txa_ctx* ctx) {
+  ctx->handle.type = MT_HANDLE_TX_ANC;
+  ctx->handle.impl = &ctx->session;
+  return &ctx->handle;
+}
+
+struct st40_tx_user_stats* ut_txa_user_stats(ut_txa_ctx* ctx) {
+  return &ctx->session.port_user_stats;
 }
 
 int ut_txa_run_frame_tasklet(ut_txa_ctx* ctx, enum st10_timestamp_fmt tfmt,

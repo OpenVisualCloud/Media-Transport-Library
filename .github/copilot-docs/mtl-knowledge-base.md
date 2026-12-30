@@ -542,7 +542,7 @@ stall of one admin period):
 - Stats get/reset take no session lock and do not wait for the tasklets. `st20_tx_get_session_stats()` is lock-free: per field it loads `stat_api_base` acquire, then the `port_user_stats` counter relaxed, and returns the difference.
   The base is a value the counter had, so the counter it then reads is no smaller (read-read coherence) and the difference never underflows; a get racing a reset may mix fields counted from before and after it.
   A reset release-stores the current values into the base instead of zeroing, so the counters stay monotonic and the stats dump's `stat_snapshot` deltas run across a reset. `stat_reset_lock` only serializes resets, so the base never goes back: the tasklets' own code never takes it, a callback calling reset may. `s` does not move on migration, so neither call needs the slot.
-  A formal C11 data race (plain `++` / `+=` against atomic loads), relied on for aligned 64-bit counters on 64-bit targets (`RTE_BUILD_BUG_ON`s at the walk). Writer rule: after `tv_attach()` only `++` / `+=`, by the session's scheduler thread; no memset, struct assign or constant stores.
+  A formal C11 data race (plain `++` / `+=` against atomic loads), relied on for aligned 64-bit counters on 64-bit targets (`RTE_BUILD_BUG_ON` in `st_tx_user_stats_get()`). Writer rule: after `tv_attach()` only `++` / `+=`, by the session's scheduler thread; no memset, struct assign or constant stores.
   Why: a stats reader in a loop re-locked before each pass reached its session and kept it off every pass (`St20TxSessionLockStarvation*`)
 - Callbacks run on a scheduler thread, mid-pass, and a writer may hold a session lock while it waits for the tasklets to leave that session.
   Stats get/reset work from any callback, the session's own included, as they take no session lock
@@ -560,6 +560,11 @@ On the session's scheduler thread (`mt_sch_on_own_thread()` of the handle's `sch
 - Stats get/reset (`rv_stats_lock()`) only trylock there: -EBUSY in the session's own callbacks, a transient -EBUSY in other callbacks or tasklets while another thread holds the lock; `st20p_rx_reset_session_stats()` then keeps the pipeline counters. Other threads block on the lock as before
 - Not covered: the pkt lcore thread (`rv_pkt_lcore_func()`) completes frames without the lock and is not the scheduler thread; a free from its callbacks waits for that very thread to stop.
   Nor are two callbacks on different schedulers that each query the stats of the other callback's session: the blocking branch of `rv_stats_lock()` spins on the lock that callback holds, so they deadlock, as on TX
+
+Audio and ancillary tasklets, TX and RX, hold the session's spinlock in every callback:
+- TX stats get/reset work there, as they take no session lock: `st_tx_user_stats_get()` / `st_tx_user_stats_reset()`, shared with TX video, with the same writer rule. RX stats take the lock and deadlock in the session's callbacks
+- `*_free()`, `*_update_destination()` / `*_update_source()` and `*_create()` of the same medium deadlock there
+- A callback can not move behind the unlock: `get_next_frame` returns the frame, `notify_frame_done` must come after `notify_frame_late`, and once the lock is free `*_free()` may return, so the app may have freed `priv`
 
 Never log under a session spinlock: tasklets skip the session while it is held. Copy the
 counters under the lock, `put`, then log the copy (TX video: `tv_stat_collect()` /
@@ -944,7 +949,11 @@ Frame transmission aligned to PTP epoch boundaries. For 59.94fps: frame period â
   breaks ST 2110-10 7.6.1.
 - USER_PACING range: `tv_pacing_sync()` refuses a non-EXACT start more than 1 s ahead (after
   parity bump and snap, the only place the real start is known), as the transmitters do not
-  wait over 1 s; `tv_frame_count_since_epoch()` judges only a past epoch without EXACT.
+  wait over 1 s; `tv_frame_count_since_epoch()` judges only a past epoch without EXACT: it
+  counts and calls `notify_frame_late`, and the frame goes out at once unless the parity
+  bump puts it on the current epoch. ST40 the same, without a parity bump. It comes
+  before the build, so a late ST40 frame that is too large for one packet can be reported, then refused; one over
+  `max_pkt_len` is refused before the pacing, without a late report.
   After an EXACT frame, `pacing->exact_start_tai` steps the next default-paced epoch so it
   starts at least one frame time later. `pacing->user_start_tai`, the start of the last
   user-paced frame, blocks the out-of-onward-range resync while it is ahead by at most 1 s:

@@ -72,6 +72,20 @@ void ut40p_tx_force_destroying(ut40p_tx_ctx* ctx);
 /** The first two steps of st40p_tx_free(): begin_destroy, then wake_on_destroy. */
 void ut40p_tx_begin_destroy(ut40p_tx_ctx* ctx);
 
+/** Turn on ST40P_TX_FLAG_USER_PACING alone. */
+void ut40p_tx_ctx_set_user_pacing(ut40p_tx_ctx* ctx);
+
+/**
+ * Turn on ST40P_TX_FLAG_DROP_WHEN_LATE with ST40P_TX_FLAG_USER_PACING: next_frame
+ * drops a READY frame whose TAI timestamp is a frame_period_ns or more before ptp_ns,
+ * the PTP time the session reads.
+ */
+void ut40p_tx_ctx_set_drop_when_late(ut40p_tx_ctx* ctx, uint64_t frame_period_ns,
+                                     uint64_t ptp_ns);
+
+/** Run create_transport against a stub transport create; returns the ops it passed. */
+const struct st40_tx_ops* ut40p_tx_transport_ops_of(ut40p_tx_ctx* ctx);
+
 int ut40p_tx_framebuff_cnt(const ut40p_tx_ctx* ctx);
 
 /* producer (app) side */

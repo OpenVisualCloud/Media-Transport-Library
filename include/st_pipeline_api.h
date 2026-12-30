@@ -988,10 +988,15 @@ struct st20p_tx_ops {
 
   /**
    * Optional. Callback when frame timing issues occur.
-   * If ST20P_TX_FLAG_DROP_WHEN_LATE is enabled: triggered when a frame is dropped
-   * from the pipeline due to late transmission.
-   * If ST20P_TX_FLAG_DROP_WHEN_LATE is disabled: triggered when the transport
-   * layer reports late frame delivery.
+   * Triggered when the transport layer reports late frame delivery, with
+   * ST20P_TX_FLAG_USER_PACING also for a frame whose timestamp names a past epoch (not
+   * with ST20P_TX_FLAG_EXACT_USER_PACING, which falls back to the default pacing). The
+   * transport does not drop the frame for this.
+   * If ST20P_TX_FLAG_DROP_WHEN_LATE is enabled: also triggered, with epoch_skipped 0,
+   * when a frame is dropped from the pipeline due to late transmission. The transport
+   * does not report a dropped frame again.
+   * Only non-block method can be used in this callback as it run from lcore tasklet
+   * routine.
    */
   int (*notify_frame_late)(void* priv, uint64_t epoch_skipped);
 
@@ -1177,10 +1182,14 @@ struct st22p_tx_ops {
 
   /**
    * Optional. Callback when frame timing issues occur.
-   * If ST22P_TX_FLAG_DROP_WHEN_LATE is enabled: triggered when a frame is dropped
-   * from the pipeline due to late transmission.
-   * If ST22P_TX_FLAG_DROP_WHEN_LATE is disabled: triggered when the transport
-   * layer reports late frame delivery.
+   * Triggered when the transport layer reports late frame delivery, with
+   * ST22P_TX_FLAG_USER_PACING also for a frame whose timestamp names a past epoch. The
+   * transport does not drop the frame for this.
+   * If ST22P_TX_FLAG_DROP_WHEN_LATE is enabled: also triggered, with epoch_skipped 0,
+   * when a frame is dropped from the pipeline due to late transmission. The transport
+   * does not report a dropped frame again.
+   * Only non-block method can be used in this callback as it run from lcore tasklet
+   * routine.
    */
   int (*notify_frame_late)(void* priv, uint64_t epoch_skipped);
 
