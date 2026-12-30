@@ -283,6 +283,7 @@ unit_sources = [
   'pipeline/tx_wake_block_test.cpp',
   'pipeline/stale_handle_stats_test.cpp',
   'pipeline/tx_frame_done_notify_test.cpp',
+  'pipeline/tx_frame_done_status_test.cpp',
   'pipeline/rx_video_callback_test.cpp',
   'pipeline/st_plugin_harness.c',
   'pipeline/st_plugin_session_test.cpp',

@@ -219,14 +219,14 @@ const std::map<std::string, Golden>& Goldens() {
       {"St20PageTable/2", {0xdddb1974f4c22a2aULL, 0xfcfc5ec1ff8d722bULL}},
       {"St20SoftwareCksum/1", {0xdfd97c05a284f586ULL, 0x38f3d5fe5b37d89dULL}},
       {"St20SoftwareCksum/2", {0x37a30085bc07ee46ULL, 0xbe035a61986e96deULL}},
-      {"St22/1", {0xc5870c9a49cabf52ULL, 0xdadf387d94449deULL}},
-      {"St22/2", {0xee72fe7dc7ec7b88ULL, 0x3cf0ce6f80383d3fULL}},
-      {"St22InterlacedSecondField/1", {0xc58877bb68d3242ULL, 0x81be616ac5cd7ebeULL}},
-      {"St22InterlacedSecondField/2", {0xa1265f3ca79caf50ULL, 0x2530f1be690afe94ULL}},
-      {"St22PageTable/1", {0xc5870c9a49cabf52ULL, 0xd1936912a6b1758bULL}},
-      {"St22PageTable/2", {0xee72fe7dc7ec7b88ULL, 0x719aa9f64f9b57cdULL}},
-      {"St22SoftwareCksum/1", {0x973bf5c9d8d09953ULL, 0x9a9f63a73ce195f7ULL}},
-      {"St22SoftwareCksum/2", {0xf5a891b9f504007bULL, 0x5fed923c90859bacULL}},
+      {"St22/1", {0x66b104e9f7e98fb7ULL, 0x354ca35a61f285eeULL}},
+      {"St22/2", {0x9ee8ffa93b498d68ULL, 0x361c8bf1748c703ULL}},
+      {"St22InterlacedSecondField/1", {0xc544bc575146ac9aULL, 0xcc8ae48e43900d66ULL}},
+      {"St22InterlacedSecondField/2", {0xb2696d5bc72c58bcULL, 0x222fd3012245e9b4ULL}},
+      {"St22PageTable/1", {0x66b104e9f7e98fb7ULL, 0x61efbf534bf9bc3bULL}},
+      {"St22PageTable/2", {0x9ee8ffa93b498d68ULL, 0x1f0de127b9a97589ULL}},
+      {"St22SoftwareCksum/1", {0x2a569a2ea3f3548eULL, 0x10a1e67e20753d93ULL}},
+      {"St22SoftwareCksum/2", {0x73f46495ade5abc3ULL, 0x807824b29091127cULL}},
   };
   return g;
 }

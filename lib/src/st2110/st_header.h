@@ -164,6 +164,7 @@ struct st_frame_trans {
    * that lost its link may hold pkts of the frame that hold no count */
   uint8_t sh_pins[ST_FT_SH_INFO_MAX];
   uint8_t link_stale_sh; /* sh_info bits retired for a redundant link down */
+  uint8_t tx_unsent;     /* tx: a bit per leg that did not send the whole frame */
   bool link_held;        /* held at a link resync, see tv_link_drain() */
   void* done_addr;       /* st20 tx ext: the cleared addr, during notify_frame_done */
 

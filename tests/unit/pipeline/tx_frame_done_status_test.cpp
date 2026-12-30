@@ -1,0 +1,73 @@
+/* SPDX-License-Identifier: BSD-3-Clause
+ * Copyright(c) 2026 Intel Corporation
+ *
+ * A frame the transport could not send is told to the app as dropped and counts in
+ * stat_frames_dropped, not in stat_frames_sent.
+ */
+
+#include <gtest/gtest.h>
+
+#include <vector>
+
+#include "pipeline/st20p_tx_harness.h"
+#include "pipeline/st22p_tx_harness.h"
+
+namespace {
+
+using Statuses = std::vector<enum st_frame_status>;
+const Statuses kSentThenDropped = {ST_FRAME_STATUS_COMPLETE, ST_FRAME_STATUS_DROPPED,
+                                   ST_FRAME_STATUS_DROPPED};
+
+template <typename Frame>
+int OnFrameDone(void* priv, Frame* frame) {
+  static_cast<Statuses*>(priv)->push_back(frame->status);
+  return 0;
+}
+
+template <typename Ctx, typename Frame>
+void PutAndEnd(Ctx* ctx, Frame* (*get_frame)(Ctx*), int (*put_frame)(Ctx*, Frame*),
+               int (*next_frame)(Ctx*, uint16_t*),
+               int (*frame_done)(Ctx*, uint16_t, enum st_frame_status)) {
+  for (enum st_frame_status status : kSentThenDropped) {
+    Frame* frame = get_frame(ctx);
+    ASSERT_NE(frame, nullptr);
+    ASSERT_EQ(put_frame(ctx, frame), 0);
+    uint16_t idx;
+    ASSERT_EQ(next_frame(ctx, &idx), 0);
+    ASSERT_EQ(frame_done(ctx, idx, status), 0);
+  }
+}
+
+}  // namespace
+
+TEST(PipelineTxFrameStatus, St20pTellsAndCountsAnUnsentFrameAsDropped) {
+  ASSERT_EQ(ut20p_tx_init(), 0) << "EAL init failed";
+  ut20p_tx_ctx* ctx = ut20p_tx_ctx_create(2);
+  ASSERT_NE(ctx, nullptr);
+  Statuses told;
+  ut20p_tx_set_notify_frame_done(ctx, OnFrameDone<struct st_frame>, &told);
+
+  PutAndEnd(ctx, ut20p_tx_get_frame, ut20p_tx_put_frame, ut20p_tx_next_frame,
+            ut20p_tx_frame_done_status);
+
+  EXPECT_EQ(told, kSentThenDropped);
+  uint64_t sent, dropped;
+  ut20p_tx_frames_counted(ctx, &sent, &dropped);
+  EXPECT_EQ(sent, 1u);
+  EXPECT_EQ(dropped, 2u);
+  ut20p_tx_ctx_destroy(ctx);
+}
+
+TEST(PipelineTxFrameStatus, St22pTellsAnUnsentFrameAsDropped) {
+  ASSERT_EQ(ut22p_tx_init(), 0) << "EAL init failed";
+  ut22p_tx_ctx* ctx = ut22p_tx_ctx_create(2);
+  ASSERT_NE(ctx, nullptr);
+  Statuses told;
+  ut22p_tx_set_notify_frame_done(ctx, OnFrameDone<struct st_frame>, &told);
+
+  PutAndEnd(ctx, ut22p_tx_get_frame, ut22p_tx_put_frame, ut22p_tx_next_frame,
+            ut22p_tx_frame_done_status);
+
+  EXPECT_EQ(told, kSentThenDropped);
+  ut22p_tx_ctx_destroy(ctx);
+}

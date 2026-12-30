@@ -366,6 +366,207 @@ TEST_F(St20TxLinkDownPipeTest, RedundantDirectChainHealthyLegGoesOnWhileOtherLin
   }
 }
 
+/* A show whose only cable is out for 3 s: each frame of the pull is told as dropped, none
+ * as sent, at the frame rate, and the first whole frame after it is told as sent. */
+TEST_F(St20TxLinkDownPipeTest, FramesOfACablePullAreToldAsDropped) {
+  constexpr uint64_t kPullNs = 3000000000;
+  const int frames = kPullNs / kFrameNs;
+  for (bool direct : {false, true}) {
+    SCOPED_TRACE(direct ? "direct chain" : "chain");
+    if (direct) {
+      TearDown();
+      SetUp();
+    }
+    Start(1, false, direct);
+    ut_txv_pipe_told told;
+    ut_txv_pipe_get_told(ctx_, &told);
+    EXPECT_GT(told.complete, 0);
+    EXPECT_EQ(told.dropped, 0);
+
+    ut_txv_pipe_set_link(ctx_, kP, false);
+    ut_txv_pipe_run(ctx_, kFindNs, kStepNs);
+    ut_txv_pipe_get_told(ctx_, &told);
+    EXPECT_EQ(told.complete_unsent, 0);
+    uint64_t counted = ut_txv_pipe_frames_counted(ctx_, kP);
+    ut_txv_pipe_run(ctx_, kPullNs - kFindNs, kStepNs);
+    ut_txv_pipe_get_told(ctx_, &told);
+    EXPECT_EQ(told.complete, 0);
+    EXPECT_GE(told.dropped, frames - 10);
+    EXPECT_LE(told.dropped, frames);
+    EXPECT_EQ(ut_txv_pipe_frames_counted(ctx_, kP), counted);
+
+    ut_txv_pipe_set_link(ctx_, kP, true);
+    ut_txv_pipe_run(ctx_, kPollNs + 3 * kFrameNs, kStepNs);
+    ut_txv_pipe_get_told(ctx_, &told);
+    EXPECT_EQ(told.complete_unsent, 0);
+    ut_txv_pipe_run(ctx_, kAfterNs, kStepNs);
+    ut_txv_pipe_get_told(ctx_, &told);
+    EXPECT_GE(told.complete, (int)(kAfterNs / kFrameNs) - 1);
+    EXPECT_EQ(told.complete_unsent, 0);
+    EXPECT_EQ(told.dropped, 0);
+    EXPECT_GT(ut_txv_pipe_frames_counted(ctx_, kP), counted);
+  }
+}
+
+/* one of two cables out: the frames leave on the other leg, so they were sent. Only the
+ * ones both legs cut at the resync are told as dropped. */
+TEST_F(St20TxLinkDownPipeTest, FramesThatLeaveOnTheOtherLegAreToldAsSent) {
+  Start(2);
+  ut_txv_pipe_told told;
+  ut_txv_pipe_set_link(ctx_, kP, false);
+  ut_txv_pipe_run(ctx_, kFindNs + kFrameNs, kStepNs);
+  ut_txv_pipe_get_told(ctx_, &told);
+  EXPECT_EQ(told.complete_unsent, 0);
+  EXPECT_LE(told.dropped, 2);
+  uint64_t counted = ut_txv_pipe_frames_counted(ctx_, kP);
+  uint64_t counted_r = ut_txv_pipe_frames_counted(ctx_, kR);
+
+  ut_txv_pipe_run(ctx_, kHangNs, kStepNs);
+  ut_txv_pipe_get_told(ctx_, &told);
+  EXPECT_GE(told.complete, (int)(kHangNs / kFrameNs) - 2);
+  EXPECT_EQ(told.complete_unsent, 0);
+  EXPECT_EQ(told.dropped, 0);
+  EXPECT_EQ(ut_txv_pipe_frames_counted(ctx_, kP), counted);
+  EXPECT_GE(ut_txv_pipe_frames_counted(ctx_, kR), counted_r + kHangNs / kFrameNs - 1);
+
+  ut_txv_pipe_set_link(ctx_, kR, false);
+  ut_txv_pipe_run(ctx_, kFindNs + kFrameNs, kStepNs);
+  ut_txv_pipe_get_told(ctx_, &told);
+  EXPECT_EQ(told.complete_unsent, 0);
+  ut_txv_pipe_run(ctx_, kDownNs, kStepNs);
+  ut_txv_pipe_get_told(ctx_, &told);
+  EXPECT_EQ(told.complete, 0);
+  EXPECT_GE(told.dropped, (int)(kDownNs / kFrameNs) - 2);
+}
+
+/* the ring never sends again after the up: the frames it swallowed were not sent */
+TEST_F(St20TxLinkDownPipeTest, FramesOfARecoveredQueueAreToldAsDropped) {
+  for (int num_port : {1, 2}) {
+    SCOPED_TRACE(num_port);
+    if (num_port == 2) {
+      TearDown();
+      SetUp();
+    }
+    Start(num_port);
+    LinkDownAndUpDead();
+    ASSERT_EQ(ut_txv_pipe_recoveries(ctx_), 1);
+    ut_txv_pipe_told told;
+    ut_txv_pipe_get_told(ctx_, &told);
+    EXPECT_EQ(told.complete_unsent, 0);
+    EXPECT_GE(told.dropped, 1);
+    EXPECT_GE(told.complete, (int)(kAfterNs / kFrameNs) - 2);
+  }
+}
+
+/* a queue that hangs with its link up */
+TEST_F(St20TxLinkDownPipeTest, FramesOfAHungQueueAreToldAsDropped) {
+  Start(1);
+  ut_txv_pipe_told told;
+  ut_txv_pipe_get_told(ctx_, &told);
+  ut_txv_pipe_set_link(ctx_, kP, true);
+  ut_txv_pipe_hang(ctx_, kP);
+  ut_txv_pipe_run(ctx_, 2 * kHangNs, kStepNs);
+  ASSERT_EQ(ut_txv_pipe_recoveries(ctx_), 1);
+  ut_txv_pipe_get_told(ctx_, &told);
+  EXPECT_EQ(told.complete_unsent, 0);
+  EXPECT_GE(told.dropped, 1);
+  EXPECT_GT(told.complete, 0);
+}
+
+/* The ring holds whole small frames, no pkt of them is left in software: when the link
+ * goes down they leave too late, and in a hung queue never. */
+TEST_F(St20TxLinkDownPipeTest, WholeFramesInADeadOrLinkDownRingAreToldAsDropped) {
+  ut_txv_pipe_case c = Case(1, 8);
+  c.width = 320;
+  c.height = 240;
+  Start(c);
+  ut_txv_pipe_told told;
+  ut_txv_pipe_get_told(ctx_, &told);
+  ut_txv_pipe_set_link(ctx_, kP, false);
+  ut_txv_pipe_run(ctx_, kDownNs, kStepNs);
+  ut_txv_pipe_get_told(ctx_, &told);
+  EXPECT_EQ(told.complete_unsent, 0);
+  EXPECT_GE(told.dropped, (int)((kDownNs - kFindNs) / kFrameNs) - 1);
+  ut_txv_pipe_set_link(ctx_, kP, true);
+  ut_txv_pipe_run(ctx_, 2 * kAfterNs, kStepNs);
+  ut_txv_pipe_get_told(ctx_, &told);
+  ASSERT_GT(told.complete, 0);
+  EXPECT_GE(told.dropped_sent, 1) << "a whole frame that left late is told as sent";
+
+  ut_txv_pipe_hang(ctx_, kP);
+  ut_txv_pipe_run(ctx_, 2 * kHangNs, kStepNs);
+  ASSERT_EQ(ut_txv_pipe_recoveries(ctx_), 1);
+  ut_txv_pipe_get_told(ctx_, &told);
+  EXPECT_EQ(told.complete_unsent, 0);
+  EXPECT_GE(told.dropped, 2);
+}
+
+/* a slice level frame whose last lines are not ready at the resync ends unfinished: R
+ * sent each pkt built so far, but not the whole frame */
+TEST_F(St20TxLinkDownPipeTest, UnfinishedSliceFrameIsToldAsDropped) {
+  ut_txv_pipe_case c = Case(2);
+  c.slice_lines = 100;
+  Start(c);
+  ut_txv_pipe_told told;
+  ut_txv_pipe_set_link(ctx_, kP, false);
+  ut_txv_pipe_run(ctx_, kFindNs, kStepNs);
+  ut_txv_pipe_get_told(ctx_, &told);
+  EXPECT_EQ(told.complete + told.dropped, 0);
+  ut_txv_pipe_set_slice_lines(ctx_, 104); /* the next pkts find the link down */
+  ut_txv_pipe_run(ctx_, kFrameNs, kStepNs);
+  ut_txv_pipe_get_told(ctx_, &told);
+  EXPECT_EQ(told.complete, 0);
+  EXPECT_EQ(told.dropped, 1);
+}
+
+/* At the resync R drops what it holds in software too: that may be the end of a frame the
+ * builder is done with. The flag is fast here, else P stalls the builder and R runs dry.
+ */
+TEST_F(St20TxLinkDownPipeTest, FrameThatTheResyncCutsOnBothLegsIsToldAsDropped) {
+  constexpr int kSteps = 16;
+  for (int i = 0; i < kSteps; i++) {
+    SCOPED_TRACE(i);
+    TearDown();
+    SetUp();
+    Start(2);
+    ut_txv_pipe_set_flag_delay(ctx_, kStepNs);
+    ut_txv_pipe_run(ctx_, i * kFrameNs / kSteps, kStepNs);
+    ut_txv_pipe_set_link(ctx_, kP, false);
+    ut_txv_pipe_run(ctx_, 3 * kFrameNs, kStepNs);
+    ut_txv_pipe_told told;
+    ut_txv_pipe_get_told(ctx_, &told);
+    EXPECT_EQ(told.complete_unsent, 0);
+    EXPECT_LE(told.dropped, 2);
+  }
+}
+
+/* Copy mode hands the frame back when it is built: a small one before its first pkt is
+ * sent or dropped. */
+TEST_F(St20TxLinkDownPipeTest, CopyModeFramesOfACablePullAreToldAsDropped) {
+  for (bool small : {false, true}) {
+    SCOPED_TRACE(small ? "small" : "1080p");
+    TearDown();
+    SetUp();
+    ut_txv_pipe_case c = Case(1);
+    c.copy = true;
+    if (small) {
+      c.width = 320;
+      c.height = 240;
+    }
+    Start(c);
+    ut_txv_pipe_told told;
+    ut_txv_pipe_set_link(ctx_, kP, false);
+    ut_txv_pipe_run(ctx_, kFindNs, kStepNs);
+    ut_txv_pipe_get_told(ctx_, &told);
+    uint64_t counted = ut_txv_pipe_frames_counted(ctx_, kP);
+    ut_txv_pipe_run(ctx_, kHangNs, kStepNs);
+    ut_txv_pipe_get_told(ctx_, &told);
+    EXPECT_EQ(told.complete, 0);
+    EXPECT_GE(told.dropped, (int)(kHangNs / kFrameNs) - 2);
+    EXPECT_EQ(ut_txv_pipe_frames_counted(ctx_, kP), counted);
+  }
+}
+
 /* Direct-chain redundant session: P drops link mid-frame (holding only non-last pkts),
  * library frames release so R keeps streaming, then session frees while P is still down.
  * P's per-slot pin must keep frame->addr allocated under P's live ring descriptors. */

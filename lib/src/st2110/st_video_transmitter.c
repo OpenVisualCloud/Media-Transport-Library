@@ -77,12 +77,20 @@ static inline bool video_trs_link_down(struct mtl_main_impl* impl,
   return link->down || s->trs_link_resume_tsc[s_port];
 }
 
+/* frees pads as if the NIC took them */
+static uint16_t video_trs_link_down_drop_pads(struct st_tx_video_session_impl* s,
+                                              struct rte_mbuf** pads, uint16_t nb_pads) {
+  rte_pktmbuf_free_bulk(pads, nb_pads);
+  s->stat_pkts_link_down_drop += nb_pads;
+  return nb_pads;
+}
+
 /* frees the pkts as if the NIC took them, so each later pkt still leaves at its time */
 static uint16_t video_trs_link_down_drop(struct st_tx_video_session_impl* s,
+                                         enum mtl_session_port s_port,
                                          struct rte_mbuf** tx_pkts, uint16_t nb_pkts) {
-  rte_pktmbuf_free_bulk(tx_pkts, nb_pkts);
-  s->stat_pkts_link_down_drop += nb_pkts;
-  return nb_pkts;
+  st_tx_video_pkts_unsent(s, s_port, tx_pkts, nb_pkts);
+  return video_trs_link_down_drop_pads(s, tx_pkts, nb_pkts);
 }
 
 static uint16_t video_trs_xmit_fail(struct st_tx_video_session_impl* s,
@@ -304,7 +312,7 @@ static __rte_always_inline uint16_t video_trs_xmit(struct mtl_main_impl* impl,
                                                    uint16_t nb_pkts) {
   if (!nb_pkts) return 0;
   if (unlikely(video_trs_link_down(impl, s, s_port, tx_pkts[0])))
-    return video_trs_link_down_drop(s, tx_pkts, nb_pkts);
+    return video_trs_link_down_drop(s, s_port, tx_pkts, nb_pkts);
   return video_trs_xmit_up(impl, s, s_port, tx_pkts, nb_pkts);
 }
 
@@ -488,7 +496,7 @@ static uint16_t video_trs_xmit_pads(struct mtl_main_impl* impl,
                                     enum mtl_session_port s_port,
                                     struct rte_mbuf** tx_pkts, uint16_t nb_pkts) {
   if (unlikely(video_trs_link_down(impl, s, s_port, NULL)))
-    return video_trs_link_down_drop(s, tx_pkts, nb_pkts);
+    return video_trs_link_down_drop_pads(s, tx_pkts, nb_pkts);
   uint16_t tx = video_trs_rl_txq_xmit(impl, s, s_port, tx_pkts, nb_pkts, false);
   if (tx)
     video_trs_rl_queue_add(s, s_port, video_trs_pads_end(s, s_port, tx_pkts, tx),
@@ -505,7 +513,7 @@ static uint16_t video_trs_rl_xmit(struct mtl_main_impl* impl,
   struct video_trs_pkts p;
 
   if (unlikely(video_trs_link_down(impl, s, s_port, NULL)))
-    return video_trs_link_down_drop(s, tx_pkts, nb_pkts);
+    return video_trs_link_down_drop(s, s_port, tx_pkts, nb_pkts);
   video_trs_pkts_prepare(s, s_port, tx_pkts, nb_pkts, &p);
   uint16_t tx = video_trs_rl_txq_xmit(impl, s, s_port, tx_pkts, nb_pkts, true);
   if (!tx) {
@@ -844,7 +852,7 @@ static __rte_noinline uint16_t video_trs_rl_xmit_tail(struct mtl_main_impl* impl
   }
   /* no pads: packet 0 and the pkts behind it go as the NIC took them */
   if (unlikely(video_trs_link_down(impl, s, s_port, NULL)))
-    return video_trs_link_down_drop(s, pkts, nb_pkts);
+    return video_trs_link_down_drop(s, s_port, pkts, nb_pkts);
   uint64_t now = mt_get_tsc(impl);
   long double drained = RTE_MAX(s->trs_rl_drained[s_port], now - plan->bucket_ns);
 

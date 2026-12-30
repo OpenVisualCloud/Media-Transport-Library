@@ -154,12 +154,27 @@ static void tv_frame_drop_slot_pins(struct st_frame_trans* frame, int slot,
   rte_mbuf_ext_refcnt_update(&frame->sh_info[slot], (int16_t)(-__builtin_popcount(drop)));
 }
 
-/* a frame the builder stops: no callback, the caller hands it back */
+/* a frame the builder stops, no leg sends it whole: no callback, the caller hands it
+ * back */
 static void tv_frames_build_drop(struct st_tx_video_session_impl* s) {
-  if (s->st20_frame_stat != ST21_TX_STAT_SENDING_PKTS || s->tx_no_chain ||
-      !s->st20_frames)
-    return;
-  rte_mbuf_ext_refcnt_update(s->st20_frames[s->st20_frame_idx].sh_cur, -1);
+  if (s->st20_frame_stat != ST21_TX_STAT_SENDING_PKTS || !s->st20_frames) return;
+  struct st_frame_trans* frame = &s->st20_frames[s->st20_frame_idx];
+  frame->tx_unsent = UINT8_MAX;
+  if (!s->tx_no_chain) rte_mbuf_ext_refcnt_update(frame->sh_cur, -1);
+}
+
+/* frees pkts of leg i that no NIC took */
+static void tv_free_sw_pkts(struct st_tx_video_session_impl* s, int i,
+                            struct rte_mbuf** pkts, unsigned int n) {
+  st_tx_video_pkts_unsent(s, i, pkts, n);
+  rte_pktmbuf_free_bulk(pkts, n);
+}
+
+static void tv_ring_clean(struct st_tx_video_session_impl* s, int i) {
+  struct rte_mbuf* pkt;
+
+  while (rte_ring_sc_dequeue(s->ring[i], (void**)&pkt) == 0)
+    tv_free_sw_pkts(s, i, &pkt, 1);
 }
 
 static int tv_init_st22_boxes(struct st_tx_video_session_impl* s) {
@@ -433,7 +448,7 @@ static int tv_uinit_hw(struct st_tx_video_session_impl* s) {
 
   for (int i = 0; i < num_port; i++) {
     if (s->ring[i]) {
-      mt_ring_dequeue_clean(s->ring[i]);
+      tv_ring_clean(s, i);
       rte_ring_free(s->ring[i]);
       s->ring[i] = NULL;
     }
@@ -1073,13 +1088,13 @@ static void tv_frames_release(struct st_tx_video_session_impl* s) {
 static void tv_transmitter_port_state_cleanup(struct st_tx_video_session_impl* s, int i) {
   struct rte_mbuf* pad = s->trs_pad_inflight[i];
 
-  if (s->inflight[i][0]) rte_pktmbuf_free_bulk(s->inflight[i], s->bulk);
+  if (s->inflight[i][0]) tv_free_sw_pkts(s, i, s->inflight[i], s->bulk);
   if (s->trs_inflight_num[i])
-    rte_pktmbuf_free_bulk(&s->trs_inflight[i][s->trs_inflight_idx[i]],
-                          s->trs_inflight_num[i]);
+    tv_free_sw_pkts(s, i, &s->trs_inflight[i][s->trs_inflight_idx[i]],
+                    s->trs_inflight_num[i]);
   if (s->trs_inflight_num2[i])
-    rte_pktmbuf_free_bulk(&s->trs_inflight2[i][s->trs_inflight_idx2[i]],
-                          s->trs_inflight_num2[i]);
+    tv_free_sw_pkts(s, i, &s->trs_inflight2[i][s->trs_inflight_idx2[i]],
+                    s->trs_inflight_num2[i]);
   /* every pad that failed to burst holds a reference on the pad it retries as */
   if (pad)
     for (unsigned int j = 0; j < s->trs_pad_inflight_num[i]; j++) rte_pktmbuf_free(pad);
@@ -1843,7 +1858,7 @@ static void tv_drop_sw_pkts(struct mtl_main_impl* impl,
     if (drained && s->ops.notify_rtp_done) s->ops.notify_rtp_done(s->ops.priv);
   }
   for (uint8_t i = 0; i < s->ops.num_port; i++) {
-    if (s->ring[i]) mt_ring_dequeue_clean(s->ring[i]);
+    if (s->ring[i]) tv_ring_clean(s, i);
   }
   /* payload pools are shared by redundant ports: every port gives its mbufs back */
   st_tx_video_transmitter_state_cleanup(s);
@@ -1946,6 +1961,11 @@ void tv_link_resync(struct mtl_main_impl* impl, struct st_tx_video_session_impl*
     if (rte_atomic32_read(&frame->refcnt)) frame->link_held = true;
   }
   tv_link_start_drain(impl, s, now, mask, release_tsc);
+  /* what the NIC of a leg with no link still holds leaves too late, or never */
+  for (uint16_t i = 0; s->st20_frames && i < s->st20_frames_cnt; i++) {
+    struct st_frame_trans* frame = &s->st20_frames[i];
+    if (rte_atomic32_read(&frame->refcnt)) frame->tx_unsent |= mask;
+  }
   notice("%s(%d), the next frame starts on a new epoch\n", __func__, s->idx);
 }
 
@@ -1987,6 +2007,7 @@ static void tv_recovery_release_frames(struct st_tx_video_session_impl* s,
     if (!rte_atomic32_read(&frame->refcnt)) continue;
     if (s->tx_direct_chain) rte_mbuf_ext_refcnt_update(frame->sh_cur, -1);
     if (!s->tx_no_chain && rte_mbuf_ext_refcnt_read(frame->sh_cur)) {
+      frame->tx_unsent |= down_mask | 1 << s_port; /* those rings hold pkts of it */
       if (down_mask && !(frame->flags & ST_FT_FLAG_RTE_MALLOC) &&
           (keep_all || frame->link_held)) {
         frame->link_held = true;

@@ -84,6 +84,11 @@ int ut20p_tx_put_frame_abort(ut20p_tx_ctx* ctx, struct st_frame* frame);
  * no CONVERTED frame is pending. */
 int ut20p_tx_next_frame(ut20p_tx_ctx* ctx, uint16_t* idx);
 int ut20p_tx_frame_done(ut20p_tx_ctx* ctx, uint16_t idx);
+/* the same with the status the transport tells */
+int ut20p_tx_frame_done_status(ut20p_tx_ctx* ctx, uint16_t idx,
+                               enum st_frame_status status);
+/* stat_frames_sent and stat_frames_dropped */
+void ut20p_tx_frames_counted(ut20p_tx_ctx* ctx, uint64_t* sent, uint64_t* dropped);
 
 /**
  * Enable the two-phase external-frame release lifecycle

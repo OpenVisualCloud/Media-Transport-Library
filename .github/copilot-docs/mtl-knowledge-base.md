@@ -347,6 +347,8 @@ Pool header coloring (`mt_mempool_create_by_ops()`, `MtMempoolTest`):
     - Stop drops it once the chain pool has no mbuf out (`tv_frames_release()`), so a queue that did not drain keeps its frames. It then also hands back a frame the builder took but built no pkt of, which a ref-a-pkt session never does.
     - Recovery's frame cleanup resets it; a failed recovery keeps it (hand none back).
 - `rte_mbuf_ext_shared_info` callback (`tv_frame_free_cb`, through `tv_frames_put()`) copies the frame's meta for the callback, clears an ext frame's addr/iova (`st20_tx_get_framebuffer()` still returns the buffer during the callback), decrements frame refcnt, then calls `notify_frame_done` — so the app (or st20p) may re-arm and re-queue the frame from inside the callback
+  - The meta's `status` is COMPLETE when at least one leg sent the whole frame, else DROPPED (`st_tx_frame_status()`). Whoever throws a pkt away before a NIC took it sets the leg's bit in `frame->tx_unsent`, only on cold paths: the link down drop, the software drop of a resync or recovery, the frames a dead or link-down ring still holds. A new path that frees TX pkts must do so too (`St20TxLinkDownPipeTest.*Told*`)
+  - The NIC does not tell what left the wire: between the link loss and its flag (100 ms poll) a copy mode frame, handed back at frame end, is still told as sent
 - **Cost without zero-copy**: memcpy at 312 MB/s per 1080p60 stream, 1.2 GB/s at 4K60. A 16-stream appliance would need ~19 GB/s just for copying — most of a NUMA node's memory bandwidth
 - NIC scatter-gather DMA: segment 1 = header mbuf (~62B), segment 2 = chain extbuf (~1260B). Requires `RTE_ETH_TX_OFFLOAD_MULTI_SEGS`
 

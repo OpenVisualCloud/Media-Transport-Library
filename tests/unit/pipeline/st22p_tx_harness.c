@@ -233,8 +233,14 @@ int ut22p_tx_next_frame(ut22p_tx_ctx* ctx, uint16_t* idx) {
 }
 
 int ut22p_tx_frame_done(ut22p_tx_ctx* ctx, uint16_t idx) {
+  return ut22p_tx_frame_done_status(ctx, idx, ST_FRAME_STATUS_COMPLETE);
+}
+
+int ut22p_tx_frame_done_status(ut22p_tx_ctx* ctx, uint16_t idx,
+                               enum st_frame_status status) {
   struct st22_tx_frame_meta meta;
   memset(&meta, 0, sizeof(meta));
+  meta.status = status;
   return tx_st22p_frame_done(&ctx->pipeline, idx, &meta);
 }
 

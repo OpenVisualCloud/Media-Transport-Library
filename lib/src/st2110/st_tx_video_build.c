@@ -88,11 +88,6 @@ static void tv_notify_meta_done(struct st_tx_video_session_impl* s, uint16_t fra
   if (time_measure) tv_stat_app_time(impl, tsc_start, &s->stat_max_notify_frame_us);
 }
 
-static void tv_notify_frame_done(struct st_tx_video_session_impl* s, uint16_t frame_idx) {
-  struct st_frame_trans* frame = &s->st20_frames[frame_idx];
-  tv_notify_meta_done(s, frame_idx, &frame->tv_meta, &frame->tx_st22_meta);
-}
-
 /* This empty callback replaces the release callback on retired shared buffer
  * slots. It ignores late mbuf releases from dead or draining transmit queues. */
 void tv_frame_retired_free_cb(void* addr, void* opaque) {
@@ -113,10 +108,14 @@ void tv_frames_put(struct st_frame_trans* frame_info, const char* caller) {
   }
 
   /* a builder may rewrite the frame's meta once it is released */
-  if (tv_is_st22_frame(s))
+  enum st_frame_status status = st_tx_frame_status(frame_info, s->ops.num_port);
+  if (tv_is_st22_frame(s)) {
     frame_info->done_st22_meta = frame_info->tx_st22_meta;
-  else
+    frame_info->done_st22_meta.status = status;
+  } else {
     frame_info->done_tv_meta = frame_info->tv_meta;
+    frame_info->done_tv_meta.status = status;
+  }
   /* clear while still owned: a re-arm can only come after the release below */
   if (frame_info->flags & ST_FT_FLAG_EXT) {
     frame_info->done_addr = frame_info->addr;
@@ -164,8 +163,7 @@ static void tv_frames_build_put(struct st_tx_video_session_impl* s,
 
 /* ends the frame: waits for the next, counts it and a late build (stats), hands it back
  * to the app once nothing counts on it (notify_frame_done) */
-static void tv_frame_end(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
-                         bool send_r) {
+static void tv_frame_end(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s) {
   struct st_tx_video_pacing* pacing = &s->pacing;
 
   dbg("%s(%d), frame %d done with %d pkts\n", __func__, s->idx, s->st20_frame_idx,
@@ -173,9 +171,10 @@ static void tv_frame_end(struct mtl_main_impl* impl, struct st_tx_video_session_
   /* end of current frame */
   s->st20_frame_stat = ST21_TX_STAT_WAIT_FRAME;
   s->st20_pkt_idx = 0;
-  s->port_user_stats.common.port[MTL_SESSION_PORT_P].frames++;
-  if (send_r) s->port_user_stats.common.port[MTL_SESSION_PORT_R].frames++;
-  tv_frames_build_put(s, &s->st20_frames[s->st20_frame_idx]);
+  struct st_frame_trans* frame = &s->st20_frames[s->st20_frame_idx];
+  for (int p = 0; p < s->ops.num_port; p++)
+    if (!(frame->tx_unsent & (1 << p))) s->port_user_stats.common.port[p].frames++;
+  tv_frames_build_put(s, frame);
 
   uint64_t frame_end_time = mt_get_tsc(impl);
   if (frame_end_time > pacing->tsc_time_cursor) {
@@ -191,6 +190,7 @@ static void tv_frames_take(struct st_tx_video_session_impl* s,
   s->stat_user_busy_first = true;
   rte_atomic32_inc(&frame->refcnt);
   frame->link_held = false;
+  frame->tx_unsent = 0;
   tv_frames_build_hold(s, frame);
   s->st20_frame_idx = frame_idx;
   s->st20_frame_stat = ST21_TX_STAT_SENDING_PKTS;
@@ -1285,8 +1285,7 @@ struct tv_format_ops {
   int (*alloc)(struct st_tx_video_session_impl* s, struct tv_bulk* b);
   int (*packetize)(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
                    struct tv_bulk* b);
-  void (*frame_end)(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
-                    bool send_r);
+  void (*frame_end)(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s);
   struct tv_burst_codes codes;
 };
 
@@ -1312,8 +1311,7 @@ static __rte_always_inline int tv_session_run(struct mtl_main_impl* impl,
   ret = fmt->packetize(impl, s, &b);
   if (ret < 0) return tv_burst_ret(s, ret);
   ret = tv_burst_enqueue(s, &b, &fmt->codes);
-  if (fmt->frame_end && s->st20_pkt_idx >= s->st20_total_pkts)
-    fmt->frame_end(impl, s, b.send_r);
+  if (fmt->frame_end && s->st20_pkt_idx >= s->st20_total_pkts) fmt->frame_end(impl, s);
   return ret;
 }
 
@@ -1484,10 +1482,9 @@ static __rte_always_inline bool tv_st20_bulk_wait(struct mtl_main_impl* impl,
 
 /* ends an st20 frame, its slice wait reset */
 static __rte_always_inline void tv_st20_frame_end(struct mtl_main_impl* impl,
-                                                  struct st_tx_video_session_impl* s,
-                                                  bool send_r) {
+                                                  struct st_tx_video_session_impl* s) {
   s->st20_frame_lines_waited = false;
-  tv_frame_end(impl, s, send_r);
+  tv_frame_end(impl, s);
 }
 
 /* gives back the bulk whose pkt at failed found no copy chain mbuf, and steps the session
@@ -1845,7 +1842,9 @@ static int tv_st22_frame_check_size(struct st_tx_video_session_impl* s,
   if ((codestream_size <= s->st22_codestream_size) && codestream_size) return 0;
   err("%s(%d), invalid codestream size %" PRIu64 ", allowed %" PRIu64 "\n", __func__,
       s->idx, codestream_size, s->st22_codestream_size);
-  tv_notify_frame_done(s, frame_idx);
+  struct st22_tx_frame_meta done = *meta;
+  done.status = ST_FRAME_STATUS_DROPPED;
+  tv_notify_meta_done(s, frame_idx, NULL, &done);
   return -STI_ST22_APP_GET_FRAME_ERR_SIZE;
 }
 
@@ -1987,9 +1986,11 @@ static __rte_always_inline void tv_st22_build_pkts(struct st_tx_video_session_im
       st_tx_mbuf_set_idx(pkts[i], s->st20_pkt_idx);
       s->port_user_stats.common.port[MTL_SESSION_PORT_P].build++;
     }
+    st_tx_mbuf_set_priv(pkts[i], &s->st20_frames[s->st20_frame_idx]);
     tv_pacing_stamp(pkts[i], pacing);
 
     if (send_r) {
+      st_tx_mbuf_set_priv(pkts_r[i], &s->st20_frames[s->st20_frame_idx]);
       if (s->st20_pkt_idx >= st22_info->st22_total_pkts) {
         st_tx_mbuf_set_idx(pkts_r[i], ST_TX_DUMMY_PKT_IDX);
       } else {
@@ -2010,10 +2011,9 @@ static __rte_always_inline void tv_st22_build_pkts(struct st_tx_video_session_im
 
 /* ends an st22 frame, the next codestream counted */
 static __rte_always_inline void tv_st22_frame_end(struct mtl_main_impl* impl,
-                                                  struct st_tx_video_session_impl* s,
-                                                  bool send_r) {
+                                                  struct st_tx_video_session_impl* s) {
   s->st22_info->frame_idx++;
-  tv_frame_end(impl, s, send_r);
+  tv_frame_end(impl, s);
 }
 
 static __rte_always_inline bool tv_st22_past_codestream(
@@ -2182,7 +2182,7 @@ int tvs_tasklet_handler(void* priv) {
   return pending;
 }
 
-/* only st20 frame mode has this callback */
+/* pkt 0 of the frame left on s_port: sends the user meta, which only st20 frames have */
 int tv_frame_tx_start(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
                       enum mtl_session_port s_port, struct st_frame_trans* frame) {
   if (!frame->user_meta_data_size) return 0;

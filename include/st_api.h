@@ -76,7 +76,9 @@ enum st_fps {
  * frame status type for TX done/drop and RX receive result.
  */
 enum st_frame_status {
-  /** All pixels of the frame were received */
+  /** RX: all pixels of the frame were received. TX: at least one session port gave the
+   * whole frame to its NIC queue. A lost link is seen only on a port of a DPDK driver,
+   * not on a kernel: or native_af_xdp: port */
   ST_FRAME_STATUS_COMPLETE = 0,
   /**
    * There was some packet loss, but the complete frame was reconstructed using packets
@@ -85,7 +87,8 @@ enum st_frame_status {
   ST_FRAME_STATUS_RECONSTRUCTED,
   /** Packets were lost */
   ST_FRAME_STATUS_CORRUPTED,
-  /** Frame was dropped  */
+  /** Frame was dropped. TX: no session port sent the whole frame. It is no sign of a late
+   * frame: only for that one notify_frame_late is called too */
   ST_FRAME_STATUS_DROPPED,
   /** Max value of this enum */
   ST_FRAME_STATUS_MAX,
@@ -364,7 +367,7 @@ struct st_tx_user_stats {
   /* ------------------------------------------------------------------ */
 
   /**
-   * Total frames whose final packet was committed to the wire, equivalent
+   * Total frames that at least one session port sent whole, equivalent
    * to the count of notify_frame_done(status=ST_FRAME_STATUS_COMPLETE)
    * callbacks, except for ST20p frames whose notify_frame_done fired early,
    * at conversion (see st20p_tx_ops.notify_frame_done). Populated by pipeline
@@ -373,8 +376,9 @@ struct st_tx_user_stats {
    */
   uint64_t stat_frames_sent;
   /**
-   * Total frames the TX pipeline dropped because the application handed
-   * them over too late for their target wire time. Equivalent to the count
+   * Total frames that were not sent: the application handed them over too
+   * late for their target wire time or gave them back, or no session port
+   * sent the whole frame, as with no link on any port. Equivalent to the count
    * of notify_frame_done(status=ST_FRAME_STATUS_DROPPED) callbacks, except
    * for ST20p frames whose notify_frame_done fired early, at conversion (see
    * st20p_tx_ops.notify_frame_done).

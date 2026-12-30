@@ -451,6 +451,13 @@ struct st20_tx_frame_meta {
   const void* user_meta;
   /** size for meta data buffer */
   size_t user_meta_size;
+  /**
+   * Set by lib for notify_frame_done: ST_FRAME_STATUS_COMPLETE when at least one session
+   * port sent the whole frame, else ST_FRAME_STATUS_DROPPED. A session that copies its
+   * frames (no zero copy) gives one back when its pkts are built: those still queued when
+   * a link or TX queue fails are told as COMPLETE.
+   */
+  enum st_frame_status status;
 };
 
 /**
@@ -680,6 +687,13 @@ struct st22_tx_frame_meta {
   uint32_t rtp_timestamp;
   /** epoch */
   uint64_t epoch;
+  /**
+   * Set by lib for notify_frame_done: ST_FRAME_STATUS_COMPLETE when at least one session
+   * port sent the whole frame, else ST_FRAME_STATUS_DROPPED. A session that copies its
+   * frames (no zero copy) gives one back when its pkts are built: those still queued when
+   * a link or TX queue fails are told as COMPLETE.
+   */
+  enum st_frame_status status;
 };
 
 /**
@@ -1192,10 +1206,10 @@ struct st20_tx_ops {
   /**
    * Optional for ST20_TYPE_FRAME_LEVEL/ST20_TYPE_SLICE_LEVEL.
    * The callback when lib finish the sending of one frame, frame_idx indicate the
-   * done frame. It implicit means the frame ownership is transferred to app. And only
-   * non-block method can be used within this callback as it run from lcore tasklet
-   * routine. st20_tx_get_framebuffer() returns an ext frame's buffer only until this
-   * callback returns, unless the frame is set again.
+   * done frame, meta->status tells if it was sent. It implicit means the frame ownership
+   * is transferred to app. And only non-block method can be used within this callback as
+   * it run from lcore tasklet routine. st20_tx_get_framebuffer() returns an ext frame's
+   * buffer only until this callback returns, unless the frame is set again.
    */
   int (*notify_frame_done)(void* priv, uint16_t frame_idx,
                            struct st20_tx_frame_meta* meta);
@@ -1355,9 +1369,9 @@ struct st22_tx_ops {
   /**
    * Optional for ST22_TYPE_FRAME_LEVEL.
    * The callback when lib finish the sending of current frame, frame_idx indicate the
-   * done frame. It implicit means the frame ownership is transferred to app. And only
-   * non-block method can be used within this callback as it run from lcore tasklet
-   * routine.
+   * done frame, meta->status tells if it was sent. It implicit means the frame ownership
+   * is transferred to app. And only non-block method can be used within this callback as
+   * it run from lcore tasklet routine.
    */
   int (*notify_frame_done)(void* priv, uint16_t frame_idx,
                            struct st22_tx_frame_meta* meta);

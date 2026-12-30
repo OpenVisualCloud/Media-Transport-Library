@@ -31,4 +31,13 @@ static inline bool st_tx_link_changed(struct mtl_main_impl* impl, enum mtl_port 
   return true;
 }
 
+/* what notify_frame_done tells: a frame that a leg sent whole was sent */
+static inline enum st_frame_status st_tx_frame_status(const struct st_frame_trans* frame,
+                                                      int num_port) {
+  uint8_t legs = (1 << num_port) - 1;
+
+  return (frame->tx_unsent & legs) == legs ? ST_FRAME_STATUS_DROPPED
+                                           : ST_FRAME_STATUS_COMPLETE;
+}
+
 #endif
