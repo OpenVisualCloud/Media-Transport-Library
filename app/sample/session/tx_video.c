@@ -2,19 +2,17 @@
  * Copyright(c) 2026 Intel Corporation
  */
 
-/* Send 1080p50 video with mtl_session.h: a grey picture that gets brighter. This is a
- * whole program, and with "kernel:lo" it runs on any computer with huge pages:
+/* Send 1080p50 video: a grey picture that gets brighter.
  *
- *   taskset -c 4-7 ./RxVideoSessionSample &
- *   taskset -c 8-11 ./TxVideoSessionSample
+ *   TxVideoSessionSample [ports]
  *
- * Without MtlManager two programs can choose the same core, and most packets are lost.
- * The first argument names another port, as for mtl_open(). Ctrl-C ends it.
+ * With two ports it sends each packet on both (ST 2022-7). Ctrl-C ends it.
  */
 
 #include <mtl/experimental/mtl_session.h>
 #include <signal.h>
 #include <stdio.h>
+#include <string.h>
 
 static volatile sig_atomic_t stopped;
 
@@ -41,8 +39,9 @@ int main(int argc, char** argv) {
   (void)signal(SIGINT, on_signal);
   (void)signal(SIGTERM, on_signal);
 
+  const char* ports = argc > 1 ? argv[1] : "kernel:lo";
   mtl_handle mt;
-  if (mtl_open(argc > 1 ? argv[1] : "kernel:lo", &mt) < 0) return fail("open");
+  if (mtl_open(ports, &mt) < 0) return fail("open");
 
   struct mtl_session_config config = {
       .size = sizeof(config),
@@ -56,6 +55,9 @@ int main(int argc, char** argv) {
                 .frame_fmt = ST_FRAME_FMT_YUV422PLANAR10LE,
                 .wire_fmt = ST20_FMT_YUV_422_10BIT},
   };
+  if (strchr(ports, ','))
+    config.leg[1] = (struct mtl_session_leg){.ip = "239.168.86.20", .udp_port = 20000};
+
   mtl_session_handle tx;
   if (mtl_session_create(mt, &config, &tx) < 0) {
     fail("create");

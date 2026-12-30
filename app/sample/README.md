@@ -154,7 +154,7 @@ The runtime log summarizes the number of metadata entries and UDW bytes received
 ./build/app/RxSt20RedundantSample --p_port 0000:af:01.0 --r_port 0000:af:01.1 --p_sip 192.168.77.11 --r_sip 192.168.77.12 --p_rx_ip 239.168.77.20 --r_rx_ip 239.168.77.21
 ```
 
-[tx_video_session_sample.c](experimental/tx_video_session_sample.c) and [rx_video_session_sample.c](experimental/rx_video_session_sample.c): Send and receive video with the experimental session API, `mtl_session.h`. Without an argument they use `kernel:lo`, so they need huge pages but no network card and no root. The argument names other ports.
+[session/](session/): Programs with the experimental session API, `mtl_session.h`: send and receive video, play and record a file, a live source with audio and ANC, a forwarder, a monitor, packet timing, and compressed video. The first lines of each file tell what it does. Without an argument they use `kernel:lo`, so they need huge pages but no network card and no root. The argument names other ports.
 
 Without MtlManager, give the two programs different CPUs with `taskset`.
 
