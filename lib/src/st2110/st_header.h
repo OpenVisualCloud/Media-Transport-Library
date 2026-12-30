@@ -656,6 +656,7 @@ struct st_rx_video_slot_impl {
   uint64_t timestamp_first_pkt;
   /* Per-port high-water mark of pkt_idx within the current frame (init -1). */
   int last_pkt_idx[MTL_SESSION_PORT_MAX];
+  bool st22_marker_got; /* the last pkt of the frame came */
   /* complete frame delivered; per-port loss accounting deferred to recycle so
    * late redundant twins are counted first */
   bool loss_pending;
@@ -805,8 +806,9 @@ struct st_rx_video_session_impl {
   size_t st20_linesize;          /* line size including padding bytes */
   size_t st20_bytes_in_line;     /* bytes per line not including padding */
   size_t st20_frame_bitmap_size; /* bitmap size per frame */
-  uint32_t st20_frame_pkts;      /* pkts of the last complete frame, 0 until one */
-  int st20_frames_cnt;           /* numbers of frames requested */
+  /* pkts of the last complete st20 frame or up to the last st22 marker, 0 until one */
+  uint32_t st20_frame_pkts;
+  int st20_frames_cnt; /* numbers of frames requested */
   struct st_frame_trans* st20_frames;
   struct st20_pgroup st20_pg;
   double frame_time;          /* time of the frame in nanoseconds */
@@ -819,9 +821,6 @@ struct st_rx_video_session_impl {
 
   uint32_t st22_ops_flags;       /* copy of st22_rx_ops->flags */
   size_t st22_expect_frame_size; /* total frame size calculated from marker */
-  /* expect for each frame, st22_expect_frame_size is clear to zero in the init slot of
-   * each frame, in case we don't get maker, it can use previous frame size */
-  size_t st22_expect_size_per_frame;
 
   /* rtp info */
   struct rte_ring* rtps_ring;

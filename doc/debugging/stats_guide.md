@@ -106,8 +106,9 @@ deadlocks. TX video stats work from any callback.
  │                                          .frames_partial[P]++               │
  │       (same for port R)                                                     │
  │       missing pkts ──► stat_pkts_unrecovered += missing                     │
- │         missing = last complete frame's pkts − received,                    │
+ │         ST20: last complete frame's pkts − received,                        │
  │         estimated from bytes until a frame completes                        │
+ │         ST22: pkts up to the marker − received, see Per-session quirks      │
  │       per-port deficit (deferred)  ──► port[i].lost_packets += deficit      │
  │         deficit = max(0, span − recv_on_port[i])                            │
  │         span = pkts_received + this-frame all-port holes                    │
@@ -333,7 +334,13 @@ to drops.
 ## Per-session quirks
 
 **Video (ST20/ST22).** Loss uses **frame-internal `pkt_idx`**.
-`stat_pkts_unrecovered` is **estimated** as `(frame_size − recv_size) / avg_pkt_size`.
+For ST20 `stat_pkts_unrecovered` counts an incomplete frame against the packets of the
+last complete frame. Until a frame completes it is **estimated** as
+`(frame_size − recv_size) / avg_pkt_size`.
+For ST22 it is **exact** if the last packet of the frame, the one with the marker, was
+accepted, or dropped only because it does not fit in `framebuff_max_size`.
+If not, the frame counts as long as the last one with a marker, or as one packet more than
+the highest that arrived, whichever is more. This is right for a constant bit rate.
 Cross-frame reorders are not tracked. Watch
 `stat_frames_dropped`, `stat_frames_incomplete`, `stat_pkts_rtp_ring_full`,
 `stat_pkts_no_slot`, `stat_slot_get_frame_fail`.
