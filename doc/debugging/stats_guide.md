@@ -1,9 +1,62 @@
 # Session Statistics Guide
 
-How to read MTL per-session counters. Field-level docs live in the headers
-(`st_api.h`, `st20_api.h`, `st30_api.h`, `st40_api.h`).
+After this page you can read the numbers of a session, and tell where frames or packets were lost.
 
-## API
+| Your program uses | Numbers | Read |
+| --- | --- | --- |
+| The session API, `mtl_session.h` | `mtl_session_get_status()` | [the next section](#mtl_session_get_status). [Errors and numbers](../guide/errors.md) is the easy way in |
+| `st20p_*`, `st30p_*`, `st40p_*`, or `st20_*`, `st30_*`, `st40_*` | `st*_get_session_stats()` | [from here on](#the-numbers-of-the-old-api) |
+| Any | the lines in the log | [Periodic stat log lines](#periodic-stat-log-lines) |
+
+## mtl_session_get_status()
+
+The experimental `mtl_session.h` has its own numbers. A number that MTL cannot know is
+`MTL_NOT_COUNTED`. Each status where `frames_total` is counted has
+
+```text
+frames_total = frames_ok + frames_damaged + all frames_lost[] + frames_under_way
+```
+
+The missing packets of a receiver, `pkts_missing` of a leg and `pkts_unrecovered`:
+
+| | VIDEO, COMPRESSED | AUDIO, ANC |
+| --- | --- | --- |
+| How | A guess at the end of a frame, against all legs. Until one frame was complete, the guess can be wrong | By gaps in the packet numbers |
+| Out of order | Not missing | Missing. `pkts_unrecovered` of ANC gets smaller when the packet comes |
+| Whole frames are missing | Not counted | Counted |
+| A leg without a packet | All are missing, while its link is up | 0 |
+| A packet that comes twice on one leg | Hides a missing one of the frame | Hides nothing |
+| When | Up to two frames later. Before a pause, never | With the next packet |
+| Limit | None | A gap of more than 32767 packets is wrong, mostly 0. That is 4 s of audio with 125 us in a packet, and 33 s with 1 ms |
+
+The other numbers:
+
+| Field | Limit |
+| --- | --- |
+| `frames_total` | RX: a frame of which no packet came is in no number. AUDIO and ANC: a frame that found no free frame is only in `pkts_no_buffer`, because MTL does not know how many frames these packets are |
+| `frames_ok` | TX: MTL built the frame. It is no proof that it was sent: the link can be down, or a card can drop it |
+| `frames_lost` | TX: LATE, SAME_TIME, CODEC, and UNKNOWN if MTL did not take the frame at the release. RX: CODEC, NO_BUFFER of VIDEO and COMPRESSED, and without `MTL_SESSION_FLAG_INCOMPLETE` also PACKET_LOSS and UNKNOWN |
+| `frames_under_way` | TX: a network card keeps the last video frame until the next one |
+| `pkts`, `bytes` of a leg | RX: also packets that come twice, or find no free frame. Not those with another payload type, SSRC or size. TX of AUDIO and ANC: also packets that are thrown away because the link is down. |
+| `pkts_no_buffer` | RX of AUDIO and ANC only |
+
+What it does not tell:
+
+- No signal, or a wrong address, payload type or SSRC: nothing grows in all these cases, and
+  for audio also with a wrong format. Video with a wrong size or format counts as packet
+  loss, or even as complete with a wrong picture.
+- A sender that is late: use `MTL_SESSION_FLAG_TIMING_PARSER`.
+- An ANC frame that lost its first packets, if it is the first frame, or if whole frames
+  before it can be lost too. It counts as complete, but `pkts_unrecovered` grows.
+- RX of VIDEO above about 40 Gb/s: MTL uses a second core for the packets, and then only
+  `frames_ok`, `frames_damaged`, `frames_yours`, `frames_under_way` and the CODEC part of
+  `frames_lost` are counted.
+
+## The Numbers of the Old API
+
+> **Deprecation notice:** the old API will be deprecated in the next release. Use the [session API](../guide/README.md) for new programs. [How to move](../guide/from_old_api.md) an old program.
+
+The headers explain each field: `st_api.h`, `st20_api.h`, `st30_api.h`, `st40_api.h`.
 
 ```c
 st<NN>_<rx|tx>_get_session_stats(handle, &stats);
@@ -380,50 +433,6 @@ failures during pacing setup; it does **not** track frames dropped because
 the pipeline handed them to TX too late — those are
 `stat_frames_dropped` (and surface to the app as
 `notify_frame_done(status=ST_FRAME_STATUS_DROPPED)`).
-
-## mtl_session_get_status()
-
-The experimental `mtl_session.h` has its own numbers. A number that MTL cannot know is
-`MTL_NOT_COUNTED`. Each status where `frames_total` is counted has
-
-```text
-frames_total = frames_ok + frames_damaged + all frames_lost[] + frames_under_way
-```
-
-The missing packets of a receiver, `pkts_missing` of a leg and `pkts_unrecovered`:
-
-| | VIDEO, COMPRESSED | AUDIO, ANC |
-| --- | --- | --- |
-| How | A guess at the end of a frame, against all legs. Until one frame was complete, the guess can be wrong | By gaps in the packet numbers |
-| Out of order | Not missing | Missing. `pkts_unrecovered` of ANC gets smaller when the packet comes |
-| Whole frames are missing | Not counted | Counted |
-| A leg without a packet | All are missing, while its link is up | 0 |
-| A packet that comes twice on one leg | Hides a missing one of the frame | Hides nothing |
-| When | Up to two frames later. Before a pause, never | With the next packet |
-| Limit | None | A gap of more than 32767 packets is wrong, mostly 0. That is 4 s of audio with 125 us in a packet, and 33 s with 1 ms |
-
-The other numbers:
-
-| Field | Limit |
-| --- | --- |
-| `frames_total` | RX: a frame of which no packet came is in no number. AUDIO and ANC: a frame that found no free frame is only in `pkts_no_buffer`, because MTL does not know how many frames these packets are |
-| `frames_ok` | TX: MTL built the frame. It is no proof that it was sent: the link can be down, or a card can drop it |
-| `frames_lost` | TX: LATE, SAME_TIME, CODEC, and UNKNOWN if MTL did not take the frame at the release. RX: CODEC, NO_BUFFER of VIDEO and COMPRESSED, and without `MTL_SESSION_FLAG_INCOMPLETE` also PACKET_LOSS and UNKNOWN |
-| `frames_under_way` | TX: a network card keeps the last video frame until the next one |
-| `pkts`, `bytes` of a leg | RX: also packets that come twice, or find no free frame. Not those with another payload type, SSRC or size. TX of AUDIO and ANC: also packets that are thrown away because the link is down. |
-| `pkts_no_buffer` | RX of AUDIO and ANC only |
-
-What it does not tell:
-
-- No signal, or a wrong address, payload type or SSRC: nothing grows in all these cases, and
-  for audio also with a wrong format. Video with a wrong size or format counts as packet
-  loss, or even as complete with a wrong picture.
-- A sender that is late: use `MTL_SESSION_FLAG_TIMING_PARSER`.
-- An ANC frame that lost its first packets, if it is the first frame, or if whole frames
-  before it can be lost too. It counts as complete, but `pkts_unrecovered` grows.
-- RX of VIDEO above about 40 Gb/s: MTL uses a second core for the packets, and then only
-  `frames_ok`, `frames_damaged`, `frames_yours`, `frames_under_way` and the CODEC part of
-  `frames_lost` are counted.
 
 ## Periodic stat log lines
 
