@@ -66,17 +66,29 @@ static void ut_sleep_ms(unsigned int ms) {
   ut_clock.cold = true;
 }
 
+/* mtl_udma_create() finds this free device, so only its own checks can refuse. */
+static struct mtl_dma_lender_dev ut_dma_lender;
+
+static struct mtl_dma_lender_dev* ut_dma_request_dev(struct mtl_main_impl* impl,
+                                                     struct mt_dma_request_req* req) {
+  MTL_MAY_UNUSED(impl);
+  MTL_MAY_UNUSED(req);
+  return &ut_dma_lender;
+}
+
 mtl_handle ut_tsc_calibrate_mtl_init(struct mtl_init_params* p);
 int ut_tsc_calibrate_mtl_uninit(mtl_handle mt);
 
 #define mt_get_monotonic_time ut_monotonic_time
 #define rte_get_tsc_cycles ut_tsc_cycles
 #define mt_sleep_ms ut_sleep_ms
+#define mt_dma_request_dev ut_dma_request_dev
 #define mtl_init ut_tsc_calibrate_mtl_init
 #define mtl_uninit ut_tsc_calibrate_mtl_uninit
 #include "mt_main.c"
 #undef mtl_uninit
 #undef mtl_init
+#undef mt_dma_request_dev
 #undef mt_sleep_ms
 #undef rte_get_tsc_cycles
 #undef mt_get_monotonic_time
@@ -187,4 +199,37 @@ int ut_mtl_bind_numa(int cpu, int node, char* lcores, bool* still) {
   pthread_join(thread, NULL);
   *still = b.still;
   return b.cpus;
+}
+
+bool ut_mtl_dma_api(bool iova_pa, struct ut_dma_api* result) {
+  const size_t size = sysconf(_SC_PAGESIZE);
+  struct mtl_main_impl* impl;
+  mtl_dma_mem_handle mem;
+  void* page;
+
+  if (ut_eal_init() < 0) return false;
+  impl = calloc(1, sizeof(*impl));
+  if (!impl) return false;
+  page = aligned_alloc(size, size);
+  if (!page) {
+    free(impl);
+    return false;
+  }
+  impl->type = MT_HANDLE_MAIN;
+  impl->page_size = size;
+  impl->iova_mode = iova_pa ? RTE_IOVA_PA : RTE_IOVA_VA;
+  mt_if(impl, MTL_PORT_P)->drv_info.flags = MT_DRV_F_NOT_DPDK_PMD;
+  mt_map_init(impl);
+
+  result->map_iova = mtl_dma_map(impl, page, size);
+  result->unmap = mtl_dma_unmap(impl, page, result->map_iova, size);
+  mem = mtl_dma_mem_alloc(impl, size);
+  result->mem_alloc = mem != NULL;
+  if (mem) mtl_dma_mem_free(impl, mem);
+  result->udma_create = mtl_udma_create(impl, 128, MTL_PORT_P) != NULL;
+
+  mt_map_uinit(impl);
+  free(page);
+  free(impl);
+  return true;
 }
