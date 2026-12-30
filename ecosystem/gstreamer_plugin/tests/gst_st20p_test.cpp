@@ -11,9 +11,10 @@
 
 #include "gst_st20p_harness.h"
 
-/* Do not report what GLib keeps until the exit. */
+/* Do not report what GLib keeps until the exit. Fill each new buffer, so that a byte that
+ * nobody wrote is not 0 by luck. */
 extern "C" const char* __asan_default_options() {
-  return "detect_leaks=0";
+  return "detect_leaks=0:max_malloc_fill_size=1073741824";
 }
 
 struct Picture {
@@ -293,6 +294,56 @@ TEST_P(GstSt20pTx, ReleasesTheBufferWithoutAFrame) {
   gst_buffer_unref(buf);
 }
 
+class GstSt20pRx : public GstSt20p {};
+
+TEST_P(GstSt20pRx, FillsTheDefaultLayout) {
+  const Picture& p = GetParam();
+  std::vector<uint8_t> wire = wirePicture(p);
+  Layout l = gstLayout(p, p.lines());
+  GstMapInfo map;
+  size_t wrong = 0;
+
+  GstBuffer* buf = ut_gst_st20p_rx(p.v210() ? "v210" : "YUV422PLANAR10LE", p.width,
+                                   p.height, p.interlaced, wire.data());
+  ASSERT_NE(buf, nullptr);
+  ASSERT_TRUE(gst_buffer_map(buf, &map, GST_MAP_READ));
+  EXPECT_EQ(map.size, l.size);
+  if (map.size == l.size)
+    forEachSample(p, l, [&](size_t at, int shift, uint16_t value) {
+      uint32_t word = p.v210() ? *reinterpret_cast<uint32_t*>(map.data + at)
+                               : *reinterpret_cast<uint16_t*>(map.data + at);
+      wrong += (word >> shift & (p.v210() ? 0x3ff : 0xffff)) != value;
+    });
+  EXPECT_EQ(wrong, 0u);
+
+  /* the padding of each line */
+  size_t dirty = 0;
+  for (guint plane = 0; map.size == l.size && plane < (p.v210() ? 1u : 3u); plane++) {
+    int used = p.v210() ? (p.width * 2 + 2) / 3 * 4 : p.width * (plane ? 1 : 2);
+    for (int line = 0; line < p.lines(); line++) {
+      const uint8_t* start =
+          map.data + l.offset[plane] + static_cast<size_t>(line) * l.stride[plane];
+      for (int i = used; i < l.stride[plane]; i++) dirty += start[i] != 0;
+    }
+  }
+  EXPECT_EQ(dirty, 0u);
+  gst_buffer_unmap(buf, &map);
+  gst_buffer_unref(buf);
+}
+
+TEST_P(GstSt20pRx, ReleasesTheBufferWithoutAFrame) {
+  const Picture& p = GetParam();
+  std::vector<uint8_t> wire = wirePicture(p);
+  int live = ut_gst_st20p_rx_live_buffers();
+
+  ut_gst_st20p_rx_set_no_frame(1);
+  EXPECT_EQ(ut_gst_st20p_rx(p.v210() ? "v210" : "YUV422PLANAR10LE", p.width, p.height,
+                            p.interlaced, wire.data()),
+            nullptr);
+  ut_gst_st20p_rx_set_no_frame(0);
+  EXPECT_EQ(ut_gst_st20p_rx_live_buffers(), live);
+}
+
 /* 1920 has no padding, 1290 padding only, 1280 and 2048 also lines that end in a group */
 static const Picture pictures[] = {
     {GST_VIDEO_FORMAT_v210, 1920, 1080},
@@ -309,6 +360,8 @@ static const Picture pictures[] = {
 };
 
 INSTANTIATE_TEST_SUITE_P(Pictures, GstSt20pTx, ::testing::ValuesIn(pictures),
+                         ::testing::PrintToStringParamName());
+INSTANTIATE_TEST_SUITE_P(Pictures, GstSt20pRx, ::testing::ValuesIn(pictures),
                          ::testing::PrintToStringParamName());
 
 TEST_F(GstSt20p, TxHasTheFrameSizeBeforeTheSessionIsReady) {

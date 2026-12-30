@@ -271,7 +271,15 @@ static gboolean gst_mtl_st20p_rx_start(GstBaseSrc* basesrc) {
       return FALSE;
   }
 
-  src->zero_copy = (ops_rx.transport_fmt != st_frame_fmt_to_transport(ops_rx.output_fmt));
+  if (!gst_video_info_set_format(&src->info, src->format, src->width,
+                                 src->interlaced ? src->height / 2 : src->height)) {
+    GST_ERROR("Invalid resolution: %dx%d", src->width, src->height);
+    return FALSE;
+  }
+
+  src->zero_copy =
+      (ops_rx.transport_fmt != st_frame_fmt_to_transport(ops_rx.output_fmt)) &&
+      !GST_MTL_V210_LINES_SHARE_GROUPS(ops_rx.output_fmt, ops_rx.width);
   if (src->zero_copy) {
     ops_rx.flags |= ST20P_RX_FLAG_EXT_FRAME;
     ops_rx.query_ext_frame = gst_mtl_st20p_rx_query_ext_frame;
@@ -455,6 +463,19 @@ static gboolean gst_mtl_st20p_rx_negotiate(GstBaseSrc* basesrc) {
   return TRUE;
 }
 
+/* MTL writes the lines only. A new buffer has old heap data in their padding. */
+static void gst_mtl_st20p_rx_clear_padding(const GstVideoInfo* info, guint8* data) {
+  for (guint plane = 0; plane < GST_VIDEO_INFO_N_PLANES(info); plane++) {
+    gint line_size = gst_mtl_common_line_size(info, plane);
+    gint stride = GST_VIDEO_INFO_PLANE_STRIDE(info, plane);
+    guint8* line = data + GST_VIDEO_INFO_PLANE_OFFSET(info, plane);
+
+    if (stride == line_size) continue;
+    for (gint i = 0; i < GST_VIDEO_INFO_HEIGHT(info); i++, line += stride)
+      memset(line + line_size, 0, stride - line_size);
+  }
+}
+
 static GstFlowReturn gst_mtl_st20p_rx_get_external_frame(Gst_Mtl_St20p_Rx* src,
                                                          GstBuffer** buffer) {
   struct st_frame* frame;
@@ -476,6 +497,7 @@ static GstFlowReturn gst_mtl_st20p_rx_get_external_frame(Gst_Mtl_St20p_Rx* src,
   *buffer = ext_data->buf;
   GST_BUFFER_PTS(*buffer) = frame->timestamp;
 
+  gst_mtl_st20p_rx_clear_padding(&src->info, ext_data->dest_info.data);
   gst_buffer_unmap(ext_data->buf, &ext_data->dest_info);
   st20p_rx_put_frame(src->rx_handle, frame);
   free(ext_data);
@@ -483,13 +505,15 @@ static GstFlowReturn gst_mtl_st20p_rx_get_external_frame(Gst_Mtl_St20p_Rx* src,
   return GST_FLOW_OK;
 }
 
+/* The only format that comes here is v210 whose lines share pixel groups. */
 static GstFlowReturn gst_mtl_st20p_rx_get_internal_frame(Gst_Mtl_St20p_Rx* src,
                                                          GstBuffer** buffer) {
   struct st_frame* frame;
   GstMapInfo dest_info;
-  gsize fill_size;
+  gsize line_samples = GST_MTL_V210_LINE_SAMPLES(src->width);
+  gsize stride = GST_VIDEO_INFO_PLANE_STRIDE(&src->info, 0);
 
-  *buffer = gst_buffer_new_allocate(NULL, src->frame_size, NULL);
+  *buffer = gst_buffer_new_allocate(NULL, GST_VIDEO_INFO_SIZE(&src->info), NULL);
   if (!*buffer) {
     GST_ERROR("Failed to allocate buffer");
     return GST_FLOW_ERROR;
@@ -504,20 +528,24 @@ static GstFlowReturn gst_mtl_st20p_rx_get_internal_frame(Gst_Mtl_St20p_Rx* src,
 
   if (!frame) {
     GST_INFO("Failed to get frame EOS");
+    gst_buffer_unref(*buffer);
+    *buffer = NULL;
     return GST_FLOW_EOS;
   }
 
   gst_buffer_map(*buffer, &dest_info, GST_MAP_WRITE);
 
-  fill_size = gst_buffer_fill(*buffer, 0, frame->addr[0], src->frame_size);
+  for (gint line = 0; line < GST_VIDEO_INFO_HEIGHT(&src->info); line++) {
+    guint32* words = (guint32*)(dest_info.data + line * stride);
+
+    words[line_samples / 3] = 0; /* the line fills only a part of it */
+    gst_mtl_common_copy_v210_samples(words, 0, frame->addr[0], line * line_samples,
+                                     line_samples);
+  }
+  gst_mtl_st20p_rx_clear_padding(&src->info, dest_info.data);
   GST_BUFFER_PTS(*buffer) = frame->timestamp;
 
   gst_buffer_unmap(*buffer, &dest_info);
-
-  if (fill_size != src->frame_size) {
-    GST_ERROR("Failed to fill buffer");
-    return GST_FLOW_ERROR;
-  }
 
   st20p_rx_put_frame(src->rx_handle, frame);
 
@@ -574,6 +602,7 @@ static int gst_mtl_st20p_rx_query_ext_frame(void* priv, struct st_ext_frame* ext
   GstVideoMeta* video_meta;
   guint8 planes;
   Gst_Mtl_St20p_Rx* s = (Gst_Mtl_St20p_Rx*)priv;
+  GstAllocationParams params = {.align = 15}; /* the v210 converters store 16 bytes */
 
   GstSt20pRxExternalData* ext_data =
       (GstSt20pRxExternalData*)malloc(sizeof(GstSt20pRxExternalData));
@@ -582,15 +611,16 @@ static int gst_mtl_st20p_rx_query_ext_frame(void* priv, struct st_ext_frame* ext
     return GST_FLOW_ERROR;
   }
 
-  ext_data->buf = gst_buffer_new_allocate(NULL, s->frame_size, NULL);
+  ext_data->buf = gst_buffer_new_allocate(NULL, GST_VIDEO_INFO_SIZE(&s->info), &params);
   if (!ext_data->buf) {
     GST_ERROR("Failed to allocate buffer");
     free(ext_data);
     return GST_FLOW_ERROR;
   }
 
-  video_meta = gst_buffer_add_video_meta(ext_data->buf, GST_VIDEO_FRAME_FLAG_NONE,
-                                         s->format, s->width, s->height);
+  video_meta =
+      gst_buffer_add_video_meta(ext_data->buf, GST_VIDEO_FRAME_FLAG_NONE, s->format,
+                                s->width, GST_VIDEO_INFO_HEIGHT(&s->info));
   if (!video_meta) {
     GST_ERROR("Failed to add video meta to buffer");
     gst_buffer_unref(ext_data->buf);
@@ -607,7 +637,7 @@ static int gst_mtl_st20p_rx_query_ext_frame(void* priv, struct st_ext_frame* ext
     ext_frame->linesize[i] = video_meta->stride[i];
     ext_frame->iova[i] = 0;
   }
-  ext_frame->size = s->frame_size;
+  ext_frame->size = ext_data->dest_info.size;
   ext_frame->opaque = ext_data;
 
   return GST_FLOW_OK;

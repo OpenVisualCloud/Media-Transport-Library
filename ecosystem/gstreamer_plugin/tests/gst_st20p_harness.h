@@ -31,6 +31,16 @@ void ut_gst_st20p_tx_set_late_done(int late);
  * the frame size. */
 int ut_gst_st20p_tx_ready_before_size(void);
 
+/* The session gives no frame from now on, or gives frames again. */
+void ut_gst_st20p_rx_set_no_frame(int no_frame);
+
+/* The buffers that the copy path allocated and nobody released. */
+int ut_gst_st20p_rx_live_buffers(void);
+
+/* Receive one picture with an mtl_st20p_rx. Returns NULL on failure. */
+GstBuffer* ut_gst_st20p_rx(const char* pixel_format, int width, int height,
+                           int interlaced, uint8_t* wire);
+
 #ifdef __cplusplus
 }
 #endif

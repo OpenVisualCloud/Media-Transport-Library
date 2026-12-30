@@ -280,6 +280,8 @@ The `mtl_st20p_rx` plugin supports the following pad capabilities:
 - **Framerate Range**: `2398/100`, `24`, `25`, `2997/100`, `30`, `50`, `5994/100`, `60`, `100`,
 `11988/100`, `120`
 
+A buffer has the line padding of GStreamer, for example 128 bytes for `v210`, so at 1280x720 it is larger than the picture.
+
 **Arguments**
 
 | Property Name       | Type     | Description                                         | Range                      | Default Value |
