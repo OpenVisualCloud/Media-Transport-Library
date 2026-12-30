@@ -1,5 +1,6 @@
 # Changelog
 
+* manager: an instance can give back only the lcores that it took; before, a second release of an lcore could free the one that another instance got in between
 * MtlManager that runs but does not answer: `mtl_init()` fails after 10 s for the connection and 10 s for the answer, as it could take an lcore in use; later requests, as in a session create, fail after 10 s, and the next ones at once until it answers again. Before, they waited forever. After a restart of the manager, restart the application
 * MtlManager: an application that exits before its answer no longer ends the manager, a manager that exits during an AF_XDP request no longer crashes the application, and requests of several threads no longer get each other's answer
 * `MTL_FLAG_SHARED_TX_QUEUE`: the free of a video session with the link down waits for a `notify_frame_done` that another session's burst runs; before, that callback used freed memory

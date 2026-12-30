@@ -155,4 +155,18 @@ TEST_F(MtlManagerFiles, AClientThatGivesUpDoesNotEndTheManager) {
   close(fd);
 }
 
+TEST_F(MtlManagerFiles, AClientFreesOnlyItsOwnLcores) {
+  ASSERT_NO_FATAL_FAILURE(start(0022));
+  int a = connect_client(), b = connect_client();
+  EXPECT_EQ(request(a, MTL_MSG_TYPE_REGISTER), 0);
+  EXPECT_EQ(request(b, MTL_MSG_TYPE_REGISTER), 0);
+  EXPECT_EQ(request(a, MTL_MSG_TYPE_GET_LCORE, 3), 0);
+  EXPECT_LT(request(b, MTL_MSG_TYPE_PUT_LCORE, 3), 0);
+  EXPECT_LT(request(b, MTL_MSG_TYPE_GET_LCORE, 3), 0) << "a still runs on it";
+  EXPECT_EQ(request(a, MTL_MSG_TYPE_PUT_LCORE, 3), 0);
+  EXPECT_EQ(request(b, MTL_MSG_TYPE_GET_LCORE, 3), 0);
+  close(a);
+  close(b);
+}
+
 } /* namespace */

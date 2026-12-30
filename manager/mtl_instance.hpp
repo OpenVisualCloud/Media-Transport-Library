@@ -174,7 +174,8 @@ void mtl_instance::handle_message_put_lcore(mtl_lcore_message_t* lcore_msg) {
     return;
   }
   uint16_t lcore_id = ntohs(lcore_msg->lcore);
-  int ret = mtl_lcore::get_instance().put_lcore(lcore_id);
+  int ret =
+      lcore_ids.count(lcore_id) ? mtl_lcore::get_instance().put_lcore(lcore_id) : -1;
   if (ret < 0) {
     if (send_response(ret) < 0) {
       log(log_level::ERROR, "Failed to send response for put_lcore");
