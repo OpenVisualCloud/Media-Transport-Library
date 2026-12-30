@@ -1,5 +1,7 @@
 # Gstreamer plugin for MTL
 
+> The elements use the old API of MTL, which will be deprecated in the next release. The elements themselves go on working, with the same names and properties: your pipelines need no change. If you write a program of your own, use the [session API](../../doc/guide/README.md).
+
 ## 1. Building the GStreamer plugins
 
 ### 1.1. Prerequisites

@@ -1,5 +1,9 @@
 # External Frame API Guide
 
+> **Deprecation notice:** the old API will be deprecated in the next release. Use the [session API](../guide/README.md) for new programs. [How to move](../guide/from_old_api.md) an old program.
+>
+> The session API has no memory of your own [yet](../guide/limits.md#not-there-yet): only for this use the calls below.
+
 ## 1. Overview
 
 In the general API, the video frames used are allocated by the library with rte_malloc (usually using hugepages). In some use cases, each frame data needs to be copied to/from the user. When working with UHD or high frame rate videos, copying can cause CPU/memory stalls and become a bottleneck in the pipeline.

@@ -1,5 +1,7 @@
 # DMA Setup for Video RX Offload
 
+> In the [session API](../guide/README.md) a video receiver uses the DMA engine by itself, if you start MTL with `mtl_init()` and give it one.
+
 ## 1. Overview
 
 The Media Transport Library features DMA support to enhance RX video session density by offloading memory copy operations from the CPU, thereby reducing CPU usage.
@@ -173,7 +175,9 @@ If you're directly interfacing with the API, the initial step involves incorpora
 Or set `MTL_FLAG_DMA_AUTO` in `flags` and leave `dma_dev_port` empty: MTL then
 finds the DMA devices on the NUMA node of the ports, as `--dma_auto` does.
 
-To enable DMA offloading, set the `ST20_RX_FLAG_DMA_OFFLOAD` flag in the `st20_rx_create` function, or `ST20P_RX_FLAG_DMA_OFFLOAD` when operating in pipeline mode. During the creation of the RX session, the system will attempt to locate a DMA device.
+> **Deprecation notice:** the flags below belong to the old API, which will be deprecated in the next release. Use the [session API](../guide/README.md) for new programs: it needs no flag.
+
+To enable DMA offloading in the old API, set the `ST20_RX_FLAG_DMA_OFFLOAD` flag in the `st20_rx_create` function, or `ST20P_RX_FLAG_DMA_OFFLOAD` when operating in pipeline mode. During the creation of the RX session, the system will attempt to locate a DMA device.
 However, be aware that this process may fail if a suitable DMA device is not available, due to various reasons. For detailed information in case of failure, please consult the logs.
 
 ### 3.3. DMA logs

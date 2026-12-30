@@ -2,6 +2,16 @@
  * Copyright(c) 2025 Intel Corporation
  */
 
+/**
+ * @file st40_pipeline_api.h
+ *
+ * Interfaces for st2110-40 pipeline transport.
+ *
+ * DEPRECATION NOTICE: the calls st40p_* will be deprecated in the next release. Use the
+ * session API, experimental/mtl_session.h, for new programs. How to move:
+ * doc/guide/from_old_api.md.
+ */
+
 #ifndef __ST40_PIPELINE_API_H__
 #define __ST40_PIPELINE_API_H__
 

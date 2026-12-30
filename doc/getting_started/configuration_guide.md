@@ -2,6 +2,8 @@
 
 Media Transport Library sample app can use JSON file to configure sessions. This documentation explains how to write the JSON files.
 
+> This is for RxTxApp, the test application. It uses the old API of MTL, which will be deprecated in the next release; with `--session_api` it uses the [session API](../guide/README.md). Then the groups `video`, `audio` and `st20r` and some options are refused: use `st20p` and `st30p`. To write a program of your own, start with the [samples](../../app/sample/README.md).
+
 ## Examples
 
 Example `tx_1v_1a_1anc.json` file, find more examples config files in [example config directory](../../config).

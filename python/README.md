@@ -1,5 +1,7 @@
 # The Python support
 
+> These bindings call the old API of MTL (`st20p_*` and the like), which will be deprecated in the next release. They go on working. There is no binding for the [session API](../doc/guide/README.md) yet: if you can use C or C++, write new programs with it.
+
 MTL leverage SWIG, found at <https://github.com/swig/swig/tree/master>, to transform C APIs into a binding layer that Python can utilize.
 
 Before using the Python binding, please ensure that MTL is [built](../doc/getting_started/build.md) and the NIC is [set up](../doc/getting_started/run.md) correctly.

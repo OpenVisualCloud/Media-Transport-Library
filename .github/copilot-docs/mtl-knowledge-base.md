@@ -32,7 +32,7 @@ Rule: A data-plane code path must NEVER call a control-plane function (no malloc
 
 Pipeline wraps session: `st20p_tx_create()` calls `st20_tx_create()` internally.
 
-The experimental session API (`include/experimental/mtl_session.h`, `st_session.c`) wraps the pipelines: `mtl_open()` starts MTL from one line of text, and `mtl_session_*`/`mtl_frame_*` are the same calls for each media and direction.
+New programs, samples and guides use the session API; the pipeline and session calls above will be deprecated in the next release (`doc/guide/from_old_api.md`). The session API (`include/experimental/mtl_session.h`, `st_session.c`, still marked experimental) wraps the pipelines: `mtl_open()` starts MTL from one line of text, and `mtl_session_*`/`mtl_frame_*` are the same calls for each media and direction.
 - It has no thread or queue. A wait is the pipeline's `BLOCK_GET`. A pipeline has one timeout for all threads, so if more than one waits, each waits in slices of 10 ms. One alone waits up to 1 s at once: slices of 10 ms cost twice the CPU time with many ANC sessions. So no wake may be lost: a fatal error sets the timeout to 0 before its wake, and each thread that finds the error wakes the next.
 - A fatal error needs `wake_block()`: the pipeline does not signal it. A release without a submit does not: `put_frame_abort()` signals and calls `notify_frame_available`. `wake_fd` is written from `notify_frame_available`, so it must not block.
 - `mtl_session_impl` memory is reused and never freed: a call with a freed session or frame must find `SESSION_GONE` or `SESSION_SLOT_FREE`.

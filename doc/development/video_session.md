@@ -1,5 +1,7 @@
 # How a Video Session Works
 
+> This lesson is about the inside of MTL. The session API runs on the same code. The names `st20p_*` and `st20_*` below belong to the old API, which will be deprecated in the next release. Use the [session API](../guide/README.md) for new programs.
+
 This lesson follows one video frame through the Media Transport Library (MTL): from the application that sends it, over the wire as packets, to the application that receives it. It is for a C programmer who is new to MTL.
 It assumes that you know what a packet, a NIC and a ring buffer are. Everything else is introduced where it is first needed, and each chapter uses only what the chapters before it gave.
 

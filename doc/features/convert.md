@@ -1,5 +1,7 @@
 # Color Format Convert Guide
 
+> The [session API](../guide/video.md#two-formats-in-memory-and-on-the-network) converts by itself. This page is for programs that call the converters directly. The converters are not part of the old API, and stay.
+
 ## Introduction
 
 Starting from version 22.06, the Media Transport Library introduces a color format SIMD convert API, which can be used to convert between RFC4175 YUV422 10-bit BE and common LE formats.

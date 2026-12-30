@@ -7,6 +7,12 @@
  *
  * Interfaces for st2110-20/22 transport.
  *
+ * DEPRECATION NOTICE: the calls st20_* and st22_* of the sessions will be deprecated in
+ * the next release. Use the session API, experimental/mtl_session.h, for new programs.
+ * How to move: doc/guide/from_old_api.md. Not deprecated, as the session API uses them
+ * too: the formats, pacing and packing (enum st20_fmt, st21_pacing, st20_packing,
+ * st22_codec, st22_quality_mode), struct st20_rx_tp_meta, and the functions that
+ * calculate with formats.
  */
 
 #include "st_api.h"

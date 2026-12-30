@@ -1,5 +1,7 @@
 # The MTL Plugin for FFmpeg
 
+> **Which device?** Use `mtl_session_video`, `mtl_session_compressed` and `mtl_session_audio` of [section 6](#6-the-devices-with-mtl_sessionh). The devices of sections 2 to 5 use the old API of MTL, which will be deprecated in the next release. They go on working. Use them only for FFmpeg other than 7.0, and for what section 6 says is missing.
+
 ## Notice
 
 FFmpeg is an open source project licensed under LGPL and GPL. See <https://www.ffmpeg.org/legal.html>. You are solely responsible for determining if your use of FFmpeg requires any additional licenses. Intel is not responsible for obtaining any such licenses, nor liable for any licensing fees due, in connection with your use of FFmpeg.
@@ -392,6 +394,9 @@ Audio: 24 bit, or `-c:a pcm_s16be` or `-c:a pcm_s8` at the output, and `-pcm_fmt
 ffmpeg -i in.wav -c:a pcm_s16be -p_port 0000:af:01.1 -p_sip 192.168.96.3 -p_tx_ip 239.168.85.20 -udp_port 30000 -f mtl_session_audio -
 ffmpeg -p_port 0000:af:01.0 -p_sip 192.168.96.2 -p_rx_ip 239.168.85.20 -udp_port 30000 -channels 2 -pcm_fmt pcm16 -f mtl_session_audio -i k out.wav
 ```
+
+An input takes only the payload type 112, if you do not give `-payload_type`; 0 takes any. For two paths (ST 2022-7) add
+`-r_port`, and `-r_rx_ip` or `-r_tx_ip`.
 
 What differs from the old devices:
 

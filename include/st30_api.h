@@ -7,6 +7,10 @@
  *
  * Interfaces for st2110-30 transport.
  *
+ * DEPRECATION NOTICE: the calls st30_* of the sessions will be deprecated in the next
+ * release. Use the session API, experimental/mtl_session.h, for new programs. How to
+ * move: doc/guide/from_old_api.md. Not deprecated, as the session API uses them too: enum
+ * st30_fmt, st30_sampling and st30_ptime, and the functions that calculate with them.
  */
 
 #include "st_api.h"

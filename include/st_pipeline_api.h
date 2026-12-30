@@ -9,6 +9,11 @@
  * It include a plugin layer to hide the covert/encode detail that application can
  * focus on the raw pixel handling.
  *
+ * DEPRECATION NOTICE: the calls st20p_* and st22p_* will be deprecated in the next
+ * release. Use the session API, experimental/mtl_session.h, for new programs. How to
+ * move: doc/guide/from_old_api.md. Not deprecated, as the session API uses them too: enum
+ * st_frame_fmt, the functions st_frame_*, and the interface of the converter and codec
+ * plugins.
  */
 
 #include "st20_api.h"

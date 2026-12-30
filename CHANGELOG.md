@@ -1,5 +1,6 @@
 # Changelog
 
+* deprecation notice: the calls `st20p_*`, `st22p_*`, `st30p_*`, `st40p_*` and the session calls `st20_*`, `st22_*`, `st30_*`, `st40_*` will be deprecated in the next release. Use `mtl_session.h` for new programs; `doc/guide/from_old_api.md` tells how to move. No date for a removal is set
 * sample: the samples of the old API are removed. The samples of `mtl_session.h` in `app/sample/session/` take their place; release v26.09 has the old ones
 * experimental: `mtl_session.h`: `mtl_open()` starts MTL from one line of text such as `kernel:lo`, and one session type sends and receives video, compressed video, audio and ancillary data (`mtl_session_create()`, `mtl_frame_acquire()`, `mtl_frame_submit()`, `mtl_frame_release()`); samples in `app/sample/session/`, and a guide in `doc/guide/`
 * experimental: `mtl_session.h`: a frame has a media time, and MTL sends it `delay_ns` later or says that it was too late, and refuses it more than about 1 s before (`-ERANGE`); `mtl_session_get_status()` counts frames and packets; `mtl_time.h` calculates frame and sample times

@@ -7,6 +7,10 @@
  *
  * Interfaces for st2110-40 transport.
  *
+ * DEPRECATION NOTICE: the calls st40_* of the sessions will be deprecated in the next
+ * release. Use the session API, experimental/mtl_session.h, for new programs. How to
+ * move: doc/guide/from_old_api.md. Not deprecated, as the session API uses it too: struct
+ * st40_meta. Fast metadata, ST 2110-41, is only here until the session API has it.
  */
 
 #include "st_api.h"
