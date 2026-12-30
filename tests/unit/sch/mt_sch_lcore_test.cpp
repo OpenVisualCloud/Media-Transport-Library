@@ -90,7 +90,7 @@ TEST(MtSchLcoreTest, ConcurrentGetPutHandsEachLcoreToOneThread) {
         }
       }
     });
-    ut_pin_worker(workers.back().native_handle(), t);
+    ut_pin_worker(workers.back().native_handle(), (int)t);
   }
   for (auto& w : workers) w.join();
 
