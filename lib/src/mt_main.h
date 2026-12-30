@@ -52,7 +52,7 @@
 /* max RL items */
 #define MT_MAX_RL_ITEMS (128)
 
-#define MT_ARP_ENTRY_MAX (60)
+#define MT_ARP_ENTRY_MAX (256)
 
 #define MT_MCAST_GROUP_MAX (60)
 
@@ -411,6 +411,7 @@ struct mt_arp_entry {
   uint32_t ip;
   struct rte_ether_addr ea;
   rte_atomic32_t mac_ready;
+  int waiters; /* threads that wait for the mac: the entry stays theirs */
 };
 
 struct mt_arp_impl {
