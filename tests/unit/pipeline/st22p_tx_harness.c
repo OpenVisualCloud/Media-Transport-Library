@@ -13,6 +13,7 @@
 #include <string.h>
 
 #define st22_tx_create ut22p_tx_capture_create
+#define st22_tx_free ut22p_tx_stub_free
 #undef MTL_HAS_USDT
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-variable"
@@ -20,6 +21,7 @@
 #include "st2110/pipeline/st22_pipeline_tx.c"
 #pragma GCC diagnostic pop
 #undef st22_tx_create
+#undef st22_tx_free
 
 #include "common/ut_common.h"
 
@@ -165,6 +167,7 @@ void ut22p_tx_encode_wake_block(ut22p_tx_ctx* ctx) {
 void ut22p_tx_begin_destroy(ut22p_tx_ctx* ctx) {
   struct st22p_tx_ctx* p = &ctx->pipeline;
   mt_handle_begin_destroy(&p->lc_destroying, &p->type, MT_ST22_HANDLE_PIPELINE_TX);
+  mt_handle_begin_destroy(&p->lc_encode_destroying, &p->type, MT_ST22_HANDLE_PIPELINE_TX);
   tx_st22p_block_wake_all(p);
 }
 
@@ -289,4 +292,147 @@ st22p_tx_handle ut22p_tx_create(struct st22p_tx_ops* ops) {
   impl->inf[MTL_PORT_P].socket_id = rte_socket_id();
   snprintf(ops->port.port[MTL_SESSION_PORT_P], MTL_PORT_MAX_LEN, "ut22p_port");
   return st22p_tx_create(impl, ops);
+}
+
+/* the encoder's thread and the transport's tasklet */
+static _Atomic bool ut22p_tx_plugin_stop;
+static int ut22p_tx_plugin_sent;
+static pthread_t ut22p_tx_plugin_tid;
+static _Atomic uint32_t* ut22p_tx_plugin_refcnt;
+
+int st22_tx_free(st22_tx_handle handle); /* declared above under the redirected name */
+
+int ut22p_tx_stub_free(st22_tx_handle handle) {
+  struct st22_tx_video_session_handle_impl* h = handle;
+
+  /* a session of tx_free_harness.c, the transports of this harness have no parent */
+  return h->parent ? st22_tx_free(handle) : 0;
+}
+
+static int ut22p_tx_plugin_free(void* priv, st22_encode_priv session) {
+  (void)session;
+  if (priv) *(uint32_t*)priv = atomic_load(ut22p_tx_plugin_refcnt);
+  atomic_store(&ut22p_tx_plugin_stop, true);
+  pthread_join(ut22p_tx_plugin_tid, NULL);
+  return 0;
+}
+
+static bool ut22p_tx_plugin_fails; /* no frame gets through the plugin */
+static struct st22p_tx_ctx* ut22p_tx_plugin_ctx;
+static int ut22p_tx_plugin_reads, ut22p_tx_plugin_bad_reads;
+
+/* the app reads the handle in a callback on the plugin's thread */
+static int ut22p_tx_plugin_app_callback(void* priv) {
+  struct st22p_tx_ctx* p = ut22p_tx_plugin_ctx;
+
+  (void)priv;
+  if (!atomic_load(&p->lc_destroying)) return 0;
+  ut22p_tx_plugin_reads++;
+  if (!st22p_tx_get_fb_addr(p, 0)) ut22p_tx_plugin_bad_reads++;
+  return 0;
+}
+
+int ut22p_tx_free_plugin_reads(bool fails, int* bad_reads) {
+  ut22p_tx_plugin_fails = fails;
+  int ret = ut22p_tx_free_with_plugin(3);
+  ut22p_tx_plugin_fails = false;
+  *bad_reads = ut22p_tx_plugin_bad_reads;
+  return ret < 0 ? ret : ut22p_tx_plugin_reads;
+}
+
+static void* ut22p_tx_plugin_thread(void* arg) {
+  while (!atomic_load(&ut22p_tx_plugin_stop)) {
+    struct st22_tx_frame_meta meta = {0};
+    uint16_t idx;
+    struct st22_encode_frame_meta* frame = tx_st22p_encode_get_frame(arg);
+
+    if (frame) {
+      mt_sleep_ms(5);
+      frame->dst->data_size = ST22_ENCODE_MIN_FRAME_SZ + 1;
+      tx_st22p_encode_put_frame(arg, frame, ut22p_tx_plugin_fails ? -EIO : 0);
+    }
+    if (tx_st22p_next_frame(arg, &idx, &meta) == 0) ut22p_tx_plugin_sent++;
+  }
+  /* no call of the plugin may leave the mark of a callback */
+  if (RTE_PER_LCORE(mt_callback_depth)) ut22p_tx_plugin_bad_reads++;
+  return NULL;
+}
+
+/* a worker that waits in get_frame until the encoder's calls are refused */
+static void* ut22p_tx_blocked_thread(void* arg) {
+  struct st22p_tx_ctx* p = arg;
+
+  while (!atomic_load(&p->lc_encode_destroying)) tx_st22p_encode_get_frame(p);
+  return NULL;
+}
+
+static int ut22p_tx_free_run(int frame_cnt, bool blocked, uint32_t* calls_left) {
+  static struct mtl_main_impl impl;
+  static struct st22_encode_dev_impl dev;
+  static struct st22_tx_video_session_handle_impl transport;
+  static struct st_tx_video_session_impl session;
+  struct st22p_tx_ctx* p = mt_rte_zmalloc_socket(sizeof(*p), SOCKET_ID_ANY);
+  struct st22p_tx_frame* frames =
+      mt_rte_zmalloc_socket(sizeof(*frames) * frame_cnt, SOCKET_ID_ANY);
+
+  if (!p || !frames) {
+    mt_rte_free(p);
+    mt_rte_free(frames);
+    return -ENOMEM;
+  }
+  impl.type = MT_HANDLE_MAIN;
+  rte_atomic32_set(&impl.instance_started, 1);
+  dev.dev.free_session = ut22p_tx_plugin_free;
+  dev.dev.priv = calls_left;
+  dev.sessions[0].parent = &dev;
+  dev.sessions[0].codestream_max_size = ST22_ENCODE_MIN_FRAME_SZ + 1;
+  for (int i = 0; i < frame_cnt; i++) {
+    frames[i].idx = i;
+    frames[i].src.addr[0] = mt_rte_zmalloc_socket(64, SOCKET_ID_ANY);
+    frames[i].stat = blocked ? ST22P_TX_FRAME_FREE : ST22P_TX_FRAME_READY;
+    frames[i].encode_frame.src = &frames[i].src;
+    frames[i].encode_frame.dst = &frames[i].dst;
+    frames[i].encode_frame.priv = &frames[i];
+  }
+  transport.sch = mt_sch_instance(&impl, 0);
+  transport.impl = &session;
+  session.free_deadline_ns = 0;
+  p->impl = &impl;
+  p->type = MT_ST22_HANDLE_PIPELINE_TX;
+  p->framebuffs = frames;
+  p->framebuff_cnt = frame_cnt;
+  p->encode_impl = &dev.sessions[0];
+  p->transport = &transport;
+  mt_pthread_mutex_init(&p->block_wake_mutex, NULL);
+  mt_pthread_cond_wait_init(&p->block_wake_cond);
+  mt_pthread_mutex_init(&p->encode_block_wake_mutex, NULL);
+  mt_pthread_cond_wait_init(&p->encode_block_wake_cond);
+  p->encode_block_get = blocked;
+  p->encode_block_timeout_ns = (uint64_t)10 * NS_PER_S;
+  p->ops.notify_frame_available = ut22p_tx_plugin_app_callback;
+  ut22p_tx_plugin_ctx = p;
+  ut22p_tx_plugin_reads = ut22p_tx_plugin_bad_reads = 0;
+  p->ready = true;
+  ut22p_tx_plugin_refcnt = &p->lc_encode_refcnt;
+
+  ut22p_tx_plugin_sent = 0;
+  atomic_store(&ut22p_tx_plugin_stop, false);
+  int ret =
+      -pthread_create(&ut22p_tx_plugin_tid, NULL,
+                      blocked ? ut22p_tx_blocked_thread : ut22p_tx_plugin_thread, p);
+  if (ret < 0) return ret;
+  if (blocked) mt_sleep_ms(50); /* it waits by then */
+  st22p_tx_free(p);
+  return ut22p_tx_plugin_sent;
+}
+
+int ut22p_tx_free_with_plugin(int frame_cnt) {
+  return ut22p_tx_free_run(frame_cnt, false, NULL);
+}
+
+int ut22p_tx_free_with_blocked_encoder(uint32_t* calls_left) {
+  uint64_t start = mt_get_monotonic_time();
+  int ret = ut22p_tx_free_run(1, true, calls_left);
+
+  return ret < 0 ? ret : (int)((mt_get_monotonic_time() - start) / (uint64_t)NS_PER_MS);
 }

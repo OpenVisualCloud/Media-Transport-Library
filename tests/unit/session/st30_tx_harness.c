@@ -32,6 +32,8 @@
 
 /* ── opaque context ───────────────────────────────────────────────────── */
 
+static const struct rte_ether_addr ut_txa30_dst_mac[MTL_SESSION_PORT_MAX];
+
 struct ut_txa30_ctx {
   struct mtl_main_impl impl;
   struct st_tx_audio_sessions_mgr mgr;
@@ -76,6 +78,9 @@ struct ut_txa30_ctx {
   uint16_t pipe_stale_at_up[MTL_SESSION_PORT_MAX];
   uint64_t pipe_last_accept_ns[MTL_SESSION_PORT_MAX];
   uint64_t pipe_min_gap_ns[MTL_SESSION_PORT_MAX];
+  bool pipe_drain_on; /* ut_txa30_pipe_watch_drained() */
+  struct ut_tx_drain_watch pipe_drain;
+  int app_frames; /* get_next_frame fails after this many, 0: never */
 
   /* ut_txa30_shared_*(): mt_txq_get() gives a queue that refuses each burst, or NULL */
   bool shared_on;
@@ -102,6 +107,7 @@ static uint64_t ut_txa30_tsc_time_fn(struct mtl_main_impl* impl) {
 static int ut_txa30_get_next_frame(void* priv, uint16_t* next_frame_idx,
                                    struct st30_tx_frame_meta* meta) {
   struct ut_txa30_ctx* ctx = priv;
+  if (ctx->app_frames && ctx->get_next_frame_calls >= ctx->app_frames) return -EBUSY;
   ctx->get_next_frame_calls++;
   *next_frame_idx = 0;
   meta->tfmt = ctx->app_tfmt;
@@ -456,8 +462,10 @@ int ut_txa30_attach_ports(ut_txa30_ctx* ctx, bool random_src_port) {
   /* the attach stops at the value below, past the ports and before any resource */
   ops.flags = ST30_TX_FLAG_DEDICATE_QUEUE | ST30_TX_FLAG_USER_P_MAC;
   ops.fmt = ST30_FMT_MAX;
-  return tx_audio_session_attach(&ctx->impl, &ctx->mgr, &ctx->session, &ops) < 0 ? 0
-                                                                                 : -EIO;
+  return tx_audio_session_attach(&ctx->impl, &ctx->mgr, &ctx->session, &ops,
+                                 ut_txa30_dst_mac) < 0
+             ? 0
+             : -EIO;
 }
 
 const char* ut_txa30_ops_name(const ut_txa30_ctx* ctx) {
@@ -478,14 +486,16 @@ int ut_txa30_attach_frame_size(ut_txa30_ctx* ctx, uint32_t framebuff_size) {
   ops.sampling = ST30_SAMPLING_48K;
   ops.ptime = ST30_PTIME_1MS;
   ops.framebuff_size = framebuff_size;
-  return tx_audio_session_attach(&ctx->impl, &ctx->mgr, &ctx->session, &ops);
+  return tx_audio_session_attach(&ctx->impl, &ctx->mgr, &ctx->session, &ops,
+                                 ut_txa30_dst_mac);
 }
 
 int ut_txa30_update_dst_no_port(ut_txa30_ctx* ctx) {
   struct st_tx_dest_info dst = {.dip_addr = {{239, 1, 1, 2}}};
 
   ctx->impl.inf[MTL_PORT_P].drv_info.flags |= MT_DRV_F_NOT_DPDK_PMD;
-  return tx_audio_session_update_dst(&ctx->impl, &ctx->mgr, &ctx->session, &dst);
+  return tx_audio_session_update_dst(&ctx->impl, &ctx->mgr, &ctx->session, &dst,
+                                     ut_txa30_dst_mac);
 }
 
 uint16_t ut_txa30_dst_port(const ut_txa30_ctx* ctx) {
@@ -814,6 +824,38 @@ static void ut_txa30_pipe_note(struct ut_txa30_ctx* ctx) {
     ctx->pipe_first_alloc_fail = ctx->pipe_step;
 }
 
+/* What a free would find now. The flush of a shared queue sends what the transmitter
+ * has. */
+static void ut_txa30_pipe_check_drained(struct ut_txa30_ctx* ctx) {
+  struct st_tx_audio_session_impl* s = &ctx->session;
+  uint64_t want = (uint64_t)ctx->get_next_frame_calls * s->st30_total_pkts;
+
+  if (!ctx->pipe_drain_on) return;
+  bool drained = tx_audio_session_drained(s);
+  s->ops.get_next_frame = ut_txa30_get_next_frame; /* the session goes on */
+  if (!drained) return;
+  ctx->pipe_drain.drained++;
+  for (int i = 0; i < s->ops.num_port; i++) {
+    uint64_t sent = ctx->pipe_accepted[i];
+    if (s->shared_queue)
+      sent += rte_ring_count(ctx->mgr.ring[i]) + (ctx->pipe_trs.inflight[i] ? 1 : 0);
+    if (sent < want) ctx->pipe_drain.pkts_left++;
+  }
+}
+
+void ut_txa30_pipe_set_wire_ns(ut_txa30_ctx* ctx, int leg, uint64_t ns) {
+  ut_txr_set_drain_ns(ctx->pipe_ring[leg][0], ns);
+}
+
+void ut_txa30_pipe_watch_drained(ut_txa30_ctx* ctx, int frames) {
+  ctx->pipe_drain_on = ctx->pipe_link_mode = true;
+  ctx->app_frames = frames;
+}
+
+struct ut_tx_drain_watch ut_txa30_pipe_drain_watch(const ut_txa30_ctx* ctx) {
+  return ctx->pipe_drain;
+}
+
 void ut_txa30_pipe_run(ut_txa30_ctx* ctx, uint64_t duration_ns, uint64_t step_ns) {
   struct st_tx_audio_session_impl* s = &ctx->session;
   uint64_t end = ctx->mock_tsc_ns + duration_ns;
@@ -830,6 +872,7 @@ void ut_txa30_pipe_run(ut_txa30_ctx* ctx, uint64_t duration_ns, uint64_t step_ns
     }
     tx_audio_sessions_tasklet(&ctx->mgr);
     ut_txa30_pipe_note(ctx);
+    ut_txa30_pipe_check_drained(ctx);
     if (s->shared_queue) st_audio_trs_tasklet_handler(&ctx->pipe_trs);
     ctx->mock_tsc_ns += step_ns;
     ctx->mock_ptp_ns += step_ns;
@@ -1158,7 +1201,7 @@ int ut_txa30_attach_pacing(ut_txa30_ctx* ctx, enum st30_tx_pacing_way ops_pacing
   ctx->attach_probe = true;
   ctx->attach_txq_calls = 0;
   ut_txa30_active_ctx = ctx;
-  int ret = tx_audio_session_attach(&ctx->impl, &ctx->mgr, s, &ops);
+  int ret = tx_audio_session_attach(&ctx->impl, &ctx->mgr, s, &ops, ut_txa30_dst_mac);
   ctx->attach_probe = false;
   if (txq_requested) *txq_requested = ctx->attach_txq_calls > 0;
   if (chosen) *chosen = s->tx_pacing_way;

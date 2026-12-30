@@ -677,16 +677,41 @@ st30_tx_handle st30_tx_create(mtl_handle mt, struct st30_tx_ops* ops);
 /**
  * Free the tx st2110-30(audio) session.
  *
+ * Frames that the session took with get_next_frame are sent first, each at its time. No
+ * new frame is taken. This takes at most about 1.1 s plus the time of a frame, as a frame
+ * starts at most 1 s ahead; pkts that the port did not take by then are dropped. With a
+ * shared queue the free then waits at most 0.1 s more for each port to give the last pkts
+ * back; sessions that share the queue do this one after another, also in parallel frees.
+ * mtl_abort() ends the wait for the frames at once.
+ * On a port that takes no packets each free may take this long, one after another; free
+ * the sessions in parallel, each in its own thread, if that matters.
+ *
+ * The callbacks of the session still run during the free. Do not hold a lock that a
+ * callback takes, or the free never returns; callbacks must not block, and what they use
+ * must stay valid until the free returns.
+ * During the free only the session's callbacks may still use the handle; stop all other
+ * threads and your own tasklets first.
+ * In a callback st30_tx_get_framebuffer works until the free returns. The other calls,
+ * such as st30_tx_get_mbuf and st30_tx_put_mbuf, fail from the start of the free.
+ *
+ * @note Do not call it from any callback, also not from one of another session: in all
+ * callbacks on the session's scheduler it returns -EBUSY. Call it from another thread.
  * @param handle
  *   The handle to the tx st2110-30(audio) session.
  * @return
  *   - 0: Success, tx st2110-30(audio) session freed.
+ *   - -EBUSY: Called on the session's scheduler thread (in a callback of any session),
+ *     or another free of this handle is in progress; the session is not freed.
  *   - <0: Error code of the tx st2110-30(audio) session free.
  */
 int st30_tx_free(st30_tx_handle handle);
 
 /**
  * Online update the destination info for the tx st2110-30(audio) session.
+ *
+ * It may wait for ARP, see arp_timeout_s in struct mtl_init_params. The session goes on
+ * with the old address until the answer comes, and also if none comes.
+ * Call it from one thread at a time.
  *
  * @param handle
  *   The handle to the tx st2110-30(audio) session.

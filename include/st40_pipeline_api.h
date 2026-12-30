@@ -299,10 +299,46 @@ int st40p_tx_put_frame(st40p_tx_handle handle, struct st40_frame_info* frame_inf
  * immediately. */
 int st40p_tx_put_frame_abort(st40p_tx_handle handle, struct st40_frame_info* frame_info);
 
-/** Free the tx st2110-40 pipeline session. */
+/**
+ * Free the tx st2110-40 pipeline session.
+ *
+ * Frames given with st40p_tx_put_frame are sent first, each at its time, so with N frames
+ * waiting the free takes about the time of N frames. When no more of them started for
+ * about 1.1 s plus the time of a frame, as on a port that takes no packets, the free
+ * drops all that is left. mtl_abort() ends the wait at once. With a shared
+ * queue it then waits at most 0.1 s more for each port to give the last pkts back;
+ * sessions that share the queue do this one after another, also in parallel frees. On a
+ * port that takes no packets each free may take this long, one after another; free the
+ * sessions in parallel, each in its own thread, if that matters.
+ *
+ * The callbacks of the session still run during the free. Do not hold a lock that a
+ * callback takes, or the free never returns; callbacks must not block, and what they use
+ * must stay valid until the free returns.
+ * During the free only the session's callbacks may still use the handle; stop all other
+ * threads and your own tasklets first. Give back each frame you hold before the free, or
+ * in a callback; else the free waits for them until the same limit.
+ * In a callback st40p_tx_get_fb_addr, st40p_tx_get_udw_buff_addr,
+ * st40p_tx_max_udw_buff_size and st40p_tx_put_frame_abort work until the free returns.
+ * The other calls, such as st40p_tx_get_frame, fail from the start of the free.
+ *
+ * @note Do not call it from any callback, also not from one of another session: in all
+ * callbacks on the session's scheduler it returns -EBUSY. Call it from another thread.
+ * @param handle
+ *   The handle to the tx st2110-40 pipeline session.
+ * @return
+ *   - 0: Success, tx st2110-40 pipeline session freed.
+ *   - -EBUSY: Called on the session's scheduler thread (in a callback of any session),
+ *     or another free of this handle is in progress; the session is not freed.
+ *   - <0: Error code of the tx st2110-40 pipeline session free.
+ */
 int st40p_tx_free(st40p_tx_handle handle);
 
-/** Update the destination for the tx st2110-40 pipeline session. */
+/**
+ * Update the destination for the tx st2110-40 pipeline session.
+ * It may wait for ARP, see arp_timeout_s in struct mtl_init_params. The session goes on
+ * with the old address until the answer comes, and also if none comes.
+ * Call it from one thread at a time.
+ */
 int st40p_tx_update_destination(st40p_tx_handle handle, struct st_tx_dest_info* dst);
 
 /** Wake up the block for the tx st2110-40 pipeline session. */

@@ -20,16 +20,25 @@ static inline struct mt_arp_impl* get_arp(struct mtl_main_impl* impl,
   return impl->arp[port];
 }
 
-static void arp_reset(struct mt_arp_impl* arp) {
-  struct mt_arp_entry* entry = NULL;
+/* The entry of ip, under the mutex. A full table gives up one that nobody waits for, NULL
+ * if there is none. *added: ip was not in the table, it needs a request. */
+static struct mt_arp_entry* arp_entry_get(struct mt_arp_impl* arp, uint32_t ip,
+                                          bool* added) {
+  struct mt_arp_entry* unused = NULL;
 
+  *added = false;
   for (int i = 0; i < MT_ARP_ENTRY_MAX; i++) {
-    entry = &arp->entries[i];
+    struct mt_arp_entry* entry = &arp->entries[i];
 
-    rte_atomic32_set(&entry->mac_ready, 0);
-    entry->ip = 0;
-    memset(&entry->ea, 0, sizeof(entry->ea));
+    if (entry->ip == ip) return entry;
+    if (!entry->waiters && (!unused || (unused->ip && !entry->ip))) unused = entry;
   }
+  if (!unused) return NULL;
+
+  *added = true;
+  unused->ip = ip;
+  rte_atomic32_set(&unused->mac_ready, 0);
+  return unused;
 }
 
 static bool arp_is_valid_hdr(struct rte_arp_hdr* hdr) {
@@ -168,40 +177,6 @@ static int arp_send_req(struct mtl_main_impl* impl, enum mtl_port port, uint32_t
   return 0;
 }
 
-static int arp_get_result(struct mt_arp_impl* arp_impl, struct mt_arp_entry* entry,
-                          int timeout_ms) {
-  enum mtl_port port = arp_impl->port;
-  int retry = 0;
-  int max_retry = 0;
-  int sleep_interval_ms = 500;
-
-  if (timeout_ms) max_retry = (timeout_ms / sleep_interval_ms) + 1;
-
-  /* wait the arp result */
-  while (!rte_atomic32_read(&entry->mac_ready)) {
-    if (mt_aborted(arp_impl->parent)) {
-      err("%s(%d), cache fail as user aborted\n", __func__, port);
-      return -EIO;
-    }
-    if (retry >= max_retry) {
-      if (max_retry) /* log only if not zero timeout */
-        err("%s(%d), cache fail as timeout to %d ms\n", __func__, port, timeout_ms);
-      return -EIO;
-    }
-    mt_sleep_ms(sleep_interval_ms);
-    retry++;
-    if (0 == (retry % 10)) {
-      uint8_t ip[MTL_IP_ADDR_LEN];
-      mt_u32_to_ip(entry->ip, ip);
-      info("%s(%d), cache waiting arp from %d.%d.%d.%d\n", __func__, port, ip[0], ip[1],
-           ip[2], ip[3]);
-    }
-  }
-
-  /* mac ready now */
-  return 0;
-}
-
 static void arp_timer_cb(void* param) {
   struct mt_arp_impl* arp_impl = param;
   struct mt_arp_entry* entry = NULL;
@@ -269,52 +244,59 @@ static int mt_arp_cni_get_mac(struct mtl_main_impl* impl, struct rte_ether_addr*
                               enum mtl_port port, uint32_t ip, int timeout_ms) {
   struct mt_arp_impl* arp_impl = get_arp(impl, port);
   struct mt_arp_entry* entry = NULL;
-  int ret;
+  const int sleep_interval_ms = 500;
+  int max_retry = timeout_ms ? (timeout_ms / sleep_interval_ms) + 1 : 0;
+  bool added = false, ready = false;
+  uint8_t addr[MTL_IP_ADDR_LEN];
+  int ret = 0;
 
-  mt_pthread_mutex_lock(&arp_impl->mutex);
-  int i;
-  for (i = 0; i < MT_ARP_ENTRY_MAX; i++) {
-    entry = &arp_impl->entries[i];
+  mt_u32_to_ip(ip, addr);
+  for (int retry = 0;; retry++) {
+    mt_pthread_mutex_lock(&arp_impl->mutex);
+    if (!entry) { /* also later: all entries can have waiters */
+      entry = arp_entry_get(arp_impl, ip, &added);
+      if (entry) entry->waiters++;
+    }
+    if (entry && rte_atomic32_read(&entry->mac_ready)) {
+      memcpy(ea->addr_bytes, entry->ea.addr_bytes, RTE_ETHER_ADDR_LEN);
+      ready = true;
+    }
+    mt_pthread_mutex_unlock(&arp_impl->mutex);
+    if (ready) break;
 
-    if (entry->ip == ip) { /* arp request sent already */
-      mt_pthread_mutex_unlock(&arp_impl->mutex);
-      goto get_result;
+    if (added) {
+      added = false;
+      info("%s(%d), request for %d.%d.%d.%d\n", __func__, port, addr[0], addr[1], addr[2],
+           addr[3]);
+      arp_send_req(impl, port, ip);
+      arp_start_arp_timer(arp_impl); /* sends it again while somebody waits */
+    }
+    if (mt_aborted(impl)) {
+      err("%s(%d), cache fail as user aborted\n", __func__, port);
+      ret = -EIO;
+      break;
+    }
+    if (retry >= max_retry) {
+      if (max_retry) /* log only if not zero timeout */
+        err("%s(%d), no ARP answer from %d.%d.%d.%d in %d ms%s\n", __func__, port,
+            addr[0], addr[1], addr[2], addr[3], timeout_ms,
+            entry ? "" : ", ARP table full");
+      ret = -ETIMEDOUT;
+      break;
+    }
+    mt_sleep_ms(sleep_interval_ms);
+    if (9 == (retry % 10)) {
+      info("%s(%d), cache waiting arp from %d.%d.%d.%d\n", __func__, port, addr[0],
+           addr[1], addr[2], addr[3]);
     }
   }
 
-  /* not sent, try find one empty slot */
-  for (i = 0; i < MT_ARP_ENTRY_MAX; i++) {
-    entry = &arp_impl->entries[i];
-
-    /* find a empty slot */
-    if (entry->ip == 0) break;
-  }
-  if (i >= MT_ARP_ENTRY_MAX) {
-    warn("%s(%d), reset arp\n", __func__, port);
-    /* arp table full, flush it, do we need extra protect? */
-    arp_reset(arp_impl);
-    i = 0;
-  }
-  entry = &arp_impl->entries[i];
-  entry->ip = ip;
-  rte_atomic32_set(&entry->mac_ready, 0);
-  mt_pthread_mutex_unlock(&arp_impl->mutex);
-
-  uint8_t addr[MTL_IP_ADDR_LEN];
-  mt_u32_to_ip(ip, addr);
-  info("%s(%d), %d.%d.%d.%d alloc at %d\n", __func__, port, addr[0], addr[1], addr[2],
-       addr[3], i);
-
-  /* arp and wait the reply */
-  arp_send_req(impl, port, ip);  /* send the first arp request packet */
-  arp_start_arp_timer(arp_impl); /* start the timer to monitor if send arp again */
-
-get_result:
-  /* wait the arp result */
-  ret = arp_get_result(arp_impl, entry, timeout_ms);
-  if (ret >= 0) {
-    /* ready now, copy the mac addr arp result */
-    memcpy(ea->addr_bytes, entry->ea.addr_bytes, RTE_ETHER_ADDR_LEN);
+  if (entry) {
+    mt_pthread_mutex_lock(&arp_impl->mutex);
+    entry->waiters--;
+    /* nobody waits for the answer: the timer must not ask for good */
+    if (!entry->waiters && !rte_atomic32_read(&entry->mac_ready)) entry->ip = 0;
+    mt_pthread_mutex_unlock(&arp_impl->mutex);
   }
   return ret;
 }

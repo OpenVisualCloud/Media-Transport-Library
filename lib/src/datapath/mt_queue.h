@@ -68,6 +68,9 @@ int mt_txq_put(struct mt_txq_entry* entry);
 int mt_txq_fatal_error(struct mt_txq_entry* entry);
 /* > 0: the pkts the PMD freed, on a port that is not deep */
 int mt_txq_done_cleanup(struct mt_txq_entry* entry);
+/* With shared queues: waits for the bursts and cleanups that run now on the port, also of
+ * other sessions, and may be in a free callback of an mbuf. */
+void mt_txq_sync(struct mtl_main_impl* impl, enum mtl_port port);
 /* a burst of none, freeing a done rs batch on mt_if_tx_reclaim_rs_thresh() ports */
 int mt_txq_reclaim(struct mt_txq_entry* entry);
 /* 0 takes the queue off its shaper, no limit; -ENOTSUP on iavf before DPDK 26.07.91 */

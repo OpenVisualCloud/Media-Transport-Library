@@ -13,6 +13,7 @@
 #endif
 
 #include "dev/mt_dev.h"
+#include "mt_handle_guard.h"
 #include "mt_instance.h"
 #include "mt_log.h"
 #include "mt_stat.h"
@@ -23,6 +24,8 @@
 #include "st2110/st_tx_ancillary_session.h"
 #include "st2110/st_tx_audio_session.h"
 #include "st2110/st_tx_video_session.h"
+
+RTE_DEFINE_PER_LCORE(int, mt_callback_depth);
 
 static inline void sch_mgr_lock(struct mt_sch_mgr* mgr) {
   mt_pthread_mutex_lock(&mgr->mgr_mutex);
@@ -263,6 +266,7 @@ static int sch_tasklet_func(struct mtl_sch_impl* sch) {
   uint64_t loop_cnt = 0;
 
   bool local_mempolicy = sch_set_local_mempolicy(sch);
+  mt_callbacks_begin();
 
   num_tasklet = sch->max_tasklet_idx;
   info("%s(%d), start with %d tasklets, t_pid %d\n", __func__, idx, num_tasklet,
@@ -342,6 +346,7 @@ static int sch_tasklet_func(struct mtl_sch_impl* sch) {
     if (ops->stop) ops->stop(ops->priv);
   }
 
+  mt_callbacks_end();
   sch_restore_default_mempolicy(local_mempolicy);
   rte_atomic32_set(&sch->stopped, 1);
   info("%s(%d), end with %d tasklets\n", __func__, idx, num_tasklet);
@@ -891,6 +896,8 @@ again:
                lcore_type_name(type), socket);
           return 0;
         }
+        /* no answer: it gives none for the other lcores either */
+        if (ret == -ETIMEDOUT || ret == -ENOTCONN) return ret;
       }
       tried++;
     } while (cur_lcore < RTE_MAX_LCORE);

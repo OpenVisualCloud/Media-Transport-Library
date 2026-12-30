@@ -34,6 +34,14 @@ enum ut_txr_mode {
 
 struct ut_txr;
 
+/* what the *_drained() function of a TX session said between the visits of its tasklets
+ */
+struct ut_tx_drain_watch {
+  uint64_t drained;       /* how often it said that the session has no pkt left */
+  uint64_t pkts_left;     /* then a leg had not all pkts of the frames taken, must be 0 */
+  uint64_t before_launch; /* then a TSN port held a pkt to its launch time, must be 0 */
+};
+
 struct ut_txr* ut_txr_create(enum ut_txr_mode mode, uint16_t nb_desc, uint16_t rs_thresh,
                              uint16_t free_thresh, uint64_t drain_ns);
 /** Frees the mbufs the ring still holds. */

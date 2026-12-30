@@ -100,7 +100,7 @@ static int tv_frames_alloc(struct mtl_main_impl* impl,
 static int tv_frames_free(struct st_tx_video_session_impl* s) {
   if (s->st20_frames) {
     struct st_frame_trans* frame;
-    bool held = false;
+    bool held = s->tx_frames_held;
     for (int i = 0; i < s->st20_frames_cnt; i++) {
       frame = &s->st20_frames[i];
       for (int j = 0; j < ST_FT_SH_INFO_MAX; j++) {
@@ -222,31 +222,15 @@ static int tv_init_st22_boxes(struct st_tx_video_session_impl* s) {
   return 0;
 }
 
-/* the destination MAC the user sets or ARP finds, and the port's own */
 static int tv_init_eth_hdr(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
-                           enum mtl_session_port s_port) {
+                           enum mtl_session_port s_port,
+                           const struct rte_ether_addr* dst_mac) {
   int idx = s->idx;
   enum mtl_port port = mt_port_logic2phy(s->port_maps, s_port);
   struct rte_ether_hdr* eth = &s->s_hdr[s_port].eth;
-  struct st20_tx_ops* ops = &s->ops;
-  uint8_t* dip = ops->dip_addr[s_port];
-  struct rte_ether_addr* d_addr = mt_eth_d_addr(eth);
   int ret;
 
-  if ((s_port == MTL_SESSION_PORT_P) && (ops->flags & ST20_TX_FLAG_USER_P_MAC)) {
-    mt_memcpy(d_addr->addr_bytes, &ops->tx_dst_mac[s_port][0], RTE_ETHER_ADDR_LEN);
-    info("%s, USER_P_TX_MAC\n", __func__);
-  } else if ((s_port == MTL_SESSION_PORT_R) && (ops->flags & ST20_TX_FLAG_USER_R_MAC)) {
-    mt_memcpy(d_addr->addr_bytes, &ops->tx_dst_mac[s_port][0], RTE_ETHER_ADDR_LEN);
-    info("%s, USER_R_TX_MAC\n", __func__);
-  } else {
-    ret = mt_dst_ip_mac(impl, dip, d_addr, port, impl->arp_timeout_ms);
-    if (ret < 0) {
-      err("%s(%d), get mac fail %d for %d.%d.%d.%d\n", __func__, idx, ret, dip[0], dip[1],
-          dip[2], dip[3]);
-      return ret;
-    }
-  }
+  rte_ether_addr_copy(&dst_mac[s_port], mt_eth_d_addr(eth));
 
   ret = mt_macaddr_get(impl, port, mt_eth_s_addr(eth));
   if (ret < 0) {
@@ -315,13 +299,14 @@ static uint32_t tv_init_rtp_hdr(struct st_tx_video_session_impl* s,
 
 /* the port's header template, which each pkt copies */
 static int tv_init_hdr(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
-                       enum mtl_session_port s_port) {
+                       enum mtl_session_port s_port,
+                       const struct rte_ether_addr* dst_mac) {
   int idx = s->idx;
   uint8_t* dip = s->ops.dip_addr[s_port];
   struct rte_ether_addr* d_addr = mt_eth_d_addr(&s->s_hdr[s_port].eth);
   int ret;
 
-  ret = tv_init_eth_hdr(impl, s, s_port);
+  ret = tv_init_eth_hdr(impl, s, s_port, dst_mac);
   if (ret < 0) return ret;
   tv_init_ipv4_udp_hdr(impl, s, s_port);
   uint32_t ssrc = tv_init_rtp_hdr(s, s_port);
@@ -428,6 +413,25 @@ static bool tv_uinit_should_mark_fatal(struct st_tx_video_session_impl* s, int i
   return true;
 }
 
+/* On a shared queue that could not be flushed, a burst of another session frees the last
+ * pkts of this one, at any time: they must no longer call the app, and the sh_info they
+ * count on must stay. */
+static void tv_frames_leave_shared_queues(struct st_tx_video_session_impl* s) {
+  int num_port = s->ops.num_port;
+
+  for (int i = 0; i < s->st20_frames_cnt; i++) {
+    for (int j = 0; j < ST_FT_SH_INFO_MAX; j++) {
+      struct rte_mbuf_ext_shared_info* sh = &s->st20_frames[i].sh_info[j];
+      sh->free_cb = tv_frame_retired_free_cb;
+      if (rte_mbuf_ext_refcnt_read(sh)) s->tx_frames_held = true;
+    }
+  }
+  /* after the last count is gone the burst still reads the sh_info and runs a callback;
+   * a queue that a recovery left can still have pkts, so it is each queue of the port */
+  for (int i = 0; i < num_port; i++)
+    mt_txq_sync(s->impl, mt_port_logic2phy(s->port_maps, i));
+}
+
 static int tv_uinit_hw(struct st_tx_video_session_impl* s) {
   int num_port = s->ops.num_port;
 
@@ -443,6 +447,15 @@ static int tv_uinit_hw(struct st_tx_video_session_impl* s) {
       /* flush all the pkts in the tx ring desc; mask a ring that did not drain */
       if (pad && mt_txq_flush(s->queue[i], pad) < 0 && tv_uinit_should_mark_fatal(s, i))
         mt_txq_fatal_error(s->queue[i]);
+    }
+  }
+
+  if (s->st20_frames && s->impl &&
+      mt_user_shared_txq(s->impl, mt_port_logic2phy(s->port_maps, 0)))
+    tv_frames_leave_shared_queues(s);
+
+  for (int i = 0; i < num_port; i++) {
+    if (s->queue[i]) {
       mt_txq_put(s->queue[i]);
       s->queue[i] = NULL;
     }
@@ -1332,6 +1345,11 @@ static int tv_uinit(struct st_tx_video_session_impl* s) {
   st_tx_video_transmitter_state_cleanup(s);
   tv_uinit_hw(s);
   tv_frames_release(s);
+  /* the pkts given back above may have called notify_frame_done of the last frames */
+  if (s->st20_handle)
+    mt_handle_end(&s->st20_handle->lc_destroying, &s->st20_handle->lc_refcnt);
+  if (s->st22_handle)
+    mt_handle_end(&s->st22_handle->lc_destroying, &s->st22_handle->lc_refcnt);
   tv_uinit_sw(s);
   return 0;
 }
@@ -1517,7 +1535,8 @@ static void tv_init_stats(struct st_tx_video_session_impl* s) {
 
 int tv_attach(struct mtl_main_impl* impl, struct st_tx_video_sessions_mgr* mgr,
               struct st_tx_video_session_impl* s, struct st20_tx_ops* ops,
-              enum mt_handle_type s_type, struct st22_tx_ops* st22_frame_ops) {
+              enum mt_handle_type s_type, struct st22_tx_ops* st22_frame_ops,
+              const struct rte_ether_addr* dst_mac) {
   bool st22_frame = st22_frame_ops != NULL;
   int idx = s->idx, num_port = ops->num_port;
   int ret;
@@ -1565,7 +1584,7 @@ int tv_attach(struct mtl_main_impl* impl, struct st_tx_video_sessions_mgr* mgr,
   }
 
   for (int i = 0; i < num_port; i++) {
-    ret = tv_init_hdr(impl, s, i);
+    ret = tv_init_hdr(impl, s, i, dst_mac);
     if (ret < 0) {
       err("%s(%d), tx_session_init_hdr fail %d port %d\n", __func__, idx, ret, i);
       goto fail;
@@ -1618,7 +1637,7 @@ int tv_detach(struct st_tx_video_sessions_mgr* mgr, struct st_tx_video_session_i
 }
 
 int tv_update_dst(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s,
-                  struct st_tx_dest_info* dst) {
+                  struct st_tx_dest_info* dst, const struct rte_ether_addr* dst_mac) {
   int ret = -EIO;
   int idx = s->idx, num_port = s->ops.num_port;
   struct st20_tx_ops* ops = &s->ops;
@@ -1634,7 +1653,7 @@ int tv_update_dst(struct mtl_main_impl* impl, struct st_tx_video_session_impl* s
           (ops->udp_src_port[i]) ? (ops->udp_src_port[i]) : s->st20_dst_port[i];
 
     /* update hdr */
-    ret = tv_init_hdr(impl, s, i);
+    ret = tv_init_hdr(impl, s, i, dst_mac);
     if (ret < 0) {
       err("%s(%d), init hdr fail %d\n", __func__, idx, ret);
       return ret;
@@ -1731,25 +1750,12 @@ static void tv_link_release_held(struct st_tx_video_session_impl* s) {
   tv_link_release_held_frames(s, 0);
 }
 
-/* DPDK 26.07 ci_tx_done_cleanup() double-frees mbufs already freed by
- * ci_tx_xmit_cleanup() on iavf, ice and i40e: never call it in the link drain. */
-static bool tv_link_done_cleanup_unsafe(struct mtl_main_impl* impl, enum mtl_port port) {
-#if RTE_VERSION >= RTE_VERSION_NUM(26, 7, 0, 0)
-  enum mt_driver_type drv = mt_if(impl, port)->drv_info.drv_type;
-  return drv == MT_DRV_IAVF || drv == MT_DRV_ICE || drv == MT_DRV_I40E;
-#else
-  MTL_MAY_UNUSED(impl);
-  MTL_MAY_UNUSED(port);
-  return false;
-#endif
-}
-
 /* the pkts the NIC of leg p freed; a deep port and a path with no count tell 1 */
 static int tv_link_free_done(struct mtl_main_impl* impl,
                              struct st_tx_video_session_impl* s, int p) {
   enum mtl_port port = mt_port_logic2phy(s->port_maps, p);
 
-  if (!mt_if_tx_deep(impl, port) && !tv_link_done_cleanup_unsafe(impl, port)) {
+  if (!mt_if_tx_deep(impl, port) && !mt_dev_tx_done_cleanup_unsafe(impl, port)) {
     int freed = mt_txq_done_cleanup(s->queue[p]);
     if (freed >= 0) return freed;
   }

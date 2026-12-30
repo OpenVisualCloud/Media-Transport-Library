@@ -228,6 +228,10 @@ int mt_txq_done_cleanup(struct mt_txq_entry* entry) {
   return 0;
 }
 
+void mt_txq_sync(struct mtl_main_impl* impl, enum mtl_port port) {
+  if (impl->tsq[port]) mt_tsq_sync(impl, port);
+}
+
 int mt_txq_reclaim(struct mt_txq_entry* entry) {
   if (!entry->txq) return -ENOTSUP;
   mt_dpdk_tx_burst(entry->txq, NULL, 0); /* a burst of none */

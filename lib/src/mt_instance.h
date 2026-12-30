@@ -7,6 +7,7 @@
 
 #include "mt_main.h"
 
+/* 0 with instance_fd -1: no manager, the single instance mode */
 int mt_instance_init(struct mtl_main_impl* impl, struct mtl_init_params* p);
 int mt_instance_uinit(struct mtl_main_impl* impl);
 

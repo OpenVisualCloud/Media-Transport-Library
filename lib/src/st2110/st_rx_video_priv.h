@@ -80,7 +80,8 @@ MT_PRIVATE int rv_start_pcap_dump(struct st_rx_video_session_impl* s,
                                   struct st_pcap_dump_meta* meta);
 MT_PRIVATE int rv_attach(struct mtl_main_impl* impl, struct st_rx_video_sessions_mgr* mgr,
                          struct st_rx_video_session_impl* s, struct st20_rx_ops* ops,
-                         struct st22_rx_ops* st22_ops);
+                         struct st22_rx_ops* st22_ops,
+                         const struct rte_ether_addr* rtcp_mac);
 MT_PRIVATE int rv_detach(struct mtl_main_impl* impl, struct st_rx_video_sessions_mgr* mgr,
                          struct st_rx_video_session_impl* s);
 MT_PRIVATE int rv_detect_frame(struct st_rx_video_session_impl* s,
@@ -88,7 +89,8 @@ MT_PRIVATE int rv_detect_frame(struct st_rx_video_session_impl* s,
                                uint16_t line1_number);
 MT_PRIVATE int rv_update_src(struct st_rx_video_sessions_mgr* mgr,
                              struct st_rx_video_session_impl* s,
-                             struct st_rx_source_info* src);
+                             struct st_rx_source_info* src,
+                             const struct rte_ether_addr* rtcp_mac);
 MT_PRIVATE int rv_migrate_dma(struct mtl_main_impl* impl,
                               struct st_rx_video_session_impl* s);
 

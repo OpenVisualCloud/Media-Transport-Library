@@ -2299,12 +2299,19 @@ int mt_dpdk_flush_tx_queue(struct mtl_main_impl* impl, struct mt_tx_queue* queue
   return sent_total < burst_pkts / 2 ? -EBUSY : 0;
 }
 
+bool mt_dev_tx_done_cleanup_unsafe(struct mtl_main_impl* impl, enum mtl_port port) {
+  enum mt_driver_type drv = mt_if(impl, port)->drv_info.drv_type;
+
+  return MT_DEV_TX_CLEANUP_FREES &&
+         (drv == MT_DRV_IAVF || drv == MT_DRV_ICE || drv == MT_DRV_I40E);
+}
+
 int mt_dev_tx_done_cleanup(struct mtl_main_impl* impl, struct mt_tx_queue* queue) {
   enum mtl_port port = queue->port;
 
-  if (!mt_if_tx_deep(impl, port))
+  if (!mt_if_tx_deep(impl, port) && !mt_dev_tx_done_cleanup_unsafe(impl, port))
     return rte_eth_tx_done_cleanup(queue->port_id, queue->queue_id, 0);
-  /* its done cleanup frees the batches the xmit cleanup freed again: push them out */
+  /* push the pkts that are done out */
   struct rte_mbuf* pad = mt_get_pad(impl, port);
   if (!mt_if_tx_reclaim_rs_thresh(impl, port) || !pad) return -ENOTSUP;
   return dev_flush_tx_eager(impl, queue, pad);

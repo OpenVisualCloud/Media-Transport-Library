@@ -11,6 +11,7 @@
 #include <string.h>
 
 #define st20_tx_create ut20p_tx_capture_create
+#define st20_tx_free ut20p_tx_stub_free
 #define st_frame_nt_scratch_init ut20p_tx_nt_scratch_init
 #undef MTL_HAS_USDT
 #pragma GCC diagnostic push
@@ -19,6 +20,7 @@
 #include "st2110/pipeline/st20_pipeline_tx.c"
 #pragma GCC diagnostic pop
 #undef st20_tx_create
+#undef st20_tx_free
 #undef st_frame_nt_scratch_init
 
 #include "common/ut_common.h"
@@ -433,4 +435,123 @@ int ut20p_tx_free_in_callback(ut20p_tx_ctx* ctx, bool* destroying) {
   p->transport = stub;
   transport.sch->t_pid = 0;
   return ret;
+}
+
+/* the converter's thread and the transport's tasklet */
+static _Atomic bool ut20p_tx_plugin_stop;
+static int ut20p_tx_plugin_sent;
+static pthread_t ut20p_tx_plugin_tid;
+
+int st20_tx_free(st20_tx_handle handle); /* declared above under the redirected name */
+
+int ut20p_tx_stub_free(st20_tx_handle handle) {
+  struct st_tx_video_session_handle_impl* h = handle;
+
+  /* a session of tx_free_harness.c, the transports of this harness have no parent */
+  return h->parent ? st20_tx_free(handle) : 0;
+}
+
+static int ut20p_tx_plugin_free(void* priv, st20_convert_priv session) {
+  (void)priv;
+  (void)session;
+  atomic_store(&ut20p_tx_plugin_stop, true);
+  pthread_join(ut20p_tx_plugin_tid, NULL);
+  return 0;
+}
+
+static bool ut20p_tx_plugin_fails; /* no frame gets through the plugin */
+static struct st20p_tx_ctx* ut20p_tx_plugin_ctx;
+static int ut20p_tx_plugin_reads, ut20p_tx_plugin_bad_reads;
+
+/* the app reads the handle in a callback on the plugin's thread */
+static int ut20p_tx_plugin_app_callback(void* priv) {
+  struct st20p_tx_ctx* p = ut20p_tx_plugin_ctx;
+
+  (void)priv;
+  if (!atomic_load(&p->lc_destroying)) return 0;
+  ut20p_tx_plugin_reads++;
+  if (!st20p_tx_get_fb_addr(p, 0)) ut20p_tx_plugin_bad_reads++;
+  return 0;
+}
+
+static int ut20p_tx_plugin_app_done(void* priv, struct st_frame* frame) {
+  (void)frame;
+  return ut20p_tx_plugin_app_callback(priv);
+}
+
+int ut20p_tx_free_plugin_reads(bool fails, int* bad_reads) {
+  ut20p_tx_plugin_fails = fails;
+  int ret = ut20p_tx_free_with_plugin(3);
+  ut20p_tx_plugin_fails = false;
+  *bad_reads = ut20p_tx_plugin_bad_reads;
+  return ret < 0 ? ret : ut20p_tx_plugin_reads;
+}
+
+static void* ut20p_tx_plugin_thread(void* arg) {
+  while (!atomic_load(&ut20p_tx_plugin_stop)) {
+    struct st20_tx_frame_meta meta = {0};
+    uint16_t idx;
+    struct st20_convert_frame_meta* frame = tx_st20p_convert_get_frame(arg);
+
+    if (frame) {
+      mt_sleep_ms(5);
+      tx_st20p_convert_put_frame(arg, frame, ut20p_tx_plugin_fails ? -EIO : 0);
+    }
+    if (tx_st20p_next_frame(arg, &idx, &meta) == 0) ut20p_tx_plugin_sent++;
+  }
+  /* no call of the plugin may leave the mark of a callback */
+  if (RTE_PER_LCORE(mt_callback_depth)) ut20p_tx_plugin_bad_reads++;
+  return NULL;
+}
+
+int ut20p_tx_free_with_plugin(int frame_cnt) {
+  static struct mtl_main_impl impl;
+  static struct st20_convert_dev_impl dev;
+  static struct st_tx_video_session_handle_impl transport;
+  static struct st_tx_video_session_impl session;
+  struct st20p_tx_ctx* p = mt_rte_zmalloc_socket(sizeof(*p), SOCKET_ID_ANY);
+  struct st20p_tx_frame* frames =
+      mt_rte_zmalloc_socket(sizeof(*frames) * frame_cnt, SOCKET_ID_ANY);
+
+  if (!p || !frames) {
+    mt_rte_free(p);
+    mt_rte_free(frames);
+    return -ENOMEM;
+  }
+  impl.type = MT_HANDLE_MAIN;
+  rte_atomic32_set(&impl.instance_started, 1);
+  dev.dev.free_session = ut20p_tx_plugin_free;
+  dev.sessions[0].parent = &dev;
+  for (int i = 0; i < frame_cnt; i++) {
+    frames[i].idx = i;
+    frames[i].src.addr[0] = mt_rte_zmalloc_socket(64, SOCKET_ID_ANY);
+    frames[i].stat = ST20P_TX_FRAME_READY;
+    frames[i].dst.data_size = 1;
+    frames[i].convert_frame.src = &frames[i].src;
+    frames[i].convert_frame.dst = &frames[i].dst;
+    frames[i].convert_frame.priv = &frames[i];
+  }
+  transport.sch = mt_sch_instance(&impl, 0);
+  transport.impl = &session;
+  session.free_deadline_ns = 0;
+  p->impl = &impl;
+  p->type = MT_ST20_HANDLE_PIPELINE_TX;
+  p->framebuffs = frames;
+  p->framebuff_cnt = frame_cnt;
+  p->convert_impl = &dev.sessions[0];
+  p->transport = &transport;
+  mt_pthread_mutex_init(&p->block_wake_mutex, NULL);
+  mt_pthread_cond_wait_init(&p->block_wake_cond);
+  p->ops.notify_frame_available = ut20p_tx_plugin_app_callback;
+  p->ops.notify_frame_done = ut20p_tx_plugin_app_done;
+  ut20p_tx_plugin_ctx = p;
+  ut20p_tx_plugin_reads = ut20p_tx_plugin_bad_reads = 0;
+  p->ready = true;
+
+  ut20p_tx_plugin_sent = 0;
+  atomic_store(&ut20p_tx_plugin_stop, false);
+  int ret = -pthread_create(&ut20p_tx_plugin_tid, NULL, ut20p_tx_plugin_thread, p);
+  if (ret < 0) return ret;
+  st20p_tx_free(p);
+  return ut20p_tx_plugin_sent;
 }
