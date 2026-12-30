@@ -128,7 +128,13 @@ enum st40p_tx_flag {
    * frame leave exactly at the user provided timestamp instead of aligning to epochs.
    */
   ST40P_TX_FLAG_EXACT_USER_PACING = (MTL_BIT32(9)),
-  /** Force one ANC packet per RTP and allow splitting multi-ANC frames. */
+  /**
+   * Force one ANC packet per RTP and allow splitting multi-ANC frames.
+   * Without it a frame over one RTP packet is not sent, see
+   * ST40_TX_FLAG_SPLIT_ANC_BY_PKT for the size. Such a frame still gets
+   * notify_frame_done with ST_FRAME_STATUS_COMPLETE and counts in stat_frames_sent;
+   * check the size before st40p_tx_put_frame().
+   */
   ST40P_TX_FLAG_SPLIT_ANC_BY_PKT = (MTL_BIT32(10)),
   /** Enable the st40p_tx_get_frame block behavior to wait until a frame becomes
    available or timeout(default: 1s, use st40p_tx_set_block_timeout to customize)*/

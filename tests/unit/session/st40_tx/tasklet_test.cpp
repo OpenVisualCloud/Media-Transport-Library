@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include <string>
 #include <vector>
 
 #include "session/st40_tx_harness.h"
@@ -79,19 +80,71 @@ TEST_F(St40TxTaskletTest, TheFrameAfterAnAbortedOneIsPaced) {
   EXPECT_EQ(ut_txa_notify_frame_done_rtp_timestamp(ctx_), aborted_rtp + kTicksPerFrame);
 }
 
-TEST_F(St40TxTaskletTest, AFrameOverOnePktWithoutSplitIsHandedBackUnsent) {
+/* 10 ANC of 88 words take 120 bytes each with their header, checksum and padding, so they
+ * fill the 1200 of the pkt; of 89 words they take 124, though their words alone fit */
+TEST_F(St40TxTaskletTest, AFrameGoesWholeInOnePktOrNotAtAll) {
   std::vector<uint8_t> udw(255, 0x5a);
+  uint8_t pkt[64];
+  uint64_t tsc = 0;
   ASSERT_NO_FATAL_FAILURE(StartFrames(1));
   ut_txa_set_frame_payload(ctx_, udw.data(), static_cast<uint32_t>(udw.size()));
-  ut_txa_set_anc_meta(ctx_, 255, 5); /* 1593 bytes of UDW, the pkt takes 1200 */
-  ut_txa_step_frame_tasklet(ctx_);
 
-  EXPECT_EQ(ut_txa_notify_frame_done_calls(ctx_), 1);
-  EXPECT_TRUE(ut_txa_session_waiting_frame(ctx_));
+  for (bool chain : {false, true}) {
+    SCOPED_TRACE(testing::Message() << "chain " << chain);
+    struct rte_mbuf* m = ut_txa_alloc_mbuf(1300);
+    ASSERT_NE(m, nullptr);
+    ut_txa_set_anc_meta(ctx_, 88, 10);
+    EXPECT_EQ(chain ? ut_txa_build_rtp_packet(ctx_, m) : ut_txa_build_packet(ctx_, m),
+              10);
+    ut_txa_set_anc_meta(ctx_, 89, 10);
+    EXPECT_EQ(chain ? ut_txa_build_rtp_packet(ctx_, m) : ut_txa_build_packet(ctx_, m),
+              ut_txa_err_anc_too_large());
+    ut_txa_free_mbuf(m);
+  }
+
+  ut_txa_step_frame_tasklet(ctx_);
   SetTime(kFirstEpoch * kFrameNs);
   ut_txa_step_frame_tasklet(ctx_);
-  EXPECT_EQ(ut_txa_queued_packets(ctx_), 0u);
+  EXPECT_EQ(ut_txa_notify_frame_done_calls(ctx_), 1);
+  EXPECT_TRUE(ut_txa_session_waiting_frame(ctx_));
+  EXPECT_LT(ut_txa_pop_packet(ctx_, &tsc, pkt, sizeof(pkt)), 0);
   EXPECT_EQ(ut_txa_stat_port_frames(ctx_), 0u);
+}
+
+/* An app that always has a frame ready: a refused one takes its period, so the frames
+ * after it keep their time and the log gets a line a period, not one a visit. The
+ * receiver sees no seq gap. */
+TEST_F(St40TxTaskletTest, ARefusedFrameTakesItsPeriodAndNoSeq) {
+  constexpr int kRefused = 3;
+  std::vector<uint8_t> udw(255, 0x5a);
+  ASSERT_NO_FATAL_FAILURE(StartFrames(kRefused + 1));
+  ut_txa_set_frame_payload(ctx_, udw.data(), static_cast<uint32_t>(udw.size()));
+  ut_txa_set_anc_meta(ctx_, 255, 5);
+  ut_txa_set_seq(ctx_, 7);
+
+  const std::string log = ut_session::capture_stderr([&] {
+    for (int i = 0; i < kRefused; i++) {
+      for (int visit = 0; visit < 10; visit++) ut_txa_step_frame_tasklet(ctx_);
+      EXPECT_EQ(ut_txa_notify_frame_done_calls(ctx_), i) << "refused before its epoch";
+      SetTime((kFirstEpoch + i) * kFrameNs);
+      ut_txa_step_frame_tasklet(ctx_);
+      EXPECT_EQ(ut_txa_notify_frame_done_epoch(ctx_), kFirstEpoch + i);
+    }
+  });
+  int lines = 0;
+  for (size_t at = 0; (at = log.find("not sent", at)) != std::string::npos; at++) lines++;
+  EXPECT_EQ(lines, kRefused) << log;
+
+  ut_txa_set_anc_meta(ctx_, 8, 1);
+  ut_txa_step_frame_tasklet(ctx_);
+  SetTime((kFirstEpoch + kRefused) * kFrameNs);
+  ut_txa_step_frame_tasklet(ctx_);
+  uint8_t pkt[64];
+  uint64_t tsc = 0;
+  ASSERT_GT(ut_txa_pop_packet(ctx_, &tsc, pkt, sizeof(pkt)), 0);
+  EXPECT_EQ(tsc, (kFirstEpoch + kRefused) * kFrameNs);
+  const uint8_t* rtp = pkt + ut_txa_udp_hdr_len();
+  EXPECT_EQ(rtp[2] << 8 | rtp[3], 7);
 }
 
 /* seen at the visit after the frame, as for audio */
