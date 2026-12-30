@@ -554,6 +554,12 @@ struct st40_rx_frame_meta {
    * as missing only if the next frame does not start at the next RTP sequence number.
    * A lost first RTP packet is not detected: the frame stays COMPLETE. Without a marker
    * it counts for the frame before, which becomes CORRUPTED.
+   *
+   * With two ports, a frame that lacks a packet at its marker waits for the other port:
+   * until the packet comes, the next frame starts or 50 ms are over. So does a whole
+   * frame when the packets just before it are missing. It does not wait for a port that
+   * is past the gap or gets no packets any more. A packet that comes
+   * later still is delivered as a second frame of the same timestamp, as on one port.
    */
   enum st_frame_status status;
 };

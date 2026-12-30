@@ -59,6 +59,9 @@ void ut40_drain_ring(void);
 int ut40_feed_pkt(ut_test_ctx* ctx, uint16_t seq, uint32_t ts, int marker,
                   enum mtl_session_port port);
 
+/* One run of the receive tasklet; the session has no queue, so it gets no packet. */
+void ut40_run_tasklet(ut_test_ctx* ctx);
+
 /* As ut40_feed_pkt() with ANC_Count 0: a packet that carries no ANC data. */
 int ut40_feed_pkt_no_anc(ut_test_ctx* ctx, uint16_t seq, uint32_t ts, int marker,
                          enum mtl_session_port port);

@@ -361,7 +361,11 @@ loss `stat_frames_corrupted` is a lower bound on frame-integrity impact.
 > `seq_lost` / `seq_discont` fields on `st40_frame_info` (and the underlying
 > `st40_rx_frame_meta`) are computed in the RX session, after the redundancy
 > filter: `seq_lost` = the sequence numbers from the first to the last packet
-> of the frame, less the packets accepted from any port. The
+> of the frame, less the packets accepted from any port. With two ports, a
+> frame that lacks a packet at its marker waits for the other port, until the
+> next frame starts or for 50 ms at most, so a packet that the other port
+> brings in time is not lost. A whole frame can wait too, when the packets
+> just before it are missing. The
 > `port_seq_lost[]` / `port_seq_discont[]` arrays still report the per-port
 > intra-frame view for observability.
 

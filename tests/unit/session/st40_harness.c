@@ -27,7 +27,13 @@ static struct mt_rxq_entry* ut40_rxq_get(struct mtl_main_impl* impl, enum mtl_po
   return ut40_no_rxq ? NULL : mt_rxq_get(impl, port, flow);
 }
 #define mt_rxq_get ut40_rxq_get
+/* the clock of ut_clock_start(), when a test runs one */
+static uint64_t ut40_tsc_time_fn(struct mtl_main_impl* impl) {
+  return ut_clock_on() ? ut_clock_tick() : mt_get_tsc(impl);
+}
+#define mt_get_tsc ut40_tsc_time_fn
 #include "st2110/st_rx_ancillary_session.c"
+#undef mt_get_tsc
 #undef mt_rxq_get
 
 _Static_assert(
@@ -202,6 +208,10 @@ int ut40_feed_pkt(ut_test_ctx* ctx, uint16_t seq, uint32_t ts, int marker,
   int rc = rx_ancillary_session_handle_pkt(&ctx->impl, &ctx->session, m, port);
   rte_pktmbuf_free(m);
   return rc;
+}
+
+void ut40_run_tasklet(ut_test_ctx* ctx) {
+  rx_ancillary_session_tasklet(&ctx->impl, &ctx->session);
 }
 
 int ut40_feed_pkt_no_anc(ut_test_ctx* ctx, uint16_t seq, uint32_t ts, int marker,
