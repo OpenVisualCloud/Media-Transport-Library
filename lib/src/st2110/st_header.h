@@ -549,11 +549,7 @@ struct st_tx_video_session_impl {
   /* how far the next pkt to build is ahead of the wire at a builder visit: the shortest
    * since the stats took it, INT64_MAX for none */
   int64_t lead_min_ns;
-  /* Stats API state: only st20_tx_get_session_stats() and st20_tx_reset_session_stats()
-   * use it, the tasklets never do. A reset copies port_user_stats into stat_api_base
-   * under stat_reset_lock; a get takes no lock and returns port_user_stats minus
-   * stat_api_base. The lock only keeps two resets apart, on whichever thread calls
-   * reset: an app thread, or a session callback on the scheduler's thread. */
+  /* stats API only, see st_tx_user_stats_get() */
   rte_spinlock_t stat_reset_lock;
   struct st20_tx_user_stats stat_api_base;
   /* the burst a session visit runs, set at attach by tv_select_build_burst() */
@@ -1049,6 +1045,9 @@ struct st_tx_audio_session_impl {
   uint32_t stat_max_notify_frame_us;
   struct mt_stat_u64 stat_time;
   struct mt_stat_u64 stat_tx_delta;
+  /* stats API only, see st_tx_user_stats_get() */
+  rte_spinlock_t stat_reset_lock;
+  struct st30_tx_user_stats stat_api_base;
 };
 
 struct st_tx_audio_sessions_mgr {
@@ -1316,6 +1315,9 @@ struct st_tx_ancillary_session_impl {
   uint32_t stat_max_next_frame_us;
   uint32_t stat_max_notify_frame_us;
   struct mt_stat_u64 stat_time;
+  /* stats API only, see st_tx_user_stats_get() */
+  rte_spinlock_t stat_reset_lock;
+  struct st40_tx_user_stats stat_api_base;
 };
 
 struct st_tx_ancillary_sessions_mgr {
@@ -1690,6 +1692,36 @@ struct st_rx_ancillary_session_handle_impl {
   _Atomic uint32_t lc_destroying;
   _Atomic uint32_t lc_refcnt;
 };
+
+/* The stats API of a TX session. It takes no session lock, so it works in the session's
+ * callbacks and never holds up a tasklet. A reset copies the counters, which the tasklets
+ * only count up, into a base; a get returns the counters minus the base. The lock only
+ * keeps two resets apart. The stats struct has uint64_t fields only, size is its size. */
+static inline void st_tx_user_stats_get(const void* counters, const void* api_base,
+                                        void* stats, size_t size) {
+  const uint64_t* cur = (const uint64_t*)counters;
+  const uint64_t* base = (const uint64_t*)api_base;
+  uint64_t* out = (uint64_t*)stats;
+
+  RTE_BUILD_BUG_ON(sizeof(void*) != 8); /* a load or store of a counter is never torn */
+  /* base[i] is a value cur[i] had, so cur[i] loaded after its acquire is no smaller */
+  for (size_t i = 0; i < size / sizeof(uint64_t); i++) {
+    uint64_t b = __atomic_load_n(&base[i], __ATOMIC_ACQUIRE);
+    out[i] = __atomic_load_n(&cur[i], __ATOMIC_RELAXED) - b;
+  }
+}
+
+static inline void st_tx_user_stats_reset(const void* counters, void* api_base,
+                                          rte_spinlock_t* reset_lock, size_t size) {
+  const uint64_t* cur = (const uint64_t*)counters;
+  uint64_t* base = (uint64_t*)api_base;
+
+  rte_spinlock_lock(reset_lock);
+  for (size_t i = 0; i < size / sizeof(uint64_t); i++)
+    __atomic_store_n(&base[i], __atomic_load_n(&cur[i], __ATOMIC_RELAXED),
+                     __ATOMIC_RELEASE);
+  rte_spinlock_unlock(reset_lock);
+}
 
 static inline bool st20_is_frame_type(enum st20_type type) {
   if ((type == ST20_TYPE_FRAME_LEVEL) || (type == ST20_TYPE_SLICE_LEVEL))

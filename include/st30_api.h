@@ -608,8 +608,9 @@ struct st30_rx_user_stats {
 /**
  * Retrieve the general statistics(I/O) for one tx st2110-30(audio) session.
  *
- * @note Thread-safe. Briefly acquires the per-session spinlock. Do not call it from
- * this session's callbacks: they may run with that spinlock held, so it deadlocks.
+ * @note Thread-safe and callable from any callback, this session's own included: it takes
+ * no session lock and does not wait for the tasklets. The counters are read one by one
+ * while the tasklets run, so the fields are not one instant.
  * @param handle
  *   The handle to the tx st2110-30(audio) session.
  * @param stats
@@ -623,8 +624,9 @@ int st30_tx_get_session_stats(st30_tx_handle handle, struct st30_tx_user_stats* 
 /**
  * Reset the general statistics(I/O) for one tx st2110-30(audio) session.
  *
- * @note Thread-safe. Briefly acquires the per-session spinlock. Do not call it from
- * this session's callbacks: they may run with that spinlock held, so it deadlocks.
+ * @note Thread-safe and callable from any callback, this session's own included. It does
+ * not clear the counters the tasklets update; it records their current values as the
+ * baseline st30_tx_get_session_stats() counts from.
  * @param handle
  *   The handle to the tx st2110-30(audio) session.
  * @return

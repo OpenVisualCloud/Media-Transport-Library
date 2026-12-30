@@ -9,7 +9,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "st_api.h"
+#include "st40_api.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -64,6 +64,11 @@ void ut_txa_set_frame_count(ut_txa_ctx* ctx, int frames);
 int ut_txa_pop_packet(ut_txa_ctx* ctx, uint64_t* packet_tsc, uint8_t* out, uint32_t cap);
 int ut_txa_pop_packet_tsc(ut_txa_ctx* ctx, uint64_t* packet_tsc);
 void ut_txa_cleanup_frame_tasklet(ut_txa_ctx* ctx);
+/* The session calls the app callbacks of ops, with its priv and flags. */
+void ut_txa_set_app_ops(ut_txa_ctx* ctx, const struct st40_tx_ops* ops);
+st40_tx_handle ut_txa_handle(ut_txa_ctx* ctx);
+/* the counters the tasklets update */
+struct st40_tx_user_stats* ut_txa_user_stats(ut_txa_ctx* ctx);
 int ut_txa_run_frame_tasklet(ut_txa_ctx* ctx, enum st10_timestamp_fmt tfmt,
                              uint64_t timestamp, uint64_t* packet_tsc);
 uint64_t ut_txa_cur_epochs(const ut_txa_ctx* ctx);

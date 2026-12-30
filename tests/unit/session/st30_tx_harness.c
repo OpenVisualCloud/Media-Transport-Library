@@ -36,6 +36,7 @@ struct ut_txa30_ctx {
   struct mtl_main_impl impl;
   struct st_tx_audio_sessions_mgr mgr;
   struct st_tx_audio_session_impl session;
+  struct st_tx_audio_session_handle_impl handle;
   struct st_frame_trans frame;
   uint8_t frame_data[64];
   uint64_t mock_ptp_ns;
@@ -172,8 +173,8 @@ static struct mt_txq_entry* ut_txa30_txq_get(struct mtl_main_impl* impl,
 #define mt_txq_burst ut_txa30_txq_burst
 #define mt_txq_burst_busy ut_txa30_txq_burst_busy
 #define mt_sleep_us ut_txa30_sleep_us
-#define st30_tx_get_session_stats ut_txa30_unused_get_session_stats
-#define st30_tx_reset_session_stats ut_txa30_unused_reset_session_stats
+#define st30_tx_get_session_stats ut_txa30_get_session_stats
+#define st30_tx_reset_session_stats ut_txa30_reset_session_stats
 #include "st2110/st_tx_audio_session.c"
 #undef st30_tx_reset_session_stats
 #undef st30_tx_get_session_stats
@@ -402,6 +403,37 @@ out:
   s->mbuf_mempool_hdr[MTL_SESSION_PORT_P] = NULL;
   s->st30_frames = NULL;
   return ret;
+}
+
+int ut_txa30_run_frame_tasklet_locked(ut_txa30_ctx* ctx, uint64_t tai) {
+  if (!tx_audio_session_try_get(&ctx->mgr, 0)) return -EBUSY;
+  int ret = ut_txa30_run_frame_tasklet(ctx, ST10_TIMESTAMP_FMT_TAI, tai, 1);
+  tx_audio_session_put(&ctx->mgr, 0);
+  return ret;
+}
+
+void ut_txa30_set_app_ops(ut_txa30_ctx* ctx, const struct st30_tx_ops* ops) {
+  struct st30_tx_ops* s_ops = &ctx->session.ops;
+
+  s_ops->priv = ops->priv;
+  s_ops->flags = ops->flags;
+  s_ops->get_next_frame = ops->get_next_frame;
+  s_ops->notify_frame_done = ops->notify_frame_done;
+  s_ops->notify_frame_late = ops->notify_frame_late;
+}
+
+st30_tx_handle ut_txa30_handle(ut_txa30_ctx* ctx) {
+  ctx->handle.type = MT_HANDLE_TX_AUDIO;
+  ctx->handle.impl = &ctx->session;
+  return &ctx->handle;
+}
+
+struct st30_tx_user_stats* ut_txa30_user_stats(ut_txa30_ctx* ctx) {
+  return &ctx->session.port_user_stats;
+}
+
+void ut_txa30_log_stat(ut_txa30_ctx* ctx) {
+  tx_audio_session_stat(&ctx->mgr, &ctx->session);
 }
 
 int ut_txa30_build_chain_r_dry(ut_txa30_ctx* ctx, unsigned int* pool_in_use) {

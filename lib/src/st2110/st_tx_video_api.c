@@ -983,8 +983,6 @@ int st20_tx_get_pacing_params(st20_tx_handle handle, double* tr_offset_ns, doubl
   return 0;
 }
 
-#define TV_USER_STATS_CNT (29) /* the uint64_t fields of struct st20_tx_user_stats */
-
 int st20_tx_get_session_stats(st20_tx_handle handle, struct st20_tx_user_stats* stats) {
   struct st_tx_video_session_handle_impl* s_impl = handle;
 
@@ -995,17 +993,8 @@ int st20_tx_get_session_stats(st20_tx_handle handle, struct st20_tx_user_stats* 
 
   MT_HANDLE_GUARD(s_impl, MT_HANDLE_TX_VIDEO, -EINVAL);
   struct st_tx_video_session_impl* s = s_impl->impl;
-  const uint64_t* cur = (const uint64_t*)&s->port_user_stats;
-  const uint64_t* base = (const uint64_t*)&s->stat_api_base;
-  uint64_t* out = (uint64_t*)stats;
 
-  RTE_BUILD_BUG_ON(sizeof(*stats) != TV_USER_STATS_CNT * sizeof(uint64_t));
-  RTE_BUILD_BUG_ON(sizeof(void*) != 8);
-  /* base[i] is a value cur[i] had, so cur[i] loaded after its acquire is no smaller */
-  for (size_t i = 0; i < TV_USER_STATS_CNT; i++) {
-    uint64_t b = __atomic_load_n(&base[i], __ATOMIC_ACQUIRE);
-    out[i] = __atomic_load_n(&cur[i], __ATOMIC_RELAXED) - b;
-  }
+  st_tx_user_stats_get(&s->port_user_stats, &s->stat_api_base, stats, sizeof(*stats));
   MT_HANDLE_RELEASE(s_impl);
   return 0;
 }
@@ -1020,14 +1009,9 @@ int st20_tx_reset_session_stats(st20_tx_handle handle) {
 
   MT_HANDLE_GUARD(s_impl, MT_HANDLE_TX_VIDEO, -EINVAL);
   struct st_tx_video_session_impl* s = s_impl->impl;
-  const uint64_t* cur = (const uint64_t*)&s->port_user_stats;
-  uint64_t* base = (uint64_t*)&s->stat_api_base;
 
-  rte_spinlock_lock(&s->stat_reset_lock);
-  for (size_t i = 0; i < TV_USER_STATS_CNT; i++)
-    __atomic_store_n(&base[i], __atomic_load_n(&cur[i], __ATOMIC_RELAXED),
-                     __ATOMIC_RELEASE);
-  rte_spinlock_unlock(&s->stat_reset_lock);
+  st_tx_user_stats_reset(&s->port_user_stats, &s->stat_api_base, &s->stat_reset_lock,
+                         sizeof(s->stat_api_base));
   MT_HANDLE_RELEASE(s_impl);
   return 0;
 }

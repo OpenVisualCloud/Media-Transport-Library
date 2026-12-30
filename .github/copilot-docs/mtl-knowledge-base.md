@@ -542,7 +542,7 @@ stall of one admin period):
 - Stats get/reset take no session lock and do not wait for the tasklets. `st20_tx_get_session_stats()` is lock-free: per field it loads `stat_api_base` acquire, then the `port_user_stats` counter relaxed, and returns the difference.
   The base is a value the counter had, so the counter it then reads is no smaller (read-read coherence) and the difference never underflows; a get racing a reset may mix fields counted from before and after it.
   A reset release-stores the current values into the base instead of zeroing, so the counters stay monotonic and the stats dump's `stat_snapshot` deltas run across a reset. `stat_reset_lock` only serializes resets, so the base never goes back: the tasklets' own code never takes it, a callback calling reset may. `s` does not move on migration, so neither call needs the slot.
-  A formal C11 data race (plain `++` / `+=` against atomic loads), relied on for aligned 64-bit counters on 64-bit targets (`RTE_BUILD_BUG_ON`s at the walk). Writer rule: after `tv_attach()` only `++` / `+=`, by the session's scheduler thread; no memset, struct assign or constant stores.
+  A formal C11 data race (plain `++` / `+=` against atomic loads), relied on for aligned 64-bit counters on 64-bit targets (`RTE_BUILD_BUG_ON` in `st_tx_user_stats_get()`). Writer rule: after `tv_attach()` only `++` / `+=`, by the session's scheduler thread; no memset, struct assign or constant stores.
   Why: a stats reader in a loop re-locked before each pass reached its session and kept it off every pass (`St20TxSessionLockStarvation*`)
 - Callbacks run on a scheduler thread, mid-pass, and a writer may hold a session lock while it waits for the tasklets to leave that session.
   Stats get/reset work from any callback, the session's own included, as they take no session lock
@@ -560,6 +560,11 @@ On the session's scheduler thread (`mt_sch_on_own_thread()` of the handle's `sch
 - Stats get/reset (`rv_stats_lock()`) only trylock there: -EBUSY in the session's own callbacks, a transient -EBUSY in other callbacks or tasklets while another thread holds the lock; `st20p_rx_reset_session_stats()` then keeps the pipeline counters. Other threads block on the lock as before
 - Not covered: the pkt lcore thread (`rv_pkt_lcore_func()`) completes frames without the lock and is not the scheduler thread; a free from its callbacks waits for that very thread to stop.
   Nor are two callbacks on different schedulers that each query the stats of the other callback's session: the blocking branch of `rv_stats_lock()` spins on the lock that callback holds, so they deadlock, as on TX
+
+Audio and ancillary tasklets, TX and RX, hold the session's spinlock in every callback:
+- TX stats get/reset work there, as they take no session lock: `st_tx_user_stats_get()` / `st_tx_user_stats_reset()`, shared with TX video, with the same writer rule. RX stats take the lock and deadlock in the session's callbacks
+- `*_free()`, `*_update_destination()` / `*_update_source()` and `*_create()` of the same medium deadlock there
+- A callback can not move behind the unlock: `get_next_frame` returns the frame, `notify_frame_done` must come after `notify_frame_late`, and once the lock is free `*_free()` may return, so the app may have freed `priv`
 
 Never log under a session spinlock: tasklets skip the session while it is held. Copy the
 counters under the lock, `put`, then log the copy (TX video: `tv_stat_collect()` /

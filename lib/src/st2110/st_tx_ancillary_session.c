@@ -1820,6 +1820,8 @@ static int tx_ancillary_session_attach(struct mtl_main_impl* impl,
   s->st40_frame_idx = 0;
   memset(&s->port_user_stats, 0, sizeof(s->port_user_stats));
   memset(&s->stat_snapshot, 0, sizeof(s->stat_snapshot));
+  memset(&s->stat_api_base, 0, sizeof(s->stat_api_base));
+  rte_spinlock_init(&s->stat_reset_lock);
   s->stat_last_time = mt_get_monotonic_time();
   mt_stat_u64_init(&s->stat_time);
 
@@ -2614,9 +2616,7 @@ int st40_tx_get_session_stats(st40_tx_handle handle, struct st40_tx_user_stats* 
   MT_HANDLE_GUARD(s_impl, MT_HANDLE_TX_ANC, -EINVAL);
   struct st_tx_ancillary_session_impl* s = s_impl->impl;
 
-  rte_spinlock_lock(&s->mgr->mutex[s->idx]);
-  memcpy(stats, &s->port_user_stats, sizeof(*stats));
-  rte_spinlock_unlock(&s->mgr->mutex[s->idx]);
+  st_tx_user_stats_get(&s->port_user_stats, &s->stat_api_base, stats, sizeof(*stats));
   MT_HANDLE_RELEASE(s_impl);
   return 0;
 }
@@ -2632,10 +2632,8 @@ int st40_tx_reset_session_stats(st40_tx_handle handle) {
   MT_HANDLE_GUARD(s_impl, MT_HANDLE_TX_ANC, -EINVAL);
   struct st_tx_ancillary_session_impl* s = s_impl->impl;
 
-  rte_spinlock_lock(&s->mgr->mutex[s->idx]);
-  memset(&s->port_user_stats, 0, sizeof(s->port_user_stats));
-  memset(&s->stat_snapshot, 0, sizeof(s->stat_snapshot));
-  rte_spinlock_unlock(&s->mgr->mutex[s->idx]);
+  st_tx_user_stats_reset(&s->port_user_stats, &s->stat_api_base, &s->stat_reset_lock,
+                         sizeof(s->stat_api_base));
   MT_HANDLE_RELEASE(s_impl);
   return 0;
 }

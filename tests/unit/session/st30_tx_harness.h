@@ -67,6 +67,21 @@ void ut_txa30_set_mock_tsc_time(ut_txa30_ctx* ctx, uint64_t tsc_ns);
 int ut_txa30_run_frame_tasklet(ut_txa30_ctx* ctx, enum st10_timestamp_fmt tfmt,
                                uint64_t timestamp, int total_pkts);
 
+/* The same for a frame of one packet, with the session's lock held, as the tasklet does
+ */
+int ut_txa30_run_frame_tasklet_locked(ut_txa30_ctx* ctx, uint64_t tai);
+
+/* The session calls the app callbacks of ops, with its priv and flags. */
+void ut_txa30_set_app_ops(ut_txa30_ctx* ctx, const struct st30_tx_ops* ops);
+st30_tx_handle ut_txa30_handle(ut_txa30_ctx* ctx);
+/* the counters the tasklets update */
+struct st30_tx_user_stats* ut_txa30_user_stats(ut_txa30_ctx* ctx);
+/* st30_tx_get_session_stats() and st30_tx_reset_session_stats() of the session code */
+int ut_txa30_get_session_stats(st30_tx_handle handle, struct st30_tx_user_stats* stats);
+int ut_txa30_reset_session_stats(st30_tx_handle handle);
+/* tx_audio_session_stat(), the periodic log */
+void ut_txa30_log_stat(ut_txa30_ctx* ctx);
+
 /* tx_audio_session_sync_pacing() without the TSC delay to the epoch */
 int ut_txa30_sync_pacing(ut_txa30_ctx* ctx, uint64_t required_tai);
 
