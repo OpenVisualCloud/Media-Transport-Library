@@ -30,6 +30,8 @@ tasks:
       - killall -SIGINT pytest MtlManager phc2sys ptp4l netsniff-ng || true
       # The suite runs as "python -m pytest"; [-] keeps pkill off its own command line.
       - pkill -INT -f '[-]m pytest' || true
+      # The process that a cancelled comparison left: it moves the threads of each RxTxApp.
+      - bash -c 'f=/tmp/mtl_compare_watch_$(id -un).pid; [ ! -O "$f" ] || { kill "$(cat "$f")"; rm -f "$f"; }' || true
       - sleep 2
       - rm -rf "/dev/shm/mtl-$(id -un)"
       - bash {{.CI_SCRIPTS}}/host/stabilize-nics.sh
@@ -424,6 +426,11 @@ tasks:
     desc: Copy the build and the scripts of this host to SHADOW_IP, and bind the DMA devices there
     cmds:
       - bash {{.CI_SCRIPTS}}/host/sync-shadow-host.sh
+
+  ci:stop-shadow-host:
+    desc: Stop the RxTxApp that a cancelled job left on SHADOW_IP
+    cmds:
+      - bash {{.CI_SCRIPTS}}/host/sync-shadow-host.sh stop
 
   # Bandit's default --exclude lists ".git" and matches it as a substring, so
   # it drops everything under .github/, even files named on the command line.

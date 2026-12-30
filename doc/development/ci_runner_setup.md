@@ -56,7 +56,8 @@ workflows of a fork run only after a person approves them: read the diff first.
 `task ci:sync-shadow-host` syncs the SUT's `.local_install`, `script/`, `.github/scripts/`,
 `tests/` and `versions.env` to the shadow host, at the same path. There it stops a leftover
 RxTxApp, does the port steps of `task cleanup`, and runs the DMA setup. The `run-performance`
-action runs it, and `custom-pytest.yml` with `enable_shadow_host`. `SHADOW_USER` needs the permissions of
+action runs it, and `custom-pytest.yml` with `enable_shadow_host`. At its end, also when the job
+is cancelled, the action runs `task ci:stop-shadow-host`, which stops RxTxApp there. `SHADOW_USER` needs the permissions of
 [the account that runs the tests](#the-account-that-runs-the-tests), and its login shell must set
 `MTL_TEST_PORTS` of that host. The VFs need no kernel module: DPDK's iavf driver is part of the
 synced `.local_install`.

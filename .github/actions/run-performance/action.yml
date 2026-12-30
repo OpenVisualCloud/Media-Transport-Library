@@ -92,6 +92,12 @@ runs:
         COMPLIANCE: ${{ inputs.compliance }}
       run: task ci:pytest-run -- performance
 
+    # task cleanup stops the applications of this host only.
+    - name: 'cleanup: Stop the application of the shadow host'
+      if: always()
+      shell: bash
+      run: task ci:stop-shadow-host
+
     - name: 'collect: Generate the performance report'
       if: always()
       shell: bash
