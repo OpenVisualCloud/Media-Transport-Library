@@ -24,15 +24,9 @@ tasks:
     silent: true
 
   cleanup:
-    desc: Kill stale test processes, put the ports of MTL_TEST_PORTS (none when it is not set) on their kernel driver, remove their VFs, CORE reset an ice card with a left rate limit or a bad PTM time, and remove the RAM disks of a killed run
+    desc: On this host, and with SHADOW_IP also on the shadow host, kill stale test processes, put the ports of MTL_TEST_PORTS (none when it is not set) on their kernel driver, remove their VFs, CORE reset an ice card with a left rate limit or a bad PTM time, and remove the RAM disks of a killed run
     cmds:
-      - killall -SIGKILL gtest.sh mtl_nicctl.sh KahawaiTest ffmpeg gst-launch-1.0 RxTxApp RxTxApp_main || true
-      - killall -SIGINT pytest MtlManager phc2sys ptp4l netsniff-ng || true
-      # The suite runs as "python -m pytest"; [-] keeps pkill off its own command line.
-      - pkill -INT -f '[-]m pytest' || true
-      - sleep 2
-      - rm -rf "/dev/shm/mtl-$(id -un)"
-      - bash {{.CI_SCRIPTS}}/host/stabilize-nics.sh
+      - bash {{.CI_SCRIPTS}}/host/cleanup.sh
 
   ebpf:check:
     desc: Check this host's eBPF/XDP prerequisites; name the package for each missing one
