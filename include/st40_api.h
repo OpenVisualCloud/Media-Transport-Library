@@ -100,6 +100,12 @@ typedef struct st_rx_ancillary_session_handle_impl* st40_rx_handle;
  * Not compatible with ST40_TX_FLAG_SPLIT_ANC_BY_PKT.
  */
 #define ST40_TX_FLAG_FAST_METADATA (MTL_BIT32(9))
+/**
+ * Flag bit in flags of struct st40_tx_ops.
+ * If set, the library reads notify_event. An application built before that field does
+ * not set it.
+ */
+#define ST40_TX_FLAG_NOTIFY_EVENT (MTL_BIT32(17))
 
 /**
  * DEBUG / test-only mutation pattern for st40 TX.
@@ -507,6 +513,17 @@ struct st40_tx_ops {
   uint32_t fmd_dit;
   /** Optional, only with ST40_TX_FLAG_FAST_METADATA. Data Item K-bit, 0 or 1 */
   uint8_t fmd_k_bit;
+  /**
+   * Optional, read only with ST40_TX_FLAG_NOTIFY_EVENT. Event callback, args: NULL. It
+   * runs in the lcore tasklet with the lock of the session held: it must not block, or
+   * call st40_tx_create(), st40_tx_free(), st40_tx_update_destination() or mtl_stop().
+   * To free the session after an event, do it from another thread.
+   * ST_EVENT_RECOVERY_ERROR: a TX queue hung, and the session sends again or still, with
+   * a new queue, on its other port, or as the queue came back. What it held may be lost.
+   * ST_EVENT_FATAL_ERROR: see enum st_event. Frames still come back while the session has
+   * its TX queue, as ST_FRAME_STATUS_DROPPED.
+   */
+  int (*notify_event)(void* priv, enum st_event event, void* args);
 };
 
 /**

@@ -52,10 +52,18 @@ static uint16_t st_ancillary_trs_burst(struct mtl_main_impl* impl,
                                        struct st_tx_ancillary_sessions_mgr* mgr,
                                        enum mtl_port port, struct rte_mbuf* pkt) {
   struct st_tx_link* link = &mgr->tx_link[port];
-  uint16_t tx = st_tx_link_burst(impl, port, mgr->queue[port], link, pkt, UINT64_MAX,
-                                 __func__, mgr->idx, port);
-  if (likely(!link->down)) mgr->stat_pkts_burst += tx;
-  return tx;
+  enum st_tx_link_burst_ret ret =
+      st_tx_link_burst(impl, port, mgr->queue[port], link, pkt,
+                       mgr->tx_hang_detect_time_thresh, __func__, mgr->idx, port);
+
+  if (unlikely(ret == ST_TX_LINK_KEEP)) return 0;
+  if (unlikely(ret == ST_TX_LINK_HANG)) {
+    st_ancillary_queue_fatal_error(impl, mgr, port);
+    return 1; /* skip current pkts */
+  }
+  if (unlikely(ret == ST_TX_LINK_BACK)) st_ancillary_queue_back(mgr, port);
+  if (likely(!link->down && !link->hung)) mgr->stat_pkts_burst++;
+  return 1;
 }
 
 /* pacing handled by session itself */

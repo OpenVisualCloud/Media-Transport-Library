@@ -132,3 +132,20 @@ TEST(PipelineTxEvent, St30pForwardsTheTransportEvent) {
             -ENOENT);
   ut30p_tx_ctx_destroy(ctx);
 }
+
+TEST(PipelineTxEvent, St40pForwardsTheTransportEvent) {
+  ASSERT_EQ(ut40p_tx_init(), 0) << "EAL init failed";
+  ut40p_tx_ctx* ctx = ut40p_tx_ctx_create(2);
+  ASSERT_NE(ctx, nullptr);
+  std::vector<enum st_event> events;
+
+  EXPECT_EQ(ut40p_tx_transport_event(ctx, true, OnEvent, &events, ST_EVENT_FATAL_ERROR),
+            0);
+  EXPECT_EQ(events, std::vector<enum st_event>{ST_EVENT_FATAL_ERROR});
+  EXPECT_EQ(ut40p_tx_transport_event(ctx, true, nullptr, nullptr, ST_EVENT_FATAL_ERROR),
+            -ENOENT);
+  /* an app built before the field: what the library finds there is no callback */
+  EXPECT_EQ(ut40p_tx_transport_event(ctx, false, OnEvent, &events, ST_EVENT_FATAL_ERROR),
+            -ENOENT);
+  ut40p_tx_ctx_destroy(ctx);
+}

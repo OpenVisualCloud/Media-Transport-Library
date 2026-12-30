@@ -119,6 +119,10 @@ void ut40p_tx_set_notify_frame_late(ut40p_tx_ctx* ctx,
  * callback's return, or -ENOENT when no late callback was registered.
  */
 int ut40p_tx_transport_report_late(ut40p_tx_ctx* ctx, uint64_t epoch_skipped);
+/** The same for the event callback cb, its flag set or not. */
+int ut40p_tx_transport_event(ut40p_tx_ctx* ctx, bool flag,
+                             int (*cb)(void* priv, enum st_event event, void* args),
+                             void* priv, enum st_event event);
 
 /** The pipeline handle, for calling the public st*p API directly. */
 st40p_tx_handle ut40p_tx_handle(ut40p_tx_ctx* ctx);

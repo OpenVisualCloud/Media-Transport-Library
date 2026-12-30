@@ -1272,11 +1272,15 @@ struct st_tx_ancillary_session_impl {
   struct rte_mbuf* inflight[MTL_SESSION_PORT_MAX];
   int inflight_cnt[MTL_SESSION_PORT_MAX]; /* for stats */
   struct rte_ring* packet_ring;
+  bool active; /* false once no new pools came for a new TX queue */
+  int recovery_idx;
   bool second_field;
 
   /* dedicated queue tx mode */
   struct mt_txq_entry* queue[MTL_SESSION_PORT_MAX];
   struct st_tx_link tx_link[MTL_SESSION_PORT_MAX]; /* of its own queues */
+  uint32_t tx_hang_told[MTL_SESSION_PORT_MAX];     /* the hang_id it was told of */
+  bool tx_fatal; /* told ST_EVENT_FATAL_ERROR, may come back */
   bool shared_queue;
 
   uint32_t max_pkt_len; /* max data len(byte) for each pkt */
@@ -1341,6 +1345,7 @@ struct st_tx_ancillary_sessions_mgr {
   struct rte_ring* ring[MTL_PORT_MAX];
   struct mt_txq_entry* queue[MTL_PORT_MAX];
   struct st_tx_link tx_link[MTL_PORT_MAX];
+  uint64_t tx_hang_detect_time_thresh;
 
   struct st_tx_ancillary_session_impl* sessions[ST_MAX_TX_ANC_SESSIONS];
   /* protect session, spin(fast) lock as it call from tasklet aslo */

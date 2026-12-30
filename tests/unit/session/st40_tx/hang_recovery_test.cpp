@@ -1,0 +1,286 @@
+/* SPDX-License-Identifier: BSD-3-Clause
+ * Copyright(c) 2026 Intel Corporation
+ *
+ * A TX queue of the ancillary session, the manager's or its own, hangs with its link up,
+ * and a new one comes or not. The app hears of it once, and never waits for ever.
+ *
+ * Run: ./build_unit/tests/unit/UnitTest --gtest_filter='*St40TxQueueLost*'
+ */
+
+#include <gtest/gtest.h>
+
+#include "common/ut_tx_ring.h"
+#include "session/st40_tx_harness.h"
+
+namespace {
+
+constexpr int kP = 0;
+constexpr int kR = 1;
+constexpr uint64_t kStepNs = 20000;
+constexpr uint64_t kFrameNs = 16683333;
+constexpr uint64_t kUpNs = 200000000;
+constexpr uint64_t kHangNs = 1000000000;
+/* the 64 pkts the ring takes first, and the hang time */
+constexpr uint64_t kLostNs = 70 * kFrameNs + kHangNs;
+
+class St40TxQueueLostTest : public ::testing::TestWithParam<bool> {
+ protected:
+  void SetUp() override {
+    ASSERT_EQ(ut_txa_init(), 0);
+    ctx_ = ut_txa_create();
+    ASSERT_NE(ctx_, nullptr);
+  }
+  void TearDown() override {
+    EXPECT_EQ(ut_txa_pipe_teardown(ctx_), 0);
+    ut_txa_destroy(ctx_);
+  }
+  void Start(int num_port) {
+    ut_txa_pipe_case c = {};
+    c.num_port = num_port;
+    c.shared = GetParam();
+    c.ring_mode = UT_TXR_FREE_ON_CLEANUP;
+    c.free_thresh = 32;
+    for (int i = 0; i < num_port; i++) c.nb_tx_desc[i] = 64;
+    ASSERT_EQ(ut_txa_pipe_setup(ctx_, &c), 0);
+    Run(kUpNs);
+  }
+  /* what the app hears over ns */
+  void Run(uint64_t ns) {
+    ut_txa_pipe_run(ctx_, ns, kStepNs);
+    ut_txa_pipe_get_told(ctx_, &complete_, &dropped_);
+    ut_txa_take_events(ctx_, &recovery_, &fatal_);
+  }
+  /* the frames leave on leg at their rate, each told as sent */
+  void ExpectSending(int leg) {
+    ut_txa_pipe_take_accepted(ctx_, leg);
+    Run(kUpNs);
+    EXPECT_NEAR(complete_, kUpNs / kFrameNs, 1);
+    EXPECT_EQ(dropped_, 0);
+    EXPECT_NEAR(ut_txa_pipe_take_accepted(ctx_, leg), kUpNs / kFrameNs, 1);
+  }
+  ut_txa_ctx* ctx_ = nullptr;
+  int complete_ = 0, dropped_ = 0, recovery_ = 0, fatal_ = 0;
+};
+
+/* No free queue: the app is told once, and each frame comes back as dropped at its time.
+ * When the queue takes pkts again, as after a long pause of the switch, the session goes
+ * on by itself and says so. */
+TEST_P(St40TxQueueLostTest, AStallWithNoFreeQueueEndsByItself) {
+  Start(1);
+  ut_txa_pipe_lose_queue(ctx_, kP, false);
+  Run(kLostNs);
+  EXPECT_EQ(fatal_, 1);
+  EXPECT_EQ(recovery_, 0);
+  Run(3 * kHangNs);
+  EXPECT_EQ(fatal_ + recovery_, 0) << "told again";
+  EXPECT_NEAR(dropped_, 3 * kHangNs / kFrameNs, 2);
+  EXPECT_EQ(complete_, 0);
+
+  ut_txa_pipe_end_stall(ctx_, kP);
+  Run(2 * kFrameNs);
+  EXPECT_EQ(recovery_, 1);
+  EXPECT_EQ(fatal_, 0);
+  ExpectSending(kP);
+  EXPECT_EQ(ut_txa_pipe_queues_lost(ctx_), 0);
+}
+
+/* one refusal after more than the hang time with no frame, or with no link */
+TEST_P(St40TxQueueLostTest, OneRefusalAfterAnIdleTimeIsNoHang) {
+  Start(1);
+  ut_txa_pipe_stop_frames(ctx_, true);
+  Run(3 * kHangNs);
+  ut_txa_pipe_stop_frames(ctx_, false);
+  ut_txa_pipe_refuse(ctx_, 1);
+  Run(kUpNs);
+  EXPECT_EQ(fatal_ + recovery_, 0);
+  EXPECT_EQ(dropped_, 0);
+
+  ut_txa_pipe_set_flag(ctx_, kP, false);
+  Run(3 * kHangNs);
+  ut_txa_pipe_set_flag(ctx_, kP, true);
+  ut_txa_pipe_refuse(ctx_, 1);
+  Run(kUpNs);
+  EXPECT_EQ(fatal_ + recovery_, 0);
+  EXPECT_EQ(ut_txa_pipe_queues_lost(ctx_), 0);
+  ExpectSending(kP);
+}
+
+/* the port stands: a swap of each new queue would use up the queues of the port */
+TEST_P(St40TxQueueLostTest, ANewQueueThatHangsTooIsKept) {
+  Start(1);
+  ut_txa_pipe_lose_queue(ctx_, kP, true);
+  ut_txa_pipe_set_free_queues(ctx_, 5, true);
+  Run(5 * kLostNs);
+  EXPECT_EQ(recovery_, 1);
+  EXPECT_EQ(fatal_, 1);
+  EXPECT_EQ(ut_txa_pipe_queues_lost(ctx_), 1);
+  ut_txa_pipe_end_stall(ctx_, kP);
+  Run(2 * kFrameNs);
+  EXPECT_EQ(recovery_, 1);
+  ExpectSending(kP);
+}
+
+/* an RTP level app that waits for notify_rtp_done must not wait for ever */
+TEST_P(St40TxQueueLostTest, RecoveryTellsAnRtpAppThatItsRingIsEmpty) {
+  Start(1);
+  ASSERT_EQ(ut_txa_pipe_put_rtp(ctx_, 3), 0);
+  ut_txa_pipe_lose_queue(ctx_, kP, true);
+  Run(kLostNs);
+  EXPECT_EQ(recovery_, 1);
+  EXPECT_EQ(ut_txa_take_rtp_done(ctx_), 1);
+}
+
+TEST_P(St40TxQueueLostTest, WithoutTheFlagNoCallbackIsRead) {
+  Start(1);
+  ut_txa_pipe_clear_event_flag(ctx_);
+  ut_txa_pipe_lose_queue(ctx_, kP, false);
+  Run(kLostNs + kHangNs);
+  EXPECT_EQ(fatal_, 0);
+  EXPECT_GT(dropped_, 0);
+}
+
+TEST_P(St40TxQueueLostTest, NewQueueIsARecovery) {
+  Start(1);
+  ut_txa_pipe_lose_queue(ctx_, kP, true);
+  Run(kLostNs);
+  EXPECT_EQ(recovery_, 1);
+  EXPECT_EQ(fatal_, 0);
+  ExpectSending(kP);
+  EXPECT_EQ(ut_txa_pipe_old_pool_pkts(ctx_), 0);
+}
+
+TEST_P(St40TxQueueLostTest, NoNewPoolIsFatal) {
+  Start(1);
+  struct rte_mempool* pool = ut_txa_pipe_block_pool(ctx_);
+  ASSERT_NE(pool, nullptr);
+  ut_txa_pipe_lose_queue(ctx_, kP, true);
+  Run(kLostNs);
+  EXPECT_EQ(fatal_, 1);
+  EXPECT_EQ(recovery_, 0);
+  EXPECT_EQ(ut_txa_pipe_old_pool_pkts(ctx_), 0);
+  rte_mempool_free(pool);
+}
+
+TEST_P(St40TxQueueLostTest, OtherLegGoesOnUntilItIsLostToo) {
+  Start(2);
+  ut_txa_pipe_lose_queue(ctx_, kP, false);
+  Run(kLostNs);
+  EXPECT_EQ(recovery_, 1);
+  EXPECT_EQ(fatal_, 0);
+  uint64_t frames = ut_txa_pipe_frames(ctx_, kP);
+  ExpectSending(kR);
+  EXPECT_EQ(ut_txa_pipe_frames(ctx_, kP), frames);
+
+  ut_txa_pipe_lose_queue(ctx_, kR, false);
+  Run(kLostNs);
+  EXPECT_EQ(recovery_, 0);
+  EXPECT_EQ(fatal_, 1);
+}
+
+/* with no link the queue is not hung: the hang time starts at the link up */
+TEST_P(St40TxQueueLostTest, HangTimeStartsAtTheLinkUp) {
+  Start(1);
+  ut_txa_pipe_lose_queue(ctx_, kP, true);
+  Run(70 * kFrameNs); /* the ring is full */
+  ut_txa_pipe_set_flag(ctx_, kP, false);
+  Run(3 * kHangNs);
+  EXPECT_EQ(recovery_, 0);
+  ut_txa_pipe_set_flag(ctx_, kP, true);
+  Run(kHangNs / 2);
+  EXPECT_EQ(recovery_, 0);
+  Run(kHangNs);
+  EXPECT_EQ(recovery_, 1);
+}
+
+INSTANTIATE_TEST_SUITE_P(Queues, St40TxQueueLostTest, ::testing::Bool(),
+                         [](const ::testing::TestParamInfo<bool>& info) {
+                           return info.param ? "Shared" : "Dedicated";
+                         });
+
+class St40TxQueueLostSharedTest : public St40TxQueueLostTest {};
+
+/* the queue the next attach gets serves the running session too, on the ring it puts to
+ */
+TEST_P(St40TxQueueLostSharedTest, AnAttachBringsTheLegBack) {
+  Start(2);
+  ut_txa_pipe_lose_queue(ctx_, kP, false);
+  Run(kLostNs);
+  ASSERT_EQ(recovery_, 1);
+  ASSERT_EQ(ut_txa_pipe_attach(ctx_, kP), 0);
+  Run(2 * kFrameNs);
+  EXPECT_EQ(ut_txa_pipe_queues_lost(ctx_), 1);
+  uint64_t frames = ut_txa_pipe_frames(ctx_, kP);
+  ExpectSending(kP);
+  EXPECT_NEAR(ut_txa_pipe_frames(ctx_, kP) - frames, kUpNs / kFrameNs, 1);
+}
+INSTANTIATE_TEST_SUITE_P(Queues, St40TxQueueLostSharedTest, ::testing::Values(true));
+
+class St40TxQueueLostOwnTest : public St40TxQueueLostTest {};
+
+/* the queue refuses a pkt inside a frame, which the recovery drops */
+TEST_P(St40TxQueueLostOwnTest, FrameCutByTheRecoveryIsToldAsDropped) {
+  Start(1);
+  ut_txa_pipe_split(ctx_, 3);
+  ut_txa_pipe_lose_queue(ctx_, kP, true);
+  Run(kLostNs);
+  EXPECT_EQ(recovery_, 1);
+  EXPECT_EQ(dropped_, 1);
+  Run(kUpNs);
+  EXPECT_EQ(dropped_, 0);
+}
+INSTANTIATE_TEST_SUITE_P(Queues, St40TxQueueLostOwnTest, ::testing::Values(false));
+
+/* a session freed with a hung queue: "free it and create it again" must not get that
+ * queue again while another is free */
+class St40TxFreeHungQueueTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    ASSERT_EQ(ut_txa_init(), 0);
+  }
+  /* the queue the next session gets, for each kind of queue */
+  void ExpectNext(ut_txa_free_case c, bool other) {
+    for (int kind = 0; kind < 2; kind++) {
+      c.mgr = kind == 1;
+      ut_txa_ctx* ctx = ut_txa_create();
+      ASSERT_NE(ctx, nullptr);
+      EXPECT_EQ(ut_txa_free_then_get(ctx, &c), other ? 1 : 0) << "kind " << kind;
+      ut_txa_destroy(ctx);
+    }
+  }
+  ut_txa_free_case Hung() {
+    ut_txa_free_case c = {};
+    c.hung = true;
+    c.stuck = true;
+    c.free_queues = 2;
+    return c;
+  }
+};
+
+TEST_F(St40TxFreeHungQueueTest, AHungQueueIsNotGivenOutAgain) {
+  ExpectNext(Hung(), true);
+}
+
+/* it may come back, and there is no better one */
+TEST_F(St40TxFreeHungQueueTest, TheOnlyQueueIsGivenOutAgain) {
+  ut_txa_free_case c = Hung();
+  c.free_queues = 0;
+  ExpectNext(c, false);
+}
+
+TEST_F(St40TxFreeHungQueueTest, AQueueThatDrainsOrDidNotHangIsGivenOutAgain) {
+  ut_txa_free_case c = Hung();
+  c.stuck = false;
+  ExpectNext(c, false);
+  c = Hung();
+  c.hung = false;
+  ExpectNext(c, false);
+}
+
+/* other sessions send on it */
+TEST_F(St40TxFreeHungQueueTest, ASharedTxQueueStaysInUse) {
+  ut_txa_free_case c = Hung();
+  c.shared_txq = true;
+  ExpectNext(c, false);
+}
+
+}  // namespace

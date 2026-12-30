@@ -932,25 +932,128 @@ static void tx_ancillary_session_count_pkt(struct mtl_main_impl* impl,
                        &s->port_user_stats.common.port[s_port], frame, s_port, pkt);
 }
 
+int tx_ancillary_session_mempool_free(struct st_tx_ancillary_session_impl* s);
+static int tx_ancillary_session_mempool_init(struct mtl_main_impl* impl,
+                                             struct st_tx_ancillary_sessions_mgr* mgr,
+                                             struct st_tx_ancillary_session_impl* s);
+
+static void tx_ancillary_session_event(struct st_tx_ancillary_session_impl* s,
+                                       enum st_event event) {
+  if (event == ST_EVENT_FATAL_ERROR)
+    s->port_user_stats.common.stat_unrecoverable_error++;
+  else
+    s->port_user_stats.common.stat_recoverable_error++;
+  /* the flag shows that the app's ops have the field */
+  if ((s->ops.flags & ST40_TX_FLAG_NOTIFY_EVENT) && s->ops.notify_event)
+    s->ops.notify_event(s->ops.priv, event, NULL);
+}
+
+/* The leg has a new TX queue. The pkts the hung one holds may never come back, so take
+ * new pools, with nothing left of the old ones. Under the session's lock. */
+static void tx_ancillary_session_recover(struct mtl_main_impl* impl,
+                                         struct st_tx_ancillary_sessions_mgr* mgr,
+                                         struct st_tx_ancillary_session_impl* s) {
+  bool drained = s->packet_ring && rte_ring_count(s->packet_ring);
+
+  if (s->packet_ring) mt_ring_dequeue_clean(s->packet_ring);
+  for (int i = 0; i < s->ops.num_port; i++) {
+    rte_pktmbuf_free(s->inflight[i]);
+    s->inflight[i] = NULL;
+  }
+  /* the frame in build lost pkts on each leg */
+  if (s->st40_frames) s->st40_frames[s->st40_frame_idx].tx_unsent = UINT8_MAX;
+
+  s->recovery_idx++;
+  tx_ancillary_session_mempool_free(s);
+  int ret = tx_ancillary_session_mempool_init(impl, mgr, s);
+  if (ret < 0) {
+    err("%s(%d,%d), init mempool fail %d, the session is dead\n", __func__, mgr->idx,
+        s->idx, ret);
+    s->active = false;
+    tx_ancillary_session_event(s, ST_EVENT_FATAL_ERROR);
+    return;
+  }
+  s->tx_fatal = false;
+  tx_ancillary_session_event(s, ST_EVENT_RECOVERY_ERROR);
+  /* an RTP level app may wait for room in the ring */
+  if (drained && s->ops.notify_rtp_done) s->ops.notify_rtp_done(s->ops.priv);
+}
+
+/* The queue of the leg hung. renewed: a new one came. later: only now, long after the
+ * hang. Else the leg drops its pkts until the queue takes some again: tell the app once.
+ * Under the session's lock. */
+static void tx_ancillary_session_queue_hung(struct mtl_main_impl* impl,
+                                            struct st_tx_ancillary_sessions_mgr* mgr,
+                                            struct st_tx_ancillary_session_impl* s,
+                                            int s_port, bool renewed, bool later) {
+  uint32_t hang_id = tx_ancillary_session_link(s, s_port)->hang_id;
+  bool told = s->tx_hang_told[s_port] == hang_id;
+
+  if (!s->active) return;
+  if (renewed) {
+    /* one that attached after the hang has nothing in the lost queue */
+    if (!later || told) tx_ancillary_session_recover(impl, mgr, s);
+    return;
+  }
+  if (told) return;
+  s->tx_hang_told[s_port] = hang_id;
+  if (s->st40_frames) s->st40_frames[s->st40_frame_idx].tx_unsent |= 1 << s_port;
+  s->tx_fatal = true;
+  for (int i = 0; i < s->ops.num_port; i++)
+    if (!tx_ancillary_session_link(s, i)->hung) s->tx_fatal = false;
+  tx_ancillary_session_event(
+      s, s->tx_fatal ? ST_EVENT_FATAL_ERROR : ST_EVENT_RECOVERY_ERROR);
+}
+
+/* a hung queue of the session takes pkts again */
+static void tx_ancillary_session_queue_back(struct st_tx_ancillary_session_impl* s) {
+  if (!s->tx_fatal) return;
+  s->tx_fatal = false;
+  tx_ancillary_session_event(s, ST_EVENT_RECOVERY_ERROR);
+}
+
+/* the flow of a queue of the session's own */
+static void tx_ancillary_session_queue_flow(struct st_tx_ancillary_session_impl* s,
+                                            int s_port, struct mt_txq_flow* flow) {
+  memset(flow, 0, sizeof(*flow));
+  mt_memcpy(&flow->dip_addr, &s->ops.dip_addr[s_port], MTL_IP_ADDR_LEN);
+  flow->dst_port = s->ops.udp_port[s_port];
+  flow->gso_sz = ST_PKT_MAX_ETHER_BYTES;
+}
+
+/* the session's own queue of the leg hung */
+static void tx_ancillary_session_own_queue_hung(struct mtl_main_impl* impl,
+                                                struct st_tx_ancillary_sessions_mgr* mgr,
+                                                struct st_tx_ancillary_session_impl* s,
+                                                int s_port) {
+  struct mt_txq_flow flow;
+
+  tx_ancillary_session_queue_flow(s, s_port, &flow);
+  bool renewed = st_tx_link_renew_queue(impl, mt_port_logic2phy(s->port_maps, s_port),
+                                        &s->tx_link[s_port], &s->queue[s_port], 1, &flow,
+                                        "TX_ANC_SESSION", s->idx, s_port);
+  tx_ancillary_session_queue_hung(impl, mgr, s, s_port, renewed, false);
+}
+
 static inline int tx_ancillary_session_send_pkt(struct st_tx_ancillary_sessions_mgr* mgr,
                                                 struct st_tx_ancillary_session_impl* s,
                                                 enum mtl_session_port s_port,
                                                 struct rte_mbuf* pkt) {
-  int ret;
   enum mtl_port port = mt_port_logic2phy(s->port_maps, s_port);
-  struct rte_ring* ring = mgr->ring[port];
 
   if (TX_ANC_TEST_DROP_PKT(s, s_port, pkt)) return 0;
 
-  if (s->queue[s_port]) {
-    ret = st_tx_link_burst(mgr->parent, port, s->queue[s_port], &s->tx_link[s_port], pkt,
-                           UINT64_MAX, "TX_ANC_SESSION", s->idx, s_port)
-              ? 0
-              : -EIO;
-  } else {
-    ret = rte_ring_mp_enqueue(ring, (void*)pkt);
-  }
-  return ret;
+  if (s->shared_queue) return rte_ring_mp_enqueue(mgr->ring[port], (void*)pkt);
+  enum st_tx_link_burst_ret ret =
+      st_tx_link_burst(mgr->parent, port, s->queue[s_port], &s->tx_link[s_port], pkt,
+                       mgr->tx_hang_detect_time_thresh, "TX_ANC_SESSION", s->idx, s_port);
+  if (likely(ret == ST_TX_LINK_DONE)) return 0;
+  if (ret == ST_TX_LINK_KEEP) return -EIO;
+  s->inflight[s_port] = NULL; /* the pkt is gone */
+  if (ret == ST_TX_LINK_HANG)
+    tx_ancillary_session_own_queue_hung(mgr->parent, mgr, s, s_port);
+  if (ret == ST_TX_LINK_BACK) tx_ancillary_session_queue_back(s);
+  return 0;
 }
 
 static int tx_ancillary_session_tasklet_frame(struct mtl_main_impl* impl,
@@ -962,9 +1065,6 @@ static int tx_ancillary_session_tasklet_frame(struct mtl_main_impl* impl,
   int ret;
   bool send_r = false;
   enum mtl_port port_p = mt_port_logic2phy(s->port_maps, MTL_SESSION_PORT_P);
-  struct rte_mempool* hdr_pool_p = s->mbuf_mempool_hdr[MTL_SESSION_PORT_P];
-  struct rte_mempool* hdr_pool_r = NULL;
-  struct rte_mempool* chain_pool = s->mbuf_mempool_chain;
   struct rte_ring* ring_p = mgr->ring[port_p];
 
   if (ring_p && rte_ring_full(ring_p)) {
@@ -974,7 +1074,6 @@ static int tx_ancillary_session_tasklet_frame(struct mtl_main_impl* impl,
 
   if (ops->num_port > 1) {
     send_r = true;
-    hdr_pool_r = s->mbuf_mempool_hdr[MTL_SESSION_PORT_R];
   }
 
   /* check if any inflight pkts */
@@ -999,6 +1098,12 @@ static int tx_ancillary_session_tasklet_frame(struct mtl_main_impl* impl,
       return MTL_TASKLET_ALL_DONE;
     }
   }
+
+  /* only now: an inflight pkt may have found the queue hung, which renews the pools */
+  if (!s->active) return MTL_TASKLET_ALL_DONE;
+  struct rte_mempool* hdr_pool_p = s->mbuf_mempool_hdr[MTL_SESSION_PORT_P];
+  struct rte_mempool* hdr_pool_r = s->mbuf_mempool_hdr[MTL_SESSION_PORT_R];
+  struct rte_mempool* chain_pool = s->mbuf_mempool_chain;
 
   if (ST40_TX_STAT_WAIT_FRAME == s->st40_frame_stat) {
     uint16_t next_frame_idx;
@@ -1258,8 +1363,6 @@ static int tx_ancillary_session_tasklet_rtp(struct mtl_main_impl* impl,
   struct st_tx_ancillary_session_pacing* pacing = &s->pacing;
   bool send_r = false;
   enum mtl_port port_p = mt_port_logic2phy(s->port_maps, MTL_SESSION_PORT_P);
-  struct rte_mempool* hdr_pool_p = s->mbuf_mempool_hdr[MTL_SESSION_PORT_P];
-  struct rte_mempool* hdr_pool_r = NULL;
   struct rte_ring* ring_p = mgr->ring[port_p];
 
   if (ring_p && rte_ring_full(ring_p)) {
@@ -1269,7 +1372,6 @@ static int tx_ancillary_session_tasklet_rtp(struct mtl_main_impl* impl,
 
   if (s->ops.num_port > 1) {
     send_r = true;
-    hdr_pool_r = s->mbuf_mempool_hdr[MTL_SESSION_PORT_R];
   }
 
   /* check if any inflight pkts */
@@ -1294,6 +1396,11 @@ static int tx_ancillary_session_tasklet_rtp(struct mtl_main_impl* impl,
       return MTL_TASKLET_ALL_DONE;
     }
   }
+
+  /* only now: an inflight pkt may have found the queue hung, which renews the pools */
+  if (!s->active) return MTL_TASKLET_ALL_DONE;
+  struct rte_mempool* hdr_pool_p = s->mbuf_mempool_hdr[MTL_SESSION_PORT_P];
+  struct rte_mempool* hdr_pool_r = s->mbuf_mempool_hdr[MTL_SESSION_PORT_R];
 
   uint64_t cur_tsc = mt_get_tsc(impl);
   uint64_t target_tsc = pacing->tsc_time_cursor;
@@ -1404,6 +1511,7 @@ static int tx_ancillary_sessions_tasklet_handler(void* priv) {
   for (int sidx = 0; sidx < mgr->max_idx; sidx++) {
     s = tx_ancillary_session_try_get(mgr, sidx);
     if (!s) continue;
+    if (!s->active) goto exit;
     if (time_measure) tsc_s = mt_get_tsc(impl);
 
     s->stat_build_ret_code = 0;
@@ -1416,6 +1524,7 @@ static int tx_ancillary_sessions_tasklet_handler(void* priv) {
       uint64_t delta_ns = mt_get_tsc(impl) - tsc_s;
       mt_stat_u64_update(&s->stat_time, delta_ns);
     }
+  exit:
     tx_ancillary_session_put(mgr, sidx);
   }
 
@@ -1428,13 +1537,7 @@ static int tx_ancillary_sessions_mgr_uinit_hw(struct st_tx_ancillary_sessions_mg
     rte_ring_free(mgr->ring[port]);
     mgr->ring[port] = NULL;
   }
-  if (mgr->queue[port]) {
-    struct rte_mbuf* pad = mt_get_pad(mgr->parent, port);
-    /* flush all the pkts in the tx ring desc */
-    if (pad) mt_txq_flush(mgr->queue[port], pad);
-    mt_txq_put(mgr->queue[port]);
-    mgr->queue[port] = NULL;
-  }
+  st_tx_link_put_queue(mgr->parent, port, &mgr->tx_link[port], &mgr->queue[port], 1);
 
   dbg("%s(%d,%d), succ\n", __func__, mgr->idx, port);
   return 0;
@@ -1448,7 +1551,11 @@ static int tx_ancillary_sessions_mgr_init_hw(struct mtl_main_impl* impl,
   char ring_name[32];
   int mgr_idx = mgr->idx;
 
-  if (mgr->queue[port]) return 0; /* init already */
+  if (mgr->queue[port]) { /* init already */
+    /* a queue may be free by now; the transmitter gets it */
+    if (mgr->tx_link[port].hung) mgr->tx_link[port].renew = true;
+    return 0;
+  }
 
   struct mt_txq_flow flow;
   memset(&flow, 0, sizeof(flow));
@@ -1598,8 +1705,8 @@ static int tx_ancillary_session_mempool_init(struct mtl_main_impl* impl,
     } else {
       n = tx_ancillary_session_mempool_n(impl, s, port);
       char pool_name[32];
-      snprintf(pool_name, 32, "%sM%dS%dP%d_HDR", ST_TX_ANCILLARY_PREFIX, mgr->idx, idx,
-               i);
+      snprintf(pool_name, 32, "%sM%dS%dP%d_HDR_%d", ST_TX_ANCILLARY_PREFIX, mgr->idx, idx,
+               i, s->recovery_idx);
       struct rte_mempool* mbuf_pool = mt_mempool_create_by_socket(
           impl, pool_name, n, MT_MBUF_CACHE_SIZE, sizeof(struct mt_muf_priv_data),
           hdr_room_size, s->socket_id);
@@ -1629,7 +1736,8 @@ static int tx_ancillary_session_mempool_init(struct mtl_main_impl* impl,
       warn("%s(%d), use previous chain mempool\n", __func__, idx);
     } else {
       char pool_name[32];
-      snprintf(pool_name, 32, "%sM%dS%d_CHAIN", ST_TX_ANCILLARY_PREFIX, mgr->idx, idx);
+      snprintf(pool_name, 32, "%sM%dS%d_CHAIN_%d", ST_TX_ANCILLARY_PREFIX, mgr->idx, idx,
+               s->recovery_idx);
       struct rte_mempool* mbuf_pool = mt_mempool_create_by_socket(
           impl, pool_name, n, MT_MBUF_CACHE_SIZE, sizeof(struct mt_muf_priv_data),
           chain_room_size, s->socket_id);
@@ -1725,12 +1833,7 @@ static int tx_ancillary_session_uinit_queue(struct mtl_main_impl* impl,
 
   for (int i = 0; i < s->ops.num_port; i++) {
     enum mtl_port port = mt_port_logic2phy(s->port_maps, i);
-
-    if (s->queue[i]) {
-      mt_txq_flush(s->queue[i], mt_get_pad(impl, port));
-      mt_txq_put(s->queue[i]);
-      s->queue[i] = NULL;
-    }
+    st_tx_link_put_queue(impl, port, &s->tx_link[i], &s->queue[i], 1);
   }
   return 0;
 }
@@ -1745,11 +1848,7 @@ static int tx_ancillary_session_init_queue(struct mtl_main_impl* impl,
     port = mt_port_logic2phy(s->port_maps, i);
 
     struct mt_txq_flow flow;
-    memset(&flow, 0, sizeof(flow));
-    mt_memcpy(&flow.dip_addr, &s->ops.dip_addr[i], MTL_IP_ADDR_LEN);
-    flow.dst_port = s->ops.udp_port[i];
-    flow.gso_sz = ST_PKT_MAX_ETHER_BYTES;
-
+    tx_ancillary_session_queue_flow(s, i, &flow);
     s->queue[i] = mt_txq_get(impl, port, &flow);
     if (!s->queue[i]) {
       tx_ancillary_session_uinit_queue(impl, s);
@@ -1875,6 +1974,7 @@ static int tx_ancillary_session_attach(struct mtl_main_impl* impl,
   } else {
     rte_atomic32_inc(&mgr->transmitter_clients);
   }
+  s->active = true;
 
   info("%s(%d), type %d flags 0x%x pt %u, %s\n", __func__, idx, ops->type, ops->flags,
        ops->payload_type, ops->interlaced ? "interlace" : "progressive");
@@ -1932,6 +2032,15 @@ static void tx_ancillary_session_stat(struct st_tx_ancillary_session_impl* s) {
   d = us->common.stat_error_user_timestamp - snap->common.stat_error_user_timestamp;
   if (d) {
     notice("TX_ANC_SESSION(%d): error user timestamp %" PRIu64 "\n", idx, d);
+  }
+
+  d = us->common.stat_recoverable_error - snap->common.stat_recoverable_error;
+  if (d) {
+    notice("TX_ANC_SESSION(%d): recoverable_error %" PRIu64 "\n", idx, d);
+  }
+  d = us->common.stat_unrecoverable_error - snap->common.stat_unrecoverable_error;
+  if (d) {
+    err("TX_ANC_SESSION(%d): unrecoverable_error %" PRIu64 "\n", idx, d);
   }
 
   memcpy(snap, us, sizeof(*snap));
@@ -2057,6 +2166,7 @@ static int tx_ancillary_sessions_mgr_init(struct mtl_main_impl* impl,
   mgr->parent = impl;
   mgr->idx = idx;
   mgr->socket_id = mt_sch_socket_id(sch);
+  mgr->tx_hang_detect_time_thresh = ST_TX_HANG_DETECT_NS;
 
   for (i = 0; i < ST_MAX_TX_ANC_SESSIONS; i++) {
     rte_spinlock_init(&mgr->mutex[i]);
@@ -2347,6 +2457,46 @@ static int st_tx_anc_init(struct mtl_main_impl* impl, struct mtl_sch_impl* sch) 
   return 0;
 }
 
+int st_ancillary_queue_fatal_error(struct mtl_main_impl* impl,
+                                   struct st_tx_ancillary_sessions_mgr* mgr,
+                                   enum mtl_port port) {
+  struct st_tx_ancillary_session_impl* s;
+  bool later = mgr->tx_link[port].hung;
+  struct mt_txq_flow flow;
+
+  memset(&flow, 0, sizeof(flow));
+  bool renewed =
+      st_tx_link_renew_queue(impl, port, &mgr->tx_link[port], &mgr->queue[port], 1, &flow,
+                             __func__, mgr->idx, port);
+  /* clean mbuf in the ring as we will free the mempool then */
+  if (renewed) mt_ring_dequeue_clean(mgr->ring[port]);
+
+  /* each session on the queue, as we don't know which has the bad pkt */
+  for (int sidx = 0; sidx < mgr->max_idx; sidx++) {
+    s = tx_ancillary_session_get(mgr, sidx);
+    if (!s) continue;
+    for (int i = 0; s->shared_queue && i < s->ops.num_port; i++)
+      if (mt_port_logic2phy(s->port_maps, i) == port)
+        tx_ancillary_session_queue_hung(impl, mgr, s, i, renewed, later);
+    tx_ancillary_session_put(mgr, sidx);
+  }
+
+  return renewed ? 0 : -EIO;
+}
+
+void st_ancillary_queue_back(struct st_tx_ancillary_sessions_mgr* mgr,
+                             enum mtl_port port) {
+  struct st_tx_ancillary_session_impl* s;
+
+  for (int sidx = 0; sidx < mgr->max_idx; sidx++) {
+    s = tx_ancillary_session_get(mgr, sidx);
+    if (!s) continue;
+    for (int i = 0; s->shared_queue && i < s->ops.num_port; i++)
+      if (mt_port_logic2phy(s->port_maps, i) == port) tx_ancillary_session_queue_back(s);
+    tx_ancillary_session_put(mgr, sidx);
+  }
+}
+
 int st_tx_ancillary_sessions_sch_uinit(struct mtl_sch_impl* sch) {
   if (!sch->tx_anc_init) return 0;
 
@@ -2458,7 +2608,7 @@ void* st40_tx_get_mbuf(st40_tx_handle handle, void** usrptr) {
 
   struct rte_mempool* mp =
       s->tx_no_chain ? s->mbuf_mempool_hdr[MTL_SESSION_PORT_P] : s->mbuf_mempool_chain;
-  pkt = rte_pktmbuf_alloc(mp);
+  pkt = mp ? rte_pktmbuf_alloc(mp) : NULL; /* none while a recovery swaps the pools */
   if (!pkt) {
     dbg("%s(%d), pkt alloc fail\n", __func__, idx);
     goto out;

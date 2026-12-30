@@ -264,6 +264,12 @@ static int tx_st40p_notify_frame_late(void* priv, uint64_t epoch_skipped) {
   return ctx->ops.notify_frame_late(ctx->ops.priv, epoch_skipped);
 }
 
+static int tx_st40p_notify_event(void* priv, enum st_event event, void* args) {
+  struct st40p_tx_ctx* ctx = priv;
+
+  return ctx->ops.notify_event(ctx->ops.priv, event, args);
+}
+
 static int tx_st40p_asign_anc_frames(struct st40p_tx_ctx* ctx) {
   struct st40p_tx_frame* frames = ctx->framebuffs;
   struct st40_frame_info* frame_info;
@@ -328,6 +334,10 @@ static int tx_st40p_create_transport(struct mtl_main_impl* impl, struct st40p_tx
   if (ops->flags & ST40P_TX_FLAG_SPLIT_ANC_BY_PKT)
     ops_tx.flags |= ST40_TX_FLAG_SPLIT_ANC_BY_PKT;
   if (ops->notify_frame_late) ops_tx.notify_frame_late = tx_st40p_notify_frame_late;
+  if ((ops->flags & ST40P_TX_FLAG_NOTIFY_EVENT) && ops->notify_event) {
+    ops_tx.notify_event = tx_st40p_notify_event;
+    ops_tx.flags |= ST40_TX_FLAG_NOTIFY_EVENT;
+  }
   if (ops->flags & ST40P_TX_FLAG_ENABLE_RTCP) ops_tx.flags |= ST40_TX_FLAG_ENABLE_RTCP;
 
   /* test-only mutation config */

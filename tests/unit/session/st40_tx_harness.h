@@ -149,7 +149,7 @@ int ut_txa_ops_check(uint32_t flags, uint32_t fmd_dit, uint8_t fmd_k_bit,
                      uint8_t payload_type);
 
 /* ── session and transmitter over modeled NIC rings ───────────────────── */
-enum { UT_TXA_PIPE_HOLD_MAX = 1024, UT_TXA_PIPE_CHAIN = 2 };
+enum { UT_TXA_PIPE_HOLD_MAX = 1024, UT_TXA_PIPE_DEAD_MAX = 8, UT_TXA_PIPE_CHAIN = 2 };
 /* A frame-level 59.94 fps session of one pkt a frame on num_port legs, leg i on port i
  * whose TX queue is a common/ut_tx_ring.h ring of nb_tx_desc[i] (rs 32, the PMD's
  * free_thresh), hung or draining a descriptor a ns. The production session tasklet and,
@@ -176,6 +176,45 @@ void ut_txa_pipe_hang(ut_txa_ctx* ctx, int leg);
  * goes on past refused bursts. Up: the ring sends what it holds from the mock time. The
  * link flag follows a poll period, MT_ADMIN_LINK_POLL_US, later. */
 void ut_txa_pipe_set_link(ut_txa_ctx* ctx, int leg, bool up);
+/* the link flag alone, at once */
+void ut_txa_pipe_set_flag(ut_txa_ctx* ctx, int leg, bool up);
+/* the leg's queue hangs for good, and mt_txq_get() then gives a new one or none */
+void ut_txa_pipe_lose_queue(ut_txa_ctx* ctx, int leg, bool new_queue);
+/* from now on each frame is pkts pkts, one per ANC packet */
+void ut_txa_pipe_split(ut_txa_ctx* ctx, int pkts);
+/* another session attaches to the manager on the port of leg, and gets a queue */
+int ut_txa_pipe_attach(ut_txa_ctx* ctx, int leg);
+/* mt_txq_get() gives nb queues from now on, which hang from the start or not */
+void ut_txa_pipe_set_free_queues(ut_txa_ctx* ctx, int nb, bool hung);
+/* the leg's queue completes what it holds and goes on, as after a pause of the switch */
+void ut_txa_pipe_end_stall(ut_txa_ctx* ctx, int leg);
+/* the next bursts are refused, whatever the ring has free */
+void ut_txa_pipe_refuse(ut_txa_ctx* ctx, int bursts);
+/* the app has no frame */
+void ut_txa_pipe_stop_frames(ut_txa_ctx* ctx, bool stop);
+/* as an app built before notify_event: what is found there is no callback */
+void ut_txa_pipe_clear_event_flag(ut_txa_ctx* ctx);
+/* the pkts put to a queue whose pool a recovery has given up */
+int ut_txa_pipe_old_pool_pkts(const ut_txa_ctx* ctx);
+/* takes the name of the header pool the next recovery creates, so that it fails */
+struct rte_mempool* ut_txa_pipe_block_pool(ut_txa_ctx* ctx);
+struct ut_txa_free_case {
+  bool mgr; /* the queue of the manager, else the session's own */
+  bool hung;
+  bool stuck; /* the flush does not drain it */
+  bool shared_txq;
+  int free_queues; /* besides those in use */
+};
+/* frees the queue 0 of a real port and gives the id of the queue the next session gets */
+int ut_txa_free_then_get(ut_txa_ctx* ctx, const struct ut_txa_free_case* c);
+/* the queues given up so far */
+int ut_txa_pipe_queues_lost(const ut_txa_ctx* ctx);
+/* pkts of an RTP level app wait in the packet ring */
+int ut_txa_pipe_put_rtp(ut_txa_ctx* ctx, int pkts);
+/* the notify_rtp_done calls since the last call */
+int ut_txa_take_rtp_done(ut_txa_ctx* ctx);
+/* the ST_EVENT_RECOVERY_ERROR and ST_EVENT_FATAL_ERROR events since the last call */
+void ut_txa_take_events(ut_txa_ctx* ctx, int* recovery, int* fatal);
 /* the frame dones by status since the last call */
 void ut_txa_pipe_get_told(ut_txa_ctx* ctx, int* complete, int* dropped);
 /* the pkts the leg's ring took since the last call */

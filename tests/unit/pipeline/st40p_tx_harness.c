@@ -205,6 +205,25 @@ void ut40p_tx_set_notify_frame_late(ut40p_tx_ctx* ctx,
   ctx->pipeline.ops.priv = priv;
 }
 
+int ut40p_tx_transport_event(ut40p_tx_ctx* ctx, bool flag,
+                             int (*cb)(void* priv, enum st_event event, void* args),
+                             void* priv, enum st_event event) {
+  st40_tx_handle transport = ctx->pipeline.transport;
+  ctx->pipeline.ops.notify_event = cb;
+  if (flag)
+    ctx->pipeline.ops.flags |= ST40P_TX_FLAG_NOTIFY_EVENT;
+  else
+    ctx->pipeline.ops.flags &= ~ST40P_TX_FLAG_NOTIFY_EVENT;
+  ctx->pipeline.ops.priv = priv;
+  memset(&ut40p_tx_transport_ops, 0, sizeof(ut40p_tx_transport_ops));
+  tx_st40p_create_transport(&ctx->impl, &ctx->pipeline, &ctx->pipeline.ops);
+  ctx->pipeline.transport = transport;
+  if (!(ut40p_tx_transport_ops.flags & ST40_TX_FLAG_NOTIFY_EVENT) ||
+      !ut40p_tx_transport_ops.notify_event)
+    return -ENOENT;
+  return ut40p_tx_transport_ops.notify_event(ut40p_tx_transport_ops.priv, event, NULL);
+}
+
 int ut40p_tx_transport_report_late(ut40p_tx_ctx* ctx, uint64_t epoch_skipped) {
   memset(&ut40p_tx_transport_ops, 0, sizeof(ut40p_tx_transport_ops));
   st40_tx_handle transport = ctx->pipeline.transport;
