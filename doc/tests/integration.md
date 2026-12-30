@@ -317,7 +317,7 @@ report shows each result.
 ## NoCtx design
 
 Library background: [RL pacing](../performance/rl_pacing.md) (the epochs, the RL warm-up and the
-pads), and the iavf RX timestamp workaround of [RX Timing Parser](../design.md#616-rx-timing-parser).
+pads), and the iavf RX timestamp workaround of [RX Timing Parser](../old_api/options.md#rx-timing-parser).
 
 ### Requirements and SKIP/FAIL policy
 
