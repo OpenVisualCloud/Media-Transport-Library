@@ -286,6 +286,7 @@ unit_sources = [
   'pipeline/rx_video_callback_test.cpp',
   'pipeline/rx_free_with_plugin_test.cpp',
   'pipeline/st22p_rx_refuse_test.cpp',
+  'pipeline/st22p_frame_order_test.cpp',
   'pipeline/st_plugin_harness.c',
   'pipeline/st_plugin_session_test.cpp',
   'pipeline/st_plugin_unregister_test.cpp',

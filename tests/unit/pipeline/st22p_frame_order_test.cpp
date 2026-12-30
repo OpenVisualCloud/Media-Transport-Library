@@ -1,0 +1,57 @@
+/* SPDX-License-Identifier: BSD-3-Clause
+ * Copyright(c) 2026 Intel Corporation
+ *
+ * The st22p pipelines keep the order of the frames when the codec is slower than the
+ * stream.
+ *
+ * Run: ./build_unit/tests/unit/UnitTest --gtest_filter='St22pFrameOrder*'
+ */
+
+#include <gtest/gtest.h>
+
+#include <vector>
+
+#include "pipeline/st22p_tx_harness.h"
+
+namespace {
+
+constexpr int kFrames = 3;
+
+/* Frame 0 is sent and its buffer, the first one, takes frame 3. Frames 1 and 2 still
+ * wait for the encoder. */
+TEST(St22pFrameOrderTest, TxEncodesAndSendsInOrder) {
+  ASSERT_EQ(0, ut22p_tx_init());
+  ut22p_tx_ctx* ctx = ut22p_tx_ctx_create(kFrames);
+  ASSERT_NE(nullptr, ctx);
+  ut22p_tx_ctx_set_encoder(ctx);
+
+  uint64_t next = 0;
+  auto put = [&] {
+    struct st_frame* frame = ut22p_tx_get_frame(ctx);
+    ASSERT_NE(nullptr, frame);
+    frame->timestamp = next++;
+    ASSERT_EQ(0, ut22p_tx_put_frame(ctx, frame));
+  };
+  std::vector<uint64_t> encoded;
+  std::vector<uint16_t> sent;
+  auto encode_and_send = [&] {
+    struct st22_encode_frame_meta* meta = ut22p_tx_encode_get_meta(ctx);
+    ASSERT_NE(nullptr, meta);
+    encoded.push_back(meta->src->timestamp);
+    ASSERT_EQ(0, ut22p_tx_encode_put_meta(ctx, meta));
+    uint16_t idx;
+    ASSERT_EQ(0, ut22p_tx_next_frame(ctx, &idx));
+    sent.push_back(idx);
+    ASSERT_EQ(0, ut22p_tx_frame_done(ctx, idx));
+  };
+
+  for (int i = 0; i < kFrames; i++) put();
+  encode_and_send();
+  put();
+  for (int i = 0; i < kFrames; i++) encode_and_send();
+  EXPECT_EQ((std::vector<uint64_t>{0, 1, 2, 3}), encoded);
+  EXPECT_EQ((std::vector<uint16_t>{0, 1, 2, 0}), sent);
+  ut22p_tx_ctx_destroy(ctx);
+}
+
+}  // namespace

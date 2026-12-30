@@ -85,6 +85,9 @@ void ut22p_tx_begin_destroy(ut22p_tx_ctx* ctx);
 /* encoder-plugin side: claim READY->IN_ENCODING. Returns 0 when a frame was
  * handed back, -EBUSY when none was. */
 int ut22p_tx_encode_get_frame(ut22p_tx_ctx* ctx);
+/* the same with the frame, and what the encoder does when it is done with it */
+struct st22_encode_frame_meta* ut22p_tx_encode_get_meta(ut22p_tx_ctx* ctx);
+int ut22p_tx_encode_put_meta(ut22p_tx_ctx* ctx, struct st22_encode_frame_meta* frame);
 
 /** Set the mock PTP wall-clock time returned by mt_get_ptp_time(). */
 void ut22p_tx_set_ptp_ns(ut22p_tx_ctx* ctx, uint64_t ns);

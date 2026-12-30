@@ -114,13 +114,16 @@ static struct st22p_tx_frame* tx_st22p_newest_available(
  * transitioning it to `claimed`. A concurrent thread can win the race on the
  * scanned candidate between the scan and the claim; on a lost race this keeps
  * scanning instead of giving up, so the caller only sees NULL once every slot
- * has genuinely been checked and found unavailable. */
+ * has genuinely been checked and found unavailable. The encoder gets the oldest
+ * READY frame, so that a slow one keeps the order; any FREE frame will do. */
 static struct st22p_tx_frame* tx_st22p_claim_available(
     struct st22p_tx_ctx* ctx, enum st22p_tx_frame_status desired,
     enum st22p_tx_frame_status claimed) {
   struct st22p_tx_frame* framebuff;
 
-  while ((framebuff = tx_st22p_next_available(ctx, desired))) {
+  while ((framebuff = desired == ST22P_TX_FRAME_READY
+                          ? tx_st22p_newest_available(ctx, desired)
+                          : tx_st22p_next_available(ctx, desired))) {
     uint32_t expected = desired;
     if (atomic_compare_exchange_strong_explicit(&framebuff->stat, &expected, claimed,
                                                 memory_order_acq_rel,
