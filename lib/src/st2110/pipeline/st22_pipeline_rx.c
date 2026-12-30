@@ -104,21 +104,6 @@ static struct st22p_rx_frame* rx_st22p_next_available(
   return NULL;
 }
 
-/* The slots do not keep the order: the app may give them back in another one. */
-static struct st22p_rx_frame* rx_st22p_oldest_available(
-    struct st22p_rx_ctx* ctx, enum st22p_rx_frame_status desired) {
-  struct st22p_rx_frame* oldest = NULL;
-
-  for (uint16_t idx = 0; idx < ctx->framebuff_cnt; idx++) {
-    struct st22p_rx_frame* framebuff = &ctx->framebuffs[idx];
-    if (desired == framebuff->stat &&
-        (!oldest || mt_seq32_greater(oldest->seq_number, framebuff->seq_number)))
-      oldest = framebuff;
-  }
-
-  return oldest;
-}
-
 /* Scan for the oldest framebuff in state `desired` and atomically claim it by
  * transitioning it to `claimed`. A concurrent thread can win the race on
  * the scanned candidate between the scan and the claim; on a lost race this
@@ -129,7 +114,7 @@ static struct st22p_rx_frame* rx_st22p_claim_oldest(struct st22p_rx_ctx* ctx,
                                                     enum st22p_rx_frame_status claimed) {
   struct st22p_rx_frame* framebuff;
 
-  while ((framebuff = rx_st22p_oldest_available(ctx, desired))) {
+  while ((framebuff = ST_OLDEST_FRAMEBUFF(ctx, desired))) {
     uint32_t expected = desired;
     if (atomic_compare_exchange_strong_explicit(&framebuff->stat, &expected, claimed,
                                                 memory_order_acq_rel,
@@ -356,7 +341,7 @@ static struct st22_decode_frame_meta* rx_st22p_decode_get_frame(void* priv) {
     dbg("%s(%d), no ready frame\n", __func__, idx);
     goto out;
   }
-  /* point to next */
+  /* only for the dump */
   ctx->framebuff_decode_idx = rx_st22p_next_idx(ctx, framebuff->idx);
 
   ctx->stat_decode_get_frame_succ++;
@@ -713,7 +698,7 @@ struct st_frame* st22p_rx_get_frame(st22p_rx_handle handle) {
   if (!framebuff) {
     goto out;
   }
-  /* point to next (best-effort hint; the CAS above is the real guard) */
+  /* only for the dump */
   ctx->framebuff_consumer_idx = rx_st22p_next_idx(ctx, framebuff->idx);
 
   dbg("%s(%d), frame %u succ\n", __func__, idx, framebuff->idx);

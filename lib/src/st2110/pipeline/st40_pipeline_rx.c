@@ -70,17 +70,17 @@ static struct st40p_rx_frame* rx_st40p_next_available(
   return NULL;
 }
 
-/* Scan from idx_start for a framebuff in state `desired` and atomically claim
- * it by transitioning it to `claimed`. A concurrent thread can win the race on
+/* Scan for the oldest framebuff in state `desired` and atomically claim it by
+ * transitioning it to `claimed`. A concurrent thread can win the race on
  * the scanned candidate between the scan and the claim; on a lost race this
  * keeps scanning instead of giving up, so the caller only sees NULL once every
  * slot has genuinely been checked and found unavailable. */
-static struct st40p_rx_frame* rx_st40p_claim_available(
-    struct st40p_rx_ctx* ctx, uint16_t idx_start, enum st40p_rx_frame_status desired,
-    enum st40p_rx_frame_status claimed) {
+static struct st40p_rx_frame* rx_st40p_claim_oldest(struct st40p_rx_ctx* ctx,
+                                                    enum st40p_rx_frame_status desired,
+                                                    enum st40p_rx_frame_status claimed) {
   struct st40p_rx_frame* framebuff;
 
-  while ((framebuff = rx_st40p_next_available(ctx, idx_start, desired))) {
+  while ((framebuff = ST_OLDEST_FRAMEBUFF(ctx, desired))) {
     uint32_t expected = desired;
     if (atomic_compare_exchange_strong_explicit(&framebuff->stat, &expected, claimed,
                                                 memory_order_acq_rel,
@@ -112,6 +112,7 @@ static int rx_st40p_frame_ready(void* priv, void* addr, struct st40_rx_frame_met
   }
 
   frame_info = &framebuff->frame_info;
+  framebuff->seq_number = ctx->framebuff_sequence_number++;
   frame_info->udw_buff_addr = (uint8_t*)addr;
   frame_info->udw_buffer_fill = meta->udw_buffer_fill;
   frame_info->meta_num = meta->meta_num;
@@ -339,12 +340,11 @@ struct st40_frame_info* st40p_rx_get_frame(st40p_rx_handle handle) {
 
   ctx->stat_get_frame_try++;
 
-  /* Claim READY->IN_USER. rx_st40p_claim_available() retries across the ring
+  /* Claim READY->IN_USER. rx_st40p_claim_oldest() retries across the ring
    * on a lost CAS race, so it only returns NULL once every slot has actually
    * been checked -- unlike a scan-then-single-CAS-attempt, which could give up
    * even while other READY frames remain (spurious failure under contention). */
-  framebuff = rx_st40p_claim_available(ctx, ctx->framebuff_consumer_idx,
-                                       ST40P_RX_FRAME_READY, ST40P_RX_FRAME_IN_USER);
+  framebuff = rx_st40p_claim_oldest(ctx, ST40P_RX_FRAME_READY, ST40P_RX_FRAME_IN_USER);
   if (!framebuff && ctx->block_get) { /* wait here */
     struct timespec deadline;
     clock_gettime(MT_THREAD_TIMEDWAIT_CLOCK_ID, &deadline);
@@ -352,8 +352,8 @@ struct st40_frame_info* st40p_rx_get_frame(st40p_rx_handle handle) {
     mt_pthread_mutex_lock(&ctx->block_wake_mutex);
     while (!ctx->block_wake_pending &&
            !atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) {
-      framebuff = rx_st40p_claim_available(ctx, ctx->framebuff_consumer_idx,
-                                           ST40P_RX_FRAME_READY, ST40P_RX_FRAME_IN_USER);
+      framebuff =
+          rx_st40p_claim_oldest(ctx, ST40P_RX_FRAME_READY, ST40P_RX_FRAME_IN_USER);
       if (framebuff) break;
       int _ret = mt_pthread_cond_timedwait(&ctx->block_wake_cond, &ctx->block_wake_mutex,
                                            &deadline);
@@ -364,8 +364,8 @@ struct st40_frame_info* st40p_rx_get_frame(st40p_rx_handle handle) {
     if (!framebuff) {
       if (atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) goto out;
       /* get again */
-      framebuff = rx_st40p_claim_available(ctx, ctx->framebuff_consumer_idx,
-                                           ST40P_RX_FRAME_READY, ST40P_RX_FRAME_IN_USER);
+      framebuff =
+          rx_st40p_claim_oldest(ctx, ST40P_RX_FRAME_READY, ST40P_RX_FRAME_IN_USER);
     }
   }
 
@@ -373,7 +373,7 @@ struct st40_frame_info* st40p_rx_get_frame(st40p_rx_handle handle) {
   if (!framebuff) {
     goto out;
   }
-  /* point to next (best-effort hint; the CAS above is the real guard) */
+  /* only for the dump */
   ctx->framebuff_consumer_idx = rx_st40p_next_idx(ctx, framebuff->idx);
 
   frame_info = &framebuff->frame_info;

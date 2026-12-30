@@ -56,18 +56,7 @@ static struct st30p_tx_frame* tx_st30p_next_available(
 
 static struct st30p_tx_frame* tx_st30p_newest_available(
     struct st30p_tx_ctx* ctx, enum st30p_tx_frame_status desired) {
-  struct st30p_tx_frame* framebuff_newest = NULL;
-
-  for (uint16_t idx = 0; idx < ctx->framebuff_cnt; idx++) {
-    struct st30p_tx_frame* framebuff = &ctx->framebuffs[idx];
-    if ((desired == framebuff->stat) &&
-        (!framebuff_newest ||
-         !mt_seq32_greater(framebuff->seq_number, framebuff_newest->seq_number))) {
-      framebuff_newest = framebuff;
-    }
-  }
-
-  return framebuff_newest;
+  return ST_OLDEST_FRAMEBUFF(ctx, desired);
 }
 
 /* Scan for a framebuff in state `desired` and atomically claim it by

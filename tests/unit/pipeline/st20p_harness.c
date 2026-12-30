@@ -322,6 +322,10 @@ void ut20p_ctx_set_internal_converter(ut20p_ctx* ctx) {
   ctx->pipeline.internal_converter = &ut20p_stub_converter;
 }
 
+void ut20p_ctx_set_plugin_converter(ut20p_ctx* ctx) {
+  ctx->pipeline.derive = false;
+}
+
 int ut20p_ctx_set_converting_frames(ut20p_ctx* ctx, enum st_frame_fmt output_fmt,
                                     uint32_t width, uint32_t height, uint32_t flags) {
   struct st20p_rx_ctx* p = &ctx->pipeline;

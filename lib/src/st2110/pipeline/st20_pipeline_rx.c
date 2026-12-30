@@ -86,17 +86,17 @@ static struct st20p_rx_frame* rx_st20p_next_available(
   return NULL;
 }
 
-/* Scan from idx_start for a framebuff in state `desired` and atomically claim
- * it by transitioning it to `claimed`. A concurrent thread can win the race on
+/* Scan for the oldest framebuff in state `desired` and atomically claim it by
+ * transitioning it to `claimed`. A concurrent thread can win the race on
  * the scanned candidate between the scan and the claim; on a lost race this
  * keeps scanning instead of giving up, so the caller only sees NULL once every
  * slot has genuinely been checked and found unavailable. */
-static struct st20p_rx_frame* rx_st20p_claim_available(
-    struct st20p_rx_ctx* ctx, uint16_t idx_start, enum st20p_rx_frame_status desired,
-    enum st20p_rx_frame_status claimed) {
+static struct st20p_rx_frame* rx_st20p_claim_oldest(struct st20p_rx_ctx* ctx,
+                                                    enum st20p_rx_frame_status desired,
+                                                    enum st20p_rx_frame_status claimed) {
   struct st20p_rx_frame* framebuff;
 
-  while ((framebuff = rx_st20p_next_available(ctx, idx_start, desired))) {
+  while ((framebuff = ST_OLDEST_FRAMEBUFF(ctx, desired))) {
     uint32_t expected = desired;
     if (atomic_compare_exchange_strong_explicit(&framebuff->stat, &expected, claimed,
                                                 memory_order_acq_rel,
@@ -373,6 +373,7 @@ static int rx_st20p_frame_ready(void* priv, void* frame,
     }
   }
 
+  framebuff->seq_number = ctx->framebuff_sequence_number++;
   framebuff->src.addr[0] = frame;
   framebuff->src.data_size = meta->frame_total_size;
   framebuff->src.second_field = framebuff->dst.second_field = meta->second_field;
@@ -554,18 +555,17 @@ static struct st20_convert_frame_meta* rx_st20p_convert_get_frame(void* priv) {
 
   if (!ctx->ready) goto out; /* not ready */
 
-  /* Claim READY -> IN_CONVERTING. rx_st20p_claim_available() retries across the
+  /* Claim READY -> IN_CONVERTING. rx_st20p_claim_oldest() retries across the
    * ring on a lost CAS race, so it only returns NULL once every slot has
    * actually been checked -- unlike a scan-then-single-CAS-attempt, which could
    * give up even while other READY frames remain. */
   framebuff =
-      rx_st20p_claim_available(ctx, ctx->framebuff_convert_idx, ST20P_RX_FRAME_READY,
-                               ST20P_RX_FRAME_IN_CONVERTING);
+      rx_st20p_claim_oldest(ctx, ST20P_RX_FRAME_READY, ST20P_RX_FRAME_IN_CONVERTING);
   /* not any ready frame */
   if (!framebuff) {
     goto out;
   }
-  /* point to next */
+  /* only for the dump */
   ctx->framebuff_convert_idx = rx_st20p_next_idx(ctx, framebuff->idx);
 
   dbg("%s(%d), frame %u succ\n", __func__, idx, framebuff->idx);
@@ -1048,10 +1048,9 @@ struct st_frame* st20p_rx_get_frame(st20p_rx_handle handle) {
 
   if (ctx->internal_converter) { /* convert internal */
     /* Claim READY->IN_USER before converting so no other consumer can take this
-     * slot. rx_st20p_claim_available() retries across the ring on a lost CAS
+     * slot. rx_st20p_claim_oldest() retries across the ring on a lost CAS
      * race, so it only returns NULL once every slot has actually been checked. */
-    framebuff = rx_st20p_claim_available(ctx, ctx->framebuff_consumer_idx,
-                                         ST20P_RX_FRAME_READY, ST20P_RX_FRAME_IN_USER);
+    framebuff = rx_st20p_claim_oldest(ctx, ST20P_RX_FRAME_READY, ST20P_RX_FRAME_IN_USER);
     if (!framebuff && ctx->block_get) { /* wait here */
       struct timespec deadline;
       clock_gettime(MT_THREAD_TIMEDWAIT_CLOCK_ID, &deadline);
@@ -1060,8 +1059,7 @@ struct st_frame* st20p_rx_get_frame(st20p_rx_handle handle) {
       while (!ctx->block_wake_pending &&
              !atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) {
         framebuff =
-            rx_st20p_claim_available(ctx, ctx->framebuff_consumer_idx,
-                                     ST20P_RX_FRAME_READY, ST20P_RX_FRAME_IN_USER);
+            rx_st20p_claim_oldest(ctx, ST20P_RX_FRAME_READY, ST20P_RX_FRAME_IN_USER);
         if (framebuff) break;
         int _ret = mt_pthread_cond_timedwait(&ctx->block_wake_cond,
                                              &ctx->block_wake_mutex, &deadline);
@@ -1073,8 +1071,7 @@ struct st_frame* st20p_rx_get_frame(st20p_rx_handle handle) {
         if (atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) goto out;
         /* get again */
         framebuff =
-            rx_st20p_claim_available(ctx, ctx->framebuff_consumer_idx,
-                                     ST20P_RX_FRAME_READY, ST20P_RX_FRAME_IN_USER);
+            rx_st20p_claim_oldest(ctx, ST20P_RX_FRAME_READY, ST20P_RX_FRAME_IN_USER);
       }
     }
     /* not any ready frame */
@@ -1085,8 +1082,7 @@ struct st_frame* st20p_rx_get_frame(st20p_rx_handle handle) {
                         &framebuff->dst);
   } else {
     framebuff =
-        rx_st20p_claim_available(ctx, ctx->framebuff_consumer_idx,
-                                 ST20P_RX_FRAME_CONVERTED, ST20P_RX_FRAME_IN_USER);
+        rx_st20p_claim_oldest(ctx, ST20P_RX_FRAME_CONVERTED, ST20P_RX_FRAME_IN_USER);
     if (!framebuff && ctx->block_get) { /* wait here */
       struct timespec deadline;
       clock_gettime(MT_THREAD_TIMEDWAIT_CLOCK_ID, &deadline);
@@ -1095,8 +1091,7 @@ struct st_frame* st20p_rx_get_frame(st20p_rx_handle handle) {
       while (!ctx->block_wake_pending &&
              !atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) {
         framebuff =
-            rx_st20p_claim_available(ctx, ctx->framebuff_consumer_idx,
-                                     ST20P_RX_FRAME_CONVERTED, ST20P_RX_FRAME_IN_USER);
+            rx_st20p_claim_oldest(ctx, ST20P_RX_FRAME_CONVERTED, ST20P_RX_FRAME_IN_USER);
         if (framebuff) break;
         int _ret = mt_pthread_cond_timedwait(&ctx->block_wake_cond,
                                              &ctx->block_wake_mutex, &deadline);
@@ -1108,8 +1103,7 @@ struct st_frame* st20p_rx_get_frame(st20p_rx_handle handle) {
         if (atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) goto out;
         /* get again */
         framebuff =
-            rx_st20p_claim_available(ctx, ctx->framebuff_consumer_idx,
-                                     ST20P_RX_FRAME_CONVERTED, ST20P_RX_FRAME_IN_USER);
+            rx_st20p_claim_oldest(ctx, ST20P_RX_FRAME_CONVERTED, ST20P_RX_FRAME_IN_USER);
       }
     }
     /* not any converted frame */
@@ -1118,7 +1112,7 @@ struct st_frame* st20p_rx_get_frame(st20p_rx_handle handle) {
     }
   }
 
-  /* point to next (best-effort hint; the CAS above is the real guard) */
+  /* only for the dump */
   ctx->framebuff_consumer_idx = rx_st20p_next_idx(ctx, framebuff->idx);
 
   dbg("%s(%d), frame %u succ\n", __func__, idx, framebuff->idx);

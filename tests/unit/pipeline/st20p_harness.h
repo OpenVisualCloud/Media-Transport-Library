@@ -61,6 +61,9 @@ void ut20p_begin_destroy(ut20p_ctx* ctx);
  */
 void ut20p_ctx_set_internal_converter(ut20p_ctx* ctx);
 
+/** Leave the conversion to ut20p_convert_get_frame() and ut20p_convert_put_frame(). */
+void ut20p_ctx_set_plugin_converter(ut20p_ctx* ctx);
+
 /**
  * Make the ctx a converting session as st20p_rx_create() does: the internal converter
  * from the 4:2:2 10-bit transport to output_fmt, zeroed width x height frames on both
