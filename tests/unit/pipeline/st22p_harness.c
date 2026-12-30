@@ -153,6 +153,12 @@ void ut22p_ctx_set_decoder(ut22p_ctx* ctx) {
   session->parent = &ctx->decode_dev;
   ctx->pipeline.decode_impl = session;
   ctx->pipeline.derive = false;
+  for (int i = 0; i < ctx->framebuff_cnt; i++) {
+    struct st22p_rx_frame* framebuff = &ctx->framebuffs[i];
+    framebuff->decode_frame.src = &framebuff->src;
+    framebuff->decode_frame.dst = &framebuff->dst;
+    framebuff->decode_frame.priv = framebuff;
+  }
 }
 
 void ut22p_set_ready(ut22p_ctx* ctx, bool ready) {
@@ -174,6 +180,14 @@ void ut22p_begin_destroy(ut22p_ctx* ctx) {
 
 int ut22p_decode_get_frame(ut22p_ctx* ctx) {
   return rx_st22p_decode_get_frame(&ctx->pipeline) ? 0 : -EBUSY;
+}
+
+struct st22_decode_frame_meta* ut22p_decode_get_meta(ut22p_ctx* ctx) {
+  return rx_st22p_decode_get_frame(&ctx->pipeline);
+}
+
+int ut22p_decode_put_meta(ut22p_ctx* ctx, struct st22_decode_frame_meta* frame) {
+  return rx_st22p_decode_put_frame(&ctx->pipeline, frame, 0);
 }
 
 int ut22p_framebuff_cnt(const ut22p_ctx* ctx) {

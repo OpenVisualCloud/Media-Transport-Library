@@ -23,6 +23,7 @@ struct st22p_rx_frame {
   struct st_frame dst; /* decoded */
   struct st22_decode_frame_meta decode_frame;
   uint16_t idx;
+  uint32_t seq_number; /* order in which the transport gave it */
   /* a transport frame refused before ctx->transport was set, any one of them */
   void* _Atomic parked;
 };
@@ -46,6 +47,7 @@ struct st22p_rx_ctx {
   uint16_t framebuff_producer_idx;
   uint16_t framebuff_decode_idx;
   uint16_t framebuff_consumer_idx;
+  uint32_t framebuff_sequence_number;
   struct st22p_rx_frame* framebuffs;
 
   /* for ST22P_RX_FLAG_BLOCK_GET */

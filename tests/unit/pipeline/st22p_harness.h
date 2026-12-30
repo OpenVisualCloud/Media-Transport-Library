@@ -83,6 +83,9 @@ void ut22p_begin_destroy(ut22p_ctx* ctx);
 /* decoder-plugin side: claim READY->IN_DECODING. Returns 0 when a frame was
  * handed back, -EBUSY when none was. */
 int ut22p_decode_get_frame(ut22p_ctx* ctx);
+/* the same with the frame, and what the decoder does when it is done with it */
+struct st22_decode_frame_meta* ut22p_decode_get_meta(ut22p_ctx* ctx);
+int ut22p_decode_put_meta(ut22p_ctx* ctx, struct st22_decode_frame_meta* frame);
 
 int ut22p_framebuff_cnt(const ut22p_ctx* ctx);
 
