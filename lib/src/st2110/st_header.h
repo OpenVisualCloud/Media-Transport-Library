@@ -210,6 +210,8 @@ struct st_tx_video_pacing {
   bool epoch_resync;   /* cur_epochs is stale, see tv_prev_epoch() */
   /* timestamp for rtp header */
   uint32_t rtp_time_stamp;
+  /* from the time of the frame to that of its rtp_time_stamp, may wrap */
+  uint64_t rtp_delta_ns;
   long double tsc_time_cursor; /* in ns, tsc time cursor for packet pacing */
   long double ptp_time_cursor; /* in ns, ptp time cursor for packet pacing */
   /* ptp time may onward */
@@ -923,6 +925,8 @@ struct st_tx_audio_session_pacing {
   uint64_t cur_epochs;           /* epoch of current pkt */
   /* timestamp for rtp header */
   uint32_t rtp_time_stamp;
+  /* from the time of the frame to that of its rtp_time_stamp, may wrap */
+  uint64_t rtp_delta_ns;
   long double ptp_time_cursor;
   /* in ns, tsc time cursor for packet pacing */
   long double tsc_time_cursor;
@@ -1237,6 +1241,8 @@ struct st_tx_ancillary_session_pacing {
   uint64_t cur_epochs;             /* epoch of current frame */
   /* timestamp for rtp header */
   uint32_t rtp_time_stamp;
+  /* from the time of the frame to that of its rtp_time_stamp, may wrap */
+  uint64_t rtp_delta_ns;
   long double ptp_time_cursor;
   long double tsc_time_cursor; /* in ns, tsc time cursor for packet pacing */
   /* ptp time may onward */
@@ -1418,6 +1424,7 @@ struct st_rx_ancillary_session_impl {
   uint64_t stat_assemble_dispatched; /* count of pkts routed to FRAME_LEVEL */
   uint64_t stat_anc_frames_ready;    /* frames handed to notify_frame_ready */
   uint64_t stat_anc_frames_dropped;  /* frame slot pool exhausted */
+  uint64_t stat_pkts_no_slot;        /* the same, since the attach */
   uint64_t stat_anc_pkt_parse_err;   /* malformed UDW / parity / checksum */
 
   uint16_t st40_dst_port[MTL_SESSION_PORT_MAX]; /* udp port */

@@ -1043,6 +1043,8 @@ int ut_txv_attach_direct_chain(ut_txv_ctx* ctx, bool mono_pool, bool* direct);
 /* tv_attach() of the same session with ops->tx_hang_detect_ms, up to its TX queue
  * request, which fails. Returns the s->tx_hang_detect_time_thresh it set */
 uint64_t ut_txv_attach_hang_thresh(ut_txv_ctx* ctx, uint32_t tx_hang_detect_ms);
+/* the same with ops->rtp_timestamp_delta_us. Returns the ns that it adds */
+int64_t ut_txv_attach_rtp_delta(ut_txv_ctx* ctx, int32_t delta_us);
 /* The sessions st20_tx_create() and st22_tx_create() attach, by format and level. */
 enum ut_txv_attach_kind {
   UT_TXV_ATTACH_ST20_FRAME,

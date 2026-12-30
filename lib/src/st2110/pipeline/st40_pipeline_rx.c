@@ -107,6 +107,7 @@ static int rx_st40p_frame_ready(void* priv, void* addr, struct st40_rx_frame_met
   if (!framebuff) {
     ctx->stat_busy++;
     atomic_fetch_add_explicit(&ctx->stat_frames_dropped, 1, memory_order_relaxed);
+    st_rx_media_count(&ctx->media.no_buffer);
     /* returning <0 makes the transport reclaim the slot to FREE */
     return -EBUSY;
   }
@@ -137,6 +138,7 @@ static int rx_st40p_frame_ready(void* priv, void* addr, struct st40_rx_frame_met
   frame_info->epoch = 0;
   frame_info->status = meta->status;
 
+  st_rx_media_count(&ctx->media.ready);
   atomic_store_explicit(&framebuff->stat, ST40P_RX_FRAME_READY, memory_order_release);
   ctx->framebuff_producer_idx = rx_st40p_next_idx(ctx, framebuff->idx);
   atomic_fetch_add_explicit(&ctx->stat_frames_received, 1, memory_order_relaxed);
@@ -348,7 +350,8 @@ struct st40_frame_info* st40p_rx_get_frame(st40p_rx_handle handle) {
   if (!framebuff && ctx->block_get) { /* wait here */
     struct timespec deadline;
     clock_gettime(MT_THREAD_TIMEDWAIT_CLOCK_ID, &deadline);
-    timespec_add_ns(&deadline, ctx->block_timeout_ns);
+    timespec_add_ns(&deadline,
+                    atomic_load_explicit(&ctx->block_timeout_ns, memory_order_relaxed));
     mt_pthread_mutex_lock(&ctx->block_wake_mutex);
     while (!ctx->block_wake_pending &&
            !atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) {
@@ -475,6 +478,16 @@ int st40p_rx_put_frame_abort(st40p_rx_handle handle, struct st40_frame_info* fra
 out:
   MT_HANDLE_RELEASE(ctx);
   return ret;
+}
+
+void st40p_rx_media_status(st40p_rx_handle pipe, struct st_media_status* m) {
+  struct st40p_rx_ctx* ctx = pipe;
+  const struct st_rx_ancillary_session_impl* s = ctx->transport->impl;
+
+  st_rx_media_ports(&s->port_user_stats.common, m);
+  st_rx_media_frames(&ctx->media, m);
+  m->frames_incomplete = 0; /* the session gives them all to the pipeline */
+  m->pkts_no_buffer = ST_MEDIA_READ(s->stat_pkts_no_slot);
 }
 
 int st40p_rx_free(st40p_rx_handle handle) {
@@ -701,7 +714,7 @@ int st40p_rx_set_block_timeout(st40p_rx_handle handle, uint64_t timedwait_ns) {
 
   MT_HANDLE_GUARD(ctx, MT_ST40_HANDLE_PIPELINE_RX, -EIO);
 
-  ctx->block_timeout_ns = timedwait_ns;
+  atomic_store_explicit(&ctx->block_timeout_ns, timedwait_ns, memory_order_relaxed);
   MT_HANDLE_RELEASE(ctx);
   return 0;
 }

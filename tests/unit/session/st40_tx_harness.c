@@ -917,3 +917,58 @@ unsigned int ut_txa_pipe_mempool_n(ut_txa_ctx* ctx, int leg) {
   return tx_ancillary_session_mempool_n(&ctx->impl, s,
                                         mt_port_logic2phy(s->port_maps, leg));
 }
+
+#include "experimental/media_time_harness.h"
+
+st40_tx_handle ut_txa_app_create(void* session, struct st40_tx_ops* ops, int pkts) {
+  ut_txa_ctx* ctx = session;
+  (void)pkts;
+  struct st_tx_ancillary_session_impl* s = &ctx->session;
+  int ret = ut_txa_prepare_frame_tasklet(ctx, ST10_TIMESTAMP_FMT_TAI, 0, 1);
+
+  if (ret < 0) return NULL;
+  struct {
+    struct st_frame_trans frames[UT_APP_FRAMES];
+    struct st_tx_ancillary_session_handle_impl handle;
+  }* app = calloc(1, sizeof(*app));
+  struct st_frame_trans* frames = (void*)app;
+  if (!frames) return NULL;
+  for (int i = 0; i < UT_APP_FRAMES; i++) frames[i].addr = &ctx->frame_data;
+  s->st40_frames = frames;
+  s->st40_frames_cnt = UT_APP_FRAMES;
+  s->ops.flags = ops->flags;
+  s->ops.fps = ops->fps;
+  s->ops.interlaced = ops->interlaced;
+  s->ops.priv = ops->priv;
+  s->ops.get_next_frame = ops->get_next_frame;
+  s->ops.notify_frame_done = ops->notify_frame_done;
+  s->ops.notify_frame_late = ops->notify_frame_late;
+  if (ut_txa_set_fps(ctx, ops->fps) < 0) return NULL;
+  app->handle.type = MT_HANDLE_TX_ANC;
+  app->handle.impl = s;
+  return &app->handle;
+}
+
+void ut_txa_app_teardown(ut_txa_ctx* ctx) {
+  free(ctx->session.st40_frames);
+  ut_txa_cleanup_frame_tasklet(ctx);
+}
+
+int ut_txa_app_run(ut_txa_ctx* ctx, uint64_t now, int visits, struct ut_app_pkt* pkts,
+                   int max) {
+  uint8_t data[256];
+  int n = 0;
+
+  ctx->mock_ptp_ns = now;
+  ctx->mock_tsc_ns = now;
+  for (int i = 0; i < visits; i++) ut_txa_step_frame_tasklet(ctx);
+  while (n < max && ut_txa_pop_packet(ctx, &pkts[n].tsc, data, sizeof(data)) > 0) {
+    struct st_rfc3550_rtp_hdr* rtp =
+        (struct st_rfc3550_rtp_hdr*)&data[sizeof(struct mt_udp_hdr)];
+    struct st40_rfc8331_rtp_hdr anc = *(struct st40_rfc8331_rtp_hdr*)rtp;
+    anc.swapped_first_hdr_chunk = ntohl(anc.swapped_first_hdr_chunk);
+    pkts[n].field = anc.first_hdr_chunk.f;
+    pkts[n++].rtp = ntohl(rtp->tmstamp);
+  }
+  return n;
+}

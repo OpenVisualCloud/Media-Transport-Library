@@ -21,6 +21,16 @@ mtl_log_printer_t mt_get_log_printer(void);
 
 mtl_log_printer_t mt_get_usdt_log_printer(void);
 
+/* The text of mtl_last_error() for this thread. Returns code. */
+int mt_set_last_error(int code, const char* format, ...)
+    __attribute__((format(printf, 2, 3)));
+
+/* From here on this thread keeps its err() lines, until mt_kept_errors(). All of them:
+ * the last ones only say which call failed. The printer of the thread does it. */
+void mt_keep_errors(void);
+/* The lines in one, "" if there was none. */
+const char* mt_kept_errors(void);
+
 #define MT_LOG(l, t, format, ...)                                              \
   do {                                                                         \
     if (MTL_LOG_LEVEL_##l >= mt_get_log_global_level()) {                      \

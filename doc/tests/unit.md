@@ -35,25 +35,30 @@ Each directory holds the harnesses and the cases of one part of `lib/src/`. The 
 
 | Directory | What it tests | Suites | Cases |
 | --- | --- | --- | --- |
-| `common/` | The [shared helpers](#shared-helpers), `mt_bitmap`, the mempool helpers of `mt_util.c`, and the TX ring model of `ut_tx_ring.c` against the DPDK iavf code that it ports | 3 | 19 |
-| `dev/` | `mt_dev.c`: RX and TX descriptors, TX pools, reclaim, flush, done cleanup, RSS RETA, devargs, the EAL arguments and driver directory, link poll, port stats and their lock, the rate limit (`mt_dev_pacing_test.cpp`, `mt_dev_set_tx_bps_test.cpp`), igc and ixgbe timesync. `mt_flow.c`: retry and the iavf VF reset. The MTL patches of the DPDK iavf driver | 35 | 247 |
-| `datapath/` | `mt_dp_socket.c`: the kernel socket TX and RX paths over loopback. `mt_queue.c`: RX queue selection without a flow | 3 | 4 |
+| `common/` | The [shared helpers](#shared-helpers), `mt_bitmap`, the mempool helpers of `mt_util.c`, and the TX ring model of `ut_tx_ring.c` against the DPDK iavf code that it ports | 4 | 22 |
+| `dev/` | `mt_dev.c`: RX and TX descriptors, TX pools, reclaim, flush, done cleanup, RSS RETA, devargs, the EAL arguments and driver directory, link poll, port stats and their lock, the rate limit (`mt_dev_pacing_test.cpp`, `mt_dev_set_tx_bps_test.cpp`), igc and ixgbe timesync. `mt_flow.c`: retry and the iavf VF reset. The MTL patches of the DPDK iavf driver | 35 | 254 |
+| `datapath/` | `mt_dp_socket.c`: the kernel socket TX and RX paths over loopback. `mt_queue.c`: RX queue selection without a flow | 3 | 6 |
 | `dma/` | The IOVA map table (`mt_map_add()`, `mt_map_remove()`). The `MTL_FLAG_DMA_AUTO` probe of `mt_dma.c` and `mt_dma_auto.c`, over a fake PCI device tree. The DMA converters, through the software `dma_skeleton` dmadev of DPDK: the CPU fallback of le10-to-be10 over a fake DMA device, and the be12-to-yuv422p12le VBMI converter | 5 | 40 |
-| `fmt/` | The color format conversions (`Cvt`: each SIMD level against the scalar code), the format, frame and frame rate API, `st_frame_period_ns()` | 13 | 55 |
-| `main/` | `mt_main.c`: TSC calibration, the `mtl_init()` parameter checks, the Sapphire Rapids tuning, the version, memcpy and media clock API, the IPC send to MtlManager, the admin thread (session migration, wake) | 12 | 64 |
+| `fmt/` | The color format conversions (`Cvt`: each SIMD level against the scalar code), the format, frame and frame rate API, `st_frame_period_ns()` | 13 | 56 |
+| `main/` | `mt_main.c`: TSC calibration, the `mtl_init()` parameter checks, the Sapphire Rapids tuning, the version, memcpy and media clock API, the IPC send to MtlManager, the admin thread (session migration, wake) | 15 | 77 |
 | `cni/` | `mt_cni.c`, `mt_dhcp.c`: the bounds of the CNI RX dispatch of control frames | 7 | 34 |
-| `ptp/` | `mt_ptp.c`: the servo, the delta adjustment, user sync, the delta calculation, T3, the parse bounds | 9 | 39 |
-| `sch/` | `mt_sch.c`: the scheduler API, the memory policy, the loop average, the file lock, the lcore allocation (also in shared memory), the quiescent state | 9 | 21 |
-| `session/` | The cases of more than one media type: the same `USER_TIMESTAMP` on ST 2110-20, -30 and -40 TX, the IP rules of a redundant RX session | 2 | 27 |
-| `session/st20/` | ST 2110-20 and ST 2110-22 RX: slots, redundancy, bitmap, header validation, reorder, stats, the timing parser (`tp_*`), pcap dump, DMA offload, the external frame API, the session lock, header split | 59 | 342 |
-| `session/st20_tx/` | ST 2110-20 TX and the video transmitter: epoch, pacing, RL pacing (`rl_*`), TSC and PTP pacing (`trs_*`), frame completion, the destination update, the rate limit lookup, zero copy, packet builders, link down, the RTP timestamp, stats | 123 | 1372 |
-| `session/st30/` | ST 2110-30 RX: redundancy, timestamps, header validation, stats, reorder, corruption, bitmap bounds | 10 | 78 |
-| `session/st30_tx/` | ST 2110-30 TX: pacing, the RL pads and profiling, link down, the redundant allocation | 10 | 83 |
-| `session/st40/` | ST 2110-40 RX: redundancy, timestamps, the F bits, the marker, frame assembly, the RFC 8331 codec, fast metadata. Also the TX parity check | 18 | 168 |
-| `session/st40_tx/` | ST 2110-40 TX: pacing, the packet builders (also in the fast metadata mode), the redundant allocation | 17 | 149 |
+| `ptp/` | `mt_ptp.c`: the servo, the delta adjustment, user sync, the delta calculation, T3, the parse bounds | 10 | 42 |
+| `sch/` | `mt_sch.c`: the scheduler API, the memory policy, the loop average, the file lock, the lcore allocation (also in shared memory), the quiescent state | 11 | 24 |
+| `session/` | The cases of more than one media type: the same `USER_TIMESTAMP` on ST 2110-20, -30 and -40 TX, the IP rules of a redundant RX session | 12 | 138 |
+| `session/st20/` | ST 2110-20 and ST 2110-22 RX: slots, redundancy, bitmap, header validation, reorder, stats, the timing parser (`tp_*`), pcap dump, DMA offload, the external frame API, the session lock, header split | 68 | 364 |
+| `session/st20_tx/` | ST 2110-20 TX and the video transmitter: epoch, pacing, RL pacing (`rl_*`), TSC and PTP pacing (`trs_*`), frame completion, the destination update, the rate limit lookup, zero copy, packet builders, link down, the RTP timestamp, stats | 139 | 1482 |
+| `session/st30/` | ST 2110-30 RX: redundancy, timestamps, header validation, stats, reorder, corruption, bitmap bounds | 11 | 80 |
+| `session/st30_tx/` | ST 2110-30 TX: pacing, the RL pads and profiling, link down, the redundant allocation | 13 | 96 |
+| `session/st40/` | ST 2110-40 RX: redundancy, timestamps, the F bits, the marker, frame assembly, the RFC 8331 codec, fast metadata. Also the TX parity check | 20 | 194 |
+| `session/st40_tx/` | ST 2110-40 TX: pacing, the packet builders (also in the fast metadata mode), the redundant allocation | 18 | 160 |
 | `session/rtcp/` | `mt_rtcp.c`: the NACK parse bounds, a NACK attack, the copy pool, the buffer reset | 5 | 41 |
-| `pipeline/` | `st20p`, `st22p`, `st30p` and `st40p`, RX and TX: blocking get, concurrency, packet convert, external frame release, callbacks, the plugin session of `st_plugin.c` | 58 | 295 |
-| Total | | 398 | 3078 |
+| `experimental/` | `mtl_session.h`: the text of `mtl_open()`, the error and the sentence for each wrong setting, the settings that reach each pipeline, frames and sessions used in a wrong order, `wake_fd`, the status, the media time of a frame for each frame rate. `mtl_time.h` | 15 | 518 |
+| `pipeline/` | `st20p`, `st22p`, `st30p` and `st40p`, RX and TX: blocking get, concurrency, packet convert, external frame release, callbacks, the plugin session of `st_plugin.c` | 71 | 354 |
+| Total | | 475 | 3982 |
+
+`SessionLoopbackTest` is a program of its own in the same build directory. It runs `mtl_session.h` with a real MTL on `kernel:lo`, also against the pipeline API in both directions. It needs free huge pages but no root, and `build.sh unit` builds it without running it.
+The nightly job `unit-tests-simd` runs it: it sends in real time, which a GitHub-hosted VM is too slow for. `--mtl_init` takes the handle from `mtl_init()`.
+`MTL_PORTS="kernel:lo,kernel:<other>"` also runs the case of two legs. The two cases of a codec plugin need `KAHAWAI_CFG_PATH` with a file that enables `st22_sample`.
 
 `FfmpegPluginUnitTest` has 54 cases in one suite, `FfmpegMtlCommonTest`, at the time of writing. They test the device and session options, the port and IP checks, the pacing and quality maps, the software clock, and the shared MTL handle of the devices.
 

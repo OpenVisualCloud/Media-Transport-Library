@@ -1123,6 +1123,7 @@ void ut_txv_set_rtp_timestamp_epoch(ut_txv_ctx* ctx, bool enable) {
 
 void ut_txv_set_rtp_timestamp_delta_us(ut_txv_ctx* ctx, int32_t delta_us) {
   ctx->session.ops.rtp_timestamp_delta_us = delta_us;
+  ctx->session.pacing.rtp_delta_ns = (uint64_t)delta_us * NS_PER_US;
 }
 
 void ut_txv_set_mock_ptp_time(ut_txv_ctx* ctx, uint64_t ptp_ns) {
@@ -5476,6 +5477,15 @@ uint64_t ut_txv_attach_hang_thresh(ut_txv_ctx* ctx, uint32_t tx_hang_detect_ms) 
   return ctx->session.tx_hang_detect_time_thresh;
 }
 
+int64_t ut_txv_attach_rtp_delta(ut_txv_ctx* ctx, int32_t delta_us) {
+  struct st20_tx_ops ops;
+
+  ut_txv_attach_ops(ctx, &ops);
+  ops.rtp_timestamp_delta_us = delta_us;
+  tv_attach(&ctx->impl, &ctx->mgr, &ctx->session, &ops, MT_HANDLE_TX_VIDEO, NULL);
+  return (int64_t)ctx->session.pacing.rtp_delta_ns;
+}
+
 void ut_txv_set_attach_pacing(ut_txv_ctx* ctx, enum ut_txv_pacing_way user,
                               uint16_t tx_queues_cnt, uint16_t tx_sessions_cnt_max,
                               enum ut_txv_pacing_way port) {
@@ -7262,4 +7272,98 @@ out:
   for (int port = 0; port < 2; port++) ut_txv_tx_leg_uinit(ctx, port);
   s->st20_frames = NULL;
   return ret;
+}
+
+#include "experimental/media_time_harness.h"
+
+enum { UT_TXV_APP_PKTS = 4 };
+static uint8_t ut_txv_app_data[UT_TXV_APP_PKTS * UT_TXV_FRAME_SIZE];
+
+static void* ut_txv_app_create(ut_txv_ctx* ctx, const struct st20_tx_ops* st20,
+                               struct st22_tx_ops* st22, int pkts) {
+  struct st_tx_video_session_impl* s = &ctx->session;
+  struct st20_tx_ops ops;
+
+  if (pkts > UT_TXV_APP_PKTS) return NULL;
+  if (st22)
+    tv_st22_to_st20_ops(st22, &ops);
+  else
+    ops = *st20;
+  if (ut_txv_tx_path_init(ctx) < 0) return NULL;
+  /* the epochs, TR offset and VRX of a real 1080 line session, TSC pacing */
+  if (ut_txv_init_pacing(ctx, 1080, ops.interlaced, ops.fps) < 0) return NULL;
+  s->st20_total_pkts = ops.interlaced ? 2058 : 4115; /* 1080 lines BPM */
+  tv_init_pacing(&ctx->impl, s);
+  if (st22) s->pacing.vrx = 0; /* its trs follows the 1 pkt codestream */
+  struct {
+    struct st_frame_trans frames[UT_APP_FRAMES];
+    struct st_tx_video_session_handle_impl handle;
+    struct st22_tx_video_session_handle_impl handle22;
+  }* app = calloc(1, sizeof(*app));
+  struct st_frame_trans* frames = (void*)app;
+  if (!frames) return NULL;
+  ut_txv_frame_setup(ctx, frames, ut_txv_app_data, pkts);
+  for (int i = 0; i < UT_APP_FRAMES; i++) {
+    frames[i].addr = ut_txv_app_data;
+    frames[i].idx = i;
+    frames[i].priv = s;
+  }
+  s->st20_frames_cnt = UT_APP_FRAMES;
+  s->st20_frame_size = (size_t)pkts * UT_TXV_FRAME_SIZE;
+  s->st20_fb_size = s->st20_frame_size;
+  s->ops.height = pkts;
+  s->ops.flags = ops.flags;
+  s->ops.interlaced = ops.interlaced;
+  s->ops.rtp_timestamp_delta_us = ops.rtp_timestamp_delta_us;
+  s->ops.priv = ops.priv;
+  s->ops.get_next_frame = ops.get_next_frame;
+  s->ops.notify_frame_done = ops.notify_frame_done;
+  s->ops.notify_frame_late = ops.notify_frame_late;
+  s->s_type = st22 ? MT_ST22_HANDLE_TX_VIDEO : MT_HANDLE_TX_VIDEO;
+  if (st22) {
+    memset(&ctx->st22_info, 0, sizeof(ctx->st22_info));
+    ctx->st22_info.get_next_frame = st22->get_next_frame;
+    ctx->st22_info.notify_frame_done = st22->notify_frame_done;
+    s->st22_info = &ctx->st22_info;
+    s->st22_codestream_size = UT_TXV_FRAME_SIZE;
+  }
+  app->handle.type = MT_HANDLE_TX_VIDEO;
+  app->handle.impl = s;
+  app->handle22.type = MT_ST22_HANDLE_TX_VIDEO;
+  app->handle22.impl = s;
+  return st22 ? (void*)&app->handle22 : (void*)&app->handle;
+}
+
+st20_tx_handle ut_txv_app_create_st20(void* session, struct st20_tx_ops* ops, int pkts) {
+  return ut_txv_app_create(session, ops, NULL, pkts);
+}
+
+st22_tx_handle ut_txv_app_create_st22(void* session, struct st22_tx_ops* ops, int pkts) {
+  return ut_txv_app_create(session, NULL, ops, pkts);
+}
+
+void ut_txv_app_teardown(ut_txv_ctx* ctx) {
+  ut_txv_tx_path_uinit(ctx);
+  free(ctx->session.st20_frames);
+  ctx->session.st20_frames = NULL;
+  ctx->session.st22_info = NULL;
+}
+
+int ut_txv_app_run(ut_txv_ctx* ctx, uint64_t now, int visits, struct ut_app_pkt* pkts,
+                   int max) {
+  struct rte_mbuf* m;
+  int n = 0;
+
+  ctx->mock_ptp_ns = now;
+  ctx->mock_tsc_ns = now;
+  for (int i = 0; i < visits; i++) ut_txv_tasklet_handler(&ctx->mgr);
+  while (n < max &&
+         !rte_ring_sc_dequeue(ctx->session.ring[MTL_SESSION_PORT_P], (void**)&m)) {
+    struct st_rfc3550_rtp_hdr* rtp =
+        rte_pktmbuf_mtod_offset(m, struct st_rfc3550_rtp_hdr*, sizeof(struct mt_udp_hdr));
+    pkts[n].rtp = ntohl(rtp->tmstamp);
+    pkts[n++].tsc = st_tx_mbuf_get_tsc(m);
+    rte_pktmbuf_free(m);
+  }
+  return n;
 }

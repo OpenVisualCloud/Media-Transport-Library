@@ -383,7 +383,7 @@ static uint64_t tx_audio_pacing_update_rtp_time_stamp(struct st_tx_audio_session
                                                       uint64_t required_tai) {
   struct st_tx_audio_session_pacing* pacing = &s->pacing;
   uint32_t sampling_rate = (uint32_t)st30_get_sample_rate(s->ops.sampling);
-  uint64_t delta_ns = (uint64_t)s->ops.rtp_timestamp_delta_us * NS_PER_US;
+  uint64_t delta_ns = pacing->rtp_delta_ns;
   uint64_t tai_base;
 
   if (s->ops.flags & ST30_TX_FLAG_USER_TIMESTAMP) {
@@ -2159,6 +2159,7 @@ static int tx_audio_session_attach(struct mtl_main_impl* impl,
     snprintf(s->ops_name, sizeof(s->ops_name), "TX_AUDIO_M%dS%d", mgr->idx, idx);
   }
   s->ops = *ops;
+  s->pacing.rtp_delta_ns = (uint64_t)ops->rtp_timestamp_delta_us * NS_PER_US;
 
   /* if disable shared queue */
   s->shared_queue = true;

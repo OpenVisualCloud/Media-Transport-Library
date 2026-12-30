@@ -221,3 +221,13 @@ void ut30p_set_ready_no_notify(ut30p_ctx* ctx, int idx) {
   atomic_store_explicit(&ctx->framebuffs[idx].stat, ST30P_RX_FRAME_READY,
                         memory_order_release);
 }
+
+#include "experimental/media_status_harness.h"
+
+UT_MEDIA_NUMBERS(ut30p_media_numbers, ut30p_ctx, st30p_rx_media_status,
+                 struct st_rx_audio_session_handle_impl, struct st_rx_audio_session_impl,
+                 {
+                   ut_numbers_rx(&s->port_user_stats.common);
+                   s->port_user_stats.stat_slot_get_frame_fail = UT_NUM_NO_FRAME;
+                   s->port_user_stats.stat_frames_incomplete = UT_NUM_INCOMPLETE;
+                 })

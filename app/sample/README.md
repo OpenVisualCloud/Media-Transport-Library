@@ -154,6 +154,18 @@ The runtime log summarizes the number of metadata entries and UDW bytes received
 ./build/app/RxSt20RedundantSample --p_port 0000:af:01.0 --r_port 0000:af:01.1 --p_sip 192.168.77.11 --r_sip 192.168.77.12 --p_rx_ip 239.168.77.20 --r_rx_ip 239.168.77.21
 ```
 
+[tx_video_session_sample.c](experimental/tx_video_session_sample.c) and [rx_video_session_sample.c](experimental/rx_video_session_sample.c): Send and receive video with the experimental session API, `mtl_session.h`. Without an argument they use `kernel:lo`, so they need huge pages but no network card and no root. The argument names other ports.
+
+Without MtlManager, give the two programs different CPUs with `taskset`.
+
+```bash
+taskset -c 4-7 ./build/app/RxVideoSessionSample &
+taskset -c 8-11 ./build/app/TxVideoSessionSample
+
+./build/app/RxVideoSessionSample "0000:af:01.1=192.168.85.61/24"
+./build/app/TxVideoSessionSample "0000:af:01.0=192.168.85.60/24"
+```
+
 ## 5. Legacy samples which based on notify APIs
 
 [tx_video_sample.c](legacy/tx_video_sample.c): A tx video(st2110-20) application based on frame notify interface, application need charge the color format conversion in case the user format is not the one defined in RFC4175.

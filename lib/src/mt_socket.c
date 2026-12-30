@@ -176,8 +176,8 @@ int mt_socket_get_numa(const char* if_name) {
   snprintf(path, sizeof(path), "/sys/class/net/%s/device/numa_node", if_name);
 
   FILE* file = fopen(path, "r");
-  if (!file) {
-    err("%s, open %s fail\n", __func__, path);
+  if (!file) { /* an interface without a device, as lo */
+    info("%s, no %s, use node 0\n", __func__, path);
     return 0;
   }
 

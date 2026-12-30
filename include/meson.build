@@ -8,7 +8,9 @@ mtl_header_files = files('mtl_api.h', 'st_api.h', 'st_convert_api.h', 'st_conver
 install_headers(mtl_header_files, subdir : meson.project_name())
 
 # experimental features
-mtl_experimental_header_files = files('experimental/st20_combined_api.h')
+mtl_experimental_header_files = files('experimental/st20_combined_api.h',
+  'experimental/mtl_session.h',
+  'experimental/mtl_time.h')
 
 experimental_header_install_path = meson.project_name() + '/experimental'
 

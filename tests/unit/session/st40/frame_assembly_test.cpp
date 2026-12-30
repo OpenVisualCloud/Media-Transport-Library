@@ -1108,6 +1108,14 @@ TEST_F(St40RxFrameStartTest, AnotherSenderIsNoLostStart) {
   }
 }
 
+/* The largest gap that is a loss: a frame has at most 64 packets that are counted. */
+TEST_F(St40RxFrameStartTest, TheLargestLostStart) {
+  ASSERT_NO_FATAL_FAILURE(UsePorts(1));
+  for (int i = 0; i < 3; i++) Frame();
+  Frame(63, 64);
+  EXPECT_EQ(Last(), 63u);
+}
+
 /* The same after a change of the source: nothing is compared with the old one. */
 TEST_F(St40RxFrameStartTest, AfterAChangeOfTheSource) {
   ASSERT_NO_FATAL_FAILURE(UsePorts(1));
@@ -1229,6 +1237,7 @@ TEST_F(St40RxFrameStartTest, AFrameCutByASlowProgram) {
     Feed(seq_, ts_, 0);
     Feed(seq_ + 1, ts_, 0);
     ASSERT_EQ(ut40_captured_count(), before);
+    EXPECT_EQ(ut40_pkts_no_slot(ctx_), whole * 3u + 2u);
     ut40_release_frames(ctx_);
     Feed(seq_ + 2, ts_, 1);
     ASSERT_EQ(ut40_captured_count(), before + 1);

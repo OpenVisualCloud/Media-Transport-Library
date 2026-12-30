@@ -198,6 +198,7 @@ Experimental features
    :maxdepth: 1
    :caption: Experimental features:
 
+   doc/experimental/session_api.md
    doc/experimental/kernel_socket.md
    doc/experimental/xdp.md
    doc/experimental/af_xdp.md

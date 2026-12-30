@@ -473,6 +473,7 @@ static uint64_t tx_ancillary_update_rtp_time_stamp(struct st_tx_ancillary_sessio
   } else {
     tai_for_rtp_ts = pacing->ptp_time_cursor;
   }
+  tai_for_rtp_ts += pacing->rtp_delta_ns;
   pacing->rtp_time_stamp =
       st10_tai_to_media_clk(tai_for_rtp_ts, s->fps_tm.sampling_clock_rate);
   return tai_for_rtp_ts;

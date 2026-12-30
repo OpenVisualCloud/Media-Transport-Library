@@ -40,10 +40,16 @@ int st30_tx_reset_session_stats(st30_tx_handle handle) {
 static int ut30p_tx_transport_ctx_socket;
 static struct st30_tx_ops ut30p_tx_transport_ops;
 
+/* experimental/media_time_harness.h: makes the session of the ut_tx*_ctx that mt is */
+static st30_tx_handle (*ut30p_app_create)(void* session, struct st30_tx_ops* ops,
+                                          int pkts);
+static int ut30p_app_pkts;
+
 /* Records the transport ops and the socket st30p_tx_create() placed its ctx on, then
  * fails the create. */
 st30_tx_handle ut30p_tx_st30_tx_create(mtl_handle mt, struct st30_tx_ops* ops) {
   (void)mt;
+  if (ut30p_app_create) return ut30p_app_create(mt, ops, ut30p_app_pkts);
   ut30p_tx_transport_ops = *ops;
   ut30p_tx_transport_ctx_socket = ((struct st30p_tx_ctx*)ops->priv)->socket_id;
   return NULL;
@@ -254,3 +260,50 @@ void ut30p_tx_set_notify_frame_done(ut30p_tx_ctx* ctx,
   ctx->pipeline.ops.notify_frame_done = cb;
   ctx->pipeline.ops.priv = priv;
 }
+
+#include "experimental/media_time_harness.h"
+
+int ut30p_tx_app_open(ut30p_tx_ctx* ctx, void* session, bool media, uint64_t delay_ns,
+                      enum st30_sampling sampling, enum st30_ptime ptime, int pkts) {
+  static _Atomic uint64_t ended[MTL_CAUSE_SLOTS];
+  struct st30p_tx_ctx* p = &ctx->pipeline;
+  p->impl = session;
+  p->ops.flags = media ? ST30P_TX_FLAG_USER_PACING : 0;
+  p->ops.framebuff_cnt = ctx->framebuff_cnt;
+  p->ops.sampling = sampling;
+  p->ops.ptime = ptime;
+  if (media) {
+    uint32_t samples = st30_get_sample_num(ptime, sampling);
+    st_tx_media_init_audio(&p->media, st30_get_sample_rate(sampling), samples,
+                           samples * pkts, delay_ns);
+    p->media.ended = ended;
+  }
+  ut30p_app_create = ut_txa30_app_create;
+  ut30p_app_pkts = pkts;
+  int ret = tx_st30p_create_transport(session, p, &p->ops);
+  ut30p_app_create = NULL;
+  return ret;
+}
+
+void ut30p_tx_app_submit(ut30p_tx_ctx* ctx, void* frame, uint64_t media_time) {
+  st_tx_media_set(&ctx->pipeline.media, st30p_tx_media_frame(frame), media_time);
+}
+
+void ut30p_tx_app_result(ut30p_tx_ctx* ctx, int idx, struct ut_app_result* r) {
+  struct st_tx_media_frame* f = &ctx->framebuffs[idx].media;
+  *r = (struct ut_app_result){f->news, f->cause, f->index, f->margin_ns, f->start};
+  f->news = false;
+}
+
+#include "experimental/media_status_harness.h"
+
+UT_MEDIA_NUMBERS(ut30p_tx_media_numbers, ut30p_tx_ctx, st30p_tx_media_status,
+                 struct st_tx_audio_session_handle_impl, struct st_tx_audio_session_impl,
+                 {
+                   ut_numbers_tx(&s->port_user_stats.common);
+                   s->tx_pacing_way =
+                       special ? ST30_TX_PACING_WAY_RL : ST30_TX_PACING_WAY_TSC;
+                   s->st30_pkt_size = UT_NUM_PKT_SIZE;
+                   for (int i = 0; i < MTL_SESSION_PORT_MAX; i++)
+                     s->port_user_stats.common.port[i].build = UT_NUM_BUILT + i;
+                 })

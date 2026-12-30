@@ -488,6 +488,17 @@ void ut20p_set_transport_stats_ret(int ret) {
   ut20p_stats_ret = ret;
 }
 
+#include "experimental/media_status_harness.h"
+
+UT_MEDIA_NUMBERS(ut20p_media_numbers, ut20p_ctx, st20p_rx_media_status,
+                 struct st_rx_video_session_handle_impl, struct st_rx_video_session_impl,
+                 {
+                   ut_numbers_rx(&s->port_user_stats.common);
+                   s->port_user_stats.stat_slot_get_frame_fail = UT_NUM_NO_FRAME;
+                   s->port_user_stats.stat_frames_incomplete = UT_NUM_INCOMPLETE;
+                   s->has_pkt_lcore = special;
+                 })
+
 static struct ut_rx_free_hooks ut20p_free_hooks;
 
 int ut20p_stub_rx_free(st20_rx_handle handle) {

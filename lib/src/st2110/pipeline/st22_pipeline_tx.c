@@ -120,7 +120,9 @@ static struct st22p_tx_frame* tx_st22p_claim_available(
     enum st22p_tx_frame_status claimed) {
   struct st22p_tx_frame* framebuff;
 
-  while ((framebuff = tx_st22p_next_available(ctx, desired))) {
+  /* the frames of a media time go and come back in order */
+  while ((framebuff = ctx->media.on ? tx_st22p_newest_available(ctx, desired)
+                                    : tx_st22p_next_available(ctx, desired))) {
     uint32_t expected = desired;
     if (atomic_compare_exchange_strong_explicit(&framebuff->stat, &expected, claimed,
                                                 memory_order_acq_rel,
@@ -141,23 +143,26 @@ static struct st22p_tx_frame* tx_st22p_claim_available(
  *   4. Returns true if the frame was dropped (caller should retry).
  */
 static bool tx_st22p_if_frame_late(struct st22p_tx_ctx* ctx,
-                                   struct st22p_tx_frame* framebuff) {
+                                   struct st22p_tx_frame* framebuff, uint64_t next_slot) {
   struct st_frame* frame = tx_st22p_user_frame(ctx, framebuff);
   uint32_t rtp_ts;
 
   /* prerequisite: both flags must be set */
-  if (!(ctx->ops.flags & ST22P_TX_FLAG_DROP_WHEN_LATE) ||
-      !(ctx->ops.flags & ST22P_TX_FLAG_USER_PACING))
+  bool media = ctx->media.on;
+  if (!media && (!(ctx->ops.flags & ST22P_TX_FLAG_DROP_WHEN_LATE) ||
+                 !(ctx->ops.flags & ST22P_TX_FLAG_USER_PACING)))
     return false;
 
   /* only TAI timestamps can be compared against PTP wall time */
-  if (frame->tfmt != ST10_TIMESTAMP_FMT_TAI) return false;
+  if (!media && frame->tfmt != ST10_TIMESTAMP_FMT_TAI) return false;
 
   uint64_t frame_tai = frame->timestamp;
   uint64_t cur_tai = mt_get_ptp_time(ctx->impl, MTL_PORT_P);
   uint64_t frame_period_ns = ctx->frame_period_ns;
 
-  if (cur_tai < frame_tai + frame_period_ns)
+  if (media ? !st_tx_media_drop(&ctx->media, &framebuff->media, ctx->transport->impl,
+                                next_slot, frame->second_field, cur_tai)
+            : cur_tai < frame_tai + frame_period_ns)
     return false; /* within acceptable TX window */
 
   dbg("%s(%d), frame %u late by %" PRId64 "ns (> period %" PRIu64 "ns)\n", __func__,
@@ -167,10 +172,11 @@ static bool tx_st22p_if_frame_late(struct st22p_tx_ctx* ctx,
   rtp_ts = frame->rtp_timestamp;
   framebuff->stat = ST22P_TX_FRAME_DROPPED;
 
-  notice("%s(%d), frame %u drop late by %" PRIu64 "ns (> period %" PRIu64
-         "ns), cur %" PRIu64 " frame %" PRIu64 "\n",
-         __func__, ctx->idx, framebuff->seq_number, cur_tai - frame_tai, frame_period_ns,
-         cur_tai, frame_tai);
+  if (!media)
+    notice("%s(%d), frame %u drop late by %" PRIu64 "ns (> period %" PRIu64
+           "ns), cur %" PRIu64 " frame %" PRIu64 "\n",
+           __func__, ctx->idx, framebuff->seq_number, cur_tai - frame_tai,
+           frame_period_ns, cur_tai, frame_tai);
 
   if (ctx->ops.notify_frame_done && !framebuff->frame_done_cb_called) {
     frame->status = ST_FRAME_STATUS_DROPPED;
@@ -200,7 +206,7 @@ static int tx_st22p_next_frame(void* priv, uint16_t* next_frame_idx,
     framebuff = tx_st22p_newest_available(ctx, ST22P_TX_FRAME_ENCODED);
     if (!framebuff) break; /* no encoded frame available */
 
-    if (tx_st22p_if_frame_late(ctx, framebuff)) {
+    if (tx_st22p_if_frame_late(ctx, framebuff, meta->epoch)) {
       /* frame missed its TX window and was dropped; cap the batch then rescan */
       if (++drop_cnt >= ST_TX_DROP_MAX_BATCH) {
         info("%s(%d), max drop batch %d reached, stopping\n", __func__, ctx->idx,
@@ -237,7 +243,12 @@ static int tx_st22p_next_frame(void* priv, uint16_t* next_frame_idx,
 
   struct st_frame* frame = tx_st22p_user_frame(ctx, framebuff);
   meta->second_field = frame->second_field;
-  if (ctx->ops.flags & (ST22P_TX_FLAG_USER_PACING | ST22P_TX_FLAG_USER_TIMESTAMP)) {
+  if (ctx->media.on) {
+    meta->tfmt = ST10_TIMESTAMP_FMT_TAI;
+    meta->timestamp = st_tx_media_take(&ctx->media, &framebuff->media,
+                                       &ctx->transport->impl->pacing.rtp_delta_ns);
+  } else if (ctx->ops.flags &
+             (ST22P_TX_FLAG_USER_PACING | ST22P_TX_FLAG_USER_TIMESTAMP)) {
     meta->tfmt = frame->tfmt;
     meta->timestamp = frame->timestamp;
     dbg("%s(%d), frame %u succ timestamp %" PRIu64 "\n", __func__, ctx->idx,
@@ -273,6 +284,7 @@ static int tx_st22p_frame_done(void* priv, uint16_t frame_idx,
 
   if (ST22P_TX_FRAME_IN_TRANSMITTING == framebuff->stat) {
     ret = 0;
+    st_tx_media_end(&ctx->media, &framebuff->media, MTL_CAUSE_NONE);
     framebuff->stat = ST22P_TX_FRAME_FREE;
     dbg("%s(%d), done_idx %u\n", __func__, ctx->idx, frame_idx);
   } else {
@@ -435,10 +447,12 @@ static int tx_st22p_encode_put_frame(void* priv, struct st22_encode_frame_meta* 
          ", allowed min %u max %" PRIu64 "\n",
          __func__, idx, encode_idx, result, data_size, ST22_ENCODE_MIN_FRAME_SZ,
          max_size);
+    st_tx_media_end(&ctx->media, &framebuff->media, MTL_CAUSE_CODEC);
     framebuff->stat = ST22P_TX_FRAME_FREE;
     tx_st22p_notify_frame_available(ctx);
     rte_atomic32_inc(&ctx->stat_encode_fail);
   } else {
+    st_tx_media_ready(ctx->impl, &ctx->media, &framebuff->media);
     framebuff->stat = ST22P_TX_FRAME_ENCODED;
   }
 
@@ -792,9 +806,10 @@ struct st_frame* st22p_tx_get_frame(st22p_tx_handle handle) {
   framebuff = tx_st22p_claim_available(ctx, ST22P_TX_FRAME_FREE, ST22P_TX_FRAME_IN_USER);
   if (!framebuff && ctx->block_get) {
     struct timespec deadline;
-    clock_gettime(MT_THREAD_TIMEDWAIT_CLOCK_ID, &deadline);
-    timespec_add_ns(&deadline, ctx->block_timeout_ns);
     mt_pthread_mutex_lock(&ctx->block_wake_mutex);
+    (void)clock_gettime(MT_THREAD_TIMEDWAIT_CLOCK_ID, &deadline);
+    timespec_add_ns(&deadline,
+                    atomic_load_explicit(&ctx->block_timeout_ns, memory_order_relaxed));
     uint32_t wake_block_cnt = ctx->wake_block_cnt;
     /* Claim again on every wake; only a wake_block() or destroy ends the wait early. */
     while (!atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) {
@@ -864,6 +879,7 @@ int st22p_tx_put_frame(st22p_tx_handle handle, struct st_frame* frame) {
   }
 
   if (ctx->derive) {
+    st_tx_media_ready(ctx->impl, &ctx->media, &framebuff->media);
     framebuff->stat = ST22P_TX_FRAME_ENCODED;
   } else {
     framebuff->stat = ST22P_TX_FRAME_READY;
@@ -981,7 +997,9 @@ out:
   return ret;
 }
 
-st22p_tx_handle st22p_tx_create(mtl_handle mt, struct st22p_tx_ops* ops) {
+st22p_tx_handle st22p_tx_create_media(mtl_handle mt, struct st22p_tx_ops* ops,
+                                      const struct st_tx_media* media) {
+  const char* const func = "st22p_tx_create"; /* in the log: what programs call */
   static int st22p_tx_idx;
   struct mtl_main_impl* impl = mt;
   struct st22p_tx_ctx* ctx;
@@ -992,27 +1010,27 @@ st22p_tx_handle st22p_tx_create(mtl_handle mt, struct st22p_tx_ops* ops) {
 
   /* validate the input parameters */
   if (!mt || !ops) {
-    err("%s(%d), NULL input parameters \n", __func__, idx);
+    err("%s(%d), NULL input parameters \n", func, idx);
     return NULL;
   }
 
-  notice("%s, start for %s\n", __func__, mt_string_safe(ops->name));
+  notice("%s, start for %s\n", func, mt_string_safe(ops->name));
 
   if (impl->type != MT_HANDLE_MAIN) {
-    err("%s, invalid type %d\n", __func__, impl->type);
+    err("%s, invalid type %d\n", func, impl->type);
     return NULL;
   }
 
   codestream_fmt = st_codec_codestream_fmt(ops->codec);
   if (codestream_fmt == ST_FRAME_FMT_MAX) {
-    err("%s(%d), unknow codec %d\n", __func__, idx, ops->codec);
+    err("%s(%d), unknow codec %d\n", func, idx, ops->codec);
     return NULL;
   }
 
   uint64_t frame_period_ns;
   ret = st_frame_period_ns(ops->fps, &frame_period_ns);
   if (ret < 0) {
-    err("%s(%d), invalid fps %d\n", __func__, idx, ops->fps);
+    err("%s(%d), invalid fps %d\n", func, idx, ops->fps);
     return NULL;
   }
 
@@ -1022,31 +1040,31 @@ st22p_tx_handle st22p_tx_create(mtl_handle mt, struct st22p_tx_ops* ops) {
 
   if (ops->flags & ST22P_TX_FLAG_FORCE_NUMA) {
     socket = ops->socket_id;
-    info("%s, ST22P_TX_FLAG_FORCE_NUMA to socket %d\n", __func__, socket);
+    info("%s, ST22P_TX_FLAG_FORCE_NUMA to socket %d\n", func, socket);
   }
 
   ctx = mt_rte_zmalloc_socket(sizeof(*ctx), socket);
   if (!ctx) {
-    err("%s(%d), ctx malloc fail on socket %d\n", __func__, idx, socket);
+    err("%s(%d), ctx malloc fail on socket %d\n", func, idx, socket);
     return NULL;
   }
 
   if (codestream_fmt == ops->input_fmt) {
     ctx->derive = true;
-    info("%s(%d), derive mode\n", __func__, idx);
+    info("%s(%d), derive mode\n", func, idx);
   }
 
   if (ctx->derive) {
     src_size = ops->codestream_size;
     if (!src_size) {
       warn("%s(%d), codestream_size is not set by user in derive mode, use default 1M\n",
-           __func__, idx);
+           func, idx);
       src_size = 0x100000;
     }
   } else {
     src_size = st_frame_size(ops->input_fmt, ops->width, ops->height, ops->interlaced);
     if (!src_size) {
-      err("%s(%d), get source size fail\n", __func__, idx);
+      err("%s(%d), get source size fail\n", func, idx);
       mt_rte_free(ctx);
       return NULL;
     }
@@ -1080,12 +1098,13 @@ st22p_tx_handle st22p_tx_create(mtl_handle mt, struct st22p_tx_ops* ops) {
     snprintf(ctx->ops_name, sizeof(ctx->ops_name), "ST22P_TX_%d", idx);
   }
   ctx->ops = *ops;
+  if (media) ctx->media = *media;
 
   /* get one suitable jpegxs encode device */
   if (!ctx->derive) {
     ret = tx_st22p_get_encoder(impl, ctx, ops);
     if (ret < 0) {
-      err("%s(%d), get encoder fail %d\n", __func__, idx, ret);
+      err("%s(%d), get encoder fail %d\n", func, idx, ret);
       st22p_tx_free(ctx);
       return NULL;
     }
@@ -1094,7 +1113,7 @@ st22p_tx_handle st22p_tx_create(mtl_handle mt, struct st22p_tx_ops* ops) {
   /* init fbs */
   ret = tx_st22p_init_src_fbs(ctx, ops);
   if (ret < 0) {
-    err("%s(%d), init fbs fail %d\n", __func__, idx, ret);
+    err("%s(%d), init fbs fail %d\n", func, idx, ret);
     st22p_tx_free(ctx);
     return NULL;
   }
@@ -1102,14 +1121,14 @@ st22p_tx_handle st22p_tx_create(mtl_handle mt, struct st22p_tx_ops* ops) {
   /* crete transport handle */
   ret = tx_st22p_create_transport(impl, ctx, ops);
   if (ret < 0) {
-    err("%s(%d), create transport fail\n", __func__, idx);
+    err("%s(%d), create transport fail\n", func, idx);
     st22p_tx_free(ctx);
     return NULL;
   }
 
   /* all ready now */
   ctx->ready = true;
-  notice("%s(%d), codestream fmt %s, input fmt: %s, flags 0x%x\n", __func__, idx,
+  notice("%s(%d), codestream fmt %s, input fmt: %s, flags 0x%x\n", func, idx,
          st_frame_fmt_name(ctx->codestream_fmt), st_frame_fmt_name(ops->input_fmt),
          ops->flags);
   st22p_tx_idx++;
@@ -1117,6 +1136,21 @@ st22p_tx_handle st22p_tx_create(mtl_handle mt, struct st22p_tx_ops* ops) {
   if (!ctx->block_get) tx_st22p_notify_frame_available(ctx);
 
   return ctx;
+}
+
+st22p_tx_handle st22p_tx_create(mtl_handle mt, struct st22p_tx_ops* ops) {
+  return st22p_tx_create_media(mt, ops, NULL);
+}
+
+struct st_tx_media_frame* st22p_tx_media_frame(void* pipe_frame) {
+  struct st22p_tx_frame* framebuff = ((struct st_frame*)pipe_frame)->priv;
+  return &framebuff->media;
+}
+
+void st22p_tx_media_status(st22p_tx_handle pipe, struct st_media_status* m) {
+  const struct st_tx_video_session_impl* s =
+      ((struct st22p_tx_ctx*)pipe)->transport->impl;
+  st_tx_media_ports(&s->port_user_stats.common, m);
 }
 
 int st22p_tx_free(st22p_tx_handle handle) {
@@ -1239,7 +1273,7 @@ int st22p_tx_set_block_timeout(st22p_tx_handle handle, uint64_t timedwait_ns) {
 
   MT_HANDLE_GUARD(ctx, MT_ST22_HANDLE_PIPELINE_TX, -EIO);
 
-  ctx->block_timeout_ns = timedwait_ns;
+  atomic_store_explicit(&ctx->block_timeout_ns, timedwait_ns, memory_order_relaxed);
   MT_HANDLE_RELEASE(ctx);
   return 0;
 }

@@ -16,6 +16,7 @@
 #include "mt_instance.h"
 #include "mt_log.h"
 #include "mt_mcast.h"
+#include "mt_open.h"
 #include "mt_ptp.h"
 #include "mt_sch.h"
 #include "mt_socket.h"
@@ -689,6 +690,11 @@ int mtl_uninit(mtl_handle mt) {
   if (impl->type != MT_HANDLE_MAIN) {
     err("%s, invalid type %d\n", __func__, impl->type);
     return -EIO;
+  }
+
+  if (mt_open_owns(impl)) {
+    err("%s, the handle is of mtl_open(): use mtl_close()\n", __func__);
+    return -EBUSY;
   }
 
   _mt_stop(impl);

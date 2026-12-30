@@ -6,6 +6,7 @@
 #define _ST_LIB_PIPELINE_ST22_RX_HEAD_H_
 
 #include "../st_main.h"
+#include "st_media_status.h"
 #include "st_plugin.h"
 
 enum st22p_rx_frame_status {
@@ -50,7 +51,7 @@ struct st22p_rx_ctx {
   bool block_get;
   pthread_cond_t block_wake_cond;
   pthread_mutex_t block_wake_mutex;
-  uint64_t block_timeout_ns;
+  _Atomic uint64_t block_timeout_ns; /* set while other threads wait */
   /* set by st22p_rx_wake_block() and destroy to end a blocked get */
   bool block_wake_pending;
 
@@ -73,6 +74,7 @@ struct st22p_rx_ctx {
 
   rte_atomic32_t stat_decode_fail;
   rte_atomic32_t stat_busy;
+  struct st_rx_media media;
   /* get frame stat */
   uint32_t stat_get_frame_try;
   uint32_t stat_get_frame_succ;

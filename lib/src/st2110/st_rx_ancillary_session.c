@@ -424,6 +424,7 @@ static struct st_rx_anc_frame_slot* rx_anc_select_slot(
     }
     if (!slot) {
       s->stat_anc_frames_dropped++;
+      s->stat_pkts_no_slot++;
       if (s->anc_no_slot_tmstamp != tmstamp) s->anc_no_slot_pkts = 0;
       s->anc_no_slot_tmstamp = tmstamp;
       s->anc_no_slot_pkts++;

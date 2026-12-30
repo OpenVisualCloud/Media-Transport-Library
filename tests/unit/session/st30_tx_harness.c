@@ -319,6 +319,7 @@ void ut_txa30_set_user_timestamp(ut_txa30_ctx* ctx, bool enable) {
 
 void ut_txa30_set_rtp_timestamp_delta_us(ut_txa30_ctx* ctx, int32_t delta_us) {
   ctx->session.ops.rtp_timestamp_delta_us = delta_us;
+  ctx->session.pacing.rtp_delta_ns = (uint64_t)delta_us * NS_PER_US;
 }
 
 void ut_txa30_set_mock_ptp_time(ut_txa30_ctx* ctx, uint64_t ptp_ns) {
@@ -1154,6 +1155,7 @@ int ut_txa30_attach_pacing(ut_txa30_ctx* ctx, enum st30_tx_pacing_way ops_pacing
   ops.get_next_frame = ut_txa30_get_next_frame;
   ops.notify_frame_done = ut_txa30_notify_frame_done;
   ops.priv = ctx;
+  ops.rtp_timestamp_delta_us = s->ops.rtp_timestamp_delta_us;
 
   ctx->attach_probe = true;
   ctx->attach_txq_calls = 0;
@@ -1163,4 +1165,91 @@ int ut_txa30_attach_pacing(ut_txa30_ctx* ctx, enum st30_tx_pacing_way ops_pacing
   if (txq_requested) *txq_requested = ctx->attach_txq_calls > 0;
   if (chosen) *chosen = s->tx_pacing_way;
   return ret;
+}
+
+int64_t ut_txa30_attach_rtp_delta(ut_txa30_ctx* ctx, int32_t delta_us) {
+  ctx->session.ops.rtp_timestamp_delta_us = delta_us;
+  ut_txa30_attach_pacing(ctx, ST30_TX_PACING_WAY_TSC, ST30_PTIME_1MS, false, NULL, NULL);
+  return (int64_t)ctx->session.pacing.rtp_delta_ns;
+}
+
+#include "experimental/media_time_harness.h"
+
+static uint8_t ut_txa30_app_data[4096];
+
+st30_tx_handle ut_txa30_app_create(void* session, struct st30_tx_ops* ops, int pkts) {
+  ut_txa30_ctx* ctx = session;
+  static unsigned int idx;
+  struct st_tx_audio_session_impl* s = &ctx->session;
+  char name[RTE_MEMPOOL_NAMESIZE];
+
+  snprintf(name, sizeof(name), "ut_txa30_app_%u", idx++);
+  s->mbuf_mempool_hdr[MTL_SESSION_PORT_P] =
+      rte_pktmbuf_pool_create(name, 128, 0, sizeof(struct mt_muf_priv_data),
+                              RTE_MBUF_DEFAULT_BUF_SIZE, (int)rte_socket_id());
+  s->trans_ring[MTL_SESSION_PORT_P] = mt_u64_fifo_init(64, (int)rte_socket_id());
+  if (!s->mbuf_mempool_hdr[MTL_SESSION_PORT_P] || !s->trans_ring[MTL_SESSION_PORT_P])
+    return NULL;
+  s->trans_ring_thresh = 64;
+  struct {
+    struct st_frame_trans frames[UT_APP_FRAMES];
+    struct st_tx_audio_session_handle_impl handle;
+  }* app = calloc(1, sizeof(*app));
+  struct st_frame_trans* frames = (void*)app;
+  if (!frames) return NULL;
+  for (int i = 0; i < UT_APP_FRAMES; i++) {
+    frames[i].addr = ut_txa30_app_data;
+    frames[i].idx = i;
+    frames[i].priv = s;
+  }
+  s->st30_frames = frames;
+  s->st30_frames_cnt = UT_APP_FRAMES;
+  s->pkt_len = 1;
+  s->st30_total_pkts = pkts;
+  s->st30_frame_stat = ST30_TX_STAT_WAIT_FRAME;
+  s->calculate_time_cursor = true;
+  s->tx_no_chain = true;
+  s->ops.num_port = 1;
+  s->ops.type = ST30_TYPE_FRAME_LEVEL;
+  s->ops.flags = ops->flags;
+  s->ops.rtp_timestamp_delta_us = ops->rtp_timestamp_delta_us;
+  s->ops.priv = ops->priv;
+  s->ops.get_next_frame = ops->get_next_frame;
+  s->ops.notify_frame_done = ops->notify_frame_done;
+  s->ops.notify_frame_late = ops->notify_frame_late;
+  if (ut_txa30_set_ptime(ctx, ops->ptime, ops->sampling) < 0) return NULL;
+  s->frames_per_sec = (int)(NS_PER_S / s->pacing.trs / pkts); /* as the attach */
+  app->handle.type = MT_HANDLE_TX_AUDIO;
+  app->handle.impl = s;
+  return &app->handle;
+}
+
+void ut_txa30_app_teardown(ut_txa30_ctx* ctx) {
+  struct st_tx_audio_session_impl* s = &ctx->session;
+  struct ut_app_pkt pkt;
+
+  while (ut_txa30_app_run(ctx, ctx->mock_ptp_ns, 0, &pkt, 1));
+  mt_u64_fifo_uinit(s->trans_ring[MTL_SESSION_PORT_P]);
+  rte_mempool_free(s->mbuf_mempool_hdr[MTL_SESSION_PORT_P]);
+  s->trans_ring[MTL_SESSION_PORT_P] = NULL;
+  s->mbuf_mempool_hdr[MTL_SESSION_PORT_P] = NULL;
+  free(s->st30_frames);
+  s->st30_frames = NULL;
+}
+
+int ut_txa30_app_run(ut_txa30_ctx* ctx, uint64_t now, int visits, struct ut_app_pkt* pkts,
+                     int max) {
+  struct st_tx_audio_session_impl* s = &ctx->session;
+  struct rte_mbuf* m = NULL;
+  int n = 0;
+
+  ctx->mock_ptp_ns = now;
+  ctx->mock_tsc_ns = now;
+  for (int i = 0; i < visits; i++) tx_audio_session_tasklet_frame(&ctx->impl, s);
+  while (n < max && !mt_u64_fifo_get(s->trans_ring[MTL_SESSION_PORT_P], (uint64_t*)&m)) {
+    pkts[n].rtp = ut_txa30_read_rtp_timestamp(m);
+    pkts[n++].tsc = st_tx_mbuf_get_tsc(m);
+    rte_pktmbuf_free(m);
+  }
+  return n;
 }

@@ -292,6 +292,7 @@ unit_sources = [
   'pipeline/st_plugin_harness.c',
   'pipeline/st_plugin_session_test.cpp',
   'pipeline/st_plugin_unregister_test.cpp',
+  'pipeline/tx_create_log_test.cpp',
   'sch/mt_sch_harness.c',
   'sch/mtl_sch_api_test.cpp',
   'sch/mt_sch_mempolicy_test.cpp',
@@ -326,6 +327,14 @@ unit_sources = [
   'dma/mt_dma_auto_test.cpp',
   'dma/st_cvt_dma_harness.c',
   'dma/st_cvt_dma_test.cpp',
+  'experimental/mtl_open_harness.c',
+  'experimental/mtl_open_test.cpp',
+  'experimental/mtl_session_harness.c',
+  'experimental/mtl_session_test.cpp',
+  'experimental/mtl_time_test.cpp',
+  '../../lib/src/st2110/pipeline/st_media_time.c', # the pipeline harnesses call it
+  'experimental/media_time_test.cpp',
+  'experimental/media_status_test.cpp',
   'main.cpp',
 ]
 
@@ -371,4 +380,15 @@ executable('UnitTest', unit_sources,
   include_directories : unit_include_dirs,
   dependencies : [mtl_internal_dep, dpdk_dep, libm_dep, libnuma_dep, gtest_dep, gmock_dep,
                   libpthread_dep, libdl_dep, usdt_provider_header_dep] + unit_extra_deps,
+  install : false)
+
+# The session API on kernel:lo. It needs free huge pages, so "build.sh unit" does not run it.
+# The action unit-tests does.
+executable('SessionLoopbackTest', 'experimental/mtl_session_loopback_test.cpp',
+  cpp_args : unit_cpp_args,
+  override_options : ['cpp_std=c++17'],
+  link_args : unit_link_args,
+  build_rpath : unit_build_rpath,
+  include_directories : unit_include_dirs,
+  dependencies : [mtl_internal_dep, dpdk_dep, gtest_dep, gmock_dep, libpthread_dep],
   install : false)

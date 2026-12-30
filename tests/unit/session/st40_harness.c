@@ -544,7 +544,13 @@ void ut40_captured_reset(void) {
 }
 void ut40_update_source(ut_test_ctx* ctx) {
   struct st_rx_source_info src = {0};
+  ut40_no_rxq = true;
   rx_ancillary_session_update_src(&ctx->impl, &ctx->session, &src);
+  ut40_no_rxq = false;
+}
+
+uint64_t ut40_pkts_no_slot(const ut_test_ctx* ctx) {
+  return ctx->session.stat_pkts_no_slot;
 }
 
 void ut40_release_frames(ut_test_ctx* ctx) {

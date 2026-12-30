@@ -138,6 +138,7 @@ static int rx_st22p_frame_ready(void* priv, void* frame,
   /* not any free frame */
   if (!framebuff) {
     rte_atomic32_inc(&ctx->stat_busy);
+    st_rx_media_count(&ctx->media.no_buffer);
     return -EBUSY;
   }
 
@@ -190,6 +191,8 @@ static int rx_st22p_frame_ready(void* priv, void* frame,
         meta->pkts_recv[s_port];
   }
   framebuff->src.status = framebuff->dst.status = meta->status;
+
+  st_rx_media_count(&ctx->media.ready);
 
   /* ask app to consume src frame directly for derive mode */
   if (ctx->derive) {
@@ -337,6 +340,7 @@ static int rx_st22p_decode_put_frame(void* priv, struct st22_decode_frame_meta* 
   dbg("%s(%d), frame %u result %d\n", __func__, idx, decode_idx, result);
   if (result < 0) {
     /* free the frame */
+    st_rx_media_count(&ctx->media.codec);
     st22_rx_put_framebuff(ctx->transport, framebuff->src.addr[0]);
     framebuff->stat = ST22P_RX_FRAME_FREE;
     rte_atomic32_inc(&ctx->stat_decode_fail);
@@ -637,7 +641,8 @@ struct st_frame* st22p_rx_get_frame(st22p_rx_handle handle) {
   if (!framebuff && ctx->block_get) {
     struct timespec deadline;
     clock_gettime(MT_THREAD_TIMEDWAIT_CLOCK_ID, &deadline);
-    timespec_add_ns(&deadline, ctx->block_timeout_ns);
+    timespec_add_ns(&deadline,
+                    atomic_load_explicit(&ctx->block_timeout_ns, memory_order_relaxed));
     mt_pthread_mutex_lock(&ctx->block_wake_mutex);
     while (!ctx->block_wake_pending &&
            !atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) {
@@ -881,6 +886,11 @@ st22p_rx_handle st22p_rx_create(mtl_handle mt, struct st22p_rx_ops* ops) {
   return ctx;
 }
 
+void st22p_rx_media_status(st22p_rx_handle pipe, struct st_media_status* m) {
+  struct st22p_rx_ctx* ctx = pipe;
+  st_rx_media_video(&ctx->media, ctx->transport->impl, m);
+}
+
 int st22p_rx_free(st22p_rx_handle handle) {
   struct st22p_rx_ctx* ctx = handle;
   struct mtl_main_impl* impl = ctx->impl;
@@ -1010,7 +1020,7 @@ int st22p_rx_set_block_timeout(st22p_rx_handle handle, uint64_t timedwait_ns) {
 
   MT_HANDLE_GUARD(ctx, MT_ST22_HANDLE_PIPELINE_RX, -EIO);
 
-  ctx->block_timeout_ns = timedwait_ns;
+  atomic_store_explicit(&ctx->block_timeout_ns, timedwait_ns, memory_order_relaxed);
   MT_HANDLE_RELEASE(ctx);
   return 0;
 }

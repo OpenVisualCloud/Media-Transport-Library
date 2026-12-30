@@ -227,6 +227,8 @@ int ut_txa30_rl_pads_after_pkt(ut_txa30_ctx* ctx, int* budget_pads);
 int ut_txa30_attach_pacing(ut_txa30_ctx* ctx, enum st30_tx_pacing_way ops_pacing,
                            enum st30_ptime ptime, bool port_rl, bool* txq_requested,
                            enum st30_tx_pacing_way* chosen);
+/* The same with ops->rtp_timestamp_delta_us. Returns the ns that the session adds. */
+int64_t ut_txa30_attach_rtp_delta(ut_txa30_ctx* ctx, int32_t delta_us);
 
 #ifdef __cplusplus
 }

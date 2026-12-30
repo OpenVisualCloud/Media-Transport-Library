@@ -18,7 +18,20 @@
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-variable"
 #pragma GCC diagnostic ignored "-Wunused-but-set-variable"
+#include "st2110/pipeline/st22_pipeline_tx.h"
+
+static void (*_Atomic ut22p_before_lock)(void* arg);
+static void* ut22p_before_lock_arg;
+
+static int ut22p_mutex_lock(pthread_mutex_t* mutex) {
+  void (*hook)(void* arg) = atomic_exchange(&ut22p_before_lock, NULL);
+  if (hook) hook(ut22p_before_lock_arg);
+  return mt_pthread_mutex_lock(mutex);
+}
+
+#define mt_pthread_mutex_lock ut22p_mutex_lock
 #include "st2110/pipeline/st22_pipeline_tx.c"
+#undef mt_pthread_mutex_lock
 #pragma GCC diagnostic pop
 #undef st22_tx_create
 #undef st22_tx_free
@@ -160,6 +173,15 @@ void ut22p_tx_wake_block(ut22p_tx_ctx* ctx) {
   st22p_tx_wake_block(&ctx->pipeline);
 }
 
+void ut22p_tx_before_lock(void (*hook)(void* arg), void* arg) {
+  ut22p_before_lock_arg = arg;
+  ut22p_before_lock = hook;
+}
+
+int ut22p_tx_set_block_timeout(ut22p_tx_ctx* ctx, uint64_t timeout_ns) {
+  return st22p_tx_set_block_timeout(&ctx->pipeline, timeout_ns);
+}
+
 void ut22p_tx_encode_wake_block(ut22p_tx_ctx* ctx) {
   tx_st22p_encode_wake_block(&ctx->pipeline);
 }
@@ -268,8 +290,14 @@ int ut22p_tx_frame_stat(const ut22p_tx_ctx* ctx, int i) {
 
 static struct st22_tx_ops ut22p_tx_transport_ops;
 
+/* experimental/media_time_harness.h: makes the session of the ut_tx*_ctx that mt is */
+static st22_tx_handle (*ut22p_app_create)(void* session, struct st22_tx_ops* ops,
+                                          int pkts);
+static int ut22p_app_pkts;
+
 st22_tx_handle ut22p_tx_capture_create(mtl_handle mt, struct st22_tx_ops* ops) {
   (void)mt;
+  if (ut22p_app_create) return ut22p_app_create(mt, ops, ut22p_app_pkts);
   ut22p_tx_transport_ops = *ops;
   return NULL;
 }
@@ -292,6 +320,72 @@ st22p_tx_handle ut22p_tx_create(struct st22p_tx_ops* ops) {
   impl->inf[MTL_PORT_P].socket_id = rte_socket_id();
   snprintf(ops->port.port[MTL_SESSION_PORT_P], MTL_PORT_MAX_LEN, "ut22p_port");
   return st22p_tx_create(impl, ops);
+}
+
+#include "experimental/media_time_harness.h"
+
+int ut22p_tx_app_open(ut22p_tx_ctx* ctx, void* session, bool media, uint64_t delay_ns,
+                      enum st_fps fps, bool interlaced, int pkts) {
+  static _Atomic uint64_t ended[MTL_CAUSE_SLOTS];
+  struct st22p_tx_ctx* p = &ctx->pipeline;
+  p->impl = session;
+  p->ops.flags = media ? ST22P_TX_FLAG_USER_PACING | ST22P_TX_FLAG_USER_TIMESTAMP : 0;
+  p->ops.framebuff_cnt = ctx->framebuff_cnt;
+  p->ops.fps = fps;
+  p->ops.interlaced = interlaced;
+  st_frame_period_ns(fps, &p->frame_period_ns);
+  p->src_size = 4; /* the codestream */
+  if (media) {
+    struct st_fps_timing tm;
+    st_get_fps_timing(fps, &tm);
+    st_tx_media_init(&p->media, tm.mul, tm.den, interlaced, delay_ns);
+    p->media.ended = ended;
+  }
+  ut22p_app_create = ut_txv_app_create_st22;
+  ut22p_app_pkts = pkts;
+  int ret = tx_st22p_create_transport(session, p, &p->ops);
+  ut22p_app_create = NULL;
+  return ret;
+}
+
+void ut22p_tx_app_submit(ut22p_tx_ctx* ctx, void* frame, uint64_t media_time) {
+  st_tx_media_set(&ctx->pipeline.media, st22p_tx_media_frame(frame), media_time);
+}
+
+void ut22p_tx_app_result(ut22p_tx_ctx* ctx, int idx, struct ut_app_result* r) {
+  struct st_tx_media_frame* f = &ctx->framebuffs[idx].media;
+  *r = (struct ut_app_result){f->news, f->cause, f->index, f->margin_ns, f->start};
+  f->news = false;
+}
+
+#include "experimental/media_status_harness.h"
+
+UT_MEDIA_NUMBERS(ut22p_tx_media_numbers, ut22p_tx_ctx, st22p_tx_media_status,
+                 struct st22_tx_video_session_handle_impl,
+                 struct st_tx_video_session_impl,
+                 ut_numbers_tx(&s->port_user_stats.common))
+
+void ut22p_tx_count_ends(ut22p_tx_ctx* ctx) {
+  static _Atomic uint64_t ended[MTL_CAUSE_SLOTS];
+  for (int i = 0; i < MTL_CAUSE_SLOTS; i++) ended[i] = 0;
+  ctx->pipeline.media.on = true;
+  ctx->pipeline.media.ended = ended;
+}
+
+uint64_t ut22p_tx_ended(const ut22p_tx_ctx* ctx, enum mtl_cause cause) {
+  return ctx->pipeline.media.ended[cause];
+}
+
+int ut22p_tx_encode(ut22p_tx_ctx* ctx, int result) {
+  for (int i = 0; i < ctx->framebuff_cnt; i++) {
+    ctx->framebuffs[i].encode_frame.src = &ctx->framebuffs[i].src;
+    ctx->framebuffs[i].encode_frame.dst = &ctx->framebuffs[i].dst;
+    ctx->framebuffs[i].encode_frame.priv = &ctx->framebuffs[i];
+  }
+  ctx->pipeline.encode_impl->codestream_max_size = 1 << 20;
+  struct st22_encode_frame_meta* frame = tx_st22p_encode_get_frame(&ctx->pipeline);
+  if (frame) frame->dst->data_size = 1 << 19;
+  return frame ? tx_st22p_encode_put_frame(&ctx->pipeline, frame, result) : -EBUSY;
 }
 
 /* the encoder's thread and the transport's tasklet */

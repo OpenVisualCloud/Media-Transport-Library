@@ -561,7 +561,7 @@ static void tv_pacing_set_trs(struct st_tx_video_session_impl* s, int pkts_in_fr
 static uint64_t tv_pacing_rtp_stamp(struct st_tx_video_session_impl* s,
                                     enum st10_timestamp_fmt tfmt, uint64_t timestamp) {
   struct st_tx_video_pacing* pacing = &s->pacing;
-  uint64_t delta_ns = (uint64_t)s->ops.rtp_timestamp_delta_us * NS_PER_US;
+  uint64_t delta_ns = pacing->rtp_delta_ns;
   uint64_t tai_for_rtp_ts;
 
   if (s->ops.flags & ST20_TX_FLAG_USER_TIMESTAMP) {

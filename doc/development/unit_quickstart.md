@@ -86,7 +86,7 @@ These cases start threads and have a wall-clock budget. On a busy host, a case c
 
 ## CI
 
-Each job runs `.github/actions/unit-tests`: `script/mtl_install.sh` builds DPDK into the workspace, then `./build.sh unit` and `script/mtl_build_ffmpeg_plugin.sh unit` write `UnitTest.json` and `FfmpegPluginUnitTest.json` to `unit-results/`.
+Each job runs `.github/actions/unit-tests`: `script/mtl_install.sh` builds DPDK into the workspace, then `./build.sh unit` and `script/mtl_build_ffmpeg_plugin.sh unit` write a JSON file each to `unit-results/`. On a self-hosted runner it also runs `SessionLoopbackTest`, which needs free hugepages.
 
 | Job | Workflow | Runs on | When |
 | --- | --- | --- | --- |

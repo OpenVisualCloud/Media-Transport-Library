@@ -49,6 +49,8 @@ dma_sample_sources = files('dma/dma_sample.c', 'sample_util.c')
 # experimental
 redundant_rx_st20_combined_sample_sources = files('experimental/rx_st20_redundant_combined_sample.c',
     'sample_util.c')
+tx_video_session_sample_sources = files('experimental/tx_video_session_sample.c')
+rx_video_session_sample_sources = files('experimental/rx_video_session_sample.c')
 
 # gpu direct
 gpu_direct_tx_sample_sources = files('gpu_direct/tx_st20_pipeline_gpu_direct.c', 'sample_util.c')

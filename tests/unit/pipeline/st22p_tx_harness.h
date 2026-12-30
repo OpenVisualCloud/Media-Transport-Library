@@ -73,6 +73,9 @@ void ut22p_tx_set_ready(ut22p_tx_ctx* ctx, bool ready);
 
 /** Wake a blocking get_frame sleeper (wraps st22p_tx_wake_block). */
 void ut22p_tx_wake_block(ut22p_tx_ctx* ctx);
+/* Runs once, before the next lock of a mutex of the pipeline. */
+void ut22p_tx_before_lock(void (*hook)(void* arg), void* arg);
+int ut22p_tx_set_block_timeout(ut22p_tx_ctx* ctx, uint64_t timeout_ns);
 
 /** Wake a blocking encode_get_frame sleeper, via the callback the encoder
  * device is registered with (wraps tx_st22p_encode_wake_block). */

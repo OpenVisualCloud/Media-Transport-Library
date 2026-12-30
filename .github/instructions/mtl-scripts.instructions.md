@@ -100,7 +100,7 @@ another layer.
 | Kernel release and headers | Host | the host owner |
 | Kernel command line: `intel_iommu=on iommu=pt`, hugepage size | Host | GRUB, `mtl_host_setup.sh` (IOMMU only) |
 | CPU isolation on the command-line (`isolcpus`, `nohz_full`, `rcu_nocbs`), when a host needs it | Host | GRUB |
-| Hugepage reservation per NUMA node, the `/dev/hugepages` mount | Host | `acceptance_setup.sh`, `hugepages_set` MCP tool, `mtl_host_setup.sh` (2 MiB pages, kept for each boot) |
+| Hugepage reservation per NUMA node, the `/dev/hugepages` mount | Host | `acceptance_setup.sh`, `hugepages_set` MCP tool, `mtl_host_setup.sh` (2 MiB pages, kept for each boot). On a GitHub-hosted VM, the `unit-tests` action |
 | CPU governor `performance` | Host | `acceptance_setup.sh` |
 | Turbo | Host | BIOS; the performance fixture warns when it is off |
 | `vfio` and `vfio-pci` loaded at boot, `/dev/vfio` udev rule, memlock limit | Host | `mtl_host_setup.sh` |

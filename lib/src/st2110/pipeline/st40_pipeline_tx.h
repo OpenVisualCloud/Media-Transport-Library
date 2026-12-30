@@ -7,6 +7,8 @@
 
 #include "../st_main.h"
 #include "st40_pipeline_api.h"
+#include "st_media_status.h"
+#include "st_media_time.h"
 
 /* Maximum number of late frames that can be dropped in a single next_frame call. */
 #ifndef ST_TX_ST40P_DROP_MAX_BATCH
@@ -47,12 +49,13 @@ struct st40p_tx_ctx {
 
   int frames_per_sec;
   uint64_t frame_period_ns; /* derived from ops.fps at create, non-zero */
+  struct st_tx_media media;
 
   /* for ST40P_TX_FLAG_BLOCK_GET */
   bool block_get;
   pthread_cond_t block_wake_cond;
   pthread_mutex_t block_wake_mutex;
-  uint64_t block_timeout_ns;
+  _Atomic uint64_t block_timeout_ns; /* set while other threads wait */
   uint32_t wake_block_cnt;
 
   /* get frame stat */
@@ -76,6 +79,7 @@ struct st40p_tx_frame {
   struct st40_frame* anc_frame;
   uint32_t seq_number;
   bool frame_done_cb_called; /* frame done callback called */
+  struct st_tx_media_frame media;
 };
 
 #if defined(__cplusplus)

@@ -106,6 +106,7 @@ static int rx_st30p_frame_ready(void* priv, void* addr, struct st30_rx_frame_met
     /* relaxed atomic: written from tasklet, read from any thread via
      * st30p_rx_get_session_stats(); no ordering vs other state required. */
     atomic_fetch_add_explicit(&ctx->stat_frames_dropped, 1, memory_order_relaxed);
+    st_rx_media_count(&ctx->media.no_buffer);
     return -EBUSY;
   }
 
@@ -118,6 +119,7 @@ static int rx_st30p_frame_ready(void* priv, void* addr, struct st30_rx_frame_met
   frame->receive_timestamp = meta->timestamp_first_pkt;
   frame->rtp_timestamp = meta->rtp_timestamp;
   frame->status = meta->status;
+  st_rx_media_count(&ctx->media.ready);
   atomic_store_explicit(&framebuff->stat, ST30P_RX_FRAME_READY, memory_order_release);
   /* point to next */
   ctx->framebuff_producer_idx = rx_st30p_next_idx(ctx, framebuff->idx);
@@ -327,7 +329,8 @@ struct st30_frame* st30p_rx_get_frame(st30p_rx_handle handle) {
   if (!framebuff && ctx->block_get) { /* wait here */
     struct timespec deadline;
     clock_gettime(MT_THREAD_TIMEDWAIT_CLOCK_ID, &deadline);
-    timespec_add_ns(&deadline, ctx->block_timeout_ns);
+    timespec_add_ns(&deadline,
+                    atomic_load_explicit(&ctx->block_timeout_ns, memory_order_relaxed));
     mt_pthread_mutex_lock(&ctx->block_wake_mutex);
     while (!ctx->block_wake_pending &&
            !atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) {
@@ -427,6 +430,16 @@ int st30p_rx_put_frame_abort(st30p_rx_handle handle, struct st30_frame* frame) {
 out:
   MT_HANDLE_RELEASE(ctx);
   return ret;
+}
+
+void st30p_rx_media_status(st30p_rx_handle pipe, struct st_media_status* m) {
+  struct st30p_rx_ctx* ctx = pipe;
+  const struct st_rx_audio_session_impl* s = ctx->transport->impl;
+
+  st_rx_media_ports(&s->port_user_stats.common, m);
+  st_rx_media_frames(&ctx->media, m);
+  m->frames_incomplete = ST_MEDIA_READ(s->port_user_stats.stat_frames_incomplete);
+  m->pkts_no_buffer = ST_MEDIA_READ(s->port_user_stats.stat_slot_get_frame_fail);
 }
 
 int st30p_rx_free(st30p_rx_handle handle) {
@@ -650,7 +663,7 @@ int st30p_rx_set_block_timeout(st30p_rx_handle handle, uint64_t timedwait_ns) {
 
   MT_HANDLE_GUARD(ctx, MT_ST30_HANDLE_PIPELINE_RX, -EIO);
 
-  ctx->block_timeout_ns = timedwait_ns;
+  atomic_store_explicit(&ctx->block_timeout_ns, timedwait_ns, memory_order_relaxed);
   MT_HANDLE_RELEASE(ctx);
   return 0;
 }

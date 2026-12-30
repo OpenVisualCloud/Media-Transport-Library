@@ -340,6 +340,7 @@ static int rx_st20p_frame_ready(void* priv, void* frame,
   if (!framebuff) {
     rte_atomic32_inc(&ctx->stat_busy);
     atomic_fetch_add_explicit(&ctx->stat_frames_dropped, 1, memory_order_relaxed);
+    st_rx_media_count(&ctx->media.no_buffer);
     return rx_st20p_refuse_frame(ctx, frame, meta, -EBUSY);
   }
 
@@ -411,6 +412,8 @@ static int rx_st20p_frame_ready(void* priv, void* frame,
       err("%s(%d), wrong user_meta_size\n", __func__, ctx->idx);
     }
   }
+
+  st_rx_media_count(&ctx->media.ready);
 
   /* ask app to consume src frame directly */
   if (ctx->derive || (ctx->ops.flags & ST20P_RX_FLAG_PKT_CONVERT)) {
@@ -597,6 +600,7 @@ static int rx_st20p_convert_put_frame(void* priv, struct st20_convert_frame_meta
   dbg("%s(%d), frame %u result %d\n", __func__, idx, convert_idx, result);
   if (result < 0) {
     /* free the frame */
+    st_rx_media_count(&ctx->media.codec);
     st20_rx_put_framebuff(ctx->transport, framebuff->src.addr[0]);
     atomic_store_explicit(&framebuff->stat, ST20P_RX_FRAME_FREE, memory_order_release);
     rte_atomic32_inc(&ctx->stat_convert_fail);
@@ -1056,7 +1060,8 @@ struct st_frame* st20p_rx_get_frame(st20p_rx_handle handle) {
     if (!framebuff && ctx->block_get) { /* wait here */
       struct timespec deadline;
       clock_gettime(MT_THREAD_TIMEDWAIT_CLOCK_ID, &deadline);
-      timespec_add_ns(&deadline, ctx->block_timeout_ns);
+      timespec_add_ns(&deadline,
+                      atomic_load_explicit(&ctx->block_timeout_ns, memory_order_relaxed));
       mt_pthread_mutex_lock(&ctx->block_wake_mutex);
       while (!ctx->block_wake_pending &&
              !atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) {
@@ -1091,7 +1096,8 @@ struct st_frame* st20p_rx_get_frame(st20p_rx_handle handle) {
     if (!framebuff && ctx->block_get) { /* wait here */
       struct timespec deadline;
       clock_gettime(MT_THREAD_TIMEDWAIT_CLOCK_ID, &deadline);
-      timespec_add_ns(&deadline, ctx->block_timeout_ns);
+      timespec_add_ns(&deadline,
+                      atomic_load_explicit(&ctx->block_timeout_ns, memory_order_relaxed));
       mt_pthread_mutex_lock(&ctx->block_wake_mutex);
       while (!ctx->block_wake_pending &&
              !atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) {
@@ -1337,6 +1343,11 @@ st20p_rx_handle st20p_rx_create(mtl_handle mt, struct st20p_rx_ops* ops) {
   return ctx;
 }
 
+void st20p_rx_media_status(st20p_rx_handle pipe, struct st_media_status* m) {
+  struct st20p_rx_ctx* ctx = pipe;
+  st_rx_media_video(&ctx->media, ctx->transport->impl, m);
+}
+
 int st20p_rx_free(st20p_rx_handle handle) {
   struct st20p_rx_ctx* ctx = handle;
   struct mtl_main_impl* impl = ctx->impl;
@@ -1547,7 +1558,7 @@ int st20p_rx_set_block_timeout(st20p_rx_handle handle, uint64_t timedwait_ns) {
 
   MT_HANDLE_GUARD(ctx, MT_ST20_HANDLE_PIPELINE_RX, -EIO);
 
-  ctx->block_timeout_ns = timedwait_ns;
+  atomic_store_explicit(&ctx->block_timeout_ns, timedwait_ns, memory_order_relaxed);
   MT_HANDLE_RELEASE(ctx);
   return 0;
 }

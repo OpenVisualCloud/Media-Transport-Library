@@ -1528,6 +1528,7 @@ int tv_attach(struct mtl_main_impl* impl, struct st_tx_video_sessions_mgr* mgr,
   int ret;
 
   s->ops = *ops;
+  s->pacing.rtp_delta_ns = (uint64_t)ops->rtp_timestamp_delta_us * NS_PER_US;
   s->s_type = s_type;
   ret = tv_init_format(s, ops, st22_frame_ops);
   if (ret < 0) return ret;
