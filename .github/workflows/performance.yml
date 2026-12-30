@@ -39,7 +39,7 @@ on:
         type: boolean
         default: true
       baseline:
-        description: 'Compare with this branch, tag or SHA, e.g. main: each case with a fixed load (90 % of its goal, or num_sessions), both builds in turn, then the most sessions of each'
+        description: 'Compare with this branch, tag or SHA, e.g. main: each case with a fixed load (90 % of its goal, or num_sessions), both builds in turn, then the most sessions of each. The default filter takes about 9 h'
         required: false
         type: string
 

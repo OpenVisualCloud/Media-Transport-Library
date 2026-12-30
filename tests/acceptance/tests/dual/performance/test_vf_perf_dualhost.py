@@ -1033,10 +1033,14 @@ def _ramp(
     hosts = {"tx": k["tx_host"], "rx": k["rx_host"]}
     builds = {"tx": k["build_tx"], "rx": k["build_rx"]}
     sut = k["direction"]
-    if not perf_ramp.supported(hosts[sut], f"{builds[sut]}/{RXTXAPP_EXE}"):
+    # Both apps get the signal, and it ends an app that does not know it.
+    if not all(
+        perf_ramp.supported(host, f"{builds[side]}/{RXTXAPP_EXE}")
+        for side, host in hosts.items()
+    ):
         return {
             "sessions": 0,
-            "limit": "the RxTxApp of this build has no signal",
+            "limit": "the RxTxApp of a build has no signal",
             "steps": [],
         }
     media = k["media_config"]
