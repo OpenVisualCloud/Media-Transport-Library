@@ -15,6 +15,10 @@ Media Transport Library
    :alt: Media Transport Library: send and receive live video, audio and ancillary data over IP networks, in software, on standard Intel Xeon servers and Ethernet NICs
    :align: center
 
+MTL sends and receives live video, audio and ancillary data over IP networks, as
+the standard SMPTE ST 2110 describes. It runs on standard servers and network
+cards.
+
 The demo below shows SMPTE ST 2022-7 seamless redundancy with the
 :doc:`MTL with MXL <ecosystem/MTL_with_MXL/README>` bridge. MTL receives an
 ST 2110-20 stream over a primary and a redundant path on Intel E835 NICs,
@@ -26,22 +30,98 @@ different packets, the merged output keeps playing.
    :alt: ST 2022-7 seamless redundancy demo: the merged output keeps playing while the primary or the redundant path is cut or drops packets
    :align: center
 
+I Want To ...
+-------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 45 55
+
+   * - I want to
+     - Start here
+   * - try it now, without a network card
+     - :doc:`Your first stream in 10 minutes <doc/guide/first_stream>`
+   * - write a program that sends or receives
+     - :doc:`Guide to the session API <doc/guide/README>`
+   * - copy a program: player, recorder, live source, forwarder, monitor
+     - :doc:`Recipes <doc/guide/recipes>`
+   * - keep video, audio and captions in step
+     - :doc:`Time <doc/guide/time>`
+   * - find out why there is no picture
+     - :doc:`Errors and numbers <doc/guide/errors>`
+   * - move an old program (``st20p_*``, ``st20_*`` and the like)
+     - :doc:`From the old API <doc/guide/from_old_api>`
+   * - set up a computer with a network card
+     - :doc:`Build Guide <doc/getting_started/build>` and :doc:`Run Guide <doc/getting_started/run>`
+   * - use FFmpeg, GStreamer or OBS
+     - :doc:`FFmpeg <ecosystem/ffmpeg_plugin/README>`, :doc:`GStreamer <ecosystem/gstreamer_plugin/README>`, :doc:`OBS <ecosystem/obs_mtl/README>`
+   * - use Python or Rust
+     - :doc:`Python <python/README>`, :doc:`Rust <rust/README>`
+   * - know how MTL works inside
+     - :doc:`Design Guide <doc/design>`
+
+Session API
+-----------
+
+One set of calls for all media. Use it for all new programs. It is still marked
+experimental: build your program again with each release.
+
 .. toctree::
    :maxdepth: 1
+   :caption: Session API:
+
+   Start of the guide <doc/guide/README.md>
+   Your first stream <doc/guide/first_stream.md>
+   doc/guide/how_it_works.md
+   doc/guide/sending.md
+   doc/guide/receiving.md
+   doc/guide/time.md
+   doc/guide/video.md
+   doc/guide/compressed.md
+   doc/guide/audio.md
+   Ancillary data <doc/guide/anc.md>
+   doc/guide/redundancy.md
+   doc/guide/errors.md
+   Threads and the end <doc/guide/threads.md>
+   doc/guide/recipes.md
+   doc/guide/from_old_api.md
+   doc/guide/limits.md
+
+Old API (Will Be Deprecated)
+----------------------------
+
+The old API will be deprecated in the next release. Use the
+:doc:`session API <doc/guide/README>` for new programs.
+
+.. toctree::
+   :maxdepth: 1
+   :caption: Old API (Will Be Deprecated):
+
+   What it is still for <doc/old_api/README.md>
+   doc/old_api/pipeline.md
+   doc/old_api/session_level.md
+   doc/old_api/options.md
+
+About MTL
+---------
+
+.. toctree::
+   :maxdepth: 1
+   :caption: About MTL:
 
    Introduction <README.md>
+   Documentation Map <doc/README.md>
    security.md
    CHANGELOG.md
    Licensing <ATTRIBUTION.md>
 
-Getting Started
-----------------
+Build and Run
+-------------
 
 .. toctree::
    :maxdepth: 1
-   :caption: Getting Started:
+   :caption: Build and Run:
 
-   Documentation Map <doc/README.md>
    doc/getting_started/build.md
    doc/getting_started/nic_drivers.md
    doc/getting_started/run.md
@@ -50,7 +130,6 @@ Getting Started
    doc/getting_started/i226.md
    Scripts <script/README.md>
    MTL Manager <manager/README.md>
-   doc/design.md
 
 Platforms
 ----------
@@ -106,15 +185,14 @@ Debugging
    doc/debugging/usdt.md
    doc/debugging/asan.md
 
-Sample Application
--------------------
+Samples
+-------
 
 .. toctree::
    :maxdepth: 1
-   :caption: Sample Application:
+   :caption: Samples:
 
    app/sample/README.md
-   app/sample/msvc/README.md
    app/v4l2_to_ip/README.md
    doc/getting_started/configuration_guide.md
 
@@ -138,6 +216,7 @@ Development and Testing
    :maxdepth: 1
    :caption: Development and Testing:
 
+   doc/design.md
    doc/development/coding_standard.md
    doc/development/video_session.md
    doc/development/unit_quickstart.md
@@ -163,18 +242,17 @@ Tests
    doc/tests/fuzz.md
    doc/tests/test_plan.md
 
-Doxygen
---------
+API Reference
+-------------
 
 .. toctree::
    :maxdepth: 1
-   :caption: Doxygen:
+   :caption: API Reference:
 
-   doc/development/doxygen.md
-   doc/doxygen/solution_overview.md
-   doc/doxygen/main_page.md
    doc/doxygen/api.md
    doc/doxygen/programmers_guide.md
+   doc/doxygen/main_page.md
+   doc/development/doxygen.md
 
 Other
 ------
@@ -198,7 +276,6 @@ Experimental features
    :maxdepth: 1
    :caption: Experimental features:
 
-   doc/experimental/session_api.md
    doc/experimental/kernel_socket.md
    doc/experimental/xdp.md
    doc/experimental/af_xdp.md
