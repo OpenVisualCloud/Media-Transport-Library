@@ -1,0 +1,239 @@
+From 2a01e9c336f2e208905f3959dcf84774e6752f61 Mon Sep 17 00:00:00 2001
+From: Dawid Wesierski <dawid.wesierski@intel.com>
+Date: Wed, 9 Dec 2026 04:11:04 -0500
+Subject: [PATCH] net/iavf: work around PF ctrl_vsi FDIR IRQ race
+
+The ctrl_vsi of each VF on one ice PF shares one MSI-X vector. The PF
+IRQ handler re-enables that vector with GLINT_DYN_CTL CLEARPBA, so it
+can clear the pending IRQ of a VF Flow Director command that completes
+while the handler runs. The PF then waits for its timer and reports a
+timeout.
+
+Serialize VF Flow Director add, delete, and check virtchnl commands
+across threads with a pthread mutex, and across Linux processes that
+share a PF with flock on a per-PF file. The file is in the parent of
+the EAL runtime directory, which EAL makes with mode 0700. Open it
+with O_NOFOLLOW, and log one warning when it cannot be locked or when
+EAL has no runtime directory.
+
+Take no lock in the EAL interrupt thread, because that thread delivers
+the PF replies.
+
+Wait 500 us before releasing the lock after add and delete commands so
+the PF ctrl_vsi IRQ handler finishes Tx cleanup and CLEARPBA before the
+next VF Flow Director command writes ctrl_vsi.
+
+This does not cover two other cases. A VF reset on the same PF releases
+a ctrl_vsi and masks the shared vector. The Tx completion IRQ of one
+command can also run the handler just before its Rx status arrives.
+
+Signed-off-by: Dawid Wesierski <dawid.wesierski@intel.com>
+---
+ drivers/net/intel/iavf/iavf_vchnl.c | 139 ++++++++++++++++++++++++++++
+ 1 file changed, 139 insertions(+)
+
+diff --git a/drivers/net/intel/iavf/iavf_vchnl.c b/drivers/net/intel/iavf/iavf_vchnl.c
+index cbabe13..3f735e9 100644
+--- a/drivers/net/intel/iavf/iavf_vchnl.c
++++ b/drivers/net/intel/iavf/iavf_vchnl.c
+@@ -3,6 +3,10 @@
+  */
+ 
+ #include <fcntl.h>
++#ifdef RTE_EXEC_ENV_LINUX
++#include <limits.h>
++#include <sys/file.h>
++#endif
+ #include <stdio.h>
+ #include <errno.h>
+ #include <stdint.h>
+@@ -1865,6 +1869,129 @@ iavf_add_del_vlan(struct iavf_adapter *adapter, uint16_t vlanid, bool add)
+ 	return err;
+ }
+ 
++/* Only one VF Flow Director command can be in flight on a PF. */
++static pthread_mutex_t iavf_fdir_cmd_lock;
++
++RTE_INIT(iavf_fdir_cmd_lock_init)
++{
++	pthread_mutex_init(&iavf_fdir_cmd_lock, NULL);
++}
++
++#ifdef RTE_EXEC_ENV_LINUX
++/* Lock the per-PF file in the parent of the EAL runtime directory. EAL makes
++ * that directory with mode 0700, so the processes of one user share it for
++ * each file prefix, and other users cannot put a file in it.
++ */
++static int
++iavf_fdir_lock_file(struct iavf_adapter *adapter)
++{
++	static bool warned;
++	struct iavf_info *vf = IAVF_DEV_PRIVATE_TO_VF(adapter);
++	const struct rte_pci_device *pci_dev;
++	char sysfs[PATH_MAX], link[PATH_MAX], dir[PATH_MAX], path[PATH_MAX];
++	char pf_name[PATH_MAX];
++	char *slash;
++	ssize_t n;
++	int ret;
++	int fd;
++
++	if (vf->eth_dev == NULL)
++		return -1;
++
++	pci_dev = RTE_CLASS_TO_BUS_DEVICE(vf->eth_dev, *pci_dev);
++	snprintf(sysfs, sizeof(sysfs), "/sys/bus/pci/devices/" PCI_PRI_FMT "/physfn",
++		 pci_dev->addr.domain, pci_dev->addr.bus,
++		 pci_dev->addr.devid, pci_dev->addr.function);
++	n = readlink(sysfs, link, sizeof(link) - 1);
++	if (n > 0) {
++		link[n] = '\0';
++		slash = strrchr(link, '/');
++		snprintf(pf_name, sizeof(pf_name), "%s", slash ? slash + 1 : link);
++	} else {
++		snprintf(pf_name, sizeof(pf_name), "%04x:%02x",
++			 pci_dev->addr.domain, pci_dev->addr.bus);
++	}
++
++	snprintf(dir, sizeof(dir), "%s", rte_eal_get_runtime_dir());
++	slash = strrchr(dir, '/');
++	if (slash == NULL || slash == dir) {
++		/* No runtime directory: do not put the file in / */
++		snprintf(path, sizeof(path), "(no EAL runtime directory)");
++		errno = ENOENT;
++		fd = -1;
++		goto fail;
++	}
++	*slash = '\0';
++
++	ret = snprintf(path, sizeof(path), "%s/iavf_fdir_%s.lock", dir, pf_name);
++	if (ret < 0 || ret >= (int)sizeof(path)) {
++		errno = ENAMETOOLONG;
++		fd = -1;
++		goto fail;
++	}
++
++	fd = open(path, O_RDONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
++	if (fd < 0)
++		goto fail;
++
++	while (flock(fd, LOCK_EX) < 0) {
++		if (errno == EINTR)
++			continue;
++		close(fd);
++		fd = -1;
++		goto fail;
++	}
++	return fd;
++
++fail:
++	if (!warned) {
++		PMD_DRV_LOG(WARNING,
++			    "Cannot lock %s: %s, FDIR commands of other processes on this PF are not serialized",
++			    path, strerror(errno));
++		warned = true;
++	}
++	return fd;
++}
++#endif
++
++/* Return false, and take no lock, in the EAL interrupt thread: it delivers
++ * the PF replies, so it must not wait for a command that waits for a reply.
++ */
++static bool
++iavf_fdir_lock(struct iavf_adapter *adapter, int *fd)
++{
++	*fd = -1;
++	if (rte_thread_is_intr())
++		return false;
++
++	pthread_mutex_lock(&iavf_fdir_cmd_lock);
++#ifdef RTE_EXEC_ENV_LINUX
++	*fd = iavf_fdir_lock_file(adapter);
++#else
++	RTE_SET_USED(adapter);
++#endif
++	return true;
++}
++
++static void
++iavf_fdir_unlock(bool locked, int fd, bool settle)
++{
++	if (!locked)
++		return;
++	/* Let PF ctrl_vsi IRQ handler finish Tx cleanup and CLEARPBA
++	 * before the next VF Flow Director command writes ctrl_vsi.
++	 */
++	if (settle)
++		rte_delay_us_sleep(500);
++#ifdef RTE_EXEC_ENV_LINUX
++	if (fd >= 0)
++		close(fd);
++#else
++	RTE_SET_USED(fd);
++#endif
++	pthread_mutex_unlock(&iavf_fdir_cmd_lock);
++}
++
+ int
+ iavf_fdir_add(struct iavf_adapter *adapter,
+ 	struct iavf_fdir_conf *filter)
+@@ -1873,6 +2000,8 @@ iavf_fdir_add(struct iavf_adapter *adapter,
+ 	struct virtchnl_fdir_add *fdir_ret;
+ 	uint8_t msg_buf[IAVF_AQ_BUF_SZ] = {0};
+ 	struct iavf_cmd_info args;
++	bool locked;
++	int lock_fd;
+ 	int err;
+ 
+ 	filter->add_fltr.vsi_id = vf->vsi_res->vsi_id;
+@@ -1884,7 +2013,9 @@ iavf_fdir_add(struct iavf_adapter *adapter,
+ 	args.out_buffer = msg_buf;
+ 	args.out_size = IAVF_AQ_BUF_SZ;
+ 
++	locked = iavf_fdir_lock(adapter, &lock_fd);
+ 	err = iavf_execute_vf_cmd_safe(adapter, &args);
++	iavf_fdir_unlock(locked, lock_fd, true);
+ 	if (err) {
+ 		PMD_DRV_LOG(ERR, "fail to execute command OP_ADD_FDIR_FILTER");
+ 		return err;
+@@ -1933,6 +2064,8 @@ iavf_fdir_del(struct iavf_adapter *adapter,
+ 	struct virtchnl_fdir_del *fdir_ret;
+ 	uint8_t msg_buf[IAVF_AQ_BUF_SZ] = {0};
+ 	struct iavf_cmd_info args;
++	bool locked;
++	int lock_fd;
+ 	int err;
+ 
+ 	filter->del_fltr.vsi_id = vf->vsi_res->vsi_id;
+@@ -1944,7 +2077,9 @@ iavf_fdir_del(struct iavf_adapter *adapter,
+ 	args.out_buffer = msg_buf;
+ 	args.out_size = IAVF_AQ_BUF_SZ;
+ 
++	locked = iavf_fdir_lock(adapter, &lock_fd);
+ 	err = iavf_execute_vf_cmd_safe(adapter, &args);
++	iavf_fdir_unlock(locked, lock_fd, true);
+ 	if (err) {
+ 		PMD_DRV_LOG(ERR, "fail to execute command OP_DEL_FDIR_FILTER");
+ 		return err;
+@@ -1980,6 +2115,8 @@ iavf_fdir_check(struct iavf_adapter *adapter,
+ 	struct virtchnl_fdir_add *fdir_ret;
+ 	uint8_t msg_buf[IAVF_AQ_BUF_SZ] = {0};
+ 	struct iavf_cmd_info args;
++	bool locked;
++	int lock_fd;
+ 	int err;
+ 
+ 	filter->add_fltr.vsi_id = vf->vsi_res->vsi_id;
+@@ -1991,7 +2128,9 @@ iavf_fdir_check(struct iavf_adapter *adapter,
+ 	args.out_buffer = msg_buf;
+ 	args.out_size = IAVF_AQ_BUF_SZ;
+ 
++	locked = iavf_fdir_lock(adapter, &lock_fd);
+ 	err = iavf_execute_vf_cmd_safe(adapter, &args);
++	iavf_fdir_unlock(locked, lock_fd, false);
+ 	if (err) {
+ 		PMD_DRV_LOG(ERR, "fail to check flow director rule");
+ 		return err;
+-- 
+2.47.3
+
