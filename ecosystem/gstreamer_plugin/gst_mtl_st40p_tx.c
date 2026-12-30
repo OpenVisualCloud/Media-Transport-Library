@@ -453,7 +453,7 @@ static gboolean gst_mtl_st40p_tx_session_create(Gst_Mtl_St40p_Tx* sink) {
   }
 
   ops_tx.name = "st40sink";
-  ops_tx.priv = sink;
+  ops_tx.priv = &sink->queue_lost;
   if (sink->framebuff_cnt) {
     ops_tx.framebuff_cnt = sink->framebuff_cnt;
   } else {
@@ -501,7 +501,8 @@ static gboolean gst_mtl_st40p_tx_session_create(Gst_Mtl_St40p_Tx* sink) {
   else
     ops_tx.max_udw_buff_size = DEFAULT_MAX_UDW_SIZE;
 
-  ops_tx.flags |= ST40P_TX_FLAG_BLOCK_GET;
+  ops_tx.flags |= ST40P_TX_FLAG_BLOCK_GET | ST40P_TX_FLAG_NOTIFY_EVENT;
+  ops_tx.notify_event = gst_mtl_common_tx_event;
   if (sink->use_pts_for_pacing) {
     ops_tx.flags |= ST40P_TX_FLAG_USER_PACING;
   } else if (sink->pts_for_pacing_offset) {
@@ -948,6 +949,11 @@ static GstFlowReturn gst_mtl_st40p_tx_chain(GstPad* pad, GstObject* parent,
 
   if (!sink->tx_handle) {
     GST_ERROR("Tx handle not initialized");
+    return GST_FLOW_ERROR;
+  }
+  if (g_atomic_int_get(&sink->queue_lost)) {
+    GST_ERROR("The TX queue is lost");
+    gst_buffer_unref(buf);
     return GST_FLOW_ERROR;
   }
 
