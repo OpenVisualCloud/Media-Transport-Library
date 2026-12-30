@@ -8,13 +8,13 @@
 host: Xeon 6767P, E830 2x100G, kernel 6.8.0-163, microcode 0x1000380
 test_time: 120
 cases:
-  TX SC @ 59fps / 1080p: [36, 1, 3560]
-  TX MC @ 59fps / 1080p: [36, 1, 3460]
+  TX SC @ 59fps / 1080p: [52, 1, 14950]
+  TX MC @ 59fps / 1080p: [68, 2, 3990]
   RX SC @ 59fps / 1080p: [27, 1, 11770]
-  RX SC +DMA @ 59fps / 1080p: [36, 1, 12470]
+  RX SC +DMA @ 59fps / 1080p: [50, 1, 24950]
   RX MC @ 59fps / 1080p: [36, 2, 4320]
   RX MC +DMA @ 59fps / 1080p: [36, 1, 12130]
-  REDUNDANT TX SC @ 59fps / 1080p: [29, 1, 11800]
+  REDUNDANT TX SC @ 59fps / 1080p: [30, 1, 16580]
   REDUNDANT TX MC @ 59fps / 1080p: [36, 2, 2770]
   REDUNDANT RX SC @ 59fps / 1080p: [22, 1, 11090]
   REDUNDANT RX SC +DMA @ 59fps / 1080p: [33, 1, 20840]
