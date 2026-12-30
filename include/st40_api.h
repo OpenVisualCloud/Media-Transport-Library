@@ -86,7 +86,7 @@ typedef struct st_rx_ancillary_session_handle_impl* st40_rx_handle;
  * For ST40_TYPE_FRAME_LEVEL, st40_frame.data/data_size carry one data item of at
  * most 1436 bytes (meta[]/meta_num are ignored), sent as one RTP packet per frame
  * with marker 0, with the Data Item Type and K-bit taken from fmd_dit/fmd_k_bit. A
- * larger item is not sent; the frame is handed back through notify_frame_done. An
+ * larger item is not sent; notify_frame_done gives the frame back as dropped. An
  * empty frame (data_size 0) is sent as a zero-item packet, the RTP header alone.
  * ST 2110-41 requires a packet at least every 500 ms, so keep frames flowing.
  * For ST40_TYPE_RTP_LEVEL, the app builds struct st40_fmd_rtp_hdr packets in

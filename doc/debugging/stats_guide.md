@@ -181,7 +181,7 @@ frames did the app receive / drop / send".
 | `stat_frames_dropped`   | RX | Frames the pipeline could not deliver (no free user slot) |
 | `stat_frames_corrupted` | RX | Frames delivered with `ST_FRAME_STATUS_CORRUPTED` (unrecovered intra-frame loss). ST40p hands such a frame up unconditionally; ST20p and ST30p only when `RECEIVE_INCOMPLETE_FRAME` is set |
 | `stat_frames_sent`      | TX | Frames at least one port sent whole (`notify_frame_done(COMPLETE)`) |
-| `stat_frames_dropped`   | TX | Frames that were not sent (`notify_frame_done(DROPPED)`): handed over too late, given back with `put_frame_abort`, or sent whole by no port, as with no link on any port |
+| `stat_frames_dropped`   | TX | Frames that were not sent (`notify_frame_done(DROPPED)`): handed over too late, given back with `put_frame_abort`, refused by the packet builder, or sent whole by no port, as with no link on any port |
 
 Populated by pipeline session types (`ST20p`, `ST30p`, `ST40p` for both
 RX and TX). For transport-only paths and types with no per-frame

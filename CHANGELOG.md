@@ -1,5 +1,6 @@
 # Changelog
 
+* st40 TX: a frame that the packet builder refuses, as with ANC data over one packet, is told as `ST_FRAME_STATUS_DROPPED`, and st40p counts it in `stat_frames_dropped`, not in `stat_frames_sent`
 * st30/st40 TX: a hung TX queue is noticed on each kind of queue, and one lost queue no longer stops the other port. With a hung queue `get_frame` no longer times out: watch for `ST_FRAME_STATUS_DROPPED`, `stat_frames_dropped`, or the new last field `notify_event` of the ops, read with the new flag `NOTIFY_EVENT` of `ST30_TX`, `ST30P_TX`, `ST40_TX` or `ST40P_TX`
 * st30/st40 TX: with no link on a port its packets are dropped at their time on each kind of TX queue: the other port goes on, and nothing leaves in a late burst. A frame that no port sent is told as `ST_FRAME_STATUS_DROPPED`, in the new last field `status` of the TX frame meta, and st30p and st40p count it in `stat_frames_dropped`: `stat_frames_sent` stands still in an outage
 * st20/st22 TX: `notify_frame_done` gets `ST_FRAME_STATUS_DROPPED` for a frame that no session port sent whole, as with no link on any port, also in the new last field `status` of the st20 and st22 TX frame meta. st20p counts it in `stat_frames_dropped`: `stat_frames_sent` stands still in an outage. A frame that left on one of two ports is sent

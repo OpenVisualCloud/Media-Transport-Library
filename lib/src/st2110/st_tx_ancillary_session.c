@@ -106,6 +106,7 @@ static void tx_ancillary_session_abort_frame(struct mtl_main_impl* impl,
   uint64_t tsc_start = 0;
   if (time_measure) tsc_start = mt_get_tsc(impl);
 
+  tc_meta->status = ST_FRAME_STATUS_DROPPED;
   if (s->ops.notify_frame_done)
     s->ops.notify_frame_done(s->ops.priv, s->st40_frame_idx, tc_meta);
   if (time_measure) {

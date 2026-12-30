@@ -451,7 +451,10 @@ TEST_F(St40TxFmdTest, OversizedDataItemAbortsFrame) {
 
   step_frame();
 
-  EXPECT_EQ(ut_txa_notify_frame_done_calls(ctx_), 1);
+  int complete, dropped;
+  ut_txa_pipe_get_told(ctx_, &complete, &dropped);
+  EXPECT_EQ(complete, 0);
+  EXPECT_EQ(dropped, 1);
   EXPECT_EQ(ut_txa_stat_build_ret_code(ctx_), ut_txa_err_anc_too_large());
   EXPECT_TRUE(ut_txa_session_waiting_frame(ctx_));
   EXPECT_EQ(ut_txa_queued_packets(ctx_), 0u);
