@@ -40,6 +40,7 @@ struct st40p_rx_ctx {
   uint16_t framebuff_cnt;
   uint16_t framebuff_producer_idx;
   uint16_t framebuff_consumer_idx;
+  uint32_t framebuff_sequence_number;
   struct st40p_rx_frame* framebuffs;
   bool ready;
 
@@ -74,6 +75,7 @@ struct st40p_rx_frame {
   struct st40_frame_info frame_info;
   struct st40_meta meta[ST40_MAX_META];
   uint16_t idx;
+  uint32_t seq_number; /* order in which the transport gave it */
 };
 
 #if defined(__cplusplus)

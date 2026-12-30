@@ -34,6 +34,9 @@
  *     EVERY return after MT_HANDLE_GUARD must go through MT_HANDLE_RELEASE
  *     (typically via `goto out`). Missing a release is a ref leak that
  *     hangs *_free() forever in mt_handle_drain.
+ *     An RX pipeline's transport callback also takes a ref around its call to the
+ *     codec plugin. *_free() gives the plugin back while callbacks still run: it waits
+ *     for a call in progress, and later callbacks skip the plugin.
  *
  *   - *_free() calls mt_handle_begin_destroy() (CAS 0->1; one winner; loser
  *     gets -EBUSY), wakes any blocking sleeper via wake_on_destroy, drains

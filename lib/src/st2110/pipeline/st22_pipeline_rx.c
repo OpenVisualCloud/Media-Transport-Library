@@ -49,6 +49,8 @@ static void rx_st22p_block_wake_all(struct st22p_rx_ctx* ctx) {
 
 static void rx_st22p_decode_notify_frame_ready(struct st22p_rx_ctx* ctx) {
   if (ctx->derive) return; /* no decoder for derive mode */
+  /* st22p_rx_free() waits for this ref, then puts the plugin while frames still come */
+  MT_HANDLE_GUARD_VOID(ctx, MT_ST22_HANDLE_PIPELINE_RX);
 
   struct st22_decode_session_impl* decoder = ctx->decode_impl;
   struct st22_decode_dev_impl* dev_impl = decoder->parent;
@@ -63,6 +65,7 @@ static void rx_st22p_decode_notify_frame_ready(struct st22p_rx_ctx* ctx) {
     mt_pthread_cond_signal(&ctx->decode_block_wake_cond);
     mt_pthread_mutex_unlock(&ctx->decode_block_wake_mutex);
   }
+  MT_HANDLE_RELEASE(ctx);
 }
 
 static void rx_st22p_notify_frame_available(struct st22p_rx_ctx* ctx) {
@@ -101,17 +104,17 @@ static struct st22p_rx_frame* rx_st22p_next_available(
   return NULL;
 }
 
-/* Scan from idx_start for a framebuff in state `desired` and atomically claim
- * it by transitioning it to `claimed`. A concurrent thread can win the race on
+/* Scan for the oldest framebuff in state `desired` and atomically claim it by
+ * transitioning it to `claimed`. A concurrent thread can win the race on
  * the scanned candidate between the scan and the claim; on a lost race this
  * keeps scanning instead of giving up, so the caller only sees NULL once every
  * slot has genuinely been checked and found unavailable. */
-static struct st22p_rx_frame* rx_st22p_claim_available(
-    struct st22p_rx_ctx* ctx, uint16_t idx_start, enum st22p_rx_frame_status desired,
-    enum st22p_rx_frame_status claimed) {
+static struct st22p_rx_frame* rx_st22p_claim_oldest(struct st22p_rx_ctx* ctx,
+                                                    enum st22p_rx_frame_status desired,
+                                                    enum st22p_rx_frame_status claimed) {
   struct st22p_rx_frame* framebuff;
 
-  while ((framebuff = rx_st22p_next_available(ctx, idx_start, desired))) {
+  while ((framebuff = ST_OLDEST_FRAMEBUFF(ctx, desired))) {
     uint32_t expected = desired;
     if (atomic_compare_exchange_strong_explicit(&framebuff->stat, &expected, claimed,
                                                 memory_order_acq_rel,
@@ -122,20 +125,59 @@ static struct st22p_rx_frame* rx_st22p_claim_available(
   return NULL;
 }
 
+/* ctx->transport is set only once st22_rx_create() returns */
+static void rx_st22p_park_frame(struct st22p_rx_ctx* ctx, void* frame) {
+  for (uint16_t i = 0; i < ctx->framebuff_cnt; i++) {
+    void* none = NULL;
+    if (atomic_compare_exchange_strong(&ctx->framebuffs[i].parked, &none, frame)) return;
+  }
+  err("%s(%d), no slot to park frame %p\n", __func__, ctx->idx, frame);
+}
+
+/* create and frame_ready both flush; the exchange puts each parked frame back once */
+static void rx_st22p_put_parked_frames(struct st22p_rx_ctx* ctx) {
+  for (uint16_t i = 0; i < ctx->framebuff_cnt; i++) {
+    void* frame = atomic_exchange(&ctx->framebuffs[i].parked, NULL);
+    if (frame) st22_rx_put_framebuff(ctx->transport, frame);
+  }
+}
+
+static void rx_st22p_set_ready(struct st22p_rx_ctx* ctx) {
+  ctx->ready = true;
+  rx_st22p_put_parked_frames(ctx);
+}
+
+/* the session puts back a refused complete frame, but an incomplete one is ours */
+static int rx_st22p_refuse_frame(struct st22p_rx_ctx* ctx, void* frame,
+                                 struct st22_rx_frame_meta* meta, int ret) {
+  if (st_is_frame_complete(meta->status)) return ret;
+
+  if (ctx->ready)
+    st22_rx_put_framebuff(ctx->transport, frame);
+  else
+    rx_st22p_park_frame(ctx, frame);
+  return ret;
+}
+
 static int rx_st22p_frame_ready(void* priv, void* frame,
                                 struct st22_rx_frame_meta* meta) {
   struct st22p_rx_ctx* ctx = priv;
   struct st22p_rx_frame* framebuff;
   int ret;
 
-  if (!ctx->ready) return -EBUSY; /* not ready */
+  if (!ctx->ready) return rx_st22p_refuse_frame(ctx, frame, meta, -EBUSY);
+  /* a frame parked as create set ready may have missed create's flush */
+  if (!ctx->parked_flushed) {
+    rx_st22p_put_parked_frames(ctx);
+    ctx->parked_flushed = true;
+  }
 
   framebuff =
       rx_st22p_next_available(ctx, ctx->framebuff_producer_idx, ST22P_RX_FRAME_FREE);
   /* not any free frame */
   if (!framebuff) {
     rte_atomic32_inc(&ctx->stat_busy);
-    return -EBUSY;
+    return rx_st22p_refuse_frame(ctx, frame, meta, -EBUSY);
   }
 
   MT_USDT_ST22P_RX_FRAME_AVAILABLE(ctx->idx, framebuff->idx, frame, meta->rtp_timestamp,
@@ -148,7 +190,7 @@ static int rx_st22p_frame_ready(void* priv, void* frame,
     if (ret < 0) {
       err("%s(%d), query_ext_frame for frame %u fail %d\n", __func__, ctx->idx,
           framebuff->idx, ret);
-      return ret;
+      return rx_st22p_refuse_frame(ctx, frame, meta, ret);
     }
 
     uint8_t planes = st_frame_fmt_planes(framebuff->dst.fmt);
@@ -164,11 +206,12 @@ static int rx_st22p_frame_ready(void* priv, void* frame,
     if (ret < 0) {
       err("%s(%d), ext_frame check frame %u fail %d\n", __func__, ctx->idx,
           framebuff->idx, ret);
-      return ret;
+      return rx_st22p_refuse_frame(ctx, frame, meta, ret);
     }
   }
 
   framebuff->src.addr[0] = frame;
+  framebuff->seq_number = ctx->framebuff_sequence_number++;
   framebuff->src.data_size = meta->frame_total_size;
   framebuff->src.tfmt = meta->tfmt;
   framebuff->src.timestamp = meta->timestamp;
@@ -264,12 +307,12 @@ static struct st22_decode_frame_meta* rx_st22p_decode_get_frame(void* priv) {
 
   ctx->stat_decode_get_frame_try++;
 
-  /* Claim READY -> IN_DECODING. rx_st22p_claim_available() retries across the
+  /* Claim READY -> IN_DECODING. rx_st22p_claim_oldest() retries across the
    * ring on a lost CAS race, so it only returns NULL once every slot has
    * actually been checked -- unlike a scan-then-single-CAS-attempt, which could
    * give up even while other READY frames remain. */
-  framebuff = rx_st22p_claim_available(ctx, ctx->framebuff_decode_idx,
-                                       ST22P_RX_FRAME_READY, ST22P_RX_FRAME_IN_DECODING);
+  framebuff =
+      rx_st22p_claim_oldest(ctx, ST22P_RX_FRAME_READY, ST22P_RX_FRAME_IN_DECODING);
   if (!framebuff && ctx->decode_block_get) { /* wait here for block mode */
     struct timespec deadline;
     clock_gettime(MT_THREAD_TIMEDWAIT_CLOCK_ID, &deadline);
@@ -278,8 +321,7 @@ static struct st22_decode_frame_meta* rx_st22p_decode_get_frame(void* priv) {
     while (!ctx->decode_block_wake_pending &&
            !atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) {
       framebuff =
-          rx_st22p_claim_available(ctx, ctx->framebuff_decode_idx, ST22P_RX_FRAME_READY,
-                                   ST22P_RX_FRAME_IN_DECODING);
+          rx_st22p_claim_oldest(ctx, ST22P_RX_FRAME_READY, ST22P_RX_FRAME_IN_DECODING);
       if (framebuff) break;
       int _ret = mt_pthread_cond_timedwait(&ctx->decode_block_wake_cond,
                                            &ctx->decode_block_wake_mutex, &deadline);
@@ -291,8 +333,7 @@ static struct st22_decode_frame_meta* rx_st22p_decode_get_frame(void* priv) {
       if (atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) goto out;
       /* get again */
       framebuff =
-          rx_st22p_claim_available(ctx, ctx->framebuff_decode_idx, ST22P_RX_FRAME_READY,
-                                   ST22P_RX_FRAME_IN_DECODING);
+          rx_st22p_claim_oldest(ctx, ST22P_RX_FRAME_READY, ST22P_RX_FRAME_IN_DECODING);
     }
   }
   /* not any ready frame */
@@ -300,7 +341,7 @@ static struct st22_decode_frame_meta* rx_st22p_decode_get_frame(void* priv) {
     dbg("%s(%d), no ready frame\n", __func__, idx);
     goto out;
   }
-  /* point to next */
+  /* only for the dump */
   ctx->framebuff_decode_idx = rx_st22p_next_idx(ctx, framebuff->idx);
 
   ctx->stat_decode_get_frame_succ++;
@@ -625,12 +666,11 @@ struct st_frame* st22p_rx_get_frame(st22p_rx_handle handle) {
 
   ctx->stat_get_frame_try++;
 
-  /* Claim DECODED->IN_USER. rx_st22p_claim_available() retries across the ring
+  /* Claim DECODED->IN_USER. rx_st22p_claim_oldest() retries across the ring
    * on a lost CAS race, so it only returns NULL once every slot has actually
    * been checked -- unlike a scan-then-single-CAS-attempt, which could give up
    * even while other DECODED frames remain (spurious failure under contention). */
-  framebuff = rx_st22p_claim_available(ctx, ctx->framebuff_consumer_idx,
-                                       ST22P_RX_FRAME_DECODED, ST22P_RX_FRAME_IN_USER);
+  framebuff = rx_st22p_claim_oldest(ctx, ST22P_RX_FRAME_DECODED, ST22P_RX_FRAME_IN_USER);
   if (!framebuff && ctx->block_get) {
     struct timespec deadline;
     clock_gettime(MT_THREAD_TIMEDWAIT_CLOCK_ID, &deadline);
@@ -639,8 +679,7 @@ struct st_frame* st22p_rx_get_frame(st22p_rx_handle handle) {
     while (!ctx->block_wake_pending &&
            !atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) {
       framebuff =
-          rx_st22p_claim_available(ctx, ctx->framebuff_consumer_idx,
-                                   ST22P_RX_FRAME_DECODED, ST22P_RX_FRAME_IN_USER);
+          rx_st22p_claim_oldest(ctx, ST22P_RX_FRAME_DECODED, ST22P_RX_FRAME_IN_USER);
       if (framebuff) break;
       int _ret = mt_pthread_cond_timedwait(&ctx->block_wake_cond, &ctx->block_wake_mutex,
                                            &deadline);
@@ -652,15 +691,14 @@ struct st_frame* st22p_rx_get_frame(st22p_rx_handle handle) {
       if (atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) goto out;
       /* get again */
       framebuff =
-          rx_st22p_claim_available(ctx, ctx->framebuff_consumer_idx,
-                                   ST22P_RX_FRAME_DECODED, ST22P_RX_FRAME_IN_USER);
+          rx_st22p_claim_oldest(ctx, ST22P_RX_FRAME_DECODED, ST22P_RX_FRAME_IN_USER);
     }
   }
   /* not any decoded frame */
   if (!framebuff) {
     goto out;
   }
-  /* point to next (best-effort hint; the CAS above is the real guard) */
+  /* only for the dump */
   ctx->framebuff_consumer_idx = rx_st22p_next_idx(ctx, framebuff->idx);
 
   dbg("%s(%d), frame %u succ\n", __func__, idx, framebuff->idx);
@@ -867,7 +905,7 @@ st22p_rx_handle st22p_rx_create(mtl_handle mt, struct st22p_rx_ops* ops) {
   }
 
   /* all ready now */
-  ctx->ready = true;
+  rx_st22p_set_ready(ctx);
   notice("%s(%d), codestream fmt %s, output fmt: %s, flags 0x%x\n", __func__, idx,
          st_frame_fmt_name(ctx->codestream_fmt), st_frame_fmt_name(ops->output_fmt),
          ops->flags);

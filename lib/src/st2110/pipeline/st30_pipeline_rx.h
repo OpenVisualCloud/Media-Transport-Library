@@ -19,6 +19,7 @@ struct st30p_rx_frame {
   _Atomic uint32_t stat;
   struct st30_frame frame;
   uint16_t idx;
+  uint32_t seq_number; /* order in which the transport gave it */
 };
 
 /* See st20p_rx_ctx note re: ->transport lifetime; access via MT_HANDLE_GUARD. */
@@ -38,6 +39,7 @@ struct st30p_rx_ctx {
   uint16_t framebuff_cnt;
   uint16_t framebuff_producer_idx;
   uint16_t framebuff_consumer_idx;
+  uint32_t framebuff_sequence_number;
   struct st30p_rx_frame* framebuffs;
   bool ready;
 

@@ -17,20 +17,22 @@
  * distinctly named local stub at compile time so the two objects cannot both define it
  * as a global symbol. */
 #define st22_rx_put_framebuff ut22p_stub_put_framebuff
+#define rv_st22_free ut22p_stub_rx_free
 #undef MTL_HAS_USDT
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-variable"
 #include "st2110/pipeline/st22_pipeline_rx.c"
 #pragma GCC diagnostic pop
 #undef st22_rx_put_framebuff
+#undef rv_st22_free
 
 #include "common/ut_common.h"
 
 static uint64_t ut22p_stub_calls;
 
 int ut22p_stub_put_framebuff(st22_rx_handle handle, void* frame) {
-  (void)handle;
   (void)frame;
+  if (!handle) return -EIO; /* the real one would crash */
   __atomic_fetch_add(&ut22p_stub_calls, 1, __ATOMIC_RELAXED);
   return 0;
 }
@@ -151,10 +153,19 @@ void ut22p_ctx_set_decoder(ut22p_ctx* ctx) {
   session->parent = &ctx->decode_dev;
   ctx->pipeline.decode_impl = session;
   ctx->pipeline.derive = false;
+  for (int i = 0; i < ctx->framebuff_cnt; i++) {
+    struct st22p_rx_frame* framebuff = &ctx->framebuffs[i];
+    framebuff->decode_frame.src = &framebuff->src;
+    framebuff->decode_frame.dst = &framebuff->dst;
+    framebuff->decode_frame.priv = framebuff;
+  }
 }
 
 void ut22p_set_ready(ut22p_ctx* ctx, bool ready) {
-  ctx->pipeline.ready = ready;
+  if (ready)
+    rx_st22p_set_ready(&ctx->pipeline);
+  else
+    ctx->pipeline.ready = false;
 }
 
 void ut22p_decode_wake_block(ut22p_ctx* ctx) {
@@ -169,6 +180,14 @@ void ut22p_begin_destroy(ut22p_ctx* ctx) {
 
 int ut22p_decode_get_frame(ut22p_ctx* ctx) {
   return rx_st22p_decode_get_frame(&ctx->pipeline) ? 0 : -EBUSY;
+}
+
+struct st22_decode_frame_meta* ut22p_decode_get_meta(ut22p_ctx* ctx) {
+  return rx_st22p_decode_get_frame(&ctx->pipeline);
+}
+
+int ut22p_decode_put_meta(ut22p_ctx* ctx, struct st22_decode_frame_meta* frame) {
+  return rx_st22p_decode_put_frame(&ctx->pipeline, frame, 0);
 }
 
 int ut22p_framebuff_cnt(const ut22p_ctx* ctx) {
@@ -216,6 +235,18 @@ bool ut22p_destroying(const ut22p_ctx* ctx) {
   return atomic_load(&ctx->pipeline.lc_destroying);
 }
 
+void ut22p_park_frame(ut22p_ctx* ctx) {
+  static uint8_t frame;
+  rx_st22p_park_frame(&ctx->pipeline, &frame);
+}
+
+void ut22p_set_query_ext_frame(ut22p_ctx* ctx,
+                               int (*query)(void* priv, struct st_ext_frame* ext_frame,
+                                            struct st22_rx_frame_meta* meta)) {
+  ctx->pipeline.ext_frame = query != NULL;
+  ctx->pipeline.ops.query_ext_frame = query;
+}
+
 void ut22p_set_transport(ut22p_ctx* ctx, st22_rx_handle transport) {
   ctx->pipeline.transport = transport;
 }
@@ -230,4 +261,69 @@ st22p_rx_handle ut22p_rx_create(struct st22p_rx_ops* ops) {
   impl->inf[MTL_PORT_P].socket_id = rte_socket_id();
   snprintf(ops->port.port[MTL_SESSION_PORT_P], MTL_PORT_MAX_LEN, "ut22p_port");
   return st22p_rx_create(impl, ops);
+}
+
+static struct ut_rx_free_hooks ut22p_free_hooks;
+
+int ut22p_stub_rx_free(st22_rx_handle handle) {
+  (void)handle;
+  if (ut22p_free_hooks.transport_free)
+    ut22p_free_hooks.transport_free(ut22p_free_hooks.arg);
+  return 0;
+}
+
+static int ut22p_plugin_notify(st22_decode_priv priv) {
+  (void)priv;
+  ut22p_free_hooks.notify(ut22p_free_hooks.arg);
+  return 0;
+}
+
+static int ut22p_plugin_free(void* priv, st22_decode_priv session) {
+  (void)priv;
+  (void)session;
+  ut22p_free_hooks.plugin_free(ut22p_free_hooks.arg);
+  return 0;
+}
+
+st22p_rx_handle ut22p_plugin_session(const struct ut_rx_free_hooks* hooks) {
+  static struct mtl_main_impl impl;
+  static struct st22_decode_dev_impl dev;
+  static struct mtl_sch_impl sch;
+  static struct st22_rx_video_session_handle_impl transport;
+  const uint16_t cnt = 4;
+  struct st22p_rx_ctx* p = mt_rte_zmalloc_socket(sizeof(*p), SOCKET_ID_ANY);
+  struct st22p_rx_frame* frames =
+      mt_rte_zmalloc_socket(sizeof(*frames) * cnt, SOCKET_ID_ANY);
+
+  if (!p || !frames) {
+    mt_rte_free(p);
+    mt_rte_free(frames);
+    return NULL;
+  }
+  ut22p_free_hooks = *hooks;
+  impl.type = MT_HANDLE_MAIN;
+  dev.dev.notify_frame_available = ut22p_plugin_notify;
+  dev.dev.free_session = ut22p_plugin_free;
+  dev.sessions[0].parent = &dev;
+  for (uint16_t i = 0; i < cnt; i++) frames[i].idx = i;
+  p->impl = &impl;
+  p->type = MT_ST22_HANDLE_PIPELINE_RX;
+  p->framebuffs = frames;
+  p->framebuff_cnt = cnt;
+  p->decode_impl = &dev.sessions[0];
+  transport.sch = &sch;
+  p->transport = &transport;
+  mt_pthread_mutex_init(&p->block_wake_mutex, NULL);
+  mt_pthread_cond_wait_init(&p->block_wake_cond);
+  mt_pthread_mutex_init(&p->decode_block_wake_mutex, NULL);
+  mt_pthread_cond_wait_init(&p->decode_block_wake_cond);
+  p->ready = true;
+  return p;
+}
+
+int ut22p_session_frame_ready(st22p_rx_handle handle) {
+  static uint8_t frame;
+  struct st22_rx_frame_meta meta = {.status = ST_FRAME_STATUS_COMPLETE};
+
+  return rx_st22p_frame_ready(handle, &frame, &meta);
 }

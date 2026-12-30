@@ -24,6 +24,7 @@
 #include <stdint.h>
 
 #include "mtl_api.h"
+#include "pipeline/rx_free_hooks.h"
 #include "st_pipeline_api.h"
 
 #ifdef __cplusplus
@@ -68,7 +69,7 @@ void ut22p_ctx_enable_decode_blocking(ut22p_ctx* ctx, uint64_t timeout_ns);
  *  the frame READY for ut22p_decode_get_frame(). */
 void ut22p_ctx_set_decoder(ut22p_ctx* ctx);
 
-/** Set ctx->ready, as st22p_rx_create() does once the session is built. */
+/** Set ctx->ready the way st22p_rx_create() does once the session is built. */
 void ut22p_set_ready(ut22p_ctx* ctx, bool ready);
 
 /** Wake a blocking decode_get_frame sleeper, via the callback the decoder
@@ -82,6 +83,9 @@ void ut22p_begin_destroy(ut22p_ctx* ctx);
 /* decoder-plugin side: claim READY->IN_DECODING. Returns 0 when a frame was
  * handed back, -EBUSY when none was. */
 int ut22p_decode_get_frame(ut22p_ctx* ctx);
+/* the same with the frame, and what the decoder does when it is done with it */
+struct st22_decode_frame_meta* ut22p_decode_get_meta(ut22p_ctx* ctx);
+int ut22p_decode_put_meta(ut22p_ctx* ctx, struct st22_decode_frame_meta* frame);
 
 int ut22p_framebuff_cnt(const ut22p_ctx* ctx);
 
@@ -110,6 +114,12 @@ st22p_rx_handle ut22p_handle(ut22p_ctx* ctx);
 void ut22p_force_destroying(ut22p_ctx* ctx);
 /** Whether a *_free() began to destroy ctx. */
 bool ut22p_destroying(const ut22p_ctx* ctx);
+/** Park an incomplete frame, as the callback does before create set ready. */
+void ut22p_park_frame(ut22p_ctx* ctx);
+/** The app's ops.query_ext_frame; NULL turns the ext frames off. */
+void ut22p_set_query_ext_frame(ut22p_ctx* ctx,
+                               int (*query)(void* priv, struct st_ext_frame* ext_frame,
+                                            struct st22_rx_frame_meta* meta));
 /** Point the pipeline at transport instead of its stub. */
 void ut22p_set_transport(ut22p_ctx* ctx, st22_rx_handle transport);
 
@@ -119,6 +129,12 @@ void ut22p_set_transport(ut22p_ctx* ctx, st22_rx_handle transport);
  * transport or decoder is needed.
  */
 st22p_rx_handle ut22p_rx_create(struct st22p_rx_ops* ops);
+
+/** A session with a fake decoder plugin that calls hooks, for st22p_rx_free(). Its
+ *  transport is a stub: the test delivers the frames. */
+st22p_rx_handle ut22p_plugin_session(const struct ut_rx_free_hooks* hooks);
+/** Deliver a complete frame, as the tasklet of the transport does. */
+int ut22p_session_frame_ready(st22p_rx_handle handle);
 
 #ifdef __cplusplus
 }

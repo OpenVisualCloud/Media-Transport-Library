@@ -23,6 +23,9 @@ struct st22p_rx_frame {
   struct st_frame dst; /* decoded */
   struct st22_decode_frame_meta decode_frame;
   uint16_t idx;
+  uint32_t seq_number; /* order in which the transport gave it */
+  /* a transport frame refused before ctx->transport was set, any one of them */
+  void* _Atomic parked;
 };
 
 /* See st20p_rx_ctx note re: ->transport lifetime; access via MT_HANDLE_GUARD. */
@@ -44,6 +47,7 @@ struct st22p_rx_ctx {
   uint16_t framebuff_producer_idx;
   uint16_t framebuff_decode_idx;
   uint16_t framebuff_consumer_idx;
+  uint32_t framebuff_sequence_number;
   struct st22p_rx_frame* framebuffs;
 
   /* for ST22P_RX_FLAG_BLOCK_GET */
@@ -63,8 +67,9 @@ struct st22p_rx_ctx {
   /* set by the decoder's wake_block and destroy to end a blocked get */
   bool decode_block_wake_pending;
 
-  bool ready;
-  bool derive; /* output_fmt == transport_fmt */
+  _Atomic bool ready;
+  bool parked_flushed; /* by the session tasklet */
+  bool derive;         /* output_fmt == transport_fmt */
   bool ext_frame;
   int usdt_frame_cnt;
 

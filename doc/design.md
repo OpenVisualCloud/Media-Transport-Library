@@ -429,8 +429,8 @@ Each pipeline framebuffer carries a single `_Atomic` status field, and every sta
   (and, on the receive side, `st*p_rx_get_frame`/`st*p_rx_put_frame`) must be called from the same thread, and each call
   must be synchronous — it must return before the next get/put is issued. The atomic status field prevents state
   corruption and double-claim between the application thread and the data-plane thread, but it does **not** make these
-  calls re-entrant or safe to invoke concurrently from multiple application threads. The producer/consumer cursor hints
-  (`framebuff_producer_idx`/`framebuff_consumer_idx`) and the get→process→put handoff assume this single-threaded,
+  calls re-entrant or safe to invoke concurrently from multiple application threads. The receive side's producer
+  cursor hint (`framebuff_producer_idx`) and the get→process→put handoff assume this single-threaded,
   sequential usage. The st20p conversion scratch is guarded only so that an application that breaks this rule cannot
   corrupt it: a conversion that finds the scratch in use converts with ordinary stores.
   For `st20p_tx_convert_block` the same holds: call it from the app thread that gets and puts the session's frames, one

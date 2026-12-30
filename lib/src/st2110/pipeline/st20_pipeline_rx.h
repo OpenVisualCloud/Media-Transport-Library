@@ -23,6 +23,8 @@ struct st20p_rx_frame {
   struct st_frame dst; /* converted */
   struct st20_convert_frame_meta convert_frame;
   uint16_t idx;
+  /* order in which the transport gave it */
+  uint32_t seq_number;
   void* user_meta; /* the user meta data */
   size_t user_meta_buffer_size;
   size_t user_meta_data_size;
@@ -53,6 +55,7 @@ struct st20p_rx_ctx {
   uint16_t framebuff_producer_idx;
   uint16_t framebuff_convert_idx;
   uint16_t framebuff_consumer_idx;
+  uint32_t framebuff_sequence_number;
   struct st20p_rx_frame* framebuffs;
   int usdt_frame_cnt;
   /* PKT_CONVERT, tasklet only: frames refused whole at their first packet */
