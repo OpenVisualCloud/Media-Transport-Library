@@ -10,6 +10,7 @@
 #include <pthread.h>
 #include <rte_malloc.h>
 #include <rte_mbuf_dyn.h>
+#include <rte_memory.h>
 #include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -95,6 +96,44 @@ uint8_t* ut_guarded_copy(const void* bytes, size_t len) {
 void ut_guarded_free(uint8_t* copy, size_t len) {
   size_t page = (size_t)sysconf(_SC_PAGESIZE);
   munmap(copy + len - page, 2 * page);
+}
+
+/* ── memory with split IOVAs ──────────────────────────────────────────── */
+
+uint8_t* ut_split_pages_alloc(unsigned int n) {
+  static rte_iova_t next_iova = 0x40000000;
+  rte_iova_t iovas[UT_SPLIT_PAGES_MAX];
+  size_t len = (size_t)n * UT_SPLIT_PAGE;
+
+  if (!n || n > UT_SPLIT_PAGES_MAX) return NULL;
+  uint8_t* va =
+      mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (va == MAP_FAILED) return NULL;
+  /* descending, with a hole after each */
+  for (unsigned int i = 0; i < n; i++)
+    iovas[i] = next_iova + (rte_iova_t)(n - 1 - i) * 2 * UT_SPLIT_PAGE;
+  if (rte_extmem_register(va, len, iovas, n, UT_SPLIT_PAGE) < 0) {
+    munmap(va, len);
+    return NULL;
+  }
+  next_iova += (rte_iova_t)n * 2 * UT_SPLIT_PAGE;
+  return va;
+}
+
+void ut_split_pages_free(uint8_t* va, unsigned int n) {
+  if (!va) return;
+  rte_extmem_unregister(va, (size_t)n * UT_SPLIT_PAGE);
+  munmap(va, (size_t)n * UT_SPLIT_PAGE);
+}
+
+uint8_t* ut_split_pages_at(uint8_t* va, unsigned int n, rte_iova_t iova, size_t len) {
+  for (unsigned int i = 0; i < n; i++) {
+    uint8_t* page = va + (size_t)i * UT_SPLIT_PAGE;
+    rte_iova_t start = rte_mem_virt2memseg(page, NULL)->iova;
+    if (iova >= start && iova + len <= start + UT_SPLIT_PAGE)
+      return page + (iova - start);
+  }
+  return NULL;
 }
 
 /* ── ring factory ─────────────────────────────────────────────────────── */

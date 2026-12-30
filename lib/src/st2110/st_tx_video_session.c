@@ -16,6 +16,9 @@ static int tv_frame_alloc_buffer(struct mtl_main_impl* impl,
     frame_info->addr = NULL;
     frame_info->flags = ST_FT_FLAG_EXT;
     info("%s(%d), use external framebuffer, skip allocation\n", __func__, idx);
+    if (impl->iova_mode == RTE_IOVA_PA && !s->tx_no_chain)
+      return st_frame_trans_reserve_page_table(frame_info, s->st20_fb_size, s->socket_id,
+                                               idx);
     return 0;
   }
   void* frame = mt_rte_zmalloc_socket(s->st20_fb_size, s->socket_id);

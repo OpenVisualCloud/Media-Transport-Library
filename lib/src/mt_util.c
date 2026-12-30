@@ -956,6 +956,28 @@ int st_rx_source_info_check(struct st_rx_source_info* src, int num_ports) {
   return 0;
 }
 
+static int st_frame_trans_grow_page_table(struct st_frame_trans* frame,
+                                          uint16_t num_pages, int socket_id, int s_idx) {
+  struct st_page_info* table;
+
+  if (num_pages <= frame->page_table_max) return 0;
+  table = mt_rte_zmalloc_socket(sizeof(*table) * num_pages, socket_id);
+  if (table == NULL) {
+    err("%s(%d,%d), pages info malloc fail\n", __func__, s_idx, frame->idx);
+    return -ENOMEM;
+  }
+  if (frame->page_table) mt_rte_free(frame->page_table);
+  frame->page_table = table;
+  frame->page_table_max = num_pages;
+  return 0;
+}
+
+int st_frame_trans_reserve_page_table(struct st_frame_trans* frame, size_t size,
+                                      int socket_id, int s_idx) {
+  return st_frame_trans_grow_page_table(frame, size / RTE_PGSIZE_2M + 2, socket_id,
+                                        s_idx);
+}
+
 int st_frame_trans_init_page_table(struct st_frame_trans* frame, size_t size,
                                    int socket_id, int s_idx) {
   struct rte_memseg* mseg = rte_mem_virt2memseg(frame->addr, NULL);
@@ -964,37 +986,46 @@ int st_frame_trans_init_page_table(struct st_frame_trans* frame, size_t size,
     return -EIO;
   }
   size_t hugepage_sz = mseg->hugepage_sz;
-  info("%s(%d,%d), hugepage size %" PRIu64 "\n", __func__, s_idx, frame->idx,
-       hugepage_sz);
+  dbg("%s(%d,%d), hugepage size %" PRIu64 "\n", __func__, s_idx, frame->idx, hugepage_sz);
 
   /* calculate num hugepages */
   uint16_t num_pages = RTE_PTR_DIFF(RTE_PTR_ALIGN(frame->addr + size, hugepage_sz),
                                     RTE_PTR_ALIGN_FLOOR(frame->addr, hugepage_sz)) /
                        hugepage_sz;
-  struct st_page_info* pages =
-      mt_rte_zmalloc_socket(sizeof(*pages) * num_pages, socket_id);
-  if (pages == NULL) {
-    err("%s(%d,%d), pages info malloc fail\n", __func__, s_idx, frame->idx);
-    return -ENOMEM;
-  }
+  int ret = st_frame_trans_grow_page_table(frame, num_pages, socket_id, s_idx);
+  if (ret < 0) return ret;
+  struct st_page_info* pages = frame->page_table;
 
   /* get IOVA start of each page */
   void* addr = frame->addr;
   for (uint16_t i = 0; i < num_pages; i++) {
-    /* touch the page before getting its IOVA */
-    *(volatile char*)addr = 0;
-    pages[i].iova = rte_mem_virt2iova(addr);
+    mseg = rte_mem_virt2memseg(addr, NULL);
+    if (mseg == NULL) {
+      err("%s(%d,%d), get mseg fail at page %u\n", __func__, s_idx, frame->idx, i);
+      return -EIO;
+    }
+    pages[i].iova = mseg->iova + RTE_PTR_DIFF(addr, mseg->addr);
     pages[i].addr = addr;
     void* next_addr = RTE_PTR_ALIGN(RTE_PTR_ADD(addr, 1), hugepage_sz);
     pages[i].len = RTE_PTR_DIFF(next_addr, addr);
     addr = next_addr;
-    info("%s(%d,%d), seg %u, va %p, iova 0x%" PRIx64 ", len %" PRIu64 "\n", __func__,
-         s_idx, frame->idx, i, pages[i].addr, pages[i].iova, pages[i].len);
+    dbg("%s(%d,%d), seg %u, va %p, iova 0x%" PRIx64 ", len %" PRIu64 "\n", __func__,
+        s_idx, frame->idx, i, pages[i].addr, pages[i].iova, pages[i].len);
   }
-  frame->page_table = pages;
   frame->page_table_len = num_pages;
 
   return 0;
+}
+
+int st_frame_trans_init_ext_page_table(struct st_frame_trans* frame, size_t size,
+                                       int socket_id, int s_idx) {
+  const struct rte_memseg* mseg = rte_mem_virt2memseg(frame->addr, NULL);
+
+  frame->page_table_len = 0;
+  /* not DPDK memory, a reserved page with no memory, or memory that the app registered
+   * with no IOVA: keep the IOVA of the app */
+  if (!mseg || !mseg->addr || mseg->iova == RTE_BAD_IOVA) return 0;
+  return st_frame_trans_init_page_table(frame, size, socket_id, s_idx);
 }
 
 int st_frame_trans_uinit(struct st_frame_trans* frame, void* device) {
@@ -1035,6 +1066,7 @@ int st_frame_trans_uinit(struct st_frame_trans* frame, void* device) {
     mt_rte_free(frame->page_table);
     frame->page_table = NULL;
     frame->page_table_len = 0;
+    frame->page_table_max = 0;
   }
 
   if (frame->user_meta) {

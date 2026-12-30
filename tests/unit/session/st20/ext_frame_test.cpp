@@ -3,7 +3,8 @@
  *
  * Validation of application-supplied RX frame buffers: the dedicated
  * st20_rx_ops.ext_frames[] array at create time and each buffer handed out by
- * query_ext_frame at the start of a frame.
+ * query_ext_frame at the start of a frame. In IOVA PA mode, the DMA offload must follow
+ * the pages of such a buffer.
  */
 
 #include <gtest/gtest.h>
@@ -49,4 +50,57 @@ TEST_F(St20RxExtFrameTest, QueriedExtFrameWithoutIovaAcceptedWithoutDma) {
   EXPECT_EQ(ut20_feed_frame_pkt(ctx_, 0, 1000, MTL_SESSION_PORT_P), 0);
   EXPECT_EQ(ut20_stat_slot_query_ext_fail(ctx_), 0u);
   EXPECT_EQ(received(), 1u);
+}
+
+/* The payload copies of a DMA device into ext frames across two pages whose IOVAs are not
+ * contiguous, as memory of mtl_hp_malloc() can be in IOVA PA mode. */
+class St20RxSplitExtFrameTest : public St20RxExtFrameTest {
+ protected:
+  static constexpr int kPkts = 8;
+  static constexpr int kFrames = 4;
+
+  int pkts_per_frame() const override {
+    return kPkts;
+  }
+
+  void ExpectFramesArrive() {
+    const size_t pkt_len = ut20_frame_size(ctx_) / kPkts;
+
+    ut20_ctx_enable_delivery_log(ctx_);
+    for (int f = 0; f < kFrames; f++) {
+      for (int i = 0; i < kPkts; i++)
+        ut20_feed_frame_pkt_fill(ctx_, i, 1000 * (f + 1), MTL_SESSION_PORT_P, Fill(f, i));
+      ut20_session_visit(ctx_);
+    }
+
+    EXPECT_EQ(ut20_dma_strays(ctx_), 0u) << "of " << ut20_dma_copies(ctx_)
+                                         << " copies, to memory that is not of the frame";
+    /* the CPU copies the packet across the page border */
+    EXPECT_EQ(ut20_dma_copies(ctx_), static_cast<uint64_t>(kFrames * (kPkts - 1)));
+    ASSERT_EQ(ut20_delivery_count(ctx_), kFrames);
+    for (int f = 0; f < kFrames; f++) {
+      const uint8_t* bytes = ut20_delivery_get(ctx_, f)->bytes;
+      for (int i = 0; i < kPkts; i++)
+        EXPECT_EQ(bytes[i * pkt_len], Fill(f, i)) << "frame " << f << " packet " << i;
+    }
+  }
+
+ private:
+  static uint8_t Fill(int frame, int pkt) {
+    return static_cast<uint8_t>(1 + frame * kPkts + pkt);
+  }
+};
+
+TEST_F(St20RxSplitExtFrameTest, DedicatedExtFrameOverTwoPagesWithDma) {
+  ASSERT_EQ(ut20_ctx_enable_split_ext_frames(ctx_, true), 0);
+  ExpectFramesArrive();
+}
+
+TEST_F(St20RxSplitExtFrameTest, QueriedExtFrameOverTwoPagesWithDma) {
+  ASSERT_EQ(ut20_ctx_enable_split_ext_frames(ctx_, false), 0);
+  ExpectFramesArrive();
+}
+
+TEST_F(St20RxSplitExtFrameTest, QueryDoesNotAllocate) {
+  EXPECT_EQ(ut20_query_ext_frame_allocs(ctx_), 0);
 }

@@ -859,6 +859,10 @@ int st20_tx_set_ext_frame(st20_tx_handle handle, uint16_t idx,
   frame->addr = addr;
   frame->iova = iova_addr;
   ret = 0;
+  if (s->impl->iova_mode == RTE_IOVA_PA && !s->tx_no_chain) {
+    ret = st_frame_trans_init_ext_page_table(frame, s->st20_fb_size, s->socket_id, s_idx);
+    if (ret < 0) frame->addr = NULL;
+  }
 out:
   MT_HANDLE_RELEASE(s_impl);
   return ret;

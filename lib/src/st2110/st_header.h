@@ -152,6 +152,7 @@ struct st_frame_trans {
   rte_iova_t iova;                 /* iova for hw */
   struct st_page_info* page_table; /* page table for hw, used for IOVA:PA mode */
   uint16_t page_table_len;         /* page table len for hw, used for IOVA:PA mode */
+  uint16_t page_table_max;         /* entries page_table has room for */
   rte_atomic32_t refcnt;           /* 0 means it's free */
   void* priv;                      /* private data for lib */
 
