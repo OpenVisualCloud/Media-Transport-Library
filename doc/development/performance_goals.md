@@ -85,6 +85,7 @@ case only has no `tasklets`. A run with `num_sessions` has them only with
 
 The file also has `schema`, `started_at` (UTC), and `hosts` with the CPU, the kernel, the
 microcode, the BIOS, the NIC, its driver and its firmware of the `sut` and the `companion`.
+[Compare two of these files](perf_compare.md#compare-results-that-exist) with no new run.
 
 ## When a case is red
 

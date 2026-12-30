@@ -1,5 +1,64 @@
 # Compare the performance of two versions
 
+There are two ways:
+
+| | [Results that exist](#compare-results-that-exist) | [Both versions in turn](#run-both-versions-in-turn) |
+| --- | --- | --- |
+| Time | Seconds | About 9 hours for all cases |
+| Shows | A large change, more than about 10 % | A change of more than 2 %, with its noise |
+| Use it | After a normal run | To confirm a change |
+
+## Compare results that exist
+
+Use the Python of the acceptance
+[virtual environment](acceptance_quickstart.md), and give the results of the new run first. More
+than one earlier run is possible:
+
+```bash
+gh run download <new run> -n perf-test-report-<runner>-<attempt> -D new
+gh run download <earlier run> -n perf-test-report-<runner>-<attempt> -D old
+tests/acceptance/venv/bin/python tests/acceptance/common/dry_compare.py \
+  new/performance_results.json old/performance_results.json -o compare.html
+```
+
+A scenario is a case with its settings (`test_time`, `sut_app_args`), so each resolution, frame
+rate and count of sessions works. The page compares only the scenarios that both sides ran, and
+names the others in one line.
+
+- **Most sessions** is always compared, and a difference of one session is "same". When only
+  some loads were tried, the page gives the range: "20 to 39" when 20 passed and MTL failed 40.
+  "Not judged" means that the ranges can overlap, or that something else than MTL set the limit.
+- The other values are compared only at an equal load: the same sessions on the same cores. A
+  load in flight and a load with a start of its own are not equal. The summary shows the
+  largest load that both carried with a start of its own. If there is none, it shows the largest
+  one in flight, and then one that only one side carried. The details show each load.
+- "Higher" and "lower" are changes above these limits. All smaller ones are "similar":
+
+  | Value | Limit | With three or more earlier runs |
+  | --- | ---: | ---: |
+  | Memory bandwidth | 10 % | 5 % |
+  | Scheduler loop, CPU busy, tasklets | 12 % | 12 % |
+  | Worst frame rate | 0.2 % | 0.2 % |
+  | Network rate | 1 % | 1 % |
+
+  Runs of one build can differ by 10 % in the loop time, because the first run is often faster.
+- With three or more earlier runs, a change above the limit but inside their range is
+  "not clear". A load counts as carried when more than half of the earlier runs carried it.
+- A load that one side did not carry shows its values, but they are "not judged". It is red only
+  when MTL failed it. Else the page names what decided it, for example "network".
+- The loop time and the CPU busy are "not judged" when the sessions used another count of cores.
+- The page has a warning when the host, the CPU, the kernel, the microcode, the BIOS, the NIC,
+  its driver or its firmware is not the same.
+
+These are separate runs, so there is no confidence interval. To confirm a change, run both
+versions in turn.
+
+The details show the time of each tasklet at the goal, from
+[a run of its own](performance_goals.md#read-the-report). When one side has none, they are not
+there. A run with `num_sessions` needs `sut_app_args=--tasklet_time` for them.
+
+## Run both versions in turn
+
 To find out if a branch is faster or slower than `main`, start the workflow
 `performance.yml` with the input `baseline`:
 
@@ -12,7 +71,7 @@ summary of the run. The artifact `perf-test-report-*` holds the same as an HTML 
 `performance_report.html`, with the values of each round and the configuration of both
 hosts.
 
-## What the run does
+### What the run does
 
 1. The SUT builds the baseline (A) and the branch (B), one after the other, with the
    same tools and options (`task ci:build-baseline`). The other host keeps the build of
@@ -47,7 +106,7 @@ pytest tests/dual/performance -k "1080p and 59fps" \
   --compare_builds=/path/a,/path/b --compare_names=main,branch --compare_rounds=4
 ```
 
-## Read the result
+### Read the result
 
 | Metric | Source |
 | --- | --- |
