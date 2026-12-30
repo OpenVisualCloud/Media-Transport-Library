@@ -708,6 +708,10 @@ int st30_tx_free(st30_tx_handle handle);
 /**
  * Online update the destination info for the tx st2110-30(audio) session.
  *
+ * It may wait for ARP, see arp_timeout_s in struct mtl_init_params. The session goes on
+ * with the old address until the answer comes, and also if none comes.
+ * Call it from one thread at a time.
+ *
  * @param handle
  *   The handle to the tx st2110-30(audio) session.
  * @param dst

@@ -333,7 +333,12 @@ int st40p_tx_put_frame_abort(st40p_tx_handle handle, struct st40_frame_info* fra
  */
 int st40p_tx_free(st40p_tx_handle handle);
 
-/** Update the destination for the tx st2110-40 pipeline session. */
+/**
+ * Update the destination for the tx st2110-40 pipeline session.
+ * It may wait for ARP, see arp_timeout_s in struct mtl_init_params. The session goes on
+ * with the old address until the answer comes, and also if none comes.
+ * Call it from one thread at a time.
+ */
 int st40p_tx_update_destination(st40p_tx_handle handle, struct st_tx_dest_info* dst);
 
 /** Wake up the block for the tx st2110-40 pipeline session. */

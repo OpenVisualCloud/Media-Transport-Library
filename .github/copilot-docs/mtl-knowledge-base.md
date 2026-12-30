@@ -546,7 +546,7 @@ stall of one admin period):
   Why: a stats reader in a loop re-locked before each pass reached its session and kept it off every pass (`St20TxSessionLockStarvation*`)
 - Callbacks run on a scheduler thread, mid-pass, and a writer may hold a session lock while it waits for the tasklets to leave that session.
   Stats get/reset work from any callback, the session's own included, as they take no session lock
-- Everything else is not for callbacks: `*_tx_free()` and `st20p/st22p_tx_free()` return -EBUSY on the session's own scheduler thread (the calling tasklet may still use the session, and the pipeline would free a ctx the transport still calls back into); `update_destination` too, as `tv_init_hdr()` may wait for ARP (`arp_timeout_ms`, 60 s by default) and stall the scheduler;
+- Everything else is not for callbacks: `*_tx_free()` and `st20p/st22p_tx_free()` return -EBUSY on the session's own scheduler thread (the calling tasklet may still use the session, and the pipeline would free a ctx the transport still calls back into); `update_destination` too, as `mt_dst_macs()` may wait for ARP (`arp_timeout_ms`, 60 s by default) and stall the scheduler;
   `*_tx_create()` takes `tx_video_mgr_mutex`, which attach/detach hold across an untimed wait
 - The untimed wait lasts as long as the tasklets are in that one session, as the old lock did: two callback paths on different schedulers that each take the other's session with an internal `tx_video_session_get()` deadlock, as they did under the lock
 - Why: the per-session `trylock`/`unlock` is a locked `xchg` each, and the unlock after `rte_eth_tx_burst()` waits for the descriptor stores and the doorbell; it was ~19% of a saturated scheduler core. An unprotected prototype that dropped both locks went from 6.98 to 7.89 Mpps (+13%); this protocol, 28 1080p59.94 sessions at full clock:
@@ -568,6 +568,7 @@ counters under the lock, `put`, then log the copy (TX video: `tv_stat_collect()`
 ### Lock Ordering
 - Manager mutex → session spinlock (never reverse)
 - Migration: target manager mutex → source manager mutex
+- No ARP lookup under any of them: it may take `arp_timeout_ms` for each port. The creates and address updates call `mt_dst_macs()` first and pass the MACs down
 - RX flows: `rx_queues_mutex` → flow `mutex` (`impl->flow[port]`) → `vf_cmd_mutex` (leaf). An iavf VF reset holds the flow mutex from the pre to the post reset callback, on the `dpdk-iavf-event` thread, so `mt_rx_flow_create/free()` wait out a reset
   - `rv_mgr_update_src()` and `rv_mgr_detach()` reach the flow mutex under a session slot spinlock (`rv_uinit_hw()` → `mt_rxq_put()`), so other lockers of that slot (e.g. `admin_cal_cpu_busy()`) spin until a reset ends; no cycle
 - `lcore_mutex` serialises lcore get/put per instance and is a leaf, taken under `mgr_mutex`, a scheduler's `mutex` and the RX video slot spinlocks; only the lcore flock and the manager round trip run inside it. Other `instance_fd` messages (flow, UDP filter, queue, xsk map) are not serialised with it. RX auto-detect takes it on a tasklet to add a pkt lcore, where flock / IPC already blocked

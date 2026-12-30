@@ -3191,6 +3191,8 @@ int ut_txv_run_init_hw_rl_lookup(ut_txv_ctx* ctx, enum mtl_port phy_port,
   return 0;
 }
 
+static const struct rte_ether_addr ut_txv_dst_mac[MTL_SESSION_PORT_MAX];
+
 void ut_txv_set_random_src_port(ut_txv_ctx* ctx, bool enable) {
   if (enable)
     ctx->impl.user_para.flags |= MTL_FLAG_RANDOM_SRC_PORT;
@@ -3211,7 +3213,7 @@ int ut_txv_update_dst(ut_txv_ctx* ctx, uint16_t udp_src_port, uint16_t created_s
   s->ops.flags |= ST20_TX_FLAG_USER_P_MAC;
   s->ops.udp_src_port[MTL_SESSION_PORT_P] = udp_src_port;
   s->st20_src_port[MTL_SESSION_PORT_P] = created_src_port;
-  if (tv_update_dst(&ctx->impl, s, &dst) < 0) return -1;
+  if (tv_update_dst(&ctx->impl, s, &dst, ut_txv_dst_mac) < 0) return -1;
   *hdr_src_port = ntohs(s->s_hdr[MTL_SESSION_PORT_P].udp.src_port);
   *hdr_dst_port = ntohs(s->s_hdr[MTL_SESSION_PORT_P].udp.dst_port);
   return 0;
@@ -5502,7 +5504,8 @@ int ut_txv_attach_direct_chain(ut_txv_ctx* ctx, bool mono_pool, bool* direct) {
 
   ut_txv_attach_ops(ctx, &ops);
   if (mono_pool) ctx->impl.user_para.flags |= MTL_FLAG_TX_MONO_POOL;
-  int ret = tv_attach(&ctx->impl, &ctx->mgr, s, &ops, MT_HANDLE_TX_VIDEO, NULL);
+  int ret =
+      tv_attach(&ctx->impl, &ctx->mgr, s, &ops, MT_HANDLE_TX_VIDEO, NULL, ut_txv_dst_mac);
   *direct = s->tx_direct_chain;
   return ret;
 }
@@ -5512,7 +5515,8 @@ uint64_t ut_txv_attach_hang_thresh(ut_txv_ctx* ctx, uint32_t tx_hang_detect_ms) 
 
   ut_txv_attach_ops(ctx, &ops);
   ops.tx_hang_detect_ms = tx_hang_detect_ms;
-  tv_attach(&ctx->impl, &ctx->mgr, &ctx->session, &ops, MT_HANDLE_TX_VIDEO, NULL);
+  tv_attach(&ctx->impl, &ctx->mgr, &ctx->session, &ops, MT_HANDLE_TX_VIDEO, NULL,
+            ut_txv_dst_mac);
   return ctx->session.tx_hang_detect_time_thresh;
 }
 
@@ -5555,7 +5559,8 @@ int ut_txv_attach_select_redundant(ut_txv_ctx* ctx, enum ut_txv_pacing_way port_
   ctx->impl.inf[MTL_PORT_R].tx_pacing_way = (enum st21_tx_pacing_way)port_r;
   ctx->txq_get_calls = 0;
   s->build_burst = NULL;
-  out->ret = tv_attach(&ctx->impl, &ctx->mgr, s, &ops, MT_HANDLE_TX_VIDEO, NULL);
+  out->ret =
+      tv_attach(&ctx->impl, &ctx->mgr, s, &ops, MT_HANDLE_TX_VIDEO, NULL, ut_txv_dst_mac);
   out->txq_requested = ctx->txq_get_calls > 0;
   out->burst = UT_TXV_BURST_NONE;
   return 0;
@@ -5585,7 +5590,8 @@ int ut_txv_attach_select(ut_txv_ctx* ctx, enum ut_txv_attach_kind kind,
   }
   ctx->txq_get_calls = 0;
   s->build_burst = NULL;
-  out->ret = tv_attach(&ctx->impl, &ctx->mgr, s, &ops, s_type, st22_frame_ops);
+  out->ret =
+      tv_attach(&ctx->impl, &ctx->mgr, s, &ops, s_type, st22_frame_ops, ut_txv_dst_mac);
   out->txq_requested = ctx->txq_get_calls > 0;
   if (!s->build_burst)
     out->burst = UT_TXV_BURST_NONE;
@@ -5651,7 +5657,8 @@ int ut_txv_attach_fault(ut_txv_ctx* ctx, const struct ut_txv_fault_case* c, int 
   s->socket_id = (int)rte_socket_id();
   tv_session_bind(s, 0);
   ut_fault_arm(fail_at);
-  int ret = tv_attach(&ctx->impl, &ctx->mgr, s, &ops, s_type, st22_frame_ops);
+  int ret =
+      tv_attach(&ctx->impl, &ctx->mgr, s, &ops, s_type, st22_frame_ops, ut_txv_dst_mac);
   if (ret == 0) tv_detach(&ctx->mgr, s);
   ut_fault_disarm(count);
   ut_txv_ptp_wait_ret = 0;
@@ -5700,7 +5707,7 @@ unsigned int ut_txv_attach_bulk(ut_txv_ctx* ctx, const struct ut_txv_bulk_case* 
   st22_ops.framebuff_max_size = (size_t)64 * 1024;
   (void)tv_attach(&ctx->impl, &ctx->mgr, s, &ops,
                   c->st22 ? MT_ST22_HANDLE_TX_VIDEO : MT_HANDLE_TX_VIDEO,
-                  c->st22 ? &st22_ops : NULL);
+                  c->st22 ? &st22_ops : NULL, ut_txv_dst_mac);
   return s->bulk;
 }
 

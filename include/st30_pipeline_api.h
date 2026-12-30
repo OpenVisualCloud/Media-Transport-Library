@@ -258,7 +258,12 @@ int st30p_tx_put_frame_abort(st30p_tx_handle handle, struct st30_frame* frame);
 int st30p_tx_free(st30p_tx_handle handle);
 /** Create one tx st2110-30 pipeline session */
 st30p_tx_handle st30p_tx_create(mtl_handle mt, struct st30p_tx_ops* ops);
-/** Online update the destination info for the tx st2110-30(pipeline) session. */
+/**
+ * Online update the destination info for the tx st2110-30(pipeline) session.
+ * It may wait for ARP, see arp_timeout_s in struct mtl_init_params. The session goes on
+ * with the old address until the answer comes, and also if none comes.
+ * Call it from one thread at a time.
+ */
 int st30p_tx_update_destination(st30p_tx_handle handle, struct st_tx_dest_info* dst);
 /** Wake up the block wait on st30p_tx_get_frame if ST30P_TX_FLAG_BLOCK_GET is enabled.*/
 int st30p_tx_wake_block(st30p_tx_handle handle);

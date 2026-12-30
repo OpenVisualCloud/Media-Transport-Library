@@ -37,7 +37,7 @@ static int tv_session_bind(struct st_tx_video_session_impl* s, int idx) {
 
 static struct st_tx_video_session_impl* tv_mgr_attach(
     struct mtl_sch_impl* sch, struct st20_tx_ops* ops, enum mt_handle_type s_type,
-    struct st22_tx_ops* st22_frame_ops) {
+    struct st22_tx_ops* st22_frame_ops, const struct rte_ether_addr* dst_mac) {
   struct st_tx_video_sessions_mgr* mgr = &sch->tx_video_mgr;
   int midx = mgr->idx;
   struct mtl_main_impl* impl = mgr->parent;
@@ -63,7 +63,7 @@ static struct st_tx_video_session_impl* tv_mgr_attach(
       mt_rte_free(s);
       return NULL;
     }
-    ret = tv_attach(impl, mgr, s, ops, s_type, st22_frame_ops);
+    ret = tv_attach(impl, mgr, s, ops, s_type, st22_frame_ops, dst_mac);
     if (ret < 0) {
       err("%s(%d), attach fail on %d\n", __func__, midx, i);
       tx_video_session_put(mgr, i);
@@ -125,17 +125,30 @@ static int tv_api_lock(struct st_tx_video_session_impl* s,
   return -EIO;
 }
 
+static int tv_dst_macs(struct mtl_main_impl* impl, struct st20_tx_ops* ops,
+                       uint8_t dip[][MTL_IP_ADDR_LEN], struct rte_ether_addr* mac) {
+  uint32_t user = 0;
+
+  if (ops->flags & ST20_TX_FLAG_USER_P_MAC) user |= MTL_BIT32(MTL_SESSION_PORT_P);
+  if (ops->flags & ST20_TX_FLAG_USER_R_MAC) user |= MTL_BIT32(MTL_SESSION_PORT_R);
+  return mt_dst_macs(impl, ops->num_port, ops->port, dip, ops->tx_dst_mac, user,
+                     impl->arp_timeout_ms, mac);
+}
+
 static int tv_mgr_update_dst(struct st_tx_video_session_impl* s,
                              struct st_tx_dest_info* dst) {
   struct st_tx_video_sessions_mgr* mgr = s->mgr;
+  struct rte_ether_addr dst_mac[MTL_SESSION_PORT_MAX];
   int idx;
 
   /* in a callback the ARP lookup of the new destination would stall the scheduler */
   if (mt_sch_on_own_thread(mt_sch_instance(mgr->parent, mgr->idx))) return -EBUSY;
-  int ret = tv_api_lock(s, &mgr, &idx);
+  int ret = tv_dst_macs(mgr->parent, &s->ops, dst->dip_addr, dst_mac);
+  if (ret < 0) return ret;
+  ret = tv_api_lock(s, &mgr, &idx);
   if (ret < 0) return ret;
 
-  ret = tv_update_dst(mgr->parent, s, dst);
+  ret = tv_update_dst(mgr->parent, s, dst, dst_mac);
   tx_video_session_put(mgr, idx);
   if (ret < 0) {
     err("%s(%d,%d), fail %d\n", __func__, mgr->idx, idx, ret);
@@ -561,8 +574,10 @@ static struct st_tx_video_session_impl* tv_api_create(struct mtl_main_impl* impl
                                                       struct mtl_sch_impl** sch_out) {
   struct st_tx_video_session_impl* s;
   struct mtl_sch_impl* sch;
+  struct rte_ether_addr dst_mac[MTL_SESSION_PORT_MAX];
   int ret;
 
+  if (tv_dst_macs(impl, ops, ops->dip_addr, dst_mac) < 0) return NULL;
   sch = tv_sch_get(impl, quota_mbs, socket);
   if (!sch) {
     err("%s, get sch fail\n", __func__);
@@ -577,7 +592,7 @@ static struct st_tx_video_session_impl* tv_api_create(struct mtl_main_impl* impl
     return NULL;
   }
 
-  s = tv_mgr_attach(sch, ops, s_type, st22_frame_ops);
+  s = tv_mgr_attach(sch, ops, s_type, st22_frame_ops, dst_mac);
   mt_pthread_mutex_unlock(&sch->tx_video_mgr_mutex);
   if (!s) {
     err("%s(%d), st_tx_sessions_mgr_attach fail\n", __func__, sch->idx);

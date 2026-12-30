@@ -35,8 +35,8 @@ enum mtl_port mt_port_by_id(struct mtl_main_impl* impl, uint16_t port_id) {
   return MTL_PORT_MAX;
 }
 
-int mt_dst_ip_mac(struct mtl_main_impl* impl, uint8_t dip[MTL_IP_ADDR_LEN],
-                  struct rte_ether_addr* ea, enum mtl_port port, int timeout_ms) {
+static int dst_ip_mac(struct mtl_main_impl* impl, uint8_t dip[MTL_IP_ADDR_LEN],
+                      struct rte_ether_addr* ea, enum mtl_port port, int timeout_ms) {
   int ret;
 
   if (mt_is_multicast_ip(dip)) {
@@ -60,6 +60,27 @@ int mt_dst_ip_mac(struct mtl_main_impl* impl, uint8_t dip[MTL_IP_ADDR_LEN],
       ea->addr_bytes[1], ea->addr_bytes[2], ea->addr_bytes[3], ea->addr_bytes[4],
       ea->addr_bytes[5]);
   return ret;
+}
+
+int mt_dst_macs(struct mtl_main_impl* impl, int num_port, char port[][MTL_PORT_MAX_LEN],
+                uint8_t dip[][MTL_IP_ADDR_LEN], uint8_t user_mac[][MTL_MAC_ADDR_LEN],
+                uint32_t user_mac_mask, int timeout_ms, struct rte_ether_addr* mac) {
+  for (int i = 0; i < num_port; i++) {
+    if (user_mac_mask & MTL_BIT32(i)) {
+      mt_memcpy(mac[i].addr_bytes, user_mac[i], RTE_ETHER_ADDR_LEN);
+      info("%s, user mac for port %d\n", __func__, i);
+      continue;
+    }
+    enum mtl_port phy = mt_port_by_name(impl, port[i]);
+    if (phy >= MTL_PORT_MAX) return -EINVAL;
+    int ret = dst_ip_mac(impl, dip[i], &mac[i], phy, timeout_ms);
+    if (ret < 0) {
+      err("%s, no mac for %d.%d.%d.%d on port %s, ret %d\n", __func__, dip[i][0],
+          dip[i][1], dip[i][2], dip[i][3], port[i], ret);
+      return ret;
+    }
+  }
+  return 0;
 }
 
 uint8_t* mt_sip_addr(struct mtl_main_impl* impl, enum mtl_port port) {

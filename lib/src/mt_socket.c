@@ -339,7 +339,7 @@ int mt_socket_get_mac(struct mtl_main_impl* impl, const char* if_name,
             dip[1], dip[2], dip[3], if_name, timeout_ms, send_err ? ": " : "",
             send_err ? strerror(send_err) : "");
       close(sock);
-      return -EIO;
+      return -ETIMEDOUT;
     }
     retry++;
     if (0 == (retry % 50)) {

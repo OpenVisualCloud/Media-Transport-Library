@@ -13,6 +13,8 @@
 #include "session/st40_tx_harness.h"
 #include "st2110/st_tx_ancillary_session.h"
 
+static const struct rte_ether_addr ut_txa_dst_mac[MTL_SESSION_PORT_MAX];
+
 struct ut_txa_ctx {
   struct mtl_main_impl impl;
   struct st_tx_ancillary_sessions_mgr mgr;
@@ -568,7 +570,8 @@ int ut_txa_init_hdr(ut_txa_ctx* ctx, uint8_t payload_type) {
   s->ops.flags |= ST40_TX_FLAG_USER_P_MAC;
   memcpy(s->ops.dip_addr[MTL_SESSION_PORT_P], dip, sizeof(dip));
   ctx->impl.inf[MTL_PORT_P].drv_info.flags |= MT_DRV_F_NOT_DPDK_PMD;
-  return tx_ancillary_session_init_hdr(&ctx->impl, &ctx->mgr, s, MTL_SESSION_PORT_P);
+  return tx_ancillary_session_init_hdr(&ctx->impl, &ctx->mgr, s, MTL_SESSION_PORT_P,
+                                       ut_txa_dst_mac);
 }
 
 void ut_txa_set_frame_payload(ut_txa_ctx* ctx, uint8_t* data, uint32_t size) {
@@ -638,7 +641,8 @@ int ut_txa_attach_ports(ut_txa_ctx* ctx, bool random_src_port) {
   /* the attach stops at the value below, past the ports and before any resource */
   ops.flags = ST40_TX_FLAG_DEDICATE_QUEUE | ST40_TX_FLAG_USER_P_MAC;
   ops.fps = ST_FPS_MAX;
-  return tx_ancillary_session_attach(&ctx->impl, &ctx->mgr, &ctx->session, &ops) < 0
+  return tx_ancillary_session_attach(&ctx->impl, &ctx->mgr, &ctx->session, &ops,
+                                     ut_txa_dst_mac) < 0
              ? 0
              : -EIO;
 }
@@ -647,7 +651,8 @@ int ut_txa_update_dst_no_port(ut_txa_ctx* ctx) {
   struct st_tx_dest_info dst = {.dip_addr = {{239, 1, 1, 2}}};
 
   ctx->impl.inf[MTL_PORT_P].drv_info.flags |= MT_DRV_F_NOT_DPDK_PMD;
-  return tx_ancillary_session_update_dst(&ctx->impl, &ctx->mgr, &ctx->session, &dst);
+  return tx_ancillary_session_update_dst(&ctx->impl, &ctx->mgr, &ctx->session, &dst,
+                                         ut_txa_dst_mac);
 }
 
 uint16_t ut_txa_dst_port(const ut_txa_ctx* ctx) {

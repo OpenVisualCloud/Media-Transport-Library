@@ -1651,7 +1651,10 @@ size_t st22p_tx_frame_size(st22p_tx_handle handle);
  * Online update the destination info for the tx st2110-22(pipeline) session.
  *
  * @note Do not call it from any callback. It takes the per-session spinlock, waits until
- * the session's tasklets are done with it, and may wait for ARP.
+ * the session's tasklets are done with it, and may wait for ARP, see
+ * arp_timeout_s in struct mtl_init_params. The session goes on with the old address
+ * until the answer comes, and also if none comes.
+ * Call it from one thread at a time.
  * @param handle
  *   The handle to the tx st2110-22(pipeline) session.
  * @param dst
@@ -2119,7 +2122,10 @@ int st20p_tx_reset_session_stats(st20p_tx_handle handle);
  * Online update the destination info for the tx st2110-20(pipeline) session.
  *
  * @note Do not call it from any callback. It takes the per-session spinlock, waits until
- * the session's tasklets are done with it, and may wait for ARP.
+ * the session's tasklets are done with it, and may wait for ARP, see
+ * arp_timeout_s in struct mtl_init_params. The session goes on with the old address
+ * until the answer comes, and also if none comes.
+ * Call it from one thread at a time.
  * @param handle
  *   The handle to the tx st2110-20(pipeline) session.
  * @param dst

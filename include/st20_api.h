@@ -1890,7 +1890,10 @@ int st20_tx_free(st20_tx_handle handle);
  * Online update the destination info for the tx st2110-20(video) session.
  *
  * @note Do not call it from any callback. It takes the per-session spinlock, waits until
- * the session's tasklets are done with it, and may wait for ARP.
+ * the session's tasklets are done with it, and may wait for ARP, see
+ * arp_timeout_s in struct mtl_init_params. The session goes on with the old address
+ * until the answer comes, and also if none comes.
+ * Call it from one thread at a time.
  * @param handle
  *   The handle to the tx st2110-20(video) session.
  * @param dst
@@ -2159,7 +2162,10 @@ st22_tx_handle st22_tx_create(mtl_handle mt, struct st22_tx_ops* ops);
  * Online update the destination info for the tx st2110-22(compressed video) session.
  *
  * @note Do not call it from any callback. It takes the per-session spinlock, waits until
- * the session's tasklets are done with it, and may wait for ARP.
+ * the session's tasklets are done with it, and may wait for ARP, see
+ * arp_timeout_s in struct mtl_init_params. The session goes on with the old address
+ * until the answer comes, and also if none comes.
+ * Call it from one thread at a time.
  * @param handle
  *   The handle to the tx st2110-22(compressed video) session.
  * @param dst

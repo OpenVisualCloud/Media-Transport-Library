@@ -92,9 +92,9 @@ static int rv_mgr_uinit(struct st_rx_video_sessions_mgr* mgr) {
   return 0;
 }
 
-static struct st_rx_video_session_impl* rv_mgr_attach(struct mtl_sch_impl* sch,
-                                                      struct st20_rx_ops* ops,
-                                                      struct st22_rx_ops* st22_ops) {
+static struct st_rx_video_session_impl* rv_mgr_attach(
+    struct mtl_sch_impl* sch, struct st20_rx_ops* ops, struct st22_rx_ops* st22_ops,
+    const struct rte_ether_addr* rtcp_mac) {
   struct st_rx_video_sessions_mgr* mgr = &sch->rx_video_mgr;
   int midx = mgr->idx;
   int ret;
@@ -119,7 +119,7 @@ static struct st_rx_video_session_impl* rv_mgr_attach(struct mtl_sch_impl* sch,
       mt_rte_free(s);
       return NULL;
     }
-    ret = rv_attach(mgr->parent, mgr, s, ops, st22_ops);
+    ret = rv_attach(mgr->parent, mgr, s, ops, st22_ops, rtcp_mac);
     if (ret < 0) {
       err("%s(%d), attach fail on %d\n", __func__, midx, i);
       rx_video_session_put(mgr, i);
@@ -194,17 +194,28 @@ static int rv_api_lock(struct st_rx_video_session_impl* s,
   return -EIO;
 }
 
+/* where the RTCP pkts of the session go, if it sends any */
+static int rv_rtcp_macs(struct mtl_main_impl* impl, struct st20_rx_ops* ops,
+                        uint8_t ip[][MTL_IP_ADDR_LEN], struct rte_ether_addr* mac) {
+  if (!(ops->flags & ST20_RX_FLAG_ENABLE_RTCP)) return 0;
+  return mt_dst_macs(impl, ops->num_port, ops->port, ip, NULL, 0, impl->arp_timeout_ms,
+                     mac);
+}
+
 static int rv_mgr_update_src(struct st_rx_video_session_impl* s,
                              struct st_rx_source_info* src) {
   struct st_rx_video_sessions_mgr* mgr = s->parent;
+  struct rte_ether_addr rtcp_mac[MTL_SESSION_PORT_MAX];
   int idx;
 
   /* in a callback the scheduler may hold the lock, and the flow setup would stall it */
   if (mt_sch_on_own_thread(mt_sch_instance(mgr->parent, mgr->idx))) return -EBUSY;
-  int ret = rv_api_lock(s, &mgr, &idx);
+  int ret = rv_rtcp_macs(mgr->parent, &s->ops, src->ip_addr, rtcp_mac);
+  if (ret < 0) return ret;
+  ret = rv_api_lock(s, &mgr, &idx);
   if (ret < 0) return ret;
 
-  ret = rv_update_src(mgr, s, src);
+  ret = rv_update_src(mgr, s, src, rtcp_mac);
   rx_video_session_put(mgr, idx);
   if (ret < 0) {
     err("%s(%d,%d), fail %d\n", __func__, mgr->idx, idx, ret);
@@ -640,7 +651,10 @@ static struct st_rx_video_session_impl* rv_api_create(
     mt_sch_mask_t sch_mask, int socket, int quota_mbs, struct mtl_sch_impl** sch_out) {
   struct mtl_sch_impl* sch;
   struct st_rx_video_session_impl* s;
+  struct rte_ether_addr rtcp_mac[MTL_SESSION_PORT_MAX];
   int ret;
+
+  if (rv_rtcp_macs(impl, ops, ops->ip_addr, rtcp_mac) < 0) return NULL;
 
   enum mt_sch_type type =
       mt_user_rxv_separate_sch(impl) ? MT_SCH_TYPE_RX_VIDEO_ONLY : MT_SCH_TYPE_DEFAULT;
@@ -660,7 +674,7 @@ static struct st_rx_video_session_impl* rv_api_create(
   }
 
   mt_pthread_mutex_lock(&sch->rx_video_mgr_mutex);
-  s = rv_mgr_attach(sch, ops, st22_ops);
+  s = rv_mgr_attach(sch, ops, st22_ops, rtcp_mac);
   mt_pthread_mutex_unlock(&sch->rx_video_mgr_mutex);
   if (!s) {
     err("%s(%d), rv_mgr_attach fail\n", __func__, sch->idx);

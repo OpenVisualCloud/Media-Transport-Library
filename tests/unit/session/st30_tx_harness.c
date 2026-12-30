@@ -32,6 +32,8 @@
 
 /* ── opaque context ───────────────────────────────────────────────────── */
 
+static const struct rte_ether_addr ut_txa30_dst_mac[MTL_SESSION_PORT_MAX];
+
 struct ut_txa30_ctx {
   struct mtl_main_impl impl;
   struct st_tx_audio_sessions_mgr mgr;
@@ -460,8 +462,10 @@ int ut_txa30_attach_ports(ut_txa30_ctx* ctx, bool random_src_port) {
   /* the attach stops at the value below, past the ports and before any resource */
   ops.flags = ST30_TX_FLAG_DEDICATE_QUEUE | ST30_TX_FLAG_USER_P_MAC;
   ops.fmt = ST30_FMT_MAX;
-  return tx_audio_session_attach(&ctx->impl, &ctx->mgr, &ctx->session, &ops) < 0 ? 0
-                                                                                 : -EIO;
+  return tx_audio_session_attach(&ctx->impl, &ctx->mgr, &ctx->session, &ops,
+                                 ut_txa30_dst_mac) < 0
+             ? 0
+             : -EIO;
 }
 
 const char* ut_txa30_ops_name(const ut_txa30_ctx* ctx) {
@@ -482,14 +486,16 @@ int ut_txa30_attach_frame_size(ut_txa30_ctx* ctx, uint32_t framebuff_size) {
   ops.sampling = ST30_SAMPLING_48K;
   ops.ptime = ST30_PTIME_1MS;
   ops.framebuff_size = framebuff_size;
-  return tx_audio_session_attach(&ctx->impl, &ctx->mgr, &ctx->session, &ops);
+  return tx_audio_session_attach(&ctx->impl, &ctx->mgr, &ctx->session, &ops,
+                                 ut_txa30_dst_mac);
 }
 
 int ut_txa30_update_dst_no_port(ut_txa30_ctx* ctx) {
   struct st_tx_dest_info dst = {.dip_addr = {{239, 1, 1, 2}}};
 
   ctx->impl.inf[MTL_PORT_P].drv_info.flags |= MT_DRV_F_NOT_DPDK_PMD;
-  return tx_audio_session_update_dst(&ctx->impl, &ctx->mgr, &ctx->session, &dst);
+  return tx_audio_session_update_dst(&ctx->impl, &ctx->mgr, &ctx->session, &dst,
+                                     ut_txa30_dst_mac);
 }
 
 uint16_t ut_txa30_dst_port(const ut_txa30_ctx* ctx) {
@@ -1195,7 +1201,7 @@ int ut_txa30_attach_pacing(ut_txa30_ctx* ctx, enum st30_tx_pacing_way ops_pacing
   ctx->attach_probe = true;
   ctx->attach_txq_calls = 0;
   ut_txa30_active_ctx = ctx;
-  int ret = tx_audio_session_attach(&ctx->impl, &ctx->mgr, s, &ops);
+  int ret = tx_audio_session_attach(&ctx->impl, &ctx->mgr, s, &ops, ut_txa30_dst_mac);
   ctx->attach_probe = false;
   if (txq_requested) *txq_requested = ctx->attach_txq_calls > 0;
   if (chosen) *chosen = s->tx_pacing_way;
