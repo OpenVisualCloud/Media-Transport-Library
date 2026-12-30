@@ -23,6 +23,7 @@
 #include "rx_st22p_app.h"
 #include "rx_st30p_app.h"
 #include "rx_st40p_app.h"
+#include "session/session_app.h"
 #include "tx_ancillary_app.h"
 #include "tx_st20p_app.h"
 #include "tx_st22p_app.h"
@@ -92,6 +93,7 @@ static void app_stat(void* priv) {
   st_app_rx_st20r_sessions_stat(ctx);
   st_app_rx_audio_sessions_stat(ctx);
   st_app_rx_st30p_sessions_stat(ctx);
+  st_app_sessions_stat(ctx);
 
   if (ctx->ptp_systime_sync) {
     app_dump_ptp_sync_stat(ctx);
@@ -268,6 +270,8 @@ static int st_mtl_log_file_free(struct st_app_context* ctx) {
 }
 
 static void st_app_ctx_free(struct st_app_context* ctx) {
+  st_app_sessions_free(ctx);
+
   st_app_tx_video_sessions_uinit(ctx);
   st_app_tx_audio_sessions_uinit(ctx);
   st_app_tx_anc_sessions_uinit(ctx);
@@ -328,6 +332,7 @@ static int st_app_result(struct st_app_context* ctx) {
   result += st_app_rx_st30p_sessions_result(ctx);
   result += st_app_rx_st20r_sessions_result(ctx);
   result += st_app_rx_st40p_sessions_result(ctx);
+  result += st_app_sessions_result(ctx);
   return result;
 }
 
@@ -392,6 +397,14 @@ int main(int argc, char** argv) {
       ctx->rx_st40p_session_cnt > ST_APP_MAX_RX_ANC_SESSIONS) {
     err("%s, session cnt invalid, pass the restriction\n", __func__);
     return -EINVAL;
+  }
+
+  if (ctx->session_api) {
+    ret = st_app_sessions_config(ctx);
+    if (ret < 0) {
+      st_app_ctx_free(ctx);
+      return ret;
+    }
   }
 
   int tx_st20_sessions = ctx->tx_video_session_cnt + ctx->tx_st22_session_cnt +
@@ -597,6 +610,13 @@ int main(int argc, char** argv) {
     return -EIO;
   }
 
+  ret = st_app_sessions_create(ctx);
+  if (ret < 0) {
+    err("%s, st_app_sessions_create fail %d\n", __func__, ret);
+    st_app_ctx_free(ctx);
+    return -EIO;
+  }
+
   if (!ctx->runtime_session) {
     ret = mtl_start(ctx->st);
     if (ret < 0) {
@@ -604,6 +624,13 @@ int main(int argc, char** argv) {
       st_app_ctx_free(ctx);
       return -EIO;
     }
+  }
+
+  ret = st_app_sessions_start(ctx);
+  if (ret < 0) {
+    err("%s, st_app_sessions_start fail %d\n", __func__, ret);
+    st_app_ctx_free(ctx);
+    return -EIO;
   }
 
   test_time_s = ctx->test_time_s;
@@ -620,12 +647,14 @@ int main(int argc, char** argv) {
     if (ctx->auto_stop) {
       bool tx_complete = st_app_tx_st20p_sessions_all_complete(ctx);
       bool rx_timeout = st_app_rx_st20p_sessions_all_timeout(ctx);
-      if (tx_complete && rx_timeout) {
+      if (tx_complete && rx_timeout && st_app_sessions_all_done(ctx)) {
         info("%s, auto_stop triggered: tx complete and rx timeout\n", __func__);
         break;
       }
     }
   }
+
+  st_app_sessions_stop(ctx);
 
   if (!ctx->runtime_session) {
     /* stop st first */

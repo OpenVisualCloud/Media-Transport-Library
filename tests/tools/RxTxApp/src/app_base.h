@@ -804,6 +804,10 @@ struct st_app_context {
   int utc_offset;
 
   struct st_user_time user_time;
+
+  bool session_api; /* the sessions run on mtl_session.h, see session/ */
+  struct st_app_session* sessions;
+  int session_cnt;
 };
 
 static inline void* st_app_malloc(size_t sz) {
