@@ -783,8 +783,9 @@ static void tv_mempool_rooms(struct mtl_main_impl* impl,
     /* do not use mbuf chain, use same mbuf for hdr+payload */
     *hdr_room = s->st20_pkt_size;
   } else if (tv_is_st22_frame(s)) {
-    /* attach extbuf used, only placeholder mbuf */
+    /* attach extbuf used, only placeholder mbuf; copy for cross page pkts */
     *hdr_room = sizeof(struct st22_rfc9134_video_hdr);
+    if (impl->iova_mode == RTE_IOVA_PA) *chain_room = s->st20_pkt_len;
   } else if (tv_is_rtp(s)) {
     *hdr_room = sizeof(struct mt_udp_hdr);
     *chain_room = s->rtp_pkt_max_size;
