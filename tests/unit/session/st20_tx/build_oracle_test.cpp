@@ -6,7 +6,8 @@
  * vrx room, priv, offload and segment layout), the stats a builder bumps, the next seq
  * and the frame and ext refcounts before and after the pkts are freed. The chain
  * and no-chain builds must put the same bytes on the wire, the R leg must equal the P leg
- * but for its own headers, and each build matches a golden digest.
+ * but for its own headers, a copied payload must fit the chain mbuf room of the library,
+ * and each build matches a golden digest.
  *
  * Run: ./build_unit/tests/unit/UnitTest --gtest_filter='*St20TxBuildOracle*'
  */
@@ -285,6 +286,13 @@ TEST_P(St20TxBuildOracleTest, TheRedundantLegEqualsTheMainLegButForItsHeaders) {
           << "pkt " << i;
     }
   }
+}
+
+TEST_P(St20TxBuildOracleTest, ACopiedPayloadFitsTheChainMbuf) {
+  const Param& p = GetParam();
+  Build b;
+  ASSERT_EQ(0, RunBuild(p.c.cfg, false, p.num_port, &b));
+  EXPECT_EQ(0u, b.out.chain_overruns);
 }
 
 class St20TxBuildOracleFrameTest : public St20TxBuildOracleTest {};

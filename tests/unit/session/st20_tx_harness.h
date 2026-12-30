@@ -132,6 +132,10 @@ enum { UT_TXV_IOVA_PAGES_MAX = 2, UT_TXV_IOVA_PAGE_LEN = 64 };
 mtl_iova_t ut_txv_frame_offset_iova(ut_txv_ctx* ctx, mtl_iova_t iova,
                                     const mtl_iova_t* page_iova, uint16_t pages,
                                     size_t offset);
+enum { UT_TXV_CHAIN_PKT_LEN = 1280 };
+/* tv_mempool_rooms(): the data room of the chain mbufs of a frame-level session with
+ * UT_TXV_CHAIN_PKT_LEN payload bytes a pkt */
+uint16_t ut_txv_chain_room(ut_txv_ctx* ctx, bool st22, bool iova_pa);
 /* Drives tv_build_st20_burst() one visit at pkt_idx of a 2-pkt frame, its next pkt due
  * ahead_ns past the tsc. Returns the shortest lead the builder measured. */
 int64_t ut_txv_run_frame_visit(ut_txv_ctx* ctx, int pkt_idx, int64_t ahead_ns);
@@ -1279,8 +1283,9 @@ struct ut_txv_oracle_out {
   struct ut_txv_oracle_pkt* pkt[2];
   uint8_t hdr[2][UT_TXV_ORACLE_HDR_LEN]; /* s_hdr of the legs */
   uint64_t state; /* FNV-1a of the builder stats, next seq and pkt idx, frame refcounts */
-  unsigned int mbufs_out; /* of the run's pools, not back after it */
-  unsigned int null_refs; /* refs the builder took on a NULL mbuf */
+  unsigned int mbufs_out;      /* of the run's pools, not back after it */
+  unsigned int null_refs;      /* refs the builder took on a NULL mbuf */
+  unsigned int chain_overruns; /* payloads copied past the room of tv_mempool_rooms() */
 };
 
 enum { UT_TXV_REFUSE_PKTS_MAX = 64 };

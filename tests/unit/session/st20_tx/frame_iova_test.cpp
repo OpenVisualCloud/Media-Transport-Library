@@ -2,7 +2,8 @@
  * Copyright(c) 2026 Intel Corporation
  *
  * Pins tv_frame_get_offset_iova(), the IOVA a zero-copy chain mbuf gets for a frame
- * offset: contiguous in IOVA:VA mode, through the per-hugepage table in IOVA:PA mode.
+ * offset: contiguous in IOVA:VA mode, through the per-hugepage table in IOVA:PA mode. A
+ * pkt across two such pages is copied, so in PA mode a chain mbuf has room for a payload.
  *
  * Run: ./build_unit/tests/unit/UnitTest --gtest_filter='St20TxFrameIovaTest.*'
  */
@@ -48,6 +49,18 @@ TEST_F(St20TxFrameIovaTest, OffsetPastThePageTableIsBadIova) {
   EXPECT_EQ(ut_txv_frame_offset_iova(ctx_, kFrameIova, kPageIova, 2,
                                      size_t{2} * UT_TXV_IOVA_PAGE_LEN),
             MTL_BAD_IOVA);
+}
+
+TEST_F(St20TxFrameIovaTest, PaChainMbufHasRoomForAFullPayload) {
+  EXPECT_EQ(ut_txv_chain_room(ctx_, /*st22=*/false, /*iova_pa=*/true),
+            UT_TXV_CHAIN_PKT_LEN);
+  EXPECT_EQ(ut_txv_chain_room(ctx_, /*st22=*/true, /*iova_pa=*/true),
+            UT_TXV_CHAIN_PKT_LEN);
+}
+
+TEST_F(St20TxFrameIovaTest, VaChainMbufHasNoRoom) {
+  EXPECT_EQ(ut_txv_chain_room(ctx_, /*st22=*/false, /*iova_pa=*/false), 0);
+  EXPECT_EQ(ut_txv_chain_room(ctx_, /*st22=*/true, /*iova_pa=*/false), 0);
 }
 
 }  // namespace

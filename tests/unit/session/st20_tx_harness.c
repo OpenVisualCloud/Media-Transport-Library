@@ -1409,6 +1409,20 @@ mtl_iova_t ut_txv_frame_offset_iova(ut_txv_ctx* ctx, mtl_iova_t iova,
   return tv_frame_get_offset_iova(&ctx->session, &frame, offset);
 }
 
+uint16_t ut_txv_chain_room(ut_txv_ctx* ctx, bool st22, bool iova_pa) {
+  struct st_tx_video_session_impl* s = &ctx->session;
+  uint16_t hdr_room, chain_room;
+
+  ctx->impl.iova_mode = iova_pa ? RTE_IOVA_PA : RTE_IOVA_VA;
+  s->ops.type = ST20_TYPE_FRAME_LEVEL;
+  s->tx_no_chain = false;
+  s->st20_pkt_len = UT_TXV_CHAIN_PKT_LEN;
+  s->st22_info = st22 ? &ctx->st22_info : NULL;
+  tv_mempool_rooms(&ctx->impl, s, &hdr_room, &chain_room);
+  s->st22_info = NULL;
+  return chain_room;
+}
+
 static int ut_txv_visit_lines_ready(void* priv, uint16_t frame_idx,
                                     struct st20_tx_slice_meta* meta) {
   struct ut_txv_ctx* ctx = priv;
@@ -6836,6 +6850,23 @@ static struct rte_mempool* ut_txv_oracle_pool(const char* tag, unsigned int idx,
                                  RTE_MBUF_DEFAULT_BUF_SIZE, (int)rte_socket_id());
 }
 
+/* harmless here: the chain pool of the run has more room than the library's */
+static unsigned int ut_txv_oracle_overruns(struct ut_txv_ctx* ctx, struct rte_mbuf** held,
+                                           unsigned int held_cnt) {
+  struct st_tx_video_session_impl* s = &ctx->session;
+  uint16_t hdr_room, chain_room;
+  unsigned int overruns = 0;
+
+  tv_mempool_rooms(&ctx->impl, s, &hdr_room, &chain_room);
+  for (unsigned int i = 0; i < held_cnt; i++) {
+    struct rte_mbuf* seg = held[i]->next;
+    if (seg && seg->pool == s->mbuf_mempool_chain &&
+        seg->buf_addr == rte_mbuf_buf_addr(seg, seg->pool) && seg->data_len > chain_room)
+      overruns++;
+  }
+  return overruns;
+}
+
 void ut_txv_set_oracle_copy_mbufs(ut_txv_ctx* ctx, unsigned int n) {
   ctx->orc_copy_mbufs = n;
 }
@@ -6953,6 +6984,7 @@ int ut_txv_oracle_run(ut_txv_ctx* ctx, const struct ut_txv_oracle_cfg* c,
   s->pacing.vrx_room_ns = 1234;
   s->pacing.max_onward_epochs = 3;
 
+  ctx->impl.iova_mode = c->page_table ? RTE_IOVA_PA : RTE_IOVA_VA;
   ops->num_port = c->num_port;
   s->tx_no_chain = c->no_chain;
   s->tx_direct_chain = c->direct_chain && !c->no_chain;
@@ -7045,6 +7077,7 @@ int ut_txv_oracle_run(ut_txv_ctx* ctx, const struct ut_txv_oracle_cfg* c,
     if (it == 999) ret = -ETIMEDOUT;
   }
   if (ret) goto out;
+  if (!c->no_chain) out->chain_overruns = ut_txv_oracle_overruns(ctx, held, held_cnt);
 
   for (int p = 0; p < MTL_SESSION_PORT_MAX; p++) {
     h = ut_txv_fnv_u64(h, s->port_user_stats.common.port[p].build);
