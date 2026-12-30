@@ -284,6 +284,9 @@ jobs:
       inputs.pytest_filter == '' }}
     runs-on: [self-hosted, perf, sut]
     timeout-minutes: 720
+    permissions:
+      contents: read
+      actions: read # the results of main, for the comparison
     steps:
       - name: 'preparation: Harden Runner'
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0

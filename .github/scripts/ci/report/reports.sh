@@ -16,6 +16,60 @@ flatten_reports() {
 	ls -lh ./*."$extension" || echo "No ${extension} reports found"
 }
 
+# Read $1 of the GitHub API. The token goes to curl on stdin, so no process list shows it,
+# and curl does not send it to the host of a redirect.
+github_api() {
+	curl -fsSL --retry 1 --connect-timeout 10 --max-time 60 --max-filesize 200000000 -K - "$1" \
+		<<<"header = \"Authorization: Bearer ${GH_TOKEN:?}\""
+}
+
+# Compare performance_results.json with the newest results of main from this runner, at most
+# three. Without one, say so: that is no failure.
+compare_with_main() {
+	local api=${GITHUB_API_URL:?}/repos/${GITHUB_REPOSITORY:?}/actions/artifacts
+	local new=$PWD/tests/acceptance/performance_results.json old=() unread=0 query ids id
+	local no_list="::warning::Cannot list the results of main, so no comparison"
+	[[ -f $new ]] || { echo "::notice::This run has no results to compare with main" && return; }
+	work=$(mktemp -d -p "${RUNNER_TEMP:-/tmp}")
+	trap 'rm -rf "$work"' EXIT
+	# The API finds an artifact by its whole name only, which ends with the attempt. A page
+	# has the runs of about two weeks.
+	for query in '1&page=1' '1&page=2' '1&page=3' 2 3; do
+		github_api "${api}?per_page=100&name=perf-test-report-${RUNNER_NAME:?}-${query}" >>"$work/lists" ||
+			{ echo "$no_list" && return; }
+	done
+	# A pull request of a fork can also have a branch with the name main.
+	ids=$(jq -rs --argjson run "${GITHUB_RUN_ID:?}" '[.[].artifacts[] | select((.expired | not)
+		and .workflow_run.head_branch == "main" and .workflow_run.id != $run
+		and .workflow_run.head_repository_id == .workflow_run.repository_id)]
+		| sort_by(.created_at) | reverse | .[:10][].id' "$work/lists" 2>/dev/null) || { echo "$no_list" && return; }
+	# shellcheck disable=SC2154 # venv_python is set by mtl_acceptance_venv.sh
+	for id in $ids; do
+		# Only this file, and at most 10 MB of it. A run that failed early has none.
+		if ! github_api "$api/$id/zip" >"$work/zip" || ! "$venv_python" -c '
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as z:
+    if sys.argv[2] in z.namelist():
+        sys.stdout.buffer.write(z.open(sys.argv[2]).read(10**7))
+' "$work/zip" performance_results.json >"$work/$id.json" 2>/dev/null; then
+			unread=$((unread + 1))
+		# Only a result of main with a case and settings of this run.
+		elif [[ -s $work/$id.json ]] && jq -e --slurpfile new "$new" '[.cases[] | select(.runs != []) | {case, settings}] as $old
+			| .branch == "main" and any($new[0].cases[]; [{case, settings}] - $old == [])' \
+			"$work/$id.json" >/dev/null 2>&1; then
+			old+=("$work/$id.json")
+			[[ ${#old[@]} -lt 3 ]] || break
+			continue
+		fi
+		rm -f "$work/zip" "$work/$id.json"
+	done
+	[[ $unread -eq 0 ]] || echo "::warning::Results of main that could not be read: $unread"
+	[[ ${#old[@]} -gt 0 ]] ||
+		{ echo "::notice::main has no results for these cases, so no comparison" && return; }
+	env -u GH_TOKEN "$venv_python" tests/acceptance/common/dry_compare.py "$new" "${old[@]}" \
+		-o tests/acceptance/performance_compare.html >>"${GITHUB_STEP_SUMMARY:?}"
+}
+
 case "${1:-}" in
 status)
 	script/mtl_status_report.sh
@@ -48,6 +102,16 @@ performance)
 		echo "::warning::Performance report generation failed"
 	# upload-artifact rejects the colons in the timestamped log directory names.
 	tar -czf perf-logs.tar.gz logs/performance || echo "::warning::Packing the performance logs failed"
+	;;
+performance-compare)
+	# The upload of the results waits for this, so it has a limit.
+	timeout -k 10 300 bash .github/scripts/ci/report/reports.sh compare-with-main ||
+		echo "::warning::The comparison with main failed or took more than 5 minutes"
+	;;
+compare-with-main)
+	# shellcheck source=../../lib/mtl_acceptance_venv.sh disable=SC1091
+	. .github/scripts/lib/mtl_acceptance_venv.sh
+	compare_with_main
 	;;
 flatten-pytest) flatten_reports "${REPORT_DIR:-python-reports}" 'nightly-test-report-*' report.html html ;;
 list-system-info) ls -lah system-info-reports || echo "No system info reports found (this is optional)" ;;

@@ -4,13 +4,19 @@ There are two ways:
 
 | | [Results that exist](#compare-results-that-exist) | [Both versions in turn](#run-both-versions-in-turn) |
 | --- | --- | --- |
-| Time | Seconds | About 9 hours for all cases |
+| Time | Seconds, after a normal run | About 9 hours for all cases |
 | Shows | A large change, more than about 10 % | A change of more than 2 %, with its noise |
-| Use it | After a normal run | To confirm a change |
+| Use it | For each run | To confirm a change |
 
 ## Compare results that exist
 
-Use the Python of the acceptance
+Each run of `performance.yml` without `baseline`, and each nightly, compares its results with
+those of `main` at its end. It takes up to three of the newest results of `main` from the same
+runner that have a scenario of this run. The comparison is in the summary of the run, and
+`performance_compare.html` is in the artifact `perf-test-report-*`. When `main` has no such
+result, the run says so and has no comparison. This never fails the job.
+
+To compare two runs by hand, use the Python of the acceptance
 [virtual environment](acceptance_quickstart.md), and give the results of the new run first. More
 than one earlier run is possible:
 
