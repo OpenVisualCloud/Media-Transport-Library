@@ -348,3 +348,81 @@ Driver: 0: Device: 0: Name: Intel(R) Data Center GPU Flex 170, Type: 1, VendorID
 [GPU Documentation](../../doc/features/gpu.md)
 
 By following these steps, you can effectively build and utilize FFmpeg with the MTL_GPU_DIRECT feature enabled.
+
+## 6. The devices with mtl_session.h
+
+EXPERIMENTAL, and only in FFmpeg 7.0. Three devices use the new session API of MTL,
+[mtl_session.h](../../include/experimental/mtl_session.h). Each is an input and an output,
+and has the name of its medium in that API. The build of section 1 includes them, if the
+header of the installed MTL has `mtl_session_get_status()`.
+
+| Device | Instead of | Standard |
+| --- | --- | --- |
+| `mtl_session_video` | `mtl_st20p` | ST 2110-20 |
+| `mtl_session_compressed` | `mtl_st22p` and `mtl_st22` | ST 2110-22 |
+| `mtl_session_audio` | `mtl_st30p` and `mtl_st30p_pcm16` | ST 2110-30 |
+
+The options have the names and the defaults of the old devices, so in most commands only
+the name after `-f` changes. One default differs: without `-pix_fmt` the input of
+`mtl_session_compressed` gives the compressed stream, as `mtl_st22` does. `mtl_st22p` gives
+`yuv422p10le`. Old and new devices understand each other on the network, but one FFmpeg
+process can use only one kind.
+
+Try it on one computer, with no network card and no root. Without MtlManager the two
+programs need different CPUs:
+
+```bash
+taskset -c 2-4 ffmpeg -p_port kernel:lo -p_rx_ip 239.168.85.20 -video_size 640x360 -pix_fmt yuv422p10le -fps 25 -init_retry 20 -f mtl_session_video -i k -f rawvideo out.yuv -y
+taskset -c 5-7 ffmpeg -re -f lavfi -i testsrc2=s=640x360:r=25:d=10 -pix_fmt yuv422p10le -p_port kernel:lo -p_tx_ip 239.168.85.20 -f mtl_session_video -
+```
+
+Compressed video: the output sends an H.264, H.265 or JPEG XS stream of FFmpeg as it is,
+and gives raw video to a codec plugin of MTL. The input gives the compressed stream, and
+with `-pix_fmt` it gives the pixels of a codec plugin:
+
+```bash
+ffmpeg -i in.mp4 -an -c:v libopenh264 -p_port 0000:af:01.1 -p_sip 192.168.96.3 -p_tx_ip 239.168.85.20 -f mtl_session_compressed -
+ffmpeg -p_port 0000:af:01.0 -p_sip 192.168.96.2 -p_rx_ip 239.168.85.20 -fps 25 -video_size 1920x1080 -st22_codec h264 -f mtl_session_compressed -i k out.yuv
+```
+
+Audio: 24 bit, or `-c:a pcm_s16be` or `-c:a pcm_s8` at the output, and `-pcm_fmt pcm16` or
+`-pcm_fmt pcm8` at the input:
+
+```bash
+ffmpeg -i in.wav -c:a pcm_s16be -p_port 0000:af:01.1 -p_sip 192.168.96.3 -p_tx_ip 239.168.85.20 -udp_port 30000 -f mtl_session_audio -
+ffmpeg -p_port 0000:af:01.0 -p_sip 192.168.96.2 -p_rx_ip 239.168.85.20 -udp_port 30000 -channels 2 -pcm_fmt pcm16 -f mtl_session_audio -i k out.wav
+```
+
+What differs from the old devices:
+
+- These options stop with an error, because `mtl_session.h` has nothing for them:
+  `-dma_dev`, `-dma_auto`, `-pacing_way`, all `*_queues`, and `-ptp_enable`, `-ptp_pi` and
+  `-ptp_unicast`. GPU direct is not there either. Use the old devices.
+- `kernel:` ports have the address of the system, so `-p_sip` is an error with them.
+- Without `-p_port`, the ports come from the environment variable `MTL_PORTS`.
+- An address with no port, a port with no address, and a codec option that the stream
+  cannot use are errors.
+- `-ptime` takes each packet time of ST 2110-30 and -31, such as `250us` or `4ms`. 44.1 kHz
+  needs `1.09ms`, `0.14ms` or `0.09ms`.
+- `-bpp` of `mtl_session_compressed` is the most bits per pixel of a frame, also for a
+  stream that FFmpeg compressed. There the default is 16.
+- The first wait of an input is `-timeout_s` (0: 1 s) times `-init_retry`. FFmpeg reads once
+  more after it, so without a sender it ends after one more `-timeout_s`.
+- When no frame comes, an input can take up to one more `-timeout_s` after Ctrl-C, because
+  FFmpeg does not pass on the first one while it runs. A second Ctrl-C ends it at once.
+- A lost frame is a gap in the timestamps. FFmpeg fills it with copies of a frame when the
+  output has a constant frame rate, such as `-f rawvideo`. `-fps_mode passthrough` stops this.
+- FFmpeg cuts out a gap of more than 10 s, also with `-c copy`, because it can come from a
+  new sender with another clock. But a real pause is cut too, and then sound and picture of
+  two inputs no longer fit. The option `-dts_delta_threshold 100000` keeps the real time.
+- An input writes at its end how many frames were OK, damaged or lost, and how many packets
+  are missing. -1: MTL does not count this. Whole video frames that are missing are not in it.
+  Audio also has the packets that came without a free frame: FFmpeg was too slow. These are
+  not in the lost frames.
+- `-c copy` from MP4 to `mtl_session_compressed` needs `-bsf:v h264_mp4toannexb` or
+  `-bsf:v hevc_mp4toannexb`. Without it the output stops with an error.
+- Send H.264 and H.265 without B-frames, because the input does not know in which order to
+  show them: give the encoder `-bf 0`. An MP4 file with B-frames must be encoded again,
+  `-c copy` is not enough.
+- The end of an audio output is silence up to a full frame of about 10 ms.
+- MTL writes only warnings and errors. With `-v verbose` it writes its other lines too.
