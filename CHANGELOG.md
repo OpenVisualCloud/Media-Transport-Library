@@ -1,5 +1,7 @@
 # Changelog
 
+* MtlManager that runs but does not answer: `mtl_init()` fails after 10 s for the connection and 10 s for the answer, as it could take an lcore in use; later requests, as in a session create, fail after 10 s, and the next ones at once until it answers again. Before, they waited forever. After a restart of the manager, restart the application
+* MtlManager: an application that exits before its answer no longer ends the manager, a manager that exits during an AF_XDP request no longer crashes the application, and requests of several threads no longer get each other's answer
 * `MTL_FLAG_SHARED_TX_QUEUE`: the free of a video session with the link down waits for a `notify_frame_done` that another session's burst runs; before, that callback used freed memory
 * TX queue recovery: packets are no longer freed twice, with a shared TX queue by a burst at the same time, and on iavf, ice and i40e with DPDK 26.07 by the cleanup of the driver
 * st20p/st22p/st30p/st40p TX: the free of a session on a port that sends nothing ends after about 1.1 s plus a frame time; before, it took 1 s for each frame that waited. As long as frames go out, it still waits for all of them. `mtl_abort()` ends the wait of all TX frees at once, and the frames left are dropped

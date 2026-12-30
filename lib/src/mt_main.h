@@ -1287,6 +1287,8 @@ struct mtl_main_impl {
 
   /* connect to mtl manager */
   int instance_fd;
+  pthread_mutex_t instance_mutex; /* one request and its answer at a time */
+  size_t instance_late_bytes;     /* of an answer that did not come in time */
 };
 
 static inline struct mtl_init_params* mt_get_user_params(struct mtl_main_impl* impl) {

@@ -896,6 +896,8 @@ again:
                lcore_type_name(type), socket);
           return 0;
         }
+        /* no answer: it gives none for the other lcores either */
+        if (ret == -ETIMEDOUT || ret == -ENOTCONN) return ret;
       }
       tried++;
     } while (cur_lcore < RTE_MAX_LCORE);

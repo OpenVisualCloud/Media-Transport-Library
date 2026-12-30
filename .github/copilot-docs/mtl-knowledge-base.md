@@ -572,7 +572,8 @@ counters under the lock, `put`, then log the copy (TX video: `tv_stat_collect()`
 - No ARP lookup under any of them: it may take `arp_timeout_ms` for each port. The creates and address updates call `mt_dst_macs()` first and pass the MACs down
 - RX flows: `rx_queues_mutex` → flow `mutex` (`impl->flow[port]`) → `vf_cmd_mutex` (leaf). An iavf VF reset holds the flow mutex from the pre to the post reset callback, on the `dpdk-iavf-event` thread, so `mt_rx_flow_create/free()` wait out a reset
   - `rv_mgr_update_src()` and `rv_mgr_detach()` reach the flow mutex under a session slot spinlock (`rv_uinit_hw()` → `mt_rxq_put()`), so other lockers of that slot (e.g. `admin_cal_cpu_busy()`) spin until a reset ends; no cycle
-- `lcore_mutex` serialises lcore get/put per instance and is a leaf, taken under `mgr_mutex`, a scheduler's `mutex` and the RX video slot spinlocks; only the lcore flock and the manager round trip run inside it. Other `instance_fd` messages (flow, UDP filter, queue, xsk map) are not serialised with it. RX auto-detect takes it on a tasklet to add a pkt lcore, where flock / IPC already blocked
+- `lcore_mutex` serialises lcore get/put per instance and is a leaf, taken under `mgr_mutex`, a scheduler's `mutex` and the RX video slot spinlocks; only the lcore flock and the manager round trip run inside it. RX auto-detect takes it on a tasklet to add a pkt lcore, where flock / IPC already blocked
+- `instance_mutex` serialises all `instance_fd` messages (lcore, flow, UDP filter, queue, xsk map) and is a leaf below it. A round trip takes at most `MT_INSTANCE_TIMEOUT_MS`; while an answer is late (`instance_late_bytes`), further requests fail at once.
 
 ### Atomics Usage
 - Frame refcnt (`rte_atomic32_t`) — TX extbuf lifecycle
@@ -1935,7 +1936,7 @@ Hierarchy: port → shapers (max 128, `MT_MAX_RL_ITEMS`). Each shaper = one sess
 
 ### Multi-Process
 Not supported: `dev_eal_init()` always passes `--in-memory`, so no DPDK runtime files exist for a `--proc-type=secondary` process to attach to.
-Independent MTL processes (one EAL each, e.g. on separate VFs) coordinate lcore use through MtlManager instead, or without it through the SysV shm table in `mt_sch.c`.
+Independent MTL processes (one EAL each, e.g. on separate VFs) coordinate lcore use through MtlManager instead, or without it through the SysV shm table in `mt_sch.c`. `mtl_init()` takes the shm table only when no manager runs (ENOENT, ECONNREFUSED), it has no right to connect (EACCES, EPERM) or the manager refuses the instance; with one that does not answer in 10 s it fails.
 Both key an lcore by its ID, and the ID is the CPU ID.
 `dev_eal_init()` passes `--remap-lcore-ids` only when the host has more CPUs (`_SC_NPROCESSORS_CONF`) than `RTE_MAX_LCORE`, and warns: with it every process numbers its CPUs 0, 1, 2, ... and claims the same IDs.
 `script/mtl_build_dpdk.sh` sets `max_lcores` to the build host's CPU count, at least 128, or `DPDK_MAX_LCORES`, so `RTE_MAX_LCORE` covers every CPU of the build host.

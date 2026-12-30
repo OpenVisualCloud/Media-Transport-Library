@@ -540,6 +540,7 @@ mtl_handle mtl_init(struct mtl_init_params* p) {
     goto err_exit;
   }
 
+  mt_sch_get_mgr(impl)->lcore_mgr.lcore_shm_id = -1; /* 0 is a segment of anyone */
   mt_user_info_init(&impl->u_info);
 
 #ifndef WINDOWSENV
@@ -550,8 +551,6 @@ mtl_handle mtl_init(struct mtl_init_params* p) {
 #else
   impl->privileged = true;
 #endif
-
-  mt_instance_init(impl, p);
 
   mt_memcpy(&impl->user_para, p, sizeof(*p));
   impl->var_para.sch_default_sleep_us = 1 * US_PER_MS; /* default 1ms */
@@ -602,6 +601,12 @@ mtl_handle mtl_init(struct mtl_init_params* p) {
   rte_atomic32_set(&impl->instance_started, 0);
   rte_atomic32_set(&impl->instance_aborted, 0);
   rte_atomic32_set(&impl->instance_in_reset, 0);
+
+  ret = mt_instance_init(impl, p);
+  if (ret < 0) {
+    err("%s, mt instance init fail %d\n", __func__, ret);
+    goto err_exit;
+  }
 
   impl->tasklets_nb_per_sch = p->tasklets_nb_per_sch;
   if (!impl->tasklets_nb_per_sch) {

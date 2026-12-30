@@ -10,6 +10,7 @@
 
 #include <array>
 #include <atomic>
+#include <cerrno>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -127,4 +128,21 @@ TEST_F(MtSchLcoreNodeTest, ADpdkPortRefusesTheEnvironmentCorelistOfAnotherNode) 
                           "0000:c9:01.0, CPU 1 is on node 0"),
             std::string::npos)
       << g_errors;
+}
+
+/* A manager that gives no answer is not asked for each other lcore. */
+TEST(MtSchLcoreManagerTest, ALostManagerIsAskedOnce) {
+  int asked = 0;
+  ASSERT_EQ(ut_sch_init(), 0);
+  mtl_handle mt = ut_sch_create_lcore_main(kThreads);
+  ASSERT_NE(mt, nullptr);
+
+  for (int lost : {-ETIMEDOUT, -ENOTCONN}) {
+    EXPECT_EQ(ut_sch_get_lcore_of_manager(mt, lost, &asked), lost);
+    EXPECT_EQ(asked, 1);
+  }
+  EXPECT_LT(ut_sch_get_lcore_of_manager(mt, -1, &asked), 0) << "each lcore is taken";
+  EXPECT_EQ(asked, (int)kThreads);
+  EXPECT_EQ(ut_sch_get_lcore_of_manager(mt, 0, &asked), 0);
+  ut_sch_destroy_lcore_main(mt);
 }

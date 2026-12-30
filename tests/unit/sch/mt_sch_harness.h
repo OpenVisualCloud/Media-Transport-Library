@@ -30,6 +30,8 @@ void ut_sch_destroy_lcore_main(mtl_handle mt);
 /* The lcores its shm table counts as used, and its own lcore count. */
 int ut_sch_lcore_shm_used(mtl_handle mt);
 int ut_sch_lcore_cnt(mtl_handle mt);
+/* Takes an lcore with a manager that gives each request that answer; asked: requests. */
+int ut_sch_get_lcore_of_manager(mtl_handle mt, int answer, int* asked);
 /* Takes an lcore for the only port of mt, on a NUMA node, as a session on it does. */
 int ut_sch_get_lcore_of_port(mtl_handle mt, const char* port, int node);
 

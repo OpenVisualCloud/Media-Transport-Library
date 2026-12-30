@@ -1010,6 +1010,12 @@ const char* mtl_version(void);
 
 /**
  * Initialize the MTL transport device context which based on DPDK.
+ * It fails if a MtlManager runs but does not take the connection, or does not answer, in
+ * 10 s each: another program may use an lcore that this one would take. Without a
+ * MtlManager, or without the right to connect to it, it goes on with a warning. If the
+ * manager stops answering later, the first call that needs it fails after 10 s and the
+ * next ones at once, until it answers again. After a restart of the manager, restart the
+ * application.
  *
  * @param p
  *   The pointer to the init parameters.
@@ -1711,7 +1717,7 @@ static inline int mtl_memcpy_action(struct mtl_memcpy_ops* ops) {
   return 0;
 }
 
-/** Helper function to check if MTL Manager is alive */
+/** Helper function to check if MTL Manager is alive. It takes at most 10 s. */
 bool mtl_is_manager_alive(void);
 
 #if defined(__cplusplus)
