@@ -69,6 +69,7 @@ TEST(St40PipelineConcurrency, TxMultiProducerSingleConsumerNoDeadlock) {
       struct st40_frame_info* f = nullptr;
       while ((f = ut40p_tx_get_frame(ctx)) == nullptr) {
         if (stop.load(std::memory_order_relaxed)) return;
+        std::this_thread::yield();
       }
       int idx = ut40p_tx_frame_idx(f);
       if (holder[idx].exchange(id) != 0) ownership_violation.store(true);
@@ -83,7 +84,10 @@ TEST(St40PipelineConcurrency, TxMultiProducerSingleConsumerNoDeadlock) {
     while (consumed.load(std::memory_order_relaxed) < kTarget) {
       if (stop.load(std::memory_order_relaxed)) break;
       uint16_t idx = 0;
-      if (ut40p_tx_next_frame(ctx, &idx) != 0) continue; /* nothing READY yet */
+      if (ut40p_tx_next_frame(ctx, &idx) != 0) {
+        std::this_thread::yield(); /* nothing READY yet */
+        continue;
+      }
       if (holder[idx].exchange(-1) != 0) ownership_violation.store(true);
       dwell();
       if (holder[idx].exchange(0) != -1) ownership_violation.store(true);
@@ -159,7 +163,8 @@ TEST(St40PipelineConcurrency, RxSingleProducerMultiConsumerNoDeadlock) {
       if (ut40p_inject_frame(ctx, (void*)(uintptr_t)0x1, ST_FRAME_STATUS_COMPLETE, false,
                              ts++) == 0)
         produced.fetch_add(1, std::memory_order_relaxed);
-      /* else -EBUSY: ring full, consumers will drain it; retry. */
+      else
+        std::this_thread::yield(); /* -EBUSY: ring full, consumers will drain it */
     }
   };
 
@@ -167,7 +172,10 @@ TEST(St40PipelineConcurrency, RxSingleProducerMultiConsumerNoDeadlock) {
     while (consumed.load(std::memory_order_relaxed) < kTarget) {
       if (stop.load(std::memory_order_relaxed)) break;
       struct st40_frame_info* f = ut40p_get_frame(ctx);
-      if (!f) continue; /* nothing READY yet */
+      if (!f) {
+        std::this_thread::yield(); /* nothing READY yet */
+        continue;
+      }
       int idx = ut40p_frame_idx(f);
       if (holder[idx].exchange(id) != 0) ownership_violation.store(true);
       dwell();
@@ -245,6 +253,7 @@ TEST(St40PipelineConcurrency, TxConcurrentTransportNoDoubleClaim) {
       for (int i = 0; i < kFrameCnt; i++) {
         if (ut40p_tx_frame_stat(ctx, i) == 0 /* FREE */) ut40p_tx_set_frame_ready(ctx, i);
       }
+      std::this_thread::yield();
     }
   };
 
@@ -252,7 +261,10 @@ TEST(St40PipelineConcurrency, TxConcurrentTransportNoDoubleClaim) {
     while (claimed.load(std::memory_order_relaxed) < kTarget) {
       if (stop.load(std::memory_order_relaxed)) break;
       uint16_t idx = 0;
-      if (ut40p_tx_next_frame(ctx, &idx) != 0) continue;
+      if (ut40p_tx_next_frame(ctx, &idx) != 0) {
+        std::this_thread::yield();
+        continue;
+      }
       if (holder[idx].exchange(id) != 0) ownership_violation.store(true);
       dwell();
       if (holder[idx].exchange(0) != id) ownership_violation.store(true);

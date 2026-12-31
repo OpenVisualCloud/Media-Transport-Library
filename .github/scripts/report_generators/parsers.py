@@ -66,7 +66,7 @@ def parse_gtest_log(artifact):
 
 
 def parse_unit_dir(directory):
-    """Parse the unit artifact: one GoogleTest JSON file per binary, <binary>.json."""
+    """Parse the unit artifact: <binary>.json, or gtest.<shard>.<binary>.json."""
     return _parse_gtest_jsonl(_gtest_json_records(Path(directory)), "UNIT")
 
 

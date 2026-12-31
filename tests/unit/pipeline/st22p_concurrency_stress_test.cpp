@@ -60,6 +60,7 @@ TEST(St22PipelineConcurrencyStress, TxConcurrentConsumersNoDoubleClaim) {
       struct st_frame* f = nullptr;
       while ((f = ut22p_tx_get_frame(ctx)) == nullptr) {
         if (stop.load(std::memory_order_relaxed)) return;
+        std::this_thread::yield();
       }
       int idx = ut22p_tx_frame_idx(f);
       if (holder[idx].exchange(id) != 0) ownership_violation.store(true);
@@ -74,7 +75,10 @@ TEST(St22PipelineConcurrencyStress, TxConcurrentConsumersNoDoubleClaim) {
     while (consumed.load(std::memory_order_relaxed) < kTarget) {
       if (stop.load(std::memory_order_relaxed)) break;
       uint16_t idx = 0;
-      if (ut22p_tx_next_frame(ctx, &idx) != 0) continue; /* nothing ENCODED */
+      if (ut22p_tx_next_frame(ctx, &idx) != 0) {
+        std::this_thread::yield(); /* nothing ENCODED */
+        continue;
+      }
       /* If two consumers claimed the same slot, the second exchange sees -1. */
       if (holder[idx].exchange(-1) != 0) ownership_violation.store(true);
       dwell();

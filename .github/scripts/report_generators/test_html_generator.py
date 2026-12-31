@@ -238,9 +238,10 @@ class UnitSectionTest(unittest.TestCase):
 
     def _unit_dir(self, td):
         unit = Path(td) / "unit-reports"
+        # UnitTest runs in shards.
+        write_gtest_json(unit / "gtest.0.UnitTest.json", [("Cvt.ok", "passed", "", {})])
         write_gtest_json(
-            unit / "UnitTest.json",
-            [("Cvt.ok", "passed", "", {}), ("Cvt.bad", "failed", "x.cpp:9 no", {})],
+            unit / "gtest.1.UnitTest.json", [("Cvt.bad", "failed", "x.cpp:9 no", {})]
         )
         write_gtest_json(
             unit / "FfmpegPluginUnitTest.json", [("Plugin.ok", "passed", "", {})]
