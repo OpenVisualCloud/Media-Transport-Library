@@ -7,6 +7,7 @@
 #include "dev/mt_dev.h"
 #include "mt_log.h"
 #include "mt_sch.h"
+#include "st2110/pipeline/st_session.h"
 #include "st2110/st_rx_video_session.h"
 #include "st2110/st_tx_video_session.h"
 
@@ -369,6 +370,7 @@ static int admin_func(struct mtl_main_impl* impl) {
   struct mt_admin* admin = mt_get_admin(impl);
 
   mt_dev_link_poll(impl);
+  st_session_watch_all(impl);
   if (!rte_atomic32_read(&admin->admin_stop))
     rte_eal_alarm_set(MT_ADMIN_LINK_POLL_US, admin_alarm_handler, impl);
   admin->link_polls++;

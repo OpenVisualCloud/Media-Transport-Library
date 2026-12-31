@@ -1839,7 +1839,12 @@ static inline bool mt_in_reset(struct mtl_main_impl* impl) {
     return false;
 }
 
+/* The waits of this thread end as with mtl_abort() when *flag is true. NULL: no more. */
+void mt_abort_with(const _Atomic bool* flag);
+bool mt_thread_aborted(void);
+
 static inline bool mt_aborted(struct mtl_main_impl* impl) {
+  if (mt_thread_aborted()) return true;
   if (rte_atomic32_read(&impl->instance_aborted))
     return true;
   else

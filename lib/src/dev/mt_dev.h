@@ -76,6 +76,8 @@ int mt_dev_get_socket_id(const char* port);
 
 /** The lcore list of MTL_LCORE_ARGUMENT, or NULL when it is not in use. */
 const char* mt_dev_env_lcores(const struct mtl_init_params* p);
+/* mt_dev_init() has started DPDK in this process, so it cannot do it again. */
+bool mt_dev_eal_started(void);
 int mt_dev_init(struct mtl_init_params* p, struct mt_kport_info* kport_info);
 int mt_dev_uinit(struct mtl_init_params* p);
 
@@ -92,7 +94,7 @@ static inline uint16_t mt_dev_tx_queue_id(struct mt_tx_queue* queue) {
   return queue->queue_id;
 }
 int mt_dev_tx_queue_fatal_error(struct mtl_main_impl* impl, struct mt_tx_queue* queue);
-/* reads the link of each DPDK user PMD port into its link_down flag; control path only */
+/* reads the link of each port into its flag; control path only */
 void mt_dev_link_poll(struct mtl_main_impl* impl);
 /* the flag of the last mt_dev_link_poll(): no link call, so a tasklet may read it */
 static inline bool mt_dev_link_down(struct mtl_main_impl* impl, enum mtl_port port) {

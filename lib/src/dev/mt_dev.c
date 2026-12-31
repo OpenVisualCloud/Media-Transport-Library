@@ -416,11 +416,16 @@ static int dev_eal_corelist(struct mtl_init_params* p, char* out, size_t len) {
   return 0;
 }
 
+static bool eal_initted = false; /* eal cann't re-enter in one process */
+
+bool mt_dev_eal_started(void) {
+  return eal_initted;
+}
+
 static int dev_eal_init(struct mtl_init_params* p, struct mt_kport_info* kport_info) {
   char* argv[MT_EAL_MAX_ARGS];
   int argc, ret;
   int num_ports = RTE_MIN(p->num_ports, MTL_PORT_MAX);
-  static bool eal_initted = false; /* eal cann't re-enter in one process */
   bool has_afxdp = false;
   bool has_afpkt = false;
   char port_params[MTL_PORT_MAX][MT_EAL_PORT_ARG_MAX_LEN];

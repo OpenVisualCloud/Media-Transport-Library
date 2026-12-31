@@ -16,12 +16,14 @@
 #include "mt_instance.h"
 #include "mt_log.h"
 #include "mt_mcast.h"
+#include "mt_open.h"
 #include "mt_ptp.h"
 #include "mt_sch.h"
 #include "mt_socket.h"
 #include "mt_stat.h"
 #include "mt_util.h"
 #include "st2110/pipeline/st_plugin.h"
+#include "st2110/pipeline/st_session.h"
 
 enum mtl_port mt_port_by_id(struct mtl_main_impl* impl, uint16_t port_id) {
   int num_ports = mt_num_ports(impl);
@@ -60,6 +62,16 @@ static int dst_ip_mac(struct mtl_main_impl* impl, uint8_t dip[MTL_IP_ADDR_LEN],
       ea->addr_bytes[1], ea->addr_bytes[2], ea->addr_bytes[3], ea->addr_bytes[4],
       ea->addr_bytes[5]);
   return ret;
+}
+
+static __thread const _Atomic bool* t_abort;
+
+void mt_abort_with(const _Atomic bool* flag) {
+  t_abort = flag;
+}
+
+bool mt_thread_aborted(void) {
+  return t_abort && atomic_load(t_abort);
 }
 
 int mt_dst_macs(struct mtl_main_impl* impl, int num_port, char port[][MTL_PORT_MAX_LEN],
@@ -467,6 +479,8 @@ mtl_handle mtl_init(struct mtl_init_params* p) {
   RTE_BUILD_BUG_ON(sizeof(struct mt_udp_hdr) != 42);
   RTE_BUILD_BUG_ON(MT_MAX_SCH_NUM > (int)(sizeof(mt_sch_mask_t) * 8));
 
+  st_session_watch_forks();
+
   /* place holder to let bpf trace can attach to runtime point */
   MT_SYS_TASKLET_TIME_MEASURE();
   MT_SYS_SESSIONS_TIME_MEASURE();
@@ -716,6 +730,12 @@ int mtl_uninit(mtl_handle mt) {
     err("%s, invalid type %d\n", __func__, impl->type);
     return -EIO;
   }
+
+  if (mt_open_owns(impl)) {
+    err("%s, the handle is of mtl_open(): use mtl_close()\n", __func__);
+    return -EBUSY;
+  }
+  if (st_session_check_none(impl) < 0) return -EBUSY;
 
   _mt_stop(impl);
 
