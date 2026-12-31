@@ -1645,7 +1645,16 @@ Note: `ST21_TX_STAT_WAIT_PKTS` exists in enum but is dead code (never assigned/c
 ### Slot Assignment (`rv_slots_find`, `rv_slots_open`)
 ```text
 1. SCAN (`rv_slots_find()`, inline, per packet): check active slots — if tmstamp matches, return it. A miss calls `rv_slots_open()`, noinline, once a frame:
-2. STALE (`rv_slots_in_past()`): If T < active slot's tmstamp → drop packet (old frame)
+2. STALE (`rv_slots_in_past()`): If T < every slot's tmstamp → drop packet (old frame).
+   A pkt further behind than `ST_RX_VIDEO_RESTART_FRAMES` (3), with two ports 500 ms
+   (`ST_RX_VIDEO_PATH_DIFF_TICKS`), cannot be late. It opens the slot as a sender restart once its
+   port's stream is 1.5 frames past that port's kept pkt (`restart_tmstamp[]`) and no port sent a
+   new or a late pkt since. After a restart the slots alone do not tell old from new:
+   - up to 500 ms behind `restart_end` (the newest frame before it) and no next frame of the new
+     stream: late from the old stream, dropped
+   - more than 3 frames behind `restart_newest` (the restart pkt, then newer complete frames):
+     late or judged as a restart as above, also if it is newer than a slot. Else two streams
+     alternate on the two slots
 3. DMA GUARD (`rv_slots_dma_wait()`): If the session has copies pending (!mt_dma_empty(), lender nb_borrowed > 0)
    → rv_dma_flush(): copies go to the engine once per tasklet pass, so a burst holding
    frame N's tail and N+1's head gets here with N's copies unsubmitted. Submit them and

@@ -582,7 +582,7 @@ struct st20_rx_frame_meta {
   uint64_t timestamp_last_pkt;
   /** first packet time in ns to the start of current epoch */
   int64_t fpt;
-  /** Timestamp value in the rtp header */
+  /** Timestamp value in the rtp header, can go back when the sender starts again */
   uint32_t rtp_timestamp;
   /**
    * The received user meta data buffer for current frame.
@@ -692,7 +692,7 @@ struct st22_rx_frame_meta {
   enum st10_timestamp_fmt tfmt;
   /** Frame timestamp value */
   uint64_t timestamp;
-  /** Timestamp value in the rtp header */
+  /** Timestamp value in the rtp header, can go back when the sender starts again */
   uint32_t rtp_timestamp;
   /** Frame total size */
   size_t frame_total_size;

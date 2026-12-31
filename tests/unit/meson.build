@@ -169,6 +169,7 @@ unit_sources = [
   'session/st20/rx_rtp_check_test.cpp',
   'session/st20/rx_edge_test.cpp',
   'session/st20/rx_attach_fault_test.cpp',
+  'session/st20/rx_step_back_test.cpp',
   'session/st20_tx_harness.c',
   'session/st20_tx/attach_fault_test.cpp',
   'session/st20_tx/epoch_test.cpp',

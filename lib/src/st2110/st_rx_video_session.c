@@ -1161,8 +1161,10 @@ static void rv_session_reset(struct st_rx_video_session_impl* s,
   memset(&s->stat_snapshot, 0, sizeof(s->stat_snapshot));
   for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) {
     s->redundant_error_cnt[i] = 0;
+    s->restart_slot_pkts[i] = UINT64_MAX;
     s->in_continuous_burst[i] = false;
   }
+  s->restart_newest = -1;
 
   rte_atomic32_set(&s->stat_frames_received, 0);
   rte_atomic32_set(&s->cbs_incomplete_frame_cnt, 0);

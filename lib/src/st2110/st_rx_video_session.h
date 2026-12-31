@@ -17,6 +17,11 @@
 /* Number of slots for redundant support */
 #define ST_RX_VIDEO_REDUNDANT_SLOT_NUM 2
 
+/* a pkt more frames than this behind the slots may be of a restarted sender, not late */
+#define ST_RX_VIDEO_RESTART_FRAMES 3
+/* with two ports, more than 500 ms: ST 2022-7 allows a path difference of 450 ms */
+#define ST_RX_VIDEO_PATH_DIFF_TICKS (500u * 90)
+
 #define ST_RV_TP_TSC_SYNC_MS (100) /* sync tsc with ptp period(ms) */
 #define ST_RV_TP_TSC_SYNC_NS (ST_RV_TP_TSC_SYNC_MS * 1000 * 1000)
 
