@@ -60,6 +60,7 @@ TEST(St20PipelineTxConcurrency, MultiProducerNoSpuriousClaimFailure) {
       threads.emplace_back([&, t]() {
         ready.fetch_add(1, std::memory_order_relaxed);
         while (!go.load(std::memory_order_acquire)) {
+          std::this_thread::yield();
         }
         /* single-shot: exactly one get_frame() call per thread, no retry. */
         results[t] = ut20p_tx_get_frame(ctx);
@@ -67,6 +68,7 @@ TEST(St20PipelineTxConcurrency, MultiProducerNoSpuriousClaimFailure) {
       ut_pin_worker(threads[t].native_handle(), t);
     }
     while (ready.load(std::memory_order_relaxed) < kThreads) {
+      std::this_thread::yield();
     }
     go.store(true, std::memory_order_release);
     for (auto& th : threads) th.join();

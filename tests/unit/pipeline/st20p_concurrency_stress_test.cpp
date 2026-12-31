@@ -68,6 +68,7 @@ TEST(St20PipelineConcurrencyStress, TxConcurrentConsumersNoDoubleClaim) {
       struct st_frame* f = nullptr;
       while ((f = ut20p_tx_get_frame(ctx)) == nullptr) {
         if (stop.load(std::memory_order_relaxed)) return;
+        std::this_thread::yield();
       }
       int idx = ut20p_tx_frame_idx(f);
       if (holder[idx].exchange(id) != 0) ownership_violation.store(true);
@@ -82,7 +83,10 @@ TEST(St20PipelineConcurrencyStress, TxConcurrentConsumersNoDoubleClaim) {
     while (consumed.load(std::memory_order_relaxed) < kTarget) {
       if (stop.load(std::memory_order_relaxed)) break;
       uint16_t idx = 0;
-      if (ut20p_tx_next_frame(ctx, &idx) != 0) continue; /* nothing CONVERTED */
+      if (ut20p_tx_next_frame(ctx, &idx) != 0) {
+        std::this_thread::yield(); /* nothing CONVERTED */
+        continue;
+      }
       /* If two consumers claimed the same slot, the second exchange sees -1. */
       if (holder[idx].exchange(-1) != 0) ownership_violation.store(true);
       dwell();
@@ -153,6 +157,7 @@ TEST(St20PipelineConcurrencyStress, TxMixedPutAbortNoViolation) {
           producers_live.fetch_sub(1, std::memory_order_release);
           return;
         }
+        std::this_thread::yield();
       }
       int idx = ut20p_tx_frame_idx(f);
       if (holder[idx].exchange(id) != 0) ownership_violation.store(true);
@@ -185,7 +190,10 @@ TEST(St20PipelineConcurrencyStress, TxMixedPutAbortNoViolation) {
     while (!stop.load(std::memory_order_relaxed)) {
       if (done()) break;
       uint16_t idx = 0;
-      if (ut20p_tx_next_frame(ctx, &idx) != 0) continue;
+      if (ut20p_tx_next_frame(ctx, &idx) != 0) {
+        std::this_thread::yield();
+        continue;
+      }
       if (holder[idx].exchange(-1) != 0) ownership_violation.store(true);
       dwell();
       if (holder[idx].exchange(0) != -1) ownership_violation.store(true);

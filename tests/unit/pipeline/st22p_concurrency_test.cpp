@@ -70,6 +70,7 @@ TEST(St22PipelineConcurrency, TxMultiProducerSingleConsumerNoDeadlock) {
       struct st_frame* f = nullptr;
       while ((f = ut22p_tx_get_frame(ctx)) == nullptr) {
         if (stop.load(std::memory_order_relaxed)) return;
+        std::this_thread::yield();
       }
       int idx = ut22p_tx_frame_idx(f);
       if (holder[idx].exchange(id) != 0) ownership_violation.store(true);
@@ -84,7 +85,10 @@ TEST(St22PipelineConcurrency, TxMultiProducerSingleConsumerNoDeadlock) {
     while (consumed.load(std::memory_order_relaxed) < kTarget) {
       if (stop.load(std::memory_order_relaxed)) break;
       uint16_t idx = 0;
-      if (ut22p_tx_next_frame(ctx, &idx) != 0) continue; /* nothing ENCODED yet */
+      if (ut22p_tx_next_frame(ctx, &idx) != 0) {
+        std::this_thread::yield(); /* nothing ENCODED yet */
+        continue;
+      }
       if (holder[idx].exchange(-1) != 0) ownership_violation.store(true);
       dwell();
       if (holder[idx].exchange(0) != -1) ownership_violation.store(true);
@@ -158,7 +162,8 @@ TEST(St22PipelineConcurrency, RxSingleProducerMultiConsumerNoDeadlock) {
       if (stop.load(std::memory_order_relaxed)) break;
       if (ut22p_inject_frame(ctx, ST_FRAME_STATUS_COMPLETE, ts++) == 0)
         produced.fetch_add(1, std::memory_order_relaxed);
-      /* else -EBUSY: ring full, consumers will drain it; retry. */
+      else
+        std::this_thread::yield(); /* -EBUSY: ring full, consumers will drain it */
     }
   };
 
@@ -166,7 +171,10 @@ TEST(St22PipelineConcurrency, RxSingleProducerMultiConsumerNoDeadlock) {
     while (consumed.load(std::memory_order_relaxed) < kTarget) {
       if (stop.load(std::memory_order_relaxed)) break;
       struct st_frame* f = ut22p_get_frame(ctx);
-      if (!f) continue; /* nothing DECODED yet */
+      if (!f) {
+        std::this_thread::yield(); /* nothing DECODED yet */
+        continue;
+      }
       int idx = ut22p_frame_idx(f);
       if (holder[idx].exchange(id) != 0) ownership_violation.store(true);
       dwell();
