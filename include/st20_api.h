@@ -1859,6 +1859,22 @@ st20_tx_handle st20_tx_create(mtl_handle mt, struct st20_tx_ops* ops);
 /**
  * Free the tx st2110-20(video) session.
  *
+ * Frames that the session took with get_next_frame are sent first, each at its time. No
+ * new frame is taken. This takes at most about 1.1 s plus the time of a frame, as a frame
+ * starts at most 1 s ahead; pkts that the port did not take by then are dropped.
+ * On a port that takes no packets each free may take this long, one after another; free
+ * the sessions in parallel, each in its own thread, if that matters.
+ * In slice mode the free does not wait for lines that another thread would still deliver.
+ *
+ * The callbacks of the session still run during the free. Do not hold a lock that a
+ * callback takes, or the free never returns; callbacks must not block, and what they use
+ * must stay valid until the free returns.
+ * During the free only the session's callbacks may still use the handle; stop all other
+ * threads and your own tasklets first.
+ * In a callback the calls that read the session, such as st20_tx_get_framebuffer, and
+ * st20_tx_set_ext_frame work until the free returns. st20_tx_get_mbuf,
+ * st20_tx_put_mbuf and st20_tx_update_destination fail from the start of the free.
+ *
  * @note Do not call it from any callback.
  * @param handle
  *   The handle to the tx st2110-20(video) session.
@@ -2157,6 +2173,21 @@ int st22_tx_update_destination(st22_tx_handle handle, struct st_tx_dest_info* ds
 
 /**
  * Free the tx st2110-22(compressed video) session.
+ *
+ * Frames that the session took with get_next_frame are sent first, each at its time. No
+ * new frame is taken. This takes at most about 1.1 s plus the time of a frame, as a frame
+ * starts at most 1 s ahead; pkts that the port did not take by then are dropped.
+ * On a port that takes no packets each free may take this long, one after another; free
+ * the sessions in parallel, each in its own thread, if that matters.
+ *
+ * The callbacks of the session still run during the free. Do not hold a lock that a
+ * callback takes, or the free never returns; callbacks must not block, and what they use
+ * must stay valid until the free returns.
+ * During the free only the session's callbacks may still use the handle; stop all other
+ * threads and your own tasklets first.
+ * In a callback st22_tx_get_fb_addr and st22_tx_get_sch_idx work until the free returns.
+ * st22_tx_get_mbuf, st22_tx_put_mbuf and st22_tx_update_destination fail from the start
+ * of the free.
  *
  * @note Do not call it from any callback.
  * @param handle

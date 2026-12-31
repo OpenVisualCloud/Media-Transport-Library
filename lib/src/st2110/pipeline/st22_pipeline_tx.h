@@ -38,6 +38,9 @@ struct st22p_tx_ctx {
   _Atomic uint32_t lc_destroying;
   _Atomic uint32_t lc_refcnt;
   void (*wake_on_destroy)(void* self);
+  /* for the calls of the encoder, which end after the frames put are encoded */
+  _Atomic uint32_t lc_encode_destroying;
+  _Atomic uint32_t lc_encode_refcnt;
   enum st_frame_fmt codestream_fmt;
 
   char ops_name[ST_MAX_NAME_LEN];

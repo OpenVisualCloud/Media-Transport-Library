@@ -10,6 +10,7 @@
 #include "../mt_stat.h"
 #include "st_audio_transmitter.h"
 #include "st_err.h"
+#include "st_tx_drain.h"
 
 /* call tx_audio_session_put always if get successfully */
 static inline struct st_tx_audio_session_impl* tx_audio_session_get(
@@ -1728,7 +1729,7 @@ static int tx_audio_sessions_mgr_init_hw(struct mtl_main_impl* impl,
 }
 
 static int tx_audio_session_sq_flush_port(struct st_tx_audio_sessions_mgr* mgr,
-                                          enum mtl_port port) {
+                                          enum mtl_port port, uint64_t deadline) {
   struct mtl_main_impl* impl = mgr->parent;
   int ret;
   int burst_pkts = mt_if_nb_tx_desc(impl, port);
@@ -1736,13 +1737,11 @@ static int tx_audio_session_sq_flush_port(struct st_tx_audio_sessions_mgr* mgr,
 
   for (int i = 0; i < burst_pkts; i++) {
     rte_mbuf_refcnt_update(pad, 1);
-    int retry = 0;
     do {
       ret = rte_ring_mp_enqueue(mgr->ring[port], (void*)pad);
       if (ret != 0) {
         dbg("%s(%d), timeout at %d, ret %d\n", __func__, mgr->idx, i, ret);
-        retry++;
-        if (retry > 100) {
+        if (mt_get_monotonic_time() > deadline) {
           err("%s(%d), timeout at %d\n", __func__, mgr->idx, i);
           return -EIO;
         }
@@ -1766,17 +1765,20 @@ static int tx_audio_session_sq_flush(struct st_tx_audio_sessions_mgr* mgr,
 
     if (pool && rte_mempool_in_use_count(pool) &&
         rte_atomic32_read(&mgr->transmitter_started)) {
-      info("%s(%d,%d), start to flush port %d\n", __func__, mgr_idx, s_idx, i);
-      tx_audio_session_sq_flush_port(mgr, mt_port_logic2phy(s->port_maps, i));
-      info("%s(%d,%d), flush port %d end\n", __func__, mgr_idx, s_idx, i);
+      enum mtl_port port = mt_port_logic2phy(s->port_maps, i);
+      uint64_t deadline = st_tx_flush_deadline(s->free_deadline_ns);
 
-      int retry = 100; /* max 1000ms */
-      while (retry > 0) {
-        retry--;
-        if (!rte_mempool_in_use_count(pool)) break;
-        mt_sleep_ms(10);
+      /* a kernel socket keeps no pkt, and a pad, which it cannot send, would block it */
+      if (!mt_pmd_is_kernel_socket(mgr->parent, port)) {
+        info("%s(%d,%d), start to flush port %d\n", __func__, mgr_idx, s_idx, i);
+        tx_audio_session_sq_flush_port(mgr, port, deadline);
+        info("%s(%d,%d), flush port %d end\n", __func__, mgr_idx, s_idx, i);
       }
-      info("%s(%d,%d), check in_use retry %d\n", __func__, mgr_idx, s_idx, retry);
+
+      while (rte_mempool_in_use_count(pool) && mt_get_monotonic_time() < deadline)
+        mt_sleep_ms(10);
+      info("%s(%d,%d), in_use %u\n", __func__, mgr_idx, s_idx,
+           rte_mempool_in_use_count(pool));
     }
   }
 
@@ -2585,7 +2587,8 @@ static void tx_audio_sessions_mgr_free_session(struct st_tx_audio_sessions_mgr* 
 }
 
 static int tx_audio_sessions_mgr_detach(struct st_tx_audio_sessions_mgr* mgr,
-                                        struct st_tx_audio_session_impl* s) {
+                                        struct st_tx_audio_session_handle_impl* s_impl) {
+  struct st_tx_audio_session_impl* s = s_impl->impl;
   int midx = mgr->idx;
   int idx = s->idx;
 
@@ -2595,6 +2598,8 @@ static int tx_audio_sessions_mgr_detach(struct st_tx_audio_sessions_mgr* mgr,
     return -EIO;
   }
 
+  /* we hold the session's lock, so the last callback has returned */
+  mt_handle_end(&s_impl->lc_destroying, &s_impl->lc_refcnt);
   tx_audio_sessions_mgr_free_session(mgr, s, idx);
 
   tx_audio_session_put(mgr, idx);
@@ -2955,6 +2960,34 @@ out:
   return ret;
 }
 
+static int tx_audio_session_no_next_frame(void* priv, uint16_t* next_frame_idx,
+                                          struct st30_tx_frame_meta* meta) {
+  MTL_MAY_UNUSED(priv);
+  MTL_MAY_UNUSED(meta);
+  *next_frame_idx = 0;
+  return -EBUSY;
+}
+
+/* st_tx_drain() */
+static bool tx_audio_session_drained(void* session) {
+  struct st_tx_audio_session_impl* s = session;
+  struct st_tx_audio_sessions_mgr* mgr = s->mgr;
+  int idx = s->idx;
+
+  if (!tx_audio_session_get(mgr, idx)) return true;
+  s->ops.get_next_frame = tx_audio_session_no_next_frame;
+  bool drained = s->st30_frame_stat == ST30_TX_STAT_WAIT_FRAME;
+  if (s->packet_ring && !rte_ring_empty(s->packet_ring)) drained = false;
+  for (int i = 0; i < s->ops.num_port; i++) {
+    if (s->inflight[i] || s->trans_ring_inflight[i] ||
+        mt_u64_fifo_count(s->trans_ring[i]))
+      drained = false;
+  }
+  if (!s->active) drained = true; /* its queue is lost */
+  tx_audio_session_put(mgr, idx);
+  return drained;
+}
+
 int st30_tx_free(st30_tx_handle handle) {
   struct st_tx_audio_session_handle_impl* s_impl = handle;
   struct mtl_sch_impl* sch;
@@ -2962,6 +2995,12 @@ int st30_tx_free(st30_tx_handle handle) {
   struct st_tx_audio_session_impl* s;
   int ret, idx;
   int sch_idx;
+
+  /* in a callback on its scheduler the calling tasklet holds the session's lock */
+  if (s_impl->type == MT_HANDLE_TX_AUDIO && mt_sch_on_own_thread(s_impl->sch)) {
+    warn("%s, not from a callback of its scheduler\n", __func__);
+    return -EBUSY;
+  }
 
   int _gd =
       mt_handle_begin_destroy(&s_impl->lc_destroying, &s_impl->type, MT_HANDLE_TX_AUDIO);
@@ -2973,13 +3012,16 @@ int st30_tx_free(st30_tx_handle handle) {
 
   impl = s_impl->parent;
   s = s_impl->impl;
+  s->free_deadline_ns =
+      st_tx_drain(impl, s_impl->sch, (uint64_t)(s->pacing.trs * s->st30_total_pkts),
+                  tx_audio_session_drained, s);
   idx = s->idx;
   sch = s_impl->sch;
   sch_idx = sch->idx;
   notice("%s(%d,%d), start\n", __func__, sch_idx, idx);
 
   mt_pthread_mutex_lock(&sch->tx_a_mgr_mutex);
-  ret = tx_audio_sessions_mgr_detach(&sch->tx_a_mgr, s);
+  ret = tx_audio_sessions_mgr_detach(&sch->tx_a_mgr, s_impl);
   mt_pthread_mutex_unlock(&sch->tx_a_mgr_mutex);
   if (ret < 0) err("%s(%d, %d), mgr detach fail\n", __func__, sch_idx, idx);
 
@@ -3003,7 +3045,7 @@ void* st30_tx_get_framebuffer(st30_tx_handle handle, uint16_t idx) {
   struct st_tx_audio_session_impl* s;
   void* ret_addr = NULL;
 
-  MT_HANDLE_GUARD(s_impl, MT_HANDLE_TX_AUDIO, NULL);
+  MT_HANDLE_GUARD_CLOSING(s_impl, MT_HANDLE_TX_AUDIO, NULL);
 
   s = s_impl->impl;
 
@@ -3117,6 +3159,7 @@ int st30_tx_get_session_stats(st30_tx_handle handle, struct st30_tx_user_stats* 
     return -EINVAL;
   }
 
+  /* takes the session's lock: not while closing */
   MT_HANDLE_GUARD(s_impl, MT_HANDLE_TX_AUDIO, -EINVAL);
   struct st_tx_audio_session_impl* s = s_impl->impl;
 
@@ -3135,6 +3178,7 @@ int st30_tx_reset_session_stats(st30_tx_handle handle) {
     return -EINVAL;
   }
 
+  /* takes the session's lock: not while closing */
   MT_HANDLE_GUARD(s_impl, MT_HANDLE_TX_AUDIO, -EINVAL);
   struct st_tx_audio_session_impl* s = s_impl->impl;
 

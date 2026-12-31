@@ -1332,6 +1332,11 @@ static int tv_uinit(struct st_tx_video_session_impl* s) {
   st_tx_video_transmitter_state_cleanup(s);
   tv_uinit_hw(s);
   tv_frames_release(s);
+  /* the pkts given back above may have called notify_frame_done of the last frames */
+  if (s->st20_handle)
+    mt_handle_end(&s->st20_handle->lc_destroying, &s->st20_handle->lc_refcnt);
+  if (s->st22_handle)
+    mt_handle_end(&s->st22_handle->lc_destroying, &s->st22_handle->lc_refcnt);
   tv_uinit_sw(s);
   return 0;
 }

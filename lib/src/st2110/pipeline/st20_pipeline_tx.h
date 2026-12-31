@@ -48,6 +48,9 @@ struct st20p_tx_ctx {
   _Atomic uint32_t lc_destroying;
   _Atomic uint32_t lc_refcnt;
   void (*wake_on_destroy)(void* self);
+  /* for the calls of the converter, which end after the frames put are converted */
+  _Atomic uint32_t lc_convert_destroying;
+  _Atomic uint32_t lc_convert_refcnt;
 
   char ops_name[ST_MAX_NAME_LEN];
   struct st20p_tx_ops ops;
