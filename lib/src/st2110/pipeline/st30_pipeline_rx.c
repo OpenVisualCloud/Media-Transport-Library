@@ -70,17 +70,17 @@ static struct st30p_rx_frame* rx_st30p_next_available(
   return NULL;
 }
 
-/* Scan from idx_start for a framebuff in state `desired` and atomically claim
- * it by transitioning it to `claimed`. A concurrent thread can win the race on
+/* Scan for the oldest framebuff in state `desired` and atomically claim it by
+ * transitioning it to `claimed`. A concurrent thread can win the race on
  * the scanned candidate between the scan and the claim; on a lost race this
  * keeps scanning instead of giving up, so the caller only sees NULL once every
  * slot has genuinely been checked and found unavailable. */
-static struct st30p_rx_frame* rx_st30p_claim_available(
-    struct st30p_rx_ctx* ctx, uint16_t idx_start, enum st30p_rx_frame_status desired,
-    enum st30p_rx_frame_status claimed) {
+static struct st30p_rx_frame* rx_st30p_claim_oldest(struct st30p_rx_ctx* ctx,
+                                                    enum st30p_rx_frame_status desired,
+                                                    enum st30p_rx_frame_status claimed) {
   struct st30p_rx_frame* framebuff;
 
-  while ((framebuff = rx_st30p_next_available(ctx, idx_start, desired))) {
+  while ((framebuff = ST_OLDEST_FRAMEBUFF(ctx, desired))) {
     uint32_t expected = desired;
     if (atomic_compare_exchange_strong_explicit(&framebuff->stat, &expected, claimed,
                                                 memory_order_acq_rel,
@@ -110,6 +110,7 @@ static int rx_st30p_frame_ready(void* priv, void* addr, struct st30_rx_frame_met
   }
 
   struct st30_frame* frame = &framebuff->frame;
+  framebuff->seq_number = ctx->framebuff_sequence_number++;
   frame->addr = addr;
   /* whole frame, like st20p: an incomplete frame's gaps read as silence */
   frame->data_size = ctx->ops.framebuff_size;
@@ -318,12 +319,11 @@ struct st30_frame* st30p_rx_get_frame(st30p_rx_handle handle) {
 
   ctx->stat_get_frame_try++;
 
-  /* Claim READY->IN_USER. rx_st30p_claim_available() retries across the ring
+  /* Claim READY->IN_USER. rx_st30p_claim_oldest() retries across the ring
    * on a lost CAS race, so it only returns NULL once every slot has actually
    * been checked -- unlike a scan-then-single-CAS-attempt, which could give up
    * even while other READY frames remain (spurious failure under contention). */
-  framebuff = rx_st30p_claim_available(ctx, ctx->framebuff_consumer_idx,
-                                       ST30P_RX_FRAME_READY, ST30P_RX_FRAME_IN_USER);
+  framebuff = rx_st30p_claim_oldest(ctx, ST30P_RX_FRAME_READY, ST30P_RX_FRAME_IN_USER);
   if (!framebuff && ctx->block_get) { /* wait here */
     struct timespec deadline;
     clock_gettime(MT_THREAD_TIMEDWAIT_CLOCK_ID, &deadline);
@@ -331,8 +331,8 @@ struct st30_frame* st30p_rx_get_frame(st30p_rx_handle handle) {
     mt_pthread_mutex_lock(&ctx->block_wake_mutex);
     while (!ctx->block_wake_pending &&
            !atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) {
-      framebuff = rx_st30p_claim_available(ctx, ctx->framebuff_consumer_idx,
-                                           ST30P_RX_FRAME_READY, ST30P_RX_FRAME_IN_USER);
+      framebuff =
+          rx_st30p_claim_oldest(ctx, ST30P_RX_FRAME_READY, ST30P_RX_FRAME_IN_USER);
       if (framebuff) break;
       int _ret = mt_pthread_cond_timedwait(&ctx->block_wake_cond, &ctx->block_wake_mutex,
                                            &deadline);
@@ -343,15 +343,15 @@ struct st30_frame* st30p_rx_get_frame(st30p_rx_handle handle) {
     if (!framebuff) {
       if (atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) goto out;
       /* get again */
-      framebuff = rx_st30p_claim_available(ctx, ctx->framebuff_consumer_idx,
-                                           ST30P_RX_FRAME_READY, ST30P_RX_FRAME_IN_USER);
+      framebuff =
+          rx_st30p_claim_oldest(ctx, ST30P_RX_FRAME_READY, ST30P_RX_FRAME_IN_USER);
     }
   }
   /* not any converted frame */
   if (!framebuff) {
     goto out;
   }
-  /* point to next (best-effort hint; the CAS above is the real guard) */
+  /* only for the dump */
   ctx->framebuff_consumer_idx = rx_st30p_next_idx(ctx, framebuff->idx);
 
   frame = &framebuff->frame;

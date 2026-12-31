@@ -1702,9 +1702,8 @@ Complete → `rv_st20_frame_end()` → `ST_FRAME_STATUS_COMPLETE`. Incomplete/ev
 Frame ownership at `notify_frame_ready`: a complete frame it refuses (< 0) the session puts back itself,
 but an incomplete one belongs to the receiver whatever it returns; in-tree receivers put it back and
 return -1. The `uframe_pg_callback` return is ignored, so a refused payload still counts toward `recv_size`.
-Known follow-up: `rv_st22_frame_deliver()` hands incomplete frames over the same way, and
-`rx_st22p_frame_ready()` does not put back one it refuses (not ready, no framebuff), which leaks a
-transport frame per refusal with `ST22P_RX_FLAG_RECEIVE_INCOMPLETE_FRAME`.
+`rv_st22_frame_deliver()` hands incomplete frames over the same way, and `rx_st22p_refuse_frame()`
+puts back in the same way one that st22p refuses.
 
 ### Inflight Pattern (Cooperative Non-Blocking Retry)
 - **Builder inflight**: ring full → save packets to `s->inflight[port][]` → return → retry next iteration

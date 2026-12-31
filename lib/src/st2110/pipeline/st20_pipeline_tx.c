@@ -64,19 +64,7 @@ static struct st20p_tx_frame* tx_st20p_next_available(
 
 static struct st20p_tx_frame* tx_st20p_newest_available(
     struct st20p_tx_ctx* ctx, enum st20p_tx_frame_status desired) {
-  struct st20p_tx_frame* framebuff = NULL;
-  struct st20p_tx_frame* framebuff_newest = NULL;
-
-  for (uint16_t idx = 0; idx < ctx->framebuff_cnt; idx++) {
-    framebuff = &ctx->framebuffs[idx];
-    if ((desired == atomic_load_explicit(&framebuff->stat, memory_order_acquire) &&
-         (!framebuff_newest ||
-          !mt_seq32_greater(framebuff->seq_number, framebuff_newest->seq_number)))) {
-      framebuff_newest = framebuff;
-    }
-  }
-
-  return framebuff_newest;
+  return ST_OLDEST_FRAMEBUFF(ctx, desired);
 }
 
 /* Scan for a framebuff in state `desired` and atomically claim it by

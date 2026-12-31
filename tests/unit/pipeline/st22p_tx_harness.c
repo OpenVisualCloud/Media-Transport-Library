@@ -128,8 +128,14 @@ void ut22p_tx_ctx_set_encoder(ut22p_tx_ctx* ctx) {
   session->parent = &ctx->encode_dev;
   ctx->pipeline.encode_impl = session;
   ctx->pipeline.derive = false;
-  for (int i = 0; i < ctx->framebuff_cnt; i++)
-    ctx->framebuffs[i].src.priv = &ctx->framebuffs[i];
+  session->codestream_max_size = ST22_ENCODE_MIN_FRAME_SZ + 1;
+  for (int i = 0; i < ctx->framebuff_cnt; i++) {
+    struct st22p_tx_frame* framebuff = &ctx->framebuffs[i];
+    framebuff->src.priv = framebuff;
+    framebuff->encode_frame.src = &framebuff->src;
+    framebuff->encode_frame.dst = &framebuff->dst;
+    framebuff->encode_frame.priv = framebuff;
+  }
 }
 
 void ut22p_tx_set_ready(ut22p_tx_ctx* ctx, bool ready) {
@@ -173,6 +179,15 @@ void ut22p_tx_begin_destroy(ut22p_tx_ctx* ctx) {
 
 int ut22p_tx_encode_get_frame(ut22p_tx_ctx* ctx) {
   return tx_st22p_encode_get_frame(&ctx->pipeline) ? 0 : -EBUSY;
+}
+
+struct st22_encode_frame_meta* ut22p_tx_encode_get_meta(ut22p_tx_ctx* ctx) {
+  return tx_st22p_encode_get_frame(&ctx->pipeline);
+}
+
+int ut22p_tx_encode_put_meta(ut22p_tx_ctx* ctx, struct st22_encode_frame_meta* frame) {
+  frame->dst->data_size = ctx->pipeline.encode_impl->codestream_max_size;
+  return tx_st22p_encode_put_frame(&ctx->pipeline, frame, 0);
 }
 
 int ut22p_tx_framebuff_cnt(const ut22p_tx_ctx* ctx) {
