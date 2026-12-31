@@ -60,6 +60,7 @@ void ut_dev_set_link(ut_dev_ctx* ctx, bool up, int get_error);
 int ut_dev_link_reads(const ut_dev_ctx* ctx);
 void ut_dev_set_pmd(ut_dev_ctx* ctx, enum mtl_pmd_type pmd);
 /** One mt_dev_link_poll(), the control path read of each port link. */
+void ut_dev_set_kernel_if(ut_dev_ctx* ctx, const char* name);
 void ut_dev_link_poll(ut_dev_ctx* ctx);
 /** mt_dev_link_down() of port P: the flag the poll set. */
 bool ut_dev_link_down(ut_dev_ctx* ctx);

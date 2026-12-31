@@ -260,7 +260,7 @@ static int tx_st22p_frame_done(void* priv, uint16_t frame_idx,
   if (notify) {
     /* Before FREE: a get_frame() of the freed slot resets it for the next frame. */
     framebuff->frame_done_cb_called = true;
-    frame->status = ST_FRAME_STATUS_COMPLETE;
+    frame->status = meta->status;
   }
 
   if (ST22P_TX_FRAME_IN_TRANSMITTING == framebuff->stat) {

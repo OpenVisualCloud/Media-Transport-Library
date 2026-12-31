@@ -136,6 +136,11 @@ enum st40p_tx_flag {
   /** Enable the st40p_tx_get_frame block behavior to wait until a frame becomes
    available or timeout(default: 1s, use st40p_tx_set_block_timeout to customize)*/
   ST40P_TX_FLAG_BLOCK_GET = (MTL_BIT32(15)),
+  /**
+   * If set, the library reads notify_event of struct st40p_tx_ops. An application built
+   * before that field does not set it.
+   */
+  ST40P_TX_FLAG_NOTIFY_EVENT = (MTL_BIT32(17)),
 };
 
 /**
@@ -172,6 +177,8 @@ struct st40p_tx_ops {
   int (*notify_frame_available)(void* priv);
   /**
    * Optional. Callback when frame done.
+   * frame_info->status is ST_FRAME_STATUS_COMPLETE when at least one session port sent
+   * the whole frame, else ST_FRAME_STATUS_DROPPED, as with no link on any port.
    * If both ST40P_TX_FLAG_DROP_WHEN_LATE and ST40P_TX_FLAG_USER_PACING are enabled,
    * it is also called for a frame dropped for being late, with frame_info->status set
    * to ST_FRAME_STATUS_DROPPED. notify_frame_late fires for that same frame, the two
@@ -195,6 +202,17 @@ struct st40p_tx_ops {
    * Valid if ST40P_TX_FLAG_USER_P(R)_MAC is enabled
    */
   uint8_t tx_dst_mac[MTL_SESSION_PORT_MAX][MTL_MAC_ADDR_LEN];
+  /**
+   * Optional, read only with ST40P_TX_FLAG_NOTIFY_EVENT. Event callback, args: NULL. It
+   * runs in the lcore tasklet with the lock of the session held: it must not block, or
+   * call st40p_tx_create(), st40p_tx_free(), st40p_tx_update_destination() or mtl_stop().
+   * To free the session after an event, do it from another thread.
+   * ST_EVENT_RECOVERY_ERROR: a TX queue hung, and the session sends again or still, with
+   * a new queue, on its other port, or as the queue came back. What it held may be lost.
+   * ST_EVENT_FATAL_ERROR: see enum st_event. Frames still come back while the session has
+   * its TX queue, as ST_FRAME_STATUS_DROPPED.
+   */
+  int (*notify_event)(void* priv, enum st_event event, void* args);
 };
 
 /** Bit define for flags of struct st40p_rx_ops. */

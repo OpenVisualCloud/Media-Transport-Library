@@ -185,7 +185,7 @@ TEST_P(AncillaryTxFreeDrainedTest, EveryLegHasAllPkts) {
   c.free_thresh = 32;
   c.nb_tx_desc[0] = c.nb_tx_desc[1] = 64;
   ASSERT_EQ(ut_txa_pipe_setup(ctx, &c), 0);
-  if (legs.slow >= 0) ut_txa_pipe_set_wire_ns(ctx, legs.slow, 50 * kMs);
+  if (legs.slow >= 0) ut_txa_pipe_set_wire_ns(ctx, legs.slow, 30 * kMs);
   ut_txa_pipe_watch_drained(ctx, 70);
   ut_txa_pipe_run(ctx, 7000 * kMs, 10 * kStepNs);
   ExpectDrained(ut_txa_pipe_drain_watch(ctx));

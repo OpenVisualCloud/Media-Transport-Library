@@ -182,8 +182,8 @@ frames did the app receive / drop / send".
 | `stat_frames_received`  | RX | Frames delivered to the app via the get-frame / notify path |
 | `stat_frames_dropped`   | RX | Frames the pipeline could not deliver (no free user slot). ST20p adds `stat_slot_get_frame_fail`, the frames for which the transport had no free buffer |
 | `stat_frames_corrupted` | RX | Frames delivered with `ST_FRAME_STATUS_CORRUPTED` (unrecovered intra-frame loss; ST40p also for an ANC packet with a parity or checksum error, or without room). ST40p hands such a frame up unconditionally; ST20p and ST30p only when `RECEIVE_INCOMPLETE_FRAME` is set |
-| `stat_frames_sent`      | TX | Frames whose final packet was committed to the wire (`notify_frame_done(COMPLETE)`) |
-| `stat_frames_dropped`   | TX | Frames the pipeline dropped because the app handed them too late (`notify_frame_done(DROPPED)`); also bumped on `put_frame_abort` |
+| `stat_frames_sent`      | TX | Frames at least one port sent whole (`notify_frame_done(COMPLETE)`) |
+| `stat_frames_dropped`   | TX | Frames that were not sent (`notify_frame_done(DROPPED)`): handed over too late, given back with `put_frame_abort`, refused by the packet builder, or sent whole by no port, as with no link on any port |
 
 Populated by pipeline session types (`ST20p`, `ST30p`, `ST40p` for both
 RX and TX). For transport-only paths and types with no per-frame
@@ -320,8 +320,10 @@ ST20p counts the frame in `stat_frames_dropped`.
  │                                                                             │
  │     all packets sent on this port ──► port[i].frames++                      │
  │                                                                             │
- │     pipeline frame done             ──► stat_frames_sent++                  │
+ │     a port sent all packets         ──► stat_frames_sent++                  │
  │                                          notify_frame_done(COMPLETE)        │
+ │     no port did (link down,         ──► stat_frames_dropped++               │
+ │     TX queue recovered)                  notify_frame_done(DROPPED)         │
  └──────┬───────────────────────────────────────────────────────────────────────┘
         │
         ▼
@@ -385,8 +387,8 @@ slots (advanced by the onward delta). `stat_epoch_mismatch` = pacing snapped
 to a different epoch than requested. `stat_recoverable_error` /
 `stat_unrecoverable_error` = TX faults during build/send.
 `stat_error_user_timestamp` counts user-supplied RTP timestamp validation
-failures during pacing setup; it does **not** track frames dropped because
-the pipeline handed them to TX too late — those are
+failures during pacing setup; it does **not** track frames that were not
+sent, as one handed over too late or with no link on any port — those are
 `stat_frames_dropped` (and surface to the app as
 `notify_frame_done(status=ST_FRAME_STATUS_DROPPED)`).
 

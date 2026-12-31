@@ -347,6 +347,9 @@ Pool header coloring (`mt_mempool_create_by_ops()`, `MtMempoolTest`):
     - Stop drops it once the chain pool has no mbuf out (`tv_frames_release()`), so a queue that did not drain keeps its frames. It then also hands back a frame the builder took but built no pkt of, which a ref-a-pkt session never does.
     - Recovery's frame cleanup resets it; a failed recovery keeps it (hand none back).
 - `rte_mbuf_ext_shared_info` callback (`tv_frame_free_cb`, through `tv_frames_put()`) copies the frame's meta for the callback, clears an ext frame's addr/iova (`st20_tx_get_framebuffer()` still returns the buffer during the callback), decrements frame refcnt, then calls `notify_frame_done` — so the app (or st20p) may re-arm and re-queue the frame from inside the callback
+  - The meta's `status` is COMPLETE when at least one leg sent the whole frame, else DROPPED (`st_tx_frame_status()`). Whoever throws a pkt away before a NIC took it sets the leg's bit in `frame->tx_unsent`, only on cold paths: the link down drop, the software drop of a resync or recovery, the frames a dead or link-down ring still holds. A new path that frees TX pkts must do so too (`St20TxLinkDownPipeTest.*Told*`)
+  - st30/st40 mark the leg when a pkt is built while its port has no link (`st_tx_link_count_pkt()`); `st_tx_link_burst()` drops it at its time, on the manager's queue and on a session's own one
+  - The NIC does not tell what left the wire: between the link loss and its flag (100 ms poll) an st30, st40 or copy mode frame, handed back at frame end, is still told as sent
 - **Cost without zero-copy**: memcpy at 312 MB/s per 1080p60 stream, 1.2 GB/s at 4K60. A 16-stream appliance would need ~19 GB/s just for copying — most of a NUMA node's memory bandwidth
 - NIC scatter-gather DMA: segment 1 = header mbuf (~62B), segment 2 = chain extbuf (~1260B). Requires `RTE_ETH_TX_OFFLOAD_MULTI_SEGS`
 
@@ -474,7 +477,7 @@ The pipeline layer (`st20p_rx_frame_status`) adds richer states on top of this.
       at `tx_free_thresh` = 2048 − 64. `mt_dev_tx_done_cleanup()` and `mt_tsq_done_cleanup()` never
       call it there (`mt_dev_tx_done_cleanup_unsafe()`); without a deep port they return -ENOTSUP.
       It runs only on TX hang recovery (`mt_txq_done_cleanup()`): video
-      `tv_queue_fatal_error()`, audio `st_audio_queue_fatal_error()`. There a deep port
+      `tv_queue_fatal_error()`, audio and ancillary `st_tx_link_renew_queue()`. There a deep port
       flushes the failed queue instead with the bounded flush alone (TX Pad Flush), so its done
       mbufs are back before the session pools go; without a sys TX mbuf for its mark it returns
       -ENOMEM rather than run the lazy loop, 2 × `nb_tx_desc` timeouts of 1-2 ms each in the
@@ -1716,6 +1719,22 @@ When TX queue hangs (`tv_queue_fatal_error`):
 2. Acquire new queue → `tv_mempool_free()` → `tv_mempool_init()` with new name suffix
 3. Reset state → notify app (`ST_EVENT_RECOVERY_ERROR`)
 4. If recovery fails → `s->active = false` → `ST_EVENT_FATAL_ERROR`
+
+st30 and st40 do the same for the manager's queue (`st_audio_queue_fatal_error()`, `st_ancillary_queue_fatal_error()`) and for a session's own queues, RL ones at the trained rate (`tx_audio_session_own_queue_hung()`, `tx_ancillary_session_own_queue_hung()`):
+
+- `st_tx_link_burst()` starts the hang time at the first refused burst and clears it at each pkt taken, so idle time and time with no link do not count
+- `st_tx_link_renew_queue()` gives a queue up only with a new one in hand, then `tx_audio_session_recover()` or its ancillary twin renews each session on it
+- With no new one the leg is `tx_link[].hung`: each pkt still tries the old queue at its time and is dropped if refused, so the session comes back by itself. All legs hung is `ST_EVENT_FATAL_ERROR`, told once for each `hang_id`; coming back is `ST_EVENT_RECOVERY_ERROR`. `s->active` goes false only when the new pools fail
+- A new queue that hangs before it completed a pkt (`unproven`) is kept: the port stands, and swaps would use up its queues, as a fatal queue is never given again
+- An attach on a hung manager queue sets `renew`: the transmitter tries once more to get a queue
+
+A kernel port has no other queue that would help. `mt_dev_link_poll()` sets its `link_down` from the interface's `IFF_RUNNING`. One that takes nothing for 1 s with the link up is `tx_link[].hung` for video too: the leg drops what the socket refuses until it takes a pkt. That tells `ST_EVENT_RECOVERY_ERROR`, never `ST_EVENT_FATAL_ERROR`.
+A send that fails with another errno than "full for a moment" (`tx_socket_refused()`), as with a firewall rule, is final for its pkt: `mt_txq_entry.refused` has the errno after a burst of 0, and the leg is hung at once, so neither leg waits. A rule that refuses now and then is told once a second for each leg (`st_tx_link_hung()`).
+The send threads of a fast queue drop the pkt and set `mt_tx_socket_entry.refused`. A pkt that another thread sent clears it only after a burst told of it (then it is negative), else the frame passes for sent. `burst_refused` is what the burst went by: a second read may find 0, and the pkt leaves twice.
+On such a socket an ANC pkt marks its frame when its burst drops it, not at build. Audio is built up to 10 ms ahead: a drop marks the frame in build only if the pkt is of that frame, and the build marks frames from the second refused pkt in a row on (`tx_link[].lasts`).
+st30 and st40 keep the socket then, but for one new one after a link up (`renew`): an interface made again has a new index
+
+Each st30 or st40 session has its own socket on a kernel socket port: `shared_queue[]` is per session port and false there. On one socket nobody knows whose pkt the kernel refused, and a full one blocks every session of the scheduler. A NIC or AF_XDP port of the same session stays on the manager's queue, as its queues are few
 
 ### RTCP Retransmission
 Custom format (RTCP type 204, name "IMTL"):

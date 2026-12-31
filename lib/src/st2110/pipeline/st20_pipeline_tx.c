@@ -269,7 +269,7 @@ static int tx_st20p_frame_done(void* priv, uint16_t frame_idx,
   if (notify) {
     /* Before FREE: a get_frame() of the freed slot resets it for the next frame. */
     framebuff->frame_done_cb_called = true;
-    frame->status = ST_FRAME_STATUS_COMPLETE;
+    frame->status = meta->status;
   }
 
   /* Transition state BEFORE the callback so the app can call
@@ -287,7 +287,10 @@ static int tx_st20p_frame_done(void* priv, uint16_t frame_idx,
 
   if (notify) ctx->ops.notify_frame_done(ctx->ops.priv, frame);
   if (ret == 0)
-    atomic_fetch_add_explicit(&ctx->stat_frames_sent, 1, memory_order_relaxed);
+    atomic_fetch_add_explicit(meta->status == ST_FRAME_STATUS_DROPPED
+                                  ? &ctx->stat_frames_dropped
+                                  : &ctx->stat_frames_sent,
+                              1, memory_order_relaxed);
 
   if (freed) tx_st20p_notify_frame_available(ctx);
 

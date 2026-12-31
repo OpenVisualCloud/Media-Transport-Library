@@ -215,7 +215,7 @@ static int tx_st30p_frame_done(void* priv, uint16_t frame_idx,
   if (notify) {
     /* Before FREE: a get_frame() of the freed slot resets it for the next frame. */
     framebuff->frame_done_cb_called = true;
-    frame->status = ST_FRAME_STATUS_COMPLETE;
+    frame->status = meta->status;
   }
 
   if (ST30P_TX_FRAME_IN_TRANSMITTING ==
@@ -231,7 +231,10 @@ static int tx_st30p_frame_done(void* priv, uint16_t frame_idx,
 
   if (notify) ctx->ops.notify_frame_done(ctx->ops.priv, frame);
   if (ret == 0)
-    atomic_fetch_add_explicit(&ctx->stat_frames_sent, 1, memory_order_relaxed);
+    atomic_fetch_add_explicit(meta->status == ST_FRAME_STATUS_DROPPED
+                                  ? &ctx->stat_frames_dropped
+                                  : &ctx->stat_frames_sent,
+                              1, memory_order_relaxed);
 
   /* notify app can get frame */
   tx_st30p_notify_frame_available(ctx);
@@ -244,6 +247,12 @@ static int tx_st30p_notify_frame_late(void* priv, uint64_t epoch_skipped) {
   struct st30p_tx_ctx* ctx = priv;
 
   return ctx->ops.notify_frame_late(ctx->ops.priv, epoch_skipped);
+}
+
+static int tx_st30p_notify_event(void* priv, enum st_event event, void* args) {
+  struct st30p_tx_ctx* ctx = priv;
+
+  return ctx->ops.notify_event(ctx->ops.priv, event, args);
 }
 
 static int tx_st30p_create_transport(struct mtl_main_impl* impl, struct st30p_tx_ctx* ctx,
@@ -282,6 +291,10 @@ static int tx_st30p_create_transport(struct mtl_main_impl* impl, struct st30p_tx
   }
   if (ops->flags & ST30P_TX_FLAG_USER_PACING) ops_tx.flags |= ST30_TX_FLAG_USER_PACING;
   if (ops->notify_frame_late) ops_tx.notify_frame_late = tx_st30p_notify_frame_late;
+  if ((ops->flags & ST30P_TX_FLAG_NOTIFY_EVENT) && ops->notify_event) {
+    ops_tx.notify_event = tx_st30p_notify_event;
+    ops_tx.flags |= ST30_TX_FLAG_NOTIFY_EVENT;
+  }
   ops_tx.pacing_way = ops->pacing_way;
   ops_tx.rtp_timestamp_delta_us = ops->rtp_timestamp_delta_us;
 

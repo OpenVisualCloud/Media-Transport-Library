@@ -9,6 +9,8 @@
 
 #include <gtest/gtest.h>
 
+#include <string>
+
 #include "common/ut_tx_ring.h"
 #include "session/st30_tx_harness.h"
 #include "session/stderr_capture.h"
@@ -40,6 +42,22 @@ class St30TxTaskletTest : public ::testing::Test {
   }
   ut_txa30_ctx* ctx_ = nullptr;
 };
+
+/* On one socket a refused destination, as with a firewall rule, stops each session. A
+ * queue of a NIC is scarce, so a port of another kind keeps to the manager's. */
+TEST_F(St30TxTaskletTest, AKernelSocketPortIsNotShared) {
+  const enum mtl_pmd_type kinds[] = {MTL_PMD_DPDK_USER, MTL_PMD_KERNEL_SOCKET,
+                                     MTL_PMD_NATIVE_AF_XDP};
+  for (enum mtl_pmd_type p : kinds)
+    for (enum mtl_pmd_type r : kinds) {
+      SCOPED_TRACE(std::to_string(p) + " " + std::to_string(r));
+      const enum mtl_pmd_type pmd[2] = {p, r};
+      bool shares[2] = {};
+      ASSERT_EQ(ut_txa30_attach_shares(ctx_, pmd, shares), 0);
+      EXPECT_EQ(shares[0], p != MTL_PMD_KERNEL_SOCKET);
+      EXPECT_EQ(shares[1], r != MTL_PMD_KERNEL_SOCKET);
+    }
+}
 
 TEST_F(St30TxTaskletTest, ADestinationWithoutAPortKeepsTheDefaultOfTheCreate) {
   ASSERT_EQ(ut_txa30_attach_ports(ctx_, false), 0);

@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include <string>
 #include <vector>
 
 #include "session/st40_tx_harness.h"
@@ -48,6 +49,13 @@ class St40TxTaskletTest : public ::testing::Test {
     SetTime(ut_txa_tsc_time_cursor(ctx_));
     ut_txa_step_frame_tasklet(ctx_);
   }
+  /* the frame dones by status since the last call */
+  void ExpectTold(int complete, int dropped) {
+    int c, d;
+    ut_txa_pipe_get_told(ctx_, &c, &d);
+    EXPECT_EQ(c, complete);
+    EXPECT_EQ(d, dropped);
+  }
   ut_txa_ctx* ctx_ = nullptr;
 };
 
@@ -64,7 +72,7 @@ TEST_F(St40TxTaskletTest, TheFrameAfterAnAbortedOneIsPaced) {
   ut_txa_step_frame_tasklet(ctx_);
   SetTime(kFirstEpoch * kFrameNs);
   ut_txa_step_frame_tasklet(ctx_);
-  ASSERT_EQ(ut_txa_notify_frame_done_calls(ctx_), 1);
+  ExpectTold(0, 1);
   uint32_t aborted_rtp = ut_txa_notify_frame_done_rtp_timestamp(ctx_);
 
   ut_txa_set_anc_meta(ctx_, 0, 0);
@@ -76,6 +84,7 @@ TEST_F(St40TxTaskletTest, TheFrameAfterAnAbortedOneIsPaced) {
   uint64_t tsc = 0;
   ASSERT_EQ(ut_txa_pop_packet_tsc(ctx_, &tsc), 0);
   EXPECT_EQ(tsc, (kFirstEpoch + 1) * kFrameNs);
+  ExpectTold(1, 0);
   EXPECT_EQ(ut_txa_notify_frame_done_rtp_timestamp(ctx_), aborted_rtp + kTicksPerFrame);
 }
 
@@ -86,7 +95,7 @@ TEST_F(St40TxTaskletTest, AFrameOverOnePktWithoutSplitIsHandedBackUnsent) {
   ut_txa_set_anc_meta(ctx_, 255, 5); /* 1593 bytes of UDW, the pkt takes 1200 */
   ut_txa_step_frame_tasklet(ctx_);
 
-  EXPECT_EQ(ut_txa_notify_frame_done_calls(ctx_), 1);
+  ExpectTold(0, 1);
   EXPECT_TRUE(ut_txa_session_waiting_frame(ctx_));
   SetTime(kFirstEpoch * kFrameNs);
   ut_txa_step_frame_tasklet(ctx_);
@@ -109,6 +118,22 @@ TEST_F(St40TxTaskletTest, OnlyAFrameThatEndsAfterItsPeriodExceedsItsTime) {
   ut_txa_step_frame_tasklet(ctx_);
   EXPECT_EQ(ut_txa_queued_packets(ctx_), 2u);
   EXPECT_EQ(ut_txa_stat_exceed_frame_time(ctx_), 1u);
+}
+
+/* On one socket a refused destination, as with a firewall rule, stops each session. A
+ * queue of a NIC is scarce, so a port of another kind keeps to the manager's. */
+TEST_F(St40TxTaskletTest, AKernelSocketPortIsNotShared) {
+  const enum mtl_pmd_type kinds[] = {MTL_PMD_DPDK_USER, MTL_PMD_KERNEL_SOCKET,
+                                     MTL_PMD_NATIVE_AF_XDP};
+  for (enum mtl_pmd_type p : kinds)
+    for (enum mtl_pmd_type r : kinds) {
+      SCOPED_TRACE(std::to_string(p) + " " + std::to_string(r));
+      const enum mtl_pmd_type pmd[2] = {p, r};
+      bool shares[2] = {};
+      ASSERT_EQ(ut_txa_attach_shares(ctx_, pmd, shares), 0);
+      EXPECT_EQ(shares[0], p != MTL_PMD_KERNEL_SOCKET);
+      EXPECT_EQ(shares[1], r != MTL_PMD_KERNEL_SOCKET);
+    }
 }
 
 TEST_F(St40TxTaskletTest, ADestinationWithoutAPortKeepsTheDefaultOfTheCreate) {

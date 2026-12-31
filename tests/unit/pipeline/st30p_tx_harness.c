@@ -171,8 +171,19 @@ int ut30p_tx_next_frame(ut30p_tx_ctx* ctx, uint16_t* idx) {
 }
 
 int ut30p_tx_frame_done(ut30p_tx_ctx* ctx, uint16_t idx) {
+  return ut30p_tx_frame_done_status(ctx, idx, ST_FRAME_STATUS_COMPLETE);
+}
+
+void ut30p_tx_frames_counted(ut30p_tx_ctx* ctx, uint64_t* sent, uint64_t* dropped) {
+  *sent = atomic_load(&ctx->pipeline.stat_frames_sent);
+  *dropped = atomic_load(&ctx->pipeline.stat_frames_dropped);
+}
+
+int ut30p_tx_frame_done_status(ut30p_tx_ctx* ctx, uint16_t idx,
+                               enum st_frame_status status) {
   struct st30_tx_frame_meta meta;
   memset(&meta, 0, sizeof(meta));
+  meta.status = status;
   return tx_st30p_frame_done(&ctx->pipeline, idx, &meta);
 }
 
@@ -234,6 +245,23 @@ void ut30p_tx_set_notify_frame_late(ut30p_tx_ctx* ctx,
                                     void* priv) {
   ctx->pipeline.ops.notify_frame_late = cb;
   ctx->pipeline.ops.priv = priv;
+}
+
+int ut30p_tx_transport_event(ut30p_tx_ctx* ctx, bool flag,
+                             int (*cb)(void* priv, enum st_event event, void* args),
+                             void* priv, enum st_event event) {
+  ctx->pipeline.ops.notify_event = cb;
+  if (flag)
+    ctx->pipeline.ops.flags |= ST30P_TX_FLAG_NOTIFY_EVENT;
+  else
+    ctx->pipeline.ops.flags &= ~ST30P_TX_FLAG_NOTIFY_EVENT;
+  ctx->pipeline.ops.priv = priv;
+  memset(&ut30p_tx_transport_ops, 0, sizeof(ut30p_tx_transport_ops));
+  tx_st30p_create_transport(&ctx->impl, &ctx->pipeline, &ctx->pipeline.ops);
+  if (!(ut30p_tx_transport_ops.flags & ST30_TX_FLAG_NOTIFY_EVENT) ||
+      !ut30p_tx_transport_ops.notify_event)
+    return -ENOENT;
+  return ut30p_tx_transport_ops.notify_event(ut30p_tx_transport_ops.priv, event, NULL);
 }
 
 int ut30p_tx_transport_report_late(ut30p_tx_ctx* ctx, uint64_t epoch_skipped) {

@@ -1127,6 +1127,10 @@ struct mt_tx_socket_entry {
   int threads;
   struct rte_ring* ring;
   _Atomic uint64_t stop_deadline_ns; /* not 0: stop; drop the pkts left then */
+  /* the errno of a send the kernel refused, negative once a burst told of it. 0: sent, or
+   * full for a moment */
+  rte_atomic32_t refused;
+  int burst_refused; /* what the last burst that took none went by */
   struct mt_tx_socket_thread threads_data[MT_DP_SOCKET_THREADS_MAX];
   bool stat_registered;
 };

@@ -622,6 +622,15 @@ int mt_tsq_fatal_error(struct mt_tsq_entry* entry) {
   return 0;
 }
 
+int mt_tsq_fatal_clear(struct mt_tsq_entry* entry) {
+  struct mt_tsq_queue* tsq_queue = &entry->parent->tsq_queues[entry->queue_id];
+
+  tsq_lock(tsq_queue);
+  tsq_queue->fatal_error = false;
+  tsq_unlock(tsq_queue);
+  return 0;
+}
+
 int mt_tsq_done_cleanup(struct mt_tsq_entry* entry) {
   struct mt_tsq_impl* tsqm = entry->parent;
   struct mt_tsq_queue* tsq_queue = &tsqm->tsq_queues[entry->queue_id];

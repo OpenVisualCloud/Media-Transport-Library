@@ -53,6 +53,28 @@ static inline int tx_socket_verify_mbuf(struct rte_mbuf* m) {
   return 0;
 }
 
+/* After a failed send: 0 to try the pkt again, as the socket is full or errno tells of an
+ * earlier pkt, else the errno of a kernel that will not send this one. */
+static int tx_socket_refused(struct mt_tx_socket_entry* entry) {
+  int err = errno;
+
+  if (err == EAGAIN || err == ENOBUFS || err == ENOMEM || err == EINTR ||
+      err == ECONNREFUSED)
+    err = 0;
+  /* another thread's refusal stays until a burst told of it */
+  if (err || !entry->ring) rte_atomic32_set(&entry->refused, err);
+  return err;
+}
+
+/* A thread sent a pkt: the kernel sends again. Not before a burst told of the refusal, as
+ * the frame of that pkt would pass for sent. */
+static inline void tx_socket_sent(struct mt_tx_socket_entry* entry) {
+  int err = rte_atomic32_read(&entry->refused);
+
+  if (unlikely(err < 0))
+    rte_atomic32_cmpset((volatile uint32_t*)&entry->refused.cnt, err, 0);
+}
+
 static int tx_socket_send_mbuf(struct mt_tx_socket_thread* t, struct rte_mbuf* m) {
   struct mt_tx_socket_entry* entry = t->parent;
   enum mtl_port port = entry->port;
@@ -86,7 +108,7 @@ static int tx_socket_send_mbuf(struct mt_tx_socket_thread* t, struct rte_mbuf* m
   if (send != payload_len) {
     dbg("%s(%d,%d), sendto fail, len %" PRId64 " send %" PRId64 "\n", __func__, port, fd,
         payload_len, send);
-    return -EBUSY;
+    return tx_socket_refused(entry) ? -EIO : -EBUSY;
   }
   if (stats) {
     stats->tx_packets++;
@@ -140,6 +162,7 @@ static uint16_t tx_socket_send_mbuf_gso(struct mt_tx_socket_thread* t,
         if (write != (gso_sz * gso_cnt)) {
           dbg("%s(%d,%d), sendmsg 1 fail, len %u send %" PRId64 "\n", __func__, port, fd,
               gso_sz * gso_cnt, write);
+          (void)tx_socket_refused(entry);
           return tx;
         }
         tx += gso_cnt;
@@ -158,6 +181,7 @@ static uint16_t tx_socket_send_mbuf_gso(struct mt_tx_socket_thread* t,
       if (write != payload_len) {
         dbg("%s(%d,%d), sendto fail, len %u send %" PRId64 "\n", __func__, port, fd,
             payload_len, write);
+        (void)tx_socket_refused(entry);
         return tx;
       }
       tx++;
@@ -175,6 +199,7 @@ static uint16_t tx_socket_send_mbuf_gso(struct mt_tx_socket_thread* t,
     if (write != (gso_sz * gso_cnt)) {
       dbg("%s(%d,%d), sendmsg fail, len %u send %" PRId64 "\n", __func__, port, fd,
           gso_sz * gso_cnt, write);
+      (void)tx_socket_refused(entry);
       return tx;
     }
     dbg("%s(%d,%d), sendmsg succ, len %u send %" PRId64 "\n", __func__, port, fd,
@@ -219,7 +244,8 @@ static void* tx_socket_thread_loop(void* arg) {
     }
     do {
       ret = tx_socket_send_mbuf(t, m);
-    } while ((ret < 0) && !tx_socket_stop_now(tx_socket_stop_deadline(entry)));
+    } while ((ret == -EBUSY) && !tx_socket_stop_now(tx_socket_stop_deadline(entry)));
+    if (ret >= 0) tx_socket_sent(entry);
     rte_pktmbuf_free(m);
   }
   info("%s(%d,%d), stop\n", __func__, port, t->fd);
@@ -447,10 +473,21 @@ uint16_t mt_tx_socket_burst(struct mt_tx_socket_entry* entry, struct rte_mbuf** 
   uint16_t tx = 0;
   int ret;
 
+  int err = entry->ring ? rte_atomic32_read(&entry->refused) : 0;
+  if (unlikely(err)) {
+    if (err > 0) rte_atomic32_cmpset((volatile uint32_t*)&entry->refused.cnt, err, -err);
+    entry->burst_refused = abs(err);
+    /* the caller drops them; a thread tries one, to see when the kernel sends again */
+    rte_mbuf_refcnt_update(tx_pkts[0], 1);
+    if (!rte_ring_empty(entry->ring) || rte_ring_sp_enqueue(entry->ring, tx_pkts[0]) < 0)
+      rte_mbuf_refcnt_update(tx_pkts[0], -1);
+    return 0;
+  }
   if (entry->ring) {
     unsigned int n =
         rte_ring_sp_enqueue_bulk(entry->ring, (void**)&tx_pkts[0], nb_pkts, NULL);
     // tx_socket_dequeue(&entry->threads_data[0]);
+    if (!n) entry->burst_refused = 0;
     return n;
   }
 
@@ -464,6 +501,7 @@ uint16_t mt_tx_socket_burst(struct mt_tx_socket_entry* entry, struct rte_mbuf** 
     }
   }
 
+  if (unlikely(!tx)) entry->burst_refused = rte_atomic32_read(&entry->refused);
   rte_pktmbuf_free_bulk(tx_pkts, tx);
   return tx;
 }

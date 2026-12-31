@@ -750,12 +750,12 @@ int ut_tx_free_shared(const struct ut_tx_free_shared_case* c,
 
   if (ut_tx_free_create(&f, refused) < 0) goto out;
   if (c->medium == UT_TX_ST30) {
-    f.a->shared_queue = true;
+    f.a->shared_queue[0] = true;
     f.a->mbuf_mempool_hdr[0] = pool;
     f.sch->tx_a_mgr.ring[MTL_PORT_P] = port.ring;
     rte_atomic32_set(&f.sch->tx_a_mgr.transmitter_started, 1);
   } else {
-    f.anc->shared_queue = true;
+    f.anc->shared_queue[0] = true;
     f.anc->mbuf_mempool_hdr[0] = pool;
     f.sch->tx_anc_mgr.ring[MTL_PORT_P] = port.ring;
     rte_atomic32_set(&f.sch->tx_anc_mgr.transmitter_started, 1);

@@ -117,4 +117,7 @@ mtl_handle gst_mtl_common_init_handle(GeneralArgs* generalArgs,
                                       gboolean force_to_initialize_new_instance);
 
 gint gst_mtl_common_deinit_handle(mtl_handle* handle);
+
+/* notify_event of a TX session, priv: the gint that tells if its TX queue is lost */
+int gst_mtl_common_tx_event(void* priv, enum st_event event, void* args);
 #endif /* __GST_MTL_COMMON_H__ */
