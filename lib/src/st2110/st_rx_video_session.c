@@ -1330,7 +1330,7 @@ static void rv_init_options(struct st_rx_video_sessions_mgr* mgr,
          burst_loss_max, sim_loss_rate);
   }
 
-  s->dma_nb_desc = 128;
+  s->dma_nb_desc = ST_RX_VIDEO_DMA_NB_DESC;
   s->dma_slot = NULL;
   s->dma_dev = NULL;
   if (ops->flags & ST20_RX_FLAG_TIMING_PARSER_STAT) {

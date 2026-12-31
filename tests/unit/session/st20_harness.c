@@ -301,12 +301,13 @@ bool ut20_dma_full(struct mtl_dma_lender_dev* dev) {
 }
 
 static int ut20_dma_requests;
+static uint16_t ut20_dma_request_desc;
 
 static struct mtl_dma_lender_dev* ut20_dma_request_dev(struct mtl_main_impl* impl,
                                                        struct mt_dma_request_req* req) {
   (void)impl;
-  (void)req;
   ut20_dma_requests++;
+  ut20_dma_request_desc = req->nb_desc;
   if (!ut20_fault_dma_grant) return NULL;
   ut_res_take(UT_RES_DMA, &ut20_fault_dma);
   return &ut20_fault_dma;
@@ -884,6 +885,10 @@ int ut20_init_sw_dma_requests(ut20_test_ctx* ctx, bool gpu_frames) {
   for (int i = 0; i < ST_VIDEO_RX_REC_NUM_OFO; i++)
     s->slots[i].frame_bitmap = ctx->bitmaps[i];
   return ret < 0 ? ret : ut20_dma_requests;
+}
+
+uint16_t ut20_dma_request_nb_desc(void) {
+  return ut20_dma_request_desc;
 }
 
 /* ── ST 2110-22 (codestream) mode ─────────────────────────────────────── */

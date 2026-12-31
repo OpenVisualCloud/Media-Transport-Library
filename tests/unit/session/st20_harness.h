@@ -352,6 +352,8 @@ uint64_t ut20_stat_slot_query_ext_fail(const ut20_test_ctx* ctx);
  * Returns how many DMA devices it requested, or rv_init_sw()'s error. The
  * context cannot be fed packets afterwards. */
 int ut20_init_sw_dma_requests(ut20_test_ctx* ctx, bool gpu_frames);
+/* The ring size that the last DMA request asked for. */
+uint16_t ut20_dma_request_nb_desc(void);
 
 /* ── ST 2110-22 (codestream) mode ─────────────────────────────────────── */
 
