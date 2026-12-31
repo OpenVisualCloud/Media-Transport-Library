@@ -129,11 +129,11 @@ static void rv_stat_log_drops(struct st_rx_video_session_impl* s, int m_idx,
   if (d_pkts_no_slot) {
     if (backpressure) {
       info("RX_VIDEO_SESSION(%d,%d): %" PRIu64
-           " pkts dropped: tmstamp outside OFO window (slot ring of %d full)\n",
+           " pkts dropped: tmstamp outside the ring of %d slots, or no frame buffer\n",
            m_idx, idx, d_pkts_no_slot, ST_VIDEO_RX_REC_NUM_OFO);
     } else {
       notice("RX_VIDEO_SESSION(%d,%d): %" PRIu64
-             " pkts dropped: tmstamp outside OFO window (slot ring of %d full)\n",
+             " pkts dropped: tmstamp outside the ring of %d slots, or no frame buffer\n",
              m_idx, idx, d_pkts_no_slot, ST_VIDEO_RX_REC_NUM_OFO);
     }
   }

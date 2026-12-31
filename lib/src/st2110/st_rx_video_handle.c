@@ -684,7 +684,8 @@ static bool rv_dma_flush(struct st_rx_video_session_impl* s, uint32_t tmstamp) {
   return false;
 }
 
-/* the slot of the frame of tmstamp; its frame went to the app when slot->frame is NULL */
+/* the slot of the frame of tmstamp; when slot->frame is NULL its frame went to the app,
+ * or with no pkts_received never got a buffer */
 static __rte_always_inline struct st_rx_video_slot_impl* rv_slots_find(
     struct st_rx_video_session_impl* s, uint32_t tmstamp) {
   for (int i = 0; i < s->slot_max; i++) {
@@ -868,6 +869,7 @@ static bool rv_slot_take_frame(struct st_rx_video_session_impl* s,
   struct st_frame_trans* frame_info = rv_frames_get(s);
   MTL_MAY_UNUSED(tmstamp);
 
+  slot->pool_empty = !frame_info;
   if (!frame_info) {
     s->port_user_stats.stat_slot_get_frame_fail++;
     s->stat_pkts_pool_empty++;
@@ -1030,6 +1032,12 @@ static __rte_always_inline int rv_pkt_find_slot(struct st_rx_video_session_impl*
   struct st_rx_video_slot_impl* slot = rv_slots_find(s, pkt->tmstamp);
 
   if (slot && !slot->frame) {
+    if (!slot->pkts_received) { /* no buffer was free for it, the frame is lost */
+      s->redundant_error_cnt[s_port] = 0;
+      if (slot->pool_empty) s->stat_pkts_pool_empty++;
+      s->port_user_stats.stat_pkts_no_slot++;
+      return -EIO;
+    }
     s->port_user_stats.common.stat_pkts_redundant++;
     slot->pkts_recv_per_port[s_port]++;
     s->redundant_error_cnt[s_port]++;

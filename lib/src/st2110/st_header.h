@@ -659,6 +659,7 @@ struct st_rx_video_slot_impl {
   uint64_t timestamp_first_pkt;
   /* Per-port high-water mark of pkt_idx within the current frame (init -1). */
   int last_pkt_idx[MTL_SESSION_PORT_MAX];
+  bool pool_empty; /* the pool had no buffer for the frame */
   /* complete frame delivered; per-port loss accounting deferred to recycle so
    * late redundant twins are counted first */
   bool loss_pending;
@@ -1379,14 +1380,17 @@ struct st_rx_anc_frame_slot {
   bool interlaced;
   bool second_field;
   bool rtp_marker;
-  /* per-frame seq tracking (session bitmap + per-port deltas) */
-  uint64_t seq_bitmap;     /* 1 bit per accepted seq offset (max 64 pkts) */
-  uint16_t seq_base;       /* offset 0 corresponds to this seq_id */
-  uint16_t seq_max_offset; /* highest offset set in bitmap (0 if empty) */
+  /* per-frame seq tracking (session range + per-port deltas) */
+  uint16_t seq_base;       /* the first seq_id of the frame that came */
+  uint16_t seq_max_offset; /* from there to the last one */
   bool seq_base_valid;
   int32_t port_last_seq[MTL_SESSION_PORT_MAX];  /* -1 = none seen yet */
   uint32_t port_seq_lost[MTL_SESSION_PORT_MAX]; /* per-port intra-frame gaps */
   bool port_seq_discont[MTL_SESSION_PORT_MAX];  /* per-port discont flag */
+  int32_t next_frame_seq; /* first seq of the frame after, -1 when not seen */
+  bool anc_refused;       /* an ANC packet was damaged or found no room */
+  bool rest;              /* the frame went to the app before, without these packets */
+  uint64_t wait_until;    /* how long it waits for the other port, 0 = does not */
 };
 
 struct st_rx_ancillary_session_impl {
@@ -1414,6 +1418,8 @@ struct st_rx_ancillary_session_impl {
   /* inflight/pending dance for cross-port redundancy assembly. */
   struct st_rx_anc_frame_slot* anc_inflight_slot;
   struct st_rx_anc_frame_slot* anc_pending_slot;
+  uint16_t anc_port_seq[MTL_SESSION_PORT_MAX]; /* of the last packet, also an old one */
+  uint32_t anc_no_slot_tmstamp;      /* the last frame with a packet that found no slot */
   uint64_t stat_assemble_dispatched; /* count of pkts routed to FRAME_LEVEL */
   uint64_t stat_anc_frames_ready;    /* frames handed to notify_frame_ready */
   uint64_t stat_anc_frames_dropped;  /* frame slot pool exhausted */

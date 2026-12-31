@@ -75,13 +75,14 @@ st20_rx_handle ut20p_stub_rx_create(mtl_handle mt, struct st20_rx_ops* ops) {
 }
 
 static int ut20p_stats_ret;
+static struct st20_rx_user_stats ut20p_transport_stats;
 
 int ut20p_stub_get_session_stats(st20_rx_handle handle,
                                  struct st20_rx_user_stats* stats) {
   (void)handle;
-  /* Return zeroed transport stats; the pipeline overlays its own
-   * frame-level counters on top, which is exactly what we want to test. */
-  if (stats) memset(stats, 0, sizeof(*stats));
+  /* The pipeline overlays its own frame-level counters on top of these, which is
+   * exactly what we want to test. */
+  if (stats) *stats = ut20p_transport_stats;
   return ut20p_stats_ret;
 }
 
@@ -480,6 +481,10 @@ bool ut20p_destroying(const ut20p_ctx* ctx) {
 
 void ut20p_set_transport(ut20p_ctx* ctx, st20_rx_handle transport) {
   ctx->pipeline.transport = transport;
+}
+
+void ut20p_set_transport_stats(const struct st20_rx_user_stats* stats) {
+  ut20p_transport_stats = stats ? *stats : (struct st20_rx_user_stats){0};
 }
 
 void ut20p_set_transport_stats_ret(int ret) {

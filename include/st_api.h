@@ -445,12 +445,18 @@ struct st_rx_user_stats {
    * The frame's pre-staged data is discarded; the application never sees
    * a notify-frame-available for it. Populated by pipeline RX session
    * types only.
+   * ST20p includes the frames for which the transport had no free buffer
+   * (st20_rx_user_stats::stat_slot_get_frame_fail), the usual case when the
+   * application holds all frames. ST30p and ST40p do not include them; for
+   * ST30p see st30_rx_user_stats::stat_slot_get_frame_fail, which counts
+   * packets.
    */
   uint64_t stat_frames_dropped;
   /**
    * Total frames delivered with status ST_FRAME_STATUS_CORRUPTED, i.e.
    * frames whose constituent packets had unrecoverable gaps after
-   * redundancy. ST40p hands such a frame up unconditionally; ST20p and ST30p
+   * redundancy, or for ST40p an ANC packet that was damaged or had no room.
+   * ST40p hands such a frame up unconditionally; ST20p and ST30p
    * only when the app set that media type's RECEIVE_INCOMPLETE_FRAME flag.
    * Populated by RX session types that classify per-frame integrity
    * (ST20p, ST30p, ST40p). Always 0 for types with no per-frame

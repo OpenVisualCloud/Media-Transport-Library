@@ -193,6 +193,8 @@ bool ut20p_destroying(const ut20p_ctx* ctx);
 
 /** Point the pipeline at transport instead of its stub. */
 void ut20p_set_transport(ut20p_ctx* ctx, st20_rx_handle transport);
+/** What the stubbed st20_rx_get_session_stats() gives; NULL for zeros, the default. */
+void ut20p_set_transport_stats(const struct st20_rx_user_stats* stats);
 /** The result of the stubbed st20_rx_get/reset_session_stats(), 0 by default. */
 void ut20p_set_transport_stats_ret(int ret);
 

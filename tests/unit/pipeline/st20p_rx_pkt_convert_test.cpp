@@ -230,6 +230,29 @@ TEST_F(St20pRxPktConvertOneFramebuffTest, BackPressuredLossyFramePutBackOnce) {
   EXPECT_EQ(ut20_free_frames(session_), kSessionFrames);
 }
 
+/* The session gets a frame back only with the app's put, so it runs out of frames before
+ * the pipeline does. */
+TEST_F(St20pRxPktConvertTest, FramesLostWhileTheAppHoldsAllCountAsDropped) {
+  ASSERT_NO_FATAL_FAILURE(connect(ST_FRAME_FMT_YUV422PLANAR10LE));
+  std::vector<struct st_frame*> held;
+  for (int i = 0; i < kSessionFrames; i++) {
+    feed_full(1000 * (i + 1), kFillA);
+    held.push_back(ut20p_get_frame(pipe_));
+    ASSERT_NE(held.back(), nullptr);
+  }
+  feed_full(4000, kFillB);
+  feed_full(5000, kFillB);
+  EXPECT_EQ(ut20p_get_frame(pipe_), nullptr);
+
+  struct st20_rx_user_stats stats;
+  ut20_user_stats(session_, &stats);
+  ut20p_set_transport_stats(&stats);
+  EXPECT_EQ(ut20p_get_session_stats(pipe_, &stats), 0);
+  ut20p_set_transport_stats(nullptr);
+  EXPECT_EQ(stats.common.stat_frames_dropped, 2u);
+  for (struct st_frame* f : held) EXPECT_EQ(ut20p_put_frame(pipe_, f), 0);
+}
+
 /* st20p_rx_create() sets the pipeline ready only after st20_rx_create() has
  * returned, while the session may already hand over packets and frames. */
 TEST_F(St20pRxPktConvertTest, FrameStartedBeforeReadyRefusedWhole) {
