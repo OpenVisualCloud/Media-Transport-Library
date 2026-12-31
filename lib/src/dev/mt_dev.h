@@ -116,6 +116,8 @@ static inline bool mt_dev_tx_flush_stalled(uint64_t now, uint64_t* stall_start) 
  * time, and with no mbuf for its mark the per-pad loop if lazy_fallback, else -ENOMEM */
 int mt_dpdk_flush_tx_queue(struct mtl_main_impl* impl, struct mt_tx_queue* queue,
                            struct rte_mbuf* pad, bool lazy_fallback);
+/* since DPDK 26.07 the cleanup of iavf, ice and i40e frees again what a burst freed */
+bool mt_dev_tx_done_cleanup_unsafe(struct mtl_main_impl* impl, enum mtl_port port);
 int mt_dev_tx_done_cleanup(struct mtl_main_impl* impl, struct mt_tx_queue* queue);
 static inline uint16_t mt_dpdk_tx_burst(struct mt_tx_queue* queue,
                                         struct rte_mbuf** tx_pkts, uint16_t nb_pkts) {

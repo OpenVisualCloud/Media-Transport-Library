@@ -188,7 +188,8 @@ static int tx_ancillary_session_alloc_frames(struct st_tx_ancillary_session_impl
 static int tx_ancillary_session_init_hdr(struct mtl_main_impl* impl,
                                          struct st_tx_ancillary_sessions_mgr* mgr,
                                          struct st_tx_ancillary_session_impl* s,
-                                         enum mtl_session_port s_port) {
+                                         enum mtl_session_port s_port,
+                                         const struct rte_ether_addr* dst_mac) {
   MTL_MAY_UNUSED(mgr);
   int idx = s->idx;
   enum mtl_port port = mt_port_logic2phy(s->port_maps, s_port);
@@ -206,21 +207,7 @@ static int tx_ancillary_session_init_hdr(struct mtl_main_impl* impl,
   struct rte_ether_addr* d_addr = mt_eth_d_addr(eth);
 
   /* ether hdr */
-  if ((s_port == MTL_SESSION_PORT_P) && (ops->flags & ST40_TX_FLAG_USER_P_MAC)) {
-    mt_memcpy(d_addr->addr_bytes, &ops->tx_dst_mac[s_port][0], RTE_ETHER_ADDR_LEN);
-    info("%s, USER_P_TX_MAC\n", __func__);
-  } else if ((s_port == MTL_SESSION_PORT_R) && (ops->flags & ST40_TX_FLAG_USER_R_MAC)) {
-    mt_memcpy(d_addr->addr_bytes, &ops->tx_dst_mac[s_port][0], RTE_ETHER_ADDR_LEN);
-    info("%s, USER_R_TX_MAC\n", __func__);
-  } else {
-    ret = mt_dst_ip_mac(impl, dip, d_addr, port, impl->arp_timeout_ms);
-    if (ret < 0) {
-      err("%s(%d), get mac fail %d for %d.%d.%d.%d\n", __func__, idx, ret, dip[0], dip[1],
-          dip[2], dip[3]);
-      return ret;
-    }
-  }
-
+  rte_ether_addr_copy(&dst_mac[s_port], d_addr);
   ret = mt_macaddr_get(impl, port, mt_eth_s_addr(eth));
   if (ret < 0) {
     err("%s(%d), macaddr get fail %d for port %d\n", __func__, idx, ret, port);
@@ -1766,7 +1753,8 @@ static int tx_ancillary_session_uinit(struct st_tx_ancillary_sessions_mgr* mgr,
 static int tx_ancillary_session_attach(struct mtl_main_impl* impl,
                                        struct st_tx_ancillary_sessions_mgr* mgr,
                                        struct st_tx_ancillary_session_impl* s,
-                                       struct st40_tx_ops* ops) {
+                                       struct st40_tx_ops* ops,
+                                       const struct rte_ether_addr* dst_mac) {
   int ret;
   int idx = s->idx, num_port = ops->num_port;
   char* ports[MTL_SESSION_PORT_MAX];
@@ -1845,7 +1833,7 @@ static int tx_ancillary_session_attach(struct mtl_main_impl* impl,
   tx_ancillary_session_reset_pacing_epoch(impl, s);
 
   for (int i = 0; i < num_port; i++) {
-    ret = tx_ancillary_session_init_hdr(impl, mgr, s, i);
+    ret = tx_ancillary_session_init_hdr(impl, mgr, s, i, dst_mac);
     if (ret < 0) {
       err("%s(%d), port(%d) init hdr fail %d\n", __func__, idx, i, ret);
       return ret;
@@ -1959,7 +1947,8 @@ static int tx_ancillary_session_detach(struct st_tx_ancillary_sessions_mgr* mgr,
 static int tx_ancillary_session_update_dst(struct mtl_main_impl* impl,
                                            struct st_tx_ancillary_sessions_mgr* mgr,
                                            struct st_tx_ancillary_session_impl* s,
-                                           struct st_tx_dest_info* dest) {
+                                           struct st_tx_dest_info* dest,
+                                           const struct rte_ether_addr* dst_mac) {
   int ret = -EIO;
   int idx = s->idx, num_port = s->ops.num_port;
   struct st40_tx_ops* ops = &s->ops;
@@ -1975,7 +1964,7 @@ static int tx_ancillary_session_update_dst(struct mtl_main_impl* impl,
           (ops->udp_src_port[i]) ? (ops->udp_src_port[i]) : s->st40_dst_port[i];
 
     /* update hdr */
-    ret = tx_ancillary_session_init_hdr(impl, mgr, s, i);
+    ret = tx_ancillary_session_init_hdr(impl, mgr, s, i, dst_mac);
     if (ret < 0) {
       err("%s(%d), init hdr fail %d\n", __func__, idx, ret);
       return ret;
@@ -1987,7 +1976,8 @@ static int tx_ancillary_session_update_dst(struct mtl_main_impl* impl,
 
 static int tx_ancillary_sessions_mgr_update_dst(struct st_tx_ancillary_sessions_mgr* mgr,
                                                 struct st_tx_ancillary_session_impl* s,
-                                                struct st_tx_dest_info* dest) {
+                                                struct st_tx_dest_info* dest,
+                                                const struct rte_ether_addr* dst_mac) {
   int ret = -EIO, midx = mgr->idx, idx = s->idx;
 
   s = tx_ancillary_session_get(mgr, idx); /* get the lock */
@@ -1996,7 +1986,7 @@ static int tx_ancillary_sessions_mgr_update_dst(struct st_tx_ancillary_sessions_
     return -EIO;
   }
 
-  ret = tx_ancillary_session_update_dst(mgr->parent, mgr, s, dest);
+  ret = tx_ancillary_session_update_dst(mgr->parent, mgr, s, dest, dst_mac);
   tx_ancillary_session_put(mgr, idx);
   if (ret < 0) {
     err("%s(%d,%d), fail %d\n", __func__, midx, idx, ret);
@@ -2069,7 +2059,8 @@ static int tx_ancillary_sessions_mgr_init(struct mtl_main_impl* impl,
 }
 
 static struct st_tx_ancillary_session_impl* tx_ancillary_sessions_mgr_attach(
-    struct mtl_sch_impl* sch, struct st40_tx_ops* ops) {
+    struct mtl_sch_impl* sch, struct st40_tx_ops* ops,
+    const struct rte_ether_addr* dst_mac) {
   struct st_tx_ancillary_sessions_mgr* mgr = &sch->tx_anc_mgr;
   int midx = mgr->idx;
   int ret;
@@ -2094,7 +2085,7 @@ static struct st_tx_ancillary_session_impl* tx_ancillary_sessions_mgr_attach(
       mt_rte_free(s);
       return NULL;
     }
-    ret = tx_ancillary_session_attach(mgr->parent, mgr, s, ops);
+    ret = tx_ancillary_session_attach(mgr->parent, mgr, s, ops, dst_mac);
     if (ret < 0) {
       err("%s(%d), attach fail on %d\n", __func__, midx, i);
       tx_ancillary_session_put(mgr, i);
@@ -2351,11 +2342,24 @@ int st_tx_ancillary_sessions_sch_uinit(struct mtl_sch_impl* sch) {
   return 0;
 }
 
+static int tx_ancillary_session_dst_macs(struct mtl_main_impl* impl,
+                                         struct st40_tx_ops* ops,
+                                         uint8_t dip[][MTL_IP_ADDR_LEN],
+                                         struct rte_ether_addr* mac) {
+  uint32_t user = 0;
+
+  if (ops->flags & ST40_TX_FLAG_USER_P_MAC) user |= MTL_BIT32(MTL_SESSION_PORT_P);
+  if (ops->flags & ST40_TX_FLAG_USER_R_MAC) user |= MTL_BIT32(MTL_SESSION_PORT_R);
+  return mt_dst_macs(impl, ops->num_port, ops->port, dip, ops->tx_dst_mac, user,
+                     impl->arp_timeout_ms, mac);
+}
+
 st40_tx_handle st40_tx_create(mtl_handle mt, struct st40_tx_ops* ops) {
   struct mtl_main_impl* impl = mt;
   struct st_tx_ancillary_session_handle_impl* s_impl;
   struct st_tx_ancillary_session_impl* s;
   struct mtl_sch_impl* sch;
+  struct rte_ether_addr dst_mac[MTL_SESSION_PORT_MAX];
   int quota_mbs, ret;
 
   notice("%s, start for %s\n", __func__, mt_string_safe(ops->name));
@@ -2380,6 +2384,8 @@ st40_tx_handle st40_tx_create(mtl_handle mt, struct st40_tx_ops* ops) {
   enum mtl_port port = mt_port_by_name(impl, ops->port[MTL_SESSION_PORT_P]);
   if (port >= MTL_PORT_MAX) return NULL;
   int socket = mt_socket_id(impl, port);
+
+  if (tx_ancillary_session_dst_macs(impl, ops, ops->dip_addr, dst_mac) < 0) return NULL;
 
   s_impl = mt_rte_zmalloc_socket(sizeof(*s_impl), socket);
   if (!s_impl) {
@@ -2407,7 +2413,7 @@ st40_tx_handle st40_tx_create(mtl_handle mt, struct st40_tx_ops* ops) {
   }
 
   mt_pthread_mutex_lock(&sch->tx_anc_mgr_mutex);
-  s = tx_ancillary_sessions_mgr_attach(sch, ops);
+  s = tx_ancillary_sessions_mgr_attach(sch, ops, dst_mac);
   mt_pthread_mutex_unlock(&sch->tx_anc_mgr_mutex);
   if (!s) {
     err("%s, tx_ancillary_sessions_mgr_attach fail\n", __func__);
@@ -2516,6 +2522,7 @@ int st40_tx_update_destination(st40_tx_handle handle, struct st_tx_dest_info* ds
   struct st_tx_ancillary_session_handle_impl* s_impl = handle;
   struct st_tx_ancillary_session_impl* s;
   struct mtl_sch_impl* sch;
+  struct rte_ether_addr dst_mac[MTL_SESSION_PORT_MAX];
   int idx, ret, sch_idx;
 
   MT_HANDLE_GUARD(s_impl, MT_HANDLE_TX_ANC, -EIO);
@@ -2528,7 +2535,9 @@ int st40_tx_update_destination(st40_tx_handle handle, struct st_tx_dest_info* ds
   ret = st_tx_dest_info_check(dst, s->ops.num_port);
   if (ret < 0) goto out;
 
-  ret = tx_ancillary_sessions_mgr_update_dst(&sch->tx_anc_mgr, s, dst);
+  ret = tx_ancillary_session_dst_macs(s_impl->parent, &s->ops, dst->dip_addr, dst_mac);
+  if (ret < 0) goto out;
+  ret = tx_ancillary_sessions_mgr_update_dst(&sch->tx_anc_mgr, s, dst, dst_mac);
   if (ret < 0) {
     err("%s(%d,%d), online update fail %d\n", __func__, sch_idx, idx, ret);
     goto out;
@@ -2590,8 +2599,8 @@ int st40_tx_free(st40_tx_handle handle) {
 
   impl = s_impl->parent;
   s = s_impl->impl;
-  s->free_deadline_ns = st_tx_drain(impl, s_impl->sch, (uint64_t)s->pacing.frame_time,
-                                    tx_ancillary_session_drained, s);
+  st_tx_drain(impl, s_impl->sch, (uint64_t)s->pacing.frame_time,
+              tx_ancillary_session_drained, s, &s->free_deadline_ns);
   idx = s->idx;
   sch = s_impl->sch;
   sch_idx = sch->idx;

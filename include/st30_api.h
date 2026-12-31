@@ -682,6 +682,7 @@ st30_tx_handle st30_tx_create(mtl_handle mt, struct st30_tx_ops* ops);
  * starts at most 1 s ahead; pkts that the port did not take by then are dropped. With a
  * shared queue the free then waits at most 0.1 s more for each port to give the last pkts
  * back; sessions that share the queue do this one after another, also in parallel frees.
+ * mtl_abort() ends the wait for the frames at once.
  * On a port that takes no packets each free may take this long, one after another; free
  * the sessions in parallel, each in its own thread, if that matters.
  *
@@ -707,6 +708,10 @@ int st30_tx_free(st30_tx_handle handle);
 
 /**
  * Online update the destination info for the tx st2110-30(audio) session.
+ *
+ * It may wait for ARP, see arp_timeout_s in struct mtl_init_params. The session goes on
+ * with the old address until the answer comes, and also if none comes.
+ * Call it from one thread at a time.
  *
  * @param handle
  *   The handle to the tx st2110-30(audio) session.

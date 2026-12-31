@@ -24,10 +24,13 @@ struct ut_tx_pipeline {
   bool (*read)(void* ctx);
   /* gives back what the app holds; false if a call failed */
   bool (*give_back)(void* ctx);
+  /* the transport takes one of the waiting frames; false if none is left */
+  bool (*take)(void* ctx);
 };
 
-/* media: 20, 22, 30 or 40; transport: its handle. 0, or -ENOMEM. */
+/* media: 20, 22, 30 or 40; transport: its handle; waiting: how many frames the app has
+ * put that the transport did not take yet, the app then holds none. 0, or -ENOMEM. */
 int ut_tx_pipeline_create(struct ut_tx_pipeline* p, int media, struct mtl_main_impl* impl,
-                          void* transport);
+                          void* transport, int waiting);
 
 #endif /* TESTS_UNIT_SESSION_TX_FREE_PIPELINE_H */

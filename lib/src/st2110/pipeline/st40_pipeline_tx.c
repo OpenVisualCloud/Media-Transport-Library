@@ -7,6 +7,7 @@
 #include "../../mt_handle_guard.h"
 #include "../../mt_log.h"
 #include "../../mt_stat.h"
+#include "../st_tx_drain.h"
 
 static const char* st40p_tx_frame_stat_name[ST40P_TX_FRAME_STATUS_MAX] = {
     "free", "in_user", "ready", "dropped", "in_transmitting",
@@ -457,30 +458,27 @@ static int tx_st40p_stat(void* priv) {
 
 /* tx_st40p_get_block_wait inlined into st40p_tx_get_frame; see mt_handle_guard.h */
 
-static void tx_st40p_framebuffs_flush(struct st40p_tx_ctx* ctx) {
-  struct st40p_tx_frame* framebuff;
+/* the frames that the transport did not take yet; st40_tx_free() sends those it took */
+static int tx_st40p_frames_waiting(void* priv) {
+  struct st40p_tx_ctx* ctx = priv;
+  int waiting = 0;
 
-  /* wait all frame are in free or in transmitting(flushed by transport) */
   for (uint16_t i = 0; i < ctx->framebuff_cnt; i++) {
-    framebuff = &ctx->framebuffs[i];
-    int retry = 0;
-
-    while (retry < 100) {
-      if (framebuff->stat == ST40P_TX_FRAME_FREE) break;
-      /* st40_tx_free() sends it */
-      if (framebuff->stat == ST40P_TX_FRAME_IN_TRANSMITTING) break;
-      dbg("%s(%d), frame %u are still in %s, retry %d\n", __func__, ctx->idx, i,
-          tx_st40p_stat_name(framebuff->stat), retry);
-
-      mt_sleep_ms(10);
-      retry++;
-    }
-
-    if (retry >= 100) {
-      info("%s(%d), frame %u are still in %s, retry %d\n", __func__, ctx->idx, i,
-           tx_st40p_stat_name(framebuff->stat), retry);
-    }
+    enum st40p_tx_frame_status stat =
+        atomic_load_explicit(&ctx->framebuffs[i].stat, memory_order_acquire);
+    if (stat == ST40P_TX_FRAME_FREE || stat == ST40P_TX_FRAME_IN_TRANSMITTING) continue;
+    dbg("%s(%d), frame %u is still in %s\n", __func__, ctx->idx, i,
+        tx_st40p_stat_name(stat));
+    waiting++;
   }
+  return waiting;
+}
+
+static void tx_st40p_framebuffs_flush(struct st40p_tx_ctx* ctx) {
+  struct st_tx_ancillary_session_impl* s = ctx->transport->impl;
+
+  st_tx_wait_taken(ctx->impl, ctx->transport->sch, (uint64_t)s->pacing.frame_time,
+                   tx_st40p_frames_waiting, ctx, &s->free_deadline_ns);
 }
 
 struct st40_frame_info* st40p_tx_get_frame(st40p_tx_handle handle) {
@@ -636,9 +634,7 @@ int st40p_tx_free(st40p_tx_handle handle) {
 
   notice("%s(%d), start\n", __func__, ctx->idx);
 
-  if (ctx->framebuffs && mt_started(impl)) {
-    tx_st40p_framebuffs_flush(ctx);
-  }
+  if (ctx->framebuffs && ctx->transport) tx_st40p_framebuffs_flush(ctx);
 
   if (ctx->ready) {
     mt_stat_unregister(impl, tx_st40p_stat, ctx);

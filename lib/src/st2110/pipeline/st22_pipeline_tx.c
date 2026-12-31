@@ -6,6 +6,7 @@
 
 #include "../../mt_handle_guard.h"
 #include "../../mt_log.h"
+#include "../st_tx_drain.h"
 
 static const char* st22p_tx_frame_stat_name[ST22P_TX_FRAME_STATUS_MAX] = {
     "free", "in_user", "ready", "in_encoding", "encoded", "dropped", "in_trans",
@@ -749,28 +750,27 @@ static int tx_st22p_usdt_dump_frame(struct st22p_tx_ctx* ctx, struct st_frame* f
   return 0;
 }
 
-static void tx_st22p_framebuffs_flush(struct st22p_tx_ctx* ctx) {
-  /* wait all frame are in free or in transmitting(flushed by transport) */
+/* the frames that the transport did not take yet; st22_tx_free() sends those it took */
+static int tx_st22p_frames_waiting(void* priv) {
+  struct st22p_tx_ctx* ctx = priv;
+  int waiting = 0;
+
   for (uint16_t i = 0; i < ctx->framebuff_cnt; i++) {
-    struct st22p_tx_frame* framebuff = &ctx->framebuffs[i];
-    int retry = 0;
-
-    while (1) {
-      if (framebuff->stat == ST22P_TX_FRAME_FREE) break;
-      /* st22_tx_free() sends it */
-      if (framebuff->stat == ST22P_TX_FRAME_IN_TRANSMITTING) break;
-
-      dbg("%s(%d), frame %u are still in %s, retry %d\n", __func__, ctx->idx, i,
-          tx_st22p_stat_name(framebuff->stat), retry);
-      retry++;
-      if (retry > 100) {
-        info("%s(%d), frame %u are still in %s, retry %d\n", __func__, ctx->idx, i,
-             tx_st22p_stat_name(framebuff->stat), retry);
-        break;
-      }
-      mt_sleep_ms(10);
-    }
+    enum st22p_tx_frame_status stat =
+        atomic_load_explicit(&ctx->framebuffs[i].stat, memory_order_acquire);
+    if (stat == ST22P_TX_FRAME_FREE || stat == ST22P_TX_FRAME_IN_TRANSMITTING) continue;
+    dbg("%s(%d), frame %u is still in %s\n", __func__, ctx->idx, i,
+        tx_st22p_stat_name(stat));
+    waiting++;
   }
+  return waiting;
+}
+
+static void tx_st22p_framebuffs_flush(struct st22p_tx_ctx* ctx) {
+  struct st_tx_video_session_impl* s = ctx->transport->impl;
+
+  st_tx_wait_taken(ctx->impl, ctx->transport->sch, (uint64_t)s->pacing.frame_time,
+                   tx_st22p_frames_waiting, ctx, &s->free_deadline_ns);
 }
 
 struct st_frame* st22p_tx_get_frame(st22p_tx_handle handle) {
@@ -1142,9 +1142,7 @@ int st22p_tx_free(st22p_tx_handle handle) {
   if (ctx->wake_on_destroy) ctx->wake_on_destroy(ctx);
   mt_handle_drain(&ctx->lc_refcnt);
 
-  if (ctx->framebuffs && mt_started(impl)) {
-    tx_st22p_framebuffs_flush(ctx);
-  }
+  if (ctx->framebuffs && ctx->transport) tx_st22p_framebuffs_flush(ctx);
   mt_handle_begin_destroy(&ctx->lc_encode_destroying, &ctx->type,
                           MT_ST22_HANDLE_PIPELINE_TX);
   tx_st22p_encode_block_wake(ctx);

@@ -6,8 +6,11 @@
  * because that user could replace the socket. The manager under test is built with
  * MTL_MANAGER_SOCK_PATH in its working directory. */
 
+#include <arpa/inet.h>
 #include <gtest/gtest.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -15,6 +18,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <string>
+
+#include "../manager/mtl_mproto.h"
 
 namespace {
 
@@ -75,6 +80,31 @@ class MtlManagerFiles : public ::testing::Test {
     return st.st_mode & 07777;
   }
 
+  /* a client of the manager */
+  int connect_client() {
+    struct sockaddr_un addr = {};
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    addr.sun_family = AF_UNIX;
+    sock_.copy(addr.sun_path, sizeof(addr.sun_path) - 1);
+    EXPECT_EQ(connect(fd, (struct sockaddr*)&addr, sizeof(addr)), 0);
+    return fd;
+  }
+
+  static void send_request(int fd, mtl_message_type_t type, uint16_t lcore = 0) {
+    mtl_message_t msg = {};
+    msg.header.magic = htonl(MTL_MANAGER_MAGIC);
+    msg.header.type = (mtl_message_type_t)htonl(type);
+    if (type != MTL_MSG_TYPE_REGISTER) msg.body.lcore_msg.lcore = htons(lcore);
+    EXPECT_EQ(send(fd, &msg, sizeof(msg), MSG_NOSIGNAL), (ssize_t)sizeof(msg));
+  }
+
+  static int request(int fd, mtl_message_type_t type, uint16_t lcore = 0) {
+    mtl_message_t msg = {};
+    send_request(fd, type, lcore);
+    EXPECT_EQ(recv(fd, &msg, sizeof(msg), MSG_WAITALL), (ssize_t)sizeof(msg));
+    return (int)ntohl(msg.body.response_msg.response);
+  }
+
   std::string work_, dir_, sock_;
   pid_t pid_ = -1;
   int log_fd_ = -1;
@@ -107,6 +137,36 @@ TEST_F(MtlManagerFiles, StopSignalRemovesTheSocket) {
     EXPECT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0) << "signal " << sig;
     EXPECT_FALSE(std::filesystem::exists(sock_)) << "signal " << sig;
   }
+}
+
+/* as an instance does that waited 10 s for its answer */
+TEST_F(MtlManagerFiles, AClientThatGivesUpDoesNotEndTheManager) {
+  ASSERT_NO_FATAL_FAILURE(start(0022));
+  int gone = connect_client();
+  kill(pid_, SIGSTOP);
+  send_request(gone, MTL_MSG_TYPE_REGISTER);
+  send_request(gone, MTL_MSG_TYPE_GET_LCORE, 3);
+  close(gone);
+  kill(pid_, SIGCONT);
+
+  int fd = connect_client();
+  EXPECT_EQ(request(fd, MTL_MSG_TYPE_REGISTER), 0);
+  EXPECT_EQ(request(fd, MTL_MSG_TYPE_GET_LCORE, 3), 0);
+  close(fd);
+}
+
+TEST_F(MtlManagerFiles, AClientFreesOnlyItsOwnLcores) {
+  ASSERT_NO_FATAL_FAILURE(start(0022));
+  int a = connect_client(), b = connect_client();
+  EXPECT_EQ(request(a, MTL_MSG_TYPE_REGISTER), 0);
+  EXPECT_EQ(request(b, MTL_MSG_TYPE_REGISTER), 0);
+  EXPECT_EQ(request(a, MTL_MSG_TYPE_GET_LCORE, 3), 0);
+  EXPECT_LT(request(b, MTL_MSG_TYPE_PUT_LCORE, 3), 0);
+  EXPECT_LT(request(b, MTL_MSG_TYPE_GET_LCORE, 3), 0) << "a still runs on it";
+  EXPECT_EQ(request(a, MTL_MSG_TYPE_PUT_LCORE, 3), 0);
+  EXPECT_EQ(request(b, MTL_MSG_TYPE_GET_LCORE, 3), 0);
+  close(a);
+  close(b);
 }
 
 } /* namespace */

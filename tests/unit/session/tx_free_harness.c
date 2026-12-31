@@ -39,6 +39,7 @@ struct ut_tx_free {
   _Atomic(_Atomic uint32_t*) destroying;
   _Atomic uint32_t* refcnt;
   void** frames;
+  atomic_bool freed;
   struct st_frame_trans* frame; /* if ut_tx_free_has_frame(), video has one more */
   void* fb;
   struct rte_mbuf_ext_shared_info shinfo;
@@ -494,20 +495,21 @@ static int ut_tx_free_by_app(struct ut_tx_free* f) {
 }
 
 /* the free of the handle that the app has */
-#define UT_TX_FREE_CALL(h, f, media, session_frames)                      \
-  do {                                                                    \
-    if ((f)->c.pipeline) {                                                \
-      if (ut_tx_pipeline_create(&(f)->pipeline, media, (f)->impl, h) < 0) \
-        return -ENOMEM;                                                   \
-      (f)->refcnt = (f)->pipeline.refcnt;                                 \
-      (f)->frames = (f)->pipeline.frames;                                 \
-      atomic_store(&(f)->destroying, (f)->pipeline.destroying);           \
-      return ut_tx_free_by_app(f);                                        \
-    }                                                                     \
-    (f)->refcnt = &(h)->lc_refcnt;                                        \
-    (f)->frames = (void**)&(session_frames);                              \
-    atomic_store(&(f)->destroying, &(h)->lc_destroying);                  \
-    return ut_tx_free_by_app(f);                                          \
+#define UT_TX_FREE_CALL(h, f, media, session_frames)                                   \
+  do {                                                                                 \
+    if ((f)->c.pipeline) {                                                             \
+      if (ut_tx_pipeline_create(&(f)->pipeline, media, (f)->impl, h, (f)->c.waiting) < \
+          0)                                                                           \
+        return -ENOMEM;                                                                \
+      (f)->refcnt = (f)->pipeline.refcnt;                                              \
+      (f)->frames = (f)->pipeline.frames;                                              \
+      atomic_store(&(f)->destroying, (f)->pipeline.destroying);                        \
+      return ut_tx_free_by_app(f);                                                     \
+    }                                                                                  \
+    (f)->refcnt = &(h)->lc_refcnt;                                                     \
+    (f)->frames = (void**)&(session_frames);                                           \
+    atomic_store(&(f)->destroying, &(h)->lc_destroying);                               \
+    return ut_tx_free_by_app(f);                                                       \
   } while (0)
 
 static int ut_tx_free_call(struct ut_tx_free* f) {
@@ -551,7 +553,23 @@ static void* ut_tx_free_stop(void* arg) {
   struct ut_tx_free* f = arg;
 
   mt_sleep_ms(f->c.stop_after_ms);
+  if (f->c.aborts) {
+    mtl_abort(f->impl);
+    return NULL;
+  }
   rte_atomic32_set(&f->impl->instance_started, 0);
+  return NULL;
+}
+
+/* the session takes the frames of the pipeline */
+static void* ut_tx_free_take(void* arg) {
+  struct ut_tx_free* f = arg;
+
+  while (!atomic_load(&f->destroying)) mt_sleep_ms(1);
+  for (; f->result->not_taken; f->result->not_taken--) {
+    mt_sleep_ms(f->c.taken_each_ms);
+    if (atomic_load(&f->freed) || !f->pipeline.take(f->pipeline.ctx)) break;
+  }
   return NULL;
 }
 
@@ -610,10 +628,10 @@ static int ut_tx_free_run(const struct ut_tx_free_case* c, bool dead_leg,
   const bool has_pkt = c->left != UT_TX_LEFT_NONE && c->left != UT_TX_LEFT_BUILD &&
                        c->left != UT_TX_LEFT_SLICE && c->left != UT_TX_LEFT_RTP_NONE;
   struct rte_mbuf* pkt = NULL;
-  pthread_t stop;
+  pthread_t stop, take;
   int ret = -ENOMEM;
 
-  *result = (struct ut_tx_free_result){0};
+  *result = (struct ut_tx_free_result){.not_taken = c->waiting};
   if (ut_tx_free_init(&f) < 0) goto out;
   if (c->not_started) rte_atomic32_set(&f.impl->instance_started, 0);
   if (c->migrates) {
@@ -635,6 +653,11 @@ static int ut_tx_free_run(const struct ut_tx_free_case* c, bool dead_leg,
   }
   ret = ut_tx_free_create(&f, pkt);
   if (ret < 0) goto out;
+  if (c->drops_all) {
+    if (f.v) st_tx_drop_at_free(&f.v->free_deadline_ns);
+    if (f.a) st_tx_drop_at_free(&f.a->free_deadline_ns);
+    if (f.anc) st_tx_drop_at_free(&f.anc->free_deadline_ns);
+  }
   if (ut_tx_free_has_frame(c)) {
     ret = ut_tx_free_add_frame(&f, pkt);
     if (ret < 0) goto out;
@@ -642,11 +665,14 @@ static int ut_tx_free_run(const struct ut_tx_free_case* c, bool dead_leg,
 
   f.has_tasklet = c->sent_after_ms || c->app_polls;
   if (c->stop_after_ms) pthread_create(&stop, NULL, ut_tx_free_stop, &f);
+  if (c->taken_each_ms) pthread_create(&take, NULL, ut_tx_free_take, &f);
   uint64_t start = mt_get_monotonic_time();
   result->ret = ut_tx_free_call(&f);
+  atomic_store(&f.freed, true);
   result->free_ms = (mt_get_monotonic_time() - start) / (uint64_t)NS_PER_MS;
   if (f.has_tasklet) pthread_join(f.tasklet, NULL);
   if (c->stop_after_ms) pthread_join(stop, NULL);
+  if (c->taken_each_ms) pthread_join(take, NULL);
   if (RTE_PER_LCORE(mt_callback_depth)) ret = -EPROTO; /* a callback left its mark */
 
 out:

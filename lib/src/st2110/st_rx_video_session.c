@@ -1036,7 +1036,9 @@ static int rv_init_mcast(struct mtl_main_impl* impl, struct st_rx_video_session_
 
 static int rv_init_rtcp_uhdr(struct mtl_main_impl* impl,
                              struct st_rx_video_session_impl* s,
-                             enum mtl_session_port s_port, struct mt_udp_hdr* uhdr) {
+                             enum mtl_session_port s_port,
+                             const struct rte_ether_addr* rtcp_mac,
+                             struct mt_udp_hdr* uhdr) {
   int idx = s->idx;
   enum mtl_port port = mt_port_logic2phy(s->port_maps, s_port);
   int ret;
@@ -1046,15 +1048,9 @@ static int rv_init_rtcp_uhdr(struct mtl_main_impl* impl,
   struct st20_rx_ops* ops = &s->ops;
   uint8_t* dip = ops->ip_addr[s_port];
   uint8_t* sip = mt_sip_addr(impl, port);
-  struct rte_ether_addr* d_addr = mt_eth_d_addr(eth);
 
   /* ether hdr */
-  ret = mt_dst_ip_mac(impl, dip, d_addr, port, impl->arp_timeout_ms);
-  if (ret < 0) {
-    err("%s(%d), get mac fail %d for %d.%d.%d.%d\n", __func__, idx, ret, dip[0], dip[1],
-        dip[2], dip[3]);
-    return ret;
-  }
+  rte_ether_addr_copy(&rtcp_mac[s_port], mt_eth_d_addr(eth));
 
   ret = mt_macaddr_get(impl, port, mt_eth_s_addr(eth));
   if (ret < 0) {
@@ -1082,7 +1078,8 @@ static int rv_init_rtcp_uhdr(struct mtl_main_impl* impl,
 }
 
 static int rv_init_rtcp(struct mtl_main_impl* impl, struct st_rx_video_sessions_mgr* mgr,
-                        struct st_rx_video_session_impl* s) {
+                        struct st_rx_video_session_impl* s,
+                        const struct rte_ether_addr* rtcp_mac) {
   int idx = s->idx;
   int mgr_idx = mgr->idx;
   struct st20_rx_ops* ops = &s->ops;
@@ -1092,7 +1089,7 @@ static int rv_init_rtcp(struct mtl_main_impl* impl, struct st_rx_video_sessions_
     port = mt_port_logic2phy(s->port_maps, i);
     struct mt_udp_hdr uhdr;
     memset(&uhdr, 0x0, sizeof(uhdr));
-    int ret = rv_init_rtcp_uhdr(impl, s, i, &uhdr);
+    int ret = rv_init_rtcp_uhdr(impl, s, i, rtcp_mac, &uhdr);
     if (ret < 0) return ret;
     char name[MT_RTCP_MAX_NAME_LEN];
     snprintf(name, sizeof(name), ST_RX_VIDEO_PREFIX "M%dS%dP%d", mgr_idx, idx, i);
@@ -1339,7 +1336,7 @@ static void rv_init_options(struct st_rx_video_sessions_mgr* mgr,
 
 int rv_attach(struct mtl_main_impl* impl, struct st_rx_video_sessions_mgr* mgr,
               struct st_rx_video_session_impl* s, struct st20_rx_ops* ops,
-              struct st22_rx_ops* st22_ops) {
+              struct st22_rx_ops* st22_ops, const struct rte_ether_addr* rtcp_mac) {
   int ret;
   int idx = s->idx;
 
@@ -1381,7 +1378,7 @@ int rv_attach(struct mtl_main_impl* impl, struct st_rx_video_sessions_mgr* mgr,
   }
 
   if (ops->flags & ST20_RX_FLAG_ENABLE_RTCP) {
-    ret = rv_init_rtcp(impl, mgr, s);
+    ret = rv_init_rtcp(impl, mgr, s, rtcp_mac);
     if (ret < 0) {
       err("%s(%d), rv_init_rtcp fail %d\n", __func__, idx, ret);
       goto fail;
@@ -1517,7 +1514,8 @@ __rte_noinline int rv_detect_frame(struct st_rx_video_session_impl* s,
 }
 
 int rv_update_src(struct st_rx_video_sessions_mgr* mgr,
-                  struct st_rx_video_session_impl* s, struct st_rx_source_info* src) {
+                  struct st_rx_video_session_impl* s, struct st_rx_source_info* src,
+                  const struct rte_ether_addr* rtcp_mac) {
   int ret = -EIO;
   int idx = s->idx, num_port = s->ops.num_port;
   struct st20_rx_ops* ops = &s->ops;
@@ -1551,7 +1549,7 @@ int rv_update_src(struct st_rx_video_sessions_mgr* mgr,
   }
 
   if (ops->flags & ST20_RX_FLAG_ENABLE_RTCP) {
-    ret = rv_init_rtcp(impl, mgr, s);
+    ret = rv_init_rtcp(impl, mgr, s, rtcp_mac);
     if (ret < 0) {
       rv_uinit_mcast(impl, s);
       rv_uinit_hw(s);

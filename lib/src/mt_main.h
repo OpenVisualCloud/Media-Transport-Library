@@ -52,7 +52,7 @@
 /* max RL items */
 #define MT_MAX_RL_ITEMS (128)
 
-#define MT_ARP_ENTRY_MAX (60)
+#define MT_ARP_ENTRY_MAX (256)
 
 #define MT_MCAST_GROUP_MAX (60)
 
@@ -411,6 +411,7 @@ struct mt_arp_entry {
   uint32_t ip;
   struct rte_ether_addr ea;
   rte_atomic32_t mac_ready;
+  int waiters; /* threads that wait for the mac: the entry stays theirs */
 };
 
 struct mt_arp_impl {
@@ -1025,7 +1026,7 @@ struct mt_tsq_queue {
   /* List of rsq entry */
   struct mt_tsq_entrys_list head;
   pthread_mutex_t mutex;
-  rte_spinlock_t tx_mutex;
+  rte_spinlock_t tx_mutex; /* the TX ring: all that sends or frees its mbufs */
   rte_atomic32_t entry_cnt;
   bool fatal_error;
   /* stat */
@@ -1286,6 +1287,8 @@ struct mtl_main_impl {
 
   /* connect to mtl manager */
   int instance_fd;
+  pthread_mutex_t instance_mutex; /* one request and its answer at a time */
+  size_t instance_late_bytes;     /* of an answer that did not come in time */
 };
 
 static inline struct mtl_init_params* mt_get_user_params(struct mtl_main_impl* impl) {
@@ -1322,8 +1325,13 @@ enum mtl_port mt_port_by_id(struct mtl_main_impl* impl, uint16_t port_id);
 uint8_t* mt_sip_addr(struct mtl_main_impl* impl, enum mtl_port port);
 uint8_t* mt_sip_netmask(struct mtl_main_impl* impl, enum mtl_port port);
 uint8_t* mt_sip_gateway(struct mtl_main_impl* impl, enum mtl_port port);
-int mt_dst_ip_mac(struct mtl_main_impl* impl, uint8_t dip[MTL_IP_ADDR_LEN],
-                  struct rte_ether_addr* ea, enum mtl_port port, int timeout_ms);
+/* The mac of each destination dip of a session: that of the user for a port in
+ * user_mac_mask, else from ARP for a unicast address. ARP may take timeout_ms for each
+ * port, so hold no lock that another session or a tasklet needs. -ETIMEDOUT: no answer.
+ */
+int mt_dst_macs(struct mtl_main_impl* impl, int num_port, char port[][MTL_PORT_MAX_LEN],
+                uint8_t dip[][MTL_IP_ADDR_LEN], uint8_t user_mac[][MTL_MAC_ADDR_LEN],
+                uint32_t user_mac_mask, int timeout_ms, struct rte_ether_addr* mac);
 
 static inline enum mtl_pmd_type mt_pmd_type(struct mtl_main_impl* impl,
                                             enum mtl_port port) {

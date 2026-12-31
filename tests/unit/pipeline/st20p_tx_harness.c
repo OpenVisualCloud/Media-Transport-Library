@@ -508,6 +508,7 @@ int ut20p_tx_free_with_plugin(int frame_cnt) {
   static struct mtl_main_impl impl;
   static struct st20_convert_dev_impl dev;
   static struct st_tx_video_session_handle_impl transport;
+  static struct st_tx_video_session_impl session;
   struct st20p_tx_ctx* p = mt_rte_zmalloc_socket(sizeof(*p), SOCKET_ID_ANY);
   struct st20p_tx_frame* frames =
       mt_rte_zmalloc_socket(sizeof(*frames) * frame_cnt, SOCKET_ID_ANY);
@@ -531,6 +532,8 @@ int ut20p_tx_free_with_plugin(int frame_cnt) {
     frames[i].convert_frame.priv = &frames[i];
   }
   transport.sch = mt_sch_instance(&impl, 0);
+  transport.impl = &session;
+  session.free_deadline_ns = 0;
   p->impl = &impl;
   p->type = MT_ST20_HANDLE_PIPELINE_TX;
   p->framebuffs = frames;
