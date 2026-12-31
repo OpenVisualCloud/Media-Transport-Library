@@ -2160,8 +2160,9 @@ int tv_queue_fatal_error(struct mtl_main_impl* impl, struct st_tx_video_session_
 
   if (!mt_pmd_is_dpdk_user(impl, port)) {
     /* no other queue to take: drop what this one refuses until it takes pkts again */
-    err("%s(%d,%d), the kernel port takes no pkts\n", __func__, s_port, idx);
-    s->tx_link[s_port].hung = true;
+    if (!st_tx_link_hung(&s->tx_link[s_port], mt_get_tsc(impl))) return 0;
+    err("%s(%d,%d), the kernel port takes no pkts, error %d\n", __func__, s_port, idx,
+        s->queue[s_port] ? s->queue[s_port]->refused : 0);
     tv_recovery_end(s);
     return 0;
   }

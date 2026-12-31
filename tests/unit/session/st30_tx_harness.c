@@ -32,6 +32,8 @@
 
 /* ── opaque context ───────────────────────────────────────────────────── */
 
+#define UT_PIPE_FRAMES_MAX 4096
+
 struct ut_txa30_ctx {
   struct mtl_main_impl impl;
   struct st_tx_audio_sessions_mgr mgr;
@@ -89,6 +91,12 @@ struct ut_txa30_ctx {
   int pipe_got;
   int pipe_gen[MTL_SESSION_PORT_MAX * ST30_TX_RL_QUEUES_USED]; /* the entry in use */
   struct ut_txr* pipe_fresh[MTL_SESSION_PORT_MAX * ST30_TX_RL_QUEUES_USED];
+  int pipe_refuse_err[MTL_SESSION_PORT_MAX];
+  int pipe_refuse_every; /* ut_txa30_pipe_refuse_every() */
+  int pipe_tries;
+  int pipe_dones;
+  bool pipe_lost[UT_PIPE_FRAMES_MAX];
+  enum st_frame_status pipe_told[UT_PIPE_FRAMES_MAX];
   int pipe_refuse; /* bursts to refuse yet */
   bool pipe_no_frames;
   int rtp_done;
@@ -139,6 +147,8 @@ static int ut_txa30_notify_frame_done(void* priv, uint16_t frame_idx,
   ctx->notify_frame_done_calls++;
   ctx->notify_frame_done_meta = *meta;
   if (meta->status < ST_FRAME_STATUS_MAX) ctx->told[meta->status]++;
+  if (ctx->pipe_dones < UT_PIPE_FRAMES_MAX)
+    ctx->pipe_told[ctx->pipe_dones++] = meta->status;
   return 0;
 }
 
@@ -350,9 +360,17 @@ static uint16_t ut_txa30_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf**
   if (!ctx || !ctx->pipe_on) return mt_txq_burst(entry, tx_pkts, nb_pkts);
   if (ctx->pipe_refuse) {
     ctx->pipe_refuse--;
+    entry->refused = 0;
     return 0;
   }
   size_t q = ut_txa30_pipe_q(ctx, entry);
+  entry->refused = ctx->pipe_refuse_err[q / ST30_TX_RL_QUEUES_USED];
+  int frame = ctx->pipe_tries++ / ctx->session.st30_total_pkts;
+  if (ctx->pipe_refuse_every && ctx->pipe_tries % ctx->pipe_refuse_every == 0) {
+    if (frame < UT_PIPE_FRAMES_MAX) ctx->pipe_lost[frame] = true;
+    entry->refused = EPERM;
+  }
+  if (entry->refused) return 0;
   struct ut_txr* r = *ut_txa30_pipe_q_ring(ctx, q);
   uint16_t tx = ut_txr_xmit(r, tx_pkts, nb_pkts, ctx->mock_tsc_ns);
   if (tx < nb_pkts && !ctx->pipe_first_burst_fail)
@@ -908,7 +926,7 @@ int ut_txa30_pipe_setup(ut_txa30_ctx* ctx, const struct ut_txa30_pipe_case* c) {
   s->sample_num = st30_get_sample_num(ops->ptime, ops->sampling);
   s->pkt_len = st30_get_packet_size(ops->fmt, ops->ptime, ops->sampling, ops->channel);
   s->st30_pkt_size = s->pkt_len + sizeof(struct st_rfc3550_audio_hdr);
-  s->st30_total_pkts = 10;
+  s->st30_total_pkts = c->frame_pkts ? c->frame_pkts : 10;
   ops->framebuff_size = s->pkt_len * s->st30_total_pkts;
   s->st30_frame_size = ops->framebuff_size;
   s->st30_frames_cnt = ops->framebuff_cnt;
@@ -1112,6 +1130,30 @@ void ut_txa30_pipe_end_stall(ut_txa30_ctx* ctx, int leg) {
 void ut_txa30_pipe_set_kernel(ut_txa30_ctx* ctx) {
   for (int i = 0; i < MTL_PORT_MAX; i++)
     ctx->impl.user_para.pmd[i] = MTL_PMD_KERNEL_SOCKET;
+}
+
+void ut_txa30_pipe_refuse_leg(ut_txa30_ctx* ctx, int leg, int err) {
+  ctx->pipe_link_mode = true;
+  ctx->pipe_refuse_err[leg] = err;
+}
+
+void ut_txa30_pipe_refuse_every(ut_txa30_ctx* ctx, int every) {
+  ctx->pipe_link_mode = true;
+  ctx->pipe_refuse_every = every;
+}
+
+int ut_txa30_pipe_wrong_drops(const ut_txa30_ctx* ctx, int* lost) {
+  int frames = RTE_MIN(ctx->pipe_dones, ctx->pipe_tries / ctx->session.st30_total_pkts);
+  int wrong = 0;
+
+  *lost = 0;
+  for (int i = 0; i < frames; i++) {
+    if (ctx->pipe_lost[i])
+      (*lost)++;
+    else if (ctx->pipe_told[i] == ST_FRAME_STATUS_DROPPED)
+      wrong++;
+  }
+  return wrong;
 }
 
 void ut_txa30_pipe_refuse(ut_txa30_ctx* ctx, int bursts) {

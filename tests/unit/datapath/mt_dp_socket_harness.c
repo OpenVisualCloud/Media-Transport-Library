@@ -19,7 +19,38 @@
 
 #undef MTL_HAS_USDT
 #include "common/ut_common.h"
+
+static rte_atomic32_t ut_dps_send_err; /* each send fails with it, 0: none does */
+/* the next send fails with it once the above is 0, and the one after it with EAGAIN */
+static rte_atomic32_t ut_dps_refuse_one;
+static rte_atomic32_t ut_dps_sends; /* those that did not fail */
+
+static int ut_dps_err(void) {
+  int err = rte_atomic32_read(&ut_dps_send_err);
+
+  if (err) return err;
+  err = (int)rte_atomic32_exchange((volatile uint32_t*)&ut_dps_refuse_one.cnt, 0);
+  if (err && err != EAGAIN) rte_atomic32_set(&ut_dps_refuse_one, EAGAIN);
+  if (!err) rte_atomic32_inc(&ut_dps_sends);
+  return err;
+}
+
+static ssize_t ut_dps_sendto(int fd, const void* buf, size_t len, int flags,
+                             const void* addr, socklen_t addr_len) {
+  errno = ut_dps_err();
+  return errno ? -1 : sendto(fd, buf, len, flags, (const struct sockaddr*)addr, addr_len);
+}
+
+static ssize_t ut_dps_sendmsg(int fd, const struct msghdr* msg, int flags) {
+  errno = ut_dps_err();
+  return errno ? -1 : sendmsg(fd, msg, flags);
+}
+
+#define sendto ut_dps_sendto
+#define sendmsg ut_dps_sendmsg
 #include "datapath/mt_dp_socket.c"
+#undef sendmsg
+#undef sendto
 
 #define UT_DPS_PAYLOAD_LEN 64
 #define UT_DPS_MAX_PKTS 8
@@ -115,6 +146,155 @@ out:
   free(entry);
   free(impl);
   return sent;
+}
+
+static struct rte_mbuf* ut_dps_pkt(struct rte_mempool* pool, uint16_t port) {
+  uint16_t len = sizeof(struct mt_udp_hdr) + UT_DPS_PAYLOAD_LEN;
+  struct rte_mbuf* pkt = rte_pktmbuf_alloc(pool);
+
+  if (!pkt) return NULL;
+  struct mt_udp_hdr* hdr = (struct mt_udp_hdr*)rte_pktmbuf_append(pkt, len);
+  memset(hdr, 0, len);
+  hdr->eth.ether_type = htons(RTE_ETHER_TYPE_IPV4);
+  hdr->ipv4.dst_addr = htonl(INADDR_LOOPBACK);
+  hdr->udp.dst_port = htons(port);
+  return pkt;
+}
+
+static bool ut_dps_wait_sends(int sends) {
+  for (int i = 0; i < 2000; i++) {
+    if (rte_atomic32_read(&ut_dps_sends) >= sends) return true;
+    usleep(1000);
+  }
+  return false;
+}
+
+/* one refused pkt and one good one behind it, then a burst, all through one thread */
+static int ut_dps_one_refused(struct mt_tx_socket_entry* entry, struct rte_mempool* pool,
+                              uint16_t port, struct ut_dps_refused* out) {
+  struct rte_mbuf* pkts[3];
+
+  for (int i = 0; i < 3; i++)
+    if (!(pkts[i] = ut_dps_pkt(pool, port))) return -ENOMEM; /* freed with the pool */
+  rte_atomic32_set(&ut_dps_sends, 0);
+  rte_atomic32_set(&ut_dps_refuse_one, EPERM);
+  rte_atomic32_set(&ut_dps_send_err, EAGAIN); /* holds the thread */
+  if (mt_tx_socket_burst(entry, pkts, 2) != 2) return -EIO;
+  rte_atomic32_set(&ut_dps_send_err, 0);
+  if (!ut_dps_wait_sends(1)) return -EIO;
+  usleep(20 * 1000); /* the thread takes note of the good one */
+
+  out->taken = mt_tx_socket_burst(entry, &pkts[2], 1);
+  if (!ut_dps_wait_sends(2)) return -EIO;
+  usleep(20 * 1000);
+  out->refused = entry->burst_refused; /* the thread sent the pkt meanwhile */
+  if (!out->taken) rte_pktmbuf_free(pkts[2]);
+  pkts[2] = ut_dps_pkt(pool, port);
+  if (!pkts[2]) return -ENOMEM;
+  out->again = mt_tx_socket_burst(entry, &pkts[2], 1);
+  if (!out->again) rte_pktmbuf_free(pkts[2]);
+
+  rte_atomic32_set(&ut_dps_send_err, EAGAIN);
+  for (int i = 0; i < 32 && !out->full; i++) { /* more than the ring takes */
+    struct rte_mbuf* pkt = ut_dps_pkt(pool, port);
+    if (!pkt) return -ENOMEM;
+    out->full = !mt_tx_socket_burst(entry, &pkt, 1);
+    if (out->full) rte_pktmbuf_free(pkt);
+  }
+  out->full_refused = entry->burst_refused;
+  rte_atomic32_set(&ut_dps_send_err, 0);
+  usleep(20 * 1000);
+  out->held = (int)rte_mempool_in_use_count(pool);
+  return 0;
+}
+
+int ut_dps_refuse(int err, bool gso, int threads, struct ut_dps_refused* out) {
+  static unsigned int pool_idx;
+  struct mtl_main_impl* impl = calloc(1, sizeof(*impl));
+  struct mt_tx_socket_entry* entry = calloc(1, sizeof(*entry));
+  struct rte_mempool* pool = NULL;
+  char pool_name[RTE_MEMPOOL_NAMESIZE];
+  uint16_t port = 0;
+  int rx_fd = -1, ret = -ENOMEM;
+
+  memset(out, 0, sizeof(*out));
+  if (!impl || !entry || ut_eal_init() < 0) goto out;
+  snprintf(impl->kport_info.kernel_if[MTL_PORT_P], MTL_PORT_MAX_LEN, "lo");
+  entry->parent = impl;
+  entry->port = MTL_PORT_P;
+  impl->inf[MTL_PORT_P].nb_rx_desc = 16; /* the size of the thread ring */
+  impl->inf[MTL_PORT_P].socket_id = (int)rte_socket_id();
+  for (int i = 0; i < MT_DP_SOCKET_THREADS_MAX; i++) {
+    entry->threads_data[i].parent = entry;
+    entry->threads_data[i].idx = i;
+    entry->threads_data[i].fd = -1;
+  }
+  entry->threads = RTE_MAX(threads, 1);
+  if (gso) entry->gso_sz = UT_DPS_PAYLOAD_LEN;
+  rx_fd = ut_dps_rx_socket(&port);
+  if (rx_fd < 0 || tx_socket_init_thread_data(&entry->threads_data[0]) < 0) {
+    ret = -ENODEV;
+    goto out;
+  }
+  if (threads && tx_socket_init_threads(entry) < 0) goto out;
+  snprintf(pool_name, sizeof(pool_name), "ut_dps_refuse_%u", pool_idx++);
+  pool = rte_pktmbuf_pool_create(pool_name, 63, 0, 0, RTE_MBUF_DEFAULT_BUF_SIZE,
+                                 (int)rte_socket_id());
+  if (!pool) goto out;
+
+  if (threads == 1) {
+    ret = ut_dps_one_refused(entry, pool, port, out);
+    goto out;
+  }
+
+  rte_atomic32_set(&ut_dps_send_err, err);
+  /* with threads the first bursts only fill their ring */
+  for (int i = 0; i < 100 && !(out->refused && !out->taken); i++) {
+    struct rte_mbuf* pkt = ut_dps_pkt(pool, port);
+    if (!pkt) break; /* all of them in the ring */
+    out->taken = mt_tx_socket_burst(entry, &pkt, 1);
+    if (!out->taken) rte_pktmbuf_free(pkt);
+    out->refused = entry->burst_refused;
+    if (!threads) break;
+    usleep(1000);
+  }
+  for (int i = 0; threads && i < 50; i++) { /* faster than the threads try one */
+    struct rte_mbuf* pkt = ut_dps_pkt(pool, port);
+    if (!pkt) break;
+    if (!mt_tx_socket_burst(entry, &pkt, 1)) rte_pktmbuf_free(pkt);
+  }
+  if (threads) usleep(20 * 1000);
+  out->kept = (int)rte_mempool_in_use_count(pool);
+  rte_atomic32_set(&ut_dps_send_err, 0);
+  for (int i = 0; i < 100 && !out->again; i++) {
+    struct rte_mbuf* pkt = ut_dps_pkt(pool, port);
+    if (!pkt) break;
+    out->again = mt_tx_socket_burst(entry, &pkt, 1);
+    if (!out->again) rte_pktmbuf_free(pkt);
+    if (!threads) break;
+    usleep(1000);
+  }
+  usleep(20 * 1000); /* the threads empty their ring */
+  out->arrived = ut_dps_count_datagrams(rx_fd, 1);
+  out->held = (int)rte_mempool_in_use_count(pool);
+  ret = 0;
+
+out:
+  for (int i = 0; entry && i < MT_DP_SOCKET_THREADS_MAX; i++) {
+    struct mt_tx_socket_thread* t = &entry->threads_data[i];
+    rte_atomic32_set(&t->stop_thread, 1);
+    if (t->tid) pthread_join(t->tid, NULL);
+    if (t->parent && t->fd >= 0) close(t->fd);
+  }
+  if (entry && entry->ring) {
+    mt_ring_dequeue_clean(entry->ring);
+    rte_ring_free(entry->ring);
+  }
+  rte_mempool_free(pool);
+  if (rx_fd >= 0) close(rx_fd);
+  free(entry);
+  free(impl);
+  return ret;
 }
 
 int ut_dps_rx_source(uint16_t* sender_port, uint16_t* src_port, uint32_t* src_addr) {

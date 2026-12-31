@@ -47,6 +47,17 @@ enum st_tx_link_burst_ret {
   ST_TX_LINK_HANG,     /* dropped, and the caller renews the queue */
 };
 
+/* The queue of the leg takes no pkts. True to tell of it: once until it takes some, and
+ * once a second when it refuses pkts now and then. */
+static inline bool st_tx_link_hung(struct st_tx_link* link, uint64_t now) {
+  link->hung = true;
+  if (link->told || (link->hang_id && now - link->told_tsc < NS_PER_S)) return false;
+  link->told = true;
+  link->told_tsc = now;
+  link->hang_id++;
+  return true;
+}
+
 static inline void st_tx_link_taken(struct st_tx_link* link) {
   link->refused_tsc = 0;
   link->renew = false;
@@ -82,11 +93,15 @@ static inline enum st_tx_link_burst_ret st_tx_link_burst(
     st_tx_link_taken(link);
     if (likely(!link->hung)) return ST_TX_LINK_DONE;
     link->hung = false;
-    notice("%s(%d,%d), the TX queue takes pkts again\n", tag, idx, s_port);
+    if (link->told)
+      notice("%s(%d,%d), the TX queue takes pkts again\n", tag, idx, s_port);
+    link->told = false;
     return ST_TX_LINK_BACK;
   }
   bool due = st_tx_link_hang_due(impl, link, thresh);
+  if (queue->refused && !link->told) due = true; /* no full queue: no use to wait */
   if (!due && !link->hung) return ST_TX_LINK_KEEP;
+  link->lasts = link->hung;
   st_tx_link_drop(link, pkt);
   return due ? ST_TX_LINK_HANG : ST_TX_LINK_DONE;
 }
@@ -124,12 +139,10 @@ static inline bool st_tx_link_renew_queue(struct mtl_main_impl* impl, enum mtl_p
                  (!link->hung && !link->unproven && !mt_pmd_is_kernel_based(impl, port));
   uint64_t now = mt_get_tsc(impl);
 
-  if (!link->hung) {
-    err("%s(%d,%d), TX queue %u hung, no pkt taken for %" PRIu64 " ms\n", tag, idx,
-        s_port, mt_txq_queue_id(queue[0]), (now - link->refused_tsc) / NS_PER_MS);
-    link->hung = true;
-    link->hang_id++;
-  }
+  if (st_tx_link_hung(link, now))
+    err("%s(%d,%d), TX queue %u hung, no pkt taken for %" PRIu64 " ms, error %d\n", tag,
+        idx, s_port, mt_txq_queue_id(queue[0]), (now - link->refused_tsc) / NS_PER_MS,
+        queue[0]->refused);
   link->renew = false;
   link->refused_tsc = now;
   if (!try_new) return false;
@@ -146,6 +159,7 @@ static inline bool st_tx_link_renew_queue(struct mtl_main_impl* impl, enum mtl_p
     info("%s(%d,%d), new queue_id %u\n", tag, idx, s_port, mt_txq_queue_id(queue[j]));
   }
   link->hung = false;
+  link->told = false;
   link->refused_tsc = 0;
   link->unproven = mt_if_nb_tx_desc(impl, port) + 1;
   return true;

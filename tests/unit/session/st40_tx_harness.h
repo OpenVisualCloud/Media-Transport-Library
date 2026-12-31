@@ -195,6 +195,12 @@ void ut_txa_pipe_end_stall(ut_txa_ctx* ctx, int leg);
 void ut_txa_pipe_refuse(ut_txa_ctx* ctx, int bursts);
 /* the ports are kernel sockets */
 void ut_txa_pipe_set_kernel(ut_txa_ctx* ctx);
+/* the kernel sends no pkt of leg from now on and tells err, 0: it sends again */
+void ut_txa_pipe_refuse_leg(ut_txa_ctx* ctx, int leg, int err);
+/* one port with its own queue: the kernel refuses each every-th pkt */
+void ut_txa_pipe_refuse_every(ut_txa_ctx* ctx, int every);
+/* the frames told as dropped of which each pkt was sent; lost: those that miss one */
+int ut_txa_pipe_wrong_drops(const ut_txa_ctx* ctx, int* lost);
 /* the app has no frame */
 void ut_txa_pipe_stop_frames(ut_txa_ctx* ctx, bool stop);
 /* as an app built before notify_event: what is found there is no callback */

@@ -928,10 +928,22 @@ static struct st_tx_link* tx_ancillary_session_link(
   return &s->mgr->tx_link[mt_port_logic2phy(s->port_maps, s_port)];
 }
 
+/* the leg has a kernel socket of its own, with the link up */
+static bool tx_ancillary_session_own_socket(struct mtl_main_impl* impl,
+                                            struct st_tx_ancillary_session_impl* s,
+                                            int s_port) {
+  enum mtl_port port = mt_port_logic2phy(s->port_maps, s_port);
+
+  return !s->shared_queue[s_port] && mt_pmd_is_kernel_based(impl, port) &&
+         !mt_dev_link_down(impl, port);
+}
+
 static void tx_ancillary_session_count_pkt(struct mtl_main_impl* impl,
                                            struct st_tx_ancillary_session_impl* s,
                                            int s_port, struct st_frame_trans* frame,
                                            const struct rte_mbuf* pkt) {
+  /* a kernel socket may take the pkt after a refused one: its burst tells */
+  if (tx_ancillary_session_own_socket(impl, s, s_port)) frame = NULL;
   st_tx_link_count_pkt(impl, mt_port_logic2phy(s->port_maps, s_port),
                        tx_ancillary_session_link(s, s_port),
                        &s->port_user_stats.common.port[s_port], frame, s_port, pkt);
@@ -1000,9 +1012,9 @@ static void tx_ancillary_session_queue_hung(struct mtl_main_impl* impl,
     if (!later || told) tx_ancillary_session_recover(impl, mgr, s);
     return;
   }
+  if (s->st40_frames) s->st40_frames[s->st40_frame_idx].tx_unsent |= 1 << s_port;
   if (told) return;
   s->tx_hang_told[s_port] = hang_id;
-  if (s->st40_frames) s->st40_frames[s->st40_frame_idx].tx_unsent |= 1 << s_port;
   s->tx_fatal = true;
   for (int i = 0; i < s->ops.num_port; i++)
     if (!tx_ancillary_session_link(s, i)->hung ||
@@ -1054,6 +1066,8 @@ static inline int tx_ancillary_session_send_pkt(struct st_tx_ancillary_sessions_
   enum st_tx_link_burst_ret ret =
       st_tx_link_burst(mgr->parent, port, s->queue[s_port], &s->tx_link[s_port], pkt,
                        mgr->tx_hang_detect_time_thresh, "TX_ANC_SESSION", s->idx, s_port);
+  if (unlikely(s->tx_link[s_port].hung) && s->st40_frames)
+    s->st40_frames[s->st40_frame_idx].tx_unsent |= 1 << s_port;
   if (likely(ret == ST_TX_LINK_DONE)) return 0;
   if (ret == ST_TX_LINK_KEEP) return -EIO;
   s->inflight[s_port] = NULL; /* the pkt is gone */
@@ -1914,7 +1928,7 @@ static int tx_ancillary_session_attach(struct mtl_main_impl* impl,
     s->eth_ipv4_cksum_offload[i] = mt_if_has_offload_ipv4_cksum(impl, port);
     s->eth_has_chain[i] = mt_if_has_multi_seg(impl, port);
 
-    /* on one socket a refused destination, as with a firewall rule, stops them all */
+    /* on one socket nobody knows whose pkt the kernel refused */
     s->shared_queue[i] = shared_queue && !mt_pmd_is_kernel_socket(impl, port);
     if (s->shared_queue[i]) {
       ret = tx_ancillary_sessions_mgr_init_hw(impl, mgr, port);

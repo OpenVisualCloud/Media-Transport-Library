@@ -40,6 +40,9 @@ struct mt_txq_entry {
   struct mt_tsq_entry* tsq;
   struct mt_tx_socket_entry* tx_socket_q;
   struct mt_tx_xdp_entry* tx_xdp_q;
+  /* after a burst that took none: the errno of a kernel that will not send these pkts;
+   * 0: the queue is full, try them again */
+  int refused;
 
   uint16_t (*burst)(struct mt_txq_entry* entry, struct rte_mbuf** tx_pkts,
                     uint16_t nb_pkts);

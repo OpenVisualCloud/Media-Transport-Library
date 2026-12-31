@@ -383,9 +383,12 @@ struct st_tx_link {
   uint64_t tsc;
   /* audio and ancillary, see st_tx_link_burst(); video: hung, on a kernel port */
   uint64_t refused_tsc; /* the first refused burst since the queue took a pkt, 0: none */
-  bool hung;            /* refused for the hang time, and no new queue came */
+  bool hung;            /* refused for the hang time or for good, and no new queue came */
   bool renew;           /* an attach asks for one more try to get a new queue */
-  uint32_t hang_id;     /* counts the hangs: each session is told once of each */
+  bool lasts;           /* hung for more than one pkt */
+  bool told;            /* of this hang, at told_tsc */
+  uint64_t told_tsc;
+  uint32_t hang_id;  /* counts the hangs: each session is told once of each */
   uint32_t unproven; /* pkts a new queue must take yet to show that it completes some */
   int stat_drop;     /* the pkts dropped with no link or queue */
 };

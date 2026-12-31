@@ -952,6 +952,8 @@ int ut_txv_pipe_fatal_events(const ut_txv_ctx* ctx);
 int ut_txv_pipe_recovery_events(const ut_txv_ctx* ctx);
 /* the leg is a kernel socket, whose send fails from now on or not; the link stays up */
 void ut_txv_pipe_set_socket(ut_txv_ctx* ctx, int leg, bool refuse);
+/* the same, and the kernel tells err, 0: it sends again */
+void ut_txv_pipe_refuse(ut_txv_ctx* ctx, int leg, int err);
 /* mt_txq_done_cleanup() calls on leg during the pipe run */
 int ut_txv_pipe_done_cleanups(const ut_txv_ctx* ctx, int leg);
 /* tx_link_release_tsc and mock time of the pipe session */

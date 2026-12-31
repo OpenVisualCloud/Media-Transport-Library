@@ -149,7 +149,8 @@ struct ut_txa30_pipe_case {
   bool copy;
   bool own_queue[2]; /* not the manager's, as a kernel socket port beside a NIC's */
   uint16_t nb_tx_desc[2];
-  int ring_mode; /* enum ut_txr_mode */
+  int ring_mode;  /* enum ut_txr_mode */
+  int frame_pkts; /* 10 when 0 */
   uint16_t free_thresh;
   bool hung[2];
   /* exact header pool of each leg and chain pool; tx_audio_session_mempool_init()'s
@@ -206,6 +207,12 @@ void ut_txa30_pipe_end_stall(ut_txa30_ctx* ctx, int leg);
 void ut_txa30_pipe_refuse(ut_txa30_ctx* ctx, int bursts);
 /* the ports are kernel sockets */
 void ut_txa30_pipe_set_kernel(ut_txa30_ctx* ctx);
+/* the kernel sends no pkt of leg from now on and tells err, 0: it sends again */
+void ut_txa30_pipe_refuse_leg(ut_txa30_ctx* ctx, int leg, int err);
+/* one port with its own queue: the kernel refuses each every-th pkt */
+void ut_txa30_pipe_refuse_every(ut_txa30_ctx* ctx, int every);
+/* the frames told as dropped of which each pkt was sent; lost: those that miss one */
+int ut_txa30_pipe_wrong_drops(const ut_txa30_ctx* ctx, int* lost);
 /* the app has no frame */
 void ut_txa30_pipe_stop_frames(ut_txa30_ctx* ctx, bool stop);
 /* as an app built before notify_event: what is found there is no callback */

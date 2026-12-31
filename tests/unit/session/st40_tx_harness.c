@@ -14,6 +14,8 @@
 #include "session/st40_tx_harness.h"
 #include "st2110/st_tx_ancillary_session.h"
 
+#define UT_PIPE_FRAMES_MAX 4096
+
 struct ut_txa_ctx {
   struct mtl_main_impl impl;
   struct st_tx_ancillary_sessions_mgr mgr;
@@ -58,6 +60,12 @@ struct ut_txa_ctx {
   int pipe_marked_leg;
   int pipe_gen[MTL_SESSION_PORT_MAX]; /* the entry in use */
   struct ut_txr* pipe_fresh;
+  int pipe_refuse_err[MTL_SESSION_PORT_MAX];
+  int pipe_refuse_every; /* ut_txa_pipe_refuse_every() */
+  int pipe_tries;
+  int pipe_dones;
+  bool pipe_lost[UT_PIPE_FRAMES_MAX];
+  enum st_frame_status pipe_told[UT_PIPE_FRAMES_MAX];
   int pipe_refuse; /* bursts to refuse yet */
   int pipe_old_pool_pkts;
   bool pipe_no_frames;
@@ -106,6 +114,8 @@ static int ut_txa_notify_frame_done(void* priv, uint16_t frame_idx,
   ctx->notify_frame_done_idx = frame_idx;
   ctx->notify_frame_done_meta = *meta;
   if (meta->status < ST_FRAME_STATUS_MAX) ctx->told[meta->status]++;
+  if (ctx->pipe_dones < UT_PIPE_FRAMES_MAX)
+    ctx->pipe_told[ctx->pipe_dones++] = meta->status;
   return 0;
 }
 
@@ -214,10 +224,18 @@ static uint16_t ut_txa_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf** t
   if (!ctx || !ctx->pipe_on) return mt_txq_burst(entry, tx_pkts, nb_pkts);
   if (ctx->pipe_refuse) {
     ctx->pipe_refuse--;
+    entry->refused = 0;
     return 0;
   }
   int leg = (int)(entry - &ctx->pipe_queue[0][0]) % MTL_SESSION_PORT_MAX;
   if (tx_pkts[0]->pool != ctx->session.mbuf_mempool_hdr[leg]) ctx->pipe_old_pool_pkts++;
+  entry->refused = ctx->pipe_refuse_err[leg];
+  int frame = ctx->pipe_tries++;
+  if (ctx->pipe_refuse_every && ctx->pipe_tries % ctx->pipe_refuse_every == 0) {
+    if (frame < UT_PIPE_FRAMES_MAX) ctx->pipe_lost[frame] = true;
+    entry->refused = EPERM;
+  }
+  if (entry->refused) return 0;
   uint16_t tx = ut_txr_xmit(ctx->pipe_ring[leg], tx_pkts, nb_pkts, ctx->mock_tsc_ns);
   if (tx < nb_pkts && !ctx->pipe_first_burst_fail)
     ctx->pipe_first_burst_fail = ctx->pipe_step;
@@ -1006,6 +1024,30 @@ void ut_txa_pipe_end_stall(ut_txa_ctx* ctx, int leg) {
 void ut_txa_pipe_set_kernel(ut_txa_ctx* ctx) {
   for (int i = 0; i < MTL_PORT_MAX; i++)
     ctx->impl.user_para.pmd[i] = MTL_PMD_KERNEL_SOCKET;
+}
+
+void ut_txa_pipe_refuse_leg(ut_txa_ctx* ctx, int leg, int err) {
+  ctx->pipe_link_mode = true;
+  ctx->pipe_refuse_err[leg] = err;
+}
+
+void ut_txa_pipe_refuse_every(ut_txa_ctx* ctx, int every) {
+  ctx->pipe_link_mode = true;
+  ctx->pipe_refuse_every = every;
+}
+
+int ut_txa_pipe_wrong_drops(const ut_txa_ctx* ctx, int* lost) {
+  int frames = RTE_MIN(ctx->pipe_dones, ctx->pipe_tries);
+  int wrong = 0;
+
+  *lost = 0;
+  for (int i = 0; i < frames; i++) {
+    if (ctx->pipe_lost[i])
+      (*lost)++;
+    else if (ctx->pipe_told[i] == ST_FRAME_STATUS_DROPPED)
+      wrong++;
+  }
+  return wrong;
 }
 
 void ut_txa_pipe_refuse(ut_txa_ctx* ctx, int bursts) {

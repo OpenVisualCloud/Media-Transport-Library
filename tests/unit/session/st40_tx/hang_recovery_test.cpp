@@ -9,6 +9,8 @@
 
 #include <gtest/gtest.h>
 
+#include <cerrno>
+
 #include "common/ut_tx_ring.h"
 #include "session/st40_tx_harness.h"
 
@@ -226,6 +228,81 @@ TEST_P(St40TxQueueLostTest, EachPortOfTwoKindsHangsAndComesBackAlone) {
     Run(2 * kFrameNs);
     ExpectSending(leg);
   }
+}
+
+/* what the kernel refuses for good, as with a firewall rule, never holds up a leg */
+TEST_P(St40TxQueueLostTest, TheOtherLegDoesNotNoticeARefusedOne) {
+  Start(2);
+  ut_txa_pipe_set_kernel(ctx_);
+  ut_txa_pipe_refuse_leg(ctx_, kP, EPERM);
+  ExpectSending(kR);
+  EXPECT_EQ(recovery_, 1);
+  Run(2 * kHangNs);
+  EXPECT_EQ(fatal_ + recovery_, 0);
+
+  ut_txa_pipe_refuse_leg(ctx_, kP, 0);
+  Run(2 * kFrameNs);
+  ExpectSending(kP);
+  EXPECT_EQ(fatal_ + recovery_, 0);
+}
+
+TEST_P(St40TxQueueLostTest, ARefusedFrameIsToldAsDroppedFromTheStart) {
+  Start(1);
+  ut_txa_pipe_set_kernel(ctx_);
+  ut_txa_pipe_refuse_leg(ctx_, kP, EPERM);
+  Run(20 * kFrameNs);
+  EXPECT_LE(complete_, 2);
+  EXPECT_NEAR(dropped_, 20, 2);
+}
+
+/* the frame after a refused one was built while the leg is hung, but it leaves */
+TEST_P(St40TxQueueLostTest, OnlyTheRefusedFrameIsToldAsDropped) {
+  if (GetParam()) GTEST_SKIP() << "a socket is not shared";
+  Start(1);
+  ut_txa_pipe_set_kernel(ctx_);
+  ut_txa_pipe_refuse_every(ctx_, 5);
+  Run(100 * kFrameNs);
+  int lost = 0;
+  EXPECT_EQ(ut_txa_pipe_wrong_drops(ctx_, &lost), 0);
+  EXPECT_NEAR(lost, 20, 1);
+  EXPECT_EQ(dropped_, lost);
+}
+
+/* no pkt is tried then, so no burst tells of it */
+TEST_P(St40TxQueueLostTest, AKernelPortWithNoLinkDropsItsFrames) {
+  if (GetParam()) GTEST_SKIP() << "a socket is not shared";
+  Start(1);
+  ut_txa_pipe_set_kernel(ctx_);
+  ut_txa_pipe_set_flag(ctx_, kP, false);
+  Run(5 * kFrameNs);
+  Run(20 * kFrameNs);
+  EXPECT_EQ(complete_, 0);
+  EXPECT_NEAR(dropped_, 20, 1);
+  /* and one that refused before */
+  ut_txa_pipe_set_flag(ctx_, kP, true);
+  ut_txa_pipe_refuse_leg(ctx_, kP, EPERM);
+  Run(5 * kFrameNs);
+  ut_txa_pipe_set_flag(ctx_, kP, false);
+  Run(20 * kFrameNs);
+  EXPECT_EQ(complete_, 0);
+}
+
+/* a rule that refuses now and then is told once a second, and a lasting one after it too
+ */
+TEST_P(St40TxQueueLostTest, RefusalsNowAndThenAreToldOnceASecond) {
+  Start(1);
+  ut_txa_pipe_set_kernel(ctx_);
+  int told = 0;
+  for (int i = 0; i < 20; i++) {
+    ut_txa_pipe_refuse_leg(ctx_, kP, i % 2 ? 0 : EPERM);
+    Run(2 * kFrameNs);
+    told += recovery_;
+  }
+  EXPECT_EQ(told, 1);
+  ut_txa_pipe_refuse_leg(ctx_, kP, EPERM);
+  Run(2 * kHangNs);
+  EXPECT_EQ(recovery_, 1);
+  EXPECT_EQ(fatal_, 0);
 }
 
 /* an RTP level app that waits for notify_rtp_done must not wait for ever */

@@ -1672,10 +1672,13 @@ st30 and st40 do the same for the manager's queue (`st_audio_queue_fatal_error()
 - A new queue that hangs before it completed a pkt (`unproven`) is kept: the port stands, and swaps would use up its queues, as a fatal queue is never given again
 - An attach on a hung manager queue sets `renew`: the transmitter tries once more to get a queue
 
-A kernel port has no other queue that would help. `mt_dev_link_poll()` sets its `link_down` from the interface's `IFF_RUNNING`. One that refuses each burst with the link up, as with a firewall rule, is `tx_link[].hung` for video too: the leg drops what the socket refuses until it takes a pkt. That tells `ST_EVENT_RECOVERY_ERROR`, never `ST_EVENT_FATAL_ERROR`.
+A kernel port has no other queue that would help. `mt_dev_link_poll()` sets its `link_down` from the interface's `IFF_RUNNING`. One that takes nothing for 1 s with the link up is `tx_link[].hung` for video too: the leg drops what the socket refuses until it takes a pkt. That tells `ST_EVENT_RECOVERY_ERROR`, never `ST_EVENT_FATAL_ERROR`.
+A send that fails with another errno than "full for a moment" (`tx_socket_refused()`), as with a firewall rule, is final for its pkt: `mt_txq_entry.refused` has the errno after a burst of 0, and the leg is hung at once, so neither leg waits. A rule that refuses now and then is told once a second for each leg (`st_tx_link_hung()`).
+The send threads of a fast queue drop the pkt and set `mt_tx_socket_entry.refused`. A pkt that another thread sent clears it only after a burst told of it (then it is negative), else the frame passes for sent. `burst_refused` is what the burst went by: a second read may find 0, and the pkt leaves twice.
+On such a socket an ANC pkt marks its frame when its burst drops it, not at build. Audio is built up to 10 ms ahead: a drop marks the frame in build only if the pkt is of that frame, and the build marks frames from the second refused pkt in a row on (`tx_link[].lasts`).
 st30 and st40 keep the socket then, but for one new one after a link up (`renew`): an interface made again has a new index
 
-Each st30 or st40 session has its own socket on a kernel socket port: `shared_queue[]` is per session port and false there. On one socket a destination the kernel refuses, as with a firewall rule, blocks every session of the scheduler. A NIC or AF_XDP port of the same session stays on the manager's queue, as its queues are few
+Each st30 or st40 session has its own socket on a kernel socket port: `shared_queue[]` is per session port and false there. On one socket nobody knows whose pkt the kernel refused, and a full one blocks every session of the scheduler. A NIC or AF_XDP port of the same session stays on the manager's queue, as its queues are few
 
 ### RTCP Retransmission
 Custom format (RTCP type 204, name "IMTL"):

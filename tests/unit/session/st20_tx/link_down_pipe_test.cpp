@@ -28,6 +28,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cerrno>
 #include <string>
 #include <tuple>
 
@@ -1528,6 +1529,53 @@ TEST_F(St20TxSocketLegTest, AFullSocketIsNoDeadPort) {
   ut_txv_pipe_run(ctx_, 2 * kFrameNs, kStepNs);
   ExpectSending(kP);
   ExpectSending(kR);
+}
+
+/* what the kernel refuses for good, as with a firewall rule, never holds up a leg */
+TEST_F(St20TxSocketLegTest, TheOtherLegDoesNotNoticeARefusedOne) {
+  StartSockets(2);
+  ut_txv_pipe_told told;
+  ut_txv_pipe_get_told(ctx_, &told);
+  ut_txv_pipe_refuse(ctx_, kP, EPERM);
+  ExpectSending(kR);
+  ut_txv_pipe_get_told(ctx_, &told);
+  EXPECT_NEAR(told.complete, kAfterNs / kFrameNs, 1);
+  EXPECT_EQ(told.dropped, 0);
+  ut_txv_pipe_run(ctx_, 2 * kHangNs, kStepNs);
+  EXPECT_EQ(ut_txv_pipe_recovery_events(ctx_), 1);
+
+  ut_txv_pipe_refuse(ctx_, kP, 0);
+  ut_txv_pipe_run(ctx_, 2 * kFrameNs, kStepNs);
+  ExpectSending(kP);
+  EXPECT_EQ(ut_txv_pipe_recovery_events(ctx_) + ut_txv_pipe_fatal_events(ctx_), 1);
+}
+
+TEST_F(St20TxSocketLegTest, ARefusedFrameIsToldAsDroppedFromTheStart) {
+  StartSockets(1);
+  ut_txv_pipe_run(ctx_, 2 * kFrameNs, kStepNs);
+  ut_txv_pipe_told told;
+  ut_txv_pipe_get_told(ctx_, &told);
+  ut_txv_pipe_refuse(ctx_, kP, EPERM);
+  ut_txv_pipe_run(ctx_, kAfterNs, kStepNs);
+  ut_txv_pipe_get_told(ctx_, &told);
+  EXPECT_LE(told.complete, 1);
+  EXPECT_NEAR(told.dropped, kAfterNs / kFrameNs, 2);
+}
+
+/* a rule that refuses now and then is told once a second, and a lasting one after it too
+ */
+TEST_F(St20TxSocketLegTest, RefusalsNowAndThenAreToldOnceASecond) {
+  StartSockets(1);
+  for (int i = 0; i < 20; i++) {
+    ut_txv_pipe_refuse(ctx_, kP, EPERM);
+    ut_txv_pipe_run(ctx_, kFrameNs / 4, kStepNs);
+    ut_txv_pipe_refuse(ctx_, kP, 0);
+    ut_txv_pipe_run(ctx_, kFrameNs / 4, kStepNs);
+  }
+  EXPECT_EQ(ut_txv_pipe_recovery_events(ctx_), 1);
+  ut_txv_pipe_refuse(ctx_, kP, EPERM);
+  ut_txv_pipe_run(ctx_, 2 * kHangNs, kStepNs);
+  EXPECT_EQ(ut_txv_pipe_recovery_events(ctx_), 2);
 }
 
 }  // namespace

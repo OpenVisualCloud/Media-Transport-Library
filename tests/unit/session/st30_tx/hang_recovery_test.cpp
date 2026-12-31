@@ -11,6 +11,8 @@
 #include <gtest/gtest.h>
 #include <rte_mempool.h>
 
+#include <cerrno>
+
 #include "common/ut_tx_ring.h"
 #include "session/st30_tx_harness.h"
 
@@ -87,8 +89,9 @@ class St30TxQueueLostTest : public ::testing::TestWithParam<ut_txa30_pipe_pacing
     EXPECT_EQ(ut_txa30_pipe_teardown(ctx_), 0);
     ut_txa30_destroy(ctx_);
   }
-  void Start(int num_port) {
+  void Start(int num_port, int frame_pkts = 10) {
     ut_txa30_pipe_case c = {};
+    c.frame_pkts = frame_pkts;
     c.ptime = ST30_PTIME_1MS;
     c.pacing = GetParam();
     c.num_port = num_port;
@@ -321,6 +324,94 @@ TEST_P(St30TxQueueLostTest, EachPortOfTwoKindsHangsAndComesBackAlone) {
     Run(2 * kFrameNs);
     ExpectSending(leg);
   }
+}
+
+/* what the kernel refuses for good, as with a firewall rule, never holds up a leg */
+TEST_P(St30TxQueueLostTest, TheOtherLegDoesNotNoticeARefusedOne) {
+  if (GetParam() == UT_TXA30_PIPE_RL) GTEST_SKIP() << "no RL on a socket";
+  Start(2);
+  ut_txa30_pipe_set_kernel(ctx_);
+  ut_txa30_pipe_refuse_leg(ctx_, kP, EPERM);
+  ExpectSending(kR);
+  EXPECT_EQ(recovery_, 1);
+  Run(2 * kHangNs);
+  EXPECT_EQ(fatal_ + recovery_, 0);
+
+  ut_txa30_pipe_refuse_leg(ctx_, kP, 0);
+  Run(2 * kFrameNs);
+  ExpectSending(kP);
+  EXPECT_EQ(fatal_ + recovery_, 0);
+}
+
+TEST_P(St30TxQueueLostTest, ARefusedFrameIsToldAsDroppedFromTheStart) {
+  if (GetParam() == UT_TXA30_PIPE_RL) GTEST_SKIP() << "no RL on a socket";
+  Start(1);
+  ut_txa30_pipe_set_kernel(ctx_);
+  ut_txa30_pipe_refuse_leg(ctx_, kP, EPERM);
+  Run(20 * kFrameNs);
+  EXPECT_LE(complete_, 2);
+  EXPECT_NEAR(dropped_, 20, 2);
+}
+
+/* Pkts are built ahead of their time, so the frame in build is not the one that lost a
+ * pkt, unless it is longer than what waits. */
+TEST_P(St30TxQueueLostTest, AFrameThatLostNoPktIsNotToldAsDropped) {
+  if (GetParam() != UT_TXA30_PIPE_TSC_DEDICATED) GTEST_SKIP() << "a socket is not shared";
+  for (int pkts : {1, 10, 40}) {
+    SCOPED_TRACE(pkts);
+    if (pkts != 1) {
+      TearDown();
+      SetUp();
+    }
+    Start(1, pkts);
+    ut_txa30_pipe_set_kernel(ctx_);
+    ut_txa30_pipe_refuse_every(ctx_, 121);
+    Run(2 * kHangNs);
+    int lost = 0;
+    EXPECT_EQ(ut_txa30_pipe_wrong_drops(ctx_, &lost), 0);
+    EXPECT_GT(lost, pkts == 1 ? 1 : 8);
+    if (pkts == 40) {
+      EXPECT_GT(dropped_, lost / 2);
+    }
+  }
+}
+
+/* no pkt is tried then, so no burst tells of it */
+TEST_P(St30TxQueueLostTest, AKernelPortWithNoLinkDropsItsFrames) {
+  if (GetParam() != UT_TXA30_PIPE_TSC_DEDICATED) GTEST_SKIP() << "a socket is not shared";
+  Start(1);
+  ut_txa30_pipe_set_kernel(ctx_);
+  ut_txa30_pipe_set_flag(ctx_, kP, false);
+  Run(5 * kFrameNs);
+  Run(20 * kFrameNs);
+  EXPECT_EQ(complete_, 0);
+  EXPECT_NEAR(dropped_, 20, 1);
+  /* and one that refused before */
+  ut_txa30_pipe_set_flag(ctx_, kP, true);
+  ut_txa30_pipe_refuse_leg(ctx_, kP, EPERM);
+  Run(5 * kFrameNs);
+  ut_txa30_pipe_set_flag(ctx_, kP, false);
+  Run(20 * kFrameNs);
+  EXPECT_EQ(complete_, 0);
+}
+
+/* a rule that refuses now and then is told once a second, and a lasting one after it too
+ */
+TEST_P(St30TxQueueLostTest, RefusalsNowAndThenAreToldOnceASecond) {
+  if (GetParam() == UT_TXA30_PIPE_RL) GTEST_SKIP() << "no RL on a socket";
+  Start(1);
+  ut_txa30_pipe_set_kernel(ctx_);
+  int told = 0;
+  for (int i = 0; i < 20; i++) {
+    ut_txa30_pipe_refuse_leg(ctx_, kP, i % 2 ? 0 : EPERM);
+    Run(2 * kFrameNs);
+    told += recovery_;
+  }
+  EXPECT_EQ(told, 1);
+  ut_txa30_pipe_refuse_leg(ctx_, kP, EPERM);
+  Run(2 * kHangNs);
+  EXPECT_EQ(recovery_, 1);
+  EXPECT_EQ(fatal_, 0);
 }
 
 /* an RTP level app that waits for notify_rtp_done must not wait for ever */

@@ -10,6 +10,7 @@
  * Needs no NIC; SO_BINDTODEVICE needs no root on Linux 5.7 and later.
  */
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -24,6 +25,26 @@ extern "C" {
  * the host refuses the loopback sockets, another negative errno on other setup
  * failures. */
 int ut_dps_gso_burst(int pkt_count, int* flow_port_datagrams, int* hdr_port_datagrams);
+
+struct ut_dps_refused {
+  int taken;   /* pkts the last burst took while the kernel sent none */
+  int refused; /* its errno, 0: the pkts are to be tried again */
+  int kept;  /* pkts not freed while the kernel refuses: each keeps its frame from the app
+              */
+  int again; /* pkts a burst took once the kernel sent again */
+  int arrived; /* 1: a pkt came to the receiver */
+  int held;    /* pkts not freed at the end */
+  /* one thread: a burst found the ring full, and its errno */
+  bool full;
+  int full_refused;
+};
+/* Bursts while each send of the kernel fails with err, then while it sends again.
+ * threads: as a queue of more than 6 Gb/s, which sends from its own threads. With one of
+ * them only one pkt is refused, and the thread sent the next before the last burst: again
+ * is then the burst after it. Returns 0,
+ * -ENODEV if the host refuses the loopback sockets, another negative errno on other setup
+ * failures. */
+int ut_dps_refuse(int err, bool gso, int threads, struct ut_dps_refused* out);
 
 /* Sends one datagram from 127.0.0.1:<port S> to an RX socket entry on loopback and
  * takes it through rx_socket_recv_mbuf(). Sets *sender_port to S, and *src_port and
