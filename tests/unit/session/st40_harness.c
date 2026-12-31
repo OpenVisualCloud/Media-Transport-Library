@@ -155,6 +155,14 @@ void ut40_ctx_destroy(ut_test_ctx* ctx) {
   free(ctx);
 }
 
+int ut40_reset_stats(ut_test_ctx* ctx) {
+  struct st_rx_ancillary_session_handle_impl handle = {
+      .type = MT_HANDLE_RX_ANC,
+      .impl = &ctx->session,
+  };
+  return st40_rx_reset_session_stats(&handle);
+}
+
 void ut40_drain_ring(void) {
   ut_ring_drain(g_ring);
 }

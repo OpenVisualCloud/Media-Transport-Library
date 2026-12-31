@@ -2171,7 +2171,7 @@ static int rv_handle_detect_pkt(struct st_rx_video_session_impl* s, struct rte_m
   rv_detect_pkt_shape(&s->detector, extra_rtp != NULL, payload_length);
   /* on frame/field marker bit */
   if (rtp->base.marker) {
-    ret = rv_detect_frame(s, s_port, tmstamp, line1_number);
+    ret = rv_detect_frame(s, s_port, rv_rtp_seq_id(rtp), tmstamp, line1_number);
     if (ret <= 0) return ret;
   }
 

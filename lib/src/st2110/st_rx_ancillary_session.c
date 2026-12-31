@@ -10,6 +10,7 @@
 #include "../mt_stat.h"
 #include "st_ancillary_transmitter.h"
 #include "st_rx_common.h"
+#include "st_rx_restart.h"
 
 #ifdef MTL_ENABLE_FUZZING_ST40
 #define ST40_FUZZ_LOG(...) info(__VA_ARGS__)
@@ -487,6 +488,43 @@ static int rx_ancillary_session_assemble_pkt(struct mtl_main_impl* impl,
   return 0;
 }
 
+/* the next packet starts a new stream */
+static void rx_ancillary_session_forget_stream(struct st_rx_ancillary_session_impl* s) {
+  for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) {
+    s->latest_seq_id[i] = -1;
+    s->anc_port_seq[i] = 0;
+  }
+  s->session_seq_id = -1;
+  s->tmstamp = -1;
+  s->prev_tmstamp = -1;
+  s->anc_window_cur.valid = false;
+  s->anc_window_prev.valid = false;
+  st_rx_restart_init(&s->restart);
+}
+
+/* the first packet of a stream, on its port and in the session, is the next after the one
+ * before it */
+static inline void rx_ancillary_session_join(struct st_rx_ancillary_session_impl* s,
+                                             enum mtl_session_port s_port,
+                                             uint16_t seq_id, uint32_t tmstamp) {
+  if (unlikely(s->latest_seq_id[s_port] == -1)) s->latest_seq_id[s_port] = seq_id - 1;
+  if (unlikely(s->session_seq_id == -1)) s->session_seq_id = seq_id - 1;
+  if (unlikely(s->tmstamp == -1)) s->tmstamp = tmstamp - 1;
+}
+
+/* join the stream of a sender that started again, as with the first packet of a session
+ */
+static void rx_ancillary_session_follow_restart(struct st_rx_ancillary_session_impl* s,
+                                                enum mtl_session_port s_port,
+                                                uint16_t seq_id, uint32_t tmstamp) {
+  warn("%s(%d,%d), the sender started again: seq_id %u after %d, timestamp %u after %u\n",
+       __func__, s->idx, s_port, seq_id, s->session_seq_id, tmstamp,
+       (uint32_t)s->tmstamp);
+  rx_ancillary_session_forget_stream(s);
+  rx_ancillary_session_join(s, s_port, seq_id, tmstamp);
+  s->latest_seq_id[s_port] = seq_id; /* it is counted already */
+}
+
 static int rx_ancillary_session_handle_pkt(struct mtl_main_impl* impl,
                                            struct st_rx_ancillary_session_impl* s,
                                            struct rte_mbuf* mbuf,
@@ -505,7 +543,7 @@ static int rx_ancillary_session_handle_pkt(struct mtl_main_impl* impl,
                                            : sizeof(struct st40_rfc8331_rtp_hdr));
   MTL_MAY_UNUSED(pkt_len);
   uint32_t tmstamp = ntohl(rtp->tmstamp);
-  bool threshold_bypass = false;
+  int old_session_seq;
 
   if (ops->payload_type && (payload_type != ops->payload_type)) {
     ST40_FUZZ_LOG("%s(%d,%d), drop payload_type %u expected %u\n", __func__, s->idx,
@@ -579,9 +617,7 @@ static int rx_ancillary_session_handle_pkt(struct mtl_main_impl* impl,
     s->last_f_tmstamp[s_port] = tmstamp;
   }
 
-  if (unlikely(s->latest_seq_id[s_port] == -1)) s->latest_seq_id[s_port] = seq_id - 1;
-  if (unlikely(s->session_seq_id == -1)) s->session_seq_id = seq_id - 1;
-  if (unlikely(s->tmstamp == -1)) s->tmstamp = tmstamp - 1;
+  rx_ancillary_session_join(s, s_port, seq_id, tmstamp);
 
   /* not a big deal as long as stream is continous */
   if (seq_id != (uint16_t)(s->latest_seq_id[s_port] + 1) &&
@@ -657,29 +693,23 @@ static int rx_ancillary_session_handle_pkt(struct mtl_main_impl* impl,
           s_port, tmstamp, s->tmstamp);
     }
 
-    s->redundant_error_cnt[s_port]++;
     s->port_user_stats.common.stat_pkts_redundant++;
+    /* On one port a newer timestamp is no copy: a second frame is enough, if no packet of
+     * another sender on this address comes between */
+    bool newer = s->ops.num_port == 1 && mt_seq32_greater(tmstamp, s->tmstamp);
+    if (!st_rx_sender_restarted(impl, &s->restart, &s->port_user_stats.common,
+                                s->ops.num_port, s_port, tmstamp, s->tmstamp,
+                                ST10_VIDEO_SAMPLING_RATE_90K,
+                                newer ? 1 : ST_RX_RESTART_NS))
+      return -EAGAIN; /* filtered redundant, not an error */
 
-    for (int i = 0; i < s->ops.num_port; i++) {
-      if (s->redundant_error_cnt[i] < ST_SESSION_REDUNDANT_ERROR_THRESHOLD) {
-        return -EAGAIN; /* filtered redundant, not an error */
-      }
-    }
-    /* threshold exceeded on all ports — accept the packet and undo the redundant count
-     * so the packet is only counted as received, not both */
     s->port_user_stats.common.stat_pkts_redundant--;
-    threshold_bypass = true;
-    warn(
-        "%s(%d), redundant error threshold reached, accept packet seq %u (old seq_id "
-        "%d), timestamp %u (old timestamp %ld)\n",
-        __func__, s->idx, seq_id, s->session_seq_id, tmstamp, s->tmstamp);
+    rx_ancillary_session_follow_restart(s, s_port, seq_id, tmstamp);
   }
 
 accept_pkt:
-  s->redundant_error_cnt[s_port] = 0;
-
   /* Save session_seq before update — needed for bitmap base calculation */
-  int old_session_seq = s->session_seq_id;
+  old_session_seq = s->session_seq_id;
 
   /* hole in seq id packets going into the session check if the seq_id of the session is
    * consistent.  Note: do NOT reset interlace_detected here — a session-merged seq gap
@@ -740,11 +770,8 @@ accept_pkt:
     rte_mbuf_refcnt_update(mbuf, 1); /* free when app put */
   }
 
-  /* Only advance timestamp forward — prev-frame late arrivals must not roll back.
-   * Exception: threshold bypass is a recovery mechanism that may legitimately
-   * move the timestamp backward when the session is stuck. */
-  if (tmstamp != s->tmstamp &&
-      (mt_seq32_greater(tmstamp, s->tmstamp) || threshold_bypass)) {
+  /* Only advance timestamp forward — prev-frame late arrivals must not roll back. */
+  if (mt_seq32_greater(tmstamp, s->tmstamp)) {
     s->prev_tmstamp = s->tmstamp;
 
     rte_atomic32_inc(&s->stat_frames_received);
@@ -775,11 +802,7 @@ static void rx_ancillary_session_reset(struct st_rx_ancillary_session_impl* s,
                                        bool init_stat_time_now) {
   if (!s) return;
 
-  s->session_seq_id = -1;
-  s->tmstamp = -1;
-  s->prev_tmstamp = -1;
-  memset(&s->anc_window_cur, 0, sizeof(s->anc_window_cur));
-  memset(&s->anc_window_prev, 0, sizeof(s->anc_window_prev));
+  rx_ancillary_session_forget_stream(s);
   s->stat_last_time = init_stat_time_now ? mt_get_monotonic_time() : 0;
   s->stat_max_notify_us = 0;
   s->stat_consecutive_busy_intervals = 0;
@@ -794,9 +817,6 @@ static void rx_ancillary_session_reset(struct st_rx_ancillary_session_impl* s,
   s->interlace_interlaced = s->ops.interlaced;
 
   for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) {
-    s->latest_seq_id[i] = -1;
-    s->anc_port_seq[i] = 0;
-    s->redundant_error_cnt[i] = 0;
     s->last_f_bits[i] = 0xff; /* sentinel: no F bits seen yet on this port */
     s->last_f_tmstamp[i] = 0;
   }
@@ -1311,13 +1331,7 @@ static int rx_ancillary_session_update_src(struct mtl_main_impl* impl,
     s->st40_dst_port[i] =
         (ops->udp_port[i]) ? (ops->udp_port[i]) : (ST40_RX_DEFAULT_UDP_PORT + idx * 2);
   }
-  /* reset seq id */
-
-  s->session_seq_id = -1;
-  s->latest_seq_id[MTL_SESSION_PORT_P] = -1;
-  s->latest_seq_id[MTL_SESSION_PORT_R] = -1;
-  memset(s->anc_port_seq, 0, sizeof(s->anc_port_seq));
-  s->tmstamp = -1;
+  rx_ancillary_session_forget_stream(s);
   if (s->interlace_auto) {
     s->interlace_detected = false;
     s->interlace_interlaced = s->ops.interlaced;
@@ -1934,6 +1948,7 @@ int st40_rx_reset_session_stats(st40_rx_handle handle) {
   memset(&s->port_user_stats, 0, sizeof(s->port_user_stats));
   memset(&s->stat_snapshot, 0, sizeof(s->stat_snapshot));
   rte_atomic32_set(&s->stat_frames_received, 0);
+  st_rx_restart_init(&s->restart); /* it counts with them */
   rte_spinlock_unlock(&s->mgr->mutex[s->idx]);
   MT_HANDLE_RELEASE(s_impl);
   return 0;

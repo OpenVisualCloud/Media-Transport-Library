@@ -46,6 +46,9 @@ int ut40_ops_check_zero_init_with_rtp_callback(void);
 ut_test_ctx* ut40_ctx_create(int num_port);
 void ut40_ctx_destroy(ut_test_ctx* ctx);
 
+/* st40_rx_reset_session_stats() */
+int ut40_reset_stats(ut_test_ctx* ctx);
+
 /* Drain every accepted packet currently on the ANC ring. The harness
  * normally drains automatically inside each feeder; call this explicitly
  * after `ut40_drain_paused` scope ends, or in TearDown() to reset shared

@@ -153,7 +153,6 @@ static void st40_fuzz_reset_context(void) {
   g_session.ops.notify_rtp_ready = st40_fuzz_notify_rtp_ready;
   g_session.ops.priv = &g_session;
   g_session.ops.name = "st40_rx_fuzz";
-  g_session.redundant_error_cnt[MTL_SESSION_PORT_P] = 0;
 
   rx_ancillary_session_reset(&g_session, false);
 }

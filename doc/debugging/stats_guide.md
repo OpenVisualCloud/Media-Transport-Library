@@ -424,6 +424,7 @@ RX_<TYPE>_SESSION(idx): unrecovered pkts <U>                  (single-port form,
 | `port[].reordered_packets > 0` | Upstream switch / path | ECMP/QoS reorder; for ST20 limited to intra-frame reorders |
 | `stat_pkts_redundant` is 0 on 2-port session | `port[1].packets` | Redundant port not receiving data |
 | `stat_pkts_redundant ≈ stat_pkts_received` on 2-port session | — | Normal — each packet arrives on both ports, one copy filtered |
+| Audio/anc log: `the sender started again: ...` | `stat_pkts_redundant` rises before it, with two ports for 45 ms or more | The RTP timestamps or packet numbers of the sender went back: a restart, a spare device or a clock change. The receiver follows it. The `rtp_timestamp` of the next frame is older |
 | Video `stat_frames_dropped` increasing | `stat_pkts_unrecovered`, `stat_pkts_no_slot` | Incomplete frames due to packet loss or frame buffers exhausted |
 | TX `stat_epoch_drop` increasing | `stat_epoch_onward` | Application providing frames too late; callback blocking |
 | `stat_slot_get_frame_fail` / `stat_pkts_enqueue_fail` increasing | — | Receiver too slow: return frame buffers faster or increase ring size |

@@ -857,6 +857,27 @@ TEST_F(St40RxBitmapSeqStatsTest, IntraFrameReorderNotLoss) {
   EXPECT_TRUE(ut40_captured_port_seq_discont(0, MTL_SESSION_PORT_P));
 }
 
+/* The sender starts again with an older clock and older packet numbers: the application
+ * gets its frames complete, from the first one that starts after 45 ms. */
+TEST_F(St40RxBitmapSeqStatsTest, FramesAfterARestartAreComplete) {
+  auto frame = [this](int ms, uint16_t seq, uint32_t ts) {
+    ut_clock_start(1000000000ull + ms * 1000000ull, 0);
+    for (auto port : {MTL_SESSION_PORT_P, MTL_SESSION_PORT_R})
+      for (int i = 0; i < 3; i++)
+        ut40_feed_pkt_anc0(ctx_, seq + i, ts, i == 2 ? 1 : 0, port);
+  };
+  frame(0, 40000, 900000);
+  for (int i = 0; i < 6; i++) frame(100 + i * 20, 500 + i * 3, 7000 + i * 1800);
+  ut_clock_stop();
+
+  ASSERT_EQ(ut40_captured_count(), 4);
+  for (int i = 1; i < 4; i++) {
+    EXPECT_EQ(ut40_captured_rtp_ts(i), 7000u + (i + 2) * 1800);
+    EXPECT_EQ(ut40_captured_pkts_total(i), 3u);
+    EXPECT_EQ(ut40_captured_status(i), ST_FRAME_STATUS_COMPLETE);
+  }
+}
+
 /* Backward late arrival on R recovers a P gap detected before it arrived. */
 TEST_F(St40RxBitmapSeqStatsTest, BackwardLateRecoveryIsNoLoss) {
   /* P sends 700, 702, 703 (701 lost). Then R delivers 701 LATE (after 703). */

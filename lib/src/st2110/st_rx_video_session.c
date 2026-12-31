@@ -149,8 +149,8 @@ static void rv_detector_calc_fps(struct st_rx_video_session_impl* s,
 
 static void rv_detector_calc_n_packet(struct st_rx_video_session_impl* s,
                                       struct st_rx_video_detector* detector) {
-  int total0 = detector->pkt_num[1] - detector->pkt_num[0];
-  int total1 = detector->pkt_num[2] - detector->pkt_num[1];
+  int total0 = (int)(detector->marker_seq[1] - detector->marker_seq[0]);
+  int total1 = (int)(detector->marker_seq[2] - detector->marker_seq[1]);
 
   if (total0 == total1) {
     detector->pkt_per_frame = total0;
@@ -1488,15 +1488,14 @@ static int rv_detect_apply(struct st_rx_video_session_impl* s,
 
 /* counts a frame or field marker, works the format out at the fourth; rare: noinline */
 __rte_noinline int rv_detect_frame(struct st_rx_video_session_impl* s,
-                                   enum mtl_session_port s_port, uint32_t tmstamp,
-                                   uint16_t line1_number) {
+                                   enum mtl_session_port s_port, uint32_t seq_id,
+                                   uint32_t tmstamp, uint16_t line1_number) {
   struct st_rx_video_detector* detector = &s->detector;
   struct st20_detect_meta* meta = &detector->meta;
 
   if (detector->frame_num < 3) {
     detector->rtp_tm[detector->frame_num] = tmstamp;
-    detector->pkt_num[detector->frame_num] =
-        (int)s->port_user_stats.common.stat_pkts_received;
+    detector->marker_seq[detector->frame_num] = seq_id;
     detector->frame_num++;
   } else {
     rv_detector_calc_dimension(s, detector, line1_number);
@@ -1506,6 +1505,8 @@ __rte_noinline int rv_detect_frame(struct st_rx_video_session_impl* s,
     detector->frame_num = 0;
   }
   if (meta->fps == ST_FPS_MAX || meta->packing == ST20_PACKING_MAX) return RV_PKT_NEXT;
+  /* rv_tp_init() needs it: count the next frames */
+  if (s->enable_timing_parser && !detector->pkt_per_frame) return RV_PKT_NEXT;
   if (!meta->height) {
     rv_detect_change_status(s, ST20_DETECT_STAT_FAIL);
     err("%s(%d,%d): st20 failed to detect dimension, max_line: %d\n", __func__, s->idx,

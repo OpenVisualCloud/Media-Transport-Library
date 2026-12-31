@@ -424,7 +424,9 @@ struct st_rx_user_stats {
   uint64_t stat_pkts_wrong_ssrc_dropped;
   /** Total number of packets dropped due to wrong payload type */
   uint64_t stat_pkts_wrong_pt_dropped;
-  /** Total number of redundant packets filtered (post-redundancy duplicates). */
+  /**
+   * Redundant or old packets dropped, also those before a sender restart is followed.
+   */
   uint64_t stat_pkts_redundant;
 
   /* ------------------------------------------------------------------ */
