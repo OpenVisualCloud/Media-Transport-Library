@@ -260,7 +260,7 @@ static int tx_socket_init_thread_data(struct mt_tx_socket_thread* t) {
   int idx = t->idx;
   int fd = socket(AF_INET, SOCK_DGRAM, 0);
   if (fd < 0) {
-    err("%s(%d,%d), socket open fail %d\n", __func__, port, idx, fd);
+    err("%s(%d,%d), socket open fail %d: %s\n", __func__, port, idx, fd, strerror(errno));
     return fd;
   }
   t->fd = fd;
@@ -269,7 +269,8 @@ static int tx_socket_init_thread_data(struct mt_tx_socket_thread* t) {
   /* non-blocking */
   ret = mt_fd_set_nonbolck(fd);
   if (ret < 0) {
-    err("%s(%d,%d), set nonbolck fail %d\n", __func__, port, idx, ret);
+    err("%s(%d,%d), set nonbolck fail %d: %s\n", __func__, port, idx, ret,
+        strerror(errno));
     return ret;
   }
 
@@ -277,7 +278,8 @@ static int tx_socket_init_thread_data(struct mt_tx_socket_thread* t) {
   const char* if_name = mt_kernel_if_name(entry->parent, port);
   ret = setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, if_name, strlen(if_name));
   if (ret < 0) {
-    err("%s(%d,%d), SO_BINDTODEVICE to %s fail %d\n", __func__, port, idx, if_name, ret);
+    err("%s(%d,%d), SO_BINDTODEVICE to %s fail %d: %s\n", __func__, port, idx, if_name,
+        ret, strerror(errno));
     return ret;
   }
 
@@ -516,7 +518,7 @@ static int rx_socket_init_fd(struct mt_rx_socket_entry* entry, int fd, bool reus
     int optval = 1;
     ret = setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &optval, sizeof(optval));
     if (ret < 0) {
-      err("%s(%d,%d), set reuse fail %d\n", __func__, port, fd, ret);
+      err("%s(%d,%d), set reuse fail %d: %s\n", __func__, port, fd, ret, strerror(errno));
       return ret;
     }
   }
@@ -524,7 +526,8 @@ static int rx_socket_init_fd(struct mt_rx_socket_entry* entry, int fd, bool reus
   /* non-blocking */
   ret = mt_fd_set_nonbolck(fd);
   if (ret < 0) {
-    err("%s(%d,%d), set nonbolck fail %d\n", __func__, port, fd, ret);
+    err("%s(%d,%d), set nonbolck fail %d: %s\n", __func__, port, fd, ret,
+        strerror(errno));
     return ret;
   }
 
@@ -533,7 +536,8 @@ static int rx_socket_init_fd(struct mt_rx_socket_entry* entry, int fd, bool reus
   info("%s(%d,%d), SO_BINDTODEVICE to %s\n", __func__, port, fd, if_name);
   ret = setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, if_name, strlen(if_name));
   if (ret < 0) {
-    err("%s(%d,%d), SO_BINDTODEVICE to %s fail %d\n", __func__, port, fd, if_name, ret);
+    err("%s(%d,%d), SO_BINDTODEVICE to %s fail %d: %s\n", __func__, port, fd, if_name,
+        ret, strerror(errno));
     return ret;
   }
 
@@ -573,7 +577,8 @@ static int rx_socket_init_fd(struct mt_rx_socket_entry* entry, int fd, bool reus
     mt_dp_init_sockaddr(&bind_addr, mt_sip_addr(impl, port), flow->dst_port);
   ret = bind(fd, (const struct sockaddr*)&bind_addr, sizeof(bind_addr));
   if (ret < 0) {
-    err("%s(%d,%d), bind to port %u fail %d\n", __func__, port, fd, flow->dst_port, ret);
+    err("%s(%d,%d), bind to port %u fail %d: %s\n", __func__, port, fd, flow->dst_port,
+        ret, strerror(errno));
     return ret;
   }
 
@@ -581,7 +586,8 @@ static int rx_socket_init_fd(struct mt_rx_socket_entry* entry, int fd, bool reus
   if (mt_is_multicast_ip(flow->dip_addr)) {
     ret = mt_socket_fd_join_multicast(impl, port, flow, fd);
     if (ret < 0) {
-      err("%s(%d,%d), join multicast fail %d\n", __func__, port, fd, ret);
+      err("%s(%d,%d), join multicast fail %d: %s\n", __func__, port, fd, ret,
+          strerror(errno));
       return ret;
     }
   }
@@ -734,7 +740,7 @@ struct mt_rx_socket_entry* mt_rx_socket_get(struct mtl_main_impl* impl,
 
   int fd = socket(AF_INET, SOCK_DGRAM, 0);
   if (fd < 0) {
-    err("%s(%d), socket open fail %d\n", __func__, port, fd);
+    err("%s(%d), socket open fail %d: %s\n", __func__, port, fd, strerror(errno));
     return NULL;
   }
 

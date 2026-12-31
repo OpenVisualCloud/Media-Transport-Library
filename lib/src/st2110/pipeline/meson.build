@@ -11,4 +11,6 @@ sources += files(
 	'st30_pipeline_rx.c',
 	'st40_pipeline_tx.c',
 	'st40_pipeline_rx.c',
+	'st_media_status.c',
+	'st_media_time.c',
 )

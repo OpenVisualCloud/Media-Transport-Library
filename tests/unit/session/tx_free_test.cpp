@@ -117,6 +117,17 @@ TEST_P(TxFreeMediumTest, SendsEverythingAfterASessionWithADeadLeg) {
   EXPECT_TRUE(r.sent) << "the port of this session works";
 }
 
+TEST_P(TxFreeMediumTest, ThePipelineIsIdleWhenThePortHasAllPkts) {
+  for (const auto left :
+       {UT_TX_LEFT_NONE, UT_TX_LEFT_BUILD, UT_TX_LEFT_INFLIGHT, UT_TX_LEFT_RING}) {
+    if (left == UT_TX_LEFT_RING && GetParam() == UT_TX_ST40) continue;
+    ut_tx_free_case c = Case(GetParam(), left);
+    c.pipeline = true;
+    c.drops_all = true;
+    EXPECT_EQ(left == UT_TX_LEFT_NONE, Free(c).idle) << left;
+  }
+}
+
 TEST_P(TxFreeMediumTest, WaitsForTheEndOfALongFrame) {
   ut_tx_free_case c = Case(GetParam(), UT_TX_LEFT_BUILD, 1300);
   c.frame_ms = 500;
@@ -228,6 +239,7 @@ TEST_P(TxFreeWaitingTest, AreDroppedAtOnceWhenTheCallerWantsIt) {
   const ut_tx_free_result r = Free(c_);
   EXPECT_LT(r.free_ms, kShortMs);
   EXPECT_TRUE(r.sent);
+  EXPECT_EQ(8, r.dropped);
   EXPECT_NE(log.text().find("8 frames are dropped"), std::string::npos) << log.text();
   EXPECT_EQ(log.text().find("timeout"), std::string::npos) << log.text();
 }
@@ -238,6 +250,11 @@ TEST_P(TxFreeWaitingTest, AreDroppedAtOnceOnADeadPortWhenTheCallerWantsIt) {
   TxFreeLog log;
   EXPECT_LT(Free(c_).free_ms, kShortMs);
   EXPECT_EQ(log.text().find("timeout"), std::string::npos) << log.text();
+}
+
+TEST_P(TxFreeWaitingTest, KeepThePipelineBusy) {
+  c_.drops_all = true;
+  EXPECT_FALSE(Free(c_).idle);
 }
 
 INSTANTIATE_TEST_SUITE_P(, TxFreeWaitingTest,

@@ -217,3 +217,13 @@ int ut40p_get_session_stats(ut40p_ctx* ctx, struct st40_rx_user_stats* stats) {
 int ut40p_reset_session_stats(ut40p_ctx* ctx) {
   return st40p_rx_reset_session_stats(&ctx->pipeline);
 }
+
+#include "experimental/media_status_harness.h"
+
+UT_MEDIA_NUMBERS(ut40p_media_numbers, ut40p_ctx, st40p_rx_media_status,
+                 struct st_rx_ancillary_session_handle_impl,
+                 struct st_rx_ancillary_session_impl, {
+                   ut_numbers_rx(&s->port_user_stats.common);
+                   ut_numbers_misfits(s->misfits);
+                   s->stat_pkts_no_slot = UT_NUM_NO_FRAME;
+                 })

@@ -70,6 +70,9 @@ fuzz_extra_deps = []
 if gpu_direct_dep.found()
   fuzz_extra_deps += gpu_direct_dep
 endif
+# the receivers call it, and libmtl does not export it
+fuzz_extra_deps += declare_dependency(
+  sources : files('../../lib/src/st2110/pipeline/st_media_status.c'))
 
 foreach target : fuzz_targets
   exe_name = target[0]

@@ -7,9 +7,12 @@
  *
  * Interfaces to media streaming(st2110) transport.
  *
+ * The types here are shared: the session API, experimental/mtl_session.h, uses them, and
+ * so do the calls st20p_*, st20_* and the like, which will be deprecated in the next
+ * release. See doc/guide/from_old_api.md.
  */
 
-#include "mtl_api.h"
+#include "st_types.h"
 
 #ifndef _ST_API_HEAD_H_
 #define _ST_API_HEAD_H_
@@ -40,18 +43,6 @@ enum st10_timestamp_fmt {
   ST10_TIMESTAMP_FMT_MEDIA_CLK,
   /** max value of this enum */
   ST10_TIMESTAMP_FMT_MAX,
-};
-
-/** ST RX timing parser compliant result */
-enum st_rx_tp_compliant {
-  /** Fail */
-  ST_RX_TP_COMPLIANT_FAILED = 0,
-  /** Wide */
-  ST_RX_TP_COMPLIANT_WIDE,
-  /** Narrow */
-  ST_RX_TP_COMPLIANT_NARROW,
-  /** max value of this enum */
-  ST_RX_TP_COMPLIANT_MAX,
 };
 
 /**

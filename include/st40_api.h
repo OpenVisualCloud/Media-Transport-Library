@@ -7,6 +7,10 @@
  *
  * Interfaces for st2110-40 transport.
  *
+ * DEPRECATION NOTICE: the calls st40_* of the sessions will be deprecated in the next
+ * release. Use the session API, experimental/mtl_session.h, for new programs. How to
+ * move: doc/guide/from_old_api.md. struct st40_meta is in st_types.h. Fast metadata,
+ * ST 2110-41, is only here until the session API has it.
  */
 
 #include "st_api.h"
@@ -358,35 +362,6 @@ MTL_PACK(struct st40_rfc8331_payload_hdr {
 #endif
 
 /**
- * Structure for ST2110-40(ancillary) meta
- */
-struct st40_meta {
-  /** the ANC data uses luma (Y) data channel */
-  uint16_t c;
-  /** line number corresponds to the location (vertical) of the ANC data packet */
-  uint16_t line_number;
-  /** the location of the ANC data packet in the SDI raster */
-  uint16_t hori_offset;
-  /** whether the data stream number of a multi-stream data mapping */
-  uint16_t s;
-  /** the source data stream number of the ANC data packet */
-  uint16_t stream_num;
-  /** Data Identification Word */
-  uint16_t did;
-  /** Secondary Data Identification Word */
-  uint16_t sdid;
-  /** Size of the User Data Words  */
-  uint16_t udw_size;
-  /** Offset of the User Data Words  */
-  uint16_t udw_offset;
-};
-
-/**
- * Max number of meta in one ST2110-40(ancillary) frame
- */
-#define ST40_MAX_META (20)
-
-/**
  * Structure for ST2110-40(ancillary) frame
  */
 struct st40_frame {
@@ -553,9 +528,11 @@ struct st40_rx_frame_meta {
   /** Per-session-port intra-frame seq discontinuity flag */
   bool port_seq_discont[MTL_SESSION_PORT_MAX];
 
-  /** Session-level intra-frame seq gaps after redundancy bitmap correction */
+  /** Session-level seq gaps in the frame and before its first packet, see status, after
+   * redundancy bitmap correction */
   uint32_t seq_lost;
-  /** Session-level intra-frame seq discontinuity flag */
+  /** Session-level seq discontinuity flag. True with seq_lost 0: the end of the frame is
+   * missing, and it is not known how many packets */
   bool seq_discont;
 
   /** True when an RTP marker bit was observed on any packet in this frame */
@@ -577,8 +554,10 @@ struct st40_rx_frame_meta {
    * packet, or an ANC packet with a parity or checksum error, cut short, beyond
    * ST40_MAX_META or beyond framebuff_size. Without a marker the last RTP packets count
    * as missing only if the next frame does not start at the next RTP sequence number.
-   * A lost first RTP packet is not detected: the frame stays COMPLETE. Without a marker
-   * it counts for the frame before, which becomes CORRUPTED.
+   * The first RTP packets count as missing only if the frame starts one frame distance
+   * after the one before, or if they found no free frame. Else they can be whole lost
+   * frames, and the frame stays COMPLETE. If the frame before has no marker, they count
+   * for that one.
    *
    * With two ports, a frame that lacks a packet at its marker waits for the other port:
    * until the packet comes, the next frame starts or 50 ms are over. So does a whole

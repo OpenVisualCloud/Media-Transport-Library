@@ -59,6 +59,8 @@ struct ut_tx_free_case {
 };
 
 struct ut_tx_free_result {
+  bool idle;          /* pipeline: what idle() said before the free */
+  int dropped;        /* pipeline, drops_all: what drop() said */
   int callbacks;      /* callbacks of the app during the free, see app_calls_back */
   int bad_reads;      /* calls of a callback that failed */
   int frames_done;    /* notify_frame_done calls, ST20 and ST22 */

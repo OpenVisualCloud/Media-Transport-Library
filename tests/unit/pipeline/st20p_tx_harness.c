@@ -312,8 +312,14 @@ uint64_t ut20p_tx_stat_frames_sent(const ut20p_tx_ctx* ctx) {
 
 static struct st20_tx_ops ut20p_tx_transport_ops;
 
+/* experimental/media_time_harness.h: makes the session of the ut_tx*_ctx that mt is */
+static st20_tx_handle (*ut20p_app_create)(void* session, struct st20_tx_ops* ops,
+                                          int pkts);
+static int ut20p_app_pkts;
+
 st20_tx_handle ut20p_tx_capture_create(mtl_handle mt, struct st20_tx_ops* ops) {
   (void)mt;
+  if (ut20p_app_create) return ut20p_app_create(mt, ops, ut20p_app_pkts);
   ut20p_tx_transport_ops = *ops;
   return NULL;
 }
@@ -446,6 +452,97 @@ int ut20p_tx_free_in_callback(ut20p_tx_ctx* ctx, bool* destroying) {
   p->transport = stub;
   transport.sch->t_pid = 0;
   return ret;
+}
+
+#include "experimental/media_time_harness.h"
+
+static void* ut20p_app_session;
+static uint64_t ut20p_app_until;
+
+int ut20p_tx_app_open(ut20p_tx_ctx* ctx, void* session, bool media, uint64_t delay_ns,
+                      enum st_fps fps, bool interlaced, int pkts) {
+  static _Atomic uint64_t ended[MTL_CAUSE_SLOTS];
+  struct st20p_tx_ctx* p = &ctx->pipeline;
+  p->impl = session;
+  ut20p_app_session = session;
+  p->ops.flags = media ? ST20P_TX_FLAG_USER_PACING | ST20P_TX_FLAG_USER_TIMESTAMP
+                       : ST20P_TX_FLAG_RTP_TIMESTAMP_EPOCH;
+  p->ops.framebuff_cnt = ctx->framebuff_cnt;
+  p->ops.fps = fps;
+  p->ops.interlaced = interlaced;
+  st_frame_period_ns(fps, &p->frame_period_ns);
+  if (media) {
+    struct st_fps_timing tm;
+    st_get_fps_timing(fps, &tm);
+    st_tx_media_init(&p->media, tm.mul, tm.den, interlaced, delay_ns);
+    static _Atomic uint64_t taken;
+    p->media.ended = ended;
+    p->media.taken = &taken;
+  }
+  ut20p_app_create = ut_txv_app_create_st20;
+  ut20p_app_pkts = pkts;
+  int ret = tx_st20p_create_transport(session, p, &p->ops);
+  ut20p_app_create = NULL;
+  return ret;
+}
+
+static int ut20p_app_convert(struct st_frame* src, struct st_frame* dst) {
+  MTL_MAY_UNUSED(src);
+  MTL_MAY_UNUSED(dst);
+  ut_txv_set_mock_ptp_time(ut20p_app_session, ut20p_app_until);
+  return 0;
+}
+
+static int ut20p_app_converter_notify(void* priv) {
+  MTL_MAY_UNUSED(priv);
+  return 0;
+}
+
+void ut20p_tx_app_converter(ut20p_tx_ctx* ctx, bool plugin, uint64_t until) {
+  static struct st_frame_converter slow = {.convert_func = ut20p_app_convert};
+  static struct st20_convert_dev_impl dev;
+  ut20p_tx_ctx_set_plugin_converter(ctx);
+  ctx->pipeline.ops.flags &= ~ST20P_TX_FLAG_EXT_FRAME;
+  ut20p_app_until = until;
+  dev.dev.notify_frame_available = ut20p_app_converter_notify;
+  dev.sessions[0].parent = &dev;
+  ctx->pipeline.convert_impl = &dev.sessions[0];
+  if (!plugin) ctx->pipeline.internal_converter = &slow;
+  for (int i = 0; i < ctx->framebuff_cnt; i++) ctx->framebuffs[i].dst.data_size = 1;
+}
+
+int ut20p_tx_app_convert(ut20p_tx_ctx* ctx, int result) {
+  struct st20_convert_frame_meta* frame = tx_st20p_convert_get_frame(&ctx->pipeline);
+  return frame ? tx_st20p_convert_put_frame(&ctx->pipeline, frame, result) : -EBUSY;
+}
+
+void ut20p_tx_app_submit(ut20p_tx_ctx* ctx, void* frame, uint64_t media_time) {
+  st_tx_media_set(&ctx->pipeline.media, st20p_tx_media_frame(frame), media_time);
+}
+
+void ut20p_tx_app_result(ut20p_tx_ctx* ctx, int idx, struct ut_app_result* r) {
+  struct st_tx_media_frame* f = &ctx->framebuffs[idx].media;
+  *r = (struct ut_app_result){f->news, f->cause, f->index, f->margin_ns, f->start};
+  f->news = false;
+}
+
+#include "experimental/media_status_harness.h"
+
+UT_MEDIA_NUMBERS(ut20p_tx_media_numbers, ut20p_tx_ctx, st20p_tx_media_status,
+                 struct st_tx_video_session_handle_impl, struct st_tx_video_session_impl,
+                 ut_numbers_tx(&s->port_user_stats.common))
+
+void ut20p_tx_count_ends(ut20p_tx_ctx* ctx) {
+  static _Atomic uint64_t ended[MTL_CAUSE_SLOTS];
+  for (int i = 0; i < MTL_CAUSE_SLOTS; i++) ended[i] = 0;
+  ctx->pipeline.media.on = true;
+  static _Atomic uint64_t taken;
+  ctx->pipeline.media.ended = ended;
+  ctx->pipeline.media.taken = &taken;
+}
+
+uint64_t ut20p_tx_ended(const ut20p_tx_ctx* ctx, enum mtl_cause cause) {
+  return ctx->pipeline.media.ended[cause];
 }
 
 /* the converter's thread and the transport's tasklet */

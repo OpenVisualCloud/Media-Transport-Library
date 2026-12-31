@@ -211,6 +211,8 @@ struct st_tx_video_pacing {
   bool epoch_resync;   /* cur_epochs is stale, see tv_prev_epoch() */
   /* timestamp for rtp header */
   uint32_t rtp_time_stamp;
+  /* from the time of the frame to that of its rtp_time_stamp, may wrap */
+  uint64_t rtp_delta_ns;
   long double tsc_time_cursor; /* in ns, tsc time cursor for packet pacing */
   long double ptp_time_cursor; /* in ns, ptp time cursor for packet pacing */
   /* ptp time may onward */
@@ -784,6 +786,8 @@ struct st_rx_video_tp {
   uint32_t stat_untrusted_pkts;
 };
 
+struct st_rx_media; /* st_media_status.h */
+
 struct st_rx_video_session_impl {
   struct mtl_main_impl* impl;
   int idx; /* index for current session */
@@ -902,6 +906,11 @@ struct st_rx_video_session_impl {
 
   /* stat – port_user_stats is the single source for API-visible counters (monotonic) */
   struct st20_rx_user_stats port_user_stats;
+  /* of port[].err_packets, for each leg: those that do not fit the ops. The others came
+   * late, or found no frame. */
+  uint64_t misfits[MTL_SESSION_PORT_MAX];
+  uint64_t misfits_seen;     /* of the counters of the session, by its tasklet */
+  struct st_rx_media* media; /* of the pipeline, for a session of mtl_session.h */
   struct st20_rx_user_stats stat_snapshot; /* for delta computation in stat dump */
   /* internal-only stats */
   rte_atomic32_t stat_frames_received; /* session-total atomic for cross-thread */
@@ -946,6 +955,8 @@ struct st_tx_audio_session_pacing {
   uint64_t cur_epochs;           /* epoch of current pkt */
   /* timestamp for rtp header */
   uint32_t rtp_time_stamp;
+  /* from the time of the frame to that of its rtp_time_stamp, may wrap */
+  uint64_t rtp_delta_ns;
   long double ptp_time_cursor;
   /* in ns, tsc time cursor for packet pacing */
   long double tsc_time_cursor;
@@ -1238,6 +1249,11 @@ struct st_rx_audio_session_impl {
 
   /* stat – port_user_stats is the single source for API-visible counters (monotonic) */
   struct st30_rx_user_stats port_user_stats;
+  /* of port[].err_packets, for each leg: those that do not fit the ops. The others came
+   * late, or found no frame. */
+  uint64_t misfits[MTL_SESSION_PORT_MAX];
+  uint64_t misfits_seen;     /* of the counters of the session, by its tasklet */
+  struct st_rx_media* media; /* of the pipeline, for a session of mtl_session.h */
   struct st30_rx_user_stats stat_snapshot; /* for delta computation in stat dump */
   /* internal-only stats */
   rte_atomic32_t stat_frames_received; /* session-total atomic for cross-thread */
@@ -1266,6 +1282,8 @@ struct st_tx_ancillary_session_pacing {
   uint64_t cur_epochs;             /* epoch of current frame */
   /* timestamp for rtp header */
   uint32_t rtp_time_stamp;
+  /* from the time of the frame to that of its rtp_time_stamp, may wrap */
+  uint64_t rtp_delta_ns;
   long double ptp_time_cursor;
   long double tsc_time_cursor; /* in ns, tsc time cursor for packet pacing */
   /* ptp time may onward */
@@ -1444,12 +1462,20 @@ struct st_rx_ancillary_session_impl {
   /* inflight/pending dance for cross-port redundancy assembly. */
   struct st_rx_anc_frame_slot* anc_inflight_slot;
   struct st_rx_anc_frame_slot* anc_pending_slot;
+  /* to find the lost start of a frame: the marker of the last frame, the shortest
+   * distance of two frames without a gap between them, and the packets without a slot */
+  bool anc_end_valid;
+  uint16_t anc_end_seq;
+  uint32_t anc_end_tmstamp;
+  uint32_t anc_frame_ticks; /* 0: not known yet */
+  uint32_t anc_no_slot_tmstamp;
+  uint32_t anc_no_slot_pkts;                   /* of this tmstamp */
   uint16_t anc_port_seq[MTL_SESSION_PORT_MAX]; /* of the last packet, also an old one */
-  uint32_t anc_no_slot_tmstamp;      /* the last frame with a packet that found no slot */
-  uint64_t stat_assemble_dispatched; /* count of pkts routed to FRAME_LEVEL */
-  uint64_t stat_anc_frames_ready;    /* frames handed to notify_frame_ready */
-  uint64_t stat_anc_frames_dropped;  /* frame slot pool exhausted */
-  uint64_t stat_anc_pkt_parse_err;   /* malformed UDW / parity / checksum */
+  uint64_t stat_assemble_dispatched;           /* count of pkts routed to FRAME_LEVEL */
+  uint64_t stat_anc_frames_ready;              /* frames handed to notify_frame_ready */
+  uint64_t stat_anc_frames_dropped;            /* frame slot pool exhausted */
+  uint64_t stat_pkts_no_slot;                  /* the same, since the attach */
+  uint64_t stat_anc_pkt_parse_err;             /* malformed UDW / parity / checksum */
 
   uint16_t st40_dst_port[MTL_SESSION_PORT_MAX]; /* udp port */
   bool mcast_joined[MTL_SESSION_PORT_MAX];
@@ -1489,6 +1515,11 @@ struct st_rx_ancillary_session_impl {
   int64_t prev_tmstamp; /* immediately previous frame timestamp */
   /* stat – port_user_stats is the single source for API-visible counters (monotonic) */
   struct st40_rx_user_stats port_user_stats;
+  /* of port[].err_packets, for each leg: those that do not fit the ops. The others came
+   * late, or found no frame. */
+  uint64_t misfits[MTL_SESSION_PORT_MAX];
+  uint64_t misfits_seen;     /* of the counters of the session, by its tasklet */
+  struct st_rx_media* media; /* of the pipeline, for a session of mtl_session.h */
   struct st40_rx_user_stats stat_snapshot; /* for delta computation in stat dump */
   /* internal-only stats */
   rte_atomic32_t stat_frames_received; /* session-total atomic for cross-thread */

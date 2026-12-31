@@ -6,6 +6,7 @@
 #include "../mt_pcap.h"
 #include "../mt_rtcp.h"
 #include "../mt_stat.h"
+#include "pipeline/st_media_status.h"
 #include "st_fmt.h"
 #include "st_rx_timing_parser.h"
 #include "st_rx_video_priv.h"
@@ -1535,6 +1536,10 @@ int rv_update_src(struct st_rx_video_sessions_mgr* mgr,
     ops->udp_port[i] = src->udp_port[i];
     s->st20_dst_port[i] =
         (ops->udp_port[i]) ? (ops->udp_port[i]) : (ST20_DEFAULT_UDP_PORT + idx * 2);
+  }
+  if (s->media) {
+    rv_slots_end(s);
+    st_rx_media_forget(s->media);
   }
 
   ret = rv_init_hw(impl, s);

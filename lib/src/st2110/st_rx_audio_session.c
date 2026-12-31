@@ -12,6 +12,7 @@
 #include "../mt_log.h"
 #include "../mt_pcap.h"
 #include "../mt_stat.h"
+#include "pipeline/st_media_status.h"
 #include "st_rx_common.h"
 #include "st_rx_restart.h"
 #include "st_rx_timing_parser.h"
@@ -415,6 +416,32 @@ static bool rx_audio_session_follow_restart(struct mtl_main_impl* impl,
   return true;
 }
 
+/* The sender paused or began again, so nothing more comes for the open frame: what it did
+ * not send is silence, and no loss. The next frame begins with this packet. */
+static void rx_audio_session_follow_jump(struct mtl_main_impl* impl,
+                                         struct st_rx_audio_session_impl* s,
+                                         enum mtl_session_port s_port, uint32_t tmstamp,
+                                         enum st_rx_media_jump jump) {
+  if (jump == ST_RX_MEDIA_RESTART_AGAIN) s->latest_seq_id[s_port] = -1;
+  if (jump != ST_RX_MEDIA_PAUSE && jump != ST_RX_MEDIA_RESTART) return;
+  if (!mt_seq32_greater(tmstamp, s->tmstamp)) return;
+
+  if (s->st30_cur_frame) {
+    int pkts = (int)(s->frame_recv_size / s->pkt_len);
+    int i = 0;
+    while (i < pkts && mt_bitmap_test(s->frame_bitmap, s->frame_bitmap_size, i)) i++;
+    if (i == pkts) { /* else some before were lost */
+      rx_audio_session_zero_frame_gaps(s, s->st30_cur_frame);
+      s->frame_recv_size = s->st30_frame_size;
+    }
+    rx_audio_session_frame_notify(impl, s);
+  }
+  if (jump == ST_RX_MEDIA_RESTART)
+    rx_audio_session_forget_stream(s);
+  else
+    s->tmstamp = (int64_t)(uint32_t)(tmstamp - 1);
+}
+
 static int rx_audio_session_handle_frame_pkt(struct mtl_main_impl* impl,
                                              struct st_rx_audio_session_impl* s,
                                              struct rte_mbuf* mbuf,
@@ -431,7 +458,7 @@ static int rx_audio_session_handle_frame_pkt(struct mtl_main_impl* impl,
   uint8_t payload_type = rtp->payload_type;
   uint32_t pkt_len = mbuf->data_len - sizeof(struct st_rfc3550_audio_hdr);
 
-  if (ops->payload_type && (payload_type != ops->payload_type)) {
+  if (st_is_other_payload_type(payload_type, ops->payload_type)) {
     dbg("%s(%d,%d), get payload_type %u but expect %u\n", __func__, s->idx, s_port,
         payload_type, ops->payload_type);
     s->port_user_stats.common.stat_pkts_wrong_pt_dropped++;
@@ -459,6 +486,10 @@ static int rx_audio_session_handle_frame_pkt(struct mtl_main_impl* impl,
 
   enum mtl_port port = mt_port_logic2phy(s->port_maps, s_port);
 
+  if (s->media)
+    rx_audio_session_follow_jump(impl, s, s_port, tmstamp,
+                                 st_rx_media_packet(s->media, s_port, seq_id, 16, tmstamp,
+                                                    false, s->samples_per_pkt));
   rx_audio_session_join(s, s_port, seq_id, tmstamp);
 
   /* redundant stream seq_id out of order is not a big deal as long as stream is continous
@@ -569,7 +600,7 @@ static int rx_audio_session_handle_rtp_pkt(struct mtl_main_impl* impl,
   uint8_t payload_type = rtp->payload_type;
   uint32_t tmstamp = ntohl(rtp->tmstamp);
 
-  if (ops->payload_type && (payload_type != ops->payload_type)) {
+  if (st_is_other_payload_type(payload_type, ops->payload_type)) {
     dbg("%s(%d,%d), get payload_type %u but expect %u\n", __func__, s->idx, s_port,
         payload_type, ops->payload_type);
     s->port_user_stats.common.stat_pkts_wrong_pt_dropped++;
@@ -750,6 +781,18 @@ static bool ra_simulate_pkt_loss(struct st_rx_audio_session_impl* s) {
   return true;
 }
 
+static void ra_count_err(struct st_rx_audio_session_impl* s,
+                         enum mtl_session_port s_port) {
+  const struct st30_rx_user_stats* u = &s->port_user_stats;
+  uint64_t misfits = u->common.stat_pkts_wrong_pt_dropped +
+                     u->common.stat_pkts_wrong_ssrc_dropped +
+                     u->stat_pkts_len_mismatch_dropped;
+
+  s->port_user_stats.common.port[s_port].err_packets++;
+  if (misfits != s->misfits_seen) s->misfits[s_port]++;
+  s->misfits_seen = misfits;
+}
+
 static int rx_audio_session_handle_mbuf(void* priv, struct rte_mbuf** mbuf, uint16_t nb) {
   struct st_rx_session_priv* s_priv = priv;
   struct st_rx_audio_session_impl* s = s_priv->session;
@@ -776,14 +819,14 @@ static int rx_audio_session_handle_mbuf(void* priv, struct rte_mbuf** mbuf, uint
       if ((s->ops.flags & ST30_RX_FLAG_SIMULATE_PKT_LOSS) && ra_simulate_pkt_loss(s))
         continue;
       int rc = rx_audio_session_handle_frame_pkt(impl, s, mbuf[i], s_port);
-      if (rc < 0 && rc != -EAGAIN) s->port_user_stats.common.port[s_port].err_packets++;
+      if (rc < 0 && rc != -EAGAIN) ra_count_err(s, s_port);
     }
   } else {
     for (uint16_t i = 0; i < nb; i++) {
       if ((s->ops.flags & ST30_RX_FLAG_SIMULATE_PKT_LOSS) && ra_simulate_pkt_loss(s))
         continue;
       int rc = rx_audio_session_handle_rtp_pkt(impl, s, mbuf[i], s_port);
-      if (rc < 0 && rc != -EAGAIN) s->port_user_stats.common.port[s_port].err_packets++;
+      if (rc < 0 && rc != -EAGAIN) ra_count_err(s, s_port);
     }
   }
 
@@ -1291,6 +1334,11 @@ static int rx_audio_session_update_src(struct mtl_main_impl* impl,
     ops->udp_port[i] = src->udp_port[i];
     s->st30_dst_port[i] =
         (ops->udp_port[i]) ? (ops->udp_port[i]) : (ST30_RX_DEFAULT_UDP_PORT + idx * 2);
+  }
+  if (s->media) {
+    /* else the new source fills it up */
+    if (s->st30_cur_frame) rx_audio_session_frame_notify(impl, s);
+    st_rx_media_forget(s->media);
   }
   rx_audio_session_forget_stream(s);
 

@@ -960,6 +960,14 @@ again:
 
   err("%s, no available lcore, type %s tried %d\n", __func__, lcore_type_name(type),
       tried);
+#if RTE_VERSION >= RTE_VERSION_NUM(25, 11, 0, 0)
+  long cpus = sysconf(_SC_NPROCESSORS_CONF);
+  if (cpus > RTE_MAX_LCORE) /* see dev_eal_init() */
+    err("this DPDK was built for %d CPUs and the computer has %ld, so two programs on "
+        "different CPUs can want the same one: run DPDK_MAX_LCORES=%ld "
+        "./script/mtl_build_dpdk.sh -f, then ./build.sh\n",
+        RTE_MAX_LCORE, cpus, cpus);
+#endif
   return -EIO;
 }
 
@@ -1297,8 +1305,8 @@ int mt_sch_put(struct mtl_sch_impl* sch, int quota_mbs) {
     if (sch->data_quota_mbs_total)
       err("%s(%d), still has %d data_quota_mbs_total\n", __func__, sidx,
           sch->data_quota_mbs_total);
-    /* stop and free sch */
-    ret = sch_stop(sch);
+    /* stop and free sch. A program that did not start MTL frees its sessions too */
+    ret = mt_sch_started(sch) ? sch_stop(sch) : 0;
     if (ret < 0) {
       err("%s(%d), sch_stop fail %d\n", __func__, sidx, ret);
     }

@@ -15,6 +15,18 @@
 
 static char ut_frame[UT_FRAME_SIZE];
 
+#define UT_TX_PIPELINE_END(n)               \
+  static bool ut_st##n##p_idle(void* ctx) { \
+    return st##n##p_tx_idle(ctx);           \
+  }                                         \
+  static int ut_st##n##p_drop(void* ctx) {  \
+    return st##n##p_tx_drop_at_free(ctx);   \
+  }
+UT_TX_PIPELINE_END(20)
+UT_TX_PIPELINE_END(22)
+UT_TX_PIPELINE_END(30)
+UT_TX_PIPELINE_END(40)
+
 static bool ut_st20p_read(void* ctx) {
   struct st20p_tx_ctx* p = ctx;
 
@@ -127,6 +139,8 @@ UT_TX_PIPELINE_TAKE(40)
     out->destroying = &p->lc_destroying;                                              \
     out->refcnt = &p->lc_refcnt;                                                      \
     out->free = ut_st##n##p_free;                                                     \
+    out->idle = ut_st##n##p_idle;                                                     \
+    out->drop = ut_st##n##p_drop;                                                     \
     out->read = ut_st##n##p_read;                                                     \
     out->give_back = ut_st##n##p_give_back;                                           \
     out->take = ut_st##n##p_take;                                                     \

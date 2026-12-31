@@ -462,6 +462,7 @@ static uint64_t tx_ancillary_update_rtp_time_stamp(struct st_tx_ancillary_sessio
   } else {
     tai_for_rtp_ts = pacing->ptp_time_cursor;
   }
+  tai_for_rtp_ts += pacing->rtp_delta_ns;
   pacing->rtp_time_stamp =
       st10_tai_to_media_clk(tai_for_rtp_ts, s->fps_tm.sampling_clock_rate);
   return tai_for_rtp_ts;
@@ -2743,6 +2744,26 @@ static int tx_ancillary_session_no_next_frame(void* priv, uint16_t* next_frame_i
   return -EBUSY;
 }
 
+/* all pkts of the frames that the session took are with the port, under its lock */
+static bool tx_ancillary_session_empty(const struct st_tx_ancillary_session_impl* s) {
+  if (s->st40_frame_stat != ST40_TX_STAT_WAIT_FRAME) return false;
+  if (s->packet_ring && !rte_ring_empty(s->packet_ring)) return false;
+  for (int i = 0; i < s->ops.num_port; i++) {
+    if (s->inflight[i]) return false;
+  }
+  return true;
+}
+
+bool st_tx_ancillary_session_idle(struct st_tx_ancillary_session_impl* s) {
+  struct st_tx_ancillary_sessions_mgr* mgr = s->mgr;
+  int idx = s->idx;
+
+  if (!tx_ancillary_session_get(mgr, idx)) return true;
+  bool idle = tx_ancillary_session_empty(s);
+  tx_ancillary_session_put(mgr, idx);
+  return idle;
+}
+
 /* st_tx_drain() */
 static bool tx_ancillary_session_drained(void* session) {
   struct st_tx_ancillary_session_impl* s = session;
@@ -2751,11 +2772,7 @@ static bool tx_ancillary_session_drained(void* session) {
 
   if (!tx_ancillary_session_get(mgr, idx)) return true;
   s->ops.get_next_frame = tx_ancillary_session_no_next_frame;
-  bool drained = s->st40_frame_stat == ST40_TX_STAT_WAIT_FRAME;
-  if (s->packet_ring && !rte_ring_empty(s->packet_ring)) drained = false;
-  for (int i = 0; i < s->ops.num_port; i++) {
-    if (s->inflight[i]) drained = false;
-  }
+  bool drained = tx_ancillary_session_empty(s);
   tx_ancillary_session_put(mgr, idx);
   return drained;
 }

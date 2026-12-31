@@ -16,6 +16,7 @@
 #include "../mt_ptp.h"
 #include "../mt_rtcp.h"
 #include "../mt_stat.h"
+#include "pipeline/st_media_status.h"
 #include "st_rx_timing_parser.h"
 
 static __rte_always_inline void rv_slot_add_frame_size(struct st_rx_video_slot_impl* slot,
@@ -819,6 +820,27 @@ static void rv_slot_reset(struct st_rx_video_session_impl* s,
   }
 }
 
+/* ends all frames, as the next pkt is of another source: with the same timestamp it would
+ * go into the open frame. A pkt lcore uses the slots without the lock: leave them. */
+void rv_slots_end(struct st_rx_video_session_impl* s) {
+  if (s->has_pkt_lcore) return;
+  if (s->dma_dev && !mt_dma_empty(s->dma_dev)) {
+    s->dma_flush_failed = false;
+    if (!rv_dma_flush(s, 0)) return;
+  }
+
+  for (int i = 0; i < s->slot_max; i++) {
+    struct st_rx_video_slot_impl* slot = &s->slots[i];
+
+    rv_slot_close(s, slot);
+    rv_slot_charge_pending(s, slot);
+    rv_slot_reset(s, slot, 0);
+    slot->tmstamp = -1;
+  }
+  s->dma_slot = NULL;
+  s->restart_newest = -1;
+}
+
 /* asks the app for the buffer of the frame (calls the app) */
 static int rv_frames_query_ext(struct st_rx_video_session_impl* s,
                                struct st_rx_video_slot_impl* slot,
@@ -1005,7 +1027,7 @@ static __rte_always_inline int rv_pkt_check_rtp(struct st_rx_video_session_impl*
   struct st20_rx_ops* ops = &s->ops;
   MTL_MAY_UNUSED(s_port);
 
-  if (ops->payload_type && (payload_type != ops->payload_type)) {
+  if (st_is_other_payload_type(payload_type, ops->payload_type)) {
     dbg("%s(%d,%d), get payload_type %u but expect %u\n", __func__, s->idx, s_port,
         payload_type, ops->payload_type);
     s->port_user_stats.common.stat_pkts_wrong_pt_dropped++;
@@ -1143,8 +1165,18 @@ static __rte_always_inline int rv_st20_pkt_check_mbuf(struct st_rx_video_session
   return RV_PKT_NEXT;
 }
 
+/* for mtl_session.h; with two cores nobody counts packets */
+static __rte_always_inline void rv_pkt_note_media(struct st_rx_video_session_impl* s,
+                                                  const struct rv_pkt* pkt, uint32_t seq,
+                                                  int bits) {
+  if (s->media && !s->has_pkt_lcore)
+    st_rx_media_packet(s->media, pkt->s_port, seq, bits, pkt->tmstamp, pkt->rtp->marker,
+                       0);
+}
+
 static __rte_always_inline int rv_st20_pkt_find_slot(struct st_rx_video_session_impl* s,
                                                      struct rv_pkt* pkt) {
+  rv_pkt_note_media(s, pkt, pkt->seq_id_u32, 32);
   return rv_pkt_find_slot(s, pkt, NULL);
 }
 
@@ -1513,6 +1545,7 @@ static __rte_always_inline int rv_st22_pkt_check_hdr(struct st_rx_video_session_
 static __rte_always_inline int rv_st22_pkt_find_slot(struct st_rx_video_session_impl* s,
                                                      struct rv_pkt* pkt) {
   struct st22_rfc9134_rtp_hdr* rtp = (struct st22_rfc9134_rtp_hdr*)pkt->rtp;
+  rv_pkt_note_media(s, pkt, pkt->seq_id, 16);
   int ret = rv_pkt_find_slot(s, pkt, NULL);
   if (ret <= 0) return ret;
   pkt->slot->second_field = (rtp->interlaced == 0x3) ? true : false;
@@ -1613,6 +1646,10 @@ static __rte_always_inline int rv_st22_pkt_place(struct st_rx_video_session_impl
     dbg("%s(%d,%d): invalid offset %" PRIu64 " frame size %" PRIu64 "\n", __func__,
         s->idx, pkt->s_port, offset, s->st20_frame_size);
     s->port_user_stats.stat_pkts_offset_dropped++;
+    /* a stream that is joined in the middle of a frame: the size of the boxes, which are
+     * not in the frame, is in its first pkt */
+    if (!slot->st22_box_hdr_length && !(s->st22_ops_flags & ST22_RX_FLAG_DISABLE_BOXES))
+      s->misfits_seen++; /* so rv_count_misfit() does not count it */
     if (pkt->rtp->marker) rv_st22_marker_got(s, pkt);
     return -EIO;
   }
@@ -2237,12 +2274,27 @@ static __rte_always_inline bool rv_burst_loss_rtcp(struct st_rx_video_session_im
   return false;
 }
 
+/* a pkt was refused: was it for a counter of what does not fit? */
+static void rv_count_misfit(struct st_rx_video_session_impl* s,
+                            enum mtl_session_port s_port) {
+  const struct st20_rx_user_stats* u = &s->port_user_stats;
+  uint64_t all = u->common.stat_pkts_wrong_pt_dropped +
+                 u->common.stat_pkts_wrong_ssrc_dropped +
+                 u->stat_pkts_wrong_interlace_dropped + u->stat_pkts_offset_dropped +
+                 u->stat_pkts_wrong_len_dropped + u->stat_pkts_wrong_kmod_dropped +
+                 u->stat_pkts_idx_oo_bitmap + u->stat_pkts_multi_segments_received;
+
+  if (all != s->misfits_seen) s->misfits[s_port]++;
+  s->misfits_seen = all;
+}
+
 static __rte_always_inline void rv_burst_account(struct st_rx_video_session_impl* s,
                                                  enum mtl_session_port s_port,
                                                  struct rte_mbuf** mbuf, uint16_t i,
                                                  int handler_ret) {
   if (handler_ret < 0) {
     s->port_user_stats.common.port[s_port].err_packets++;
+    rv_count_misfit(s, s_port);
   } else {
     s->port_user_stats.stat_bytes_received += mbuf[i]->pkt_len;
     s->port_user_stats.common.port[s_port].packets++;

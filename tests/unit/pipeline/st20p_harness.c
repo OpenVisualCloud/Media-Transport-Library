@@ -72,8 +72,9 @@ static struct st20_rx_ops ut20p_created_rx_ops;
 
 st20_rx_handle ut20p_stub_rx_create(mtl_handle mt, struct st20_rx_ops* ops) {
   (void)mt;
+  static struct st_rx_video_session_handle_impl created;
   ut20p_created_rx_ops = *ops;
-  return (st20_rx_handle)(uintptr_t)0x1;
+  return &created;
 }
 
 static int ut20p_stats_ret;
@@ -496,6 +497,18 @@ void ut20p_set_transport_stats(const struct st20_rx_user_stats* stats) {
 void ut20p_set_transport_stats_ret(int ret) {
   ut20p_stats_ret = ret;
 }
+
+#include "experimental/media_status_harness.h"
+
+UT_MEDIA_NUMBERS(ut20p_media_numbers, ut20p_ctx, st20p_rx_media_status,
+                 struct st_rx_video_session_handle_impl, struct st_rx_video_session_impl,
+                 {
+                   ut_numbers_rx(&s->port_user_stats.common);
+                   ut_numbers_misfits(s->misfits);
+                   s->port_user_stats.stat_slot_get_frame_fail = UT_NUM_NO_FRAME;
+                   s->port_user_stats.stat_frames_incomplete = UT_NUM_INCOMPLETE;
+                   s->has_pkt_lcore = special;
+                 })
 
 static struct ut_rx_free_hooks ut20p_free_hooks;
 

@@ -92,4 +92,9 @@ static inline uint64_t st_tx_flush_deadline(uint64_t drain_deadline_ns) {
   return RTE_MAX(drain_deadline_ns, mt_get_monotonic_time() + ST_TX_FLUSH_MIN_NS);
 }
 
+/* The session has no frame, and the port has all pkts. Takes the lock of the session. */
+MT_PRIVATE bool st_tx_video_session_idle(struct st_tx_video_session_impl* s);
+MT_PRIVATE bool st_tx_audio_session_idle(struct st_tx_audio_session_impl* s);
+MT_PRIVATE bool st_tx_ancillary_session_idle(struct st_tx_ancillary_session_impl* s);
+
 #endif

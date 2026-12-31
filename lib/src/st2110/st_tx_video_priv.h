@@ -110,6 +110,7 @@ MT_PRIVATE void tv_frames_put(struct st_frame_trans* frame_info, const char* cal
 MT_PRIVATE void tv_frame_free_cb(void* addr, void* opaque);
 MT_PRIVATE void tv_select_build_burst(struct st_tx_video_session_impl* s);
 MT_PRIVATE bool tv_drained(struct st_tx_video_session_impl* s);
+MT_PRIVATE bool tv_empty(struct st_tx_video_session_impl* s);
 MT_PRIVATE int tvs_tasklet_handler(void* priv);
 
 /* st_tx_video_session.c */

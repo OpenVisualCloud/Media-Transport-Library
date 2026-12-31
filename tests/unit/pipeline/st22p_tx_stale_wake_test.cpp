@@ -148,3 +148,55 @@ TEST(St22PipelineTxBlocking, TwoFrameDonesWakeTwoWaiters) {
 
   ut22p_tx_ctx_destroy(ctx);
 }
+
+namespace {
+
+/* The app holds both frames, and a get_frame() has found none, but does not wait yet. */
+class St22pTxLostWakeTest : public ::testing::Test {
+ public:
+  void SetUp() override {
+    ASSERT_EQ(ut22p_tx_init(), 0) << "EAL init failed";
+    ctx = ut22p_tx_ctx_create(2);
+    ASSERT_NE(ctx, nullptr);
+    ut22p_tx_ctx_enable_blocking(ctx, kTimeoutNs);
+    for (auto& f : held) {
+      f = ut22p_tx_get_frame(ctx);
+      ASSERT_NE(f, nullptr);
+    }
+  }
+  void TearDown() override {
+    ut22p_tx_ctx_destroy(ctx);
+  }
+
+  static constexpr uint64_t kTimeoutNs = 2ULL * 1000 * 1000 * 1000;
+  static constexpr auto kSoon = std::chrono::milliseconds(500);
+  ut22p_tx_ctx* ctx = nullptr;
+  struct st_frame* held[2] = {};
+};
+
+}  // namespace
+
+TEST_F(St22pTxLostWakeTest, AbortJustBeforeTheWait) {
+  ut22p_tx_before_lock(
+      [](void* arg) {
+        auto* t = static_cast<St22pTxLostWakeTest*>(arg);
+        EXPECT_EQ(ut22p_tx_put_frame_abort(t->ctx, t->held[0]), 0);
+      },
+      this);
+  auto start = std::chrono::steady_clock::now();
+  EXPECT_EQ(ut22p_tx_get_frame(ctx), held[0]);
+  EXPECT_LT(std::chrono::steady_clock::now() - start, kSoon);
+}
+
+TEST_F(St22pTxLostWakeTest, ShorterTimeoutJustBeforeTheWait) {
+  ut22p_tx_before_lock(
+      [](void* arg) {
+        auto* ctx = static_cast<ut22p_tx_ctx*>(arg);
+        EXPECT_EQ(ut22p_tx_set_block_timeout(ctx, 0), 0);
+        ut22p_tx_wake_block(ctx);
+      },
+      ctx);
+  auto start = std::chrono::steady_clock::now();
+  EXPECT_EQ(ut22p_tx_get_frame(ctx), nullptr);
+  EXPECT_LT(std::chrono::steady_clock::now() - start, kSoon);
+}

@@ -7,6 +7,9 @@
  *
  * Interfaces for st2110-30 pipeline transport.
  *
+ * DEPRECATION NOTICE: the calls st30p_* will be deprecated in the next release. Use the
+ * session API, experimental/mtl_session.h, for new programs. How to move:
+ * doc/guide/from_old_api.md.
  */
 
 #include "st30_api.h"

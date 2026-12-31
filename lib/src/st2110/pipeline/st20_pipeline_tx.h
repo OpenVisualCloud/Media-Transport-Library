@@ -6,6 +6,8 @@
 #define _ST_LIB_PIPELINE_ST20_TX_HEAD_H_
 
 #include "../st_main.h"
+#include "st_media_status.h"
+#include "st_media_time.h"
 #include "st_plugin.h"
 
 enum st20p_tx_frame_status {
@@ -36,7 +38,8 @@ struct st20p_tx_frame {
   size_t user_meta_buffer_size;
   size_t user_meta_data_size;
   bool frame_done_cb_called; /* frame done callback called */
-  _Atomic uint32_t hold;     /* enum st20p_tx_frame_hold bits, converter only */
+  struct st_tx_media_frame media;
+  _Atomic uint32_t hold; /* enum st20p_tx_frame_hold bits, converter only */
 };
 
 /* See st20p_rx_ctx note re: ->transport lifetime; access via MT_HANDLE_GUARD. */
@@ -70,6 +73,7 @@ struct st20p_tx_ctx {
 
   size_t src_size;
   uint64_t frame_period_ns; /* derived from ops.fps at create, non-zero */
+  struct st_tx_media media;
 
   bool second_field;
 
@@ -77,7 +81,7 @@ struct st20p_tx_ctx {
   bool block_get;
   pthread_cond_t block_wake_cond;
   pthread_mutex_t block_wake_mutex;
-  uint64_t block_timeout_ns;
+  _Atomic uint64_t block_timeout_ns; /* set while other threads wait */
   uint32_t wake_block_cnt;
 
   rte_atomic32_t stat_convert_fail;
@@ -94,5 +98,10 @@ struct st20p_tx_ctx {
   _Atomic uint64_t stat_frames_sent;
   _Atomic uint64_t stat_frames_dropped;
 };
+
+/* The port has all pkts of all frames that the app has put. */
+MT_PRIVATE bool st20p_tx_idle(st20p_tx_handle handle);
+/* Before st20p_tx_free(), see st_tx_drop_at_free(). Returns how many frames it drops. */
+MT_PRIVATE int st20p_tx_drop_at_free(st20p_tx_handle handle);
 
 #endif

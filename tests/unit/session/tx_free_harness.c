@@ -504,6 +504,9 @@ static int ut_tx_free_by_app(struct ut_tx_free* f) {
       (f)->refcnt = (f)->pipeline.refcnt;                                              \
       (f)->frames = (f)->pipeline.frames;                                              \
       atomic_store(&(f)->destroying, (f)->pipeline.destroying);                        \
+      (f)->result->idle = (f)->pipeline.idle((f)->pipeline.ctx);                       \
+      if ((f)->c.drops_all)                                                            \
+        (f)->result->dropped = (f)->pipeline.drop((f)->pipeline.ctx);                  \
       return ut_tx_free_by_app(f);                                                     \
     }                                                                                  \
     (f)->refcnt = &(h)->lc_refcnt;                                                     \

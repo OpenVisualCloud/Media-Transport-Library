@@ -61,6 +61,7 @@ static inline int rv_frames_put(struct st_rx_video_session_impl* s,
 
 /* st_rx_video_handle.c */
 MT_PRIVATE void rv_slots_charge_pending(struct st_rx_video_session_impl* s);
+MT_PRIVATE void rv_slots_end(struct st_rx_video_session_impl* s);
 MT_PRIVATE int rv_slice_dma_drop_mbuf(void* priv, struct rte_mbuf* mbuf);
 MT_PRIVATE void rv_select_handle_burst(struct st_rx_video_session_impl* s);
 MT_PRIVATE int rv_pkt_lcore_func(void* args);

@@ -263,6 +263,28 @@ st22p_rx_handle ut22p_rx_create(struct st22p_rx_ops* ops) {
   return st22p_rx_create(impl, ops);
 }
 
+#include "experimental/media_status_harness.h"
+
+UT_MEDIA_NUMBERS(ut22p_media_numbers, ut22p_ctx, st22p_rx_media_status,
+                 struct st22_rx_video_session_handle_impl,
+                 struct st_rx_video_session_impl, {
+                   ut_numbers_rx(&s->port_user_stats.common);
+                   ut_numbers_misfits(s->misfits);
+                   s->port_user_stats.stat_slot_get_frame_fail = UT_NUM_NO_FRAME;
+                   s->port_user_stats.stat_frames_incomplete = UT_NUM_INCOMPLETE;
+                   s->has_pkt_lcore = special;
+                 })
+
+int ut22p_decode(ut22p_ctx* ctx, int result) {
+  for (int i = 0; i < ctx->framebuff_cnt; i++) {
+    ctx->framebuffs[i].decode_frame.src = &ctx->framebuffs[i].src;
+    ctx->framebuffs[i].decode_frame.dst = &ctx->framebuffs[i].dst;
+    ctx->framebuffs[i].decode_frame.priv = &ctx->framebuffs[i];
+  }
+  struct st22_decode_frame_meta* frame = rx_st22p_decode_get_frame(&ctx->pipeline);
+  return frame ? rx_st22p_decode_put_frame(&ctx->pipeline, frame, result) : -EBUSY;
+}
+
 static struct ut_rx_free_hooks ut22p_free_hooks;
 
 int ut22p_stub_rx_free(st22_rx_handle handle) {

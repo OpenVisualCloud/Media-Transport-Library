@@ -345,6 +345,11 @@ unit_sources = [
   'dma/mt_dma_auto_test.cpp',
   'dma/st_cvt_dma_harness.c',
   'dma/st_cvt_dma_test.cpp',
+  # the pipeline harnesses call these
+  '../../lib/src/st2110/pipeline/st_media_status.c',
+  '../../lib/src/st2110/pipeline/st_media_time.c',
+  'experimental/rx_media_harness.c',
+  'experimental/rx_media_test.cpp',
   'main.cpp',
 ]
 

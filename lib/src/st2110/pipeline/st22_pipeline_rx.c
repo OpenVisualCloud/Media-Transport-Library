@@ -125,6 +125,19 @@ static struct st22p_rx_frame* rx_st22p_claim_oldest(struct st22p_rx_ctx* ctx,
   return NULL;
 }
 
+/* For mtl_session.h: what is missing before this frame, and when it came. */
+static void rx_st22p_note_media(struct st22p_rx_ctx* ctx,
+                                const struct st22_rx_frame_meta* meta,
+                                struct st22p_rx_frame* framebuff) {
+  struct st_rx_media_news news = {
+      .rtp = meta->rtp_timestamp,
+  };
+
+  if (!ctx->media.clock) return;
+  st_rx_media_take_video(ctx->impl, &ctx->media, ctx->transport->impl, &news,
+                         &framebuff->media);
+}
+
 /* ctx->transport is set only once st22_rx_create() returns */
 static void rx_st22p_park_frame(struct st22p_rx_ctx* ctx, void* frame) {
   for (uint16_t i = 0; i < ctx->framebuff_cnt; i++) {
@@ -177,6 +190,7 @@ static int rx_st22p_frame_ready(void* priv, void* frame,
   /* not any free frame */
   if (!framebuff) {
     rte_atomic32_inc(&ctx->stat_busy);
+    st_rx_media_count(&ctx->media.no_buffer);
     return rx_st22p_refuse_frame(ctx, frame, meta, -EBUSY);
   }
 
@@ -230,6 +244,9 @@ static int rx_st22p_frame_ready(void* priv, void* frame,
         meta->pkts_recv[s_port];
   }
   framebuff->src.status = framebuff->dst.status = meta->status;
+
+  rx_st22p_note_media(ctx, meta, framebuff);
+  st_rx_media_count(&ctx->media.ready);
 
   /* ask app to consume src frame directly for derive mode */
   if (ctx->derive) {
@@ -375,6 +392,8 @@ static int rx_st22p_decode_put_frame(void* priv, struct st22_decode_frame_meta* 
   dbg("%s(%d), frame %u result %d\n", __func__, idx, decode_idx, result);
   if (result < 0) {
     /* free the frame */
+    st_rx_media_dropped(&ctx->media, &framebuff->media);
+    st_rx_media_count(&ctx->media.codec);
     st22_rx_put_framebuff(ctx->transport, framebuff->src.addr[0]);
     framebuff->stat = ST22P_RX_FRAME_FREE;
     rte_atomic32_inc(&ctx->stat_decode_fail);
@@ -486,6 +505,7 @@ static int rx_st22p_create_transport(struct mtl_main_impl* impl, struct st22p_rx
     return -EIO;
   }
   ctx->transport = transport;
+  if (ctx->media.clock) transport->impl->media = &ctx->media;
 
   struct st22p_rx_frame* frames = ctx->framebuffs;
   for (uint16_t i = 0; i < ctx->framebuff_cnt; i++) {
@@ -674,7 +694,8 @@ struct st_frame* st22p_rx_get_frame(st22p_rx_handle handle) {
   if (!framebuff && ctx->block_get) {
     struct timespec deadline;
     clock_gettime(MT_THREAD_TIMEDWAIT_CLOCK_ID, &deadline);
-    timespec_add_ns(&deadline, ctx->block_timeout_ns);
+    timespec_add_ns(&deadline,
+                    atomic_load_explicit(&ctx->block_timeout_ns, memory_order_relaxed));
     mt_pthread_mutex_lock(&ctx->block_wake_mutex);
     while (!ctx->block_wake_pending &&
            !atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) {
@@ -775,7 +796,9 @@ out:
   return ret;
 }
 
-st22p_rx_handle st22p_rx_create(mtl_handle mt, struct st22p_rx_ops* ops) {
+st22p_rx_handle st22p_rx_create_media(mtl_handle mt, struct st22p_rx_ops* ops,
+                                      const struct st_rx_media* media) {
+  const char* const func = "st22p_rx_create"; /* in the log: what programs call */
   static int st22p_rx_idx;
   struct mtl_main_impl* impl = mt;
   struct st22p_rx_ctx* ctx;
@@ -786,27 +809,27 @@ st22p_rx_handle st22p_rx_create(mtl_handle mt, struct st22p_rx_ops* ops) {
 
   /* validate the input parameters */
   if (!mt || !ops) {
-    err("%s(%d), NULL input parameters \n", __func__, idx);
+    err("%s(%d), NULL input parameters \n", func, idx);
     return NULL;
   }
 
-  notice("%s, start for %s\n", __func__, mt_string_safe(ops->name));
+  notice("%s, start for %s\n", func, mt_string_safe(ops->name));
 
   if (impl->type != MT_HANDLE_MAIN) {
-    err("%s, invalid type %d\n", __func__, impl->type);
+    err("%s, invalid type %d\n", func, impl->type);
     return NULL;
   }
 
   if (ops->flags & ST22P_RX_FLAG_EXT_FRAME) {
     if (!ops->query_ext_frame) {
-      err("%s, no query_ext_frame query callback for ext frame mode\n", __func__);
+      err("%s, no query_ext_frame query callback for ext frame mode\n", func);
       return NULL;
     }
   }
 
   codestream_fmt = st_codec_codestream_fmt(ops->codec);
   if (codestream_fmt == ST_FRAME_FMT_MAX) {
-    err("%s(%d), unknow codec %d\n", __func__, idx, ops->codec);
+    err("%s(%d), unknow codec %d\n", func, idx, ops->codec);
     return NULL;
   }
 
@@ -816,18 +839,18 @@ st22p_rx_handle st22p_rx_create(mtl_handle mt, struct st22p_rx_ops* ops) {
 
   if (ops->flags & ST22P_RX_FLAG_FORCE_NUMA) {
     socket = ops->socket_id;
-    info("%s, ST22P_RX_FLAG_FORCE_NUMA to socket %d\n", __func__, socket);
+    info("%s, ST22P_RX_FLAG_FORCE_NUMA to socket %d\n", func, socket);
   }
 
   ctx = mt_rte_zmalloc_socket(sizeof(*ctx), socket);
   if (!ctx) {
-    err("%s, ctx malloc fail on socket %d\n", __func__, socket);
+    err("%s, ctx malloc fail on socket %d\n", func, socket);
     return NULL;
   }
 
   if (codestream_fmt == ops->output_fmt) {
     ctx->derive = true;
-    info("%s(%d), derive mode\n", __func__, idx);
+    info("%s(%d), derive mode\n", func, idx);
   }
 
   if (ctx->derive) {
@@ -835,7 +858,7 @@ st22p_rx_handle st22p_rx_create(mtl_handle mt, struct st22p_rx_ops* ops) {
   } else {
     dst_size = st_frame_size(ops->output_fmt, ops->width, ops->height, ops->interlaced);
     if (!dst_size) {
-      err("%s(%d), get dst size fail\n", __func__, idx);
+      err("%s(%d), get dst size fail\n", func, idx);
       mt_rte_free(ctx);
       return NULL;
     }
@@ -855,7 +878,7 @@ st22p_rx_handle st22p_rx_create(mtl_handle mt, struct st22p_rx_ops* ops) {
   if (!ctx->max_codestream_size) ctx->max_codestream_size = dst_size;
   if (ctx->derive && !ctx->max_codestream_size) {
     warn("%s(%d), codestream_size is not set by user in derive mode, use default 1M\n",
-         __func__, idx);
+         func, idx);
     ctx->max_codestream_size = 0x100000;
   }
   rte_atomic32_set(&ctx->stat_decode_fail, 0);
@@ -877,12 +900,13 @@ st22p_rx_handle st22p_rx_create(mtl_handle mt, struct st22p_rx_ops* ops) {
     snprintf(ctx->ops_name, sizeof(ctx->ops_name), "ST22P_RX_%d", idx);
   }
   ctx->ops = *ops;
+  if (media) ctx->media = *media;
 
   /* get one suitable jpegxs decode device */
   if (!ctx->derive) {
     ret = rx_st22p_get_decoder(impl, ctx, ops);
     if (ret < 0) {
-      err("%s(%d), get decoder fail %d\n", __func__, idx, ret);
+      err("%s(%d), get decoder fail %d\n", func, idx, ret);
       st22p_rx_free(ctx);
       return NULL;
     }
@@ -891,7 +915,7 @@ st22p_rx_handle st22p_rx_create(mtl_handle mt, struct st22p_rx_ops* ops) {
   /* init fbs */
   ret = rx_st22p_init_dst_fbs(ctx, ops);
   if (ret < 0) {
-    err("%s(%d), init fbs fail %d\n", __func__, idx, ret);
+    err("%s(%d), init fbs fail %d\n", func, idx, ret);
     st22p_rx_free(ctx);
     return NULL;
   }
@@ -899,14 +923,14 @@ st22p_rx_handle st22p_rx_create(mtl_handle mt, struct st22p_rx_ops* ops) {
   /* crete transport handle */
   ret = rx_st22p_create_transport(impl, ctx, ops);
   if (ret < 0) {
-    err("%s(%d), create transport fail\n", __func__, idx);
+    err("%s(%d), create transport fail\n", func, idx);
     st22p_rx_free(ctx);
     return NULL;
   }
 
   /* all ready now */
   rx_st22p_set_ready(ctx);
-  notice("%s(%d), codestream fmt %s, output fmt: %s, flags 0x%x\n", __func__, idx,
+  notice("%s(%d), codestream fmt %s, output fmt: %s, flags 0x%x\n", func, idx,
          st_frame_fmt_name(ctx->codestream_fmt), st_frame_fmt_name(ops->output_fmt),
          ops->flags);
   st22p_rx_idx++;
@@ -914,6 +938,24 @@ st22p_rx_handle st22p_rx_create(mtl_handle mt, struct st22p_rx_ops* ops) {
   if (!ctx->block_get) rx_st22p_notify_frame_available(ctx);
 
   return ctx;
+}
+
+st22p_rx_handle st22p_rx_create(mtl_handle mt, struct st22p_rx_ops* ops) {
+  return st22p_rx_create_media(mt, ops, NULL);
+}
+
+struct st_rx_media* st22p_rx_media(void* pipe) {
+  return &((struct st22p_rx_ctx*)pipe)->media;
+}
+
+struct st_rx_media_frame* st22p_rx_media_frame(void* pipe_frame) {
+  struct st22p_rx_frame* framebuff = ((struct st_frame*)pipe_frame)->priv;
+  return &framebuff->media;
+}
+
+void st22p_rx_media_status(st22p_rx_handle pipe, struct st_media_status* m) {
+  struct st22p_rx_ctx* ctx = pipe;
+  st_rx_media_video(&ctx->media, ctx->transport->impl, m);
 }
 
 int st22p_rx_free(st22p_rx_handle handle) {
@@ -1045,7 +1087,7 @@ int st22p_rx_set_block_timeout(st22p_rx_handle handle, uint64_t timedwait_ns) {
 
   MT_HANDLE_GUARD(ctx, MT_ST22_HANDLE_PIPELINE_RX, -EIO);
 
-  ctx->block_timeout_ns = timedwait_ns;
+  atomic_store_explicit(&ctx->block_timeout_ns, timedwait_ns, memory_order_relaxed);
   MT_HANDLE_RELEASE(ctx);
   return 0;
 }

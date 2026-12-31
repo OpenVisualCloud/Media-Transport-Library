@@ -560,7 +560,7 @@ static void tv_pacing_set_trs(struct st_tx_video_session_impl* s, int pkts_in_fr
 static uint64_t tv_pacing_rtp_stamp(struct st_tx_video_session_impl* s,
                                     enum st10_timestamp_fmt tfmt, uint64_t timestamp) {
   struct st_tx_video_pacing* pacing = &s->pacing;
-  uint64_t delta_ns = (uint64_t)s->ops.rtp_timestamp_delta_us * NS_PER_US;
+  uint64_t delta_ns = pacing->rtp_delta_ns;
   uint64_t tai_for_rtp_ts;
 
   if (s->ops.flags & ST20_TX_FLAG_USER_TIMESTAMP) {
@@ -2101,15 +2101,9 @@ static bool tv_build_idle(const struct st_tx_video_session_impl* s) {
          s->stat_build_ret_code == -STI_FRAME_APP_SLICE_NOT_READY;
 }
 
-/* st_tx_drain(), under the session's lock */
-bool tv_drained(struct st_tx_video_session_impl* s) {
+/* all pkts of the frames that the session took are with the port, under its lock */
+bool tv_empty(struct st_tx_video_session_impl* s) {
   if (!s->active) return true;
-  if (s->ops.get_next_frame != tv_st20_no_next_frame) {
-    s->ops.get_next_frame = tv_st20_no_next_frame;
-    /* only a visit from now on tells whether the app's last lines are built */
-    s->stat_build_ret_code = 0;
-  }
-  if (s->st22_info) s->st22_info->get_next_frame = tv_st22_no_next_frame;
   if (!tv_build_idle(s)) return false;
   for (int i = 0; i < s->ops.num_port; i++) {
     if (s->inflight[i][0] || s->trs_inflight_num[i] || s->trs_inflight_num2[i] ||
@@ -2122,6 +2116,18 @@ bool tv_drained(struct st_tx_video_session_impl* s) {
       return false;
   }
   return true;
+}
+
+/* st_tx_drain(), under the session's lock */
+bool tv_drained(struct st_tx_video_session_impl* s) {
+  if (!s->active) return true;
+  if (s->ops.get_next_frame != tv_st20_no_next_frame) {
+    s->ops.get_next_frame = tv_st20_no_next_frame;
+    /* only a visit from now on tells whether the app's last lines are built */
+    s->stat_build_ret_code = 0;
+  }
+  if (s->st22_info) s->st22_info->get_next_frame = tv_st22_no_next_frame;
+  return tv_empty(s);
 }
 
 /* receives each leg's rtcp pkts; the rtcp tx resends the pkts their nacks ask for */

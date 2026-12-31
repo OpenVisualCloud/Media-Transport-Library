@@ -7,6 +7,7 @@
 
 #include "../st_main.h"
 #include "st40_pipeline_api.h"
+#include "st_media_status.h"
 
 #if defined(__cplusplus)
 extern "C" {
@@ -48,13 +49,14 @@ struct st40p_rx_ctx {
   bool block_get;
   pthread_cond_t block_wake_cond;
   pthread_mutex_t block_wake_mutex;
-  uint64_t block_timeout_ns;
+  _Atomic uint64_t block_timeout_ns; /* set while other threads wait */
   /* set by st40p_rx_wake_block() and destroy to end a blocked get */
   bool block_wake_pending;
 
   /* usdt dump */
   uint32_t usdt_dump_frame_cnt;
 
+  struct st_rx_media media;
   /* stat */
   uint32_t stat_get_frame_try;
   uint32_t stat_get_frame_succ;
@@ -72,6 +74,7 @@ struct st40p_rx_ctx {
 
 struct st40p_rx_frame {
   _Atomic uint32_t stat;
+  struct st_rx_media_frame media;
   struct st40_frame_info frame_info;
   struct st40_meta meta[ST40_MAX_META];
   uint16_t idx;

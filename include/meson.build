@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright 2022 Intel Corporation
 
-mtl_header_files = files('mtl_api.h', 'st_api.h', 'st_convert_api.h', 'st_convert_internal.h',
+mtl_header_files = files('mtl_api.h', 'st_types.h', 'st_api.h', 'st_convert_api.h', 'st_convert_internal.h',
   'st_pipeline_api.h', 'st20_api.h', 'st30_api.h', 'st40_api.h', 'mtl_lcore_shm_api.h',
   'mtl_sch_api.h', 'st30_pipeline_api.h', 'st40_pipeline_api.h')
 

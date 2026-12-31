@@ -887,6 +887,12 @@ int st_field_split(const struct st_frame* frame, struct st_frame* first,
   return 0;
 }
 
+bool st_frame_converts(enum st_frame_fmt src_fmt, enum st_frame_fmt dst_fmt) {
+  for (size_t i = 0; i < MTL_ARRAY_SIZE(converters); i++)
+    if (src_fmt == converters[i].src_fmt && dst_fmt == converters[i].dst_fmt) return true;
+  return false;
+}
+
 int st_frame_get_converter(enum st_frame_fmt src_fmt, enum st_frame_fmt dst_fmt,
                            struct st_frame_converter* converter) {
   for (size_t i = 0; i < MTL_ARRAY_SIZE(converters); i++) {

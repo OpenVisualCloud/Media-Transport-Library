@@ -6,6 +6,8 @@
 #define _ST_LIB_PIPELINE_ST22_TX_HEAD_H_
 
 #include "../st_main.h"
+#include "st_media_status.h"
+#include "st_media_time.h"
 #include "st_plugin.h"
 
 enum st22p_tx_frame_status {
@@ -27,6 +29,7 @@ struct st22p_tx_frame {
   uint16_t idx;
   uint32_t seq_number;
   bool frame_done_cb_called; /* frame done callback called */
+  struct st_tx_media_frame media;
 };
 
 /* See st20p_rx_ctx note re: ->transport lifetime; access via MT_HANDLE_GUARD. */
@@ -55,7 +58,7 @@ struct st22p_tx_ctx {
   bool block_get;
   pthread_cond_t block_wake_cond;
   pthread_mutex_t block_wake_mutex;
-  uint64_t block_timeout_ns;
+  _Atomic uint64_t block_timeout_ns; /* set while other threads wait */
   uint32_t wake_block_cnt;
 
   struct st22_encode_session_impl* encode_impl;
@@ -75,6 +78,7 @@ struct st22p_tx_ctx {
 
   size_t src_size;
   uint64_t frame_period_ns; /* derived from ops.fps at create, non-zero */
+  struct st_tx_media media;
 
   rte_atomic32_t stat_encode_fail;
   /* get frame stat */
@@ -87,5 +91,10 @@ struct st22p_tx_ctx {
   uint32_t stat_encode_get_frame_succ;
   uint32_t stat_encode_put_frame;
 };
+
+/* The port has all pkts of all frames that the app has put. */
+MT_PRIVATE bool st22p_tx_idle(st22p_tx_handle handle);
+/* Before st22p_tx_free(), see st_tx_drop_at_free(). Returns how many frames it drops. */
+MT_PRIVATE int st22p_tx_drop_at_free(st22p_tx_handle handle);
 
 #endif

@@ -614,6 +614,16 @@ static bool tv_api_drained(void* session) {
   return drained;
 }
 
+bool st_tx_video_session_idle(struct st_tx_video_session_impl* s) {
+  struct st_tx_video_sessions_mgr* mgr;
+  int idx;
+
+  if (tv_api_lock(s, &mgr, &idx) < 0) return false;
+  bool idle = tv_empty(s);
+  tx_video_session_put(mgr, idx);
+  return idle;
+}
+
 static void tv_api_drain(struct mtl_main_impl* impl, struct mtl_sch_impl* sch,
                          struct st_tx_video_session_impl* s) {
   st_tx_drain(impl, sch, (uint64_t)s->pacing.frame_time, tv_api_drained, s,

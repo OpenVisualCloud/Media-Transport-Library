@@ -20,6 +20,8 @@ struct ut_tx_pipeline {
   _Atomic uint32_t* destroying;
   _Atomic uint32_t* refcnt;
   int (*free)(void* ctx);
+  bool (*idle)(void* ctx);
+  int (*drop)(void* ctx); /* stXXp_tx_drop_at_free() */
   /* the calls that read the handle; false if one failed */
   bool (*read)(void* ctx);
   /* gives back what the app holds; false if a call failed */

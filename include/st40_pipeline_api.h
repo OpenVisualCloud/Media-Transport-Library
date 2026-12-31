@@ -2,6 +2,16 @@
  * Copyright(c) 2025 Intel Corporation
  */
 
+/**
+ * @file st40_pipeline_api.h
+ *
+ * Interfaces for st2110-40 pipeline transport.
+ *
+ * DEPRECATION NOTICE: the calls st40p_* will be deprecated in the next release. Use the
+ * session API, experimental/mtl_session.h, for new programs. How to move:
+ * doc/guide/from_old_api.md.
+ */
+
 #ifndef __ST40_PIPELINE_API_H__
 #define __ST40_PIPELINE_API_H__
 
@@ -52,9 +62,11 @@ struct st40_frame_info {
 
   /** Whether a marker bit was seen on any RTP packet in this frame. */
   bool rtp_marker;
-  /** True if a sequence number discontinuity was observed within this frame. */
+  /** True if a sequence number discontinuity was observed within this frame, before its
+   * first packet or behind its last one. */
   bool seq_discont;
-  /** Number of missing RTP sequence numbers observed while assembling this frame. */
+  /** Number of missing RTP sequence numbers within this frame and before its first
+   * packet. 0 with seq_discont: the end is missing, and it is not known how many. */
   uint32_t seq_lost;
 
   /** TAI timestamp measured right after the RTP packet for this frame was received */
