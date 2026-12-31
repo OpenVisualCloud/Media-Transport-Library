@@ -15,3 +15,4 @@ endif
 
 subdir('legacy')
 subdir('experimental')
+subdir('session')

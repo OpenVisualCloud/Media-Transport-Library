@@ -186,13 +186,16 @@ jobs:
           - e810
           - e830
           - e835
-        # st20p takes about 6 h on one runner, so 4 shards spread it over the
-        # runners of the NIC. A dispatch with pytest_dir runs only that one
-        # directory.
+        # st20p takes about 6 h on one runner and session_api about 4 h, so shards
+        # spread them over the runners of the NIC. A dispatch with pytest_dir runs
+        # only that one directory.
         suite: >-
           ${{ fromJSON(inputs.pytest_dir && format('[{{"dir": {0}}}]', toJSON(inputs.pytest_dir)) || '[
           {"dir": "cross_app"}, {"dir": "st40p"}, {"dir": "gstreamer"},
           {"dir": "kernel_socket"}, {"dir": "rss_mode"}, {"dir": "rx_timing"},
+          {"dir": "session_api", "shard": 1, "shards": 3},
+          {"dir": "session_api", "shard": 2, "shards": 3},
+          {"dir": "session_api", "shard": 3, "shards": 3},
           {"dir": "st20p", "shard": 1, "shards": 4},
           {"dir": "st20p", "shard": 2, "shards": 4},
           {"dir": "st20p", "shard": 3, "shards": 4},
