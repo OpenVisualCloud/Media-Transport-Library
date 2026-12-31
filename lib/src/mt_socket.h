@@ -10,6 +10,9 @@
 int mt_socket_get_if_ip(const char* if_name, uint8_t ip[MTL_IP_ADDR_LEN],
                         uint8_t netmask[MTL_IP_ADDR_LEN]);
 
+/* The interface is up and has a carrier. */
+bool mt_socket_if_running(const char* if_name);
+
 int mt_socket_set_if_ip(const char* if_name, uint8_t ip[MTL_IP_ADDR_LEN],
                         uint8_t netmask[MTL_IP_ADDR_LEN]);
 

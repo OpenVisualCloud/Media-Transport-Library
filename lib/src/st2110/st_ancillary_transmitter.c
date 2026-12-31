@@ -8,6 +8,7 @@
 #include "../mt_log.h"
 #include "st_err.h"
 #include "st_tx_ancillary_session.h"
+#include "st_tx_link.h"
 
 static int st_ancillary_trs_tasklet_start(void* priv) {
   struct st_ancillary_transmitter_impl* trs = priv;
@@ -47,8 +48,27 @@ static int st_ancillary_trs_tasklet_stop(void* priv) {
   return 0;
 }
 
+static uint16_t st_ancillary_trs_burst(struct mtl_main_impl* impl,
+                                       struct st_tx_ancillary_sessions_mgr* mgr,
+                                       enum mtl_port port, struct rte_mbuf* pkt) {
+  struct st_tx_link* link = &mgr->tx_link[port];
+  enum st_tx_link_burst_ret ret =
+      st_tx_link_burst(impl, port, mgr->queue[port], link, pkt,
+                       mgr->tx_hang_detect_time_thresh, __func__, mgr->idx, port);
+
+  if (unlikely(ret == ST_TX_LINK_KEEP)) return 0;
+  if (unlikely(ret == ST_TX_LINK_HANG)) {
+    st_ancillary_queue_fatal_error(impl, mgr, port);
+    return 1; /* skip current pkts */
+  }
+  if (unlikely(ret == ST_TX_LINK_BACK)) st_ancillary_queue_back(mgr, port);
+  if (likely(!link->down && !link->hung)) mgr->stat_pkts_burst++;
+  return 1;
+}
+
 /* pacing handled by session itself */
-static int st_ancillary_trs_session_tasklet(struct st_ancillary_transmitter_impl* trs,
+static int st_ancillary_trs_session_tasklet(struct mtl_main_impl* impl,
+                                            struct st_ancillary_transmitter_impl* trs,
                                             struct st_tx_ancillary_sessions_mgr* mgr,
                                             enum mtl_port port) {
   struct rte_ring* ring = mgr->ring[port];
@@ -61,14 +81,13 @@ static int st_ancillary_trs_session_tasklet(struct st_ancillary_transmitter_impl
   /* check if any inflight pkts in transmitter */
   pkt = trs->inflight[port];
   if (pkt) {
-    n = mt_txq_burst(mgr->queue[port], &pkt, 1);
+    n = st_ancillary_trs_burst(impl, mgr, port, pkt);
     if (n >= 1) {
       trs->inflight[port] = NULL;
     } else {
       mgr->stat_trs_ret_code[port] = -STI_TSCTRS_BURST_INFLIGHT_FAIL;
       return MTL_TASKLET_HAS_PENDING;
     }
-    mgr->stat_pkts_burst += n;
   }
 
   /* try to dequeue */
@@ -80,8 +99,7 @@ static int st_ancillary_trs_session_tasklet(struct st_ancillary_transmitter_impl
       return MTL_TASKLET_ALL_DONE; /* all done */
     }
 
-    n = mt_txq_burst(mgr->queue[port], &pkt, 1);
-    mgr->stat_pkts_burst += n;
+    n = st_ancillary_trs_burst(impl, mgr, port, pkt);
     if (n < 1) {
       trs->inflight[port] = pkt;
       trs->inflight_cnt[port]++;
@@ -102,7 +120,7 @@ static int st_ancillary_trs_tasklet_handler(void* priv) {
   int pending = MTL_TASKLET_ALL_DONE;
 
   for (port = 0; port < mt_num_ports(impl); port++) {
-    pending += st_ancillary_trs_session_tasklet(trs, mgr, port);
+    pending += st_ancillary_trs_session_tasklet(impl, trs, mgr, port);
   }
 
   return pending;

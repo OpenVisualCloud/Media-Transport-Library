@@ -56,13 +56,16 @@ TEST_F(MtDevLinkPollTest, ReadErrorKeepsTheFlag) {
   EXPECT_TRUE(ut_dev_link_down(ctx_));
 }
 
-TEST_F(MtDevLinkPollTest, PortOfAnotherPmdIsNotRead) {
+/* no DPDK link call for a kernel port: the interface tells */
+TEST_F(MtDevLinkPollTest, KernelPortFollowsItsInterface) {
   ut_dev_set_link(ctx_, false, 0);
   ut_dev_set_pmd(ctx_, MTL_PMD_KERNEL_SOCKET);
 
-  ut_dev_link_poll(ctx_);
-
-  EXPECT_FALSE(ut_dev_link_down(ctx_));
+  for (const char* name : {"lo", "ut_no_such_if", "lo"}) {
+    ut_dev_set_kernel_if(ctx_, name);
+    ut_dev_link_poll(ctx_);
+    EXPECT_EQ(ut_dev_link_down(ctx_), name[0] == 'u') << name;
+  }
   EXPECT_EQ(ut_dev_link_reads(ctx_), 0);
 }
 

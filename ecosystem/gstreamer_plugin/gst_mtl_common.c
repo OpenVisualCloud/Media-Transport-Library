@@ -17,6 +17,12 @@ struct gst_common_handle {
 
 static struct gst_common_handle common_handle = {0, 0, PTHREAD_MUTEX_INITIALIZER};
 
+int gst_mtl_common_tx_event(void* priv, enum st_event event, void* args) {
+  MTL_MAY_UNUSED(args);
+  g_atomic_int_set((gint*)priv, event == ST_EVENT_FATAL_ERROR);
+  return 0;
+}
+
 gboolean gst_mtl_common_parse_input_finfo(const GstVideoFormatInfo* finfo,
                                           enum st_frame_fmt* fmt) {
   if (finfo->format == GST_VIDEO_FORMAT_v210) {

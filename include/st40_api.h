@@ -86,7 +86,7 @@ typedef struct st_rx_ancillary_session_handle_impl* st40_rx_handle;
  * For ST40_TYPE_FRAME_LEVEL, st40_frame.data/data_size carry one data item of at
  * most 1436 bytes (meta[]/meta_num are ignored), sent as one RTP packet per frame
  * with marker 0, with the Data Item Type and K-bit taken from fmd_dit/fmd_k_bit. A
- * larger item is not sent; the frame is handed back through notify_frame_done. An
+ * larger item is not sent; notify_frame_done gives the frame back as dropped. An
  * empty frame (data_size 0) is sent as a zero-item packet, the RTP header alone.
  * ST 2110-41 requires a packet at least every 500 ms, so keep frames flowing.
  * For ST40_TYPE_RTP_LEVEL, the app builds struct st40_fmd_rtp_hdr packets in
@@ -100,6 +100,12 @@ typedef struct st_rx_ancillary_session_handle_impl* st40_rx_handle;
  * Not compatible with ST40_TX_FLAG_SPLIT_ANC_BY_PKT.
  */
 #define ST40_TX_FLAG_FAST_METADATA (MTL_BIT32(9))
+/**
+ * Flag bit in flags of struct st40_tx_ops.
+ * If set, the library reads notify_event. An application built before that field does
+ * not set it.
+ */
+#define ST40_TX_FLAG_NOTIFY_EVENT (MTL_BIT32(17))
 
 /**
  * DEBUG / test-only mutation pattern for st40 TX.
@@ -410,6 +416,13 @@ struct st40_tx_frame_meta {
   bool second_field;
   /** Timestamp value in the rtp header */
   uint32_t rtp_timestamp;
+  /**
+   * Set by lib for notify_frame_done: ST_FRAME_STATUS_COMPLETE when at least one session
+   * port gave the whole frame to its TX queue, else ST_FRAME_STATUS_DROPPED. A frame
+   * comes back when its pkts are built: those still queued when a link or TX queue fails
+   * are told as COMPLETE.
+   */
+  enum st_frame_status status;
 };
 
 /**
@@ -465,7 +478,8 @@ struct st40_tx_ops {
                         struct st40_tx_frame_meta* meta);
   /**
    * Optional for ST40_TYPE_FRAME_LEVEL. callback when lib finish sending one frame.
-   * frame_idx indicate the frame which finish the transmit.
+   * frame_idx indicate the frame which finish the transmit, meta->status tells if it was
+   * sent.
    * It implicit means the frame ownership is transferred to app.
    * And only non-block method can be used in this callback as it run from lcore tasklet
    * routine.
@@ -499,6 +513,17 @@ struct st40_tx_ops {
   uint32_t fmd_dit;
   /** Optional, only with ST40_TX_FLAG_FAST_METADATA. Data Item K-bit, 0 or 1 */
   uint8_t fmd_k_bit;
+  /**
+   * Optional, read only with ST40_TX_FLAG_NOTIFY_EVENT. Event callback, args: NULL. It
+   * runs in the lcore tasklet with the lock of the session held: it must not block, or
+   * call st40_tx_create(), st40_tx_free(), st40_tx_update_destination() or mtl_stop().
+   * To free the session after an event, do it from another thread.
+   * ST_EVENT_RECOVERY_ERROR: a TX queue hung, and the session sends again or still, with
+   * a new queue, on its other port, or as the queue came back. What it held may be lost.
+   * ST_EVENT_FATAL_ERROR: see enum st_event. Frames still come back while the session has
+   * its TX queue, as ST_FRAME_STATUS_DROPPED.
+   */
+  int (*notify_event)(void* priv, enum st_event event, void* args);
 };
 
 /**

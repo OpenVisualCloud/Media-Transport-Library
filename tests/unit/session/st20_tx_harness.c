@@ -78,6 +78,7 @@ struct ut_txv_ctx {
   uint8_t zc_data[UT_TXV_ZC_FRAMES][UT_TXV_FRAME_SIZE];
   uint16_t notify_frame_done_idx;
   struct st20_tx_frame_meta notify_frame_done_meta;
+  enum st_frame_status notify_frame_done_status;
   enum st21_tx_frame_status frame_status;
   int frame_refcnt;
   int notify_late_calls;
@@ -175,6 +176,8 @@ struct ut_txv_ctx {
   uint8_t recovery_data[UT_TXV_FRAME_SIZE];
   /* ut_txv_pipe_set_link(): bursts may fail; what each leg's ring took since the mark */
   bool pipe_link_mode;
+  bool pipe_refuse[MTL_SESSION_PORT_MAX]; /* ut_txv_pipe_set_socket() */
+  int pipe_refuse_err[MTL_SESSION_PORT_MAX];
   uint64_t pipe_flag_at[MTL_SESSION_PORT_MAX]; /* the poll sets link_down then, 0: none */
   bool pipe_flag_down[MTL_SESSION_PORT_MAX];
   uint64_t pipe_accepted[MTL_SESSION_PORT_MAX];
@@ -213,6 +216,9 @@ struct ut_txv_ctx {
   bool pipe_app_out[UT_TXV_PIPE_FRAMES_MAX]; /* the app handed the frame over */
   int pipe_done_while_built;
   int pipe_done_twice;
+  /* the pkts of the frame each leg's ring took since the app handed it over */
+  int pipe_taken[UT_TXV_PIPE_FRAMES_MAX][MTL_SESSION_PORT_MAX];
+  struct ut_txv_pipe_told pipe_told;
   uint64_t pipe_app_start_ago_ns;
   bool recovery_ext_check;
   int recovery_done_refcnt;
@@ -266,15 +272,19 @@ static int ut_txv_get_next_frame(void* priv, uint16_t* next_frame_idx,
       if (i == cnt - 1) return -EBUSY;
     }
     *next_frame_idx = ctx->pipe_next_frame;
-    void* ext = ctx->pipe_ext_buf[ctx->pipe_next_frame];
+    void* ext = ctx->pipe_next_frame < UT_TXV_PIPE_EXT_MAX
+                    ? ctx->pipe_ext_buf[ctx->pipe_next_frame]
+                    : NULL;
     if (ext) {
       ctx->session.st20_frames[ctx->pipe_next_frame].addr = ext;
       ctx->session.st20_frames[ctx->pipe_next_frame].iova = rte_malloc_virt2iova(ext);
     }
     ctx->pipe_next_frame = (ctx->pipe_next_frame + 1) % cnt;
     ctx->pipe_frames_asked++;
-    if (*next_frame_idx < UT_TXV_PIPE_FRAMES_MAX)
+    if (*next_frame_idx < UT_TXV_PIPE_FRAMES_MAX) {
       ctx->pipe_app_out[*next_frame_idx] = true;
+      memset(ctx->pipe_taken[*next_frame_idx], 0, sizeof(ctx->pipe_taken[0]));
+    }
     if (ctx->pipe_app_start_ago_ns) {
       meta->tfmt = ST10_TIMESTAMP_FMT_TAI;
       meta->timestamp = ctx->mock_ptp_ns - ctx->pipe_app_start_ago_ns;
@@ -293,11 +303,32 @@ static int ut_txv_get_next_frame(void* priv, uint16_t* next_frame_idx,
   return 0;
 }
 
+/* compares the status of a done with what the rings took and sent of the frame */
+static void ut_txv_pipe_judge(struct ut_txv_ctx* ctx, uint16_t frame_idx,
+                              const void* base, enum st_frame_status status) {
+  const struct st_tx_video_session_impl* s = &ctx->session;
+  bool sent = false;
+
+  for (int p = 0; p < s->ops.num_port; p++) {
+    if (ctx->pipe_taken[frame_idx][p] == s->st20_total_pkts &&
+        !ut_txr_unsent_range(ctx->pipe_ring[p], base, s->st20_fb_size, ctx->mock_tsc_ns))
+      sent = true;
+  }
+  if (status == ST_FRAME_STATUS_COMPLETE) {
+    ctx->pipe_told.complete++;
+    if (!sent) ctx->pipe_told.complete_unsent++;
+  } else if (status == ST_FRAME_STATUS_DROPPED) {
+    ctx->pipe_told.dropped++;
+    if (sent) ctx->pipe_told.dropped_sent++;
+  }
+}
+
 static int ut_txv_notify_frame_done(void* priv, uint16_t frame_idx,
                                     struct st20_tx_frame_meta* meta) {
   struct ut_txv_ctx* ctx = priv;
   ctx->notify_frame_done_calls++;
   ctx->notify_frame_done_idx = frame_idx;
+  ctx->notify_frame_done_status = meta->status;
   ctx->notify_frame_done_meta = *meta;
   if (ctx->recovery_ext_check) {
     const struct st_frame_trans* frame = &ctx->session.st20_frames[frame_idx];
@@ -325,6 +356,8 @@ static int ut_txv_notify_frame_done(void* priv, uint16_t frame_idx,
     }
     /* an ext frame clears its addr before the done */
     const void* base = frame->addr ? frame->addr : frame->done_addr;
+    if (frame_idx < UT_TXV_PIPE_FRAMES_MAX && ctx->pipe_ring[MTL_SESSION_PORT_P])
+      ut_txv_pipe_judge(ctx, frame_idx, base, meta->status);
     for (int p = 0; p < ctx->session.ops.num_port; p++) {
       if (!ctx->pipe_ring[p]) continue;
       if (ut_txr_holds_range(ctx->pipe_ring[p], base, ctx->session.st20_fb_size))
@@ -373,9 +406,9 @@ static int ut_txv_st22_get_next_frame(void* priv, uint16_t* next_frame_idx,
 static int ut_txv_st22_notify_frame_done(void* priv, uint16_t frame_idx,
                                          struct st22_tx_frame_meta* meta) {
   struct ut_txv_ctx* ctx = priv;
-  MTL_MAY_UNUSED(meta);
   ctx->notify_frame_done_calls++;
   ctx->notify_frame_done_idx = frame_idx;
+  ctx->notify_frame_done_status = meta->status;
   return 0;
 }
 
@@ -841,6 +874,11 @@ static uint16_t ut_txv_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf** t
   if (ctx->pipe_on) {
     int leg = entry == &ctx->pipe_queue[MTL_SESSION_PORT_R] ? MTL_SESSION_PORT_R
                                                             : MTL_SESSION_PORT_P;
+    if (ctx->pipe_refuse[leg]) { /* a socket holds nothing of what it took */
+      ut_txr_done_cleanup(ctx->pipe_ring[leg], 0, ctx->mock_tsc_ns);
+      entry->refused = ctx->pipe_refuse_err[leg];
+      return 0;
+    }
     uint64_t done[ST_SESSION_MAX_BULK];
     uint64_t grid_tsc = ctx->mock_tsc_ns - ctx->mock_ptp_ns;
     uint16_t tx = ut_txr_xmit_done(ctx->pipe_ring[leg], tx_pkts,
@@ -849,6 +887,9 @@ static uint16_t ut_txv_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf** t
     if (tx < nb_pkts && !ctx->pipe_first_burst_fail)
       ctx->pipe_first_burst_fail = ctx->pipe_step;
     for (uint16_t i = 0; i < tx; i++) {
+      const struct st_frame_trans* frame = st_tx_mbuf_get_priv(tx_pkts[i]);
+      if (frame && frame->idx < UT_TXV_PIPE_FRAMES_MAX)
+        ctx->pipe_taken[frame->idx][leg]++;
       if (st_tx_mbuf_get_idx(tx_pkts[i]) == 0) {
         struct st_rfc4175_video_hdr* hdr =
             rte_pktmbuf_mtod(tx_pkts[i], struct st_rfc4175_video_hdr*);
@@ -1895,6 +1936,7 @@ int ut_txv_run_frame_begin(ut_txv_ctx* ctx, bool st22, enum ut_txv_begin_app app
   out->next_calls = ctx->get_next_frame_calls;
   out->done_calls = ctx->notify_frame_done_calls;
   out->done_idx = ctx->notify_frame_done_idx;
+  out->done_status = ctx->notify_frame_done_status;
   out->user_busy = s->port_user_stats.stat_user_busy;
   out->user_meta_cnt = s->port_user_stats.stat_user_meta_cnt;
   out->first_field = s->port_user_stats.stat_interlace_first_field;
@@ -4635,13 +4677,26 @@ static int ut_txv_pipe_pools(struct ut_txv_ctx* ctx, const struct ut_txv_pipe_ca
   return 0;
 }
 
+static int ut_txv_pipe_lines_ready(void* priv, uint16_t frame_idx,
+                                   struct st20_tx_slice_meta* meta) {
+  struct ut_txv_ctx* ctx = priv;
+  (void)frame_idx;
+  meta->lines_ready = ctx->pipe_case.slice_lines;
+  return 0;
+}
+
+void ut_txv_pipe_set_slice_lines(ut_txv_ctx* ctx, uint16_t lines) {
+  ctx->pipe_case.slice_lines = lines;
+}
+
 int ut_txv_pipe_setup(ut_txv_ctx* ctx, const struct ut_txv_pipe_case* c) {
   static unsigned int ring_idx;
   struct st_tx_video_session_impl* s = &ctx->session;
   struct st20_tx_ops* ops = &s->ops;
   char name[RTE_RING_NAMESIZE];
 
-  ops->type = ST20_TYPE_FRAME_LEVEL;
+  ops->type = c->slice_lines ? ST20_TYPE_SLICE_LEVEL : ST20_TYPE_FRAME_LEVEL;
+  ops->query_frame_lines_ready = ut_txv_pipe_lines_ready;
   ops->fmt = ST20_FMT_YUV_422_10BIT;
   ops->packing = ST20_PACKING_BPM;
   ops->width = c->width;
@@ -4790,6 +4845,12 @@ static struct mt_txq_entry* ut_txv_pipe_new_queue(struct ut_txv_ctx* ctx,
   struct ut_txr* r = ut_txr_create((enum ut_txr_mode)c->ring_mode, c->nb_tx_desc[leg],
                                    UT_TXV_PIPE_RS_THRESH, c->free_thresh, c->wire_ns);
   if (!r) return NULL;
+  /* what the dead ring still holds never leaves */
+  for (int i = 0; i < ctx->session.st20_frames_cnt; i++) {
+    if (ut_txr_unsent_range(ctx->pipe_ring[leg], ctx->session.st20_frames[i].addr,
+                            ctx->session.st20_fb_size, ctx->mock_tsc_ns))
+      ctx->pipe_taken[i][leg] = 0;
+  }
   ctx->pipe_dead[ctx->pipe_dead_cnt++] = ctx->pipe_ring[leg];
   ctx->pipe_ring[leg] = r;
   return &ctx->pipe_queue[leg];
@@ -4872,6 +4933,23 @@ static void ut_txv_pipe_flag(struct ut_txv_ctx* ctx, int leg, bool up) {
   ctx->pipe_flag_down[leg] = !up;
   ctx->pipe_flag_at[leg] = ctx->mock_tsc_ns + ctx->pipe_flag_delay_ns;
   if (up) ctx->pipe_stale_at_up[leg] = ut_txr_in_use(ctx->pipe_ring[leg]);
+}
+
+void ut_txv_pipe_set_socket(ut_txv_ctx* ctx, int leg, bool refuse) {
+  enum mtl_port port = mt_port_logic2phy(ctx->session.port_maps, leg);
+
+  ctx->impl.user_para.pmd[port] = MTL_PMD_KERNEL_SOCKET;
+  ctx->pipe_link_mode = true;
+  ctx->pipe_refuse[leg] = refuse;
+}
+
+void ut_txv_pipe_refuse(ut_txv_ctx* ctx, int leg, int err) {
+  ut_txv_pipe_set_socket(ctx, leg, err != 0);
+  ctx->pipe_refuse_err[leg] = err;
+}
+
+int ut_txv_pipe_recovery_events(const ut_txv_ctx* ctx) {
+  return ctx->recovery_events;
 }
 
 void ut_txv_pipe_set_link(ut_txv_ctx* ctx, int leg, bool up) {
@@ -4989,6 +5067,15 @@ int ut_txv_pipe_done_while_up_unsent(const ut_txv_ctx* ctx) {
 
 int ut_txv_pipe_done_while_built(const ut_txv_ctx* ctx) {
   return ctx->pipe_done_while_built;
+}
+
+void ut_txv_pipe_get_told(ut_txv_ctx* ctx, struct ut_txv_pipe_told* told) {
+  *told = ctx->pipe_told;
+  memset(&ctx->pipe_told, 0, sizeof(ctx->pipe_told));
+}
+
+uint64_t ut_txv_pipe_frames_counted(const ut_txv_ctx* ctx, int leg) {
+  return ctx->session.port_user_stats.common.port[leg].frames;
 }
 
 int ut_txv_pipe_done_twice(const ut_txv_ctx* ctx) {

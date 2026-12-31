@@ -9,9 +9,12 @@
 #include "common/ut_tx_ring.h"
 #include "datapath/mt_queue.h"
 #include "dev/mt_dev.h"
+#include "mt_admin.h"
 #include "mt_main.h"
 #include "session/st40_tx_harness.h"
 #include "st2110/st_tx_ancillary_session.h"
+
+#define UT_PIPE_FRAMES_MAX 4096
 
 struct ut_txa_ctx {
   struct mtl_main_impl impl;
@@ -37,13 +40,41 @@ struct ut_txa_ctx {
   /* ut_txa_pipe_*(): the session and its transmitter over ut_txr rings */
   bool pipe_on;
   struct ut_txr* pipe_ring[MTL_SESSION_PORT_MAX];
-  struct mt_txq_entry pipe_queue[MTL_SESSION_PORT_MAX];
+  struct mt_txq_entry pipe_queue[2][MTL_SESSION_PORT_MAX]; /* in use, and the next */
   struct st_ancillary_transmitter_impl pipe_trs;
   struct rte_mbuf* pipe_held[UT_TXA_PIPE_HOLD_MAX];
   int pipe_held_cnt;
   uint64_t pipe_step;
   uint64_t pipe_first_alloc_fail;
   uint64_t pipe_first_burst_fail;
+  /* ut_txa_pipe_set_link(): bursts may fail; the pkts each leg's ring took */
+  bool pipe_link_mode;
+  uint64_t pipe_flag_at[MTL_SESSION_PORT_MAX]; /* the poll sets link_down then, 0: none */
+  bool pipe_flag_down[MTL_SESSION_PORT_MAX];
+  uint64_t pipe_accepted[MTL_SESSION_PORT_MAX];
+  int told[ST_FRAME_STATUS_MAX]; /* frame dones by status */
+  struct ut_txa_pipe_case pipe_case;
+  /* mt_txq_get() gives a new one for the leg marked fatal while free ones are left */
+  int pipe_free_queues;
+  bool pipe_new_hung; /* a new queue hangs too */
+  int pipe_marked_leg;
+  int pipe_gen[MTL_SESSION_PORT_MAX]; /* the entry in use */
+  struct ut_txr* pipe_fresh;
+  int pipe_refuse_err[MTL_SESSION_PORT_MAX];
+  int pipe_refuse_every; /* ut_txa_pipe_refuse_every() */
+  int pipe_tries;
+  int pipe_dones;
+  bool pipe_lost[UT_PIPE_FRAMES_MAX];
+  enum st_frame_status pipe_told[UT_PIPE_FRAMES_MAX];
+  int pipe_refuse; /* bursts to refuse yet */
+  int pipe_old_pool_pkts;
+  bool pipe_no_frames;
+  int rtp_done;
+  struct ut_txr* pipe_dead[UT_TXA_PIPE_DEAD_MAX];
+  int pipe_dead_cnt;
+  int recovery_events;
+  int fatal_events;
+  bool free_stuck; /* no queue drains */
 };
 
 static uint64_t ut_txa_ptp_time_fn(struct mtl_main_impl* impl, enum mtl_port port) {
@@ -67,6 +98,7 @@ static int ut_txa_notify_frame_late(void* priv, uint64_t epoch_skipped) {
 static int ut_txa_get_next_frame(void* priv, uint16_t* next_frame_idx,
                                  struct st40_tx_frame_meta* meta) {
   struct ut_txa_ctx* ctx = priv;
+  if (ctx->pipe_no_frames) return -EBUSY;
   if (ctx->get_next_frame_calls >= ctx->frame_count) return -EIO;
   ctx->get_next_frame_calls++;
   *next_frame_idx = 0;
@@ -81,11 +113,22 @@ static int ut_txa_notify_frame_done(void* priv, uint16_t frame_idx,
   ctx->notify_frame_done_calls++;
   ctx->notify_frame_done_idx = frame_idx;
   ctx->notify_frame_done_meta = *meta;
+  if (meta->status < ST_FRAME_STATUS_MAX) ctx->told[meta->status]++;
+  if (ctx->pipe_dones < UT_PIPE_FRAMES_MAX)
+    ctx->pipe_told[ctx->pipe_dones++] = meta->status;
+  return 0;
+}
+
+static int ut_txa_notify_event(void* priv, enum st_event event, void* args) {
+  struct ut_txa_ctx* ctx = priv;
+  (void)args;
+  if (event == ST_EVENT_RECOVERY_ERROR) ctx->recovery_events++;
+  if (event == ST_EVENT_FATAL_ERROR) ctx->fatal_events++;
   return 0;
 }
 
 static int ut_txa_notify_rtp_done(void* priv) {
-  (void)priv;
+  ((struct ut_txa_ctx*)priv)->rtp_done++;
   return 0;
 }
 
@@ -93,7 +136,20 @@ static struct ut_txa_ctx* ut_txa_active_ctx;
 
 static uint16_t ut_txa_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf** tx_pkts,
                                  uint16_t nb_pkts);
+static struct mt_txq_entry* ut_txa_txq_get(struct mtl_main_impl* impl, enum mtl_port port,
+                                           struct mt_txq_flow* flow);
+static int ut_txa_txq_put(struct mt_txq_entry* entry);
+static int ut_txa_txq_flush(struct mt_txq_entry* entry, struct rte_mbuf* pad);
+static int ut_txa_txq_done_cleanup(struct mt_txq_entry* entry);
+static int ut_txa_txq_fatal_error(struct mt_txq_entry* entry);
+static int ut_txa_txq_fatal_clear(struct mt_txq_entry* entry);
 
+#define mt_txq_flush ut_txa_txq_flush
+#define mt_txq_fatal_clear ut_txa_txq_fatal_clear
+#define mt_txq_get ut_txa_txq_get
+#define mt_txq_put ut_txa_txq_put
+#define mt_txq_done_cleanup ut_txa_txq_done_cleanup
+#define mt_txq_fatal_error ut_txa_txq_fatal_error
 #define mt_get_tsc ut_txa_tsc_time_fn
 #define mt_txq_burst ut_txa_txq_burst
 #include "st2110/st_tx_ancillary_session.c"
@@ -104,17 +160,86 @@ static uint16_t ut_txa_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf** t
 #undef st_ancillary_transmitter_init
 #undef mt_txq_burst
 #undef mt_get_tsc
+#undef mt_txq_fatal_error
+#undef mt_txq_done_cleanup
+#undef mt_txq_put
+#undef mt_txq_get
+#undef mt_txq_flush
+#undef mt_txq_fatal_clear
+
+static struct mt_txq_entry* ut_txa_txq_get(struct mtl_main_impl* impl, enum mtl_port port,
+                                           struct mt_txq_flow* flow) {
+  struct ut_txa_ctx* ctx = ut_txa_active_ctx;
+
+  if (!ctx || !ctx->pipe_on) return mt_txq_get(impl, port, flow);
+  const struct ut_txa_pipe_case* c = &ctx->pipe_case;
+  int leg = ctx->pipe_marked_leg;
+  if (!ctx->pipe_free_queues) return NULL;
+  ctx->pipe_free_queues--;
+  ctx->pipe_fresh = ut_txr_create((enum ut_txr_mode)c->ring_mode, c->nb_tx_desc[leg], 32,
+                                  c->free_thresh, ctx->pipe_new_hung ? UT_TXR_HUNG : 1);
+  return ctx->pipe_fresh ? &ctx->pipe_queue[!ctx->pipe_gen[leg]][leg] : NULL;
+}
+
+static int ut_txa_txq_flush(struct mt_txq_entry* entry, struct rte_mbuf* pad) {
+  struct ut_txa_ctx* ctx = ut_txa_active_ctx;
+
+  return ctx && ctx->free_stuck ? -EIO : mt_txq_flush(entry, pad);
+}
+
+static int ut_txa_txq_put(struct mt_txq_entry* entry) {
+  struct ut_txa_ctx* ctx = ut_txa_active_ctx;
+
+  if (!ctx || !ctx->pipe_on) return mt_txq_put(entry);
+  if (ctx->pipe_dead_cnt >= UT_TXA_PIPE_DEAD_MAX) return -ENOSPC;
+  int leg = ctx->pipe_marked_leg;
+  ctx->pipe_dead[ctx->pipe_dead_cnt++] = ctx->pipe_ring[leg]; /* it keeps its mbufs */
+  ctx->pipe_ring[leg] = ctx->pipe_fresh;
+  ctx->pipe_gen[leg] = !ctx->pipe_gen[leg];
+  return 0;
+}
+
+static int ut_txa_txq_done_cleanup(struct mt_txq_entry* entry) {
+  if (ut_txa_active_ctx && ut_txa_active_ctx->pipe_on) return 0;
+  return mt_txq_done_cleanup(entry);
+}
+
+static int ut_txa_txq_fatal_error(struct mt_txq_entry* entry) {
+  struct ut_txa_ctx* ctx = ut_txa_active_ctx;
+
+  if (!ctx || !ctx->pipe_on) return mt_txq_fatal_error(entry);
+  ctx->pipe_marked_leg = (int)(entry - &ctx->pipe_queue[0][0]) % MTL_SESSION_PORT_MAX;
+  return 0;
+}
+
+static int ut_txa_txq_fatal_clear(struct mt_txq_entry* entry) {
+  if (ut_txa_active_ctx && ut_txa_active_ctx->pipe_on) return 0;
+  return mt_txq_fatal_clear(entry);
+}
 
 static uint16_t ut_txa_txq_burst(struct mt_txq_entry* entry, struct rte_mbuf** tx_pkts,
                                  uint16_t nb_pkts) {
   struct ut_txa_ctx* ctx = ut_txa_active_ctx;
 
   if (!ctx || !ctx->pipe_on) return mt_txq_burst(entry, tx_pkts, nb_pkts);
-  int leg = entry == &ctx->pipe_queue[MTL_SESSION_PORT_R] ? MTL_SESSION_PORT_R
-                                                          : MTL_SESSION_PORT_P;
+  if (ctx->pipe_refuse) {
+    ctx->pipe_refuse--;
+    entry->refused = 0;
+    return 0;
+  }
+  int leg = (int)(entry - &ctx->pipe_queue[0][0]) % MTL_SESSION_PORT_MAX;
+  if (tx_pkts[0]->pool != ctx->session.mbuf_mempool_hdr[leg]) ctx->pipe_old_pool_pkts++;
+  entry->refused = ctx->pipe_refuse_err[leg];
+  int frame = ctx->pipe_tries++;
+  if (ctx->pipe_refuse_every && ctx->pipe_tries % ctx->pipe_refuse_every == 0) {
+    if (frame < UT_PIPE_FRAMES_MAX) ctx->pipe_lost[frame] = true;
+    entry->refused = EPERM;
+  }
+  if (entry->refused) return 0;
   uint16_t tx = ut_txr_xmit(ctx->pipe_ring[leg], tx_pkts, nb_pkts, ctx->mock_tsc_ns);
   if (tx < nb_pkts && !ctx->pipe_first_burst_fail)
     ctx->pipe_first_burst_fail = ctx->pipe_step;
+  ctx->pipe_accepted[leg] += tx;
   return tx;
 }
 
@@ -133,6 +258,9 @@ ut_txa_ctx* ut_txa_create(void) {
   ctx->mgr.max_idx = 1;
   rte_spinlock_init(&ctx->mgr.mutex[0]);
   ctx->session.mgr = &ctx->mgr;
+  ctx->session.active = true;
+  for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) ctx->session.shared_queue[i] = true;
+  ctx->mgr.tx_hang_detect_time_thresh = NS_PER_S;
   ut_txa_set_frame_time(ctx, NS_PER_MS);
   ctx->session.pacing.max_onward_epochs = 3;
   ctx->session.fps_tm.sampling_clock_rate = ST10_VIDEO_SAMPLING_RATE_90K;
@@ -140,6 +268,8 @@ ut_txa_ctx* ut_txa_create(void) {
   ctx->session.ops.get_next_frame = ut_txa_get_next_frame;
   ctx->session.ops.notify_frame_done = ut_txa_notify_frame_done;
   ctx->session.ops.notify_frame_late = ut_txa_notify_frame_late;
+  ctx->session.ops.notify_event = ut_txa_notify_event;
+  ctx->session.ops.flags = ST40_TX_FLAG_NOTIFY_EVENT;
   ctx->session.ops.priv = ctx;
   ctx->frame_count = 1;
   ctx->mgr.sessions[0] = &ctx->session;
@@ -622,6 +752,34 @@ int ut_txa_build_rtp_packet(ut_txa_ctx* ctx, struct rte_mbuf* pkt) {
                                                ctx->session.st40_anc_idx);
 }
 
+int ut_txa_attach_shares(ut_txa_ctx* ctx, const enum mtl_pmd_type pmd[2],
+                         bool shares[2]) {
+  struct st40_tx_ops ops;
+  struct mt_txq_entry queue;
+
+  memset(&ops, 0, sizeof(ops));
+  memset(&queue, 0, sizeof(queue));
+  ctx->impl.user_para.num_ports = 2;
+  ops.num_port = 2;
+  for (int i = 0; i < 2; i++) {
+    (void)snprintf(ctx->impl.user_para.port[i], MTL_PORT_MAX_LEN, "ut_txa_p%d", i);
+    (void)snprintf(ops.port[i], MTL_PORT_MAX_LEN, "ut_txa_p%d", i);
+    ctx->impl.user_para.pmd[i] = pmd[i];
+    /* an attach that takes the manager's queue asks for a new one, as it is hung */
+    ctx->mgr.queue[i] = &queue;
+    ctx->mgr.tx_link[i].hung = true;
+  }
+  /* stops the attach past the ports and before any resource */
+  ops.fps = ST_FPS_MAX;
+  int ret = tx_ancillary_session_attach(&ctx->impl, &ctx->mgr, &ctx->session, &ops);
+  for (int i = 0; i < 2; i++) {
+    shares[i] = ctx->mgr.tx_link[i].renew;
+    ctx->mgr.queue[i] = NULL;
+    memset(&ctx->mgr.tx_link[i], 0, sizeof(ctx->mgr.tx_link[i]));
+  }
+  return ret < 0 ? 0 : -EIO;
+}
+
 int ut_txa_attach_ports(ut_txa_ctx* ctx, bool random_src_port) {
   struct st40_tx_ops ops;
 
@@ -794,7 +952,8 @@ int ut_txa_pipe_setup(ut_txa_ctx* ctx, const struct ut_txa_pipe_case* c) {
   s->st40_frame_stat = ST40_TX_STAT_WAIT_FRAME;
   s->calculate_time_cursor = true;
   s->tx_no_chain = c->copy;
-  s->shared_queue = c->shared;
+  for (int i = 0; i < MTL_SESSION_PORT_MAX; i++)
+    s->shared_queue[i] = c->shared && !c->own_queue[i];
   s->socket_id = (int)rte_socket_id();
   s->ops.num_port = c->num_port;
   s->ops.type = ST40_TYPE_FRAME_LEVEL;
@@ -802,6 +961,7 @@ int ut_txa_pipe_setup(ut_txa_ctx* ctx, const struct ut_txa_pipe_case* c) {
   ctx->mock_ptp_ns = 1000ull * NS_PER_S;
   tx_ancillary_session_reset_pacing_epoch(&ctx->impl, s);
   ctx->impl.user_para.num_ports = c->num_port;
+  ctx->pipe_case = *c;
   ctx->pipe_trs.parent = &ctx->impl;
   ctx->pipe_trs.mgr = mgr;
   for (int i = 0; i < c->num_port; i++) {
@@ -813,14 +973,14 @@ int ut_txa_pipe_setup(ut_txa_ctx* ctx, const struct ut_txa_pipe_case* c) {
     ctx->pipe_ring[i] = ut_txr_create((enum ut_txr_mode)c->ring_mode, c->nb_tx_desc[i],
                                       32, c->free_thresh, c->hung[i] ? UT_TXR_HUNG : 1);
     if (!ctx->pipe_ring[i]) return -ENOMEM;
-    if (s->shared_queue) {
+    if (s->shared_queue[i]) {
       (void)snprintf(name, sizeof(name), "ut_txa_pipe_%u", ring_idx++);
       mgr->ring[i] = rte_ring_create(name, ST_TX_ANC_SESSIONS_RING_SIZE, s->socket_id,
                                      RING_F_MP_HTS_ENQ | RING_F_SC_DEQ);
       if (!mgr->ring[i]) return -ENOMEM;
-      mgr->queue[i] = &ctx->pipe_queue[i];
+      mgr->queue[i] = &ctx->pipe_queue[0][i];
     } else {
-      s->queue[i] = &ctx->pipe_queue[i];
+      s->queue[i] = &ctx->pipe_queue[0][i];
     }
   }
   if (ut_txa_pipe_pools(ctx, c) < 0) return -ENOMEM;
@@ -830,6 +990,154 @@ int ut_txa_pipe_setup(ut_txa_ctx* ctx, const struct ut_txa_pipe_case* c) {
 
 void ut_txa_pipe_hang(ut_txa_ctx* ctx, int leg) {
   ut_txr_set_drain_ns(ctx->pipe_ring[leg], UT_TXR_HUNG);
+}
+
+void ut_txa_pipe_set_link(ut_txa_ctx* ctx, int leg, bool up) {
+  ctx->pipe_link_mode = true;
+  ctx->pipe_flag_down[leg] = !up;
+  ctx->pipe_flag_at[leg] = ctx->mock_tsc_ns + (uint64_t)MT_ADMIN_LINK_POLL_US * NS_PER_US;
+  if (up)
+    ut_txr_resume(ctx->pipe_ring[leg], 1, ctx->mock_tsc_ns);
+  else
+    ut_txr_set_drain_ns(ctx->pipe_ring[leg], UT_TXR_HUNG);
+}
+
+void ut_txa_pipe_set_flag(ut_txa_ctx* ctx, int leg, bool up) {
+  rte_atomic32_set(&ctx->impl.inf[leg].link_down, !up);
+}
+
+void ut_txa_pipe_lose_queue(ut_txa_ctx* ctx, int leg, bool new_queue) {
+  ctx->pipe_link_mode = true;
+  ctx->pipe_free_queues = new_queue ? INT_MAX : 0;
+  ut_txa_pipe_hang(ctx, leg);
+}
+
+void ut_txa_pipe_set_free_queues(ut_txa_ctx* ctx, int nb, bool hung) {
+  ctx->pipe_free_queues = nb;
+  ctx->pipe_new_hung = hung;
+}
+
+void ut_txa_pipe_end_stall(ut_txa_ctx* ctx, int leg) {
+  ut_txr_resume(ctx->pipe_ring[leg], 1, ctx->mock_tsc_ns);
+}
+
+void ut_txa_pipe_set_kernel(ut_txa_ctx* ctx) {
+  for (int i = 0; i < MTL_PORT_MAX; i++)
+    ctx->impl.user_para.pmd[i] = MTL_PMD_KERNEL_SOCKET;
+}
+
+void ut_txa_pipe_refuse_leg(ut_txa_ctx* ctx, int leg, int err) {
+  ctx->pipe_link_mode = true;
+  ctx->pipe_refuse_err[leg] = err;
+}
+
+void ut_txa_pipe_refuse_every(ut_txa_ctx* ctx, int every) {
+  ctx->pipe_link_mode = true;
+  ctx->pipe_refuse_every = every;
+}
+
+int ut_txa_pipe_wrong_drops(const ut_txa_ctx* ctx, int* lost) {
+  int frames = RTE_MIN(ctx->pipe_dones, ctx->pipe_tries);
+  int wrong = 0;
+
+  *lost = 0;
+  for (int i = 0; i < frames; i++) {
+    if (ctx->pipe_lost[i])
+      (*lost)++;
+    else if (ctx->pipe_told[i] == ST_FRAME_STATUS_DROPPED)
+      wrong++;
+  }
+  return wrong;
+}
+
+void ut_txa_pipe_refuse(ut_txa_ctx* ctx, int bursts) {
+  ctx->pipe_link_mode = true;
+  ctx->pipe_refuse = bursts;
+}
+
+void ut_txa_pipe_stop_frames(ut_txa_ctx* ctx, bool stop) {
+  ctx->pipe_no_frames = stop;
+}
+
+void ut_txa_pipe_clear_event_flag(ut_txa_ctx* ctx) {
+  ctx->session.ops.flags &= ~ST40_TX_FLAG_NOTIFY_EVENT;
+}
+
+int ut_txa_pipe_old_pool_pkts(const ut_txa_ctx* ctx) {
+  return ctx->pipe_old_pool_pkts;
+}
+
+struct rte_mempool* ut_txa_pipe_block_pool(ut_txa_ctx* ctx) {
+  const struct st_tx_ancillary_session_impl* s = &ctx->session;
+  char name[64];
+
+  (void)snprintf(name, sizeof(name), "%sM%dS%dP0_HDR_%d_%d", ST_TX_ANCILLARY_PREFIX,
+                 ctx->mgr.idx, s->idx, s->recovery_idx + 1, ctx->impl.mempool_idx);
+  return rte_pktmbuf_pool_create(name, 8, 0, 0, RTE_PKTMBUF_HEADROOM,
+                                 (int)rte_socket_id());
+}
+
+int ut_txa_pipe_queues_lost(const ut_txa_ctx* ctx) {
+  return ctx->pipe_dead_cnt;
+}
+
+int ut_txa_pipe_put_rtp(ut_txa_ctx* ctx, int pkts) {
+  struct st_tx_ancillary_session_impl* s = &ctx->session;
+
+  if (!s->packet_ring) s->packet_ring = ut_ring_create("ut_txa_pipe_rtp", 32);
+  if (!s->packet_ring) return -ENOMEM;
+  s->ops.notify_rtp_done = ut_txa_notify_rtp_done;
+  for (int i = 0; i < pkts; i++) {
+    struct rte_mbuf* m = rte_pktmbuf_alloc(ut_pool());
+    if (!m || rte_ring_sp_enqueue(s->packet_ring, m) < 0) return -ENOSPC;
+  }
+  return 0;
+}
+
+int ut_txa_take_rtp_done(ut_txa_ctx* ctx) {
+  int n = ctx->rtp_done;
+  ctx->rtp_done = 0;
+  return n;
+}
+
+void ut_txa_pipe_split(ut_txa_ctx* ctx, int pkts) {
+  ctx->session.split_payload = true;
+  ctx->frame_data.meta_num = pkts;
+}
+
+int ut_txa_pipe_attach(ut_txa_ctx* ctx, int leg) {
+  ctx->pipe_free_queues = 1;
+  ut_txa_active_ctx = ctx;
+  int ret = tx_ancillary_sessions_mgr_init_hw(&ctx->impl, &ctx->mgr, (enum mtl_port)leg);
+  ut_txa_active_ctx = NULL;
+  return ret;
+}
+
+void ut_txa_take_events(ut_txa_ctx* ctx, int* recovery, int* fatal) {
+  *recovery = ctx->recovery_events;
+  *fatal = ctx->fatal_events;
+  ctx->recovery_events = 0;
+  ctx->fatal_events = 0;
+}
+
+void ut_txa_pipe_get_told(ut_txa_ctx* ctx, int* complete, int* dropped) {
+  *complete = ctx->told[ST_FRAME_STATUS_COMPLETE];
+  *dropped = ctx->told[ST_FRAME_STATUS_DROPPED];
+  memset(ctx->told, 0, sizeof(ctx->told));
+}
+
+uint64_t ut_txa_pipe_take_accepted(ut_txa_ctx* ctx, int leg) {
+  uint64_t n = ctx->pipe_accepted[leg];
+  ctx->pipe_accepted[leg] = 0;
+  return n;
+}
+
+uint64_t ut_txa_pipe_frames(const ut_txa_ctx* ctx, int leg) {
+  return ctx->session.port_user_stats.common.port[leg].frames;
+}
+
+uint64_t ut_txa_pipe_packets(const ut_txa_ctx* ctx, int leg) {
+  return ctx->session.port_user_stats.common.port[leg].packets;
 }
 
 static struct rte_mempool* ut_txa_pipe_mempool(const struct ut_txa_ctx* ctx, int pool) {
@@ -848,15 +1156,37 @@ void ut_txa_pipe_run(ut_txa_ctx* ctx, uint64_t duration_ns, uint64_t step_ns) {
 
   ut_txa_active_ctx = ctx;
   while (ctx->mock_tsc_ns < end && !ctx->pipe_first_alloc_fail &&
-         !ctx->pipe_first_burst_fail) {
+         (!ctx->pipe_first_burst_fail || ctx->pipe_link_mode)) {
     ctx->pipe_step++;
+    for (int i = 0; i < ctx->session.ops.num_port; i++) {
+      if (!ctx->pipe_flag_at[i] || ctx->mock_tsc_ns < ctx->pipe_flag_at[i]) continue;
+      ctx->pipe_flag_at[i] = 0;
+      rte_atomic32_set(&ctx->impl.inf[i].link_down, ctx->pipe_flag_down[i]);
+    }
     tx_ancillary_sessions_tasklet_handler(&ctx->mgr);
     ut_txa_pipe_note(ctx);
-    if (ctx->session.shared_queue) st_ancillary_trs_tasklet_handler(&ctx->pipe_trs);
+    if (tx_ancillary_session_shares(&ctx->session))
+      st_ancillary_trs_tasklet_handler(&ctx->pipe_trs);
     ctx->mock_tsc_ns += step_ns;
     ctx->mock_ptp_ns += step_ns;
   }
   ut_txa_active_ctx = NULL;
+}
+
+/* the pools of the recoveries, held by a dead ring until a port stop */
+static void ut_txa_pipe_find_pool(struct rte_mempool* mp, void* arg) {
+  if (!strncmp(mp->name, ST_TX_ANCILLARY_PREFIX "M", strlen(ST_TX_ANCILLARY_PREFIX) + 1))
+    *(struct rte_mempool**)arg = mp;
+}
+
+static void ut_txa_pipe_free_new_pools(void) {
+  struct rte_mempool* mp;
+
+  do {
+    mp = NULL;
+    rte_mempool_walk(ut_txa_pipe_find_pool, &mp);
+    rte_mempool_free(mp);
+  } while (mp);
 }
 
 int ut_txa_pipe_teardown(ut_txa_ctx* ctx) {
@@ -879,6 +1209,8 @@ int ut_txa_pipe_teardown(ut_txa_ctx* ctx) {
     mgr->queue[i] = NULL;
     s->queue[i] = NULL;
   }
+  for (int i = 0; i < ctx->pipe_dead_cnt; i++) ut_txr_destroy(ctx->pipe_dead[i]);
+  ctx->pipe_dead_cnt = 0;
   for (int i = 0; i < ctx->pipe_held_cnt; i++) rte_pktmbuf_free(ctx->pipe_held[i]);
   ctx->pipe_held_cnt = 0;
   for (int i = 0; i <= UT_TXA_PIPE_CHAIN; i++) {
@@ -892,6 +1224,10 @@ int ut_txa_pipe_teardown(ut_txa_ctx* ctx) {
   s->mbuf_mempool_hdr[MTL_SESSION_PORT_P] = NULL;
   s->mbuf_mempool_hdr[MTL_SESSION_PORT_R] = NULL;
   s->mbuf_mempool_chain = NULL;
+  ut_txa_pipe_free_new_pools();
+  if (s->packet_ring) ut_ring_drain(s->packet_ring);
+  rte_ring_free(s->packet_ring);
+  s->packet_ring = NULL;
   s->st40_frames = NULL;
   ctx->pipe_on = false;
   return ret;
@@ -916,4 +1252,48 @@ unsigned int ut_txa_pipe_mempool_n(ut_txa_ctx* ctx, int leg) {
   struct st_tx_ancillary_session_impl* s = &ctx->session;
   return tx_ancillary_session_mempool_n(&ctx->impl, s,
                                         mt_port_logic2phy(s->port_maps, leg));
+}
+
+int ut_txa_free_then_get(ut_txa_ctx* ctx, const struct ut_txa_free_case* c) {
+  struct mtl_main_impl* impl = &ctx->impl;
+  struct mt_interface* inf = &impl->inf[MTL_PORT_P];
+  struct st_tx_ancillary_session_impl* s = &ctx->session;
+  struct mt_tx_queue queues[4];
+  struct mt_txq_flow flow;
+  int nb = 1;
+  struct mt_txq_entry** queue = c->mgr ? &ctx->mgr.queue[0] : &s->queue[0];
+
+  memset(queues, 0, sizeof(queues));
+  memset(&flow, 0, sizeof(flow));
+  for (uint16_t q = 0; q < 4; q++) queues[q].queue_id = q;
+  inf->tx_queues = queues;
+  inf->nb_tx_q = (uint16_t)(nb + c->free_queues);
+  mt_pthread_mutex_init(&inf->tx_queues_mutex, NULL);
+  inf->pad = rte_pktmbuf_alloc(ut_pool());
+  s->ops.num_port = 1;
+  for (int j = 0; j < nb; j++) {
+    queue[j] = mt_txq_get(impl, MTL_PORT_P, &flow);
+    if (!queue[j]) return -ENOMEM;
+  }
+  (c->mgr ? &ctx->mgr.tx_link[0] : &s->tx_link[0])->hung = c->hung;
+  if (c->shared_txq) impl->user_para.flags |= MTL_FLAG_SHARED_TX_QUEUE;
+  ctx->free_stuck = c->stuck;
+  ut_txa_active_ctx = ctx;
+  if (c->mgr)
+    tx_ancillary_sessions_mgr_uinit_hw(&ctx->mgr, MTL_PORT_P);
+  else
+    tx_ancillary_session_uinit_queue(impl, s);
+  ut_txa_active_ctx = NULL;
+  ctx->free_stuck = false;
+  impl->user_para.flags = 0;
+
+  struct mt_txq_entry* entry = mt_txq_get(impl, MTL_PORT_P, &flow);
+  int id = entry ? (int)mt_txq_queue_id(entry) : -EIO;
+  if (entry) mt_txq_put(entry);
+  rte_pktmbuf_free(inf->pad);
+  inf->pad = NULL;
+  mt_pthread_mutex_destroy(&inf->tx_queues_mutex);
+  inf->tx_queues = NULL;
+  inf->nb_tx_q = 0;
+  return id;
 }

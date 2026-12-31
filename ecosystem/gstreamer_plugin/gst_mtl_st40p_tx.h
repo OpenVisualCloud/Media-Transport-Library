@@ -86,6 +86,7 @@ struct _Gst_Mtl_St40p_Tx {
   GstBaseSink element;
   mtl_handle mtl_lib_handle;
   st40p_tx_handle tx_handle;
+  gint queue_lost;
   guint frame_size;
 
   /* arguments */

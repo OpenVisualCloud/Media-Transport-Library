@@ -121,6 +121,9 @@ int ut22p_tx_put_frame_abort(ut22p_tx_ctx* ctx, struct st_frame* frame);
  * no ENCODED frame is pending. */
 int ut22p_tx_next_frame(ut22p_tx_ctx* ctx, uint16_t* idx);
 int ut22p_tx_frame_done(ut22p_tx_ctx* ctx, uint16_t idx);
+/* the same with the status the transport tells */
+int ut22p_tx_frame_done_status(ut22p_tx_ctx* ctx, uint16_t idx,
+                               enum st_frame_status status);
 
 /* Buffer index that a user-facing frame belongs to. */
 int ut22p_tx_frame_idx(const struct st_frame* frame);

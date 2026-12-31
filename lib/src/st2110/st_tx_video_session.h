@@ -31,6 +31,18 @@ static inline void st_tx_video_frame_link_pin(struct st_frame_trans* frame,
   rte_mbuf_ext_refcnt_update(frame->sh_cur, 1);
 }
 
+/* before pkts of leg s_port are thrown away: that leg does not send their frames */
+static inline void st_tx_video_pkts_unsent(struct st_tx_video_session_impl* s,
+                                           enum mtl_session_port s_port,
+                                           struct rte_mbuf** pkts, unsigned int nb_pkts) {
+  if (!s->st20_frames) return; /* RTP level */
+  for (unsigned int i = 0; i < nb_pkts; i++) {
+    struct st_frame_trans* frame = st_tx_mbuf_get_priv(pkts[i]);
+    if (frame && st_tx_mbuf_get_idx(pkts[i]) != ST_TX_DUMMY_PKT_IDX)
+      frame->tx_unsent |= 1 << s_port;
+  }
+}
+
 int st_tx_video_sessions_sch_init(struct mtl_main_impl* impl, struct mtl_sch_impl* sch);
 
 int st_tx_video_sessions_sch_uinit(struct mtl_main_impl* impl, struct mtl_sch_impl* sch);

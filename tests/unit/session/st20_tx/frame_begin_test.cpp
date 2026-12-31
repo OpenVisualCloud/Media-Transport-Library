@@ -80,6 +80,7 @@ TEST_P(St20TxFrameBeginTest, MetaTooLargeIsRefused) {
   EXPECT_EQ(GetParam().st22 ? 1 : 0, out.done_calls);
   if (GetParam().st22) {
     EXPECT_EQ(0, out.done_idx);
+    EXPECT_EQ(ST_FRAME_STATUS_DROPPED, out.done_status);
   }
 }
 

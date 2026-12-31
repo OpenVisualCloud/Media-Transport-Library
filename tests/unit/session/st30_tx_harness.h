@@ -74,6 +74,9 @@ int ut_txa30_sync_pacing(ut_txa30_ctx* ctx, uint64_t required_tai);
  * reporting the mbufs its pool still has in use. Returns 0 on success. */
 int ut_txa30_build_chain_r_dry(ut_txa30_ctx* ctx, unsigned int* pool_in_use);
 
+/* which of its two ports a session puts on the manager's queue */
+int ut_txa30_attach_shares(ut_txa30_ctx* ctx, const enum mtl_pmd_type pmd[2],
+                           bool shares[2]);
 /* The UDP ports tx_audio_session_attach() gives a session whose ops set none, then the
  * ones of a tx_audio_session_update_dst() to a destination without a port. */
 int ut_txa30_attach_ports(ut_txa30_ctx* ctx, bool random_src_port);
@@ -125,7 +128,11 @@ uint64_t ut_txa30_rl_queued_ns(const ut_txa30_ctx* ctx);
 uint64_t ut_txa30_slept_ns(const ut_txa30_ctx* ctx);
 
 /* ── session and transmitter over modeled NIC rings ───────────────────── */
-enum { UT_TXA30_PIPE_HOLD_MAX = 1024, UT_TXA30_PIPE_CHAIN = 2 };
+enum {
+  UT_TXA30_PIPE_HOLD_MAX = 1024,
+  UT_TXA30_PIPE_CHAIN = 2,
+  UT_TXA30_PIPE_DEAD_MAX = 8
+};
 enum ut_txa30_pipe_pacing {
   UT_TXA30_PIPE_TSC_SHARED, /* the manager ring and audio transmitter, the default */
   UT_TXA30_PIPE_TSC_DEDICATED,
@@ -140,8 +147,10 @@ struct ut_txa30_pipe_case {
   enum ut_txa30_pipe_pacing pacing;
   int num_port;
   bool copy;
+  bool own_queue[2]; /* not the manager's, as a kernel socket port beside a NIC's */
   uint16_t nb_tx_desc[2];
-  int ring_mode; /* enum ut_txr_mode */
+  int ring_mode;  /* enum ut_txr_mode */
+  int frame_pkts; /* 10 when 0 */
   uint16_t free_thresh;
   bool hung[2];
   /* exact header pool of each leg and chain pool; tx_audio_session_mempool_init()'s
@@ -172,21 +181,78 @@ unsigned int ut_txa30_pipe_mempool_n(ut_txa30_ctx* ctx, int leg);
 
 /* the link flag of every port, as mt_dev_link_poll() sets it */
 void ut_txa30_set_link_down(ut_txa30_ctx* ctx, bool down);
-/* st_audio_trs_burst_fail() of port at the mock tsc. The manager has no queue, so a
- * recovery stops at its start; 1 when it took the recovery. */
-uint16_t ut_txa30_trs_burst_fail(ut_txa30_ctx* ctx, int port, uint64_t thresh_ns);
+/* st_audio_trs_burst() on port at the mock tsc, with a queue that refuses each burst and
+ * no new one: 0 when the pkt is kept for the next try, 1 when it is dropped */
+int ut_txa30_trs_refuse(ut_txa30_ctx* ctx, int port, uint64_t thresh_ns);
 /* Runs st_audio_trs_session_tasklet() with one packet while port 0 link is down,
- * reporting mgr->stat_pkts_burst and mgr->stat_pkts_link_down_drop. */
+ * reporting mgr->stat_pkts_burst and its tx_link[].stat_drop. */
 int ut_txa30_trs_link_down_drop_stats(ut_txa30_ctx* ctx, int* bursts, int* drops);
-uint64_t ut_txa30_last_burst_succ_tsc(const ut_txa30_ctx* ctx, int port);
+/* the manager holds its queue of port for hung */
+bool ut_txa30_hung(const ut_txa30_ctx* ctx, int port);
 /* tx_hang_detect_time_thresh of the manager, UINT64_MAX in a pipe */
 void ut_txa30_set_hang_ns(ut_txa30_ctx* ctx, uint64_t hang_ns);
 /* The link of leg goes down: its ring completes nothing posted from now on, and the run
  * goes on past refused bursts. Up: the ring sends what it holds from the mock time, a
  * descriptor a ns. The link flag follows a poll period, MT_ADMIN_LINK_POLL_US, later. */
 void ut_txa30_pipe_set_link(ut_txa30_ctx* ctx, int leg, bool up);
+/* the link flag alone, at once */
+void ut_txa30_pipe_set_flag(ut_txa30_ctx* ctx, int leg, bool up);
+/* the leg's queues hang for good, and mt_txq_get() then gives a new one or none */
+void ut_txa30_pipe_lose_queue(ut_txa30_ctx* ctx, int leg, bool new_queue);
+/* mt_txq_get() gives nb queues from now on, which hang from the start or not */
+void ut_txa30_pipe_set_free_queues(ut_txa30_ctx* ctx, int nb, bool hung);
+/* the leg's queues complete what they hold and go on, as after a pause of the switch */
+void ut_txa30_pipe_end_stall(ut_txa30_ctx* ctx, int leg);
+/* the next bursts are refused, whatever the ring has free */
+void ut_txa30_pipe_refuse(ut_txa30_ctx* ctx, int bursts);
+/* the ports are kernel sockets */
+void ut_txa30_pipe_set_kernel(ut_txa30_ctx* ctx);
+/* the kernel sends no pkt of leg from now on and tells err, 0: it sends again */
+void ut_txa30_pipe_refuse_leg(ut_txa30_ctx* ctx, int leg, int err);
+/* one port with its own queue: the kernel refuses each every-th pkt */
+void ut_txa30_pipe_refuse_every(ut_txa30_ctx* ctx, int every);
+/* the frames told as dropped of which each pkt was sent; lost: those that miss one */
+int ut_txa30_pipe_wrong_drops(const ut_txa30_ctx* ctx, int* lost);
+/* the app has no frame */
+void ut_txa30_pipe_stop_frames(ut_txa30_ctx* ctx, bool stop);
+/* as an app built before notify_event: what is found there is no callback */
+void ut_txa30_pipe_clear_event_flag(ut_txa30_ctx* ctx);
+struct ut_txa30_free_case {
+  bool mgr; /* the queue of the manager, else the session's own */
+  bool rl;  /* two queues, 0 and 1 */
+  bool hung;
+  bool stuck; /* the flush does not drain it */
+  bool shared_txq;
+  int free_queues; /* besides those in use */
+};
+/* frees the queue 0 of a real port and gives the id of the queue the next session gets */
+int ut_txa30_free_then_get(ut_txa30_ctx* ctx, const struct ut_txa30_free_case* c);
+/* the queues given up so far */
+int ut_txa30_pipe_queues_lost(const ut_txa30_ctx* ctx);
+/* the session is as one that attached after the hang */
+void ut_txa30_pipe_forget_hang(ut_txa30_ctx* ctx);
+/* another session attaches to the manager on the port of leg */
+int ut_txa30_pipe_attach(ut_txa30_ctx* ctx, int leg);
+/* pkts of an RTP level app wait in the packet ring */
+int ut_txa30_pipe_put_rtp(ut_txa30_ctx* ctx, int pkts);
+/* the notify_rtp_done calls since the last call */
+int ut_txa30_take_rtp_done(ut_txa30_ctx* ctx);
+/* st30_tx_get_mbuf() of a session whose pools are gone gives NULL */
+bool ut_txa30_get_mbuf_without_pool(void);
+/* takes the name of the header pool the next recovery creates, so that it fails */
+struct rte_mempool* ut_txa30_pipe_block_pool(ut_txa30_ctx* ctx);
+/* the ST_EVENT_RECOVERY_ERROR and ST_EVENT_FATAL_ERROR events since the last call */
+void ut_txa30_take_events(ut_txa30_ctx* ctx, int* recovery, int* fatal);
+/* the manager recovers its queue of a port the session does not use: how often the
+ * session was recovered */
+int ut_txa30_pipe_other_port_hang(ut_txa30_ctx* ctx);
+/* the frame dones by status since the last call, and the frames counted as sent on leg */
+void ut_txa30_pipe_get_told(ut_txa30_ctx* ctx, int* complete, int* dropped);
+uint64_t ut_txa30_stat_frames(const ut_txa30_ctx* ctx, int leg);
 /* what each leg's ring took from now: the pkts, and the most a pkt came after its tsc */
 void ut_txa30_pipe_mark(ut_txa30_ctx* ctx);
+/* RL: the pads before the first other pkt of them, 4 in a warm-up */
+int ut_txa30_pipe_lead_pads(const ut_txa30_ctx* ctx, int leg);
 uint64_t ut_txa30_pipe_accepted(const ut_txa30_ctx* ctx, int leg);
 int64_t ut_txa30_pipe_max_late_ns(const ut_txa30_ctx* ctx, int leg);
 /* the least time between two pkts the leg's ring took, a burst shows as a small one */
@@ -209,7 +275,7 @@ void ut_txa30_shared_teardown(ut_txa30_ctx* ctx);
 int ut_txa30_shared_hang(ut_txa30_ctx* ctx, enum ut_txa30_holder holder, bool new_queue,
                          bool* pool_freed);
 /* tx_audio_sessions_mgr_init_hw(), as the attach of another session calls it; kept is
- * true if the ring the running sessions put to is still the manager's */
+ * true if the ring the running sessions put to is still the manager's, and is sent */
 int ut_txa30_shared_attach(ut_txa30_ctx* ctx, bool* kept);
 
 /* Runs tx_audio_session_init_rl() without a port, so it sets only the per-session RL

@@ -967,7 +967,8 @@ struct st20p_tx_ops {
    * - Without a converter (input_fmt equals transport_fmt), and for
    *   st20p_tx_put_frame() with the internal converter: after the frame is
    *   transmitted, from the lcore tasklet routine. frame->status, timestamp,
-   *   epoch and rtp_timestamp are set.
+   *   epoch and rtp_timestamp are set. The status is ST_FRAME_STATUS_DROPPED when
+   *   no session port sent the whole frame, as with no link on any port.
    * - st20p_tx_put_ext_frame() with the internal converter: once the frame is
    *   converted, before it is transmitted, from the thread inside
    *   st20p_tx_put_ext_frame().
@@ -977,7 +978,8 @@ struct st20p_tx_ops {
    * After an early callback (the last two cases), frame->status, timestamp, epoch
    * and rtp_timestamp are not set, and no later callback reports how the frame
    * ended: a late drop only fires notify_frame_late, with no frame identity, and
-   * counts in stat_frames_dropped; a sent frame only counts in stat_frames_sent.
+   * counts in stat_frames_dropped, as a frame no session port sent does; a sent
+   * frame only counts in stat_frames_sent.
    *
    * Special case: if both ST20P_TX_FLAG_DROP_WHEN_LATE and ST20P_TX_FLAG_USER_PACING
    * are enabled, a frame dropped for being late that has not had its callback yet
@@ -1167,6 +1169,8 @@ struct st22p_tx_ops {
    * Optional. Callback when frame done in the lib.
    * And only non-block method can be used within this callback as it run from lcore
    * tasklet routine.
+   * frame->status is ST_FRAME_STATUS_COMPLETE when at least one session port sent the
+   * whole frame, else ST_FRAME_STATUS_DROPPED, as with no link on any port.
    *
    * Special case: if both ST22P_TX_FLAG_DROP_WHEN_LATE and ST22P_TX_FLAG_USER_PACING
    * are enabled, it is also called for a frame dropped for being late, with

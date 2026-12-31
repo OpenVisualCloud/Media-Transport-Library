@@ -164,6 +164,7 @@ struct st_frame_trans {
    * that lost its link may hold pkts of the frame that hold no count */
   uint8_t sh_pins[ST_FT_SH_INFO_MAX];
   uint8_t link_stale_sh; /* sh_info bits retired for a redundant link down */
+  uint8_t tx_unsent;     /* tx: a bit per leg that did not send the whole frame */
   bool link_held;        /* held at a link resync, see tv_link_drain() */
   void* done_addr;       /* st20 tx ext: the cleared addr, during notify_frame_done */
 
@@ -373,10 +374,23 @@ struct st_tx_video_rl_queue {
   uint32_t byte_q16; /* a byte's shaper time in ns << 16, rounded down */
 };
 
+/* a TX queue that refuses each burst for so long is hung */
+#define ST_TX_HANG_DETECT_NS ((uint64_t)NS_PER_S)
+
 /* the TX view of a port link flag; tsc: the time of the last change */
 struct st_tx_link {
   bool down;
   uint64_t tsc;
+  /* audio and ancillary, see st_tx_link_burst(); video: hung, on a kernel port */
+  uint64_t refused_tsc; /* the first refused burst since the queue took a pkt, 0: none */
+  bool hung;            /* refused for the hang time or for good, and no new queue came */
+  bool renew;           /* an attach asks for one more try to get a new queue */
+  bool lasts;           /* hung for more than one pkt */
+  bool told;            /* of this hang, at told_tsc */
+  uint64_t told_tsc;
+  uint32_t hang_id;  /* counts the hangs: each session is told once of each */
+  uint32_t unproven; /* pkts a new queue must take yet to show that it completes some */
+  int stat_drop;     /* the pkts dropped with no link or queue */
 };
 
 struct st_tx_video_session_impl {
@@ -999,7 +1013,10 @@ struct st_tx_audio_session_impl {
   bool pacing_in_build; /* if control pacing in the build stage */
   /* dedicated queue tx mode */
   struct mt_txq_entry* queue[MTL_SESSION_PORT_MAX];
-  bool shared_queue;
+  struct st_tx_link tx_link[MTL_SESSION_PORT_MAX]; /* of its own queues */
+  uint32_t tx_hang_told[MTL_SESSION_PORT_MAX];     /* the hang_id it was told of */
+  bool tx_fatal;                           /* told ST_EVENT_FATAL_ERROR, may come back */
+  bool shared_queue[MTL_SESSION_PORT_MAX]; /* on the queue of the manager */
 
   enum st30_tx_pacing_way tx_pacing_way;
   /* for rl based pacing */
@@ -1061,8 +1078,6 @@ struct st_tx_audio_sessions_mgr {
   /* all audio sessions share same ring/queue */
   struct rte_ring* ring[MTL_PORT_MAX];
   struct mt_txq_entry* queue[MTL_PORT_MAX];
-  /* the last burst succ time(tsc) */
-  uint64_t last_burst_succ_time_tsc[MTL_PORT_MAX];
   struct st_tx_link tx_link[MTL_PORT_MAX];
   uint64_t tx_hang_detect_time_thresh;
 
@@ -1075,7 +1090,6 @@ struct st_tx_audio_sessions_mgr {
 
   /* status */
   int stat_pkts_burst;
-  int stat_pkts_link_down_drop;
   int stat_trs_ret_code[MTL_PORT_MAX];
   uint32_t stat_unrecoverable_error;
   uint32_t stat_recoverable_error;
@@ -1261,11 +1275,16 @@ struct st_tx_ancillary_session_impl {
   struct rte_mbuf* inflight[MTL_SESSION_PORT_MAX];
   int inflight_cnt[MTL_SESSION_PORT_MAX]; /* for stats */
   struct rte_ring* packet_ring;
+  bool active; /* false once no new pools came for a new TX queue */
+  int recovery_idx;
   bool second_field;
 
   /* dedicated queue tx mode */
   struct mt_txq_entry* queue[MTL_SESSION_PORT_MAX];
-  bool shared_queue;
+  struct st_tx_link tx_link[MTL_SESSION_PORT_MAX]; /* of its own queues */
+  uint32_t tx_hang_told[MTL_SESSION_PORT_MAX];     /* the hang_id it was told of */
+  bool tx_fatal;                           /* told ST_EVENT_FATAL_ERROR, may come back */
+  bool shared_queue[MTL_SESSION_PORT_MAX]; /* on the queue of the manager */
 
   uint32_t max_pkt_len; /* max data len(byte) for each pkt */
 
@@ -1328,6 +1347,8 @@ struct st_tx_ancillary_sessions_mgr {
   /* all anc sessions share same ring/queue */
   struct rte_ring* ring[MTL_PORT_MAX];
   struct mt_txq_entry* queue[MTL_PORT_MAX];
+  struct st_tx_link tx_link[MTL_PORT_MAX];
+  uint64_t tx_hang_detect_time_thresh;
 
   struct st_tx_ancillary_session_impl* sessions[ST_MAX_TX_ANC_SESSIONS];
   /* protect session, spin(fast) lock as it call from tasklet aslo */

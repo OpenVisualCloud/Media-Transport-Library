@@ -28,6 +28,8 @@ constexpr uint64_t kDownNs = 300000000;
 /* the poll period of the flag, then 100 ms of pkts */
 constexpr uint64_t kAfterNs = 200000000;
 constexpr uint64_t kPktNs = 1000000;
+constexpr uint64_t kFrameNs = 10 * kPktNs;
+constexpr uint64_t kPollNs = 100000000;
 /* the poll period before the flag says down, and the 64 ms of a full ring */
 constexpr uint64_t kFindNs = 170000000;
 constexpr int64_t kOnTimeNs = 2 * kStepNs;
@@ -43,10 +45,11 @@ class St30TxLinkDownPipeTest : public ::testing::Test {
     EXPECT_EQ(ut_txa30_pipe_teardown(ctx_), 0);
     ut_txa30_destroy(ctx_);
   }
-  void Start(int num_port, unsigned int mgr_ring = 0) {
+  void Start(int num_port, unsigned int mgr_ring = 0,
+             ut_txa30_pipe_pacing pacing = UT_TXA30_PIPE_TSC_SHARED) {
     ut_txa30_pipe_case c = {};
     c.ptime = ST30_PTIME_1MS;
-    c.pacing = UT_TXA30_PIPE_TSC_SHARED;
+    c.pacing = pacing;
     c.num_port = num_port;
     c.ring_mode = UT_TXR_FREE_ON_CLEANUP;
     c.free_thresh = 32;
@@ -96,5 +99,90 @@ TEST_F(St30TxLinkDownPipeTest, RedundantLegKeepsItsTimeWhileTheOtherLinkIsDown) 
   EXPECT_LT(ut_txa30_pipe_max_late_ns(ctx_, kR), kOnTimeNs);
   EXPECT_GE(ut_txa30_pipe_accepted(ctx_, kR), (kDownNs - kFindNs) / kPktNs - 1);
 }
+
+class St30TxLinkDownToldTest
+    : public St30TxLinkDownPipeTest,
+      public ::testing::WithParamInterface<ut_txa30_pipe_pacing> {};
+
+/* The only cable out for 3 s: each 10 ms frame of it is told as dropped at the frame
+ * rate, and no leg counts it or its pkts. Then the frames are sent again, each at its
+ * time. */
+TEST_P(St30TxLinkDownToldTest, FramesOfACablePullAreToldAsDropped) {
+  constexpr uint64_t kPullNs = 3000000000;
+  int complete, dropped;
+  Start(1, 0, GetParam());
+  ut_txa30_pipe_get_told(ctx_, &complete, &dropped);
+  EXPECT_GT(complete, 0);
+  EXPECT_EQ(dropped, 0);
+
+  ut_txa30_pipe_set_link(ctx_, kP, false);
+  ut_txa30_pipe_run(ctx_, kFindNs, kStepNs);
+  ut_txa30_pipe_get_told(ctx_, &complete, &dropped);
+  uint64_t frames = ut_txa30_stat_frames(ctx_, kP);
+  uint64_t pkts = ut_txa30_stat_packets(ctx_, kP);
+  ut_txa30_pipe_run(ctx_, kPullNs - kFindNs, kStepNs);
+  ut_txa30_pipe_get_told(ctx_, &complete, &dropped);
+  EXPECT_EQ(complete, 0);
+  EXPECT_NEAR(dropped, (kPullNs - kFindNs) / kFrameNs, 2);
+  EXPECT_EQ(ut_txa30_stat_frames(ctx_, kP), frames);
+  EXPECT_EQ(ut_txa30_stat_packets(ctx_, kP), pkts);
+
+  ut_txa30_pipe_set_link(ctx_, kP, true);
+  ut_txa30_pipe_run(ctx_, kPollNs + kFrameNs, kStepNs);
+  ut_txa30_pipe_get_told(ctx_, &complete, &dropped);
+  ut_txa30_pipe_mark(ctx_);
+  ut_txa30_pipe_run(ctx_, kAfterNs, kStepNs);
+  ut_txa30_pipe_get_told(ctx_, &complete, &dropped);
+  EXPECT_NEAR(complete, kAfterNs / kFrameNs, 1);
+  EXPECT_EQ(dropped, 0);
+  EXPECT_GE(ut_txa30_pipe_accepted(ctx_, kP), kAfterNs / kPktNs - 1);
+}
+
+/* one of two cables out: the frames leave on the other leg, so they were sent */
+TEST_P(St30TxLinkDownToldTest, FramesThatLeaveOnTheOtherLegAreToldAsSent) {
+  int complete, dropped;
+  Start(2, 0, GetParam());
+  ut_txa30_pipe_set_link(ctx_, kP, false);
+  ut_txa30_pipe_run(ctx_, kFindNs, kStepNs);
+  ut_txa30_pipe_get_told(ctx_, &complete, &dropped);
+  EXPECT_EQ(dropped, 0);
+  uint64_t frames = ut_txa30_stat_frames(ctx_, kP);
+  ut_txa30_pipe_mark(ctx_);
+
+  ut_txa30_pipe_run(ctx_, kDownNs, kStepNs);
+  ut_txa30_pipe_get_told(ctx_, &complete, &dropped);
+  EXPECT_NEAR(complete, kDownNs / kFrameNs, 1);
+  EXPECT_EQ(dropped, 0);
+  EXPECT_EQ(ut_txa30_stat_frames(ctx_, kP), frames);
+  EXPECT_GE(ut_txa30_pipe_accepted(ctx_, kR), kDownNs / kPktNs - 1);
+}
+
+/* the shaper lost its rhythm: the first pkt after the link is back needs a new warm-up */
+TEST_F(St30TxLinkDownPipeTest, RlLegStartsWithItsWarmupOnceTheLinkIsBack) {
+  Start(1, 0, UT_TXA30_PIPE_RL);
+  ut_txa30_pipe_run(ctx_, 5 * kPktNs, kStepNs); /* between two syncs */
+  ut_txa30_pipe_set_link(ctx_, kP, false);
+  ut_txa30_pipe_run(ctx_, kDownNs, kStepNs);
+  ut_txa30_pipe_mark(ctx_);
+  ut_txa30_pipe_set_link(ctx_, kP, true);
+  ut_txa30_pipe_run(ctx_, kAfterNs, kStepNs);
+
+  ASSERT_GT(ut_txa30_pipe_accepted(ctx_, kP), 0u);
+  EXPECT_GE(ut_txa30_pipe_lead_pads(ctx_, kP), 4);
+}
+
+INSTANTIATE_TEST_SUITE_P(Queues, St30TxLinkDownToldTest,
+                         ::testing::Values(UT_TXA30_PIPE_TSC_SHARED,
+                                           UT_TXA30_PIPE_TSC_DEDICATED, UT_TXA30_PIPE_RL),
+                         [](const ::testing::TestParamInfo<ut_txa30_pipe_pacing>& info) {
+                           switch (info.param) {
+                             case UT_TXA30_PIPE_TSC_SHARED:
+                               return "Shared";
+                             case UT_TXA30_PIPE_TSC_DEDICATED:
+                               return "Dedicated";
+                             default:
+                               return "Rl";
+                           }
+                         });
 
 }  // namespace
