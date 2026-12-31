@@ -304,10 +304,18 @@ static int rv_frame_alloc(struct mtl_main_impl* impl, struct st_rx_video_session
     st20_frame->flags = ST_FT_FLAG_EXT;
     info("%s(%d), attach external frame %d, addr %p, iova %" PRIu64 "\n", __func__, idx,
          i, frame, frame_iova);
+    if (impl->iova_mode == RTE_IOVA_PA && s->dma_dev) {
+      ret = st_frame_trans_init_ext_page_table(st20_frame, size, soc_id, idx);
+      if (ret < 0) return ret;
+    }
   } else if (rv_is_dynamic_ext_frame(s)) {
     st20_frame->iova = 0; /* detect later */
     st20_frame->addr = NULL;
     st20_frame->flags = 0;
+    if (impl->iova_mode == RTE_IOVA_PA && s->dma_dev) {
+      ret = st_frame_trans_reserve_page_table(st20_frame, size, soc_id, idx);
+      if (ret < 0) return ret;
+    }
   } else {
 #ifdef MTL_GPU_DIRECT_ENABLED
     if (rv_framebuffer_in_gpu_direct_vram(s)) {
@@ -1322,7 +1330,7 @@ static void rv_init_options(struct st_rx_video_sessions_mgr* mgr,
          burst_loss_max, sim_loss_rate);
   }
 
-  s->dma_nb_desc = 128;
+  s->dma_nb_desc = ST_RX_VIDEO_DMA_NB_DESC;
   s->dma_slot = NULL;
   s->dma_dev = NULL;
   if (ops->flags & ST20_RX_FLAG_TIMING_PARSER_STAT) {

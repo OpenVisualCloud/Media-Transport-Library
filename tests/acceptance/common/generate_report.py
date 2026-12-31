@@ -178,7 +178,7 @@ _NOTE = (
     "with the rate of each port and what stopped it. <b>Line rate</b>: the ports were full, so "
     "MTL can carry more. It fails nothing. "
     "<b>Loop</b>: what the busiest scheduler needed for one pass, in ns, next to the value "
-    "of the goal; it fails nothing. <b>Rate</b>: the mean on one port of the measured host. "
+    "of the goal; it fails nothing. <b>Rate</b>: the mean of the ports that the measured host used. "
     "<b>ST 2110-21</b>: the streams that EBU LIST judged narrow, of those captured in a run "
     "after the result; in RX, its sender's. Redundant cases are not judged."
 )
@@ -195,12 +195,19 @@ def _most(case: dict) -> str:
     )
 
 
+def _bad_streams(case: dict) -> bool:
+    """Whether the verdict of EBU LIST made *case* red: the measured host sends in TX only."""
+    tx = case["case"].startswith("TX")
+    return tx and bool((case.get("compliance") or {}).get("bad"))
+
+
 def _row(case: dict) -> str:
     """The row of *case* in the table: its goal, and its last run, which decided it."""
     runs = case["runs"]
     last = runs[-1] if runs else {}
     goal = case["goal"]
     ok = case["result"] == "carried" or not goal and all(r["passed"] for r in runs)
+    ok = ok and not _bad_streams(case)
     loop, change = last.get("loop_ns"), ""
     if goal and loop:
         change = f" / {goal[2]} ({100 * (loop - goal[2]) / goal[2]:+.0f} %)"
@@ -338,6 +345,8 @@ def _generate_html(cases: list[dict], per_host: dict, run_rows: list) -> str:
 def _annotation(case: dict) -> str:
     """The line of *case* on the page of the CI run, or "" when its first run passed."""
     runs = case["runs"]
+    if _bad_streams(case):
+        return f"::error title=ST 2110-21::{case['case']}: {case['compliance']['text']}"
     if not case["goal"] or (case["result"] == "carried" and len(runs) == 1):
         return ""
     first = runs[0]["detail"] if runs else "no run ended"

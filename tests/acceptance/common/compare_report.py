@@ -55,10 +55,12 @@ def cells(row: dict) -> list[str]:
         noise = f"± {row['noise']:.1f} %"
     else:  # one round, or a count
         noise = "-" if row["result"] == "not judged" else "n/a"
+    below = row.get("below", {})  # a build that did not carry the first load
+    a, b = (f"< {below[x]}" if x in below else f"{row[x.lower()]:.2f}" for x in "AB")
     return [
         row["metric"],
-        f"{row['a']:.2f}",
-        f"{row['b']:.2f}",
+        a,
+        b,
         "-" if row["change"] is None else f"{row['change']:+.1f} %",
         noise,
         row["result"],

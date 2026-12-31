@@ -69,6 +69,17 @@ void ut_guarded_free(uint8_t* copy, size_t len);
  *  wakes waits proves nothing, and a sleep cannot tell. False after 10 s. */
 bool ut_cond_wait_blocked(pthread_cond_t* cond, unsigned int n);
 
+/** n zeroed pages of UT_SPLIT_PAGE bytes, adjacent in VA and known to EAL as memory whose
+ *  IOVAs are not contiguous: what mtl_hp_malloc() gives in IOVA PA mode across hugepages.
+ *  NULL on failure. */
+#define UT_SPLIT_PAGE 4096
+#define UT_SPLIT_PAGES_MAX 16
+uint8_t* ut_split_pages_alloc(unsigned int n);
+void ut_split_pages_free(uint8_t* va, unsigned int n);
+/** What a device reaches at iova: the address of its len bytes in the n pages at va, NULL
+ *  when they are not all in one of them. */
+uint8_t* ut_split_pages_at(uint8_t* va, unsigned int n, rte_iova_t iova, size_t len);
+
 /** Number of live rte_malloc allocations, summed over all sockets. */
 uint64_t ut_rte_alloc_count(void);
 

@@ -795,6 +795,11 @@ static int rv_frames_query_ext(struct st_rx_video_session_impl* s,
   frame_info->addr = ext_frame.buf_addr;
   frame_info->iova = ext_frame.buf_iova;
   frame_info->flags |= ST_FT_FLAG_EXT;
+  if (s->dma_dev && rv_get_impl(s)->iova_mode == RTE_IOVA_PA &&
+      st_frame_trans_init_ext_page_table(frame_info, fb_size, s->socket_id, s->idx) < 0) {
+    s->port_user_stats.stat_slot_query_ext_fail++;
+    return -EIO;
+  }
   meta->opaque = ext_frame.opaque;
   return 0;
 }

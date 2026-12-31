@@ -1,5 +1,8 @@
 # Changelog
 
+* st20 RX with DMA: the DMA ring holds 512 copies, up from 128: a scheduler core that fell behind at the start filled the ring, copied the payload itself, and never caught up
+* st20 TX, st20 RX with DMA: in IOVA PA mode, an external frame of `mtl_hp_malloc()` memory over hugepages that are not contiguous is now sent from, and received into, its own memory; MTL took its iova as one contiguous range, so the NIC or the DMA device used other memory
+* st22 TX: in IOVA PA mode, a frame-level packet across the border of two hugepages that are not contiguous no longer overwrites the memory after its mbuf: the chain mbufs now have room for the copy
 * manager: the native AF_XDP backend runs without root: MtlManager needs only `CAP_NET_ADMIN` and `CAP_BPF`, see `manager/README.md`. It finds `mtl.xdp.o` in its own install prefix, and its fallback to skb mode works. A packet to a UDP port of MTL on a queue with no AF_XDP socket is dropped, no longer given to the kernel
 * dev: the environment variable `MTL_LCORE_ARGUMENT` gives the `lcores` of an application that sets none; its lowest lcore is the main lcore, and `mtl_init` fails on an invalid list. Without a free lcore of the list on the NUMA node of a DPDK port, the creation of the scheduler or the session fails; only a kernel port can use another node
 * convert: AVX-512 VBMI2 converters between 4:4:4 RFC 4175 and `yuv444p10le`, `gbrp10le`, `yuv444p12le` and `gbrp12le`, about 2 times as fast as the scalar code on an 8K frame

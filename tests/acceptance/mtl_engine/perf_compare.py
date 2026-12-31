@@ -208,6 +208,7 @@ def most_row(most: dict) -> list[dict]:
             change=100 * (b - a) / a if a and b else None,
             noise=None,
             result=verdict,
+            below={x: r["below"] for x, r in most.items() if "below" in r},
         )
     ]
 
@@ -354,9 +355,12 @@ class Comparison:
                     most[build] = ramp(build)
                 except Exception as e:
                     most[build] = {"sessions": 0, "limit": f"{type(e).__name__}: {e}"}
+                count = most[build]["sessions"] or "no"
+                if "below" in most[build]:
+                    count = f"fewer than {most[build]['below']}"
                 notes.append(
-                    f"Build {build} in flight: {most[build]['sessions'] or 'no'} "
-                    f"sessions, limit: {most[build]['limit']}."
+                    f"Build {build} in flight: {count} sessions, "
+                    f"limit: {most[build]['limit']}."
                 )
             most_rows = most_row(most) if len(most) == 2 else []
             if most_rows and first_pair:

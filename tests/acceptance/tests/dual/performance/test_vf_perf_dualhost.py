@@ -54,6 +54,7 @@ from mtl_engine.performance_monitoring import (
     monitor_tx_throughput,
     network_losses,
     parse_cpus,
+    port_rates,
     sent_at_rate,
     tx_vrx,
 )
@@ -515,7 +516,11 @@ def _run_iteration(
             {"tx": tx_host, "rx": rx_host}, media_config, fps, redundant
         )
     except Exception as e:
-        logger.warning(f"The line rate of the ports is not known: {e}")
+        return {
+            "passed": False,
+            "decided_by": "host",
+            "detail": f"the line rate of the ports is not known: {e}",
+        }
     if ports and num_sessions > sum(ports):
         return {
             "passed": False,
@@ -827,6 +832,11 @@ def _run_iteration(
             "cores_used": len(lcores),
             "loop_ns": loop_time(stdout_lines, m_window, system_sch),
             "mbps": round(statistics.mean(rates)) if rates else 0,
+            "ports_mbps": [
+                round(rate)
+                for rate in port_rates(stdout_lines, m_window, direction)
+                if rate > 1
+            ],
             "command": measured_app.command,
             "config": measured_app.config,
         }
@@ -1461,6 +1471,9 @@ def _run_case(
             nonlocal last_detail
             _recover()
             result = _ramp(plain_kwargs, sessions, cores, build=build)
+            # The search did not go below its first load, so the number is not known.
+            if not result["sessions"] and result["limit"] == "MTL":
+                result["below"] = sessions
             # The next build needs a reset of the VFs after a crash.
             if any(perf_ramp.ENDED in step["detail"] for step in result["steps"]):
                 last_detail = "companion or SUT exited early"
@@ -1551,10 +1564,13 @@ def _run_case(
             except Exception as e:
                 found = {"text": f"not judged: {type(e).__name__}: {e}"}
             logger.info(f"Compliance (EBU LIST, ST 2110-21): {found['text']}")
-            # Only another verdict takes back a bad one.
-            if not verdict.get("bad") or found.get("bad") or found.get("judged"):
+            # Only another verdict takes back one with streams that are not narrow.
+            if not verdict.get("failed") or found.get("bad") or found.get("judged"):
                 verdict = found
-            if not (is_tx and verdict.get("bad")):
+            result["compliance"] = verdict
+            save()
+            # Also again when the capture had a problem, so that a bad stream gets a verdict.
+            if not (is_tx and (verdict.get("bad") or found.get("failed"))):
                 break
         result["compliance"] = verdict
         save()
@@ -1603,7 +1619,7 @@ def _run_case(
         achieved |= {
             "sessions": sessions,
             "cores": last["cores_used"],
-            "ports_mbps": [last["mbps"]],
+            "ports_mbps": last["ports_mbps"],
         }
     result["achieved"] = achieved
     save()

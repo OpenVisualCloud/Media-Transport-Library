@@ -8,6 +8,9 @@
 #include "st_main.h"
 
 #define ST_RX_VIDEO_DMA_MIN_SIZE (1024)
+/* a full ring makes the core copy, which keeps a late core late; the ring stays below
+ * the 1024 spare mbufs of an RX queue, as one session can hold it all */
+#define ST_RX_VIDEO_DMA_NB_DESC (512)
 /* max busy-poll for the previous frame's dma copies at a new frame, ~2x the DSA tail */
 #define ST_RX_VIDEO_DMA_FLUSH_TIMEOUT_NS (20 * 1000)
 /* Number of slots for out of order packet recovery for RTCP retransmission

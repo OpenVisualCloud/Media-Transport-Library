@@ -168,13 +168,16 @@ struct ut20_fake_dma {
   uint16_t nb_submitted; /* submitted, not completed */
   bool stalled;
   uint64_t copies;
-  uint64_t polls; /* completion polls */
+  uint64_t polls;       /* completion polls */
+  uint8_t* split_pages; /* copies are done, into these; see UT20_SPLIT_PAGES */
+  uint64_t strays;      /* copies into none of them */
 };
 
 /* Per-frame user-meta buffer, attached by ut20_ctx_enable_user_meta(). */
 #define UT20_USER_META_SIZE 1024
 
 #define UT20_FRAME_COUNT 2
+#define UT20_SPLIT_PAGES (2 * UT20_FRAME_COUNT)
 
 #include "session/st20_harness.h"
 
@@ -211,6 +214,7 @@ struct ut20_test_ctx {
   uint64_t st22_frames_ready;
   size_t st22_last_frame_size;
   struct st20_ext_frame query_ext_frame;
+  int split_query_idx; /* the split ext frame query_ext_frame hands out next */
   uint8_t ext_frame_storage[UT20_MAX_FRAME_SIZE];
   struct st20_ext_frame ext_frames[UT20_FRAME_COUNT];
   struct mtl_dma_lender_dev idle_dma_dev;
@@ -243,12 +247,16 @@ struct ut20_test_ctx {
 
 int ut20_dma_copy(struct mtl_dma_lender_dev* dev, rte_iova_t dst, rte_iova_t src,
                   uint32_t length) {
-  (void)dst;
-  (void)src;
-  (void)length;
   struct ut20_fake_dma* dma = (struct ut20_fake_dma*)dev;
   dma->nb_queued++;
   dma->copies++;
+  if (dma->split_pages) {
+    uint8_t* to = ut_split_pages_at(dma->split_pages, UT20_SPLIT_PAGES, dst, length);
+    if (to)
+      memcpy(to, (const void*)(uintptr_t)src, length); /* EAL runs in IOVA VA mode */
+    else
+      dma->strays++;
+  }
   return 0;
 }
 
@@ -293,12 +301,13 @@ bool ut20_dma_full(struct mtl_dma_lender_dev* dev) {
 }
 
 static int ut20_dma_requests;
+static uint16_t ut20_dma_request_desc;
 
 static struct mtl_dma_lender_dev* ut20_dma_request_dev(struct mtl_main_impl* impl,
                                                        struct mt_dma_request_req* req) {
   (void)impl;
-  (void)req;
   ut20_dma_requests++;
+  ut20_dma_request_desc = req->nb_desc;
   if (!ut20_fault_dma_grant) return NULL;
   ut_res_take(UT_RES_DMA, &ut20_fault_dma);
   return &ut20_fault_dma;
@@ -508,6 +517,10 @@ void ut20_ctx_destroy(ut20_test_ctx* ctx) {
     rte_ring_free(ctx->rxq[i].ring);
   }
   rte_free(ctx->hdr_split_area);
+  if (ctx->dma.split_pages) {
+    rv_frames_free(&ctx->session);
+    ut_split_pages_free(ctx->dma.split_pages, UT20_SPLIT_PAGES);
+  }
   free(ctx);
 }
 
@@ -780,6 +793,61 @@ void ut20_ctx_attach_idle_dma(ut20_test_ctx* ctx) {
   ctx->session.dma_dev = &ctx->idle_dma_dev;
 }
 
+static int ut20_query_split_ext_frame(void* priv, struct st20_ext_frame* ext_frame,
+                                      struct st20_rx_frame_meta* meta) {
+  ut20_test_ctx* ctx = priv;
+  (void)meta;
+  *ext_frame = ctx->ext_frames[ctx->split_query_idx];
+  ctx->split_query_idx = (ctx->split_query_idx + 1) % UT20_FRAME_COUNT;
+  return 0;
+}
+
+int ut20_ctx_enable_split_ext_frames(ut20_test_ctx* ctx, bool dedicated) {
+  struct st_rx_video_session_impl* s = &ctx->session;
+  /* the middle packet lies across the page border */
+  size_t start = UT_SPLIT_PAGE - s->st20_fb_size / 2 - UT20_PAYLOAD_PER_PKT / 2;
+
+  ctx->dma.split_pages = ut_split_pages_alloc(UT20_SPLIT_PAGES);
+  if (!ctx->dma.split_pages) return -ENOMEM;
+  for (int i = 0; i < UT20_FRAME_COUNT; i++) {
+    uint8_t* addr = ctx->dma.split_pages + (size_t)i * 2 * UT_SPLIT_PAGE + start;
+    ctx->ext_frames[i].buf_addr = addr;
+    ctx->ext_frames[i].buf_iova = rte_mem_virt2memseg(addr, NULL)->iova + start;
+    ctx->ext_frames[i].buf_len = s->st20_fb_size;
+  }
+  ctx->impl.iova_mode = RTE_IOVA_PA;
+  ctx->impl.pkt_udp_suggest_max_size = MTL_PKT_MAX_RTP_BYTES;
+  ut20_ctx_enable_dma(ctx);
+  if (!dedicated) {
+    s->ops.query_ext_frame = ut20_query_split_ext_frame;
+    s->ops.flags |= ST20_RX_FLAG_RECEIVE_INCOMPLETE_FRAME;
+  } else {
+    s->ops.ext_frames = ctx->ext_frames;
+  }
+  return rv_frames_alloc(&ctx->impl, s);
+}
+
+int ut20_query_ext_frame_allocs(ut20_test_ctx* ctx) {
+  struct st_rx_video_session_impl* s = &ctx->session;
+
+  if (ut20_ctx_enable_split_ext_frames(ctx, false) < 0) return -ENOMEM;
+  struct st_frame_trans* frame = &s->st20_frames[0];
+  ctx->ext_frames[0].buf_addr = ctx->dma.split_pages;
+
+  uint64_t allocs = ut_rte_alloc_count();
+  if (rv_frames_query_ext(s, &s->slots[0], frame) < 0) return -EIO;
+  const struct st_page_info* table = frame->page_table;
+  if (rv_frames_query_ext(s, &s->slots[0], frame) < 0) return -EIO;
+  if (frame->page_table_len != 2) return -EINVAL;
+  int ret = (int)(ut_rte_alloc_count() - allocs);
+  if (frame->page_table != table) ret++; /* one freed for a larger one */
+  return ret;
+}
+
+uint64_t ut20_dma_strays(const ut20_test_ctx* ctx) {
+  return ctx->dma.strays;
+}
+
 int ut20_alloc_ext_frames(ut20_test_ctx* ctx, size_t buf_len) {
   struct st_rx_video_session_impl* s = &ctx->session;
   for (int i = 0; i < UT20_FRAME_COUNT; i++) {
@@ -817,6 +885,10 @@ int ut20_init_sw_dma_requests(ut20_test_ctx* ctx, bool gpu_frames) {
   for (int i = 0; i < ST_VIDEO_RX_REC_NUM_OFO; i++)
     s->slots[i].frame_bitmap = ctx->bitmaps[i];
   return ret < 0 ? ret : ut20_dma_requests;
+}
+
+uint16_t ut20_dma_request_nb_desc(void) {
+  return ut20_dma_request_desc;
 }
 
 /* ── ST 2110-22 (codestream) mode ─────────────────────────────────────── */

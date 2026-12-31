@@ -54,7 +54,7 @@ cores.
 | time | The search took 45 minutes |
 | another text | A session did not start, and why |
 
-When it is above the goal, [raise the goal](#change-a-goal).
+When each run is above the goal on the same cores, [raise the goal](#change-a-goal).
 A run with other settings than the goals does not measure it.
 
 ## Read the report
@@ -104,6 +104,11 @@ gh workflow run performance.yml -f test_filter='<case>' -f num_sessions='28 29'
 
 A single-core case runs only the loads with one core. For a new host, or a case with no
 goal, try some loads first, for example `36/1 36/2 36/3`.
+
+The most sessions in flight are not a goal: they were added one at a time, and a goal starts
+all its sessions at once. Near the limit, a core that falls behind at the start does not
+recover, and no session gets its frame rate. So take a load some sessions below the most, and
+run it 5 times, for example `45 45 45 45 45`.
 
 A load above the limit of one port uses the second port too, as in flight. A goal is a
 load that MTL carries in each run: when a load passes in one run and fails in another, take a

@@ -27,6 +27,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 
 #undef MTL_HAS_USDT
 #include "common/ut_common.h"
@@ -1407,6 +1408,20 @@ mtl_iova_t ut_txv_frame_offset_iova(ut_txv_ctx* ctx, mtl_iova_t iova,
     page_table[i].len = UT_TXV_IOVA_PAGE_LEN;
   }
   return tv_frame_get_offset_iova(&ctx->session, &frame, offset);
+}
+
+uint16_t ut_txv_chain_room(ut_txv_ctx* ctx, bool st22, bool iova_pa) {
+  struct st_tx_video_session_impl* s = &ctx->session;
+  uint16_t hdr_room, chain_room;
+
+  ctx->impl.iova_mode = iova_pa ? RTE_IOVA_PA : RTE_IOVA_VA;
+  s->ops.type = ST20_TYPE_FRAME_LEVEL;
+  s->tx_no_chain = false;
+  s->st20_pkt_len = UT_TXV_CHAIN_PKT_LEN;
+  s->st22_info = st22 ? &ctx->st22_info : NULL;
+  tv_mempool_rooms(&ctx->impl, s, &hdr_room, &chain_room);
+  s->st22_info = NULL;
+  return chain_room;
 }
 
 static int ut_txv_visit_lines_ready(void* priv, uint16_t frame_idx,
@@ -3897,6 +3912,72 @@ int ut_txv_set_ext_frame(ut_txv_ctx* ctx, uint16_t idx, void* buf) {
       .buf_len = UT_TXV_FRAME_SIZE,
   };
   return st20_tx_set_ext_frame(&ctx->handle, idx, &ext);
+}
+
+/* one external frame, as the session create makes it in IOVA PA mode */
+static int ut_txv_create_pa_ext_frame(ut_txv_ctx* ctx) {
+  struct st_tx_video_session_impl* s = &ctx->session;
+  struct st_frame_trans* frame = &ctx->ext_frame;
+
+  ctx->impl.iova_mode = RTE_IOVA_PA;
+  ctx->handle.parent = &ctx->impl;
+  ctx->handle.type = MT_HANDLE_TX_VIDEO;
+  ctx->handle.impl = s;
+  s->ops.flags |= ST20_TX_FLAG_EXT_FRAME;
+  s->tx_no_chain = false;
+  s->socket_id = (int)rte_socket_id();
+  s->st20_fb_size = UT_TXV_FRAME_SIZE;
+  s->st20_frames = frame;
+  s->st20_frames_cnt = 1;
+  return tv_frame_alloc_buffer(&ctx->impl, s, frame);
+}
+
+int ut_txv_set_ext_frame_allocs(ut_txv_ctx* ctx) {
+  struct st_tx_video_session_impl* s = &ctx->session;
+  struct st_frame_trans* frame = &ctx->ext_frame;
+  uint8_t* pages = ut_split_pages_alloc(2);
+  int ret = -ENOMEM;
+
+  if (!pages) return ret;
+  if (ut_txv_create_pa_ext_frame(ctx) < 0) goto out;
+
+  uint64_t allocs = ut_rte_alloc_count();
+  if (ut_txv_set_ext_frame(ctx, 0, pages) < 0) goto out;
+  const struct st_page_info* table = frame->page_table;
+  if (ut_txv_set_ext_frame(ctx, 0, pages + UT_SPLIT_PAGE - UT_TXV_FRAME_SIZE / 2) < 0)
+    goto out;
+  if (frame->page_table_len != 2) goto out;
+  ret = (int)(ut_rte_alloc_count() - allocs);
+  if (frame->page_table != table) ret++; /* one freed for a larger one */
+out:
+  s->st20_frames = NULL;
+  st_frame_trans_uinit(frame, NULL);
+  ut_split_pages_free(pages, 2);
+  return ret;
+}
+
+mtl_iova_t ut_txv_ext_frame_no_iova(ut_txv_ctx* ctx, mtl_iova_t iova, size_t offset) {
+  struct st_tx_video_session_impl* s = &ctx->session;
+  struct st_frame_trans* frame = &ctx->ext_frame;
+  size_t len = RTE_ALIGN_CEIL((size_t)UT_TXV_FRAME_SIZE, UT_SPLIT_PAGE);
+  mtl_iova_t ret = MTL_BAD_IOVA;
+  uint8_t* va =
+      mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+
+  if (va == MAP_FAILED) return ret;
+  if (rte_extmem_register(va, len, NULL, 0, UT_SPLIT_PAGE) < 0) goto unmap;
+
+  struct st20_ext_frame ext = {.buf_addr = va, .buf_iova = iova, .buf_len = len};
+  if (ut_txv_create_pa_ext_frame(ctx) == 0 &&
+      st20_tx_set_ext_frame(&ctx->handle, 0, &ext) == 0)
+    ret = tv_frame_get_offset_iova(s, frame, offset);
+
+  s->st20_frames = NULL;
+  st_frame_trans_uinit(frame, NULL);
+  rte_extmem_unregister(va, len);
+unmap:
+  munmap(va, len);
+  return ret;
 }
 
 void ut_txv_ext_frame_complete(ut_txv_ctx* ctx) {
@@ -6836,6 +6917,50 @@ static struct rte_mempool* ut_txv_oracle_pool(const char* tag, unsigned int idx,
                                  RTE_MBUF_DEFAULT_BUF_SIZE, (int)rte_socket_id());
 }
 
+/* harmless here: the chain pool of the run has more room than the library's */
+static unsigned int ut_txv_oracle_overruns(struct ut_txv_ctx* ctx, struct rte_mbuf** held,
+                                           unsigned int held_cnt) {
+  struct st_tx_video_session_impl* s = &ctx->session;
+  uint16_t hdr_room, chain_room;
+  unsigned int overruns = 0;
+
+  tv_mempool_rooms(&ctx->impl, s, &hdr_room, &chain_room);
+  for (unsigned int i = 0; i < held_cnt; i++) {
+    struct rte_mbuf* seg = held[i]->next;
+    if (seg && seg->pool == s->mbuf_mempool_chain &&
+        seg->buf_addr == rte_mbuf_buf_addr(seg, seg->pool) && seg->data_len > chain_room)
+      overruns++;
+  }
+  return overruns;
+}
+
+/* the segs that point into the app's frame, and those whose IOVA is not of their bytes */
+static void ut_txv_oracle_strays(struct ut_txv_oracle_out* out, struct rte_mbuf** held,
+                                 unsigned int held_cnt, uint8_t* data,
+                                 unsigned int nb_pages) {
+  for (unsigned int i = 0; i < held_cnt; i++) {
+    struct rte_mbuf* seg = held[i]->next;
+    if (!seg || !RTE_MBUF_HAS_EXTBUF(seg)) continue;
+    out->frame_segs++;
+    if (ut_split_pages_at(data, nb_pages, rte_pktmbuf_iova(seg), seg->data_len) !=
+        rte_pktmbuf_mtod(seg, uint8_t*))
+      out->stray_segs++;
+  }
+}
+
+/* arms the frame with buf, as an app that got the iova of mtl_hp_virt2iova() */
+static int ut_txv_oracle_arm_ext(struct ut_txv_ctx* ctx, uint8_t* buf, size_t len) {
+  struct st20_ext_frame ext = {
+      .buf_addr = buf,
+      .buf_iova = rte_mem_virt2memseg(buf, NULL)->iova,
+      .buf_len = len,
+  };
+  ctx->handle.parent = &ctx->impl;
+  ctx->handle.type = MT_HANDLE_TX_VIDEO;
+  ctx->handle.impl = &ctx->session;
+  return st20_tx_set_ext_frame(&ctx->handle, 0, &ext);
+}
+
 void ut_txv_set_oracle_copy_mbufs(ut_txv_ctx* ctx, unsigned int n) {
   ctx->orc_copy_mbufs = n;
 }
@@ -6900,6 +7025,7 @@ int ut_txv_oracle_run(ut_txv_ctx* ctx, const struct ut_txv_oracle_cfg* c,
   struct rte_mbuf* held[2 * UT_TXV_ORACLE_POOL];
   unsigned int held_cnt = 0;
   uint8_t* data = NULL;
+  uint8_t* old_data = NULL; /* ext_frame: the buffer the app replaced */
   size_t fb_size = 0;
   uint16_t nb_pages = 0;
   uint32_t lines;
@@ -6953,6 +7079,7 @@ int ut_txv_oracle_run(ut_txv_ctx* ctx, const struct ut_txv_oracle_cfg* c,
   s->pacing.vrx_room_ns = 1234;
   s->pacing.max_onward_epochs = 3;
 
+  ctx->impl.iova_mode = c->page_table || c->ext_frame ? RTE_IOVA_PA : RTE_IOVA_VA;
   ops->num_port = c->num_port;
   s->tx_no_chain = c->no_chain;
   s->tx_direct_chain = c->direct_chain && !c->no_chain;
@@ -6989,7 +7116,8 @@ int ut_txv_oracle_run(ut_txv_ctx* ctx, const struct ut_txv_oracle_cfg* c,
   }
 
   if (!rtp) {
-    data = malloc(fb_size);
+    unsigned int ext_pages = (fb_size + UT_SPLIT_PAGE - 1) / UT_SPLIT_PAGE;
+    data = c->ext_frame ? ut_split_pages_alloc(ext_pages) : malloc(fb_size);
     if (!data) goto out;
     for (size_t i = 0; i < fb_size; i++) {
       bool pad = !st22 && (i % s->st20_linesize) >= (size_t)s->st20_bytes_in_line;
@@ -6999,6 +7127,14 @@ int ut_txv_oracle_run(ut_txv_ctx* ctx, const struct ut_txv_oracle_cfg* c,
     if (nb_pages > RTE_DIM(pages)) goto out;
     ut_txv_oracle_frame_init(&frame, s, data, fb_size, pages, nb_pages);
     s->st20_frames = &frame;
+    if (c->ext_frame) {
+      frame.addr = NULL;
+      frame.flags = ST_FT_FLAG_EXT;
+      old_data = ut_split_pages_alloc(ext_pages);
+      if (!old_data || ut_txv_oracle_arm_ext(ctx, old_data, fb_size) < 0 ||
+          ut_txv_oracle_arm_ext(ctx, data, fb_size) < 0)
+        goto out;
+    }
   }
   if (st22) {
     memset(&ctx->st22_info, 0, sizeof(ctx->st22_info));
@@ -7045,6 +7181,10 @@ int ut_txv_oracle_run(ut_txv_ctx* ctx, const struct ut_txv_oracle_cfg* c,
     if (it == 999) ret = -ETIMEDOUT;
   }
   if (ret) goto out;
+  if (!c->no_chain) out->chain_overruns = ut_txv_oracle_overruns(ctx, held, held_cnt);
+  if (c->ext_frame)
+    ut_txv_oracle_strays(out, held, held_cnt, data,
+                         (fb_size + UT_SPLIT_PAGE - 1) / UT_SPLIT_PAGE);
 
   for (int p = 0; p < MTL_SESSION_PORT_MAX; p++) {
     h = ut_txv_fnv_u64(h, s->port_user_stats.common.port[p].build);
@@ -7091,7 +7231,14 @@ out:
   s->mbuf_mempool_copy_chain = NULL;
   s->st22_info = NULL;
   s->st20_frames = NULL;
-  free(data);
+  if (c->ext_frame) {
+    unsigned int ext_pages = (fb_size + UT_SPLIT_PAGE - 1) / UT_SPLIT_PAGE;
+    mt_rte_free(frame.page_table);
+    ut_split_pages_free(old_data, ext_pages);
+    ut_split_pages_free(data, ext_pages);
+  } else {
+    free(data);
+  }
   return ret;
 }
 

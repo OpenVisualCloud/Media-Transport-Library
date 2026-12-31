@@ -259,9 +259,18 @@ int st_tx_dest_info_check(struct st_tx_dest_info* src, int num_ports);
 
 int st_rx_source_info_check(struct st_rx_source_info* src, int num_ports);
 
-/* the IOVA of each hugepage of the frame's size bytes, for a DMA in IOVA PA mode */
+/* room for the table of any buffer of size bytes in hugepages of 2 MB or more, so that
+ * the data path allocates only for smaller pages */
+int st_frame_trans_reserve_page_table(struct st_frame_trans* frame, size_t size,
+                                      int socket_id, int s_idx);
+/* the IOVA of each hugepage of the frame's size bytes, for a DMA in IOVA PA mode; called
+ * again when the frame gets another buffer */
 int st_frame_trans_init_page_table(struct st_frame_trans* frame, size_t size,
                                    int socket_id, int s_idx);
+/* the same for a buffer of the app; one that is not DPDK memory gets no table, so its
+ * iova is taken as one contiguous range */
+int st_frame_trans_init_ext_page_table(struct st_frame_trans* frame, size_t size,
+                                       int socket_id, int s_idx);
 
 int st_frame_trans_uinit(struct st_frame_trans* frame, void* device);
 

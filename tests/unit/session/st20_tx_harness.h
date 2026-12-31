@@ -132,6 +132,10 @@ enum { UT_TXV_IOVA_PAGES_MAX = 2, UT_TXV_IOVA_PAGE_LEN = 64 };
 mtl_iova_t ut_txv_frame_offset_iova(ut_txv_ctx* ctx, mtl_iova_t iova,
                                     const mtl_iova_t* page_iova, uint16_t pages,
                                     size_t offset);
+enum { UT_TXV_CHAIN_PKT_LEN = 1280 };
+/* tv_mempool_rooms(): the data room of the chain mbufs of a frame-level session with
+ * UT_TXV_CHAIN_PKT_LEN payload bytes a pkt */
+uint16_t ut_txv_chain_room(ut_txv_ctx* ctx, bool st22, bool iova_pa);
 /* Drives tv_build_st20_burst() one visit at pkt_idx of a 2-pkt frame, its next pkt due
  * ahead_ns past the tsc. Returns the shortest lead the builder measured. */
 int64_t ut_txv_run_frame_visit(ut_txv_ctx* ctx, int pkt_idx, int64_t ahead_ns);
@@ -655,6 +659,12 @@ enum { UT_TXV_ZC_FRAMES = 2 };
 int ut_txv_ext_frame_setup(ut_txv_ctx* ctx, void* buf);
 /* st20_tx_set_ext_frame() on the session's public handle. */
 int ut_txv_set_ext_frame(ut_txv_ctx* ctx, uint16_t idx, void* buf);
+/* The DPDK heap allocations of st20_tx_set_ext_frame() in IOVA PA mode, for a buffer in
+ * one page and then one over two, on a frame of the session create. < 0 on failure. */
+int ut_txv_set_ext_frame_allocs(ut_txv_ctx* ctx);
+/* The IOVA that the NIC gets for offset of an external frame in IOVA PA mode. The app
+ * gave iova, and DPDK knows the memory of the frame without an address. */
+mtl_iova_t ut_txv_ext_frame_no_iova(ut_txv_ctx* ctx, mtl_iova_t iova, size_t offset);
 /* Releases the ext buffer the way the last mbuf free does
  * (tv_frame_free_cb). */
 void ut_txv_ext_frame_complete(ut_txv_ctx* ctx);
@@ -1263,6 +1273,8 @@ struct ut_txv_oracle_cfg {
   int num_port;
   bool no_chain, direct_chain, interlaced, second_field, multi_src_port, sw_cksum,
       page_table;
+  bool ext_frame; /* frame, IOVA PA: an app buffer of st20_tx_set_ext_frame() over pages
+                     that are not contiguous, after one the app replaced */
 };
 
 #define UT_TXV_ORACLE_PKT_MAX (1600)
@@ -1279,8 +1291,11 @@ struct ut_txv_oracle_out {
   struct ut_txv_oracle_pkt* pkt[2];
   uint8_t hdr[2][UT_TXV_ORACLE_HDR_LEN]; /* s_hdr of the legs */
   uint64_t state; /* FNV-1a of the builder stats, next seq and pkt idx, frame refcounts */
-  unsigned int mbufs_out; /* of the run's pools, not back after it */
-  unsigned int null_refs; /* refs the builder took on a NULL mbuf */
+  unsigned int mbufs_out;      /* of the run's pools, not back after it */
+  unsigned int null_refs;      /* refs the builder took on a NULL mbuf */
+  unsigned int chain_overruns; /* payloads copied past the room of tv_mempool_rooms() */
+  unsigned int frame_segs;     /* ext_frame: segs the device reads from the frame */
+  unsigned int stray_segs;     /* of those, how many it reads from another address */
 };
 
 enum { UT_TXV_REFUSE_PKTS_MAX = 64 };

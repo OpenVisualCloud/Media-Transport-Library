@@ -23,6 +23,7 @@ The [integration tests](integration.md) and the [acceptance tests](acceptance.md
 
 Some cases skip when the host does not have what they need:
 
+- The suite needs 4 or more allowed CPUs. With fewer, the concurrency cases reach their time limit.
 - A case that needs a CPU instruction set, such as AVX-512 VBMI2, skips on a CPU without it.
 - A case that needs a DPDK driver, such as `dma_skeleton`, skips on a DPDK built without it.
 - `DpdkIavfPatch` skips on a DPDK that is not an MTL-patched DPDK 26.07 or later, and when EAL loads no iavf driver. When it runs, it checks that the iavf driver has the MTL patches of `patches/dpdk/`.
@@ -45,15 +46,15 @@ Each directory holds the harnesses and the cases of one part of `lib/src/`. The 
 | `ptp/` | `mt_ptp.c`: the servo, the delta adjustment, user sync, the delta calculation, T3, the parse bounds | 9 | 39 |
 | `sch/` | `mt_sch.c`: the scheduler API, the memory policy, the loop average, the file lock, the lcore allocation (also in shared memory), the quiescent state | 9 | 21 |
 | `session/` | The cases of more than one media type: the same `USER_TIMESTAMP` on ST 2110-20, -30 and -40 TX, the IP rules of a redundant RX session | 2 | 27 |
-| `session/st20/` | ST 2110-20 and ST 2110-22 RX: slots, redundancy, bitmap, header validation, reorder, stats, the timing parser (`tp_*`), pcap dump, DMA offload, the external frame API, the session lock, header split | 59 | 342 |
-| `session/st20_tx/` | ST 2110-20 TX and the video transmitter: epoch, pacing, RL pacing (`rl_*`), TSC and PTP pacing (`trs_*`), frame completion, the destination update, the rate limit lookup, zero copy, packet builders, link down, the RTP timestamp, stats | 123 | 1372 |
+| `session/st20/` | ST 2110-20 and ST 2110-22 RX: slots, redundancy, bitmap, header validation, reorder, stats, the timing parser (`tp_*`), pcap dump, DMA offload, the external frame API, the session lock, header split | 60 | 345 |
+| `session/st20_tx/` | ST 2110-20 TX and the video transmitter: epoch, pacing, RL pacing (`rl_*`), TSC and PTP pacing (`trs_*`), frame completion, the destination update, the rate limit lookup, zero copy, packet builders, link down, the RTP timestamp, stats | 123 | 1421 |
 | `session/st30/` | ST 2110-30 RX: redundancy, timestamps, header validation, stats, reorder, corruption, bitmap bounds | 10 | 78 |
 | `session/st30_tx/` | ST 2110-30 TX: pacing, the RL pads and profiling, link down, the redundant allocation | 10 | 83 |
 | `session/st40/` | ST 2110-40 RX: redundancy, timestamps, the F bits, the marker, frame assembly, the RFC 8331 codec, fast metadata. Also the TX parity check | 18 | 168 |
 | `session/st40_tx/` | ST 2110-40 TX: pacing, the packet builders (also in the fast metadata mode), the redundant allocation | 17 | 149 |
 | `session/rtcp/` | `mt_rtcp.c`: the NACK parse bounds, a NACK attack, the copy pool, the buffer reset | 5 | 41 |
 | `pipeline/` | `st20p`, `st22p`, `st30p` and `st40p`, RX and TX: blocking get, concurrency, packet convert, external frame release, callbacks, the plugin session of `st_plugin.c` | 58 | 295 |
-| Total | | 398 | 3078 |
+| Total | | 399 | 3130 |
 
 `FfmpegPluginUnitTest` has 54 cases in one suite, `FfmpegMtlCommonTest`, at the time of writing. They test the device and session options, the port and IP checks, the pacing and quality maps, the software clock, and the shared MTL handle of the devices.
 

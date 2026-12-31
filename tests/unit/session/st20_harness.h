@@ -328,6 +328,18 @@ void ut20_ctx_enable_query_ext_frame(ut20_test_ctx* ctx, bool has_addr, uint64_t
  * the DMA copy threshold, so it is never asked to copy. */
 void ut20_ctx_attach_idle_dma(ut20_test_ctx* ctx);
 
+/* IOVA PA mode and a DMA engine that writes where its iova points, over ext frames that
+ * start late in a page, so that each spans two pages whose IOVAs are not contiguous:
+ * dedicated ext_frames[] when `dedicated`, else query_ext_frame hands them out in turn.
+ * Returns < 0 on failure. */
+int ut20_ctx_enable_split_ext_frames(ut20_test_ctx* ctx, bool dedicated);
+/* The DPDK heap allocations of the query of an ext frame in one page and then of one over
+ * two, both for the same frame of the session create, in IOVA PA mode with a DMA device.
+ * < 0 on failure. */
+int ut20_query_ext_frame_allocs(ut20_test_ctx* ctx);
+/* copies whose iova is of no byte range of those frames */
+uint64_t ut20_dma_strays(const ut20_test_ctx* ctx);
+
 /* Run the production frame allocation over dedicated ext frames of `buf_len`
  * bytes each, release them again, and return rv_frames_alloc()'s status. */
 int ut20_alloc_ext_frames(ut20_test_ctx* ctx, size_t buf_len);
@@ -340,6 +352,8 @@ uint64_t ut20_stat_slot_query_ext_fail(const ut20_test_ctx* ctx);
  * Returns how many DMA devices it requested, or rv_init_sw()'s error. The
  * context cannot be fed packets afterwards. */
 int ut20_init_sw_dma_requests(ut20_test_ctx* ctx, bool gpu_frames);
+/* The ring size that the last DMA request asked for. */
+uint16_t ut20_dma_request_nb_desc(void);
 
 /* ── ST 2110-22 (codestream) mode ─────────────────────────────────────── */
 

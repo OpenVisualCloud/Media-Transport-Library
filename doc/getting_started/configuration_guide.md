@@ -260,6 +260,8 @@ A negative number after `session` in that line is an error. SIGUSR2 stops only s
 
 A standby copy has its queue and its UDP port from the start: copy n uses `start_port` + 2 * n. When `rx_queues_cnt` or `tx_queues_cnt` is set, it must include the standby copies. Not on Windows, which has no such signals.
 
+Do not use it with `--auto_stop`, which ends RxTxApp when no session runs yet, or with `user_pacing` and `user_timestamp`, because a new TX session moves the clock of the others. A signal also ends one second of `--test_time` early, so give a longer time.
+
  **shared_tx_queues (bool):** If enable the shared tx queues or not, (optional). The queue number is limited for NIC, to support sessions more than queue number, enable this option to share queue resource between sessions.
 
  **shared_rx_queues (bool):** If enable the shared rx queues or not, (optional). The queue number is limited for NIC, to support sessions more than queue number, enable this option to share queue resource between sessions.

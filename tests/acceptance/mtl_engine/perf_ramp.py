@@ -362,6 +362,7 @@ def run_ramp(
         begin = [app.dumps() + SKIPPED_DUMPS for app in (tx, rx)]
         # A second look at a failure: the start of a session disturbs the others. And a
         # third one when MTL did not decide it.
+        previous = ""
         for tries in range(3):
             need = [n + JUDGED_DUMPS for n in begin]
             end = time.monotonic() + (SKIPPED_DUMPS + JUDGED_DUMPS + 3) * DUMP_S
@@ -389,8 +390,9 @@ def run_ramp(
             step = judge(
                 tx.window(begin[0]), rx.window(begin[1]), sessions=sessions, **rules
             )
-            if step["passed"] or (tries and step["decided_by"] == "MTL"):
+            if step["passed"] or step["decided_by"] == previous == "MTL":
                 break
+            previous = step["decided_by"]
             begin = need
             if step["decided_by"] in (NETWORK, UNKNOWN) and tries < 2:
                 # A receiver of unicast sends nothing, so a switch can forget its address

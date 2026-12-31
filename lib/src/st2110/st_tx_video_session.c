@@ -16,6 +16,9 @@ static int tv_frame_alloc_buffer(struct mtl_main_impl* impl,
     frame_info->addr = NULL;
     frame_info->flags = ST_FT_FLAG_EXT;
     info("%s(%d), use external framebuffer, skip allocation\n", __func__, idx);
+    if (impl->iova_mode == RTE_IOVA_PA && !s->tx_no_chain)
+      return st_frame_trans_reserve_page_table(frame_info, s->st20_fb_size, s->socket_id,
+                                               idx);
     return 0;
   }
   void* frame = mt_rte_zmalloc_socket(s->st20_fb_size, s->socket_id);
@@ -783,8 +786,9 @@ static void tv_mempool_rooms(struct mtl_main_impl* impl,
     /* do not use mbuf chain, use same mbuf for hdr+payload */
     *hdr_room = s->st20_pkt_size;
   } else if (tv_is_st22_frame(s)) {
-    /* attach extbuf used, only placeholder mbuf */
+    /* attach extbuf used, only placeholder mbuf; copy for cross page pkts */
     *hdr_room = sizeof(struct st22_rfc9134_video_hdr);
+    if (impl->iova_mode == RTE_IOVA_PA) *chain_room = s->st20_pkt_len;
   } else if (tv_is_rtp(s)) {
     *hdr_room = sizeof(struct mt_udp_hdr);
     *chain_room = s->rtp_pkt_max_size;

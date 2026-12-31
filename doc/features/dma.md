@@ -194,7 +194,7 @@ MT: mt_dma_init(0), dma dev id 0 name 0000:80:04.0 capa 0x500000041 numa 1 desc 
 Below log shows the RX session is correctly attached to a DMA device.
 
 ```text
-MT: mt_dma_request_dev(0), dma created with max share 16 nb_desc 128
+MT: mt_dma_request_dev(0), dma created with max share 16 nb_desc 512
 MT: rv_init_dma(0), succ, dma 0 lender id 0
 ```
 

@@ -196,9 +196,15 @@ struct St20pLoopbackConfig {
   bool check_fps = false;
   bool check_multi_src_port = false;
   bool check_quiescent_before_start = false;
+  enum st_fps fps = ST_FPS_P59_94;
+  /* one buffer of the app for each frame buffer, instead of the ones of MTL */
+  struct st_ext_frame* tx_ext_frames = nullptr;
+  struct st_ext_frame* rx_ext_frames = nullptr;
 };
 
-/* Runs a fast, deterministic 1080p59.94 ST20p loopback with SHA256 verification. */
+constexpr uint16_t kLoopbackFbCnt = 3;
+
+/* Runs a fast, deterministic 1080p ST20p loopback with SHA256 verification. */
 St20pDigestLoopbackResult runSt20pDigestLoopback(struct st_tests_context* ctx,
                                                  uint16_t udp_port,
                                                  const St20pLoopbackConfig& cfg = {}) {
@@ -211,8 +217,7 @@ St20pDigestLoopbackResult runSt20pDigestLoopback(struct st_tests_context* ctx,
   constexpr uint32_t kWidth = 1920;
   constexpr uint32_t kHeight = 1080;
   constexpr enum st_frame_fmt kFmt = ST_FRAME_FMT_YUV422RFC4175PG2BE10;
-  constexpr enum st_fps kFps = ST_FPS_P59_94;
-  constexpr uint16_t kFbCnt = 3;
+  constexpr uint16_t kFbCnt = kLoopbackFbCnt;
   const size_t frame_sz = st_frame_size(kFmt, kWidth, kHeight, false);
 
   std::vector<std::vector<uint8_t>> patterns(TEST_SHA_HIST_NUM,
@@ -228,22 +233,24 @@ St20pDigestLoopbackResult runSt20pDigestLoopback(struct st_tests_context* ctx,
   mtl_test::fill_tx_port(tx_ops.port, ctx, udp_port, kInitModePt);
   tx_ops.width = kWidth;
   tx_ops.height = kHeight;
-  tx_ops.fps = kFps;
+  tx_ops.fps = cfg.fps;
   tx_ops.input_fmt = kFmt;
   tx_ops.transport_fmt = ST20_FMT_YUV_422_10BIT;
   tx_ops.framebuff_cnt = kFbCnt;
   tx_ops.flags = ST20P_TX_FLAG_BLOCK_GET;
+  if (cfg.tx_ext_frames) tx_ops.flags |= ST20P_TX_FLAG_EXT_FRAME;
 
   struct st20p_rx_ops rx_ops = {};
   rx_ops.name = "init_mode_st20p_rx";
   mtl_test::fill_rx_port(rx_ops.port, ctx, udp_port, kInitModePt);
   rx_ops.width = kWidth;
   rx_ops.height = kHeight;
-  rx_ops.fps = kFps;
+  rx_ops.fps = cfg.fps;
   rx_ops.output_fmt = kFmt;
   rx_ops.transport_fmt = ST20_FMT_YUV_422_10BIT;
   rx_ops.framebuff_cnt = kFbCnt;
   rx_ops.flags = ST20P_RX_FLAG_BLOCK_GET;
+  rx_ops.ext_frames = cfg.rx_ext_frames;
 
   ScopedSt20pRx rx(st20p_rx_create(ctx->handle, &rx_ops));
   EXPECT_TRUE(static_cast<bool>(rx)) << "st20p_rx_create failed";
@@ -325,10 +332,23 @@ St20pDigestLoopbackResult runSt20pDigestLoopback(struct st_tests_context* ctx,
   std::thread tx_th([&]() {
     std::vector<void*> filled_addrs;
     filled_addrs.reserve(kFbCnt);
+    std::vector<struct st_frame*> ext_owners; /* tx_ext_frames[i] goes with frame i */
     int idx = 0;
     while (!stop.load(std::memory_order_acquire)) {
       struct st_frame* frame = st20p_tx_get_frame(tx.get());
       if (!frame) continue;
+      if (cfg.tx_ext_frames) {
+        auto owner = std::find(ext_owners.begin(), ext_owners.end(), frame);
+        const auto slot = static_cast<size_t>(owner - ext_owners.begin());
+        struct st_ext_frame* ext = &cfg.tx_ext_frames[slot];
+        if (owner == ext_owners.end()) {
+          memcpy(ext->addr[0], patterns[slot % TEST_SHA_HIST_NUM].data(), frame_sz);
+          ext_owners.push_back(frame);
+        }
+        EXPECT_GE(st20p_tx_put_ext_frame(tx.get(), frame, ext), 0);
+        tx_cnt.fetch_add(1, std::memory_order_relaxed);
+        continue;
+      }
       if (frame->addr[0]) {
         bool already_filled = false;
         for (void* addr : filled_addrs) {
@@ -1044,6 +1064,81 @@ TEST_F(NoCtxTest, init_mode_iova_pa_dma_reject_and_st20p) {
   auto res = runSt20pDigestLoopback(ctx, kInitModeUdpPort + 6);
   expectDigestLoopbackOk(res);
   verifyModeSt20pMultiAndRtcp(ctx, kInitModeUdpPort + 80);
+}
+
+/* Whether the len bytes at addr are in 2 MB hugepages that do not follow each other in
+ * physical memory. */
+bool isPhysicallySplit(const void* addr, size_t len) {
+  constexpr uint64_t kHugePage = 2ULL * 1024 * 1024;
+  constexpr uint64_t kPage = 4096;
+  constexpr uint64_t kPfnMask = (1ULL << 55) - 1;
+  const uint64_t start = reinterpret_cast<uintptr_t>(addr) / kPage * kPage;
+  const uint64_t end = reinterpret_cast<uintptr_t>(addr) + len;
+  std::ifstream pagemap;
+  pagemap.rdbuf()->pubsetbuf(nullptr, 0); /* the kernel takes reads of 8 bytes only */
+  pagemap.open("/proc/self/pagemap", std::ios::binary);
+
+  auto phys = [&](uint64_t va) -> uint64_t {
+    uint64_t entry = 0;
+    pagemap.seekg(static_cast<std::streamoff>(va / kPage * sizeof(entry)));
+    if (!pagemap.read(reinterpret_cast<char*>(&entry), sizeof(entry))) return 0;
+    return (entry & kPfnMask) * kPage;
+  };
+  const uint64_t base = phys(start);
+  if (!base) {
+    ADD_FAILURE() << "no physical address of " << addr;
+    return false;
+  }
+  for (uint64_t va = (start / kHugePage + 1) * kHugePage; va < end; va += kHugePage) {
+    if (phys(va) != base + (va - start)) return true;
+  }
+  return false;
+}
+
+/* The memory of mtl_hp_malloc() can lie in hugepages that are not contiguous, and
+ * mtl_hp_virt2iova() gives the address of its first byte only. */
+MTL_MARK(
+    NoCtxTest, init_mode_iova_pa_ext_frames_split_hugepages,
+    "mtl_init,mtl_hp_malloc,st20p_tx,st20p_rx", "INIT_MODE,IOVA_PA,EXT_FRAME",
+    "integrity",
+    "Sends and receives external frames of mtl_hp_malloc() across hugepages that are "
+    "not contiguous, in IOVA PA mode, and verifies ST20p SHA256.");
+TEST_F(NoCtxTest, init_mode_iova_pa_ext_frames_split_hugepages) {
+  MTL_TEST_REQUIRE_ROOT("IOVA PA reads physical addresses");
+  MTL_TEST_REQUIRE_PORTS(ctx, 2);
+  MTL_TEST_REQUIRE_DPDK_PMD(ctx, MTL_PORT_P);
+
+  setCompactQueues(ctx);
+  ctx->para.iova_mode = MTL_IOVA_MODE_PA;
+  initDefaultContext();
+  if (HasFatalFailure()) return;
+  ASSERT_EQ(mtl_iova_mode_get(ctx->handle), MTL_IOVA_MODE_PA);
+
+  const size_t frame_sz =
+      st_frame_size(ST_FRAME_FMT_YUV422RFC4175PG2BE10, 1920, 1080, false);
+  std::vector<mtl_test::ScopedHpBuf> bufs;
+  struct st_ext_frame ext[2][kLoopbackFbCnt] = {};
+  int split[2] = {};
+  for (int dir = 0; dir < 2; dir++) {
+    for (auto& e : ext[dir]) {
+      bufs.emplace_back(ctx->handle, frame_sz, MTL_PORT_P, true);
+      ASSERT_TRUE(bufs.back());
+      e.addr[0] = bufs.back().data();
+      e.iova[0] = bufs.back().iova();
+      e.linesize[0] = st_frame_least_linesize(ST_FRAME_FMT_YUV422RFC4175PG2BE10, 1920, 0);
+      e.size = frame_sz;
+      if (isPhysicallySplit(e.addr[0], frame_sz)) split[dir]++;
+    }
+  }
+  info("%s, split frames: tx %d rx %d of %u\n", __func__, split[0], split[1],
+       kLoopbackFbCnt);
+  if (!split[0]) GTEST_SKIP() << "the hugepages of the TX frames are all contiguous";
+
+  St20pLoopbackConfig cfg;
+  cfg.fps = ST_FPS_P25;
+  cfg.tx_ext_frames = ext[0];
+  cfg.rx_ext_frames = ext[1];
+  expectDigestLoopbackOk(runSt20pDigestLoopback(ctx, kInitModeUdpPort + 22, cfg));
 }
 
 /* Verifies both MTL_FLAG_DEV_AUTO_START_STOP polarities (OFF in child, ON in parent). */
