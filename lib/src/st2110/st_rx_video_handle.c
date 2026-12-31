@@ -476,19 +476,17 @@ static void rv_st22_frame_meta(struct st_rx_video_slot_impl* slot,
   }
 }
 
-/* estimated from the expected codestream size, zero until a marker gave one */
+/* exact if the last packet, the one with the marker, arrived. Without it the frame
+ * has at least one packet more than the highest that arrived, and mostly as many as the
+ * frame of the last marker, as an st22 stream has a constant bit rate. */
 static int rv_st22_frame_miss_pkts(struct st_rx_video_session_impl* s,
                                    struct st_rx_video_slot_impl* slot) {
-  size_t frame_total_size = slot->st22_meta.frame_total_size;
-  float bytes_per_pkt = (float)s->st22_expect_size_per_frame / (float)slot->pkts_received;
-  int miss_pkts = 0;
+  uint32_t pkts = (uint32_t)(RTE_MAX(slot->last_pkt_idx[MTL_SESSION_PORT_P],
+                                     slot->last_pkt_idx[MTL_SESSION_PORT_R]) +
+                             1);
 
-  /* no expected size yet or a bigger frame: the quotient does not fit an int */
-  if (s->st22_expect_size_per_frame > frame_total_size)
-    miss_pkts =
-        (int)((float)(s->st22_expect_size_per_frame - frame_total_size) / bytes_per_pkt);
-  if (miss_pkts < 0) miss_pkts = 0;
-  return miss_pkts;
+  if (!slot->st22_marker_got) pkts = RTE_MAX(pkts + 1, s->st20_frame_pkts);
+  return (int)(pkts - slot->pkts_received);
 }
 
 /* ends the slot's frame: the app gets it complete, or incomplete if it asked */
@@ -811,6 +809,7 @@ static void rv_slot_reset(struct st_rx_video_session_impl* s,
   slot->pkts_recv_per_port[MTL_SESSION_PORT_R] = 0;
   slot->last_pkt_idx[MTL_SESSION_PORT_P] = -1;
   slot->last_pkt_idx[MTL_SESSION_PORT_R] = -1;
+  slot->st22_marker_got = false;
 
   if (s->enable_timing_parser) {
     for (int s_port = 0; s_port < s->ops.num_port; s_port++) {
@@ -1574,6 +1573,13 @@ static __rte_always_inline int rv_st22_pkt_find_idx(struct st_rx_video_session_i
   return RV_PKT_NEXT;
 }
 
+/* the last packet of the frame came: its index tells how many the frame has */
+static __rte_always_inline void rv_st22_marker_got(struct st_rx_video_session_impl* s,
+                                                   struct rv_pkt* pkt) {
+  pkt->slot->st22_marker_got = true;
+  s->st20_frame_pkts = (uint32_t)pkt->slot->last_pkt_idx[pkt->s_port] + 1;
+}
+
 /* copies the codestream past the boxes; pkt->payload_length becomes the copied length */
 static __rte_always_inline int rv_st22_pkt_place(struct st_rx_video_session_impl* s,
                                                  struct rv_pkt* pkt) {
@@ -1607,6 +1613,7 @@ static __rte_always_inline int rv_st22_pkt_place(struct st_rx_video_session_impl
     dbg("%s(%d,%d): invalid offset %" PRIu64 " frame size %" PRIu64 "\n", __func__,
         s->idx, pkt->s_port, offset, s->st20_frame_size);
     s->port_user_stats.stat_pkts_offset_dropped++;
+    if (pkt->rtp->marker) rv_st22_marker_got(s, pkt);
     return -EIO;
   }
   rv_frame_memcpy(s, slot->frame->addr + offset, payload, payload_length);
@@ -1631,7 +1638,7 @@ static __rte_always_inline bool rv_st22_pkt_account(struct st_rx_video_session_i
   /* update the expect frame size */
   if (marker) {
     s->st22_expect_frame_size = pkt->offset + payload_length;
-    s->st22_expect_size_per_frame = s->st22_expect_frame_size;
+    rv_st22_marker_got(s, pkt);
   }
 
   /* check if frame is full */

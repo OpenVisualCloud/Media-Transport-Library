@@ -289,7 +289,7 @@ struct st_rx_port_stats {
   /**
    * Per-port count of packets missing on this port (pre-redundancy).
    * Counts actual missing packets, not gap events.
-   * For video: sum of pkt_idx gaps within frames.
+   * For video: packets of the frame that did not arrive on this port.
    * For audio/anc/fmd: sum of RTP sequence number gaps.
    * In a redundant session, these losses are typically recovered from the
    * other port — see stat_pkts_unrecovered for true post-redundancy loss.
@@ -406,7 +406,7 @@ struct st_rx_user_stats {
    * Equals sum(port[].lost_packets) across all ports of this session.
    * In a redundant session this counts packets missed on individual ports;
    * losses recovered from the other port are still counted here.
-   * For video: sum of pkt_idx gaps within frames.
+   * For video: packets of the frame that did not arrive on a port, for each port.
    * For audio/anc/fmd: sum of RTP sequence number gaps.
    */
   uint64_t stat_lost_packets;
@@ -414,6 +414,9 @@ struct st_rx_user_stats {
    * Total packets lost post-redundancy (unrecoverable by redundancy).
    * For audio/anc/fmd: number of missing packets inferred from RTP sequence gaps.
    * For video: number of missing packets in corrupted/incomplete frames.
+   * For st22: exact if the last packet of the frame (RTP marker) arrived. If not, a
+   * guess: as many packets as the frame before, or one more than the highest that
+   * arrived, whichever is more. Right if all frames have the same number of packets.
    * Invariant: stat_pkts_unrecovered <= stat_lost_packets.
    */
   uint64_t stat_pkts_unrecovered;
