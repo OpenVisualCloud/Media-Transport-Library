@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 280" width="960" height="280">
+<rect width="960" height="280" fill="#ffffff"/>
+<text x="20" y="28" font-size="20" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">Interlaced: a frame of MTL is one field, half of the lines</text>
+<text x="20" y="50" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">1080i with 50 fields per second: fps = 50/1, height = 1080, and 540 lines in each frame.</text>
+<rect x="40" y="86" width="200" height="10" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="0.8"/>
+<rect x="40" y="98" width="200" height="10" rx="0" fill="#fff1d6" stroke="#d99a2b" stroke-width="0.8"/>
+<rect x="40" y="110" width="200" height="10" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="0.8"/>
+<rect x="40" y="122" width="200" height="10" rx="0" fill="#fff1d6" stroke="#d99a2b" stroke-width="0.8"/>
+<rect x="40" y="134" width="200" height="10" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="0.8"/>
+<rect x="40" y="146" width="200" height="10" rx="0" fill="#fff1d6" stroke="#d99a2b" stroke-width="0.8"/>
+<rect x="40" y="158" width="200" height="10" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="0.8"/>
+<rect x="40" y="170" width="200" height="10" rx="0" fill="#fff1d6" stroke="#d99a2b" stroke-width="0.8"/>
+<rect x="40" y="182" width="200" height="10" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="0.8"/>
+<rect x="40" y="194" width="200" height="10" rx="0" fill="#fff1d6" stroke="#d99a2b" stroke-width="0.8"/>
+<rect x="40" y="206" width="200" height="10" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="0.8"/>
+<rect x="40" y="218" width="200" height="10" rx="0" fill="#fff1d6" stroke="#d99a2b" stroke-width="0.8"/>
+<text x="140" y="250" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">picture, 1080 lines</text>
+<rect x="330" y="100" width="135" height="10" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="0.8"/>
+<rect x="330" y="112" width="135" height="10" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="0.8"/>
+<rect x="330" y="124" width="135" height="10" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="0.8"/>
+<rect x="330" y="136" width="135" height="10" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="0.8"/>
+<rect x="330" y="148" width="135" height="10" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="0.8"/>
+<rect x="330" y="160" width="135" height="10" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="0.8"/>
+<text x="397" y="190" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">first field</text>
+<text x="397" y="210" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">frame number 100</text>
+<text x="397" y="230" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">even</text>
+<rect x="485" y="100" width="135" height="10" rx="0" fill="#fff1d6" stroke="#d99a2b" stroke-width="0.8"/>
+<rect x="485" y="112" width="135" height="10" rx="0" fill="#fff1d6" stroke="#d99a2b" stroke-width="0.8"/>
+<rect x="485" y="124" width="135" height="10" rx="0" fill="#fff1d6" stroke="#d99a2b" stroke-width="0.8"/>
+<rect x="485" y="136" width="135" height="10" rx="0" fill="#fff1d6" stroke="#d99a2b" stroke-width="0.8"/>
+<rect x="485" y="148" width="135" height="10" rx="0" fill="#fff1d6" stroke="#d99a2b" stroke-width="0.8"/>
+<rect x="485" y="160" width="135" height="10" rx="0" fill="#fff1d6" stroke="#d99a2b" stroke-width="0.8"/>
+<text x="552" y="190" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">second field</text>
+<text x="552" y="210" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">frame number 101</text>
+<text x="552" y="230" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">odd</text>
+<rect x="640" y="100" width="135" height="10" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="0.8"/>
+<rect x="640" y="112" width="135" height="10" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="0.8"/>
+<rect x="640" y="124" width="135" height="10" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="0.8"/>
+<rect x="640" y="136" width="135" height="10" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="0.8"/>
+<rect x="640" y="148" width="135" height="10" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="0.8"/>
+<rect x="640" y="160" width="135" height="10" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="0.8"/>
+<text x="707" y="190" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">first field</text>
+<text x="707" y="210" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">frame number 102</text>
+<text x="707" y="230" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">even</text>
+<rect x="795" y="100" width="135" height="10" rx="0" fill="#fff1d6" stroke="#d99a2b" stroke-width="0.8"/>
+<rect x="795" y="112" width="135" height="10" rx="0" fill="#fff1d6" stroke="#d99a2b" stroke-width="0.8"/>
+<rect x="795" y="124" width="135" height="10" rx="0" fill="#fff1d6" stroke="#d99a2b" stroke-width="0.8"/>
+<rect x="795" y="136" width="135" height="10" rx="0" fill="#fff1d6" stroke="#d99a2b" stroke-width="0.8"/>
+<rect x="795" y="148" width="135" height="10" rx="0" fill="#fff1d6" stroke="#d99a2b" stroke-width="0.8"/>
+<rect x="795" y="160" width="135" height="10" rx="0" fill="#fff1d6" stroke="#d99a2b" stroke-width="0.8"/>
+<text x="862" y="190" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">second field</text>
+<text x="862" y="210" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">frame number 103</text>
+<text x="862" y="230" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">odd</text>
+<line x1="250" y1="136" x2="314.8" y2="136" stroke="#2e7d24" stroke-width="1.6"/>
+<polygon points="322.0,136.0 313.8,132.3 313.8,139.7" fill="#2e7d24"/>
+<text x="330" y="264" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">20 ms from one to the next</text>
+</svg>

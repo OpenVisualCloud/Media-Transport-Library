@@ -1,5 +1,9 @@
 # RTCP Retransmission
 
+> In the [session API](../guide/README.md) the flag `MTL_SESSION_FLAG_RETRANSMIT` turns it on, at both sides. The flags and fields below are those of the old API.
+>
+> **Deprecation notice:** the old API will be deprecated in the next release. Use the [session API](../guide/README.md) for new programs. [How to move](../guide/from_old_api.md) an old program.
+
 ## Introduction
 
 With the expansion of the Media Transport Library (MTL) to cloud and edge environments, maintaining high-quality media streaming amidst the potential for packet loss becomes paramount.

@@ -108,31 +108,48 @@ The hardware validation runs the end-to-end pytest suites with media traffic.
 The Ubuntu 24.04 validation kernel value records the fleet state on September 18, 2026.
 Kernel updates can change this value without changing the supported operating system.
 
-## 2. Build
+## 2. Where to start
 
-The [Documentation Map](doc/README.md) lists every guide by topic.
+| I want to | Start here |
+| --- | --- |
+| try MTL now, without a network card | [Your first stream in 10 minutes](doc/guide/first_stream.md) |
+| write a program that sends or receives | [Guide to the session API](doc/guide/README.md) |
+| move an old program (`st20p_*`, `st20_*` and the like) | [From the old API](doc/guide/from_old_api.md) |
+| find anything else | [Documentation Map](doc/README.md) |
 
-Please refer to [Build Guide](doc/getting_started/build.md) for instructions on how to build DPDK, the library, and the sample application. On Ubuntu, `MTL_PORTS=auto ./script/mtl_install.sh --quickstart` builds and installs them, and sets up the host: see the [Quick Start](doc/getting_started/build.md#quick-start-one-command). Guidance for the fuzz targets lives in [tests/doc/fuzz/index.rst](tests/doc/fuzz/index.rst).
+Use the session API, `mtl_session.h`, for new programs. It is still marked experimental: build your program again with each release. The old API (`st20p_*`, `st20_*` and the like) [will be deprecated](doc/guide/from_old_api.md) in the next release.
 
-For Windows, please refer to the [Windows Build Guide](doc/platforms/build_WIN.md) for instructions on how to build.
+With the session API a program sends video in a few lines:
 
-## 3. Run ST2110
+```c
+while (!stopped) {
+  struct mtl_frame* frame;
+  if (mtl_frame_acquire(tx, &frame, MTL_MS(100)) < 0) continue; /* a free frame */
+  draw(frame);                                                  /* your picture */
+  mtl_frame_submit(tx, frame, 0);                               /* send it */
+  mtl_frame_release(frame);                                     /* give it back */
+}
+```
 
-The [NIC Driver Guide](doc/getting_started/nic_drivers.md) tells which driver each NIC uses; the Quick Start of the Build Guide installs them.
+## 3. Build
 
-Please refer to [Run Guide](doc/getting_started/run.md) for instructions on how to set up and run the demo pipeline application based on DPDK PMD backend.
+On Ubuntu, one command builds and installs all parts, and sets up the host:
 
-For Windows, please refer to [Run Guide on Windows](doc/platforms/run_WIN.md).
+```bash
+MTL_PORTS=auto ./script/mtl_install.sh --quickstart
+```
 
-Additionally, please refer to the [VM Guide](doc/platforms/vm.md) and [Windows VM Guide](doc/platforms/vm_WIN.md) for instructions on setting up Linux and Windows guest VMs based on VF passthrough.
+The [Build Guide](doc/getting_started/build.md#quick-start-one-command) explains it, and has the single steps for other systems. For Windows see the [Windows Build Guide](doc/platforms/build_WIN.md). How to build the fuzz targets is in [tests/doc/fuzz/index.rst](tests/doc/fuzz/index.rst).
 
-For AWS (cloud environment), please refer to [AWS Run Guide](doc/platforms/aws.md) for instructions on how to set up and run the demo.
+## 4. Run
 
-To run this library on the kernel network stack with the built-in kernel NIC driver, please follow the instructions provided in the [kernel socket guide](doc/experimental/kernel_socket.md).
-
-## 4. ST2110 Programmers guide
-
-To quickly develop applications based on the Media Transport Library, please refer to section ["ST2110 API" in Design Guide](doc/design.md#6-st2110-api).
+| Where | Guide |
+| --- | --- |
+| Linux with a network card for DPDK | [Run Guide](doc/getting_started/run.md). The [NIC Driver Guide](doc/getting_started/nic_drivers.md) tells which driver each card uses |
+| Linux with any network card, through the kernel | [Kernel socket guide](doc/experimental/kernel_socket.md) |
+| Windows | [Run Guide on Windows](doc/platforms/run_WIN.md) |
+| A virtual machine | [VM Guide](doc/platforms/vm.md), [Windows VM Guide](doc/platforms/vm_WIN.md) |
+| AWS | [AWS Run Guide](doc/platforms/aws.md) |
 
 ## 5. Publication
 

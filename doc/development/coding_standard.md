@@ -96,6 +96,7 @@ reformat waiting to happen.
 | HTML | htmlhint 1.9.2 | no | `.github/linters/.htmlhintrc` |
 | staged diff | gitleaks 8.30.1 | no | -- |
 | CI path filters | `.github/scripts/ci/lint/check-path-filters.py` | no | `.github/path_filters.yml` |
+| code in `doc/guide/` | `.github/scripts/ci/lint/check-doc-excerpts.py` | no | -- |
 | commit message | commit-check 2.25.0 | no | `.github/cchk.toml` |
 
 The `commit-check` row is the one hook that does not run over files. It runs at

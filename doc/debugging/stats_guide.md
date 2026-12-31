@@ -1,9 +1,59 @@
 # Session Statistics Guide
 
-How to read MTL per-session counters. Field-level docs live in the headers
-(`st_api.h`, `st20_api.h`, `st30_api.h`, `st40_api.h`).
+After this page you can read the numbers of a session, and tell where frames or packets were lost.
 
-## API
+| Your program uses | Numbers | Read |
+| --- | --- | --- |
+| The session API, `mtl_session.h` | `mtl_session_check()` | [the next section](#mtl_session_check). [Errors and numbers](../guide/errors.md) is the easy way in |
+| `st20p_*`, `st30p_*`, `st40p_*`, or `st20_*`, `st30_*`, `st40_*` | `st*_get_session_stats()` | [from here on](#the-numbers-of-the-old-api) |
+| Any | the lines in the log | [Periodic stat log lines](#periodic-stat-log-lines) |
+
+## mtl_session_check()
+
+The experimental `mtl_session.h` has its own numbers, in `struct mtl_session_status`. The
+return value and `status.text` say what is wrong; the numbers say how much. In each status
+
+```text
+frames_total = frames_ok + frames_bad + frames_under_way
+frames_bad   = all frames_by_cause[]
+```
+
+The missing packets of a receiver, `pkts_missing` of a leg and `pkts_lost`:
+
+| | VIDEO, COMPRESSED | AUDIO, ANC |
+| --- | --- | --- |
+| How | A guess at the end of a frame, against all legs. Until one frame was complete, the guess can be wrong | By gaps in the packet numbers |
+| Out of order | Not missing | Missing. `pkts_lost` of ANC counts it no more when it comes, but does not go back in one status |
+| Whole frames are missing | Counted, as many packets for each as the frame before had | Counted |
+| A leg without a packet | All are missing, while its link is up | 0 |
+| A packet that comes twice on one leg | Hides a missing one of the frame | Hides nothing |
+| When | Up to two frames later. Before a pause, never | With the next packet |
+| Limit | None | A gap of more than 32767 packets is wrong, mostly 0. That is 4 s of audio with 125 us in a packet, and 33 s with 1 ms |
+
+The other numbers:
+
+| Field | Limit |
+| --- | --- |
+| `frames_total` | RX: a frame of which no packet came counts when the next one comes, by its RTP timestamp. Not if the packet numbers show that the sender only paused. ANC only with `anc.fps` |
+| `frames_ok` | TX: at least one leg gave the whole frame to its port. It is no proof that somebody receives it |
+| `frames_by_cause` | TX: LATE, SAME_TIME, OVERLOAD, NOT_SENT and CODEC. RX: NO_BUFFER, PACKET_LOSS, CODEC, and BAD_DATA of ANC |
+| `frames_under_way` | TX: a network card keeps the last video frame until the next one |
+| `pkts`, `bytes` of a leg | RX: also packets that come twice, or find no free frame. Not those with another payload type, SSRC or size: they are in `pkts_refused` |
+| `restarts` | RX: the sender began again. TX: a queue hung, and MTL took a new one |
+
+What it does not tell:
+
+- A sender that is late: use `MTL_SESSION_FLAG_TIMING_PARSER`.
+- An ANC frame that lost its first packets, if it is the first frame, or if whole frames
+  before it can be lost too. It counts as complete, but `pkts_lost` grows.
+- RX of VIDEO above about 40 Gb/s: MTL uses a second core for the packets. Then `uncounted`
+  is true, and of the bad frames only CODEC is counted.
+
+## The Numbers of the Old API
+
+> **Deprecation notice:** the old API will be deprecated in the next release. Use the [session API](../guide/README.md) for new programs. [How to move](../guide/from_old_api.md) an old program.
+
+The headers explain each field: `st_api.h`, `st20_api.h`, `st30_api.h`, `st40_api.h`.
 
 ```c
 st<NN>_<rx|tx>_get_session_stats(handle, &stats);
@@ -371,7 +421,10 @@ loss `stat_frames_corrupted` is a lower bound on frame-integrity impact.
 > `seq_lost` / `seq_discont` fields on `st40_frame_info` (and the underlying
 > `st40_rx_frame_meta`) are computed in the RX session, after the redundancy
 > filter: `seq_lost` = the sequence numbers from the first to the last packet
-> of the frame, less the packets accepted from any port. With two ports, a
+> of the frame, less the packets accepted from any port, plus the packets that
+> are missing before the first one of the frame, if the frame starts one frame
+> distance after the one before. If the end of a frame is missing, `seq_discont`
+> is true, and `seq_lost` does not count it. With two ports, a
 > frame that lacks a packet at its marker waits for the other port, until the
 > next frame starts or for 50 ms at most, so a packet that the other port
 > brings in time is not lost. A whole frame can wait too, when the packets

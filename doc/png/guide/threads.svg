@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 330" width="960" height="330">
+<rect width="960" height="330" fill="#ffffff"/>
+<text x="20" y="28" font-size="20" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">One thread for each session, or one thread for all</text>
+<text x="20" y="50" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">Blue: your threads. Green: sessions of MTL. MTL has its own threads for the network.</text>
+<text x="30" y="84" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">Simple: each thread waits in acquire</text>
+<rect x="30" y="100" width="120" height="44" rx="3" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="90" y="126.9" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">thread 1</text>
+<rect x="30" y="200" width="120" height="44" rx="3" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="90" y="226.9" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">video</text>
+<line x1="90" y1="200" x2="90" y2="153.2" stroke="#2e7d24" stroke-width="1.6"/>
+<polygon points="90.0,146.0 86.3,154.2 93.7,154.2" fill="#2e7d24"/>
+<rect x="170" y="100" width="120" height="44" rx="3" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="230" y="126.9" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">thread 2</text>
+<rect x="170" y="200" width="120" height="44" rx="3" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="230" y="226.9" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">audio</text>
+<line x1="230" y1="200" x2="230" y2="153.2" stroke="#2e7d24" stroke-width="1.6"/>
+<polygon points="230.0,146.0 226.3,154.2 233.7,154.2" fill="#2e7d24"/>
+<rect x="310" y="100" width="120" height="44" rx="3" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="370" y="126.9" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">thread 3</text>
+<rect x="310" y="200" width="120" height="44" rx="3" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="370" y="226.9" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">ANC</text>
+<line x1="370" y1="200" x2="370" y2="153.2" stroke="#2e7d24" stroke-width="1.6"/>
+<polygon points="370.0,146.0 366.3,154.2 373.7,154.2" fill="#2e7d24"/>
+<text x="30" y="284" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">Good for a few sessions.</text>
+<text x="520" y="84" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">Many sessions: one thread waits in poll()</text>
+<rect x="640" y="100" width="180" height="40" rx="3" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="730" y="124.9" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">one thread</text>
+<rect x="640" y="152" width="180" height="30" rx="3" fill="#fff1d6" stroke="#d99a2b" stroke-width="1.3"/>
+<text x="730" y="171.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">wake_fd (eventfd)</text>
+<rect x="520" y="220" width="94" height="40" rx="3" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="567" y="244.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">video</text>
+<line x1="567" y1="220" x2="678.113" y2="186.101" stroke="#2e7d24" stroke-width="1.6"/>
+<polygon points="685.0,184.0 676.1,182.9 678.2,189.9" fill="#2e7d24"/>
+<rect x="624" y="220" width="94" height="40" rx="3" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="671" y="244.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">audio</text>
+<line x1="671" y1="220" x2="709.428" y2="188.559" stroke="#2e7d24" stroke-width="1.6"/>
+<polygon points="715.0,184.0 706.3,186.4 711.0,192.0" fill="#2e7d24"/>
+<rect x="728" y="220" width="94" height="40" rx="3" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="775" y="244.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">ANC</text>
+<line x1="775" y1="220" x2="749.609" y2="189.531" stroke="#2e7d24" stroke-width="1.6"/>
+<polygon points="745.0,184.0 747.4,192.7 753.1,188.0" fill="#2e7d24"/>
+<rect x="832" y="220" width="94" height="40" rx="3" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="879" y="244.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">video 2</text>
+<line x1="879" y1="220" x2="781.804" y2="186.355" stroke="#2e7d24" stroke-width="1.6"/>
+<polygon points="775.0,184.0 781.6,190.2 784.0,183.2" fill="#2e7d24"/>
+<line x1="730" y1="152" x2="730" y2="148.2" stroke="#a86c00" stroke-width="1.6"/>
+<polygon points="730.0,141.0 726.3,149.2 733.7,149.2" fill="#a86c00"/>
+<text x="520" y="284" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">The thread can wait for sockets and timers in the same poll().</text>
+</svg>

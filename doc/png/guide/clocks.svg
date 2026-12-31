@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 260" width="960" height="260">
+<rect width="960" height="260" fill="#ffffff"/>
+<text x="20" y="28" font-size="20" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">Where the time comes from</text>
+<text x="20" y="50" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">Green: other programs and Linux. Blue: your program.</text>
+<rect x="20" y="86" width="170" height="54" rx="3" fill="#e8e8e8" stroke="#888888" stroke-width="1.3"/>
+<text x="105" y="108.8" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">PTP clock of</text>
+<text x="105" y="127" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">the studio</text>
+<rect x="250" y="86" width="150" height="54" rx="3" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="325" y="117.9" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">ptp4l</text>
+<rect x="460" y="86" width="150" height="54" rx="3" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="535" y="117.9" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">phc2sys</text>
+<rect x="670" y="86" width="270" height="54" rx="3" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="805" y="117.9" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">CLOCK_TAI of Linux</text>
+<line x1="190" y1="113" x2="242.8" y2="113" stroke="#2e7d24" stroke-width="1.6"/>
+<polygon points="250.0,113.0 241.8,109.3 241.8,116.7" fill="#2e7d24"/>
+<line x1="400" y1="113" x2="452.8" y2="113" stroke="#2e7d24" stroke-width="1.6"/>
+<polygon points="460.0,113.0 451.8,109.3 451.8,116.7" fill="#2e7d24"/>
+<line x1="610" y1="113" x2="662.8" y2="113" stroke="#2e7d24" stroke-width="1.6"/>
+<polygon points="670.0,113.0 661.8,109.3 661.8,116.7" fill="#2e7d24"/>
+<text x="325" y="160" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">sets the clock of the card</text>
+<text x="535" y="160" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">sets the clock of Linux</text>
+<line x1="805" y1="140" x2="805" y2="176.8" stroke="#2f5f95" stroke-width="1.6"/>
+<polygon points="805.0,184.0 808.7,175.8 801.3,175.8" fill="#2f5f95"/>
+<rect x="670" y="184" width="270" height="46" rx="3" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="805" y="211.9" font-size="14" font-family="DejaVu Sans Mono, Consolas, Menlo, monospace" fill="#1f1f1f" text-anchor="middle">mtl_ptp_read_time()</text>
+<text x="20" y="212" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">Without PTP the streams of one computer still fit each other,</text>
+<text x="20" y="228.9" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">but not those of other devices.</text>
+</svg>

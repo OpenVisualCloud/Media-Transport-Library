@@ -67,8 +67,8 @@ hardware-bound). The full marker set is in
 
 | Category | Backend | Build artifact |
 |---|---|---|
-| `st20`/`st20p`/`st22p`/`st30p`/`st40p`/`dma`/`ptp`/`rss_mode`/`rx_timing`/`virtio_user`/`xdp`/`kernel_socket` | RxTxApp | `.local_install/mtl/bin/RxTxApp` |
-| `application = ffmpeg` in a test ID | in-repo FFmpeg + MTL muxer | `.local_install/ffmpeg/bin/ffmpeg`, built by `script/mtl_build_ffmpeg_plugin.sh` (system ffmpeg unused) |
+| `session_api`/`st20`/`st20p`/`st22p`/`st30p`/`st40p`/`dma`/`ptp`/`rss_mode`/`rx_timing`/`virtio_user`/`xdp`/`kernel_socket` | RxTxApp | `.local_install/mtl/bin/RxTxApp` |
+| `application = ffmpeg` in a test ID, `session_api/test_ffmpeg_devices.py` | in-repo FFmpeg + MTL muxer | `.local_install/ffmpeg/bin/ffmpeg`, built by `script/mtl_build_ffmpeg_plugin.sh` (system ffmpeg unused) |
 | `gstreamer/` | in-repo GStreamer plugin | `.local_install/gstreamer/gstreamer-1.0/libgstmtl_*.so`, built by `script/mtl_build_gstreamer_plugin.sh` |
 
 ## Logs

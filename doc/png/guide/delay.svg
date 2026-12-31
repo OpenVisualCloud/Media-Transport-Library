@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 352" width="960" height="352">
+<rect width="960" height="352" fill="#ffffff"/>
+<text x="20" y="28" font-size="20" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">File or camera: the delay moves the sending, not the media time</text>
+<text x="20" y="50" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">25 pictures per second: one frame time is 40 ms. Blue: your program. Green: the packets on the network.</text>
+<line x1="414" y1="88" x2="414" y2="284" stroke="#1f1f1f" stroke-width="1.4" stroke-dasharray="6 4"/>
+<text x="414" y="80" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle" font-weight="bold">media time, and the RTP timestamp</text>
+<text x="20" y="126" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">From a file</text>
+<text x="20" y="146" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">delay_ns = 0</text>
+<rect x="250" y="108" width="155.8" height="26" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="327.9" y="125.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">read the file</text>
+<rect x="414" y="140" width="155.8" height="26" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="491.9" y="157.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">sent</text>
+<text x="20" y="214" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">Camera</text>
+<text x="20" y="234" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">two frame times</text>
+<rect x="414" y="196" width="164" height="26" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="496" y="213.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">camera takes it</text>
+<rect x="578" y="196" width="123" height="26" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="639.5" y="213.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">your work</text>
+<rect x="742" y="228" width="155.8" height="26" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="819.9" y="245.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">sent</text>
+<line x1="414" y1="241" x2="742" y2="241" stroke="#2e7d24" stroke-width="1.8"/>
+<line x1="414" y1="236" x2="414" y2="246" stroke="#2e7d24" stroke-width="1.8"/>
+<line x1="742" y1="236" x2="742" y2="246" stroke="#2e7d24" stroke-width="1.8"/>
+<line x1="250" y1="294" x2="926.5" y2="294" stroke="#1f1f1f" stroke-width="1.4"/>
+<line x1="250" y1="294" x2="250" y2="299" stroke="#1f1f1f" stroke-width="1.4"/>
+<text x="250" y="313" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">-40</text>
+<line x1="414" y1="294" x2="414" y2="299" stroke="#1f1f1f" stroke-width="1.4"/>
+<text x="414" y="313" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">0</text>
+<line x1="578" y1="294" x2="578" y2="299" stroke="#1f1f1f" stroke-width="1.4"/>
+<text x="578" y="313" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">40</text>
+<line x1="742" y1="294" x2="742" y2="299" stroke="#1f1f1f" stroke-width="1.4"/>
+<text x="742" y="313" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">80</text>
+<line x1="906" y1="294" x2="906" y2="299" stroke="#1f1f1f" stroke-width="1.4"/>
+<text x="906" y="313" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">120</text>
+<text x="588.25" y="332" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">ms after the media time</text>
+</svg>

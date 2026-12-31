@@ -1,5 +1,7 @@
 # obs-mtl
 
+> The plugin uses the old API of MTL, which will be deprecated in the next release. The plugin itself goes on working, and you need to change nothing. If you write a program of your own, use the [session API](../../doc/guide/README.md).
+
 obs source plugin for Media Transport Library
 
 ## Build and Use

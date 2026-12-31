@@ -1,5 +1,9 @@
 # External Frame API Guide
 
+> **Deprecation notice:** the old API will be deprecated in the next release. Use the [session API](../guide/README.md) for new programs. [How to move](../guide/from_old_api.md) an old program.
+>
+> The session API has no memory of your own [yet](../guide/limits.md#not-there-yet): only for this use the calls below.
+
 ## 1. Overview
 
 In the general API, the video frames used are allocated by the library with rte_malloc (usually using hugepages). In some use cases, each frame data needs to be copied to/from the user. When working with UHD or high frame rate videos, copying can cause CPU/memory stalls and become a bottleneck in the pipeline.
@@ -97,6 +101,8 @@ static void* cleanup_thread(void* arg) {
     return NULL;
 }
 ```
+
+Before `st20p_tx_free()`, wait until this thread has released every frame, then stop it. During the free only a callback may use the handle: in another thread `st20p_tx_notify_ext_frame_free` returns `-EIO`, and the free waits up to 1 s for each frame that is not released.
 
 For simple cases where cleanup is trivial (e.g. decrementing a refcount), calling directly from the callback is acceptable:
 

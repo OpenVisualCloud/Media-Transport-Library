@@ -1,11 +1,16 @@
 # GPU
 
+> **Deprecation notice:** the old API will be deprecated in the next release. Use the [session API](../guide/README.md) for new programs. [How to move](../guide/from_old_api.md) an old program.
+>
+> The session API cannot use the memory of a GPU [yet](../guide/limits.md#not-there-yet): only for this use the calls below.
+
 ## General Info
 
 It's possible to create a memory buffer in GPU for the frames in st20 protocol.
 This is done by using [gpu direct](../../gpu_direct/README.md) library.
 
-Refer to [gpu direct s20 pipeline](../../app/sample/gpu_direct) to see an example.
+**Only a receiver can do it**: `st20p`, or `st20_rx_create()`. MTL has no code to send from the memory of a GPU: copy the picture into a frame first.
+Release v26.09 has a sample [receiver](https://github.com/OpenVisualCloud/Media-Transport-Library/blob/v26.09/app/sample/gpu_direct/rx_st20_pipeline_gpu_direct.c).
 
 ## Build MTL GPU-Direct Library
 
@@ -23,25 +28,7 @@ pkg-config --libs mtl_gpu_direct
 ./build.sh
 ```
 
-Run TX Sample App
-
-Prepare a file (test.yuv) of 1920x1080 UYVY frames to send. You can refer to [run guide](../getting_started/run.md) for more details.
-
-```bash
-./build/app/GpuDirectVideoTxMultiSample 192.168.99.110 20000 test.yuv
-```
-
-Run RX Sample App
-
-You need the SDL library to display the received frame.
-
-```bash
-./build/app/GpuDirectVideoRxMultiSample 192.168.99.111 192.168.99.110 20000
-```
-
 ## How to enable it in MTL
-
-Currently, only the ST20P receive frame mode supports VRAM frame allocation.
 
 To enable this feature, use the following flag while initializing the session:  
 `ST20P_RX_FLAG_USE_GPU_DIRECT_FRAMEBUFFERS`

@@ -32,6 +32,31 @@ Rule: A data-plane code path must NEVER call a control-plane function (no malloc
 
 Pipeline wraps session: `st20p_tx_create()` calls `st20_tx_create()` internally.
 
+New programs, samples and guides use the session API; the pipeline and session calls above will be deprecated in the next release (`doc/guide/from_old_api.md`). The session API (`include/experimental/mtl_session.h`, `st_session.c`, still marked experimental) wraps the pipelines: `mtl_open()` starts MTL from one line of text, and `mtl_session_*`/`mtl_frame_*` are the same calls for each media and direction.
+- It has no thread or queue. A wait is an event count of the session (`mt_futex.h`): read it, try, then sleep if it did not change. Each `notify_frame_available()` adds one and wakes one waiter, which must be an acquire; stop, free and fatal error wake all. `wake_fd` is written there too, so it must not block.
+- `mtl_session_stop()` may run in a signal handler: only atomics, `futex()` and `write()`, no lock and no log, also in what it calls.
+- A handle is a place and a generation, never a pointer: `st_session_enter()` counts the call in `life` and refuses an old generation. A new call of the header starts with it. `mtl_session_free()` stops, sets `SESSION_LIFE_CLOSING`, waits for the running calls, and gives `-EBUSY` if a frame is held.
+- The free drops what waits with `stXXp_tx_drop_at_free()`. `stXXp_tx_idle()` is for the drain: a session cannot signal that its last packet has left, so the drain looks each ms. It does not use `mt_sleep_ms()`: `rte_delay_us_sleep()` starts `nanosleep()` again after a signal, the kernel adds its slack of 50 us each time, and with a signal each 50 us it never ends.
+- The ARP question comes before the create of the pipeline (`session_find_receivers()`), so that a session has its own limit and error.
+- `st_session_config.c` has the defaults and the checks. Its table `session_fields` has a row for each field: who uses it and the range of an enum. A new field needs a row, or nobody refuses or compares it. It refuses widths and formats that would arrive wrong but complete, as `session_width_step()` says.
+- While a thread keeps its errors (`mt_keep_errors()`), `mt_get_log_printer()` returns a printer that stores the `err()` lines for `mtl_last_error()` and passes them on.
+- Media time: `st_media_time.c`, on only for `stXXp_tx_create_media()`. When the session asks for a frame, `st_tx_media_drop()` decides on the oldest one: late, same time (audio: also if it begins in the last frame), or its start. The next `acquire` of that frame tells the result. A frame that the session took ends with the `status` of its frame done: `ST_FRAME_STATUS_DROPPED` is `MTL_CAUSE_NOT_SENT`.
+- `mtl_frame_submit()` refuses a start more than `SESSION_AHEAD_NS` (0.9 s) ahead with `-ERANGE`, because the session below refuses a first packet more than 1 s ahead, and that packet leaves a TR offset later than the frame start (3.5 ms for 576 interlaced lines at 23.98). Only if the clock goes back after the submit, such a frame leaves at the next free moment.
+- An interlaced ANC stream without a time starts with a first field; `st40p` programs start with any.
+- The session gets the start by USER_PACING and the RTP timestamp by `pacing.rtp_delta_ns`, the only new field below the pipelines that the packets use. All times come from the frame number, never from a sum of frame times.
+- A late frame is dropped only at that moment. A frame whose packets are built can no longer be late.
+- `mtl_session_check()` (`st_session_check.c`) takes no lock of a tasklet: `stXXp_*_get_session_stats()` of ST30, ST40 and ST20 RX holds the session spinlock, and the tasklet skips a session that it cannot lock. A frame is counted before the store that hands it on, and the status is read from the end of the way to its start, so the sum always holds.
+- What is missing between two received frames is in `st_media_status.c`. The RTP timestamps give the time, and the packet numbers of each leg what was sent in it, `st_rx_media_packet()`: the first packet behind a jump of the timestamps says pause (the numbers go on), loss (as many as are missing) or new start (a step that the time does not explain).
+- In `st_media_status.c` each leg keeps its own holes, and the leg with the smallest loss is right. With 16 bits and so long a gap that the numbers can have gone round, all of it is a loss. The receivers call `st_rx_media_packet()` only for a session of `mtl_session.h`.
+- Each check looks itself, `session_look()`, and the admin thread does so each 100 ms, `st_session_watch_all()`: for what needs time to be seen (no packets, one leg) and to write `wake_fd` when a problem comes or goes. Each look has its own time. Each caller has the last look in its own `mtl_session_status`.
+- `session_deaf()` is the net for faults of MTL that nobody knows yet: packets that fit come, and for 1 s no frame is counted, good or bad. Then `LOST` says so.
+- TX: a leg whose port refuses all packets for 1 s with its link up is `st_tx_link.hung`: `ONE_LEG`, or `LOST` if no leg is left. A kernel port has no other queue, so its `ST_EVENT_RECOVERY_ERROR` is no `RESTARTED`.
+- `mtl_frame.opaque` belongs to the memory, not to the frame of the pipeline: a receiver gets the memory from the session below, in any order.
+- The counters are read in `st_media_status.h`. A counter must have one writer: with `has_pkt_lcore` two cores write those of an RX video session, so then `uncounted` is set.
+- ST40 RX finds lost first packets with `anc_end_*` and `anc_frame_ticks`: the gap to the marker of the frame before counts only if the frame starts one frame distance after it. Else whole frames can be lost.
+- `mtl_open()` sets `ptp_get_time_fn` to `CLOCK_TAI`. MTL alone takes `CLOCK_REALTIME`.
+- RTCP TX sets `rtcp.buffer_size`: with 0, `tv_mempool_n()` sizes the pool before `tv_init_rtcp()` fills in the default, and a TX without a deep ring stalls after about 1000 packets.
+
 ### Naming Conventions
 
 | Prefix | Component |
@@ -2027,6 +2052,7 @@ Key CLI flags: `--p_port`, `--r_port`, `--port_list`, `--lcores`, `--dma_dev`, `
 | `St30_tx`/`St30_rx` | Audio session |
 | `St30p` | Audio pipeline |
 | `St40_tx`/`St40_rx` | Ancillary |
+| `SessionVideo`/`SessionCompressed`/`SessionAudio`/`SessionAnc` | `mtl_session.h`; `session_api/README.md` maps the pipeline cases to them |
 | `Sch` | Scheduler create/tasklet registration |
 | `Dma` | DMA copy/fill sweeps |
 | `Cvt` | DMA conversion tiers (`dma_auto`, `dma_avx512`, `dma_avx512_vbmi2`); the stateless conversions are in UnitTest (`tests/unit/fmt/cvt_test.cpp`) |

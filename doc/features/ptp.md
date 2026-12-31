@@ -1,5 +1,7 @@
 # PTP Guide
 
+> How a program uses the time, and which clock it reads, is in the [Time page](../guide/time.md) of the session API guide.
+
 The Precision Time Protocol (PTP) facilitates global timing accuracy in the microsecond range for all essences.
 Typically, a PTP grandmaster is deployed within the network, and clients synchronize with it using tools like ptp4l.
 This library includes its own PTP implementation, and a sample application offers the option to enable it.
