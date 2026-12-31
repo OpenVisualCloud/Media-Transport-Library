@@ -55,10 +55,16 @@ int ut_eal_init(void) {
 }
 
 int ut_cpus_allowed(int* cpus, int max) {
+  /* each shard starts at another CPU, or all of them would share that of lcore 0 */
+  const char* shard = getenv("GTEST_SHARD_INDEX");
+  int allowed = CPU_COUNT(&g_cpus_allowed);
+  int skip = shard && allowed ? atoi(shard) % allowed : 0;
   int n = 0;
 
-  for (int cpu = 0; cpu < CPU_SETSIZE && n < max; cpu++)
-    if (CPU_ISSET(cpu, &g_cpus_allowed)) cpus[n++] = cpu;
+  for (int i = 0; n < RTE_MIN(allowed, max); i++) {
+    int cpu = i % CPU_SETSIZE;
+    if (CPU_ISSET(cpu, &g_cpus_allowed) && skip-- <= 0) cpus[n++] = cpu;
+  }
   return n;
 }
 

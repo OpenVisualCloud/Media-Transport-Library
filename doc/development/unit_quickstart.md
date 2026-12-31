@@ -10,8 +10,13 @@ From the repository root:
 ./build.sh unit
 ```
 
-This configures `build_unit/` with `-Denable_unit_tests=true`, builds it and runs `build_unit/tests/unit/UnitTest`. It is a release build with no AddressSanitizer. The suite runs in about one minute on a Xeon server, at the time of writing.
+This configures `build_unit/` with `-Denable_unit_tests=true`, builds it and runs `build_unit/tests/unit/UnitTest`. It is a release build with no AddressSanitizer.
 
+Without an option, `UnitTest` starts itself once for each CPU that it may use, at most 32 times, and each process (a GoogleTest shard) runs a part of the cases. At the time of writing, this takes 6 s on 44 CPUs and 30 s on 4 CPUs of a Xeon server.
+
+- The output is the log of each failed case, then the totals. A crash, an error at exit, a process that hangs for 600 s and a case without a result also fail the run.
+- With an option, such as `--gtest_filter`, or with `GTEST_FILTER` set, `UnitTest` is one process with the full log. Use this in a debugger. `GTEST_TOTAL_SHARDS=1 GTEST_SHARD_INDEX=0` gives the whole suite in one process, in about one minute.
+- `taskset -c 0-3 ./build.sh unit` uses 4 CPUs.
 - When `MTL_INSTALL_PREFIX` is set, `build.sh` finds the DPDK that `script/mtl_build_dpdk.sh` installed beside the prefix. You do not have to set `PKG_CONFIG_PATH`.
 - `MTL_BUILD_AND_INSTALL=1 MTL_BUILD_AND_INSTALL_UNIT_TESTS=1 script/mtl_install.sh` also runs `./build.sh unit`, and installs nothing.
 
@@ -36,7 +41,7 @@ ninja -C build_unit
 ./build_unit/tests/unit/UnitTest --gtest_list_tests
 # run the UT_KNOWN_BUG cases, to see that they still fail
 UT_RUN_KNOWN_BUGS=1 ./build_unit/tests/unit/UnitTest
-# write the result as JSON, as CI does
+# write the result as JSON, as CI does: one file for each process
 GTEST_OUTPUT=json:unit-results/ ./build_unit/tests/unit/UnitTest
 ```
 
@@ -86,7 +91,7 @@ These cases start threads and have a wall-clock budget. On a busy host, a case c
 
 ## CI
 
-Each job runs `.github/actions/unit-tests`: `script/mtl_install.sh` builds DPDK into the workspace, then `./build.sh unit` and `script/mtl_build_ffmpeg_plugin.sh unit` write `UnitTest.json` and `FfmpegPluginUnitTest.json` to `unit-results/`.
+Each job runs `.github/actions/unit-tests`: `script/mtl_install.sh` builds DPDK into the workspace, then `./build.sh unit` and `script/mtl_build_ffmpeg_plugin.sh unit` write `gtest.<shard>.UnitTest.json` and `FfmpegPluginUnitTest.json` to `unit-results/`.
 
 | Job | Workflow | Runs on | When |
 | --- | --- | --- | --- |

@@ -1,6 +1,6 @@
 # Unit Tests
 
-The unit tier tests the library code in one process, with no NIC, no PTP clock, no hugepages and no root. It has two GoogleTest binaries:
+The unit tier tests the library code inside the test program, with no NIC, no PTP clock, no hugepages and no root. It has two GoogleTest binaries:
 
 - `UnitTest`, from `tests/unit/`. It calls the code of `lib/` directly: the RX and TX sessions, the pipelines, the device layer, the scheduler, PTP, DMA and the format code. It uses real DPDK mbufs from an EAL with no hugepages.
 - `FfmpegPluginUnitTest`, from `ecosystem/ffmpeg_plugin/tests/`. It tests `ecosystem/ffmpeg_plugin/mtl_common.c`, with stubs for MTL and FFmpeg.
@@ -119,7 +119,7 @@ For a fix, write the case first. See it fail for the right reason before you cha
 7. Drain the harness ring and reset the shared state in `TearDown()`. A case must pass alone, in the suite, in any order, and when it runs again.
 8. Use `GTEST_SKIP()` when the host does not have a CPU instruction set or a DPDK driver that the case needs.
 9. For a known bug that a follow-up will fix, start the case with `UT_KNOWN_BUG("<reason>")`. The case then skips, unless `UT_RUN_KNOWN_BUGS` is set in the environment.
-10. Do not wait on the wall clock. If a case with threads must have a budget, add it to [Cases with a time budget](../development/unit_quickstart.md#cases-with-a-time-budget).
+10. Do not wait on the wall clock. If a case with threads must have a budget, add it to [Cases with a time budget](../development/unit_quickstart.md#cases-with-a-time-budget). A thread that finds no work in a loop calls `std::this_thread::yield()`: another test can run on the same CPU.
 11. Run `./format-coding.sh`, then `./build.sh unit`.
 
 A regression case pins one fault, and a positive case next to it pins the valid input. For example, `St20RxHeaderValidationTest.FinalRowContinuationPastFrameDropped` uses a frame of two 40-byte rows with a padded stride of 48 bytes, so 80 bytes. Row 1 has a 12-byte first SRD and a 12-byte continuation, so the second copy starts at byte 96.

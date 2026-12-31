@@ -31,7 +31,8 @@ extern "C" {
 int ut_eal_init(void);
 
 /** The first max CPUs the process may run on, as before ut_eal_init() pinned the caller
- * to its main lcore, in cpus. Returns how many it wrote. */
+ * to its main lcore, in cpus. A gtest shard starts at its own CPU and wraps around.
+ * Returns how many it wrote. */
 int ut_cpus_allowed(int* cpus, int max);
 
 /** Pin a busy-spin thread to an allowed CPU of its own: every thread starts on the one
