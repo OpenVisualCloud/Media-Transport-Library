@@ -52,7 +52,7 @@
 /* max RL items */
 #define MT_MAX_RL_ITEMS (128)
 
-#define MT_ARP_ENTRY_MAX (60)
+#define MT_ARP_ENTRY_MAX (256)
 
 #define MT_MCAST_GROUP_MAX (60)
 
@@ -411,6 +411,7 @@ struct mt_arp_entry {
   uint32_t ip;
   struct rte_ether_addr ea;
   rte_atomic32_t mac_ready;
+  int waiters; /* threads that wait for the mac: the entry stays theirs */
 };
 
 struct mt_arp_impl {
@@ -1025,7 +1026,7 @@ struct mt_tsq_queue {
   /* List of rsq entry */
   struct mt_tsq_entrys_list head;
   pthread_mutex_t mutex;
-  rte_spinlock_t tx_mutex;
+  rte_spinlock_t tx_mutex; /* the TX ring: all that sends or frees its mbufs */
   rte_atomic32_t entry_cnt;
   bool fatal_error;
   /* stat */
@@ -1104,7 +1105,6 @@ struct mt_tx_socket_thread {
   int idx;
   int fd;
   pthread_t tid;
-  rte_atomic32_t stop_thread;
 
 #ifndef WINDOWSENV
   struct sockaddr_in send_addr;
@@ -1126,6 +1126,11 @@ struct mt_tx_socket_entry {
   uint16_t gso_sz;
   int threads;
   struct rte_ring* ring;
+  _Atomic uint64_t stop_deadline_ns; /* not 0: stop; drop the pkts left then */
+  /* the errno of a send the kernel refused, negative once a burst told of it. 0: sent, or
+   * full for a moment */
+  rte_atomic32_t refused;
+  int burst_refused; /* what the last burst that took none went by */
   struct mt_tx_socket_thread threads_data[MT_DP_SOCKET_THREADS_MAX];
   bool stat_registered;
 };
@@ -1286,6 +1291,8 @@ struct mtl_main_impl {
 
   /* connect to mtl manager */
   int instance_fd;
+  pthread_mutex_t instance_mutex; /* one request and its answer at a time */
+  size_t instance_late_bytes;     /* of an answer that did not come in time */
 };
 
 static inline struct mtl_init_params* mt_get_user_params(struct mtl_main_impl* impl) {
@@ -1322,8 +1329,13 @@ enum mtl_port mt_port_by_id(struct mtl_main_impl* impl, uint16_t port_id);
 uint8_t* mt_sip_addr(struct mtl_main_impl* impl, enum mtl_port port);
 uint8_t* mt_sip_netmask(struct mtl_main_impl* impl, enum mtl_port port);
 uint8_t* mt_sip_gateway(struct mtl_main_impl* impl, enum mtl_port port);
-int mt_dst_ip_mac(struct mtl_main_impl* impl, uint8_t dip[MTL_IP_ADDR_LEN],
-                  struct rte_ether_addr* ea, enum mtl_port port, int timeout_ms);
+/* The mac of each destination dip of a session: that of the user for a port in
+ * user_mac_mask, else from ARP for a unicast address. ARP may take timeout_ms for each
+ * port, so hold no lock that another session or a tasklet needs. -ETIMEDOUT: no answer.
+ */
+int mt_dst_macs(struct mtl_main_impl* impl, int num_port, char port[][MTL_PORT_MAX_LEN],
+                uint8_t dip[][MTL_IP_ADDR_LEN], uint8_t user_mac[][MTL_MAC_ADDR_LEN],
+                uint32_t user_mac_mask, int timeout_ms, struct rte_ether_addr* mac);
 
 static inline enum mtl_pmd_type mt_pmd_type(struct mtl_main_impl* impl,
                                             enum mtl_port port) {
@@ -1827,7 +1839,12 @@ static inline bool mt_in_reset(struct mtl_main_impl* impl) {
     return false;
 }
 
+/* The waits of this thread end as with mtl_abort() when *flag is true. NULL: no more. */
+void mt_abort_with(const _Atomic bool* flag);
+bool mt_thread_aborted(void);
+
 static inline bool mt_aborted(struct mtl_main_impl* impl) {
+  if (mt_thread_aborted()) return true;
   if (rte_atomic32_read(&impl->instance_aborted))
     return true;
   else

@@ -1873,3 +1873,9 @@ TEST_F(St20TxPreFillSnap, TheFrameAfterAnExactFrameIsJudgedOnItsSnappedStart) {
           }
       }
 }
+
+/* The tests above set the delta in the session. A program gives it to the create. */
+TEST_F(St20TxSyncPacingTest, AttachTakesTheRtpDelta) {
+  for (int us : {500, -700, 0, -2000000})
+    EXPECT_EQ(ut_txv_attach_rtp_delta(ctx_, us), INT64_C(1000) * us);
+}

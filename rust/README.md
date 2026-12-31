@@ -1,5 +1,7 @@
 # Rust
 
+> These bindings call the old API of MTL (`st20p_*` and the like), which will be deprecated in the next release. They go on working. There is no binding for the [session API](../doc/guide/README.md) yet: if you can use C or C++, write new programs with it.
+
 Bindings for MTL in Rust.
 
 ## Usage

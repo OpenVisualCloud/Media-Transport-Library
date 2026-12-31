@@ -1,5 +1,7 @@
 # MTL × MXL — Real-Time ST 2110 Media Ingest to Zero-Copy RDMA Delivery
 
+> The programs of this demo use the old API of MTL, which will be deprecated in the next release. The demo itself goes on working. If you write a program of your own, use the [session API](../../doc/guide/README.md).
+
 End-to-end demonstration of bridging SMPTE ST 2110-20/22 broadcast media into
 zero-copy RDMA (RoCEv2) — powered by [Intel's Media Transport Library (MTL)](https://github.com/OpenVisualCloud/Media-Transport-Library)
 for DPDK-based ST 2110 processing and the

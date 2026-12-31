@@ -30,6 +30,8 @@ void ut_sch_destroy_lcore_main(mtl_handle mt);
 /* The lcores its shm table counts as used, and its own lcore count. */
 int ut_sch_lcore_shm_used(mtl_handle mt);
 int ut_sch_lcore_cnt(mtl_handle mt);
+/* Takes an lcore with a manager that gives each request that answer; asked: requests. */
+int ut_sch_get_lcore_of_manager(mtl_handle mt, int answer, int* asked);
 /* Takes an lcore for the only port of mt, on a NUMA node, as a session on it does. */
 int ut_sch_get_lcore_of_port(mtl_handle mt, const char* port, int node);
 
@@ -54,6 +56,10 @@ int ut_sch_thread_mode_mempolicy(int* mode);
  * *mode and the return value as ut_sch_thread_mode_mempolicy(), *exit_mode is the
  * thread's mode once the entry returns. */
 int ut_sch_lcore_entry_mempolicy(int* mode, int* exit_mode);
+
+/* Runs a scheduler on this thread: whether the thread is marked as one that runs the
+ * callbacks of the app, in a tasklet and after the scheduler. 0, or -ENOMEM. */
+int ut_sch_calls_back(int* in_tasklet, int* after);
 
 /* Runs a tasklet-thread scheduler on a clock only its one tasklet advances, loop_ns a
  * call, until it measured a loop avg, *avg_ns; restarted, *restart_avg_ns is the avg at

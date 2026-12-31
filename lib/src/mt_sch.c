@@ -13,6 +13,7 @@
 #endif
 
 #include "dev/mt_dev.h"
+#include "mt_handle_guard.h"
 #include "mt_instance.h"
 #include "mt_log.h"
 #include "mt_stat.h"
@@ -23,6 +24,8 @@
 #include "st2110/st_tx_ancillary_session.h"
 #include "st2110/st_tx_audio_session.h"
 #include "st2110/st_tx_video_session.h"
+
+RTE_DEFINE_PER_LCORE(int, mt_callback_depth);
 
 static inline void sch_mgr_lock(struct mt_sch_mgr* mgr) {
   mt_pthread_mutex_lock(&mgr->mgr_mutex);
@@ -263,6 +266,7 @@ static int sch_tasklet_func(struct mtl_sch_impl* sch) {
   uint64_t loop_cnt = 0;
 
   bool local_mempolicy = sch_set_local_mempolicy(sch);
+  mt_callbacks_begin();
 
   num_tasklet = sch->max_tasklet_idx;
   info("%s(%d), start with %d tasklets, t_pid %d\n", __func__, idx, num_tasklet,
@@ -342,6 +346,7 @@ static int sch_tasklet_func(struct mtl_sch_impl* sch) {
     if (ops->stop) ops->stop(ops->priv);
   }
 
+  mt_callbacks_end();
   sch_restore_default_mempolicy(local_mempolicy);
   rte_atomic32_set(&sch->stopped, 1);
   info("%s(%d), end with %d tasklets\n", __func__, idx, num_tasklet);
@@ -891,6 +896,8 @@ again:
                lcore_type_name(type), socket);
           return 0;
         }
+        /* no answer: it gives none for the other lcores either */
+        if (ret == -ETIMEDOUT || ret == -ENOTCONN) return ret;
       }
       tried++;
     } while (cur_lcore < RTE_MAX_LCORE);
@@ -953,6 +960,14 @@ again:
 
   err("%s, no available lcore, type %s tried %d\n", __func__, lcore_type_name(type),
       tried);
+#if RTE_VERSION >= RTE_VERSION_NUM(25, 11, 0, 0)
+  long cpus = sysconf(_SC_NPROCESSORS_CONF);
+  if (cpus > RTE_MAX_LCORE) /* see dev_eal_init() */
+    err("this DPDK was built for %d CPUs and the computer has %ld, so two programs on "
+        "different CPUs can want the same one: run DPDK_MAX_LCORES=%ld "
+        "./script/mtl_build_dpdk.sh -f, then ./build.sh\n",
+        RTE_MAX_LCORE, cpus, cpus);
+#endif
   return -EIO;
 }
 
@@ -1290,8 +1305,8 @@ int mt_sch_put(struct mtl_sch_impl* sch, int quota_mbs) {
     if (sch->data_quota_mbs_total)
       err("%s(%d), still has %d data_quota_mbs_total\n", __func__, sidx,
           sch->data_quota_mbs_total);
-    /* stop and free sch */
-    ret = sch_stop(sch);
+    /* stop and free sch. A program that did not start MTL frees its sessions too */
+    ret = mt_sch_started(sch) ? sch_stop(sch) : 0;
     if (ret < 0) {
       err("%s(%d), sch_stop fail %d\n", __func__, sidx, ret);
     }

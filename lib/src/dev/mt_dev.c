@@ -416,11 +416,16 @@ static int dev_eal_corelist(struct mtl_init_params* p, char* out, size_t len) {
   return 0;
 }
 
+static bool eal_initted = false; /* eal cann't re-enter in one process */
+
+bool mt_dev_eal_started(void) {
+  return eal_initted;
+}
+
 static int dev_eal_init(struct mtl_init_params* p, struct mt_kport_info* kport_info) {
   char* argv[MT_EAL_MAX_ARGS];
   int argc, ret;
   int num_ports = RTE_MIN(p->num_ports, MTL_PORT_MAX);
-  static bool eal_initted = false; /* eal cann't re-enter in one process */
   bool has_afxdp = false;
   bool has_afpkt = false;
   char port_params[MTL_PORT_MAX][MT_EAL_PORT_ARG_MAX_LEN];
@@ -2299,12 +2304,19 @@ int mt_dpdk_flush_tx_queue(struct mtl_main_impl* impl, struct mt_tx_queue* queue
   return sent_total < burst_pkts / 2 ? -EBUSY : 0;
 }
 
+bool mt_dev_tx_done_cleanup_unsafe(struct mtl_main_impl* impl, enum mtl_port port) {
+  enum mt_driver_type drv = mt_if(impl, port)->drv_info.drv_type;
+
+  return MT_DEV_TX_CLEANUP_FREES &&
+         (drv == MT_DRV_IAVF || drv == MT_DRV_ICE || drv == MT_DRV_I40E);
+}
+
 int mt_dev_tx_done_cleanup(struct mtl_main_impl* impl, struct mt_tx_queue* queue) {
   enum mtl_port port = queue->port;
 
-  if (!mt_if_tx_deep(impl, port))
+  if (!mt_if_tx_deep(impl, port) && !mt_dev_tx_done_cleanup_unsafe(impl, port))
     return rte_eth_tx_done_cleanup(queue->port_id, queue->queue_id, 0);
-  /* its done cleanup frees the batches the xmit cleanup freed again: push them out */
+  /* push the pkts that are done out */
   struct rte_mbuf* pad = mt_get_pad(impl, port);
   if (!mt_if_tx_reclaim_rs_thresh(impl, port) || !pad) return -ENOTSUP;
   return dev_flush_tx_eager(impl, queue, pad);
@@ -2379,10 +2391,14 @@ void mt_dev_link_poll(struct mtl_main_impl* impl) {
     enum mtl_port port = i;
     struct mt_interface* inf = mt_if(impl, port);
 
-    if (!mt_pmd_is_dpdk_user(impl, port)) continue;
-    memset(&link, 0, sizeof(link));
-    if (rte_eth_link_get_nowait(inf->port_id, &link) < 0) continue;
-    int down = link.link_status == RTE_ETH_LINK_DOWN;
+    int down;
+    if (mt_pmd_is_kernel_based(impl, port)) {
+      down = !mt_socket_if_running(mt_kernel_if_name(impl, port));
+    } else {
+      memset(&link, 0, sizeof(link));
+      if (rte_eth_link_get_nowait(inf->port_id, &link) < 0) continue;
+      down = link.link_status == RTE_ETH_LINK_DOWN;
+    }
     if (down == rte_atomic32_read(&inf->link_down)) continue;
     rte_atomic32_set(&inf->link_down, down);
     if (down)

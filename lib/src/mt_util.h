@@ -119,6 +119,12 @@ static inline bool st_is_valid_payload_type(int payload_type) {
     return false;
 }
 
+/* of another stream than the wanted one, 0: any. 72 to 76 are RTCP (RFC 5761) */
+static inline bool st_is_other_payload_type(uint8_t payload_type, uint8_t wanted) {
+  if (wanted) return payload_type != wanted;
+  return payload_type >= 72 && payload_type <= 76;
+}
+
 void mt_eth_macaddr_dump(enum mtl_port port, char* tag, struct rte_ether_addr* mac_addr);
 
 /**

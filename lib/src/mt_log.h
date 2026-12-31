@@ -21,6 +21,22 @@ mtl_log_printer_t mt_get_log_printer(void);
 
 mtl_log_printer_t mt_get_usdt_log_printer(void);
 
+/* The text of mtl_last_error() for this thread. */
+void mt_note_last_error(const char* format, ...) __attribute__((format(printf, 1, 2)));
+/* The same, and gives code. A macro, as the static analyzer does not look into a function
+ * with "...": it would take the code of an error for a possible 0. */
+#define mt_set_last_error(code, ...) \
+  ({                                 \
+    mt_note_last_error(__VA_ARGS__); \
+    (code);                          \
+  })
+
+/* From here on this thread keeps its err() lines, until mt_kept_errors(). All of them:
+ * the last ones only say which call failed. The printer of the thread does it. */
+void mt_keep_errors(void);
+/* The lines in one, "" if there was none. */
+const char* mt_kept_errors(void);
+
 #define MT_LOG(l, t, format, ...)                                              \
   do {                                                                         \
     if (MTL_LOG_LEVEL_##l >= mt_get_log_global_level()) {                      \

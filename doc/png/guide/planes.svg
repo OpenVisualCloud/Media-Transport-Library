@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 340" width="960" height="340">
+<rect width="960" height="340" fill="#ffffff"/>
+<text x="20" y="28" font-size="20" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">The same picture in memory: with planes, or packed</text>
+<text x="20" y="50" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">4:2:2: each two pixels share their colors. Y: brightness. U and V: colors.</text>
+<text x="20" y="86" font-size="14" font-family="DejaVu Sans Mono, Consolas, Menlo, monospace" fill="#1f1f1f" text-anchor="start" font-weight="bold">YUV422PLANAR10LE</text>
+<text x="20" y="106" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">three planes, one behind the other</text>
+<rect x="40" y="120" width="220" height="150" rx="0" fill="#e8e8e8" stroke="#888888" stroke-width="1.3"/>
+<text x="150" y="200.6" font-size="16" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">Y</text>
+<rect x="270" y="120" width="110" height="150" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="325" y="200.6" font-size="16" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">U</text>
+<rect x="390" y="120" width="110" height="150" rx="0" fill="#f9dcdc" stroke="#b5202b" stroke-width="1.3"/>
+<text x="445" y="200.6" font-size="16" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">V</text>
+<text x="40" y="290" font-size="13" font-family="DejaVu Sans Mono, Consolas, Menlo, monospace" fill="#1f1f1f" text-anchor="start">addr[0]</text>
+<text x="270" y="290" font-size="13" font-family="DejaVu Sans Mono, Consolas, Menlo, monospace" fill="#1f1f1f" text-anchor="start">addr[1]</text>
+<text x="390" y="290" font-size="13" font-family="DejaVu Sans Mono, Consolas, Menlo, monospace" fill="#1f1f1f" text-anchor="start">addr[2]</text>
+<text x="560" y="86" font-size="14" font-family="DejaVu Sans Mono, Consolas, Menlo, monospace" fill="#1f1f1f" text-anchor="start" font-weight="bold">UYVY, V210, YUV422RFC4175PG2BE10</text>
+<text x="560" y="106" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">one plane, brightness and colors mixed</text>
+<rect x="580" y="120" width="28" height="150" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="594" y="199.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">U</text>
+<rect x="608" y="120" width="28" height="150" rx="0" fill="#e8e8e8" stroke="#888888" stroke-width="1.3"/>
+<text x="622" y="199.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">Y</text>
+<rect x="636" y="120" width="28" height="150" rx="0" fill="#f9dcdc" stroke="#b5202b" stroke-width="1.3"/>
+<text x="650" y="199.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">V</text>
+<rect x="664" y="120" width="28" height="150" rx="0" fill="#e8e8e8" stroke="#888888" stroke-width="1.3"/>
+<text x="678" y="199.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">Y</text>
+<rect x="692" y="120" width="28" height="150" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="706" y="199.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">U</text>
+<rect x="720" y="120" width="28" height="150" rx="0" fill="#e8e8e8" stroke="#888888" stroke-width="1.3"/>
+<text x="734" y="199.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">Y</text>
+<rect x="748" y="120" width="28" height="150" rx="0" fill="#f9dcdc" stroke="#b5202b" stroke-width="1.3"/>
+<text x="762" y="199.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">V</text>
+<rect x="776" y="120" width="28" height="150" rx="0" fill="#e8e8e8" stroke="#888888" stroke-width="1.3"/>
+<text x="790" y="199.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">Y</text>
+<rect x="804" y="120" width="28" height="150" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="818" y="199.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">U</text>
+<rect x="832" y="120" width="28" height="150" rx="0" fill="#e8e8e8" stroke="#888888" stroke-width="1.3"/>
+<text x="846" y="199.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">Y</text>
+<rect x="860" y="120" width="28" height="150" rx="0" fill="#f9dcdc" stroke="#b5202b" stroke-width="1.3"/>
+<text x="874" y="199.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">V</text>
+<rect x="888" y="120" width="28" height="150" rx="0" fill="#e8e8e8" stroke="#888888" stroke-width="1.3"/>
+<text x="902" y="199.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">Y</text>
+<text x="580" y="290" font-size="13" font-family="DejaVu Sans Mono, Consolas, Menlo, monospace" fill="#1f1f1f" text-anchor="start">addr[0]</text>
+<line x1="580" y1="306" x2="916" y2="306" stroke="#2f5f95" stroke-width="1.8"/>
+<line x1="580" y1="301" x2="580" y2="311" stroke="#2f5f95" stroke-width="1.8"/>
+<line x1="916" y1="301" x2="916" y2="311" stroke="#2f5f95" stroke-width="1.8"/>
+<text x="748" y="328" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#2f5f95" text-anchor="middle">linesize[0]: bytes from line to line</text>
+<line x1="40" y1="306" x2="260" y2="306" stroke="#2f5f95" stroke-width="1.8"/>
+<line x1="40" y1="301" x2="40" y2="311" stroke="#2f5f95" stroke-width="1.8"/>
+<line x1="260" y1="301" x2="260" y2="311" stroke="#2f5f95" stroke-width="1.8"/>
+<text x="150" y="328" font-size="13" font-family="DejaVu Sans Mono, Consolas, Menlo, monospace" fill="#2f5f95" text-anchor="middle">linesize[0]</text>
+</svg>

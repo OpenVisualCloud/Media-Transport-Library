@@ -282,6 +282,7 @@ hardening: &hardening
   - plugins/st22_avcodec/meson.build
   - tests/tools/RxTxApp/meson.build
   - ecosystem/gstreamer_plugin/meson.build
+  - ecosystem/gstreamer_plugin/session/meson.build
   - tests/tools/gstreamer_tools/meson.build
   - build.sh
   - script/mtl_common.sh

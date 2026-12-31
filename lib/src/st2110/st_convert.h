@@ -15,6 +15,8 @@ struct st_frame_converter {
   uint8_t nt_width_align; /* 0: no NT path, else st_frame_nt_supported() widths */
 };
 
+/* the same without a log */
+bool st_frame_converts(enum st_frame_fmt src_fmt, enum st_frame_fmt dst_fmt);
 int st_frame_get_converter(enum st_frame_fmt src_fmt, enum st_frame_fmt dst_fmt,
                            struct st_frame_converter* converter);
 

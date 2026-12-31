@@ -6,6 +6,7 @@
 #define _ST_LIB_PIPELINE_ST20_RX_HEAD_H_
 
 #include "../st_main.h"
+#include "st_media_status.h"
 #include "st_plugin.h"
 
 enum st20p_rx_frame_status {
@@ -19,10 +20,13 @@ enum st20p_rx_frame_status {
 
 struct st20p_rx_frame {
   _Atomic uint32_t stat;
+  struct st_rx_media_frame media;
   struct st_frame src; /* before converting */
   struct st_frame dst; /* converted */
   struct st20_convert_frame_meta convert_frame;
   uint16_t idx;
+  /* order in which the transport gave it */
+  uint32_t seq_number;
   void* user_meta; /* the user meta data */
   size_t user_meta_buffer_size;
   size_t user_meta_data_size;
@@ -53,6 +57,7 @@ struct st20p_rx_ctx {
   uint16_t framebuff_producer_idx;
   uint16_t framebuff_convert_idx;
   uint16_t framebuff_consumer_idx;
+  uint32_t framebuff_sequence_number;
   struct st20p_rx_frame* framebuffs;
   int usdt_frame_cnt;
   /* PKT_CONVERT, tasklet only: frames refused whole at their first packet */
@@ -68,7 +73,7 @@ struct st20p_rx_ctx {
   bool block_get;
   pthread_cond_t block_wake_cond;
   pthread_mutex_t block_wake_mutex;
-  uint64_t block_timeout_ns;
+  _Atomic uint64_t block_timeout_ns; /* set while other threads wait */
   /* set by st20p_rx_wake_block() and destroy to end a blocked get */
   bool block_wake_pending;
 
@@ -86,6 +91,7 @@ struct st20p_rx_ctx {
 
   rte_atomic32_t stat_convert_fail;
   rte_atomic32_t stat_busy;
+  struct st_rx_media media;
   /* get frame stat */
   uint32_t stat_get_frame_try;
   uint32_t stat_get_frame_succ;

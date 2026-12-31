@@ -2,6 +2,16 @@
  * Copyright(c) 2025 Intel Corporation
  */
 
+/**
+ * @file st40_pipeline_api.h
+ *
+ * Interfaces for st2110-40 pipeline transport.
+ *
+ * DEPRECATION NOTICE: the calls st40p_* will be deprecated in the next release. Use the
+ * session API, experimental/mtl_session.h, for new programs. How to move:
+ * doc/guide/from_old_api.md.
+ */
+
 #ifndef __ST40_PIPELINE_API_H__
 #define __ST40_PIPELINE_API_H__
 
@@ -52,9 +62,11 @@ struct st40_frame_info {
 
   /** Whether a marker bit was seen on any RTP packet in this frame. */
   bool rtp_marker;
-  /** True if a sequence number discontinuity was observed within this frame. */
+  /** True if a sequence number discontinuity was observed within this frame, before its
+   * first packet or behind its last one. */
   bool seq_discont;
-  /** Number of missing RTP sequence numbers observed while assembling this frame. */
+  /** Number of missing RTP sequence numbers within this frame and before its first
+   * packet. 0 with seq_discont: the end is missing, and it is not known how many. */
   uint32_t seq_lost;
 
   /** TAI timestamp measured right after the RTP packet for this frame was received */
@@ -65,7 +77,10 @@ struct st40_frame_info {
   /** True if the frame was flagged as interlaced (F bits indicate field 1/2). */
   bool interlaced;
 
-  /** frame status, set by lib before notify_frame_done: complete or dropped */
+  /**
+   * TX: set by lib before notify_frame_done, complete or dropped.
+   * RX: complete or corrupted, see struct st40_rx_frame_meta.
+   */
   enum st_frame_status status;
 
   /** priv pointer for lib, do not touch this */
@@ -133,6 +148,11 @@ enum st40p_tx_flag {
   /** Enable the st40p_tx_get_frame block behavior to wait until a frame becomes
    available or timeout(default: 1s, use st40p_tx_set_block_timeout to customize)*/
   ST40P_TX_FLAG_BLOCK_GET = (MTL_BIT32(15)),
+  /**
+   * If set, the library reads notify_event of struct st40p_tx_ops. An application built
+   * before that field does not set it.
+   */
+  ST40P_TX_FLAG_NOTIFY_EVENT = (MTL_BIT32(17)),
 };
 
 /**
@@ -169,6 +189,8 @@ struct st40p_tx_ops {
   int (*notify_frame_available)(void* priv);
   /**
    * Optional. Callback when frame done.
+   * frame_info->status is ST_FRAME_STATUS_COMPLETE when at least one session port sent
+   * the whole frame, else ST_FRAME_STATUS_DROPPED, as with no link on any port.
    * If both ST40P_TX_FLAG_DROP_WHEN_LATE and ST40P_TX_FLAG_USER_PACING are enabled,
    * it is also called for a frame dropped for being late, with frame_info->status set
    * to ST_FRAME_STATUS_DROPPED. notify_frame_late fires for that same frame, the two
@@ -192,6 +214,17 @@ struct st40p_tx_ops {
    * Valid if ST40P_TX_FLAG_USER_P(R)_MAC is enabled
    */
   uint8_t tx_dst_mac[MTL_SESSION_PORT_MAX][MTL_MAC_ADDR_LEN];
+  /**
+   * Optional, read only with ST40P_TX_FLAG_NOTIFY_EVENT. Event callback, args: NULL. It
+   * runs in the lcore tasklet with the lock of the session held: it must not block, or
+   * call st40p_tx_create(), st40p_tx_free(), st40p_tx_update_destination() or mtl_stop().
+   * To free the session after an event, do it from another thread.
+   * ST_EVENT_RECOVERY_ERROR: a TX queue hung, and the session sends again or still, with
+   * a new queue, on its other port, or as the queue came back. What it held may be lost.
+   * ST_EVENT_FATAL_ERROR: see enum st_event. Frames still come back while the session has
+   * its TX queue, as ST_FRAME_STATUS_DROPPED.
+   */
+  int (*notify_event)(void* priv, enum st_event event, void* args);
 };
 
 /** Bit define for flags of struct st40p_rx_ops. */
@@ -299,10 +332,46 @@ int st40p_tx_put_frame(st40p_tx_handle handle, struct st40_frame_info* frame_inf
  * immediately. */
 int st40p_tx_put_frame_abort(st40p_tx_handle handle, struct st40_frame_info* frame_info);
 
-/** Free the tx st2110-40 pipeline session. */
+/**
+ * Free the tx st2110-40 pipeline session.
+ *
+ * Frames given with st40p_tx_put_frame are sent first, each at its time, so with N frames
+ * waiting the free takes about the time of N frames. When no more of them started for
+ * about 1.1 s plus the time of a frame, as on a port that takes no packets, the free
+ * drops all that is left. mtl_abort() ends the wait at once. With a shared
+ * queue it then waits at most 0.1 s more for each port to give the last pkts back;
+ * sessions that share the queue do this one after another, also in parallel frees. On a
+ * port that takes no packets each free may take this long, one after another; free the
+ * sessions in parallel, each in its own thread, if that matters.
+ *
+ * The callbacks of the session still run during the free. Do not hold a lock that a
+ * callback takes, or the free never returns; callbacks must not block, and what they use
+ * must stay valid until the free returns.
+ * During the free only the session's callbacks may still use the handle; stop all other
+ * threads and your own tasklets first. Give back each frame you hold before the free, or
+ * in a callback; else the free waits for them until the same limit.
+ * In a callback st40p_tx_get_fb_addr, st40p_tx_get_udw_buff_addr,
+ * st40p_tx_max_udw_buff_size and st40p_tx_put_frame_abort work until the free returns.
+ * The other calls, such as st40p_tx_get_frame, fail from the start of the free.
+ *
+ * @note Do not call it from any callback, also not from one of another session: in all
+ * callbacks on the session's scheduler it returns -EBUSY. Call it from another thread.
+ * @param handle
+ *   The handle to the tx st2110-40 pipeline session.
+ * @return
+ *   - 0: Success, tx st2110-40 pipeline session freed.
+ *   - -EBUSY: Called on the session's scheduler thread (in a callback of any session),
+ *     or another free of this handle is in progress; the session is not freed.
+ *   - <0: Error code of the tx st2110-40 pipeline session free.
+ */
 int st40p_tx_free(st40p_tx_handle handle);
 
-/** Update the destination for the tx st2110-40 pipeline session. */
+/**
+ * Update the destination for the tx st2110-40 pipeline session.
+ * It may wait for ARP, see arp_timeout_s in struct mtl_init_params. The session goes on
+ * with the old address until the answer comes, and also if none comes.
+ * Call it from one thread at a time.
+ */
 int st40p_tx_update_destination(st40p_tx_handle handle, struct st_tx_dest_info* dst);
 
 /** Wake up the block for the tx st2110-40 pipeline session. */

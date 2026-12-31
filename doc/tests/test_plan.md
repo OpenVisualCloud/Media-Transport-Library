@@ -50,7 +50,7 @@ The data path of a port. Most cases use the DPDK PMD of a VF.
 
 | Feature | Description | UnitTest | KahawaiTest | pytest |
 | --- | --- | --- | --- | --- |
-| Kernel socket | `MTL_PMD_KERNEL_SOCKET` sends and receives through a kernel socket (`kernel:<interface>`). KahawaiTest runs the `St20p` suite a second time on `kernel:lo` (setup `kernel_lo`). | `MtDpSocketTxTest.*`<br>`MtDpSocketRxTest.*`<br>`MtRxqNoFlowTest.KernelSocketRejectsMissingFlow` | `St20p.*-St20p.redundant_stats` | `tests/single/kernel_socket/`<br>`tests/single/backends/test_backends.py::test_backend_kernel_socket` |
+| Kernel socket | `MTL_PMD_KERNEL_SOCKET` sends and receives through a kernel socket (`kernel:<interface>`). KahawaiTest runs the `St20p` and `Session*` suites a second time on `kernel:lo` (setup `kernel_lo`). | `MtDpSocketTxTest.*`<br>`MtDpSocketRxTest.*`<br>`MtRxqNoFlowTest.KernelSocketRejectsMissingFlow` | `St20p.*-St20p.redundant_stats`<br>`Session*` | `tests/single/kernel_socket/`<br>`tests/single/backends/test_backends.py::test_backend_kernel_socket` |
 | AF_XDP | `MTL_PMD_DPDK_AF_XDP` and `MTL_PMD_NATIVE_AF_XDP` use an AF_XDP socket of the kernel driver. `MTL_FLAG_AF_XDP_ZC_DISABLE` turns off the zero copy mode. | `*MtDevRxDescDriverTest.*/*af_xdp`<br>`*MtDevTxDescDefaultTest.*AfXdp*` |  | `tests/single/xdp/`<br>`tests/single/backends/test_backends.py::test_backend_af_xdp`<br>`tests/single/backends/test_backends.py::test_backend_af_xdp_zero_copy` |
 | virtio-user | `MTL_FLAG_VIRTIO_USER` adds a virtio-user port as the exception path to the kernel. It needs `CAP_NET_ADMIN`. |  |  | `tests/single/backends/test_backends.py::test_backend_virtio_user` |
 | PMD and kernel ports in one instance | One instance can open a DPDK port and a kernel socket port at the same time. |  |  | `tests/single/kernel_socket/pmd_kernel/` |
@@ -179,6 +179,21 @@ The features that the sessions of each media type share.
 | Destination MAC | `ST20_TX_FLAG_USER_P_MAC` lets the application give the destination MAC address, so that MTL sends no ARP request. |  |  |  |
 | Source IP filter | `mcast_sip_addr` of each RX session sets a source-specific multicast filter. MTL does not filter the unicast packets by the source IP address. |  |  |  |
 
+## Experimental API
+
+`include/experimental/mtl_session.h`: one API for video, compressed video, audio and ancillary data. `tests/integration_tests/session_api/README.md` maps each KahawaiTest case of the pipelines to one of this API. `SessionLoopbackTest` tests it on `kernel:lo` too, see [unit tests](unit.md).
+
+| Feature | Description | UnitTest | KahawaiTest | pytest |
+| --- | --- | --- | --- | --- |
+| Open | `mtl_open()` starts MTL from a text with the ports. | `MtlOpen*` |  |  |
+| Create, update and free | `mtl_session_create()` refuses each wrong setting with its name. `mtl_session_update()` changes the addresses. `mtl_session_stop()` ends all waits, also from a signal handler, `mtl_session_drain()` waits for the last frames, and `mtl_session_free()` drops them. | `MtlSession*` | `Session*.create_and_free`<br>`Session*.most_sessions`<br>`Session*.wrong_settings`<br>`Session*.update_*` |  |
+| Frames | `mtl_frame_acquire()`, `mtl_frame_submit()` and `mtl_frame_release()` send and receive the content in each format, size and frame rate. | `MtlSessionTest.*` | `Session*.digest*`<br>`Session*.release_without_submit`<br>`Session*.slow_sender` |  |
+| Media time | A frame leaves at its media time plus `delay_ns`, and arrives with this time. A late frame is not sent. | `MediaTime*`<br>`LoopbackTime.*` | `Session*.media_time`<br>`Session*.late_frames`<br>`SessionVideo.one_programme_of_all_media` |  |
+| Status | `mtl_session_check()` finds problems and says them in one line. It counts the frames by cause, and the packets of each leg. | `MtlSessionCheckTest.*`<br>`MediaStatus*`<br>`RxMediaTest.*`<br>`LoopbackStatus.*` | `Session*.digest*`<br>`Session*.late_frames`<br>`Session*.incomplete_frames`<br>`Session*.two_legs` |  |
+| Wake descriptor | MTL writes to the eventfd `wake_fd` when a frame is there, or when a problem comes or goes. | `MtlSessionWakeTest.*` | `Session*.wake_fd` |  |
+| Loss | A receiver gives a frame that lost packets with its cause, or asks for the packets again. |  | `Session*.incomplete_frames`<br>`Session*.retransmit` |  |
+| ST 2022-7 | A session with two legs sends and receives on two ports. |  | `Session*.two_legs` |  |
+
 ## Video pipeline
 
 The ST 2110-20 and ST 2110-22 pipeline API (`st20p_*`, `st22p_*`): formats, conversion, frames.
@@ -277,6 +292,25 @@ Ancillary data (ANC) of ST 2110-40 and fast metadata of ST 2110-41.
 | Empty frames | A frame with no ANC packet sends one RTP packet with no payload, to keep the stream alive. |  | `*empty*` |  |
 | ANC RX errors | The RX session handles a missing marker bit, a bad parity bit, a lost packet, and a stream that stops. | `St40RxHeaderValidationTest.*`<br>`St40RxErrPacketsTest.*`<br>`St40RxMarkerTest.*`<br>`St40RxReorderTest.*`<br>`St40RxPrevWindowTest.*`<br>`St40RxBackpressureTest.*` |  | `tests/single/gstreamer/anc_format/test_anc_format.py -k "rx_missing or rx_bad or rx_seq or rx_timeout or rx_multi"` |
 | ANC TX pacing | The ST 2110-40 TX session sends each frame at its epoch, or at the time of the application. | `St40TxPacingTest.*`<br>`St40TxExactEpochTest.*`<br>`St40TxRtpGateSnapTest.*` | `NoCtxTest.st40p_*user_pacing*` | `tests/single/gstreamer/anc_format/test_anc_format.py::test_st40p_split_mode_pacing_respected` |
+
+## Session API of `mtl_session.h`
+
+The experimental API that has one session type for all media. Its pytest cases run RxTxApp with `--session_api`, except those of the FFmpeg devices and the GStreamer elements.
+
+| Feature | Description | UnitTest | KahawaiTest | pytest |
+| --- | --- | --- | --- | --- |
+| Settings, frames and status | `mtl_open()` and `mtl_session_create()` refuse a wrong setting with a reason. A program acquires, submits and releases frames. | `MtlOpen*`<br>`*MtlOpenBadPortsTest.*`<br>`MtlSession*`<br>`*MtlSessionBad*`<br>`MediaStatus*`<br>`RxMediaTest.*` |  |  |
+| Video formats, rates and packing | `MTL_SESSION_VIDEO` takes the frame rates, resolutions, frame formats, packings and sender types (narrow, wide) of ST 2110-20. |  |  | `tests/single/session_api/test_video.py -k "resolution or fps or format or packing or pacing or conversion"` |
+| Video scan and paths | Interlaced video, unicast, ST 2022-7 and two sessions in each direction. |  |  | `tests/single/session_api/test_video.py -k "interlace or unicast or redundant or multisession"` |
+| Media time | MTL sends a frame at its media time plus `delay_ns`. It drops a late frame and counts it. | `MtlTimeTest.*`<br>`MediaTimeAudioTest.*`<br>`*MediaTimeTest.*` |  | `tests/single/session_api/test_video.py::test_media_time`<br>`tests/single/session_api/test_video.py::test_drop_when_late` |
+| DMA, PTP and RTCP | A receiver copies with a DMA device, the sessions run on the PTP time, and a sender answers NACKs. |  |  | `tests/single/session_api/test_video.py::test_dma`<br>`tests/single/session_api/test_video.py::test_ptp`<br>`tests/single/session_api/test_video.py::test_rtcp` |
+| Compressed video | `MTL_SESSION_COMPRESSED` sends and receives JPEG XS with the codec plugin. |  |  | `tests/single/session_api/test_compressed.py` |
+| Audio | `MTL_SESSION_AUDIO` takes the channel groups, packet times, sampling rates and sample formats of ST 2110-30. |  |  | `tests/single/session_api/test_audio.py` |
+| Ancillary data | `MTL_SESSION_ANC` sends and receives ST 2110-40, unicast and multicast. |  |  | `tests/single/session_api/test_anc.py` |
+| Mixed media | Video, audio and ancillary data run in one instance. |  |  | `tests/single/session_api/test_mixed.py` |
+| Result of RxTxApp | RxTxApp ends with an error if a stream has the wrong rate. |  |  | `tests/single/session_api/test_result.py` |
+| FFmpeg devices | The devices `mtl_session_*` of FFmpeg send and receive. |  |  | `tests/single/session_api/test_ffmpeg_devices.py` |
+| GStreamer elements | The elements `mtl_session_*` of GStreamer send and receive video, refuse a wrong setting and an older element beside them, and warn if no packet comes. |  |  | `tests/single/session_api/test_gstreamer.py` |
 
 ## Performance
 

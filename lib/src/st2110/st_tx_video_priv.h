@@ -16,6 +16,7 @@
 #include "../mt_util.h"
 #include "st_err.h"
 #include "st_fmt.h"
+#include "st_tx_drain.h"
 #include "st_tx_link.h"
 #include "st_tx_pkt.h"
 #include "st_tx_video_session.h"
@@ -108,6 +109,8 @@ MT_PRIVATE void tv_frame_retired_free_cb(void* addr, void* opaque);
 MT_PRIVATE void tv_frames_put(struct st_frame_trans* frame_info, const char* caller);
 MT_PRIVATE void tv_frame_free_cb(void* addr, void* opaque);
 MT_PRIVATE void tv_select_build_burst(struct st_tx_video_session_impl* s);
+MT_PRIVATE bool tv_drained(struct st_tx_video_session_impl* s);
+MT_PRIVATE bool tv_empty(struct st_tx_video_session_impl* s);
 MT_PRIVATE int tvs_tasklet_handler(void* priv);
 
 /* st_tx_video_session.c */
@@ -115,12 +118,14 @@ MT_PRIVATE int tv_mempool_unpark(struct st_tx_video_session_impl* s, uint64_t mi
                                  struct rte_mempool** idle);
 MT_PRIVATE int tv_attach(struct mtl_main_impl* impl, struct st_tx_video_sessions_mgr* mgr,
                          struct st_tx_video_session_impl* s, struct st20_tx_ops* ops,
-                         enum mt_handle_type s_type, struct st22_tx_ops* st22_frame_ops);
+                         enum mt_handle_type s_type, struct st22_tx_ops* st22_frame_ops,
+                         const struct rte_ether_addr* dst_mac);
 MT_PRIVATE int tv_detach(struct st_tx_video_sessions_mgr* mgr,
                          struct st_tx_video_session_impl* s);
 MT_PRIVATE int tv_update_dst(struct mtl_main_impl* impl,
                              struct st_tx_video_session_impl* s,
-                             struct st_tx_dest_info* dst);
+                             struct st_tx_dest_info* dst,
+                             const struct rte_ether_addr* dst_mac);
 MT_PRIVATE void tv_link_drain(struct mtl_main_impl* impl,
                               struct st_tx_video_session_impl* s);
 MT_PRIVATE void tv_link_resync(struct mtl_main_impl* impl,

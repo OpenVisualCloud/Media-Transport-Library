@@ -202,7 +202,8 @@ static int app_rx_st40p_result(struct st_app_rx_st40p_session* s) {
             "loss)";
       } else {
         cause =
-            "unknown \u2014 pipeline saw a gap the wire layer did not, please file a bug";
+            "no gap on the wire: packets came while no frame was free, because the "
+            "application was too slow. If it was not, please file a bug";
       }
       notce("%s(%d), seq_lost=%u reconciliation: wire lost=%" PRIu64
             " unrecovered=%" PRIu64 " redundant=%" PRIu64 " wrong_pt=%" PRIu64

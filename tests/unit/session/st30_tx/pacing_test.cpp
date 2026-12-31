@@ -363,3 +363,9 @@ TEST_F(St30TxPacingTest, AutoWithFourMsPtimePacesTsc) {
   EXPECT_TRUE(txq_requested);
   EXPECT_EQ(ST30_TX_PACING_WAY_TSC, chosen);
 }
+
+/* The tests above set the delta in the session. A program gives it to the create. */
+TEST_F(St30TxPacingTest, AttachTakesTheRtpDelta) {
+  for (int us : {500, -700, 0, -2000000})
+    EXPECT_EQ(ut_txa30_attach_rtp_delta(ctx_, us), INT64_C(1000) * us);
+}

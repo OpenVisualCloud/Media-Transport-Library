@@ -1,5 +1,7 @@
 # Plugin Guide
 
+> The [session API](../guide/compressed.md#a-plugin-has-the-codec) uses these plugins. The calls with which a plugin registers are not part of the old API, and stay.
+
 ## 1. Introduction
 
 Starting from version 22.06, the Media Transport Library introduced plugin library support. With plugins, it's possible to add third-party add-ons to the running system, such as a CPU/GPU/FPGA-based JPEG-XS codec, a color space format conversion acceleration, or other functionalities.

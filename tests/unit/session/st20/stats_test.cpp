@@ -239,7 +239,7 @@ TEST_F(St20RxFramePoolTest, BackpressureWarnLineEmitted) {
     ut20_invoke_rv_stat(ctx_);
   });
   EXPECT_EQ(s1.find(kWarnPrefix), std::string::npos);
-  EXPECT_EQ(s1.find("tmstamp outside OFO window"), std::string::npos);
+  EXPECT_EQ(s1.find("tmstamp outside the ring"), std::string::npos);
   EXPECT_EQ(s1.find("framebuff pool empty"), std::string::npos);
 
   /* Starved interval 1: both deltas > 0 → unified warn line with gauge,
@@ -255,6 +255,7 @@ TEST_F(St20RxFramePoolTest, BackpressureWarnLineEmitted) {
   EXPECT_NE(s2.find(kWarnPrefix), std::string::npos) << "warn line missing: " << s2;
   EXPECT_NE(s2.find(kFreeMid), std::string::npos) << s2;
   EXPECT_NE(s2.find(kRemediation), std::string::npos) << s2;
+  EXPECT_NE(s2.find("or no frame buffer"), std::string::npos) << s2;
   EXPECT_EQ(s2.find("(sustained "), std::string::npos)
       << "sustained suffix must not appear until 3 consecutive intervals";
 
@@ -284,7 +285,7 @@ TEST_F(St20RxFramePoolTest, BackpressureWarnLineEmitted) {
     ut20_invoke_rv_stat(ctx_);
   });
   EXPECT_EQ(s4.find(kWarnPrefix), std::string::npos);
-  EXPECT_EQ(s4.find("tmstamp outside OFO window"), std::string::npos);
+  EXPECT_EQ(s4.find("tmstamp outside the ring"), std::string::npos);
   EXPECT_EQ(s4.find("framebuff pool empty"), std::string::npos);
   EXPECT_EQ(no_slot(), no_slot_after_recovery); /* freeze after drain */
 
@@ -343,6 +344,57 @@ TEST_F(St20RxFramePoolTest, BackpressureReportsOnlyPoolEmptyPkts) {
   EXPECT_EQ(reported_pkts, ut20_stat_pkts_pool_empty(ctx_))
       << "reported pkts must equal stat_pkts_pool_empty delta exactly: " << s;
   EXPECT_GT(reported_pkts, 0u) << "expected real pool-empty pkts: " << s;
+}
+
+/* A frame that finds no buffer is lost whole. None of its packets is a copy of one the
+ * session has, and none is a good packet of the port. */
+TEST_F(St20RxFramePoolTest, PacketsOfAFrameWithoutBufferCountAsNoSlot) {
+  ut20_set_hold_frames(ctx_, true);
+  feed_full(1000, MTL_SESSION_PORT_P);
+  feed_full(2000, MTL_SESSION_PORT_P);
+  const uint64_t good = received();
+
+  for (int i = 0; i < pkts_per_frame(); i++)
+    ut20_burst_frame_pkt(ctx_, i, 3000, MTL_SESSION_PORT_P);
+
+  EXPECT_EQ(ut20_stat_slot_get_frame_fail(ctx_), 1u) << "one frame";
+  EXPECT_EQ(redundant(), 0u);
+  EXPECT_EQ(no_slot(), (uint64_t)pkts_per_frame());
+  EXPECT_EQ(ut20_stat_pkts_pool_empty(ctx_), (uint64_t)pkts_per_frame());
+  EXPECT_EQ(port_pkts(MTL_SESSION_PORT_P), 0u);
+  EXPECT_EQ(ut20_stat_port_err_packets(ctx_, MTL_SESSION_PORT_P),
+            (uint64_t)pkts_per_frame());
+  EXPECT_EQ(received(), good);
+  EXPECT_EQ(ut20_redundant_error_cnt(ctx_, MTL_SESSION_PORT_P), 0u);
+
+  /* a late packet of a frame the app got is still a copy */
+  ut20_set_hold_frames(ctx_, false);
+  feed_full(4000, MTL_SESSION_PORT_P);
+  feed(1, 4000, MTL_SESSION_PORT_P);
+  EXPECT_EQ(redundant(), 1u);
+}
+
+/* The pool can be empty too when the app gives the ext frames. */
+TEST_F(St20RxFramePoolTest, EmptyPoolWithExtFramesCountsAllItsPkts) {
+  ut20_ctx_enable_query_ext_frame(ctx_, /*has_addr=*/true, 0);
+  ut20_set_hold_frames(ctx_, true);
+  for (uint32_t ts = 1000; ts <= 3000; ts += 1000) feed_full(ts, MTL_SESSION_PORT_P);
+
+  EXPECT_EQ(ut20_stat_slot_get_frame_fail(ctx_), 1u);
+  EXPECT_EQ(ut20_stat_slot_query_ext_fail(ctx_), 0u);
+  EXPECT_EQ(ut20_stat_pkts_pool_empty(ctx_), (uint64_t)pkts_per_frame());
+}
+
+/* When the app gives no ext frame, its packets have no slot either, but the pool of the
+ * session is not empty. */
+TEST_F(St20RxFramePoolTest, PacketsOfAFrameWithoutExtFrameCountAsNoSlot) {
+  ut20_ctx_enable_query_ext_frame(ctx_, /*has_addr=*/false, 0);
+  feed_full(1000, MTL_SESSION_PORT_P);
+
+  EXPECT_EQ(ut20_stat_slot_query_ext_fail(ctx_), 1u);
+  EXPECT_EQ(redundant(), 0u);
+  EXPECT_EQ(no_slot(), (uint64_t)pkts_per_frame());
+  EXPECT_EQ(ut20_stat_pkts_pool_empty(ctx_), 0u);
 }
 
 /* Genuine post-redundancy loss: both wires drop the same packet, so the

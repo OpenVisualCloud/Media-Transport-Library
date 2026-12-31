@@ -1,5 +1,7 @@
 # Kernel Socket Based Guide
 
+> To see a stream without a network card first, read [Your first stream](../guide/first_stream.md). It uses the port `kernel:lo`.
+
 The most efficient way to operate this library is based on the high-performance DPDK Poll Mode Driver (PMD), which bypasses the kernel. However, not all Network Interface Cards (NICs) are supported by DPDK. To address this, the library provides a fallback path for non-DPDK NICs, making usage straightforward due to the comprehensive ecosystem of the kernel.
 However, it's important to note that performance may be limited compared to DPDK PMD, as the entire data path will go through the kernel stack.
 
@@ -33,7 +35,7 @@ Config the `interfaces` item in the JSON file to use the kernel network interfac
 
 Also, for complete JSON configurations for ST2110-20 transmission (tx) and reception (rx), please refer to the [kernel tx config](../../tests/tools/RxTxApp/script/kernel_socket_json/tx.json) and [kernel rx config](../../tests/tools/RxTxApp/script/kernel_socket_json/rx.json) respectively.
 
-Refer to sections "5. Run the sample application" in the [Linux run guide](../getting_started/run.md) for the detail commands on how to run the sample application.
+Refer to section "7. Run the Sample Application" of the [Linux run guide](../getting_started/run.md#7-run-the-sample-application) for the detail commands on how to run the sample application.
 
 If you want to select kernel socket data path from the API level, please follow below example:
 

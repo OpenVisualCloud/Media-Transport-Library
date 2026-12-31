@@ -48,6 +48,7 @@ redirects = {
     "doc/configuration_guide": "getting_started/configuration_guide.html",
     "doc/convert": "features/convert.html",
     "doc/dma": "features/dma.html",
+    "doc/doxygen/solution_overview": "../guide/README.html",
     "doc/doxygen": "development/doxygen.html",
     "doc/e800_series_drivers": "getting_started/nic_drivers.html",
     "doc/external_frame": "features/external_frame.html",

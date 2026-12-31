@@ -800,7 +800,9 @@ def _run_iteration(
         # - the SUT logged no drop at its NIC or in its frame buffers, or more packets than
         #   that never came to its NIC;
         # - nothing above decided the run.
-        if not is_tx and decided_by == "MTL" and result.return_code == 0:
+        # RxTxApp --session_api exits with -ERANGE if a rate is wrong: that is no crash.
+        crashed = _is_crash_code(result.return_code)
+        if not is_tx and decided_by == "MTL" and not crashed:
             shares = network_losses(tx_lines, vrx_window, stdout_lines, m_window)
             if len(sent) < num_sessions:
                 # A full link also keeps the sender below the bar.

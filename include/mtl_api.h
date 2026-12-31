@@ -763,6 +763,10 @@ struct mtl_init_params {
   /** Optional.
    * Set the ARP timeout value in seconds for ST2110 sessions when using a unicast
    * address. Leave to zero to use the system's default timeout of 60 seconds.
+   * The create of a session, and a change of its address, waits at most this long for
+   * the MAC of each unicast address, also when the request can not be sent, and then
+   * fails. mtl_abort() ends the wait. Creates one after another each wait for their own
+   * absent receiver: create in parallel threads, or set a shorter time.
    */
   uint16_t arp_timeout_s;
 
@@ -1006,6 +1010,12 @@ const char* mtl_version(void);
 
 /**
  * Initialize the MTL transport device context which based on DPDK.
+ * It fails if a MtlManager runs but does not take the connection, or does not answer, in
+ * 10 s each: another program may use an lcore that this one would take. Without a
+ * MtlManager, or without the right to connect to it, it goes on with a warning. If the
+ * manager stops answering later, the first call that needs it fails after 10 s and the
+ * next ones at once, until it answers again. After a restart of the manager, restart the
+ * application.
  *
  * @param p
  *   The pointer to the init parameters.
@@ -1039,6 +1049,7 @@ int mtl_start(mtl_handle mt);
 
 /**
  * Stop the MTL transport device context.
+ * With MTL_FLAG_DEV_AUTO_START_STOP it does nothing: mtl_uninit() stops the device.
  *
  * @param mt
  *   The handle to the MTL transport device context.
@@ -1050,7 +1061,9 @@ int mtl_stop(mtl_handle mt);
 
 /**
  * Abort the MTL transport device context.
- * Usually called in the exception case, e.g CTRL-C.
+ * Usually called in the exception case, e.g CTRL-C. It ends each wait of a session create
+ * or address change for ARP, which then fails, and each wait of a TX session free for its
+ * last frames, which are dropped. It is final: from then on each such wait ends at once.
  *
  * @param mt
  *   The handle to the MTL transport device context.
@@ -1704,7 +1717,7 @@ static inline int mtl_memcpy_action(struct mtl_memcpy_ops* ops) {
   return 0;
 }
 
-/** Helper function to check if MTL Manager is alive */
+/** Helper function to check if MTL Manager is alive. It takes at most 10 s. */
 bool mtl_is_manager_alive(void);
 
 #if defined(__cplusplus)

@@ -7,6 +7,10 @@
  *
  * Interfaces for st2110-40 transport.
  *
+ * DEPRECATION NOTICE: the calls st40_* of the sessions will be deprecated in the next
+ * release. Use the session API, experimental/mtl_session.h, for new programs. How to
+ * move: doc/guide/from_old_api.md. struct st40_meta is in st_types.h. Fast metadata,
+ * ST 2110-41, is only here until the session API has it.
  */
 
 #include "st_api.h"
@@ -86,7 +90,7 @@ typedef struct st_rx_ancillary_session_handle_impl* st40_rx_handle;
  * For ST40_TYPE_FRAME_LEVEL, st40_frame.data/data_size carry one data item of at
  * most 1436 bytes (meta[]/meta_num are ignored), sent as one RTP packet per frame
  * with marker 0, with the Data Item Type and K-bit taken from fmd_dit/fmd_k_bit. A
- * larger item is not sent; the frame is handed back through notify_frame_done. An
+ * larger item is not sent; notify_frame_done gives the frame back as dropped. An
  * empty frame (data_size 0) is sent as a zero-item packet, the RTP header alone.
  * ST 2110-41 requires a packet at least every 500 ms, so keep frames flowing.
  * For ST40_TYPE_RTP_LEVEL, the app builds struct st40_fmd_rtp_hdr packets in
@@ -100,6 +104,12 @@ typedef struct st_rx_ancillary_session_handle_impl* st40_rx_handle;
  * Not compatible with ST40_TX_FLAG_SPLIT_ANC_BY_PKT.
  */
 #define ST40_TX_FLAG_FAST_METADATA (MTL_BIT32(9))
+/**
+ * Flag bit in flags of struct st40_tx_ops.
+ * If set, the library reads notify_event. An application built before that field does
+ * not set it.
+ */
+#define ST40_TX_FLAG_NOTIFY_EVENT (MTL_BIT32(17))
 
 /**
  * DEBUG / test-only mutation pattern for st40 TX.
@@ -352,35 +362,6 @@ MTL_PACK(struct st40_rfc8331_payload_hdr {
 #endif
 
 /**
- * Structure for ST2110-40(ancillary) meta
- */
-struct st40_meta {
-  /** the ANC data uses luma (Y) data channel */
-  uint16_t c;
-  /** line number corresponds to the location (vertical) of the ANC data packet */
-  uint16_t line_number;
-  /** the location of the ANC data packet in the SDI raster */
-  uint16_t hori_offset;
-  /** whether the data stream number of a multi-stream data mapping */
-  uint16_t s;
-  /** the source data stream number of the ANC data packet */
-  uint16_t stream_num;
-  /** Data Identification Word */
-  uint16_t did;
-  /** Secondary Data Identification Word */
-  uint16_t sdid;
-  /** Size of the User Data Words  */
-  uint16_t udw_size;
-  /** Offset of the User Data Words  */
-  uint16_t udw_offset;
-};
-
-/**
- * Max number of meta in one ST2110-40(ancillary) frame
- */
-#define ST40_MAX_META (20)
-
-/**
  * Structure for ST2110-40(ancillary) frame
  */
 struct st40_frame {
@@ -410,6 +391,13 @@ struct st40_tx_frame_meta {
   bool second_field;
   /** Timestamp value in the rtp header */
   uint32_t rtp_timestamp;
+  /**
+   * Set by lib for notify_frame_done: ST_FRAME_STATUS_COMPLETE when at least one session
+   * port gave the whole frame to its TX queue, else ST_FRAME_STATUS_DROPPED. A frame
+   * comes back when its pkts are built: those still queued when a link or TX queue fails
+   * are told as COMPLETE.
+   */
+  enum st_frame_status status;
 };
 
 /**
@@ -465,7 +453,8 @@ struct st40_tx_ops {
                         struct st40_tx_frame_meta* meta);
   /**
    * Optional for ST40_TYPE_FRAME_LEVEL. callback when lib finish sending one frame.
-   * frame_idx indicate the frame which finish the transmit.
+   * frame_idx indicate the frame which finish the transmit, meta->status tells if it was
+   * sent.
    * It implicit means the frame ownership is transferred to app.
    * And only non-block method can be used in this callback as it run from lcore tasklet
    * routine.
@@ -499,6 +488,17 @@ struct st40_tx_ops {
   uint32_t fmd_dit;
   /** Optional, only with ST40_TX_FLAG_FAST_METADATA. Data Item K-bit, 0 or 1 */
   uint8_t fmd_k_bit;
+  /**
+   * Optional, read only with ST40_TX_FLAG_NOTIFY_EVENT. Event callback, args: NULL. It
+   * runs in the lcore tasklet with the lock of the session held: it must not block, or
+   * call st40_tx_create(), st40_tx_free(), st40_tx_update_destination() or mtl_stop().
+   * To free the session after an event, do it from another thread.
+   * ST_EVENT_RECOVERY_ERROR: a TX queue hung, and the session sends again or still, with
+   * a new queue, on its other port, or as the queue came back. What it held may be lost.
+   * ST_EVENT_FATAL_ERROR: see enum st_event. Frames still come back while the session has
+   * its TX queue, as ST_FRAME_STATUS_DROPPED.
+   */
+  int (*notify_event)(void* priv, enum st_event event, void* args);
 };
 
 /**
@@ -528,9 +528,11 @@ struct st40_rx_frame_meta {
   /** Per-session-port intra-frame seq discontinuity flag */
   bool port_seq_discont[MTL_SESSION_PORT_MAX];
 
-  /** Session-level intra-frame seq gaps after redundancy bitmap correction */
+  /** Session-level seq gaps in the frame and before its first packet, see status, after
+   * redundancy bitmap correction */
   uint32_t seq_lost;
-  /** Session-level intra-frame seq discontinuity flag */
+  /** Session-level seq discontinuity flag. True with seq_lost 0: the end of the frame is
+   * missing, and it is not known how many packets */
   bool seq_discont;
 
   /** True when an RTP marker bit was observed on any packet in this frame */
@@ -547,7 +549,22 @@ struct st40_rx_frame_meta {
   /** Bytes written into the UDW buffer */
   size_t udw_buffer_fill;
 
-  /** Frame status (complete / corrupted) */
+  /**
+   * Frame status. CORRUPTED when something the sender put in the frame is missing: an RTP
+   * packet, or an ANC packet with a parity or checksum error, cut short, beyond
+   * ST40_MAX_META or beyond framebuff_size. Without a marker the last RTP packets count
+   * as missing only if the next frame does not start at the next RTP sequence number.
+   * The first RTP packets count as missing only if the frame starts one frame distance
+   * after the one before, or if they found no free frame. Else they can be whole lost
+   * frames, and the frame stays COMPLETE. If the frame before has no marker, they count
+   * for that one.
+   *
+   * With two ports, a frame that lacks a packet at its marker waits for the other port:
+   * until the packet comes, the next frame starts or 50 ms are over. So does a whole
+   * frame when the packets just before it are missing. It does not wait for a port that
+   * is past the gap or gets no packets any more. A packet that comes
+   * later still is delivered as a second frame of the same timestamp, as on one port.
+   */
   enum st_frame_status status;
 };
 
@@ -693,16 +710,41 @@ st40_tx_handle st40_tx_create(mtl_handle mt, struct st40_tx_ops* ops);
 /**
  * Free the tx st2110-40(ancillary) session.
  *
+ * Frames that the session took with get_next_frame are sent first, each at its time. No
+ * new frame is taken. This takes at most about 1.1 s plus the time of a frame, as a frame
+ * starts at most 1 s ahead; pkts that the port did not take by then are dropped. With a
+ * shared queue the free then waits at most 0.1 s more for each port to give the last pkts
+ * back; sessions that share the queue do this one after another, also in parallel frees.
+ * mtl_abort() ends the wait for the frames at once.
+ * On a port that takes no packets each free may take this long, one after another; free
+ * the sessions in parallel, each in its own thread, if that matters.
+ *
+ * The callbacks of the session still run during the free. Do not hold a lock that a
+ * callback takes, or the free never returns; callbacks must not block, and what they use
+ * must stay valid until the free returns.
+ * During the free only the session's callbacks may still use the handle; stop all other
+ * threads and your own tasklets first.
+ * In a callback st40_tx_get_framebuffer works until the free returns. The other calls,
+ * such as st40_tx_get_mbuf and st40_tx_put_mbuf, fail from the start of the free.
+ *
+ * @note Do not call it from any callback, also not from one of another session: in all
+ * callbacks on the session's scheduler it returns -EBUSY. Call it from another thread.
  * @param handle
  *   The handle to the tx st2110-40(ancillary) session.
  * @return
  *   - 0: Success, tx st2110-40(ancillary) session freed.
+ *   - -EBUSY: Called on the session's scheduler thread (in a callback of any session),
+ *     or another free of this handle is in progress; the session is not freed.
  *   - <0: Error code of the tx st2110-40(ancillary) session free.
  */
 int st40_tx_free(st40_tx_handle handle);
 
 /**
  * Online update the destination info for the tx st2110-40(ancillary) session.
+ *
+ * It may wait for ARP, see arp_timeout_s in struct mtl_init_params. The session goes on
+ * with the old address until the answer comes, and also if none comes.
+ * Call it from one thread at a time.
  *
  * @param handle
  *   The handle to the tx st2110-40(ancillary) session.

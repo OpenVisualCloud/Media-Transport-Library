@@ -25,6 +25,7 @@
 #include <stdint.h>
 
 #include "mtl_api.h"
+#include "pipeline/rx_free_hooks.h"
 #include "st_pipeline_api.h"
 
 #ifdef __cplusplus
@@ -59,6 +60,9 @@ void ut20p_begin_destroy(ut20p_ctx* ctx);
  * frame_ready leaves the frame READY and get_frame claims READY->IN_USER.
  */
 void ut20p_ctx_set_internal_converter(ut20p_ctx* ctx);
+
+/** Leave the conversion to ut20p_convert_get_frame() and ut20p_convert_put_frame(). */
+void ut20p_ctx_set_plugin_converter(ut20p_ctx* ctx);
 
 /**
  * Make the ctx a converting session as st20p_rx_create() does: the internal converter
@@ -193,8 +197,16 @@ bool ut20p_destroying(const ut20p_ctx* ctx);
 
 /** Point the pipeline at transport instead of its stub. */
 void ut20p_set_transport(ut20p_ctx* ctx, st20_rx_handle transport);
+/** What the stubbed st20_rx_get_session_stats() gives; NULL for zeros, the default. */
+void ut20p_set_transport_stats(const struct st20_rx_user_stats* stats);
 /** The result of the stubbed st20_rx_get/reset_session_stats(), 0 by default. */
 void ut20p_set_transport_stats_ret(int ret);
+
+/** A session with a fake converter plugin that calls hooks, for st20p_rx_free(). Its
+ *  transport is a stub: the test delivers the frames. */
+st20p_rx_handle ut20p_plugin_session(const struct ut_rx_free_hooks* hooks);
+/** Deliver a complete frame, as the tasklet of the transport does. */
+int ut20p_session_frame_ready(st20p_rx_handle handle);
 
 #ifdef __cplusplus
 }

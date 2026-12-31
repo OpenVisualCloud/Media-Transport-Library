@@ -7,6 +7,8 @@
 #include "../../mt_handle_guard.h"
 #include "../../mt_log.h"
 #include "../../mt_stat.h"
+#include "../st_tx_audio_session.h"
+#include "../st_tx_drain.h"
 
 static const char* st30p_tx_frame_stat_name[ST30P_TX_FRAME_STATUS_MAX] = {
     "free", "in_user", "ready", "dropped", "in_transmitting",
@@ -56,18 +58,7 @@ static struct st30p_tx_frame* tx_st30p_next_available(
 
 static struct st30p_tx_frame* tx_st30p_newest_available(
     struct st30p_tx_ctx* ctx, enum st30p_tx_frame_status desired) {
-  struct st30p_tx_frame* framebuff_newest = NULL;
-
-  for (uint16_t idx = 0; idx < ctx->framebuff_cnt; idx++) {
-    struct st30p_tx_frame* framebuff = &ctx->framebuffs[idx];
-    if ((desired == framebuff->stat) &&
-        (!framebuff_newest ||
-         !mt_seq32_greater(framebuff->seq_number, framebuff_newest->seq_number))) {
-      framebuff_newest = framebuff;
-    }
-  }
-
-  return framebuff_newest;
+  return ST_OLDEST_FRAMEBUFF(ctx, desired);
 }
 
 /* Scan for a framebuff in state `desired` and atomically claim it by
@@ -80,7 +71,9 @@ static struct st30p_tx_frame* tx_st30p_claim_available(
     enum st30p_tx_frame_status claimed) {
   struct st30p_tx_frame* framebuff;
 
-  while ((framebuff = tx_st30p_next_available(ctx, desired))) {
+  /* the frames of a media time go and come back in order */
+  while ((framebuff = ctx->media.on ? tx_st30p_newest_available(ctx, desired)
+                                    : tx_st30p_next_available(ctx, desired))) {
     uint32_t expected = desired;
     if (atomic_compare_exchange_strong_explicit(&framebuff->stat, &expected, claimed,
                                                 memory_order_acq_rel,
@@ -101,23 +94,26 @@ static struct st30p_tx_frame* tx_st30p_claim_available(
  *   4. Returns true if the frame was dropped (caller should retry).
  */
 static bool tx_st30p_if_frame_late(struct st30p_tx_ctx* ctx,
-                                   struct st30p_tx_frame* framebuff) {
+                                   struct st30p_tx_frame* framebuff, uint64_t next_slot) {
   struct st30_frame* frame = &framebuff->frame;
   uint32_t rtp_ts;
 
   /* prerequisite: both flags must be set */
-  if (!(ctx->ops.flags & ST30P_TX_FLAG_DROP_WHEN_LATE) ||
-      !(ctx->ops.flags & ST30P_TX_FLAG_USER_PACING))
+  bool media = ctx->media.on;
+  if (!media && (!(ctx->ops.flags & ST30P_TX_FLAG_DROP_WHEN_LATE) ||
+                 !(ctx->ops.flags & ST30P_TX_FLAG_USER_PACING)))
     return false;
 
   /* only TAI timestamps can be compared against PTP wall time */
-  if (frame->tfmt != ST10_TIMESTAMP_FMT_TAI) return false;
+  if (!media && frame->tfmt != ST10_TIMESTAMP_FMT_TAI) return false;
 
   uint64_t frame_tai = frame->timestamp;
   uint64_t cur_tai = mt_get_ptp_time(ctx->impl, MTL_PORT_P);
   uint64_t frame_period_ns = (uint64_t)NS_PER_S / ctx->frames_per_sec;
 
-  if (cur_tai < frame_tai + frame_period_ns)
+  if (media ? !st_tx_media_drop(&ctx->media, &framebuff->media, NULL, next_slot, -1,
+                                cur_tai)
+            : cur_tai < frame_tai + frame_period_ns)
     return false; /* within acceptable TX window */
 
   dbg("%s(%d), frame %u late by %" PRId64 "ns (> period %" PRIu64 "ns)\n", __func__,
@@ -170,7 +166,7 @@ static int tx_st30p_next_frame(void* priv, uint16_t* next_frame_idx,
       break;
     }
     drop_cnt++;
-  } while (tx_st30p_if_frame_late(ctx, framebuff));
+  } while (tx_st30p_if_frame_late(ctx, framebuff, meta->epoch));
 
   /* not any ready frame */
   if (!framebuff) {
@@ -196,7 +192,11 @@ static int tx_st30p_next_frame(void* priv, uint16_t* next_frame_idx,
   }
   *next_frame_idx = framebuff->idx;
 
-  if (ctx->ops.flags & (ST30P_TX_FLAG_USER_PACING)) {
+  if (ctx->media.on) {
+    meta->tfmt = ST10_TIMESTAMP_FMT_TAI;
+    meta->timestamp = st_tx_media_take(&ctx->media, &framebuff->media,
+                                       &ctx->transport->impl->pacing.rtp_delta_ns);
+  } else if (ctx->ops.flags & (ST30P_TX_FLAG_USER_PACING)) {
     frame = &framebuff->frame;
     meta->tfmt = frame->tfmt;
     meta->timestamp = frame->timestamp;
@@ -224,12 +224,13 @@ static int tx_st30p_frame_done(void* priv, uint16_t frame_idx,
   if (notify) {
     /* Before FREE: a get_frame() of the freed slot resets it for the next frame. */
     framebuff->frame_done_cb_called = true;
-    frame->status = ST_FRAME_STATUS_COMPLETE;
+    frame->status = meta->status;
   }
 
   if (ST30P_TX_FRAME_IN_TRANSMITTING ==
       atomic_load_explicit(&framebuff->stat, memory_order_acquire)) {
     ret = 0;
+    st_tx_media_end(&ctx->media, &framebuff->media, st_tx_media_sent(meta->status));
     atomic_store_explicit(&framebuff->stat, ST30P_TX_FRAME_FREE, memory_order_release);
     dbg("%s(%d), done_idx %u\n", __func__, ctx->idx, frame_idx);
   } else {
@@ -240,7 +241,10 @@ static int tx_st30p_frame_done(void* priv, uint16_t frame_idx,
 
   if (notify) ctx->ops.notify_frame_done(ctx->ops.priv, frame);
   if (ret == 0)
-    atomic_fetch_add_explicit(&ctx->stat_frames_sent, 1, memory_order_relaxed);
+    atomic_fetch_add_explicit(meta->status == ST_FRAME_STATUS_DROPPED
+                                  ? &ctx->stat_frames_dropped
+                                  : &ctx->stat_frames_sent,
+                              1, memory_order_relaxed);
 
   /* notify app can get frame */
   tx_st30p_notify_frame_available(ctx);
@@ -253,6 +257,12 @@ static int tx_st30p_notify_frame_late(void* priv, uint64_t epoch_skipped) {
   struct st30p_tx_ctx* ctx = priv;
 
   return ctx->ops.notify_frame_late(ctx->ops.priv, epoch_skipped);
+}
+
+static int tx_st30p_notify_event(void* priv, enum st_event event, void* args) {
+  struct st30p_tx_ctx* ctx = priv;
+
+  return ctx->ops.notify_event(ctx->ops.priv, event, args);
 }
 
 static int tx_st30p_create_transport(struct mtl_main_impl* impl, struct st30p_tx_ctx* ctx,
@@ -291,6 +301,10 @@ static int tx_st30p_create_transport(struct mtl_main_impl* impl, struct st30p_tx
   }
   if (ops->flags & ST30P_TX_FLAG_USER_PACING) ops_tx.flags |= ST30_TX_FLAG_USER_PACING;
   if (ops->notify_frame_late) ops_tx.notify_frame_late = tx_st30p_notify_frame_late;
+  if ((ops->flags & ST30P_TX_FLAG_NOTIFY_EVENT) && ops->notify_event) {
+    ops_tx.notify_event = tx_st30p_notify_event;
+    ops_tx.flags |= ST30_TX_FLAG_NOTIFY_EVENT;
+  }
   ops_tx.pacing_way = ops->pacing_way;
   ops_tx.rtp_timestamp_delta_us = ops->rtp_timestamp_delta_us;
 
@@ -458,39 +472,27 @@ static int tx_st30p_usdt_dump_frame(struct st30p_tx_ctx* ctx, struct st30_frame*
   return 0;
 }
 
-static void tx_st30p_framebuffs_flush(struct st30p_tx_ctx* ctx) {
-  /* wait all frame are in free or in transmitting(flushed by transport) */
+/* the frames that the transport did not take yet; st30_tx_free() sends those it took */
+static int tx_st30p_frames_waiting(void* priv) {
+  struct st30p_tx_ctx* ctx = priv;
+  int waiting = 0;
+
   for (uint16_t i = 0; i < ctx->framebuff_cnt; i++) {
-    struct st30p_tx_frame* framebuff = &ctx->framebuffs[i];
-    int retry = 0;
-
-    while (1) {
-      if (framebuff->stat == ST30P_TX_FRAME_FREE) break;
-      if (framebuff->stat == ST30P_TX_FRAME_IN_TRANSMITTING) {
-        /* make sure transport to finish the transmit */
-        /* WA to use sleep here, todo: add a transport API to query the stat */
-        mt_sleep_ms(50);
-        break;
-      }
-
-      dbg("%s(%d), frame %u are still in %s, retry %d\n", __func__, ctx->idx, i,
-          tx_st30p_stat_name(framebuff->stat), retry);
-      retry++;
-      if (retry > 100) {
-        info("%s(%d), frame %u are still in %s, retry %d\n", __func__, ctx->idx, i,
-             tx_st30p_stat_name(framebuff->stat), retry);
-        break;
-      }
-      mt_sleep_ms(10);
-    }
+    enum st30p_tx_frame_status stat =
+        atomic_load_explicit(&ctx->framebuffs[i].stat, memory_order_acquire);
+    if (stat == ST30P_TX_FRAME_FREE || stat == ST30P_TX_FRAME_IN_TRANSMITTING) continue;
+    dbg("%s(%d), frame %u is still in %s\n", __func__, ctx->idx, i,
+        tx_st30p_stat_name(stat));
+    waiting++;
   }
-  /* Workaround: When tx_st30p_frame_done is called and subsequently framebuff->stat is
-   * set to ST30P_TX_FRAME_FREE, data from the framebuffer can still be in transport,
-   * already packetized and copied into rte_mbuf, waiting to be sent.
-   * TODO: add synchronization mechanism to ensure all data is sent before freeing the
-   * session.
-   */
-  mt_sleep_ms(50);
+  return waiting;
+}
+
+static void tx_st30p_framebuffs_flush(struct st30p_tx_ctx* ctx) {
+  struct st_tx_audio_session_impl* s = ctx->transport->impl;
+
+  st_tx_wait_taken(ctx->impl, ctx->transport->sch, st_tx_audio_frame_time_ns(s),
+                   tx_st30p_frames_waiting, ctx, &s->free_deadline_ns);
 }
 
 struct st30_frame* st30p_tx_get_frame(st30p_tx_handle handle) {
@@ -514,7 +516,8 @@ struct st30_frame* st30p_tx_get_frame(st30p_tx_handle handle) {
     mt_pthread_mutex_lock(&ctx->block_wake_mutex);
     struct timespec deadline;
     clock_gettime(MT_THREAD_TIMEDWAIT_CLOCK_ID, &deadline);
-    timespec_add_ns(&deadline, ctx->block_timeout_ns);
+    timespec_add_ns(&deadline,
+                    atomic_load_explicit(&ctx->block_timeout_ns, memory_order_relaxed));
     uint32_t wake_block_cnt = ctx->wake_block_cnt;
     /* Claim again on every wake; only a wake_block() or destroy ends the wait early. */
     while (!atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) {
@@ -579,6 +582,7 @@ int st30p_tx_put_frame(st30p_tx_handle handle, struct st30_frame* frame) {
     goto out;
   }
 
+  st_tx_media_ready(ctx->impl, &ctx->media, &framebuff->media);
   atomic_store_explicit(&framebuff->stat, ST30P_TX_FRAME_READY, memory_order_release);
   ctx->stat_put_frame++;
   MT_USDT_ST30P_TX_FRAME_PUT(idx, framebuff->idx, frame->addr);
@@ -596,7 +600,7 @@ int st30p_tx_put_frame_abort(st30p_tx_handle handle, struct st30_frame* frame) {
   uint16_t producer_idx = framebuff->idx;
   int ret;
 
-  MT_HANDLE_GUARD(ctx, MT_ST30_HANDLE_PIPELINE_TX, -EIO);
+  MT_HANDLE_GUARD_CLOSING(ctx, MT_ST30_HANDLE_PIPELINE_TX, -EIO);
 
   if (ST30P_TX_FRAME_IN_USER !=
       atomic_load_explicit(&framebuff->stat, memory_order_acquire)) {
@@ -617,9 +621,35 @@ out:
   return ret;
 }
 
+bool st30p_tx_idle(st30p_tx_handle handle) {
+  struct st30p_tx_ctx* ctx = handle;
+
+  /* before the session: a frame goes from the pipeline to it */
+  for (uint16_t i = 0; i < ctx->framebuff_cnt; i++) {
+    uint32_t stat = atomic_load_explicit(&ctx->framebuffs[i].stat, memory_order_acquire);
+    if (stat == ST30P_TX_FRAME_READY) return false;
+  }
+  return st_tx_audio_session_idle(ctx->transport->impl);
+}
+
+int st30p_tx_drop_at_free(st30p_tx_handle handle) {
+  struct st30p_tx_ctx* ctx = handle;
+
+  st_tx_drop_at_free(&ctx->transport->impl->free_deadline_ns);
+  return tx_st30p_frames_waiting(ctx);
+}
+
 int st30p_tx_free(st30p_tx_handle handle) {
   struct st30p_tx_ctx* ctx = handle;
   struct mtl_main_impl* impl = ctx->impl;
+  struct st_tx_audio_session_handle_impl* transport = ctx->transport;
+
+  /* the transport would refuse and stay attached to the ctx freed below */
+  if (ctx->type == MT_ST30_HANDLE_PIPELINE_TX && transport &&
+      mt_sch_on_own_thread(transport->sch)) {
+    warn("%s(%d), not from a callback of its scheduler\n", __func__, ctx->idx);
+    return -EBUSY;
+  }
 
   int _gd = mt_handle_begin_destroy(&ctx->lc_destroying, &ctx->type,
                                     MT_ST30_HANDLE_PIPELINE_TX);
@@ -632,9 +662,7 @@ int st30p_tx_free(st30p_tx_handle handle) {
 
   notice("%s(%d), start\n", __func__, ctx->idx);
 
-  if (ctx->framebuffs && mt_started(impl)) {
-    tx_st30p_framebuffs_flush(ctx);
-  }
+  if (ctx->framebuffs && ctx->transport) tx_st30p_framebuffs_flush(ctx);
 
   if (ctx->ready) {
     mt_stat_unregister(impl, tx_st30p_stat, ctx);
@@ -644,6 +672,7 @@ int st30p_tx_free(st30p_tx_handle handle) {
     st30_tx_free(ctx->transport);
     ctx->transport = NULL;
   }
+  mt_handle_end(&ctx->lc_destroying, &ctx->lc_refcnt);
   tx_st30p_uinit_fbs(ctx);
 
   tx_st30p_usdt_dump_close(ctx);
@@ -656,7 +685,9 @@ int st30p_tx_free(st30p_tx_handle handle) {
   return 0;
 }
 
-st30p_tx_handle st30p_tx_create(mtl_handle mt, struct st30p_tx_ops* ops) {
+st30p_tx_handle st30p_tx_create_media(mtl_handle mt, struct st30p_tx_ops* ops,
+                                      const struct st_tx_media* media) {
+  const char* const func = "st30p_tx_create"; /* in the log: what programs call */
   static int st30p_tx_idx;
   struct mtl_main_impl* impl = mt;
   struct st30p_tx_ctx* ctx;
@@ -665,14 +696,14 @@ st30p_tx_handle st30p_tx_create(mtl_handle mt, struct st30p_tx_ops* ops) {
 
   /* validate the input parameters */
   if (!mt || !ops) {
-    err("%s(%d), NULL input parameters \n", __func__, idx);
+    err("%s(%d), NULL input parameters \n", func, idx);
     return NULL;
   }
 
-  notice("%s, start for %s\n", __func__, mt_string_safe(ops->name));
+  notice("%s, start for %s\n", func, mt_string_safe(ops->name));
 
   if (impl->type != MT_HANDLE_MAIN) {
-    err("%s, invalid type %d\n", __func__, impl->type);
+    err("%s, invalid type %d\n", func, impl->type);
     return NULL;
   }
 
@@ -682,12 +713,12 @@ st30p_tx_handle st30p_tx_create(mtl_handle mt, struct st30p_tx_ops* ops) {
 
   if (ops->flags & ST30P_TX_FLAG_FORCE_NUMA) {
     socket = ops->socket_id;
-    info("%s, ST30P_TX_FLAG_FORCE_NUMA to socket %d\n", __func__, socket);
+    info("%s, ST30P_TX_FLAG_FORCE_NUMA to socket %d\n", func, socket);
   }
 
   ctx = mt_rte_zmalloc_socket(sizeof(*ctx), socket);
   if (!ctx) {
-    err("%s, ctx malloc fail on socket %d\n", __func__, socket);
+    err("%s, ctx malloc fail on socket %d\n", func, socket);
     return NULL;
   }
 
@@ -713,12 +744,13 @@ st30p_tx_handle st30p_tx_create(mtl_handle mt, struct st30p_tx_ops* ops) {
     snprintf(ctx->ops_name, sizeof(ctx->ops_name), "ST30P_TX_%d", idx);
   }
   ctx->ops = *ops;
+  if (media) ctx->media = *media;
 
   ctx->framebuff_cnt = ops->framebuff_cnt;
   /* init fbs */
   ret = tx_st30p_init_fbs(ctx, ops);
   if (ret < 0) {
-    err("%s(%d), init fbs fail %d\n", __func__, idx, ret);
+    err("%s(%d), init fbs fail %d\n", func, idx, ret);
     st30p_tx_free(ctx);
     return NULL;
   }
@@ -726,14 +758,14 @@ st30p_tx_handle st30p_tx_create(mtl_handle mt, struct st30p_tx_ops* ops) {
   /* crete transport handle */
   ret = tx_st30p_create_transport(impl, ctx, ops);
   if (ret < 0) {
-    err("%s(%d), create transport fail\n", __func__, idx);
+    err("%s(%d), create transport fail\n", func, idx);
     st30p_tx_free(ctx);
     return NULL;
   }
 
   /* all ready now */
   ctx->ready = true;
-  notice("%s(%d), flags 0x%x\n", __func__, idx, ops->flags);
+  notice("%s(%d), flags 0x%x\n", func, idx, ops->flags);
   st30p_tx_idx++;
 
   /* notify app can get frame */
@@ -742,6 +774,29 @@ st30p_tx_handle st30p_tx_create(mtl_handle mt, struct st30p_tx_ops* ops) {
   mt_stat_register(impl, tx_st30p_stat, ctx, ctx->ops_name);
 
   return ctx;
+}
+
+st30p_tx_handle st30p_tx_create(mtl_handle mt, struct st30p_tx_ops* ops) {
+  return st30p_tx_create_media(mt, ops, NULL);
+}
+
+struct st_tx_media_frame* st30p_tx_media_frame(void* pipe_frame) {
+  struct st30p_tx_frame* framebuff = ((struct st30_frame*)pipe_frame)->priv;
+  return &framebuff->media;
+}
+
+void st30p_tx_media_status(st30p_tx_handle pipe, struct st_media_status* m) {
+  const struct st_tx_audio_session_impl* s =
+      ((struct st30p_tx_ctx*)pipe)->transport->impl;
+  st_tx_media_ports(&s->port_user_stats.common, m);
+  ST_TX_MEDIA_HUNG(s, m)
+
+  if (s->tx_pacing_way != ST30_TX_PACING_WAY_RL) return;
+  /* packets and bytes have the padding too then, build has not */
+  for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) {
+    m->leg[i].pkts = ST_MEDIA_READ(s->port_user_stats.common.port[i].build);
+    m->leg[i].bytes = m->leg[i].pkts * s->st30_pkt_size;
+  }
 }
 
 int st30p_tx_update_destination(st30p_tx_handle handle, struct st_tx_dest_info* dst) {
@@ -776,7 +831,7 @@ int st30p_tx_set_block_timeout(st30p_tx_handle handle, uint64_t timedwait_ns) {
 
   MT_HANDLE_GUARD(ctx, MT_ST30_HANDLE_PIPELINE_TX, -EIO);
 
-  ctx->block_timeout_ns = timedwait_ns;
+  atomic_store_explicit(&ctx->block_timeout_ns, timedwait_ns, memory_order_relaxed);
   MT_HANDLE_RELEASE(ctx);
   return 0;
 }
@@ -785,7 +840,7 @@ size_t st30p_tx_frame_size(st30p_tx_handle handle) {
   struct st30p_tx_ctx* ctx = handle;
   size_t ret;
 
-  MT_HANDLE_GUARD(ctx, MT_ST30_HANDLE_PIPELINE_TX, 0);
+  MT_HANDLE_GUARD_CLOSING(ctx, MT_ST30_HANDLE_PIPELINE_TX, 0);
 
   ret = ctx->ops.framebuff_size;
   MT_HANDLE_RELEASE(ctx);
@@ -797,7 +852,7 @@ void* st30p_tx_get_fb_addr(st30p_tx_handle handle, uint16_t idx) {
   int cidx = ctx->idx;
   void* ret_addr = NULL;
 
-  MT_HANDLE_GUARD(ctx, MT_ST30_HANDLE_PIPELINE_TX, NULL);
+  MT_HANDLE_GUARD_CLOSING(ctx, MT_ST30_HANDLE_PIPELINE_TX, NULL);
 
   if (idx >= ctx->framebuff_cnt) {
     err("%s, invalid idx %d, should be in range [0, %u]\n", __func__, cidx,

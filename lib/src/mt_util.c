@@ -1013,7 +1013,8 @@ int st_frame_trans_uinit(struct st_frame_trans* frame, void* device) {
   }
 
   int refcnt = rte_atomic32_read(&frame->refcnt);
-  if (refcnt) warn("%s(%d), refcnt not zero %d\n", __func__, idx, refcnt);
+  /* it was under way or waited for the application when the session was freed */
+  if (refcnt) info("%s(%d), refcnt not zero %d\n", __func__, idx, refcnt);
   /* keep the DMA buffer while a TX queue still holds chain mbufs pointing into it */
   if (frame->addr && !sh_active) {
     if (frame->flags & ST_FT_FLAG_RTE_MALLOC) {

@@ -9,6 +9,11 @@
  * It include a plugin layer to hide the covert/encode detail that application can
  * focus on the raw pixel handling.
  *
+ * DEPRECATION NOTICE: the calls st20p_* and st22p_* will be deprecated in the next
+ * release. Use the session API, experimental/mtl_session.h, for new programs. How to
+ * move: doc/guide/from_old_api.md. Not deprecated: the
+ * functions st_frame_*, and the interface of the converter and codec plugins. The formats
+ * are in st_types.h.
  */
 
 #include "st20_api.h"
@@ -94,108 +99,6 @@ typedef int (*st_plugin_free_fn)(st_plugin_priv handle);
 /** Free function name of plugin */
 #define ST_PLUGIN_FREE_API "st_plugin_free"
 
-/** Frame format */
-enum st_frame_fmt {
-  /** Start of yuv format list */
-  ST_FRAME_FMT_YUV_START = 0,
-  /** YUV 422 planar 10bit little endian */
-  ST_FRAME_FMT_YUV422PLANAR10LE = 0,
-  /** YUV 422 packed, 3 samples on a 32-bit word, 10 bits per sample */
-  ST_FRAME_FMT_V210 = 1,
-  /** YUV 422 packed, 16 bits per sample with least significant 6 paddings */
-  ST_FRAME_FMT_Y210 = 2,
-  /** YUV 422 planar 8bit */
-  ST_FRAME_FMT_YUV422PLANAR8 = 3,
-  /** YUV 422 packed 8bit(aka ST20_FMT_YUV_422_8BIT) */
-  ST_FRAME_FMT_UYVY = 4,
-  /**
-   * RFC4175 in ST2110(ST20_FMT_YUV_422_10BIT),
-   * two YUV 422 10 bit pixel groups on 5 bytes, big endian
-   */
-  ST_FRAME_FMT_YUV422RFC4175PG2BE10 = 5,
-  /** YUV 422 planar 12bit little endian */
-  ST_FRAME_FMT_YUV422PLANAR12LE = 6,
-  /**
-   * RFC4175 in ST2110(ST20_FMT_YUV_422_12BIT),
-   * two YUV 422 12 bit pixel groups on 6 bytes, big endian
-   */
-  ST_FRAME_FMT_YUV422RFC4175PG2BE12 = 7,
-  /** YUV 444 planar 10bit little endian */
-  ST_FRAME_FMT_YUV444PLANAR10LE = 8,
-  /**
-   * RFC4175 in ST2110(ST20_FMT_YUV_444_10BIT),
-   * four YUV 444 10 bit pixel groups on 15 bytes, big endian
-   */
-  ST_FRAME_FMT_YUV444RFC4175PG4BE10 = 9,
-  /** YUV 444 planar 12bit little endian */
-  ST_FRAME_FMT_YUV444PLANAR12LE = 10,
-  /**
-   * RFC4175 in ST2110(ST20_FMT_YUV_444_12BIT),
-   * two YUV 444 12 bit pixel groups on 9 bytes, big endian
-   */
-  ST_FRAME_FMT_YUV444RFC4175PG2BE12 = 11,
-  /** Customized YUV 420 8bit, set transport format as ST20_FMT_YUV_420_8BIT.
-   * This is used when user wants to directly transport none-RFC4175 formats like
-   * I420/NV12. When this input/output format is set, the frame is identical to
-   * transport frame without conversion. The frame should not have lines padding.
-   */
-  ST_FRAME_FMT_YUV420CUSTOM8 = 12,
-  /** Customized YUV 422 8bit, set transport format as ST20_FMT_YUV_422_8BIT.
-   * This is used when user wants to directly transport none-RFC4175 formats like
-   * YUY2. When this input/output format is set, the frame is identical to
-   * transport frame without conversion. The frame should not have lines padding.
-   */
-  ST_FRAME_FMT_YUV422CUSTOM8 = 13,
-  /** YUV 420 planar 8bit */
-  ST_FRAME_FMT_YUV420PLANAR8 = 14,
-  /** YUV 422 planar 10bit little endian, with 6-bit padding in least significant bits*/
-  ST_FRAME_FMT_YUV422PLANAR16LE = 15,
-  /** End of yuv format list, new yuv should be inserted before this */
-  ST_FRAME_FMT_YUV_END,
-
-  /** Start of rgb format list */
-  ST_FRAME_FMT_RGB_START = 32,
-  /** one ARGB pixel per 32 bit word, 8 bits per sample */
-  ST_FRAME_FMT_ARGB = 32,
-  /** one BGRA pixel per 32 bit word, 8 bits per sample */
-  ST_FRAME_FMT_BGRA = 33,
-  /** one RGB pixel per 24 bit word, 8 bits per sample(aka ST20_FMT_RGB_8BIT) */
-  ST_FRAME_FMT_RGB8 = 34,
-  /** GBR planar 10bit little endian */
-  ST_FRAME_FMT_GBRPLANAR10LE = 35,
-  /**
-   * RFC4175 in ST2110(ST20_FMT_RGB_10BIT),
-   * four RGB 10 bit pixel groups on 15 bytes, big endian
-   */
-  ST_FRAME_FMT_RGBRFC4175PG4BE10 = 36,
-  /** GBR planar 12bit little endian */
-  ST_FRAME_FMT_GBRPLANAR12LE = 37,
-  /**
-   * RFC4175 in ST2110(ST20_FMT_RGB_12BIT),
-   * two RGB 12 bit pixel groups on 9 bytes, big endian
-   */
-  ST_FRAME_FMT_RGBRFC4175PG2BE12 = 38,
-  /** End of rgb format list, new rgb should be inserted before this */
-  ST_FRAME_FMT_RGB_END,
-
-  /** Start of codestream format list */
-  ST_FRAME_FMT_CODESTREAM_START = 56,
-  /** ST22 jpegxs codestream */
-  ST_FRAME_FMT_JPEGXS_CODESTREAM = 56,
-  /** ST22 h264 cbr codestream */
-  ST_FRAME_FMT_H264_CBR_CODESTREAM = 57,
-  /** ST22 h264 codestream */
-  ST_FRAME_FMT_H264_CODESTREAM = 58,
-  /** ST22 h265 codestream */
-  ST_FRAME_FMT_H265_CBR_CODESTREAM = 59,
-  /** ST22 h265 codestream */
-  ST_FRAME_FMT_H265_CODESTREAM = 60,
-  /** End of codestream format list */
-  ST_FRAME_FMT_CODESTREAM_END,
-  /** max value(< sizeof(uint64_t)) of this enum */
-  ST_FRAME_FMT_MAX,
-};
-
 /** ST format cap of ST_FRAME_FMT_YUV422PLANAR10LE */
 #define ST_FMT_CAP_YUV422PLANAR10LE (MTL_BIT64(ST_FRAME_FMT_YUV422PLANAR10LE))
 /** ST format cap of ST_FRAME_FMT_V210 */
@@ -240,9 +143,6 @@ enum st_frame_flag {
   /** Frame planes data by rte_malloc */
   ST_FRAME_FLAG_RTE_MALLOC = (MTL_BIT32(2)),
 };
-
-/** Max planes number for one frame */
-#define ST_MAX_PLANES (4)
 
 /** The structure info for external frame */
 struct st_ext_frame { /** Each plane's virtual address of external frame */
@@ -290,7 +190,7 @@ struct st_frame {
   uint64_t timestamp;
   /** epoch info for the done frame */
   uint64_t epoch;
-  /** Timestamp value in the rtp header */
+  /** Timestamp value in the rtp header, can go back when the sender starts again */
   uint32_t rtp_timestamp;
   /** flags, value in ST_FRAME_FLAG_* */
   uint32_t flags;
@@ -339,32 +239,6 @@ enum st_plugin_device {
   ST_PLUGIN_DEVICE_TEST_INTERNAL,
   /** max value of this enum */
   ST_PLUGIN_DEVICE_MAX,
-};
-
-/** Codec type of st22 */
-enum st22_codec {
-  /** jpegxs codec */
-  ST22_CODEC_JPEGXS = 0,
-  /** h264 cbr codec */
-  ST22_CODEC_H264_CBR,
-  /** h264 codec */
-  ST22_CODEC_H264,
-  /** h265 cbr codec */
-  ST22_CODEC_H265_CBR,
-  /** h265 codec */
-  ST22_CODEC_H265,
-  /** max value of this enum */
-  ST22_CODEC_MAX,
-};
-
-/** Quality mode type of st22, speed or quality */
-enum st22_quality_mode {
-  /** speed mode */
-  ST22_QUALITY_MODE_SPEED = 0,
-  /** quality mode */
-  ST22_QUALITY_MODE_QUALITY,
-  /** max value of this enum */
-  ST22_QUALITY_MODE_MAX,
 };
 
 /** Bit define for flags of struct st22p_tx_ops. */
@@ -967,7 +841,8 @@ struct st20p_tx_ops {
    * - Without a converter (input_fmt equals transport_fmt), and for
    *   st20p_tx_put_frame() with the internal converter: after the frame is
    *   transmitted, from the lcore tasklet routine. frame->status, timestamp,
-   *   epoch and rtp_timestamp are set.
+   *   epoch and rtp_timestamp are set. The status is ST_FRAME_STATUS_DROPPED when
+   *   no session port sent the whole frame, as with no link on any port.
    * - st20p_tx_put_ext_frame() with the internal converter: once the frame is
    *   converted, before it is transmitted, from the thread inside
    *   st20p_tx_put_ext_frame().
@@ -977,7 +852,8 @@ struct st20p_tx_ops {
    * After an early callback (the last two cases), frame->status, timestamp, epoch
    * and rtp_timestamp are not set, and no later callback reports how the frame
    * ended: a late drop only fires notify_frame_late, with no frame identity, and
-   * counts in stat_frames_dropped; a sent frame only counts in stat_frames_sent.
+   * counts in stat_frames_dropped, as a frame no session port sent does; a sent
+   * frame only counts in stat_frames_sent.
    *
    * Special case: if both ST20P_TX_FLAG_DROP_WHEN_LATE and ST20P_TX_FLAG_USER_PACING
    * are enabled, a frame dropped for being late that has not had its callback yet
@@ -1167,6 +1043,8 @@ struct st22p_tx_ops {
    * Optional. Callback when frame done in the lib.
    * And only non-block method can be used within this callback as it run from lcore
    * tasklet routine.
+   * frame->status is ST_FRAME_STATUS_COMPLETE when at least one session port sent the
+   * whole frame, else ST_FRAME_STATUS_DROPPED, as with no link on any port.
    *
    * Special case: if both ST22P_TX_FLAG_DROP_WHEN_LATE and ST22P_TX_FLAG_USER_PACING
    * are enabled, it is also called for a frame dropped for being late, with
@@ -1539,6 +1417,23 @@ st22p_tx_handle st22p_tx_create(mtl_handle mt, struct st22p_tx_ops* ops);
 /**
  * Free the tx st2110-22 pipeline session.
  *
+ * Frames given with st22p_tx_put_frame are sent first, each at its time, so with N frames
+ * waiting the free takes about the time of N frames. When no more of them started for
+ * about 1.1 s plus the time of a frame, as on a port that takes no packets, the free
+ * drops all that is left. mtl_abort() ends the wait at once. On a port that
+ * takes no packets each free may take this long, one after another; free the sessions in
+ * parallel, each in its own thread, if that matters.
+ *
+ * The callbacks of the session still run during the free. Do not hold a lock that a
+ * callback takes, or the free never returns; callbacks must not block, and what they use
+ * must stay valid until the free returns.
+ * During the free only the session's callbacks may still use the handle; stop all other
+ * threads and your own tasklets first. Give back each frame you hold before the free, or
+ * in a callback; else the free waits for them until the same limit.
+ * In a callback st22p_tx_get_fb_addr, st22p_tx_frame_size and st22p_tx_put_frame_abort
+ * work until the free returns. The other calls, such as st22p_tx_get_frame, fail from the
+ * start of the free.
+ *
  * @note Do not call it from any callback.
  * @param handle
  *   The handle to the tx st2110-22 pipeline session.
@@ -1635,7 +1530,10 @@ size_t st22p_tx_frame_size(st22p_tx_handle handle);
  * Online update the destination info for the tx st2110-22(pipeline) session.
  *
  * @note Do not call it from any callback. It takes the per-session spinlock, waits until
- * the session's tasklets are done with it, and may wait for ARP.
+ * the session's tasklets are done with it, and may wait for ARP, see
+ * arp_timeout_s in struct mtl_init_params. The session goes on with the old address
+ * until the answer comes, and also if none comes.
+ * Call it from one thread at a time.
  * @param handle
  *   The handle to the tx st2110-22(pipeline) session.
  * @param dst
@@ -1854,6 +1752,23 @@ st20p_tx_handle st20p_tx_create(mtl_handle mt, struct st20p_tx_ops* ops);
 
 /**
  * Free the tx st2110-20 pipeline session.
+ *
+ * Frames given with st20p_tx_put_frame are sent first, each at its time, so with N frames
+ * waiting the free takes about the time of N frames. When no more of them started for
+ * about 1.1 s plus the time of a frame, as on a port that takes no packets, the free
+ * drops all that is left. mtl_abort() ends the wait at once. On a port that
+ * takes no packets each free may take this long, one after another; free the sessions in
+ * parallel, each in its own thread, if that matters.
+ *
+ * The callbacks of the session still run during the free. Do not hold a lock that a
+ * callback takes, or the free never returns; callbacks must not block, and what they use
+ * must stay valid until the free returns.
+ * During the free only the session's callbacks may still use the handle; stop all other
+ * threads and your own tasklets first. Give back each frame you hold before the free, or
+ * in a callback; else the free waits for them until the same limit.
+ * In a callback st20p_tx_get_fb_addr, st20p_tx_frame_size, st20p_tx_put_frame_abort and
+ * st20p_tx_notify_ext_frame_free work until the free returns. The other calls, such as
+ * st20p_tx_get_frame, fail from the start of the free.
  *
  * @note Do not call it from any callback.
  * @param handle
@@ -2087,7 +2002,10 @@ int st20p_tx_reset_session_stats(st20p_tx_handle handle);
  * Online update the destination info for the tx st2110-20(pipeline) session.
  *
  * @note Do not call it from any callback. It takes the per-session spinlock, waits until
- * the session's tasklets are done with it, and may wait for ARP.
+ * the session's tasklets are done with it, and may wait for ARP, see
+ * arp_timeout_s in struct mtl_init_params. The session goes on with the old address
+ * until the answer comes, and also if none comes.
+ * Call it from one thread at a time.
  * @param handle
  *   The handle to the tx st2110-20(pipeline) session.
  * @param dst

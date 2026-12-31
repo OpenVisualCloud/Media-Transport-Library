@@ -137,7 +137,9 @@ uint16_t mt_rxq_burst(struct mt_rxq_entry* entry, struct rte_mbuf** rx_pkts,
 
 static uint16_t tx_socket_burst(struct mt_txq_entry* entry, struct rte_mbuf** tx_pkts,
                                 uint16_t nb_pkts) {
-  return mt_tx_socket_burst(entry->tx_socket_q, tx_pkts, nb_pkts);
+  uint16_t tx = mt_tx_socket_burst(entry->tx_socket_q, tx_pkts, nb_pkts);
+  if (unlikely(!tx)) entry->refused = entry->tx_socket_q->burst_refused;
+  return tx;
 }
 
 static uint16_t tx_xdp_burst(struct mt_txq_entry* entry, struct rte_mbuf** tx_pkts,
@@ -222,10 +224,20 @@ int mt_txq_fatal_error(struct mt_txq_entry* entry) {
   return 0;
 }
 
+int mt_txq_fatal_clear(struct mt_txq_entry* entry) {
+  if (entry->txq) entry->txq->fatal_error = false; /* read only once it is inactive */
+  if (entry->tsq) mt_tsq_fatal_clear(entry->tsq);
+  return 0;
+}
+
 int mt_txq_done_cleanup(struct mt_txq_entry* entry) {
   if (entry->txq) return mt_dev_tx_done_cleanup(entry->parent, entry->txq);
   if (entry->tsq) return mt_tsq_done_cleanup(entry->tsq);
   return 0;
+}
+
+void mt_txq_sync(struct mtl_main_impl* impl, enum mtl_port port) {
+  if (impl->tsq[port]) mt_tsq_sync(impl, port);
 }
 
 int mt_txq_reclaim(struct mt_txq_entry* entry) {

@@ -1,35 +1,34 @@
-# Mainpage Overview
-@mainpage Overview
+# Media Transport Library: the API
 
-@section intro Introduction
-ST 2110 is replacement for SDI which allows for better transmission and reception of various essence streams (video, audio, ancillary) across an IP network.
-\n
-\n
-\image HTML streamsOverview.png "Streams Overview" width=60%
-\n
-\n
-The Media Transport Library is a solution based on DPDK (Data Plane Development Kit) for transmitting and receiving raw video. Raw video RTP (real time protocol) is based on the SMPTE ST 2110-21 standard. This solution is able to process high quality, full HD streams, without encoding.
-Connections with "no compression" and high speed network packets processing (utilizing DPDK) provides high quality and low latency transmission.
-\n
-\n
-\image HTML EssenceStreams.png "Essence Streams" width=70%
-\n
-\n
-@section intro_sub_1 Library supported features
+The Media Transport Library (MTL) sends and receives live video, audio and ancillary data over IP networks,
+as the standards SMPTE ST 2110 and ST 2022-7 describe. These pages explain each function and each struct of its headers.
 
-Standard | Description
---- | ---
-ST 2110-10-2017 |   System Timing and Definitions
-ST 2110-20-2017 |   Uncompressed Active Video
-ST 2110-21-2017 |   Traffic Shaping and Delivery Timing for Video
-ST 2110-30-2017 |   PCM Digital Audio
-ST 2110-40-2018 |   Ancillary Data
-ST 2022-7-2013  |   Seamless Protection Switching of SMPTE ST 2022 IP Datagrams
-RFC 826         |   Address Resolution Protocol (ARP)
-RFC 3376 and RFC 2236       |   Internet Group Management Protocol (IGMP), Version 3
+| Header | What is in it |
+| --- | --- |
+| `experimental/mtl_session.h` | **Session API, for new programs.** Still marked experimental. Send and receive all media with the same calls |
+| `experimental/mtl_time.h` | Frame numbers, sample numbers and times |
+| `mtl_api.h` | Start and stop MTL, ports, memory, time |
+| `st_pipeline_api.h` | Old API: video, compressed video. Also the plugins, which the session API uses too |
+| `st30_pipeline_api.h`, `st40_pipeline_api.h` | Old API: audio, ancillary data |
+| `st20_api.h`, `st30_api.h`, `st40_api.h` | Old API: callbacks, slices, RTP packets |
+| `st_types.h` | The formats and structs that all of them share |
+| `st_convert_api.h` | Pixel formats |
 
-NOTE: The library supports transmission of the three essence streams:
+To learn how to use them, read the guides:
+[session API](https://openvisualcloud.github.io/Media-Transport-Library/doc/guide/README.html).
 
-* Video
-* Audio
-* Ancillary data
+The old API will be deprecated in the next release. Use the session API for new programs, and
+[move](https://openvisualcloud.github.io/Media-Transport-Library/doc/guide/from_old_api.html) old ones.
+
+## Standards
+
+| Standard | About |
+| --- | --- |
+| ST 2110-10 | Times and clocks |
+| ST 2110-20 | Video without compression |
+| ST 2110-21 | When the packets of a video leave |
+| ST 2110-22 | Compressed video |
+| ST 2110-30, ST 2110-31 | Audio |
+| ST 2110-40 | Ancillary data |
+| ST 2110-41 | Fast metadata |
+| ST 2022-7 | The same stream on two network paths |

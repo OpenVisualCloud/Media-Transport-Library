@@ -180,7 +180,7 @@ These are the failures of the NoCtx timing cases. [Timing model](../tests/integr
 
 | Symptom | Likely cause |
 | --- | --- |
-| The elapsed error jumps by ~2^32 ns (≈4.29 s), or "NIC RX timestamp moved backwards" | The iavf vector RX path dropped a descriptor timestamp and corrupted the 32→64-bit extension. Make sure that the `nb_rx_desc` workaround in `dev_config_port()` is active ([RX Timing Parser](../design.md#616-rx-timing-parser)). |
+| The elapsed error jumps by ~2^32 ns (≈4.29 s), or "NIC RX timestamp moved backwards" | The iavf vector RX path dropped a descriptor timestamp and corrupted the 32→64-bit extension. Make sure that the `nb_rx_desc` workaround in `dev_config_port()` is active ([RX Timing Parser](../old_api/options.md#rx-timing-parser)). |
 | `TX_VIDEO_SESSION(...): transmitter mismatch troffset N` next to a late frame | The tasklet stalled over the RL warm-up window, so it sent no pads (`stat_trans_troffset_mismatch`). Look for a busy or shared lcore. |
 | `st30p_user_pacing` fails on one late buffer | Kernel housekeeping or preemption of the TSC-paced audio scheduler. Look for IRQs, RCU callbacks and per-CPU work on the isolated CPUs ([CPU isolation](../performance/isolation.md)). |
 | `st30p_redundant_latency*` RX buffers short of TX, and the message shows `stat_slot_get_frame_fail` | Back-pressure: the RX consumer did not return buffers, and the session refused packets. |

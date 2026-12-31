@@ -61,6 +61,7 @@ static inline int rv_frames_put(struct st_rx_video_session_impl* s,
 
 /* st_rx_video_handle.c */
 MT_PRIVATE void rv_slots_charge_pending(struct st_rx_video_session_impl* s);
+MT_PRIVATE void rv_slots_end(struct st_rx_video_session_impl* s);
 MT_PRIVATE int rv_slice_dma_drop_mbuf(void* priv, struct rte_mbuf* mbuf);
 MT_PRIVATE void rv_select_handle_burst(struct st_rx_video_session_impl* s);
 MT_PRIVATE int rv_pkt_lcore_func(void* args);
@@ -80,15 +81,17 @@ MT_PRIVATE int rv_start_pcap_dump(struct st_rx_video_session_impl* s,
                                   struct st_pcap_dump_meta* meta);
 MT_PRIVATE int rv_attach(struct mtl_main_impl* impl, struct st_rx_video_sessions_mgr* mgr,
                          struct st_rx_video_session_impl* s, struct st20_rx_ops* ops,
-                         struct st22_rx_ops* st22_ops);
+                         struct st22_rx_ops* st22_ops,
+                         const struct rte_ether_addr* rtcp_mac);
 MT_PRIVATE int rv_detach(struct mtl_main_impl* impl, struct st_rx_video_sessions_mgr* mgr,
                          struct st_rx_video_session_impl* s);
 MT_PRIVATE int rv_detect_frame(struct st_rx_video_session_impl* s,
-                               enum mtl_session_port s_port, uint32_t tmstamp,
-                               uint16_t line1_number);
+                               enum mtl_session_port s_port, uint32_t seq_id,
+                               uint32_t tmstamp, uint16_t line1_number);
 MT_PRIVATE int rv_update_src(struct st_rx_video_sessions_mgr* mgr,
                              struct st_rx_video_session_impl* s,
-                             struct st_rx_source_info* src);
+                             struct st_rx_source_info* src,
+                             const struct rte_ether_addr* rtcp_mac);
 MT_PRIVATE int rv_migrate_dma(struct mtl_main_impl* impl,
                               struct st_rx_video_session_impl* s);
 

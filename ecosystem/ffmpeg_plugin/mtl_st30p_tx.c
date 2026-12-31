@@ -37,6 +37,7 @@ typedef struct mtlSt30pMuxerContext {
 
   int filled;
   struct st30_frame* last_frame;
+  int queue_lost; /* set by mtl_st30p_notify_event() */
 
   mtl_handle dev_handle;
   st30p_tx_handle tx_handle;
@@ -69,6 +70,13 @@ static int mtl_st30p_write_close(AVFormatContext* ctx) {
   return 0;
 }
 
+static int mtl_st30p_notify_event(void* priv, enum st_event event, void* args) {
+  mtlSt30pMuxerContext* s = priv;
+
+  __atomic_store_n(&s->queue_lost, event == ST_EVENT_FATAL_ERROR, __ATOMIC_RELAXED);
+  return 0;
+}
+
 static int mtl_st30p_write_header(AVFormatContext* ctx) {
   mtlSt30pMuxerContext* s = ctx->priv_data;
   struct st30p_tx_ops ops_tx;
@@ -89,7 +97,8 @@ static int mtl_st30p_write_header(AVFormatContext* ctx) {
     return AVERROR(EIO);
   }
 
-  ops_tx.flags |= ST30P_TX_FLAG_BLOCK_GET;
+  ops_tx.flags |= ST30P_TX_FLAG_BLOCK_GET | ST30P_TX_FLAG_NOTIFY_EVENT;
+  ops_tx.notify_event = mtl_st30p_notify_event;
   if (!s->ptime_str) {
     s->ptime = ST30_PTIME_1MS;
   } else {
@@ -161,7 +170,10 @@ static int mtl_st30p_write_header(AVFormatContext* ctx) {
 
 static struct st30_frame* mtl_st30p_fetch_frame(AVFormatContext* ctx,
                                                 mtlSt30pMuxerContext* s) {
-  if (s->last_frame) {
+  if (__atomic_load_n(&s->queue_lost, __ATOMIC_RELAXED)) {
+    err(ctx, "%s(%d), the TX queue is lost\n", __func__, s->idx);
+    return NULL;
+  } else if (s->last_frame) {
     return s->last_frame;
   } else {
     struct st30_frame* frame;

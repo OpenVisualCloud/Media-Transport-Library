@@ -51,10 +51,12 @@ inline const Card kCards[] = {
 /* The cases of a pull request (--pr), a gtest filter; each on vf_pair, as --pr
  * leaves out the special setups: cross_pf_quad, pf_pair, kernel_lo, isolated_cpus. */
 inline const char* const kPrCases =
-    "St20_rx*:St20_tx*:St20p*:St22*:St3*:St4*:NoCtxTest.tx_queue_cnt_24";
+    "St20_rx*:St20_tx*:St20p*:St22*:St3*:St4*:Session*:NoCtxTest.tx_queue_cnt_24"
+    "-Session*.digest_each_fps:Session*.digest_each_format:"
+    "Session*.digest_each_wire_format:Session*.digest_each_conversion";
 
 /* The vf_pair cases that run again on kernel_lo, without --pr. */
-inline const char* const kKernelLoCases = "St20p*";
+inline const char* const kKernelLoCases = "St20p*:Session*";
 
 inline const char* const kFeatureKeys =
     " vf_pair cross_pf_quad pf_pair kernel_lo isolated_cpus ports dma iova_va dpdk_pmd "

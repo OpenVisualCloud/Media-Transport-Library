@@ -9,6 +9,13 @@
 
 #define ST_TX_ANCILLARY_PREFIX "TC_"
 
+int st_ancillary_queue_fatal_error(struct mtl_main_impl* impl,
+                                   struct st_tx_ancillary_sessions_mgr* mgr,
+                                   enum mtl_port port);
+/* the hung queue of port takes pkts again */
+void st_ancillary_queue_back(struct st_tx_ancillary_sessions_mgr* mgr,
+                             enum mtl_port port);
+
 int st_tx_ancillary_sessions_sch_uinit(struct mtl_sch_impl* sch);
 
 #endif

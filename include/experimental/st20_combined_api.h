@@ -7,6 +7,10 @@
  *
  * Interfaces for st2110-20 combined redundant transport, experimental feature only.
  *
+ * DEPRECATION NOTICE: the calls st20rc_* will be deprecated in the next release. Use the
+ * session API, experimental/mtl_session.h, for new programs. How to move:
+ * doc/guide/from_old_api.md.
+ * The session API receives on two legs in one session.
  */
 
 #include "../st20_api.h"

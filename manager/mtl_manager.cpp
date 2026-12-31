@@ -41,6 +41,8 @@ int main() {
   int epfd = -1, sockfd = -1;
   std::vector<std::unique_ptr<mtl_instance>> clients;
 
+  (void)signal(SIGPIPE, SIG_IGN); /* a client may close before its answer */
+
   logger::set_log_level(log_level::INFO);
   logger::log(log_level::INFO, "MTL Manager version: " + std::string(mtlm_version()));
 

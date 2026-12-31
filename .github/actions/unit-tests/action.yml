@@ -1,9 +1,10 @@
 name: Unit Tests
 description: >-
-  Build DPDK into the workspace, then build and run the unit suite and the
-  unit tests of the FFmpeg plugin. The unit
-  tier needs no NIC and no root; it still needs the DPDK headers and libraries
-  to compile. Each GoogleTest binary writes its JSON result to unit-results/.
+  Build DPDK into the workspace, then build and run the unit suite, on
+  a fleet runner the loopback tests of the session API, and the unit tests of
+  the FFmpeg plugin. The unit tier needs no NIC and no root; it still needs the
+  DPDK headers and libraries to compile. The loopback tests need free
+  hugepages. Each GoogleTest binary writes its JSON result to unit-results/.
 
 inputs:
   setup_environment:
@@ -33,6 +34,14 @@ runs:
         MTL_INSTALL_PREFIX: ${{ github.workspace }}/.local_install/mtl
         GTEST_OUTPUT: json:${{ github.workspace }}/unit-results/
       run: ./build.sh unit
+
+    # They send in real time, which a GitHub-hosted VM is too slow for.
+    - name: Run the loopback tests of the session API
+      if: ${{ inputs.setup_environment == '0' }}
+      shell: bash
+      env:
+        GTEST_OUTPUT: json:${{ github.workspace }}/unit-results/
+      run: ./build_unit/tests/unit/SessionLoopbackTest
 
     - name: Build and run the FFmpeg plugin unit tests
       shell: bash

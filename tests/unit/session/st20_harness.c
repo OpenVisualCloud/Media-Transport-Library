@@ -188,6 +188,8 @@ struct ut20_rxq {
 
 #define UT20_MAX_ORDER 64
 
+static const struct rte_ether_addr ut20_rtcp_mac[MTL_SESSION_PORT_MAX];
+
 struct ut20_test_ctx {
   struct mtl_main_impl impl;
   struct st_rx_video_sessions_mgr mgr;
@@ -881,7 +883,7 @@ int ut20_ctx_attach_st22(ut20_test_ctx* ctx, bool interlaced, size_t framebuff_m
     s->slots[i].slice_info = NULL;
   }
 
-  int ret = rv_attach(&ctx->impl, &ctx->mgr, s, &ops, &st22_ops);
+  int ret = rv_attach(&ctx->impl, &ctx->mgr, s, &ops, &st22_ops, ut20_rtcp_mac);
   if (ret == 0) ctx->rv_attached = true;
   return ret;
 }
@@ -924,7 +926,8 @@ int ut20_attach_fault(ut20_test_ctx* ctx, const struct ut20_fault_case* c, int f
   ctx->rv_attached = false;
   ut20_fault_dma_grant = c->dma;
   ut_fault_arm(fail_at);
-  int ret = rv_attach(&ctx->impl, &ctx->mgr, s, &ops, c->st22 ? &st22_ops : NULL);
+  int ret = rv_attach(&ctx->impl, &ctx->mgr, s, &ops, c->st22 ? &st22_ops : NULL,
+                      ut20_rtcp_mac);
   if (ret == 0) rv_detach(&ctx->impl, &ctx->mgr, s);
   ut_fault_disarm(count);
   ut20_fault_dma_grant = false;
@@ -1996,7 +1999,7 @@ static int ut20_attach_st20(ut20_test_ctx* ctx, enum st20_type type, uint32_t fl
     s->slots[i].slice_info = NULL;
   }
 
-  int ret = rv_attach(&ctx->impl, &ctx->mgr, s, &ops, NULL);
+  int ret = rv_attach(&ctx->impl, &ctx->mgr, s, &ops, NULL, ut20_rtcp_mac);
   if (ret == 0) ctx->rv_attached = true;
   return ret;
 }
@@ -2427,6 +2430,10 @@ static int ut20_notify_detected(void* priv, const struct st20_detect_meta* meta,
   (void)meta;
   *reply = ctx->detect_reply;
   return ctx->notify_detected_ret;
+}
+
+int ut20_detected_pkts_per_frame(const ut20_test_ctx* ctx) {
+  return ctx->session.detector.pkt_per_frame;
 }
 
 void ut20_ctx_set_notify_detected(ut20_test_ctx* ctx, int ret, uint32_t slice_lines,

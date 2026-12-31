@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400">
+<rect width="960" height="400" fill="#ffffff"/>
+<text x="20" y="28" font-size="20" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">Between acquire and release a frame is yours, the rest of the time it is MTL's</text>
+<text x="20" y="50" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="start">A sender with three frames, 25 pictures per second. Blue: yours. Green: MTL waits with it, or sends it. Grey: free.</text>
+<text x="20" y="116" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">frame 0</text>
+<rect x="120" y="92" width="48.6" height="38" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="144.3" y="115.2" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">fill</text>
+<rect x="168.6" y="92" width="324" height="38" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="330.6" y="115.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">MTL sends it</text>
+<rect x="492.6" y="92" width="113.4" height="38" rx="0" fill="#e8e8e8" stroke="#888888" stroke-width="1.3"/>
+<text x="549.3" y="115.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">free</text>
+<rect x="606" y="92" width="48.6" height="38" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="630.3" y="115.2" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">fill</text>
+<rect x="654.6" y="92" width="275.4" height="38" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="792.3" y="115.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">MTL sends it</text>
+<text x="20" y="178" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">frame 1</text>
+<rect x="120" y="154" width="162" height="38" rx="0" fill="#e8e8e8" stroke="#888888" stroke-width="1.3"/>
+<text x="201" y="177.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">free</text>
+<rect x="282" y="154" width="48.6" height="38" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="306.3" y="177.2" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">fill</text>
+<rect x="330.6" y="154" width="324" height="38" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="492.6" y="177.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">MTL sends it</text>
+<rect x="654.6" y="154" width="113.4" height="38" rx="0" fill="#e8e8e8" stroke="#888888" stroke-width="1.3"/>
+<text x="711.3" y="177.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">free</text>
+<rect x="768" y="154" width="48.6" height="38" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="792.3" y="177.2" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">fill</text>
+<rect x="816.6" y="154" width="113.4" height="38" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="873.3" y="177.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">MTL sends it</text>
+<text x="20" y="240" font-size="14" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start" font-weight="bold">frame 2</text>
+<rect x="120" y="216" width="324" height="38" rx="0" fill="#e8e8e8" stroke="#888888" stroke-width="1.3"/>
+<text x="282" y="239.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">free</text>
+<rect x="444" y="216" width="48.6" height="38" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="468.3" y="239.2" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">fill</text>
+<rect x="492.6" y="216" width="324" height="38" rx="0" fill="#d6edd2" stroke="#3a9a2e" stroke-width="1.3"/>
+<text x="654.6" y="239.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">MTL sends it</text>
+<rect x="816.6" y="216" width="113.4" height="38" rx="0" fill="#e8e8e8" stroke="#888888" stroke-width="1.3"/>
+<text x="873.3" y="239.55" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">free</text>
+<line x1="120" y1="290" x2="930" y2="290" stroke="#1f1f1f" stroke-width="1.4"/>
+<line x1="120" y1="290" x2="120" y2="295" stroke="#1f1f1f" stroke-width="1.4"/>
+<text x="120" y="309" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">0</text>
+<line x1="282" y1="290" x2="282" y2="295" stroke="#1f1f1f" stroke-width="1.4"/>
+<text x="282" y="309" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">40</text>
+<line x1="444" y1="290" x2="444" y2="295" stroke="#1f1f1f" stroke-width="1.4"/>
+<text x="444" y="309" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">80</text>
+<line x1="606" y1="290" x2="606" y2="295" stroke="#1f1f1f" stroke-width="1.4"/>
+<text x="606" y="309" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">120</text>
+<line x1="768" y1="290" x2="768" y2="295" stroke="#1f1f1f" stroke-width="1.4"/>
+<text x="768" y="309" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">160</text>
+<line x1="930" y1="290" x2="930" y2="295" stroke="#1f1f1f" stroke-width="1.4"/>
+<text x="930" y="309" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="middle">200</text>
+<text x="525" y="328" font-size="12" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#555555" text-anchor="middle">ms</text>
+<rect x="20" y="350" width="18" height="16" rx="0" fill="#d5e3f5" stroke="#4f7fb5" stroke-width="1.3"/>
+<text x="46" y="363" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">You may write until the submit, and read until the release. After the release do not touch the frame.</text>
+<text x="46" y="384" font-size="13" font-family="DejaVu Sans, Verdana, Geneva, sans-serif" fill="#1f1f1f" text-anchor="start">With three frames MTL always has one to send, while you fill the next one.</text>
+</svg>

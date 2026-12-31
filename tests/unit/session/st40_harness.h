@@ -46,6 +46,9 @@ int ut40_ops_check_zero_init_with_rtp_callback(void);
 ut_test_ctx* ut40_ctx_create(int num_port);
 void ut40_ctx_destroy(ut_test_ctx* ctx);
 
+/* st40_rx_reset_session_stats() */
+int ut40_reset_stats(ut_test_ctx* ctx);
+
 /* Drain every accepted packet currently on the ANC ring. The harness
  * normally drains automatically inside each feeder; call this explicitly
  * after `ut40_drain_paused` scope ends, or in TearDown() to reset shared
@@ -58,6 +61,13 @@ void ut40_drain_ring(void);
  * reason; e.g. -EIO for redundancy filtering). */
 int ut40_feed_pkt(ut_test_ctx* ctx, uint16_t seq, uint32_t ts, int marker,
                   enum mtl_session_port port);
+
+/* One run of the receive tasklet; the session has no queue, so it gets no packet. */
+void ut40_run_tasklet(ut_test_ctx* ctx);
+
+/* As ut40_feed_pkt() with ANC_Count 0: a packet that carries no ANC data. */
+int ut40_feed_pkt_no_anc(ut_test_ctx* ctx, uint16_t seq, uint32_t ts, int marker,
+                         enum mtl_session_port port);
 
 /* Convenience: feed `count` consecutive packets starting at `seq_start`,
  * all with the same `ts`. The marker bit is set only on the last packet
@@ -231,6 +241,12 @@ void ut40_teardown_frame_pool(ut_test_ctx* ctx);
 
 int ut40_captured_count(void);
 void ut40_captured_reset(void);
+/* The program gives all frames back that it holds. */
+void ut40_release_frames(ut_test_ctx* ctx);
+/* The program changes to another sender, up to the RX queue request, which fails. */
+void ut40_update_source(ut_test_ctx* ctx);
+/* Packets that found no free frame, for mtl_session_check() */
+uint64_t ut40_pkts_no_slot(const ut_test_ctx* ctx);
 void* ut40_captured_addr(int i);
 uint16_t ut40_captured_meta_num(int i);
 uint32_t ut40_captured_udw_fill(int i);

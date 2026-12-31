@@ -70,17 +70,17 @@ static struct st30p_rx_frame* rx_st30p_next_available(
   return NULL;
 }
 
-/* Scan from idx_start for a framebuff in state `desired` and atomically claim
- * it by transitioning it to `claimed`. A concurrent thread can win the race on
+/* Scan for the oldest framebuff in state `desired` and atomically claim it by
+ * transitioning it to `claimed`. A concurrent thread can win the race on
  * the scanned candidate between the scan and the claim; on a lost race this
  * keeps scanning instead of giving up, so the caller only sees NULL once every
  * slot has genuinely been checked and found unavailable. */
-static struct st30p_rx_frame* rx_st30p_claim_available(
-    struct st30p_rx_ctx* ctx, uint16_t idx_start, enum st30p_rx_frame_status desired,
-    enum st30p_rx_frame_status claimed) {
+static struct st30p_rx_frame* rx_st30p_claim_oldest(struct st30p_rx_ctx* ctx,
+                                                    enum st30p_rx_frame_status desired,
+                                                    enum st30p_rx_frame_status claimed) {
   struct st30p_rx_frame* framebuff;
 
-  while ((framebuff = rx_st30p_next_available(ctx, idx_start, desired))) {
+  while ((framebuff = ST_OLDEST_FRAMEBUFF(ctx, desired))) {
     uint32_t expected = desired;
     if (atomic_compare_exchange_strong_explicit(&framebuff->stat, &expected, claimed,
                                                 memory_order_acq_rel,
@@ -89,6 +89,23 @@ static struct st30p_rx_frame* rx_st30p_claim_available(
   }
 
   return NULL;
+}
+
+/* For mtl_session.h: what is missing before this frame, and when it came. */
+static void rx_st30p_note_media(struct st30p_rx_ctx* ctx,
+                                const struct st30_rx_frame_meta* meta,
+                                struct st30p_rx_frame* framebuff) {
+  if (!ctx->media.clock) return;
+
+  const struct st30_rx_user_stats* stats = &ctx->transport->impl->port_user_stats;
+  struct st_rx_media_news news = {
+      .rtp = meta->rtp_timestamp,
+      .known = atomic_load_explicit(&ctx->media.no_buffer, memory_order_relaxed),
+      .no_room = stats->stat_slot_get_frame_fail,
+  };
+  if (!(ctx->ops.flags & ST30P_RX_FLAG_RECEIVE_INCOMPLETE_FRAME))
+    news.known += stats->stat_frames_incomplete;
+  st_rx_media_take(ctx->impl, &ctx->media, &news, &framebuff->media);
 }
 
 static int rx_st30p_frame_ready(void* priv, void* addr, struct st30_rx_frame_meta* meta) {
@@ -106,10 +123,12 @@ static int rx_st30p_frame_ready(void* priv, void* addr, struct st30_rx_frame_met
     /* relaxed atomic: written from tasklet, read from any thread via
      * st30p_rx_get_session_stats(); no ordering vs other state required. */
     atomic_fetch_add_explicit(&ctx->stat_frames_dropped, 1, memory_order_relaxed);
+    st_rx_media_count(&ctx->media.no_buffer);
     return -EBUSY;
   }
 
   struct st30_frame* frame = &framebuff->frame;
+  framebuff->seq_number = ctx->framebuff_sequence_number++;
   frame->addr = addr;
   /* whole frame, like st20p: an incomplete frame's gaps read as silence */
   frame->data_size = ctx->ops.framebuff_size;
@@ -118,6 +137,8 @@ static int rx_st30p_frame_ready(void* priv, void* addr, struct st30_rx_frame_met
   frame->receive_timestamp = meta->timestamp_first_pkt;
   frame->rtp_timestamp = meta->rtp_timestamp;
   frame->status = meta->status;
+  rx_st30p_note_media(ctx, meta, framebuff);
+  st_rx_media_count(&ctx->media.ready);
   atomic_store_explicit(&framebuff->stat, ST30P_RX_FRAME_READY, memory_order_release);
   /* point to next */
   ctx->framebuff_producer_idx = rx_st30p_next_idx(ctx, framebuff->idx);
@@ -176,6 +197,7 @@ static int rx_st30p_create_transport(struct mtl_main_impl* impl, struct st30p_rx
     return -EIO;
   }
   ctx->transport = transport;
+  if (ctx->media.clock) transport->impl->media = &ctx->media;
   ctx->frames_per_sec = transport->impl->frames_per_sec;
 
   return 0;
@@ -318,21 +340,21 @@ struct st30_frame* st30p_rx_get_frame(st30p_rx_handle handle) {
 
   ctx->stat_get_frame_try++;
 
-  /* Claim READY->IN_USER. rx_st30p_claim_available() retries across the ring
+  /* Claim READY->IN_USER. rx_st30p_claim_oldest() retries across the ring
    * on a lost CAS race, so it only returns NULL once every slot has actually
    * been checked -- unlike a scan-then-single-CAS-attempt, which could give up
    * even while other READY frames remain (spurious failure under contention). */
-  framebuff = rx_st30p_claim_available(ctx, ctx->framebuff_consumer_idx,
-                                       ST30P_RX_FRAME_READY, ST30P_RX_FRAME_IN_USER);
+  framebuff = rx_st30p_claim_oldest(ctx, ST30P_RX_FRAME_READY, ST30P_RX_FRAME_IN_USER);
   if (!framebuff && ctx->block_get) { /* wait here */
     struct timespec deadline;
     clock_gettime(MT_THREAD_TIMEDWAIT_CLOCK_ID, &deadline);
-    timespec_add_ns(&deadline, ctx->block_timeout_ns);
+    timespec_add_ns(&deadline,
+                    atomic_load_explicit(&ctx->block_timeout_ns, memory_order_relaxed));
     mt_pthread_mutex_lock(&ctx->block_wake_mutex);
     while (!ctx->block_wake_pending &&
            !atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) {
-      framebuff = rx_st30p_claim_available(ctx, ctx->framebuff_consumer_idx,
-                                           ST30P_RX_FRAME_READY, ST30P_RX_FRAME_IN_USER);
+      framebuff =
+          rx_st30p_claim_oldest(ctx, ST30P_RX_FRAME_READY, ST30P_RX_FRAME_IN_USER);
       if (framebuff) break;
       int _ret = mt_pthread_cond_timedwait(&ctx->block_wake_cond, &ctx->block_wake_mutex,
                                            &deadline);
@@ -343,15 +365,15 @@ struct st30_frame* st30p_rx_get_frame(st30p_rx_handle handle) {
     if (!framebuff) {
       if (atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) goto out;
       /* get again */
-      framebuff = rx_st30p_claim_available(ctx, ctx->framebuff_consumer_idx,
-                                           ST30P_RX_FRAME_READY, ST30P_RX_FRAME_IN_USER);
+      framebuff =
+          rx_st30p_claim_oldest(ctx, ST30P_RX_FRAME_READY, ST30P_RX_FRAME_IN_USER);
     }
   }
   /* not any converted frame */
   if (!framebuff) {
     goto out;
   }
-  /* point to next (best-effort hint; the CAS above is the real guard) */
+  /* only for the dump */
   ctx->framebuff_consumer_idx = rx_st30p_next_idx(ctx, framebuff->idx);
 
   frame = &framebuff->frame;
@@ -429,6 +451,16 @@ out:
   return ret;
 }
 
+void st30p_rx_media_status(st30p_rx_handle pipe, struct st_media_status* m) {
+  struct st30p_rx_ctx* ctx = pipe;
+  const struct st_rx_audio_session_impl* s = ctx->transport->impl;
+
+  st_rx_media_ports(&s->port_user_stats.common, s->misfits, m);
+  st_rx_media_frames(&ctx->media, m);
+  m->frames_incomplete = ST_MEDIA_READ(s->port_user_stats.stat_frames_incomplete);
+  m->no_room = ST_MEDIA_READ(s->port_user_stats.stat_slot_get_frame_fail);
+}
+
 int st30p_rx_free(st30p_rx_handle handle) {
   struct st30p_rx_ctx* ctx = handle;
   struct mtl_main_impl* impl;
@@ -470,7 +502,9 @@ int st30p_rx_free(st30p_rx_handle handle) {
   return 0;
 }
 
-st30p_rx_handle st30p_rx_create(mtl_handle mt, struct st30p_rx_ops* ops) {
+st30p_rx_handle st30p_rx_create_media(mtl_handle mt, struct st30p_rx_ops* ops,
+                                      const struct st_rx_media* media) {
+  const char* const func = "st30p_rx_create"; /* in the log: what programs call */
   static int st30p_rx_idx;
   struct mtl_main_impl* impl = mt;
   struct st30p_rx_ctx* ctx;
@@ -479,14 +513,14 @@ st30p_rx_handle st30p_rx_create(mtl_handle mt, struct st30p_rx_ops* ops) {
 
   /* validate the input parameters */
   if (!mt || !ops) {
-    err("%s(%d), NULL input parameters \n", __func__, idx);
+    err("%s(%d), NULL input parameters \n", func, idx);
     return NULL;
   }
 
-  notice("%s, start for %s\n", __func__, mt_string_safe(ops->name));
+  notice("%s, start for %s\n", func, mt_string_safe(ops->name));
 
   if (impl->type != MT_HANDLE_MAIN) {
-    err("%s, invalid type %d\n", __func__, impl->type);
+    err("%s, invalid type %d\n", func, impl->type);
     return NULL;
   }
 
@@ -496,12 +530,12 @@ st30p_rx_handle st30p_rx_create(mtl_handle mt, struct st30p_rx_ops* ops) {
 
   if (ops->flags & ST30P_RX_FLAG_FORCE_NUMA) {
     socket = ops->socket_id;
-    info("%s, ST30P_RX_FLAG_FORCE_NUMA to socket %d\n", __func__, socket);
+    info("%s, ST30P_RX_FLAG_FORCE_NUMA to socket %d\n", func, socket);
   }
 
   ctx = mt_rte_zmalloc_socket(sizeof(*ctx), socket);
   if (!ctx) {
-    err("%s, ctx malloc fail on socket %d\n", __func__, socket);
+    err("%s, ctx malloc fail on socket %d\n", func, socket);
     return NULL;
   }
 
@@ -526,12 +560,13 @@ st30p_rx_handle st30p_rx_create(mtl_handle mt, struct st30p_rx_ops* ops) {
     snprintf(ctx->ops_name, sizeof(ctx->ops_name), "ST30P_RX_%d", idx);
   }
   ctx->ops = *ops;
+  if (media) ctx->media = *media;
 
   ctx->framebuff_cnt = ops->framebuff_cnt;
   /* init fbs */
   ret = rx_st30p_init_fbs(ctx, ops);
   if (ret < 0) {
-    err("%s(%d), init fbs fail %d\n", __func__, idx, ret);
+    err("%s(%d), init fbs fail %d\n", func, idx, ret);
     st30p_rx_free(ctx);
     return NULL;
   }
@@ -539,14 +574,14 @@ st30p_rx_handle st30p_rx_create(mtl_handle mt, struct st30p_rx_ops* ops) {
   /* crete transport handle */
   ret = rx_st30p_create_transport(impl, ctx, ops);
   if (ret < 0) {
-    err("%s(%d), create transport fail\n", __func__, idx);
+    err("%s(%d), create transport fail\n", func, idx);
     st30p_rx_free(ctx);
     return NULL;
   }
 
   /* all ready now */
   ctx->ready = true;
-  notice("%s(%d), flags 0x%x\n", __func__, idx, ops->flags);
+  notice("%s(%d), flags 0x%x\n", func, idx, ops->flags);
   st30p_rx_idx++;
 
   if (!ctx->block_get) rx_st30p_notify_frame_available(ctx);
@@ -554,6 +589,19 @@ st30p_rx_handle st30p_rx_create(mtl_handle mt, struct st30p_rx_ops* ops) {
   mt_stat_register(impl, rx_st30p_stat, ctx, ctx->ops_name);
 
   return ctx;
+}
+
+st30p_rx_handle st30p_rx_create(mtl_handle mt, struct st30p_rx_ops* ops) {
+  return st30p_rx_create_media(mt, ops, NULL);
+}
+
+struct st_rx_media* st30p_rx_media(void* pipe) {
+  return &((struct st30p_rx_ctx*)pipe)->media;
+}
+
+struct st_rx_media_frame* st30p_rx_media_frame(void* pipe_frame) {
+  struct st30p_rx_frame* framebuff = ((struct st30_frame*)pipe_frame)->priv;
+  return &framebuff->media;
 }
 
 size_t st30p_rx_frame_size(st30p_rx_handle handle) {
@@ -650,7 +698,7 @@ int st30p_rx_set_block_timeout(st30p_rx_handle handle, uint64_t timedwait_ns) {
 
   MT_HANDLE_GUARD(ctx, MT_ST30_HANDLE_PIPELINE_RX, -EIO);
 
-  ctx->block_timeout_ns = timedwait_ns;
+  atomic_store_explicit(&ctx->block_timeout_ns, timedwait_ns, memory_order_relaxed);
   MT_HANDLE_RELEASE(ctx);
   return 0;
 }

@@ -48,7 +48,9 @@ static int ut_sch_flock(int fd, int op);
 static void ut_sch_qs_pause(void);
 static void ut_sch_qs_sleep_us(unsigned int us);
 static void ut_sch_sleep_ms(unsigned int ms);
+static int ut_sch_manager_get_lcore(struct mtl_main_impl* impl, uint16_t lcore_id);
 #define rte_get_next_lcore ut_sch_next_lcore
+#define mt_instance_get_lcore ut_sch_manager_get_lcore
 #define flock ut_sch_flock
 #define rte_pause ut_sch_qs_pause
 #define mt_sleep_us ut_sch_qs_sleep_us
@@ -58,6 +60,7 @@ static void ut_sch_sleep_ms(unsigned int ms);
 #undef mt_sleep_us
 #undef rte_pause
 #undef flock
+#undef mt_instance_get_lcore
 #undef rte_get_next_lcore
 #undef ftok
 
@@ -241,6 +244,23 @@ int ut_sch_lcore_entry_mempolicy(int* mode, int* exit_mode) {
   return ret;
 }
 
+static int ut_sch_record_calls_back(void* priv) {
+  *(int*)priv = RTE_PER_LCORE(mt_callback_depth);
+  return 0;
+}
+
+int ut_sch_calls_back(int* in_tasklet, int* after) {
+  struct ut_sch_mempolicy_ctx* ctx = ut_sch_mempolicy_ctx_create(in_tasklet);
+  if (!ctx) return -ENOMEM;
+
+  ctx->tasklet.ops.start = ut_sch_record_calls_back;
+  rte_atomic32_set(&ctx->sch.request_stop, 1);
+  sch_tasklet_lcore(&ctx->sch);
+  ut_sch_record_calls_back(after);
+  ut_sch_mempolicy_ctx_destroy(ctx);
+  return 0;
+}
+
 struct ut_sch_loop_avg {
   struct mtl_sch_impl* sch;
   uint64_t loop_ns;
@@ -371,6 +391,28 @@ void ut_sch_destroy_lcore_main(mtl_handle mt) {
   rmdir(m->dir);
   mt_pthread_mutex_destroy(&mt_sch_get_mgr(&m->impl)->lcore_mutex);
   free(m);
+}
+
+static int ut_sch_manager_ret, ut_sch_manager_asked;
+
+static int ut_sch_manager_get_lcore(struct mtl_main_impl* impl, uint16_t lcore_id) {
+  (void)impl;
+  (void)lcore_id;
+  ut_sch_manager_asked++;
+  return ut_sch_manager_ret;
+}
+
+int ut_sch_get_lcore_of_manager(mtl_handle mt, int answer, int* asked) {
+  struct mtl_main_impl* impl = mt;
+  unsigned int lcore;
+
+  ut_sch_manager_ret = answer;
+  ut_sch_manager_asked = 0;
+  impl->instance_fd = 1; /* never read */
+  int ret = mt_sch_get_lcore(impl, &lcore, MT_LCORE_TYPE_USER, 0);
+  impl->instance_fd = -1;
+  *asked = ut_sch_manager_asked;
+  return ret;
 }
 
 int ut_sch_lcore_shm_used(mtl_handle mt) {

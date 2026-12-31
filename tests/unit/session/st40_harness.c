@@ -20,14 +20,20 @@
 #include "common/ut_common.h"
 #include "datapath/mt_queue.h"
 
-/* ut40_attach_no_queue(): the port has no RX queue left */
+/* ut40_attach_no_queue(), ut40_update_source(): the port has no RX queue left */
 static bool ut40_no_rxq;
 static struct mt_rxq_entry* ut40_rxq_get(struct mtl_main_impl* impl, enum mtl_port port,
                                          struct mt_rxq_flow* flow) {
   return ut40_no_rxq ? NULL : mt_rxq_get(impl, port, flow);
 }
 #define mt_rxq_get ut40_rxq_get
+/* the clock of ut_clock_start(), when a test runs one */
+static uint64_t ut40_tsc_time_fn(struct mtl_main_impl* impl) {
+  return ut_clock_on() ? ut_clock_tick() : mt_get_tsc(impl);
+}
+#define mt_get_tsc ut40_tsc_time_fn
 #include "st2110/st_rx_ancillary_session.c"
+#undef mt_get_tsc
 #undef mt_rxq_get
 
 _Static_assert(
@@ -149,6 +155,14 @@ void ut40_ctx_destroy(ut_test_ctx* ctx) {
   free(ctx);
 }
 
+int ut40_reset_stats(ut_test_ctx* ctx) {
+  struct st_rx_ancillary_session_handle_impl handle = {
+      .type = MT_HANDLE_RX_ANC,
+      .impl = &ctx->session,
+  };
+  return st40_rx_reset_session_stats(&handle);
+}
+
 void ut40_drain_ring(void) {
   ut_ring_drain(g_ring);
 }
@@ -199,6 +213,22 @@ int ut40_feed_pkt(ut_test_ctx* ctx, uint16_t seq, uint32_t ts, int marker,
                   enum mtl_session_port port) {
   struct rte_mbuf* m = make_anc_mbuf(seq, ts, marker);
   if (!m) return -1;
+  int rc = rx_ancillary_session_handle_pkt(&ctx->impl, &ctx->session, m, port);
+  rte_pktmbuf_free(m);
+  return rc;
+}
+
+void ut40_run_tasklet(ut_test_ctx* ctx) {
+  rx_ancillary_session_tasklet(&ctx->impl, &ctx->session);
+}
+
+int ut40_feed_pkt_no_anc(ut_test_ctx* ctx, uint16_t seq, uint32_t ts, int marker,
+                         enum mtl_session_port port) {
+  struct rte_mbuf* m = make_anc_mbuf(seq, ts, marker);
+  if (!m) return -1;
+  size_t hdr_offset = sizeof(struct st_rfc3550_hdr) - sizeof(struct st_rfc3550_rtp_hdr);
+  rte_pktmbuf_mtod_offset(m, struct st40_rfc8331_rtp_hdr*, hdr_offset)
+      ->swapped_first_hdr_chunk = 0;
   int rc = rx_ancillary_session_handle_pkt(&ctx->impl, &ctx->session, m, port);
   rte_pktmbuf_free(m);
   return rc;
@@ -529,6 +559,23 @@ int ut40_captured_count(void) {
 }
 void ut40_captured_reset(void) {
   g_captured_count = 0;
+}
+void ut40_update_source(ut_test_ctx* ctx) {
+  struct st_rx_source_info src = {0};
+  ut40_no_rxq = true;
+  rx_ancillary_session_update_src(&ctx->impl, &ctx->session, &src);
+  ut40_no_rxq = false;
+}
+
+uint64_t ut40_pkts_no_slot(const ut_test_ctx* ctx) {
+  return ctx->session.stat_pkts_no_slot;
+}
+
+void ut40_release_frames(ut_test_ctx* ctx) {
+  for (uint16_t i = 0; i < ctx->session.frame_slots_cnt; i++) {
+    struct st_rx_anc_frame_slot* slot = &ctx->session.frame_slots[i];
+    if (slot->state == ST_RX_ANC_SLOT_IN_USER) slot->state = ST_RX_ANC_SLOT_FREE;
+  }
 }
 void* ut40_captured_addr(int i) {
   return (i >= 0 && i < g_captured_count) ? g_captured[i].addr : NULL;

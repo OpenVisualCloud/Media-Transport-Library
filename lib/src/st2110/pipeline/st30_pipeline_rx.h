@@ -7,6 +7,7 @@
 
 #include "../st_main.h"
 #include "st30_pipeline_api.h"
+#include "st_media_status.h"
 
 enum st30p_rx_frame_status {
   ST30P_RX_FRAME_FREE = 0,
@@ -17,8 +18,10 @@ enum st30p_rx_frame_status {
 
 struct st30p_rx_frame {
   _Atomic uint32_t stat;
+  struct st_rx_media_frame media;
   struct st30_frame frame;
   uint16_t idx;
+  uint32_t seq_number; /* order in which the transport gave it */
 };
 
 /* See st20p_rx_ctx note re: ->transport lifetime; access via MT_HANDLE_GUARD. */
@@ -38,6 +41,7 @@ struct st30p_rx_ctx {
   uint16_t framebuff_cnt;
   uint16_t framebuff_producer_idx;
   uint16_t framebuff_consumer_idx;
+  uint32_t framebuff_sequence_number;
   struct st30p_rx_frame* framebuffs;
   bool ready;
 
@@ -51,10 +55,11 @@ struct st30p_rx_ctx {
   bool block_get;
   pthread_cond_t block_wake_cond;
   pthread_mutex_t block_wake_mutex;
-  uint64_t block_timeout_ns;
+  _Atomic uint64_t block_timeout_ns; /* set while other threads wait */
   /* set by st30p_rx_wake_block() and destroy to end a blocked get */
   bool block_wake_pending;
 
+  struct st_rx_media media;
   /* get frame stat */
   uint32_t stat_get_frame_try;
   uint32_t stat_get_frame_succ;

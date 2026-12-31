@@ -1,9 +1,59 @@
 # Session Statistics Guide
 
-How to read MTL per-session counters. Field-level docs live in the headers
-(`st_api.h`, `st20_api.h`, `st30_api.h`, `st40_api.h`).
+After this page you can read the numbers of a session, and tell where frames or packets were lost.
 
-## API
+| Your program uses | Numbers | Read |
+| --- | --- | --- |
+| The session API, `mtl_session.h` | `mtl_session_check()` | [the next section](#mtl_session_check). [Errors and numbers](../guide/errors.md) is the easy way in |
+| `st20p_*`, `st30p_*`, `st40p_*`, or `st20_*`, `st30_*`, `st40_*` | `st*_get_session_stats()` | [from here on](#the-numbers-of-the-old-api) |
+| Any | the lines in the log | [Periodic stat log lines](#periodic-stat-log-lines) |
+
+## mtl_session_check()
+
+The experimental `mtl_session.h` has its own numbers, in `struct mtl_session_status`. The
+return value and `status.text` say what is wrong; the numbers say how much. In each status
+
+```text
+frames_total = frames_ok + frames_bad + frames_under_way
+frames_bad   = all frames_by_cause[]
+```
+
+The missing packets of a receiver, `pkts_missing` of a leg and `pkts_lost`:
+
+| | VIDEO, COMPRESSED | AUDIO, ANC |
+| --- | --- | --- |
+| How | A guess at the end of a frame, against all legs. Until one frame was complete, the guess can be wrong | By gaps in the packet numbers |
+| Out of order | Not missing | Missing. `pkts_lost` of ANC counts it no more when it comes, but does not go back in one status |
+| Whole frames are missing | Counted, as many packets for each as the frame before had | Counted |
+| A leg without a packet | All are missing, while its link is up | 0 |
+| A packet that comes twice on one leg | Hides a missing one of the frame | Hides nothing |
+| When | Up to two frames later. Before a pause, never | With the next packet |
+| Limit | None | A gap of more than 32767 packets is wrong, mostly 0. That is 4 s of audio with 125 us in a packet, and 33 s with 1 ms |
+
+The other numbers:
+
+| Field | Limit |
+| --- | --- |
+| `frames_total` | RX: a frame of which no packet came counts when the next one comes, by its RTP timestamp. Not if the packet numbers show that the sender only paused. ANC only with `anc.fps` |
+| `frames_ok` | TX: at least one leg gave the whole frame to its port. It is no proof that somebody receives it |
+| `frames_by_cause` | TX: LATE, SAME_TIME, OVERLOAD, NOT_SENT and CODEC. RX: NO_BUFFER, PACKET_LOSS, CODEC, and BAD_DATA of ANC |
+| `frames_under_way` | TX: a network card keeps the last video frame until the next one |
+| `pkts`, `bytes` of a leg | RX: also packets that come twice, or find no free frame. Not those with another payload type, SSRC or size: they are in `pkts_refused` |
+| `restarts` | RX: the sender began again. TX: a queue hung, and MTL took a new one |
+
+What it does not tell:
+
+- A sender that is late: use `MTL_SESSION_FLAG_TIMING_PARSER`.
+- An ANC frame that lost its first packets, if it is the first frame, or if whole frames
+  before it can be lost too. It counts as complete, but `pkts_lost` grows.
+- RX of VIDEO above about 40 Gb/s: MTL uses a second core for the packets. Then `uncounted`
+  is true, and of the bad frames only CODEC is counted.
+
+## The Numbers of the Old API
+
+> **Deprecation notice:** the old API will be deprecated in the next release. Use the [session API](../guide/README.md) for new programs. [How to move](../guide/from_old_api.md) an old program.
+
+The headers explain each field: `st_api.h`, `st20_api.h`, `st30_api.h`, `st40_api.h`.
 
 ```c
 st<NN>_<rx|tx>_get_session_stats(handle, &stats);
@@ -87,7 +137,8 @@ deadlocks. TX video stats work from any callback.
  ┌──────────────────────────────────────────────────────────────────────────────┐
  │  7. ENQUEUE to slot / RTP ring  (transport)                                 │
  │                                                                             │
- │     no free slot          ──► stat_pkts_no_slot++          (video)          │
+ │     no free slot,         ──► stat_pkts_no_slot++          (video)          │
+ │     or timestamp older than the slots                                       │
  │     ring full             ──► stat_pkts_rtp_ring_full++    (video RTP)      │
  │     anc enqueue fail      ──► stat_pkts_enqueue_fail++     (anc/fmd)        │
  │     no free framebuff     ──► stat_slot_get_frame_fail++   (video/audio)    │
@@ -106,8 +157,9 @@ deadlocks. TX video stats work from any callback.
  │                                          .frames_partial[P]++               │
  │       (same for port R)                                                     │
  │       missing pkts ──► stat_pkts_unrecovered += missing                     │
- │         missing = last complete frame's pkts − received,                    │
+ │         ST20: last complete frame's pkts − received,                        │
  │         estimated from bytes until a frame completes                        │
+ │         ST22: pkts up to the marker − received, see Per-session quirks      │
  │       per-port deficit (deferred)  ──► port[i].lost_packets += deficit      │
  │         deficit = max(0, span − recv_on_port[i])                            │
  │         span = pkts_received + this-frame all-port holes                    │
@@ -178,10 +230,10 @@ frames did the app receive / drop / send".
 | Counter | Side | Meaning |
 |---|---|---|
 | `stat_frames_received`  | RX | Frames delivered to the app via the get-frame / notify path |
-| `stat_frames_dropped`   | RX | Frames the pipeline could not deliver (no free user slot) |
-| `stat_frames_corrupted` | RX | Frames delivered with `ST_FRAME_STATUS_CORRUPTED` (unrecovered intra-frame loss). ST40p hands such a frame up unconditionally; ST20p and ST30p only when `RECEIVE_INCOMPLETE_FRAME` is set |
-| `stat_frames_sent`      | TX | Frames whose final packet was committed to the wire (`notify_frame_done(COMPLETE)`) |
-| `stat_frames_dropped`   | TX | Frames the pipeline dropped because the app handed them too late (`notify_frame_done(DROPPED)`); also bumped on `put_frame_abort` |
+| `stat_frames_dropped`   | RX | Frames the pipeline could not deliver (no free user slot). ST20p adds `stat_slot_get_frame_fail`, the frames for which the transport had no free buffer |
+| `stat_frames_corrupted` | RX | Frames delivered with `ST_FRAME_STATUS_CORRUPTED` (unrecovered intra-frame loss; ST40p also for an ANC packet with a parity or checksum error, or without room). ST40p hands such a frame up unconditionally; ST20p and ST30p only when `RECEIVE_INCOMPLETE_FRAME` is set |
+| `stat_frames_sent`      | TX | Frames at least one port sent whole (`notify_frame_done(COMPLETE)`) |
+| `stat_frames_dropped`   | TX | Frames that were not sent (`notify_frame_done(DROPPED)`): handed over too late, given back with `put_frame_abort`, refused by the packet builder, or sent whole by no port, as with no link on any port |
 
 Populated by pipeline session types (`ST20p`, `ST30p`, `ST40p` for both
 RX and TX). For transport-only paths and types with no per-frame
@@ -245,12 +297,16 @@ of the two counters per port. Frames that never complete on either port bump
 > Investigate R: `mtl_get_port_stats(R).rx_hw_dropped_packets`, switch port
 > stats, MTU, SFP/cable.
 
-### `err_packets` — not data loss
+### `err_packets` — refused packets
 
 `port[i].err_packets` = packets that arrived but the session refused (wrong PT, wrong
 SSRC, length mismatch, etc.). Does **not** reduce `stat_pkts_received` or cause
 `stat_pkts_unrecovered`. Most common benign cause: another stream on the same multicast
 group leaks in — confirm via `stat_pkts_wrong_pt_dropped` / `stat_pkts_wrong_ssrc_dropped`.
+
+**Video: data loss when `stat_slot_get_frame_fail` rises too.** The app holds all frame
+buffers, so a new frame is lost, and all its packets count here and in `stat_pkts_no_slot`.
+ST20p counts the frame in `stat_frames_dropped`.
 
 ## TX packet processing pipeline
 
@@ -314,8 +370,10 @@ group leaks in — confirm via `stat_pkts_wrong_pt_dropped` / `stat_pkts_wrong_s
  │                                                                             │
  │     all packets sent on this port ──► port[i].frames++                      │
  │                                                                             │
- │     pipeline frame done             ──► stat_frames_sent++                  │
+ │     a port sent all packets         ──► stat_frames_sent++                  │
  │                                          notify_frame_done(COMPLETE)        │
+ │     no port did (link down,         ──► stat_frames_dropped++               │
+ │     TX queue recovered)                  notify_frame_done(DROPPED)         │
  └──────┬───────────────────────────────────────────────────────────────────────┘
         │
         ▼
@@ -333,7 +391,13 @@ to drops.
 ## Per-session quirks
 
 **Video (ST20/ST22).** Loss uses **frame-internal `pkt_idx`**.
-`stat_pkts_unrecovered` is **estimated** as `(frame_size − recv_size) / avg_pkt_size`.
+For ST20 `stat_pkts_unrecovered` counts an incomplete frame against the packets of the
+last complete frame. Until a frame completes it is **estimated** as
+`(frame_size − recv_size) / avg_pkt_size`.
+For ST22 it is **exact** if the last packet of the frame, the one with the marker, was
+accepted, or dropped only because it does not fit in `framebuff_max_size`.
+If not, the frame counts as long as the last one with a marker, or as one packet more than
+the highest that arrived, whichever is more. This is right for a constant bit rate.
 Cross-frame reorders are not tracked. Watch
 `stat_frames_dropped`, `stat_frames_incomplete`, `stat_pkts_rtp_ring_full`,
 `stat_pkts_no_slot`, `stat_slot_get_frame_fail`.
@@ -344,7 +408,8 @@ Cross-frame reorders are not tracked. Watch
 `stat_frames_incomplete`. ST40 adds
 `stat_pkts_wrong_interlace_dropped`, `stat_pkts_enqueue_fail`. ST20p,
 ST30p and ST40p RX mark frames whose constituent packets had unrecovered
-(post-redundancy) gaps as `ST_FRAME_STATUS_CORRUPTED` and count them in
+(post-redundancy) gaps as `ST_FRAME_STATUS_CORRUPTED`, ST40p also for refused
+ANC data or a lost end of the frame, and count them in
 `stat_frames_corrupted` (the app should consult `frame->status`; for whether
 such a frame is delivered at all see [Frame-level
 counters](#frame-level-counters)). For count-based assembly (ST30 audio /
@@ -352,15 +417,18 @@ ST40 anc) a fully-lost frame is absorbed — the delivered frame count drops
 rather than emitting an extra incomplete frame — so under heavy contiguous
 loss `stat_frames_corrupted` is a lower bound on frame-integrity impact.
 
-> **ST40p RX seq stats are bitmap-derived (transport-side).** The
+> **ST40p RX seq stats come from the transport.** The
 > `seq_lost` / `seq_discont` fields on `st40_frame_info` (and the underlying
-> `st40_rx_frame_meta`) are computed in the RX session from a per-frame
-> 64-bit **session-merged** sequence bitmap. Each accepted packet (after
-> the per-port redundancy filter) flips its bit; at marker time
-> `seq_lost = (max_offset + 1) - popcount(bitmap)`. Packets that arrive on
-> the redundant port and fill a gap left by the primary port flip the same
-> bit, so cross-port redundancy is reflected directly in the count — there
-> is no false positive `seq_discont` from cross-port reorder. The
+> `st40_rx_frame_meta`) are computed in the RX session, after the redundancy
+> filter: `seq_lost` = the sequence numbers from the first to the last packet
+> of the frame, less the packets accepted from any port, plus the packets that
+> are missing before the first one of the frame, if the frame starts one frame
+> distance after the one before. If the end of a frame is missing, `seq_discont`
+> is true, and `seq_lost` does not count it. With two ports, a
+> frame that lacks a packet at its marker waits for the other port, until the
+> next frame starts or for 50 ms at most, so a packet that the other port
+> brings in time is not lost. A whole frame can wait too, when the packets
+> just before it are missing. The
 > `port_seq_lost[]` / `port_seq_discont[]` arrays still report the per-port
 > intra-frame view for observability.
 
@@ -372,8 +440,8 @@ slots (advanced by the onward delta). `stat_epoch_mismatch` = pacing snapped
 to a different epoch than requested. `stat_recoverable_error` /
 `stat_unrecoverable_error` = TX faults during build/send.
 `stat_error_user_timestamp` counts user-supplied RTP timestamp validation
-failures during pacing setup; it does **not** track frames dropped because
-the pipeline handed them to TX too late — those are
+failures during pacing setup; it does **not** track frames that were not
+sent, as one handed over too late or with no link on any port — those are
 `stat_frames_dropped` (and surface to the app as
 `notify_frame_done(status=ST_FRAME_STATUS_DROPPED)`).
 
@@ -411,6 +479,7 @@ RX_<TYPE>_SESSION(idx): unrecovered pkts <U>                  (single-port form,
 | `port[].reordered_packets > 0` | Upstream switch / path | ECMP/QoS reorder; for ST20 limited to intra-frame reorders |
 | `stat_pkts_redundant` is 0 on 2-port session | `port[1].packets` | Redundant port not receiving data |
 | `stat_pkts_redundant ≈ stat_pkts_received` on 2-port session | — | Normal — each packet arrives on both ports, one copy filtered |
+| Audio/anc log: `the sender started again: ...` | `stat_pkts_redundant` rises before it, with two ports for 45 ms or more | The RTP timestamps or packet numbers of the sender went back: a restart, a spare device or a clock change. The receiver follows it. The `rtp_timestamp` of the next frame is older |
 | Video `stat_frames_dropped` increasing | `stat_pkts_unrecovered`, `stat_pkts_no_slot` | Incomplete frames due to packet loss or frame buffers exhausted |
 | TX `stat_epoch_drop` increasing | `stat_epoch_onward` | Application providing frames too late; callback blocking |
 | `stat_slot_get_frame_fail` / `stat_pkts_enqueue_fail` increasing | — | Receiver too slow: return frame buffers faster or increase ring size |

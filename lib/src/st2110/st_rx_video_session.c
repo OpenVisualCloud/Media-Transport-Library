@@ -6,6 +6,7 @@
 #include "../mt_pcap.h"
 #include "../mt_rtcp.h"
 #include "../mt_stat.h"
+#include "pipeline/st_media_status.h"
 #include "st_fmt.h"
 #include "st_rx_timing_parser.h"
 #include "st_rx_video_priv.h"
@@ -149,8 +150,8 @@ static void rv_detector_calc_fps(struct st_rx_video_session_impl* s,
 
 static void rv_detector_calc_n_packet(struct st_rx_video_session_impl* s,
                                       struct st_rx_video_detector* detector) {
-  int total0 = detector->pkt_num[1] - detector->pkt_num[0];
-  int total1 = detector->pkt_num[2] - detector->pkt_num[1];
+  int total0 = (int)(detector->marker_seq[1] - detector->marker_seq[0]);
+  int total1 = (int)(detector->marker_seq[2] - detector->marker_seq[1]);
 
   if (total0 == total1) {
     detector->pkt_per_frame = total0;
@@ -534,6 +535,7 @@ static void rv_slot_clear(struct st_rx_video_session_impl* s,
   slot->st22_box_hdr_length = 0;
   slot->last_pkt_idx[MTL_SESSION_PORT_P] = -1;
   slot->last_pkt_idx[MTL_SESSION_PORT_R] = -1;
+  slot->st22_marker_got = false;
   memset(&slot->meta, 0, sizeof(slot->meta));
   memset(&slot->st22_meta, 0, sizeof(slot->st22_meta));
   if (slot->frame_bitmap && s->st20_frame_bitmap_size)
@@ -1036,7 +1038,9 @@ static int rv_init_mcast(struct mtl_main_impl* impl, struct st_rx_video_session_
 
 static int rv_init_rtcp_uhdr(struct mtl_main_impl* impl,
                              struct st_rx_video_session_impl* s,
-                             enum mtl_session_port s_port, struct mt_udp_hdr* uhdr) {
+                             enum mtl_session_port s_port,
+                             const struct rte_ether_addr* rtcp_mac,
+                             struct mt_udp_hdr* uhdr) {
   int idx = s->idx;
   enum mtl_port port = mt_port_logic2phy(s->port_maps, s_port);
   int ret;
@@ -1046,15 +1050,9 @@ static int rv_init_rtcp_uhdr(struct mtl_main_impl* impl,
   struct st20_rx_ops* ops = &s->ops;
   uint8_t* dip = ops->ip_addr[s_port];
   uint8_t* sip = mt_sip_addr(impl, port);
-  struct rte_ether_addr* d_addr = mt_eth_d_addr(eth);
 
   /* ether hdr */
-  ret = mt_dst_ip_mac(impl, dip, d_addr, port, impl->arp_timeout_ms);
-  if (ret < 0) {
-    err("%s(%d), get mac fail %d for %d.%d.%d.%d\n", __func__, idx, ret, dip[0], dip[1],
-        dip[2], dip[3]);
-    return ret;
-  }
+  rte_ether_addr_copy(&rtcp_mac[s_port], mt_eth_d_addr(eth));
 
   ret = mt_macaddr_get(impl, port, mt_eth_s_addr(eth));
   if (ret < 0) {
@@ -1082,7 +1080,8 @@ static int rv_init_rtcp_uhdr(struct mtl_main_impl* impl,
 }
 
 static int rv_init_rtcp(struct mtl_main_impl* impl, struct st_rx_video_sessions_mgr* mgr,
-                        struct st_rx_video_session_impl* s) {
+                        struct st_rx_video_session_impl* s,
+                        const struct rte_ether_addr* rtcp_mac) {
   int idx = s->idx;
   int mgr_idx = mgr->idx;
   struct st20_rx_ops* ops = &s->ops;
@@ -1092,7 +1091,7 @@ static int rv_init_rtcp(struct mtl_main_impl* impl, struct st_rx_video_sessions_
     port = mt_port_logic2phy(s->port_maps, i);
     struct mt_udp_hdr uhdr;
     memset(&uhdr, 0x0, sizeof(uhdr));
-    int ret = rv_init_rtcp_uhdr(impl, s, i, &uhdr);
+    int ret = rv_init_rtcp_uhdr(impl, s, i, rtcp_mac, &uhdr);
     if (ret < 0) return ret;
     char name[MT_RTCP_MAX_NAME_LEN];
     snprintf(name, sizeof(name), ST_RX_VIDEO_PREFIX "M%dS%dP%d", mgr_idx, idx, i);
@@ -1147,7 +1146,6 @@ static void rv_session_reset(struct st_rx_video_session_impl* s,
   s->dma_flush_failed = false;
   s->dma_flush_fail_tmstamp = 0;
   s->st22_expect_frame_size = 0;
-  s->st22_expect_size_per_frame = 0;
   s->st20_frame_pkts = 0;
   s->usdt_frame_cnt = 0;
   s->burst_loss_cnt = 0;
@@ -1164,8 +1162,10 @@ static void rv_session_reset(struct st_rx_video_session_impl* s,
   memset(&s->stat_snapshot, 0, sizeof(s->stat_snapshot));
   for (int i = 0; i < MTL_SESSION_PORT_MAX; i++) {
     s->redundant_error_cnt[i] = 0;
+    s->restart_slot_pkts[i] = UINT64_MAX;
     s->in_continuous_burst[i] = false;
   }
+  s->restart_newest = -1;
 
   rte_atomic32_set(&s->stat_frames_received, 0);
   rte_atomic32_set(&s->cbs_incomplete_frame_cnt, 0);
@@ -1339,7 +1339,7 @@ static void rv_init_options(struct st_rx_video_sessions_mgr* mgr,
 
 int rv_attach(struct mtl_main_impl* impl, struct st_rx_video_sessions_mgr* mgr,
               struct st_rx_video_session_impl* s, struct st20_rx_ops* ops,
-              struct st22_rx_ops* st22_ops) {
+              struct st22_rx_ops* st22_ops, const struct rte_ether_addr* rtcp_mac) {
   int ret;
   int idx = s->idx;
 
@@ -1381,7 +1381,7 @@ int rv_attach(struct mtl_main_impl* impl, struct st_rx_video_sessions_mgr* mgr,
   }
 
   if (ops->flags & ST20_RX_FLAG_ENABLE_RTCP) {
-    ret = rv_init_rtcp(impl, mgr, s);
+    ret = rv_init_rtcp(impl, mgr, s, rtcp_mac);
     if (ret < 0) {
       err("%s(%d), rv_init_rtcp fail %d\n", __func__, idx, ret);
       goto fail;
@@ -1489,15 +1489,14 @@ static int rv_detect_apply(struct st_rx_video_session_impl* s,
 
 /* counts a frame or field marker, works the format out at the fourth; rare: noinline */
 __rte_noinline int rv_detect_frame(struct st_rx_video_session_impl* s,
-                                   enum mtl_session_port s_port, uint32_t tmstamp,
-                                   uint16_t line1_number) {
+                                   enum mtl_session_port s_port, uint32_t seq_id,
+                                   uint32_t tmstamp, uint16_t line1_number) {
   struct st_rx_video_detector* detector = &s->detector;
   struct st20_detect_meta* meta = &detector->meta;
 
   if (detector->frame_num < 3) {
     detector->rtp_tm[detector->frame_num] = tmstamp;
-    detector->pkt_num[detector->frame_num] =
-        (int)s->port_user_stats.common.stat_pkts_received;
+    detector->marker_seq[detector->frame_num] = seq_id;
     detector->frame_num++;
   } else {
     rv_detector_calc_dimension(s, detector, line1_number);
@@ -1507,6 +1506,8 @@ __rte_noinline int rv_detect_frame(struct st_rx_video_session_impl* s,
     detector->frame_num = 0;
   }
   if (meta->fps == ST_FPS_MAX || meta->packing == ST20_PACKING_MAX) return RV_PKT_NEXT;
+  /* rv_tp_init() needs it: count the next frames */
+  if (s->enable_timing_parser && !detector->pkt_per_frame) return RV_PKT_NEXT;
   if (!meta->height) {
     rv_detect_change_status(s, ST20_DETECT_STAT_FAIL);
     err("%s(%d,%d): st20 failed to detect dimension, max_line: %d\n", __func__, s->idx,
@@ -1517,7 +1518,8 @@ __rte_noinline int rv_detect_frame(struct st_rx_video_session_impl* s,
 }
 
 int rv_update_src(struct st_rx_video_sessions_mgr* mgr,
-                  struct st_rx_video_session_impl* s, struct st_rx_source_info* src) {
+                  struct st_rx_video_session_impl* s, struct st_rx_source_info* src,
+                  const struct rte_ether_addr* rtcp_mac) {
   int ret = -EIO;
   int idx = s->idx, num_port = s->ops.num_port;
   struct st20_rx_ops* ops = &s->ops;
@@ -1535,6 +1537,10 @@ int rv_update_src(struct st_rx_video_sessions_mgr* mgr,
     s->st20_dst_port[i] =
         (ops->udp_port[i]) ? (ops->udp_port[i]) : (ST20_DEFAULT_UDP_PORT + idx * 2);
   }
+  if (s->media) {
+    rv_slots_end(s);
+    st_rx_media_forget(s->media);
+  }
 
   ret = rv_init_hw(impl, s);
   if (ret < 0) {
@@ -1551,7 +1557,7 @@ int rv_update_src(struct st_rx_video_sessions_mgr* mgr,
   }
 
   if (ops->flags & ST20_RX_FLAG_ENABLE_RTCP) {
-    ret = rv_init_rtcp(impl, mgr, s);
+    ret = rv_init_rtcp(impl, mgr, s, rtcp_mac);
     if (ret < 0) {
       rv_uinit_mcast(impl, s);
       rv_uinit_hw(s);

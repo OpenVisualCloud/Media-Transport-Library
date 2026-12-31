@@ -164,6 +164,7 @@ struct st_frame_trans {
    * that lost its link may hold pkts of the frame that hold no count */
   uint8_t sh_pins[ST_FT_SH_INFO_MAX];
   uint8_t link_stale_sh; /* sh_info bits retired for a redundant link down */
+  uint8_t tx_unsent;     /* tx: a bit per leg that did not send the whole frame */
   bool link_held;        /* held at a link resync, see tv_link_drain() */
   void* done_addr;       /* st20 tx ext: the cleared addr, during notify_frame_done */
 
@@ -210,6 +211,8 @@ struct st_tx_video_pacing {
   bool epoch_resync;   /* cur_epochs is stale, see tv_prev_epoch() */
   /* timestamp for rtp header */
   uint32_t rtp_time_stamp;
+  /* from the time of the frame to that of its rtp_time_stamp, may wrap */
+  uint64_t rtp_delta_ns;
   long double tsc_time_cursor; /* in ns, tsc time cursor for packet pacing */
   long double ptp_time_cursor; /* in ns, ptp time cursor for packet pacing */
   /* ptp time may onward */
@@ -373,10 +376,23 @@ struct st_tx_video_rl_queue {
   uint32_t byte_q16; /* a byte's shaper time in ns << 16, rounded down */
 };
 
+/* a TX queue that refuses each burst for so long is hung */
+#define ST_TX_HANG_DETECT_NS ((uint64_t)NS_PER_S)
+
 /* the TX view of a port link flag; tsc: the time of the last change */
 struct st_tx_link {
   bool down;
   uint64_t tsc;
+  /* audio and ancillary, see st_tx_link_burst(); video: hung, on a kernel port */
+  uint64_t refused_tsc; /* the first refused burst since the queue took a pkt, 0: none */
+  bool hung;            /* refused for the hang time or for good, and no new queue came */
+  bool renew;           /* an attach asks for one more try to get a new queue */
+  bool lasts;           /* hung for more than one pkt */
+  bool told;            /* of this hang, at told_tsc */
+  uint64_t told_tsc;
+  uint32_t hang_id;  /* counts the hangs: each session is told once of each */
+  uint32_t unproven; /* pkts a new queue must take yet to show that it completes some */
+  int stat_drop;     /* the pkts dropped with no link or queue */
 };
 
 struct st_tx_video_session_impl {
@@ -583,6 +599,9 @@ struct st_tx_video_session_impl {
   uint64_t trs_rl_trs_q16;
   /* packet 0's target of the last frame counted in pre_arm_behind */
   uint64_t trs_rl_behind_tsc[MTL_SESSION_PORT_MAX];
+
+  bool tx_frames_held;       /* mbufs in a shared TX queue still count on the frames */
+  uint64_t free_deadline_ns; /* see st_tx_drain.h */
 };
 
 struct st_tx_video_sessions_mgr {
@@ -656,6 +675,8 @@ struct st_rx_video_slot_impl {
   uint64_t timestamp_first_pkt;
   /* Per-port high-water mark of pkt_idx within the current frame (init -1). */
   int last_pkt_idx[MTL_SESSION_PORT_MAX];
+  bool pool_empty;      /* the pool had no buffer for the frame */
+  bool st22_marker_got; /* the last pkt of the frame came */
   /* complete frame delivered; per-port loss accounting deferred to recycle so
    * late redundant twins are counted first */
   bool loss_pending;
@@ -672,7 +693,7 @@ struct st_rx_video_detector {
   enum st20_detect_status status;
   bool bpm;
   uint32_t rtp_tm[3];
-  int pkt_num[3];
+  uint32_t marker_seq[3]; /* RTP seq of the last packet of each frame */
   int frame_num;
   bool single_line;
   int pkt_per_frame;
@@ -765,6 +786,8 @@ struct st_rx_video_tp {
   uint32_t stat_untrusted_pkts;
 };
 
+struct st_rx_media; /* st_media_status.h */
+
 struct st_rx_video_session_impl {
   struct mtl_main_impl* impl;
   int idx; /* index for current session */
@@ -805,8 +828,9 @@ struct st_rx_video_session_impl {
   size_t st20_linesize;          /* line size including padding bytes */
   size_t st20_bytes_in_line;     /* bytes per line not including padding */
   size_t st20_frame_bitmap_size; /* bitmap size per frame */
-  uint32_t st20_frame_pkts;      /* pkts of the last complete frame, 0 until one */
-  int st20_frames_cnt;           /* numbers of frames requested */
+  /* pkts of the last complete st20 frame or up to the last st22 marker, 0 until one */
+  uint32_t st20_frame_pkts;
+  int st20_frames_cnt; /* numbers of frames requested */
   struct st_frame_trans* st20_frames;
   struct st20_pgroup st20_pg;
   double frame_time;          /* time of the frame in nanoseconds */
@@ -819,9 +843,6 @@ struct st_rx_video_session_impl {
 
   uint32_t st22_ops_flags;       /* copy of st22_rx_ops->flags */
   size_t st22_expect_frame_size; /* total frame size calculated from marker */
-  /* expect for each frame, st22_expect_frame_size is clear to zero in the init slot of
-   * each frame, in case we don't get maker, it can use previous frame size */
-  size_t st22_expect_size_per_frame;
 
   /* rtp info */
   struct rte_ring* rtps_ring;
@@ -885,6 +906,11 @@ struct st_rx_video_session_impl {
 
   /* stat – port_user_stats is the single source for API-visible counters (monotonic) */
   struct st20_rx_user_stats port_user_stats;
+  /* of port[].err_packets, for each leg: those that do not fit the ops. The others came
+   * late, or found no frame. */
+  uint64_t misfits[MTL_SESSION_PORT_MAX];
+  uint64_t misfits_seen;     /* of the counters of the session, by its tasklet */
+  struct st_rx_media* media; /* of the pipeline, for a session of mtl_session.h */
   struct st20_rx_user_stats stat_snapshot; /* for delta computation in stat dump */
   /* internal-only stats */
   rte_atomic32_t stat_frames_received; /* session-total atomic for cross-thread */
@@ -903,6 +929,12 @@ struct st_rx_video_session_impl {
    * "(sustained Nx)" suffix. Reset on any clean interval. */
   uint32_t stat_consecutive_busy_intervals;
   struct mt_stat_u64 stat_time;
+
+  /* sender restart, see rv_slots_restart(); last, to keep the layout the pkts use */
+  uint32_t restart_tmstamp[MTL_SESSION_PORT_MAX];   /* the port's kept far pkt */
+  uint64_t restart_slot_pkts[MTL_SESSION_PORT_MAX]; /* slot pkts then, UINT64_MAX: none */
+  uint32_t restart_end;   /* the newest frame before the last restart */
+  int64_t restart_newest; /* the restart pkt, then newer complete frames; -1: none */
 };
 
 struct st_rx_video_sessions_mgr {
@@ -923,6 +955,8 @@ struct st_tx_audio_session_pacing {
   uint64_t cur_epochs;           /* epoch of current pkt */
   /* timestamp for rtp header */
   uint32_t rtp_time_stamp;
+  /* from the time of the frame to that of its rtp_time_stamp, may wrap */
+  uint64_t rtp_delta_ns;
   long double ptp_time_cursor;
   /* in ns, tsc time cursor for packet pacing */
   long double tsc_time_cursor;
@@ -975,6 +1009,7 @@ struct st_tx_audio_session_rl_info {
 struct st_tx_audio_session_impl {
   int idx; /* index for current session */
   int socket_id;
+  uint64_t free_deadline_ns; /* see st_tx_drain.h */
   struct st30_tx_ops ops;
   char ops_name[ST_MAX_NAME_LEN];
   int recovery_idx;
@@ -999,7 +1034,10 @@ struct st_tx_audio_session_impl {
   bool pacing_in_build; /* if control pacing in the build stage */
   /* dedicated queue tx mode */
   struct mt_txq_entry* queue[MTL_SESSION_PORT_MAX];
-  bool shared_queue;
+  struct st_tx_link tx_link[MTL_SESSION_PORT_MAX]; /* of its own queues */
+  uint32_t tx_hang_told[MTL_SESSION_PORT_MAX];     /* the hang_id it was told of */
+  bool tx_fatal;                           /* told ST_EVENT_FATAL_ERROR, may come back */
+  bool shared_queue[MTL_SESSION_PORT_MAX]; /* on the queue of the manager */
 
   enum st30_tx_pacing_way tx_pacing_way;
   /* for rl based pacing */
@@ -1061,8 +1099,6 @@ struct st_tx_audio_sessions_mgr {
   /* all audio sessions share same ring/queue */
   struct rte_ring* ring[MTL_PORT_MAX];
   struct mt_txq_entry* queue[MTL_PORT_MAX];
-  /* the last burst succ time(tsc) */
-  uint64_t last_burst_succ_time_tsc[MTL_PORT_MAX];
   struct st_tx_link tx_link[MTL_PORT_MAX];
   uint64_t tx_hang_detect_time_thresh;
 
@@ -1075,7 +1111,6 @@ struct st_tx_audio_sessions_mgr {
 
   /* status */
   int stat_pkts_burst;
-  int stat_pkts_link_down_drop;
   int stat_trs_ret_code[MTL_PORT_MAX];
   uint32_t stat_unrecoverable_error;
   uint32_t stat_recoverable_error;
@@ -1136,6 +1171,15 @@ struct st_rx_audio_tp {
   uint64_t last_parse_time;
 };
 
+/* the old packets of an audio or ANC stream since its last new one, see
+ * st_rx_sender_restarted() */
+struct st_rx_restart {
+  uint64_t live_pkts[MTL_SESSION_PORT_MAX]; /* new packets of all ports until then */
+  uint32_t tmstamp[MTL_SESSION_PORT_MAX];   /* the port's last old packet */
+  uint64_t last_ns[MTL_SESSION_PORT_MAX];   /* when it came */
+  int64_t old_ns[MTL_SESSION_PORT_MAX];     /* for how long only old ones came */
+};
+
 struct st_rx_audio_session_impl {
   int idx; /* index for current session */
   struct st_rx_audio_sessions_mgr* mgr;
@@ -1177,10 +1221,7 @@ struct st_rx_audio_session_impl {
   int session_seq_id;     /* global session seq id to track continuity across redundant */
   int latest_seq_id[MTL_SESSION_PORT_MAX]; /* latest seq id */
 
-  /* Redundant packet threshold guard: Accept packets after error threshold
-   * to prevent deadlock when streams reset or have large timestamp jumps.
-   * Handles edge case of 2^31 timestamp wraparound (highly unlikely). */
-  int redundant_error_cnt[MTL_SESSION_PORT_MAX];
+  struct st_rx_restart restart;
 
   uint32_t first_pkt_rtp_ts; /* rtp time stamp for the first pkt */
   uint64_t first_pkt_ptp_ts; /* PTP time stamp for the first pkt */
@@ -1208,6 +1249,11 @@ struct st_rx_audio_session_impl {
 
   /* stat – port_user_stats is the single source for API-visible counters (monotonic) */
   struct st30_rx_user_stats port_user_stats;
+  /* of port[].err_packets, for each leg: those that do not fit the ops. The others came
+   * late, or found no frame. */
+  uint64_t misfits[MTL_SESSION_PORT_MAX];
+  uint64_t misfits_seen;     /* of the counters of the session, by its tasklet */
+  struct st_rx_media* media; /* of the pipeline, for a session of mtl_session.h */
   struct st30_rx_user_stats stat_snapshot; /* for delta computation in stat dump */
   /* internal-only stats */
   rte_atomic32_t stat_frames_received; /* session-total atomic for cross-thread */
@@ -1236,6 +1282,8 @@ struct st_tx_ancillary_session_pacing {
   uint64_t cur_epochs;             /* epoch of current frame */
   /* timestamp for rtp header */
   uint32_t rtp_time_stamp;
+  /* from the time of the frame to that of its rtp_time_stamp, may wrap */
+  uint64_t rtp_delta_ns;
   long double ptp_time_cursor;
   long double tsc_time_cursor; /* in ns, tsc time cursor for packet pacing */
   /* ptp time may onward */
@@ -1245,6 +1293,7 @@ struct st_tx_ancillary_session_pacing {
 struct st_tx_ancillary_session_impl {
   int idx; /* index for current session */
   int socket_id;
+  uint64_t free_deadline_ns; /* see st_tx_drain.h */
   struct st_tx_ancillary_sessions_mgr* mgr;
   struct st40_tx_ops ops;
   char ops_name[ST_MAX_NAME_LEN];
@@ -1261,11 +1310,16 @@ struct st_tx_ancillary_session_impl {
   struct rte_mbuf* inflight[MTL_SESSION_PORT_MAX];
   int inflight_cnt[MTL_SESSION_PORT_MAX]; /* for stats */
   struct rte_ring* packet_ring;
+  bool active; /* false once no new pools came for a new TX queue */
+  int recovery_idx;
   bool second_field;
 
   /* dedicated queue tx mode */
   struct mt_txq_entry* queue[MTL_SESSION_PORT_MAX];
-  bool shared_queue;
+  struct st_tx_link tx_link[MTL_SESSION_PORT_MAX]; /* of its own queues */
+  uint32_t tx_hang_told[MTL_SESSION_PORT_MAX];     /* the hang_id it was told of */
+  bool tx_fatal;                           /* told ST_EVENT_FATAL_ERROR, may come back */
+  bool shared_queue[MTL_SESSION_PORT_MAX]; /* on the queue of the manager */
 
   uint32_t max_pkt_len; /* max data len(byte) for each pkt */
 
@@ -1328,6 +1382,8 @@ struct st_tx_ancillary_sessions_mgr {
   /* all anc sessions share same ring/queue */
   struct rte_ring* ring[MTL_PORT_MAX];
   struct mt_txq_entry* queue[MTL_PORT_MAX];
+  struct st_tx_link tx_link[MTL_PORT_MAX];
+  uint64_t tx_hang_detect_time_thresh;
 
   struct st_tx_ancillary_session_impl* sessions[ST_MAX_TX_ANC_SESSIONS];
   /* protect session, spin(fast) lock as it call from tasklet aslo */
@@ -1368,14 +1424,17 @@ struct st_rx_anc_frame_slot {
   bool interlaced;
   bool second_field;
   bool rtp_marker;
-  /* per-frame seq tracking (session bitmap + per-port deltas) */
-  uint64_t seq_bitmap;     /* 1 bit per accepted seq offset (max 64 pkts) */
-  uint16_t seq_base;       /* offset 0 corresponds to this seq_id */
-  uint16_t seq_max_offset; /* highest offset set in bitmap (0 if empty) */
+  /* per-frame seq tracking (session range + per-port deltas) */
+  uint16_t seq_base;       /* the first seq_id of the frame that came */
+  uint16_t seq_max_offset; /* from there to the last one */
   bool seq_base_valid;
   int32_t port_last_seq[MTL_SESSION_PORT_MAX];  /* -1 = none seen yet */
   uint32_t port_seq_lost[MTL_SESSION_PORT_MAX]; /* per-port intra-frame gaps */
   bool port_seq_discont[MTL_SESSION_PORT_MAX];  /* per-port discont flag */
+  int32_t next_frame_seq; /* first seq of the frame after, -1 when not seen */
+  bool anc_refused;       /* an ANC packet was damaged or found no room */
+  bool rest;              /* the frame went to the app before, without these packets */
+  uint64_t wait_until;    /* how long it waits for the other port, 0 = does not */
 };
 
 struct st_rx_ancillary_session_impl {
@@ -1403,21 +1462,27 @@ struct st_rx_ancillary_session_impl {
   /* inflight/pending dance for cross-port redundancy assembly. */
   struct st_rx_anc_frame_slot* anc_inflight_slot;
   struct st_rx_anc_frame_slot* anc_pending_slot;
-  uint64_t stat_assemble_dispatched; /* count of pkts routed to FRAME_LEVEL */
-  uint64_t stat_anc_frames_ready;    /* frames handed to notify_frame_ready */
-  uint64_t stat_anc_frames_dropped;  /* frame slot pool exhausted */
-  uint64_t stat_anc_pkt_parse_err;   /* malformed UDW / parity / checksum */
+  /* to find the lost start of a frame: the marker of the last frame, the shortest
+   * distance of two frames without a gap between them, and the packets without a slot */
+  bool anc_end_valid;
+  uint16_t anc_end_seq;
+  uint32_t anc_end_tmstamp;
+  uint32_t anc_frame_ticks; /* 0: not known yet */
+  uint32_t anc_no_slot_tmstamp;
+  uint32_t anc_no_slot_pkts;                   /* of this tmstamp */
+  uint16_t anc_port_seq[MTL_SESSION_PORT_MAX]; /* of the last packet, also an old one */
+  uint64_t stat_assemble_dispatched;           /* count of pkts routed to FRAME_LEVEL */
+  uint64_t stat_anc_frames_ready;              /* frames handed to notify_frame_ready */
+  uint64_t stat_anc_frames_dropped;            /* frame slot pool exhausted */
+  uint64_t stat_pkts_no_slot;                  /* the same, since the attach */
+  uint64_t stat_anc_pkt_parse_err;             /* malformed UDW / parity / checksum */
 
   uint16_t st40_dst_port[MTL_SESSION_PORT_MAX]; /* udp port */
   bool mcast_joined[MTL_SESSION_PORT_MAX];
   int session_seq_id; /* global session seq id to track continuity across redundant */
   int latest_seq_id[MTL_SESSION_PORT_MAX]; /* latest seq id */
 
-  /* Redundant packet threshold guard: Accept packets after error threshold
-   * to prevent deadlock when streams reset or have large timestamp or seq_id jumps.
-   * Handles edge case of 2^31 timestamp wraparound (highly unlikely)
-   * and 2^15 seq_id wraparound (unlikely). */
-  int redundant_error_cnt[MTL_SESSION_PORT_MAX];
+  struct st_rx_restart restart;
 
   /* Lightweight per-frame bitmap for cross-port late arrival detection.
    * Ancillary frames are small (typically 1-10 pkts), so a uint64_t covers
@@ -1450,6 +1515,11 @@ struct st_rx_ancillary_session_impl {
   int64_t prev_tmstamp; /* immediately previous frame timestamp */
   /* stat – port_user_stats is the single source for API-visible counters (monotonic) */
   struct st40_rx_user_stats port_user_stats;
+  /* of port[].err_packets, for each leg: those that do not fit the ops. The others came
+   * late, or found no frame. */
+  uint64_t misfits[MTL_SESSION_PORT_MAX];
+  uint64_t misfits_seen;     /* of the counters of the session, by its tasklet */
+  struct st_rx_media* media; /* of the pipeline, for a session of mtl_session.h */
   struct st40_rx_user_stats stat_snapshot; /* for delta computation in stat dump */
   /* internal-only stats */
   rte_atomic32_t stat_frames_received; /* session-total atomic for cross-thread */

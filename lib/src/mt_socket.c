@@ -16,7 +16,7 @@ int mt_socket_get_if_ip(const char* if_name, uint8_t ip[MTL_IP_ADDR_LEN],
 
   sock = socket(AF_INET, SOCK_DGRAM, 0);
   if (sock < 0) {
-    err("%s, socket call fail\n", __func__);
+    err("%s, socket call fail: %s\n", __func__, strerror(errno));
     return sock;
   }
 
@@ -24,7 +24,8 @@ int mt_socket_get_if_ip(const char* if_name, uint8_t ip[MTL_IP_ADDR_LEN],
   snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", if_name);
   ret = ioctl(sock, SIOCGIFADDR, &ifr);
   if (ret < 0) {
-    err("%s, SIOCGIFADDR fail %d for if %s\n", __func__, ret, if_name);
+    err("%s, SIOCGIFADDR fail %d for if %s: %s\n", __func__, ret, if_name,
+        strerror(errno));
     close(sock);
     return ret;
   }
@@ -33,7 +34,8 @@ int mt_socket_get_if_ip(const char* if_name, uint8_t ip[MTL_IP_ADDR_LEN],
 
   ret = ioctl(sock, SIOCGIFNETMASK, &ifr);
   if (ret < 0) {
-    err("%s, SIOCGIFADDR fail %d for if %s\n", __func__, ret, if_name);
+    err("%s, SIOCGIFADDR fail %d for if %s: %s\n", __func__, ret, if_name,
+        strerror(errno));
     close(sock);
     return ret;
   }
@@ -44,6 +46,19 @@ int mt_socket_get_if_ip(const char* if_name, uint8_t ip[MTL_IP_ADDR_LEN],
   return 0;
 }
 
+bool mt_socket_if_running(const char* if_name) {
+  struct ifreq ifr;
+  int sock = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+
+  if (sock < 0) return true; /* not known */
+  memset(&ifr, 0x0, sizeof(ifr));
+  snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", if_name);
+  int ret = ioctl(sock, SIOCGIFFLAGS, &ifr);
+  bool gone = ret < 0 && errno == ENODEV;
+  close(sock);
+  return ret < 0 ? !gone : (ifr.ifr_flags & IFF_RUNNING) != 0;
+}
+
 int mt_socket_set_if_ip(const char* if_name, uint8_t ip[MTL_IP_ADDR_LEN],
                         uint8_t netmask[MTL_IP_ADDR_LEN]) {
   struct ifreq ifr;
@@ -52,7 +67,7 @@ int mt_socket_set_if_ip(const char* if_name, uint8_t ip[MTL_IP_ADDR_LEN],
 
   sock = socket(AF_INET, SOCK_DGRAM, 0);
   if (sock < 0) {
-    err("%s, socket call fail\n", __func__);
+    err("%s, socket call fail: %s\n", __func__, strerror(errno));
     return sock;
   }
 
@@ -63,7 +78,8 @@ int mt_socket_set_if_ip(const char* if_name, uint8_t ip[MTL_IP_ADDR_LEN],
   memcpy(&((struct sockaddr_in*)&ifr.ifr_addr)->sin_addr.s_addr, ip, MTL_IP_ADDR_LEN);
   ret = ioctl(sock, SIOCSIFADDR, &ifr);
   if (ret < 0) {
-    err("%s, SIOCSIFADDR fail %d for if %s\n", __func__, ret, if_name);
+    err("%s, SIOCSIFADDR fail %d for if %s: %s\n", __func__, ret, if_name,
+        strerror(errno));
     close(sock);
     return ret;
   }
@@ -73,7 +89,8 @@ int mt_socket_set_if_ip(const char* if_name, uint8_t ip[MTL_IP_ADDR_LEN],
          MTL_IP_ADDR_LEN);
   ret = ioctl(sock, SIOCSIFNETMASK, &ifr);
   if (ret < 0) {
-    err("%s, SIOCSIFNETMASK fail %d for if %s\n", __func__, ret, if_name);
+    err("%s, SIOCSIFNETMASK fail %d for if %s: %s\n", __func__, ret, if_name,
+        strerror(errno));
     close(sock);
     return ret;
   }
@@ -122,7 +139,7 @@ int mt_socket_get_if_mac(const char* if_name, struct rte_ether_addr* ea) {
 
   sock = socket(AF_INET, SOCK_DGRAM, 0);
   if (sock < 0) {
-    err("%s, socket call fail\n", __func__);
+    err("%s, socket call fail: %s\n", __func__, strerror(errno));
     return sock;
   }
 
@@ -130,7 +147,8 @@ int mt_socket_get_if_mac(const char* if_name, struct rte_ether_addr* ea) {
   snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", if_name);
   ret = ioctl(sock, SIOCGIFHWADDR, &ifr);
   if (ret < 0) {
-    err("%s, SIOCGIFADDR fail %d for if %s\n", __func__, ret, if_name);
+    err("%s, SIOCGIFADDR fail %d for if %s: %s\n", __func__, ret, if_name,
+        strerror(errno));
     close(sock);
     return ret;
   }
@@ -146,7 +164,7 @@ int mt_socket_set_if_up(const char* if_name) {
 
   sock = socket(AF_INET, SOCK_DGRAM, 0);
   if (sock < 0) {
-    err("%s, socket call fail\n", __func__);
+    err("%s, socket call fail: %s\n", __func__, strerror(errno));
     return sock;
   }
 
@@ -154,7 +172,8 @@ int mt_socket_set_if_up(const char* if_name) {
   snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", if_name);
   ret = ioctl(sock, SIOCGIFFLAGS, &ifr);
   if (ret < 0) {
-    err("%s, SIOCGIFFLAGS fail %d for if %s\n", __func__, ret, if_name);
+    err("%s, SIOCGIFFLAGS fail %d for if %s: %s\n", __func__, ret, if_name,
+        strerror(errno));
     close(sock);
     return ret;
   }
@@ -162,7 +181,8 @@ int mt_socket_set_if_up(const char* if_name) {
   ifr.ifr_flags |= IFF_UP;
   ret = ioctl(sock, SIOCSIFFLAGS, &ifr);
   if (ret < 0) {
-    err("%s, SIOCSIFFLAGS fail %d for if %s\n", __func__, ret, if_name);
+    err("%s, SIOCSIFFLAGS fail %d for if %s: %s\n", __func__, ret, if_name,
+        strerror(errno));
     close(sock);
     return ret;
   }
@@ -176,8 +196,8 @@ int mt_socket_get_numa(const char* if_name) {
   snprintf(path, sizeof(path), "/sys/class/net/%s/device/numa_node", if_name);
 
   FILE* file = fopen(path, "r");
-  if (!file) {
-    err("%s, open %s fail\n", __func__, path);
+  if (!file) { /* an interface without a device, as lo */
+    info("%s, no %s, use node 0\n", __func__, path);
     return 0;
   }
 
@@ -241,7 +261,7 @@ static int socket_query_local_mac(uint8_t ip[MTL_IP_ADDR_LEN],
 
   sock = socket(AF_INET, SOCK_DGRAM, 0);
   if (sock < 0) {
-    err("%s, socket call fail %d\n", __func__, sock);
+    err("%s, socket call fail %d: %s\n", __func__, sock, strerror(errno));
     return sock;
   }
 
@@ -251,7 +271,7 @@ static int socket_query_local_mac(uint8_t ip[MTL_IP_ADDR_LEN],
 
   int ret = ioctl(sock, SIOCGIFCONF, &conf);
   if (ret < 0) {
-    err("%s, SIOCGIFCONF fail %d\n", __func__, ret);
+    err("%s, SIOCGIFCONF fail %d: %s\n", __func__, ret, strerror(errno));
     close(sock);
     return ret;
   }
@@ -266,7 +286,7 @@ static int socket_query_local_mac(uint8_t ip[MTL_IP_ADDR_LEN],
   conf.ifc_ifcu.ifcu_req = ifr;
   ret = ioctl(sock, SIOCGIFCONF, &conf);
   if (ret < 0) {
-    err("%s, SIOCGIFCONF fail %d\n", __func__, ret);
+    err("%s, SIOCGIFCONF fail %d: %s\n", __func__, ret, strerror(errno));
     close(sock);
     free(ifr);
     return ret;
@@ -315,17 +335,18 @@ int mt_socket_get_mac(struct mtl_main_impl* impl, const char* if_name,
 
   sock = socket(AF_INET, SOCK_DGRAM, 0);
   if (sock < 0) {
-    err("%s, socket call fail\n", __func__);
+    err("%s, socket call fail: %s\n", __func__, strerror(errno));
     return sock;
   }
 
   int retry = 0;
   while (socket_arp_get(sock, addr.sin_addr.s_addr, ea, if_name) < 0) {
     memset(dummy_buf, 0, sizeof(dummy_buf));
-    /* tx one dummy pkt to send arp request */
+    /* tx one dummy pkt to send arp request, it fails as long as there is no route */
+    int send_err = 0;
     if (sendto(sock, dummy_buf, 0, 0, (struct sockaddr*)&addr,
                sizeof(struct sockaddr_in)) < 0)
-      continue;
+      send_err = errno;
 
     if (mt_aborted(impl)) {
       err("%s, fail as user aborted\n", __func__);
@@ -334,9 +355,11 @@ int mt_socket_get_mac(struct mtl_main_impl* impl, const char* if_name,
     }
     if (retry >= max_retry) {
       if (max_retry) /* log only if not zero timeout */
-        err("%s, fail as timeout to %d ms\n", __func__, timeout_ms);
+        err("%s, no ARP answer from %d.%d.%d.%d on %s in %d ms%s%s\n", __func__, dip[0],
+            dip[1], dip[2], dip[3], if_name, timeout_ms, send_err ? ": " : "",
+            send_err ? strerror(send_err) : "");
       close(sock);
-      return -EIO;
+      return -ETIMEDOUT;
     }
     retry++;
     if (0 == (retry % 50)) {
@@ -472,6 +495,11 @@ int mt_socket_get_multicast_fd(struct mtl_main_impl* impl, enum mtl_port port,
 }
 
 #else
+bool mt_socket_if_running(const char* if_name) {
+  MTL_MAY_UNUSED(if_name);
+  return true;
+}
+
 int mt_socket_get_if_ip(const char* if_name, uint8_t ip[MTL_IP_ADDR_LEN],
                         uint8_t netmask[MTL_IP_ADDR_LEN]) {
   MTL_MAY_UNUSED(if_name);

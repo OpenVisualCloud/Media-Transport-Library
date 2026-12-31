@@ -195,7 +195,9 @@ blocked tasklet starves every other tasklet on that scheduler. Lcore mode (CPU-p
 default; `MTL_FLAG_TASKLET_THREAD` switches to pthreads for containers. Sessions are assigned
 to schedulers by weight in 1080p-equivalents; `MT_MAX_SCH_NUM = 48`.
 
-**Three API layers.** Pipeline (`st20p_tx_get_frame`/`put_frame` — most apps; handles
+**API layers.** The session API (`mtl_session.h`, `st_session.c`) is the one to recommend: guides
+and samples use only it. The calls below it will be deprecated in the next release. It wraps
+Pipeline (`st20p_tx_get_frame`/`put_frame`; handles
 conversion and frame lifecycle) wraps Session (`st20_tx_create` + callbacks — direct
 frame/slice/RTP control) wraps Transport (internal: packet build, pacing, NIC). Pipeline code
 lives in `lib/src/st2110/pipeline/`, session code in `lib/src/st2110/`.

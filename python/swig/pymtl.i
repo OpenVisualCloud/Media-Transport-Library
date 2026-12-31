@@ -19,6 +19,7 @@
 
 %{
 #include <mtl/mtl_api.h>
+#include <mtl/st_types.h>
 #include <mtl/st_api.h>
 #include <mtl/st20_api.h>
 #include <mtl/st_pipeline_api.h>
@@ -30,6 +31,7 @@
 %enddef
 
 %include <mtl/mtl_api.h>
+%include <mtl/st_types.h>
 %include <mtl/st_api.h>
 %include <mtl/st20_api.h>
 %include <mtl/st_pipeline_api.h>

@@ -2,6 +2,8 @@
 
 Media Transport Library sample app can use JSON file to configure sessions. This documentation explains how to write the JSON files.
 
+> This is for RxTxApp, the test application. It uses the old API of MTL, which will be deprecated in the next release; with `--session_api` it uses the [session API](../guide/README.md). Then the groups `video`, `audio` and `st20r` and some options are refused: use `st20p` and `st30p`. To write a program of your own, start with the [samples](../../app/sample/README.md).
+
 ## Examples
 
 Example `tx_1v_1a_1anc.json` file, find more examples config files in [example config directory](../../config).
@@ -258,7 +260,7 @@ Items in each element of the "ancillary" array
 
 A negative number after `session` in that line is an error. SIGUSR2 stops only standby copies, and none when `log_file` is set.
 
-A standby copy has its queue and its UDP port from the start: copy n uses `start_port` + 2 * n. When `rx_queues_cnt` or `tx_queues_cnt` is set, it must include the standby copies. Not on Windows, which has no such signals.
+A standby copy has its queue and its UDP port from the start: copy n uses `start_port` + 2 * n. When `rx_queues_cnt` or `tx_queues_cnt` is set, it must include the standby copies. Not on Windows, which has no such signals, and not with `--session_api`.
 
  **shared_tx_queues (bool):** If enable the shared tx queues or not, (optional). The queue number is limited for NIC, to support sessions more than queue number, enable this option to share queue resource between sessions.
 

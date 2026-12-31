@@ -70,17 +70,17 @@ static struct st40p_rx_frame* rx_st40p_next_available(
   return NULL;
 }
 
-/* Scan from idx_start for a framebuff in state `desired` and atomically claim
- * it by transitioning it to `claimed`. A concurrent thread can win the race on
+/* Scan for the oldest framebuff in state `desired` and atomically claim it by
+ * transitioning it to `claimed`. A concurrent thread can win the race on
  * the scanned candidate between the scan and the claim; on a lost race this
  * keeps scanning instead of giving up, so the caller only sees NULL once every
  * slot has genuinely been checked and found unavailable. */
-static struct st40p_rx_frame* rx_st40p_claim_available(
-    struct st40p_rx_ctx* ctx, uint16_t idx_start, enum st40p_rx_frame_status desired,
-    enum st40p_rx_frame_status claimed) {
+static struct st40p_rx_frame* rx_st40p_claim_oldest(struct st40p_rx_ctx* ctx,
+                                                    enum st40p_rx_frame_status desired,
+                                                    enum st40p_rx_frame_status claimed) {
   struct st40p_rx_frame* framebuff;
 
-  while ((framebuff = rx_st40p_next_available(ctx, idx_start, desired))) {
+  while ((framebuff = ST_OLDEST_FRAMEBUFF(ctx, desired))) {
     uint32_t expected = desired;
     if (atomic_compare_exchange_strong_explicit(&framebuff->stat, &expected, claimed,
                                                 memory_order_acq_rel,
@@ -89,6 +89,21 @@ static struct st40p_rx_frame* rx_st40p_claim_available(
   }
 
   return NULL;
+}
+
+/* For mtl_session.h: what is missing before this frame, and when it came. */
+static void rx_st40p_note_media(struct st40p_rx_ctx* ctx,
+                                const struct st40_rx_frame_meta* meta,
+                                struct st40p_rx_frame* framebuff) {
+  if (!ctx->media.clock) return;
+
+  struct st_rx_media_news news = {
+      .rtp = meta->rtp_timestamp,
+      .pkts_missing = meta->seq_lost,
+      .known = atomic_load_explicit(&ctx->media.no_buffer, memory_order_relaxed),
+      .no_room = ctx->transport->impl->stat_pkts_no_slot,
+  };
+  st_rx_media_take(ctx->impl, &ctx->media, &news, &framebuff->media);
 }
 
 /* FRAME_LEVEL transport delivery callback.  Transport hands us a fully
@@ -107,11 +122,13 @@ static int rx_st40p_frame_ready(void* priv, void* addr, struct st40_rx_frame_met
   if (!framebuff) {
     ctx->stat_busy++;
     atomic_fetch_add_explicit(&ctx->stat_frames_dropped, 1, memory_order_relaxed);
+    st_rx_media_count(&ctx->media.no_buffer);
     /* returning <0 makes the transport reclaim the slot to FREE */
     return -EBUSY;
   }
 
   frame_info = &framebuff->frame_info;
+  framebuff->seq_number = ctx->framebuff_sequence_number++;
   frame_info->udw_buff_addr = (uint8_t*)addr;
   frame_info->udw_buffer_fill = meta->udw_buffer_fill;
   frame_info->meta_num = meta->meta_num;
@@ -137,10 +154,12 @@ static int rx_st40p_frame_ready(void* priv, void* addr, struct st40_rx_frame_met
   frame_info->epoch = 0;
   frame_info->status = meta->status;
 
+  rx_st40p_note_media(ctx, meta, framebuff);
+  st_rx_media_count(&ctx->media.ready);
   atomic_store_explicit(&framebuff->stat, ST40P_RX_FRAME_READY, memory_order_release);
   ctx->framebuff_producer_idx = rx_st40p_next_idx(ctx, framebuff->idx);
   atomic_fetch_add_explicit(&ctx->stat_frames_received, 1, memory_order_relaxed);
-  if (frame_info->seq_discont)
+  if (frame_info->status == ST_FRAME_STATUS_CORRUPTED)
     atomic_fetch_add_explicit(&ctx->stat_frames_corrupted, 1, memory_order_relaxed);
 
   rx_st40p_notify_frame_available(ctx);
@@ -191,6 +210,7 @@ static int rx_st40p_create_transport(struct mtl_main_impl* impl, struct st40p_rx
     err("%s(%d), Failed to create transport\n", __func__, idx);
     return -EIO;
   }
+  if (ctx->media.clock) ctx->transport->impl->media = &ctx->media;
 
   return 0;
 }
@@ -339,21 +359,21 @@ struct st40_frame_info* st40p_rx_get_frame(st40p_rx_handle handle) {
 
   ctx->stat_get_frame_try++;
 
-  /* Claim READY->IN_USER. rx_st40p_claim_available() retries across the ring
+  /* Claim READY->IN_USER. rx_st40p_claim_oldest() retries across the ring
    * on a lost CAS race, so it only returns NULL once every slot has actually
    * been checked -- unlike a scan-then-single-CAS-attempt, which could give up
    * even while other READY frames remain (spurious failure under contention). */
-  framebuff = rx_st40p_claim_available(ctx, ctx->framebuff_consumer_idx,
-                                       ST40P_RX_FRAME_READY, ST40P_RX_FRAME_IN_USER);
+  framebuff = rx_st40p_claim_oldest(ctx, ST40P_RX_FRAME_READY, ST40P_RX_FRAME_IN_USER);
   if (!framebuff && ctx->block_get) { /* wait here */
     struct timespec deadline;
     clock_gettime(MT_THREAD_TIMEDWAIT_CLOCK_ID, &deadline);
-    timespec_add_ns(&deadline, ctx->block_timeout_ns);
+    timespec_add_ns(&deadline,
+                    atomic_load_explicit(&ctx->block_timeout_ns, memory_order_relaxed));
     mt_pthread_mutex_lock(&ctx->block_wake_mutex);
     while (!ctx->block_wake_pending &&
            !atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) {
-      framebuff = rx_st40p_claim_available(ctx, ctx->framebuff_consumer_idx,
-                                           ST40P_RX_FRAME_READY, ST40P_RX_FRAME_IN_USER);
+      framebuff =
+          rx_st40p_claim_oldest(ctx, ST40P_RX_FRAME_READY, ST40P_RX_FRAME_IN_USER);
       if (framebuff) break;
       int _ret = mt_pthread_cond_timedwait(&ctx->block_wake_cond, &ctx->block_wake_mutex,
                                            &deadline);
@@ -364,8 +384,8 @@ struct st40_frame_info* st40p_rx_get_frame(st40p_rx_handle handle) {
     if (!framebuff) {
       if (atomic_load_explicit(&ctx->lc_destroying, memory_order_acquire)) goto out;
       /* get again */
-      framebuff = rx_st40p_claim_available(ctx, ctx->framebuff_consumer_idx,
-                                           ST40P_RX_FRAME_READY, ST40P_RX_FRAME_IN_USER);
+      framebuff =
+          rx_st40p_claim_oldest(ctx, ST40P_RX_FRAME_READY, ST40P_RX_FRAME_IN_USER);
     }
   }
 
@@ -373,7 +393,7 @@ struct st40_frame_info* st40p_rx_get_frame(st40p_rx_handle handle) {
   if (!framebuff) {
     goto out;
   }
-  /* point to next (best-effort hint; the CAS above is the real guard) */
+  /* only for the dump */
   ctx->framebuff_consumer_idx = rx_st40p_next_idx(ctx, framebuff->idx);
 
   frame_info = &framebuff->frame_info;
@@ -477,6 +497,16 @@ out:
   return ret;
 }
 
+void st40p_rx_media_status(st40p_rx_handle pipe, struct st_media_status* m) {
+  struct st40p_rx_ctx* ctx = pipe;
+  const struct st_rx_ancillary_session_impl* s = ctx->transport->impl;
+
+  st_rx_media_ports(&s->port_user_stats.common, s->misfits, m);
+  st_rx_media_frames(&ctx->media, m);
+  m->frames_incomplete = 0; /* the session gives them all to the pipeline */
+  m->no_room = ST_MEDIA_READ(s->stat_pkts_no_slot);
+}
+
 int st40p_rx_free(st40p_rx_handle handle) {
   struct st40p_rx_ctx* ctx = handle;
   struct mtl_main_impl* impl;
@@ -518,7 +548,9 @@ int st40p_rx_free(st40p_rx_handle handle) {
   return 0;
 }
 
-st40p_rx_handle st40p_rx_create(mtl_handle mt, struct st40p_rx_ops* ops) {
+st40p_rx_handle st40p_rx_create_media(mtl_handle mt, struct st40p_rx_ops* ops,
+                                      const struct st_rx_media* media) {
+  const char* const func = "st40p_rx_create"; /* in the log: what programs call */
   static int st40p_rx_idx;
   struct mtl_main_impl* impl = mt;
   struct st40p_rx_ctx* ctx;
@@ -527,14 +559,14 @@ st40p_rx_handle st40p_rx_create(mtl_handle mt, struct st40p_rx_ops* ops) {
 
   /* validate the input parameters */
   if (!mt || !ops) {
-    err("%s, NULL input parameters\n", __func__);
+    err("%s, NULL input parameters\n", func);
     return NULL;
   }
 
-  notice("%s, start for %s\n", __func__, mt_string_safe(ops->name));
+  notice("%s, start for %s\n", func, mt_string_safe(ops->name));
 
   if (MT_HANDLE_MAIN != impl->type) {
-    err("%s, invalid type %d\n", __func__, impl->type);
+    err("%s, invalid type %d\n", func, impl->type);
     return NULL;
   }
 
@@ -543,13 +575,13 @@ st40p_rx_handle st40p_rx_create(mtl_handle mt, struct st40p_rx_ops* ops) {
   int socket = mt_socket_id(impl, port);
 
   if (ops->flags & ST40P_RX_FLAG_FORCE_NUMA) {
-    err("%s(%d), force numa not supported\n", __func__, idx);
+    err("%s(%d), force numa not supported\n", func, idx);
     return NULL;
   }
 
   ctx = mt_rte_zmalloc_socket(sizeof(*ctx), socket);
   if (!ctx) {
-    err("%s, ctx malloc failed on socket %d\n", __func__, socket);
+    err("%s, ctx malloc failed on socket %d\n", func, socket);
     return NULL;
   }
 
@@ -577,12 +609,13 @@ st40p_rx_handle st40p_rx_create(mtl_handle mt, struct st40p_rx_ops* ops) {
     snprintf(ctx->ops_name, sizeof(ctx->ops_name), "ST40P_RX_%d", idx);
   }
   ctx->ops = *ops;
+  if (media) ctx->media = *media;
 
   ctx->framebuff_cnt = ops->framebuff_cnt;
   /* init fbs */
   ret = rx_st40p_init_fbs(ctx, ops);
   if (ret < 0) {
-    err("%s(%d), init fbs failed %d\n", __func__, idx, ret);
+    err("%s(%d), init fbs failed %d\n", func, idx, ret);
     st40p_rx_free(ctx);
     return NULL;
   }
@@ -590,14 +623,14 @@ st40p_rx_handle st40p_rx_create(mtl_handle mt, struct st40p_rx_ops* ops) {
   /* create transport handle */
   ret = rx_st40p_create_transport(impl, ctx, ops);
   if (ret < 0) {
-    err("%s(%d), Failed to create transport\n", __func__, idx);
+    err("%s(%d), Failed to create transport\n", func, idx);
     st40p_rx_free(ctx);
     return NULL;
   }
 
   /* all ready now */
   ctx->ready = true;
-  notice("%s(%d), flags 0x%x\n", __func__, idx, ops->flags);
+  notice("%s(%d), flags 0x%x\n", func, idx, ops->flags);
   st40p_rx_idx++;
 
   if (!ctx->block_get) rx_st40p_notify_frame_available(ctx);
@@ -605,6 +638,19 @@ st40p_rx_handle st40p_rx_create(mtl_handle mt, struct st40p_rx_ops* ops) {
   mt_stat_register(impl, rx_st40p_stat, ctx, ctx->ops_name);
 
   return ctx;
+}
+
+st40p_rx_handle st40p_rx_create(mtl_handle mt, struct st40p_rx_ops* ops) {
+  return st40p_rx_create_media(mt, ops, NULL);
+}
+
+struct st_rx_media* st40p_rx_media(void* pipe) {
+  return &((struct st40p_rx_ctx*)pipe)->media;
+}
+
+struct st_rx_media_frame* st40p_rx_media_frame(void* pipe_frame) {
+  struct st40p_rx_frame* framebuff = ((struct st40_frame_info*)pipe_frame)->priv;
+  return &framebuff->media;
 }
 
 size_t st40p_rx_max_udw_buff_size(st40p_rx_handle handle) {
@@ -701,7 +747,7 @@ int st40p_rx_set_block_timeout(st40p_rx_handle handle, uint64_t timedwait_ns) {
 
   MT_HANDLE_GUARD(ctx, MT_ST40_HANDLE_PIPELINE_RX, -EIO);
 
-  ctx->block_timeout_ns = timedwait_ns;
+  atomic_store_explicit(&ctx->block_timeout_ns, timedwait_ns, memory_order_relaxed);
   MT_HANDLE_RELEASE(ctx);
   return 0;
 }

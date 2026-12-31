@@ -7,9 +7,12 @@
  *
  * Interfaces to media streaming(st2110) transport.
  *
+ * The types here are shared: the session API, experimental/mtl_session.h, uses them, and
+ * so do the calls st20p_*, st20_* and the like, which will be deprecated in the next
+ * release. See doc/guide/from_old_api.md.
  */
 
-#include "mtl_api.h"
+#include "st_types.h"
 
 #ifndef _ST_API_HEAD_H_
 #define _ST_API_HEAD_H_
@@ -42,18 +45,6 @@ enum st10_timestamp_fmt {
   ST10_TIMESTAMP_FMT_MAX,
 };
 
-/** ST RX timing parser compliant result */
-enum st_rx_tp_compliant {
-  /** Fail */
-  ST_RX_TP_COMPLIANT_FAILED = 0,
-  /** Wide */
-  ST_RX_TP_COMPLIANT_WIDE,
-  /** Narrow */
-  ST_RX_TP_COMPLIANT_NARROW,
-  /** max value of this enum */
-  ST_RX_TP_COMPLIANT_MAX,
-};
-
 /**
  * FPS type of media streaming, Frame per second or Field per second
  */
@@ -76,7 +67,9 @@ enum st_fps {
  * frame status type for TX done/drop and RX receive result.
  */
 enum st_frame_status {
-  /** All pixels of the frame were received */
+  /** RX: all pixels of the frame were received. TX: at least one session port gave the
+   * whole frame to its NIC queue. A lost link is seen only on a port of a DPDK driver,
+   * not on a kernel: or native_af_xdp: port */
   ST_FRAME_STATUS_COMPLETE = 0,
   /**
    * There was some packet loss, but the complete frame was reconstructed using packets
@@ -85,7 +78,8 @@ enum st_frame_status {
   ST_FRAME_STATUS_RECONSTRUCTED,
   /** Packets were lost */
   ST_FRAME_STATUS_CORRUPTED,
-  /** Frame was dropped  */
+  /** Frame was dropped. TX: no session port sent the whole frame. It is no sign of a late
+   * frame: only for that one notify_frame_late is called too */
   ST_FRAME_STATUS_DROPPED,
   /** Max value of this enum */
   ST_FRAME_STATUS_MAX,
@@ -211,9 +205,13 @@ enum st_event {
    * args point to struct st10_vsync_meta.
    */
   ST_EVENT_VSYNC = 0,
-  /** the error occurred and session recovery successfully */
+  /** the error occurred and session recovery successfully. On a kernel port also: it
+   * takes no packets, as with a firewall rule; the session drops them and goes on by
+   * itself */
   ST_EVENT_RECOVERY_ERROR,
-  /** fatal error and session can't recovery, app should free the session then */
+  /** the session sends nothing: free it and create it again. With st30 and st40 the app
+   * can also wait: the session goes on by itself, with ST_EVENT_RECOVERY_ERROR, when its
+   * TX queue takes packets again */
   ST_EVENT_FATAL_ERROR,
   /** max value of this enum */
   ST_EVENT_MAX,
@@ -289,7 +287,7 @@ struct st_rx_port_stats {
   /**
    * Per-port count of packets missing on this port (pre-redundancy).
    * Counts actual missing packets, not gap events.
-   * For video: sum of pkt_idx gaps within frames.
+   * For video: packets of the frame that did not arrive on this port.
    * For audio/anc/fmd: sum of RTP sequence number gaps.
    * In a redundant session, these losses are typically recovered from the
    * other port — see stat_pkts_unrecovered for true post-redundancy loss.
@@ -364,7 +362,7 @@ struct st_tx_user_stats {
   /* ------------------------------------------------------------------ */
 
   /**
-   * Total frames whose final packet was committed to the wire, equivalent
+   * Total frames that at least one session port sent whole, equivalent
    * to the count of notify_frame_done(status=ST_FRAME_STATUS_COMPLETE)
    * callbacks, except for ST20p frames whose notify_frame_done fired early,
    * at conversion (see st20p_tx_ops.notify_frame_done). Populated by pipeline
@@ -373,8 +371,9 @@ struct st_tx_user_stats {
    */
   uint64_t stat_frames_sent;
   /**
-   * Total frames the TX pipeline dropped because the application handed
-   * them over too late for their target wire time. Equivalent to the count
+   * Total frames that were not sent: the application handed them over too
+   * late for their target wire time or gave them back, or no session port
+   * sent the whole frame, as with no link on any port. Equivalent to the count
    * of notify_frame_done(status=ST_FRAME_STATUS_DROPPED) callbacks, except
    * for ST20p frames whose notify_frame_done fired early, at conversion (see
    * st20p_tx_ops.notify_frame_done).
@@ -406,7 +405,7 @@ struct st_rx_user_stats {
    * Equals sum(port[].lost_packets) across all ports of this session.
    * In a redundant session this counts packets missed on individual ports;
    * losses recovered from the other port are still counted here.
-   * For video: sum of pkt_idx gaps within frames.
+   * For video: packets of the frame that did not arrive on a port, for each port.
    * For audio/anc/fmd: sum of RTP sequence number gaps.
    */
   uint64_t stat_lost_packets;
@@ -414,6 +413,9 @@ struct st_rx_user_stats {
    * Total packets lost post-redundancy (unrecoverable by redundancy).
    * For audio/anc/fmd: number of missing packets inferred from RTP sequence gaps.
    * For video: number of missing packets in corrupted/incomplete frames.
+   * For st22: exact if the last packet of the frame (RTP marker) arrived. If not, a
+   * guess: as many packets as the frame before, or one more than the highest that
+   * arrived, whichever is more. Right if all frames have the same number of packets.
    * Invariant: stat_pkts_unrecovered <= stat_lost_packets.
    */
   uint64_t stat_pkts_unrecovered;
@@ -421,7 +423,9 @@ struct st_rx_user_stats {
   uint64_t stat_pkts_wrong_ssrc_dropped;
   /** Total number of packets dropped due to wrong payload type */
   uint64_t stat_pkts_wrong_pt_dropped;
-  /** Total number of redundant packets filtered (post-redundancy duplicates). */
+  /**
+   * Redundant or old packets dropped, also those before a sender restart is followed.
+   */
   uint64_t stat_pkts_redundant;
 
   /* ------------------------------------------------------------------ */
@@ -445,12 +449,18 @@ struct st_rx_user_stats {
    * The frame's pre-staged data is discarded; the application never sees
    * a notify-frame-available for it. Populated by pipeline RX session
    * types only.
+   * ST20p includes the frames for which the transport had no free buffer
+   * (st20_rx_user_stats::stat_slot_get_frame_fail), the usual case when the
+   * application holds all frames. ST30p and ST40p do not include them; for
+   * ST30p see st30_rx_user_stats::stat_slot_get_frame_fail, which counts
+   * packets.
    */
   uint64_t stat_frames_dropped;
   /**
    * Total frames delivered with status ST_FRAME_STATUS_CORRUPTED, i.e.
    * frames whose constituent packets had unrecoverable gaps after
-   * redundancy. ST40p hands such a frame up unconditionally; ST20p and ST30p
+   * redundancy, or for ST40p an ANC packet that was damaged or had no room.
+   * ST40p hands such a frame up unconditionally; ST20p and ST30p
    * only when the app set that media type's RECEIVE_INCOMPLETE_FRAME flag.
    * Populated by RX session types that classify per-frame integrity
    * (ST20p, ST30p, ST40p). Always 0 for types with no per-frame

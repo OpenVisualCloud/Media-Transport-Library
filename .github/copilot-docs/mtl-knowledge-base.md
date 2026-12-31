@@ -32,6 +32,31 @@ Rule: A data-plane code path must NEVER call a control-plane function (no malloc
 
 Pipeline wraps session: `st20p_tx_create()` calls `st20_tx_create()` internally.
 
+New programs, samples and guides use the session API; the pipeline and session calls above will be deprecated in the next release (`doc/guide/from_old_api.md`). The session API (`include/experimental/mtl_session.h`, `st_session.c`, still marked experimental) wraps the pipelines: `mtl_open()` starts MTL from one line of text, and `mtl_session_*`/`mtl_frame_*` are the same calls for each media and direction.
+- It has no thread or queue. A wait is an event count of the session (`mt_futex.h`): read it, try, then sleep if it did not change. Each `notify_frame_available()` adds one and wakes one waiter, which must be an acquire; stop, free and fatal error wake all. `wake_fd` is written there too, so it must not block.
+- `mtl_session_stop()` may run in a signal handler: only atomics, `futex()` and `write()`, no lock and no log, also in what it calls.
+- A handle is a place and a generation, never a pointer: `st_session_enter()` counts the call in `life` and refuses an old generation. A new call of the header starts with it. `mtl_session_free()` stops, sets `SESSION_LIFE_CLOSING`, waits for the running calls, and gives `-EBUSY` if a frame is held.
+- The free drops what waits with `stXXp_tx_drop_at_free()`. `stXXp_tx_idle()` is for the drain: a session cannot signal that its last packet has left, so the drain looks each ms. It does not use `mt_sleep_ms()`: `rte_delay_us_sleep()` starts `nanosleep()` again after a signal, the kernel adds its slack of 50 us each time, and with a signal each 50 us it never ends.
+- The ARP question comes before the create of the pipeline (`session_find_receivers()`), so that a session has its own limit and error.
+- `st_session_config.c` has the defaults and the checks. Its table `session_fields` has a row for each field: who uses it and the range of an enum. A new field needs a row, or nobody refuses or compares it. It refuses widths and formats that would arrive wrong but complete, as `session_width_step()` says.
+- While a thread keeps its errors (`mt_keep_errors()`), `mt_get_log_printer()` returns a printer that stores the `err()` lines for `mtl_last_error()` and passes them on.
+- Media time: `st_media_time.c`, on only for `stXXp_tx_create_media()`. When the session asks for a frame, `st_tx_media_drop()` decides on the oldest one: late, same time (audio: also if it begins in the last frame), or its start. The next `acquire` of that frame tells the result. A frame that the session took ends with the `status` of its frame done: `ST_FRAME_STATUS_DROPPED` is `MTL_CAUSE_NOT_SENT`.
+- `mtl_frame_submit()` refuses a start more than `SESSION_AHEAD_NS` (0.9 s) ahead with `-ERANGE`, because the session below refuses a first packet more than 1 s ahead, and that packet leaves a TR offset later than the frame start (3.5 ms for 576 interlaced lines at 23.98). Only if the clock goes back after the submit, such a frame leaves at the next free moment.
+- An interlaced ANC stream without a time starts with a first field; `st40p` programs start with any.
+- The session gets the start by USER_PACING and the RTP timestamp by `pacing.rtp_delta_ns`, the only new field below the pipelines that the packets use. All times come from the frame number, never from a sum of frame times.
+- A late frame is dropped only at that moment. A frame whose packets are built can no longer be late.
+- `mtl_session_check()` (`st_session_check.c`) takes no lock of a tasklet: `stXXp_*_get_session_stats()` of ST30, ST40 and ST20 RX holds the session spinlock, and the tasklet skips a session that it cannot lock. A frame is counted before the store that hands it on, and the status is read from the end of the way to its start, so the sum always holds.
+- What is missing between two received frames is in `st_media_status.c`. The RTP timestamps give the time, and the packet numbers of each leg what was sent in it, `st_rx_media_packet()`: the first packet behind a jump of the timestamps says pause (the numbers go on), loss (as many as are missing) or new start (a step that the time does not explain).
+- In `st_media_status.c` each leg keeps its own holes, and the leg with the smallest loss is right. With 16 bits and so long a gap that the numbers can have gone round, all of it is a loss. The receivers call `st_rx_media_packet()` only for a session of `mtl_session.h`.
+- Each check looks itself, `session_look()`, and the admin thread does so each 100 ms, `st_session_watch_all()`: for what needs time to be seen (no packets, one leg) and to write `wake_fd` when a problem comes or goes. Each look has its own time. Each caller has the last look in its own `mtl_session_status`.
+- `session_deaf()` is the net for faults of MTL that nobody knows yet: packets that fit come, and for 1 s no frame is counted, good or bad. Then `LOST` says so.
+- TX: a leg whose port refuses all packets for 1 s with its link up is `st_tx_link.hung`: `ONE_LEG`, or `LOST` if no leg is left. A kernel port has no other queue, so its `ST_EVENT_RECOVERY_ERROR` is no `RESTARTED`.
+- `mtl_frame.opaque` belongs to the memory, not to the frame of the pipeline: a receiver gets the memory from the session below, in any order.
+- The counters are read in `st_media_status.h`. A counter must have one writer: with `has_pkt_lcore` two cores write those of an RX video session, so then `uncounted` is set.
+- ST40 RX finds lost first packets with `anc_end_*` and `anc_frame_ticks`: the gap to the marker of the frame before counts only if the frame starts one frame distance after it. Else whole frames can be lost.
+- `mtl_open()` sets `ptp_get_time_fn` to `CLOCK_TAI`. MTL alone takes `CLOCK_REALTIME`.
+- RTCP TX sets `rtcp.buffer_size`: with 0, `tv_mempool_n()` sizes the pool before `tv_init_rtcp()` fills in the default, and a TX without a deep ring stalls after about 1000 packets.
+
 ### Naming Conventions
 
 | Prefix | Component |
@@ -347,6 +372,9 @@ Pool header coloring (`mt_mempool_create_by_ops()`, `MtMempoolTest`):
     - Stop drops it once the chain pool has no mbuf out (`tv_frames_release()`), so a queue that did not drain keeps its frames. It then also hands back a frame the builder took but built no pkt of, which a ref-a-pkt session never does.
     - Recovery's frame cleanup resets it; a failed recovery keeps it (hand none back).
 - `rte_mbuf_ext_shared_info` callback (`tv_frame_free_cb`, through `tv_frames_put()`) copies the frame's meta for the callback, clears an ext frame's addr/iova (`st20_tx_get_framebuffer()` still returns the buffer during the callback), decrements frame refcnt, then calls `notify_frame_done` — so the app (or st20p) may re-arm and re-queue the frame from inside the callback
+  - The meta's `status` is COMPLETE when at least one leg sent the whole frame, else DROPPED (`st_tx_frame_status()`). Whoever throws a pkt away before a NIC took it sets the leg's bit in `frame->tx_unsent`, only on cold paths: the link down drop, the software drop of a resync or recovery, the frames a dead or link-down ring still holds. A new path that frees TX pkts must do so too (`St20TxLinkDownPipeTest.*Told*`)
+  - st30/st40 mark the leg when a pkt is built while its port has no link (`st_tx_link_count_pkt()`); `st_tx_link_burst()` drops it at its time, on the manager's queue and on a session's own one
+  - The NIC does not tell what left the wire: between the link loss and its flag (100 ms poll) an st30, st40 or copy mode frame, handed back at frame end, is still told as sent
 - **Cost without zero-copy**: memcpy at 312 MB/s per 1080p60 stream, 1.2 GB/s at 4K60. A 16-stream appliance would need ~19 GB/s just for copying — most of a NUMA node's memory bandwidth
 - NIC scatter-gather DMA: segment 1 = header mbuf (~62B), segment 2 = chain extbuf (~1260B). Requires `RTE_ETH_TX_OFFLOAD_MULTI_SEGS`
 
@@ -471,9 +499,10 @@ The pipeline layer (`st20p_rx_frame_status`) adds richer states on top of this.
     - `rte_eth_tx_done_cleanup()`: in DPDK 26.07 iavf, ice and i40e walk the `nb_tx_free` entries
       from `tx_tail` and each batch their own cleanup frees, freeing again the mbufs
       `ci_tx_xmit_cleanup()` freed and left in the sw_ring: up to the free part of the ring, ~1984
-      at `tx_free_thresh` = 2048 − 64. On a deep port `mt_dev_tx_done_cleanup()` never calls it.
+      at `tx_free_thresh` = 2048 − 64. `mt_dev_tx_done_cleanup()` and `mt_tsq_done_cleanup()` never
+      call it there (`mt_dev_tx_done_cleanup_unsafe()`); without a deep port they return -ENOTSUP.
       It runs only on TX hang recovery (`mt_txq_done_cleanup()`): video
-      `tv_queue_fatal_error()`, audio `st_audio_queue_fatal_error()`. There a deep port
+      `tv_queue_fatal_error()`, audio and ancillary `st_tx_link_renew_queue()`. There a deep port
       flushes the failed queue instead with the bounded flush alone (TX Pad Flush), so its done
       mbufs are back before the session pools go; without a sys TX mbuf for its mark it returns
       -ENOMEM rather than run the lazy loop, 2 × `nb_tx_desc` timeouts of 1-2 ms each in the
@@ -546,7 +575,7 @@ stall of one admin period):
   Why: a stats reader in a loop re-locked before each pass reached its session and kept it off every pass (`St20TxSessionLockStarvation*`)
 - Callbacks run on a scheduler thread, mid-pass, and a writer may hold a session lock while it waits for the tasklets to leave that session.
   Stats get/reset work from any callback, the session's own included, as they take no session lock
-- Everything else is not for callbacks: `*_tx_free()` and `st20p/st22p_tx_free()` return -EBUSY on the session's own scheduler thread (the calling tasklet may still use the session, and the pipeline would free a ctx the transport still calls back into); `update_destination` too, as `tv_init_hdr()` may wait for ARP (`arp_timeout_ms`, 60 s by default) and stall the scheduler;
+- Everything else is not for callbacks: `*_tx_free()` and `st20p/st22p_tx_free()` return -EBUSY on the session's own scheduler thread (the calling tasklet may still use the session, and the pipeline would free a ctx the transport still calls back into); `update_destination` too, as `mt_dst_macs()` may wait for ARP (`arp_timeout_ms`, 60 s by default) and stall the scheduler;
   `*_tx_create()` takes `tx_video_mgr_mutex`, which attach/detach hold across an untimed wait
 - The untimed wait lasts as long as the tasklets are in that one session, as the old lock did: two callback paths on different schedulers that each take the other's session with an internal `tx_video_session_get()` deadlock, as they did under the lock
 - Why: the per-session `trylock`/`unlock` is a locked `xchg` each, and the unlock after `rte_eth_tx_burst()` waits for the descriptor stores and the doorbell; it was ~19% of a saturated scheduler core. An unprotected prototype that dropped both locks went from 6.98 to 7.89 Mpps (+13%); this protocol, 28 1080p59.94 sessions at full clock:
@@ -568,9 +597,11 @@ counters under the lock, `put`, then log the copy (TX video: `tv_stat_collect()`
 ### Lock Ordering
 - Manager mutex → session spinlock (never reverse)
 - Migration: target manager mutex → source manager mutex
+- No ARP lookup under any of them: it may take `arp_timeout_ms` for each port. The creates and address updates call `mt_dst_macs()` first and pass the MACs down
 - RX flows: `rx_queues_mutex` → flow `mutex` (`impl->flow[port]`) → `vf_cmd_mutex` (leaf). An iavf VF reset holds the flow mutex from the pre to the post reset callback, on the `dpdk-iavf-event` thread, so `mt_rx_flow_create/free()` wait out a reset
   - `rv_mgr_update_src()` and `rv_mgr_detach()` reach the flow mutex under a session slot spinlock (`rv_uinit_hw()` → `mt_rxq_put()`), so other lockers of that slot (e.g. `admin_cal_cpu_busy()`) spin until a reset ends; no cycle
-- `lcore_mutex` serialises lcore get/put per instance and is a leaf, taken under `mgr_mutex`, a scheduler's `mutex` and the RX video slot spinlocks; only the lcore flock and the manager round trip run inside it. Other `instance_fd` messages (flow, UDP filter, queue, xsk map) are not serialised with it. RX auto-detect takes it on a tasklet to add a pkt lcore, where flock / IPC already blocked
+- `lcore_mutex` serialises lcore get/put per instance and is a leaf, taken under `mgr_mutex`, a scheduler's `mutex` and the RX video slot spinlocks; only the lcore flock and the manager round trip run inside it. RX auto-detect takes it on a tasklet to add a pkt lcore, where flock / IPC already blocked
+- `instance_mutex` serialises all `instance_fd` messages (lcore, flow, UDP filter, queue, xsk map) and is a leaf below it. A round trip takes at most `MT_INSTANCE_TIMEOUT_MS`; while an answer is late (`instance_late_bytes`), further requests fail at once.
 
 ### Atomics Usage
 - Frame refcnt (`rte_atomic32_t`) — TX extbuf lifecycle
@@ -1501,6 +1532,50 @@ from the `st_tx_*` copy and finish steps; keep its own per-packet stats.
 ### TX Destroy Order (Load-Bearing)
 Dependency chain: `NIC TX descriptors → hold mbufs → hold extbuf refs → point to frame buffers`
 
+`st20_tx_free()`, `st22_tx_free()`, `st30_tx_free()` and `st40_tx_free()` first run
+`st_tx_drain()` (`st_tx_drain.h`): the tasklets still run and send the frames that the session took,
+up to 1 s ahead of their time, while `get_next_frame` is replaced so that no new frame starts. It
+polls under the session's lock each ms, for at most 1.1 s plus a frame time, and stops when
+`mtl_stop()` or `mtl_abort()` runs. A TSN port has its pkts in the NIC long before their time, so `tv_drained()` also
+waits until the PTP clock of the port passed `pacing.ptp_time_cursor`: the clock the NIC launches by,
+so it holds for a second port and after a PTP step, which a TSC time does not. The lock waits for a running callback without a limit, so an app that holds a
+lock which its callback takes hangs. The flush of the shared audio and ancillary queue
+(`*_flush()`) ends at the same deadline, but has at least 100 ms for each port from its own start: a
+pool that still has pkts out after it is leaked. It runs under the manager mutex, so sessions of one
+scheduler flush one after another, and a create on that scheduler waits too. On a port that takes no packets each free may cost its full limit; frees in
+parallel threads wait at the same time. With the link down video and audio drop
+their pkts at their time, so only ancillary runs into the deadline. The pipeline frees flush
+before it (`st_tx_wait_taken()`), with the codec plugin still working (`lc_encode_destroying` /
+`lc_convert_destroying` close after the flush). Flush and drain have one limit together, the
+`free_deadline_ns` of the session: it starts again with each frame that the transport takes, so a port
+that works sends all frames, and a dead one costs 1.1 s plus a frame time, not that for each frame.
+`st_tx_drop_at_free()` before the free drops the waiting frames at once and gives the last pkts 0.1 s.
+`mtl_abort()` ends both.
+A kernel socket with send threads then has 100 ms to empty its ring (`mt_tx_socket_put()`).
+Each of these frees returns -EBUSY on the session's own scheduler thread (in a callback of any
+session): the tasklets that send the last pkts cannot run there, and in the session's own callback the
+tasklet holds the lock that the free takes.
+A new place where a tasklet keeps a pkt must be added to `*_drained()`. `tx_drained_test.cpp` runs the
+real tasklets and fails without it for frame level sessions: video with TSC, PTP and TSN pacing, audio
+with TSC pacing, ancillary. `St20TxTrsFuzz` does so for the video transmitter with every pacing way, on
+one port. Not covered: audio with RL pacing, RTP level sessions, and `inflight[]` of the video builder,
+which is never the only place as the ring is full then.
+
+The callbacks of the app run during all of this, so the handle has two steps (`mt_handle_guard.h`).
+`mt_handle_begin_destroy()` refuses each call with `MT_HANDLE_GUARD`. In a callback a call with
+`MT_HANDLE_GUARD_CLOSING` works until `mt_handle_end()`, after the last callback and before the frames
+are freed. Each other thread is refused at once: one that polls until a call fails must stop long before
+the handle is freed. This includes a thread that gives a frame back; the flush then waits for that
+frame until its limit. A callback that can run during a free runs between `mt_callbacks_begin()` and
+`mt_callbacks_end()`: a scheduler has the pair around its loop, for all tasklets, and code that other
+threads may run has it around the callback (`tv_notify_meta_done()`, the `put_frame` of the plugins). New
+code that runs callbacks outside a tasklet needs the pair. The mark covers the whole scheduler thread, so
+a tasklet of the app is not refused while closing. Use CLOSING if the call gives no new work,
+does not take the session's lock (the tasklet holds it in a callback) and does not use a pipeline's
+transport. If in doubt, use `MT_HANDLE_GUARD`.
+For video `mt_handle_end()` is inside `tv_uinit()`: a pkt that step 2 gives back can still call
+`notify_frame_done`.
+
 Actual sequence in `tv_uinit()`:
 0. direct chain only: `tv_frames_hold()` refs every frame in flight (see below)
 1. `st_tx_video_transmitter_state_cleanup()` — free software-held mbufs: `inflight[]`,
@@ -1509,6 +1584,7 @@ Actual sequence in `tv_uinit()`:
    (`mt_txq_flush()` pushes pad packets to force all session mbufs out of the NIC),
    release queue (`mt_txq_put()`), then free the pad mbufs
    - direct chain only: `tv_frames_release()` drops those refs if the chain pool has no mbuf out
+   - `mt_handle_end()` refuses the last calls on the handle
 3. `tv_uinit_sw()` — free packet ring, chain + header pools (`tv_mempool_free()`),
    then frame buffers (`tv_frames_free()` → `rte_free(frame->addr)`)
 
@@ -1597,7 +1673,16 @@ Note: `ST21_TX_STAT_WAIT_PKTS` exists in enum but is dead code (never assigned/c
 ### Slot Assignment (`rv_slots_find`, `rv_slots_open`)
 ```text
 1. SCAN (`rv_slots_find()`, inline, per packet): check active slots — if tmstamp matches, return it. A miss calls `rv_slots_open()`, noinline, once a frame:
-2. STALE (`rv_slots_in_past()`): If T < active slot's tmstamp → drop packet (old frame)
+2. STALE (`rv_slots_in_past()`): If T < every slot's tmstamp → drop packet (old frame).
+   A pkt further behind than `ST_RX_VIDEO_RESTART_FRAMES` (3), with two ports 500 ms
+   (`ST_RX_VIDEO_PATH_DIFF_TICKS`), cannot be late. It opens the slot as a sender restart once its
+   port's stream is 1.5 frames past that port's kept pkt (`restart_tmstamp[]`) and no port sent a
+   new or a late pkt since. After a restart the slots alone do not tell old from new:
+   - up to 500 ms behind `restart_end` (the newest frame before it) and no next frame of the new
+     stream: late from the old stream, dropped
+   - more than 3 frames behind `restart_newest` (the restart pkt, then newer complete frames):
+     late or judged as a restart as above, also if it is newer than a slot. Else two streams
+     alternate on the two slots
 3. DMA GUARD (`rv_slots_dma_wait()`): If the session has copies pending (!mt_dma_empty(), lender nb_borrowed > 0)
    → rv_dma_flush(): copies go to the engine once per tasklet pass, so a burst holding
    frame N's tail and N+1's head gets here with N's copies unsubmitted. Submit them and
@@ -1645,9 +1730,8 @@ Complete → `rv_st20_frame_end()` → `ST_FRAME_STATUS_COMPLETE`. Incomplete/ev
 Frame ownership at `notify_frame_ready`: a complete frame it refuses (< 0) the session puts back itself,
 but an incomplete one belongs to the receiver whatever it returns; in-tree receivers put it back and
 return -1. The `uframe_pg_callback` return is ignored, so a refused payload still counts toward `recv_size`.
-Known follow-up: `rv_st22_frame_deliver()` hands incomplete frames over the same way, and
-`rx_st22p_frame_ready()` does not put back one it refuses (not ready, no framebuff), which leaks a
-transport frame per refusal with `ST22P_RX_FLAG_RECEIVE_INCOMPLETE_FRAME`.
+`rv_st22_frame_deliver()` hands incomplete frames over the same way, and `rx_st22p_refuse_frame()`
+puts back in the same way one that st22p refuses.
 
 ### Inflight Pattern (Cooperative Non-Blocking Retry)
 - **Builder inflight**: ring full → save packets to `s->inflight[port][]` → return → retry next iteration
@@ -1660,6 +1744,22 @@ When TX queue hangs (`tv_queue_fatal_error`):
 2. Acquire new queue → `tv_mempool_free()` → `tv_mempool_init()` with new name suffix
 3. Reset state → notify app (`ST_EVENT_RECOVERY_ERROR`)
 4. If recovery fails → `s->active = false` → `ST_EVENT_FATAL_ERROR`
+
+st30 and st40 do the same for the manager's queue (`st_audio_queue_fatal_error()`, `st_ancillary_queue_fatal_error()`) and for a session's own queues, RL ones at the trained rate (`tx_audio_session_own_queue_hung()`, `tx_ancillary_session_own_queue_hung()`):
+
+- `st_tx_link_burst()` starts the hang time at the first refused burst and clears it at each pkt taken, so idle time and time with no link do not count
+- `st_tx_link_renew_queue()` gives a queue up only with a new one in hand, then `tx_audio_session_recover()` or its ancillary twin renews each session on it
+- With no new one the leg is `tx_link[].hung`: each pkt still tries the old queue at its time and is dropped if refused, so the session comes back by itself. All legs hung is `ST_EVENT_FATAL_ERROR`, told once for each `hang_id`; coming back is `ST_EVENT_RECOVERY_ERROR`. `s->active` goes false only when the new pools fail
+- A new queue that hangs before it completed a pkt (`unproven`) is kept: the port stands, and swaps would use up its queues, as a fatal queue is never given again
+- An attach on a hung manager queue sets `renew`: the transmitter tries once more to get a queue
+
+A kernel port has no other queue that would help. `mt_dev_link_poll()` sets its `link_down` from the interface's `IFF_RUNNING`. One that takes nothing for 1 s with the link up is `tx_link[].hung` for video too: the leg drops what the socket refuses until it takes a pkt. That tells `ST_EVENT_RECOVERY_ERROR`, never `ST_EVENT_FATAL_ERROR`.
+A send that fails with another errno than "full for a moment" (`tx_socket_refused()`), as with a firewall rule, is final for its pkt: `mt_txq_entry.refused` has the errno after a burst of 0, and the leg is hung at once, so neither leg waits. A rule that refuses now and then is told once a second for each leg (`st_tx_link_hung()`).
+The send threads of a fast queue drop the pkt and set `mt_tx_socket_entry.refused`. A pkt that another thread sent clears it only after a burst told of it (then it is negative), else the frame passes for sent. `burst_refused` is what the burst went by: a second read may find 0, and the pkt leaves twice.
+On such a socket an ANC pkt marks its frame when its burst drops it, not at build. Audio is built up to 10 ms ahead: a drop marks the frame in build only if the pkt is of that frame, and the build marks frames from the second refused pkt in a row on (`tx_link[].lasts`).
+st30 and st40 keep the socket then, but for one new one after a link up (`renew`): an interface made again has a new index
+
+Each st30 or st40 session has its own socket on a kernel socket port: `shared_queue[]` is per session port and false there. On one socket nobody knows whose pkt the kernel refused, and a full one blocks every session of the scheduler. A NIC or AF_XDP port of the same session stays on the manager's queue, as its queues are few
 
 ### RTCP Retransmission
 Custom format (RTCP type 204, name "IMTL"):
@@ -1678,8 +1778,14 @@ Custom format (RTCP type 204, name "IMTL"):
 **Audio/Ancillary RX** — Timestamp-based dedup:
 - Reject packets where RTP timestamp ≤ current (`mt_seq32_greater`)
 - Ancillary also checks `seq_id` via `mt_seq16_greater`
-- Safety valve: after `ST_SESSION_REDUNDANT_ERROR_THRESHOLD = 20` consecutive rejects, bypass filter
-- "redundant error threshold reached" in logs → investigate source
+- Sender restart (`st_rx_sender_restarted()`, `st_rx_restart.h`): when a port sends only old
+  packets for `ST_RX_RESTART_NS` (45 ms) and no port a new one meanwhile, the session joins that
+  stream as with its first packet. This must be so on each port, or the packets more than
+  `ST_RX_RESTART_LATE_MS` (500 ms) old: with a dead port, the other may only have the longer path.
+  With one port audio waits only 20 packet times, and ANC one frame when just the packet numbers
+  went back. With two ports, a gap in arrival that the timestamps do not have (a tasklet stall) does
+  not count
+- "the sender started again" in logs → investigate source
 
 **TX Redundancy**: Clone packet with different headers for second port. Clone shares same chain payload mbuf (refcnt incremented). Frame not free until BOTH ports complete DMA.
 
@@ -1802,6 +1908,11 @@ Well-known group `224.0.0.1` always joined for IGMP query reception (unless kern
 | **Shared TX Queue (TSQ)** | Low-bandwidth sessions | Spinlock-protected, multiple sessions enqueue |
 | **RSS** | Fallback | Hash-based distribution, no per-flow control |
 
+A burst of one session on a shared TX queue frees mbufs of the others and runs their `notify_frame_done`.
+`tx_mutex` covers all that sends or frees mbufs of the ring. A free that could not flush, as with the link
+down, first turns the free callbacks of its frames off, reads their counts, and then calls `mt_txq_sync()`:
+after it no other session is in a callback of this one (`tv_frames_leave_shared_queues()`).
+
 ### TX Pad Flush
 `mt_txq_flush()` → `mt_dpdk_flush_tx_queue()` / `mt_tsq_flush()` frees every mbuf queued before it:
 - Lazy ports (the PMD frees an mbuf when it reuses the slot): `mt_if_nb_tx_burst(impl, port) × 2` pad packets (for DPDK ports, `nb_tx_burst = nb_tx_desc`), one burst each with a 1 ms timeout (10 ms on a shared queue).
@@ -1883,7 +1994,7 @@ Hierarchy: port → shapers (max 128, `MT_MAX_RL_ITEMS`). Each shaper = one sess
 
 ### Multi-Process
 Not supported: `dev_eal_init()` always passes `--in-memory`, so no DPDK runtime files exist for a `--proc-type=secondary` process to attach to.
-Independent MTL processes (one EAL each, e.g. on separate VFs) coordinate lcore use through MtlManager instead, or without it through the SysV shm table in `mt_sch.c`.
+Independent MTL processes (one EAL each, e.g. on separate VFs) coordinate lcore use through MtlManager instead, or without it through the SysV shm table in `mt_sch.c`. `mtl_init()` takes the shm table only when no manager runs (ENOENT, ECONNREFUSED), it has no right to connect (EACCES, EPERM) or the manager refuses the instance; with one that does not answer in 10 s it fails.
 Both key an lcore by its ID, and the ID is the CPU ID.
 `dev_eal_init()` passes `--remap-lcore-ids` only when the host has more CPUs (`_SC_NPROCESSORS_CONF`) than `RTE_MAX_LCORE`, and warns: with it every process numbers its CPUs 0, 1, 2, ... and claims the same IDs.
 `script/mtl_build_dpdk.sh` sets `max_lcores` to the build host's CPU count, at least 128, or `DPDK_MAX_LCORES`, so `RTE_MAX_LCORE` covers every CPU of the build host.
@@ -1941,6 +2052,7 @@ Key CLI flags: `--p_port`, `--r_port`, `--port_list`, `--lcores`, `--dma_dev`, `
 | `St30_tx`/`St30_rx` | Audio session |
 | `St30p` | Audio pipeline |
 | `St40_tx`/`St40_rx` | Ancillary |
+| `SessionVideo`/`SessionCompressed`/`SessionAudio`/`SessionAnc` | `mtl_session.h`; `session_api/README.md` maps the pipeline cases to them |
 | `Sch` | Scheduler create/tasklet registration |
 | `Dma` | DMA copy/fill sweeps |
 | `Cvt` | DMA conversion tiers (`dma_auto`, `dma_avx512`, `dma_avx512_vbmi2`); the stateless conversions are in UnitTest (`tests/unit/fmt/cvt_test.cpp`) |

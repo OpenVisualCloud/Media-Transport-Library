@@ -149,8 +149,19 @@ int ut40p_tx_next_frame(ut40p_tx_ctx* ctx, uint16_t* idx) {
 }
 
 int ut40p_tx_frame_done(ut40p_tx_ctx* ctx, uint16_t idx) {
+  return ut40p_tx_frame_done_status(ctx, idx, ST_FRAME_STATUS_COMPLETE);
+}
+
+void ut40p_tx_frames_counted(ut40p_tx_ctx* ctx, uint64_t* sent, uint64_t* dropped) {
+  *sent = atomic_load(&ctx->pipeline.stat_frames_sent);
+  *dropped = atomic_load(&ctx->pipeline.stat_frames_dropped);
+}
+
+int ut40p_tx_frame_done_status(ut40p_tx_ctx* ctx, uint16_t idx,
+                               enum st_frame_status status) {
   struct st40_tx_frame_meta meta;
   memset(&meta, 0, sizeof(meta));
+  meta.status = status;
   return tx_st40p_frame_done(&ctx->pipeline, idx, &meta);
 }
 
@@ -181,8 +192,14 @@ uint64_t ut40p_tx_stat_frames_sent(const ut40p_tx_ctx* ctx) {
 
 static struct st40_tx_ops ut40p_tx_transport_ops;
 
+/* experimental/media_time_harness.h: makes the session of the ut_tx*_ctx that mt is */
+static st40_tx_handle (*ut40p_app_create)(void* session, struct st40_tx_ops* ops,
+                                          int pkts);
+static int ut40p_app_pkts;
+
 st40_tx_handle ut40p_tx_capture_create(mtl_handle mt, struct st40_tx_ops* ops) {
   (void)mt;
+  if (ut40p_app_create) return ut40p_app_create(mt, ops, ut40p_app_pkts);
   ut40p_tx_transport_ops = *ops;
   return NULL;
 }
@@ -192,6 +209,25 @@ void ut40p_tx_set_notify_frame_late(ut40p_tx_ctx* ctx,
                                     void* priv) {
   ctx->pipeline.ops.notify_frame_late = cb;
   ctx->pipeline.ops.priv = priv;
+}
+
+int ut40p_tx_transport_event(ut40p_tx_ctx* ctx, bool flag,
+                             int (*cb)(void* priv, enum st_event event, void* args),
+                             void* priv, enum st_event event) {
+  st40_tx_handle transport = ctx->pipeline.transport;
+  ctx->pipeline.ops.notify_event = cb;
+  if (flag)
+    ctx->pipeline.ops.flags |= ST40P_TX_FLAG_NOTIFY_EVENT;
+  else
+    ctx->pipeline.ops.flags &= ~ST40P_TX_FLAG_NOTIFY_EVENT;
+  ctx->pipeline.ops.priv = priv;
+  memset(&ut40p_tx_transport_ops, 0, sizeof(ut40p_tx_transport_ops));
+  tx_st40p_create_transport(&ctx->impl, &ctx->pipeline, &ctx->pipeline.ops);
+  ctx->pipeline.transport = transport;
+  if (!(ut40p_tx_transport_ops.flags & ST40_TX_FLAG_NOTIFY_EVENT) ||
+      !ut40p_tx_transport_ops.notify_event)
+    return -ENOENT;
+  return ut40p_tx_transport_ops.notify_event(ut40p_tx_transport_ops.priv, event, NULL);
 }
 
 int ut40p_tx_transport_report_late(ut40p_tx_ctx* ctx, uint64_t epoch_skipped) {
@@ -227,3 +263,47 @@ void ut40p_tx_set_notify_frame_done(ut40p_tx_ctx* ctx,
   ctx->pipeline.ops.notify_frame_done = cb;
   ctx->pipeline.ops.priv = priv;
 }
+
+#include "experimental/media_time_harness.h"
+
+int ut40p_tx_app_open(ut40p_tx_ctx* ctx, void* session, bool media, uint64_t delay_ns,
+                      enum st_fps fps, bool interlaced, int pkts) {
+  static _Atomic uint64_t ended[MTL_CAUSE_SLOTS];
+  struct st40p_tx_ctx* p = &ctx->pipeline;
+  p->impl = session;
+  p->ops.flags = media ? ST40P_TX_FLAG_USER_PACING | ST40P_TX_FLAG_USER_TIMESTAMP : 0;
+  p->ops.framebuff_cnt = ctx->framebuff_cnt;
+  p->ops.fps = fps;
+  p->ops.interlaced = interlaced;
+  st_frame_period_ns(fps, &p->frame_period_ns);
+  if (media) {
+    struct st_fps_timing tm;
+    st_get_fps_timing(fps, &tm);
+    st_tx_media_init(&p->media, tm.mul, tm.den, interlaced, delay_ns);
+    static _Atomic uint64_t taken;
+    p->media.ended = ended;
+    p->media.taken = &taken;
+  }
+  ut40p_app_create = ut_txa_app_create;
+  ut40p_app_pkts = pkts;
+  int ret = tx_st40p_create_transport(session, p, &p->ops);
+  ut40p_app_create = NULL;
+  return ret;
+}
+
+void ut40p_tx_app_submit(ut40p_tx_ctx* ctx, void* frame, uint64_t media_time) {
+  st_tx_media_set(&ctx->pipeline.media, st40p_tx_media_frame(frame), media_time);
+}
+
+void ut40p_tx_app_result(ut40p_tx_ctx* ctx, int idx, struct ut_app_result* r) {
+  struct st_tx_media_frame* f = &ctx->framebuffs[idx].media;
+  *r = (struct ut_app_result){f->news, f->cause, f->index, f->margin_ns, f->start};
+  f->news = false;
+}
+
+#include "experimental/media_status_harness.h"
+
+UT_MEDIA_NUMBERS(ut40p_tx_media_numbers, ut40p_tx_ctx, st40p_tx_media_status,
+                 struct st_tx_ancillary_session_handle_impl,
+                 struct st_tx_ancillary_session_impl,
+                 ut_numbers_tx(&s->port_user_stats.common))

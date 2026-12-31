@@ -7,6 +7,10 @@
  *
  * Interfaces for st2110-20/22 transport.
  *
+ * DEPRECATION NOTICE: the calls st20_* and st22_* of the sessions will be deprecated in
+ * the next release. Use the session API, experimental/mtl_session.h, for new programs.
+ * How to move: doc/guide/from_old_api.md. Not deprecated: the functions that calculate
+ * with formats. The formats, pacing and packing are in st_types.h.
  */
 
 #include "st_api.h"
@@ -310,47 +314,6 @@ typedef struct st_rx_video_session_handle_impl* st20_rx_handle;
 typedef struct st22_rx_video_session_handle_impl* st22_rx_handle;
 
 /**
- * Pacing type of st2110-20(video) sender
- */
-enum st21_pacing {
-  ST21_PACING_NARROW = 0, /**< narrow gapped sender */
-  ST21_PACING_WIDE,       /**< wide sender */
-  ST21_PACING_LINEAR,     /**< narrow linear sender */
-  ST21_PACING_MAX,        /**< max value of this enum */
-};
-
-/**
- * Format type of st2110-20(video) streaming
- */
-enum st20_fmt {
-  ST20_FMT_YUV_422_10BIT = 0, /**< 10-bit YUV 4:2:2 */
-  ST20_FMT_YUV_422_8BIT,      /**< 8-bit YUV 4:2:2 */
-  ST20_FMT_YUV_422_12BIT,     /**< 12-bit YUV 4:2:2 */
-  ST20_FMT_YUV_422_16BIT,     /**< 16-bit YUV 4:2:2 */
-  ST20_FMT_YUV_420_8BIT,      /**< 8-bit YUV 4:2:0 */
-  ST20_FMT_YUV_420_10BIT,     /**< 10-bit YUV 4:2:0 */
-  ST20_FMT_YUV_420_12BIT,     /**< 12-bit YUV 4:2:0 */
-  ST20_FMT_YUV_420_16BIT,     /**< 16-bit YUV 4:2:0 */
-  ST20_FMT_RGB_8BIT,          /**< 8-bit RGB */
-  ST20_FMT_RGB_10BIT,         /**< 10-bit RGB */
-  ST20_FMT_RGB_12BIT,         /**< 12-bit RGB */
-  ST20_FMT_RGB_16BIT,         /**< 16-bit RGB */
-  ST20_FMT_YUV_444_8BIT,      /**< 8-bit YUV 4:4:4 */
-  ST20_FMT_YUV_444_10BIT,     /**< 10-bit YUV 4:4:4 */
-  ST20_FMT_YUV_444_12BIT,     /**< 12-bit YUV 4:4:4 */
-  ST20_FMT_YUV_444_16BIT,     /**< 16-bit YUV 4:4:4 */
-  /*
-   * Below are the formats which not compatible with st2110 rfc4175.
-   * Ex, user want to transport ST_FRAME_FMT_YUV422PLANAR10LE directly with padding on the
-   * network and no color convert required.
-   */
-  ST20_FMT_YUV_422_PLANAR10LE, /**< 10-bit YUV 4:2:2 planar little endian. Experimental
-                                  now, how to support ext frame? */
-  ST20_FMT_V210,               /**< 10-bit YUV 422 V210 */
-  ST20_FMT_MAX,                /**< max value of this enum */
-};
-
-/**
  * Session type of st2110-20(video) streaming
  */
 enum st20_type {
@@ -391,16 +354,6 @@ enum st22_pack_type {
   ST22_PACK_SLICE,
   /** max value of this enum */
   ST22_PACK_MAX,
-};
-
-/**
- * Session packing mode of st2110-20(video) streaming
- */
-enum st20_packing {
-  ST20_PACKING_BPM = 0, /**< block packing mode */
-  ST20_PACKING_GPM,     /**< general packing mode */
-  ST20_PACKING_GPM_SL,  /**< general packing mode, single scan line */
-  ST20_PACKING_MAX,     /**< max value of this enum */
 };
 
 /**
@@ -451,6 +404,13 @@ struct st20_tx_frame_meta {
   const void* user_meta;
   /** size for meta data buffer */
   size_t user_meta_size;
+  /**
+   * Set by lib for notify_frame_done: ST_FRAME_STATUS_COMPLETE when at least one session
+   * port sent the whole frame, else ST_FRAME_STATUS_DROPPED. A session that copies its
+   * frames (no zero copy) gives one back when its pkts are built: those still queued when
+   * a link or TX queue fails are told as COMPLETE.
+   */
+  enum st_frame_status status;
 };
 
 /**
@@ -459,60 +419,6 @@ struct st20_tx_frame_meta {
 struct st20_tx_slice_meta {
   /** Ready lines */
   uint16_t lines_ready;
-};
-
-/**
- * st20 rx timing parser meta for each frame as defined in SMPTE ST2110-21.
- * Referenced from
- * `https://github.com/ebu/pi-list/blob/master/docs/video_timing_analysis.md`.
- *
- * cinst: Instantaneous value of the Retwork Compatibility model C.
- * vrx: Measured level of the Virtual Receive Buffer.
- * ipt: Inter-packet time, ns
- * fpt: First Packet Time measured between frame/field reference time and the first
- *      captured packet of a frame/field. Unit: ns
- * latency: TPA0(Actual measured arrival time of a packet) - RTP Timestamp. Unit: ns
- * rtp_offset: RTP OFFSET = RTP Timestamp - N x Tframe, unit: timestamp ticks
- * rtp_ts_delta: Delta between RTP timestamps of 2 consecutive frames/fields,
- *               unit: timestamp ticks.
- */
-struct st20_rx_tp_meta {
-  /** the max of cinst for current frame */
-  int32_t cinst_max;
-  /** the min of cinst for current frame */
-  int32_t cinst_min;
-  /** the average of cinst for current frame */
-  float cinst_avg;
-  /** the max of vrx for current frame */
-  int32_t vrx_max;
-  /** the min of vrx for current frame */
-  int32_t vrx_min;
-  /** the average of vrx for current frame */
-  float vrx_avg;
-  /** the max of ipt(Inter-packet time, ns) for current frame */
-  int32_t ipt_max;
-  /** the min of ipt(Inter-packet time, ns) for current frame */
-  int32_t ipt_min;
-  /** the average of ipt(Inter-packet time, ns) for current frame */
-  float ipt_avg;
-
-  /** fpt(ns) for current frame */
-  int32_t fpt;
-  /** latency(ns) for current frame */
-  int32_t latency;
-  /** rtp_offset(ticks) for current frame */
-  int32_t rtp_offset;
-  /** rtp_ts_delta(ticks) for current frame */
-  int32_t rtp_ts_delta;
-  /** RX timing parser compliant result */
-  enum st_rx_tp_compliant compliant;
-  /** the failed cause if compliant is not ST_RX_TP_COMPLIANT_NARROW */
-  char failed_cause[64];
-  /** TAI timestamp measured right after first packet of the frame was received */
-  uint64_t receive_timestamp;
-
-  /* packets count in current report meta */
-  uint32_t pkts_cnt;
 };
 
 /** st20 rx timing parser pass critical */
@@ -582,7 +488,7 @@ struct st20_rx_frame_meta {
   uint64_t timestamp_last_pkt;
   /** first packet time in ns to the start of current epoch */
   int64_t fpt;
-  /** Timestamp value in the rtp header */
+  /** Timestamp value in the rtp header, can go back when the sender starts again */
   uint32_t rtp_timestamp;
   /**
    * The received user meta data buffer for current frame.
@@ -680,6 +586,13 @@ struct st22_tx_frame_meta {
   uint32_t rtp_timestamp;
   /** epoch */
   uint64_t epoch;
+  /**
+   * Set by lib for notify_frame_done: ST_FRAME_STATUS_COMPLETE when at least one session
+   * port sent the whole frame, else ST_FRAME_STATUS_DROPPED. A session that copies its
+   * frames (no zero copy) gives one back when its pkts are built: those still queued when
+   * a link or TX queue fails are told as COMPLETE.
+   */
+  enum st_frame_status status;
 };
 
 /**
@@ -692,7 +605,7 @@ struct st22_rx_frame_meta {
   enum st10_timestamp_fmt tfmt;
   /** Frame timestamp value */
   uint64_t timestamp;
-  /** Timestamp value in the rtp header */
+  /** Timestamp value in the rtp header, can go back when the sender starts again */
   uint32_t rtp_timestamp;
   /** Frame total size */
   size_t frame_total_size;
@@ -1192,10 +1105,10 @@ struct st20_tx_ops {
   /**
    * Optional for ST20_TYPE_FRAME_LEVEL/ST20_TYPE_SLICE_LEVEL.
    * The callback when lib finish the sending of one frame, frame_idx indicate the
-   * done frame. It implicit means the frame ownership is transferred to app. And only
-   * non-block method can be used within this callback as it run from lcore tasklet
-   * routine. st20_tx_get_framebuffer() returns an ext frame's buffer only until this
-   * callback returns, unless the frame is set again.
+   * done frame, meta->status tells if it was sent. It implicit means the frame ownership
+   * is transferred to app. And only non-block method can be used within this callback as
+   * it run from lcore tasklet routine. st20_tx_get_framebuffer() returns an ext frame's
+   * buffer only until this callback returns, unless the frame is set again.
    */
   int (*notify_frame_done)(void* priv, uint16_t frame_idx,
                            struct st20_tx_frame_meta* meta);
@@ -1355,9 +1268,9 @@ struct st22_tx_ops {
   /**
    * Optional for ST22_TYPE_FRAME_LEVEL.
    * The callback when lib finish the sending of current frame, frame_idx indicate the
-   * done frame. It implicit means the frame ownership is transferred to app. And only
-   * non-block method can be used within this callback as it run from lcore tasklet
-   * routine.
+   * done frame, meta->status tells if it was sent. It implicit means the frame ownership
+   * is transferred to app. And only non-block method can be used within this callback as
+   * it run from lcore tasklet routine.
    */
   int (*notify_frame_done)(void* priv, uint16_t frame_idx,
                            struct st22_tx_frame_meta* meta);
@@ -1546,6 +1459,9 @@ struct st20_rx_ops {
    *   - 0: if app consume the frame successful. App should call st20_rx_put_framebuff
    * to return the frame when it finish the handling
    *   < 0: the error code if app can't handle, lib will call st20_rx_put_framebuff then.
+   * But an incomplete frame (ST20_RX_FLAG_RECEIVE_INCOMPLETE_FRAME) stays with the app:
+   * it always has to call st20_rx_put_framebuff itself. If the create has not returned
+   * yet, keep the frame and put it back after.
    * And only non-block method can be used in this callback as it run from lcore tasklet
    * routine.
    */
@@ -1707,6 +1623,9 @@ struct st22_rx_ops {
    *   - 0: if app consume the frame successful. App should call st22_rx_put_framebuff
    * to return the frame when it finish the handling
    *   < 0: the error code if app can't handle, lib will free the frame then.
+   * But an incomplete frame (ST22_RX_FLAG_RECEIVE_INCOMPLETE_FRAME) stays with the app:
+   * it always has to call st22_rx_put_framebuff itself. If the create has not returned
+   * yet, keep the frame and put it back after.
    * Only for ST22_TYPE_FRAME_LEVEL.
    * And only non-block method can be used in this callback as it run from lcore tasklet
    * routine.
@@ -1806,7 +1725,8 @@ struct st20_rx_user_stats {
    *     ST20_RX_FLAG_RECEIVE_INCOMPLETE_FRAME is set). For ST22 the
    *     pipeline always delivers, so the two should match.
    *   - common.stat_frames_dropped: pipeline back-pressure (no free user
-   *     slot). Independent of this counter.
+   *     slot; ST20p adds stat_slot_get_frame_fail). Independent of this
+   *     counter.
    *
    * Use stat_frames_incomplete for wire-loss diagnostics; use
    * common.stat_frames_corrupted for app-visible delivery quality.
@@ -1859,6 +1779,23 @@ st20_tx_handle st20_tx_create(mtl_handle mt, struct st20_tx_ops* ops);
 /**
  * Free the tx st2110-20(video) session.
  *
+ * Frames that the session took with get_next_frame are sent first, each at its time. No
+ * new frame is taken. This takes at most about 1.1 s plus the time of a frame, as a frame
+ * starts at most 1 s ahead; pkts that the port did not take by then are dropped.
+ * mtl_abort() ends this wait at once.
+ * On a port that takes no packets each free may take this long, one after another; free
+ * the sessions in parallel, each in its own thread, if that matters.
+ * In slice mode the free does not wait for lines that another thread would still deliver.
+ *
+ * The callbacks of the session still run during the free. Do not hold a lock that a
+ * callback takes, or the free never returns; callbacks must not block, and what they use
+ * must stay valid until the free returns.
+ * During the free only the session's callbacks may still use the handle; stop all other
+ * threads and your own tasklets first.
+ * In a callback the calls that read the session, such as st20_tx_get_framebuffer, and
+ * st20_tx_set_ext_frame work until the free returns. st20_tx_get_mbuf,
+ * st20_tx_put_mbuf and st20_tx_update_destination fail from the start of the free.
+ *
  * @note Do not call it from any callback.
  * @param handle
  *   The handle to the tx st2110-20(video) session.
@@ -1874,7 +1811,10 @@ int st20_tx_free(st20_tx_handle handle);
  * Online update the destination info for the tx st2110-20(video) session.
  *
  * @note Do not call it from any callback. It takes the per-session spinlock, waits until
- * the session's tasklets are done with it, and may wait for ARP.
+ * the session's tasklets are done with it, and may wait for ARP, see
+ * arp_timeout_s in struct mtl_init_params. The session goes on with the old address
+ * until the answer comes, and also if none comes.
+ * Call it from one thread at a time.
  * @param handle
  *   The handle to the tx st2110-20(video) session.
  * @param dst
@@ -2143,7 +2083,10 @@ st22_tx_handle st22_tx_create(mtl_handle mt, struct st22_tx_ops* ops);
  * Online update the destination info for the tx st2110-22(compressed video) session.
  *
  * @note Do not call it from any callback. It takes the per-session spinlock, waits until
- * the session's tasklets are done with it, and may wait for ARP.
+ * the session's tasklets are done with it, and may wait for ARP, see
+ * arp_timeout_s in struct mtl_init_params. The session goes on with the old address
+ * until the answer comes, and also if none comes.
+ * Call it from one thread at a time.
  * @param handle
  *   The handle to the tx st2110-22(compressed video) session.
  * @param dst
@@ -2157,6 +2100,22 @@ int st22_tx_update_destination(st22_tx_handle handle, struct st_tx_dest_info* ds
 
 /**
  * Free the tx st2110-22(compressed video) session.
+ *
+ * Frames that the session took with get_next_frame are sent first, each at its time. No
+ * new frame is taken. This takes at most about 1.1 s plus the time of a frame, as a frame
+ * starts at most 1 s ahead; pkts that the port did not take by then are dropped.
+ * mtl_abort() ends this wait at once.
+ * On a port that takes no packets each free may take this long, one after another; free
+ * the sessions in parallel, each in its own thread, if that matters.
+ *
+ * The callbacks of the session still run during the free. Do not hold a lock that a
+ * callback takes, or the free never returns; callbacks must not block, and what they use
+ * must stay valid until the free returns.
+ * During the free only the session's callbacks may still use the handle; stop all other
+ * threads and your own tasklets first.
+ * In a callback st22_tx_get_fb_addr and st22_tx_get_sch_idx work until the free returns.
+ * st22_tx_get_mbuf, st22_tx_put_mbuf and st22_tx_update_destination fail from the start
+ * of the free.
  *
  * @note Do not call it from any callback.
  * @param handle

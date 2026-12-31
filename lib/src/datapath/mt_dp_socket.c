@@ -16,6 +16,9 @@
 /* largest receive buffer rx_socket_init_fd asks the kernel for */
 #define MT_RX_DP_SOCKET_RCVBUF_MAX (4 * 1024 * 1024)
 
+/* how long a TX socket that is freed may still try to send the pkts of its ring */
+#define TX_SOCKET_STOP_TIMEOUT_NS ((uint64_t)(100 * NS_PER_MS))
+
 #ifndef UDP_SEGMENT
 /* fix for centos build */
 #define UDP_SEGMENT 103 /* Set GSO segmentation size */
@@ -48,6 +51,28 @@ static inline int tx_socket_verify_mbuf(struct rte_mbuf* m) {
   }
 
   return 0;
+}
+
+/* After a failed send: 0 to try the pkt again, as the socket is full or errno tells of an
+ * earlier pkt, else the errno of a kernel that will not send this one. */
+static int tx_socket_refused(struct mt_tx_socket_entry* entry) {
+  int err = errno;
+
+  if (err == EAGAIN || err == ENOBUFS || err == ENOMEM || err == EINTR ||
+      err == ECONNREFUSED)
+    err = 0;
+  /* another thread's refusal stays until a burst told of it */
+  if (err || !entry->ring) rte_atomic32_set(&entry->refused, err);
+  return err;
+}
+
+/* A thread sent a pkt: the kernel sends again. Not before a burst told of the refusal, as
+ * the frame of that pkt would pass for sent. */
+static inline void tx_socket_sent(struct mt_tx_socket_entry* entry) {
+  int err = rte_atomic32_read(&entry->refused);
+
+  if (unlikely(err < 0))
+    rte_atomic32_cmpset((volatile uint32_t*)&entry->refused.cnt, err, 0);
 }
 
 static int tx_socket_send_mbuf(struct mt_tx_socket_thread* t, struct rte_mbuf* m) {
@@ -83,7 +108,7 @@ static int tx_socket_send_mbuf(struct mt_tx_socket_thread* t, struct rte_mbuf* m
   if (send != payload_len) {
     dbg("%s(%d,%d), sendto fail, len %" PRId64 " send %" PRId64 "\n", __func__, port, fd,
         payload_len, send);
-    return -EBUSY;
+    return tx_socket_refused(entry) ? -EIO : -EBUSY;
   }
   if (stats) {
     stats->tx_packets++;
@@ -137,6 +162,7 @@ static uint16_t tx_socket_send_mbuf_gso(struct mt_tx_socket_thread* t,
         if (write != (gso_sz * gso_cnt)) {
           dbg("%s(%d,%d), sendmsg 1 fail, len %u send %" PRId64 "\n", __func__, port, fd,
               gso_sz * gso_cnt, write);
+          (void)tx_socket_refused(entry);
           return tx;
         }
         tx += gso_cnt;
@@ -155,6 +181,7 @@ static uint16_t tx_socket_send_mbuf_gso(struct mt_tx_socket_thread* t,
       if (write != payload_len) {
         dbg("%s(%d,%d), sendto fail, len %u send %" PRId64 "\n", __func__, port, fd,
             payload_len, write);
+        (void)tx_socket_refused(entry);
         return tx;
       }
       tx++;
@@ -172,6 +199,7 @@ static uint16_t tx_socket_send_mbuf_gso(struct mt_tx_socket_thread* t,
     if (write != (gso_sz * gso_cnt)) {
       dbg("%s(%d,%d), sendmsg fail, len %u send %" PRId64 "\n", __func__, port, fd,
           gso_sz * gso_cnt, write);
+      (void)tx_socket_refused(entry);
       return tx;
     }
     dbg("%s(%d,%d), sendmsg succ, len %u send %" PRId64 "\n", __func__, port, fd,
@@ -188,6 +216,15 @@ static uint16_t tx_socket_send_mbuf_gso(struct mt_tx_socket_thread* t,
   return tx;
 }
 
+/* deadline: the stop_deadline_ns of the entry */
+static bool tx_socket_stop_now(uint64_t deadline) {
+  return deadline && mt_get_monotonic_time() > deadline;
+}
+
+static uint64_t tx_socket_stop_deadline(struct mt_tx_socket_entry* entry) {
+  return atomic_load_explicit(&entry->stop_deadline_ns, memory_order_acquire);
+}
+
 static void* tx_socket_thread_loop(void* arg) {
   struct mt_tx_socket_thread* t = arg;
   struct mt_tx_socket_entry* entry = t->parent;
@@ -196,12 +233,19 @@ static void* tx_socket_thread_loop(void* arg) {
   int ret;
 
   info("%s(%d,%d), start\n", __func__, port, t->fd);
-  while (rte_atomic32_read(&t->stop_thread) == 0) {
+  while (true) {
+    /* read before the ring: once it is set no pkt comes, so an empty ring is the end */
+    uint64_t deadline = tx_socket_stop_deadline(entry);
+    if (tx_socket_stop_now(deadline)) break;
     ret = rte_ring_mc_dequeue(entry->ring, (void**)&m);
-    if (ret < 0) continue;
+    if (ret < 0) {
+      if (deadline) break;
+      continue;
+    }
     do {
       ret = tx_socket_send_mbuf(t, m);
-    } while ((ret < 0) && (rte_atomic32_read(&t->stop_thread) == 0));
+    } while ((ret == -EBUSY) && !tx_socket_stop_now(tx_socket_stop_deadline(entry)));
+    if (ret >= 0) tx_socket_sent(entry);
     rte_pktmbuf_free(m);
   }
   info("%s(%d,%d), stop\n", __func__, port, t->fd);
@@ -216,7 +260,7 @@ static int tx_socket_init_thread_data(struct mt_tx_socket_thread* t) {
   int idx = t->idx;
   int fd = socket(AF_INET, SOCK_DGRAM, 0);
   if (fd < 0) {
-    err("%s(%d,%d), socket open fail %d\n", __func__, port, idx, fd);
+    err("%s(%d,%d), socket open fail %d: %s\n", __func__, port, idx, fd, strerror(errno));
     return fd;
   }
   t->fd = fd;
@@ -225,7 +269,8 @@ static int tx_socket_init_thread_data(struct mt_tx_socket_thread* t) {
   /* non-blocking */
   ret = mt_fd_set_nonbolck(fd);
   if (ret < 0) {
-    err("%s(%d,%d), set nonbolck fail %d\n", __func__, port, idx, ret);
+    err("%s(%d,%d), set nonbolck fail %d: %s\n", __func__, port, idx, ret,
+        strerror(errno));
     return ret;
   }
 
@@ -233,7 +278,8 @@ static int tx_socket_init_thread_data(struct mt_tx_socket_thread* t) {
   const char* if_name = mt_kernel_if_name(entry->parent, port);
   ret = setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, if_name, strlen(if_name));
   if (ret < 0) {
-    err("%s(%d,%d), SO_BINDTODEVICE to %s fail %d\n", __func__, port, idx, if_name, ret);
+    err("%s(%d,%d), SO_BINDTODEVICE to %s fail %d: %s\n", __func__, port, idx, if_name,
+        ret, strerror(errno));
     return ret;
   }
 
@@ -289,7 +335,6 @@ static int tx_socket_init_threads(struct mt_tx_socket_entry* entry) {
   for (int i = 0; i < entry->threads; i++) {
     struct mt_tx_socket_thread* t = &entry->threads_data[i];
 
-    rte_atomic32_set(&t->stop_thread, 0);
     ret = pthread_create(&t->tid, NULL, tx_socket_thread_loop, t);
     if (ret < 0) {
       err("%s(%d), thread create fail %d for thread %d\n", __func__, idx, ret, i);
@@ -391,11 +436,13 @@ int mt_tx_socket_put(struct mt_tx_socket_entry* entry) {
     entry->stat_registered = false;
   }
 
-  /* stop threads */
+  /* stop threads, after they sent the pkts of the ring */
+  atomic_store_explicit(&entry->stop_deadline_ns,
+                        mt_get_monotonic_time() + TX_SOCKET_STOP_TIMEOUT_NS,
+                        memory_order_release);
   for (int i = 0; i < MT_DP_SOCKET_THREADS_MAX; i++) {
     struct mt_tx_socket_thread* t = &entry->threads_data[i];
 
-    rte_atomic32_set(&t->stop_thread, 1);
     if (t->tid) {
       pthread_join(t->tid, NULL);
       t->tid = 0;
@@ -428,10 +475,21 @@ uint16_t mt_tx_socket_burst(struct mt_tx_socket_entry* entry, struct rte_mbuf** 
   uint16_t tx = 0;
   int ret;
 
+  int err = entry->ring ? rte_atomic32_read(&entry->refused) : 0;
+  if (unlikely(err)) {
+    if (err > 0) rte_atomic32_cmpset((volatile uint32_t*)&entry->refused.cnt, err, -err);
+    entry->burst_refused = abs(err);
+    /* the caller drops them; a thread tries one, to see when the kernel sends again */
+    rte_mbuf_refcnt_update(tx_pkts[0], 1);
+    if (!rte_ring_empty(entry->ring) || rte_ring_sp_enqueue(entry->ring, tx_pkts[0]) < 0)
+      rte_mbuf_refcnt_update(tx_pkts[0], -1);
+    return 0;
+  }
   if (entry->ring) {
     unsigned int n =
         rte_ring_sp_enqueue_bulk(entry->ring, (void**)&tx_pkts[0], nb_pkts, NULL);
     // tx_socket_dequeue(&entry->threads_data[0]);
+    if (!n) entry->burst_refused = 0;
     return n;
   }
 
@@ -445,6 +503,7 @@ uint16_t mt_tx_socket_burst(struct mt_tx_socket_entry* entry, struct rte_mbuf** 
     }
   }
 
+  if (unlikely(!tx)) entry->burst_refused = rte_atomic32_read(&entry->refused);
   rte_pktmbuf_free_bulk(tx_pkts, tx);
   return tx;
 }
@@ -459,7 +518,7 @@ static int rx_socket_init_fd(struct mt_rx_socket_entry* entry, int fd, bool reus
     int optval = 1;
     ret = setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &optval, sizeof(optval));
     if (ret < 0) {
-      err("%s(%d,%d), set reuse fail %d\n", __func__, port, fd, ret);
+      err("%s(%d,%d), set reuse fail %d: %s\n", __func__, port, fd, ret, strerror(errno));
       return ret;
     }
   }
@@ -467,7 +526,8 @@ static int rx_socket_init_fd(struct mt_rx_socket_entry* entry, int fd, bool reus
   /* non-blocking */
   ret = mt_fd_set_nonbolck(fd);
   if (ret < 0) {
-    err("%s(%d,%d), set nonbolck fail %d\n", __func__, port, fd, ret);
+    err("%s(%d,%d), set nonbolck fail %d: %s\n", __func__, port, fd, ret,
+        strerror(errno));
     return ret;
   }
 
@@ -476,7 +536,8 @@ static int rx_socket_init_fd(struct mt_rx_socket_entry* entry, int fd, bool reus
   info("%s(%d,%d), SO_BINDTODEVICE to %s\n", __func__, port, fd, if_name);
   ret = setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, if_name, strlen(if_name));
   if (ret < 0) {
-    err("%s(%d,%d), SO_BINDTODEVICE to %s fail %d\n", __func__, port, fd, if_name, ret);
+    err("%s(%d,%d), SO_BINDTODEVICE to %s fail %d: %s\n", __func__, port, fd, if_name,
+        ret, strerror(errno));
     return ret;
   }
 
@@ -516,7 +577,8 @@ static int rx_socket_init_fd(struct mt_rx_socket_entry* entry, int fd, bool reus
     mt_dp_init_sockaddr(&bind_addr, mt_sip_addr(impl, port), flow->dst_port);
   ret = bind(fd, (const struct sockaddr*)&bind_addr, sizeof(bind_addr));
   if (ret < 0) {
-    err("%s(%d,%d), bind to port %u fail %d\n", __func__, port, fd, flow->dst_port, ret);
+    err("%s(%d,%d), bind to port %u fail %d: %s\n", __func__, port, fd, flow->dst_port,
+        ret, strerror(errno));
     return ret;
   }
 
@@ -524,7 +586,8 @@ static int rx_socket_init_fd(struct mt_rx_socket_entry* entry, int fd, bool reus
   if (mt_is_multicast_ip(flow->dip_addr)) {
     ret = mt_socket_fd_join_multicast(impl, port, flow, fd);
     if (ret < 0) {
-      err("%s(%d,%d), join multicast fail %d\n", __func__, port, fd, ret);
+      err("%s(%d,%d), join multicast fail %d: %s\n", __func__, port, fd, ret,
+          strerror(errno));
       return ret;
     }
   }
@@ -677,7 +740,7 @@ struct mt_rx_socket_entry* mt_rx_socket_get(struct mtl_main_impl* impl,
 
   int fd = socket(AF_INET, SOCK_DGRAM, 0);
   if (fd < 0) {
-    err("%s(%d), socket open fail %d\n", __func__, port, fd);
+    err("%s(%d), socket open fail %d: %s\n", __func__, port, fd, strerror(errno));
     return NULL;
   }
 

@@ -1,5 +1,7 @@
 # V4L2 to IP application
 
+> This application uses the old API of MTL, which will be deprecated in the next release. The application itself goes on working. If you write a program of your own, use the [session API](../../doc/guide/README.md).
+
 ## Introduction
 The application reads video frames from V4L2 compliant device. And
 transmits the video over IP network as RTP stream.

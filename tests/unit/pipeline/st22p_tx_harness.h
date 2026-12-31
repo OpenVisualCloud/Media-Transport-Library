@@ -73,6 +73,9 @@ void ut22p_tx_set_ready(ut22p_tx_ctx* ctx, bool ready);
 
 /** Wake a blocking get_frame sleeper (wraps st22p_tx_wake_block). */
 void ut22p_tx_wake_block(ut22p_tx_ctx* ctx);
+/* Runs once, before the next lock of a mutex of the pipeline. */
+void ut22p_tx_before_lock(void (*hook)(void* arg), void* arg);
+int ut22p_tx_set_block_timeout(ut22p_tx_ctx* ctx, uint64_t timeout_ns);
 
 /** Wake a blocking encode_get_frame sleeper, via the callback the encoder
  * device is registered with (wraps tx_st22p_encode_wake_block). */
@@ -85,6 +88,9 @@ void ut22p_tx_begin_destroy(ut22p_tx_ctx* ctx);
 /* encoder-plugin side: claim READY->IN_ENCODING. Returns 0 when a frame was
  * handed back, -EBUSY when none was. */
 int ut22p_tx_encode_get_frame(ut22p_tx_ctx* ctx);
+/* the same with the frame, and what the encoder does when it is done with it */
+struct st22_encode_frame_meta* ut22p_tx_encode_get_meta(ut22p_tx_ctx* ctx);
+int ut22p_tx_encode_put_meta(ut22p_tx_ctx* ctx, struct st22_encode_frame_meta* frame);
 
 /** Set the mock PTP wall-clock time returned by mt_get_ptp_time(). */
 void ut22p_tx_set_ptp_ns(ut22p_tx_ctx* ctx, uint64_t ns);
@@ -121,6 +127,9 @@ int ut22p_tx_put_frame_abort(ut22p_tx_ctx* ctx, struct st_frame* frame);
  * no ENCODED frame is pending. */
 int ut22p_tx_next_frame(ut22p_tx_ctx* ctx, uint16_t* idx);
 int ut22p_tx_frame_done(ut22p_tx_ctx* ctx, uint16_t idx);
+/* the same with the status the transport tells */
+int ut22p_tx_frame_done_status(ut22p_tx_ctx* ctx, uint16_t idx,
+                               enum st_frame_status status);
 
 /* Buffer index that a user-facing frame belongs to. */
 int ut22p_tx_frame_idx(const struct st_frame* frame);
@@ -144,6 +153,19 @@ int ut22p_tx_transport_report_late(ut22p_tx_ctx* ctx, uint64_t epoch_skipped);
  * transport or encoder is needed.
  */
 st22p_tx_handle ut22p_tx_create(struct st22p_tx_ops* ops);
+
+/** st22p_tx_free() of a session with frame_cnt frames put and an encoder plugin that has
+ *  not seen them yet. Returns how many of them the transport took. */
+int ut22p_tx_free_with_plugin(int frame_cnt);
+
+/** The same with 3 frames, for the app's callbacks on the plugin's thread that read the
+ *  handle: how many ran during the free, and in how many the read failed. fails: the
+ *  plugin fails each frame. */
+int ut22p_tx_free_plugin_reads(bool fails, int* bad_reads);
+/** The same with no frame and a worker that waits up to 10 s in get_frame of the plugin.
+ *  Returns the ms that it took; *calls_left: the calls of the worker that still run when
+ *  the plugin is given back. */
+int ut22p_tx_free_with_blocked_encoder(uint32_t* calls_left);
 
 #ifdef __cplusplus
 }

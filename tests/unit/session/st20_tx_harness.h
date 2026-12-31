@@ -16,6 +16,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "common/ut_tx_ring.h"
 #include "st20_api.h"
 #include "st_api.h"
 
@@ -229,6 +230,7 @@ struct ut_txv_begin_out {
   int next_calls;
   int done_calls;
   uint16_t done_idx;
+  enum st_frame_status done_status;
   uint64_t user_busy;
   uint64_t user_meta_cnt;
   uint64_t first_field;
@@ -903,6 +905,8 @@ struct ut_txv_pipe_case {
   /* the app fills its frames in turn and waits for the next one, as RxTxApp; else it
    * takes any free frame */
   bool in_order;
+  /* > 0: a slice level session whose app has this many lines of each frame ready */
+  uint16_t slice_lines;
   bool reclaim; /* the session reclaims its zero-copy frames (tv_frames_out()) */
   /* the done cleanup of each ring returns -ENOTSUP, as a vector TX path */
   bool cleanup_enotsup;
@@ -912,6 +916,7 @@ struct ut_txv_pipe_case {
   bool zero_rs_thresh; /* dev_info.default_txconf.tx_rs_thresh left at 0 */
 };
 int ut_txv_pipe_setup(ut_txv_ctx* ctx, const struct ut_txv_pipe_case* c);
+void ut_txv_pipe_set_slice_lines(ut_txv_ctx* ctx, uint16_t lines);
 /* the leg's ring completes no descriptor posted from now on */
 void ut_txv_pipe_hang(ut_txv_ctx* ctx, int leg);
 /* Stops at the first frame still referenced, failed pkt alloc or refused burst. The
@@ -934,6 +939,14 @@ void ut_txv_pipe_set_flag_delay(ut_txv_ctx* ctx, uint64_t ns);
 void ut_txv_pipe_mark(ut_txv_ctx* ctx);
 uint64_t ut_txv_pipe_accepted(const ut_txv_ctx* ctx, int leg);
 int64_t ut_txv_pipe_max_late_ns(const ut_txv_ctx* ctx, int leg);
+/* the leg's ring takes ns for each descriptor posted from now on */
+void ut_txv_pipe_set_wire_ns(ut_txv_ctx* ctx, int leg, uint64_t ns);
+/* From now, before the first frame, the run asks tv_drained() after each visit of the
+ * builder and of the transmitter, and goes on past refused bursts. */
+void ut_txv_pipe_watch_drained(ut_txv_ctx* ctx);
+struct ut_tx_drain_watch ut_txv_pipe_drain_watch(const ut_txv_ctx* ctx);
+/* the ptp clock of port reads offset_ns more than the mock ptp time */
+void ut_txv_set_ptp_offset(ut_txv_ctx* ctx, int port, int64_t offset_ns);
 /* tv_frames_free(), as a session free does with its rings still there: true when it
  * freed the frames array */
 bool ut_txv_pipe_free_frames(ut_txv_ctx* ctx);
@@ -945,6 +958,11 @@ int ut_txv_pipe_uinit_ring_holds_freed(ut_txv_ctx* ctx, int leg, bool* kept,
 /* the TX queue recoveries the transmitter ran, and the ST_EVENT_FATAL_ERROR events */
 int ut_txv_pipe_recoveries(const ut_txv_ctx* ctx);
 int ut_txv_pipe_fatal_events(const ut_txv_ctx* ctx);
+int ut_txv_pipe_recovery_events(const ut_txv_ctx* ctx);
+/* the leg is a kernel socket, whose send fails from now on or not; the link stays up */
+void ut_txv_pipe_set_socket(ut_txv_ctx* ctx, int leg, bool refuse);
+/* the same, and the kernel tells err, 0: it sends again */
+void ut_txv_pipe_refuse(ut_txv_ctx* ctx, int leg, int err);
 /* mt_txq_done_cleanup() calls on leg during the pipe run */
 int ut_txv_pipe_done_cleanups(const ut_txv_ctx* ctx, int leg);
 /* tx_link_release_tsc and mock time of the pipe session */
@@ -961,6 +979,17 @@ int ut_txv_pipe_done_while_up_unsent(const ut_txv_ctx* ctx);
 /* the dones of the frame the builder still builds, and of a frame the app had back */
 int ut_txv_pipe_done_while_built(const ut_txv_ctx* ctx);
 int ut_txv_pipe_done_twice(const ut_txv_ctx* ctx);
+/* the frame dones by status, and the ones whose status is wrong: complete_unsent, no
+ * ring took and sent the whole frame; dropped_sent, a ring did. Read and reset. */
+struct ut_txv_pipe_told {
+  int complete;
+  int dropped;
+  int complete_unsent;
+  int dropped_sent;
+};
+void ut_txv_pipe_get_told(ut_txv_ctx* ctx, struct ut_txv_pipe_told* told);
+/* the frames the session counts as sent on leg */
+uint64_t ut_txv_pipe_frames_counted(const ut_txv_ctx* ctx, int leg);
 /* frame starts on an epoch not after the one of the frame before, and frame starts whose
  * packet 0 time was past */
 int ut_txv_pipe_epoch_repeats(const ut_txv_ctx* ctx);
@@ -1043,6 +1072,8 @@ int ut_txv_attach_direct_chain(ut_txv_ctx* ctx, bool mono_pool, bool* direct);
 /* tv_attach() of the same session with ops->tx_hang_detect_ms, up to its TX queue
  * request, which fails. Returns the s->tx_hang_detect_time_thresh it set */
 uint64_t ut_txv_attach_hang_thresh(ut_txv_ctx* ctx, uint32_t tx_hang_detect_ms);
+/* the same with ops->rtp_timestamp_delta_us. Returns the ns that it adds */
+int64_t ut_txv_attach_rtp_delta(ut_txv_ctx* ctx, int32_t delta_us);
 /* The sessions st20_tx_create() and st22_tx_create() attach, by format and level. */
 enum ut_txv_attach_kind {
   UT_TXV_ATTACH_ST20_FRAME,

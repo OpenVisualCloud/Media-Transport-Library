@@ -1,5 +1,7 @@
 # How a Video Session Works
 
+> This lesson is about the inside of MTL. The session API runs on the same code. The names `st20p_*` and `st20_*` below belong to the old API, which will be deprecated in the next release. Use the [session API](../guide/README.md) for new programs.
+
 This lesson follows one video frame through the Media Transport Library (MTL): from the application that sends it, over the wire as packets, to the application that receives it. It is for a C programmer who is new to MTL.
 It assumes that you know what a packet, a NIC and a ring buffer are. Everything else is introduced where it is first needed, and each chapter uses only what the chapters before it gave.
 
@@ -236,6 +238,7 @@ A slot holds the frame's RTP timestamp, the frame buffer it fills, a **bitmap** 
 **Opening the slot.** The first packet with a new timestamp opens the slot again, once a frame. `rv_slots_open()` is `__rte_noinline`, as the TX frame begin is.
 
 1. A timestamp older than the slot's belongs to a frame that is already over: the packet is dropped (`rv_slots_in_past()`).
+   A packet more than three frames older, or 500 ms with two ports, as one path may be that much longer, can be of a sender that started again. It opens the slot once the stream of its port went on for a frame and a half and no port sent a newer or a late packet meanwhile. After that, late packets of the old stream are dropped too, and if the old stream itself comes back, the newer of the two is kept.
 2. If DMA is still copying the old frame, the copies are finished first (`rv_slots_dma_wait()`).
 3. The frame still on the slot is closed (`rv_slot_close()`). If it is not full, it is incomplete (see below).
 4. A loss that a full frame deferred, while its late redundant copies could still arrive, is charged now (`rv_slot_charge_pending()`).
@@ -302,7 +305,8 @@ A step never cleans up after itself. When one fails, `tv_attach()` or `rv_attach
 - The application changes the destination (`st20_tx_update_destination()`) or the source (`st20_rx_update_source()`): its own thread rewrites the header template or the flow rule, under the session's lock.
 - An RX session with format detection (`ST20_RX_FLAG_AUTO_DETECT`) learns the format from the first frames. Then it allocates the frames, and selects the variant again (`rv_detect_apply()`).
 
-**Free.** `st20_tx_free()` detaches the session from its manager under the session's lock, so that no visit runs while it does. It logs the final statistics, frees everything in the reverse order of create (`tv_detach()`), and gives the quota back to the scheduler.
+**Free.** `st20_tx_free()` first lets the data path send the frames that the session took, and the callbacks run meanwhile. Only they may still use the handle (`mt_handle_guard.h`).
+Then it detaches the session from its manager under the session's lock, so that no visit runs while it does. It logs the final statistics, frees everything in the reverse order of create (`tv_detach()`), and gives the quota back to the scheduler.
 
 ### 13. Where the code is
 

@@ -31,6 +31,7 @@
  * and crashed.
  */
 #define st20_rx_put_framebuff ut20p_stub_put_framebuff
+#define rv_st20_free ut20p_stub_rx_free
 #define st20_rx_get_session_stats ut20p_stub_get_session_stats
 #define st20_rx_reset_session_stats ut20p_stub_reset_session_stats
 #define st20_rx_create ut20p_stub_rx_create
@@ -40,6 +41,7 @@
 #include "st2110/pipeline/st20_pipeline_rx.c"
 #pragma GCC diagnostic pop
 #undef st20_rx_put_framebuff
+#undef rv_st20_free
 #undef st20_rx_get_session_stats
 #undef st20_rx_reset_session_stats
 #undef st20_rx_create
@@ -70,18 +72,20 @@ static struct st20_rx_ops ut20p_created_rx_ops;
 
 st20_rx_handle ut20p_stub_rx_create(mtl_handle mt, struct st20_rx_ops* ops) {
   (void)mt;
+  static struct st_rx_video_session_handle_impl created;
   ut20p_created_rx_ops = *ops;
-  return (st20_rx_handle)(uintptr_t)0x1;
+  return &created;
 }
 
 static int ut20p_stats_ret;
+static struct st20_rx_user_stats ut20p_transport_stats;
 
 int ut20p_stub_get_session_stats(st20_rx_handle handle,
                                  struct st20_rx_user_stats* stats) {
   (void)handle;
-  /* Return zeroed transport stats; the pipeline overlays its own
-   * frame-level counters on top, which is exactly what we want to test. */
-  if (stats) memset(stats, 0, sizeof(*stats));
+  /* The pipeline overlays its own frame-level counters on top of these, which is
+   * exactly what we want to test. */
+  if (stats) *stats = ut20p_transport_stats;
   return ut20p_stats_ret;
 }
 
@@ -320,6 +324,10 @@ void ut20p_ctx_set_internal_converter(ut20p_ctx* ctx) {
   ctx->pipeline.internal_converter = &ut20p_stub_converter;
 }
 
+void ut20p_ctx_set_plugin_converter(ut20p_ctx* ctx) {
+  ctx->pipeline.derive = false;
+}
+
 int ut20p_ctx_set_converting_frames(ut20p_ctx* ctx, enum st_frame_fmt output_fmt,
                                     uint32_t width, uint32_t height, uint32_t flags) {
   struct st20p_rx_ctx* p = &ctx->pipeline;
@@ -482,6 +490,89 @@ void ut20p_set_transport(ut20p_ctx* ctx, st20_rx_handle transport) {
   ctx->pipeline.transport = transport;
 }
 
+void ut20p_set_transport_stats(const struct st20_rx_user_stats* stats) {
+  ut20p_transport_stats = stats ? *stats : (struct st20_rx_user_stats){0};
+}
+
 void ut20p_set_transport_stats_ret(int ret) {
   ut20p_stats_ret = ret;
+}
+
+#include "experimental/media_status_harness.h"
+
+UT_MEDIA_NUMBERS(ut20p_media_numbers, ut20p_ctx, st20p_rx_media_status,
+                 struct st_rx_video_session_handle_impl, struct st_rx_video_session_impl,
+                 {
+                   ut_numbers_rx(&s->port_user_stats.common);
+                   ut_numbers_misfits(s->misfits);
+                   s->port_user_stats.stat_slot_get_frame_fail = UT_NUM_NO_FRAME;
+                   s->port_user_stats.stat_frames_incomplete = UT_NUM_INCOMPLETE;
+                   s->has_pkt_lcore = special;
+                 })
+
+static struct ut_rx_free_hooks ut20p_free_hooks;
+
+int ut20p_stub_rx_free(st20_rx_handle handle) {
+  (void)handle;
+  if (ut20p_free_hooks.transport_free)
+    ut20p_free_hooks.transport_free(ut20p_free_hooks.arg);
+  return 0;
+}
+
+static int ut20p_plugin_notify(st20_convert_priv priv) {
+  (void)priv;
+  ut20p_free_hooks.notify(ut20p_free_hooks.arg);
+  return 0;
+}
+
+static int ut20p_plugin_free(void* priv, st20_convert_priv session) {
+  (void)priv;
+  (void)session;
+  ut20p_free_hooks.plugin_free(ut20p_free_hooks.arg);
+  return 0;
+}
+
+st20p_rx_handle ut20p_plugin_session(const struct ut_rx_free_hooks* hooks) {
+  static struct mtl_main_impl impl;
+  static struct st20_convert_dev_impl dev;
+  static struct mtl_sch_impl sch;
+  static struct st_rx_video_session_handle_impl transport;
+  const uint16_t cnt = 4;
+  struct st20p_rx_ctx* p = mt_rte_zmalloc_socket(sizeof(*p), SOCKET_ID_ANY);
+  struct st20p_rx_frame* frames =
+      mt_rte_zmalloc_socket(sizeof(*frames) * cnt, SOCKET_ID_ANY);
+
+  if (p)
+    p->parked_frames =
+        mt_rte_zmalloc_socket(sizeof(*p->parked_frames) * cnt, SOCKET_ID_ANY);
+  if (!p || !p->parked_frames || !frames) {
+    if (p) mt_rte_free(p->parked_frames);
+    mt_rte_free(p);
+    mt_rte_free(frames);
+    return NULL;
+  }
+  ut20p_free_hooks = *hooks;
+  impl.type = MT_HANDLE_MAIN;
+  dev.dev.notify_frame_available = ut20p_plugin_notify;
+  dev.dev.free_session = ut20p_plugin_free;
+  dev.sessions[0].parent = &dev;
+  for (uint16_t i = 0; i < cnt; i++) frames[i].idx = i;
+  p->impl = &impl;
+  p->type = MT_ST20_HANDLE_PIPELINE_RX;
+  p->framebuffs = frames;
+  p->framebuff_cnt = cnt;
+  p->convert_impl = &dev.sessions[0];
+  transport.sch = &sch;
+  p->transport = &transport;
+  mt_pthread_mutex_init(&p->block_wake_mutex, NULL);
+  mt_pthread_cond_wait_init(&p->block_wake_cond);
+  p->ready = true;
+  return p;
+}
+
+int ut20p_session_frame_ready(st20p_rx_handle handle) {
+  static uint8_t frame;
+  struct st20_rx_frame_meta meta = {.status = ST_FRAME_STATUS_COMPLETE};
+
+  return rx_st20p_frame_ready(handle, &frame, &meta);
 }
