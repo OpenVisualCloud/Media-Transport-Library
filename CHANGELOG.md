@@ -1,5 +1,6 @@
 # Changelog
 
+* st20 RX: a frame is complete only with its packet that has the RTP marker, as ST 2110-20 puts it on the last packet of each frame or field. Most streams of another picture size, scan or pixel format no longer give wrong pictures as complete frames, and the periodic stats warn if most frames show another format. A sender that sets no marker loses the first one or two frames, not the stream
 * manager: the native AF_XDP backend runs without root: MtlManager needs only `CAP_NET_ADMIN` and `CAP_BPF`, see `manager/README.md`. It finds `mtl.xdp.o` in its own install prefix, and its fallback to skb mode works. A packet to a UDP port of MTL on a queue with no AF_XDP socket is dropped, no longer given to the kernel
 * dev: the environment variable `MTL_LCORE_ARGUMENT` gives the `lcores` of an application that sets none; its lowest lcore is the main lcore, and `mtl_init` fails on an invalid list. Without a free lcore of the list on the NUMA node of a DPDK port, the creation of the scheduler or the session fails; only a kernel port can use another node
 * convert: AVX-512 VBMI2 converters between 4:4:4 RFC 4175 and `yuv444p10le`, `gbrp10le`, `yuv444p12le` and `gbrp12le`, about 2 times as fast as the scalar code on an 8K frame

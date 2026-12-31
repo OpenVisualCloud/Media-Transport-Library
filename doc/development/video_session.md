@@ -216,7 +216,7 @@ The jobs, in order:
 - `check_mbuf` drops a packet that the NIC split over two mbufs.
 - `find_slot` finds the frame the packet belongs to (chapter 10).
 - `place_user_meta` copies a user meta packet, an MTL extension, and ends it.
-- `check_payload` works out where the payload goes in the frame, and drops a packet whose payload would not fit.
+- `check_payload` works out where the payload goes in the frame, and drops a packet whose payload would not fit or starts right of the picture.
 - `find_idx` works out the packet index and marks it (chapter 10).
 - `time` feeds the optional timing parser (`st_rx_timing_parser.c`), which checks the arrival times against ST 2110-21.
 - `place` copies the payload into the frame buffer (`rv_frame_memcpy()`).
@@ -248,7 +248,9 @@ A slot holds the frame's RTP timestamp, the frame buffer it fills, a **bitmap** 
 
 **Placing the payload.** The row number and row offset give the payload's byte offset in the frame: line × 4800 + pixel / 2 × 5. `place` copies the payload there. A packet that arrives out of order still lands in its place.
 
-**Delivering the frame.** `account` adds the payload's bytes to the slot. When the slot holds all 5,184,000 bytes the frame is full, and `frame_end` delivers it with `notify_frame_ready()` and the status `ST_FRAME_STATUS_COMPLETE` (`rv_st20_frame_end()`, `rv_st20_frame_deliver()`).
+**Delivering the frame.** `account` adds the payload's bytes to the slot. When the slot holds all 5,184,000 bytes and the packet with the marker bit, the frame is full (`rv_st20_frame_is_full()`), and `frame_end` delivers it with `notify_frame_ready()` and the status `ST_FRAME_STATUS_COMPLETE` (`rv_st20_frame_end()`, `rv_st20_frame_deliver()`).
+The marker shows that the sender's frame ends where the session's frame ends. A part of a bigger picture can fill the frame too, but the marker packet of that picture is outside the frame or still to come. Such a frame is never complete.
+Some senders set no marker. The first frame that has all its bytes, no marker and no packet outside the picture shows this. It is lost, and the next ones are delivered without a marker (`st20_no_marker`), until a packet comes that is not of the session's picture.
 A frame that a new timestamp closes before it is full is incomplete. The session counts its missing packets. If the application asked for incomplete frames (`ST20_RX_FLAG_RECEIVE_INCOMPLETE_FRAME`), it delivers the frame with `ST_FRAME_STATUS_CORRUPTED`; otherwise it puts the buffer straight back into the pool.
 
 ### 11. Redundancy: two ports, one stream

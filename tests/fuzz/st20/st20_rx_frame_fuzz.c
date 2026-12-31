@@ -3,13 +3,13 @@
 /**
  * @file st20_rx_frame_fuzz.c
  *
- * Sends each input as one packet to rv_handle_st20_pkt(), the RX path of an
- * ST 2110-20 session of the type ST20_TYPE_FRAME_LEVEL (640x480, YUV 4:2:2 8-bit,
- * BPM).
+ * Sends the packets of each input to rv_handle_st20_pkt(), the RX path of an ST 2110-20
+ * session of the type ST20_TYPE_FRAME_LEVEL (YUV 4:2:2 8-bit, BPM). The picture is only
+ * 16x4, so that the packets of one input can fill it.
  *
- * The input is a full packet that starts with the Ethernet header. The harness ignores
- * an input shorter than struct st20_rfc4175_rtp_hdr (20 bytes), and an input larger
- * than the 2048-byte data room of one mbuf.
+ * fuzz_packets.h says how an input holds its packets. Each is a full packet that starts
+ * with the Ethernet header. The harness ignores a packet shorter than struct
+ * st20_rfc4175_rtp_hdr (20 bytes).
  */
 
 #include <rte_atomic.h>
@@ -29,6 +29,7 @@
 #include <string.h>
 
 #include "../fuzz_eal.h"
+#include "../fuzz_packets.h"
 #include "st20_api.h"
 #include "st2110/st_fmt.h"
 #include "st2110/st_pkt.h"
@@ -56,12 +57,12 @@ static void st20_fuzz_log_printer(enum mtl_log_level level, const char* format, 
 
 #define ST20_FUZZ_POOL_SIZE 2048
 #define ST20_FUZZ_POOL_NAME "st20_rx_fuzz_pool"
-#define ST20_FUZZ_MAX_PKT_SIZE 4096
 #define ST20_FUZZ_MIN_PKT_SIZE (sizeof(struct st20_rfc4175_rtp_hdr))
 #define ST20_FUZZ_FRAME_COUNT 2
-#define ST20_FUZZ_WIDTH 640
-#define ST20_FUZZ_HEIGHT 480
-#define ST20_FUZZ_FRAME_SIZE_BYTES (ST20_FUZZ_WIDTH * ST20_FUZZ_HEIGHT * 2)
+#define ST20_FUZZ_USER_META_SIZE 256
+#define ST20_FUZZ_WIDTH 16
+#define ST20_FUZZ_HEIGHT 4
+#define ST20_FUZZ_FRAME_SIZE_BYTES ((size_t)ST20_FUZZ_WIDTH * ST20_FUZZ_HEIGHT * 2)
 #define ST20_FUZZ_BITMAP_SIZE ((ST20_FUZZ_FRAME_SIZE_BYTES / 800 / 8) + 8)
 
 static struct mtl_main_impl g_impl;
@@ -71,9 +72,9 @@ static struct rte_mempool* g_pool;
 static bool g_eal_ready;
 
 static struct st_frame_trans g_frames[ST20_FUZZ_FRAME_COUNT];
-static uint8_t g_frame_storage[ST20_FUZZ_FRAME_COUNT][ST20_FUZZ_FRAME_SIZE_BYTES];
-static uint8_t g_frame_user_meta[ST20_FUZZ_FRAME_COUNT][256];
-static uint8_t g_slot_bitmaps[ST_VIDEO_RX_REC_NUM_OFO][ST20_FUZZ_BITMAP_SIZE];
+static uint8_t* g_frame_storage[ST20_FUZZ_FRAME_COUNT];
+static uint8_t* g_frame_user_meta[ST20_FUZZ_FRAME_COUNT];
+static uint8_t* g_slot_bitmaps[ST_VIDEO_RX_REC_NUM_OFO];
 
 static void st20_fuzz_enable_logging(void) {
   static bool logging_ready;
@@ -103,7 +104,7 @@ static void st20_fuzz_prepare_frames(void) {
     frame->idx = i;
     frame->addr = g_frame_storage[i];
     frame->user_meta = g_frame_user_meta[i];
-    frame->user_meta_buffer_size = sizeof(g_frame_user_meta[i]);
+    frame->user_meta_buffer_size = ST20_FUZZ_USER_META_SIZE;
     rte_atomic32_set(&frame->refcnt, 0);
   }
 }
@@ -144,6 +145,13 @@ static void st20_fuzz_init_eal(void) {
   g_pool = rte_pktmbuf_pool_create(ST20_FUZZ_POOL_NAME, ST20_FUZZ_POOL_SIZE, 0, 0,
                                    RTE_MBUF_DEFAULT_BUF_SIZE, rte_socket_id());
   if (!g_pool) abort();
+
+  for (int i = 0; i < ST20_FUZZ_FRAME_COUNT; i++) {
+    g_frame_storage[i] = fuzz_buf(ST20_FUZZ_FRAME_SIZE_BYTES);
+    g_frame_user_meta[i] = fuzz_buf(ST20_FUZZ_USER_META_SIZE);
+  }
+  for (int i = 0; i < ST_VIDEO_RX_REC_NUM_OFO; i++)
+    g_slot_bitmaps[i] = fuzz_buf(ST20_FUZZ_BITMAP_SIZE);
 }
 
 static void st20_fuzz_reset_context(void) {
@@ -191,6 +199,7 @@ static void st20_fuzz_reset_context(void) {
 
   if (st20_get_pgroup(g_session.ops.fmt, &g_session.st20_pg) < 0) abort();
 
+  g_session.slot_max = 1; /* as rv_slots_init() for one port */
   g_session.st20_frames = g_frames;
   g_session.st20_frames_cnt = ST20_FUZZ_FRAME_COUNT;
   g_session.st20_frame_size = ST20_FUZZ_FRAME_SIZE_BYTES;
@@ -221,29 +230,26 @@ static void st20_fuzz_reset_context(void) {
   rv_session_reset(&g_session, true);
 }
 
-int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-  if (!data || size < ST20_FUZZ_MIN_PKT_SIZE) return 0;
+/* The handler drops a packet whose row_length is not its payload length, which the fuzzer
+ * seldom hits. It does not read the MAC addresses, so an odd first byte asks for a
+ * row_length that fits. */
+static void st20_fuzz_fit_row_length(struct rte_mbuf* mbuf) {
+  struct st_rfc4175_video_hdr* hdr = rte_pktmbuf_mtod(mbuf, struct st_rfc4175_video_hdr*);
+  if (mbuf->data_len < sizeof(*hdr) || !(*rte_pktmbuf_mtod(mbuf, uint8_t*) & 1)) return;
+  hdr->rtp.row_length = htons((uint16_t)(mbuf->data_len - sizeof(*hdr)));
+}
 
-  size_t pkt_size = size;
-  if (pkt_size > ST20_FUZZ_MAX_PKT_SIZE) pkt_size = ST20_FUZZ_MAX_PKT_SIZE;
+int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
+  if (!data) return 0;
 
   st20_fuzz_init_eal();
   st20_fuzz_reset_context();
 
-  struct rte_mbuf* mbuf = rte_pktmbuf_alloc(g_pool);
-  if (!mbuf) return 0;
-
-  if (rte_pktmbuf_tailroom(mbuf) < pkt_size) {
+  struct rte_mbuf* mbuf;
+  while ((mbuf = fuzz_next_pkt(g_pool, &data, &size, ST20_FUZZ_MIN_PKT_SIZE))) {
+    st20_fuzz_fit_row_length(mbuf);
+    rv_handle_st20_pkt(&g_session, mbuf, MTL_SESSION_PORT_P, true);
     rte_pktmbuf_free(mbuf);
-    return 0;
   }
-
-  uint8_t* dst = rte_pktmbuf_mtod(mbuf, uint8_t*);
-  memcpy(dst, data, pkt_size);
-  mbuf->data_len = pkt_size;
-  mbuf->pkt_len = pkt_size;
-
-  rv_handle_st20_pkt(&g_session, mbuf, MTL_SESSION_PORT_P, true);
-  rte_pktmbuf_free(mbuf);
   return 0;
 }

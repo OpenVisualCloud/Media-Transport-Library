@@ -137,6 +137,8 @@ unit_sources = [
   'session/st20/bitmap_test.cpp',
   'session/st20/bitmap_bounds_test.cpp',
   'session/st20/header_validation_test.cpp',
+  'session/st20/frame_complete_test.cpp',
+  'session/st20/own_sender_test.cpp',
   'session/st20/reorder_test.cpp',
   'session/st20/stats_test.cpp',
   'session/st20/loss_estimate_test.cpp',

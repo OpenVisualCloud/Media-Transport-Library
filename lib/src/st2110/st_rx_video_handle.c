@@ -374,7 +374,8 @@ static void rv_st20_frame_meta(struct st_rx_video_session_impl* s,
   meta->second_field = slot->second_field;
   meta->frame_total_size = s->st20_frame_size;
   meta->uframe_total_size = s->st20_uframe_size;
-  meta->frame_recv_size = rv_slot_get_frame_size(slot);
+  /* the packets of a stream of another size can overlap */
+  meta->frame_recv_size = RTE_MIN(rv_slot_get_frame_size(slot), s->st20_frame_size);
   meta->pkts_total = slot->pkts_received;
   for (enum mtl_session_port s_port = MTL_SESSION_PORT_P; s_port < MTL_SESSION_PORT_MAX;
        s_port++) {
@@ -401,6 +402,17 @@ static enum st_frame_status rv_st20_frame_status(struct st_rx_video_session_impl
   return ST_FRAME_STATUS_COMPLETE;
 }
 
+/* Whether the slot has its whole frame: all its bytes and the packet with the rtp marker,
+ * the last one of a frame or field. A bigger picture can also bring all the bytes, but
+ * its marker packet is outside the picture or still to come. More bytes than a frame
+ * overlap: another pixel format. rv_slot_close() ignores st20_no_marker: with two slots,
+ * a newer frame may be with the app already. */
+static __rte_always_inline bool rv_st20_frame_is_full(
+    struct st_rx_video_session_impl* s, struct st_rx_video_slot_impl* slot) {
+  return rv_slot_get_frame_size(slot) == s->st20_frame_size &&
+         (slot->marker_got || s->st20_no_marker);
+}
+
 /* counted against the last complete frame, or estimated from the payload per packet
  * until one completes */
 static int rv_st20_frame_miss_pkts(struct st_rx_video_session_impl* s,
@@ -416,7 +428,7 @@ static int rv_st20_frame_miss_pkts(struct st_rx_video_session_impl* s,
 
 /* ends the slot's frame: the app gets it complete, or incomplete if it asked */
 static void rv_st20_frame_deliver(struct st_rx_video_session_impl* s,
-                                  struct st_rx_video_slot_impl* slot) {
+                                  struct st_rx_video_slot_impl* slot, bool complete) {
   struct st20_rx_frame_meta* meta = &slot->meta;
   struct st_frame_trans* frame = slot->frame;
 
@@ -431,7 +443,7 @@ static void rv_st20_frame_deliver(struct st_rx_video_session_impl* s,
   if (rv_frame_dump_due(s, MT_USDT_ST20_RX_FRAME_DUMP_ENABLED()))
     rv_usdt_dump_frame(s->impl, s, frame);
 
-  if (meta->frame_recv_size >= s->st20_frame_size) {
+  if (complete) {
     meta->status = rv_st20_frame_status(s, slot);
     rte_atomic32_inc(&s->stat_frames_received);
     rv_frame_ready(s, slot, s->ops.num_port);
@@ -529,7 +541,7 @@ static void rv_st22_frame_deliver(struct st_rx_video_session_impl* s,
  * counts for the loss its next frame charges */
 static void rv_st20_frame_end(struct st_rx_video_session_impl* s,
                               struct st_rx_video_slot_impl* slot) {
-  rv_st20_frame_deliver(s, slot);
+  rv_st20_frame_deliver(s, slot, true);
   rv_slot_init_frame_size(slot);
   slot->frame = NULL;
 }
@@ -614,6 +626,9 @@ static __rte_noinline void rv_slot_add_slice(struct st_rx_video_session_impl* s,
     if (merged) goto repeat_merge;
   }
 
+  /* a wider picture fills the lines too, with the wrong pixels */
+  if (slot->pkt_refused) return;
+
   /* check ready slice */
   ready_slices = main_slice->size / s->slice_size;
   if (ready_slices > slice_info->ready_slices) {
@@ -646,9 +661,8 @@ static int rv_dma_dequeue(struct st_rx_video_session_impl* s) {
   struct st_rx_video_slot_impl* dma_slot = s->dma_slot;
   if (mt_dma_empty(dma_dev) && dma_slot) {
     dbg("%s(%d), nb_dq %u\n", __func__, s->idx, nb_dq);
-    int32_t frame_recv_size = (int32_t)rv_slot_get_frame_size(dma_slot);
     /* ends the frame the handler left open for its last dma copies */
-    if ((size_t)frame_recv_size >= s->st20_frame_size) {
+    if (rv_st20_frame_is_full(s, dma_slot)) {
       dbg("%s(%d): full frame\n", __func__, s->idx);
       rv_st20_frame_end(s, dma_slot);
       s->dma_slot = NULL;
@@ -726,15 +740,22 @@ static bool rv_slots_dma_wait(struct st_rx_video_session_impl* s, uint32_t tmsta
   return false;
 }
 
-/* ends the frame still on the slot, an incomplete one */
+/* ends the frame still on the slot, mostly an incomplete one */
 static void rv_slot_close(struct st_rx_video_session_impl* s,
                           struct st_rx_video_slot_impl* slot) {
   if (!slot->frame) return;
 
-  if (rv_is_st22(s))
+  if (rv_is_st22(s)) {
     rv_st22_frame_deliver(s, slot, ST_FRAME_STATUS_CORRUPTED);
-  else
-    rv_st20_frame_deliver(s, slot);
+  } else {
+    bool all_bytes = rv_slot_get_frame_size(slot) == s->st20_frame_size;
+    rv_st20_frame_deliver(s, slot, all_bytes && slot->marker_got);
+    /* The exception for a sender without markers starts with a frame that closes with
+     * exactly its bytes, no marker and no packet outside the picture. It ends with the
+     * first packet with payload that is not of our picture: one outside it, or one that a
+     * frame delivered without a marker did not have. */
+    if (all_bytes && !slot->marker_got && !slot->pkt_refused) s->st20_no_marker = true;
+  }
   slot->frame = NULL;
 }
 
@@ -743,6 +764,9 @@ static void rv_slot_reset(struct st_rx_video_session_impl* s,
   rv_slot_init_frame_size(slot);
   slot->tmstamp = tmstamp;
   slot->seq_id_got = false;
+  slot->marker_got = false;
+  slot->pkt_refused = false;
+  slot->other_format = false;
   slot->pkts_received = 0;
   slot->pkts_recv_per_port[MTL_SESSION_PORT_P] = 0;
   slot->pkts_recv_per_port[MTL_SESSION_PORT_R] = 0;
@@ -961,6 +985,37 @@ static __rte_always_inline int rv_pkt_check_rtp(struct st_rx_video_session_impl*
   return RV_PKT_NEXT;
 }
 
+/* counts the frame, once, as one of another format: for the warning in the stats */
+static void rv_slot_other_format(struct st_rx_video_session_impl* s,
+                                 struct st_rx_video_slot_impl* slot) {
+  if (slot->other_format) return;
+  slot->other_format = true;
+  s->stat_frames_other_format++;
+}
+
+/* counts a packet outside the picture; it ends the exception, see rv_slot_close() */
+static int rv_st20_pkt_refuse(struct st_rx_video_session_impl* s, struct rv_pkt* pkt) {
+  dbg("%s(%d,%d): line %u offset %u len %u is outside the picture\n", __func__, s->idx,
+      pkt->s_port, pkt->line1_number, pkt->line1_offset, pkt->line1_length);
+  if (pkt->line1_length) { /* an empty packet shows nothing about the picture */
+    rv_slot_other_format(s, pkt->slot);
+    pkt->slot->pkt_refused = true;
+    s->st20_no_marker = false;
+  }
+  s->port_user_stats.stat_pkts_offset_dropped++;
+  return -EIO;
+}
+
+/* Whether a late packet brings payload that its delivered frame did not have. A slot that
+ * got no buffer has no seq base, and only st20 packets have a line1_length. */
+static __rte_always_inline bool rv_st20_pkt_is_missing(
+    struct st_rx_video_session_impl* s, struct rv_pkt* pkt,
+    struct st_rx_video_slot_impl* slot) {
+  if (!pkt->line1_length || !slot->seq_id_got) return false;
+  uint32_t idx = pkt->seq_id_u32 - slot->seq_id_base_u32;
+  return !mt_bitmap_test(slot->frame_bitmap, s->st20_frame_bitmap_size, (int)idx);
+}
+
 /* finds or opens the frame's slot; opening one ends its old frame (calls the app) */
 static __rte_always_inline int rv_pkt_find_slot(struct st_rx_video_session_impl* s,
                                                 struct rv_pkt* pkt, void* payload) {
@@ -968,6 +1023,9 @@ static __rte_always_inline int rv_pkt_find_slot(struct st_rx_video_session_impl*
   struct st_rx_video_slot_impl* slot = rv_slots_find(s, pkt->tmstamp);
 
   if (slot && !slot->frame) {
+    /* the frame ended by its bytes alone, but was not over: see rv_slot_close() */
+    if (s->st20_no_marker && rv_st20_pkt_is_missing(s, pkt, slot))
+      s->st20_no_marker = false;
     s->port_user_stats.common.stat_pkts_redundant++;
     slot->pkts_recv_per_port[s_port]++;
     s->redundant_error_cnt[s_port]++;
@@ -1115,22 +1173,19 @@ static __rte_always_inline int rv_st20_pkt_check_payload(
   if (extra_rtp) pkt->payload_length += __builtin_bswap16(extra_rtp->row_length);
   size_t payload_length = pkt->payload_length;
 
-  if ((pkt->offset + payload_length) >
-      s->st20_fb_size + s->st20_bytes_in_line - s->st20_linesize) {
-    dbg("%s(%d,%d): invalid offset %" PRIu64 " frame buffer size %" PRIu64 "\n", __func__,
-        s->idx, pkt->s_port, pkt->offset, s->st20_fb_size);
-    dbg("%s, number %u len %u\n", __func__, pkt->line1_number, pkt->line1_length);
-    s->port_user_stats.stat_pkts_offset_dropped++;
-    return -EIO;
-  }
+  /* past the last line, or right of the picture; one branch for both. Do not check where
+   * the payload ends: MTL's last packet can cross a line end without a second row header,
+   * and a 4:2:0 row header of ST 2110-20 covers two lines. */
+  if (((pkt->offset + payload_length) >
+       s->st20_fb_size + s->st20_bytes_in_line - s->st20_linesize) |
+      (pkt->line1_offset >= ops->width))
+    return rv_st20_pkt_refuse(s, pkt);
   if (extra_rtp && s->st20_linesize > s->st20_bytes_in_line) {
     size_t continuation_row = (size_t)pkt->line1_number + 1;
     size_t continuation_length = payload_length - pkt->line1_length;
     if ((continuation_row >= ops->height) ||
-        (continuation_length > s->st20_fb_size - continuation_row * s->st20_linesize)) {
-      s->port_user_stats.stat_pkts_offset_dropped++;
-      return -EIO;
-    }
+        (continuation_length > s->st20_fb_size - continuation_row * s->st20_linesize))
+      return rv_st20_pkt_refuse(s, pkt);
   }
 
   /* check if valid pkt len */
@@ -1278,6 +1333,18 @@ static __rte_always_inline int rv_st20_pkt_place(struct st_rx_video_session_impl
   return RV_PKT_NEXT;
 }
 
+/* the packet with the rtp marker is in: it ends at the last byte of the picture, or the
+ * sender has another one */
+static __rte_always_inline void rv_st20_pkt_marker(struct st_rx_video_session_impl* s,
+                                                   struct rv_pkt* pkt) {
+  size_t start = (size_t)pkt->line1_number * s->st20_bytes_in_line +
+                 (size_t)pkt->line1_offset / s->st20_pg.coverage * s->st20_pg.size;
+
+  pkt->slot->marker_got = true;
+  if (start + pkt->payload_length != s->st20_frame_size)
+    rv_slot_other_format(s, pkt->slot);
+}
+
 /* adds the packet to the frame size, stats and slice (calls the app); true when full */
 static __rte_always_inline bool rv_st20_pkt_account(struct st_rx_video_session_impl* s,
                                                     struct rv_pkt* pkt) {
@@ -1286,6 +1353,7 @@ static __rte_always_inline bool rv_st20_pkt_account(struct st_rx_video_session_i
   size_t payload_length = pkt->payload_length;
   struct mtl_dma_lender_dev* dma_dev = s->dma_dev;
 
+  if (pkt->rtp->marker) rv_st20_pkt_marker(s, pkt);
   if (pkt->slot_owner) {
     rv_slot_pkt_lcore_add_frame_size(slot, payload_length);
   } else {
@@ -1301,16 +1369,9 @@ static __rte_always_inline bool rv_st20_pkt_account(struct st_rx_video_session_i
   }
 
   /* check if frame is full */
-  size_t frame_recv_size = rv_slot_get_frame_size(slot);
-  bool end_frame = false;
-  if (dma_dev) {
-    if (frame_recv_size >= s->st20_frame_size && mt_dma_empty(dma_dev)) end_frame = true;
-  } else {
-    if (frame_recv_size >= s->st20_frame_size) end_frame = true;
-  }
+  bool end_frame = rv_st20_frame_is_full(s, slot) && (!dma_dev || mt_dma_empty(dma_dev));
   if (end_frame) {
-    dbg("%s(%d,%d): full frame on %p(%" PRIu64 ")\n", __func__, s->idx, s_port,
-        slot->frame->addr, frame_recv_size);
+    dbg("%s(%d,%d): full frame on %p\n", __func__, s->idx, s_port, slot->frame->addr);
     dbg("%s(%d,%d): tmstamp %ld slot %d\n", __func__, s->idx, s_port, slot->tmstamp,
         slot->idx);
   }
@@ -1751,9 +1812,14 @@ static __rte_always_inline int rv_hdr_split_pkt_find_slot(
   return RV_PKT_NEXT;
 }
 
-/* drops a pkt whose payload is not the length its header declares, as st20 does */
+/* drops a pkt that starts outside the picture, or whose payload is not the length its
+ * header declares, as st20 does; before find_idx, which marks the packet as received */
 static __rte_always_inline int rv_hdr_split_pkt_check_payload(
     struct st_rx_video_session_impl* s, struct rv_pkt* pkt) {
+  if ((size_t)pkt->line1_number * s->st20_linesize >= s->st20_fb_size ||
+      pkt->line1_offset >= s->ops.width)
+    return rv_st20_pkt_refuse(s, pkt);
+
   size_t payload_length = pkt->line1_length;
   size_t pkt_payload_len = pkt->mbuf->pkt_len - sizeof(struct st_rfc4175_video_hdr);
   if (pkt->extra_rtp) {
@@ -1816,8 +1882,7 @@ static __rte_always_inline int rv_hdr_split_pkt_check_offset(
   if ((offset + payload_length) > s->st20_frame_size) {
     dbg("%s(%d,%d): invalid offset %u frame size %" PRIu64 "\n", __func__, s->idx,
         pkt->s_port, offset, s->st20_frame_size);
-    s->port_user_stats.stat_pkts_offset_dropped++;
-    return -EIO;
+    return rv_st20_pkt_refuse(s, pkt);
   }
   if ((payload_length != ST_VIDEO_BPM_SIZE) && !marker) {
     s->port_user_stats.stat_pkts_not_bpm++;
@@ -1883,6 +1948,7 @@ static __rte_always_inline bool rv_hdr_split_pkt_account(
   struct st_rx_video_slot_impl* slot = pkt->slot;
   size_t payload_length = pkt->payload_length;
 
+  if (pkt->rtp->marker) rv_st20_pkt_marker(s, pkt);
   rv_slot_add_frame_size(slot, payload_length);
   s->port_user_stats.common.stat_pkts_received++;
   slot->pkts_received++;
@@ -1894,10 +1960,8 @@ static __rte_always_inline bool rv_hdr_split_pkt_account(
   }
 
   /* check if frame is full */
-  size_t frame_recv_size = rv_slot_get_frame_size(slot);
-  if (frame_recv_size >= s->st20_frame_size) {
-    dbg("%s(%d,%d): full frame on %p(%zu)\n", __func__, s->idx, s_port, slot->frame->addr,
-        frame_recv_size);
+  if (rv_st20_frame_is_full(s, slot)) {
+    dbg("%s(%d,%d): full frame on %p\n", __func__, s->idx, s_port, slot->frame->addr);
     dbg("%s(%d,%d): tmstamp %ld slot %d\n", __func__, s->idx, s_port, slot->tmstamp,
         slot->idx);
     return true;

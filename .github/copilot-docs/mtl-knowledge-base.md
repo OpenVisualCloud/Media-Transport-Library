@@ -82,7 +82,7 @@ NIC receives multicast packet (flow rule steers to session's RX queue)
 → Calculate frame offset from SRD row/offset
 → Bitmap test-and-set (mt_bitmap_test_and_set) → skip if duplicate
 → memcpy (or DMA) payload into pre-allocated frame buffer
-→ When recv_size >= frame_size AND dma_nb == 0 → frame complete
+→ When recv_size == frame_size, the RTP marker packet is in AND dma_nb == 0 → frame complete
 → Pipeline: optional format convert → deliver to app
 → App returns frame → buffer freed for reuse
 ```
@@ -1637,9 +1637,26 @@ mt_bitmap_test_and_set(bitmap, pkt_idx) → atomic, skip if already set
 ```
 
 ### Frame Completion
-1. `recv_size >= frame_size`
+1. `recv_size >= frame_size`; ST20: `recv_size == frame_size` and the packet with the RTP marker is in
+   (`rv_st20_frame_is_full()`)
 2. `dma_nb == 0` (all DMA copies finished)
 3. No pending mbuf borrows
+
+The marker packet is the last of a frame or field (ST 2110-20). A picture that is wider, taller or has
+more bytes per pixel can fill the frame too, but its marker packet is outside the picture (dropped,
+`stat_pkts_offset_dropped`) or still to come; more bytes than a frame overlap. Such a frame stays open
+until a new frame needs its slot, then ends incomplete.
+
+The exception for a sender without markers (`st20_no_marker`) starts with a frame that closes with
+exactly its bytes, no marker and no packet outside the picture (`pkt_refused`). It ends with the first
+packet with payload that is not of our picture: one outside it (`rv_st20_pkt_refuse()`), or one that a
+frame delivered without a marker did not have (`rv_st20_pkt_is_missing()`). `rv_slot_close()` ignores
+it: with two slots, a newer frame may be with the app already.
+
+A packet is outside when it starts at or right of `ops.width`, or ends past the frame buffer. Do not
+check where its payload ends in the line: MTL's own last packet crosses a line end without a second row
+header (`tv_pkt_has_extra_hdr()`), and an ST 2110-20 4:2:0 row header covers two lines
+(`St20OwnSenderTest`, `Standard420RowPairIsAccepted`).
 
 Complete → `rv_st20_frame_end()` → `ST_FRAME_STATUS_COMPLETE`. Incomplete/evicted → `ST_FRAME_STATUS_CORRUPTED`, recycled rather than delivered unless the app set `ST20_RX_FLAG_RECEIVE_INCOMPLETE_FRAME` (`rv_st20_frame_deliver()`).
 Frame ownership at `notify_frame_ready`: a complete frame it refuses (< 0) the session puts back itself,

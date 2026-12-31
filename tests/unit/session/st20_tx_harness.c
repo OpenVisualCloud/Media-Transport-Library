@@ -3476,6 +3476,37 @@ int ut_txv_init_frame(ut_txv_ctx* ctx, enum st20_packing packing, enum st20_fmt 
   return ut_txv_init_frame_at(ctx, packing, fmt, width, height, interlaced, ST_FPS_P25);
 }
 
+int ut_txv_wire_frame(ut_txv_ctx* ctx, uint32_t line_pad, uint32_t rtp_ts,
+                      int (*send)(void* priv, const void* pkt, size_t len), void* priv) {
+  struct st_tx_video_session_impl* s = &ctx->session;
+  const uint32_t lines = s->ops.interlaced ? s->ops.height >> 1 : s->ops.height;
+  struct rte_mbuf* pkt = rte_pktmbuf_alloc(ut_pool());
+  struct st_frame_trans frame = {0};
+  int refused = 0;
+
+  s->st20_linesize += line_pad;
+  frame.addr = calloc(lines, s->st20_linesize);
+  if (frame.addr && pkt) {
+    for (uint32_t l = 0; l < lines; l++)
+      for (int i = 0; i < s->st20_bytes_in_line; i++)
+        ((uint8_t*)frame.addr)[l * s->st20_linesize + i] = UT_TXV_WIRE_BYTE(l, i);
+    s->st20_frames = &frame;
+    s->st20_frame_idx = 0;
+    s->pacing.rtp_time_stamp = rtp_ts;
+    for (s->st20_pkt_idx = 0; s->st20_pkt_idx < s->st20_total_pkts; s->st20_pkt_idx++) {
+      tv_build_st20(s, pkt);
+      if (send(priv, rte_pktmbuf_mtod(pkt, void*), pkt->data_len) < 0) refused++;
+    }
+    s->st20_frames = NULL;
+  } else {
+    refused = -ENOMEM;
+  }
+  s->st20_linesize -= line_pad;
+  rte_pktmbuf_free(pkt);
+  free(frame.addr);
+  return refused;
+}
+
 int ut_txv_mis_sized_pads(ut_txv_ctx* ctx) {
   struct st_tx_video_session_impl* s = &ctx->session;
   struct st_frame_trans frame = {.addr = calloc(1, s->st20_frame_size)};

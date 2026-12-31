@@ -244,6 +244,8 @@ uint64_t ut20_stat_slot_get_frame_fail(const ut20_test_ctx* ctx);
  * application that stops calling st20_rx_put_framebuff. The
  * hold→release transition drains the withheld refcnts. */
 void ut20_set_hold_frames(ut20_test_ctx* ctx, bool hold);
+/* Take every frame buffer, as an app that gives none back, or give them all back. */
+void ut20_ctx_take_all_frames(ut20_test_ctx* ctx, bool take);
 
 /* Bump stat_pkts_no_slot by `n` without touching stat_pkts_pool_empty —
  * simulates a non-back-pressure no_slot bump path (e.g. past-tmstamp
@@ -261,6 +263,11 @@ uint64_t ut20_stat_pkts_unrecovered(const ut20_test_ctx* ctx);
 /* Invoke the production rv_stat() against the harness session without
  * standing up an mt_stat thread. Tests assert on its real log output. */
 void ut20_invoke_rv_stat(ut20_test_ctx* ctx);
+/* frames that showed another format, since the last ut20_invoke_rv_stat() */
+uint32_t ut20_stat_frames_other_format(const ut20_test_ctx* ctx);
+/* st20_rx_reset_session_stats() and rv_update_src() on the harness session */
+int ut20_reset_session_stats(ut20_test_ctx* ctx);
+int ut20_update_src(ut20_test_ctx* ctx);
 
 /* Route payload copies through a fake DMA engine: a copy completes only after it
  * is submitted, and never while the engine is stalled. */
@@ -304,6 +311,8 @@ uint64_t ut20_stat_st22_boxes(const ut20_test_ctx* ctx);
  * does, that refuses (-EBUSY) the payload of row `refuse_row`. */
 void ut20_ctx_enable_uframe(ut20_test_ctx* ctx, int refuse_row);
 
+/* Ask for incomplete frames and take them. */
+void ut20_ctx_receive_incomplete_frames(ut20_test_ctx* ctx);
 /* Ask for incomplete frames, then in notify_frame_ready put each one back and
  * return -1, as an app that drops them does. */
 void ut20_ctx_refuse_incomplete_frames(ut20_test_ctx* ctx);
@@ -535,6 +544,10 @@ int ut20_ctx_attach_st20_frame(ut20_test_ctx* ctx, uint32_t flags, uint32_t widt
 /* the "user meta" flag of row_length, as on the wire */
 #define UT20_ROW_LEN_USER_META 0x8000
 
+/* The rtp marker of a packet: AUTO sets it as a sender of the session's format does, on
+ * the packet with the last bytes of the frame or field. */
+enum ut20_marker { UT20_MARKER_AUTO, UT20_MARKER_ON, UT20_MARKER_OFF };
+
 /* One packet as it is on the wire: row_number may carry ST20_SECOND_FIELD, row_offset
  * ST20_SRD_OFFSET_CONTINUATION, row_length ST20_RETRANSMIT or UT20_ROW_LEN_USER_META.
  * With the continuation flag a second line of row2_length bytes follows the first.
@@ -551,9 +564,16 @@ struct ut20_pkt {
   uint16_t row2_length;
   uint16_t data_len;
   uint8_t fill;
-  uint8_t marker;
+  uint8_t marker; /* enum ut20_marker */
 };
 
+/* Give the session another format with the production rv_init_format(), its lines
+ * line_pad bytes apart, and new buffers. */
+int ut20_ctx_set_format(ut20_test_ctx* ctx, enum st20_fmt fmt, uint32_t width,
+                        uint32_t height, bool interlaced, uint32_t line_pad);
+const uint8_t* ut20_frame_addr(const ut20_test_ctx* ctx, int idx);
+/* Feed a whole packet as a sender built it, from the Ethernet header on. */
+int ut20_feed_wire(ut20_test_ctx* ctx, const void* pkt, size_t len, uint8_t port);
 /* Feed the packets in order through rv_burst(), in bursts of at most `burst`
  * (<= UT20_MAX_BURST) consecutive packets of one port. Returns the sum of the burst
  * return values, or -errno when an mbuf cannot be built. */
@@ -631,6 +651,8 @@ const char* ut20_reselect_hdr_split(ut20_test_ctx* ctx);
  * place into a harness buffer; pool_ready false is a session whose header split pool is
  * not ready. */
 int ut20_ctx_enable_hdr_split(ut20_test_ctx* ctx, int pkts_per_frame, bool pool_ready);
+/* Lay the header split frame out in `lines` lines; it has one after the enable. */
+void ut20_ctx_set_hdr_split_lines(ut20_test_ctx* ctx, int lines);
 /* Feed one header split packet through rv_burst(): its header in the first
  * segment, its payload (data_len or the declared bytes of fill + j) in a second one at
  * payload place `place` of the buffer. Returns rv_burst()'s result. */

@@ -501,6 +501,13 @@ int ut_txv_train_rl_pacing(ut_txv_ctx* ctx, uint16_t nb_tx_desc, long double pad
  * interlaced one packs a field. */
 int ut_txv_init_frame(ut_txv_ctx* ctx, enum st20_packing packing, enum st20_fmt fmt,
                       uint32_t width, uint32_t height, bool interlaced);
+/* The byte i of line l of the picture ut_txv_wire_frame() sends. */
+#define UT_TXV_WIRE_BYTE(l, i) ((uint8_t)(1 + (31 * (l) + (i)) % 251))
+/* Build every packet of one frame of the ut_txv_init_frame() format with the production
+ * builder, from lines with line_pad bytes of 0 after them, and hand each to send.
+ * Returns how often send returned < 0, or -ENOMEM. */
+int ut_txv_wire_frame(ut_txv_ctx* ctx, uint32_t line_pad, uint32_t rtp_ts,
+                      int (*send)(void* priv, const void* pkt, size_t len), void* priv);
 /* Pkts of that session's frame, as tv_build_st20() builds them, whose training pad
  * differs from them in bytes. */
 int ut_txv_mis_sized_pads(ut_txv_ctx* ctx);
