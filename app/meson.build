@@ -4,11 +4,6 @@
 project('mtl_app', 'c', default_options: ['buildtype=release', 'warning_level=2', 'b_pie=true'],
   version: run_command(find_program('cat'), files('../VERSION'), check: true).stdout().strip(),)
 
-gpu_direct = dependency('mtl_gpu_direct', required: false)
-if gpu_direct.found()
-  add_global_arguments('-DMTL_GPU_DIRECT_ENABLED', language : 'c')
-endif
-
 # allow experimental api
 add_global_arguments('-DALLOW_EXPERIMENTAL_API', language : 'c')
 
@@ -91,20 +86,8 @@ endif
 
 if is_windows
   ws2_32_dep = cc.find_library('ws2_32', required: true)
-  mman_dep = cc.find_library('mman', required: true)
 else
   ws2_32_dep = [] # add this when the code uses hton/ntoh
-  mman_dep = [] # add this when the code uses mmap/munmap
-endif
-
-mtl_has_RxSt20TxSt20SplitFwd = true
-if (toolchain == 'clang' and cc.version().version_compare('<9.0.0'))
-  message('Disable RxSt20TxSt20SplitFwd as no stdatomic for this clang version')
-  mtl_has_RxSt20TxSt20SplitFwd = false
-endif
-if is_windows
-  message('Disable RxSt20TxSt20SplitFwd as no <sys/queue.h> for windows')
-  mtl_has_RxSt20TxSt20SplitFwd = false
 endif
 
 # default no asan dep
@@ -231,228 +214,18 @@ executable('PerfRfc4175422be10ToP8', perf_rfc4175_422be10_to_p8_sources,
   dependencies: [asan_dep, mtl, libpthread, ws2_32_dep]
 )
 
-# Pipeline video samples app
-executable('TxSt20PipelineSample', pipeline_tx_st20_sample_sources,
-  c_args : app_c_args,
-  link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl, libpthread, ws2_32_dep, mman_dep]
-)
-
-executable('RxSt20PipelineSample', pipeline_rx_st20_sample_sources,
-  c_args : app_c_args,
-  link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl, libpthread, ws2_32_dep, mman_dep]
-)
-
-executable('TxSt22PipelineSample', pipeline_tx_st22_sample_sources,
-  c_args : app_c_args,
-  link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl, libpthread, ws2_32_dep, mman_dep]
-)
-
-executable('RxSt22PipelineSample', pipeline_rx_st22_sample_sources,
-  c_args : app_c_args,
-  link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl, libpthread, ws2_32_dep, mman_dep]
-)
-
-executable('TxSt30PipelineSample', pipeline_tx_st30_sample_sources,
-  c_args : app_c_args,
-  link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl, libpthread, ws2_32_dep, mman_dep]
-)
-executable('TxSt40PipelineSample', pipeline_tx_st40_sample_sources,
-  c_args : app_c_args,
-  link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl, libpthread, ws2_32_dep, mman_dep]
-)
-executable('RxSt30PipelineSample', pipeline_rx_st30_sample_sources,
-  c_args : app_c_args,
-  link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl, libpthread, ws2_32_dep, mman_dep]
-)
-executable('RxSt40PipelineSample', pipeline_rx_st40_sample_sources,
-  c_args : app_c_args,
-  link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl, libpthread, ws2_32_dep, mman_dep]
-)
-
-# Video forward samples app
-executable('RxSt20pTxSt22pFwd', rx_st20p_tx_st22p_fwd_sources,
-  c_args : app_c_args,
-  link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl, libpthread, ws2_32_dep, mman_dep]
-)
-
-executable('RxSt20pTxSt20pFwd', rx_st20p_tx_st20p_fwd_sources,
-  c_args : app_c_args,
-  link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl, libpthread, ws2_32_dep]
-)
-
-executable('RxSt20pTxSt20pDownsampleFwd', rx_st20p_tx_st20p_downsample_fwd_sources,
-  c_args : app_c_args,
-  link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl, libpthread, ws2_32_dep]
-)
-
-executable('RxSt20pTxSt20pDownsampleMergeFwd', rx_st20p_tx_st20p_downsample_merge_fwd_sources,
-  c_args : app_c_args,
-  link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl, libpthread, ws2_32_dep]
-)
-
-if mtl_has_RxSt20TxSt20SplitFwd
-executable('RxSt20TxSt20SplitFwd', rx_st20_tx_st20_split_fwd_sources,
-  c_args : app_c_args,
-  link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl]
-)
-endif
-
-executable('RxSt20pTxSt20pSplitFwd', rx_st20p_tx_st20p_split_fwd_sources,
-  c_args : app_c_args,
-  link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl, libpthread, ws2_32_dep]
-)
-
-executable('RxSt20pTxSt20pMergeFwd', rx_st20p_tx_st20p_merge_fwd_sources,
-  c_args : app_c_args,
-  link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl, libpthread, ws2_32_dep]
-)
-
-# Misc video samples app
-executable('RxVideoTimingParserSample', rx_st20p_timing_parser_sample_sources,
-  c_args : app_c_args,
-  link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl, libpthread, ws2_32_dep]
-)
-
-executable('RxVideoAutoDetectSample', rx_st20p_auto_detect_sample_sources,
-  c_args : app_c_args,
-  link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl, libpthread, ws2_32_dep, mman_dep]
-)
-
-# Legacy video samples app
-executable('TxVideoSample', video_tx_sample_sources,
-  c_args : app_c_args,
-  link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl, libpthread, ws2_32_dep]
-)
-
-executable('RxVideoSample', video_rx_sample_sources,
-  c_args : app_c_args,
-  link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl, libpthread, ws2_32_dep]
-)
-
-executable('TxSt22VideoSample', video_tx_st22_sample_sources,
-  c_args : app_c_args,
-  link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl, libpthread, ws2_32_dep]
-)
-
-executable('RxSt22VideoSample', video_rx_st22_sample_sources,
-  c_args : app_c_args,
-  link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl, libpthread, ws2_32_dep]
-)
-
-executable('RxSt20TxSt20Fwd', rx_st20_tx_st20_fwd_sources,
-  c_args : app_c_args,
-  link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl, libpthread, ws2_32_dep]
-)
-
-# Ext frame samples app
-executable('TxSt20pExtFrameSample', pipeline_tx_st20_ext_frame_sample_sources,
-  c_args : app_c_args,
-  link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl, libpthread, ws2_32_dep, mman_dep]
-)
-
-executable('RxSt20pDynExtFrameSample', pipeline_rx_st20_dyn_ext_frame_sample_sources,
-  c_args : app_c_args,
-  link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl, libpthread, ws2_32_dep, mman_dep]
-)
-
-executable('RxSt20pHdrSplitGpuDirect', pipeline_rx_st20_dyn_hdr_split_gpu_direct_sources,
-  c_args : app_c_args,
-  link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl, libpthread, ws2_32_dep, mman_dep]
-)
-
-executable('TxVideoSplitSample', video_tx_split_sample_sources,
-  c_args : app_c_args,
-  link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl, ws2_32_dep, mman_dep]
-)
-
-# Low level video samples app
-executable('TxRtpVideoSample', video_tx_rtp_sample_sources,
-  c_args : app_c_args,
-  link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl, libpthread, ws2_32_dep]
-)
-
-executable('RxRtpVideoSample', video_rx_rtp_sample_sources,
-  c_args : app_c_args,
-  link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl, libpthread, ws2_32_dep]
-)
-
-executable('TxSliceVideoSample', video_tx_slice_sample_sources,
-  c_args : app_c_args,
-  link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl, libpthread, ws2_32_dep]
-)
-
-executable('RxSliceVideoSample', video_rx_slice_sample_sources,
-  c_args : app_c_args,
-  link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl, libpthread, ws2_32_dep]
-)
-
-# experimental
-executable('RxSt20CombinedRedundantSample', redundant_rx_st20_combined_sample_sources,
-  c_args : app_c_args,
-  link_args: app_ld_args,
-  # asan should be always the first dep
-  dependencies: [asan_dep, mtl, libpthread, ws2_32_dep, mman_dep]
-)
+# session API. Windows has no eventfd and no nanosleep, so it gets only the first two
+foreach name, sources : session_samples
+  if is_windows and name not in ['TxVideoSessionSample', 'RxVideoSessionSample']
+    continue
+  endif
+  executable(name, sources,
+    c_args : app_c_args,
+    link_args: app_ld_args,
+    # asan should be always the first dep
+    dependencies: [asan_dep, mtl]
+  )
+endforeach
 
 # Dma sample app
 executable('DmaSample', dma_sample_sources,
@@ -478,17 +251,4 @@ executable('V4l2toIPApp', v4l2_to_ip_sources,
   # asan should be always the first dep
   dependencies: [asan_dep, mtl, libsdl2, libsdl2_ttf, libm, libpthread]
 )
-endif
-
-if gpu_direct.found()
-  executable('GpuDirectVideoTxMultiSample', gpu_direct_tx_sample_sources,
-    c_args : app_c_args,
-    link_args: app_ld_args,
-    dependencies: [asan_dep, libpthread, mtl, gpu_direct]
-  )
-  executable('GpuDirectVideoRxMultiSample', gpu_direct_rx_sample_sources,
-    c_args : app_c_args,
-    link_args: app_ld_args,
-    dependencies: [asan_dep, libpthread, mtl, gpu_direct, libsdl2]
-  )
 endif

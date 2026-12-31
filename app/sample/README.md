@@ -1,231 +1,55 @@
-# Sample code for how to develop application
+# Sample Programs
 
-## 1. Introduction
+After this page you know which sample is near to your task, and how to run it.
 
-The dir include the simple sample code for how to develop application quickly based on Media Transport Library.
+`./build.sh` builds all of them into `build/app/`. The samples of the session API need no network card.
+To use a card, the host must be set up for MTL: see the [Quick Start](../../doc/getting_started/build.md#quick-start-one-command).
 
-Set up the host before you run a sample: see the [Quick Start](../../doc/getting_started/build.md#quick-start-one-command). Give `--p_port` a port that `mtl_host_setup --check` shows, for example a VF of an E810.
+## Session API
 
-## 2. Pipeline samples which based on get/put APIs
+New programs start here. The API is still marked experimental: build your program again with each release of MTL. Each sample is one file of about 100 lines, and runs without a network card:
+[Your first stream](../../doc/guide/first_stream.md) shows how, and [Recipes](../../doc/guide/recipes.md) explains each one.
 
-[tx_st20_pipeline_sample.c](tx_st20_pipeline_sample.c): A tx video(st2110-20) application based on pipeline interface, library will call the color format conversion in case the input format is not the one defined in RFC4175. Application can focus on the frame buffer producer.
-
-```bash
-./build/app/TxSt20PipelineSample --p_port 0000:af:01.0 --p_sip 192.168.75.11 --p_tx_ip 239.168.75.20
-```
-
-[rx_st20_pipeline_sample.c](rx_st20_pipeline_sample.c): A rx video(st2110-20) application based on pipeline interface, library will call the color format conversion in case the output format is not the one defined in RFC4175. Application can focus on the frame buffer consumer.
-
-```bash
-./build/app/RxSt20PipelineSample --p_port 0000:af:01.1 --p_sip 192.168.75.22 --p_rx_ip 239.168.75.20
-```
-
-[tx_st22_pipeline_sample.c](tx_st22_pipeline_sample.c): A tx compressed video(st2110-22) application based on pipeline interface, library will call the registered encoder plugins. Application only need focus on the frame buffer producer.
-
-```bash
-./build/app/TxSt22PipelineSample --p_port 0000:af:01.0 --p_sip 192.168.75.11 --p_tx_ip 239.168.75.22
-```
-
-[rx_st22_pipeline_sample.c](rx_st22_pipeline_sample.c): A rx compressed video(st2110-22) application based on pipeline interface, library will call the registered decoder plugins. Application only need focus on the frame buffer consumer.
-
-[tx_st30_pipeline_sample.c](tx_st30_pipeline_sample.c): A tx audio(st2110-30) application based on pipeline get/put interface.
+| Program | Source | What it does |
+| --- | --- | --- |
+| `TxVideoSessionSample` | [tx_video.c](session/tx_video.c) | sends video |
+| `RxVideoSessionSample` | [rx_video.c](session/rx_video.c) | receives it, and says each second how it is |
+| `PlayFileSessionSample` | [play_file.c](session/play_file.c) | plays a file, each picture at its time |
+| `RecordFileSessionSample` | [record_file.c](session/record_file.c) | records a stream to a file |
+| `LiveTxSessionSample` | [live_tx.c](session/live_tx.c) | sends video, audio and ANC in step |
+| `LiveRxSessionSample` | [live_rx.c](session/live_rx.c) | receives them in one thread, and measures if they are in step |
+| `RxPollSessionSample` | [rx_poll.c](session/rx_poll.c) | receives video and audio in one thread with `poll()`, and says when a problem comes or goes |
+| `ForwardSessionSample` | [forward.c](session/forward.c) | receives video, draws into it, sends it on |
+| `MonitorSessionSample` | [monitor.c](session/monitor.c) | says once a second if a stream is good |
+| `TimingSessionSample` | [timing.c](session/timing.c) | measures how exactly a sender sends, by ST 2110-21 |
+| `CompressedSessionSample` | [compressed.c](session/compressed.c) | sends and receives compressed video of your own codec |
 
 ```bash
-./build/app/TxSt30PipelineSample --p_port 0000:af:01.0 --p_sip 192.168.75.11 --p_tx_ip 239.168.75.30
+taskset -c 0,1 ./build/app/RxVideoSessionSample &
+taskset -c 2,3 ./build/app/TxVideoSessionSample
 ```
 
-[rx_st30_pipeline_sample.c](rx_st30_pipeline_sample.c): A rx audio(st2110-30) application based on pipeline get/put interface.
+With a network card that is set up for MTL, name its port:
 
 ```bash
-./build/app/RxSt30PipelineSample --p_port 0000:af:01.1 --p_sip 192.168.75.22 --p_rx_ip 239.168.75.30
+./build/app/TxVideoSessionSample "0000:af:01.0=192.168.85.60/24"
 ```
 
-```bash
-./build/app/RxSt22PipelineSample --p_port 0000:af:01.1 --p_sip 192.168.75.22 --p_rx_ip 239.168.75.22
-```
+Each program takes the ports as its first argument, or uses `kernel:lo`. All other settings are in the source.
+For two network paths, see [the guide](../../doc/guide/redundancy.md).
 
-### 2.1. ST40 ancillary pipeline samples
+## Other Programs
 
-`TxSt40PipelineSample` and `RxSt40PipelineSample` live in this directory (see `tx_st40_pipeline_sample.c` / `rx_st40_pipeline_sample.c`) and are built automatically by `./build.sh`. They leverage the same CLI foundation as the other pipeline samples, so familiar options such as `--p_port`, `--udp_port`, `--sessions_cnt`, `--multi_inc_addr`, `--ext_frame`, and destination MAC overrides behave identically.
+| Program | Source | What it does |
+| --- | --- | --- |
+| `DmaSample` | [dma_sample.c](dma/dma_sample.c) | copies memory with a DMA engine: see the [DMA guide](../../doc/features/dma.md) |
 
-#### Tx workflow
+`sample_util.c` and `sample_util.h` belong to `DmaSample` and to the programs of `app/perf/`. Do not copy them for a new program.
 
-1. Prepare (or reuse) an ancillary payload. Any binary file works because frames are looped forever:
-   ```bash
-   head -c 4096 /dev/urandom > /tmp/anc_payload.bin
-   ```
-2. Launch the TX sample. The example below keeps every frame below the 255-byte UDW limit returned by `st40p_tx_max_udw_buff_size()` so that each payload fits into a single RFC 8331 RTP packet.
-   ```bash
-   ./build/app/TxSt40PipelineSample \
-    --p_port 0000:af:01.0 \
-    --p_tx_ip 239.1.1.1 \
-    --p_sip 192.168.96.2 \
-    --udp_port 20000 \
-    --payload_type 40 \
-    --sessions_cnt 1 \
-    --tx_url /tmp/anc_payload.bin \
-    --ext_frame
-   ```
+## Samples of the Old API
 
-Helpful switches:
+They are not in the tree any more: the calls `st20p_*`, `st20_*` and the like will be deprecated in the next release.
+[From the old API](../../doc/guide/from_old_api.md) tells how to move a program. For what the session API does not have yet,
+the [old API page](../../doc/old_api/README.md#samples) links the samples of release v26.09.
 
-- `--ext_frame` keeps the sample in user-supplied buffer mode, mirroring how most applications integrate the pipeline API.
-- `--multi_inc_addr` increments the destination multicast address per session instead of the UDP port so you can spin up multiple ancillary streams on one NIC queue.
-
-#### Rx workflow
-
-Match the TX parameters on the receiver. Enabling `--rx_dump` writes a human-readable metadata block per frame to `--rx_url` (`foo.txt_0`, `_1`, … if multiple sessions are active):
-
-```bash
-./build/app/RxSt40PipelineSample \
-        --p_port 0000:af:01.0 \
-        --p_rx_ip 239.1.1.1 \
-        --p_sip 192.168.96.2 \
-        --udp_port 20000 \
-        --payload_type 40 \
-        --sessions_cnt 1 \
-        --rx_url /tmp/anc_dump.txt \
-        --rx_dump
-```
-
-The runtime log summarizes the number of metadata entries and UDW bytes received per frame, while the dump files capture DID/SDID/line information followed by the raw payload so you can diff TX/RX easily.
-
-#### Troubleshooting and USDT hooks
-
-- Use `--rx_dump`/`--tx_url` first to confirm that metadata completes the round trip.
-- When `st40_total_pkts` exceeds 1, the payload overflowed the 255-byte UDW buffer; trim the input file or drop the session count on slower links.
-- For end-to-end tracing, follow the ST40P probe examples in `doc/debugging/usdt.md` §2.5.6 (they cover `usdt::st40p:*` plus `usdt::sys:log_msg` combinations) instead of keeping scripts here.
-
-## 3. Forward pipeline samples
-
-[rx_st20p_tx_st22p_fwd.c](fwd/rx_st20p_tx_st22p_fwd.c): A demo application which receive a st20 stream and output as st22 compressed stream with logo rendering.
-
-```bash
-./build/app/RxSt20pTxSt22pFwd --p_port 0000:af:01.1 --p_sip 192.168.75.22 --p_rx_ip 239.168.75.20 --p_fwd_ip 239.168.75.21
-```
-
-[rx_st20p_tx_st20p_fwd.c](fwd/rx_st20p_tx_st20p_fwd.c): A demo application which receive a st20 stream and output as st20 stream with logo rendering.
-
-```bash
-./build/app/RxSt20pTxSt20pFwd --p_port 0000:af:01.1 --p_sip 192.168.75.22 --p_rx_ip 239.168.75.20 --p_fwd_ip 239.168.75.21
-```
-
-[rx_st20p_tx_st20p_downsample_fwd.c](fwd/rx_st20p_tx_st20p_fwd.c): A demo application which receive a 4k st20 stream and output as st20 stream downscaled to 1080p.
-
-```bash
-./build/app/RxSt20pTxSt20pDownsampleFwd --p_port 0000:af:01.1 --p_sip 192.168.75.22 --p_rx_ip 239.168.75.20 --p_fwd_ip 239.168.75.21 --width 3840 --height 2160
-```
-
-[rx_st20p_tx_st20p_split_fwd.c](fwd/rx_st20p_tx_st20p_split_fwd.c): Receive 4k frames from rx, do square quad division and send with 4 1080p sessions.
-
-```bash
-./build/app/RxSt20pTxSt20pSplitFwd --p_port 0000:af:01.1 --p_sip 192.168.75.22 --p_rx_ip 239.168.75.20 --p_fwd_ip 239.168.75.21 --width 3840 --height 2160
-```
-
-[rx_st20p_tx_st20p_merge_fwd.c](fwd/rx_st20p_tx_st20p_merge_fwd.c): Receive 4 1080p sessions from rx, merge to single 4k st20 stream and send out.
-
-```bash
-./build/app/RxSt20pTxSt20pMergeFwd --p_port 0000:af:01.1 --p_sip 192.168.75.22 --p_rx_ip 239.168.75.20 --p_fwd_ip 239.168.75.21 --width 3840 --height 2160
-```
-
-[rx_st20p_tx_st20p_downsample_merge_fwd.c](fwd/rx_st20p_tx_st20p_merge_fwd.c): Receive 4 1080p sessions from rx, downsample and merge to single 1080p st20 stream and send out.
-
-```bash
-./build/app/RxSt20pTxSt20pDownsampleMergeFwd --p_port 0000:af:01.1 --p_sip 192.168.75.22 --p_rx_ip 239.168.75.20 --p_fwd_ip 239.168.75.21
-```
-
-[rx_st20_tx_st20_split_fwd.c](fwd/rx_st20_tx_st20_split_fwd.c): Receive 4k frames from rx, do square quad division and send with 4 1080p sessions.
-
-```bash
-./build/app/RxSt20TxSt20SplitFwd --p_port 0000:af:01.1 --p_sip 192.168.75.22 --p_rx_ip 239.168.75.20 --p_fwd_ip 239.168.75.21 --width 3840 --height 2160
-```
-
-## 4. Misc samples
-
-[tx_video_split_sample.c](ext_frame/tx_video_split_sample.c): A tx video(st2110-20) application based on frame interface, application reads a series of 4k frames from the file, square splits them to 4 parts and sends with 4 1080p sessions.
-
-```bash
-./build/app/TxVideoSplitSample --p_port 0000:af:01.0 --p_sip 192.168.75.11 --p_tx_ip 239.168.75.20
-```
-
-[rx_st20_redundant_combined_sample.c](experimental/rx_st20_redundant_combined_sample.c): An experimental rx video (st2110-20, ST 2022-7) combined redundant application based on frame interface, application need handle the color format conversion in case the user format is not the one defined in RFC4175.
-
-```bash
-./build/app/RxSt20RedundantSample --p_port 0000:af:01.0 --r_port 0000:af:01.1 --p_sip 192.168.77.11 --r_sip 192.168.77.12 --p_rx_ip 239.168.77.20 --r_rx_ip 239.168.77.21
-```
-
-## 5. Legacy samples which based on notify APIs
-
-[tx_video_sample.c](legacy/tx_video_sample.c): A tx video(st2110-20) application based on frame notify interface, application need charge the color format conversion in case the user format is not the one defined in RFC4175.
-
-```bash
-./build/app/TxVideoSample --p_port 0000:af:01.0 --p_sip 192.168.75.11 --p_tx_ip 239.168.75.20
-```
-
-[rx_video_sample.c](legacy/rx_video_sample.c): A rx video(st2110-20) application based on frame notify interface, application need charge the color format conversion in case the user format is not the one defined in RFC4175.
-
-```bash
-./build/app/RxVideoSample --p_port 0000:af:01.1 --p_sip 192.168.75.22 --p_rx_ip 239.168.75.20
-```
-
-[tx_st22_video_sample.c](legacy/tx_st22_video_sample.c): A tx video(st2110-22) application based on frame notify interface, application need handle the encoder.
-
-```bash
-./build/app/TxSt22VideoSample --p_port 0000:af:01.0 --p_sip 192.168.75.11 --p_tx_ip 239.168.75.20
-```
-
-[rx_st22_video_sample.c](legacy/rx_st22_video_sample.c): A rx video(st2110-22) application based on frame notify interface, application need handle the decoder.
-
-```bash
-./build/app/RxSt22VideoSample --p_port 0000:af:01.1 --p_sip 192.168.75.22 --p_rx_ip 239.168.75.20
-```
-
-[rx_st20_tx_st20_fwd.c](legacy/rx_st20_tx_st20_fwd.c): A forward demo application which receive a st20 stream and output as st20 stream with logo rendering.
-
-```bash
-./build/app/RxSt20TxSt20Fwd --p_port 0000:af:01.1 --p_sip 192.168.75.22 --p_rx_ip 239.168.75.20 --p_fwd_ip 239.168.75.21
-```
-
-## 6. Samples which based on low level APIs for advanced usage
-
-[tx_slice_video_sample.c](low_level/tx_slice_video_sample.c): A tx video(st2110-20) application based on slice interface for low latency requirement, application need handle the color format conversion in case the user format is not the one defined in RFC4175.
-
-```bash
-./build/app/TxSliceVideoSample --p_port 0000:af:01.0 --p_sip 192.168.75.11 --p_tx_ip 239.168.75.20
-```
-
-[rx_slice_video_sample.c](low_level/rx_slice_video_sample.c): A rx video(st2110-20) application based on slice interface for low latency requirement, application need handle the color format conversion in case the user format is not the one defined in RFC4175.
-
-```bash
-./build/app/RxSliceVideoSample --p_port 0000:af:01.1 --p_sip 192.168.75.22 --p_rx_ip 239.168.75.20
-```
-
-[tx_rtp_video_sample.c](low_level/tx_rtp_video_sample.c): A tx video(st2110-20) application based on rtp interface, application need handle all rtp pack.
-
-```bash
-./build/app/TxRtpVideoSample --p_port 0000:af:01.0 --p_sip 192.168.75.11 --p_tx_ip 239.168.75.20
-```
-
-[rx_rtp_video_sample.c](low_level/rx_rtp_video_sample.c): A rx video(st2110-20) application based on rtp interface application need handle all rtp unpack.
-
-```bash
-./build/app/RxRtpVideoSample --p_port 0000:af:01.1 --p_sip 192.168.75.22 --p_rx_ip 239.168.75.20
-```
-
-## 7. DMA sample
-
-[dma_sample.c](dma/dma_sample.c): A DMA sample code.
-
-## 8. Ext frame sample
-
-[tx_st20_pipeline_ext_frame_sample.c](ext_frame/tx_st20_pipeline_ext_frame_sample.c): A tx video(st2110-20) application based on pipeline interface, library will not allocate memory for sending buffers but use those provided by user.
-
-```bash
-./build/app/TxSt20pExtFrameSample --p_port 0000:af:01.0 --p_sip 192.168.75.11 --p_tx_ip 239.168.75.20
-```
-
-[rx_st20_pipeline_dyn_ext_frame_sample.c](ext_frame/rx_st20_pipeline_dyn_ext_frame_sample.c): A rx video(st2110-20) application based on pipeline interface, library will not allocate memory for receiving buffers but queries for user frame buffer to fill.
-
-```bash
-./build/app/RxSt20pDynExtFrameSample --p_port 0000:af:01.1 --p_sip 192.168.75.22 --p_rx_ip 239.168.75.20
-```
+**Next:** [Recipes](../../doc/guide/recipes.md)
