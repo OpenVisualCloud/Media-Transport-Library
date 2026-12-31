@@ -1,13 +1,20 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright(c) 2026 Intel Corporation
-"""RxTxApp with the sessions of ``mtl_session.h``, for the tests of this directory."""
+"""What the tests of this directory share.
+
+RxTxApp with the sessions of ``mtl_session.h``, and the kernel loopback between two
+processes of a program that has a plugin.
+"""
 
 import logging
 import os
 import re
+import time
 
 import pytest
+from mtl_engine import ip_pools
 from mtl_engine.const import RXTXAPP_PATH
+from mtl_engine.execute import run, sh
 from mtl_engine.integrity_session import NO_INTEGRITY
 from mtl_engine.media_files import parse_fps_to_pformat
 from mtl_engine.pcap_compliance import NO_COMPLIANCE
@@ -81,6 +88,65 @@ class SessionRxTxApp(RxTxApp):
 def application(mtl_path):
     """In place of the fixture of the same name in the conftest.py of the suite."""
     return SessionRxTxApp(os.path.join(mtl_path, RXTXAPP_PATH))
+
+
+class Loopback:
+    """A program on one host, with a directory and a UDP port for one test."""
+
+    PROGRAM = None
+
+    def __init__(self, host, build):
+        self.host = host
+        self.build = build
+        self.group = ip_pools.rx_multicast[0]
+        self.udp_port = sh(
+            host,
+            "python3 -c 'import socket; s = socket.socket(type=socket.SOCK_DGRAM); "
+            's.bind(("", 0)); print(s.getsockname()[1])\'',
+        ).strip()
+
+    def __enter__(self):
+        self.dir = sh(self.host, "mktemp -d").strip()
+        return self
+
+    def __exit__(self, *_):
+        sh(self.host, f"rm -rf {self.dir}")
+
+    def start(self, args, **kwargs):
+        return run(f"{self.PROGRAM} {args}", cwd=self.build, host=self.host, **kwargs)
+
+    def make(self, args):
+        """Run the program, which must succeed."""
+        process = self.start(args)
+        assert process.return_code == 0, process.stdout_text
+
+    def _wait_for_socket(self, receiver, output):
+        """Wait until the process that writes *output* has its UDP socket."""
+        deadline = time.monotonic() + 30
+        while receiver.running and time.monotonic() < deadline:
+            sockets = sh(self.host, f"ss -Huanp 'sport = :{self.udp_port}'")
+            for pid in set(re.findall(r"pid=(\d+)", sockets)):
+                if output in sh(
+                    self.host, f"tr '\\0' ' ' < /proc/{pid}/cmdline", check=False
+                ):
+                    return
+            time.sleep(0.2)
+        log = "it still runs" if receiver.running else receiver.stdout_text
+        pytest.fail(f"The receiver did not open its socket: {log}")
+
+    def transfer(self, rx, output, *senders):
+        """Start the receiver *rx*, which writes *output*, and run *senders* one after
+        the other. All must succeed."""
+        receiver = self.start(rx, background=True)
+        try:
+            self._wait_for_socket(receiver, output)
+            for sender in senders:
+                self.make(sender)
+            receiver.wait(timeout=60)
+        finally:
+            if receiver.running:
+                receiver.kill(wait=None)
+        assert receiver.return_code == 0, receiver.stdout_text
 
 
 def media_params(info):

@@ -15,7 +15,9 @@ show_help() {
 Usage: ${script_name} [OPTIONS] [BUILD_TYPE]
 
 Build the MTL GStreamer plugins of ecosystem/gstreamer_plugin with meson and
-ninja, and install them. The build directory is script/build/gstreamer_plugin.
+ninja, and install them: the elements mtl_st20p_*, mtl_st30p_* and mtl_st40p_*,
+and the elements mtl_session_* of the experimental mtl_session.h. The build
+directories are script/build/gstreamer_plugin and gstreamer_session_plugin.
 The plugins go into the GStreamer plugin directory of /usr/local by default.
 An installed plugin links MTL and DPDK from the install it was built against,
 by path, and the script checks that before it finishes.
@@ -65,7 +67,7 @@ build_plugins() {
 
 main() {
 	local buildtype=release jobs="${NPROC}" prefix="" test_tools=0 option
-	local local_base="" mtl_pc dpdk_pc plugin_dir libdirs=() link_args plugin
+	local local_base="" mtl_pc dpdk_pc plugin_dir libdirs=() link_args plugin element
 	local -a prefix_args
 	local system_install
 
@@ -154,6 +156,8 @@ main() {
 
 	log_info "Build the GStreamer plugins: buildtype=${buildtype}, into ${plugin_dir}"
 	build_plugins "${REPO_DIR}/ecosystem/gstreamer_plugin" "${script_folder}/build/gstreamer_plugin"
+	log_info "Build the GStreamer plugin of mtl_session.h, into ${plugin_dir}"
+	build_plugins "${REPO_DIR}/ecosystem/gstreamer_plugin/session" "${script_folder}/build/gstreamer_session_plugin"
 	if [ "${test_tools}" -eq 1 ]; then
 		log_info "Build the GStreamer test plugins of tests/tools/gstreamer_tools"
 		build_plugins "${REPO_DIR}/tests/tools/gstreamer_tools" "${script_folder}/build/gstreamer_tools"
@@ -167,12 +171,14 @@ main() {
 		# Global, because the EXIT trap runs after main returns.
 		gst_registry="$(mktemp -u)"
 		trap 'rm -f "${gst_registry}"' EXIT
-		GST_PLUGIN_PATH="${plugin_dir}" GST_REGISTRY="${gst_registry}" gst-inspect-1.0 mtl_st20p_tx >/dev/null || {
-			log_error "gst-inspect-1.0 cannot load mtl_st20p_tx from ${plugin_dir}"
-			exit 1
-		}
+		for element in mtl_st20p_tx mtl_session_video_tx; do
+			GST_PLUGIN_PATH="${plugin_dir}" GST_REGISTRY="${gst_registry}" gst-inspect-1.0 "${element}" >/dev/null || {
+				log_error "gst-inspect-1.0 cannot load ${element} from ${plugin_dir}"
+				exit 1
+			}
+		done
 	fi
-	log_success "GStreamer plugins installed in ${plugin_dir}"
+	log_success "GStreamer plugins mtl_st*p_* and mtl_session_* installed in ${plugin_dir}"
 	# GStreamer searches its own plugin directory and ~/.local, nothing else.
 	if [ "${plugin_dir}" != "$(pkg-config --variable=pluginsdir gstreamer-1.0)" ]; then
 		log_info "GStreamer does not search that directory by itself: export GST_PLUGIN_PATH=${plugin_dir}"

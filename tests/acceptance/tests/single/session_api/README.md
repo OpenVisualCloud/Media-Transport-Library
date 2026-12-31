@@ -11,7 +11,8 @@ These tests run the same streams as the older ones, but through `mtl_session.h`.
 | `test_mixed.py` | Video, audio and ANC in one instance of MTL |
 | `test_result.py` | RxTxApp ends with an error if a stream has the wrong rate |
 | `test_ffmpeg_devices.py` | The FFmpeg devices `mtl_session_*` |
-| `conftest.py` | `SessionRxTxApp`, and the fixture `stream` that runs one stream |
+| `test_gstreamer.py` | The GStreamer elements `mtl_session_*` |
+| `conftest.py` | `SessionRxTxApp`, the fixture `stream` that runs one stream, and `Loopback` for the FFmpeg and GStreamer tests |
 
 `SessionRxTxApp` checks the exit code and the result line of each sender in each run. The receiver alone is not enough: MTL drops late frames, and the rate of the others is right. So the receiver says OK when a sender with a wrong clock drops its frames.
 
